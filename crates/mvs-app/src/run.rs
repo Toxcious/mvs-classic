@@ -2916,7 +2916,13 @@ impl MatchLoop {
             Ticks::Online(o) if !held => crate::fps::ping_line(o.ping()),
             _ => None,
         };
-        crate::fps::draw(&mut s.list, fonts, size, TOP_LAYER + 1, fps.as_ref(), ping.as_ref());
+        // (over the Lab's or the pause menu when one is up: it is drawn after the HUD)
+        if self.menu_list.elements.is_empty() {
+            crate::fps::draw(&mut s.list, fonts, size, TOP_LAYER + 1, fps.as_ref(), ping.as_ref());
+        } else {
+            let at = crate::fps::LAYER;
+            crate::fps::draw(&mut self.menu_list, &mut s.menu_fonts, size, at, fps.as_ref(), ping.as_ref());
+        }
         let t3 = Instant::now();
         perf.section("hud", ms(t2, t3));
         // The UI materials' View time is the frame's real time.
@@ -2960,10 +2966,17 @@ impl MatchLoop {
         if !b.taken() {
             return Ok(false);
         }
-        let Shell { swap, renderer, perf, ui, .. } = sh;
+        let Shell { swap, renderer, perf, ui, settings, .. } = sh;
         let renderer = renderer.as_mut().expect(NO_STORE);
         let back = swap.back_buffer();
         let [w, h] = swap.size;
+        // (`stat fps`'s line over the Lab's menu as over the match; not on a shot's picture)
+        if let Some(s) = ui.as_mut()
+            && !self.menu_list.elements.is_empty()
+        {
+            let fps = crate::fps::line(settings.graphics.show_fps && self.shots.is_empty(), perf.readout.as_ref());
+            crate::fps::draw(&mut self.menu_list, &mut s.menu_fonts, swap.size, crate::fps::LAYER, fps.as_ref(), None);
+        }
         let aspect = f64::from(w.max(1)) / f64::from(h.max(1));
         let drawn = b.drawing()
             && match b.draw(renderer, back, aspect) {
