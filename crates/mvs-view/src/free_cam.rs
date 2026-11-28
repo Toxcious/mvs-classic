@@ -59,6 +59,19 @@ impl FreeCam {
         }
     }
 
+    /// An orbit about a fixed world `pivot` (UE cm) at `dist` cm times `zoom`, not following the game's view.
+    pub fn held_at(pivot: [f64; 3], dist: f64, yaw: f64, pitch: f64, zoom: f64) -> FreeCam {
+        let mut c = FreeCam::new(yaw, pitch, zoom);
+        c.following = false;
+        c.held = Some((pivot, dist.max(1.0)));
+        c
+    }
+
+    /// The held pivot and its distance, where the orbit holds one.
+    pub fn held_pivot(&self) -> Option<([f64; 3], f64)> {
+        self.held
+    }
+
     /// Back to the game's view (the start orbit's when the run gave one is not kept: 5 on the keypad is the game's).
     pub fn reset(&mut self) {
         *self = FreeCam::new(0.0, 0.0, 1.0);
