@@ -1706,9 +1706,14 @@ impl MatchLoop {
         // (the World goes to the scenery when its stage is the one drawn: the match's stage is loaded from
         // the World's own key, so they agree unless a stage change is added that leaves a World running)
         let shown = self.world.data.stage_key == self.stage_key;
-        renderer.scenery_tick(STEP, Some(&mut self.fx.player), shown.then_some(&self.world));
-        if shown {
-            renderer.scenery_platforms(&self.world);
+        // (once the Lab's stage select backdrop has taken the level the scenery is its stage's, ticked by the
+        // backdrop: the match leaves it alone until its map load)
+        let taken = self.lab_backdrop.as_ref().is_some_and(crate::lab_backdrop::LabBackdrop::taken);
+        if !taken {
+            renderer.scenery_tick(STEP, Some(&mut self.fx.player), shown.then_some(&self.world));
+            if shown {
+                renderer.scenery_platforms(&self.world);
+            }
         }
         // (each DI_Visual reads the World's showDI)
         self.fx.show_di = sh.settings.ui.world_show_di;
@@ -1720,7 +1725,7 @@ impl MatchLoop {
         self.hud_time += STEP;
         self.label_types(&sh.devices);
         // (the scenery's tick, after the HUD's observe, pops at the HUD's time + STEP: MatchHost.pop)
-        let pops = renderer.scenery_pops();
+        let pops = if taken { Vec::new() } else { renderer.scenery_pops() };
         if let Some(u) = &mut self.ui {
             // (the Lab's combo texts, behind the Lab menu's toggles)
             u.hud.set_lab_combos(self.lab.as_ref().map(LabHost::combos));

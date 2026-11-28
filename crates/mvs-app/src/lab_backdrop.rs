@@ -55,10 +55,13 @@ impl LabBackdrop {
         let aspect = f64::from(w.max(1)) / f64::from(h.max(1));
         let Shell { renderer, scenery_open, .. } = sh;
         let Some(r) = renderer.as_mut() else { return out };
+        let was_open = *scenery_open;
         let ask = Ask { now, dt, waits, blocked: false, effects, aspect, scenery_open };
         self.host.frame(r, ask, |m| map_stage(view, m));
         view.backdrop = self.host.state();
-        if self.host.drawing() && !self.taken {
+        // (the level is gone once the backdrop ended the match's scenery, though its own install then failed)
+        let ended = was_open && !*scenery_open;
+        if (self.host.drawing() || ended) && !self.taken {
             self.taken = true;
             out.took = true;
         }
