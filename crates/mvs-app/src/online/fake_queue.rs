@@ -383,6 +383,7 @@ impl FakeCore {
             match_id: Some(f.match_id.clone()),
             perks: Some(sent),
             weather: None,
+            watcher: None,
         }));
     }
 
@@ -472,6 +473,7 @@ impl FakeCore {
                 .collect(),
             me: ME as u32,
             rematch: Some(PmRematch { game, wins: self.set.wins.clone() }),
+            watcher: None,
         };
         let picks = players
             .iter()
@@ -532,6 +534,7 @@ impl FakeCore {
             match_id: Some(format!("fake-rematch-{game}")),
             perks: Some(sent),
             weather: None,
+            watcher: None,
         }));
     }
 }

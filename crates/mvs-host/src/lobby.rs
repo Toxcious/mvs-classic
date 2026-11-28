@@ -11,7 +11,7 @@ use mvs_protocol::names::clean_name;
 use mvs_protocol::online::{PmKind, QueuePlayer, SEED_MAX, app_of, compat_note, compat_of};
 use mvs_protocol::queue_rules::pick_bots;
 use mvs_protocol::roster::CHARACTERS;
-use mvs_protocol::setup::{MatchPlayerWire, MatchRulesWire, MatchSetupWire, team_count};
+use mvs_protocol::setup::{MatchPlayerWire, MatchRulesWire, MatchSetupWire, SpectatorWire, team_count};
 use mvs_protocol::version::PROTOCOL;
 use mvs_protocol::weather::Weather;
 use serde_json::{Map, Value};
@@ -71,8 +71,9 @@ fn bot_difficulty(m: &Map<String, Value>) -> i32 {
         .expect("clamped")
 }
 
-/// The lobby's match set-up on the wire (LobbyRules.matchSetup's MatchSetupWire).
-fn setup_wire(r: &LobbyRules) -> (MatchSetupWire, Vec<String>, Vec<String>) {
+/// The lobby's match set-up on the wire (LobbyRules.matchSetup's MatchSetupWire); `spectators` the ids of the
+/// lobby's spectators who watch it, in their order.
+fn setup_wire(r: &LobbyRules, spectators: &[String]) -> (MatchSetupWire, Vec<String>, Vec<String>) {
     let m = r.match_setup();
     let s = m.setup;
     let players = s
@@ -101,8 +102,11 @@ fn setup_wire(r: &LobbyRules) -> (MatchSetupWire, Vec<String>, Vec<String>) {
         local_play: None,
         mutators: (!s.mutators.is_empty()).then_some(s.mutators),
         wheel: s.wheel,
-        // (spectate: the lobby's spectators)
-        spectators: Vec::new(),
+        spectators: spectators
+            .iter()
+            .filter_map(|id| r.find(id))
+            .map(|p| SpectatorWire { account_id: p.account_id.clone(), username: p.username.clone() })
+            .collect(),
     };
     (setup, m.usernames, m.ids)
 }
@@ -218,10 +222,11 @@ impl Core {
         if !self.c(k).in_lobby {
             return;
         }
-        // (a member who leaves during the lobby's pre-match ends it for the others)
+        // (a member who leaves during the lobby's pre-match ends it for the others; a spectator only leaves it)
         if self.c(k).pm.is_some_and(|p| self.pms.get(&p).is_some_and(|p| p.lobby)) {
             self.leave_pre_match(k);
         }
+        self.leave_watch_pm(k);
         let id = self.c(k).id.clone();
         self.cm(k).in_lobby = false;
         let l = self.lobby_mut();
@@ -235,11 +240,15 @@ impl Core {
         self.lobby_state("left", None, None);
     }
 
+    /// A joiner invited as a spectator lands in the spectators, anyone else on a team.
     fn join_lobby(&mut self, k: ConnKey) -> bool {
         let c = self.c(k);
         let (id, name, icon) = (c.id.clone(), c.name.clone(), c.icon.clone());
+        let spectator = self.spectator_invites.contains(&id);
         let l = self.lobby_mut();
-        if !l.rules.add_player(&id, &name, &icon) {
+        let joined =
+            if spectator { l.rules.add_spectator(&id, &name, &icon) } else { l.rules.add_player(&id, &name, &icon) };
+        if !joined {
             return false;
         }
         l.members.insert(id, k);
@@ -419,7 +428,13 @@ impl Core {
         if !l {
             return self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::NoLobby, name: None });
         }
-        if self.lobby_ref().rules.get_available_player_slot_count() == 0 {
+        let r = &self.lobby_ref().rules;
+        let room = if self.spectator_invites.contains(&id) {
+            r.has_spectator_room()
+        } else {
+            r.get_available_player_slot_count() > 0
+        };
+        if !room {
             return self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::LobbyFull, name: None });
         }
         // (the port's own) only games of one compatibility id play together: the joiner is told, worded by the two
@@ -584,6 +599,7 @@ impl Core {
             self.cm(out).in_lobby = false;
             self.kicked.insert(id.clone());
             self.invited.shift_remove(&id);
+            self.spectator_invites.shift_remove(&id);
             self.send(out, &ServerMessage::LobbyKicked);
             self.event(HostEvent::Kicked(id));
         }
@@ -593,9 +609,11 @@ impl Core {
         }
     }
 
-    /// (the port's own) lobby.invite { id }: any member invited this id (the invite itself goes over the net
-    /// process's link): kept for the invitedOnly option. A kick takes the id off; a member's invite of a kicked id
-    /// lets it back (a kick is undone only by a deliberate invite).
+    /// (the port's own) lobby.invite { id, spectator }: any member invited this id (the invite itself goes over the
+    /// net process's link): kept for the invitedOnly option. A kick takes the id off; a member's invite of a kicked
+    /// id lets it back (a kick is undone only by a deliberate invite). `spectator` (InvitePlayerToCurrentCustomGameLobby's
+    /// IsSpectator): the id's join lands in the spectators; the latest invite of an id says which.
+    /// Unverified: the build's invite as a spectator is the backend's; which of two invites counts is the port's.
     pub(crate) fn on_lobby_invite(&mut self, k: ConnKey, m: &Map<String, Value>) {
         let id = text(m.get("id"), 65);
         if !self.c(k).in_lobby || self.lobby.is_none() || id.is_empty() || js_len(&id) > 64 {
@@ -603,6 +621,15 @@ impl Core {
         }
         self.kicked.shift_remove(&id);
         self.invite(&id);
+        if m.get("spectator") == Some(&Value::Bool(true)) {
+            self.spectator_invites.shift_remove(&id);
+            self.spectator_invites.insert(id);
+            if self.spectator_invites.len() > INVITED_MAX {
+                self.spectator_invites.shift_remove_index(0);
+            }
+        } else {
+            self.spectator_invites.shift_remove(&id);
+        }
     }
 
     pub(crate) fn on_lobby_promote(&mut self, k: ConnKey, m: &Map<String, Value>) {
@@ -640,6 +667,32 @@ impl Core {
         self.own_change(k, "teams", |r| r.join_team(&id, team));
     }
 
+    /// JoinSpectators: the sender leaves its team for the spectators (refused: a full spectator block).
+    pub(crate) fn on_lobby_join_spectators(&mut self, k: ConnKey) {
+        let c = self.c(k);
+        let Some(l) = self.lobby.as_ref().filter(|_| c.in_lobby) else { return };
+        if l.match_id.is_some() || l.pm.is_some() {
+            return;
+        }
+        let id = c.id.clone();
+        self.own_change(k, "teams", |r| {
+            r.join_spectators(&id);
+        });
+    }
+
+    /// JoinPlayers: the sender, a spectator, takes a player's place (refused: no team has room).
+    pub(crate) fn on_lobby_join_players(&mut self, k: ConnKey) {
+        let c = self.c(k);
+        let Some(l) = self.lobby.as_ref().filter(|_| c.in_lobby) else { return };
+        if l.match_id.is_some() || l.pm.is_some() {
+            return;
+        }
+        let id = c.id.clone();
+        self.own_change(k, "teams", |r| {
+            r.join_players(&id);
+        });
+    }
+
     /// StartMatch: the leader's, with no blocker standing and every member's lobby screen up. The players of the
     /// match are the lobby's in player-index order; each human is the peer of its slot. The match starts after its
     /// pre-match (pm.begin: the build's rematch-started event, PGI_MatchmakingHandler @40271; UI_PreMatch on the
@@ -651,6 +704,10 @@ impl Core {
     /// only the games know): the map is drawn from those of them the lobby has enabled, every enabled one when it is
     /// absent from a start of four or fewer; none left, or none sent for a bigger lobby (the leader's game judged a
     /// stale copy of the lobby), refuses the start.
+    /// The spectators are ready as the players are (NotAllPlayersReady); those whose lobby screen is up and who are
+    /// in nothing else watch the match, in the lobby's order (their watcher index); the others are left out of it.
+    /// None picks in the pre-match or is waited for there.
+    /// Unverified: the build's spectators are the backend's; who of them watches is the port's rule.
     pub(crate) fn on_lobby_start(&mut self, k: ConnKey, m: &Map<String, Value>) {
         // (the referee has no room for one more match: the relay's limit)
         if !self.leader_of(k) || !self.room() {
@@ -672,7 +729,14 @@ impl Core {
         if maps.is_empty() {
             return self.send(k, &ServerMessage::LobbyStartFailed);
         }
-        let (setup, usernames, ids) = setup_wire(r);
+        let free = |id: &String| {
+            l.up.contains(id)
+                && l.members.get(id).and_then(|p| self.clients.get(p)).is_some_and(|c| {
+                    c.pm.is_none() && c.match_id.is_none() && c.watch_pm.is_none() && c.watching.is_none()
+                })
+        };
+        let watching: Vec<String> = r.spectators.iter().map(|p| p.account_id.clone()).filter(free).collect();
+        let (setup, usernames, ids) = setup_wire(r, &watching);
         // (the sim's team count: a player's team is its slot modulo it, where the set-up names none)
         let teams = team_count(setup.team_style, ids.len());
         let rows: Vec<Option<LobbyPlayer>> = ids.iter().map(|id| r.find(id).cloned()).collect();
@@ -725,7 +789,7 @@ impl Core {
             l.members
                 .get(id)
                 .and_then(|&p| self.clients.get(&p))
-                .is_some_and(|c| c.pm.is_some() || c.match_id.is_some())
+                .is_some_and(|c| c.pm.is_some() || c.match_id.is_some() || c.watch_pm.is_some() || c.watching.is_some())
         });
         if busy {
             return self.send(k, &ServerMessage::LobbyStartFailed);
@@ -748,7 +812,15 @@ impl Core {
         let team_style = base.team_style;
         // (Deviation, the backend's rule is not in the build: any of the enabled maps, each as likely; told at pm.all,
         // the build's reveal)
+        let watchers: Vec<ConnKey> =
+            watching.iter().filter_map(|id| self.lobby_ref().members.get(id).copied()).collect();
         let pm = self.new_pre_match(PmKind::Lobby, None, true, team_style, Some(&maps), players, base, &peers, None);
+        self.pm_mut(pm).watchers = watchers.iter().copied().map(Some).collect();
+        for (i, &w) in watchers.iter().enumerate() {
+            let c = self.cm(w);
+            c.watch_pm = Some(pm);
+            c.watcher = u32::try_from(i).expect("a watcher index");
+        }
         // (the port's own) the leader's weather pick of the drawn map, told at match.start
         let weather = self.lobby_ref().rules.weather_of(&self.pm(pm).map);
         self.pm_mut(pm).weather = weather;

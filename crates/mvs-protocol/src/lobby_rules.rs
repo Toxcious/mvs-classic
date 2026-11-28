@@ -5,6 +5,13 @@
 //! ones here are the port's. The start blockers are the build's (getStartMatchBlockers).
 //!
 //! `LobbyData` is the lobby as it travels from the host core to its members (lobby.state).
+//!
+//! The spectators (the build's TeamIndex 4, the custom lobby's spectator block) are humans beside the two teams: no
+//! slot of the match, ready as a player is (NotAllPlayersReady counts every team's humans, team 4's too: exe
+//! 1410c5c20), at most `MAX_SPECTATORS`.
+//! Unverified: the moves between a team and the spectators (WBP_CustomGame JoinSpectators / JoinPlayers) call the
+//! backend, whose rules are not in the build: here a spectator is never a bot, a full team or a full spectator block
+//! refuses the move, the leader may be a spectator, and a move keeps the mover's ready.
 
 use serde::{Deserialize, Serialize};
 
@@ -370,6 +377,19 @@ pub fn bot_name(character: &str) -> String {
     }
 }
 
+/// A human's lobby row.
+fn human_row(account_id: &str, username: &str, icon: &str) -> LobbyPlayer {
+    LobbyPlayer {
+        account_id: account_id.to_string(),
+        username: username.to_string(),
+        is_bot: false,
+        character: String::new(),
+        skin: String::new(),
+        difficulty: 0,
+        icon: icon.to_string(),
+    }
+}
+
 /// A player of the set-up the lobby starts (MatchSetupWire's player: a bot's difficulty, an optional character,
 /// no perks yet).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -485,6 +505,9 @@ pub struct LobbyData {
     pub map_weathers: Vec<Weather>,
     pub leader_id: String,
     pub teams: Vec<Vec<LobbyPlayer>>,
+    /// The spectators, in the order they came (none: absent).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spectators: Vec<LobbyPlayer>,
     pub ready: Vec<String>,
     pub options: LobbyOptions,
 }
@@ -509,6 +532,7 @@ impl LobbyRules {
             map_weathers: self.map_weathers.clone(),
             leader_id: self.leader_id.clone(),
             teams: self.teams.to_vec(),
+            spectators: self.spectators.clone(),
             ready: self.ready.clone(),
             options: self.options,
         }
@@ -526,6 +550,7 @@ impl LobbyRules {
         self.leader_id = d.leader_id.clone();
         let mut teams = d.teams.iter().cloned();
         self.teams = [teams.next().unwrap_or_default(), teams.next().unwrap_or_default()];
+        self.spectators = d.spectators.clone();
         self.ready = d.ready.clone();
         self.options = d.options;
     }
@@ -539,12 +564,27 @@ impl LobbyRules {
         self.teams[0].len() + self.teams[1].len()
     }
 
+    /// A member's row: a player's or a spectator's.
     pub fn find(&self, account_id: &str) -> Option<&LobbyPlayer> {
-        self.teams.iter().flatten().find(|p| p.account_id == account_id)
+        self.teams.iter().flatten().chain(&self.spectators).find(|p| p.account_id == account_id)
     }
 
     pub fn find_mut(&mut self, account_id: &str) -> Option<&mut LobbyPlayer> {
-        self.teams.iter_mut().flatten().find(|p| p.account_id == account_id)
+        self.teams.iter_mut().flatten().chain(&mut self.spectators).find(|p| p.account_id == account_id)
+    }
+
+    /// A player's row (a team's; never a spectator's).
+    pub fn find_player(&self, account_id: &str) -> Option<&LobbyPlayer> {
+        self.teams.iter().flatten().find(|p| p.account_id == account_id)
+    }
+
+    pub fn is_spectator(&self, account_id: &str) -> bool {
+        self.spectators.iter().any(|p| p.account_id == account_id)
+    }
+
+    /// Room for one more spectator.
+    pub fn has_spectator_room(&self) -> bool {
+        self.spectators.len() < MAX_SPECTATORS
     }
 
     /// Players a team takes; ffa: the lobby's total.
@@ -621,24 +661,64 @@ impl LobbyRules {
         });
     }
 
-    /// A human joins: false when the lobby is full. `icon`: their profile icon's asset name ('' none).
+    /// A human joins: false when the lobby is full. `icon`: their profile icon's asset name ('' none). A member
+    /// already in it (a player or a spectator) stays where they are.
     pub fn add_player(&mut self, account_id: &str, username: &str, icon: &str) -> bool {
         if self.find(account_id).is_some() {
             return true;
         }
         let Some(team) = self.get_available_team_index() else { return false };
-        self.teams[team].push(LobbyPlayer {
-            account_id: account_id.to_string(),
-            username: username.to_string(),
-            is_bot: false,
-            character: String::new(),
-            skin: String::new(),
-            difficulty: 0,
-            icon: icon.to_string(),
-        });
+        self.teams[team].push(human_row(account_id, username, icon));
         if self.leader_id.is_empty() {
             self.leader_id = account_id.to_string();
         }
+        true
+    }
+
+    /// A human joins as a spectator (an invite as a spectator): false when the spectators are full. A member already
+    /// in the lobby stays where they are.
+    pub fn add_spectator(&mut self, account_id: &str, username: &str, icon: &str) -> bool {
+        if self.find(account_id).is_some() {
+            return true;
+        }
+        if !self.has_spectator_room() {
+            return false;
+        }
+        self.spectators.push(human_row(account_id, username, icon));
+        if self.leader_id.is_empty() {
+            self.leader_id = account_id.to_string();
+        }
+        true
+    }
+
+    /// JoinSpectators: a human player becomes a spectator. False, nothing moved: not a human player, or the
+    /// spectators are full.
+    pub fn join_spectators(&mut self, account_id: &str) -> bool {
+        if !self.has_spectator_room() {
+            return false;
+        }
+        let Some((t, at)) =
+            self.teams.iter().enumerate().find_map(|(t, team)| {
+                team.iter().position(|p| p.account_id == account_id && !p.is_bot).map(|at| (t, at))
+            })
+        else {
+            return false;
+        };
+        let p = self.teams[t].remove(at);
+        self.spectators.push(p);
+        true
+    }
+
+    /// JoinPlayers: a spectator takes a player's place, on the team a joiner would (GetAvailableTeamIndex). False,
+    /// nothing moved: not a spectator, or no team has room.
+    pub fn join_players(&mut self, account_id: &str) -> bool {
+        let Some(at) = self.spectators.iter().position(|p| p.account_id == account_id) else { return false };
+        let Some(team) = self.get_available_team_index() else { return false };
+        if self.team_style == LobbyStyle::Versus && self.teams[team].len() >= self.cap() {
+            return false;
+        }
+        let p = self.spectators.remove(at);
+        self.teams[team].push(p);
         true
     }
 
@@ -653,7 +733,8 @@ impl LobbyRules {
         }
     }
 
-    /// Kick and leave. When the leader goes the first human left leads.
+    /// Kick and leave, a player or a spectator. When the leader goes the first human player left leads, else the
+    /// first spectator.
     pub fn remove_player(&mut self, account_id: &str) -> Option<LobbyPlayer> {
         let mut gone = None;
         for team in &mut self.teams {
@@ -661,10 +742,13 @@ impl LobbyRules {
                 gone = Some(team.remove(at));
             }
         }
+        if let Some(at) = self.spectators.iter().position(|p| p.account_id == account_id) {
+            gone = Some(self.spectators.remove(at));
+        }
         self.ready.retain(|id| id != account_id);
         if account_id == self.leader_id {
-            self.leader_id =
-                self.players().into_iter().find(|p| !p.is_bot).map(|p| p.account_id.clone()).unwrap_or_default();
+            let next = self.players().into_iter().find(|p| !p.is_bot).or_else(|| self.spectators.first());
+            self.leader_id = next.map(|p| p.account_id.clone()).unwrap_or_default();
         }
         gone
     }
@@ -688,7 +772,8 @@ impl LobbyRules {
         }
     }
 
-    /// (the port's own) A human who is not the leader presses READY or takes it back.
+    /// (the port's own) A human member who is not the leader (a player or a spectator) presses READY or takes it
+    /// back.
     pub fn set_ready(&mut self, account_id: &str, on: bool) {
         match self.find(account_id) {
             Some(p) if !p.is_bot && account_id != self.leader_id => {}
@@ -749,9 +834,10 @@ impl LobbyRules {
     ///                       every other style (@1410c5ebd..5ed8)
     ///   TooManyPlayers      players > the same number (@1410c5fa5..5fb1)
     ///   UnbalancedTeams     not Free For All, and the teams differ in size (@1410c5dd0..6074)
-    ///   TooManySpectators   more than 4 (no spectators here)
+    ///   TooManySpectators   more than MAX_SPECTATORS team-4 members, whether or not the player checks ran
     ///   NoMapsSelected      no enabled map (@1410c61c3)
-    ///   NotAllPlayersReady  the ready count differs from the count of players that are not bots (@1410c6290..6369)
+    ///   NotAllPlayersReady  the ready count differs from the count of every team's members that are not bots
+    ///                       (@1410c6290..6369), the spectators' team 4 among them
     ///   YouAreNotTheLeader  (the widget asks for the leader only)
     ///
     /// Deviation: Versus (the port's own style) takes any split of up to 4 a team: NotEnoughPlayers while a team is
@@ -778,10 +864,14 @@ impl LobbyRules {
                 }
             }
         }
+        if self.spectators.len() > MAX_SPECTATORS {
+            out.push(BLOCKER_TOO_MANY_SPECTATORS);
+        }
         if self.enabled_maps.is_empty() {
             out.push(BLOCKER_NO_MAPS);
         }
-        if self.ready.len() != self.players().iter().filter(|p| !p.is_bot).count() {
+        let humans = self.players().iter().filter(|p| !p.is_bot).count() + self.spectators.len();
+        if self.ready.len() != humans {
             out.push(BLOCKER_NOT_READY);
         }
         out
@@ -1214,6 +1304,105 @@ mod tests {
         assert_eq!(r.leader_id, "b");
         assert_eq!(r.ready, vec!["b"]);
         assert!(!r.promote_new_leader("local"));
+    }
+
+    /// A lobby of the leader and `n` more humans, each ready.
+    fn humans(n: usize) -> LobbyRules {
+        let mut r = lobby();
+        for i in 0..n {
+            let id = format!("h{i}");
+            assert!(r.add_player(&id, &id, ""));
+            r.set_ready(&id, true);
+        }
+        r
+    }
+
+    #[test]
+    fn a_human_moves_between_a_team_and_the_spectators() {
+        let mut r = humans(2);
+        r.add_bot(1, "finn", "", 3);
+        assert!(r.join_spectators("h0"));
+        assert!(r.is_spectator("h0"));
+        assert!(r.find_player("h0").is_none());
+        assert_eq!(r.find("h0").map(|p| p.username.as_str()), Some("h0"));
+        assert!(r.ready.contains(&"h0".to_string()), "a move keeps the ready");
+        assert!(!r.join_spectators("h0"), "already one");
+        assert!(!r.join_spectators("bot-1"), "a bot is never a spectator");
+        // a spectator is waited for as a player (NotAllPlayersReady counts team 4)
+        r.set_ready("h0", false);
+        assert_eq!(r.get_start_match_blockers(), vec![BLOCKER_NOT_READY]);
+        r.set_ready("h0", true);
+        assert!(r.can_start_match(), "{:?}", r.get_start_match_blockers());
+        assert_eq!(r.match_setup().ids.len(), 3, "a spectator has no slot");
+        // back to the players: the smaller team
+        assert!(r.join_players("h0"));
+        assert!(!r.is_spectator("h0"));
+        assert_eq!(r.player_count(), 4);
+        assert!(!r.join_players("h0"), "not a spectator");
+        assert!(r.can_start_match(), "back as a player, still ready");
+    }
+
+    #[test]
+    fn a_full_team_and_a_full_block_refuse_the_move() {
+        // 4v4 full: a spectator stays one
+        let mut r = versus(4, 4);
+        assert!(r.add_spectator("s", "S", ""));
+        assert!(!r.join_players("s"));
+        assert!(r.is_spectator("s"));
+        // four spectators: a fifth is refused, by a join or by a move
+        let mut r = humans(5);
+        for i in 0..4 {
+            assert!(r.join_spectators(&format!("h{i}")));
+        }
+        assert!(!r.has_spectator_room());
+        assert!(!r.join_spectators("h4"));
+        assert!(!r.add_spectator("late", "Late", ""));
+        assert!(r.add_spectator("h0", "h0", ""), "a member stays where they are");
+        assert_eq!(r.spectators.len(), MAX_SPECTATORS);
+    }
+
+    #[test]
+    fn too_many_spectators_blocks_in_the_builds_order() {
+        let mut r = versus(1, 0);
+        // (more than the joins allow: a lobby loaded so)
+        for i in 0..=MAX_SPECTATORS {
+            let id = format!("s{i}");
+            r.spectators.push(human_row(&id, "S", ""));
+            r.ready.push(id);
+        }
+        r.set_maps(&[]);
+        assert_eq!(
+            r.get_start_match_blockers(),
+            vec![BLOCKER_NOT_ENOUGH, BLOCKER_TOO_MANY_SPECTATORS, BLOCKER_NO_MAPS],
+            "after the team checks, before the maps"
+        );
+        r.spectators.pop();
+        assert!(!r.get_start_match_blockers().contains(&BLOCKER_TOO_MANY_SPECTATORS));
+    }
+
+    #[test]
+    fn a_spectator_is_kicked_promoted_and_travels() {
+        let mut r = humans(1);
+        assert!(r.add_spectator("s", "S", "icon_a"));
+        assert!(r.set_icon("s", "icon_b"));
+        assert!(r.promote_new_leader("s"));
+        assert_eq!(r.leader_id, "s");
+        let mut back = LobbyRules::new();
+        back.load(&r.data());
+        assert_eq!(back.spectators, r.spectators);
+        assert_eq!(serde_json::to_value(r.data()).unwrap()["spectators"][0]["accountId"], "s");
+        // the spectator leader leaves: the first human player leads
+        assert_eq!(r.remove_player("s").map(|p| p.account_id), Some("s".into()));
+        assert!(r.spectators.is_empty());
+        assert_eq!(r.leader_id, "local");
+        // none: absent on the wire
+        assert!(serde_json::to_value(r.data()).unwrap().get("spectators").is_none());
+        // the last player leaves a spectator: it leads
+        let mut r = LobbyRules::new();
+        r.add_player("a", "A", "");
+        r.add_spectator("s", "S", "");
+        r.remove_player("a");
+        assert_eq!(r.leader_id, "s");
     }
 
     #[test]

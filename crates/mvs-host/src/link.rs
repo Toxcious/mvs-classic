@@ -56,7 +56,8 @@ pub trait MatchReferee: Send {
     fn left(&mut self, match_id: u32, slot: u32);
     /// The match is over for the core.
     fn end(&mut self, match_id: u32);
-    /// A spectator left the match or its link dropped: the referee sends that watcher nothing more.
+    /// A spectator of the match left it (or its link is gone): `watcher` its index in `RefereeStart::watchers`; the
+    /// referee sends that watcher nothing more.
     fn watcher_left(&mut self, match_id: u32, watcher: u32) {
         let _ = (match_id, watcher);
     }

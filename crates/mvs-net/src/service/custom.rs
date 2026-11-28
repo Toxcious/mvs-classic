@@ -24,7 +24,7 @@ use crate::service::hosting::{GuestNote, Guesting, Hosting, HostingEvent};
 use crate::service::page::{PageId, Timers};
 use crate::service::path::{self, PathSide, hello_text};
 use crate::service::session::{SessionBase, Via};
-use crate::service::{CUSTOM_BUCKET, CUSTOM_MAX, LIST_GAP_MS, LIST_RETRY_MS, NetService, OwnKind, limited, lock};
+use crate::service::{CUSTOM_BUCKET, CUSTOM_MEMBERS, LIST_GAP_MS, LIST_RETRY_MS, NetService, OwnKind, limited, lock};
 
 /// Why a session ends whose lobby could not be made: Limited for the backend's rate.
 pub(crate) fn make_why(e: &str) -> ClosedWhy {
@@ -135,7 +135,7 @@ impl HostSession {
 
     fn create(&mut self, svc: &mut NetService) {
         let Some(b) = self.base.via.and_then(|v| svc.backend(v)) else { return };
-        self.creating = Some(lock(&b).create_lobby(CUSTOM_BUCKET, CUSTOM_MAX, None));
+        self.creating = Some(lock(&b).create_lobby(CUSTOM_BUCKET, CUSTOM_MEMBERS, None));
     }
 
     /// The lobby is made: its code, the host core, the page's own link.

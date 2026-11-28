@@ -530,6 +530,7 @@ pub const STATUS_1V1: &str = "In a 1v1 Match";
 pub const STATUS_2V2: &str = "In a 2v2 Match";
 pub const STATUS_FFA: &str = "In a Free-for-all Match";
 pub const STATUS_MATCH: &str = "In a Match";
+pub const STATUS_SPECTATING: &str = "Spectating a Match";
 
 // The stage select screen (the port's own; menu/screens/stage_select). A stage's name is its MapData's display name
 // from the player's text; these are the screen's own words.

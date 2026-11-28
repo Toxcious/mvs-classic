@@ -259,9 +259,14 @@ pub struct PmBegin {
     pub team_style: u8,
     pub map: String,
     pub players: Vec<QueuePlayer>,
+    /// The receiver's slot; a spectator's: `crate::match_wire::MAX_SLOTS` (past every slot).
     pub me: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rematch: Option<PmRematch>,
+    /// (the port's own) A spectator's pre-match: its watcher index (`MatchSetupWire::spectators`); it picks nothing
+    /// and is not waited for. Absent: a player's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watcher: Option<u32>,
 }
 
 /// match.start of a pre-match (`match_id` its id). A bot's slot in `setup` has no ring-out or banner and its `perks`
@@ -272,6 +277,7 @@ pub struct PmBegin {
 pub struct MatchStartMsg<S> {
     pub seed: u32,
     pub setup: S,
+    /// The receiver's slot; a spectator's: `crate::match_wire::MAX_SLOTS` (it has none).
     pub slot: u32,
     pub usernames: Vec<String>,
     pub map: String,
@@ -287,6 +293,10 @@ pub struct MatchStartMsg<S> {
     /// resolves to (each game resolves Random from the match's seed). Absent: Default (a queue's, an older core's).
     #[serde(default, skip_serializing_if = "no_weather")]
     pub weather: Option<Weather>,
+    /// (the port's own) A spectator's match.start: its watcher index, `setup.spectators`' index of it, the one its
+    /// watch acknowledgements carry (`crate::match_wire::MSG_WATCH_ACK`). Absent: a player's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watcher: Option<u32>,
 }
 
 fn no_weather(w: &Option<Weather>) -> bool {
@@ -332,11 +342,14 @@ mod tests {
             players: vec![],
             me: 0,
             rematch: None,
+            watcher: None,
         };
         assert_eq!(
             serde_json::to_string(&b).unwrap(),
             r#"{"id":"p","kind":"lobby","mode":null,"teamStyle":1,"map":"","players":[],"me":0}"#
         );
+        let w = PmBegin { me: 8, watcher: Some(1), ..b };
+        assert!(serde_json::to_string(&w).unwrap().ends_with(r#""me":8,"watcher":1}"#));
         assert_eq!(serde_json::to_string(&QueueMode::OneVOne).unwrap(), r#""1v1""#);
     }
 
@@ -353,6 +366,7 @@ mod tests {
             match_id: None,
             perks: None,
             weather,
+            watcher: None,
         };
         let t = r#"{"seed":1,"setup":0,"slot":0,"usernames":[],"map":"map_a"}"#;
         assert_eq!(serde_json::to_string(&start(None)).unwrap(), t);

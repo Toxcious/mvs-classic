@@ -614,7 +614,7 @@ impl NetLobby {
     }
     /// (the port's own) the keeper lets an invited id in while the lobby's invitedOnly option is on.
     pub fn invite(&mut self, id: &str) {
-        self.send(ClientMessage::LobbyInvite { id: id.to_string() });
+        self.send(ClientMessage::LobbyInvite { id: id.to_string(), spectator: false });
         if self.session.is_some() {
             self.out.push(OnlineCmd::Invite { to: id.to_string() });
         }

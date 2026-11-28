@@ -1061,7 +1061,11 @@ impl OnlineHub {
             // match's end for all
             ServerMessage::PmBegin(b) => {
                 self.playing = true;
-                self.playing_as = match_status(b.mode, b.team_style, b.players.len());
+                self.playing_as = if b.watcher.is_some() {
+                    PresenceStatus::Spectating
+                } else {
+                    match_status(b.mode, b.team_style, b.players.len())
+                };
                 let met: Vec<MetPlayer> = b
                     .players
                     .iter()

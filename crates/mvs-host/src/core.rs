@@ -132,6 +132,12 @@ pub(crate) struct Client {
     pub match_id: Option<MatchId>,
     pub slot: i32,
     pub loaded: bool,
+    /// a spectator's lobby pre-match (pm.begin to match.start): it picks nothing and is not waited for
+    pub watch_pm: Option<PmId>,
+    /// the match it watches as a spectator (match.start to its leave or the match's end), at `watcher`
+    pub watching: Option<MatchId>,
+    /// its watcher index in the match it watches or the pre-match it waits in (`MatchSetupWire::spectators`)
+    pub watcher: u32,
     // the budgets of what it sends (the limits above)
     pub text: Bucket,
     pub join: Bucket,
@@ -156,12 +162,14 @@ pub(crate) struct Client {
     pub direct: Option<bool>,
 }
 
-/// A match in play: its peers by fighter slot. From match.go on each peer's packets go to the match's referee, which
+/// A match in play: its peers by fighter slot, its spectators by watcher index. From match.go on each peer's packets go to the match's referee, which
 /// rules every human's stream and sends the ruled streams to every peer.
 /// local (the port's rule): a match with one human in it, the rest bots. Its game plays it by itself (no gate, no
 /// packets); the core only keeps the lobby and the player as in a match until match.leave.
 pub(crate) struct Match {
     pub peers: Vec<ConnKey>,
+    /// its spectators by watcher index (None: that one left); they hold up neither its gate nor its end
+    pub watchers: Vec<Option<ConnKey>>,
     pub local: bool,
     pub going: bool,
     /// the clock's time of the go
@@ -280,6 +288,8 @@ pub(crate) struct PreMatch {
     pub setup: MatchSetupWire,
     /// the humans still in it, each at its slot
     pub humans: Vec<ConnKey>,
+    /// a lobby's: its spectators still in it, by watcher index (None: that one left)
+    pub watchers: Vec<Option<ConnKey>>,
     pub phase: PmPhase,
     /// pm.begin was sent: a leave is told pm.end (the queue's first pre-match: queue.state off)
     pub begun: bool,
@@ -353,6 +363,9 @@ pub struct Core {
     pub(crate) kicked: IndexSet<String>,
     /// the ids its members invited (lobby.invite), in the order they were: let in while its invitedOnly option is on
     pub(crate) invited: IndexSet<String>,
+    /// the invited ids whose invite was as a spectator (lobby.invite `spectator`): their join lands in the
+    /// spectators
+    pub(crate) spectator_invites: IndexSet<String>,
     /// the records to be, by id; `recording` those whose results may still come
     pub(crate) played: IndexMap<PlayedId, Played>,
     pub(crate) recording: IndexSet<PlayedId>,
@@ -489,6 +502,7 @@ impl Core {
             lobby: None,
             kicked: IndexSet::new(),
             invited: IndexSet::new(),
+            spectator_invites: IndexSet::new(),
             played: IndexMap::new(),
             recording: IndexSet::new(),
             played_ids: 0,
@@ -549,6 +563,9 @@ impl Core {
             match_id: None,
             slot: -1,
             loaded: false,
+            watch_pm: None,
+            watching: None,
+            watcher: 0,
             text: Bucket::new(TEXT_PER_SEC, TEXT_BURST, now),
             join: Bucket::new(JOIN_PER_SEC, JOIN_BURST, now),
             profile: Bucket::new(PROFILE_PER_SEC, PROFILE_BURST, now),
@@ -658,7 +675,11 @@ impl Core {
             .map(|c| PlayerInfo {
                 id: c.id.clone(),
                 name: c.name.clone(),
-                busy: c.match_id.is_some() || c.queued.is_some() || c.pm.is_some(),
+                busy: c.match_id.is_some()
+                    || c.queued.is_some()
+                    || c.pm.is_some()
+                    || c.watch_pm.is_some()
+                    || c.watching.is_some(),
             })
             .collect()
     }
@@ -851,6 +872,7 @@ impl Core {
         self.leave_pre_match(k);
         self.leave_lobby(k);
         self.leave_match(k, mvs_protocol::messages::LeftWhy::Disconnected);
+        self.leave_watch(k);
         self.drop_asks(&id);
         if !self.open && id == self.host {
             self.end_session(HostWhy::HostLeft);
@@ -971,6 +993,8 @@ impl Core {
             "lobby.promoteNewLeader" => self.on_lobby_promote(k, m),
             "lobby.setReady" => self.on_lobby_set_ready(k, m),
             "lobby.joinTeam" => self.on_lobby_join_team(k, m),
+            "lobby.joinSpectators" => self.on_lobby_join_spectators(k),
+            "lobby.joinPlayers" => self.on_lobby_join_players(k),
             "lobby.startMatch" => self.on_lobby_start(k, m),
             "queue.join" => self.on_queue_join(k, m),
             "queue.cancel" => self.on_queue_cancel(k),
@@ -994,7 +1018,7 @@ impl Core {
 }
 
 /// The message types the core answers (the handlers).
-const HANDLERS: [&str; 38] = [
+const HANDLERS: [&str; 40] = [
     "hello",
     "ping",
     "profile.icon",
@@ -1016,6 +1040,8 @@ const HANDLERS: [&str; 38] = [
     "lobby.promoteNewLeader",
     "lobby.setReady",
     "lobby.joinTeam",
+    "lobby.joinSpectators",
+    "lobby.joinPlayers",
     "lobby.startMatch",
     "queue.join",
     "queue.cancel",

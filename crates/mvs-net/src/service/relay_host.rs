@@ -37,7 +37,9 @@ use crate::service::page::{PageId, Timers};
 use crate::service::party::{PartyNote, SessionNote};
 use crate::service::path::{self, PathSide, hello_text, round_ms, with_keys};
 use crate::service::session::{SessionBase, Via};
-use crate::service::{CUSTOM_BUCKET, CUSTOM_MAX, LIST_GAP_MS, LIST_RETRY_MS, NetService, OwnKind, lock};
+use crate::service::{
+    CUSTOM_BUCKET, CUSTOM_MAX, CUSTOM_MEMBERS, LIST_GAP_MS, LIST_RETRY_MS, NetService, OwnKind, lock,
+};
 
 /// What the queue's session knows of the page's place in the core's queue.
 #[derive(Default)]
@@ -225,7 +227,7 @@ impl RelayHosted {
 
     fn create(&mut self, svc: &mut NetService, now: f64) {
         let Some(b) = self.base.via.and_then(|v| svc.backend(v)) else { return };
-        let ask = lock(&b).host_lobby(CUSTOM_BUCKET, CUSTOM_MAX, None);
+        let ask = lock(&b).host_lobby(CUSTOM_BUCKET, CUSTOM_MEMBERS, None);
         match ask {
             Some(a) => self.custom.creating = Some(a),
             None => {
@@ -682,7 +684,7 @@ impl RelayHosted {
 fn start_direct(s: &mut RelayHosted, o: &LanOptions) {
     let d = begin_host(DirectHostOptions {
         key_file: o.direct.key_file.clone(),
-        max: CUSTOM_MAX,
+        max: CUSTOM_MEMBERS,
         join_within_ms: None,
         port: o.port,
         loopback: o.direct.loopback,

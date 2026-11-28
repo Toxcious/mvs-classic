@@ -439,6 +439,7 @@ fn the_chat_sends_in_the_lobby_come_back_to_after_a_match() {
         players: Vec::new(),
         me: 0,
         rematch: None,
+        watcher: None,
     };
     l.screen.view.session.online.events = vec![OnlineEvent::Server(Box::new(ServerMessage::PmBegin(pm)))];
     l.frames(90, &[]);

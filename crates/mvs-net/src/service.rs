@@ -75,6 +75,10 @@ pub const CUSTOM_BUCKET: &str = "mvs:custom";
 /// A custom lobby's places (`lobby_rules::MAX_LOBBY_PLAYERS`: a Versus of 4v4, a Free For All of eight).
 pub const CUSTOM_MAX: u32 = 8;
 const _: () = assert!(CUSTOM_MAX as usize == mvs_protocol::lobby_rules::MAX_LOBBY_PLAYERS);
+/// A custom lobby's members at the most, its players' places and its spectators' (`lobby_rules::MAX_SPECTATORS`):
+/// the size of the backend's lobby (Epic, a relay's, the LAN listener's).
+pub const CUSTOM_MEMBERS: u32 = CUSTOM_MAX + 4;
+const _: () = assert!(CUSTOM_MEMBERS as usize == CUSTOM_MAX as usize + mvs_protocol::lobby_rules::MAX_SPECTATORS);
 /// With LAN on, the LAN lobbies are listened for from a browse until this long after the last one (the browser's own
 /// refresh, every 15 s, keeps it open while it is up). Unverified: the port's own number.
 pub const BROWSE_LISTEN_MS: f64 = 30000.0;

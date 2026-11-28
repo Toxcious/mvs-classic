@@ -68,6 +68,7 @@ pub fn status_words(s: PresenceStatus) -> &'static str {
         PresenceStatus::TwoVTwo => t::STATUS_2V2,
         PresenceStatus::Ffa => t::STATUS_FFA,
         PresenceStatus::Match => t::STATUS_MATCH,
+        PresenceStatus::Spectating => t::STATUS_SPECTATING,
     }
 }
 

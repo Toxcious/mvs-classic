@@ -520,6 +520,7 @@ mod tests {
                     vec![],
                 ]),
                 weather: Some(mvs_protocol::weather::Weather::Snow),
+                watcher: None,
             })
         };
         pm.take(&start("other"), &t);

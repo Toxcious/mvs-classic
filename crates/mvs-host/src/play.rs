@@ -32,11 +32,14 @@ impl Core {
 
     /// A match starts on its peers: `match_id` the pre-match's id and `perks` its perks by slot (match.start names the
     /// match; a match with one human is local). `set`: a queue match's record, whose result the match's end waits
-    /// for. `weather` (the port's own): a lobby match's weather pick, sent where it is not Default.
+    /// for. `weather` (the port's own): a lobby match's weather pick, sent where it is not Default. `watchers`: a
+    /// lobby match's spectators by watcher index (`setup.spectators`; None one that left), each told match.start with
+    /// its watcher index in place of a slot; a match they watch is never local (it goes through the referee).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_match(
         &mut self,
         peers: &[ConnKey],
+        watchers: &[Option<ConnKey>],
         setup: MatchSetupWire,
         usernames: Vec<String>,
         lobby: bool,
@@ -47,7 +50,7 @@ impl Core {
         set: Option<PmId>,
         weather: mvs_protocol::weather::Weather,
     ) -> MatchId {
-        let local = peers.len() == 1;
+        let local = peers.len() == 1 && watchers.iter().all(Option::is_none);
         let count = mvs_protocol::setup::team_count(setup.team_style, setup.players.len());
         let teams = setup
             .players
@@ -61,6 +64,7 @@ impl Core {
             id,
             Match {
                 peers: peers.to_vec(),
+                watchers: watchers.to_vec(),
                 local,
                 going: false,
                 go_at: 0.0,
@@ -98,6 +102,29 @@ impl Core {
                 match_id: Some(match_id.clone()),
                 perks: Some(perks.clone()),
                 weather: (!weather.is_default()).then_some(weather),
+                watcher: None,
+            };
+            self.send(k, &ServerMessage::MatchStart(msg));
+        }
+        let no_slot = u32::try_from(mvs_protocol::match_wire::MAX_SLOTS).expect("a slot count");
+        for (i, k) in watchers.iter().enumerate() {
+            let Some(k) = *k else { continue };
+            let watcher = u32::try_from(i).expect("a watcher index");
+            let c = self.cm(k);
+            c.watching = Some(id);
+            c.watcher = watcher;
+            let msg = MatchStartMsg {
+                seed,
+                setup: setup.clone(),
+                slot: no_slot,
+                usernames: usernames.clone(),
+                map: map.clone(),
+                map_pick,
+                local: None,
+                match_id: Some(match_id.clone()),
+                perks: Some(perks.clone()),
+                weather: (!weather.is_default()).then_some(weather),
+                watcher: Some(watcher),
             };
             self.send(k, &ServerMessage::MatchStart(msg));
         }
@@ -197,12 +224,58 @@ impl Core {
         for p in self.match_ref(m).peers.clone() {
             self.send(p, &ServerMessage::MatchLeft { slot, why, tick: 0 });
         }
+        for w in self.watchers_of(m) {
+            self.send(w, &ServerMessage::MatchLeft { slot, why, tick: 0 });
+        }
+        // (no player left: the match is over for its spectators)
+        if empty {
+            self.end_watch(m, why);
+        }
         // (a queue match is over for the core: its result is waited for)
         if empty && let Some(pm) = self.match_ref(m).pm {
             self.match_over(pm);
         }
         if referee_gone {
             self.end_match_spared(m, LeftWhy::Disconnected, true);
+        }
+    }
+
+    /// The spectators still watching a match.
+    fn watchers_of(&self, m: MatchId) -> Vec<ConnKey> {
+        self.matches.get(&m).map(|mt| mt.watchers.iter().flatten().copied().collect()).unwrap_or_default()
+    }
+
+    /// The match is over for its spectators: each is told (match.left, slot -1) and watches nothing more.
+    fn end_watch(&mut self, m: MatchId, why: LeftWhy) {
+        let Some(mt) = self.matches.get_mut(&m) else { return };
+        let watchers: Vec<ConnKey> = std::mem::take(&mut mt.watchers).into_iter().flatten().collect();
+        for w in watchers {
+            if self.clients.get(&w).is_some_and(|c| c.watching == Some(m)) {
+                self.cm(w).watching = None;
+                self.send(w, &ServerMessage::MatchLeft { slot: -1, why, tick: 0 });
+            }
+        }
+    }
+
+    /// A spectator leaves the match it watches (match.leave, a lost link): the referee is told, nobody else.
+    /// Unverified: a match an app referees (`by`) is not told (no ref.* message for it): its referee drops the
+    /// watcher once it hears nothing from it (`referee::RefereeOut::watcher_gone`).
+    pub(crate) fn leave_watch(&mut self, k: ConnKey) {
+        let Some(m) = self.c(k).watching else { return };
+        let i = self.c(k).watcher;
+        self.cm(k).watching = None;
+        let Some(mt) = self.matches.get_mut(&m) else { return };
+        if let Some(w) = mt.watchers.get_mut(usize::try_from(i).expect("a watcher index")) {
+            *w = None;
+        }
+        let (refereed, by) = (mt.refereed, mt.by);
+        let line = format!("match watch left {}", self.c(k).name);
+        self.log(&line);
+        if refereed
+            && by.is_none()
+            && let Some(r) = self.referee.as_mut()
+        {
+            r.watcher_left(m, i);
         }
     }
 
@@ -298,6 +371,7 @@ impl Core {
         }
         self.stop_timers(m);
         self.unreferee(m);
+        self.end_watch(m, why);
         let peers = std::mem::take(&mut self.match_mut(m).peers);
         for &p in &peers {
             self.cm(p).match_id = None;
@@ -379,6 +453,10 @@ impl Core {
         let mut referee = self.host.clone();
         // (the set-up's slots, its bots' among them: one team each)
         let slots = u32::try_from(self.match_ref(m).teams.len()).expect("a match's slot count");
+        // (its spectators by watcher index: one that left is '' on the referee's list)
+        let watchers = self.match_ref(m).watchers.clone();
+        let watcher_ids: Vec<String> =
+            watchers.iter().map(|w| w.map(|k| self.c(k).id.clone()).unwrap_or_default()).collect();
         if let Some(chosen) = by {
             let b = chosen.key;
             let mt = self.match_mut(m);
@@ -395,7 +473,15 @@ impl Core {
             let in_ms = START_AHEAD_MS as u32;
             let line = format!("match go refereed by {}", self.c(b).name);
             self.log(&line);
-            self.send(b, &ServerMessage::RefGo { r#match: m, in_ms, humans, slots, watchers: Vec::new() });
+            let watchers = watchers
+                .iter()
+                .enumerate()
+                .filter_map(|(i, w)| {
+                    let epic = self.c((*w)?).epic.clone().unwrap_or_default();
+                    Some(PathPeer { slot: u32::try_from(i).expect("a watcher index"), epic })
+                })
+                .collect();
+            self.send(b, &ServerMessage::RefGo { r#match: m, in_ms, humans, slots, watchers });
             referee = chosen.epic;
         } else if self.referee.is_some() {
             self.match_mut(m).refereed = true;
@@ -405,7 +491,7 @@ impl Core {
                 match_id: m,
                 slots,
                 humans: humans.collect(),
-                watchers: Vec::new(),
+                watchers: watcher_ids,
                 tick0: now + START_AHEAD_MS,
             };
             referee = self.referee.as_mut().expect("checked").start(&start, now);
@@ -416,6 +502,10 @@ impl Core {
         for p in peers {
             self.send(p, &msg);
         }
+        // (its spectators send their acknowledgements to the same referee)
+        for w in self.watchers_of(m) {
+            self.send(w, &msg);
+        }
     }
 
     /// The reporter's build id is in its message; each peer's app version is the core's record of its hello.
@@ -423,6 +513,11 @@ impl Core {
     /// the same text for a game's message).
     pub(crate) fn on_match_desync(&mut self, k: ConnKey, data: &str) {
         let c = self.c(k);
+        // (a spectator's: logged, nobody told)
+        if c.watching.is_some() {
+            let line = format!("DESYNC reported by spectator {} {}", c.name, utf16_slice(data, 300));
+            return self.log(&line);
+        }
         let peers = c.match_id.map(|m| self.match_ref(m).peers.clone()).unwrap_or_default();
         let apps: Vec<String> = peers
             .iter()
@@ -442,6 +537,7 @@ impl Core {
     }
 
     pub(crate) fn on_match_leave(&mut self, k: ConnKey) {
+        self.leave_watch(k);
         self.quit_match(k, LeftWhy::Left);
     }
 
@@ -498,14 +594,25 @@ impl Core {
         let c = self.c(k);
         let to: Vec<ConnKey>;
         let mut lobby_chat = false;
+        let mut all = all;
         if let Some(mid) = c.match_id {
             let mt = self.match_ref(mid);
             if !mt.going || mt.local {
                 return;
             }
             let team = |s: i32| usize::try_from(s).ok().and_then(|s| mt.teams.get(s).copied());
-            to =
+            let mut peers: Vec<ConnKey> =
                 mt.peers.iter().copied().filter(|&p| p != k && (all || team(self.c(p).slot) == team(c.slot))).collect();
+            // (the port's own) a spectator reads all chat
+            if all {
+                peers.extend(mt.watchers.iter().flatten().copied());
+            }
+            to = peers;
+        } else if let Some(mid) = c.watching {
+            // (the port's own) a spectator writes to all chat: every player and the other spectators
+            let Some(mt) = self.matches.get(&mid).filter(|mt| mt.going) else { return };
+            to = mt.peers.iter().chain(mt.watchers.iter().flatten()).copied().filter(|&p| p != k).collect();
+            all = true;
         } else if let Some(l) =
             self.lobby.as_ref().filter(|l| self.custom && c.in_lobby && c.pm.is_none() && l.up.contains(&c.id))
         {

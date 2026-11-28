@@ -115,6 +115,7 @@ impl Core {
             players,
             setup,
             humans: humans.to_vec(),
+            watchers: Vec::new(),
             phase: PmPhase::Pick,
             begun: false,
             picks: vec![None; n],
@@ -160,6 +161,13 @@ impl Core {
                 c.pm = None;
             }
         }
+        for k in self.pm(pm).watchers.clone().into_iter().flatten() {
+            if let Some(c) = self.clients.get_mut(&k)
+                && c.watch_pm == Some(pm)
+            {
+                c.watch_pm = None;
+            }
+        }
         if let Some(l) = self.lobby.as_mut()
             && l.pm == Some(pm)
         {
@@ -198,10 +206,17 @@ impl Core {
     fn end_pre_match(&mut self, pm: PmId, why: PmEndWhy, name: &str) {
         let p = self.pm(pm);
         let tell: Vec<ConnKey> = p.humans.iter().copied().filter(|&k| self.c(k).pm == Some(pm)).collect();
+        let watchers: Vec<ConnKey> = p.watchers.iter().flatten().copied().collect();
         let begun = p.begun;
         // in the wait for a rematch a human may still be in the set's previous match (detached): told all the same
         let waiting = p.phase == PmPhase::Rematch;
         self.drop_pre_match(pm);
+        // (a lobby's spectators, from its pm.begin: told as its players)
+        if begun {
+            for &k in &watchers {
+                self.send(k, &ServerMessage::PmEnd { why, name: name.to_string() });
+            }
+        }
         for k in tell {
             if self.c(k).match_id.is_some() && !waiting {
                 continue;
@@ -259,6 +274,15 @@ impl Core {
                 let name = self.c(k).name.clone();
                 self.end_pre_match(pm, PmEndWhy::Left, &name);
             }
+        }
+    }
+
+    /// A spectator leaves the lobby's pre-match it waits in (a lobby left, a lost link): it goes on without them.
+    pub(crate) fn leave_watch_pm(&mut self, k: ConnKey) {
+        let Some(pm) = self.c(k).watch_pm else { return };
+        self.cm(k).watch_pm = None;
+        if let Some(p) = self.pms.get_mut(&pm) {
+            p.watchers.iter_mut().filter(|w| **w == Some(k)).for_each(|w| *w = None);
         }
     }
 
@@ -323,6 +347,25 @@ impl Core {
                 players: players.clone(),
                 me: slot_u32(self.c(k).slot),
                 rematch: rematch.clone(),
+                watcher: None,
+            };
+            self.send(k, &ServerMessage::PmBegin(begin));
+        }
+        // (a lobby's spectators: the same players, no slot of their own)
+        let p = self.pm(pm);
+        let no_slot = u32::try_from(mvs_protocol::match_wire::MAX_SLOTS).expect("a slot count");
+        for (i, k) in p.watchers.clone().into_iter().enumerate() {
+            let Some(k) = k else { continue };
+            let begin = PmBegin {
+                id: pid.clone(),
+                kind,
+                mode,
+                team_style,
+                map: String::new(),
+                players: players.clone(),
+                me: no_slot,
+                rematch: None,
+                watcher: Some(u32::try_from(i).expect("a watcher index")),
             };
             self.send(k, &ServerMessage::PmBegin(begin));
         }
@@ -508,12 +551,25 @@ impl Core {
             .map(|(s, x)| if x.bot { Vec::new() } else { p.perks[s].clone().unwrap_or_default() })
             .collect();
         let peers = p.humans.clone();
+        let watchers = p.watchers.clone();
         let set = (p.kind == PmKind::Queue).then_some(pm);
         let usernames: Vec<String> = p.players.iter().map(|x| x.name.clone()).collect();
         let (lobby, map, id) = (p.lobby, p.map.clone(), p.id.clone());
         let map_pick = (p.kind == PmKind::Queue).then_some(p.map_pick);
         let weather = p.weather;
-        let m = self.start_match(&peers, setup.clone(), usernames, lobby, map, id, perks, map_pick, set, weather);
+        let m = self.start_match(
+            &peers,
+            &watchers,
+            setup.clone(),
+            usernames,
+            lobby,
+            map,
+            id,
+            perks,
+            map_pick,
+            set,
+            weather,
+        );
         let played = self.new_played(pm, &setup, &peers);
         let chosen = self.path_chosen(pm);
         if let Some(m) = self.matches.get_mut(&m) {

@@ -69,7 +69,7 @@ pub const DEFAULT_LIMITS: RelayLimits = RelayLimits {
     lobbies_per_address: 8.0,
     joins_per_minute: 20.0,
     joins_per_address: 20.0,
-    members_per_lobby: 8.0,
+    members_per_lobby: 12.0,
     matches: 250.0,
     matches_per_address: 16.0,
     searches_per_minute: 60.0,

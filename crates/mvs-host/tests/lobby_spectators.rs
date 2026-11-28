@@ -1,0 +1,209 @@
+//! A custom lobby with two spectators on the core: an invite as a spectator lands its joiner in the spectators, a
+//! player moves to them and back, the start waits for no spectator, the pre-match and the match start name each
+//! spectator by its watcher index (no slot), the match's go reaches them and its referee is told them, a spectator's
+//! leave reaches the referee, and the match's record has no spectator in it.
+
+mod common;
+
+use std::sync::{Arc, Mutex};
+
+use common::{MemoryPeer, PeerLog};
+use mvs_host::{ConnKey, Core, HOST_TIMES, HostOptions, HostRand, MatchReferee, RefereeStart, SessionKind, SystemRand};
+use mvs_protocol::match_wire::MAX_SLOTS;
+use mvs_protocol::version::PROTOCOL;
+use serde_json::{Value, json};
+
+struct Peer {
+    key: ConnKey,
+    log: Arc<Mutex<PeerLog>>,
+}
+
+impl Peer {
+    fn of(&self, t: &str) -> Vec<Value> {
+        self.log.lock().expect("log").got.iter().filter(|m| m["t"] == t).cloned().collect()
+    }
+
+    fn state(&self) -> Value {
+        self.of("lobby.state").last().expect("a lobby state")["data"].clone()
+    }
+}
+
+/// The referee's calls as text.
+#[derive(Clone, Default)]
+struct Calls(Arc<Mutex<Vec<String>>>);
+
+struct TestReferee(Calls);
+
+impl MatchReferee for TestReferee {
+    fn start(&mut self, m: &RefereeStart, _now: f64) -> String {
+        let ids: Vec<&str> = m.humans.iter().map(|h| h.id.as_str()).collect();
+        let line = format!("start {} {} watchers {}", m.match_id, ids.join(" "), m.watchers.join(" "));
+        self.0.0.lock().expect("calls").push(line);
+        format!("ref.m{}", m.match_id)
+    }
+
+    fn left(&mut self, match_id: u32, slot: u32) {
+        self.0.0.lock().expect("calls").push(format!("left {match_id} {slot}"));
+    }
+
+    fn end(&mut self, match_id: u32) {
+        self.0.0.lock().expect("calls").push(format!("end {match_id}"));
+    }
+
+    fn watcher_left(&mut self, match_id: u32, watcher: u32) {
+        self.0.0.lock().expect("calls").push(format!("watcher left {match_id} {watcher}"));
+    }
+}
+
+fn core(calls: &Calls) -> Core {
+    let rand: Box<dyn HostRand> = Box::new(SystemRand);
+    Core::new(
+        HostOptions {
+            kind: SessionKind::Custom,
+            host: "p0".to_string(),
+            name: None,
+            lobby_id: Some("L1".to_string()),
+            times: HOST_TIMES,
+            referee: Some(Box::new(TestReferee(calls.clone()))),
+            rand,
+            log: Some(Box::new(|_| {})),
+            paths: false,
+        },
+        0.0,
+    )
+}
+
+fn peer(core: &mut Core, n: usize) -> Peer {
+    let (p, log) = MemoryPeer::new(&format!("p{n}"), "");
+    let key = core.connect(Box::new(p), 0.0);
+    let p = Peer { key, log };
+    say(core, &p, json!({ "t": "hello", "proto": PROTOCOL, "name": format!("Player{n}") }), 0.0);
+    p
+}
+
+fn say(core: &mut Core, p: &Peer, m: Value, now: f64) {
+    core.message(p.key, &m.to_string(), now);
+}
+
+fn ids(v: &Value) -> Vec<String> {
+    v.as_array().expect("rows").iter().map(|p| p["accountId"].as_str().expect("an id").to_string()).collect()
+}
+
+#[test]
+fn two_spectators_watch_a_lobby_match() {
+    let calls = Calls::default();
+    let mut core = core(&calls);
+    let (a, b, s1, s2) = (peer(&mut core, 0), peer(&mut core, 1), peer(&mut core, 2), peer(&mut core, 3));
+    say(&mut core, &a, json!({ "t": "lobby.enter", "compat": "c1" }), 0.0);
+    say(&mut core, &b, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
+    // an invite as a spectator: the join lands in the spectators
+    say(&mut core, &a, json!({ "t": "lobby.invite", "id": "p2", "spectator": true }), 0.0);
+    say(&mut core, &s1, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
+    assert_eq!(ids(&a.state()["spectators"]), ["p2"]);
+    // a player joins the spectators, and back; then by a move of its own
+    say(&mut core, &s2, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
+    assert!(ids(&a.state()["spectators"]) == ["p2"], "an invite without spectator: a player");
+    say(&mut core, &s2, json!({ "t": "lobby.joinSpectators" }), 0.0);
+    assert_eq!(ids(&a.state()["spectators"]), ["p2", "p3"]);
+    say(&mut core, &s2, json!({ "t": "lobby.joinPlayers" }), 0.0);
+    assert_eq!(ids(&a.state()["spectators"]), ["p2"]);
+    say(&mut core, &s2, json!({ "t": "lobby.joinSpectators" }), 0.0);
+    let st = a.state();
+    assert_eq!(ids(&st["spectators"]), ["p2", "p3"]);
+    let players: Vec<String> = st["teams"].as_array().unwrap().iter().flat_map(ids).collect();
+    assert_eq!(players, ["p0", "p1"]);
+
+    // a spectator is waited for as a player (NotAllPlayersReady counts the spectators' team)
+    say(&mut core, &b, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+    say(&mut core, &s1, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+    say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
+    assert_eq!(a.of("lobby.startFailed").len(), 1, "a spectator not ready");
+    say(&mut core, &s2, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+    assert!(a.state()["ready"].as_array().unwrap().contains(&json!("p3")));
+    say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
+    assert_eq!(a.of("pm.begin").len(), 1, "{:?}", a.of("lobby.startFailed"));
+    let no_slot = json!(MAX_SLOTS);
+    for (i, s) in [&s1, &s2].into_iter().enumerate() {
+        let begin = &s.of("pm.begin")[0];
+        assert_eq!((&begin["me"], &begin["watcher"]), (&no_slot, &json!(i)), "{begin}");
+    }
+    assert!(a.of("pm.begin")[0].get("watcher").is_none());
+    // a spectator's pick and perks are not taken; the players' start the match
+    say(&mut core, &s1, json!({ "t": "pm.lock", "character": "", "skin": "" }), 0.0);
+    say(&mut core, &s1, json!({ "t": "pm.perks", "perks": [] }), 0.0);
+    for p in [&a, &b] {
+        say(&mut core, p, json!({ "t": "pm.lock", "character": "", "skin": "" }), 0.0);
+    }
+    assert!(s1.of("pm.ready").is_empty() && a.of("pm.ready").is_empty(), "no perk of a spectator counted");
+    for p in [&a, &b] {
+        say(&mut core, p, json!({ "t": "pm.perks", "perks": [] }), 0.0);
+    }
+    let spectators =
+        json!([{ "accountId": "p2", "username": "Player2" }, { "accountId": "p3", "username": "Player3" }]);
+    for (slot, p) in [&a, &b].into_iter().enumerate() {
+        let start = &p.of("match.start")[0];
+        assert_eq!((&start["slot"], start.get("watcher")), (&json!(slot), None));
+        assert_eq!(start["setup"]["spectators"], spectators);
+        assert_eq!(start["setup"]["players"].as_array().unwrap().len(), 2, "a spectator has no slot");
+    }
+    for (i, s) in [&s1, &s2].into_iter().enumerate() {
+        let start = &s.of("match.start")[0];
+        assert_eq!((&start["slot"], &start["watcher"]), (&no_slot, &json!(i)), "{start}");
+        assert_eq!(start["setup"]["spectators"], spectators);
+        assert!(start.get("local").is_none());
+    }
+
+    // the go: the referee is told the spectators by watcher index, and they get the go
+    for p in [&a, &b] {
+        say(&mut core, p, json!({ "t": "match.loaded" }), 0.0);
+    }
+    assert_eq!(calls.0.lock().unwrap().clone(), ["start 1 p0 p1 watchers p2 p3"]);
+    for p in [&a, &b, &s1, &s2] {
+        let go = p.of("match.go");
+        assert_eq!(go.len(), 1);
+        assert_eq!(go[0]["referee"], "ref.m1");
+    }
+    // a spectator's chat reaches everyone as all chat
+    say(&mut core, &s1, json!({ "t": "chat", "text": "hi", "all": false }), 0.0);
+    for p in [&a, &b, &s2] {
+        assert_eq!(p.of("chat").last().map(|c| c["to"].clone()), Some(json!("all")), "{:?}", p.of("chat"));
+    }
+    // a spectator leaves: the referee is told its watcher index
+    say(&mut core, &s1, json!({ "t": "match.leave" }), 0.0);
+    assert_eq!(calls.0.lock().unwrap().last().unwrap(), "watcher left 1 0");
+    // the players' results: the record has the players only, and goes to them alone
+    for p in [&a, &b] {
+        say(&mut core, p, json!({ "t": "match.result", "team": 0 }), 10_000.0);
+        say(&mut core, p, json!({ "t": "match.leave" }), 10_000.0);
+    }
+    let record = &a.of("match.record")[0]["record"];
+    let in_it: Vec<&str> = record["players"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect();
+    assert_eq!(in_it, ["p0", "p1"]);
+    assert!(s1.of("match.record").is_empty() && s2.of("match.record").is_empty());
+    // the last player out: the match is over for the spectator still watching
+    let left = s2.of("match.left");
+    assert_eq!(left.last().map(|m| m["slot"].clone()), Some(json!(-1)), "{left:?}");
+}
+
+#[test]
+fn a_full_spectator_block_refuses_and_a_spectator_is_kicked() {
+    let calls = Calls::default();
+    let mut core = core(&calls);
+    let a = peer(&mut core, 0);
+    say(&mut core, &a, json!({ "t": "lobby.enter", "compat": "c1" }), 0.0);
+    let mut ps = Vec::new();
+    for n in 1..=5 {
+        say(&mut core, &a, json!({ "t": "lobby.invite", "id": format!("p{n}"), "spectator": true }), 0.0);
+        let p = peer(&mut core, n);
+        say(&mut core, &p, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
+        ps.push(p);
+    }
+    assert_eq!(ids(&a.state()["spectators"]), ["p1", "p2", "p3", "p4"]);
+    assert_eq!(ps[4].of("lobby.error").last().map(|e| e["why"].clone()), Some(json!("lobby_full")));
+    say(&mut core, &a, json!({ "t": "lobby.kickPlayer", "id": "p2" }), 0.0);
+    assert_eq!(ids(&a.state()["spectators"]), ["p1", "p3", "p4"]);
+    assert_eq!(ps[1].of("lobby.kicked").len(), 1);
+    // a promoted spectator leads
+    say(&mut core, &a, json!({ "t": "lobby.promoteNewLeader", "id": "p1" }), 0.0);
+    assert_eq!(a.state()["leaderId"], "p1");
+}

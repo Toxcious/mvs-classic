@@ -156,10 +156,13 @@ pub enum PresenceStatus {
     /// A match of another shape (a custom lobby's two against one).
     #[serde(rename = "match")]
     Match,
+    /// A spectator of a custom lobby's match, from its pre-match to its end.
+    #[serde(rename = "spectating")]
+    Spectating,
 }
 
 impl PresenceStatus {
-    pub const ALL: [PresenceStatus; 7] = [
+    pub const ALL: [PresenceStatus; 8] = [
         PresenceStatus::Menus,
         PresenceStatus::Lobby,
         PresenceStatus::Queue,
@@ -167,6 +170,7 @@ impl PresenceStatus {
         PresenceStatus::TwoVTwo,
         PresenceStatus::Ffa,
         PresenceStatus::Match,
+        PresenceStatus::Spectating,
     ];
 
     /// The wire word.
@@ -179,6 +183,7 @@ impl PresenceStatus {
             PresenceStatus::TwoVTwo => "2v2",
             PresenceStatus::Ffa => "ffa",
             PresenceStatus::Match => "match",
+            PresenceStatus::Spectating => "spectating",
         }
     }
 
@@ -895,7 +900,8 @@ mod tests {
             |s: &str| serde_json::from_str::<Who>(&format!(r#"{{"id":"r1","name":"A","icon":"","busy":false{s}}}"#));
         assert_eq!(p("").unwrap().status, None);
         assert_eq!(p(r#","status":"ffa""#).unwrap().status, Some(PresenceStatus::Ffa));
-        assert_eq!(p(r#","status":"spectating""#).unwrap().status, None);
+        assert_eq!(p(r#","status":"spectating""#).unwrap().status, Some(PresenceStatus::Spectating));
+        assert_eq!(p(r#","status":"refereeing""#).unwrap().status, None);
         assert_eq!(p(r#","status":7"#).unwrap().status, None);
         for s in PresenceStatus::ALL {
             assert_eq!(PresenceStatus::of(s.id()), Some(s));

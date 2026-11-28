@@ -515,7 +515,8 @@ fn who_carries_a_status_and_leaves_out_none_or_an_unknown_one() {
     for (status, want) in [
         (json!("2v2"), Some(json!("2v2"))),
         (json!("lobby"), Some(json!("lobby"))),
-        (json!("spectating"), None),
+        (json!("spectating"), Some(json!("spectating"))),
+        (json!("refereeing"), None),
         (json!(3), None),
         (Value::Null, None),
     ] {
@@ -1471,4 +1472,18 @@ fn a_game_refereeing_eight_slots_over_the_relay_is_not_cut_by_its_bytes_limit() 
     assert!(rate > DEFAULT_LIMITS.match_bytes_per_second, "more than one player's limit, {rate:.0} B/s");
     let line = r.tick(w.t) - 30;
     assert!(hs.iter().all(|h| h.have.iter().all(|&t| i64::from(t) >= line)), "every stream ruled through");
+}
+
+#[test]
+fn a_lobby_holds_eight_players_and_four_spectators() {
+    let mut w = World::new(DEFAULT_LIMITS);
+    let a = w.join_at("r0", "10.0.0.0");
+    assert_eq!(w.refusal(&a, json!({ "op": "create", "bucket": "b", "max": 13 })), "EOS_InvalidParameters");
+    let l = w.create(&a, "b", 12, None, None);
+    for i in 1..12 {
+        let p = w.join_at(&format!("r{i}"), &format!("10.0.0.{i}"));
+        w.req(&p, json!({ "op": "join", "lobby": l }));
+    }
+    let late = w.join_at("r12", "10.0.0.12");
+    assert_eq!(w.refusal(&late, json!({ "op": "join", "lobby": l })), "EOS_Lobby_TooManyPlayers");
 }

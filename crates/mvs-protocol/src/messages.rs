@@ -59,6 +59,12 @@ pub enum ClientMessage {
     LobbyLeave,
     #[serde(rename = "lobby.joinTeam")]
     LobbyJoinTeam { team: u32 },
+    /// JoinSpectators: the sender leaves its team for the spectators.
+    #[serde(rename = "lobby.joinSpectators")]
+    LobbyJoinSpectators,
+    /// JoinPlayers: the sender, a spectator, takes a player's place.
+    #[serde(rename = "lobby.joinPlayers")]
+    LobbyJoinPlayers,
     #[serde(rename = "lobby.setReady")]
     LobbySetReady { on: bool },
     #[serde(rename = "lobby.setTeamStyle")]
@@ -114,9 +120,14 @@ pub enum ClientMessage {
         rtt: Option<u32>,
     },
     /// The sender invited this id to the lobby: a lobby whose invitedOnly option is on lets in only the ids its
-    /// members invited.
+    /// members invited. `spectator` (InvitePlayerToCurrentCustomGameLobby's IsSpectator): the id's join lands in the
+    /// spectators.
     #[serde(rename = "lobby.invite")]
-    LobbyInvite { id: String },
+    LobbyInvite {
+        id: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        spectator: bool,
+    },
     #[serde(rename = "queue.cancel")]
     QueueCancel,
     #[serde(rename = "pm.preview")]
@@ -555,11 +566,15 @@ impl ServerMessage {
                 name.iter_mut().for_each(clean);
             }
             ServerMessage::LobbyState { data, who, .. } => {
-                data.teams.iter_mut().flatten().chain(who.iter_mut()).for_each(|p| clean(&mut p.username));
+                let rows = data.teams.iter_mut().flatten().chain(data.spectators.iter_mut()).chain(who.iter_mut());
+                rows.for_each(|p| clean(&mut p.username));
             }
             ServerMessage::QueueFound(f) => f.players.iter_mut().for_each(|p| clean(&mut p.name)),
             ServerMessage::PmBegin(b) => b.players.iter_mut().for_each(|p| clean(&mut p.name)),
-            ServerMessage::MatchStart(s) => s.usernames.iter_mut().for_each(clean),
+            ServerMessage::MatchStart(s) => {
+                s.usernames.iter_mut().for_each(clean);
+                s.setup.spectators.iter_mut().for_each(|p| clean(&mut p.username));
+            }
             ServerMessage::MatchRecord { record: r, .. } => record(r),
             ServerMessage::Profile { profile: Some(p), .. } => {
                 clean(&mut p.name);
@@ -644,6 +659,16 @@ mod tests {
         let t = go.text();
         assert_eq!(t, r#"{"t":"ref.go","match":2,"in":250,"humans":[{"slot":0,"epic":"e0"}],"slots":6}"#);
         assert_eq!(serde_json::from_str::<ServerMessage>(&t).unwrap(), go);
+        assert_eq!(ClientMessage::LobbyJoinSpectators.text(), r#"{"t":"lobby.joinSpectators"}"#);
+        assert_eq!(ClientMessage::LobbyJoinPlayers.text(), r#"{"t":"lobby.joinPlayers"}"#);
+        assert_eq!(
+            ClientMessage::LobbyInvite { id: "a".into(), spectator: false }.text(),
+            r#"{"t":"lobby.invite","id":"a"}"#
+        );
+        assert_eq!(
+            ClientMessage::LobbyInvite { id: "a".into(), spectator: true }.text(),
+            r#"{"t":"lobby.invite","id":"a","spectator":true}"#
+        );
         assert_eq!(ServerMessage::RefLeft { r#match: 2, slot: 1 }.text(), r#"{"t":"ref.left","match":2,"slot":1}"#);
         assert_eq!(ServerMessage::RefEnd { r#match: 2 }.text(), r#"{"t":"ref.end","match":2}"#);
     }
@@ -661,6 +686,7 @@ mod tests {
             match_id: None,
             perks: None,
             weather: None,
+            watcher: None,
         });
         m.clean_names();
         let ServerMessage::MatchStart(s) = m else { panic!("match.start") };
