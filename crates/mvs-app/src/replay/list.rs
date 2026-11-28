@@ -90,6 +90,7 @@ pub fn row_of(path: &Path, h: &Header, content: &str) -> ReplayRow {
         ticks: h.ticks,
         result: result_of(h),
         winners: if h.ended { h.winners.clone() } else { Vec::new() },
+        teams: teams_of(h),
         playable: plays_here(h, content),
     }
 }
@@ -106,8 +107,17 @@ fn unread_row(path: &Path, date: String) -> ReplayRow {
         ticks: 0,
         result: ReplayResult::Unknown,
         winners: Vec::new(),
+        teams: Vec::new(),
         playable: false,
     }
+}
+
+/// Each slot's team as the match had it: the set-up's, else the slot's turn among the style's teams
+/// (`mvs_sim::setup::player_team`).
+fn teams_of(h: &Header) -> Vec<u32> {
+    let players = &h.setup.players;
+    let count = mvs_protocol::setup::team_count(h.setup.team_style, players.len()).max(1);
+    players.iter().enumerate().map(|(i, p)| p.team.unwrap_or(u32::try_from(i).unwrap_or(0) % count)).collect()
 }
 
 fn mode_of(k: ReplayKind) -> ReplayMode {
@@ -391,6 +401,21 @@ mod tests {
         assert!(!unread.playable);
         assert_eq!(unread.date.len(), 16, "{}", unread.date);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_rows_teams_are_the_setups_else_the_slots_turn() {
+        let mut h = header("2026-11-27T10:00:00.000Z", ReplayKind::Versus);
+        let p = Path::new("x.mvsreplay");
+        assert_eq!(row_of(p, &h, "c0").teams, [0, 1]);
+        // (a 2v2 of four with no teams set: the slots' turns; a Free For All of five: a team each)
+        let one = MatchPlayerWire { team: None, ..h.setup.players[0].clone() };
+        h.setup.team_style = mvs_protocol::setup::TWO_VS_TWO;
+        h.setup.players = vec![one.clone(); 4];
+        assert_eq!(row_of(p, &h, "c0").teams, [0, 1, 0, 1]);
+        h.setup.team_style = mvs_protocol::setup::FREE_FOR_ALL;
+        h.setup.players = vec![one; 5];
+        assert_eq!(row_of(p, &h, "c0").teams, [0, 1, 2, 3, 4]);
     }
 
     #[test]

@@ -39,6 +39,7 @@ pub const REPLAY_LEVEL: &str = "MvsReplay";
 
 /// The match history row's Game strings: the team styles (1v1, Teams, Free For All) and the results (Victory,
 /// Defeat, Draw) of UI_MatchHistoryEntry's GetMapAndModeText and GetVictoryDefeatText.
+const FREE_FOR_ALL: u8 = mvs_protocol::setup::FREE_FOR_ALL;
 const TEAM_STYLES: [&str; 3] =
     ["681AD7484AAEDE692897EF8A77BD8D8C", "3C0EF72945B5E7488210B38F5FC6BB8F", "0ABB0A3F43B89BD6A9FB1E8029AF6935"];
 const VICTORY: &str = "05661FA34147BCA06D1E5EA30398DF7C";
@@ -92,6 +93,8 @@ pub struct ReplayRow {
     pub result: ReplayResult,
     /// The winners' slots (empty: none, or the match did not end).
     pub winners: Vec<usize>,
+    /// Each slot's team, in slot order (empty: not known; the fighters then show in slot order).
+    pub teams: Vec<u32>,
     /// It plays on this game (made on the same version and data).
     pub playable: bool,
 }
@@ -228,6 +231,8 @@ const ICON_CROWN: &str = "UI_Icon_Crown";
 /// tint turns gold), its share of the portrait's size.
 const WINNER_MARK: &str = ICON_VICTORY;
 const WINNER_SHARE: f64 = 0.46;
+/// The mark's share on the panel's portraits.
+const PANEL_WINNER_SHARE: f64 = 0.6;
 const WINNER_GOLD: Rgba = [1.0, 0.74, 0.16, 1.0];
 const ICON_SHADOW: Rgba = [0.0, 0.0, 0.0, 0.55];
 const ICON_SHADOW_OFF: f64 = 2.0;
@@ -283,6 +288,10 @@ const PORTRAIT: f64 = 96.0;
 const PORTRAIT_TWO_LINES: f64 = 66.0;
 const PORTRAITS_W: f64 = 400.0;
 const PORTRAIT_GAP: f64 = 4.0;
+/// Between two teams: a line TEAM_DIVIDER_W wide in TEAM_DIVIDER, TEAM_DIVIDER_GAP each side.
+const TEAM_DIVIDER_W: f64 = 3.0;
+const TEAM_DIVIDER_GAP: f64 = 8.0;
+const TEAM_DIVIDER: Rgba = [0.89627, 0.973446, 0.871367, 0.75];
 /// A row's focus frame is this much bigger on each side than its card; the room the list leaves for it.
 const FOCUS_OUT: f64 = 8.0;
 const FOCUS_ROOM: f64 = 25.0;
@@ -550,13 +559,13 @@ fn shadowed_icon(cx: &mut Cx<'_>, name: &str, tex: &str, size: f64, tint: Rgba) 
     ov
 }
 
-/// A portrait `img` (`size` square) in a cell of its own, a winner's with the gold trophy on its top right corner. The
-/// caller puts the cell where the portrait goes.
-fn portrait_cell(cx: &mut Cx<'_>, img: WidgetId, size: f64, winner: bool) -> WidgetId {
+/// A portrait `img` (`size` square) in a cell of its own, a winner's with the gold trophy (`share` of `size`) on its
+/// top right corner. The caller puts the cell where the portrait goes.
+fn portrait_cell(cx: &mut Cx<'_>, img: WidgetId, size: f64, winner: bool, share: f64) -> WidgetId {
     let cell = plain(cx, "Overlay", "PortraitCell");
     add(cx, cell, img);
     if winner {
-        let c = size * WINNER_SHARE;
+        let c = size * share;
         let mark = shadowed_icon(cx, "WinnerMark", WINNER_MARK, c, WINNER_GOLD);
         set(cx, mark, |x| {
             x.h_align = HAlign::Right;
@@ -566,6 +575,49 @@ fn portrait_cell(cx: &mut Cx<'_>, img: WidgetId, size: f64, winner: bool) -> Wid
         add(cx, cell, mark);
     }
     cell
+}
+
+/// The fighters' slots by team: the team that won first, then the others by team number, slot order within each.
+/// One group for a Free For All, or a row whose teams are not known.
+fn team_groups(row: &ReplayRow) -> Vec<Vec<usize>> {
+    let all: Vec<usize> = (0..row.fighters.len()).collect();
+    if row.team_style == FREE_FOR_ALL || row.teams.len() != all.len() {
+        return vec![all];
+    }
+    let mut teams = row.teams.clone();
+    teams.sort_unstable();
+    teams.dedup();
+    let won = |t: u32| row.winners.iter().any(|&w| row.teams.get(w) == Some(&t));
+    teams.sort_by_key(|&t| (!won(t), t));
+    teams.into_iter().map(|t| all.iter().copied().filter(|&i| row.teams[i] == t).collect()).collect()
+}
+
+/// `groups` laid on lines of at most `per_line`, each slot with its group's index: all on one line when they fit it,
+/// else a line per group when each fits a line and there are no more than `lines` groups, else in turn, `per_line`
+/// to a line.
+fn lay_out(groups: &[Vec<usize>], per_line: usize, lines: usize) -> Vec<Vec<(usize, usize)>> {
+    let tagged: Vec<Vec<(usize, usize)>> =
+        groups.iter().enumerate().map(|(g, s)| s.iter().map(|&i| (i, g)).collect()).collect();
+    let n: usize = groups.iter().map(Vec::len).sum();
+    if n <= per_line {
+        return vec![tagged.concat()];
+    }
+    if groups.len() <= lines && groups.iter().all(|g| g.len() <= per_line) {
+        return tagged;
+    }
+    tagged.concat().chunks(per_line.max(1)).map(<[_]>::to_vec).collect()
+}
+
+/// A thin upright line between two teams on a line, `h` high.
+fn team_divider(cx: &mut Cx<'_>, h: f64) -> WidgetId {
+    let b = sized(cx, "TeamDivider", TEAM_DIVIDER_W, h);
+    set(cx, b, |x| {
+        x.v_align = VAlign::Center;
+        x.pad = Margin { l: TEAM_DIVIDER_GAP, t: 0.0, r: TEAM_DIVIDER_GAP, b: 0.0 };
+    });
+    let f = block(cx, "Line", TEAM_DIVIDER);
+    add(cx, b, f);
+    b
 }
 
 fn add(cx: &mut Cx<'_>, parent: WidgetId, child: WidgetId) {
@@ -1044,7 +1096,7 @@ impl ReplaysBrowser {
             x.v_align = VAlign::Center;
             x.pad = Margin::default();
         });
-        let pictures = Self::portraits(cx, w, &row.fighters, &row.winners);
+        let pictures = Self::portraits(cx, w, row);
         let when = sized(cx, "When", WHEN_W, f64::NAN);
         set(cx, when, |x| {
             x.v_align = VAlign::Center;
@@ -1097,76 +1149,102 @@ impl ReplaysBrowser {
         (r, pictures)
     }
 
-    /// The fighters' portraits on the row, each in a cell (a winner's marked): CharacterPortrait the first, a copy
-    /// of it each after, all of one size so the row fits PORTRAITS_W; past four on two lines (the first half, then the
+    /// The fighters' portraits on the row by team (`team_groups`), each in a cell (a winner's marked), a thin line
+    /// between two teams on a line: CharacterPortrait the first, a copy of it each after, all of one size so the row
+    /// fits PORTRAITS_W; past four on two lines (a team to a line where each fits four, else the first half, then the
     /// rest), smaller. A fighter the roster lacks shows none.
-    fn portraits(cx: &mut Cx<'_>, w: WidgetId, fighters: &[String], winners: &[usize]) -> Vec<String> {
+    fn portraits(cx: &mut Cx<'_>, w: WidgetId, row: &ReplayRow) -> Vec<String> {
         let first = cx.view.tree().find_in(w, "CharacterPortrait");
         let ally = cx.view.tree().find_in(w, "SpectatedAllyPortait");
-        let shown: Vec<(usize, String)> = fighters
-            .iter()
-            .enumerate()
-            .filter_map(|(i, k)| character_of(cx.view, k).map(|c| (i, c.portrait)))
-            .filter(|(_, p)| !p.is_empty())
+        let portrait = |cx: &Cx<'_>, i: usize| {
+            row.fighters.get(i).and_then(|k| character_of(cx.view, k)).map(|c| c.portrait).filter(|p| !p.is_empty())
+        };
+        let groups: Vec<Vec<usize>> = team_groups(row)
+            .into_iter()
+            .map(|g| g.into_iter().filter(|&i| portrait(cx, i).is_some()).collect::<Vec<_>>())
+            .filter(|g| !g.is_empty())
             .collect();
-        let two = shown.len() > 4;
-        let per_line = if two { shown.len().div_ceil(2) } else { shown.len().max(1) };
-        let n = per_line as f64;
-        let size = (if two { PORTRAIT_TWO_LINES } else { PORTRAIT }).min((PORTRAITS_W - PORTRAIT_GAP * (n - 1.0)) / n);
+        let n: usize = groups.iter().map(Vec::len).sum();
+        let two = n > 4;
+        let per_line = if two { n.div_ceil(2).max(groups.iter().map(Vec::len).max().unwrap_or(0)).min(4) } else { 4 };
+        let laid = lay_out(&groups, per_line, if two { 2 } else { 1 });
+        // (the widest line, with its dividers, fits PORTRAITS_W)
+        let widest = laid
+            .iter()
+            .map(|l| {
+                let splits = l.windows(2).filter(|p| p[0].1 != p[1].1).count() as f64;
+                (l.len() as f64, splits)
+            })
+            .fold((1.0_f64, 0.0_f64), |a, b| if b.0 + b.1 > a.0 + a.1 { b } else { a });
+        let (count, splits) = widest;
+        let room = PORTRAITS_W - splits * (TEAM_DIVIDER_W + 2.0 * TEAM_DIVIDER_GAP);
+        let size = (if two { PORTRAIT_TWO_LINES } else { PORTRAIT })
+            .min((room - PORTRAIT_GAP * (count - 1.0 - splits).max(0.0)) / count);
         let style = cx.view.tree().widget(first).clone();
         let Some(home) = cx.view.tree().widget(first).parent else { return Vec::new() };
         let at = cx.view.tree().widget(home).children.iter().position(|&c| c == first);
         // (one line: the cells where the first portrait was; two: a box of two rows there)
         let mut lines = vec![home];
-        if two {
+        if laid.len() > 1 {
             let col = plain(cx, "VerticalBox", "PortraitLines");
             set(cx, col, |x| x.v_align = VAlign::Center);
             add(cx, home, col);
             lines.clear();
-            for k in 0..2 {
+            for k in 0..laid.len() {
                 let line = plain(cx, "HorizontalBox", "PortraitLine");
                 set(cx, line, |x| x.pad = Margin { t: if k == 0 { 0.0 } else { PORTRAIT_GAP }, ..Margin::default() });
                 add(cx, col, line);
                 lines.push(line);
             }
         }
-        for (k, (i, p)) in shown.iter().enumerate() {
-            let at_line_start = k % per_line == 0;
-            let line = lines[if two { k / per_line } else { 0 }];
-            let img = if k == 0 {
-                first
-            } else {
-                let img = plain(cx, "Image", "CharacterPortrait");
+        let mut shown = Vec::new();
+        let mut place = if laid.len() > 1 { None } else { at };
+        for (line, slots) in lines.iter().copied().zip(&laid) {
+            for (k, &(i, g)) in slots.iter().enumerate() {
+                let Some(p) = portrait(cx, i) else { continue };
+                let new_team = k > 0 && slots[k - 1].1 != g;
+                if new_team {
+                    let d = team_divider(cx, size * 0.8);
+                    cx.view.tree_mut().insert(line, d, place);
+                    place = place.map(|a| a + 1);
+                }
+                let img = if shown.is_empty() {
+                    first
+                } else {
+                    let img = plain(cx, "Image", "CharacterPortrait");
+                    set(cx, img, |x| {
+                        x.brush_tint = style.brush_tint;
+                        x.color = style.color;
+                    });
+                    img
+                };
                 set(cx, img, |x| {
-                    x.brush_tint = style.brush_tint;
-                    x.color = style.color;
+                    x.tex = Some(p.clone());
+                    x.mid = None;
+                    x.brush_w = size;
+                    x.brush_h = size;
+                    x.vis = Vis::HitTestInvisible;
+                    x.h_align = HAlign::Center;
+                    x.v_align = VAlign::Center;
+                    x.pad = Margin::default();
                 });
-                img
-            };
-            set(cx, img, |x| {
-                x.tex = Some(p.clone());
-                x.mid = None;
-                x.brush_w = size;
-                x.brush_h = size;
-                x.vis = Vis::HitTestInvisible;
-                x.h_align = HAlign::Center;
-                x.v_align = VAlign::Center;
-                x.pad = Margin::default();
-            });
-            let cell = portrait_cell(cx, img, size, winners.contains(i));
-            set(cx, cell, |x| {
-                x.h_align = style.h_align;
-                x.v_align = VAlign::Center;
-                x.pad = Margin { l: if at_line_start { 0.0 } else { PORTRAIT_GAP }, ..Margin::default() };
-            });
-            let place = if k == 0 && !two { at } else { None };
-            cx.view.tree_mut().insert(line, cell, place);
+                let cell = portrait_cell(cx, img, size, row.winners.contains(&i), WINNER_SHARE);
+                let gap = if k == 0 || new_team { 0.0 } else { PORTRAIT_GAP };
+                set(cx, cell, |x| {
+                    x.h_align = style.h_align;
+                    x.v_align = VAlign::Center;
+                    x.pad = Margin { l: gap, ..Margin::default() };
+                });
+                cx.view.tree_mut().insert(line, cell, place);
+                place = place.map(|a| a + 1);
+                shown.push(p);
+            }
         }
         if shown.is_empty() {
             set(cx, first, |x| x.vis = Vis::Hidden);
         }
         set(cx, ally, |x| x.vis = Vis::Collapsed);
-        shown.into_iter().map(|(_, p)| p).collect()
+        shown
     }
 
     /// The panel drawn for the selected row (its details hidden and a line shown while none is).
@@ -1247,69 +1325,95 @@ impl ReplaysBrowser {
         }
     }
 
-    /// The panel's players, the winners' portraits marked (the gold trophy): up to four a portrait and the fighter's name beside it,
-    /// two to a line; past four (a big match) half on each line, a portrait over its name.
+    /// The panel's players by team (`team_groups`), the winners' portraits marked (the gold trophy): up to four a
+    /// portrait and the fighter's name beside it, two to a line; past four (a big match) up to four to a line, a
+    /// portrait over its name. A team to a line where each fits one (a thin line between the teams' lines), else in
+    /// turn with a thin upright line between two teams on a line; short lines keep the columns.
     fn fill_players(&self, cx: &mut Cx<'_>, players: WidgetId, row: &ReplayRow) {
         for c in cx.view.tree().widget(players).children.clone() {
             MenuView::discard(cx, c);
         }
-        let big = row.fighters.len() > 4;
-        let per_line = if big { row.fighters.len().div_ceil(2) } else { 2 };
-        let mut line = None;
-        for (i, key) in row.fighters.iter().enumerate() {
-            if i % per_line == 0 {
-                let l = plain(cx, "HorizontalBox", "PlayersLine");
-                set(cx, l, |x| x.pad = Margin { b: if big { 12.0 } else { 8.0 }, ..Margin::default() });
-                add(cx, players, l);
-                line = Some(l);
+        let n = row.fighters.len();
+        let big = n > 4;
+        let groups = team_groups(row);
+        let per_line = if big { n.div_ceil(2).max(groups.iter().map(Vec::len).max().unwrap_or(0)).min(4) } else { 2 };
+        let laid = lay_out(&groups, per_line, 2);
+        let size = if big { BIG_PLAYER_PORTRAIT } else { PLAYER_PORTRAIT };
+        for (li, slots) in laid.iter().enumerate() {
+            // (a thin line between two teams' lines)
+            if li > 0 && laid[li - 1].last().map(|s| s.1) != slots.first().map(|s| s.1) {
+                let b = sized(cx, "TeamDivider", f64::NAN, TEAM_DIVIDER_W);
+                set(cx, b, |x| x.pad = Margin { t: 0.0, b: if big { 12.0 } else { 10.0 }, l: 0.0, r: 0.0 });
+                let f = block(cx, "Line", TEAM_DIVIDER);
+                add(cx, b, f);
+                add(cx, players, b);
             }
-            let Some(l) = line else { continue };
-            let who = character_of(cx.view, key);
-            let cell = plain(cx, if big { "VerticalBox" } else { "HorizontalBox" }, "Player");
-            set(cx, cell, |x| {
-                x.fill = 1.0;
-                x.clip = true;
-                x.pad = Margin { r: if big { 6.0 } else { 12.0 }, ..Margin::default() };
-            });
-            add(cx, l, cell);
-            let img = plain(cx, "Image", "PlayerPortrait");
-            let tex = who.as_ref().map(|c| c.portrait.clone()).filter(|t| !t.is_empty());
-            let size = if big { BIG_PLAYER_PORTRAIT } else { PLAYER_PORTRAIT };
-            set(cx, img, |x| {
-                x.color = [1.0; 4];
-                x.brush_tint = [1.0; 4];
-                x.brush_w = size;
-                x.brush_h = size;
-                x.h_align = HAlign::Center;
-                x.v_align = VAlign::Center;
-                x.vis = if tex.is_some() { Vis::HitTestInvisible } else { Vis::Hidden };
-                x.tex = tex;
-            });
-            let pc = portrait_cell(cx, img, size, row.winners.contains(&i));
-            set(cx, pc, |x| {
-                x.h_align = if big { HAlign::Center } else { HAlign::Left };
-                x.v_align = VAlign::Center;
-            });
-            add(cx, cell, pc);
-            let words = plain(cx, "VerticalBox", "PlayerWords");
-            set(cx, words, |x| {
-                x.fill = 1.0;
-                x.v_align = VAlign::Center;
-                x.pad =
-                    if big { Margin { t: 4.0, ..Margin::default() } } else { Margin { l: 14.0, ..Margin::default() } };
-            });
-            add(cx, cell, words);
-            let name = who.map(|c| c.display_name).filter(|n| !n.is_empty()).unwrap_or_else(|| key.clone());
-            let n = label(cx, "PlayerName", TITLE_FACE, if big { BIG_PLAYER_FONT } else { PLAYER_FONT }, CREAM);
-            set(cx, n, |x| {
-                x.text = name;
-                x.upper = true;
-            });
-            let n_fit = fit(cx, n);
-            if big {
-                set(cx, n, |x| x.h_align = HAlign::Center);
+            let l = plain(cx, "HorizontalBox", "PlayersLine");
+            set(cx, l, |x| x.pad = Margin { b: if big { 12.0 } else { 8.0 }, ..Margin::default() });
+            add(cx, players, l);
+            for (k, &(i, g)) in slots.iter().enumerate() {
+                if k > 0 && slots[k - 1].1 != g {
+                    let d = team_divider(cx, size);
+                    add(cx, l, d);
+                }
+                let key = &row.fighters[i];
+                let who = character_of(cx.view, key);
+                let cell = plain(cx, if big { "VerticalBox" } else { "HorizontalBox" }, "Player");
+                set(cx, cell, |x| {
+                    x.fill = 1.0;
+                    x.clip = true;
+                    x.pad = Margin { r: if big { 6.0 } else { 12.0 }, ..Margin::default() };
+                });
+                add(cx, l, cell);
+                let img = plain(cx, "Image", "PlayerPortrait");
+                let tex = who.as_ref().map(|c| c.portrait.clone()).filter(|t| !t.is_empty());
+                set(cx, img, |x| {
+                    x.color = [1.0; 4];
+                    x.brush_tint = [1.0; 4];
+                    x.brush_w = size;
+                    x.brush_h = size;
+                    x.h_align = HAlign::Center;
+                    x.v_align = VAlign::Center;
+                    x.vis = if tex.is_some() { Vis::HitTestInvisible } else { Vis::Hidden };
+                    x.tex = tex;
+                });
+                let pc = portrait_cell(cx, img, size, row.winners.contains(&i), PANEL_WINNER_SHARE);
+                set(cx, pc, |x| {
+                    x.h_align = if big { HAlign::Center } else { HAlign::Left };
+                    x.v_align = VAlign::Center;
+                    // (room for the mark over the cell's top)
+                    x.pad = Margin { t: size * PANEL_WINNER_SHARE * 0.3, ..Margin::default() };
+                });
+                add(cx, cell, pc);
+                let words = plain(cx, "VerticalBox", "PlayerWords");
+                set(cx, words, |x| {
+                    x.fill = 1.0;
+                    x.v_align = VAlign::Center;
+                    x.pad = if big {
+                        Margin { t: 4.0, ..Margin::default() }
+                    } else {
+                        Margin { l: 14.0, ..Margin::default() }
+                    };
+                });
+                add(cx, cell, words);
+                let name = who.map(|c| c.display_name).filter(|n| !n.is_empty()).unwrap_or_else(|| key.clone());
+                let nt = label(cx, "PlayerName", TITLE_FACE, if big { BIG_PLAYER_FONT } else { PLAYER_FONT }, CREAM);
+                set(cx, nt, |x| {
+                    x.text = name;
+                    x.upper = true;
+                });
+                let n_fit = fit(cx, nt);
+                if big {
+                    set(cx, nt, |x| x.h_align = HAlign::Center);
+                }
+                add(cx, words, n_fit);
             }
-            add(cx, words, n_fit);
+            // (a short line keeps the columns)
+            for _ in slots.len()..per_line {
+                let f = plain(cx, "Overlay", "PlayerRoom");
+                set(cx, f, |x| x.fill = 1.0);
+                add(cx, l, f);
+            }
         }
     }
 

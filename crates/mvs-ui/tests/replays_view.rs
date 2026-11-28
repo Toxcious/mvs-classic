@@ -85,6 +85,7 @@ fn row(path: &str, playable: bool) -> ReplayRow {
         ticks: 3725,
         result: ReplayResult::Won,
         winners: vec![0],
+        teams: Vec::new(),
         playable,
     }
 }
@@ -182,6 +183,57 @@ fn a_big_match_shows_its_eight_fighters_on_two_lines() {
         |under: WidgetId| tr.post_order(under).into_iter().filter(|&n| tr.widget(n).name == "WinnerMark").count();
     assert_eq!(marks(players), 2, "the panel's winners marked");
     assert_eq!(marks(entry), 2, "the row's winners marked");
+}
+
+/// A 4v4 and a 2v2 by team: the team that won first, a thin line between the teams; the 4v4 a team to a line.
+#[test]
+fn fighters_sit_by_team_the_winners_first() {
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    s.with_cx(&mut e.run(), replays::open);
+    let w = s.view.manager.get_modal(replays::MODAL_ID).expect("the Replays screen is shown");
+    let keys = ["shaggy", "batman", "superman", "wonderwoman", "harley", "bugs", "taz", "velma"];
+    if !keys.iter().all(|k| s.view.fighters().contains_key(*k)) {
+        eprintln!("not all the test's fighters in the bundle: skipped");
+        return;
+    }
+    let mut big = row("big", true);
+    big.fighters = keys.iter().map(|k| (*k).to_owned()).collect();
+    big.team_style = 1;
+    big.teams = vec![0, 1, 0, 1, 0, 1, 0, 1];
+    big.winners = vec![1, 3, 5, 7];
+    let mut small = row("small", true);
+    small.fighters = keys[..4].iter().map(|k| (*k).to_owned()).collect();
+    small.team_style = 1;
+    small.teams = vec![0, 1, 0, 1];
+    small.winners = vec![0, 2];
+    s.view.session.replays.set_rows(vec![big, small]);
+    let mut t = 1.0;
+    for _ in 0..6 {
+        step(&mut e, &mut s, &[], &mut t);
+    }
+    let tr = s.view.tree();
+    let named = |under: WidgetId, name: &str| -> Vec<WidgetId> {
+        tr.post_order(under).into_iter().filter(|&n| tr.widget(n).name == name).collect()
+    };
+    let entries: Vec<WidgetId> =
+        tr.post_order(w).into_iter().filter(|&n| tr.user_class(n) == Some("UI_MatchHistoryEntry")).collect();
+    assert_eq!(entries.len(), 2);
+    // the 4v4: the winning team's line first, all four marked; the other line none
+    let lines = named(entries[0], "PortraitLine");
+    assert_eq!(lines.len(), 2);
+    let marks: Vec<usize> = lines.iter().map(|&l| named(l, "WinnerMark").len()).collect();
+    assert_eq!(marks, [4, 0]);
+    assert!(named(entries[0], "TeamDivider").is_empty(), "a line each: no upright line");
+    // the 2v2: one line, the winners first, one line between the teams
+    assert!(named(entries[1], "PortraitLine").is_empty());
+    assert_eq!(named(entries[1], "TeamDivider").len(), 1);
+    // the panel (the 4v4 picked): a team to a line, a line between
+    let players = tr.find_in(w, "PanelPlayers");
+    let kids: Vec<&str> = tr.widget(players).children.iter().map(|&c| tr.widget(c).name.as_str()).collect();
+    assert_eq!(kids, ["PlayersLine", "TeamDivider", "PlayersLine"]);
+    let first = tr.widget(players).children[0];
+    assert_eq!(named(first, "WinnerMark").len(), 4, "the winners' line first");
 }
 
 #[test]
