@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use mvs_render::menuscene::MenuEvent;
 use mvs_settings::Settings;
 use mvs_sim::setup::WavesVariant;
 use mvs_ui::Bundle;
@@ -52,8 +53,12 @@ fn a_solo_screen_has_one_side_and_the_modes_title() {
     let pm = pre_match::show(&mut s, &mut run, PreMatchStart { setup, lobby: None });
     pm.set_level(&mut s, false);
     let mut t = 1.0;
-    // past the 45 s select (the timer locks the pick), the found players' 2 s and into the perks
-    for _ in 0..3200 {
+    // past the 45 s select (the timer locks the pick), the found players' 2 s and into the perks; the level's
+    // face-off sequence ends (the scene's event, no scene here) after the lock
+    for f in 0..3200 {
+        if f == 2900 {
+            pm.scene_event(&mut s, &mut run, &MenuEvent::TransitionComplete("FaceOff".into()));
+        }
         s.frame(&mut run, &[], t, &mut ElementList::default());
         t += 1.0 / 60.0;
     }
