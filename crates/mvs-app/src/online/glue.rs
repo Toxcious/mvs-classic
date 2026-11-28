@@ -545,6 +545,16 @@ pub fn compat_id(m: &mvs_store::Manifest) -> String {
     compat_of(&m.build_id, kinds)
 }
 
+/// The replays' id of the match code and data (`replay::file::Header::content`): the beta build, the store's
+/// `gamedata` kind, the sim's numerics and the sim crates' sources (`build.rs` `sim_source`). Unlike `compat_id`
+/// it does not hold the game's version, the protocol, the other kinds or the custom maps' layouts: a replay made
+/// under the same id plays as it was recorded.
+pub fn replay_id(m: &mvs_store::Manifest) -> String {
+    let data = m.kinds.get(mvs_data::KIND).map_or(0, |r| r.version);
+    let parts = format!("{}|g{data}|n{}|s{}", m.build_id, mvs_sim::NUMERICS_VERSION, env!("MVS_SIM_SOURCE"));
+    format!("r{}", hash53(&parts))
+}
+
 /// The compatibility id a store this version imports from the beta build it reads gets: the build list's id and
 /// the importer's kinds, no store read (the release's reference file must be for it).
 pub fn code_compat_id() -> Result<String, String> {

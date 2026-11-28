@@ -1,11 +1,12 @@
 //! (the port's own) A replay's controls bar along the bottom of the screen: the state (the speed, or held, or at the
 //! end), the clock of the spot played and the replay's length, the timeline with its played part and a knob at the
-//! spot (a press on it seeks there), and the controls' keys or a pad's buttons under it. The beta has no replays, so
+//! spot (a press on it seeks there), the controls' keys or a pad's buttons under it, and a note once the match is
+//! no longer the one recorded. The beta has no replays, so
 //! the bar is made here by hand, in the scoreboard clock's typeface and colours on the plates of the port's other HUD
 //! overlays.
 
 use super::custom_text::{
-    REPLAY_ENDED, REPLAY_KEYS, REPLAY_PAD, REPLAY_PAUSED, replay_clock, replay_seeking, replay_speed,
+    REPLAY_DRIFTED, REPLAY_ENDED, REPLAY_KEYS, REPLAY_PAD, REPLAY_PAUSED, replay_clock, replay_seeking, replay_speed,
 };
 use crate::bundle::Rgba;
 use crate::element::{BoxEl, DrawEffects, Element, ElementList, PaintGeometry, TextEl};
@@ -33,6 +34,8 @@ pub struct BarState {
     pub held: Option<f64>,
     /// A pad was the last used: its buttons are shown, not the keys.
     pub pad: bool,
+    /// The match is no longer the one recorded (a replay of other match code): the note is shown.
+    pub drifted: bool,
 }
 
 /// The bar's plate, its timeline and its knob, the sizes in pixels of a 1280 x 720 screen.
@@ -146,6 +149,9 @@ pub fn draw(size: [u32; 2], layer: i32, s: &BarState, style: &BarStyle, fonts: &
         replay_speed(s.speed)
     };
     text(list, fonts, layer + 2, style, [tx, mid - 20.0 * u], 0.0, 14.0 * u, &state, 1.0);
+    if s.drifted {
+        text(list, fonts, layer + 2, style, [tx + tw, mid - 20.0 * u], 1.0, 12.0 * u, REPLAY_DRIFTED, 0.7);
+    }
     let keys = if s.pad { REPLAY_PAD } else { REPLAY_KEYS };
     text(list, fonts, layer + 2, style, [w / 2.0, mid + 22.0 * u], 0.5, 11.0 * u, keys, 0.7);
 }

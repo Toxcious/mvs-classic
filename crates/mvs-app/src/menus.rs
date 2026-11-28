@@ -840,7 +840,7 @@ impl MenuHost {
             if replays.wanted || !replays.cmds.is_empty() {
                 let content = renderer
                     .as_ref()
-                    .map(|r| crate::online::glue::compat_id(r.assets().store().manifest()))
+                    .map(|r| crate::online::glue::replay_id(r.assets().store().manifest()))
                     .unwrap_or_default();
                 crate::replay::list::serve(replays, &shell.data, &content);
             }
@@ -1112,7 +1112,7 @@ impl MenuHost {
                     // (the port's own) the Replays screen's Watch: the replay at `options` played back; the main
                     // menu, which opens the list again, when it cannot play
                     REPLAY_LEVEL => {
-                        let content = store.map(|s| crate::online::glue::compat_id(s.manifest())).unwrap_or_default();
+                        let content = store.map(|s| crate::online::glue::replay_id(s.manifest())).unwrap_or_default();
                         match crate::replay::play::start_of(std::path::Path::new(&options), &content) {
                             Ok(start) => Go::Load(Box::new(start)),
                             Err(e) => {

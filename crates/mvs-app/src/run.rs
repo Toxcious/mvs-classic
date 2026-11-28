@@ -1273,7 +1273,7 @@ impl MatchLoop {
         // ticks, no custom stage's layout)
         let recorder = match crate::replay::record::kind_of(&kind, spectating) {
             Some(rk) if !own_layout && !o.swim_test && world.depth3d.is_none() => {
-                let content = sh.store().map(|s| crate::online::glue::compat_id(s.manifest())).unwrap_or_default();
+                let content = sh.store().map(|s| crate::online::glue::replay_id(s.manifest())).unwrap_or_default();
                 let begin = crate::replay::record::Begin {
                     kind: rk,
                     setup: setup.clone(),
@@ -1286,8 +1286,7 @@ impl MatchLoop {
                     content,
                     data: sh.data.clone(),
                 };
-                let is_bot: Vec<bool> = bots.iter().map(Option::is_some).collect();
-                crate::replay::record::Recorder::new(begin, &world, &is_bot)
+                crate::replay::record::Recorder::new(begin, &world)
             }
             _ => None,
         };
@@ -1572,18 +1571,16 @@ impl MatchLoop {
     /// trace is over (the match with it); else a replay's recorded inputs of the tick.
     fn step(&mut self, sh: &mut Shell) -> Result<Option<Option<Vec<InputRecord>>>> {
         if let Ticks::File(p) = &mut self.ticks {
-            // (its end and a mismatch are said as the match leaves: `finish`)
-            if p.ticks() < p.file.header.ticks {
-                match p.tick(&mut self.world, &mut self.bots, &mut self.inputs) {
-                    Ok(crate::replay::play::Played::Stepped) => return Ok(Some(None)),
-                    Ok(crate::replay::play::Played::End) => {}
-                    Err(e) => p.failed = Some(e),
-                }
+            // (its end and where it stopped being the World recorded are said as the match leaves: `finish`)
+            if p.ticks() < p.file.header.ticks
+                && p.tick(&mut self.world, &mut self.bots, &mut self.inputs) == crate::replay::play::Played::Stepped
+            {
+                return Ok(Some(None));
             }
             // (with its controls a replay played to its end holds there, to be seeked back or left)
             match &mut self.controls {
-                Some(c) if p.failed.is_none() => c.ended = true,
-                _ => self.phase = Phase::Over,
+                Some(c) => c.ended = true,
+                None => self.phase = Phase::Over,
             }
             return Ok(None);
         }
@@ -2896,7 +2893,7 @@ impl MatchLoop {
             if c.bar_shown()
                 && let Ticks::File(p) = &self.ticks
             {
-                let bar = c.bar(p.ticks(), p.length());
+                let bar = c.bar(p.ticks(), p.length(), p.drifted.is_some());
                 mvs_ui::hud::replay_bar::draw(size, TOP_LAYER + 2, &bar, &u.hud.clock_style(), fonts, &mut s.list);
             }
         }
@@ -3161,8 +3158,7 @@ impl MatchLoop {
     }
 
     /// (the port's own) The replay's seek under way stepped headless for at most SEEK_BUDGET (its hashes compared, its
-    /// events dropped); once it lands, the presentation made again on the World as it is (`reshow`). A World that is
-    /// not the one recorded ends the match, said as it leaves.
+    /// events dropped); once it lands, the presentation made again on the World as it is (`reshow`).
     fn seek_frame(&mut self, sh: &mut Shell) -> Result<()> {
         let Ticks::File(p) = &mut self.ticks else { return Ok(()) };
         if p.seek.is_none() && !self.reshow {
@@ -3170,12 +3166,7 @@ impl MatchLoop {
         }
         let t0 = Instant::now();
         while p.seek.is_some() && t0.elapsed() < SEEK_BUDGET {
-            if let Err(e) = p.seek_steps(&mut self.world, &mut self.bots, &mut self.inputs, 30) {
-                p.failed = Some(e);
-                p.seek = None;
-                self.phase = Phase::Over;
-                return Ok(());
-            }
+            p.seek_steps(&mut self.world, &mut self.bots, &mut self.inputs, 30);
         }
         self.seek_ms += t0.elapsed().as_secs_f64() * 1e3;
         if p.seek.is_some() {
@@ -3236,7 +3227,7 @@ impl MatchLoop {
         if let (Some(c), Ticks::File(p)) = (&self.controls, &self.ticks)
             && c.bar_shown()
         {
-            let bar = c.bar(p.seek.map_or(p.ticks(), |s| s.to), p.length());
+            let bar = c.bar(p.seek.map_or(p.ticks(), |s| s.to), p.length(), p.drifted.is_some());
             let style = u.hud.clock_style();
             mvs_ui::hud::replay_bar::draw(size, TOP_LAYER + 2, &bar, &style, &mut u.hud_fonts, &mut s.list);
         }

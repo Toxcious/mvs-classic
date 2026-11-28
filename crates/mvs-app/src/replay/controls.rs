@@ -98,8 +98,8 @@ impl Controls {
         !self.hidden && (self.paused || self.ended || self.held.is_some() || self.clock < self.shown_until)
     }
 
-    /// The bar's state at `tick` of `length`.
-    pub fn bar(&self, tick: u32, length: u32) -> BarState {
+    /// The bar's state at `tick` of `length`, `drifted` once the match is no longer the one recorded.
+    pub fn bar(&self, tick: u32, length: u32, drifted: bool) -> BarState {
         BarState {
             tick,
             length,
@@ -108,6 +108,7 @@ impl Controls {
             speed: self.speed(),
             held: self.held,
             pad: self.pad,
+            drifted,
         }
     }
 

@@ -618,8 +618,10 @@ pub const REPLAY_SHOW_IN_FOLDER: &str = "SHOW IN FOLDER";
 pub const REPLAY_CANCEL: &str = "CANCEL";
 pub const REPLAY_DELETE_TITLE: &str = "DELETE REPLAY?";
 pub const REPLAY_DELETE_BODY: &str = "The replay goes to the Recycle Bin.";
-/// A row's tag: made on another version (not watchable).
+/// A row's tag: a file this version does not read (not watchable).
 pub const REPLAY_OTHER_VERSION: &str = "Made on another version";
+/// A row's tag: made with other match code or data (watchable).
+pub const REPLAY_MAY_DIFFER: &str = "Other version: may play differently";
 /// A row's modes.
 pub const REPLAY_VERSUS: &str = "Versus";
 pub const REPLAY_CUSTOM: &str = "Custom Game";

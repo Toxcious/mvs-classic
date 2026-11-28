@@ -66,8 +66,9 @@ pub struct WavesWire {
 #[serde(rename_all = "camelCase")]
 pub struct Header {
     pub format: u32,
-    /// The sim's identity: the wire's PROTOCOL, the game's version and the store's compatibility id
-    /// (`online::glue::compat_id`). A replay plays on the same three alone.
+    /// The game it was made on: the wire's PROTOCOL and the game's version (said, not checked), and the match code
+    /// and data's id (`online::glue::replay_id`; an earlier version's file holds its `compat_id`). A replay plays on
+    /// any version; under another id it may play differently from the recording.
     pub protocol: u32,
     pub version: String,
     pub content: String,
@@ -90,8 +91,9 @@ pub struct Header {
     pub kind: ReplayKind,
     /// The player who recorded it (a watcher's: the player count).
     pub me: usize,
-    /// The length of each tick's input list (the players, or one for a mode's match) and the indexes of it recorded
-    /// (the humans'; a bot's is thought again on playback).
+    /// The length of each tick's input list (the players, or one for a mode's match) and the indexes of it recorded:
+    /// every one (a bot's input as it thought it, so a later version's bots do not change the match); an earlier
+    /// version's file holds the humans' alone, its bots' inputs thought again on playback.
     pub inputs: usize,
     pub humans: Vec<usize>,
     /// Each player's shown name ('' none).
@@ -349,21 +351,19 @@ impl ReplayFile {
         ReplayFile::from_bytes(&std::fs::read(path)?)
     }
 
-    /// Why it does not play on this build (`content` the open store's compatibility id): None when it does.
+    /// Why it may play differently from the recording on this game (`content` the open store's
+    /// `online::glue::replay_id`): None when its match code and data are this game's.
     pub fn other_build(&self, content: &str) -> Option<String> {
         let h = &self.header;
-        let protocol = mvs_protocol::version::PROTOCOL;
-        if h.protocol != protocol || h.version != mvs_release::VERSION || h.content != content {
-            return Some(format!(
-                "the replay was made on another version (version {} protocol {} data {}; this game {} {} {content})",
+        (h.content != content).then(|| {
+            format!(
+                "made on version {} with other match code or data ({}; this game {} {content}): it may play \
+                 differently",
                 h.version,
-                h.protocol,
                 h.content,
-                mvs_release::VERSION,
-                protocol
-            ));
-        }
-        None
+                mvs_release::VERSION
+            )
+        })
     }
 }
 
@@ -563,8 +563,9 @@ mod tests {
         assert!(matches!(ReplayFile::from_bytes(&f.to_bytes()), Err(ReplayError::Bad(_))));
     }
 
+    /// Another format does not read; another version or protocol is no matter, other match code or data a note.
     #[test]
-    fn another_format_or_build_is_refused() {
+    fn another_format_is_refused_another_build_noted() {
         let mut f = file();
         f.header.format = FORMAT + 1;
         assert_eq!(ReplayFile::from_bytes(&f.to_bytes()), Err(ReplayError::Format(FORMAT + 1)));
@@ -573,10 +574,8 @@ mod tests {
         assert!(f.other_build("c1").is_some());
         let mut g = f.clone();
         g.header.version = "0.0.0".into();
-        assert!(g.other_build("c0").is_some());
-        g = f;
         g.header.protocol += 1;
-        assert!(g.other_build("c0").is_some());
+        assert_eq!(g.other_build("c0"), None);
     }
 
     #[test]

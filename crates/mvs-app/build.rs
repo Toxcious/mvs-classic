@@ -35,8 +35,62 @@ const ICON_GROUP: u16 = 1;
 const LANGUAGE: u16 = 0x0409;
 const CODE_PAGE: u16 = 1200;
 
+/// The crates whose sources make a match play as it does (the sim and what it reads): their `src` is the replays'
+/// code part of `replay::file::sim_id`.
+const SIM_CRATES: [&str; 8] =
+    ["mvs-sim", "mvs-sim-derive", "mvs-math", "mvs-data", "mvs-anim", "mvs-collision", "mvs-mutators", "mvs-stage"];
+
+/// Every `.rs` file under `dir`, by path.
+fn sources(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            sources(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+/// FNV-1a, 64 bits, over `bytes` from `h`.
+fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// The hash of the sim crates' sources: each file's path below `crates/` and its text with no CR (a checkout's line
+/// endings are not a change), in path order.
+fn sim_source() -> String {
+    let crates = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("..");
+    let mut files = Vec::new();
+    for c in SIM_CRATES {
+        let src = crates.join(c).join("src");
+        println!("cargo:rerun-if-changed={}", src.display());
+        sources(&src, &mut files);
+    }
+    let mut named: Vec<(String, PathBuf)> = files
+        .into_iter()
+        .map(|p| (p.strip_prefix(&crates).unwrap_or(&p).to_string_lossy().replace('\\', "/"), p))
+        .collect();
+    named.sort();
+    let mut h = 0xcbf2_9ce4_8422_2325;
+    for (name, p) in named {
+        let text = std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+        let text: Vec<u8> = text.into_iter().filter(|&b| b != b'\r').collect();
+        h = fnv(h, name.as_bytes());
+        h = fnv(h, &[0]);
+        h = fnv(h, &text);
+        h = fnv(h, &[0]);
+    }
+    format!("{h:016x}")
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rustc-env=MVS_SIM_SOURCE={}", sim_source());
     for (_, ico, _, _) in PROGRAMS {
         println!("cargo:rerun-if-changed={ico}");
     }

@@ -1,7 +1,8 @@
-//! (the port's own) A replay played: each tick its recorded inputs, its bots thinking again as they did, its tick
-//! events before their step, and its state hashes compared as the World reaches them. A seek goes back to the World
-//! kept at the last CHECK_EVERY ticks before its spot (or on from where the playback is) and steps it there headless,
-//! its hashes compared as on any tick.
+//! (the port's own) A replay played: each tick its recorded inputs, its bots thinking again as they did (a recorded
+//! bot's input taking the place of its thought), its tick events before their step, and its state hashes compared as
+//! the World reaches them; a World that is not the one recorded (a replay of other match code) plays on, noted. A
+//! seek goes back to the World kept at the last CHECK_EVERY ticks before its spot (or on from where the playback is)
+//! and steps it there headless, its hashes compared as on any tick.
 
 use mvs_sim::InputState;
 use mvs_sim::ai::bt::BtBot;
@@ -66,8 +67,8 @@ pub struct Seek {
 pub struct Playback {
     pub file: ReplayFile,
     cur: Cursor,
-    /// Why it stopped: the World is not the one recorded.
-    pub failed: Option<String>,
+    /// The first tick whose World was not the one recorded: the replay plays on from it as this game plays it.
+    pub drifted: Option<u32>,
     /// The kept Worlds, by tick (every CHECK_EVERY from 0, as far as it has played).
     kept: Vec<Kept>,
     /// The seek under way.
@@ -87,7 +88,7 @@ impl Playback {
     pub fn new(file: ReplayFile) -> Playback {
         let at = vec![At::default(); file.streams.len()];
         let cur = Cursor { at, ..Cursor::default() };
-        Playback { file, cur, failed: None, kept: Vec::new(), seek: None }
+        Playback { file, cur, drifted: None, kept: Vec::new(), seek: None }
     }
 
     /// The hashes compared.
@@ -98,16 +99,19 @@ impl Playback {
     /// What the playback found, as the match leaves (its World's end may come with its last tick, before the loop
     /// asks for another): the end's events and hash once every tick is stepped, else how far it went.
     pub fn verdict(&mut self, world: &mut World) -> String {
-        if let Some(e) = self.failed.take() {
-            return e;
-        }
         let (ticks, of) = (self.cur.next, self.file.header.ticks);
-        if ticks < of {
-            return format!("left at tick {ticks} of {of}, the same at its {} hashes so far", self.cur.checked);
+        if ticks >= of {
+            self.tick(world, &mut [], &mut Vec::new());
         }
-        match self.tick(world, &mut [], &mut Vec::new()) {
-            Ok(_) => format!("played the same to its end ({of} ticks, {} hashes)", self.cur.checked),
-            Err(e) => e,
+        let checked = self.cur.checked;
+        let how = match self.drifted {
+            None => format!("the same at its {checked} hashes"),
+            Some(t) => format!("the same at {checked} hashes, then not the World recorded from tick {t} on"),
+        };
+        if ticks < of {
+            format!("left at tick {ticks} of {of}, {how}")
+        } else {
+            format!("played to its end ({of} ticks), {how}")
         }
     }
 
@@ -141,28 +145,27 @@ impl Playback {
     }
 
     /// Up to `most` headless ticks of the seek under way (each as `tick`: its hashes compared, its events dropped).
-    /// How far it has come (0 to 1) while it goes on; None once it is there (or there is none). Err: the World is not
-    /// the one recorded.
+    /// How far it has come (0 to 1) while it goes on; None once it is there (or there is none).
     pub fn seek_steps(
         &mut self,
         world: &mut World,
         bots: &mut [Option<BtBot>],
         inputs: &mut Vec<InputState>,
         most: u32,
-    ) -> Result<Option<f64>, String> {
-        let Some(s) = self.seek else { return Ok(None) };
+    ) -> Option<f64> {
+        let s = self.seek?;
         for _ in 0..most {
             if self.cur.next >= s.to {
                 break;
             }
-            self.tick(world, bots, inputs)?;
+            self.tick(world, bots, inputs);
         }
         world.events.clear();
         if self.cur.next >= s.to {
             self.seek = None;
-            return Ok(None);
+            return None;
         }
-        Ok(Some(f64::from(self.cur.next - s.from) / f64::from((s.to - s.from).max(1))))
+        Some(f64::from(self.cur.next - s.from) / f64::from((s.to - s.from).max(1)))
     }
 
     /// The World kept at a CHECK_EVERY tick the playback reaches for the first time.
@@ -197,56 +200,56 @@ impl Playback {
         }
     }
 
-    /// The hash recorded at `next` ticks compared with the World's: Err when they differ.
-    fn compare(&mut self, world: &World) -> Result<(), String> {
+    /// The hash recorded at `next` ticks compared with the World's: the first that differs noted (`drifted`), none
+    /// compared after it.
+    fn compare(&mut self, world: &World) {
         while let Some(&(t, h)) = self.file.hashes.get(self.cur.hash)
             && t <= self.cur.next
         {
             self.cur.hash += 1;
-            if t < self.cur.next {
+            if t < self.cur.next || self.drifted.is_some() {
                 continue;
             }
             let ours = super::record::hash(world);
             if ours != h {
-                return Err(format!(
-                    "this replay no longer plays the same: the World at tick {t} is not the one recorded ({ours:08x}, \
-                     recorded {h:08x})"
-                ));
+                eprintln!("mvs: replay: the World at tick {t} is not the one recorded ({ours:08x}, recorded {h:08x})");
+                self.drifted = Some(t);
+                continue;
             }
             self.cur.checked += 1;
         }
-        Ok(())
     }
 
-    /// One tick: the hash recorded before it compared, its events applied, its inputs (the recorded ones, the bots'
-    /// thought) in `inputs`, the World stepped. At the end the last events and hash. Err: the World is not the one
-    /// recorded.
-    pub fn tick(
-        &mut self,
-        world: &mut World,
-        bots: &mut [Option<BtBot>],
-        inputs: &mut Vec<InputState>,
-    ) -> Result<Played, String> {
+    /// One tick: the hash recorded before it compared, its events applied, its inputs (the bots' thought, the
+    /// recorded ones) in `inputs`, the World stepped. At the end the last events and hash.
+    pub fn tick(&mut self, world: &mut World, bots: &mut [Option<BtBot>], inputs: &mut Vec<InputState>) -> Played {
         if self.cur.next >= self.file.header.ticks {
             self.events(world);
-            self.compare(world)?;
-            return Ok(Played::End);
+            self.compare(world);
+            return Played::End;
         }
         self.keep(world, bots);
-        self.compare(world)?;
+        self.compare(world);
         world.events.clear();
         self.events(world);
-        self.inputs(inputs);
-        think(world, bots, inputs, self.online());
-        world.step(inputs);
-        self.cur.next += 1;
-        Ok(Played::Stepped)
-    }
-
-    /// The recorded inputs of tick `next` (NO_INPUT for a bot's slot, which thinks).
-    fn inputs(&mut self, inputs: &mut Vec<InputState>) {
         inputs.clear();
         inputs.resize(self.file.header.inputs, NO_INPUT);
+        // (every bot thinks, as its thinking writes to the World; a local match's recorded bot input takes the place
+        // of its thought. An online line's bot slots are the session's, not the bot's input: the thought stands.)
+        if self.online() {
+            self.inputs(inputs);
+            think(world, bots, inputs, true);
+        } else {
+            think(world, bots, inputs, false);
+            self.inputs(inputs);
+        }
+        world.step(inputs);
+        self.cur.next += 1;
+        Played::Stepped
+    }
+
+    /// The recorded inputs of tick `next` in their slots of `inputs`.
+    fn inputs(&mut self, inputs: &mut [InputState]) {
         for ((s, at), &slot) in self.file.streams.iter().zip(&mut self.cur.at).zip(&self.file.header.humans) {
             let Some(run) = s.runs.get(at.run) else { continue };
             inputs[slot] = mvs_net::codec::decode(&run.input);
@@ -259,21 +262,25 @@ impl Playback {
 }
 
 /// A replay played to its end on `world` (made of its set-up and seed) with `bots` (its set-up's): the hashes it
-/// compared, or why it does not play the same.
+/// compared, or the tick whose World was not the one recorded.
 pub fn play_through(file: ReplayFile, world: &mut World, bots: &mut [Option<BtBot>]) -> Result<usize, String> {
     let mut p = Playback::new(file);
     let mut inputs = Vec::new();
-    while p.tick(world, bots, &mut inputs)? == Played::Stepped {}
-    Ok(p.cur.checked)
+    while p.tick(world, bots, &mut inputs) == Played::Stepped {}
+    match p.drifted {
+        None => Ok(p.cur.checked),
+        Some(t) => Err(format!("the World at tick {t} is not the one recorded")),
+    }
 }
 
 /// The match a replay file plays (`--play-replay`): its set-up, seed, stage and players, driven by the file. Err: the
-/// file does not read, or was made on another version (`content` the open store's compatibility id).
+/// file does not read, or its set-up does not. One made with other match code or data (`content` the open store's
+/// `online::glue::replay_id`) plays, said.
 pub fn start_of(path: &std::path::Path, content: &str) -> Result<crate::app::MatchStart, String> {
     let what = |e: String| format!("{}: {e}", path.display());
     let file = ReplayFile::read(path).map_err(|e| what(e.to_string()))?;
     if let Some(e) = file.other_build(content) {
-        return Err(what(e));
+        eprintln!("mvs: replay: {}", what(e));
     }
     let h = &file.header;
     let setup = super::file::setup_of(h).map_err(what)?;
@@ -342,7 +349,8 @@ mod tests {
     }
 
     /// A human's scripted inputs and a bot's thinking, recorded tick by tick for three minutes with a tick event,
-    /// play back from the file's bytes to the same World at every hash; a changed input does not.
+    /// play back from the file's bytes to the same World at every hash, and so does the file without the bot's input
+    /// (an earlier version's, its bot thinking again); a changed input plays on, not the World recorded.
     #[test]
     fn a_local_match_plays_back_the_same() {
         let mut setup = crate::run::default_setup();
@@ -355,7 +363,7 @@ mod tests {
         let mut bots = crate::run::match_bots(&mut world);
         let is_bot: Vec<bool> = bots.iter().map(Option::is_some).collect();
         assert_eq!(is_bot, [false, true]);
-        let mut rec = Recorder::new(begin(ReplayKind::Versus, &setup, seed, 0), &world, &is_bot).expect("recorded");
+        let mut rec = Recorder::new(begin(ReplayKind::Versus, &setup, seed, 0), &world).expect("recorded");
         const TICKS: u32 = 180 * 60;
         let mut inputs = vec![NO_INPUT; 2];
         for k in 0..TICKS {
@@ -372,7 +380,7 @@ mod tests {
         }
         let file = rec.finish(&world, None).expect("a replay");
         assert_eq!(file.header.ticks, TICKS);
-        assert_eq!(file.header.humans, [0]);
+        assert_eq!(file.header.humans, [0, 1], "the bot's input recorded too");
         assert_eq!(file.hashes.len(), (TICKS / super::super::file::HASH_EVERY) as usize, "the end is the last 600th");
         let bytes = file.to_bytes();
         eprintln!("a three-minute match of one human: {} bytes, {} runs", bytes.len(), file.streams[0].runs.len());
@@ -381,6 +389,14 @@ mod tests {
         let mut bots = crate::run::match_bots(&mut again);
         assert_eq!(play_through(read.clone(), &mut again, &mut bots), Ok(file.hashes.len()));
         assert_eq!(super::super::record::hash(&again), super::super::record::hash(&world));
+        // (an earlier version's file: the human's input alone)
+        let mut old = read.clone();
+        old.header.humans = vec![0];
+        old.streams.truncate(1);
+        let old = ReplayFile::from_bytes(&old.to_bytes()).expect("reads");
+        let mut again = World::new(data.clone(), seed, &setup).unwrap();
+        let mut bots = crate::run::match_bots(&mut again);
+        assert_eq!(play_through(old, &mut again, &mut bots), Ok(file.hashes.len()), "the bot thinks again");
         // (the human's input from about tick 400 on made a jump: the hash at 600 is not the one recorded)
         let mut bad = read;
         let s = &mut bad.streams[0];
@@ -399,6 +415,7 @@ mod tests {
         let mut bots = crate::run::match_bots(&mut again);
         let e = play_through(bad, &mut again, &mut bots).expect_err("not the same");
         assert!(e.contains("tick 600"), "{e}");
+        assert!(again.flow.match_over, "played on to its end");
     }
 
     /// Two players and a bot over a lossy, late network, and a watcher: each game's recording of the confirmed line
@@ -452,9 +469,7 @@ mod tests {
                 let mut s = Session::new(&w, cfg, 0.0).expect("a session");
                 let line = record_line(&mut s, 3);
                 let kind = if me == 2 { ReplayKind::Watch } else { ReplayKind::Online };
-                let is_bot: Vec<bool> = bots.iter().map(Option::is_some).collect();
-                let rec = Recorder::new(begin(kind, &setup, seed, if me == 2 { 3 } else { me }), &w, &is_bot)
-                    .expect("recorded");
+                let rec = Recorder::new(begin(kind, &setup, seed, if me == 2 { 3 } else { me }), &w).expect("recorded");
                 Game { w, s, bots, line, rec }
             })
             .collect();
@@ -495,7 +510,7 @@ mod tests {
         let mut world = World::new(data.clone(), seed, setup).expect("binds");
         let mut bots = crate::run::match_bots(&mut world);
         let is_bot: Vec<bool> = bots.iter().map(Option::is_some).collect();
-        let mut rec = Recorder::new(begin(ReplayKind::Versus, setup, seed, 0), &world, &is_bot).expect("recorded");
+        let mut rec = Recorder::new(begin(ReplayKind::Versus, setup, seed, 0), &world).expect("recorded");
         let mut inputs = vec![NO_INPUT; setup.players.len()];
         for k in 0..ticks {
             world.events.clear();
@@ -524,7 +539,8 @@ mod tests {
     fn seek(p: &mut Playback, w: &mut World, bots: &mut [Option<BtBot>], to: u32) {
         assert_eq!(p.seek_to(w, bots, to), to);
         let mut inputs = Vec::new();
-        while p.seek_steps(w, bots, &mut inputs, 50).expect("the same World").is_some() {}
+        while p.seek_steps(w, bots, &mut inputs, 50).is_some() {}
+        assert_eq!(p.drifted, None, "the same World");
         assert_eq!(p.ticks(), to);
         assert!(w.events.is_empty(), "the headless ticks' events are dropped");
     }
@@ -550,7 +566,7 @@ mod tests {
             if spots.contains(&k) {
                 straight.push((k, mvs_sim::state::hash_of(&w)));
             }
-            assert_eq!(p.tick(&mut w, &mut bots, &mut inputs), Ok(Played::Stepped), "tick {k}");
+            assert_eq!(p.tick(&mut w, &mut bots, &mut inputs), Played::Stepped, "tick {k}");
         }
         let at = |k: u32| straight.iter().find(|s| s.0 == k).unwrap().1;
         let (mut p, mut w, mut bots) = playback(&data, &file);
@@ -558,7 +574,7 @@ mod tests {
         seek(&mut p, &mut w, &mut bots, 1000);
         assert_eq!(mvs_sim::state::hash_of(&w), at(1000), "forward from the start");
         while p.ticks() < 2000 {
-            p.tick(&mut w, &mut bots, &mut inputs).unwrap();
+            p.tick(&mut w, &mut bots, &mut inputs);
         }
         // (back to the World kept at 1200, and on from it)
         seek(&mut p, &mut w, &mut bots, 1500);
@@ -572,8 +588,9 @@ mod tests {
         seek(&mut p, &mut w, &mut bots, 2950);
         assert_eq!(mvs_sim::state::hash_of(&w), at(2950), "forward past where it had played");
         // (and on to its end, every hash the same)
-        while p.tick(&mut w, &mut bots, &mut inputs).unwrap() == Played::Stepped {}
+        while p.tick(&mut w, &mut bots, &mut inputs) == Played::Stepped {}
         assert_eq!(p.checked(), file.hashes.len(), "every hash, the kept Worlds' count put back with them");
+        assert_eq!(p.drifted, None);
     }
 
     /// (run by hand: `--ignored`) What a seek back costs at most: CHECK_EVERY - 1 headless ticks from a kept World, a
@@ -602,7 +619,7 @@ mod tests {
             let (mut p, mut w, mut bots) = playback(&data, &file);
             let mut inputs = Vec::new();
             while p.ticks() < file.header.ticks {
-                p.tick(&mut w, &mut bots, &mut inputs).unwrap();
+                p.tick(&mut w, &mut bots, &mut inputs);
             }
             let to = file.header.ticks - 1;
             let t = std::time::Instant::now();
@@ -616,9 +633,9 @@ mod tests {
         }
     }
 
-    /// A file of another version is refused before it plays.
+    /// A file of another version or other match code starts; one cut short does not.
     #[test]
-    fn a_replay_of_another_build_does_not_start() {
+    fn a_replay_of_another_build_starts() {
         let setup = crate::run::default_setup();
         let (wire, ..) = super::super::file::wire_of(&setup).unwrap();
         let file = ReplayFile {
@@ -653,13 +670,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("old.mvsreplay");
         std::fs::write(&path, file.to_bytes()).unwrap();
-        let e = start_of(&path, "test").expect_err("another version");
-        assert!(e.contains("another version"), "{e}");
-        let mut f = file;
-        f.header.version = mvs_release::VERSION.into();
-        std::fs::write(&path, f.to_bytes()).unwrap();
-        assert!(start_of(&path, "test").is_ok());
-        std::fs::write(&path, &f.to_bytes()[..10]).unwrap();
+        assert!(start_of(&path, "test").is_ok(), "another version");
+        assert!(start_of(&path, "other").is_ok(), "other match code");
+        std::fs::write(&path, &file.to_bytes()[..10]).unwrap();
         assert!(start_of(&path, "test").unwrap_err().contains(&ReplayError::Cut.to_string()));
         std::fs::remove_dir_all(&dir).unwrap();
     }

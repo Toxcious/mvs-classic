@@ -731,7 +731,7 @@ fn run(a: Args) -> mvs_app::Result<()> {
     } else if a.play {
         Go::Title
     } else if let Some(path) = &a.play_replay {
-        let content = shell.store().map(|s| mvs_app::online::glue::compat_id(s.manifest())).unwrap_or_default();
+        let content = shell.store().map(|s| mvs_app::online::glue::replay_id(s.manifest())).unwrap_or_default();
         Go::Match(Box::new(mvs_app::replay::play::start_of(path, &content).map_err(mvs_app::Error::Match)?))
     } else {
         Go::Match(Box::new(match &a.replay {

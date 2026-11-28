@@ -81,6 +81,9 @@ pub const REPLAY_PAUSED: &str = "PAUSED";
 /// (replays) The bar's state once the replay has played to its end.
 pub const REPLAY_ENDED: &str = "END";
 
+/// (replays) Over the timeline's end once the match is no longer the one recorded (a replay of another version).
+pub const REPLAY_DRIFTED: &str = "Plays differently from the recording";
+
 /// (replays) The cover while a seek steps the match to its spot: how far, in percent.
 pub fn replay_seeking(percent: u32) -> String {
     format!("Seeking... {percent}%")

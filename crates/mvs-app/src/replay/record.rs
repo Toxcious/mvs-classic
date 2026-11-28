@@ -118,10 +118,9 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    /// The recording of the match `b` on `world`, whose `bots` are the slots' controllers (a bot's input is thought
-    /// again on playback; an online match's slots are all recorded, from its line). None, with the reason said, when
-    /// a replay cannot hold its set-up.
-    pub fn new(b: Begin, world: &World, bots: &[bool]) -> Option<Recorder> {
+    /// The recording of the match `b` on `world`: every slot's input (a bot's as it thought it; an online match's
+    /// from its line). None, with the reason said, when a replay cannot hold its set-up.
+    pub fn new(b: Begin, world: &World) -> Option<Recorder> {
         let Some((setup, arcade, waves)) = super::file::wire_of(&b.setup) else {
             eprintln!("mvs: replay: this match's set-up is not one a replay holds: not recorded");
             return None;
@@ -158,11 +157,7 @@ impl Recorder {
             }
         }
         let mut header = header;
-        header.humans = if b.kind.online() {
-            (0..header.inputs).collect()
-        } else {
-            (0..header.inputs).filter(|&i| !bots.get(i).copied().unwrap_or(false)).collect()
-        };
+        header.humans = (0..header.inputs).collect();
         Some(Recorder {
             streams: vec![Stream::default(); header.humans.len()],
             header,

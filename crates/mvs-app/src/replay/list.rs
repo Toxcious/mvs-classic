@@ -73,9 +73,9 @@ pub fn entries(folder: &Path, content: &str) -> Vec<ReplayRow> {
     rows.into_iter().map(|(_, r)| r).collect()
 }
 
-/// The replay plays on this game: made on its version, protocol and data (`ReplayFile::other_build`).
-pub fn plays_here(h: &Header, content: &str) -> bool {
-    h.protocol == mvs_protocol::version::PROTOCOL && h.version == mvs_release::VERSION && h.content == content
+/// The replay was made with this game's match code and data (`ReplayFile::other_build`): it plays as recorded.
+pub fn same_build(h: &Header, content: &str) -> bool {
+    h.content == content
 }
 
 /// A header's row.
@@ -91,7 +91,8 @@ pub fn row_of(path: &Path, h: &Header, content: &str) -> ReplayRow {
         result: result_of(h),
         winners: if h.ended { h.winners.clone() } else { Vec::new() },
         teams: teams_of(h),
-        playable: plays_here(h, content),
+        playable: true,
+        other_version: !same_build(h, content),
     }
 }
 
@@ -109,6 +110,7 @@ fn unread_row(path: &Path, date: String) -> ReplayRow {
         winners: Vec::new(),
         teams: Vec::new(),
         playable: false,
+        other_version: false,
     }
 }
 
@@ -418,18 +420,20 @@ mod tests {
         assert_eq!(row_of(p, &h, "c0").teams, [0, 1, 2, 3, 4]);
     }
 
+    /// Every replay that reads plays; one of other match code or data is tagged, another version or protocol alone
+    /// is not.
     #[test]
-    fn another_versions_replay_is_greyed() {
+    fn another_versions_replay_plays_tagged() {
         let h = header("2026-11-27T10:00:00.000Z", ReplayKind::Versus);
         let p = Path::new("x.mvsreplay");
-        assert!(row_of(p, &h, "c0").playable);
-        assert!(!row_of(p, &h, "c1").playable, "other data");
-        let mut v = h.clone();
+        let r = row_of(p, &h, "c0");
+        assert!(r.playable && !r.other_version);
+        let r = row_of(p, &h, "c1");
+        assert!(r.playable && r.other_version, "other match code or data");
+        let mut v = h;
         v.version = "0.0.0".into();
-        assert!(!row_of(p, &v, "c0").playable, "other version");
-        let mut q = h;
-        q.protocol += 1;
-        assert!(!row_of(p, &q, "c0").playable, "other protocol");
+        v.protocol += 1;
+        assert!(!row_of(p, &v, "c0").other_version, "another version alone");
     }
 
     #[test]

@@ -97,8 +97,10 @@ pub struct ReplayRow {
     pub winners: Vec<usize>,
     /// Each slot's team, in slot order (empty: not known; the fighters then show in slot order).
     pub teams: Vec<u32>,
-    /// It plays on this game (made on the same version and data).
+    /// It plays on this game (its file reads).
     pub playable: bool,
+    /// It was made with other match code or data: it may play differently from the recording.
+    pub other_version: bool,
 }
 
 /// What the screens ask of the program.
@@ -138,6 +140,17 @@ impl ReplaysState {
 pub fn length_text(ticks: u32) -> String {
     let s = ticks / 60;
     format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// A row's tag: a file this version does not read, or one made with other match code or data.
+fn tag_of(row: &ReplayRow) -> Option<&'static str> {
+    if !row.playable {
+        Some(custom_text::REPLAY_OTHER_VERSION)
+    } else if row.other_version {
+        Some(custom_text::REPLAY_MAY_DIFFER)
+    } else {
+        None
+    }
 }
 
 /// The mode's words: the kind's and the team style's.
@@ -944,7 +957,7 @@ impl ReplaysBrowser {
         });
         // (the map's line first, then the mode's)
         cx.view.tree_mut().insert(text_col, mode_text_w, None);
-        let tag = (!row.playable).then_some(custom_text::REPLAY_OTHER_VERSION);
+        let tag = tag_of(row);
         let accent = palette_entry(cx, ACCENT);
         cx.view.tree_mut().insert(text_col, tag_w, None);
         set(cx, tag_w, |x| {
@@ -1175,7 +1188,7 @@ impl ReplaysBrowser {
         }
         let name = map_name(cx.view, &row);
         let mode = mode_text(cx.view, &row);
-        let tag = if row.playable { "" } else { custom_text::REPLAY_OTHER_VERSION };
+        let tag = tag_of(&row).unwrap_or("");
         let texts = [
             (p.map, name),
             (p.mode, mode),
