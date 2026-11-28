@@ -684,12 +684,7 @@ pub fn not_under(from: &str, target: &str) -> String {
 
 // Mods (the port's own): the Mods page over Home, its list, its problems, and the apply before Play.
 pub const MODS: &str = "Mods";
-pub const USE_MODS: &str = "Use mods";
-pub const USE_MODS_DESC_ON: &str =
-    "Mods are on. Turn this off to play without any mod, to check whether a problem comes from one.";
-pub const USE_MODS_DESC_OFF: &str = "Every mod is off, whatever its own switch says: the game looks as the beta did.";
-pub const MODS_ARE_ON: &str = "Mods on";
-pub const MODS_ARE_OFF: &str = "Mods off";
+pub const ALL_MODS: &str = "All mods";
 pub const MODS_FOLDER: &str = "Mods folder";
 pub const OPEN_MODS_FOLDER: &str = "Open mods folder";
 pub const ADD_MOD: &str = "Add mod\u{2026}";
@@ -705,11 +700,8 @@ pub const MODS_WAYS: [&str; 3] = [
 ];
 pub const MODS_SIG: &str = "A .sig file that comes with a mod is not needed: MVS Classic does not read it.";
 pub const MODS_TEAM_COLOURS: &str = "Team colours cover a model mod's own colours: turn off \u{201c}Characters use team colors\u{201d} in the game's Interface settings to see them.";
-pub const MODS_ORDER: &str =
-    "A mod lower in the list wins over the ones above it. Drag a mod, or use its arrows, to change the order.";
+pub const MODS_ORDER: &str = "A mod lower in the list wins over the ones above it.";
 pub const NOT_APPLIED: &str = "Not applied yet";
-pub const MOD_ON: &str = "On";
-pub const MOD_OFF: &str = "Off";
 pub const MOVE_UP: &str = "Move up";
 pub const MOVE_DOWN: &str = "Move down";
 pub const BACK_TO_MODS: &str = "Back to the list";

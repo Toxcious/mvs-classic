@@ -1,11 +1,11 @@
-//! (the port's own) The Mods page over Home (the settings' box): the "Use mods" switch, the mods folder with its
+//! (the port's own) The Mods page over Home (the settings' box): the "All mods" switch, the mods folder with its
 //! buttons, the list of mods (each its name, what it changes, its size, its arrows and its switch; dragged up or
 //! down to change the order), a mod opened with its problems and its files, and the apply line at the foot. With no
 //! mod the page says what a mod is and the three ways to add one.
 
 use super::super::mods::{Applied, ModRow};
 use super::super::{Action, Drag, Model, Note, PageState, Tone, words as w};
-use super::{body, close_button, dialog, path_box, switch, tone};
+use super::{body, close_button, dialog, path_box, tone};
 use crate::launcher::draw::*;
 use crate::launcher::fonts::Face;
 use crate::launcher::paint::{Fill, rgba};
@@ -64,12 +64,6 @@ pub(super) fn window(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Ve
         st.mod_open = None;
     }
     y += tl + 8.0;
-    // Whether the mods are on, beside the title (the switch for them is at the foot).
-    let on = v.use_mods;
-    let (state, scol) = if on { (w::MODS_ARE_ON, GOLD) } else { (w::MODS_ARE_OFF, FAINT) };
-    let tw = c.width(Face::Display, 24.0, 0.24, &w::MODS.to_uppercase());
-    c.dot([x + tw + 22.0, y - tl - 8.0 + tl * 0.5], 4.0, scol);
-    c.text(Face::Medium, 14.0, x + tw + 34.0, y - tl - 8.0, tl, state, if on { WHITE } else { DIM });
     // The folder: its path, Copy, Open mods folder, Add mod.
     let (cw, ow, aw) = (
         c.btn_width(w::COPY, true, Btn::Ghost),
@@ -93,17 +87,12 @@ pub(super) fn window(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Ve
     }
     y += ph + 14.0;
     c.hline(x, y, wd, LINE);
-    // The foot: where the layer stands, Apply now, and Play without mods after a failed apply; over it the one
-    // switch that turns every mod on or off.
+    // The foot: where the layer stands, the switch for every mod, Apply now, and Play without mods after a failed
+    // apply.
     let foot_y = r[1] + r[3] - 22.0 - 38.0;
     foot(c, m, x, wd, foot_y, out);
-    let sw_y = foot_y - 14.0 - 46.0;
-    c.hline(x, sw_y - 12.0, wd, LINE);
-    let desc = if on { w::USE_MODS_DESC_ON } else { w::USE_MODS_DESC_OFF };
-    if switch(c, x, sw_y, wd, w::USE_MODS, desc, on).0 {
-        out.push(Action::ToggleUseMods);
-    }
-    let pane = [x, y + 1.0, wd, sw_y - 20.0 - (y + 1.0)];
+    c.hline(x, foot_y - 14.0, wd, LINE);
+    let pane = [x, y + 1.0, wd, foot_y - 22.0 - (y + 1.0)];
     let mut scroll = st.mods_scroll;
     match st.mod_open.clone() {
         Some(file) => {
@@ -324,9 +313,6 @@ fn row_controls(
     let up = arrow(c, up_x, ay, true, lifted || k == 0);
     let down = arrow(c, down_x, ay, false, lifted || k + 1 >= n);
     let switched = toggle(c, sw_x, cy, row.on);
-    let state = if row.on { w::MOD_ON } else { w::MOD_OFF };
-    let stw = c.width(Face::Body, 12.5, 0.0, state);
-    c.text(Face::Body, 12.5, sw_x + (TOGGLE[0] - stw) * 0.5, cy + TOGGLE[1] + 1.0, 16.0, state, FAINT);
     if !lifted {
         if up {
             out.push(Action::MoveMod(row.file.clone(), k - 1));
@@ -435,8 +421,8 @@ fn hex_text() -> crate::launcher::paint::Rgba {
     crate::launcher::paint::hex(0xe8e3ff, 1.0)
 }
 
-/// The foot: where the layer stands at the left, Apply now and (after a failed apply) Play without mods at the
-/// right.
+/// The foot: where the layer stands at the left; the All mods switch, Apply now and (after a failed apply) Play
+/// without mods at the right.
 fn foot(c: &mut Canvas, m: &Model, x: f32, wd: f32, y: f32, out: &mut Vec<Action>) {
     let v = &m.mods;
     let (t, text) = match &v.applied {
@@ -450,7 +436,14 @@ fn foot(c: &mut Canvas, m: &Model, x: f32, wd: f32, y: f32, out: &mut Vec<Action
     let aw = c.btn_width(w::APPLY_NOW, false, Btn::Primary);
     let failed = matches!(v.applied, Applied::Failed(_));
     let pw = if failed { c.btn_width(w::PLAY_WITHOUT_MODS, false, Btn::Plain) + 10.0 } else { 0.0 };
-    let tw = wd - aw - pw - 20.0;
+    // The All mods switch: its label, then the switch, left of the buttons.
+    let sx = x + wd - aw - pw - 24.0 - TOGGLE[0];
+    let lw = c.width(Face::Medium, 14.5, 0.0, w::ALL_MODS);
+    c.text(Face::Medium, 14.5, sx - 10.0 - lw, y + 19.0 - 10.0, 20.0, w::ALL_MODS, WHITE);
+    if toggle(c, sx, y + 19.0 - TOGGLE[1] * 0.5, v.use_mods) {
+        out.push(Action::ToggleUseMods);
+    }
+    let tw = sx - 10.0 - lw - 20.0 - x;
     let col = tone(t, DIM);
     c.dot([x + 4.0, y + 19.0], 4.0, col);
     let lines = c.lines(Face::Body, 14.5, tw - 18.0, &text);
