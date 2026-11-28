@@ -104,6 +104,8 @@ pub struct WarmJob {
     /// The set stage's scenery blocks' own skeletal meshes (none for a stage not set yet: the install warms them).
     own: Vec<WarmMesh>,
     decal_names: Option<Arc<HashMap<String, String>>>,
+    /// The stage's static meshes warmed too, each with whether it is lightmapped (`with_statics`).
+    statics: Vec<(WarmMesh, bool)>,
 }
 
 /// What a [`WarmJob`] made that the renderer's own passes keep (`Renderer::install_warm`).
@@ -120,6 +122,15 @@ pub struct WarmMade {
 }
 
 impl WarmJob {
+    /// (the port's own) The job warms `statics` too, a stage's static meshes (`StagePrep::static_warm`) with whether
+    /// each is lightmapped: their materials' passes made off the frame, so the stage's first draw makes fewer. A
+    /// match's warm-up draws one frame under its loading screen instead; the stage select's backdrop has none.
+    #[must_use]
+    pub fn with_statics(mut self, statics: Vec<(WarmMesh, bool)>) -> WarmJob {
+        self.statics = statics;
+        self
+    }
+
     /// The warm-up of `lists` on this thread with a deferred context of its own: the meshes, textures, materials,
     /// shaders, states and input layouts made into the shared caches, the particle and decal materials kept for the
     /// install. A mesh or material that fails is skipped, its warning left to the frame thread's look-ups.
@@ -134,7 +145,11 @@ impl WarmJob {
         let buffers = SceneBuffers::new(&gpu)?;
         let mut insts = HashMap::new();
         for wm in lists.meshes.iter().chain(&self.own) {
-            let _ = warm_mesh(&gpu, assets, &buffers, &scene, wm, &mut insts);
+            let _ = warm_mesh(&gpu, assets, &buffers, &scene, wm, false, &mut insts);
+        }
+        // (a list that fails to read is skipped: the set meets the failure)
+        for (wm, lightmapped) in &self.statics {
+            let _ = warm_mesh(&gpu, assets, &buffers, &scene, wm, *lightmapped, &mut insts);
         }
         drop(insts);
         let mut particles = Particles::new(&gpu, assets)?;
@@ -165,7 +180,7 @@ impl WarmJob {
         let buffers = SceneBuffers::new(&gpu)?;
         let mut insts = HashMap::new();
         for wm in meshes {
-            let _ = warm_mesh(&gpu, assets, &buffers, &scene, wm, &mut insts);
+            let _ = warm_mesh(&gpu, assets, &buffers, &scene, wm, false, &mut insts);
         }
         drop(insts);
         for t in textures {
@@ -208,6 +223,7 @@ impl Renderer {
             stage: stage.unwrap_or_default().to_owned(),
             own,
             decal_names: self.decal_names(),
+            statics: Vec::new(),
         }
     }
 
@@ -253,7 +269,7 @@ impl Renderer {
         let mut insts: HashMap<Arc<str>, MaterialInstance> = HashMap::new();
         let mut warned = BTreeSet::new();
         for wm in meshes {
-            if let Err(e) = warm_mesh(&self.gpu, &self.assets, &self.scene, &self.lightmap_scene, wm, &mut insts)
+            if let Err(e) = warm_mesh(&self.gpu, &self.assets, &self.scene, &self.lightmap_scene, wm, false, &mut insts)
                 && warned.insert(e.to_string())
             {
                 eprintln!("warning: warm-up: {e}");
@@ -270,6 +286,7 @@ fn warm_mesh(
     buffers: &SceneBuffers,
     lightmap_scene: &LightMapScene,
     wm: &WarmMesh,
+    lightmapped: bool,
     insts: &mut HashMap<Arc<str>, MaterialInstance>,
 ) -> Result<()> {
     let mesh = wm.mesh.as_ref().map(|p| assets.mesh(p)).transpose()?;
@@ -307,16 +324,16 @@ fn warm_mesh(
             continue;
         }
         let translucent = st.blend != "BLEND_Opaque" && st.blend != "BLEND_Masked";
-        // (as Renderer::add_mesh_pose chooses them)
+        // (as Renderer::add_mesh_pose chooses them; a lightmapped static mesh's with its shadow map)
         let surface = LightMapSurface {
             lit: st.shading_model != "MSM_Unlit",
             translucent,
             light_cache: !matches!(vf, VertexFactory::GpuSkin { .. }),
             cast_volumetric_translucent_shadow: false,
-            texture_light_map: false,
+            texture_light_map: lightmapped,
             hq_interaction: true,
-            texture_shadow_map: false,
-            mobility: Mobility::Movable,
+            texture_shadow_map: lightmapped,
+            mobility: if lightmapped { Mobility::Static } else { Mobility::Movable },
             preview_or_forced_volumetric: false,
             indirect_cache: None,
         };

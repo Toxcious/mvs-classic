@@ -737,7 +737,7 @@ fn the_map_tile_opens_the_stage_select_screen_and_its_pick_goes_to_the_config() 
     assert!(s.view.manager.get_modal("mapSelector").is_none(), "a pick closes the screen");
     assert_eq!(lab.config.selected_map, want, "the pick is the Lab's map");
     let asked = s.view.take_scene_cmds().into_iter().any(|c| matches!(c, SceneCmd::Backdrop(Some(_))));
-    assert!(!asked, "the Lab asks no backdrop");
+    assert!(asked, "the Lab's stage select asks the live backdrop");
     s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));
     s.remove(&mut e.run(&mut lab));
 }

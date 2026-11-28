@@ -1,5 +1,6 @@
-//! (the port's own) The stage select screen's widgets, made in code on the screen's root canvas: the backdrop's
-//! pictures and shades, the top bar with the weather row, the stage's name block, the strip of cards and the hints.
+//! (the port's own) The stage select screen's widgets, made in code on the screen's root canvas: the night under the
+//! live stage and the shades over it, the top bar with the time and weather row, the stage's name block with its
+//! layout tiles, the strip of cards and the hints with a rotation's Select All and Save buttons.
 //! Where each sits and how it moves is `motion.rs`'s, each frame.
 
 use mvs_protocol::weather::Weather;
@@ -74,15 +75,21 @@ pub struct WeatherCell {
     pub interactor: WidgetId,
 }
 
-/// A layout's tab under the stage's name.
+/// A layout's tile under the stage's name: its picture in a frame, its name under it and a check on the one chosen.
 #[derive(Clone, Debug)]
 pub struct Tab {
     pub root: WidgetId,
     pub text: WidgetId,
-    pub line: WidgetId,
+    /// The frame round the picture: orange on the layout on show.
+    pub frame: WidgetId,
+    pub picture: WidgetId,
+    /// The check in the picture's corner: the layout on show (one pick) or a picked layout (a rotation).
     pub tick: WidgetId,
     pub interactor: WidgetId,
 }
+
+/// A layout tile's picture size.
+pub const TILE: [f64; 2] = [5.4 * EM, 3.04 * EM];
 
 /// A card of the strip: its parts are children of the root canvas, placed each frame.
 #[derive(Clone, Debug)]
@@ -97,14 +104,15 @@ pub struct CardParts {
     pub interactor: WidgetId,
     /// The picture's size (its texture's), for the cover fit.
     pub tex_size: [f64; 2],
+    /// A custom map's tag and name on its card (the card's picture is its base stage's).
+    pub label: WidgetId,
+    pub label_name: WidgetId,
 }
 
 /// Every widget the screen moves.
 #[derive(Clone, Debug)]
 pub struct Ui {
     pub base: WidgetId,
-    /// The two backdrop pictures, one fading in over the other.
-    pub pictures: [WidgetId; 2],
     pub shade_top: WidgetId,
     pub shade_bottom: WidgetId,
     pub shade_low: WidgetId,
@@ -128,8 +136,11 @@ pub struct Ui {
     pub hint_right: WidgetId,
     pub accept_text: WidgetId,
     pub accept: WidgetId,
+    /// A rotation's Select All button (Clear All once every stage is picked) and its word.
+    pub select_all: WidgetId,
+    pub select_all_text: WidgetId,
     pub glyphs: Vec<Glyph>,
-    /// The layout and accept hints' parts shown or not by the pick's kind.
+    /// The layout key's glyph, dimmer on a stage of one layout.
     pub layout_hint: WidgetId,
 }
 
@@ -314,11 +325,74 @@ fn hint(
     (h, t)
 }
 
+/// A check badge (an orange corner with a tick of two strokes) at the top right of an Overlay, `scale` of a card's.
+fn check(cx: &mut Cx<'_>, name: &str, scale: f64) -> WidgetId {
+    let k = scale * EM;
+    let badge = panel(cx, "Overlay", name);
+    {
+        let x = cx.view.tree_mut().widget_mut(badge);
+        x.h_align = HAlign::Right;
+        x.v_align = VAlign::Top;
+        x.vis = Vis::Collapsed;
+    }
+    let corner = flat(cx, "CheckCorner", [1.5 * k, 1.15 * k], col(ORANGE));
+    add(cx, badge, corner);
+    let short = flat(cx, "CheckShort", [0.42 * k, 0.15 * k], col(WHITE));
+    let long = flat(cx, "CheckLong", [0.78 * k, 0.15 * k], col(WHITE));
+    {
+        let t = cx.view.tree_mut();
+        let s = t.widget_mut(short);
+        s.pad = Margin { l: 0.42 * k, t: 0.58 * k, ..Margin::default() };
+        s.transform.angle = 45.0;
+        let l = t.widget_mut(long);
+        l.pad = Margin { l: 0.62 * k, t: 0.48 * k, ..Margin::default() };
+        l.transform.angle = -52.0;
+    }
+    add(cx, badge, short);
+    add(cx, badge, long);
+    badge
+}
+
+/// A button of the bottom row: a slanted box (orange when `main`) with its key's glyph and its word, clicked through
+/// its interactor. The interactor and the word.
+fn button(
+    cx: &mut Cx<'_>,
+    row: WidgetId,
+    key: (&'static str, &'static str),
+    word: &str,
+    main: bool,
+    glyphs: &mut Vec<Glyph>,
+) -> (WidgetId, WidgetId) {
+    let spot = panel(cx, "Overlay", "ButtonSpot");
+    cx.view.tree_mut().widget_mut(spot).pad = Margin { r: 1.2 * HINT, ..Margin::default() };
+    let fill = if main { col(ORANGE) } else { alpha(col(WHITE), 0.16) };
+    let back = flat(cx, "ButtonBack", [1.0, 1.0], fill);
+    {
+        let x = cx.view.tree_mut().widget_mut(back);
+        x.h_align = HAlign::Fill;
+        x.v_align = VAlign::Fill;
+        x.transform.shear = [-12.0, 0.0];
+    }
+    add(cx, spot, back);
+    let inner = panel(cx, "HorizontalBox", "ButtonRow");
+    cx.view.tree_mut().widget_mut(inner).pad = Margin { l: 0.8 * HINT, t: 0.45 * HINT, r: -0.6 * HINT, b: 0.45 * HINT };
+    add(cx, spot, inner);
+    let (_, t) = hint(cx, inner, &[key], word, glyphs);
+    {
+        let x = cx.view.tree_mut().widget_mut(t);
+        x.color = col(WHITE);
+        x.font_size = pt(1.1 * HINT);
+    }
+    let i = interactor(cx, spot, false);
+    add(cx, row, spot);
+    (i, t)
+}
+
 /// The screen's widgets on its root `root` for `cards` cards (the Random card first) of the textures `textures`
 /// and a place of at most `tabs` layouts; `multi`: the picks tick (the Accept hint shows).
 pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], tabs: usize, multi: bool) -> Ui {
     let mut glyphs = Vec::new();
-    // the backdrop: the night under the two pictures, then the shades over them
+    // the backdrop: the night (under the live stage until it is drawn), then the shades over it
     let base = flat(cx, "Night", [1.0, 1.0], col(NIGHT));
     {
         let x = cx.view.tree_mut().widget_mut(base);
@@ -326,13 +400,6 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
         x.offsets = Margin::default();
     }
     add(cx, root, base);
-    let mut pictures = [WidgetId::NONE; 2];
-    for (k, p) in pictures.iter_mut().enumerate() {
-        *p = picture(cx, if k == 0 { "BackdropA" } else { "BackdropB" }, None, [1.0, 1.0], col(WHITE));
-        placed(cx, *p);
-        cx.view.tree_mut().widget_mut(*p).opacity = 0.0;
-        add(cx, root, *p);
-    }
     let shade = |cx: &mut Cx<'_>, name: &str| {
         let w = picture(cx, name, Some(RAMP), [1.0, 1.0], col(NIGHT));
         placed(cx, w);
@@ -456,41 +523,57 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
     add(cx, info, meta);
     let tabs_row = panel(cx, "HorizontalBox", "Layouts");
     cx.view.tree_mut().widget_mut(tabs_row).pad = Margin { t: 0.6 * EM, ..Margin::default() };
-    let layout_key = glyph(cx, "Y", "Gamepad_FaceButton_Top", EM);
+    let layout_key = glyph(cx, "Tab", "Gamepad_FaceButton_Top", EM);
     let layout_hint = layout_key.root;
-    cx.view.tree_mut().widget_mut(layout_key.root).pad = Margin { r: 1.0 * EM, ..Margin::default() };
+    {
+        let x = cx.view.tree_mut().widget_mut(layout_key.root);
+        x.pad = Margin { r: 1.0 * EM, b: 1.3 * EM, ..Margin::default() };
+        x.v_align = VAlign::Center;
+    }
     add(cx, tabs_row, layout_key.root);
     glyphs.push(layout_key);
     let mut tab_list = Vec::new();
     for _ in 0..tabs {
-        let o = panel(cx, "Overlay", "Layout");
-        cx.view.tree_mut().widget_mut(o).pad = Margin { r: 1.4 * EM, ..Margin::default() };
-        let column = panel(cx, "VerticalBox", "LayoutColumn");
-        add(cx, o, column);
-        let row = panel(cx, "HorizontalBox", "LayoutRow");
-        add(cx, column, row);
-        // a picked layout's mark (a multi pick): a small slanted orange square before its word
-        let tick = flat(cx, "LayoutTick", [0.36 * EM, 0.36 * EM], col(ORANGE));
+        // a tile: the frame, the picture inset in it, the check in its corner, the click spot; the name under it
+        let column = panel(cx, "VerticalBox", "Layout");
+        cx.view.tree_mut().widget_mut(column).pad = Margin { r: 0.9 * EM, ..Margin::default() };
+        let size = panel(cx, "SizeBox", "LayoutTile");
         {
-            let x = cx.view.tree_mut().widget_mut(tick);
-            x.v_align = VAlign::Center;
-            x.pad = Margin { r: 0.4 * EM, ..Margin::default() };
-            x.transform.shear = [-12.0, 0.0];
-            x.vis = Vis::Collapsed;
+            let x = cx.view.tree_mut().widget_mut(size);
+            x.w_override = TILE[0];
+            x.h_override = TILE[1];
         }
-        add(cx, row, tick);
-        let t = text(cx, "LayoutText", "", FACE, EM, 0.1, col(WHITE));
-        add(cx, row, t);
-        let line = flat(cx, "LayoutLine", [1.0, 0.14 * EM], col(WHITE));
+        add(cx, column, size);
+        let o = panel(cx, "Overlay", "LayoutTileOverlay");
         {
-            let x = cx.view.tree_mut().widget_mut(line);
+            let x = cx.view.tree_mut().widget_mut(o);
             x.h_align = HAlign::Fill;
-            x.pad = Margin { t: 0.25 * EM, ..Margin::default() };
+            x.v_align = VAlign::Fill;
         }
-        add(cx, column, line);
+        add(cx, size, o);
+        let frame = flat(cx, "LayoutFrame", [1.0, 1.0], alpha(col(WHITE), 0.3));
+        {
+            let x = cx.view.tree_mut().widget_mut(frame);
+            x.h_align = HAlign::Fill;
+            x.v_align = VAlign::Fill;
+        }
+        add(cx, o, frame);
+        let p = picture(cx, "LayoutPicture", None, [1.0, 1.0], col(WHITE));
+        {
+            let x = cx.view.tree_mut().widget_mut(p);
+            x.h_align = HAlign::Fill;
+            x.v_align = VAlign::Fill;
+            x.pad = Margin { l: 0.14 * EM, t: 0.14 * EM, r: 0.14 * EM, b: 0.14 * EM };
+        }
+        add(cx, o, p);
+        let tick = check(cx, "LayoutCheck", 0.75);
+        add(cx, o, tick);
         let i = interactor(cx, o, false);
-        add(cx, tabs_row, o);
-        tab_list.push(Tab { root: o, text: t, line, tick, interactor: i });
+        let t = text(cx, "LayoutText", "", FACE, 0.8 * EM, 0.08, col(WHITE));
+        cx.view.tree_mut().widget_mut(t).pad = Margin { t: 0.3 * EM, ..Margin::default() };
+        add(cx, column, t);
+        add(cx, tabs_row, column);
+        tab_list.push(Tab { root: column, text: t, frame, picture: p, tick, interactor: i });
     }
     add(cx, info, tabs_row);
     add(cx, root, info);
@@ -548,29 +631,22 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
             add(cx, room, p);
             (p, None)
         };
-        // the pick's badge: an orange corner with a tick of two strokes
-        let badge = panel(cx, "Overlay", "CardBadge");
+        // a custom map's tag and name along the card's foot (upright in the slanted cut)
+        let label = panel(cx, "VerticalBox", "CardLabel");
         {
-            let x = cx.view.tree_mut().widget_mut(badge);
-            x.h_align = HAlign::Right;
-            x.v_align = VAlign::Top;
+            let x = cx.view.tree_mut().widget_mut(label);
+            x.h_align = HAlign::Left;
+            x.v_align = VAlign::Bottom;
+            x.pad = Margin { l: 0.9 * EM, b: 0.3 * EM, ..Margin::default() };
             x.vis = Vis::Collapsed;
         }
-        let corner = flat(cx, "BadgeCorner", [1.5 * EM, 1.15 * EM], col(ORANGE));
-        add(cx, badge, corner);
-        let short = flat(cx, "BadgeTickShort", [0.42 * EM, 0.15 * EM], col(WHITE));
-        let long = flat(cx, "BadgeTickLong", [0.78 * EM, 0.15 * EM], col(WHITE));
-        {
-            let t = cx.view.tree_mut();
-            let s = t.widget_mut(short);
-            s.pad = Margin { l: 0.42 * EM, t: 0.58 * EM, ..Margin::default() };
-            s.transform.angle = 45.0;
-            let l = t.widget_mut(long);
-            l.pad = Margin { l: 0.62 * EM, t: 0.48 * EM, ..Margin::default() };
-            l.transform.angle = -52.0;
-        }
-        add(cx, badge, short);
-        add(cx, badge, long);
+        let tag = text(cx, "CardTag", words::CUSTOM_TAG, FACE, 0.5 * EM, 0.16, col(ORANGE));
+        add(cx, label, tag);
+        let label_name = text(cx, "CardName", "", FACE, 0.72 * EM, 0.04, col(WHITE));
+        add(cx, label, label_name);
+        add(cx, clip, label);
+        // the pick's badge: an orange corner with a check
+        let badge = check(cx, "CardBadge", 1.0);
         add(cx, clip, badge);
         let i = interactor(cx, clip, true);
         add(cx, root, clip);
@@ -582,35 +658,48 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
             x.transform.pivot = [0.0, 0.5];
         }
         add(cx, root, bar);
-        cards.push(CardParts { outline, clip, picture: picture_w, face, badge, bar, interactor: i, tex_size: *size });
+        cards.push(CardParts {
+            outline,
+            clip,
+            picture: picture_w,
+            face,
+            badge,
+            bar,
+            interactor: i,
+            tex_size: *size,
+            label,
+            label_name,
+        });
     }
 
-    // the hints: stage, weather, layout, random on the left; select (and accept) on the right
+    // the hints: stage, time and weather, layout on the left; on the right one pick's Pick and Back, a rotation's
+    // Toggle, Select All, Cancel and the Save button
     let hints = panel(cx, "HorizontalBox", "Hints");
     on_canvas(cx, hints, [0.0, 1.0], [0.0, 1.0], [3.0 * HINT, -0.95 * HINT]);
     hint(cx, hints, &[("A", "Gamepad_DPad_Left"), ("D", "Gamepad_DPad_Right")], words::STAGE_WORD, &mut glyphs);
     hint(cx, hints, &[("Q", "Gamepad_LeftShoulder"), ("E", "Gamepad_RightShoulder")], words::WEATHER_WORD, &mut glyphs);
-    hint(cx, hints, &[("Y", "Gamepad_FaceButton_Top")], words::LAYOUT_WORD, &mut glyphs);
-    hint(cx, hints, &[("R", "Gamepad_Special_Left")], words::RANDOM_WORD, &mut glyphs);
+    hint(cx, hints, &[("Tab", "Gamepad_FaceButton_Top")], words::LAYOUT_WORD, &mut glyphs);
     add(cx, root, hints);
     let hint_right = panel(cx, "HorizontalBox", "HintsRight");
     on_canvas(cx, hint_right, [1.0, 1.0], [1.0, 1.0], [-3.0 * HINT + 1.6 * HINT, -0.95 * HINT]);
-    let word = if multi { words::PICK_WORD } else { words::SELECT_WORD };
+    let word = if multi { words::TOGGLE_WORD } else { words::PICK_WORD };
     hint(cx, hint_right, &[("SpaceBar", "Gamepad_FaceButton_Bottom")], word, &mut glyphs);
-    let accept_spot = panel(cx, "Overlay", "AcceptSpot");
-    let accept_row = panel(cx, "HorizontalBox", "AcceptRow");
-    add(cx, accept_spot, accept_row);
-    let (_, accept_text) = hint(cx, accept_row, &[("V", "Gamepad_FaceButton_Left")], words::ACCEPT_WORD, &mut glyphs);
-    let accept = interactor(cx, accept_spot, false);
+    let (select_all, select_all_text) = button(cx, hint_right, ("F", "Gamepad_Special_Left"), "", false, &mut glyphs);
+    let back_word = if multi { words::CANCEL_WORD } else { words::BACK_WORD };
+    hint(cx, hint_right, &[("Escape", "Gamepad_FaceButton_Right")], back_word, &mut glyphs);
+    let (accept, accept_text) =
+        button(cx, hint_right, ("V", "Gamepad_Special_Right"), words::SAVE_WORD, true, &mut glyphs);
     if !multi {
-        cx.view.tree_mut().widget_mut(accept_spot).vis = Vis::Collapsed;
+        for w in [select_all, accept] {
+            if let Some(spot) = cx.view.tree().widget(w).parent {
+                cx.view.tree_mut().widget_mut(spot).vis = Vis::Collapsed;
+            }
+        }
     }
-    add(cx, hint_right, accept_spot);
     add(cx, root, hint_right);
 
     Ui {
         base,
-        pictures,
         shade_top,
         shade_bottom,
         shade_low,
@@ -634,6 +723,8 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
         hint_right,
         accept_text,
         accept,
+        select_all,
+        select_all_text,
         glyphs,
         layout_hint,
     }

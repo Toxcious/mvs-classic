@@ -1015,6 +1015,8 @@ impl LabMapInfo {
             maps: cx.view.offline_maps().to_vec(),
             picked: self.selected_map.iter().map(|m| m.name.clone()).collect(),
             rules: custom_text::RULES_LAB.to_string(),
+            // (the port's own: the live stage in the match's place, the program's `lab_backdrop`)
+            backdrop: true,
             ..StageSpec::default()
         };
         let me = cx.w;

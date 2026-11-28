@@ -200,6 +200,9 @@ pub struct LabControl {
     /// (the port's own) The roll of a map picked in the paused menu, made with the pick for the load ahead of the
     /// unpause, and the config it was made for: the unpause's map load takes it while the config is the same.
     map_roll: Option<(LabConfig, LabRoll)>,
+    /// (the port's own) The stage select's backdrop took the match's level: the unpause is a map load, the Lab's own
+    /// map when no other was picked (`crate::lab_backdrop`).
+    level_taken: bool,
 }
 
 impl LabControl {
@@ -216,6 +219,7 @@ impl LabControl {
             roster,
             rolled,
             map_roll: None,
+            level_taken: false,
         }
     }
 
@@ -224,7 +228,7 @@ impl LabControl {
     // Deviation: the build streams the map's levels from the unpause (OnMapLoadRequested); the port begins its load
     // off the frame thread at the pick, which shows nothing until the unpause.
     pub fn map_ahead(&mut self, st: &LabState, i: &mut LabInputs<'_>) -> Option<(LabConfig, LabRoll)> {
-        if !self.paused || st.config.selected_map == self.map_at_pause {
+        if !self.paused || (st.config.selected_map == self.map_at_pause && !self.level_taken) {
             self.map_roll = None;
             return None;
         }
@@ -232,6 +236,11 @@ impl LabControl {
             self.map_roll = Some((st.config.clone(), lab_roll(i, &st.config)));
         }
         self.map_roll.clone()
+    }
+
+    /// (the port's own) The match's level is gone from the renderer (`crate::lab_backdrop`): the unpause loads the map.
+    pub fn take_level(&mut self) {
+        self.level_taken = true;
     }
 
     /// The roll the running match was set up with.
@@ -287,7 +296,7 @@ impl LabControl {
         out.push(LabEffect::Paused(false));
         // UnpauseConfigChangeCheck: another map first, and then nothing else: GameMode.OnMapLoadRequested
         // (TrainingContainer @3435).
-        if st.config.selected_map != self.map_at_pause {
+        if st.config.selected_map != self.map_at_pause || self.level_taken {
             let roll = match self.map_roll.take() {
                 Some((c, roll)) if c == st.config => roll,
                 _ => lab_roll(i, &st.config),
@@ -504,6 +513,20 @@ mod tests {
             st.request_config_update(new);
             let e = c.set_pause(&st, false, i);
             assert!(matches!(e[..], [LabEffect::Paused(false), LabEffect::MapLoad(_)]));
+        });
+    }
+
+    #[test]
+    fn a_level_the_backdrop_took_loads_its_own_map_at_the_unpause() {
+        with_inputs(|i| {
+            let st = LabState::new(config(), None);
+            let mut c = LabControl::new(String::new(), LabRoll::default());
+            c.set_pause(&st, true, i);
+            c.take_level();
+            let (config, roll) = c.map_ahead(&st, i).expect("the Lab's own map loads ahead");
+            assert_eq!(config.selected_map, st.config.selected_map);
+            let e = c.set_pause(&st, false, i);
+            assert_eq!(e, [LabEffect::Paused(false), LabEffect::MapLoad(roll)]);
         });
     }
 

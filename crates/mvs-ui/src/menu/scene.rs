@@ -20,6 +20,9 @@ pub struct BackdropState {
     /// draws none (none asked, one still loading, one that did not load, a program that draws none: the Lab's
     /// match stays behind its menu). The screen shows the map's picture until this is the one it asked for.
     pub shown: Option<Backdrop>,
+    /// (the port's own) A stage is drawn behind the menus this frame: the one asked, or the last one while the next
+    /// loads. The screen shows it from the first frame it is drawn, never a still picture in its place.
+    pub drawing: bool,
 }
 
 /// A call into the menus' level.

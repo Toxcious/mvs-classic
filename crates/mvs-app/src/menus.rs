@@ -27,7 +27,7 @@ use mvs_ui::menu::widgets::social_context_menu;
 use mvs_ui::menu::{MenuExit, MenuInput, MenuRun, MenuScreen, MenuView};
 
 use crate::app::{Frame, Go, MatchKind, MatchStart, MenuReturn, Shell, UiShared};
-use crate::backdrop::{Ask, BackdropHost, MapStage};
+use crate::backdrop::{Ask, BackdropHost};
 use crate::menu_audio::{AnnouncerEquip, MenuAudio};
 use crate::pre_match_voice::PreMatchVoice;
 use crate::script::{Fed, GATE_SETTLE, Gate, SETTLE_FRAMES};
@@ -947,14 +947,7 @@ impl MenuHost {
         let aspect = f64::from(w.max(1)) / f64::from(h.max(1));
         {
             let view = &self.screen.view;
-            let map_stage = |map: &str| match view.map(map) {
-                Some(info) => {
-                    let layout = mvs_stage::layout_of_map(map).map(std::sync::Arc::new);
-                    info.stage.map(|stage| MapStage { stage, layout })
-                }
-                // (a name that is no map of the menus: a stage key, --backdrop's)
-                None => Some(MapStage { stage: map.to_ascii_lowercase(), layout: None }),
-            };
+            let map_stage = |map: &str| crate::backdrop::map_stage(view, map);
             let ask = Ask {
                 now: self.clock,
                 dt,
@@ -1257,6 +1250,14 @@ fn run_do(
             let instructions = s(2);
             screen.with_cx(run, |cx| Manager::show_modal(cx, &cls, &id, &instructions, ""));
         }
+        // (the port's own, dev) the stage select screen over the menus on the offline maps, its live backdrop drawn;
+        // args ["multi"]: a rotation's toggles and Save
+        "stageSelect" => screen.with_cx(run, |cx| {
+            use mvs_ui::menu::screens::stage_select::{self, StageSpec};
+            let maps = cx.view.offline_maps().to_vec();
+            let multi = s(0) == "multi";
+            stage_select::open(cx, StageSpec { maps, multi, backdrop: true, ..StageSpec::default() });
+        }),
         "dismissModal" => {
             let id = args.as_str().unwrap_or_default().to_owned();
             screen.with_cx(run, |cx| Manager::dismiss_modal(cx, &id));

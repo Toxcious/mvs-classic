@@ -19,7 +19,7 @@ use mvs_view::{Camera, FrameInput, FrameTime};
 
 /// How long the wanted stage has to stay the same before its load starts (s): a player running through the maps
 /// starts no load per tile.
-pub const SETTLE_S: f64 = 0.25;
+pub const SETTLE_S: f64 = 0.15;
 /// The weather's fade in on a change (s).
 const WEATHER_FADE_S: f64 = 0.4;
 /// The weather's clock at its start (s): Snow's cover has settled by then.
@@ -189,6 +189,18 @@ pub struct MapStage {
     pub layout: Option<Arc<mvs_stage::Layout>>,
 }
 
+/// The stage `map` opens on as the menus of `view` know it (a name that is no map of theirs: a stage key, as
+/// `--backdrop`'s); None: the map has none.
+pub fn map_stage(view: &mvs_ui::menu::MenuView, map: &str) -> Option<MapStage> {
+    match view.map(map) {
+        Some(info) => {
+            let layout = mvs_stage::layout_of_map(map).map(Arc::new);
+            info.stage.map(|stage| MapStage { stage, layout })
+        }
+        None => Some(MapStage { stage: map.to_ascii_lowercase(), layout: None }),
+    }
+}
+
 /// A stage's load on the loader.
 struct Loaded {
     prep: StagePrep,
@@ -226,6 +238,8 @@ struct Shown {
     sea: Option<mvs_render::flood::FloodAt>,
     /// A custom map's own weather for the Default pick (its layout's `weather`).
     map_weather: Option<String>,
+    /// The first draw is to come (its time is logged).
+    first: bool,
 }
 
 /// The weather drawn on the backdrop.
@@ -265,6 +279,8 @@ pub struct BackdropHost {
     job: Option<Job>,
     shown: Option<Shown>,
     weather: WeatherShown,
+    /// When the wanted backdrop last changed, until it is shown (the log's time from the ask to the live stage).
+    asked: Option<std::time::Instant>,
 }
 
 impl std::fmt::Debug for BackdropHost {
@@ -279,13 +295,22 @@ impl Default for BackdropHost {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.subsec_nanos() ^ (d.as_secs() as u32));
-        BackdropHost { switch: Switch::new(seed), job: None, shown: None, weather: WeatherShown::default() }
+        BackdropHost {
+            switch: Switch::new(seed),
+            job: None,
+            shown: None,
+            weather: WeatherShown::default(),
+            asked: None,
+        }
     }
 }
 
 impl BackdropHost {
     /// The screen's `SceneCmd::Backdrop` at the clock `now`.
     pub fn want(&mut self, b: Option<Backdrop>, now: f64) {
+        if self.switch.wanted() != b.as_ref() {
+            self.asked = b.is_some().then(std::time::Instant::now);
+        }
         self.switch.want(b, now);
     }
 
@@ -322,6 +347,16 @@ impl BackdropHost {
         }
         self.step(r, ask.dt);
         self.set_weather(r, &ask);
+        if let Some(t) = self.asked.filter(|_| self.state().shown.is_some()) {
+            self.asked = None;
+            if let Some(b) = self.switch.wanted() {
+                eprintln!(
+                    "mvs: the stage select's backdrop {} live {:.0} ms after the ask",
+                    b.map,
+                    t.elapsed().as_secs_f64() * 1e3
+                );
+            }
+        }
     }
 
     /// The job in flight taken when it has ended (waited for on a scripted run).
@@ -383,6 +418,8 @@ impl BackdropHost {
         seed: u32,
     ) -> crate::Result<Loaded> {
         let prep = stage.run()?;
+        // (the stage's statics warmed on the loader too: its first draw makes fewer material passes)
+        let warm = warm.with_statics(prep.static_warm(store));
         let mut emitters = level_emitters(store, &ms.stage)?;
         if let Some(l) = &ms.layout {
             emitters.retain(|e| !l.hide.contains(&e.name));
@@ -433,7 +470,7 @@ impl BackdropHost {
                 false
             }
         });
-        self.shown = Some(Shown { key, fx, rig, aspect, cam, fit, time: 0.0, acc: 0.0, sea, map_weather });
+        self.shown = Some(Shown { key, fx, rig, aspect, cam, fit, time: 0.0, acc: 0.0, sea, map_weather, first: true });
         self.weather = WeatherShown { failed: std::mem::take(&mut self.weather.failed), ..WeatherShown::default() };
         Ok(())
     }
@@ -535,7 +572,17 @@ impl BackdropHost {
         let time = FrameTime { game, real: s.time as f32, delta: STEP as f32 };
         let input =
             FrameInput { tick: 0, alpha: alpha as f32, time, camera: &camera, fighters: &[], actors: &[], events: &[] };
-        Ok(r.draw(&input, Some(&mut s.fx.player), Some(out))?)
+        let t0 = std::time::Instant::now();
+        let times = r.draw(&input, Some(&mut s.fx.player), Some(out))?;
+        // (what the first draw still makes on the frame thread: the stage's warm-up is the load's)
+        if std::mem::take(&mut s.first) {
+            eprintln!(
+                "mvs: the stage select's backdrop {}: first draw {:.1} ms",
+                s.key,
+                t0.elapsed().as_secs_f64() * 1e3
+            );
+        }
+        Ok(times)
     }
 
     /// What the screen is told this frame: the wanted backdrop while its stage is drawn and its weather on.
@@ -543,7 +590,7 @@ impl BackdropHost {
         let shown = (self.drawing() && self.switch.on_wanted() && self.weather.ready && self.weather.from.is_some())
             .then(|| self.switch.wanted().cloned())
             .flatten();
-        BackdropState { shown }
+        BackdropState { shown, drawing: self.drawing() }
     }
 
     /// The backdrop goes (none wanted, the menus leave, a match starts): its scenery ended and its effects let go,
@@ -711,8 +758,8 @@ mod tests {
         assert_eq!(s.start(0.1), None);
         // (a new map restarts the wait)
         s.want(b("b"), 0.2);
-        assert_eq!(s.start(0.4), None);
-        assert_eq!(s.start(0.46).as_deref(), Some("b"));
+        assert_eq!(s.start(0.3), None);
+        assert_eq!(s.start(0.36).as_deref(), Some("b"));
         // one load at a time
         assert_eq!(s.start(1.0), None);
         assert_eq!(s.ended("b", true), (Ended::Install, false));

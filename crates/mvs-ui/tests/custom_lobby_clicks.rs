@@ -640,6 +640,27 @@ fn the_stage_select_screen_ticks_the_lobbys_rotation() {
     assert_eq!(l.maps_sent(), [want], "the picks to the lobby, each with its stage's weather");
 }
 
+/// (the port's own) The stage select screen's Cancel: Escape leaves it with the rotation unsaved, nothing sent to the
+/// lobby (Save sends: `the_stage_select_screen_ticks_the_lobbys_rotation`).
+#[test]
+fn escape_leaves_the_rotation_unsaved() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let b = l.find("customGame", "SelectMapsButton");
+    l.click(b);
+    l.frames(30, &[]);
+    let _ = l.maps_sent();
+    let before = l.ticked();
+    l.key("F");
+    // (a key of the keys' navigation first: the pointer's hover had the focus on Back)
+    l.key("S");
+    l.key("SpaceBar");
+    assert_ne!(l.ticked(), before, "the picks changed");
+    l.key("Escape");
+    l.frames(10, &[]);
+    assert!(!l.up("mapSelector"), "Escape closes the screen");
+    assert!(l.maps_sent().is_empty(), "and saves nothing");
+}
+
 /// (the port's own) The stage select screen drawn to a PNG for a look (`STAGE_SELECT_SHOT=<file.png> cargo test
 /// --test custom_lobby_clicks -- --ignored draw_the_stage_select`, `STAGE_SELECT_SIZE=<w>x<h>` for another size than
 /// 1920x1080): the lobby's rotation, Sky Arena's layouts in focus, Sunny picked and Snow shown as no stage's.

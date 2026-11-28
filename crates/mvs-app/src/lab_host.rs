@@ -139,6 +139,9 @@ pub struct LabHost {
     clock_base: f64,
     /// Each fighter's PlayerIndex: its config slot (a restart's `lab_slots`; the first match's fighters in order).
     pub slot_of: Vec<usize>,
+    /// (the port's own) The stage select closed on a level its backdrop took: the next frame unpauses into the map
+    /// load (`crate::lab_backdrop`).
+    pub resume_due: bool,
 }
 
 impl std::fmt::Debug for LabHost {
@@ -220,6 +223,7 @@ impl LabHost {
             hotkeys_due: !restarted_menu,
             clock_base,
             slot_of,
+            resume_due: false,
         };
         // (a map load's cover, raised in the match before, stays up over this one's start)
         if map_load {
@@ -470,6 +474,9 @@ impl LabHost {
         }
         if let Some(on) = self.menu.session.take_pause_request() {
             self.match_set_pause(sh, on, &mut effects);
+        }
+        if std::mem::take(&mut self.resume_due) && self.control.paused {
+            self.match_set_pause(sh, false, &mut effects);
         }
         if self.menu.session.take_back_request() {
             self.back_to_matchmaking(sh, &mut effects);

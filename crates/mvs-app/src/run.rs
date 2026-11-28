@@ -502,6 +502,8 @@ pub struct MatchLoop {
     spectator_over: bool,
     /// The Lab's menu and control (a Lab match).
     lab: Option<LabHost>,
+    /// (the port's own) The stage select's live backdrop over the Lab's paused menu (made at its first frame).
+    lab_backdrop: Option<crate::lab_backdrop::LabBackdrop>,
     /// A spawn the control ended that changes the roster or the map: the match ends with it.
     lab_effect: Option<LabEffect>,
     /// TrainGameMode Destroy All Players, run at the next tick (its events are the tick's).
@@ -1347,6 +1349,7 @@ impl MatchLoop {
             spectating,
             spectator_over: false,
             lab,
+            lab_backdrop: None,
             lab_effect: None,
             abduct_pending: false,
             lab_next: None,
@@ -2649,6 +2652,9 @@ impl MatchLoop {
         if let Some(p) = self.seeking() {
             return self.draw_seeking(sh, p);
         }
+        if self.lab.is_some() && self.lab_backdrop_draw(sh, dt)? {
+            return Ok(());
+        }
         let t0 = Instant::now();
         self.label_types(&sh.devices);
         let alpha = if self.fixed() { 1.0 } else { (self.acc / STEP) as f32 };
@@ -2931,6 +2937,52 @@ impl MatchLoop {
         Ok(())
     }
 
+    /// (the port's own) The stage select's backdrop in the Lab: its frame, and once it has taken the match's level its
+    /// stage drawn in the match's place (black while it has none) with the Lab's menu over it. True: the frame is
+    /// drawn.
+    fn lab_backdrop_draw(&mut self, sh: &mut Shell, dt: f64) -> Result<bool> {
+        let Some(lab) = &mut self.lab else { return Ok(false) };
+        let b = self.lab_backdrop.get_or_insert_with(Default::default);
+        let out = b.frame(sh, &mut lab.menu.screen.view, lab.menu.clock, dt);
+        if out.took {
+            lab.control.take_level();
+        }
+        if out.resume {
+            lab.resume_due = true;
+        }
+        if !b.taken() {
+            return Ok(false);
+        }
+        let Shell { swap, renderer, perf, ui, .. } = sh;
+        let renderer = renderer.as_mut().expect(NO_STORE);
+        let back = swap.back_buffer();
+        let [w, h] = swap.size;
+        let aspect = f64::from(w.max(1)) / f64::from(h.max(1));
+        let drawn = b.drawing()
+            && match b.draw(renderer, back, aspect) {
+                Ok(t) => {
+                    perf.gpu(t.gpu, &t.passes);
+                    true
+                }
+                Err(e) => {
+                    eprintln!("mvs: the stage select's backdrop: {e}");
+                    b.lost(renderer);
+                    false
+                }
+            };
+        if !drawn && let Some(rtv) = &back.rtv {
+            // SAFETY: a render target view of the swap chain's back buffer, on this device's context.
+            unsafe { renderer.gpu().ctx.ClearRenderTargetView(rtv, &[0.0, 0.0, 0.0, 1.0]) };
+        }
+        if let Some(s) = ui.as_mut()
+            && !self.menu_list.elements.is_empty()
+        {
+            s.ui.time = Some(self.real);
+            s.ui.draw(renderer.gpu(), renderer.assets(), &mut s.menu_fonts, &self.menu_list, back)?;
+        }
+        Ok(true)
+    }
+
     /// The back buffer of the shot's tick written as `<out>/shot-<tick>.png`.
     fn shot(&mut self, sh: &mut Shell) -> Result<()> {
         let tick = self.shots.remove(0);
@@ -2945,6 +2997,10 @@ impl MatchLoop {
     /// The match left: the pads' motors off, a replay's trace written (to `--trace-out` only).
     fn finish(&mut self, sh: &mut Shell) -> Result<()> {
         self.rumble.stop_all(&mut sh.devices);
+        // (the Lab's stage select backdrop ends before the next match sets its stage)
+        if let (Some(b), Some(r)) = (&mut self.lab_backdrop, &mut sh.renderer) {
+            b.leave(r);
+        }
         if let Some(r) = &mut sh.renderer {
             r.weather_at = None;
             r.winter_at = None;

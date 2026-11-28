@@ -58,6 +58,41 @@ pub struct StagePrep {
     pub ms: f64,
 }
 
+impl StagePrep {
+    /// (the port's own) The stage's static meshes as a warm-up lists them (`WarmJob::with_statics`), each with whether
+    /// it is lightmapped: the stage data's (lightmapped where the stagelight entry has its lightmap) and the
+    /// scenery's; not the foliage's instances, made at the set. Read on any thread; a list that fails to read is
+    /// left out (the set meets the failure).
+    pub fn static_warm(&self, store: &mvs_store::Store) -> Vec<(mvs_view::WarmMesh, bool)> {
+        let warm = |mesh: &str, materials: Vec<Option<Arc<str>>>| mvs_view::WarmMesh {
+            mesh: Some(Arc::from(mesh)),
+            materials,
+            ..Default::default()
+        };
+        let lit: Option<StageLightEntry> = (!self.draw.meshes.is_empty())
+            .then(|| store.kind("stagelight").ok()?.bytes(&self.draw.stagelight).ok())
+            .flatten()
+            .and_then(|b| serde_json::from_slice(&b).ok());
+        let mut out: Vec<_> = match &lit {
+            Some(l) => self
+                .draw
+                .meshes
+                .iter()
+                .map(|d| {
+                    let materials = d.materials.iter().map(|p| p.as_deref().map(Arc::from)).collect();
+                    (warm(&d.mesh, materials), l.lightmaps.contains_key(&d.name))
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        out.extend(self.sc.statics.iter().filter(|s| s.instances.is_none()).map(|s| {
+            let materials = s.pose.materials.iter().map(|m| Some(m.path.clone()).filter(|p| !p.is_empty())).collect();
+            (warm(&s.pose.mesh, materials), s.lightmap.is_some())
+        }));
+        out
+    }
+}
+
 impl std::fmt::Debug for StagePrep {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StagePrep").field("key", &self.key).field("ms", &self.ms).finish_non_exhaustive()

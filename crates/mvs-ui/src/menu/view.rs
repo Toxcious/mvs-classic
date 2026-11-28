@@ -311,6 +311,8 @@ pub struct MenuView {
     hovered: Vec<WidgetId>,
     hovered_buttons: Vec<WidgetId>,
     hit_layer: i32,
+    /// (the port's own) The layers that cover the screen whole (`set_covering`).
+    covering: Vec<WidgetId>,
     /// SetUserFocus: the binding row that sees key and mouse events first while it listens.
     capture: Option<WidgetId>,
     edit: Option<Edit>,
@@ -376,6 +378,7 @@ impl MenuView {
             hovered: Vec::new(),
             hovered_buttons: Vec::new(),
             hit_layer: -1,
+            covering: Vec::new(),
             capture: None,
             edit: None,
             pictures: Pictures::default(),
@@ -929,6 +932,7 @@ impl MenuView {
         let out = |w: &WidgetId| gone.contains(w);
         self.hovered.retain(|w| !out(w));
         self.hovered_buttons.retain(|w| !out(w));
+        self.covering.retain(|w| !out(w));
         if self.capture.as_ref().is_some_and(out) {
             self.capture = None;
         }
@@ -963,6 +967,21 @@ impl MenuView {
         let root = self.tree.top(w);
         let Some(k) = self.layers.iter().position(|l| l.w == root) else { return Vec::new() };
         self.layers[..k].iter().map(|l| l.w).collect()
+    }
+
+    /// (the port's own) The layer `w` covers the screen whole (`on`) or no longer: while it is shown, the layers under
+    /// it and the world widgets are neither painted nor hit, so a pointer over the place of a covered button neither
+    /// hovers it nor clicks it, and a covered BackgroundBlur blurs nothing.
+    pub fn set_covering(&mut self, w: WidgetId, on: bool) {
+        self.covering.retain(|&c| c != w);
+        if on {
+            self.covering.push(w);
+        }
+    }
+
+    /// The index of the topmost shown layer that covers the screen.
+    fn covered_from(&self) -> Option<usize> {
+        self.layers.iter().rposition(|l| self.covering.contains(&l.w) && self.tree.widget(l.w).shown())
     }
 
     /// The root of `w` is a layer, a world widget or a target (a freed widget is on none).
@@ -1361,11 +1380,18 @@ impl MenuView {
     fn hit(&mut self) -> Option<WidgetId> {
         let m = self.mouse?;
         self.hit_layer = -1;
-        for i in (0..self.layers.len()).rev() {
+        let floor = self.covered_from();
+        for i in (floor.unwrap_or(0)..self.layers.len()).rev() {
             if let Some(h) = hit_test(&self.tree, self.layers[i].w, m[0], m[1]) {
                 self.hit_layer = i32::try_from(i).unwrap_or(i32::MAX);
                 return Some(h);
             }
+        }
+        if let Some(i) = floor {
+            // (nothing under a covering layer is hit: its own index stands for the hit, so no covered scroll bar
+            // hovers either)
+            self.hit_layer = i32::try_from(i).unwrap_or(i32::MAX);
+            return None;
         }
         for i in self.world_order().into_iter().rev() {
             if let Some(h) = hit_test(&self.tree, self.world[i].w, m[0], m[1]) {
@@ -1716,12 +1742,13 @@ impl MenuView {
         }
         let m = self.root_matrix();
         let world_opacity = self.world_opacity.clamp(0.0, 1.0);
+        let floor = self.covered_from();
         for i in self.world_order() {
-            if world_opacity > 0.0 {
+            if world_opacity > 0.0 && floor.is_none() {
                 paint_widget(&self.tree, fonts, out, self.world[i].w, m, world_opacity);
             }
         }
-        for i in 0..self.layers.len() {
+        for i in floor.unwrap_or(0)..self.layers.len() {
             paint_widget(&self.tree, fonts, out, self.layers[i].w, m, 1.0);
             self.bars.paint(&self.tree, out, i);
         }

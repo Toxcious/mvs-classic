@@ -1,11 +1,12 @@
-//! (the port's own) The stage select screen: the stages offered as a strip of cards over the focused stage's
-//! picture (or the stage itself drawn live behind the screen), its name, players and layouts, and a weather pick per
-//! stage. It stands in for the beta's map picker (UI_LAB_MapSelector) wherever a map is picked: the Lab, a custom
+//! (the port's own) The stage select screen: the stages offered as a strip of cards over the focused stage drawn live
+//! behind the screen (the night until a stage is drawn), its name, players and layout tiles, and a time and weather
+//! pick per stage. It stands in for the beta's map picker (UI_LAB_MapSelector) wherever a map is picked: the Lab, a custom
 //! game's rotation, Local Play's rotation and a Waves run.
 //!
 //! The screen is a modal of id "mapSelector" (the beta picker's), made by `open` with a `StageSpec`; it tells its
 //! opener `picked_event` (one map), `accepted_event` (a multi pick's maps) and `canceled_event`. Its widgets are made
-//! in code (`tree.rs`) on a root canvas `MenuView::create` makes for it; `motion.rs` places them each frame.
+//! in code (`tree.rs`) on a root canvas `MenuView::create` makes for it; `motion.rs` places them each frame. The screen
+//! covers the layers under it (`MenuView::set_covering`): they are neither drawn nor hit while it is up.
 
 mod motion;
 pub mod places;
@@ -36,8 +37,11 @@ pub const CLASS: &str = "StageSelect";
 pub const MODAL_ID: &str = "mapSelector";
 /// The owner of the pictures the screen holds.
 const PICTURES: &str = "stageselect";
-/// The time the focus rests on a stage before the live backdrop is asked for it, s.
-const SETTLE: f64 = 0.3;
+/// How far the right stick at full tilt pans the strip in a 60 Hz frame (Slate units).
+const PAN_STEP: f64 = 0.55 * tree::EM;
+/// The build's words of UI_LAB_MapSelector's btn_SelectAll and btn_Clear (Game.locres, the empty namespace).
+const SELECT_ALL_KEY: &str = "188023A64D6A48130A28E4AF57159F66";
+const CLEAR_ALL_KEY: &str = "6CF8199144F2FECED13E0EB0AFE73F81";
 
 /// What the opener asks of the screen.
 #[derive(Clone, Debug, Default)]
@@ -84,6 +88,8 @@ const H_BACK: u32 = 7;
 const H_ACCEPT: u32 = 8;
 const H_NAV: u32 = 9;
 const H_POST_SHOW: u32 = 10;
+const H_SCROLL_H: u32 = 11;
+const H_SELECT_ALL: u32 = 12;
 const H_CARD_FOCUS: u32 = 0x100;
 const H_CARD_CLICK: u32 = 0x200;
 const H_WEATHER: u32 = 0x300;
@@ -101,17 +107,13 @@ pub struct StageSelect {
     motion: Option<Motion>,
     /// The device whose glyphs show (true: a pad).
     pad: Option<bool>,
-    /// The backdrop asked for and when the focus last moved.
+    /// The backdrop asked for.
     asked: Option<Backdrop>,
-    moved_at: f64,
     /// The card and layout the name block shows.
     shown: Option<(usize, usize)>,
     /// Weathers taken as not taken by any stage (a test's).
     shut: Vec<Weather>,
     root: WidgetId,
-    /// The layers under the screen (the opener's and the menus' screens) faded out while the live stage shows, each
-    /// with its own opacity to give back (`fade_under`).
-    under: Vec<(WidgetId, f64)>,
 }
 
 impl StageSelect {
@@ -125,7 +127,7 @@ impl StageSelect {
     }
 
     /// The widgets a test clicks: the cards' interactors (the Random card first), the weather icons', the layout
-    /// tabs', Back's and Accept's.
+    /// tiles', Back's, Save's and Select All's.
     pub fn interactors(&self) -> Option<StageInteractors> {
         let ui = self.ui.as_ref()?;
         Some(StageInteractors {
@@ -135,6 +137,7 @@ impl StageSelect {
             back: ui.back,
             accept: ui.accept,
             accept_text: ui.accept_text,
+            select_all: ui.select_all,
         })
     }
 
@@ -160,6 +163,9 @@ impl StageSelect {
         }
         let mut held: Vec<String> =
             board.places.iter().flat_map(|p| p.variants.iter().map(|v| v.map.data.texture.clone())).collect();
+        for t in &held {
+            cx.view.load_texture(t);
+        }
         held.extend(Weather::ALL.iter().map(|&w| crate::menu::weather::icon(w)));
         held.push(crate::menu::weather::RAMP.to_string());
         cx.view.hold_pictures(PICTURES, held.iter().map(String::as_str));
@@ -198,7 +204,9 @@ impl StageSelect {
         }
         bind(cx, ui.back, |s| &mut s.on_click, H_BACK);
         bind(cx, ui.accept, |s| &mut s.on_click, H_ACCEPT);
-        let _ = me;
+        bind(cx, ui.select_all, |s| &mut s.on_click, H_SELECT_ALL);
+        // (the screen covers the layers under it: the opener's and the menus' screens are neither drawn nor hit)
+        cx.view.set_covering(me, true);
         self.motion = Some(Motion::new(ui.cards.len(), ui.cells.len()));
         self.spec = spec;
         self.board = Some(board);
@@ -237,7 +245,6 @@ impl StageSelect {
         for s in &stages {
             cx.prefs.weather.set(s, w);
         }
-        self.moved_at = cx.now();
         self.refresh(cx);
     }
 
@@ -258,22 +265,15 @@ impl StageSelect {
         }
     }
 
-    /// The focus on card `k` (its interactor focused: the card's focus handler follows).
-    fn focus_card(&mut self, cx: &mut Cx<'_>, k: usize) {
-        let Some(ui) = &self.ui else { return };
-        let Some(c) = ui.cards.get(k) else { return };
-        let i = c.interactor;
-        set_focused(cx, i, false);
-        self.on_card_focus(cx, k);
-    }
-
     fn on_card_focus(&mut self, cx: &mut Cx<'_>, k: usize) {
         let Some(b) = self.board.as_mut() else { return };
         if b.focus == k {
             return;
         }
         b.focus = k;
-        self.moved_at = cx.now();
+        if let Some(m) = self.motion.as_mut() {
+            m.unpan();
+        }
         self.refresh(cx);
     }
 
@@ -303,6 +303,7 @@ impl StageSelect {
 
     /// Accept: a multi pick's maps given back.
     fn accept(&mut self, cx: &mut Cx<'_>) {
+        // (Save: the rotation's picks given back; a one pick's screen has none)
         if !self.spec.multi || !cx.view.visible_in_hierarchy(cx.w) {
             return;
         }
@@ -315,6 +316,16 @@ impl StageSelect {
         cx.emit(self, |c| &c.accepted_event, &picks);
         if !self.spec.stay_open {
             self.dismiss(cx, false);
+        }
+    }
+
+    /// Select All, or Clear All once every stage is picked (a rotation).
+    fn select_all(&mut self, cx: &mut Cx<'_>) {
+        let Some(b) = self.board.as_mut().filter(|b| b.multi) else { return };
+        let changed = if b.all_picked() { b.clear_all() } else { b.select_all() };
+        if changed {
+            cx.post("ui_menu_confirm");
+            self.refresh(cx);
         }
     }
 
@@ -357,7 +368,8 @@ impl StageSelect {
                 t.widget_mut(ui.meta).text = meta.to_string();
             }
         }
-        // the layouts: a tab per layout of a place that has more than one
+        // the layouts: a tile per layout of a place that has more than one, its picture over its name; the one on
+        // show framed in orange and checked (a rotation: each picked one checked)
         let variants = place.as_ref().map_or(&[][..], |p| &p.variants[..]);
         let many = variants.len() > 1;
         t.widget_mut(ui.tabs_row).vis = if many { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
@@ -371,17 +383,19 @@ impl StageSelect {
             let current = place.as_ref().is_some_and(|p| p.current == j);
             t.widget_mut(tab.root).vis = Vis::SelfHitTestInvisible;
             t.widget_mut(tab.text).text = v.word.clone();
+            t.widget_mut(tab.picture).tex = Some(v.map.data.texture.clone());
+            t.widget_mut(tab.frame).color =
+                if current { tree::col(tree::ORANGE) } else { tree::alpha(tree::col(tree::WHITE), 0.28) };
             t.widget_mut(tab.root).opacity = if !v.open {
-                0.2
+                0.25
             } else if current {
                 1.0
             } else {
-                0.5
+                0.62
             };
-            t.widget_mut(tab.line).vis = if current { Vis::HitTestInvisible } else { Vis::Hidden };
-            let ticked = b.multi && b.picked.contains(&v.map.name);
+            let ticked = if b.multi { b.picked.contains(&v.map.name) } else { current };
             t.widget_mut(tab.tick).vis = if ticked { Vis::HitTestInvisible } else { Vis::Collapsed };
-            tab_open.push((tab.interactor, v.open && !current));
+            tab_open.push((tab.interactor, v.open && (b.multi || !current)));
         }
         for (i, on) in tab_open {
             set_interactable(cx, i, on);
@@ -406,33 +420,37 @@ impl StageSelect {
                 m.mark(k, on, now);
             }
         }
-        // the hints: Accept with its count (a multi pick)
+        // a rotation's buttons: Save with its count, Select All (Clear All once every stage is picked)
         let n = b.picks().len();
         cx.view.tree_mut().widget_mut(ui.accept_text).text = words::accept_count(n);
         set_interactable(cx, ui.accept, n > 0);
-        cx.view.tree_mut().widget_mut(ui.accept).opacity = if n > 0 { 1.0 } else { 0.4 };
+        let spot = cx.view.tree().widget(ui.accept).parent;
+        if let Some(spot) = spot {
+            cx.view.tree_mut().widget_mut(spot).opacity = if n > 0 { 1.0 } else { 0.45 };
+        }
+        let key = if b.all_picked() { CLEAR_ALL_KEY } else { SELECT_ALL_KEY };
+        let all = cx.view.text.get("", key).unwrap_or_default().to_string();
+        cx.view.tree_mut().widget_mut(ui.select_all_text).text = all;
         let layout_hint = if many { 1.0 } else { 0.35 };
         cx.view.tree_mut().widget_mut(ui.layout_hint).opacity = layout_hint;
-        // the backdrop picture and the name block's entry
-        if let Some(m) = self.motion.as_mut() {
-            let tex = place.as_ref().map(|p| p.variant().map.data.texture.clone());
-            let size = tex
-                .as_ref()
-                .and_then(|t| cx.view.bundle.textures.get(t))
-                .map_or([0.0, 0.0], |t| [f64::from(t.w), f64::from(t.h)]);
-            if let Some(t) = &tex {
-                cx.view.load_texture(t);
-            }
-            m.picture(tex, size, now);
-            if changed && self.shown.is_some() {
-                m.enter(now);
-            }
+        // the name block's entry
+        if let Some(m) = self.motion.as_mut()
+            && changed
+            && self.shown.is_some()
+        {
+            m.enter(now);
         }
-        // the cards' pictures follow their place's layout
+        // the cards' pictures follow their place's layout; a custom map's card shows its name
         for (k, p) in b.places.iter().enumerate() {
-            let tex = p.variant().map.data.texture.clone();
-            let w = ui.cards[k + 1].picture;
-            cx.view.tree_mut().widget_mut(w).tex = Some(tex);
+            let v = p.variant();
+            let parts = &ui.cards[k + 1];
+            let custom = v.map.data.custom;
+            let t = cx.view.tree_mut();
+            t.widget_mut(parts.picture).tex = Some(v.map.data.texture.clone());
+            t.widget_mut(parts.label).vis = if custom { Vis::HitTestInvisible } else { Vis::Collapsed };
+            if custom {
+                t.widget_mut(parts.label_name).text = p.name.clone();
+            }
         }
         self.shown = Some(card);
     }
@@ -453,7 +471,8 @@ impl StageSelect {
             }
             tree::show_glyphs(cx, &glyphs, pad);
         }
-        if self.spec.backdrop && now - self.moved_at >= SETTLE {
+        // (asked at once: the program's switch waits for the focus to rest before it loads)
+        if self.spec.backdrop {
             let want = self.board.as_ref().and_then(Board::place).map(|p| {
                 let v = p.variant();
                 Backdrop { map: v.map.name.clone(), weather: self.weather_of(cx, &v.stage) }
@@ -463,43 +482,13 @@ impl StageSelect {
                 self.asked = want;
             }
         }
-        let live = self.asked.is_some() && cx.view.backdrop.shown == self.asked;
+        // the live stage: the one asked, or the last one while the next loads (never a still picture)
+        let live = self.asked.is_some() && cx.view.backdrop.drawing;
         let (Some(b), Some(ui), Some(m)) = (self.board.as_ref(), self.ui.as_ref(), self.motion.as_mut()) else {
             return;
         };
         m.live(live, now);
-        let shows = m.live_at(now);
         m.place(cx, ui, b, now);
-        self.fade_under(cx, shows);
-    }
-
-    /// The layers under the screen faded as the live stage (`shows`, 0 to 1) comes in: the live stage draws behind
-    /// every layer, so the opener's screen would hide it; their opacities given back once it is gone.
-    fn fade_under(&mut self, cx: &mut Cx<'_>, shows: f64) {
-        if shows <= 0.0 {
-            self.give_back_under(cx);
-            return;
-        }
-        if self.under.is_empty() {
-            let t = cx.view.tree();
-            self.under = cx.view.layers_under(cx.w).into_iter().map(|w| (w, t.widget(w).opacity)).collect();
-        }
-        let t = cx.view.tree_mut();
-        for &(w, own) in &self.under {
-            if t.alive(w) {
-                t.widget_mut(w).opacity = own * (1.0 - shows);
-            }
-        }
-    }
-
-    /// The faded layers' own opacities given back.
-    fn give_back_under(&mut self, cx: &mut Cx<'_>) {
-        let t = cx.view.tree_mut();
-        for (w, own) in self.under.drain(..) {
-            if t.alive(w) {
-                t.widget_mut(w).opacity = own;
-            }
-        }
     }
 
     fn update_context(&mut self, cx: &mut Cx<'_>, ctx: &str) {
@@ -508,7 +497,7 @@ impl StageSelect {
         let mut list: Vec<WidgetId> = ui.cards.iter().map(|c| c.interactor).collect();
         list.extend(ui.cells.iter().map(|c| c.interactor));
         list.extend(ui.tabs.iter().map(|t| t.interactor));
-        list.extend([ui.back, ui.accept]);
+        list.extend([ui.back, ui.accept, ui.select_all]);
         batch_set_context(cx, &list, ctx);
         let me = cx.w;
         cx.view.manager.navigation_start.insert(ctx.to_string(), Handler { owner: me, id: H_NAV });
@@ -523,8 +512,10 @@ pub struct StageInteractors {
     pub tabs: Vec<WidgetId>,
     pub back: WidgetId,
     pub accept: WidgetId,
-    /// Accept's word ("Accept (3)").
+    /// Save's word ("Save (3)").
     pub accept_text: WidgetId,
+    /// A rotation's Select All button.
+    pub select_all: WidgetId,
 }
 
 impl Modal for StageSelect {
@@ -566,6 +557,7 @@ impl Controller for StageSelect {
         m.on_reset_key.add(Handler { owner: me, id: H_RESET });
         m.on_key_input.add(Handler { owner: me, id: H_KEY });
         m.on_scroll.add(Handler { owner: me, id: H_SCROLL });
+        m.on_scroll_horizontal.add(Handler { owner: me, id: H_SCROLL_H });
     }
 
     fn destruct(&mut self, cx: &mut Cx<'_>) {
@@ -577,12 +569,13 @@ impl Controller for StageSelect {
         m.on_reset_key.remove_owner(me);
         m.on_key_input.remove_owner(me);
         m.on_scroll.remove_owner(me);
+        m.on_scroll_horizontal.remove_owner(me);
         let ctx = self.base.context.clone();
         if m.navigation_start.get(&ctx).is_some_and(|h| h.owner == me) {
             m.navigation_start.remove(&ctx);
         }
         cx.view.release_pictures(PICTURES);
-        self.give_back_under(cx);
+        cx.view.set_covering(me, false);
         if self.spec.backdrop && self.asked.is_some() {
             cx.scene(SceneCmd::Backdrop(None));
             self.asked = None;
@@ -622,17 +615,19 @@ impl Controller for StageSelect {
             H_SUBMIT2 => {
                 if self.board.as_mut().is_some_and(|b| b.step_layout(1)) {
                     cx.post("ui_menu_hover_generic");
-                    self.moved_at = cx.now();
                     self.refresh(cx);
                 }
             }
             H_SUBMIT3 => self.accept(cx),
-            H_RESET => self.random_focus(cx),
+            H_RESET => self.select_all(cx),
+            H_SELECT_ALL => self.select_all(cx),
             H_KEY => {
                 let Some((p, key)) = arg.downcast_ref::<(i32, String)>() else { return };
-                if key == "R" {
-                    self.random_focus(cx);
-                    return;
+                match key.as_str() {
+                    "F" => return self.select_all(cx),
+                    // (Start saves as V does)
+                    "Gamepad_Special_Right" => return self.accept(cx),
+                    _ => {}
                 }
                 // a step from the mouse's mode: the manager's first key only lands the focus on the navigation's
                 // start, so the strip steps here and that start is the next card (no key spent on a card already
@@ -647,18 +642,20 @@ impl Controller for StageSelect {
                 if dir != 0 && !on_card && !cx.view.manager.is_transitioning() {
                     let Some(b) = self.board.as_mut() else { return };
                     b.step(dir);
-                    self.moved_at = cx.now();
+                    if let Some(m) = self.motion.as_mut() {
+                        m.unpan();
+                    }
                     self.refresh(cx);
                 }
             }
-            H_SCROLL => {
+            // the right stick (and Page Up / Down) pans the strip; the focus stays (the left stick and the D-pad move
+            // it): up or left back along the strip, down or right on
+            H_SCROLL | H_SCROLL_H => {
                 if let Some(&(_, _, amount)) = arg.downcast_ref::<(i32, i32, f64)>()
-                    && amount != 0.0
+                    && let Some(m) = self.motion.as_mut()
                 {
-                    let Some(b) = &self.board else { return };
-                    let n = b.cards();
-                    let k = (b.focus as i32 - amount.signum() as i32).rem_euclid(n as i32) as usize;
-                    self.focus_card(cx, k);
+                    let by = if id == H_SCROLL { -amount } else { amount };
+                    m.pan(by * PAN_STEP);
                 }
             }
             H_BACK => self.dismiss(cx, true),
@@ -678,9 +675,12 @@ impl Controller for StageSelect {
             }
             _ if (H_TAB..H_TAB + 0x100).contains(&id) => {
                 let j = (id - H_TAB) as usize;
-                if self.board.as_mut().is_some_and(|b| b.set_layout(j)) {
-                    self.moved_at = cx.now();
+                let Some(b) = self.board.as_mut() else { return };
+                if b.set_layout(j) {
                     self.refresh(cx);
+                } else if b.multi && b.place().is_some_and(|p| p.current == j) {
+                    // (a rotation: a click on the layout on show ticks or unticks it)
+                    self.pick(cx);
                 }
             }
             _ => {}
@@ -693,18 +693,6 @@ impl Controller for StageSelect {
 }
 
 impl StageSelect {
-    /// The focus on a place drawn among those that can be picked (R, the pad's View).
-    fn random_focus(&mut self, cx: &mut Cx<'_>) {
-        let Some(b) = &self.board else { return };
-        let open: Vec<usize> = (0..b.places.len()).filter(|&i| b.places[i].open() && i + 1 != b.focus).collect();
-        if open.is_empty() {
-            return;
-        }
-        let draw = cx.view.manager.random();
-        let k = ((draw * open.len() as f64) as usize).min(open.len() - 1);
-        self.focus_card(cx, open[k] + 1);
-    }
-
     /// The card in focus.
     pub fn focused(&self) -> Option<Card> {
         self.board.as_ref().map(|b| b.card(b.focus))

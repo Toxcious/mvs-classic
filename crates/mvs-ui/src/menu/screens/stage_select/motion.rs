@@ -1,6 +1,6 @@
 //! (the port's own) The stage select screen's motion: the eased values (a card growing into focus, the strip's
-//! scroll, the backdrop's cross-fade and drift, the name block coming in, a weather's mark) and where each widget
-//! sits this frame.
+//! scroll and the right stick's pan of it, the night giving way to the live stage, the name block coming in, a
+//! weather's mark) and where each widget sits this frame.
 
 use super::places::Board;
 use super::tree::{EM, NIGHT, Ui, WHITE, alpha, col};
@@ -85,24 +85,14 @@ impl Tween {
     }
 }
 
-/// A backdrop picture layer: its texture and its size.
-#[derive(Clone, Debug, Default)]
-struct Layer {
-    tex: Option<String>,
-    size: [f64; 2],
-    order: i32,
-}
-
 /// The screen's eased state.
 #[derive(Clone, Debug)]
 pub struct Motion {
     grow: Vec<Tween>,
     scroll: Tween,
-    /// The two backdrop layers, the newest fading in over the other.
-    layers: [Layer; 2],
-    front: usize,
-    fade: Tween,
-    /// The live stage drawn behind (1) or the pictures (0).
+    /// The strip moved by the right stick from where the focus puts it (Slate units; 0 when a key moves the focus).
+    pan: f64,
+    /// The live stage drawn behind (1) or the night (0).
     live: Tween,
     /// The name block's entry, from 0 to 1.
     enter: Tween,
@@ -128,10 +118,8 @@ impl Motion {
         Motion {
             grow: vec![Tween::new(0.0, 0.22, SPRING); cards],
             scroll: Tween::new(0.0, 0.45, OUT),
-            layers: Default::default(),
-            front: 0,
-            fade: Tween::new(1.0, 0.5, SOFT),
-            live: Tween::new(0.0, 0.5, SOFT),
+            pan: 0.0,
+            live: Tween::new(0.0, 0.25, SOFT),
             enter: Tween::new(1.0, 0.35, OUT),
             marks: vec![Tween::new(0.0, 0.18, OUT); weathers],
             started: false,
@@ -144,31 +132,19 @@ impl Motion {
         self.enter.go(1.0, now);
     }
 
-    /// The backdrop picture `tex` (None: the night alone) of `size`, faded in over the one before.
-    pub fn picture(&mut self, tex: Option<String>, size: [f64; 2], now: f64) {
-        if self.layers[self.front].tex == tex && self.started {
-            return;
-        }
-        let back = 1 - self.front;
-        let order = self.layers[self.front].order + 1;
-        self.layers[back] = Layer { tex, size, order };
-        self.front = back;
-        if self.started {
-            self.fade.set(0.0);
-            self.fade.go(1.0, now);
-        } else {
-            self.fade.set(1.0);
-        }
+    /// The strip moved `by` Slate units (the right stick; kept inside the strip's ends at the next place).
+    pub fn pan(&mut self, by: f64) {
+        self.pan += by;
+    }
+
+    /// The strip back to where the focus puts it (a key moved the focus).
+    pub fn unpan(&mut self) {
+        self.pan = 0.0;
     }
 
     /// The live stage behind is drawn (`on`) or not.
     pub fn live(&mut self, on: bool, now: f64) {
         self.live.go(if on { 1.0 } else { 0.0 }, now);
-    }
-
-    /// How far the live stage has come in at `now` (0: the pictures, 1: the live stage).
-    pub fn live_at(&self, now: f64) -> f64 {
-        self.live.at(now).clamp(0.0, 1.0)
     }
 
     /// The weather `k`'s mark shown or not.
@@ -208,45 +184,11 @@ impl Motion {
 
     fn place_backdrop(&mut self, cx: &mut Cx<'_>, ui: &Ui, [w, h]: [f64; 2], now: f64) {
         let live = self.live.at(now).clamp(0.0, 1.0);
-        let f = self.fade.at(now).clamp(0.0, 1.0);
-        // the drift: a slow push in and across, there and back every 56 s
-        let phase = (now / 28.0).rem_euclid(2.0);
-        let s = SOFT.at(if phase > 1.0 { 2.0 - phase } else { phase });
-        let scale = 1.0 + 0.045 * s;
-        let shift = [w * (-0.005 + 0.01 * s), h * (0.002 - 0.007 * s)];
-        let front = self.front;
-        let new_shows = self.layers[front].tex.is_some();
-        for k in 0..2 {
-            let l = &self.layers[k];
-            let pw = ui.pictures[k];
-            let shown = if k == front {
-                if new_shows { f } else { 0.0 }
-            } else if new_shows {
-                if f >= 1.0 { 0.0 } else { 1.0 }
-            } else {
-                1.0 - f
-            };
-            // the cover fit of the screen and 3% more round it
-            let (bw, bh) = (w * 1.06, h * 1.06);
-            let [tw, th] = if l.size[0] > 0.0 && l.size[1] > 0.0 { l.size } else { [bw, bh] };
-            let fit = (bw / tw).max(bh / th);
-            let (pw_, ph_) = (tw * fit, th * fit);
-            let x = cx.view.tree_mut().widget_mut(pw);
-            x.tex = l.tex.clone();
-            x.brush_w = pw_;
-            x.brush_h = ph_;
-            x.offsets = Margin { l: (w - pw_) / 2.0, t: (h - ph_) / 2.0, r: pw_, b: ph_ };
-            x.transform.scale = [scale, scale];
-            x.transform.translation = shift;
-            x.transform.pivot = [0.5, 0.5];
-            x.opacity = shown * (1.0 - live);
-            x.vis = if l.tex.is_some() && x.opacity > 0.0 { Vis::HitTestInvisible } else { Vis::Collapsed };
-            x.paint_order = l.order;
-        }
-        let top = self.layers.iter().map(|l| l.order).max().unwrap_or(0);
+        let top = 0;
         let t = cx.view.tree_mut();
         t.widget_mut(ui.base).opacity = 1.0 - live;
-        // the shades: dark at the top for the bar, at the bottom for the name and the strip, at the left for the name
+        // the shades, gradients light enough to show the stage: dark at the top for the bar, at the bottom for the
+        // name and the strip, at the left for the name
         let night = col(NIGHT);
         let shade = |t: &mut crate::slate::Tree, wd, rect: [f64; 4], angle: f64, a: f64| {
             let x = t.widget_mut(wd);
@@ -258,12 +200,12 @@ impl Motion {
             x.color = alpha(night, a);
             x.paint_order = top + 1;
         };
-        shade(t, ui.shade_top, [0.0, 0.0, w, 0.21 * h], 180.0, 0.9);
-        shade(t, ui.shade_bottom, [0.0, 0.47 * h, w, 0.53 * h], 0.0, 0.78);
-        shade(t, ui.shade_low, [0.0, 0.8 * h, w, 0.2 * h], 0.0, 0.62);
+        shade(t, ui.shade_top, [0.0, 0.0, w, 0.17 * h], 180.0, 0.75);
+        shade(t, ui.shade_bottom, [0.0, 0.52 * h, w, 0.48 * h], 0.0, 0.7);
+        shade(t, ui.shade_low, [0.0, 0.82 * h, w, 0.18 * h], 0.0, 0.5);
         // (a ramp turned a quarter: its dark end at the left; the box is turned about its centre)
-        let lw = 0.44 * w;
-        shade(t, ui.shade_left, [lw / 2.0 - h / 2.0, h / 2.0 - lw / 2.0, h, lw], 90.0, 0.62);
+        let lw = 0.4 * w;
+        shade(t, ui.shade_left, [lw / 2.0 - h / 2.0, h / 2.0 - lw / 2.0, h, lw], 90.0, 0.45);
         for wd in [ui.top, ui.weather_row, ui.info, ui.hints, ui.hint_right] {
             t.widget_mut(wd).paint_order = top + 2;
         }
@@ -285,9 +227,13 @@ impl Motion {
         let room = w - 2.0 * STRIP_SIDE;
         let at: f64 = rest[..board.focus.min(rest.len())].iter().map(|r| r + GAP).sum();
         let want = if total <= room {
+            self.pan = 0.0;
             -(room - total) / 2.0
         } else {
-            (at + CARD_FOCUS[0] / 2.0 - room / 2.0).clamp(0.0, total - room)
+            let base = (at + CARD_FOCUS[0] / 2.0 - room / 2.0).clamp(0.0, total - room);
+            let to = (base + self.pan).clamp(0.0, total - room);
+            self.pan = to - base;
+            to
         };
         if self.started {
             self.scroll.go(want, now);
@@ -296,7 +242,7 @@ impl Motion {
         }
         let mut x = STRIP_SIDE - self.scroll.at(now);
         let base = h - STRIP_BOTTOM;
-        let top = self.layers.iter().map(|l| l.order).max().unwrap_or(0) + 2;
+        let top = 2;
         for (k, (bw, chh, g)) in sizes.iter().copied().enumerate() {
             // (the cut: a box sheared about its middle, its edges 87% of the card's box)
             let cw = bw - SLANT * chh;

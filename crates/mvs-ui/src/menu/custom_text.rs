@@ -540,12 +540,18 @@ pub const STATUS_SPECTATING: &str = "Spectating a Match";
 // from the player's text; these are the screen's own words.
 pub const STAGE_SELECT: &str = "Stage Select";
 pub const STAGE_WORD: &str = "Stage";
-pub const WEATHER_WORD: &str = "Weather";
+/// The pick of a stage's time of day and weather (sunny, sunset, night, rain...): its name on the screen's top bar
+/// and its hint.
+pub const WEATHER_WORD: &str = "Time & Weather";
 pub const LAYOUT_WORD: &str = "Layout";
 pub const RANDOM_WORD: &str = "Random";
 pub const SELECT_WORD: &str = "Select";
 pub const PICK_WORD: &str = "Pick";
-pub const ACCEPT_WORD: &str = "Accept";
+pub const BACK_WORD: &str = "Back";
+/// A rotation's hints: a card ticked or unticked, the picks saved, the screen left without saving.
+pub const TOGGLE_WORD: &str = "Toggle";
+pub const SAVE_WORD: &str = "Save";
+pub const CANCEL_WORD: &str = "Cancel";
 /// The Random card's line: a stage drawn at the pick, or (a rotation) every stage ticked.
 pub const RANDOM_META: &str = "Any stage, drawn at the pick";
 pub const RANDOM_META_MULTI: &str = "Tick every stage";
@@ -559,6 +565,8 @@ pub const LAYOUT_PLATFORMS_1V1: &str = "Platforms 1 vs 1";
 pub const LAYOUT_ONE_PLATFORM: &str = "1 Platform";
 pub const LAYOUT_TWO_PLATFORMS: &str = "2 Platforms";
 pub const LAYOUT_NO_ROOF: &str = "No Roof";
+pub const LAYOUT_THREE_PLATFORMS: &str = "3 Platforms";
+pub const LAYOUT_THREE_PLATFORMS_1V1: &str = "3 Platforms 1 vs 1";
 
 /// The players a layout takes: "2-4 players", "4 players".
 pub fn players_line(min: f64, max: f64) -> String {
@@ -585,9 +593,9 @@ pub fn ringouts(n: i32) -> String {
 pub fn minutes(n: i32) -> String {
     format!("{n} min")
 }
-/// The picks of a multi pick on its Accept hint: "Accept (3)".
+/// The picks of a multi pick on its Save button: "Save (3)".
 pub fn accept_count(n: usize) -> String {
-    format!("{ACCEPT_WORD} ({n})")
+    format!("{SAVE_WORD} ({n})")
 }
 
 /// The Replays screen (replays.rs): the home screen's button, the page's title, the list's line with no replay, its

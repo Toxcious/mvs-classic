@@ -1,5 +1,6 @@
 //! (the port's own) The stage select screen's board: the maps offered grouped into places, one card per stage the
-//! build draws (Sky Arena's four layouts are one place), the card in focus, each place's layout shown and the picks.
+//! build draws (Sky Arena's four layouts are one place; the Training Room and Classic 3 Platform, the Lab's rooms, are
+//! one) and one per custom map, the card in focus, each place's layout shown and the picks.
 //! Plain state without widgets, so the screen's rules are tested alone.
 
 use indexmap::IndexSet;
@@ -11,7 +12,13 @@ use crate::menu::custom_text as words;
 /// card first (its MapData display name is the place's: "Sky Arena", not "Sky Arena Platforms"). The stage keys are
 /// `mvs_import::kinds::gamedata::STAGES`' (the MapData levels' stages).
 const PLACES: &[&[(&str, &str)]] = &[
-    &[("trainingroomlarge", words::LAYOUT_STANDARD), ("trainingroomsmall", words::LAYOUT_1V1)],
+    // (the Lab's rooms: Classic 3 Platform is the Training Room with three platforms, the same room in its picture)
+    &[
+        ("trainingroomlarge", words::LAYOUT_STANDARD),
+        ("trainingroomsmall", words::LAYOUT_1V1),
+        ("classic3platform_large", words::LAYOUT_THREE_PLATFORMS),
+        ("classic3platform_small", words::LAYOUT_THREE_PLATFORMS_1V1),
+    ],
     &[
         ("m011_largenoplat", words::LAYOUT_STANDARD),
         ("m011_smallnoplat", words::LAYOUT_1V1),
@@ -29,7 +36,6 @@ const PLACES: &[&[(&str, &str)]] = &[
     &[("m008", words::LAYOUT_STANDARD)],
     &[("m010", words::LAYOUT_STANDARD)],
     &[("trophyroom_largeplatform", words::LAYOUT_STANDARD), ("trophyroom_2platforms", words::LAYOUT_TWO_PLATFORMS)],
-    &[("classic3platform_large", words::LAYOUT_STANDARD), ("classic3platform_small", words::LAYOUT_1V1)],
 ];
 
 /// The place of stage `key` (its row of `PLACES`, or None: a place of its own) and the word of its layout.
@@ -83,27 +89,25 @@ impl Place {
     }
 }
 
-/// The places of `maps` in the table's order (a stage the table does not name after them, in the order its first map
-/// comes in `maps`), each with its layouts in the table's order and the custom layouts after; `open` says whether
-/// a map can be picked.
+/// The places of `maps` in the table's order (a stage the table does not name and each custom map, a place of its own,
+/// after them in the order they come in `maps`), each with its layouts in the table's order; `open` says whether a
+/// map can be picked.
 pub fn group(maps: &[MapInfo], open: &dyn Fn(&MapInfo) -> bool) -> Vec<Place> {
     // (the key a place is found by and its rank: its table row, or the stage key of a stage no row names)
     let mut keys: Vec<(String, usize)> = Vec::new();
     let mut places: Vec<Place> = Vec::new();
     for m in maps {
         let stage = m.stage.clone().unwrap_or_else(|| m.name.clone());
-        let row = place_of(&stage);
+        // (a custom map is a stage of its own over its base's level: a card of its own)
+        let row = if m.data.custom { None } else { place_of(&stage) };
         let key = match row {
             Some((i, _, _)) => (format!("row:{i}"), i),
+            None if m.data.custom => (format!("map:{}", m.name), PLACES.len() + keys.len()),
             None => (format!("stage:{stage}"), PLACES.len() + keys.len()),
         };
-        let (rank, word) = if m.data.custom {
-            (usize::MAX, m.data.display_name.clone())
-        } else {
-            match row {
-                Some((_, j, w)) => (j, w.to_string()),
-                None => (0, words::LAYOUT_STANDARD.to_string()),
-            }
+        let (rank, word) = match row {
+            Some((_, j, w)) => (j, w.to_string()),
+            None => (0, words::LAYOUT_STANDARD.to_string()),
         };
         let v = Variant { map: m.clone(), stage, word, open: open(m), rank };
         match keys.iter().position(|k| k.0 == key.0) {
@@ -120,8 +124,7 @@ pub fn group(maps: &[MapInfo], open: &dyn Fn(&MapInfo) -> bool) -> Vec<Place> {
     for p in &mut places {
         // (stable: two maps of one layout keep the list's order)
         p.variants.sort_by_key(|v| v.rank);
-        let first = p.variants.iter().find(|v| !v.map.data.custom).unwrap_or(&p.variants[0]);
-        p.name = first.map.data.display_name.clone();
+        p.name = p.variants[0].map.data.display_name.clone();
         p.current = p.variants.iter().position(|v| v.open).unwrap_or(0);
     }
     places
@@ -302,6 +305,22 @@ impl Board {
         }
     }
 
+    /// Select All (UI_LAB_MapSelector btn_SelectAll @4407: MapGrid.DeselectAll, then SelectAll(RespectInteractable)):
+    /// every map that can be picked is picked; false when nothing changed.
+    pub fn select_all(&mut self) -> bool {
+        let all: IndexSet<String> = self.open_maps().into_iter().collect();
+        let changed = all != self.picked;
+        self.picked = all;
+        changed
+    }
+
+    /// Clear All (btn_Clear @4402: MapGrid.DeselectAll); false when nothing was picked.
+    pub fn clear_all(&mut self) -> bool {
+        let changed = !self.picked.is_empty();
+        self.picked.clear();
+        changed
+    }
+
     /// The picks in the caller's order.
     pub fn picks(&self) -> Vec<String> {
         self.order.iter().filter(|n| self.picked.contains(*n)).cloned().collect()
@@ -346,7 +365,11 @@ mod tests {
     fn the_layouts_of_a_stage_are_one_place() {
         let p = group(&maps(), &all);
         let names: Vec<&str> = p.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["Sky Arena", "Batcave", "Somewhere"], "in the table's order, an unknown stage after");
+        assert_eq!(
+            names,
+            ["Sky Arena", "Batcave", "Rising Arena", "Somewhere"],
+            "in the table's order, a custom map and an unknown stage after in the list's order"
+        );
         let sky: Vec<(&str, &str)> = p[0].variants.iter().map(|v| (v.map.name.as_str(), v.word.as_str())).collect();
         assert_eq!(
             sky,
@@ -354,12 +377,13 @@ mod tests {
                 ("MD_Sky", words::LAYOUT_STANDARD),
                 ("MD_Small", words::LAYOUT_1V1),
                 ("MD_NoPlat", words::LAYOUT_PLATFORMS),
-                ("map_custom_rising", "Rising Arena"),
             ],
-            "the table's order, the custom layout last under its own name"
+            "the table's order"
         );
-        assert_eq!(p[2].variants[0].word, words::LAYOUT_STANDARD, "a stage no row names is a place of its own");
-        assert_eq!(p[0].stages().collect::<Vec<_>>(), ["m011_largenoplat", "m011_smallnoplat", "m011", "m011"]);
+        assert_eq!(p[2].variants.len(), 1, "a custom map is a card of its own");
+        assert_eq!(p[2].variants[0].map.name, "map_custom_rising");
+        assert_eq!(p[3].variants[0].word, words::LAYOUT_STANDARD, "a stage no row names is a place of its own");
+        assert_eq!(p[0].stages().collect::<Vec<_>>(), ["m011_largenoplat", "m011_smallnoplat", "m011"]);
     }
 
     #[test]
@@ -378,13 +402,12 @@ mod tests {
         assert!(b.step_layout(1));
         assert_eq!(b.place().unwrap().variant().map.name, "MD_NoPlat");
         assert!(b.step_layout(1));
-        assert!(b.step_layout(1));
         assert_eq!(b.place().unwrap().variant().map.name, "MD_Sky", "round the tabs");
         assert!(!b.set_layout(1), "a closed layout is not set");
         b.step(1);
         assert!(!b.step_layout(1), "a place of one layout keeps it");
         b.step(-3);
-        assert_eq!(b.card(b.focus), Card::Place(2), "the focus goes round the strip");
+        assert_eq!(b.card(b.focus), Card::Place(3), "the focus goes round the strip");
     }
 
     #[test]
@@ -415,7 +438,7 @@ mod tests {
         b.step_layout(1);
         b.pick(0.0);
         assert_eq!(b.picks(), ["MD_Small", "MD_Batcave", "MD_Sky"]);
-        b.focus = 3;
+        b.focus = 4;
         assert_eq!(b.pick(0.0), Picked::None, "a closed map is not ticked");
         b.focus = 0;
         b.pick(0.0);
@@ -427,5 +450,41 @@ mod tests {
         b.pick(0.0);
         b.pick(0.0);
         assert!(!b.place_picked(0), "a second pick unticks");
+    }
+
+    #[test]
+    fn select_all_picks_every_open_map_and_clear_all_none() {
+        let mut b = Board::new(&maps(), &["MD_Batcave".into()], true, &|m| m.name != "MD_New");
+        assert!(b.select_all());
+        assert_eq!(b.picks().len(), 5, "every map that can be picked");
+        assert!(!b.picks().contains(&"MD_New".to_string()));
+        assert!(b.all_picked());
+        assert!(!b.select_all(), "nothing more to pick");
+        assert!(b.clear_all());
+        assert!(b.picks().is_empty());
+        assert!(!b.clear_all());
+    }
+
+    #[test]
+    fn the_lab_rooms_are_one_card() {
+        let lab = vec![
+            map("Map_TrainingRoomSmall", "trainingroomsmall", "Training Room (1 vs 1)"),
+            map("Map_TrainingRoomLarge", "trainingroomlarge", "Training Room"),
+            map("map_classic_3_platform_1v1", "classic3platform_small", "Classic 3 Platform (1 vs 1)"),
+            map("map_classic_3_platform_2v2", "classic3platform_large", "Classic 3 Platform"),
+        ];
+        let p = group(&lab, &all);
+        assert_eq!(p.len(), 1, "one Lab card");
+        assert_eq!(p[0].name, "Training Room");
+        let words_of: Vec<&str> = p[0].variants.iter().map(|v| v.word.as_str()).collect();
+        assert_eq!(
+            words_of,
+            [
+                words::LAYOUT_STANDARD,
+                words::LAYOUT_1V1,
+                words::LAYOUT_THREE_PLATFORMS,
+                words::LAYOUT_THREE_PLATFORMS_1V1
+            ]
+        );
     }
 }
