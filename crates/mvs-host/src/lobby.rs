@@ -101,6 +101,8 @@ fn setup_wire(r: &LobbyRules) -> (MatchSetupWire, Vec<String>, Vec<String>) {
         local_play: None,
         mutators: (!s.mutators.is_empty()).then_some(s.mutators),
         wheel: s.wheel,
+        // (spectate: the lobby's spectators)
+        spectators: Vec::new(),
     };
     (setup, m.usernames, m.ids)
 }

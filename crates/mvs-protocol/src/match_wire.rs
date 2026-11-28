@@ -60,6 +60,10 @@ pub const MSG_RULED: u8 = 4;
 /// A path's ping and its pong (`crate::path`): [`PATH_PING_BYTES`] each.
 pub const MSG_PATH_PING: u8 = 5;
 pub const MSG_PATH_PONG: u8 = 6;
+/// A watcher's acknowledgements (a spectator's: it sends no input): type, u8 its watcher index, then a u32 ack per
+/// slot of the match, the next tick it lacks of each slot's ruled stream. Deviation: the port's own; the build's
+/// spectators were clients of its dedicated server.
+pub const MSG_WATCH_ACK: u8 = 7;
 /// A path ping or pong: type, u8 n, u32 the sender's clock (ms).
 pub const PATH_PING_BYTES: usize = 6;
 /// The most slots of a match. Deviation: the beta's matches have four at the most; the port's big matches have up to

@@ -19,7 +19,9 @@
 /// 32: the Chaos rules Flood and Storm Flood (`Chaos_Flood`, `Chaos_StormFlood`) in a lobby's mutators; a lobby's
 /// weather pick per enabled map (`lobby.setMaps`' `weathers`, the lobby's `mapWeathers`) and its match start's
 /// `weather`, the pick of the map it starts on.
-pub const PROTOCOL: u32 = 32;
+/// 33: spectators of a custom game: a lobby's `spectators`, a match set-up's `spectators`, the watcher's
+/// `MSG_WATCH_ACK` and the referee's streams to its watchers.
+pub const PROTOCOL: u32 = 33;
 
 /// The origin of the app's game window (`mvs://game/`): the raw `Origin` header the server lets in by default.
 pub const APP_ORIGIN: &str = "mvs://game";

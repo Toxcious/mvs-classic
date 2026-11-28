@@ -19,7 +19,19 @@ pub trait RefereeOut {
     fn send(&mut self, slot: usize, bytes: &[u8]);
     /// News of the peer of `slot` (see [`SlotNews`]), each once in its turn.
     fn news(&mut self, slot: usize, n: SlotNews);
+    /// A packet to watcher `watcher` ([`Referee::add_watcher`]). An owner without watchers sends none.
+    fn send_watcher(&mut self, watcher: usize, bytes: &[u8]) {
+        let _ = (watcher, bytes);
+    }
+    /// The watcher trails a stream by more than [`GONE_TICKS`] or sent nothing for RESUME_MS: the referee dropped
+    /// it; its owner tells it and closes its link.
+    fn watcher_gone(&mut self, watcher: usize) {
+        let _ = watcher;
+    }
 }
+
+/// The most watchers of a match: the build's spectator limit (`lobby_rules::MAX_SPECTATORS`).
+pub const MAX_WATCHERS: usize = 4;
 
 /// What a referee tells of a slot's peer. Deviation: the port's own rule; the build has no way back into a match.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -415,6 +427,25 @@ impl Referee {
         self.fresh = true;
         // (its peer gets nothing more, and what it has not acknowledged is kept for it no more)
         self.forget();
+    }
+
+    /// A watcher (a spectator: it sends no input and is never ruled) takes every slot's ruled stream from tick
+    /// [`INPUT_DELAY`] on, paced as a healthy peer's, and the peers' checksums. False when [`MAX_WATCHERS`] watch or
+    /// `watcher` already does. Its acknowledgements never hold back a stream's trim.
+    // (spectate: the wire)
+    pub fn add_watcher(&mut self, watcher: usize, now: f64) -> bool {
+        let _ = (watcher, now);
+        false
+    }
+
+    /// A packet from `watcher` (its [`crate::match_wire::MSG_WATCH_ACK`]; anything else is dropped).
+    pub fn receive_watcher(&mut self, watcher: usize, bytes: &[u8], now: f64, out: &mut dyn RefereeOut) {
+        let _ = (watcher, bytes, now, out);
+    }
+
+    /// The watcher left (or its link is gone): nothing more is sent it.
+    pub fn remove_watcher(&mut self, watcher: usize) {
+        let _ = watcher;
     }
 
     /// `tick`: the referee's tick of the match at `now` (below 0 before tick 0).

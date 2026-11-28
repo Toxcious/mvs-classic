@@ -103,6 +103,12 @@ const SUMS_KEPT: u32 = 64;
 /// No end yet: a stream still in the match, a miss counted from any tick.
 const NEVER: u32 = u32::MAX;
 
+/// A watcher's ticks behind its confirmed line (a quarter second): a short stall of the streams does not stop the
+/// match it shows. A [`SessionConfig`] with no [`SlotKind::Local`] slot is a watcher's: it sends only its
+/// acknowledgements (`MSG_WATCH_ACK`), runs the confirmed line alone (no prediction, no rollback) and reads no
+/// device. Deviation: the port's own spectating.
+pub const WATCH_DELAY: u32 = 15;
+
 /// `SlotKind`: one per fighter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlotKind {

@@ -345,6 +345,10 @@ pub const BLOCKER_TOO_MANY: &str = "Too many players for selected game mode";
 pub const BLOCKER_UNBALANCED: &str = "Teams are unbalanced";
 pub const BLOCKER_NO_MAPS: &str = "No maps are selected";
 pub const BLOCKER_NOT_READY: &str = "Not all players are ready";
+/// TooManySpectators: more than [`MAX_SPECTATORS`].
+pub const BLOCKER_TOO_MANY_SPECTATORS: &str = "Too many spectators";
+/// The build's spectator limit (TooManySpectators, more than 4: exe 1410c5c20).
+pub const MAX_SPECTATORS: usize = 4;
 
 /// A bot's name in the lobby and the match, after its character.
 /// Deviation: the build's is the backend's, not in its files; the lobby's row shows the CharacterData's DisplayName.
@@ -435,6 +439,9 @@ pub struct LobbyRules {
     pub map_weathers: Vec<Weather>,
     pub leader_id: String,
     pub teams: [Vec<LobbyPlayer>; 2],
+    /// The lobby's spectators (the build's TeamIndex 4; the port's `SPECTATOR_TEAM`), humans only, at most
+    /// [`MAX_SPECTATORS`].
+    pub spectators: Vec<LobbyPlayer>,
     /// The ready humans (CachedReadyPlayers).
     /// Deviation: the port's own READY button; the build's lobby (WBP_CustomGame) has no ready button and no call
     /// that sets ready; its ReadyUsers are the backend's. The leader is ready while their lobby screen is up (a
@@ -455,6 +462,7 @@ impl Default for LobbyRules {
             map_weathers: vec![Weather::Default],
             leader_id: String::new(),
             teams: [Vec::new(), Vec::new()],
+            spectators: Vec::new(),
             ready: Vec::new(),
             options: LobbyOptions::default(),
             bots: 0,

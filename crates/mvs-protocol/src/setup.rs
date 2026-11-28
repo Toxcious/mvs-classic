@@ -159,4 +159,15 @@ pub struct MatchSetupWire {
     pub mutators: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wheel: Option<WheelWire>,
+    /// The match's spectators, in watcher-index order (none: absent). A spectator has no slot of the match.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spectators: Vec<SpectatorWire>,
+}
+
+/// A spectator of a match: its account and the name the HUD and results show.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpectatorWire {
+    pub account_id: String,
+    pub username: String,
 }
