@@ -2,7 +2,9 @@
 //! (`look/flood_tropical.hlsl`) and `tools/looks/flood-storm` (`look/flood_storm.hlsl`), screen passes over the scene
 //! drawn at the sim's water (`mvs_sim::world::own_rules::water_at`): the water itself, refracted and hazed below its
 //! surface, its front face just before the fighters; the storm's sky, rain and lightning. Where a fighter crosses the
-//! surface the water splashes.
+//! surface the water splashes. A stage's own sea (`StageData.sea`) is the same water, always risen, its level the
+//! tide's; on it the pieces are wet above the surface up to where the tide last reached, and the foam line shimmers
+//! as the tide turns.
 
 use std::path::Path;
 
@@ -31,6 +33,13 @@ const SPLASH_FULL: f32 = 1800.0;
 pub enum FloodStyle {
     Tropical,
     Storm,
+}
+
+impl FloodStyle {
+    /// The look of a stage's own sea (its `style`, as the sim's `own_rules::water_at` reads it).
+    pub fn of_sea(sea: &mvs_data::stage::StageSea) -> FloodStyle {
+        if sea.style == "storm" { FloodStyle::Storm } else { FloodStyle::Tropical }
+    }
 }
 
 /// A fighter's middle crossing the surface in a tick.
@@ -63,6 +72,17 @@ pub struct FloodAt {
     pub time: f32,
     /// The fighters that crossed the surface this tick.
     pub crossings: [Option<Crossing>; 8],
+    /// A stage's own sea's tide (None: a Flood rule's water).
+    pub sea: Option<SeaAt>,
+}
+
+/// (the port's own) A stage's sea's tide as drawn this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeaAt {
+    /// How near the tide is to a turn (0 none .. 1 at it): the foam line's shimmer.
+    pub turn: f32,
+    /// The highest the surface reached in the last few seconds (UE Z, cm): the pieces are wet up to there.
+    pub wet: f64,
 }
 
 /// A splash on the surface.
@@ -99,14 +119,33 @@ impl Flood {
 
     /// The look of `at`'s style, its parameters set to `at` and its splashes brought up to date; None when that
     /// style was not loaded.
-    #[allow(clippy::cast_possible_truncation)]
     pub(crate) fn place(&mut self, at: &FloodAt) -> Option<&mut Look> {
         self.splash(at);
+        let rows = self.rows(at);
+        let look = match at.style {
+            FloodStyle::Tropical => self.tropical.as_mut(),
+            FloodStyle::Storm => self.storm.as_mut(),
+        }?;
+        look.file.params = rows.to_vec();
+        look.time = at.time;
+        Some(look)
+    }
+
+    /// The look's parameter rows for `at` and the splashes now.
+    #[allow(clippy::cast_possible_truncation)]
+    fn rows(&self, at: &FloodAt) -> [[f32; 4]; 8] {
         let mut rows = [[0.0f32; 4]; 8];
         let level = at.level as f32;
         // (a rise time under 0: the game's water, not the preview's rise)
         rows[2] = [at.risen, at.age, at.middle as f32, 1.0];
         rows[3] = [at.rise, 0.0, 0.0, 0.0];
+        // (a stage's sea: its tide's turn, and the wet line over the level, cm; 0 and 0 for a Flood's water, which the
+        // look then draws as before)
+        if let Some(sea) = at.sea {
+            rows[3][1] = sea.turn;
+            rows[3][2] = 1.0;
+            rows[3][3] = (sea.wet - at.level).max(0.0) as f32;
+        }
         match at.style {
             FloodStyle::Tropical => {
                 rows[0] = [level, level, -1.0, TROPICAL_FRONT];
@@ -124,13 +163,7 @@ impl Flood {
                 _ => [0.0, -1.0, 0.0, 0.0],
             };
         }
-        let look = match at.style {
-            FloodStyle::Tropical => self.tropical.as_mut(),
-            FloodStyle::Storm => self.storm.as_mut(),
-        }?;
-        look.file.params = rows.to_vec();
-        look.time = at.time;
-        Some(look)
+        rows
     }
 
     /// A new splash for each crossing not seen yet, over the oldest.
@@ -211,7 +244,20 @@ mod tests {
             rise: 3.5,
             time,
             crossings,
+            sea: None,
         }
+    }
+
+    #[test]
+    fn a_floods_water_leaves_the_seas_rows_at_zero_and_a_sea_sets_them() {
+        let f = Flood::default();
+        let flood = at(1.0, [None; 8]);
+        assert_eq!(&f.rows(&flood)[3][1..], &[0.0; 3]);
+        let sea = FloodAt { level: 100.0, sea: Some(SeaAt { turn: 0.5, wet: 160.0 }), ..flood };
+        assert_eq!(&f.rows(&sea)[3][1..], &[0.5, 1.0, 60.0]);
+        // (a wet line under the surface: none over it)
+        let low = FloodAt { sea: Some(SeaAt { turn: 0.0, wet: 40.0 }), ..sea };
+        assert_eq!(f.rows(&low)[3][3], 0.0);
     }
 
     #[test]

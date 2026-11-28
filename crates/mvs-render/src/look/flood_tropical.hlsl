@@ -10,6 +10,9 @@
 // The game's water (`flood.rs`) sets a rise time under 0: the surface is then Params[0].x, and Params[2] is how far
 // risen (0..1), the seconds since the rise began, the stage's middle (UE Y, cm); Params[4..7] are the splashes where
 // fighters cross the surface (UE Y, seconds since, strength, seed; none while the seconds are under 0).
+// A stage's own sea (the port's own) sets Params[3].z to 1: Params[3].y is how near its tide is to a turn (0..1, the
+// foam line's shimmer) and Params[3].w how far over the surface the faces are still wet (cm). A Flood's water leaves
+// the three at 0 and draws as it did.
 
 static const float3 SHALLOW = float3(0.01, 0.38, 0.52);
 static const float3 DEEP = float3(0.003, 0.10, 0.22);
@@ -181,6 +184,13 @@ float3 Streams(float2 b, float seed, float span, float dens, float4 k) {
 }
 
 float Splashes(float3 C, float3 d, float tP, float level, float px);
+
+// (a stage's sea) The foam line's shimmer as its tide turns, at UE Y y: patches along the line that brighten and
+// thin in turn, drifting, -0.35 .. 0.55 of the foam.
+float Shimmer(float y) {
+    float g = Noise(float2(y / 28 - Time * 2.2, Time * 1.6)) * Noise(float2(y / 9 + Time * 3.1, Time * 0.7 + 4.2));
+    return smoothstep(0.08, 0.45, g) * 0.9 - 0.35;
+}
 float SplashFoam(float2 p, float fp);
 
 // The stage's light, read from the picture (so any stage, a custom one included, lights its water): the mean of the
@@ -265,7 +275,7 @@ float4 Water(ScreenIn i) : SV_Target {
     // A ray that stays well over the highest wave (46 cm) draws nothing: no part of the water reaches higher than the
     // ripple light (160 cm over the surface), the foam ring (its footprint) or a splash (460 cm, looked up to 60 cm
     // past the scene).
-    float reach = max(160, fpS) + (AnySplash() ? 60 + 460 : 0);
+    float reach = max(max(160, fpS), Params[3].w + 30) + (AnySplash() ? 60 + 460 : 0);
     if (min(C.z, P.z) > level + 60 + reach) {
         return float4(seen, 1);
     }
@@ -306,6 +316,15 @@ float4 Water(ScreenIn i) : SV_Target {
             float2 c = Cells(float2(P.y / 55, P.z / 22 - Time * 0.6), Time * 1.4);
             float rip = saturate(1 - (c.y - c.x) / 0.10) * Keep(float2(55, 22), fpS);
             col += col * CAUSTIC * rip * saturate(n.x) * 0.35 * (1 - above / 160) * Risen();
+        }
+        // A stage's sea: the faces over it are wet up to where the tide last reached, darkest just over the
+        // surface and drying toward a ragged top (none on far scenery, as the foam ring). From the scene depth
+        // alone: a fighter just over the water gets wet shins too.
+        if (Params[3].z > 0 && above > 0 && P.x < front) {
+            float top = Params[3].w + 20 + 16 * Noise(float2(P.y / 45, P.x / 45 + P.z / 90));
+            float wet = smoothstep(top + 2, top - 6, above) * lerp(1, 0.55, saturate(above / max(top, 1)));
+            wet *= 1 - smoothstep(4000, 12000, front - P.x);
+            col *= 1 - 0.5 * wet;
         }
     } else {
         float path = min(tP - tIn, 40000);
@@ -399,7 +418,11 @@ float4 Water(ScreenIn i) : SV_Target {
         float lip = smoothstep(-1.5, 0.3, below) * smoothstep(4.5 + 3 * bits, 2, below);
         float froth = smoothstep(-1, 1, below) * smoothstep(14 * bits + 3, 0, below)
             * step(0.5, Noise(F.yz / 7 + float2(-Time * 1.4, Time * 0.3)));
-        col = lerp(col, FoamC, saturate(lip + froth * 0.6));
+        float foam = saturate(lip + froth * 0.6);
+        if (Params[3].y > 0) {
+            foam = saturate(foam * (1 + Params[3].y * Shimmer(F.y)));
+        }
+        col = lerp(col, FoamC, foam);
         // A band of light just under the line.
         col += SheenC * 0.30 * smoothstep(0, 5, below) * exp(-max(below, 0) / 22);
     }
@@ -410,6 +433,9 @@ float4 Water(ScreenIn i) : SV_Target {
         float ring = smoothstep(-max(2, fpS), 0, meet) * smoothstep(wide, 0, meet);
         // (none on far scenery: there the surface thins out over its shallow margin)
         ring *= 1 - smoothstep(4000, 12000, front - P.x);
+        if (Params[3].y > 0) {
+            ring = saturate(ring * (1 + Params[3].y * Shimmer(P.y)));
+        }
         col = lerp(col, FoamC, ring * 0.8 * lerp(0.5, 1, Keep(float2(20, 20), fpS.xx)));
     }
 

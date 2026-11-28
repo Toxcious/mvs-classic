@@ -220,6 +220,8 @@ struct Shown {
     time: f64,
     /// The part of a step not yet taken.
     acc: f64,
+    /// The stage's own sea (a custom map's), drawn calm at its middle level; None on a stage with none.
+    sea: Option<mvs_render::flood::FloodAt>,
 }
 
 /// The weather drawn on the backdrop.
@@ -402,6 +404,7 @@ impl BackdropHost {
         if custom {
             fx.player.set_surfaces(Some(stage_surfaces(data)));
         }
+        let sea = data.sea.as_ref().map(|s| calm_sea(s, data));
         let cam = mvs_render::weather::stage(&key).camera;
         let mut rig = settled_rig(data, aspect);
         let fit = Fit::of(&mut rig, data, &cam);
@@ -417,7 +420,15 @@ impl BackdropHost {
             trimmed.freed >> 20,
             fit.zoom
         );
-        self.shown = Some(Shown { key, fx, rig, aspect, cam, fit, time: 0.0, acc: 0.0 });
+        // (a sea whose look fails to compile is left out, as a weather is)
+        let sea = sea.filter(|at| match r.load_flood(at.style) {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("mvs: the stage select's sea on {key}: {e}");
+                false
+            }
+        });
+        self.shown = Some(Shown { key, fx, rig, aspect, cam, fit, time: 0.0, acc: 0.0, sea });
         self.weather = WeatherShown { failed: std::mem::take(&mut self.weather.failed), ..WeatherShown::default() };
         Ok(())
     }
@@ -503,7 +514,6 @@ impl BackdropHost {
         r.lava_at = None;
         r.wind_at = None;
         r.hole_at = None;
-        r.flood_at = None;
         r.floor_decals.clear();
         r.set_component_meshes(&mvs_render::cmesh::ComponentMeshes::default());
         // (the court's ball is a sim item's: hidden)
@@ -513,6 +523,8 @@ impl BackdropHost {
         let forward = [0, 1, 2].map(|i| camera.translated_world_to_view[i][2]);
         s.fx.player.set_view(camera.origin, forward);
         let game = (s.fx.player.game_time() + s.acc) as f32;
+        // (a stage's own sea: drawn calm, on the backdrop's clocks)
+        r.flood_at = s.sea.map(|at| mvs_render::flood::FloodAt { age: s.time as f32, time: game, ..at });
         let time = FrameTime { game, real: s.time as f32, delta: STEP as f32 };
         let input =
             FrameInput { tick: 0, alpha: alpha as f32, time, camera: &camera, fighters: &[], actors: &[], events: &[] };
@@ -647,6 +659,28 @@ fn drift_camera(rig: &mut CameraRig, cam: &PreviewCam, fit: &Fit, t: f64) -> (Ca
     camera.view_to_clip[1][1] *= fit.zoom;
     let c = rig.center;
     (camera, [c[0], c[1] + dy, c[2] + dz])
+}
+
+/// (the port's own) A stage's own sea as the stage select draws it: settled halfway between its low and high tide, as
+/// a match with hazards off has it, no splashes.
+fn calm_sea(sea: &mvs_data::stage::StageSea, data: &mvs_data::stage::StageData) -> mvs_render::flood::FloodAt {
+    let (tl, br) = (&data.blast_box_corners.top_left, &data.blast_box_corners.bottom_right);
+    let middle = match (tl.first(), br.first()) {
+        (Some(a), Some(b)) => (a + b) / 2.0,
+        _ => 0.0,
+    };
+    let level = (sea.low + sea.high) / 2.0;
+    mvs_render::flood::FloodAt {
+        style: mvs_render::flood::FloodStyle::of_sea(sea),
+        level,
+        middle,
+        risen: 1.0,
+        age: 0.0,
+        rise: 0.0,
+        time: 0.0,
+        crossings: [None; 8],
+        sea: Some(mvs_render::flood::SeaAt { turn: 0.0, wet: level }),
+    }
 }
 
 #[cfg(test)]

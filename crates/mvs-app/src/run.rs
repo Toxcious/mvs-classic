@@ -138,7 +138,7 @@ fn hole_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::hole::HoleAt>
 
 /// The port's own Flood or Storm Flood as drawn this frame: the water between the last two ticks and the fighters
 /// whose middle crossed its surface in the last tick (their splashes), None while no flood is on or it is down at
-/// the blast box's bottom.
+/// the blast box's bottom. A stage's own sea is the same water, always risen, with its tide's turn and wet line.
 fn flood_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::flood::FloodAt> {
     use mvs_render::flood::{Crossing, FloodAt, FloodStyle};
     use mvs_sim::world::own_rules::{WATER_RISE_TICKS, WaterStyle, water_at};
@@ -179,7 +179,40 @@ fn flood_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::flood::Flood
         rise: WATER_RISE_TICKS as f32 * s,
         time,
         crossings,
+        sea: w.data.stage.sea.as_ref().map(|sea| sea_at(w, sea, alpha, wa.age)),
     })
+}
+
+/// How long before and after a turn of the tide its foam line shimmers (s), and how far back the faces it left stay
+/// wet: WET_SAMPLES looks back, WET_STEP ticks apart (4 s).
+const TURN_S: f64 = 1.6;
+const WET_SAMPLES: u16 = 12;
+const WET_STEP: u16 = 20;
+
+/// (the port's own) A stage's sea's tide as drawn: how near a turn it is (its high and its low, from the sim's
+/// `own_rules::water_at` tide: `sea.period` seconds from low back to low, from the match's start), none at the
+/// match's first low or with no tide; and the highest its surface was over the last few seconds.
+fn sea_at(w: &World, sea: &mvs_data::stage::StageSea, alpha: f32, age: f32) -> mvs_render::flood::SeaAt {
+    use mvs_sim::consts::{DT, TICK_HZ};
+    use mvs_sim::world::own_rules::water_at;
+    // (the sim's whole ticks of a period)
+    let half = (sea.period * f64::from(TICK_HZ) + 0.5).trunc() / 2.0;
+    let age = f64::from(age);
+    let turn = if !w.setup.allow_hazards || half < 1.0 || age < half / 2.0 {
+        0.0
+    } else {
+        let x = age.rem_euclid(half);
+        let d = x.min(half - x) * f64::from(DT);
+        let k = (1.0 - d / TURN_S).clamp(0.0, 1.0);
+        k * k * (3.0 - 2.0 * k)
+    };
+    // (the wet line keeps the tide's highest of the last seconds, sampled every WET_STEP ticks)
+    let wet = (0..=WET_SAMPLES)
+        .filter_map(|k| water_at(w, alpha - 1.0 - f32::from(k * WET_STEP)))
+        .map(|wa| f64::from(wa.level))
+        .fold(f64::MIN, f64::max);
+    #[allow(clippy::cast_possible_truncation)]
+    mvs_render::flood::SeaAt { turn: turn as f32, wet }
 }
 
 /// Whether the rule `r` can be on in the match `w`: in the set-up's mutators or the wheel's pool.
@@ -973,6 +1006,9 @@ impl MatchLoop {
             }
             if may_have(&world, Rule::StormFlood) {
                 renderer.load_flood(mvs_render::flood::FloodStyle::Storm)?;
+            }
+            if let Some(sea) = &world.data.stage.sea {
+                renderer.load_flood(mvs_render::flood::FloodStyle::of_sea(sea))?;
             }
             // (the port's own weather: with the player's switch off it loads when the switch is turned on)
             if let Some(w) = &mut weather
