@@ -586,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-anim"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "mvs-data",
@@ -597,7 +597,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-app"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "flate2",
  "indexmap",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-audio"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "lewton",
@@ -654,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-collision"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "mvs-math",
@@ -664,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-d3d"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "pkg-config",
  "sdl3-sys",
@@ -674,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-data"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "mvs-store",
@@ -687,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-dist"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "base64",
  "mvs-pak",
@@ -699,7 +699,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-freetype"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "cc",
  "thiserror",
@@ -707,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-host"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "mvs-mutators",
@@ -719,7 +719,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-import"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "lewton",
@@ -742,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-load"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "rayon",
  "windows",
@@ -750,7 +750,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-material"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "mvs-math",
@@ -763,14 +763,14 @@ dependencies = [
 
 [[package]]
 name = "mvs-math"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "trial-tape",
 ]
 
 [[package]]
 name = "mvs-math-check"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "astro-float",
  "mvs-math",
@@ -779,11 +779,11 @@ dependencies = [
 
 [[package]]
 name = "mvs-mutators"
-version = "0.1.12"
+version = "0.1.13"
 
 [[package]]
 name = "mvs-net"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -809,7 +809,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-pak"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "aes",
  "flate2",
@@ -822,7 +822,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-protocol"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "chacha20poly1305",
  "curve25519-dalek",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-relay"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -862,7 +862,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-release"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "flate2",
  "serde",
@@ -872,7 +872,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-render"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "mvs-d3d",
@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-settings"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "flate2",
  "indexmap",
@@ -910,7 +910,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-sim"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "mvs-anim",
@@ -927,7 +927,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-sim-derive"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -936,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-sim-trace"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "mvs-anim",
@@ -954,7 +954,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-stage"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "mvs-data",
  "mvs-math",
@@ -966,7 +966,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-store"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "serde",
@@ -977,7 +977,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-trace"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "serde",
  "serde_json",
@@ -987,7 +987,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-uasset"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "lz4_flex",
@@ -999,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-ui"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "libc",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-vfx"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "mvs-math",
@@ -1042,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "mvs-view"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "indexmap",
  "mvs-anim",
@@ -1473,7 +1473,7 @@ dependencies = [
 
 [[package]]
 name = "trial-tape"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "serde",
  "serde_json",
