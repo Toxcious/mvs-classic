@@ -42,6 +42,13 @@ const PAN_STEP: f64 = 0.55 * tree::EM;
 /// The build's words of UI_LAB_MapSelector's btn_SelectAll and btn_Clear (Game.locres, the empty namespace).
 const SELECT_ALL_KEY: &str = "188023A64D6A48130A28E4AF57159F66";
 const CLEAR_ALL_KEY: &str = "6CF8199144F2FECED13E0EB0AFE73F81";
+/// The Rave's reveal: the sun picked this many times by its cell within `RAVE_CLICKS` s, or landed on by the
+/// shoulders (the Time row's page keys) within `RAVE_STEPS` s, on the menu's clock.
+const RAVE_PICKS: usize = 3;
+const RAVE_CLICKS: f64 = 1.0;
+const RAVE_STEPS: f64 = 1.5;
+/// The menu sound of the reveal.
+const RAVE_SOUND: &str = "ui_tutorial_task_complete";
 
 /// What the opener asks of the screen.
 #[derive(Clone, Debug, Default)]
@@ -114,6 +121,11 @@ pub struct StageSelect {
     /// Skies taken as not taken by any stage (a test's).
     shut: Vec<SkyPick>,
     root: WidgetId,
+    /// The menu's clock: the frames' time summed since the screen opened (s).
+    clock: f64,
+    /// When the sun was picked by its cell and landed on by the shoulders lately (`clock`), toward the Rave's reveal.
+    sun_clicks: Vec<f64>,
+    sun_steps: Vec<f64>,
 }
 
 impl StageSelect {
@@ -228,6 +240,12 @@ impl StageSelect {
         )
     }
 
+    /// Whether the Time row shows the Rave cell: once it is found, or while the stage's kept pick is Rave (an older
+    /// settings file's, a copied one's).
+    fn rave_shown(&self, cx: &Cx<'_>, stage: Option<&str>) -> bool {
+        cx.prefs.weather.rave_found || stage.is_some_and(|s| self.weather_of(cx, s).time == TimePick::Rave)
+    }
+
     fn takes_sky(&self, stage: &str, p: SkyPick) -> bool {
         takes_sky(stage, p) && (matches!(p, SkyPick::Default | SkyPick::Clear) || !self.shut.contains(&p))
     }
@@ -274,11 +292,12 @@ impl StageSelect {
     }
 
     /// The part `part`'s pick `dir` icons on round its row, past those the stage does not take (and the Weather
-    /// row's Default where it is not shown).
-    fn step_pick(&mut self, cx: &mut Cx<'_>, part: Part, dir: i32) {
-        let Some(stage) = self.focused_stage() else { return };
+    /// row's Default and the Time row's Rave where they are not shown). Gives the pick stepped to.
+    fn step_pick(&mut self, cx: &mut Cx<'_>, part: Part, dir: i32) -> Option<usize> {
+        let stage = self.focused_stage()?;
         let now = self.weather_of(cx, &stage);
         let own_sky = self.own_sky();
+        let rave = self.rave_shown(cx, Some(&stage));
         let (at, n) = match part {
             Part::Time => (TimePick::ALL.iter().position(|&t| t == now.time), TimePick::ALL.len()),
             Part::Sky => (SkyPick::ALL.iter().position(|&s| s == self.shown_sky(now.sky)), SkyPick::ALL.len()),
@@ -287,7 +306,7 @@ impl StageSelect {
         for k in 1..n {
             let j = (at + dir * k).rem_euclid(n) as usize;
             let open = match part {
-                Part::Time => takes_time(&stage, TimePick::ALL[j]),
+                Part::Time => takes_time(&stage, TimePick::ALL[j]) && (rave || TimePick::ALL[j] != TimePick::Rave),
                 Part::Sky => {
                     self.takes_sky(&stage, SkyPick::ALL[j]) && (own_sky || SkyPick::ALL[j] != SkyPick::Default)
                 }
@@ -295,9 +314,42 @@ impl StageSelect {
             if open {
                 cx.post("ui_menu_hover_generic");
                 self.set_pick(cx, part, j);
-                return;
+                return Some(j);
             }
         }
+        None
+    }
+
+    /// The sun picked (`click`: by its cell; else landed on by the shoulders): the third within the reveal's time
+    /// reveals the Rave, until it is found.
+    fn count_sun(&mut self, cx: &mut Cx<'_>, click: bool) {
+        if cx.prefs.weather.rave_found {
+            return;
+        }
+        let (list, within) =
+            if click { (&mut self.sun_clicks, RAVE_CLICKS) } else { (&mut self.sun_steps, RAVE_STEPS) };
+        let now = self.clock;
+        list.push(now);
+        list.retain(|&t| now - t <= within);
+        if list.len() >= RAVE_PICKS {
+            self.sun_clicks.clear();
+            self.sun_steps.clear();
+            self.reveal(cx);
+        }
+    }
+
+    /// The Rave found: kept found in the settings (the program saves the settings it holds), a sound, the screen's
+    /// banner (under the pick rows, so the cell's pop shows), its cell popping in, and Rave picked for the focused
+    /// stage's layouts (the backdrop follows the pick).
+    fn reveal(&mut self, cx: &mut Cx<'_>) {
+        cx.prefs.weather.rave_found = true;
+        cx.post(RAVE_SOUND);
+        let now = cx.now();
+        if let Some(m) = self.motion.as_mut() {
+            m.pop(now);
+        }
+        let k = TimePick::ALL.iter().position(|&t| t == TimePick::Rave).unwrap_or_default();
+        self.set_pick(cx, Part::Time, k);
     }
 
     fn on_card_focus(&mut self, cx: &mut Cx<'_>, k: usize) {
@@ -309,6 +361,8 @@ impl StageSelect {
         if let Some(m) = self.motion.as_mut() {
             m.unpan();
         }
+        self.sun_clicks.clear();
+        self.sun_steps.clear();
         self.refresh(cx);
     }
 
@@ -438,22 +492,28 @@ impl StageSelect {
         let stage = place.as_ref().map(|p| p.variant().stage.clone());
         let pick = stage.as_deref().map_or(Weather::DEFAULT, |s| self.weather_of(cx, s));
         let own_sky = self.own_sky();
+        let rave = self.rave_shown(cx, stage.as_deref());
         let sky = self.shown_sky(pick.sky);
         let time_k = TimePick::ALL.iter().position(|&t| t == pick.time).unwrap_or(0);
         let sky_k = SkyPick::ALL.iter().position(|&s| s == sky).unwrap_or(0);
         let t = cx.view.tree_mut();
         t.widget_mut(ui.time_name).text = words::TIMES[time_k].to_string();
         t.widget_mut(ui.sky_name).text = words::SKIES[sky_k].to_string();
-        if let Some(room) = ui.time_room {
-            t.widget_mut(room).vis = if own_sky { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
-        }
+        let room = |more: bool| if more { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
+        t.widget_mut(ui.time_room).vis = room(own_sky && !rave);
+        t.widget_mut(ui.sky_room).vis = room(rave && !own_sky);
         for (k, c) in ui.cells.iter().enumerate() {
             let (open, on) = match c.part {
                 Part::Time => (stage.as_deref().is_some_and(|s| takes_time(s, TimePick::ALL[c.k])), c.k == time_k),
                 Part::Sky => (stage.as_deref().is_some_and(|s| self.takes_sky(s, SkyPick::ALL[c.k])), c.k == sky_k),
             };
             let on = stage.is_some() && on;
-            let hidden = c.part == Part::Sky && SkyPick::ALL[c.k] == SkyPick::Default && !own_sky;
+            let hidden = match c.part {
+                Part::Time => TimePick::ALL[c.k] == TimePick::Rave && !rave,
+                Part::Sky => SkyPick::ALL[c.k] == SkyPick::Default && !own_sky,
+            };
+            // (the sun's cell stays clickable picked: a pick again counts toward the Rave's reveal)
+            let again = c.part == Part::Time && TimePick::ALL[c.k] == TimePick::Day;
             cx.view.tree_mut().widget_mut(c.root).vis = if hidden { Vis::Collapsed } else { Vis::SelfHitTestInvisible };
             cx.view.tree_mut().widget_mut(c.icon).opacity = if on {
                 1.0
@@ -462,7 +522,7 @@ impl StageSelect {
             } else {
                 0.16
             };
-            set_interactable(cx, c.interactor, open && !on && !hidden);
+            set_interactable(cx, c.interactor, open && (!on || again) && !hidden);
             if let Some(m) = self.motion.as_mut() {
                 m.mark(k, on, now);
             }
@@ -625,7 +685,8 @@ impl Controller for StageSelect {
         }
     }
 
-    fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
+    fn tick(&mut self, cx: &mut Cx<'_>, dt: f64) {
+        self.clock += dt;
         self.frame(cx);
     }
 
@@ -654,7 +715,10 @@ impl Controller for StageSelect {
             H_SWITCH_PAGE | H_SWITCH_ITEM => {
                 if let Some(&(_, dir)) = arg.downcast_ref::<(i32, i32)>() {
                     let part = if id == H_SWITCH_PAGE { Part::Time } else { Part::Sky };
-                    self.step_pick(cx, part, dir.signum());
+                    let to = self.step_pick(cx, part, dir.signum());
+                    if part == Part::Time && to.is_some_and(|j| TimePick::ALL[j] == TimePick::Day) {
+                        self.count_sun(cx, false);
+                    }
                 }
             }
             H_SUBMIT2 => {
@@ -712,6 +776,10 @@ impl Controller for StageSelect {
                 let cell = self.ui.as_ref().and_then(|u| u.cells.get((id - H_WEATHER) as usize)).map(|c| (c.part, c.k));
                 if let Some((part, k)) = cell {
                     self.set_pick(cx, part, k);
+                    let sun = part == Part::Time && TimePick::ALL[k] == TimePick::Day;
+                    if sun && self.focused_stage().is_some_and(|s| self.weather_of(cx, &s).time == TimePick::Day) {
+                        self.count_sun(cx, true);
+                    }
                 }
             }
             _ if (H_TAB..H_TAB + 0x100).contains(&id) => {

@@ -558,6 +558,9 @@ pub const RANDOM_META: &str = "Any stage, drawn at the pick";
 pub const RANDOM_META_MULTI: &str = "Tick every stage";
 /// The time picks' names, in `mvs_protocol::weather::TimePick::ALL`'s order.
 pub const TIMES: [&str; 6] = ["Default", "Day", "Sunset", "Night", "Random", "Rave"];
+/// The note at the Rave's reveal (the sun picked three times quickly): its title and line.
+pub const RAVE_FOUND: &str = "Secret found: Rave";
+pub const RAVE_FOUND_LINE: &str = "The disco ball joins the times of day. Drop the beat!";
 /// The weather picks' names, in `mvs_protocol::weather::SkyPick::ALL`'s order.
 pub const SKIES: [&str; 6] = ["Default", "Clear", "Rain", "Thunder", "Snow", "Random"];
 /// A stage's layouts on its tabs.

@@ -3,7 +3,9 @@
 //! weather's mark) and where each widget sits this frame.
 
 use super::places::Board;
-use super::tree::{EM, NIGHT, Ui, WHITE, alpha, col};
+use mvs_protocol::weather::TimePick;
+
+use super::tree::{EM, NIGHT, Part, Ui, WHITE, alpha, col};
 use crate::menu::controller::Cx;
 use crate::slate::{Margin, Vis};
 
@@ -97,6 +99,10 @@ pub struct Motion {
     /// The name block's entry, from 0 to 1.
     enter: Tween,
     marks: Vec<Tween>,
+    /// The Rave icon's scale: 1 at rest, popping in from 0 at its reveal.
+    pop: Tween,
+    /// When the Rave's reveal banner came up (None: not shown).
+    banner: Option<f64>,
     started: bool,
 }
 
@@ -112,6 +118,10 @@ const STRIP_BOTTOM: f64 = 3.4 * EM;
 /// The cards' slant: the tangent of the shear (13% of a card's width over its height).
 pub const SLANT: f64 = 0.2;
 const SHEAR: f64 = -11.31;
+/// The Rave's reveal banner: its time on screen, its fade in and its fade out (s).
+const BANNER_TIME: f64 = 3.0;
+const BANNER_IN: f64 = 0.25;
+const BANNER_OUT: f64 = 0.5;
 
 impl Motion {
     pub fn new(cards: usize, weathers: usize) -> Motion {
@@ -122,6 +132,8 @@ impl Motion {
             live: Tween::new(0.0, 0.25, SOFT),
             enter: Tween::new(1.0, 0.35, OUT),
             marks: vec![Tween::new(0.0, 0.18, OUT); weathers],
+            pop: Tween::new(1.0, 0.4, SPRING),
+            banner: None,
             started: false,
         }
     }
@@ -154,6 +166,13 @@ impl Motion {
         }
     }
 
+    /// The Rave icon pops in (its reveal): from nothing to a little past its size and back.
+    pub fn pop(&mut self, now: f64) {
+        self.pop.set(0.0);
+        self.pop.go(1.0, now);
+        self.banner = Some(now);
+    }
+
     /// Every widget placed for this frame.
     pub fn place(&mut self, cx: &mut Cx<'_>, ui: &Ui, board: &Board, now: f64) {
         let [w, h] = cx.view.viewport_size();
@@ -173,11 +192,16 @@ impl Motion {
         self.place_backdrop(cx, ui, [w, h], now);
         self.place_strip(cx, ui, board, [w, h], now);
         self.place_info(cx, ui, now);
+        self.place_banner(cx, ui, now);
         for (k, c) in ui.cells.iter().enumerate() {
             let s = self.marks[k].at(now);
             let t = cx.view.tree_mut();
             t.widget_mut(c.mark).transform.scale = [s, 1.0];
             t.widget_mut(c.mark).opacity = s.min(1.0);
+            if c.part == Part::Time && TimePick::ALL[c.k] == TimePick::Rave {
+                let p = self.pop.at(now).max(0.0);
+                t.widget_mut(c.icon).transform.scale = [p, p];
+            }
         }
         self.started = true;
     }
@@ -304,6 +328,26 @@ impl Motion {
             bar.vis = if g > 0.01 { Vis::HitTestInvisible } else { Vis::Collapsed };
             x += bw + GAP;
         }
+    }
+
+    /// The Rave's reveal banner: in over `BANNER_IN` s, held, out over `BANNER_OUT` s, gone `BANNER_TIME` s after it came.
+    fn place_banner(&mut self, cx: &mut Cx<'_>, ui: &Ui, now: f64) {
+        let a = match self.banner {
+            Some(t0) if now - t0 < BANNER_TIME => {
+                let t = now - t0;
+                let fade_in = OUT.at(t / BANNER_IN);
+                let fade_out = 1.0 - SOFT.at((t - (BANNER_TIME - BANNER_OUT)) / BANNER_OUT);
+                fade_in.min(fade_out)
+            }
+            _ => {
+                self.banner = None;
+                0.0
+            }
+        };
+        let x = cx.view.tree_mut().widget_mut(ui.banner);
+        x.opacity = a;
+        x.transform.translation = [0.0, -0.6 * EM * (1.0 - a)];
+        x.vis = if a > 0.0 { Vis::HitTestInvisible } else { Vis::Collapsed };
     }
 
     fn place_info(&mut self, cx: &mut Cx<'_>, ui: &Ui, now: f64) {

@@ -331,3 +331,170 @@ fn a_rotation_toggles_selects_all_and_backs_out() {
     m.frames(10, &[]);
     assert!(!m.up(), "Escape closes the screen with nothing ticked");
 }
+
+/// The screen's interactors (the time cells first among `weathers`, in `TimePick::ALL`'s order).
+fn interactors(m: &mut Menu) -> stage_select::StageInteractors {
+    let mm = m.screen.view.manager.get_modal("mapSelector").expect("the stage select screen is up");
+    m.screen
+        .with_cx(&mut m.env.run(), |cx| cx.visit::<StageSelect, _>(mm, |s, _| s.interactors()))
+        .flatten()
+        .expect("the screen's interactors")
+}
+
+fn time_cell(m: &mut Menu, t: TimePick) -> WidgetId {
+    let k = TimePick::ALL.iter().position(|&p| p == t).unwrap();
+    interactors(m).weathers[k]
+}
+
+/// The time cells shown, and whether `w` can be clicked or focused.
+fn shown_times(m: &mut Menu) -> usize {
+    let cells = interactors(m).weathers;
+    cells[..TimePick::ALL.len()].iter().filter(|&&w| m.screen.view.visible_in_hierarchy(w)).count()
+}
+
+fn enabled(m: &Menu, w: WidgetId) -> bool {
+    m.screen.view.manager.interactor(w).is_some_and(|s| s.enabled)
+}
+
+/// A mouse click on `w`: a move next to it, onto it, a press and a release, two frames apart.
+fn click(m: &mut Menu, w: WidgetId) {
+    let (x, y) = m.centre(w);
+    m.frames(2, &[MenuInput::MouseMove { x: x - 3.0, y }]);
+    m.frames(2, &[MenuInput::MouseMove { x, y }]);
+    m.frames(2, &[MenuInput::MouseButton { button: 0, down: true }]);
+    m.frames(2, &[MenuInput::MouseButton { button: 0, down: false }]);
+}
+
+/// The focused place's stage keys and its kept time, the focus moved on to a stage that takes the sun.
+fn sunny_place(m: &mut Menu) -> Vec<String> {
+    for _ in 0..40 {
+        let stages: Option<Vec<String>> = m.board(|b| b.place().map(|p| p.stages().map(str::to_string).collect()));
+        if let Some(s) = stages.filter(|s| mvs_ui::menu::weather::takes_time(&s[0], TimePick::Day)) {
+            return s;
+        }
+        m.key("D");
+    }
+    panic!("no stage takes the sun");
+}
+
+fn kept_time(m: &Menu, stage: &str) -> TimePick {
+    m.env.prefs.weather.of(stage).time
+}
+
+/// The screen's Rave banner is shown and its title says `words`.
+fn bannered(m: &Menu, words: &str) -> bool {
+    let mm = m.screen.view.manager.get_modal("mapSelector").expect("the stage select screen is up");
+    let t = m.screen.view.tree();
+    let banner = t.find_in(mm, "RaveBanner");
+    let title = t.find_in(mm, "RaveBannerTitle");
+    m.screen.view.visible_in_hierarchy(banner) && t.widget(title).text == words
+}
+
+#[test]
+fn the_rave_cell_stays_hidden_until_found_and_the_keys_pass_it() {
+    let Some(env) = env() else { return };
+    let mut m = menu(env);
+    waves(&mut m);
+    let stages = sunny_place(&mut m);
+    m.frames(5, &[]);
+    assert_eq!(shown_times(&mut m), 5, "five time cells before the Rave is found");
+    let rave = time_cell(&mut m, TimePick::Rave);
+    assert!(!enabled(&m, rave), "the hidden Rave cell takes no focus");
+    // from Default back round the row: Random, not the hidden Rave
+    m.key("Q");
+    assert_eq!(kept_time(&m, &stages[0]), TimePick::Random, "Q from Default passes the hidden Rave");
+    m.key("E");
+    assert_eq!(kept_time(&m, &stages[0]), TimePick::Default, "E from Random passes it too");
+}
+
+#[test]
+fn three_quick_sun_clicks_reveal_the_rave() {
+    let Some(env) = env() else { return };
+    let mut m = menu(env);
+    waves(&mut m);
+    let stages = sunny_place(&mut m);
+    let sun = time_cell(&mut m, TimePick::Day);
+    // two clicks are not enough; three slow ones neither
+    click(&mut m, sun);
+    click(&mut m, sun);
+    m.frames(70, &[]);
+    assert!(!m.env.prefs.weather.rave_found, "two quick clicks do not reveal it");
+    click(&mut m, sun);
+    m.frames(50, &[]);
+    click(&mut m, sun);
+    m.frames(50, &[]);
+    click(&mut m, sun);
+    m.frames(5, &[]);
+    assert!(!m.env.prefs.weather.rave_found, "three slow clicks do not reveal it");
+    assert_eq!(kept_time(&m, &stages[0]), TimePick::Day, "the sun stays picked: {stages:?}");
+    assert_eq!(shown_times(&mut m), 5);
+    // three quick ones (the picked sun stays clickable)
+    m.frames(70, &[]);
+    m.scene.clear();
+    click(&mut m, sun);
+    click(&mut m, sun);
+    click(&mut m, sun);
+    m.frames(30, &[]);
+    assert!(m.env.prefs.weather.rave_found, "three quick clicks reveal the Rave, kept found");
+    assert!(stages.iter().all(|s| kept_time(&m, s) == TimePick::Rave), "Rave picked for every layout");
+    assert_eq!(shown_times(&mut m), 6, "the Rave cell shows");
+    assert!(bannered(&m, mvs_ui::menu::custom_text::RAVE_FOUND), "the reveal says so in the screen's banner");
+    let map = m.board(|b| b.place().unwrap().variant().map.name.clone());
+    let asked = m
+        .scene
+        .iter()
+        .any(|c| matches!(c, SceneCmd::Backdrop(Some(b)) if b.map == map && b.weather.time == TimePick::Rave));
+    assert!(asked, "the backdrop asked with the Rave: {:?}", m.scene);
+    // the banner goes after about 3 s
+    m.frames(180, &[]);
+    assert!(!bannered(&m, mvs_ui::menu::custom_text::RAVE_FOUND), "the banner fades out");
+    // found stays found: off the Rave, the cell still shows
+    m.key("E");
+    assert_eq!(kept_time(&m, &stages[0]), TimePick::Default, "E from the Rave round to Default");
+    assert_eq!(shown_times(&mut m), 6, "the found Rave stays shown");
+}
+
+#[test]
+fn the_shoulders_landing_on_the_sun_three_times_reveal_the_rave() {
+    let Some(env) = env() else { return };
+    let mut m = menu(env);
+    waves(&mut m);
+    let stages = sunny_place(&mut m);
+    // slow: three landings over more than 1.5 s
+    for k in ["E", "Q", "E", "Q", "E"] {
+        m.key(k);
+        m.frames(15, &[]);
+    }
+    assert!(!m.env.prefs.weather.rave_found, "three slow landings do not reveal it");
+    m.key("Q");
+    m.frames(100, &[]);
+    // quick: Default, Day, Default, Day, Default, Day
+    for k in ["E", "Q", "E", "Q", "E"] {
+        m.key(k);
+    }
+    m.frames(5, &[]);
+    assert!(m.env.prefs.weather.rave_found, "three landings within 1.5 s reveal the Rave");
+    assert_eq!(kept_time(&m, &stages[0]), TimePick::Rave, "the Rave picked");
+    assert_eq!(shown_times(&mut m), 6);
+}
+
+#[test]
+fn a_kept_rave_pick_shows_its_cell_unfound() {
+    let Some(env) = env() else { return };
+    let mut m = menu(env);
+    waves(&mut m);
+    let stages = sunny_place(&mut m);
+    // (an older or copied settings file: kept Rave, never found here)
+    for s in &stages {
+        m.env.prefs.weather.set(s, Weather::new(TimePick::Rave, SkyPick::Default));
+    }
+    m.key("D");
+    m.key("A");
+    assert_eq!(m.board(|b| b.place().map(|p| p.variant().stage.clone())), Some(stages[0].clone()));
+    assert_eq!(shown_times(&mut m), 6, "the kept Rave's cell shows");
+    assert!(!m.env.prefs.weather.rave_found);
+    // stepped off it, the cell goes again
+    m.key("E");
+    assert_eq!(kept_time(&m, &stages[0]), TimePick::Default);
+    assert_eq!(shown_times(&mut m), 5, "off the kept Rave, unfound, the cell hides");
+}

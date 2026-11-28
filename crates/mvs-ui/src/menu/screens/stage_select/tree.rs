@@ -133,12 +133,13 @@ pub struct Ui {
     pub back: WidgetId,
     pub rules_bar: WidgetId,
     pub rules: WidgetId,
-    /// The two rows' box, the Time row's and the Weather row's pick names, and the Time row's room for the Weather
-    /// row's extra cell (shown with it, so the rows' names line up).
+    /// The two rows' box, the Time row's and the Weather row's pick names, and each row's room for a cell the other
+    /// row shows more (the Weather row's Default, the Time row's Rave), so the rows' names line up.
     pub weather_row: WidgetId,
     pub time_name: WidgetId,
     pub sky_name: WidgetId,
-    pub time_room: Option<WidgetId>,
+    pub time_room: WidgetId,
+    pub sky_room: WidgetId,
     /// The Time row's icons, then the Weather row's.
     pub cells: Vec<WeatherCell>,
     pub info: WidgetId,
@@ -157,6 +158,8 @@ pub struct Ui {
     pub glyphs: Vec<Glyph>,
     /// The layout key's glyph, dimmer on a stage of one layout.
     pub layout_hint: WidgetId,
+    /// The Rave's reveal banner (shown and faded by `motion.rs`).
+    pub banner: WidgetId,
 }
 
 fn plain(cx: &mut Cx<'_>, kind: &str, name: &str) -> WidgetId {
@@ -408,8 +411,8 @@ const CELL_W: f64 = 2.5 * EM;
 const CELL_H: f64 = 2.6 * EM;
 
 /// A row of the top bar for the part `part`: its label, its pick's name, the previous key, an icon per pick of the
-/// part and the next key, right aligned in `rows`. Its cells go on `cells`; gives the name's widget and (the Time
-/// row) a cell's room before its icons, collapsed until the Weather row shows one cell more.
+/// part and the next key, right aligned in `rows`. Its cells go on `cells`; gives the name's widget and a cell's room
+/// before its icons, collapsed until the other row shows one cell more.
 fn pick_row(
     cx: &mut Cx<'_>,
     rows: WidgetId,
@@ -418,7 +421,7 @@ fn pick_row(
     next: (&'static str, &'static str),
     cells: &mut Vec<WeatherCell>,
     glyphs: &mut Vec<Glyph>,
-) -> (WidgetId, Option<WidgetId>) {
+) -> (WidgetId, WidgetId) {
     let row = panel(cx, "HorizontalBox", "WeatherRow");
     cx.view.tree_mut().widget_mut(row).h_align = HAlign::Right;
     let word = if part == Part::Time { words::TIME_WORD } else { words::WEATHER_WORD };
@@ -438,15 +441,14 @@ fn pick_row(
         x.min_text_w = 4.6 * EM;
     }
     add(cx, row, name);
-    let room = (part == Part::Time).then(|| {
-        let room = panel(cx, "SizeBox", "WeatherRoom");
+    let room = panel(cx, "SizeBox", "WeatherRoom");
+    {
         let x = cx.view.tree_mut().widget_mut(room);
         x.w_override = CELL_W;
         x.h_override = CELL_H;
         x.vis = Vis::Collapsed;
-        add(cx, row, room);
-        room
-    });
+    }
+    add(cx, row, room);
     let prev = glyph(cx, prev.0, prev.1, EM);
     cx.view.tree_mut().widget_mut(prev.root).pad = Margin { r: 0.5 * EM, ..Margin::default() };
     add(cx, row, prev.root);
@@ -555,7 +557,7 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
         &mut cells,
         &mut glyphs,
     );
-    let (sky_name, _) = pick_row(
+    let (sky_name, sky_room) = pick_row(
         cx,
         weather_row,
         Part::Sky,
@@ -565,6 +567,36 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
         &mut glyphs,
     );
     add(cx, root, weather_row);
+
+    // the Rave's reveal banner: its two lines centred under the top bar and the pick rows, on a slanted dark band
+    let banner = panel(cx, "Overlay", "RaveBanner");
+    on_canvas(cx, banner, [0.5, 0.0], [0.5, 0.0], [0.0, 7.0 * EM]);
+    {
+        let x = cx.view.tree_mut().widget_mut(banner);
+        x.vis = Vis::Collapsed;
+    }
+    let band = flat(cx, "RaveBannerBand", [1.0, 1.0], alpha(col(NIGHT), 0.72));
+    {
+        let x = cx.view.tree_mut().widget_mut(band);
+        x.h_align = HAlign::Fill;
+        x.v_align = VAlign::Fill;
+        x.transform.shear = [-12.0, 0.0];
+    }
+    add(cx, banner, band);
+    let lines = panel(cx, "VerticalBox", "RaveBannerLines");
+    {
+        let x = cx.view.tree_mut().widget_mut(lines);
+        x.h_align = HAlign::Center;
+        x.pad = Margin { l: 2.0 * EM, t: 0.5 * EM, r: 2.0 * EM, b: 0.6 * EM };
+    }
+    let title = text(cx, "RaveBannerTitle", words::RAVE_FOUND, FACE, 1.5 * EM, 0.09, col(ORANGE));
+    cx.view.tree_mut().widget_mut(title).h_align = HAlign::Center;
+    add(cx, lines, title);
+    let line = text(cx, "RaveBannerLine", words::RAVE_FOUND_LINE, FACE, 0.86 * EM, 0.12, alpha(col(WHITE), 0.9));
+    cx.view.tree_mut().widget_mut(line).h_align = HAlign::Center;
+    add(cx, lines, line);
+    add(cx, banner, lines);
+    add(cx, root, banner);
 
     // the stage's block: its number, name, players and layouts
     let info = panel(cx, "VerticalBox", "StageInfo");
@@ -786,6 +818,7 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
         time_name,
         sky_name,
         time_room,
+        sky_room,
         cells,
         info,
         number,
@@ -801,5 +834,6 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
         select_all_text,
         glyphs,
         layout_hint,
+        banner,
     }
 }
