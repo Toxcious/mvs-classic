@@ -29,7 +29,9 @@
 //!   [--fighters <key>[,..]]   (dev: the command line's match's fighters, player by player, the last for the rest)
 //!   [--weather <pick>]   (dev: with `--play` too: every match, a replay's too, takes this weather pick:
 //!   <time>+<sky> (time default, day, sunset, night or random; sky default, clear, rain, thunder, snow or random),
-//!   or one part alone (`night`, `snow`))
+//!   or one part alone (`night`, `snow`); the time may also be the secret `rave`)
+//!   [--rave-tier high|low]   (dev: a Rave match keeps this tier; else it starts High and drops to Low when the
+//!   GPU averages over 13 ms for 2 s)
 //!   [--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]
 //!   [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>]
 //!   [--online-desync-at <tick>] [--feed <trace match>]]
@@ -83,7 +85,7 @@ mvs --play --store <dir> [--data <dir>] [--size 1920x1080] [--full-screen] [--ad
 mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter <text>] [--seed <n>] [--no-ui] \
 [--replay <trace match> [--trace-out <file>]] [--play-replay <file>] [--real-pace] [--shot <tick>[,..]] [--out <dir>] [--throttle <rate>] \
 [--bench <secs>] [--stage <key>] [--stage-layout <file>] [--bots <level>] [--shot-results <secs>] [--no-audio] [--input-script <jsonl>] [--menu-tape <out>] [--shot-frames <frame>[,..]] \
-[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--ko-cam [--ko-cam-shot <tick>]] [--play-of-match [--play-shot <tick>]] [--spectate-test] [--fighters <key>[,..]] [--weather <pick>] [--hazards]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
+[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--ko-cam [--ko-cam-shot <tick>]] [--play-of-match [--play-shot <tick>]] [--spectate-test] [--fighters <key>[,..]] [--weather <pick>] [--rave-tier high|low] [--hazards]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
 [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>] \
 [--online-desync-at <tick>] [--feed <trace match>]]
 \n[--queue-fake [--queue-bots <s>] [--queue-start <s>] [--queue-vote-no] [--queue-path <pm.path json>]]\n\
@@ -184,6 +186,8 @@ struct Args {
     fighters: Option<Vec<String>>,
     /// (the port's own, dev) `--weather <pick>`: every match of the run takes this weather pick.
     weather: Option<mvs_protocol::weather::Weather>,
+    /// (the port's own, dev) `--rave-tier high|low`: a Rave match keeps this tier.
+    rave_tier: Option<mvs_render::weather::RaveTier>,
 }
 
 /// The flags of a test or scripted run: one of them mutes the device unless `--sound` is given, so a run the agents
@@ -313,6 +317,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         swim_test: None,
         fighters: None,
         weather: None,
+        rave_tier: None,
     };
     let (mut mute, mut sound, mut test, mut back, mut front) = (false, false, false, false, false);
     let (mut audio_tape, mut results_press) = (None, None);
@@ -445,6 +450,11 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                 let v = it.next().ok_or("--weather: no value")?;
                 let pick = mvs_protocol::weather::Weather::of_name(&v);
                 a.weather = Some(pick.ok_or_else(|| format!("--weather: {v} is no weather pick"))?);
+            }
+            "--rave-tier" => {
+                let v = it.next().ok_or("--rave-tier: no value")?;
+                let tier = mvs_render::weather::RaveTier::of_name(&v);
+                a.rave_tier = Some(tier.ok_or_else(|| format!("--rave-tier: {v} is not high or low"))?);
             }
             "--free-cam" => {
                 // (a start orbit follows when the next word is numbers)
@@ -704,6 +714,7 @@ fn run(a: Args) -> mvs_app::Result<()> {
     shell.play_of_match = a.play_of_match;
     shell.dev_backdrops = a.backdrops.clone();
     shell.weather = a.weather;
+    shell.rave_tier = a.rave_tier;
     shell.wheel = a.wheel.then(|| mvs_app::wheel::switch_rule(a.wheel_seconds, a.wheel_pool.clone()));
     if a.load_bench {
         return mvs_app::load_bench::run(&mut shell);

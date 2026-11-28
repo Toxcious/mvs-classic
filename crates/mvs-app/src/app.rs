@@ -145,6 +145,8 @@ pub struct Shell {
     pub dev_backdrops: Vec<crate::backdrop::DevBackdrop>,
     /// (the port's own, dev) `--weather <pick>`: every match of the run takes this weather pick, a replay's too.
     pub weather: Option<mvs_protocol::weather::Weather>,
+    /// (the port's own, dev) `--rave-tier high|low`: every Rave match keeps this tier, no frame lowers it.
+    pub rave_tier: Option<mvs_render::weather::RaveTier>,
     /// (the port's own) The custom maps' pictures: registered with the renderer's assets when the store opens, their
     /// maker started for the missing ones (`crate::map_pictures`).
     pub map_pictures: crate::map_pictures::MapPictures,
@@ -214,6 +216,7 @@ impl Shell {
             play_of_match: false,
             dev_backdrops: Vec::new(),
             weather: None,
+            rave_tier: None,
             map_pictures: crate::map_pictures::MapPictures::default(),
             want_ui: o.ui,
             want_audio: o.audio,

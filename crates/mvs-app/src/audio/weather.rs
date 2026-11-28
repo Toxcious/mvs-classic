@@ -160,7 +160,10 @@ fn fall_bed(precip: Precip) -> &'static [Layer] {
 fn time_bed(time: TimeOfDay, precip: Option<Precip>) -> &'static [Layer] {
     match (time, precip) {
         (TimeOfDay::Night, None) => &[Layer { ev: NIGHT_AIR, att: Att::Wide, db: -10.0 }],
-        (TimeOfDay::Night, Some(Precip::Snow)) => &[Layer { ev: NIGHT_AIR, att: Att::Wide, db: -14.0 }],
+        // (Rave has no air of its own: the match's music is the rave; a fall under it sounds as under Night)
+        (TimeOfDay::Night | TimeOfDay::Rave, Some(Precip::Snow)) => {
+            &[Layer { ev: NIGHT_AIR, att: Att::Wide, db: -14.0 }]
+        }
         (TimeOfDay::Day, None) => &[Layer { ev: DAY_AIR, att: Att::Wide, db: -15.0 }],
         (TimeOfDay::Sunset, None) => &[Layer { ev: DAY_AIR, att: Att::Wide, db: -18.0 }],
         _ => &[],
@@ -689,6 +692,10 @@ mod tests {
         assert_eq!(evs(Some(TimeOfDay::Day), Some(Precip::Thunder)), [HISS, WASH, STORM_WIND]);
         assert_eq!(evs(Some(TimeOfDay::Night), Some(Precip::Snow)), [COLD_WIND, GUSTS, NIGHT_AIR]);
         assert_eq!(evs(Some(TimeOfDay::Sunset), Some(Precip::Snow)), [COLD_WIND, GUSTS]);
+        // (Rave has no air of its own: the match's music is the rave; a fall under it sounds as under Night)
+        assert_eq!(evs(Some(TimeOfDay::Rave), None), [] as [&str; 0]);
+        assert_eq!(evs(Some(TimeOfDay::Rave), Some(Precip::Rain)), evs(Some(TimeOfDay::Night), Some(Precip::Rain)));
+        assert_eq!(evs(Some(TimeOfDay::Rave), Some(Precip::Snow)), evs(Some(TimeOfDay::Night), Some(Precip::Snow)));
         // (a bed of four layers at most: the beds' game objects run up to the claps')
         for time in [None, Some(TimeOfDay::Day), Some(TimeOfDay::Sunset), Some(TimeOfDay::Night)] {
             for precip in [None, Some(Precip::Rain), Some(Precip::Thunder), Some(Precip::Snow)] {

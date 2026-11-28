@@ -85,9 +85,14 @@ fn the_leaders_picks_reach_the_members_and_the_start() {
     say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": ["map_a"], "weathers": ["rain"] }), 0.0);
     assert!(b.state().get("mapWeathers").is_none(), "{}", b.state());
 
-    // one map, sunset Thunder: the start names it
+    // sunset Thunder travels to the members as it is
     let thunder = json!({ "time": "sunset", "sky": "thunder" });
     say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": ["map_a"], "weathers": [thunder] }), 0.0);
+    assert_eq!(b.state()["mapWeathers"], json!([thunder]));
+    // one map, the secret Rave: the members' state and the start name it
+    let rave = json!({ "time": "rave", "sky": "clear" });
+    say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": ["map_a"], "weathers": [rave] }), 0.0);
+    assert_eq!(b.state()["mapWeathers"], json!([rave]));
     for p in [&a, &b] {
         say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }), 0.0);
     }
@@ -102,7 +107,7 @@ fn the_leaders_picks_reach_the_members_and_the_start() {
     for p in [&a, &b] {
         let start = p.of("match.start");
         assert_eq!(start.len(), 1, "a match.start");
-        assert_eq!((&start[0]["map"], &start[0]["weather"]), (&json!("map_a"), &thunder));
+        assert_eq!((&start[0]["map"], &start[0]["weather"]), (&json!("map_a"), &rave));
     }
 }
 

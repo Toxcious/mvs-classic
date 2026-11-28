@@ -535,6 +535,8 @@ impl BackdropHost {
             }
             w.from = Some(from);
         }
+        // (a Rave here is the whole rig: the tier switch is a match's)
+        r.set_rave_tier(mvs_render::weather::RaveTier::High);
         r.weather_at = match &w.on {
             Some((time, precip, seed, _)) if w.ready => Some(WeatherAt {
                 time: *time,

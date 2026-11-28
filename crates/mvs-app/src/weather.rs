@@ -4,10 +4,11 @@
 
 use mvs_protocol::weather::Weather;
 use mvs_render::Renderer;
-use mvs_render::weather::{Precip, TimeOfDay, WeatherAt, WeatherKind};
+use mvs_render::weather::{Precip, RaveTier, TimeOfDay, WeatherAt, WeatherKind};
 use mvs_settings::WeatherSettings;
 
 use crate::app::MatchKind;
+use crate::rave_tier::TierWatch;
 use crate::run::STEP;
 
 /// How long the weather fades in at a match's start, s of the look's clock.
@@ -54,6 +55,8 @@ pub struct MatchWeather {
     pub seed: u32,
     /// The stage key the look is placed for.
     pub stage: String,
+    /// A Rave's tier: High at the match's start, lowered by the GPU's frames (`crate::rave_tier`).
+    pub tier: TierWatch,
     loaded: bool,
     /// Its load failed: not tried again this match.
     failed: bool,
@@ -61,8 +64,8 @@ pub struct MatchWeather {
 
 impl MatchWeather {
     /// The weather `pick` comes to on `stage_key` in a match of the World seed `seed`; None where it comes to none.
-    /// Logged once.
-    pub fn resolve(pick: Weather, stage_key: &str, seed: i32) -> Option<MatchWeather> {
+    /// Logged once. `forced`: `--rave-tier`'s.
+    pub fn resolve(pick: Weather, stage_key: &str, seed: i32, forced: Option<RaveTier>) -> Option<MatchWeather> {
         let seed = mvs_ui::menu::weather::weather_seed(seed);
         let (time, precip) = mvs_ui::menu::weather::resolve(pick, stage_key, seed);
         let name = |k: Option<WeatherKind>| k.map_or("none", WeatherKind::name);
@@ -75,6 +78,7 @@ impl MatchWeather {
             precip,
             seed,
             stage: stage_key.to_owned(),
+            tier: TierWatch::new(forced),
             loaded: false,
             failed: false,
         })
@@ -93,6 +97,20 @@ impl MatchWeather {
             }
         }
         self.loaded
+    }
+
+    /// A drawn match frame's time and GPU time (ms) to a Rave's tier watch; logs the drop to Low once.
+    pub fn frame_drawn(&mut self, dt: f64, gpu: Option<f64>) {
+        if self.time != Some(TimeOfDay::Rave) {
+            return;
+        }
+        if let Some(avg) = self.tier.frame(dt, gpu) {
+            eprintln!(
+                "mvs: rave tier low: the GPU averaged {avg:.1} ms over {} s (limit {} ms)",
+                crate::rave_tier::WINDOW_S,
+                crate::rave_tier::LIMIT_MS
+            );
+        }
     }
 
     /// The weather drawn at the World's `tick` and the step's `alpha`.
@@ -150,6 +168,7 @@ mod tests {
             precip: Some(Precip::Rain),
             seed: 7,
             stage: "m011".into(),
+            tier: TierWatch::new(None),
             loaded: false,
             failed: false,
         };
@@ -158,18 +177,46 @@ mod tests {
     }
 
     #[test]
+    fn rave_is_a_dev_pick_and_a_tier_of_its_own() {
+        let rave = Weather::of_name("rave+clear").unwrap();
+        assert_eq!(rave, Weather::new(TimePick::Rave, SkyPick::Clear));
+        assert_eq!(Weather::of_name("rave"), Some(Weather::new(TimePick::Rave, SkyPick::Default)));
+        let pair = |w: MatchWeather| (w.time, w.precip);
+        assert_eq!(MatchWeather::resolve(rave, "m011", 3, None).map(pair), Some((Some(TimeOfDay::Rave), None)));
+        // (Thunder under Rave is Rain: the prep's rule)
+        let both = Weather::new(TimePick::Rave, SkyPick::Thunder);
+        let want = Some((Some(TimeOfDay::Rave), Some(Precip::Rain)));
+        assert_eq!(MatchWeather::resolve(both, "m011", 3, None).map(pair), want);
+        let mut w = MatchWeather::resolve(rave, "m011", 3, None).unwrap();
+        assert_eq!(w.tier.tier(), RaveTier::High);
+        for _ in 0..300 {
+            w.frame_drawn(1.0 / 60.0, Some(20.0));
+        }
+        assert_eq!(w.tier.tier(), RaveTier::Low);
+        // (a forced tier, and a time that is not Rave, never move)
+        let mut w = MatchWeather::resolve(rave, "m011", 3, Some(RaveTier::High)).unwrap();
+        let night = Weather::new(TimePick::Night, SkyPick::Clear);
+        let mut n = MatchWeather::resolve(night, "m011", 3, None).unwrap();
+        for _ in 0..300 {
+            w.frame_drawn(1.0 / 60.0, Some(20.0));
+            n.frame_drawn(1.0 / 60.0, Some(20.0));
+        }
+        assert_eq!((w.tier.tier(), n.tier.tier()), (RaveTier::High, RaveTier::High));
+    }
+
+    #[test]
     fn a_pick_resolves_on_the_stage_and_seed() {
-        assert!(MatchWeather::resolve(Weather::DEFAULT, "m011", 3).is_none());
+        assert!(MatchWeather::resolve(Weather::DEFAULT, "m011", 3, None).is_none());
         let pair = |w: MatchWeather| (w.time, w.precip);
         let random = Weather::new(TimePick::Random, SkyPick::Random);
-        let a = MatchWeather::resolve(random, "m011", 3).map(pair);
-        assert_eq!(a, MatchWeather::resolve(random, "m011", 3).map(pair));
+        let a = MatchWeather::resolve(random, "m011", 3, None).map(pair);
+        assert_eq!(a, MatchWeather::resolve(random, "m011", 3, None).map(pair));
         let snow = Weather::new(TimePick::Default, SkyPick::Snow);
-        assert_eq!(MatchWeather::resolve(snow, "m011", 3).map(pair), Some((None, Some(Precip::Snow))));
+        assert_eq!(MatchWeather::resolve(snow, "m011", 3, None).map(pair), Some((None, Some(Precip::Snow))));
         let night = Weather::new(TimePick::Night, SkyPick::Clear);
-        assert_eq!(MatchWeather::resolve(night, "m011", 3).map(pair), Some((Some(TimeOfDay::Night), None)));
+        assert_eq!(MatchWeather::resolve(night, "m011", 3, None).map(pair), Some((Some(TimeOfDay::Night), None)));
         let both = Weather::new(TimePick::Night, SkyPick::Rain);
         let want = Some((Some(TimeOfDay::Night), Some(Precip::Rain)));
-        assert_eq!(MatchWeather::resolve(both, "m011", 3).map(pair), want);
+        assert_eq!(MatchWeather::resolve(both, "m011", 3, None).map(pair), want);
     }
 }

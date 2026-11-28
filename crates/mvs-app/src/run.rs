@@ -1055,6 +1055,7 @@ impl MatchLoop {
             mvs_ui::menu::weather::with_map_default(sh.weather.unwrap_or(weather), map_own),
             &mvs_render::stage::stage_key(&stage),
             seed,
+            sh.rave_tier,
         );
         // (the port's own, dev) `--test-3d`: a local match's fight plane turns and its fighters strafe
         if sh.test_3d && !playing_online && replay.is_none() && !matches!(kind, MatchKind::Playback { .. }) {
@@ -2895,6 +2896,7 @@ impl MatchLoop {
             && w.load(renderer)
         {
             renderer.weather_at = Some(w.at(self.world.flow.tick, alpha));
+            renderer.set_rave_tier(w.tier.tier());
         }
         // (its sound follows the look drawn, posted at the next frame's audio)
         if let Some(m) = &mut self.match_audio {
@@ -2925,6 +2927,13 @@ impl MatchLoop {
         let t2 = Instant::now();
         perf.section("render", ms(t1, t2));
         perf.gpu(times.gpu, &times.passes);
+        // (a Rave's tier follows the GPU's frames, drawn ones only)
+        if covered.is_none()
+            && renderer.weather_at.is_some()
+            && let Some(w) = &mut self.weather
+        {
+            w.frame_drawn(dt, times.gpu);
+        }
         let fixed = self.fixed();
         let (Some(u), Some(s)) = (&mut self.ui, ui.as_mut()) else { return Ok(()) };
         s.list.clear();
