@@ -315,7 +315,7 @@ fn hint(
 }
 
 /// The screen's widgets on its root `root` for `cards` cards (the Random card first) of the textures `textures`
-/// and a place of at most `tabs` layouts; `multi`: the picks tick (the Accept hint shows).
+/// and `tabs` filter words; `multi`: the picks tick (the Accept hint shows).
 pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], tabs: usize, multi: bool) -> Ui {
     let mut glyphs = Vec::new();
     // the backdrop: the night under the two pictures, then the shades over them
@@ -585,12 +585,12 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
         cards.push(CardParts { outline, clip, picture: picture_w, face, badge, bar, interactor: i, tex_size: *size });
     }
 
-    // the hints: stage, weather, layout, random on the left; select (and accept) on the right
+    // the hints: stage, weather, filter, random on the left; select (and accept) on the right
     let hints = panel(cx, "HorizontalBox", "Hints");
     on_canvas(cx, hints, [0.0, 1.0], [0.0, 1.0], [3.0 * HINT, -0.95 * HINT]);
     hint(cx, hints, &[("A", "Gamepad_DPad_Left"), ("D", "Gamepad_DPad_Right")], words::STAGE_WORD, &mut glyphs);
     hint(cx, hints, &[("Q", "Gamepad_LeftShoulder"), ("E", "Gamepad_RightShoulder")], words::WEATHER_WORD, &mut glyphs);
-    hint(cx, hints, &[("Y", "Gamepad_FaceButton_Top")], words::LAYOUT_WORD, &mut glyphs);
+    hint(cx, hints, &[("Y", "Gamepad_FaceButton_Top")], words::FILTER_WORD, &mut glyphs);
     hint(cx, hints, &[("R", "Gamepad_Special_Left")], words::RANDOM_WORD, &mut glyphs);
     add(cx, root, hints);
     let hint_right = panel(cx, "HorizontalBox", "HintsRight");

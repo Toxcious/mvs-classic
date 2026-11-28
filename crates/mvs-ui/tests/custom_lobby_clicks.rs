@@ -641,7 +641,8 @@ fn the_stage_select_screen_ticks_the_lobbys_rotation() {
 
 /// (the port's own) The stage select screen drawn to a PNG for a look (`STAGE_SELECT_SHOT=<file.png> cargo test
 /// --test custom_lobby_clicks -- --ignored draw_the_stage_select`, `STAGE_SELECT_SIZE=<w>x<h>` for another size than
-/// 1920x1080): the lobby's rotation, Sky Arena's layouts in focus, Sunny picked and Snow shown as no stage's.
+/// 1920x1080): the lobby's rotation on All, the first card of the stage with the most layouts in focus, Sunny
+/// picked and Snow shown as no stage's.
 #[test]
 #[ignore]
 fn draw_the_stage_select() {
@@ -651,14 +652,15 @@ fn draw_the_stage_select() {
     l.click(b);
     l.frames(30, &[]);
     let m = l.screen.view.manager.get_modal("mapSelector").unwrap();
-    // the focus on the place with the most layouts, its second weather picked, one weather shut
+    // the focus on the first card of the stage with the most layouts, its second weather picked, one weather shut
     let (sky, at, n) = l
         .screen
         .with_cx(&mut l.env.run(), |cx| {
             cx.visit::<StageSelect, _>(m, |s, cx| {
                 s.shut_weathers(cx, &[Weather::Snow]);
                 let b = s.board()?;
-                let sky = (0..b.places.len()).max_by_key(|&i| b.places[i].variants.len())? + 1;
+                let most = b.places.iter().map(|p| p.stages().count()).max()?;
+                let sky = b.places.iter().position(|p| p.stages().count() == most)? + 1;
                 Some((sky, b.focus, b.cards()))
             })
         })
