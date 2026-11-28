@@ -55,6 +55,48 @@ impl WeatherKind {
     }
 }
 
+/// The time of day a match draws: the sky's light (Sunny's, Sunset's or Night's look).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TimeOfDay {
+    Day,
+    Sunset,
+    Night,
+}
+
+impl TimeOfDay {
+    pub const ALL: [TimeOfDay; 3] = [TimeOfDay::Day, TimeOfDay::Sunset, TimeOfDay::Night];
+
+    /// The look that draws it.
+    pub fn kind(self) -> WeatherKind {
+        match self {
+            TimeOfDay::Day => WeatherKind::Sunny,
+            TimeOfDay::Sunset => WeatherKind::Sunset,
+            TimeOfDay::Night => WeatherKind::Night,
+        }
+    }
+}
+
+/// What falls from the sky in a match, over its time of day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Precip {
+    Rain,
+    Thunder,
+    Snow,
+}
+
+impl Precip {
+    pub const ALL: [Precip; 3] = [Precip::Rain, Precip::Thunder, Precip::Snow];
+
+    /// The look that draws it.
+    pub fn kind(self) -> WeatherKind {
+        match self {
+            Precip::Rain => WeatherKind::Rain,
+            Precip::Thunder => WeatherKind::Thunder,
+            Precip::Snow => WeatherKind::Snow,
+        }
+    }
+}
+
 /// A look's form: its look file (the screen passes in order, eight Params rows) and its shader file's name and text.
 /// The same text for two forms compiles once (`shaders.rs` lists each form's entries).
 pub(crate) struct Form {
@@ -133,6 +175,14 @@ pub struct StageWeather {
 impl StageWeather {
     pub fn takes(&self, kind: WeatherKind) -> bool {
         !WeatherKind::ALL.iter().zip(self.off).any(|(k, off)| *k == kind && off)
+    }
+
+    pub fn takes_time(&self, time: TimeOfDay) -> bool {
+        self.takes(time.kind())
+    }
+
+    pub fn takes_precip(&self, precip: Precip) -> bool {
+        self.takes(precip.kind())
     }
 }
 
