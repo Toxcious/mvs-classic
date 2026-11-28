@@ -26,6 +26,7 @@ use mvs_ui::menu::widgets::social_context_menu;
 use mvs_ui::menu::{MenuExit, MenuInput, MenuRun, MenuScreen, MenuView};
 
 use crate::app::{Frame, Go, MatchKind, MatchStart, MenuReturn, Shell, UiShared};
+use crate::backdrop::{Ask, BackdropHost, MapStage};
 use crate::menu_audio::{AnnouncerEquip, MenuAudio};
 use crate::pre_match_voice::PreMatchVoice;
 use crate::script::{Fed, GATE_SETTLE, Gate, SETTLE_FRAMES};
@@ -122,6 +123,8 @@ pub struct MenuHost {
     equip: AnnouncerEquip,
     /// The main menu's party partner (Player3 and the nameplate).
     partner: PartyPartner,
+    /// (the port's own) The stage select screen's stage drawn in the level's place.
+    backdrop: BackdropHost,
 }
 
 /// PreMatch's OnPartyChanged on the main menu (@22253-26421), on the leader's game and the member's alike: the
@@ -348,6 +351,7 @@ impl MenuHost {
             vo: ClickVo::default(),
             equip: AnnouncerEquip::default(),
             partner: PartyPartner::default(),
+            backdrop: BackdropHost::default(),
         })
     }
 
@@ -379,6 +383,7 @@ impl MenuHost {
             vo: ClickVo { until: -1.0, ..ClickVo::default() },
             equip: AnnouncerEquip::default(),
             partner: PartyPartner::default(),
+            backdrop: BackdropHost::default(),
         };
         if let Some(r) = shell.renderer.as_mut() {
             host.open_main_menu(r, player1);
@@ -449,6 +454,11 @@ impl MenuHost {
     /// The screens' calls into the level behind them, in order (none once the level failed).
     fn apply_scene(&mut self, r: &mut Renderer, sink: &mut MenuAudio<'_>, cmds: Vec<SceneCmd>) -> Result<()> {
         for cmd in cmds {
+            // (the stage select screen's backdrop is no part of the level: it draws without one)
+            if let SceneCmd::Backdrop(b) = cmd {
+                self.backdrop.want(b, self.clock);
+                continue;
+            }
             if self.scene_failed {
                 return Ok(());
             }
@@ -490,7 +500,7 @@ impl MenuHost {
             SceneCmd::TeamStyle(s) => r.set_menu_team_style(s),
             // (the main menu's click voice, taken by apply_scene)
             SceneCmd::ClickVo => {}
-            // (the stage select screen's backdrop: the backdrop track's)
+            // (the stage select screen's backdrop, taken by apply_scene; the pre-match's level has none)
             SceneCmd::Backdrop(_) => {}
         }
         Ok(())
@@ -559,6 +569,7 @@ impl MenuHost {
             vo: ClickVo::default(),
             equip: AnnouncerEquip::default(),
             partner: PartyPartner::default(),
+            backdrop: BackdropHost::default(),
         })
     }
 
@@ -660,6 +671,9 @@ impl MenuHost {
             online,
             online_feed,
             real_pace,
+            scenery_open,
+            kept_level,
+            dev_backdrops,
             ..
         } = shell;
         let ui = ui.as_mut().ok_or_else(|| Error::Match(NO_UI.into()))?;
@@ -902,8 +916,63 @@ impl MenuHost {
         let pre_match = matches!(self.level, Level::PreMatch(_));
         let back = swap.back_buffer();
         let t_scene = Instant::now();
+        // (dev: --backdrop's asks, on the main menu at their frames)
+        if matches!(self.level, Level::Menu) {
+            let at = if scripted { script_frame } else { Some(self.frames) };
+            while let Some(d) = dev_backdrops.first().filter(|d| at.is_some_and(|f| f >= d.frame)) {
+                self.backdrop.want(d.backdrop.clone(), self.clock);
+                dev_backdrops.remove(0);
+            }
+        }
+        // (the port's own) the stage select screen's backdrop: its load, its scenery's steps and its weather; drawn in
+        // the level's place below
+        let [w, h] = swap.size;
+        let aspect = f64::from(w.max(1)) / f64::from(h.max(1));
+        {
+            let view = &self.screen.view;
+            let map_stage = |map: &str| match view.map(map) {
+                Some(info) => {
+                    let layout = mvs_stage::layout_of_map(map).map(std::sync::Arc::new);
+                    info.stage.map(|stage| MapStage { stage, layout })
+                }
+                // (a name that is no map of the menus: a stage key, --backdrop's)
+                None => Some(MapStage { stage: map.to_ascii_lowercase(), layout: None }),
+            };
+            let ask = Ask {
+                now: self.clock,
+                dt,
+                waits: waits_loads,
+                blocked: kept_level.is_some(),
+                effects: settings.weather.effects,
+                aspect,
+                scenery_open,
+            };
+            self.backdrop.frame(renderer, ask, map_stage);
+        }
+        self.screen.view.backdrop = self.backdrop.state();
         let mut drawn = false;
-        if renderer.menu_level() != MenuLevel::None {
+        if self.backdrop.drawing() {
+            // (the level goes on behind the backdrop, its sounds with it; its frame is not drawn)
+            let shown = (|| {
+                if !pre_match {
+                    renderer.menu_tick(dt, self.fx.as_mut().map(|f| &mut f.player))?;
+                }
+                self.backdrop.draw(renderer, back, aspect)
+            })();
+            if !pre_match {
+                Self::drain_events(renderer, &mut sink);
+            }
+            match shown {
+                Ok(t) => {
+                    drawn = true;
+                    perf.gpu(t.gpu, &t.passes);
+                }
+                Err(e) => {
+                    eprintln!("mvs: the stage select's backdrop: {e}");
+                    self.backdrop.lost(renderer);
+                }
+            }
+        } else if renderer.menu_level() != MenuLevel::None {
             // (the level's tick, then its frame under the screens)
             let shown = (|| {
                 if !pre_match {
@@ -976,6 +1045,8 @@ impl MenuHost {
         }
         if !matches!(go, Go::Stay) {
             *session = std::mem::take(&mut self.screen.view.session);
+            // (the backdrop's scenery, effects and weather end with the menus: nothing of it reaches a match)
+            self.backdrop.leave(renderer);
             // (the scene and its effects let go with the menus)
             if let Some(fx) = &mut self.fx {
                 fx.clear();

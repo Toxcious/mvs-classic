@@ -23,6 +23,8 @@
 //!   [--online-desync-at <tick>] [--feed <trace match>]]
 //!   [--queue-fake [--queue-bots <s>] [--queue-start <s>] [--queue-vote-no] [--queue-path <pm.path json>]]
 //!   [--fake-lobbies] (dev: the custom games list shows ten made-up lobbies)
+//!   [--backdrop <map>[,<weather>][@<frame>]].. (dev: the stage select screen's backdrop asked for on the main menu
+//!   at that frame, a script's frame on a scripted run; `none` for none; a stage key in place of a map)
 //!   [--net-cut <s> [--net-cut-at <s>]] [--net-loss <share>] [--net-delay <ms>] [--net-jitter <ms>]
 //!   (dev: faults on this side's relay link, any run that goes online: a cut of <s> seconds from <s> (10 unless
 //!   given) after the online match's go, the share of datagrams lost, a delay each way and up to that much more)
@@ -70,7 +72,7 @@ mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter
 [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>] \
 [--online-desync-at <tick>] [--feed <trace match>]]
 \n[--queue-fake [--queue-bots <s>] [--queue-start <s>] [--queue-vote-no] [--queue-path <pm.path json>]]\n\
-[--fake-lobbies]\n\
+[--fake-lobbies] [--backdrop <map>[,<weather>][@<frame>]]..\n\
 [--net-cut <s> [--net-cut-at <s>]] [--net-loss <share>] [--net-delay <ms>] [--net-jitter <ms>]";
 
 /// The exe's arguments.
@@ -145,6 +147,8 @@ struct Args {
     free_cam: Option<[f64; 3]>,
     /// (the port's own, dev) `--test-3d`: the local matches run the 3D feel test.
     test_3d: bool,
+    /// (the port's own, dev) `--backdrop`: the stage select screen's backdrops asked for on the main menu.
+    backdrops: Vec<mvs_app::backdrop::DevBackdrop>,
     /// (the port's own, dev) `--swim-test <key>[,<key>]`: the command line's match a Flood match of these fighters
     /// whose inputs are scripted (`mvs_app::swim_test`), to picture the swim pose; with `--wheel` the water is the
     /// wheel's (`--wheel-pool Chaos_Flood`: a longer window).
@@ -268,6 +272,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         wheel_pool: None,
         free_cam: None,
         test_3d: false,
+        backdrops: Vec::new(),
         swim_test: None,
         weather: None,
     };
@@ -371,6 +376,10 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                 a.wheel_pool = Some(keys);
             }
             "--test-3d" => a.test_3d = true,
+            "--backdrop" => {
+                let v = it.next().ok_or("--backdrop: no value")?;
+                a.backdrops.push(mvs_app::backdrop::DevBackdrop::parse(&v)?);
+            }
             "--weather" => {
                 let v = it.next().ok_or("--weather: no value")?;
                 let pick = mvs_protocol::weather::Weather::ALL.into_iter().find(|w| w.id() == v);
@@ -610,6 +619,7 @@ fn run(a: Args) -> mvs_app::Result<()> {
     let mut shell = Shell::new(&a.shell)?;
     shell.free_cam = a.free_cam;
     shell.test_3d = a.test_3d;
+    shell.dev_backdrops = a.backdrops.clone();
     shell.weather = a.weather;
     shell.wheel = a.wheel.then(|| mvs_app::wheel::switch_rule(a.wheel_seconds, a.wheel_pool.clone()));
     if a.load_bench {

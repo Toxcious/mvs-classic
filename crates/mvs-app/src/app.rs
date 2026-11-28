@@ -135,6 +135,9 @@ pub struct Shell {
     /// (the port's own, dev) `--test-3d`: the local matches run the 3D feel test (`mvs_sim::world::depth3d`), Q / E
     /// or L3 with the left stick's up and down to strafe.
     pub test_3d: bool,
+    /// (the port's own, dev) `--backdrop`: the stage select screen's backdrops asked for on the main menu, in order
+    /// (`crate::backdrop::DevBackdrop`), each taken once.
+    pub dev_backdrops: Vec<crate::backdrop::DevBackdrop>,
     /// (the port's own, dev) `--weather <pick>`: every match of the run takes this weather pick, a replay's too.
     pub weather: Option<mvs_protocol::weather::Weather>,
     want_ui: bool,
@@ -199,6 +202,7 @@ impl Shell {
             wheel: None,
             free_cam: None,
             test_3d: false,
+            dev_backdrops: Vec::new(),
             weather: None,
             want_ui: o.ui,
             want_audio: o.audio,

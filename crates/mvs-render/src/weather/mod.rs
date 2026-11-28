@@ -149,11 +149,16 @@ pub fn stage(key: &str) -> StageWeather {
 /// The stages under a roof: the Batcave, the mansion with its roof on, the throne room and the training rooms.
 const INDOOR: [&str; 5] = ["batcave", "scoobydoo", "m008", "trainingroomsmall", "trainingroomlarge"];
 
-/// The stage select screen's camera on the stage `key`.
+/// The stage select screen's camera on the stage `key`: the widest it is drawn. The app draws it nearer where the
+/// view with its drift would reach past the blast box's corners (`mvs-app` `backdrop::Fit`), so most stages are drawn
+/// at about the match's widest; a stage whose scenery ends inside that view takes a nearer zoom here.
 fn camera(key: &str) -> PreviewCam {
-    // (the backdrop track's table: a stage whose scenery ends inside the wide view takes a nearer zoom)
-    let _ = key;
-    PreviewCam { zoom: 0.72, drift: [60.0, 20.0], period: 40.0 }
+    let zoom = match key {
+        // (the sky's painted plane ends below the blast box's top)
+        "treehousesmall" => 0.88,
+        _ => 0.72,
+    };
+    PreviewCam { zoom, drift: [120.0, 40.0], period: 40.0 }
 }
 
 /// A lightning strike of Thunder.

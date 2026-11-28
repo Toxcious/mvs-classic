@@ -5,6 +5,7 @@
 pub mod app;
 pub mod apply;
 pub mod audio;
+pub mod backdrop;
 pub mod console;
 pub mod fps;
 pub mod import;
