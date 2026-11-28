@@ -38,6 +38,7 @@ pub mod script;
 pub mod self_check;
 pub mod selftest;
 pub mod shapes;
+pub mod swim_test;
 pub mod tape;
 pub mod tutorial;
 pub mod update;

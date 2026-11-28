@@ -15,6 +15,7 @@
 //!   with `--relay`, on both players' lines)
 //!   [--free-cam [<yaw>,<pitch>,<zoom>]]   (dev: the free camera, see docs/development.md)
 //!   [--test-3d]   (dev: with `--play` too: the 3D movement feel test, see docs/development.md)
+//!   [--swim-test <key>[,<key>]]   (dev: a Flood match of these fighters with scripted inputs, to picture the swim pose)
 //!   [--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]
 //!   [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>]
 //!   [--online-desync-at <tick>] [--feed <trace match>]]
@@ -142,6 +143,10 @@ struct Args {
     free_cam: Option<[f64; 3]>,
     /// (the port's own, dev) `--test-3d`: the local matches run the 3D feel test.
     test_3d: bool,
+    /// (the port's own, dev) `--swim-test <key>[,<key>]`: the command line's match a Flood match of these fighters
+    /// whose inputs are scripted (`mvs_app::swim_test`), to picture the swim pose; with `--wheel` the water is the
+    /// wheel's (`--wheel-pool Chaos_Flood`: a longer window).
+    swim_test: Option<Vec<String>>,
 }
 
 /// The flags of a test or scripted run: one of them mutes the device unless `--sound` is given, so a run the agents
@@ -259,6 +264,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         wheel_pool: None,
         free_cam: None,
         test_3d: false,
+        swim_test: None,
     };
     let (mut mute, mut sound, mut test, mut back, mut front) = (false, false, false, false, false);
     let (mut audio_tape, mut results_press) = (None, None);
@@ -327,6 +333,15 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                     return Err(format!("--character: {v} is not a roster key"));
                 }
                 a.character = Some(v);
+            }
+            "--swim-test" => {
+                let keys: Vec<String> =
+                    it.next().ok_or("--swim-test: no value")?.split(',').map(str::to_owned).collect();
+                if let Some(k) = keys.iter().find(|k| !mvs_protocol::roster::CHARACTERS.contains(&k.as_str())) {
+                    return Err(format!("--swim-test: {k} is not a roster key"));
+                }
+                o.swim_test = true;
+                a.swim_test = Some(keys);
             }
             "--bots" => {
                 let v = it.next().ok_or("--bots: no value")?;
@@ -669,6 +684,14 @@ fn run(a: Args) -> mvs_app::Result<()> {
                         for p in &mut start.setup.players {
                             p.bot = true;
                             p.difficulty = Some(mvs_sim::Real::from(level));
+                        }
+                    }
+                    if let Some(keys) = &a.swim_test {
+                        for (k, p) in start.setup.players.iter_mut().enumerate() {
+                            p.character = Some(keys[k.min(keys.len() - 1)].clone());
+                        }
+                        if !a.wheel {
+                            start.setup.mutators = vec!["Chaos_Flood".to_owned()];
                         }
                     }
                     start.stage.clone_from(&a.stage);

@@ -84,6 +84,8 @@ pub struct MatchOptions {
     /// `--shot-results`: the results screen's frame this many seconds after it opens written as
     /// `<out>/results.png`, then the match left.
     pub results_shot: Option<f64>,
+    /// (the port's own, dev) `--swim-test`: the players' inputs scripted (`crate::swim_test`).
+    pub swim_test: bool,
 }
 
 impl Default for MatchOptions {
@@ -95,6 +97,7 @@ impl Default for MatchOptions {
             real_pace: false,
             throttle: 1.0,
             results_shot: None,
+            swim_test: false,
         }
     }
 }
@@ -321,6 +324,8 @@ pub struct MatchLoop {
     real_pace: bool,
     /// A scripted run plays the match: one tick a frame, as the script's stepped clock (script.rs).
     scripted: bool,
+    /// (the port's own, dev) `--swim-test`'s script of the players' inputs.
+    swim_test: Option<crate::swim_test::SwimTest>,
     throttle: f64,
     results_shot: Option<f64>,
     shots: Vec<u32>,
@@ -1089,6 +1094,7 @@ impl MatchLoop {
             usernames,
             real_pace: o.real_pace,
             scripted: sh.script.is_some(),
+            swim_test: o.swim_test.then(crate::swim_test::SwimTest::default),
             throttle: o.throttle.max(1.0),
             results_shot: o.results_shot,
             shots,
@@ -1407,6 +1413,11 @@ impl MatchLoop {
                 // (the fighter the slot's input drives: under the Chaos Wheel's Body Swap its opponent's)
                 let me = mvs_sim::world::wheel_events::controlled(&self.world, slot);
                 self.inputs[slot] = bot.think(&mut self.world, me);
+            }
+        }
+        if let Some(s) = &mut self.swim_test {
+            for slot in 0..self.inputs.len() {
+                self.inputs[slot] = s.input(&self.world, slot);
             }
         }
         self.world.step(&self.inputs);
