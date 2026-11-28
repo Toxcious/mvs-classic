@@ -29,10 +29,11 @@ const GRADE: f32 = 1.0;
 /// The sun's place on the screen (uv) and strength, and the frost in the corners.
 const SUN: [f32; 4] = [0.8, 0.1, 0.6, 0.6];
 // Unverified: set by eye on the previews (Sky Arena, Tree Fort).
-/// Over a time of day (Day, Sunset, Night): the glow's strength at its sun or moon, and how much of the overcast is
-/// kept (a factor on the stage's own share): a sunny or a sunset sky shows through, a night stays overcast.
-const TIME_LIGHT: [f32; 3] = [0.8, 0.9, 0.25];
-const TIME_OVERCAST: [f32; 3] = [0.55, 0.6, 1.0];
+/// Over a time of day (Day, Sunset, Night, Rave): the glow's strength at its sun or moon, and how much of the overcast is
+/// kept (a factor on the stage's own share): a sunny or a sunset sky shows through, a night stays overcast and a rave
+/// is a night with no moon.
+const TIME_LIGHT: [f32; 4] = [0.8, 0.9, 0.25, 0.0];
+const TIME_OVERCAST: [f32; 4] = [0.55, 0.6, 1.0, 1.0];
 
 /// How a stage takes the snow.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -134,7 +135,7 @@ pub(super) fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32
         let light = super::sun::light_uv(time, stage_key);
         rows[3] = [light[0], light[1], TIME_LIGHT[k], SUN[3]];
         rows[4][3] *= TIME_OVERCAST[k];
-        if time == TimeOfDay::Night {
+        if matches!(time, TimeOfDay::Night | TimeOfDay::Rave) {
             rows[5][0] = 1.0;
         }
     }

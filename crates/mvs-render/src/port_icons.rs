@@ -39,10 +39,12 @@ pub const WEATHER_RAIN: &str = "port_icon_weather_rain";
 pub const WEATHER_THUNDER: &str = "port_icon_weather_thunder";
 /// A snowflake.
 pub const WEATHER_SNOW: &str = "port_icon_weather_snow";
+/// A mirror ball on its cable, a sparkle beside it (the hidden time pick Rave).
+pub const WEATHER_RAVE: &str = "port_icon_weather_rave";
 /// Two crossing shuffle arrows.
 pub const WEATHER_RANDOM: &str = "port_icon_weather_random";
 /// Every weather icon.
-pub const WEATHER: [&str; 9] = [
+pub const WEATHER: [&str; 10] = [
     WEATHER_DEFAULT,
     WEATHER_CLEAR,
     WEATHER_SUNNY,
@@ -51,6 +53,7 @@ pub const WEATHER: [&str; 9] = [
     WEATHER_RAIN,
     WEATHER_THUNDER,
     WEATHER_SNOW,
+    WEATHER_RAVE,
     WEATHER_RANDOM,
 ];
 /// A vertical soft edge (the port's own): white, transparent at the top to opaque at the bottom on an eased curve,
@@ -352,6 +355,33 @@ fn weather_glyph(name: &str) -> Glyph {
             .line(&[(20.0, 7.4), (4.0, 16.6)])
             .line(&[(9.6, 4.6), (12.0, 7.0), (14.4, 4.6)])
             .line(&[(9.6, 19.4), (12.0, 17.0), (14.4, 19.4)]),
+        // a mirror ball: its rows and one meridian, the cable, a sparkle
+        WEATHER_RAVE => {
+            let steps = CURVE_STEPS * 2;
+            let meridian: Vec<(f32, f32)> = (0..=steps)
+                .map(|i| {
+                    let a = i as f32 / steps as f32 * std::f32::consts::TAU;
+                    (12.0 + 3.0 * a.sin(), 13.6 + 6.4 * a.cos())
+                })
+                .collect();
+            g.circle((12.0, 13.6), 6.4)
+                .line(&meridian)
+                .line(&[(5.6, 13.6), (18.4, 13.6)])
+                .line(&[(6.6, 10.2), (17.4, 10.2)])
+                .line(&[(6.6, 17.0), (17.4, 17.0)])
+                .line(&[(12.0, 2.8), (12.0, 7.2)])
+                .path(
+                    Path::at((19.4, 2.8))
+                        .to((19.9, 4.6))
+                        .to((21.4, 5.1))
+                        .to((19.9, 5.6))
+                        .to((19.4, 7.4))
+                        .to((18.9, 5.6))
+                        .to((17.4, 5.1))
+                        .to((18.9, 4.6))
+                        .close(),
+                )
+        }
         // random: two shuffle arrows crossing
         _ => g
             .path(Path::at((3.0, 7.4)).to((6.4, 7.4)).cubic((10.8, 7.4), (12.6, 16.6), (17.0, 16.6)).to((21.0, 16.6)))

@@ -191,7 +191,14 @@ pub(super) fn light_uv(time: TimeOfDay, stage_key: &str) -> [f32; 2] {
         TimeOfDay::Day => p.sun,
         TimeOfDay::Sunset => p.sunset,
         TimeOfDay::Night => p.moon,
+        // (no light in a club's sky: far off the picture)
+        TimeOfDay::Rave => [-10.0, -10.0],
     }
+}
+
+/// Where the stage `stage_key`'s sky starts outdoors (cm along the view; `NO_SKY` none).
+pub(super) fn sky_depth(stage_key: &str) -> f32 {
+    place(stage_key).sky
 }
 
 /// Its Params rows of the look `kind` of `at` on the stage `stage_key` (`row` its weather row).

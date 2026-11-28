@@ -2,17 +2,19 @@
 //! the fighters, the effects and the post chain, before it is built as a feature.
 //!
 //! preview [--store <dir>] --match <trace match> --tick <n> [--stage <stage>] (--look <dir> | --time <time> |
-//!   --precip <fall>) [--seed <n>] [--clock <s>] [--zoom <z>] [--clip <seconds>] [--fps 30] [--size 1920x1080]
-//!   --out <dir>
+//!   --precip <fall>) [--seed <n>] [--clock <s>] [--rave-tier high|low] [--zoom <z>] [--clip <seconds>] [--fps 30]
+//!   [--size 1920x1080] [--bench <frames>] --out <dir>
 //!
 //! The trace match `<MVS_TRACES>/<name>.trace` is stepped to `--tick` (on `--stage` when given: its level, emitters
 //! and surfaces, the World the trace's), then the look is added: its lights, meshes and particle systems, its camera
 //! roll and zoom, its shapes and screen passes. A still writes `<out>/still.png`; `--clip` steps on for that many
 //! seconds and writes `<out>/clip.mp4` through ffmpeg (on PATH). The look's clock starts at 0 at `--tick`. It prints
 //! the camera, the blast box and the fighters' places (UE cm), what a look file is written against.
-//! `--time` (day, sunset, night) and `--precip` (rain, thunder, snow), either or both, draw a built weather
+//! `--time` (day, sunset, night, rave) and `--precip` (rain, thunder, snow), either or both, draw a built weather
 //! (`mvs_render::weather`) as a match does, with `--seed` its seed and `--clock` its clock's start (s: a weather that
-//! builds up seen settled), in place of or over a look; `--zoom` sets the camera's zoom (under 1 widens).
+//! builds up seen settled), in place of or over a look; `--rave-tier` sets Rave's tier (high by default); `--zoom`
+//! sets the camera's zoom (under 1 widens). `--bench` draws the first frame that many times more back to back (the GPU
+//! kept busy, as a match keeps it) and prints the weather pass's median GPU time.
 //!
 //! The fighters move as the recording moved them: a preview judges a look, not how a rule plays.
 
@@ -32,7 +34,8 @@ use mvs_render::stage::{to_world, transform};
 use mvs_view::{FrameInput, FrameTime, MatchCamera, MaterialRef, MeshPose, ViewPoser};
 
 const USAGE: &str = "usage: preview [--store <dir>] --match <trace match> --tick <n> [--stage <stage>] (--look <dir> | --time <time> | \
-                     --precip <fall>) [--seed <n>] [--clock <s>] [--zoom <z>] [--clip <seconds>] [--fps 30] [--size 1920x1080] --out <dir>";
+                     --precip <fall>) [--seed <n>] [--clock <s>] [--rave-tier high|low] [--zoom <z>] [--clip <seconds>] [--fps 30] \
+                     [--size 1920x1080] [--bench <frames>] --out <dir>";
 
 struct Args {
     store: PathBuf,
@@ -47,6 +50,9 @@ struct Args {
     seed: u32,
     /// The weather's clock at `--tick` (s).
     clock: f64,
+    rave_tier: mvs_render::weather::RaveTier,
+    /// The first frame drawn this many times more, the weather pass timed.
+    bench: u32,
     zoom: Option<f64>,
     clip: Option<f64>,
     fps: u32,
@@ -59,6 +65,8 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         (None, None, None, None, None, None, None);
     let (mut fps, mut size) = (30, [1920, 1080]);
     let (mut time, mut precip, mut seed, mut clock, mut zoom) = (None, None, 1, 0.0, None);
+    let mut rave_tier = mvs_render::weather::RaveTier::High;
+    let mut bench = 0;
     while let Some(a) = it.next() {
         let mut val = || it.next().ok_or(format!("{a}: no value"));
         match a.as_str() {
@@ -77,6 +85,11 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--seed" => seed = val()?.parse().map_err(|e| format!("--seed: {e}"))?,
             "--clock" => clock = val()?.parse().map_err(|e| format!("--clock: {e}"))?,
+            "--rave-tier" => {
+                let v = val()?;
+                rave_tier = mvs_render::weather::RaveTier::of_name(&v).ok_or(format!("--rave-tier: no tier {v}"))?;
+            }
+            "--bench" => bench = val()?.parse().map_err(|e| format!("--bench: {e}"))?,
             "--zoom" => zoom = Some(val()?.parse().map_err(|e| format!("--zoom: {e}"))?),
             "--clip" => clip = Some(val()?.parse().map_err(|e| format!("--clip: {e}"))?),
             "--fps" => fps = val()?.parse().map_err(|e| format!("--fps: {e}"))?,
@@ -105,6 +118,8 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         precip,
         seed,
         clock,
+        rave_tier,
+        bench,
         zoom,
         clip,
         fps,
@@ -166,6 +181,12 @@ fn run(a: &Args) -> Result<(), String> {
     fx.begin_level(&level_emitters(&st, &stage).map_err(|x| e(&x))?, level_surfaces(&st, &stage).map_err(|x| e(&x))?)
         .map_err(|x| e(&x))?;
     r.set_stage(&stage).map_err(|x| e(&x))?;
+    r.set_rave_tier(a.rave_tier);
+    if a.time == Some(mvs_render::weather::TimeOfDay::Rave)
+        && let Some((key, data)) = r.shown_stage()
+    {
+        eprintln!("preview: rave frame {:?}", mvs_render::weather::StageFrame::of(key, data));
+    }
     r.scenery_begin(Some(&mut fx.player), None, Some(cam.rig.center));
     r.statics.extend(file.meshes.iter().map(static_of));
     let mut look = match &a.look {
@@ -263,6 +284,19 @@ fn run(a: &Args) -> Result<(), String> {
                     actors: &actors,
                     events: &w.events,
                 };
+                if now == a.tick && a.bench > 0 {
+                    let mut times = Vec::new();
+                    for _ in 0..a.bench {
+                        let t = r.draw(&input, Some(&mut fx.player), Some(&out_tex)).map_err(|x| e(&x))?;
+                        times.extend(t.passes.iter().filter(|p| p.0 == "weather").map(|p| p.1));
+                        // (waits for the frame, so its timer reads back)
+                        r.read_back(&out_tex).map_err(|x| e(&x))?;
+                    }
+                    times.sort_by(f64::total_cmp);
+                    if let Some(m) = times.get(times.len() / 2) {
+                        eprintln!("preview: bench weather GPU ms over {} frames: median {m:.3}", times.len());
+                    }
+                }
                 let drawn = r.draw(&input, Some(&mut fx.player), Some(&out_tex)).map(|t| {
                     spans.extend(t.passes.iter().filter(|p| p.0 == "weather").map(|p| p.1));
                 });

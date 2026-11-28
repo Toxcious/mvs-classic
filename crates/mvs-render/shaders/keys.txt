@@ -67,3 +67,10 @@ weather.SUN.ScreenVS.vs_5_0 28a5fe35e179a11b
 weather.SUN.Sunny.ps_5_0 f8d15599a7366369
 weather.SUN.Sunset.ps_5_0 ff716b6810a8d7b6
 weather.SUN.Night.ps_5_0 f564ec3c9e79cc4e
+weather_rave.SOURCE.ShapeVS.vs_5_0 6e37e39cafda366f
+weather_rave.SOURCE.ScreenVS.vs_5_0 5e97e76c7ff8e75e
+weather_rave.SOURCE.LookShape0.ps_5_0 c8545686dc54c0e9
+weather_rave.SOURCE.LookShape1.ps_5_0 5bd94caef9a5350c
+weather_rave.SOURCE.LookShape2.ps_5_0 e789fe0b76ad31a3
+weather_rave.SOURCE.LookShape3.ps_5_0 1cd89b5bc8981616
+weather_rave.SOURCE.House.ps_5_0 f8eb96cfbb88eecb

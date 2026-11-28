@@ -1467,8 +1467,8 @@ impl Renderer {
         let storm = self.flood_at.as_ref().map_or(0.0, crate::flood::storm_fade);
         // (a stage's blizzard drives the snow weather's flakes)
         self.weather.blizzard = self.winter_at.as_ref().map_or([0.0; 4], |w| self.winter.prepare(w));
-        if let (false, Some(at), Some((key, _))) = (menu, self.weather_at, &self.stage_shown)
-            && self.weather.draw(&fr, &at, key, storm)?
+        if let (false, Some(at), Some((key, data))) = (menu, self.weather_at, &self.stage_shown)
+            && self.weather.draw(&fr, &at, key, data, storm)?
         {
             self.timer.mark(gpu, "weather");
         }
@@ -1544,6 +1544,11 @@ impl Renderer {
     /// screen's); a pair of a time and a fall loads each of its two.
     pub fn load_weather(&mut self, kind: crate::weather::WeatherKind, stage_key: &str) -> Result<()> {
         self.weather.load(&self.gpu, &self.assets, kind, stage_key)
+    }
+
+    /// Rave's tier (the weather's rig: High everything, Low for weaker GPUs).
+    pub fn set_rave_tier(&mut self, tier: crate::weather::RaveTier) {
+        self.weather.rave_tier = tier;
     }
 
     /// The stage in the stage slot: its key (`stage::stage_key`) and data. None before the first stage is set.

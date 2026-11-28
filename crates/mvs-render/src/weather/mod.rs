@@ -16,8 +16,11 @@ use crate::look::{Look, LookFile};
 use crate::renderer::Frame;
 
 mod rain;
+mod rave;
 mod snow;
 mod sun;
+
+pub use rave::{RaveTier, StageFrame};
 
 /// A weather the renderer draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -28,16 +31,19 @@ pub enum WeatherKind {
     Rain,
     Thunder,
     Snow,
+    /// The hidden time of day: the stage turned into a club.
+    Rave,
 }
 
 impl WeatherKind {
-    pub const ALL: [WeatherKind; 6] = [
+    pub const ALL: [WeatherKind; 7] = [
         WeatherKind::Sunny,
         WeatherKind::Sunset,
         WeatherKind::Night,
         WeatherKind::Rain,
         WeatherKind::Thunder,
         WeatherKind::Snow,
+        WeatherKind::Rave,
     ];
 
     /// Its name (the preview tool's `--weather`, a look's label).
@@ -49,6 +55,7 @@ impl WeatherKind {
             WeatherKind::Rain => "rain",
             WeatherKind::Thunder => "thunder",
             WeatherKind::Snow => "snow",
+            WeatherKind::Rave => "rave",
         }
     }
 
@@ -65,19 +72,23 @@ impl WeatherKind {
             WeatherKind::Rain => (None, Some(Precip::Rain)),
             WeatherKind::Thunder => (None, Some(Precip::Thunder)),
             WeatherKind::Snow => (None, Some(Precip::Snow)),
+            WeatherKind::Rave => (Some(TimeOfDay::Rave), None),
         }
     }
 }
 
-/// The time of day a match draws: the sky's light (Sunny's, Sunset's or Night's look).
+/// The time of day a match draws: the sky's light (Sunny's, Sunset's or Night's look), or the hidden Rave.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TimeOfDay {
     Day,
     Sunset,
     Night,
+    /// (the port's own easter egg) The stage as a club: found, never drawn by Random, so not in `ALL`.
+    Rave,
 }
 
 impl TimeOfDay {
+    /// The times a player sees and Random draws from.
     pub const ALL: [TimeOfDay; 3] = [TimeOfDay::Day, TimeOfDay::Sunset, TimeOfDay::Night];
 
     /// The look that draws it.
@@ -86,6 +97,7 @@ impl TimeOfDay {
             TimeOfDay::Day => WeatherKind::Sunny,
             TimeOfDay::Sunset => WeatherKind::Sunset,
             TimeOfDay::Night => WeatherKind::Night,
+            TimeOfDay::Rave => WeatherKind::Rave,
         }
     }
 
@@ -95,20 +107,22 @@ impl TimeOfDay {
             TimeOfDay::Day => "day",
             TimeOfDay::Sunset => "sunset",
             TimeOfDay::Night => "night",
+            TimeOfDay::Rave => "rave",
         }
     }
 
     pub fn of_name(name: &str) -> Option<TimeOfDay> {
-        TimeOfDay::ALL.into_iter().find(|k| k.name() == name)
+        TimeOfDay::ALL.into_iter().chain([TimeOfDay::Rave]).find(|k| k.name() == name)
     }
 
-    /// The code of `time` in a fall's look's rows (`Params[7].z`): 0 none, 1 day, 2 sunset, 3 night.
+    /// The code of `time` in a fall's look's rows (`Params[7].z`): 0 none, 1 day, 2 sunset, 3 night (Rave's
+    /// house is a night's).
     pub(crate) fn code(time: Option<TimeOfDay>) -> f32 {
         match time {
             None => 0.0,
             Some(TimeOfDay::Day) => 1.0,
             Some(TimeOfDay::Sunset) => 2.0,
-            Some(TimeOfDay::Night) => 3.0,
+            Some(TimeOfDay::Night | TimeOfDay::Rave) => 3.0,
         }
     }
 }
@@ -171,6 +185,7 @@ pub(crate) fn form(kind: WeatherKind, indoor: bool) -> Option<Form> {
         WeatherKind::Rain | WeatherKind::Thunder => rain::form(kind, indoor),
         WeatherKind::Sunny | WeatherKind::Sunset | WeatherKind::Night => sun::form(kind, indoor),
         WeatherKind::Snow => snow::form(indoor),
+        WeatherKind::Rave => Some(rave::form()),
     }
 }
 
@@ -180,6 +195,8 @@ fn rows(kind: WeatherKind, at: &WeatherAt, stage_key: &str, row: &StageWeather) 
         WeatherKind::Rain | WeatherKind::Thunder => rain::rows(kind, at, stage_key, row),
         WeatherKind::Sunny | WeatherKind::Sunset | WeatherKind::Night => sun::rows(kind, at, stage_key, row),
         WeatherKind::Snow => snow::rows(at, stage_key, row),
+        // (its rows are the rig's, made in `Weather::draw`)
+        WeatherKind::Rave => [[0.0; 4]; 8],
     }
 }
 
@@ -200,9 +217,11 @@ pub struct WeatherAt {
 }
 
 impl WeatherAt {
-    /// The looks it draws, in order: the time's, then the fall's over it.
+    /// The looks it draws, in order: the time's, then the fall's over it. Under Rave no Thunder: its flashes on top of
+    /// the strobe would pass the rave's cap on flashes.
     pub fn kinds(&self) -> impl Iterator<Item = WeatherKind> + use<> {
-        self.time.map(TimeOfDay::kind).into_iter().chain(self.precip.map(Precip::kind))
+        let precip = self.precip.filter(|p| !(self.time == Some(TimeOfDay::Rave) && *p == Precip::Thunder));
+        self.time.map(TimeOfDay::kind).into_iter().chain(precip.map(Precip::kind))
     }
 }
 
@@ -224,7 +243,7 @@ pub struct StageWeather {
     pub indoor: bool,
     /// The weathers the stage does not take (the stage select screen shows them disabled), in `WeatherKind::ALL`'s
     /// order: each look's own word (`rain::off`, `sun::off`, `snow::off`).
-    pub off: [bool; 6],
+    pub off: [bool; 7],
     pub camera: PreviewCam,
 }
 
@@ -248,6 +267,7 @@ pub fn stage(key: &str) -> StageWeather {
         WeatherKind::Rain | WeatherKind::Thunder => rain::off(k, key),
         WeatherKind::Sunny | WeatherKind::Sunset | WeatherKind::Night => sun::off(k, key),
         WeatherKind::Snow => snow::off(key),
+        WeatherKind::Rave => false,
     });
     StageWeather { indoor: INDOOR.contains(&key), off, camera: camera(key) }
 }
@@ -391,6 +411,11 @@ pub struct Weather {
     /// (the port's own) A stage's blizzard as the snow's flakes take it (`winter::Winter::snow_rows`; zeros: none),
     /// set each frame before `place`.
     pub(crate) blizzard: [f32; 4],
+    /// Rave's tier (`Renderer::set_rave_tier`), the frame of the stage it was last drawn on, and its shapes placed
+    /// (the list kept between frames; each shape's rows are made anew).
+    pub(crate) rave_tier: RaveTier,
+    rave_frame: Option<(String, StageFrame)>,
+    rave_placed: Vec<crate::look::Placed>,
 }
 
 impl Weather {
@@ -412,22 +437,43 @@ impl Weather {
         Ok(())
     }
 
-    /// The looks of `at` on the stage `stage_key` drawn into SceneColor, the time's first and the fall's over it;
-    /// `storm` is Storm Flood's own fade (0 none .. 1 whole), which takes the weather's place. False when nothing
-    /// was drawn (no look loaded, or nothing of it shows).
-    pub(crate) fn draw(&mut self, fr: &Frame, at: &WeatherAt, stage_key: &str, storm: f32) -> Result<bool> {
+    /// The looks of `at` on the stage `stage_key` (its data `data`) drawn into SceneColor, the time's first and the
+    /// fall's over it; `storm` is Storm Flood's own fade (0 none .. 1 whole), which takes the weather's place. False
+    /// when nothing was drawn (no look loaded, or nothing of it shows).
+    pub(crate) fn draw(
+        &mut self,
+        fr: &Frame,
+        at: &WeatherAt,
+        stage_key: &str,
+        data: &mvs_data::stage::StageData,
+        storm: f32,
+    ) -> Result<bool> {
         let row = stage(stage_key);
         let at = WeatherAt { fade: at.fade * (1.0 - storm.clamp(0.0, 1.0)), ..*at };
         if at.fade <= 0.0 {
             return Ok(false);
         }
         let blizzard = self.blizzard;
-        let light = at.time.map(|t| self.light_at(fr.input.camera, t, stage_key, at.seed));
+        let light =
+            at.time.filter(|t| *t != TimeOfDay::Rave).map(|t| self.light_at(fr.input.camera, t, stage_key, at.seed));
+        if at.time == Some(TimeOfDay::Rave) && self.rave_frame.as_ref().is_none_or(|(k, _)| k != stage_key) {
+            self.rave_frame = Some((stage_key.to_owned(), StageFrame::of(stage_key, data)));
+        }
         let mut drawn = false;
         for kind in at.kinds() {
             let Some(look) = self.looks.iter_mut().find(|(k, _)| *k == (kind, row.indoor)).map(|(_, l)| l) else {
                 continue;
             };
+            if kind == WeatherKind::Rave {
+                let Some((_, frame)) = &self.rave_frame else { continue };
+                let rig = rave::rig(&at, frame, self.rave_tier);
+                rave::place(&rig, frame, fr.input.camera, &mut self.rave_placed);
+                look.file.params = rave::rows(&rig, &at, frame).to_vec();
+                look.time = at.clock;
+                look.draw_placed(fr, &self.rave_placed, true)?;
+                drawn = true;
+                continue;
+            }
             let mut rows = rows(kind, &at, stage_key, &row);
             if kind == WeatherKind::Snow {
                 rows[snow::BLIZZARD_ROW] = blizzard;
@@ -437,7 +483,8 @@ impl Weather {
                 let (row, at) = match kind {
                     WeatherKind::Sunny | WeatherKind::Sunset | WeatherKind::Night => (0, 0),
                     WeatherKind::Rain | WeatherKind::Thunder => (7, 2),
-                    WeatherKind::Snow => (3, 0),
+                    // (Rave draws above and has no light)
+                    WeatherKind::Snow | WeatherKind::Rave => (3, 0),
                 };
                 rows[row][at] = u;
                 rows[row][at + 1] = v;
@@ -498,6 +545,28 @@ fn uv_of(m: &mvs_view::M4, origin: [f64; 3], world: [f64; 3]) -> [f32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every look's rows for every time (Rave included) under every fall, on every stage the weather knows, are
+    /// made without a panic and are finite.
+    #[test]
+    fn every_time_and_fall_makes_its_rows() {
+        let times = TimeOfDay::ALL.into_iter().chain([TimeOfDay::Rave]).map(Some).chain([None]);
+        for time in times {
+            for precip in Precip::ALL.into_iter().map(Some).chain([None]) {
+                let at = WeatherAt { time, precip, clock: 33.3, seed: 7, fade: 1.0 };
+                for key in ["m011", "treehouse", "batcave", "trainingroomlarge", "m009", "no_such_stage"] {
+                    let row = stage(key);
+                    for kind in at.kinds() {
+                        let r = rows(kind, &at, key, &row);
+                        assert!(r.iter().flatten().all(|v| v.is_finite()), "{time:?} {precip:?} {key} {kind:?}");
+                    }
+                }
+                if time == Some(TimeOfDay::Rave) {
+                    assert!(at.kinds().all(|k| k != WeatherKind::Thunder));
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_light_is_set_in_the_world_and_pans_a_little() {

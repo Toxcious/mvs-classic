@@ -448,11 +448,13 @@ impl Look {
             rows[10 + PARAMS + i] = row.map(|v| v as f32);
         }
         // t0 SceneColor's copy, t1 depth, t2..t9 the look's textures, t10 GBufferA (the world normal), t11 the custom
-        // depth (the fighters').
+        // depth (the fighters'), t12 GBufferC (the base colour, linear through its sRGB view; black where unlit or
+        // translucent).
         let mut srvs: Vec<Option<ID3D11ShaderResourceView>> = vec![copy.srv.clone(), t.depth.srv.clone()];
         srvs.extend((0..TEXTURES).map(|k| self.textures.get(k).and_then(|x| x.srv.clone())));
         srvs.push(t.gbuffer[0].srv.clone());
         srvs.push(t.custom_depth.srv.clone());
+        srvs.push(t.gbuffer[2].srv.clone());
         let samplers = [Some(gpu.sampler(self.wrap)), Some(gpu.sampler(self.clamp))];
         gpu.viewport([0, 0, size[0], size[1]]);
         gpu.set_geometry_shader(None);
