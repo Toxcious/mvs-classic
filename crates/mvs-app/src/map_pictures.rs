@@ -412,7 +412,7 @@ fn writable(dir: &Path) -> Result<()> {
 fn shot(r: &mut Renderer, target: &mvs_render::gpu::Texture, map: &str, layout: mvs_stage::Layout) -> Result<Vec<u8>> {
     let stage = MapStage { stage: layout.base.clone(), layout: Some(std::sync::Arc::new(layout)) };
     let mut host = BackdropHost::seeded(SEED);
-    host.want(Some(Backdrop { map: map.to_string(), weather: mvs_protocol::weather::Weather::Default }), 0.0);
+    host.want(Some(Backdrop { map: map.to_string(), weather: mvs_protocol::weather::Weather::DEFAULT }), 0.0);
     let mut scenery_open = false;
     // (the first ask comes past the backdrop's settle wait: its load starts and is waited for at once)
     for k in 0..FRAMES {

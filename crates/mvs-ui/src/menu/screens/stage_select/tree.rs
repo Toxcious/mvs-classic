@@ -1,15 +1,15 @@
 //! (the port's own) The stage select screen's widgets, made in code on the screen's root canvas: the night under the
-//! live stage and the shades over it, the top bar with the time and weather row, the stage's name block with its
+//! live stage and the shades over it, the top bar with the time and weather rows, the stage's name block with its
 //! layout tiles, the strip of cards and the hints with a rotation's Select All and Save buttons.
 //! Where each sits and how it moves is `motion.rs`'s, each frame.
 
-use mvs_protocol::weather::Weather;
+use mvs_protocol::weather::{SkyPick, TimePick};
 
 use crate::bundle::Rgba;
 use crate::menu::controller::Cx;
 use crate::menu::custom_text as words;
 use crate::menu::view::MenuView;
-use crate::menu::weather::{RAMP, icon};
+use crate::menu::weather::{RAMP, sky_icon, time_icon};
 use crate::slate::{HAlign, Margin, VAlign, Vis, WidgetId};
 
 /// The screen's colours (sRGB, as hex).
@@ -66,10 +66,22 @@ pub struct Glyph {
     pub pad_key: &'static str,
 }
 
-/// A weather icon of the top bar.
+/// A part of the weather pick: its row on the top bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Time,
+    Sky,
+}
+
+/// A time or weather icon of the top bar.
 #[derive(Clone, Debug)]
 pub struct WeatherCell {
-    pub pick: Weather,
+    pub part: Part,
+    /// The pick's index in its part's `ALL` (`TimePick::ALL`, `SkyPick::ALL`).
+    pub k: usize,
+    /// The cell's box (collapsed where the row does not show it: the Weather row's Default on a map with no sky of
+    /// its own).
+    pub root: WidgetId,
     pub icon: WidgetId,
     pub mark: WidgetId,
     pub interactor: WidgetId,
@@ -121,8 +133,13 @@ pub struct Ui {
     pub back: WidgetId,
     pub rules_bar: WidgetId,
     pub rules: WidgetId,
+    /// The two rows' box, the Time row's and the Weather row's pick names, and the Time row's room for the Weather
+    /// row's extra cell (shown with it, so the rows' names line up).
     pub weather_row: WidgetId,
-    pub weather_name: WidgetId,
+    pub time_name: WidgetId,
+    pub sky_name: WidgetId,
+    pub time_room: Option<WidgetId>,
+    /// The Time row's icons, then the Weather row's.
     pub cells: Vec<WeatherCell>,
     pub info: WidgetId,
     pub number: WidgetId,
@@ -388,6 +405,96 @@ fn button(
     (i, t)
 }
 
+/// A time or weather icon's box.
+const CELL_W: f64 = 2.5 * EM;
+const CELL_H: f64 = 2.6 * EM;
+
+/// A row of the top bar for the part `part`: its label, its pick's name, the previous key, an icon per pick of the
+/// part and the next key, right aligned in `rows`. Its cells go on `cells`; gives the name's widget and (the Time
+/// row) a cell's room before its icons, collapsed until the Weather row shows one cell more.
+fn pick_row(
+    cx: &mut Cx<'_>,
+    rows: WidgetId,
+    part: Part,
+    prev: (&'static str, &'static str),
+    next: (&'static str, &'static str),
+    cells: &mut Vec<WeatherCell>,
+    glyphs: &mut Vec<Glyph>,
+) -> (WidgetId, Option<WidgetId>) {
+    let row = panel(cx, "HorizontalBox", "WeatherRow");
+    cx.view.tree_mut().widget_mut(row).h_align = HAlign::Right;
+    let word = if part == Part::Time { words::TIME_WORD } else { words::WEATHER_WORD };
+    let label = text(cx, "WeatherLabel", word, FACE, 0.86 * EM, 0.14, alpha(col(WHITE), 0.5));
+    {
+        let x = cx.view.tree_mut().widget_mut(label);
+        x.pad = Margin { r: 0.7 * 0.86 * EM, ..Margin::default() };
+        // (the longer label's width kept, so the two rows' names line up)
+        x.min_text_w = 4.6 * EM;
+    }
+    add(cx, row, label);
+    let name = text(cx, "WeatherName", "", FACE, 0.86 * EM, 0.14, alpha(col(WHITE), 0.92));
+    {
+        let x = cx.view.tree_mut().widget_mut(name);
+        x.pad = Margin { r: 1.1 * 0.86 * EM, ..Margin::default() };
+        // (the longest name's width kept, so the icons do not move with the name)
+        x.min_text_w = 4.6 * EM;
+    }
+    add(cx, row, name);
+    let room = (part == Part::Time).then(|| {
+        let room = panel(cx, "SizeBox", "WeatherRoom");
+        let x = cx.view.tree_mut().widget_mut(room);
+        x.w_override = CELL_W;
+        x.h_override = CELL_H;
+        x.vis = Vis::Collapsed;
+        add(cx, row, room);
+        room
+    });
+    let prev = glyph(cx, prev.0, prev.1, EM);
+    cx.view.tree_mut().widget_mut(prev.root).pad = Margin { r: 0.5 * EM, ..Margin::default() };
+    add(cx, row, prev.root);
+    glyphs.push(prev);
+    let icons: Vec<&str> = match part {
+        Part::Time => TimePick::ALL.iter().map(|&p| time_icon(p)).collect(),
+        Part::Sky => SkyPick::ALL.iter().map(|&p| sky_icon(p)).collect(),
+    };
+    for (k, tex) in icons.into_iter().enumerate() {
+        let cell = panel(cx, "SizeBox", "WeatherCell");
+        {
+            let x = cx.view.tree_mut().widget_mut(cell);
+            x.w_override = CELL_W;
+            x.h_override = CELL_H;
+        }
+        let o = panel(cx, "Overlay", "WeatherCellOverlay");
+        add(cx, cell, o);
+        let ic = picture(cx, "WeatherIcon", Some(tex), [1.42 * EM, 1.42 * EM], col(WHITE));
+        {
+            let x = cx.view.tree_mut().widget_mut(ic);
+            x.h_align = HAlign::Center;
+            x.v_align = VAlign::Center;
+        }
+        add(cx, o, ic);
+        let mark = flat(cx, "WeatherMark", [1.1 * EM, 0.16 * EM], col(ORANGE));
+        {
+            let x = cx.view.tree_mut().widget_mut(mark);
+            x.h_align = HAlign::Center;
+            x.v_align = VAlign::Bottom;
+            x.pad = Margin { b: 0.18 * EM, ..Margin::default() };
+            x.transform.shear = [-20.0, 0.0];
+            x.transform.scale = [0.0, 1.0];
+        }
+        add(cx, o, mark);
+        let i = interactor(cx, o, false);
+        add(cx, row, cell);
+        cells.push(WeatherCell { part, k, root: cell, icon: ic, mark, interactor: i });
+    }
+    let next = glyph(cx, next.0, next.1, EM);
+    cx.view.tree_mut().widget_mut(next.root).pad = Margin { l: 0.5 * EM, ..Margin::default() };
+    add(cx, row, next.root);
+    glyphs.push(next);
+    add(cx, rows, row);
+    (name, room)
+}
+
 /// The screen's widgets on its root `root` for `cards` cards (the Random card first) of the textures `textures`
 /// and a place of at most `tabs` layouts; `multi`: the picks tick (the Accept hint shows).
 pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], tabs: usize, multi: bool) -> Ui {
@@ -436,59 +543,29 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
     add(cx, top, rules);
     add(cx, root, top);
 
-    // the weather row: its name, the previous key, the eight icons, the next key
-    let weather_row = panel(cx, "HorizontalBox", "WeatherRow");
-    on_canvas(cx, weather_row, [1.0, 0.0], [1.0, 0.5], [-2.8 * EM, 2.3 * EM]);
-    let label = text(cx, "WeatherLabel", words::WEATHER_WORD, FACE, 0.86 * EM, 0.14, alpha(col(WHITE), 0.5));
-    cx.view.tree_mut().widget_mut(label).pad = Margin { r: 0.7 * 0.86 * EM, ..Margin::default() };
-    add(cx, weather_row, label);
-    let weather_name = text(cx, "WeatherName", "", FACE, 0.86 * EM, 0.14, alpha(col(WHITE), 0.92));
-    {
-        let x = cx.view.tree_mut().widget_mut(weather_name);
-        x.pad = Margin { r: 1.1 * 0.86 * EM, ..Margin::default() };
-        // (the longest name's width kept, so the icons do not move with the name)
-        x.min_text_w = 4.6 * EM;
-    }
-    add(cx, weather_row, weather_name);
-    let prev = glyph(cx, "Q", "Gamepad_LeftShoulder", EM);
-    cx.view.tree_mut().widget_mut(prev.root).pad = Margin { r: 0.5 * EM, ..Margin::default() };
-    add(cx, weather_row, prev.root);
-    glyphs.push(prev);
+    // the time and weather rows, each its name, the previous key, its icons and the next key; the rows right aligned
+    // under one another, the first beside the top bar
+    let weather_row = panel(cx, "VerticalBox", "WeatherRows");
+    on_canvas(cx, weather_row, [1.0, 0.0], [1.0, 0.0], [-2.8 * EM, 2.3 * EM - CELL_H / 2.0]);
     let mut cells = Vec::new();
-    for pick in Weather::ALL {
-        let cell = panel(cx, "SizeBox", "WeatherCell");
-        {
-            let x = cx.view.tree_mut().widget_mut(cell);
-            x.w_override = 2.5 * EM;
-            x.h_override = 2.6 * EM;
-        }
-        let o = panel(cx, "Overlay", "WeatherCellOverlay");
-        add(cx, cell, o);
-        let ic = picture(cx, "WeatherIcon", Some(&icon(pick)), [1.42 * EM, 1.42 * EM], col(WHITE));
-        {
-            let x = cx.view.tree_mut().widget_mut(ic);
-            x.h_align = HAlign::Center;
-            x.v_align = VAlign::Center;
-        }
-        add(cx, o, ic);
-        let mark = flat(cx, "WeatherMark", [1.1 * EM, 0.16 * EM], col(ORANGE));
-        {
-            let x = cx.view.tree_mut().widget_mut(mark);
-            x.h_align = HAlign::Center;
-            x.v_align = VAlign::Bottom;
-            x.pad = Margin { b: 0.18 * EM, ..Margin::default() };
-            x.transform.shear = [-20.0, 0.0];
-            x.transform.scale = [0.0, 1.0];
-        }
-        add(cx, o, mark);
-        let i = interactor(cx, o, false);
-        add(cx, weather_row, cell);
-        cells.push(WeatherCell { pick, icon: ic, mark, interactor: i });
-    }
-    let next = glyph(cx, "E", "Gamepad_RightShoulder", EM);
-    cx.view.tree_mut().widget_mut(next.root).pad = Margin { l: 0.5 * EM, ..Margin::default() };
-    add(cx, weather_row, next.root);
-    glyphs.push(next);
+    let (time_name, time_room) = pick_row(
+        cx,
+        weather_row,
+        Part::Time,
+        ("Q", "Gamepad_LeftShoulder"),
+        ("E", "Gamepad_RightShoulder"),
+        &mut cells,
+        &mut glyphs,
+    );
+    let (sky_name, _) = pick_row(
+        cx,
+        weather_row,
+        Part::Sky,
+        ("H", "Gamepad_LeftTrigger"),
+        ("J", "Gamepad_RightTrigger"),
+        &mut cells,
+        &mut glyphs,
+    );
     add(cx, root, weather_row);
 
     // the stage's block: its number, name, players and layouts
@@ -608,8 +685,13 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
                 x.transform.angle = 180.0;
             }
             add(cx, clip, over);
-            let f =
-                picture(cx, "RandomFace", Some(&icon(Weather::Random)), [1.6 * EM, 1.6 * EM], alpha(col(WHITE), 0.8));
+            let f = picture(
+                cx,
+                "RandomFace",
+                Some(time_icon(TimePick::Random)),
+                [1.6 * EM, 1.6 * EM],
+                alpha(col(WHITE), 0.8),
+            );
             {
                 let x = cx.view.tree_mut().widget_mut(f);
                 x.h_align = HAlign::Center;
@@ -677,7 +759,8 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
     let hints = panel(cx, "HorizontalBox", "Hints");
     on_canvas(cx, hints, [0.0, 1.0], [0.0, 1.0], [3.0 * HINT, -0.95 * HINT]);
     hint(cx, hints, &[("A", "Gamepad_DPad_Left"), ("D", "Gamepad_DPad_Right")], words::STAGE_WORD, &mut glyphs);
-    hint(cx, hints, &[("Q", "Gamepad_LeftShoulder"), ("E", "Gamepad_RightShoulder")], words::WEATHER_WORD, &mut glyphs);
+    hint(cx, hints, &[("Q", "Gamepad_LeftShoulder"), ("E", "Gamepad_RightShoulder")], words::TIME_WORD, &mut glyphs);
+    hint(cx, hints, &[("H", "Gamepad_LeftTrigger"), ("J", "Gamepad_RightTrigger")], words::WEATHER_WORD, &mut glyphs);
     hint(cx, hints, &[("Tab", "Gamepad_FaceButton_Top")], words::LAYOUT_WORD, &mut glyphs);
     add(cx, root, hints);
     let hint_right = panel(cx, "HorizontalBox", "HintsRight");
@@ -709,7 +792,9 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
         rules_bar,
         rules,
         weather_row,
-        weather_name,
+        time_name,
+        sky_name,
+        time_room,
         cells,
         info,
         number,

@@ -4,7 +4,7 @@
 
 use mvs_protocol::weather::Weather;
 use mvs_render::Renderer;
-use mvs_render::weather::{WeatherAt, WeatherKind};
+use mvs_render::weather::{Precip, TimeOfDay, WeatherAt, WeatherKind};
 use mvs_settings::WeatherSettings;
 
 use crate::app::MatchKind;
@@ -27,7 +27,7 @@ pub fn pick_of(kind: &MatchKind, settings: &WeatherSettings, stage_key: &str) ->
         | MatchKind::Arcade
         | MatchKind::Online { .. }
         | MatchKind::Tutorial
-        | MatchKind::Playback { .. } => Weather::Default,
+        | MatchKind::Playback { .. } => Weather::DEFAULT,
     }
 }
 
@@ -44,10 +44,12 @@ pub fn fade(time: f64) -> f32 {
     (time / FADE_IN).clamp(0.0, 1.0) as f32
 }
 
-/// The look a match draws, and whether it is loaded on the renderer.
+/// The weather a match draws (its time of day, its fall, either or both), and whether its looks are loaded on the
+/// renderer.
 #[derive(Debug)]
 pub struct MatchWeather {
-    pub kind: WeatherKind,
+    pub time: Option<TimeOfDay>,
+    pub precip: Option<Precip>,
     /// `mvs_ui::menu::weather::weather_seed` of the World's seed.
     pub seed: u32,
     /// The stage key the look is placed for.
@@ -58,28 +60,34 @@ pub struct MatchWeather {
 }
 
 impl MatchWeather {
-    /// The look `pick` comes to on `stage_key` in a match of the World seed `seed`; None where it comes to none.
+    /// The weather `pick` comes to on `stage_key` in a match of the World seed `seed`; None where it comes to none.
     /// Logged once.
     pub fn resolve(pick: Weather, stage_key: &str, seed: i32) -> Option<MatchWeather> {
         let seed = mvs_ui::menu::weather::weather_seed(seed);
-        let kind = mvs_ui::menu::weather::resolve(pick, stage_key, seed);
-        match kind {
-            Some(k) => eprintln!("mvs: weather {} on {stage_key}: {}", pick.id(), k.name()),
-            None if !pick.is_default() => {
-                eprintln!("mvs: weather {} on {stage_key}: none (the stage takes no such look)", pick.id())
-            }
-            None => {}
+        let (time, precip) = mvs_ui::menu::weather::resolve(pick, stage_key, seed);
+        let name = |k: Option<WeatherKind>| k.map_or("none", WeatherKind::name);
+        if time.is_some() || precip.is_some() || !pick.is_default() {
+            let (t, p) = (name(time.map(TimeOfDay::kind)), name(precip.map(Precip::kind)));
+            eprintln!("mvs: weather {} on {stage_key}: time {t}, sky {p}", pick.name());
         }
-        kind.map(|kind| MatchWeather { kind, seed, stage: stage_key.to_owned(), loaded: false, failed: false })
+        (time.is_some() || precip.is_some()).then(|| MatchWeather {
+            time,
+            precip,
+            seed,
+            stage: stage_key.to_owned(),
+            loaded: false,
+            failed: false,
+        })
     }
 
-    /// The look loaded on `r` (once; a failed load is logged and not tried again). False while it is not loaded.
+    /// Its looks loaded on `r` (once; a failed load is logged and not tried again). False while they are not loaded.
     pub fn load(&mut self, r: &mut Renderer) -> bool {
         if !self.loaded && !self.failed {
-            match r.load_weather(self.kind, &self.stage) {
+            let mut looks = self.at(0, 0.0).kinds();
+            match looks.try_for_each(|k| r.load_weather(k, &self.stage).map_err(|e| (k, e))) {
                 Ok(()) => self.loaded = true,
-                Err(e) => {
-                    eprintln!("mvs: the weather {}: {e}", self.kind.name());
+                Err((k, e)) => {
+                    eprintln!("mvs: the weather {}: {e}", k.name());
                     self.failed = true;
                 }
             }
@@ -90,26 +98,28 @@ impl MatchWeather {
     /// The weather drawn at the World's `tick` and the step's `alpha`.
     pub fn at(&self, tick: i32, alpha: f32) -> WeatherAt {
         let time = clock(tick, alpha);
-        WeatherAt { kind: self.kind, time: time as f32, seed: self.seed, fade: fade(time) }
+        WeatherAt { time: self.time, precip: self.precip, clock: time as f32, seed: self.seed, fade: fade(time) }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mvs_protocol::weather::{SkyPick, TimePick};
 
     #[test]
     fn the_player_picked_stage_takes_its_pick() {
         let mut s = WeatherSettings::default();
-        s.set("m011", Weather::Rain);
+        let rain = Weather::new(TimePick::Night, SkyPick::Rain);
+        s.set("m011", rain);
         let picked = [
             MatchKind::Lab { carry: None },
             MatchKind::LocalPlay,
             MatchKind::Waves { variant: mvs_sim::setup::WavesVariant::Endless },
         ];
         for k in &picked {
-            assert_eq!(pick_of(k, &s, "m011"), Weather::Rain, "{k:?}");
-            assert_eq!(pick_of(k, &s, "m009"), Weather::Default, "{k:?}");
+            assert_eq!(pick_of(k, &s, "m011"), rain, "{k:?}");
+            assert_eq!(pick_of(k, &s, "m009"), Weather::DEFAULT, "{k:?}");
         }
         let unpicked = [
             MatchKind::Default,
@@ -119,7 +129,7 @@ mod tests {
             MatchKind::Tutorial,
         ];
         for k in &unpicked {
-            assert_eq!(pick_of(k, &s, "m011"), Weather::Default, "{k:?}");
+            assert_eq!(pick_of(k, &s, "m011"), Weather::DEFAULT, "{k:?}");
         }
     }
 
@@ -135,16 +145,31 @@ mod tests {
         assert!((fade(0.75) - 0.5).abs() < 1e-6);
         assert_eq!(fade(clock(91, 1.0)), 1.0);
         assert_eq!(fade(100.0), 1.0);
-        let w = MatchWeather { kind: WeatherKind::Rain, seed: 7, stage: "m011".into(), loaded: false, failed: false };
+        let w = MatchWeather {
+            time: Some(TimeOfDay::Night),
+            precip: Some(Precip::Rain),
+            seed: 7,
+            stage: "m011".into(),
+            loaded: false,
+            failed: false,
+        };
         assert_eq!(w.at(120, 0.25), w.at(120, 0.25));
         assert_eq!(w.at(120, 0.25).seed, 7);
     }
 
     #[test]
     fn a_pick_resolves_on_the_stage_and_seed() {
-        assert!(MatchWeather::resolve(Weather::Default, "m011", 3).is_none());
-        let a = MatchWeather::resolve(Weather::Random, "m011", 3).map(|w| w.kind);
-        assert_eq!(a, MatchWeather::resolve(Weather::Random, "m011", 3).map(|w| w.kind));
-        assert_eq!(MatchWeather::resolve(Weather::Snow, "m011", 3).map(|w| w.kind), Some(WeatherKind::Snow));
+        assert!(MatchWeather::resolve(Weather::DEFAULT, "m011", 3).is_none());
+        let pair = |w: MatchWeather| (w.time, w.precip);
+        let random = Weather::new(TimePick::Random, SkyPick::Random);
+        let a = MatchWeather::resolve(random, "m011", 3).map(pair);
+        assert_eq!(a, MatchWeather::resolve(random, "m011", 3).map(pair));
+        let snow = Weather::new(TimePick::Default, SkyPick::Snow);
+        assert_eq!(MatchWeather::resolve(snow, "m011", 3).map(pair), Some((None, Some(Precip::Snow))));
+        let night = Weather::new(TimePick::Night, SkyPick::Clear);
+        assert_eq!(MatchWeather::resolve(night, "m011", 3).map(pair), Some((Some(TimeOfDay::Night), None)));
+        let both = Weather::new(TimePick::Night, SkyPick::Rain);
+        let want = Some((Some(TimeOfDay::Night), Some(Precip::Rain)));
+        assert_eq!(MatchWeather::resolve(both, "m011", 3).map(pair), want);
     }
 }

@@ -479,7 +479,7 @@ impl Default for LobbyRules {
             num_ringouts_for_win: 4,
             allow_hazards: true,
             enabled_maps: vec!["map_m011_largenoplat".to_string()],
-            map_weathers: vec![Weather::Default],
+            map_weathers: vec![Weather::DEFAULT],
             leader_id: String::new(),
             teams: [Vec::new(), Vec::new()],
             spectators: Vec::new(),
@@ -546,7 +546,7 @@ impl LobbyRules {
         self.allow_hazards = d.allow_hazards;
         self.enabled_maps = d.enabled_maps.clone();
         self.map_weathers = d.map_weathers.clone();
-        self.map_weathers.resize(self.enabled_maps.len(), Weather::Default);
+        self.map_weathers.resize(self.enabled_maps.len(), Weather::DEFAULT);
         self.leader_id = d.leader_id.clone();
         let mut teams = d.teams.iter().cloned();
         self.teams = [teams.next().unwrap_or_default(), teams.next().unwrap_or_default()];
@@ -960,6 +960,15 @@ impl LobbyRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::weather::{SkyPick, TimePick};
+
+    /// A pick of a sky alone, of a time alone.
+    fn sky(s: SkyPick) -> Weather {
+        Weather::new(TimePick::Default, s)
+    }
+    fn time(t: TimePick) -> Weather {
+        Weather::new(t, SkyPick::Default)
+    }
 
     fn lobby() -> LobbyRules {
         let mut r = LobbyRules::new();
@@ -1417,27 +1426,30 @@ mod tests {
     #[test]
     fn the_weathers_stay_in_step_with_the_maps() {
         let mut r = lobby();
-        assert_eq!(r.map_weathers, vec![Weather::Default], "the first map's");
-        r.set_maps_with(&["a".into(), "b".into(), "a".into()], &[Weather::Rain, Weather::Snow, Weather::Night]);
+        assert_eq!(r.map_weathers, vec![Weather::DEFAULT], "the first map's");
+        r.set_maps_with(
+            &["a".into(), "b".into(), "a".into()],
+            &[sky(SkyPick::Rain), sky(SkyPick::Snow), time(TimePick::Night)],
+        );
         assert_eq!(
             (r.enabled_maps.clone(), r.map_weathers.clone()),
-            (vec!["a".into(), "b".into()], vec![Weather::Rain, Weather::Snow])
+            (vec!["a".into(), "b".into()], vec![sky(SkyPick::Rain), sky(SkyPick::Snow)])
         );
         // (a map that stays keeps its pick, a new one is Default)
         r.set_maps(&["c".into(), "b".into()]);
-        assert_eq!(r.map_weathers, vec![Weather::Default, Weather::Snow]);
-        assert_eq!((r.weather_of("b"), r.weather_of("a")), (Weather::Snow, Weather::Default));
+        assert_eq!(r.map_weathers, vec![Weather::DEFAULT, sky(SkyPick::Snow)]);
+        assert_eq!((r.weather_of("b"), r.weather_of("a")), (sky(SkyPick::Snow), Weather::DEFAULT));
         // (a short list: the rest keep theirs)
-        r.set_maps_with(&["b".into(), "c".into()], &[Weather::Random]);
-        assert_eq!(r.map_weathers, vec![Weather::Random, Weather::Default]);
+        r.set_maps_with(&["b".into(), "c".into()], &[Weather::new(TimePick::Random, SkyPick::Random)]);
+        assert_eq!(r.map_weathers, vec![Weather::new(TimePick::Random, SkyPick::Random), Weather::DEFAULT]);
         let mut d = r.data();
         let mut back = LobbyRules::new();
         back.load(&d);
-        assert_eq!(back.weather_of("b"), Weather::Random);
+        assert_eq!(back.weather_of("b"), Weather::new(TimePick::Random, SkyPick::Random));
         // (a short list on the wire: Default for the rest)
         d.map_weathers.clear();
         back.load(&d);
-        assert_eq!(back.map_weathers, vec![Weather::Default, Weather::Default]);
+        assert_eq!(back.map_weathers, vec![Weather::DEFAULT, Weather::DEFAULT]);
     }
 
     #[test]
@@ -1448,9 +1460,9 @@ mod tests {
         let d: LobbyData = serde_json::from_value(v).unwrap();
         let mut r = LobbyRules::new();
         r.load(&d);
-        assert_eq!(r.map_weathers, vec![Weather::Default, Weather::Default]);
-        r.set_maps_with(&["a".into()], &[Weather::Sunset]);
+        assert_eq!(r.map_weathers, vec![Weather::DEFAULT, Weather::DEFAULT]);
+        r.set_maps_with(&["a".into()], &[time(TimePick::Sunset)]);
         let v = serde_json::to_value(r.data()).unwrap();
-        assert_eq!(v["mapWeathers"], serde_json::json!(["sunset"]));
+        assert_eq!(v["mapWeathers"], serde_json::json!([{"time": "sunset", "sky": "default"}]));
     }
 }

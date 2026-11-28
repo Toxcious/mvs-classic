@@ -3,6 +3,7 @@
 //! fighter walking under it (the shared footstep and a landing, each with the weather's step layer) and one hit,
 //! heard from the match camera's place (70 m in front of the fighters, the default camera arm).
 //!
+//! `<kind>` is a time of day (`day`, `sunset`, `night`), a fall (`rain`, `thunder`, `snow`) or a pair (`night+rain`).
 //! `cargo run --profile trace -p mvs-app --example weather_wav -- <out dir> <kind> [--indoor] [--secs s]
 //! [--seed n] [--fade-in s] [--stage-bed <event>]`: `<kind>_bed.wav` (the bed and the claps), `<kind>_walk.wav` (the steps and
 //! their layer alone) and `<kind>_mix.wav` (everything, under a stage's own bed with `--stage-bed`), each from the
@@ -15,7 +16,7 @@ use std::sync::Arc;
 use mvs_app::audio::weather::{Frame, Level, SOUNDS, WeatherSound};
 use mvs_audio::tape::post::{Call, Line};
 use mvs_audio::{Audio, Backend, QUANTUM, RATE};
-use mvs_render::weather::{WeatherAt, WeatherKind, strikes};
+use mvs_render::weather::{Precip, TimeOfDay, WeatherAt, strikes};
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -31,7 +32,8 @@ const LAND_EV: &str = "sfx_shared_foley_medium_land_material";
 const HIT_EV: &str = "sfx_cha_shaggy_generic_hit";
 
 struct Opts {
-    kind: WeatherKind,
+    time: Option<TimeOfDay>,
+    precip: Option<Precip>,
     indoor: bool,
     secs: f32,
     seed: u32,
@@ -51,14 +53,15 @@ fn main() -> Res<()> {
     let usage =
         "usage: weather_wav <out dir> <kind> [--indoor] [--secs s] [--seed n] [--fade-in s] [--stage-bed <event>]";
     let [dir, kind, rest @ ..] = &args[..] else { return Err(usage.into()) };
-    let mut o = Opts {
-        kind: WeatherKind::of_name(kind).ok_or("no such weather")?,
-        indoor: false,
-        secs: 30.0,
-        seed: 1,
-        fade_in: 2.0,
-        stage_bed: None,
-    };
+    let (mut time, mut precip) = (None, None);
+    for part in kind.split('+') {
+        match (TimeOfDay::of_name(part), Precip::of_name(part)) {
+            (Some(t), _) if time.is_none() => time = Some(t),
+            (_, Some(p)) if precip.is_none() => precip = Some(p),
+            _ => return Err(format!("{part}: no such weather (or a second time or fall)").into()),
+        }
+    }
+    let mut o = Opts { time, precip, indoor: false, secs: 30.0, seed: 1, fade_in: 2.0, stage_bed: None };
     let mut rest = rest.iter();
     while let Some(a) = rest.next() {
         let mut value = || rest.next().ok_or(format!("{a}: no value"));
@@ -71,13 +74,14 @@ fn main() -> Res<()> {
             _ => return Err(format!("{a}: no such flag\n{usage}").into()),
         }
     }
-    if o.kind == WeatherKind::Thunder && (0..300).all(|k| strikes(o.seed, k as f32 * 0.5) == [None, None]) {
+    if o.precip == Some(Precip::Thunder) && (0..300).all(|k| strikes(o.seed, k as f32 * 0.5) == [None, None]) {
         return Err("the strikes' schedule gives no strike (mvs_render::weather::strikes is a stub)".into());
     }
     let dir = Path::new(dir);
     std::fs::create_dir_all(dir)?;
     let store = Arc::new(mvs_store::Store::open(mvs_store::dev_store_dir())?);
-    let tag = format!("{}{}", o.kind.name(), if o.indoor { "_indoor" } else { "" });
+    let names: Vec<&str> = o.time.map(TimeOfDay::name).into_iter().chain(o.precip.map(Precip::name)).collect();
+    let tag = format!("{}{}", names.join("_"), if o.indoor { "_indoor" } else { "" });
     for (part, name) in [(Part::Bed, "bed"), (Part::Walk, "walk"), (Part::Mix, "mix")] {
         let (buf, claps) = render(&store, &o, part)?;
         let path = dir.join(format!("{tag}_{name}.wav"));
@@ -170,8 +174,9 @@ fn render(store: &Arc<mvs_store::Store>, o: &Opts, part: Part) -> Res<(Vec<f32>,
         let t = n as f32 / 60.0;
         let mut out = Vec::new();
         let at = WeatherAt {
-            kind: o.kind,
-            time: t,
+            time: o.time,
+            precip: o.precip,
+            clock: t,
             seed: o.seed,
             fade: if o.fade_in > 0.0 { (t / o.fade_in).min(1.0) } else { 1.0 },
         };

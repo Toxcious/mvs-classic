@@ -370,10 +370,16 @@ mod tests {
         };
         let t = r#"{"seed":1,"setup":0,"slot":0,"usernames":[],"map":"map_a"}"#;
         assert_eq!(serde_json::to_string(&start(None)).unwrap(), t);
-        assert_eq!(serde_json::to_string(&start(Some(Weather::Default))).unwrap(), t);
-        let rain = serde_json::to_string(&start(Some(Weather::Rain))).unwrap();
-        assert_eq!(rain, r#"{"seed":1,"setup":0,"slot":0,"usernames":[],"map":"map_a","weather":"rain"}"#);
-        assert_eq!(serde_json::from_str::<MatchStartMsg<u8>>(&rain).unwrap(), start(Some(Weather::Rain)));
+        assert_eq!(serde_json::to_string(&start(Some(Weather::DEFAULT))).unwrap(), t);
+        let rain = serde_json::to_string(&start(Some(Weather::of_name("night+rain").unwrap()))).unwrap();
+        assert_eq!(
+            rain,
+            r#"{"seed":1,"setup":0,"slot":0,"usernames":[],"map":"map_a","weather":{"time":"night","sky":"rain"}}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<MatchStartMsg<u8>>(&rain).unwrap(),
+            start(Some(Weather::of_name("night+rain").unwrap()))
+        );
         // (an older core's start: no weather)
         assert_eq!(serde_json::from_str::<MatchStartMsg<u8>>(t).unwrap().weather, None);
     }

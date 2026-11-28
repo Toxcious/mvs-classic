@@ -1625,7 +1625,7 @@ impl OnlineHub {
                 map,
                 local,
                 perks,
-                weather: mvs_protocol::weather::Weather::Default,
+                weather: mvs_protocol::weather::Weather::DEFAULT,
                 watcher: None,
             },
             queue: Some(mode),

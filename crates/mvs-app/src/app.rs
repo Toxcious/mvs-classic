@@ -473,7 +473,7 @@ impl MatchStart {
             prepared: None,
             lab_ahead: None,
             layout: None,
-            weather: mvs_protocol::weather::Weather::Default,
+            weather: mvs_protocol::weather::Weather::DEFAULT,
         }
     }
 

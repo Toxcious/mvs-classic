@@ -943,7 +943,7 @@ mod tests {
             map: "map_check".into(),
             local: false,
             perks: Vec::new(),
-            weather: mvs_protocol::weather::Weather::Default,
+            weather: mvs_protocol::weather::Weather::DEFAULT,
             watcher: None,
         };
         let mut base = ReportBase::of(&started);

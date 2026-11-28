@@ -19,8 +19,9 @@
 //!                        and view)
 //!   [--test-3d]   (dev: with `--play` too: the 3D movement feel test, see docs/development.md)
 //!   [--swim-test <key>[,<key>]]   (dev: a Flood match of these fighters with scripted inputs, to picture the swim pose)
-//!   [--weather <pick>]   (dev: with `--play` too: every match, a replay's too, takes this weather pick: default,
-//!   sunny, sunset, night, rain, thunder, snow or random)
+//!   [--weather <pick>]   (dev: with `--play` too: every match, a replay's too, takes this weather pick:
+//!   <time>+<sky> (time default, day, sunset, night or random; sky default, clear, rain, thunder, snow or random),
+//!   or one part alone (`night`, `snow`))
 //!   [--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]
 //!   [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>]
 //!   [--online-desync-at <tick>] [--feed <trace match>]]
@@ -402,7 +403,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--weather" => {
                 let v = it.next().ok_or("--weather: no value")?;
-                let pick = mvs_protocol::weather::Weather::ALL.into_iter().find(|w| w.id() == v);
+                let pick = mvs_protocol::weather::Weather::of_name(&v);
                 a.weather = Some(pick.ok_or_else(|| format!("--weather: {v} is no weather pick"))?);
             }
             "--free-cam" => {

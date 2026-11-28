@@ -685,10 +685,13 @@ mod tests {
         let mut l = LocalLobby::new("Me");
         l.start();
         l.take_events(&mut zero());
-        l.set_maps_with(&["map_a".into(), "map_b".into()], &[Weather::Rain, Weather::Night]);
+        l.set_maps_with(
+            &["map_a".into(), "map_b".into()],
+            &[Weather::of_name("rain").unwrap(), Weather::of_name("night").unwrap()],
+        );
         let ev = l.take_events(&mut zero());
         assert_eq!(ev, [LobbyEvent::EnabledMapsUpdated(vec!["map_a".into(), "map_b".into()])]);
         l.set_maps(&["map_b".into()]);
-        assert_eq!(l.rules.map_weathers, [Weather::Night], "a map that stays keeps its pick");
+        assert_eq!(l.rules.map_weathers, [Weather::of_name("night").unwrap()], "a map that stays keeps its pick");
     }
 }

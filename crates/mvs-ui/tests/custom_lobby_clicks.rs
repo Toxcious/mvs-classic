@@ -7,7 +7,7 @@ use std::sync::Arc;
 use mvs_protocol::lobby_rules::{LobbyData, LobbyPlayer, LobbyRules, LobbyStyle};
 use mvs_protocol::messages::{ClientMessage, ServerMessage};
 use mvs_protocol::online::{PmBegin, PmKind};
-use mvs_protocol::weather::Weather;
+use mvs_protocol::weather::{SkyPick, TimePick, Weather};
 use mvs_settings::Settings;
 use mvs_ui::Bundle;
 use mvs_ui::bindings::Bindings;
@@ -622,9 +622,10 @@ fn the_stage_select_screen_ticks_the_lobbys_rotation() {
     l.click_card(1);
     assert_eq!(l.ticked().len(), 1, "a second click unticks");
     let picks = l.ticked();
-    // the picked stage's weather: the focus on its card, E the next weather it takes
+    // the picked stage's time and weather: the focus on its card, E the next time it takes, J the next weather
     l.key("D");
     l.key("E");
+    l.key("J");
     let want: Vec<(String, Weather)> = picks
         .iter()
         .map(|m| {
@@ -632,7 +633,7 @@ fn the_stage_select_screen_ticks_the_lobbys_rotation() {
             (m.clone(), l.env.prefs.weather.of(&stage))
         })
         .collect();
-    assert!(want.iter().all(|(_, w)| *w != Weather::Default), "E picked a weather: {want:?}");
+    assert!(want.iter().all(|(_, w)| w.time != TimePick::Default && w.sky != SkyPick::Default), "{want:?}");
     let _ = l.maps_sent();
     l.key("V");
     l.frames(10, &[]);
@@ -663,7 +664,7 @@ fn escape_leaves_the_rotation_unsaved() {
 
 /// (the port's own) The stage select screen drawn to a PNG for a look (`STAGE_SELECT_SHOT=<file.png> cargo test
 /// --test custom_lobby_clicks -- --ignored draw_the_stage_select`, `STAGE_SELECT_SIZE=<w>x<h>` for another size than
-/// 1920x1080): the lobby's rotation, Sky Arena's layouts in focus, Sunny picked and Snow shown as no stage's.
+/// 1920x1080): the lobby's rotation, Sky Arena's layouts in focus, Day and Rain picked and Snow shown as no stage's.
 #[test]
 #[ignore]
 fn draw_the_stage_select() {
@@ -673,12 +674,12 @@ fn draw_the_stage_select() {
     l.click(b);
     l.frames(30, &[]);
     let m = l.screen.view.manager.get_modal("mapSelector").unwrap();
-    // the focus on the place with the most layouts, its second weather picked, one weather shut
+    // the focus on the place with the most layouts, its second time and weather picked, one weather shut
     let (sky, at, n) = l
         .screen
         .with_cx(&mut l.env.run(), |cx| {
             cx.visit::<StageSelect, _>(m, |s, cx| {
-                s.shut_weathers(cx, &[Weather::Snow]);
+                s.shut_skies(cx, &[SkyPick::Snow]);
                 let b = s.board()?;
                 let sky = (0..b.places.len()).max_by_key(|&i| b.places[i].variants.len())? + 1;
                 Some((sky, b.focus, b.cards()))
@@ -690,6 +691,7 @@ fn draw_the_stage_select() {
         l.key("D");
     }
     l.key("E");
+    l.key("J");
     l.frames(120, &[]);
     let n = l.n;
     l.shot(&out, n);

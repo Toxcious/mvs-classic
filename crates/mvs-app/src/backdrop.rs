@@ -12,7 +12,7 @@ use mvs_render::gpu::Texture;
 use mvs_render::scenery::level_emitters;
 use mvs_render::stage::{StageJob, StagePrep, stage_key};
 use mvs_render::warm::{WarmJob, WarmLists, WarmMade};
-use mvs_render::weather::{PreviewCam, WeatherAt, WeatherKind};
+use mvs_render::weather::{Precip, PreviewCam, TimeOfDay, WeatherAt, WeatherKind};
 use mvs_ui::menu::scene::{Backdrop, BackdropState};
 use mvs_view::camera::{CameraRig, CameraTarget};
 use mvs_view::{Camera, FrameInput, FrameTime};
@@ -155,8 +155,9 @@ fn mix(mut x: u32) -> u32 {
 }
 
 /// (dev) `--backdrop <map>[,<weather>][@<frame>]`: the backdrop asked for at that frame of the main menu (a scripted
-/// run's frame, else the menu's own from its open; 0 without one), as the stage select screen asks. `none` for the
-/// map asks for none. A name that is no map of the menus is taken as a stage key.
+/// run's frame, else the menu's own from its open; 0 without one), as the stage select screen asks; the weather a
+/// pick's name (`Weather::of_name`: `night+rain`, `snow`). `none` for the map asks for none. A name that is no
+/// map of the menus is taken as a stage key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DevBackdrop {
     pub frame: u32,
@@ -170,9 +171,7 @@ impl DevBackdrop {
             None => (arg, 0),
         };
         let (map, weather) = what.split_once(',').unwrap_or((what, "default"));
-        let weather = mvs_protocol::weather::Weather::ALL
-            .into_iter()
-            .find(|w| w.id() == weather)
+        let weather = mvs_protocol::weather::Weather::of_name(weather)
             .ok_or_else(|| format!("--backdrop: {weather} is no weather"))?;
         if map.is_empty() {
             return Err("--backdrop: no map".to_owned());
@@ -209,8 +208,8 @@ struct Loaded {
     made: WarmMade,
     /// A custom map: the particles' surfaces are the composed stage's, read at the install.
     custom: bool,
-    /// A custom map's own weather (its layout's `weather`).
-    map_weather: Option<String>,
+    /// A custom map's own time and sky (its layout's `time` and `sky`; Default for a beta map).
+    map_own: mvs_protocol::weather::Weather,
 }
 
 struct Job {
@@ -236,8 +235,8 @@ struct Shown {
     acc: f64,
     /// The stage's own sea (a custom map's), drawn calm at its middle level; None on a stage with none.
     sea: Option<mvs_render::flood::FloodAt>,
-    /// A custom map's own weather for the Default pick (its layout's `weather`).
-    map_weather: Option<String>,
+    /// A custom map's own time and sky for the Default picks (its layout's `time` and `sky`).
+    map_own: mvs_protocol::weather::Weather,
     /// The first draw is to come (its time is logged).
     first: bool,
 }
@@ -245,13 +244,13 @@ struct Shown {
 /// The weather drawn on the backdrop.
 #[derive(Debug, Default)]
 struct WeatherShown {
-    /// The look and seed on the stage, None when it draws none.
-    on: Option<(WeatherKind, u32, String)>,
+    /// The time of day and the fall (either or both), the seed and the stage, None when it draws none.
+    on: Option<(Option<TimeOfDay>, Option<Precip>, u32, String)>,
     /// What `on` was worked out from (the pick, the stage, the seed, the switch), so a frame redoes nothing.
     from: Option<(mvs_protocol::weather::Weather, String, u32, bool)>,
     /// Seconds since `on` changed.
     age: f64,
-    /// The look is compiled (a look that failed is logged once and leaves the backdrop's answer None).
+    /// Its looks are compiled (a look that failed is logged once and leaves the backdrop's answer None).
     ready: bool,
     failed: Vec<(WeatherKind, String)>,
 }
@@ -436,8 +435,10 @@ impl BackdropHost {
         let key = stage_key(&ms.stage);
         let lists = WarmLists { meshes: Vec::new(), emitters: fx.player.warm(&[key.as_str()]), decals: Vec::new() };
         let made = warm.run(&lists)?;
-        let map_weather = ms.layout.as_ref().and_then(|l| l.weather.clone());
-        Ok(Loaded { prep, fx, lists, made, custom: ms.layout.is_some(), map_weather })
+        let map_own = ms.layout.as_ref().map_or_else(mvs_protocol::weather::Weather::default, |l| {
+            mvs_ui::menu::weather::map_own(l.time.as_deref(), l.sky.as_deref())
+        });
+        Ok(Loaded { prep, fx, lists, made, custom: ms.layout.is_some(), map_own })
     }
 
     /// A load taken into the stage slot: the last backdrop's scenery ended, the stage set, its scenery begun, the
@@ -446,7 +447,7 @@ impl BackdropHost {
         let loaded = since.elapsed();
         let t0 = std::time::Instant::now();
         self.end(r);
-        let Loaded { prep, mut fx, lists, made, custom, map_weather } = l;
+        let Loaded { prep, mut fx, lists, made, custom, map_own } = l;
         r.set_stage_prepared(prep)?;
         let (key, data) = r.shown_stage().ok_or_else(|| crate::Error::Match("no stage set".into()))?;
         let key = key.to_owned();
@@ -477,7 +478,7 @@ impl BackdropHost {
                 false
             }
         });
-        self.shown = Some(Shown { key, fx, rig, aspect, cam, fit, time: 0.0, acc: 0.0, sea, map_weather, first: true });
+        self.shown = Some(Shown { key, fx, rig, aspect, cam, fit, time: 0.0, acc: 0.0, sea, map_own, first: true });
         self.weather = WeatherShown { failed: std::mem::take(&mut self.weather.failed), ..WeatherShown::default() };
         Ok(())
     }
@@ -509,36 +510,36 @@ impl BackdropHost {
             return;
         };
         let w = &mut self.weather;
-        let pick = mvs_ui::menu::weather::with_map_default(b.weather, s.map_weather.as_deref());
+        let pick = mvs_ui::menu::weather::with_map_default(b.weather, s.map_own);
         let from = (pick, s.key.clone(), self.switch.seed(), ask.effects);
         if w.from.as_ref() != Some(&from) {
             let seed = self.switch.seed();
-            let kind = if ask.effects { mvs_ui::menu::weather::resolve(pick, &s.key, seed) } else { None };
-            let on = kind.map(|k| (k, seed, s.key.clone()));
+            let (time, precip) = mvs_ui::menu::weather::resolve(pick, &s.key, seed);
+            let on = (ask.effects && (time.is_some() || precip.is_some())).then(|| (time, precip, seed, s.key.clone()));
             // The first answer is worked out even when it is none, so a stage with no weather is ready too.
             if on != w.on || w.from.is_none() {
                 w.on = on;
                 w.age = 0.0;
-                w.ready = match kind {
-                    None => true,
-                    Some(k) => match r.load_weather(k, &s.key) {
-                        Ok(()) => true,
-                        Err(e) => {
-                            if !w.failed.contains(&(k, s.key.clone())) {
-                                eprintln!("mvs: the stage select's weather {} on {}: {e}", k.name(), s.key);
-                                w.failed.push((k, s.key.clone()));
-                            }
-                            false
+                let kinds =
+                    w.on.iter().flat_map(|(t, p, ..)| t.map(TimeOfDay::kind).into_iter().chain(p.map(Precip::kind)));
+                w.ready = kinds.collect::<Vec<_>>().into_iter().all(|k| match r.load_weather(k, &s.key) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        if !w.failed.contains(&(k, s.key.clone())) {
+                            eprintln!("mvs: the stage select's weather {} on {}: {e}", k.name(), s.key);
+                            w.failed.push((k, s.key.clone()));
                         }
-                    },
-                };
+                        false
+                    }
+                });
             }
             w.from = Some(from);
         }
         r.weather_at = match &w.on {
-            Some((kind, seed, _)) if w.ready => Some(WeatherAt {
-                kind: *kind,
-                time: WEATHER_START_S + w.age as f32,
+            Some((time, precip, seed, _)) if w.ready => Some(WeatherAt {
+                time: *time,
+                precip: *precip,
+                clock: WEATHER_START_S + w.age as f32,
                 seed: *seed,
                 fade: (w.age / WEATHER_FADE_S).min(1.0) as f32,
             }),
@@ -787,7 +788,7 @@ mod tests {
     use mvs_protocol::weather::Weather;
 
     fn b(map: &str) -> Option<Backdrop> {
-        Some(Backdrop { map: map.into(), weather: Weather::Default })
+        Some(Backdrop { map: map.into(), weather: Weather::DEFAULT })
     }
 
     #[test]
@@ -870,7 +871,10 @@ mod tests {
         let d = DevBackdrop::parse("M011,snow@30").unwrap();
         assert_eq!(
             d,
-            DevBackdrop { frame: 30, backdrop: Some(Backdrop { map: "M011".into(), weather: Weather::Snow }) }
+            DevBackdrop {
+                frame: 30,
+                backdrop: Some(Backdrop { map: "M011".into(), weather: Weather::of_name("snow").unwrap() })
+            }
         );
         assert_eq!(DevBackdrop::parse("batcave").unwrap().backdrop, b("batcave"));
         assert_eq!(DevBackdrop::parse("none@9").unwrap(), DevBackdrop { frame: 9, backdrop: None });
@@ -883,12 +887,12 @@ mod tests {
         let mut s = Switch::new(7);
         s.want(b("a"), 0.0);
         let first = s.seed();
-        s.want(Some(Backdrop { map: "a".into(), weather: Weather::Random }), 0.1);
+        s.want(Some(Backdrop { map: "a".into(), weather: Weather::of_name("random").unwrap() }), 0.1);
         assert_ne!(s.seed(), first);
         // (the weather alone changing keeps the map's wait)
         assert_eq!(s.start(0.26).as_deref(), Some("a"));
         let again = s.seed();
-        s.want(Some(Backdrop { map: "a".into(), weather: Weather::Random }), 0.5);
+        s.want(Some(Backdrop { map: "a".into(), weather: Weather::of_name("random").unwrap() }), 0.5);
         assert_eq!(s.seed(), again, "the same ask is no change");
     }
 }

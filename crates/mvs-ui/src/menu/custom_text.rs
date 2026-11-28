@@ -540,9 +540,10 @@ pub const STATUS_SPECTATING: &str = "Spectating a Match";
 // from the player's text; these are the screen's own words.
 pub const STAGE_SELECT: &str = "Stage Select";
 pub const STAGE_WORD: &str = "Stage";
-/// The pick of a stage's time of day and weather (sunny, sunset, night, rain...): its name on the screen's top bar
-/// and its hint.
-pub const WEATHER_WORD: &str = "Time & Weather";
+/// The two picks of a stage's look, its time of day (day, sunset, night) and its weather (clear, rain, thunder,
+/// snow): each row's name on the screen's top bar and its hint.
+pub const TIME_WORD: &str = "Time";
+pub const WEATHER_WORD: &str = "Weather";
 pub const LAYOUT_WORD: &str = "Layout";
 pub const RANDOM_WORD: &str = "Random";
 pub const SELECT_WORD: &str = "Select";
@@ -555,8 +556,10 @@ pub const CANCEL_WORD: &str = "Cancel";
 /// The Random card's line: a stage drawn at the pick, or (a rotation) every stage ticked.
 pub const RANDOM_META: &str = "Any stage, drawn at the pick";
 pub const RANDOM_META_MULTI: &str = "Tick every stage";
-/// The weathers' names, in `mvs_protocol::weather::Weather::ALL`'s order.
-pub const WEATHERS: [&str; 8] = ["Default", "Sunny", "Sunset", "Night", "Rain", "Thunder", "Snow", "Random"];
+/// The time picks' names, in `mvs_protocol::weather::TimePick::ALL`'s order.
+pub const TIMES: [&str; 5] = ["Default", "Day", "Sunset", "Night", "Random"];
+/// The weather picks' names, in `mvs_protocol::weather::SkyPick::ALL`'s order.
+pub const SKIES: [&str; 6] = ["Default", "Clear", "Rain", "Thunder", "Snow", "Random"];
 /// A stage's layouts on its tabs.
 pub const LAYOUT_STANDARD: &str = "Standard";
 pub const LAYOUT_1V1: &str = "1 vs 1";

@@ -3,10 +3,14 @@
 //! pass (streaks on sheets at many depths, splashes, far haze). Thunder's lightning follows `super::strikes`, so the
 //! look and the thunder's sound share one schedule and every game of a match flashes together.
 //!
+//! Over a time of day (`WeatherAt::time`, drawn first) the rain takes its light: the cloud, the mist and the drops
+//! moonlit at night (its darkening eased where Night's already darkens) and warm at sunset, Rain's cloud glowing
+//! where the sun or the moon sits behind it; with none, the look as it was approved.
+//!
 //! Every look's rows share two places: Params[7].x is the frame's fade (`WeatherAt::fade`, 0 not drawn .. 1 whole:
 //! each pass ends in a lerp from the scene's colour by it) and Params[7].y the weather's seed as a float in 0..1.
 
-use super::{Form, StageWeather, WeatherAt, WeatherKind};
+use super::{Form, StageWeather, TimeOfDay, WeatherAt, WeatherKind};
 
 const SHADER: &str = include_str!("../look/weather_rain.hlsl");
 
@@ -95,17 +99,17 @@ pub(super) fn off(kind: WeatherKind, stage_key: &str) -> bool {
     }
 }
 
-/// Its Params rows of `at` on the stage `stage_key` (`row` its weather row).
-pub(super) fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32; 4]; 8] {
+/// Its Params rows of the look `kind` (Rain or Thunder) of `at` on the stage `stage_key` (`row` its weather row).
+pub(super) fn rows(kind: WeatherKind, at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32; 4]; 8] {
     let p = place(stage_key, row.indoor);
-    let thunder = at.kind == WeatherKind::Thunder;
+    let thunder = kind == WeatherKind::Thunder;
     let (rain, mist, mist_in, sky, dark_in) = if thunder {
         (THUNDER, THUNDER_MIST, THUNDER_MIST_INDOORS, THUNDER_SKY, THUNDER_DARK_INDOORS)
     } else {
         (RAIN, RAIN_MIST, RAIN_MIST_INDOORS, RAIN_SKY, RAIN_DARK_INDOORS)
     };
     let mut rows = [[0.0f32; 4]; 8];
-    rows[0] = [rain[0], rain[1], 0.0, p.sheet];
+    rows[0] = [rain[0], rain[1], TimeOfDay::code(at.time), p.sheet];
     rows[1] = [p.mist_top[usize::from(thunder)], if row.indoor { mist_in } else { mist[0] }, mist[1], mist[2]];
     rows[2] = sky;
     rows[3] = [0.0, 0.0, 0.0, p.bolt];
@@ -117,15 +121,16 @@ pub(super) fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32
     rows[6] = NO_STRIKE;
     if thunder {
         rows[3][0] = LIGHTNING;
-        for (k, s) in super::strikes(at.seed, at.time).into_iter().enumerate() {
+        for (k, s) in super::strikes(at.seed, at.clock).into_iter().enumerate() {
             if let Some(s) = s {
-                rows[5 + k] = [at.time - s.at, s.strength, s.side, if s.bolt { 1.0 } else { 0.0 }];
+                rows[5 + k] = [at.clock - s.at, s.strength, s.side, if s.bolt { 1.0 } else { 0.0 }];
                 // (the seed the shader hashes the bolt's shape and the light's slant of)
                 rows[3][1 + k] = (s.side * 7.31 + s.strength * 3.17).fract();
             }
         }
     }
-    rows[7] = [at.fade, super::seed_unit(at.seed), 0.0, 0.0];
+    let light = at.time.map_or([0.0; 2], |t| super::sun::light_uv(t, stage_key));
+    rows[7] = [at.fade, super::seed_unit(at.seed), light[0], light[1]];
     rows
 }
 
@@ -135,15 +140,19 @@ mod tests {
 
     #[test]
     fn thunder_rows_hold_the_schedule_strikes() {
-        let at = WeatherAt { kind: WeatherKind::Thunder, time: 30.0, seed: 4, fade: 0.5 };
+        let at = WeatherAt { time: None, precip: Some(super::super::Precip::Thunder), clock: 30.0, seed: 4, fade: 0.5 };
         let row = super::super::stage("m011");
-        let r = rows(&at, "m011", &row);
+        let r = rows(WeatherKind::Thunder, &at, "m011", &row);
         let [last, next] = super::super::strikes(4, 30.0);
         let (last, next) = (last.expect("a strike before 30 s"), next.expect("one after"));
         assert_eq!(r[5][0], 30.0 - last.at);
         assert!(r[6][0] < 0.0 && r[6][1] == next.strength);
         assert_eq!(r[7][0], 0.5);
-        let rain = rows(&WeatherAt { kind: WeatherKind::Rain, ..at }, "m011", &row);
+        let rain = rows(WeatherKind::Rain, &at, "m011", &row);
         assert_eq!((rain[3][0], rain[5][1], rain[6][1]), (0.0, 0.0, 0.0), "no lightning in the rain");
+        assert_eq!((rain[0][2], rain[7][2], rain[7][3]), (0.0, 0.0, 0.0), "no time under it");
+        let night = rows(WeatherKind::Rain, &WeatherAt { time: Some(TimeOfDay::Night), ..at }, "m011", &row);
+        assert_eq!(night[0][2], 3.0);
+        assert_eq!([night[7][2], night[7][3]], super::super::sun::light_uv(TimeOfDay::Night, "m011"));
     }
 }

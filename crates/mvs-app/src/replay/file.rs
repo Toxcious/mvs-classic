@@ -84,7 +84,8 @@ pub struct Header {
     pub stage: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map: Option<String>,
-    #[serde(default)]
+    /// (an earlier version's single pick reads as its time and sky, so its replay still lists, greyed)
+    #[serde(default, deserialize_with = "mvs_protocol::weather::old_or_new")]
     pub weather: Weather,
     pub kind: ReplayKind,
     /// The player who recorded it (a watcher's: the player count).
@@ -502,7 +503,7 @@ mod tests {
             seed: -7,
             stage: "m006".to_owned(),
             map: Some("Map_Test".to_owned()),
-            weather: Weather::Default,
+            weather: Weather::DEFAULT,
             kind: ReplayKind::Custom,
             me: 0,
             inputs: 3,

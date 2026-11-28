@@ -604,6 +604,10 @@ pub struct MapData {
     /// (`texture`, `mvs_render::map_pictures::name`) draws until its shot is made.
     #[serde(skip)]
     pub base_picture: String,
+    /// (the port's own) A shipped layout's map: its own time and sky (its layout's `time` and `sky`), which the
+    /// player's Default picks draw; Default for a beta map (the stage as built).
+    #[serde(skip)]
+    pub own_weather: mvs_protocol::weather::Weather,
 }
 
 /// A MapData with its asset name (MapInfo).
@@ -904,6 +908,7 @@ impl Bundle {
                 custom: true,
                 base_picture: self.textures.get(&base.texture).map_or_else(String::new, |t| t.entry().to_string()),
                 texture: picture.clone(),
+                own_weather: crate::menu::weather::map_own(l.time.as_deref(), l.sky.as_deref()),
                 ..base
             };
             self.textures.insert(picture, info);

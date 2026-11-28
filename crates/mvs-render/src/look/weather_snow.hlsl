@@ -19,12 +19,44 @@
 //            slant (0..1: streaked along their path), how much thicker they fall (0..1), the way it blows (UE Y,
 //            +1 / -1); all 0 without one.
 // Params[7]: the frame's fade (0 not drawn .. 1 whole) and the weather's seed (0..1): the gusts, the drifts, the
-//            flakes' and glints' places come from it, so no two matches snow alike.
+//            flakes' and glints' places come from it, so no two matches snow alike; the time of day under the snow
+//            (0 none: the look alone, 1 day, 2 sunset, 3 night: drawn first; its sun or moon is Params[3]'s): the
+//            sky, the fog, the lit snow and the flakes take its light.
 
 static const float3 SNOW_LIT = float3(1.00, 1.00, 1.03);
 static const float3 SNOW_SHADE = float3(0.36, 0.46, 0.66);
 static const float3 FOG = float3(0.78, 0.84, 0.92);
 static const float3 SKY = float3(0.82, 0.87, 0.94);
+// Over a sunset and a night: the sky's and the fog's tint, the lit snow's and the flakes', the sun's or the moon's
+// glow colour (the day's is the look's own).
+static const float3 DUSK_SKY = float3(1.0, 0.76, 0.66);
+static const float3 NIGHT_SKY = float3(0.16, 0.2, 0.3);
+static const float3 DUSK_LIT = float3(1.0, 0.86, 0.76);
+static const float3 NIGHT_LIT = float3(0.62, 0.72, 0.95);
+static const float3 DAY_GLOW = float3(1.0, 0.97, 0.9);
+static const float3 DUSK_GLOW = float3(1.0, 0.6, 0.3);
+static const float3 NIGHT_GLOW = float3(0.6, 0.7, 0.9);
+// At night the lit snow's least brightness (a factor on the day's) and the flakes' brightness.
+static const float NIGHT_FLOOR = 0.35;
+static const float NIGHT_FLAKES = 0.45;
+
+// The time of day under the snow (Params[7].z): 0 or 1 each.
+float AtDusk() {
+    return step(1.5, Params[7].z) * step(Params[7].z, 2.5);
+}
+
+float AtNight() {
+    return step(2.5, Params[7].z);
+}
+
+// The tint of the sky and the fog, and of the lit snow and the flakes, by the time of day (1 without one).
+float3 SkyTint() {
+    return lerp(lerp(1, DUSK_SKY, AtDusk()), NIGHT_SKY, AtNight());
+}
+
+float3 LitTint() {
+    return lerp(lerp(1, DUSK_LIT, AtDusk()), NIGHT_LIT, AtNight());
+}
 
 float Fade() {
     return saturate(Params[7].x);
@@ -169,7 +201,8 @@ float3 Settle(ScreenIn i, float3 col) {
     // Lit by the scene's own light: in the sun nearly white, in shade blue.
     float lum = Lum(col);
     float lit = smoothstep(0.03, 0.4, lum);
-    float3 snow = lerp(SNOW_SHADE * (0.05 + lum * (2.0 + 2.5 * Params[5].x)), SNOW_LIT * max(lum * 1.45, 0.45), lit);
+    float3 snow = lerp(SNOW_SHADE * (0.05 + lum * (2.0 + 2.5 * Params[5].x)),
+        SNOW_LIT * LitTint() * max(lum * 1.45, 0.45 * lerp(1, NIGHT_FLOOR, AtNight())), lit);
     // Soft depth: slightly darker in the troughs of the drifts, a hint of blue where it is thin.
     snow *= lerp(float3(0.93, 0.95, 0.99), 1, smoothstep(0.0, 0.3, depth)) * (0.93 + 0.07 * fine);
     col = lerp(col, snow, saturate(cover));
@@ -226,7 +259,8 @@ float4 Cold(ScreenIn i) : SV_Target {
     float2 ds = (i.uv - sp) * float2(Screen.x / Screen.y, 1);
     float sun = exp(-dot(ds, ds) * 90) * 0.9 + exp(-dot(ds, ds) * 9) * 0.25;
     float cloud = far > 0 ? Fbm(float2(i.uv.x * 2.2 + Time * 0.006 + Seed() * 7.0, i.uv.y * 4.5), 4) : 0;
-    float3 sky = SKY * (0.92 + 0.18 * cloud) * lerp(0.9, 1.08, i.uv.y) + float3(1.0, 0.97, 0.9) * sun * Params[3].z;
+    float3 glow = lerp(lerp(DAY_GLOW, DUSK_GLOW, AtDusk()), NIGHT_GLOW, AtNight());
+    float3 sky = SKY * SkyTint() * (0.92 + 0.18 * cloud) * lerp(0.9, 1.08, i.uv.y) + glow * sun * Params[3].z;
     // (the backdrop's shapes kept: hills and clouds painted on it show through in their own light and shade, only
     // paled, never flattened to white)
     g = lerp(g, sky * saturate(0.15 + lum * 1.4), far * Params[4].w);
@@ -239,7 +273,7 @@ float4 Cold(ScreenIn i) : SV_Target {
     // (none on the backdrop: its painted hills would vanish into it)
     mist *= smoothstep(1500, 6000, dist) * (1 - back);
     float f = saturate(max(fog * (1 - far * 0.6), mist * 0.5));
-    g = lerp(g, FOG * (0.8 + 0.4 * saturate(lum * 1.5)), f * lerp(0.6, 1, outdoor));
+    g = lerp(g, FOG * SkyTint() * (0.8 + 0.4 * saturate(lum * 1.5)), f * lerp(0.6, 1, outdoor));
     return float4(lerp(scene, lerp(col, g, a), Fade()), 1);
 }
 
@@ -326,7 +360,8 @@ float4 Flakes(ScreenIn i) : SV_Target {
     }
     // Lit a little by what is behind: the flakes read white against the stage, soft grey-white against the sky.
     float bl = Lum(col);
-    float3 flake = tint * lerp(1.05, 0.92, saturate(bl)) * (0.5 + 0.5 * saturate(bl * 3));
+    float3 flake = tint * lerp(1.05, 0.92, saturate(bl)) * (0.5 + 0.5 * saturate(bl * 3)) * LitTint() *
+        lerp(1, NIGHT_FLAKES, AtNight());
     col = lerp(col, flake, saturate(snow));
 
     // Frost in the corners: a faint feathery rime, thicker into the very corner, broken by noise.

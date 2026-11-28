@@ -977,11 +977,13 @@ impl MatchLoop {
         )?;
         laps.lap("world");
         // (the port's own) the weather's look on the stage as loaded (`--weather` over the start's pick; a custom
-        // map's own weather for Default)
-        let map_weather = layout.as_ref().and_then(|l| l.weather.as_deref());
+        // map's own time and sky for a Default part)
+        let map_own = layout
+            .as_ref()
+            .map_or_else(Default::default, |l| mvs_ui::menu::weather::map_own(l.time.as_deref(), l.sky.as_deref()));
         let weather_pick = weather;
         let mut weather = crate::weather::MatchWeather::resolve(
-            mvs_ui::menu::weather::with_map_default(sh.weather.unwrap_or(weather), map_weather),
+            mvs_ui::menu::weather::with_map_default(sh.weather.unwrap_or(weather), map_own),
             &mvs_render::stage::stage_key(&stage),
             seed,
         );

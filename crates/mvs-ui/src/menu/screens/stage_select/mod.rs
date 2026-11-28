@@ -1,6 +1,6 @@
 //! (the port's own) The stage select screen: the stages offered as a strip of cards over the focused stage drawn live
-//! behind the screen (the night until a stage is drawn), its name, players and layout tiles, and a time and weather
-//! pick per stage. It stands in for the beta's map picker (UI_LAB_MapSelector) wherever a map is picked: the Lab, a custom
+//! behind the screen (the night until a stage is drawn), its name, players and layout tiles, and a time of day and
+//! weather pick per stage. It stands in for the beta's map picker (UI_LAB_MapSelector) wherever a map is picked: the Lab, a custom
 //! game's rotation, Local Play's rotation and a Waves run.
 //!
 //! The screen is a modal of id "mapSelector" (the beta picker's), made by `open` with a `StageSpec`; it tells its
@@ -14,18 +14,18 @@ mod tree;
 
 use std::any::Any;
 
-use mvs_protocol::weather::Weather;
+use mvs_protocol::weather::{SkyPick, TimePick, Weather};
 
 use self::motion::Motion;
 use self::places::{Board, Card, Picked};
-use self::tree::Ui;
+use self::tree::{Part, Ui};
 use crate::bundle::MapInfo;
 use crate::menu::controller::{Controller, Cx, Event, Handler};
 use crate::menu::custom_text as words;
 use crate::menu::manager::{Manager, Modal};
 use crate::menu::scene::{Backdrop, SceneCmd};
 use crate::menu::view::MenuView;
-use crate::menu::weather::takes;
+use crate::menu::weather::{takes_sky, takes_time};
 use crate::menu::widgets::common::ModalBase;
 use crate::menu::widgets::controls::bind;
 use crate::menu::widgets::controls::interactor::{batch_set_context, set_focused, set_interactable};
@@ -62,7 +62,7 @@ pub struct StageSpec {
     pub backdrop: bool,
 }
 
-/// A pick: a map and its stage's weather.
+/// A pick: a map and its stage's time and weather.
 #[derive(Clone, Debug)]
 pub struct StagePick {
     pub map: MapInfo,
@@ -90,6 +90,7 @@ const H_NAV: u32 = 9;
 const H_POST_SHOW: u32 = 10;
 const H_SCROLL_H: u32 = 11;
 const H_SELECT_ALL: u32 = 12;
+const H_SWITCH_ITEM: u32 = 13;
 const H_CARD_FOCUS: u32 = 0x100;
 const H_CARD_CLICK: u32 = 0x200;
 const H_WEATHER: u32 = 0x300;
@@ -111,8 +112,8 @@ pub struct StageSelect {
     asked: Option<Backdrop>,
     /// The card and layout the name block shows.
     shown: Option<(usize, usize)>,
-    /// Weathers taken as not taken by any stage (a test's).
-    shut: Vec<Weather>,
+    /// Skies taken as not taken by any stage (a test's).
+    shut: Vec<SkyPick>,
     root: WidgetId,
 }
 
@@ -126,8 +127,8 @@ impl StageSelect {
         self.board.as_ref()
     }
 
-    /// The widgets a test clicks: the cards' interactors (the Random card first), the weather icons', the layout
-    /// tiles', Back's, Save's and Select All's.
+    /// The widgets a test clicks: the cards' interactors (the Random card first), the time icons' then the weather
+    /// icons' (`TimePick::ALL`, `SkyPick::ALL`), the layout tiles', Back's, Save's and Select All's.
     pub fn interactors(&self) -> Option<StageInteractors> {
         let ui = self.ui.as_ref()?;
         Some(StageInteractors {
@@ -141,8 +142,8 @@ impl StageSelect {
         })
     }
 
-    /// Weathers drawn as no stage's (for a test of the disabled look until the looks name their stages).
-    pub fn shut_weathers(&mut self, cx: &mut Cx<'_>, shut: &[Weather]) {
+    /// Skies drawn as no stage's (for a test of the disabled look).
+    pub fn shut_skies(&mut self, cx: &mut Cx<'_>, shut: &[SkyPick]) {
         self.shut = shut.to_vec();
         self.refresh(cx);
     }
@@ -166,7 +167,8 @@ impl StageSelect {
         for t in &held {
             cx.view.load_texture(t);
         }
-        held.extend(Weather::ALL.iter().map(|&w| crate::menu::weather::icon(w)));
+        held.extend(TimePick::ALL.iter().map(|&p| crate::menu::weather::time_icon(p).to_string()));
+        held.extend(SkyPick::ALL.iter().map(|&p| crate::menu::weather::sky_icon(p).to_string()));
         held.push(crate::menu::weather::RAMP.to_string());
         cx.view.hold_pictures(PICTURES, held.iter().map(String::as_str));
         let tabs = board.places.iter().map(|p| p.variants.len()).max().unwrap_or(1);
@@ -220,14 +222,30 @@ impl StageSelect {
         self.frame(cx);
     }
 
-    /// The pick a stage's weather shows: the one kept for it, Default where the stage does not take it.
+    /// The pick a stage's time and weather show: the one kept for it, each part Default where the stage does not
+    /// take it.
     fn weather_of(&self, cx: &Cx<'_>, stage: &str) -> Weather {
         let w = cx.prefs.weather.of(stage);
-        if self.takes(stage, w) { w } else { Weather::Default }
+        Weather::new(
+            if takes_time(stage, w.time) { w.time } else { TimePick::Default },
+            if self.takes_sky(stage, w.sky) { w.sky } else { SkyPick::Default },
+        )
     }
 
-    fn takes(&self, stage: &str, w: Weather) -> bool {
-        takes(stage, w) && (w.is_default() || !self.shut.contains(&w))
+    fn takes_sky(&self, stage: &str, p: SkyPick) -> bool {
+        takes_sky(stage, p) && (matches!(p, SkyPick::Default | SkyPick::Clear) || !self.shut.contains(&p))
+    }
+
+    /// Whether the focused place's map has a sky of its own (Frostfall's snow): its Weather row shows Default and
+    /// Clear apart. Every beta stage's own sky is clear, so the row shows the one as Clear.
+    fn own_sky(&self) -> bool {
+        let own = self.board.as_ref().and_then(Board::place).map(|p| p.variant().map.data.own_weather);
+        own.is_some_and(|w| w.sky != SkyPick::Default)
+    }
+
+    /// The pick the Weather row shows on: Default as Clear on a map of no sky of its own.
+    fn shown_sky(&self, p: SkyPick) -> SkyPick {
+        if p == SkyPick::Default && !self.own_sky() { SkyPick::Clear } else { p }
     }
 
     /// The focused place's stage key (None: the Random card).
@@ -235,31 +253,52 @@ impl StageSelect {
         self.board.as_ref()?.place().map(|p| p.variant().stage.clone())
     }
 
-    /// `w` kept for every layout of the focused place (the program saves the settings it holds).
-    fn set_weather(&mut self, cx: &mut Cx<'_>, w: Weather) {
+    /// The part `part`'s pick `k` (its index in `TimePick::ALL` or `SkyPick::ALL`) kept for every layout of the
+    /// focused place, the other part as it is (the program saves the settings it holds). Clear on a map of no sky
+    /// of its own is kept as Default (the same look there), so the stage's other maps keep their own sky.
+    fn set_pick(&mut self, cx: &mut Cx<'_>, part: Part, k: usize) {
         let Some(p) = self.board.as_ref().and_then(Board::place) else { return };
-        if !self.takes(&p.variant().stage, w) {
-            return;
-        }
+        let stage = p.variant().stage.clone();
         let stages: Vec<String> = p.stages().map(str::to_string).collect();
+        let mut w = self.weather_of(cx, &stage);
+        match part {
+            Part::Time => {
+                let Some(&t) = TimePick::ALL.get(k).filter(|&&t| takes_time(&stage, t)) else { return };
+                w.time = t;
+            }
+            Part::Sky => {
+                let Some(&s) = SkyPick::ALL.get(k).filter(|&&s| self.takes_sky(&stage, s)) else { return };
+                w.sky = if s == SkyPick::Clear && !self.own_sky() { SkyPick::Default } else { s };
+            }
+        }
         for s in &stages {
             cx.prefs.weather.set(s, w);
         }
         self.refresh(cx);
     }
 
-    /// The weather `dir` icons on round the row, past those the stage does not take.
-    fn step_weather(&mut self, cx: &mut Cx<'_>, dir: i32) {
+    /// The part `part`'s pick `dir` icons on round its row, past those the stage does not take (and the Weather
+    /// row's Default where it is not shown).
+    fn step_pick(&mut self, cx: &mut Cx<'_>, part: Part, dir: i32) {
         let Some(stage) = self.focused_stage() else { return };
         let now = self.weather_of(cx, &stage);
-        let all = Weather::ALL;
-        let at = all.iter().position(|&w| w == now).unwrap_or(0) as i32;
-        let n = all.len() as i32;
+        let own_sky = self.own_sky();
+        let (at, n) = match part {
+            Part::Time => (TimePick::ALL.iter().position(|&t| t == now.time), TimePick::ALL.len()),
+            Part::Sky => (SkyPick::ALL.iter().position(|&s| s == self.shown_sky(now.sky)), SkyPick::ALL.len()),
+        };
+        let (at, n) = (at.unwrap_or(0) as i32, n as i32);
         for k in 1..n {
-            let w = all[(at + dir * k).rem_euclid(n) as usize];
-            if self.takes(&stage, w) {
+            let j = (at + dir * k).rem_euclid(n) as usize;
+            let open = match part {
+                Part::Time => takes_time(&stage, TimePick::ALL[j]),
+                Part::Sky => {
+                    self.takes_sky(&stage, SkyPick::ALL[j]) && (own_sky || SkyPick::ALL[j] != SkyPick::Default)
+                }
+            };
+            if open {
                 cx.post("ui_menu_hover_generic");
-                self.set_weather(cx, w);
+                self.set_pick(cx, part, j);
                 return;
             }
         }
@@ -400,14 +439,29 @@ impl StageSelect {
         for (i, on) in tab_open {
             set_interactable(cx, i, on);
         }
-        // the weather row: the focused stage's pick; the weathers it does not take dimmer and not picked
+        // the time and weather rows: the focused stage's pick; the parts it does not take dimmer and not picked. A
+        // map of no sky of its own shows its Default as Clear (one icon); the Time row makes room for the Weather
+        // row's Default where it shows
         let stage = place.as_ref().map(|p| p.variant().stage.clone());
-        let pick = stage.as_deref().map_or(Weather::Default, |s| self.weather_of(cx, s));
-        let k = Weather::ALL.iter().position(|&w| w == pick).unwrap_or(0);
-        cx.view.tree_mut().widget_mut(ui.weather_name).text = words::WEATHERS[k].to_string();
+        let pick = stage.as_deref().map_or(Weather::DEFAULT, |s| self.weather_of(cx, s));
+        let own_sky = self.own_sky();
+        let sky = self.shown_sky(pick.sky);
+        let time_k = TimePick::ALL.iter().position(|&t| t == pick.time).unwrap_or(0);
+        let sky_k = SkyPick::ALL.iter().position(|&s| s == sky).unwrap_or(0);
+        let t = cx.view.tree_mut();
+        t.widget_mut(ui.time_name).text = words::TIMES[time_k].to_string();
+        t.widget_mut(ui.sky_name).text = words::SKIES[sky_k].to_string();
+        if let Some(room) = ui.time_room {
+            t.widget_mut(room).vis = if own_sky { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
+        }
         for (k, c) in ui.cells.iter().enumerate() {
-            let open = stage.as_deref().is_some_and(|s| self.takes(s, c.pick));
-            let on = stage.is_some() && c.pick == pick;
+            let (open, on) = match c.part {
+                Part::Time => (stage.as_deref().is_some_and(|s| takes_time(s, TimePick::ALL[c.k])), c.k == time_k),
+                Part::Sky => (stage.as_deref().is_some_and(|s| self.takes_sky(s, SkyPick::ALL[c.k])), c.k == sky_k),
+            };
+            let on = stage.is_some() && on;
+            let hidden = c.part == Part::Sky && SkyPick::ALL[c.k] == SkyPick::Default && !own_sky;
+            cx.view.tree_mut().widget_mut(c.root).vis = if hidden { Vis::Collapsed } else { Vis::SelfHitTestInvisible };
             cx.view.tree_mut().widget_mut(c.icon).opacity = if on {
                 1.0
             } else if open {
@@ -415,7 +469,7 @@ impl StageSelect {
             } else {
                 0.16
             };
-            set_interactable(cx, c.interactor, open && !on);
+            set_interactable(cx, c.interactor, open && !on && !hidden);
             if let Some(m) = self.motion.as_mut() {
                 m.mark(k, on, now);
             }
@@ -552,6 +606,7 @@ impl Controller for StageSelect {
         let me = cx.w;
         let m = &mut cx.view.manager;
         m.on_request_switch_page.add(Handler { owner: me, id: H_SWITCH_PAGE });
+        m.on_request_switch_item.add(Handler { owner: me, id: H_SWITCH_ITEM });
         m.on_submit2.add(Handler { owner: me, id: H_SUBMIT2 });
         m.on_submit3.add(Handler { owner: me, id: H_SUBMIT3 });
         m.on_reset_key.add(Handler { owner: me, id: H_RESET });
@@ -564,6 +619,7 @@ impl Controller for StageSelect {
         let me = cx.w;
         let m = &mut cx.view.manager;
         m.on_request_switch_page.remove_owner(me);
+        m.on_request_switch_item.remove_owner(me);
         m.on_submit2.remove_owner(me);
         m.on_submit3.remove_owner(me);
         m.on_reset_key.remove_owner(me);
@@ -607,9 +663,11 @@ impl Controller for StageSelect {
             return;
         }
         match id {
-            H_SWITCH_PAGE => {
+            // the time on the page keys (Q / E, the shoulders), the weather on the item keys (H / J, the triggers)
+            H_SWITCH_PAGE | H_SWITCH_ITEM => {
                 if let Some(&(_, dir)) = arg.downcast_ref::<(i32, i32)>() {
-                    self.step_weather(cx, dir.signum());
+                    let part = if id == H_SWITCH_PAGE { Part::Time } else { Part::Sky };
+                    self.step_pick(cx, part, dir.signum());
                 }
             }
             H_SUBMIT2 => {
@@ -669,8 +727,9 @@ impl Controller for StageSelect {
                 self.pick(cx);
             }
             _ if (H_WEATHER..H_WEATHER + 0x100).contains(&id) => {
-                if let Some(&w) = Weather::ALL.get((id - H_WEATHER) as usize) {
-                    self.set_weather(cx, w);
+                let cell = self.ui.as_ref().and_then(|u| u.cells.get((id - H_WEATHER) as usize)).map(|c| (c.part, c.k));
+                if let Some((part, k)) = cell {
+                    self.set_pick(cx, part, k);
                 }
             }
             _ if (H_TAB..H_TAB + 0x100).contains(&id) => {

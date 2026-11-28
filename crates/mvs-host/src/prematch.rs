@@ -110,7 +110,7 @@ impl Core {
             team_style,
             map,
             map_pick,
-            weather: mvs_protocol::weather::Weather::Default,
+            weather: mvs_protocol::weather::Weather::DEFAULT,
             rand,
             players,
             setup,

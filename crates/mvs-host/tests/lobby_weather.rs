@@ -68,18 +68,26 @@ fn the_leaders_picks_reach_the_members_and_the_start() {
 
     // a member's set is refused
     let maps = json!(["map_a", "map_b"]);
-    say(&mut core, &b, json!({ "t": "lobby.setMaps", "maps": maps, "weathers": ["rain", "snow"] }), 0.0);
+    let rain = json!({ "time": "night", "sky": "rain" });
+    let none = json!({ "time": "default", "sky": "default" });
+    let weathers = json!([rain, { "sky": "snow" }]);
+    say(&mut core, &b, json!({ "t": "lobby.setMaps", "maps": maps, "weathers": weathers }), 0.0);
     assert_eq!(b.state()["enabledMaps"], json!(["map_m011_largenoplat"]));
 
-    // the leader's: a pick that does not read is Default, a map that stays keeps its pick when none are sent
-    say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": maps, "weathers": ["rain", "fog"] }), 0.0);
+    // the leader's: a pick that does not read is Default (an earlier single pick's id too: the wire takes the pair
+    // alone), a map that stays keeps its pick when none are sent
+    let weathers = json!([rain, { "sky": "fog" }]);
+    say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": maps, "weathers": weathers }), 0.0);
     assert_eq!(b.state()["enabledMaps"], maps);
-    assert_eq!(b.state()["mapWeathers"], json!(["rain", "default"]));
+    assert_eq!(b.state()["mapWeathers"], json!([rain, none]));
     say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": ["map_c", "map_a"] }), 0.0);
-    assert_eq!(b.state()["mapWeathers"], json!(["default", "rain"]));
+    assert_eq!(b.state()["mapWeathers"], json!([none, rain]));
+    say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": ["map_a"], "weathers": ["rain"] }), 0.0);
+    assert!(b.state().get("mapWeathers").is_none(), "{}", b.state());
 
-    // one map, Thunder: the start names it
-    say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": ["map_a"], "weathers": ["thunder"] }), 0.0);
+    // one map, sunset Thunder: the start names it
+    let thunder = json!({ "time": "sunset", "sky": "thunder" });
+    say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": ["map_a"], "weathers": [thunder] }), 0.0);
     for p in [&a, &b] {
         say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }), 0.0);
     }
@@ -94,7 +102,7 @@ fn the_leaders_picks_reach_the_members_and_the_start() {
     for p in [&a, &b] {
         let start = p.of("match.start");
         assert_eq!(start.len(), 1, "a match.start");
-        assert_eq!((&start[0]["map"], &start[0]["weather"]), (&json!("map_a"), &json!("thunder")));
+        assert_eq!((&start[0]["map"], &start[0]["weather"]), (&json!("map_a"), &thunder));
     }
 }
 
@@ -110,7 +118,12 @@ fn a_default_pick_is_not_sent_at_the_start() {
         json!({ "t": "lobby.addBot", "team": 1, "character": "shaggy", "skin": "", "difficulty": 4 }),
         0.0,
     );
-    say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": ["map_a"], "weathers": ["default"] }), 0.0);
+    say(
+        &mut core,
+        &a,
+        json!({ "t": "lobby.setMaps", "maps": ["map_a"], "weathers": [{ "time": "default", "sky": "default" }] }),
+        0.0,
+    );
     say(&mut core, &a, json!({ "t": "lobby.setReady", "on": true }), 0.0);
     say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
     say(&mut core, &a, json!({ "t": "pm.lock", "character": "shaggy", "skin": "" }), 0.0);

@@ -1468,9 +1468,8 @@ impl Renderer {
         // (a stage's blizzard drives the snow weather's flakes)
         self.weather.blizzard = self.winter_at.as_ref().map_or([0.0; 4], |w| self.winter.prepare(w));
         if let (false, Some(at), Some((key, _))) = (menu, self.weather_at, &self.stage_shown)
-            && let Some(look) = self.weather.place(&at, key, storm)
+            && self.weather.draw(&fr, &at, key, storm)?
         {
-            look.draw(&fr)?;
             self.timer.mark(gpu, "weather");
         }
         if !menu {
@@ -1487,7 +1486,8 @@ impl Renderer {
         }
         // (the port's own: a stage's winter hazards, over its pond)
         if !menu && let Some(at) = &self.winter_at {
-            let snow = self.weather_at.filter(|w| w.kind == crate::weather::WeatherKind::Snow).map_or(0.0, |w| w.fade);
+            let snow =
+                self.weather_at.filter(|w| w.precip == Some(crate::weather::Precip::Snow)).map_or(0.0, |w| w.fade);
             self.winter.draw(&fr, at, snow)?;
             self.timer.mark(gpu, "winter");
         }
@@ -1541,7 +1541,7 @@ impl Renderer {
     }
 
     /// Compiles the look of the weather `kind` for the stage `stage_key` (a match's, or the stage select
-    /// screen's).
+    /// screen's); a pair of a time and a fall loads each of its two.
     pub fn load_weather(&mut self, kind: crate::weather::WeatherKind, stage_key: &str) -> Result<()> {
         self.weather.load(&self.gpu, &self.assets, kind, stage_key)
     }

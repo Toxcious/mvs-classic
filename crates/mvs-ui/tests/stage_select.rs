@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use mvs_protocol::weather::Weather;
+use mvs_protocol::weather::{SkyPick, TimePick, Weather};
 use mvs_settings::Settings;
 use mvs_ui::Bundle;
 use mvs_ui::bindings::Bindings;
@@ -163,7 +163,8 @@ fn a_waves_card_opens_the_stage_select_screen_and_its_keys_pick() {
     m.key("A");
     m.key("A");
     assert_eq!(m.board(|b| b.focus), first - 1, "A steps left");
-    // to a place of several layouts: Tab shows the next, E the next weather, kept for every layout
+    // to a place of several layouts: Tab shows the next, E the next time and J the next weather, kept for every
+    // layout
     let (at, n) = m.board(|b| {
         let k = (0..b.places.len()).find(|&i| b.places[i].variants.len() > 1).expect("a place of several layouts");
         (k + 1, b.cards())
@@ -176,9 +177,21 @@ fn a_waves_card_opens_the_stage_select_screen_and_its_keys_pick() {
     assert_eq!(m.board(|b| b.place().unwrap().current), 1, "Tab shows the second layout");
     m.scene.clear();
     m.key("E");
+    m.key("J");
     let stages: Vec<String> = m.board(|b| b.place().unwrap().stages().map(str::to_string).collect());
     let kept: Vec<Weather> = stages.iter().map(|s| m.env.prefs.weather.of(s)).collect();
-    assert!(kept.iter().all(|&w| w == kept[0] && w != Weather::Default), "E keeps one weather for each: {kept:?}");
+    // (from Default: E to Day; J past Default, shown as Clear on a beta stage, to the next sky the stage takes; a
+    // stage where nothing falls, as the training room, stays on Clear, kept as Default)
+    let takes = |s: SkyPick| mvs_ui::menu::weather::takes_sky(&stages[0], s);
+    let sky = [SkyPick::Rain, SkyPick::Thunder, SkyPick::Snow].into_iter().find(|&s| takes(s));
+    let want = Weather::new(TimePick::Day, sky.unwrap_or_default());
+    assert!(kept.iter().all(|&w| w == want), "E and J keep one pick for each: {kept:?}");
+    // H back to Clear: kept as Default, the same look on a beta stage
+    m.key("H");
+    let back: Vec<Weather> = stages.iter().map(|s| m.env.prefs.weather.of(s)).collect();
+    assert!(back.iter().all(|&w| w == Weather::new(TimePick::Day, SkyPick::Default)), "H back to Clear: {back:?}");
+    m.key("J");
+    let kept: Vec<Weather> = stages.iter().map(|s| m.env.prefs.weather.of(s)).collect();
     // the backdrop asked at once
     let map = m.board(|b| b.place().unwrap().variant().map.name.clone());
     let asked =

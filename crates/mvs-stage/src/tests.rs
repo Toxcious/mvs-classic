@@ -286,7 +286,7 @@ fn coral_composes_with_its_sea() {
 
 /// Frostfall Village's boxes are all given by hand; its pond is still icy water across its own span only, the ice a
 /// solid whose top is at or just over the surface, over a floor of its own; the great pine is a mesh piece; its own
-/// weather is snow.
+/// sky is snow.
 #[test]
 fn frost_composes_with_its_pond() {
     let l = Layout::read(include_str!("../layouts/frost.json")).expect("frost");
@@ -303,7 +303,7 @@ fn frost_composes_with_its_pond() {
     assert!(!l.floor.parked, "the square is the floor");
     assert!(l.pieces.iter().any(|p| p.mesh.is_some() && p.name.as_deref() == Some("GreatPine")));
     assert!(l.pieces.iter().all(|p| p.light == Light::Movable));
-    assert_eq!(l.weather.as_deref(), Some("snow"));
+    assert_eq!((l.time.as_deref(), l.sky.as_deref()), (None, Some("snow")));
 }
 
 /// A layout's own shapes, lights and snow read and pass, and are written back only when given; an unknown entry, too

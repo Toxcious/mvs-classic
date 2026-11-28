@@ -21,7 +21,9 @@
 /// `weather`, the pick of the map it starts on.
 /// 33: spectators of a custom game: a lobby's `spectators`, a match set-up's `spectators`, the watcher's
 /// `MSG_WATCH_ACK` and the referee's streams to its watchers.
-pub const PROTOCOL: u32 = 33;
+/// 34: a weather pick is its time of day and its sky (`weather::Weather`, the object `{"time","sky"}`) in a lobby's
+/// `mapWeathers`, `lobby.setMaps`' `weathers` and a match start's `weather`.
+pub const PROTOCOL: u32 = 34;
 
 /// The origin of the app's game window (`mvs://game/`): the raw `Origin` header the server lets in by default.
 pub const APP_ORIGIN: &str = "mvs://game";

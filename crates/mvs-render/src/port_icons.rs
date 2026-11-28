@@ -21,10 +21,13 @@ const SLASH_HALF_LEN: f32 = 62.0;
 const SLASH_HALF_W: f32 = 7.0;
 const SLASH_GAP: f32 = 7.0;
 
-/// The stage select's weather picks (the port's own), `port_icon_weather_<id>` for each `mvs_protocol::weather::Weather`
-/// id: line glyphs in a thinner stroke than the eyes, as they are shown small in the screen's top bar.
+/// The stage select's time and weather picks (the port's own, `mvs_ui::menu::weather::time_icon` and `sky_icon`):
+/// line glyphs in a thinner stroke than the eyes, as they are shown small in the screen's top bar. The map's own
+/// time or sky: a disc half filled.
 pub const WEATHER_DEFAULT: &str = "port_icon_weather_default";
-/// The sun.
+/// A cloud struck through: nothing falls.
+pub const WEATHER_CLEAR: &str = "port_icon_weather_clear";
+/// The sun (the time pick Day).
 pub const WEATHER_SUNNY: &str = "port_icon_weather_sunny";
 /// The sun half set on the horizon.
 pub const WEATHER_SUNSET: &str = "port_icon_weather_sunset";
@@ -38,9 +41,10 @@ pub const WEATHER_THUNDER: &str = "port_icon_weather_thunder";
 pub const WEATHER_SNOW: &str = "port_icon_weather_snow";
 /// Two crossing shuffle arrows.
 pub const WEATHER_RANDOM: &str = "port_icon_weather_random";
-/// Every weather icon, in the order of the picks.
-pub const WEATHER: [&str; 8] = [
+/// Every weather icon.
+pub const WEATHER: [&str; 9] = [
     WEATHER_DEFAULT,
+    WEATHER_CLEAR,
     WEATHER_SUNNY,
     WEATHER_SUNSET,
     WEATHER_NIGHT,
@@ -334,6 +338,8 @@ fn weather_glyph(name: &str) -> Glyph {
         WEATHER_NIGHT => {
             g.path(Path::at((19.2, 14.4)).arc(8.0, false, true, (9.6, 4.8)).arc(8.0, true, false, (19.2, 14.4)))
         }
+        // a closed cloud with a stroke from corner to corner through it, as the eye's slash
+        WEATHER_CLEAR => g.path(cloud(15.6, true)).line(&[(4.6, 19.4), (19.4, 4.6)]),
         WEATHER_RAIN => g
             .path(cloud(14.6, true))
             .line(&[(8.6, 17.6), (7.6, 20.4)])

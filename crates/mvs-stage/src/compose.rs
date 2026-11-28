@@ -305,7 +305,8 @@ pub fn starter(base: &StageData, base_areas: &[SpawnArea], key: &str, base_key: 
             .map(|a| ItemArea { origin: v3(&a.origin), extent: v3(&a.extent), big_object_x: a.big_object_x.clone() })
             .collect(),
         water: None,
-        weather: None,
+        time: None,
+        sky: None,
         looks: Vec::new(),
         lights: Vec::new(),
         snowy: false,

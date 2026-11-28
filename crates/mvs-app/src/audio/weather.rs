@@ -1,7 +1,8 @@
-//! (the port's own) The weather's sound: a quiet bed per weather under the match's own sound, Thunder's claps at
-//! its strikes and a snow or wet layer on the fighters' steps. The weather is a picture only (the sim never knows
-//! it): the frame's [`WeatherAt`] comes from the program, the claps from the strikes the look draws
-//! ([`mvs_render::weather::strikes`]), so every game hears the same claps at the same moments.
+//! (the port's own) The weather's sound: a quiet bed per weather under the match's own sound (a fall's, over the time
+//! of day's air where the two fit), Thunder's claps at its strikes and a snow or wet layer on the fighters' steps.
+//! The weather is a picture only (the sim never knows it): the frame's [`WeatherAt`] comes from the program, the
+//! claps from the strikes the look draws ([`mvs_render::weather::strikes`]), so every game hears the same claps at
+//! the same moments.
 //!
 //! The beta has no weather and so no sound for it; every sound here is a stage's or an item's event picked by its
 //! name and spectrum. Its level is set by how far from the listener it plays: the events are 3D with the stage
@@ -11,7 +12,7 @@
 //! select screen's backdrop can play a bed with it (`Level::Backdrop`).
 
 use mvs_audio::tape::post::Call;
-use mvs_render::weather::{Strike, WeatherAt, WeatherKind, strikes};
+use mvs_render::weather::{Precip, Strike, TimeOfDay, WeatherAt, strikes};
 
 type V3 = [f64; 3];
 
@@ -134,24 +135,43 @@ const BACKDROP_DB: f64 = -6.0;
 /// A bed's fade out when it stops (s).
 const STOP_FADE: f64 = 1.5;
 
-/// The layers of a weather's bed.
-fn bed(kind: WeatherKind) -> &'static [Layer] {
-    match kind {
-        WeatherKind::Rain => {
-            &[Layer { ev: HISS, att: Att::Near, db: 0.0 }, Layer { ev: WASH, att: Att::Near, db: -7.0 }]
-        }
-        WeatherKind::Thunder => &[
+/// A weather whose bed plays: its time of day and its fall.
+type Bed = (Option<TimeOfDay>, Option<Precip>);
+
+/// The layers of a fall's bed.
+fn fall_bed(precip: Precip) -> &'static [Layer] {
+    match precip {
+        Precip::Rain => &[Layer { ev: HISS, att: Att::Near, db: 0.0 }, Layer { ev: WASH, att: Att::Near, db: -7.0 }],
+        Precip::Thunder => &[
             Layer { ev: HISS, att: Att::Near, db: 0.0 },
             Layer { ev: WASH, att: Att::Near, db: -2.0 },
             Layer { ev: STORM_WIND, att: Att::Wide, db: -5.0 },
         ],
-        WeatherKind::Snow => {
+        Precip::Snow => {
             &[Layer { ev: COLD_WIND, att: Att::Near, db: -9.0 }, Layer { ev: GUSTS, att: Att::Near, db: -6.0 }]
         }
-        WeatherKind::Night => &[Layer { ev: NIGHT_AIR, att: Att::Wide, db: -10.0 }],
-        WeatherKind::Sunny => &[Layer { ev: DAY_AIR, att: Att::Wide, db: -15.0 }],
-        WeatherKind::Sunset => &[Layer { ev: DAY_AIR, att: Att::Wide, db: -18.0 }],
     }
+}
+
+/// The layers of a time of day's air under the fall `precip` (none: its own bed).
+// Unverified: chosen for how the layers sit, not heard together. Under Rain and Thunder no air: the hiss and the wash
+// fill the same band and a calm forest or night air under a downpour reads as two places at once. Under Snow the
+// day's warm forest air gives way to the cold wind; the night's quiet air stays, lower, for a still snowy night.
+fn time_bed(time: TimeOfDay, precip: Option<Precip>) -> &'static [Layer] {
+    match (time, precip) {
+        (TimeOfDay::Night, None) => &[Layer { ev: NIGHT_AIR, att: Att::Wide, db: -10.0 }],
+        (TimeOfDay::Night, Some(Precip::Snow)) => &[Layer { ev: NIGHT_AIR, att: Att::Wide, db: -14.0 }],
+        (TimeOfDay::Day, None) => &[Layer { ev: DAY_AIR, att: Att::Wide, db: -15.0 }],
+        (TimeOfDay::Sunset, None) => &[Layer { ev: DAY_AIR, att: Att::Wide, db: -18.0 }],
+        _ => &[],
+    }
+}
+
+/// The layers of a weather's bed: the fall's, then the time's air under it.
+fn bed((time, precip): Bed) -> Vec<Layer> {
+    let fall = precip.map_or(&[][..], fall_bed);
+    let air = time.map_or(&[][..], |t| time_bed(t, precip));
+    fall.iter().chain(air).copied().collect()
 }
 
 /// Who plays the bed: a match, or the stage select screen's backdrop (quieter).
@@ -344,9 +364,9 @@ pub fn step_layer(f: &Frame) -> Option<StepLayer> {
     if f.indoor || f.heard() < STEP_HEARD {
         return None;
     }
-    match at.kind {
-        WeatherKind::Snow if cover(at.time) >= COVER_STEP => Some(StepLayer::Snow),
-        WeatherKind::Rain | WeatherKind::Thunder => Some(StepLayer::Wet),
+    match at.precip {
+        Some(Precip::Snow) if cover(at.clock) >= COVER_STEP => Some(StepLayer::Snow),
+        Some(Precip::Rain | Precip::Thunder) => Some(StepLayer::Wet),
         _ => None,
     }
 }
@@ -363,7 +383,7 @@ pub struct WeatherSound {
     /// Events the stage's own ambience plays: a layer of them is left out (no doubled bed).
     own: Vec<String>,
     /// The weather whose bed plays.
-    playing: Option<WeatherKind>,
+    playing: Option<Bed>,
     scoped: bool,
     thunder: Thunder,
     frame: Frame,
@@ -400,8 +420,8 @@ impl WeatherSound {
     }
 
     /// The bed's layers this weather plays (the stage's own left out).
-    fn layers(&self, kind: WeatherKind) -> Vec<(usize, Layer)> {
-        bed(kind).iter().copied().enumerate().filter(|(_, l)| !self.own.iter().any(|e| e == l.ev)).collect()
+    fn layers(&self, b: Bed) -> Vec<(usize, Layer)> {
+        bed(b).into_iter().enumerate().filter(|(_, l)| !self.own.iter().any(|e| e == l.ev)).collect()
     }
 
     /// The frame's weather and the listener (`pos`, `right`, `front`): the bed started, placed, or stopped, the claps
@@ -410,7 +430,7 @@ impl WeatherSound {
         self.frame = f;
         self.pov = Some((pos, right, front));
         let heard = f.heard();
-        let kind = f.at.map(|a| a.kind).filter(|_| heard > 0.0);
+        let kind = f.at.map(|a| (a.time, a.precip)).filter(|_| heard > 0.0);
         if kind.is_some() && !self.scoped {
             self.scoped = true;
             out.push(Call::Scope { name: "weather".into(), keep: Self::scope(has), lazy: Vec::new() });
@@ -436,12 +456,12 @@ impl WeatherSound {
     /// Thunder's claps due this frame (the backdrop hears them too, lower).
     fn claps(&mut self, pos: V3, right: V3, front: V3, out: &mut Vec<Call>) {
         let f = self.frame;
-        let Some(at) = f.at.filter(|a| a.kind == WeatherKind::Thunder && f.heard() > 0.0) else {
+        let Some(at) = f.at.filter(|a| a.precip == Some(Precip::Thunder) && f.heard() > 0.0) else {
             self.thunder = Thunder::default();
             return;
         };
-        let seen = self.schedule.unwrap_or(strikes)(at.seed, at.time).into_iter().flatten();
-        for (s, c) in self.thunder.claps(seen, at.time) {
+        let seen = self.schedule.unwrap_or(strikes)(at.seed, at.clock).into_iter().flatten();
+        for (s, c) in self.thunder.claps(seen, at.clock) {
             // (across the screen as the flash is: to the listener's right for a strike on the right)
             let across = f64::from(s.side.clamp(0.0, 1.0) - 0.5);
             let mut place = |ev: &str, db: f64| {
@@ -520,13 +540,15 @@ fn neg(v: V3) -> V3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mvs_render::weather::WeatherKind;
 
     fn strike(at: f32, strength: f32, side: f32, bolt: bool) -> Strike {
         Strike { at, strength, side, bolt }
     }
 
-    fn weather(kind: WeatherKind, time: f32, fade: f32) -> Option<WeatherAt> {
-        Some(WeatherAt { kind, time, seed: 7, fade })
+    fn weather(kind: WeatherKind, clock: f32, fade: f32) -> Option<WeatherAt> {
+        let (time, precip) = kind.parts();
+        Some(WeatherAt { time, precip, clock, seed: 7, fade })
     }
 
     const RIGHT: V3 = [0.0, 1.0, 0.0];
@@ -656,6 +678,41 @@ mod tests {
         out.clear();
         own.frame(f, [0.0; 3], RIGHT, FRONT, &has, &mut out);
         assert_eq!(posts(&out), 2);
+    }
+
+    #[test]
+    fn a_fall_plays_over_the_time_s_air_where_they_fit() {
+        let evs = |time, precip| bed((time, precip)).iter().map(|l| l.ev).collect::<Vec<_>>();
+        assert_eq!(evs(Some(TimeOfDay::Night), None), [NIGHT_AIR]);
+        assert_eq!(evs(None, Some(Precip::Rain)), [HISS, WASH], "a fall alone: its own bed");
+        assert_eq!(evs(Some(TimeOfDay::Night), Some(Precip::Rain)), [HISS, WASH], "no night air in the rain");
+        assert_eq!(evs(Some(TimeOfDay::Day), Some(Precip::Thunder)), [HISS, WASH, STORM_WIND]);
+        assert_eq!(evs(Some(TimeOfDay::Night), Some(Precip::Snow)), [COLD_WIND, GUSTS, NIGHT_AIR]);
+        assert_eq!(evs(Some(TimeOfDay::Sunset), Some(Precip::Snow)), [COLD_WIND, GUSTS]);
+        // (a bed of four layers at most: the beds' game objects run up to the claps')
+        for time in [None, Some(TimeOfDay::Day), Some(TimeOfDay::Sunset), Some(TimeOfDay::Night)] {
+            for precip in [None, Some(Precip::Rain), Some(Precip::Thunder), Some(Precip::Snow)] {
+                assert!(obj(AK_BED, bed((time, precip)).len()) <= AK_CLAP);
+            }
+        }
+        // (the pair's change restarts the bed: Night to Night and Rain)
+        let mut w = WeatherSound::new(Level::Match, Vec::new());
+        let has = |_: &str| true;
+        let mut out = Vec::new();
+        let f = Frame { at: weather(WeatherKind::Night, 5.0, 1.0), indoor: false, effects: true, storm: 0.0 };
+        w.frame(f, [0.0; 3], RIGHT, FRONT, &has, &mut out);
+        out.clear();
+        let at = f.at.map(|a| WeatherAt { precip: Some(Precip::Rain), ..a });
+        w.frame(Frame { at, ..f }, [0.0; 3], RIGHT, FRONT, &has, &mut out);
+        assert_eq!(out.iter().filter(|c| matches!(c, Call::StopKey { .. })).count(), 1, "the night air stops");
+        let posts: Vec<&str> = out
+            .iter()
+            .filter_map(|c| match c {
+                Call::Post { ev, key: Some(_), .. } => Some(ev.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(posts, [HISS, WASH]);
     }
 
     #[test]

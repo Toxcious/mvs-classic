@@ -1,7 +1,8 @@
-//! (the port's own) A match's weather: screen passes over the scene that never change the match (sun, sunset, night,
-//! rain, thunder, snow), each with an outdoor and an indoor form picked by the stage's row (`stage`). Drawn before the
-//! mutators' looks, so Rising Lava and the floods sit in the weather; Storm Flood's own sky and rain take its place
-//! while they are up.
+//! (the port's own) A match's weather: screen passes over the scene that never change the match, each with an
+//! outdoor and an indoor form picked by the stage's row (`stage`). A weather is a time of day (sun, sunset, night)
+//! and what falls (rain, thunder, snow), either or both: the time's look is drawn first and the fall's over it, each
+//! told the other half of the pair so the two sit together. Drawn before the mutators' looks, so Rising Lava and the
+//! floods sit in the weather; Storm Flood's own sky and rain take its place while they are up.
 //!
 //! Each look is a file of its own (`rain`: Rain and Thunder; `sun`: Sunny, Sunset and Night; `snow`): its form (the
 //! screen passes and shader text of its outdoor or indoor look) and its rows (the Params of a frame). This file holds
@@ -12,6 +13,7 @@ use std::path::Path;
 use crate::Result;
 use crate::gpu::Gpu;
 use crate::look::{Look, LookFile};
+use crate::renderer::Frame;
 
 mod rain;
 mod snow;
@@ -53,6 +55,18 @@ impl WeatherKind {
     pub fn of_name(name: &str) -> Option<WeatherKind> {
         WeatherKind::ALL.into_iter().find(|k| k.name() == name)
     }
+
+    /// The time of day or the fall it is.
+    pub fn parts(self) -> (Option<TimeOfDay>, Option<Precip>) {
+        match self {
+            WeatherKind::Sunny => (Some(TimeOfDay::Day), None),
+            WeatherKind::Sunset => (Some(TimeOfDay::Sunset), None),
+            WeatherKind::Night => (Some(TimeOfDay::Night), None),
+            WeatherKind::Rain => (None, Some(Precip::Rain)),
+            WeatherKind::Thunder => (None, Some(Precip::Thunder)),
+            WeatherKind::Snow => (None, Some(Precip::Snow)),
+        }
+    }
 }
 
 /// The time of day a match draws: the sky's light (Sunny's, Sunset's or Night's look).
@@ -72,6 +86,29 @@ impl TimeOfDay {
             TimeOfDay::Day => WeatherKind::Sunny,
             TimeOfDay::Sunset => WeatherKind::Sunset,
             TimeOfDay::Night => WeatherKind::Night,
+        }
+    }
+
+    /// Its name (the preview tool's `--time`).
+    pub fn name(self) -> &'static str {
+        match self {
+            TimeOfDay::Day => "day",
+            TimeOfDay::Sunset => "sunset",
+            TimeOfDay::Night => "night",
+        }
+    }
+
+    pub fn of_name(name: &str) -> Option<TimeOfDay> {
+        TimeOfDay::ALL.into_iter().find(|k| k.name() == name)
+    }
+
+    /// The code of `time` in a fall's look's rows (`Params[7].z`): 0 none, 1 day, 2 sunset, 3 night.
+    pub(crate) fn code(time: Option<TimeOfDay>) -> f32 {
+        match time {
+            None => 0.0,
+            Some(TimeOfDay::Day) => 1.0,
+            Some(TimeOfDay::Sunset) => 2.0,
+            Some(TimeOfDay::Night) => 3.0,
         }
     }
 }
@@ -94,6 +131,15 @@ impl Precip {
             Precip::Thunder => WeatherKind::Thunder,
             Precip::Snow => WeatherKind::Snow,
         }
+    }
+
+    /// Its name (the preview tool's `--precip`).
+    pub fn name(self) -> &'static str {
+        self.kind().name()
+    }
+
+    pub fn of_name(name: &str) -> Option<Precip> {
+        Precip::ALL.into_iter().find(|k| k.name() == name)
     }
 }
 
@@ -128,11 +174,11 @@ pub(crate) fn form(kind: WeatherKind, indoor: bool) -> Option<Form> {
     }
 }
 
-/// The Params rows of `at` on the stage `stage_key` (`row` its weather row).
-fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32; 4]; 8] {
-    match at.kind {
-        WeatherKind::Rain | WeatherKind::Thunder => rain::rows(at, stage_key, row),
-        WeatherKind::Sunny | WeatherKind::Sunset | WeatherKind::Night => sun::rows(at, stage_key, row),
+/// The Params rows of the look `kind` of `at` on the stage `stage_key` (`row` its weather row).
+fn rows(kind: WeatherKind, at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32; 4]; 8] {
+    match kind {
+        WeatherKind::Rain | WeatherKind::Thunder => rain::rows(kind, at, stage_key, row),
+        WeatherKind::Sunny | WeatherKind::Sunset | WeatherKind::Night => sun::rows(kind, at, stage_key, row),
         WeatherKind::Snow => snow::rows(at, stage_key, row),
     }
 }
@@ -140,14 +186,24 @@ fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32; 4]; 8] {
 /// The weather this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WeatherAt {
-    pub kind: WeatherKind,
-    /// The look's clock (seconds). A match's is its ticks' (the same on every game, so the lightning is); the stage
+    /// The time of day drawn; None: the stage's own light, as the build draws it.
+    pub time: Option<TimeOfDay>,
+    /// What falls; None: nothing.
+    pub precip: Option<Precip>,
+    /// The looks' clock (seconds). A match's is its ticks' (the same on every game, so the lightning is); the stage
     /// select screen's is its own.
-    pub time: f32,
+    pub clock: f32,
     /// What the lightning's moments and the look's own draws come from (`mvs_ui::menu::weather::weather_seed`).
     pub seed: u32,
     /// 0 not drawn .. 1 whole: the fade in at a match's start and between the stage select screen's picks.
     pub fade: f32,
+}
+
+impl WeatherAt {
+    /// The looks it draws, in order: the time's, then the fall's over it.
+    pub fn kinds(&self) -> impl Iterator<Item = WeatherKind> + use<> {
+        self.time.map(TimeOfDay::kind).into_iter().chain(self.precip.map(Precip::kind))
+    }
 }
 
 /// The stage select screen's camera on a stage: the match's rig drawn wider and drifting.
@@ -214,7 +270,7 @@ fn camera(key: &str) -> PreviewCam {
 /// A lightning strike of Thunder.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Strike {
-    /// When it flashes (seconds on `WeatherAt::time`'s clock).
+    /// When it flashes (seconds on `WeatherAt::clock`).
     pub at: f32,
     /// 0..1.
     pub strength: f32,
@@ -338,22 +394,31 @@ impl Weather {
         Ok(())
     }
 
-    /// The look of `at` on the stage `stage_key`, its parameters set; `storm` is Storm Flood's own fade (0 none ..
-    /// 1 whole), which takes the weather's place. None when the look was not loaded or nothing of it shows.
-    pub(crate) fn place(&mut self, at: &WeatherAt, stage_key: &str, storm: f32) -> Option<&mut Look> {
+    /// The looks of `at` on the stage `stage_key` drawn into SceneColor, the time's first and the fall's over it;
+    /// `storm` is Storm Flood's own fade (0 none .. 1 whole), which takes the weather's place. False when nothing
+    /// was drawn (no look loaded, or nothing of it shows).
+    pub(crate) fn draw(&mut self, fr: &Frame, at: &WeatherAt, stage_key: &str, storm: f32) -> Result<bool> {
         let row = stage(stage_key);
         let at = WeatherAt { fade: at.fade * (1.0 - storm.clamp(0.0, 1.0)), ..*at };
         if at.fade <= 0.0 {
-            return None;
+            return Ok(false);
         }
-        let look = self.looks.iter_mut().find(|(k, _)| *k == (at.kind, row.indoor)).map(|(_, l)| l)?;
-        let mut rows = rows(&at, stage_key, &row);
-        if at.kind == WeatherKind::Snow {
-            rows[snow::BLIZZARD_ROW] = self.blizzard;
+        let blizzard = self.blizzard;
+        let mut drawn = false;
+        for kind in at.kinds() {
+            let Some(look) = self.looks.iter_mut().find(|(k, _)| *k == (kind, row.indoor)).map(|(_, l)| l) else {
+                continue;
+            };
+            let mut rows = rows(kind, &at, stage_key, &row);
+            if kind == WeatherKind::Snow {
+                rows[snow::BLIZZARD_ROW] = blizzard;
+            }
+            look.file.params = rows.to_vec();
+            look.time = at.clock;
+            look.draw(fr)?;
+            drawn = true;
         }
-        look.file.params = rows.to_vec();
-        look.time = at.time;
-        Some(look)
+        Ok(drawn)
     }
 }
 

@@ -4,7 +4,9 @@
 //         light and rim and a far bolt behind the scenery.
 //   Rain: streaks on vertical sheets at many depths, each drawn only in front of the scene so it ends on what it
 //         meets; splashes thrown up from the impacts the rings start from; far rain haze.
-// Params[0]: rain strength, rain density (a cell's chance of a drop), -, nearest sheet X (cm).
+// Params[0]: rain strength, rain density (a cell's chance of a drop), the time of day under it (0 none: the look
+//            alone, 1 day, 2 sunset, 3 night: drawn first, its light taken by the cloud, the mist and the drops),
+//            nearest sheet X (cm).
 // Params[1]: mist top Z (cm), mist strength, wet strength, splash strength.
 // Params[2]: darkness 0..1, how much the far scene gives way to the sky, mean slant (dy per dz), gust amount 0..1.
 // Params[3]: lightning strength, the shape seeds of the two strikes below, the bolt's distance (cm along the view: it
@@ -14,11 +16,22 @@
 //            distance (cm) beyond which indoor rain shows (the openings), indoor rain strength.
 // Params[5], Params[6]: Thunder's two strikes (`weather::strikes`: the one flashing or last flashed, the next): seconds
 //            since it flashed (under 0 not yet), strength (0 none), side 0..1 (left .. right), a bolt drawn (1).
-// Params[7]: the frame's fade (each pass ends in a lerp from the scene's colour by it), the weather's seed 0..1.
+// Params[7]: the frame's fade (each pass ends in a lerp from the scene's colour by it), the weather's seed 0..1, the
+//            time of day's sun or moon on the screen (uv: Rain's cloud glows there).
 // Every drop, ring and splash is hashed afresh per event: nothing sits on a grid or repeats on a cycle.
 
 static const float3 OVERCAST = float3(0.17, 0.185, 0.205);
 static const float3 STORMSKY = float3(0.030, 0.040, 0.055);
+// Over a time of day: the cloud's and the mist's tint (sunset; night, Rain's and Thunder's), the drops' tint, and
+// the glow of the sun or the moon behind Rain's cloud (day, sunset, night).
+static const float3 DUSK_SKY = float3(1.35, 0.92, 0.78);
+static const float3 NIGHT_SKY = float3(0.26, 0.31, 0.5);
+static const float3 NIGHT_STORM = float3(0.55, 0.6, 0.85);
+static const float3 DUSK_DROP = float3(1.12, 0.92, 0.78);
+static const float3 NIGHT_DROP = float3(0.45, 0.52, 0.72);
+static const float3 DAY_GLOW = float3(0.45, 0.43, 0.38);
+static const float3 DUSK_GLOW = float3(0.7, 0.38, 0.17);
+static const float3 NIGHT_GLOW = float3(0.06, 0.072, 0.096);
 
 static float T;
 static float Thunder;
@@ -32,6 +45,11 @@ static float Slope;
 static float Drift;
 static float GustT;
 static float Indoor;
+static float AtDusk;
+static float AtNight;
+static float3 SkyTint;
+static float3 DropTint;
+static float3 Glow;
 
 // ---- wind: drift D(T) (the lateral move per unit of fall speed) and its slope D'(T), smooth, never periodic ----
 float WindF(float t) {
@@ -93,9 +111,20 @@ void Lightning() {
     Flash *= Params[3].x;
 }
 
+// The time of day under the rain (Params[0].z): its tints and glow; all 1 and none without one.
+void TimeOfDay() {
+    float tc = Params[0].z;
+    AtDusk = step(1.5, tc) * step(tc, 2.5);
+    AtNight = step(2.5, tc);
+    SkyTint = lerp(lerp(1, DUSK_SKY, AtDusk), lerp(NIGHT_SKY, NIGHT_STORM, Thunder), AtNight);
+    DropTint = lerp(lerp(1, DUSK_DROP, AtDusk), NIGHT_DROP, AtNight);
+    Glow = step(0.5, tc) * (1 - Thunder) * lerp(lerp(DAY_GLOW, DUSK_GLOW, AtDusk), NIGHT_GLOW, AtNight);
+}
+
 void Begin(float thunder) {
     Indoor = saturate(Params[4].x);
     Thunder = thunder;
+    TimeOfDay();
     // (the seed moves the rain's and the clouds' patterns: two matches do not share one)
     T = Time + Params[7].y * 500;
     Wind();
@@ -163,10 +192,12 @@ float3 SkyPass(ScreenIn i) {
     float far = SkyAmount(dist);
     float dark = Params[2].x;
 
-    // Grade: cooler, softer, dimmer by the darkness.
+    // Grade: cooler (warm at sunset), softer, dimmer by the darkness; at night, where the night's look already
+    // darkened and drained the scene, much less.
     float lum = dot(col, float3(0.3, 0.59, 0.11));
-    col = lerp(col, lum * float3(0.88, 0.96, 1.08), lerp(0.25, 0.42, dark));
-    col *= lerp(0.88, 0.5, dark);
+    float3 cool = lerp(float3(0.88, 0.96, 1.08), float3(1.06, 0.95, 0.86), AtDusk);
+    col = lerp(col, lum * cool, lerp(0.25, 0.42, dark) * lerp(1, 0.6, AtNight));
+    col *= lerp(1, lerp(0.88, 0.5, dark), lerp(1, 0.35, AtNight));
 
     // The sky: overcast grey or rolling storm cloud, structure of the sky kept a little.
     float2 cu = float2(i.uv.x * 2.4 + T * lerp(0.010, 0.022, Thunder), i.uv.y * 4.5);
@@ -175,16 +206,22 @@ float3 SkyPass(ScreenIn i) {
     if (Thunder > 0) {
         float c2 = Fbm(float2(i.uv.x * 5.5 - T * 0.035, i.uv.y * 7 + T * 0.01), 3);
         float billow = saturate(cloud * 1.3 + c2 * 0.6 - 0.5);
-        skyc = STORMSKY * lerp(0.5, 1.9, billow) * lerp(1.0, 0.6, 1 - smoothstep(0.0, 0.6, i.uv.y));
+        skyc = STORMSKY * lerp(0.5, 1.9, billow) * lerp(1.0, 0.6, 1 - smoothstep(0.0, 0.6, i.uv.y)) * SkyTint;
         // the flash lights the clouds' undersides, brightest on its side
         float sideUV = BoltSide > 0 ? 1 - i.uv.x : i.uv.x;
         skyc += float3(0.45, 0.5, 0.68) * Flash * (0.3 + 0.7 * billow) * lerp(1.0, 0.35, sideUV);
     } else {
-        skyc = OVERCAST * lerp(0.78, 1.12, cloud) * lerp(0.9, 1.05, i.uv.y);
+        skyc = OVERCAST * lerp(0.78, 1.12, cloud) * lerp(0.9, 1.05, i.uv.y) * SkyTint;
     }
     // (the scene's own light and shade kept under the tint: far stages read through it, painted clouds stay)
     float skyMix = saturate(far * Params[2].y) * lerp(1.0, 0.4, Indoor);
     col = lerp(col, skyc * lerp(0.55, 1.6, saturate(lum * 2.2)), skyMix);
+    // The time's sun or moon, a soft blur through Rain's cloud.
+    if (any(Glow > 0)) {
+        float2 gd = (i.uv - Params[7].zw) * float2(Screen.x * Screen.w, 1);
+        float g2 = dot(gd, gd);
+        col += Glow * (exp(-g2 * 70) + 0.35 * exp(-g2 * 9)) * skyMix * (1 - Indoor) * (0.8 + 0.2 * cloud);
+    }
 
     if (dist < 1e8) {
         // Wet up-facing flat surfaces (not round tops: neighbours' normals must agree).
@@ -223,7 +260,7 @@ float3 SkyPass(ScreenIn i) {
                 wetc += sheen * fres;
                 col = lerp(col, wetc, saturate(wet));
                 // rings brighten a touch (they catch the sky)
-                float3 ringc = lerp(OVERCAST * 0.9, float3(0.25, 0.28, 0.33), Thunder) * (1 + 1.5 * Flash);
+                float3 ringc = lerp(OVERCAST * 0.9, float3(0.25, 0.28, 0.33), Thunder) * DropTint * (1 + 1.5 * Flash);
                 col += ringc * saturate(ring) * 0.45 * Params[1].w * flat;
             }
         }
@@ -251,7 +288,7 @@ float3 SkyPass(ScreenIn i) {
         float mist = saturate(Params[1].y * (low * low * 0.8 * drift + farm * farm * 0.7 * drift));
         // near the fighters' plane the mist stays thin: they must read
         mist *= lerp(0.35, 1.0, saturate((dist - back + 300) / 2500) * 0.6 + low * 0.4);
-        float3 mistc = lerp(OVERCAST * 0.95, STORMSKY * 2.2, Thunder) * (1 + lerp(0.5, 0.2, Indoor) * Flash);
+        float3 mistc = lerp(OVERCAST * 0.95, STORMSKY * 2.2, Thunder) * SkyTint * (1 + lerp(0.5, 0.2, Indoor) * Flash);
         col = lerp(col, mistc, mist);
     } else {
         col = lerp(col, skyc, 0.9);
@@ -356,7 +393,7 @@ float3 RainPass(ScreenIn i) {
     float3 d = P - C;
     float dist = length(d);
     float3 dn = d / max(dist, 1e-3);
-    float3 tint = lerp(float3(0.62, 0.67, 0.73), float3(0.5, 0.57, 0.66), Thunder) * (1 + 0.8 * Flash);
+    float3 tint = lerp(float3(0.62, 0.67, 0.73), float3(0.5, 0.57, 0.66), Thunder) * DropTint * (1 + 0.8 * Flash);
     // Indoors the rain shows only through the openings (the scene far beyond them), by its own strength.
     float amount = Params[0].x * (Indoor > 0 ? Params[4].w * step(Params[4].z, dist) : 1);
     if (amount > 0) {
@@ -405,7 +442,7 @@ float3 RainPass(ScreenIn i) {
 
     if (Indoor <= 0 && Params[1].w > 0) {
         float crown = Crowns(i.pos.xy, C, dn, dist);
-        float3 drop = lerp(float3(0.62, 0.66, 0.7), float3(0.42, 0.47, 0.53), Thunder) * (1 + 1.2 * Flash);
+        float3 drop = lerp(float3(0.62, 0.66, 0.7), float3(0.42, 0.47, 0.53), Thunder) * DropTint * (1 + 1.2 * Flash);
         col += drop * saturate(crown) * 0.3 * Params[1].w;
     }
     return col;

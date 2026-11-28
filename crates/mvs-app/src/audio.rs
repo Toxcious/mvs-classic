@@ -1842,8 +1842,9 @@ mod tests {
             out.iter().filter(|l| matches!(&l.call, Call::Post { ev, .. } if ev == weather::CRUNCH)).count()
         };
         let snow = mvs_render::weather::WeatherAt {
-            kind: mvs_render::weather::WeatherKind::Snow,
-            time: 30.0,
+            time: None,
+            precip: Some(mvs_render::weather::Precip::Snow),
+            clock: 30.0,
             seed: 1,
             fade: 1.0,
         };

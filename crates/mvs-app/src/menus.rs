@@ -1624,7 +1624,9 @@ mod tests {
         session.waves.seed = Some(1234);
         // (the port's own) the weather kept for the stage the match opens on (no map: the trace stage)
         let mut settings = mvs_settings::Settings::default();
-        settings.weather.set(mvs_sim_trace::TRACE_STAGE, mvs_protocol::weather::Weather::Snow);
+        settings
+            .weather
+            .set(mvs_sim_trace::TRACE_STAGE, mvs_protocol::weather::Weather::of_name("night+snow").unwrap());
         let mut m = LobbyMatch::default();
         let variant = WavesVariant::Endless;
         m.setup.mode = Some(MatchMode::Waves { variant, cast: vec!["shaggy".into()] });
@@ -1632,7 +1634,7 @@ mod tests {
         assert!(matches!(start.kind, MatchKind::Waves { variant: WavesVariant::Endless }));
         assert_eq!(start.seed, 1234);
         assert_eq!(session.waves.seed, None);
-        assert_eq!(start.weather, mvs_protocol::weather::Weather::Snow);
+        assert_eq!(start.weather, mvs_protocol::weather::Weather::of_name("night+snow").unwrap());
     }
 
     #[test]

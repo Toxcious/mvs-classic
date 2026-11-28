@@ -58,10 +58,13 @@ pub struct Layout {
     /// The map's sea, always there (the stage data's `sea`); none when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water: Option<StageSea>,
-    /// The map's own weather where the player's pick is Default: a pick's id (`mvs_protocol::weather::Weather::id`,
-    /// `sunny`). The picture only, never the match.
+    /// The map's own time of day and sky where the player's pick of each is Default: a pick's id
+    /// (`mvs_protocol::weather::TimePick::id`, `day`; `SkyPick::id`, `snow`); none, the stage as built (clear).
+    /// The picture only, never the match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub weather: Option<String>,
+    pub time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky: Option<String>,
     /// (the port's own) Shapes of the port's own drawn in the map's scene (`mvs-render` `stage_look.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub looks: Vec<LookShape>,

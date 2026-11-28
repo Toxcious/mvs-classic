@@ -3,10 +3,14 @@
 //! them and frost in the screen's corners. Under a roof (`StageWeather::indoor`) nothing settles and no sky is
 //! painted: the flakes fall past the back wall alone.
 //!
+//! Over a time of day (`WeatherAt::time`, drawn first) the snow takes its light: its soft sun sits where the time's
+//! sun or moon does, the overcast thins so a sunny or a sunset sky shows through, and the sky, the fog and the flakes
+//! go warm at sunset and a moonlit blue at night.
+//!
 //! Every look's rows share two places: Params[7].x is the frame's fade (`WeatherAt::fade`, 0 not drawn .. 1 whole:
 //! each pass ends in a lerp from the scene's colour by it) and Params[7].y the weather's seed as a float in 0..1.
 
-use super::{Form, StageWeather, WeatherAt};
+use super::{Form, StageWeather, TimeOfDay, WeatherAt};
 
 const SHADER: &str = include_str!("../look/weather_snow.hlsl");
 
@@ -24,6 +28,11 @@ const FLAKES: [f32; 4] = [0.9, 1.0, 1.0, 0.32];
 const GRADE: f32 = 1.0;
 /// The sun's place on the screen (uv) and strength, and the frost in the corners.
 const SUN: [f32; 4] = [0.8, 0.1, 0.6, 0.6];
+// Unverified: set by eye on the previews (Sky Arena, Tree Fort).
+/// Over a time of day (Day, Sunset, Night): the glow's strength at its sun or moon, and how much of the overcast is
+/// kept (a factor on the stage's own share): a sunny or a sunset sky shows through, a night stays overcast.
+const TIME_LIGHT: [f32; 3] = [0.8, 0.9, 0.25];
+const TIME_OVERCAST: [f32; 3] = [0.55, 0.6, 1.0];
 
 /// How a stage takes the snow.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,12 +123,22 @@ pub(super) fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32
         return rows;
     };
     let (cover, outdoor) = if row.indoor { (0.0, 0.0) } else { (t.cover, 1.0) };
-    rows[0] = [build(at.time), cover, outdoor, 0.0];
+    rows[0] = [build(at.clock), cover, outdoor, 0.0];
     rows[1] = FLAKES;
     rows[2] = [GRADE, t.fog[0], t.fog[1], t.fog[2]];
     rows[3] = SUN;
     rows[4] = [t.sky[0], t.sky[1], t.indoor_from, t.sky[2]];
     rows[5] = [t.night, 0.0, 0.0, 0.0];
+    if let Some(time) = at.time {
+        let k = time as usize;
+        let light = super::sun::light_uv(time, stage_key);
+        rows[3] = [light[0], light[1], TIME_LIGHT[k], SUN[3]];
+        rows[4][3] *= TIME_OVERCAST[k];
+        if time == TimeOfDay::Night {
+            rows[5][0] = 1.0;
+        }
+    }
+    rows[7][2] = TimeOfDay::code(at.time);
     rows
 }
 
@@ -170,7 +189,13 @@ mod tests {
         for key in STAGES {
             let row = super::super::stage(key);
             if row.takes(super::super::WeatherKind::Snow) {
-                let at = WeatherAt { kind: super::super::WeatherKind::Snow, time: 600.0, seed: 7, fade: 1.0 };
+                let at = WeatherAt {
+                    time: None,
+                    precip: Some(super::super::Precip::Snow),
+                    clock: 600.0,
+                    seed: 7,
+                    fade: 1.0,
+                };
                 let r = rows(&at, key, &row);
                 assert!(!row.indoor || r[0][1] == 0.0, "{key}: nothing settles under a roof");
                 assert!(r[7][0] == 1.0, "{key}: drawn");

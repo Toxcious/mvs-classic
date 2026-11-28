@@ -2,7 +2,7 @@
 // `Sunset`, `Night`) grading the scene, painting the sky where it shows and adding the air's light and specks.
 // Sunny / Sunset Params[0]: the sun's place on the screen (uv; the camera never turns, so a fixed place is a fixed
 // way), its size, its strength. Sunny Params[1]: time offset (s), cloud shadow, mote amount, heat shimmer;
-// Params[2]: shafts, flare, warm grade, saturation. Sunset Params[1]: time offset (s), embers, haze, shafts;
+// Params[2]: shafts, halo, warm grade, saturation. Sunset Params[1]: time offset (s), embers, haze, shafts;
 // Params[2]: grade, side light, sky gradient, saturation. Both Params[3]: the stage's sky depth (cm; 1e9 none), the
 // beams where no sky shows (0..1), the indoor flag, the indoor light's place across the top (uv x).
 // Night Params[0]: the moon's place, size, strength; Params[1]: time offset (s), fireflies, stars, shooting-star
@@ -11,7 +11,10 @@
 // Sunny / Sunset Params[4]: a day sky over a night stage's sky (0..1), the lift of its world (1 none), the indoor
 // light's height above the picture's top (uv y, negative), how much of a painted backdrop in the sky (a
 // stage's own figures, such as the faces over m009) the sky keeps (0..1); Night's Params[4].w the same.
+// Sunny Params[5].x: how much of the sun's light on what faces it is kept (1; less under a fall's cloud).
 // Params[7]: the frame's fade (0 the scene alone .. 1 whole), the seed (0..1).
+// The only rays are the shafts the scenery casts across the sky (the sky mask's march): none fan out from a disc on
+// its own. Indoors, where no sky shows, soft beams come from the light above the picture.
 
 #define T (Time + Params[1].x)
 // Indoors: no sky anywhere (no disc, moon, stars or sky grade on walls and ceilings); the light and mood change.
@@ -24,6 +27,11 @@ static const float3 SUNSET_COL = float3(1.0, 0.55, 0.25);
 static const float3 SHADOW_TINT = float3(0.62, 0.46, 0.9);
 static const float3 LIGHT_TINT = float3(1.55, 0.88, 0.5);
 static const float3 MOON_COL = float3(0.75, 0.85, 1.0);
+// The shafts' strength, and the halo about the disc (near, wide) of Sunny and Sunset.
+static const float SUNNY_SHAFTS = 1.3;
+static const float SUNSET_SHAFTS = 1.2;
+static const float2 SUN_HALO = float2(0.6, 0.1);
+static const float2 SUNSET_HALO = float2(0.45, 0.08);
 static const float3 LUM = float3(0.3, 0.59, 0.11);
 
 float Aspect() {
@@ -99,17 +107,32 @@ float BeamRing(float q, float n, float salt) {
     return sum;
 }
 
-// God rays: a march from the pixel toward the light's place through the sky mask, so the shafts are what the
-// scenery leaves of the light. `march`: the reach (screen heights), steps and decay; `beam`: the base and gain of the
-// beam ring's play on them, and the falloff with distance; `ring`: the beam ring's slots and the dust's drift.
+// God rays: a march from the pixel toward the light's place through the sky mask, so the shafts are only what the
+// scenery leaves of the light, cast where something stands across the sky. `march`: the reach (screen heights), steps
+// and decay; `beam`: the shafts' strength, the indoor beam ring's gain, the falloff with distance; `ring`: the beam
+// ring's slots and the dust's drift (indoors, `Beams`: soft beams from the light above the picture, where no sky
+// shows to march through).
 float Shafts(float2 uv, float2 light, float2 px, float3 march, float3 beam, float2 ring) {
     float2 delta = light - uv;
     float len = length(delta * float2(Aspect(), 1));
+    // (a soft fall with distance: a long tail, not an edge)
+    float fall = exp(-len * beam.z) / (1 + len * len * beam.z);
+    Beams = 0;
+    if (INDOOR) {
+        // (the beams' play: the ring, and dust drifting along them that thins and thickens each beam over its length)
+        float q = (atan2(delta.y, delta.x * Aspect()) / TAU + 0.5) * ring.x;
+        float dust = Noise(float2(len * 11 - T * ring.y, q * 0.73 + SEED * 41.3));
+        float b = beam.x + beam.y * BeamRing(q, ring.x, 5.17 + SEED * 61.7) * (0.55 + 0.9 * dust);
+        Beams = b * fall * smoothstep(0.06, 0.4, len);
+        return 0;
+    }
+    if (Params[3].x >= 1e8) {
+        return 0;
+    }
     float2 stp = delta * min(1, march.x / max(len, 1e-3)) / march.y;
     float2 p = uv + stp * Hash(px);
     float sum = 0, wsum = 1e-3, w = 1;
-    int steps = !INDOOR && Params[3].x < 1e8 ? (int)march.y : 0;
-    [loop] for (int k = 0; k < steps; k++) {
+    [loop] for (int k = 0; k < (int)march.y; k++) {
         sum += SkyAt(p) * w;
         wsum += w;
         w *= march.z;
@@ -117,15 +140,8 @@ float Shafts(float2 uv, float2 light, float2 px, float3 march, float3 beam, floa
     }
     float s = sum / wsum;
     s = s * s * (3 - 2 * s);
-    // (the beams' play: the ring, and dust drifting along them that thins and thickens each beam over its length)
-    float q = (atan2(delta.y, delta.x * Aspect()) / TAU + 0.5) * ring.x;
-    float dust = Noise(float2(len * 11 - T * ring.y, q * 0.73 + SEED * 41.3));
-    float b = beam.x + beam.y * BeamRing(q, ring.x, 5.17 + SEED * 61.7) * (0.55 + 0.9 * dust);
-    // (a soft fall with distance: a long tail, not an edge)
-    float fall = exp(-len * beam.z) / (1 + len * len * beam.z);
-    Beams = b * fall * smoothstep(0.06, 0.4, len);
-    // (none over the light's own disc, where every beam meets)
-    return s * b * fall * smoothstep(0.02, 0.12, len);
+    // (none over the light's own disc, where all of it meets)
+    return s * beam.x * fall * smoothstep(0.02, 0.12, len);
 }
 
 // How much of the light's disc is seen (0..1): its middle and two rings of spots around it, `r` and half that across.
@@ -161,49 +177,6 @@ float3 SunDisc(float3 sky, float sd, float r, float3 core, float3 rim, float3 co
     v += deep * 0.2 / (1 + beyond * beyond * 7) * look.y;
     c += v * (1 - inside);
     return c;
-}
-
-// A lens's glare about a bright light: a ring of `n` slots of thin streaks, each slot a streak or none at its own
-// angle, its own length (up to `reach`, screen heights), width (about `width`) and strength, each breathing at its own
-// slow rate. `dist`, `a01`: the pixel's distance from the light (aspect-corrected) and its angle in turns (0..1);
-// `salt` the ring's own hashes.
-float Streaks(float dist, float a01, float n, float reach, float width, float salt) {
-    float q = a01 * n;
-    float i0 = floor(q);
-    float sum = 0;
-    [unroll] for (int k = -1; k <= 1; k++) {
-        float i = i0 + k;
-        float2 h = float2(fmod(i + n, n), salt);
-        float4 a = Hash4(h);
-        float4 b = Hash4(h + 5.3);
-        float at = i + 0.5 + (a.x - 0.5) * 0.92;
-        float breathe = Breathe(T * (0.25 + 0.9 * b.x), b.yz);
-        float len = reach * (0.1 + 0.9 * a.y * a.y) * (0.75 + 0.45 * breathe);
-        // (thin far out, a little thicker toward the light)
-        float w = width * (0.4 + 1.4 * a.z) * (1 + 1.5 * exp(-dist / (len * 0.25)));
-        float perp = abs(q - at) / n * TAU * dist;
-        float s = a.w * a.w * (0.35 + 0.65 * breathe) * step(0.18, b.w);
-        sum += s * exp(-perp * perp / (w * w)) * exp(-dist / len) * len / (dist + len);
-    }
-    return sum;
-}
-
-// The glare of a sun `r` across at `d` from it: a fine ring of many short streaks and a sparse one of long ones,
-// each laid out by the seed, faded in past the disc (inside it the bloom holds).
-float Glare(float2 d, float r, float4 fine, float4 bold) {
-    float dist = length(d);
-    float a01 = atan2(d.y, d.x) / TAU + 0.5;
-    // (each ring is left out where its longest streaks have faded: most of the picture)
-    float g = 0;
-    if (dist < fine.y * 2.2) {
-        g += fine.w * Streaks(dist, a01, fine.x, fine.y, fine.z, 3.1 + SEED * 71.3) *
-            smoothstep(fine.y * 2.2, fine.y * 1.4, dist);
-    }
-    if (dist < bold.y * 2.2) {
-        g += bold.w * Streaks(dist, a01, bold.x, bold.y, bold.z, 9.7 + SEED * 53.9) *
-            smoothstep(bold.y * 2.2, bold.y * 1.4, dist);
-    }
-    return g * smoothstep(r, r * 2, dist);
 }
 
 // The specks of the air (motes, embers, fireflies) sit in world layers between the camera and the scenery (UE X
@@ -326,42 +299,6 @@ float3 Fireflies(float3 ray, float sceneD) {
         col += float3(0.75, 1.0, 0.35) * glow * blink * life01 * band * 2.0;
     }
     return col;
-}
-
-// Sunny: a ghost of the lens's iris, radius r (aspect-corrected units): a six-bladed shape turned by `turn`, a faint
-// fill that brightens toward its edge and a thin rim whose colours part a little (red outermost), as a coated lens's.
-float3 Ghost(float2 d, float r, float turn) {
-    if (dot(d, d) > r * r * 1.3) {
-        return 0;
-    }
-    float seg = TAU / 6;
-    float a = atan2(d.y, d.x) - turn + TAU * 4;
-    float blade = cos(seg * 0.5) / cos(fmod(a, seg) - seg * 0.5);
-    float3 x = length(d) / (r * lerp(1, blade, 0.75)) / float3(1.04, 1.0, 0.965);
-    float3 fill = smoothstep(1.0, 0.82, x) * (0.3 + 0.7 * x * x);
-    float3 rim = exp(-(x - 0.97) * (x - 0.97) * 900);
-    return fill * 0.55 + rim * 0.45;
-}
-
-// Sunny's lens flare: a few faint iris ghosts along the line through the middle, each of its own place, size, tint
-// and turn by the seed, and a thin soft streak across the sun.
-float3 Flare(float2 uv, float2 sunUV, float vis) {
-    float2 a = float2(Aspect(), 1);
-    float2 toC = float2(0.5, 0.5) - sunUV;
-    float3 f = 0;
-    [loop] for (int k = 0; k < 6; k++) {
-        float2 h = float2(k, 17.9 + SEED * 37.7);
-        float along = 0.3 + k * 0.32 + (Hash(h) - 0.5) * 0.3;
-        float r = 0.008 + 0.075 * pow(Hash(h + 1.1), 1.8);
-        float3 tint = lerp(float3(1.0, 0.75, 0.45), float3(0.5, 0.75, 1.0), Hash(h + 2.3));
-        tint = lerp(tint, float3(0.65, 1.0, 0.75), step(0.75, Hash(h + 3.9)) * 0.7);
-        // (small ghosts are brighter, wide ones a faint veil)
-        float gain = (0.055 + 0.075 * Hash(h + 4.7)) * saturate(0.025 / r + 0.25);
-        f += tint * Ghost((uv - (sunUV + toC * along)) * a, r, Hash(h + 5.3) * TAU) * gain;
-    }
-    float2 d = (uv - sunUV) * a;
-    f += float3(1.0, 0.9, 0.78) * exp(-abs(d.y) * 520) * exp(-abs(d.x) * 5.5) * 0.4;
-    return f * vis;
 }
 
 // Sunny's heat shimmer: how much the background just above a near floor top wobbles.
@@ -509,7 +446,8 @@ float4 Sunny(ScreenIn i) : SV_Target {
         // Sun on what faces it, warmest on tops.
         float up = smoothstep(0.45, 0.95, n.z);
         float face = saturate(dot(n, sun));
-        col += col * float3(1.0, 0.75, 0.4) * (0.32 * up + 0.4 * face) * (1 - shade * 1.3) * (0.4 + 0.6 * share);
+        col += col * float3(1.0, 0.75, 0.4) * (0.32 * up + 0.4 * face) * (1 - shade * 1.3) * (0.4 + 0.6 * share) *
+            Params[5].x;
         // Sun haze in the far air.
         float far = saturate((d - 9000) / 20000);
         col = lerp(col, col * float3(1.12, 0.98, 0.8) + float3(0.05, 0.03, 0.0), far * 0.6 * share);
@@ -518,20 +456,18 @@ float4 Sunny(ScreenIn i) : SV_Target {
     // Light shafts in the air, by how much air lies in front of the scene; where no sky shows (a cave, a hall), soft
     // beams from the light's side as if through openings.
     float air = pow(saturate((d - 1500) / 20000), 0.7);
-    float sh = Shafts(uv, light, px, float3(0.55, 24, 0.95), float3(0.65, 1.0, 2.0), float2(41, 0.05)) * share;
+    float sh = Shafts(uv, light, px, float3(0.55, 24, 0.95), float3(SUNNY_SHAFTS, 1.0, 2.0), float2(41, 0.05)) * share;
     sh += Beams * (INDOOR ? 0.75 : 0.35) * (1 - share) * Params[3].y;
     col += SUNNY_COL * sh * (0.3 + 0.7 * air) * Params[2].x;
 
-    // The lens's part, by how much of the sun is seen: a veil of glare over everything near it, the streaks and the
-    // flare.
+    // The lens's part, by how much of the sun is seen: a soft halo over everything near it (the bloom takes the
+    // disc's glare; no streak or ghost).
     if (all(sunUV > -0.1) && all(sunUV < 1.1)) {
-        float vis = Seen(sunUV, Params[0].z * 0.6) * Params[2].y;
+        float vis = Seen(sunUV, Params[0].z * 0.6) * Params[2].y * Params[0].w;
         float r = Params[0].z;
         if (vis > 0) {
-            col += SUNNY_COL * vis * (0.5 * exp(-sd * 10) + 0.08 * exp(-sd * 3)) * smoothstep(r * 0.9, r * 1.3, sd);
-            col += lerp(SUNNY_COL, float3(1.0, 0.96, 0.88), 0.6) * vis *
-                Glare(dv, r, float4(150, 0.2, 0.001, 1.4), float4(37, 0.45, 0.0015, 1.3));
-            col += Flare(uv, sunUV, vis);
+            col += SUNNY_COL * vis * (SUN_HALO.x * exp(-sd * 10) + SUN_HALO.y * exp(-sd * 3)) *
+                smoothstep(r * 0.9, r * 1.3, sd);
         }
     }
 
@@ -598,22 +534,17 @@ float4 Sunset(ScreenIn i) : SV_Target {
     col = max(l2 + (col - l2) * Params[2].w, 0);
 
     float air = pow(saturate((d - 1500) / 20000), 0.7);
-    float sh = Shafts(uv, light, px, float3(0.7, 26, 0.955), float3(0.6, 1.1, 1.4), float2(29, 0.035)) * share;
+    float sh = Shafts(uv, light, px, float3(0.7, 26, 0.955), float3(SUNSET_SHAFTS, 1.1, 1.4), float2(29, 0.035)) * share;
     sh += Beams * (INDOOR ? 0.75 : 0.35) * (1 - share) * Params[3].y;
     col += SUNSET_COL * sh * (0.3 + 0.7 * air) * Params[1].w;
 
-    // The lens's part, by how much of the sun is seen: a warm veil, a softer glare of fewer streaks and a wide
-    // low streak across the sun.
+    // The lens's part, by how much of the sun is seen: a warm veil (no streak).
     if (all(sunUV > -0.1) && all(sunUV < 1.1)) {
-        float2 dv = (uv - sunUV) * float2(Aspect(), 1);
-        float vis = Seen(sunUV, Params[0].z * 0.6);
+        float vis = Seen(sunUV, Params[0].z * 0.6) * Params[0].w;
         // (the same for every pixel: a hidden sun, indoors always, skips it all)
         if (vis > 0) {
-            col += SUNSET_COL * vis * (0.45 * exp(-sd * 7) + 0.08 * exp(-sd * 2.2)) *
+            col += SUNSET_COL * vis * (SUNSET_HALO.x * exp(-sd * 7) + SUNSET_HALO.y * exp(-sd * 2.2)) *
                 smoothstep(Params[0].z * 0.9, Params[0].z * 1.3, sd);
-            col += lerp(SUNSET_COL, float3(1.0, 0.8, 0.55), 0.5) * vis *
-                Glare(dv, Params[0].z, float4(110, 0.2, 0.0012, 0.9), float4(27, 0.4, 0.0018, 0.5));
-            col += SUNSET_COL * exp(-abs(dv.y) * 260) * exp(-abs(dv.x) * 2.5) * 0.7 * vis;
         }
     }
 

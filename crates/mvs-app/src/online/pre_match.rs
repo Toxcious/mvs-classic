@@ -527,7 +527,7 @@ mod tests {
                     vec![],
                     vec![],
                 ]),
-                weather: Some(mvs_protocol::weather::Weather::Snow),
+                weather: Some(mvs_protocol::weather::Weather::of_name("night+snow").unwrap()),
                 watcher: None,
             })
         };
@@ -540,7 +540,11 @@ mod tests {
         assert!(sp.ring_out.as_deref() == Some(drawn.ring_out.as_str()) && sp.skin.as_deref() == Some("S"));
         assert_eq!(sp.banner.as_deref(), Some(drawn.banner.as_str()).filter(|b| !b.is_empty()));
         assert!(s.perks[3] == t.bot_perks("taz") && s.perks[0][0] == "a" && s.seed == 5 && !pm.open());
-        assert_eq!(s.weather, mvs_protocol::weather::Weather::Snow, "the lobby's pick of the map");
+        assert_eq!(
+            s.weather,
+            mvs_protocol::weather::Weather::of_name("night+snow").unwrap(),
+            "the lobby's pick of the map"
+        );
         assert!(pm.delivered().is_empty());
         pm.attach();
         assert!(matches!(&pm.delivered()[..], [Kept::Start(s)] if s.slot == 0 && s.perks.len() == 4));

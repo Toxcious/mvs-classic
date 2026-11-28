@@ -258,7 +258,8 @@ pub type RememberedPerks = BTreeMap<String, Vec<Option<String>>>;
 pub struct WeatherSettings {
     /// Off: this game draws no weather and plays none of its sounds, whatever a match's pick is.
     pub effects: bool,
-    /// By stage key (`mvs_render::stage::stage_key`): the pick last made for it; a stage without one is Default.
+    /// By stage key (`mvs_render::stage::stage_key`): the pick last made for it (its time and sky); a stage without
+    /// one is Default.
     pub stages: BTreeMap<String, Weather>,
 }
 
@@ -287,9 +288,9 @@ impl WeatherSettings {
 pub(crate) fn weather_from(root: &Map<String, Value>, empty: &Map<String, Value>) -> WeatherSettings {
     let s = section(root, "weather", empty);
     let mut w = WeatherSettings { effects: take(s, "effects", true, any), stages: BTreeMap::new() };
-    // (a stage whose value is no pick is left out)
+    // (a stage whose value is no pick is left out; an earlier single pick's id reads as its time and sky)
     for (k, v) in section(s, "stages", empty) {
-        if let Ok(pick) = serde_json::from_value::<Weather>(v.clone()) {
+        if let Ok(pick) = mvs_protocol::weather::old_or_new(v.clone()) {
             w.set(k, pick);
         }
     }
@@ -392,6 +393,7 @@ pub(crate) fn local_play_from(root: &Map<String, Value>, empty: &Map<String, Val
 mod tests {
     use super::*;
     use crate::Settings;
+    use mvs_protocol::weather::{SkyPick, TimePick};
     use serde_json::json;
 
     fn r(slug: &str) -> AssetRef {
@@ -472,16 +474,26 @@ mod tests {
     fn the_weather_picks_round_trip() {
         let mut s = Settings::default();
         assert!(s.weather.effects);
-        s.weather.set("m011", Weather::Snow);
-        s.weather.set("batcave", Weather::Random);
-        s.weather.set("m011", Weather::Default);
+        let random = Weather::new(TimePick::Random, SkyPick::Random);
+        s.weather.set("m011", Weather::new(TimePick::Default, SkyPick::Snow));
+        s.weather.set("batcave", random);
+        s.weather.set("m009", Weather::new(TimePick::Night, SkyPick::Clear));
+        s.weather.set("m011", Weather::DEFAULT);
         s.weather.effects = false;
         let back = Settings::from_value(&serde_json::to_value(&s).unwrap());
         assert_eq!(back.weather, s.weather);
-        assert_eq!((back.weather.of("batcave"), back.weather.of("m011")), (Weather::Random, Weather::Default));
-        let bad = Settings::from_value(&json!({ "weather": { "effects": 3, "stages": { "a": "fog", "b": "night" } } }));
+        assert_eq!((back.weather.of("batcave"), back.weather.of("m011")), (random, Weather::DEFAULT));
+        assert_eq!(back.weather.of("m009"), Weather::new(TimePick::Night, SkyPick::Clear));
+        // (a value that is no pick is left out; an earlier single pick's id reads as its pair)
+        let stages =
+            json!({ "a": "fog", "b": "night", "c": "rain", "d": "sunny", "e": "random", "f": { "sky": "snow" } });
+        let bad = Settings::from_value(&json!({ "weather": { "effects": 3, "stages": stages } }));
         assert!(bad.weather.effects);
-        assert_eq!(bad.weather.stages.len(), 1);
-        assert_eq!(bad.weather.of("b"), Weather::Night);
+        assert_eq!(bad.weather.stages.len(), 5);
+        assert_eq!(bad.weather.of("b"), Weather::new(TimePick::Night, SkyPick::Default));
+        assert_eq!(bad.weather.of("c"), Weather::new(TimePick::Default, SkyPick::Rain));
+        assert_eq!(bad.weather.of("d"), Weather::new(TimePick::Day, SkyPick::Default));
+        assert_eq!(bad.weather.of("e"), random);
+        assert_eq!(bad.weather.of("f"), Weather::new(TimePick::Default, SkyPick::Snow));
     }
 }

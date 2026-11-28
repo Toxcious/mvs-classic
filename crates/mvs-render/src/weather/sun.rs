@@ -1,16 +1,19 @@
 //! (the port's own) Sunny's, Sunset's and Night's looks (`look/weather_sun.hlsl`), one screen pass each, and where
 //! each stage puts its sky, its sun and its moon.
 //!
+//! Under a fall (`WeatherAt::precip`) the look keeps the time's light and grade, less of it as the sky clouds over
+//! (`under`): the fall's look draws the sky's cloud and the light's glow through it.
+//!
 //! Every look's rows share two places: Params[7].x is the frame's fade (`WeatherAt::fade`, 0 not drawn .. 1 whole:
 //! each pass ends in a lerp from the scene's colour by it) and Params[7].y the weather's seed as a float in 0..1.
 
-use super::{Form, StageWeather, WeatherAt, WeatherKind};
+use super::{Form, Precip, StageWeather, TimeOfDay, WeatherAt, WeatherKind};
 
 const SHADER: &str = include_str!("../look/weather_sun.hlsl");
 const SHADER_NAME: &str = "weather_sun.hlsl";
 
 /// Sunny: the sun's size and strength (Params[0].zw); cloud shadow, motes, heat shimmer (Params[1].yzw); shafts,
-/// flare, warm grade, saturation (Params[2]).
+/// halo, warm grade, saturation (Params[2]).
 const SUNNY_SUN: [f32; 2] = [0.026, 1.0];
 const SUNNY_AIR: [f32; 3] = [0.4, 0.22, 0.8];
 const SUNNY_GRADE: [f32; 4] = [0.9, 1.0, 0.85, 1.22];
@@ -30,6 +33,57 @@ const NIGHT_FAR: [f32; 2] = [0.35, 0.1];
 /// shooting stars of two matches differ.
 const TIME_START: f32 = 40.0;
 const TIME_SPREAD: f32 = 600.0;
+
+/// What a fall keeps of a time's look, each a factor on its clear rows (1 all of it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Under {
+    /// The sun's or the moon's strength (Params[0].w).
+    light: f32,
+    /// The air (Params[1].yzw): Sunny's cloud shadow, motes and shimmer; Sunset's embers, haze and shafts; Night's
+    /// fireflies, stars and shooting stars.
+    air: [f32; 3],
+    /// The grade (Params[2]): Sunny's shafts, halo, warm grade and saturation; Sunset's grade, side light, sky
+    /// gradient and saturation; Night's world, fighters' plane, rim and plane's width.
+    grade: [f32; 4],
+    /// Sunny's sun on what faces it (Params[5].x).
+    direct: f32,
+    /// The beams indoors (Params[3].y).
+    beams: f32,
+}
+
+const CLEAR: Under = Under { light: 1.0, air: [1.0; 3], grade: [1.0; 4], direct: 1.0, beams: 1.0 };
+
+// Unverified: set by eye on the previews (Sky Arena, Tree Fort, the Batcave). Rain clouds the sky over: no sun or
+// moon (the rain's look draws its glow through the cloud), no shafts, specks or stars, a little of the warm light and
+// its colours kept; Thunder keeps less and hides the light whole. Snow keeps a soft sun and a faint moon (the snow's
+// sky pales them further), a little of the shafts and the air.
+/// What the fall `precip` keeps of the look `kind`.
+fn under(kind: WeatherKind, precip: Option<Precip>) -> Under {
+    let Some(p) = precip else { return CLEAR };
+    match (kind, p) {
+        (WeatherKind::Sunny, Precip::Rain) => {
+            Under { light: 0.0, air: [0.0; 3], grade: [0.0, 0.0, 0.35, 0.85], direct: 0.2, beams: 0.0 }
+        }
+        (WeatherKind::Sunny, Precip::Thunder) => {
+            Under { light: 0.0, air: [0.0; 3], grade: [0.0, 0.0, 0.2, 0.82], direct: 0.0, beams: 0.0 }
+        }
+        (WeatherKind::Sunny, Precip::Snow) => {
+            Under { light: 0.85, air: [0.4, 0.0, 0.0], grade: [0.6, 1.0, 0.6, 0.92], direct: 0.7, beams: 0.7 }
+        }
+        (WeatherKind::Sunset, Precip::Rain) => {
+            Under { light: 0.0, air: [0.0, 0.6, 0.0], grade: [0.6, 0.2, 1.0, 0.9], ..CLEAR }
+        }
+        (WeatherKind::Sunset, Precip::Thunder) => {
+            Under { light: 0.0, air: [0.0, 0.4, 0.0], grade: [0.45, 0.0, 1.0, 0.85], ..CLEAR }
+        }
+        (WeatherKind::Sunset, Precip::Snow) => {
+            Under { light: 0.85, air: [0.3, 0.8, 0.7], grade: [0.85, 0.7, 1.0, 0.95], beams: 0.7, ..CLEAR }
+        }
+        (_, Precip::Rain) => Under { light: 0.0, air: [0.0; 3], grade: [1.0, 1.0, 0.4, 1.0], ..CLEAR },
+        (_, Precip::Thunder) => Under { light: 0.0, air: [0.0; 3], grade: [1.0, 1.0, 0.3, 1.0], ..CLEAR },
+        (_, Precip::Snow) => Under { light: 0.3, air: [0.0; 3], grade: [1.0, 1.0, 0.7, 1.0], ..CLEAR },
+    }
+}
 
 /// The indoor light's height above the picture's top (uv y), between the two by the seed: high and steep, or low and
 /// slanting across.
@@ -129,8 +183,19 @@ pub(super) fn off(kind: WeatherKind, stage_key: &str) -> bool {
     }
 }
 
-/// Its Params rows of `at` on the stage `stage_key` (`row` its weather row).
-pub(super) fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32; 4]; 8] {
+/// Where the light of `time` sits on the screen on the stage `stage_key` (uv): the sun's for Day and Sunset, the
+/// moon's for Night. A fall's look draws its glow there through the cloud.
+pub(super) fn light_uv(time: TimeOfDay, stage_key: &str) -> [f32; 2] {
+    let p = place(stage_key);
+    match time {
+        TimeOfDay::Day => p.sun,
+        TimeOfDay::Sunset => p.sunset,
+        TimeOfDay::Night => p.moon,
+    }
+}
+
+/// Its Params rows of the look `kind` of `at` on the stage `stage_key` (`row` its weather row).
+pub(super) fn rows(kind: WeatherKind, at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32; 4]; 8] {
     let p = place(stage_key);
     let seed = super::seed_unit(at.seed);
     let time = TIME_START + seed * TIME_SPREAD;
@@ -140,7 +205,7 @@ pub(super) fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32
     let light = p.light[0] + (p.light[1] - p.light[0]) * (seed * 7.31).fract();
     let high = LIGHT_HIGH[0] + (LIGHT_HIGH[1] - LIGHT_HIGH[0]) * (seed * 13.7 + 0.29).fract();
     let mut rows = [[0.0f32; 4]; 8];
-    match at.kind {
+    match kind {
         WeatherKind::Sunny => {
             rows[0] = [p.sun[0], p.sun[1], SUNNY_SUN[0], SUNNY_SUN[1]];
             rows[1] = [time, SUNNY_AIR[0], SUNNY_AIR[1], SUNNY_AIR[2]];
@@ -164,6 +229,19 @@ pub(super) fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32
             rows[4] = [0.0, 0.0, 0.0, p.backdrop];
         }
     }
+    let u = under(kind, at.precip);
+    rows[0][3] *= u.light;
+    for k in 0..3 {
+        rows[1][k + 1] *= u.air[k];
+    }
+    for (g, f) in rows[2].iter_mut().zip(u.grade) {
+        *g *= f;
+    }
+    // (Night's Params[3].y is the far scenery's darkening, not the beams)
+    if kind != WeatherKind::Night {
+        rows[3][1] *= u.beams;
+    }
+    rows[5] = [u.direct, 0.0, 0.0, 0.0];
     rows[7] = [at.fade, seed, 0.0, 0.0];
     rows
 }
@@ -173,7 +251,7 @@ mod tests {
     use super::*;
 
     fn at(kind: WeatherKind, seed: u32) -> WeatherAt {
-        WeatherAt { kind, time: 3.0, seed, fade: 1.0 }
+        WeatherAt { time: kind.parts().0, precip: None, clock: 3.0, seed, fade: 1.0 }
     }
 
     #[test]
@@ -190,7 +268,12 @@ mod tests {
         let row = super::super::stage("trainingroomlarge");
         let lights: Vec<[f32; 2]> = (0..64u32)
             .map(|s| {
-                let r = rows(&at(WeatherKind::Sunny, s.wrapping_mul(2_654_435_761)), "trainingroomlarge", &row);
+                let r = rows(
+                    WeatherKind::Sunny,
+                    &at(WeatherKind::Sunny, s.wrapping_mul(2_654_435_761)),
+                    "trainingroomlarge",
+                    &row,
+                );
                 [r[3][3], r[4][2]]
             })
             .collect();
@@ -201,9 +284,23 @@ mod tests {
     #[test]
     fn the_rows_hold_the_fade_and_the_seed() {
         let row = super::super::stage("m011");
-        let r = rows(&WeatherAt { fade: 0.25, ..at(WeatherKind::Night, 7 << 8) }, "m011", &row);
+        let r = rows(WeatherKind::Night, &WeatherAt { fade: 0.25, ..at(WeatherKind::Night, 7 << 8) }, "m011", &row);
         assert_eq!(r[7][0], 0.25);
         assert!(r[7][1] > 0.0);
         assert_eq!(r[3][2], 0.0, "outdoors");
+    }
+
+    #[test]
+    fn a_fall_clouds_the_light_over_and_none_keeps_the_look() {
+        let row = super::super::stage("m011");
+        for kind in [WeatherKind::Sunny, WeatherKind::Sunset, WeatherKind::Night] {
+            let clear = rows(kind, &at(kind, 9), "m011", &row);
+            assert_eq!((clear[0][3], clear[5][0]), (1.0, 1.0), "{kind:?}: no fall, the whole light");
+            for (precip, shown) in [(Precip::Rain, false), (Precip::Thunder, false), (Precip::Snow, true)] {
+                let r = rows(kind, &WeatherAt { precip: Some(precip), ..at(kind, 9) }, "m011", &row);
+                assert_eq!(r[0][3] > 0.0, shown, "{kind:?} {precip:?}: the sun or the moon");
+                assert!(r[0][3] <= clear[0][3]);
+            }
+        }
     }
 }

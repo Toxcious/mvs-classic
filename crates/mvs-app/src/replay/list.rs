@@ -334,7 +334,7 @@ mod tests {
             seed: 1,
             stage: "m006".to_owned(),
             map: Some("Map_Test".to_owned()),
-            weather: mvs_protocol::weather::Weather::Default,
+            weather: mvs_protocol::weather::Weather::DEFAULT,
             kind,
             me: 0,
             inputs: 2,
