@@ -41,3 +41,7 @@ weather.RAIN.RainSky.ps_5_0 b87037743074b97a
 weather.RAIN.RainFall.ps_5_0 85d02d30e30fd26c
 weather.RAIN.ThunderSky.ps_5_0 25832a388c43d23c
 weather.RAIN.ThunderRain.ps_5_0 3712c5738b67b013
+weather_snow.SOURCE.ShapeVS.vs_5_0 f25d9bf447864e04
+weather_snow.SOURCE.ScreenVS.vs_5_0 91975dc1164a014b
+weather_snow.SOURCE.Cold.ps_5_0 9becc415baaf6eee
+weather_snow.SOURCE.Flakes.ps_5_0 c84710b8e3480326

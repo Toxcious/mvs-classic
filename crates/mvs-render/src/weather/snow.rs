@@ -1,27 +1,176 @@
-//! (the port's own) Snow's look (`look/weather_snow.hlsl`).
+//! (the port's own) Snow's look (`look/weather_snow.hlsl`): snow lying on what faces up and building up over the
+//! match's first stretch, the cold grade under a pale overcast sky, flakes falling at many depths with gusts through
+//! them and frost in the screen's corners. Under a roof (`StageWeather::indoor`) nothing settles and no sky is
+//! painted: the flakes fall past the back wall alone.
 //!
 //! Every look's rows share two places: Params[7].x is the frame's fade (`WeatherAt::fade`, 0 not drawn .. 1 whole:
 //! each pass ends in a lerp from the scene's colour by it) and Params[7].y the weather's seed as a float in 0..1.
 
-use super::{Form, StageWeather, WeatherAt, WeatherKind};
+use super::{Form, StageWeather, WeatherAt};
 
-/// The look's form; None until it is written.
+const SHADER: &str = include_str!("../look/weather_snow.hlsl");
+
+/// The cover's build-up: it eases in with this time constant (s) and is whole at `BUILD_END` (s), within a short
+/// match's first stretch; the stage select screen's clock starts past it, so the cover there is settled.
+const BUILD_TAU: f32 = 10.0;
+const BUILD_END: f32 = 40.0;
+/// The flakes: density (0..1), wind strength, fall speed scale, the near (out of focus) flakes' opacity.
+const FLAKES: [f32; 4] = [0.9, 1.0, 1.0, 0.32];
+/// The grade's amount (0..1).
+const GRADE: f32 = 1.0;
+/// The sun's place on the screen (uv) and strength, and the frost in the corners.
+const SUN: [f32; 4] = [0.8, 0.1, 0.6, 0.6];
+
+/// How a stage takes the snow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Treatment {
+    /// How much settles (0..1; 0 under a roof).
+    cover: f32,
+    /// Where the sky (what wrote no G-buffer) starts (cm from the camera), its blend length (cm) and how much of it
+    /// turns to the pale overcast (0..1: a painted backdrop keeps more of its own).
+    sky: [f32; 3],
+    /// The distance fog's start and length (cm from the camera), and the low mist's top (UE Z, cm).
+    fog: [f32; 3],
+    /// Under a roof: the depth the flakes start at (cm from the camera: past the back wall).
+    indoor_from: f32,
+    /// On a night stage, how much paler the snow in shade stays than the ground it lies on (0..1).
+    night: f32,
+}
+
+/// The treatment as previewed on Sky Arena.
+const OUTDOOR: Treatment = Treatment {
+    cover: 1.0,
+    sky: [9000.0, 3000.0, 0.68],
+    fog: [16000.0, 60000.0, -300.0],
+    indoor_from: 0.0,
+    night: 0.0,
+};
+
+/// Under a roof, as previewed in the Batcave and the mansion.
+const INDOOR: Treatment = Treatment { cover: 0.0, indoor_from: 11500.0, ..OUTDOOR };
+
+/// The treatment of the stage `stage_key`, None where the look is off.
+fn treatment(stage_key: &str) -> Option<Treatment> {
+    Some(match stage_key {
+        // Sky Arena and the grid stages: as previewed.
+        "m011"
+        | "m011_small"
+        | "m011_largenoplat"
+        | "m011_smallnoplat"
+        | "classic3platform_small"
+        | "classic3platform_large" => OUTDOOR,
+        // The mansion with its roof off and the town's court: night, the snow kept paler than the ground.
+        "scoobydoo_noroof" | "m010" => Treatment { night: 1.0, ..OUTDOOR },
+        // The Tree Fort: its painted hills and sky keep more of their own.
+        "treehouse" | "treehousesmall" | "treehouse_1plat_large" => {
+            Treatment { sky: [9000.0, 3000.0, 0.35], ..OUTDOOR }
+        }
+        // The concert stage: the giant painted faces far behind it stay readable (a thin fog that starts further out).
+        "m009" | "m009_small" => Treatment { sky: [9000.0, 3000.0, 0.08], fog: [80000.0, 250000.0, -300.0], ..OUTDOOR },
+        // The trophy room's island: its cliffs and falls lie far off; the fog starts further out.
+        "trophyroom_largeplatform" | "trophyroom_2platforms" | "trophyroom_tutorial" => {
+            Treatment { sky: [9000.0, 3000.0, 0.4], fog: [30000.0, 120000.0, -300.0], ..OUTDOOR }
+        }
+        // Under a roof: the Batcave, the mansion and the throne room show the flakes past their back walls.
+        "batcave" | "scoobydoo" | "m008" => INDOOR,
+        // The training rooms: a closed grid box with nothing past its walls, so no flake would show and the grade
+        // alone does not read as snow.
+        "trainingroomsmall" | "trainingroomlarge" => return None,
+        // (a stage the table does not know: as previewed, under a roof where its row says so)
+        _ if super::INDOOR.contains(&stage_key) => INDOOR,
+        _ => OUTDOOR,
+    })
+}
+
+/// The look's form: the same passes indoors and out (the rows tell them apart).
+#[allow(clippy::unnecessary_wraps)]
 pub(super) fn form(indoor: bool) -> Option<Form> {
     let _ = indoor;
-    None
+    Some(Form::new(&["Cold", "Flakes"], "weather_snow.hlsl", SHADER))
 }
 
 /// Whether the stage `stage_key` does not take the look (the stage select screen shows it disabled there): only
 /// where it cannot be made to read well, indoors included.
 pub(super) fn off(stage_key: &str) -> bool {
-    let _ = stage_key;
-    false
+    treatment(stage_key).is_none()
+}
+
+/// How far the cover has built up (0..1) `time` seconds into the weather.
+fn build(time: f32) -> f32 {
+    let f = |t: f32| 1.0 - (-t / BUILD_TAU).exp();
+    (f(time.max(0.0)) / f(BUILD_END)).min(1.0)
 }
 
 /// Its Params rows of `at` on the stage `stage_key` (`row` its weather row).
 pub(super) fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32; 4]; 8] {
-    let _ = (stage_key, row, WeatherKind::ALL);
     let mut rows = [[0.0f32; 4]; 8];
     rows[7] = [at.fade, super::seed_unit(at.seed), 0.0, 0.0];
+    let Some(t) = treatment(stage_key) else {
+        rows[7][0] = 0.0;
+        return rows;
+    };
+    let (cover, outdoor) = if row.indoor { (0.0, 0.0) } else { (t.cover, 1.0) };
+    rows[0] = [build(at.time), cover, outdoor, 0.0];
+    rows[1] = FLAKES;
+    rows[2] = [GRADE, t.fog[0], t.fog[1], t.fog[2]];
+    rows[3] = SUN;
+    rows[4] = [t.sky[0], t.sky[1], t.indoor_from, t.sky[2]];
+    rows[5] = [t.night, 0.0, 0.0, 0.0];
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The stages (`mvs-import` `kinds/gamedata` `STAGES`).
+    const STAGES: [&str; 21] = [
+        "trainingroomsmall",
+        "m011_largenoplat",
+        "m011_smallnoplat",
+        "m011",
+        "m011_small",
+        "classic3platform_small",
+        "classic3platform_large",
+        "trainingroomlarge",
+        "trophyroom_largeplatform",
+        "trophyroom_2platforms",
+        "treehouse",
+        "treehousesmall",
+        "treehouse_1plat_large",
+        "m009",
+        "m009_small",
+        "scoobydoo",
+        "scoobydoo_noroof",
+        "batcave",
+        "m008",
+        "m010",
+        "trophyroom_tutorial",
+    ];
+
+    #[test]
+    fn the_cover_builds_without_a_pop_and_settles_within_a_match() {
+        assert!(build(0.0).abs() < 1e-6, "no cover at the start");
+        let mut last = 0.0;
+        for k in 1..=600 {
+            let b = build(k as f32 * 0.1);
+            assert!(b >= last && b - last < 0.02, "a smooth build: {last} to {b} at {k}");
+            last = b;
+        }
+        assert!(build(8.0) > 0.4 && build(8.0) < 0.7, "under way after a few seconds");
+        assert!((build(BUILD_END) - 1.0).abs() < 1e-6 && (build(600.0) - 1.0).abs() < 1e-6, "settled");
+    }
+
+    #[test]
+    fn nothing_settles_under_a_roof() {
+        for key in STAGES {
+            let row = super::super::stage(key);
+            if row.takes(super::super::WeatherKind::Snow) {
+                let at = WeatherAt { kind: super::super::WeatherKind::Snow, time: 600.0, seed: 7, fade: 1.0 };
+                let r = rows(&at, key, &row);
+                assert!(!row.indoor || r[0][1] == 0.0, "{key}: nothing settles under a roof");
+                assert!(r[7][0] == 1.0, "{key}: drawn");
+            }
+        }
+    }
 }

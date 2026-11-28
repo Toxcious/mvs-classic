@@ -52,6 +52,11 @@ pub(crate) fn committed(src: &str, entry: &str, target: &str) -> Option<&'static
     include_str!("../shaders/keys.txt").lines().any(|l| l == line).then_some(s.dxbc)
 }
 
+/// The HLSL a weather's look compiles (its outdoor and indoor forms share one text).
+fn weather_source(kind: WeatherKind) -> String {
+    crate::weather::form(kind, false).expect("a written look").source()
+}
+
 /// Every shader this crate compiles, one entry per `compile` call site.
 pub(crate) fn shaders() -> Vec<Shader> {
     use post::pass::SCREEN_POSITION_VS;
@@ -96,18 +101,17 @@ pub(crate) fn shaders() -> Vec<Shader> {
         shader!(flood, STORM, "Flood", "ps_5_0", flood(FloodStyle::Storm)),
         shader!(flood, STORM, "Rain", "ps_5_0", flood(FloodStyle::Storm)),
         // (Rain and Thunder share one shader file)
-        shader!(weather, RAIN, "ShapeVS", "vs_5_0", weather(WeatherKind::Rain)),
-        shader!(weather, RAIN, "ScreenVS", "vs_5_0", weather(WeatherKind::Rain)),
-        shader!(weather, RAIN, "RainSky", "ps_5_0", weather(WeatherKind::Rain)),
-        shader!(weather, RAIN, "RainFall", "ps_5_0", weather(WeatherKind::Rain)),
-        shader!(weather, RAIN, "ThunderSky", "ps_5_0", weather(WeatherKind::Thunder)),
-        shader!(weather, RAIN, "ThunderRain", "ps_5_0", weather(WeatherKind::Thunder)),
+        shader!(weather, RAIN, "ShapeVS", "vs_5_0", weather_source(WeatherKind::Rain)),
+        shader!(weather, RAIN, "ScreenVS", "vs_5_0", weather_source(WeatherKind::Rain)),
+        shader!(weather, RAIN, "RainSky", "ps_5_0", weather_source(WeatherKind::Rain)),
+        shader!(weather, RAIN, "RainFall", "ps_5_0", weather_source(WeatherKind::Rain)),
+        shader!(weather, RAIN, "ThunderSky", "ps_5_0", weather_source(WeatherKind::Thunder)),
+        shader!(weather, RAIN, "ThunderRain", "ps_5_0", weather_source(WeatherKind::Thunder)),
+        shader!(weather_snow, SOURCE, "ShapeVS", "vs_5_0", weather_source(WeatherKind::Snow)),
+        shader!(weather_snow, SOURCE, "ScreenVS", "vs_5_0", weather_source(WeatherKind::Snow)),
+        shader!(weather_snow, SOURCE, "Cold", "ps_5_0", weather_source(WeatherKind::Snow)),
+        shader!(weather_snow, SOURCE, "Flakes", "ps_5_0", weather_source(WeatherKind::Snow)),
     ]
-}
-
-/// The HLSL a weather's look compiles (its indoor and outdoor forms share it).
-fn weather(kind: WeatherKind) -> String {
-    crate::weather::form(kind, false).map(|f| f.source()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -119,12 +123,15 @@ mod look_tests {
     /// Every entry each look compiles is listed with that look's source, so Linux finds its blob.
     #[test]
     fn every_look_entry_is_listed() {
-        let looks: [(LookFile, String); 5] = [
+        let snow = |indoor| crate::weather::form(crate::weather::WeatherKind::Snow, indoor).expect("written");
+        let looks: [(LookFile, String); 7] = [
             (crate::lava::look_file(), crate::lava::look_source()),
             (crate::wind::look_file(), crate::wind::look_source()),
             (crate::hole::look_file(), crate::hole::look_source()),
             (crate::flood::look_file(FloodStyle::Tropical), crate::flood::look_source(FloodStyle::Tropical)),
             (crate::flood::look_file(FloodStyle::Storm), crate::flood::look_source(FloodStyle::Storm)),
+            (snow(false).file, snow(false).source()),
+            (snow(true).file, snow(true).source()),
         ];
         // (and every weather's form, indoors and out)
         let weathers = crate::weather::WeatherKind::ALL
