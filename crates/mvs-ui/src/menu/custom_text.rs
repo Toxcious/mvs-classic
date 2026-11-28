@@ -187,8 +187,10 @@ pub const ARCADE_EXPERT: &str = "Arcade - Expert";
 
 // ---------- Waves (menu/waves.rs): the mode's tab, its cards and its result page ----------
 
-/// Match Options' tab of the mode.
-pub const WAVES: &str = "WAVES";
+/// Match Options' tab of the mode (the port's own modes' tab: Waves for now).
+pub const WAVES: &str = "GAMES";
+/// The Arcade tab's label, in place of the build's.
+pub const ARCADE_TAB: &str = "ARCADE";
 /// The variants: the cards' titles and the result page's.
 pub const WAVES_100: &str = "100 Ring-Outs";
 pub const WAVES_ENDLESS: &str = "Endless";

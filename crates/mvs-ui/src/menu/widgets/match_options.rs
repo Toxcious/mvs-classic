@@ -752,9 +752,10 @@ const WAVES_TAB: &str = "waves";
 pub const WAVES_INSTRUCTIONS: &str = "Waves";
 const WAVES_100_CARD: &str = "Waves100";
 const WAVES_ENDLESS_CARD: &str = "WavesEndless";
-/// (the Gauntlet) The Waves tab's third card: a run of waves and picked cards (`menu/waves.rs`).
+/// (the Gauntlet) The Waves tab's third card: a run of waves and picked cards (`menu/waves.rs`). Parked: the card is
+/// not made (WAVES_ROW, ALL_CARDS) until the mode is ready.
 const GAUNTLET_CARD: &str = "Gauntlet";
-const WAVES_ROW: [&str; 3] = [WAVES_100_CARD, WAVES_ENDLESS_CARD, GAUNTLET_CARD];
+const WAVES_ROW: [&str; 2] = [WAVES_100_CARD, WAVES_ENDLESS_CARD];
 /// The Arcade card each Waves card copies (its character art and size).
 const WAVES_FROM: [&str; 3] = ["ArcadeEasy", "ArcadeNormal", "ArcadeHard"];
 
@@ -766,7 +767,7 @@ fn waves_variant(o: &str) -> Option<WavesVariant> {
         _ => None,
     }
 }
-const ALL_CARDS: [&str; 20] = [
+const ALL_CARDS: [&str; 19] = [
     "2v2",
     "FFA",
     "1v1",
@@ -786,7 +787,6 @@ const ALL_CARDS: [&str; 20] = [
     EXPERT_CARD,
     WAVES_100_CARD,
     WAVES_ENDLESS_CARD,
-    GAUNTLET_CARD,
 ];
 const ONLINE_CARDS: [&str; 5] = ["2v2", "FFA", "1v1", "CoopVsAI", "Casual"];
 /// GetCardsForMode: normal, bots, ranked.
@@ -1172,7 +1172,10 @@ impl MatchOptions {
         let mut bp = arcade.unwrap_or_else(|| json!({ P_ICON: null, P_TOOLTIP: { "CultureInvariantString": null } }));
         bp[P_ID] = json!(WAVES_TAB);
         bp[P_LABEL] = label;
-        cx.visit::<SectionBar, _>(tb, |b, cx| b.add_option(cx, bp, "arcade"));
+        cx.visit::<SectionBar, _>(tb, |b, cx| {
+            b.relabel(cx, "arcade", json!({ "CultureInvariantString": custom_text::ARCADE_TAB }));
+            b.add_option(cx, bp, "arcade");
+        });
     }
 
     /// (the port's own) The Waves cards' lines: the best of every fighter for the card's variant (the stats file's
@@ -1204,7 +1207,10 @@ impl MatchOptions {
                 wd(cx, sub).text = line;
             });
         }
-        // (the Gauntlet's: the best score of every fighter and the wave it reached)
+        // (the Gauntlet's: the best score of every fighter and the wave it reached; none while it is parked)
+        if !WAVES_ROW.contains(&GAUNTLET_CARD) {
+            return;
+        }
         let best = crate::menu::waves::best_gauntlet(&mut cx.view.session.stats);
         let line = match best {
             Some((score, wave, key)) => {

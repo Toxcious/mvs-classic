@@ -304,6 +304,14 @@ impl SectionBar {
         self.populate(cx, Some(params));
     }
 
+    /// (the port's own) the option `id`'s label set to `label` (a text value): the bar is populated again.
+    pub fn relabel(&mut self, cx: &mut Cx<'_>, id: &str, label: Value) {
+        let Ok(i) = usize::try_from(self.index_of_id(id)) else { return };
+        let mut params = self.params.clone();
+        params[i][super::controls::bar_buttons::P_LABEL] = label;
+        self.populate(cx, Some(params));
+    }
+
     pub fn set_options_collapsed(&self, cx: &mut Cx<'_>, ids: &[&str], collapsed: bool) {
         for id in ids {
             if let Some(b) = self.button_by_id(id) {
