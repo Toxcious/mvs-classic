@@ -21,6 +21,10 @@ pub enum TimePick {
     Rave,
 }
 
+/// Whether the Rave pick is offered (the sun's reveal, a kept pick): parked until its look is finished. Off, a kept
+/// Rave reads as the stage's own time.
+pub const RAVE_OPEN: bool = false;
+
 impl TimePick {
     /// The picks in the stage select screen's order.
     pub const ALL: [TimePick; 6] =

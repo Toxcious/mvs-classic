@@ -1629,7 +1629,8 @@ mod tests {
         use mvs_sim::setup::{MatchMode, WavesVariant};
         let mut session = mvs_ui::menu::session::Session::new(mvs_settings::stats::StatsFile::default());
         session.waves.seed = Some(1234);
-        // (the port's own) the weather kept for the stage the match opens on (no map: the trace stage)
+        // (the port's own) the weather kept for the stage the match opens on (no map: the trace stage) is not a
+        // Waves run's: its stage pick shows no time or weather
         let mut settings = mvs_settings::Settings::default();
         settings
             .weather
@@ -1641,7 +1642,7 @@ mod tests {
         assert!(matches!(start.kind, MatchKind::Waves { variant: WavesVariant::Endless }));
         assert_eq!(start.seed, 1234);
         assert_eq!(session.waves.seed, None);
-        assert_eq!(start.weather, mvs_protocol::weather::Weather::of_name("night+snow").unwrap());
+        assert_eq!(start.weather, mvs_protocol::weather::Weather::DEFAULT);
     }
 
     #[test]

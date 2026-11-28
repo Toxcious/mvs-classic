@@ -15,17 +15,15 @@ use crate::run::STEP;
 pub const FADE_IN: f64 = 1.5;
 
 /// The pick a match of `kind` on the stage `stage_key` (`mvs_render::stage::stage_key`) takes: the stage select
-/// screen's for that stage where the player picked the stage (the Lab, Local Play, a custom game played offline,
-/// Waves); Default for the rest (Arcade, the tutorials, the queues, replays, the default match). An online lobby's
-/// match takes its start message's pick.
+/// screen's for that stage where its time and weather rows show (the Lab, Local Play, a custom game played
+/// offline); Default for the rest (Waves, the Gauntlet, Arcade, the tutorials, the queues, replays, the default
+/// match). An online lobby's match takes its start message's pick (the host's).
 pub fn pick_of(kind: &MatchKind, settings: &WeatherSettings, stage_key: &str) -> Weather {
     match kind {
-        MatchKind::Lab { .. }
-        | MatchKind::LocalPlay
-        | MatchKind::Custom { .. }
-        | MatchKind::Waves { .. }
-        | MatchKind::Gauntlet => settings.of(stage_key),
-        MatchKind::Default
+        MatchKind::Lab { .. } | MatchKind::LocalPlay | MatchKind::Custom { .. } => settings.of(stage_key),
+        MatchKind::Waves { .. }
+        | MatchKind::Gauntlet
+        | MatchKind::Default
         | MatchKind::Replay { .. }
         | MatchKind::Arcade
         | MatchKind::Online { .. }
@@ -132,11 +130,7 @@ mod tests {
         let mut s = WeatherSettings::default();
         let rain = Weather::new(TimePick::Night, SkyPick::Rain);
         s.set("m011", rain);
-        let picked = [
-            MatchKind::Lab { carry: None },
-            MatchKind::LocalPlay,
-            MatchKind::Waves { variant: mvs_sim::setup::WavesVariant::Endless },
-        ];
+        let picked = [MatchKind::Lab { carry: None }, MatchKind::LocalPlay];
         for k in &picked {
             assert_eq!(pick_of(k, &s, "m011"), rain, "{k:?}");
             assert_eq!(pick_of(k, &s, "m009"), Weather::DEFAULT, "{k:?}");
@@ -147,6 +141,8 @@ mod tests {
             MatchKind::Arcade,
             MatchKind::Online { net: None },
             MatchKind::Tutorial,
+            MatchKind::Waves { variant: mvs_sim::setup::WavesVariant::Endless },
+            MatchKind::Gauntlet,
         ];
         for k in &unpicked {
             assert_eq!(pick_of(k, &s, "m011"), Weather::DEFAULT, "{k:?}");

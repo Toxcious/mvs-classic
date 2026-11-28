@@ -67,6 +67,9 @@ pub struct StageSpec {
     pub rules: String,
     /// The focused stage is asked drawn live behind the screen.
     pub backdrop: bool,
+    /// The time and weather rows show and the pick carries them: where a match takes the pick (the Lab, Local Play,
+    /// a custom game). Elsewhere the rows are hidden and every pick is Default.
+    pub weather: bool,
 }
 
 /// A pick: a map and its stage's time and weather.
@@ -233,6 +236,9 @@ impl StageSelect {
     /// The pick a stage's time and weather show: the one kept for it, each part Default where the stage does not
     /// take it.
     fn weather_of(&self, cx: &Cx<'_>, stage: &str) -> Weather {
+        if !self.spec.weather {
+            return Weather::DEFAULT;
+        }
         let w = cx.prefs.weather.of(stage);
         Weather::new(
             if takes_time(stage, w.time) { w.time } else { TimePick::Default },
@@ -243,7 +249,8 @@ impl StageSelect {
     /// Whether the Time row shows the Rave cell: once it is found, or while the stage's kept pick is Rave (an older
     /// settings file's, a copied one's).
     fn rave_shown(&self, cx: &Cx<'_>, stage: Option<&str>) -> bool {
-        cx.prefs.weather.rave_found || stage.is_some_and(|s| self.weather_of(cx, s).time == TimePick::Rave)
+        mvs_protocol::weather::RAVE_OPEN && cx.prefs.weather.rave_found
+            || stage.is_some_and(|s| self.weather_of(cx, s).time == TimePick::Rave)
     }
 
     fn takes_sky(&self, stage: &str, p: SkyPick) -> bool {
@@ -271,6 +278,9 @@ impl StageSelect {
     /// focused place, the other part as it is (the program saves the settings it holds). Clear on a map of no sky
     /// of its own is kept as Default (the same look there), so the stage's other maps keep their own sky.
     fn set_pick(&mut self, cx: &mut Cx<'_>, part: Part, k: usize) {
+        if !self.spec.weather {
+            return;
+        }
         let Some(p) = self.board.as_ref().and_then(Board::place) else { return };
         let stage = p.variant().stage.clone();
         let stages: Vec<String> = p.stages().map(str::to_string).collect();
@@ -294,6 +304,9 @@ impl StageSelect {
     /// The part `part`'s pick `dir` icons on round its row, past those the stage does not take (and the Weather
     /// row's Default and the Time row's Rave where they are not shown). Gives the pick stepped to.
     fn step_pick(&mut self, cx: &mut Cx<'_>, part: Part, dir: i32) -> Option<usize> {
+        if !self.spec.weather {
+            return None;
+        }
         let stage = self.focused_stage()?;
         let now = self.weather_of(cx, &stage);
         let own_sky = self.own_sky();
@@ -323,7 +336,7 @@ impl StageSelect {
     /// The sun picked (`click`: by its cell; else landed on by the shoulders): the third within the reveal's time
     /// reveals the Rave, until it is found.
     fn count_sun(&mut self, cx: &mut Cx<'_>, click: bool) {
-        if cx.prefs.weather.rave_found {
+        if !mvs_protocol::weather::RAVE_OPEN || cx.prefs.weather.rave_found {
             return;
         }
         let (list, within) =
@@ -497,6 +510,9 @@ impl StageSelect {
         let time_k = TimePick::ALL.iter().position(|&t| t == pick.time).unwrap_or(0);
         let sky_k = SkyPick::ALL.iter().position(|&s| s == sky).unwrap_or(0);
         let t = cx.view.tree_mut();
+        if !self.spec.weather {
+            t.widget_mut(ui.weather_row).vis = Vis::Collapsed;
+        }
         t.widget_mut(ui.time_name).text = words::TIMES[time_k].to_string();
         t.widget_mut(ui.sky_name).text = words::SKIES[sky_k].to_string();
         let room = |more: bool| if more { Vis::SelfHitTestInvisible } else { Vis::Collapsed };

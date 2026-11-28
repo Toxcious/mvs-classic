@@ -1017,6 +1017,7 @@ impl LabMapInfo {
             rules: custom_text::RULES_LAB.to_string(),
             // (the port's own: the live stage in the match's place, the program's `lab_backdrop`)
             backdrop: true,
+            weather: true,
             ..StageSpec::default()
         };
         let me = cx.w;

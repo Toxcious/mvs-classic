@@ -2391,6 +2391,7 @@ impl CustomGame {
             multi: true,
             rules: self.rules_line(),
             backdrop: true,
+            weather: true,
             ..StageSpec::default()
         };
         let me = cx.w;

@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use mvs_protocol::weather::Weather;
+use mvs_protocol::weather::{TimePick, Weather};
 
 use crate::{any, section, take};
 
@@ -274,7 +274,12 @@ impl Default for WeatherSettings {
 impl WeatherSettings {
     /// The pick kept for `stage`.
     pub fn of(&self, stage: &str) -> Weather {
-        self.stages.get(stage).copied().unwrap_or_default()
+        let w = self.stages.get(stage).copied().unwrap_or_default();
+        // (a kept Rave while it is parked: the stage's own time)
+        if w.time == TimePick::Rave && !mvs_protocol::weather::RAVE_OPEN {
+            return Weather::new(TimePick::Default, w.sky);
+        }
+        w
     }
 
     /// Keeps `pick` for `stage` (Default: no entry).

@@ -1658,6 +1658,7 @@ impl LocalPlay {
             stay_open: true,
             rules: [custom_text::RULES_1V1, custom_text::RULES_2V2, custom_text::RULES_FFA, ""][style].to_string(),
             backdrop: true,
+            weather: true,
             ..StageSpec::default()
         };
         let (h1, h2) = (handler(cx, L_MAPS), handler(cx, L_MAP_CANCELED));

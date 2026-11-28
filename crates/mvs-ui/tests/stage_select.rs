@@ -163,8 +163,8 @@ fn a_waves_card_opens_the_stage_select_screen_and_its_keys_pick() {
     m.key("A");
     m.key("A");
     assert_eq!(m.board(|b| b.focus), first - 1, "A steps left");
-    // to a place of several layouts: Tab shows the next, E the next time and J the next weather, kept for every
-    // layout
+    // to a place of several layouts: Tab shows the next; E and J pick no time or weather (a Waves run takes none:
+    // the rows are hidden), so every layout keeps Default and the backdrop asks the stage's own look
     let (at, n) = m.board(|b| {
         let k = (0..b.places.len()).find(|&i| b.places[i].variants.len() > 1).expect("a place of several layouts");
         (k + 1, b.cards())
@@ -173,29 +173,19 @@ fn a_waves_card_opens_the_stage_select_screen_and_its_keys_pick() {
         m.key("D");
     }
     assert_eq!(m.board(|b| b.focus), at);
+    m.scene.clear();
     m.key("Tab");
     assert_eq!(m.board(|b| b.place().unwrap().current), 1, "Tab shows the second layout");
-    m.scene.clear();
     m.key("E");
     m.key("J");
     let stages: Vec<String> = m.board(|b| b.place().unwrap().stages().map(str::to_string).collect());
     let kept: Vec<Weather> = stages.iter().map(|s| m.env.prefs.weather.of(s)).collect();
-    // (from Default: E to Day; J past Default, shown as Clear on a beta stage, to the next sky the stage takes; a
-    // stage where nothing falls, as the training room, stays on Clear, kept as Default)
-    let takes = |s: SkyPick| mvs_ui::menu::weather::takes_sky(&stages[0], s);
-    let sky = [SkyPick::Rain, SkyPick::Thunder, SkyPick::Snow].into_iter().find(|&s| takes(s));
-    let want = Weather::new(TimePick::Day, sky.unwrap_or_default());
-    assert!(kept.iter().all(|&w| w == want), "E and J keep one pick for each: {kept:?}");
-    // H back to Clear: kept as Default, the same look on a beta stage
-    m.key("H");
-    let back: Vec<Weather> = stages.iter().map(|s| m.env.prefs.weather.of(s)).collect();
-    assert!(back.iter().all(|&w| w == Weather::new(TimePick::Day, SkyPick::Default)), "H back to Clear: {back:?}");
-    m.key("J");
-    let kept: Vec<Weather> = stages.iter().map(|s| m.env.prefs.weather.of(s)).collect();
-    // the backdrop asked at once
+    assert!(kept.iter().all(|&w| w == Weather::DEFAULT), "E and J keep nothing in a Waves pick: {kept:?}");
     let map = m.board(|b| b.place().unwrap().variant().map.name.clone());
-    let asked =
-        m.scene.iter().any(|c| matches!(c, SceneCmd::Backdrop(Some(b)) if b.map == map && b.weather == kept[0]));
+    let asked = m
+        .scene
+        .iter()
+        .any(|c| matches!(c, SceneCmd::Backdrop(Some(b)) if b.map == map && b.weather == Weather::DEFAULT));
     assert!(asked, "the focused layout asked behind the screen: {:?}", m.scene);
     // a pick on a place goes to the run
     m.key("SpaceBar");
@@ -391,6 +381,7 @@ fn bannered(m: &Menu, words: &str) -> bool {
 }
 
 #[test]
+#[ignore = "the Rave is parked (mvs_protocol::weather::RAVE_OPEN)"]
 fn the_rave_cell_stays_hidden_until_found_and_the_keys_pass_it() {
     let Some(env) = env() else { return };
     let mut m = menu(env);
@@ -408,6 +399,7 @@ fn the_rave_cell_stays_hidden_until_found_and_the_keys_pass_it() {
 }
 
 #[test]
+#[ignore = "the Rave is parked (mvs_protocol::weather::RAVE_OPEN)"]
 fn three_quick_sun_clicks_reveal_the_rave() {
     let Some(env) = env() else { return };
     let mut m = menu(env);
@@ -455,6 +447,7 @@ fn three_quick_sun_clicks_reveal_the_rave() {
 }
 
 #[test]
+#[ignore = "the Rave is parked (mvs_protocol::weather::RAVE_OPEN)"]
 fn the_shoulders_landing_on_the_sun_three_times_reveal_the_rave() {
     let Some(env) = env() else { return };
     let mut m = menu(env);
@@ -479,6 +472,7 @@ fn the_shoulders_landing_on_the_sun_three_times_reveal_the_rave() {
 }
 
 #[test]
+#[ignore = "the Rave is parked (mvs_protocol::weather::RAVE_OPEN)"]
 fn a_kept_rave_pick_shows_its_cell_unfound() {
     let Some(env) = env() else { return };
     let mut m = menu(env);
