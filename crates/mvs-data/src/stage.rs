@@ -405,6 +405,9 @@ pub struct StageSea {
     #[serde(default)]
     pub period: f64,
     pub style: String,
+    /// Its geysers' vents on the sea floor (UE Y each, cm); none when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vents: Vec<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

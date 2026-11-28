@@ -540,6 +540,57 @@ fn sea_at(w: &World, part: Real) -> Option<Water> {
     Some(Water { level: low + (high - low) * share, style, age: t as Real + part, risen: 1.0 })
 }
 
+/// (the port's own) A stage sea's geysers: one window of `GEYSER_WINDOW` ticks after another from GO, each with one
+/// vent's eruption at a drawn time in it: `GEYSER_TELL` ticks of bubbles, then `GEYSER_BURST` of the column. Never
+/// two at once, never at an even spacing.
+pub const GEYSER_WINDOW: i32 = 600;
+pub const GEYSER_TELL: i32 = 60;
+pub const GEYSER_BURST: i32 = 30;
+/// The first window's start after GO.
+pub const GEYSER_FIRST: i32 = 300;
+
+/// A geyser's eruption: where and how far along.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Geyser {
+    /// The vent (sim x).
+    pub x: Real,
+    /// Ticks since its tell started; the column rises at `GEYSER_TELL`.
+    pub age: Real,
+    /// The vent's index in `StageSea.vents`.
+    pub vent: usize,
+}
+
+/// The stage sea's geyser erupting `part` of a tick after this one (the view's), None with no vents, hazards off,
+/// before GO or between eruptions.
+// Deviation: the beta has no geysers; they are the port's own (a custom map's sea).
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+pub fn geyser_at(w: &World, part: Real) -> Option<Geyser> {
+    let sea = w.data.stage.sea.as_ref()?;
+    if sea.vents.is_empty() || !w.setup.allow_hazards || (w.setup.flow && !w.flow.match_started) {
+        return None;
+    }
+    let start = if w.setup.flow { w.flow.match_start_tick } else { 0 };
+    let into = w.flow.tick - start - GEYSER_FIRST;
+    if into < 0 {
+        return None;
+    }
+    let k = into.div_euclid(GEYSER_WINDOW);
+    let c = into.rem_euclid(GEYSER_WINDOW);
+    // Each window's time and vent are drawn off its count, the same on every machine.
+    let mut h = k.cast_unsigned().wrapping_mul(2_654_435_761) ^ 0x9E37_79B9;
+    h ^= h >> 15;
+    h = h.wrapping_mul(2_246_822_519);
+    h ^= h >> 13;
+    let span = (GEYSER_WINDOW - GEYSER_TELL - GEYSER_BURST).cast_unsigned();
+    let at = ((h >> 8) % span).cast_signed();
+    let age = (c - at) as Real + part;
+    if age < 0.0 || age >= (GEYSER_TELL + GEYSER_BURST) as Real {
+        return None;
+    }
+    let vent = (h % 0xFFFF) as usize % sea.vents.len();
+    Some(Geyser { x: -crate::math::narrow(sea.vents[vent]), age, vent })
+}
+
 /// A flood's water this tick, None while no flood is on or it is down at the blast box's bottom.
 pub fn water(w: &World) -> Option<Water> {
     water_at(w, 0.0).filter(|wa| wa.risen > 0.0)
