@@ -3,7 +3,8 @@
 
 use crate::Layout;
 
-/// The shipped layouts' files.
+/// The shipped layouts' files, each as the stage editor writes it (`mvs_stage_editor::doc::to_text`): its test reads
+/// every one back byte for byte.
 pub const FILES: [&str; 2] = [include_str!("../layouts/rising.json"), include_str!("../layouts/coral.json")];
 
 /// The menus' name of every shipped layout's map starts so (`map_custom_<key>`); the host lets in map names that

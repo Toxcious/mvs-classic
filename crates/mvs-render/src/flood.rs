@@ -168,6 +168,12 @@ impl Flood {
 
     /// A new splash for each crossing not seen yet, over the oldest.
     fn splash(&mut self, at: &FloodAt) {
+        // (a splash ahead of the clock is a last match's or backdrop's, whose clock ran further: gone)
+        for s in &mut self.splashes {
+            if s.is_some_and(|s| s.start > at.time) {
+                *s = None;
+            }
+        }
         for c in at.crossings.iter().flatten() {
             if self.splashes.iter().flatten().any(|s| s.of == (c.key, c.tick)) {
                 continue;

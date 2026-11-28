@@ -515,15 +515,24 @@ fn sea_at(w: &World, part: Real) -> Option<Water> {
     let sea = w.data.stage.sea.as_ref()?;
     let (low, high) = (crate::math::narrow(sea.low), crate::math::narrow(sea.high));
     let style = if sea.style == "storm" { WaterStyle::Storm } else { WaterStyle::Tropical };
-    let start = if w.setup.flow && w.flow.match_started { w.flow.match_start_tick } else { 0 };
-    let t = (w.flow.tick - start).max(0);
+    // (with the match's flow, the tide waits at `low` through the intro and starts with GO)
+    let held = w.setup.flow && !w.flow.match_started;
+    let part = if held { 0.0 } else { part };
+    let start = if w.setup.flow { w.flow.match_start_tick } else { 0 };
+    let t = if held { 0 } else { (w.flow.tick - start).max(0) };
     // (the period in whole ticks: a f64 product and a cast, no float routine)
     #[allow(clippy::cast_possible_truncation)]
     let period = (sea.period * f64::from(crate::consts::TICK_HZ) + 0.5) as i32;
     let share = if !w.setup.allow_hazards || period < 2 {
         0.5
     } else {
-        let p = (t.rem_euclid(period) as Real + part) / period as Real;
+        // (`part` may reach back over a period's start: wrapped into the period before it)
+        let mut p = (t.rem_euclid(period) as Real + part) / period as Real;
+        if p < 0.0 {
+            p += 1.0;
+        } else if p >= 1.0 {
+            p -= 1.0;
+        }
         let tri = if p < 0.5 { 2.0 * p } else { 2.0 - 2.0 * p };
         let tri = crate::math::max(0.0, crate::math::min(tri, 1.0));
         tri * tri * (3.0 - 2.0 * tri)

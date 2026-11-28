@@ -14,6 +14,7 @@
 //!   [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]]   (with `--play` too: the Chaos Wheel rule in the command line's match, a Lab and Local Play;
 //!   with `--relay`, on both players' lines)
 //!   [--free-cam [<yaw>,<pitch>,<zoom>]]   (dev: the free camera, see docs/development.md)
+//!   [--hazards]   (dev: the command line's match with stage hazards on: a custom map's tide)
 //!   [--spectate-test]   (dev: the command line's match of bots, watched by this game: a spectator's leave label
 //!                        and view)
 //!   [--test-3d]   (dev: with `--play` too: the 3D movement feel test, see docs/development.md)
@@ -70,7 +71,7 @@ mvs --play --store <dir> [--data <dir>] [--size 1920x1080] [--full-screen] [--ad
 mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter <text>] [--seed <n>] [--no-ui] \
 [--replay <trace match> [--trace-out <file>]] [--real-pace] [--shot <tick>[,..]] [--out <dir>] [--throttle <rate>] \
 [--bench <secs>] [--stage <key>] [--stage-layout <file>] [--bots <level>] [--shot-results <secs>] [--no-audio] [--input-script <jsonl>] [--menu-tape <out>] [--shot-frames <frame>[,..]] \
-[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--spectate-test] [--weather <pick>]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
+[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--spectate-test] [--weather <pick>] [--hazards]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
 [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>] \
 [--online-desync-at <tick>] [--feed <trace match>]]
 \n[--queue-fake [--queue-bots <s>] [--queue-start <s>] [--queue-vote-no] [--queue-path <pm.path json>]]\n\
@@ -138,6 +139,8 @@ struct Args {
     /// (dev) `--bots <level>`: every player of the command line's match a match bot of that level (a match that
     /// plays itself, on a custom stage's layout say).
     bots: Option<u8>,
+    /// (the port's own, dev) `--hazards`: the match's stage hazards on (a custom map's tide), as the lobby's switch.
+    hazards: bool,
     /// (the port's own, dev) `--wheel`: the Chaos Wheel rule in the matches of `mvs_app::wheel::switched`.
     wheel: bool,
     /// (dev) `--wheel-seconds <n>`: `--wheel` with a window of that many seconds (a picture of a change needs no
@@ -272,6 +275,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         character: None,
         waves_bot: None,
         bots: None,
+        hazards: false,
         wheel: false,
         wheel_seconds: None,
         wheel_pool: None,
@@ -367,6 +371,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                 let v = it.next().ok_or("--waves-bot: no value")?;
                 a.waves_bot = Some(v.parse().map_err(|_| format!("--waves-bot: {v} is not a bot level"))?);
             }
+            "--hazards" => a.hazards = true,
             "--wheel" => a.wheel = true,
             "--wheel-seconds" => {
                 a.wheel = true;
@@ -732,6 +737,9 @@ fn run(a: Args) -> mvs_app::Result<()> {
                         if !a.wheel {
                             start.setup.mutators = vec!["Chaos_Flood".to_owned()];
                         }
+                    }
+                    if a.hazards {
+                        start.setup.allow_hazards = true;
                     }
                     start.stage.clone_from(&a.stage);
                     start.layout.clone_from(&a.layout);
