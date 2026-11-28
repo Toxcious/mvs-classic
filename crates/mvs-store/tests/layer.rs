@@ -94,6 +94,12 @@ fn the_layer_wins_per_path_and_never_for_the_sim() {
     assert_eq!(f.record("/F/B.B").unwrap().size, 7);
     assert_eq!(f.content_type("/F/B.B"), Some("application/json"));
     assert_eq!(text(&s, "gamedata", "/G/A.A"), "\"beta g\"");
+    // the base alone, for a look kind a match's shapes are made from: no entry is the layer's
+    let b = s.base();
+    assert!(b.mods_layer().is_none());
+    assert_eq!(text(&b, "fighter", "/F/A.A"), "\"beta a\"");
+    assert_eq!(b.kind("fighter").unwrap().paths().collect::<Vec<_>>(), ["/F/A.A", "/F/C.C"]);
+    assert_eq!(text(&s, "fighter", "/F/A.A"), "\"mod a\"", "the layered store is as it was");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

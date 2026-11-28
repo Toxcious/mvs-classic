@@ -166,6 +166,26 @@ impl Store {
         self.inner.layer.as_ref().map(|(_, m)| m)
     }
 
+    /// This store with no mod layer over it: every kind as the import made it from the beta. For what a match is
+    /// made from outside the kinds the layer never gives (a custom map's shapes come from its pieces' meshes), so
+    /// that it is the same with or without mods. Its packs and cache are its own; a store with no layer is itself.
+    #[must_use]
+    pub fn base(&self) -> Store {
+        if self.inner.layer.is_none() {
+            return self.clone();
+        }
+        Store {
+            inner: Arc::new(Inner {
+                dir: self.inner.dir.clone(),
+                manifest: self.inner.manifest.clone(),
+                layer: None,
+                packs: Cache::new(),
+                cache: Cache::new(),
+                load_start: AtomicU64::new(0),
+            }),
+        }
+    }
+
     /// The kind's version in this store, if it has the kind.
     pub fn version(&self, kind: &str) -> Option<u64> {
         self.inner.manifest.kinds.get(kind).map(|k| k.version)

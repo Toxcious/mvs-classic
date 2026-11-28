@@ -973,9 +973,10 @@ fn load_world(
                     let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
                     let mut data = GameData::load(store, &refs, stage)?;
                     if let Some(l) = layout {
-                        // (the port's own) a custom stage's play shapes over its base's
+                        // (the port's own) a custom stage's play shapes over its base's, from the beta's own meshes:
+                        // a mod's mesh draws but never moves a floor (the store's base, with no mod layer)
                         let what = |e: String| Error::Match(format!("the layout {}: {e}", l.key));
-                        let b = PieceBounds::read(store, l).map_err(|e| what(e.to_string()))?;
+                        let b = PieceBounds::read(&store.base(), l).map_err(|e| what(e.to_string()))?;
                         mvs_stage::apply(&mut data, l, &|p| b.get(l, p)).map_err(|e| what(e.to_string()))?;
                     }
                     laps.lap("data");
