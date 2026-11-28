@@ -1423,21 +1423,19 @@ impl MatchLoop {
 
     /// The match's player bots: a Lab slot's controller is its bot entry of the Lab's menu (`lab_bot_of` the config's
     /// difficulty, recovery before the menu has set one); a match bot is `matchBot(12345 + slot, level)`. The trees
-    /// go on the World, which a minion's controller reads too. With them, the EBotBehavior each Lab bot was made of
-    /// (0 a human's slot or a match bot). A mode's match gets the trees with no player bot: its pawns' controllers
-    /// (a tutorial's bags, a Waves run's enemies) are the sim's and read them there.
+    /// go on the World in every match, a match with no player bot too: a minion's controller runs its tree from them
+    /// (Pawn_StevenUniverse SpawnAIFromClass @3572 with the Watermelon's tree, Velma's police car), as do a mode's
+    /// pawns' controllers (a tutorial's bags, a Waves run's enemies). With them, the EBotBehavior each Lab bot was
+    /// made of (0 a human's slot or a match bot).
     fn bots_of(world: &mut World, carry: Option<&LabCarry>, lab: bool) -> (Vec<Option<BtBot>>, Vec<u8>) {
         let n = world.setup.players.len();
+        let trees = Arc::new(world.data.bot_trees.clone());
+        world.bot_trees = Some(trees.clone());
         // (a Waves run's bot in the player's seat is the sim's own, as its enemies are)
         if !world.setup.players.iter().any(|p| p.bot) || crate::waves::is_waves(world) {
-            if world.setup.mode.is_some() {
-                world.bot_trees = Some(Arc::new(world.data.bot_trees.clone()));
-            }
             return (vec![None; n], vec![0; n]);
         }
         let mut behaviors = vec![0; n];
-        let trees = Arc::new(world.data.bot_trees.clone());
-        world.bot_trees = Some(trees.clone());
         let lab_slots = carry.map(|c| crate::lab_setup::lab_slots(&c.config));
         let bots = world
             .setup
