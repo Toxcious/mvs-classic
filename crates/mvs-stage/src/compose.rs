@@ -66,6 +66,25 @@ pub fn check(layout: &Layout) -> Result<(), LayoutError> {
     let mut names: Vec<String> = Vec::new();
     for p in &layout.pieces {
         let stage = layout.piece_stage(p);
+        match &p.mesh {
+            Some(m) => {
+                let what = p.name.as_deref().or(p.platform.as_deref()).unwrap_or(&m.path);
+                if !p.instance.is_empty() || p.stage.is_some() {
+                    return invalid(format!("the mesh piece {what} names an instance or a stage too"));
+                }
+                if p.name.is_none() && p.platform.is_none() {
+                    return invalid(format!("the mesh piece {what} has no name"));
+                }
+                if p.light != Light::Movable {
+                    return invalid(format!("the mesh piece {what} is baked: a mesh piece has no lightmap"));
+                }
+                if m.path.is_empty() || m.materials.is_empty() {
+                    return invalid(format!("the mesh piece {what} has no mesh path or no materials"));
+                }
+            }
+            None if p.instance.is_empty() => return invalid("a piece with no instance and no mesh".to_owned()),
+            None => {}
+        }
         if p.light == Light::Baked && stage != layout.base {
             return Err(LayoutError::BakedFromOtherStage { piece: layout.piece_name(p), stage: stage.to_owned() });
         }

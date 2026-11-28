@@ -14,6 +14,7 @@ pub fn custom_map_name(key: &str) -> &str {
     match key {
         "rising" => "Rising Arena",
         "coral" => "Coral Cove",
+        "frost" => "Frostfall Village",
         _ => key,
     }
 }

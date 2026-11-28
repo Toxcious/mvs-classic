@@ -89,6 +89,7 @@ fn a_rotated_piece_s_box_holds_its_corners() {
     let p = Piece {
         stage: None,
         instance: "X".into(),
+        mesh: None,
         name: None,
         loc: [0.0, 0.0, 0.0],
         rot: [0.0, 90.0, 0.0],
@@ -135,6 +136,36 @@ fn refuses_a_baked_piece_of_another_stage() {
     v["pieces"][0]["stage"] = serde_json::json!("m008");
     let e = check(&read(v));
     assert_eq!(e, Err(LayoutError::BakedFromOtherStage { piece: "S.StaticMesh".into(), stage: "m008".into() }));
+}
+
+/// A mesh piece reads and checks with a name, movable, no instance or stage; it is never the base's moved in place,
+/// and a piece with neither an instance nor a mesh is refused.
+#[test]
+fn a_mesh_piece_is_checked() {
+    let with = |piece: serde_json::Value| {
+        let mut v = layout();
+        v["pieces"].as_array_mut().unwrap().push(piece);
+        read(v)
+    };
+    let mesh = serde_json::json!({ "path": "/Game/Pine.Pine", "materials": ["/Game/Leaf.Leaf", "/Game/Bark.Bark"] });
+    let good = serde_json::json!({ "mesh": mesh, "name": "Pine", "loc": [-2600, 1000, 0], "light": "movable" });
+    let l = with(good.clone());
+    check(&l).expect("a mesh piece");
+    let p = &l.pieces[1];
+    assert_eq!(p.mesh.as_ref().map(|m| m.materials.len()), Some(2));
+    assert!(!l.moved_in_place(p));
+    assert_eq!(l.piece_name(p), "Pine");
+    let refused = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut p = good.clone();
+        change(&mut p);
+        matches!(check(&with(p)), Err(LayoutError::Invalid(_)))
+    };
+    assert!(refused(&|p| p["light"] = serde_json::json!("baked")), "baked");
+    assert!(refused(&|p| p["instance"] = serde_json::json!("Slab")), "an instance too");
+    assert!(refused(&|p| p["stage"] = serde_json::json!("m010")), "a stage too");
+    assert!(refused(&|p| _ = p.as_object_mut().unwrap().remove("name")), "no name");
+    assert!(refused(&|p| p["mesh"]["materials"] = serde_json::json!([])), "no materials");
+    assert!(refused(&|p| _ = p.as_object_mut().unwrap().remove("mesh")), "neither");
 }
 
 #[test]
@@ -251,4 +282,26 @@ fn coral_composes_with_its_sea() {
     assert!(sea.low < sea.high && sea.period > 0.0);
     assert!(!l.floor.parked, "the main island is the floor");
     assert_eq!(c.data.solids.as_ref().map(Vec::len), Some(5));
+}
+
+/// Frostfall Village's boxes are all given by hand; its pond is still icy water across its own span only, the ice a
+/// solid whose top is at or just over the surface, over a floor of its own; the great pine is a mesh piece; its own
+/// weather is snow.
+#[test]
+fn frost_composes_with_its_pond() {
+    let l = Layout::read(include_str!("../layouts/frost.json")).expect("frost");
+    let c = compose_stage(&base(), &[], &l, &|_| None).expect("composed");
+    let sea = c.data.sea.as_ref().expect("the pond");
+    assert_eq!((sea.style.as_str(), sea.low, sea.period), ("ice", sea.high, 0.0));
+    let [lo, hi] = sea.across.expect("the pond's span");
+    let solid = |n: &str| c.data.solids.iter().flatten().find(|s| s.name == n).expect(n).clone();
+    let (ice, bed) = (solid("PondIce"), solid("PondFloor"));
+    let top = ice.center[2] + ice.half_extent[2];
+    assert!(top >= sea.high && top - sea.high <= 40.0, "the ice's top {top} against the surface {}", sea.high);
+    assert_eq!((ice.center[1] - ice.half_extent[1], ice.center[1] + ice.half_extent[1]), (lo, hi));
+    assert!(bed.center[2] + bed.half_extent[2] < sea.low - 200.0, "the pond is deep");
+    assert!(!l.floor.parked, "the square is the floor");
+    assert!(l.pieces.iter().any(|p| p.mesh.is_some() && p.name.as_deref() == Some("GreatPine")));
+    assert!(l.pieces.iter().all(|p| p.light == Light::Movable));
+    assert_eq!(l.weather.as_deref(), Some("snow"));
 }

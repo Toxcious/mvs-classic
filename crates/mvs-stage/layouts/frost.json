@@ -1,0 +1,798 @@
+{
+  "key": "frost",
+  "base": "m011",
+  "blocks": [
+    "floating",
+    "ship"
+  ],
+  "hide": [
+    "M011_MainStage_BackPillars_01_5",
+    "M011_MainStage_CornerPillars_01_6",
+    "M011_MainStage_FrontPillars_01_2",
+    "M011_MainStage_Top_01_12",
+    "M011_MainStage_Transparent_01_15",
+    "M011_MainStage_Underside_01_18",
+    "M011_MainStage_UndersideWalls_01_21",
+    "M011_Platform_A_01_2",
+    "M011_Platform_A_02_5",
+    "M011_Platform_A_03_2",
+    "M011_PlatformShadow_A_01_11",
+    "M011_PlatformShadow_A_2",
+    "M011_PlatformShadow_A_3",
+    "M011_GemGlow_A_01_8",
+    "M011_GemGlow_A_02_13",
+    "M011_GemGlow_A_2",
+    "M011_GemGlow_A_3",
+    "M011_GemGlow_A_4",
+    "M011_GemGlow_A_5",
+    "M011_GemGlow_A_6",
+    "M011_GemGlow_A_7",
+    "M011_GemGlow_A_8",
+    "M011_GemGlow_A_9",
+    "M011_BurgerBackpack_01_2",
+    "M011_DonutBox_A_01_5",
+    "M011_DonutCrumbs_01_2",
+    "M011_DonutCrumbs_11",
+    "M011_DonutCrumbs_3",
+    "M011_DonutCrumbs_4",
+    "M011_Drinks_A_01_2",
+    "M011_FishPizza_A_2",
+    "M011_FoodBag_A_01_2",
+    "M011_Plate_A_2",
+    "M011_Sticker_A_01_2",
+    "M011_Sticker_A_03_2",
+    "M011_Whip_A_01_2",
+    "M011_Donut2",
+    "M011_Donut_3",
+    "M011_Pillar_A_01_2",
+    "M011_Pillar_A_2",
+    "M011_StatueStageL_01_2",
+    "M011_StatueStageR_01_5",
+    "M011_Arm_2",
+    "M011_Arm_2.Donut",
+    "M011_Arm_2.DonutBitten",
+    "PS_M011_HotDonuts_8",
+    "M011_ArenaEdgeTrim_01_20",
+    "M011_ArenaStairs_center_01_17",
+    "M011_ArenaStairs_left_01_14",
+    "M011_ArenaStairs_right_01_11",
+    "M011_ArenaTopHole_01_5",
+    "M011_ArenaTopSlant_01_8",
+    "M011_ArenaTopTrim_01_2",
+    "M011_ArenaWalkways_01_2",
+    "M011_Pillar_B_01_5",
+    "M011_Pillar_B_2",
+    "M011_Pillar_C_01_2",
+    "M011_Pillar_D_01_5",
+    "M011_Pillar_D_02_4",
+    "M011_Pillar_D_03_7",
+    "M011_Pillar_D_04_10",
+    "M011_Pillar_D_5",
+    "M011_Pillar_D_6",
+    "M011_PillarShadow_A_01_5",
+    "M011_PillarShadow_A_2",
+    "M011_PillarShadow_A_3",
+    "M011_PillarShadow_B_01_13",
+    "M011_StatueBroken_01_5",
+    "M011_StatueMace_01_2",
+    "M011_StatueStageL_2",
+    "M011_StatueStageR_2",
+    "M011_ArenaFloor_01_2",
+    "M011_ArenaCliff_01_9",
+    "M011_ArenaCatacombs_01_6",
+    "M011_chalkboard_A_01_2",
+    "M011_ChalkboardShadow_A_01_16",
+    "M011_Drinks_A_3",
+    "M011_Drinks_A_8",
+    "M011_Drinks_B_01_5",
+    "M011_Drinks_B_2",
+    "M011_JesterHat_A_2",
+    "M011_RoseSword_A_01_5",
+    "M011_Scabbard_A_2",
+    "M011_Sword_A_01_8",
+    "M011_Sword_A_2",
+    "M011_Sword_A_3",
+    "M011_Sword_A_4",
+    "M011_Sticker_A_11",
+    "M011_Sticker_A_5",
+    "M011_Sticker_A_6"
+  ],
+  "pieces": [
+    {
+      "stage": "m010",
+      "instance": "M010_Cliffside_A_01",
+      "name": "SquareCliff",
+      "loc": [
+        -1190,
+        1000,
+        -1037
+      ],
+      "scale": [
+        0.55,
+        0.452,
+        0.55
+      ],
+      "light": "movable"
+    },
+    {
+      "stage": "m010",
+      "instance": "M010_Cliffside_A_01",
+      "name": "PondBed",
+      "loc": [
+        -1190,
+        -1425,
+        -1637
+      ],
+      "scale": [
+        0.55,
+        0.331,
+        0.55
+      ],
+      "light": "movable"
+    },
+    {
+      "instance": "M011_Rubble_B_01_11",
+      "name": "BankRockA",
+      "loc": [
+        0,
+        -2230,
+        -150
+      ],
+      "rot": [
+        0,
+        20,
+        0
+      ],
+      "scale": [
+        0.46,
+        0.46,
+        0.46
+      ],
+      "light": "movable"
+    },
+    {
+      "instance": "M011_Rubble_A_01_2",
+      "name": "BankRockB",
+      "loc": [
+        180,
+        -2080,
+        -40
+      ],
+      "rot": [
+        -10,
+        -30,
+        0
+      ],
+      "scale": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "light": "movable"
+    },
+    {
+      "stage": "m010",
+      "instance": "M010_Barn_A_01",
+      "name": "Barn",
+      "loc": [
+        -1300,
+        1950,
+        -460
+      ],
+      "scale": [
+        0.58,
+        0.58,
+        0.58
+      ],
+      "light": "movable"
+    },
+    {
+      "stage": "m010",
+      "instance": "M010_Apartments_A_01",
+      "name": "Apartments",
+      "loc": [
+        -1100,
+        300,
+        -100
+      ],
+      "scale": [
+        0.68,
+        0.68,
+        0.68
+      ],
+      "light": "movable"
+    },
+    {
+      "stage": "scoobydoo",
+      "instance": "SCOOB_BG_Building_E_01_65",
+      "name": "Cottage",
+      "loc": [
+        -2400,
+        -1500,
+        -200
+      ],
+      "rot": [
+        0,
+        -20,
+        0
+      ],
+      "scale": [
+        0.4,
+        0.4,
+        0.4
+      ],
+      "light": "movable"
+    },
+    {
+      "stage": "treehouse",
+      "instance": "Mountains2",
+      "name": "PeaksLeft",
+      "loc": [
+        -6000,
+        3200,
+        -400
+      ],
+      "rot": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        6,
+        6,
+        6
+      ],
+      "light": "movable"
+    },
+    {
+      "stage": "treehouse",
+      "instance": "Mountains2",
+      "name": "PeaksRight",
+      "loc": [
+        -6500,
+        -2800,
+        -500
+      ],
+      "rot": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        6.4,
+        6.4,
+        6.4
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_B_01.M010_Tree_Pine_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "GreatPine",
+      "loc": [
+        -2600,
+        1000,
+        -150
+      ],
+      "rot": [
+        0,
+        30,
+        0
+      ],
+      "scale": [
+        1.7,
+        1.7,
+        1.4
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_B_01.M010_Tree_Pine_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "GreatPineInner",
+      "loc": [
+        -2600,
+        1000,
+        -150
+      ],
+      "rot": [
+        0,
+        113,
+        0
+      ],
+      "scale": [
+        1.55,
+        1.55,
+        1.36
+      ],
+      "light": "movable"
+    },
+    {
+      "stage": "treehouse",
+      "instance": "Tree_ST_PlatformLower_01_5",
+      "name": "RoofLowDeck",
+      "loc": [
+        0,
+        1900,
+        429
+      ],
+      "scale": [
+        0.67,
+        0.25,
+        0.12
+      ],
+      "light": "movable",
+      "platform": "RoofLow"
+    },
+    {
+      "stage": "treehouse",
+      "instance": "Tree_ST_PlatformLower_01_5",
+      "name": "RoofHighDeck",
+      "loc": [
+        0,
+        300,
+        799
+      ],
+      "scale": [
+        0.67,
+        0.24,
+        0.12
+      ],
+      "light": "movable",
+      "platform": "RoofHigh"
+    }
+  ],
+  "floor": {
+    "parked": false,
+    "center": [
+      0,
+      1000,
+      -600
+    ],
+    "halfExtent": [
+      500,
+      1400,
+      600
+    ]
+  },
+  "solids": [
+    {
+      "id": 0,
+      "name": "PondIce",
+      "kind": "box",
+      "center": [
+        0,
+        -1200,
+        -60
+      ],
+      "halfExtent": [
+        500,
+        800,
+        20
+      ],
+      "flags": 2043,
+      "profile": "Floor"
+    },
+    {
+      "id": 1,
+      "name": "PondFloor",
+      "kind": "box",
+      "center": [
+        0,
+        -1200,
+        -700
+      ],
+      "halfExtent": [
+        500,
+        800,
+        100
+      ],
+      "flags": 2043,
+      "profile": "Floor"
+    },
+    {
+      "id": 2,
+      "name": "PondBank",
+      "kind": "box",
+      "center": [
+        0,
+        -2225,
+        -360
+      ],
+      "halfExtent": [
+        500,
+        225,
+        340
+      ],
+      "flags": 2043,
+      "profile": "Floor"
+    }
+  ],
+  "platforms": [
+    {
+      "name": "RoofLow",
+      "box": {
+        "center": [
+          0,
+          1900,
+          420
+        ],
+        "halfExtent": [
+          300,
+          350,
+          10
+        ]
+      }
+    },
+    {
+      "name": "RoofHigh",
+      "box": {
+        "center": [
+          0,
+          300,
+          790
+        ],
+        "halfExtent": [
+          300,
+          330,
+          10
+        ]
+      }
+    }
+  ],
+  "blast": {
+    "BlastBoxJumpOutArea": {
+      "center": [
+        -255,
+        0,
+        880
+      ],
+      "halfExtent": [
+        1000,
+        5000,
+        2400
+      ],
+      "y": [
+        -5000,
+        5000
+      ],
+      "z": [
+        -1520,
+        3280
+      ]
+    },
+    "CollisionComp": {
+      "center": [
+        -255,
+        0,
+        880
+      ],
+      "halfExtent": [
+        1000,
+        5000,
+        2400
+      ],
+      "y": [
+        -5000,
+        5000
+      ],
+      "z": [
+        -1520,
+        3280
+      ]
+    },
+    "CollisionCompProjectileStopBox": {
+      "center": [
+        -255,
+        0,
+        880
+      ],
+      "halfExtent": [
+        1000,
+        4700,
+        2100
+      ],
+      "y": [
+        -4700,
+        4700
+      ],
+      "z": [
+        -1220,
+        2980
+      ]
+    },
+    "CollisionCompWarningBox": {
+      "center": [
+        -255,
+        0,
+        880
+      ],
+      "halfExtent": [
+        1000,
+        4200,
+        1600
+      ],
+      "y": [
+        -4200,
+        4200
+      ],
+      "z": [
+        -720,
+        2480
+      ]
+    }
+  },
+  "blastBoxCorners": {
+    "topLeft": [
+      4970,
+      3030
+    ],
+    "bottomRight": [
+      -4970,
+      -1520
+    ]
+  },
+  "spawns": [
+    {
+      "tag": "Player1",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        1800,
+        200
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player2",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        200,
+        200
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player3",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        1300,
+        200
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player4",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        700,
+        200
+      ],
+      "yaw": 90
+    }
+  ],
+  "respawns": [
+    {
+      "tag": "Respawn1",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        1900,
+        1100
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Respawn2",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        100,
+        1100
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Respawn3",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        1300,
+        1200
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Respawn4",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        700,
+        1200
+      ],
+      "yaw": 90
+    }
+  ],
+  "camera": {
+    "CameraFOV": 26,
+    "DeltaTime": 3,
+    "CameraArmMin": 6000,
+    "CameraArmMax": 99999,
+    "DefaultCameraArmLength": 7000,
+    "CameraAngle": 5,
+    "CurrentPriorityLerpDecay": 0.5,
+    "HighPriorityDecay": 0.25,
+    "LowPriorityDecay": 0.5,
+    "HighPriorityLerpEaseAddition": 0.1,
+    "LowPriorityLerpEaseAddition": 0.015,
+    "PriorityZDifference": 500,
+    "EaseLerpValue": 1000,
+    "LowAlphaEase": 0.006,
+    "HighAlphaEase": 0.016,
+    "ZoomOutEasingExponent": 4.1,
+    "ZoomInEasingExponent": 1.8,
+    "LowAlphaLinear": 0.05,
+    "HighAlphaLinear": 0.1,
+    "HorizontalEdgeBuffer": 375,
+    "TopEdgeBuffer": 325,
+    "BottomEdgeBuffer": 300,
+    "UseEasedMovement": true
+  },
+  "cameraCenter": [
+    9000,
+    0,
+    600
+  ],
+  "waypoints": [
+    {
+      "name": "SquareCentre",
+      "loc": [
+        0,
+        1000,
+        120
+      ],
+      "position": 0,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "SquareLeftEdge",
+      "loc": [
+        0,
+        2300,
+        120
+      ],
+      "position": 1,
+      "edge": true,
+      "recovery": 0
+    },
+    {
+      "name": "SquareRight",
+      "loc": [
+        0,
+        -250,
+        120
+      ],
+      "position": 1,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "PondIce",
+      "loc": [
+        0,
+        -1200,
+        80
+      ],
+      "position": 1,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "BankRightEdge",
+      "loc": [
+        0,
+        -2350,
+        100
+      ],
+      "position": 1,
+      "edge": true,
+      "recovery": 0
+    },
+    {
+      "name": "RoofLow",
+      "loc": [
+        0,
+        1900,
+        550
+      ],
+      "position": 1,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "RoofHigh",
+      "loc": [
+        0,
+        300,
+        920
+      ],
+      "position": 1,
+      "edge": false,
+      "recovery": 0
+    }
+  ],
+  "items": [
+    {
+      "origin": [
+        -110,
+        0,
+        600
+      ],
+      "extent": [
+        250,
+        2300,
+        500
+      ],
+      "bigObjectX": [
+        0
+      ]
+    }
+  ],
+  "water": {
+    "low": -70,
+    "high": -70,
+    "period": 0,
+    "style": "ice",
+    "across": [
+      -2000,
+      -400
+    ]
+  },
+  "weather": "snow"
+}

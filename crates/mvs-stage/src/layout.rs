@@ -64,15 +64,20 @@ pub struct Layout {
     pub weather: Option<String>,
 }
 
-/// A piece: a copy of an instance of a stage's scenery (`stage`, the base when absent), or the base's own instance
-/// moved in place (the base's, with no `name` or its own name).
+/// A piece: a copy of an instance of a stage's scenery (`stage`, the base when absent), the base's own instance
+/// moved in place (the base's, with no `name` or its own name), or a mesh of the store with its materials (`mesh`,
+/// no `instance` or `stage`, a `name` of its own, movable).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Piece {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
-    /// The source instance's name in its stage's scenery.
+    /// The source instance's name in its stage's scenery; empty for a mesh piece.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub instance: String,
+    /// The mesh it draws, in place of an instance's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh: Option<PieceMesh>,
     /// The new instance's name (a platform's piece is named `<platform name>.StaticMesh` whatever this says).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -88,6 +93,14 @@ pub struct Piece {
     /// The platform (its name) this piece draws: it moves with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+}
+
+/// A mesh piece's mesh: the store's mesh by its object path, and its slots' materials by object path, in slot order.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PieceMesh {
+    pub path: String,
+    pub materials: Vec<String>,
 }
 
 fn one() -> [f64; 3] {
@@ -210,7 +223,8 @@ impl Layout {
 
     /// Whether the piece is the base's own instance moved in place (no other name, not a platform's).
     pub fn moved_in_place(&self, p: &Piece) -> bool {
-        p.stage.as_deref().is_none_or(|s| s == self.base)
+        p.mesh.is_none()
+            && p.stage.as_deref().is_none_or(|s| s == self.base)
             && p.platform.is_none()
             && p.name.as_deref().is_none_or(|n| n == p.instance)
     }

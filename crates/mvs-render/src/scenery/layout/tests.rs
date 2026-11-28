@@ -154,6 +154,28 @@ fn a_borrowed_piece_takes_its_stages_mesh() {
     assert!(p.lm.is_none());
 }
 
+/// A mesh piece is added as a movable instance of the mesh it names (keyed by its path), each material drawn
+/// `locallm`, with no lightmap; one whose material lacks the movable base pass is refused.
+#[test]
+fn a_mesh_piece_draws_its_mesh() {
+    let pieces = serde_json::json!({ "hide": [], "platforms": [],
+        "pieces": [{ "mesh": { "path": "/Game/Pine.Pine", "materials": ["/Game/Leaf.Leaf", "/Game/Bark.Bark"] },
+            "name": "Pine", "loc": [-2600, 1000, 0], "rot": [0, 30, 0], "scale": [1.7, 1.7, 1.4],
+            "light": "movable" }] });
+    let mut s = base();
+    apply(&mut s, &layout(pieces.clone()), &mut no_source, &mut all_draw).expect("applied");
+    let p = s.instances.last().expect("the piece");
+    assert_eq!((p.name.as_str(), p.mesh.as_str()), ("Pine", "mesh:/Game/Pine.Pine"));
+    assert_eq!(s.meshes["mesh:/Game/Pine.Pine"].path, "/Game/Pine.Pine");
+    let want = ["/Game/Leaf.Leaf?ctx=locallm", "/Game/Bark.Bark?ctx=locallm"].map(|m| Some(m.to_owned()));
+    assert_eq!(p.materials, want);
+    assert_eq!((p.loc, p.rot, p.scale), ([-2600.0, 1000.0, 0.0], [0.0, 30.0, 0.0], [1.7, 1.7, 1.4]));
+    assert!(p.lm.is_none() && p.platform.is_none() && !p.hidden);
+    let mut lacks_bark = |path: &str| Ok(path != "/Game/Bark.Bark");
+    let e = apply(&mut base(), &layout(pieces), &mut no_source, &mut lacks_bark);
+    assert_eq!(e, Err(LayoutError::NoMovablePass { piece: "Pine".into(), material: "/Game/Bark.Bark".into() }));
+}
+
 fn store() -> Option<mvs_store::Store> {
     match mvs_store::Store::open(mvs_store::dev_store_dir()) {
         Ok(s) => Some(s),
@@ -305,4 +327,22 @@ fn a_rising_ground_carries_the_fighters_out() {
     }
     let warned = w.warned.borrow();
     assert!(!warned.iter().any(|m| m.contains("stage") || m.contains("platform")), "{warned:?}");
+}
+
+/// The developer's store: every shipped layout applies over its base (each borrowed and mesh piece's materials draw
+/// on a movable piece), each piece's mesh bounds read, and a mesh piece is an instance of its mesh.
+#[test]
+fn every_shipped_layout_applies_over_the_store() {
+    let Some(store) = store() else { return };
+    for l in mvs_stage::shipped() {
+        let mut s = read_scenery(&store, &l.base).expect("the base's scenery");
+        apply_from_store(&mut s, &l, &store).unwrap_or_else(|e| panic!("{}: {e}", l.key));
+        let b = PieceBounds::read(&store, &l).unwrap_or_else(|e| panic!("{}: {e}", l.key));
+        assert!(l.pieces.iter().all(|p| b.get(&l, p).is_some()), "{}: a piece's bounds", l.key);
+        for p in l.pieces.iter().filter(|p| p.mesh.is_some()) {
+            let name = l.piece_name(p);
+            let i = s.instances.iter().find(|i| i.name == name).expect("the mesh piece's instance");
+            assert_eq!(s.meshes[&i.mesh].path, p.mesh.as_ref().expect("a mesh").path);
+        }
+    }
 }

@@ -1,10 +1,10 @@
 //! A custom stage's layout (`mvs-stage`) applied to its base stage's scenery entry, before the statics are made:
 //! the hidden instances, skeletal meshes and emitters gone, the blocks not kept stripped, the pieces moved or
-//! added (a borrowed piece with its source stage's mesh and materials), and the mesh bounds the layout's boxes tied
-//! to a piece are made from.
+//! added (a borrowed piece with its source stage's mesh and materials, a mesh piece with the store's mesh and the
+//! materials it names), and the mesh bounds the layout's boxes tied to a piece are made from.
 
 use mvs_material::jsonbin::JsonBin;
-use mvs_stage::{Layout, LayoutError, Light, MeshBounds, Piece};
+use mvs_stage::{Layout, LayoutError, Light, MeshBounds, Piece, PieceMesh};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -124,6 +124,13 @@ pub(super) fn apply(
     for p in &layout.pieces {
         let stage = layout.piece_stage(p);
         let name = layout.piece_name(p);
+        if let Some(m) = &p.mesh {
+            let mut i = mesh_instance(s, layout, p, m, name);
+            place(&mut i, p);
+            check_movable(&i, p)?;
+            s.instances.push(i);
+            continue;
+        }
         if layout.moved_in_place(p) {
             let Some(i) = s.instances.iter_mut().find(|i| i.name == p.instance) else {
                 return invalid(format!("the piece {name} moves {}, which the scenery has not (or hides)", p.instance));
@@ -181,6 +188,29 @@ pub(super) fn apply(
         return invalid("every decal receiver hidden: hide the decals' instances' stage parts too".to_owned());
     }
     Ok(())
+}
+
+/// A mesh piece's instance, its mesh keyed by its path in the scenery's meshes: a movable component (each slot's
+/// material drawn `locallm`, no lightmap) on the main lighting channel, placed by [`place`].
+fn mesh_instance(s: &mut Scenery, layout: &Layout, p: &Piece, m: &PieceMesh, name: String) -> Instance {
+    let key = format!("mesh:{}", m.path);
+    s.meshes.entry(key.clone()).or_insert_with(|| super::SceneryMesh { path: m.path.clone() });
+    Instance {
+        name,
+        mesh: key,
+        loc: p.loc,
+        rot: p.rot,
+        scale: p.scale,
+        materials: m.materials.iter().map(|x| Some(format!("{x}?ctx=locallm"))).collect(),
+        lm: None,
+        channels: [true, false, false],
+        hidden: false,
+        attach: None,
+        platform: p.platform.as_deref().and_then(|n| layout.platform_index(n)),
+        sort: None,
+        wpo: None,
+        fields: serde_json::Map::new(),
+    }
 }
 
 fn missing_mesh(stage: &str, mesh: &str) -> LayoutError {
@@ -243,14 +273,24 @@ impl PieceBounds {
         let mut entries: Vec<(String, Scenery)> = Vec::new();
         let mut by_piece = Vec::new();
         for p in &layout.pieces {
-            let stage = layout.piece_stage(p);
-            if !entries.iter().any(|(k, _)| k == stage) {
-                entries.push((stage.to_owned(), read_scenery(store, stage)?));
-            }
-            let sc = &entries.iter().find(|(k, _)| k == stage).expect("read above").1;
-            let what = format!("layout {}: piece {}", layout.key, p.instance);
-            let i = sc.instances.iter().find(|i| i.name == p.instance).ok_or_else(|| bad(&what, "no such instance"))?;
-            let path = &sc.meshes.get(&i.mesh).ok_or_else(|| bad(&what, format!("no mesh {}", i.mesh)))?.path;
+            let path = match &p.mesh {
+                Some(m) => m.path.clone(),
+                None => {
+                    let stage = layout.piece_stage(p);
+                    if !entries.iter().any(|(k, _)| k == stage) {
+                        entries.push((stage.to_owned(), read_scenery(store, stage)?));
+                    }
+                    let sc = &entries.iter().find(|(k, _)| k == stage).expect("read above").1;
+                    let what = format!("layout {}: piece {}", layout.key, p.instance);
+                    let i = sc
+                        .instances
+                        .iter()
+                        .find(|i| i.name == p.instance)
+                        .ok_or_else(|| bad(&what, "no such instance"))?;
+                    sc.meshes.get(&i.mesh).ok_or_else(|| bad(&what, format!("no mesh {}", i.mesh)))?.path.clone()
+                }
+            };
+            let path = &path;
             let bytes = store.kind("mesh")?.bytes(path)?;
             let h: BoundsHeader = JsonBin::split(b"MVM1", &bytes, path)?.parse(path)?;
             by_piece.push((layout.piece_name(p), MeshBounds { origin: h.bounds.origin, extent: h.bounds.extent }));
@@ -266,11 +306,16 @@ impl PieceBounds {
 }
 
 /// Whether a material draws as a movable static mesh in a lit level: its shader map holds the local vertex factory's
-/// base pass of the volumetric lightmap policy (with the sky light for a lit material), the pass a `locallm` slot
-/// takes. A piece made movable whose material lacks it does not draw.
+/// base pass of the volumetric lightmap policy with the sky light for a lit material, of no light map for an unlit
+/// one (`material::light_map_policy`), the pass a `locallm` slot takes. A piece made movable whose material lacks it
+/// does not draw.
 pub fn has_movable_base_pass(m: &mvs_material::Material) -> bool {
-    let p = crate::material::LightMapPolicy::PrecomputedIrradianceVolumeIndirectLighting.type_suffix();
-    let sky = if m.state.shading_model == "MSM_Unlit" { "" } else { "Skylight" };
+    use crate::material::LightMapPolicy;
+    let unlit = m.state.shading_model == "MSM_Unlit";
+    let policy =
+        if unlit { LightMapPolicy::NoLightMap } else { LightMapPolicy::PrecomputedIrradianceVolumeIndirectLighting };
+    let p = policy.type_suffix();
+    let sky = if unlit { "" } else { "Skylight" };
     let (vs, ps) = (format!("TBasePassVS{p}"), format!("TBasePassPS{p}{sky}"));
     let pipeline = format!("BasePassPipeline{p}{sky}");
     let vf = crate::material::VertexFactory::Local.type_name();
