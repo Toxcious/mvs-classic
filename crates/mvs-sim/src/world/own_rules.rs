@@ -227,7 +227,7 @@ pub const WATER_STROKE_SOUND: &str = "sfx_cha_c018_bubblegun_bubble_small_death"
 /// The items each spawner rule keeps of Random Items' list (a class the list lacks is never spawned: its effects
 /// and sounds are the list's).
 const BOMBS: [&str; 2] = ["Item_Dynamite_C", "Item_ProximityMine_C"];
-const THROWN: [&str; 8] = [
+pub(crate) const THROWN: [&str; 8] = [
     "Item_Snowball_C",
     "Item_SuperSnowball_C",
     "Item_CarWheel_C",
@@ -345,6 +345,12 @@ pub fn gust_at(w: &World, part: Real) -> Option<Gust> {
 /// push, `WIND_AIR` and a lift of `WIND_AIR_LIFT` off the ground. A fighter on the ground walks off a ledge it is blown over.
 fn gusts(w: &mut World) {
     let Some(g) = gust_at(w, 0.0).filter(|g| g.blow > 0.0) else { return };
+    push_fighters(w, g.dir, g.blow);
+}
+
+/// A gust's push this tick, its way `dir` (-1 or 1) at `blow` of its strength: Wind's (`gusts`) and a stage
+/// blizzard's (`winter`).
+pub(crate) fn push_fighters(w: &mut World, dir: Real, blow: Real) {
     let dt = crate::consts::DT;
     for f in w.players.clone() {
         let fr = w.fighter(f);
@@ -354,7 +360,7 @@ fn gusts(w: &mut World) {
         let x = fr.body.x;
         let (speed, lift) = if crate::fighter::grounded(w, f) { (WIND_GROUND, 0.0) } else { (WIND_AIR, WIND_AIR_LIFT) };
         let ay = crate::fighter::body::actor_y(w, f);
-        crate::fighter::moves::sweep_move(w, f, x + g.dir * speed * g.blow * dt, ay + lift * g.blow * dt);
+        crate::fighter::moves::sweep_move(w, f, x + dir * speed * blow * dt, ay + lift * blow * dt);
     }
 }
 
@@ -650,11 +656,28 @@ pub struct SeaOwn {
 }
 
 /// (the port's own) A custom stage's create (`StageEntry::create`): a sea with vents gets its own state.
+/// A stage with winter hazards gets its winter state (`winter::WinterOwn`), its sea's beside it.
 pub fn sea_create(w: &mut World) {
+    let sea = SeaOwn { eruption: -1, launched: 0 };
+    if let Some(s) = crate::world::winter::winter_own(w, sea) {
+        if let Some(r) = w.stage_run.as_mut() {
+            r.s = StageOwn::Winter(s);
+        }
+        return;
+    }
     if w.data.stage.sea.as_ref().is_some_and(|s| !s.vents.is_empty())
         && let Some(r) = w.stage_run.as_mut()
     {
         r.s = StageOwn::Sea(SeaOwn { eruption: -1, launched: 0 });
+    }
+}
+
+/// The stage sea's own state: a sea stage's, or a winter stage's beside its winter state.
+fn sea_own(w: &mut World) -> Option<&mut SeaOwn> {
+    match w.stage_run.as_mut().map(|r| &mut r.s) {
+        Some(StageOwn::Sea(s)) => Some(s),
+        Some(StageOwn::Winter(s)) => Some(&mut s.sea),
+        _ => None,
     }
 }
 
@@ -676,16 +699,13 @@ fn column(w: &World) -> Option<(Real, Real, Real, Real, i32)> {
 fn geysers(w: &mut World) {
     use crate::math::max;
     let Some((l, r, bottom, top, eruption)) = column(w) else { return };
-    let launched = match w.stage_run.as_mut().map(|r| &mut r.s) {
-        Some(StageOwn::Sea(s)) => {
-            if s.eruption != eruption {
-                s.eruption = eruption;
-                s.launched = 0;
-            }
-            Some(s.launched)
+    let launched = sea_own(w).map(|s| {
+        if s.eruption != eruption {
+            s.eruption = eruption;
+            s.launched = 0;
         }
-        _ => None,
-    };
+        s.launched
+    });
     if let Some(mut bits) = launched {
         for k in 0..w.players.len().min(32) {
             let f = w.players[k];
@@ -709,7 +729,7 @@ fn geysers(w: &mut World) {
             crate::fighter::moves::net_impulse(w, f, 0.0, GEYSER_LAUNCH, false, true, 0.0, false, 0.0);
             bits |= bit;
         }
-        if let Some(StageOwn::Sea(s)) = w.stage_run.as_mut().map(|r| &mut r.s) {
+        if let Some(s) = sea_own(w) {
             s.launched = bits;
         }
     }
@@ -840,9 +860,10 @@ pub fn water(w: &World) -> Option<Water> {
 }
 
 /// How deep `f` is in a flood's water `wa`: 0 with its feet at or over the surface, 1 with its middle under it
-/// (clamped), its feet `body.y - cap_half`, its middle `body.y`.
+/// (clamped), its feet `body.y - cap_half`, its middle `body.y`; 0 inside a stage's whole pond ice
+/// (`winter::ice_keeps_dry`).
 pub fn submerged(w: &World, f: FighterId, wa: &Water) -> Real {
-    if !wa.covers(w.fighter(f).body.x) {
+    if !wa.covers(w.fighter(f).body.x) || crate::world::winter::ice_keeps_dry(w, f) {
         return 0.0;
     }
     let half = crate::fighter::body::cap_half(w, f);
@@ -852,7 +873,7 @@ pub fn submerged(w: &World, f: FighterId, wa: &Water) -> Real {
 
 /// The share of `f`'s capsule under a flood's surface `wa` (0 to 1, feet to top): the lift's and the stroke's depth.
 pub fn immersed(w: &World, f: FighterId, wa: &Water) -> Real {
-    if !wa.covers(w.fighter(f).body.x) {
+    if !wa.covers(w.fighter(f).body.x) || crate::world::winter::ice_keeps_dry(w, f) {
         return 0.0;
     }
     let half = crate::fighter::body::cap_half(w, f);
@@ -1027,7 +1048,7 @@ fn bounce(w: &mut World, f: FighterId) {
 /// A rule's level hit on `f` named `rule`, dealt by itself (no one's knockout): [damage, base knockback, its
 /// scaling] launching it along `dir`, with `sound` posted on it. The hit's pain line is the sound's, which the game's
 /// side plays each time (it needs no chance): the hit event carries none.
-fn rule_hit(
+pub(crate) fn rule_hit(
     w: &mut World,
     f: FighterId,
     rule: crate::names::Name,
@@ -1084,7 +1105,7 @@ pub fn ghost_hidden(w: &World, f: FighterId) -> bool {
 }
 
 /// `ownRulesLatent`: the rules' tick, behind the wheel's in the world's latent pass: Wind's gusts, Black Hole's pull
-/// and core, Rising Lava's touch, a stage sea's geysers and rip current, then Flood's water.
+/// and core, Rising Lava's touch, a stage sea's geysers and rip current, a stage's winter hazards, then Flood's water.
 pub fn own_rules_latent(w: &mut World) {
     if w.flow.match_over || (w.setup.flow && !w.flow.match_started) {
         return;
@@ -1094,5 +1115,6 @@ pub fn own_rules_latent(w: &mut World) {
     lava(w);
     geysers(w);
     rip(w);
+    crate::world::winter::tick(w);
     flood(w);
 }

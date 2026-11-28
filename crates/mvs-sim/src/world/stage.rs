@@ -370,6 +370,8 @@ pub enum StageOwn {
     Court(crate::stages::the_court::CourtOwn),
     /// (the port's own) A custom stage's sea with geysers.
     Sea(crate::world::own_rules::SeaOwn),
+    /// (the port's own) A custom stage's winter hazards, its sea's geysers beside them.
+    Winter(crate::world::winter::WinterOwn),
 }
 
 /// `StageRun`: the stage's sim state.

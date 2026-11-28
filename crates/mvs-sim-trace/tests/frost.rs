@@ -2,7 +2,11 @@
 //! its still, icy pond on the right; a fighter stands on the pond's ice; one let go in the water under the ice swims,
 //! and the water is only the pond's (a fighter beside it, low as the surface, is never wet); bot matches play to their
 //! end with nobody inside a solid, and a bot match gives the same hashes run twice and with rollbacks; the big
-//! matches have their starts. The layout's boxes are all given by hand, so the match composes here as the game
+//! matches have their starts. The winter hazards (`mvs_sim::world::winter`): a fast fall cracks the ice and a second
+//! breaks it, a spike cracks it, it refreezes once nobody is in it, a fighter inside the whole slab is dry; an icicle
+//! hits once and grows back, no two shaking together; the blizzard's tell pushes nothing and its gust pushes; the
+//! sleigh's present drops, lands and opens into an item with items on and never comes with them off; with hazards
+//! off, and before GO, none of them. The layout's boxes are all given by hand, so the match composes here as the game
 //! composes it. On the dev store; a tree without one says so and passes.
 
 use std::sync::Arc;
@@ -17,6 +21,7 @@ use mvs_sim::snapshot::SnapshotRing;
 use mvs_sim::state::hash_of;
 use mvs_sim::world::own_rules::{self, WaterStyle};
 use mvs_sim::world::starts::big_match_starts_ok;
+use mvs_sim::world::winter::{self, IcicleState};
 use mvs_sim::{InputState, Real, World};
 
 fn layout() -> mvs_stage::Layout {
@@ -269,9 +274,16 @@ fn the_big_matches_have_their_starts() {
 /// 1 to 12 steps ahead on other inputs and loads back hashes as the straight run every tick.
 #[test]
 fn a_bot_match_is_the_same_twice_and_with_rollbacks() {
-    const TICKS: u32 = 2400;
+    // (a 1v1, then a Free For All of two, with items: long enough for the blizzard, icicles and a sleigh's present)
+    for style in [TeamStyle::OneVsOne, TeamStyle::FreeForAll] {
+        same_twice_and_with_rollbacks(style);
+    }
+}
+
+fn same_twice_and_with_rollbacks(style: TeamStyle) {
+    const TICKS: u32 = 4800;
     let cast = ["shaggy", "superman"];
-    let s = setup(&cast, TeamStyle::OneVsOne, true, true);
+    let s = setup(&cast, style, true, true);
     let Some(w0) = world(&cast, &s) else { return };
     let trees = w0.bot_trees.clone().expect("the bots' trees");
     let bots = || -> Vec<BtBot> { (0..2).map(|i| BtBot::match_bot(70 + i, &trees, 3)).collect() };
@@ -329,4 +341,374 @@ fn a_bot_match_is_the_same_twice_and_with_rollbacks() {
         assert_eq!(hash_of(&w), *want, "tick {t}: the hash differs from the straight run's");
     }
     assert!(rolls > 100, "{rolls} rollbacks");
+}
+
+// ---- the winter hazards (`mvs_sim::world::winter`)
+
+fn setup_h(cast: &[&str], style: TeamStyle, flow: bool, hazards: bool) -> MatchSetup {
+    MatchSetup { allow_hazards: hazards, ..setup(cast, style, false, flow) }
+}
+
+/// The ice's solid is on (whole).
+fn ice_on(w: &World) -> bool {
+    let i = w.data.stage.solids.iter().flatten().position(|s| s.name == "PondIce").expect("the ice");
+    w.stage_run.as_ref().expect("a stage run").solids[i].enabled
+}
+
+/// Drops `f` from `up` over the ice's top at `x`, holding down (a fast fall) or not, until it lands (or 240 ticks);
+/// the World's other players idle. Its fastest fall.
+fn drop_on_ice(w: &mut World, f: FighterId, x: Real, up: Real, fast: bool) -> Real {
+    let ice = sim_box(solid(w, "PondIce"));
+    let half = mvs_sim::fighter::body::cap_half(w, f);
+    let k = w.players.iter().position(|&p| p == f).expect("a player");
+    put(w, f, x, ice.3 + half + up);
+    mvs_sim::fighter::set_grounded(w, f, false);
+    let (mut lo, mut air): (Real, bool) = (0.0, false);
+    for t in 0..240 {
+        let mut ins = vec![InputState::default(); w.players.len()];
+        if fast && t > 3 {
+            ins[k].y = -1.0;
+        }
+        w.step(&ins);
+        w.events.clear();
+        lo = lo.min(w.fighter(f).body.vy);
+        let g = mvs_sim::fighter::grounded(w, f);
+        if g && air {
+            break;
+        }
+        air |= !g;
+    }
+    assert!(air, "it fell");
+    lo
+}
+
+/// A plain fall onto the ice does not crack it; a fast fall cracks it once (one landing, one crack, however long
+/// the fighter stands there); a second fast fall breaks it: its solid goes off and the fighter on it drops into the
+/// water and swims.
+#[test]
+fn a_hard_landing_cracks_the_ice_and_a_second_breaks_it() {
+    let cast = ["shaggy", "superman"];
+    let s = setup_h(&cast, TeamStyle::OneVsOne, false, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let ice = sim_box(solid(&w, "PondIce"));
+    let f: FighterId = w.players[0];
+    let x = (ice.0 + ice.1) / 2.0;
+    let plain = drop_on_ice(&mut w, f, x, 900.0, false);
+    let p = winter::pond_ice_at(&w, 0.0).expect("the ice");
+    assert_eq!((p.cracks, p.refreeze), (0, None), "a plain fall cracks nothing");
+    let fast = drop_on_ice(&mut w, f, x - 200.0, 900.0, true);
+    assert!(-fast >= winter::ICE_HARD_FALL, "a fast fall lands at {fast}");
+    assert_eq!(plain, fast, "a plain fall from as high lands as fast");
+    for _ in 0..30 {
+        idle(&mut w);
+    }
+    let p = winter::pond_ice_at(&w, 0.0).expect("the ice");
+    assert_eq!(p.cracks, 1, "one crack");
+    assert!((p.crack_x[0] - (x - 200.0)).abs() < 30.0, "the crack at {} where it landed", p.crack_x[0]);
+    assert!(ice_on(&w) && p.refreeze.is_none(), "still whole");
+    drop_on_ice(&mut w, f, x + 200.0, 900.0, true);
+    let p = winter::pond_ice_at(&w, 0.0).expect("the ice");
+    assert_eq!(p.cracks, 2);
+    assert!(!ice_on(&w) && p.refreeze == Some(0.0), "broken");
+    let mut swam = false;
+    for _ in 0..90 {
+        idle(&mut w);
+        swam |= own_rules::swimming(&w, f);
+    }
+    assert!(swam && w.fighter(f).body.wet, "dropped into the water and swims");
+    assert!(w.fighter(f).body.y < ice.3, "under the ice's top");
+}
+
+/// A knocked-down fighter (in hitstun) landing fast on the ice cracks it.
+#[test]
+fn a_knock_down_onto_the_ice_cracks_it() {
+    let cast = ["shaggy", "superman"];
+    let s = setup_h(&cast, TeamStyle::OneVsOne, false, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let ice = sim_box(solid(&w, "PondIce"));
+    let f: FighterId = w.players[0];
+    let half = mvs_sim::fighter::body::cap_half(&w, f);
+    put(&mut w, f, (ice.0 + ice.1) / 2.0, ice.3 + half + 300.0);
+    let p = mvs_sim::combat::HitPacket {
+        damage: Some(5.0),
+        base_knock_back: Some(2500.0),
+        knock_back_scaling: Some(2.0),
+        hit_pause_time: Some(0.0),
+        hit_stun_mult: Some(1.0),
+        ignore_facing: Some(true),
+        attack_id: Some(0),
+        ..mvs_sim::combat::HitPacket::default()
+    };
+    let at = mvs_sim::fighter::moves::V2 { x: w.fighter(f).body.x, y: w.fighter(f).body.y };
+    let down = mvs_sim::fighter::moves::V2 { x: 0.0, y: -1.0 };
+    let dealer = mvs_sim::actors::ActorRef::Fighter(w.players[1]);
+    let cls = w.lit("Frost_Icicle");
+    mvs_sim::combat::hits::apply_level_hit(&mut w, dealer, cls, f, &p, at, down, &[]);
+    assert!(mvs_sim::fighter::in_hitstun(&w, f), "in hitstun");
+    let mut cracked = false;
+    for _ in 0..60 {
+        idle(&mut w);
+        cracked |= winter::pond_ice_at(&w, 0.0).is_some_and(|p| p.cracks > 0);
+    }
+    assert!(cracked, "a spike onto the ice cracks it");
+}
+
+/// The broken ice refreezes `ICE_REFREEZE` ticks after its break, never on a fighter inside its box: it waits until
+/// none is.
+#[test]
+fn the_broken_ice_refreezes_once_nobody_is_in_it() {
+    let cast = ["shaggy", "superman"];
+    let s = setup_h(&cast, TeamStyle::OneVsOne, false, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let ice = sim_box(solid(&w, "PondIce"));
+    let sq = square(&w);
+    let (f, g): (FighterId, FighterId) = (w.players[0], w.players[1]);
+    let x = (ice.0 + ice.1) / 2.0;
+    drop_on_ice(&mut w, f, x - 200.0, 900.0, true);
+    drop_on_ice(&mut w, f, x + 200.0, 900.0, true);
+    assert!(!ice_on(&w), "broken");
+    let broke = w.flow.tick;
+    let half = mvs_sim::fighter::body::cap_half(&w, g);
+    let level = own_rules::water_at(&w, 0.0).expect("the pond").level;
+    // (one fighter on the square, the other held in the hole past the refreeze's time)
+    put(&mut w, f, sq.0 + 300.0, sq.3 + half + 2.0);
+    while w.flow.tick < broke + winter::ICE_REFREEZE + 60 {
+        put(&mut w, g, x, level);
+        idle(&mut w);
+        assert!(!ice_on(&w), "tick {}: refroze on a fighter in it", w.flow.tick);
+    }
+    assert_eq!(winter::pond_ice_at(&w, 0.0).expect("the ice").refreeze, Some(1.0));
+    put(&mut w, g, sq.0 + 600.0, sq.3 + half + 2.0);
+    idle(&mut w);
+    assert!(ice_on(&w), "refroze once nobody was in it");
+    let p = winter::pond_ice_at(&w, 0.0).expect("the ice");
+    assert_eq!((p.cracks, p.refreeze), (0, None), "whole again");
+}
+
+/// While the ice is whole, a fighter pushed into the slab is not in the water; with it broken the same place is.
+#[test]
+fn a_fighter_inside_the_whole_ice_is_dry() {
+    let cast = ["shaggy", "superman"];
+    let s = setup_h(&cast, TeamStyle::OneVsOne, false, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let ice = sim_box(solid(&w, "PondIce"));
+    let f: FighterId = w.players[0];
+    let wa = own_rules::water_at(&w, 0.0).expect("the pond");
+    put(&mut w, f, (ice.0 + ice.1) / 2.0, (ice.2 + ice.3) / 2.0);
+    assert!(wa.level > w.fighter(f).body.y - mvs_sim::fighter::body::cap_half(&w, f), "its feet under the surface");
+    assert_eq!(own_rules::water_depth(&w, f), 0.0, "dry in the slab");
+    assert_eq!(own_rules::immersed(&w, f, &wa), 0.0);
+    let i = w.data.stage.solids.iter().flatten().position(|s| s.name == "PondIce").expect("the ice");
+    mvs_sim::world::stage::stage_solid_enable(&mut w, u32::try_from(i).unwrap(), false);
+    assert!(own_rules::water_depth(&w, f) > 0.0, "wet with the ice gone");
+}
+
+/// The icicles: each shakes first at its own tick (no two together); one that falls on a fighter standing under it
+/// hits it once (`ICICLE_HIT`'s damage), shatters, and grows back over `ICICLE_REGROW`.
+#[test]
+fn an_icicle_hits_once_and_grows_back() {
+    let cast = ["shaggy", "superman"];
+    let s = setup_h(&cast, TeamStyle::OneVsOne, false, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let sq = square(&w);
+    let (f, g): (FighterId, FighterId) = (w.players[0], w.players[1]);
+    let n = winter::icicles_at(&w, 0.0).len();
+    assert!((6..=9).contains(&n), "{n} icicles");
+    let half = mvs_sim::fighter::body::cap_half(&w, f);
+    put(&mut w, g, -1000.0, sq.3 + half + 2.0);
+    let mut first = vec![None; n];
+    let note = |w: &World, first: &mut Vec<Option<i32>>| {
+        for (k, i) in winter::icicles_at(w, 0.0).iter().enumerate() {
+            if matches!(i.state, IcicleState::Shaking { age } if age == 0.0) && first[k].is_none() {
+                first[k] = Some(w.flow.tick);
+            }
+        }
+    };
+    let k = loop {
+        idle(&mut w);
+        note(&w, &mut first);
+        if let Some(k) = first.iter().position(Option::is_some) {
+            break k;
+        }
+        assert!(w.flow.tick < 3000, "no icicle shook");
+    };
+    let x = winter::icicles_at(&w, 0.0)[k].x;
+    let half_f = mvs_sim::fighter::body::cap_half(&w, f);
+    put(&mut w, f, x + 10.0, sq.3 + half_f + 2.0);
+    let d0 = w.fighter(f).stats.damage;
+    let shattered = loop {
+        idle(&mut w);
+        note(&w, &mut first);
+        let i = winter::icicles_at(&w, 0.0)[k];
+        if let IcicleState::Shattered { .. } = i.state {
+            break w.flow.tick;
+        }
+        assert!(w.flow.tick < first[k].unwrap() + 200, "the icicle never landed");
+    };
+    let d1 = w.fighter(f).stats.damage;
+    assert!((d1 - d0 - winter::ICICLE_HIT[0]).abs() < 0.01, "hit for {}", d1 - d0);
+    let mut grown = 0.0;
+    loop {
+        idle(&mut w);
+        note(&w, &mut first);
+        let i = winter::icicles_at(&w, 0.0)[k];
+        match i.state {
+            IcicleState::Hanging { grown: gr } => {
+                assert!(gr >= grown, "it grows");
+                grown = gr;
+                if gr >= 1.0 {
+                    break;
+                }
+            }
+            IcicleState::Shattered { .. } => {}
+            other => panic!("tick {}: {other:?} before it grew back", w.flow.tick),
+        }
+        assert!(w.fighter(f).stats.damage - d1 < 3.0, "hit again");
+        put(&mut w, f, -1200.0, sq.3 + half_f + 2.0);
+    }
+    let took = w.flow.tick - shattered;
+    let (lo, hi) = winter::ICICLE_REGROW;
+    assert!(took >= lo + winter::ICICLE_SHATTER - 1 && took <= hi + winter::ICICLE_SHATTER + 1, "grew back in {took}");
+    // (the others' first tells, each its own tick)
+    put(&mut w, f, -1000.0, sq.3 + half_f + 2.0);
+    while first.iter().any(Option::is_none) && w.flow.tick < 3000 {
+        idle(&mut w);
+        note(&w, &mut first);
+    }
+    let mut ticks: Vec<i32> = first.iter().map(|t| t.expect("every icicle shook")).collect();
+    ticks.sort_unstable();
+    ticks.dedup();
+    assert_eq!(ticks.len(), n, "two icicles shook together: {first:?}");
+}
+
+/// The blizzard: its tell pushes nothing; its gust pushes a fighter standing on the square its way.
+#[test]
+fn the_blizzard_pushes_and_its_tell_does_not() {
+    let cast = ["shaggy", "superman"];
+    let s = setup_h(&cast, TeamStyle::OneVsOne, false, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let sq = square(&w);
+    let (f, g): (FighterId, FighterId) = (w.players[0], w.players[1]);
+    let half = mvs_sim::fighter::body::cap_half(&w, f);
+    let stand = |w: &mut World| {
+        put(w, f, -1000.0, sq.3 + half + 2.0);
+        put(w, g, -2100.0, sq.3 + half + 2.0);
+    };
+    stand(&mut w);
+    while winter::blizzard_at(&w, 0.0).is_none() {
+        idle(&mut w);
+        if w.flow.tick % 300 == 0 {
+            stand(&mut w);
+        }
+        assert!(w.flow.tick < 2400, "no blizzard");
+    }
+    let start = w.flow.tick;
+    assert!((1190..=2110).contains(&start), "the first at {start}");
+    stand(&mut w);
+    for _ in 0..10 {
+        idle(&mut w);
+    }
+    let x0 = w.fighter(f).body.x;
+    while winter::blizzard_at(&w, 0.0).expect("blowing").tell {
+        idle(&mut w);
+        assert!((w.fighter(f).body.x - x0).abs() < 0.5, "tick {}: the tell pushed", w.flow.tick);
+    }
+    let b = winter::blizzard_at(&w, 0.0).expect("blowing");
+    for _ in 0..20 {
+        idle(&mut w);
+    }
+    let moved = (w.fighter(f).body.x - x0) * b.dir;
+    assert!(moved > 100.0, "pushed {moved} its way");
+}
+
+/// Plays `w` idle until its present opens (or `limit` ticks); the present's place and the item it opened into.
+fn until_present_opens(w: &mut World, limit: i32) -> Option<((Real, Real), mvs_sim::actors::ItemId)> {
+    let mut seen = None;
+    while w.flow.tick < limit {
+        idle(w);
+        match winter::present_at(w, 0.0) {
+            Some((x, y, _)) => seen = Some((x, y)),
+            None if seen.is_some() => {
+                let (x, y) = seen.expect("seen");
+                let it = w.actors.items.iter().find(|(_, i)| !i.dead && i.age <= 1 && (i.x - x).abs() < 1.0);
+                return Some(((x, y), it.expect("an item where the present opened").0));
+            }
+            None => {}
+        }
+    }
+    None
+}
+
+/// With items on (a Free For All), the sleigh's present drops half-way, falls onto the first top under it, lies,
+/// and opens into an item there; the sleigh's next crossing waits on nothing unopened.
+#[test]
+fn a_present_drops_lands_and_opens_into_an_item() {
+    let cast = ["shaggy", "superman"];
+    let s = setup_h(&cast, TeamStyle::FreeForAll, false, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let (f, g): (FighterId, FighterId) = (w.players[0], w.players[1]);
+    let sq = square(&w);
+    let half = mvs_sim::fighter::body::cap_half(&w, f);
+    put(&mut w, f, -1000.0, sq.3 + half + 2.0);
+    put(&mut w, g, -1100.0, sq.3 + half + 2.0);
+    while winter::present_at(&w, 0.0).is_none() {
+        idle(&mut w);
+        assert!(w.flow.tick < 3000, "no present");
+    }
+    let sl = winter::sleigh_at(&w, 0.0).expect("the sleigh in sight");
+    assert!(sl.dropped && sl.age > 0.0, "dropped as it crossed");
+    let (x, y0, _) = winter::present_at(&w, 0.0).expect("the present");
+    assert!((x - sl.x).abs() < 40.0 && y0 > sq.3 + 500.0, "from the sleigh");
+    let ((px, py), it) = until_present_opens(&mut w, 3600).expect("it opened");
+    assert!(py < y0 - 500.0, "it fell to {py}");
+    let item = w.actors.items.get(it).expect("the item");
+    let cls = w.names.str(item.cls).to_owned();
+    eprintln!("the present at ({px}, {py}) opened into {cls}");
+}
+
+/// With items off (a 1v1 with no item mutator), the sleigh flies by and drops nothing.
+#[test]
+fn with_items_off_the_sleigh_drops_nothing() {
+    let cast = ["shaggy", "superman"];
+    let s = setup_h(&cast, TeamStyle::OneVsOne, false, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let mut crossed = false;
+    while w.flow.tick < 3000 {
+        idle(&mut w);
+        assert!(winter::present_at(&w, 0.0).is_none(), "a present with items off");
+        crossed |= winter::sleigh_at(&w, 0.0).is_some_and(|s| s.dropped);
+    }
+    assert!(crossed, "the sleigh crossed");
+}
+
+/// The Hazards switch off: the ice never cracks, no icicle falls (they all hang full grown), no blizzard, no sleigh;
+/// with it on, nothing comes before GO.
+#[test]
+fn hazards_off_and_before_go_none_of_them() {
+    let cast = ["shaggy", "superman"];
+    let s = setup_h(&cast, TeamStyle::FreeForAll, false, false);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let ice = sim_box(solid(&w, "PondIce"));
+    let f: FighterId = w.players[0];
+    drop_on_ice(&mut w, f, (ice.0 + ice.1) / 2.0 - 200.0, 900.0, true);
+    drop_on_ice(&mut w, f, (ice.0 + ice.1) / 2.0 + 200.0, 900.0, true);
+    let still = |w: &World| {
+        assert!(winter::blizzard_at(w, 0.0).is_none() && winter::sleigh_at(w, 0.0).is_none());
+        assert!(winter::present_at(w, 0.0).is_none());
+        let hanging = winter::icicles_at(w, 0.0).iter().all(|i| i.state == IcicleState::Hanging { grown: 1.0 });
+        assert!(hanging && !winter::icicles_at(w, 0.0).is_empty(), "tick {}: an icicle moved", w.flow.tick);
+    };
+    while w.flow.tick < 3000 {
+        idle(&mut w);
+        still(&w);
+        assert!(ice_on(&w) && winter::pond_ice_at(&w, 0.0).is_none(), "the ice");
+    }
+    let s = setup_h(&cast, TeamStyle::FreeForAll, true, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    while !w.flow.match_started {
+        idle(&mut w);
+        still(&w);
+        assert!(winter::pond_ice_at(&w, 0.0).is_some_and(|p| p.cracks == 0), "whole before GO");
+        assert!(w.flow.tick < 1200, "no GO");
+    }
 }

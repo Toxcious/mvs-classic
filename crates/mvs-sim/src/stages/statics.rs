@@ -28,10 +28,14 @@ const LEVELS: [&str; 10] = [
 /// entry, its platforms, moving platforms, solids, starts and blast box its composed stage data's.
 pub const CUSTOM_PREFIX: &str = "Custom_";
 
-/// The entry of a custom stage's name: only its create, which gives a sea with geysers its state.
+/// The entry of a custom stage's name: its create, which gives a sea with geysers and the winter hazards their
+/// state, and its reset, which makes the winter state again.
 pub fn custom_entry(name: &str) -> Option<StageEntry> {
-    name.starts_with(CUSTOM_PREFIX)
-        .then(|| StageEntry { create: Some(crate::world::own_rules::sea_create), ..StageEntry::default() })
+    name.starts_with(CUSTOM_PREFIX).then(|| StageEntry {
+        create: Some(crate::world::own_rules::sea_create),
+        reset: Some(crate::world::winter::winter_reset),
+        ..StageEntry::default()
+    })
 }
 
 pub fn register(r: &mut Registry) -> Result<(), RegistryError> {

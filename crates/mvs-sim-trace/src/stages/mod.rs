@@ -36,6 +36,8 @@ pub fn own_put(s: &StageOwn, x: &Wx) -> Value {
         StageOwn::ThroneRoom(s) => throne_room::own_put(s, x),
         StageOwn::Court(s) => the_court::own_put(s, x),
         StageOwn::Sea(s) => sea_put(s),
+        // (the winter state is the port's own: only its sea's part is written)
+        StageOwn::Winter(s) => sea_put(&s.sea),
     }
 }
 
@@ -54,6 +56,7 @@ pub fn own_load(s: &mut StageOwn, v: &Value, l: &mut Lx) {
         StageOwn::ThroneRoom(s) => throne_room::own_load(s, v, l),
         StageOwn::Court(s) => the_court::own_load(s, v, l),
         StageOwn::Sea(s) => sea_load(s, v, l),
+        StageOwn::Winter(_) => l.miss("a stage's winter state (no recorded match has one)"),
     }
 }
 
