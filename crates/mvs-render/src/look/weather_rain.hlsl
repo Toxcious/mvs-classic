@@ -290,12 +290,24 @@ float3 SkyPass(ScreenIn i) {
     float far = SkyAmount(dist);
     float dark = Params[2].x;
 
-    // Grade: cooler (warm at sunset), softer, dimmer by the darkness; at night, where the night's look already
-    // darkened and drained the scene, much less.
+    // Grade: a cool split tone (shade a blue teal, light kept near white; warm at sunset), a little of the colour
+    // drained, dimmer by the darkness; at night, where the night's look already darkened and drained the scene, much
+    // less. The fighters keep their colour and most of their light: they stand out of the grey, wet, a rim of the
+    // sky's light on their edges.
     float lum = dot(col, float3(0.3, 0.59, 0.11));
-    float3 cool = lerp(float3(0.88, 0.96, 1.08), float3(1.06, 0.95, 0.86), AtDusk);
-    col = lerp(col, lum * cool, lerp(0.25, 0.42, dark) * lerp(1, 0.6, AtNight));
-    col *= lerp(1, lerp(0.88, 0.5, dark), lerp(1, 0.35, AtNight));
+    float hiL = smoothstep(0.02, 0.5, lum);
+    float3 shade = lerp(float3(0.82, 0.95, 1.08), float3(1.02, 0.9, 0.9), AtDusk);
+    float3 light = lerp(float3(0.98, 1.0, 1.02), float3(1.06, 0.98, 0.9), AtDusk);
+    float3 cool = lerp(shade, light, hiL);
+    float fighter = FighterAt(i.pos.xy) ? 1 : 0;
+    float drain = lerp(0.12, 0.24, dark) * lerp(1, 0.6, AtNight) * lerp(1, 0.1, fighter);
+    col = lerp(col * cool, lum * cool, drain);
+    col *= lerp(1, lerp(0.9, 0.55, dark), lerp(1, 0.35, AtNight) * lerp(1, 0.4, fighter));
+    if (fighter > 0 && dot(n, n) > 0.5) {
+        float rimW = pow(1 - saturate(-dot(n, dn)), 3);
+        float3 rimC = lerp(float3(0.5, 0.62, 0.8), float3(0.85, 0.62, 0.5), AtDusk) * lerp(1, 0.45, AtNight);
+        col += rimC * rimW * lerp(0.5, 0.32, dark) * (1 + 2 * Flash);
+    }
 
     // The sky: overcast grey or rolling storm cloud, structure of the sky kept a little.
     float2 cu = float2(i.uv.x * 2.4 + T * lerp(0.010, 0.022, Thunder), i.uv.y * 4.5);

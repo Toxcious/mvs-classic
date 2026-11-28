@@ -16,11 +16,11 @@ const SHADER_NAME: &str = "weather_sun.hlsl";
 /// halo, warm grade, saturation (Params[2]).
 const SUNNY_SUN: [f32; 2] = [0.026, 0.62];
 const SUNNY_AIR: [f32; 3] = [0.4, 0.22, 0.8];
-const SUNNY_GRADE: [f32; 4] = [0.65, 0.7, 0.85, 1.22];
+const SUNNY_GRADE: [f32; 4] = [0.5, 0.6, 0.85, 1.2];
 /// Sunset: the sun's size and strength; embers, haze, shafts; grade, side light, sky gradient, saturation.
-const SUNSET_SUN: [f32; 2] = [0.046, 0.65];
-const SUNSET_AIR: [f32; 3] = [0.26, 0.25, 1.2];
-const SUNSET_GRADE: [f32; 4] = [1.0, 1.1, 0.9, 1.15];
+const SUNSET_SUN: [f32; 2] = [0.042, 0.55];
+const SUNSET_AIR: [f32; 3] = [0.26, 0.2, 0.55];
+const SUNSET_GRADE: [f32; 4] = [0.85, 0.75, 0.9, 1.12];
 /// Night: the moon's size and strength; fireflies, stars, shooting-star chance per 7 s; the fighters' plane's
 /// brightness kept, rim, the plane's half-width (cm, UE X) (Params[2].yzw: the world's is the stage's own).
 const NIGHT_MOON: [f32; 2] = [0.026, 1.0];

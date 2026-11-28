@@ -23,15 +23,16 @@
 #define SEED (Params[7].y)
 
 static const float3 SUNNY_COL = float3(1.0, 0.82, 0.55);
-static const float3 SUNSET_COL = float3(1.0, 0.55, 0.25);
-static const float3 SHADOW_TINT = float3(0.62, 0.46, 0.9);
-static const float3 LIGHT_TINT = float3(1.55, 0.88, 0.5);
+static const float3 SUNSET_COL = float3(1.0, 0.56, 0.3);
+// Sunset's split tone: a cool violet in the shade, a golden hour in the light (the scene's own colours kept).
+static const float3 SHADOW_TINT = float3(0.76, 0.76, 1.02);
+static const float3 LIGHT_TINT = float3(1.24, 0.98, 0.7);
 static const float3 MOON_COL = float3(0.75, 0.85, 1.0);
 // The shafts' strength, and the halo about the disc (near, wide) of Sunny and Sunset.
-static const float SUNNY_SHAFTS = 1.3;
-static const float SUNSET_SHAFTS = 1.2;
-static const float2 SUN_HALO = float2(0.6, 0.1);
-static const float2 SUNSET_HALO = float2(0.45, 0.08);
+static const float SUNNY_SHAFTS = 0.8;
+static const float SUNSET_SHAFTS = 0.75;
+static const float2 SUN_HALO = float2(0.35, 0.06);
+static const float2 SUNSET_HALO = float2(0.26, 0.05);
 static const float3 LUM = float3(0.3, 0.59, 0.11);
 
 float Aspect() {
@@ -144,14 +145,19 @@ float Shafts(float2 uv, float2 light, float2 px, float3 march, float3 beam, floa
     return s * beam.x * fall * smoothstep(0.02, 0.12, len);
 }
 
-// How much of the light's disc is seen (0..1): its middle and two rings of spots around it, `r` and half that across.
+// How much of the light's disc is seen (0..1): 48 spots on a sunflower spiral out to `r` and a half, the outer
+// ones counting less, so a thin branch or pole passing over the sun dims its halo a little and smoothly rather than
+// switching it as it crosses a few spots.
 float Seen(float2 light, float r) {
-    float vis = SkyAt(light);
-    [loop] for (int k = 0; k < 8; k++) {
-        float a = k * 0.7854 + 0.3;
-        vis += SkyAt(light + float2(cos(a), sin(a)) * r * ((k & 1) ? 0.5 : 1) * float2(1 / Aspect(), 1));
+    float vis = 0, wsum = 0;
+    [loop] for (int k = 0; k < 48; k++) {
+        float f = (k + 0.5) / 48;
+        float a = k * 2.39996;
+        float w = 1.2 - f;
+        vis += SkyAt(light + float2(cos(a), sin(a)) * sqrt(f) * r * 1.5 * float2(1 / Aspect(), 1)) * w;
+        wsum += w;
     }
-    return vis / 9;
+    return smoothstep(0, 1, vis / wsum);
 }
 
 // A sun on the sky `sky` (`sd` the pixel's distance from its middle, aspect-corrected): a disc of radius `r` whose
@@ -430,8 +436,8 @@ float4 Sunny(ScreenIn i) : SV_Target {
     if (isSky > 0) {
         // A warmer, deeper sky; the sun, its halo and its veils of light.
         col = lerp(col, col * float3(1.05, 0.98, 0.9), 0.5);
-        float3 disc = SunDisc(col, sd, Params[0].z, float3(1.0, 0.96, 0.88), float3(1.0, 0.55, 0.15) * 2.2, SUNNY_COL,
-            float2(4.5, 1.35));
+        float3 disc = SunDisc(col, sd, Params[0].z, float3(1.0, 0.96, 0.88), float3(1.0, 0.6, 0.25) * 2.0, SUNNY_COL,
+            float2(4.0, 0.9));
         col = lerp(col, disc, Params[0].w);
     } else {
         float3 n = SceneNormal(px);
@@ -475,6 +481,16 @@ float4 Sunny(ScreenIn i) : SV_Target {
     return Faded(seen, col);
 }
 
+// Sunset's sky by the ray's height over the horizon (so a sky that fills the picture still runs from glow to dusk)
+// and nearness to the sun `sd`: amber low, a coral rose, a dusky indigo high (not a deep red and purple; kept
+// below white, where the tone curve would wash a pastel to cream).
+float3 SunsetSky(float3 ray, float sd) {
+    float h = saturate((ray.z + 0.04) / 0.22);
+    float3 grad = lerp(float3(1.0, 0.5, 0.2), float3(0.85, 0.36, 0.4), smoothstep(0.0, 0.5, h));
+    grad = lerp(grad, float3(0.25, 0.22, 0.5), smoothstep(0.45, 1.0, h));
+    return lerp(grad, float3(1.1, 0.62, 0.28), exp(-sd * 4.0) * 0.6);
+}
+
 float4 Sunset(ScreenIn i) : SV_Target {
     float2 uv = i.uv;
     float2 px = i.pos.xy;
@@ -492,22 +508,15 @@ float4 Sunset(ScreenIn i) : SV_Target {
     float sd = length((uv - sunUV) * float2(Aspect(), 1));
 
     if (isSky > 0) {
-        // A gradient by the ray's height over the horizon (so a sky that fills the picture still runs from glow to
-        // dusk) and nearness to the sun, the stage's sky kept as detail; the glow and the disc, low and large.
+        // The gradient, the stage's sky kept as detail; the glow and the disc, low and large.
         float detail = saturate(lum / 0.8);
-        float h = saturate((ray.z + 0.04) / 0.22);
-        float3 top = float3(0.1, 0.06, 0.26);
-        float3 mid = float3(0.62, 0.17, 0.36);
-        float3 low = float3(1.1, 0.34, 0.1);
-        float3 grad = lerp(low, mid, smoothstep(0.0, 0.45, h));
-        grad = lerp(grad, top, smoothstep(0.4, 1.0, h));
-        grad = lerp(grad, low * 1.15, exp(-sd * 4.0) * 0.8);
-        col = lerp(col, grad * (0.75 + 0.4 * detail), Params[2].z);
+        float3 grad = SunsetSky(ray, sd);
+        col = lerp(col, grad * (0.7 + 0.35 * detail), Params[2].z);
         // (a painted backdrop's figures stay, lit by the low sun)
-        col = lerp(col, seen * float3(1.05, 0.62, 0.6), Params[4].w);
-        // (a big low sun: a golden core, a deep orange limb, wide red veils)
-        float3 disc = SunDisc(col, sd, Params[0].z, float3(1.0, 0.75, 0.4), float3(1.0, 0.32, 0.07) * 2.0, SUNSET_COL,
-            float2(2.2, 1.1));
+        col = lerp(col, seen * grad * 1.05, Params[4].w);
+        // (a big low sun: a warm white core, a golden limb, soft peach veils)
+        float3 disc = SunDisc(col, sd, Params[0].z, float3(1.0, 0.88, 0.66), float3(1.0, 0.5, 0.2) * 1.7, SUNSET_COL,
+            float2(2.0, 0.75));
         col = lerp(col, disc, Params[0].w);
     } else {
         float3 n = SceneNormal(px);
@@ -515,20 +524,21 @@ float4 Sunset(ScreenIn i) : SV_Target {
         // Strong greens behind the fighters (foliage, grass) go a deep olive in the low light, so no leaf stays a
         // midday green; on the fighters' plane they turn less, so a fighter keeps its colours.
         float green = saturate((col.g - max(col.r, col.b)) / max(col.g, 1e-3) * 1.6) * lerp(0.7, 1, smoothstep(120, 450, abs(P.x)));
-        col = lerp(col, float3(col.g * 0.62, col.g * 0.6, col.b * 0.45), green * Params[2].x * 0.9);
+        col = lerp(col, float3(col.g * 0.86, col.g * 0.8, col.b * 0.5), green * Params[2].x * 0.7);
         lum = dot(col, LUM);
-        // Split tone: shadows purple, highlights orange, a little darker overall.
+        // Split tone: shadows a cool violet, highlights gold, a little darker overall.
         float hi = smoothstep(0.03, 0.55, lum);
         float3 tone = lerp(SHADOW_TINT, LIGHT_TINT, hi);
-        col = lerp(col, col * tone * 0.88, Params[2].x);
+        col = lerp(col, col * tone * 0.9, Params[2].x);
         // Long warm light from the sun's side on what faces it.
         float face = saturate(dot(n, sun) * 1.4 + 0.1);
         float up = smoothstep(0.5, 0.95, n.z) * 0.35;
-        col += seen * (1 - green * 0.6) * float3(1.1, 0.48, 0.16) * (face + up) * Params[2].y * (0.45 + 0.55 * share);
+        col += seen * (1 - green * 0.6) * float3(1.0, 0.62, 0.34) * (face + up) * Params[2].y * (0.45 + 0.55 * share);
         // Pink-orange haze in the far air, more toward the sun.
         float far = saturate((d - 9000) / 16000);
-        float3 haze = lerp(float3(0.65, 0.32, 0.45), float3(1.1, 0.55, 0.3), exp(-sd * 2));
-        col = lerp(col, haze * (0.5 + 0.6 * lum), far * Params[1].z * share);
+        // (the haze takes the scene's light, so the far air glows without lifting its shade to a milky grey)
+        float3 haze = lerp(float3(0.86, 0.5, 0.56), float3(1.12, 0.66, 0.38), exp(-sd * 2));
+        col = lerp(col, haze * (0.3 + 0.8 * lum), far * Params[1].z * share);
     }
     float l2 = dot(col, LUM);
     col = max(l2 + (col - l2) * Params[2].w, 0);
