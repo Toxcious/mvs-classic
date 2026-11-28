@@ -1,9 +1,10 @@
 // (the port's own) Rain and Thunder over a stage: two screen passes each.
 //   Sky:  the grade (overcast or storm), the sky's clouds, mist low and far, wet up-facing surfaces (darker, glossy,
-//         a blurred reflection, puddle patches) with ripple rings where drops land, and (Thunder) the lightning's side
-//         light and rim and a far bolt behind the scenery.
+//         a blurred reflection, a few mirroring pools) with ripple rings where drops land, and (Thunder) the
+//         lightning's side light and rim and a far bolt behind the scenery.
 //   Rain: streaks on vertical sheets at many depths, each drawn only in front of the scene so it ends on what it
-//         meets; splashes thrown up from the impacts the rings start from; far rain haze.
+//         meets, a near one also on the stage's ground or platform over it on the picture (`Shelter`); splashes
+//         thrown up from the impacts the rings start from; far rain haze. Neither rings nor splashes under cover.
 // Params[0]: rain strength, rain density (a cell's chance of a drop), the time of day under it (0 none: the look
 //            alone, 1 day, 2 sunset, 3 night: drawn first, its light taken by the cloud, the mist and the drops),
 //            nearest sheet X (cm).
@@ -32,6 +33,29 @@ static const float3 NIGHT_DROP = float3(0.45, 0.52, 0.72);
 static const float3 DAY_GLOW = float3(0.45, 0.43, 0.38);
 static const float3 DUSK_GLOW = float3(0.7, 0.38, 0.17);
 static const float3 NIGHT_GLOW = float3(0.06, 0.072, 0.096);
+
+// The custom depth (the fighters, for their outline): the rain passes see through a fighter when looking for cover.
+Texture2D<float> CustomDepthTex : register(t11);
+
+// What the rain lands on: scenery nearer than the stage's plane (UE X, cm: just behind the platforms' front faces;
+// the fighters stand at 0) is the stage's own ground, its platforms and what hangs over them. A drop on a sheet nearer
+// than that plane, less `SHELTER_REACH` behind it, ends on what lies over it on the picture; further sheets fall on.
+// The cover is looked for up the picture along the drops' slant, `SHELTER_STEPS` looks `SHELTER_STEP` pixels apart
+// (at 1080 lines): its length must cross the gap between a platform and the floor, its step stay under a platform's
+// thickness.
+// Unverified: the plane read off depth-band pictures of Sky Arena (platform fronts at X -100..-200, the floor's front
+// at +250) and Tree Fort (the decks' fronts 0..+300, the tree house from -400 back); the other stages taken alike.
+static const float STAGE_PLANE = -250;
+static const float SHELTER_REACH = 600;
+static const int SHELTER_STEPS = 16;
+static const float SHELTER_STEP = 16;
+// The puddles: the noise level a pool starts at (higher: fewer, smaller), how much of the wet ground's colour shows
+// under its water, its least mirror share and how much of the wet ground the pool's look takes (kept under 1 so a
+// pool mirroring a dark storm does not read as a hole).
+static const float POOL_LEVEL = 0.63;
+static const float POOL_DARK = 0.6;
+static const float POOL_MIRROR = 0.4;
+static const float POOL_SHARE = 0.7;
 
 static float T;
 static float Thunder;
@@ -175,6 +199,76 @@ float Ripples(float2 p, out float2 grad) {
     return ring;
 }
 
+// ---- cover: what the rain does not fall through ----
+// Whether the scene at pixel q is a fighter's (its custom depth is the scene's there).
+bool FighterAt(float2 q) {
+    float sz = SceneDepthTex.Load(int3(q, 0));
+    float cz = CustomDepthTex.Load(int3(q, 0));
+    return cz > 0 && cz >= sz * 0.9999;
+}
+
+// Whether the scene at pixel q is the stage's own scenery (nearer than its plane, no fighter); its place in W.
+bool StageAt(float2 q, out float3 W) {
+    float z = SceneDepthTex.Load(int3(q, 0));
+    float4 w = mul(float4(q.x * Screen.z * 2 - 1, 1 - q.y * Screen.w * 2, max(z, 1e-7), 1), ClipToWorld);
+    W = w.xyz / w.w + CameraOrigin.xyz;
+    if (z <= 0 || W.x <= STAGE_PLANE) {
+        return false;
+    }
+    float cz = CustomDepthTex.Load(int3(q, 0));
+    return !(cz > 0 && cz >= z * 0.9999);
+}
+
+// The view's direction through uv (translated world), whatever the depth there.
+float3 RayDir(float2 uv) {
+    float4 w = mul(float4(uv.x * 2 - 1, 1 - uv.y * 2, 0.5, 1), ClipToWorld);
+    return normalize(w.xyz / w.w);
+}
+
+// The top (UE Z, cm) of the cover over pixel px: the highest of the stage's scenery seen up the picture along the
+// drops' slant (a platform over it, the floor over the void below); -1e9 none. 1e9 where px itself shows a side or
+// an underside of the stage's scenery (the floor's front, a platform's edge): no drop passes in front of those.
+float Shelter(float2 px) {
+    float3 W;
+    if (StageAt(px, W) && SceneNormal(px).z < 0.6) {
+        return 1e9;
+    }
+    // the slant on the picture at the stage's plane: a drop came from -Slope across for each cm it fell
+    float3 dn = RayDir(px * Screen.zw);
+    float3 A = dn * ((STAGE_PLANE - CameraOrigin.x) / min(dn.x, -1e-4));
+    float2 up = (ScreenUV(A + float3(0, -Slope * 100, 100)) - ScreenUV(A)) * Screen.xy;
+    float2 stepPx = up / max(length(up), 1e-3) * SHELTER_STEP * Screen.y / 1080;
+    float top = -1e9;
+    [loop] for (int j = 1; j <= SHELTER_STEPS; j++) {
+        float2 q = px + stepPx * j;
+        if (q.y < 0 || q.x < 0 || q.x >= Screen.x) {
+            break;
+        }
+        if (StageAt(q, W)) {
+            top = max(top, W.z);
+        }
+    }
+    return top;
+}
+
+// ---- puddles ----
+// What a pool at Pt (translated world) mirrors along r: the first of the scene the ray passes behind, marched in
+// growing steps (the fighters and the scenery standing on the ground, the backdrop), the sky where it finds none.
+float3 PoolMirror(float3 Pt, float3 r, float3 skyc) {
+    float3 ahead = RayDir(float2(0.5, 0.5));
+    [loop] for (int j = 1; j <= 8; j++) {
+        float3 X = Pt + r * (50.0 * j * j);
+        float2 ruv = ScreenUV(X);
+        if (any(ruv < 0.001) || any(ruv > 0.999)) {
+            break;
+        }
+        if (SceneDepth(ruv * Screen.xy) < dot(X, ahead) - 20) {
+            return SceneColor(ruv);
+        }
+    }
+    return skyc;
+}
+
 // ---- the sky pass ----
 float SkyAmount(float dist) {
     return saturate((dist - 15000) / 5000);
@@ -226,18 +320,29 @@ float3 SkyPass(ScreenIn i) {
     if (dist < 1e8) {
         // Wet up-facing flat surfaces (not round tops: neighbours' normals must agree).
         float wetAmt = Params[1].z * (1 - Indoor);
-        if (n.z > 0.72 && wetAmt > 0) {
+        if (n.z > 0.72 && wetAmt > 0 && !FighterAt(i.pos.xy)) {
             float3 nl = SceneNormal(i.pos.xy + float2(-4, 0));
             float3 nr = SceneNormal(i.pos.xy + float2(4, 0));
             float3 nu = SceneNormal(i.pos.xy + float2(0, -4));
             float flat = saturate((min(min(nl.z, nr.z), nu.z) - 0.72) * 6) * saturate((dot(nl, nr) - 0.985) * 70);
             if (flat > 0) {
-                // puddle patches: some places glossier than others
+                // damp patches: some places glossier than others
                 float puddle = smoothstep(0.38, 0.72, Fbm(P.xy * float2(0.011, 0.0035) + 3.1, 3));
+                // Puddles: a few pools where the water stands, ragged (a warped noise, moved by the weather's seed),
+                // longer across the stage than deep into it.
+                float2 pp = P.xy * float2(0.0036, 0.0012) + Params[7].y * 41.3;
+                float2 warp = float2(Noise(pp * 2.7 + 1.7), Noise(pp * 2.7 + 8.1)) - 0.5;
+                float pool = smoothstep(POOL_LEVEL, POOL_LEVEL + 0.05, Fbm(pp + warp * 0.7, 3)) * flat;
                 float wet = wetAmt * flat * lerp(0.55, 1.0, puddle);
                 float2 g;
                 float ring = Ripples(P.xy, g);
-                float3 nw = normalize(float3(g * 0.35, 1));
+                // (none under a platform or anything else of the stage over the place)
+                if (ring > 0.001 && Shelter(i.pos.xy) > P.z + 10) {
+                    ring = 0;
+                    g = 0;
+                }
+                ring *= lerp(0.7, 1.6, pool);
+                float3 nw = normalize(float3(g * lerp(0.35, 0.6, pool), 1));
                 float3 r = reflect(dn, nw);
                 float3 Pt = P - C;
                 float3 acc = 0;
@@ -252,13 +357,22 @@ float3 SkyPass(ScreenIn i) {
                     }
                 }
                 float3 refl = wsum > 0 ? acc / wsum : skyc;
-                float fres = 0.05 + 0.4 * pow(1 - saturate(-dot(dn, nw)), 5);
+                float graze = pow(1 - saturate(-dot(dn, nw)), 5);
+                float fres = 0.05 + 0.4 * graze;
                 float wl = dot(col, float3(0.3, 0.59, 0.11));
                 float3 wetc = lerp(wl.xxx, col, 1.3) * lerp(0.52, 0.3, puddle);
                 float streak = 0.6 + 0.8 * Noise(float2(P.y * 0.02, P.x * 0.004 + 1.7));
                 float3 sheen = (refl * 0.55 + skyc * 0.9) * lerp(0.12, 0.85, puddle) * streak;
                 wetc += sheen * fres;
-                col = lerp(col, wetc, saturate(wet));
+                // a pool is mostly the mirror (more so the flatter it is seen) over the dark ground under the water:
+                // its own colour, not a share of the lit ground's (a bright floor would stay bright)
+                float mirror = POOL_MIRROR + (1 - POOL_MIRROR) * 0.6 * graze;
+                float3 poolc = wetc * POOL_DARK * (1 - mirror);
+                if (pool > 0.01) {
+                    poolc += (PoolMirror(Pt, r, skyc) * 0.85 + skyc * 0.35) * mirror;
+                }
+                wetc = lerp(wetc, poolc, pool * POOL_SHARE);
+                col = lerp(col, wetc, saturate(lerp(wet, wetAmt * 1.1, pool)));
                 // rings brighten a touch (they catch the sky)
                 float3 ringc = lerp(OVERCAST * 0.9, float3(0.25, 0.28, 0.33), Thunder) * DropTint * (1 + 1.5 * Flash);
                 col += ringc * saturate(ring) * 0.45 * Params[1].w * flat;
@@ -381,6 +495,10 @@ float Crowns(float2 px, float3 C, float3 dn, float dist) {
         // the low sheet of the splash at the start
         float sheet = saturate(1 - abs(dy) / (3 + 14 * pc * size)) * saturate(1 - h / max(4 * size * (1 - pc), 1)) * step(-1, h) * (1 - pc);
         best = max(best, crown + sheet * 0.5);
+        // (no drop lands under a platform or anything else of the stage over the place)
+        if (best > 0.001 && Shelter(q) > P2.z + 10) {
+            best = 0;
+        }
         break;
     }
     return best;
@@ -398,6 +516,9 @@ float3 RainPass(ScreenIn i) {
     float amount = Params[0].x * (Indoor > 0 ? Params[4].w * step(Params[4].z, dist) : 1);
     if (amount > 0) {
         float rain = 0;
+        // (the cover over this pixel, looked for the first time a near drop needs it)
+        float cover = 0;
+        bool covered = false;
         int sheets = Thunder > 0 ? 13 : 11;
         float slope0 = Params[2].z;
         [loop] for (int k = 0; k < sheets; k++) {
@@ -425,6 +546,14 @@ float3 RainPass(ScreenIn i) {
                 float dv = v - v0;
                 float across = abs(u - u0 + (Slope - slope0) * dv) / max(px * 1.2, 0.8);
                 float streak = saturate(1 - across) * smoothstep(0, len * 0.25, dv) * smoothstep(len, len * 0.4, dv);
+                // A near drop ends on what lies over it: the floor's edge, a platform.
+                if (streak > 0 && x > STAGE_PLANE - SHELTER_REACH) {
+                    if (!covered) {
+                        cover = Shelter(i.pos.xy);
+                        covered = true;
+                    }
+                    streak *= saturate((Q.z - cover) / 6);
+                }
                 float fade = saturate((thr - pick) / 0.03);
                 rain += streak * fade * lerp(1.0, 0.55, k / (float)sheets);
             }

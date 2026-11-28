@@ -1,6 +1,7 @@
 //! (the port's own) Rain's and Thunder's looks (`look/weather_rain.hlsl`): the approved looks of the weather previews,
-//! a sky pass (the grade, the sky, mist, wet floors with ripple rings, the lightning's light and far bolt) and a rain
-//! pass (streaks on sheets at many depths, splashes, far haze). Thunder's lightning follows `super::strikes`, so the
+//! a sky pass (the grade, the sky, mist, wet floors with mirroring pools and ripple rings, the lightning's light and
+//! far bolt) and a rain pass (streaks on sheets at many depths that end on the stage's ground and platforms, splashes,
+//! far haze). Thunder's lightning follows `super::strikes`, so the
 //! look and the thunder's sound share one schedule and every game of a match flashes together.
 //!
 //! Over a time of day (`WeatherAt::time`, drawn first) the rain takes its light: the cloud, the mist and the drops
@@ -16,13 +17,17 @@ const SHADER: &str = include_str!("../look/weather_rain.hlsl");
 
 /// Rain's rows: Params[0] the rain's strength and density, Params[1].y..w the mist, the wet floors and the
 /// splashes, Params[2] the darkness, the sky's share of the far scene, the slant and the gusts.
-const RAIN: [f32; 2] = [1.0, 0.22];
+// Unverified: the drops' strength and density set by eye on Sky Arena and Tree Fort, thinned from the first approved
+// look (1.0, 0.22) so the fighters read through it; under a roof the rain past the openings keeps those.
+const RAIN: [f32; 2] = [0.65, 0.15];
+const RAIN_INDOORS: [f32; 2] = [1.0, 0.22];
 const RAIN_MIST: [f32; 3] = [0.45, 0.85, 1.0];
 const RAIN_MIST_INDOORS: f32 = 0.35;
 const RAIN_SKY: [f32; 4] = [0.0, 0.85, 0.08, 0.0];
 const RAIN_DARK_INDOORS: f32 = 0.15;
 /// Thunder's, the same places: heavier, slanted and gusting rain, a dark storm sky.
-const THUNDER: [f32; 2] = [0.75, 0.25];
+const THUNDER: [f32; 2] = [0.56, 0.19];
+const THUNDER_INDOORS: [f32; 2] = [0.75, 0.25];
 const THUNDER_MIST: [f32; 3] = [0.55, 1.0, 1.3];
 const THUNDER_MIST_INDOORS: f32 = 0.4;
 const THUNDER_SKY: [f32; 4] = [1.0, 0.92, 0.32, 1.0];
@@ -103,10 +108,16 @@ pub(super) fn off(kind: WeatherKind, stage_key: &str) -> bool {
 pub(super) fn rows(kind: WeatherKind, at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32; 4]; 8] {
     let p = place(stage_key, row.indoor);
     let thunder = kind == WeatherKind::Thunder;
-    let (rain, mist, mist_in, sky, dark_in) = if thunder {
-        (THUNDER, THUNDER_MIST, THUNDER_MIST_INDOORS, THUNDER_SKY, THUNDER_DARK_INDOORS)
+    let rain = match (thunder, row.indoor) {
+        (false, false) => RAIN,
+        (false, true) => RAIN_INDOORS,
+        (true, false) => THUNDER,
+        (true, true) => THUNDER_INDOORS,
+    };
+    let (mist, mist_in, sky, dark_in) = if thunder {
+        (THUNDER_MIST, THUNDER_MIST_INDOORS, THUNDER_SKY, THUNDER_DARK_INDOORS)
     } else {
-        (RAIN, RAIN_MIST, RAIN_MIST_INDOORS, RAIN_SKY, RAIN_DARK_INDOORS)
+        (RAIN_MIST, RAIN_MIST_INDOORS, RAIN_SKY, RAIN_DARK_INDOORS)
     };
     let mut rows = [[0.0f32; 4]; 8];
     rows[0] = [rain[0], rain[1], TimeOfDay::code(at.time), p.sheet];
