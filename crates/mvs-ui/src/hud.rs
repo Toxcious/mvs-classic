@@ -23,6 +23,7 @@ mod indicator;
 mod input_label;
 pub mod ping;
 mod pop;
+pub mod replay_bar;
 mod skill_shot;
 mod victory;
 mod wheel;
@@ -894,6 +895,17 @@ impl Hud {
     /// nothing plays them yet.
     pub fn take_sounds(&mut self) -> Vec<String> {
         std::mem::take(&mut self.sounds)
+    }
+
+    /// (the port's own) The scoreboard clock's typeface and colours, which a replay's controls bar takes.
+    pub fn clock_style(&self) -> replay_bar::BarStyle {
+        let (clock, _) = self.scoreboard.text_styles();
+        replay_bar::BarStyle {
+            typeface: clock.typeface.clone().unwrap_or_default(),
+            color: clock.color,
+            outline: clock.outline,
+            outline_color: clock.outline_color,
+        }
     }
 
     /// (the port's own) A fighter's scoreboard portrait as last painted, in device pixels of the HUD canvas

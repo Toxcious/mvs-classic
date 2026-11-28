@@ -8,17 +8,21 @@ use crate::text::{FontInfo, Fonts};
 
 /// Draws the cover on `layer` (its text on the next) over a canvas of `size` device pixels, `progress` 0 to 1.
 pub fn draw(size: [u32; 2], layer: i32, progress: f64, fonts: &mut Fonts, list: &mut ElementList) {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0 ..= 100")]
+    let percent = (progress.clamp(0.0, 1.0) * 100.0).floor() as u32;
+    draw_line(size, layer, &catching_up(percent), progress, fonts, list);
+}
+
+/// The cover with `line` over its bar (a replay's seek draws it too).
+pub fn draw_line(size: [u32; 2], layer: i32, line: &str, progress: f64, fonts: &mut Fonts, list: &mut ElementList) {
     let geometry = PaintGeometry { size: size.map(f64::from), transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] };
     let el = BoxEl { geometry, tint: [0.02, 0.03, 0.08, 1.0], uv: [0.0, 0.0, 1.0, 1.0], ..BoxEl::default() };
     list.push(layer, None, DrawEffects::NONE, Element::Box(el));
     // (one u is a pixel of a 1280 x 720 screen)
     let u = (f64::from(size[1]) / 720.0).min(f64::from(size[0]) / 1280.0);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0 ..= 100")]
-    let percent = (progress.clamp(0.0, 1.0) * 100.0).floor() as u32;
-    let line = catching_up(percent);
     let info = FontInfo { size: 26.0 * u, ..FontInfo::default() };
-    let m = fonts.measure(&info, &line, 1.0);
-    let run = fonts.shape(&info, &line, 1.0);
+    let m = fonts.measure(&info, line, 1.0);
+    let run = fonts.shape(&info, line, 1.0);
     let (cx, cy) = (f64::from(size[0]) / 2.0, f64::from(size[1]) / 2.0);
     let geometry = PaintGeometry {
         size: [m.width, m.height],

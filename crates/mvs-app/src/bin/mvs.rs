@@ -719,7 +719,8 @@ fn run(a: Args) -> mvs_app::Result<()> {
         hub.borrow_mut().fake_lobbies =
             a.fake_lobbies.map(|count| mvs_app::online::fake_lobbies::FakeLobbies { count, icons: Vec::new() });
     }
-    let first = if a.run.script.active() {
+    // (a replay file plays at once under a script too: its frames drive the replay's controls)
+    let first = if a.run.script.active() && a.play_replay.is_none() {
         Go::Title
     } else if let Some(start) = online {
         Go::Match(Box::new(start))

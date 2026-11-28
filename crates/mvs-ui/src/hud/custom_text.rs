@@ -64,3 +64,31 @@ pub fn catching_up(percent: u32) -> String {
 pub fn ping_line(ms: u32) -> String {
     format!("{ms} ms")
 }
+
+/// (replays) A spot of a replay, "m:ss" (its seconds from the start).
+pub fn replay_clock(seconds: f64) -> String {
+    waves_clock(seconds, false)
+}
+
+/// (replays) The playback's speed beside the clock: "0.25x", "1x", "4x".
+pub fn replay_speed(speed: f64) -> String {
+    format!("{speed}x")
+}
+
+/// (replays) The bar's state while the playback holds.
+pub const REPLAY_PAUSED: &str = "PAUSED";
+
+/// (replays) The bar's state once the replay has played to its end.
+pub const REPLAY_ENDED: &str = "END";
+
+/// (replays) The cover while a seek steps the match to its spot: how far, in percent.
+pub fn replay_seeking(percent: u32) -> String {
+    format!("Seeking... {percent}%")
+}
+
+/// (replays) The controls' keys under the timeline, the keyboard's.
+pub const REPLAY_KEYS: &str =
+    "Space  Play / Pause     Left / Right  5 s     Up / Down  Speed     H  Hide     Esc  Leave";
+
+/// (replays) The controls' buttons under the timeline, a pad's.
+pub const REPLAY_PAD: &str = "A  Play / Pause     LB / RB  5 s     D-pad Up / Down  Speed     Y  Hide     B  Leave";

@@ -532,6 +532,12 @@ pub struct MatchLoop {
     weather: Option<crate::weather::MatchWeather>,
     /// (the port's own) The match's replay being recorded; None in a match never recorded.
     recorder: Option<crate::replay::record::Recorder>,
+    /// (the port's own) A replay's controls and bar, while a replay file plays with the UI up; None in any other match.
+    controls: Option<crate::replay::controls::Controls>,
+    /// (the port's own) A replay's seek ended what was shown: it is made again once the seek lands (`reshow`).
+    reshow: bool,
+    /// (the port's own) The ms the seek under way has stepped so far.
+    seek_ms: f64,
 }
 
 impl std::fmt::Debug for MatchLoop {
@@ -1298,6 +1304,9 @@ impl MatchLoop {
             fx,
             rumble,
             ui: ui_parts,
+            reshow: false,
+            seek_ms: 0.0,
+            controls: (playback.is_some() && sh.ui.is_some()).then(crate::replay::controls::Controls::default),
             ticks: match (replay, online, playback) {
                 (Some(r), _, _) => Ticks::Replay(Box::new(r)),
                 (None, Some(o), _) => Ticks::Online(o),
@@ -1566,7 +1575,11 @@ impl MatchLoop {
                     Err(e) => p.failed = Some(e),
                 }
             }
-            self.phase = Phase::Over;
+            // (with its controls a replay played to its end holds there, to be seeked back or left)
+            match &mut self.controls {
+                Some(c) if p.failed.is_none() => c.ended = true,
+                _ => self.phase = Phase::Over,
+            }
             return Ok(None);
         }
         let n = self.world.players.len();
@@ -1872,6 +1885,12 @@ impl MatchLoop {
             // GameEnd: UI_Game's MatchEnded (the victory card) comes through the HUD's observe.
             Event::MatchEnd { phase: EndPhase::GameEnd, .. } => self.spectator_over = self.spectating,
             Event::MatchEnd { phase: EndPhase::PreTravel, .. } => self.fade_start = Some(self.real),
+            // (the port's own) a replay with its controls holds at its match's end, to be seeked back or left
+            Event::MatchEnd { phase: EndPhase::Travel, .. } if self.controls.is_some() => {
+                if let Some(c) = &mut self.controls {
+                    c.ended = true;
+                }
+            }
             // Unverified: what the build shows after a match with no lobby is not read; this one opens the results as
             // a custom match's.
             Event::MatchEnd { phase: EndPhase::Travel, .. } => {
@@ -1914,6 +1933,10 @@ impl MatchLoop {
         self.chat_frame(sh);
         self.script_win(sh);
         self.free_cam_frame(sh, f.dt.clamp(0.0, MAX_DT));
+        // (the port's own) a replay's controls: their keys, the seek under way, the leave
+        if self.controls.is_some() && self.replay_frame(sh, f.dt.clamp(0.0, MAX_DT))? {
+            return self.over(sh);
+        }
         // Escape: the pause menu's key where the match has one. A match with none (online, a server's, a replay) takes
         // no Escape, as in the build: UI_Game makes no UI_PauseMenu there and Can Pause is false (UG @3679, @500).
         // (the port's own) a run with no menus at all (no UI loaded) ends on Escape: it has no other way out.
@@ -1954,13 +1977,16 @@ impl MatchLoop {
             self.real += dt;
         }
         self.events.clear();
-        let paused =
-            self.pause.as_ref().is_some_and(|p| p.pause.paused) || self.lab.as_ref().is_some_and(|l| l.control.paused);
+        let paused = self.pause.as_ref().is_some_and(|p| p.pause.paused)
+            || self.lab.as_ref().is_some_and(|l| l.control.paused)
+            || self.controls.as_ref().is_some_and(|c| c.paused || c.ended)
+            || self.seeking().is_some();
         if self.phase == Phase::Playing && self.started && !paused && matches!(self.ticks, Ticks::Online(_)) {
             self.online_ticks(sh, dt)?;
         } else if self.phase == Phase::Playing && self.started && !paused {
             // (the Lab Tools' clock, slower or faster)
-            let scale = self.lab_tools().map_or(1.0, |t| t.time_scale(sh.settings.lab.tools_on));
+            let scale = self.lab_tools().map_or(1.0, |t| t.time_scale(sh.settings.lab.tools_on))
+                * self.controls.as_ref().map_or(1.0, crate::replay::controls::Controls::speed);
             let one_a_frame = self.fixed() && scale == 1.0;
             if one_a_frame {
                 // (exactly one step a frame)
@@ -2620,6 +2646,9 @@ impl MatchLoop {
     /// The frame drawn on the back buffer: the views and camera at the step's alpha, the renderer, the HUD or the
     /// results, the fade, the perf line.
     fn draw(&mut self, sh: &mut Shell, dt: f64) -> Result<()> {
+        if let Some(p) = self.seeking() {
+            return self.draw_seeking(sh, p);
+        }
         let t0 = Instant::now();
         self.label_types(&sh.devices);
         let alpha = if self.fixed() { 1.0 } else { (self.acc / STEP) as f32 };
@@ -2846,6 +2875,18 @@ impl MatchLoop {
                 crate::shapes::draw(&mut o, &mut t.shapes, &mut self.world, &show);
             }
         }
+        // (the port's own) a replay's controls: the HUD hidden with the bar, the bar over the HUD and the fade
+        if let Some(c) = &self.controls {
+            if c.hidden {
+                s.list.clear();
+            }
+            if c.bar_shown()
+                && let Ticks::File(p) = &self.ticks
+            {
+                let bar = c.bar(p.ticks(), p.length());
+                mvs_ui::hud::replay_bar::draw(size, TOP_LAYER + 2, &bar, &u.hud.clock_style(), fonts, &mut s.list);
+            }
+        }
         // PreTravel's fade to black, over everything.
         if let Some(t) = self.fade_start {
             let a = ((real - t) / FADE).clamp(0.0, 1.0);
@@ -2956,6 +2997,178 @@ impl MatchLoop {
 }
 
 impl MatchLoop {
+    /// (the port's own) A replay's controls' frame: the window's input (a script's keys too) read into asks and done,
+    /// the seek under way stepped for at most SEEK_BUDGET of the frame, the presentation made again once it lands.
+    /// True: the player left.
+    fn replay_frame(&mut self, sh: &mut Shell, dt: f64) -> Result<bool> {
+        use crate::replay::controls::{Ask, Controls};
+        let mut input = crate::pause::menu_input(sh, true);
+        if let Some(s) = sh.script.as_mut() {
+            input.append(&mut s.match_input);
+        }
+        let size = sh.swap.size;
+        let Some(c) = &mut self.controls else { return Ok(false) };
+        let asks = c.frame(&input, dt, size);
+        let Ticks::File(p) = &self.ticks else { return Ok(false) };
+        let (mut tick, length) = (p.seek.map_or(p.ticks(), |s| s.to), p.length());
+        for ask in asks {
+            match ask {
+                Ask::Leave => return Ok(true),
+                // (at the end, play goes again from the start)
+                Ask::Toggle if self.controls.as_ref().is_some_and(|c| c.ended) => {
+                    tick = 0;
+                    if let Some(c) = &mut self.controls {
+                        c.paused = false;
+                    }
+                    self.seek(sh, 0)?;
+                }
+                ask => {
+                    if let Some(to) = Controls::target(ask, tick, length) {
+                        tick = to;
+                        self.seek(sh, to)?;
+                    }
+                }
+            }
+        }
+        // (the pointer shows with the bar, to take the timeline)
+        let shown = self.controls.as_ref().is_some_and(Controls::bar_shown);
+        sh.window.set_cursor_hidden(!shown);
+        self.seek_frame(sh)?;
+        Ok(false)
+    }
+
+    /// (the port's own) How far the replay's seek under way has come (0 to 1); None with none.
+    fn seeking(&self) -> Option<f64> {
+        match &self.ticks {
+            Ticks::File(p) => p.seek.map(|s| {
+                let (done, all) = (p.ticks().saturating_sub(s.from), s.to.saturating_sub(s.from).max(1));
+                f64::from(done) / f64::from(all)
+            }),
+            _ => None,
+        }
+    }
+
+    /// (the port's own) A seek of the replay to tick `to` begun: what is shown of the World now ends (the effects, the
+    /// sounds but the level's ambience, the rumble), the World and the bots are put back to the kept World before it
+    /// when it is behind, and the steps on to it go on in `seek_frame`.
+    fn seek(&mut self, sh: &mut Shell, to: u32) -> Result<()> {
+        let Ticks::File(p) = &mut self.ticks else { return Ok(()) };
+        if p.seek.is_none() && to == p.ticks() {
+            return Ok(());
+        }
+        let ended = to >= p.length();
+        if p.seek.is_none() {
+            // (a seek under way has ended them already)
+            self.rumble.stop_all(&mut sh.devices);
+            self.fx.end(&self.world);
+            let store = sh.store().ok_or_else(|| Error::Match(NO_STORE.into()))?;
+            let kept = self.fx.keep_level(store)?;
+            let (snowy, team_skins) = (self.fx.snowy, self.fx.team_skins);
+            #[allow(clippy::cast_sign_loss)]
+            let seed = p.file.header.seed as u32;
+            self.fx = Fx::resume_level(store, seed, kept)?;
+            self.fx.set_local(self.me, false);
+            (self.fx.snowy, self.fx.team_skins) = (snowy, team_skins);
+            if let Some(m) = &mut self.match_audio {
+                m.lab_reset(self.world.flow.tick, &mut self.calls);
+                play(&mut sh.audio, &mut self.calls);
+            }
+        }
+        p.seek_to(&mut self.world, &mut self.bots, to);
+        self.reshow = true;
+        self.events.clear();
+        self.fade_start = None;
+        if let Some(c) = &mut self.controls {
+            c.ended = ended;
+        }
+        Ok(())
+    }
+
+    /// (the port's own) The replay's seek under way stepped headless for at most SEEK_BUDGET (its hashes compared, its
+    /// events dropped); once it lands, the presentation made again on the World as it is (`reshow`). A World that is
+    /// not the one recorded ends the match, said as it leaves.
+    fn seek_frame(&mut self, sh: &mut Shell) -> Result<()> {
+        let Ticks::File(p) = &mut self.ticks else { return Ok(()) };
+        if p.seek.is_none() && !self.reshow {
+            return Ok(());
+        }
+        let t0 = Instant::now();
+        while p.seek.is_some() && t0.elapsed() < SEEK_BUDGET {
+            if let Err(e) = p.seek_steps(&mut self.world, &mut self.bots, &mut self.inputs, 30) {
+                p.failed = Some(e);
+                p.seek = None;
+                self.phase = Phase::Over;
+                return Ok(());
+            }
+        }
+        self.seek_ms += t0.elapsed().as_secs_f64() * 1e3;
+        if p.seek.is_some() {
+            return Ok(());
+        }
+        self.reshow(sh)
+    }
+
+    /// (the port's own) After a replay's seek, what is shown of the match made again on the World as it is, as a
+    /// match's load makes it: the views, the camera, the effects (begun at the seek), the HUD with the scores and lives
+    /// the World holds; the frame's events and the clock's part of a step dropped.
+    // Deviation: the scenery's blocks, the music and the weather's look go on through a seek on their own clocks (a
+    // load begins them anew); the HUD's ability cooldowns and timed texts start empty and fill from the next events.
+    fn reshow(&mut self, sh: &mut Shell) -> Result<()> {
+        let t0 = Instant::now();
+        let store = sh.store().ok_or_else(|| Error::Match(NO_STORE.into()))?;
+        let prefs = view_prefs(&sh.settings.ui);
+        self.poser = ViewPoser::new_local(store, &self.world, self.me, false, &prefs)?;
+        let free = self.cam.free.take();
+        let size = sh.swap.size;
+        self.cam = MatchCamera::new(&self.world, f64::from(size[0]) / f64::from(size[1]));
+        self.cam.free = free;
+        self.fighters.clear();
+        self.actors.clear();
+        self.events.clear();
+        self.acc = 0.0;
+        if let (Some(u), Some(s)) = (&mut self.ui, &sh.ui) {
+            let bundle = mvs_ui::bundle::Bundle::load(store, "hud")?;
+            let setup = hud_setup(&hud_inputs(sh, &self.kind), &self.world, self.me, false, &self.usernames);
+            u.hud = Hud::new(&bundle, &s.text, &self.world, &setup)?;
+            // (its versus card as far on as the replay has played: over, past the match's first seconds)
+            if let Ticks::File(p) = &self.ticks {
+                u.hud.start_card(self.real - f64::from(p.ticks()) * STEP);
+            }
+            u.hud.set_waves(mvs_sim::modes::waves::status(&self.world).map(|s| crate::waves::hud_of(&s)));
+            u.hud.set_wheel(crate::wheel::hud(&self.world));
+            u.hud.observe(&self.world, &score_events(&self.world), self.hud_time, self.real);
+            let _ = u.hud.take_sounds();
+        }
+        self.reshow = false;
+        eprintln!(
+            "mvs: replay: at tick {} ({:.0} ms stepping, {:.0} ms shown again)",
+            self.world.flow.tick,
+            std::mem::take(&mut self.seek_ms),
+            ms(t0, Instant::now())
+        );
+        Ok(())
+    }
+
+    /// (the port's own) The frame while a replay's seek steps on: its cover and the bar, nothing of the match.
+    fn draw_seeking(&mut self, sh: &mut Shell, progress: f64) -> Result<()> {
+        let Shell { swap, renderer, ui, .. } = sh;
+        let renderer = renderer.as_mut().expect(NO_STORE);
+        let (Some(u), Some(s)) = (&mut self.ui, ui.as_mut()) else { return Ok(()) };
+        s.list.clear();
+        let size = swap.size;
+        mvs_ui::hud::replay_bar::draw_seeking(size, TOP_LAYER - 5, progress, &mut u.hud_fonts, &mut s.list);
+        if let (Some(c), Ticks::File(p)) = (&self.controls, &self.ticks)
+            && c.bar_shown()
+        {
+            let bar = c.bar(p.seek.map_or(p.ticks(), |s| s.to), p.length());
+            let style = u.hud.clock_style();
+            mvs_ui::hud::replay_bar::draw(size, TOP_LAYER + 2, &bar, &style, &mut u.hud_fonts, &mut s.list);
+        }
+        s.ui.time = Some(self.real);
+        s.ui.draw(renderer.gpu(), renderer.assets(), &mut u.hud_fonts, &s.list, swap.back_buffer())?;
+        Ok(())
+    }
+
     /// (the port's own) The match's replay written off the frame (once: at its end or its leave). An online match's
     /// is its confirmed line, taken before the session goes.
     fn write_replay(&mut self) {
@@ -2969,6 +3182,31 @@ impl MatchLoop {
             crate::replay::record::write(f, folder);
         }
     }
+}
+
+/// (the port's own) The longest a frame steps a replay's seek headless before it draws (the seek's cover, while it
+/// goes on).
+const SEEK_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// (the port's own) The events that put a new HUD's scores and lives where `world` has them, after a replay's seek:
+/// each team's score as UpdateTeamScore gives it (Free For All's leader and ties), each player's lives under the stock
+/// rule.
+fn score_events(world: &World) -> Vec<Event> {
+    let mut w = world.clone();
+    w.events.clear();
+    let teams = i32::try_from(w.flow.team_knockouts.len()).unwrap_or(0);
+    // (Free For All's every team at one call)
+    let calls = if w.setup.team_style == TeamStyle::FreeForAll { teams.min(1) } else { teams };
+    for t in 0..calls {
+        mvs_sim::world::flow::update_team_score(&mut w, t, 0.0);
+    }
+    if let Some(stocks) = w.flow.stocks.clone() {
+        for (i, &f) in w.players.clone().iter().enumerate() {
+            let fighter = w.fighter(f).id;
+            w.events.push(Event::Stocks { fighter, stocks: stocks.get(i).copied().unwrap_or(0) });
+        }
+    }
+    w.events
 }
 
 /// The bots of a match on `world` as the match loop makes them (none in a Lab), for a replay's playback.

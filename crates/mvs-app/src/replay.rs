@@ -1,5 +1,6 @@
 //! (the port's own) Replays: a match recorded to a file of its inputs and played back from it.
 
+pub mod controls;
 pub mod file;
 pub mod play;
 pub mod record;

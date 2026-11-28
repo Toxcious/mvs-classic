@@ -1,5 +1,7 @@
 //! (the port's own) A replay played: each tick its recorded inputs, its bots thinking again as they did, its tick
-//! events before their step, and its state hashes compared as the World reaches them.
+//! events before their step, and its state hashes compared as the World reaches them. A seek goes back to the World
+//! kept at the last CHECK_EVERY ticks before its spot (or on from where the playback is) and steps it there headless,
+//! its hashes compared as on any tick.
 
 use mvs_sim::InputState;
 use mvs_sim::ai::bt::BtBot;
@@ -29,19 +31,47 @@ struct At {
     used: u32,
 }
 
-/// A replay playing.
-#[derive(Debug)]
-pub struct Playback {
-    pub file: ReplayFile,
+/// Every this many ticks (10 s of the match) the World is kept, so a seek back steps at most this many headless.
+pub const CHECK_EVERY: u32 = 600;
+
+/// Where a playback is in its file.
+#[derive(Clone, Debug, Default)]
+struct Cursor {
     /// The ticks stepped.
     next: u32,
     at: Vec<At>,
     event: usize,
     hash: usize,
     /// The hashes compared.
-    pub checked: usize,
+    checked: usize,
+}
+
+/// The World and the bots as they were at a tick, and where the file was.
+#[derive(Clone, Debug)]
+struct Kept {
+    cur: Cursor,
+    world: World,
+    bots: Vec<Option<BtBot>>,
+}
+
+/// A seek under way: the tick it goes to and the one its headless steps began at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seek {
+    pub to: u32,
+    pub from: u32,
+}
+
+/// A replay playing.
+#[derive(Debug)]
+pub struct Playback {
+    pub file: ReplayFile,
+    cur: Cursor,
     /// Why it stopped: the World is not the one recorded.
     pub failed: Option<String>,
+    /// The kept Worlds, by tick (every CHECK_EVERY from 0, as far as it has played).
+    kept: Vec<Kept>,
+    /// The seek under way.
+    pub seek: Option<Seek>,
 }
 
 /// What a tick of the playback did.
@@ -56,7 +86,13 @@ pub enum Played {
 impl Playback {
     pub fn new(file: ReplayFile) -> Playback {
         let at = vec![At::default(); file.streams.len()];
-        Playback { file, next: 0, at, event: 0, hash: 0, checked: 0, failed: None }
+        let cur = Cursor { at, ..Cursor::default() };
+        Playback { file, cur, failed: None, kept: Vec::new(), seek: None }
+    }
+
+    /// The hashes compared.
+    pub fn checked(&self) -> usize {
+        self.cur.checked
     }
 
     /// What the playback found, as the match leaves (its World's end may come with its last tick, before the loop
@@ -65,19 +101,79 @@ impl Playback {
         if let Some(e) = self.failed.take() {
             return e;
         }
-        let (ticks, of) = (self.next, self.file.header.ticks);
+        let (ticks, of) = (self.cur.next, self.file.header.ticks);
         if ticks < of {
-            return format!("left at tick {ticks} of {of}, the same at its {} hashes so far", self.checked);
+            return format!("left at tick {ticks} of {of}, the same at its {} hashes so far", self.cur.checked);
         }
         match self.tick(world, &mut [], &mut Vec::new()) {
-            Ok(_) => format!("played the same to its end ({of} ticks, {} hashes)", self.checked),
+            Ok(_) => format!("played the same to its end ({of} ticks, {} hashes)", self.cur.checked),
             Err(e) => e,
         }
     }
 
     /// The ticks stepped.
     pub fn ticks(&self) -> u32 {
-        self.next
+        self.cur.next
+    }
+
+    /// The replay's length in ticks.
+    pub fn length(&self) -> u32 {
+        self.file.header.ticks
+    }
+
+    /// A seek to tick `to` begun (clamped to the replay): the World and the bots put back to the last kept at or
+    /// before it when it is behind, or when one kept is nearer it than where the playback is; the steps on to it are
+    /// `seek_steps`'. The tick it goes to.
+    pub fn seek_to(&mut self, world: &mut World, bots: &mut [Option<BtBot>], to: u32) -> u32 {
+        let to = to.min(self.file.header.ticks);
+        if let Some(k) = self.kept.iter().rev().find(|k| k.cur.next <= to)
+            && (to < self.cur.next || k.cur.next > self.cur.next)
+        {
+            *world = k.world.clone();
+            world.events.clear();
+            for (b, kb) in bots.iter_mut().zip(&k.bots) {
+                b.clone_from(kb);
+            }
+            self.cur.clone_from(&k.cur);
+        }
+        self.seek = (to != self.cur.next).then_some(Seek { to, from: self.cur.next });
+        to
+    }
+
+    /// Up to `most` headless ticks of the seek under way (each as `tick`: its hashes compared, its events dropped).
+    /// How far it has come (0 to 1) while it goes on; None once it is there (or there is none). Err: the World is not
+    /// the one recorded.
+    pub fn seek_steps(
+        &mut self,
+        world: &mut World,
+        bots: &mut [Option<BtBot>],
+        inputs: &mut Vec<InputState>,
+        most: u32,
+    ) -> Result<Option<f64>, String> {
+        let Some(s) = self.seek else { return Ok(None) };
+        for _ in 0..most {
+            if self.cur.next >= s.to {
+                break;
+            }
+            self.tick(world, bots, inputs)?;
+        }
+        world.events.clear();
+        if self.cur.next >= s.to {
+            self.seek = None;
+            return Ok(None);
+        }
+        Ok(Some(f64::from(self.cur.next - s.from) / f64::from((s.to - s.from).max(1))))
+    }
+
+    /// The World kept at a CHECK_EVERY tick the playback reaches for the first time.
+    fn keep(&mut self, world: &World, bots: &[Option<BtBot>]) {
+        let next = self.cur.next;
+        if !next.is_multiple_of(CHECK_EVERY) || self.kept.last().is_some_and(|k| k.cur.next >= next) {
+            return;
+        }
+        let mut world = world.clone();
+        world.events.clear();
+        self.kept.push(Kept { cur: self.cur.clone(), world, bots: bots.to_vec() });
     }
 
     /// The recording's own bots thought as it did: an online match's on the slot's fighter.
@@ -87,8 +183,8 @@ impl Playback {
 
     /// The tick's events (those recorded before the step of tick `next`), applied.
     fn events(&mut self, world: &mut World) {
-        while let Some(&(t, e)) = self.file.events.get(self.event)
-            && t <= self.next
+        while let Some(&(t, e)) = self.file.events.get(self.cur.event)
+            && t <= self.cur.next
         {
             match e {
                 TickEvent::WinLoss { team } => {
@@ -97,17 +193,17 @@ impl Playback {
                     }
                 }
             }
-            self.event += 1;
+            self.cur.event += 1;
         }
     }
 
     /// The hash recorded at `next` ticks compared with the World's: Err when they differ.
     fn compare(&mut self, world: &World) -> Result<(), String> {
-        while let Some(&(t, h)) = self.file.hashes.get(self.hash)
-            && t <= self.next
+        while let Some(&(t, h)) = self.file.hashes.get(self.cur.hash)
+            && t <= self.cur.next
         {
-            self.hash += 1;
-            if t < self.next {
+            self.cur.hash += 1;
+            if t < self.cur.next {
                 continue;
             }
             let ours = super::record::hash(world);
@@ -117,7 +213,7 @@ impl Playback {
                      recorded {h:08x})"
                 ));
             }
-            self.checked += 1;
+            self.cur.checked += 1;
         }
         Ok(())
     }
@@ -131,18 +227,19 @@ impl Playback {
         bots: &mut [Option<BtBot>],
         inputs: &mut Vec<InputState>,
     ) -> Result<Played, String> {
-        if self.next >= self.file.header.ticks {
+        if self.cur.next >= self.file.header.ticks {
             self.events(world);
             self.compare(world)?;
             return Ok(Played::End);
         }
+        self.keep(world, bots);
         self.compare(world)?;
         world.events.clear();
         self.events(world);
         self.inputs(inputs);
         think(world, bots, inputs, self.online());
         world.step(inputs);
-        self.next += 1;
+        self.cur.next += 1;
         Ok(Played::Stepped)
     }
 
@@ -150,7 +247,7 @@ impl Playback {
     fn inputs(&mut self, inputs: &mut Vec<InputState>) {
         inputs.clear();
         inputs.resize(self.file.header.inputs, NO_INPUT);
-        for ((s, at), &slot) in self.file.streams.iter().zip(&mut self.at).zip(&self.file.header.humans) {
+        for ((s, at), &slot) in self.file.streams.iter().zip(&mut self.cur.at).zip(&self.file.header.humans) {
             let Some(run) = s.runs.get(at.run) else { continue };
             inputs[slot] = mvs_net::codec::decode(&run.input);
             at.used += 1;
@@ -167,7 +264,7 @@ pub fn play_through(file: ReplayFile, world: &mut World, bots: &mut [Option<BtBo
     let mut p = Playback::new(file);
     let mut inputs = Vec::new();
     while p.tick(world, bots, &mut inputs)? == Played::Stepped {}
-    Ok(p.checked)
+    Ok(p.cur.checked)
 }
 
 /// The match a replay file plays (`--play-replay`): its set-up, seed, stage and players, driven by the file. Err: the
@@ -390,6 +487,132 @@ mod tests {
             let checked = play_through(read, &mut again, &mut bots).unwrap_or_else(|e| panic!("{slot}: {e}"));
             assert_eq!(checked, file.hashes.len(), "{slot}");
             assert!(checked >= 3, "{slot}: {checked} hashes");
+        }
+    }
+
+    /// A match of `setup` recorded for `ticks` ticks: the human slots' scripted inputs, the bots thinking.
+    fn recorded(data: &Arc<GameData>, setup: &MatchSetup, seed: i32, ticks: u32) -> ReplayFile {
+        let mut world = World::new(data.clone(), seed, setup).expect("binds");
+        let mut bots = crate::run::match_bots(&mut world);
+        let is_bot: Vec<bool> = bots.iter().map(Option::is_some).collect();
+        let mut rec = Recorder::new(begin(ReplayKind::Versus, setup, seed, 0), &world, &is_bot).expect("recorded");
+        let mut inputs = vec![NO_INPUT; setup.players.len()];
+        for k in 0..ticks {
+            world.events.clear();
+            inputs.fill(NO_INPUT);
+            for (slot, bot) in is_bot.iter().enumerate() {
+                if !bot {
+                    inputs[slot] = device(slot, k);
+                }
+            }
+            think(&mut world, &mut bots, &mut inputs, false);
+            world.step(&inputs);
+            rec.push(&inputs, &world);
+        }
+        rec.finish(&world, None).expect("a replay")
+    }
+
+    /// A playback of `file` on a new World of its set-up, and the bots it thinks with.
+    fn playback(data: &Arc<GameData>, file: &ReplayFile) -> (Playback, World, Vec<Option<BtBot>>) {
+        let setup = super::super::file::setup_of(&file.header).unwrap();
+        let mut world = World::new(data.clone(), file.header.seed, &setup).unwrap();
+        let bots = crate::run::match_bots(&mut world);
+        (Playback::new(file.clone()), world, bots)
+    }
+
+    /// A seek's steps to their end.
+    fn seek(p: &mut Playback, w: &mut World, bots: &mut [Option<BtBot>], to: u32) {
+        assert_eq!(p.seek_to(w, bots, to), to);
+        let mut inputs = Vec::new();
+        while p.seek_steps(w, bots, &mut inputs, 50).expect("the same World").is_some() {}
+        assert_eq!(p.ticks(), to);
+        assert!(w.events.is_empty(), "the headless ticks' events are dropped");
+    }
+
+    /// A seek back (to a kept World and on from it) and forward (from where it is, or from a kept World nearer its
+    /// spot) lands on the World of straight play at that tick, its bots thinking on as they did: the state hashes
+    /// agree there and at every recorded hash after it.
+    #[test]
+    fn a_seek_lands_on_the_world_of_straight_play() {
+        let mut setup = crate::run::default_setup();
+        setup.rules = Some(mvs_sim::setup::Rules { knockouts_to_win: 3.0, duration: 180.0, stocks: false });
+        setup.players[1].bot = true;
+        setup.players[1].difficulty = Some(3.0);
+        let Some(data) = data_for(&setup) else { return };
+        const TICKS: u32 = 3000;
+        let file = recorded(&data, &setup, 41, TICKS);
+        // (straight play's hashes at the spots the seeks land on)
+        let spots = [1000, 1500, 2500, 700, 2950];
+        let (mut p, mut w, mut bots) = playback(&data, &file);
+        let mut inputs = Vec::new();
+        let mut straight = Vec::new();
+        for k in 0..TICKS {
+            if spots.contains(&k) {
+                straight.push((k, mvs_sim::state::hash_of(&w)));
+            }
+            assert_eq!(p.tick(&mut w, &mut bots, &mut inputs), Ok(Played::Stepped), "tick {k}");
+        }
+        let at = |k: u32| straight.iter().find(|s| s.0 == k).unwrap().1;
+        let (mut p, mut w, mut bots) = playback(&data, &file);
+        // (forward from the start, with nothing kept past it)
+        seek(&mut p, &mut w, &mut bots, 1000);
+        assert_eq!(mvs_sim::state::hash_of(&w), at(1000), "forward from the start");
+        while p.ticks() < 2000 {
+            p.tick(&mut w, &mut bots, &mut inputs).unwrap();
+        }
+        // (back to the World kept at 1200, and on from it)
+        seek(&mut p, &mut w, &mut bots, 1500);
+        assert_eq!(mvs_sim::state::hash_of(&w), at(1500), "back");
+        // (forward from the World kept at 1800, nearer than 1500)
+        seek(&mut p, &mut w, &mut bots, 2500);
+        assert_eq!(mvs_sim::state::hash_of(&w), at(2500), "forward from a kept World");
+        seek(&mut p, &mut w, &mut bots, 700);
+        assert_eq!(mvs_sim::state::hash_of(&w), at(700), "back to the second kept World");
+        // (forward from 2400's, kept on the way to 2500)
+        seek(&mut p, &mut w, &mut bots, 2950);
+        assert_eq!(mvs_sim::state::hash_of(&w), at(2950), "forward past where it had played");
+        // (and on to its end, every hash the same)
+        while p.tick(&mut w, &mut bots, &mut inputs).unwrap() == Played::Stepped {}
+        assert_eq!(p.checked(), file.hashes.len(), "every hash, the kept Worlds' count put back with them");
+    }
+
+    /// (run by hand: `--ignored`) What a seek back costs at most: CHECK_EVERY - 1 headless ticks from a kept World, a
+    /// 1v1 with a bot and eight players (a human and seven bots, Free For All), each two minutes in.
+    #[test]
+    #[ignore = "a measure, not a check"]
+    fn seek_cost() {
+        let one = {
+            let mut s = crate::run::default_setup();
+            s.players[1].bot = true;
+            s.players[1].difficulty = Some(3.0);
+            s
+        };
+        let eight = MatchSetup {
+            players: (0..8)
+                .map(|i| MatchPlayer { bot: i > 0, difficulty: (i > 0).then_some(3.0), ..MatchPlayer::default() })
+                .collect(),
+            team_style: mvs_sim::setup::TeamStyle::FreeForAll,
+            ..MatchSetup::default()
+        };
+        for mut setup in [one, eight] {
+            // (no end inside the measure)
+            setup.rules = Some(mvs_sim::setup::Rules { knockouts_to_win: 99.0, duration: 600.0, stocks: false });
+            let Some(data) = data_for(&setup) else { return };
+            let file = recorded(&data, &setup, 5, 2 * 60 * 60 + CHECK_EVERY);
+            let (mut p, mut w, mut bots) = playback(&data, &file);
+            let mut inputs = Vec::new();
+            while p.ticks() < file.header.ticks {
+                p.tick(&mut w, &mut bots, &mut inputs).unwrap();
+            }
+            let to = file.header.ticks - 1;
+            let t = std::time::Instant::now();
+            seek(&mut p, &mut w, &mut bots, to);
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            eprintln!(
+                "{} players: a seek back of {} ticks headless in {ms:.0} ms",
+                setup.players.len(),
+                CHECK_EVERY - 1
+            );
         }
     }
 
