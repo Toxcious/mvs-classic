@@ -48,7 +48,7 @@ use crate::menu::online::{OfflineWhy, OnlineCmd, OnlineLine, OnlineView, PartyCm
 use crate::menu::own_profile::{my_profile_icon_asset, profile_icon_by_asset, watch_profile_icon};
 use crate::menu::screens::pre_match::setup::PreMatchStart;
 use crate::menu::view::MenuView;
-use crate::slate::{HAlign, Margin, VAlign, Vis, WidgetId};
+use crate::slate::{HAlign, Margin, RenderTransform, VAlign, Vis, WidgetId};
 
 /// (the port's own) the space between the two columns of the free-for-all grid (CustomGameTeam.asGrid).
 const GRID_GAP: f64 = 40.0;
@@ -56,6 +56,12 @@ const GRID_GAP: f64 = 40.0;
 /// chat (the build's rows are 135 pixels high at 1080p with 30 under them, two to a column).
 const ROW_H: f64 = 132.0;
 const ROW_GAP: f64 = 20.0;
+/// (the port's own) The space between the lobby's chat and the spectator block beside it.
+const CHAT_GAP: f64 = 40.0;
+/// The chat's share of the row under the cards beside the chat: it ends short of Leave Lobby.
+const CHAT_SHARE: f64 = 0.38;
+/// The spectator switch's height on its own row beside the chat.
+const JOIN_HEIGHT: f64 = 40.0;
 
 /// (the port's own) The lobby's difficulty of the Expert bot, after EBotDifficulty's Hard (5), offline and online:
 /// its match level is the Expert level (lobby_rules' difficulty - 2).
@@ -1421,7 +1427,102 @@ impl CustomGame {
         wd(cx, players).fill = 0.0;
         let chat = LobbyChat::new(cx, &log);
         let at = cx.view.tree().widget(bx).children.iter().position(|&c| c == players).map(|i| i + 1);
-        MenuView::add_child(cx, bx, chat.root, at);
+        // Deviation: the chat (the port's own) on the left of a row under the cards, down to the foot beside Leave
+        // Lobby, and on its right a column of the spectator block over the error line and the buttons, where the
+        // build's block and buttons span the column under the cards; the chat keeps its room in a lobby with
+        // spectators.
+        let row = lobby_chat::plain(
+            cx,
+            "HorizontalBox",
+            "ChatSpectatorRow",
+            json!({}),
+            json!({ "Size": { "SizeRule": "ESlateSizeRule::Fill" } }),
+            "VerticalBoxSlot",
+        );
+        MenuView::add_child(cx, bx, row, at);
+        cx.view.tree_mut().add(row, chat.root);
+        {
+            let c = wd(cx, chat.root);
+            c.fill = CHAT_SHARE;
+            c.pad.r = CHAT_GAP / 2.0;
+        }
+        let side = lobby_chat::plain(
+            cx,
+            "VerticalBox",
+            "SpectatorColumn",
+            json!({}),
+            json!({ "Size": { "SizeRule": "ESlateSizeRule::Fill" }, "Padding": { "Left": CHAT_GAP / 2.0 } }),
+            "HorizontalBoxSlot",
+        );
+        cx.view.tree_mut().add(row, side);
+        wd(cx, side).fill = 1.0 - CHAT_SHARE;
+        for n in ["SpectatorDivider", "AddSpectatorsBox"] {
+            let w = find(cx, n);
+            cx.view.tree_mut().add(side, w);
+        }
+        let gap = lobby_chat::plain(
+            cx,
+            "Spacer",
+            "SpectatorColumnGap",
+            json!({}),
+            json!({ "Size": { "SizeRule": "ESlateSizeRule::Fill" } }),
+            "VerticalBoxSlot",
+        );
+        cx.view.tree_mut().add(side, gap);
+        // (the error line and the buttons: the cards' column's children after the row)
+        let below: Vec<WidgetId> =
+            cx.view.tree().widget(bx).children.iter().skip_while(|&&c| c != row).skip(1).copied().collect();
+        for w in below {
+            cx.view.tree_mut().add(side, w);
+        }
+        // (the switch on the divider's line in place of its right rule: the half column has no row to spare)
+        let divider = find(cx, "SpectatorDivider");
+        let sw = find(cx, "JoinSpectatorOrPlayer");
+        let rule = cx.view.tree().widget(divider).children.last().copied();
+        cx.view.tree_mut().add(divider, sw);
+        if let Some(r) = rule {
+            wd(cx, r).vis = Vis::Collapsed;
+        }
+        {
+            let j = wd(cx, sw);
+            j.h_align = HAlign::Fill;
+            j.fill = 1.0;
+            j.v_align = VAlign::Center;
+            j.pad = Margin { l: 16.0, t: 0.0, r: 0.0, b: 0.0 };
+            // (the build turns the switch on its side at the row's end; on the line it stands upright)
+            j.transform = RenderTransform::default();
+        }
+        // (its buttons took their height from the build's row; on the line they get the tag's)
+        let boxes: Vec<WidgetId> = cx
+            .view
+            .tree()
+            .widget(sw)
+            .children
+            .iter()
+            .filter_map(|b| cx.view.tree().widget(*b).children.first().copied())
+            .collect();
+        for b in boxes {
+            let x = wd(cx, b);
+            x.h_override = JOIN_HEIGHT;
+            x.w_override = f64::NAN;
+        }
+        // (the slots two to a row, as the half column has no room for the build's row of four)
+        let old = find(cx, "SpectatorHorizontalBox");
+        if let Some(parent) = cx.view.tree().widget(old).parent {
+            let bundle = cx.view.bundle.clone();
+            let grid = cx.view.tree_mut().create_plain(&bundle, "UniformGridPanel", "SpectatorHorizontalBox");
+            let (pad, ha, va, fill) = {
+                let o = cx.view.tree().widget(old);
+                (o.pad, o.h_align, o.v_align, o.fill)
+            };
+            {
+                let g = wd(cx, grid);
+                (g.pad, g.h_align, g.v_align, g.fill) = (Margin { t: 0.0, b: 0.0, ..pad }, ha, va, fill);
+            }
+            let at = cx.view.tree().widget(parent).children.iter().position(|c| *c == old);
+            MenuView::add_child(cx, parent, grid, at);
+            cx.view.tree_mut().remove(old);
+        }
         self.chat = Some(chat);
         let ctx = self.base.context.clone();
         self.update_context(cx, &ctx);
@@ -1955,6 +2056,7 @@ impl CustomGame {
         }
         // (WCG @21261: the divider's EXPERIMENTAL tag shows under the same test as the divider and the box)
         set_vis(cx, "UI_PM_Experimental", vis);
+        let beside_chat = self.chat.is_some();
         let sw = find(cx, "JoinSpectatorOrPlayer");
         if on_team {
             wd(cx, sw).active = 0;
@@ -1971,7 +2073,17 @@ impl CustomGame {
         let me = cx.w;
         for i in 0..spectators.len().max(MIN_SLOTS) {
             let w = MenuView::create(cx, "UI_LobbySpectator");
-            wd(cx, w).pad = Margin { l: SLOT_PADDING, t: SLOT_PADDING, r: SLOT_PADDING, b: SLOT_PADDING };
+            {
+                let x = wd(cx, w);
+                x.pad = Margin { l: SLOT_PADDING, t: SLOT_PADDING, r: SLOT_PADDING, b: SLOT_PADDING };
+                if beside_chat {
+                    x.pad.t = 0.0;
+                    x.pad.b = 0.0;
+                    x.row = (i / 2) as i32;
+                    x.col = (i % 2) as i32;
+                    x.h_align = HAlign::Fill;
+                }
+            }
             MenuView::add_child(cx, at, w, None);
             let s = spectators.get(i).cloned();
             cx.visit::<LobbySpectator, _>(w, |c, cx| {

@@ -977,9 +977,9 @@ fn every_place_of_a_big_lobby_shows_above_the_chat() {
         let top = chat_top(l);
         let chat = top_bottom(l, l.find("customGame", "LobbyChat")).unwrap();
         let start = top_bottom(l, l.find("customGame", "Btn_StartMatch")).unwrap();
-        // (the spectator block under the teams takes about 100 of the column's height in an online lobby: the chat
-        // keeps what is left, at least 80)
-        assert!(chat.1 <= start.0 && chat.1 - chat.0 >= 80.0, "the chat at {chat:?} keeps its room above {start:?}");
+        // (the chat runs down beside the buttons, at most to their foot, the spectator block beside it: it keeps
+        // at least 80 of the height)
+        assert!(chat.1 <= start.1 && chat.1 - chat.0 >= 80.0, "the chat at {chat:?} keeps its room by {start:?}");
         for (a, b) in c {
             assert!(b <= top, "{team}: a place at {a}..{b} under the chat's top {top}");
         }
