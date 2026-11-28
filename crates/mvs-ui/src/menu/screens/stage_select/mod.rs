@@ -483,6 +483,8 @@ impl StageSelect {
                 x.font_size = tree::pt(if long { tree::NAME_LONG } else { tree::NAME });
                 let (lo, hi) = p.players();
                 t.widget_mut(ui.meta).text = words::players_line(lo, hi);
+                let custom = p.variant().map.data.custom;
+                t.widget_mut(ui.custom_mark).vis = if custom { Vis::HitTestInvisible } else { Vis::Collapsed };
             }
             None => {
                 t.widget_mut(ui.number).text = words::RANDOM_WORD.to_string();
@@ -492,6 +494,7 @@ impl StageSelect {
                 x.font_size = tree::pt(tree::NAME);
                 let meta = if b.multi { words::RANDOM_META_MULTI } else { words::RANDOM_META };
                 t.widget_mut(ui.meta).text = meta.to_string();
+                t.widget_mut(ui.custom_mark).vis = Vis::Collapsed;
             }
         }
         // the layouts: a tile per layout of a place that has more than one, its picture over its name; the one on
@@ -589,17 +592,10 @@ impl StageSelect {
         {
             m.enter(now);
         }
-        // the cards' pictures follow their place's layout; a custom map's card shows its name
+        // the cards' pictures follow their place's layout
         for (k, p) in b.places.iter().enumerate() {
-            let v = p.variant();
-            let parts = &ui.cards[k + 1];
-            let custom = v.map.data.custom;
-            let t = cx.view.tree_mut();
-            t.widget_mut(parts.picture).tex = Some(v.map.data.texture.clone());
-            t.widget_mut(parts.label).vis = if custom { Vis::HitTestInvisible } else { Vis::Collapsed };
-            if custom {
-                t.widget_mut(parts.label_name).text = p.name.clone();
-            }
+            let tex = p.variant().map.data.texture.clone();
+            cx.view.tree_mut().widget_mut(ui.cards[k + 1].picture).tex = Some(tex);
         }
         self.shown = Some(card);
     }

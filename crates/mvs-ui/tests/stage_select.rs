@@ -322,6 +322,32 @@ fn a_rotation_toggles_selects_all_and_backs_out() {
     assert!(!m.up(), "Escape closes the screen with nothing ticked");
 }
 
+/// A custom map's card carries no words of its own: its mark stands by the number while the map is in focus, and
+/// on no other card.
+#[test]
+fn a_custom_maps_mark_stands_by_the_number() {
+    use mvs_ui::slate::Vis;
+    let Some(env) = env() else { return };
+    let mut m = menu(env);
+    m.screen.with_cx(&mut m.env.run(), |cx| {
+        let maps = cx.view.offline_maps().to_vec();
+        stage_select::open(cx, StageSpec { maps, ..StageSpec::default() })
+    });
+    m.frames(30, &[]);
+    let root = m.screen.view.manager.get_modal("mapSelector").expect("the stage select screen is up");
+    let mark = m.screen.view.tree().find_in(root, "CustomMark");
+    let places = m.board(|b| b.places.len());
+    let mut seen = 0;
+    for _ in 0..=places {
+        let custom = m.board(|b| b.place().is_some_and(|p| p.variant().map.data.custom));
+        let shown = m.screen.view.tree().widget(mark).vis != Vis::Collapsed;
+        assert_eq!(shown, custom, "the mark shows on a custom map alone");
+        seen += usize::from(custom);
+        m.key("D");
+    }
+    assert!(seen > 0, "a custom map came into focus");
+}
+
 /// The screen's interactors (the time cells first among `weathers`, in `TimePick::ALL`'s order).
 fn interactors(m: &mut Menu) -> stage_select::StageInteractors {
     let mm = m.screen.view.manager.get_modal("mapSelector").expect("the stage select screen is up");

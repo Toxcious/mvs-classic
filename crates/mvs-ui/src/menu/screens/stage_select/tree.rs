@@ -116,9 +116,6 @@ pub struct CardParts {
     pub interactor: WidgetId,
     /// The picture's size (its texture's), for the cover fit.
     pub tex_size: [f64; 2],
-    /// A custom map's tag and name on its card (the card's picture is its base stage's).
-    pub label: WidgetId,
-    pub label_name: WidgetId,
 }
 
 /// Every widget the screen moves.
@@ -145,6 +142,8 @@ pub struct Ui {
     pub info: WidgetId,
     pub number: WidgetId,
     pub number_of: WidgetId,
+    /// A custom map's mark after the number, shown while one is in focus.
+    pub custom_mark: WidgetId,
     pub name: WidgetId,
     pub meta: WidgetId,
     pub tabs_row: WidgetId,
@@ -626,6 +625,15 @@ pub fn build(
     let number_of = text(cx, "NumberOf", "", FACE, 0.95 * EM, 0.2, alpha(col(CYAN), 0.6));
     cx.view.tree_mut().widget_mut(number_of).pad = Margin { l: 0.5 * EM, ..Margin::default() };
     add(cx, number_row, number_of);
+    // a custom map's mark, small and dim beside the number
+    let custom_mark = text(cx, "CustomMark", words::CUSTOM_TAG, FACE, 0.7 * EM, 0.2, alpha(col(WHITE), 0.5));
+    {
+        let x = cx.view.tree_mut().widget_mut(custom_mark);
+        x.pad = Margin { l: 1.1 * EM, ..Margin::default() };
+        x.v_align = VAlign::Center;
+        x.vis = Vis::Collapsed;
+    }
+    add(cx, number_row, custom_mark);
     add(cx, info, number_row);
     let name = text(cx, "StageName", "", FACE_NAME, NAME, 0.0, col(WHITE));
     {
@@ -753,20 +761,6 @@ pub fn build(
             add(cx, room, p);
             (p, None)
         };
-        // a custom map's tag and name along the card's foot (upright in the slanted cut)
-        let label = panel(cx, "VerticalBox", "CardLabel");
-        {
-            let x = cx.view.tree_mut().widget_mut(label);
-            x.h_align = HAlign::Left;
-            x.v_align = VAlign::Bottom;
-            x.pad = Margin { l: 0.9 * EM, b: 0.3 * EM, ..Margin::default() };
-            x.vis = Vis::Collapsed;
-        }
-        let tag = text(cx, "CardTag", words::CUSTOM_TAG, FACE, 0.5 * EM, 0.16, col(ORANGE));
-        add(cx, label, tag);
-        let label_name = text(cx, "CardName", "", FACE, 0.72 * EM, 0.04, col(WHITE));
-        add(cx, label, label_name);
-        add(cx, clip, label);
         // the pick's badge: an orange corner with a check
         let badge = check(cx, "CardBadge", 1.0);
         add(cx, clip, badge);
@@ -780,18 +774,7 @@ pub fn build(
             x.transform.pivot = [0.0, 0.5];
         }
         add(cx, root, bar);
-        cards.push(CardParts {
-            outline,
-            clip,
-            picture: picture_w,
-            face,
-            badge,
-            bar,
-            interactor: i,
-            tex_size: *size,
-            label,
-            label_name,
-        });
+        cards.push(CardParts { outline, clip, picture: picture_w, face, badge, bar, interactor: i, tex_size: *size });
     }
 
     // the hints: stage, time and weather, layout on the left; on the right one pick's Pick and Back, a rotation's
@@ -840,6 +823,7 @@ pub fn build(
         info,
         number,
         number_of,
+        custom_mark,
         name,
         meta,
         tabs_row,
