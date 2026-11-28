@@ -21,8 +21,15 @@ time; **Apply now** does it at once). If an apply fails, the launcher says why a
 
 - Looks and sound work: models, textures, recolours, materials, portraits, effects, stage looks, voices and music.
 - Moves, stats, hit boxes and stage collision always stay as the beta had them. A mod's gameplay files (Blueprints,
-  data tables, a fighter's character or skin data, collision) are left out; the page lists them as ignored, and the
-  mod's looks still work.
+  the data tables a match reads, collision) are left out; the page lists them as ignored, and the mod's looks still
+  work.
+- A fighter's character data and skin data give their looks only: the fighter's and the skin's names, the franchise
+  and bio, the colours, the portraits and icons, and the skin's materials. The rest stays as the beta had it: the
+  list of skins and its order, unlocks, ids and everything a match reads. A skin's mesh only changes when the mod
+  replaces the beta's own mesh file; a mesh at a new path is not drawn yet.
+- A name a mod gives shows as the mod wrote it.
+- Data tables only the menus read are taken whole: the loading-screen tips, the button icons, the menu colours, the
+  class icons and names, the shop's tiles, the Glossary and each fighter's Move List.
 - Mods made for the 2024 game are refused: they are a different format.
 - `.sig` files are not needed.
 - In a team match, team colours tint a model mod. Turn off "Characters use team colors" (Settings, Interface) to see

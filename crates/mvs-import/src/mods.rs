@@ -3,7 +3,8 @@
 //!
 //! A mod import (`apply_mods`):
 //! - opens each mod (one that does not read, or a 2024 game's, is refused), sorts its files by the classes of their
-//!   headers, and opens the beta's paks with the mods over them, each mod's gameplay packages left out (`view`);
+//!   headers, and opens the beta's paks with the mods over them, each mod's gameplay packages left out (`view`), and
+//!   the look fields of the SkinData and CharacterData a mod gives laid over the beta's objects (`looks`);
 //! - reads the base store's catalog again over the packages the mods give (a path may change class);
 //! - runs every look kind of the store (`Kind::side`) through the import's waves over that pak set, with the store's
 //!   kinds as the layer so far over the base (`StoreReads::over_layer`), each kind's list narrowed to the items the
@@ -17,6 +18,7 @@
 //!
 //! An entry whose build fails keeps the beta's (the layer has none for it) and is listed with its mod.
 
+pub mod looks;
 mod view;
 
 use std::collections::HashSet;
@@ -32,8 +34,6 @@ use mvs_pak::{BuildPaths, PakSet, setup};
 use mvs_store::layer::{LAYER_FORMAT, LayerManifest, LayerMod, read_layer, write_layer};
 use mvs_store::manage::{Asked, clean_store, read_manifest, staleness, write_synced};
 use mvs_store::{Manifest, Pack};
-use mvs_uasset::PackageCache;
-use mvs_uasset::package::FileSource;
 
 use crate::catalog::{CATALOG_VERSION, overlay};
 use crate::deps::Deps;
@@ -44,7 +44,8 @@ use crate::run::memory::{Budget, Gate};
 use crate::run::store_lock::StoreLock;
 use crate::run::{Hooks, ImportError, ImportOptions, KindStatus, KindSummary, Switch, run_id, run_wave};
 
-pub use view::{GAMEPLAY_CLASSES, ModFile, part_of};
+pub use looks::LookOverlay;
+pub use view::{GAMEPLAY_CLASSES, LOOKS_SAME, LOOKS_UNUSED, ModFile, Taken, look_part, part_of};
 
 /// The layer's folder inside a store folder.
 pub fn layer_dir(store: &Path) -> PathBuf {
@@ -135,7 +136,7 @@ pub fn apply_mods(
         kinds: Default::default(),
     };
     let switch = Switch::gathering(&layer, &reads, empty);
-    let cache = PackageCache::new(view.paks.clone() as Arc<dyn FileSource>, paths.clone(), budget.cache);
+    let cache = view.cache(&paths, budget.cache);
     let shared = Shared::default();
     let cx = Cx { paks: &view.paks, paths: &paths, cache: &cache, catalog: &catalog, shared: &shared, store: &reads };
     let gate = Gate::new(budget.entries);
@@ -197,11 +198,13 @@ pub fn apply_mods(
 }
 
 /// The pak set a mod import's look kinds read: the beta's paks with `mods` over them, each mod's gameplay packages
-/// left out, refused mods left out (the dev CLI's import over it, the layer's check).
-pub fn mods_over(beta: &Arc<PakSet>, mods: &[PathBuf]) -> Result<Arc<PakSet>, String> {
-    let paths = BuildPaths::from_paks(beta).map_err(|e| e.to_string())?;
+/// left out, refused mods left out, and the overlay of the look fields of the SkinData and CharacterData they give
+/// (the dev CLI's import over them, `ImportOptions::overlay`, the layer's check).
+pub fn mods_over(beta: &Arc<PakSet>, mods: &[PathBuf]) -> Result<(Arc<PakSet>, Option<Arc<LookOverlay>>), String> {
+    let paths = Arc::new(BuildPaths::from_paks(beta).map_err(|e| e.to_string())?);
     // (the beta's catalog only names the classes of a package a mod gives the bulk of alone: never gameplay)
-    Ok(view::open(beta, &paths, &crate::catalog::Catalog::default(), mods)?.paks)
+    let view = view::open(beta, &paths, &crate::catalog::Catalog::default(), mods)?;
+    Ok((view.paks, view.overlay))
 }
 
 /// Deletes the layer of the store in `dir` under the store's lock (no mods: the store is the beta's alone).
@@ -296,8 +299,28 @@ fn fill_report(
     failures: &[Failure],
     failed_reads: &[(String, String, Reads)],
 ) {
-    for (info, files) in report.mods.iter_mut().zip(&view.files) {
-        info.files = files.iter().map(|g| (g.path.clone(), part_of(g).to_string())).collect();
+    // a SkinData or CharacterData is what the look fields the run took of the mod's own object change (none: the
+    // file is not read, another mod's wins, or the beta has no such package)
+    let taken = view.overlay.as_ref().map(|o| o.taken()).unwrap_or_default();
+    let none = IndexSet::new();
+    let fields_of = |m: usize, g: &ModFile| -> Option<&IndexSet<&'static str>> {
+        (g.in_beta && view.owner.get(&g.base) == Some(&m)).then(|| taken.get(&(m, g.base.clone())).unwrap_or(&none))
+    };
+    let part = |m: usize, g: &ModFile| -> &'static str {
+        if g.taken == Taken::LookFields { look_part(g, fields_of(m, g)) } else { part_of(g) }
+    };
+    for (m, (info, files)) in report.mods.iter_mut().zip(&view.files).enumerate() {
+        info.files = files.iter().map(|g| (g.path.clone(), part(m, g).to_string())).collect();
+        info.looks = files
+            .iter()
+            .filter(|g| g.taken == Taken::LookFields)
+            .filter_map(|g| Some((g.path.clone(), fields_of(m, g)?.iter().map(|f| f.to_string()).collect())))
+            .collect();
+    }
+    // a mod's SkinData or CharacterData whose object did not read: the beta's stays
+    for ((m, base), why) in view.overlay.as_ref().map(|o| o.failed()).unwrap_or_default() {
+        let path = view.files[m].iter().find(|g| g.base == base).map_or(base.clone(), |g| g.path.clone());
+        report.mods[m].failures.push(ModFailure { path, kind: "looks".into(), reason: why });
     }
     // a failed build goes to the mods whose files it read, else to the mod whose package it names
     for f in failures {
@@ -350,7 +373,10 @@ fn fill_report(
     }
     for (m, info) in report.mods.iter_mut().enumerate() {
         let mine: Vec<&ModFile> =
-            view.files[m].iter().filter(|g| !g.gameplay && view.owner.get(&g.base) == Some(&m)).collect();
+            view.files[m].iter().filter(|g| g.taken != Taken::Ignored && view.owner.get(&g.base) == Some(&m)).collect();
+        let parts_of = |g: &ModFile| -> Option<&'static str> {
+            Some(part(m, g)).filter(|p| *p != LOOKS_SAME && *p != LOOKS_UNUSED)
+        };
         for (key, (bases, folders)) in &reach {
             if !mine.iter().any(|g| bases.contains(&g.base)) {
                 continue;
@@ -358,7 +384,7 @@ fn fill_report(
             let parts: IndexSet<&str> = mine
                 .iter()
                 .filter(|g| bases.contains(&g.base) || folders.contains(folder(&g.base)))
-                .map(|g| part_of(g))
+                .filter_map(|g| parts_of(g))
                 .collect();
             let name = names.get(key).cloned().unwrap_or_else(|| key.clone());
             info.changes.push(ModTarget {

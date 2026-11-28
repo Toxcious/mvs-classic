@@ -35,5 +35,5 @@ pub mod value;
 pub mod versions;
 
 pub use archive::ReadError;
-pub use package::{Package, PackageCache, Resolved};
+pub use package::{ObjectOverlay, Package, PackageCache, Resolved};
 pub use value::{Props, Value};

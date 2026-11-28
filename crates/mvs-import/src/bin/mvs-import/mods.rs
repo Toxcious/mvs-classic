@@ -71,6 +71,10 @@ pub fn cmd_mods(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
         for t in &m.changes {
             println!("  changes {} ({}): {}", t.name, t.key, t.parts.join(", "));
         }
+        for (path, fields) in &m.looks {
+            let took = if fields.is_empty() { "none differ".to_string() } else { fields.join(", ") };
+            println!("  look fields taken ({took}), the rest stays the beta's: {path}");
+        }
         for g in &m.gameplay {
             println!("  gameplay, ignored: {g}");
         }

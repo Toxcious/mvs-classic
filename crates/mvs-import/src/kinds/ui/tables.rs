@@ -590,6 +590,26 @@ pub const MENU_ROOTS: &[&str] = &[
 /// The Glossary's DataTables, by name under `UI/Prototype/Foundation/Types`.
 pub const GLOSSARY_TABLES: &[&str] = &["DT_ModifierGlossary", "DT_GameplayGlossary", "DT_EconomyGlossary"];
 
+/// The DataTables only the look kinds read, by package path: the mod layer takes a mod's table at one of these paths
+/// whole (`mods::view`); every other DataTable stays the beta's. The CharacterData's MoveList tables are look tables
+/// too, found from the beta's CharacterData.
+pub const LOOK_TABLES: &[&str] = &[
+    // the pre-match tips (menu `gameplay_tips`)
+    "/Game/Panda_Main/UI/PreMatch/Data/UI_GameplayTipDataTable",
+    // the button glyphs (`INPUT_ICONS_TABLE`)
+    "/Game/Panda_Main/UI/InputBinding/InputButtonIconsTable",
+    // the UI and team colours (`CENTRAL_PALETTE_TABLE`; the material kind's palette)
+    "/Game/Panda_Main/UI/Prototype/Foundation/Types/CentralPalette",
+    // the class icons and names (menu `class_info`)
+    "/Game/Panda_Main/UI/In-Game/Data/UICharacterClassInfo_Datatable",
+    // the shop's tiles (shop `ITEM_SETTINGS`)
+    "/Game/Panda_Main/UI/MainMenu/WWShop/ItemSettings",
+    // the Glossary (`GLOSSARY_TABLES`)
+    "/Game/Panda_Main/UI/Prototype/Foundation/Types/DT_ModifierGlossary",
+    "/Game/Panda_Main/UI/Prototype/Foundation/Types/DT_GameplayGlossary",
+    "/Game/Panda_Main/UI/Prototype/Foundation/Types/DT_EconomyGlossary",
+];
+
 /// The Game target's strings the menus' graphs set at run time, by key (empty namespace).
 pub const MENU_TEXTS: &[&str] = &[
     "067101DC468CE87E61FD548E33EA0682",

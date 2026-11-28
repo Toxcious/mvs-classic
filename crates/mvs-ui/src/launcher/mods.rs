@@ -39,6 +39,8 @@ pub struct ModRow {
     pub refused: Option<String>,
     /// Its gameplay files, ignored.
     pub gameplay: Vec<String>,
+    /// It gives a fighter's or a skin's data whose looks differ from the beta's: only those are taken.
+    pub looks: bool,
     /// Its files whose build failed, and why.
     pub failures: Vec<ModFailure>,
     /// Its clashes with other mods, worded: the one that wins named first.
@@ -114,6 +116,7 @@ pub fn rows(list: &ModList, files: &[ModFile], report: Option<&ModReport>) -> Ve
                 row.refused = m.refused.clone();
             }
             row.gameplay = m.gameplay.clone();
+            row.looks = m.looks.iter().any(|(_, fields)| !fields.is_empty());
             row.failures = m.failures.clone();
             row.files = m.files.clone();
             // (its losses to mods below it: by winner, the parts of the paths it loses)

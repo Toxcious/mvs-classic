@@ -301,8 +301,10 @@ struct MenuBundle {
 const CENTRAL_PALETTE: &str = "/Game/Panda_Main/Materials/MPC_CentralPalette.MPC_CentralPalette";
 const CENTRAL_PALETTE_VECTORS: [&str; 5] = ["ColorMe", "ColorAlly", "ColorEnemy", "ColorTeam3", "ColorTeam4"];
 /// The CentralPalette DataTable.
-const CENTRAL_PALETTE_TABLE: &str = "/Game/Panda_Main/UI/Prototype/Foundation/Types/CentralPalette.CentralPalette";
-const INPUT_ICONS_TABLE: &str = "/Game/Panda_Main/UI/InputBinding/InputButtonIconsTable.InputButtonIconsTable";
+pub(crate) const CENTRAL_PALETTE_TABLE: &str =
+    "/Game/Panda_Main/UI/Prototype/Foundation/Types/CentralPalette.CentralPalette";
+pub(crate) const INPUT_ICONS_TABLE: &str =
+    "/Game/Panda_Main/UI/InputBinding/InputButtonIconsTable.InputButtonIconsTable";
 const PFG: &str = "/Game/Panda_Main/UI/Fonts/PFG.PFG";
 
 /// A DataTable's rows as JSON, in order (the object kind's `native.Rows` of a table).
@@ -795,6 +797,8 @@ fn bind_bundle(cx: &Cx<'_>, hud: bool) -> Result<Vec<u8>, KindError> {
 
     // a perk Icon whose package is not cooked loads as null: the item draws its category's ui_perkbg_* (UI_Perks_Item
     // @1670)
+    // (a mod's tips the player's table has no string for)
+    texts.extend(menu.tip_texts.clone());
     let mut perks = menu.perks;
     let mut no_icon: IndexSet<String> = IndexSet::new();
     for p in perks.values_mut() {

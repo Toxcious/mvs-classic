@@ -179,8 +179,12 @@ pub struct ModInfo {
     pub changes: Vec<ModTarget>,
     /// Its files (package bases) by what they are, for the page's file list: `(path, part)`.
     pub files: Vec<(String, String)>,
-    /// Paths of gameplay files (Blueprints, data tables, CharacterData, SkinData, collision): ignored, said.
+    /// Paths of gameplay files (Blueprints, the sim's data tables, collision): ignored, said.
     pub gameplay: Vec<String>,
+    /// The SkinData and CharacterData files whose look fields the layer took (names, materials, portraits, colours):
+    /// `(path, the fields)`. Their other fields (the skin list, ids, unlocks, tags, the sim's data) stay the beta's.
+    #[serde(default)]
+    pub looks: Vec<(String, Vec<String>)>,
     /// Files whose build failed: the beta's entry stays for them.
     pub failures: Vec<ModFailure>,
     /// Paths another mod later in the list also replaces: `(path, the winning mod's file)`.

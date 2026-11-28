@@ -16,7 +16,7 @@ use crate::fighter_port::{CHARACTER_DATA, CHARACTERS, fighter_port, port_default
 use crate::game::exported;
 use crate::json::Json;
 use crate::kind::{Cx, Item, Kind, KindError};
-use crate::kinds::cosmetics::{Cosmetics, mastery_tiers, read_cosmetics, reward_tier, reward_type};
+use crate::kinds::cosmetics::{Cosmetics, localized, mastery_tiers, read_cosmetics, reward_tier, reward_type};
 use crate::kinds::literals::Literals;
 use crate::objview::{ObjView, field, num, short_name, string, truthy};
 
@@ -51,8 +51,12 @@ pub struct MenuData {
     pub promo_widgets: IndexMap<String, Json>,
     /// table -> GlossaryRow[].
     pub glossary: IndexMap<String, Json>,
-    /// UI_GameplayTipDataTable: each row's Tip as its Game.locres key, in row order.
+    /// UI_GameplayTipDataTable: each row's Tip as its Game.locres key, in row order; a tip the table has no string
+    /// for (a mod's) as a key of `tip_texts`.
     pub gameplay_tips: Vec<String>,
+    /// The tips the player's Game.locres has no string for, by their key in `gameplay_tips`: their words (the
+    /// bundle's `texts`).
+    pub tip_texts: IndexMap<String, String>,
     /// The cosmetics catalogue.
     pub cosmetics: Cosmetics,
     /// The shop's catalogue: the single items and the bundles the Shop lists (`shop.rs`).
@@ -175,17 +179,6 @@ fn strings_of(cx: &Cx<'_>, v: &Value, out: &mut Vec<String>) {
 fn is_object_path(t: &str) -> bool {
     let rest = t.strip_prefix("/Game/").or_else(|| t.strip_prefix("/Engine/"));
     rest.is_some_and(|r| r.char_indices().any(|(i, c)| c == '.' && i >= 1 && i + 1 < r.len()))
-}
-
-/// The build's English of a text (`english` of the glossary): the table's string by namespace and key.
-fn english(en_text: &LocresTable, v: Option<&Value>, table: &str, what: &str) -> Result<String, KindError> {
-    if let Some(Value::Text(TextValue::Base { namespace, key, .. })) = v {
-        if let Some(t) = en_text.get(namespace).and_then(|n| n.get(key)) {
-            return Ok(t.clone());
-        }
-        return failed(format!("glossary {table} {what}: no English string for {namespace}/{key}"));
-    }
-    failed(format!("glossary {table} {what}: no English string for undefined/undefined"))
 }
 
 /// The menu's data. `chars` are the roster's keys with their CharacterData objects (`chars`); `en_text` the build's
@@ -870,7 +863,7 @@ fn arcade_names(cx: &Cx<'_>, en_text: &LocresTable, out: &mut MenuData) -> Resul
 }
 
 /// The Glossary's three lists: per table its rows "1" .. "N" in that order, each the row's Name and Description in
-/// the build's English.
+/// the build's English (a text the table has no string for, a mod's, its source string).
 fn glossary(cx: &Cx<'_>, en_text: &LocresTable, out: &mut MenuData) -> Result<(), KindError> {
     for t in GLOSSARY_TABLES {
         let table = cx.object(&exported(&format!("/Game/Panda_Main/UI/Prototype/Foundation/Types/{t}")))?;
@@ -880,8 +873,8 @@ fn glossary(cx: &Cx<'_>, en_text: &LocresTable, out: &mut MenuData) -> Result<()
                 return failed(format!("glossary: {t} row {i} is named {n}"));
             }
             list.push(Json::object([
-                ("name", Json::Str(english(en_text, field(&r, "Name"), t, &format!("{n} Name"))?)),
-                ("description", Json::Str(english(en_text, field(&r, "Description"), t, &format!("{n} Description"))?)),
+                ("name", Json::Str(localized(en_text, field(&r, "Name")))),
+                ("description", Json::Str(localized(en_text, field(&r, "Description")))),
             ]));
         }
         out.glossary.insert((*t).to_owned(), Json::Arr(list));
@@ -890,24 +883,61 @@ fn glossary(cx: &Cx<'_>, en_text: &LocresTable, out: &mut MenuData) -> Result<()
 }
 
 /// UI_PM_GameplayTips Load Tips (@444-611): every row's Tip of UI_GameplayTipDataTable, kept as its Game.locres key
-/// (the game reads the player's words through it); a tip with no string in the build's table fails the import.
+/// (the game reads the player's words through it); a tip the table has no string for (a mod's new or edited row: the
+/// mod layer gives an edited one as its source string alone) is kept as its words under a key of its own.
 fn gameplay_tips(cx: &Cx<'_>, en_text: &LocresTable, out: &mut MenuData) -> Result<(), KindError> {
     let table = cx.object(&exported("/Game/Panda_Main/UI/PreMatch/Data/UI_GameplayTipDataTable"))?;
     for (n, r) in rows(&table)? {
-        let Some(Value::Text(TextValue::Base { namespace, key, .. })) = field(&r, "Tip") else {
-            return failed(format!("gameplay tips: row {n} has no Tip text"));
-        };
-        if !namespace.is_empty() || en_text.get("").and_then(|t| t.get(key)).is_none() {
-            return failed(format!("gameplay tips: row {n}: no string for {namespace}/{key}"));
+        match tip(en_text, &n, field(&r, "Tip")) {
+            Some((key, None)) => out.gameplay_tips.push(key),
+            Some((key, Some(words))) => {
+                out.tip_texts.insert(key.clone(), words);
+                out.gameplay_tips.push(key);
+            }
+            None => {}
         }
-        out.gameplay_tips.push(key.clone());
     }
     Ok(())
+}
+
+/// A tip's key in the menu bundle: its Game.locres key when the player's table has a string for it, else a key of its
+/// own (`tip:<row>`) with its words; `None` for a row with no text.
+fn tip(en_text: &LocresTable, row: &str, v: Option<&Value>) -> Option<(String, Option<String>)> {
+    match v {
+        Some(Value::Text(TextValue::Base { namespace, key, .. }))
+            if namespace.is_empty() && en_text.get("").is_some_and(|t| t.contains_key(key)) =>
+        {
+            Some((key.clone(), None))
+        }
+        Some(Value::Text(_)) => Some((format!("tip:{row}"), Some(localized(en_text, v)))),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mods_tip_and_glossary_row_show_their_own_words() {
+        let mut t = LocresTable::new();
+        t.entry(String::new()).or_default().insert("K".into(), "Beta tip".into());
+        let base = |s: &str, k: &str| {
+            Value::Text(TextValue::Base { source: s.into(), namespace: String::new(), key: k.into() })
+        };
+        // the beta's tip: its key
+        assert_eq!(tip(&t, "1", Some(&base("Beta tip", "K"))), Some(("K".into(), None)));
+        // a mod's new key: its source string, never a failure
+        assert_eq!(tip(&t, "2", Some(&base("Mod tip", "NEW"))), Some(("tip:2".into(), Some("Mod tip".into()))));
+        // an edited row (the mod layer gives it as its source alone): its words
+        let edited = Value::Text(TextValue::Invariant { source: Some("Edited".into()) });
+        assert_eq!(tip(&t, "3", Some(&edited)), Some(("tip:3".into(), Some("Edited".into()))));
+        assert_eq!(tip(&t, "4", None), None);
+        // the Glossary: the table's string, else the source
+        assert_eq!(localized(&t, Some(&base("x", "K"))), "Beta tip");
+        assert_eq!(localized(&t, Some(&base("Mod name", "NEW"))), "Mod name");
+        assert_eq!(localized(&t, Some(&edited)), "Edited");
+    }
 
     #[test]
     fn object_paths_and_categories() {

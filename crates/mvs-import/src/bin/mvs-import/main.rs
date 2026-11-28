@@ -492,7 +492,9 @@ fn cmd_import(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
     let mut set = open_paks(paks)?;
     if let Some(d) = &mods_dir {
         let list = mods::list_of(d, None);
-        set = mvs_import::mods::mods_over(&set, &list)?;
+        let (over, overlay) = mvs_import::mods::mods_over(&set, &list)?;
+        set = over;
+        opts.overlay = overlay;
         eprintln!("over {} mods of {}", list.len(), d.display());
     }
     let t0 = Instant::now();

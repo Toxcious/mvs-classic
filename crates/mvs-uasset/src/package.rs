@@ -678,6 +678,7 @@ pub struct PackageCache {
     files: Arc<dyn FileSource>,
     paths: Arc<BuildPaths>,
     budget: usize,
+    overlay: Option<Arc<dyn ObjectOverlay>>,
     /// Lower-cased pak path without extension -> its slot.
     map: Mutex<HashMap<String, Arc<Slot>>>,
     held: AtomicUsize,
@@ -692,10 +693,26 @@ impl PackageCache {
             files,
             paths,
             budget,
+            overlay: None,
             map: Mutex::new(HashMap::new()),
             held: AtomicUsize::new(0),
             flight: Mutex::new(InFlight::default()),
             wake: Condvar::new(),
+        }
+    }
+
+    /// The cache with `overlay` over every object it reads ([`ObjectOverlay`]).
+    pub fn with_overlay(mut self, overlay: Arc<dyn ObjectOverlay>) -> PackageCache {
+        self.overlay = Some(overlay);
+        self
+    }
+
+    /// An export as read, with the overlay over it when the cache has one.
+    fn read_object(&self, pkg: &Arc<Package>, index: usize) -> UObj {
+        let o = deserialize_object(self, pkg, index);
+        match &self.overlay {
+            Some(v) => v.over(self, o),
+            None => o,
         }
     }
 
@@ -896,7 +913,7 @@ impl PackageCache {
             }
             // the object is in its cell before the guard lets a waiter look again
             let guard = ReadGuard::enter(self, key, true);
-            let o = Arc::new(deserialize_object(self, pkg, index));
+            let o = Arc::new(self.read_object(pkg, index));
             let o = cell.get_or_init(|| o).clone();
             drop(guard);
             let mut bytes = o.heap_bytes();
@@ -920,7 +937,7 @@ impl PackageCache {
     /// A read of an export that is not stored: one nested in a read of the same export, or one the cache cannot hold.
     fn read_nested(&self, pkg: &Arc<Package>, index: usize) -> Arc<UObj> {
         let _guard = ReadGuard::enter(self, (Arc::as_ptr(pkg) as usize, index), false);
-        Arc::new(deserialize_object(self, pkg, index))
+        Arc::new(self.read_object(pkg, index))
     }
 
     /// Whether thread `t` waits, through the threads reading what it waits on, on thread `me`.
@@ -975,6 +992,13 @@ impl PackageCache {
     pub fn held(&self) -> usize {
         self.held.load(Ordering::Relaxed)
     }
+}
+
+/// What a cache lays over the objects it reads: given each export as read, the object its askers get (the mod layer's
+/// gameplay classes with a mod's look fields over the beta's object). Called once per read, the overlay's own reads
+/// included: an overlay that reads another package's export through the cache sees that read too.
+pub trait ObjectOverlay: Send + Sync {
+    fn over(&self, cache: &PackageCache, obj: UObj) -> UObj;
 }
 
 /// A string table's entries: key -> source string.

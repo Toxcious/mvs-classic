@@ -712,6 +712,7 @@ pub const MOD_2024: &str = "This mod is for the 2024 game, not the beta. It cann
 pub const MOD_GAMEPLAY: &str =
     "Parts of this mod change gameplay, which MVS Classic keeps as the beta had it. Its looks still work.";
 pub const MOD_IGNORED: &str = "Ignored (gameplay)";
+pub const MOD_LOOK_FIELDS: &str = "Only the looks of its fighter data are used.";
 pub const OPEN_FOR_WHY: &str = "open the mod to see why";
 pub const APPLY_NOW: &str = "Apply now";
 pub const PLAY_WITHOUT_MODS: &str = "Play without mods";

@@ -81,6 +81,9 @@ pub struct ImportOptions {
     /// waves and between the build tasks; a kind not written whole when it is seen is not switched in, the kinds
     /// switched in before it stay.
     pub cancel: Arc<AtomicBool>,
+    /// The look fields of a mod's SkinData and CharacterData laid over the beta's objects, the package cache read
+    /// through (the dev CLI's import over the mods, `mods::mods_over`); `None` for an import of the beta.
+    pub overlay: Option<Arc<crate::mods::LookOverlay>>,
 }
 
 /// What became of a kind.
@@ -428,6 +431,10 @@ pub fn import_kinds(
     }
 
     let cache = PackageCache::new(paks.clone() as Arc<dyn FileSource>, paths.clone(), budget.cache);
+    let cache = match &opts.overlay {
+        Some(o) => cache.with_overlay(o.clone()),
+        None => cache,
+    };
     let shared = Shared::default();
     let cx = Cx { paks, paths, cache: &cache, catalog: &catalog, shared: &shared, store: &reads };
     let gate = Gate::new(budget.entries);

@@ -24,7 +24,7 @@ use crate::objview::{ObjView, field, num, short_name, string};
 
 const PANDA_MAIN: &str = "/Game/Panda_Main";
 const BUNDLE_FOLDER: &str = "/Game/Panda_Main/UI/MainMenu/WWShop/Products/Bundles";
-const ITEM_SETTINGS: &str = "/Game/Panda_Main/UI/MainMenu/WWShop/ItemSettings";
+pub(crate) const ITEM_SETTINGS: &str = "/Game/Panda_Main/UI/MainMenu/WWShop/ItemSettings";
 const DEFAULT_SHOP_IMAGE: &str = "/Game/Panda_Main/UI/MainMenu/WWShop/MI_WW_DefaultShopImage";
 
 const SCRIPT: &str = "/Script/MultiVersus.";

@@ -10,6 +10,46 @@ use crate::archive::{ReadError, Result};
 /// insertion-ordered map does).
 pub type LocresTable = IndexMap<String, IndexMap<String, String>>;
 
+/// One entry of a .locres file: the hash of the source string it was localized from ([`source_hash`]) and its string.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocresEntry {
+    pub source_hash: u32,
+    pub string: String,
+}
+
+/// Namespace -> key -> entry, in the file's order (as [`LocresTable`]).
+pub type LocresEntries = IndexMap<String, IndexMap<String, LocresEntry>>;
+
+/// FTextLocalizationResource::HashString of a source string: FCrc::StrCrc32 over its UTF-16 units, each unit taken as
+/// a four-byte character (the template shifts a TCHAR right by 8 four times), through the reflected CRC-32 table.
+pub fn source_hash(source: &str) -> u32 {
+    let mut crc = !0u32;
+    for unit in source.encode_utf16() {
+        let mut ch = u32::from(unit);
+        for _ in 0..4 {
+            crc = (crc >> 8) ^ crc_table()[((crc ^ ch) & 0xFF) as usize];
+            ch >>= 8;
+        }
+    }
+    !crc
+}
+
+/// The reflected CRC-32 table (polynomial 0xEDB88320): FCrc's CRCTablesSB8[0].
+fn crc_table() -> &'static [u32; 256] {
+    static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut t = [0u32; 256];
+        for (i, e) in t.iter_mut().enumerate() {
+            let mut c = i as u32;
+            for _ in 0..8 {
+                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            }
+            *e = c;
+        }
+        t
+    })
+}
+
 /// The file's magic (FTextLocalizationResource's LocResMagic).
 const MAGIC: [u8; 16] =
     [0x0E, 0x14, 0x74, 0x75, 0x67, 0x4A, 0x03, 0xFC, 0x4A, 0x15, 0x90, 0x9D, 0xC3, 0x37, 0x7F, 0x1B];
@@ -74,6 +114,14 @@ impl<'a> Cursor<'a> {
 
 /// The table of a .locres file's bytes; `file` names it in an error.
 pub fn read_locres(b: &[u8], file: &str) -> Result<LocresTable> {
+    Ok(read_locres_entries(b, file)?
+        .into_iter()
+        .map(|(ns, keys)| (ns, keys.into_iter().map(|(k, e)| (k, e.string)).collect()))
+        .collect())
+}
+
+/// The entries of a .locres file's bytes, each with its source string's hash; `file` names it in an error.
+pub fn read_locres_entries(b: &[u8], file: &str) -> Result<LocresEntries> {
     let mut c = Cursor { b, at: 0, file };
     let mut version = 0;
     if b.len() >= 17 && b[..16] == MAGIC {
@@ -100,7 +148,7 @@ pub fn read_locres(b: &[u8], file: &str) -> Result<LocresTable> {
     if version >= 2 {
         c.u32()?; // the entry count
     }
-    let mut out = LocresTable::new();
+    let mut out = LocresEntries::new();
     for _ in 0..c.u32()? {
         if version >= 2 {
             c.u32()?;
@@ -112,12 +160,12 @@ pub fn read_locres(b: &[u8], file: &str) -> Result<LocresTable> {
                 c.u32()?;
             }
             let key = c.string()?;
-            c.u32()?; // the source string's hash
+            let source_hash = c.u32()?;
             let index = c.i32()?;
             let Some(s) = usize::try_from(index).ok().and_then(|i| strings.get(i)) else {
                 return Err(ReadError::parse(format!("{file}: {ns}/{key}: string index {index} of {}", strings.len())));
             };
-            keys.insert(key, s.clone());
+            keys.insert(key, LocresEntry { source_hash, string: s.clone() });
         }
     }
     Ok(out)

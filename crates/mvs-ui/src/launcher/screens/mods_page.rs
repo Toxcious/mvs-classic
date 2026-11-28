@@ -381,6 +381,9 @@ fn opened(c: &mut Canvas, row: &ModRow, st: &mut PageState, x: f32, wd: f32, y: 
         }
         y += 6.0;
     }
+    if row.looks {
+        y += 4.0 + c.para(Face::Body, 14.5, 14.5 * 1.45, x, y + 4.0, wd, w::MOD_LOOK_FIELDS, DIM) + 4.0;
+    }
     if !row.failures.is_empty() {
         y += 4.0;
         for f in &row.failures {
