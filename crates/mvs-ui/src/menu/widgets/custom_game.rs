@@ -988,6 +988,7 @@ const G_JOIN_PLAYERS: u32 = 20;
 const G_SPEC_INVITE: u32 = 21;
 const G_SPEC_KICK: u32 = 22;
 const G_SPEC_PROMOTE: u32 = 23;
+const G_MAPS_CANCELED: u32 = 24;
 /// The Game target's keys of the two switch buttons' labels (spec 55 section 5).
 const KEY_JOIN_SPECTATORS: &str = "84F484F74EE15D116732858CAC064148";
 const KEY_JOIN_PLAYERS: &str = "1EA53EC9462B23A7BF042AAFCEA8B711";
@@ -1077,6 +1078,8 @@ pub struct CustomGame {
     fade_in_owed: bool,
     /// (the port's own) The menu time the leader's start went out, until the lobby's answer.
     start_wait: Option<f64>,
+    /// (the port's own) The maps and weather picks this page last sent (`sync_weathers` sends a list once).
+    weathers_sent: Vec<(String, mvs_protocol::weather::Weather)>,
 }
 
 impl CustomGame {
@@ -1103,6 +1106,7 @@ impl CustomGame {
             invite_spectator: false,
             fade_in_owed: false,
             start_wait: None,
+            weathers_sent: Vec::new(),
         })
     }
 
@@ -1775,7 +1779,10 @@ impl CustomGame {
                 let t = find(cx, "Toggle_Hazards");
                 cx.visit::<ToggleSwitch, _>(t, |t, cx| t.set_on(cx, b));
             }
-            LobbyEvent::EnabledMapsUpdated(maps) => self.update_maps(cx, &maps),
+            LobbyEvent::EnabledMapsUpdated(maps) => {
+                self.update_maps(cx, &maps);
+                self.sync_weathers(cx);
+            }
             LobbyEvent::OptionsUpdated => {
                 self.refresh_settings(cx);
                 self.update_ringouts(cx, None);
@@ -2398,7 +2405,10 @@ impl CustomGame {
         };
         let me = cx.w;
         let Some(w) = stage_select::open(cx, spec) else { return };
-        cx.visit::<StageSelect, _>(w, |m, _| m.accepted_event.add(Handler { owner: me, id: G_MAPS_SELECTED }));
+        cx.visit::<StageSelect, _>(w, |m, _| {
+            m.accepted_event.add(Handler { owner: me, id: G_MAPS_SELECTED });
+            m.canceled_event.add(Handler { owner: me, id: G_MAPS_CANCELED });
+        });
     }
 
     /// (the port's own) The stage select screen's rules line: the teams, the ring-outs and the time.
@@ -2502,6 +2512,7 @@ impl CustomGame {
             cx,
             TransitionParams { kind: 0, level_options: "Lobby".into(), ..TransitionParams::default() },
         );
+        self.sync_weathers(cx);
         self.lobby_mut().start_match(maps);
         self.start_wait = Some(cx.now());
     }
@@ -2886,6 +2897,8 @@ impl Controller for CustomGame {
                     self.set_map_picks(&picks);
                 }
             }
+            // (the port's own) Back keeps the maps; a time or weather changed on the screen is kept all the same
+            G_MAPS_CANCELED => self.sync_weathers(cx),
             G_COPY_CODE if !self.local() => {
                 let code = self.lobby().net().map_or("", NetLobby::code).to_string();
                 if !code.is_empty() {
@@ -2974,6 +2987,27 @@ impl CustomGame {
         let maps: Vec<String> = picks.iter().map(|(m, _)| m.clone()).collect();
         let weathers: Vec<mvs_protocol::weather::Weather> = picks.iter().map(|&(_, w)| w).collect();
         l.set_maps_with(&maps, &weathers);
+        self.weathers_sent = picks.to_vec();
+    }
+
+    /// The leader's kept weather pick of each enabled map sent where the lobby's differs: a new lobby's first map
+    /// has none, and the stage select screen keeps a changed pick whether or not its maps are given back. Run at
+    /// each update of the maps, at the screen's cancel and before a start; a list is sent once (a pick the host
+    /// does not take is not sent again).
+    fn sync_weathers(&mut self, cx: &Cx<'_>) {
+        let Some(l) = self.lobby.as_ref().filter(|l| l.am_i_leader()) else { return };
+        let picks: Vec<(String, mvs_protocol::weather::Weather)> = l
+            .enabled_maps()
+            .iter()
+            .map(|m| {
+                let stage = cx.view.map(m).and_then(|i| i.stage).unwrap_or_else(|| m.clone());
+                (m.clone(), crate::menu::weather::kept(&cx.prefs.weather, &stage))
+            })
+            .collect();
+        if picks.iter().all(|(m, w)| l.weather_of(m) == *w) || picks == self.weathers_sent {
+            return;
+        }
+        self.set_map_picks(&picks);
     }
 
     /// The lobby's maps with the leader's weather pick of each, as every member sees them (a member's screen shows

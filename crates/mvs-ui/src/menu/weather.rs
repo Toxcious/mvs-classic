@@ -77,6 +77,15 @@ pub fn takes_sky(stage_key: &str, pick: SkyPick) -> bool {
     }
 }
 
+/// The pick kept for the stage `stage_key`, each part Default where the stage does not take it.
+pub fn kept(settings: &mvs_settings::WeatherSettings, stage_key: &str) -> Weather {
+    let w = settings.of(stage_key);
+    Weather::new(
+        if takes_time(stage_key, w.time) { w.time } else { TimePick::Default },
+        if takes_sky(stage_key, w.sky) { w.sky } else { SkyPick::Default },
+    )
+}
+
 /// Whether the stage `stage_key` takes the pick: both its parts.
 pub fn takes(stage_key: &str, pick: Weather) -> bool {
     takes_time(stage_key, pick.time) && takes_sky(stage_key, pick.sky)

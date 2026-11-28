@@ -666,6 +666,39 @@ fn back_keeps_the_rotation() {
     assert!(l.maps_sent().is_empty(), "and sends nothing");
 }
 
+/// (the port's own) The time and weather kept for a map of the lobby's rotation reach the lobby without its maps
+/// picked again: a new lobby's first map with the pick kept from before, and a pick changed on the stage select
+/// screen that Back then left. Each list is sent once.
+#[test]
+fn the_lobby_takes_the_kept_weather_of_its_maps() {
+    let Some(mut e) = env() else { return };
+    let map = LobbyRules::new().data().enabled_maps[0].clone();
+    let view = MenuView::new(e.bundle.clone(), e.text.clone(), view_size());
+    let stage = view.map(&map).and_then(|i| i.stage).unwrap_or_else(|| map.clone());
+    drop(view);
+    let pick = Weather::new(TimePick::Day, SkyPick::Snow);
+    assert!(mvs_ui::menu::weather::takes(&stage, pick), "{stage} takes a snowy day");
+    e.prefs.weather.set(&stage, pick);
+    let mut l = Lobby::open(e, 0.0, vec![OnlineEvent::Opened, started()]);
+    assert_eq!(l.maps_sent(), [vec![(map.clone(), pick)]], "the new lobby's map with its kept pick, once");
+    // another pick made on the screen, which Back leaves
+    let b = l.find("customGame", "SelectMapsButton");
+    l.click(b);
+    l.frames(30, &[]);
+    let night = Weather::new(TimePick::Night, SkyPick::Default);
+    assert!(mvs_ui::menu::weather::takes(&stage, night), "{stage} takes a night");
+    l.env.prefs.weather.set(&stage, night);
+    l.key("Escape");
+    l.frames(10, &[]);
+    assert!(!l.up("mapSelector"), "Back closes the screen");
+    assert_eq!(l.maps_sent(), [vec![(map, night)]], "the changed pick, the maps as they were");
+    l.click(b);
+    l.frames(30, &[]);
+    l.key("Escape");
+    l.frames(10, &[]);
+    assert!(l.maps_sent().is_empty(), "nothing changed: nothing sent");
+}
+
 /// (the port's own) The stage select screen drawn to a PNG for a look (`STAGE_SELECT_SHOT=<file.png> cargo test
 /// --test custom_lobby_clicks -- --ignored draw_the_stage_select`, `STAGE_SELECT_SIZE=<w>x<h>` for another size than
 /// 1920x1080): the lobby's rotation, Sky Arena's layouts in focus, Day and Rain picked and Snow shown as no stage's.
