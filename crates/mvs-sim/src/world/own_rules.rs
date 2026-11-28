@@ -468,6 +468,8 @@ pub enum WaterStyle {
     Tropical,
     /// Storm Flood: a dark storm sea.
     Storm,
+    /// (the port's own) A stage's icy pond: dark, cold water.
+    Ice,
 }
 
 /// A flood's water: its surface, its kind and how far through its window it is.
@@ -480,6 +482,16 @@ pub struct Water {
     pub age: Real,
     /// How far risen: 0 at the blast box's bottom, 1 settled over the main floor.
     pub risen: Real,
+    /// Its extent across (sim x, left and right): a stage sea's `across`, else everywhere.
+    pub left: Real,
+    pub right: Real,
+}
+
+impl Water {
+    /// Whether the water is under `x` (sim x).
+    pub fn covers(&self, x: Real) -> bool {
+        x >= self.left && x <= self.right
+    }
 }
 
 /// A flood's water `part` of a tick after this one (the view's, between two ticks: `alpha - 1`), None while no
@@ -508,7 +520,14 @@ pub fn water_at(w: &World, part: Real) -> Option<Water> {
     } else {
         1.0 - ease((t - (len - drain)) / drain)
     };
-    Some(Water { level: low + (high - low) * risen, style, age: crate::math::max(t, 0.0), risen })
+    Some(Water {
+        level: low + (high - low) * risen,
+        style,
+        age: crate::math::max(t, 0.0),
+        risen,
+        left: Real::MIN,
+        right: Real::MAX,
+    })
 }
 
 /// (the port's own) The stage's sea `part` of a tick after this one (`StageData.sea`, a custom map's), always there:
@@ -518,7 +537,14 @@ pub fn water_at(w: &World, part: Real) -> Option<Water> {
 fn sea_at(w: &World, part: Real) -> Option<Water> {
     let sea = w.data.stage.sea.as_ref()?;
     let (low, high) = (crate::math::narrow(sea.low), crate::math::narrow(sea.high));
-    let style = if sea.style == "storm" { WaterStyle::Storm } else { WaterStyle::Tropical };
+    let style = match sea.style.as_str() {
+        "storm" => WaterStyle::Storm,
+        "ice" => WaterStyle::Ice,
+        _ => WaterStyle::Tropical,
+    };
+    // (sim x = -UE Y: the upper UE Y is the left)
+    let (left, right) =
+        sea.across.map_or((Real::MIN, Real::MAX), |[lo, hi]| (-crate::math::narrow(hi), -crate::math::narrow(lo)));
     // (with the match's flow, the tide waits at `low` through the intro and starts with GO)
     let held = w.setup.flow && !w.flow.match_started;
     let part = if held { 0.0 } else { part };
@@ -541,7 +567,7 @@ fn sea_at(w: &World, part: Real) -> Option<Water> {
         let tri = crate::math::max(0.0, crate::math::min(tri, 1.0));
         tri * tri * (3.0 - 2.0 * tri)
     };
-    Some(Water { level: low + (high - low) * share, style, age: t as Real + part, risen: 1.0 })
+    Some(Water { level: low + (high - low) * share, style, age: t as Real + part, risen: 1.0, left, right })
 }
 
 /// (the port's own) A stage sea's geysers: one window of `GEYSER_WINDOW` ticks after another from GO, each with one
@@ -816,6 +842,9 @@ pub fn water(w: &World) -> Option<Water> {
 /// How deep `f` is in a flood's water `wa`: 0 with its feet at or over the surface, 1 with its middle under it
 /// (clamped), its feet `body.y - cap_half`, its middle `body.y`.
 pub fn submerged(w: &World, f: FighterId, wa: &Water) -> Real {
+    if !wa.covers(w.fighter(f).body.x) {
+        return 0.0;
+    }
     let half = crate::fighter::body::cap_half(w, f);
     let feet = w.fighter(f).body.y - half;
     if half <= 0.0 { 0.0 } else { crate::math::max(0.0, crate::math::min((wa.level - feet) / half, 1.0)) }
@@ -823,6 +852,9 @@ pub fn submerged(w: &World, f: FighterId, wa: &Water) -> Real {
 
 /// The share of `f`'s capsule under a flood's surface `wa` (0 to 1, feet to top): the lift's and the stroke's depth.
 pub fn immersed(w: &World, f: FighterId, wa: &Water) -> Real {
+    if !wa.covers(w.fighter(f).body.x) {
+        return 0.0;
+    }
     let half = crate::fighter::body::cap_half(w, f);
     let feet = w.fighter(f).body.y - half;
     if half <= 0.0 { 0.0 } else { crate::math::max(0.0, crate::math::min((wa.level - feet) / (2.0 * half), 1.0)) }
@@ -943,17 +975,17 @@ fn flood(w: &mut World) {
         }
         w.fighter_mut(f).body.vy = vy;
     }
-    projectiles_in_water(w, wa.level);
+    projectiles_in_water(w, &wa);
 }
 
 /// Flood on the projectiles: each live one moving free under the surface `level` slows by `WATER_PROJECTILE_DRAG`,
 /// and one with a lifetime of its own running ends `WATER_FIZZLE_TICKS` after it went in at the latest.
-fn projectiles_in_water(w: &mut World, level: Real) {
+fn projectiles_in_water(w: &mut World, wa: &Water) {
     let keep = 1.0 - crate::math::min(WATER_PROJECTILE_DRAG * crate::consts::DT, 1.0);
     let ids: Vec<_> = w.actors.projectiles.ids().collect();
     for id in ids {
         let Some(p) = w.actors.projectiles.get_mut(id) else { continue };
-        if p.dead || p.attached || !p.moving || p.y >= level {
+        if p.dead || p.attached || !p.moving || p.y >= wa.level || !wa.covers(p.x) {
             continue;
         }
         p.vx *= keep;

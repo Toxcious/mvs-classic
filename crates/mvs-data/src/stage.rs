@@ -410,7 +410,7 @@ pub struct BlastBoxCorners {
 
 /// (the port's own) A stage's sea: its surface rises and falls between `low` and `high` (UE Z, cm) over `period`
 /// seconds, a tide that starts at `low` with the match; with no tide (`period` 0, or hazards off) it stays halfway.
-/// `style` is the look the water draws with (`tropical`, `storm`).
+/// `style` is the look the water draws with (`tropical`, `storm`, `ice`).
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StageSea {
@@ -419,6 +419,9 @@ pub struct StageSea {
     #[serde(default)]
     pub period: f64,
     pub style: String,
+    /// Its extent across (UE Y, cm: the lower, then the upper), a pond's; None: the whole width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub across: Option<[f64; 2]>,
     /// Its geysers' vents on the sea floor (UE Y each, cm); none when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vents: Vec<f64>,

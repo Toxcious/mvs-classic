@@ -170,7 +170,8 @@ fn flood_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::flood::Flood
     #[allow(clippy::cast_precision_loss)]
     Some(FloodAt {
         style: match wa.style {
-            WaterStyle::Tropical => FloodStyle::Tropical,
+            // Deviation: the ice pond draws as the tropical water until its own look lands.
+            WaterStyle::Tropical | WaterStyle::Ice => FloodStyle::Tropical,
             WaterStyle::Storm => FloodStyle::Storm,
         },
         level: f64::from(wa.level),

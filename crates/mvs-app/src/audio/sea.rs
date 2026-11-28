@@ -129,6 +129,7 @@ mod tests {
             high: -100.0,
             period: 40.0,
             style: "tropical".to_owned(),
+            across: None,
             vents: vec![1950.0, -1950.0],
         });
         w.data = Arc::new(data);
