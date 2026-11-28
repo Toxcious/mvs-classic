@@ -2015,7 +2015,7 @@ fn place_montage_meshes(r: &mut Rec, w: &World, draws: &FighterDraws, meshes: &M
                 }
                 mv.anim = e.anim;
             }
-            pose_montage_mesh(&r.view, mv, f64::from(e.age), e.looping, clips);
+            pose_montage_mesh(&r.view, mv, f64::from(e.age) * STEP, e.looping, clips);
             continue;
         }
         let name = w.names.str(e.mesh);
@@ -2040,18 +2040,18 @@ fn place_montage_meshes(r: &mut Rec, w: &World, draws: &FighterDraws, meshes: &M
             info.skeleton.is_some().then(|| SocketSkin::new(&info, clips, mesh_clip(clips, data, anim_of(e.anim))));
         let own = own.then_some(matrix);
         let mut mv = MontageView { name: e.mesh, info, mats, bone, matrix, skin, anim: e.anim, own, cs: Vec::new() };
-        pose_montage_mesh(&r.view, &mut mv, f64::from(e.age), e.looping, clips);
+        pose_montage_mesh(&r.view, &mut mv, f64::from(e.age) * STEP, e.looping, clips);
         r.montage.push(mv);
     }
 }
 
-/// The tick's pose of a montage mesh (poseMontageMesh at the entry's age) and, for a pawn without a mirror node, its
-/// holder's matrix (ownBoneLocal facing left: the attach parent follows a turn, the offset stays the spawn's).
+/// The tick's pose of a montage mesh (poseMontageMesh at the entry's age, seconds) and, for a pawn without a mirror
+/// node, its holder's matrix (ownBoneLocal facing left: the attach parent follows a turn, the offset stays the spawn's).
 // Unverified: B of ownBoneLocal is the bone's world matrix of the tick's pose; a bone object of the view holds the pose
 // its last frame drew.
 fn pose_montage_mesh(view: &CharView, mv: &mut MontageView, age: f64, looped: bool, clips: &mut Clips) {
     if let Some(sk) = &mut mv.skin {
-        sk.pose_at(clips, age * STEP, looped);
+        sk.pose_at(clips, age, looped);
     }
     // (a bone the view lacks: the holder hangs on the model, whose matrix is then B)
     if let Some(rel) = mv.own {
