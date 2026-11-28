@@ -2744,8 +2744,11 @@ impl MatchLoop {
             }
             None => self.cam.camera(alpha),
         };
-        if let Some(k) = &mut self.keep {
-            k.note_dist(self.cam.game_pov.pos[0].abs());
+        if let (Some(k), Some(r)) = (&mut self.keep, &self.recorder) {
+            // (the game's view as drawn, the director's frame limit; its lens's fields from the projection's scale)
+            let (pivot, dist) = mvs_view::free_cam::pivot_of(&self.cam.game_pov);
+            let m = &camera.view_to_clip;
+            k.note_view(r.ticks(), mvs_view::director::GameView { pivot, dist }, [1.0 / m[0][0], 1.0 / m[1][1]]);
         }
         self.poser.set_camera(self.cam.rig.root, self.cam.rig.pov.up);
         self.poser.present(&self.world, alpha, &mut self.fighters, &mut self.actors);
@@ -2912,10 +2915,22 @@ impl MatchLoop {
             };
             match covered {
                 Some(p) => mvs_ui::hud::catch_up::draw(size, TOP_LAYER - 5, p, &mut u.hud_fonts, &mut s.list),
-                // (the port's own) the KO cam's re-run has no HUD
-                // (H1 UI: tag here) the KO CAM tag and the skip hint, over the re-run
-                None if self.highlight.is_some() => {}
-                None => u.hud.draw(&frame, &mut u.hud_fonts, &mut s.list),
+                // (the port's own) the KO cam's re-run has no HUD: its tag and its skip hint instead
+                None => match &self.highlight {
+                    Some(h) => {
+                        let t = self.real - h.began;
+                        mvs_ui::hud::highlight::draw_ko_cam_tag(size, TOP_LAYER - 5, t, &mut u.hud_fonts, &mut s.list);
+                        mvs_ui::hud::highlight::draw_skip_hint(
+                            size,
+                            TOP_LAYER - 5,
+                            t,
+                            None,
+                            &mut u.hud_fonts,
+                            &mut s.list,
+                        );
+                    }
+                    None => u.hud.draw(&frame, &mut u.hud_fonts, &mut s.list),
+                },
             }
             // (the port's own) an online match's away plates and "Reconnecting...", over the HUD
             if let Ticks::Online(o) = &self.ticks
@@ -3386,7 +3401,11 @@ impl MatchLoop {
             return Ok(());
         };
         let t0 = Instant::now();
-        let dist = keep.win().and_then(|w| keep.dist(w.tick.saturating_sub(SLOW_BEFORE + LEAD))).unwrap_or(0.0);
+        // (the game camera's distance at the shown part's start; where the keep holds none, the one drawn last)
+        let dist = keep
+            .win()
+            .and_then(|w| keep.view(w.tick.saturating_sub(SLOW_BEFORE + LEAD)))
+            .map_or_else(|| mvs_view::free_cam::pivot_of(&self.cam.game_pov).1, |v| v.dist);
         let r = match crate::highlight::show::prepare(&file, &keep, dist) {
             Ok(r) => r,
             Err(why) => {
@@ -3507,8 +3526,8 @@ impl MatchLoop {
     /// (the port's own) One tick of the KO cam's re-run: the playback's step (its bots think again, its hashes are
     /// compared), then the views, the scenery, the effects and the camera as `present_tick` does them. Not the HUD's
     /// observe, the rumble, the sound, the end's events (`event`) or the recorder: the re-run is a picture.
-    // Deviation: the re-run is muted (no MatchAudio tick, its effects' sounds dropped); the music and the level's
-    // ambience play on.
+    // Deviation: the re-run is muted (no MatchAudio tick, its effects' sounds dropped); the match's sound is left as
+    // its end set it (the music's PreTravel transition goes on; no listener or ambience update).
     fn highlight_tick(&mut self, sh: &mut Shell) -> Result<()> {
         let Some(h) = &mut self.highlight else { return Ok(()) };
         h.playback.tick(&mut self.world, &mut self.bots, &mut self.inputs);

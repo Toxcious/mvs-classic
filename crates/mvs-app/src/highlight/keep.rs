@@ -3,11 +3,13 @@
 //! fighter its ring-out took (none on a time up or a win between ticks).
 //!
 //! The ring is the rollback ring's way (`mvs_sim::snapshot`): slots made once by cloning, each save a
-//! `clone_from` into its slot, which reuses the slot's allocations. It is its own here because a save copies from
+//! `clone_from` into its slot, which reuses the World's allocations (the bots are cloned anew: `BtBot` and an
+//! Expert have no `clone_from` of their own). It is its own here because a save copies from
 //! the match's World and bots where they live, not from a value of the slot's type.
 
 use mvs_sim::ai::bt::BtBot;
 use mvs_sim::{Event, World};
+use mvs_view::director::GameView;
 
 /// The ticks between two saves (one a second).
 pub const EVERY: u32 = 60;
@@ -15,8 +17,8 @@ pub const EVERY: u32 = 60;
 pub const SLOTS: usize = 6;
 /// The most ticks a save slips past its due tick while an Expert bot's job is away (then it waits for the job).
 pub const SLIP: u32 = 120;
-/// The ticks of the camera's distance kept (past the shown part's lead-in).
-const DISTS: usize = 256;
+/// The ticks of the game camera's view kept (past the shown part's lead-in and its end).
+const VIEWS: usize = 256;
 
 /// A match's state after a tick: the ticks stepped, the World, its bots.
 #[derive(Clone, Debug)]
@@ -49,8 +51,12 @@ pub struct Keep {
     /// The tick the next save is due from, and the saves' count (a save's slot is its count modulo SLOTS).
     due: u32,
     made: usize,
-    /// The game camera's distance from the fight plane as last drawn, by tick modulo DISTS, up to the win.
-    dists: Vec<f64>,
+    /// The game camera's view as last drawn after a tick, by tick modulo VIEWS, up to the win.
+    views: Vec<Option<GameView>>,
+    /// The tangents of the game lens's half fields of view (horizontal, vertical) as last drawn.
+    tan_half: [f64; 2],
+    /// The ticks stepped at the last `note_view` (the views' clock: it runs past the win).
+    ticks_drawn: u32,
     /// The saves made and the time they took, s (the cost's measure).
     pub saves: u32,
     pub save_s: f64,
@@ -103,24 +109,41 @@ impl Keep {
         self.win
     }
 
-    /// The game camera's distance from the fight plane, cm, as drawn after the last tick stepped.
-    pub fn note_dist(&mut self, dist: f64) {
-        if self.win.is_some() {
+    /// The game camera's view as drawn after `ticks` ticks stepped, and its lens's half-field tangents. Noted past
+    /// the win too (the shown part runs on after it), for half of VIEWS.
+    pub fn note_view(&mut self, ticks: u32, view: GameView, tan_half: [f64; 2]) {
+        if self.win.is_some_and(|w| ticks >= w.tick + VIEWS as u32 / 2) {
             return;
         }
-        if self.dists.is_empty() {
-            self.dists = vec![f64::NAN; DISTS];
+        if self.views.is_empty() {
+            self.views = vec![None; VIEWS];
         }
-        self.dists[self.ticks as usize % DISTS] = dist;
+        // (a frame that stepped several ticks drew only the last: the ticks between take its view, so no slot keeps
+        // one from VIEWS ticks before)
+        let from = if self.ticks_drawn == 0 {
+            ticks
+        } else {
+            (self.ticks_drawn + 1).max(ticks.saturating_sub(VIEWS as u32 - 1))
+        };
+        for t in from..=ticks {
+            self.views[t as usize % VIEWS] = Some(view);
+        }
+        self.ticks_drawn = self.ticks_drawn.max(ticks);
+        self.tan_half = tan_half;
     }
 
-    /// The game camera's distance drawn after `tick` ticks, while the keep still holds it.
-    pub fn dist(&self, tick: u32) -> Option<f64> {
-        let back = self.ticks.checked_sub(tick)?;
-        if back as usize >= DISTS {
+    /// The game camera's view drawn after `tick` ticks, while the keep still holds it.
+    pub fn view(&self, tick: u32) -> Option<GameView> {
+        let back = self.ticks_drawn.checked_sub(tick)?;
+        if back as usize >= VIEWS {
             return None;
         }
-        self.dists.get(tick as usize % DISTS).copied().filter(|d| d.is_finite())
+        self.views.get(tick as usize % VIEWS).copied().flatten()
+    }
+
+    /// The tangents of the game lens's half fields of view (0 where none was noted).
+    pub fn tan_half(&self) -> [f64; 2] {
+        self.tan_half
     }
 
     /// The latest kept state at or before `tick`, else the earliest kept.

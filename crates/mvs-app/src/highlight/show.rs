@@ -8,7 +8,7 @@
 
 use mvs_sim::World;
 use mvs_sim::ai::bt::BtBot;
-use mvs_view::director::{DirectorKey, DirectorPath};
+use mvs_view::director::{DirectorKey, DirectorPath, GameView};
 
 use super::keep::Keep;
 use crate::replay::file::ReplayFile;
@@ -34,18 +34,6 @@ pub struct Rerun {
     pub start: u32,
     pub ko: u32,
     pub end: u32,
-}
-
-impl Rerun {
-    /// The speed of the next tick of the re-run.
-    pub fn speed(&self) -> f64 {
-        speed(self.playback.ticks(), self.ko)
-    }
-
-    /// The re-run is over (its last tick shown).
-    pub fn done(&self) -> bool {
-        self.playback.ticks() >= self.end
-    }
 }
 
 /// The speed of the tick stepped from `next` ticks, the winning step ending at `ko`.
@@ -143,7 +131,11 @@ pub fn prepare(file: &ReplayFile, keep: &Keep, game_dist: f64) -> Result<Rerun, 
         return Err("the re-run ended before the ring-out".to_owned());
     };
     let ko = (win.tick - start) as usize;
-    let path = path_of(&frames, ko, victim, hitter, game_dist).ok_or("the ring-out's fighter has no place")?;
+    // (frames[i] is the World after start + i ticks: the game camera drew that tick's view)
+    let views: Vec<_> = (0..frames.len()).map(|i| keep.view(start + i as u32)).collect();
+    let mut path =
+        path_of(&frames, &views, ko, victim, hitter, game_dist).ok_or("the ring-out's fighter has no place")?;
+    path.tan_half = keep.tan_half();
     let playback = Playback::at(file.clone(), start, &world, &bots);
     Ok(Rerun { playback, world, bots, path, start, ko: win.tick, end })
 }
@@ -151,7 +143,14 @@ pub fn prepare(file: &ReplayFile, keep: &Keep, game_dist: f64) -> Result<Rerun, 
 /// The director's path from the dry run's frames (`ko` the winning step's): the victim's place each tick, the
 /// hitter's (the fighter of the last ComboCounts on the victim up to the ring-out, else its most recent attacker the
 /// tick before it), the blast point (the victim's place at the ring-out).
-fn path_of(frames: &[Seen], ko: usize, victim: i32, hitter: Option<i32>, game_dist: f64) -> Option<DirectorPath> {
+fn path_of(
+    frames: &[Seen],
+    views: &[Option<GameView>],
+    ko: usize,
+    victim: i32,
+    hitter: Option<i32>,
+    game_dist: f64,
+) -> Option<DirectorPath> {
     let v = usize::try_from(victim).ok()?;
     let at_ko = frames.get(ko)?;
     let before = frames.get(ko.saturating_sub(1))?;
@@ -159,10 +158,10 @@ fn path_of(frames: &[Seen], ko: usize, victim: i32, hitter: Option<i32>, game_di
     let h = hitter.and_then(|h| usize::try_from(h).ok());
     let blast = at_ko.places.get(v).copied().flatten()?;
     let mut keys = Vec::with_capacity(frames.len());
-    for s in frames {
+    for (s, &view) in frames.iter().zip(views) {
         let Some(victim) = s.places.get(v).copied().flatten() else { continue };
         let hitter = h.and_then(|h| s.places.get(h).copied().flatten());
-        keys.push(DirectorKey { tick: s.tick, hitter, victim });
+        keys.push(DirectorKey { tick: s.tick, hitter, victim, view });
     }
-    Some(DirectorPath { keys, ko_tick: at_ko.tick, blast, game_dist })
+    Some(DirectorPath { keys, ko_tick: at_ko.tick, blast, game_dist, tan_half: [0.0; 2] })
 }

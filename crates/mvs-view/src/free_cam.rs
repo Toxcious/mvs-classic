@@ -147,7 +147,7 @@ impl FreeCam {
 }
 
 /// The point of the stage's plane (UE X = 0) the game's lens looks at and the lens's distance from it.
-fn pivot_of(pov: &Pov) -> ([f64; 3], f64) {
+pub fn pivot_of(pov: &Pov) -> ([f64; 3], f64) {
     let f = pov.front;
     let d = if f[0] < -0.05 { -pov.pos[0] / f[0] } else { FALLBACK_DIST };
     let d = if d > 1.0 { d } else { FALLBACK_DIST };
