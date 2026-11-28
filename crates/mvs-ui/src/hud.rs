@@ -392,6 +392,9 @@ pub(crate) struct Texts {
     /// The Down modifier as UI_InputLabel writes it (the switch @768: Format("{modifier} + ") of the Down text,
     /// upper-cased).
     pub(crate) down_prefix: String,
+    /// The Neutral modifier as UI_InputLabel writes it (Format("{modifier} + ") of the Neutral text @830,
+    /// upper-cased): Taz's cloud label.
+    neutral_prefix: String,
     /// Buff_TurnEnemyAwayOnHit SharpenVisuals @1118.
     turn_attack: String,
     /// Buff_AllyTornadoed's Pop Text Params default (its text).
@@ -442,6 +445,9 @@ impl Texts {
             down_prefix: t("7F1D1BC742809C58145B67995339C8CA")
                 .replace("{modifier}", &t("9FDC516D47362F6A29B7B4A7165B093D"))
                 .to_uppercase(),
+            neutral_prefix: t("7F1D1BC742809C58145B67995339C8CA")
+                .replace("{modifier}", &t("0DF6CDB94285A1F8D39A3A83C742B63A"))
+                .to_uppercase(),
             turn_attack: t("1ED294654DF10DA7E21083920ED3ACEB"),
             reflect: t("43B0EB124D3E7ACB549E2BA4641AD045"),
             cheese_damage: t("07DD8CEB405E51012D83F59BCC90C331"),
@@ -452,6 +458,11 @@ impl Texts {
             enraged: text.get("", "13E6807641BB9335474E83BB40D9FF6F").unwrap_or("Enraged").to_string(),
         }
     }
+}
+
+/// The key of Buff_C015_TeamFightCloud's UILabels widget by Taz and mate (`n`: Taz's id x 16 + the mate's).
+fn cloud_label(n: i64) -> i64 {
+    -5001 - n
 }
 
 /// What the HUD last sent a fighter's widgets (FighterHud.sent).
@@ -1487,6 +1498,43 @@ impl Hud {
         }
     }
 
+    /// Buff_C015_TeamFightCloud CreateUIPopUp / RemoveUIPopUp and OnDogpileEndMulticast's Exit (the sim's CloudLabel
+    /// events, `chars/taz/perks_cloud.rs`): a locally controlled mate's label, made by UI_Functions PopInputLabel only
+    /// for a pawn that is no bot's (@213-372). Action 0 (NormalAttack), Modifier 1 (Neutral: the modifier text
+    /// "NEUTRAL + "), an empty Label, the mate's PlayerIndex, Tint (0.68, 0.8, 0.85, 1), KeyFontInfo
+    /// NormsCond-ExtraBoldItalic 16, SizeIconSize 60 x 60; positioning Lifetime 0, Location (0, -20, 300),
+    /// Justification 1, space 3, attached to the mate. On: a new widget (SetVisibility(Visible), Enter); off: Exit,
+    /// with `hide` RemoveUIPopUp's SetVisibility(Hidden) first, so its ExitAnim stands still and the widget is never
+    /// seen again (dropped at once, `hide_for`); without (OnDogpileEndMulticast) the ExitAnim plays. One widget per
+    /// Taz and mate (the perk buff's UILabels map, keyed by the mate).
+    fn cloud_label(&mut self, w: &World, fighter: Fid, owner: Fid, on: bool, hide: bool, real: f64) {
+        let Some(k) = self.k_of(fighter) else { return };
+        if !self.broker(k).is_some_and(|b| b.is_local && !b.is_bot) {
+            return;
+        }
+        let key = cloud_label(i64::from(owner) * 16 + i64::from(fighter));
+        if on {
+            let map = common::PlayerMap::of(&self.setup);
+            let pawn = w.by_id(fighter).and_then(|f| map.index(w, f)).unwrap_or(usize::MAX);
+            let p = LabelParams {
+                action: 0,
+                location: [0.0, -20.0, 300.0],
+                label: String::new(),
+                text_size: 16.0,
+                attach: Some(k),
+                player: pawn,
+                icon_size: 60.0,
+                custom_icon: None,
+                modifier: self.texts.neutral_prefix.clone(),
+            };
+            self.inputs.show_for(key, p, real, &mut self.order, &self.res.labels);
+        } else if hide {
+            self.inputs.hide_for(key);
+        } else {
+            self.inputs.exit(key, real);
+        }
+    }
+
     /// The HUD's cases of a World event.
     fn event(&mut self, w: &World, e: &Event, now: f64, real: f64) {
         match e {
@@ -1534,6 +1582,9 @@ impl Hud {
                 if !*actor && self.item_ui_for(*fighter, 2, 0) {
                     self.inputs.exit(i64::from(*item), real);
                 }
+            }
+            Event::CloudLabel { fighter, owner, on, hide } => {
+                self.cloud_label(w, *fighter, *owner, *on, hide.unwrap_or(false), real);
             }
             Event::TeamScore { team, score, is_leader, tied } => {
                 // (the stock rule has no score to show: the lives are the Stocks event's)
@@ -2259,6 +2310,71 @@ mod tests {
         assert_eq!(t.teleport, "Teleport");
         assert_eq!(t.solve_mystery, "Solve the Mystery!");
         assert_eq!(t.down_prefix, "DOWN + ");
+        assert_eq!(t.neutral_prefix, "NEUTRAL + ");
+    }
+
+    /// Taz's TeamFightCloud label (a 2v2: Taz 0 with the perk, his mate 2 walks into his up special's cloud, then
+    /// presses a neutral attack): "NEUTRAL + " and the attack's key over a human mate while he is in the cloud, gone
+    /// at his press; none over a bot mate (needs the dev store).
+    #[test]
+    fn tazs_cloud_shows_its_mate_the_neutral_attack() {
+        use mvs_sim::InputState;
+        use mvs_sim::setup::{MatchPlayer, MatchSetup, TeamStyle};
+        let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else { return };
+        let (Ok(text), Ok(bundle)) = (GameText::load(&store), Bundle::load(&store, "hud")) else { return };
+        for bot in [false, true] {
+            let player = |c: &str, perks: &[&str]| MatchPlayer {
+                character: Some(c.to_owned()),
+                perks: perks.iter().map(|p| (*p).to_owned()).collect(),
+                ..MatchPlayer::default()
+            };
+            let ms = MatchSetup {
+                team_style: TeamStyle::TwoVsTwo,
+                players: vec![
+                    player("taz", &["Perk_C015_TeamFightCloud"]),
+                    player("shaggy", &[]),
+                    player("taz", &[]),
+                    player("shaggy", &[]),
+                ],
+                ..MatchSetup::default()
+            };
+            let Some(mut h) = mvs_sim_trace::harness::fresh(&ms, 1) else { return };
+            let s = setup(2, &[0, 1, 0, 1], &[false, false, bot, false]);
+            let mut hud = Hud::new(&bundle, &text, &h.w, &s).expect("the HUD");
+            let i = InputState::default;
+            let phases = [
+                (10, i(), i()),
+                (1, InputState { y: 1.0, special: true, ..i() }, InputState { x: 1.0, ..i() }),
+                (11, i(), InputState { x: 1.0, ..i() }),
+                (26, i(), i()),
+                (1, i(), InputState { attack: true, ..i() }),
+            ];
+            let mut seen = Vec::new();
+            let mut t = 1.0;
+            for (n, a, b) in phases {
+                for _ in 0..n {
+                    h.step(&[a, i(), b, i()]);
+                    let ev = std::mem::take(&mut h.w.events);
+                    t += 1.0 / 60.0;
+                    hud.observe(&h.w, &ev, t, t);
+                    let mods: Vec<String> = hud
+                        .inputs
+                        .labels()
+                        .map(|l| l.t.widget(l.t.find_in(l.t.find("UI_InputLabel"), "modifierLabel")).text.clone())
+                        .collect();
+                    seen.push(mods);
+                }
+            }
+            // (the cloud is up with the mate in it at tick 45; his press is the last step)
+            let before = &seen[seen.len() - 2];
+            let after = seen.last().expect("a step");
+            if bot {
+                assert!(before.is_empty(), "no label over a bot");
+            } else {
+                assert_eq!(before, &vec!["NEUTRAL + ".to_owned()]);
+            }
+            assert!(after.is_empty(), "the press takes the label off");
+        }
     }
 
     /// A Waves run's words: the counter with and without a target, the clock with hundredths against the clock.
