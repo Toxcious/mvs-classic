@@ -154,6 +154,10 @@ pub const FRAME_RATE_NONE: &str = "Display Rate";
 pub const FRAME_RATE_UNLIMITED: &str = "Unlimited";
 pub const FRAME_RATE_TOOLTIP: &str = "Set the most frames drawn per second. Display Rate draws one for every refresh \
      of your display. A limit above your display's refresh, or Unlimited, does not wait for the display and may tear.";
+/// The Graphics page's Weather Effects row (the port's own weather over a match): its label and tooltip.
+pub const WEATHER_EFFECTS_LABEL: &str = "Weather Effects";
+pub const WEATHER_EFFECTS_TOOLTIP: &str = "Draw the weather picked for a stage over its matches. Off, every stage \
+     is drawn as it is.";
 
 /// The name of your own record in a match without usernames (the command-line match; the oracle's harness names it
 /// so).

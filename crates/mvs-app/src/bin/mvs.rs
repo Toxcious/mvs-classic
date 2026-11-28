@@ -16,6 +16,8 @@
 //!   [--free-cam [<yaw>,<pitch>,<zoom>]]   (dev: the free camera, see docs/development.md)
 //!   [--test-3d]   (dev: with `--play` too: the 3D movement feel test, see docs/development.md)
 //!   [--swim-test <key>[,<key>]]   (dev: a Flood match of these fighters with scripted inputs, to picture the swim pose)
+//!   [--weather <pick>]   (dev: with `--play` too: every match, a replay's too, takes this weather pick: default,
+//!   sunny, sunset, night, rain, thunder, snow or random)
 //!   [--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]
 //!   [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>]
 //!   [--online-desync-at <tick>] [--feed <trace match>]]
@@ -64,7 +66,7 @@ mvs --play --store <dir> [--data <dir>] [--size 1920x1080] [--full-screen] [--ad
 mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter <text>] [--seed <n>] [--no-ui] \
 [--replay <trace match> [--trace-out <file>]] [--real-pace] [--shot <tick>[,..]] [--out <dir>] [--throttle <rate>] \
 [--bench <secs>] [--stage <key>] [--stage-layout <file>] [--bots <level>] [--shot-results <secs>] [--no-audio] [--input-script <jsonl>] [--menu-tape <out>] [--shot-frames <frame>[,..]] \
-[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
+[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--weather <pick>]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
 [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>] \
 [--online-desync-at <tick>] [--feed <trace match>]]
 \n[--queue-fake [--queue-bots <s>] [--queue-start <s>] [--queue-vote-no] [--queue-path <pm.path json>]]\n\
@@ -147,6 +149,8 @@ struct Args {
     /// whose inputs are scripted (`mvs_app::swim_test`), to picture the swim pose; with `--wheel` the water is the
     /// wheel's (`--wheel-pool Chaos_Flood`: a longer window).
     swim_test: Option<Vec<String>>,
+    /// (the port's own, dev) `--weather <pick>`: every match of the run takes this weather pick.
+    weather: Option<mvs_protocol::weather::Weather>,
 }
 
 /// The flags of a test or scripted run: one of them mutes the device unless `--sound` is given, so a run the agents
@@ -265,6 +269,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         free_cam: None,
         test_3d: false,
         swim_test: None,
+        weather: None,
     };
     let (mut mute, mut sound, mut test, mut back, mut front) = (false, false, false, false, false);
     let (mut audio_tape, mut results_press) = (None, None);
@@ -366,6 +371,11 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                 a.wheel_pool = Some(keys);
             }
             "--test-3d" => a.test_3d = true,
+            "--weather" => {
+                let v = it.next().ok_or("--weather: no value")?;
+                let pick = mvs_protocol::weather::Weather::ALL.into_iter().find(|w| w.id() == v);
+                a.weather = Some(pick.ok_or_else(|| format!("--weather: {v} is no weather pick"))?);
+            }
             "--free-cam" => {
                 // (a start orbit follows when the next word is numbers)
                 let orbit = it.next_if(|v| v.starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '.'));
@@ -600,6 +610,7 @@ fn run(a: Args) -> mvs_app::Result<()> {
     let mut shell = Shell::new(&a.shell)?;
     shell.free_cam = a.free_cam;
     shell.test_3d = a.test_3d;
+    shell.weather = a.weather;
     shell.wheel = a.wheel.then(|| mvs_app::wheel::switch_rule(a.wheel_seconds, a.wheel_pool.clone()));
     if a.load_bench {
         return mvs_app::load_bench::run(&mut shell);

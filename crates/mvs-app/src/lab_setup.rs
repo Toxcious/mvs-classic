@@ -487,6 +487,11 @@ pub fn start_of(shell: &Shell, config: &LabConfig, rolled: &LabRoll) -> MatchSta
         .collect();
     let map = (!config.selected_map.is_empty()).then(|| config.selected_map.clone());
     let mut start = MatchStart::new(setup, MatchKind::Lab { carry: None }, 0);
+    // (the port's own) the weather picked for the Lab's stage (a restart's start is made here again: the same pick)
+    if let Some(ui) = &shell.ui {
+        let stage = crate::run::start_stage_key(&ui.menu, map.as_deref());
+        start.weather = crate::weather::pick_of(&start.kind, &shell.settings.weather, &stage);
+    }
     start.map = map;
     start.me = me;
     start.usernames = usernames;

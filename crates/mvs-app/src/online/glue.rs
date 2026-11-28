@@ -516,6 +516,7 @@ pub fn match_start_of(
     start.me = s.slot as usize;
     start.usernames.clone_from(&s.usernames);
     start.map = (!s.map.is_empty()).then(|| s.map.clone());
+    // (the port's own) start.weather: the start message's pick for the map, once it carries one (MatchStartMsg)
     Some(start)
 }
 

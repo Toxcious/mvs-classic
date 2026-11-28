@@ -43,6 +43,7 @@ pub mod tape;
 pub mod tutorial;
 pub mod update;
 pub mod waves;
+pub mod weather;
 pub mod wheel;
 
 #[derive(Debug, thiserror::Error)]

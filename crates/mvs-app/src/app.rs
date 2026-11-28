@@ -135,6 +135,8 @@ pub struct Shell {
     /// (the port's own, dev) `--test-3d`: the local matches run the 3D feel test (`mvs_sim::world::depth3d`), Q / E
     /// or L3 with the left stick's up and down to strafe.
     pub test_3d: bool,
+    /// (the port's own, dev) `--weather <pick>`: every match of the run takes this weather pick, a replay's too.
+    pub weather: Option<mvs_protocol::weather::Weather>,
     want_ui: bool,
     want_audio: bool,
     audio_backend: Backend,
@@ -197,6 +199,7 @@ impl Shell {
             wheel: None,
             free_cam: None,
             test_3d: false,
+            weather: None,
             want_ui: o.ui,
             want_audio: o.audio,
             audio_backend: if o.audio_offline { Backend::Offline } else { Backend::Wasapi },
@@ -433,6 +436,9 @@ pub struct MatchStart {
     pub lab_ahead: Option<Box<crate::lab_host::LabAhead>>,
     /// (the port's own, dev) A custom stage's layout over `stage`, its base: `--stage-layout`.
     pub layout: Option<Arc<mvs_stage::Layout>>,
+    /// (the port's own) The weather picked for the match's stage (`crate::weather::pick_of`): a picture only, never
+    /// in `setup` (the sim, the prepared parts' key and the trace headers never see it).
+    pub weather: mvs_protocol::weather::Weather,
 }
 
 impl MatchStart {
@@ -450,6 +456,7 @@ impl MatchStart {
             prepared: None,
             lab_ahead: None,
             layout: None,
+            weather: mvs_protocol::weather::Weather::Default,
         }
     }
 

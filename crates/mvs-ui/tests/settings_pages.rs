@@ -110,6 +110,30 @@ fn the_panel_builds_its_graphics_page_and_writes_the_picks() {
     assert_eq!(e.prefs.graphics.anti_aliasing_quality, 1);
     assert_eq!(e.prefs.graphics.texture_quality, 1);
     assert!(e.prefs.graphics.resolution_quality < 100.0 && e.prefs.graphics.resolution_quality >= 10.0);
+    // (the port's own) Weather Effects: under Show Framerate, shown on, its clicks write the switch off and on again,
+    // and a page built on the switch off shows it off
+    let fps = s.view.tree().find_in(g, "UI_ToggleFramerate");
+    let rows = &s.view.tree().widget(s.view.tree().widget(fps).parent.unwrap()).children;
+    let at = rows.iter().position(|&c| c == fps).unwrap();
+    let weather = rows[at + 1];
+    assert_eq!(s.view.tree().widget(weather).name, "UI_ToggleWeatherEffects");
+    let on = |s: &mut MenuScreen, e: &mut Env| {
+        s.with_cx(&mut e.run(), |cx| cx.visit::<ToggleSwitch, _>(weather, |t, _| t.is_on)).unwrap()
+    };
+    assert!(on(&mut s, &mut e) && e.prefs.weather.effects);
+    s.with_cx(&mut e.run(), |cx| click_toggle(cx, weather));
+    assert!(!on(&mut s, &mut e) && !e.prefs.weather.effects);
+    s.with_cx(&mut e.run(), |cx| click_toggle(cx, weather));
+    assert!(on(&mut s, &mut e) && e.prefs.weather.effects);
+    e.prefs.weather.effects = false;
+    let mut s = e.screen();
+    let g = s.with_cx(&mut e.run(), |cx| {
+        let w = MenuView::create(cx, "UI_PreferencesGraphicsRework");
+        MenuView::add_to_viewport(cx, w, 0);
+        w
+    });
+    let weather = s.view.tree().find_in(g, "UI_ToggleWeatherEffects");
+    assert!(!s.with_cx(&mut e.run(), |cx| cx.visit::<ToggleSwitch, _>(weather, |t, _| t.is_on)).unwrap());
 }
 
 #[test]

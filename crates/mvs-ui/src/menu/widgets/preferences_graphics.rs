@@ -3,7 +3,7 @@
 //!
 //! The window's rows (mode, resolution, display) show when the program has a window to give (`MenuSink::displays`);
 //! Resolution Scale and Anti-aliasing (at once: the app diffs `Settings` each frame), Texture Quality (the level's
-//! anisotropy), Character Occlusion (the next match) and Show Framerate (at once).
+//! anisotropy), Character Occlusion (the next match), Show Framerate and the port's own Weather Effects (at once).
 // Deviation: the rows the port cannot honour are not shown (Vertical Sync, One Frame Thread Lag, Quality Presets,
 // Material, Visual FX and Shadow Quality, Constrain Mouse Cursor, Autodetect), nor a section header whose rows are
 // all gone; the exclusive full screen is not a window-mode item (platform.rs set_window_mode).
@@ -100,6 +100,7 @@ const H_OCCLUSION: u32 = 7;
 const H_FPS: u32 = 8;
 const H_FRAME_RATE: u32 = 9;
 const H_SCROLL: u32 = 10;
+const H_WEATHER: u32 = 11;
 
 /// A drop menu item (a UI_ButtonParams: label and id).
 fn item(label: &str, id: &str) -> Value {
@@ -117,6 +118,8 @@ pub struct PreferencesGraphics {
     window: Option<WindowInfo>,
     displays: Vec<DisplayInfo>,
     frame_rate: Option<WidgetId>,
+    /// The port's own Weather Effects row.
+    weather: Option<WidgetId>,
 }
 
 impl PreferencesGraphics {
@@ -160,6 +163,9 @@ impl PreferencesGraphics {
         }
         if let Some(f) = self.frame_rate {
             list.extend(cx.visit::<DropMenu, _>(f, |_, cx| DropMenu::interactors(cx)).unwrap_or_default());
+        }
+        if let Some(w) = self.weather {
+            list.push(cx.view.tree().find_in(w, "UI_Interactor"));
         }
         list
     }
@@ -310,6 +316,40 @@ impl PreferencesGraphics {
         self.frame_rate = Some(w);
     }
 
+    /// The Weather Effects row: a UI_ToggleSwitchRework under Show Framerate, its props and slot that row's but for
+    /// its label and tooltip.
+    // Deviation: the row and its text are the port's own (the build has no weather).
+    fn add_weather_row(&mut self, cx: &mut Cx<'_>) {
+        let like = find(cx, "UI_ToggleFramerate");
+        let w = MenuView::create(cx, "UI_ToggleSwitchRework");
+        let props = cx.view.tree().props(like).clone();
+        if let Value::Object(m) = props {
+            for (k, v) in m {
+                cx.view.tree_mut().set_prop(w, &k, v);
+            }
+        }
+        let t = cx.view.tree_mut();
+        t.set_prop(w, "LabelText", json!({ "CultureInvariantString": custom_text::WEATHER_EFFECTS_LABEL }));
+        t.set_prop(w, "Tooltip", json!({ "CultureInvariantString": custom_text::WEATHER_EFFECTS_TOOLTIP }));
+        let (pad, h, v, fill) = {
+            let l = cx.view.tree().widget(like);
+            (l.pad, l.h_align, l.v_align, l.fill)
+        };
+        let x = wd(cx, w);
+        x.name = "UI_ToggleWeatherEffects".to_string();
+        x.pad = pad;
+        x.h_align = h;
+        x.v_align = v;
+        x.fill = fill;
+        if let Some(parent) = cx.view.tree().widget(like).parent {
+            let idx = cx.view.tree().widget(parent).children.iter().position(|&c| c == like);
+            MenuView::add_child(cx, parent, w, idx.map(|i| i + 1));
+        }
+        let me = cx.w;
+        cx.visit::<ToggleSwitch, _>(w, |t, _| t.on_toggle_changed.add(Handler { owner: me, id: H_WEATHER }));
+        self.weather = Some(w);
+    }
+
     /// SetupScrolling @35538.
     fn setup_scrolling(&mut self, cx: &mut Cx<'_>) {
         let sb = Self::scrollbox(cx);
@@ -341,6 +381,10 @@ impl PreferencesGraphics {
         // @11866 Character Occlusion shows the inverse of the preference; @12297 ui-showFPS
         Self::toggle(cx, "UI_ToggleCharacterOcclusion", |t, cx| t.set_on(cx, !g.skip_character_occlusion_sorting));
         Self::toggle(cx, "UI_ToggleFramerate", |t, cx| t.set_on(cx, g.show_fps));
+        if let Some(w) = self.weather {
+            let on = cx.prefs.weather.effects;
+            cx.visit::<ToggleSwitch, _>(w, |t, cx| t.set_on(cx, on));
+        }
         self.initialized = true;
     }
 
@@ -450,6 +494,7 @@ impl Controller for PreferencesGraphics {
         cx.view.tree_mut().set_prop(mode, "Items", Value::Array(items));
         cx.visit::<DropMenu, _>(mode, |m, cx| m.initialize(cx));
         self.add_frame_rate_row(cx);
+        self.add_weather_row(cx);
         self.setup_scrolling(cx);
         let me = cx.w;
         for (name, id) in [
@@ -510,6 +555,11 @@ impl Controller for PreferencesGraphics {
             (H_FPS, _) => {
                 let Some(&on) = arg.downcast_ref::<bool>() else { return };
                 cx.prefs.graphics.show_fps = on;
+                self.changed(cx);
+            }
+            (H_WEATHER, _) => {
+                let Some(&on) = arg.downcast_ref::<bool>() else { return };
+                cx.prefs.weather.effects = on;
                 self.changed(cx);
             }
             // OnScroll @35744: the page's context only

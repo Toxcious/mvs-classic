@@ -999,12 +999,13 @@ impl MenuHost {
         mine: Option<&mvs_ui::menu::online::NetPick>,
         store: Option<&mvs_store::Store>,
     ) -> Go {
+        let bundle = view.bundle.clone();
         let session = &mut view.session;
         match exit {
             MenuExit::Quit => Go::Quit,
             // (the launcher is a program of its own, open beside the game since its Play)
             MenuExit::Launcher => Go::Quit,
-            MenuExit::Match(m) => Go::Load(Box::new(Self::start_of(session, *m, fighters, roster))),
+            MenuExit::Match(m) => Go::Load(Box::new(Self::start_of(session, *m, fighters, roster, settings, &bundle))),
             MenuExit::PreMatch(start) => Go::PreMatch(start),
             MenuExit::OpenLevel { level, options } => {
                 eprintln!("mvs: menu opens level {level} ({options})");
@@ -1017,6 +1018,8 @@ impl MenuHost {
                         let setup = crate::lab_setup::first_setup(settings, fighters, roster, mine);
                         let usernames = crate::lab_setup::first_usernames(settings, fighters, &setup);
                         let mut start = MatchStart::new(setup, MatchKind::Lab { carry: None }, seed);
+                        let stage = crate::run::start_stage_key(&bundle, None);
+                        start.weather = crate::weather::pick_of(&start.kind, &settings.weather, &stage);
                         start.usernames = usernames;
                         Go::Load(Box::new(start))
                     }
@@ -1045,10 +1048,19 @@ impl MenuHost {
                     // (the taken Local Play match, else the kept lobby's match set-up)
                     _ => {
                         if let Some(started) = session.started.take() {
-                            return Go::Load(Box::new(Self::start_of(session, started.lobby, fighters, roster)));
+                            return Go::Load(Box::new(Self::start_of(
+                                session,
+                                started.lobby,
+                                fighters,
+                                roster,
+                                settings,
+                                &bundle,
+                            )));
                         }
                         if let Some(m) = mvs_ui::menu::lobby::take_start() {
-                            return Go::Load(Box::new(Self::start_of(session, *m, fighters, roster)));
+                            return Go::Load(Box::new(Self::start_of(
+                                session, *m, fighters, roster, settings, &bundle,
+                            )));
                         }
                         eprintln!("mvs: no match for level {level}: back to the main menu");
                         Go::Menu(MenuReturn::default())
@@ -1063,12 +1075,15 @@ impl MenuHost {
     /// the arcade's round when a run is in progress, else the kept custom lobby's (taken from
     /// the session, shown again at the match's end; an arcade round leaves it kept). Each bot is named by the lobby's
     /// bot username (its character's DisplayName, else the lobby's name); an arcade round's bot that has
-    /// a name keeps it.
+    /// a name keeps it. (the port's own) Its weather is the pick kept for the stage its map opens on
+    /// (`crate::weather::pick_of`).
     fn start_of(
         session: &mut mvs_ui::menu::session::Session,
         mut m: mvs_ui::menu::lobby::LobbyMatch,
         fighters: &crate::lab_setup::Fighters,
         roster: &[mvs_ui::bundle::RosterEntry],
+        settings: &mvs_settings::Settings,
+        bundle: &mvs_ui::bundle::Bundle,
     ) -> MatchStart {
         let mut seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1095,7 +1110,10 @@ impl MenuHost {
                 *n = mvs_ui::menu::screens::pre_match::bot_username(fighters, roster, p.character.as_deref(), n);
             }
         }
+        let stage = crate::run::start_stage_key(bundle, m.map.as_deref());
+        let weather = crate::weather::pick_of(&kind, &settings.weather, &stage);
         let mut start = MatchStart::new(m.setup, kind, seed);
+        start.weather = weather;
         start.me = m.me;
         start.usernames = m.usernames;
         start.map = m.map;
@@ -1425,7 +1443,8 @@ mod tests {
         ];
         let mut session = mvs_ui::menu::session::Session::new(mvs_settings::stats::StatsFile::default());
         let m = LobbyMatch { humans: Some(humans), ..LobbyMatch::default() };
-        let start = MenuHost::start_of(&mut session, m, &Default::default(), &[]);
+        let settings = mvs_settings::Settings::default();
+        let start = MenuHost::start_of(&mut session, m, &Default::default(), &[], &settings, &Default::default());
         assert_eq!(
             start.humans,
             Some(vec![(0, DeviceKind::Pad(1), 0), (1, DeviceKind::Kbm, 1), (2, DeviceKind::KbmPad0, 2)])
@@ -1438,13 +1457,17 @@ mod tests {
         use mvs_sim::setup::{MatchMode, WavesVariant};
         let mut session = mvs_ui::menu::session::Session::new(mvs_settings::stats::StatsFile::default());
         session.waves.seed = Some(1234);
+        // (the port's own) the weather kept for the stage the match opens on (no map: the trace stage)
+        let mut settings = mvs_settings::Settings::default();
+        settings.weather.set(mvs_sim_trace::TRACE_STAGE, mvs_protocol::weather::Weather::Snow);
         let mut m = LobbyMatch::default();
         let variant = WavesVariant::Endless;
         m.setup.mode = Some(MatchMode::Waves { variant, cast: vec!["shaggy".into()] });
-        let start = MenuHost::start_of(&mut session, m, &Default::default(), &[]);
+        let start = MenuHost::start_of(&mut session, m, &Default::default(), &[], &settings, &Default::default());
         assert!(matches!(start.kind, MatchKind::Waves { variant: WavesVariant::Endless }));
         assert_eq!(start.seed, 1234);
         assert_eq!(session.waves.seed, None);
+        assert_eq!(start.weather, mvs_protocol::weather::Weather::Snow);
     }
 
     #[test]
@@ -1459,7 +1482,7 @@ mod tests {
         m.setup.players = vec![p("shaggy", false), p("irongiant", true), p("arya", true), p("taz", true)];
         m.usernames = ["Me", "Irongiant", "Arya", "Taz"].map(String::from).to_vec();
         let mut session = mvs_ui::menu::session::Session::new(mvs_settings::stats::StatsFile::default());
-        let start = MenuHost::start_of(&mut session, m, &fighters, &roster);
+        let start = MenuHost::start_of(&mut session, m, &fighters, &roster, &Default::default(), &Default::default());
         assert_eq!(start.usernames, ["Me", "Iron Giant", "Arya", "Taz"]);
     }
 }

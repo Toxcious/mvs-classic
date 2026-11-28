@@ -392,6 +392,8 @@ pub struct MatchLoop {
     tutorial: Option<TutorialHost>,
     /// (the port's own) A Waves run's end beat; None in any other match and in a replay.
     waves_end: Option<EndBeat>,
+    /// (the port's own) The weather's look the match draws (None: the stage as the build draws it).
+    weather: Option<crate::weather::MatchWeather>,
 }
 
 impl std::fmt::Debug for MatchLoop {
@@ -641,18 +643,29 @@ pub fn anchor(cam: &Camera, size: [u32; 2], p: &HudPoint, z: f64) -> Anchor {
 /// opens its default stage), or no menu is loaded (`--no-ui`).
 pub(crate) fn stage_of_map(sh: &Shell, map: &str, default: String) -> String {
     let Some(ui) = &sh.ui else { return default };
-    let Some(data) = ui.menu.menu.as_ref().and_then(|m| m.maps.get(map)) else {
-        eprintln!("mvs: map {map}: not in the menu data, the default stage opens");
-        return default;
-    };
-    let level = data.levels.first().map_or("", String::as_str);
-    match ui.menu.stage_of_level(level) {
-        Some(k) => k.to_owned(),
-        None => {
-            eprintln!("mvs: map {map}: level {level} is no stage of the build, the default stage opens");
+    match map_stage(&ui.menu, map) {
+        Ok(k) => k,
+        Err(why) => {
+            eprintln!("mvs: map {map}: {why}, the default stage opens");
             default
         }
     }
+}
+
+/// The stage a MapData opens on the menu bundle `menu` (`stage_of_map`'s rule, with no warning); Err says why there
+/// is none.
+pub(crate) fn map_stage(menu: &mvs_ui::bundle::Bundle, map: &str) -> std::result::Result<String, String> {
+    let Some(data) = menu.menu.as_ref().and_then(|m| m.maps.get(map)) else {
+        return Err("not in the menu data".to_owned());
+    };
+    let level = data.levels.first().map_or("", String::as_str);
+    menu.stage_of_level(level).map(str::to_owned).ok_or_else(|| format!("level {level} is no stage of the build"))
+}
+
+/// (the port's own) The stage key a menu's match on `map` (else the trace stage) loads, its weather pick's key.
+pub(crate) fn start_stage_key(menu: &mvs_ui::bundle::Bundle, map: Option<&str>) -> String {
+    let stage = map.and_then(|m| map_stage(menu, m).ok()).unwrap_or_else(|| mvs_sim_trace::TRACE_STAGE.to_owned());
+    mvs_render::stage::stage_key(&stage)
 }
 /// The match's World (and its replay or the parts a loader thread prepared): its own function, so the debug
 /// build's frame of `new` does not hold a copy of each of these large values.
@@ -758,6 +771,7 @@ impl MatchLoop {
             mut prepared,
             lab_ahead,
             layout,
+            weather,
         } = start;
         // (the port's own) a shipped custom map plays its layout; a custom stage's match is loaded here, its parts
         // with the layout
@@ -806,6 +820,12 @@ impl MatchLoop {
             &mut laps,
         )?;
         laps.lap("world");
+        // (the port's own) the weather's look on the stage as loaded (`--weather` over the start's pick)
+        let mut weather = crate::weather::MatchWeather::resolve(
+            sh.weather.unwrap_or(weather),
+            &mvs_render::stage::stage_key(&stage),
+            seed,
+        );
         // (the port's own, dev) `--test-3d`: a local match's fight plane turns and its fighters strafe
         if sh.test_3d && !playing_online && replay.is_none() {
             mvs_sim::world::depth3d::enable(&mut world);
@@ -940,6 +960,12 @@ impl MatchLoop {
             }
             if may_have(&world, Rule::StormFlood) {
                 renderer.load_flood(mvs_render::flood::FloodStyle::Storm)?;
+            }
+            // (the port's own weather: with the player's switch off it loads when the switch is turned on)
+            if let Some(w) = &mut weather
+                && sh.settings.weather.effects
+            {
+                w.load(renderer);
             }
         }
         match parts.as_mut().and_then(|p| p.warm.take()) {
@@ -1133,6 +1159,7 @@ impl MatchLoop {
             win_at: None,
             tutorial,
             waves_end: waves_end.then(EndBeat::default),
+            weather,
         })
     }
 
@@ -2383,6 +2410,15 @@ impl MatchLoop {
         renderer.wind_at = wind_at(&self.world, alpha, game as f32);
         renderer.hole_at = hole_at(&self.world, alpha, game as f32);
         renderer.flood_at = flood_at(&self.world, alpha, game as f32);
+        // (the port's own weather, on the ticks' clock; the player's switch read each frame: a look switched on mid
+        // match loads then)
+        renderer.weather_at = None;
+        if let Some(w) = &mut self.weather
+            && settings.weather.effects
+            && w.load(renderer)
+        {
+            renderer.weather_at = Some(w.at(self.world.flow.tick, alpha));
+        }
         let input = FrameInput {
             #[allow(clippy::cast_sign_loss)]
             tick: self.world.flow.tick.max(0) as u32,
@@ -2579,6 +2615,9 @@ impl MatchLoop {
     /// The match left: the pads' motors off, a replay's trace written (to `--trace-out` only).
     fn finish(&mut self, sh: &mut Shell) -> Result<()> {
         self.rumble.stop_all(&mut sh.devices);
+        if let Some(r) = &mut sh.renderer {
+            r.weather_at = None;
+        }
         // (the scenery's blocks hand back what they took, before the effects end; a Lab fighter change keeps the
         // level, the scenery outliving the match)
         // The scenery ends at every match end but a Lab fighter change (the renderer's set_stage rebuilds it for every
