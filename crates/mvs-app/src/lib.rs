@@ -8,6 +8,7 @@ pub mod audio;
 pub mod backdrop;
 pub mod console;
 pub mod fps;
+pub mod highlight;
 pub mod import;
 pub mod input;
 pub mod lab_backdrop;

@@ -135,6 +135,9 @@ pub struct Shell {
     /// (the port's own, dev) `--test-3d`: the local matches run the 3D feel test (`mvs_sim::world::depth3d`), Q / E
     /// or L3 with the left stick's up and down to strafe.
     pub test_3d: bool,
+    /// (the port's own, dev) `--ko-cam`: the KO cam in any local match (the command line's, a custom lobby's, Local
+    /// Play's), its lobby option or not.
+    pub ko_cam: bool,
     /// (the port's own, dev) `--backdrop`: the stage select screen's backdrops asked for on the main menu, in order
     /// (`crate::backdrop::DevBackdrop`), each taken once.
     pub dev_backdrops: Vec<crate::backdrop::DevBackdrop>,
@@ -205,6 +208,7 @@ impl Shell {
             wheel: None,
             free_cam: None,
             test_3d: false,
+            ko_cam: false,
             dev_backdrops: Vec::new(),
             weather: None,
             map_pictures: crate::map_pictures::MapPictures::default(),

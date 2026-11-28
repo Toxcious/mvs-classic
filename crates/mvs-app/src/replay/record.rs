@@ -254,6 +254,11 @@ impl Recorder {
     pub fn folder(&self) -> &Path {
         &self.folder
     }
+
+    /// The ticks recorded so far.
+    pub fn ticks(&self) -> u32 {
+        self.ticks
+    }
 }
 
 /// The slots of the winning team, once the match is over.

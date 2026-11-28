@@ -91,6 +91,34 @@ impl Playback {
         Playback { file, cur, drifted: None, kept: Vec::new(), seek: None }
     }
 
+    /// (the port's own) A playback of `file` from tick `tick` (the ticks stepped) on, `world` and `bots` the match's
+    /// as they were there (the KO cam's kept state, `crate::highlight`): each stream at its input of that tick, the
+    /// tick events and hashes before it passed (one of that tick still applied and compared), the state kept as the
+    /// playback's first, so a seek goes back no further. The caller's World and bots go on from where they are.
+    pub fn at(file: ReplayFile, tick: u32, world: &World, bots: &[Option<BtBot>]) -> Playback {
+        let at = file
+            .streams
+            .iter()
+            .map(|s| {
+                let mut left = tick;
+                for (run, r) in s.runs.iter().enumerate() {
+                    if left < r.ticks {
+                        return At { run, used: left };
+                    }
+                    left -= r.ticks;
+                }
+                At { run: s.runs.len(), used: 0 }
+            })
+            .collect();
+        let event = file.events.iter().take_while(|e| e.0 < tick).count();
+        let hash = file.hashes.iter().take_while(|h| h.0 < tick).count();
+        let cur = Cursor { next: tick, at, event, hash, checked: 0 };
+        let mut world = world.clone();
+        world.events.clear();
+        let kept = vec![Kept { cur: cur.clone(), world, bots: bots.to_vec() }];
+        Playback { file, cur, drifted: None, kept, seek: None }
+    }
+
     /// The hashes compared.
     pub fn checked(&self) -> usize {
         self.cur.checked
@@ -591,6 +619,39 @@ mod tests {
         while p.tick(&mut w, &mut bots, &mut inputs) == Played::Stepped {}
         assert_eq!(p.checked(), file.hashes.len(), "every hash, the kept Worlds' count put back with them");
         assert_eq!(p.drifted, None);
+    }
+
+    /// A playback started at a tick from the World and bots straight play had there plays on to the same hashes,
+    /// its events and inputs taken up where they were (a tick event before the start, one at it, one after).
+    #[test]
+    fn a_playback_at_a_kept_tick_plays_the_same() {
+        let mut setup = crate::run::default_setup();
+        setup.rules = Some(mvs_sim::setup::Rules { knockouts_to_win: 3.0, duration: 180.0, stocks: false });
+        setup.players[1].bot = true;
+        setup.players[1].difficulty = Some(3.0);
+        let Some(data) = data_for(&setup) else { return };
+        let mut file = recorded(&data, &setup, 23, 2400);
+        // (tick events the playback applies: none changes the World once the first has ended the match)
+        file.events = vec![(1500, TickEvent::WinLoss { team: 1 }), (1700, TickEvent::WinLoss { team: 0 })];
+        let (mut p, mut w, mut bots) = playback(&data, &file);
+        let mut inputs = Vec::new();
+        let mut at = None;
+        let mut straight = Vec::new();
+        while p.tick(&mut w, &mut bots, &mut inputs) == Played::Stepped {
+            if p.ticks() == 1500 {
+                at = Some((w.clone(), bots.clone()));
+            }
+            straight.push(mvs_sim::state::hash_of(&w));
+        }
+        assert!(p.drifted.is_some(), "the events changed the match: not the World recorded");
+        let (mut w, mut bots) = at.unwrap();
+        let mut p = Playback::at(file.clone(), 1500, &w, &bots);
+        assert_eq!(p.ticks(), 1500);
+        while p.tick(&mut w, &mut bots, &mut inputs) == Played::Stepped {
+            assert_eq!(mvs_sim::state::hash_of(&w), straight[p.ticks() as usize - 1], "tick {}", p.ticks());
+        }
+        assert!(w.flow.match_over, "the event at its start applied");
+        assert_eq!(w.flow.winning_team, 1);
     }
 
     /// (run by hand: `--ignored`) What a seek back costs at most: CHECK_EVERY - 1 headless ticks from a kept World, a

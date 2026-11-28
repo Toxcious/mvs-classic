@@ -267,6 +267,12 @@ impl BtBot {
         }
     }
 
+    /// (the port's own) An Expert bot's decision is away on a worker (a clone of the bot waits for it); false for
+    /// every other bot.
+    pub fn job_away(&self) -> bool {
+        self.expert.as_ref().is_some_and(|e| e.job_away())
+    }
+
     /// `controllerBot`: a bot of a controller class a game mode spawns itself (the tutorial's bags: TutorialActor
     /// SpawnPunchingBag, its demo controllers' Idle_AIController), after BPI_SetDifficultyLevel(2): BotDifficulty
     /// VeryEasy, NumericDifficulty the class default 0. Base_AIController is the Lab's fight/veryeasy entry (Min =

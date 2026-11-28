@@ -298,6 +298,11 @@ impl Expert {
         self.workers = workers;
     }
 
+    /// The decision under way is on a worker (a clone waits for it).
+    pub fn job_away(&self) -> bool {
+        self.away.is_some()
+    }
+
     /// Who picks the candidates from the next decision on.
     pub fn set_lead(&mut self, lead: Lead) {
         self.lead = lead;

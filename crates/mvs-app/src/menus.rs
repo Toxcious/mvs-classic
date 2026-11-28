@@ -1205,8 +1205,14 @@ impl MenuHost {
         }
         let stage = crate::run::start_stage_key(bundle, m.map.as_deref());
         let weather = crate::weather::pick_of(&kind, &settings.weather, &stage);
+        // (the port's own) an offline custom lobby's highlights (Local Play has no lobby options)
+        let highlights = match &kind {
+            MatchKind::Custom { lobby } => lobby.options().highlights().unwrap_or_default(),
+            _ => mvs_protocol::online::Highlights::default(),
+        };
         let mut start = MatchStart::new(m.setup, kind, seed);
         start.weather = weather;
+        start.highlights = highlights;
         start.me = m.me;
         start.usernames = m.usernames;
         start.map = m.map;

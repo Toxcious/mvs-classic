@@ -18,6 +18,10 @@
 //!   [--spectate-test]   (dev: the command line's match of bots, watched by this game: a spectator's leave label
 //!                        and view)
 //!   [--test-3d]   (dev: with `--play` too: the 3D movement feel test, see docs/development.md)
+//!   [--ko-cam [--ko-cam-shot <tick>]]   (dev: with `--play` too: the KO cam in any local match, its lobby option or
+//!                        not; `--ko-cam-shot` writes its frame that many ticks of its re-run after the ring-out
+//!                        to `<out>/ko-cam.png` and leaves; the command line's match is then won by its first
+//!                        ring-out, within 10 minutes)
 //!   [--swim-test <key>[,<key>]]   (dev: a Flood match of these fighters with scripted inputs, to picture the swim pose)
 //!   [--fighters <key>[,..]]   (dev: the command line's match's fighters, player by player, the last for the rest)
 //!   [--weather <pick>]   (dev: with `--play` too: every match, a replay's too, takes this weather pick:
@@ -76,7 +80,7 @@ mvs --play --store <dir> [--data <dir>] [--size 1920x1080] [--full-screen] [--ad
 mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter <text>] [--seed <n>] [--no-ui] \
 [--replay <trace match> [--trace-out <file>]] [--play-replay <file>] [--real-pace] [--shot <tick>[,..]] [--out <dir>] [--throttle <rate>] \
 [--bench <secs>] [--stage <key>] [--stage-layout <file>] [--bots <level>] [--shot-results <secs>] [--no-audio] [--input-script <jsonl>] [--menu-tape <out>] [--shot-frames <frame>[,..]] \
-[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--spectate-test] [--fighters <key>[,..]] [--weather <pick>] [--hazards]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
+[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--ko-cam [--ko-cam-shot <tick>]] [--spectate-test] [--fighters <key>[,..]] [--weather <pick>] [--hazards]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
 [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>] \
 [--online-desync-at <tick>] [--feed <trace match>]]
 \n[--queue-fake [--queue-bots <s>] [--queue-start <s>] [--queue-vote-no] [--queue-path <pm.path json>]]\n\
@@ -159,6 +163,8 @@ struct Args {
     free_cam: Option<[f64; 3]>,
     /// (the port's own, dev) `--test-3d`: the local matches run the 3D feel test.
     test_3d: bool,
+    /// (the port's own, dev) `--ko-cam`: the KO cam in any local match (`--ko-cam-shot` with it).
+    ko_cam: bool,
     /// (the port's own, dev) `--spectate-test`: the command line's match watched, not played (every player a bot, this
     /// game no fighter of it): a spectator's screens without a relay.
     spectate_test: bool,
@@ -177,7 +183,8 @@ struct Args {
 
 /// The flags of a test or scripted run: one of them mutes the device unless `--sound` is given, so a run the agents
 /// make does not play over the user's own work.
-const TEST_FLAGS: [&str; 13] = [
+const TEST_FLAGS: [&str; 14] = [
+    "--ko-cam-shot",
     "--input-script",
     "--menu-tape",
     "--shot-frames",
@@ -293,6 +300,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         wheel_pool: None,
         free_cam: None,
         test_3d: false,
+        ko_cam: false,
         spectate_test: false,
         backdrops: Vec::new(),
         swim_test: None,
@@ -409,6 +417,12 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                 a.wheel_pool = Some(keys);
             }
             "--test-3d" => a.test_3d = true,
+            "--ko-cam" => a.ko_cam = true,
+            "--ko-cam-shot" => {
+                let v = it.next().ok_or("--ko-cam-shot: no value")?;
+                o.ko_cam_shot = Some(v.parse().map_err(|_| format!("--ko-cam-shot: {v} is not a tick"))?);
+                a.ko_cam = true;
+            }
             "--spectate-test" => a.spectate_test = true,
             "--backdrop" => {
                 let v = it.next().ok_or("--backdrop: no value")?;
@@ -673,6 +687,7 @@ fn run(a: Args) -> mvs_app::Result<()> {
     let mut shell = Shell::new(&a.shell)?;
     shell.free_cam = a.free_cam;
     shell.test_3d = a.test_3d;
+    shell.ko_cam = a.ko_cam;
     shell.dev_backdrops = a.backdrops.clone();
     shell.weather = a.weather;
     shell.wheel = a.wheel.then(|| mvs_app::wheel::switch_rule(a.wheel_seconds, a.wheel_pool.clone()));
@@ -788,6 +803,13 @@ fn run(a: Args) -> mvs_app::Result<()> {
                     }
                     if a.hazards {
                         start.setup.allow_hazards = true;
+                    }
+                    // (`--ko-cam-shot`: the match won by its first ring-out, with time for one, so it has a KO cam)
+                    if a.run.first.ko_cam_shot.is_some()
+                        && let Some(r) = &mut start.setup.rules
+                    {
+                        r.knockouts_to_win = 1.0;
+                        r.duration = 600.0;
                     }
                     start.stage.clone_from(&a.stage);
                     start.layout.clone_from(&a.layout);
