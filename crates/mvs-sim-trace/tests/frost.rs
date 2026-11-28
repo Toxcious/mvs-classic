@@ -485,6 +485,30 @@ fn the_broken_ice_refreezes_once_nobody_is_in_it() {
     assert_eq!((p.cracks, p.refreeze), (0, None), "whole again");
 }
 
+/// The broken ice does not close over a fighter standing on the pond's floor (it would be shut in under it).
+#[test]
+fn the_broken_ice_waits_for_a_fighter_on_the_pond_floor() {
+    let cast = ["shaggy", "superman"];
+    let s = setup_h(&cast, TeamStyle::OneVsOne, false, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let ice = sim_box(solid(&w, "PondIce"));
+    let floor = sim_box(solid(&w, "PondFloor"));
+    let sq = square(&w);
+    let (f, g): (FighterId, FighterId) = (w.players[0], w.players[1]);
+    let x = (ice.0 + ice.1) / 2.0;
+    drop_on_ice(&mut w, f, x - 200.0, 900.0, true);
+    drop_on_ice(&mut w, f, x + 200.0, 900.0, true);
+    assert!(!ice_on(&w), "broken");
+    let broke = w.flow.tick;
+    let half = mvs_sim::fighter::body::cap_half(&w, g);
+    put(&mut w, f, sq.0 + 300.0, sq.3 + half + 2.0);
+    while w.flow.tick < broke + winter::ICE_REFREEZE + 60 {
+        put(&mut w, g, x, floor.3 + half + 2.0);
+        idle(&mut w);
+        assert!(!ice_on(&w), "tick {}: refroze over a fighter on the floor", w.flow.tick);
+    }
+}
+
 /// While the ice is whole, a fighter pushed into the slab is not in the water; with it broken the same place is.
 #[test]
 fn a_fighter_inside_the_whole_ice_is_dry() {

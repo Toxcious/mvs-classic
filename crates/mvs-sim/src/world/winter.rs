@@ -304,7 +304,7 @@ pub struct PondIce {
     /// the break's burst.
     pub crack_age: Real,
     /// Broken: 0 just broken (open water), rising to 1 as it refreezes; None while whole. It stays at 1 while a
-    /// fighter is inside the ice's box: the ice closes once none is.
+    /// fighter is under its top in its span (the pond's floor included): the ice closes once none is.
     pub refreeze: Option<Real>,
 }
 
@@ -550,17 +550,18 @@ fn touches_ice(w: &World, f: FighterId, ice: &IceRun) -> bool {
     (b.on_floor && based) || (feet >= ice.top - 8.0 && feet <= ice.top + ICE_TOUCH && b.vy >= 0.0)
 }
 
-/// `f`'s capsule is inside the ice's box.
-fn inside_ice(w: &World, f: FighterId, ice: &IceRun) -> bool {
+/// `f`'s capsule is under the ice's top inside its span: in its box or in the water under it down to the pond's
+/// floor (a fighter standing on the floor would be shut in by the ice closing over it).
+fn under_ice(w: &World, f: FighterId, ice: &IceRun) -> bool {
     let b = &w.fighter(f).body;
     let (half, rad) = (crate::fighter::body::cap_half(w, f), crate::fighter::body::cap_radius(w, f));
-    b.x + rad > ice.left && b.x - rad < ice.right && b.y + half > ice.bottom && b.y - half < ice.top
+    b.x + rad > ice.left && b.x - rad < ice.right && b.y - half < ice.top
 }
 
 /// The pond's ice: while whole, a live player's landing on it (its feet come to touch it) from a fast fall at
 /// `ICE_HARD_FALL` or more, or in hitstun at `ICE_KNOCK_FALL` or more, cracks it where it lands; the second crack breaks it (its solid off: whoever
-/// stood on it drops into the water). Broken, it refreezes `ICE_REFREEZE` ticks later once no live fighter is inside
-/// its box (it waits for them to swim out rather than lift them).
+/// stood on it drops into the water). Broken, it refreezes `ICE_REFREEZE` ticks later once no live fighter is under
+/// its top in its span (it waits for them to swim out rather than lift them, the pond's floor included).
 fn ice(w: &mut World) {
     let t = w.flow.tick;
     let Some(s) = own(w) else { return };
@@ -571,7 +572,7 @@ fn ice(w: &mut World) {
     let vy_last = s.ice.vy.clone();
     let solid = u32::try_from(ice.solid).expect("a solid index");
     if ice.broke_at >= 0 {
-        let nobody = w.players.iter().all(|&f| w.fighter(f).life.dead > 0.0 || !inside_ice(w, f, &ice));
+        let nobody = w.players.iter().all(|&f| w.fighter(f).life.dead > 0.0 || !under_ice(w, f, &ice));
         if t - ice.broke_at >= ICE_REFREEZE && nobody {
             crate::world::stage::stage_solid_enable(w, solid, true);
             (ice.broke_at, ice.cracks, ice.crack_at, ice.touch) = (-1, 0, t, 0);

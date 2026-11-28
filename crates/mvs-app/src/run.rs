@@ -169,11 +169,12 @@ fn flood_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::flood::Flood
         }
     }
     let ice = mvs_sim::world::winter::pond_ice_at(w, alpha - 1.0);
-    // (the pond's ice breaking: a splash out of each crack it broke at, the tick it broke; kept apart from the
-    // fighters' keys)
+    // (the pond's ice breaking: a splash out of each crack it broke at, the tick it broke, read at the tick's own
+    // time so the key holds from frame to frame; kept apart from the fighters' keys)
     if let Some(p) = ice.filter(|p| p.refreeze.is_some() && p.crack_age * s < BREAK_SPLASH_S) {
         #[allow(clippy::cast_possible_truncation)]
-        let tick = w.flow.tick - p.crack_age.round() as i32;
+        let tick =
+            w.flow.tick - mvs_sim::world::winter::pond_ice_at(w, 0.0).map_or(0.0, |q| q.crack_age).round() as i32;
         let free = crossings.iter_mut().filter(|c| c.is_none());
         for (n, (c, &x)) in free.zip(&p.crack_x).enumerate() {
             *c = Some(Crossing { key: BREAK_KEY + u32::try_from(n).unwrap_or(0), tick, y: -x, speed: BREAK_SPEED });
