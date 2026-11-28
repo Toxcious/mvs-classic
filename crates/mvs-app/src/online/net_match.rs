@@ -680,9 +680,21 @@ impl NetMatch {
         (self.away.clone(), left)
     }
 
-    /// The match chat's tables (MatchChat::new): this player's slot, each slot's player id and name.
+    /// The match chat's tables (MatchChat::new): this player's slot, each slot's player id and name. A watcher's
+    /// slot is past the fighters': its own name is there (the port's own), for its own lines.
     pub fn chat_table(&self) -> (usize, Vec<String>, Vec<String>) {
-        (self.me, self.peers.clone(), self.usernames.clone())
+        let mut names = self.usernames.clone();
+        if self.watcher.is_some() {
+            let hub = self.hub.borrow();
+            names.resize(self.me, String::new());
+            names.push(hub.spectator_name(&hub.me()).unwrap_or_default());
+        }
+        (self.me, self.peers.clone(), names)
+    }
+
+    /// (the port's own) The name of the match's spectator `id`, for its chat (None: none of the lobby's).
+    pub fn watcher_name(&self, id: &str) -> Option<String> {
+        self.hub.borrow().spectator_name(id)
     }
 
     /// The chats that came since the last call.

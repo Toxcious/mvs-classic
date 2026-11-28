@@ -100,6 +100,14 @@ impl Online {
         }
     }
 
+    /// (the port's own) The name of the match's spectator `id`, for its chat (None: none of the lobby's).
+    pub fn watcher_name(&self, id: &str) -> Option<String> {
+        match self {
+            Online::Dev(_) => None,
+            Online::Net(o) => o.watcher_name(id),
+        }
+    }
+
     /// The match chats that came since the last call (sender id, to whom, text as sent).
     pub fn take_chats(&mut self) -> Vec<(String, mvs_protocol::messages::ChatTo, String)> {
         match self {

@@ -524,6 +524,13 @@ impl OnlineHub {
         if self.session_me.is_empty() { self.port.status.me.clone() } else { self.session_me.clone() }
     }
 
+    /// (the port's own) The name of the lobby's spectator `id` as the lobby's last state has it (the match chat's: a
+    /// spectator has no slot of the match to be named by); None: no spectator of the lobby.
+    pub fn spectator_name(&self, id: &str) -> Option<String> {
+        let spectators = &self.lobby.as_ref()?.spectators;
+        spectators.iter().find(|p| p.account_id == id).map(|p| p.username.clone())
+    }
+
     /// The session is the queue's (online.ts queued).
     pub fn queued(&self) -> bool {
         self.queue_session && self.client.as_ref().is_some_and(|c| c.open)

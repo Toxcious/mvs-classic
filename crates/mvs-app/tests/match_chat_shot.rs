@@ -25,9 +25,9 @@ fn draw_the_match_chat() {
     let peers = vec!["me".to_string(), "ally".into(), "foe".into(), "foe2".into()];
     let names = vec!["Tester".to_string(), "Velma".into(), "Shaggy".into(), "Taz".into()];
     let mut chat = MatchChat::new(0, peers, names, vec![0, 0, 1, 1], 0.0);
-    chat.received("foe", ChatTo::All, "nice one \u{1F600}", true, 0.0);
-    chat.received("foe", ChatTo::All, "gg \u{1F44D}\u{1F3FD}\u{1F525}", true, 900.0);
-    chat.received("ally", ChatTo::Team, "go left \u{2764}\u{FE0F} \u{1F1FA}\u{1F1F8}", true, 1000.0);
+    chat.received("foe", ChatTo::All, "nice one \u{1F600}", None, true, 0.0);
+    chat.received("foe", ChatTo::All, "gg \u{1F44D}\u{1F3FD}\u{1F525}", None, true, 900.0);
+    chat.received("ally", ChatTo::Team, "go left \u{2764}\u{FE0F} \u{1F1FA}\u{1F1F8}", None, true, 1000.0);
     chat.open_box(true, true, false);
     chat.set_input("hi");
     chat.key(BoxKey::Enter, true, 1100.0);

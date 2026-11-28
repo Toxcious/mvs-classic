@@ -2369,7 +2369,8 @@ impl MatchLoop {
         chat.settings_changed(enabled, paused);
         if let Ticks::Online(o) = &mut self.ticks {
             for (from, to, text) in o.take_chats() {
-                chat.received(&from, to, &text, enabled, now);
+                let watcher = o.watcher_name(&from);
+                chat.received(&from, to, &text, watcher.as_deref(), enabled, now);
             }
         }
         // (a scripted run's keys and characters of the match's frames)

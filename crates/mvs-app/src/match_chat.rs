@@ -246,13 +246,18 @@ impl MatchChat {
     }
 
     /// A chat message of the match client (`m.from`, `m.to`, `m.text`). Only the match's channels are shown.
-    pub fn received(&mut self, from: &str, to: ChatTo, text: &str, enabled: bool, now: f64) {
-        let Some(slot) = self.peers.iter().position(|p| p == from) else { return };
-        if !matches!(to, ChatTo::Team | ChatTo::All) {
-            return;
-        }
+    ///
+    /// `watcher` (the port's own): the sender's name where it is a spectator of the match, which no slot names. Its
+    /// line is all chat's (a spectator writes to no team) and has no bubble (no fighter to hold one).
+    pub fn received(&mut self, from: &str, to: ChatTo, text: &str, watcher: Option<&str>, enabled: bool, now: f64) {
+        let name = match (self.peers.iter().position(|p| p == from), watcher) {
+            (Some(slot), _) if matches!(to, ChatTo::Team | ChatTo::All) => {
+                self.names.get(slot).cloned().unwrap_or_default()
+            }
+            (None, Some(name)) if to == ChatTo::All => name.to_owned(),
+            _ => return,
+        };
         if let Some(t) = self.budget.receive(from, text, now) {
-            let name = self.names.get(slot).cloned().unwrap_or_default();
             self.add(ChatLine { from: from.to_string(), name, to, text: t, mine: false }, enabled, now);
         }
     }
@@ -271,16 +276,15 @@ impl MatchChat {
         }
     }
 
-    /// A log line's side for its colour: mine, an ally's or an enemy's.
+    /// A log line's side for its colour: mine, an ally's or an enemy's; no side's where the line is a spectator's or
+    /// this game watches the match (the port's own).
     pub fn side(&self, line: &ChatLine) -> Side {
-        if line.mine {
-            Side::Me
-        } else if self.peers.iter().position(|p| *p == line.from).and_then(|i| self.teams.get(i))
-            == self.teams.get(self.me)
-        {
-            Side::Ally
-        } else {
-            Side::Enemy
+        let team = self.peers.iter().position(|p| *p == line.from).and_then(|i| self.teams.get(i));
+        match (team, self.teams.get(self.me)) {
+            _ if line.mine => Side::Me,
+            (Some(a), Some(b)) if a == b => Side::Ally,
+            (Some(_), Some(_)) => Side::Enemy,
+            _ => Side::Watcher,
         }
     }
 
@@ -306,6 +310,8 @@ pub enum Side {
     Me,
     Ally,
     Enemy,
+    /// (the port's own) On no team: a spectator's line, or any other's line in a spectator's game.
+    Watcher,
 }
 
 // ---------- the overlay ----------
@@ -502,6 +508,7 @@ impl MatchChat {
                 Side::Me => rgb(0xffd200, 1.0),
                 Side::Ally => rgb(0x4db8ff, 1.0),
                 Side::Enemy => rgb(0xff5c7a, 1.0),
+                Side::Watcher => rgb(0xc9d2ee, 1.0),
             };
             let name = format!("{}:", line.name);
             let lead = p.width(11.0 * u, tag) + 5.0 * u + p.width(size, &name) + 5.0 * u;
@@ -606,22 +613,43 @@ mod tests {
     #[test]
     fn received_slot_and_side() {
         let mut c = chat();
-        c.received("b", ChatTo::Team, "yo", true, 0.0);
-        c.received("zz", ChatTo::Team, "who", true, 0.0);
-        c.received("c", ChatTo::Lobby, "lobby", true, 0.0);
+        c.received("b", ChatTo::Team, "yo", None, true, 0.0);
+        c.received("zz", ChatTo::Team, "who", None, true, 0.0);
+        c.received("c", ChatTo::Lobby, "lobby", None, true, 0.0);
         assert_eq!(c.log().len(), 1);
         let l = c.log()[0].clone();
         assert_eq!(c.side(&l), Side::Ally);
-        c.received("c", ChatTo::All, "gg", true, 0.0);
+        c.received("c", ChatTo::All, "gg", None, true, 0.0);
         let l = c.log()[1].clone();
         assert_eq!(c.side(&l), Side::Enemy);
         assert_eq!(c.bubbles(0.0).len(), 2);
     }
 
+    /// A spectator's line is shown under its name, on all chat only, with no bubble; a sender that is neither a
+    /// slot's nor a spectator is dropped.
+    #[test]
+    fn a_spectators_line_is_shown() {
+        let mut c = chat();
+        c.received("w", ChatTo::All, "nice", Some("Wim"), true, 0.0);
+        c.received("w", ChatTo::Team, "team", Some("Wim"), true, 0.0);
+        c.received("zz", ChatTo::All, "who", None, true, 0.0);
+        assert_eq!(c.log().len(), 1);
+        let l = c.log()[0].clone();
+        assert_eq!((l.name.as_str(), l.text.as_str()), ("Wim", "nice"));
+        assert_eq!(c.side(&l), Side::Watcher);
+        assert!(c.bubbles(0.0).is_empty());
+        // (a spectator's game: its slot is past the fighters', and every other line is on no side)
+        let peers = vec!["a".into(), "b".into()];
+        let mut w = MatchChat::new(2, peers, vec!["Ann".into(), "Bob".into(), "Wim".into()], vec![0, 1], 0.0);
+        w.received("a", ChatTo::All, "gg", None, true, 0.0);
+        let l = w.log()[0].clone();
+        assert_eq!(w.side(&l), Side::Watcher);
+    }
+
     #[test]
     fn setting_off_clears_bubbles() {
         let mut c = chat();
-        c.received("b", ChatTo::All, "yo", true, 0.0);
+        c.received("b", ChatTo::All, "yo", None, true, 0.0);
         c.settings_changed(false, false);
         assert!(c.bubbles(0.0).is_empty());
     }
@@ -630,7 +658,7 @@ mod tests {
     fn receive_budget_per_sender() {
         let mut c = chat();
         for _ in 0..8 {
-            c.received("b", ChatTo::All, "m", true, 0.0);
+            c.received("b", ChatTo::All, "m", None, true, 0.0);
         }
         // a sender holds 2 x the burst (6); all senders 4 x (12)
         assert_eq!(c.log().len(), 6);
