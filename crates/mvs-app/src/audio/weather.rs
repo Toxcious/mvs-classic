@@ -159,10 +159,10 @@ fn fall_bed(precip: Precip) -> &'static [Layer] {
 // day's warm forest air gives way to the cold wind; the night's quiet air stays, lower, for a still snowy night.
 fn time_bed(time: TimeOfDay, precip: Option<Precip>) -> &'static [Layer] {
     match (time, precip) {
-        (TimeOfDay::Night, None) => &[Layer { ev: NIGHT_AIR, att: Att::Wide, db: -10.0 }],
+        (TimeOfDay::Night, None) => &[Layer { ev: NIGHT_AIR, att: Att::Wide, db: -18.0 }],
         // (Rave has no air of its own: the match's music is the rave; a fall under it sounds as under Night)
         (TimeOfDay::Night | TimeOfDay::Rave, Some(Precip::Snow)) => {
-            &[Layer { ev: NIGHT_AIR, att: Att::Wide, db: -14.0 }]
+            &[Layer { ev: NIGHT_AIR, att: Att::Wide, db: -22.0 }]
         }
         (TimeOfDay::Day, None) => &[Layer { ev: DAY_AIR, att: Att::Wide, db: -15.0 }],
         (TimeOfDay::Sunset, None) => &[Layer { ev: DAY_AIR, att: Att::Wide, db: -18.0 }],
