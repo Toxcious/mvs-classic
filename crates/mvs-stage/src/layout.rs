@@ -4,8 +4,8 @@
 
 use mvs_data::fighter::Map;
 use mvs_data::stage::{
-    BlastBox, BlastBoxCorners, NumOrBool, PlatformMoving, PlatformRise, StageCenter, StageSolidData, StageStart,
-    Waypoint,
+    BlastBox, BlastBoxCorners, NumOrBool, PlatformMoving, PlatformRise, StageCenter, StageSea, StageSolidData,
+    StageStart, Waypoint,
 };
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +55,9 @@ pub struct Layout {
     /// The item spawn areas (MapRandomActorSpawnArea); the first is the one the match spawns in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<ItemArea>,
+    /// The map's sea, always there (the stage data's `sea`); none when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<StageSea>,
 }
 
 /// A piece: a copy of an instance of a stage's scenery (`stage`, the base when absent), or the base's own instance

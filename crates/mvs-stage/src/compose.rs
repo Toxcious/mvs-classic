@@ -197,6 +197,7 @@ pub fn compose_stage(
     d.spawns = layout.spawns.clone();
     d.respawns = layout.respawns.clone();
     d.waypoints = layout.waypoints.clone();
+    d.sea = layout.water.clone();
     if let Some(c) = &layout.camera {
         d.camera = c.clone();
     }
@@ -250,6 +251,7 @@ pub fn starter(base: &StageData, base_areas: &[SpawnArea], key: &str, base_key: 
             .iter()
             .map(|a| ItemArea { origin: v3(&a.origin), extent: v3(&a.extent), big_object_x: a.big_object_x.clone() })
             .collect(),
+        water: None,
     }
 }
 
