@@ -240,14 +240,19 @@ pub fn fighter_colours(setup: &MatchSetup, me: usize, playing_online: bool, team
     let lab = setup.rules.is_none();
     let online = lab || playing_online;
     let ffa = setup.team_style == TeamStyle::FreeForAll;
-    let mine = player_team(setup, me);
+    // A spectator (`me` past the players: no fighter, the team past every player's): GetColorIndex gives team 0
+    // colour 1 and the others 0, SelectMaterialColor forces the team skins on outside Free For All, Color for Team is
+    // the team index's palette (UI specs 55_spectator 4.4, 4.6).
+    let spectator = me >= setup.players.len();
+    let team_skins = team_skins || (spectator && !ffa);
+    let mine = if spectator { u8::MAX } else { player_team(setup, me) };
     let one_human = setup.players.iter().filter(|p| !p.bot).count() == 1;
     (0..setup.players.len())
         .map(|i| {
             let p = &setup.players[i];
             let team = player_team(setup, i);
             // Unverified: teams 2 and 3 offline take the select's unwritten default, read as 0.
-            let color_index = if online { u8::from(team == mine) } else { u8::from(team == 0) };
+            let color_index = if online && !spectator { u8::from(team == mine) } else { u8::from(team == 0) };
             let local_online = online && i == me;
             // Unverified: a bot is never IsMe.
             let is_me = i == me && !p.bot;
@@ -264,7 +269,7 @@ pub fn fighter_colours(setup: &MatchSetup, me: usize, playing_online: bool, team
             } else {
                 Variant::Red
             };
-            let palette = if lab || setup.local_play {
+            let palette = if lab || setup.local_play || spectator {
                 team_index_palette(team)
             } else if team == mine {
                 0
@@ -276,7 +281,7 @@ pub fn fighter_colours(setup: &MatchSetup, me: usize, playing_online: bool, team
             // UI_Functions Color for Team: the Lab the team index, Free For All my team 0 and the others 1 + their
             // place among the other team indexes, two teams mine 0 and the other 1 (mvs-ui hud.rs team_palette)
             let team_palette = |t: u8| {
-                if lab {
+                if lab || spectator {
                     team_index_palette(t)
                 } else if ffa {
                     ffa_team_palette(t, mine)
@@ -288,6 +293,10 @@ pub fn fighter_colours(setup: &MatchSetup, me: usize, playing_online: bool, team
             // or with exactly one human IsMe ? 4 : the team index; Local Play the team colour (BaseFighter GetColor)
             let focus_palette = if setup.local_play {
                 team_palette(team)
+            } else if spectator {
+                // A spectator's Color for Player online: TeamIndex 4 gives ColorForIndex(1) for every fighter
+                // (UI_Functions @77-@1533; MatchPlayerData @292).
+                1
             } else if playing_online {
                 if i == me { 4 } else { usize::from(team != mine) }
             } else if (lab || one_human) && i == me {

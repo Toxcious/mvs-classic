@@ -588,7 +588,8 @@ enum Part {
 /// others 1 + their place among the other team indexes; two teams give my team 0, the other 1. A team past the
 /// build's four takes the opponent palettes in turn (mvs-view skins.rs `other_team_palette`).
 fn team_palette(setup: &HudSetup, team: u8) -> usize {
-    let mine = setup.players[setup.me].team;
+    // (a spectator, `me` past the players, sees the team index's palette: Color for Team)
+    let Some(mine) = setup.players.get(setup.me).map(|p| p.team) else { return team_index_palette(team) };
     match setup.mode {
         4 => team_index_palette(team),
         3 => ffa_team_palette(team, mine),
@@ -600,7 +601,11 @@ fn team_palette(setup: &HudSetup, team: u8) -> usize {
 /// with exactly one human player IsMe ? 4 : team index, otherwise the team index (past the build's four teams,
 /// `team_index_palette`).
 fn player_palette(setup: &HudSetup, player: usize) -> usize {
-    if setup.online {
+    // A spectator online: TeamIndex 4 gives ColorForIndex(1) for every fighter (UI_Functions @77-@1533).
+    if setup.online && setup.me >= setup.players.len() {
+        return 1;
+    }
+    if setup.online && setup.me < setup.players.len() {
         let mine = setup.players[setup.me].team;
         return if player == setup.me { 4 } else { usize::from(setup.players[player].team != mine) };
     }
@@ -706,7 +711,8 @@ impl Hud {
         let n = setup.players.len();
         let bound = crate::menu::prefs::color_rows(&setup.ui);
         let pal = |i: usize| palette_ui(b, i, bound);
-        let mine = setup.players[setup.me].team;
+        let spectator = setup.me >= setup.players.len();
+        let mine = setup.players.get(setup.me).map_or(u8::MAX, |p| p.team);
         // Local Play (BaseFighter GetLocality): Is Me = IsMe? AND NOT IsLocalPlay (@857), Is Local = IsLocallyControlled
         // OR IsLocalPlay, Is Ally relative to PC0's player data (@728); the focus colour is the team colour (SelectColor
         // @155899); the username is GetLocalPlayUsername(PlayerIndex).Username for every fighter, bots too.
@@ -796,7 +802,8 @@ impl Hud {
         // UI_Game MatchEnded: EnemyWin = not a spectator, not local play, my team is not the winner, and
         // (IsPlayingOnline or Is1v1BotMatch); the port's local custom game takes IsPlayingOnline as true (a match
         // server's client in the build). The card's colour is GetPaletteEntry(1).UI for EnemyWin, else entry 0's.
-        // Local play (@6897-7040, @8375): EnemyWin is false and the card is the winner's team colour.
+        // Local play (@6897-7040, @8375): EnemyWin is false and the card is the winner's team colour. A spectator's is
+        // always VICTORY in the winner's team-index colour (spec 55 4.4, 4.6).
         let mut teams: Vec<u8> = setup.players.iter().map(|p| p.team).collect();
         teams.sort_unstable();
         teams.dedup();
@@ -805,6 +812,8 @@ impl Hud {
             .map(|team| {
                 let v = if lp {
                     VictoryText::new(b, text, false, pal(team_palette(setup, team)))
+                } else if spectator {
+                    VictoryText::new(b, text, false, pal(team_index_palette(team)))
                 } else {
                     VictoryText::new(b, text, team != mine, pal(usize::from(team != mine)))
                 };

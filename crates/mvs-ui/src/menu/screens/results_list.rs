@@ -61,7 +61,6 @@ pub fn show_row(cx: &mut Cx<'_>, container: WidgetId, eog: &EndOfGame, rest: &[u
     MenuView::add_child(cx, overlay, row, Some(0));
     let n = rest.len() as f64;
     let width = ((2560.0 - 2.0 * SIDE - GAP * (n - 1.0)) / n).min(ENTRY_W);
-    let me = &eog.players[eog.me];
     for (k, &i) in rest.iter().enumerate() {
         let last = k + 1 == rest.len();
         let cell = plain(
@@ -78,8 +77,7 @@ pub fn show_row(cx: &mut Cx<'_>, container: WidgetId, eog: &EndOfGame, rest: &[u
         // the name on its team's colour (the end-of-game name plate's palette: yours 0, the others 1)
         let p = eog.player(i);
         let name = if eog.local_play { p.info.local_name.clone().unwrap_or(p.username) } else { p.username };
-        let your_team = eog.players[i].team_index == me.team_index;
-        let colour = color_for_index(cx, if your_team { 0 } else { 1 });
+        let colour = color_for_index(cx, eog.team_colour(i));
         let size = plain(
             cx,
             "SizeBox",

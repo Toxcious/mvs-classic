@@ -613,7 +613,9 @@ impl NetService {
                 self.with_session(page, now, |svc, s| s.end(svc, ClosedWhy::Left, now));
             }
             NetRequest::Match { peers, slot, referee } => {
-                let ok = peers.len() <= MAX_SLOTS && (slot as usize) < peers.len() && !referee.is_empty();
+                let ok = peers.len() <= MAX_SLOTS
+                    && ((slot as usize) < peers.len() || slot as usize == MAX_SLOTS)
+                    && !referee.is_empty();
                 if ok {
                     let mut m = MatchRoute { peers, slot, referee: referee.clone(), on: None };
                     let on = self.with_session(page, now, |svc, s| {

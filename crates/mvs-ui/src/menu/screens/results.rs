@@ -128,9 +128,9 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
         } else {
             (winners.clone(), losers, Vec::new())
         };
-        let Some(me) = eog.players.get(eog.me) else {
+        if eog.players.get(eog.me).is_none() && !eog.spectator {
             return ResultsScreen::new(root, on_w, on_l, rest, None);
-        };
+        }
         // A custom game's MatchFlowID is not LocalPlay and the local player is no spectator, so a banner's ColorType
         // is 1 on your team and 2 on another (Animate EOG Banner Entrance @104).
         let record = |i: usize| {
@@ -138,7 +138,12 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
             PodiumRecord {
                 key: info.character,
                 skin: info.skin,
-                color: u8::from(eog.players[i].team_index != me.team_index),
+                // (a spectator's: ColorType = TeamIndex + 1, Animate EOG Banner Entrance)
+                color: if eog.spectator {
+                    u8::try_from(eog.players[i].team_index + 1).unwrap_or(1)
+                } else {
+                    u8::from(!eog.your_team(i))
+                },
                 banner: info.banner,
             }
         };
@@ -148,7 +153,14 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
             team_style: eog.team_style,
             winners: on_w.iter().map(|&i| record(i)).collect(),
             losers: on_l.iter().map(|&i| record(i)).collect(),
-            you_won: me.is_winner,
+            // A spectator (TeamIndex 4) takes the planes by Winners[0].TeamIndex: 0 Blue, 1 Red (LB @1874, @2650).
+            // Deviation: the build's team 2 / 3 sets (Team3 / Team4 materials) are not in the port's plane data;
+            // those teams take the Red set.
+            you_won: if eog.spectator {
+                on_w.first().is_some_and(|&i| eog.players[i].team_index == 0)
+            } else {
+                eog.players[eog.me].is_winner
+            },
             big,
         }))));
         let text = winner_text(cx, eog, &winners);
@@ -309,8 +321,8 @@ fn show_nametag(cx: &mut Cx<'_>, state: &mut ResultsScreen, points: &dyn PodiumP
         return;
     }
     let p = eog.player(i);
-    let your_team = eog.players[i].team_index == eog.players[eog.me].team_index;
-    let is_me = i == eog.me;
+    let your_team = eog.your_team(i);
+    let is_me = !eog.spectator && i == eog.me;
     let w = MenuView::create(cx, NAMETAG);
     let world = MenuView::add_world_widget(cx, w);
     state.tags.push(Tag { loc, world, shown: true, toast: None });

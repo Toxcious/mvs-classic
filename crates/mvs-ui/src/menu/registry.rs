@@ -258,6 +258,7 @@ pub fn make(class: &str) -> Option<Make> {
         "UI_CharacterMoveRow" => Some(super::screens::move_list::CharacterMoveRow::make as Make),
         "UI_CharacterPassiveMove" => Some(super::screens::move_list::CharacterPassiveMove::make as Make),
         "UI_Lab_MatchmakingTimer" => Some(super::screens::lab_timer::LabMatchmakingTimer::make as Make),
+        "UI_Spectator_Hotkeys" => Some(super::screens::spectator_hotkeys::SpectatorHotkeys::make as Make),
         "UI_LAB_Hotkeys" => Some(super::screens::lab_hotkeys::LabHotkeys::make as Make),
         "UI_PreMatch" => Some(super::screens::pre_match::widget::PreMatch::make as Make),
         "UI_PM_StateInfo" => Some(super::screens::pre_match::child_widgets::PMStateInfo::make as Make),

@@ -36,6 +36,9 @@ pub struct EndOfGame {
     pub stocks: bool,
     /// The local player's index in `players` (YourMatchData).
     pub me: usize,
+    /// The local player watched the match (`me` past `players`: YourMatchData's TeamIndex 4): Spectator View, the
+    /// records' colours the team index's.
+    pub spectator: bool,
     /// `mvs_sim::world::flow::podium_data`, in MatchData order.
     pub players: Vec<PodiumEntry>,
     /// Each player's username (the record's User.Username), by player.
@@ -61,6 +64,22 @@ impl EndOfGame {
     /// Player `i`'s podium record.
     pub fn player(&self, i: usize) -> PodiumPlayer {
         PodiumPlayer { index: i, entry: self.players[i], username: self.name(i).to_string(), info: self.info(i) }
+    }
+
+    /// IsYourTeam of record `i`: never a spectator's.
+    pub fn your_team(&self, i: usize) -> bool {
+        !self.spectator && self.players.get(self.me).is_some_and(|me| self.players[i].team_index == me.team_index)
+    }
+
+    /// The ColorForIndex index of record `i`'s team colour: IsYourTeam ? 0 : 1, a spectator's `Color for Team`
+    /// (the team index's palette).
+    pub fn team_colour(&self, i: usize) -> i32 {
+        if self.spectator {
+            let t = u8::try_from(self.players[i].team_index).unwrap_or(u8::MAX);
+            i32::try_from(mvs_view::skins::team_index_palette(t)).unwrap_or(0)
+        } else {
+            i32::from(!self.your_team(i))
+        }
     }
 
     /// Player `i`'s username.
@@ -142,11 +161,10 @@ pub struct StatRow {
 /// UI_EOG_StatSheet PopulateStats' two rows of player `i`: KOs (Score in free for all without stocks) and Damage.
 pub fn stat_rows(eog: &EndOfGame, i: usize) -> [StatRow; 2] {
     let p = &eog.players[i];
-    let your_team = p.team_index == eog.players[eog.me].team_index;
     let ffa = eog.team_style == 2 && !eog.stocks;
     let (kos, damage) = high_scores(eog, i);
-    // PaletteForIndex(IsYourTeam ? 0 : SelectInt(TeamIndex, 1, SpectateColors)).base; SpectateColors is false
-    let colour = if your_team { 0 } else { 1 };
+    // PaletteForIndex(IsYourTeam ? 0 : SelectInt(TeamIndex, 1, SpectateColors)).base; SpectateColors is a spectator's
+    let colour = if eog.spectator { eog.team_colour(i) } else { i32::from(!eog.your_team(i)) };
     // Round64 of DamageDealt: half away from zero (round half up, the same on the non-negative damage)
     #[allow(clippy::cast_possible_truncation)]
     let damage_value = p.damage_dealt.round() as i64;

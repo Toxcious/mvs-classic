@@ -113,6 +113,8 @@ const MR_MODE: &str = "08CED9FA483935E662B86F940A8F02ED";
 const MR_VICTORIOUS: &str = "135311634495EF34599536835723DF79";
 const MR_WINS: &str = "F2A2554A4DD9EDDB676084961C99CC21";
 const MR_YOUR_TEAM: &str = "59FC3B91409A546CF3D10A90A331295F";
+/// "TEAM {id}": a spectator's name of the winning team (Get Team Label, id the team index + 1).
+const MR_TEAM_N: &str = "C76E93AE41A1CA22466E3398BA12A52C";
 const MR_ENEMY_TEAM: &str = "7141B64344BFFEDA6B8FE1824639532B";
 const MR_NAME_VICTORIOUS: &str = "EA8C5FCE460AC663CA742C89CE041DA2";
 const MR_NAME_RESULT: &str = "5400E24F4F535368DBF7039656503AFD";
@@ -142,7 +144,12 @@ impl EOGMatchResults {
 impl Controller for EOGMatchResults {
     fn construct(&mut self, cx: &mut Cx<'_>) {
         let Some(d) = data(cx) else { return };
-        let Some(you) = d.players.get(d.me) else { return };
+        if !d.spectator && d.players.get(d.me).is_none() {
+            return;
+        }
+        // (a spectator won no match: Get Team Label names the winner's team, Color for Team(winner))
+        let you_won = !d.spectator && d.players[d.me].is_winner;
+        let winner = d.players.iter().position(|p| p.is_winner);
         let queue = cx.view.session.eog.queue.is_some();
         let round = if queue { cx.view.session.eog.cache.len().max(1) } else { 1 };
         // Get Winners Name and Team: the first winner of MatchData
@@ -153,13 +160,23 @@ impl Controller for EOGMatchResults {
         let label = match d.team_style {
             0 => game_text(cx, MR_NAME_RESULT).replace("{Name}", &name).replace("{Result}", &result),
             2 => game_text(cx, MR_NAME_VICTORIOUS).replace("{Name}", &name),
-            _ => game_text(cx, MR_TEAM_RESULT)
-                .replace("{Team}", &game_text(cx, if you.is_winner { MR_YOUR_TEAM } else { MR_ENEMY_TEAM }))
-                .replace("{Result}", &result),
+            _ => {
+                let team = if d.spectator {
+                    game_text(cx, MR_TEAM_N)
+                        .replace("{id}", &winner.map_or(0, |i| d.players[i].team_index + 1).to_string())
+                } else {
+                    game_text(cx, if you_won { MR_YOUR_TEAM } else { MR_ENEMY_TEAM })
+                };
+                game_text(cx, MR_TEAM_RESULT).replace("{Team}", &team).replace("{Result}", &result)
+            }
         };
         set_text(cx, "roundLabel", "");
         let team = find(cx, "teamLabel");
-        let colour = color_for_index(cx, if you.is_winner { 0 } else { 1 });
+        let index = match winner.filter(|_| d.spectator) {
+            Some(i) => d.team_colour(i),
+            None => i32::from(!you_won),
+        };
+        let colour = color_for_index(cx, index);
         let t = wd(cx, team);
         t.text = label;
         t.color = colour;
@@ -170,11 +187,8 @@ impl Controller for EOGMatchResults {
         set_vis(cx, "SetScoreVert", if hide { Vis::Collapsed } else { Vis::SelfHitTestInvisible });
         // UpdateSetScore (@3426): Get Scores over the set's games (a custom game's one game), yours in palette 0's UI
         // colour, theirs in 1's
-        let (yours, theirs) = if queue {
-            cx.view.session.eog.set_scores()
-        } else {
-            (i32::from(you.is_winner), i32::from(!you.is_winner))
-        };
+        let (yours, theirs) =
+            if queue { cx.view.session.eog.set_scores() } else { (i32::from(you_won), i32::from(!you_won)) };
         let (blue, red) = (palette_entry(cx, 0), palette_entry(cx, 1));
         let b = find(cx, "BlueSetScoreLabel");
         let w = wd(cx, b);
@@ -255,7 +269,13 @@ impl EOGNametag {
             let t = find(cx, "titleLabel");
             apply_founder_name_treatment(cx, t);
         }
-        let colour = palette_entry(cx, if your_team { 0 } else { 1 });
+        // (Spectator Colors: Color for Team(TeamIndex), the team index's palette)
+        let colour = if data(cx).is_some_and(|d| d.spectator) {
+            let t = u8::try_from(p.entry.team_index).unwrap_or(u8::MAX);
+            color_for_index(cx, i32::try_from(mvs_view::skins::team_index_palette(t)).unwrap_or(0))
+        } else {
+            palette_entry(cx, if your_team { 0 } else { 1 })
+        };
         for n in ["teamColorBG", "WBP_Quadrilateral_1"] {
             let q = find(cx, n);
             quad_color(cx, q, colour);

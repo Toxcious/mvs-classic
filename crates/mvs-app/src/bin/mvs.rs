@@ -14,6 +14,8 @@
 //!   [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]]   (with `--play` too: the Chaos Wheel rule in the command line's match, a Lab and Local Play;
 //!   with `--relay`, on both players' lines)
 //!   [--free-cam [<yaw>,<pitch>,<zoom>]]   (dev: the free camera, see docs/development.md)
+//!   [--spectate-test]   (dev: the command line's match of bots, watched by this game: a spectator's leave label
+//!                        and view)
 //!   [--test-3d]   (dev: with `--play` too: the 3D movement feel test, see docs/development.md)
 //!   [--swim-test <key>[,<key>]]   (dev: a Flood match of these fighters with scripted inputs, to picture the swim pose)
 //!   [--weather <pick>]   (dev: with `--play` too: every match, a replay's too, takes this weather pick: default,
@@ -68,7 +70,7 @@ mvs --play --store <dir> [--data <dir>] [--size 1920x1080] [--full-screen] [--ad
 mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter <text>] [--seed <n>] [--no-ui] \
 [--replay <trace match> [--trace-out <file>]] [--real-pace] [--shot <tick>[,..]] [--out <dir>] [--throttle <rate>] \
 [--bench <secs>] [--stage <key>] [--stage-layout <file>] [--bots <level>] [--shot-results <secs>] [--no-audio] [--input-script <jsonl>] [--menu-tape <out>] [--shot-frames <frame>[,..]] \
-[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--weather <pick>]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
+[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--spectate-test] [--weather <pick>]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
 [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>] \
 [--online-desync-at <tick>] [--feed <trace match>]]
 \n[--queue-fake [--queue-bots <s>] [--queue-start <s>] [--queue-vote-no] [--queue-path <pm.path json>]]\n\
@@ -147,6 +149,9 @@ struct Args {
     free_cam: Option<[f64; 3]>,
     /// (the port's own, dev) `--test-3d`: the local matches run the 3D feel test.
     test_3d: bool,
+    /// (the port's own, dev) `--spectate-test`: the command line's match watched, not played (every player a bot, this
+    /// game no fighter of it): a spectator's screens without a relay.
+    spectate_test: bool,
     /// (the port's own, dev) `--backdrop`: the stage select screen's backdrops asked for on the main menu.
     backdrops: Vec<mvs_app::backdrop::DevBackdrop>,
     /// (the port's own, dev) `--swim-test <key>[,<key>]`: the command line's match a Flood match of these fighters
@@ -272,6 +277,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         wheel_pool: None,
         free_cam: None,
         test_3d: false,
+        spectate_test: false,
         backdrops: Vec::new(),
         swim_test: None,
         weather: None,
@@ -376,6 +382,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                 a.wheel_pool = Some(keys);
             }
             "--test-3d" => a.test_3d = true,
+            "--spectate-test" => a.spectate_test = true,
             "--backdrop" => {
                 let v = it.next().ok_or("--backdrop: no value")?;
                 a.backdrops.push(mvs_app::backdrop::DevBackdrop::parse(&v)?);
@@ -490,6 +497,9 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
     }
     if a.bots.is_some() && (a.play || a.replay.is_some() || a.waves.is_some() || relay.is_some()) {
         return Err("--bots: not with --play, --replay, --waves or --relay".to_owned());
+    }
+    if a.spectate_test && (a.play || a.replay.is_some() || a.waves.is_some() || relay.is_some()) {
+        return Err("--spectate-test: not with --play, --replay, --waves or --relay".to_owned());
     }
     if (a.character.is_some() || a.waves_bot.is_some()) && a.waves.is_none() {
         return Err("--character, --waves-bot: no --waves".to_owned());
@@ -706,6 +716,14 @@ fn run(a: Args) -> mvs_app::Result<()> {
                             p.bot = true;
                             p.difficulty = Some(mvs_sim::Real::from(level));
                         }
+                    }
+                    if a.spectate_test {
+                        for p in &mut start.setup.players {
+                            p.bot = true;
+                            p.difficulty.get_or_insert(mvs_sim::Real::from(5.0_f32));
+                        }
+                        // (a spectator's `me`: past the players)
+                        start.me = start.setup.players.len();
                     }
                     if let Some(keys) = &a.swim_test {
                         for (k, p) in start.setup.players.iter_mut().enumerate() {

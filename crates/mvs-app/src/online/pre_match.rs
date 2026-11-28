@@ -125,6 +125,9 @@ pub struct PreMatchStarted {
     pub perks: Vec<Vec<String>>,
     /// (the port's own) A lobby match's weather pick (match.start's `weather`): a queue's Default.
     pub weather: Weather,
+    /// The watcher's index among the match's watchers (match.start's `watcher`): a spectator's start, no slot of its
+    /// own.
+    pub watcher: Option<u32>,
 }
 
 /// What a screen is handed, in the order it came.
@@ -224,6 +227,7 @@ impl NetPreMatch {
                     local: s.local == Some(true),
                     perks,
                     weather: s.weather.unwrap_or_default(),
+                    watcher: s.watcher,
                 };
                 self.started = Some(start.clone());
                 // (nothing more of the pre-match comes: the match's own messages follow)

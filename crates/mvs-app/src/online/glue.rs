@@ -513,7 +513,8 @@ pub fn match_start_of(
     #[allow(clippy::cast_possible_wrap)]
     let seed = s.seed as i32;
     let mut start = MatchStart::new(setup, kind, seed);
-    start.me = s.slot as usize;
+    // (a watcher's `me` is the player count: no fighter of the match, the spectator team)
+    start.me = if s.watcher.is_some() { start.setup.players.len() } else { s.slot as usize };
     start.usernames.clone_from(&s.usernames);
     start.map = (!s.map.is_empty()).then(|| s.map.clone());
     // (the port's own) the leader's weather pick for the map; absent (a queue's) none

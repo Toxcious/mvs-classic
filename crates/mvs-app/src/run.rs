@@ -45,6 +45,7 @@ use crate::pause::{PauseHost, has_pause_menu};
 use crate::prepare::{Pending, PrepKey, PrepareJob, Prepared};
 use crate::rumble::MatchRumble;
 use crate::script::Gate;
+use crate::spectator::SpectatorHost;
 use crate::tutorial::{MatchParts, TutorialHost};
 use crate::waves::{EndBeat, EndStep};
 use crate::{Error, Result};
@@ -364,6 +365,11 @@ pub struct MatchLoop {
     calls: Vec<Line>,
     /// The pause menu over a match that has one (Custom, Local Play).
     pause: Option<PauseHost>,
+    /// A spectator's match (`me` past the players: no fighter, no input): its leave label's screen, when the UI runs.
+    spectator: Option<SpectatorHost>,
+    /// The match is a spectator's, and its GameEnd came (the leave label goes).
+    spectating: bool,
+    spectator_over: bool,
     /// The Lab's menu and control (a Lab match).
     lab: Option<LabHost>,
     /// A spawn the control ended that changes the roster or the map: the match ends with it.
@@ -569,6 +575,12 @@ fn polymorph_top(w: &World, f: mvs_sim::fighter::FighterId, p: &HudPoint) -> Opt
     Some((p.mesh_z * (zs - 1.0) + off) / p.mesh_scale)
 }
 
+/// The local player only watches the match: `me` is past the set-up's players (the HUD's and the colours' test). Not
+/// the World's fighters: a mode's World (Tutorial, Waves) starts with none and spawns its own.
+fn watches(me: usize, w: &World) -> bool {
+    me >= w.setup.players.len()
+}
+
 /// What the input labels of player index `p` read: the binding set of its
 /// device (the keyboard's set 0) and its LastInteractionType; a player index with no device the set of its own index
 /// and type 0.
@@ -603,6 +615,7 @@ fn end_of_game(w: &World, me: usize, usernames: &[String], peers: &[String]) -> 
         local_play: w.setup.local_play,
         stocks: w.setup.rules.is_some_and(|r| r.stocks),
         me,
+        spectator: me >= w.setup.players.len(),
         // (a command-line match has no names: your own record takes the dev harness's name)
         names: (0..players.len())
             .map(|i| match usernames.get(i) {
@@ -1055,7 +1068,9 @@ impl MatchLoop {
         }
         // A replay's trace drives every player: no human has a device.
         let seated_pairs = humans.as_ref().map(|h| h.iter().map(|&(slot, _, set)| (slot, set)).collect::<Vec<_>>());
-        let seated = humans.unwrap_or_else(|| vec![(me, DeviceKind::KbmPad0, 0)]);
+        // (a spectator sits no device: it plays no fighter)
+        let spectating = watches(me, &world);
+        let seated = humans.unwrap_or_else(|| if spectating { Vec::new() } else { vec![(me, DeviceKind::KbmPad0, 0)] });
         sh.devices.seat(bindings.clone(), if replay.is_some() { &[] } else { &seated });
         let bindings_seen = bindings.revision();
         if let Some(d) = sh.devices.device(me) {
@@ -1082,6 +1097,8 @@ impl MatchLoop {
         if let Some(p) = &mut pause {
             p.pause.tutorial = matches!(kind, MatchKind::Tutorial);
         }
+        let spectator =
+            if spectating && replay.is_none() && sh.ui.is_some() { Some(SpectatorHost::new(sh)?) } else { None };
         let waves_end = matches!(kind, MatchKind::Waves { .. }) && replay.is_none();
         let rumble = MatchRumble::new(&sh.devices);
         let ui_z = world
@@ -1146,6 +1163,9 @@ impl MatchLoop {
             match_audio,
             calls,
             pause,
+            spectator,
+            spectating,
+            spectator_over: false,
             lab,
             lab_effect: None,
             abduct_pending: false,
@@ -1634,6 +1654,7 @@ impl MatchLoop {
     fn event(&mut self, e: &Event, devices: &mut Devices) {
         match *e {
             // GameEnd: UI_Game's MatchEnded (the victory card) comes through the HUD's observe.
+            Event::MatchEnd { phase: EndPhase::GameEnd, .. } => self.spectator_over = self.spectating,
             Event::MatchEnd { phase: EndPhase::PreTravel, .. } => self.fade_start = Some(self.real),
             // Unverified: what the build shows after a match with no lobby is not read; this one opens the results as
             // a custom match's.
@@ -1688,6 +1709,9 @@ impl MatchLoop {
             return Ok(Some(MatchEnd::Quit));
         }
         if self.pause.is_some() && self.pause_frame(sh, f) {
+            return self.over(sh);
+        }
+        if self.spectator.is_some() && self.spectator_frame(sh) {
             return self.over(sh);
         }
         if self.lab.is_some() {
@@ -2214,6 +2238,20 @@ impl MatchLoop {
         Ok(Box::new(LabCarry { config, toggles, camera, music, bot_idle: false, rolled, menu, map_load, prepared }))
     }
 
+    /// A spectator's leave label's frame, painted into `menu_list`; the label goes at the match's end. True when its
+    /// leave fade ended: the level is left.
+    fn spectator_frame(&mut self, sh: &mut Shell) -> bool {
+        let Some(host) = &mut self.spectator else { return false };
+        if std::mem::take(&mut self.spectator_over) {
+            host.remove(sh);
+        }
+        let leave = host.frame(sh, self.real);
+        if let Some(u) = sh.ui.as_mut() {
+            self.menu_list.elements = std::mem::take(&mut u.list.elements);
+        }
+        leave
+    }
+
     /// The pause menu's frame: the controllers' hold and Escape, the menu's frame painted into `menu_list`. True when
     /// the menu left the match.
     fn pause_frame(&mut self, sh: &mut Shell, f: &Frame) -> bool {
@@ -2671,6 +2709,29 @@ fn ms(a: Instant, b: Instant) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A mode's World (Waves: the player and the enemies spawn later) has no fighter at the start, and its player is
+    /// no spectator.
+    #[test]
+    fn a_mode_world_with_no_fighters_is_not_watched() {
+        use mvs_sim::setup::{MatchMode, WavesVariant};
+        let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+            eprintln!("note: no store; nothing checked");
+            return;
+        };
+        let setup = MatchSetup {
+            players: vec![MatchPlayer::default()],
+            mode: Some(MatchMode::Waves { variant: WavesVariant::Endless, cast: Vec::new() }),
+            ..MatchSetup::default()
+        };
+        let keys = mvs_sim_trace::keys_of(&setup);
+        let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let data = Arc::new(mvs_data::GameData::load(&store, &refs, mvs_sim_trace::TRACE_STAGE).expect("data"));
+        let w = World::new(data, 5, &setup).expect("binds");
+        assert!(w.players.is_empty(), "the mode's World starts with no fighter");
+        assert!(!watches(0, &w), "the one player of a Waves run does not watch");
+        assert!(watches(1, &w));
+    }
 
     #[test]
     fn an_anchor_on_the_view_axis_is_the_centre() {

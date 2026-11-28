@@ -25,6 +25,10 @@ use crate::{Error, Result};
 
 /// In a match the ping to the host is measured every second (the next start gate's wait), between matches every 2 s.
 const PING_MATCH_MS: f64 = 1000.0;
+/// (the port's own) A watcher's match runs on this long past the host's match.left -1 (no player is left): the
+/// watcher trails the referee's line by WATCH_DELAY ticks and plays them out; a match that reached no end by then
+/// is over for it.
+const WATCH_END_MS: f64 = 3000.0;
 const PING_MENUS_MS: f64 = 2000.0;
 
 /// A trace's inputs fed as the local player's (`--feed`).
@@ -83,6 +87,12 @@ pub struct NetMatch {
     base: ReportBase,
     /// By slot, by tick from 0: the inputs the confirmed line ran (Session::on_ruled), for the desync report.
     ruled: Recorded,
+    /// This game watches the match (match.start's `watcher`: its index): no slot, no input, no match.loaded, no result.
+    watcher: Option<u32>,
+    /// A watcher heard match.left -1 (the host: no player is left, the ruled line is complete) at this clock (ms).
+    watch_over: Option<f64>,
+    /// The slot match.start named, for the link (a watcher's: MAX_SLOTS).
+    wire_slot: u32,
 }
 
 impl std::fmt::Debug for NetMatch {
@@ -219,23 +229,45 @@ pub fn report_of(podium: &[mvs_sim::world::flow::PodiumEntry]) -> (i32, Vec<Matc
     (team, players)
 }
 
+/// A watcher's match is over for it: `WATCH_END_MS` past the host's match.left -1 (at `over_at`) with no end reached.
+fn watch_run_out(over_at: f64, now: f64) -> bool {
+    now - over_at >= WATCH_END_MS
+}
+
+/// Each slot's kind for the player at slot `me`: a bot's, this game's, another human's. A watcher's `me` is past
+/// every slot: none is local, which makes its session a watcher's.
+fn slot_kinds(bots: &[bool], me: usize) -> Vec<SlotKind> {
+    bots.iter()
+        .enumerate()
+        .map(|(i, b)| {
+            if *b {
+                SlotKind::Bot
+            } else if i == me {
+                SlotKind::Local
+            } else {
+                SlotKind::Remote
+            }
+        })
+        .collect()
+}
+
+/// The session's config: `watcher` this game's index among the match's watchers (a watcher's session sends only its
+/// acknowledgements, which name it).
+fn session_config(slots: Vec<SlotKind>, watcher: Option<u32>) -> SessionConfig {
+    let mut cfg = SessionConfig::new(slots);
+    if let Some(w) = watcher {
+        cfg.watcher = u8::try_from(w).unwrap_or(u8::MAX);
+    }
+    cfg
+}
+
 impl NetMatch {
     /// The match of `start` on the hub's session; `bots` each slot's bot flag.
     pub fn new(hub: Rc<RefCell<OnlineHub>>, start: &NetMatchStart, bots: &[bool], feed: Option<String>) -> NetMatch {
-        let me = start.start.slot as usize;
-        let slots = bots
-            .iter()
-            .enumerate()
-            .map(|(i, b)| {
-                if *b {
-                    SlotKind::Bot
-                } else if i == me {
-                    SlotKind::Local
-                } else {
-                    SlotKind::Remote
-                }
-            })
-            .collect();
+        let watcher = start.start.watcher;
+        // (a watcher's `me` is the slot count: no fighter of the match, as the app and the HUD read it)
+        let me = if watcher.is_some() { bots.len() } else { start.start.slot as usize };
+        let slots = slot_kinds(bots, me);
         let (path, own_core) = {
             let h = hub.borrow();
             (h.match_path().cloned(), h.own_core())
@@ -274,7 +306,15 @@ impl NetMatch {
             own_core,
             base: ReportBase::of(&start.start),
             ruled: Rc::new(RefCell::new(Vec::new())),
+            watcher,
+            watch_over: None,
+            wire_slot: start.start.slot,
         }
+    }
+
+    /// This game only watches the match.
+    pub fn watching(&self) -> bool {
+        self.watcher.is_some()
     }
 
     /// The stage the match loaded (unused: the desync report takes the World's at the go, ReportBase::ran).
@@ -346,6 +386,13 @@ impl NetMatch {
                     if why == LeftWhy::Rematch {
                         continue;
                     }
+                    // A watcher's match.left -1 (the host's end_watch: no player is left): the ruled line is complete
+                    // and the watcher plays what it trails behind it, on to its own GameEnd and the results.
+                    // Deviation: the port's own; the build has no spectator past the match's end.
+                    if slot < 0 && self.watcher.is_some() {
+                        self.watch_over.get_or_insert(now);
+                        continue;
+                    }
                     self.away.retain(|&s| i32::try_from(s).ok() != Some(slot));
                     let me = i32::try_from(self.me).unwrap_or(-1);
                     if slot == me {
@@ -371,7 +418,12 @@ impl NetMatch {
                 _ => {}
             }
         }
-        if let Some(why) = inbox.closed {
+        if let Some(at) = self.watch_over
+            && watch_run_out(at, now)
+        {
+            self.stop("no player is left in the match".to_owned());
+        }
+        if let Some(why) = inbox.closed.filter(|_| self.watch_over.is_none()) {
             self.stop(if why == ClosedWhy::HostLeft {
                 "the host left the match".to_owned()
             } else {
@@ -414,7 +466,10 @@ impl NetMatch {
     pub fn gate(&mut self, world: &World) -> Result<bool> {
         let now = self.hub.borrow().clock();
         if self.gate == Gate::Load {
-            self.send(&ClientMessage::MatchLoaded);
+            // (a watcher is not waited for: the match's load gate is the players')
+            if self.watcher.is_none() {
+                self.send(&ClientMessage::MatchLoaded);
+            }
             self.gate = Gate::Go;
         }
         let go = self.inbox(now);
@@ -427,7 +482,7 @@ impl NetMatch {
                 let OnlineHub { client, port, .. } = &mut *h;
                 let Some(c) = client else { return Ok(false) };
                 self.peers.clone_from(&peers);
-                c.start_match(port, peers, u32::try_from(self.me).unwrap_or(0), referee);
+                c.start_match(port, peers, self.wire_slot, referee);
                 c.ping_min()
             };
             self.linked = true;
@@ -445,7 +500,7 @@ impl NetMatch {
     }
 
     fn play(&mut self, world: &World, now: f64) -> Result<()> {
-        let mut session = Session::new(world, SessionConfig::new(self.slots.clone()), now)
+        let mut session = Session::new(world, session_config(self.slots.clone(), self.watcher), now)
             .map_err(|e| Error::Match(format!("online: the session: {e}")))?;
         if let Some(t) = self.hub.borrow().desync_at {
             session.spoil_hash_at(t);
@@ -607,19 +662,20 @@ impl NetMatch {
         let mut h = self.hub.borrow_mut();
         let now = h.clock();
         h.match_inbox(false);
-        let result = self.report.filter(|_| self.ended && !self.stopped).map(|(team, players)| {
-            if self.queue
-                && let Some(q) = &mut h.queue_end
-            {
-                q.send_result(team, Some(players), &self.map, now)
-            } else {
-                ClientMessage::MatchResult {
-                    team,
-                    players: Some(players),
-                    map: (!self.map.is_empty()).then(|| self.map.clone()),
+        let result =
+            self.report.filter(|_| self.ended && !self.stopped && self.watcher.is_none()).map(|(team, players)| {
+                if self.queue
+                    && let Some(q) = &mut h.queue_end
+                {
+                    q.send_result(team, Some(players), &self.map, now)
+                } else {
+                    ClientMessage::MatchResult {
+                        team,
+                        players: Some(players),
+                        map: (!self.map.is_empty()).then(|| self.map.clone()),
+                    }
                 }
-            }
-        });
+            });
         let OnlineHub { client, port, .. } = &mut *h;
         if let Some(c) = client {
             if let Some(r) = result {
@@ -671,6 +727,116 @@ mod tests {
         assert_eq!(match_ping(Some(&path), 1, true, live), Some(90.0));
         assert_eq!(match_ping(None, 0, true, live), None, "its own core: nothing to show");
         assert_eq!(match_ping(None, 0, false, none), None);
+    }
+
+    /// A watcher (a spectator) of two players' match, as this driver makes the sessions (`slot_kinds`,
+    /// `session_config`: a watcher's `me` is the slot count): its World's hash is the players' at every 60th tick
+    /// to the match's end, it sends nothing but its acknowledgements and never rolls back.
+    #[test]
+    fn a_watchers_world_is_the_players_to_the_end() {
+        use std::cell::RefCell;
+        use std::collections::BTreeMap;
+        use std::rc::Rc;
+
+        use mvs_net::session::{CHECKSUM_EVERY, WATCH_DELAY};
+        use mvs_protocol::match_wire::{DEADLINE, MSG_WATCH_ACK};
+
+        let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+            eprintln!("note: no store; nothing checked");
+            return;
+        };
+        let setup = MatchSetup {
+            players: vec![MatchPlayer::default(), MatchPlayer::default()],
+            allow_hazards: true,
+            ..MatchSetup::default()
+        };
+        let keys = mvs_sim_trace::keys_of(&setup);
+        let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let data = Arc::new(GameData::load(&store, &refs, mvs_sim_trace::TRACE_STAGE).expect("the gamedata kind"));
+        let world = || World::new(data.clone(), 5, &setup).expect("binds");
+        let bots = [false, false];
+        let way = Way { latency: 2.0 * TICK_MS, jitter: TICK_MS, loss: 0.02, cut: false };
+        let mut net = SimNet::new(2, &[0, 1], Ways { up: way, down: way }, 0.0, 5);
+        assert!(net.add_watcher(0, Ways { up: way, down: Way { latency: 4.0 * TICK_MS, ..way } }, 0.0));
+        type Sums = Rc<RefCell<BTreeMap<u32, u32>>>;
+        let sums = |s: &mut Session| -> Sums {
+            let got: Sums = Rc::new(RefCell::new(BTreeMap::new()));
+            let g = got.clone();
+            s.on_checksum(Box::new(move |t, v, _| {
+                g.borrow_mut().insert(t, v);
+            }));
+            got
+        };
+        let mut players: Vec<(World, Session, Sums)> = (0..2)
+            .map(|me| {
+                let w = world();
+                let mut s = Session::new(&w, session_config(slot_kinds(&bots, me), None), 0.0).expect("a session");
+                let got = sums(&mut s);
+                (w, s, got)
+            })
+            .collect();
+        // (the watcher: `me` is the slot count, its index 0)
+        let mut ww = world();
+        let mut ws = Session::new(&ww, session_config(slot_kinds(&bots, bots.len()), Some(0)), 0.0).expect("a session");
+        assert!(ws.watching(), "no local slot: a watcher's session");
+        let watched = sums(&mut ws);
+        const TICKS: u32 = 1500;
+        for frame in 0..TICKS {
+            let now = f64::from(frame) * TICK_MS;
+            net.deliver_pumped(now);
+            net.pump(now);
+            for (slot, (w, s, _)) in players.iter_mut().enumerate() {
+                while let Some(b) = net.link(slot).recv(now) {
+                    s.receive(&b, now);
+                }
+                let _ = s.advance(w, &mut [None, None], device(slot, frame), now);
+                let out: Vec<Vec<u8>> = s.packets().collect();
+                for p in out {
+                    net.link(slot).send(&p, now);
+                }
+            }
+            while let Some(b) = net.watch_link(0).recv(now) {
+                ws.receive(&b, now);
+            }
+            let _ = ws.advance(&mut ww, &mut [None, None], InputState::default(), now);
+            let out: Vec<Vec<u8>> = ws.packets().collect();
+            for p in out {
+                assert_eq!(p[0], MSG_WATCH_ACK, "a watcher sends its acknowledgements alone");
+                net.watch_link(0).send(&p, now);
+            }
+        }
+        assert!(net.watchers_gone().is_empty(), "the watcher kept up");
+        // (the players leave, the match's stream ends: the watcher, which trails, plays out the confirmed line)
+        let behind = players[0].1.confirmed() - ws.confirmed();
+        let at = f64::from(TICKS) * TICK_MS;
+        net.left(0, at);
+        net.left(1, at);
+        for frame in TICKS..TICKS + 60 {
+            let now = f64::from(frame) * TICK_MS;
+            net.deliver_pumped(now);
+            net.pump(now);
+            while let Some(b) = net.watch_link(0).recv(now) {
+                ws.receive(&b, now);
+            }
+            let _ = ws.advance(&mut ww, &mut [None, None], InputState::default(), now);
+        }
+        eprintln!("watcher: {behind} ticks behind when the players left, confirmed {}", ws.confirmed());
+        assert!(ws.confirmed() >= players[0].1.confirmed() - 2, "the watcher played out the line the players left");
+        assert!(!watch_run_out(0.0, WATCH_END_MS - 1.0) && watch_run_out(0.0, WATCH_END_MS));
+        let st = ws.stats();
+        assert_eq!((st.rollbacks, st.resimulated), (0, 0), "a watcher never goes back");
+        assert!(ws.confirmed() > TICKS - DEADLINE - WATCH_DELAY - 20, "the watcher ran to {}", ws.confirmed());
+        let mine = watched.borrow();
+        let mut compared = 0;
+        for (t, v) in mine.iter().filter(|(t, _)| *t % (2 * CHECKSUM_EVERY) == 0 && **t < TICKS - 2 * CHECKSUM_EVERY) {
+            for (_, p, got) in &players {
+                assert_eq!(got.borrow().get(t), Some(v), "tick {t}: the watcher's hash against a player's");
+                assert_eq!(p.desync(), None);
+            }
+            compared += 1;
+        }
+        assert!(compared >= (TICKS / 60 - 2) as usize / 2, "{compared} hashes compared");
+        assert_eq!(ws.desync(), None);
     }
 
     /// `--online-desync-at` in-process: two peers over a lagging link, one's hash at tick 120 spoiled; each finds the
@@ -737,6 +903,7 @@ mod tests {
             local: false,
             perks: Vec::new(),
             weather: mvs_protocol::weather::Weather::Default,
+            watcher: None,
         };
         let mut base = ReportBase::of(&started);
         base.ran(&peers[1].0);
