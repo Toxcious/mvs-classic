@@ -1404,7 +1404,7 @@ impl MatchLoop {
             s.sort_unstable();
             s
         };
-        if !shots.is_empty() || replay.is_some() {
+        if !shots.is_empty() || replay.is_some() || o.results_shot.is_some() {
             std::fs::create_dir_all(&o.out).map_err(|e| Error::Match(format!("{}: {e}", o.out.display())))?;
         }
         laps.lap("rest");
