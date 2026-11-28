@@ -19,6 +19,19 @@ struct Frame {
     keys: HashSet<Box<str>>,
     /// The last key noted as given (a run of reads of one package costs one compare each).
     last: String,
+    /// The earlier recordings passed on ([`add`]), each once (by pointer; held, so a pointer is not reused), merged
+    /// into the keys when the frame closes: a cached object taken a thousand times costs one compare each.
+    taken: Vec<Reads>,
+    taken_at: HashSet<usize>,
+}
+
+impl Frame {
+    fn close(mut self) -> Reads {
+        for r in &self.taken {
+            self.keys.extend(r.0.iter().cloned());
+        }
+        Reads::from_keys(self.keys)
+    }
 }
 
 /// What a recorded call read, each once, sorted: package bases (a pak path lower-cased without its extension:
@@ -38,6 +51,14 @@ impl Reads {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Its heap allocations' bytes (a cache that keeps it counts it in its budget).
+    pub fn heap_bytes(&self) -> usize {
+        if self.0.is_empty() {
+            return 0;
+        }
+        16 + self.0.len() * size_of::<Box<str>>() + self.0.iter().map(|k| k.len()).sum::<usize>()
     }
 
     /// Reads of the keys given (sorted and each once).
@@ -64,9 +85,9 @@ pub fn record<T>(f: impl FnOnce() -> T) -> (T, Reads) {
     FRAMES.with(|fr| fr.borrow_mut().push(Frame::default()));
     let pop = Pop;
     let v = f();
-    let keys = FRAMES.with(|fr| fr.borrow_mut().last_mut().map(|f| std::mem::take(&mut f.keys)).unwrap_or_default());
+    let frame = FRAMES.with(|fr| fr.borrow_mut().last_mut().map(std::mem::take).unwrap_or_default());
     drop(pop);
-    (v, Reads::from_keys(keys))
+    (v, frame.close())
 }
 
 /// Whether this thread records now.
@@ -80,8 +101,10 @@ pub fn add(reads: &Reads) {
         return;
     }
     FRAMES.with(|fr| {
-        if let Some(f) = fr.borrow_mut().last_mut() {
-            f.keys.extend(reads.0.iter().cloned());
+        if let Some(f) = fr.borrow_mut().last_mut()
+            && f.taken_at.insert(Arc::as_ptr(&reads.0).cast::<()>() as usize)
+        {
+            f.taken.push(reads.clone());
         }
     });
 }
@@ -150,6 +173,25 @@ mod tests {
         );
         assert_eq!(file_base("A.b/C.D.uexp"), "a.b/c.d");
         assert_eq!(file_base("A.b/C"), "a.b/c");
+    }
+
+    #[test]
+    fn a_recording_taken_again_gives_the_same_reads() {
+        // a cache keeps what its first read recorded and passes it on to every later taker
+        let ((), held) = record(|| note_base("Game/Class"));
+        let first = record(|| {
+            note_base("Game/A");
+            add(&held);
+        })
+        .1;
+        let again = record(|| {
+            note_base("Game/A");
+            add(&held);
+            add(&held);
+        })
+        .1;
+        assert_eq!(first, again);
+        assert_eq!(again.iter().collect::<Vec<_>>(), ["game/a", "game/class"]);
     }
 
     #[test]

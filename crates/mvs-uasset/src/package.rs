@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock, Weak};
 use std::thread::{self, ThreadId};
 
+use mvs_pak::deps::{self, Reads};
 use mvs_pak::paths::{join_object_path, split_object_path};
 use mvs_pak::{BuildPaths, PakSet};
 
@@ -583,21 +584,19 @@ impl Resolved {
     }
 }
 
-/// A resolved import's package noted as read (a resolution the cache held reads no file).
-fn note_resolved(r: &Option<Resolved>) {
-    if !mvs_pak::deps::recording() {
-        return;
-    }
-    if let Some(Resolved::Export { pkg, .. } | Resolved::Package(pkg)) = r {
-        mvs_pak::deps::note_base(&pkg.path);
-    }
-}
+/// A resolved import (`None`: none) and what finding it read.
+type HeldImport = (Option<Resolved>, Reads);
 
-/// What the cache holds of one package: its resolved imports and its objects, each set once.
+/// An object read and what reading it read.
+type HeldObject = (Arc<UObj>, Reads);
+
+/// What the cache holds of one package: its resolved imports and its objects, each set once with what making it
+/// read ([`mvs_pak::deps`]), passed on to each asker the cache serves it to: what an entry's build read is then the
+/// same whichever build of the run read a package first.
 struct Held {
     pkg: Arc<Package>,
-    imports: Box<[OnceLock<Option<Resolved>>]>,
-    objects: Box<[OnceLock<Arc<UObj>>]>,
+    imports: Box<[OnceLock<HeldImport>]>,
+    objects: Box<[OnceLock<HeldObject>]>,
     /// Whether its .uexp's bytes count in the budget yet.
     uexp_counted: AtomicBool,
 }
@@ -795,20 +794,22 @@ impl PackageCache {
     /// CUE4Parse's ResolvePackageIndex on a legacy package: an export of `pkg`, or an import resolved through the
     /// package it names (the export there of its name and outer path), else the import itself. Errors: a package an
     /// import names that is there and does not parse. An import resolved to another package notes that package as
-    /// read ([`mvs_pak::deps`]), also when the cache held the resolution.
+    /// read ([`mvs_pak::deps`]), with what finding it read, also when the cache held the resolution.
     pub fn try_resolve(&self, pkg: &Arc<Package>, index: i32) -> Result<Option<Resolved>> {
         if index > 0 {
             return Ok(pkg.export_at(index).map(|i| Resolved::Export { pkg: pkg.clone(), index: i }));
         }
         let Some(i) = pkg.import_at(index) else { return Ok(None) };
         let held = self.held_of(pkg);
-        if let Some(r) = held.as_ref().and_then(|h| h.imports[i].get()) {
-            note_resolved(r);
+        if let Some((r, reads)) = held.as_ref().and_then(|h| h.imports[i].get()) {
+            deps::add(reads);
             return Ok(r.clone());
         }
-        let r = self.resolve_import(pkg, i)?;
+        let (r, reads) = deps::record(|| self.resolve_import(pkg, i));
+        deps::add(&reads);
+        let r = r?;
         Ok(match held {
-            Some(h) => h.imports[i].get_or_init(|| r).clone(),
+            Some(h) => h.imports[i].get_or_init(|| (r, reads)).0.clone(),
             None => r,
         })
     }
@@ -876,8 +877,12 @@ impl PackageCache {
         let key: ReadKey = (Arc::as_ptr(pkg) as usize, index);
         let Some(held) = self.held_of(pkg) else { return self.read_nested(pkg, index) };
         let cell = &held.objects[index];
+        let take = |(o, reads): &(Arc<UObj>, Reads)| {
+            deps::add(reads);
+            o.clone()
+        };
         if let Some(o) = cell.get() {
-            return o.clone();
+            return take(o);
         }
         if self.is_reading(pkg, index) {
             return self.read_nested(pkg, index);
@@ -885,11 +890,11 @@ impl PackageCache {
         let me = thread::current().id();
         loop {
             if let Some(o) = cell.get() {
-                return o.clone();
+                return take(o);
             }
             let mut fl = self.flight.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(o) = cell.get() {
-                return o.clone();
+                return take(o);
             }
             let own = match fl.owner.get(&key) {
                 None => {
@@ -913,10 +918,11 @@ impl PackageCache {
             }
             // the object is in its cell before the guard lets a waiter look again
             let guard = ReadGuard::enter(self, key, true);
-            let o = Arc::new(self.read_object(pkg, index));
-            let o = cell.get_or_init(|| o).clone();
+            let (o, reads) = deps::record(|| Arc::new(self.read_object(pkg, index)));
+            let mut bytes = reads.heap_bytes();
+            let o = take(cell.get_or_init(|| (o, reads)));
             drop(guard);
-            let mut bytes = o.heap_bytes();
+            bytes += o.heap_bytes();
             if pkg.uexp_len_read() > 0 && !held.uexp_counted.swap(true, Ordering::Relaxed) {
                 bytes += alloc_bytes(pkg.uexp_len_read());
             }
@@ -988,7 +994,8 @@ impl PackageCache {
     }
 
     /// The bytes held now: the packages' headers and .uexp files and the objects read, as their heap allocations
-    /// count them (`Package::header_heap_bytes`, `UObj::heap_bytes`; a resolved import is not counted).
+    /// count them (`Package::header_heap_bytes`, `UObj::heap_bytes`, an object's reads; a resolved import is not
+    /// counted).
     pub fn held(&self) -> usize {
         self.held.load(Ordering::Relaxed)
     }
