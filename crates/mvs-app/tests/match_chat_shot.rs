@@ -28,10 +28,10 @@ fn draw_the_match_chat() {
     chat.received("foe", ChatTo::All, "nice one \u{1F600}", true, 0.0);
     chat.received("foe", ChatTo::All, "gg \u{1F44D}\u{1F3FD}\u{1F525}", true, 900.0);
     chat.received("ally", ChatTo::Team, "go left \u{2764}\u{FE0F} \u{1F1FA}\u{1F1F8}", true, 1000.0);
-    chat.open_box(false, true, false);
+    chat.open_box(true, true, false);
     chat.set_input("hi");
     chat.key(BoxKey::Enter, true, 1100.0);
-    chat.open_box(false, true, false);
+    chat.open_box(true, true, false);
     chat.set_input("this is a long line typed past the width of the box \u{1F602} and on and on to its end");
     // the top scoreboard's portraits at 1920 x 1080
     let slot_rect = |slot: usize| -> Option<[f64; 4]> { Some([618.0 + 176.0 * slot as f64, 20.0, 96.0, 96.0]) };

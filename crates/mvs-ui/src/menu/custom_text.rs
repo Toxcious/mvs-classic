@@ -226,7 +226,7 @@ pub const CLASSIC_SECTION: &str = "CLASSIC";
 pub const CLASSIC_TITLE: &str = "Classic";
 /// The Classic page's rows (Settings > Classic): chat in online matches, the online list and party invites.
 pub const CHAT_SETTING: &str = "Chat in Match";
-pub const CHAT_SETTING_TOOLTIP: &str = "Show the chat of online matches: the messages at the players' portraits, and the chat box on Enter (team) or Shift+Enter (all).";
+pub const CHAT_SETTING_TOOLTIP: &str = "Show the chat of online matches: the messages at the players' portraits, and the chat box on Enter (all) or Shift+Enter (team).";
 pub const ONLINE_LIST_SETTING: &str = "Show Me in the Online List";
 pub const ONLINE_LIST_SETTING_TOOLTIP: &str =
     "List you in other players' Online list (your name, icon and whether you are in a match), so they can invite you.";

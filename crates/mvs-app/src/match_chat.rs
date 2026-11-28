@@ -1,6 +1,6 @@
 //! An online match's text chat (the port's own: the beta has no chat): the state of
-//! the box, the log and the bubbles, with the gates a message goes through. Enter opens the box on team chat,
-//! Shift+Enter on all chat (a match with no team mates: all chat either way); others' messages come as bubbles at
+//! the box, the log and the bubbles, with the gates a message goes through. Enter opens the box on all chat,
+//! Shift+Enter on team chat (a match with no team mates: all chat either way); others' messages come as bubbles at
 //! their scoreboard slot; the box is shown only while this player has it open. The program draws the bubbles at
 //! `bubbles(now)` over the HUD's slot rectangles and the box from `open()`, feeds it the typed text and the keys, and
 //! sends what `submit` hands back as `OnlineCmd::Chat` / the match client's chat message.
@@ -170,7 +170,7 @@ impl MatchChat {
         if self.open || !enabled || paused {
             return false;
         }
-        self.all = shift || !self.mates;
+        self.all = !shift || !self.mates;
         self.input.clear();
         self.open = true;
         true
@@ -558,10 +558,10 @@ mod tests {
     fn open_channels() {
         let mut c = chat();
         assert!(c.open_box(false, true, false));
-        assert!(!c.to_all());
+        assert!(c.to_all());
         c.close();
         assert!(c.open_box(true, true, false));
-        assert!(c.to_all());
+        assert!(!c.to_all());
         c.close();
         assert!(!c.open_box(false, false, false));
         assert!(!c.open_box(false, true, true));
@@ -570,14 +570,14 @@ mod tests {
     #[test]
     fn no_mates_is_all_chat() {
         let mut c = MatchChat::new(0, vec!["a".into(), "".into()], vec![String::new(); 2], vec![0, 0], 0.0);
-        assert!(c.open_box(false, true, false));
+        assert!(c.open_box(true, true, false));
         assert!(c.to_all());
     }
 
     #[test]
     fn send_logs_and_bubbles() {
         let mut c = chat();
-        c.open_box(false, true, false);
+        c.open_box(true, true, false);
         c.set_input("hi there");
         let r = c.key(BoxKey::Enter, true, 0.0);
         assert_eq!(r, Some(Submit::Send { text: "hi there".into(), all: false }));
