@@ -24,14 +24,16 @@ use super::nav::GlobalNav;
 use super::perks::{Perk, PerksEquipper, PerksLoadout, perk_pictures};
 use crate::bundle::{Rgba, RosterEntry, SkinInfo};
 use crate::menu::controller::{Controller, Cx, Event, Handler};
+use crate::menu::custom_text;
 use crate::menu::local_play_match::{
     Device, InputSource, begin_local_play_match, listen_pads, local_player_devices, set_local_player_devices,
     take_pad_events, team_style_alias, toggle_multi_input,
 };
 use crate::menu::manager::{DialogParams, Manager, Modal, TransitionParams};
 use crate::menu::pictures::{roster_pictures, skin_pictures};
-use crate::menu::screens::lab_selectors::{GridItemList, LabMapSelector, TileData, TileEvent, run_on, run_tile};
+use crate::menu::screens::lab_selectors::{GridItemList, TileData, TileEvent, run_on, run_tile};
 use crate::menu::screens::pre_match::child_widgets::{InputLabelButton, PMSkinSelector};
+use crate::menu::screens::stage_select::{self, StagePick, StageSelect, StageSpec};
 use crate::menu::session::HOMESCREEN_LOCAL_PLAY;
 use crate::menu::widgets::input_binding_modal::InputBindingModal;
 use crate::slate::{Vis, WidgetId};
@@ -1641,19 +1643,27 @@ impl LocalPlay {
     /// MapSlugsToData(Maps, Get-LocalPlay-Maps), {2,4,4,0}[style], true, true) @724: the saved maps selected, the
     /// player count label, multi select, no dismiss at Accept (LabMapSelector.init); then MultiSelectedEvent ->
     /// OnMapsSelected @865, CanceledEvent -> OnMapSelectionCanceled @929.
+    /// Deviation: the port's stage select screen stands in for UI_LAB_MapSelector, the picked stage drawn behind it.
     fn show_map_selector(&mut self, cx: &mut Cx<'_>) {
         let style = usize::from(style_of(cx)).min(3);
-        let Some(w) = show_modal_generic(cx, false, "UI_LAB_MapSelector", "mapSelector", "") else { return };
         let soft: Vec<String> = cx.view.offline_maps_local().to_vec();
         // MapSlugsToData: the soft maps whose slug was saved
         let saved = cx.prefs.local_play.maps.clone();
         let selected: Vec<String> =
             soft.iter().filter(|n| cx.view.map(n).is_some_and(|m| saved.contains(&m.data.slug))).cloned().collect();
+        let spec = StageSpec {
+            maps: soft,
+            picked: selected,
+            multi: true,
+            stay_open: true,
+            rules: [custom_text::RULES_1V1, custom_text::RULES_2V2, custom_text::RULES_FFA, ""][style].to_string(),
+            backdrop: true,
+            ..StageSpec::default()
+        };
         let (h1, h2) = (handler(cx, L_MAPS), handler(cx, L_MAP_CANCELED));
-        cx.visit::<LabMapSelector, _>(w, |m, cx| {
-            m.selected_rotation = [6, 5, 7, 12][style];
-            m.init(cx, &soft, &selected, REQUIRED[style] as i32, true, true);
-            m.multi_selected_event.add(h1);
+        let Some(w) = stage_select::open(cx, spec) else { return };
+        cx.visit::<StageSelect, _>(w, |m, _| {
+            m.accepted_event.add(h1);
             m.canceled_event.add(h2);
         });
     }
@@ -2228,8 +2238,8 @@ impl Controller for LocalPlay {
             L_GRID_POPULATED => self.on_grid_populated(cx),
             // OnMapsSelected @27032: Maps, then Begin Match
             L_MAPS => {
-                if let Some(m) = arg.downcast_ref::<Vec<crate::bundle::MapInfo>>() {
-                    self.maps = Some(m.iter().map(|m| m.data.slug.clone()).collect());
+                if let Some(picks) = arg.downcast_ref::<Vec<StagePick>>() {
+                    self.maps = Some(picks.iter().map(|p| p.map.data.slug.clone()).collect());
                     self.begin_match(cx);
                 }
             }

@@ -18,7 +18,8 @@ use std::any::Any;
 use mvs_protocol::lobby_rules::{BOT_DIFFICULTY_EXPERT, LobbyPlayer, LobbyStyle};
 use serde_json::{Value, json};
 
-use super::super::screens::lab_selectors::{LabCharacterSelector, LabMapSelector, LabSkinSelector};
+use super::super::screens::lab_selectors::{LabCharacterSelector, LabSkinSelector};
+use super::super::screens::stage_select::{self, StagePick, StageSelect, StageSpec};
 use super::common::{ModalBase, fill_page, palette_entry};
 use super::controls::bar_buttons::P_ID;
 use super::controls::buttons::{ButtonMain, ButtonSecondary, ButtonSecondaryVertical, IconButton, ToggleSwitch};
@@ -936,17 +937,7 @@ impl Controller for CustomGameMapThumbnail {
 
 /// The owner of the pictures the lobby holds ahead.
 const PICTURES_LOBBY: &str = "lobby";
-/// EMapRotation of the lobby's style and the map selector's count: Versus CustomDuos, Free For All
-/// CustomFreeForAll.
-/// Deviation: the build's 1 vs 1 had CustomSolos (6) and a count of 2; Versus, which holds 1 vs 1, takes the
-/// Teams rotation.
-fn lobby_rotation(style: LobbyStyle) -> (i32, i32) {
-    match style {
-        LobbyStyle::Versus => (5, 4),
-        LobbyStyle::FreeForAll => (7, 4),
-    }
-}
-/// EMapRotation names of the three custom rotations: the maps of the lobby's map selector.
+/// EMapRotation names of the three custom rotations: the maps the lobby picks from.
 const LOBBY_MAP_ROTATIONS: [&str; 3] = ["CustomSolos", "CustomDuos", "CustomFreeForAll"];
 /// How far a lobby scroll box's clip reaches past its sides: room for a hover outline.
 const CLIP_BLEED: f64 = 16.0;
@@ -2013,20 +2004,35 @@ impl CustomGame {
         }
     }
 
-    /// SelectMapsButton OnClick @15203: the Lab's map selector in its multi select mode, over the maps of the three
-    /// custom rotations; the rotation of the lobby's style says which are available while connected (the port's
-    /// rule is the Lab's: the maps it has a stage for). Accept -> SetMaps; the echo redraws the grid.
+    /// SelectMapsButton OnClick @15203: the map picker in its multi select mode, over the maps of the three custom
+    /// rotations; the rotation of the lobby's style says which are available while connected (the port's rule is
+    /// the Lab's: the maps it has a stage for). Accept -> SetMaps; the echo redraws the grid.
+    /// Deviation: the port's stage select screen stands in for UI_LAB_MapSelector, the picked stage drawn behind it.
     fn select_maps(&mut self, cx: &mut Cx<'_>) {
-        let (rotation, count) = lobby_rotation(self.lobby().team_style());
-        let Some(w) = Manager::show_modal(cx, "UI_LAB_MapSelector", "mapSelector", "", "") else { return };
-        let all = cx.view.soft_maps(&LOBBY_MAP_ROTATIONS);
-        let selected = self.cached_selected_maps.clone();
+        let maps = cx.view.soft_maps(&LOBBY_MAP_ROTATIONS);
+        let spec = StageSpec {
+            maps,
+            picked: self.cached_selected_maps.clone(),
+            multi: true,
+            rules: self.rules_line(),
+            backdrop: true,
+            ..StageSpec::default()
+        };
         let me = cx.w;
-        cx.visit::<LabMapSelector, _>(w, |m, cx| {
-            m.selected_rotation = rotation;
-            m.init(cx, &all, &selected, count, true, false);
-            m.multi_selected_event.add(Handler { owner: me, id: G_MAPS_SELECTED });
-        });
+        let Some(w) = stage_select::open(cx, spec) else { return };
+        cx.visit::<StageSelect, _>(w, |m, _| m.accepted_event.add(Handler { owner: me, id: G_MAPS_SELECTED }));
+    }
+
+    /// (the port's own) The stage select screen's rules line: the teams, the ring-outs and the time.
+    fn rules_line(&self) -> String {
+        let r = self.lobby().rules();
+        let style = match r.team_style {
+            LobbyStyle::FreeForAll => custom_text::RULES_FFA.to_string(),
+            LobbyStyle::Versus => format!("{} vs {}", r.teams[0].len().max(1), r.teams[1].len().max(1)),
+        };
+        let ringouts = custom_text::ringouts(r.num_ringouts_for_win as i32);
+        let time = custom_text::minutes((r.match_duration / 60) as i32);
+        custom_text::rules_line(&[style, ringouts, time])
     }
 
     /// The settings modals' state.
@@ -2469,9 +2475,10 @@ impl Controller for CustomGame {
             }
             G_SELECT_MAPS => self.select_maps(cx),
             G_MAPS_SELECTED => {
-                if let Some(maps) = arg.downcast_ref::<Vec<MapInfo>>() {
-                    let names: Vec<String> = maps.iter().map(|m| m.name.clone()).collect();
-                    self.lobby_mut().set_maps(&names);
+                if let Some(picks) = arg.downcast_ref::<Vec<StagePick>>() {
+                    // (the port's own) each map with its stage's weather pick
+                    let picks: Vec<_> = picks.iter().map(|p| (p.map.name.clone(), p.weather)).collect();
+                    self.set_map_picks(&picks);
                 }
             }
             G_COPY_CODE if !self.local() => {

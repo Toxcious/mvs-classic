@@ -7,6 +7,7 @@ use std::sync::Arc;
 use mvs_protocol::lobby_rules::{LobbyData, LobbyPlayer, LobbyRules, LobbyStyle};
 use mvs_protocol::messages::{ClientMessage, ServerMessage};
 use mvs_protocol::online::{PmBegin, PmKind};
+use mvs_protocol::weather::Weather;
 use mvs_settings::Settings;
 use mvs_ui::Bundle;
 use mvs_ui::bindings::Bindings;
@@ -16,6 +17,7 @@ use mvs_ui::menu::input::Pointer;
 use mvs_ui::menu::online::{
     LocalReason, OfflineWhy, OnlineCmd, OnlineEvent, OnlineLine, OnlineView, SessionLink, SessionView,
 };
+use mvs_ui::menu::screens::stage_select::{StageInteractors, StageSelect};
 use mvs_ui::menu::widgets::controls::drop_menu::DropMenu;
 use mvs_ui::menu::{Manager, MenuInput, MenuScreen, MenuView, NoSound};
 use mvs_ui::slate::{Vis, WidgetId};
@@ -76,6 +78,15 @@ impl Env {
 
 const SIZE: [u32; 2] = [1920, 1080];
 
+/// The menu's size: `STAGE_SELECT_SIZE=<w>x<h>` for the stage select screen's picture, else `SIZE`.
+fn view_size() -> [u32; 2] {
+    let size = std::env::var("STAGE_SELECT_SIZE").ok().and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some([w.parse().ok()?, h.parse().ok()?])
+    });
+    size.unwrap_or(SIZE)
+}
+
 fn me() -> LobbyPlayer {
     LobbyPlayer {
         account_id: "local".into(),
@@ -134,7 +145,7 @@ impl Lobby {
     /// The custom game shown on a new menu (its clock starts) with online play's clock at `online_ms`, a second of
     /// frames after it is up; `events`: the session's first.
     fn open(mut env: Env, online_ms: f64, events: Vec<OnlineEvent>) -> Lobby {
-        let view = MenuView::new(env.bundle.clone(), env.text.clone(), SIZE);
+        let view = MenuView::new(env.bundle.clone(), env.text.clone(), view_size());
         let mut screen = MenuScreen::new(view, &mut env.run());
         screen.view.session.online = online(Vec::new());
         screen.with_cx(&mut env.run(), |cx| Manager::show_modal(cx, "WBP_CustomGame", "customGame", "", ""));
@@ -329,10 +340,10 @@ fn each_lobby_modal_opens_after_another_closed() {
     let maps = |l: &mut Lobby| {
         let b = l.find("customGame", "SelectMapsButton");
         l.click(b);
-        assert!(l.up("mapSelector"), "Select Maps opens the map selector");
-        let b = l.find("mapSelector", "btn_Cancel");
+        assert!(l.up("mapSelector"), "Select Maps opens the stage select screen");
+        let b = l.stages().back;
         l.click(b);
-        assert!(!l.up("mapSelector"), "the map selector closed by its Cancel");
+        assert!(!l.up("mapSelector"), "the stage select screen closed by its Back");
     };
     // Experimental Settings, then Select Maps
     let b = l.find("customGame", "ResetToDefaultsButton");
@@ -532,61 +543,164 @@ fn draw_the_lobby_chat() {
 }
 
 impl Lobby {
-    /// The map selector's tiles, in grid order, and the text of its Accept button.
-    fn map_tiles(&self) -> Vec<WidgetId> {
-        let t = self.screen.view.tree();
-        let grid = t.find_in(self.find("mapSelector", "MapGrid"), "MapGrid");
-        let grid = if grid == WidgetId::default() { self.find("mapSelector", "MapGrid") } else { grid };
-        t.post_order(grid).into_iter().filter(|&w| t.user_class(w).is_some_and(|c| c.contains("Map"))).collect()
+    /// The stage select screen's interactors.
+    fn stages(&mut self) -> StageInteractors {
+        let m = self.screen.view.manager.get_modal("mapSelector").expect("the stage select screen is up");
+        self.screen
+            .with_cx(&mut self.env.run(), |cx| cx.visit::<StageSelect, _>(m, |s, _| s.interactors()))
+            .flatten()
+            .expect("the screen's widgets")
     }
 
-    fn accept_text(&self) -> String {
-        let t = self.screen.view.tree();
-        let b = self.find("mapSelector", "buttonAccept");
-        t.post_order(b)
-            .into_iter()
-            .map(|w| t.widget(w).text.clone())
-            .find(|s| s.starts_with("Accept"))
+    /// The maps the screen has ticked.
+    fn ticked(&mut self) -> Vec<String> {
+        let m = self.screen.view.manager.get_modal("mapSelector").expect("the stage select screen is up");
+        self.screen
+            .with_cx(&mut self.env.run(), |cx| cx.visit::<StageSelect, _>(m, |s, _| s.board().map(|b| b.picks())))
+            .flatten()
             .unwrap_or_default()
+    }
+
+    /// The text of the screen's Accept hint.
+    fn accept_text(&mut self) -> String {
+        let w = self.stages().accept_text;
+        self.screen.view.tree().widget(w).text.clone()
+    }
+
+    /// A click on card `k` (0 the Random card): the pointer over it, the card grown into focus, then the click.
+    fn click_card(&mut self, k: usize) {
+        let w = self.stages().cards[k];
+        let (x, y) = self.centre(w);
+        self.frames(40, &[MenuInput::MouseMove { x, y }]);
+        self.click(w);
+    }
+
+    /// The maps the page sent the lobby since the last call, each with its weather pick.
+    fn maps_sent(&mut self) -> Vec<Vec<(String, Weather)>> {
+        let sent = self.screen.view.take_online_cmds().into_iter().filter_map(|c| match c {
+            OnlineCmd::Send(m) => match *m {
+                ClientMessage::LobbySetMaps { maps, weathers } => {
+                    let weathers = weathers.unwrap_or_default();
+                    assert_eq!(weathers.len(), maps.len(), "a weather for each map");
+                    Some(maps.into_iter().zip(weathers).collect())
+                }
+                _ => None,
+            },
+            _ => None,
+        });
+        sent.collect()
     }
 }
 
+/// (the port's own) The stage select screen picks the lobby's rotation: a click on a card ticks its stage's layout on
+/// show and a second unticks it, the Random card ticks every stage and then none, Accept counts the picks and sends
+/// them to the lobby.
 #[test]
-fn picked_maps_count_in_the_selectors_accept_button() {
+fn the_stage_select_screen_ticks_the_lobbys_rotation() {
     let Some(mut l) = Lobby::new(env()) else { return };
     let b = l.find("customGame", "SelectMapsButton");
     l.click(b);
-    assert!(l.up("mapSelector"), "Select Maps opens the map selector");
+    assert!(l.up("mapSelector"), "Select Maps opens the stage select screen");
     l.frames(30, &[]);
-    let tiles = l.map_tiles();
-    eprintln!(
-        "tiles {}: {:?}",
-        tiles.len(),
-        tiles.iter().map(|&w| l.screen.view.tree().user_class(w).map(str::to_string)).collect::<Vec<_>>()
-    );
-    assert!(tiles.len() >= 2, "the grid has its tiles");
-    let c = l.find("mapSelector", "btn_Clear");
-    l.click(c);
-    assert!(l.accept_text().contains("(0 "), "Clear All counts none: {}", l.accept_text());
-    let before = l.accept_text();
-    l.click(tiles[0]);
-    let one = l.accept_text();
-    l.click(tiles[1]);
-    let two = l.accept_text();
-    eprintln!("{before} / {one} / {two}");
-    assert!(one.contains("(1 "), "one pick counts one: {one}");
-    assert!(two.contains("(2 "), "two picks count two: {two}");
-    // deselect the first
-    l.click(tiles[0]);
-    assert!(l.accept_text().contains("(1 "), "a second click deselects");
-    // Select All, then Clear All
-    let a = l.find("mapSelector", "btn_SelectAll");
-    l.click(a);
-    // (the build's 16 and the shipped custom maps)
-    let all = format!("({} ", 16 + mvs_stage::shipped().len());
-    assert!(l.accept_text().contains(&all), "Select All: {}", l.accept_text());
-    l.click(c);
-    assert!(l.accept_text().contains("(0 "), "Clear All again: {}", l.accept_text());
+    let kept = l.ticked();
+    assert!(!kept.is_empty(), "the lobby's maps are ticked: {kept:?}");
+    let cards = l.stages().cards.len();
+    assert!(cards >= 3, "a Random card and the stages: {cards}");
+    // the Random card ticks every stage, a second click none
+    l.click_card(0);
+    let all = l.ticked().len();
+    assert!(all > kept.len(), "Random ticks every stage: {all}");
+    assert!(l.accept_text().contains(&format!("({all})")), "{}", l.accept_text());
+    l.click_card(0);
+    assert!(l.ticked().is_empty(), "and then none");
+    l.click_card(1);
+    l.click_card(2);
+    assert_eq!(l.ticked().len(), 2, "two cards, two picks");
+    assert!(l.accept_text().contains("(2)"), "{}", l.accept_text());
+    l.click_card(1);
+    assert_eq!(l.ticked().len(), 1, "a second click unticks");
+    let picks = l.ticked();
+    // the picked stage's weather: the focus on its card, E the next weather it takes
+    l.key("D");
+    l.key("E");
+    let want: Vec<(String, Weather)> = picks
+        .iter()
+        .map(|m| {
+            let stage = l.screen.view.map(m).and_then(|i| i.stage).expect("the map's stage");
+            (m.clone(), l.env.prefs.weather.of(&stage))
+        })
+        .collect();
+    assert!(want.iter().all(|(_, w)| *w != Weather::Default), "E picked a weather: {want:?}");
+    let _ = l.maps_sent();
+    l.key("V");
+    l.frames(10, &[]);
+    assert!(!l.up("mapSelector"), "Accept closes the screen");
+    assert_eq!(l.maps_sent(), [want], "the picks to the lobby, each with its stage's weather");
+}
+
+/// (the port's own) The stage select screen drawn to a PNG for a look (`STAGE_SELECT_SHOT=<file.png> cargo test
+/// --test custom_lobby_clicks -- --ignored draw_the_stage_select`, `STAGE_SELECT_SIZE=<w>x<h>` for another size than
+/// 1920x1080): the lobby's rotation, Sky Arena's layouts in focus, Sunny picked and Snow shown as no stage's.
+#[test]
+#[ignore]
+fn draw_the_stage_select() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let out = std::env::var("STAGE_SELECT_SHOT").unwrap_or_else(|_| "stage_select.png".into());
+    let b = l.find("customGame", "SelectMapsButton");
+    l.click(b);
+    l.frames(30, &[]);
+    let m = l.screen.view.manager.get_modal("mapSelector").unwrap();
+    // the focus on the place with the most layouts, its second weather picked, one weather shut
+    let (sky, at, n) = l
+        .screen
+        .with_cx(&mut l.env.run(), |cx| {
+            cx.visit::<StageSelect, _>(m, |s, cx| {
+                s.shut_weathers(cx, &[Weather::Snow]);
+                let b = s.board()?;
+                let sky = (0..b.places.len()).max_by_key(|&i| b.places[i].variants.len())? + 1;
+                Some((sky, b.focus, b.cards()))
+            })
+        })
+        .flatten()
+        .expect("the screen's board");
+    for _ in 0..(sky + n - at) % n {
+        l.key("D");
+    }
+    l.key("E");
+    l.frames(120, &[]);
+    let n = l.n;
+    l.shot(&out, n);
+}
+
+impl Lobby {
+    /// The frame last drawn, to `out`.
+    fn shot(&mut self, out: &str, n: u32) {
+        use mvs_d3d::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
+        use mvs_render::gpu::{Gpu, Subresource, TexDesc, TexKind, TexViews};
+        let gpu = Gpu::new(None, false).unwrap();
+        let store = mvs_store::Store::open(mvs_store::dev_store_dir()).unwrap();
+        let assets = mvs_render::Assets::open(store, &gpu).unwrap();
+        let [w, h] = view_size();
+        let black = [0u8, 0, 0, 0xff].repeat((w * h) as usize);
+        let target = gpu
+            .texture(
+                &TexDesc {
+                    kind: TexKind::D2,
+                    size: [w, h, 1],
+                    mips: 1,
+                    format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    views: TexViews { srv: true, rtv: true, ..Default::default() },
+                },
+                &[Subresource { data: &black, row_pitch: w * 4, slice_pitch: 0 }],
+            )
+            .unwrap();
+        let mut ui = mvs_ui::element::Ui::new(&gpu, &assets).unwrap();
+        ui.time = Some(1.0 + f64::from(n) / 60.0);
+        ui.draw(&gpu, &assets, &mut self.env.fonts, &self.out, &target).unwrap();
+        let px = gpu.read_texture(&target).unwrap();
+        mvs_render::image::write_png(std::path::Path::new(out), w, h, &px).unwrap();
+        eprintln!("{} elements, {out}", self.out.elements.len());
+    }
 }
 
 /// The experimental page's Mutators row is a checklist: each click on a row of its list asks the lobby for the set

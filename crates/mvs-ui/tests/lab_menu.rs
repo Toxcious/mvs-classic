@@ -687,3 +687,57 @@ fn the_labs_experimental_settings_tick_mutators_into_the_config() {
     s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));
     s.remove(&mut e.run(&mut lab));
 }
+
+/// (the port's own) The map tile opens the stage select screen over the Lab's maps; a card's pick goes to the Lab's
+/// config with the layout on show and closes the screen, and the Lab's match stays behind it (no backdrop asked).
+#[test]
+fn the_map_tile_opens_the_stage_select_screen_and_its_pick_goes_to_the_config() {
+    use mvs_ui::menu::scene::SceneCmd;
+    use mvs_ui::menu::screens::stage_select::StageSelect;
+    use mvs_ui::menu::widgets::controls::interactor::{set_focused, submit};
+    let Some(mut e) = env() else { return };
+    let mut lab = fake();
+    let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1600, 900]);
+    let mut s = MenuScreen::new(view, &mut e.run(&mut lab));
+    let menu = s.with_cx(&mut e.run(&mut lab), |cx| {
+        let w = MenuView::create(cx, "UI_LAB_PauseMenu");
+        MenuView::add_to_viewport(cx, w, 0);
+        cx.visit::<LabPauseMenu, _>(w, |m, cx| m.shown(cx));
+        w
+    });
+    tick(&mut s, &mut e, &mut lab, 3.0);
+    let press = |s: &mut MenuScreen, e: &mut Env, lab: &mut Fake, i: mvs_ui::slate::WidgetId| {
+        s.with_cx(&mut e.run(lab), |cx| {
+            cx.view.manager.cursor_mode[0] = false;
+            set_focused(cx, i, false);
+            cx.view.manager.interactor_mut(i).unwrap().is_focused = true;
+            submit(cx, i, 0);
+        });
+    };
+    let tile = s.with_cx(&mut e.run(&mut lab), |cx| {
+        let lp = cx.view.tree().find_in(menu, "UI_LAB_Panel");
+        let t = cx.view.tree().find_in(lp, "UI_LAB_MapInfo");
+        cx.view.tree().find_in(t, "UI_Interactor")
+    });
+    press(&mut s, &mut e, &mut lab, tile);
+    tick(&mut s, &mut e, &mut lab, 3.5);
+    let m = s.view.manager.get_modal("mapSelector").expect("the stage select screen is up");
+    let (card, want) = s
+        .with_cx(&mut e.run(&mut lab), |cx| {
+            cx.visit::<StageSelect, _>(m, |st, _| {
+                let b = st.board()?;
+                let k = (0..b.places.len()).find(|&i| b.places[i].variants.len() > 1 && b.places[i].open())?;
+                Some((st.interactors()?.cards[k + 1], b.places[k].variant().map.name.clone()))
+            })
+        })
+        .flatten()
+        .expect("a place of several layouts");
+    press(&mut s, &mut e, &mut lab, card);
+    tick(&mut s, &mut e, &mut lab, 4.0);
+    assert!(s.view.manager.get_modal("mapSelector").is_none(), "a pick closes the screen");
+    assert_eq!(lab.config.selected_map, want, "the pick is the Lab's map");
+    let asked = s.view.take_scene_cmds().into_iter().any(|c| matches!(c, SceneCmd::Backdrop(Some(_))));
+    assert!(!asked, "the Lab asks no backdrop");
+    s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));
+    s.remove(&mut e.run(&mut lab));
+}

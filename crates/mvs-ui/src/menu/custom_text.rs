@@ -530,3 +530,57 @@ pub const STATUS_1V1: &str = "In a 1v1 Match";
 pub const STATUS_2V2: &str = "In a 2v2 Match";
 pub const STATUS_FFA: &str = "In a Free-for-all Match";
 pub const STATUS_MATCH: &str = "In a Match";
+
+// The stage select screen (the port's own; menu/screens/stage_select). A stage's name is its MapData's display name
+// from the player's text; these are the screen's own words.
+pub const STAGE_SELECT: &str = "Stage Select";
+pub const STAGE_WORD: &str = "Stage";
+pub const WEATHER_WORD: &str = "Weather";
+pub const LAYOUT_WORD: &str = "Layout";
+pub const RANDOM_WORD: &str = "Random";
+pub const SELECT_WORD: &str = "Select";
+pub const PICK_WORD: &str = "Pick";
+pub const ACCEPT_WORD: &str = "Accept";
+/// The Random card's line: a stage drawn at the pick, or (a rotation) every stage ticked.
+pub const RANDOM_META: &str = "Any stage, drawn at the pick";
+pub const RANDOM_META_MULTI: &str = "Tick every stage";
+/// The weathers' names, in `mvs_protocol::weather::Weather::ALL`'s order.
+pub const WEATHERS: [&str; 8] = ["Default", "Sunny", "Sunset", "Night", "Rain", "Thunder", "Snow", "Random"];
+/// A stage's layouts on its tabs.
+pub const LAYOUT_STANDARD: &str = "Standard";
+pub const LAYOUT_1V1: &str = "1 vs 1";
+pub const LAYOUT_PLATFORMS: &str = "Platforms";
+pub const LAYOUT_PLATFORMS_1V1: &str = "Platforms 1 vs 1";
+pub const LAYOUT_ONE_PLATFORM: &str = "1 Platform";
+pub const LAYOUT_TWO_PLATFORMS: &str = "2 Platforms";
+pub const LAYOUT_NO_ROOF: &str = "No Roof";
+
+/// The players a layout takes: "2-4 players", "4 players".
+pub fn players_line(min: f64, max: f64) -> String {
+    if min == max { format!("{min} players") } else { format!("{min}-{max} players") }
+}
+
+/// The card's number in the strip: "Stage 04" and its " / 10".
+pub fn stage_number(at: usize, of: usize) -> (String, String) {
+    (format!("{STAGE_WORD} {at:02}"), format!("/ {of:02}"))
+}
+
+/// The rules line over the stage select screen: the team style, the ring-outs and the time, as given.
+pub fn rules_line(parts: &[String]) -> String {
+    parts.iter().filter(|p| !p.is_empty()).cloned().collect::<Vec<_>>().join(" \u{00B7} ")
+}
+pub const RULES_1V1: &str = "1 vs 1";
+pub const RULES_2V2: &str = "2 vs 2";
+pub const RULES_FFA: &str = "Free for all";
+pub const RULES_LAB: &str = "The Lab";
+/// A rules line's ring-outs and minutes.
+pub fn ringouts(n: i32) -> String {
+    if n == 1 { "1 ringout".into() } else { format!("{n} ringouts") }
+}
+pub fn minutes(n: i32) -> String {
+    format!("{n} min")
+}
+/// The picks of a multi pick on its Accept hint: "Accept (3)".
+pub fn accept_count(n: usize) -> String {
+    format!("{ACCEPT_WORD} ({n})")
+}

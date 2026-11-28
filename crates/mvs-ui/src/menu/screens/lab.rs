@@ -17,10 +17,10 @@ use crate::menu::manager::{DialogParams, Manager, NotificationParams, Transition
 use crate::menu::map_tag::{self, MapTag};
 use crate::menu::pictures::PICTURES_LAB_PERKS;
 use crate::menu::screens::lab_selectors::{
-    CLEAR, LabCharacterSelector, LabMapSelector, LabSkinSelector, run_on, set_color, set_opacity, set_text, set_vis,
-    skin_selector_data,
+    CLEAR, LabCharacterSelector, LabSkinSelector, run_on, set_color, set_opacity, set_text, set_vis, skin_selector_data,
 };
 use crate::menu::screens::move_list::toggle_movelist;
+use crate::menu::screens::stage_select::{self, StagePick, StageSelect, StageSpec};
 use crate::menu::training_config::{LAB_EXPERT, LabConfig, LabPlayerConfig, empty_lab_player};
 use crate::menu::view::MenuView;
 use crate::menu::widgets::common::{self, Quadrilateral, fill_page, palette_entry};
@@ -1006,20 +1006,22 @@ impl LabMapInfo {
         self.player_count = n;
     }
 
-    /// UI_Interactor OnClick @15: the map selector as the modal "mapSelector", with the rotation of the player count
-    /// (EMapRotation 8 LabSmall up to 2 players, 9 LabLarge from 3) and the maps of UI_Functions "Get Offline Soft
-    /// Maps"(false): the port is not connected (connected: GetSoftMaps([8, 9])). One map is picked (no multi select).
+    /// UI_Interactor OnClick @15: the map picker as the modal "mapSelector" over the maps of UI_Functions "Get
+    /// Offline Soft Maps"(false): the port is not connected (connected: GetSoftMaps([8, 9])). One map is picked.
+    /// Deviation: the port's stage select screen stands in for UI_LAB_MapSelector; the Lab's match stays behind it
+    /// (no live backdrop).
     fn open_selector(&mut self, cx: &mut Cx<'_>) {
-        let Some(m) = Manager::show_modal(cx, "UI_LAB_MapSelector", "mapSelector", "", "") else { return };
+        let spec = StageSpec {
+            maps: cx.view.offline_maps().to_vec(),
+            picked: self.selected_map.iter().map(|m| m.name.clone()).collect(),
+            rules: custom_text::RULES_LAB.to_string(),
+            ..StageSpec::default()
+        };
         let me = cx.w;
-        let maps: Vec<String> = cx.view.offline_maps().to_vec();
-        let selected: Vec<String> = self.selected_map.iter().map(|m| m.name.clone()).collect();
-        let count = self.player_count;
-        cx.visit::<LabMapSelector, _>(m, |s, cx| {
-            s.selected_rotation = if count >= 3 { 9 } else { 8 };
-            s.init(cx, &maps, &selected, count, false, false);
+        let Some(m) = stage_select::open(cx, spec) else { return };
+        cx.visit::<StageSelect, _>(m, |s, _| {
             // OnMapSelected @1294
-            s.selected_event.add(Handler { owner: me, id: MI_SELECTED });
+            s.picked_event.add(Handler { owner: me, id: MI_SELECTED });
         });
     }
 
@@ -1078,9 +1080,9 @@ impl Controller for LabMapInfo {
                 set_vis(cx, "EditIcon", Vis::Collapsed);
             }
             MI_SELECTED => {
-                if let Some(m) = arg.downcast_ref::<MapInfo>() {
-                    self.set_map(cx, m);
-                    cx.emit(self, |c| &c.selected_event, m);
+                if let Some(p) = arg.downcast_ref::<StagePick>() {
+                    self.set_map(cx, &p.map);
+                    cx.emit(self, |c| &c.selected_event, &p.map);
                 }
             }
             _ => {}

@@ -36,6 +36,10 @@ pub const NO_WIDGET: WidgetId = WidgetId::NONE;
 const TREE_OF: [(&str, &str); 2] =
     [("CustomGameBrowser", "WBP_CustomGame"), ("CustomGameSettings", "UI_QuickMatchSettings")];
 
+/// The screens of the port's own that make their widgets in code: CreateWidget of the name makes a full-screen
+/// canvas with the name's controller on it, which builds the rest.
+const OWN_TREES: [&str; 1] = [super::screens::stage_select::CLASS];
+
 /// A controller in the view: in place, or taken out for a call (with the calls deferred for it meanwhile).
 enum Slot {
     Here(Box<dyn Controller>),
@@ -699,8 +703,12 @@ impl MenuView {
     pub fn create(cx: &mut Cx<'_>, cls: &str) -> WidgetId {
         let tree_cls = TREE_OF.iter().find(|(k, _)| *k == cls).map_or(cls, |(_, t)| *t);
         let bundle = cx.view.bundle.clone();
-        assert!(bundle.widgets.contains_key(tree_cls), "menu: no widget class {tree_cls}");
-        let w = cx.view.tree.create(&bundle, tree_cls, tree_cls);
+        let w = if OWN_TREES.contains(&cls) {
+            cx.view.tree.create_plain(&bundle, "CanvasPanel", cls)
+        } else {
+            assert!(bundle.widgets.contains_key(tree_cls), "menu: no widget class {tree_cls}");
+            cx.view.tree.create(&bundle, tree_cls, tree_cls)
+        };
         let all = cx.view.tree.post_order(w);
         let mut made = Vec::new();
         for &c in &all {

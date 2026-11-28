@@ -1,0 +1,677 @@
+//! (the port's own) The stage select screen: the stages offered as a strip of cards over the focused stage's
+//! picture (or the stage itself drawn live behind the screen), its name, players and layouts, and a weather pick per
+//! stage. It stands in for the beta's map picker (UI_LAB_MapSelector) wherever a map is picked: the Lab, a custom
+//! game's rotation, Local Play's rotation and a Waves run.
+//!
+//! The screen is a modal of id "mapSelector" (the beta picker's), made by `open` with a `StageSpec`; it tells its
+//! opener `picked_event` (one map), `accepted_event` (a multi pick's maps) and `canceled_event`. Its widgets are made
+//! in code (`tree.rs`) on a root canvas `MenuView::create` makes for it; `motion.rs` places them each frame.
+
+mod motion;
+pub mod places;
+mod tree;
+
+use std::any::Any;
+
+use mvs_protocol::weather::Weather;
+
+use self::motion::Motion;
+use self::places::{Board, Card, Picked};
+use self::tree::Ui;
+use crate::bundle::MapInfo;
+use crate::menu::controller::{Controller, Cx, Event, Handler};
+use crate::menu::custom_text as words;
+use crate::menu::manager::{Manager, Modal};
+use crate::menu::scene::{Backdrop, SceneCmd};
+use crate::menu::view::MenuView;
+use crate::menu::weather::takes;
+use crate::menu::widgets::common::ModalBase;
+use crate::menu::widgets::controls::bind;
+use crate::menu::widgets::controls::interactor::{batch_set_context, set_focused, set_interactable};
+use crate::slate::{Margin, Vis, WidgetId};
+
+/// The screen's class: `MenuView::create` makes its root canvas, no tree of the build's.
+pub const CLASS: &str = "StageSelect";
+/// The modal's id (the beta picker's).
+pub const MODAL_ID: &str = "mapSelector";
+/// The owner of the pictures the screen holds.
+const PICTURES: &str = "stageselect";
+/// The time the focus rests on a stage before the live backdrop is asked for it, s.
+const SETTLE: f64 = 0.3;
+
+/// What the opener asks of the screen.
+#[derive(Clone, Debug, Default)]
+pub struct StageSpec {
+    /// The maps offered (MapData names), in the opener's order.
+    pub maps: Vec<String>,
+    /// The maps picked now: the one in focus (a single pick) or those ticked (a multi pick).
+    pub picked: Vec<String>,
+    /// The maps offered that cannot be picked (beside those the port has no stage for).
+    pub closed: Vec<String>,
+    /// Several maps are picked (a rotation), given back by Accept.
+    pub multi: bool,
+    /// The screen stays up after a pick or an Accept: the opener dismisses it.
+    pub stay_open: bool,
+    /// The line beside the title: the match's rules.
+    pub rules: String,
+    /// The focused stage is asked drawn live behind the screen.
+    pub backdrop: bool,
+}
+
+/// A pick: a map and its stage's weather.
+#[derive(Clone, Debug)]
+pub struct StagePick {
+    pub map: MapInfo,
+    pub weather: Weather,
+}
+
+/// The screen shown as the modal "mapSelector" with `spec` (None: one is up already). The opener adds its handlers to
+/// the events of the controller it gets back (`cx.visit::<StageSelect, _>`).
+pub fn open(cx: &mut Cx<'_>, spec: StageSpec) -> Option<WidgetId> {
+    let w = Manager::show_modal(cx, CLASS, MODAL_ID, "", "")?;
+    cx.visit::<StageSelect, _>(w, |s, cx| s.init(cx, spec));
+    Some(w)
+}
+
+// handler ids: the manager's input, then the interactors' (a base plus the card's, cell's or tab's index)
+const H_SWITCH_PAGE: u32 = 1;
+const H_SUBMIT2: u32 = 2;
+const H_SUBMIT3: u32 = 3;
+const H_RESET: u32 = 4;
+const H_KEY: u32 = 5;
+const H_SCROLL: u32 = 6;
+const H_BACK: u32 = 7;
+const H_ACCEPT: u32 = 8;
+const H_NAV: u32 = 9;
+const H_POST_SHOW: u32 = 10;
+const H_CARD_FOCUS: u32 = 0x100;
+const H_CARD_CLICK: u32 = 0x200;
+const H_WEATHER: u32 = 0x300;
+const H_TAB: u32 = 0x400;
+
+#[derive(Debug, Default)]
+pub struct StageSelect {
+    base: ModalBase,
+    pub picked_event: Event<StagePick>,
+    pub accepted_event: Event<Vec<StagePick>>,
+    pub canceled_event: Event<()>,
+    spec: StageSpec,
+    board: Option<Board>,
+    ui: Option<Ui>,
+    motion: Option<Motion>,
+    /// The device whose glyphs show (true: a pad).
+    pad: Option<bool>,
+    /// The backdrop asked for and when the focus last moved.
+    asked: Option<Backdrop>,
+    moved_at: f64,
+    /// The card and layout the name block shows.
+    shown: Option<(usize, usize)>,
+    /// Weathers taken as not taken by any stage (a test's).
+    shut: Vec<Weather>,
+    root: WidgetId,
+}
+
+impl StageSelect {
+    pub fn make(_cx: &mut Cx<'_>) -> Box<dyn Controller> {
+        Box::<StageSelect>::default()
+    }
+
+    /// The screen's state (a test reads it).
+    pub fn board(&self) -> Option<&Board> {
+        self.board.as_ref()
+    }
+
+    /// The widgets a test clicks: the cards' interactors (the Random card first), the weather icons', the layout
+    /// tabs', Back's and Accept's.
+    pub fn interactors(&self) -> Option<StageInteractors> {
+        let ui = self.ui.as_ref()?;
+        Some(StageInteractors {
+            cards: ui.cards.iter().map(|c| c.interactor).collect(),
+            weathers: ui.cells.iter().map(|c| c.interactor).collect(),
+            tabs: ui.tabs.iter().map(|t| t.interactor).collect(),
+            back: ui.back,
+            accept: ui.accept,
+            accept_text: ui.accept_text,
+        })
+    }
+
+    /// Weathers drawn as no stage's (for a test of the disabled look until the looks name their stages).
+    pub fn shut_weathers(&mut self, cx: &mut Cx<'_>, shut: &[Weather]) {
+        self.shut = shut.to_vec();
+        self.refresh(cx);
+    }
+
+    /// The screen made for `spec`.
+    fn init(&mut self, cx: &mut Cx<'_>, spec: StageSpec) {
+        let maps: Vec<MapInfo> = spec.maps.iter().filter_map(|n| cx.view.map(n)).collect();
+        let closed = spec.closed.clone();
+        // Deviation: as the beta picker's port, a map whose level the port has no stage for cannot be picked.
+        let open = move |m: &MapInfo| m.stage.is_some() && !closed.contains(&m.name);
+        let board = Board::new(&maps, &spec.picked, spec.multi, &open);
+        let bundle = cx.view.bundle.clone();
+        let mut textures = vec![(String::new(), [0.0, 0.0])];
+        for p in &board.places {
+            let tex = p.variant().map.data.texture.clone();
+            let size = bundle.textures.get(&tex).map_or([0.0, 0.0], |t| [f64::from(t.w), f64::from(t.h)]);
+            textures.push((tex, size));
+        }
+        let mut held: Vec<String> =
+            board.places.iter().flat_map(|p| p.variants.iter().map(|v| v.map.data.texture.clone())).collect();
+        held.extend(Weather::ALL.iter().map(|&w| crate::menu::weather::icon(w)));
+        held.push(crate::menu::weather::RAMP.to_string());
+        cx.view.hold_pictures(PICTURES, held.iter().map(String::as_str));
+        let tabs = board.places.iter().map(|p| p.variants.len()).max().unwrap_or(1);
+        let content = tree::panel(cx, "CanvasPanel", "StageSelectContent");
+        {
+            let x = cx.view.tree_mut().widget_mut(content);
+            x.anchors = [0.0, 0.0, 1.0, 1.0];
+            x.offsets = Margin::default();
+            x.h_align = crate::slate::HAlign::Fill;
+            x.v_align = crate::slate::VAlign::Fill;
+        }
+        let ui = tree::build(cx, content, &textures, tabs, spec.multi);
+        let me = cx.w;
+        MenuView::add_child(cx, self.root, content, None);
+        for (k, c) in ui.cards.iter().enumerate() {
+            bind(cx, c.interactor, |s| &mut s.on_focus, H_CARD_FOCUS + k as u32);
+            bind(cx, c.interactor, |s| &mut s.on_click, H_CARD_CLICK + k as u32);
+        }
+        // the cards' row round: Left from the first card is the last
+        let n = ui.cards.len();
+        for k in 0..n {
+            let (l, r) = (ui.cards[(k + n - 1) % n].interactor, ui.cards[(k + 1) % n].interactor);
+            if let Some(s) = cx.view.manager.interactor_mut(ui.cards[k].interactor) {
+                s.manual_left = Some(l);
+                s.manual_right = Some(r);
+                s.manual_up = Some(ui.cards[k].interactor);
+                s.manual_down = Some(ui.cards[k].interactor);
+            }
+        }
+        for (k, c) in ui.cells.iter().enumerate() {
+            bind(cx, c.interactor, |s| &mut s.on_click, H_WEATHER + k as u32);
+        }
+        for (k, t) in ui.tabs.iter().enumerate() {
+            bind(cx, t.interactor, |s| &mut s.on_click, H_TAB + k as u32);
+        }
+        bind(cx, ui.back, |s| &mut s.on_click, H_BACK);
+        bind(cx, ui.accept, |s| &mut s.on_click, H_ACCEPT);
+        let _ = me;
+        self.motion = Some(Motion::new(ui.cards.len(), ui.cells.len()));
+        self.spec = spec;
+        self.board = Some(board);
+        self.ui = Some(ui);
+        if let Some(ui) = &self.ui {
+            cx.view.tree_mut().widget_mut(ui.rules).text = self.spec.rules.clone();
+            let bar = if self.spec.rules.is_empty() { Vis::Collapsed } else { Vis::HitTestInvisible };
+            cx.view.tree_mut().widget_mut(ui.rules_bar).vis = bar;
+        }
+        self.refresh(cx);
+        self.frame(cx);
+    }
+
+    /// The pick a stage's weather shows: the one kept for it, Default where the stage does not take it.
+    fn weather_of(&self, cx: &Cx<'_>, stage: &str) -> Weather {
+        let w = cx.prefs.weather.of(stage);
+        if self.takes(stage, w) { w } else { Weather::Default }
+    }
+
+    fn takes(&self, stage: &str, w: Weather) -> bool {
+        takes(stage, w) && (w.is_default() || !self.shut.contains(&w))
+    }
+
+    /// The focused place's stage key (None: the Random card).
+    fn focused_stage(&self) -> Option<String> {
+        self.board.as_ref()?.place().map(|p| p.variant().stage.clone())
+    }
+
+    /// `w` kept for every layout of the focused place (the program saves the settings it holds).
+    fn set_weather(&mut self, cx: &mut Cx<'_>, w: Weather) {
+        let Some(p) = self.board.as_ref().and_then(Board::place) else { return };
+        if !self.takes(&p.variant().stage, w) {
+            return;
+        }
+        let stages: Vec<String> = p.stages().map(str::to_string).collect();
+        for s in &stages {
+            cx.prefs.weather.set(s, w);
+        }
+        self.moved_at = cx.now();
+        self.refresh(cx);
+    }
+
+    /// The weather `dir` icons on round the row, past those the stage does not take.
+    fn step_weather(&mut self, cx: &mut Cx<'_>, dir: i32) {
+        let Some(stage) = self.focused_stage() else { return };
+        let now = self.weather_of(cx, &stage);
+        let all = Weather::ALL;
+        let at = all.iter().position(|&w| w == now).unwrap_or(0) as i32;
+        let n = all.len() as i32;
+        for k in 1..n {
+            let w = all[(at + dir * k).rem_euclid(n) as usize];
+            if self.takes(&stage, w) {
+                cx.post("ui_menu_hover_generic");
+                self.set_weather(cx, w);
+                return;
+            }
+        }
+    }
+
+    /// The focus on card `k` (its interactor focused: the card's focus handler follows).
+    fn focus_card(&mut self, cx: &mut Cx<'_>, k: usize) {
+        let Some(ui) = &self.ui else { return };
+        let Some(c) = ui.cards.get(k) else { return };
+        let i = c.interactor;
+        set_focused(cx, i, false);
+        self.on_card_focus(cx, k);
+    }
+
+    fn on_card_focus(&mut self, cx: &mut Cx<'_>, k: usize) {
+        let Some(b) = self.board.as_mut() else { return };
+        if b.focus == k {
+            return;
+        }
+        b.focus = k;
+        self.moved_at = cx.now();
+        self.refresh(cx);
+    }
+
+    /// A pick on the focused card.
+    fn pick(&mut self, cx: &mut Cx<'_>) {
+        let draw = cx.view.manager.random();
+        let Some(b) = self.board.as_mut() else { return };
+        match b.pick(draw) {
+            Picked::None => {}
+            Picked::Changed => self.refresh(cx),
+            Picked::One(name) => {
+                let Some(p) = self.pick_of(cx, &name) else { return };
+                cx.emit(self, |c| &c.picked_event, &p);
+                if !self.spec.stay_open {
+                    self.dismiss(cx, false);
+                }
+            }
+        }
+    }
+
+    fn pick_of(&self, cx: &Cx<'_>, name: &str) -> Option<StagePick> {
+        let b = self.board.as_ref()?;
+        let (p, v) = b.find(name)?;
+        let v = &b.places[p].variants[v];
+        Some(StagePick { map: v.map.clone(), weather: self.weather_of(cx, &v.stage) })
+    }
+
+    /// Accept: a multi pick's maps given back.
+    fn accept(&mut self, cx: &mut Cx<'_>) {
+        if !self.spec.multi || !cx.view.visible_in_hierarchy(cx.w) {
+            return;
+        }
+        let Some(b) = &self.board else { return };
+        let picks: Vec<StagePick> = b.picks().iter().filter_map(|n| self.pick_of(cx, n)).collect();
+        if picks.is_empty() {
+            return;
+        }
+        cx.post("ui_menu_confirm");
+        cx.emit(self, |c| &c.accepted_event, &picks);
+        if !self.spec.stay_open {
+            self.dismiss(cx, false);
+        }
+    }
+
+    fn dismiss(&mut self, cx: &mut Cx<'_>, canceling: bool) {
+        let id = self.base.modal_id.clone();
+        Manager::dismiss_modal(cx, &id);
+        if canceling {
+            cx.emit(self, |c| &c.canceled_event, &());
+        }
+    }
+
+    /// The widgets' words, marks and states for the board as it is.
+    fn refresh(&mut self, cx: &mut Cx<'_>) {
+        let (Some(b), Some(ui)) = (self.board.clone(), self.ui.clone()) else { return };
+        let now = cx.now();
+        let place = b.place().cloned();
+        let card = (b.focus, place.as_ref().map_or(0, |p| p.current));
+        let changed = self.shown != Some(card);
+        // the name block
+        let t = cx.view.tree_mut();
+        match &place {
+            Some(p) => {
+                let (at, of) = words::stage_number(b.focus, b.places.len());
+                t.widget_mut(ui.number).text = at;
+                t.widget_mut(ui.number_of).text = of;
+                let long = p.name.chars().count() > 16;
+                let x = t.widget_mut(ui.name);
+                x.text = p.name.clone();
+                x.font_size = tree::pt(if long { tree::NAME_LONG } else { tree::NAME });
+                let (lo, hi) = p.players();
+                t.widget_mut(ui.meta).text = words::players_line(lo, hi);
+            }
+            None => {
+                t.widget_mut(ui.number).text = words::RANDOM_WORD.to_string();
+                t.widget_mut(ui.number_of).text = format!("/ {:02}", b.places.len());
+                let x = t.widget_mut(ui.name);
+                x.text = words::RANDOM_WORD.to_string();
+                x.font_size = tree::pt(tree::NAME);
+                let meta = if b.multi { words::RANDOM_META_MULTI } else { words::RANDOM_META };
+                t.widget_mut(ui.meta).text = meta.to_string();
+            }
+        }
+        // the layouts: a tab per layout of a place that has more than one
+        let variants = place.as_ref().map_or(&[][..], |p| &p.variants[..]);
+        let many = variants.len() > 1;
+        t.widget_mut(ui.tabs_row).vis = if many { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
+        let mut tab_open = Vec::new();
+        for (j, tab) in ui.tabs.iter().enumerate() {
+            let Some(v) = variants.get(j) else {
+                t.widget_mut(tab.root).vis = Vis::Collapsed;
+                tab_open.push((tab.interactor, false));
+                continue;
+            };
+            let current = place.as_ref().is_some_and(|p| p.current == j);
+            t.widget_mut(tab.root).vis = Vis::SelfHitTestInvisible;
+            t.widget_mut(tab.text).text = v.word.clone();
+            t.widget_mut(tab.root).opacity = if !v.open {
+                0.2
+            } else if current {
+                1.0
+            } else {
+                0.5
+            };
+            t.widget_mut(tab.line).vis = if current { Vis::HitTestInvisible } else { Vis::Hidden };
+            let ticked = b.multi && b.picked.contains(&v.map.name);
+            t.widget_mut(tab.tick).vis = if ticked { Vis::HitTestInvisible } else { Vis::Collapsed };
+            tab_open.push((tab.interactor, v.open && !current));
+        }
+        for (i, on) in tab_open {
+            set_interactable(cx, i, on);
+        }
+        // the weather row: the focused stage's pick; the weathers it does not take dimmer and not picked
+        let stage = place.as_ref().map(|p| p.variant().stage.clone());
+        let pick = stage.as_deref().map_or(Weather::Default, |s| self.weather_of(cx, s));
+        let k = Weather::ALL.iter().position(|&w| w == pick).unwrap_or(0);
+        cx.view.tree_mut().widget_mut(ui.weather_name).text = words::WEATHERS[k].to_string();
+        for (k, c) in ui.cells.iter().enumerate() {
+            let open = stage.as_deref().is_some_and(|s| self.takes(s, c.pick));
+            let on = stage.is_some() && c.pick == pick;
+            cx.view.tree_mut().widget_mut(c.icon).opacity = if on {
+                1.0
+            } else if open {
+                0.42
+            } else {
+                0.16
+            };
+            set_interactable(cx, c.interactor, open && !on);
+            if let Some(m) = self.motion.as_mut() {
+                m.mark(k, on, now);
+            }
+        }
+        // the hints: Accept with its count (a multi pick)
+        let n = b.picks().len();
+        cx.view.tree_mut().widget_mut(ui.accept_text).text = words::accept_count(n);
+        set_interactable(cx, ui.accept, n > 0);
+        cx.view.tree_mut().widget_mut(ui.accept).opacity = if n > 0 { 1.0 } else { 0.4 };
+        let layout_hint = if many { 1.0 } else { 0.35 };
+        cx.view.tree_mut().widget_mut(ui.layout_hint).opacity = layout_hint;
+        // the backdrop picture and the name block's entry
+        if let Some(m) = self.motion.as_mut() {
+            let tex = place.as_ref().map(|p| p.variant().map.data.texture.clone());
+            let size = tex
+                .as_ref()
+                .and_then(|t| cx.view.bundle.textures.get(t))
+                .map_or([0.0, 0.0], |t| [f64::from(t.w), f64::from(t.h)]);
+            if let Some(t) = &tex {
+                cx.view.load_texture(t);
+            }
+            m.picture(tex, size, now);
+            if changed && self.shown.is_some() {
+                m.enter(now);
+            }
+        }
+        // the cards' pictures follow their place's layout
+        for (k, p) in b.places.iter().enumerate() {
+            let tex = p.variant().map.data.texture.clone();
+            let w = ui.cards[k + 1].picture;
+            cx.view.tree_mut().widget_mut(w).tex = Some(tex);
+        }
+        self.shown = Some(card);
+    }
+
+    /// The frame's motion and the backdrop asked once the focus rests.
+    fn frame(&mut self, cx: &mut Cx<'_>) {
+        let now = cx.now();
+        let pad = cx.view.manager.last_interaction_type[0] == 0;
+        if let Some(ui) = &self.ui
+            && self.pad != Some(pad)
+        {
+            self.pad = Some(pad);
+            let glyphs = ui.glyphs.clone();
+            for g in &glyphs {
+                if let Some(icon) = cx.view.input_icon(g.pad_key).map(str::to_string) {
+                    cx.view.load_texture(&icon);
+                }
+            }
+            tree::show_glyphs(cx, &glyphs, pad);
+        }
+        if self.spec.backdrop && now - self.moved_at >= SETTLE {
+            let want = self.board.as_ref().and_then(Board::place).map(|p| {
+                let v = p.variant();
+                Backdrop { map: v.map.name.clone(), weather: self.weather_of(cx, &v.stage) }
+            });
+            if want != self.asked {
+                cx.scene(SceneCmd::Backdrop(want.clone()));
+                self.asked = want;
+            }
+        }
+        let live = self.asked.is_some() && cx.view.backdrop.shown == self.asked;
+        let (Some(b), Some(ui), Some(m)) = (self.board.as_ref(), self.ui.as_ref(), self.motion.as_mut()) else {
+            return;
+        };
+        m.live(live, now);
+        m.place(cx, ui, b, now);
+    }
+
+    fn update_context(&mut self, cx: &mut Cx<'_>, ctx: &str) {
+        self.base.context = ctx.to_string();
+        let Some(ui) = &self.ui else { return };
+        let mut list: Vec<WidgetId> = ui.cards.iter().map(|c| c.interactor).collect();
+        list.extend(ui.cells.iter().map(|c| c.interactor));
+        list.extend(ui.tabs.iter().map(|t| t.interactor));
+        list.extend([ui.back, ui.accept]);
+        batch_set_context(cx, &list, ctx);
+        let me = cx.w;
+        cx.view.manager.navigation_start.insert(ctx.to_string(), Handler { owner: me, id: H_NAV });
+    }
+}
+
+/// The screen's interactors, for a test.
+#[derive(Clone, Debug)]
+pub struct StageInteractors {
+    pub cards: Vec<WidgetId>,
+    pub weathers: Vec<WidgetId>,
+    pub tabs: Vec<WidgetId>,
+    pub back: WidgetId,
+    pub accept: WidgetId,
+    /// Accept's word ("Accept (3)").
+    pub accept_text: WidgetId,
+}
+
+impl Modal for StageSelect {
+    fn pre_show(&mut self, cx: &mut Cx<'_>, id: &str) {
+        self.base.pre_show(cx, id);
+    }
+
+    fn post_show(&mut self, cx: &mut Cx<'_>, _instructions: &str, _extra_data: &str) {
+        // (once `init` has run: the opener calls it after the show)
+        let me = cx.w;
+        cx.view.delay(0.0, Handler { owner: me, id: H_POST_SHOW });
+    }
+
+    fn pre_dismiss(&mut self, cx: &mut Cx<'_>) {
+        self.base.pre_dismiss(cx);
+    }
+
+    fn post_dismiss(&mut self, cx: &mut Cx<'_>) {
+        self.base.post_dismiss(cx);
+    }
+
+    fn request_dismiss(&mut self, cx: &mut Cx<'_>, _reason: &str, from_cancel: bool) {
+        self.dismiss(cx, from_cancel);
+    }
+
+    fn get_modal_context(&self) -> String {
+        self.base.context.clone()
+    }
+}
+
+impl Controller for StageSelect {
+    fn on_initialized(&mut self, cx: &mut Cx<'_>) {
+        self.root = cx.w;
+        let me = cx.w;
+        let m = &mut cx.view.manager;
+        m.on_request_switch_page.add(Handler { owner: me, id: H_SWITCH_PAGE });
+        m.on_submit2.add(Handler { owner: me, id: H_SUBMIT2 });
+        m.on_submit3.add(Handler { owner: me, id: H_SUBMIT3 });
+        m.on_reset_key.add(Handler { owner: me, id: H_RESET });
+        m.on_key_input.add(Handler { owner: me, id: H_KEY });
+        m.on_scroll.add(Handler { owner: me, id: H_SCROLL });
+    }
+
+    fn destruct(&mut self, cx: &mut Cx<'_>) {
+        let me = cx.w;
+        let m = &mut cx.view.manager;
+        m.on_request_switch_page.remove_owner(me);
+        m.on_submit2.remove_owner(me);
+        m.on_submit3.remove_owner(me);
+        m.on_reset_key.remove_owner(me);
+        m.on_key_input.remove_owner(me);
+        m.on_scroll.remove_owner(me);
+        let ctx = self.base.context.clone();
+        if m.navigation_start.get(&ctx).is_some_and(|h| h.owner == me) {
+            m.navigation_start.remove(&ctx);
+        }
+        cx.view.release_pictures(PICTURES);
+        if self.spec.backdrop && self.asked.is_some() {
+            cx.scene(SceneCmd::Backdrop(None));
+            self.asked = None;
+        }
+    }
+
+    fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
+        self.frame(cx);
+    }
+
+    fn resume(&mut self, cx: &mut Cx<'_>, id: u32) {
+        if id == H_POST_SHOW {
+            let ctx = cx.view.manager.new_guid();
+            self.update_context(cx, &ctx);
+            let k = self.board.as_ref().map_or(0, |b| b.focus);
+            if let Some(i) = self.ui.as_ref().and_then(|u| u.cards.get(k)).map(|c| c.interactor) {
+                set_focused(cx, i, false);
+            }
+        }
+    }
+
+    fn navigation_start(&mut self, _cx: &mut Cx<'_>, _id: u32) -> Option<WidgetId> {
+        let k = self.board.as_ref()?.focus;
+        self.ui.as_ref()?.cards.get(k).map(|c| c.interactor)
+    }
+
+    fn handle(&mut self, cx: &mut Cx<'_>, id: u32, arg: &dyn Any) {
+        if self.board.is_none() || !cx.view.visible_in_hierarchy(cx.w) {
+            return;
+        }
+        match id {
+            H_SWITCH_PAGE => {
+                if let Some(&(_, dir)) = arg.downcast_ref::<(i32, i32)>() {
+                    self.step_weather(cx, dir.signum());
+                }
+            }
+            H_SUBMIT2 => {
+                if self.board.as_mut().is_some_and(|b| b.step_layout(1)) {
+                    cx.post("ui_menu_hover_generic");
+                    self.moved_at = cx.now();
+                    self.refresh(cx);
+                }
+            }
+            H_SUBMIT3 => self.accept(cx),
+            H_RESET => self.random_focus(cx),
+            H_KEY => {
+                let Some((p, key)) = arg.downcast_ref::<(i32, String)>() else { return };
+                if key == "R" {
+                    self.random_focus(cx);
+                    return;
+                }
+                // a step from the mouse's mode: the manager's first key only lands the focus on the navigation's
+                // start, so the strip steps here and that start is the next card (no key spent on a card already
+                // grown into focus)
+                let dir = match key.as_str() {
+                    "A" | "Left" | "Gamepad_DPad_Left" => -1,
+                    "D" | "Right" | "Gamepad_DPad_Right" => 1,
+                    _ => 0,
+                };
+                let held = cx.view.manager.get_currently_focused(*p);
+                let on_card = self.ui.as_ref().is_some_and(|u| u.cards.iter().any(|c| Some(c.interactor) == held));
+                if dir != 0 && !on_card && !cx.view.manager.is_transitioning() {
+                    let Some(b) = self.board.as_mut() else { return };
+                    b.step(dir);
+                    self.moved_at = cx.now();
+                    self.refresh(cx);
+                }
+            }
+            H_SCROLL => {
+                if let Some(&(_, _, amount)) = arg.downcast_ref::<(i32, i32, f64)>()
+                    && amount != 0.0
+                {
+                    let Some(b) = &self.board else { return };
+                    let n = b.cards();
+                    let k = (b.focus as i32 - amount.signum() as i32).rem_euclid(n as i32) as usize;
+                    self.focus_card(cx, k);
+                }
+            }
+            H_BACK => self.dismiss(cx, true),
+            H_ACCEPT => self.accept(cx),
+            _ if (H_CARD_FOCUS..H_CARD_FOCUS + 0x100).contains(&id) => {
+                self.on_card_focus(cx, (id - H_CARD_FOCUS) as usize);
+            }
+            _ if (H_CARD_CLICK..H_CARD_CLICK + 0x100).contains(&id) => {
+                let k = (id - H_CARD_CLICK) as usize;
+                self.on_card_focus(cx, k);
+                self.pick(cx);
+            }
+            _ if (H_WEATHER..H_WEATHER + 0x100).contains(&id) => {
+                if let Some(&w) = Weather::ALL.get((id - H_WEATHER) as usize) {
+                    self.set_weather(cx, w);
+                }
+            }
+            _ if (H_TAB..H_TAB + 0x100).contains(&id) => {
+                let j = (id - H_TAB) as usize;
+                if self.board.as_mut().is_some_and(|b| b.set_layout(j)) {
+                    self.moved_at = cx.now();
+                    self.refresh(cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn as_modal(&mut self) -> Option<&mut dyn Modal> {
+        Some(self)
+    }
+}
+
+impl StageSelect {
+    /// The focus on a place drawn among those that can be picked (R, the pad's View).
+    fn random_focus(&mut self, cx: &mut Cx<'_>) {
+        let Some(b) = &self.board else { return };
+        let open: Vec<usize> = (0..b.places.len()).filter(|&i| b.places[i].open() && i + 1 != b.focus).collect();
+        if open.is_empty() {
+            return;
+        }
+        let draw = cx.view.manager.random();
+        let k = ((draw * open.len() as f64) as usize).min(open.len() - 1);
+        self.focus_card(cx, open[k] + 1);
+    }
+
+    /// The card in focus.
+    pub fn focused(&self) -> Option<Card> {
+        self.board.as_ref().map(|b| b.card(b.focus))
+    }
+}

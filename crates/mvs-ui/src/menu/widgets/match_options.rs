@@ -40,7 +40,8 @@ use crate::menu::cursor::with_cursor;
 use crate::menu::custom_text;
 use crate::menu::manager::{Manager, Modal};
 use crate::menu::online::OnlineCmd;
-use crate::menu::screens::lab_selectors::{GridItemList, LabMapSelector, Tile, TileData, TileEvent};
+use crate::menu::screens::lab_selectors::{GridItemList, Tile, TileData, TileEvent};
+use crate::menu::screens::stage_select::{self, StagePick, StageSelect, StageSpec};
 use crate::menu::scroll::scroll_list;
 use crate::menu::tutorial::{INTRO_TUTORIAL, TUTORIAL_MAP, launch_tutorial};
 use crate::menu::view::MenuView;
@@ -1203,12 +1204,16 @@ impl MatchOptions {
         cx.view.session.waves.variant = Some(variant);
         let maps = waves_maps(cx.view);
         let selected: Vec<String> = cx.view.session.waves.stage.iter().cloned().collect();
-        let Some(w) = Manager::show_modal(cx, "UI_LAB_MapSelector", "mapSelector", "", "") else { return };
+        let spec = StageSpec {
+            maps,
+            picked: selected,
+            rules: crate::menu::waves::title(variant),
+            backdrop: true,
+            ..StageSpec::default()
+        };
         let me = cx.w;
-        cx.visit::<LabMapSelector, _>(w, |s, cx| {
-            s.init(cx, &maps, &selected, 0, false, false);
-            s.selected_event.add(Handler { owner: me, id: M_WAVES_MAP });
-        });
+        let Some(w) = stage_select::open(cx, spec) else { return };
+        cx.visit::<StageSelect, _>(w, |s, _| s.picked_event.add(Handler { owner: me, id: M_WAVES_MAP }));
     }
 
     /// (the port's own) The Waves map picked: the run's pre-match screen with the player alone, as the arcade's
@@ -2068,8 +2073,8 @@ impl Controller for MatchOptions {
             }
             M_CONFIRM => self.on_confirm(cx),
             M_WAVES_MAP => {
-                if let Some(m) = arg.downcast_ref::<MapInfo>() {
-                    self.waves_map(cx, m);
+                if let Some(p) = arg.downcast_ref::<StagePick>() {
+                    self.waves_map(cx, &p.map);
                 }
             }
             _ => {}
