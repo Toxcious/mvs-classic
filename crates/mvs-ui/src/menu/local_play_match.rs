@@ -308,7 +308,8 @@ pub fn begin_local_play_match(
         }
     }
     // Maps: GetMapsFromSlugs(prefs Maps), Array_Random, LoadAsset -> OnLoad (@1723)
-    // (the port's own big matches: of the selection, the maps whose stage holds one; none starts no match)
+    // (the port's own big matches: of the selection, the maps whose stage holds one; a selection with none, custom
+    // maps alone, plays on any of Local Play's maps that holds one, so the match the screen faded out for starts)
     let team_style = match style {
         0 => TeamStyle::OneVsOne,
         1 => TeamStyle::TwoVsTwo,
@@ -316,12 +317,15 @@ pub fn begin_local_play_match(
     };
     let big = count > pads;
     let maps = &view.bundle.menu.as_ref()?.maps;
-    let names: Vec<&String> = prefs
+    let mut names: Vec<&String> = prefs
         .maps
         .iter()
         .filter_map(|slug| maps.iter().find(|(_, m)| m.slug == *slug).map(|(n, _)| n))
         .filter(|n| !big || view.bundle.map_holds_big(n, team_style))
         .collect();
+    if names.is_empty() && big {
+        names = view.offline_maps_local().iter().filter(|n| view.bundle.map_holds_big(n, team_style)).collect();
+    }
     if names.is_empty() {
         return None;
     }
@@ -388,6 +392,7 @@ mod tests {
             maps: [("map_big".to_owned(), map("s_big", "L_big")), ("map_small".to_owned(), map("s_small", "L_small"))]
                 .into_iter()
                 .collect(),
+            offline_maps_local: vec!["map_big".to_owned(), "map_small".to_owned()],
             ..MenuData::default()
         };
         let bundle = Bundle {
@@ -444,12 +449,14 @@ mod tests {
         let got: Vec<Option<u8>> = start.lobby.setup.players.iter().map(|p| p.team).collect();
         assert_eq!(got, [0, 1, 0, 1, 0, 1, 0, 1].map(Some));
         assert_eq!(start.lobby.setup.team_style, TeamStyle::TwoVsTwo);
-        // no selected map holds eight: no match
+        // no selected map holds eight: the match plays on one of Local Play's maps that does
         settings.local_play.maps = vec!["s_small".to_owned()];
-        assert!(begin_local_play_match(&view, &settings, &devices, &mut || 0.0).is_none());
-        // four seats play on it
+        let start = begin_local_play_match(&view, &settings, &devices, &mut || 0.0).expect("a start");
+        assert_eq!(start.map, "map_big");
+        // four seats play on the selected one
         settings.local_play.players.truncate(4);
-        assert!(begin_local_play_match(&view, &settings, &devices, &mut || 0.0).is_some());
+        let start = begin_local_play_match(&view, &settings, &devices, &mut || 0.0).expect("a start");
+        assert_eq!(start.map, "map_small");
     }
 
     #[test]
