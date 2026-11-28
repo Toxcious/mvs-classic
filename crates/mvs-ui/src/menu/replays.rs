@@ -217,7 +217,6 @@ const BODY_FACE: &str = "NormsCond-Medium";
 const STATUS_FACE: &str = "Display 1";
 const CREAM: Rgba = [0.89627, 0.973446, 0.871367, 1.0];
 const CREAM_DIM: Rgba = [0.89627, 0.973446, 0.871367, 0.7];
-const FOCUS_ORANGE: Rgba = [1.0, 0.223228, 0.002428, 1.0];
 /// The tab of a draw, and of an unfinished match with its edge.
 const PLAIN_BADGE: Rgba = [0.12, 0.16, 0.22, 1.0];
 const DIM_BADGE: Rgba = [0.045, 0.052, 0.07, 1.0];
@@ -266,6 +265,8 @@ const TAB_EDGE: f64 = 9.0;
 const TAB_TEXT_SHADOW: Rgba = [0.0, 0.0, 0.0, 0.55];
 /// A row's shade over its map's picture, and a row with no picture's own colour.
 const SHADE: Rgba = [0.004, 0.006, 0.02, 0.62];
+/// The selected row's shade: lighter, its map picture brighter.
+const SHADE_SELECTED: Rgba = [0.004, 0.006, 0.02, 0.4];
 const NO_PICTURE: Rgba = [0.03, 0.045, 0.09, 1.0];
 /// The panel's backing.
 const PANEL_BG: Rgba = [0.006995, 0.008023, 0.022174, 0.82];
@@ -660,6 +661,8 @@ struct Row {
     strip: WidgetId,
     /// The strip's colour (the result tab's).
     result_color: Rgba,
+    /// The shade over the card's picture.
+    shade: WidgetId,
 }
 
 /// The panel's widgets the picked replay fills.
@@ -1172,6 +1175,7 @@ impl ReplaysBrowser {
             tag_text: tag_w,
             strip: strip_fill,
             result_color,
+            shade,
         };
         (r, pictures)
     }
@@ -1445,12 +1449,15 @@ impl ReplaysBrowser {
         }
     }
 
-    /// The row drawn as the selection: its strip and map orange while selected, the result's colour and cream else.
+    /// The row drawn as the selection, quietly: its picture's shade lighter while selected (the focus frame marks
+    /// it), the words in their own colours either way.
     fn mark(&self, cx: &mut Cx<'_>, i: usize, on: bool) {
         let Some(r) = self.rows.get(i) else { return };
-        let (map, strip, result) = (r.map_text, r.strip, r.result_color);
-        set(cx, map, |x| x.color = if on { FOCUS_ORANGE } else { CREAM });
-        set(cx, strip, |x| x.brush_color = if on { FOCUS_ORANGE } else { result });
+        let (map, strip, result, shade) = (r.map_text, r.strip, r.result_color, r.shade);
+        set(cx, map, |x| x.color = CREAM);
+        set(cx, strip, |x| x.brush_color = result);
+        set(cx, shade, |x| x.brush_color = if on { SHADE_SELECTED } else { SHADE });
+        self.plain_words(cx, i);
     }
 
     /// The row's mode and tag in their own colours again (the entry's unfocus draws them as its own lines).
