@@ -583,6 +583,13 @@ pub struct MatchLoop {
     tutorial: Option<TutorialHost>,
     /// (the port's own) A Waves run's end beat; None in any other match and in a replay.
     waves_end: Option<EndBeat>,
+    /// (the port's own) A Gauntlet run's screens held over the World (the draft, the shop's stand-in, the end text);
+    /// None in any other match and in a replay.
+    gauntlet: Option<crate::gauntlet::Host>,
+    /// The screen held now: while it is not None the World is not stepped.
+    gauntlet_screen: crate::gauntlet::Screen,
+    /// Play Again chosen on the end text: the next run, which `over` hands to the program.
+    gauntlet_next: Option<Box<MatchStart>>,
     /// (the port's own) The weather's look the match draws (None: the stage as the build draws it).
     weather: Option<crate::weather::MatchWeather>,
     /// (the port's own) The match's replay being recorded; None in a match never recorded.
@@ -650,6 +657,9 @@ pub(crate) fn hud_setup(inputs: &HudInputs, world: &World, me: usize, online: bo
     let arcade = inputs.arcade;
     if crate::waves::is_waves(world) {
         return crate::waves::hud_setup(world, me, usernames, &inputs.ui);
+    }
+    if crate::gauntlet::is_gauntlet(world) {
+        return crate::gauntlet::hud_setup(world, me, usernames, &inputs.ui);
     }
     // A mode's match has no fighters at the start: its HUD players are the set-up's, the
     // pawns bound to their slots later.
@@ -1330,6 +1340,7 @@ impl MatchLoop {
         }
         let spectator = if spectating && !driven && sh.ui.is_some() { Some(SpectatorHost::new(sh)?) } else { None };
         let waves_end = matches!(kind, MatchKind::Waves { .. }) && replay.is_none();
+        let gauntlet = matches!(kind, MatchKind::Gauntlet) && replay.is_none() && !driven;
         let rumble = MatchRumble::new(&sh.devices);
         let ui_z = world
             .players
@@ -1474,6 +1485,9 @@ impl MatchLoop {
             win_at: None,
             tutorial,
             waves_end: waves_end.then(EndBeat::default),
+            gauntlet: gauntlet.then(crate::gauntlet::Host::default),
+            gauntlet_screen: crate::gauntlet::Screen::None,
+            gauntlet_next: None,
             weather,
             recorder,
         })
@@ -1540,7 +1554,7 @@ impl MatchLoop {
         let trees = Arc::new(world.data.bot_trees.clone());
         world.bot_trees = Some(trees.clone());
         // (a Waves run's bot in the player's seat is the sim's own, as its enemies are)
-        if !world.setup.players.iter().any(|p| p.bot) || crate::waves::is_waves(world) {
+        if !world.setup.players.iter().any(|p| p.bot) || crate::waves::is_crowd(world) {
             return (vec![None; n], vec![0; n]);
         }
         let mut behaviors = vec![0; n];
@@ -1841,6 +1855,7 @@ impl MatchLoop {
             u.hud.set_lab_combos(self.lab.as_ref().map(LabHost::combos));
             // (the port's own) a Waves run's counter and clock (a replay's too)
             u.hud.set_waves(mvs_sim::modes::waves::status(&self.world).map(|s| crate::waves::hud_of(&s)));
+            u.hud.set_gauntlet(mvs_sim::modes::gauntlet::status(&self.world).map(|s| crate::gauntlet::hud_of(&s)));
             u.hud.set_wheel(crate::wheel::hud(&self.world));
             u.hud.observe(&self.world, &self.world.events, self.hud_time, self.real);
             for p in pops {
@@ -1880,6 +1895,7 @@ impl MatchLoop {
         }
         if let Some(u) = &mut self.ui {
             u.hud.set_waves(mvs_sim::modes::waves::status(&self.world).map(|s| crate::waves::hud_of(&s)));
+            u.hud.set_gauntlet(mvs_sim::modes::gauntlet::status(&self.world).map(|s| crate::gauntlet::hud_of(&s)));
             u.hud.set_wheel(crate::wheel::hud(&self.world));
             u.hud.observe(&self.world, &self.world.events, self.hud_time, self.real);
             // (its posts are of ticks long past: not heard)
@@ -1946,6 +1962,65 @@ impl MatchLoop {
             match &mut self.pause {
                 Some(p) => p.to_main_menu(sh),
                 None => self.phase = Phase::Over,
+            }
+        }
+    }
+
+    /// Whether a Gauntlet screen is up now: the draft or shop the sim holds the World for, or the end text.
+    fn gauntlet_holds(&self) -> bool {
+        self.gauntlet.is_some() && crate::gauntlet::Host::screen(&self.world) != crate::gauntlet::Screen::None
+    }
+
+    /// (the port's own) A Gauntlet run's held screens: which is up (the World is not stepped while one is), the
+    /// frame's input read by it, the choices it makes sent through `gauntlet::choose` and recorded as a tick event
+    /// (applied before the next tick's step, as a replay applies it), and the end text's Back and Play Again. The
+    /// pause menu, when it is up, has the input instead.
+    fn gauntlet_frame(&mut self, sh: &mut Shell) {
+        use crate::gauntlet::{Host, Screen, Step};
+        let Some(host) = &mut self.gauntlet else { return };
+        let before = self.gauntlet_screen;
+        let screen = Host::screen(&self.world);
+        self.gauntlet_screen = screen;
+        if screen == Screen::None {
+            host.begin(Screen::None);
+            if before != Screen::None {
+                // (what was pressed on the screen is no game press: the keys let go, the queued presses dropped)
+                sh.devices.resume_all();
+            }
+            return;
+        }
+        if before == Screen::None {
+            sh.devices.drop_queued();
+        }
+        // (the match's pointer is hidden: the screens take the OS cursor)
+        sh.window.set_cursor_hidden(false);
+        sh.devices.drop_queued();
+        if self.pause.as_ref().is_some_and(|p| p.pause.paused) {
+            return;
+        }
+        let mut input = crate::pause::menu_input(sh, true);
+        if let Some(s) = sh.script.as_mut() {
+            input.append(&mut s.match_input);
+        }
+        let Some(status) = mvs_sim::modes::gauntlet::status(&self.world) else { return };
+        let (world, recorder) = (&mut self.world, &mut self.recorder);
+        let mut send = |c| {
+            let took = mvs_sim::modes::gauntlet::choose(world, c);
+            if took && let Some(r) = recorder {
+                r.event(crate::replay::file::TickEvent::Gauntlet(c));
+            }
+            took
+        };
+        match host.frame(screen, &input, &status, sh.swap.size, &mut send) {
+            Step::Stay => {}
+            Step::Back => self.phase = Phase::Over,
+            Step::Again => {
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(1, |d| (d.as_nanos() & 0x7fff_ffff) as i32);
+                let stage = self.world.data.stage_key.to_string();
+                self.gauntlet_next = Some(Box::new(crate::gauntlet::again(&self.world, seed, &stage, &self.usernames)));
+                self.phase = Phase::Over;
             }
         }
     }
@@ -2073,6 +2148,8 @@ impl MatchLoop {
             self.write_replay();
             return Ok(Some(MatchEnd::Quit));
         }
+        // (the port's own) a Gauntlet run's held screens read the window's input before the pause menu drains it
+        self.gauntlet_frame(sh);
         if self.pause.is_some() && self.pause_frame(sh, f) {
             return self.over(sh);
         }
@@ -2103,6 +2180,7 @@ impl MatchLoop {
         }
         self.events.clear();
         let paused = self.pause.as_ref().is_some_and(|p| p.pause.paused)
+            || self.gauntlet_screen != crate::gauntlet::Screen::None
             || self.lab.as_ref().is_some_and(|l| l.control.paused)
             || self.controls.as_ref().is_some_and(|c| c.paused || c.ended)
             || self.seeking().is_some();
@@ -2122,8 +2200,23 @@ impl MatchLoop {
             while self.acc >= STEP && self.phase == Phase::Playing && self.lab_effect.is_none() {
                 self.tick(sh)?;
                 self.acc -= STEP;
+                // (dev) `MVS_GAUNTLET_DRAFT`: a Gauntlet run's first draft opened at its tick 10, to look at it
+                if self.gauntlet.is_some()
+                    && self.world.flow.tick == 10
+                    && std::env::var_os("MVS_GAUNTLET_DRAFT").is_some()
+                {
+                    crate::gauntlet::dev_open_draft(&mut self.world);
+                    if let Some(r) = &mut self.recorder {
+                        r.spoil("MVS_GAUNTLET_DRAFT changed the run".to_owned());
+                    }
+                }
                 // (each tick's: a catch-up frame of many ticks skips no part of the beat)
                 self.waves_frame(sh);
+                // (a draft opened by this tick holds the World: the ticks left of the frame are not run)
+                if self.gauntlet_holds() {
+                    self.acc = 0.0;
+                    break;
+                }
             }
             if one_a_frame {
                 self.acc = 0.0;
@@ -2162,7 +2255,9 @@ impl MatchLoop {
         }
         self.tutorial_frame(sh);
         self.draw(sh, dt)?;
-        let shot = self.shots.first().is_some_and(|&t| i64::from(self.world.flow.tick) >= i64::from(t));
+        // (a Gauntlet screen up holds the clock: its picture is taken while it is drawn, as the tick is not reached)
+        let held = self.gauntlet_screen != crate::gauntlet::Screen::None;
+        let shot = self.shots.first().is_some_and(|&t| held || i64::from(self.world.flow.tick) >= i64::from(t));
         if shot {
             self.shot(sh)?;
         }
@@ -2751,7 +2846,9 @@ impl MatchLoop {
             s.player.release();
         }
         let arcade = matches!(self.kind, MatchKind::Arcade);
+        let again = self.gauntlet_next.take();
         let then = match std::mem::take(&mut self.kind) {
+            _ if again.is_some() => MatchEnd::Again(again.expect("checked")),
             MatchKind::Custom { lobby } => MatchEnd::Lobby(lobby),
             MatchKind::Default
             | MatchKind::Replay { .. }
@@ -2761,6 +2858,7 @@ impl MatchLoop {
             | MatchKind::Online { .. }
             | MatchKind::Tutorial
             | MatchKind::Waves { .. }
+            | MatchKind::Gauntlet
             | MatchKind::Playback { .. } => MatchEnd::Home,
         };
         if !self.to_results {
@@ -3086,6 +3184,13 @@ impl MatchLoop {
                 let show = t.show;
                 crate::shapes::draw(&mut o, &mut t.shapes, &mut self.world, &show);
             }
+        }
+        // (the port's own) a Gauntlet run's held screen over the HUD: the blurred World, the draft or the end text
+        if let Some(g) = &self.gauntlet
+            && self.gauntlet_screen != crate::gauntlet::Screen::None
+            && let Some(status) = mvs_sim::modes::gauntlet::status(&self.world)
+        {
+            g.draw(self.gauntlet_screen, &status, size, TOP_LAYER - 8, &u.hud.clock_style(), fonts, &mut s.list);
         }
         // (the port's own) a replay's controls: the HUD hidden with the bar, the bar over the HUD and the fade
         if let Some(c) = &self.controls {
@@ -3417,6 +3522,7 @@ impl MatchLoop {
                 u.hud.start_card(self.real - f64::from(p.ticks()) * STEP);
             }
             u.hud.set_waves(mvs_sim::modes::waves::status(&self.world).map(|s| crate::waves::hud_of(&s)));
+            u.hud.set_gauntlet(mvs_sim::modes::gauntlet::status(&self.world).map(|s| crate::gauntlet::hud_of(&s)));
             u.hud.set_wheel(crate::wheel::hud(&self.world));
             u.hud.observe(&self.world, &score_events(&self.world), self.hud_time, self.real);
             let _ = u.hud.take_sounds();

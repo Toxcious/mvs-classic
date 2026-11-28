@@ -10,7 +10,7 @@ use crate::text::Fonts;
 
 use super::attached::{Cooldowns, DodgeMeter, Flame, HudAbility, HudAbilityOp, Percentage};
 use super::common::{Anim, BrokerPlayer, LOCATION_FIXED, PlayerNumbers, Prefs, vis_if};
-use super::{MODE_WAVES, Res};
+use super::{Res, crowd};
 
 /// (the stock rule) the opacity of a slot whose player is out of lives
 const OUT_OPACITY: f64 = 0.4;
@@ -544,7 +544,7 @@ impl Clock {
     fn tick(&mut self, t: &mut Tree, a: &Res, remaining: f64, real: f64, sounds: &mut Vec<String>) {
         // Contexts 4 and 5 write the infinity sign (@428 -> @564) and leave the warning alone. (The port's own Waves
         // context writes the run's clock instead: Scoreboard::waves.)
-        if self.mode == 4 || self.mode == 5 || self.mode == MODE_WAVES {
+        if self.mode == 4 || self.mode == 5 || crowd(self.mode) {
             return;
         }
         let r = remaining.max(0.0);
@@ -782,7 +782,7 @@ impl Scoreboard {
             } else {
                 put(t_, right, slot_w(1), 2);
             }
-        } else if mode != 5 && mode != MODE_WAVES {
+        } else if mode != 5 && !crowd(mode) {
             put(t_, right, Some(fc), 2);
             if four && held(3) {
                 put(t_, right, Some(fd), 2);
@@ -849,7 +849,7 @@ impl Scoreboard {
         t_.widget_mut(label).text = setup.mode_label.clone();
         if mode == 4 {
             t_.widget_mut(mi).vis = Vis::SelfHitTestInvisible;
-        } else if mode == MODE_WAVES {
+        } else if crowd(mode) {
             // (the port's own) the run's counter, written each frame by `waves`, where an arcade round has its
             // stage line
             t_.widget_mut(label).vis = Vis::SelfHitTestInvisible;
@@ -880,7 +880,7 @@ impl Scoreboard {
         // Enter: contexts 1 to 3 wait 8.0 s, context 4 1.0 s, context 5 2.0 s (the delay table @1258) on a world
         // timer, then AnimateIn. (The port's own Waves context has no versus card: the Lab's delay.)
         let enter_at = now
-            + if mode == 4 || mode == MODE_WAVES {
+            + if mode == 4 || crowd(mode) {
                 1.0
             } else if mode == 5 {
                 2.0
@@ -908,7 +908,7 @@ impl Scoreboard {
     pub fn score(&mut self, team: usize, score: i32, is_leader: bool, tied: bool, real: f64) {
         let t = &mut self.t;
         // (the port's own Waves context shows no score: its counter is the run's)
-        if self.mode == MODE_WAVES {
+        if crowd(self.mode) {
             return;
         }
         if self.mode == 3 {

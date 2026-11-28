@@ -223,6 +223,9 @@ impl Playback {
                         mvs_sim::world::flow::handle_win_loss(world, team);
                     }
                 }
+                TickEvent::Gauntlet(c) => {
+                    mvs_sim::modes::gauntlet::choose(world, c);
+                }
             }
             self.cur.event += 1;
         }
@@ -374,6 +377,78 @@ mod tests {
             content: "test".to_owned(),
             data: std::env::temp_dir(),
         }
+    }
+
+    /// A Gauntlet run with a human in the seat: the draft opens (the run set one tick from its clear's end), the
+    /// World holds (no tick steps while it is open), the player's pick is sent through `gauntlet::choose` and
+    /// recorded as a tick event, and the run goes on. The file read back from its bytes plays to the same hashes, its
+    /// choice applied before the tick it was made at, and the choice is read back in order.
+    #[test]
+    fn a_gauntlet_run_with_a_human_pick_plays_back_the_same() {
+        use mvs_sim::modes::gauntlet::{self, Choice, Phase};
+        let cast: Vec<String> = ["batman", "shaggy"].iter().map(|k| (*k).to_owned()).collect();
+        let setup = gauntlet::setup(MatchPlayer::default(), cast);
+        let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+            eprintln!("note: no store; nothing checked");
+            return;
+        };
+        let data = mvs_sim_trace::waves::data_for(&store, &setup, gauntlet::STAGE).expect("the gamedata kind");
+        let seed = 31;
+        // (the run set on its way to the first draft: a pick banked and the wave's clear beat begun, at tick 10)
+        let shortcut = crate::gauntlet::dev_open_draft;
+        let mut world = mvs_sim_trace::waves::world(&data, &setup, seed).expect("binds");
+        let mut bots = crate::run::match_bots(&mut world);
+        let mut b = begin(ReplayKind::Gauntlet, &setup, seed, 0);
+        b.stage = gauntlet::STAGE.to_owned();
+        let mut rec = Recorder::new(b, &world).expect("recorded");
+        const TICKS: u32 = 900;
+        let (mut k, mut held, mut hold_tick) = (0u32, 0u32, None);
+        let mut inputs = vec![NO_INPUT; 1];
+        while k < TICKS {
+            world.events.clear();
+            if k == 10 {
+                shortcut(&mut world);
+            }
+            if gauntlet::holds(&world) {
+                held += 1;
+                hold_tick = Some(rec.ticks());
+                assert_eq!(world.gauntlet.as_deref().unwrap().phase, Phase::Draft);
+                // (a held frame steps nothing; the pick is made at its thirtieth)
+                if held == 30 {
+                    assert!(gauntlet::choose(&mut world, Choice::Pick(0)));
+                    rec.event(TickEvent::Gauntlet(Choice::Pick(0)));
+                }
+                continue;
+            }
+            inputs[0] = device(0, k);
+            think(&mut world, &mut bots, &mut inputs, false);
+            world.step(&inputs);
+            rec.push(&inputs, &world);
+            k += 1;
+        }
+        assert_eq!(held, 30, "the draft held the World until the pick");
+        assert!(hold_tick.is_some());
+        assert_eq!(world.gauntlet.as_deref().unwrap().build.len(), 1, "the card is in the build");
+        let file = rec.finish(&world, None).expect("a replay");
+        assert_eq!(file.events, [(hold_tick.unwrap(), TickEvent::Gauntlet(Choice::Pick(0)))]);
+        let read = ReplayFile::from_bytes(&file.to_bytes()).expect("reads");
+        assert_eq!(read.events, file.events, "the choice reads back");
+        let setup = super::super::file::setup_of(&read.header).unwrap();
+        let mut again = mvs_sim_trace::waves::world(&data, &setup, seed).expect("binds");
+        let mut bots = crate::run::match_bots(&mut again);
+        let mut p = Playback::new(read);
+        let mut inputs = Vec::new();
+        loop {
+            if p.ticks() == 10 {
+                shortcut(&mut again);
+            }
+            if p.tick(&mut again, &mut bots, &mut inputs) != Played::Stepped {
+                break;
+            }
+        }
+        assert_eq!(p.drifted, None, "the same World at every hash");
+        assert_eq!(p.cur.checked, file.hashes.len());
+        assert_eq!(super::super::record::hash(&again), super::super::record::hash(&world));
     }
 
     /// A human's scripted inputs and a bot's thinking, recorded tick by tick for three minutes with a tick event,
@@ -708,6 +783,7 @@ mod tests {
                 setup: wire,
                 arcade: None,
                 waves: None,
+                gauntlet: None,
                 spare_opponents: false,
                 seed: 1,
                 stage: mvs_sim_trace::TRACE_STAGE.into(),

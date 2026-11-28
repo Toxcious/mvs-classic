@@ -955,7 +955,7 @@ impl MatchAudio {
     /// scopeItemsAudio: the items part's sounds for a match with random items.
     fn item_events(&self, world: &World) -> Vec<String> {
         match &world.data.items {
-            Some(items) if mvs_sim::setup::items_on(&world.setup) => {
+            Some(items) if mvs_sim::setup::items_data_on(&world.setup) => {
                 scopes::item_events(&serde_json::to_string(items).unwrap_or_default(), &self.known)
             }
             _ => Vec::new(),

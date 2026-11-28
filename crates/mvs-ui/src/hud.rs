@@ -19,6 +19,7 @@ pub(crate) mod custom_text;
 mod custom_ui;
 mod dash_target;
 mod fixed;
+pub mod gauntlet;
 pub mod highlight;
 mod indicator;
 mod input_label;
@@ -117,6 +118,15 @@ pub struct HudSetup {
 
 /// (the port's own) The HUD context mode of a Waves run: the player's portrait alone, the run's counter and clock.
 pub const MODE_WAVES: u8 = 6;
+
+/// (the port's own) The HUD context mode of a Gauntlet run: a crowd mode as Waves is (the player's portrait alone, the
+/// run's counter and clock), with the run's own line under the clock.
+pub const MODE_GAUNTLET: u8 = 7;
+
+/// Whether a HUD context mode is a crowd mode: Waves' or the Gauntlet's (one slot for the player, one for every enemy).
+pub const fn crowd(mode: u8) -> bool {
+    mode == MODE_WAVES || mode == MODE_GAUNTLET
+}
 
 /// (the port's own) A Waves run as the HUD reads it each frame (`Hud::set_waves`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -532,6 +542,8 @@ pub struct Hud {
     ctx5: bool,
     /// (the port's own) The Waves run's counter, set each frame by the app in context `MODE_WAVES`.
     waves: Option<WavesHud>,
+    /// (the port's own) The Gauntlet run's status, set each frame by the app in context `MODE_GAUNTLET`.
+    gauntlet: Option<gauntlet::GauntletHud>,
     /// (the port's own) The Chaos Wheel's status, set each step by the app, and its card (a match with a wheel).
     wheel: Option<WheelHud>,
     wheel_card: Option<WheelCard>,
@@ -860,6 +872,7 @@ impl Hud {
             ui,
             ctx5,
             waves: None,
+            gauntlet: None,
             wheel: None,
             wheel_card,
             names,
@@ -884,7 +897,7 @@ impl Hud {
             inputs: InputLabels::new(proto(b, "UI_PopInputLabel", "InputUI")),
             countdown,
             // (the port's own Waves context has no countdown card: its controllers may pause from the start)
-            countdown_finished: setup.mode == MODE_WAVES,
+            countdown_finished: crowd(setup.mode),
             victory: None,
             victories,
             actors: vec![None; n],
@@ -953,6 +966,11 @@ impl Hud {
         self.waves = w;
     }
 
+    /// (the port's own) The Gauntlet run's status for the frames that follow (context `MODE_GAUNTLET`).
+    pub fn set_gauntlet(&mut self, g: Option<gauntlet::GauntletHud>) {
+        self.gauntlet = g;
+    }
+
     /// (the port's own) The Chaos Wheel's card for the frames that follow; None in a match with no wheel.
     pub fn set_wheel(&mut self, w: Option<WheelHud>) {
         self.wheel = w;
@@ -981,7 +999,7 @@ impl Hud {
     pub fn attach(&mut self, w: &World, pawn: Fid, slot: usize) {
         let (Some(b), Some(fid)) = (self.players.get(slot).cloned(), w.by_id(pawn)) else { return };
         let n = self.players.len();
-        let waves = self.setup.mode == MODE_WAVES;
+        let waves = crowd(self.setup.mode);
         // (a Waves pawn the HUD already attached to that slot, by the sweep of `observe`, keeps its place)
         if self.k_of(pawn).is_some_and(|k| k < n || waves && self.slot_of[k] == slot) {
             return;
@@ -1060,7 +1078,7 @@ impl Hud {
     /// The player index a fighter's item labels go by: `player`'s; (the port's own) in a Waves run, where the
     /// player's fighter is a mode pawn too, an attached pawn's slot.
     fn item_player(&self, fighter: i32) -> Option<usize> {
-        if self.setup.mode == MODE_WAVES {
+        if crowd(self.setup.mode) {
             return self.k_of(fighter).map(|k| self.slot_of[k]);
         }
         self.player(fighter)
@@ -1118,7 +1136,7 @@ impl Hud {
         self.ability_ops.retain(|&id, _| w.by_id(id).is_some());
         // (the port's own) A Waves run binds its player's pawn while the World is made, before the app's first step
         // clears the events: every bound pawn with no place yet is attached, ahead of this step's events.
-        if self.setup.mode == MODE_WAVES {
+        if crowd(self.setup.mode) {
             for f in w.all_ids() {
                 let x = w.fighter(f);
                 let Some(slot) = x.life.slot.and_then(|s| usize::try_from(s).ok()) else { continue };
@@ -1173,7 +1191,7 @@ impl Hud {
         });
         // (the pawns attached by this step's events too: the op lists are the pawn record's; in a Waves run the
         // player's place holds its mode pawn, `attach`)
-        let waves = self.setup.mode == MODE_WAVES;
+        let waves = crowd(self.setup.mode);
         for k in 0..self.pawns.len() {
             let Some(id) = self.pawns[k] else { continue };
             let fid = if k < n && !waves { w.players.get(k).copied() } else { w.by_id(id) };
@@ -1300,7 +1318,7 @@ impl Hud {
     /// (the port's own) The Chaos Wheel's Body Swap: each fighter's widgets (attached and fixed) show the player
     /// driving it, and the fixed slots the lives it holds (its driver's).
     fn follow_drivers(&mut self, w: &World) {
-        if self.setup.mode == MODE_WAVES || w.wheel.is_none() {
+        if crowd(self.setup.mode) || w.wheel.is_none() {
             return;
         }
         let n = self.players.len().min(w.players.len()).min(self.drivers.len());
@@ -2228,9 +2246,23 @@ impl Hud {
             let counter = custom_text::waves_counter(r.ring_outs, r.target);
             self.scoreboard.waves(&counter, &custom_text::waves_clock(r.seconds, r.target.is_some()));
         }
+        if self.setup.mode == MODE_GAUNTLET
+            && let Some(g) = self.gauntlet
+        {
+            self.scoreboard.waves(&gauntlet::counter(&g), &custom_text::waves_clock(g.seconds, false));
+        }
         self.scoreboard.tick(&self.res, now, real, f.round_time_remaining, &mut self.sounds);
         if self.scoreboard.draw(fonts, out, size[0], size[1], dpi) {
             self.drawn.push(Part::Scoreboard);
+        }
+        // (the port's own) the Gauntlet's line of level, XP and gold, under the clock just painted
+        if self.setup.mode == MODE_GAUNTLET
+            && let Some(g) = &self.gauntlet
+        {
+            let at = self.scoreboard.clock_place().map(|p| p.0);
+            let style = self.clock_style();
+            let layer = i32::try_from(out.elements.len()).unwrap_or(i32::MAX);
+            gauntlet::draw_line(g, at, f.size, layer, &style, fonts, out);
         }
         // (the port's own) the Chaos Wheel's card, under the clock just painted
         if let Some(c) = &mut self.wheel_card {

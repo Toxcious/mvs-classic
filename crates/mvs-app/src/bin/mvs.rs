@@ -11,6 +11,7 @@
 //!   [--bench <secs>] [--stage <key>] [--stage-layout <file>] [--bots <level>] [--shot-results <secs>] [--press-results <secs>] [--no-audio] [--input-script <jsonl>] [--menu-tape <out>]
 //!   [--shot-frames <frame>[,..]] [--live-loads] [--audio-tape <file>]
 //!   [--waves endless|100 [--character <key>] [--waves-bot <level>]]   (a Waves run on `--stage`, cast from `--seed`)
+//!   [--gauntlet <fighter> [--waves-bot <level>]]   (a Gauntlet run on Sky Arena, cast from `--seed`)
 //!   [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]]   (with `--play` too: the Chaos Wheel rule in the command line's match, a Lab and Local Play;
 //!   with `--relay`, on both players' lines)
 //!   [--free-cam [<yaw>,<pitch>,<zoom>]]   (dev: the free camera, see docs/development.md)
@@ -85,7 +86,7 @@ mvs --play --store <dir> [--data <dir>] [--size 1920x1080] [--full-screen] [--ad
 mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter <text>] [--seed <n>] [--no-ui] \
 [--replay <trace match> [--trace-out <file>]] [--play-replay <file>] [--real-pace] [--shot <tick>[,..]] [--out <dir>] [--throttle <rate>] \
 [--bench <secs>] [--stage <key>] [--stage-layout <file>] [--bots <level>] [--shot-results <secs>] [--no-audio] [--input-script <jsonl>] [--menu-tape <out>] [--shot-frames <frame>[,..]] \
-[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--ko-cam [--ko-cam-shot <tick>]] [--play-of-match [--play-shot <tick>]] [--spectate-test] [--fighters <key>[,..]] [--weather <pick>] [--rave-tier high|low] [--hazards]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
+[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--gauntlet <fighter>] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--ko-cam [--ko-cam-shot <tick>]] [--play-of-match [--play-shot <tick>]] [--spectate-test] [--fighters <key>[,..]] [--weather <pick>] [--rave-tier high|low] [--hazards]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
 [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>] \
 [--online-desync-at <tick>] [--feed <trace match>]]
 \n[--queue-fake [--queue-bots <s>] [--queue-start <s>] [--queue-vote-no] [--queue-path <pm.path json>]]\n\
@@ -148,6 +149,9 @@ struct Args {
     audio_tape: Option<PathBuf>,
     /// (the port's own) `--waves endless|100`: the command line's match is a Waves run (`mvs_app::waves`).
     waves: Option<mvs_sim::setup::WavesVariant>,
+    /// (the port's own, dev) `--gauntlet <fighter>`: the command line's match is a Gauntlet run of that fighter
+    /// (`mvs_app::gauntlet`).
+    gauntlet: Option<String>,
     /// `--character <key>`: the Waves run's fighter (None: the default one).
     character: Option<String>,
     /// (dev) `--waves-bot <level>`: a match bot of that level in the Waves run's player seat (a run that lasts).
@@ -301,6 +305,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         background: false,
         audio_tape: None,
         waves: None,
+        gauntlet: None,
         character: None,
         waves_bot: None,
         bots: None,
@@ -380,6 +385,13 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--waves" => {
                 let v = it.next().ok_or("--waves: no value")?;
                 a.waves = Some(mvs_app::waves::variant_of(&v).ok_or(format!("--waves: {v} is not endless or 100"))?);
+            }
+            "--gauntlet" => {
+                let v = it.next().ok_or("--gauntlet: no value")?;
+                if !mvs_protocol::roster::CHARACTERS.contains(&v.as_str()) {
+                    return Err(format!("--gauntlet: {v} is not a fighter"));
+                }
+                a.gauntlet = Some(v);
             }
             "--character" => {
                 let v = it.next().ok_or("--character: no value")?;
@@ -573,6 +585,19 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
     if a.waves.is_some() && (a.play || a.replay.is_some() || relay.is_some() || a.run.script.input_script.is_some()) {
         return Err("--waves: not with --play, --replay, --relay or --input-script".to_owned());
     }
+    if a.gauntlet.is_some()
+        && (a.waves.is_some()
+            || a.play
+            || a.replay.is_some()
+            || a.play_replay.is_some()
+            || relay.is_some()
+            || a.run.script.input_script.is_some()
+            || a.layout.is_some()
+            || a.bots.is_some()
+            || a.spectate_test)
+    {
+        return Err("--gauntlet: not with --waves, --play, --replay, --play-replay, --relay, --input-script, --stage-layout, --bots or --spectate-test".to_owned());
+    }
     if a.wheel && (a.waves.is_some() || a.replay.is_some()) {
         return Err("--wheel: not with --waves or --replay".to_owned());
     }
@@ -582,8 +607,11 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
     if a.spectate_test && (a.play || a.replay.is_some() || a.waves.is_some() || relay.is_some()) {
         return Err("--spectate-test: not with --play, --replay, --waves or --relay".to_owned());
     }
-    if (a.character.is_some() || a.waves_bot.is_some()) && a.waves.is_none() {
-        return Err("--character, --waves-bot: no --waves".to_owned());
+    if a.character.is_some() && a.waves.is_none() {
+        return Err("--character: no --waves (--gauntlet takes the fighter itself)".to_owned());
+    }
+    if a.waves_bot.is_some() && a.waves.is_none() && a.gauntlet.is_none() {
+        return Err("--waves-bot: no --waves or --gauntlet".to_owned());
     }
     if o.trace_out.is_some() && a.replay.is_none() {
         return Err("--trace-out: no --replay".to_owned());
@@ -789,6 +817,15 @@ fn run(a: Args) -> mvs_app::Result<()> {
     } else {
         Go::Match(Box::new(match &a.replay {
             Some(name) => MatchStart::replay(name),
+            None if a.gauntlet.is_some() => {
+                let roster =
+                    shell.ui.as_ref().and_then(|u| u.menu.menu.as_ref()).map_or(&[][..], |m| m.roster.as_slice());
+                // (Sky Arena, unless a dev's `--stage` names another)
+                let stage =
+                    if a.stage == mvs_sim_trace::TRACE_STAGE { mvs_sim::modes::gauntlet::STAGE } else { &a.stage };
+                let (settings, bot) = (&shell.settings, a.waves_bot);
+                mvs_app::gauntlet::gauntlet_match(a.gauntlet.as_deref(), bot, settings, roster, a.seed, stage)
+            }
             None => match a.waves {
                 Some(variant) => {
                     let roster =

@@ -100,11 +100,16 @@ pub fn hud_of(s: &WavesStatus) -> WavesHud {
     WavesHud { ring_outs: s.ring_outs, target: s.target, seconds: f64::from(s.ticks) / TICKS_PER_SECOND }
 }
 
+/// Whether the World's set-up is a crowd mode's (Waves' or the Gauntlet's).
+pub fn is_crowd(world: &World) -> bool {
+    mvs_sim::modes::crowd::in_setup(&world.setup)
+}
+
 /// The characters the HUD warms its pictures for: the match's fighters, and in a Waves run its cast (the enemies
 /// spawn later, their damage readouts on `ENEMY_SLOT`).
 pub fn hud_chars(world: &World) -> Vec<&str> {
     let mut chars: Vec<&str> = world.players.iter().map(|&f| world.names.str(world.fighter(f).ch)).collect();
-    if is_waves(world) {
+    if is_crowd(world) {
         // (a mode World has no fighters at its start: the player's character is set-up player 0's)
         let player = world.setup.players.first().and_then(|p| p.character.as_deref());
         let player = player.unwrap_or(&world.data.default_character);

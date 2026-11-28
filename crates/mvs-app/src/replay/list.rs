@@ -123,6 +123,7 @@ fn mode_of(k: ReplayKind) -> ReplayMode {
         ReplayKind::LocalPlay => ReplayMode::LocalPlay,
         ReplayKind::Arcade => ReplayMode::Arcade,
         ReplayKind::Waves => ReplayMode::Waves,
+        ReplayKind::Gauntlet => ReplayMode::Gauntlet,
         ReplayKind::Online => ReplayMode::Online,
         ReplayKind::Watch => ReplayMode::Watch,
     }
@@ -326,6 +327,7 @@ mod tests {
             },
             arcade: None,
             waves: None,
+            gauntlet: None,
             spare_opponents: false,
             seed: 1,
             stage: "m006".to_owned(),

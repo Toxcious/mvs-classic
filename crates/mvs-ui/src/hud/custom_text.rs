@@ -109,3 +109,17 @@ pub fn ko_cam_skip(button: Option<&str>) -> String {
 
 /// (Play of the match) The card's label.
 pub const PLAY_OF_THE_MATCH: &str = "PLAY OF THE MATCH";
+
+/// (Gauntlet) The scoreboard's counter: the wave of the run's waves, then the wave's ring-outs against its quota.
+pub fn gauntlet_counter(wave: u32, waves: u32, ring_outs: u32, quota: u32) -> String {
+    format!("WAVE {wave} / {waves}  RING-OUTS {ring_outs} / {quota}")
+}
+
+/// (Gauntlet) The line under the clock: level, XP toward the next, gold, and the picks banked when there are some.
+pub fn gauntlet_line(level: u32, xp: u32, xp_next: u32, gold: u32, picks: u32) -> String {
+    let mut s = format!("LV {level}  XP {xp} / {xp_next}  GOLD {gold}");
+    if picks > 0 {
+        s.push_str(&format!("  PICKS {picks}"));
+    }
+    s
+}

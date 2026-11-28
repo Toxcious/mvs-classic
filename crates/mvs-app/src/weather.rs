@@ -20,9 +20,11 @@ pub const FADE_IN: f64 = 1.5;
 /// match takes its start message's pick.
 pub fn pick_of(kind: &MatchKind, settings: &WeatherSettings, stage_key: &str) -> Weather {
     match kind {
-        MatchKind::Lab { .. } | MatchKind::LocalPlay | MatchKind::Custom { .. } | MatchKind::Waves { .. } => {
-            settings.of(stage_key)
-        }
+        MatchKind::Lab { .. }
+        | MatchKind::LocalPlay
+        | MatchKind::Custom { .. }
+        | MatchKind::Waves { .. }
+        | MatchKind::Gauntlet => settings.of(stage_key),
         MatchKind::Default
         | MatchKind::Replay { .. }
         | MatchKind::Arcade

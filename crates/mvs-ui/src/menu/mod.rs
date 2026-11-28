@@ -11,6 +11,7 @@ pub mod connection_line;
 pub mod controller;
 pub mod cursor;
 pub mod custom_text;
+pub mod gauntlet;
 pub mod hydra;
 pub mod input;
 pub mod list_look;

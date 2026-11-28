@@ -635,6 +635,7 @@ pub const REPLAY_CUSTOM: &str = "Custom Game";
 pub const REPLAY_LOCAL: &str = "Local Play";
 pub const REPLAY_ARCADE: &str = "Arcade";
 pub const REPLAY_WAVES: &str = "Waves";
+pub const REPLAY_GAUNTLET: &str = "Gauntlet";
 pub const REPLAY_ONLINE: &str = "Online";
 pub const REPLAY_WATCHED: &str = "Watched";
 /// Between a row's mode and its team style.
@@ -643,4 +644,227 @@ pub const REPLAY_DOT: &str = "\u{00B7}";
 pub const REPLAY_UNFINISHED: &str = "Unfinished";
 pub fn replay_won_by(name: &str) -> String {
     if name.is_empty() { "Watched".into() } else { format!("{name} won") }
+}
+
+// (Gauntlet) The run's words: the draft's frame and buttons, the end text, and each card's name and one-line effect
+// by its catalogue key (`mvs_sim::modes::gauntlet::catalogue::key`). The port's own: no card is in the build.
+pub const GAUNTLET_TITLE: &str = "PICK A CARD";
+pub const GAUNTLET_REROLL: &str = "Reroll";
+pub const GAUNTLET_BANISH: &str = "Banish";
+pub const GAUNTLET_SKIP: &str = "Skip";
+pub const GAUNTLET_BANISH_ASK: &str = "Pick the card to banish";
+pub const GAUNTLET_VICTORY: &str = "Victory";
+pub const GAUNTLET_BACK: &str = "Back";
+pub const GAUNTLET_AGAIN: &str = "Play Again";
+pub const GAUNTLET_SCORE: &str = "Score";
+pub const GAUNTLET_HINT: &str = "Left / Right choose    Enter take    R reroll    B banish    S skip";
+pub const GAUNTLET_CURSED: &str = "CURSED";
+pub const GAUNTLET_EVOLUTION: &str = "EVOLUTION";
+pub const GAUNTLET_SHOP: &str = "SHOP";
+pub const GAUNTLET_SHOP_SOON: &str = "The shop opens in a later version";
+pub const GAUNTLET_CONTINUE: &str = "Continue";
+/// A button with the count it has left.
+pub fn gauntlet_button(label: &str, n: u32) -> String {
+    format!("{label} ({n})")
+}
+/// The skip button: the gold a skip gives.
+pub fn gauntlet_skip(gold: u32) -> String {
+    format!("{GAUNTLET_SKIP} (+{gold} gold)")
+}
+/// The draft's banked picks beyond the one open.
+pub fn gauntlet_picks(n: u32) -> String {
+    match n {
+        0 | 1 => String::new(),
+        2 => "1 more pick banked".to_owned(),
+        n => format!("{} more picks banked", n - 1),
+    }
+}
+/// A card's level line: the level the pick gives.
+pub fn gauntlet_level(level: u8, max: u8) -> String {
+    if max <= 1 { String::new() } else { format!("Level {level} / {max}") }
+}
+/// The end text of a run that fell.
+pub fn gauntlet_fell(wave: u32) -> String {
+    format!("Fell on wave {wave}")
+}
+pub fn gauntlet_score(score: u32) -> String {
+    format!("{GAUNTLET_SCORE} {score}")
+}
+
+/// A card's name by its key; the key itself for one with none here.
+pub fn gauntlet_card_name(key: &str) -> &str {
+    match key {
+        "heavy_fists" => "Heavy Fists",
+        "sky_splitter" => "Sky Splitter",
+        "launch_pad" => "Launch Pad",
+        "meteor_arm" => "Meteor Arm",
+        "hot_shot" => "Hot Shot",
+        "far_reach" => "Far Reach",
+        "long_shot" => "Long Shot",
+        "home_run" => "Home Run",
+        "uppercut" => "Uppercut",
+        "bully" => "Bully",
+        "pile_on" => "Pile On",
+        "armor_breaker" => "Armor Breaker",
+        "desperado" => "Desperado",
+        "wrecker" => "Wrecker",
+        "combo_starter" => "Combo Starter",
+        "finisher" => "Finisher",
+        "spec_ops" => "Spec Ops",
+        "thick_skin" => "Thick Skin",
+        "anchor" => "Anchor",
+        "back_off" => "Back Off",
+        "shields_up" => "Shields Up",
+        "dodge_armor" => "Dodge Armor",
+        "mirror_dodge" => "Mirror Dodge",
+        "projectile_ward" => "Projectile Ward",
+        "armored_start" => "Armored Start",
+        "triple_jump" => "Triple Jump",
+        "moon_boots" => "Moon Boots",
+        "fleet_foot" => "Fleet Foot",
+        "air_show" => "Air Show",
+        "feather_fall" => "Feather Fall",
+        "dodge_frenzy" => "Dodge Frenzy",
+        "refresher" => "Refresher",
+        "quick_draw" => "Quick Draw",
+        "ability_frenzy" => "Ability Frenzy",
+        "big_brain" => "Big Brain",
+        "hit_refund" => "Hit Refund",
+        "dodge_refund" => "Dodge Refund",
+        "hex_refund" => "Hex Refund",
+        "quick_charge" => "Quick Charge",
+        "overcharge" => "Overcharge",
+        "deep_pockets" => "Deep Pockets",
+        "firestarter" => "Firestarter",
+        "frost_shot" => "Frost Shot",
+        "static_shot" => "Static Shot",
+        "freeze_touch" => "Freeze Touch",
+        "chain_lightning" => "Chain Lightning",
+        "burning_combo" => "Burning Combo",
+        "collateral" => "Collateral",
+        "vampires_kiss" => "Vampire's Kiss",
+        "ring_out_snack" => "Ring-Out Snack",
+        "send_off" => "Send-Off",
+        "momentum" => "Momentum",
+        "bounty_hunter" => "Bounty Hunter",
+        "scholar" => "Scholar",
+        "lucky" => "Lucky",
+        "shadow_partner" => "Shadow Partner",
+        "helper_tv" => "Helper TV",
+        "pie_tin" => "Pie Tin",
+        "demolition" => "Demolition",
+        "supply_drop" => "Supply Drop",
+        "snowfall" => "Snowfall",
+        "giant_growth" => "Giant Growth",
+        "afterimage" => "Afterimage",
+        "orbit" => "Orbit",
+        "gravity_well" => "Gravity Well",
+        "shockwave_landing" => "Shockwave Landing",
+        "rage_engine" => "Rage Engine",
+        "grappler" => "Grappler",
+        "summoner" => "Summoner",
+        "glass_cannon" => "Glass Cannon",
+        "featherweight_pact" => "Featherweight Pact",
+        "blood_price" => "Blood Price",
+        "bounty_board" => "Bounty Board",
+        "miniature_me" => "Miniature Me",
+        "overclock" => "Overclock",
+        "thunder_god" => "Thunder God",
+        "avalanche" => "Avalanche",
+        "wrecking_crew" => "Wrecking Crew",
+        "blood_moon" => "Blood Moon",
+        "perpetual_motion" => "Perpetual Motion",
+        "event_horizon" => "Event Horizon",
+        "army_of_me" => "Army of Me",
+        k => k,
+    }
+}
+
+/// A card's one-line effect by its key (the plan's table, the levels as "a / b / c"); empty for a key with none here.
+pub fn gauntlet_card_effect(key: &str) -> &'static str {
+    match key {
+        "heavy_fists" => "Ground melee hits deal x1.05 / 1.1 / 1.15 damage.",
+        "sky_splitter" => "Air melee hits deal x1.05 / 1.1 / 1.15 damage.",
+        "launch_pad" => "Ground melee hits launch farther, more each level.",
+        "meteor_arm" => "Air melee hits launch farther, more each level.",
+        "hot_shot" => "Your projectiles hit harder.",
+        "far_reach" => "Your projectiles launch farther.",
+        "long_shot" => "Thrown hits from 1000+ away deal more.",
+        "home_run" => "Sideways hits deal more, stacking as you land them.",
+        "uppercut" => "Upward hits deal more, stacking as you land them.",
+        "bully" => "Hits on the enemy with the most damage deal more.",
+        "pile_on" => "Enemies in hitstun take x1.05 / 1.1 / 1.15 damage.",
+        "armor_breaker" => "Charged hits break armor.",
+        "desperado" => "A lot more damage while your own damage is high.",
+        "wrecker" => "Every attack breaks armor.",
+        "combo_starter" => "Hitstun lasts x1.1 / 1.2 / 1.3 longer.",
+        "finisher" => "+25% launch on enemies at 100+ damage.",
+        "spec_ops" => "Specials deal x1.15 / 1.25 / 1.35 damage.",
+        "thick_skin" => "Damage taken x0.94 / 0.88 / 0.82.",
+        "anchor" => "Launch taken x0.9 / 0.8 / 0.7.",
+        "back_off" => "A hit you take gives back 3 / 5 / 8 damage.",
+        "shields_up" => "50 grey health after 4 s without being hit.",
+        "dodge_armor" => "Armor for 1 s after a dodge, 3 s at level 2.",
+        "mirror_dodge" => "A dodge reflects projectiles.",
+        "projectile_ward" => "Blocks a projectile every few seconds.",
+        "armored_start" => "An armor token at the start of each wave.",
+        "triple_jump" => "One more jump.",
+        "moon_boots" => "Jump higher.",
+        "fleet_foot" => "Run speed x1.05 / 1.1 / 1.15.",
+        "air_show" => "Unlimited air specials.",
+        "feather_fall" => "Lower gravity for you.",
+        "dodge_frenzy" => "Air dodges are not spent.",
+        "refresher" => "A ring-out refreshes your jumps and dodges.",
+        "quick_draw" => "Cooldowns x0.9 / 0.8 / 0.7.",
+        "ability_frenzy" => "Cooldowns x0.1 for 6 s after a ring-out.",
+        "big_brain" => "A big head, and cooldowns x0.25.",
+        "hit_refund" => "A hit trims your cooldowns.",
+        "dodge_refund" => "A dodge trims your cooldowns.",
+        "hex_refund" => "Hitting a debuffed enemy trims your cooldowns.",
+        "quick_charge" => "Charge rate x1.25 / 1.5 / 2.",
+        "overcharge" => "Charged hits freeze.",
+        "deep_pockets" => "One more ammo on an ability.",
+        "firestarter" => "Projectiles mark; a melee hit on a mark sets fire.",
+        "frost_shot" => "Your projectiles chill.",
+        "static_shot" => "The next projectile after you land shocks.",
+        "freeze_touch" => "Every 3rd hit freezes.",
+        "chain_lightning" => "Every 3rd combo hit shocks two enemies within 500.",
+        "burning_combo" => "The 5th hit of a combo sets the enemy on fire.",
+        "collateral" => "A launched enemy hurts those it hits.",
+        "vampires_kiss" => "Heal 10 / 20 / 30% of the damage you deal.",
+        "ring_out_snack" => "Heal 4 / 7 / 10 per ring-out.",
+        "send_off" => "A ring-out bursts where it happens.",
+        "momentum" => "+3% damage per ring-out in the last 6 s, up to 5 stacks.",
+        "bounty_hunter" => "Gold +20 / 40 / 60%.",
+        "scholar" => "XP +20 / 40 / 60%.",
+        "lucky" => "Better cards, more chests.",
+        "shadow_partner" => "A tiny copy of you fights on your side.",
+        "helper_tv" => "A helper drops in every wave.",
+        "pie_tin" => "Start each wave holding a pie.",
+        "demolition" => "Dynamite and mines join the item drops.",
+        "supply_drop" => "Items drop twice as often, and Heal Large joins.",
+        "snowfall" => "Snowballs and the Bounce Pad join the item drops.",
+        "giant_growth" => "Grow a step for every 5 ring-outs.",
+        "afterimage" => "A dodge leaves an afterimage that bursts after 0.4 s.",
+        "orbit" => "Two rocks circle you and hurt on touch.",
+        "gravity_well" => "A ring-out leaves a 3 s pull on enemies.",
+        "shockwave_landing" => "A fast-fall landing sends out a shockwave.",
+        "rage_engine" => "Rage builds x1.5 and lasts longer.",
+        "grappler" => "Throws and holds deal more.",
+        "summoner" => "Your minions take less and deal more.",
+        "glass_cannon" => "Damage dealt x1.35, damage taken x1.35.",
+        "featherweight_pact" => "Launch dealt x1.3, but you are lighter.",
+        "blood_price" => "Healing halved, damage x1.25.",
+        "bounty_board" => "Enemies deal double damage, gold x2.",
+        "miniature_me" => "Small, light and fast, with more air control.",
+        "overclock" => "Cooldowns x0.5, but every special costs 3 damage.",
+        "thunder_god" => "Every hit shocks, and chains reach 3.",
+        "avalanche" => "A frozen enemy that is hit bursts ice around it.",
+        "wrecking_crew" => "The ring-out burst launches its victims at others.",
+        "blood_moon" => "Double lifesteal while your damage is high.",
+        "perpetual_motion" => "A ring-out resets every cooldown.",
+        "event_horizon" => "The gravity well bursts when it ends.",
+        "army_of_me" => "Two partners, sharing Momentum.",
+        _ => "",
+    }
 }

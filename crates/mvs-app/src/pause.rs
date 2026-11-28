@@ -36,6 +36,7 @@ pub fn has_pause_menu(kind: &MatchKind) -> bool {
             | MatchKind::Arcade
             | MatchKind::Tutorial
             | MatchKind::Waves { .. }
+            | MatchKind::Gauntlet
     )
 }
 

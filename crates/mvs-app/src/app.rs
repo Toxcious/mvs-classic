@@ -434,6 +434,8 @@ pub enum MatchKind {
     Tutorial,
     /// A Waves run (`waves.rs`): its result page at its end.
     Waves { variant: mvs_sim::setup::WavesVariant },
+    /// A Gauntlet run (`gauntlet.rs`): its draft held over the World, its end text over it.
+    Gauntlet,
     /// (the port's own) A replay file played (`--play-replay`): its inputs drive the match, its hashes check it; the
     /// file taken by the match loop.
     Playback { file: Option<Box<crate::replay::file::ReplayFile>> },
@@ -511,6 +513,8 @@ pub enum MatchEnd {
     Lobby(Box<LobbyKept>),
     /// The Lab's Spawn All Players on another roster: the match made anew on the carry.
     LabRestart(Box<LabCarry>),
+    /// (the port's own) A Gauntlet run's Play Again: the next run's match.
+    Again(Box<MatchStart>),
     /// The results screen over the podium, then the end it holds.
     Results(Box<crate::results::ResultsStart>),
     /// The window closed.
@@ -851,6 +855,7 @@ pub(crate) fn go_of(shell: &Shell, end: MatchEnd) -> Go {
         MatchEnd::Home => Go::Menu(MenuReturn::default()),
         MatchEnd::Lobby(lobby) => Go::Menu(MenuReturn { lobby: Some(lobby) }),
         MatchEnd::LabRestart(carry) => Go::Match(Box::new(crate::lab_setup::restart(shell, *carry))),
+        MatchEnd::Again(start) => Go::Match(start),
         MatchEnd::Results(start) => Go::Results(start),
         MatchEnd::Quit => Go::Quit,
     }

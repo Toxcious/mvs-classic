@@ -30,6 +30,7 @@ pub fn kind_of(kind: &MatchKind, spectating: bool) -> Option<ReplayKind> {
         MatchKind::LocalPlay => Some(ReplayKind::LocalPlay),
         MatchKind::Arcade => Some(ReplayKind::Arcade),
         MatchKind::Waves { .. } => Some(ReplayKind::Waves),
+        MatchKind::Gauntlet => Some(ReplayKind::Gauntlet),
         MatchKind::Online { .. } => Some(if spectating { ReplayKind::Watch } else { ReplayKind::Online }),
         MatchKind::Replay { .. } | MatchKind::Lab { .. } | MatchKind::Tutorial | MatchKind::Playback { .. } => None,
     }
@@ -121,7 +122,7 @@ impl Recorder {
     /// The recording of the match `b` on `world`: every slot's input (a bot's as it thought it; an online match's
     /// from its line). None, with the reason said, when a replay cannot hold its set-up.
     pub fn new(b: Begin, world: &World) -> Option<Recorder> {
-        let Some((setup, arcade, waves)) = super::file::wire_of(&b.setup) else {
+        let Some((setup, arcade, waves, gauntlet)) = super::file::wire_of(&b.setup) else {
             eprintln!("mvs: replay: this match's set-up is not one a replay holds: not recorded");
             return None;
         };
@@ -133,6 +134,7 @@ impl Recorder {
             setup,
             arcade,
             waves,
+            gauntlet,
             spare_opponents: b.setup.spare_opponents,
             seed: b.seed,
             stage: b.stage,

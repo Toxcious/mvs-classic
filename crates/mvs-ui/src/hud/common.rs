@@ -41,7 +41,7 @@ pub(crate) struct PlayerMap {
 
 impl PlayerMap {
     pub(crate) fn of(setup: &super::HudSetup) -> PlayerMap {
-        PlayerMap { waves: (setup.mode == super::MODE_WAVES).then_some(setup.me) }
+        PlayerMap { waves: super::crowd(setup.mode).then_some(setup.me) }
     }
 
     /// The fighter of player index `i` (None: none stands for it).
