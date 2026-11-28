@@ -1,4 +1,4 @@
-//! Frostfall Village (`crates/mvs-stage/layouts/frost.json`, the port's own map): the map composes over its base with
+//! Frostfall Village (`crates/mvs-stage/fixtures/frost.json`, the port's own map): the map composes over its base with
 //! its still, icy pond on the right; a fighter stands on the pond's ice; one let go in the water under the ice swims,
 //! and the water is only the pond's (a fighter beside it, low as the surface, is never wet); bot matches play to their
 //! end with nobody inside a solid, and a bot match gives the same hashes run twice and with rollbacks; the big
@@ -25,7 +25,7 @@ use mvs_sim::world::winter::{self, IcicleState};
 use mvs_sim::{InputState, Real, World};
 
 fn layout() -> mvs_stage::Layout {
-    mvs_stage::Layout::read(include_str!("../../mvs-stage/layouts/frost.json")).expect("frost reads")
+    mvs_stage::Layout::read(include_str!("../../mvs-stage/fixtures/frost.json")).expect("frost reads")
 }
 
 /// The match's data: the characters' and the base stage's from the dev store, the layout over them.

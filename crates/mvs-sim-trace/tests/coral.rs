@@ -1,4 +1,4 @@
-//! Coral Cove (`crates/mvs-stage/layouts/coral.json`, the port's own map): its sea's tide by the tick and with hazards
+//! Coral Cove (`crates/mvs-stage/fixtures/coral.json`, the port's own map): its sea's tide by the tick and with hazards
 //! off, a fighter over the sandbar at high tide swims, bot matches play to their end with nobody inside an island, and
 //! a bot match gives the same hashes run twice and with rollbacks; its hazards: a geyser launches a fighter over its
 //! vent once in its burst, the raft floats, drifts and carries a fighter, the rip current pulls only outside on a
@@ -21,7 +21,7 @@ use mvs_sim::world::starts::big_match_starts_ok;
 use mvs_sim::{InputState, Real, World};
 
 fn layout() -> mvs_stage::Layout {
-    mvs_stage::Layout::read(include_str!("../../mvs-stage/layouts/coral.json")).expect("coral reads")
+    mvs_stage::Layout::read(include_str!("../../mvs-stage/fixtures/coral.json")).expect("coral reads")
 }
 
 /// The match's data: the characters' and the base stage's from the dev store, the layout over them.

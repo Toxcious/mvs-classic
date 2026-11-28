@@ -209,6 +209,8 @@ fn a_waves_card_opens_the_stage_select_screen_and_its_keys_pick() {
 fn the_right_stick_pans_the_strip_and_keeps_the_focus() {
     let Some(env) = env() else { return };
     let mut m = menu(env);
+    // (a narrow screen: the strip runs past its edges, so there is room to pan)
+    m.screen.view.resize([900, 1080]);
     waves(&mut m);
     let first = m.board(|b| b.focus);
     let card = |m: &mut Menu, k: usize| {
@@ -296,7 +298,7 @@ fn a_rotation_toggles_selects_all_and_backs_out() {
     };
     open(&mut m);
     // one card per custom map, one Lab card
-    let (coral, frost, rising, labs) = m.board(|b| {
+    let (rising, labs) = m.board(|b| {
         let own =
             |n: &str| b.places.iter().any(|p| p.name == n && p.variants.len() == 1 && p.variant().map.data.custom);
         let labs = b
@@ -304,9 +306,9 @@ fn a_rotation_toggles_selects_all_and_backs_out() {
             .iter()
             .filter(|p| p.stages().any(|s| s.starts_with("trainingroom") || s.starts_with("classic3platform")))
             .count();
-        (own("Coral Cove"), own("Frostfall Village"), own("Rising Arena"), labs)
+        (own("Rising Arena"), labs)
     });
-    assert!(coral && frost && rising, "each custom map a card of its own");
+    assert!(rising, "each custom map a card of its own");
     assert_eq!(labs, 1, "one Lab card");
     // Space toggles the focused card
     assert!(m.board(|b| b.picks().is_empty()));

@@ -275,7 +275,7 @@ fn the_shipped_layouts_read_and_pass() {
 /// reaches the stage data and its islands are its floor and solids.
 #[test]
 fn coral_composes_with_its_sea() {
-    let l = Layout::read(include_str!("../layouts/coral.json")).expect("coral");
+    let l = Layout::read(include_str!("../fixtures/coral.json")).expect("coral");
     let c = compose_stage(&base(), &[], &l, &|_| None).expect("composed");
     let sea = c.data.sea.as_ref().expect("the sea");
     assert_eq!(sea.style, "tropical");
@@ -289,7 +289,7 @@ fn coral_composes_with_its_sea() {
 /// sky is snow.
 #[test]
 fn frost_composes_with_its_pond() {
-    let l = Layout::read(include_str!("../layouts/frost.json")).expect("frost");
+    let l = Layout::read(include_str!("../fixtures/frost.json")).expect("frost");
     let c = compose_stage(&base(), &[], &l, &|_| None).expect("composed");
     let sea = c.data.sea.as_ref().expect("the pond");
     assert_eq!((sea.style.as_str(), sea.low, sea.period), ("ice", sea.high, 0.0));
@@ -344,7 +344,7 @@ fn a_layouts_own_shapes_are_checked() {
 /// sim reads a solid's run boxes by its id.
 #[test]
 fn solids_are_numbered_by_their_place() {
-    let mut l = Layout::read(include_str!("../layouts/coral.json")).expect("coral");
+    let mut l = Layout::read(include_str!("../fixtures/coral.json")).expect("coral");
     l.solids[0].id = 900;
     let c = compose_stage(&base(), &[], &l, &|_| None).expect("composed");
     let ids: Vec<i32> = c.data.solids.iter().flatten().map(|s| s.id).collect();
