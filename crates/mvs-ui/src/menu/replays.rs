@@ -28,7 +28,7 @@ use super::widgets::nav::{GlobalNav, live};
 use super::widgets::profile::character_of;
 use super::widgets::social::SocialPanel;
 use crate::bundle::Rgba;
-use crate::slate::{HAlign, Justify, Margin, Stretch, VAlign, Vis, Widget, WidgetId};
+use crate::slate::{HAlign, Justify, Margin, Stretch, StretchDir, VAlign, Vis, Widget, WidgetId};
 
 /// The screen's class (drawn on WBP_CustomGame's tree, `view.rs` TREE_OF) and its modal id.
 pub const CLASS: &str = "ReplaysBrowser";
@@ -292,6 +292,23 @@ fn label(cx: &mut Cx<'_>, name: &str, face: &str, size: f64, color: Rgba) -> Wid
     x.font_size = size;
     x.color = color;
     w
+}
+
+/// A ScaleBox that shrinks `text` to its width when the words are longer (never grows it), the words at its left.
+/// The caller puts the box where the text goes; the text is already in it.
+fn fit(cx: &mut Cx<'_>, text: WidgetId) -> WidgetId {
+    let sb = plain(cx, "ScaleBox", "Fit");
+    set(cx, sb, |x| {
+        x.stretch = Stretch::ScaleToFitX;
+        x.stretch_dir = StretchDir::DownOnly;
+        x.h_align = HAlign::Fill;
+    });
+    add(cx, sb, text);
+    set(cx, text, |x| {
+        x.h_align = HAlign::Left;
+        x.v_align = VAlign::Center;
+    });
+    sb
 }
 
 /// A Border of one colour (a solid brush).
@@ -805,6 +822,10 @@ impl ReplaysBrowser {
             x.color = CREAM;
             x.upper = true;
         });
+        // (a long name shrinks to the column's width)
+        let at = cx.view.tree().widget(text_col).children.iter().position(|&c| c == map_text);
+        let map_fit = fit(cx, map_text);
+        cx.view.tree_mut().insert(text_col, map_fit, at);
         let mode = mode_text(cx.view, row);
         set(cx, mode_text_w, |x| {
             x.text = mode;
@@ -1050,6 +1071,7 @@ impl ReplaysBrowser {
             add(cx, cell, img);
             let words = plain(cx, "VerticalBox", "PlayerWords");
             set(cx, words, |x| {
+                x.fill = 1.0;
                 x.v_align = VAlign::Center;
                 x.pad = Margin { l: 14.0, ..Margin::default() };
             });
@@ -1060,7 +1082,8 @@ impl ReplaysBrowser {
                 x.text = name;
                 x.upper = true;
             });
-            add(cx, words, n);
+            let n_fit = fit(cx, n);
+            add(cx, words, n_fit);
             if row.winners.contains(&i) {
                 let t = label(cx, "PlayerWinner", TITLE_FACE, HEADING_FONT, accent);
                 set(cx, t, |x| x.text = custom_text::REPLAY_WINNER.to_string());
