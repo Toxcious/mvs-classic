@@ -11,6 +11,13 @@ pub(super) fn form(indoor: bool) -> Option<Form> {
     None
 }
 
+/// Whether the stage `stage_key` does not take the look (the stage select screen shows it disabled there): only
+/// where it cannot be made to read well, indoors included.
+pub(super) fn off(stage_key: &str) -> bool {
+    let _ = stage_key;
+    false
+}
+
 /// Its Params rows of `at` on the stage `stage_key` (`row` its weather row).
 pub(super) fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32; 4]; 8] {
     let _ = (stage_key, row, WeatherKind::ALL);

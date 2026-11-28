@@ -124,22 +124,36 @@ pub struct StageWeather {
     /// Under a roof: no sky is painted and nothing falls on the stage; rain, thunder and snow show past its back
     /// wall, the sun's looks light the room.
     pub indoor: bool,
-    /// The weathers the stage does not take (the stage select screen shows them disabled).
-    pub off: &'static [WeatherKind],
+    /// The weathers the stage does not take (the stage select screen shows them disabled), in `WeatherKind::ALL`'s
+    /// order: each look's own word (`rain::off`, `sun::off`, `snow::off`).
+    pub off: [bool; 6],
     pub camera: PreviewCam,
 }
 
 impl StageWeather {
     pub fn takes(&self, kind: WeatherKind) -> bool {
-        !self.off.contains(&kind)
+        !WeatherKind::ALL.iter().zip(self.off).any(|(k, off)| *k == kind && off)
     }
 }
 
 /// The row of a stage (`stage::stage_key`); a stage with none takes every weather outdoors.
 pub fn stage(key: &str) -> StageWeather {
-    // (the weather track's table)
+    let off = WeatherKind::ALL.map(|k| match k {
+        WeatherKind::Rain | WeatherKind::Thunder => rain::off(k, key),
+        WeatherKind::Sunny | WeatherKind::Sunset | WeatherKind::Night => sun::off(k, key),
+        WeatherKind::Snow => snow::off(key),
+    });
+    StageWeather { indoor: INDOOR.contains(&key), off, camera: camera(key) }
+}
+
+/// The stages under a roof: the Batcave, the mansion with its roof on, the throne room and the training rooms.
+const INDOOR: [&str; 5] = ["batcave", "scoobydoo", "m008", "trainingroomsmall", "trainingroomlarge"];
+
+/// The stage select screen's camera on the stage `key`.
+fn camera(key: &str) -> PreviewCam {
+    // (the backdrop track's table: a stage whose scenery ends inside the wide view takes a nearer zoom)
     let _ = key;
-    StageWeather { indoor: false, off: &[], camera: PreviewCam { zoom: 0.72, drift: [60.0, 20.0], period: 40.0 } }
+    PreviewCam { zoom: 0.72, drift: [60.0, 20.0], period: 40.0 }
 }
 
 /// A lightning strike of Thunder.
