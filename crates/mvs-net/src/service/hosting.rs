@@ -187,7 +187,7 @@ impl MatchReferee for HostReferee {
             return self.me.clone();
         }
         let humans: Vec<(u32, String)> = m.humans.iter().map(|h| (h.slot, h.id.clone())).collect();
-        let r = Refereed::new(usize::try_from(m.slots).unwrap_or(0), &humans, &m.watchers, m.tick0, now);
+        let r = Refereed::new(usize::try_from(m.slots).unwrap_or(0), &humans, &m.watchers, m.tick0, now, m.watchable);
         let mut c = cell(&self.cell);
         c.refereed.insert(m.match_id, r);
         c.started.push(m.match_id);
@@ -203,8 +203,17 @@ impl MatchReferee for HostReferee {
         r.referee.left(slot as usize, now);
     }
 
+    /// (the port's own) Its watchers that lack some of the streams are sent the rest first (`Refereed::finish`;
+    /// ended in run_referee).
     fn end(&mut self, match_id: u32) {
-        self.end_match(match_id);
+        let finished = {
+            let mut c = cell(&self.cell);
+            let now = c.now;
+            c.refereed.get_mut(&match_id).is_none_or(|r| r.finish(now))
+        };
+        if finished {
+            self.end_match(match_id);
+        }
     }
 
     fn watcher_left(&mut self, match_id: u32, watcher: u32) {
@@ -213,6 +222,13 @@ impl MatchReferee for HostReferee {
         if r.unwatch(watcher as usize).is_some() {
             r.referee.remove_watcher(watcher as usize);
         }
+    }
+
+    fn watcher_joined(&mut self, match_id: u32, watcher: u32, id: &str) {
+        let mut c = cell(&self.cell);
+        let now = c.now;
+        let Some(r) = c.refereed.get_mut(&match_id) else { return };
+        r.watch(watcher as usize, id, now);
     }
 }
 
@@ -418,6 +434,19 @@ impl Hosting {
             r.referee.pump(now, &mut outs);
         }
         self.referee_outs(svc, base, match_id, outs, now);
+        // (a match over for its humans, gone on for its watchers: ended once they have the streams)
+        let closed = {
+            let mut c = cell(&self.cell);
+            let done = c.refereed.get(&match_id).is_some_and(|r| r.closed(now));
+            if done {
+                c.refereed.shift_remove(&match_id);
+                c.ended_matches.push(match_id);
+            }
+            done
+        };
+        if closed {
+            self.after_core(svc, base, now);
+        }
     }
 
     /// A match packet from that player to the referee of their match here; false when they play in none (a packet

@@ -1600,3 +1600,115 @@ fn a_watcher_of_a_hosted_match_is_sent_its_packets_acks_them_and_leaves() {
     w.later(500.0);
     assert_eq!(c.f.npackets(), 0, "a watcher that left is sent nothing");
 }
+
+/// (the port's own) A spectator that joins a hosted match under way (the host core's WatcherJoined, at its
+/// match.loaded) gets a go with no time ahead and is sent the streams from their start, which it catches up on by
+/// its acknowledgements.
+#[test]
+fn a_spectator_that_joins_under_way_is_sent_the_streams_from_their_start() {
+    let mut w = World::hosting(DEFAULT_LIMITS, false);
+    let (a, b) = (w.join("ra"), w.join("rb"));
+    let (lobby, host) = w.hosted_lobby(&[&a, &b]);
+    let m = w.run_to_the_go(&host, &[&a, &b]);
+    let rid = m.rid.clone();
+    let mut live = 0;
+    for _ in 0..40 {
+        w.later(100.0);
+        live += 6;
+        for (i, p) in [&a, &b].into_iter().enumerate() {
+            p.f.clear_packets();
+            w.packet(p, 1, &rid, &input(m.n, m.slots[i], live, 1, 1));
+        }
+    }
+    let c = late_spectator(&mut w, &a, &lobby, &host, &rid);
+    // its acknowledgements draw the streams from their start up to the live tick
+    let (mut first, mut ack) = (u32::MAX, WatchAck::default());
+    for _ in 0..60 {
+        w.later(100.0);
+        live += 6;
+        for (channel, from, p) in c.f.packets() {
+            if from == rid && channel == 1 && p[0] == MSG_RULED && packet_fits(&p, MAX_SLOTS) {
+                first = first.min(runs(&p).map(|r| r.head.first).min().unwrap_or(u32::MAX));
+            }
+        }
+        let got = acks_of(&c.f, &rid, m.n);
+        for s in 0..m.n {
+            ack.acks[s] = ack.acks[s].max(got.acks[s]);
+        }
+        c.f.clear_packets();
+        w.packet(&c, 1, &rid, &WatchAck { watcher: 0, ..ack }.bytes(m.n));
+        for (i, p) in [&a, &b].into_iter().enumerate() {
+            p.f.clear_packets();
+            w.packet(p, 1, &rid, &input(m.n, m.slots[i], live, 1, 1));
+        }
+    }
+    assert!(first <= 8, "the streams from their start: first run at {first}");
+    let least = ack.acks[..m.n].iter().copied().min().unwrap();
+    assert!(least + 60 >= live, "caught up: acknowledged {least} of {live}");
+    assert!(!c.f.take().contains(&peer_closed(&rid)), "kept");
+}
+
+/// A new member invited as a spectator (rc) joins the hosted lobby whose match runs, loads and gets its go with no
+/// time ahead from the referee `rid`.
+fn late_spectator(w: &mut World, a: &P, lobby: &str, host: &str, rid: &str) -> P {
+    w.say(a, host, "lobby.invite", json!({ "id": "rc", "spectator": true }));
+    let c = w.join("rc");
+    w.req(&c, json!({ "op": "join", "lobby": lobby }));
+    w.knock(&c, host);
+    w.say(&c, host, "hello", json!({}));
+    let f = c.f.clone();
+    w.until("welcome", || f.host_has("welcome"));
+    w.say(&c, host, "lobby.join", json!({ "lobby": lobby }));
+    w.until("match.start", || f.host_has("match.start"));
+    let start = f.host_took("match.start").unwrap();
+    assert_eq!(start["watcher"], json!(0), "{start}");
+    assert!(!f.host_has("match.go"), "no go before its level is loaded");
+    w.say(&c, host, "match.loaded", json!({}));
+    w.until("match.go", || f.host_has("match.go"));
+    let go = f.host_took("match.go").unwrap();
+    assert_eq!((&go["in"], &go["referee"]), (&json!(0), &json!(rid)));
+    c
+}
+
+/// (the port's own) A spectator joins near the match's end and every player leaves at once: the match is over for
+/// them (peerClosed), its referee goes on sending the spectator the streams to their ends, and ends once it has them.
+#[test]
+fn a_late_spectator_gets_the_streams_to_their_ends_after_the_players_leave() {
+    let mut w = World::hosting(DEFAULT_LIMITS, false);
+    let (a, b) = (w.join("ra"), w.join("rb"));
+    let (lobby, host) = w.hosted_lobby(&[&a, &b]);
+    let m = w.run_to_the_go(&host, &[&a, &b]);
+    let rid = m.rid.clone();
+    let mut live = 0;
+    for _ in 0..40 {
+        w.later(100.0);
+        live += 6;
+        for (i, p) in [&a, &b].into_iter().enumerate() {
+            p.f.clear_packets();
+            w.packet(p, 1, &rid, &input(m.n, m.slots[i], live, 1, 1));
+        }
+    }
+    let c = late_spectator(&mut w, &a, &lobby, &host, &rid);
+    for p in [&a, &b] {
+        w.say(p, &host, "match.leave", json!({}));
+    }
+    w.later(100.0);
+    for p in [&a, &b] {
+        assert!(p.f.take().contains(&peer_closed(&rid)), "the players are told the match is over");
+    }
+    let mut ack = WatchAck::default();
+    let mut rounds = 0;
+    while !c.f.take().contains(&peer_closed(&rid)) && rounds < 300 {
+        let got = acks_of(&c.f, &rid, m.n);
+        for s in 0..m.n {
+            ack.acks[s] = ack.acks[s].max(got.acks[s]);
+        }
+        c.f.clear_packets();
+        w.packet(&c, 1, &rid, &WatchAck { watcher: 0, ..ack }.bytes(m.n));
+        w.later(100.0);
+        rounds += 1;
+    }
+    let least = ack.acks[..m.n].iter().copied().min().unwrap();
+    assert!(rounds > 0 && rounds < 200, "ended after {rounds} rounds");
+    assert!(least + 60 >= live, "the streams to their ends: acknowledged {least} of {live}");
+}

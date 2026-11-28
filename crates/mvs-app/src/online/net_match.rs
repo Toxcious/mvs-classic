@@ -87,10 +87,15 @@ pub struct NetMatch {
     base: ReportBase,
     /// By slot, by tick from 0: the inputs the confirmed line ran (Session::on_ruled), for the desync report.
     ruled: Recorded,
-    /// This game watches the match (match.start's `watcher`: its index): no slot, no input, no match.loaded, no result.
+    /// This game watches the match (match.start's `watcher`: its index): no slot, no input, no result.
     watcher: Option<u32>,
+    /// (the port's own) A watcher that joined the match under way (a go with no time ahead): its session catches up
+    /// on it from tick 0 (`Session::join_late`), covered meanwhile (`catching_up`).
+    late: bool,
     /// A watcher heard match.left -1 (the host: no player is left, the ruled line is complete) at this clock (ms).
     watch_over: Option<f64>,
+    /// A late watcher catching up past watch_over: its confirmed line when the WATCH_END_MS clock last started.
+    watch_line: Option<u32>,
     /// The slot match.start named, for the link (a watcher's: MAX_SLOTS).
     wire_slot: u32,
 }
@@ -307,7 +312,9 @@ impl NetMatch {
             base: ReportBase::of(&start.start),
             ruled: Rc::new(RefCell::new(Vec::new())),
             watcher,
+            late: false,
             watch_over: None,
+            watch_line: None,
             wire_slot: start.start.slot,
         }
     }
@@ -418,6 +425,14 @@ impl NetMatch {
                 _ => {}
             }
         }
+        // (the port's own) a late watcher still catching up runs on while its line moves: the WATCH_END_MS clock
+        // starts again at each step of it, and runs once it has caught up or its streams have ended
+        if let Some(s) = self.session.as_ref().filter(|s| self.watch_over.is_some() && s.catching_up().is_some()) {
+            let line = s.confirmed();
+            if self.watch_line != Some(line) {
+                (self.watch_line, self.watch_over) = (Some(line), Some(now));
+            }
+        }
         if let Some(at) = self.watch_over
             && watch_run_out(at, now)
         {
@@ -466,10 +481,9 @@ impl NetMatch {
     pub fn gate(&mut self, world: &World) -> Result<bool> {
         let now = self.hub.borrow().clock();
         if self.gate == Gate::Load {
-            // (a watcher is not waited for: the match's load gate is the players')
-            if self.watcher.is_none() {
-                self.send(&ClientMessage::MatchLoaded);
-            }
+            // (a watcher's is not waited for, the match's load gate being the players': the host lets in one that
+            // joined the match under way by it, the port's own)
+            self.send(&ClientMessage::MatchLoaded);
             self.gate = Gate::Go;
         }
         let go = self.inbox(now);
@@ -486,6 +500,8 @@ impl NetMatch {
                 c.ping_min()
             };
             self.linked = true;
+            // (a watcher's go with no time ahead: the match runs already, it catches up from tick 0)
+            self.late = self.watcher.is_some() && in_ms <= 0.0;
             let ahead = if in_ms > 0.0 && ping >= 0.0 && ping <= 2.0 * in_ms { in_ms - ping / 2.0 } else { 0.0 };
             self.gate = Gate::At(now + ahead);
         }
@@ -506,6 +522,9 @@ impl NetMatch {
             session.spoil_hash_at(t);
         }
         self.ruled = record_ruled(&mut session, self.slots.len());
+        if self.late {
+            session.join_late();
+        }
         self.base.ran(world);
         self.session = Some(session);
         if let Some(name) = &self.feed_name {
@@ -535,6 +554,7 @@ impl NetMatch {
             None => device,
         };
         let adv = session.advance(w, bots, input, now);
+        let catching_up = adv.catching_up.then(|| session.catching_up()).flatten();
         let packets: Vec<Vec<u8>> = session.packets().collect();
         {
             let mut h = self.hub.borrow_mut();
@@ -584,7 +604,16 @@ impl NetMatch {
             self.stop_quiet("the match went out of sync".to_owned());
         }
         self.after_tick();
-        OnlineTick { events, waited, skipped: adv.skipped, caught: adv.caught }
+        OnlineTick { events, waited, skipped: adv.skipped, caught: adv.caught, catching_up }
+    }
+
+    /// (the port's own) A watcher that joined the match under way, catching up on it: how far, 0 to 1
+    /// (`Session::catching_up`: 0 from its go to its first ruled packet). None: it shows the match.
+    pub fn catching_up(&self) -> Option<f64> {
+        if self.gate != Gate::Play || self.stopped {
+            return None;
+        }
+        self.session.as_ref()?.catching_up()
     }
 
     /// (the port's own) The desync's report written to the data folder on a thread of its own (a long match's line is

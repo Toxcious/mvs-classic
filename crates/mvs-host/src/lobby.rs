@@ -268,6 +268,8 @@ impl Core {
         for m in others {
             self.lobby_state("joined", None, Some(m));
         }
+        // (the port's own) a spectator whose screen is up while the lobby's match runs watches it
+        self.watch_late(k);
     }
 
     /// A leader's request on a lobby that is not in a match or its pre-match.
@@ -673,16 +675,19 @@ impl Core {
     }
 
     /// JoinSpectators: the sender leaves its team for the spectators (refused: a full spectator block).
+    /// (the port's own) While the lobby's match runs the join is let in for a member not in it, who then watches it
+    /// (watch_late); during its pre-match it is refused.
     pub(crate) fn on_lobby_join_spectators(&mut self, k: ConnKey) {
         let c = self.c(k);
         let Some(l) = self.lobby.as_ref().filter(|_| c.in_lobby) else { return };
-        if l.match_id.is_some() || l.pm.is_some() {
+        if l.pm.is_some() || (l.match_id.is_some() && (c.match_id.is_some() || c.watching.is_some())) {
             return;
         }
         let id = c.id.clone();
         self.own_change(k, "teams", |r| {
             r.join_spectators(&id);
         });
+        self.watch_late(k);
     }
 
     /// JoinPlayers: the sender, a spectator, takes a player's place (refused: no team has room).

@@ -957,6 +957,16 @@ impl MatchAudio {
         self.tick_with(world, events, &[], &mut NoViews, out);
     }
 
+    /// (the port's own) A late watcher's ticks caught up on under its cover (`ticks` of them, the World at the last):
+    /// the music's clock goes on through them, its states and switches posted as they come due, so the map's intro
+    /// is over before the match is shown; no sound of theirs is posted.
+    pub fn catch_up(&mut self, world: &World, ticks: u32, out: &mut Vec<Line>) {
+        let mut c = Calls { tick: u32::try_from(world.flow.tick).unwrap_or(0), out };
+        for _ in 0..ticks {
+            self.tick_music(world, false, &mut c);
+        }
+    }
+
     /// [`MatchAudio::tick`] with the skins' own intros' sounds of the tick (ViewPoser::intro_sounds: the fighter's id
     /// and the AkEvent), the drawn pawns' last pose and the effects' ring-out picks.
     pub fn tick_with(

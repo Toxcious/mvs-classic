@@ -131,6 +131,9 @@ pub struct OnlineTick {
     pub waited: bool,
     pub skipped: bool,
     pub caught: bool,
+    /// (the port's own) A watcher's tick catching up (`Session::catching_up`: how far, 0 to 1): its events are of
+    /// ticks long past, shown to the HUD's state alone.
+    pub catching_up: Option<f64>,
 }
 
 /// An online match's tick source: its session, its link and its clock.
@@ -522,7 +525,7 @@ impl DevOnline {
             );
             self.stop("the match went out of sync".to_owned());
         }
-        OnlineTick { events, waited, skipped: adv.skipped, caught: adv.caught }
+        OnlineTick { events, waited, skipped: adv.skipped, caught: adv.caught, catching_up: None }
     }
 
     /// The desync's report: the confirmed frame of the disagreed hash as a one-frame trace (`trace-diff` against the

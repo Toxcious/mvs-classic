@@ -584,9 +584,34 @@ impl Core {
         );
         let played = self.new_played(pm, &setup, &peers);
         let chosen = self.path_chosen(pm);
+        // (the port's own) a lobby's pm.begin as its spectators had it, for one who joins the match under way
+        // (watch_late; its watcher index set there)
+        let p = self.pm(pm);
+        let watch_begin = (p.kind == PmKind::Lobby).then(|| PmBegin {
+            id: p.id.clone(),
+            kind: p.kind,
+            mode: p.mode,
+            team_style: p.team_style,
+            map: p.map.clone(),
+            players: p
+                .players
+                .iter()
+                .map(|x| {
+                    if x.bot {
+                        x.clone()
+                    } else {
+                        QueuePlayer { character: String::new(), skin: String::new(), ..x.clone() }
+                    }
+                })
+                .collect(),
+            me: u32::try_from(mvs_protocol::match_wire::MAX_SLOTS).expect("a slot count"),
+            rematch: None,
+            watcher: None,
+        });
         if let Some(m) = self.matches.get_mut(&m) {
             m.played = Some(played);
             m.chosen = chosen;
+            m.watch_begin = watch_begin;
         }
         // a lobby's record ends here (no set); a queue's waits for its match's result
         if set.is_some() {

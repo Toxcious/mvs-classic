@@ -42,6 +42,9 @@ pub struct RefereeStart {
     /// `MatchSetupWire.spectators` index).
     pub watchers: Vec<String>,
     pub tick0: f64,
+    /// (the port's own) A spectator can join it under way (a lobby's match): its referee keeps the streams whole
+    /// (`mvs_protocol::referee::Referee::keep_streams`) and takes watchers (`MatchReferee::watcher_joined`).
+    pub watchable: bool,
 }
 
 /// Who referees the core's matches (`mvs_protocol::referee`): the net process, in its own process or by asking a
@@ -60,6 +63,11 @@ pub trait MatchReferee: Send {
     /// referee sends that watcher nothing more.
     fn watcher_left(&mut self, match_id: u32, watcher: u32) {
         let _ = (match_id, watcher);
+    }
+    /// (the port's own) A spectator joined the match under way at `watcher` (one at that index before it is
+    /// replaced), `id` on the referee's way: the referee sends it the streams from their start.
+    fn watcher_joined(&mut self, match_id: u32, watcher: u32, id: &str) {
+        let _ = (match_id, watcher, id);
     }
     /// Whether one more match may start now, beside the `pending` ones this core has found that have not started
     /// yet (in their pre-match or loading; false: the relay referees as many as it may). Asked when a queue group is

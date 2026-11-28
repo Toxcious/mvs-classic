@@ -54,6 +54,11 @@ pub fn reconnecting(seconds: u32) -> String {
     if seconds == 0 { "Reconnecting...".to_owned() } else { format!("Reconnecting... {seconds}") }
 }
 
+/// (online) A spectator that joined the match under way, stepping it up to the players: how far, in percent.
+pub fn catching_up(percent: u32) -> String {
+    format!("Catching up... {percent}%")
+}
+
 /// (online) The ping line top right, beside the frame rate's: ms to the match's referee or the session's host core
 /// and back.
 pub fn ping_line(ms: u32) -> String {

@@ -10,7 +10,7 @@ use mvs_protocol::lobby_listing::{LISTING_V, ListingState, LobbyListing, listing
 use mvs_protocol::lobby_rules::LobbyRules;
 use mvs_protocol::messages::{HostWhy, ServerMessage};
 use mvs_protocol::names::{BAD_WORDS, Profanity};
-use mvs_protocol::online::{PmKind, PmPick, QueueMode, QueuePlayer};
+use mvs_protocol::online::{MatchStartMsg, PmBegin, PmKind, PmPick, QueueMode, QueuePlayer};
 use mvs_protocol::record::{RecordFacts, Report, ReportRules};
 use mvs_protocol::setup::MatchSetupWire;
 use mvs_protocol::version::PROTOCOL;
@@ -138,6 +138,14 @@ pub(crate) struct Client {
     pub watching: Option<MatchId>,
     /// its watcher index in the match it watches or the pre-match it waits in (`MatchSetupWire::spectators`)
     pub watcher: u32,
+    /// (the port's own) it joined `watching` under way (`Core::watch_late`) and its match.loaded has not come: the
+    /// referee is told of it and it gets match.go then
+    pub late_watch: bool,
+    /// (the port's own) it watches a match it joined under way (`Core::watch_late`): its leave never ends the match
+    pub joined_late: bool,
+    /// (the port's own) the match it left watching by its own match.leave: not joined again under way (its game
+    /// watched it to the end, or left it)
+    pub watched: Option<MatchId>,
     // the budgets of what it sends (the limits above)
     pub text: Bucket,
     pub join: Bucket,
@@ -193,6 +201,12 @@ pub(crate) struct Match {
     pub chosen: Option<crate::path::Chosen>,
     /// from the go: the chosen human whose app referees it (with `refereed`); None the core's referee
     pub by: Option<ConnKey>,
+    /// (the port's own) a lobby match's pm.begin and match.start as a spectator's (`watcher` none, set per
+    /// spectator): what one who joins it under way is sent (`Core::watch_late`)
+    pub watch_begin: Option<PmBegin>,
+    pub watch_start: Option<MatchStartMsg<MatchSetupWire>>,
+    /// from the go: match.go's peers and referee, for a spectator who joins later
+    pub go: Option<(Vec<String>, String)>,
 }
 
 /// A match's record to be (record.rs): the core's facts of it, what a report is checked against, the humans' slots
@@ -567,6 +581,9 @@ impl Core {
             watch_pm: None,
             watching: None,
             watcher: 0,
+            late_watch: false,
+            joined_late: false,
+            watched: None,
             text: Bucket::new(TEXT_PER_SEC, TEXT_BURST, now),
             join: Bucket::new(JOIN_PER_SEC, JOIN_BURST, now),
             profile: Bucket::new(PROFILE_PER_SEC, PROFILE_BURST, now),

@@ -1542,6 +1542,35 @@ impl MatchLoop {
         Ok(())
     }
 
+    /// (the port's own) A watcher's frame catching up on an online match (the ticks since `before`, in one call):
+    /// the HUD observes their events at its clock moved on by them, so what it keeps from them (stocks, scores, the
+    /// fighters' bars) is the match's; the match's own end goes on. Nothing is heard or drawn of them: no sound, no
+    /// effect, no pose or camera step (the next shown tick places them from the World); the music's clock goes on.
+    /// Deviation: the scenery's and the camera's clocks start when the cover lifts (a stage's moving parts and the
+    /// camera's settle start from there; the World's own state is the match's).
+    /// Deviation: the HUD's timed pieces of those ticks (a KO banner, a pop text) start at the catch-up's clock, so
+    /// one of its last ticks can still show as the cover lifts.
+    fn catch_up_tick(&mut self, sh: &mut Shell, before: i32) {
+        let ran = self.world.flow.tick.saturating_sub(before).max(0);
+        self.hud_time += STEP * f64::from(ran);
+        // (the music's clock goes on through them: no map intro once the cover lifts)
+        if let Some(m) = &mut self.match_audio {
+            m.catch_up(&self.world, ran.unsigned_abs(), &mut self.calls);
+            play(&mut sh.audio, &mut self.calls);
+        }
+        if let Some(u) = &mut self.ui {
+            u.hud.set_waves(mvs_sim::modes::waves::status(&self.world).map(|s| crate::waves::hud_of(&s)));
+            u.hud.set_wheel(crate::wheel::hud(&self.world));
+            u.hud.observe(&self.world, &self.world.events, self.hud_time, self.real);
+            // (its posts are of ticks long past: not heard)
+            let _ = u.hud.take_sounds();
+        }
+        let events = std::mem::take(&mut self.world.events);
+        for e in &events {
+            self.event(e, &mut sh.devices);
+        }
+    }
+
     /// A tutorial's part of a tick's events: the step machine's calls to its
     /// widgets in order, the finish's save, then what follows the run's state (the PlayerController's CanPause and
     /// game input, the RTPC tutorial_controlled_pawn).
@@ -2004,9 +2033,20 @@ impl MatchLoop {
             sh.devices.poll();
             let device = sh.devices.device(self.me).map_or(NO_INPUT, |d| d.read());
             let Ticks::Online(o) = &mut self.ticks else { unreachable!("an online match") };
+            let before = self.world.flow.tick;
             let r = o.tick(&mut self.world, &mut self.bots, device);
             let t1 = Instant::now();
             sh.perf.section("sim:step", ms(t0, t1));
+            // (the port's own) a watcher catching up: its ticks long past go to the HUD's state alone, under the
+            // cover (draw), and the frame owes no more
+            if r.catching_up.is_some() {
+                if let Some(events) = r.events {
+                    self.world.events = events;
+                    self.catch_up_tick(sh, before);
+                }
+                self.acc = 0.0;
+                break;
+            }
             if let Some(events) = r.events {
                 self.world.events = events;
                 self.present_tick(sh)?;
@@ -2473,7 +2513,16 @@ impl MatchLoop {
         };
         let back = swap.back_buffer();
         let particles = if hide_fx { None } else { Some(&mut self.fx.player) };
-        let times = renderer.draw(&input, particles, Some(back))?;
+        // (the port's own) a watcher catching up draws its cover alone (over the HUD's place)
+        let covered = match &self.ticks {
+            Ticks::Online(o) => o.catching_up(),
+            _ => None,
+        };
+        let times = if covered.is_some() {
+            mvs_render::FrameTimes::default()
+        } else {
+            renderer.draw(&input, particles, Some(back))?
+        };
         let t2 = Instant::now();
         perf.section("render", ms(t1, t2));
         perf.gpu(times.gpu, &times.passes);
@@ -2542,9 +2591,14 @@ impl MatchLoop {
                 round_time_remaining: f64::from(self.world.round_time_remaining()),
                 hold: false,
             };
-            u.hud.draw(&frame, &mut u.hud_fonts, &mut s.list);
+            match covered {
+                Some(p) => mvs_ui::hud::catch_up::draw(size, TOP_LAYER - 5, p, &mut u.hud_fonts, &mut s.list),
+                None => u.hud.draw(&frame, &mut u.hud_fonts, &mut s.list),
+            }
             // (the port's own) an online match's away plates and "Reconnecting...", over the HUD
-            if let Ticks::Online(o) = &self.ticks {
+            if let Ticks::Online(o) = &self.ticks
+                && covered.is_none()
+            {
                 let (away, left) = o.away();
                 if !away.is_empty() || left.is_some() {
                     let hud = &u.hud;

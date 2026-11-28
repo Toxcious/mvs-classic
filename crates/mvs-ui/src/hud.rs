@@ -11,6 +11,7 @@
 mod attached;
 mod attached_top;
 pub mod away;
+pub mod catch_up;
 mod chars;
 mod common;
 mod countdown;

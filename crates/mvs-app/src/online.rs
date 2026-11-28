@@ -74,6 +74,14 @@ impl Online {
         }
     }
 
+    /// (the port's own) A watcher catching up on the match: how far, 0 to 1 (None: the match is shown).
+    pub fn catching_up(&self) -> Option<f64> {
+        match self {
+            Online::Dev(_) => None,
+            Online::Net(o) => o.catching_up(),
+        }
+    }
+
     /// (the port's own) The slots shown away, and the seconds left while this player's own link is down (None: it
     /// is not).
     pub fn away(&self) -> (Vec<usize>, Option<u32>) {

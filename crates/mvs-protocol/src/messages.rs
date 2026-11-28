@@ -524,10 +524,18 @@ pub enum ServerMessage {
         /// The match's spectators: `slot` the watcher index, `epic` its product user id.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         watchers: Vec<PathPeer>,
+        /// (the port's own) A spectator can join the match under way (a lobby's): the referee keeps its streams
+        /// whole (`crate::referee::Referee::keep_streams`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        watchable: bool,
     },
     /// To the referee's game: a human left the match.
     #[serde(rename = "ref.left")]
     RefLeft { r#match: u32, slot: u32 },
+    /// (the port's own) To the referee's game: a spectator joined the match under way, `watcher.slot` its watcher index
+    /// (one at that index before it is replaced): it is sent the streams from their start.
+    #[serde(rename = "ref.watch")]
+    RefWatch { r#match: u32, watcher: PathPeer },
     /// To the referee's game: the match is over.
     #[serde(rename = "ref.end")]
     RefEnd { r#match: u32 },
@@ -655,10 +663,26 @@ mod tests {
         );
         let path = ServerMessage::PmPath { referee: -1, ms: vec![Some(0), None], far: vec![false, true] };
         assert_eq!(path.text(), r#"{"t":"pm.path","referee":-1,"ms":[0,null],"far":[false,true]}"#);
-        let go = ServerMessage::RefGo { r#match: 2, in_ms: 250, humans: peers, slots: 6, watchers: Vec::new() };
+        let go = ServerMessage::RefGo {
+            r#match: 2,
+            in_ms: 250,
+            humans: peers,
+            slots: 6,
+            watchers: Vec::new(),
+            watchable: false,
+        };
         let t = go.text();
         assert_eq!(t, r#"{"t":"ref.go","match":2,"in":250,"humans":[{"slot":0,"epic":"e0"}],"slots":6}"#);
         assert_eq!(serde_json::from_str::<ServerMessage>(&t).unwrap(), go);
+        let watched = ServerMessage::RefGo {
+            r#match: 2,
+            in_ms: 250,
+            humans: vec![],
+            slots: 6,
+            watchers: vec![],
+            watchable: true,
+        };
+        assert_eq!(watched.text(), r#"{"t":"ref.go","match":2,"in":250,"humans":[],"slots":6,"watchable":true}"#);
         assert_eq!(ClientMessage::LobbyJoinSpectators.text(), r#"{"t":"lobby.joinSpectators"}"#);
         assert_eq!(ClientMessage::LobbyJoinPlayers.text(), r#"{"t":"lobby.joinPlayers"}"#);
         assert_eq!(
@@ -671,6 +695,10 @@ mod tests {
         );
         assert_eq!(ServerMessage::RefLeft { r#match: 2, slot: 1 }.text(), r#"{"t":"ref.left","match":2,"slot":1}"#);
         assert_eq!(ServerMessage::RefEnd { r#match: 2 }.text(), r#"{"t":"ref.end","match":2}"#);
+        let watch = ServerMessage::RefWatch { r#match: 2, watcher: PathPeer { slot: 1, epic: "e3".into() } };
+        let t = watch.text();
+        assert_eq!(t, r#"{"t":"ref.watch","match":2,"watcher":{"slot":1,"epic":"e3"}}"#);
+        assert_eq!(serde_json::from_str::<ServerMessage>(&t).unwrap(), watch);
     }
 
     #[test]

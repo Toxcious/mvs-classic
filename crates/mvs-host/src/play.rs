@@ -4,8 +4,8 @@
 use mvs_protocol::chat::clean_chat;
 use mvs_protocol::match_wire::{START_AHEAD_MS, TICK_MS};
 use mvs_protocol::messages::{ChatTo, LeftWhy, PathPeer, ServerMessage};
-use mvs_protocol::online::MatchStartMsg;
-use mvs_protocol::setup::MatchSetupWire;
+use mvs_protocol::online::{MatchStartMsg, PmBegin};
+use mvs_protocol::setup::{MatchSetupWire, SpectatorWire};
 use serde_json::{Map, Value, json};
 
 use crate::core::{Core, Due, Match, MatchId, PROFILE_ANSWER_MS, PROFILE_MAX, PmId, PmPhase, too_big, utf16_slice};
@@ -77,6 +77,9 @@ impl Core {
                 teams,
                 chosen: None,
                 by: None,
+                watch_begin: None,
+                watch_start: None,
+                go: None,
             },
         );
         if lobby && let Some(l) = self.lobby.as_mut() {
@@ -107,12 +110,29 @@ impl Core {
             self.send(k, &ServerMessage::MatchStart(msg));
         }
         let no_slot = u32::try_from(mvs_protocol::match_wire::MAX_SLOTS).expect("a slot count");
+        // (the port's own) a lobby's match start as its spectators get it, for one who joins it under way
+        if lobby && !local {
+            self.match_mut(id).watch_start = Some(MatchStartMsg {
+                seed,
+                setup: setup.clone(),
+                slot: no_slot,
+                usernames: usernames.clone(),
+                map: map.clone(),
+                map_pick,
+                local: None,
+                match_id: Some(match_id.clone()),
+                perks: Some(perks.clone()),
+                weather: (!weather.is_default()).then_some(weather),
+                watcher: None,
+            });
+        }
         for (i, k) in watchers.iter().enumerate() {
             let Some(k) = *k else { continue };
             let watcher = u32::try_from(i).expect("a watcher index");
             let c = self.cm(k);
             c.watching = Some(id);
             c.watcher = watcher;
+            (c.late_watch, c.joined_late) = (false, false);
             let msg = MatchStartMsg {
                 seed,
                 setup: setup.clone(),
@@ -240,6 +260,88 @@ impl Core {
         }
     }
 
+    /// (the port's own) A lobby spectator `k` (a member that joins the spectators, or a new member that joins as
+    /// one) while the lobby's match runs watches it, at the first free watcher index (of MAX_WATCHERS): it is sent
+    /// the match's pm.begin and match.start as a spectator's, loads its level, and once that is loaded
+    /// (late_watch_loaded) its referee sends it the streams from their start, which it catches up on. Not for a
+    /// local match (no referee), one it watches or waits in already, or one it left (`watched`).
+    /// Deviation: the build's spectators join at the match's start (PandaGameMode's spectator list is set up from
+    /// the lobby at travel); one who joins under way waits for the next.
+    pub(crate) fn watch_late(&mut self, k: ConnKey) {
+        let Some(l) = self.lobby.as_ref() else { return };
+        let Some(m) = l.match_id else { return };
+        let c = self.c(k);
+        let id = c.id.clone();
+        if !c.in_lobby
+            || !l.up.contains(&id)
+            || c.watching.is_some()
+            || c.match_id.is_some()
+            || c.pm.is_some()
+            || c.watch_pm.is_some()
+            || c.watched == Some(m)
+        {
+            return;
+        }
+        let Some(p) = l.rules.spectators.iter().find(|p| p.account_id == id) else { return };
+        let spectator = SpectatorWire { account_id: p.account_id.clone(), username: p.username.clone() };
+        let Some(mt) = self.matches.get(&m) else { return };
+        if mt.local || mt.peers.is_empty() {
+            return;
+        }
+        let (Some(begin), Some(start)) = (mt.watch_begin.clone(), mt.watch_start.clone()) else { return };
+        let i = match mt.watchers.iter().position(Option::is_none) {
+            Some(i) => i,
+            None if mt.watchers.len() < mvs_protocol::referee::MAX_WATCHERS => mt.watchers.len(),
+            None => return,
+        };
+        let watcher = u32::try_from(i).expect("a watcher index");
+        let going = mt.going;
+        let mt = self.match_mut(m);
+        if i == mt.watchers.len() {
+            mt.watchers.push(Some(k));
+        } else {
+            mt.watchers[i] = Some(k);
+        }
+        let c = self.cm(k);
+        c.watching = Some(m);
+        c.watcher = watcher;
+        (c.late_watch, c.joined_late) = (going, true);
+        let mut setup = start.setup.clone();
+        // (in watcher-index order: a freed index's spectator is replaced)
+        if i < setup.spectators.len() {
+            setup.spectators[i] = spectator;
+        } else {
+            setup.spectators.push(spectator);
+        }
+        let name = self.c(k).name.clone();
+        self.log(&format!("match watch joined {name} under way"));
+        self.send(k, &ServerMessage::PmBegin(PmBegin { watcher: Some(watcher), ..begin }));
+        self.send(k, &ServerMessage::MatchStart(MatchStartMsg { setup, watcher: Some(watcher), ..start }));
+    }
+
+    /// (the port's own) A spectator that joined under way (watch_late) has its level loaded: its referee adds it
+    /// (the core's, or ref.watch to the app that referees the match) and it is sent the match's go with no time
+    /// ahead (its tick 0 is long past: it catches up on the streams). One whose match has not gone yet waits for its
+    /// go with the others.
+    fn late_watch_loaded(&mut self, k: ConnKey) {
+        let c = self.c(k);
+        let (Some(m), i, true) = (c.watching, c.watcher, c.late_watch) else { return };
+        let id = c.id.clone();
+        let epic = c.epic.clone().unwrap_or_default();
+        let Some(mt) = self.matches.get(&m) else { return };
+        let Some((peers, referee)) = mt.go.clone() else { return };
+        let (refereed, by) = (mt.refereed, mt.by);
+        self.cm(k).late_watch = false;
+        if refereed {
+            if let Some(b) = by {
+                self.send(b, &ServerMessage::RefWatch { r#match: m, watcher: PathPeer { slot: i, epic } });
+            } else if let Some(r) = self.referee.as_mut() {
+                r.watcher_joined(m, i, &id);
+            }
+        }
+        self.send(k, &ServerMessage::MatchGo { in_ms: 0, peers, referee });
+    }
+
     /// The spectators still watching a match.
     fn watchers_of(&self, m: MatchId) -> Vec<ConnKey> {
         self.matches.get(&m).map(|mt| mt.watchers.iter().flatten().copied().collect()).unwrap_or_default()
@@ -251,7 +353,9 @@ impl Core {
         let watchers: Vec<ConnKey> = std::mem::take(&mut mt.watchers).into_iter().flatten().collect();
         for w in watchers {
             if self.clients.get(&w).is_some_and(|c| c.watching == Some(m)) {
-                self.cm(w).watching = None;
+                let c = self.cm(w);
+                c.watching = None;
+                (c.late_watch, c.joined_late) = (false, false);
                 self.send(w, &ServerMessage::MatchLeft { slot: -1, why, tick: 0 });
             }
         }
@@ -264,12 +368,16 @@ impl Core {
         let Some(m) = self.c(k).watching else { return };
         let i = self.c(k).watcher;
         let leader = self.c(k).in_lobby && self.lobby.as_ref().is_some_and(|l| l.rules.leader_id == self.c(k).id);
-        self.cm(k).watching = None;
+        let (late, joined_late) = (self.c(k).late_watch, self.c(k).joined_late);
+        let c = self.cm(k);
+        c.watching = None;
+        (c.late_watch, c.joined_late) = (false, false);
         let Some(mt) = self.matches.get_mut(&m) else { return };
         if let Some(w) = mt.watchers.get_mut(usize::try_from(i).expect("a watcher index")) {
             *w = None;
         }
-        let (refereed, by) = (mt.refereed, mt.by);
+        // (one that joined under way and left before its level was loaded: the referee never had it)
+        let (refereed, by) = (mt.refereed && !late, mt.by);
         let line = format!("match watch left {}", self.c(k).name);
         self.log(&line);
         if refereed
@@ -281,7 +389,9 @@ impl Core {
         // The build ends the match when the spectator who leaves is the lobby's leader (PandaGameMode
         // ProcessPlayerConnectionEnded @843-1053, BPI_ServerReset "{username} has disconnected!" @3796 / @3901;
         // spec 55 §4.7); any other spectator's leave changes nothing. The match ends as a fighter's disconnect.
-        if leader {
+        // Deviation: a leader that joined the match under way (the port's own, watch_late) was no spectator of it in
+        // the build: its leave never ends the players' match.
+        if leader && !joined_late {
             self.end_match(m, LeftWhy::Disconnected);
         }
     }
@@ -413,9 +523,9 @@ impl Core {
     pub(crate) fn on_match_loaded(&mut self, k: ConnKey) {
         // (a game whose match is over before its level was loaded, the gate's time limit among the reasons: told, so
         // that it does not wait for a go)
-        // (a spectator loads nothing the gate waits for: it is not answered)
+        // (a spectator loads nothing the gate waits for: it is not answered; one that joined under way is let in)
         if self.c(k).watching.is_some() {
-            return;
+            return self.late_watch_loaded(k);
         }
         let Some(m) = self.c(k).match_id else {
             return self.send(k, &ServerMessage::MatchLeft { slot: -1, why: LeftWhy::LoadTimeout, tick: 0 });
@@ -492,7 +602,8 @@ impl Core {
                     Some(PathPeer { slot: u32::try_from(i).expect("a watcher index"), epic })
                 })
                 .collect();
-            self.send(b, &ServerMessage::RefGo { r#match: m, in_ms, humans, slots, watchers });
+            let watchable = self.match_ref(m).lobby;
+            self.send(b, &ServerMessage::RefGo { r#match: m, in_ms, humans, slots, watchers, watchable });
             referee = chosen.epic;
         } else if self.referee.is_some() {
             self.match_mut(m).refereed = true;
@@ -504,11 +615,13 @@ impl Core {
                 humans: humans.collect(),
                 watchers: watcher_ids,
                 tick0: now + START_AHEAD_MS,
+                watchable: self.match_ref(m).lobby,
             };
             referee = self.referee.as_mut().expect("checked").start(&start, now);
         }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let in_ms = START_AHEAD_MS as u32;
+        self.match_mut(m).go = Some((ids.clone(), referee.clone()));
         let msg = ServerMessage::MatchGo { in_ms, peers: ids, referee };
         for p in peers {
             self.send(p, &msg);
@@ -548,6 +661,10 @@ impl Core {
     }
 
     pub(crate) fn on_match_leave(&mut self, k: ConnKey) {
+        // (the port's own) a spectator that left a match is not joined to it again under way (watch_late)
+        if let Some(m) = self.c(k).watching {
+            self.cm(k).watched = Some(m);
+        }
         self.leave_watch(k);
         self.quit_match(k, LeftWhy::Left);
     }

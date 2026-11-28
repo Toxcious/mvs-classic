@@ -213,6 +213,11 @@ struct Refereed {
     out: Vec<(String, bool)>,
     /// The watchers that left while its referee was busy, taken out after the call.
     unwatched: Vec<usize>,
+    /// The spectators that joined while its referee was busy (watcher index, id), added after the call.
+    watched: Vec<(usize, String)>,
+    /// (the port's own) Over for its humans, it goes on for its watchers until this clock (ms) at the latest
+    /// ([`Core::finish_match`]).
+    closing: Option<f64>,
     /// Its pump has panicked once (logged once).
     failed: bool,
 }
@@ -744,6 +749,45 @@ impl Core {
         }
     }
 
+    /// (the port's own) The match is over for its humans (its core's end, or its last human out): each is told
+    /// peerClosed and its streams end at their ruled lines (`Referee::close`); a watcher that lacks some of them
+    /// (one that joined under way and is catching up) is sent the rest, the referee ended once every watcher has them
+    /// or at RESUME_MS (pump). None such: ended at once.
+    fn finish_match(&mut self, owner: &str, r#match: u32) {
+        let (id, now) = (referee_id(owner, r#match), self.now);
+        let Some(r) = self.refereed.get_mut(&id).filter(|r| r.live && !r.busy && r.closing.is_none()) else {
+            if self.refereed.get(&id).is_none_or(|r| r.closing.is_none()) {
+                self.end_match(owner, r#match);
+            }
+            return;
+        };
+        let Some(rf) = r.referee.as_mut() else { return self.end_match(owner, r#match) };
+        rf.close(now);
+        if r.watchers.is_empty() || rf.watched_out() {
+            return self.end_match(owner, r#match);
+        }
+        r.closing = Some(now + RESUME_MS);
+        r.slots.clear();
+        let humans: Vec<String> = std::mem::take(&mut r.ids).into_values().collect();
+        for h in &humans {
+            self.unmatched(h, &id);
+            self.tell(h, &ServerMessage::PeerClosed { id: id.clone() });
+        }
+    }
+
+    /// (the port's own) A closing referee (finish_match) whose watchers have the streams to their ends, or whose time
+    /// is up, ends.
+    fn closing_over(&mut self, rid: &str) {
+        let now = self.now;
+        let Some(r) = self.refereed.get(rid) else { return };
+        let Some(until) = r.closing else { return };
+        let done = r.watchers.is_empty() || r.referee.as_ref().is_none_or(Referee::watched_out);
+        if done || now >= until {
+            let (owner, m) = (r.owner.clone(), r.r#match);
+            self.end_match(&owner, m);
+        }
+    }
+
     /// The player is no more a human or a watcher of the referee `rid`.
     fn unmatched(&mut self, id: &str, rid: &str) {
         if let Some(s) = self.human_of.get_mut(id) {
@@ -768,6 +812,36 @@ impl Core {
             rf.remove_watcher(watcher);
         }
         self.unmatched(&id, rid);
+    }
+
+    /// (the port's own) A spectator joined the match under way (its host core's `MatchReferee::watcher_joined`): the
+    /// one at its watcher index before out, it added to the referee (after the call under way, if one is), which sends
+    /// it the streams from their start; its packets are taken from now on. An id that is a human's watches not; one
+    /// that watches at another index moves. Deviation: the build's spectators joined at the match's start.
+    fn watch(&mut self, rid: &str, watcher: usize, id: &str) {
+        let now = self.now;
+        let Some(r) = self.refereed.get_mut(rid).filter(|r| r.live) else { return };
+        if r.busy {
+            r.watched.push((watcher, id.to_string()));
+            return;
+        }
+        if id.is_empty() || r.slots.contains_key(id) {
+            return;
+        }
+        // (an id that watches already, at another index: out of that one first)
+        if let Some(&old) = r.watchers.get(id) {
+            self.unwatch(rid, old);
+        }
+        self.unwatch(rid, watcher);
+        let Some(r) = self.refereed.get_mut(rid) else { return };
+        let Some(rf) = r.referee.as_mut() else { return };
+        rf.remove_watcher(watcher);
+        if !rf.add_watcher(watcher, now) {
+            return;
+        }
+        r.watchers.insert(id.to_string(), watcher);
+        self.human_of.entry(id.to_string()).or_default().insert(rid.to_string());
+        self.reopened(id, rid);
     }
 
     /// `inReferee`: runs `f` on the referee's Referee, then takes out the humans that were taken out meanwhile. A panic
@@ -797,6 +871,10 @@ impl Core {
             let w = r.unwatched.remove(0);
             self.unwatch(rid, w);
         }
+        while let Some(r) = self.refereed.get_mut(rid).filter(|r| r.serial == serial && !r.watched.is_empty()) {
+            let (w, id) = r.watched.remove(0);
+            self.watch(rid, w, &id);
+        }
     }
 
     /// `takeOut`: a human out of the referee's match: its stream ends at the ruled line (Referee::left, alike for every
@@ -825,7 +903,7 @@ impl Core {
             self.tell(id, &ServerMessage::PeerClosed { id: rid.to_string() });
         }
         if empty {
-            self.end_match(&owner, r#match);
+            self.finish_match(&owner, r#match);
         }
     }
 
@@ -871,6 +949,9 @@ impl Core {
         }
         let humans: Vec<usize> = ids.keys().copied().collect();
         let mut referee = Referee::new(usize::try_from(m.slots).unwrap_or(0), &humans, m.tick0);
+        if m.watchable {
+            referee.keep_streams();
+        }
         // (a spectator that is also a human, or named twice, watches not)
         let mut watchers: IndexMap<String, usize> = IndexMap::new();
         for (w, id) in m.watchers.iter().enumerate() {
@@ -896,6 +977,8 @@ impl Core {
             busy: false,
             out: Vec::new(),
             unwatched: Vec::new(),
+            watched: Vec::new(),
+            closing: None,
             failed: false,
         };
         let ids: Vec<String> = x.slots.keys().chain(x.watchers.keys()).cloned().collect();
@@ -1033,9 +1116,12 @@ impl Core {
                     self.take_out(&rid, &human, true);
                 }
             }
-            Step::Out(HostOut::End { match_id }) => self.end_match(id, match_id),
+            Step::Out(HostOut::End { match_id }) => self.finish_match(id, match_id),
             Step::Out(HostOut::WatcherLeft { match_id, watcher }) => {
                 self.unwatch(&referee_id(id, match_id), watcher as usize);
+            }
+            Step::Out(HostOut::WatcherJoined { match_id, watcher, id: who }) => {
+                self.watch(&referee_id(id, match_id), watcher as usize, &who);
             }
             Step::Out(HostOut::Log(line)) => self.log(&format!("{id} {line}")),
             // (the core is over: it goes after its steps)
@@ -1993,6 +2079,7 @@ impl Core {
         let rids: Vec<String> = self.refereed.keys().cloned().collect();
         for rid in rids {
             self.run(&rid, None);
+            self.closing_over(&rid);
         }
         self.kick_unlinked(now);
         self.pump_hosts(now);

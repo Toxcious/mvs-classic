@@ -53,6 +53,10 @@ impl MatchReferee for TestReferee {
     fn watcher_left(&mut self, match_id: u32, watcher: u32) {
         self.0.0.lock().expect("calls").push(format!("watcher left {match_id} {watcher}"));
     }
+
+    fn watcher_joined(&mut self, match_id: u32, watcher: u32, id: &str) {
+        self.0.0.lock().expect("calls").push(format!("watcher joined {match_id} {watcher} {id}"));
+    }
 }
 
 fn core(calls: &Calls) -> Core {
@@ -217,4 +221,77 @@ fn a_full_spectator_block_refuses_and_a_spectator_is_kicked() {
     // a promoted spectator leads
     say(&mut core, &a, json!({ "t": "lobby.promoteNewLeader", "id": "p1" }), 0.0);
     assert_eq!(a.state()["leaderId"], "p1");
+}
+
+/// (the port's own) Spectators that join a lobby's match under way: a new member invited as a spectator and a member
+/// who moves to the spectators each take the first free watcher index, get the match's pm.begin and match.start as a
+/// spectator's, and once their level is loaded the referee is told them and their go has no time ahead. A spectator
+/// that left the match is not joined to it again.
+#[test]
+fn a_spectator_joins_a_match_under_way() {
+    let calls = Calls::default();
+    let mut core = core(&calls);
+    let (a, b, s1) = (peer(&mut core, 0), peer(&mut core, 1), peer(&mut core, 2));
+    say(&mut core, &a, json!({ "t": "lobby.enter", "compat": "c1" }), 0.0);
+    say(&mut core, &b, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
+    say(&mut core, &a, json!({ "t": "lobby.invite", "id": "p2", "spectator": true }), 0.0);
+    say(&mut core, &s1, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
+    for p in [&b, &s1] {
+        say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+    }
+    say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
+    for p in [&a, &b] {
+        say(&mut core, p, json!({ "t": "pm.lock", "character": "", "skin": "" }), 0.0);
+    }
+    for p in [&a, &b] {
+        say(&mut core, p, json!({ "t": "pm.perks", "perks": [] }), 0.0);
+    }
+    for p in [&a, &b] {
+        say(&mut core, p, json!({ "t": "match.loaded" }), 0.0);
+    }
+    assert_eq!(calls.0.lock().unwrap().clone(), ["start 1 p0 p1 watchers p2"]);
+    // the spectator leaves the match: its index is free
+    say(&mut core, &s1, json!({ "t": "match.leave" }), 1000.0);
+    assert_eq!(calls.0.lock().unwrap().last().unwrap(), "watcher left 1 0");
+
+    // a new member invited as a spectator joins under way: watcher 0, the match's begin and start
+    say(&mut core, &a, json!({ "t": "lobby.invite", "id": "p3", "spectator": true }), 2000.0);
+    let s2 = peer(&mut core, 3);
+    say(&mut core, &s2, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 2000.0);
+    let no_slot = json!(MAX_SLOTS);
+    let begin = &s2.of("pm.begin")[0];
+    assert_eq!((&begin["me"], &begin["watcher"]), (&no_slot, &json!(0)), "{begin}");
+    assert_eq!(begin["id"], a.of("pm.begin")[0]["id"]);
+    let start = &s2.of("match.start")[0];
+    let player = &a.of("match.start")[0];
+    assert_eq!((&start["slot"], &start["watcher"]), (&no_slot, &json!(0)), "{start}");
+    assert_eq!((&start["seed"], &start["matchId"]), (&player["seed"], &player["matchId"]));
+    assert_eq!(start["setup"]["players"], player["setup"]["players"]);
+    assert_eq!(start["setup"]["spectators"], json!([{ "accountId": "p3", "username": "Player3" }]));
+    assert!(s2.of("match.go").is_empty(), "no go before its level is loaded");
+    // its level loaded: the referee adds it and its go has no time ahead
+    say(&mut core, &s2, json!({ "t": "match.loaded" }), 5000.0);
+    assert_eq!(calls.0.lock().unwrap().last().unwrap(), "watcher joined 1 0 p3");
+    let go = &s2.of("match.go")[0];
+    assert_eq!((&go["in"], &go["referee"], &go["peers"]), (&json!(0), &json!("ref.m1"), &a.of("match.go")[0]["peers"]));
+    // a second match.loaded changes nothing
+    say(&mut core, &s2, json!({ "t": "match.loaded" }), 5000.0);
+    assert_eq!(s2.of("match.go").len(), 1);
+
+    // the spectator that left comes back to the lobby screen: not joined again
+    say(&mut core, &s1, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 6000.0);
+    assert_eq!(s1.of("match.start").len(), 1);
+
+    // a member on a team moves to the spectators under way: the next index
+    let p = peer(&mut core, 4);
+    say(&mut core, &p, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 7000.0);
+    assert!(p.of("match.start").is_empty(), "a player joins no match under way");
+    say(&mut core, &p, json!({ "t": "lobby.joinSpectators" }), 7000.0);
+    let start = &p.of("match.start")[0];
+    assert_eq!(start["watcher"], json!(1), "{start}");
+    say(&mut core, &p, json!({ "t": "match.loaded" }), 8000.0);
+    assert_eq!(calls.0.lock().unwrap().last().unwrap(), "watcher joined 1 1 p4");
+    // its leave frees the index for the referee
+    say(&mut core, &p, json!({ "t": "match.leave" }), 9000.0);
+    assert_eq!(calls.0.lock().unwrap().last().unwrap(), "watcher left 1 1");
 }

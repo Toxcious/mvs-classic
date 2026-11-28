@@ -109,6 +109,16 @@ const NEVER: u32 = u32::MAX;
 /// device. Deviation: the port's own spectating.
 pub const WATCH_DELAY: u32 = 15;
 
+/// A watcher that joined a match under way ([`Session::join_late`]) this many ticks or more behind its goal (the
+/// referee's line less [`WATCH_DELAY`]) is catching up, until it is within [`CATCHUP`] ticks of the goal
+/// ([`Session::catching_up`]: its caller shows none of it); once only. A watcher from the start whose streams stall
+/// follows the pace rule alone. Deviation: the port's own.
+pub const CATCH_UP_TICKS: u32 = 60;
+
+/// The most ms one frame of a watcher steps the World for (a tick at the least): a frame catching up stays under
+/// about 33 ms with the cover's draw. Deviation: the port's own bound; the ticks a frame runs change no state.
+pub const CATCH_UP_BUDGET_MS: f64 = 20.0;
+
 /// `SlotKind`: one per fighter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlotKind {
@@ -202,6 +212,9 @@ pub struct Advance {
     pub skipped: bool,
     /// It jumped to the referee's clock (the caller owes no more ticks this frame).
     pub caught: bool,
+    /// A watcher's frame catching up ([`CATCH_UP_TICKS`]): its events are of ticks long past, not to be heard or
+    /// seen (the caller keeps only what state they carry).
+    pub catching_up: bool,
 }
 
 /// (the lag panel) Of one human slot: the ticks of it the shown line runs on a guess, the ticks ruled without its
@@ -303,6 +316,10 @@ pub struct Session {
     miss_from: u32,
     /// The share of a frame to leave out or to run twice, summed (CATCHUP).
     pace: f64,
+    /// A watcher catching up ([`CATCH_UP_TICKS`]): (the first frame of the catch-up, the goal of the last frame).
+    catch_up: Option<(u32, u32)>,
+    /// A watcher that joined the match under way and has not caught up yet ([`Session::join_late`]).
+    joined_late: bool,
     /// By tick of the predicted line (a ring over its ticks since the confirmed one): the inputs the World stepped it
     /// with, and the tick each entry is of.
     stepped: Vec<Vec<InputState>>,
@@ -417,6 +434,8 @@ impl Session {
             quiet: 0,
             miss_from: 0,
             pace: 0.0,
+            catch_up: None,
+            joined_late: false,
             stepped: vec![Vec::new(); size as usize],
             stepped_at: vec![None; size as usize],
             ring_mask: size - 1,
@@ -928,13 +947,15 @@ impl Session {
         self.simulated = target;
         self.frame = target;
         self.send_inputs(now);
-        Advance { events: out, stalled, skipped: skip, caught }
+        Advance { events: out, stalled, skipped: skip, caught, catching_up: false }
     }
 
     /// A watcher's frame ([`WATCH_DELAY`]): the World on the confirmed line alone, its goal the referee's tick less
     /// DEADLINE (a ruling's latest) and WATCH_DELAY, followed with the pace rule of a player's frame (CATCHUP: a jump
     /// when far behind, a tick left out or run twice now and then when more than one off), never past the confirmed
     /// line (it waits there: a stall). Nothing before its first ruled packet. Its acknowledgements go each frame.
+    /// A frame steps for CATCH_UP_BUDGET_MS at the most; one CATCH_UP_TICKS or more behind its goal is catching up
+    /// (a watcher that joined a match under way runs it from tick 0 so).
     /// Deviation: the port's own spectating.
     fn advance_watch(&mut self, w: &mut World, bots: &mut [Option<BtBot>], now: f64) -> Advance {
         let mut out = Vec::new();
@@ -942,6 +963,17 @@ impl Session {
         let frame = i64::from(self.frame);
         let goal = self.referee_tick(now).map(|sv| sv - f64::from(DEADLINE + WATCH_DELAY));
         let ahead = goal.map_or(0.0, |g| f64::from(self.frame) - g);
+        if let Some(g) = goal.filter(|_| self.joined_late) {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a tick of the match, floored")]
+            let at = g.max(0.0).floor() as u32;
+            if -ahead <= f64::from(CATCHUP) {
+                (self.catch_up, self.joined_late) = (None, false);
+            } else if -ahead >= f64::from(CATCH_UP_TICKS) || self.catch_up.is_some() {
+                let first = self.catch_up.map_or(self.frame, |c| c.0);
+                self.catch_up = Some((first, at));
+            }
+        }
+        let catching_up = self.joined_late;
         let jump = goal.is_some() && -ahead > f64::from(CATCHUP);
         let (mut skip, mut step) = (false, i64::from(goal.is_some()));
         if let Some(g) = goal.filter(|_| jump) {
@@ -975,10 +1007,15 @@ impl Session {
         } else if target > frame + 1 {
             self.stats.extra += 1;
         }
-        let target = tick_of(target);
+        let mut target = tick_of(target);
         let mut t0 = Instant::now();
         let mut ins = Vec::with_capacity(self.cfg.slots.len());
         for k in self.frame..target {
+            // (the frame's time is up: the rest waits for the next frames)
+            if k > self.frame && t0.elapsed().as_secs_f64() * 1000.0 >= CATCH_UP_BUDGET_MS {
+                target = k;
+                break;
+            }
             // the bots think here: on the confirmed state before tick k, as on every peer
             ins.clear();
             for s in 0..self.cfg.slots.len() {
@@ -1017,12 +1054,28 @@ impl Session {
             }
         }
         self.outbox.push(WatchAck { watcher: self.cfg.watcher, acks }.bytes(self.cfg.slots.len()));
-        Advance { events: out, stalled, skipped: skip, caught }
+        Advance { events: out, stalled, skipped: skip, caught, catching_up }
     }
 
     /// Whether this is a watcher's session (no local slot: [`WATCH_DELAY`]).
     pub fn watching(&self) -> bool {
         self.watch
+    }
+
+    /// This watcher joined the match under way: it catches up on it from tick 0 ([`CATCH_UP_TICKS`]).
+    pub fn join_late(&mut self) {
+        self.joined_late = self.watch;
+    }
+
+    /// A watcher that joined late, not caught up yet ([`Session::join_late`]): how far, 0 at the frame it started
+    /// catching up from (and before its first ruled packet) to 1 at its goal.
+    pub fn catching_up(&self) -> Option<f64> {
+        if !self.joined_late {
+            return None;
+        }
+        let Some((first, goal)) = self.catch_up else { return Some(0.0) };
+        let span = f64::from(goal.saturating_sub(first)).max(1.0);
+        Some((f64::from(self.frame.saturating_sub(first)) / span).clamp(0.0, 1.0))
     }
 
     /// The events of tick `tick` to show: `held` its whole list held back before, else the World's buffer (emptied).

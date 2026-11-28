@@ -12,6 +12,9 @@ pub(crate) struct Refereed {
     pub(crate) ids: IndexMap<u32, String>,
     pub(crate) slots: IndexMap<String, u32>,
     pub(crate) watchers: IndexMap<String, usize>,
+    /// (the port's own) Over for its humans, it goes on for its watchers until this clock (ms) at the latest
+    /// ([`Refereed::finish`]).
+    pub(crate) closing: Option<f64>,
 }
 
 #[cfg(test)]
@@ -22,18 +25,45 @@ mod tests {
     fn an_empty_watcher_id_watches_not_and_keeps_the_others_indexes() {
         let humans = [(0u32, "a".to_string()), (1, "b".to_string())];
         let ids = ["".to_string(), "w1".to_string(), "".to_string(), "w3".to_string()];
-        let r = Refereed::new(2, &humans, &ids, 0.0, 0.0);
+        let r = Refereed::new(2, &humans, &ids, 0.0, 0.0, true);
         assert_eq!(r.watchers.iter().map(|(k, v)| (k.as_str(), *v)).collect::<Vec<_>>(), [("w1", 1), ("w3", 3)]);
         assert!(r.referee.watching(1) && r.referee.watching(3) && !r.referee.watching(0));
+    }
+
+    #[test]
+    fn a_spectator_that_joins_takes_its_index_and_never_a_humans_id() {
+        let humans = [(0u32, "a".to_string()), (1, "b".to_string())];
+        let mut r = Refereed::new(2, &humans, &["w0".to_string()], 0.0, 0.0, true);
+        assert!(!r.watch(1, "a", 10.0), "a human");
+        // (one that watches already moves to the index given)
+        assert!(r.watch(2, "w0", 10.0));
+        assert!(!r.referee.watching(0) && r.referee.watching(2));
+        assert!(r.watch(0, "w0", 10.0));
+        assert!(r.watch(1, "w1", 10.0));
+        // (index 0 taken again: the one there before is out)
+        assert!(r.watch(0, "w2", 20.0));
+        assert_eq!(r.watchers.iter().map(|(k, v)| (k.as_str(), *v)).collect::<Vec<_>>(), [("w1", 1), ("w2", 0)]);
+        assert!(r.referee.watching(0) && r.referee.watching(1));
     }
 }
 
 impl Refereed {
     /// The referee of a match of `slots` slots, its `humans` (slot, id), its `watchers` by index (each added to the
-    /// referee at `now`; one that is a human, or named twice, watches not) and its tick 0.
-    pub(crate) fn new(slots: usize, humans: &[(u32, String)], watchers: &[String], tick0: f64, now: f64) -> Refereed {
+    /// referee at `now`; one that is a human, or named twice, watches not) and its tick 0; `watchable`: a spectator
+    /// can join it under way (`Referee::keep_streams`; none watches one that is not).
+    pub(crate) fn new(
+        slots: usize,
+        humans: &[(u32, String)],
+        watchers: &[String],
+        tick0: f64,
+        now: f64,
+        watchable: bool,
+    ) -> Refereed {
         let by_slot: Vec<usize> = humans.iter().map(|h| h.0 as usize).collect();
         let mut referee = Referee::new(slots, &by_slot, tick0);
+        if watchable {
+            referee.keep_streams();
+        }
         let ids: IndexMap<u32, String> = humans.iter().cloned().collect();
         let slots: IndexMap<String, u32> = humans.iter().map(|(s, id)| (id.clone(), *s)).collect();
         let mut by_id = IndexMap::new();
@@ -42,7 +72,29 @@ impl Refereed {
                 by_id.insert(id.clone(), w);
             }
         }
-        Refereed { referee, ids, slots, watchers: by_id }
+        Refereed { referee, ids, slots, watchers: by_id, closing: None }
+    }
+
+    /// (the port's own) The match is over for its humans: their streams end at their ruled lines
+    /// (`Referee::close`), and they are out of the maps. True when the referee can end now: no watcher lacks any of
+    /// the streams; else it goes on for them until they have them or RESUME_MS passes ([`Refereed::closed`]).
+    pub(crate) fn finish(&mut self, now: f64) -> bool {
+        if self.closing.is_some() {
+            return false;
+        }
+        self.referee.close(now);
+        self.ids.clear();
+        self.slots.clear();
+        if self.watchers.is_empty() || self.referee.watched_out() {
+            return true;
+        }
+        self.closing = Some(now + mvs_protocol::match_wire::RESUME_MS);
+        false
+    }
+
+    /// (the port's own) A closing referee (`finish`) is done: its watchers have the streams or its time is up.
+    pub(crate) fn closed(&self, now: f64) -> bool {
+        self.closing.is_some_and(|until| now >= until || self.watchers.is_empty() || self.referee.watched_out())
     }
 
     /// The id of watcher `w`.
@@ -54,6 +106,28 @@ impl Refereed {
     pub(crate) fn unwatch(&mut self, w: usize) -> Option<String> {
         let i = self.watchers.values().position(|&x| x == w)?;
         self.watchers.shift_remove_index(i).map(|x| x.0)
+    }
+
+    /// A spectator joins the match under way at watcher index `w` (the one there before out of the referee and the
+    /// map): the referee sends it the streams from their start. False (it watches not) for an id that is a human's,
+    /// or an index past the referee's; one that watches at another index moves to `w`.
+    /// Deviation: the port's own; the build's spectators joined at the match's start.
+    pub(crate) fn watch(&mut self, w: usize, id: &str, now: f64) -> bool {
+        if id.is_empty() || self.slots.contains_key(id) {
+            return false;
+        }
+        // (an id that watches already, at another index: out of that one first)
+        if let Some(&old) = self.watchers.get(id) {
+            self.unwatch(old);
+            self.referee.remove_watcher(old);
+        }
+        self.unwatch(w);
+        self.referee.remove_watcher(w);
+        if !self.referee.add_watcher(w, now) {
+            return false;
+        }
+        self.watchers.insert(id.to_string(), w);
+        true
     }
 }
 

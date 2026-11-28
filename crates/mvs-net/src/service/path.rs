@@ -255,13 +255,13 @@ impl PathSide {
         (self.measuring || self.keep || self.refereed.is_some()).then_some(self.direct)
     }
 
-    /// A core message for the path's referee side (ref.go, ref.left, ref.end). The referee here keeps ruling after
-    /// its own page leaves the match, to the core's ref.end, and ends with the session (`end`). A ref.go this app
-    /// cannot rule (a forced path without Epic's Force, two humans of one Epic id) is let be: the core is told
-    /// nothing, and the others' ref.lost or the leaver rule ends the match.
+    /// A core message for the path's referee side (ref.go, ref.left, ref.watch, ref.end). The referee here keeps
+    /// ruling after its own page leaves the match, to the core's ref.end, and ends with the session (`end`). A
+    /// ref.go this app cannot rule (a forced path without Epic's Force, two humans of one Epic id) is let be: the
+    /// core is told nothing, and the others' ref.lost or the leaver rule ends the match.
     pub fn ref_told(&mut self, svc: &mut NetService, base: &SessionBase, m: &ServerMessage, now: f64) {
         match m {
-            ServerMessage::RefGo { r#match, in_ms, humans, slots: match_slots, watchers } => {
+            ServerMessage::RefGo { r#match, in_ms, humans, slots: match_slots, watchers, watchable } => {
                 self.end_referee();
                 let forced = !self.direct && svc.epic_relay_mode() != Some(RelayMode::Force);
                 let twice = humans.iter().enumerate().any(|(i, h)| humans[..i].iter().any(|o| o.epic == h.epic));
@@ -276,7 +276,8 @@ impl PathSide {
                 let tick0 = now + f64::from(*in_ms) - rtt.unwrap_or(0.0) / 2.0;
                 let by_slot: Vec<(u32, String)> = humans.iter().map(|h| (h.slot, h.epic.clone())).collect();
                 let by_index = watcher_ids(watchers);
-                let r = Refereed::new(usize::try_from(*match_slots).unwrap_or(0), &by_slot, &by_index, tick0, now);
+                let slots = usize::try_from(*match_slots).unwrap_or(0);
+                let r = Refereed::new(slots, &by_slot, &by_index, tick0, now, *watchable);
                 self.refereed = Some((*r#match, r));
                 self.keep = true;
                 self.timers.every(now, REFEREE_PUMP_MS, PathDue::Pump);
@@ -293,15 +294,35 @@ impl PathSide {
                 r.referee.left(*slot as usize, now);
                 svc.log(&format!("path: slot {slot} left match {m}"));
             }
-            ServerMessage::RefEnd { r#match } if self.refereed.as_ref().is_some_and(|(m, _)| m == r#match) => {
-                svc.log(&format!("path: match {match} over", match = r#match));
-                self.end_referee();
-                self.keep = false;
-                if !self.measuring {
-                    self.let_go(svc);
+            // Deviation: the port's own; the build's spectators joined at the match's start.
+            ServerMessage::RefWatch { r#match, watcher } => {
+                let Some((m, r)) = self.refereed.as_mut() else { return };
+                if *m != *r#match {
+                    return;
+                }
+                let w = watcher.slot as usize;
+                if w < mvs_protocol::referee::MAX_WATCHERS && r.watch(w, &watcher.epic, now) {
+                    svc.log(&format!("path: watcher {w} joined match {m}"));
                 }
             }
+            ServerMessage::RefEnd { r#match } if self.refereed.as_ref().is_some_and(|(m, _)| m == r#match) => {
+                svc.log(&format!("path: match {match} over", match = r#match));
+                // (the port's own) its watchers that lack some of the streams are sent the rest first (run_referee)
+                if self.refereed.as_mut().is_some_and(|(_, r)| !r.finish(now)) {
+                    return;
+                }
+                self.referee_over(svc);
+            }
             _ => {}
+        }
+    }
+
+    /// The match refereed here is over: the referee ends, and the links go unless the path is measuring.
+    fn referee_over(&mut self, svc: &mut NetService) {
+        self.end_referee();
+        self.keep = false;
+        if !self.measuring {
+            self.let_go(svc);
         }
     }
 
@@ -350,6 +371,10 @@ impl PathSide {
         let mut outs = Outs::default();
         r.referee.pump(now, &mut outs);
         self.referee_outs(svc, base, outs);
+        // (a match over for its humans, gone on for its watchers: ended once they have the streams)
+        if self.refereed.as_ref().is_some_and(|(_, r)| r.closed(now)) {
+            self.referee_over(svc);
+        }
     }
 
     /// What the referee here put out: its ruled packets to the own page in process and to the others over Epic, its
@@ -562,7 +587,10 @@ pub fn told(
             }
             true
         }
-        ServerMessage::RefGo { .. } | ServerMessage::RefLeft { .. } | ServerMessage::RefEnd { .. } => {
+        ServerMessage::RefGo { .. }
+        | ServerMessage::RefLeft { .. }
+        | ServerMessage::RefWatch { .. }
+        | ServerMessage::RefEnd { .. } => {
             if let Some(p) = path.as_mut() {
                 p.ref_told(svc, base, &m, now);
             }
@@ -810,7 +838,14 @@ mod tests {
         let told = peers(&[(0, "ea"), (1, "eb")]);
         a.path.peers_told(&mut a.svc, &a.base, &told, false, 0.0);
         a.path.chose(&mut a.svc, 0, 10.0);
-        let go = ServerMessage::RefGo { r#match: 4, in_ms: 250, humans: told.clone(), slots: 2, watchers: Vec::new() };
+        let go = ServerMessage::RefGo {
+            r#match: 4,
+            in_ms: 250,
+            humans: told.clone(),
+            slots: 2,
+            watchers: Vec::new(),
+            watchable: false,
+        };
         a.path.ref_told(&mut a.svc, &a.base, &go, 10.0);
         assert_eq!(a.path.open_as(), Some(false), "the referee keeps its links");
         assert!(!a.path.referee_take(&mut a.svc, &a.base, "ex", &[1, 2, 3], 11.0), "no human of the match");

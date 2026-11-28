@@ -23,8 +23,7 @@ pub trait RefereeOut {
     fn send_watcher(&mut self, watcher: usize, bytes: &[u8]) {
         let _ = (watcher, bytes);
     }
-    /// The watcher trails a stream by more than [`GONE_TICKS`] or sent nothing for RESUME_MS: the referee dropped
-    /// it; its owner tells it and closes its link.
+    /// The watcher sent nothing for RESUME_MS: the referee dropped it; its owner tells it and closes its link.
     fn watcher_gone(&mut self, watcher: usize) {
         let _ = watcher;
     }
@@ -173,14 +172,106 @@ struct Slot {
     slot: usize,
     /// The first tick not ruled yet.
     next: u32,
-    /// The first tick still kept of the ruled stream (the oldest some reader has not acknowledged).
+    /// The first tick of the ruled stream's live window (the oldest some peer still in the match has not
+    /// acknowledged).
     base: u32,
     /// Ticks base .. next - 1: the input as its peer sent it, `None` a substitution.
     ruled: VecDeque<Option<WireInput>>,
+    /// Ticks INPUT_DELAY .. base - 1 ([`Archive`]).
+    archive: Archive,
     /// Inputs that came for ticks from next on, by tick.
     pending: BTreeMap<u32, WireInput>,
     /// The tick its stream ends at (its player left), NO_END.
     end: u32,
+}
+
+/// A slot's ruled ticks before its live window, kept for a watcher that joins a watchable match under way
+/// ([`Referee::keep_streams`]), which runs it from tick 0. Run-length while that is the smaller (a stick held still,
+/// no input), one ruling a tick once the runs would take more (a stick that jitters changes its float32 axes every
+/// tick): at most [`ARCHIVE_TICK_BYTES`] a tick, ~10 MB a slot for a 2 hour match.
+/// Deviation: the port's own; the build's spectators joined at the match's start.
+#[derive(Clone, Debug)]
+enum Archive {
+    /// Not kept: a match no watcher can join.
+    Off,
+    /// Each entry the tick a ruling starts at and the ruling, which holds up to the next entry's tick (the last's up
+    /// to the live window).
+    Runs(Vec<(u32, Option<WireInput>)>),
+    /// The ruling of each tick from INPUT_DELAY on.
+    Raw(Vec<Option<WireInput>>),
+}
+
+/// The bytes of a run of [`Archive::Runs`] and of a tick of [`Archive::Raw`].
+const ARCHIVE_RUN_BYTES: usize = std::mem::size_of::<(u32, Option<WireInput>)>();
+pub const ARCHIVE_TICK_BYTES: usize = std::mem::size_of::<Option<WireInput>>();
+/// How often (ticks) [`Archive::Runs`] is judged against [`Archive::Raw`]: ten seconds of a match.
+const ARCHIVE_JUDGE: usize = 600;
+
+impl Archive {
+    fn at(&self, t: u32) -> Option<Option<&WireInput>> {
+        match self {
+            Archive::Off => None,
+            Archive::Runs(v) => {
+                let i = v.partition_point(|e| e.0 <= t).checked_sub(1)?;
+                Some(v[i].1.as_ref())
+            }
+            Archive::Raw(v) => v.get(t.checked_sub(INPUT_DELAY)? as usize).map(Option::as_ref),
+        }
+    }
+
+    /// Tick `t` (the next after what it holds) ruled `i`.
+    fn push(&mut self, t: u32, i: Option<WireInput>) {
+        match self {
+            Archive::Off => {}
+            Archive::Runs(v) => {
+                if v.last().is_none_or(|e| e.1 != i) {
+                    v.push((t, i));
+                }
+                // (the runs take more than the ticks would, judged every ARCHIVE_JUDGE ticks: the ticks from here on)
+                let ticks = (t + 1 - INPUT_DELAY) as usize;
+                if ticks.is_multiple_of(ARCHIVE_JUDGE) && v.len() * ARCHIVE_RUN_BYTES > ticks * ARCHIVE_TICK_BYTES {
+                    let mut raw = Vec::with_capacity(ticks);
+                    for (k, e) in v.iter().enumerate() {
+                        let upto = v.get(k + 1).map_or(t + 1, |n| n.0);
+                        raw.extend(std::iter::repeat_n(e.1, (upto - e.0) as usize));
+                    }
+                    *self = Archive::Raw(raw);
+                }
+            }
+            Archive::Raw(v) => v.push(i),
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        match self {
+            Archive::Off => 0,
+            Archive::Runs(v) => v.len() * ARCHIVE_RUN_BYTES,
+            Archive::Raw(v) => v.len() * ARCHIVE_TICK_BYTES,
+        }
+    }
+}
+
+impl Slot {
+    /// Ruled tick `t` (None: not ruled yet, before INPUT_DELAY, or before the live window of a match that keeps no
+    /// archive); the inner None a substitution.
+    fn ruled_at(&self, t: u32) -> Option<Option<&WireInput>> {
+        if t >= self.next || t < INPUT_DELAY {
+            return None;
+        }
+        if t >= self.base {
+            return self.ruled.get((t - self.base) as usize).map(Option::as_ref);
+        }
+        self.archive.at(t)
+    }
+
+    /// The live window's ticks before `from` into the archive.
+    fn keep_before(&mut self, from: u32) {
+        while self.base < from {
+            let Some(i) = self.ruled.pop_front() else { break };
+            self.archive.push(self.base, i);
+            self.base += 1;
+        }
+    }
 }
 
 /// A reader of the ruled streams: a human slot's peer, or a watcher. What it has, what it was sent and how its way
@@ -253,6 +344,8 @@ pub struct Referee {
     fresh: bool,
     /// The match's tick 0, in ms of the caller's clock.
     tick0: f64,
+    /// Its streams are kept whole ([`Referee::keep_streams`]): watchers can be added.
+    keep: bool,
 }
 
 impl Reader {
@@ -368,6 +461,7 @@ impl Referee {
             by_slot: vec![None; n],
             fresh: false,
             tick0,
+            keep: false,
         };
         for &s in humans {
             if s >= n || r.by_slot[s].is_some() {
@@ -380,12 +474,39 @@ impl Referee {
                 next: INPUT_DELAY,
                 base: INPUT_DELAY,
                 ruled: VecDeque::new(),
+                archive: Archive::Off,
                 pending: BTreeMap::new(),
                 end: NO_END,
             });
             r.peers.push(Reader::new(n, tick0));
         }
         r
+    }
+
+    /// (the port's own) The match is watchable (a lobby's): every slot's whole ruled stream is kept from here on, so
+    /// that a watcher can join it under way ([`Referee::add_watcher`]). Called before tick 0; a referee that keeps
+    /// none takes no watcher.
+    pub fn keep_streams(&mut self) {
+        for y in &mut self.slots {
+            if matches!(y.archive, Archive::Off) {
+                y.archive = Archive::Runs(Vec::new());
+            }
+        }
+        self.keep = true;
+    }
+
+    /// (the port's own) Every human's stream ends at its ruled line (the match is over for its players): what is
+    /// ruled stays for the watchers, which the pump goes on sending it until each has it ([`Referee::watched_out`]).
+    pub fn close(&mut self, now: f64) {
+        for y in 0..self.by_slot.len() {
+            self.left(y, now);
+        }
+    }
+
+    /// (the port's own) No watcher lacks any of a stream that has ended: every watcher has had every ended stream to
+    /// its end (none watching: true).
+    pub fn watched_out(&self) -> bool {
+        self.watchers.iter().flatten().all(|x| self.slots.iter().all(|y| y.end == NO_END || x.acks[y.slot] >= y.end))
     }
 
     /// The match's slot count (what its packets are checked against: [`packet_fits`]).
@@ -486,12 +607,13 @@ impl Referee {
             }
         }
         // Deviation: the port's own rule. A watcher, as a peer, is away (sent bursts to catch up, nobody told) when it
-        // has sent nothing for SILENT_MS or trails a stream by more than BEHIND_TICKS, and dropped (its owner closes
-        // its link) at RESUME_MS or GONE_TICKS: the referee keeps the streams for it no longer than that.
+        // has sent nothing for SILENT_MS or trails a stream by more than BEHIND_TICKS (one that joined a match under
+        // way at once), and dropped (its owner closes its link) at RESUME_MS. It is never dropped for trailing: the
+        // whole streams are kept, and it holds back nothing of the peers'.
         for w in 0..self.watchers.len() {
             let Some(x) = &self.watchers[w] else { continue };
             let quiet = now - x.heard;
-            if quiet >= RESUME_MS || x.behind(&self.slots, GONE_TICKS) {
+            if quiet >= RESUME_MS {
                 self.watchers[w] = None;
                 out.watcher_gone(w);
             } else if !x.away && (quiet >= SILENT_MS || x.behind(&self.slots, BEHIND_TICKS)) {
@@ -535,17 +657,24 @@ impl Referee {
     }
 
     /// A watcher (a spectator: it sends no input and is never ruled) takes every slot's ruled stream from tick
-    /// [`INPUT_DELAY`] on, paced as a healthy peer's, and the peers' checksums. False when [`MAX_WATCHERS`] watch or
-    /// `watcher` already does (a `watcher` of [`MAX_WATCHERS`] or more), or when the streams from INPUT_DELAY on are no
-    /// longer kept (a match under way: a watcher joins at its start). Its acknowledgements never hold back what the
-    /// peers are sent: the streams are kept for it until it acknowledged them, GONE_TICKS at the most (it is dropped
-    /// past them).
-    /// Deviation: the port's own spectating; the build's spectators were clients of its dedicated server.
+    /// [`INPUT_DELAY`] on, paced as a healthy peer's, and the peers' checksums. False when the referee keeps no
+    /// streams ([`Referee::keep_streams`]), [`MAX_WATCHERS`] watch or `watcher` already does (a `watcher` of
+    /// [`MAX_WATCHERS`] or more). Its acknowledgements never hold back what the peers are sent.
+    /// Deviation: the port's own spectating; the build's spectators were clients of its dedicated server, and joined
+    /// at the match's start. A watcher added to a match under way is sent the whole streams from INPUT_DELAY on in
+    /// bursts, as a peer back from away ([`CATCH_UP_PACKETS`], paced by its acknowledgements), and runs the match
+    /// from tick 0.
     pub fn add_watcher(&mut self, watcher: usize, now: f64) -> bool {
-        if self.watchers.get(watcher).is_none_or(Option::is_some) || self.slots.iter().any(|y| y.base > INPUT_DELAY) {
+        if !self.keep || self.watchers.get(watcher).is_none_or(Option::is_some) {
             return false;
         }
-        self.watchers[watcher] = Some(Reader::new(self.match_slots(), now.max(self.tick0)));
+        let mut x = Reader::new(self.match_slots(), now.max(self.tick0));
+        // (one added under way lacks the streams from their start: bursts from its first pump, as a peer back from
+        // away, never every tick ruled at once)
+        if self.slots.iter().any(|y| y.next > INPUT_DELAY) {
+            (x.away, x.catch_up) = (true, true);
+        }
+        self.watchers[watcher] = Some(x);
         true
     }
 
@@ -614,13 +743,19 @@ impl Referee {
         self.by_slot.get(slot).copied().flatten().is_some_and(|i| self.peers[i].losing(now))
     }
 
-    /// `kept`: the ticks of the slot's ruled stream the referee keeps (for readouts and tests).
+    /// `kept`: the ticks of the slot's ruled stream's live window (for readouts and tests).
     pub fn kept(&self, slot: usize) -> usize {
         self.by_slot.get(slot).copied().flatten().map_or(0, |i| self.slots[i].ruled.len())
     }
 
-    // Of each slot's ruled stream what some peer still in the match or some watcher has not acknowledged is kept, for
-    // an away peer too (it may come back); not for a gone one (its owner takes it out).
+    /// The bytes the ruled streams take, the live windows and the archives behind them (for readouts and tests).
+    pub fn stream_bytes(&self) -> usize {
+        self.slots.iter().map(|y| y.archive.bytes() + y.ruled.len() * ARCHIVE_TICK_BYTES).sum()
+    }
+
+    // Of each slot's ruled stream the live window keeps what some peer still in the match has not acknowledged, for
+    // an away peer too (it may come back); not for a gone one (its owner takes it out). What is before it goes to the
+    // archive: the whole stream is kept for a watcher.
     fn forget(&mut self) {
         for yi in 0..self.slots.len() {
             let mut least = self.slots[yi].next;
@@ -630,14 +765,7 @@ impl Referee {
                     least = least.min(self.peers[xi].acks[ys]);
                 }
             }
-            for x in self.watchers.iter().flatten() {
-                least = least.min(x.acks[ys]);
-            }
-            let y = &mut self.slots[yi];
-            if least > y.base {
-                y.ruled.drain(..(least - y.base) as usize);
-                y.base = least;
-            }
+            self.slots[yi].keep_before(least);
         }
     }
 }
@@ -671,7 +799,7 @@ impl Lines<'_> {
             if a == ALL_TICKS {
                 continue;
             }
-            let from = a.max(y.base);
+            let from = a;
             if from >= y.next && y.end == NO_END {
                 continue;
             }
@@ -723,7 +851,7 @@ impl Lines<'_> {
         // (what went counts as sent, as resent: no round trip sample, and a resend only past the timeout)
         for &(yi, first, count) in &runs {
             let y = &self.slots[yi];
-            let from = x.acks[y.slot].max(y.base);
+            let from = x.acks[y.slot];
             let p = &mut x.paced[y.slot];
             p.trim(from);
             p.mark(first, count, now, false);
@@ -750,12 +878,12 @@ impl Lines<'_> {
         // (the runs that ride on a packet that goes anyway)
         let mut riders: Vec<(usize, u32, u32)> = Vec::new();
         for (yi, y) in self.slots.iter().enumerate() {
-            let (ys, next, end, base) = (y.slot, y.next, y.end, y.base);
+            let (ys, next, end) = (y.slot, y.next, y.end);
             let a = x.acks[ys];
             if a == ALL_TICKS {
                 continue;
             }
-            let from = a.max(base);
+            let from = a;
             let p = &mut x.paced[ys];
             p.trim(from);
             let had = runs.len();
@@ -848,7 +976,7 @@ impl Lines<'_> {
             if let Some(&(yi, first, count)) = run {
                 let y = &self.slots[yi];
                 for k in 0..count {
-                    if y.ruled.get((first + k - y.base) as usize).is_some_and(Option::is_some) {
+                    if y.ruled_at(first + k).is_some_and(|i| i.is_some()) {
                         inputs += 1;
                     } else {
                         mask |= 1 << k;
@@ -871,7 +999,7 @@ impl Lines<'_> {
             RunHeader { slot: y.slot as u8, first, count: count as u8, mask, end: y.end }.write(&mut msg[at..]);
             at += RUN_HEADER;
             for k in 0..count {
-                if let Some(Some(i)) = y.ruled.get((first + k - y.base) as usize) {
+                if let Some(Some(i)) = y.ruled_at(first + k) {
                     msg[at..at + INPUT_BYTES].copy_from_slice(i);
                     at += INPUT_BYTES;
                 }

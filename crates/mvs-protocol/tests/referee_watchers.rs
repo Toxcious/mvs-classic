@@ -1,5 +1,6 @@
-//! The referee's watchers (spectators): each takes every slot's ruled stream in order and the peers' checksums, a
-//! slow one is dropped, and none changes a byte of what the peers are sent.
+//! The referee's watchers (spectators): each takes every slot's ruled stream in order and the peers' checksums, one
+//! added to a match under way is sent the streams from their start paced by its acknowledgements, a silent one is
+//! dropped, and none changes a byte of what the peers are sent.
 
 use std::collections::BTreeMap;
 
@@ -7,7 +8,9 @@ use mvs_protocol::match_wire::{
     ALL_TICKS, Checksum, INPUT_DELAY, InputHeader, MAX_SLOTS, MSG_CHECKSUM, MSG_RULED, TICK_MS, WatchAck, WireInput,
     input_packet, runs,
 };
-use mvs_protocol::referee::{GONE_TICKS, MAX_WATCHERS, Referee, RefereeOut, SlotNews};
+use mvs_protocol::referee::{
+    ARCHIVE_TICK_BYTES, CATCH_UP_AHEAD, MAX_WATCHERS, Referee, RefereeOut, SlotNews, catch_up_packets,
+};
 
 /// What one call of the referee sent: to the peers by slot, to the watchers by index, and the watchers dropped.
 #[derive(Default)]
@@ -105,7 +108,13 @@ struct Run {
     watchers: Vec<Streams>,
     gone: Vec<(usize, i64)>,
     kept_most: usize,
-    kept_end: usize,
+    /// By watcher: the most packets one call sent it, the furthest a tick sent it was past its acknowledgement then,
+    /// and the tick of the call by which it had every stream up to the peers' (None: never).
+    most_packets: Vec<usize>,
+    most_ahead: Vec<u32>,
+    level_at: Vec<Option<i64>>,
+    /// The bytes the referee's streams took at the end.
+    stream_bytes: usize,
 }
 
 const SLOTS: usize = 3;
@@ -119,10 +128,19 @@ fn input(slot: usize, t: u32) -> WireInput {
 }
 
 fn run(watchers: &[Option<u32>], ticks: i64, frozen_from: Option<i64>) -> Run {
+    run_joined(watchers, &vec![0; watchers.len()], ticks, frozen_from)
+}
+
+/// As `run`, each watcher added at its tick of `joins` (0: before the first).
+fn run_joined(watchers: &[Option<u32>], joins: &[i64], ticks: i64, frozen_from: Option<i64>) -> Run {
     let mut r = Referee::new(SLOTS, &HUMANS, 0.0);
-    for w in 0..watchers.len() {
+    r.keep_streams();
+    for (w, _) in joins.iter().enumerate().take(watchers.len()).filter(|(_, j)| **j == 0) {
         assert!(r.add_watcher(w, 0.0));
     }
+    let mut most_packets = vec![0; watchers.len()];
+    let mut most_ahead = vec![0; watchers.len()];
+    let mut level_at = vec![None; watchers.len()];
     let mut peers = vec![Streams::new(SLOTS); HUMANS.len()];
     let mut ws = vec![Streams::new(SLOTS); watchers.len()];
     // (by watcher: the acks it has, by tick)
@@ -132,6 +150,11 @@ fn run(watchers: &[Option<u32>], ticks: i64, frozen_from: Option<i64>) -> Run {
     let mut seq = 0u8;
     for tick in 0..ticks {
         let now = tick as f64 * TICK_MS + 1.0;
+        for (w, &j) in joins.iter().enumerate() {
+            if j > 0 && j == tick {
+                assert!(r.add_watcher(w, now), "a watcher joins a match under way");
+            }
+        }
         let mut out = Out::default();
         for (p, &s) in HUMANS.iter().enumerate() {
             let t = u32::try_from(tick).unwrap() + INPUT_DELAY + 1;
@@ -146,6 +169,9 @@ fn run(watchers: &[Option<u32>], ticks: i64, frozen_from: Option<i64>) -> Run {
         seq = seq.wrapping_add(1);
         for (w, lag) in watchers.iter().enumerate() {
             ack_hist[w].push(ws[w].acks(&HUMANS));
+            if tick < joins[w] {
+                continue;
+            }
             let Some(lag) = lag else { continue };
             let at = ack_hist[w].len().saturating_sub(1 + *lag as usize);
             let mut acks = ack_hist[w][at];
@@ -160,14 +186,40 @@ fn run(watchers: &[Option<u32>], ticks: i64, frozen_from: Option<i64>) -> Run {
                 peers[s].take(b);
             }
         }
+        for w in 0..watchers.len() {
+            let acks = ws[w].acks(&HUMANS);
+            let sent: Vec<&Vec<u8>> = out.watchers.iter().filter(|(x, _)| *x == w).map(|(_, b)| b).collect();
+            most_packets[w] = most_packets[w].max(sent.iter().filter(|b| b[0] == MSG_RULED).count());
+            for b in sent.iter().filter(|b| b[0] == MSG_RULED) {
+                for run in runs(b) {
+                    let last = run.head.first + u32::from(run.head.count);
+                    most_ahead[w] = most_ahead[w].max(last.saturating_sub(acks[usize::from(run.head.slot)]));
+                }
+            }
+        }
         for (w, b) in &out.watchers {
             ws[*w].take(b);
+        }
+        for (w, at) in level_at.iter_mut().enumerate() {
+            if at.is_none() && tick > joins[w] && HUMANS.iter().all(|&s| ws[w].next(s) + 2 >= peers[0].next(s)) {
+                *at = Some(tick);
+            }
         }
         gone.extend(out.gone.iter().map(|&w| (w, tick)));
         kept_most = kept_most.max(r.kept(0));
         peers_sent.push(out.peers);
     }
-    Run { peers_sent, peers, watchers: ws, gone, kept_most, kept_end: r.kept(0) }
+    Run {
+        peers_sent,
+        peers,
+        watchers: ws,
+        gone,
+        kept_most,
+        most_packets,
+        most_ahead,
+        level_at,
+        stream_bytes: r.stream_bytes(),
+    }
 }
 
 /// A watcher on a perfect way gets every ruled tick of every slot, in order, the same as the peers have, and every
@@ -198,29 +250,151 @@ fn watchers_change_nothing_the_peers_are_sent() {
     assert_eq!(none.peers_sent, some.peers_sent);
 }
 
-/// A watcher whose acknowledgements stop moving is dropped once it trails a stream by more than GONE_TICKS, while
-/// the peers are sent the same; the streams were kept for it up to then, and are trimmed at once after.
+/// A watcher whose acknowledgements stop moving is never dropped for trailing (it sends: it is heard), while the
+/// peers are sent the same and the live window is the peers' alone; one that never sends is dropped as silent at
+/// RESUME_MS.
 #[test]
-fn a_slow_watcher_is_dropped_and_never_delays_the_peers() {
+fn a_slow_watcher_is_kept_and_never_delays_the_peers() {
     let none = run(&[], 1500, None);
     let slow = run(&[Some(0)], 1500, Some(100));
     assert_eq!(none.peers_sent, slow.peers_sent);
-    assert_eq!(slow.gone.len(), 1);
-    let (w, at) = slow.gone[0];
-    assert_eq!(w, 0);
-    // (it trailed from tick 100 on: dropped at GONE_TICKS behind, give or take the input delay)
-    assert!((at - 100 - i64::from(GONE_TICKS)).abs() <= 10, "dropped at {at}");
-    assert!(slow.kept_most <= GONE_TICKS as usize + 10, "kept {}", slow.kept_most);
-    assert!(slow.kept_end <= none.kept_most + 1, "kept {} after the drop", slow.kept_end);
+    assert!(slow.gone.is_empty(), "dropped: {:?}", slow.gone);
+    assert_eq!(slow.kept_most, none.kept_most, "the live window is the peers'");
     // (one that never sends is dropped as silent at RESUME_MS)
     let deaf = run(&[None], 1300, None);
     assert_eq!(deaf.gone.len(), 1);
+}
+
+/// A watcher added at tick 1200 of a match is sent every slot's stream from INPUT_DELAY on, in order, and has it all
+/// within a few dozen ticks; its bursts are paced by its acknowledgements: a burst of catch_up_packets at the most a
+/// call, never more than CATCH_UP_AHEAD past what it has; one that acknowledges every 12th tick takes longer. The
+/// peers are sent the same as with none.
+#[test]
+fn a_watcher_added_under_way_gets_the_streams_from_their_start() {
+    let none = run(&[], 1800, None);
+    let late = run_joined(&[Some(0), Some(12)], &[1200, 1200], 1800, None);
+    assert_eq!(none.peers_sent, late.peers_sent);
+    assert!(late.gone.is_empty(), "dropped: {:?}", late.gone);
+    for (w, s) in late.watchers.iter().enumerate() {
+        for &h in &HUMANS {
+            let n = s.have[h].len().min(late.peers[0].have[h].len());
+            assert!(n > 1790, "watcher {w} slot {h}: {n} ticks");
+            assert_eq!(s.have[h][..n], late.peers[0].have[h][..n], "watcher {w} slot {h}");
+        }
+        assert!(late.most_packets[w] <= catch_up_packets(SLOTS), "watcher {w}: {} packets", late.most_packets[w]);
+        assert!(late.most_ahead[w] <= CATCH_UP_AHEAD + 32, "watcher {w}: {} ahead", late.most_ahead[w]);
+    }
+    let (fast, slow) = (late.level_at[0].expect("level"), late.level_at[1].expect("level"));
+    assert!(fast - 1200 < 60, "level at {fast}");
+    assert!(slow > fast, "the slower acknowledgements: level at {slow}, {fast}");
+    // (the whole streams of 1800 ticks of two slots, each input different: the archive a ruling a tick)
+    assert!(late.stream_bytes <= 2 * (1800 + 4) * ARCHIVE_TICK_BYTES, "{} bytes", late.stream_bytes);
+}
+
+/// A watcher added early (tick 200, every stream under BEHIND_TICKS of it) is sent bursts from its first pump as one
+/// added later, never every tick ruled at once.
+#[test]
+fn a_watcher_added_early_gets_bursts() {
+    let late = run_joined(&[Some(0)], &[200], 600, None);
+    assert!(late.most_packets[0] <= catch_up_packets(SLOTS), "{} packets", late.most_packets[0]);
+    assert!(late.most_ahead[0] <= CATCH_UP_AHEAD + 32, "{} ahead", late.most_ahead[0]);
+    assert!(late.level_at[0].expect("level") - 200 < 60);
+}
+
+/// A match over for its players (close) keeps sending a watcher that joined near its end the rest of the streams,
+/// up to their ends; then it has watched them out.
+#[test]
+fn a_closed_match_sends_its_watchers_the_streams_to_their_ends() {
+    let mut r = Referee::new(SLOTS, &HUMANS, 0.0);
+    r.keep_streams();
+    let mut w = Streams::new(SLOTS);
+    let mut tick = 0u32;
+    let mut out = Out::default();
+    let step = |r: &mut Referee, tick: u32, out: &mut Out, w: &mut Streams| {
+        let now = f64::from(tick) * TICK_MS + 1.0;
+        if r.watching(0) {
+            r.receive_watcher(0, &WatchAck { watcher: 0, acks: w.acks(&HUMANS) }.bytes(SLOTS), now, out);
+        }
+        r.pump(now, out);
+        for (_, b) in out.watchers.drain(..) {
+            w.take(&b);
+        }
+        out.peers.clear();
+    };
+    while tick < 1500 {
+        let now = f64::from(tick) * TICK_MS + 1.0;
+        if tick == 1450 {
+            assert!(r.add_watcher(0, now));
+        }
+        for &s in &HUMANS {
+            let t = tick + INPUT_DELAY + 1;
+            let h = InputHeader { slot: s as u8, first: t, count: 1, stamp: 0, acks: [t; MAX_SLOTS], seq: tick as u8 };
+            r.receive(s, &input_packet(&h, SLOTS, &[input(s, t)]), now, &mut out);
+        }
+        step(&mut r, tick, &mut out, &mut w);
+        tick += 1;
+    }
+    r.close(f64::from(tick) * TICK_MS + 1.0);
+    assert!(!r.watched_out(), "the watcher lacks most of the streams");
+    let closed_at = tick;
+    while !r.watched_out() && tick < closed_at + 600 {
+        step(&mut r, tick, &mut out, &mut w);
+        tick += 1;
+    }
+    assert!(r.watched_out(), "watched out by {tick}");
+    assert!(tick - closed_at < 120, "in {} ticks", tick - closed_at);
+    for &s in &HUMANS {
+        assert!(w.have[s].len() >= 1490, "slot {s}: {} ticks", w.have[s].len());
+    }
+}
+
+/// The kept streams' size, two slots of a 2-hour match: one input held for 30 ticks at a time is a run per 30 ticks;
+/// every input different (a stick that jitters) a ruling a tick, never more; a match that keeps none (not
+/// watchable) keeps its live window alone.
+#[test]
+fn the_kept_streams_take_the_smaller_of_runs_and_ticks() {
+    let ticks = 2 * 3600 * 60;
+    let window = 2 * 200 * ARCHIVE_TICK_BYTES;
+    let held = kept_bytes(ticks, 30, true);
+    let entry = std::mem::size_of::<(u32, Option<WireInput>)>();
+    assert!(held <= (2 * ticks as usize / 30 + 4) * entry + window, "{held} bytes");
+    let jitter = kept_bytes(ticks, 1, true);
+    assert!(jitter <= 2 * ticks as usize * ARCHIVE_TICK_BYTES + window, "{jitter} bytes");
+    eprintln!("2 hours, 2 slots: {held} bytes held 30 ticks, {jitter} bytes a change a tick");
+    assert!(kept_bytes(ticks / 8, 1, false) <= window, "a match that keeps none");
+}
+
+/// The bytes a 2-slot referee keeps after `ticks` of inputs that change every `every` ticks.
+fn kept_bytes(ticks: u32, every: u32, keep: bool) -> usize {
+    let mut r = Referee::new(2, &[0, 1], 0.0);
+    if keep {
+        r.keep_streams();
+    }
+    let mut out = Out::default();
+    for tick in 0..ticks {
+        let now = f64::from(tick) * TICK_MS + 1.0;
+        for s in 0..2 {
+            let t = tick + INPUT_DELAY + 1;
+            let mut i = [0u8; 22];
+            i[..4].copy_from_slice(&(t / every).to_le_bytes());
+            let h = InputHeader { slot: s as u8, first: t, count: 1, stamp: 0, acks: [t; MAX_SLOTS], seq: tick as u8 };
+            r.receive(s, &input_packet(&h, 2, &[i]), now, &mut out);
+        }
+        if tick % 60 == 0 {
+            r.pump(now, &mut out);
+            out = Out::default();
+        }
+    }
+    r.pump(f64::from(ticks) * TICK_MS + 1.0, &mut out);
+    r.stream_bytes()
 }
 
 /// The watchers' limit and the calls' rules.
 #[test]
 fn add_and_remove_keep_their_limits() {
     let mut r = Referee::new(2, &[0, 1], 0.0);
+    assert!(!r.add_watcher(0, 0.0), "a referee that keeps no streams takes no watcher");
+    r.keep_streams();
     for w in 0..MAX_WATCHERS {
         assert!(r.add_watcher(w, 0.0));
     }
@@ -248,12 +422,12 @@ fn add_and_remove_keep_their_limits() {
     // (a watch ack naming another watcher, or of another match's slots, is dropped: watcher 0 never acknowledged)
     r.receive_watcher(0, &WatchAck { watcher: 1, acks: [50; MAX_SLOTS] }.bytes(2), 2100.0, &mut out);
     r.receive_watcher(0, &WatchAck { watcher: 0, acks: [50; MAX_SLOTS] }.bytes(3), 2100.0, &mut out);
-    // (a match under way: its streams from INPUT_DELAY are no longer all kept once every watcher acknowledged them)
+    // (a match under way: its streams are kept whole, a watcher joins it all the same)
     for w in [0, 1, 3] {
         r.receive_watcher(w, &WatchAck { watcher: w as u8, acks: [100; MAX_SLOTS] }.bytes(2), 2100.0, &mut out);
     }
     r.pump(2100.0, &mut out);
-    assert!(!r.add_watcher(2, 2100.0), "a watcher joins at the start");
+    assert!(r.add_watcher(2, 2100.0), "a watcher joins a match under way");
     // (a player's packet of the watch-ack type is no input of its slot)
     let before = r.kept(0);
     r.receive(0, &WatchAck { watcher: 0, acks: [0; MAX_SLOTS] }.bytes(2), 2101.0, &mut out);

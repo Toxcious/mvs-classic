@@ -112,7 +112,9 @@ impl SimNet {
     /// A network for a match of `slots` slots and its human slots `humans` (each with `ways`), its referee's tick 0 at
     /// `tick0` ms, its randomness from `seed`.
     pub fn new(slots: usize, humans: &[usize], ways: Ways, tick0: f64, seed: u64) -> SimNet {
-        let referee = Referee::new(slots, humans, tick0);
+        // (a test network: watchers can join it under way)
+        let mut referee = Referee::new(slots, humans, tick0);
+        referee.keep_streams();
         let n = referee.match_slots();
         let mut by_slot = vec![None; n + MAX_WATCHERS];
         for &h in humans {
