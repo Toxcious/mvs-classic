@@ -259,6 +259,9 @@ const TAB_SEAM_W: f64 = 3.0;
 const TAB_PAD: f64 = 28.0;
 /// A tab's slant (degrees, its right edge leaning as the header's shapes do) and its lighter edge's width.
 const TAB_SLANT: f64 = 14.0;
+/// The row's lean (degrees, the top to the right), the focus frame's (UI_FocusedCommon's Wobbler draws its outline
+/// leaning about this much): the card and its strip and tab lean with it, the words and portraits stand upright.
+const ROW_SLANT: f64 = 6.0;
 const TAB_EDGE: f64 = 9.0;
 const TAB_TEXT_SHADOW: Rgba = [0.0, 0.0, 0.0, 0.55];
 /// A row's shade over its map's picture, and a row with no picture's own colour.
@@ -1137,6 +1140,13 @@ impl ReplaysBrowser {
         });
         add(cx, when_col, date);
         set(cx, hb, |x| x.pad = Margin::default());
+        // (the card and the row lean as the focus frame does; the words and portraits lean back upright)
+        for lean in [card, hb] {
+            set(cx, lean, |x| x.transform.shear = [-ROW_SLANT, 0.0]);
+        }
+        for upright in [text_col, portraits, when] {
+            set(cx, upright, |x| x.transform.shear = [ROW_SLANT, 0.0]);
+        }
 
         set(cx, focus, |x| x.pad = Margin { l: -FOCUS_OUT, t: -FOCUS_OUT, r: -FOCUS_OUT, b: -FOCUS_OUT });
         let scroll = Self::scroll(cx);
@@ -1166,7 +1176,7 @@ impl ReplaysBrowser {
         (r, pictures)
     }
 
-    /// The fighters' portraits on the row by team (`team_groups`), each in a cell over its side's glow, a thin line
+    /// The fighters' portraits on the row by team (`team_groups`), each in a cell over its side's glow, a gap
     /// between two teams on a line: CharacterPortrait the first, a copy of it each after, all of one size so the row
     /// fits PORTRAITS_W; past four on two lines (a team to a line where each fits four, else the first half, then the
     /// rest), smaller. A fighter the roster lacks shows none.
