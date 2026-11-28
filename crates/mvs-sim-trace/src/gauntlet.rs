@@ -2,12 +2,27 @@
 //! gauntlet::GauntletRun`), present only in a World with a Gauntlet run. The oracle has no Gauntlet mode: these keys
 //! are the Rust writer's alone, and a Gauntlet trace's baseline is the Rust side's own record.
 
-use mvs_sim::modes::gauntlet::{CardId, Draft, Event, GauntletRun, Phase};
+use mvs_sim::modes::gauntlet::{
+    CardId, Chest, Draft, Elite, EnemyTier, Event, GauntletRun, Phase, Rarity, RelicId, RunStats, Seams, Shop,
+    ShopSlot, Stock, Theme,
+};
 use mvs_sim::world::World;
 use mvs_trace::{Obj, Value};
 
-use crate::conv::{Plain, named_enum, plain_struct};
+use crate::conv::{Plain, Rec, named_enum, plain_struct, text};
 use crate::cx::{Lx, Wx};
+
+/// An id of a catalogue's row (a card's, a relic's): a number.
+fn id_from(v: &Value, l: &mut Lx, what: &str) -> Option<u16> {
+    let n = i32::from_value(v, l)?;
+    match u16::try_from(n) {
+        Ok(id) => Some(id),
+        Err(_) => {
+            l.miss(format_args!("a {what} id {n} (no rule to read it)"));
+            None
+        }
+    }
+}
 
 impl Plain for CardId {
     fn to_value(&self, _: &Wx) -> Value {
@@ -19,16 +34,123 @@ impl Plain for CardId {
         }
     }
     fn from_value(v: &Value, l: &mut Lx) -> Option<Self> {
-        let n = i32::from_value(v, l)?;
-        match u16::try_from(n) {
-            Ok(id) => Some(CardId(id)),
-            Err(_) => {
-                l.miss(format_args!("a card id {n} (no rule to read it)"));
-                None
-            }
+        id_from(v, l, "card").map(CardId)
+    }
+}
+
+impl Plain for RelicId {
+    fn to_value(&self, _: &Wx) -> Value {
+        Value::Num(f64::from(self.0))
+    }
+    fn load_value(&mut self, v: &Value, l: &mut Lx) {
+        if let Some(c) = Self::from_value(v, l) {
+            *self = c;
+        }
+    }
+    fn from_value(v: &Value, l: &mut Lx) -> Option<Self> {
+        id_from(v, l, "relic").map(RelicId)
+    }
+}
+
+named_enum!(Rarity, "card rarity", [
+    Rarity::Common => "common",
+    Rarity::Rare => "rare",
+    Rarity::Epic => "epic",
+    Rarity::Legendary => "legendary",
+    Rarity::Cursed => "cursed",
+    Rarity::Evolution => "evolution",
+]);
+
+named_enum!(Elite, "Gauntlet elite", [
+    Elite::HeavyHitters => "heavyHitters",
+    Elite::ShieldsUp => "shieldsUp",
+    Elite::IceCharge => "iceCharge",
+    Elite::FreezeTouch => "freezeTouch",
+    Elite::Giant => "giant",
+    Elite::AbilityFrenzy => "abilityFrenzy",
+    Elite::DoubleDamage => "doubleDamage",
+]);
+
+named_enum!(Theme, "Gauntlet theme", [
+    Theme::Horde => "horde",
+    Theme::Swarm => "swarm",
+    Theme::GiantPair => "giantPair",
+]);
+
+/// An enemy's tier: "plain", "boss", or its elite's name.
+impl Plain for EnemyTier {
+    fn to_value(&self, x: &Wx) -> Value {
+        Value::Str(match self {
+            EnemyTier::Plain => "plain".to_owned(),
+            EnemyTier::Boss => "boss".to_owned(),
+            EnemyTier::Elite(e) => Rec::<String>::put(e, x),
+        })
+    }
+    fn load_value(&mut self, v: &Value, l: &mut Lx) {
+        if let Some(t) = Self::from_value(v, l) {
+            *self = t;
+        }
+    }
+    fn from_value(v: &Value, l: &mut Lx) -> Option<Self> {
+        match text(v, l)? {
+            "plain" => Some(EnemyTier::Plain),
+            "boss" => Some(EnemyTier::Boss),
+            e => <Elite as Rec<String>>::make(&e.to_owned(), l).map(EnemyTier::Elite),
         }
     }
 }
+
+/// A shop slot's stock: its name, a relic's or a card's with its id after a space ("card 12").
+impl Plain for Stock {
+    fn to_value(&self, _: &Wx) -> Value {
+        Value::Str(match self {
+            Stock::Reroll => "reroll".to_owned(),
+            Stock::Banish => "banish".to_owned(),
+            Stock::Heal => "heal".to_owned(),
+            Stock::SecondWind => "secondWind".to_owned(),
+            Stock::Relic(id) => format!("relic {}", id.0),
+            Stock::Card(id) => format!("card {}", id.0),
+        })
+    }
+    fn load_value(&mut self, v: &Value, l: &mut Lx) {
+        if let Some(t) = Self::from_value(v, l) {
+            *self = t;
+        }
+    }
+    fn from_value(v: &Value, l: &mut Lx) -> Option<Self> {
+        let s = text(v, l)?;
+        let id = |rest: &str| rest.parse::<u16>().ok();
+        let stock = match s.split_once(' ') {
+            None => match s {
+                "reroll" => Some(Stock::Reroll),
+                "banish" => Some(Stock::Banish),
+                "heal" => Some(Stock::Heal),
+                "secondWind" => Some(Stock::SecondWind),
+                _ => None,
+            },
+            Some(("relic", rest)) => id(rest).map(|n| Stock::Relic(RelicId(n))),
+            Some(("card", rest)) => id(rest).map(|n| Stock::Card(CardId(n))),
+            Some(_) => None,
+        };
+        if stock.is_none() {
+            l.miss(format_args!("{s:?} is not a shop stock"));
+        }
+        stock
+    }
+}
+
+plain_struct!(ShopSlot { "bought" = bought, "price" = price, "stock" = stock });
+plain_struct!(Shop { "opened" = opened, "slots" = slots });
+plain_struct!(Chest { "at" = at, "dropped" = dropped });
+plain_struct!(RunStats {
+    "bestCombo" = best_combo,
+    "bosses" = bosses,
+    "damageDealt" = damage_dealt,
+    "elites" = elites,
+    "noHitWaves" = no_hit_waves,
+    "ringOuts" = ring_outs,
+});
+plain_struct!(Seams { "dodgeFrenzy" = dodge_frenzy, "knockback" = knockback, "moonJump" = moon_jump });
 
 named_enum!(Phase, "Gauntlet phase", [
     Phase::Fight => "fight",
@@ -54,20 +176,28 @@ named_enum!(Event, "Gauntlet event", [
     Event::Flood => "flood",
 ]);
 
-plain_struct!(Draft { "cards" = cards, "opened" = opened });
+plain_struct!(Draft { "cards" = cards, "floor" = floor, "opened" = opened });
 
 plain_struct!(GauntletRun {
+    "addsAt" = adds_at,
     "banished" = banished,
     "banishes" = banishes,
     "begun" = begun,
     "build" = build,
+    "chests" = chests,
     "draft" = draft,
+    "drops" = drops,
     "endTick" = end_tick,
     "enemies" = enemies,
     "event" = event,
+    "eventAt" = event_at,
+    "eventEnd" = event_end,
     "gold" = gold,
     "goldPart" = gold_part,
     "gone" = gone,
+    "hit" = hit,
+    "horde" = horde,
+    "itemsNext" = items_next,
     "level" = level,
     "nextSpawn" = next_spawn,
     "out" = out,
@@ -77,12 +207,22 @@ plain_struct!(GauntletRun {
     "player" = player,
     "points" = points,
     "quota" = quota,
+    "relics" = relics,
     "rerolls" = rerolls,
+    "rerollsBought" = rerolls_bought,
     "rungOut" = rung_out,
     "score" = score,
+    "seams" = seams,
+    "secondWind" = second_wind,
+    "secondWindUsed" = second_wind_used,
+    "shop" = shop,
     "spawned" = spawned,
+    "stats" = stats,
+    "theme" = theme,
+    "tiers" = tiers,
     "wave" = wave,
     "xp" = xp,
+    "xpPart" = xp_part,
 });
 
 /// The World's rest key of a Gauntlet run (none outside one).

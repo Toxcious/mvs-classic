@@ -115,12 +115,12 @@ fn dodge_frenzy_spends_no_meter_and_never_runs_out_of_air_dodges() {
     let Some(mut h) = landed() else { return };
     let f = h.fighter(0);
     change_to(&mut h.w, Some(at("Chaos_DodgeFrenzy")));
-    assert_eq!(own_rules::air_evade_max(&h.w), Real::MAX);
+    assert_eq!(own_rules::air_evade_max(&h.w, f), Real::MAX);
     let before = h.w.fighter(f).evade.evade_count;
     mvs_sim::fighter::control::update_evade_values(&mut h.w, f);
     assert_eq!(h.w.fighter(f).evade.evade_count, before);
     change_to(&mut h.w, None);
-    assert_eq!(own_rules::air_evade_max(&h.w), 2.0);
+    assert_eq!(own_rules::air_evade_max(&h.w, f), 2.0);
     mvs_sim::fighter::control::update_evade_values(&mut h.w, f);
     assert!(h.w.fighter(f).evade.evade_count > before);
 }

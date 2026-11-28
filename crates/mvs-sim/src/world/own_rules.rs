@@ -1,11 +1,15 @@
 //! (the port's own) The Chaos Wheel's own rules, the `Chaos_*` keys of `mvs_mutators::ALL`: no mutator of the build
 //! does what they do, so each is a check the sim makes where it counts (a jump, a hit's knockback, a damage record,
 //! a dodge, a tick on the ground) and the view makes for Ghosts. A rule is on all match when the set-up's mutators
-//! list its key (the Mutators row), or for a window while the wheel has it on (`wheel::window_has`). The wheel runs
-//! Bomb Rain and Projectile Party itself, on the item area's spawner (`wheel::start_items`).
+//! list its key (the Mutators row), for a window while the wheel has it on (`wheel::window_has`), or for a window
+//! while a Gauntlet run's wave event has it on (`modes::gauntlet::events::window`). The wheel runs Bomb Rain and
+//! Projectile Party itself, on the item area's spawner (`wheel::start_items`). A Gauntlet run's cards set some rules
+//! on its player alone (Heavyweight and Featherweight as a share of the knockback, Moon Jump, Dodge Frenzy:
+//! `modes::gauntlet::seams`; Vampire: `modes::gauntlet::lifesteal`), so their readers ask for one fighter.
 //!
-//! What is on is read off the set-up and the wheel's state, Wind's gusts, Black Hole's opening, Rising Lava's and
-//! Flood's height off the match's tick. The one state of their own is a fighter's `body.wet` (Flood's splash).
+//! The rules act on the match's fighters (`pawns::match_fighters`: the players, or a mode World's pawns). What is on
+//! is read off the set-up, the wheel's state and the run's event, Wind's gusts, Black Hole's opening, Rising Lava's
+//! and Flood's height off the match's tick. The one state of their own is a fighter's `body.wet` (Flood's splash).
 //!
 //! A custom stage's sea (`StageData.sea`) is here too: its tide, geysers, rip current and drifting raft, off the
 //! tick, with one state of its own, which players an eruption launched (`SeaOwn`).
@@ -238,20 +242,31 @@ pub(crate) const THROWN: [&str; 8] = [
     "Item_BatarangV2_C",
 ];
 
-/// Whether `r` is on now: listed in the set-up's mutators, or on in the wheel's window.
+/// Whether `r` is on now: listed in the set-up's mutators, on in the wheel's window, or on in a Gauntlet run's event
+/// window.
 pub fn on(w: &World, r: Rule) -> bool {
     let key = r.key();
-    w.setup.mutators.iter().any(|m| m == key) || crate::world::wheel::window_has(w, key)
+    w.setup.mutators.iter().any(|m| m == key) || crate::world::wheel::window_has(w, key) || run_has(w, r)
 }
 
-/// The share of the knockback every fighter takes (Featherweight, Heavyweight; both on: both).
-pub fn taken_knockback(w: &World) -> Real {
+/// Whether a Gauntlet run's event has `r` on now (its window, `modes::gauntlet::events::window`).
+fn run_has(w: &World, r: Rule) -> bool {
+    crate::modes::gauntlet::events::window(w)
+        .is_some_and(|(e, start, len)| e == r && w.flow.tick >= start && w.flow.tick - start < len)
+}
+
+/// The share of the knockback fighter `f` takes (Featherweight, Heavyweight; both on: both), and a Gauntlet run's
+/// share on top (its player's cards, a boss's ring-out floor: `modes::gauntlet::seams::taken_knockback`).
+pub fn taken_knockback(w: &World, f: FighterId) -> Real {
     let mut k = 1.0;
     if on(w, Rule::Featherweight) {
         k *= FEATHERWEIGHT;
     }
     if on(w, Rule::Heavyweight) {
         k *= HEAVYWEIGHT;
+    }
+    if crate::modes::gauntlet::on(w) {
+        k *= crate::modes::gauntlet::seams::taken_knockback(w, f);
     }
     k
 }
@@ -261,6 +276,9 @@ pub fn taken_knockback(w: &World) -> Real {
 /// on the player, `modes::gauntlet::lifesteal`).
 pub fn damage_dealt(w: &mut World, f: FighterId, damage: Real, dealer: Option<FighterId>) {
     crate::world::wheel_events::potato_dealt(w, f, damage, dealer);
+    if crate::modes::gauntlet::on(w) {
+        crate::modes::gauntlet::score::on_damage(w, f, damage, dealer); // (a run's no-hit wave, its damage dealt)
+    }
     let Some(d) = dealer.filter(|&d| d != f && damage > 0.0) else { return };
     let share = if on(w, Rule::Vampire) { VAMPIRE } else { crate::modes::gauntlet::lifesteal(w, d) };
     if w.fighter(d).life.is_minion || share == 0.0 {
@@ -269,14 +287,24 @@ pub fn damage_dealt(w: &mut World, f: FighterId, damage: Real, dealer: Option<Fi
     buffs::apply_healing(w, d, damage * share);
 }
 
-/// The air dodges a fighter may make in one airtime: the build's, or no limit under Dodge Frenzy.
-pub fn air_evade_max(w: &World) -> Real {
-    if on(w, Rule::DodgeFrenzy) { Real::MAX } else { crate::consts::AIR_EVADE_MAX }
+/// Whether `f` dodges under Dodge Frenzy: the rule, or a Gauntlet card on the run's player.
+fn dodge_frenzy(w: &World, f: FighterId) -> bool {
+    on(w, Rule::DodgeFrenzy) || crate::modes::gauntlet::seams::dodge_frenzy(w, f)
 }
 
-/// Whether a dodge spends the dodge meter (not under Dodge Frenzy).
-pub fn evade_spends(w: &World) -> bool {
-    !on(w, Rule::DodgeFrenzy)
+/// The air dodges fighter `f` may make in one airtime: the build's, or no limit under Dodge Frenzy.
+pub fn air_evade_max(w: &World, f: FighterId) -> Real {
+    if dodge_frenzy(w, f) { Real::MAX } else { crate::consts::AIR_EVADE_MAX }
+}
+
+/// Whether a dodge of `f` spends the dodge meter (not under Dodge Frenzy).
+pub fn evade_spends(w: &World, f: FighterId) -> bool {
+    !dodge_frenzy(w, f)
+}
+
+/// Whether `f` jumps under Moon Jump: the rule, or a Gauntlet card on the run's player.
+pub fn moon_jump(w: &World, f: FighterId) -> bool {
+    on(w, Rule::MoonJump) || crate::modes::gauntlet::seams::moon_jump(w, f)
 }
 
 /// Ice Rink's share of the ground's friction and braking (`moves::modes`), 1 when off.
@@ -302,7 +330,11 @@ fn clock(w: &World, key: &str, row: Option<(i32, i32)>) -> Option<(i32, Option<i
             None => (t, None, start),
         });
     }
-    let (start, len) = crate::world::wheel::window_of(w, key)?;
+    if let Some((start, len)) = crate::world::wheel::window_of(w, key) {
+        return Some((w.flow.tick - start, Some(len), start));
+    }
+    // (a Gauntlet run's event: its window, from its wave's start to its close)
+    let (_, start, len) = crate::modes::gauntlet::events::window(w).filter(|(r, ..)| r.key() == key)?;
     Some((w.flow.tick - start, Some(len), start))
 }
 
@@ -343,7 +375,7 @@ pub fn gust_at(w: &World, part: Real) -> Option<Gust> {
     Some(Gust { dir: if (h >> 16) & 1 == 1 { 1.0 } else { -1.0 }, age, blow })
 }
 
-/// Wind: each live player not in a hit's pause swept (`moves::sweep_move`, the stage's walls stop it) by the gust's
+/// Wind: each live fighter not in a hit's pause swept (`moves::sweep_move`, the stage's walls stop it) by the gust's
 /// push, `WIND_AIR` and a lift of `WIND_AIR_LIFT` off the ground. A fighter on the ground walks off a ledge it is blown over.
 fn gusts(w: &mut World) {
     let Some(g) = gust_at(w, 0.0).filter(|g| g.blow > 0.0) else { return };
@@ -351,10 +383,10 @@ fn gusts(w: &mut World) {
 }
 
 /// A gust's push this tick, its way `dir` (-1 or 1) at `blow` of its strength: Wind's (`gusts`) and a stage
-/// blizzard's (`winter`).
+/// blizzard's (`winter`), on the match's fighters.
 pub(crate) fn push_fighters(w: &mut World, dir: Real, blow: Real) {
     let dt = crate::consts::DT;
-    for f in w.players.clone() {
+    for f in crate::world::pawns::match_fighters(w) {
         let fr = w.fighter(f);
         if fr.life.dead > 0.0 || fr.hit.hitpause > 0.0 {
             continue;
@@ -399,7 +431,7 @@ fn hole(w: &mut World) {
     use crate::math::{max, min};
     let Some(h) = hole_at(w, 0.0).filter(|h| h.open > 0.0) else { return };
     let dt = crate::consts::DT;
-    for f in w.players.clone() {
+    for f in crate::world::pawns::match_fighters(w) {
         let fr = w.fighter(f);
         if fr.life.dead > 0.0 || fr.hit.hitpause > 0.0 || fr.hit.launch.is_some() {
             continue;
@@ -709,8 +741,8 @@ fn geysers(w: &mut World) {
         s.launched
     });
     if let Some(mut bits) = launched {
-        for k in 0..w.players.len().min(32) {
-            let f = w.players[k];
+        let fs = crate::world::pawns::match_fighters(w);
+        for (k, &f) in fs.iter().enumerate().take(32) {
             let bit = 1u32 << k;
             let fr = w.fighter(f);
             if bits & bit != 0 || fr.life.dead > 0.0 || fr.hit.hitpause > 0.0 || fr.hit.launch.is_some() {
@@ -807,7 +839,7 @@ fn rip(w: &mut World) {
     }
     let (bl, br) = (w.stage.blast.left, w.stage.blast.right);
     let dt = crate::consts::DT;
-    for f in w.players.clone() {
+    for f in crate::world::pawns::match_fighters(w) {
         let fr = w.fighter(f);
         if fr.life.dead > 0.0 || fr.hit.hitpause > 0.0 || fr.hit.launch.is_some() {
             continue;
@@ -945,17 +977,22 @@ fn water_sound(w: &mut World, f: FighterId, ev: crate::names::Name, x: Real, y: 
 /// `WATER_RISE` unless it dives. Its top speed and fall are the movement's (`water_speed`, `water_terminal`). A
 /// projectile under the surface slows and fizzles.
 fn flood(w: &mut World) {
+    let fs = crate::world::pawns::match_fighters_list(w);
+    flood_on(w, &fs);
+    crate::world::pawns::put_fighters(w, fs);
+}
+
+/// [`flood`] on the fighters `fs`.
+fn flood_on(w: &mut World, fs: &[FighterId]) {
     use crate::math::min;
     let Some(wa) = water(w) else {
-        for i in 0..w.players.len() {
-            let f = w.players[i];
+        for &f in fs {
             w.fighter_mut(f).body.wet = false;
         }
         return;
     };
     let dt = crate::consts::DT;
-    for i in 0..w.players.len() {
-        let f = w.players[i];
+    for &f in fs {
         if w.fighter(f).life.dead > 0.0 {
             w.fighter_mut(f).body.wet = false;
             continue;
@@ -1025,7 +1062,7 @@ fn projectiles_in_water(w: &mut World, wa: &Water) {
 /// `LAVA_DAMAGE` and a launch straight up. The lava at rest on the blast box's bottom touches no one.
 fn lava(w: &mut World) {
     let Some(level) = lava_level(w).filter(|&l| l > w.stage.blast.bottom) else { return };
-    for f in w.players.clone() {
+    for f in crate::world::pawns::match_fighters(w) {
         let fr = w.fighter(f);
         let held = fr.hit.hitpause > 0.0 || fr.hit.launch.is_some();
         if fr.life.dead > 0.0 || held || fr.body.vy > 0.0 || fr.body.y - crate::fighter::body::cap_half(w, f) >= level {

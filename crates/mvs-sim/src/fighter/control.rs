@@ -1433,7 +1433,7 @@ fn press_turn(w: &mut World, f: FighterId, b: Btn, many: bool) -> bool {
     if has_attack_inst(w, f) {
         let done = window_press(w, f, b, false);
         if b == Btn::Dodge && w.fighter(f).evade.evading {
-            if was_evading && in_air(w, f) && crate::real(w.fighter(f).air.air_evades) == air_evade_max(w) {
+            if was_evading && in_air(w, f) && crate::real(w.fighter(f).air.air_evades) == air_evade_max(w, f) {
                 sfx(w, f, Some(crate::name!("ui_ability_cooldown_alt")));
             }
             return done;
@@ -1659,7 +1659,7 @@ pub fn free_action(w: &mut World, f: FighterId, b: Btn) -> bool {
                 return false;
             }
             let ok = try_dodge(w, f, neutral);
-            if !ok && in_air(w, f) && crate::real(w.fighter(f).air.air_evades) == air_evade_max(w) {
+            if !ok && in_air(w, f) && crate::real(w.fighter(f).air.air_evades) == air_evade_max(w, f) {
                 sfx(w, f, Some(crate::name!("ui_ability_cooldown_alt")));
             }
             ok
@@ -1865,7 +1865,7 @@ pub fn execute_branch(
             // EvadeFromBranch all the same, so the evade's Get8WayDirection reads the turned facing (`try_dodge`,
             // whose own turn to MoveX @116642-116729 then finds him turned). With every air evade used nothing past
             // the count test @75 runs: no stop, no EndJump.
-            if in_air(w, f) && crate::real(w.fighter(f).air.air_evades) >= air_evade_max(w) {
+            if in_air(w, f) && crate::real(w.fighter(f).air.air_evades) >= air_evade_max(w, f) {
                 return false;
             }
             let (bx, by) = {
@@ -2421,7 +2421,7 @@ pub fn try_dodge(w: &mut World, f: FighterId, neutral: bool) -> bool {
         let s = if matches!(d, Dir::Neutral | Dir::Up | Dir::Down) { &nav.spot_dodge } else { &nav.fwd_evade };
         name = s.as_deref().filter(|s| !s.is_empty()).map(|s| data_name(w, s));
     } else {
-        if crate::real(w.fighter(f).air.air_evades) >= air_evade_max(w) {
+        if crate::real(w.fighter(f).air.air_evades) >= air_evade_max(w, f) {
             return false;
         }
         // the air evade's StopAnimMontage(null), BaseFighter @39420
@@ -2611,7 +2611,7 @@ pub fn drop_base(w: &World, f: FighterId) -> bool {
 /// test is the unblocked one's (dropBase: the same @44160-44309 / @47620-47873).
 /// Unverified: the blocked drop runs without the Evades entry the port's unblocked drop needs.
 fn blocked_evade(w: &mut World, f: FighterId, on_ground: bool, g_stop: bool, d: Dir, neutral: bool) -> bool {
-    if !on_ground && crate::real(w.fighter(f).air.air_evades) >= air_evade_max(w) {
+    if !on_ground && crate::real(w.fighter(f).air.air_evades) >= air_evade_max(w, f) {
         return false;
     }
     let me = w.fighter_mut(f);
@@ -2673,7 +2673,7 @@ pub fn clear_invuln(w: &mut World, f: FighterId) {
 
 /// `updateEvadeValues`: UpdateEvadeValues (also IncrementEvadeCount).
 pub fn update_evade_values(w: &mut World, f: FighterId) {
-    let spends = crate::world::own_rules::evade_spends(w); // the port's own Dodge Frenzy spends none
+    let spends = crate::world::own_rules::evade_spends(w, f); // the port's own Dodge Frenzy spends none
     let e = &mut w.fighter_mut(f).evade;
     if !spends {
         e.last_evade_spent_meter = true;

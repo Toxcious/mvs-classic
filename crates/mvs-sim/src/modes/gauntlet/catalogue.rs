@@ -12,9 +12,11 @@ use crate::State;
 #[derive(State, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct CardId(pub u16);
 
-/// A card's rarity: how often the draft draws it, and its frame's colour.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// A card's rarity: how often the draft draws it, and its frame's colour. In rising order: a draft's floor
+/// (`Draft::floor`) keeps it and those after it (Cursed and Evolution are no floor's).
+#[derive(State, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Rarity {
+    #[default]
     Common,
     Rare,
     Epic,

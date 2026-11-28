@@ -18,6 +18,10 @@
 //! XP ([`XP_RING_OUT`], [`XP_JUGGLE`] more after a juggle of [`JUGGLE_AT`] hits or more) and gold
 //! ([`GOLD_RING_OUT`]); each level ([`xp_next`]) banks a pick. The cards' effects are `apply`'s.
 //!
+//! The G2 shapes (`docs/gauntlet-plan.md` "G2 shapes"): the flow's files (this one, `director`, `shop`, `chest`,
+//! `score`, `events`) and the cards' (`catalogue`, `classes`, `apply`, `draft`, `kinds`, `relics`) meet at the seams
+//! named there; `seams` is the cards' per-fighter answers to `world::own_rules`.
+//!
 //! A choice is applied at once inside [`choose`], between two ticks: live play calls it while the World is held
 //! (after the step of tick t - 1, before the step of tick t) and records it at tick t, and a replay applies the
 //! choice of tick t before that tick's step, at the same place in the World's history. A choice's draws (a reroll's,
@@ -25,9 +29,16 @@
 
 pub mod apply;
 pub mod catalogue;
+pub mod chest;
 pub mod classes;
 pub mod director;
 pub mod draft;
+pub mod events;
+pub mod kinds;
+pub mod relics;
+pub mod score;
+pub mod seams;
+pub mod shop;
 
 use crate::Real;
 use crate::State;
@@ -40,6 +51,10 @@ use crate::world::pawns::ModeHooks;
 pub use crate::modes::waves::draw_cast;
 pub use apply::lifesteal;
 pub use catalogue::{CardId, Rarity, Tag};
+pub use chest::Chest;
+pub use relics::RelicId;
+pub use seams::Seams;
+pub use shop::{Shop, ShopSlot, ShopSlotView, ShopView, Stock};
 
 /// The stage a run plays on (Sky Arena, no platforms).
 pub const STAGE: &str = "m011_largenoplat";
@@ -176,11 +191,106 @@ impl Event {
     }
 }
 
-/// An open draft: its three cards (a place empty where the eligible cards ran out) and the tick it opened at.
+/// An elite's combat mutator (from wave 3): its buff and the Nemesis eyes, three times the gold.
+#[derive(State, Copy, PartialEq, Eq, Debug)]
+pub enum Elite {
+    HeavyHitters,
+    ShieldsUp,
+    IceCharge,
+    FreezeTouch,
+    Giant,
+    AbilityFrenzy,
+    DoubleDamage,
+}
+
+impl Elite {
+    pub const ALL: [Elite; 7] = [
+        Elite::HeavyHitters,
+        Elite::ShieldsUp,
+        Elite::IceCharge,
+        Elite::FreezeTouch,
+        Elite::Giant,
+        Elite::AbilityFrenzy,
+        Elite::DoubleDamage,
+    ];
+
+    /// The elite's stable word key (the HUD's elite names).
+    pub fn key(self) -> &'static str {
+        match self {
+            Elite::HeavyHitters => "heavy_hitters",
+            Elite::ShieldsUp => "shields_up",
+            Elite::IceCharge => "ice_charge",
+            Elite::FreezeTouch => "freeze_touch",
+            Elite::Giant => "giant",
+            Elite::AbilityFrenzy => "ability_frenzy",
+            Elite::DoubleDamage => "double_damage",
+        }
+    }
+}
+
+/// An enemy's tier: what its ring-out is worth (XP, gold, score) and how it is shown.
+#[derive(State, Copy, PartialEq, Eq, Debug, Default)]
+pub enum EnemyTier {
+    #[default]
+    Plain,
+    Elite(Elite),
+    /// A wave's boss (waves 5, 10, 15 and 20), rung out only from `director::BOSS_FLOOR` damage.
+    Boss,
+}
+
+impl EnemyTier {
+    /// The tier's stable word key (an elite's is its mutator's, [`Elite::key`]).
+    pub fn key(self) -> &'static str {
+        match self {
+            EnemyTier::Plain => "plain",
+            EnemyTier::Elite(e) => e.key(),
+            EnemyTier::Boss => "boss",
+        }
+    }
+}
+
+/// A themed wave (by chance): a single-character horde, a Miniature swarm, a Giant pair.
+#[derive(State, Copy, PartialEq, Eq, Debug)]
+pub enum Theme {
+    Horde,
+    Swarm,
+    GiantPair,
+}
+
+impl Theme {
+    /// The theme's stable word key (the UI's wave title).
+    pub fn key(self) -> &'static str {
+        match self {
+            Theme::Horde => "horde",
+            Theme::Swarm => "swarm",
+            Theme::GiantPair => "giant_pair",
+        }
+    }
+}
+
+/// The run's end stats (the end page's, the records').
+#[derive(State, Debug, Default)]
+pub struct RunStats {
+    /// The enemies rung out.
+    pub ring_outs: i32,
+    /// The longest juggle the player landed (`Attackers::juggle_count` at a ring-out).
+    pub best_combo: i32,
+    /// The damage the player dealt.
+    pub damage_dealt: Real,
+    /// The waves cleared without a hit taken.
+    pub no_hit_waves: i32,
+    /// The elites and bosses rung out.
+    pub elites: i32,
+    pub bosses: i32,
+}
+
+/// An open draft: its three cards (a place empty where the eligible cards ran out), the tick it opened at, and its
+/// rarity floor (a chest's, a shop's; None for a level's draft).
 #[derive(State, Debug, Default)]
 pub struct Draft {
     pub cards: [Option<CardId>; 3],
     pub opened: i32,
+    pub floor: Option<Rarity>,
 }
 
 /// The run: the director's state, the economy, the draft and the build.
@@ -233,21 +343,71 @@ pub struct GauntletRun {
     pub next_spawn: i32,
     /// The places the enemies arrive at (`crowd::points`, sim plane).
     pub points: Vec<(Real, Real)>,
+    // ---- G2 (`docs/gauntlet-plan.md` "G2 shapes": each field's writer and readers)
+    /// The enemies of a tier other than Plain (an elite, a boss), by fighter; an enemy not listed is Plain
+    /// (`director::tier_of`).
+    pub tiers: Vec<(FighterId, EnemyTier)>,
+    /// The chests on the stage, untouched.
+    pub drops: Vec<Chest>,
+    /// The chests taken, each a draft of a rarity floor in the next intermission.
+    pub chests: i32,
+    /// The relics held, in grant order.
+    pub relics: Vec<RelicId>,
+    /// The shop open, or None.
+    pub shop: Option<Shop>,
+    /// The rerolls bought in shops (a reroll's price rises with them).
+    pub rerolls_bought: i32,
+    /// Second Wind held (the one extra life, unspent) and spent.
+    pub second_wind: bool,
+    pub second_wind_used: bool,
+    /// The player took a hit this wave (no no-hit bonus).
+    pub hit: bool,
+    /// The end stats so far.
+    pub stats: RunStats,
+    /// The tick the event came on, and the tick its window ends (None while its wave is on; `events`).
+    pub event_at: i32,
+    pub event_end: Option<i32>,
+    /// This wave's theme, or None; a horde's character, its place in the cast.
+    pub theme: Option<Theme>,
+    pub horde: i32,
+    /// The tick of a boss wave's next add.
+    pub adds_at: i32,
+    /// The hundredths of an XP earned past `xp` (`apply::scholar`).
+    pub xp_part: i32,
+    /// The tick of the run's item spawner's next drop (`relics::spawn_pass`).
+    pub items_next: i32,
+    /// The cards' per-fighter seams on the player (`seams`).
+    pub seams: Seams,
+}
+
+/// An evolution a card is a part of: the evolution and its other part ("Evolves with ...").
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Evolves {
+    pub evolution: CardId,
+    pub with: CardId,
 }
 
 /// A card as a draft shows it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct CardView {
     pub id: CardId,
     /// The level a pick gives (the build's level of the card plus one, 1 for a new card).
     pub level: u8,
+    /// The card's highest level.
+    pub max_level: u8,
     pub rarity: Rarity,
     pub cursed: bool,
     pub evolution: bool,
+    /// Its synergy tags.
+    pub tags: &'static [Tag],
+    /// The evolutions it is a part of (at most two), in the catalogue's order.
+    pub evolves_with: [Option<Evolves>; 2],
+    /// An evolution's two parts.
+    pub parts: Option<(CardId, CardId)>,
 }
 
 /// The open draft as the UI shows it.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct DraftView {
     /// The three places (one empty where the eligible cards ran out).
     pub cards: [Option<CardView>; 3],
@@ -255,10 +415,31 @@ pub struct DraftView {
     pub banishes: u32,
     /// What a skip gives.
     pub skip_gold: u32,
+    /// The draft's rarity floor (a chest's, a shop's), None for a level's draft.
+    pub floor: Option<Rarity>,
+}
+
+/// An enemy as the HUD shows it (an elite's name in its tier's colour, a boss's bar).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct EnemyView {
+    pub fighter: FighterId,
+    pub tier: EnemyTier,
+}
+
+/// The run's end stats as the end page shows them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct EndStats {
+    pub ring_outs: u32,
+    pub best_combo: u32,
+    /// The damage dealt, in whole points.
+    pub damage_dealt: u32,
+    pub no_hit_waves: u32,
+    pub elites: u32,
+    pub bosses: u32,
 }
 
 /// What the app and the HUD read of a run each frame ([`status`]).
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct GauntletStatus {
     /// The wave on, from 1.
     pub wave: u32,
@@ -284,14 +465,33 @@ pub struct GauntletStatus {
     pub event: Option<&'static str>,
     /// Ticks since the run's clock started (the match start), held at the run's end.
     pub ticks: u32,
+    /// The score as shown and recorded (`score::total`).
     pub score: u32,
+    // ---- G2
+    /// The open shop, or None.
+    pub shop: Option<ShopView>,
+    /// The chests taken, their drafts still to come.
+    pub chests: u32,
+    /// The chests on the stage.
+    pub drops: u32,
+    /// The relics held, in grant order (`relics::key` names each).
+    pub relics: Vec<RelicId>,
+    /// The enemies of a tier other than Plain (elites, bosses), in the run's order.
+    pub enemies: Vec<EnemyView>,
+    /// This wave's theme's key ([`Theme::key`]), or None.
+    pub theme: Option<&'static str>,
+    /// Second Wind held, unspent.
+    pub second_wind: bool,
+    /// No hit taken this wave yet.
+    pub no_hit: bool,
+    pub stats: EndStats,
 }
 
-fn run(w: &World) -> &GauntletRun {
+pub(crate) fn run(w: &World) -> &GauntletRun {
     w.gauntlet.as_deref().expect("the Gauntlet run")
 }
 
-fn run_mut(w: &mut World) -> &mut GauntletRun {
+pub(crate) fn run_mut(w: &mut World) -> &mut GauntletRun {
     w.gauntlet.as_deref_mut().expect("the Gauntlet run")
 }
 
@@ -348,10 +548,13 @@ pub fn round_end(w: &mut World, f: FighterId) {
         }
         return;
     }
-    let juggled = run(w).player.is_some_and(|p| {
+    let juggle = run(w).player.map_or(0, |p| {
         let a = &w.fighter(p).attackers;
-        a.last_knocked_back == crate::real(w.fighter(f).id) && a.juggle_count >= JUGGLE_AT
+        if a.last_knocked_back == crate::real(w.fighter(f).id) { a.juggle_count } else { 0 }
     });
+    let juggled = juggle >= JUGGLE_AT;
+    let tier = director::tier_of(run(w), f);
+    let at = (w.fighter(f).body.x, w.fighter(f).body.y);
     let r = run_mut(w);
     let Some(i) = r.enemies.iter().position(|&e| e == f) else { return };
     r.enemies.remove(i);
@@ -361,8 +564,13 @@ pub fn round_end(w: &mut World, f: FighterId) {
     }
     r.rung_out += 1;
     let xp = XP_RING_OUT + if juggled { XP_JUGGLE } else { 0 };
+    let xp = apply::scholar(r, xp);
     gain_xp(r, xp);
     apply::pay(r, GOLD_RING_OUT);
+    score::ring_out(r, tier, juggle);
+    apply::on_ring_out(w, f, tier);
+    chest::on_ring_out(w, tier, at);
+    let r = run_mut(w);
     let (snack, player, cleared) = (apply::snack(r), r.player, r.rung_out >= r.quota);
     if let Some(p) = player
         && snack > 0.0
@@ -388,10 +596,14 @@ fn gain_xp(r: &mut GauntletRun, xp: i32) {
 fn wave_clear(w: &mut World) {
     let tick = w.flow.tick;
     if let Some(p) = run(w).player {
-        crate::combat::buffs::apply_healing(w, p, CLEAR_HEAL);
+        let heal = CLEAR_HEAL * apply::heal_mult(run(w));
+        crate::combat::buffs::apply_healing(w, p, heal);
     }
+    events::end(w);
+    apply::on_clear(w);
     let r = run_mut(w);
     apply::pay(r, GOLD_CLEAR);
+    score::wave_clear(r);
     r.phase_at = tick;
     if r.wave >= G1_WAVES {
         r.phase = Phase::Won;
@@ -406,7 +618,7 @@ fn wave_clear(w: &mut World) {
 fn next_beat(w: &mut World) {
     let tick = w.flow.tick;
     if run(w).picks > 0 {
-        open_draft(w);
+        open_draft(w, None);
         return;
     }
     let r = run_mut(w);
@@ -417,12 +629,12 @@ fn next_beat(w: &mut World) {
     r.phase_at = tick;
 }
 
-/// A draft of three cards drawn now (`draft::draw`).
-fn open_draft(w: &mut World) {
+/// A draft of three cards drawn now, of rarity `floor` or above where given (`draft::draw_floor`).
+fn open_draft(w: &mut World, floor: Option<Rarity>) {
     let tick = w.flow.tick;
-    let cards = draft::draw(w);
+    let cards = draft::draw_floor(w, floor);
     let r = run_mut(w);
-    r.draft = Some(Draft { cards, opened: tick });
+    r.draft = Some(Draft { cards, opened: tick, floor });
     r.phase = Phase::Draft;
     r.phase_at = tick;
 }
@@ -444,7 +656,11 @@ pub fn latent(w: &mut World) {
     let r = run(w);
     let since = tick - r.phase_at;
     match r.phase {
-        Phase::Fight => director::spawn_pass(w),
+        Phase::Fight => {
+            director::spawn_pass(w);
+            chest::touch_pass(w);
+            relics::spawn_pass(w);
+        }
         Phase::Clear if since >= director::CLEAR_TICKS => next_beat(w),
         Phase::Draft if !holds(w) && r.draft.as_ref().is_some_and(|d| tick - d.opened >= DRAFT_WAIT) => bot_pick(w),
         Phase::Countdown if since >= director::COUNTDOWN_TICKS => {
@@ -484,6 +700,13 @@ pub fn holds(w: &World) -> bool {
 /// or banish left, a shop's choice with no shop open).
 pub fn choose(w: &mut World, c: Choice) -> bool {
     let Some(r) = w.gauntlet.as_deref() else { return false };
+    if r.phase == Phase::Shop {
+        return match c {
+            Choice::Buy(i) => shop::buy(w, i),
+            Choice::Continue => shop::leave(w),
+            _ => false,
+        };
+    }
     let Some(d) = r.draft.as_ref().filter(|_| r.phase == Phase::Draft) else { return false };
     let card = |i: u8| d.cards.get(usize::from(i)).copied().flatten();
     match c {
@@ -518,9 +741,10 @@ pub fn choose(w: &mut World, c: Choice) -> bool {
     true
 }
 
-/// The open draft's cards drawn again (its opening tick kept: a bot's wait does not start over).
+/// The open draft's cards drawn again, its floor kept (its opening tick kept: a bot's wait does not start over).
 fn redraw(w: &mut World) {
-    let cards = draft::draw(w);
+    let floor = run(w).draft.as_ref().and_then(|d| d.floor);
+    let cards = draft::draw_floor(w, floor);
     if let Some(d) = run_mut(w).draft.as_mut() {
         d.cards = cards;
     }
@@ -538,16 +762,24 @@ fn take(w: &mut World, id: CardId) {
     }
 }
 
-/// The card of the open draft's place as the UI shows it.
+/// A card of the open draft or shop as the UI shows it.
 fn card_view(r: &GauntletRun, id: CardId) -> CardView {
     let row = catalogue::card_of(id).unwrap_or_else(|| panic!("gauntlet: no card {}", id.0));
     let held = r.build.iter().find(|(b, _)| *b == id).map_or(0, |&(_, l)| l);
+    let mut evolves = catalogue::CARDS.iter().filter_map(|c| {
+        let (a, b) = c.parts?;
+        (a == id || b == id).then_some(Evolves { evolution: c.id, with: if a == id { b } else { a } })
+    });
     CardView {
         id,
         level: held.saturating_add(1),
+        max_level: row.max_level,
         rarity: row.rarity,
         cursed: row.rarity == Rarity::Cursed,
         evolution: row.rarity == Rarity::Evolution,
+        tags: row.tags,
+        evolves_with: [evolves.next(), evolves.next()],
+        parts: row.parts,
     }
 }
 
@@ -561,7 +793,17 @@ pub fn status(w: &World) -> Option<GauntletStatus> {
         rerolls: count(r.rerolls),
         banishes: count(r.banishes),
         skip_gold: count(SKIP_GOLD),
+        floor: d.floor,
     });
+    let s = &r.stats;
+    let stats = EndStats {
+        ring_outs: count(s.ring_outs),
+        best_combo: count(s.best_combo),
+        damage_dealt: count(crate::math::to_int32(s.damage_dealt)),
+        no_hit_waves: count(s.no_hit_waves),
+        elites: count(s.elites),
+        bosses: count(s.bosses),
+    };
     Some(GauntletStatus {
         wave: count(r.wave),
         waves: count(G1_WAVES),
@@ -577,7 +819,16 @@ pub fn status(w: &World) -> Option<GauntletStatus> {
         build: r.build.clone(),
         event: r.event.map(Event::key),
         ticks: count(now),
-        score: count(r.score),
+        score: count(score::total(r)),
+        shop: shop::view(r),
+        chests: count(r.chests),
+        drops: u32::try_from(r.drops.len()).unwrap_or(u32::MAX),
+        relics: r.relics.clone(),
+        enemies: r.tiers.iter().map(|&(fighter, tier)| EnemyView { fighter, tier }).collect(),
+        theme: r.theme.map(Theme::key),
+        second_wind: r.second_wind,
+        no_hit: !r.hit,
+        stats,
     })
 }
 

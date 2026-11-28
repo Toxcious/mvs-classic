@@ -17,7 +17,8 @@ use crate::setup::MatchMode;
 use crate::world::World;
 
 use super::classes::{TIERS, Tier};
-use super::{GauntletRun, run, run_mut};
+use super::{EnemyTier, GauntletRun, apply, run, run_mut};
+use crate::fighter::FighterId;
 
 /// One wave of the curve.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -113,6 +114,7 @@ fn spawn_enemy(w: &mut World, row: Row) {
     let f = crowd::spawn_enemy(w, EnemySpawn { character, at, px, reuse, damage: row.damage, level });
     crate::combat::buffs::spawn_buff(w, f, row.tier.class, 0.0, Some(1), Some(f), true, None);
     run_mut(w).enemies.push(f);
+    apply::on_enemy_spawn(w, f, EnemyTier::Plain);
 }
 
 /// A wave's quota and counts at its countdown's start.
@@ -121,4 +123,22 @@ pub fn ready_wave(r: &mut GauntletRun) {
     r.quota = row.quota;
     r.rung_out = 0;
     r.spawned = 0;
+}
+
+// ---- G2 (`docs/gauntlet-plan.md` "G2 shapes"); owner: sim-a
+
+/// A boss's ring-out floor: under this damage it takes little knockback ([`taken_knockback`]).
+// Unverified: the plan's pick, not yet tuned by play.
+pub const BOSS_FLOOR: Real = 120.0;
+
+/// The tier of enemy `f`: its entry in `GauntletRun::tiers`, else Plain.
+pub fn tier_of(r: &GauntletRun, f: FighterId) -> EnemyTier {
+    r.tiers.iter().find(|(e, _)| *e == f).map_or(EnemyTier::Plain, |&(_, t)| t)
+}
+
+/// The share of the knockback enemy `f` takes over the rules' (`seams::taken_knockback`): a boss's under
+/// [`BOSS_FLOOR`] damage; 1 for another fighter.
+pub fn taken_knockback(w: &World, f: FighterId) -> Real {
+    let _ = (w, f);
+    1.0
 }

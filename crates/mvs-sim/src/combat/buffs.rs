@@ -3037,7 +3037,7 @@ pub fn apply_knock_back_multipliers(w: &World, f: FighterId, vx: Real, vy: Real,
     }
     if taken {
         // the port's own Featherweight and Heavyweight (`own_rules`)
-        let k = crate::world::own_rules::taken_knockback(w);
+        let k = crate::world::own_rules::taken_knockback(w, f);
         h *= k;
         v *= k;
     }

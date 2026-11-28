@@ -90,3 +90,19 @@ pub fn draw(w: &mut World) -> [Option<CardId>; 3] {
     }
     cards
 }
+
+// ---- G2 seams (`docs/gauntlet-plan.md` "G2 shapes"); owner: sim-b
+
+/// A draft's three cards of rarity `floor` or above (a chest's, a shop's; None: [`draw`]'s rarities). Today the floor
+/// is not read: [`draw`].
+pub fn draw_floor(w: &mut World, floor: Option<Rarity>) -> [Option<CardId>; 3] {
+    let _ = floor;
+    draw(w)
+}
+
+/// One card of rarity `floor` or above, for a shop's slot: a draw as a draft's place (no card twice in the shop is
+/// the caller's `taken`); None where no card is eligible. Today the floor is not read.
+pub fn draw_card(w: &mut World, floor: Option<Rarity>, taken: &[Option<CardId>]) -> Option<CardId> {
+    let _ = floor;
+    draw_one(w, taken)
+}

@@ -280,13 +280,13 @@ mod tests {
             event: None,
             ticks,
             score: 480,
+            ..Default::default()
         }
     }
 
     fn view() -> DraftView {
-        let c =
-            |id| Some(CardView { id: CardId(id), level: 1, rarity: Rarity::Common, cursed: false, evolution: false });
-        DraftView { cards: [c(1), c(2), c(3)], rerolls: 1, banishes: 1, skip_gold: 10 }
+        let c = |id| Some(CardView { id: CardId(id), level: 1, rarity: Rarity::Common, ..Default::default() });
+        DraftView { cards: [c(1), c(2), c(3)], rerolls: 1, banishes: 1, skip_gold: 10, floor: None }
     }
 
     fn key(key: &'static str) -> MenuInput {

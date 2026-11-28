@@ -10,11 +10,11 @@ use mvs_ui::menu::input::{MenuInput, MenuPad};
 const SIZE: [u32; 2] = [1920, 1080];
 
 fn card(id: u16, rarity: Rarity) -> Option<CardView> {
-    Some(CardView { id: CardId(id), level: 1, rarity, cursed: false, evolution: false })
+    Some(CardView { id: CardId(id), level: 1, rarity, ..Default::default() })
 }
 
 fn view(cards: [Option<CardView>; 3], rerolls: u32, banishes: u32) -> DraftView {
-    DraftView { cards, rerolls, banishes, skip_gold: 10 }
+    DraftView { cards, rerolls, banishes, skip_gold: 10, floor: None }
 }
 
 fn three() -> DraftView {

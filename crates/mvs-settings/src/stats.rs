@@ -107,6 +107,31 @@ pub struct WavesRecord {
     pub ring_outs_100_cleared: u32,
 }
 
+/// (the port's own) The Gauntlet mode's local records: per character key, its best run and its runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatsGauntlet {
+    /// By the character's key (the roster's port key), in the file's order.
+    pub fighters: IndexMap<String, GauntletRecord>,
+}
+
+/// One fighter's Gauntlet records.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GauntletRecord {
+    /// The best score of a run (0: none yet).
+    pub best_score: u32,
+    /// The furthest wave a run reached (0: none yet).
+    pub best_wave: u32,
+    /// The runs won (the last wave cleared) and the runs played.
+    pub clears: u32,
+    pub runs: u32,
+    /// The fastest won run, in sim ticks (None: none won).
+    pub fastest_clear_ticks: Option<u32>,
+    /// The best score's build: its cards in pick order, each as `[card id, level]` (`mvs_sim::modes::gauntlet::
+    /// catalogue::CardId`, stable).
+    pub best_build: Vec<(u16, u8)>,
+}
+
 /// The file's data.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StatsData {
@@ -123,6 +148,9 @@ pub struct StatsData {
     /// The local Waves records (a file written before them has none: empty).
     #[serde(default)]
     pub waves: StatsWaves,
+    /// The local Gauntlet records (a file written before them has none: empty).
+    #[serde(default)]
+    pub gauntlet: StatsGauntlet,
 }
 
 impl Default for StatsData {
@@ -136,6 +164,7 @@ impl Default for StatsData {
             tutorial: StatsTutorial::default(),
             toasts: TOASTS_START,
             waves: StatsWaves::default(),
+            gauntlet: StatsGauntlet::default(),
         }
     }
 }
@@ -204,6 +233,10 @@ const TUTORIAL_KEYS_MAX: usize = 64;
 // (the port's own caps) the fighters a Waves record keeps, and its counts: a run's ticks fit a u32
 const WAVES_FIGHTERS_MAX: usize = 256;
 const WAVES_COUNT_MAX: f64 = u32::MAX as f64;
+// (the port's own caps) the fighters a Gauntlet record keeps and the cards of its build (a run's build holds some
+// 20); its counts are the Waves record's
+const GAUNTLET_FIGHTERS_MAX: usize = 256;
+const GAUNTLET_BUILD_MAX: usize = 64;
 /// JavaScript's Number.MAX_SAFE_INTEGER.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
@@ -500,6 +533,47 @@ fn read_waves_record(v: &Value) -> Option<WavesRecord> {
     })
 }
 
+/// A Gauntlet record as the file has it: None when it is not one; a fighter whose key is too long or whose entry
+/// does not read is dropped, each count capped at WAVES_COUNT_MAX, a build past GAUNTLET_BUILD_MAX cards cut there.
+pub fn read_gauntlet(v: &Value) -> Option<StatsGauntlet> {
+    read_gauntlet_in(v, None)
+}
+
+/// `read_gauntlet` with the fighters' keys in the order the file gave them (None: the Value's).
+fn read_gauntlet_in(v: &Value, order: Option<&[String]>) -> Option<StatsGauntlet> {
+    let o = obj(v)?;
+    let fighters_in = obj(o.get("fighters")?)?;
+    let mut fighters = IndexMap::new();
+    for (k, r) in in_order(fighters_in, order).take(GAUNTLET_FIGHTERS_MAX) {
+        if let (true, Some(r)) = (k.encode_utf16().count() <= SLUG_MAX, read_gauntlet_record(r)) {
+            fighters.insert(k.clone(), r);
+        }
+    }
+    Some(StatsGauntlet { fighters })
+}
+
+fn read_gauntlet_record(v: &Value) -> Option<GauntletRecord> {
+    let o = obj(v)?;
+    let count = |k: &str| o.get(k).and_then(|n| capped(n, WAVES_COUNT_MAX)).map(|n| n as u32);
+    let ticks = match o.get("fastestClearTicks") {
+        None | Some(Value::Null) => None,
+        Some(n) => Some(capped(n, WAVES_COUNT_MAX)? as u32),
+    };
+    let card = |c: &Value| -> Option<(u16, u8)> {
+        let [id, level] = c.as_array()?.as_slice() else { return None };
+        Some((int(id, f64::from(u16::MAX)).filter(|n| *n >= 0.0)? as u16, capped(level, f64::from(u8::MAX))? as u8))
+    };
+    let build = o.get("bestBuild")?.as_array()?;
+    Some(GauntletRecord {
+        best_score: count("bestScore")?,
+        best_wave: count("bestWave")?,
+        clears: count("clears")?,
+        runs: count("runs")?,
+        fastest_clear_ticks: ticks,
+        best_build: build.iter().take(GAUNTLET_BUILD_MAX).map(card).collect::<Option<Vec<_>>>()?,
+    })
+}
+
 /// The file's toasts: a whole number from 0 (no maximum but SUM_MAX's); none, or one that is not a whole number,
 /// TOASTS_START.
 fn read_toasts(v: Option<&Value>) -> u64 {
@@ -519,8 +593,11 @@ struct KeyOrder {
     tutorial: Option<TutorialOrder>,
     #[serde(default)]
     waves: Option<WavesOrder>,
+    #[serde(default)]
+    gauntlet: Option<WavesOrder>,
 }
 
+/// A record by fighter's keys in the file's order (Waves, Gauntlet).
 #[derive(Debug, Deserialize)]
 struct WavesOrder {
     fighters: IndexMap<String, serde::de::IgnoredAny>,
@@ -590,6 +667,7 @@ fn read_data_in(v: &Value, order: &KeyOrder) -> Option<StatsData> {
     let stars_order = order.arcade.as_ref().map(|a| js_order(a.stars.keys()));
     let done_order = order.tutorial.as_ref().map(|t| js_order(t.done.keys()));
     let waves_order = order.waves.as_ref().map(|w| w.fighters.keys().cloned().collect::<Vec<_>>());
+    let gauntlet_order = order.gauntlet.as_ref().map(|g| g.fighters.keys().cloned().collect::<Vec<_>>());
     Some(StatsData {
         totals,
         trackers,
@@ -598,6 +676,7 @@ fn read_data_in(v: &Value, order: &KeyOrder) -> Option<StatsData> {
         tutorial: o.get("tutorial").and_then(|t| read_tutorial_in(t, done_order.as_deref())).unwrap_or_default(),
         toasts: read_toasts(o.get("toasts")),
         waves: o.get("waves").and_then(|w| read_waves_in(w, waves_order.as_deref())).unwrap_or_default(),
+        gauntlet: o.get("gauntlet").and_then(|g| read_gauntlet_in(g, gauntlet_order.as_deref())).unwrap_or_default(),
     })
 }
 
@@ -866,6 +945,26 @@ impl StatsFile {
         self.load();
         if let Some(d) = self.data.as_mut() {
             d.waves = w;
+        }
+        self.try_save();
+        true
+    }
+
+    /// The local Gauntlet records.
+    pub fn gauntlet(&mut self) -> StatsGauntlet {
+        self.data().gauntlet.clone()
+    }
+
+    /// Replaces the Gauntlet records (at a run's end); false when they are not one (a key past SLUG_MAX is dropped).
+    /// A save that fails keeps them in memory.
+    pub fn set_gauntlet(&mut self, v: StatsGauntlet) -> bool {
+        let order: Vec<String> = v.fighters.keys().cloned().collect();
+        let Some(g) = serde_json::to_value(&v).ok().as_ref().and_then(|g| read_gauntlet_in(g, Some(&order))) else {
+            return false;
+        };
+        self.load();
+        if let Some(d) = self.data.as_mut() {
+            d.gauntlet = g;
         }
         self.try_save();
         true
@@ -1291,6 +1390,45 @@ mod tests {
         let mut v = serde_json::to_value(&w).unwrap();
         v["fighters"]["finn"]["endlessRuns"] = serde_json::json!(-1);
         let r = read_waves(&v).unwrap();
+        assert!(r.fighters.contains_key("shaggy") && !r.fighters.contains_key("finn"));
+    }
+
+    #[test]
+    fn gauntlet_record() {
+        let dir = Dir::new();
+        let mut a = StatsFile::open(&dir.0);
+        assert!(a.gauntlet().fighters.is_empty());
+        let rec = GauntletRecord {
+            best_score: 12_480,
+            best_wave: 20,
+            clears: 1,
+            runs: 4,
+            fastest_clear_ticks: Some(90_000),
+            best_build: vec![(1, 3), (49, 2), (101, 1)],
+        };
+        let fell = GauntletRecord { best_score: 300, best_wave: 3, runs: 1, ..GauntletRecord::default() };
+        let g = StatsGauntlet { fighters: IndexMap::from([("shaggy".to_string(), rec), ("finn".to_string(), fell)]) };
+        assert!(a.set_gauntlet(g.clone()));
+        push(&mut a, record("m1", "me"), "me");
+        let b = StatsFile::open(&dir.0).gauntlet();
+        assert_eq!(b, g);
+        assert_eq!(b.fighters.keys().collect::<Vec<_>>(), ["shaggy", "finn"]);
+        assert_eq!(StatsFile::open(&dir.0).data().records.len(), 1);
+        // the names in the file
+        let v = serde_json::to_value(&g).unwrap();
+        assert_eq!(v["fighters"]["shaggy"]["fastestClearTicks"], 90_000);
+        assert_eq!(v["fighters"]["shaggy"]["bestBuild"], serde_json::json!([[1, 3], [49, 2], [101, 1]]));
+        assert_eq!(v["fighters"]["finn"]["fastestClearTicks"], Value::Null);
+        assert_eq!(v["fighters"]["finn"]["bestWave"], 3);
+        // a file written before the record reads with an empty one, the rest as it was
+        let mut v = serde_json::to_value(StatsData { toasts: 9, ..StatsData::default() }).unwrap();
+        v.as_object_mut().unwrap().remove("gauntlet");
+        let d = read_data(&v).unwrap();
+        assert!(d.gauntlet.fighters.is_empty() && d.toasts == 9);
+        // an entry that does not read is dropped, the others kept
+        let mut v = serde_json::to_value(&g).unwrap();
+        v["fighters"]["finn"]["bestBuild"] = serde_json::json!([[1, -2]]);
+        let r = read_gauntlet(&v).unwrap();
         assert!(r.fighters.contains_key("shaggy") && !r.fighters.contains_key("finn"));
     }
 

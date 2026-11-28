@@ -449,7 +449,7 @@ impl Dec for BotHasEvade {
             return false;
         }
         crate::fighter::grounded(cx.w, f)
-            || crate::real(cx.w.fighter(f).air.air_evades) < crate::world::own_rules::air_evade_max(cx.w)
+            || crate::real(cx.w.fighter(f).air.air_evades) < crate::world::own_rules::air_evade_max(cx.w, f)
     }
 }
 

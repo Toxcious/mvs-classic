@@ -12,7 +12,7 @@ use crate::world::World;
 use super::catalogue::CardId;
 use super::classes;
 use super::draft::level_of;
-use super::{GauntletRun, run};
+use super::{EnemyTier, GauntletRun, run};
 
 /// The cards a draft draws from: the catalogue's cards built so far (the rest add attacks' rules, bosses' drops or
 /// the shop, which are not built).
@@ -34,6 +34,8 @@ pub const VAMPIRES_KISS: CardId = CardId(49);
 pub const RING_OUT_SNACK: CardId = CardId(50);
 pub const BOUNTY_HUNTER: CardId = CardId(53);
 pub const PIE_TIN: CardId = CardId(58);
+pub const LUCKY: CardId = CardId(55);
+pub const SCHOLAR: CardId = CardId(54);
 
 /// Whether card `id` is in the run's pool.
 pub fn in_pool(id: CardId) -> bool {
@@ -107,4 +109,40 @@ pub fn wave_start(w: &mut World) {
     if level_of(r, PIE_TIN) > 0 {
         crate::world::items::spawn_and_equip_item(w, p, name!("Item_Pie_C"));
     }
+}
+
+// ---- G2 seams the flow calls (`docs/gauntlet-plan.md` "G2 shapes"); owner: sim-b
+
+/// An enemy `enemy` of `tier` rung out in a Fight (its quota, XP and gold counted): the cards that act on a ring-out
+/// (Ability Frenzy, Momentum, Giant Growth, Send-Off's burst ...).
+pub fn on_ring_out(w: &mut World, enemy: FighterId, tier: EnemyTier) {
+    let _ = (w, enemy, tier);
+}
+
+/// A wave's clear (behind its heal): the cards that act on one.
+pub fn on_clear(w: &mut World) {
+    let _ = w;
+}
+
+/// Enemy `enemy` of `tier` spawned (its tier's class given): the cards that act on the enemies (Bounty Board's
+/// Double Damage).
+pub fn on_enemy_spawn(w: &mut World, enemy: FighterId, tier: EnemyTier) {
+    let _ = (w, enemy, tier);
+}
+
+/// `xp` earned, Scholar's share more (in hundredths kept in `GauntletRun::xp_part`, as `pay`'s gold): the XP to gain.
+pub fn scholar(r: &mut GauntletRun, xp: i32) -> i32 {
+    let _ = r;
+    xp
+}
+
+/// The share of a heal the player gets (Blood Price's half): the flow's heals (a clear's, the shop's) take it.
+pub fn heal_mult(r: &GauntletRun) -> Real {
+    let _ = r;
+    1.0
+}
+
+/// Lucky's level: the draft's rarity weights move up by it, and a chest's chance (`chest::on_ring_out`) rises.
+pub fn luck(r: &GauntletRun) -> u8 {
+    level_of(r, LUCKY)
 }

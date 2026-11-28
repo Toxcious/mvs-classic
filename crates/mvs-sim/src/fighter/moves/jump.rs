@@ -284,7 +284,7 @@ pub fn do_jump(w: &mut World, f: FighterId, air: bool) {
     fi.fast_fall.ff_triggered = false;
     fi.jump.last_jump_time = fi.clock.time;
     // (the port's own Moon Jump: the speed and the height, `own_rules`)
-    let moon = crate::world::own_rules::on(w, crate::world::own_rules::Rule::MoonJump);
+    let moon = crate::world::own_rules::moon_jump(w, f);
     let stroke = crate::world::own_rules::stroke_share(w, f, air); // (the port's own Flood: a swim stroke)
     let v = jump_velocity(w, f)
         * (if ff { 1.05 } else { 1.0 })
