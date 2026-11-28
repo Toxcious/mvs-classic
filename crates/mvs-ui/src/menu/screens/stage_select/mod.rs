@@ -109,6 +109,9 @@ pub struct StageSelect {
     /// Weathers taken as not taken by any stage (a test's).
     shut: Vec<Weather>,
     root: WidgetId,
+    /// The layers under the screen (the opener's and the menus' screens) faded out while the live stage shows, each
+    /// with its own opacity to give back (`fade_under`).
+    under: Vec<(WidgetId, f64)>,
 }
 
 impl StageSelect {
@@ -465,7 +468,38 @@ impl StageSelect {
             return;
         };
         m.live(live, now);
+        let shows = m.live_at(now);
         m.place(cx, ui, b, now);
+        self.fade_under(cx, shows);
+    }
+
+    /// The layers under the screen faded as the live stage (`shows`, 0 to 1) comes in: the live stage draws behind
+    /// every layer, so the opener's screen would hide it; their opacities given back once it is gone.
+    fn fade_under(&mut self, cx: &mut Cx<'_>, shows: f64) {
+        if shows <= 0.0 {
+            self.give_back_under(cx);
+            return;
+        }
+        if self.under.is_empty() {
+            let t = cx.view.tree();
+            self.under = cx.view.layers_under(cx.w).into_iter().map(|w| (w, t.widget(w).opacity)).collect();
+        }
+        let t = cx.view.tree_mut();
+        for &(w, own) in &self.under {
+            if t.alive(w) {
+                t.widget_mut(w).opacity = own * (1.0 - shows);
+            }
+        }
+    }
+
+    /// The faded layers' own opacities given back.
+    fn give_back_under(&mut self, cx: &mut Cx<'_>) {
+        let t = cx.view.tree_mut();
+        for (w, own) in self.under.drain(..) {
+            if t.alive(w) {
+                t.widget_mut(w).opacity = own;
+            }
+        }
     }
 
     fn update_context(&mut self, cx: &mut Cx<'_>, ctx: &str) {
@@ -548,6 +582,7 @@ impl Controller for StageSelect {
             m.navigation_start.remove(&ctx);
         }
         cx.view.release_pictures(PICTURES);
+        self.give_back_under(cx);
         if self.spec.backdrop && self.asked.is_some() {
             cx.scene(SceneCmd::Backdrop(None));
             self.asked = None;

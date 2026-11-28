@@ -95,7 +95,11 @@
     "M011_Sword_A_4",
     "M011_Sticker_A_11",
     "M011_Sticker_A_5",
-    "M011_Sticker_A_6"
+    "M011_Sticker_A_6",
+    "M011_Gems_SkelMesh_10",
+    "PS_M011_GemGlow_2",
+    "M011_HandShip_SkelMesh_2",
+    "CloudHand_Wrist"
   ],
   "pieces": [
     {
@@ -175,9 +179,9 @@
       "instance": "M010_Barn_A_01",
       "name": "Barn",
       "loc": [
-        -1300,
+        -1260,
         1950,
-        -460
+        -250
       ],
       "scale": [
         0.58,
@@ -191,9 +195,9 @@
       "instance": "M010_Apartments_A_01",
       "name": "Apartments",
       "loc": [
-        -1100,
+        -655,
         300,
-        -100
+        -78
       ],
       "scale": [
         0.68,
@@ -390,12 +394,12 @@
       "center": [
         0,
         -1200,
-        -700
+        -1060
       ],
       "halfExtent": [
         500,
         800,
-        100
+        460
       ],
       "flags": 2043,
       "profile": "Floor"

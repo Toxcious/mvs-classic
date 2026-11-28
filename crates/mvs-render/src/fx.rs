@@ -346,6 +346,9 @@ pub struct Fx {
     pub components: crate::cmesh::ComponentMeshes,
     /// The camera's root as the last frame placed it (the caller sets it before each `step`; None: no camera).
     pub camera: Option<CameraRoot>,
+    /// (the port's own) The match's map lies under snow (`Layout.snowy`): a fighter landing or dashing on it kicks
+    /// up a puff of snow (`snow_puff`). Set by the caller before the first step.
+    pub snowy: bool,
     meshes: Arc<Pack>,
     /// The fighter and material kinds, for the characters' draws a module's component meshes take materials from.
     fighter_pack: Arc<Pack>,
@@ -405,6 +408,13 @@ impl std::fmt::Debug for Fx {
     }
 }
 
+/// (the port's own) A snow puff's system and its scale (`Fx::snow_puff`): the build's ice impact (Superman's), whose
+/// white clouds read as snow kicked up.
+const SNOW_PUFF: &str = "P_Impact_Ice";
+const SNOW_PUFF_SCALE: f64 = 0.55;
+/// How far (cm) over a pond's water its ice reaches: feet as low over the water stand on the ice (no snow puff).
+const SNOW_PUFF_ICE_ROOM: f64 = 40.0;
+
 /// The DI visual's trail emitter.
 const DI_TRAIL_EMITTER: usize = 1;
 
@@ -441,6 +451,7 @@ impl Fx {
             sounds: Vec::new(),
             components: crate::cmesh::ComponentMeshes::default(),
             camera: None,
+            snowy: false,
             meshes: store.kind("mesh")?,
             fighter_pack: store.kind("fighter")?,
             material_pack: store.kind("material")?,
@@ -1445,6 +1456,10 @@ impl Fx {
                 let sign = if facing(w, fid) < 0.0 { -1.0 } else { 1.0 };
                 let team = self.team(fighter);
                 self.spawn_follow(w, "PS_EvadeConfirm", Follow::Evade { id: fighter, sign }, 1.0, &[("Team", team)]);
+                if mvs_sim::fighter::grounded(w, fid) {
+                    let b = &w.fighter(fid).body;
+                    self.snow_puff(w, f64::from(b.x), f64::from(b.y - cap_half(w, fid)));
+                }
             }
             Event::ProjectileDeath { cls, fighter, vfx, x, y, ox, rot, scale, .. } => {
                 // (an emitter of the class's own graph that its rule draws)
@@ -1948,6 +1963,7 @@ impl Fx {
             // VFX_SFX_Land: PS_JumpLand at the capsule bottom, scale 1.7.
             MoveFxKind::Land => {
                 self.player.spawn("PS_JumpLand", [0.0, -x, y - f64::from(ch)], [0.0; 3], [1.7; 3], &[]);
+                self.snow_puff(w, x, y - f64::from(ch));
             }
             // SFX_FastFall: on the mesh at (0, 0, 125), scale 1.5 x the mesh's.
             MoveFxKind::FastFall => {
@@ -1983,6 +1999,21 @@ impl Fx {
                 }
             }
         }
+    }
+
+    /// (the port's own) A puff of snow at the feet (`x`, `feet`) of a fighter landing or dashing (a grounded
+    /// evade) on a snowy map (`snowy`): none on a pond's ice, whole or broken, which no snow covers.
+    fn snow_puff(&mut self, w: &World, x: f64, feet: f64) {
+        if !self.snowy {
+            return;
+        }
+        if let Some(water) = mvs_sim::world::own_rules::water_at(w, 0.0)
+            && (f64::from(water.left)..=f64::from(water.right)).contains(&x)
+            && feet <= f64::from(water.level) + SNOW_PUFF_ICE_ROOM
+        {
+            return;
+        }
+        self.player.spawn(SNOW_PUFF, [0.0, -x, feet], [0.0; 3], [SNOW_PUFF_SCALE; 3], &[]);
     }
 
     fn end_notify(&mut self, id: i32, n: NotifyRef) {

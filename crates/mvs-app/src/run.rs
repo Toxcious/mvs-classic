@@ -992,6 +992,7 @@ impl MatchLoop {
             fx.set_local(me, playing_online);
             fx.team_skins = sh.settings.ui.world_use_team_colored_skins;
         }
+        fx.snowy = layout.as_ref().is_some_and(|l| l.snowy);
         laps.lap("fx");
         // The level's Emitter actors on the particle player, before the first step.
         if !level_kept && !fx_made {

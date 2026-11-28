@@ -736,3 +736,224 @@ fn hazards_off_and_before_go_none_of_them() {
         assert!(w.flow.tick < 1200, "no GO");
     }
 }
+
+// ---- the bots on the winter hazards (`mvs_sim::ai::winter`, `ai::sea`)
+
+/// What a sweep's bot did over its match: live ticks standing on the cracked ice, swimming, and standing under an
+/// icicle's tell or fall.
+#[derive(Clone, Copy, Debug, Default)]
+struct Shun {
+    cracked: u32,
+    wet: u32,
+    under: u32,
+}
+
+/// `f` stands under an icicle shaking or falling over its feet (within the icicle's half width and its radius).
+fn under_an_icicle(w: &World, f: FighterId) -> bool {
+    let b = &w.fighter(f).body;
+    let feet = b.y - mvs_sim::fighter::body::cap_half(w, f);
+    let reach = winter::ICICLE_HALF + mvs_sim::fighter::body::cap_radius(w, f);
+    mvs_sim::fighter::grounded(w, f)
+        && winter::icicles_at(w, 0.0).iter().any(|c| {
+            let over = match c.state {
+                IcicleState::Shaking { .. } => c.root > feet,
+                IcicleState::Falling { tip } => tip > feet,
+                _ => false,
+            };
+            over && (b.x - c.x).abs() < reach
+        })
+}
+
+/// The sweep's rules: a custom game's own (three knockouts to win in seven minutes, as Arcade's).
+const SWEEP_RULES: Rules = Rules { knockouts_to_win: 3.0, duration: 420.0, stocks: false };
+
+/// The most ticks a sweep's bot may swim over its match.
+const MOST_WET: u32 = 1200;
+
+/// A sweep's match at its end: whether a side reached its knockouts (not the clock), the tick, each bot's knockouts
+/// and its `Shun`, and the live ticks the ice lay cracked.
+struct Swept {
+    by_kos: bool,
+    tick: i32,
+    kos: Vec<i32>,
+    shun: Vec<Shun>,
+    cracked_ticks: u32,
+}
+
+/// Plays a bot match of `seed` (the World's; the bots' seeds are made from it) to its end.
+fn sweep_match(cast: &[&str], style: TeamStyle, seed: i32) -> Option<Swept> {
+    let s = MatchSetup { rules: Some(SWEEP_RULES), ..setup(cast, style, true, true) };
+    let data = data(cast)?;
+    let mut w = World::new(data.clone(), seed, &s).expect("binds");
+    w.bot_trees = Some(Arc::new(data.bot_trees.clone()));
+    let trees = w.bot_trees.clone().expect("the bots' trees");
+    let base = seed * 10;
+    let mut bots: Vec<BtBot> =
+        (0..cast.len()).map(|i| BtBot::match_bot(base + i32::try_from(i).unwrap(), &trees, 3)).collect();
+    let mut shun = vec![Shun::default(); cast.len()];
+    let mut cracked_ticks = 0;
+    #[allow(clippy::cast_possible_truncation, reason = "a whole number of seconds")]
+    let clock = SWEEP_RULES.duration as i32 * 60;
+    for _ in 0..clock + 3000 {
+        let players = w.players.clone();
+        let ins: Vec<_> = bots.iter_mut().zip(&players).map(|(b, &f)| b.think(&mut w, f)).collect();
+        w.step(&ins);
+        w.events.clear();
+        let cracked = winter::pond_ice_at(&w, 0.0).filter(|p| p.cracks >= 1 && p.refreeze.is_none());
+        cracked_ticks += u32::from(cracked.is_some() && w.flow.match_started);
+        for (k, &f) in players.iter().enumerate() {
+            if w.fighter(f).life.dead > 0.0 || !w.flow.match_started {
+                continue;
+            }
+            let b = &w.fighter(f).body;
+            let feet = b.y - mvs_sim::fighter::body::cap_half(&w, f);
+            if let Some(p) = cracked
+                && mvs_sim::fighter::grounded(&w, f)
+                && b.x >= p.left
+                && b.x <= p.right
+                && (feet - p.top).abs() < 8.0
+            {
+                shun[k].cracked += 1;
+            }
+            shun[k].wet += u32::from(own_rules::swimming(&w, f));
+            shun[k].under += u32::from(under_an_icicle(&w, f));
+        }
+        if w.flow.match_over {
+            let by_kos = w.flow.tick < w.flow.match_start_tick + clock;
+            let kos = w.players.iter().map(|&f| w.fighter(f).stats.kos).collect();
+            return Some(Swept { by_kos, tick: w.flow.tick, kos, shun, cracked_ticks });
+        }
+    }
+    panic!("{style:?} seed {seed}: the match did not end");
+}
+
+/// A sweep of Hard bot matches with hazards on at a custom game's rules (two 1v1s, a 2v2 and a Free For All of four,
+/// three seeds each): at least half of the 1v1s and 2v2s end by knockouts, not by the clock, and every Free For All
+/// (which plays to its clock) has its knockouts: the bots still fight with the steering on. No bot swims for long.
+/// Each match prints its end and its bots' ticks; the sweep its sums and the share of the ticks the ice lay cracked
+/// that the bots stood on it.
+#[test]
+fn a_sweep_of_bot_matches_ends_by_knockouts() {
+    let (mut by_kos, mut n, mut all_kos) = (0, 0, 0);
+    let mut sum = Shun::default();
+    let mut cracked_ticks = 0;
+    for (cast, style) in [
+        (&["shaggy", "superman"][..], TeamStyle::OneVsOne),
+        (&["bugs", "taz"][..], TeamStyle::OneVsOne),
+        (&["bugs", "shaggy", "superman", "taz"][..], TeamStyle::TwoVsTwo),
+        (&["bugs", "shaggy", "superman", "taz"][..], TeamStyle::FreeForAll),
+    ] {
+        for seed in [57, 58, 59] {
+            let Some(m) = sweep_match(cast, style, seed) else { return };
+            eprintln!(
+                "{style:?} {cast:?} seed {seed}: by kos {} at tick {}, kos {:?}, {:?}",
+                m.by_kos, m.tick, m.kos, m.shun
+            );
+            let kos = m.kos.iter().sum::<i32>();
+            if style == TeamStyle::FreeForAll {
+                assert!(kos >= 6, "{style:?} seed {seed}: {kos} knockouts");
+            } else {
+                by_kos += u32::from(m.by_kos);
+                n += 1;
+            }
+            all_kos += kos;
+            cracked_ticks += m.cracked_ticks * u32::try_from(cast.len()).unwrap();
+            for b in &m.shun {
+                assert!(b.wet <= MOST_WET, "{style:?} seed {seed}: swam {} ticks", b.wet);
+                (sum.cracked, sum.wet, sum.under) = (sum.cracked + b.cracked, sum.wet + b.wet, sum.under + b.under);
+            }
+        }
+    }
+    eprintln!(
+        "{by_kos} of {n} 1v1s and 2v2s by knockouts, {all_kos} knockouts; ticks under an icicle {}, swimming {}, on \
+         the cracked ice {} ({:.3} of the bots' ticks while it lay cracked)",
+        sum.under,
+        sum.wet,
+        sum.cracked,
+        f64::from(sum.cracked) / f64::from(cracked_ticks.max(1)),
+    );
+    assert!(by_kos * 2 >= n, "only {by_kos} of {n} 1v1s and 2v2s ended by knockouts");
+}
+
+/// A bot standing idle on the cracked ice walks off it the nearer way, one chasing over it is let be, and none fast
+/// falls onto it; the square's far edge (no water past it) stops nobody; one under a shaking icicle steps out from under
+/// it to the side with ground and one walking toward it stops short; with the ice whole the input is left alone.
+#[test]
+fn a_bot_keeps_off_the_cracked_ice_and_from_under_an_icicle() {
+    let cast = ["shaggy", "superman"];
+    let s = setup_h(&cast, TeamStyle::OneVsOne, false, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let f: FighterId = w.players[0];
+    let g: FighterId = w.players[1];
+    let half = mvs_sim::fighter::body::cap_half(&w, f);
+    let sq = square(&w);
+    let ice = sim_box(solid(&w, "PondIce"));
+    let steer = |w: &World, i: &mut InputState| {
+        mvs_sim::ai::sea::steer(w, f, i);
+        mvs_sim::ai::winter::steer(w, f, i);
+    };
+    put(&mut w, g, -1000.0, sq.3 + half + 2.0);
+    // (whole: left alone; then one fast fall cracks it)
+    let near_right = ice.1 - 300.0;
+    drop_on_ice(&mut w, f, near_right, 20.0, false);
+    for _ in 0..10 {
+        idle(&mut w);
+    }
+    assert!(mvs_sim::fighter::grounded(&w, f), "stands on the ice");
+    let mut i = InputState { x: -1.0, ..InputState::default() };
+    steer(&w, &mut i);
+    assert_eq!(i.x, -1.0, "the whole ice: left alone");
+    drop_on_ice(&mut w, f, near_right, 900.0, true);
+    assert!(winter::pond_ice_at(&w, 0.0).is_some_and(|p| p.cracks == 1), "cracked");
+    for _ in 0..10 {
+        idle(&mut w);
+    }
+    let mut i = InputState::default();
+    steer(&w, &mut i);
+    assert_eq!(i.x, 1.0, "walks off to the bank, the nearer end");
+    let mut chase = InputState { x: -1.0, ..InputState::default() };
+    steer(&w, &mut chase);
+    assert_eq!(chase.x, -1.0, "a chase over it is left alone");
+    let mut atk = InputState { attack: true, ..InputState::default() };
+    steer(&w, &mut atk);
+    assert_eq!(atk.x, 0.0, "an attack's tick is left alone");
+    // (over it in the air: no fast fall)
+    put(&mut w, f, near_right, ice.3 + half + 300.0);
+    mvs_sim::fighter::set_grounded(&mut w, f, false);
+    let mut down = InputState { y: -1.0, ..InputState::default() };
+    steer(&w, &mut down);
+    assert_eq!(down.y, 0.0, "fast falls onto the cracked ice");
+    // (the square's far left edge has no water past it: walking off it is left alone)
+    put(&mut w, f, sq.0 + 60.0, sq.3 + half + 2.0);
+    for _ in 0..10 {
+        idle(&mut w);
+    }
+    let mut i = InputState { x: -1.0, ..InputState::default() };
+    steer(&w, &mut i);
+    assert_eq!(i.x, -1.0, "no water past the square's left edge");
+
+    // (an icicle's tell: the bot under it steps out, one walking toward it stops)
+    let k = loop {
+        put(&mut w, f, -1000.0, sq.3 + half + 2.0);
+        idle(&mut w);
+        let shaking = winter::icicles_at(&w, 0.0).iter().position(|c| matches!(c.state, IcicleState::Shaking { .. }));
+        if let Some(k) = shaking {
+            break k;
+        }
+        assert!(w.flow.tick < 4000, "no icicle shook");
+    };
+    let c = winter::icicles_at(&w, 0.0)[k];
+    put(&mut w, f, c.x + 5.0, sq.3 + half + 2.0);
+    idle(&mut w);
+    let mut i = InputState::default();
+    steer(&w, &mut i);
+    assert_eq!(i.x, 1.0, "steps out to the nearer side");
+    put(&mut w, f, c.x - 120.0, sq.3 + half + 2.0);
+    idle(&mut w);
+    let mut i = InputState { x: 1.0, ..InputState::default() };
+    steer(&w, &mut i);
+    assert_eq!(i.x, 0.0, "walks in under it");
+    let mut away = InputState { x: -1.0, ..InputState::default() };
+    steer(&w, &mut away);
+    assert_eq!(away.x, -1.0, "walking away is left alone");
+}

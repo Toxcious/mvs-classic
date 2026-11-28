@@ -953,6 +953,14 @@ impl MenuView {
         (self.tree.in_use(), self.tree.births())
     }
 
+    /// (the port's own) The roots of the viewport's layers painted under the one that holds `w`, bottom first (none
+    /// when `w` is on no layer).
+    pub fn layers_under(&self, w: WidgetId) -> Vec<WidgetId> {
+        let root = self.tree.top(w);
+        let Some(k) = self.layers.iter().position(|l| l.w == root) else { return Vec::new() };
+        self.layers[..k].iter().map(|l| l.w).collect()
+    }
+
     /// The root of `w` is a layer, a world widget or a target (a freed widget is on none).
     pub fn in_viewport(&self, w: WidgetId) -> bool {
         if !self.tree.alive(w) {

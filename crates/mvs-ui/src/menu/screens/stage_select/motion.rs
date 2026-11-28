@@ -166,6 +166,11 @@ impl Motion {
         self.live.go(if on { 1.0 } else { 0.0 }, now);
     }
 
+    /// How far the live stage has come in at `now` (0: the pictures, 1: the live stage).
+    pub fn live_at(&self, now: f64) -> f64 {
+        self.live.at(now).clamp(0.0, 1.0)
+    }
+
     /// The weather `k`'s mark shown or not.
     pub fn mark(&mut self, k: usize, on: bool, now: f64) {
         if let Some(m) = self.marks.get_mut(k) {

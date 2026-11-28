@@ -337,7 +337,8 @@ impl BtBot {
     /// `think(me, world)`: the controller's tick (the BTComponent's): the pawn's input of its next frame. The app
     /// calls it for a player bot before the frame's step; a minion's runs in the step (`world::pawns`). An Expert
     /// bot's tree thinks as Hard's and its look-ahead may give another input (`ai::expert`). On a stage with a sea
-    /// the input keeps out of deep water (`ai::sea`, the port's own).
+    /// the input keeps out of deep water (`ai::sea`, the port's own), and on a stage with winter hazards off the
+    /// cracked ice and from under a falling icicle (`ai::winter`, the port's own).
     pub fn think(&mut self, w: &mut World, me: FighterId) -> InputState {
         let mut i = match self.expert.take() {
             None => self.think_tree(w, me),
@@ -348,6 +349,7 @@ impl BtBot {
             }
         };
         crate::ai::sea::steer(w, me, &mut i);
+        crate::ai::winter::steer(w, me, &mut i);
         i
     }
 

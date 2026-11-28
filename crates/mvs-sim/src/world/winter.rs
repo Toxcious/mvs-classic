@@ -506,7 +506,7 @@ fn next_crossing(seed: u32, s: &mut SleighRun, from: i32) {
 
 /// The highest top (sim y) at `x` at or under `y`: the main floor, a floor solid that is on, a pass-through
 /// platform; None over none.
-fn top_under(w: &World, x: Real, y: Real) -> Option<Real> {
+pub(crate) fn top_under(w: &World, x: Real, y: Real) -> Option<Real> {
     let mut best: Option<Real> = None;
     let mut take = |l: Real, r: Real, top: Real| {
         if x >= l && x <= r && top <= y && best.is_none_or(|b| top > b) {

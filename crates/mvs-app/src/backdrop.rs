@@ -471,7 +471,8 @@ impl BackdropHost {
             let seed = self.switch.seed();
             let kind = if ask.effects { mvs_ui::menu::weather::resolve(pick, &s.key, seed) } else { None };
             let on = kind.map(|k| (k, seed, s.key.clone()));
-            if on != w.on {
+            // The first answer is worked out even when it is none, so a stage with no weather is ready too.
+            if on != w.on || w.from.is_none() {
                 w.on = on;
                 w.age = 0.0;
                 w.ready = match kind {
