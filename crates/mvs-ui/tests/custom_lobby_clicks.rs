@@ -564,11 +564,6 @@ impl Lobby {
     }
 
     /// The text of the screen's Accept hint.
-    fn accept_text(&mut self) -> String {
-        let w = self.stages().accept_text;
-        self.screen.view.tree().widget(w).text.clone()
-    }
-
     /// A click on card `k` (0 the Random card): the pointer over it, the card grown into focus, then the click.
     fn click_card(&mut self, k: usize) {
         let w = self.stages().cards[k];
@@ -612,13 +607,11 @@ fn the_stage_select_screen_ticks_the_lobbys_rotation() {
     l.click_card(0);
     let all = l.ticked().len();
     assert!(all > kept.len(), "Random ticks every stage: {all}");
-    assert!(l.accept_text().contains(&format!("({all})")), "{}", l.accept_text());
     l.click_card(0);
     assert!(l.ticked().is_empty(), "and then none");
     l.click_card(1);
     l.click_card(2);
     assert_eq!(l.ticked().len(), 2, "two cards, two picks");
-    assert!(l.accept_text().contains("(2)"), "{}", l.accept_text());
     l.click_card(1);
     assert_eq!(l.ticked().len(), 1, "a second click unticks");
     let picks = l.ticked();
@@ -635,31 +628,29 @@ fn the_stage_select_screen_ticks_the_lobbys_rotation() {
         .collect();
     assert!(want.iter().all(|(_, w)| w.time != TimePick::Default && w.sky != SkyPick::Default), "{want:?}");
     let _ = l.maps_sent();
-    l.key("V");
+    l.key("Escape");
     l.frames(10, &[]);
-    assert!(!l.up("mapSelector"), "Accept closes the screen");
+    assert!(!l.up("mapSelector"), "Back closes the screen");
     assert_eq!(l.maps_sent(), [want], "the picks to the lobby, each with its stage's weather");
 }
 
-/// (the port's own) The stage select screen's Cancel: Escape leaves it with the rotation unsaved, nothing sent to the
-/// lobby (Save sends: `the_stage_select_screen_ticks_the_lobbys_rotation`).
+/// (the port's own) The stage select screen's Back with nothing ticked: the rotation stays as it was, nothing sent to
+/// the lobby (with picks Back sends them: `the_stage_select_screen_ticks_the_lobbys_rotation`).
 #[test]
-fn escape_leaves_the_rotation_unsaved() {
+fn escape_with_nothing_ticked_keeps_the_rotation() {
     let Some(mut l) = Lobby::new(env()) else { return };
     let b = l.find("customGame", "SelectMapsButton");
     l.click(b);
     l.frames(30, &[]);
     let _ = l.maps_sent();
-    let before = l.ticked();
+    // Select All, then Clear All
     l.key("F");
-    // (a key of the keys' navigation first: the pointer's hover had the focus on Back)
-    l.key("S");
-    l.key("SpaceBar");
-    assert_ne!(l.ticked(), before, "the picks changed");
+    l.key("F");
+    assert!(l.ticked().is_empty(), "nothing ticked");
     l.key("Escape");
     l.frames(10, &[]);
     assert!(!l.up("mapSelector"), "Escape closes the screen");
-    assert!(l.maps_sent().is_empty(), "and saves nothing");
+    assert!(l.maps_sent().is_empty(), "and sends nothing");
 }
 
 /// (the port's own) The stage select screen drawn to a PNG for a look (`STAGE_SELECT_SHOT=<file.png> cargo test

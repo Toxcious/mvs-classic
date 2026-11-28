@@ -1,6 +1,6 @@
 //! (the port's own) The stage select screen driven by the keys from a Waves card: the strip's focus, the weather kept
 //! for every layout of a stage, the backdrop asked and the pick handed to the run; the right stick's pan, the layers
-//! under the screen covered, and a rotation's toggles, Select All, Save and Cancel. Needs the dev store; without one
+//! under the screen covered, and a rotation's toggles, Select All and Back. Needs the dev store; without one
 //! each test says so and passes.
 
 use std::sync::Arc;
@@ -283,7 +283,7 @@ fn the_layers_under_the_screen_take_no_pointer() {
 }
 
 #[test]
-fn a_rotation_toggles_selects_all_saves_and_cancels() {
+fn a_rotation_toggles_selects_all_and_backs_out() {
     let Some(env) = env() else { return };
     let mut m = menu(env);
     let open = |m: &mut Menu| {
@@ -319,16 +319,13 @@ fn a_rotation_toggles_selects_all_saves_and_cancels() {
     assert!(m.board(|b| b.all_picked()), "F selects all");
     m.key("F");
     assert!(m.board(|b| b.picks().is_empty()), "F again clears all");
-    // Save with nothing picked does nothing; with a pick it closes
-    m.key("V");
-    assert!(m.up(), "nothing to save");
-    m.key("SpaceBar");
-    m.key("V");
-    assert!(!m.up(), "Save closes the screen");
-    // Escape leaves without saving
-    open(&mut m);
+    // Escape closes, with picks or without (the lobby's tests check what it gives back)
     m.key("SpaceBar");
     m.key("Escape");
     m.frames(10, &[]);
     assert!(!m.up(), "Escape closes the screen");
+    open(&mut m);
+    m.key("Escape");
+    m.frames(10, &[]);
+    assert!(!m.up(), "Escape closes the screen with nothing ticked");
 }

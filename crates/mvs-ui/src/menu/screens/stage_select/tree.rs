@@ -151,8 +151,6 @@ pub struct Ui {
     pub cards: Vec<CardParts>,
     pub hints: WidgetId,
     pub hint_right: WidgetId,
-    pub accept_text: WidgetId,
-    pub accept: WidgetId,
     /// A rotation's Select All button (Clear All once every stage is picked) and its word.
     pub select_all: WidgetId,
     pub select_all_text: WidgetId,
@@ -755,7 +753,7 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
     }
 
     // the hints: stage, time and weather, layout on the left; on the right one pick's Pick and Back, a rotation's
-    // Toggle, Select All, Cancel and the Save button
+    // Toggle, Select All and Back (which keeps its picks)
     let hints = panel(cx, "HorizontalBox", "Hints");
     on_canvas(cx, hints, [0.0, 1.0], [0.0, 1.0], [3.0 * HINT, -0.95 * HINT]);
     hint(cx, hints, &[("A", "Gamepad_DPad_Left"), ("D", "Gamepad_DPad_Right")], words::STAGE_WORD, &mut glyphs);
@@ -768,16 +766,9 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
     let word = if multi { words::TOGGLE_WORD } else { words::PICK_WORD };
     hint(cx, hint_right, &[("SpaceBar", "Gamepad_FaceButton_Bottom")], word, &mut glyphs);
     let (select_all, select_all_text) = button(cx, hint_right, ("F", "Gamepad_Special_Left"), "", false, &mut glyphs);
-    let back_word = if multi { words::CANCEL_WORD } else { words::BACK_WORD };
-    hint(cx, hint_right, &[("Escape", "Gamepad_FaceButton_Right")], back_word, &mut glyphs);
-    let (accept, accept_text) =
-        button(cx, hint_right, ("V", "Gamepad_Special_Right"), words::SAVE_WORD, true, &mut glyphs);
-    if !multi {
-        for w in [select_all, accept] {
-            if let Some(spot) = cx.view.tree().widget(w).parent {
-                cx.view.tree_mut().widget_mut(spot).vis = Vis::Collapsed;
-            }
-        }
+    hint(cx, hint_right, &[("Escape", "Gamepad_FaceButton_Right")], words::BACK_WORD, &mut glyphs);
+    if !multi && let Some(spot) = cx.view.tree().widget(select_all).parent {
+        cx.view.tree_mut().widget_mut(spot).vis = Vis::Collapsed;
     }
     add(cx, root, hint_right);
 
@@ -806,8 +797,6 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
         cards,
         hints,
         hint_right,
-        accept_text,
-        accept,
         select_all,
         select_all_text,
         glyphs,

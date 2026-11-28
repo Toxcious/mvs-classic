@@ -85,7 +85,6 @@ const H_RESET: u32 = 4;
 const H_KEY: u32 = 5;
 const H_SCROLL: u32 = 6;
 const H_BACK: u32 = 7;
-const H_ACCEPT: u32 = 8;
 const H_NAV: u32 = 9;
 const H_POST_SHOW: u32 = 10;
 const H_SCROLL_H: u32 = 11;
@@ -128,7 +127,7 @@ impl StageSelect {
     }
 
     /// The widgets a test clicks: the cards' interactors (the Random card first), the time icons' then the weather
-    /// icons' (`TimePick::ALL`, `SkyPick::ALL`), the layout tiles', Back's, Save's and Select All's.
+    /// icons' (`TimePick::ALL`, `SkyPick::ALL`), the layout tiles', Back's and Select All's.
     pub fn interactors(&self) -> Option<StageInteractors> {
         let ui = self.ui.as_ref()?;
         Some(StageInteractors {
@@ -136,8 +135,6 @@ impl StageSelect {
             weathers: ui.cells.iter().map(|c| c.interactor).collect(),
             tabs: ui.tabs.iter().map(|t| t.interactor).collect(),
             back: ui.back,
-            accept: ui.accept,
-            accept_text: ui.accept_text,
             select_all: ui.select_all,
         })
     }
@@ -205,7 +202,6 @@ impl StageSelect {
             bind(cx, t.interactor, |s| &mut s.on_click, H_TAB + k as u32);
         }
         bind(cx, ui.back, |s| &mut s.on_click, H_BACK);
-        bind(cx, ui.accept, |s| &mut s.on_click, H_ACCEPT);
         bind(cx, ui.select_all, |s| &mut s.on_click, H_SELECT_ALL);
         // (the screen covers the layers under it: the opener's and the menus' screens are neither drawn nor hit)
         cx.view.set_covering(me, true);
@@ -340,22 +336,19 @@ impl StageSelect {
         Some(StagePick { map: v.map.clone(), weather: self.weather_of(cx, &v.stage) })
     }
 
-    /// Accept: a multi pick's maps given back.
-    fn accept(&mut self, cx: &mut Cx<'_>) {
-        // (Save: the rotation's picks given back; a one pick's screen has none)
-        if !self.spec.multi || !cx.view.visible_in_hierarchy(cx.w) {
-            return;
-        }
-        let Some(b) = &self.board else { return };
-        let picks: Vec<StagePick> = b.picks().iter().filter_map(|n| self.pick_of(cx, n)).collect();
+    /// Back: the screen closes; a rotation's picks are given back (none ticked: the rotation stays as it was, a
+    /// cancel).
+    fn back(&mut self, cx: &mut Cx<'_>) {
+        let picks: Vec<StagePick> = match (&self.board, self.spec.multi) {
+            (Some(b), true) => b.picks().iter().filter_map(|n| self.pick_of(cx, n)).collect(),
+            _ => Vec::new(),
+        };
         if picks.is_empty() {
+            self.dismiss(cx, true);
             return;
         }
-        cx.post("ui_menu_confirm");
         cx.emit(self, |c| &c.accepted_event, &picks);
-        if !self.spec.stay_open {
-            self.dismiss(cx, false);
-        }
+        self.dismiss(cx, false);
     }
 
     /// Select All, or Clear All once every stage is picked (a rotation).
@@ -474,14 +467,7 @@ impl StageSelect {
                 m.mark(k, on, now);
             }
         }
-        // a rotation's buttons: Save with its count, Select All (Clear All once every stage is picked)
-        let n = b.picks().len();
-        cx.view.tree_mut().widget_mut(ui.accept_text).text = words::accept_count(n);
-        set_interactable(cx, ui.accept, n > 0);
-        let spot = cx.view.tree().widget(ui.accept).parent;
-        if let Some(spot) = spot {
-            cx.view.tree_mut().widget_mut(spot).opacity = if n > 0 { 1.0 } else { 0.45 };
-        }
+        // a rotation's Select All (Clear All once every stage is picked)
         let key = if b.all_picked() { CLEAR_ALL_KEY } else { SELECT_ALL_KEY };
         let all = cx.view.text.get("", key).unwrap_or_default().to_string();
         cx.view.tree_mut().widget_mut(ui.select_all_text).text = all;
@@ -551,7 +537,7 @@ impl StageSelect {
         let mut list: Vec<WidgetId> = ui.cards.iter().map(|c| c.interactor).collect();
         list.extend(ui.cells.iter().map(|c| c.interactor));
         list.extend(ui.tabs.iter().map(|t| t.interactor));
-        list.extend([ui.back, ui.accept, ui.select_all]);
+        list.extend([ui.back, ui.select_all]);
         batch_set_context(cx, &list, ctx);
         let me = cx.w;
         cx.view.manager.navigation_start.insert(ctx.to_string(), Handler { owner: me, id: H_NAV });
@@ -565,9 +551,6 @@ pub struct StageInteractors {
     pub weathers: Vec<WidgetId>,
     pub tabs: Vec<WidgetId>,
     pub back: WidgetId,
-    pub accept: WidgetId,
-    /// Save's word ("Save (3)").
-    pub accept_text: WidgetId,
     /// A rotation's Select All button.
     pub select_all: WidgetId,
 }
@@ -592,7 +575,11 @@ impl Modal for StageSelect {
     }
 
     fn request_dismiss(&mut self, cx: &mut Cx<'_>, _reason: &str, from_cancel: bool) {
-        self.dismiss(cx, from_cancel);
+        if from_cancel {
+            self.back(cx);
+        } else {
+            self.dismiss(cx, false);
+        }
     }
 
     fn get_modal_context(&self) -> String {
@@ -676,16 +663,12 @@ impl Controller for StageSelect {
                     self.refresh(cx);
                 }
             }
-            H_SUBMIT3 => self.accept(cx),
             H_RESET => self.select_all(cx),
             H_SELECT_ALL => self.select_all(cx),
             H_KEY => {
                 let Some((p, key)) = arg.downcast_ref::<(i32, String)>() else { return };
-                match key.as_str() {
-                    "F" => return self.select_all(cx),
-                    // (Start saves as V does)
-                    "Gamepad_Special_Right" => return self.accept(cx),
-                    _ => {}
+                if key == "F" {
+                    return self.select_all(cx);
                 }
                 // a step from the mouse's mode: the manager's first key only lands the focus on the navigation's
                 // start, so the strip steps here and that start is the next card (no key spent on a card already
@@ -716,8 +699,7 @@ impl Controller for StageSelect {
                     m.pan(by * PAN_STEP);
                 }
             }
-            H_BACK => self.dismiss(cx, true),
-            H_ACCEPT => self.accept(cx),
+            H_BACK => self.back(cx),
             _ if (H_CARD_FOCUS..H_CARD_FOCUS + 0x100).contains(&id) => {
                 self.on_card_focus(cx, (id - H_CARD_FOCUS) as usize);
             }
