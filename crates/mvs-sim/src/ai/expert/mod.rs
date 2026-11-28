@@ -104,9 +104,11 @@ pub struct Expert {
     tick: i32,
     /// The plans queued, in order and without overlap, each from its first tick.
     queue: Vec<Queued>,
-    /// Hard trees standing in for the other players, by slot (`None` at the bot's own slot), thinking every tick in
-    /// `warm` so their blackboards stay current.
+    /// Hard trees standing in for the other fighters, by slot of `fighters` (`None` at the bot's own slot), thinking
+    /// every tick in `warm` so their blackboards stay current.
     stand_ins: Vec<Option<BtBot>>,
+    /// The fighters the stand-ins were made for, by slot: a mode World's crowd that changes makes them again.
+    stand_ins_for: Vec<FighterId>,
     /// The inputs of this tick by slot: the stand-ins' and the bot's own.
     inputs: Vec<InputState>,
     /// The real World copied each tick, where the stand-ins think.
@@ -158,6 +160,7 @@ impl Clone for Expert {
             tick: self.tick,
             queue: self.queue.clone(),
             stand_ins: self.stand_ins.clone(),
+            stand_ins_for: self.stand_ins_for.clone(),
             inputs: self.inputs.clone(),
             warm: self.warm.clone(),
             job,
@@ -233,30 +236,61 @@ fn can_plan(w: &World, me: FighterId) -> bool {
     open && !w.flow.match_over && w.fighter(me).life.dead == 0.0
 }
 
-/// One step of a scratch world: the bot's input `mine`, each stand-in's think, then the step; its events dropped.
-/// With `attacker` (the rollout's tick), the other teams' players chase the bot instead (`plan::chase`).
+/// The match's fighters the Expert reads, in their order (`pawns::match_fighters`): the players, or a mode World's
+/// pawns (the player's and a crowd's), minions out. Outside a mode World they are the players in their order (a
+/// match with minions lists its players first), so a slot there is a player's.
+pub(super) fn fighters(w: &World) -> impl Iterator<Item = FighterId> + '_ {
+    crate::world::pawns::match_fighters_iter(w)
+}
+
+/// The fighter of `slot` among [`fighters`].
+fn fighter_at(w: &World, slot: usize) -> Option<FighterId> {
+    fighters(w).nth(slot)
+}
+
+/// A scratch world's step with `inputs` by [`fighters`]' slots: a player's through the step's own inputs, a mode
+/// pawn's fed to its controller (`PawnCtl::Fed`) so that the copy's controllers neither think (an Expert's own would
+/// look ahead again) nor read the player's input; its events dropped. Outside a mode World every slot is a
+/// player's: the step is the match's.
+fn step_by_fighter(w: &mut World, inputs: &[InputState]) {
+    let players = w.players.len().min(inputs.len());
+    if inputs.len() > players {
+        let fed: Vec<FighterId> = fighters(w).skip(players).collect();
+        for (f, &input) in fed.into_iter().zip(&inputs[players..]) {
+            if let Some(c) = w.pawn_ctl.ctl.get_mut(&f) {
+                *c = crate::world::pawns::PawnCtl::Fed(input);
+            }
+        }
+    }
+    w.step(&inputs[..players]);
+    w.events.clear();
+}
+
+/// One step of a scratch world: the bot's (`me`'s) input `mine`, each stand-in's think, then the step
+/// ([`step_by_fighter`]). With `attacker` (the rollout's tick), the other teams' fighters chase the bot instead
+/// (`plan::chase`).
 fn step(
     w: &mut World,
-    slot: usize,
+    me: FighterId,
     mine: InputState,
     others: &mut [Option<BtBot>],
     inputs: &mut Vec<InputState>,
     attacker: Option<i32>,
 ) {
     inputs.clear();
-    let team = w.fighter(w.players[slot]).team.team;
-    for i in 0..w.players.len() {
-        let me = w.players[i];
+    let team = w.fighter(me).team.team;
+    let n = fighters(w).count();
+    for i in 0..n {
+        let f = fighter_at(w, i).expect("a fighter of the count");
         let input = match (others.get_mut(i), attacker) {
-            (Some(Some(_)), Some(k)) if i != slot && w.fighter(me).team.team != team => plan::chase(w, me, k),
-            (Some(Some(b)), _) if i != slot => b.think(w, me),
-            _ if i == slot => mine,
+            _ if f == me => mine,
+            (Some(Some(_)), Some(k)) if w.fighter(f).team.team != team => plan::chase(w, f, k),
+            (Some(Some(b)), _) => b.think(w, f),
             _ => NO_INPUT,
         };
         inputs.push(input);
     }
-    w.step(inputs);
-    w.events.clear();
+    step_by_fighter(w, inputs);
 }
 
 /// The teacher's sample of a job copied at its base.
@@ -292,6 +326,7 @@ impl Expert {
             tick: 0,
             queue: Vec::new(),
             stand_ins: Vec::new(),
+            stand_ins_for: Vec::new(),
             inputs: Vec::new(),
             warm: None,
             job: None,
@@ -361,15 +396,17 @@ impl Expert {
         self.tick += 1;
         let tree = bot.think_tree(w, me);
         // (the dev pause freezes the whole bot, its plans with it)
-        let slot = w.players.iter().position(|&f| f == me);
+        let slot = fighters(w).position(|f| f == me);
         let Some(slot) = slot.filter(|_| !bot.idle) else {
             self.queue.clear();
             self.give_up();
             return tree;
         };
         let _quiet = crate::ai::log::quiet();
-        if self.stand_ins.len() != w.players.len() {
-            self.stand_ins = (0..w.players.len())
+        if !fighters(w).eq(self.stand_ins_for.iter().copied()) {
+            self.stand_ins_for.clear();
+            self.stand_ins_for.extend(fighters(w));
+            self.stand_ins = (0..self.stand_ins_for.len())
                 .map(|i| {
                     let i = i32::try_from(i).expect("a few players");
                     (i != i32::try_from(slot).expect("a few players")).then(|| {
@@ -389,8 +426,9 @@ impl Expert {
         copy_world(&mut self.warm, w);
         let warm = self.warm.as_mut().expect("copied");
         self.inputs.clear();
-        for i in 0..warm.players.len() {
-            let f = warm.players[i];
+        let n = fighters(warm).count();
+        for i in 0..n {
+            let f = fighter_at(warm, i).expect("a fighter of the count");
             let input = match self.stand_ins.get_mut(i) {
                 Some(Some(b)) => b.think(warm, f),
                 _ => out,

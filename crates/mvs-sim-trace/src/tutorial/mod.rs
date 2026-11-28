@@ -60,6 +60,10 @@ pub fn rest_put(w: &World, x: &Wx, o: &mut Vec<(&'static str, Value)>) {
                 }
                 PawnCtl::Demo(d) => obj(vec![("demo", n(demo_index(run, d.id))), ("kind", s("demo"))]),
                 PawnCtl::None => obj(vec![("kind", s("none"))]),
+                PawnCtl::Fed(_) => {
+                    x.unrecorded("an Expert rollout's fed controller");
+                    obj(vec![("kind", s("fed"))])
+                }
             };
             Value::List(vec![f.to_value(x), c])
         })

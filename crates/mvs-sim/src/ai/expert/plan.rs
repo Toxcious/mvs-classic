@@ -160,11 +160,12 @@ pub(super) fn fast_fall() -> Plan {
     Plan::Script(Script { x: 0.0, y: -1.0, stick: FAST_FALL_LEN, drift: 0.0, btn: None, hold: 0, len: FAST_FALL_LEN })
 }
 
-/// The nearest fighter of another team that is alive (by |dx| + |dy|), the player list's order on a tie.
+/// The nearest fighter of another team that is alive (by |dx| + |dy|), the fighter list's order on a tie
+/// (`super::fighters`).
 pub fn target(w: &World, me: FighterId) -> Option<FighterId> {
     let m = w.fighter(me);
     let mut best: Option<(Real, FighterId)> = None;
-    for &f in &w.players {
+    for f in super::fighters(w) {
         let o = w.fighter(f);
         if f == me || o.team.team == m.team.team || o.life.dead != 0.0 {
             continue;

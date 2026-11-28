@@ -50,9 +50,8 @@ enum Phase {
 /// A decision under way.
 #[derive(Clone)]
 pub struct Job {
-    /// The tick the decision is made from, the bot's slot and fighter.
+    /// The tick the decision is made from and the bot's fighter.
     pub t: i32,
-    slot: usize,
     me: Option<FighterId>,
     phase: Phase,
     /// The plans queued over the delay, as they were at `t`.
@@ -104,7 +103,6 @@ impl Job {
     pub fn new() -> Job {
         Job {
             t: 0,
-            slot: 0,
             me: None,
             phase: Phase::Done,
             queue: Vec::new(),
@@ -152,8 +150,7 @@ impl Job {
         teach: bool,
     ) {
         self.t = t;
-        self.slot = slot;
-        self.me = Some(w.players[slot]);
+        self.me = Some(super::fighter_at(w, slot).expect("the bot's slot"));
         self.phase = Phase::Delay { k: 0 };
         self.queue.clear();
         self.queue.extend_from_slice(queue);
@@ -233,13 +230,12 @@ impl Job {
                         return;
                     }
                     if k == 0 {
-                        w.step(&self.first);
-                        w.events.clear();
+                        super::step_by_fighter(w, &self.first);
                     } else {
                         let mine = self.mine.as_mut().expect("started");
                         let tree = mine.think_tree(w, self.me.expect("started"));
                         let input = queued_input(&self.queue, self.t + k, tree, w, self.me.expect("started"));
-                        step(w, self.slot, input, &mut self.others, &mut self.inputs, None);
+                        step(w, self.me.expect("started"), input, &mut self.others, &mut self.inputs, None);
                     }
                     steps += 1;
                     self.phase = Phase::Delay { k: k + 1 };
@@ -247,7 +243,7 @@ impl Job {
                 Phase::Candidate { c, g, k } => {
                     let w = self.world.as_mut().expect("started");
                     if k >= HORIZON || w.flow.match_over {
-                        let raw = score::score(w, &self.before, self.slot, self.far);
+                        let raw = score::score(w, &self.before, self.me.expect("started"), self.far);
                         self.far = false;
                         let next = if g + 1 < self.guesses {
                             self.first_score = raw;
@@ -292,7 +288,7 @@ impl Job {
                     };
                     let input = self.cands[c].input(k, tree, chase);
                     self.far |= input.attack && plan::air_out_of_reach(w, me);
-                    step(w, self.slot, input, &mut self.others, &mut self.inputs, (g == 1).then_some(k));
+                    step(w, me, input, &mut self.others, &mut self.inputs, (g == 1).then_some(k));
                     steps += 1;
                     self.phase = Phase::Candidate { c, g, k: k + 1 };
                 }

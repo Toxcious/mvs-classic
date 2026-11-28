@@ -1,5 +1,6 @@
-//! The Expert bot (`mvs_sim::ai::expert`): its look-ahead writes nothing to the real World, and a clone of an Expert
-//! bot plans as the original does. On the dev store; a tree without one says so and passes.
+//! The Expert bot (`mvs_sim::ai::expert`): its look-ahead writes nothing to the real World, a clone of an Expert
+//! bot plans as the original does, and an Expert pawn of a mode World plans over the crowd. On the dev store; a tree
+//! without one says so and passes.
 
 use mvs_sim::ai::bt::BtBot;
 use mvs_sim::input::InputState;
@@ -204,4 +205,32 @@ fn a_keepable_clone_plans_as_the_original() {
     }
     assert!(away > 50, "only {away} clones were made with a decision away");
     eprintln!("{away} clones made with a decision away, each the same for {span} ticks");
+}
+
+/// An Expert in a mode World (a Gauntlet run's player seat, a crowd of mode pawns and no players) plans over the
+/// crowd: its scratch steps feed the pawns' controllers, the run goes on with the enemies spawned, its play is not
+/// the Hard tree's alone, and the World it leaves is the one a second run of the same seed leaves.
+#[test]
+fn an_expert_pawn_plans_over_a_mode_worlds_crowd() {
+    let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+        eprintln!("note: no store at {}; nothing checked", mvs_store::dev_store_dir().display());
+        return;
+    };
+    let cast: Vec<String> = ["shaggy", "batman", "superman", "wonderwoman", "taz"].map(str::to_owned).to_vec();
+    let run = |level: i32| {
+        let setup = mvs_sim_trace::gauntlet::bot_setup("shaggy", level, cast.clone());
+        let data = mvs_sim_trace::waves::data_for(&store, &setup, mvs_sim::modes::gauntlet::STAGE).expect("the data");
+        let mut w = mvs_sim_trace::waves::world(&data, &setup, 3).expect("the World");
+        let mut enemies = 0;
+        for _ in 0..900 {
+            mvs_sim_trace::waves::step(&mut w);
+            enemies = enemies.max(w.gauntlet.as_ref().map_or(0, |r| r.enemies.len()));
+        }
+        assert!(w.players.is_empty(), "a mode World has no players");
+        assert!(enemies >= 2, "the wave spawned {enemies} enemies at most");
+        hash_of(&w)
+    };
+    let expert = run(mvs_sim::ai::expert::EXPERT_LEVEL);
+    assert_eq!(expert, run(mvs_sim::ai::expert::EXPERT_LEVEL));
+    assert_ne!(expert, run(3), "the Expert played as the Hard tree alone");
 }

@@ -51,6 +51,10 @@ pub enum PawnCtl {
     Bot(Box<BotCtl>),
     Demo(DemoCtl),
     None,
+    /// The port's own, never in a match: an input given from outside each step, on an Expert bot's scratch copy of
+    /// a mode World (`ai::expert`), where the copy's controllers must neither think (the Expert's own would look
+    /// ahead again) nor read the player's input.
+    Fed(InputState),
 }
 
 /// `BotCtl`: a behaviour tree's controller.
@@ -589,6 +593,7 @@ pub fn pawn_input(w: &mut World, f: FighterId, closed: bool, inputs: &[InputStat
         }
         PawnCtl::Bot(b) => canon_input(if w.predicted { b.shown.as_ref().unwrap_or(&b.last) } else { &b.last }),
         PawnCtl::None => canon_input(&NO_INPUT),
+        PawnCtl::Fed(input) => canon_input(input),
     }
 }
 
