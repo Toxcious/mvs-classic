@@ -10,8 +10,6 @@ use crate::{capture, hole, lava, lighting, post, scenery, translucency, wind};
 /// One compiled shader: its blob's name (`<module>.<const>.<entry>.<target>`), the source, entry and target it is
 /// compiled with, and the committed blob.
 pub(crate) struct Shader {
-    // (Windows reads it in the tests only)
-    #[cfg_attr(all(windows, not(test)), allow(dead_code))]
     pub name: &'static str,
     pub src: String,
     pub entry: &'static str,
@@ -43,10 +41,14 @@ macro_rules! shader {
     }};
 }
 
-/// The committed blob of `entry` for `target` made of this very `src`, if one is listed.
+/// The committed blob of `entry` for `target` made of this very `src`, if one is listed: the blob is this source's
+/// only while `keys.txt` holds the source's key under the blob's name (the list's own `src` is the edited source
+/// too, so it cannot tell), and a source edited since its blobs were made gets none.
 pub(crate) fn committed(src: &str, entry: &str, target: &str) -> Option<&'static [u8]> {
     static LIST: std::sync::OnceLock<Vec<Shader>> = std::sync::OnceLock::new();
-    LIST.get_or_init(shaders).iter().find(|s| s.entry == entry && s.target == target && s.src == src).map(|s| s.dxbc)
+    let s = LIST.get_or_init(shaders).iter().find(|s| s.entry == entry && s.target == target && s.src == src)?;
+    let line = format!("{} {:016x}", s.name, mvs_d3d::dxbc_key(src, entry, target));
+    include_str!("../shaders/keys.txt").lines().any(|l| l == line).then_some(s.dxbc)
 }
 
 /// Every shader this crate compiles, one entry per `compile` call site.
