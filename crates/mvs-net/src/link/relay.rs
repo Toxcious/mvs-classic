@@ -2214,20 +2214,8 @@ impl RelayClient {
     /// A match the net thread referees itself: its slot count (its bots' among them), its humans (slot, id), its tick
     /// 0 on the client's clock. Its referee's id is this player's.
     pub fn host_match(&self, slots: usize, humans: Vec<(usize, String)>, tick0: f64) -> RelayMatchLink {
-        self.host_watched_match(slots, humans, Vec::new(), tick0)
-    }
-
-    /// [`RelayClient::host_match`] with watchers (spectators): their ids by watcher index, each added to the referee
-    /// at the start (`Referee::add_watcher`).
-    pub fn host_watched_match(
-        &self,
-        slots: usize,
-        humans: Vec<(usize, String)>,
-        watchers: Vec<String>,
-        tick0: f64,
-    ) -> RelayMatchLink {
         let (tx, rx) = mpsc::channel();
-        let hosted = Some(HostedMatch { slots, humans, watchers, tick0 });
+        let hosted = Some(HostedMatch { slots, humans, watchers: Vec::new(), tick0 });
         let _ = self.cmds.send(Cmd::Match { referee: self.me.clone(), to_game: tx, hosted });
         RelayMatchLink { cmds: self.cmds.clone(), from: rx }
     }

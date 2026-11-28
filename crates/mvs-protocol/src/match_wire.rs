@@ -182,9 +182,9 @@ fn ruled_fits(b: &[u8], slots: usize) -> bool {
 /// length and within [`MAX_PACKET`]: an input its header and its count of inputs ([`MAX_RUN`] at the most), a checksum
 /// [`CHECKSUM_BYTES`], a ruled packet its header and its runs ([`max_runs`] at the most, no slot past the match's, no
 /// run longer than [`MAX_RUN`], no substitution past the run's end), a watch ack an acknowledgement per slot (of the
-/// match's slots at the most: [`WatchAck::read`] takes exactly the match's). The carriers take no other, in either direction;
-/// one that carries the referee's packets to a game without knowing the match passes [`MAX_SLOTS`] (the game's
-/// session checks them against its own).
+/// match's slots at the most: [`WatchAck::read`] takes exactly the match's). The carriers take no other, in either
+/// direction; one that carries the referee's packets to a game without knowing the match passes [`MAX_SLOTS`] (the
+/// game's session checks them against its own).
 pub fn packet_fits(b: &[u8], slots: usize) -> bool {
     if b.len() < 2 || b.len() > MAX_PACKET || slots == 0 || slots > MAX_SLOTS {
         return false;

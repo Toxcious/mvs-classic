@@ -263,6 +263,7 @@ impl Core {
     pub(crate) fn leave_watch(&mut self, k: ConnKey) {
         let Some(m) = self.c(k).watching else { return };
         let i = self.c(k).watcher;
+        let leader = self.c(k).in_lobby && self.lobby.as_ref().is_some_and(|l| l.rules.leader_id == self.c(k).id);
         self.cm(k).watching = None;
         let Some(mt) = self.matches.get_mut(&m) else { return };
         if let Some(w) = mt.watchers.get_mut(usize::try_from(i).expect("a watcher index")) {
@@ -276,6 +277,12 @@ impl Core {
             && let Some(r) = self.referee.as_mut()
         {
             r.watcher_left(m, i);
+        }
+        // The build ends the match when the spectator who leaves is the lobby's leader (PandaGameMode
+        // ProcessPlayerConnectionEnded @843-1053, BPI_ServerReset "{username} has disconnected!" @3796 / @3901;
+        // spec 55 §4.7); any other spectator's leave changes nothing. The match ends as a fighter's disconnect.
+        if leader {
+            self.end_match(m, LeftWhy::Disconnected);
         }
     }
 
@@ -406,6 +413,10 @@ impl Core {
     pub(crate) fn on_match_loaded(&mut self, k: ConnKey) {
         // (a game whose match is over before its level was loaded, the gate's time limit among the reasons: told, so
         // that it does not wait for a go)
+        // (a spectator loads nothing the gate waits for: it is not answered)
+        if self.c(k).watching.is_some() {
+            return;
+        }
         let Some(m) = self.c(k).match_id else {
             return self.send(k, &ServerMessage::MatchLeft { slot: -1, why: LeftWhy::LoadTimeout, tick: 0 });
         };

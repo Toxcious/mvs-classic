@@ -222,6 +222,9 @@ impl Core {
         if !self.c(k).in_lobby {
             return;
         }
+        // (a spectator who leaves watches no more: when it is the leader, the match ends, before the lobby changes
+        // hands)
+        self.leave_watch(k);
         // (a member who leaves during the lobby's pre-match ends it for the others; a spectator only leaves it)
         if self.c(k).pm.is_some_and(|p| self.pms.get(&p).is_some_and(|p| p.lobby)) {
             self.leave_pre_match(k);
@@ -596,6 +599,7 @@ impl Core {
         l.up.shift_remove(&id);
         if let Some(out) = out {
             self.lobby_mut().members.shift_remove(&id);
+            self.leave_watch_pm(out);
             self.cm(out).in_lobby = false;
             self.kicked.insert(id.clone());
             self.invited.shift_remove(&id);
@@ -611,8 +615,9 @@ impl Core {
 
     /// (the port's own) lobby.invite { id, spectator }: any member invited this id (the invite itself goes over the
     /// net process's link): kept for the invitedOnly option. A kick takes the id off; a member's invite of a kicked
-    /// id lets it back (a kick is undone only by a deliberate invite). `spectator` (InvitePlayerToCurrentCustomGameLobby's
-    /// IsSpectator): the id's join lands in the spectators; the latest invite of an id says which.
+    /// id lets it back (a kick is undone only by a deliberate invite). `spectator`
+    /// (InvitePlayerToCurrentCustomGameLobby's IsSpectator): the id's join lands in the spectators; the latest invite
+    /// of an id says which.
     /// Unverified: the build's invite as a spectator is the backend's; which of two invites counts is the port's.
     pub(crate) fn on_lobby_invite(&mut self, k: ConnKey, m: &Map<String, Value>) {
         let id = text(m.get("id"), 65);
@@ -740,6 +745,10 @@ impl Core {
         // (the sim's team count: a player's team is its slot modulo it, where the set-up names none)
         let teams = team_count(setup.team_style, ids.len());
         let rows: Vec<Option<LobbyPlayer>> = ids.iter().map(|id| r.find(id).cloned()).collect();
+        // (a lobby whose humans are all spectators has no match to play)
+        if rows.iter().all(|r| r.as_ref().is_none_or(|r| r.is_bot)) {
+            return self.send(k, &ServerMessage::LobbyStartFailed);
+        }
         let mut taken: Vec<String> = Vec::new();
         let mut players: Vec<QueuePlayer> = Vec::new();
         for (slot, id) in ids.iter().enumerate() {

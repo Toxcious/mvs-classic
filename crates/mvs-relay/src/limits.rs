@@ -69,6 +69,7 @@ pub const DEFAULT_LIMITS: RelayLimits = RelayLimits {
     lobbies_per_address: 8.0,
     joins_per_minute: 20.0,
     joins_per_address: 20.0,
+    // Deviation: the port's own lobby size, 8 players and 4 spectators; the build's are the backend's.
     members_per_lobby: 12.0,
     matches: 250.0,
     matches_per_address: 16.0,

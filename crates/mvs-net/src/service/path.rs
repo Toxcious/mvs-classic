@@ -275,13 +275,7 @@ impl PathSide {
                 let rtt = base.eos(svc).and_then(|b| lock(&b).rtt()).filter(|r| r.is_finite() && *r >= 0.0);
                 let tick0 = now + f64::from(*in_ms) - rtt.unwrap_or(0.0) / 2.0;
                 let by_slot: Vec<(u32, String)> = humans.iter().map(|h| (h.slot, h.epic.clone())).collect();
-                // (a watcher's slot is its index: those out of order or past the limit watch not)
-                let mut by_index: Vec<String> = Vec::new();
-                for w in watchers {
-                    if w.slot as usize == by_index.len() {
-                        by_index.push(w.epic.clone());
-                    }
-                }
+                let by_index = watcher_ids(watchers);
                 let r = Refereed::new(usize::try_from(*match_slots).unwrap_or(0), &by_slot, &by_index, tick0, now);
                 self.refereed = Some((*r#match, r));
                 self.keep = true;
@@ -679,8 +673,29 @@ fn whole_ms(ms: f64) -> Option<u32> {
     n
 }
 
+/// The watchers' ids by watcher index (a watcher's slot is its index: those past the limit watch not). A spectator who
+/// left the pre-match leaves a gap, whose index holds "" and watches not.
+fn watcher_ids(watchers: &[PathPeer]) -> Vec<String> {
+    let size = watchers.iter().map(|w| w.slot as usize + 1).max().unwrap_or(0).min(mvs_protocol::referee::MAX_WATCHERS);
+    let mut by_index: Vec<String> = vec![String::new(); size];
+    for w in watchers {
+        if let Some(x) = by_index.get_mut(w.slot as usize) {
+            x.clone_from(&w.epic);
+        }
+    }
+    by_index
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_gap_in_the_watcher_indexes_keeps_the_later_watchers() {
+        let peer = |slot: u32, epic: &str| PathPeer { slot, epic: epic.to_string() };
+        let ids = super::watcher_ids(&[peer(1, "b"), peer(3, "d"), peer(9, "past")]);
+        assert_eq!(ids, ["", "b", "", "d"], "the gaps are empty, the one past the limit is left out");
+        assert!(super::watcher_ids(&[]).is_empty());
+    }
+
     use indexmap::IndexSet;
     use serde_json::Value;
 

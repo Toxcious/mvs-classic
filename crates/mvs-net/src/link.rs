@@ -89,7 +89,8 @@ impl RefereeOut for Sent {
 /// An in-memory network: a [`Referee`] for the match's humans and, per human slot, its ways to and from it. Time is
 /// the callers' (ms): [`SimNet::pump`] delivers what is due to the referee, pumps it, and puts what it sends on the
 /// ways down; a peer's [`SimLink`] sends up and takes what has come down. The randomness (jitter, loss) is a seeded
-/// stream of its own, so a run repeats. A watcher has ways of its own ([`SimNet::add_watcher`], [`SimNet::watch_link`]).
+/// stream of its own, so a run repeats. A watcher has ways of its own ([`SimNet::add_watcher`],
+/// [`SimNet::watch_link`]).
 #[derive(Debug)]
 pub struct SimNet {
     referee: Referee,

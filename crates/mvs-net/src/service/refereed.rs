@@ -14,6 +14,20 @@ pub(crate) struct Refereed {
     pub(crate) watchers: IndexMap<String, usize>,
 }
 
+#[cfg(test)]
+mod tests {
+    use super::Refereed;
+
+    #[test]
+    fn an_empty_watcher_id_watches_not_and_keeps_the_others_indexes() {
+        let humans = [(0u32, "a".to_string()), (1, "b".to_string())];
+        let ids = ["".to_string(), "w1".to_string(), "".to_string(), "w3".to_string()];
+        let r = Refereed::new(2, &humans, &ids, 0.0, 0.0);
+        assert_eq!(r.watchers.iter().map(|(k, v)| (k.as_str(), *v)).collect::<Vec<_>>(), [("w1", 1), ("w3", 3)]);
+        assert!(r.referee.watching(1) && r.referee.watching(3) && !r.referee.watching(0));
+    }
+}
+
 impl Refereed {
     /// The referee of a match of `slots` slots, its `humans` (slot, id), its `watchers` by index (each added to the
     /// referee at `now`; one that is a human, or named twice, watches not) and its tick 0.
@@ -24,7 +38,7 @@ impl Refereed {
         let slots: IndexMap<String, u32> = humans.iter().map(|(s, id)| (id.clone(), *s)).collect();
         let mut by_id = IndexMap::new();
         for (w, id) in watchers.iter().enumerate() {
-            if !slots.contains_key(id) && !by_id.contains_key(id) && referee.add_watcher(w, now) {
+            if !id.is_empty() && !slots.contains_key(id) && !by_id.contains_key(id) && referee.add_watcher(w, now) {
                 by_id.insert(id.clone(), w);
             }
         }

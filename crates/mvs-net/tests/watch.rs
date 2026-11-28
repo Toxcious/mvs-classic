@@ -29,6 +29,17 @@ fn hashes(s: &mut Session) -> Sums {
 /// sends nothing but its acknowledgements and trails the players by about WATCH_DELAY past the deadline.
 #[test]
 fn a_watchers_world_is_the_players_to_the_end() {
+    watched_to_the_end(None, None);
+}
+
+/// One player leaves the match at tick 600, and the watcher hears nothing for 6 s (past SILENT_MS: the referee sends
+/// it bursts to catch up): its hashes are still the staying player's, to the end.
+#[test]
+fn a_watcher_that_goes_silent_and_a_slot_that_leaves_keep_the_hashes_equal() {
+    watched_to_the_end(Some(600), Some(500..860));
+}
+
+fn watched_to_the_end(leave_at: Option<u32>, silent: Option<std::ops::Range<u32>>) {
     let Some(data) = data() else { return };
     let setup = setup(&versus(4, Some(HARD)));
     let slots = setup.players.len();
@@ -78,7 +89,13 @@ fn a_watchers_world_is_the_players_to_the_end() {
         let now = f64::from(frame) * TICK_MS;
         net.deliver_pumped(now);
         net.pump(now);
-        for (e, &h) in ends.iter_mut().zip(&humans) {
+        if leave_at == Some(frame) {
+            net.left(humans[1], now);
+        }
+        for (i, (e, &h)) in ends.iter_mut().zip(&humans).enumerate() {
+            if i == 1 && leave_at.is_some_and(|t| frame >= t) {
+                continue;
+            }
             while let Some(b) = net.link(h).recv(now) {
                 e.s.receive(&b, now);
             }
@@ -88,6 +105,9 @@ fn a_watchers_world_is_the_players_to_the_end() {
             for p in out {
                 net.link(h).send(&p, now);
             }
+        }
+        if silent.as_ref().is_some_and(|r| r.contains(&frame)) {
+            continue;
         }
         while let Some(b) = net.watch_link(0).recv(now) {
             ws.receive(&b, now);
@@ -109,13 +129,13 @@ fn a_watchers_world_is_the_players_to_the_end() {
     let mine = watcher_sums.borrow();
     let mut compared = 0;
     for (t, v) in mine.iter().filter(|(t, _)| *t % (2 * CHECKSUM_EVERY) == 0) {
-        for e in &ends {
+        for e in ends.iter().take(if leave_at.is_some() { 1 } else { 2 }) {
             assert_eq!(e.sums.borrow().get(t), Some(v), "tick {t}: the watcher's hash against a player's");
         }
         compared += 1;
     }
     assert!(compared >= (TICKS / 60 - 2) as usize, "{compared} hashes compared");
-    for e in &ends {
+    for e in ends.iter().take(if leave_at.is_some() { 1 } else { 2 }) {
         assert_eq!(e.s.desync(), None);
     }
     assert_eq!(ws.desync(), None);

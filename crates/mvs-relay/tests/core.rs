@@ -9,7 +9,7 @@ use std::rc::Rc;
 use common::*;
 use mvs_protocol::match_wire::{
     ALL_TICKS, INPUT_BYTES, INPUT_DELAY, InputHeader, MAX_SLOTS, MSG_INPUT, MSG_RULED, NO_END, RESUME_MS, SILENT_MS,
-    TICK_MS, input_header, input_packet, packet_fits, runs,
+    TICK_MS, WatchAck, input_header, input_packet, packet_fits, runs,
 };
 use mvs_protocol::messages::HostWhy;
 use mvs_protocol::referee::{Referee, RefereeOut, SlotNews};
@@ -1486,4 +1486,117 @@ fn a_lobby_holds_eight_players_and_four_spectators() {
     }
     let late = w.join_at("r12", "10.0.0.12");
     assert_eq!(w.refusal(&late, json!({ "op": "join", "lobby": l })), "EOS_Lobby_TooManyPlayers");
+}
+
+// ---- a watcher (a spectator) of a hosted match
+
+/// The next tick each slot lacks of the streams `f` was sent by the referee `rid`, as a watcher's acknowledgements.
+fn acks_of(f: &Fake, rid: &str, n: usize) -> WatchAck {
+    let mut acks = WatchAck::default();
+    for (channel, from, b) in f.packets() {
+        if from != rid || channel != 1 || b[0] != MSG_RULED || !packet_fits(&b, MAX_SLOTS) {
+            continue;
+        }
+        for run in runs(&b) {
+            let (s, h) = (usize::from(run.head.slot), run.head);
+            if s < n {
+                acks.acks[s] = acks.acks[s].max(h.first + u32::from(h.count));
+            }
+        }
+    }
+    acks
+}
+
+/// A hosted 1v1 of ra and rb with two spectators (rc, rd) to its go; the players' and spectators' packets cleared.
+fn watched_match() -> (World, [P; 4], HostedMatch) {
+    let mut w = World::hosting(DEFAULT_LIMITS, false);
+    let (a, b, c, d) = (w.join("ra"), w.join("rb"), w.join("rc"), w.join("rd"));
+    let (_, host) = w.hosted_lobby(&[&a, &b, &c, &d]);
+    w.say(&a, &host, "lobby.setTeamStyle", json!({ "style": 0 }));
+    for s in [&c, &d] {
+        w.say(s, &host, "lobby.joinSpectators", json!({}));
+    }
+    for p in [&b, &c, &d] {
+        w.say(p, &host, "lobby.setReady", json!({ "on": true }));
+    }
+    w.later(100.0);
+    w.say(&a, &host, "lobby.startMatch", json!({}));
+    let fs: Vec<Fake> = [&a, &b, &c, &d].iter().map(|p| p.f.clone()).collect();
+    w.until("pm.begin", || fs.iter().all(|f| f.host_has("pm.begin")));
+    for p in [&a, &b] {
+        w.say(p, &host, "pm.lock", json!({ "character": "shaggy", "skin": "" }));
+    }
+    w.until("pm.all", || fs[..2].iter().all(|f| f.host_has("pm.all")));
+    for p in [&a, &b] {
+        w.say(p, &host, "pm.perks", json!({ "perks": [] }));
+    }
+    w.until("match.start", || fs.iter().all(|f| f.host_has("match.start")));
+    let start = fs[0].host_took("match.start").unwrap();
+    let slots = vec![slot_of(&start), slot_of(&fs[1].host_took("match.start").unwrap())];
+    // (a spectator's own match.loaded is not answered: it is no one the gate waits for)
+    w.say(&c, &host, "match.loaded", json!({}));
+    for p in [&a, &b] {
+        w.say(p, &host, "match.loaded", json!({}));
+    }
+    w.until("match.go", || fs.iter().all(|f| f.host_has("match.go")));
+    assert!(!c.f.host_has("match.left"), "a spectator's match.loaded is ignored");
+    let go = fs[0].host_took("match.go").unwrap();
+    let rid = go["referee"].as_str().expect("a referee").to_string();
+    let r#match = rid.rsplit_once(".m").and_then(|(_, m)| m.parse().ok()).expect("a match number");
+    let n = start["setup"]["players"].as_array().expect("the set-up's players").len();
+    for f in &fs {
+        f.take();
+        f.clear_host();
+        f.clear_packets();
+    }
+    let m = HostedMatch { rid, r#match, slots, n, go };
+    (w, [a, b, c, d], m)
+}
+
+fn slot_of(start: &Value) -> u8 {
+    u8::try_from(start["slot"].as_u64().expect("a slot")).unwrap()
+}
+
+#[test]
+fn a_watcher_of_a_hosted_match_is_sent_its_packets_acks_them_and_leaves() {
+    let (mut w, [a, b, c, d], m) = watched_match();
+    let (host, rid) = (m.rid.rsplit_once(".m").unwrap().0.to_string(), m.rid.clone());
+    // (the players are heard: their inputs rule the streams)
+    w.packet(&a, 1, &rid, &input(m.n, m.slots[0], 2, 1, 1));
+    w.packet(&b, 1, &rid, &input(m.n, m.slots[1], 2, 2, 1));
+    // its packets reach it; rc acknowledges them, rd does not
+    let mut sent = 0;
+    for _ in 0..30 {
+        w.later(100.0);
+        let ack = acks_of(&c.f, &rid, m.n);
+        sent += c.f.packets().len();
+        c.f.clear_packets();
+        w.packet(&c, 1, &rid, &WatchAck { watcher: 0, ..ack }.bytes(m.n));
+        for p in [&a, &b] {
+            p.f.clear_packets();
+            w.packet(p, 1, &rid, &input(m.n, m.slots[usize::from(p.id == "rb")], 2, 1, 1));
+        }
+    }
+    assert!(sent > 0, "the referee's packets reach the watcher");
+    assert!(d.f.npackets() > 0, "and the one that does not acknowledge, for a while");
+    assert!(!c.f.take().contains(&peer_closed(&rid)), "an acknowledging watcher is kept");
+    // the silent one is dropped by the referee: told peerClosed
+    for _ in 0..250 {
+        w.later(100.0);
+        let ack = acks_of(&c.f, &rid, m.n);
+        c.f.clear_packets();
+        w.packet(&c, 1, &rid, &WatchAck { watcher: 0, ..ack }.bytes(m.n));
+        for p in [&a, &b] {
+            w.packet(p, 1, &rid, &input(m.n, m.slots[usize::from(p.id == "rb")], 2, 1, 1));
+        }
+    }
+    assert!(d.f.take().contains(&peer_closed(&rid)), "a watcher that is silent is told peerClosed");
+    assert!(!c.f.take().contains(&peer_closed(&rid)), "the acknowledging one is still kept");
+    // a spectator that leaves the match (WatcherLeft) is sent nothing more
+    w.later(100.0);
+    assert!(c.f.npackets() > 0, "it was sent packets till it left");
+    w.say(&c, &host, "match.leave", json!({}));
+    c.f.clear_packets();
+    w.later(500.0);
+    assert_eq!(c.f.npackets(), 0, "a watcher that left is sent nothing");
 }

@@ -874,7 +874,11 @@ impl Core {
         // (a spectator that is also a human, or named twice, watches not)
         let mut watchers: IndexMap<String, usize> = IndexMap::new();
         for (w, id) in m.watchers.iter().enumerate() {
-            if !slots.contains_key(id) && !watchers.contains_key(id) && referee.add_watcher(w, self.now) {
+            if !id.is_empty()
+                && !slots.contains_key(id)
+                && !watchers.contains_key(id)
+                && referee.add_watcher(w, self.now)
+            {
                 watchers.insert(id.clone(), w);
             }
         }

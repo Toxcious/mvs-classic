@@ -162,8 +162,9 @@ pub(crate) struct Client {
     pub direct: Option<bool>,
 }
 
-/// A match in play: its peers by fighter slot, its spectators by watcher index. From match.go on each peer's packets go to the match's referee, which
-/// rules every human's stream and sends the ruled streams to every peer.
+/// A match in play: its peers by fighter slot, its spectators by watcher index. From match.go on each peer's
+/// packets go to the match's referee, which rules every human's stream and sends the ruled streams to every
+/// peer.
 /// local (the port's rule): a match with one human in it, the rest bots. Its game plays it by itself (no gate, no
 /// packets); the core only keeps the lobby and the player as in a match until match.leave.
 pub(crate) struct Match {

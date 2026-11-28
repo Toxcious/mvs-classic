@@ -966,6 +966,7 @@ impl Core {
         self.leave_queue(k);
         self.release_guests();
         self.leave_pre_match(k);
+        self.leave_watch_pm(k);
     }
 
     /// match.result { team, players?, map? }: the match's winning team (-1: none; one of the set's teams, 0..3 in
