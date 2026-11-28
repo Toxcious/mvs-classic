@@ -13,6 +13,7 @@ pub mod cursor;
 pub mod custom_text;
 pub mod hydra;
 pub mod input;
+pub mod list_look;
 pub mod lobby;
 pub mod local_play_match;
 pub mod manager;

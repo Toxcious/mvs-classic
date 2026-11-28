@@ -331,6 +331,27 @@ fn browser_lists_the_answer() {
         cx.visit::<CustomGameBrowser, _>(w, |b, _| b.rows()).expect("a browser")
     });
     assert_eq!(rows, vec![("a".to_string(), true), ("b".to_string(), true), ("full".to_string(), false)]);
+
+    // the look: CREATE LOBBY at its row's right, the list's foot clear above that row
+    let w = p.screen.view.manager.get_modal("customGames").expect("up");
+    let t = p.screen.view.tree();
+    let named = |under, name: &str| t.post_order(under).into_iter().find(|&n| t.widget(n).name == name).unwrap();
+    assert!(t.post_order(w).into_iter().all(|n| t.widget(n).name != "CustomGamesCount"), "no count");
+    let [bx, _, bw, _] = t.arranged(t.find_in(w, "Btn_StartMatch"));
+    let [_, ry, rw, _] = t.arranged(t.find_in(w, "HorizontalBox_507"));
+    assert!((bx + bw - rw).abs() < 1.0, "CREATE LOBBY at the right: {bx} + {bw} of {rw}");
+    let scroll = t.find_in(w, "AddPlayerScrollContainer");
+    let [_, sy, _, sh] = t.arranged(scroll);
+    assert!(sy + sh + 30.0 <= ry, "the list ends above the button row: {sy} + {sh}, row at {ry}");
+
+    // a focused row: its words keep their own colours (no orange)
+    let first = t.widget(scroll).children[0];
+    let (i, name) = (t.find_in(first, "UI_Interactor"), named(first, "MapText"));
+    let (s, e) = (&mut p.screen, &mut p.env);
+    s.with_cx(&mut e.run(), |cx| mvs_ui::menu::widgets::controls::interactor::set_focused(cx, i, false));
+    p.frame(24, base(None), &[]);
+    let c = p.screen.view.tree().widget(name).color;
+    assert!((c[0] - c[2]).abs() < 0.1, "the name stays cream, not orange: {c:?}");
 }
 
 /// The lobby-code script up to the join (f0..f500): the PLAY screen's Join Lobby card, the browser with no app, the

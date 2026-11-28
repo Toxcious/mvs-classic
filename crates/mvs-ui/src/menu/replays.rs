@@ -18,18 +18,20 @@ use serde_json::json;
 
 use super::controller::{Controller, Cx, Handler};
 use super::custom_text;
+use super::list_look::{self, ACCENT, BODY_FACE, CREAM, CREAM_DIM, NO_PICTURE, STATUS_FACE, TITLE_FACE};
+use super::list_look::{add, block, cover_picture, fit, label, lean_row, mark_card, plain, row_card, set, sized};
 use super::manager::{DialogParams, Manager, Modal, TransitionParams};
 use super::pictures::map_pictures;
 use super::view::MenuView;
 use super::widgets::common::{ModalBase, fill_page, palette_entry};
 use super::widgets::controls::buttons::{ButtonMain, ButtonSecondary};
 use super::widgets::controls::interactor::{self, batch_set_context, batch_set_scroll_box, set_focused};
-use super::widgets::controls::{bind, find, quad_color, set_id, slot_z_order, wd};
+use super::widgets::controls::{bind, find, set_id, slot_z_order};
 use super::widgets::nav::{GlobalNav, live};
 use super::widgets::profile::character_of;
 use super::widgets::social::SocialPanel;
 use crate::bundle::Rgba;
-use crate::slate::{HAlign, Justify, Margin, Stretch, StretchDir, VAlign, Vis, Widget, WidgetId};
+use crate::slate::{HAlign, Justify, Margin, VAlign, Vis, WidgetId};
 
 /// The screen's class (drawn on WBP_CustomGame's tree, `view.rs` TREE_OF) and its modal id.
 pub const CLASS: &str = "ReplaysBrowser";
@@ -193,7 +195,9 @@ fn tab_look(cx: &Cx<'_>, r: &ReplayResult) -> Option<TabLook> {
         }
         ReplayResult::Draw => TabLook { fill: PLAIN_BADGE, edge: accent, icon: None },
         ReplayResult::Unfinished => TabLook { fill: DIM_BADGE, edge: DIM_EDGE, icon: Some(ICON_UNFINISHED) },
-        ReplayResult::Watched { .. } => TabLook { fill: BANNER_TITLE, edge: accent, icon: Some(ICON_CROWN) },
+        ReplayResult::Watched { .. } => {
+            TabLook { fill: list_look::TEAL_BANNER.1, edge: accent, icon: Some(ICON_CROWN) }
+        }
         ReplayResult::Unknown => return None,
     })
 }
@@ -212,11 +216,6 @@ fn map_texture(view: &MenuView, row: &ReplayRow) -> Option<String> {
 const PICTURES: &str = "replays";
 
 // The look: the page is 2560 x 1440 (the lobby's), the list on the left, the panel on the right.
-const TITLE_FACE: &str = "NormsCond-ExtraBoldItalic";
-const BODY_FACE: &str = "NormsCond-Medium";
-const STATUS_FACE: &str = "Display 1";
-const CREAM: Rgba = [0.89627, 0.973446, 0.871367, 1.0];
-const CREAM_DIM: Rgba = [0.89627, 0.973446, 0.871367, 0.7];
 /// The tab of a draw, and of an unfinished match with its edge.
 const PLAIN_BADGE: Rgba = [0.12, 0.16, 0.22, 1.0];
 const DIM_BADGE: Rgba = [0.045, 0.052, 0.07, 1.0];
@@ -258,23 +257,10 @@ const TAB_SEAM_W: f64 = 3.0;
 const TAB_PAD: f64 = 28.0;
 /// A tab's slant (degrees, its right edge leaning as the header's shapes do) and its lighter edge's width.
 const TAB_SLANT: f64 = 14.0;
-/// The row's lean (degrees, the top to the right), the focus frame's (UI_FocusedCommon's Wobbler draws its outline
-/// leaning about this much): the card and its strip and tab lean with it, the words and portraits stand upright.
-const ROW_SLANT: f64 = 6.0;
 const TAB_EDGE: f64 = 9.0;
 const TAB_TEXT_SHADOW: Rgba = [0.0, 0.0, 0.0, 0.55];
-/// A row's shade over its map's picture, and a row with no picture's own colour.
-const SHADE: Rgba = [0.004, 0.006, 0.02, 0.62];
-/// The selected row's shade: lighter, its map picture brighter.
-const SHADE_SELECTED: Rgba = [0.004, 0.006, 0.02, 0.4];
-const NO_PICTURE: Rgba = [0.03, 0.045, 0.09, 1.0];
 /// The panel's backing.
 const PANEL_BG: Rgba = [0.006995, 0.008023, 0.022174, 0.82];
-/// The palette entry of the screen's accent (UI-Interactive1: the buttons' outline teal).
-const ACCENT: u8 = 7;
-/// The header banner and its big title: a deep teal in place of the lobby's blue.
-const BANNER: Rgba = [0.008, 0.05, 0.062, 1.0];
-const BANNER_TITLE: Rgba = [0.016, 0.1, 0.115, 1.0];
 
 /// A row: its height, the strip on its left, the badge, the gaps.
 const ROW_H: f64 = 150.0;
@@ -328,11 +314,6 @@ const FACT_FONT: f64 = 34.0;
 const SECTION_GAP: f64 = 26.0;
 const BUTTON_GAP: f64 = 20.0;
 const BUTTON_H: f64 = 72.0;
-/// The header's count: its size and its gap after the title.
-const COUNT_FONT: f64 = 34.0;
-const COUNT_GAP: f64 = 40.0;
-/// The header's strip (WBP_MenuHeader's own, shown): its thickness and where its two quads end.
-const STRIP_THICK: f64 = 14.0;
 /// The empty list's lines.
 const STATUS_FONT: f64 = 40.0;
 const HINT_FONT: f64 = 28.0;
@@ -356,87 +337,6 @@ const H_ROW_CLICK: u32 = 0x1_0000;
 const H_ROW_FOCUS: u32 = 0x2_0000;
 const H_ROW_UNFOCUS: u32 = 0x3_0000;
 const ROW_IDS: u32 = 0x1_0000;
-
-/// A plain widget of `kind`, in no parent yet.
-fn plain(cx: &mut Cx<'_>, kind: &str, name: &str) -> WidgetId {
-    let b = cx.view.bundle.clone();
-    let w = cx.view.tree_mut().create_plain(&b, kind, name);
-    wd(cx, w).vis = Vis::HitTestInvisible;
-    w
-}
-
-/// A TextBlock in `face` at `size`.
-fn label(cx: &mut Cx<'_>, name: &str, face: &str, size: f64, color: Rgba) -> WidgetId {
-    let w = plain(cx, "TextBlock", name);
-    let x = wd(cx, w);
-    x.typeface = Some(face.to_string());
-    x.font_size = size;
-    x.color = color;
-    w
-}
-
-/// A ScaleBox that shrinks `text` to its width when the words are longer (never grows it), the words at its left.
-/// The caller puts the box where the text goes; the text is already in it.
-fn fit(cx: &mut Cx<'_>, text: WidgetId) -> WidgetId {
-    let sb = plain(cx, "ScaleBox", "Fit");
-    set(cx, sb, |x| {
-        x.stretch = Stretch::ScaleToFitX;
-        x.stretch_dir = StretchDir::DownOnly;
-        x.h_align = HAlign::Fill;
-    });
-    add(cx, sb, text);
-    set(cx, text, |x| {
-        x.h_align = HAlign::Left;
-        x.v_align = VAlign::Center;
-    });
-    sb
-}
-
-/// A Border of one colour (a solid brush).
-fn block(cx: &mut Cx<'_>, name: &str, color: Rgba) -> WidgetId {
-    let w = plain(cx, "Border", name);
-    let x = wd(cx, w);
-    x.solid = true;
-    x.tex = None;
-    x.box_margin = None;
-    x.brush_color = color;
-    w
-}
-
-/// A SizeBox of `w` x `h` (NaN: no override on that side).
-fn sized(cx: &mut Cx<'_>, name: &str, w: f64, h: f64) -> WidgetId {
-    let b = plain(cx, "SizeBox", name);
-    let x = wd(cx, b);
-    x.w_override = w;
-    x.h_override = h;
-    b
-}
-
-/// A picture that covers its box, cropped: an Image in a ScaleBox that fills (its parent clips). Its box asks for no
-/// room (1 x 1): the parent's other children size it, the picture fills what they make.
-fn cover_picture(cx: &mut Cx<'_>, name: &str) -> (WidgetId, WidgetId) {
-    let room = sized(cx, name, 1.0, 1.0);
-    let sb = plain(cx, "ScaleBox", "PictureScale");
-    add(cx, room, sb);
-    {
-        let x = wd(cx, sb);
-        x.stretch = Stretch::ScaleToFill;
-        x.h_align = HAlign::Fill;
-        x.v_align = VAlign::Fill;
-    }
-    let img = plain(cx, "Image", "Picture");
-    {
-        let x = wd(cx, img);
-        x.brush_w = 1600.0;
-        x.brush_h = 900.0;
-        x.color = [1.0; 4];
-        x.brush_tint = [1.0; 4];
-        x.h_align = HAlign::Center;
-        x.v_align = VAlign::Center;
-    }
-    add(cx, sb, img);
-    (room, img)
-}
 
 /// A result's tab, `w` x `h`, leaning (TAB_SLANT) at its right and cut square at its left: a light edge, a dark seam,
 /// then the result's face (its block, the gradient's shade, a sheen over its upper half, the bundle's halftone, a
@@ -641,14 +541,6 @@ fn lay_out(groups: &[Vec<usize>], per_line: usize, lines: usize) -> Vec<Vec<(usi
     tagged.concat().chunks(per_line.max(1)).map(<[_]>::to_vec).collect()
 }
 
-fn add(cx: &mut Cx<'_>, parent: WidgetId, child: WidgetId) {
-    MenuView::add_child(cx, parent, child, None);
-}
-
-fn set(cx: &mut Cx<'_>, w: WidgetId, f: impl FnOnce(&mut Widget)) {
-    f(wd(cx, w));
-}
-
 /// A row of the list.
 #[derive(Debug)]
 struct Row {
@@ -731,40 +623,8 @@ impl ReplaysBrowser {
 
     /// The header: the title, WBP_MenuHeader's strip shown in the accent, and the list's count after the title.
     fn header(&mut self, cx: &mut Cx<'_>) {
-        let header = find(cx, "WBP_MenuHeader");
-        let t = json!({ "CultureInvariantString": custom_text::REPLAYS_TITLE });
-        let tree = cx.view.tree_mut();
-        tree.set_prop(header, "PageTitle", t.clone());
-        tree.set_prop(header, "BackgroundTitle", t);
-        tree.set_prop(header, "ShowStrip", json!(true));
-        tree.set_prop(header, "StripWidth", json!(STRIP_THICK));
-        tree.set_prop(header, "Strip_LeftSidePosition", json!(0.36));
-        tree.set_prop(header, "Strip_RightSidePosition", json!(0.18));
-        let row = cx.view.tree().find_in(header, "CollectionHomeHeader");
-        let accent = palette_entry(cx, ACCENT);
-        let count = label(cx, "ReplaysCount", TITLE_FACE, COUNT_FONT, accent);
-        set(cx, count, |x| {
-            x.v_align = VAlign::Center;
-            x.pad = Margin { l: COUNT_GAP, t: 8.0, r: 0.0, b: 0.0 };
-            x.letter_spacing = -20.0;
-        });
-        add(cx, row, count);
-        self.count = Some(count);
-    }
-
-    /// The header's colours: its strip in the accent (the quads' colour, after their own PreConstruct), the banner
-    /// and its big title tinted toward it.
-    fn header_colors(cx: &mut Cx<'_>) {
-        let accent = palette_entry(cx, ACCENT);
-        let header = find(cx, "WBP_MenuHeader");
-        for n in ["StripQuadLeft", "StripQuadRight"] {
-            let q = cx.view.tree().find_in(header, n);
-            quad_color(cx, q, accent);
-        }
-        let bg = cx.view.tree().find_in(header, "HeaderBGColor");
-        set(cx, bg, |x| x.color = BANNER);
-        let title = cx.view.tree().find_in(header, "txt_BackgroundTitle");
-        set(cx, title, |x| x.color = BANNER_TITLE);
+        list_look::header(cx, custom_text::REPLAYS_TITLE);
+        self.count = Some(list_look::header_count(cx, "ReplaysCount"));
     }
 
     /// The panel beside the list: the picked replay's picture, words, players and facts, the actions under them.
@@ -1043,24 +903,9 @@ impl ReplaysBrowser {
         let result = result_text(cx.view, &row.result);
         let result_color = tab_look(cx, &row.result).map_or(PLAIN_BADGE, |l| l.edge);
 
-        // the card: the map's picture cropped to the row, a shade over it (after the focus frame, so the frame
-        // shows as an edge around it)
-        let card = plain(cx, "Overlay", "ReplayCard");
-        set(cx, card, |x| {
-            x.clip = true;
-            x.pad = Margin { l: 0.0, t: 0.0, r: 0.0, b: 0.0 };
-        });
-        MenuView::add_child(cx, frame, card, Some(1));
-        let back = block(cx, "CardBack", NO_PICTURE);
-        add(cx, card, back);
-        if let Some(tex) = map_texture(cx.view, row) {
-            cx.view.load_texture(&tex);
-            let (sb, img) = cover_picture(cx, "CardPicture");
-            set(cx, img, |x| x.tex = Some(tex));
-            add(cx, card, sb);
-        }
-        let shade = block(cx, "CardShade", SHADE);
-        add(cx, card, shade);
+        // the card: the map's picture cropped to the row, a shade over it
+        let tex = map_texture(cx.view, row);
+        let (card, shade) = row_card(cx, frame, "ReplayCard", tex);
 
         // the strip and the result's tab first in the row
         let strip = sized(cx, "ResultStrip", STRIP_W, ROW_H);
@@ -1144,12 +989,7 @@ impl ReplaysBrowser {
         add(cx, when_col, date);
         set(cx, hb, |x| x.pad = Margin::default());
         // (the card and the row lean as the focus frame does; the words and portraits lean back upright)
-        for lean in [card, hb] {
-            set(cx, lean, |x| x.transform.shear = [-ROW_SLANT, 0.0]);
-        }
-        for upright in [text_col, portraits, when] {
-            set(cx, upright, |x| x.transform.shear = [ROW_SLANT, 0.0]);
-        }
+        lean_row(cx, &[card, hb], &[text_col, portraits, when]);
 
         set(cx, focus, |x| x.pad = Margin { l: -FOCUS_OUT, t: -FOCUS_OUT, r: -FOCUS_OUT, b: -FOCUS_OUT });
         let scroll = Self::scroll(cx);
@@ -1456,7 +1296,7 @@ impl ReplaysBrowser {
         let (map, strip, result, shade) = (r.map_text, r.strip, r.result_color, r.shade);
         set(cx, map, |x| x.color = CREAM);
         set(cx, strip, |x| x.brush_color = result);
-        set(cx, shade, |x| x.brush_color = if on { SHADE_SELECTED } else { SHADE });
+        mark_card(cx, shade, on);
         self.plain_words(cx, i);
     }
 
@@ -1578,7 +1418,7 @@ impl Modal for ReplaysBrowser {
                 false,
                 H_SHOW_IN_FOLDER,
             ));
-            Self::header_colors(cx);
+            list_look::header_colors(cx, list_look::TEAL_BANNER);
         }
         self.status(cx, "");
         self.fill_panel(cx);

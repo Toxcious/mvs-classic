@@ -246,6 +246,8 @@ pub const BROWSE_NO_APP: &str = "online play needs the app";
 pub const BROWSE_NO_ANSWER: &str = "the online process did not answer";
 /// The custom game browser's line when a search found no lobby and has no reason to give (the port's own line, in place of the build's plain "None").
 pub const BROWSE_EMPTY: &str = "No custom games found.";
+/// The line under it.
+pub const BROWSE_EMPTY_HINT: &str = "Make one with CREATE LOBBY, or join a friend's with ENTER ROOM CODE";
 /// A party's queue: the main menu's note when the other member's page left the search, Match Options' Confirm on a
 /// member's page, and the notes of a party's join or search that failed.
 pub const PARTY_LEFT: &str = "{username} left the queue.";
