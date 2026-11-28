@@ -596,10 +596,14 @@ pub struct MatchLoop {
     recorder: Option<crate::replay::record::Recorder>,
     /// (the port's own) A replay's controls and bar, while a replay file plays with the UI up; None in any other match.
     controls: Option<crate::replay::controls::Controls>,
-    /// (the port's own) A replay's seek ended what was shown: it is made again once the seek lands (`reshow`).
+    /// (the port's own) A replay's seek ended what was shown: it is made again once the seek lands and the seeks
+    /// have settled (`reshow`).
     reshow: bool,
     /// (the port's own) The ms the seek under way has stepped so far.
     seek_ms: f64,
+    /// (the port's own) The real time (s) since a replay's control last asked for a seek: what was shown is made
+    /// again once it reaches SEEK_SETTLE.
+    seek_quiet: f64,
     /// (the port's own) The highlights' kept states, while the match runs with one on; None: off, or taken at Travel.
     keep: Option<Box<crate::highlight::keep::Keep>>,
     /// (the port's own) The highlights the match shows at its end.
@@ -1424,6 +1428,7 @@ impl MatchLoop {
             ui: ui_parts,
             reshow: false,
             seek_ms: 0.0,
+            seek_quiet: 0.0,
             keep,
             shown,
             next_highlight: None,
@@ -3440,24 +3445,29 @@ impl MatchLoop {
         let asks = c.frame(&input, dt, size);
         let Ticks::File(p) = &self.ticks else { return Ok(false) };
         let (mut tick, length) = (p.seek.map_or(p.ticks(), |s| s.to), p.length());
+        // (the frame's seeks come to one: each moves the tick the one seek goes to, from where the last left it)
+        let mut ended = self.controls.as_ref().is_some_and(|c| c.ended);
+        let mut target = None;
         for ask in asks {
             match ask {
                 Ask::Leave => return Ok(true),
                 // (at the end, play goes again from the start)
-                Ask::Toggle if self.controls.as_ref().is_some_and(|c| c.ended) => {
-                    tick = 0;
+                Ask::Toggle if ended => {
+                    (tick, ended, target) = (0, false, Some(0));
                     if let Some(c) = &mut self.controls {
                         c.paused = false;
                     }
-                    self.seek(sh, 0)?;
                 }
                 ask => {
                     if let Some(to) = Controls::target(ask, tick, length) {
-                        tick = to;
-                        self.seek(sh, to)?;
+                        (tick, ended, target) = (to, to >= length, Some(to));
                     }
                 }
             }
+        }
+        self.seek_quiet = if target.is_some() { 0.0 } else { self.seek_quiet + dt };
+        if let Some(to) = target {
+            self.seek(sh, to)?;
         }
         // (the pointer shows with the bar, to take the timeline)
         let shown = self.controls.as_ref().is_some_and(Controls::bar_shown);
@@ -3466,13 +3476,17 @@ impl MatchLoop {
         Ok(false)
     }
 
-    /// (the port's own) How far the replay's seek under way has come (0 to 1); None with none.
+    /// (the port's own) How far the replay's seek under way has come (0 to 1); None with none. A seek that has landed
+    /// is still under way (1) while its presentation waits for the seeks to settle.
     fn seeking(&self) -> Option<f64> {
         match &self.ticks {
-            Ticks::File(p) => p.seek.map(|s| {
-                let (done, all) = (p.ticks().saturating_sub(s.from), s.to.saturating_sub(s.from).max(1));
-                f64::from(done) / f64::from(all)
-            }),
+            Ticks::File(p) => p
+                .seek
+                .map(|s| {
+                    let (done, all) = (p.ticks().saturating_sub(s.from), s.to.saturating_sub(s.from).max(1));
+                    f64::from(done) / f64::from(all)
+                })
+                .or(self.reshow.then_some(1.0)),
             _ => None,
         }
     }
@@ -3486,8 +3500,8 @@ impl MatchLoop {
             return Ok(());
         }
         let ended = to >= p.length();
-        if p.seek.is_none() {
-            // (a seek under way has ended them already)
+        if p.seek.is_none() && !self.reshow {
+            // (a seek under way, or landed and not yet shown, has ended them already)
             let seed = p.file.header.seed;
             self.rumble.stop_all(&mut sh.devices);
             self.fx_again(sh, seed)?;
@@ -3508,7 +3522,8 @@ impl MatchLoop {
     }
 
     /// (the port's own) The replay's seek under way stepped headless for at most SEEK_BUDGET (its hashes compared, its
-    /// events dropped); once it lands, the presentation made again on the World as it is (`reshow`).
+    /// events dropped); once it lands and no seek has been asked for SEEK_SETTLE, the presentation made again on the
+    /// World as it is (`reshow`): a burst of skips (a key held or pressed fast) makes it once, at the burst's end.
     fn seek_frame(&mut self, sh: &mut Shell) -> Result<()> {
         let Ticks::File(p) = &mut self.ticks else { return Ok(()) };
         if p.seek.is_none() && !self.reshow {
@@ -3519,7 +3534,7 @@ impl MatchLoop {
             p.seek_steps(&mut self.world, &mut self.bots, &mut self.inputs, 30);
         }
         self.seek_ms += t0.elapsed().as_secs_f64() * 1e3;
-        if p.seek.is_some() {
+        if p.seek.is_some() || self.seek_quiet < SEEK_SETTLE {
             return Ok(());
         }
         self.reshow(sh)
@@ -3556,6 +3571,9 @@ impl MatchLoop {
         self.actors.clear();
         self.events.clear();
         self.acc = 0.0;
+        // (the effects begun anew never saw the mode pawns that left before this tick: their colours, for what they
+        // own that is still in the World)
+        self.fx.know_gone_pawns(&self.world);
         if let (Some(u), Some(s)) = (&mut self.ui, &sh.ui) {
             let bundle = mvs_ui::bundle::Bundle::load(store, "hud")?;
             let setup = hud_setup(&hud_inputs(sh, &self.kind), &self.world, self.me, false, &self.usernames);
@@ -3920,8 +3938,11 @@ impl MatchLoop {
 }
 
 /// (the port's own) The longest a frame steps a replay's seek headless before it draws (the seek's cover, while it
-/// goes on).
-const SEEK_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
+/// goes on): the cover and the bar keep 20 frames a second while it steps.
+const SEEK_BUDGET: std::time::Duration = std::time::Duration::from_millis(50);
+/// (the port's own) How long (s) a replay's landed seek waits with no new seek asked before what is shown is made
+/// again: a key's repeat or fast presses come well within it, so a burst of skips pays for one presentation.
+const SEEK_SETTLE: f64 = 0.2;
 
 /// (the port's own) The events that put a new HUD's scores and lives where `world` has them, after a replay's seek:
 /// each team's score as UpdateTeamScore gives it (Free For All's leader and ties), each player's lives under the stock

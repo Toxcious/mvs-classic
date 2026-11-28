@@ -696,6 +696,34 @@ mod tests {
         assert_eq!(p.drifted, None);
     }
 
+    /// A burst of skips (each a new seek begun while the last is under way, as a held key's repeat makes them) lands
+    /// on the World one seek to its last spot lands on.
+    #[test]
+    fn a_burst_of_seeks_lands_where_one_seek_does() {
+        let mut setup = crate::run::default_setup();
+        setup.rules = Some(mvs_sim::setup::Rules { knockouts_to_win: 3.0, duration: 180.0, stocks: false });
+        setup.players[1].bot = true;
+        setup.players[1].difficulty = Some(3.0);
+        let Some(data) = data_for(&setup) else { return };
+        let file = recorded(&data, &setup, 43, 2400);
+        let (mut p, mut w, mut bots) = playback(&data, &file);
+        seek(&mut p, &mut w, &mut bots, 2100);
+        let once = mvs_sim::state::hash_of(&w);
+        let (mut p, mut w, mut bots) = playback(&data, &file);
+        let mut inputs = Vec::new();
+        // (on 5 s at a time, a few steps between, then back and on again)
+        let mut to = 0;
+        for d in [300, 300, 300, 300, 300, 300, 300, -300, 300] {
+            to = u32::try_from(i64::from(to) + d).unwrap();
+            p.seek_to(&mut w, &mut bots, to);
+            p.seek_steps(&mut w, &mut bots, &mut inputs, 40);
+        }
+        assert_eq!(to, 2100);
+        while p.seek_steps(&mut w, &mut bots, &mut inputs, 50).is_some() {}
+        assert_eq!((p.ticks(), p.drifted), (2100, None));
+        assert_eq!(mvs_sim::state::hash_of(&w), once);
+    }
+
     /// A playback started at a tick from the World and bots straight play had there plays on to the same hashes,
     /// its events and inputs taken up where they were (a tick event before the start, one at it, one after).
     #[test]

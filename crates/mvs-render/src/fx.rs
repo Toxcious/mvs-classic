@@ -838,6 +838,36 @@ impl Fx {
         }
     }
 
+    /// (the port's own) The colours of `w`'s mode pawns that left it before this Fx saw them (an Fx begun anew on a
+    /// World further on: a replay's seek, the KO cam's re-run), kept as `drop_gone_pawns` keeps them: a projectile or
+    /// an actor that still names one as its owner reads its team. The colour is the one `pawn_entry` gives.
+    pub fn know_gone_pawns(&mut self, w: &World) {
+        if w.pawns.is_none() {
+            return;
+        }
+        for (fid, f) in w.fighters.iter() {
+            let id = f.id;
+            if f.life.is_minion
+                || self.colours.get(id as usize).is_some()
+                || self.pawns.contains_key(&id)
+                || self.gone_colours.contains_key(&id)
+                || w.by_id(id).is_some()
+            {
+                continue;
+            }
+            let slot = usize::try_from(mvs_sim::world::pawns::slot_of(w, fid)).ok();
+            let Some(c) =
+                slot.and_then(|i| self.colours.get(i)).or(self.colours.get(1)).or(self.colours.first()).copied()
+            else {
+                continue;
+            };
+            self.gone_colours.insert(id, c);
+            if self.gone_colours.len() > GONE_KEPT {
+                self.gone_colours.shift_remove_index(0);
+            }
+        }
+    }
+
     /// The fighters' bodies from this tick's poses (kept from the last pose for a fighter not posed now).
     fn bodies(&mut self, w: &World, fighters: &[FighterPose]) -> Result<()> {
         for fp in fighters {
@@ -1015,7 +1045,9 @@ impl Fx {
                 Some(PawnFx { colour: Some(c), .. }) => c.team,
                 _ => match self.gone_colours.get(&id) {
                     Some(c) => c.team,
-                    None => panic!("fx: no pawn entry for fighter {id} (a step makes one for each pawn it finds)"),
+                    // (an owner gone longer ago than GONE_KEPT pawns: the first player's colour, never a crash
+                    // over an effect's tint)
+                    None => self.colours.first().map_or(0.0, |c| c.team),
                 },
             },
         }
