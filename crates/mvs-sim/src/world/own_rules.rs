@@ -482,6 +482,9 @@ pub struct Water {
 /// flood is on. It rises from the blast box's bottom to `WATER_OVER` over the main floor's top, eased in and out,
 /// stays there, and drains by the end of its window.
 pub fn water_at(w: &World, part: Real) -> Option<Water> {
+    if let Some(sea) = sea_at(w, part) {
+        return Some(sea);
+    }
     let (style, (t, len, _)) = [(Rule::Flood, WaterStyle::Tropical), (Rule::StormFlood, WaterStyle::Storm)]
         .into_iter()
         .find_map(|(r, style)| Some((style, clock(w, r.key(), Some((WATER_ROW_WINDOW, WATER_ROW_REST)))?)))?;
@@ -502,6 +505,30 @@ pub fn water_at(w: &World, part: Real) -> Option<Water> {
         1.0 - ease((t - (len - drain)) / drain)
     };
     Some(Water { level: low + (high - low) * risen, style, age: crate::math::max(t, 0.0), risen })
+}
+
+/// (the port's own) The stage's sea `part` of a tick after this one (`StageData.sea`, a custom map's), always there:
+/// with hazards on and a tide, its surface goes from `low` at the match's start up to `high` and back over each
+/// `period`, eased at each turn; with no tide or hazards off it stays halfway. A Flood on such a stage adds nothing.
+// Deviation: the beta has no stage of its own with water; the sea is the port's own.
+fn sea_at(w: &World, part: Real) -> Option<Water> {
+    let sea = w.data.stage.sea.as_ref()?;
+    let (low, high) = (crate::math::narrow(sea.low), crate::math::narrow(sea.high));
+    let style = if sea.style == "storm" { WaterStyle::Storm } else { WaterStyle::Tropical };
+    let start = if w.setup.flow && w.flow.match_started { w.flow.match_start_tick } else { 0 };
+    let t = (w.flow.tick - start).max(0);
+    // (the period in whole ticks: a f64 product and a cast, no float routine)
+    #[allow(clippy::cast_possible_truncation)]
+    let period = (sea.period * f64::from(crate::consts::TICK_HZ) + 0.5) as i32;
+    let share = if !w.setup.allow_hazards || period < 2 {
+        0.5
+    } else {
+        let p = (t.rem_euclid(period) as Real + part) / period as Real;
+        let tri = if p < 0.5 { 2.0 * p } else { 2.0 - 2.0 * p };
+        let tri = crate::math::max(0.0, crate::math::min(tri, 1.0));
+        tri * tri * (3.0 - 2.0 * tri)
+    };
+    Some(Water { level: low + (high - low) * share, style, age: t as Real + part, risen: 1.0 })
 }
 
 /// A flood's water this tick, None while no flood is on or it is down at the blast box's bottom.
