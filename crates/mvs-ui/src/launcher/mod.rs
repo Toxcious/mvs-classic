@@ -436,6 +436,8 @@ struct PageState {
     /// (the port's own) The setup steps' folder boxes: the install location, the beta's folder.
     root_box: String,
     beta_box: String,
+    /// The beta step's problem line was scrolled into view (once each time one appears).
+    beta_problem_shown: bool,
 }
 
 impl PageState {

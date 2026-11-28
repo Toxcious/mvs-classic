@@ -283,6 +283,14 @@ fn main() -> Result<(), String> {
         ("setup-1-install", |m| m.screen = Screen::Install, none),
         ("setup-2-beta", |m| m.screen = Screen::Beta, none),
         ("setup-2-guide", |m| m.screen = Screen::Beta, (true, None, false, false)),
+        (
+            "setup-2-typed-path",
+            |m| {
+                m.screen = Screen::Beta;
+                m.beta.problem = Some(Note::new(w::PATH_NO_FOLDER, Tone::Bad));
+            },
+            none,
+        ),
         ("setup-3-build", |m| m.screen = Screen::Build, none),
         ("home", |m| m.screen = Screen::Home, none),
         ("setup-3-details", |m| m.screen = Screen::Build, (false, None, false, true)),
@@ -384,6 +392,23 @@ fn main() -> Result<(), String> {
                 o.epic_now = Note::new(w::EPIC_OFF, Tone::Plain);
                 o.lan = Some(7777);
                 o.lan_now = Note::new(w::LAN_ON, Tone::Plain);
+            },
+            (false, Some(2), false, false),
+        ),
+        (
+            "settings-online-relay-key",
+            |m| {
+                m.screen = Screen::Home;
+                let o = &mut m.settings.online;
+                online_default(o);
+                // (a relay played on before proving another key: the look's line and the test's, each with its link)
+                let id = "r0123456789abcdef0123456789abcdef";
+                o.relay = "mine.example.org:9000".into();
+                o.relay_far = String::new();
+                o.relay_status = Note::new(w::relay_other_key_known(id), Tone::Bad);
+                o.relay_trust = true;
+                o.test = vec![Note::new(w::test_relay_other_key(false, id), Tone::Bad)];
+                o.test_trust = true;
             },
             (false, Some(2), false, false),
         ),

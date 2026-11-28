@@ -783,6 +783,14 @@ fn beta(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Ve
     let actions = r[1] + r[3] - 38.0;
     let br = [r[0], y + 18.0, r[2], actions - 16.0 - (y + 18.0)];
     let mut guide = false;
+    // (a new problem line under the folder box, at the body's end: scrolled into view once)
+    if b.problem.is_some() != st.beta_problem_shown {
+        st.beta_problem_shown = b.problem.is_some();
+        if st.beta_problem_shown {
+            // (far past the end, clamped by `body`; f32::MAX would lose the body's height to rounding)
+            st.scroll[1] = 1.0e5;
+        }
+    }
     body(c, br, &mut st.scroll[1], |c, mut y| {
         let y0 = y;
         if let Some(why) = &b.why {
@@ -829,6 +837,14 @@ fn beta(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Ve
             }
         }
         y += 10.0;
+        let (pick, bw) = c.button(r[0], y, w::CHOOSE_FOLDER, true, Btn::Plain, false);
+        if pick {
+            out.push(Action::PickBeta);
+        }
+        if c.button(r[0] + bw + 8.0, y, w::AUTO_DETECT, true, Btn::Ghost, false).0 {
+            out.push(Action::Detect);
+        }
+        y += 30.0 + 16.0;
         // (the port's own) a folder typed or pasted, Enter to check it as the picker's
         c.text(Face::Semi, 13.5, r[0], y, 19.6, w::BETA_PATH_LABEL, FAINT);
         y += 19.6 + 6.0;
@@ -843,15 +859,7 @@ fn beta(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Ve
         if let Some(n) = &b.problem {
             y += note(c, r[0], y, r[2], &n.text, n.tone);
         }
-        y += 10.0;
-        let (pick, bw) = c.button(r[0], y, w::CHOOSE_FOLDER, true, Btn::Plain, false);
-        if pick {
-            out.push(Action::PickBeta);
-        }
-        if c.button(r[0] + bw + 8.0, y, w::AUTO_DETECT, true, Btn::Ghost, false).0 {
-            out.push(Action::Detect);
-        }
-        y += 30.0 + 22.0;
+        y += 22.0;
         // The help row.
         let sw = c.btn_width(w::SHOW_ME, true, Btn::Plain);
         let tw = r[2] - 32.0 - 20.0 - 28.0 - sw;
