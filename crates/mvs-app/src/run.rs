@@ -437,10 +437,8 @@ enum Phase {
 #[derive(Clone, Debug, PartialEq)]
 enum Shown {
     KoCam,
-    /// The play of the match, its hitter's player name on its card.
-    Play {
-        name: String,
-    },
+    /// The play of the match, with its card.
+    Play(Box<mvs_ui::hud::highlight::PlayCard>),
 }
 
 impl Shown {
@@ -3125,10 +3123,12 @@ impl MatchLoop {
                         let (fonts, list) = (&mut u.hud_fonts, &mut s.list);
                         match &h.shown {
                             Shown::KoCam => {
-                                mvs_ui::hud::highlight::draw_ko_cam_tag(size, TOP_LAYER - 5, t, fonts, list)
+                                let slow =
+                                    h.out.is_none() && crate::highlight::show::speed(h.playback.ticks(), h.ko) < 1.0;
+                                mvs_ui::hud::highlight::draw_ko_cam_tag(size, TOP_LAYER - 5, t, slow, fonts, list)
                             }
-                            Shown::Play { name } => {
-                                mvs_ui::hud::highlight::draw_play_card(size, TOP_LAYER - 5, t, name, fonts, list);
+                            Shown::Play(card) => {
+                                mvs_ui::hud::highlight::draw_play_card(size, TOP_LAYER - 5, t, card, fonts, list);
                             }
                         }
                         mvs_ui::hud::highlight::draw_skip_hint(
@@ -3705,9 +3705,10 @@ impl MatchLoop {
         } else {
             None
         };
+        let moment = keep.play().map(|(m, _)| m);
         let play = play.map(|r| {
-            let name = self.player_name(sh, r.hitter);
-            (r, Shown::Play { name })
+            let card = self.play_card(sh, r.hitter, moment.as_ref());
+            (r, Shown::Play(Box::new(card)))
         });
         let first = match ko {
             Some(k) => {
@@ -3766,6 +3767,30 @@ impl MatchLoop {
         }));
         self.phase = Phase::Highlight;
         Ok(())
+    }
+
+    /// (the port's own) The play of the match's card for the fighter `id` and its `moment`: the player's name, the
+    /// fighter's display name, the combo's damage and its ring-out, in the colour of the player's team.
+    fn play_card(
+        &self,
+        sh: &Shell,
+        id: Option<i32>,
+        moment: Option<&crate::highlight::pick::Moment>,
+    ) -> mvs_ui::hud::highlight::PlayCard {
+        let i = id.and_then(|h| usize::try_from(h).ok());
+        let key = i
+            .and_then(|i| self.world.players.get(i))
+            .map(|&f| self.world.names.str(self.world.fighter(f).ch).to_owned())
+            .unwrap_or_default();
+        let fighters = crate::lab_setup::fighters_of(sh);
+        let fighter = match fighters.get(&key) {
+            Some(f) if !f.display_name.is_empty() => f.display_name.clone(),
+            _ => mvs_protocol::lobby_rules::bot_name(&key),
+        };
+        let combo = moment.map(|m| (m.damage, m.ko.is_some()));
+        let color = i.and_then(|i| self.ui.as_ref().and_then(|u| u.hud.player_color(i)));
+        let color = color.unwrap_or([0.12, 0.44, 0.88, 1.0]);
+        mvs_ui::hud::highlight::PlayCard::new(self.player_name(sh, id), &fighter, combo, color)
     }
 
     /// (the port's own) The play of the match's card's name for the fighter `id`: its player's name; for a bot

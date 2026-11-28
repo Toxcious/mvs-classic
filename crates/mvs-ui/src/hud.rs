@@ -955,6 +955,12 @@ impl Hud {
         self.scoreboard.slot_rect(player)
     }
 
+    /// (the port's own) The colour of `player`'s team as the scoreboard draws it (UI_Functions Color for Team).
+    pub fn player_color(&self, player: usize) -> Option<Rgba> {
+        let team = self.setup.players.get(player)?.team;
+        self.team_colors.get(usize::from(team)).copied()
+    }
+
     /// UI_Broker SetPauseHoldForPlayer(controller id, fraction) (PFGPlayerController ReceiveTick @166883): the
     /// scoreboard's UI_IGv3_PauseHold keeps the value of its own player index (0). -> whether the drawn value changed.
     pub fn pause_hold(&mut self, player: i32, value: f64) -> bool {

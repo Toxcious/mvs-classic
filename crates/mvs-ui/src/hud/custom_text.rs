@@ -107,8 +107,19 @@ pub fn ko_cam_skip(button: Option<&str>) -> String {
     }
 }
 
+/// (KO cam, play of the match) The chip beside the tag while the re-run plays slowed.
+pub const SLOW_MOTION: &str = "SLOW MOTION";
+
 /// (Play of the match) The card's label.
 pub const PLAY_OF_THE_MATCH: &str = "PLAY OF THE MATCH";
+
+/// (Play of the match) The card's line under the name: the damage of the play's hits.
+pub fn play_combo(damage: f64) -> String {
+    format!("{damage:.0}% COMBO")
+}
+
+/// (Play of the match) The card's line under the name when the play rang its victim out.
+pub const PLAY_RING_OUT: &str = "RING OUT";
 
 /// (Gauntlet) The scoreboard's counter: the wave of the run's waves.
 pub fn gauntlet_counter(wave: u32, waves: u32) -> String {

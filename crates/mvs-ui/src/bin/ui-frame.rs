@@ -92,9 +92,15 @@ fn run() -> Result<(), String> {
     // (--highlight: the KO cam's tag and hint and the play of the match's card, `--time` seconds into each)
     if a.highlight {
         let mut list = ElementList::default();
-        mvs_ui::hud::highlight::draw_ko_cam_tag(a.size, 1, a.time, &mut fonts, &mut list);
+        mvs_ui::hud::highlight::draw_ko_cam_tag(a.size, 1, a.time, true, &mut fonts, &mut list);
         mvs_ui::hud::highlight::draw_skip_hint(a.size, 3, a.time, None, &mut fonts, &mut list);
-        mvs_ui::hud::highlight::draw_play_card(a.size, 5, a.time, "Player One", &mut fonts, &mut list);
+        let card = mvs_ui::hud::highlight::PlayCard::new(
+            "Player One".to_owned(),
+            "Shaggy",
+            Some((48.0, true)),
+            [0.12, 0.44, 0.88, 1.0],
+        );
+        mvs_ui::hud::highlight::draw_play_card(a.size, 5, a.time, &card, &mut fonts, &mut list);
         return finish(&a, &gpu, &assets, &mut fonts, &list);
     }
     let mut tree = instantiate(&bundle, &a.class, &a.class);
