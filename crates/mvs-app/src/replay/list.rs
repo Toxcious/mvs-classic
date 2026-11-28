@@ -8,10 +8,9 @@ use mvs_ui::menu::replays::{ReplayCmd, ReplayMode, ReplayResult, ReplayRow, Repl
 use super::file::{EXT, Header, ReplayKind, kept_mark, read_header};
 
 /// The menus' asks of the frame: the list read when the screen wants it, a replay deleted (the list then read again),
-/// the folder shown (a replay selected in it). `data` the data folder, `content` the open store's compatibility id
-/// (`online::glue::compat_id`).
-pub fn serve(state: &mut ReplaysState, data: &Path, content: &str) {
-    serve_with(state, data, content, |folder, file| {
+/// the folder shown (a replay selected in it). `data` the data folder.
+pub fn serve(state: &mut ReplaysState, data: &Path) {
+    serve_with(state, data, |folder, file| {
         let shown = match file {
             Some(f) => crate::launcher::setup_os::show_in_folder(f),
             None => crate::launcher::setup_os::open_folder(folder),
@@ -24,7 +23,7 @@ pub fn serve(state: &mut ReplaysState, data: &Path, content: &str) {
 
 /// [`serve`] with the folder shown by `open` (made first when it is not there), with the replay to select in it when
 /// the ask names one that is there.
-pub fn serve_with(state: &mut ReplaysState, data: &Path, content: &str, mut open: impl FnMut(&Path, Option<&Path>)) {
+pub fn serve_with(state: &mut ReplaysState, data: &Path, mut open: impl FnMut(&Path, Option<&Path>)) {
     let folder = data.join(super::REPLAY_DIR);
     let mut moved = false;
     for c in std::mem::take(&mut state.cmds) {
@@ -45,13 +44,13 @@ pub fn serve_with(state: &mut ReplaysState, data: &Path, content: &str, mut open
         }
     }
     if state.wanted || moved {
-        state.set_rows(entries(&folder, content));
+        state.set_rows(entries(&folder));
     }
 }
 
 /// The replays of `folder` as the screen's rows, newest first (by the header's date, then by name); a file whose
 /// header does not read is a row of its own, greyed, its date from its name. None in a folder that is not there.
-pub fn entries(folder: &Path, content: &str) -> Vec<ReplayRow> {
+pub fn entries(folder: &Path) -> Vec<ReplayRow> {
     let Ok(dir) = std::fs::read_dir(folder) else { return Vec::new() };
     let paths: Vec<PathBuf> = dir
         .filter_map(Result::ok)
@@ -61,7 +60,7 @@ pub fn entries(folder: &Path, content: &str) -> Vec<ReplayRow> {
     let mut rows: Vec<(String, ReplayRow)> = paths
         .into_iter()
         .map(|p| match read_header(&p) {
-            Ok(h) => (h.date.clone(), row_of(&p, &h, content)),
+            Ok(h) => (h.date.clone(), row_of(&p, &h)),
             Err(e) => {
                 eprintln!("mvs: replay: {}: {e}", p.display());
                 let date = date_of_name(&p);
@@ -73,13 +72,8 @@ pub fn entries(folder: &Path, content: &str) -> Vec<ReplayRow> {
     rows.into_iter().map(|(_, r)| r).collect()
 }
 
-/// The replay was made with this game's match code and data (`ReplayFile::other_build`): it plays as recorded.
-pub fn same_build(h: &Header, content: &str) -> bool {
-    h.content == content
-}
-
 /// A header's row.
-pub fn row_of(path: &Path, h: &Header, content: &str) -> ReplayRow {
+pub fn row_of(path: &Path, h: &Header) -> ReplayRow {
     ReplayRow {
         path: path.to_string_lossy().into_owned(),
         date: local_date(&h.date),
@@ -92,7 +86,7 @@ pub fn row_of(path: &Path, h: &Header, content: &str) -> ReplayRow {
         winners: if h.ended { h.winners.clone() } else { Vec::new() },
         teams: teams_of(h),
         playable: true,
-        other_version: !same_build(h, content),
+        version: h.version.clone(),
     }
 }
 
@@ -110,7 +104,7 @@ fn unread_row(path: &Path, date: String) -> ReplayRow {
         winners: Vec::new(),
         teams: Vec::new(),
         playable: false,
-        other_version: false,
+        version: String::new(),
     }
 }
 
@@ -369,7 +363,7 @@ mod tests {
     fn a_header_reads_as_its_row() {
         let dir = scratch("row");
         let p = put(&dir, "x.mvsreplay", &header("2026-11-27T10:00:00.000Z", ReplayKind::Custom));
-        let rows = entries(&dir, "c0");
+        let rows = entries(&dir);
         assert_eq!(rows.len(), 1);
         let r = &rows[0];
         assert_eq!(r.path, p.to_string_lossy());
@@ -393,12 +387,12 @@ mod tests {
         // (a header that does not read: its name's date)
         std::fs::write(dir.join("2026-11-26_12-00-00_versus.mvsreplay"), b"not a replay\n").unwrap();
         std::fs::write(dir.join("other.txt"), b"x").unwrap();
-        let names: Vec<String> = entries(&dir, "c0")
+        let names: Vec<String> = entries(&dir)
             .iter()
             .map(|r| Path::new(&r.path).file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, ["b.mvsreplay", "c.mvsreplay", "2026-11-26_12-00-00_versus.mvsreplay", "a.mvsreplay"]);
-        let unread = &entries(&dir, "c0")[2];
+        let unread = &entries(&dir)[2];
         assert_eq!(unread.result, ReplayResult::Unknown);
         assert!(!unread.playable);
         assert_eq!(unread.date.len(), 16, "{}", unread.date);
@@ -409,31 +403,27 @@ mod tests {
     fn a_rows_teams_are_the_setups_else_the_slots_turn() {
         let mut h = header("2026-11-27T10:00:00.000Z", ReplayKind::Versus);
         let p = Path::new("x.mvsreplay");
-        assert_eq!(row_of(p, &h, "c0").teams, [0, 1]);
+        assert_eq!(row_of(p, &h).teams, [0, 1]);
         // (a 2v2 of four with no teams set: the slots' turns; a Free For All of five: a team each)
         let one = MatchPlayerWire { team: None, ..h.setup.players[0].clone() };
         h.setup.team_style = mvs_protocol::setup::TWO_VS_TWO;
         h.setup.players = vec![one.clone(); 4];
-        assert_eq!(row_of(p, &h, "c0").teams, [0, 1, 0, 1]);
+        assert_eq!(row_of(p, &h).teams, [0, 1, 0, 1]);
         h.setup.team_style = mvs_protocol::setup::FREE_FOR_ALL;
         h.setup.players = vec![one; 5];
-        assert_eq!(row_of(p, &h, "c0").teams, [0, 1, 2, 3, 4]);
+        assert_eq!(row_of(p, &h).teams, [0, 1, 2, 3, 4]);
     }
 
-    /// Every replay that reads plays; one of other match code or data is tagged, another version or protocol alone
-    /// is not.
+    /// Every replay that reads plays, whatever version made it, and its row names that version.
     #[test]
-    fn another_versions_replay_plays_tagged() {
-        let h = header("2026-11-27T10:00:00.000Z", ReplayKind::Versus);
-        let p = Path::new("x.mvsreplay");
-        let r = row_of(p, &h, "c0");
-        assert!(r.playable && !r.other_version);
-        let r = row_of(p, &h, "c1");
-        assert!(r.playable && r.other_version, "other match code or data");
-        let mut v = h;
-        v.version = "0.0.0".into();
-        v.protocol += 1;
-        assert!(!row_of(p, &v, "c0").other_version, "another version alone");
+    fn another_versions_replay_plays_with_its_version() {
+        let mut h = header("2026-11-27T10:00:00.000Z", ReplayKind::Versus);
+        h.version = "0.0.0".into();
+        h.protocol += 1;
+        h.content = "other".into();
+        let r = row_of(Path::new("x.mvsreplay"), &h);
+        assert!(r.playable);
+        assert_eq!(r.version, "0.0.0");
     }
 
     #[test]
@@ -441,15 +431,15 @@ mod tests {
         let mut h = header("2026-11-27T10:00:00.000Z", ReplayKind::Versus);
         let p = Path::new("x.mvsreplay");
         h.winners = vec![1];
-        assert_eq!(row_of(p, &h, "c0").result, ReplayResult::Lost);
+        assert_eq!(row_of(p, &h).result, ReplayResult::Lost);
         h.winners.clear();
-        assert_eq!(row_of(p, &h, "c0").result, ReplayResult::Draw);
+        assert_eq!(row_of(p, &h).result, ReplayResult::Draw);
         h.ended = false;
-        assert_eq!(row_of(p, &h, "c0").result, ReplayResult::Unfinished);
+        assert_eq!(row_of(p, &h).result, ReplayResult::Unfinished);
         h.ended = true;
         h.kind = ReplayKind::Watch;
         h.winners = vec![1];
-        assert_eq!(row_of(p, &h, "c0").result, ReplayResult::Watched { winner: "b".into() });
+        assert_eq!(row_of(p, &h).result, ReplayResult::Watched { winner: "b".into() });
     }
 
     #[test]
@@ -461,7 +451,7 @@ mod tests {
         let mut s = ReplaysState::default();
         s.cmds.push(ReplayCmd::OpenFolder { select: None });
         let mut opened = Vec::new();
-        serve_with(&mut s, &data, "c0", |f, file| opened.push((f.to_path_buf(), file.map(Path::to_path_buf))));
+        serve_with(&mut s, &data, |f, file| opened.push((f.to_path_buf(), file.map(Path::to_path_buf))));
         assert_eq!(opened, [(folder.clone(), None)]);
         assert!(folder.is_dir());
         assert!(s.cmds.is_empty());
@@ -469,7 +459,7 @@ mod tests {
         // (an earlier version's kept mark: not a row of its own)
         std::fs::write(kept_mark(&p), b"").unwrap();
         s.wanted = true;
-        serve_with(&mut s, &data, "c0", |_, _| {});
+        serve_with(&mut s, &data, |_, _| {});
         assert_eq!(s.rows.len(), 1);
         // (a replay picked: shown selected; one gone since: the folder alone)
         let gone = folder.join("gone.mvsreplay");
@@ -477,7 +467,7 @@ mod tests {
             s.cmds.push(ReplayCmd::OpenFolder { select: Some(select.to_string_lossy().into_owned()) });
         }
         let mut opened = Vec::new();
-        serve_with(&mut s, &data, "c0", |f, file| opened.push((f.to_path_buf(), file.map(Path::to_path_buf))));
+        serve_with(&mut s, &data, |f, file| opened.push((f.to_path_buf(), file.map(Path::to_path_buf))));
         assert_eq!(opened, [(folder.clone(), Some(p.clone())), (folder.clone(), None)]);
         let v = s.version;
         // (the delete: through a remover of the test's, not the machine's Recycle Bin)
@@ -490,7 +480,7 @@ mod tests {
         assert_eq!(gone, [p.clone(), kept_mark(&p)]);
         assert!(!p.exists() && !kept_mark(&p).exists());
         s.wanted = true;
-        serve(&mut s, &data, "c0");
+        serve(&mut s, &data);
         assert!(s.rows.is_empty());
         assert_eq!(s.version, v + 1);
         // (a replay with no mark: the file alone)

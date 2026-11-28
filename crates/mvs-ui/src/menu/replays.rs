@@ -99,8 +99,8 @@ pub struct ReplayRow {
     pub teams: Vec<u32>,
     /// It plays on this game (its file reads).
     pub playable: bool,
-    /// It was made with other match code or data: it may play differently from the recording.
-    pub other_version: bool,
+    /// The version of the game the replay was made on (empty: its file does not read).
+    pub version: String,
 }
 
 /// What the screens ask of the program.
@@ -142,15 +142,9 @@ pub fn length_text(ticks: u32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// A row's tag: a file this version does not read, or one made with other match code or data.
+/// A row's tag: a file this version does not read.
 fn tag_of(row: &ReplayRow) -> Option<&'static str> {
-    if !row.playable {
-        Some(custom_text::REPLAY_OTHER_VERSION)
-    } else if row.other_version {
-        Some(custom_text::REPLAY_MAY_DIFFER)
-    } else {
-        None
-    }
+    (!row.playable).then_some(custom_text::REPLAY_OTHER_VERSION)
 }
 
 /// The mode's words: the kind's and the team style's.
@@ -324,6 +318,8 @@ const PANEL_TAB_W: f64 = 300.0;
 const PANEL_TAB_H: f64 = 62.0;
 const PANEL_TAB_ICON: f64 = 34.0;
 const FACT_FONT: f64 = 34.0;
+/// The panel's version line.
+const VERSION_FONT: f64 = 18.0;
 const SECTION_GAP: f64 = 26.0;
 const BUTTON_GAP: f64 = 20.0;
 const BUTTON_H: f64 = 72.0;
@@ -587,6 +583,8 @@ struct Panel {
     players: Option<WidgetId>,
     length: Option<WidgetId>,
     played: Option<WidgetId>,
+    /// The small line of the version the replay was made on.
+    version: Option<WidgetId>,
     buttons: Option<WidgetId>,
 }
 
@@ -728,6 +726,9 @@ impl ReplaysBrowser {
             add(cx, f, v);
             values.push(v);
         }
+        let version = label(cx, "PanelVersion", BODY_FACE, VERSION_FONT, CREAM_DIM);
+        set(cx, version, |x| x.pad = Margin { t: 14.0, ..Margin::default() });
+        add(cx, col, version);
 
         // the room left, then the actions
         let spacer = plain(cx, "Overlay", "PanelSpacer");
@@ -760,7 +761,7 @@ impl ReplaysBrowser {
         add(cx, ov, none);
 
         self.panel = Panel {
-            details: vec![pic_box, map, mode, heading, players, facts],
+            details: vec![pic_box, map, mode, heading, players, facts, version],
             none: Some(none),
             picture: Some(img),
             picture_box: Some(pic_box),
@@ -771,6 +772,7 @@ impl ReplaysBrowser {
             players: Some(players),
             length: values.first().copied(),
             played: values.get(1).copied(),
+            version: Some(version),
             buttons: Some(buttons),
         };
     }
@@ -1195,6 +1197,7 @@ impl ReplaysBrowser {
             (p.tag, tag.to_string()),
             (p.length, length_text(row.ticks)),
             (p.played, row.date.clone()),
+            (p.version, if row.version.is_empty() { String::new() } else { custom_text::replay_version(&row.version) }),
         ];
         for (w, t) in texts {
             if let Some(w) = w {

@@ -88,7 +88,7 @@ fn row(path: &str, playable: bool) -> ReplayRow {
         winners: vec![0],
         teams: Vec::new(),
         playable,
-        other_version: false,
+        version: "0.1.12".to_owned(),
     }
 }
 
@@ -111,8 +111,8 @@ fn the_list_is_asked_for_and_drawn() {
     s.view.session.replays.set_rows(Vec::new());
     s.frame(&mut e.run(), &[], 1.05, &mut out);
     assert_eq!(showing(&s, w, custom_text::REPLAYS_EMPTY), 1, "an empty folder: the empty line");
-    // (b's file does not read; c was made with other match code: it plays, tagged)
-    let c = ReplayRow { other_version: true, ..row("c", true) };
+    // (b's file does not read; c was made on another version: it plays, untagged)
+    let c = ReplayRow { version: "0.0.1".to_owned(), ..row("c", true) };
     s.view.session.replays.set_rows(vec![row("a", true), row("b", false), c]);
     for f in 0..4 {
         s.frame(&mut e.run(), &[], 1.1 + f64::from(f) / 60.0, &mut out);
@@ -131,7 +131,8 @@ fn the_list_is_asked_for_and_drawn() {
     assert_eq!(entries.len(), 3);
     let tags = |text| entries.iter().map(|&n| showing(&s, n, text)).collect::<Vec<_>>();
     assert_eq!(tags(custom_text::REPLAY_OTHER_VERSION), [0, 1, 0]);
-    assert_eq!(tags(custom_text::REPLAY_MAY_DIFFER), [0, 0, 1]);
+    let versions = ["0.1.12", "0.0.1"].map(|v| showing(&s, w, &custom_text::replay_version(v)));
+    assert_eq!(versions.iter().sum::<usize>(), 1, "the panel's version line, the picked replay's");
     let faded: Vec<bool> = entries.iter().map(|&n| t.widget(n).opacity < 1.0).collect();
     assert_eq!(faded, [false, true, false], "an unread file's row alone is greyed");
 }

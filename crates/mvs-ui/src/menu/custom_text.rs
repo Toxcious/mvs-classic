@@ -610,6 +610,10 @@ pub fn replays_count(n: usize) -> String {
 pub const REPLAY_PLAYERS: &str = "PLAYERS";
 pub const REPLAY_LENGTH: &str = "LENGTH";
 pub const REPLAY_PLAYED: &str = "PLAYED";
+/// The details panel's small line under its facts: the version the replay was made on.
+pub fn replay_version(version: &str) -> String {
+    format!("Version {version}")
+}
 /// The panel while no replay is picked.
 pub const REPLAY_NONE_PICKED: &str = "Pick a replay to see it here";
 pub const REPLAY_WATCH: &str = "WATCH";
@@ -620,8 +624,6 @@ pub const REPLAY_DELETE_TITLE: &str = "DELETE REPLAY?";
 pub const REPLAY_DELETE_BODY: &str = "The replay goes to the Recycle Bin.";
 /// A row's tag: a file this version does not read (not watchable).
 pub const REPLAY_OTHER_VERSION: &str = "Made on another version";
-/// A row's tag: made with other match code or data (watchable).
-pub const REPLAY_MAY_DIFFER: &str = "Other version: may play differently";
 /// A row's modes.
 pub const REPLAY_VERSUS: &str = "Versus";
 pub const REPLAY_CUSTOM: &str = "Custom Game";

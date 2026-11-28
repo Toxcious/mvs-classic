@@ -838,11 +838,7 @@ impl MenuHost {
         {
             let replays = &mut self.screen.view.session.replays;
             if replays.wanted || !replays.cmds.is_empty() {
-                let content = renderer
-                    .as_ref()
-                    .map(|r| crate::online::glue::replay_id(r.assets().store().manifest()))
-                    .unwrap_or_default();
-                crate::replay::list::serve(replays, &shell.data, &content);
+                crate::replay::list::serve(replays, &shell.data);
             }
         }
         if let Some(h) = online.as_ref() {
