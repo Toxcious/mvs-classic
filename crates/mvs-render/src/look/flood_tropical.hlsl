@@ -2,7 +2,9 @@
 // One screen pass ray-casts the water as a box (its front face at x = Params[0].w, just in front of the fighters,
 // its top the wavy surface): what is seen through it is refracted, tinted and hazed by the path in water and the
 // depth below the surface, caustics ripple over submerged faces, light shafts fall from the surface, bubbles rise in
-// streams, and a foam line runs along the waterline.
+// streams, and a foam line runs along the waterline. Its own colours are lit by the stage's light, read from the
+// picture; behind the stage its top mirrors the stage, fades into the scene at the horizon and thins out where it
+// meets far scenery, so the one water fits any stage.
 // Params[0]: surface Z at the start (cm), settled Z (cm), rise time (s; 0 = already settled), front face X (cm).
 // Params[1]: wave amplitude (cm), wave speed scale, clarity (absorption length along the view, cm), depth haze (cm).
 // The game's water (`flood.rs`) sets a rise time under 0: the surface is then Params[0].x, and Params[2] is how far
@@ -15,9 +17,7 @@ static const float3 TRANSMIT = float3(0.38, 0.86, 1.0);
 static const float3 FOAM = float3(1.4, 1.7, 1.7);
 static const float3 SHEEN = float3(0.35, 0.85, 0.90);
 static const float3 CAUSTIC = float3(0.8, 1.4, 1.5);
-// The sky the far surface reflects (near the horizon, overhead) and the sun's streak.
-static const float3 SKY_LOW = float3(0.36, 0.80, 1.0);
-static const float3 SKY_HIGH = float3(0.12, 0.42, 0.90);
+// The sun's streak.
 static const float3 SUN = float3(2.2, 2.1, 1.8);
 
 // The pixel's view angle (radians) and how flat the view runs to the water (|d.z|), set at the pass's start: every
@@ -80,9 +80,16 @@ float Wave(float2 p, float2 fp) {
     float t = Time * Params[1].y;
     // Choppier while it rises.
     float a = Params[1].x * (1 + 1.2 * (1 - Risen()));
-    float w = 0.50 * lerp(0.05, Crest(p.x / 300 - t * 1.4 + p.y * 0.0011), Keep(float2(940, 2850), fp));
-    w += 0.30 * sin(p.x / 130 + t * 2.2 + p.y * 0.0035) * Keep(float2(817, 1795), fp);
-    w += 0.12 * sin(p.x / 55 - t * 3.6 - p.y * 0.006) * Keep(float2(345, 1047), fp);
+    // Behind the stage the waves' phases wander by slow noise, so over a wide sea their crests do not line up into
+    // even bands (none at the front face and the fighters).
+    float2 wq = 0;
+    float wander = smoothstep(1500, 4000, Params[0].w - p.y);
+    if (wander > 0) {
+        wq = (float2(Noise(p / 1700 + 3.1), Noise(p / 1300 + 7.7)) - 0.5) * 7 * wander;
+    }
+    float w = 0.50 * lerp(0.05, Crest(p.x / 300 - t * 1.4 + p.y * 0.0011 + wq.x), Keep(float2(940, 2850), fp));
+    w += 0.30 * sin(p.x / 130 + t * 2.2 + p.y * 0.0035 + wq.y) * Keep(float2(817, 1795), fp);
+    w += 0.12 * sin(p.x / 55 - t * 3.6 - p.y * 0.006 + wq.x - wq.y) * Keep(float2(345, 1047), fp);
     w += (Noise(float2(p.x / 110 - t * 0.9, p.y / 160 + t * 0.4)) - 0.5) * 0.45 * Keep(float2(110, 160), fp);
     return w * a;
 }
@@ -176,6 +183,69 @@ float3 Streams(float2 b, float seed, float span, float dens, float4 k) {
 float Splashes(float3 C, float3 d, float tP, float level, float px);
 float SplashFoam(float2 p, float fp);
 
+// The stage's light, read from the picture (so any stage, a custom one included, lights its water): the mean of the
+// scene's colour at scattered points, each squashed first so a lamp or a fire counts no more than a bright wall. Light
+// is how lit the water is by it, 1 on a sunlit stage (Sky Arena's), down to LIGHT_LEAST at night.
+static float3 EnvCol;
+static float Light;
+// (the water's own colours as lit by it)
+static float3 FoamC;
+static float3 SheenC;
+static const float LIGHT_FULL = 0.26;
+static const float LIGHT_LEAST = 0.16;
+static const float2 SENSE[16] = {
+    float2(0.07, 0.06), float2(0.31, 0.09), float2(0.58, 0.04), float2(0.86, 0.11),
+    float2(0.17, 0.23), float2(0.44, 0.19), float2(0.71, 0.27), float2(0.94, 0.21),
+    float2(0.04, 0.38), float2(0.27, 0.42), float2(0.52, 0.35), float2(0.79, 0.44),
+    float2(0.13, 0.61), float2(0.39, 0.66), float2(0.66, 0.58), float2(0.91, 0.69),
+};
+
+void SenseScene() {
+    float3 sum = 0;
+    [unroll] for (int k = 0; k < 16; k++) {
+        float3 c = max(SceneColor(SENSE[k]), 0);
+        sum += c / (1 + c);
+    }
+    float3 m = sum / 16;
+    EnvCol = m / max(1 - m, 0.05);
+    float lum = dot(EnvCol, float3(0.3, 0.59, 0.11));
+    Light = max(LIGHT_LEAST, pow(saturate(lum / LIGHT_FULL), 0.75));
+    FoamC = FOAM * lerp(0.5, 1, Light);
+    SheenC = SHEEN * Light;
+}
+
+// What the surface mirrors at a point over the scene's point P (under the water, the surface at `level`): the scene at
+// P's mirror image over the surface, looked up on the picture (exact for a wall standing in the water, near enough
+// for the rest), bent by the waves' slope s; where that image is off the picture or hidden behind something nearer
+// (a fighter, a platform before the water), the scene's light. `got` is how much of it is the picture's.
+float3 Mirror(float3 C, float3 P, float level, float2 s, out float got) {
+    float3 Q = float3(P.x, P.y, 2 * level - P.z);
+    float2 uv = ScreenUV(Q - C) + float2(-s.x, s.y) * 0.012;
+    float dQ = length(Q - C);
+    float2 inside = saturate(min(uv, 1 - uv) / 0.04);
+    got = inside.x * inside.y;
+    float3 col = EnvCol;
+    if (got > 0) {
+        float dS = length(SceneWorld(saturate(uv) * Screen.xy, saturate(uv)) - C);
+        got *= smoothstep(0.75, 0.9, dS / dQ);
+        col = SceneColor(uv);
+    }
+    return lerp(EnvCol, col, got);
+}
+
+// The scene just over the horizon in the view's column (the sky, the far sea, the haze where the far surface meets
+// it), and in w how far back that is: 1 when it is past `t` (the water's point), 0 when it stands before it.
+float3 Horizon(float3 d, float t, out float w) {
+    float3 h = normalize(float3(d.xy, 0)) * 1e6;
+    float2 uv = ScreenUV(h) - float2(0, 3 * Screen.w);
+    w = 0;
+    if (any(uv < 0) || any(uv > 1)) {
+        return EnvCol;
+    }
+    w = step(t, length(SceneWorld(uv * Screen.xy, uv) - CameraOrigin.xyz));
+    return SceneColor(uv);
+}
+
 float4 Water(ScreenIn i) : SV_Target {
     float level = Level();
     float front = Params[0].w;
@@ -199,6 +269,7 @@ float4 Water(ScreenIn i) : SV_Target {
     if (min(C.z, P.z) > level + 60 + reach) {
         return float4(seen, 1);
     }
+    SenseScene();
     float hP = Surface(P, fpP);
 
     // Where the view enters the water: the front face, else the top.
@@ -273,42 +344,50 @@ float4 Water(ScreenIn i) : SV_Target {
         float hazePath = 1 - exp(-path / Params[1].z);
         float hazeDepth = 1 - exp(-depth / Params[1].w);
         float haze = saturate(hazePath * 0.55 + hazeDepth * 0.75);
-        float3 water = lerp(SHALLOW, DEEP, saturate(hazeDepth * 1.1));
+        float3 water = lerp(SHALLOW, DEEP, saturate(hazeDepth * 1.1)) * Light;
         col = lerp(lit, water, haze * lerp(0.88, 1, hazePath * hazeDepth));
 
         // Light shafts slanting down from the surface.
         float sx = (P.y + depth * 0.32) / 210 + Time * 0.06;
         float sh = Noise(float2(sx, Time * 0.12)) * Noise(float2(sx * 2.3 + 3.1, Time * 0.2));
         float shaft = smoothstep(0.25, 0.6, sh) * exp(-depth / 700) * smoothstep(0, 40, depth);
-        col += SHEEN * shaft * 0.10;
+        col += SheenC * shaft * 0.10;
 
         // The top seen from above: clear near, a turquoise sheen growing far off, long wave bands and few glints.
+        // Far off it mirrors the stage around it and fades into the scene where it meets the horizon, and where it
+        // meets far scenery it thins out over a shallow margin instead of cutting it off.
         if (via == 2) {
             float behind = front - E.x;
             float far = smoothstep(300, 9000, behind);
+            float shore = lerp(1, smoothstep(0, max(40, fpP.x * 12), depth), smoothstep(2000, 6000, front - P.x));
             // Slow broad swells, kept only while they are wider than the footprint.
             float band = Noise(float2(E.y / 1400 + Time * 0.04, E.x / 700 - Time * 0.12));
             band = lerp(0.5, band, Keep(float2(1400, 700), fpE));
             float swell = Noise(float2(E.y / 420 - Time * 0.10, E.x / 260 + Time * 0.25));
             swell = lerp(0.5, swell, Keep(float2(420, 260), fpE));
-            float3 body = lerp(SHALLOW * 1.15, SHEEN * 0.75, saturate(0.15 + 0.45 * band + 0.35 * swell));
+            float3 body = lerp(SHALLOW * 1.15 * Light, SheenC * 0.75, saturate(0.15 + 0.45 * band + 0.35 * swell));
             float3 nrm = normalize(float3(-s.y * 1.6, -s.x * 1.6, 1));
             float3 r = reflect(d, nrm);
             r.z = abs(r.z);
-            float3 sky = lerp(SKY_LOW, SKY_HIGH, saturate(r.z * 2.5));
+            float got;
+            float3 sky = Mirror(C, P, level, s, got);
             float cosv = saturate(-dot(d, nrm));
             float fres = 0.02 + 0.98 * pow(1 - cosv, 5);
             float3 top = lerp(body, sky * 0.8, saturate(fres * 0.42));
-            col = lerp(col, top, 0.12 + 0.72 * far);
+            col = lerp(col, top, (0.12 + 0.72 * far) * shore);
+            // The horizon: the last degree or so before it goes over to the scene just above it.
+            float hw;
+            float3 hz = Horizon(d, tIn, hw);
+            col = lerp(col, hz, hw * far * (1 - smoothstep(0.003, 0.025, -d.z)));
             // The sun's glitter path: a soft column on the water where the reflection points at a sun low ahead,
             // broken by the filtered waves near and smooth far off, so it smears instead of sparkling.
             float across = (r.y / max(-r.x, 0.2) - 0.035) / 0.035;
             float up = (r.z - 0.045) / 0.05;
             float path = exp(-across * across) * exp(-up * up);
             float sheenLine = 0.6 + 0.4 * swell;
-            col += SUN * path * sheenLine * far * 0.45;
+            col += SUN * path * sheenLine * far * shore * 0.45 * Light * Light;
             if (AnySplash()) {
-                col = lerp(col, FOAM, SplashFoam(E.xy, fpE.y) * 0.85);
+                col = lerp(col, FoamC, SplashFoam(E.xy, fpE.y) * 0.85);
             }
         }
     }
@@ -320,16 +399,18 @@ float4 Water(ScreenIn i) : SV_Target {
         float lip = smoothstep(-1.5, 0.3, below) * smoothstep(4.5 + 3 * bits, 2, below);
         float froth = smoothstep(-1, 1, below) * smoothstep(14 * bits + 3, 0, below)
             * step(0.5, Noise(F.yz / 7 + float2(-Time * 1.4, Time * 0.3)));
-        col = lerp(col, FOAM, saturate(lip + froth * 0.6));
+        col = lerp(col, FoamC, saturate(lip + froth * 0.6));
         // A band of light just under the line.
-        col += SHEEN * 0.30 * smoothstep(0, 5, below) * exp(-max(below, 0) / 22);
+        col += SheenC * 0.30 * smoothstep(0, 5, below) * exp(-max(below, 0) / 22);
     }
     float meet = hP - P.z;
     if (P.x < front && tP < 100000) {
         float bits = lerp(0.5, Noise(float2(P.y / 14 + Time * 0.7, P.x / 14)), Keep(float2(14, 14), fpP.xx));
         float wide = max(4 + 5 * bits, fpS * 2.5);
         float ring = smoothstep(-max(2, fpS), 0, meet) * smoothstep(wide, 0, meet);
-        col = lerp(col, FOAM, ring * 0.8 * lerp(0.5, 1, Keep(float2(20, 20), fpS.xx)));
+        // (none on far scenery: there the surface thins out over its shallow margin)
+        ring *= 1 - smoothstep(4000, 12000, front - P.x);
+        col = lerp(col, FoamC, ring * 0.8 * lerp(0.5, 1, Keep(float2(20, 20), fpS.xx)));
     }
 
     // Bubbles on three sheets in the water (near, middle, far: smaller, softer and fainter with distance), under
@@ -347,15 +428,15 @@ float4 Water(ScreenIn i) : SV_Target {
                 float3 bb = Streams(bp, k + 1, 750 + 150 * k, 0.65, float4(1, sz, 22, soft));
                 bb = max(bb, Streams(bp + float2(0, 37), k + 7, 220, 0.55, float4(4, sz * 0.9, 150, soft)));
                 float fade = smoothstep(hb - 3, hb - 25, B.z) * exp(-max(hb - B.z, 0) / 1100) * sheet[k].z;
-                col = lerp(col, col * 1.25 + SHEEN * 0.12, bb.x * fade * 0.5);
-                col = lerp(col, FOAM, (bb.y * 0.7 + bb.z) * fade);
+                col = lerp(col, col * 1.25 + SheenC * 0.12, bb.x * fade * 0.5);
+                col = lerp(col, FoamC, (bb.y * 0.7 + bb.z) * fade);
             }
         }
     }
 
     // Splashes where fighters cross the surface.
     if (AnySplash()) {
-        col = lerp(col, FOAM, Splashes(C, d, tP, level, FootAt(max(-C.x / min(d.x, -1e-5), 1)).x));
+        col = lerp(col, FoamC, Splashes(C, d, tP, level, FootAt(max(-C.x / min(d.x, -1e-5), 1)).x));
     }
     return float4(lerp(seen, col, Appear()), 1);
 }

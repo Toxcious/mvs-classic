@@ -2,7 +2,8 @@
 // floor, choppy, foam on the crests; below it everything is tinted and hazed by its depth, lit by dim caustics and
 // shafts from the surface, silt drifting; above it a storm darkens the sky, rain falls and lightning flashes.
 // All screen passes: the water is a height field over the world, z < H(x, y), cut at the front by the plane x = Xf
-// (the "glass" its waterline is seen across, edge-on from the side camera).
+// (the "glass" its waterline is seen across, edge-on from the side camera). Behind the stage its top mirrors the stage,
+// fades into the scene at the horizon and thins out where it meets far scenery.
 // Params[0]: settled level Z (cm), start Z (cm), rise seconds, wave scale.
 // Params[1]: front plane X (cm), first lightning (s), second lightning (s), rain strength.
 // The game's water (`flood.rs`) sets a rise time under 0: the level is then Params[0].x, Params[2] is how far risen
@@ -278,6 +279,61 @@ bool AnySplash() {
     return Game() && on;
 }
 
+// What the surface mirrors at a point over the scene's point P (under the water, the surface at `level`): the scene at
+// P's mirror image over the surface, looked up on the picture (exact for a wall standing in the water, near enough
+// for the rest), bent by the waves' normal n; where that image is off the picture or hidden behind something nearer
+// (a fighter, a platform before the water), `other`. `got` is how much of it is the picture's.
+float3 Mirror(float3 C, float3 P, float level, float3 n, float3 other, out float got) {
+    float3 Q = float3(P.x, P.y, 2 * level - P.z);
+    float2 uv = ScreenUV(Q - C) + n.xy * float2(0.02, -0.03);
+    float dQ = length(Q - C);
+    float2 inside = saturate(min(uv, 1 - uv) / 0.04);
+    got = inside.x * inside.y;
+    float3 col = other;
+    if (got > 0) {
+        float dS = length(SceneWorld(saturate(uv) * Screen.xy, saturate(uv)) - C);
+        got *= smoothstep(0.75, 0.9, dS / dQ);
+        col = SceneColor(uv);
+    }
+    return lerp(other, col, got);
+}
+
+// The scene just over the horizon in the view's column (the sky, the far sea, the haze where the far surface meets
+// it), and in w how far back that is: 1 when it is past `t` (the water's point), 0 when it stands before it.
+float3 Horizon(float3 d, float t, out float w) {
+    float3 h = normalize(float3(d.xy, 0)) * 1e6;
+    float2 uv = ScreenUV(h) - float2(0, 3 * Screen.w);
+    w = 0;
+    if (any(uv < 0) || any(uv > 1)) {
+        return 0;
+    }
+    w = step(t, length(SceneWorld(uv * Screen.xy, uv) - CameraOrigin.xyz));
+    return SceneColor(uv);
+}
+
+// The far scene along the horizon, the same over the whole picture: the mean of the scene just over the horizon at
+// eight headings across the view, of those far off (the sky, far hills; not a pillar standing before them), and in w
+// how sure that is (0 when none was).
+float3 HorizonMean(out float w) {
+    float4 c = mul(float4(0, 0, 0.5, 1), ClipToWorld);
+    float3 f = normalize(float3(c.xy / c.w, 0));
+    float3 side = float3(-f.y, f.x, 0);
+    float3 sum = 0;
+    w = 0;
+    [unroll] for (int k = 0; k < 8; k++) {
+        float a = (k - 3.5) * 0.11;
+        float2 uv = ScreenUV((f * cos(a) + side * sin(a)) * 1e6) - float2(0, 3 * Screen.w);
+        if (all(uv > 0) && all(uv < 1)) {
+            float on = step(15000, length(SceneWorld(uv * Screen.xy, uv) - CameraOrigin.xyz));
+            sum += SceneColor(uv) * on;
+            w += on;
+        }
+    }
+    float3 m = sum / max(w, 1);
+    w = saturate(w / 3);
+    return m;
+}
+
 // The water, seen along the ray from the camera to the scene's point.
 float Ripples(float2 p, float thick);
 float Splashes(float3 C, float3 dn, float dist);
@@ -484,6 +540,10 @@ float4 Flood(ScreenIn i) : SV_Target {
     // The top: the surface seen from above (gloss, sky, foam), and the rim of the front plane's waterline.
     float wv = Waves(E.xy);
     float crest = saturate((wv - 15) / 14) * (1 - saturate((enter - 3000) / 7000) * 0.5);
+    // How far behind the stage the surface is seen, and where it meets far scenery, the shallow margin it thins out
+    // over instead of cutting the scenery off.
+    float farS = smoothstep(1500, 9000, xf - E.x);
+    float shore = surface ? lerp(1, smoothstep(0, max(40, dist * 0.0066), below), smoothstep(2000, 6000, xf - P.x)) : 1;
     if (surface) {
         float3 r = reflect(dn, n);
         // The water's body: dark teal, its faces toward the storm light a lighter green, the rest deep (toon-banded
@@ -493,12 +553,11 @@ float4 Flood(ScreenIn i) : SV_Target {
         lit = floor(lit * 3 + 0.5) / 3;
         float3 body = lerp(float3(0.004, 0.030, 0.040), float3(0.020, 0.115, 0.115), lit);
         col = lerp(col, body, 0.75);
-        float3 sky = STORM_SKY * 0.9;
-        float2 suv = ScreenUV(E - C + r * 1800);
-        if (all(suv > 0.0) && all(suv < 1.0)) {
-            sky = lerp(sky, SceneColor(suv) * 0.4, 0.25);
-        }
-        float fres = lerp(0.08, 0.35, pow(1 - saturate(dot(n, -dn) * 4), 2));
+        // The sky and the stage mirrored, more of them far off, where the view grazes the water.
+        float got;
+        float3 mir = Mirror(C, P, level, n, STORM_SKY * 0.9, got);
+        float3 sky = lerp(STORM_SKY * 0.9, mir * 0.6, lerp(0.25, 0.75, farS));
+        float fres = lerp(0.08, lerp(0.35, 0.6, farS), pow(1 - saturate(dot(n, -dn) * 4), 2));
         col = lerp(col, sky, fres);
         float spec = pow(saturate(dot(r, toLight)), 120);
         float near = 1 - saturate((enter - 2500) / 6000);
@@ -516,9 +575,20 @@ float4 Flood(ScreenIn i) : SV_Target {
         if (AnySplash()) {
             col = lerp(col, FOAM * (0.75 + 0.5 * Lightning()), SplashFoam(E.xy, enter * 0.0011) * 0.85);
         }
+        // Far off the rain hazes the sea into the far scene, and the last degree or so before the horizon goes over to
+        // the scene just above it.
+        if (farS > 0) {
+            float hm;
+            float3 far = HorizonMean(hm);
+            col = lerp(col, far, hm * 0.75 * smoothstep(6000, 30000, enter));
+        }
+        float hw;
+        float3 hz = Horizon(dn, enter, hw);
+        col = lerp(col, hz, hw * farS * (1 - smoothstep(0.003, 0.04, -dn.z)));
     }
     // The waterline: where the water meets a thing (the scene's point just under the surface), a foamy lip.
-    float lip = surface ? saturate(1 - below / 30) * saturate(1 - path / 500) : 0;
+    // (none on far scenery: there the surface thins out over its shallow margin)
+    float lip = surface ? saturate(1 - below / 30) * saturate(1 - path / 500) * (1 - smoothstep(4000, 12000, xf - P.x)) : 0;
     // The front plane's wavy top: a bright edge, frothy on its crests.
     float edge = front ? saturate(1 - rim / 12) : 0;
     // Whitecaps hang down from the crests of the line, broken into clots.
@@ -531,7 +601,7 @@ float4 Flood(ScreenIn i) : SV_Target {
     col += float3(0.03, 0.12, 0.12) * glow;
     // The lightning lights the water too.
     col += murk * 4 * Lightning() * exp(-below / 600);
-    return float4(lerp(seen, col, Appear()), 1);
+    return float4(lerp(seen, col, Appear() * shore), 1);
 }
 
 // Rain in the world: drops fall on vertical sheets at many depths across the view, each sheet drawn only where it
