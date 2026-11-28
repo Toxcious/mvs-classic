@@ -35,6 +35,15 @@ flood.STORM.ScreenVS.vs_5_0 bfd78f92b90911dc
 flood.STORM.Storm.ps_5_0 188334155b1bb276
 flood.STORM.Flood.ps_5_0 45cf12cd8d4f0fe5
 flood.STORM.Rain.ps_5_0 f6b16b38c5c0d995
+flood.ICE.ShapeVS.vs_5_0 c4d5a83acffd0be0
+flood.ICE.ScreenVS.vs_5_0 de6862c100ece7ff
+flood.ICE.Ice.ps_5_0 78797c79357d9a09
+stage_look.SOURCE.ShapeVS.vs_5_0 a08a66650fa2bce8
+stage_look.SOURCE.ScreenVS.vs_5_0 3d2b8b50aee35b37
+stage_look.SOURCE.LookShape0.ps_5_0 d88547383970a5c4
+stage_look.SOURCE.LookShape1.ps_5_0 de18f697a840fac1
+stage_look.SOURCE.LookShape2.ps_5_0 d4ec34bf3de2d6ee
+stage_look.SOURCE.Snow.ps_5_0 1ff0559be5d8351d
 weather.RAIN.ShapeVS.vs_5_0 07aa2ea77ff0f0fb
 weather.RAIN.ScreenVS.vs_5_0 aad6581bdf0bd0b2
 weather.RAIN.RainSky.ps_5_0 b87037743074b97a

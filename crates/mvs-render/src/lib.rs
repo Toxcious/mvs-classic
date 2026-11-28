@@ -37,6 +37,7 @@ pub mod scene;
 pub mod scenery;
 mod shaders;
 pub mod stage;
+pub mod stage_look;
 pub mod stagedraw;
 pub mod swap;
 pub mod targets;

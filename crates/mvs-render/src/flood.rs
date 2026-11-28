@@ -4,7 +4,9 @@
 //! surface, its front face just before the fighters; the storm's sky, rain and lightning. Where a fighter crosses the
 //! surface the water splashes. A stage's own sea (`StageData.sea`) is the same water, always risen, its level the
 //! tide's; on it the pieces are wet above the surface up to where the tide last reached, and the foam line shimmers
-//! as the tide turns, and its geysers bubble, shoot their column and rain back (`own_rules::geyser_at`).
+//! as the tide turns, and its geysers bubble, shoot their column and rain back (`own_rules::geyser_at`). A sea of
+//! style `ice` is a frozen pond (`look/flood_ice.hlsl`): a sheet of ice over dark cold water, bounded across by the
+//! sea's extent and in depth by the pond's back and front faces.
 
 use std::path::Path;
 
@@ -14,6 +16,7 @@ use crate::look::{Look, LookFile};
 
 const TROPICAL: &str = include_str!("look/flood_tropical.hlsl");
 const STORM: &str = include_str!("look/flood_storm.hlsl");
+const ICE: &str = include_str!("look/flood_ice.hlsl");
 
 /// The tropical water's rows: Params[0].w its front face (UE X, cm), Params[1] its waves, clarity and haze.
 const TROPICAL_FRONT: f32 = 120.0;
@@ -22,6 +25,16 @@ const TROPICAL_WATER: [f32; 4] = [16.0, 1.0, 4500.0, 520.0];
 /// rise) and rain.
 const STORM_WAVES: f32 = 2.0;
 const STORM_SKY: [f32; 4] = [420.0, 3.6, 5.2, 1.0];
+/// (the port's own) The ice pond's faces (UE X, cm): its back and its front, the main floor's depth on Sky Arena's
+/// layouts and the tropical water's front face; and its depth under the surface (cm).
+pub const ICE_BACK: f32 = -500.0;
+pub const ICE_FRONT: f32 = TROPICAL_FRONT;
+pub const ICE_DEEP: f32 = 500.0;
+/// The ice pond's rows (`look/flood_ice.hlsl`): Params[1] is its break (`IceBreak`), Params[2] its extent.
+const ICE_BREAK_ROW: usize = 1;
+const ICE_EXTENT_ROW: usize = 2;
+/// The extent across of a sea with none (UE Y, cm): far past any blast box.
+const NO_EXTENT: [f32; 2] = [-1.0e6, 1.0e6];
 /// The storm's fade in from the rise's start (s).
 const STORM_FADE: f32 = 1.5;
 /// A splash's life (s) and the crossing speed (cm/s) of a full one.
@@ -38,12 +51,18 @@ pub const GEYSER_FALL: f32 = 1.4;
 pub enum FloodStyle {
     Tropical,
     Storm,
+    /// (the port's own) A frozen pond: a stage sea of style `ice`.
+    Ice,
 }
 
 impl FloodStyle {
     /// The look of a stage's own sea (its `style`, as the sim's `own_rules::water_at` reads it).
     pub fn of_sea(sea: &mvs_data::stage::StageSea) -> FloodStyle {
-        if sea.style == "storm" { FloodStyle::Storm } else { FloodStyle::Tropical }
+        match sea.style.as_str() {
+            "storm" => FloodStyle::Storm,
+            "ice" => FloodStyle::Ice,
+            _ => FloodStyle::Tropical,
+        }
     }
 }
 
@@ -81,6 +100,22 @@ pub struct FloodAt {
     pub sea: Option<SeaAt>,
     /// A stage's own sea's geyser erupting now (its tell or its burst).
     pub geyser: Option<GeyserAt>,
+    /// The water's extent across (UE Y, cm: the lower, then the upper), a pond's; None: the whole width. Only the ice
+    /// pond's look bounds its water by it.
+    pub across: Option<[f32; 2]>,
+    /// The ice pond's break (None: its sheet whole).
+    pub ice_break: Option<IceBreak>,
+}
+
+/// (the port's own) Where an ice pond's sheet is broken: open water across `width` round `middle`, `share` of it
+/// (0 whole .. 1 open across the width).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IceBreak {
+    pub share: f32,
+    /// UE Y, cm.
+    pub middle: f32,
+    /// cm.
+    pub width: f32,
 }
 
 /// (the port's own) A stage's sea's geyser as the sim has it this frame (`own_rules::geyser_at`).
@@ -126,6 +161,7 @@ struct Splash {
 pub struct Flood {
     tropical: Option<Look>,
     storm: Option<Look>,
+    ice: Option<Look>,
     splashes: [Option<Splash>; 4],
     eruption: Option<Eruption>,
 }
@@ -136,6 +172,7 @@ impl Flood {
         let (slot, name) = match style {
             FloodStyle::Tropical => (&mut self.tropical, "flood"),
             FloodStyle::Storm => (&mut self.storm, "storm flood"),
+            FloodStyle::Ice => (&mut self.ice, "ice pond"),
         };
         if slot.is_none() {
             *slot = Some(Look::build(gpu, assets, look_file(style), Some(shader_file(style)), Path::new(name))?);
@@ -152,6 +189,7 @@ impl Flood {
         let look = match at.style {
             FloodStyle::Tropical => self.tropical.as_mut(),
             FloodStyle::Storm => self.storm.as_mut(),
+            FloodStyle::Ice => self.ice.as_mut(),
         }?;
         look.file.params = rows.to_vec();
         look.time = at.time;
@@ -187,6 +225,13 @@ impl Flood {
                 rows[0] = [level, level, -1.0, STORM_WAVES];
                 rows[1] = STORM_SKY;
                 rows[2][3] = storm_fade(at);
+            }
+            FloodStyle::Ice => {
+                rows[0] = [level, ICE_BACK, -1.0, ICE_FRONT];
+                let b = at.ice_break.unwrap_or(IceBreak { share: 0.0, middle: 0.0, width: 0.0 });
+                rows[ICE_BREAK_ROW] = [b.share, b.middle, b.width, ICE_DEEP];
+                let [lo, hi] = at.across.unwrap_or(NO_EXTENT);
+                rows[ICE_EXTENT_ROW] = [at.risen, lo, hi, at.age];
             }
         }
         for (k, s) in self.splashes.iter().enumerate() {
@@ -253,7 +298,7 @@ const GEYSER_END: f32 = GEYSER_TELL_S + GEYSER_BURST_S + GEYSER_FALL;
 /// the match's weather (`weather::Weather::place`); 0 for the tropical water.
 pub(crate) fn storm_fade(at: &FloodAt) -> f32 {
     match at.style {
-        FloodStyle::Tropical => 0.0,
+        FloodStyle::Tropical | FloodStyle::Ice => 0.0,
         FloodStyle::Storm => {
             let drain = if at.age > at.rise { at.risen } else { 1.0 };
             (at.age / STORM_FADE).clamp(0.0, 1.0).min(drain)
@@ -266,6 +311,7 @@ fn shader_file(style: FloodStyle) -> (&'static str, &'static str) {
     match style {
         FloodStyle::Tropical => ("flood_tropical.hlsl", TROPICAL),
         FloodStyle::Storm => ("flood_storm.hlsl", STORM),
+        FloodStyle::Ice => ("flood_ice.hlsl", ICE),
     }
 }
 
@@ -284,6 +330,7 @@ fn screens(style: FloodStyle) -> Vec<String> {
     let s: &[&str] = match style {
         FloodStyle::Tropical => &["Water"],
         FloodStyle::Storm => &["Storm", "Flood", "Rain"],
+        FloodStyle::Ice => &["Ice"],
     };
     s.iter().map(|&x| x.to_owned()).collect()
 }
@@ -304,6 +351,8 @@ mod tests {
             crossings,
             sea: None,
             geyser: None,
+            across: None,
+            ice_break: None,
         }
     }
 
@@ -348,6 +397,32 @@ mod tests {
         // (a wet line under the surface: none over it)
         let low = FloodAt { sea: Some(SeaAt { turn: 0.0, wet: 40.0 }), ..sea };
         assert_eq!(f.rows(&low)[3][3], 0.0);
+    }
+
+    #[test]
+    fn an_ice_pond_takes_its_extent_and_its_break_and_a_sea_without_one_spans_everything() {
+        let f = Flood::default();
+        let pond =
+            FloodAt { style: FloodStyle::Ice, level: -150.0, across: Some([-2700.0, -1450.0]), ..at(1.0, [None; 8]) };
+        let r = f.rows(&pond);
+        assert_eq!(r[0], [-150.0, ICE_BACK, -1.0, ICE_FRONT]);
+        assert_eq!(r[ICE_EXTENT_ROW][1..3], [-2700.0, -1450.0]);
+        assert_eq!(r[ICE_BREAK_ROW], [0.0, 0.0, 0.0, ICE_DEEP]);
+        let broken = FloodAt { ice_break: Some(IceBreak { share: 0.5, middle: -2000.0, width: 400.0 }), ..pond };
+        assert_eq!(f.rows(&broken)[ICE_BREAK_ROW], [0.5, -2000.0, 400.0, ICE_DEEP]);
+        let wide = FloodAt { across: None, ..pond };
+        assert_eq!(f.rows(&wide)[ICE_EXTENT_ROW][1..3], NO_EXTENT);
+        assert_eq!(storm_fade(&pond), 0.0);
+        let sea = |style: &str| mvs_data::stage::StageSea {
+            low: 0.0,
+            high: 0.0,
+            period: 0.0,
+            style: style.to_owned(),
+            across: None,
+            vents: Vec::new(),
+        };
+        assert_eq!(FloodStyle::of_sea(&sea("ice")), FloodStyle::Ice);
+        assert_eq!(FloodStyle::of_sea(&sea("tropical")), FloodStyle::Tropical);
     }
 
     #[test]

@@ -794,5 +794,6 @@
       -400
     ]
   },
-  "weather": "snow"
+  "weather": "snow",
+  "snowy": true
 }

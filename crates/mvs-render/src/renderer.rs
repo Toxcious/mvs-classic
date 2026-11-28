@@ -256,6 +256,8 @@ pub struct Renderer {
     /// Flood's and Storm Flood's looks (`load_flood`) and the water this frame (None: not drawn).
     flood: crate::flood::Flood,
     pub flood_at: Option<crate::flood::FloodAt>,
+    /// (the port's own) A custom stage's own shapes, lights and snow (its layout's), set with the stage.
+    pub(crate) stage_look: crate::stage_look::StageLook,
     /// (the port's own) The weathers' looks (`load_weather`) and the weather this frame (None: not drawn).
     weather: crate::weather::Weather,
     pub weather_at: Option<crate::weather::WeatherAt>,
@@ -508,6 +510,7 @@ impl Renderer {
             hole: None,
             hole_at: None,
             flood: crate::flood::Flood::default(),
+            stage_look: crate::stage_look::StageLook::default(),
             flood_at: None,
             weather: crate::weather::Weather::default(),
             weather_at: None,
@@ -1458,6 +1461,9 @@ impl Renderer {
         {
             look.draw(&fr)?;
             self.timer.mark(gpu, "weather");
+        }
+        if !menu {
+            self.stage_look.draw(&fr, f.time.real)?;
         }
         if let (Some(at), Some(lava)) = (lava_at, &mut self.lava) {
             lava.place(at);

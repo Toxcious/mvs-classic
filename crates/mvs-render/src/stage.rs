@@ -50,6 +50,8 @@ pub struct StagePrep {
     view: ViewMembers,
     sky: SkyLight,
     sc: crate::scenery::SceneryOut,
+    /// A custom stage's own shapes, lights and snow (its layout's).
+    own: crate::stage_look::OwnLook,
     /// A loader's recorded copies and writes (None: made on the frame thread's context).
     recorded: Option<Recorded>,
     /// Its time, ms.
@@ -105,6 +107,7 @@ fn prepare_stage(
     };
     let sky = load_sky(gpu, assets, &draw.sky)?;
     let sc = crate::scenery::scenery(assets, &draw.scenery.entry, layout)?;
+    let own = layout.map(crate::stage_look::OwnLook::of).unwrap_or_default();
     let mut view = ViewMembers::default();
     if let Some(v) = &vlm {
         v.upload(gpu, &mut view)?;
@@ -127,7 +130,7 @@ fn prepare_stage(
         let _ = assets.mesh(p);
     }
     let ms = t0.elapsed().as_secs_f64() * 1e3;
-    Ok(StagePrep { key, draw, data, shadows, vlm, view, sky, sc, recorded: None, ms })
+    Ok(StagePrep { key, draw, data, shadows, vlm, view, sky, sc, own, recorded: None, ms })
 }
 
 impl Renderer {
@@ -158,7 +161,7 @@ impl Renderer {
         if let Some(r) = &p.recorded {
             self.gpu().run_recorded(r);
         }
-        let StagePrep { key, draw, data, shadows, vlm, view, sky, mut sc, .. } = p;
+        let StagePrep { key, draw, data, shadows, vlm, view, sky, mut sc, own: own_look, .. } = p;
         let store = self.assets().store();
         let (mut statics, key_channel) = stage_meshes(self, &draw, &data)?;
         let mut run = crate::scenery::SceneryRun::new(
@@ -186,7 +189,10 @@ impl Renderer {
         if vlm.is_none() {
             scene.volumetric_lightmap = false;
         }
-        let (directional, radial) = lights_of(&data, key_channel)?;
+        let (directional, mut radial) = lights_of(&data, key_channel)?;
+        // (a custom stage's own lights, then its shapes and snow)
+        radial.extend(own_look.lights());
+        self.stage_look.set(&self.gpu, &self.assets, own_look)?;
         eprintln!(
             "stage {key}: {} static meshes ({} lightmapped), {} directional and {} radial lights, volumetric \
              lightmap {}, atmospheric fog {}",

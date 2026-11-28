@@ -687,6 +687,9 @@ fn calm_sea(sea: &mvs_data::stage::StageSea, data: &mvs_data::stage::StageData) 
         crossings: [None; 8],
         sea: Some(mvs_render::flood::SeaAt { turn: 0.0, wet: level }),
         geyser: None,
+        #[allow(clippy::cast_possible_truncation)]
+        across: sea.across.map(|a| a.map(|y| y as f32)),
+        ice_break: None,
     }
 }
 

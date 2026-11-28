@@ -305,3 +305,48 @@ fn frost_composes_with_its_pond() {
     assert!(l.pieces.iter().all(|p| p.light == Light::Movable));
     assert_eq!(l.weather.as_deref(), Some("snow"));
 }
+
+/// A layout's own shapes, lights and snow read and pass, and are written back only when given; an unknown entry, too
+/// many rows, a flat shape or a light with no reach is refused.
+#[test]
+fn a_layouts_own_shapes_are_checked() {
+    let mut v = layout();
+    v["looks"] = serde_json::json!([
+        { "entry": "StringLights", "center": [500, 0, -80], "u": [0, 1100, 0], "v": [0, 0, 80] },
+        { "entry": "TreeDecor", "center": [-1800, 1000, 650], "u": [0, 650, 0], "v": [0, 0, 820],
+            "params": [[300, 55, 11, 0.37], [-2600, 1000, -150, 1505], [560, 220, 0, 0]] },
+    ]);
+    v["lights"] = serde_json::json!([{ "at": [-1800, 1000, 650], "color": [4, 2.6, 1.3], "radius": 1400 }]);
+    v["snowy"] = serde_json::json!(true);
+    let l = read(v.clone());
+    assert_eq!(check(&l), Ok(()));
+    assert_eq!(l.looks[1].params[1], [-2600.0, 1000.0, -150.0, 1505.0]);
+    assert!(l.snowy);
+    let plain = serde_json::to_string(&read(layout())).expect("written");
+    assert!(!plain.contains("looks") && !plain.contains("lights") && !plain.contains("snowy"));
+    let refused = |field: &str, k: usize, value: serde_json::Value| {
+        let mut w = v.clone();
+        w[field][k] = value;
+        assert!(matches!(check(&read(w)), Err(LayoutError::Invalid(_))), "{field}");
+    };
+    refused("looks", 0, serde_json::json!({ "entry": "Tree", "center": [0, 0, 0], "u": [0, 1, 0], "v": [0, 0, 1] }));
+    refused("looks", 0, serde_json::json!({ "entry": "Star", "center": [0, 0, 0], "u": [0, 0, 0], "v": [0, 0, 1] }));
+    refused(
+        "looks",
+        0,
+        serde_json::json!({ "entry": "Star", "center": [0, 0, 0], "u": [0, 1, 0], "v": [0, 0, 1],
+        "params": vec![[0, 0, 0, 0]; 9] }),
+    );
+    refused("lights", 0, serde_json::json!({ "at": [0, 0, 0], "color": [1, 1, 1], "radius": 0 }));
+}
+
+/// A layout's solids are numbered by their place when composed: the editor leaves gaps where it deleted one, and the
+/// sim reads a solid's run boxes by its id.
+#[test]
+fn solids_are_numbered_by_their_place() {
+    let mut l = Layout::read(include_str!("../layouts/coral.json")).expect("coral");
+    l.solids[0].id = 900;
+    let c = compose_stage(&base(), &[], &l, &|_| None).expect("composed");
+    let ids: Vec<i32> = c.data.solids.iter().flatten().map(|s| s.id).collect();
+    assert_eq!(ids, (0..5).collect::<Vec<i32>>());
+}

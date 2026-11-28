@@ -170,9 +170,9 @@ fn flood_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::flood::Flood
     #[allow(clippy::cast_precision_loss)]
     Some(FloodAt {
         style: match wa.style {
-            // Deviation: the ice pond draws as the tropical water until its own look lands.
-            WaterStyle::Tropical | WaterStyle::Ice => FloodStyle::Tropical,
+            WaterStyle::Tropical => FloodStyle::Tropical,
             WaterStyle::Storm => FloodStyle::Storm,
+            WaterStyle::Ice => FloodStyle::Ice,
         },
         level: f64::from(wa.level),
         middle: -f64::from(b.left + b.right) / 2.0,
@@ -184,7 +184,16 @@ fn flood_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::flood::Flood
         sea: w.data.stage.sea.as_ref().map(|sea| sea_at(w, sea, alpha, wa.age)),
         // (sim x is UE -Y)
         geyser: geyser_at(w, alpha - 1.0).map(|g| mvs_render::flood::GeyserAt { y: -g.x, age: g.age * s }),
+        across: across(wa.left, wa.right),
+        ice_break: None,
     })
+}
+
+/// The water's extent across as the look takes it (UE Y, the lower, then the upper) from the sim's `Water` `left`
+/// and `right` (sim x = -UE Y); None when it spans everything (a Flood's water, a sea with no `across`).
+fn across(left: mvs_sim::Real, right: mvs_sim::Real) -> Option<[f32; 2]> {
+    let far = mvs_sim::Real::MAX / 2.0;
+    (left > -far && right < far).then_some([-right, -left])
 }
 
 /// How long before and after a turn of the tide its foam line shimmers (s), and how far back the faces it left stay

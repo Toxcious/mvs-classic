@@ -6,7 +6,7 @@
 use crate::flood::{FloodStyle, look_source as flood};
 use crate::post::skip::src;
 use crate::weather::WeatherKind;
-use crate::{capture, hole, lava, lighting, post, scenery, translucency, wind};
+use crate::{capture, hole, lava, lighting, post, scenery, stage_look, translucency, wind};
 
 /// One compiled shader: its blob's name (`<module>.<const>.<entry>.<target>`), the source, entry and target it is
 /// compiled with, and the committed blob.
@@ -100,6 +100,16 @@ pub(crate) fn shaders() -> Vec<Shader> {
         shader!(flood, STORM, "Storm", "ps_5_0", flood(FloodStyle::Storm)),
         shader!(flood, STORM, "Flood", "ps_5_0", flood(FloodStyle::Storm)),
         shader!(flood, STORM, "Rain", "ps_5_0", flood(FloodStyle::Storm)),
+        shader!(flood, ICE, "ShapeVS", "vs_5_0", flood(FloodStyle::Ice)),
+        shader!(flood, ICE, "ScreenVS", "vs_5_0", flood(FloodStyle::Ice)),
+        shader!(flood, ICE, "Ice", "ps_5_0", flood(FloodStyle::Ice)),
+        // (a custom stage's own shapes and snow: a shape per entry of mvs_stage::LOOK_ENTRIES)
+        shader!(stage_look, SOURCE, "ShapeVS", "vs_5_0", stage_look::look_source()),
+        shader!(stage_look, SOURCE, "ScreenVS", "vs_5_0", stage_look::look_source()),
+        shader!(stage_look, SOURCE, "LookShape0", "ps_5_0", stage_look::look_source()),
+        shader!(stage_look, SOURCE, "LookShape1", "ps_5_0", stage_look::look_source()),
+        shader!(stage_look, SOURCE, "LookShape2", "ps_5_0", stage_look::look_source()),
+        shader!(stage_look, SOURCE, "Snow", "ps_5_0", stage_look::look_source()),
         // (Rain and Thunder share one shader file)
         shader!(weather, RAIN, "ShapeVS", "vs_5_0", weather_source(WeatherKind::Rain)),
         shader!(weather, RAIN, "ScreenVS", "vs_5_0", weather_source(WeatherKind::Rain)),
@@ -130,12 +140,14 @@ mod look_tests {
     #[test]
     fn every_look_entry_is_listed() {
         let snow = |indoor| crate::weather::form(crate::weather::WeatherKind::Snow, indoor).expect("written");
-        let looks: [(LookFile, String); 7] = [
+        let looks: [(LookFile, String); 9] = [
             (crate::lava::look_file(), crate::lava::look_source()),
             (crate::wind::look_file(), crate::wind::look_source()),
             (crate::hole::look_file(), crate::hole::look_source()),
             (crate::flood::look_file(FloodStyle::Tropical), crate::flood::look_source(FloodStyle::Tropical)),
             (crate::flood::look_file(FloodStyle::Storm), crate::flood::look_source(FloodStyle::Storm)),
+            (crate::flood::look_file(FloodStyle::Ice), crate::flood::look_source(FloodStyle::Ice)),
+            (crate::stage_look::look_file(), crate::stage_look::look_source()),
             (snow(false).file, snow(false).source()),
             (snow(true).file, snow(true).source()),
         ];

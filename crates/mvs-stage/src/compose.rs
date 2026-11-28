@@ -3,7 +3,7 @@
 use mvs_data::stage::{BlastBox, Edge, Floor, Platform, StageData};
 use mvs_data::{GameData, SpawnArea};
 
-use crate::layout::{BoxSpec, FloorSpec, ItemArea, Layout, Piece};
+use crate::layout::{BoxSpec, FloorSpec, ItemArea, LOOK_ENTRIES, Layout, Piece};
 use crate::{LayoutError, Light};
 
 /// The team styles' tags on the starts (the sim's `START_TAGS`) and the players each one starts.
@@ -11,6 +11,9 @@ pub const START_STYLES: [(&str, usize); 3] = [("1v1", 2), ("2v2", 4), ("FreeForA
 
 /// A stage holds at most this many platforms: a fighter's platforms to ignore are one 32-bit mask.
 pub const MAX_PLATFORMS: usize = 32;
+
+/// A layout's shape gives at most this many rows of the look's parameters (the look's own rows).
+pub const LOOK_PARAMS: usize = 8;
 
 /// The blast box the match plays by.
 pub const BLAST_BOX: &str = "CollisionComp";
@@ -44,7 +47,7 @@ pub struct ComposedStage {
 
 /// The layout's checks that need no scenery: its pieces' names and platforms, its boxes, at most
 /// [`MAX_PLATFORMS`] platforms, every start a team style needs, the blast box [`BLAST_BOX`], and no baked piece from
-/// another stage than the base.
+/// another stage than the base; its shapes' entries and rows, and its lights' reach.
 pub fn check(layout: &Layout) -> Result<(), LayoutError> {
     let invalid = |why: String| Err(LayoutError::Invalid(why));
     if layout.platforms.len() > MAX_PLATFORMS {
@@ -132,6 +135,20 @@ pub fn check(layout: &Layout) -> Result<(), LayoutError> {
             }
         }
     }
+    for s in &layout.looks {
+        if !LOOK_ENTRIES.contains(&s.entry.as_str()) {
+            return invalid(format!("a shape draws {}, which is none of {LOOK_ENTRIES:?}", s.entry));
+        }
+        if s.params.len() > LOOK_PARAMS {
+            return invalid(format!("a {} shape gives {} params rows, at most {LOOK_PARAMS}", s.entry, s.params.len()));
+        }
+        if s.u == [0.0; 3] || s.v == [0.0; 3] {
+            return invalid(format!("a {} shape has no width or no height", s.entry));
+        }
+    }
+    if layout.lights.iter().any(|l| l.radius.is_nan() || l.radius <= 0.0) {
+        return invalid("a light reaches nowhere".to_owned());
+    }
     Ok(())
 }
 
@@ -212,7 +229,14 @@ pub fn compose_stage(
     d.platforms = (!platforms.is_empty()).then_some(platforms);
     d.edges = Some(edges);
     d.edge_box = None;
-    d.solids = (!layout.solids.is_empty()).then(|| layout.solids.clone());
+    // (the sim reads a solid's run boxes by its id: each is renumbered to its place, as the editor leaves gaps)
+    d.solids = (!layout.solids.is_empty()).then(|| {
+        let mut solids = layout.solids.clone();
+        for (k, s) in solids.iter_mut().enumerate() {
+            s.id = i32::try_from(k).expect("a few solids");
+        }
+        solids
+    });
     d.bot_zones = None;
     d.placed = None;
     d.query_bodies = None;
@@ -281,6 +305,9 @@ pub fn starter(base: &StageData, base_areas: &[SpawnArea], key: &str, base_key: 
             .collect(),
         water: None,
         weather: None,
+        looks: Vec::new(),
+        lights: Vec::new(),
+        snowy: false,
     }
 }
 

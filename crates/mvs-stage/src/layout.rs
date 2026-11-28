@@ -62,6 +62,49 @@ pub struct Layout {
     /// `sunny`). The picture only, never the match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weather: Option<String>,
+    /// (the port's own) Shapes of the port's own drawn in the map's scene (`mvs-render` `stage_look.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<LookShape>,
+    /// (the port's own) Point lights added to the base's: the warm light round the map's shapes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lights: Vec<OwnLight>,
+    /// (the port's own) Snow lies on the scene's tops.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snowy: bool,
+}
+
+/// The entries a layout's shape may draw with: the pixel shaders of the render's stage look (`look/xmas.hlsl`).
+/// String lights swagged under a ledge's front edge (the shape's top edge, its width the run), a pine's baubles and
+/// tiny lights where the scene within the shape is its foliage, and a star.
+pub const LOOK_ENTRIES: [&str; 3] = ["StringLights", "TreeDecor", "Star"];
+
+/// A shape of the port's own in the map's scene: a rectangle in the world shaded by the entry `entry` of
+/// [`LOOK_ENTRIES`], hidden where the scene stands in front of it.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LookShape {
+    pub entry: String,
+    /// Its centre (cm).
+    pub center: [f64; 3],
+    /// Its half axes (cm): +u its right edge, +v its top edge.
+    pub u: [f64; 3],
+    pub v: [f64; 3],
+    /// Its own rows of the look's parameters, from the first (at most 8): the string lights' span, sag, bulb radius
+    /// and seed; a pine's base (x, y, z) and height, then its canopy's radius at its bottom and that bottom over the
+    /// base. The look's own where none is given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<[f64; 4]>,
+}
+
+/// A point light of the map's own.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OwnLight {
+    pub at: [f64; 3],
+    /// Linear colour times intensity.
+    pub color: [f64; 3],
+    /// Its reach (cm): it fades to nothing there.
+    pub radius: f64,
 }
 
 /// A piece: a copy of an instance of a stage's scenery (`stage`, the base when absent), the base's own instance

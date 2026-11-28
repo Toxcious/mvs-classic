@@ -376,7 +376,34 @@ impl Look {
 
     /// The look's shapes, then its screen passes, into SceneColor (after the translucency, before the post chain).
     pub(crate) fn draw(&mut self, fr: &Frame) -> Result<()> {
-        if self.shapes.is_empty() && self.screens.is_empty() {
+        let t = f64::from(self.time);
+        let placed: Vec<Placed> = self
+            .file
+            .shapes
+            .iter()
+            .enumerate()
+            .map(|(k, s)| Placed {
+                shape: k,
+                center: [0, 1, 2].map(|i| s.center[i] + s.velocity[i] * t),
+                u: s.u,
+                v: s.v,
+                params: Vec::new(),
+            })
+            .collect();
+        self.draw_parts(fr, &placed, true, false)
+    }
+
+    /// The screen passes (when `screens`), then the shapes `placed`, into SceneColor: the shapes a caller places each
+    /// frame over a look compiled once.
+    pub(crate) fn draw_placed(&mut self, fr: &Frame, placed: &[Placed], screens: bool) -> Result<()> {
+        self.draw_parts(fr, placed, screens, true)
+    }
+
+    /// The shapes `placed` and, when `screens`, the screen passes: after the shapes, or before them when
+    /// `screens_first`. A shape wholly off the picture is not drawn.
+    fn draw_parts(&mut self, fr: &Frame, placed: &[Placed], screens: bool, screens_first: bool) -> Result<()> {
+        let screen_count = if screens { self.screens.len() } else { 0 };
+        if placed.is_empty() && screen_count == 0 {
             return Ok(());
         }
         let gpu = fr.gpu;
@@ -412,10 +439,12 @@ impl Look {
         for (i, row) in crate::view::inverse(&m).iter().enumerate() {
             rows[10 + PARAMS + i] = row.map(|v| v as f32);
         }
-        // t0 SceneColor's copy, t1 depth, t2..t9 the look's textures, t10 GBufferA (the world normal).
+        // t0 SceneColor's copy, t1 depth, t2..t9 the look's textures, t10 GBufferA (the world normal), t11 the custom
+        // depth (the fighters').
         let mut srvs: Vec<Option<ID3D11ShaderResourceView>> = vec![copy.srv.clone(), t.depth.srv.clone()];
         srvs.extend((0..TEXTURES).map(|k| self.textures.get(k).and_then(|x| x.srv.clone())));
         srvs.push(t.gbuffer[0].srv.clone());
+        srvs.push(t.custom_depth.srv.clone());
         let samplers = [Some(gpu.sampler(self.wrap)), Some(gpu.sampler(self.clamp))];
         gpu.viewport([0, 0, size[0], size[1]]);
         gpu.set_geometry_shader(None);
@@ -430,39 +459,54 @@ impl Look {
             ctx.PSSetShaderResources(0, Some(&srvs));
             ctx.PSSetSamplers(0, Some(&samplers));
         }
-        for (k, s) in self.file.shapes.iter().enumerate() {
-            let t = f64::from(self.time);
-            let at = [0, 1, 2].map(|i| (s.center[i] + s.velocity[i] * t - cam.origin[i]) as f32);
+        let draw_screens = |rows: &[[f32; 4]; ROWS]| {
+            for ps in &self.screens[..screen_count] {
+                gpu.write_rows(&self.constants, &rows.map(|r| r.map(f32::to_bits)));
+                gpu.set_states(self.opaque, self.raster, self.no_depth, 0);
+                // SAFETY: as above; SceneColor is unbound while its copy is refreshed for the pass to read.
+                unsafe {
+                    let ctx = &gpu.ctx;
+                    ctx.OMSetRenderTargets(None, None);
+                    ctx.CopyResource(&copy.res, &t.scene_color.res);
+                    ctx.OMSetRenderTargets(Some(std::slice::from_ref(&t.scene_color.rtv)), None);
+                    ctx.VSSetShader(&self.screen_vs, None);
+                    ctx.PSSetShader(ps, None);
+                    ctx.VSSetConstantBuffers(0, Some(&[Some(self.constants.buf.clone())]));
+                    ctx.PSSetConstantBuffers(0, Some(&[Some(self.constants.buf.clone())]));
+                    ctx.Draw(3, 0);
+                }
+            }
+        };
+        if screens_first {
+            draw_screens(&rows);
+        }
+        for s in placed {
+            let Some(draw) = self.shapes.get(s.shape) else { continue };
+            if off_picture(&m, s, cam.origin) {
+                continue;
+            }
+            let at = [0, 1, 2].map(|i| (s.center[i] - cam.origin[i]) as f32);
+            let mut rows = rows;
             rows[7] = [at[0], at[1], at[2], 0.0];
             rows[8] = [s.u[0] as f32, s.u[1] as f32, s.u[2] as f32, 0.0];
             rows[9] = [s.v[0] as f32, s.v[1] as f32, s.v[2] as f32, 0.0];
+            for (k, r) in s.params.iter().take(PARAMS).enumerate() {
+                rows[10 + k] = *r;
+            }
             gpu.write_rows(&self.constants, &rows.map(|r| r.map(f32::to_bits)));
-            gpu.set_states(self.shapes[k].blend, self.raster, self.no_depth, 0);
+            gpu.set_states(draw.blend, self.raster, self.no_depth, 0);
             // SAFETY: as above.
             unsafe {
                 let ctx = &gpu.ctx;
                 ctx.VSSetShader(&self.shape_vs, None);
-                ctx.PSSetShader(&self.shapes[k].ps, None);
+                ctx.PSSetShader(&draw.ps, None);
                 ctx.VSSetConstantBuffers(0, Some(&[Some(self.constants.buf.clone())]));
                 ctx.PSSetConstantBuffers(0, Some(&[Some(self.constants.buf.clone())]));
                 ctx.Draw(4, 0);
             }
         }
-        for ps in &self.screens {
-            gpu.write_rows(&self.constants, &rows.map(|r| r.map(f32::to_bits)));
-            gpu.set_states(self.opaque, self.raster, self.no_depth, 0);
-            // SAFETY: as above; SceneColor is unbound while its copy is refreshed for the pass to read.
-            unsafe {
-                let ctx = &gpu.ctx;
-                ctx.OMSetRenderTargets(None, None);
-                ctx.CopyResource(&copy.res, &t.scene_color.res);
-                ctx.OMSetRenderTargets(Some(std::slice::from_ref(&t.scene_color.rtv)), None);
-                ctx.VSSetShader(&self.screen_vs, None);
-                ctx.PSSetShader(ps, None);
-                ctx.VSSetConstantBuffers(0, Some(&[Some(self.constants.buf.clone())]));
-                ctx.PSSetConstantBuffers(0, Some(&[Some(self.constants.buf.clone())]));
-                ctx.Draw(3, 0);
-            }
+        if !screens_first {
+            draw_screens(&rows);
         }
         let none: Vec<Option<ID3D11ShaderResourceView>> = vec![None; srvs.len()];
         // SAFETY: plain state calls.
@@ -472,6 +516,31 @@ impl Look {
         }
         Ok(())
     }
+}
+
+/// A shape placed for one draw: the look's shape `shape` (its pixel shader and blend) at its own centre (cm, world)
+/// and half axes, its own `params` rows over the look's from Params[0].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Placed {
+    pub shape: usize,
+    pub center: [f64; 3],
+    pub u: [f64; 3],
+    pub v: [f64; 3],
+    pub params: Vec<[f32; 4]>,
+}
+
+/// Whether the shape `s` lies wholly off the picture of the translated-world-to-clip `m` (camera at `origin`): every
+/// corner past one side of the frustum. A shape with a corner behind the camera is kept.
+fn off_picture(m: &[[f64; 4]; 4], s: &Placed, origin: [f64; 3]) -> bool {
+    let corners = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(a, b)| {
+        let p: [f64; 3] = [0, 1, 2].map(|i| s.center[i] - origin[i] + s.u[i] * a + s.v[i] * b);
+        [0, 1, 2, 3].map(|j| p[0] * m[0][j] + p[1] * m[1][j] + p[2] * m[2][j] + m[3][j])
+    });
+    if corners.iter().any(|c| c[3] <= 0.0) {
+        return false;
+    }
+    let all = |f: &dyn Fn(&[f64; 4]) -> bool| corners.iter().all(f);
+    all(&|c| c[0] < -c[3]) || all(&|c| c[0] > c[3]) || all(&|c| c[1] < -c[3]) || all(&|c| c[1] > c[3])
 }
 
 /// The Look buffer's rows (prelude.hlsl): WorldToClip 4, CameraOrigin, Screen, TimeDepth, Center, AxisU, AxisV,
