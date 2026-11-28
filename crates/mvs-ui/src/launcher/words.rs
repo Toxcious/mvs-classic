@@ -715,9 +715,9 @@ pub const MOD_IGNORED: &str = "Ignored (gameplay)";
 pub const OPEN_FOR_WHY: &str = "open the mod to see why";
 pub const APPLY_NOW: &str = "Apply now";
 pub const PLAY_WITHOUT_MODS: &str = "Play without mods";
-pub const MODS_PENDING: &str = "Changes apply when you press PLAY, or now.";
-pub const MODS_CURRENT: &str = "Applied: the game shows these mods.";
-pub const MODS_NONE_ON: &str = "No mod is on: the game looks as the beta did.";
+pub const MODS_PENDING: &str = "Press Apply now to use your changes";
+pub const MODS_CURRENT: &str = "Applied";
+pub const MODS_NONE_ON: &str = "No mods on";
 pub const MODS_APPLYING: &str = "Applying the mods\u{2026}";
 pub const MODS_STORE_GIVEN: &str = "This launcher plays a store given to it: mods cannot be applied to it.";
 pub fn mods_failed(why: &str) -> String {
