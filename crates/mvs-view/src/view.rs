@@ -291,7 +291,8 @@ pub struct CharView {
     root_pos: [f64; 3],
     /// (the port's own, dev) The 3D feel test's move of the view (`depth_view`), three space; None: off.
     pub depth_turn: Option<crate::math::Mat4>,
-    /// (the port's own) Flood's swim pose (`swim.rs`): its lean turns the view about the body's middle.
+    /// (the port's own) Flood's swim pose (`swim.rs`): its lean turns the view about the body's middle, its layer
+    /// sculls the limbs and carries the props they hold.
     pub swim: crate::swim::Swim,
     /// `fadeFromShown` (PoseCx::fade_from_shown).
     pub fade_from_shown: bool,
@@ -749,6 +750,8 @@ impl CharView {
             let mut cx = pose_cx!(self, clips, &[], None);
             r.rule(&mut cx, &mut self.shown, dt);
         }
+        // (the port's own Flood: a calm swimmer treads water)
+        self.swim.layer(&mut self.shown, &self.rig.names, &self.parents, &self.rest);
         if let Some(h) = &self.head_step
             && self.head_scale != 1.0
         {
