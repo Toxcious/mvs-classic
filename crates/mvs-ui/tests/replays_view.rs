@@ -1,6 +1,6 @@
-//! The Replays screen and the results screen's Keep Replay on the menu bundle: the list asked for and drawn (a
-//! replay of another version greyed and tagged), the empty list's line, its disabled buttons taking no hover, the Keep
-//! button's label and when it shows. Needs the dev store; without one each test says so and passes.
+//! The Replays screen on the menu bundle: the list asked for and drawn (a replay of another version greyed and
+//! tagged), a big match's portraits and players, the empty list's line, its disabled buttons taking no hover, OPEN
+//! FOLDER's ask, no BACK and the cancel leaving. Needs the dev store; without one each test says so and passes.
 
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use mvs_ui::element::ElementList;
 use mvs_ui::menu::controller::MenuRun;
 use mvs_ui::menu::custom_text;
 use mvs_ui::menu::input::{MenuInput, Pointer};
-use mvs_ui::menu::replays::{self, ReplayMode, ReplayResult, ReplayRow, ReplaysBrowser};
+use mvs_ui::menu::replays::{self, ReplayCmd, ReplayMode, ReplayResult, ReplayRow, ReplaysBrowser};
 use mvs_ui::menu::{MenuScreen, MenuView, NoSound};
 use mvs_ui::slate::{Vis, WidgetId};
 use mvs_ui::text::{Fonts, GameText};
@@ -74,7 +74,7 @@ impl Env {
     }
 }
 
-fn row(path: &str, playable: bool, kept: bool) -> ReplayRow {
+fn row(path: &str, playable: bool) -> ReplayRow {
     ReplayRow {
         path: path.to_owned(),
         date: "2026-11-27 10:00".to_owned(),
@@ -85,7 +85,6 @@ fn row(path: &str, playable: bool, kept: bool) -> ReplayRow {
         ticks: 3725,
         result: ReplayResult::Won,
         winners: vec![0],
-        kept,
         playable,
     }
 }
@@ -109,7 +108,7 @@ fn the_list_is_asked_for_and_drawn() {
     s.view.session.replays.set_rows(Vec::new());
     s.frame(&mut e.run(), &[], 1.05, &mut out);
     assert_eq!(showing(&s, w, custom_text::REPLAYS_EMPTY), 1, "an empty folder: the empty line");
-    s.view.session.replays.set_rows(vec![row("a", true, false), row("b", false, false), row("c", true, true)]);
+    s.view.session.replays.set_rows(vec![row("a", true), row("b", false), row("c", true)]);
     for f in 0..4 {
         s.frame(&mut e.run(), &[], 1.1 + f64::from(f) / 60.0, &mut out);
     }
@@ -120,40 +119,109 @@ fn the_list_is_asked_for_and_drawn() {
     // (the first row, or the row under the test's cursor: the hover focuses it)
     assert!(selected.is_some(), "a row is selected");
     assert_eq!(showing(&s, w, custom_text::REPLAYS_EMPTY), 0);
-    assert_eq!(showing(&s, w, &custom_text::replays_count(3, 1)), 1, "the header's count");
+    assert_eq!(showing(&s, w, &custom_text::replays_count(3)), 1, "the header's count");
     let t = s.view.tree();
     let entries: Vec<WidgetId> =
         t.post_order(w).into_iter().filter(|&n| t.user_class(n) == Some("UI_MatchHistoryEntry")).collect();
     assert_eq!(entries.len(), 3);
     let tags = |text| entries.iter().map(|&n| showing(&s, n, text)).collect::<Vec<_>>();
     assert_eq!(tags(custom_text::REPLAY_OTHER_VERSION), [0, 1, 0]);
-    assert_eq!(tags(custom_text::REPLAY_KEPT_TAG), [0, 0, 1]);
     let faded: Vec<bool> = entries.iter().map(|&n| t.widget(n).opacity < 1.0).collect();
     assert_eq!(faded.iter().filter(|&&f| f).count(), 1, "another version's row alone is greyed");
 }
 
+/// The centre of `w` as last painted, in window pixels.
+fn centre(s: &MenuScreen, w: WidgetId) -> [f64; 2] {
+    let p = s.view.tree().painted(w).expect("painted");
+    let (x, y) = (p.size[0] / 2.0, p.size[1] / 2.0);
+    let m = p.transform;
+    [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]
+}
+
+/// One window frame at `t` as app.rs runs it.
+fn step(e: &mut Env, s: &mut MenuScreen, input: &[MenuInput], t: &mut f64) {
+    *t += 1.0 / 60.0;
+    e.pointer.begin_frame();
+    e.pointer.window_moves(input);
+    s.frame(&mut e.run(), input, *t, &mut ElementList::default());
+}
+
 #[test]
-fn keep_replay_follows_the_replay_and_the_results_input() {
+fn a_big_match_shows_its_eight_fighters_on_two_lines() {
     let Some(mut e) = env() else { return };
     let mut s = e.screen();
-    // (no replay recorded: no button)
-    let none = s.with_cx(&mut e.run(), |cx| replays::add_keep_button(cx, "ctx"));
-    assert_eq!(none, None);
-    s.view.session.replays.last = Some(false);
-    s.view.manager.set_handle_input(false);
-    let w = s.with_cx(&mut e.run(), |cx| replays::add_keep_button(cx, "ctx")).expect("the button");
-    let mut out = ElementList::default();
-    s.frame(&mut e.run(), &[], 1.0, &mut out);
-    let t = s.view.tree();
-    let b = t.find_in(w, "buttonKeepReplay");
-    assert_eq!(t.widget(b).vis, Vis::Collapsed, "hidden until the results take input");
-    s.view.manager.set_handle_input(true);
-    s.frame(&mut e.run(), &[], 1.1, &mut out);
-    assert_ne!(s.view.tree().widget(b).vis, Vis::Collapsed);
-    assert_eq!(showing(&s, w, custom_text::REPLAY_KEEP_LAST), 1);
-    s.view.session.replays.last = Some(true);
-    s.frame(&mut e.run(), &[], 1.2, &mut out);
-    assert_eq!(showing(&s, w, custom_text::REPLAY_KEPT), 1);
+    s.with_cx(&mut e.run(), replays::open);
+    let w = s.view.manager.get_modal(replays::MODAL_ID).expect("the Replays screen is shown");
+    let keys = ["shaggy", "batman", "superman", "wonderwoman", "harley", "bugs", "taz", "velma"];
+    let known: Vec<String> =
+        keys.iter().map(|k| (*k).to_owned()).filter(|k| s.view.fighters().contains_key(k)).collect();
+    if known.len() < 5 {
+        eprintln!("fewer than five of the test's fighters in the bundle: skipped");
+        return;
+    }
+    let mut big = row("big", true);
+    big.fighters = known.clone();
+    big.winners = vec![0, 1];
+    s.view.session.replays.set_rows(vec![big]);
+    let mut t = 1.0;
+    for _ in 0..6 {
+        step(&mut e, &mut s, &[], &mut t);
+    }
+    let tr = s.view.tree();
+    let entry = tr.post_order(w).into_iter().find(|&n| tr.user_class(n) == Some("UI_MatchHistoryEntry")).unwrap();
+    let lines: Vec<WidgetId> =
+        tr.post_order(entry).into_iter().filter(|&n| tr.widget(n).name == "PortraitLine").collect();
+    assert_eq!(lines.len(), 2, "past four: two lines of portraits");
+    let per: Vec<usize> = lines.iter().map(|&l| tr.widget(l).children.len()).collect();
+    let n = known.len();
+    assert_eq!(per, [n.div_ceil(2), n / 2], "the first half, then the rest");
+    let players = tr.find_in(w, "PanelPlayers");
+    let panel_lines = &tr.widget(players).children;
+    assert_eq!(panel_lines.len(), 2, "the panel's players on two lines");
+    let winners = showing(&s, players, custom_text::REPLAY_WINNER);
+    assert_eq!(winners, 2);
+}
+
+#[test]
+fn open_folder_asks_the_program_and_the_cancel_leaves() {
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    s.with_cx(&mut e.run(), replays::open);
+    let w = s.view.manager.get_modal(replays::MODAL_ID).expect("the Replays screen is shown");
+    s.view.session.replays.set_rows(Vec::new());
+    let mut t = 1.0;
+    for _ in 0..10 {
+        step(&mut e, &mut s, &[], &mut t);
+    }
+    // (the page's BACK is left out: hidden and off)
+    let tr = s.view.tree();
+    let back = tr.find_in(w, "CancelCustomGameButton");
+    assert_eq!(tr.widget(back).vis, Vis::Collapsed);
+    let bi = tr.find_in(back, "UI_Interactor");
+    assert!(!s.view.manager.interactor(bi).unwrap().is_enabled());
+    // OPEN FOLDER works with no replay
+    let folder = tr.find_in(w, "buttonOpenFolder");
+    let fi = tr.find_in(folder, "UI_Interactor");
+    assert!(s.view.manager.interactor(fi).unwrap().is_enabled(), "OPEN FOLDER is on with an empty list");
+    let [x, y] = centre(&s, folder);
+    step(&mut e, &mut s, &[MenuInput::MouseMove { x: x - 3.0, y }], &mut t);
+    for _ in 0..3 {
+        step(&mut e, &mut s, &[MenuInput::MouseMove { x, y }], &mut t);
+    }
+    for _ in 0..3 {
+        step(&mut e, &mut s, &[MenuInput::MouseButton { button: 0, down: true }], &mut t);
+    }
+    for _ in 0..10 {
+        step(&mut e, &mut s, &[MenuInput::MouseButton { button: 0, down: false }], &mut t);
+    }
+    assert_eq!(s.view.session.replays.cmds, [ReplayCmd::OpenFolder]);
+    // the cancel (Escape) leaves the screen
+    step(&mut e, &mut s, &[MenuInput::Key { key: "Escape", down: true, repeat: false, player: 0 }], &mut t);
+    step(&mut e, &mut s, &[MenuInput::Key { key: "Escape", down: false, repeat: false, player: 0 }], &mut t);
+    for _ in 0..60 {
+        step(&mut e, &mut s, &[], &mut t);
+    }
+    assert!(s.view.manager.get_modal(replays::MODAL_ID).is_none(), "Escape left the Replays screen");
 }
 
 #[test]
@@ -175,9 +243,9 @@ fn an_empty_list_says_so_and_its_buttons_take_no_hover() {
     }
     assert_eq!(showing(&s, w, custom_text::REPLAYS_EMPTY), 1, "the empty list's line");
     assert_eq!(showing(&s, w, custom_text::REPLAYS_EMPTY_HINT), 1, "and its hint");
-    // KEEP, DELETE and WATCH: disabled, and the mouse over each, then away, leaves them so
+    // DELETE and WATCH: disabled, and the mouse over each, then away, leaves them so
     let t0 = s.view.tree();
-    let buttons = [t0.find_in(w, "buttonKeep"), t0.find_in(w, "buttonDelete"), t0.find_in(w, "Btn_StartMatch")];
+    let buttons = [t0.find_in(w, "buttonDelete"), t0.find_in(w, "Btn_StartMatch")];
     let parts: Vec<(WidgetId, WidgetId)> =
         buttons.iter().map(|&b| (t0.find_in(b, "UI_Interactor"), t0.find_in(b, "label"))).collect();
     let look = |s: &MenuScreen| -> Vec<_> { parts.iter().map(|&(_, l)| s.view.tree().widget(l).color).collect() };
@@ -187,7 +255,7 @@ fn an_empty_list_says_so_and_its_buttons_take_no_hover() {
         assert!(!st.is_enabled(), "an empty list's button is disabled");
     }
     for &(i, _) in &parts {
-        let [x, y] = s.view.manager.interactor(i).unwrap().position;
+        let [x, y] = centre(&s, i);
         step(&mut e, &mut s, &[MenuInput::MouseMove { x: x - 3.0, y }]);
         for _ in 0..6 {
             step(&mut e, &mut s, &[MenuInput::MouseMove { x, y }]);

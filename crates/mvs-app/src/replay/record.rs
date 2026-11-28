@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::thread::JoinHandle;
 
 use mvs_protocol::match_wire::WireInput;
@@ -15,9 +15,6 @@ use mvs_sim::world::World;
 
 use super::file::{HASH_EVERY, Header, ReplayFile, ReplayKind, Stream, TickEvent};
 use crate::app::MatchKind;
-
-/// The newest replays kept in the folder (those marked kept are never removed, nor counted).
-pub const KEEP: usize = 30;
 
 /// The World's state hash as the file holds it.
 pub fn hash(w: &World) -> u32 {
@@ -125,8 +122,6 @@ impl Recorder {
     /// again on playback; an online match's slots are all recorded, from its line). None, with the reason said, when
     /// a replay cannot hold its set-up.
     pub fn new(b: Begin, world: &World, bots: &[bool]) -> Option<Recorder> {
-        // (an earlier match's replay is no longer the one its results keep)
-        forget_last();
         let Some((setup, arcade, waves)) = super::file::wire_of(&b.setup) else {
             eprintln!("mvs: replay: this match's set-up is not one a replay holds: not recorded");
             return None;
@@ -278,108 +273,16 @@ fn winners(w: &World) -> Vec<usize> {
 /// The writes begun and not joined.
 static WRITES: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
-/// Where a replay's write stands.
-#[derive(Debug)]
-enum Written {
-    /// Being written; `keep` the kept mark it takes once it is.
-    Writing {
-        keep: bool,
-    },
-    Done(PathBuf),
-    Failed,
-}
-
-/// The replay last begun writing, for the results screen's Keep Replay: its path once written.
-#[derive(Clone, Debug)]
-pub struct LastReplay(Arc<Mutex<Written>>);
-
-impl LastReplay {
-    fn new() -> LastReplay {
-        LastReplay(Arc::new(Mutex::new(Written::Writing { keep: false })))
-    }
-
-    fn state(&self) -> std::sync::MutexGuard<'_, Written> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// The write's end: the path written (the kept mark asked meanwhile put on it), or none.
-    fn written(&self, path: Option<&Path>) {
-        let mut s = self.state();
-        *s = match (&*s, path) {
-            (Written::Writing { keep }, Some(p)) => {
-                if *keep && let Err(e) = super::file::set_kept(p, true) {
-                    eprintln!("mvs: replay: {}: kept: {e}", p.display());
-                }
-                Written::Done(p.to_path_buf())
-            }
-            _ => Written::Failed,
-        };
-    }
-
-    /// The replay marked kept, or not (once written, if it is being written). False: it was not written.
-    pub fn keep(&self, on: bool) -> bool {
-        let mut s = self.state();
-        match &mut *s {
-            Written::Writing { keep } => {
-                *keep = on;
-                true
-            }
-            Written::Done(p) => match super::file::set_kept(p, on) {
-                Ok(()) => true,
-                Err(e) => {
-                    eprintln!("mvs: replay: {}: kept: {e}", p.display());
-                    false
-                }
-            },
-            Written::Failed => false,
-        }
-    }
-
-    /// The file written (None: not yet, or not at all).
-    pub fn path(&self) -> Option<PathBuf> {
-        match &*self.state() {
-            Written::Done(p) => Some(p.clone()),
-            _ => None,
-        }
-    }
-}
-
-/// The replay last begun writing, until the results screen takes it or another match begins.
-static LAST: Mutex<Option<LastReplay>> = Mutex::new(None);
-
-/// The replay of the match just played (the results screen's), taken.
-pub fn take_last() -> Option<LastReplay> {
-    LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
-}
-
-/// No replay is the last one any more (a match begins, the menus open).
-pub fn forget_last() {
-    LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
-}
-
-/// The replay written to `folder` on a thread of its own, then the folder pruned to the newest [`KEEP`]; it is the
-/// last replay ([`take_last`]) meanwhile.
+/// The replay written to `folder` on a thread of its own. Every replay stays: the player clears the folder.
 pub fn write(file: ReplayFile, folder: PathBuf) {
-    let last = LastReplay::new();
-    *LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(last.clone());
-    let ticket = last.clone();
     let spawned =
         std::thread::Builder::new().name("replay-write".to_owned()).spawn(move || match write_now(&file, &folder) {
-            Ok(path) => {
-                eprintln!("mvs: replay: {}", path.display());
-                ticket.written(Some(&path));
-            }
-            Err(e) => {
-                eprintln!("mvs: replay: in {}: {e}", folder.display());
-                ticket.written(None);
-            }
+            Ok(path) => eprintln!("mvs: replay: {}", path.display()),
+            Err(e) => eprintln!("mvs: replay: in {}: {e}", folder.display()),
         });
     match spawned {
         Ok(h) => WRITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(h),
-        Err(e) => {
-            eprintln!("mvs: replay: no thread to write it: {e}");
-            last.written(None);
-        }
+        Err(e) => eprintln!("mvs: replay: no thread to write it: {e}"),
     }
 }
 
@@ -407,7 +310,7 @@ fn name_of(h: &Header) -> String {
     format!("{date}_{kind}")
 }
 
-/// The replay written to `folder` (a new name, the file whole or not at all), then the folder pruned.
+/// The replay written to `folder` (a new name, the file whole or not at all).
 pub fn write_now(file: &ReplayFile, folder: &Path) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(folder)?;
     let base = name_of(&file.header);
@@ -420,82 +323,5 @@ pub fn write_now(file: &ReplayFile, folder: &Path) -> std::io::Result<PathBuf> {
     let part = path.with_extension("part");
     std::fs::write(&part, file.to_bytes())?;
     std::fs::rename(&part, &path)?;
-    prune(folder, KEEP)?;
     Ok(path)
-}
-
-/// The replays in `folder`, oldest first (by name: its date).
-pub fn list(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let mut out: Vec<PathBuf> = std::fs::read_dir(folder)?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == super::file::EXT) && p.is_file())
-        .collect();
-    out.sort();
-    Ok(out)
-}
-
-/// Removes the oldest replays not marked kept past the newest `keep` of them.
-pub fn prune(folder: &Path, keep: usize) -> std::io::Result<()> {
-    let free: Vec<PathBuf> = list(folder)?.into_iter().filter(|p| !super::file::is_kept(p)).collect();
-    for p in &free[..free.len().saturating_sub(keep)] {
-        std::fs::remove_file(p)?;
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_folder_keeps_the_newest_and_the_kept() {
-        let dir = std::env::temp_dir().join(format!("mvs-replay-prune-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for i in 0..6 {
-            std::fs::write(dir.join(format!("2026-11-2{i}_00-00-00_custom.mvsreplay")), b"x").unwrap();
-        }
-        std::fs::write(dir.join("other.txt"), b"x").unwrap();
-        let oldest = dir.join("2026-11-20_00-00-00_custom.mvsreplay");
-        super::super::file::set_kept(&oldest, true).unwrap();
-        prune(&dir, 3).unwrap();
-        let left: Vec<String> =
-            list(&dir).unwrap().iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
-        assert_eq!(
-            left,
-            [
-                "2026-11-20_00-00-00_custom.mvsreplay",
-                "2026-11-23_00-00-00_custom.mvsreplay",
-                "2026-11-24_00-00-00_custom.mvsreplay",
-                "2026-11-25_00-00-00_custom.mvsreplay",
-            ]
-        );
-        assert!(dir.join("other.txt").is_file());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn the_last_replay_is_kept_before_or_after_its_write() {
-        let dir = std::env::temp_dir().join(format!("mvs-replay-last-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let a = dir.join("a.mvsreplay");
-        std::fs::write(&a, b"x").unwrap();
-        // (asked while it is written: the mark goes on once it is)
-        let t = LastReplay::new();
-        assert!(t.keep(true));
-        assert!(!super::super::file::is_kept(&a));
-        t.written(Some(&a));
-        assert!(super::super::file::is_kept(&a));
-        assert_eq!(t.path(), Some(a.clone()));
-        assert!(t.keep(false));
-        assert!(!super::super::file::is_kept(&a));
-        // (a write that failed keeps nothing)
-        let f = LastReplay::new();
-        f.written(None);
-        assert!(!f.keep(true));
-        assert_eq!(f.path(), None);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
 }

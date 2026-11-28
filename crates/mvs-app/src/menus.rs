@@ -364,9 +364,6 @@ impl MenuHost {
         }
         // (an arcade run ends at the main menu: its card starts a new one)
         view.session.arcade.leave();
-        // (the results' replay is theirs alone)
-        crate::replay::record::forget_last();
-        view.session.replays.last = None;
         let player1 = main_menu::preferred_character(&view, &shell.settings);
         let Shell { ui, settings, audio, music, window, .. } = shell;
         let ui = ui.as_mut().ok_or_else(|| Error::Match(NO_UI.into()))?;
@@ -837,8 +834,6 @@ impl MenuHost {
                     .map(|r| crate::online::glue::compat_id(r.assets().store().manifest()))
                     .unwrap_or_default();
                 crate::replay::list::serve(replays, &shell.data, &content);
-                // (no results screen here: its ask is dropped)
-                replays.cmds.clear();
             }
         }
         if let Some(h) = online.as_ref() {

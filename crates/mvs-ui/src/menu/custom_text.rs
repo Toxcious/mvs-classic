@@ -599,39 +599,31 @@ pub fn accept_count(n: usize) -> String {
 }
 
 /// The Replays screen (replays.rs): the home screen's button, the page's title, the list's line with no replay, its
-/// buttons, the delete confirm and the results screen's button.
+/// buttons and the delete confirm.
 pub const REPLAYS_BUTTON: &str = "REPLAYS";
 pub const REPLAYS_TITLE: &str = "REPLAYS";
 pub const REPLAYS_EMPTY: &str = "No replays yet: play a match and it will appear here";
 /// The line under it.
-pub const REPLAYS_EMPTY_HINT: &str = "Every match you play is recorded; KEEP holds one for good";
+pub const REPLAYS_EMPTY_HINT: &str = "Every match is saved here; open the folder to clear old ones";
 /// The header's count beside the title.
-pub fn replays_count(n: usize, kept: usize) -> String {
-    let s = if n == 1 { "REPLAY" } else { "REPLAYS" };
-    if kept == 0 { format!("{n} {s}") } else { format!("{n} {s}  {REPLAY_DOT}  {kept} KEPT") }
+pub fn replays_count(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "REPLAY" } else { "REPLAYS" })
 }
-/// The details panel's headings and its kept state.
+/// The details panel's headings.
 pub const REPLAY_PLAYERS: &str = "PLAYERS";
 pub const REPLAY_LENGTH: &str = "LENGTH";
 pub const REPLAY_PLAYED: &str = "PLAYED";
-pub const REPLAY_SAVED: &str = "SAVED";
-pub const REPLAY_KEPT_STATE: &str = "Kept";
-pub const REPLAY_NOT_KEPT: &str = "Not kept";
 /// A player of the replay who won.
 pub const REPLAY_WINNER: &str = "WINNER";
 /// The panel while no replay is picked.
 pub const REPLAY_NONE_PICKED: &str = "Pick a replay to see it here";
 pub const REPLAY_WATCH: &str = "WATCH";
-pub const REPLAY_KEEP: &str = "KEEP";
-pub const REPLAY_UNKEEP: &str = "UNKEEP";
 pub const REPLAY_DELETE: &str = "DELETE";
+pub const REPLAY_OPEN_FOLDER: &str = "OPEN FOLDER";
 pub const REPLAY_CANCEL: &str = "CANCEL";
 pub const REPLAY_DELETE_TITLE: &str = "DELETE REPLAY?";
 pub const REPLAY_DELETE_BODY: &str = "The replay goes to the Recycle Bin.";
-pub const REPLAY_KEEP_LAST: &str = "KEEP REPLAY";
-pub const REPLAY_KEPT: &str = "REPLAY KEPT";
-/// A row's tags over its result: kept (never removed to make room), or made on another version (not watchable).
-pub const REPLAY_KEPT_TAG: &str = "Kept";
+/// A row's tag: made on another version (not watchable).
 pub const REPLAY_OTHER_VERSION: &str = "Made on another version";
 /// A row's modes.
 pub const REPLAY_VERSUS: &str = "Versus";

@@ -91,8 +91,6 @@ pub struct ResultsHost {
     rematch: bool,
     /// The set ended in the rematch's wait.
     ended_seen: bool,
-    /// (the port's own) The match's replay, for Keep Replay (None: none was recorded).
-    replay: Option<crate::replay::record::LastReplay>,
 }
 
 impl std::fmt::Debug for ResultsHost {
@@ -134,9 +132,6 @@ impl ResultsHost {
         let queue = shell.online.as_ref().and_then(|h| h.borrow().eog_queue());
         let mut view = menu_view(shell)?;
         view.resize(shell.swap.size);
-        let replay = crate::replay::record::take_last();
-        view.session.replays.last = replay.as_ref().map(|_| false);
-        view.session.replays.cmds.clear();
         // A queue match's end: the set's games (the build's EOGDataCache: a set's first game starts it, a match out of
         // a set empties it).
         if queue.is_some() {
@@ -177,7 +172,6 @@ impl ResultsHost {
             rematch_at: None,
             rematch: false,
             ended_seen: false,
-            replay,
         })
     }
 
@@ -539,14 +533,6 @@ impl ResultsHost {
             exit = if left { None } else { self.screen.frame(&mut run, &input, self.clock, &mut list) };
             if left || exit.is_some() {
                 results::finish(&mut self.screen, &mut run);
-            }
-            // (the port's own) Keep Replay's asks
-            for c in std::mem::take(&mut self.screen.view.session.replays.cmds) {
-                if let mvs_ui::menu::replays::ReplayCmd::KeepLast(on) = c
-                    && self.replay.as_ref().is_some_and(|r| r.keep(on))
-                {
-                    self.screen.view.session.replays.last = Some(on);
-                }
             }
             window.set_cursor_hidden(ui.pointer.os_cursor_hidden());
             ui.ui.time = Some(self.clock);

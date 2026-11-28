@@ -43,7 +43,6 @@ use mvs_protocol::lobby_rules::LobbyStyle;
 mod texts {
     pub const TITLE: &str = "32F116FE401FD7FA44F89C8092021B79"; // CUSTOM GAMES
     pub const SEARCHING: &str = "EB42CDE54D3512A10657468E2200EF9D"; // Searching
-    pub const BACK: &str = "236BBA9A4F869C25AEE457BB914D1B39"; // BACK
     pub const IN_GAME: &str = "1DC94E7D4A7CF17468D703A175F5D949"; // in game
     pub const JOIN_CODE: &str = "D55C2EE74ADE85593595F5AA556BEDB2"; // Join Lobby (the code box's title)
     /// The history row's Free For All mode name (ETeamStyle's; the lobby's Versus is the port's own word).
@@ -86,7 +85,7 @@ const LEFT_OUT: [&str; 7] = [
     "AddSpectatorsBox",
     "LoadingIndicator",
 ];
-/// The buttons are BACK's size, TOP_W wide.
+/// The buttons are the page's BACK's size, TOP_W wide.
 const TOP_W: f64 = 400.0;
 /// Deviation: the port's own words (the build has no such strings): the code box's button and the orange button that
 /// makes a lobby.
@@ -103,7 +102,7 @@ const STATUS_FONT: f64 = 36.0;
 const CREAM_DIM: [f64; 4] = [0.89627, 0.973446, 0.871367, 0.7];
 
 /// The online line (online_line.rs), while something is wrong: bottom left of the page under the header's icon, its
-/// foot level with BACK and CREATE LOBBY's.
+/// foot level with CREATE LOBBY's.
 const LINE_PLACE: LinePlace = LinePlace {
     h_align: HAlign::Left,
     v_align: VAlign::Bottom,
@@ -115,7 +114,6 @@ const LINE_PLACE: LinePlace = LinePlace {
 };
 
 const H_CREATE: u32 = 1;
-const H_BACK: u32 = 2;
 const H_REFRESH: u32 = 3;
 const H_CODE: u32 = 4;
 const H_SCROLL: u32 = 5;
@@ -219,7 +217,7 @@ impl CustomGameBrowser {
         cx.view.tree().find_in(w, "UI_Interactor")
     }
 
-    /// A ButtonSecondary like BACK at the page's top, `right` in from its right edge.
+    /// A ButtonSecondary like the page's BACK at its top, `right` in from its right edge.
     fn add_top_button(&self, cx: &mut Cx<'_>, name: &str, label: &str, right: f64, click: u32) -> WidgetId {
         let w = MenuView::create(cx, "UI_ButtonSecondary");
         let back = find(cx, "CancelCustomGameButton");
@@ -303,7 +301,7 @@ impl CustomGameBrowser {
     }
 
     /// The rows of an answer, made anew; the focus goes back to the row of the same lobby, else stays where it was
-    /// (a row that is gone hands it to BACK).
+    /// (a row that is gone hands it to the first joinable row, else to CREATE LOBBY).
     fn draw(&mut self, cx: &mut Cx<'_>, a: &BrowseAnswer) {
         let focused = cx.view.manager.get_currently_focused(0);
         let had_row_focus = self.rows.iter().any(|r| Some(r.interactor) == focused);
@@ -353,7 +351,7 @@ impl CustomGameBrowser {
             .find(|r| r.code == self.focused_code && r.joinable)
             .or_else(|| self.rows.iter().find(|r| r.joinable))
             .map(|r| r.interactor);
-        let target = again.unwrap_or_else(|| Self::button_interactor(cx, find(cx, "CancelCustomGameButton")));
+        let target = again.unwrap_or_else(|| Self::button_interactor(cx, find(cx, "Btn_StartMatch")));
         set_focused(cx, target, false);
     }
 
@@ -489,10 +487,7 @@ impl CustomGameBrowser {
 
     pub fn update_context(&mut self, cx: &mut Cx<'_>, ctx: &str) {
         self.base.context = ctx.to_string();
-        let mut list = vec![
-            Self::button_interactor(cx, find(cx, "Btn_StartMatch")),
-            Self::button_interactor(cx, find(cx, "CancelCustomGameButton")),
-        ];
+        let mut list = vec![Self::button_interactor(cx, find(cx, "Btn_StartMatch"))];
         list.extend(self.rows.iter().map(|r| r.interactor));
         for b in [self.refresh_button, self.code_button].into_iter().flatten() {
             list.push(Self::button_interactor(cx, b));
@@ -543,9 +538,12 @@ impl Modal for CustomGameBrowser {
         cx.visit::<ButtonMain, _>(create, |b, cx| b.set_label(cx, CREATE_TEXT));
         let ci = Self::button_interactor(cx, create);
         interactor::set_interactable(cx, ci, true);
+        // Deviation: the list page leaves the lobby page's BACK out (the nav bar's back arrow and the cancel leave); it
+        // stays in the tree, hidden and off, as the top buttons' pattern.
         let back = find(cx, "CancelCustomGameButton");
-        let back_label = cx.view.game_text(texts::BACK).to_string();
-        cx.visit::<ButtonSecondary, _>(back, |b, cx| b.set_label(cx, &back_label));
+        wd(cx, back).vis = Vis::Collapsed;
+        let bi = Self::button_interactor(cx, back);
+        interactor::set_interactable(cx, bi, false);
         if self.refresh_button.is_none() {
             let label =
                 cx.view.glossary(REFRESH_TABLE).get(REFRESH_ROW).map(|r| r.name.to_uppercase()).unwrap_or_default();
@@ -562,8 +560,7 @@ impl Modal for CustomGameBrowser {
         Self::status(cx, &searching);
         let guid = cx.view.manager.new_guid();
         self.update_context(cx, &guid);
-        let bi = Self::button_interactor(cx, back);
-        interactor::set_focused(cx, bi, false);
+        interactor::set_focused(cx, ci, false);
         self.search(cx);
     }
 
@@ -607,8 +604,6 @@ impl Controller for CustomGameBrowser {
         let me = cx.w;
         let create = find(cx, "Btn_StartMatch");
         cx.visit::<ButtonMain, _>(create, |b, _| b.on_click.add(Handler { owner: me, id: H_CREATE }));
-        let back = find(cx, "CancelCustomGameButton");
-        cx.visit::<ButtonSecondary, _>(back, |b, _| b.on_click.add(Handler { owner: me, id: H_BACK }));
         // the list FOCUS_ROOM wider on each side and its rows as far in, so the scroll box's clip leaves the focus
         // frame
         let s = Self::scroll(cx);
@@ -651,7 +646,6 @@ impl Controller for CustomGameBrowser {
     fn handle(&mut self, cx: &mut Cx<'_>, id: u32, arg: &dyn Any) {
         match id {
             H_CREATE => self.create_lobby(cx),
-            H_BACK => self.request_dismiss(cx, "", false),
             H_REFRESH => self.search(cx),
             H_CODE => self.show_join_box(cx),
             H_BOX_CODE => {

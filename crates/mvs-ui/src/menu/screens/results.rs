@@ -115,8 +115,6 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
         cx.view.manager.set_root_context_for_level(&ctx);
         cx.view.manager.set_handle_input(false);
         cx.visit::<CanvasProgressionContainer, _>(root, |c, cx| c.start(cx));
-        // (the port's own) Keep Replay, when the match just played was recorded
-        crate::menu::replays::add_keep_button(cx, &ctx);
 
         // SortPodiumDataResults: your own record first in its list, the others in MatchData order.
         let order = podium_order(eog);

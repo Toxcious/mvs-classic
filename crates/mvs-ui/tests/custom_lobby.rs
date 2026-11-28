@@ -146,6 +146,37 @@ fn the_custom_browser_shows() {
     shown("CustomGameBrowser", "customBrowser");
 }
 
+/// The browser leaves the lobby page's BACK out (hidden and off), and the cancel (Escape) still leaves it.
+#[test]
+fn the_custom_browser_has_no_back_and_the_cancel_leaves() {
+    use mvs_ui::menu::input::MenuInput;
+    use mvs_ui::slate::Vis;
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    let w = s.with_cx(&mut e.run(), |cx| Manager::show_modal(cx, "CustomGameBrowser", "customBrowser", "", ""));
+    let w = w.expect("the browser is shown");
+    let mut out = ElementList::default();
+    let mut t = 1.0;
+    for _ in 0..8 {
+        t += 1.0 / 60.0;
+        s.frame(&mut e.run(), &[], t, &mut out);
+    }
+    let tr = s.view.tree();
+    let back = tr.find_in(w, "CancelCustomGameButton");
+    assert_eq!(tr.widget(back).vis, Vis::Collapsed);
+    let bi = tr.find_in(back, "UI_Interactor");
+    assert!(!s.view.manager.interactor(bi).unwrap().is_enabled());
+    for down in [true, false] {
+        t += 1.0 / 60.0;
+        s.frame(&mut e.run(), &[MenuInput::Key { key: "Escape", down, repeat: false, player: 0 }], t, &mut out);
+    }
+    for _ in 0..60 {
+        t += 1.0 / 60.0;
+        s.frame(&mut e.run(), &[], t, &mut out);
+    }
+    assert!(s.view.manager.get_modal("customBrowser").is_none(), "Escape left the browser");
+}
+
 #[test]
 fn the_quick_match_settings_show() {
     shown("UI_QuickMatchSettings", "quickMatch");

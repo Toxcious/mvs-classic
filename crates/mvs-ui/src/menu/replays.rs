@@ -1,13 +1,14 @@
 //! (the port's own) Replays: the list of the replays in the data folder (modal id `replays`, from the home screen's
-//! REPLAYS), and the results screen's Keep Replay button. The beta has no replays, so the screen is drawn on the tree
-//! of the build screen nearest to it, as the custom game browser is: the lobby screen's page (WBP_CustomGame: its
-//! header, the team area's scroll box as the list, BACK and the orange button), with a look of its own on it: the
-//! header with its accent strip and the list's count, rows on the map's picture (a result badge, the map and mode,
-//! the fighters' portraits, the length and date), and beside the list the picked replay's panel (the map's picture,
-//! its players, length, date and kept state) that holds the actions (WATCH, KEEP / UNKEEP, DELETE).
+//! REPLAYS). The beta has no replays, so the screen is drawn on the tree of the build screen nearest to it, as the
+//! custom game browser is: the lobby screen's page (WBP_CustomGame: its header, the team area's scroll box as the
+//! list and the orange button; its BACK left out, the nav bar's back arrow and the cancel leave), with a look of its
+//! own on it: the header with its accent strip and the list's count, rows on the map's picture (a result tab, the map
+//! and mode, the fighters' portraits, the length and date), and beside the list the picked replay's panel (the map's
+//! picture, its players, length and date) that holds the actions (WATCH, DELETE, OPEN FOLDER). Every replay stays:
+//! the player clears the folder.
 //!
 //! The menus read no file: the program fills `ReplaysState` (the rows, newest first) when the screen asks
-//! (`wanted`) and runs its commands (keep, delete, the results' keep) at the frame's end. Watch leaves through a
+//! (`wanted`) and runs its commands (delete, open the folder) at the frame's end. Watch leaves through a
 //! transition to the level `REPLAY_LEVEL` with the file's path as its options, which the program loads as the
 //! replay's match; the list opens again on the main menu after it.
 
@@ -35,8 +36,6 @@ pub const CLASS: &str = "ReplaysBrowser";
 pub const MODAL_ID: &str = "replays";
 /// The level a replay's Watch opens: its options are the file's path.
 pub const REPLAY_LEVEL: &str = "MvsReplay";
-/// The class of the results screen's Keep Replay button (a canvas of the port's own, `view.rs` OWN_TREES).
-pub const KEEP_CLASS: &str = "KeepReplayButton";
 
 /// The match history row's Game strings: the team styles (1v1, Teams, Free For All) and the results (Victory,
 /// Defeat, Draw) of UI_MatchHistoryEntry's GetMapAndModeText and GetVictoryDefeatText.
@@ -45,8 +44,6 @@ const TEAM_STYLES: [&str; 3] =
 const VICTORY: &str = "05661FA34147BCA06D1E5EA30398DF7C";
 const DEFEAT: &str = "45710C094051CDCEA6909C9A280217AC";
 const DRAW: &str = "BC6C2BDA4AEC145828EFC7963CB845CD";
-/// BACK (the lobby page's).
-const BACK: &str = "236BBA9A4F869C25AEE457BB914D1B39";
 
 /// What kind of match a replay is of (the file's kind).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +92,6 @@ pub struct ReplayRow {
     pub result: ReplayResult,
     /// The winners' slots (empty: none, or the match did not end).
     pub winners: Vec<usize>,
-    pub kept: bool,
     /// It plays on this game (made on the same version and data).
     pub playable: bool,
 }
@@ -103,12 +99,10 @@ pub struct ReplayRow {
 /// What the screens ask of the program.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReplayCmd {
-    /// The replay marked kept (never pruned), or not.
-    Keep { path: String, on: bool },
-    /// The replay and its mark to the Recycle Bin.
+    /// The replay to the Recycle Bin.
     Delete { path: String },
-    /// The results screen's replay marked kept, or not.
-    KeepLast(bool),
+    /// The replays folder in the system's file manager (made first when it is not there).
+    OpenFolder,
 }
 
 /// The replays as the program hands them to the menus, and what the menus ask.
@@ -121,8 +115,6 @@ pub struct ReplaysState {
     /// The screen asks for the list (read at the frame's end).
     pub wanted: bool,
     pub cmds: Vec<ReplayCmd>,
-    /// The match just played's replay on the results screen: None none was recorded, else whether it is kept.
-    pub last: Option<bool>,
     /// The list opens again on the next main menu (a replay was watched from it).
     pub reopen: bool,
 }
@@ -161,16 +153,45 @@ fn mode_text(view: &MenuView, row: &ReplayRow) -> String {
     }
 }
 
-/// The result's words and the palette entry its badge is drawn in (None: the plain badge).
-fn result_text(view: &MenuView, r: &ReplayResult) -> (String, Option<u8>) {
+/// The result's words.
+fn result_text(view: &MenuView, r: &ReplayResult) -> String {
     match r {
-        ReplayResult::Won => (view.game_text(VICTORY).to_string(), Some(0)),
-        ReplayResult::Lost => (view.game_text(DEFEAT).to_string(), Some(1)),
-        ReplayResult::Draw => (view.game_text(DRAW).to_string(), None),
-        ReplayResult::Unfinished => (custom_text::REPLAY_UNFINISHED.to_string(), None),
-        ReplayResult::Watched { winner } => (custom_text::replay_won_by(winner), None),
-        ReplayResult::Unknown => (String::new(), None),
+        ReplayResult::Won => view.game_text(VICTORY).to_string(),
+        ReplayResult::Lost => view.game_text(DEFEAT).to_string(),
+        ReplayResult::Draw => view.game_text(DRAW).to_string(),
+        ReplayResult::Unfinished => custom_text::REPLAY_UNFINISHED.to_string(),
+        ReplayResult::Watched { winner } => custom_text::replay_won_by(winner),
+        ReplayResult::Unknown => String::new(),
     }
+}
+
+/// A result's tab look: its block's colour, the edge's beside its slant, its icon (a menu bundle texture).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TabLook {
+    fill: Rgba,
+    edge: Rgba,
+    icon: Option<&'static str>,
+}
+
+/// The look of a result's tab: a win and a loss in the Ally and Enemy colours with the trophies, a draw plain with
+/// the accent's edge, an unfinished match dim with the clock, a watched match the accent's with the crown.
+fn tab_look(cx: &Cx<'_>, r: &ReplayResult) -> Option<TabLook> {
+    let lighter = |c: Rgba| [c[0] + (1.0 - c[0]) * 0.45, c[1] + (1.0 - c[1]) * 0.45, c[2] + (1.0 - c[2]) * 0.45, 1.0];
+    let accent = palette_entry(cx, ACCENT);
+    Some(match r {
+        ReplayResult::Won => {
+            let c = palette_entry(cx, 0);
+            TabLook { fill: c, edge: lighter(c), icon: Some(ICON_VICTORY) }
+        }
+        ReplayResult::Lost => {
+            let c = palette_entry(cx, 1);
+            TabLook { fill: c, edge: lighter(c), icon: Some(ICON_DEFEAT) }
+        }
+        ReplayResult::Draw => TabLook { fill: PLAIN_BADGE, edge: accent, icon: None },
+        ReplayResult::Unfinished => TabLook { fill: DIM_BADGE, edge: DIM_EDGE, icon: Some(ICON_UNFINISHED) },
+        ReplayResult::Watched { .. } => TabLook { fill: BANNER_TITLE, edge: accent, icon: Some(ICON_WATCHED) },
+        ReplayResult::Unknown => return None,
+    })
 }
 
 /// The map's shown name: its MapData's, else the name the file holds.
@@ -193,8 +214,22 @@ const STATUS_FACE: &str = "Display 1";
 const CREAM: Rgba = [0.89627, 0.973446, 0.871367, 1.0];
 const CREAM_DIM: Rgba = [0.89627, 0.973446, 0.871367, 0.7];
 const FOCUS_ORANGE: Rgba = [1.0, 0.223228, 0.002428, 1.0];
-/// The badge of a result with no side's colour (a draw, unfinished, watched).
+/// The tab of a draw, and of an unfinished match with its edge.
 const PLAIN_BADGE: Rgba = [0.12, 0.16, 0.22, 1.0];
+const DIM_BADGE: Rgba = [0.045, 0.052, 0.07, 1.0];
+const DIM_EDGE: Rgba = [0.3, 0.33, 0.38, 1.0];
+/// The tabs' icons (the menu bundle's): the trophies of a win and a loss, the clock, the crown.
+const ICON_VICTORY: &str = "ui_icons_trophy_victory";
+const ICON_DEFEAT: &str = "ui_icons_trophy_defeat";
+const ICON_UNFINISHED: &str = "ui_icon_clock";
+const ICON_WATCHED: &str = "UI_Icon_Crown";
+/// The shade over a tab's block (the menu bundle's gradient mask, darker toward its foot).
+const TAB_SHADE: &str = "UI_GradientMask";
+const TAB_SHADE_COLOR: Rgba = [0.0, 0.0, 0.0, 0.5];
+/// A tab's slant (degrees, its right edge leaning as the header's shapes do) and its lighter edge's width.
+const TAB_SLANT: f64 = 14.0;
+const TAB_EDGE: f64 = 9.0;
+const TAB_TEXT_SHADOW: Rgba = [0.0, 0.0, 0.0, 0.55];
 /// A row's shade over its map's picture, and a row with no picture's own colour.
 const SHADE: Rgba = [0.004, 0.006, 0.02, 0.62];
 const NO_PICTURE: Rgba = [0.03, 0.045, 0.09, 1.0];
@@ -210,7 +245,9 @@ const BANNER_TITLE: Rgba = [0.016, 0.1, 0.115, 1.0];
 const ROW_H: f64 = 150.0;
 const ROW_GAP: f64 = 14.0;
 const STRIP_W: f64 = 10.0;
-const BADGE_W: f64 = 220.0;
+/// The row's result tab: its width (with its slant) and its icon's size.
+const BADGE_W: f64 = 250.0;
+const BADGE_ICON: f64 = 46.0;
 const ROW_PAD: f64 = 26.0;
 const MAP_FONT: f64 = 46.0;
 const MODE_FONT: f64 = 26.0;
@@ -219,8 +256,10 @@ const BADGE_FONT: f64 = 28.0;
 const LENGTH_FONT: f64 = 40.0;
 const DATE_FONT: f64 = 24.0;
 const WHEN_W: f64 = 210.0;
-/// The portraits: the tree's 120 shrunk to fit four in a row's height, smaller past four.
+/// The portraits: the tree's 120 shrunk to fit four in a row's height; past four they go on two lines (half each),
+/// smaller.
 const PORTRAIT: f64 = 96.0;
+const PORTRAIT_TWO_LINES: f64 = 66.0;
 const PORTRAITS_W: f64 = 400.0;
 const PORTRAIT_GAP: f64 = 4.0;
 /// A row's focus frame is this much bigger on each side than its card; the room the list leaves for it.
@@ -239,6 +278,16 @@ const PANEL_MODE_FONT: f64 = 28.0;
 const HEADING_FONT: f64 = 22.0;
 const PLAYER_FONT: f64 = 26.0;
 const PLAYER_PORTRAIT: f64 = 64.0;
+/// A big match's players (past four): half on each line, a portrait over its name.
+const BIG_PLAYER_FONT: f64 = 21.0;
+const BIG_WINNER_FONT: f64 = 17.0;
+const BIG_PLAYER_PORTRAIT: f64 = 58.0;
+/// A big match's picture is this much lower, for the players' second lines.
+const BIG_PICTURE_H: f64 = 250.0;
+/// The panel picture's tab.
+const PANEL_TAB_W: f64 = 300.0;
+const PANEL_TAB_H: f64 = 62.0;
+const PANEL_TAB_ICON: f64 = 34.0;
 const FACT_FONT: f64 = 32.0;
 const SECTION_GAP: f64 = 26.0;
 const BUTTON_GAP: f64 = 20.0;
@@ -262,12 +311,8 @@ const LEFT_OUT: [&str; 7] = [
     "AddSpectatorsBox",
     "LoadingIndicator",
 ];
-/// The results' Keep Replay button's width (BACK's).
-const KEEP_W: f64 = 400.0;
-
 const H_WATCH: u32 = 1;
-const H_BACK: u32 = 2;
-const H_KEEP: u32 = 3;
+const H_OPEN_FOLDER: u32 = 3;
 const H_DELETE: u32 = 4;
 const H_SCROLL: u32 = 5;
 const H_DELETE_YES: u32 = 6;
@@ -357,6 +402,89 @@ fn cover_picture(cx: &mut Cx<'_>, name: &str) -> (WidgetId, WidgetId) {
     (room, img)
 }
 
+/// A result's tab, `w` x `h`: a block in the result's colour whose right edge leans (TAB_SLANT) over a lighter edge,
+/// the gradient's shade on it, and the result's icon and word on top in the title's face, `stacked` the icon over
+/// the word (else beside it). None for a result with no look.
+fn result_tab(cx: &mut Cx<'_>, r: &ReplayResult, words: &str, size: [f64; 3], stacked: bool) -> Option<WidgetId> {
+    let [w, h, icon_size] = size;
+    let look = tab_look(cx, r)?;
+    let run = TAB_SLANT.to_radians().tan() * h;
+    let root = sized(cx, "ResultTab", w, h);
+    let clip = plain(cx, "Overlay", "ResultTabClip");
+    set(cx, clip, |x| x.clip = true);
+    add(cx, root, clip);
+    // (each slanted layer runs past the left edge, where the clip cuts it square)
+    let slanted = |cx: &mut Cx<'_>, layer: WidgetId, right: f64| {
+        set(cx, layer, |x| {
+            x.transform.shear = [-TAB_SLANT, 0.0];
+            x.pad = Margin { l: -run, t: 0.0, r: right, b: 0.0 };
+        });
+    };
+    let edge = block(cx, "TabEdge", look.edge);
+    slanted(cx, edge, run / 2.0);
+    add(cx, clip, edge);
+    let fill = block(cx, "TabFill", look.fill);
+    slanted(cx, fill, run / 2.0 + TAB_EDGE);
+    add(cx, clip, fill);
+    let shade = plain(cx, "Image", "TabShade");
+    cx.view.load_texture(TAB_SHADE);
+    set(cx, shade, |x| {
+        x.tex = Some(TAB_SHADE.to_string());
+        x.color = TAB_SHADE_COLOR;
+        x.brush_tint = [1.0; 4];
+    });
+    slanted(cx, shade, run / 2.0 + TAB_EDGE);
+    add(cx, clip, shade);
+    // the icon and the word, in the block's room left of its slant
+    let content = plain(cx, if stacked { "VerticalBox" } else { "HorizontalBox" }, "TabContent");
+    set(cx, content, |x| {
+        x.h_align = HAlign::Center;
+        x.v_align = VAlign::Center;
+        x.pad = Margin { l: 10.0, t: 0.0, r: run + TAB_EDGE, b: 0.0 };
+    });
+    add(cx, clip, content);
+    if let Some(icon) = look.icon {
+        cx.view.load_texture(icon);
+        let img = plain(cx, "Image", "TabIcon");
+        set(cx, img, |x| {
+            x.tex = Some(icon.to_string());
+            x.brush_w = icon_size;
+            x.brush_h = icon_size;
+            x.color = CREAM;
+            x.brush_tint = [1.0; 4];
+            x.h_align = HAlign::Center;
+            x.v_align = VAlign::Center;
+            x.pad =
+                if stacked { Margin { b: 4.0, ..Margin::default() } } else { Margin { r: 12.0, ..Margin::default() } };
+        });
+        add(cx, content, img);
+    }
+    let font = if stacked { BADGE_FONT } else { BADGE_FONT * 0.95 };
+    let text = label(cx, "TabWord", TITLE_FACE, font, CREAM);
+    set(cx, text, |x| {
+        x.text = words.to_string();
+        x.upper = true;
+        x.letter_spacing = -10.0;
+        x.shadow_color = TAB_TEXT_SHADOW;
+        x.shadow_offset = [2.0, 2.0];
+        x.h_align = HAlign::Center;
+        x.v_align = VAlign::Center;
+        x.justify = Justify::Center;
+    });
+    let room = w - run - TAB_EDGE - 10.0 - if stacked { 12.0 } else { icon_size + 24.0 };
+    let fitted = sized(cx, "TabWordRoom", f64::NAN, f64::NAN);
+    set(cx, fitted, |x| {
+        x.max_w = room;
+        x.h_align = HAlign::Center;
+        x.v_align = VAlign::Center;
+    });
+    let f = fit(cx, text);
+    set(cx, text, |x| x.h_align = HAlign::Center);
+    add(cx, fitted, f);
+    add(cx, content, fitted);
+    Some(root)
+}
+
 fn add(cx: &mut Cx<'_>, parent: WidgetId, child: WidgetId) {
     MenuView::add_child(cx, parent, child, None);
 }
@@ -375,7 +503,7 @@ struct Row {
     mode_text: WidgetId,
     tag_text: WidgetId,
     strip: WidgetId,
-    /// The badge's and the strip's colour.
+    /// The strip's colour (the result tab's).
     result_color: Rgba,
 }
 
@@ -386,15 +514,16 @@ struct Panel {
     details: Vec<WidgetId>,
     none: Option<WidgetId>,
     picture: Option<WidgetId>,
+    /// The picture's box (lower for a big match).
+    picture_box: Option<WidgetId>,
+    /// Where the result's tab goes (made anew for each replay).
     badge: Option<WidgetId>,
-    badge_text: Option<WidgetId>,
     map: Option<WidgetId>,
     mode: Option<WidgetId>,
     tag: Option<WidgetId>,
     players: Option<WidgetId>,
     length: Option<WidgetId>,
     played: Option<WidgetId>,
-    saved: Option<WidgetId>,
     buttons: Option<WidgetId>,
 }
 
@@ -402,8 +531,8 @@ struct Panel {
 #[derive(Debug, Default)]
 pub struct ReplaysBrowser {
     base: ModalBase,
-    keep_button: Option<WidgetId>,
     delete_button: Option<WidgetId>,
+    folder_button: Option<WidgetId>,
     shown: bool,
     rows: Vec<Row>,
     /// The list drawn (`ReplaysState::version`).
@@ -422,9 +551,9 @@ impl ReplaysBrowser {
         Box::new(ReplaysBrowser::default())
     }
 
-    /// The replays listed now, in row order: (path, playable, kept).
-    pub fn rows(&self) -> Vec<(String, bool, bool)> {
-        self.rows.iter().map(|r| (r.data.path.clone(), r.data.playable, r.data.kept)).collect()
+    /// The replays listed now, in row order: (path, playable).
+    pub fn rows(&self) -> Vec<(String, bool)> {
+        self.rows.iter().map(|r| (r.data.path.clone(), r.data.playable)).collect()
     }
 
     /// The row the buttons act on.
@@ -521,18 +650,12 @@ impl ReplaysBrowser {
         add(cx, pic_ov, pic_back);
         let (sb, img) = cover_picture(cx, "PanelPictureScale");
         add(cx, pic_ov, sb);
-        let badge = block(cx, "PanelBadge", PLAIN_BADGE);
+        let badge = plain(cx, "Overlay", "PanelBadge");
         set(cx, badge, |x| {
             x.h_align = HAlign::Left;
             x.v_align = VAlign::Bottom;
         });
         add(cx, pic_ov, badge);
-        let badge_text = label(cx, "PanelBadgeText", TITLE_FACE, BADGE_FONT, CREAM);
-        set(cx, badge_text, |x| {
-            x.upper = true;
-            x.pad = Margin { l: 22.0, t: 6.0, r: 22.0, b: 6.0 };
-        });
-        add(cx, badge, badge_text);
 
         // the words
         let map = label(cx, "PanelMap", TITLE_FACE, PANEL_MAP_FONT, CREAM);
@@ -558,18 +681,14 @@ impl ReplaysBrowser {
         let players = plain(cx, "VerticalBox", "PanelPlayers");
         add(cx, col, players);
 
-        // the facts: length, played, saved
+        // the facts: length, played
         let facts = plain(cx, "HorizontalBox", "PanelFacts");
         set(cx, facts, |x| x.pad = Margin { t: SECTION_GAP, ..Margin::default() });
         add(cx, col, facts);
         let mut values = Vec::new();
-        for (name, words) in [
-            ("Length", custom_text::REPLAY_LENGTH),
-            ("Played", custom_text::REPLAY_PLAYED),
-            ("Saved", custom_text::REPLAY_SAVED),
-        ] {
+        for (name, words) in [("Length", custom_text::REPLAY_LENGTH), ("Played", custom_text::REPLAY_PLAYED)] {
             let f = plain(cx, "VerticalBox", name);
-            set(cx, f, |x| x.fill = if name == "Played" { 1.6 } else { 1.0 });
+            set(cx, f, |x| x.fill = if name == "Played" { 2.0 } else { 1.0 });
             add(cx, facts, f);
             let h = label(cx, "Heading", TITLE_FACE, HEADING_FONT, accent);
             set(cx, h, |x| x.text = words.to_string());
@@ -613,20 +732,19 @@ impl ReplaysBrowser {
             details: vec![pic_box, map, mode, heading, players, facts],
             none: Some(none),
             picture: Some(img),
+            picture_box: Some(pic_box),
             badge: Some(badge),
-            badge_text: Some(badge_text),
             map: Some(map),
             mode: Some(mode),
             tag: Some(tag),
             players: Some(players),
             length: values.first().copied(),
             played: values.get(1).copied(),
-            saved: values.get(2).copied(),
             buttons: Some(buttons),
         };
     }
 
-    /// A ButtonSecondary like BACK in the panel's row of actions, half the row wide.
+    /// A ButtonSecondary like the page's BACK in the panel's row of actions, half the row wide.
     fn add_panel_button(&mut self, cx: &mut Cx<'_>, name: &str, label: &str, first: bool, click: u32) -> WidgetId {
         let w = MenuView::create(cx, "UI_ButtonSecondary");
         let back = find(cx, "CancelCustomGameButton");
@@ -695,8 +813,7 @@ impl ReplaysBrowser {
     /// The header's count.
     fn count(&self, cx: &mut Cx<'_>) {
         let Some(c) = self.count else { return };
-        let kept = self.rows.iter().filter(|r| r.data.kept).count();
-        let line = if self.rows.is_empty() { String::new() } else { custom_text::replays_count(self.rows.len(), kept) };
+        let line = if self.rows.is_empty() { String::new() } else { custom_text::replays_count(self.rows.len()) };
         set(cx, c, |x| x.text = line);
     }
 
@@ -711,7 +828,7 @@ impl ReplaysBrowser {
     }
 
     /// The rows made anew. The selection stays on the same replay, else on the row at its place (a deleted one's
-    /// next); a row that had the focus hands it to the selected row, or BACK with none.
+    /// next); a row that had the focus (or nothing had it) hands it to the selected row.
     fn draw(&mut self, cx: &mut Cx<'_>, list: &[ReplayRow]) {
         let focused = cx.view.manager.get_currently_focused(0);
         let had_row_focus = self.rows.iter().any(|r| Some(r.interactor) == focused);
@@ -741,11 +858,10 @@ impl ReplaysBrowser {
         if let Some(i) = self.selected {
             self.mark(cx, i, true);
         }
-        if had_row_focus || focused.is_none() {
-            let target = match self.selected.and_then(|i| self.rows.get(i)) {
-                Some(r) => r.interactor,
-                None => Self::button_interactor(cx, find(cx, "CancelCustomGameButton")),
-            };
+        if (had_row_focus || focused.is_none())
+            && let Some(r) = self.selected.and_then(|i| self.rows.get(i))
+        {
+            let target = r.interactor;
             set_focused(cx, target, false);
         }
     }
@@ -766,8 +882,8 @@ impl ReplaysBrowser {
         let map_text = tree.find_in(w, "MapText");
         let tag_w = tree.find_in(w, "Spectate_VictoryTextHeader");
         let focus = tree.find_in(w, "UI_FocusedCommon");
-        let (result, palette) = result_text(cx.view, &row.result);
-        let result_color = palette.map_or(PLAIN_BADGE, |p| palette_entry(cx, p));
+        let result = result_text(cx.view, &row.result);
+        let result_color = tab_look(cx, &row.result).map_or(PLAIN_BADGE, |l| l.edge);
 
         // the card: the map's picture cropped to the row, a shade over it (after the focus frame, so the frame
         // shows as an edge around it)
@@ -788,27 +904,18 @@ impl ReplaysBrowser {
         let shade = block(cx, "CardShade", SHADE);
         add(cx, card, shade);
 
-        // the strip and the badge first in the row
+        // the strip and the result's tab first in the row
         let strip = sized(cx, "ResultStrip", STRIP_W, ROW_H);
         let strip_fill = block(cx, "ResultStripFill", result_color);
         add(cx, strip, strip_fill);
         MenuView::add_child(cx, hb, strip, Some(0));
-        let badge_box = sized(cx, "ResultBadgeBox", BADGE_W, ROW_H);
-        let badge = block(cx, "ResultBadge", [result_color[0], result_color[1], result_color[2], 0.85]);
-        add(cx, badge_box, badge);
-        let badge_text = label(cx, "ResultBadgeText", TITLE_FACE, BADGE_FONT, CREAM);
-        set(cx, badge_text, |x| {
-            x.text = result.clone();
-            x.upper = true;
-            x.justify = Justify::Center;
-            x.h_align = HAlign::Center;
-            x.v_align = VAlign::Center;
-            x.wrap_at = BADGE_W - 24.0;
-        });
-        add(cx, badge, badge_text);
-        MenuView::add_child(cx, hb, badge_box, Some(1));
+        let tab = match result_tab(cx, &row.result, &result, [BADGE_W, ROW_H, BADGE_ICON], true) {
+            Some(t) => t,
+            None => sized(cx, "ResultTab", BADGE_W, ROW_H),
+        };
+        MenuView::add_child(cx, hb, tab, Some(1));
 
-        // the map and mode (and a tag: kept, another version)
+        // the map and mode (and a tag: another version)
         set(cx, text_col, |x| {
             x.fill = 1.0;
             x.clip = true;
@@ -834,13 +941,7 @@ impl ReplaysBrowser {
         });
         // (the map's line first, then the mode's)
         cx.view.tree_mut().insert(text_col, mode_text_w, None);
-        let tag = if !row.playable {
-            Some(custom_text::REPLAY_OTHER_VERSION)
-        } else if row.kept {
-            Some(custom_text::REPLAY_KEPT_TAG)
-        } else {
-            None
-        };
+        let tag = (!row.playable).then_some(custom_text::REPLAY_OTHER_VERSION);
         let accent = palette_entry(cx, ACCENT);
         cx.view.tree_mut().insert(text_col, tag_w, None);
         set(cx, tag_w, |x| {
@@ -914,7 +1015,8 @@ impl ReplaysBrowser {
     }
 
     /// The fighters' portraits on the row: CharacterPortrait the first, a copy of it each after, all of one size
-    /// so the row fits PORTRAITS_W. A fighter the roster lacks shows none.
+    /// so the row fits PORTRAITS_W; past four on two lines (the first half, then the rest), smaller. A fighter the
+    /// roster lacks shows none.
     fn portraits(cx: &mut Cx<'_>, w: WidgetId, fighters: &[String]) -> Vec<String> {
         let first = cx.view.tree().find_in(w, "CharacterPortrait");
         let ally = cx.view.tree().find_in(w, "SpectatedAllyPortait");
@@ -924,11 +1026,32 @@ impl ReplaysBrowser {
             .map(|c| c.portrait)
             .filter(|p| !p.is_empty())
             .collect();
-        let n = shown.len().max(1) as f64;
-        let size = PORTRAIT.min((PORTRAITS_W - PORTRAIT_GAP * (n - 1.0)) / n);
+        let two = shown.len() > 4;
+        let per_line = if two { shown.len().div_ceil(2) } else { shown.len().max(1) };
+        let n = per_line as f64;
+        let size = (if two { PORTRAIT_TWO_LINES } else { PORTRAIT }).min((PORTRAITS_W - PORTRAIT_GAP * (n - 1.0)) / n);
         let style = cx.view.tree().widget(first).clone();
-        let parent = cx.view.tree().widget(first).parent;
+        let mut parent = cx.view.tree().widget(first).parent;
+        // (two lines: a box of two rows where the portraits went)
+        let mut lines = Vec::new();
+        if two && let Some(p) = parent {
+            let col = plain(cx, "VerticalBox", "PortraitLines");
+            set(cx, col, |x| x.v_align = VAlign::Center);
+            add(cx, p, col);
+            for k in 0..2 {
+                let line = plain(cx, "HorizontalBox", "PortraitLine");
+                set(cx, line, |x| x.pad = Margin { t: if k == 0 { 0.0 } else { PORTRAIT_GAP }, ..Margin::default() });
+                add(cx, col, line);
+                lines.push(line);
+            }
+            cx.view.tree_mut().insert(lines[0], first, None);
+            parent = Some(lines[0]);
+        }
         for (i, p) in shown.iter().enumerate() {
+            let at_line_start = i % per_line == 0;
+            if two {
+                parent = lines.get(i / per_line).copied();
+            }
             let img = if i == 0 {
                 first
             } else {
@@ -950,7 +1073,7 @@ impl ReplaysBrowser {
                 x.brush_w = size;
                 x.brush_h = size;
                 x.vis = Vis::HitTestInvisible;
-                x.pad = Margin { l: if i == 0 { 0.0 } else { PORTRAIT_GAP }, ..Margin::default() };
+                x.pad = Margin { l: if at_line_start { 0.0 } else { PORTRAIT_GAP }, ..Margin::default() };
             });
         }
         if shown.is_empty() {
@@ -963,7 +1086,7 @@ impl ReplaysBrowser {
     /// The panel drawn for the selected row (its details hidden and a line shown while none is).
     fn fill_panel(&mut self, cx: &mut Cx<'_>) {
         let p = self.panel.clone();
-        let row = self.selected.and_then(|i| self.rows.get(i)).map(|r| (r.data.clone(), r.result_color));
+        let row = self.selected.and_then(|i| self.rows.get(i)).map(|r| r.data.clone());
         for &w in &p.details {
             let on = row.is_some();
             set(cx, w, |x| x.vis = if on { Vis::SelfHitTestInvisible } else { Vis::Collapsed });
@@ -973,8 +1096,8 @@ impl ReplaysBrowser {
             let on = row.is_none() && !self.rows.is_empty();
             set(cx, none, |x| x.vis = if on { Vis::HitTestInvisible } else { Vis::Collapsed });
         }
-        let facts = [p.length, p.played, p.saved];
-        let Some((row, color)) = row else {
+        let facts = [p.length, p.played];
+        let Some(row) = row else {
             for w in facts.into_iter().flatten().chain(p.picture) {
                 set(cx, w, |x| {
                     x.text = String::new();
@@ -1001,24 +1124,28 @@ impl ReplaysBrowser {
                 x.tex = tex;
             });
         }
-        let (result, _) = result_text(cx.view, &row.result);
+        let result = result_text(cx.view, &row.result);
         if let Some(b) = p.badge {
-            set(cx, b, |x| {
-                x.brush_color = color;
-                x.vis = if result.is_empty() { Vis::Collapsed } else { Vis::HitTestInvisible };
-            });
+            for c in cx.view.tree().widget(b).children.clone() {
+                MenuView::discard(cx, c);
+            }
+            if let Some(tab) = result_tab(cx, &row.result, &result, [PANEL_TAB_W, PANEL_TAB_H, PANEL_TAB_ICON], false) {
+                add(cx, b, tab);
+            }
+        }
+        let big = row.fighters.len() > 4;
+        if let Some(pb) = p.picture_box {
+            set(cx, pb, |x| x.h_override = if big { BIG_PICTURE_H } else { PICTURE_H });
         }
         let name = map_name(cx.view, &row);
         let mode = mode_text(cx.view, &row);
         let tag = if row.playable { "" } else { custom_text::REPLAY_OTHER_VERSION };
         let texts = [
-            (p.badge_text, result),
             (p.map, name),
             (p.mode, mode),
             (p.tag, tag.to_string()),
             (p.length, length_text(row.ticks)),
             (p.played, row.date.clone()),
-            (p.saved, if row.kept { custom_text::REPLAY_KEPT_STATE } else { custom_text::REPLAY_NOT_KEPT }.to_string()),
         ];
         for (w, t) in texts {
             if let Some(w) = w {
@@ -1034,36 +1161,41 @@ impl ReplaysBrowser {
         }
     }
 
-    /// The panel's players: a portrait and the fighter's name each, two to a line, the winners tagged.
+    /// The panel's players, the winners tagged: up to four a portrait and the fighter's name beside it, two to a line;
+    /// past four (a big match) half on each line, a portrait over its name.
     fn fill_players(&self, cx: &mut Cx<'_>, players: WidgetId, row: &ReplayRow) {
         for c in cx.view.tree().widget(players).children.clone() {
             MenuView::discard(cx, c);
         }
         let accent = palette_entry(cx, ACCENT);
+        let big = row.fighters.len() > 4;
+        let per_line = if big { row.fighters.len().div_ceil(2) } else { 2 };
         let mut line = None;
         for (i, key) in row.fighters.iter().enumerate() {
-            if i % 2 == 0 {
+            if i % per_line == 0 {
                 let l = plain(cx, "HorizontalBox", "PlayersLine");
-                set(cx, l, |x| x.pad = Margin { b: 8.0, ..Margin::default() });
+                set(cx, l, |x| x.pad = Margin { b: if big { 12.0 } else { 8.0 }, ..Margin::default() });
                 add(cx, players, l);
                 line = Some(l);
             }
             let Some(l) = line else { continue };
             let who = character_of(cx.view, key);
-            let cell = plain(cx, "HorizontalBox", "Player");
+            let cell = plain(cx, if big { "VerticalBox" } else { "HorizontalBox" }, "Player");
             set(cx, cell, |x| {
                 x.fill = 1.0;
                 x.clip = true;
-                x.pad = Margin { r: 12.0, ..Margin::default() };
+                x.pad = Margin { r: if big { 6.0 } else { 12.0 }, ..Margin::default() };
             });
             add(cx, l, cell);
             let img = plain(cx, "Image", "PlayerPortrait");
             let tex = who.as_ref().map(|c| c.portrait.clone()).filter(|t| !t.is_empty());
+            let size = if big { BIG_PLAYER_PORTRAIT } else { PLAYER_PORTRAIT };
             set(cx, img, |x| {
                 x.color = [1.0; 4];
                 x.brush_tint = [1.0; 4];
-                x.brush_w = PLAYER_PORTRAIT;
-                x.brush_h = PLAYER_PORTRAIT;
+                x.brush_w = size;
+                x.brush_h = size;
+                x.h_align = if big { HAlign::Center } else { HAlign::Left };
                 x.v_align = VAlign::Center;
                 x.vis = if tex.is_some() { Vis::HitTestInvisible } else { Vis::Hidden };
                 x.tex = tex;
@@ -1073,38 +1205,41 @@ impl ReplaysBrowser {
             set(cx, words, |x| {
                 x.fill = 1.0;
                 x.v_align = VAlign::Center;
-                x.pad = Margin { l: 14.0, ..Margin::default() };
+                x.pad =
+                    if big { Margin { t: 4.0, ..Margin::default() } } else { Margin { l: 14.0, ..Margin::default() } };
             });
             add(cx, cell, words);
             let name = who.map(|c| c.display_name).filter(|n| !n.is_empty()).unwrap_or_else(|| key.clone());
-            let n = label(cx, "PlayerName", TITLE_FACE, PLAYER_FONT, CREAM);
+            let n = label(cx, "PlayerName", TITLE_FACE, if big { BIG_PLAYER_FONT } else { PLAYER_FONT }, CREAM);
             set(cx, n, |x| {
                 x.text = name;
                 x.upper = true;
             });
             let n_fit = fit(cx, n);
+            if big {
+                set(cx, n, |x| x.h_align = HAlign::Center);
+            }
             add(cx, words, n_fit);
             if row.winners.contains(&i) {
-                let t = label(cx, "PlayerWinner", TITLE_FACE, HEADING_FONT, accent);
-                set(cx, t, |x| x.text = custom_text::REPLAY_WINNER.to_string());
+                let t = label(cx, "PlayerWinner", TITLE_FACE, if big { BIG_WINNER_FONT } else { HEADING_FONT }, accent);
+                set(cx, t, |x| {
+                    x.text = custom_text::REPLAY_WINNER.to_string();
+                    if big {
+                        x.h_align = HAlign::Center;
+                    }
+                });
                 add(cx, words, t);
             }
         }
     }
 
-    /// WATCH, KEEP / UNKEEP and DELETE as the selected row allows.
+    /// WATCH and DELETE as the selected row allows (OPEN FOLDER always).
     fn buttons_follow(&mut self, cx: &mut Cx<'_>) {
         let sel = self.selected.and_then(|i| self.rows.get(i));
-        let (any, playable, kept) = sel.map_or((false, false, false), |r| (true, r.data.playable, r.data.kept));
+        let (any, playable) = sel.map_or((false, false), |r| (true, r.data.playable));
         let watch = find(cx, "Btn_StartMatch");
         let wi = Self::button_interactor(cx, watch);
         interactor::set_interactable(cx, wi, playable);
-        if let Some(k) = self.keep_button {
-            let label = if kept { custom_text::REPLAY_UNKEEP } else { custom_text::REPLAY_KEEP };
-            cx.visit::<ButtonSecondary, _>(k, |b, cx| b.set_label(cx, label));
-            let i = Self::button_interactor(cx, k);
-            interactor::set_interactable(cx, i, any);
-        }
         if let Some(d) = self.delete_button {
             let i = Self::button_interactor(cx, d);
             interactor::set_interactable(cx, i, any);
@@ -1154,12 +1289,9 @@ impl ReplaysBrowser {
         );
     }
 
-    fn keep(&mut self, cx: &mut Cx<'_>) {
-        let Some(r) = self.selected.and_then(|i| self.rows.get(i)) else { return };
-        let cmd = ReplayCmd::Keep { path: r.data.path.clone(), on: !r.data.kept };
-        let st = &mut cx.view.session.replays;
-        st.cmds.push(cmd);
-        st.wanted = true;
+    /// OPEN FOLDER: the program opens the replays folder (the list is read again when the screen shows next).
+    fn open_folder(&mut self, cx: &mut Cx<'_>) {
+        cx.view.session.replays.cmds.push(ReplayCmd::OpenFolder);
     }
 
     /// DELETE's confirm: its left button deletes.
@@ -1189,12 +1321,9 @@ impl ReplaysBrowser {
 
     pub fn update_context(&mut self, cx: &mut Cx<'_>, ctx: &str) {
         self.base.context = ctx.to_string();
-        let mut list = vec![
-            Self::button_interactor(cx, find(cx, "Btn_StartMatch")),
-            Self::button_interactor(cx, find(cx, "CancelCustomGameButton")),
-        ];
+        let mut list = vec![Self::button_interactor(cx, find(cx, "Btn_StartMatch"))];
         list.extend(self.rows.iter().map(|r| r.interactor));
-        for b in [self.keep_button, self.delete_button].into_iter().flatten() {
+        for b in [self.delete_button, self.folder_button].into_iter().flatten() {
             list.push(Self::button_interactor(cx, b));
         }
         batch_set_context(cx, &list, ctx);
@@ -1225,13 +1354,22 @@ impl Modal for ReplaysBrowser {
         // (WATCH the panel's width: its OverrideSize was read by its PreConstruct)
         let wb = cx.view.tree().find_in(watch, "SizeBox_0");
         set(cx, wb, |x| x.w_override = PANEL_W - 2.0 * PANEL_PAD);
+        // Deviation: the port's own screen leaves the page's BACK out (the nav bar's back arrow and the cancel leave);
+        // it stays in the tree, hidden and off, as the panel buttons' pattern.
         let back = find(cx, "CancelCustomGameButton");
-        let back_label = cx.view.game_text(BACK).to_string();
-        cx.visit::<ButtonSecondary, _>(back, |b, cx| b.set_label(cx, &back_label));
-        if self.keep_button.is_none() {
-            self.keep_button = Some(self.add_panel_button(cx, "buttonKeep", custom_text::REPLAY_KEEP, true, H_KEEP));
+        set(cx, back, |x| x.vis = Vis::Collapsed);
+        let bi = Self::button_interactor(cx, back);
+        interactor::set_interactable(cx, bi, false);
+        if self.delete_button.is_none() {
             self.delete_button =
-                Some(self.add_panel_button(cx, "buttonDelete", custom_text::REPLAY_DELETE, false, H_DELETE));
+                Some(self.add_panel_button(cx, "buttonDelete", custom_text::REPLAY_DELETE, true, H_DELETE));
+            self.folder_button = Some(self.add_panel_button(
+                cx,
+                "buttonOpenFolder",
+                custom_text::REPLAY_OPEN_FOLDER,
+                false,
+                H_OPEN_FOLDER,
+            ));
             Self::header_colors(cx);
         }
         self.status(cx, "");
@@ -1239,8 +1377,7 @@ impl Modal for ReplaysBrowser {
         let guid = cx.view.manager.new_guid();
         self.update_context(cx, &guid);
         self.buttons_follow(cx);
-        let bi = Self::button_interactor(cx, back);
-        interactor::set_focused(cx, bi, false);
+        // (the focus goes to the selected row once the list is drawn)
         // (the list read at the frame's end; drawn when it comes)
         let st = &mut cx.view.session.replays;
         st.wanted = true;
@@ -1282,8 +1419,6 @@ impl Controller for ReplaysBrowser {
         let me = cx.w;
         let watch = find(cx, "Btn_StartMatch");
         cx.visit::<ButtonMain, _>(watch, |b, _| b.on_click.add(Handler { owner: me, id: H_WATCH }));
-        let back = find(cx, "CancelCustomGameButton");
-        cx.visit::<ButtonSecondary, _>(back, |b, _| b.on_click.add(Handler { owner: me, id: H_BACK }));
         let s = Self::scroll(cx);
         let p = cx.view.tree().widget(s).pad;
         set(cx, s, |x| x.pad = Margin { l: p.l - FOCUS_ROOM, r: p.r - FOCUS_ROOM, ..p });
@@ -1315,8 +1450,7 @@ impl Controller for ReplaysBrowser {
                     self.watch(cx, i);
                 }
             }
-            H_BACK => self.request_dismiss(cx, "", false),
-            H_KEEP => self.keep(cx),
+            H_OPEN_FOLDER => self.open_folder(cx),
             H_DELETE => self.ask_delete(cx),
             H_DELETE_YES => self.delete(cx),
             id if (H_ROW_FOCUS..H_ROW_FOCUS + ROW_IDS).contains(&id) => {
@@ -1355,107 +1489,6 @@ pub fn open(cx: &mut Cx<'_>) {
     if cx.view.manager.get_modal(MODAL_ID).is_none() {
         Manager::show_modal(cx, CLASS, MODAL_ID, "", "");
     }
-}
-
-// ---------- the results screen's Keep Replay ----------
-
-const K_CLICK: u32 = 1;
-/// The button's place: bottom left of the screen, clear of the podium's banners and the NEXT button (bottom right).
-const KEEP_INSET: [f64; 2] = [80.0, 60.0];
-
-/// The results screen's KEEP REPLAY: a canvas over the screen with one ButtonSecondary that marks the match's
-/// replay kept, or not again (its label follows `ReplaysState::last`).
-#[derive(Debug, Default)]
-pub struct KeepReplayButton {
-    button: Option<WidgetId>,
-    /// The state the label shows.
-    shown: Option<bool>,
-}
-
-impl KeepReplayButton {
-    pub fn make(_cx: &mut Cx<'_>) -> Box<dyn Controller> {
-        Box::<KeepReplayButton>::default()
-    }
-
-    fn build(&mut self, cx: &mut Cx<'_>) {
-        let b = MenuView::create(cx, "UI_ButtonSecondary");
-        let me = cx.w;
-        MenuView::add_child(cx, me, b, None);
-        {
-            let x = wd(cx, b);
-            x.name = "buttonKeepReplay".to_string();
-            x.anchors = [0.0, 1.0, 0.0, 1.0];
-            x.align = [0.0, 1.0];
-            x.offsets = Margin { l: KEEP_INSET[0], t: -KEEP_INSET[1], r: KEEP_W, b: 0.0 };
-            x.auto_size = true;
-        }
-        cx.visit::<ButtonSecondary, _>(b, |s, _| s.on_click.add(Handler { owner: me, id: K_CLICK }));
-        wd(cx, b).vis = Vis::Collapsed;
-        self.button = Some(b);
-    }
-
-    /// The label as the replay's state is: KEEP REPLAY, or REPLAY KEPT once kept.
-    fn follow(&mut self, cx: &mut Cx<'_>) {
-        let last = cx.view.session.replays.last;
-        if self.shown == last {
-            return;
-        }
-        self.shown = last;
-        let (Some(b), Some(kept)) = (self.button, last) else { return };
-        let label = if kept { custom_text::REPLAY_KEPT } else { custom_text::REPLAY_KEEP_LAST };
-        cx.visit::<ButtonSecondary, _>(b, |s, cx| s.set_label(cx, label));
-    }
-
-    /// The button's interactor on `ctx` (the results' root context), so the cursor and the pad reach it.
-    pub fn set_context(&self, cx: &mut Cx<'_>, ctx: &str) {
-        if let Some(b) = self.button {
-            let i = cx.view.tree().find_in(b, "UI_Interactor");
-            batch_set_context(cx, &[i], ctx);
-        }
-    }
-}
-
-impl Controller for KeepReplayButton {
-    /// (the label follows from the first tick: the button's PreConstruct sets it from the tree)
-    fn on_initialized(&mut self, cx: &mut Cx<'_>) {
-        self.build(cx);
-    }
-
-    /// Hidden until the results take input (the podium's ShowUI turns the manager's input on).
-    fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
-        self.follow(cx);
-        if let Some(b) = self.button {
-            let on = cx.view.manager.handle_input;
-            wd(cx, b).vis = if on { Vis::Visible } else { Vis::Collapsed };
-        }
-    }
-
-    fn handle(&mut self, cx: &mut Cx<'_>, id: u32, _arg: &dyn Any) {
-        if id != K_CLICK {
-            return;
-        }
-        let Some(kept) = cx.view.session.replays.last else { return };
-        cx.view.session.replays.cmds.push(ReplayCmd::KeepLast(!kept));
-        cx.post("ui_menu_confirm");
-    }
-}
-
-/// The results screen's Keep Replay, over the screen, when the match just played was recorded
-/// (`ReplaysState::last`); `ctx` the results' root context. None: no replay.
-pub fn add_keep_button(cx: &mut Cx<'_>, ctx: &str) -> Option<WidgetId> {
-    cx.view.session.replays.last?;
-    let w = MenuView::create(cx, KEEP_CLASS);
-    {
-        let x = wd(cx, w);
-        x.vis = Vis::SelfHitTestInvisible;
-        x.anchors = [0.0, 0.0, 1.0, 1.0];
-        x.offsets = Margin::default();
-        x.align = [0.0, 0.0];
-        x.auto_size = false;
-    }
-    MenuView::add_to_viewport(cx, w, 1);
-    cx.visit::<KeepReplayButton, _>(w, |k, cx| k.set_context(cx, ctx));
-    Some(w)
 }
 
 #[cfg(test)]

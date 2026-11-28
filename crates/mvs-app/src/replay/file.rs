@@ -366,29 +366,12 @@ impl ReplayFile {
     }
 }
 
-/// The sidecar that marks a replay kept: the pruning never removes it.
+/// The empty sidecar an earlier version wrote beside a replay it kept from its pruning (none is written now: every
+/// replay stays). The list ignores it; a delete takes it with its replay.
 pub fn kept_mark(path: &Path) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
     s.push(".kept");
     PathBuf::from(s)
-}
-
-/// The replay at `path` is marked kept.
-pub fn is_kept(path: &Path) -> bool {
-    kept_mark(path).is_file()
-}
-
-/// Marks the replay at `path` kept, or not.
-pub fn set_kept(path: &Path, kept: bool) -> std::io::Result<()> {
-    let mark = kept_mark(path);
-    if kept {
-        std::fs::write(mark, b"")
-    } else {
-        match std::fs::remove_file(mark) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        }
-    }
 }
 
 /// A whole number of a set-up's float (a difficulty, a rule) as the wire's integer; None when it is not one.
@@ -560,12 +543,6 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         assert_eq!(read_header(&path), Ok(f.header.clone()));
         assert_eq!(ReplayFile::read(&path), Ok(f));
-        assert!(!is_kept(&path));
-        set_kept(&path, true).unwrap();
-        assert!(is_kept(&path));
-        set_kept(&path, false).unwrap();
-        set_kept(&path, false).unwrap();
-        assert!(!is_kept(&path));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
