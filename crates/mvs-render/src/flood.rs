@@ -115,9 +115,7 @@ impl Flood {
             FloodStyle::Storm => {
                 rows[0] = [level, level, -1.0, STORM_WAVES];
                 rows[1] = STORM_SKY;
-                // In with the rise, out with the drain.
-                let drain = if at.age > at.rise { at.risen } else { 1.0 };
-                rows[2][3] = (at.age / STORM_FADE).clamp(0.0, 1.0).min(drain);
+                rows[2][3] = storm_fade(at);
             }
         }
         for (k, s) in self.splashes.iter().enumerate() {
@@ -156,6 +154,18 @@ impl Flood {
                 seed,
                 of: (c.key, c.tick),
             });
+        }
+    }
+}
+
+/// Storm Flood's own fade of `at` (0 none .. 1 whole: in with the rise, out with the drain), which takes the place of
+/// the match's weather (`weather::Weather::place`); 0 for the tropical water.
+pub(crate) fn storm_fade(at: &FloodAt) -> f32 {
+    match at.style {
+        FloodStyle::Tropical => 0.0,
+        FloodStyle::Storm => {
+            let drain = if at.age > at.rise { at.risen } else { 1.0 };
+            (at.age / STORM_FADE).clamp(0.0, 1.0).min(drain)
         }
     }
 }
@@ -202,6 +212,16 @@ mod tests {
             time,
             crossings,
         }
+    }
+
+    #[test]
+    fn the_storm_fades_in_with_its_rise_and_the_tropical_water_takes_no_weather_away() {
+        let calm = at(10.0, [None; 8]);
+        assert_eq!(storm_fade(&calm), 0.0);
+        let storm = |age, risen| storm_fade(&FloodAt { style: FloodStyle::Storm, age, risen, ..calm });
+        assert_eq!(storm(0.0, 0.0), 0.0);
+        assert_eq!(storm(10.0, 1.0), 1.0);
+        assert!(storm(10.0, 0.25) < 0.3, "out with the drain");
     }
 
     #[test]

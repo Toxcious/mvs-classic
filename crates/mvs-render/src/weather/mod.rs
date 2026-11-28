@@ -171,10 +171,82 @@ pub struct Strike {
 
 /// Thunder's strikes around `time` for `seed`: the one flashing or last flashed, and the next. The look draws them
 /// and the weather's sound plays its thunder at them, so both read this one schedule.
+///
+/// The clock falls in windows of `STRIKE_WINDOW` seconds, each holding none, one or two strikes at moments hashed of
+/// the seed and the window (never nearer than `STRIKE_SPACE` to each other or to a strike of the next window): the
+/// gaps run from about a second to several windows, about six seconds on average, on no cycle. A search looks back
+/// and on a few windows only, so any time costs the same.
+#[allow(clippy::cast_possible_truncation)]
 pub fn strikes(seed: u32, time: f32) -> [Option<Strike>; 2] {
-    // (the weather track's schedule)
-    let _ = (seed, time);
-    [None, None]
+    let t = if time.is_finite() { f64::from(time) } else { 0.0 };
+    // (`as` saturates: a huge clock stays a window index, and the searches below saturate)
+    let now = (t / STRIKE_WINDOW).floor().clamp(-1e15, 1e15) as i64;
+    let mut last = None;
+    for w in (0..=STRIKE_REACH).map(|k| now.saturating_sub(k)) {
+        last = window(seed, w).into_iter().rev().flatten().find(|s| s.at <= time);
+        if last.is_some() {
+            break;
+        }
+    }
+    let mut next = None;
+    for w in (0..=STRIKE_REACH).map(|k| now.saturating_add(k)) {
+        next = window(seed, w).into_iter().flatten().find(|s| s.at > time);
+        if next.is_some() {
+            break;
+        }
+    }
+    [last, next]
+}
+
+/// The length of a window of the strikes' schedule (s); with `STRIKE_COUNT` it sets the mean gap.
+const STRIKE_WINDOW: f64 = 5.0;
+/// A window's chances of no strike and of one (else two): 0.85 strikes a window, a gap of about 5.9 s on average.
+const STRIKE_COUNT: [f32; 2] = [0.35, 0.80];
+/// The least gap between two strikes (s), and between a strike and its window's edge (half of it).
+const STRIKE_SPACE: f64 = 1.2;
+/// The chance a strike draws a bolt.
+const STRIKE_BOLT: f32 = 0.6;
+/// How many windows a search looks back or on (all of them empty: about one time in ten thousand).
+const STRIKE_REACH: i64 = 8;
+
+/// The strikes of the schedule's window `w`, in order.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+fn window(seed: u32, w: i64) -> [Option<Strike>; 2] {
+    let mut h = mix((u64::from(seed) << 32) ^ w.cast_unsigned());
+    let mut unit = || {
+        h = mix(h);
+        // (24 bits: exact in an f32)
+        (h >> 40) as f32 / 16_777_216.0
+    };
+    let count = unit();
+    let count = usize::from(count >= STRIKE_COUNT[0]) + usize::from(count >= STRIKE_COUNT[1]);
+    let edge = STRIKE_SPACE / 2.0;
+    let start = w as f64 * STRIKE_WINDOW;
+    let offsets = match count {
+        0 => [None, None],
+        1 => [Some(edge + f64::from(unit()) * (STRIKE_WINDOW - 2.0 * edge)), None],
+        _ => {
+            // Two order statistics of the span left once the least gap is taken out.
+            let span = STRIKE_WINDOW - 2.0 * edge - STRIKE_SPACE;
+            let (a, b) = (f64::from(unit()) * span, f64::from(unit()) * span);
+            [Some(edge + a.min(b)), Some(edge + a.max(b) + STRIKE_SPACE)]
+        }
+    };
+    offsets.map(|o| {
+        o.map(|o| {
+            let strength = 0.4 + 0.6 * unit();
+            let side = unit();
+            Strike { at: (start + o) as f32, strength, side, bolt: unit() < STRIKE_BOLT }
+        })
+    })
+}
+
+/// SplitMix64's finaliser: a well-spread 64-bit hash.
+fn mix(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
 }
 
 /// A weather seed as a float in 0..1 (Params[7].y of every look).
@@ -220,5 +292,67 @@ impl Weather {
         look.file.params = rows(&at, stage_key, &row).to_vec();
         look.time = at.time;
         Some(look)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every strike of `seed` from 0 to `end` s, in order, found by walking the schedule.
+    fn walk(seed: u32, end: f32) -> Vec<Strike> {
+        let mut out: Vec<Strike> = Vec::new();
+        let mut t = 0.0;
+        while let [_, Some(next)] = strikes(seed, t) {
+            if next.at > end {
+                break;
+            }
+            out.push(next);
+            t = next.at;
+        }
+        out
+    }
+
+    #[test]
+    fn the_same_seed_and_time_give_the_same_strikes() {
+        for t in [0.0, 3.3, 61.7, 3600.25] {
+            assert_eq!(strikes(7, t), strikes(7, t));
+        }
+        assert_ne!(walk(7, 120.0), walk(8, 120.0), "another seed, another schedule");
+    }
+
+    #[test]
+    fn the_gaps_vary_about_six_seconds() {
+        let all = walk(12345, 3600.0);
+        let gaps: Vec<f32> = all.windows(2).map(|w| w[1].at - w[0].at).collect();
+        let mean = gaps.iter().sum::<f32>() / gaps.len() as f32;
+        assert!((5.0..7.0).contains(&mean), "mean gap {mean}");
+        let (lo, hi) = gaps.iter().fold((f32::MAX, 0.0f32), |(lo, hi), &g| (lo.min(g), hi.max(g)));
+        assert!((1.19..2.0).contains(&lo) && hi > 12.0, "gaps {lo} .. {hi}");
+        // Nothing evenly spaced: the gaps spread about as widely as their mean.
+        let spread = (gaps.iter().map(|g| (g - mean) * (g - mean)).sum::<f32>() / gaps.len() as f32).sqrt();
+        assert!(spread > 0.5 * mean, "spread {spread}");
+        assert!(all.iter().any(|s| s.bolt) && all.iter().any(|s| !s.bolt));
+        assert!(all.iter().all(|s| (0.4..=1.0).contains(&s.strength) && (0.0..1.0).contains(&s.side)));
+    }
+
+    #[test]
+    fn a_strike_is_the_same_from_before_and_after_it() {
+        for s in walk(99, 300.0) {
+            let [_, next] = strikes(99, s.at - 0.01);
+            let [last, _] = strikes(99, s.at + 0.01);
+            assert_eq!(next, Some(s));
+            assert_eq!(last, Some(s));
+            assert_eq!(strikes(99, s.at)[0], Some(s), "flashing at its moment");
+        }
+    }
+
+    #[test]
+    fn huge_and_odd_times_do_not_panic() {
+        for t in [f32::MAX, f32::MIN, 1e12, -1e12, f32::NAN, f32::INFINITY, -5.0] {
+            let _ = strikes(u32::MAX, t);
+        }
+        let [last, next] = strikes(3, 1.0e6);
+        assert!(last.is_some_and(|s| s.at <= 1.0e6) && next.is_some_and(|s| s.at > 1.0e6));
     }
 }

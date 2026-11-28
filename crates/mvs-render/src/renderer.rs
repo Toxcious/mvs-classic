@@ -1451,9 +1451,10 @@ impl Renderer {
         if !menu && let Some(look) = &mut self.look {
             look.draw(&fr)?;
         }
+        // (Storm Flood's own sky and rain take the weather's place while they are up)
+        let storm = self.flood_at.as_ref().map_or(0.0, crate::flood::storm_fade);
         if let (false, Some(at), Some((key, _))) = (menu, self.weather_at, &self.stage_shown)
-            // (the weather track: Storm Flood's fade in place of the 0)
-            && let Some(look) = self.weather.place(&at, key, 0.0)
+            && let Some(look) = self.weather.place(&at, key, storm)
         {
             look.draw(&fr)?;
             self.timer.mark(gpu, "weather");

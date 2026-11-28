@@ -35,3 +35,9 @@ flood.STORM.ScreenVS.vs_5_0 bfd78f92b90911dc
 flood.STORM.Storm.ps_5_0 188334155b1bb276
 flood.STORM.Flood.ps_5_0 45cf12cd8d4f0fe5
 flood.STORM.Rain.ps_5_0 f6b16b38c5c0d995
+weather.RAIN.ShapeVS.vs_5_0 07aa2ea77ff0f0fb
+weather.RAIN.ScreenVS.vs_5_0 aad6581bdf0bd0b2
+weather.RAIN.RainSky.ps_5_0 b87037743074b97a
+weather.RAIN.RainFall.ps_5_0 85d02d30e30fd26c
+weather.RAIN.ThunderSky.ps_5_0 25832a388c43d23c
+weather.RAIN.ThunderRain.ps_5_0 3712c5738b67b013

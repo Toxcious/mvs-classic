@@ -5,6 +5,7 @@
 
 use crate::flood::{FloodStyle, look_source as flood};
 use crate::post::skip::src;
+use crate::weather::WeatherKind;
 use crate::{capture, hole, lava, lighting, post, scenery, translucency, wind};
 
 /// One compiled shader: its blob's name (`<module>.<const>.<entry>.<target>`), the source, entry and target it is
@@ -94,7 +95,19 @@ pub(crate) fn shaders() -> Vec<Shader> {
         shader!(flood, STORM, "Storm", "ps_5_0", flood(FloodStyle::Storm)),
         shader!(flood, STORM, "Flood", "ps_5_0", flood(FloodStyle::Storm)),
         shader!(flood, STORM, "Rain", "ps_5_0", flood(FloodStyle::Storm)),
+        // (Rain and Thunder share one shader file)
+        shader!(weather, RAIN, "ShapeVS", "vs_5_0", weather(WeatherKind::Rain)),
+        shader!(weather, RAIN, "ScreenVS", "vs_5_0", weather(WeatherKind::Rain)),
+        shader!(weather, RAIN, "RainSky", "ps_5_0", weather(WeatherKind::Rain)),
+        shader!(weather, RAIN, "RainFall", "ps_5_0", weather(WeatherKind::Rain)),
+        shader!(weather, RAIN, "ThunderSky", "ps_5_0", weather(WeatherKind::Thunder)),
+        shader!(weather, RAIN, "ThunderRain", "ps_5_0", weather(WeatherKind::Thunder)),
     ]
+}
+
+/// The HLSL a weather's look compiles (its indoor and outdoor forms share it).
+fn weather(kind: WeatherKind) -> String {
+    crate::weather::form(kind, false).map(|f| f.source()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -113,6 +126,16 @@ mod look_tests {
             (crate::flood::look_file(FloodStyle::Tropical), crate::flood::look_source(FloodStyle::Tropical)),
             (crate::flood::look_file(FloodStyle::Storm), crate::flood::look_source(FloodStyle::Storm)),
         ];
+        // (and every weather's form, indoors and out)
+        let weathers = crate::weather::WeatherKind::ALL
+            .into_iter()
+            .flat_map(|k| [crate::weather::form(k, false), crate::weather::form(k, true)])
+            .flatten()
+            .map(|f| {
+                let src = f.source();
+                (f.file, src)
+            });
+        let looks: Vec<(LookFile, String)> = looks.into_iter().chain(weathers).collect();
         let list = shaders();
         for (file, src) in &looks {
             for (entry, target) in entries(file) {
