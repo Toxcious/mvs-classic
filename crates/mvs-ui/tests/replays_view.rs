@@ -1,5 +1,6 @@
 //! The Replays screen on the menu bundle: the list asked for and drawn (a replay of another version greyed and
-//! tagged), a big match's portraits and players, the empty list's line, its disabled buttons taking no hover, OPEN
+//! tagged), a click picking a row and a second playing it, a big match's portraits and players, the empty list's
+//! line, its disabled buttons taking no hover, OPEN
 //! FOLDER's ask, no BACK, the cancel leaving and the screen again at once back from a watched replay. Needs the dev
 //! store; without one each test says so and passes.
 
@@ -135,6 +136,49 @@ fn the_list_is_asked_for_and_drawn() {
     assert_eq!(versions.iter().sum::<usize>(), 1, "the panel's version line, the picked replay's");
     let faded: Vec<bool> = entries.iter().map(|&n| t.widget(n).opacity < 1.0).collect();
     assert_eq!(faded, [false, true, false], "an unread file's row alone is greyed");
+}
+
+/// The pointer over a row picks none: a click picks it, and a click on the picked row plays it (the menus leave
+/// for the replay).
+#[test]
+fn a_click_picks_a_row_and_a_second_plays_it() {
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    s.with_cx(&mut e.run(), replays::open);
+    let w = s.view.manager.get_modal(replays::MODAL_ID).expect("the Replays screen is shown");
+    s.view.session.replays.set_rows(vec![row("a", true), row("b", true), row("c", true)]);
+    let mut t = 1.0;
+    for _ in 0..10 {
+        step(&mut e, &mut s, &[], &mut t);
+    }
+    let selected = |e: &mut Env, s: &mut MenuScreen| {
+        s.with_cx(&mut e.run(), |cx| cx.visit::<ReplaysBrowser, _>(w, |b, _| b.selected())).flatten()
+    };
+    assert_eq!(selected(&mut e, &mut s), Some(0), "the first row is picked when the list comes");
+    let tr = s.view.tree();
+    let entries: Vec<WidgetId> =
+        tr.post_order(w).into_iter().filter(|&n| tr.user_class(n) == Some("UI_MatchHistoryEntry")).collect();
+    let third = tr.find_in(entries[2], "UI_Interactor");
+    let [x, y] = centre(&s, third);
+    step(&mut e, &mut s, &[MenuInput::MouseMove { x: x - 3.0, y }], &mut t);
+    for _ in 0..5 {
+        step(&mut e, &mut s, &[MenuInput::MouseMove { x, y }], &mut t);
+    }
+    assert!(s.view.manager.interactor(third).unwrap().is_focused, "the pointer's row has the focus");
+    assert_eq!(selected(&mut e, &mut s), Some(0), "and the pick stays");
+    let click = |e: &mut Env, s: &mut MenuScreen, t: &mut f64| {
+        for _ in 0..3 {
+            step(e, s, &[MenuInput::MouseButton { button: 0, down: true }], t);
+        }
+        for _ in 0..10 {
+            step(e, s, &[MenuInput::MouseButton { button: 0, down: false }], t);
+        }
+    };
+    click(&mut e, &mut s, &mut t);
+    assert_eq!(selected(&mut e, &mut s), Some(2), "a click picks the row");
+    assert!(!s.view.session.replays.reopen, "and plays nothing");
+    click(&mut e, &mut s, &mut t);
+    assert!(s.view.session.replays.reopen, "a click on the picked row plays it");
 }
 
 /// The centre of `w` as last painted, in window pixels.

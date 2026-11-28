@@ -594,7 +594,7 @@ pub struct ReplaysBrowser {
     rows: Vec<Row>,
     /// The list drawn (`ReplaysState::version`).
     drawn: u64,
-    /// The row the buttons act on: the last focused.
+    /// The row the buttons act on: the last a key or a pad focused, or the last clicked.
     selected: Option<usize>,
     /// The replay the delete confirm asks about.
     deleting: Option<String>,
@@ -1321,6 +1321,14 @@ impl ReplaysBrowser {
         set(cx, tag, |x| x.color = accent);
     }
 
+    /// Whether row `i` has the pointer on it: the mouse's hover or the game's cursor's
+    /// (`interactor::force_cursor_hover`'s rule).
+    fn pointed(&self, cx: &Cx<'_>, i: usize) -> bool {
+        let Some(r) = self.rows.get(i) else { return false };
+        let m = &cx.view.manager;
+        m.interactor(r.interactor).is_some_and(|s| s.hovered) && (m.input_type[0] == 2 || m.cursor_mode[0])
+    }
+
     fn select(&mut self, cx: &mut Cx<'_>, i: usize) {
         if let Some(old) = self.selected.filter(|&o| o != i) {
             self.mark(cx, old, false);
@@ -1513,8 +1521,15 @@ impl Controller for ReplaysBrowser {
             H_SHOW_IN_FOLDER => self.open_folder(cx),
             H_DELETE => self.ask_delete(cx),
             H_DELETE_YES => self.delete(cx),
+            // a key's or a pad's focus picks the row; the pointer's does not (its click does), so the pointer
+            // crosses the list to WATCH and the pick stays
             id if (H_ROW_FOCUS..H_ROW_FOCUS + ROW_IDS).contains(&id) => {
-                self.select(cx, (id - H_ROW_FOCUS) as usize);
+                let i = (id - H_ROW_FOCUS) as usize;
+                if self.selected.is_some() && self.pointed(cx, i) {
+                    self.mark(cx, i, self.selected == Some(i));
+                } else {
+                    self.select(cx, i);
+                }
             }
             // (after the row's own unfocus: the selection stays drawn)
             id if (H_ROW_UNFOCUS..H_ROW_UNFOCUS + ROW_IDS).contains(&id) => {
@@ -1523,9 +1538,13 @@ impl Controller for ReplaysBrowser {
                 self.plain_words(cx, i);
             }
             id if (H_ROW_CLICK..H_ROW_CLICK + ROW_IDS).contains(&id) => {
+                // a click picks the row; a click on the picked row plays it (WATCH does too)
                 let i = (id - H_ROW_CLICK) as usize;
-                self.select(cx, i);
-                self.watch(cx, i);
+                if self.selected == Some(i) {
+                    self.watch(cx, i);
+                } else {
+                    self.select(cx, i);
+                }
             }
             H_SCROLL => {
                 let Some((p, _, amount)) = arg.downcast_ref::<(i32, i32, f64)>() else { return };
