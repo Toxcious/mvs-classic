@@ -54,6 +54,21 @@ float Level() {
     return Game() ? Params[0].x : lerp(Params[0].x, Params[0].y, Risen());
 }
 
+// How much of the water is drawn: the game's fades it in over the rise's first part and out over the drain's last,
+// so nothing of it (the far sea below the stage, the foam, the bubbles) pops in or out at once.
+float Appear() {
+    return Game() ? smoothstep(0, 0.25, Params[2].x) : 1;
+}
+
+// Whether a splash is live (the game's: Params[4..7]).
+bool AnySplash() {
+    bool on = false;
+    for (int k = 0; k < 4; k++) {
+        on = on || (Params[4 + k].y >= 0 && Params[4 + k].y <= 1.6);
+    }
+    return Game() && on;
+}
+
 // A wave with sharp crests and round troughs.
 float Crest(float x) {
     float s = 0.5 + 0.5 * sin(x);
@@ -101,14 +116,19 @@ float3 Bubble(float2 o, float r, float soft) {
 float3 Streams(float2 b, float seed, float span, float dens, float4 k) {
     float3 acc = 0;
     float slot0 = floor(b.x / span);
-    for (int j = -1; j <= 1; j++) {
+    [loop] for (int j = -1; j <= 1; j++) {
         float slot = slot0 + j;
         float2 sid = float2(slot, seed * 13.7);
         if (Hash(sid) > dens) {
             continue;
         }
-        float x0 = (slot + Hash(sid + 1.3)) * span;
         float z0 = lerp(-1300, -150, Hash(sid + 2.7));
+        // The age a bubble here would have: z = z0 + v a + push a^2 / 2.
+        float dz = b.y - z0;
+        if (dz < -20) {
+            continue;
+        }
+        float x0 = (slot + Hash(sid + 1.3)) * span;
         float v = lerp(45, 105, Hash(sid + 3.1));
         float push = lerp(4, 22, Hash(sid + 3.9));
         float gap = lerp(0.10, 0.55, Hash(sid + 4.9)) * k.x;
@@ -118,14 +138,9 @@ float3 Streams(float2 b, float seed, float span, float dens, float4 k) {
         float wobF = lerp(1.2, 4.5, Hash(sid + 7.7));
         float drift = lerp(-8, 16, Hash(sid + 8.3));
         float burst = lerp(0.12, 0.45, Hash(sid + 9.2));
-        // The age a bubble here would have: z = z0 + v a + push a^2 / 2.
-        float dz = b.y - z0;
-        if (dz < -20) {
-            continue;
-        }
         float a = (-v + sqrt(v * v + 2 * push * max(dz, 0))) / push;
         float k0 = floor((Time - a) / gap);
-        for (int m = -1; m <= 1; m++) {
+        [loop] for (int m = -1; m <= 1; m++) {
             float e = k0 + m;
             float2 kid = float2(e, slot * 7.1 + seed * 3.3);
             if (Hash(kid + 0.7) < 0.22) {
@@ -146,7 +161,7 @@ float3 Streams(float2 b, float seed, float span, float dens, float4 k) {
             acc = max(acc, Bubble(float2(b.x - x, b.y - z), r, k.w) * on);
             // A burst's peak: a puff of small ones around it.
             if (gate > 0.72) {
-                for (int q = 0; q < 2; q++) {
+                [loop] for (int q = 0; q < 2; q++) {
                     float2 pid = kid + 11.1 * (q + 1);
                     float2 off = (Hash2(pid) - 0.5) * float2(34, 40) * (1 + age * 0.15);
                     float rq = r * lerp(0.35, 0.7, Hash(pid + 1.9));
@@ -173,6 +188,17 @@ float4 Water(ScreenIn i) : SV_Target {
     Flat = abs(d.z);
     P = C + d * tP;
     float2 fpP = FootAt(tP);
+    float3 n = SceneNormal(i.pos.xy);
+    // The footprint on the scene's face, stretched as the face turns away.
+    float fpS = fpP.x / max(dot(n, n) > 0 ? abs(dot(d, n)) : 1, 0.08);
+    float3 seen = SceneColor(i.uv);
+    // A ray that stays well over the highest wave (46 cm) draws nothing: no part of the water reaches higher than the
+    // ripple light (160 cm over the surface), the foam ring (its footprint) or a splash (460 cm, looked up to 60 cm
+    // past the scene).
+    float reach = max(160, fpS) + (AnySplash() ? 60 + 460 : 0);
+    if (min(C.z, P.z) > level + 60 + reach) {
+        return float4(seen, 1);
+    }
     float hP = Surface(P, fpP);
 
     // Where the view enters the water: the front face, else the top.
@@ -199,13 +225,10 @@ float4 Water(ScreenIn i) : SV_Target {
     }
     bool under = tIn < tP + 0.5;
     float3 E = C + d * min(tIn, tP);
-    float3 n = SceneNormal(i.pos.xy);
-    // The footprint on the scene's face, stretched as the face turns away.
-    float fpS = fpP.x / max(dot(n, n) > 0 ? abs(dot(d, n)) : 1, 0.08);
 
     float3 col;
     if (!under) {
-        col = SceneColor(i.uv);
+        col = seen;
         // Ripple light thrown up onto faces just over the water.
         float above = P.z - hP;
         if (above > 0 && above < 160 && dot(n, n) > 0) {
@@ -284,7 +307,9 @@ float4 Water(ScreenIn i) : SV_Target {
             float path = exp(-across * across) * exp(-up * up);
             float sheenLine = 0.6 + 0.4 * swell;
             col += SUN * path * sheenLine * far * 0.45;
-            col = lerp(col, FOAM, SplashFoam(E.xy, fpE.y) * 0.85);
+            if (AnySplash()) {
+                col = lerp(col, FOAM, SplashFoam(E.xy, fpE.y) * 0.85);
+            }
         }
     }
 
@@ -310,7 +335,7 @@ float4 Water(ScreenIn i) : SV_Target {
     // Bubbles on three sheets in the water (near, middle, far: smaller, softer and fainter with distance), under
     // the surface and popping at it. Each holds a few streams and a sparse scatter of loose ones.
     float3 sheet[3] = { float3(front - 40, 1, 1), float3(-550, 0.85, 0.75), float3(-1700, 0.7, 0.5) };
-    for (int k = 0; k < 3; k++) {
+    [loop] for (int k = 0; k < 3; k++) {
         float tb = (sheet[k].x - C.x) / min(d.x, -1e-5);
         if (tb > 0 && tb < tP) {
             float3 B = C + d * tb;
@@ -329,8 +354,10 @@ float4 Water(ScreenIn i) : SV_Target {
     }
 
     // Splashes where fighters cross the surface.
-    col = lerp(col, FOAM, Splashes(C, d, tP, level, FootAt(max(-C.x / min(d.x, -1e-5), 1)).x));
-    return float4(col, 1);
+    if (AnySplash()) {
+        col = lerp(col, FOAM, Splashes(C, d, tP, level, FootAt(max(-C.x / min(d.x, -1e-5), 1)).x));
+    }
+    return float4(lerp(seen, col, Appear()), 1);
 }
 
 // The splashes' white (0..1) on the ray from C along d to the scene at tP: each a crown of drops thrown up from the
@@ -346,7 +373,7 @@ float Splashes(float3 C, float3 d, float tP, float level, float px) {
     // (from the waves there, so the white sits on them)
     float up = Q.z - level - Wave(Q.yx, FootAt(s));
     float white = 0;
-    for (int k = 0; k < 4; k++) {
+    [loop] for (int k = 0; k < 4; k++) {
         float4 sp = Params[4 + k];
         float age = sp.y;
         float dy = Q.y - sp.x;
@@ -366,7 +393,7 @@ float Splashes(float3 C, float3 d, float tP, float level, float px) {
         mound *= lerp(0.35, 1, smoothstep(0.35 + 0.25 * saturate(up / max(hgt, 1)), 0.7, froth));
         // The crown's drops.
         float drops = 0;
-        for (int j = 0; j < 14; j++) {
+        [loop] for (int j = 0; j < 14; j++) {
             float2 id = float2(j * 1.37 + k * 9.1, sp.w * 57.3);
             float2 h = Hash2(id);
             float vy = (h.x - 0.5) * 2 * (110 + 260 * str);
@@ -391,7 +418,7 @@ float Splashes(float3 C, float3 d, float tP, float level, float px) {
 // crossed, and white water inside it early on. fp: a pixel's size there (cm).
 float SplashFoam(float2 p, float fp) {
     float foam = 0;
-    for (int k = 0; k < 4; k++) {
+    [loop] for (int k = 0; k < 4; k++) {
         float4 sp = Params[4 + k];
         float age = sp.y;
         if (!Game() || age < 0 || age > 1.6) {

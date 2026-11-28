@@ -1460,6 +1460,7 @@ impl Renderer {
             wind.place(at);
             wind.look.draw(&fr)?;
         }
+        self.timer.mark(gpu, "looks");
         if passes.post {
             let view = if menu { self.menu.post_view() } else { crate::post::PostView::STAGE };
             self.post.draw(&mut fr, out, &view)?;

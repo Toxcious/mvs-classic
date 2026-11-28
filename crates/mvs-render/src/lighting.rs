@@ -271,9 +271,20 @@ pub(crate) fn translated_world_to_clip(c: &Camera) -> M4 {
     mul(&c.translated_world_to_view, &c.view_to_clip)
 }
 
-/// HLSL of the port's own compiled by d3dcompiler_47.
+/// HLSL of the port's own as DXBC: the committed blob `shaders.rs` lists for the same source, entry and target (what
+/// d3dcompiler_47 makes of it, which its test checks), so a load compiles nothing; d3dcompiler_47's for a source
+/// edited since its blobs were made.
 #[cfg(windows)]
 pub(crate) fn compile(src: &str, entry: &str, target: &str) -> Result<Vec<u8>> {
+    match crate::shaders::committed(src, entry, target) {
+        Some(dxbc) => Ok(dxbc.to_vec()),
+        None => d3d_compile(src, entry, target),
+    }
+}
+
+/// HLSL of the port's own compiled by d3dcompiler_47.
+#[cfg(windows)]
+pub(crate) fn d3d_compile(src: &str, entry: &str, target: &str) -> Result<Vec<u8>> {
     let e = format!("{entry}\0");
     let t = format!("{target}\0");
     let mut code: Option<ID3DBlob> = None;

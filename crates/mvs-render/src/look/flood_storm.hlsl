@@ -44,7 +44,13 @@ float Middle() {
     return Game() ? Params[2].z : 0;
 }
 
-float Level() {
+// How much of the water is drawn: the game's fades it in over the rise's first part and out over the drain's last,
+// so nothing of it (the far sea below the stage, its foam and spray) pops in or out at once.
+float Appear() {
+    return Game() ? smoothstep(0, 0.25, Params[2].x) : 1;
+}
+
+float LevelAt() {
     float x = saturate(Age() / RiseTime());
     float e = 1 - (1 - x) * (1 - x) * (1 - x);
     float base = Game() ? Params[0].x : lerp(Params[0].y, Params[0].x, e);
@@ -54,7 +60,7 @@ float Level() {
 }
 
 // Wilder while it surges, settling to the wave scale.
-float Amp() {
+float AmpAt() {
     float settle = saturate((Age() - RiseTime()) / 2.0);
     return Params[0].w * lerp(1.7, 1.0, settle);
 }
@@ -77,6 +83,22 @@ float Rough(float2 p) {
     return lerp(0.42, 1.35, smoothstep(0.30, 0.72, n));
 }
 
+// The level, the waves' scale, each rogue kind's slot (its size, delay, speed and bend) and phase in it, and the
+// lightning: the same over the picture, worked out once a pass (Begin), not at every height looked up.
+static float LevelNow;
+static float AmpNow;
+static float4 Slot[2];
+static float SlotPhase[2];
+static float LightNow;
+
+float Level() {
+    return LevelNow;
+}
+
+float Amp() {
+    return AmpNow;
+}
+
 // A rogue set: a short train of big swells travelling through along `dir`, its middle at `at` (cm along dir).
 float Rogue(float2 p, float2 dir, float at, float width, float len, float seed) {
     float x = dot(p, dir) - at;
@@ -90,11 +112,11 @@ float Rogue(float2 p, float2 dir, float at, float width, float len, float seed) 
 // `start` cm before the middle and moving at `speed` cm/s. Each slot's set has its own size, delay, speed and bend
 // (hashed by the slot and `seed`), so they never come round alike; the first slot's is the look's own. A set is
 // thousands of cm off at its slot's ends, so a new slot changes nothing seen.
-float RogueSet(float2 p, float2 dir, float period, float shift, float speed, float start, float width, float len,
-    float seed) {
+// The slot's (size, delay, speed, bend), and in ph the phase in it.
+float4 RogueSlot(float period, float shift, float speed, float seed, out float ph) {
     float tt = Time + shift;
     float n = floor(tt / period);
-    float ph = tt - n * period;
+    ph = tt - n * period;
     float amp = 1, delay = 0, v = speed, bend = 3.7;
     if (n > 0) {
         float2 id = float2(n, seed);
@@ -103,9 +125,15 @@ float RogueSet(float2 p, float2 dir, float period, float shift, float speed, flo
         v = speed * lerp(1.1, 1.3, Hash(id + 8.3));
         bend = 3.7 + 11.3 * Hash(id + 9.9);
     }
+    return float4(amp, delay, v, bend);
+}
+
+// The set of rogue kind kind (its slot worked out by Begin).
+float RogueSet(float2 p, float2 dir, int kind, float start, float width, float len) {
+    float4 sl = Slot[kind];
     // (none far from the middle, where a slot's end could be seen to drop a set)
     float near = saturate((10000 - length(p)) / 4000);
-    return amp * near * Rogue(p, dir, (ph - delay) * v - start, width, len, bend);
+    return sl.x * near * Rogue(p, dir, (SlotPhase[kind] - sl.y) * sl.z - start, width, len, sl.w);
 }
 
 // The waves' height (cm) at world `p`, before Amp: three swells of incommensurate lengths and turns, their phases
@@ -125,9 +153,47 @@ float Waves(float2 p) {
     // Two kinds of set moving across the arena, one at most every 23 s and 31 s (one passes the camera about 4 s
     // in).
     float2 m = p - float2(0, Middle());
-    h += 36 * RogueSet(m, float2(0.12, -0.993), 23.0, 13.0, 420, 5200, 1500, 1500, 1.3);
-    h += 26 * RogueSet(m, float2(-0.30, 0.954), 31.0, 4.0, 360, 6100, 1200, 1250, 7.9);
+    h += 36 * RogueSet(m, float2(0.12, -0.993), 0, 5200, 1500, 1500);
+    h += 26 * RogueSet(m, float2(-0.30, 0.954), 1, 6100, 1200, 1250);
     return h;
+}
+
+float LightningAt();
+
+// The pass's shared values.
+void Begin() {
+    LevelNow = LevelAt();
+    AmpNow = AmpAt();
+    float ph;
+    Slot[0] = RogueSlot(23.0, 13.0, 420, 1.3, ph);
+    SlotPhase[0] = ph;
+    Slot[1] = RogueSlot(31.0, 4.0, 360, 7.9, ph);
+    SlotPhase[1] = ph;
+    LightNow = LightningAt();
+}
+
+// The most the waves reach over the level, before Amp (the swells, chop, noise and rogue sets at their most), for
+// rays that cannot meet them.
+static const float WAVE_TOP = 90;
+
+// The most a rogue kind's set lifts the waves anywhere from a to b (UE x, y), before its swell: its envelope at the
+// nearest of them to its middle line (its crests bend 130 cm at most either way).
+float RogueMost(float2 a, float2 b, float2 dir, int kind, float start, float width) {
+    float4 sl = Slot[kind];
+    float at = (SlotPhase[kind] - sl.y) * sl.z - start;
+    float2 mid = float2(0, Middle());
+    float xa = dot(a - mid, dir) - at;
+    float xb = dot(b - mid, dir) - at;
+    float x = max((xa > 0) == (xb > 0) ? min(abs(xa), abs(xb)) : 0, 130) - 130;
+    return sl.x * exp(-x * x / (width * width));
+}
+
+// The waves' reach anywhere from a to b, before Amp: x over the level, y under it (the swells, chop and noise at
+// their most and the rogue sets as near as they come), each a centimetre wide of the most.
+float2 WaveReach(float2 a, float2 b) {
+    float r = 36 * RogueMost(a, b, float2(0.12, -0.993), 0, 5200, 1500)
+        + 26 * RogueMost(a, b, float2(-0.30, 0.954), 1, 6100, 1200);
+    return float2(26.8 + 6.65 + 3.5 + 0.64 * r, 15.07 + 2.46 + 3.5 + 0.36 * r) + 1;
 }
 
 float Height(float2 p) {
@@ -157,10 +223,14 @@ float Strike(float dt) {
 // The first two strikes at their set seconds of the rise; after them, one strike or none in each 6 s of the clock at
 // a hashed moment and strength, now and then a second close behind it, so strikes never fall into a rhythm.
 float Lightning() {
+    return LightNow;
+}
+
+float LightningAt() {
     float age = Age();
     float f = Strike(age - Params[1].y) + Strike(age - Params[1].z);
     float slot = floor(Time / 6.0);
-    for (int k = -1; k <= 0; k++) {
+    [loop] for (int k = -1; k <= 0; k++) {
         float2 id = float2(slot + k, 41.7);
         if (Hash(id) < 0.7) {
             float at = (slot + k + 0.05 + 0.9 * Hash(id + 2.3)) * 6.0;
@@ -176,7 +246,11 @@ float Lightning() {
 }
 
 float4 Storm(ScreenIn i) : SV_Target {
+    Begin();
     float3 seen = SceneColor(i.uv);
+    if (StormOn() <= 0) {
+        return float4(seen, 1);
+    }
     float3 col = seen;
     float3 P = SceneWorld(i.pos.xy, i.uv);
     float far = saturate((length(P - CameraOrigin.xyz) - 18000) / 10000);
@@ -195,22 +269,41 @@ float4 Storm(ScreenIn i) : SV_Target {
     return float4(lerp(seen, col, StormOn()), 1);
 }
 
+// Whether a splash is live (the game's: Params[4..7]).
+bool AnySplash() {
+    bool on = false;
+    for (int k = 0; k < 4; k++) {
+        on = on || (Params[4 + k].y >= 0 && Params[4 + k].y <= 1.6);
+    }
+    return Game() && on;
+}
+
 // The water, seen along the ray from the camera to the scene's point.
 float Ripples(float2 p, float thick);
 float Splashes(float3 C, float3 dn, float dist);
 float SplashFoam(float2 p, float fp);
 
+// The march's even steps through the waves' slab and the halvings after the first under the surface.
+static const int MARCH = 24;
+static const int HALVE = 5;
+
 float4 Flood(ScreenIn i) : SV_Target {
+    Begin();
     float3 C = CameraOrigin.xyz;
     float3 P = SceneWorld(i.pos.xy, i.uv);
     float3 d = P - C;
     float dist = min(length(d), 200000);
     float3 dn = d / max(length(d), 1e-3);
     P = C + dn * dist;
-    float3 scene = SceneColor(i.uv);
+    float3 seen = SceneColor(i.uv);
+    float3 scene = seen;
 
     float level = Level();
     float amp = Amp();
+    // A ray that stays over the highest wave and its spray (150 cm) meets no water.
+    if (min(C.z, P.z) > level + WAVE_TOP * amp + 150) {
+        return float4(seen, 1);
+    }
     float hmax = level + 75 * amp;
     float hmin = level - 30 * amp;
     float xf = Params[1].x;
@@ -233,27 +326,49 @@ float4 Flood(ScreenIn i) : SV_Target {
     if (!front && dn.z < 0) {
         float s0 = max(sFront, (C.z - hmax) / -dn.z);
         float s1 = min(dist, (C.z - hmin) / -dn.z);
+        // (the slab's top brought down to the most the waves reach on this stretch of the ray)
         if (s0 < s1) {
-            float prev = s0;
-            float stride = (s1 - s0) / 40;
-            [loop] for (int k = 0; k <= 40; k++) {
-                float s = s0 + stride * k;
+            float top = min(level + amp * WaveReach((C + dn * s0).xy, (C + dn * s1).xy).x, hmax);
+            s0 = max(s0, (C.z - top) / -dn.z);
+        }
+        if (s0 < s1) {
+            // March down the slab in even steps to the first under the surface, then halve the step between it and
+            // the one before a few times and land between the two by their heights over the surface. One height
+            // look-up a step: the steps and the halvings are one loop.
+            float stride = (s1 - s0) / MARCH;
+            float lo = s0, hi = s0, flo = 1, fhi = 0;
+            bool hit = false;
+            int halved = 0;
+            [loop] for (int k = 0; k <= MARCH + HALVE; k++) {
+                float s = hit ? (lo + hi) * 0.5 : s0 + stride * k;
                 float3 R = C + dn * s;
-                if (R.z < Height(R.xy)) {
-                    float lo = prev, hi = s;
-                    for (int b = 0; b < 6; b++) {
-                        float m = (lo + hi) * 0.5;
-                        float3 M = C + dn * m;
-                        if (M.z < Height(M.xy)) {
-                            hi = m;
-                        } else {
-                            lo = m;
-                        }
+                float f = R.z - Height(R.xy);
+                if (!hit) {
+                    if (f < 0) {
+                        hit = true;
+                        hi = s;
+                        fhi = f;
+                    } else if (k == MARCH) {
+                        break;
+                    } else {
+                        lo = s;
+                        flo = f;
                     }
-                    enter = hi;
-                    break;
+                } else {
+                    if (f < 0) {
+                        hi = s;
+                        fhi = f;
+                    } else {
+                        lo = s;
+                        flo = f;
+                    }
+                    if (++halved == HALVE) {
+                        break;
+                    }
                 }
-                prev = s;
+            }
+            if (hit) {
+                enter = lerp(lo, hi, saturate(flo / max(flo - fhi, 1e-4)));
             }
         }
         // A point under the surface the march stepped over (the ray grazing a trough).
@@ -271,7 +386,7 @@ float4 Flood(ScreenIn i) : SV_Target {
             float tall = 40 + 110 * brk;
             if (up > 0 && up < tall && brk > 0.01) {
                 float3 spray = 0;
-                for (int k = 0; k < 2; k++) {
+                [loop] for (int k = 0; k < 2; k++) {
                     float size = 22 + 12 * k;
                     float2 q = float2(Q.y - Time * 140, up + Time * (60 - 140 * frac(Time * 0.6 + k * 0.5))) / size + 5.1 * k;
                     float2 cell = floor(q);
@@ -286,7 +401,7 @@ float4 Flood(ScreenIn i) : SV_Target {
                 scene = lerp(scene, FOAM * 0.45, 0.30 * brk * saturate(1 - up / (tall * 0.7)));
             }
         }
-        return float4(scene, 1);
+        return float4(lerp(seen, scene, Appear()), 1);
     }
 
     float3 E = C + dn * enter;
@@ -348,7 +463,6 @@ float4 Flood(ScreenIn i) : SV_Target {
         float s = (x - C.x) / dn.x;
         if (s > enter && s < dist) {
             float3 Q = C + dn * s;
-            float dq = Height(Q.xy) - Q.z;
             float size = 80 + 35 * k;
             float2 q = float2(Q.y + Time * (14 + 6 * k), Q.z - Time * 7 + 9 * sin(Time * 0.7 + k)) / size + 7.3 * k;
             float2 cell = floor(q);
@@ -356,7 +470,13 @@ float4 Flood(ScreenIn i) : SV_Target {
             float2 at = 0.2 + 0.6 * Hash2(cell);
             float r = length((frac(q) - at) * size);
             float dot1 = saturate(1 - r / (3.5 + 3 * pick)) * step(0.82, pick);
-            silt += dot1 * saturate(dq / 30) * exp(-(s - enter) / 1800);
+            // (its depth looked up only for a speck there, and only near the surface: 30 cm under the waves'
+            // lowest it is whole)
+            if (dot1 > 0) {
+                bool deep = Q.z < level - amp * WaveReach(Q.xy, Q.xy).y - 30;
+                float dq = deep ? 30 : Height(Q.xy) - Q.z;
+                silt += dot1 * saturate(dq / 30) * exp(-(s - enter) / 1800);
+            }
         }
     }
     col += float3(0.35, 0.55, 0.52) * silt * 0.3;
@@ -393,7 +513,9 @@ float4 Flood(ScreenIn i) : SV_Target {
         // Rain rings on the surface (thicker far off, where they are packed into a fine shimmer).
         float rip = Ripples(E.xy, 2.0 + enter * 0.0006) * Params[1].w * StormOn();
         col = lerp(col, FOAM * 0.6, saturate(rip * 0.5));
-        col = lerp(col, FOAM * (0.75 + 0.5 * Lightning()), SplashFoam(E.xy, enter * 0.0011) * 0.85);
+        if (AnySplash()) {
+            col = lerp(col, FOAM * (0.75 + 0.5 * Lightning()), SplashFoam(E.xy, enter * 0.0011) * 0.85);
+        }
     }
     // The waterline: where the water meets a thing (the scene's point just under the surface), a foamy lip.
     float lip = surface ? saturate(1 - below / 30) * saturate(1 - path / 500) : 0;
@@ -409,7 +531,7 @@ float4 Flood(ScreenIn i) : SV_Target {
     col += float3(0.03, 0.12, 0.12) * glow;
     // The lightning lights the water too.
     col += murk * 4 * Lightning() * exp(-below / 600);
-    return float4(col, 1);
+    return float4(lerp(seen, col, Appear()), 1);
 }
 
 // Rain in the world: drops fall on vertical sheets at many depths across the view, each sheet drawn only where it
@@ -417,6 +539,7 @@ float4 Flood(ScreenIn i) : SV_Target {
 // fall under the water. Where a drop lands on the water a small crown of droplets jumps up. Every drop's and splash's
 // place and timing is hashed afresh per fall, so nothing repeats on a grid or a cycle.
 float4 Rain(ScreenIn i) : SV_Target {
+    Begin();
     float3 col = SceneColor(i.uv);
     float3 C = CameraOrigin.xyz;
     float3 P = SceneWorld(i.pos.xy, i.uv);
@@ -427,7 +550,9 @@ float4 Rain(ScreenIn i) : SV_Target {
     float amp = Amp();
     float rain = 0;
     float splash = 0;
-    [loop] for (int k = 0; k < 12; k++) {
+    // (no rain while the storm is off)
+    int sheets = StormOn() > 0 ? 12 : 0;
+    [loop] for (int k = 0; k < sheets; k++) {
         // Sheets from near the camera to behind the stage, their spacing jittered.
         // (none in front of the front plane: there the camera looks down past a sheet onto the water body)
         float x = Params[1].x - (k == 0 ? 0 : k * 330 + 140 * Hash(float2(k, 1.7)));
@@ -436,8 +561,13 @@ float4 Rain(ScreenIn i) : SV_Target {
             continue;
         }
         float3 Q = C + dn * s;
-        float hq = level + amp * Waves(Q.xy);
-        float above = Q.z - hq;
+        // (the waves looked up only near the water: a drop over their top is over them by 45 cm at least, one under
+        // their bottom is under the water)
+        float2 reach = WaveReach(Q.xy, Q.xy) * amp;
+        if (Q.z < level - reach.y - 4) {
+            continue;
+        }
+        float above = Q.z > level + reach.x + 45 ? 100 : Q.z - (level + amp * Waves(Q.xy));
         if (above < -4) {
             continue;
         }
@@ -451,14 +581,17 @@ float4 Rain(ScreenIn i) : SV_Target {
         float v = Q.z + Time * speed + 911 * k;
         float2 cell = float2(floor(u / cw), floor(v / ch));
         float pick = Hash(cell + 0.37 * k);
-        float u0 = (cell.x + 0.15 + 0.7 * Hash(cell + 5.1)) * cw;
-        float v0 = (cell.y + 0.8 * Hash(cell + 9.3)) * ch;
-        float len = 70 + 70 * Hash(cell + 2.2);
-        float across = saturate(1 - abs(u - u0) / max(px * 1.2, 0.8));
-        float along = v - v0;
-        float streak = across * smoothstep(0, len * 0.25, along) * smoothstep(len, len * 0.4, along);
-        // (the streak's bottom fades in the last few cm above the water: it ends on the surface)
-        rain += streak * step(pick, 0.27) * saturate(above / 6) * lerp(1.0, 0.55, k / 11.0);
+        // (a cell holds a drop by chance)
+        if (pick <= 0.27) {
+            float u0 = (cell.x + 0.15 + 0.7 * Hash(cell + 5.1)) * cw;
+            float v0 = (cell.y + 0.8 * Hash(cell + 9.3)) * ch;
+            float len = 70 + 70 * Hash(cell + 2.2);
+            float across = saturate(1 - abs(u - u0) / max(px * 1.2, 0.8));
+            float along = v - v0;
+            float streak = across * smoothstep(0, len * 0.25, along) * smoothstep(len, len * 0.4, along);
+            // (the streak's bottom fades in the last few cm above the water: it ends on the surface)
+            rain += streak * saturate(above / 6) * lerp(1.0, 0.55, k / 11.0);
+        }
 
         // Splashes where drops land: cells along the sheet's waterline; each cell fires at random moments, at a
         // random place, the near sheets sparse, the far ones dense.
@@ -476,7 +609,7 @@ float4 Rain(ScreenIn i) : SV_Target {
                 float size = lerp(1.0, 0.65, k / 11.0);
                 float dotr = max(px * 1.1, 1.6) * size;
                 float crown = 0;
-                for (int j = 0; j < 4; j++) {
+                [loop] for (int j = 0; j < 4; j++) {
                     float jr = Hash(id + j * 1.7);
                     float vx = (j - 1.5) * (14 + 14 * jr) * size;
                     float vz = (34 + 30 * jr) * size;
@@ -494,7 +627,9 @@ float4 Rain(ScreenIn i) : SV_Target {
     col += tint * rain * 0.45 * Params[1].w * StormOn();
     col = lerp(col, FOAM * 0.7 * (1 + Lightning()), saturate(splash * 0.75 * Params[1].w * StormOn()));
     // Splashes where fighters cross the surface.
-    col = lerp(col, FOAM * (0.75 + 0.5 * Lightning()), Splashes(C, dn, dist));
+    if (AnySplash()) {
+        col = lerp(col, FOAM * (0.75 + 0.5 * Lightning()), Splashes(C, dn, dist) * Appear());
+    }
     return float4(col, 1);
 }
 
@@ -511,7 +646,7 @@ float Splashes(float3 C, float3 dn, float dist) {
     // (from the waves there, so the white sits on them)
     float up = Q.z - Height(Q.xy);
     float white = 0;
-    for (int k = 0; k < 4; k++) {
+    [loop] for (int k = 0; k < 4; k++) {
         float4 sp = Params[4 + k];
         float age = sp.y;
         float dy = Q.y - sp.x;
@@ -531,7 +666,7 @@ float Splashes(float3 C, float3 dn, float dist) {
         mound *= lerp(0.35, 1, smoothstep(0.35 + 0.25 * saturate(up / max(hgt, 1)), 0.7, froth));
         // The crown's drops.
         float drops = 0;
-        for (int j = 0; j < 14; j++) {
+        [loop] for (int j = 0; j < 14; j++) {
             float2 id = float2(j * 1.37 + k * 9.1, sp.w * 57.3);
             float2 h = Hash2(id);
             float vy = (h.x - 0.5) * 2 * (110 + 260 * str);
@@ -578,7 +713,7 @@ float Ripples(float2 p, float thick) {
 // crossed, and white water inside it early on. fp: a pixel's size there (cm).
 float SplashFoam(float2 p, float fp) {
     float foam = 0;
-    for (int k = 0; k < 4; k++) {
+    [loop] for (int k = 0; k < 4; k++) {
         float4 sp = Params[4 + k];
         float age = sp.y;
         if (!Game() || age < 0 || age > 1.6) {

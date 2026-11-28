@@ -1,9 +1,7 @@
 //! The port's own HLSL in this crate, every (source, entry, target) `lighting::compile` is called with, and the
 //! DXBC `D3DCompile` makes of each, committed in `shaders/` (Linux has no `D3DCompile`), with `shaders/keys.txt`
-//! naming each blob's `mvs_d3d::dxbc_key`.
-
-// On Windows only the test reads the list.
-#![cfg_attr(all(windows, not(test)), allow(dead_code))]
+//! naming each blob's `mvs_d3d::dxbc_key`. Windows loads the blobs too (`committed`), so a match's load compiles
+//! nothing.
 
 use crate::flood::{FloodStyle, look_source as flood};
 use crate::post::skip::src;
@@ -12,6 +10,8 @@ use crate::{capture, hole, lava, lighting, post, scenery, translucency, wind};
 /// One compiled shader: its blob's name (`<module>.<const>.<entry>.<target>`), the source, entry and target it is
 /// compiled with, and the committed blob.
 pub(crate) struct Shader {
+    // (Windows reads it in the tests only)
+    #[cfg_attr(all(windows, not(test)), allow(dead_code))]
     pub name: &'static str,
     pub src: String,
     pub entry: &'static str,
@@ -41,6 +41,12 @@ macro_rules! shader {
             )),
         }
     }};
+}
+
+/// The committed blob of `entry` for `target` made of this very `src`, if one is listed.
+pub(crate) fn committed(src: &str, entry: &str, target: &str) -> Option<&'static [u8]> {
+    static LIST: std::sync::OnceLock<Vec<Shader>> = std::sync::OnceLock::new();
+    LIST.get_or_init(shaders).iter().find(|s| s.entry == entry && s.target == target && s.src == src).map(|s| s.dxbc)
 }
 
 /// Every shader this crate compiles, one entry per `compile` call site.
@@ -120,7 +126,7 @@ mod look_tests {
 #[cfg(all(test, windows))]
 mod tests {
     use super::shaders;
-    use crate::lighting::compile;
+    use crate::lighting::d3d_compile as compile;
     use mvs_d3d::dxbc_key;
 
     /// With `MVS_WRITE_DXBC=<dir>`, writes every blob and `keys.txt` to `<dir>` instead, and fails.
