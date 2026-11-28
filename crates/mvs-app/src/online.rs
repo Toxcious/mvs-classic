@@ -123,6 +123,14 @@ impl Online {
         }
     }
 
+    /// (the port's own) The confirmed line so far, for the replay.
+    pub fn line(&self) -> crate::replay::record::Line {
+        match self {
+            Online::Dev(o) => o.line(),
+            Online::Net(o) => o.line(),
+        }
+    }
+
     /// The match is over for this player.
     pub fn finish(self) {
         match self {

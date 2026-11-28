@@ -7,7 +7,7 @@
 //!   `--online-defaults` names it, with the player's own online settings over it; with no `--store` it hands over
 //!   to the launcher beside it, which plays at once when the game is ready)
 //! mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter <text>] [--seed <n>] [--no-ui]
-//!   [--replay <trace match> [--trace-out <file>]] [--real-pace] [--shot <tick>[,..]] [--out <dir>] [--throttle <rate>]
+//!   [--replay <trace match> [--trace-out <file>]] [--play-replay <file>] [--real-pace] [--shot <tick>[,..]] [--out <dir>] [--throttle <rate>]
 //!   [--bench <secs>] [--stage <key>] [--stage-layout <file>] [--bots <level>] [--shot-results <secs>] [--press-results <secs>] [--no-audio] [--input-script <jsonl>] [--menu-tape <out>]
 //!   [--shot-frames <frame>[,..]] [--live-loads] [--audio-tape <file>]
 //!   [--waves endless|100 [--character <key>] [--waves-bot <level>]]   (a Waves run on `--stage`, cast from `--seed`)
@@ -69,7 +69,7 @@ const NET_CUT_AT_S: f64 = 10.0;
 const USAGE: &str = "mvs --version\nmvs --compat-id\nmvs --self-test [--data <dir>] [--store <dir>] [--check-out <file>]\nmvs --net-test [--data <dir>] [--online-defaults <file>] [--relay-only] [--direct-loopback] [--out <file>]\nmvs --load-bench [--store <dir>] [--adapter <text>]\n\
 mvs --play --store <dir> [--data <dir>] [--size 1920x1080] [--full-screen] [--adapter <text>] [--no-audio] [--mute | --sound] [--background | --foreground] [--online-defaults <file>]\n\
 mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter <text>] [--seed <n>] [--no-ui] \
-[--replay <trace match> [--trace-out <file>]] [--real-pace] [--shot <tick>[,..]] [--out <dir>] [--throttle <rate>] \
+[--replay <trace match> [--trace-out <file>]] [--play-replay <file>] [--real-pace] [--shot <tick>[,..]] [--out <dir>] [--throttle <rate>] \
 [--bench <secs>] [--stage <key>] [--stage-layout <file>] [--bots <level>] [--shot-results <secs>] [--no-audio] [--input-script <jsonl>] [--menu-tape <out>] [--shot-frames <frame>[,..]] \
 [--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--spectate-test] [--weather <pick>] [--hazards]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
 [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>] \
@@ -93,6 +93,8 @@ struct Args {
     /// the stage.
     layout: Option<std::sync::Arc<mvs_stage::Layout>>,
     replay: Option<String>,
+    /// (the port's own, dev) `--play-replay <file>`: a replay file played (`mvs_app::replay`).
+    play_replay: Option<PathBuf>,
     run: RunOptions,
     /// `--size` or `--full-screen` given: the window opens as they say, not as the settings saved it.
     window_given: bool,
@@ -167,7 +169,7 @@ struct Args {
 
 /// The flags of a test or scripted run: one of them mutes the device unless `--sound` is given, so a run the agents
 /// make does not play over the user's own work.
-const TEST_FLAGS: [&str; 12] = [
+const TEST_FLAGS: [&str; 13] = [
     "--input-script",
     "--menu-tape",
     "--shot-frames",
@@ -176,6 +178,7 @@ const TEST_FLAGS: [&str; 12] = [
     "--shot-results",
     "--press-results",
     "--replay",
+    "--play-replay",
     "--throttle",
     "--direct-loopback",
     "--queue-fake",
@@ -248,6 +251,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         stage: mvs_sim_trace::TRACE_STAGE.to_owned(),
         layout: None,
         replay: None,
+        play_replay: None,
         run: RunOptions {
             first: MatchOptions::default(),
             results_press: None,
@@ -343,6 +347,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                 a.layout = Some(std::sync::Arc::new(l));
             }
             "--replay" => a.replay = Some(it.next().ok_or("--replay: no value")?),
+            "--play-replay" => a.play_replay = Some(PathBuf::from(it.next().ok_or("--play-replay: no value")?)),
             "--waves" => {
                 let v = it.next().ok_or("--waves: no value")?;
                 a.waves = Some(mvs_app::waves::variant_of(&v).ok_or(format!("--waves: {v} is not endless or 100"))?);
@@ -490,6 +495,23 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
     if let Some(l) = &a.layout {
         // (the layout names its base: the stage loaded under it)
         a.stage.clone_from(&l.base);
+    }
+    if a.play_replay.is_some()
+        && (a.play
+            || a.replay.is_some()
+            || a.waves.is_some()
+            || relay.is_some()
+            || a.online_config.is_some()
+            || a.layout.is_some()
+            || a.bots.is_some()
+            || a.spectate_test
+            || a.stage != mvs_sim_trace::TRACE_STAGE)
+    {
+        return Err(
+            "--play-replay: not with --play, --replay, --waves, --relay, --online-config, --stage, --stage-layout, "
+                .to_owned()
+                + "--bots or --spectate-test (the file names its match)",
+        );
     }
     if a.replay.is_some() && a.stage != mvs_sim_trace::TRACE_STAGE {
         return Err("--stage: not with --replay (the trace's header names the stage)".to_owned());
@@ -703,6 +725,9 @@ fn run(a: Args) -> mvs_app::Result<()> {
         Go::Match(Box::new(start))
     } else if a.play {
         Go::Title
+    } else if let Some(path) = &a.play_replay {
+        let content = shell.store().map(|s| mvs_app::online::glue::compat_id(s.manifest())).unwrap_or_default();
+        Go::Match(Box::new(mvs_app::replay::play::start_of(path, &content).map_err(mvs_app::Error::Match)?))
     } else {
         Go::Match(Box::new(match &a.replay {
             Some(name) => MatchStart::replay(name),
@@ -753,6 +778,7 @@ fn run(a: Args) -> mvs_app::Result<()> {
     // (the window closed first: an online match's end may still wait for the other player)
     drop(app);
     mvs_app::online::settle();
+    mvs_app::replay::record::settle();
     r
 }
 

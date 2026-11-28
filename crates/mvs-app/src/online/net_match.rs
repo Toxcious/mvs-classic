@@ -21,6 +21,7 @@ use super::desync_report::{self, DesyncReport};
 use super::dev::OnlineTick;
 use super::hub::{NetMatchStart, OnlineHub};
 use super::pre_match::PreMatchStarted;
+use crate::replay::record::{Line, SharedHashes};
 use crate::{Error, Result};
 
 /// In a match the ping to the host is measured every second (the next start gate's wait), between matches every 2 s.
@@ -85,8 +86,11 @@ pub struct NetMatch {
     own_core: bool,
     /// What the desync report says of the match.
     base: ReportBase,
-    /// By slot, by tick from 0: the inputs the confirmed line ran (Session::on_ruled), for the desync report.
+    /// By slot, by tick from 0: the inputs the confirmed line ran (Session::on_ruled), for the desync report and the
+    /// replay.
     ruled: Recorded,
+    /// (the port's own) The confirmed line's state hashes the replay keeps (Session::on_checksum).
+    hashes: SharedHashes,
     /// This game watches the match (match.start's `watcher`: its index): no slot, no input, no result.
     watcher: Option<u32>,
     /// (the port's own) A watcher that joined the match under way (a go with no time ahead): its session catches up
@@ -311,6 +315,7 @@ impl NetMatch {
             own_core,
             base: ReportBase::of(&start.start),
             ruled: Rc::new(RefCell::new(Vec::new())),
+            hashes: SharedHashes::default(),
             watcher,
             late: false,
             watch_over: None,
@@ -521,7 +526,9 @@ impl NetMatch {
         if let Some(t) = self.hub.borrow().desync_at {
             session.spoil_hash_at(t);
         }
-        self.ruled = record_ruled(&mut session, self.slots.len());
+        let line = crate::replay::record::record_line(&mut session, self.slots.len());
+        self.ruled = line.ruled;
+        self.hashes = line.hashes;
         if self.late {
             session.join_late();
         }
@@ -683,6 +690,11 @@ impl NetMatch {
     pub fn ping(&self) -> Option<f64> {
         let live = || self.session.as_ref().and_then(Session::rtt);
         match_ping(self.path.as_ref(), self.me, self.own_core, live)
+    }
+
+    /// (the port's own) The confirmed line so far, for the replay.
+    pub fn line(&self) -> Line {
+        Line { ruled: self.ruled.borrow().clone(), hashes: self.hashes.borrow().clone() }
     }
 
     /// The match is over for this peer: its result (a match that reached its end, not stopped) before its

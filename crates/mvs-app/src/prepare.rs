@@ -112,7 +112,7 @@ struct HudJob {
 /// The key `start` loads with on this shell (None: a replay, which loads its trace on the frame thread, or a custom
 /// stage's match).
 fn key_of(sh: &Shell, start: &MatchStart, level_kept: bool) -> Option<PrepKey> {
-    if matches!(start.kind, MatchKind::Replay { .. }) {
+    if matches!(start.kind, MatchKind::Replay { .. } | MatchKind::Playback { .. }) {
         return None;
     }
     // (a custom stage's match is loaded on the frame thread, its parts with the layout: `MatchLoop::new`)

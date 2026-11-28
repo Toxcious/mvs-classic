@@ -410,6 +410,8 @@ enum Ticks {
     /// An online session: a frame steps the World as its rollback needs (back to the confirmed line, several ticks
     /// again, the predicted ones) and the views present once.
     Online(Box<crate::online::Online>),
+    /// (the port's own) A replay file's inputs driving the match, its hashes checking it (`--play-replay`).
+    File(Box<crate::replay::play::Playback>),
 }
 
 /// Where the match is between its load and its end.
@@ -528,6 +530,8 @@ pub struct MatchLoop {
     waves_end: Option<EndBeat>,
     /// (the port's own) The weather's look the match draws (None: the stage as the build draws it).
     weather: Option<crate::weather::MatchWeather>,
+    /// (the port's own) The match's replay being recorded; None in a match never recorded.
+    recorder: Option<crate::replay::record::Recorder>,
 }
 
 impl std::fmt::Debug for MatchLoop {
@@ -915,7 +919,8 @@ impl MatchLoop {
             weather,
         } = start;
         // (the port's own) a shipped custom map plays its layout; a custom stage's match is loaded here, its parts
-        // with the layout
+        // with the layout (`--stage-layout`'s, which no replay holds)
+        let own_layout = layout.is_some();
         let layout = layout.or_else(|| map.as_deref().and_then(mvs_stage::layout_of_map).map(Arc::new));
         if layout.is_some() {
             prepared = None;
@@ -964,13 +969,14 @@ impl MatchLoop {
         // (the port's own) the weather's look on the stage as loaded (`--weather` over the start's pick; a custom
         // map's own weather for Default)
         let map_weather = layout.as_ref().and_then(|l| l.weather.as_deref());
+        let weather_pick = weather;
         let mut weather = crate::weather::MatchWeather::resolve(
             mvs_ui::menu::weather::with_map_default(sh.weather.unwrap_or(weather), map_weather),
             &mvs_render::stage::stage_key(&stage),
             seed,
         );
         // (the port's own, dev) `--test-3d`: a local match's fight plane turns and its fighters strafe
-        if sh.test_3d && !playing_online && replay.is_none() {
+        if sh.test_3d && !playing_online && replay.is_none() && !matches!(kind, MatchKind::Playback { .. }) {
             mvs_sim::world::depth3d::enable(&mut world);
         }
         let (poser, mut parts) = match ready {
@@ -1018,6 +1024,12 @@ impl MatchLoop {
             MatchKind::Online { net } => net.take(),
             _ => None,
         };
+        let playback = match &mut kind {
+            MatchKind::Playback { file } => file.take(),
+            _ => None,
+        };
+        // (a trace or a replay file drives every player: no device, no menu over the match)
+        let driven = replay.is_some() || playback.is_some();
         if let Some(o) = &mut online {
             o.set_stage_key(&world.data.stage_key);
         }
@@ -1208,14 +1220,14 @@ impl MatchLoop {
         // (a spectator sits no device: it plays no fighter)
         let spectating = watches(me, &world);
         let seated = humans.unwrap_or_else(|| if spectating { Vec::new() } else { vec![(me, DeviceKind::KbmPad0, 0)] });
-        sh.devices.seat(bindings.clone(), if replay.is_some() { &[] } else { &seated });
+        sh.devices.seat(bindings.clone(), if driven { &[] } else { &seated });
         let bindings_seen = bindings.revision();
         if let Some(d) = sh.devices.device(me) {
             d.reset();
         }
         // The HUD's input labels read each player index's device and bindings; a
         // replay's labels stay the keyboard form with the default keys, as the recorded tapes have them.
-        if let (Some(u), Some(s), None) = (&mut ui_parts, &sh.ui, &replay) {
+        if let (Some(u), Some(s), false) = (&mut ui_parts, &sh.ui, driven) {
             let lp = world.setup.local_play;
             let players = (0..world.players.len()).map(|p| label_input(&sh.devices, &bindings, p, me, lp)).collect();
             u.hud.set_label_input(&s.menu, players);
@@ -1226,7 +1238,7 @@ impl MatchLoop {
         } else {
             None
         };
-        let mut pause = if has_pause_menu(&kind) && replay.is_none() && sh.ui.is_some() {
+        let mut pause = if has_pause_menu(&kind) && !driven && sh.ui.is_some() {
             Some(PauseHost::new(sh, &world.setup, me, seated_pairs.as_deref())?)
         } else {
             None
@@ -1234,8 +1246,7 @@ impl MatchLoop {
         if let Some(p) = &mut pause {
             p.pause.tutorial = matches!(kind, MatchKind::Tutorial);
         }
-        let spectator =
-            if spectating && replay.is_none() && sh.ui.is_some() { Some(SpectatorHost::new(sh)?) } else { None };
+        let spectator = if spectating && !driven && sh.ui.is_some() { Some(SpectatorHost::new(sh)?) } else { None };
         let waves_end = matches!(kind, MatchKind::Waves { .. }) && replay.is_none();
         let rumble = MatchRumble::new(&sh.devices);
         let ui_z = world
@@ -1246,6 +1257,28 @@ impl MatchLoop {
                 (widget_z(&world.data, key, "Bottom"), widget_z(&world.data, key, "Top"))
             })
             .collect();
+        // (the port's own) the match recorded: one the replay holds whole (no dev rule that writes the World between
+        // ticks, no custom stage's layout)
+        let recorder = match crate::replay::record::kind_of(&kind, spectating) {
+            Some(rk) if !own_layout && !o.swim_test && world.depth3d.is_none() => {
+                let content = sh.store().map(|s| crate::online::glue::compat_id(s.manifest())).unwrap_or_default();
+                let begin = crate::replay::record::Begin {
+                    kind: rk,
+                    setup: setup.clone(),
+                    seed,
+                    stage: stage.clone(),
+                    map: map.clone(),
+                    weather: sh.weather.unwrap_or(weather_pick),
+                    me,
+                    names: usernames.clone(),
+                    content,
+                    data: sh.data.clone(),
+                };
+                let is_bot: Vec<bool> = bots.iter().map(Option::is_some).collect();
+                crate::replay::record::Recorder::new(begin, &world, &is_bot)
+            }
+            _ => None,
+        };
         let shots = {
             let mut s = o.shots.clone();
             s.sort_unstable();
@@ -1265,10 +1298,11 @@ impl MatchLoop {
             fx,
             rumble,
             ui: ui_parts,
-            ticks: match (replay, online) {
-                (Some(r), _) => Ticks::Replay(Box::new(r)),
-                (None, Some(o)) => Ticks::Online(o),
-                (None, None) => Ticks::Local,
+            ticks: match (replay, online, playback) {
+                (Some(r), _, _) => Ticks::Replay(Box::new(r)),
+                (None, Some(o), _) => Ticks::Online(o),
+                (None, None, Some(f)) => Ticks::File(Box::new(crate::replay::play::Playback::new(*f))),
+                (None, None, None) => Ticks::Local,
             },
             kind,
             usernames,
@@ -1317,6 +1351,7 @@ impl MatchLoop {
             tutorial,
             waves_end: waves_end.then(EndBeat::default),
             weather,
+            recorder,
         })
     }
 
@@ -1484,6 +1519,11 @@ impl MatchLoop {
         matches!(self.ticks, Ticks::Replay(_))
     }
 
+    /// A trace or a replay file drives the match: no pad of the room feels it, no results follow it.
+    fn driven(&self) -> bool {
+        matches!(self.ticks, Ticks::Replay(_) | Ticks::File(_))
+    }
+
     /// The Lab Tools of a Lab match.
     fn lab_tools(&self) -> Option<&LabTools> {
         self.lab.as_ref().and_then(|l| l.menu.tools.as_ref())
@@ -1517,6 +1557,18 @@ impl MatchLoop {
     /// World stepped, the Lab's tick. The step's events are left in the World for the present. `None` when a replay's
     /// trace is over (the match with it); else a replay's recorded inputs of the tick.
     fn step(&mut self, sh: &mut Shell) -> Result<Option<Option<Vec<InputRecord>>>> {
+        if let Ticks::File(p) = &mut self.ticks {
+            // (its end and a mismatch are said as the match leaves: `finish`)
+            if p.ticks() < p.file.header.ticks {
+                match p.tick(&mut self.world, &mut self.bots, &mut self.inputs) {
+                    Ok(crate::replay::play::Played::Stepped) => return Ok(Some(None)),
+                    Ok(crate::replay::play::Played::End) => {}
+                    Err(e) => p.failed = Some(e),
+                }
+            }
+            self.phase = Phase::Over;
+            return Ok(None);
+        }
         let n = self.world.players.len();
         self.inputs.clear();
         self.inputs.resize(n, NO_INPUT);
@@ -1576,6 +1628,7 @@ impl MatchLoop {
                 }
             }
             Ticks::Online(_) => unreachable!("an online match ticks through online_ticks"),
+            Ticks::File(_) => unreachable!("a replay file's tick is its own"),
         }
         self.world.events.clear();
         // (the events the tutorial's calls made since the last tick go with this tick's, ahead of them: the World keeps
@@ -1591,20 +1644,17 @@ impl MatchLoop {
         if let Some(t) = self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()) {
             t.apply_pins(&mut self.world, tools_on);
         }
-        // (a bot's slot is the controller's; it thinks before the step)
-        for (slot, bot) in self.bots.iter_mut().enumerate() {
-            if let Some(bot) = bot {
-                // (the fighter the slot's input drives: under the Chaos Wheel's Body Swap its opponent's)
-                let me = mvs_sim::world::wheel_events::controlled(&self.world, slot);
-                self.inputs[slot] = bot.think(&mut self.world, me);
-            }
-        }
+        // (a bot's slot is the controller's; it thinks before the step, on the fighter the slot's input drives)
+        crate::replay::play::think(&mut self.world, &mut self.bots, &mut self.inputs, false);
         if let Some(s) = &mut self.swim_test {
             for slot in 0..self.inputs.len() {
                 self.inputs[slot] = s.input(&self.world, slot);
             }
         }
         self.world.step(&self.inputs);
+        if let Some(r) = &mut self.recorder {
+            r.push(&self.inputs, &self.world);
+        }
         if let Some(t) = self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()) {
             t.apply_pins(&mut self.world, tools_on);
         }
@@ -1826,14 +1876,14 @@ impl MatchLoop {
             // a custom match's.
             Event::MatchEnd { phase: EndPhase::Travel, .. } => {
                 self.phase = Phase::Over;
-                self.to_results = self.ui.is_some() && !self.replaying();
+                self.to_results = self.ui.is_some() && !self.driven();
                 if let Ticks::Online(o) = &mut self.ticks {
                     o.ended();
                 }
                 // (the match's fade ends with it: the results screen fades in by its own fader)
                 self.fade_start = None;
             }
-            Event::Rumble { .. } | Event::RumbleStop { .. } if !self.replaying() => {
+            Event::Rumble { .. } | Event::RumbleStop { .. } if !self.driven() => {
                 self.rumble.event(e, &self.world.data, &self.world.names, devices);
             }
             _ => {}
@@ -1872,6 +1922,7 @@ impl MatchLoop {
                 // (an online match's end tells the other player)
                 self.finish(sh)?;
             }
+            self.write_replay();
             return Ok(Some(MatchEnd::Quit));
         }
         if self.pause.is_some() && self.pause_frame(sh, f) {
@@ -2148,6 +2199,9 @@ impl MatchLoop {
         let at = *self.win_at.get_or_insert(tick + 120);
         if tick >= at && !self.world.flow.match_over {
             mvs_sim::world::flow::handle_win_loss(&mut self.world, 0);
+            if let Some(r) = &mut self.recorder {
+                r.event(crate::replay::file::TickEvent::WinLoss { team: 0 });
+            }
         }
     }
 
@@ -2534,7 +2588,8 @@ impl MatchLoop {
             | MatchKind::Arcade
             | MatchKind::Online { .. }
             | MatchKind::Tutorial
-            | MatchKind::Waves { .. } => MatchEnd::Home,
+            | MatchKind::Waves { .. }
+            | MatchKind::Playback { .. } => MatchEnd::Home,
         };
         if !self.to_results {
             // Unverified: a match left from the pause menu ends the run with nothing
@@ -2878,9 +2933,14 @@ impl MatchLoop {
             m.end(self.world.flow.tick, self.keep_level, &mut self.calls);
             play(&mut sh.audio, &mut self.calls);
         }
+        self.write_replay();
         let ticks = std::mem::replace(&mut self.ticks, Ticks::Local);
         if let Ticks::Online(o) = ticks {
             o.finish();
+            return Ok(());
+        }
+        if let Ticks::File(mut p) = ticks {
+            eprintln!("mvs: replay: {}", p.verdict(&mut self.world));
             return Ok(());
         }
         if let Ticks::Replay(r) = ticks
@@ -2893,6 +2953,27 @@ impl MatchLoop {
         }
         Ok(())
     }
+}
+
+impl MatchLoop {
+    /// (the port's own) The match's replay written off the frame (once: at its end or its leave). An online match's
+    /// is its confirmed line, taken before the session goes.
+    fn write_replay(&mut self) {
+        let Some(r) = self.recorder.take() else { return };
+        let line = match &self.ticks {
+            Ticks::Online(o) => Some(o.line()),
+            _ => None,
+        };
+        let folder = r.folder().to_path_buf();
+        if let Some(f) = r.finish(&self.world, line) {
+            crate::replay::record::write(f, folder);
+        }
+    }
+}
+
+/// The bots of a match on `world` as the match loop makes them (none in a Lab), for a replay's playback.
+pub fn match_bots(world: &mut World) -> Vec<Option<BtBot>> {
+    MatchLoop::bots_of(world, None, false).0
 }
 
 fn ms(a: Instant, b: Instant) -> f64 {

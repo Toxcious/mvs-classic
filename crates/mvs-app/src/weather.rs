@@ -26,7 +26,8 @@ pub fn pick_of(kind: &MatchKind, settings: &WeatherSettings, stage_key: &str) ->
         | MatchKind::Replay { .. }
         | MatchKind::Arcade
         | MatchKind::Online { .. }
-        | MatchKind::Tutorial => Weather::Default,
+        | MatchKind::Tutorial
+        | MatchKind::Playback { .. } => Weather::Default,
     }
 }
 

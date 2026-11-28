@@ -32,6 +32,7 @@ pub mod platform;
 mod platform_common;
 pub mod pre_match_voice;
 pub mod prepare;
+pub mod replay;
 pub mod results;
 pub mod rumble;
 pub mod run;

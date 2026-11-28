@@ -160,6 +160,9 @@ pub struct DevOnline {
     link: Option<Box<RelayMatchLink>>,
     /// The state hashes' frames by confirmed tick, the newest last.
     hashed: Rc<RefCell<VecDeque<(u32, mvs_trace::Frame)>>>,
+    /// (the port's own) The confirmed line's inputs and state hashes, for the replay.
+    ruled: super::net_match::Recorded,
+    hashes: crate::replay::record::SharedHashes,
     /// A waited tick's events, shown with the next tick that runs.
     carry: Vec<Event>,
     /// Why the match stopped early.
@@ -299,6 +302,8 @@ pub fn connect(o: &OnlineOptions, data: &Path, seed: i32, stage: &str) -> Result
         session: None,
         link: None,
         hashed: Rc::new(RefCell::new(VecDeque::new())),
+        ruled: Rc::new(RefCell::new(Vec::new())),
+        hashes: crate::replay::record::SharedHashes::default(),
         carry: Vec::new(),
         note: None,
         reported: false,
@@ -406,8 +411,11 @@ impl DevOnline {
             .map_err(|e| net_err(format!("the session: {e}")))?;
         let book = Book::new(&world.data);
         let hashed = self.hashed.clone();
+        self.ruled = super::net_match::record_ruled(&mut session, self.slots());
+        let hashes = self.hashes.clone();
         // (each state hash's World written as a trace frame: the one another peer disagrees with is the report)
-        session.on_checksum(Box::new(move |ticks, _hash, w: &World| {
+        session.on_checksum(Box::new(move |ticks, hash, w: &World| {
+            hashes.borrow_mut().note(ticks, hash);
             let mut h = hashed.borrow_mut();
             if h.len() >= KEEP_FRAMES {
                 h.pop_front();
@@ -563,6 +571,11 @@ impl DevOnline {
     /// (the port's own) The ping line's number: the live round trip to the referee (the host's game), ms.
     pub fn ping(&self) -> Option<f64> {
         self.session.as_ref().and_then(Session::rtt)
+    }
+
+    /// (the port's own) The confirmed line so far, for the replay.
+    pub fn line(&self) -> crate::replay::record::Line {
+        crate::replay::record::Line { ruled: self.ruled.borrow().clone(), hashes: self.hashes.borrow().clone() }
     }
 
     /// The match is over for this player (its results, an early stop, the player's quit or the window's close). At its

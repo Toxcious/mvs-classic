@@ -442,7 +442,7 @@ pub fn input_prefs_wire(s: &mvs_settings::InputSettings, player: usize) -> Optio
 
 /// The sim's set-up of the wire's (the MatchSetup as the net sends it): the trace reader's fields, then each
 /// player's team, start, starting damage, ring-out, banner and input preferences, which a trace's set-up never holds.
-fn setup_of_wire(w: &mvs_protocol::setup::MatchSetupWire) -> Result<mvs_sim::setup::MatchSetup, String> {
+pub(crate) fn setup_of_wire(w: &mvs_protocol::setup::MatchSetupWire) -> Result<mvs_sim::setup::MatchSetup, String> {
     const PLAYER_ONLY: [&str; 6] = ["team", "start", "startingDamage", "ringOut", "banner", "input"];
     let mut v = serde_json::to_value(w).map_err(|e| e.to_string())?;
     if let Some(ps) = v.get_mut("players").and_then(serde_json::Value::as_array_mut) {

@@ -414,6 +414,9 @@ pub enum MatchKind {
     Tutorial,
     /// A Waves run (`waves.rs`): its result page at its end.
     Waves { variant: mvs_sim::setup::WavesVariant },
+    /// (the port's own) A replay file played (`--play-replay`): its inputs drive the match, its hashes check it; the
+    /// file taken by the match loop.
+    Playback { file: Option<Box<crate::replay::file::ReplayFile>> },
 }
 
 /// A match to load and run (a lobby's match, the Lab's first set-up).
