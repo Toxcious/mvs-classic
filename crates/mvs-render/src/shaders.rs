@@ -45,6 +45,7 @@ macro_rules! shader {
 /// The committed blob of `entry` for `target` made of this very `src`, if one is listed: the blob is this source's
 /// only while `keys.txt` holds the source's key under the blob's name (the list's own `src` is the edited source
 /// too, so it cannot tell), and a source edited since its blobs were made gets none.
+#[cfg(windows)]
 pub(crate) fn committed(src: &str, entry: &str, target: &str) -> Option<&'static [u8]> {
     static LIST: std::sync::OnceLock<Vec<Shader>> = std::sync::OnceLock::new();
     let s = LIST.get_or_init(shaders).iter().find(|s| s.entry == entry && s.target == target && s.src == src)?;
