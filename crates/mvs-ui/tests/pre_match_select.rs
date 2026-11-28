@@ -12,7 +12,7 @@ use mvs_ui::menu::arcade::ArcadeRun;
 use mvs_ui::menu::controller::MenuRun;
 use mvs_ui::menu::input::Pointer;
 use mvs_ui::menu::screens::lab_selectors::{GridItemList, LEVEL_PARTS};
-use mvs_ui::menu::screens::pre_match::{self, setup::*};
+use mvs_ui::menu::screens::pre_match::{self, setup::*, widget::PreMatch};
 use mvs_ui::menu::{MenuScreen, MenuView, NoSound};
 use mvs_ui::slate::Vis;
 use mvs_ui::text::{Fonts, GameText};
@@ -20,6 +20,11 @@ use mvs_ui::text::{Fonts, GameText};
 /// The pre-match screen of a 1v1 against a bot (`arcade`: an arcade round's), run for 400 frames: the timer's
 /// visibility and each character tile's level parts' visibilities.
 fn select(arcade: bool) -> Option<(Vis, Vec<Vec<Vis>>)> {
+    select_after(arcade, 400).map(|(timer, tiles, _)| (timer, tiles))
+}
+
+/// `select` after `frames` frames with nothing pressed, and the screen's state then.
+fn select_after(arcade: bool, frames: usize) -> Option<(Vis, Vec<Vec<Vis>>, Option<i32>)> {
     let store = match mvs_store::Store::open(mvs_store::dev_store_dir()) {
         Ok(s) if s.version("font").is_some() && s.version("ui").is_some() => s,
         _ => {
@@ -60,10 +65,11 @@ fn select(arcade: bool) -> Option<(Vis, Vec<Vec<Vis>>)> {
     let pm = pre_match::show(&mut s, &mut run, PreMatchStart { setup, lobby: None });
     pm.set_level(&mut s, false);
     let mut t = 1.0;
-    for _ in 0..400 {
+    for _ in 0..frames {
         s.frame(&mut run, &[], t, &mut ElementList::default());
         t += 1.0 / 60.0;
     }
+    let state = s.view.controller::<PreMatch>(pm.widget).map(|p| p.state);
     let grid = s.view.tree().find_in(pm.widget, "CharacterGrid");
     let items = s.view.controller::<GridItemList>(grid).map(|g| g.items()).expect("the character grid");
     let tree = s.view.tree();
@@ -71,7 +77,17 @@ fn select(arcade: bool) -> Option<(Vis, Vec<Vec<Vis>>)> {
     let timer = tree.widget(tree.find_in(si, "CenterTimerContainer")).vis;
     let tiles =
         items.iter().map(|&w| LEVEL_PARTS.iter().map(|n| tree.widget(tree.find_in(w, n)).vis).collect()).collect();
-    Some((timer, tiles))
+    Some((timer, tiles, state))
+}
+
+/// A player who picks nothing is locked to a fighter when the 45 s run out, and the screen moves on from the
+/// fighter select (states 1 to 4).
+#[test]
+fn the_timer_running_out_locks_a_fighter() {
+    let Some((_, _, state)) = select_after(false, 40 * 60) else { return };
+    assert_eq!(state, Some(1), "still choosing before the 45 s are over");
+    let Some((_, _, state)) = select_after(false, 50 * 60) else { return };
+    assert!(state.is_some_and(|s| s > 4), "the state after the timer ran out: {state:?}");
 }
 
 #[test]

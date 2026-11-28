@@ -375,8 +375,6 @@ const H_CLICKABLE_FOCUS: u32 = 23;
 const H_CLICKABLE_UNFOCUS: u32 = 24;
 const H_EQ_PERK: u32 = 25;
 const H_EQ_CLEARED: u32 = 26;
-/// The timer's expiry run on the next tick (`H_TIME_EXPIRED`).
-const H_TIME_EXPIRED_NEXT: u32 = 27;
 
 const D_INIT: u32 = 100;
 const D_LOADING: u32 = 101;
@@ -401,6 +399,8 @@ const D_START: u32 = 119;
 const D_PLAYERS_READY: u32 = 120;
 const D_START_PERKS: u32 = 121;
 const D_REFRESH_STACKS: u32 = 122;
+/// The timer's expiry, run on the tick after `H_TIME_EXPIRED`.
+const D_TIME_EXPIRED: u32 = 123;
 /// A delay of a player: the id plus its index in `sels`.
 const D_BOT_LOCK_A: u32 = 0x200;
 const D_BOT_LOCK_B: u32 = 0x300;
@@ -3696,8 +3696,7 @@ impl Controller for PreMatch {
             // Deviation: PMStateInfo fires OnTimeExpired from its own timer, and the build's handler sets PMStateInfo's
             // state at once; here PMStateInfo is busy in that call (a visit of it would be dropped), so the handler
             // runs on the next tick, a frame later than the build.
-            H_TIME_EXPIRED => cx.view.delay(0.0, Handler { owner: cx.w, id: H_TIME_EXPIRED_NEXT }),
-            H_TIME_EXPIRED_NEXT => self.on_time_expired(cx),
+            H_TIME_EXPIRED => cx.view.delay(0.0, Handler { owner: cx.w, id: D_TIME_EXPIRED }),
             H_GRID_FOCUSED => {
                 if let Some(ev) = arg.downcast_ref::<TileEvent>() {
                     self.on_character_grid_focused(cx, ev);
@@ -3911,6 +3910,7 @@ impl Controller for PreMatch {
             D_PLAYERS_READY => self.on_players_ready_to_matchmake(cx),
             D_START_PERKS => self.apply_start_perks(cx),
             D_REFRESH_STACKS => self.refresh_loadout_stacks(cx),
+            D_TIME_EXPIRED => self.on_time_expired(cx),
             _ => {
                 let at = (id & 0xFF) as usize;
                 match id & 0xFF00 {
