@@ -138,6 +138,8 @@ pub struct Shell {
     /// (the port's own, dev) `--ko-cam`: the KO cam in any local match (the command line's, a custom lobby's, Local
     /// Play's), its lobby option or not.
     pub ko_cam: bool,
+    /// (the port's own, dev) `--play-of-match`: the play of the match in any local match, as `ko_cam`.
+    pub play_of_match: bool,
     /// (the port's own, dev) `--backdrop`: the stage select screen's backdrops asked for on the main menu, in order
     /// (`crate::backdrop::DevBackdrop`), each taken once.
     pub dev_backdrops: Vec<crate::backdrop::DevBackdrop>,
@@ -209,6 +211,7 @@ impl Shell {
             free_cam: None,
             test_3d: false,
             ko_cam: false,
+            play_of_match: false,
             dev_backdrops: Vec::new(),
             weather: None,
             map_pictures: crate::map_pictures::MapPictures::default(),

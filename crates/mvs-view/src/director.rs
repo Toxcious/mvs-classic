@@ -5,6 +5,10 @@
 //! victim, then the victim, and zooms in; its frame is kept inside the game camera's frame of the same tick as the
 //! match drew it (a little past its edge at most), so the ring-out's burst, which the build draws at the edge of the
 //! game's view, stays in sight and the lens never looks into the sky past the blast line.
+//!
+//! The play of the match's moment (`Director::moment`) takes a gentler path over the same keys: its `ko_tick` is
+//! the moment's last hit, which may lead to no ring-out; the aim stays on the pair, the zoom comes in less, the lens
+//! does not turn.
 
 use crate::free_cam::FreeCam;
 
@@ -63,6 +67,13 @@ const PULL_ZOOM: f64 = 0.8;
 const YAW_BACK: f64 = 90.0;
 /// Ticks before the ring-out the flight direction is read over.
 const FLIGHT_SPAN: f64 = 30.0;
+/// The play of the match's zoom at its last hit, as a factor of the game's distance; the ticks after the last hit it
+/// holds, then the ticks it eases back to the game's over, and how far back.
+// Deviation: the director's paths (both) are the port's own design: the beta has no replay of a match.
+const MOMENT_ZOOM: f64 = 0.7;
+const MOMENT_HOLD: f64 = 20.0;
+const MOMENT_PULL: f64 = 40.0;
+const MOMENT_PULL_ZOOM: f64 = 0.85;
 
 fn smooth(x: f64) -> f64 {
     let x = x.clamp(0.0, 1.0);
@@ -92,6 +103,8 @@ struct Sample {
 #[derive(Clone, Debug)]
 pub struct Director {
     path: DirectorPath,
+    /// The play of the match's gentler path (`Director::moment`).
+    moment: bool,
     /// Degrees of yaw / pitch at full strength, from the victim's flight over the last ticks.
     yaw: f64,
     pitch: f64,
@@ -99,7 +112,7 @@ pub struct Director {
 
 impl Director {
     pub fn new(path: DirectorPath) -> Director {
-        let mut d = Director { path, yaw: 0.0, pitch: 0.0 };
+        let mut d = Director { path, moment: false, yaw: 0.0, pitch: 0.0 };
         let ko = d.path.ko_tick;
         let a = d.sample(ko - FLIGHT_SPAN).victim;
         let b = d.sample(ko).victim;
@@ -111,6 +124,13 @@ impl Director {
             d.pitch = -MAX_PITCH * v[2] / len;
         }
         d
+    }
+
+    /// The play of the match's camera over a moment's path (`ko_tick` its last hit): the aim on the hitter-victim
+    /// midpoint throughout, the zoom eased in to MOMENT_ZOOM by the last hit, held, then eased back out to
+    /// MOMENT_PULL_ZOOM with the aim onto the hitter; no yaw or pitch. Kept within the game's frame as `frame` is.
+    pub fn moment(path: DirectorPath) -> Director {
+        Director { path, moment: true, yaw: 0.0, pitch: 0.0 }
     }
 
     pub fn path(&self) -> &DirectorPath {
@@ -151,6 +171,9 @@ impl Director {
     /// aim moved, where it has to be, so the frame stays within the game's frame of the tick (MARGIN past it at
     /// most). The yaw rises with the zoom and eases back after the ring-out.
     pub fn frame(&self, tick: f64) -> FreeCam {
+        if self.moment {
+            return self.moment_frame(tick);
+        }
         let p = &self.path;
         let ko = p.ko_tick;
         let start = p.keys.first().map_or(ko - 1.0, |k| k.tick).min(ko - 1.0);
@@ -169,7 +192,17 @@ impl Director {
         let zoom = 1.0 + (END_ZOOM - 1.0) * lead;
         let zoom = zoom + (PULL_ZOOM - zoom) * pull;
         let dist = view.map_or(p.game_dist, |v| v.dist);
-        let pivot = match view {
+        let pivot = self.within(aim, view, zoom);
+        let back = 1.0 - smooth((tick - ko) / YAW_BACK);
+        let strength = lead * back;
+        FreeCam::held_at(pivot, dist, self.yaw * strength, self.pitch * strength, zoom)
+    }
+
+    /// `aim` moved, where it has to be, so a frame of `zoom` stays within the game's frame `view` (MARGIN past it at
+    /// most).
+    fn within(&self, aim: [f64; 3], view: Option<GameView>, zoom: f64) -> [f64; 3] {
+        let p = &self.path;
+        match view {
             Some(v) if p.tan_half[0] > 0.0 && p.tan_half[1] > 0.0 => {
                 // (the director's frame is `zoom` of the game's: its centre may move (1 - zoom) of the game's half
                 // size from the game's, and MARGIN of its own past that)
@@ -183,10 +216,26 @@ impl Director {
                 q
             }
             _ => aim,
+        }
+    }
+
+    /// `frame` on the moment's path (`Director::moment`).
+    fn moment_frame(&self, tick: f64) -> FreeCam {
+        let p = &self.path;
+        let key = p.ko_tick;
+        let start = p.keys.first().map_or(key - 1.0, |k| k.tick).min(key - 1.0);
+        let lead = smooth((tick - start) / (key - start));
+        let now = self.sample(tick);
+        let pair = now.hitter.map_or(now.victim, |h| lerp(h, now.victim, 0.5));
+        let pull = smooth((tick - key - MOMENT_HOLD) / MOMENT_PULL);
+        let aim = match now.hitter {
+            Some(h) => lerp(pair, h, pull),
+            None => pair,
         };
-        let back = 1.0 - smooth((tick - ko) / YAW_BACK);
-        let strength = lead * back;
-        FreeCam::held_at(pivot, dist, self.yaw * strength, self.pitch * strength, zoom)
+        let zoom = 1.0 + (MOMENT_ZOOM - 1.0) * lead;
+        let zoom = zoom + (MOMENT_PULL_ZOOM - zoom) * pull;
+        let dist = now.view.map_or(p.game_dist, |v| v.dist);
+        FreeCam::held_at(self.within(aim, now.view, zoom), dist, 0.0, 0.0, zoom)
     }
 }
 
@@ -299,6 +348,34 @@ mod tests {
         assert_eq!(pivot(&d.frame(200.0)), [0.0, 400.0, 0.0]);
         let none = Director::new(DirectorPath { keys: vec![], ko_tick: 20.0, blast, game_dist: 5000.0, tan_half: TAN });
         assert_eq!(pivot(&none.frame(0.0)), blast);
+    }
+
+    #[test]
+    fn a_moment_frames_the_pair_gently_within_the_game_frame() {
+        for view in [true, false] {
+            let d = Director::moment(path(true, view));
+            let mut t = -20.0;
+            while t < 600.0 {
+                let (a, b) = (d.frame(t), d.frame(t + 0.01));
+                assert!(gap(pivot(&a), pivot(&b)) < 5.0, "pivot jumps at {t}");
+                assert!((a.zoom - b.zoom).abs() < 1e-3, "zoom jumps at {t}");
+                assert!((MOMENT_ZOOM - 1e-9..=1.0 + 1e-9).contains(&a.zoom));
+                assert_eq!((a.yaw, a.pitch), (0.0, 0.0));
+                if view {
+                    let v = d.sample(t).view.unwrap();
+                    let reach = 1.0 - a.zoom + MARGIN * a.zoom;
+                    let q = pivot(&a);
+                    assert!((q[1] - v.pivot[1]).abs() <= v.dist * TAN[0] * reach + 1e-6, "out of the frame at {t}");
+                }
+                t += 0.5;
+            }
+            assert!((d.frame(400.0).zoom - MOMENT_ZOOM).abs() < 1e-9);
+            assert!((d.frame(600.0).zoom - MOMENT_PULL_ZOOM).abs() < 1e-9);
+        }
+        // (no frame limit: the aim is the pair's midpoint up to the last hit's hold)
+        let d = Director::moment(path(true, false));
+        let k = &d.path().keys[100];
+        assert_eq!(pivot(&d.frame(200.0)), lerp(k.hitter.unwrap(), k.victim, 0.5));
     }
 
     #[test]

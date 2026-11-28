@@ -1,4 +1,4 @@
-//! The KO cam's keep and dry run on headless bot matches run as the match loop runs them.
+//! The highlights' keep, pick and dry runs on headless bot matches run as the match loop runs them.
 
 use std::sync::Arc;
 
@@ -9,7 +9,9 @@ use mvs_sim::input::NO_INPUT;
 use mvs_sim::setup::{MatchPlayer, MatchSetup, Rules, TeamStyle};
 
 use super::keep::Keep;
-use super::show::{LEAD, Rerun, SLOW, SLOW_AFTER, SLOW_BEFORE, prepare, speed};
+use super::pick::Pick;
+use super::show::{LEAD, PLAY_LEAD, PLAY_SLOW, PLAY_TAIL, Rerun, SLOW, SLOW_AFTER, SLOW_BEFORE, play_speed, prepare};
+use super::show::{prepare_play, speed};
 use crate::replay::file::{ReplayFile, ReplayKind};
 use crate::replay::play::{Played, think};
 use crate::replay::record::{Begin, Recorder};
@@ -26,12 +28,15 @@ fn data_for(setup: &MatchSetup) -> Option<Arc<GameData>> {
 }
 
 /// A match as the match loop runs it with the KO cam on: the recorder's file to Travel's tick, the keep, the live
-/// World's hash at the winning tick and its match_over_tick.
+/// World's hash at the winning tick and its match_over_tick; each tick's events and the live World's hash after it
+/// (index: the ticks stepped), up to the win.
 struct Ran {
     file: ReplayFile,
     keep: Keep,
     hash: u64,
     over_tick: i32,
+    events: Vec<Vec<mvs_sim::Event>>,
+    hashes: Vec<u64>,
 }
 
 /// `players` bots of `level` (Shaggy each) under `rules`.
@@ -52,6 +57,11 @@ fn bots(players: usize, level: f64, rules: Rules) -> MatchSetup {
 }
 
 fn run(data: &Arc<GameData>, setup: &MatchSetup, seed: i32) -> Ran {
+    run_with(data, setup, seed, Keep::default())
+}
+
+/// `run` with this keep.
+fn run_with(data: &Arc<GameData>, setup: &MatchSetup, seed: i32, keep: Keep) -> Ran {
     let mut world = World::new(data.clone(), seed, setup).expect("binds");
     let mut bots = crate::run::match_bots(&mut world);
     let begin = Begin {
@@ -67,9 +77,10 @@ fn run(data: &Arc<GameData>, setup: &MatchSetup, seed: i32) -> Ran {
         data: std::env::temp_dir(),
     };
     let mut rec = Recorder::new(begin, &world).expect("recorded");
-    let mut keep = Keep::default();
+    let mut keep = keep;
     let mut inputs = vec![NO_INPUT; setup.players.len()];
     let mut hash = None;
+    let (mut events, mut hashes) = (vec![Vec::new()], vec![mvs_sim::state::hash_of(&world)]);
     // (Travel is 7.2 s after the win: the file goes that far)
     loop {
         world.events.clear();
@@ -78,6 +89,10 @@ fn run(data: &Arc<GameData>, setup: &MatchSetup, seed: i32) -> Ran {
         world.step(&inputs);
         rec.push(&inputs, &world);
         keep.after_step(rec.ticks(), &world, &bots);
+        if hash.is_none() {
+            events.push(world.events.clone());
+            hashes.push(mvs_sim::state::hash_of(&world));
+        }
         if world.flow.match_over && hash.is_none() {
             hash = Some(mvs_sim::state::hash_of(&world));
         }
@@ -88,10 +103,11 @@ fn run(data: &Arc<GameData>, setup: &MatchSetup, seed: i32) -> Ran {
     }
     let over_tick = world.flow.match_over_tick;
     let file = rec.finish(&world, None).expect("a replay");
-    Ran { file, keep, hash: hash.expect("won"), over_tick }
+    Ran { file, keep, hash: hash.expect("won"), over_tick, events, hashes }
 }
 
-/// A re-run shown from its start to the winning step: the World it reaches there.
+/// A re-run shown from its start to its key step (the winning ring-out, the moment's last hit): the World it
+/// reaches there.
 fn shown_to_the_win(r: &mut Rerun) -> u64 {
     let mut inputs = Vec::new();
     while r.playback.ticks() < r.ko {
@@ -100,9 +116,65 @@ fn shown_to_the_win(r: &mut Rerun) -> u64 {
     mvs_sim::state::hash_of(&r.world)
 }
 
-/// A bot match won by a ring-out: the dry run finds the Ko at the match's match_over_tick, the shown part is D2's,
-/// and the re-run shown from its start reaches the live World's hash at the winning tick; a file whose inputs are
-/// not the match's has none.
+/// A bot match's best combo, as the pick scores the whole match's events (the same moment the keep picked as it
+/// ran), plays again from the state the keep pinned before it, after the ring has moved on: the dry run finds its
+/// last hit, and the re-run shown from its start reaches the live World's hash at that hit.
+#[test]
+fn the_best_combo_plays_from_its_pinned_state() {
+    let setup = bots(2, 3.0, Rules { knockouts_to_win: 3.0, duration: 600.0, stocks: false });
+    let Some(data) = data_for(&setup) else { return };
+    // (Hard bots' combos are short: 20 damage at most in this match, so the pick takes LEAST here)
+    const LEAST: f64 = 12.0;
+    let ran = run_with(&data, &setup, 17, Keep::with_least(LEAST));
+    let mut pick = Pick::with_least(LEAST);
+    let mut changes = Vec::new();
+    for (t, evs) in ran.events.iter().enumerate() {
+        pick.note(u32::try_from(t).unwrap(), evs, &mut changes);
+    }
+    let best = pick.best().expect("a combo of the least damage");
+    assert_eq!(ran.keep.pick().best(), Some(best));
+    let (m, pinned) = ran.keep.play().expect("a state pinned before it");
+    assert_eq!(m, best);
+    assert!(pinned.kept.tick < m.first);
+    let earliest = ran.keep.at_or_before(0).unwrap().tick;
+    eprintln!(
+        "best: fighter {} on {} ticks {}..{} ({} damage, ring-out {:?}), pinned at {}, the ring's earliest at {earliest}, \
+         the win at {}; {} pins",
+        m.hitter,
+        m.victim,
+        m.first,
+        m.last,
+        m.damage,
+        m.ko,
+        pinned.kept.tick,
+        ran.keep.win().unwrap().tick,
+        ran.keep.pins
+    );
+    assert!(earliest > pinned.kept.tick, "the ring has moved on past the moment");
+    let mut r = prepare_play(&ran.file, &ran.keep, 3000.0).expect("a play of the match");
+    assert_eq!((r.victim, r.hitter), (m.victim, Some(m.hitter)));
+    assert_eq!(r.start, m.first.saturating_sub(PLAY_LEAD).max(pinned.kept.tick));
+    assert_eq!((r.ko, r.end), (m.last, m.end() + PLAY_TAIL));
+    assert_eq!(r.path.ko_tick, f64::from(m.last));
+    assert_eq!(play_speed(r.start, r.ko), 1.0);
+    assert_eq!(play_speed(r.ko - 1, r.ko), PLAY_SLOW);
+    assert_eq!(play_speed(r.end, r.ko), 1.0);
+    assert_eq!(shown_to_the_win(&mut r), ran.hashes[m.last as usize], "the re-run is the match");
+    assert_eq!(r.playback.drifted, None);
+    // (inputs that are not the match's: the re-run is dropped)
+    let mut file = ran.file.clone();
+    for run in &mut file.streams[0].runs {
+        let mut v = mvs_net::codec::decode(&run.input);
+        v.jump = !v.jump;
+        run.input = mvs_net::codec::encode(&v);
+    }
+    let e = prepare_play(&file, &ran.keep, 3000.0).unwrap_err();
+    assert!(e.contains("not the match") || e.contains("no hit") || e.contains("no ring-out"), "{e}");
+}
+
+/// A bot match won by a ring-out: the dry run finds the Ko at the match's match_over_tick, the shown part is the KO
+/// cam's clock, and the re-run shown from its start reaches the live World's hash at the winning tick; a file
+/// whose inputs are not the match's has none.
 #[test]
 fn a_ring_out_win_has_its_ko_cam() {
     let setup = bots(2, 3.0, Rules { knockouts_to_win: 1.0, duration: 600.0, stocks: false });
@@ -147,7 +219,7 @@ fn a_stock_win_has_its_ko_cam() {
     assert_eq!(shown_to_the_win(&mut r), ran.hash);
 }
 
-/// A time up shows none (D3).
+/// A time up shows none (no match-winning ring-out).
 #[test]
 fn a_time_up_has_none() {
     let setup = bots(2, 0.0, Rules { knockouts_to_win: 99.0, duration: 15.0, stocks: false });
@@ -190,4 +262,27 @@ fn keep_cost() {
             all * 1e3 / 3600.0
         );
     }
+}
+
+/// With the play of the match off, the keep scores nothing and pins nothing.
+#[test]
+fn the_keep_picks_only_with_the_play_on() {
+    let hit = mvs_sim::Event::ComboCounts {
+        fighter: 1,
+        juggler: 0,
+        juggle_count: 1,
+        juggle_damage: mvs_sim::math::real(40.0),
+        hitstun_count: 1,
+        hitstun_damage: mvs_sim::math::real(40.0),
+    };
+    let mut off = Keep::default();
+    off.note_events(100, std::slice::from_ref(&hit));
+    assert_eq!(off.pick().best(), None);
+    let mut on = Keep::default();
+    on.play = true;
+    on.note_events(100, std::slice::from_ref(&hit));
+    assert_eq!(on.pick().best().map(|m| m.damage), Some(40.0));
+    // (no state kept yet: nothing to pin)
+    assert!(on.play().is_none());
+    assert_eq!(on.pins, 0);
 }

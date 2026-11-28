@@ -1,6 +1,11 @@
-//! (the port's own) The KO cam's keep: every EVERY ticks of a local match the World and its bots copied into a
-//! ring of SLOTS, after the tick's step, until the match is won; then the winning tick, its World's hash and the
-//! fighter its ring-out took (none on a time up or a win between ticks).
+//! (the port's own) The keep of the KO cam and the play of the match: every EVERY ticks of a local match the World
+//! and its bots copied into a ring of SLOTS, after the tick's step, until the match is won; then the winning tick,
+//! its World's hash and the fighter its ring-out took (none on a time up or a win between ticks).
+//!
+//! With `play` on, the play of the match's too: each tick's events scored (`pick`); when a run becomes the best,
+//! or could with a ring-out, the ring's state before it is copied into a pinned slot (one for the best, one for that
+//! run), so the moment stays playable after the ring has moved on. The pick and the pins work from the events alone,
+//! whoever calls `note_events` (offline `after_step`, online the session's confirmed line).
 //!
 //! The ring is the rollback ring's way (`mvs_sim::snapshot`): slots made once by cloning, each save a
 //! `clone_from` into its slot, which reuses the World's allocations (the bots are cloned anew: `BtBot` and an
@@ -11,14 +16,18 @@ use mvs_sim::ai::bt::BtBot;
 use mvs_sim::{Event, World};
 use mvs_view::director::GameView;
 
+use super::pick::{Change, Moment, MomentId, Pick};
+use super::show::PLAY_LEAD;
+
 /// The ticks between two saves (one a second).
 pub const EVERY: u32 = 60;
 /// The saves kept (the last six seconds).
 pub const SLOTS: usize = 6;
 /// The most ticks a save slips past its due tick while an Expert bot's job is away (then it waits for the job).
 pub const SLIP: u32 = 120;
-/// The ticks of the game camera's view kept (past the shown part's lead-in and its end).
-const VIEWS: usize = 256;
+/// The ticks of the game camera's view kept: the ring's span, a save's slip and the play of the match's lead-in, so
+/// a pin taken from the ring's oldest state has the views from its tick on (and past the KO cam's lead-in and end).
+const VIEWS: usize = SLOTS * EVERY as usize + SLIP as usize + PLAY_LEAD as usize;
 
 /// A match's state after a tick: the ticks stepped, the World, its bots.
 #[derive(Clone, Debug)]
@@ -60,11 +69,53 @@ pub struct Keep {
     /// The saves made and the time they took, s (the cost's measure).
     pub saves: u32,
     pub save_s: f64,
+    /// The play of the match's pick, and the kept states pinned for its best moment and for a run that may become
+    /// it (a ring-out away from it): each a copy of the ring's state before the moment, made when it is picked, so it
+    /// stays after the ring has moved on.
+    pick: Pick,
+    best: Option<Box<Pinned>>,
+    open: Option<Box<Pinned>>,
+    changes: Vec<Change>,
+    /// The states pinned (the cost's measure: one World copy each).
+    pub pins: u32,
+    /// The play of the match is on: the pick and the pins run (off: `note_events` does nothing).
+    pub play: bool,
 }
+
+/// A kept state pinned for a moment of the play of the match.
+#[derive(Clone, Debug)]
+pub struct Pinned {
+    /// The moment's run (`Moment::id`).
+    pub id: MomentId,
+    pub kept: Kept,
+    /// A later state's ticks and its World's hash, which the re-run has to reach: the ring's latest when the state was
+    /// pinned, else the next save's. None: no save came after it (the win's hash checks it then).
+    pub check: Option<(u32, u64)>,
+    /// The game camera's view as drawn from the pinned tick on, by tick from it (PIN_VIEWS at most).
+    views: Vec<Option<GameView>>,
+}
+
+impl Pinned {
+    /// The game camera's view drawn after `tick` ticks, where it was noted.
+    pub fn view(&self, tick: u32) -> Option<GameView> {
+        let i = tick.checked_sub(self.kept.tick)?;
+        self.views.get(i as usize).copied().flatten()
+    }
+}
+
+/// The ticks of views a pinned state keeps from its tick (30 s: past any moment's end).
+// Deviation: a moment longer than 30 s past its pin has no views for its rest (its frame is then not held within the
+// game's).
+const PIN_VIEWS: usize = 1800;
 
 impl std::fmt::Debug for Keep {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Keep").field("win", &self.win).field("saves", &self.saves).finish_non_exhaustive()
+        f.debug_struct("Keep")
+            .field("win", &self.win)
+            .field("saves", &self.saves)
+            .field("best", &self.pick.best())
+            .field("pins", &self.pins)
+            .finish_non_exhaustive()
     }
 }
 
@@ -91,6 +142,11 @@ impl Keep {
             return;
         }
         self.due = (ticks / EVERY + 1) * EVERY;
+        self.save(ticks, world, bots);
+    }
+
+    /// A save into the ring (`ticks` stepped, `world` and `bots` after them), and the check of a pin that has none.
+    fn save(&mut self, ticks: u32, world: &World, bots: &[Option<BtBot>]) {
         let t0 = std::time::Instant::now();
         if self.slots.is_empty() {
             let like = Kept { tick: 0, world: world.clone(), bots: bots.to_vec() };
@@ -105,12 +161,91 @@ impl Keep {
         self.held[i] = true;
         self.saves += 1;
         self.save_s += t0.elapsed().as_secs_f64();
+        let mut hash = None;
+        for p in [&mut self.best, &mut self.open].into_iter().flatten() {
+            if p.check.is_none() && p.kept.tick < ticks {
+                p.check = Some((ticks, *hash.get_or_insert_with(|| mvs_sim::state::hash_of(world))));
+            }
+        }
     }
 
     /// The events of the step that made `ticks` ticks stepped, each tick once, in order (the play of the match's
-    /// pick scores its moments from them).
+    /// pick scores its moments from them, with `play` on).
+    ///
+    /// A run that becomes a candidate or the best has the ring's latest state at or before its first hit (less the
+    /// show's lead-in) pinned for it: one World copy, none where a pinned slot already holds that run.
     pub fn note_events(&mut self, ticks: u32, events: &[Event]) {
-        let _ = (ticks, events);
+        if !self.play || self.win.is_some() {
+            return;
+        }
+        let mut changes = std::mem::take(&mut self.changes);
+        self.pick.note(ticks, events, &mut changes);
+        for c in changes.drain(..) {
+            let holds = |p: &Option<Box<Pinned>>| p.as_ref().is_some_and(|p| p.id == id_of(c));
+            match c {
+                _ if holds(&self.best) => {}
+                Change::Candidate(_) if holds(&self.open) => {}
+                Change::Candidate(id) => {
+                    let mut open = self.open.take();
+                    self.pin(id, &mut open);
+                    self.open = open;
+                }
+                Change::Best(id) if self.open.as_ref().is_some_and(|p| p.id == id) => {
+                    std::mem::swap(&mut self.best, &mut self.open);
+                }
+                Change::Best(id) => {
+                    let mut best = self.best.take();
+                    self.pin(id, &mut best);
+                    self.best = best;
+                }
+            }
+        }
+        self.changes = changes;
+    }
+
+    /// The ring's state for the run `id` copied into `into` (its allocations reused); None where the ring holds no
+    /// state before the run's first hit.
+    fn pin(&mut self, id: MomentId, into: &mut Option<Box<Pinned>>) {
+        let first = id.2;
+        let Some(kept) = self.at_or_before(first.saturating_sub(PLAY_LEAD)).filter(|k| k.tick < first) else {
+            *into = None;
+            return;
+        };
+        let tick = kept.tick;
+        let held = || self.slots.iter().zip(self.held).filter(|(_, h)| *h).map(|(k, _)| k);
+        let check = held().filter(|k| k.tick > tick).max_by_key(|k| k.tick);
+        let check = check.map(|k| (k.tick, mvs_sim::state::hash_of(&k.world)));
+        let views = (tick..=self.ticks_drawn.max(tick)).take(PIN_VIEWS).map(|t| self.view(t)).collect();
+        match into {
+            Some(p) => {
+                p.kept.tick = tick;
+                p.kept.world.clone_from(&kept.world);
+                p.kept.bots.clone_from(&kept.bots);
+                p.id = id;
+                p.check = check;
+                p.views = views;
+            }
+            None => *into = Some(Box::new(Pinned { id, kept: kept.clone(), check, views })),
+        }
+        self.pins += 1;
+    }
+
+    /// The play of the match: the best moment and the state pinned before it (None: no moment, or none kept).
+    pub fn play(&self) -> Option<(Moment, &Pinned)> {
+        let m = self.pick.best()?;
+        let p = self.best.as_deref().filter(|p| p.id == m.id())?;
+        Some((m, p))
+    }
+
+    /// A keep with the play of the match on whose pick takes moments of `least` damage at least
+    /// (`Pick::with_least`).
+    pub fn with_least(least: f64) -> Keep {
+        Keep { pick: Pick::with_least(least), play: true, ..Keep::default() }
+    }
+
+    /// The moments' pick.
+    pub fn pick(&self) -> &Pick {
+        &self.pick
     }
 
     /// The win, once the match is won.
@@ -137,6 +272,18 @@ impl Keep {
         for t in from..=ticks {
             self.views[t as usize % VIEWS] = Some(view);
         }
+        for p in [&mut self.best, &mut self.open].into_iter().flatten() {
+            for t in from.max(p.kept.tick)..=ticks {
+                let i = (t - p.kept.tick) as usize;
+                if i >= PIN_VIEWS {
+                    break;
+                }
+                if p.views.len() <= i {
+                    p.views.resize(i + 1, None);
+                }
+                p.views[i] = Some(view);
+            }
+        }
         self.ticks_drawn = self.ticks_drawn.max(ticks);
         self.tan_half = tan_half;
     }
@@ -159,6 +306,13 @@ impl Keep {
     pub fn at_or_before(&self, tick: u32) -> Option<&Kept> {
         let held = || self.slots.iter().zip(self.held).filter(|(_, h)| *h).map(|(k, _)| k);
         held().filter(|k| k.tick <= tick).max_by_key(|k| k.tick).or_else(|| held().min_by_key(|k| k.tick))
+    }
+}
+
+/// The run a change names.
+fn id_of(c: Change) -> MomentId {
+    match c {
+        Change::Candidate(id) | Change::Best(id) => id,
     }
 }
 

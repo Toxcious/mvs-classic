@@ -60,6 +60,8 @@ pub const STEP: f64 = 1.0 / 60.0;
 const MAX_DT: f64 = 0.25;
 /// PreTravel's fade to black, s (opacity over 0.3 s linear, the menus' type 0 transition).
 const FADE: f64 = 0.3;
+/// (the port's own, dev) The least damage of `--play-shot`'s moments (bot matches' combos are short).
+const PLAY_SHOT_LEAST: f64 = 10.0;
 /// The UI layer of the fade and of the perf line: over every HUD widget.
 const TOP_LAYER: i32 = 1 << 20;
 /// A match runs on an open store.
@@ -90,6 +92,9 @@ pub struct MatchOptions {
     /// (the port's own, dev) `--ko-cam-shot <n>`: the KO cam's frame at its re-run's tick n after the ring-out's
     /// written as `<out>/ko-cam.png`, then the run left.
     pub ko_cam_shot: Option<i32>,
+    /// (the port's own, dev) `--play-shot <n>`: the play of the match's frame at its re-run's tick n after its last
+    /// hit's written as `<out>/play.png`, then the run left.
+    pub play_shot: Option<i32>,
 }
 
 impl Default for MatchOptions {
@@ -103,6 +108,7 @@ impl Default for MatchOptions {
             results_shot: None,
             swim_test: false,
             ko_cam_shot: None,
+            play_shot: None,
         }
     }
 }
@@ -427,11 +433,34 @@ enum Phase {
     Over,
 }
 
-/// (the port's own) The KO cam under way: the re-run on the loop's World and bots, the live ones set aside.
+/// (the port's own) Which highlight a re-run shows.
+#[derive(Clone, Debug, PartialEq)]
+enum Shown {
+    KoCam,
+    /// The play of the match, its hitter's player name on its card.
+    Play {
+        name: String,
+    },
+}
+
+impl Shown {
+    /// Its name in the `mvs:` lines.
+    fn what(&self) -> &'static str {
+        match self {
+            Shown::KoCam => "ko cam",
+            Shown::Play { .. } => "play of the match",
+        }
+    }
+}
+
+/// (the port's own) The KO cam or the play of the match under way: the re-run on the loop's World and bots, the
+/// live ones set aside.
 struct Highlight {
+    shown: Shown,
     playback: crate::replay::play::Playback,
     director: mvs_view::director::Director,
-    /// The ticks stepped at the winning step's end and at the re-run's end.
+    /// The ticks stepped at the key step's end (the winning ring-out's, the moment's last hit's) and at the
+    /// re-run's end.
     ko: u32,
     end: u32,
     live_world: World,
@@ -441,7 +470,7 @@ struct Highlight {
     out: Option<f64>,
     /// Each pad's buttons as the last frame saw them (a skip is a button that goes down).
     pads: Vec<Option<u32>>,
-    /// `--ko-cam-shot`'s picture is still to be taken.
+    /// `--ko-cam-shot`'s (`--play-shot`'s) picture is still to be taken.
     shot: bool,
 }
 
@@ -564,15 +593,21 @@ pub struct MatchLoop {
     reshow: bool,
     /// (the port's own) The ms the seek under way has stepped so far.
     seek_ms: f64,
-    /// (the port's own) The KO cam's kept states, while the match runs with it on; None: off, or taken at Travel.
+    /// (the port's own) The highlights' kept states, while the match runs with one on; None: off, or taken at Travel.
     keep: Option<Box<crate::highlight::keep::Keep>>,
+    /// (the port's own) The highlights the match shows at its end.
+    shown: mvs_protocol::online::Highlights,
+    /// (the port's own) The play of the match, made ready while the KO cam plays: shown after it.
+    next_highlight: Option<Box<(crate::highlight::show::Rerun, Shown)>>,
     /// (the port's own) Travel came (the match's own end, not a leave).
     travelled: bool,
-    /// (the port's own) The KO cam under way (`Phase::Highlight`).
+    /// (the port's own) The KO cam or the play of the match under way (`Phase::Highlight`).
     highlight: Option<Box<Highlight>>,
     /// (the port's own, dev) `--ko-cam-shot`: the re-run's tick (from the ring-out's) whose frame is written as
-    /// `<out>/ko-cam.png`, the run then left.
+    /// `<out>/ko-cam.png`, the run then left; `--play-shot` the play of the match's (from its last hit's), as
+    /// `<out>/play.png`.
     ko_cam_shot: Option<i32>,
+    play_shot: Option<i32>,
 }
 
 impl std::fmt::Debug for MatchLoop {
@@ -1324,16 +1359,33 @@ impl MatchLoop {
             }
             _ => None,
         };
-        // (the port's own) the KO cam: a custom lobby's option (`highlights`), or `--ko-cam` in any local match the
-        // menus or the command line make; it re-runs the recorder's inputs, so a match recorded alone. Online is
-        // the confirmed line's (not yet).
-        let ko_cam = match &kind {
-            MatchKind::Custom { .. } => highlights.ko_cam || sh.ko_cam,
-            MatchKind::Default | MatchKind::LocalPlay => sh.ko_cam,
-            _ => false,
+        // (the port's own) the KO cam and the play of the match: a custom lobby's options (`highlights`), or
+        // `--ko-cam` / `--play-of-match` in any local match the menus or the command line make; they re-run the
+        // recorder's inputs, so a match recorded alone. Online is the confirmed line's (not yet).
+        let shown = match &kind {
+            MatchKind::Custom { .. } => mvs_protocol::online::Highlights {
+                ko_cam: highlights.ko_cam || sh.ko_cam,
+                play: highlights.play || sh.play_of_match,
+            },
+            MatchKind::Default | MatchKind::LocalPlay => {
+                mvs_protocol::online::Highlights { ko_cam: sh.ko_cam, play: sh.play_of_match }
+            }
+            _ => mvs_protocol::online::Highlights::default(),
         };
-        let keep = (ko_cam && recorder.is_some() && replay.is_none() && online.is_none() && playback.is_none())
-            .then(Box::default);
+        let keep = ((shown.ko_cam || shown.play)
+            && recorder.is_some()
+            && replay.is_none()
+            && online.is_none()
+            && playback.is_none())
+        .then(|| {
+            // (`--play-shot`: bots' combos are short, so its pick takes moments of PLAY_SHOT_LEAST damage)
+            let mut keep = match o.play_shot {
+                Some(_) => crate::highlight::keep::Keep::with_least(PLAY_SHOT_LEAST),
+                None => crate::highlight::keep::Keep::default(),
+            };
+            keep.play = shown.play;
+            Box::new(keep)
+        });
         let shots = {
             let mut s = o.shots.clone();
             s.sort_unstable();
@@ -1356,9 +1408,12 @@ impl MatchLoop {
             reshow: false,
             seek_ms: 0.0,
             keep,
+            shown,
+            next_highlight: None,
             travelled: false,
             highlight: None,
             ko_cam_shot: o.ko_cam_shot,
+            play_shot: o.play_shot,
             controls: (playback.is_some() && sh.ui.is_some()).then(crate::replay::controls::Controls::default),
             ticks: match (replay, online, playback) {
                 (Some(r), _, _) => Ticks::Replay(Box::new(r)),
@@ -2083,8 +2138,8 @@ impl MatchLoop {
                 sh.swap.present(!self.fixed())?;
                 return Ok(None);
             }
-            // (`--ko-cam-shot` with no KO cam to take it of: said above; the run ends)
-            if self.ko_cam_shot.is_some() {
+            // (`--ko-cam-shot` / `--play-shot` with no highlight to take it of: said above; the run ends)
+            if self.ko_cam_shot.is_some() || self.play_shot.is_some() {
                 self.finish(sh)?;
                 return Ok(Some(MatchEnd::Quit));
             }
@@ -2915,11 +2970,20 @@ impl MatchLoop {
             };
             match covered {
                 Some(p) => mvs_ui::hud::catch_up::draw(size, TOP_LAYER - 5, p, &mut u.hud_fonts, &mut s.list),
-                // (the port's own) the KO cam's re-run has no HUD: its tag and its skip hint instead
+                // (the port's own) a highlight's re-run has no HUD: the KO cam's tag or the play of the match's card,
+                // and the skip hint instead
                 None => match &self.highlight {
                     Some(h) => {
                         let t = self.real - h.began;
-                        mvs_ui::hud::highlight::draw_ko_cam_tag(size, TOP_LAYER - 5, t, &mut u.hud_fonts, &mut s.list);
+                        let (fonts, list) = (&mut u.hud_fonts, &mut s.list);
+                        match &h.shown {
+                            Shown::KoCam => {
+                                mvs_ui::hud::highlight::draw_ko_cam_tag(size, TOP_LAYER - 5, t, fonts, list)
+                            }
+                            Shown::Play { name } => {
+                                mvs_ui::hud::highlight::draw_play_card(size, TOP_LAYER - 5, t, name, fonts, list);
+                            }
+                        }
                         mvs_ui::hud::highlight::draw_skip_hint(
                             size,
                             TOP_LAYER - 5,
@@ -3386,51 +3450,114 @@ impl MatchLoop {
 }
 
 impl MatchLoop {
-    /// (the port's own) The KO cam at Travel: the replay written as at any end, the live World and bots set aside,
-    /// the dry run of the last seconds (`highlight::show::prepare`), then the re-run's World and bots in their
-    /// place, what is shown made again on them, and `Phase::Highlight`. With no match-winning ring-out (a time up), a
-    /// re-run that is not the match or no replay of it, one `mvs:` line and the results as ever.
+    /// (the port's own) The highlights at Travel: the replay written as at any end, the dry runs of the last seconds
+    /// (`highlight::show::prepare`) and of the best moment (`prepare_play`), then the first of them shown
+    /// (`highlight_show`), the play of the match kept for after the KO cam. With no match-winning ring-out (a time
+    /// up, a leave) no KO cam, and the play of the match alone; with no moment, the KO cam's own moment, or a re-run
+    /// that is not the match, no play of the match: one `mvs:` line each, and the results as ever when neither shows.
     fn highlight_begin(&mut self, sh: &mut Shell) -> Result<()> {
-        use crate::highlight::show::{LEAD, SLOW_BEFORE};
+        use crate::highlight::show::{LEAD, PLAY_LEAD, SLOW_BEFORE};
         let Some(keep) = self.keep.take() else { return Ok(()) };
         if keep.saves > 0 {
-            eprintln!("mvs: ko cam: {} saves, {:.3} ms each", keep.saves, keep.save_s * 1e3 / f64::from(keep.saves));
+            eprintln!(
+                "mvs: highlights: {} saves, {:.3} ms each; {} pinned",
+                keep.saves,
+                keep.save_s * 1e3 / f64::from(keep.saves),
+                keep.pins
+            );
         }
         let Some(file) = self.take_replay(true) else {
-            eprintln!("mvs: ko cam: none (no replay of the match)");
+            eprintln!("mvs: highlights: none (no replay of the match)");
             return Ok(());
         };
         let t0 = Instant::now();
         // (the game camera's distance at the shown part's start; where the keep holds none, the one drawn last)
-        let dist = keep
-            .win()
-            .and_then(|w| keep.view(w.tick.saturating_sub(SLOW_BEFORE + LEAD)))
-            .map_or_else(|| mvs_view::free_cam::pivot_of(&self.cam.game_pov).1, |v| v.dist);
-        let r = match crate::highlight::show::prepare(&file, &keep, dist) {
-            Ok(r) => r,
-            Err(why) => {
-                eprintln!("mvs: ko cam: none ({why})");
-                return Ok(());
-            }
+        let last_dist = mvs_view::free_cam::pivot_of(&self.cam.game_pov).1;
+        let ko = if self.shown.ko_cam {
+            let dist = keep
+                .win()
+                .and_then(|w| keep.view(w.tick.saturating_sub(SLOW_BEFORE + LEAD)))
+                .map_or(last_dist, |v| v.dist);
+            crate::highlight::show::prepare(&file, &keep, dist)
+                .map_err(|why| eprintln!("mvs: ko cam: none ({why})"))
+                .ok()
+        } else {
+            None
         };
-        let dry = ms(t0, Instant::now());
+        let play = if self.shown.play {
+            let dist = keep
+                .play()
+                .and_then(|(m, p)| p.view(m.first.saturating_sub(PLAY_LEAD).max(p.kept.tick)))
+                .map_or(last_dist, |v| v.dist);
+            let moment = keep.play().map(|(m, _)| m);
+            // (the KO cam's own moment: its victim, ending within the KO cam's re-run, whoever hit it)
+            let own = |k: &crate::highlight::show::Rerun| {
+                moment.is_some_and(|m| k.victim == m.victim && (k.start..=k.end).contains(&m.end()))
+            };
+            match crate::highlight::show::prepare_play(&file, &keep, dist) {
+                Ok(_) if ko.as_ref().is_some_and(own) => {
+                    eprintln!("mvs: play of the match: none (the KO cam's own moment)");
+                    None
+                }
+                Ok(r) => Some(r),
+                Err(why) => {
+                    eprintln!("mvs: play of the match: none ({why})");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let play = play.map(|r| {
+            let name = self.player_name(sh, r.hitter);
+            (r, Shown::Play { name })
+        });
+        let first = match ko {
+            Some(k) => {
+                self.next_highlight = play.map(Box::new);
+                (k, Shown::KoCam)
+            }
+            None => match play {
+                Some(p) => p,
+                None => return Ok(()),
+            },
+        };
         self.rumble.stop_all(&mut sh.devices);
-        self.fx_again(sh, file.header.seed)?;
-        let crate::highlight::show::Rerun { playback, world, bots, path, start, ko, end } = r;
+        self.highlight_show(sh, first.0, first.1, t0)
+    }
+
+    /// (the port's own) A highlight's re-run shown: the live World and bots set aside, the re-run's in their place,
+    /// what is shown made again on them, and `Phase::Highlight`. `t0` when its dry runs began.
+    fn highlight_show(
+        &mut self,
+        sh: &mut Shell,
+        r: crate::highlight::show::Rerun,
+        shown: Shown,
+        t0: Instant,
+    ) -> Result<()> {
+        let dry = ms(t0, Instant::now());
+        self.fx_again(sh, r.playback.file.header.seed)?;
+        let crate::highlight::show::Rerun { playback, world, bots, path, start, ko, end, .. } = r;
         let live_world = std::mem::replace(&mut self.world, world);
         let live_bots = std::mem::replace(&mut self.bots, bots);
         self.show_again(sh)?;
         self.fade_start = None;
         eprintln!(
-            "mvs: ko cam: ticks {start}..{end}, the ring-out at {ko} at {:.0?} cm, the game camera {:.0} cm out ({dry:.0} \
-             ms dry run, {:.0} ms shown again)",
+            "mvs: {}: ticks {start}..{end}, the key tick {ko} at {:.0?} cm, the game camera {:.0} cm out ({dry:.0} ms \
+             dry run, {:.0} ms shown again)",
+            shown.what(),
             path.blast,
             path.game_dist,
             ms(t0, Instant::now()) - dry
         );
+        let (director, shot) = match shown {
+            Shown::KoCam => (mvs_view::director::Director::new(path), self.ko_cam_shot.is_some()),
+            Shown::Play { .. } => (mvs_view::director::Director::moment(path), self.play_shot.is_some()),
+        };
         self.highlight = Some(Box::new(Highlight {
+            shown,
             playback,
-            director: mvs_view::director::Director::new(path),
+            director,
             ko,
             end,
             live_world,
@@ -3438,14 +3565,29 @@ impl MatchLoop {
             began: self.real,
             out: None,
             pads: Vec::new(),
-            shot: self.ko_cam_shot.is_some(),
+            shot,
         }));
         self.phase = Phase::Highlight;
         Ok(())
     }
 
-    /// (the port's own) A frame of the KO cam: a skip, the re-run's ticks due at its speed (D2), the draw; once it
-    /// has faded out, its end and the match's (`over`).
+    /// (the port's own) The play of the match's card's name for the fighter `id`: its player's name; for a bot
+    /// without one the game's "BOT" text (the pre-match screen's), for this game's own unnamed player the local
+    /// player's word.
+    fn player_name(&self, sh: &Shell, id: Option<i32>) -> String {
+        use mvs_ui::menu::screens::pre_match::widget::TEXT_BOT_NAME;
+        let Some(i) = id.and_then(|h| usize::try_from(h).ok()) else { return String::new() };
+        let bot = self.world.setup.players.get(i).is_some_and(|p| p.bot);
+        match self.usernames.get(i).filter(|n| !n.is_empty()) {
+            Some(n) => n.clone(),
+            None if bot => sh.ui.as_ref().and_then(|u| u.text.get("", TEXT_BOT_NAME)).unwrap_or_default().to_owned(),
+            None if i == self.me => mvs_ui::menu::custom_text::LOCAL_PLAYER_NAME.to_owned(),
+            None => String::new(),
+        }
+    }
+
+    /// (the port's own) A frame of a highlight: a skip, the re-run's ticks due at its speed, the draw; once
+    /// it has faded out, its end, then the play of the match where one waits, else the match's end (`over`).
     fn highlight_frame(&mut self, sh: &mut Shell, f: &Frame) -> Result<Option<MatchEnd>> {
         let dt = if self.fixed() { STEP } else { f.dt.clamp(0.0, MAX_DT) };
         self.real += dt;
@@ -3456,11 +3598,14 @@ impl MatchLoop {
         let skip = self.highlight_skip(sh);
         let Some(h) = &mut self.highlight else { return self.over(sh) };
         if skip && h.out.is_none() {
-            eprintln!("mvs: ko cam: skipped");
+            eprintln!("mvs: {}: skipped", h.shown.what());
             h.out = Some(self.real);
         }
         if h.out.is_none() {
-            let speed = crate::highlight::show::speed(h.playback.ticks(), h.ko);
+            let speed = match h.shown {
+                Shown::KoCam => crate::highlight::show::speed(h.playback.ticks(), h.ko),
+                Shown::Play { .. } => crate::highlight::show::play_speed(h.playback.ticks(), h.ko),
+            };
             self.acc += dt * speed;
             while self.acc >= STEP && self.highlight.as_ref().is_some_and(|h| h.playback.ticks() < h.end) {
                 self.highlight_tick(sh)?;
@@ -3474,18 +3619,34 @@ impl MatchLoop {
         }
         if self.highlight.as_ref().and_then(|h| h.out).is_some_and(|t| self.real - t >= FADE) {
             self.highlight_end(sh)?;
+            if let Some(next) = self.next_highlight.take() {
+                let (r, shown) = *next;
+                self.highlight_show(sh, r, shown, Instant::now())?;
+                self.draw(sh, 0.0)?;
+                sh.swap.present(!self.fixed())?;
+                return Ok(None);
+            }
+            // (a dev picture whose highlight never came: the run ends)
+            if self.ko_cam_shot.is_some() || self.play_shot.is_some() {
+                self.finish(sh)?;
+                return Ok(Some(MatchEnd::Quit));
+            }
             return self.over(sh);
         }
         self.draw(sh, dt)?;
-        let shot = self.highlight.as_ref().is_some_and(|h| {
-            let at = i64::from(h.ko) + i64::from(self.ko_cam_shot.unwrap_or(0));
-            h.shot && i64::from(h.playback.ticks()) >= at
+        let shot = self.highlight.as_ref().and_then(|h| {
+            let (after, file) = match h.shown {
+                Shown::KoCam => (self.ko_cam_shot, "ko-cam.png"),
+                Shown::Play { .. } => (self.play_shot, "play.png"),
+            };
+            let at = i64::from(h.ko) + i64::from(after.unwrap_or(0));
+            (h.shot && i64::from(h.playback.ticks()) >= at).then_some(file)
         });
-        if shot {
+        if let Some(file) = shot {
             let px = sh.renderer.as_ref().expect(NO_STORE).read_back(sh.swap.back_buffer())?;
             let [w, hgt] = sh.swap.size;
             std::fs::create_dir_all(&self.out).map_err(|e| Error::Match(format!("{}: {e}", self.out.display())))?;
-            let path = self.out.join("ko-cam.png");
+            let path = self.out.join(file);
             mvs_render::image::write_png(&path, w, hgt, &px).map_err(Error::Match)?;
             eprintln!("mvs: {}", path.display());
             self.highlight_end(sh)?;
@@ -3497,8 +3658,8 @@ impl MatchLoop {
         Ok(None)
     }
 
-    /// (the port's own) Any key, mouse button or pad button gone down this frame skips the KO cam (a pad's buttons
-    /// held from the match do not: its first frame only notes them).
+    /// (the port's own) Any key, mouse button or pad button gone down this frame skips the highlight shown (a pad's
+    /// buttons held from before it do not: its first frame only notes them).
     fn highlight_skip(&mut self, sh: &mut Shell) -> bool {
         let input = crate::pause::menu_input(sh, true);
         let Some(h) = &mut self.highlight else { return false };
@@ -3523,7 +3684,7 @@ impl MatchLoop {
         skip
     }
 
-    /// (the port's own) One tick of the KO cam's re-run: the playback's step (its bots think again, its hashes are
+    /// (the port's own) One tick of a highlight's re-run: the playback's step (its bots think again, its hashes are
     /// compared), then the views, the scenery, the effects and the camera as `present_tick` does them. Not the HUD's
     /// observe, the rumble, the sound, the end's events (`event`) or the recorder: the re-run is a picture.
     // Deviation: the re-run is muted (no MatchAudio tick, its effects' sounds dropped); the match's sound is left as
@@ -3557,7 +3718,8 @@ impl MatchLoop {
         Ok(())
     }
 
-    /// (the port's own) The KO cam over: the re-run's effects ended, the live World and bots back for the match's end.
+    /// (the port's own) A highlight over: the re-run's effects ended, the live World and bots back for the match's
+    /// end (or the next highlight's start).
     // Deviation: the scenery's blocks and the weather's look run on through the rewind and the re-run on their own
     // clocks (the weather's reads the re-run's ticks); the match's own load would begin them anew.
     fn highlight_end(&mut self, sh: &mut Shell) -> Result<()> {

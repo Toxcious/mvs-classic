@@ -91,7 +91,7 @@ pub fn set_last_chosen(prefs: &mut Settings, slug: String) {
 // ---------- the states ----------
 
 /// UI_PM_PlayerInfo's name of a player with none ("BOT", SetUsername @1463).
-const TEXT_BOT_NAME: &str = "4831DD4241C0B5DE94EED3BE5C00E0CE";
+pub const TEXT_BOT_NAME: &str = "4831DD4241C0B5DE94EED3BE5C00E0CE";
 
 // UI_PreMatchStateEnum byte values (the enum asset's Names map)
 /// The queue path's words (Game.locres keys of their text consts): the headers "Waiting for Party Member" PM@44008,
