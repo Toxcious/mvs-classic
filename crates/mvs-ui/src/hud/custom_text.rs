@@ -95,3 +95,17 @@ pub const REPLAY_KEYS: &str =
 
 /// (replays) The controls' buttons under the timeline, a pad's.
 pub const REPLAY_PAD: &str = "A  Play / Pause     LB / RB  5 s     D-pad Up / Down  Speed     Y  Hide     B  Leave";
+
+/// (KO cam) The corner tag while the match's last KO plays again.
+pub const KO_CAM: &str = "KO CAM";
+
+/// (KO cam) The hint to skip the re-run; `button` is the name of the device's button, none for the plain line.
+pub fn ko_cam_skip(button: Option<&str>) -> String {
+    match button {
+        Some(b) => format!("Press {b} to skip"),
+        None => "Press any button to skip".to_owned(),
+    }
+}
+
+/// (Play of the match) The card's label.
+pub const PLAY_OF_THE_MATCH: &str = "PLAY OF THE MATCH";

@@ -19,6 +19,7 @@ pub(crate) mod custom_text;
 mod custom_ui;
 mod dash_target;
 mod fixed;
+pub mod highlight;
 mod indicator;
 mod input_label;
 pub mod ping;

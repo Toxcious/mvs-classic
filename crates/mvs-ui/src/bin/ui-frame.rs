@@ -26,6 +26,7 @@ struct Args {
     scale: f64,
     out: PathBuf,
     tree: bool,
+    highlight: bool,
 }
 
 fn args() -> Result<Args, String> {
@@ -39,6 +40,7 @@ fn args() -> Result<Args, String> {
         scale: 0.75,
         out: PathBuf::from("ui-frame.png"),
         tree: false,
+        highlight: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
@@ -55,6 +57,7 @@ fn args() -> Result<Args, String> {
             "--time" => a.time = v()?.parse().map_err(|e| format!("--time: {e}"))?,
             "--out" => a.out = PathBuf::from(v()?),
             "--tree" => a.tree = true,
+            "--highlight" => a.highlight = true,
             "--size" => {
                 let s = v()?;
                 let (w, h) = s.split_once('x').ok_or("--size: WxH")?;
@@ -63,9 +66,9 @@ fn args() -> Result<Args, String> {
             _ => return Err(format!("unknown argument {k}")),
         }
     }
-    if a.class.is_empty() {
+    if a.class.is_empty() && !a.highlight {
         return Err("usage: ui-frame --class <name> [--bundle hud] [--anim <name>@<s> ...] [--size WxH] [--scale <dpi>] [--time <s>] \
-                    [--out <png>] [--tree]"
+                    [--out <png>] [--tree | --highlight]"
             .into());
     }
     Ok(a)
@@ -86,6 +89,14 @@ fn run() -> Result<(), String> {
     let bundle = Bundle::load(&store, &a.bundle).map_err(|x| x.to_string())?;
     bundle.register_map_pictures(&assets);
     let mut fonts = Fonts::new(&store, &bundle).map_err(|x| x.to_string())?;
+    // (--highlight: the KO cam's tag and hint and the play of the match's card, `--time` seconds into each)
+    if a.highlight {
+        let mut list = ElementList::default();
+        mvs_ui::hud::highlight::draw_ko_cam_tag(a.size, 1, a.time, &mut fonts, &mut list);
+        mvs_ui::hud::highlight::draw_skip_hint(a.size, 3, a.time, None, &mut fonts, &mut list);
+        mvs_ui::hud::highlight::draw_play_card(a.size, 5, a.time, "Player One", &mut fonts, &mut list);
+        return finish(&a, &gpu, &assets, &mut fonts, &list);
+    }
     let mut tree = instantiate(&bundle, &a.class, &a.class);
     let scale = a.scale;
     let area = Geometry { pos: [0.0, 0.0], size: [f64::from(a.size[0]) / scale, f64::from(a.size[1]) / scale] };
@@ -100,6 +111,12 @@ fn run() -> Result<(), String> {
     let mut list = ElementList::default();
     tree.set_time(a.time);
     paint(&tree, &mut fonts, &mut list, 1.0);
+    finish(&a, &gpu, &assets, &mut fonts, &list)
+}
+
+/// Draws `list` over a grey target and writes the PNG.
+fn finish(a: &Args, gpu: &Gpu, assets: &Assets, fonts: &mut Fonts, list: &ElementList) -> Result<(), String> {
+    let e = |x: RenderError| x.to_string();
     let [w, h] = a.size;
     let grey = [0x40u8, 0x40, 0x40, 0xff].repeat((w * h) as usize);
     let target = gpu
@@ -114,9 +131,9 @@ fn run() -> Result<(), String> {
             &[mvs_render::gpu::Subresource { data: &grey, row_pitch: w * 4, slice_pitch: 0 }],
         )
         .map_err(e)?;
-    let mut ui = Ui::new(&gpu, &assets).map_err(|x| x.to_string())?;
+    let mut ui = Ui::new(gpu, assets).map_err(|x| x.to_string())?;
     ui.time = Some(a.time);
-    ui.draw(&gpu, &assets, &mut fonts, &list, &target).map_err(|x| x.to_string())?;
+    ui.draw(gpu, assets, fonts, list, &target).map_err(|x| x.to_string())?;
     let px = gpu.read_texture(&target).map_err(e)?;
     write_png(&a.out, w, h, &px)?;
     println!("{} elements, {}", list.elements.len(), a.out.display());

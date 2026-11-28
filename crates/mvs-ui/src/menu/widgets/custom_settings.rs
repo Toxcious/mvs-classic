@@ -264,6 +264,14 @@ pub fn experimental_page() -> SettingsPage {
         rows: vec![
             Row { key: OptionKey::Stocks, label: Words::Own(text::STOCK_MODE.into()), values: on_off(), multi: false },
             mutators_row(),
+            // (the match's last KO played again, and its highlight; both off by default)
+            Row { key: OptionKey::KoCam, label: Words::Own(text::KO_CAM.into()), values: on_off(), multi: false },
+            Row {
+                key: OptionKey::PlayOfMatch,
+                label: Words::Own(text::PLAY_OF_THE_MATCH.into()),
+                values: on_off(),
+                multi: false,
+            },
         ],
         art: Some("GameMode_AXHard_BG"),
     }
@@ -629,7 +637,17 @@ mod tests {
     fn the_experimental_page_lists_every_mutator() {
         let p = experimental_page();
         assert_eq!(p.rows[1].values.len(), mvs_protocol::lobby_rules::MUTATOR_CHOICES);
-        assert_eq!(p.rows.iter().map(|r| r.key).collect::<Vec<_>>(), [OptionKey::Stocks, OptionKey::Mutators]);
+        assert_eq!(
+            p.rows.iter().map(|r| r.key).collect::<Vec<_>>(),
+            [OptionKey::Stocks, OptionKey::Mutators, OptionKey::KoCam, OptionKey::PlayOfMatch]
+        );
+        // (off by default, and a value round-trips through the lobby's options)
+        let mut o = mvs_protocol::lobby_rules::LobbyOptions::default();
+        for k in [OptionKey::KoCam, OptionKey::PlayOfMatch] {
+            assert_eq!(o.get(k), OptionValue::Bool(false));
+            assert!(o.set(k, OptionValue::Bool(true)));
+            assert_eq!(o.get(k), OptionValue::Bool(true));
+        }
         assert_eq!(p.art, Some("GameMode_AXHard_BG"));
         assert_eq!(room_page().rows.len(), 2);
         let lab = lab_experimental_page();

@@ -22,6 +22,8 @@ pub fn custom_map_name(key: &str) -> &str {
 pub const EXPERIMENTAL_BUTTON: &str = "EXPERIMENTAL";
 pub const EXPERIMENTAL_TITLE: &str = "Experimental";
 pub const STOCK_MODE: &str = "Stock Mode";
+pub const KO_CAM: &str = "KO Cam";
+pub const PLAY_OF_THE_MATCH: &str = "Play of the Match";
 pub const CHAOS_WHEEL: &str = "Chaos Wheel";
 /// The custom lobby's button of the Chaos Wheel's page, and the page's rows.
 pub const WHEEL_BUTTON: &str = "CHAOS WHEEL";
