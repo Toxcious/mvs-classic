@@ -172,8 +172,6 @@ fn queue_rules() {
     let k = &q["consts"];
     for (name, got) in [
         ("PARTY_WAIT_MS", qr::PARTY_WAIT_MS),
-        ("BOT_AFTER_S", qr::BOT_AFTER_S),
-        ("BOT_AFTER_MIN_S", qr::BOT_AFTER_MIN_S),
         ("PREMATCH_MS", qr::PREMATCH_MS),
         ("PM_PICK_MS", qr::PM_PICK_MS),
         ("PM_PERKS_MS", qr::PM_PERKS_MS),
@@ -205,9 +203,6 @@ fn queue_rules() {
         assert_eq!(c["queueTeams"].as_u64(), Some(qr::queue_teams(m) as u64), "queueTeams {i}");
         let teams: Vec<usize> = (0..9).map(|s| qr::queue_team(m, s)).collect();
         assert_eq!(c["teams"], json!(teams), "queueTeam {i}");
-    }
-    for (i, c) in q["botAfterS"].as_array().unwrap().iter().enumerate() {
-        same(&qr::bot_after_s(&untag(&c["in"])), &c["out"], "botAfterS", i);
     }
     let mut skipped_slots = 0;
     for (i, c) in q["queueSlots"].as_array().unwrap().iter().enumerate() {

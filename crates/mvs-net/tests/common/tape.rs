@@ -212,7 +212,8 @@ pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// `{ $undef }` as null, every number as f64, a lobby row's empty icon left out.
+/// `{ $undef }` as null, every number as f64, a lobby row's empty icon left out, a queue.join's `waited` left out
+/// (Deviation: the port no longer sends the time searched, as a queue never fills with bots).
 pub fn norm(v: &Value) -> Value {
     match v {
         Value::Number(n) => json!(n.as_f64().expect("a number")),
@@ -221,6 +222,7 @@ pub fn norm(v: &Value) -> Value {
         Value::Object(o) => Value::Object(
             o.iter()
                 .filter(|(k, x)| !(k.as_str() == "icon" && x.as_str() == Some("")))
+                .filter(|(k, _)| !(k.as_str() == "waited" && o.get("t").and_then(Value::as_str) == Some("queue.join")))
                 .map(|(k, x)| (k.clone(), norm(x)))
                 .collect(),
         ),

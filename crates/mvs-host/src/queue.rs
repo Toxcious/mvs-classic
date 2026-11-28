@@ -1,7 +1,7 @@
 //! The queue ("the queue"). queue.join puts a player's ticket at the end of each of its modes' queues
 //! (the multiqueue: a ticket waits in all it asked for, and the first match found takes it out of every one). A queue
 //! makes a match as soon as its complete tickets of one compatibility id make a match's worth of humans (the first ones
-//! in that fit); a smaller group of them is filled with bots once the wait of one of its tickets is over. A found match
+//! in that fit); a smaller group waits for more humans, never filled with bots. A found match
 //! runs its pre-match on the games from queue.found and starts when every human has sent pm.perks, or queueStartMs
 //! after queue.found.
 //! The session is its host's queue lobby: the others who join it are its guests. A guest waits only while the host
@@ -15,12 +15,12 @@
 
 use indexmap::IndexMap;
 use mvs_protocol::loadout::{cosmetics_of, read_loadout};
-use mvs_protocol::lobby_rules::{LobbyRules, bot_name};
+use mvs_protocol::lobby_rules::LobbyRules;
 use mvs_protocol::messages::{QueueWhy, ServerMessage};
-use mvs_protocol::online::{PARTY_MAX, PmKind, PmPick, QueueFoundMsg, QueueMode, QueuePlayer, SEED_MAX, compat_of};
+use mvs_protocol::online::{PARTY_MAX, PmKind, PmPick, QueueFoundMsg, QueueMode, QueuePlayer, compat_of};
 use mvs_protocol::queue_rules::{
-    PARTY_WAIT_MS, QUEUE_MODES, bot_after_s, pick_bots, queue_setup, queue_size, queue_slots, queue_team,
-    queue_team_style, rtt_band, rtt_fits, ticket_max,
+    PARTY_WAIT_MS, QUEUE_MODES, queue_setup, queue_size, queue_slots, queue_team, queue_team_style, rtt_band, rtt_fits,
+    ticket_max,
 };
 use mvs_protocol::roster::{CHARACTERS, DEFAULT_CHARACTER};
 use serde_json::{Map, Value};
@@ -235,37 +235,19 @@ impl Core {
         }
     }
 
-    /// The bot fill (the port's rule): a group one of whose tickets has waited out its own wait gets bots in the
-    /// places left; it takes every ticket of its compatibility id that fits at that moment (a later joiner does not
-    /// restart the first one's clock). The wait that ends first counts, not the first one in's: a guest's join counts
-    /// the time it queued under another host (queue.join `waited`), so the one who has queued longest may have joined
-    /// last. A ticket's wait is its first member's. A group of a match's worth of humans is matched here too (the
-    /// port's own): the distance's band widens with the wait, and the referee's room comes back.
+    /// The queue's beat: every group of a match's worth of humans is matched (the distance's band widens with the
+    /// wait, and the referee's room comes back). A queue never fills with bots: a ticket waits until enough humans
+    /// are found, or it is cancelled.
     /// A panic of the core here is a bug and is not caught.
     pub(crate) fn fill_queues(&mut self) {
-        let now = self.now;
         for mode in QUEUE_MODES {
-            let mut i = 0;
-            let mut lists = self.compat_lists(mode);
-            while i < self.waiting[mode_index(mode)].len() && self.room() {
-                let first = self.waiting[mode_index(mode)][i];
-                let group = self.complete(first).then(|| self.group_of(mode, first, &lists));
-                match group {
-                    Some((tickets, humans))
-                        if humans >= queue_size(mode) || tickets.iter().any(|&t| now >= self.ticket(t).due) =>
-                    {
-                        self.found(mode, &tickets);
-                        lists = self.compat_lists(mode);
-                    }
-                    _ => i += 1,
-                }
-            }
+            self.match_queue(mode);
         }
     }
 
-    /// A match is found for these tickets (in the order they joined): their humans take the slots queue_slots gives
-    /// them, bots the rest. Its pre-match runs on the games from queue.found (Match Found, VS, perks; the picks were
-    /// made before the join), so the record enters at phase perks.
+    /// A match is found for these tickets (in the order they joined, humans to the match's size): their humans take
+    /// the slots queue_slots gives them. Its pre-match runs on the games from queue.found (Match Found, VS, perks;
+    /// the picks were made before the join), so the record enters at phase perks.
     fn found(&mut self, mode: QueueMode, group: &[TicketId]) {
         let sizes: Vec<u32> =
             group.iter().map(|&t| u32::try_from(self.ticket(t).joined.len()).expect("a party's size")).collect();
@@ -299,42 +281,15 @@ impl Core {
             loadouts[s] = q.loadout.clone().map(|loadout| SlotLoadout { character: q.character.clone(), loadout });
         }
         // (the port's rule) every random choice of the match and its set from every human's draw (in the order they
-        // joined), in this order: the bots' characters, their seeds, the map pick, then each game's match seed
+        // joined), in this order: the map pick, then each game's match seed
         // (start_match)
         let draws: Vec<u32> = joined.iter().map(|&c| self.c(c).queued.as_ref().expect("queued").draw).collect();
-        let mut rand = CombinedDraws::new(&draws);
-        let picks: Vec<String> =
-            humans.iter().map(|&c| self.c(c).queued.as_ref().expect("queued").character.clone()).collect();
+        let rand = CombinedDraws::new(&draws);
         for &t in group {
             self.drop_ticket(t);
         }
-        let pool: Vec<String> = CHARACTERS.iter().map(|x| (*x).to_string()).collect();
-        let bots = pick_bots(&pool, &picks, size - humans.len(), &mut |n| rand.int(u64::from(n)));
-        // Unverified: a queue bot's skin is the default (''): the build's queue bots come from Hydra matchmaking,
-        // whose skin choice no Blueprint of the build shows (the pre-match AI's SelectSkin, ShaggyCharacterSelectAI,
-        // is Shaggy's own)
-        // (a queue bot's perks are the full unlock of its character, queueBotPerks: each game takes them from its own
-        // recommended perks, as its cosmetics from the bot's seed)
-        let mut k = 0;
-        for (s, p) in players.iter_mut().enumerate() {
-            if p.is_some() {
-                continue;
-            }
-            let character = bots[k].clone();
-            k += 1;
-            let seed = 1 + rand.int(u64::from(SEED_MAX));
-            *p = Some(QueuePlayer {
-                id: format!("bot{k}"),
-                name: bot_name(&character),
-                team: u32::try_from(queue_team(mode, s)).expect("a team"),
-                character,
-                skin: String::new(),
-                bot: true,
-                seed: Some(seed),
-                ..QueuePlayer::default()
-            });
-        }
-        let all: Vec<QueuePlayer> = players.into_iter().map(|p| p.expect("every slot filled")).collect();
+        let all: Vec<QueuePlayer> =
+            players.into_iter().map(|p| p.expect("a group of humans fills every slot")).collect();
         // (the port's rule: one of the mode's unranked rotation maps, each as likely, by a pick each game takes from
         // its pool; the lobby's time, the mode's ring-outs: queue_setup)
         let setup = queue_setup(mode, &all, LobbyRules::new().match_duration);
@@ -381,8 +336,9 @@ impl Core {
 
     // ---------- the handlers ----------
 
-    /// queue.join { modes (or mode), character, skin, botAfter?, draw?, waited?, party? }: answered queue.state
-    /// { on: true } (searching), or off with 'error' when it is refused: not a queue session, no name yet, in a match,
+    /// queue.join { modes (or mode), character, skin, draw?, party? } (a botAfter or waited an old game sends is
+    /// ignored): answered queue.state { on: true } (searching), or off with 'error' when it is refused: not a queue
+    /// session, no name yet, in a match,
     /// no mode, a mode or a name that is not one, a character the port does not have (CHARACTERS; '' is the default
     /// one, so that no bot plays the fighter the human plays), past the join budget, or a guest's with no mode left
     /// once cut to the host's (the host not queued among them). A party list that is not one, or one too large for a
@@ -452,11 +408,7 @@ impl Core {
                 return self.queue_off(k, QueueWhy::Error);
             }
         }
-        // (the port's rule) the time queued under another host brings the bot wait forward, never to before now; the
-        // join's draw, or the core's for a game that sent none
-        // (the open queue has no other host to have queued under)
-        let waited =
-            m.get("waited").and_then(Value::as_f64).filter(|w| !self.open && w.is_finite() && *w > 0.0).unwrap_or(0.0);
+        // (the join's draw, or the core's for a game that sent none)
         let draw = match draw_of(m.get("draw").unwrap_or(&Value::Null)) {
             Some(d) => d,
             None => u32::try_from(self.rand.int(0, DRAW_LIMIT)).expect("below 2^32"),
@@ -507,11 +459,8 @@ impl Core {
         // a first join: a new ticket, its wait for the rest of its members from now
         self.ticket_ids += 1;
         let t = self.ticket_ids;
-        let after = bot_after_s(m.get("botAfter").unwrap_or(&Value::Null));
-        let due = now.max(now + after * 1000.0 - waited);
-        let since = now - waited;
         let ticket =
-            Ticket { key: key.clone(), members, joined: vec![k], modes: modes.clone(), due, since, rtt, late: None };
+            Ticket { key: key.clone(), members, joined: vec![k], modes: modes.clone(), since: now, rtt, late: None };
         self.ticket_list.insert(t, ticket);
         if !self.complete(t) {
             let late = self.later(PARTY_WAIT_MS, Due::PartyLate(t), false);

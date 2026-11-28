@@ -298,8 +298,7 @@ fn queue_to_pm(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
     until(ps, net, epoch, 5000.0, "welcome", |ps| ps.iter().all(|p| p.has("welcome", |_| true)));
     for (i, p) in ps.iter_mut().enumerate() {
         let draw = 7919 * (u32::try_from(i).expect("a player") + 1);
-        let join = json!({ "modes": ["1v1"], "character": "shaggy", "skin": "", "compat": "ctest.1", "draw": draw,
-            "botAfter": 60 });
+        let join = json!({ "modes": ["1v1"], "character": "shaggy", "skin": "", "compat": "ctest.1", "draw": draw });
         p.say("queue.join", join, epoch);
     }
     until(ps, net, epoch, 15000.0, "queue.found", |ps| ps.iter().all(|p| p.has("queue.found", |_| true)));

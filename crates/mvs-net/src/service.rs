@@ -125,10 +125,9 @@ pub const INVITES_PER_MIN: f64 = 6.0;
 /// Invites this player sends: one per invitee per INVITE_AGAIN_MS, INVITES_SENT_PER_MIN a minute in all (under the
 /// relay's 20 a minute); past either the page is told (InviteRefused). Unverified: the port's own number.
 pub const INVITES_SENT_PER_MIN: f64 = 8.0;
-/// An away queue session goes home when the owner's core has not answered its join within QUEUE_STATE_WAIT_MS, or
-/// sent no queue.found QUEUE_FOUND_GRACE_MS after this player's bot wait. Unverified: the port's own margins.
+/// An away queue session goes home when the owner's core has not answered its join within QUEUE_STATE_WAIT_MS (a
+/// core that answered waits for humans as long as it takes). Unverified: the port's own margin.
 pub const QUEUE_STATE_WAIT_MS: f64 = 10000.0;
-pub const QUEUE_FOUND_GRACE_MS: f64 = 15000.0;
 /// A party's relay lobby: invite-only (never listed), PARTY_MAX places.
 pub const PARTY_BUCKET: &str = "mvs:party";
 /// A party's packets taken from each other player: PARTY_PER_S a second, PARTY_BURST at once. Unverified: the

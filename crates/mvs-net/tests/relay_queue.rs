@@ -1,8 +1,8 @@
 //! The queue and the party over a relay on 127.0.0.1: an
 //! mvs-relay in this process, each player a net service signed in to it by its own relay client, driven by the wall
 //! clock. Since wire 5 the relay's one queue core holds every queuer: two queuers pair off into one 1v1, four into one
-//! 2v2, a queuer alone is filled with a bot; a party of two queues as one ticket (filled with bots, or with a solo
-//! queuer and a bot), is out of the queue on both sides when it ends, and out late when its member never joins; a
+//! 2v2; a queuer alone waits on (a queue never fills with bots); a party of two queues as one ticket (with two solo
+//! queuers), is out of the queue on both sides when it ends, and out late when its member never joins; a
 //! party is made, joined, talked in and left. With `MVS_RELAY_AT` set (`host:port`) the same runs against that relay:
 //! a check of a deployed one.
 
@@ -163,25 +163,17 @@ fn presence(name: &str) -> Value {
 
 /// The oracle's queue test's queue(): open, hello, then the join.
 fn queue(w: &mut World, i: usize, name: &str, modes: &[&str], draw: u32) {
-    queue_with(w, i, name, modes, draw, None, 60);
+    queue_with(w, i, name, modes, draw, None);
 }
 
-/// queue() with a party's ids and a bot wait.
-fn queue_with(
-    w: &mut World,
-    i: usize,
-    name: &str,
-    modes: &[&str],
-    draw: u32,
-    party: Option<&[String]>,
-    bot_after: u32,
-) {
+/// queue() with a party's ids. The join carries `botAfter` as an old game sends it: the relay ignores it.
+fn queue_with(w: &mut World, i: usize, name: &str, modes: &[&str], draw: u32, party: Option<&[String]>) {
     w.post(i, json!({ "t": "open", "target": { "queue": true } }));
     assert!(w.until(5000, |w| !w.all[i].msgs("server").is_empty()), "{name}: no server message");
     w.say(i, json!({ "t": "hello", "proto": PROTOCOL, "app": "test", "name": name }));
     assert!(w.until(5000, |w| !w.all[i].msgs("welcome").is_empty()), "{name}: no welcome");
     let mut join = json!({ "t": "queue.join", "modes": modes, "character": "shaggy", "skin": "", "compat": "ctest.1",
-        "draw": draw, "botAfter": bot_after });
+        "draw": draw, "botAfter": 1 });
     if let Some(ids) = party {
         join["party"] = json!({ "members": ids });
     }
@@ -222,27 +214,29 @@ fn form(w: &mut World, a: usize, b: usize) -> bool {
 
 #[test]
 fn party_queues_together_over_the_relay() {
-    let mut w = World::new(2);
+    let mut w = World::new(4);
     w.post(0, presence("Velma"));
     w.post(1, presence("Fred"));
     w.run(300);
     assert!(form(&mut w, 0, 1), "a party of two");
     let ids = vec![w.all[0].id.clone(), w.all[1].id.clone()];
-    queue_with(&mut w, 0, "Velma", &["2v2"], 7919, Some(&ids), 5);
-    queue_with(&mut w, 1, "Fred", &["2v2"], 2 * 7919, Some(&ids), 5);
+    queue_with(&mut w, 0, "Velma", &["2v2"], 7919, Some(&ids));
+    queue_with(&mut w, 1, "Fred", &["2v2"], 2 * 7919, Some(&ids));
+    queue_with(&mut w, 2, "Daphne", &["2v2"], 3 * 7919, None);
+    queue_with(&mut w, 3, "Shaggy", &["2v2"], 4 * 7919, None);
     let found = w.until(20000, |w| w.all.iter().all(|p| !p.msgs("queue.found").is_empty()));
     let f: Vec<Value> = w.all.iter().filter_map(|p| p.msgs("queue.found").first().cloned()).collect();
-    assert!(found, "both found a match: {f:?}");
-    assert_eq!(f[0]["match"], f[1]["match"], "one match of both");
+    assert!(found, "all found a match: {f:?}");
+    assert!(f.iter().all(|m| m["match"] == f[0]["match"]), "one match of all");
     let humans = f[0]["players"].as_array().into_iter().flatten().filter(|p| p["bot"] == false).count();
-    assert_eq!(humans, 2, "its humans the party: {}", f[0]);
+    assert_eq!(humans, 4, "its humans the party and two solos: {}", f[0]);
     let b = &w.all[1];
     let on = b.msgs("queue.state").iter().filter(|m| m["on"] == true).count();
     assert!(
         b.msgs("server").len() == 1 && b.msgs("welcome").len() == 1 && on == 1,
         "the member saw one server, one welcome, one queue.state on"
     );
-    assert!(w.all.iter().all(|p| p.party_size() == 2), "the party stays");
+    assert!(w.all[..2].iter().all(|p| p.party_size() == 2), "the party stays");
 }
 
 #[test]
@@ -338,7 +332,7 @@ fn party_made_joined_talked_in_and_left_over_the_relay() {
 fn four_queuers_make_one_2v2_over_the_relay() {
     let mut w = World::new(4);
     for i in 0..4 {
-        queue_with(&mut w, i, &format!("P{i}"), &["2v2"], 7919 * (i as u32 + 1), None, 60);
+        queue_with(&mut w, i, &format!("P{i}"), &["2v2"], 7919 * (i as u32 + 1), None);
     }
     let f = all_found(&mut w, 15000).expect("all four found a match");
     let mut ids: Vec<String> = w.all.iter().map(|p| p.id.clone()).collect();
@@ -348,32 +342,42 @@ fn four_queuers_make_one_2v2_over_the_relay() {
 }
 
 #[test]
-fn a_queuer_alone_is_filled_with_a_bot_over_the_relay() {
-    let mut w = World::new(1);
-    queue_with(&mut w, 0, "Velma", &["1v1"], 7919, None, 1);
+fn a_queuer_alone_waits_on_and_is_never_filled_with_a_bot_over_the_relay() {
+    let mut w = World::new(2);
+    queue_with(&mut w, 0, "Velma", &["1v1"], 7919, None);
     let on = w.until(5000, |w| w.all[0].msgs("queue.state").iter().any(|m| m["on"] == true));
     assert!(on, "queued: {:?}", w.all[0].events);
-    let f = all_found(&mut w, 15000).expect("a match found");
-    assert_eq!(humans(&f[0]), (vec![w.all[0].id.clone()], 1), "the queuer and a bot: {}", f[0]);
+    // (its join asks for a bot after 1 s, as an old game's does: far past that, and past the old 3 s floor)
+    assert!(!w.until(8000, |w| !w.all[0].msgs("queue.found").is_empty()), "no match for a lone queuer");
+    assert!(w.all[0].msgs("queue.state").iter().all(|m| m["on"] == true), "still searching");
+    // a second human is found at once
+    queue_with(&mut w, 1, "Fred", &["1v1"], 2 * 7919, None);
+    let f = all_found(&mut w, 15000).expect("both found a match");
+    let mut ids: Vec<String> = w.all.iter().map(|p| p.id.clone()).collect();
+    ids.sort();
+    assert_eq!(humans(&f[0]), (ids, 0), "the two humans, no bot: {}", f[0]);
 }
 
 #[test]
-fn a_party_and_a_solo_queuer_make_one_match_over_the_relay() {
-    let mut w = World::new(3);
-    for (i, n) in ["Velma", "Fred", "Daphne"].into_iter().enumerate() {
+fn a_party_and_a_solo_queuer_wait_for_a_fourth_human_over_the_relay() {
+    let mut w = World::new(4);
+    for (i, n) in ["Velma", "Fred", "Daphne", "Shaggy"].into_iter().enumerate() {
         w.post(i, presence(n));
     }
     w.run(300);
     assert!(form(&mut w, 0, 1), "a party of two");
     let ids = vec![w.all[0].id.clone(), w.all[1].id.clone()];
-    queue_with(&mut w, 2, "Daphne", &["2v2"], 3 * 7919, None, 3);
-    queue_with(&mut w, 0, "Velma", &["2v2"], 7919, Some(&ids), 3);
-    queue_with(&mut w, 1, "Fred", &["2v2"], 2 * 7919, Some(&ids), 3);
-    let f = all_found(&mut w, 20000).expect("all three found a match");
+    queue_with(&mut w, 2, "Daphne", &["2v2"], 3 * 7919, None);
+    queue_with(&mut w, 0, "Velma", &["2v2"], 7919, Some(&ids));
+    queue_with(&mut w, 1, "Fred", &["2v2"], 2 * 7919, Some(&ids));
+    // (three humans are short of a 2v2, however long they wait)
+    assert!(!w.until(8000, |w| w.all[..3].iter().any(|p| !p.msgs("queue.found").is_empty())), "no bot fill");
+    queue_with(&mut w, 3, "Shaggy", &["2v2"], 4 * 7919, None);
+    let f = all_found(&mut w, 20000).expect("all four found a match");
     assert!(f.iter().all(|m| m["match"] == f[0]["match"]), "one match: {f:?}");
     let mut all: Vec<String> = w.all.iter().map(|p| p.id.clone()).collect();
     all.sort();
-    assert_eq!(humans(&f[0]), (all, 1), "the party, the solo queuer and a bot: {}", f[0]);
+    assert_eq!(humans(&f[0]), (all, 0), "the party and the two solo queuers, no bot: {}", f[0]);
     assert!(w.all[..2].iter().all(|p| p.party_size() == 2), "the party stays");
 }
 
@@ -385,8 +389,8 @@ fn a_party_that_ends_while_it_queues_is_out_on_both_sides() {
     w.run(300);
     assert!(form(&mut w, 0, 1), "a party of two");
     let ids = vec![w.all[0].id.clone(), w.all[1].id.clone()];
-    queue_with(&mut w, 0, "Velma", &["2v2"], 7919, Some(&ids), 30);
-    queue_with(&mut w, 1, "Fred", &["2v2"], 2 * 7919, Some(&ids), 30);
+    queue_with(&mut w, 0, "Velma", &["2v2"], 7919, Some(&ids));
+    queue_with(&mut w, 1, "Fred", &["2v2"], 2 * 7919, Some(&ids));
     let on = w.until(5000, |w| w.all.iter().all(|p| p.msgs("queue.state").iter().any(|m| m["on"] == true)));
     assert!(on, "both queued");
     w.post(1, json!({ "t": "party.leave" }));
@@ -409,7 +413,7 @@ fn a_party_whose_member_never_joins_is_out_late() {
     w.run(300);
     assert!(form(&mut w, 0, 1), "a party of two");
     let ids = vec![w.all[0].id.clone(), w.all[1].id.clone()];
-    queue_with(&mut w, 0, "Velma", &["2v2"], 7919, Some(&ids), 30);
+    queue_with(&mut w, 0, "Velma", &["2v2"], 7919, Some(&ids));
     let late = w.until(15000, |w| off(&w.all[0], "partyLate"));
     assert!(late, "the leader told off partyLate: {:?}", w.all[0].msgs("queue.state"));
     assert!(w.all[0].last("closed").is_none() && w.all[0].party_size() == 2, "the session and the party stay");
@@ -426,7 +430,7 @@ fn a_party_of_one_queues_solo_and_its_ticket_stands_when_it_leaves_the_party() {
     w.post(1, json!({ "t": "party.leave" }));
     assert!(w.until(5000, |w| w.all[0].party_size() < 2), "the leader's party of one");
     let me = vec![w.all[0].id.clone()];
-    queue_with(&mut w, 0, "Velma", &["2v2"], 7919, Some(&me), 60);
+    queue_with(&mut w, 0, "Velma", &["2v2"], 7919, Some(&me));
     let on = w.until(5000, |w| w.all[0].msgs("queue.state").iter().any(|m| m["on"] == true));
     assert!(on, "queued: {:?}", w.all[0].events);
     // the leader leaves the party of one too: the solo ticket stands

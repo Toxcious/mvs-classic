@@ -7,7 +7,12 @@ mod tape;
 #[test]
 fn queue_tape() {
     let Some(t) = tape::load("app/tests/queue.ts") else { return };
-    tape::check("queue", &tape::replay(&t), &[]);
+    // Deviation: the services whose lobby the oracle's queue fills with bots after the wait (worlds 0 and 1: a lone 1v1
+    // queuer; world 4: three 2v2 queuers in one lobby) are not compared: a queue never fills with bots, so the port's
+    // lobby keeps waiting for the humans. relay_queue.rs checks that.
+    let mut r = tape::replay(&t);
+    r.retain(|s| !(s.service == 0 && matches!(s.world, 0 | 1 | 4)));
+    tape::check("queue", &r, &[]);
 }
 
 #[test]

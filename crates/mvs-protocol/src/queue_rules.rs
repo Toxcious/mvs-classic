@@ -50,19 +50,6 @@ pub fn ticket_max(mode: QueueMode) -> usize {
     if mode == QueueMode::OneVOne { 1 } else { PARTY_MAX }
 }
 
-/// The wait before a group of waiting humans is filled with bots (Deviation: the port's 60 s; the build's is the
-/// backend's MatchManager.OnTimeout); a game may ask for a shorter one, never under BOT_AFTER_MIN_S.
-pub const BOT_AFTER_S: f64 = 60.0;
-pub const BOT_AFTER_MIN_S: f64 = 3.0;
-
-/// A join's bot wait in seconds (botAfterS).
-pub fn bot_after_s(v: &Value) -> f64 {
-    match v.as_f64() {
-        Some(n) => BOT_AFTER_S.min(BOT_AFTER_MIN_S.max(n)),
-        None => BOT_AFTER_S,
-    }
-}
-
 // ---------- pairing by distance (the port's own: the build's queue is the backend's) ----------
 
 /// Tickets whose round trips to the relay (queue.join's `rtt`) differ by at most this (ms) are paired at once.

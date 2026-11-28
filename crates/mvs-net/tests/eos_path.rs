@@ -363,7 +363,7 @@ impl Side {
         self.say("hello", json!({}));
         let _ = self.next("welcome", 10000);
         let draw = if self.role == "host" { 7919 } else { 2 * 7919 };
-        let join = json!({ "modes": ["1v1"], "character": "shaggy", "skin": "", "compat": "ctest.1", "draw": draw, "botAfter": 60 });
+        let join = json!({ "modes": ["1v1"], "character": "shaggy", "skin": "", "compat": "ctest.1", "draw": draw });
         self.say("queue.join", join);
     }
 }

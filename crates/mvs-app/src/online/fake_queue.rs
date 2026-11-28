@@ -4,8 +4,8 @@
 //! host core would send on the queue's session, read by the same code as the server's (queue.rs, queue_end.rs,
 //! pre_match.rs).
 //!
-//! It answers the join after ANSWER_S, finds a match against bots after the join's bot wait (`--queue-bots`, else the
-//! server's 60 s), and starts it as a local match when this game's perks are in, or `start_s` after the find with
+//! It answers the join after ANSWER_S, finds a match against bots after FIND_S (`--queue-bots`; the real queue never
+//! fills with bots), and starts it as a local match when this game's perks are in, or `start_s` after the find with
 //! none (the server's PREMATCH_MS; `--queue-start`). The bots' fighters are the first the server's draw could give,
 //! the map pick 0 and bot k's seed k: no randomness, the pictures are the same each run.
 //!
@@ -28,13 +28,15 @@ use mvs_protocol::messages::{ClientMessage, PmAll, QueueWhy, ServerMessage};
 use mvs_protocol::online::{MatchStartMsg, PmBegin, PmKind, PmPick, PmRematch, QueueFoundMsg, QueueMode, QueuePlayer};
 use mvs_protocol::profile::MatchReportPlayer;
 use mvs_protocol::queue_rules::{
-    BOT_AFTER_S, PM_BOT_RELOCK_MS, PREMATCH_MS, REMATCH_MS, VOTE_BOT_MS, VOTE_MS, pick_bots, queue_setup, queue_size,
-    queue_team, queue_team_style, queue_teams, set_games, set_wins,
+    PM_BOT_RELOCK_MS, PREMATCH_MS, REMATCH_MS, VOTE_BOT_MS, VOTE_MS, pick_bots, queue_setup, queue_size, queue_team,
+    queue_team_style, queue_teams, set_games, set_wins,
 };
 use mvs_protocol::roster::{CHARACTERS, DEFAULT_CHARACTER};
 
 /// The server's answer to a join or a cancel, s.
 const ANSWER_S: f64 = 0.5;
+/// The fake queue's wait for its match against bots, s.
+const FIND_S: f64 = 60.0;
 /// The step between the bots' votes, s.
 const VOTE_GAP_S: f64 = 0.5;
 /// The server's answer to a message, s.
@@ -45,6 +47,8 @@ const ME: usize = 0;
 /// The command line's options of the fake queue.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FakeOptions {
+    /// `--queue-bots <s>`: the match against bots is found this long after the join.
+    pub find_s: f64,
     /// `--queue-start <s>`: the found match's start with no perks, s after the find.
     pub start_s: f64,
     /// `--queue-vote-no`: the first bot declines the rematch.
@@ -56,7 +60,7 @@ pub struct FakeOptions {
 
 impl Default for FakeOptions {
     fn default() -> FakeOptions {
-        FakeOptions { start_s: PREMATCH_MS / 1000.0, vote_no: false, path: None }
+        FakeOptions { find_s: FIND_S, start_s: PREMATCH_MS / 1000.0, vote_no: false, path: None }
     }
 }
 
@@ -165,7 +169,7 @@ impl FakeCore {
     pub fn send(&mut self, m: &ClientMessage, now: f64) {
         self.now = now;
         match m {
-            ClientMessage::QueueJoin { modes, character, skin, bot_after, loadout, .. } => {
+            ClientMessage::QueueJoin { modes, character, skin, loadout, .. } => {
                 // (FakeQueue.join: the last of the modes finds the match)
                 self.clear(Owner::Queue);
                 self.join_loadout.clone_from(loadout);
@@ -174,7 +178,7 @@ impl FakeCore {
                 let Some(mode) = modes.last().copied() else { return };
                 self.later(now, ANSWER_S, Owner::Queue, Job::Answer { on: true, why: None });
                 let find = Job::Find { mode, character: character.clone(), skin: skin.clone() };
-                self.later(now, ANSWER_S + bot_after.unwrap_or(BOT_AFTER_S), Owner::Queue, find);
+                self.later(now, ANSWER_S + self.opts.find_s, Owner::Queue, find);
             }
             ClientMessage::QueueCancel => {
                 // (a found match takes no cancel, as the server's)
@@ -534,16 +538,14 @@ impl FakeCore {
 mod tests {
     use super::*;
 
-    fn join(f: &mut FakeCore, bot_after: f64) {
+    fn join(f: &mut FakeCore) {
         let m = ClientMessage::QueueJoin {
             modes: vec![QueueMode::OneVOne],
             character: "shaggy".into(),
             skin: String::new(),
             compat: "c1".into(),
-            bot_after: Some(bot_after),
             loadout: None,
             draw: None,
-            waited: None,
             party: None,
             rtt: None,
         };
@@ -556,8 +558,8 @@ mod tests {
 
     #[test]
     fn a_join_finds_bots_and_starts_at_the_perks() {
-        let mut f = FakeCore::new(FakeOptions::default());
-        join(&mut f, 3.0);
+        let mut f = FakeCore::new(FakeOptions { find_s: 3.0, ..FakeOptions::default() });
+        join(&mut f);
         assert_eq!(names(&f.pump(500.0)), ["queue.state"]);
         let found = f.pump(3500.0);
         let ServerMessage::QueueFound(q) = &found[0] else { panic!("{found:?}") };
@@ -577,8 +579,8 @@ mod tests {
     #[test]
     fn queue_path_follows_the_find() {
         let path = ServerMessage::PmPath { referee: -1, ms: vec![Some(56), None], far: vec![true, false] };
-        let mut f = FakeCore::new(FakeOptions { path: Some(path.clone()), ..FakeOptions::default() });
-        join(&mut f, 3.0);
+        let mut f = FakeCore::new(FakeOptions { path: Some(path.clone()), find_s: 3.0, ..FakeOptions::default() });
+        join(&mut f);
         f.pump(500.0);
         let found = f.pump(3500.0);
         assert!(matches!(&found[..], [ServerMessage::QueueFound(_), p] if *p == path), "{found:?}");
@@ -586,8 +588,8 @@ mod tests {
 
     #[test]
     fn a_won_game_votes_and_the_rematch_begins() {
-        let mut f = FakeCore::new(FakeOptions { start_s: 1.0, vote_no: false, path: None });
-        join(&mut f, 3.0);
+        let mut f = FakeCore::new(FakeOptions { find_s: 3.0, start_s: 1.0, vote_no: false, path: None });
+        join(&mut f);
         f.pump(3500.0);
         assert_eq!(names(&f.pump(4500.0)), ["match.start"]);
         f.send(&ClientMessage::MatchResult { team: 0, players: None, map: None }, 10_000.0);
@@ -609,8 +611,8 @@ mod tests {
 
     #[test]
     fn a_decline_ends_the_set() {
-        let mut f = FakeCore::new(FakeOptions { start_s: 1.0, vote_no: true, path: None });
-        join(&mut f, 3.0);
+        let mut f = FakeCore::new(FakeOptions { find_s: 3.0, start_s: 1.0, vote_no: true, path: None });
+        join(&mut f);
         f.pump(4500.0);
         f.send(&ClientMessage::MatchResult { team: 1, players: None, map: None }, 10_000.0);
         let set = f.pump(10_000.0 + VOTE_BOT_MS);

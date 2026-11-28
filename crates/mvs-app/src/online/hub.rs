@@ -158,8 +158,6 @@ pub struct OnlineHub {
     pub fake: Option<super::fake_queue::FakeCore>,
     /// (dev) `--fake-lobbies [n]`: the custom games list answers with this many made-up lobbies.
     pub fake_lobbies: Option<super::fake_lobbies::FakeLobbies>,
-    /// (dev) `--queue-bots <s>`: the wait for bots each join asks for (?queueBots).
-    pub bot_after: Option<f64>,
     /// The profile asks both ways (net/profile.ts).
     pub profiles: Profiles,
     compat: String,
@@ -446,7 +444,6 @@ impl OnlineHub {
             profiles: Profiles::default(),
             fake: None,
             fake_lobbies: None,
-            bot_after: None,
             local: None,
             compat,
             lag,
@@ -1578,8 +1575,7 @@ impl OnlineHub {
                 self.open(SessionTarget::Queue, now);
             }
             let party = party.map(|(leader, list)| PartyQueue { leader, list });
-            let mut q = QueueSession::new(modes.clone(), party, self.compat.clone());
-            q.bot_after = self.bot_after;
+            let q = QueueSession::new(modes.clone(), party, self.compat.clone());
             let mut out = Vec::new();
             q.opened(&mut out);
             self.queue = Some(q);
@@ -2376,8 +2372,7 @@ mod tests {
     fn fake_queue() -> OnlineHub {
         use super::super::fake_queue::{FakeCore, FakeOptions};
         let (mut h, _w) = hub();
-        h.fake = Some(FakeCore::new(FakeOptions { start_s: 1.0, vote_no: false, path: None }));
-        h.bot_after = Some(1.0);
+        h.fake = Some(FakeCore::new(FakeOptions { find_s: 1.0, start_s: 1.0, vote_no: false, path: None }));
         h.run(OnlineCmd::Queue { modes: vec![QueueMode::OneVOne] }, &|_| None, 0.0);
         // (the fake core is the queue's session: no service session is opened)
         assert!(h.queue_session && h.client.is_none());

@@ -109,8 +109,6 @@ struct Args {
     queue_fake: Option<mvs_app::online::fake_queue::FakeOptions>,
     /// (dev) `--fake-lobbies`: the custom games list shows this many made-up lobbies.
     fake_lobbies: Option<u32>,
-    /// `--queue-bots <s>`: the wait for bots each queue join asks for.
-    queue_bots: Option<f64>,
     /// `--load-bench`: the loads timed (`mvs_app::load_bench`), then the program leaves.
     load_bench: bool,
     /// `--match-sweep`: every fighter and skin through a custom game's load and first ticks (`mvs_app::match_sweep`).
@@ -247,7 +245,6 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         online_feed: None,
         queue_fake: None,
         fake_lobbies: None,
-        queue_bots: None,
         load_bench: false,
         sweep: None,
         muted: false,
@@ -418,7 +415,9 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--queue-fake" => {
                 a.queue_fake.get_or_insert_with(Default::default);
             }
-            "--queue-bots" => a.queue_bots = Some(secs(it.next(), "--queue-bots")?),
+            "--queue-bots" => {
+                a.queue_fake.get_or_insert_with(Default::default).find_s = secs(it.next(), "--queue-bots")?
+            }
             "--fake-lobbies" => a.fake_lobbies = Some(10),
             "--queue-start" => {
                 a.queue_fake.get_or_insert_with(Default::default).start_s = secs(it.next(), "--queue-start")?
@@ -512,14 +511,16 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             f.vote_no |= get("queueVote") == Some("no");
         }
-        if let Some(v) = get("queueBots").and_then(|v| v.parse::<f64>().ok()) {
-            a.queue_bots = Some(v);
+        if let Some(v) = get("queueBots").and_then(|v| v.parse::<f64>().ok())
+            && let Some(f) = a.queue_fake.as_mut()
+        {
+            f.find_s = v;
         }
     }
     if a.fake_lobbies.is_some() && !a.play {
         return Err("--fake-lobbies: only with --play".to_owned());
     }
-    if (a.queue_fake.is_some() || a.queue_bots.is_some()) && !a.play {
+    if a.queue_fake.is_some() && !a.play {
         return Err(
             "--queue-fake, --queue-bots (or the input script's {\"query\"} line with queue=fake / queueBots): only with --play"
                 .to_owned(),
@@ -569,11 +570,7 @@ fn run(a: Args) -> mvs_app::Result<()> {
     log_panics(&a.shell.data);
     // a player's run: online for the app's life on the release's online.json (below), the data folder's game for
     // join links from its first moment (a link's launcher looks for it while the window opens)
-    let player_run = a.online_config.is_none()
-        && a.play
-        && !a.run.script.active()
-        && a.queue_fake.is_none()
-        && a.queue_bots.is_none();
+    let player_run = a.online_config.is_none() && a.play && !a.run.script.active() && a.queue_fake.is_none();
     // (held to the run's end)
     let _instance = if player_run { mvs_app::online::link::hold_instance(&a.shell.data) } else { None };
     // (before the store opens: its base scope is the tape's first line)
@@ -638,12 +635,11 @@ fn run(a: Args) -> mvs_app::Result<()> {
         shell.net = Some(net);
         shell.online = Some(hub);
     }
-    if a.queue_fake.is_some() || a.queue_bots.is_some() {
+    if a.queue_fake.is_some() {
         // (the fake queue needs no service: a client with no port when there is none)
         let hub = shell.online.get_or_insert_with(|| mvs_app::online::glue::start_offline(&shell.data)).clone();
         let mut h = hub.borrow_mut();
         h.fake = a.queue_fake.clone().map(mvs_app::online::fake_queue::FakeCore::new);
-        h.bot_after = a.queue_bots;
     }
     if a.fake_lobbies.is_some() {
         let hub = shell.online.get_or_insert_with(|| mvs_app::online::glue::start_offline(&shell.data)).clone();

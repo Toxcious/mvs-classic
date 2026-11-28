@@ -226,10 +226,7 @@ pub(crate) struct Ticket {
     /// every queue it waits in (the build's multiqueue): the first to fill takes it out of all. Its first join's
     /// modes, cut to each later member's.
     pub modes: Vec<QueueMode>,
-    /// when its wait for bots is over (the clock's): its first join's time less what that one waited under another
-    /// host
-    pub due: f64,
-    /// when its wait began (the clock's): its first join's time less what that one waited under another host
+    /// when its wait began (the clock's): its first join's time
     pub since: f64,
     /// the largest of its members' round trips to the relay as their joins sent them (queue.join `rtt`, ms); None:
     /// no join sent one

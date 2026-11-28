@@ -173,9 +173,16 @@ fn many_groups_find_their_matches_at_once() {
     let more: Vec<Player> = (8..10).map(|n| r.player(n)).collect();
     r.join(&more[0], "2v2", None);
     r.join(&more[1], "2v2", None);
-    assert!(found_of(&more[0]).is_none(), "2v2 waits for four or its bots");
-    r.advance(60_000.0);
-    assert!(found_of(&more[0]).is_some() && found_of(&more[0]) == found_of(&more[1]), "the bot fill as before");
+    assert!(found_of(&more[0]).is_none(), "2v2 waits for four humans");
+    r.advance(600_000.0);
+    assert!(found_of(&more[0]).is_none(), "and never fills with bots, however long it waits");
+    let rest: Vec<Player> = (10..12).map(|n| r.player(n)).collect();
+    r.join(&rest[0], "2v2", None);
+    assert!(found_of(&more[0]).is_none(), "three humans are still short of four");
+    r.join(&rest[1], "2v2", None);
+    let id = found_of(&more[0]).expect("four humans are found");
+    assert!([&more[1], &rest[0], &rest[1]].iter().all(|p| found_of(p).as_deref() == Some(id.as_str())));
+    assert!(more[0].of("queue.found")[0]["players"].as_array().is_some_and(|ps| ps.iter().all(|p| p["bot"] != true)));
     assert!(!r.core.ended());
 }
 
@@ -258,7 +265,7 @@ fn tickets_pair_by_distance() {
     assert!(found_of(&a).is_some() && found_of(&a) == found_of(&c), "35 ms within the 40 ms of 1 s");
     assert!(found_of(&b).is_none());
 
-    // far apart: any with any from 20 s, before the bots' 60 s
+    // far apart: any with any from 20 s
     let mut r = Run::open();
     let (a, b) = (r.player(0), r.player(1));
     r.join(&a, "1v1", Some(10.0));
@@ -276,17 +283,15 @@ fn tickets_pair_by_distance() {
     r.join(&b, "1v1", None);
     assert!(found_of(&a).is_some() && found_of(&a) == found_of(&b));
 
-    // the bot fill: a lone ticket's wait (botAfter 3 s) as before
+    // no bot fill: a lone ticket waits on long past the old bot wait, and a second human takes it at once
     let mut r = Run::open();
-    let a = r.player(0);
-    r.send(
-        &a,
-        &json!({ "t": "queue.join", "modes": ["1v1"], "character": "", "skin": "", "compat": "c1", "rtt": 10, "botAfter": 3 }),
-    );
-    r.advance(2_750.0);
-    assert!(found_of(&a).is_none());
-    r.advance(250.0);
-    assert!(found_of(&a).is_some(), "bots at 3 s");
+    let (a, b) = (r.player(0), r.player(1));
+    r.join(&a, "1v1", Some(10.0));
+    r.advance(600_000.0);
+    assert!(found_of(&a).is_none(), "a lone queuer is never filled with a bot");
+    assert_eq!(a.of("queue.state").last().map(|m| m["on"].clone()), Some(json!(true)), "still searching");
+    r.join(&b, "1v1", Some(10.0));
+    assert!(found_of(&a).is_some() && found_of(&a) == found_of(&b));
 
     // a party's ticket goes by its slowest member
     let mut r = Run::open();
@@ -313,7 +318,7 @@ fn no_room_holds_the_tickets() {
     r.join(&a, "1v1", None);
     r.join(&b, "1v1", None);
     r.advance(61_000.0);
-    assert!(found_of(&a).is_none(), "no match while there is no room, not even the bots'");
+    assert!(found_of(&a).is_none(), "no match while there is no room, ");
     assert_eq!(a.of("queue.state").last().map(|m| m["on"].clone()), Some(json!(true)), "still searching");
     r.seen.full.store(false, Ordering::Relaxed);
     r.advance(250.0);
@@ -424,16 +429,15 @@ fn a_queue_lobby_still_ends_with_its_host() {
     assert!(r.core.ended());
 }
 
-/// queue.join `waited` (time queued under another host) means nothing to the open queue: the bot wait is its own.
+/// An old game's queue.join still sends `botAfter` and `waited`: both mean nothing, a lone queuer is not filled.
 #[test]
-fn the_open_queue_ignores_waited() {
+fn an_old_games_bot_wait_is_ignored() {
     let mut r = Run::open();
     let a = r.player(0);
-    let join =
-        json!({ "t": "queue.join", "modes": ["1v1"], "character": "", "skin": "", "compat": "c1", "waited": 59000 });
+    let join = json!({ "t": "queue.join", "modes": ["1v1"], "character": "", "skin": "", "compat": "c1", "waited": 59000, "botAfter": 3 });
     r.send(&a, &join);
     r.advance(1_000.0);
     assert!(found_of(&a).is_none());
-    r.advance(59_000.0);
-    assert!(found_of(&a).is_some(), "bots at its own 60 s");
+    r.advance(600_000.0);
+    assert!(found_of(&a).is_none(), "no bots, whatever the join asked");
 }

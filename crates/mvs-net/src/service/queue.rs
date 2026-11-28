@@ -42,7 +42,7 @@ use serde_json::Value;
 use mvs_host::SessionKind;
 use mvs_protocol::messages::QueueWhy;
 use mvs_protocol::online::{PARTY_MAX, QueueMode, compat_of};
-use mvs_protocol::queue_rules::{QUEUE_MODES, bot_after_s, queue_size};
+use mvs_protocol::queue_rules::{QUEUE_MODES, queue_size};
 use mvs_protocol::relay_wire::Listed;
 
 use crate::backend::{Answer, Ask, BackendKind, FoundLobby, LobbyChange};
@@ -55,12 +55,9 @@ use crate::service::{NetService, SEARCH_EVERY_MS, SEARCH_LIMIT, lock, queue_buck
 
 /// An away queue session (a member of another queuer's lobby) goes home, searching on without that lobby and its
 /// owner, when the owner's core has not answered its replayed join with queue.state on within QUEUE_STATE_WAIT_MS of
-/// the owner's first message, or has sent no queue.found QUEUE_FOUND_GRACE_MS after this player's own bot wait
-/// (queue.join botAfter) is over (and that long after the link at least): a core that holds its members without a
-/// match. Its next core fills bots at once (the join's `waited` is past the wait). Unverified: the port's own
-/// margins.
+/// the owner's first message. A core that answered holds its members until a match is found or they cancel: a queue
+/// never fills with bots, so there is no time after which a match is due. Unverified: the port's own margin.
 const QUEUE_STATE_WAIT_MS: f64 = 10000.0;
-const QUEUE_FOUND_GRACE_MS: f64 = 15000.0;
 
 /// The host core's queue.state whys that take a party's ticket out: the party's search ends there (the other side's
 /// too, told over the party), it does not search on.
@@ -105,9 +102,8 @@ struct Away {
     modes: Vec<QueueMode>,
     /// The owner's core has sent its first message: the link stands, the hello and the join are replayed.
     ready: bool,
-    /// The watchdog's waits for the owner's core (QUEUE_STATE_WAIT_MS, QUEUE_FOUND_GRACE_MS).
+    /// The watchdog's wait for the owner's core (QUEUE_STATE_WAIT_MS).
     state_wait: Option<TimerId>,
-    found_wait: Option<TimerId>,
 }
 
 enum PlaceKind {
@@ -137,9 +133,8 @@ impl Place {
 enum QueueDue {
     /// SEARCH_EVERY_MS: a search at home, a follow told again.
     Beat,
-    /// The watchdog of an away place: no queue.state on, no queue.found by the wait.
+    /// The watchdog of an away place: no queue.state on.
     StateWait(u64),
-    FoundWait(u64),
 }
 
 /// A backend call in flight, and the step it goes on to.
@@ -363,16 +358,12 @@ impl QueueSession {
         self.party_ids().first().is_some_and(|x| x == self.me())
     }
 
-    fn bot_wait_ms(&self) -> f64 {
-        bot_after_s(self.join_v.get("botAfter").unwrap_or(&Value::Null)) * 1000.0
-    }
-
     fn compat(&self) -> String {
         compat_of(self.join_v.get("compat").unwrap_or(&Value::Null))
     }
 
-    /// The kept join for the place: away, its lobby's mode alone; with the time searched so far.
-    fn join_text(&self, svc: &NetService) -> String {
+    /// The kept join for the place: away, its lobby's mode alone.
+    fn join_text(&self) -> String {
         let modes = match self.away() {
             Some(a) => a.modes.clone(),
             None => self.modes(),
@@ -380,18 +371,6 @@ impl QueueSession {
         let mut m = self.join.clone().unwrap_or_default();
         m.insert("t".into(), Json::Str("queue.join".into()));
         m.insert("modes".into(), Json::Arr(modes.iter().map(|x| Json::Str(x.id().into())).collect()));
-        // (Math.round: half up)
-        let waited = ((svc.wall() - self.at) + 0.5).floor().max(0.0);
-        let waited = serde_json::Number::from_f64(waited).map_or(Json::Null, |n| {
-            // (an integral value written as JavaScript writes it, without ".0")
-            if waited.fract() == 0.0 && waited.abs() < 9.007_199_254_740_992e15 {
-                #[allow(clippy::cast_possible_truncation)]
-                Json::Num(serde_json::Number::from(waited as i64))
-            } else {
-                Json::Num(n)
-            }
-        });
-        m.insert("waited".into(), waited);
         serde_json::to_string(&m).unwrap_or_default()
     }
 
@@ -467,7 +446,7 @@ impl QueueSession {
             if let Some(p) = &mut self.place {
                 p.quiet.state = told;
             }
-            let text = self.join_text(svc);
+            let text = self.join_text();
             self.send_place(svc, pn, &text, now);
         }
     }
@@ -523,7 +502,7 @@ impl QueueSession {
         if self.away().is_some_and(|a| !a.ready) {
             return;
         }
-        let text = if t == "queue.join" && self.away().is_some() { self.join_text(svc) } else { text.to_string() };
+        let text = if t == "queue.join" && self.away().is_some() { self.join_text() } else { text.to_string() };
         self.send_place(svc, pn, &text, now);
     }
 
@@ -536,7 +515,7 @@ impl QueueSession {
             if let Some(a) = self.away_mut() {
                 a.ready = true;
             }
-            self.watch_away(svc, pn, now);
+            self.watch_away(pn, now);
             self.replay(svc, pn, now);
             if !self.is_place(pn) {
                 return;
@@ -618,24 +597,21 @@ impl QueueSession {
         svc.post(self.base.page, crate::service::api::NetEvent::Msg(text.to_string()));
     }
 
-    // From the owner's first message: its core answers the replayed join (QUEUE_STATE_WAIT_MS) and finds a match by
-    // this player's own bot wait (QUEUE_FOUND_GRACE_MS), or the session goes home without that lobby and its owner.
-    fn watch_away(&mut self, svc: &NetService, pn: u64, now: f64) {
+    // From the owner's first message: its core answers the replayed join (QUEUE_STATE_WAIT_MS), or the session goes
+    // home without that lobby and its owner.
+    fn watch_away(&mut self, pn: u64, now: f64) {
         if self.join.is_none() || !self.searching {
             return;
         }
-        let due = self.at + self.bot_wait_ms() + QUEUE_FOUND_GRACE_MS - svc.wall();
         let s = self.timers.after(now, QUEUE_STATE_WAIT_MS, QueueDue::StateWait(pn));
-        let f = self.timers.after(now, QUEUE_FOUND_GRACE_MS.max(due), QueueDue::FoundWait(pn));
         if let Some(a) = self.away_mut() {
             a.state_wait = Some(s);
-            a.found_wait = Some(f);
         }
     }
 
     fn unwatch(&mut self) {
         let Some(a) = self.away_mut() else { return };
-        let ids: Vec<TimerId> = a.state_wait.take().into_iter().chain(a.found_wait.take()).collect();
+        let ids: Vec<TimerId> = a.state_wait.take().into_iter().collect();
         for t in ids {
             self.timers.cancel(t);
         }
@@ -648,7 +624,6 @@ impl QueueSession {
         }
         if let Some(a) = self.away_mut() {
             a.state_wait = None;
-            a.found_wait = None;
         }
         if let Some(owner) = self.away().map(|a| a.g.owner.clone()) {
             self.refused_owners.insert(owner);
@@ -699,18 +674,10 @@ impl QueueSession {
         self.after_home(svc, now);
     }
 
-    fn can_merge(&self, svc: &NetService, pn: u64) -> bool {
-        // (once the player's own wait is over its core fills bots: no move into another lobby then, so a lobby that
-        // never answers cannot keep it from its bots)
-        let waited = svc.wall() - self.at >= self.bot_wait_ms();
+    fn can_merge(&self, pn: u64) -> bool {
         // (a party's member in the leader's own lobby is no other player: the party moves on together)
         let Some(h) = self.home().filter(|_| self.is_place(pn)) else { return false };
-        !self.base.closed
-            && self.searching
-            && !self.found
-            && !waited
-            && !self.follower()
-            && !h.h.has_guests(&self.party_ids())
+        !self.base.closed && self.searching && !self.found && !self.follower() && !h.h.has_guests(&self.party_ids())
     }
 
     // one search of each mode's bucket for an older lobby with a free place; then the own lobbies that are missing
@@ -719,7 +686,7 @@ impl QueueSession {
             return;
         }
         self.looking = true;
-        if self.can_merge(svc, pn) && !self.compat().is_empty() {
+        if self.can_merge(pn) && !self.compat().is_empty() {
             let modes = self.modes();
             return self.merge_modes(svc, pn, modes, now);
         }
@@ -761,7 +728,7 @@ impl QueueSession {
         list: &[FoundLobby],
         now: f64,
     ) {
-        if !self.can_merge(svc, pn) {
+        if !self.can_merge(pn) {
             return self.search_done(svc, pn, now);
         }
         // (a party moves only into a lobby with a place for each of its players)
@@ -806,7 +773,7 @@ impl QueueSession {
                 return;
             }
             svc.log(&format!("queue: join {} the backend is off", l.id));
-            if !self.can_merge(svc, pn) {
+            if !self.can_merge(pn) {
                 return self.search_done(svc, pn, now);
             }
         }
@@ -833,7 +800,7 @@ impl QueueSession {
             }
             Ok(Answer::Joined { owner, members, .. }) => {
                 // (a member came to its own lobby meanwhile, or the search ended: it stays)
-                if !self.can_merge(svc, pn) || owner.is_empty() || owner == self.me() {
+                if !self.can_merge(pn) || owner.is_empty() || owner == self.me() {
                     self.leave_lobby(svc, &l.id);
                     false
                 } else {
@@ -850,7 +817,7 @@ impl QueueSession {
         if moved {
             return self.search_done(svc, pn, now);
         }
-        if !self.can_merge(svc, pn) {
+        if !self.can_merge(pn) {
             return self.search_done(svc, pn, now);
         }
         self.try_older(svc, pn, mode, older, rest, now);
@@ -869,7 +836,7 @@ impl QueueSession {
         self.pn += 1;
         let quiet = Quiet { server: true, welcome: !self.hello.is_empty(), state: false };
         let g = Guesting::new(svc, &self.base, lobby, owner, owner, members, now);
-        let away = Away { g, modes, ready: false, state_wait: None, found_wait: None };
+        let away = Away { g, modes, ready: false, state_wait: None };
         self.place = Some(Place { pn: self.pn, kind: PlaceKind::Away(Box::new(away)), quiet });
     }
 
@@ -1363,7 +1330,6 @@ impl QueueSession {
                 self.tell_follow(None);
             }
             QueueDue::StateWait(pn) => self.held(svc, pn, "no queue.state", now),
-            QueueDue::FoundWait(pn) => self.held(svc, pn, "no queue.found by the wait", now),
         }
     }
 

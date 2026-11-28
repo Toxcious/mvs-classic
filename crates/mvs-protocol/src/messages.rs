@@ -90,8 +90,7 @@ pub enum ClientMessage {
         maps: Option<Vec<String>>,
     },
     /// `draw`: a random whole number in [0, 2^32) the game draws for each join; the core combines every human's into
-    /// the found match's draws. `waited`: ms this player has queued already under another host (the bot wait counts
-    /// from then). `party`: the sender queues with its party. `rtt`: the game's smallest round trip to the relay (ms),
+    /// the found match's draws. `party`: the sender queues with its party. `rtt`: the game's smallest round trip to the relay (ms),
     /// which the relay's queue core pairs by (queue_rules::rtt_band); None: matched with anyone.
     #[serde(rename = "queue.join")]
     QueueJoin {
@@ -99,14 +98,10 @@ pub enum ClientMessage {
         character: String,
         skin: String,
         compat: String,
-        #[serde(rename = "botAfter", default, skip_serializing_if = "Option::is_none")]
-        bot_after: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         loadout: Option<NetLoadout>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         draw: Option<u32>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        waited: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         party: Option<QueueParty>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

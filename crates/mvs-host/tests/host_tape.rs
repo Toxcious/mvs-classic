@@ -473,10 +473,37 @@ fn run_host(h: &Value, away_back: bool) -> HostRun {
     run
 }
 
-/// The tape's hosts whose lobby the port's Versus answers otherwise than the oracle's styles: the host's index, its
-/// first event the port answers otherwise (an input), and why.
-const VERSUS_DEPARTS: [(u64, usize, &str); 1] =
-    [(3, 23, "its 2v2 lobby of 2 + 1 is refused (Teams are unbalanced): Versus starts it as a 2v1")];
+/// Why a host of the tape departs at the input where the oracle's queue filled a group with bots (the user's decision
+/// of 2026-11-26: a queue never fills with bots, the group waits for humans).
+const BOT_FILL: &str = "the oracle's queue fills its group with bots after the wait; the port's waits for humans";
+
+/// The tape's hosts the port answers otherwise than the oracle: the host's index, its first event the port answers
+/// otherwise (an input), and why. The oracle's tape is not rerecorded for either reason below.
+const VERSUS_DEPARTS: [(u64, usize, &str); 23] = [
+    (3, 23, "its 2v2 lobby of 2 + 1 is refused (Teams are unbalanced): Versus starts it as a 2v1"),
+    (33, 49, "its 2v2 queue match's set-up wins at 4 ring-outs, the tape's at 3"),
+    (17, 67, BOT_FILL),
+    (18, 24, BOT_FILL),
+    (22, 15, BOT_FILL),
+    (27, 53, BOT_FILL),
+    (29, 53, BOT_FILL),
+    (32, 7, BOT_FILL),
+    (34, 13, BOT_FILL),
+    (36, 89, BOT_FILL),
+    (37, 12, BOT_FILL),
+    (38, 12, BOT_FILL),
+    (39, 12, BOT_FILL),
+    (40, 12, BOT_FILL),
+    (41, 12, BOT_FILL),
+    (42, 13, BOT_FILL),
+    (43, 13, BOT_FILL),
+    (44, 13, BOT_FILL),
+    (45, 13, BOT_FILL),
+    (46, 13, BOT_FILL),
+    (47, 13, BOT_FILL),
+    (48, 7, BOT_FILL),
+    (56, 145, BOT_FILL),
+];
 
 /// A host of the tape as replayed: one of VERSUS_DEPARTS up to its departing input, the rest whole.
 fn up_to_departure(h: &Value) -> Value {
@@ -510,7 +537,7 @@ fn the_core_replays_the_ts_tape() {
         diffs.extend(r.diffs);
     }
     eprintln!(
-        "host_tape: {equal_hosts} / {} hosts equal ({} up to where the port's Versus answers otherwise), \
+        "host_tape: {equal_hosts} / {} hosts equal ({} up to where the port answers otherwise), \
          {equal_events} / {events} events, {equal_groups} / {groups} inputs",
         hosts.len(),
         VERSUS_DEPARTS.len()

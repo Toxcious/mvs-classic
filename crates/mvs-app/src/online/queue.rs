@@ -87,8 +87,6 @@ pub struct QueueSession {
     /// (the port's) the search ended while no screen was up: the main menu's note.
     pub ended: Option<KickNote>,
     pub party: Option<PartyQueue>,
-    /// ?queueBots: the wait for bots the game asks for.
-    pub bot_after: Option<f64>,
     /// This game's loadout for a character, sent with the join.
     pub loadout: Option<NetLoadout>,
     /// This game's compatibility id, sent with each join.
@@ -144,7 +142,6 @@ impl QueueSession {
             left: KickNote::Left,
             ended: None,
             party,
-            bot_after: None,
             loadout: None,
             compat,
             cancelling: false,
@@ -197,11 +194,9 @@ impl QueueSession {
             character: m.character,
             skin: m.skin,
             compat: self.compat.clone(),
-            bot_after: self.bot_after,
             loadout: self.loadout.clone(),
             // this game's share of the found match's random draws (the host core combines every human's)
             draw: Some(fresh_draw()),
-            waited: None,
             party: self.party.as_ref().map(|p| p.list.clone()),
             // (the net service puts in the relay's round trip: the game does not know it)
             rtt: None,
