@@ -37,6 +37,8 @@ static const float PI = 3.14159265;
 static const float3 LUM = float3(0.3, 0.59, 0.11);
 // Henyey-Greenstein's asymmetry of the haze: a little forward scattering, so a beam toward the camera reads brighter.
 static const float HAZE_G = 0.35;
+// How far before the sky depth the sky starts to take over (cm): `weather_sun.hlsl`'s SKY_RAMP.
+static const float SKY_RAMP = 4000;
 
 bool FighterAt(float2 px) {
     float sz = SceneDepthTex.Load(int3(px, 0));
@@ -123,18 +125,22 @@ float4 House(ScreenIn i) : SV_Target {
     float3 seen = SceneColor(uv);
     float d = SceneDepth(px);
     float3 raw = SceneNormalTex.Load(int3(px, 0)).rgb;
-    bool sky = !INDOOR && dot(raw, raw) < 1e-4 && d > SKY_DEPTH;
+    // (how much of the sky the pixel is: a ramp up to the sky depth, as `weather_sun.hlsl`'s SkyAt, so far unlit
+    // scenery near that depth does not flip between the two looks as the camera moves)
+    float sky = !INDOOR && dot(raw, raw) < 1e-4 ? saturate((d - (SKY_DEPTH - SKY_RAMP)) / SKY_RAMP) : 0;
     float lum = dot(seen, LUM);
     float3 A = Params[0].rgb;
     float3 B = Params[1].rgb;
     float strobe = Params[1].w;
     float3 ray = ViewRay(uv);
-    float3 col;
-    if (sky) {
+    float3 col = seen;
+    float3 skyCol = seen;
+    if (sky > 0) {
         // A violet black, darker overhead; the sky's own shapes kept faintly.
         float h = saturate((ray.z + 0.05) / 0.4);
-        col = lerp(float3(0.028, 0.008, 0.05), float3(0.004, 0.002, 0.012), h) + seen * float3(0.025, 0.02, 0.04);
-    } else {
+        skyCol = lerp(float3(0.028, 0.008, 0.05), float3(0.004, 0.002, 0.012), h) + seen * float3(0.025, 0.02, 0.04);
+    }
+    if (sky < 1) {
         float3 P = SceneWorld(px, uv);
         float3 n = SceneNormal(px);
         bool fighter = FighterAt(px);
@@ -164,6 +170,7 @@ float4 House(ScreenIn i) : SV_Target {
         // The strobe lights the room white.
         col += strobe * (albedo * 2.4 + seen * 0.3);
     }
+    col = lerp(col, skyCol, sky);
     // The haze: a faint glow of the palette everywhere, more up high, breathing with the beat.
     float hz = Fbm(uv * float2(2.6, 1.7) + float2(Time * 0.03, -Time * 0.017) + SEED * 7, 3);
     col += lerp(A, B, hz) * hz * (0.01 + 0.018 * PULSE) * HAZE * (0.5 + 0.5 * (1 - uv.y));

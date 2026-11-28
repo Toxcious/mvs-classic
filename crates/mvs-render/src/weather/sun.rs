@@ -95,7 +95,9 @@ const NO_SKY: f32 = 1.0e9;
 /// A stage's places for the three looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Place {
-    /// Where its sky starts (cm along the view; the G-buffer is unwritten there and past it).
+    /// Where its sky starts (cm along the view; the G-buffer is unwritten there and past it). The looks take the sky
+    /// over by degrees in the 40 m before it (`look/weather_sun.hlsl` SKY_RAMP), so unlit scenery near it does not
+    /// flip between the sky's look and the scenery's as the camera moves.
     sky: f32,
     /// The sun's place on the screen (uv) for Sunny and for Sunset, the moon's for Night.
     sun: [f32; 2],

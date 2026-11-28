@@ -40,13 +40,23 @@ float Aspect() {
     return Screen.x / Screen.y;
 }
 
-// Sky: nothing in the G-buffer and past the stage's sky depth (Params[3].x: a painted backdrop is unlit and far too,
-// so each stage says where its sky starts; 1e9 = none). The raw texture is read: SceneNormal makes an unwritten
-// texel (-1, -1, -1), not 0.
+// How far before the stage's sky depth the sky starts to take over (cm): a ramp, not a step, so an unlit far piece
+// of scenery near that depth (a far hill, a painted cloud card) turns to sky by degrees as the camera's dolly moves it
+// rather than flipping between the sky's look and the scenery's from one frame to the next. The same ramp is in
+// `weather_rave.hlsl` and `weather/share.rs`.
+// Unverified: the width set on frame pairs of every stage (the port's own look).
+static const float SKY_RAMP = 4000;
+
+// How much of the sky (0..1) a pixel is: nothing in the G-buffer, by its depth up to the stage's sky depth
+// (Params[3].x: a painted backdrop is unlit and far too, so each stage says where its sky starts; 1e9 = none). The raw
+// texture is read: SceneNormal makes an unwritten texel (-1, -1, -1), not 0.
 float SkyAt(float2 uv) {
     int2 px = clamp(int2(uv * Screen.xy), int2(0, 0), int2(Screen.xy) - 1);
     float3 raw = SceneNormalTex.Load(int3(px, 0)).rgb;
-    return (!INDOOR && dot(raw, raw) < 1e-4 && SceneDepth(px) > Params[3].x) ? 1 : 0;
+    if (INDOOR || dot(raw, raw) >= 1e-4) {
+        return 0;
+    }
+    return saturate((SceneDepth(px) - (Params[3].x - SKY_RAMP)) / SKY_RAMP);
 }
 
 // The unit view ray (translated world) through uv.
@@ -382,15 +392,13 @@ float3 Meteor(float2 uv) {
 }
 
 // A stage that is already night under Sunny or Sunset (Params[4]): its sky turns a day blue by height (x), its
-// world is lifted toward the day (y: its darks raised, its lights kept).
+// world is lifted toward the day (y: its darks raised, its lights kept); `isSky` blends the two.
 float3 Daylit(float3 c, float isSky, float3 ray) {
     float l = dot(c, LUM);
-    if (isSky > 0) {
-        float h = saturate((ray.z + 0.04) / 0.35);
-        float3 day = lerp(float3(0.75, 0.86, 1.0), float3(0.22, 0.45, 0.95), h);
-        return lerp(c, day * (0.85 + 0.3 * saturate(l / 0.3)), Params[4].x);
-    }
-    return c * lerp(Params[4].y, 1, smoothstep(0.0, 0.9, l));
+    float h = saturate((ray.z + 0.04) / 0.35);
+    float3 day = lerp(float3(0.75, 0.86, 1.0), float3(0.22, 0.45, 0.95), h);
+    float3 sky = lerp(c, day * (0.85 + 0.3 * saturate(l / 0.3)), Params[4].x);
+    return lerp(c * lerp(Params[4].y, 1, smoothstep(0.0, 0.9, l)), sky, isSky);
 }
 
 // The pass's end: the weather's colour over the scene's by the frame's fade.
@@ -430,13 +438,16 @@ float4 Sunny(ScreenIn i) : SV_Target {
 
     float2 dv = (uv - sunUV) * float2(Aspect(), 1);
     float sd = length(dv);
+    // (the sky's look and the scenery's, each made where any of it shows, blended by how much sky the pixel is)
+    float3 skyCol = col;
     if (isSky > 0) {
         // A warmer, deeper sky; the sun, its halo and its veils of light.
-        col = lerp(col, col * float3(1.05, 0.98, 0.9), 0.5);
-        float3 disc = SunDisc(col, sd, Params[0].z, float3(1.0, 0.96, 0.88), float3(1.0, 0.6, 0.25) * 2.0, SUNNY_COL,
-            float2(4.0, 0.9));
-        col = lerp(col, disc, Params[0].w);
-    } else {
+        skyCol = lerp(col, col * float3(1.05, 0.98, 0.9), 0.5);
+        float3 disc = SunDisc(skyCol, sd, Params[0].z, float3(1.0, 0.96, 0.88), float3(1.0, 0.6, 0.25) * 2.0,
+            SUNNY_COL, float2(4.0, 0.9));
+        skyCol = lerp(skyCol, disc, Params[0].w);
+    }
+    if (isSky < 1) {
         float3 n = SceneNormal(px);
         float3 P = SceneWorld(px, uv);
         // Cloud shadows: a drifting cover thrown along the sun's way onto everything, softer on the fighters' plane.
@@ -455,6 +466,7 @@ float4 Sunny(ScreenIn i) : SV_Target {
         float far = saturate((d - 9000) / 20000);
         col = lerp(col, col * float3(1.12, 0.98, 0.8) + float3(0.05, 0.03, 0.0), far * 0.6 * share);
     }
+    col = lerp(col, skyCol, isSky);
 
     // Light shafts in the air, by how much air lies in front of the scene; where no sky shows (a cave, a hall), soft
     // beams from the light's side as if through openings.
@@ -504,18 +516,21 @@ float4 Sunset(ScreenIn i) : SV_Target {
     float lum = dot(col, LUM);
     float sd = length((uv - sunUV) * float2(Aspect(), 1));
 
+    // (the sky's look and the scenery's, each made where any of it shows, blended by how much sky the pixel is)
+    float3 skyCol = col;
     if (isSky > 0) {
         // The gradient, the stage's sky kept as detail; the glow and the disc, low and large.
         float detail = saturate(lum / 0.8);
         float3 grad = SunsetSky(ray, sd);
-        col = lerp(col, grad * (0.7 + 0.35 * detail), Params[2].z);
+        skyCol = lerp(col, grad * (0.7 + 0.35 * detail), Params[2].z);
         // (a painted backdrop's figures stay, lit by the low sun)
-        col = lerp(col, seen * grad * 1.05, Params[4].w);
+        skyCol = lerp(skyCol, seen * grad * 1.05, Params[4].w);
         // (a big low sun: a warm white core, a golden limb, soft peach veils)
-        float3 disc = SunDisc(col, sd, Params[0].z, float3(1.0, 0.88, 0.66), float3(1.0, 0.5, 0.2) * 1.7, SUNSET_COL,
-            float2(2.0, 0.75));
-        col = lerp(col, disc, Params[0].w);
-    } else {
+        float3 disc = SunDisc(skyCol, sd, Params[0].z, float3(1.0, 0.88, 0.66), float3(1.0, 0.5, 0.2) * 1.7,
+            SUNSET_COL, float2(2.0, 0.75));
+        skyCol = lerp(skyCol, disc, Params[0].w);
+    }
+    if (isSky < 1) {
         float3 n = SceneNormal(px);
         float3 P = SceneWorld(px, uv);
         // Strong greens behind the fighters (foliage, grass) go a deep olive in the low light, so no leaf stays a
@@ -537,6 +552,7 @@ float4 Sunset(ScreenIn i) : SV_Target {
         float3 haze = lerp(float3(0.86, 0.5, 0.56), float3(1.12, 0.66, 0.38), exp(-sd * 2));
         col = lerp(col, haze * (0.3 + 0.8 * lum), far * Params[1].z * share);
     }
+    col = lerp(col, skyCol, isSky);
     float l2 = dot(col, LUM);
     col = max(l2 + (col - l2) * Params[2].w, 0);
 
@@ -571,25 +587,28 @@ float4 Night(ScreenIn i) : SV_Target {
     float3 seen = SceneColor(uv);
     float lum = dot(seen, LUM);
     float md = length((uv - moonUV) * float2(Aspect(), 1));
-    float3 col;
+    float3 col = seen;
 
+    // (the sky's look and the scenery's, each made where any of it shows, blended by how much sky the pixel is)
+    float3 skyCol = seen;
     if (isSky > 0) {
         // A deep blue gradient by height over the horizon, the stage's clouds faintly moonlit, stars, now and then a
         // shooting star, the moon with faint maria and a soft halo.
         float h = saturate((ray.z + 0.04) / 0.3);
         float3 sky = lerp(float3(0.035, 0.055, 0.12), float3(0.006, 0.011, 0.035), smoothstep(0, 1, h));
-        col = sky + float3(0.5, 0.6, 0.8) * saturate(lum - 0.45) * 0.12;
+        skyCol = sky + float3(0.5, 0.6, 0.8) * saturate(lum - 0.45) * 0.12;
         // (a painted backdrop's figures stay, moonlit; the stars show less over them)
-        col = lerp(col, seen * float3(0.3, 0.38, 0.62), Params[4].w);
-        col += Stars(ray) * (1 - smoothstep(0.2, 0.05, md)) * (1 - 0.7 * Params[4].w);
-        col += Meteor(uv);
+        skyCol = lerp(skyCol, seen * float3(0.3, 0.38, 0.62), Params[4].w);
+        skyCol += Stars(ray) * (1 - smoothstep(0.2, 0.05, md)) * (1 - 0.7 * Params[4].w);
+        skyCol += Meteor(uv);
         float r = Params[0].z;
         float disc = smoothstep(r, r * 0.9, md);
         float2 mq = (uv - moonUV) * float2(Aspect(), 1) / r;
         float maria = Fbm(mq * 2.2 + 3.7, 3);
-        col = lerp(col, MOON_COL * 2.6 * (0.78 + 0.3 * maria), disc * Params[0].w);
-        col += MOON_COL * (0.22 * exp(-md * 14) + 0.06 * exp(-md * 3.5)) * Params[0].w;
-    } else {
+        skyCol = lerp(skyCol, MOON_COL * 2.6 * (0.78 + 0.3 * maria), disc * Params[0].w);
+        skyCol += MOON_COL * (0.22 * exp(-md * 14) + 0.06 * exp(-md * 3.5)) * Params[0].w;
+    }
+    if (isSky < 1) {
         float3 n = SceneNormal(px);
         float3 P = SceneWorld(px, uv);
         // The fighters' plane keeps more of its brightness than the world behind. Its edge runs soft over a long
@@ -626,6 +645,7 @@ float4 Night(ScreenIn i) : SV_Target {
         // The moon's glow over the scenery near it.
         col += MOON_COL * 0.03 * exp(-md * 5) * Params[0].w;
     }
+    col = lerp(col, skyCol, isSky);
 
     col += Fireflies(ray, d) * (INDOOR ? 0.3 : 0.8);
     return Faded(seen, col);

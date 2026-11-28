@@ -13,9 +13,9 @@ use crate::gpu::{BufDesc, BufKind, Buffer, Gpu, TexDesc, TexKind, TexViews, Text
 use crate::lighting::compile;
 use crate::renderer::Frame;
 
-/// The count's compute shader: one group of 256 threads, four spots each. A spot sees the sky where the look's
-/// `SkyAt` does: nothing in the G-buffer there and the depth past the stage's sky depth. A quarter of the spots
-/// seeing the sky is a whole share.
+/// The count's compute shader: one group of 256 threads, four spots each. A spot sees as much of the sky as the
+/// look's `SkyAt` says: nothing in the G-buffer there, by the depth's ramp up to the stage's sky depth. A quarter of
+/// the spots seeing the sky is a whole share.
 pub(crate) const SOURCE: &str = r"
 cbuffer Share : register(b0) {
     // Width and height of the scene targets; the device-Z-to-depth terms (the looks' TimeDepth.yz); the stage's sky
@@ -41,12 +41,13 @@ void Main(uint i : SV_GroupIndex) {
             float3 raw = SceneNormalTex.Load(int3(px, 0)).rgb;
             float z = SceneDepthTex.Load(int3(px, 0));
             float d = z <= 0 ? 1e9 : Depth.z / (z - Depth.y);
-            n += (dot(raw, raw) < 1e-4 && d > Sky.x) ? 1 : 0;
+            // (the looks' ramp up to the sky depth, in 64ths: `weather_sun.hlsl` SkyAt, SKY_RAMP 4000 cm)
+            n += dot(raw, raw) < 1e-4 ? uint(saturate((d - (Sky.x - 4000)) / 4000) * 64 + 0.5) : 0;
         }
     }
     InterlockedAdd(Seen, n);
     GroupMemoryBarrierWithGroupSync();
-    if (i == 0) Share[uint2(0, 0)] = saturate(Seen / (256.0 * SPOTS * 0.25));
+    if (i == 0) Share[uint2(0, 0)] = saturate(Seen / (256.0 * SPOTS * 0.25 * 64));
 }";
 
 /// The count's shader, its parameters and the 1x1 texture it writes.
