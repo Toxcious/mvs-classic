@@ -134,6 +134,10 @@ fn result_of(h: &Header) -> ReplayResult {
     if !h.ended {
         return ReplayResult::Unfinished;
     }
+    // (a Waves run has one player: cleared it is won, rung out it is lost, never a draw)
+    if h.kind == ReplayKind::Waves {
+        return if h.winners.contains(&h.me) { ReplayResult::Won } else { ReplayResult::Lost };
+    }
     let Some(&first) = h.winners.first() else { return ReplayResult::Draw };
     if h.kind == ReplayKind::Watch {
         return ReplayResult::Watched { winner: h.names.get(first).cloned().unwrap_or_default() };
@@ -442,6 +446,14 @@ mod tests {
         h.kind = ReplayKind::Watch;
         h.winners = vec![1];
         assert_eq!(row_of(p, &h).result, ReplayResult::Watched { winner: "b".into() });
+        // (a Waves run: cleared, rung out, left)
+        h.kind = ReplayKind::Waves;
+        h.winners = vec![h.me];
+        assert_eq!(row_of(p, &h).result, ReplayResult::Won);
+        h.winners.clear();
+        assert_eq!(row_of(p, &h).result, ReplayResult::Lost);
+        h.ended = false;
+        assert_eq!(row_of(p, &h).result, ReplayResult::Unfinished);
     }
 
     #[test]

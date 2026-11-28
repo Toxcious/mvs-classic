@@ -247,8 +247,13 @@ impl Recorder {
         }
         let mut header = self.header;
         header.ticks = self.ticks;
-        header.ended = world.flow.match_over;
-        header.winners = winners(world);
+        // (a Waves run ends by its own rule, with no match over: cleared is the player's win, rung out no one's)
+        let run = world.waves.as_ref().and_then(|r| r.end);
+        header.ended = world.flow.match_over || run.is_some();
+        header.winners = match run {
+            Some(mvs_sim::modes::waves::WavesEnd::Cleared) => vec![header.me],
+            _ => winners(world),
+        };
         Some(ReplayFile { header, streams: self.streams, events: self.events, hashes: self.hashes })
     }
 
