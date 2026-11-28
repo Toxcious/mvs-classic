@@ -1359,11 +1359,12 @@ impl MatchLoop {
             }
             _ => None,
         };
-        // (the port's own) the KO cam and the play of the match: a custom lobby's options (`highlights`), or
-        // `--ko-cam` / `--play-of-match` in any local match the menus or the command line make; they re-run the
-        // recorder's inputs, so a match recorded alone. Online is the confirmed line's (not yet).
+        // (the port's own) the KO cam and the play of the match: a custom lobby's options (`highlights`: an online
+        // lobby's match.start carries them, a queue's never), or `--ko-cam` / `--play-of-match` in any match the menus
+        // or the command line make (a queue's online match too: the dev flags only); they re-run the recorder's
+        // inputs, so a match recorded alone. Online the keep is the session's confirmed line's (`highlight::net`).
         let shown = match &kind {
-            MatchKind::Custom { .. } => mvs_protocol::online::Highlights {
+            MatchKind::Custom { .. } | MatchKind::Online { .. } => mvs_protocol::online::Highlights {
                 ko_cam: highlights.ko_cam || sh.ko_cam,
                 play: highlights.play || sh.play_of_match,
             },
@@ -1372,12 +1373,11 @@ impl MatchLoop {
             }
             _ => mvs_protocol::online::Highlights::default(),
         };
-        let keep = ((shown.ko_cam || shown.play)
-            && recorder.is_some()
-            && replay.is_none()
-            && online.is_none()
-            && playback.is_none())
-        .then(|| {
+        let kept = (shown.ko_cam || shown.play) && recorder.is_some() && replay.is_none() && playback.is_none();
+        if kept && let Some(o) = &mut online {
+            o.keep_on(shown.play);
+        }
+        let keep = (kept && online.is_none()).then(|| {
             // (`--play-shot`: bots' combos are short, so its pick takes moments of PLAY_SHOT_LEAST damage)
             let mut keep = match o.play_shot {
                 Some(_) => crate::highlight::keep::Keep::with_least(PLAY_SHOT_LEAST),
@@ -2130,7 +2130,14 @@ impl MatchLoop {
             self.phase = Phase::Over;
         }
         self.rumble.frame(dt, &mut sh.devices);
-        // (the port's own) the KO cam at the match's own end, before the results
+        // (the port's own) the highlights at the match's own end, before the results; online their keep is the
+        // session's, and the match is left first (`Online::take_keep`)
+        if self.phase == Phase::Over
+            && self.travelled
+            && let Ticks::Online(o) = &mut self.ticks
+        {
+            self.keep = o.take_keep().map(Box::new);
+        }
         if self.phase == Phase::Over && std::mem::take(&mut self.travelled) && self.keep.is_some() {
             self.highlight_begin(sh)?;
             if self.phase == Phase::Highlight {
@@ -2799,11 +2806,21 @@ impl MatchLoop {
             }
             None => self.cam.camera(alpha),
         };
-        if let (Some(k), Some(r)) = (&mut self.keep, &self.recorder) {
+        if self.recorder.is_some() && (self.keep.is_some() || matches!(self.ticks, Ticks::Online(_))) {
             // (the game's view as drawn, the director's frame limit; its lens's fields from the projection's scale)
             let (pivot, dist) = mvs_view::free_cam::pivot_of(&self.cam.game_pov);
             let m = &camera.view_to_clip;
-            k.note_view(r.ticks(), mvs_view::director::GameView { pivot, dist }, [1.0 / m[0][0], 1.0 / m[1][1]]);
+            let (view, tan_half) = (mvs_view::director::GameView { pivot, dist }, [1.0 / m[0][0], 1.0 / m[1][1]]);
+            match (&mut self.keep, &self.recorder, &mut self.ticks) {
+                (Some(k), Some(r), _) => k.note_view(r.ticks(), view, tan_half),
+                // (online, the shown World's ticks stepped: the ticks a re-run of the confirmed line has stepped when
+                // it is at the same tick, as `show::prepare` asks for a view; the shown tick, not the confirmed one,
+                // because this is the view as the player saw it)
+                (None, _, Ticks::Online(o)) => {
+                    o.note_view(u32::try_from(self.world.flow.tick).unwrap_or(0), view, tan_half)
+                }
+                _ => {}
+            }
         }
         self.poser.set_camera(self.cam.rig.root, self.cam.rig.pov.up);
         self.poser.present(&self.world, alpha, &mut self.fighters, &mut self.actors);

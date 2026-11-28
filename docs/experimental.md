@@ -169,8 +169,9 @@ builds the rule itself, as it builds a queue match's tables).
 ## KO Cam (`koCam`)
 
 The ring-out that wins the match is shown again in slow motion from a closer camera before the results.
-`MatchStart.highlights.ko_cam` carries it (offline the menus fill it from the lobby's options); the code is
-`mvs-app` `highlight/` (`keep.rs`, `show.rs`), the camera `mvs-view` `director.rs`.
+`MatchStart.highlights.ko_cam` carries it (offline the menus fill it from the lobby's options; online the host core's
+`match.start` carries the lobby's `highlights` to every player and spectator, a queue match's none); the code is
+`mvs-app` `highlight/` (`keep.rs`, `show.rs`, `net.rs`), the camera `mvs-view` `director.rs`.
 
 - The match keeps a copy of its World and bots once a second (the last six), and its inputs in the replay
   recorder. At the end the last kept state before the ring-out is run again headless on those inputs; the World
@@ -181,9 +182,15 @@ The ring-out that wins the match is shown again in slow motion from a closer cam
   to the hitter. It stays inside the game camera's own frame, with a small turn toward the flight.
 - The re-run has no HUD (a KO CAM tag and a skip hint instead) and no sound; the music goes on.
 - Only a match won by a ring-out shows one: not a time up, a leave or a forfeit; not a replay played back, not
-  Local Play. Online play keeps nothing yet.
-- Dev flags: `--ko-cam` turns it on for a command-line match, `--ko-cam-shot <n>` writes the frame n ticks after
-  the ring-out and quits.
+  Local Play.
+- Online each game keeps its own copy of the confirmed line (the same on every game, a spectator's too), handed by
+  its session (`Session::on_kept`, `on_confirmed_events`), never the predicted line it shows. At Travel the game
+  sends its result and leaves the match before its highlights (the KO cam, the play of the match), so nobody waits
+  for it; the game camera's views they frame within are the ones the player saw; the lobby's next match waits, as
+  after any match, until every member is back in the lobby and ready.
+- Dev flags: `--ko-cam` turns it on for a command-line match and for this game in any match of the menus (an
+  online one's too, a queue's included: a dev run's), `--ko-cam-shot <n>` writes the frame n ticks after the
+  ring-out and quits.
 
 The row beside it, Play of the Match (`playOfMatch`), is on the page and carried by the start; it shows nothing
 yet.

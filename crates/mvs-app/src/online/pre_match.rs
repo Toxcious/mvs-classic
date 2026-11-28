@@ -132,6 +132,8 @@ pub struct PreMatchStarted {
     /// The watcher's index among the match's watchers (match.start's `watcher`): a spectator's start, no slot of its
     /// own.
     pub watcher: Option<u32>,
+    /// (the port's own) A lobby match's highlights (match.start's `highlights`): a queue's none.
+    pub highlights: mvs_protocol::online::Highlights,
 }
 
 /// What a screen is handed, in the order it came.
@@ -232,6 +234,7 @@ impl NetPreMatch {
                     perks,
                     weather: s.weather.unwrap_or_default(),
                     watcher: s.watcher,
+                    highlights: s.highlights.unwrap_or_default(),
                 };
                 self.started = Some(start.clone());
                 // (nothing more of the pre-match comes: the match's own messages follow)
@@ -529,7 +532,7 @@ mod tests {
                 ]),
                 weather: Some(mvs_protocol::weather::Weather::of_name("night+snow").unwrap()),
                 watcher: None,
-                highlights: None,
+                highlights: Some(mvs_protocol::online::Highlights { ko_cam: true, play: false }),
             })
         };
         pm.take(&start("other"), &t);
@@ -546,6 +549,7 @@ mod tests {
             mvs_protocol::weather::Weather::of_name("night+snow").unwrap(),
             "the lobby's pick of the map"
         );
+        assert_eq!(s.highlights, mvs_protocol::online::Highlights { ko_cam: true, play: false }, "the lobby's KO cam");
         assert!(pm.delivered().is_empty());
         pm.attach();
         assert!(matches!(&pm.delivered()[..], [Kept::Start(s)] if s.slot == 0 && s.perks.len() == 4));

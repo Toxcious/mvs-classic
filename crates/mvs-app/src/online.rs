@@ -131,6 +131,29 @@ impl Online {
         }
     }
 
+    /// (the port's own) The highlights' keep fed by the session's confirmed line (a match of the menus; the dev runs'
+    /// keep none).
+    pub fn keep_on(&mut self, play: bool) {
+        if let Online::Net(o) = self {
+            o.keep_on(play);
+        }
+    }
+
+    /// (the port's own) The game camera's view as drawn after `ticks` shown ticks, into the keep (`Keep::note_view`).
+    pub fn note_view(&mut self, ticks: u32, view: mvs_view::director::GameView, tan_half: [f64; 2]) {
+        if let Online::Net(o) = self {
+            o.note_view(ticks, view, tan_half);
+        }
+    }
+
+    /// (the port's own) The KO cam's keep at the match's end, the match left with it (`NetMatch::take_keep`).
+    pub fn take_keep(&mut self) -> Option<crate::highlight::keep::Keep> {
+        match self {
+            Online::Dev(_) => None,
+            Online::Net(o) => o.take_keep(),
+        }
+    }
+
     /// The match is over for this player.
     pub fn finish(self) {
         match self {

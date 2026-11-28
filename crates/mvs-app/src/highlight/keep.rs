@@ -1,4 +1,4 @@
-//! (the port's own) The keep of the KO cam and the play of the match: every EVERY ticks of a local match the World
+//! (the port's own) The keep of the KO cam and the play of the match: every EVERY ticks of a match the World
 //! and its bots copied into a ring of SLOTS, after the tick's step, until the match is won; then the winning tick,
 //! its World's hash and the fighter its ring-out took (none on a time up or a win between ticks).
 //!
@@ -55,8 +55,6 @@ pub struct Keep {
     slots: Vec<Kept>,
     held: [bool; SLOTS],
     win: Option<Win>,
-    /// The ticks stepped at the last `after_step`.
-    ticks: u32,
     /// The tick the next save is due from, and the saves' count (a save's slot is its count modulo SLOTS).
     due: u32,
     made: usize,
@@ -122,16 +120,34 @@ impl std::fmt::Debug for Keep {
 impl Keep {
     /// The tick stepped (`ticks` stepped now, `world` and `bots` after it): a save from every EVERY-th; the win noted
     /// on the step that ended the match, and nothing kept after it.
-    /// Offline, the one call a step makes; online the session's hooks make the same three calls themselves:
-    /// `note_events` for every confirmed tick, a save at the confirmed states it keeps, the win at the match's end.
+    /// Offline, the one call a step makes; online the session's hooks make the same three calls themselves
+    /// (`super::net`): `note_events` for every confirmed tick, `save_due` at the confirmed states it keeps, `won` at
+    /// the match's end.
     pub fn after_step(&mut self, ticks: u32, world: &World, bots: &[Option<BtBot>]) {
         if self.win.is_some() {
             return;
         }
         self.note_events(ticks, &world.events);
-        self.ticks = ticks;
         if world.flow.match_over {
-            self.win = Some(Win { tick: ticks, hash: mvs_sim::state::hash_of(world), ko: winning_ko(world) });
+            self.won(ticks, world);
+            return;
+        }
+        self.save_due(ticks, world, bots);
+    }
+
+    /// The step that made `ticks` ticks stepped ended the match (`world` after it, its events still in it): the win
+    /// noted, once; nothing is kept after it.
+    pub fn won(&mut self, ticks: u32, world: &World) {
+        if self.win.is_some() {
+            return;
+        }
+        self.win = Some(Win { tick: ticks, hash: mvs_sim::state::hash_of(world), ko: winning_ko(world) });
+    }
+
+    /// The state after `ticks` ticks stepped (`world`, `bots` as they thought for that tick) saved when one is due
+    /// (every EVERY ticks); none once the match is won.
+    pub fn save_due(&mut self, ticks: u32, world: &World, bots: &[Option<BtBot>]) {
+        if self.win.is_some() {
             return;
         }
         // (an Expert's copy waits for its job on a worker: a save slips to a tick with none away, SLIP ticks at most)

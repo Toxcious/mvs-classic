@@ -6,8 +6,12 @@
 //! state before its best; at Travel the recorder's inputs re-run the last seconds, and the best moment, from the
 //! kept states, first headless to find what to frame and check the re-run is the match (`show`), then shown by the
 //! match loop (`run.rs`, `Phase::Highlight`). Nothing of it writes to the live World, the recorder or the sound.
+//! Online the keep is fed by the session's confirmed line (`net`), and the match is left before the re-run.
 
 pub mod keep;
+pub mod net;
+#[cfg(test)]
+mod net_tests;
 pub mod pick;
 pub mod show;
 #[cfg(test)]

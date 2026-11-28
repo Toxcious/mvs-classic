@@ -324,6 +324,8 @@ pub struct Session {
     /// with, and the tick each entry is of.
     stepped: Vec<Vec<InputState>>,
     stepped_at: Vec<Option<u32>>,
+    /// By tick of the predicted line, as `stepped`: the events it ran with (kept only for `on_confirmed_events`).
+    stepped_events: Vec<Vec<Event>>,
     ring_mask: u32,
     /// The events a predicted tick held back until it is confirmed (`confirmed_only`: its whole list), by tick.
     held_back: BTreeMap<u32, Vec<Event>>,
@@ -339,6 +341,10 @@ pub struct Session {
     on_checksum: Option<ChecksumHook>,
     on_confirmed: Option<ConfirmedHook>,
     on_ruled: Option<RuledHook>,
+    on_kept: Option<(u32, KeptHook)>,
+    on_events: Option<EventsHook>,
+    /// The confirmed tick that ended the match was handed to `on_kept`.
+    kept_over: bool,
     /// (tests) The first own state hash at or past this tick is made wrong (`spoil_hash_at`).
     spoil_at: Option<u32>,
 }
@@ -356,6 +362,17 @@ pub type ConfirmedHook = Box<dyn FnMut(u32, &World, &[InputState], &[Event])>;
 /// the predicted line ran it): the tick and each slot's input it ran with (a bot's its thought). The desync report's
 /// record of the match.
 pub type RuledHook = Box<dyn FnMut(u32, &[InputState])>;
+
+/// (the port's own) Called with the confirmed line's state after `ticks` confirmed ticks, at each multiple of its
+/// `every` and at the tick that ended the match (the first whose World has `flow.match_over`), each once: the World
+/// there (its events still in it) and the bots as they are after thinking for that tick. A copy of the confirmed line
+/// to run again (the KO cam's keep).
+pub type KeptHook = Box<dyn FnMut(u32, &World, &[Option<BtBot>])>;
+
+/// (the port's own) Called with every tick of the confirmed line once, in order from 0, on both of its ways (stepped
+/// again, or taken as the predicted line ran it), as [`RuledHook`]: the tick and its events (the whole list, before
+/// the log).
+pub type EventsHook = Box<dyn FnMut(u32, &[Event])>;
 
 impl std::fmt::Debug for Session {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -438,6 +455,7 @@ impl Session {
             joined_late: false,
             stepped: vec![Vec::new(); size as usize],
             stepped_at: vec![None; size as usize],
+            stepped_events: Vec::new(),
             ring_mask: size - 1,
             held_back: BTreeMap::new(),
             keep_behind,
@@ -449,6 +467,9 @@ impl Session {
             on_checksum: None,
             on_confirmed: None,
             on_ruled: None,
+            on_kept: None,
+            on_events: None,
+            kept_over: false,
             spoil_at: None,
             cfg,
         })
@@ -471,7 +492,10 @@ impl Session {
     ///     controller's input where a confirmed one thinks; the entries are taken away by a confirmed step alone, so
     ///     none now is none in any of those steps): `World::predicted` then changes nothing in a step
     ///   no state hash falls in the ticks confirmed by this (one is made on the confirmed state: `checksum`)
-    ///   the snapshot stays within keep_behind ticks of the confirmed line.
+    ///   the snapshot stays within keep_behind ticks of the confirmed line
+    ///   with `on_kept` set, until the match's end has been handed: no multiple of its ticks falls in the ticks confirmed
+    ///     by this, nor a tick whose held-back events end the match (MatchOver), so both are handed on the confirmed
+    ///     World.
     /// The port's own (a rollback session's cost): what is shown and sent is the same either way.
     fn holds(&self, w: &World, reach: u32) -> bool {
         if self.keep_behind == 0 || !w.pawn_ctl.ctl.is_empty() {
@@ -481,6 +505,18 @@ impl Session {
             return false;
         }
         if reach - self.snap_at > self.keep_behind {
+            return false;
+        }
+        // (the kept states are handed on the confirmed World: none falls in these ticks, nor the match's end, whose
+        // MatchOver a predicted tick holds back)
+        if let Some((every, _)) = &self.on_kept
+            && !self.kept_over
+            && (reach / every != self.confirmed / every
+                || self
+                    .held_back
+                    .range(self.confirmed..reach)
+                    .any(|(_, all)| all.iter().any(|e| matches!(e, Event::MatchOver { .. }))))
+        {
             return false;
         }
         for k in self.confirmed..self.simulated {
@@ -826,6 +862,9 @@ impl Session {
                     if let Some(hook) = &mut self.on_ruled {
                         hook(k, &self.stepped[(k & self.ring_mask) as usize]);
                     }
+                    if let Some(hook) = &mut self.on_events {
+                        hook(k, &self.stepped_events[(k & self.ring_mask) as usize]);
+                    }
                     if let Some(all) = self.held_back.remove(&k) {
                         self.show(w, &mut out, k, true, Some(all));
                     }
@@ -879,6 +918,9 @@ impl Session {
                 if let Some(hook) = &mut self.on_confirmed {
                     hook(k, w, &ins, &w.events);
                 }
+                if k >= self.confirmed {
+                    self.hand_confirmed(k, w, bots);
+                }
                 self.show(w, &mut out, k, true, None);
                 if (k + 1) % CHECKSUM_EVERY == 0 {
                     self.checksum(w, k + 1);
@@ -925,6 +967,9 @@ impl Session {
             let i = (k & self.ring_mask) as usize;
             self.stepped[i] = ins;
             self.stepped_at[i] = Some(k);
+            if self.on_events.is_some() {
+                self.stepped_events[i].clone_from(&w.events);
+            }
             self.held_back.remove(&k);
             self.show(w, &mut out, k, false, None);
         }
@@ -1036,6 +1081,7 @@ impl Session {
             if let Some(hook) = &mut self.on_confirmed {
                 hook(k, w, &ins, &w.events);
             }
+            self.hand_confirmed(k, w, bots);
             self.show(w, &mut out, k, true, None);
             if (k + 1) % CHECKSUM_EVERY == 0 {
                 self.checksum(w, k + 1);
@@ -1076,6 +1122,22 @@ impl Session {
         let Some((first, goal)) = self.catch_up else { return Some(0.0) };
         let span = f64::from(goal.saturating_sub(first)).max(1.0);
         Some((f64::from(self.frame.saturating_sub(first)) / span).clamp(0.0, 1.0))
+    }
+
+    /// A tick of the confirmed line stepped for the first time (`w` after it, `bots` as they thought for it): its
+    /// events to `on_confirmed_events`, its state to `on_kept` at a multiple of its `every` or the match's end.
+    fn hand_confirmed(&mut self, k: u32, w: &World, bots: &[Option<BtBot>]) {
+        if let Some(hook) = &mut self.on_events {
+            hook(k, &w.events);
+        }
+        let ticks = k + 1;
+        let over = w.flow.match_over && !self.kept_over;
+        if let Some((every, hook)) = &mut self.on_kept
+            && (ticks.is_multiple_of(*every) || over)
+        {
+            hook(ticks, w, bots);
+        }
+        self.kept_over |= over;
     }
 
     /// The events of tick `tick` to show: `held` its whole list held back before, else the World's buffer (emptied).
@@ -1189,6 +1251,21 @@ impl Session {
     /// [`RuledHook`] has it.
     pub fn on_ruled(&mut self, hook: RuledHook) {
         self.on_ruled = Some(hook);
+    }
+
+    /// (the port's own) The confirmed line's state at every `every` confirmed ticks and at the match's end, as
+    /// [`KeptHook`] has it. A predicted line that held is not taken across those ticks (`holds`): the World is
+    /// stepped on the confirmed line there. `every` above 0.
+    pub fn on_kept(&mut self, every: u32, hook: KeptHook) {
+        assert!(every > 0, "on_kept: every tick count above 0");
+        self.on_kept = Some((every, hook));
+    }
+
+    /// (the port's own) Each tick's events of the confirmed line, in order, as [`EventsHook`] has it. Set before the
+    /// first `advance`: the predicted ticks keep their events from then on.
+    pub fn on_confirmed_events(&mut self, hook: EventsHook) {
+        self.stepped_events = vec![Vec::new(); self.stepped.len()];
+        self.on_events = Some(hook);
     }
 
     /// The packets to the referee since the last call, in order.

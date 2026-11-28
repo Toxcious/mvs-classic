@@ -102,6 +102,14 @@ pub struct NetMatch {
     watch_line: Option<u32>,
     /// The slot match.start named, for the link (a watcher's: MAX_SLOTS).
     wire_slot: u32,
+    /// (the port's own) The KO cam's keep is wanted (`keep_on`), and the one the session's confirmed line feeds
+    /// from its go (`crate::highlight::net`).
+    keep_wanted: bool,
+    /// The play of the match's too (`Keep::play`).
+    keep_play: bool,
+    keep: Option<crate::highlight::net::SharedKeep>,
+    /// The match is over for this game (`leave`): its result and match.leave sent, its session gone.
+    left_match: bool,
 }
 
 impl std::fmt::Debug for NetMatch {
@@ -321,6 +329,10 @@ impl NetMatch {
             watch_over: None,
             watch_line: None,
             wire_slot: start.start.slot,
+            keep_wanted: false,
+            keep_play: false,
+            keep: None,
+            left_match: false,
         }
     }
 
@@ -529,6 +541,9 @@ impl NetMatch {
         let line = crate::replay::record::record_line(&mut session, self.slots.len());
         self.ruled = line.ruled;
         self.hashes = line.hashes;
+        if self.keep_wanted {
+            self.keep = Some(crate::highlight::net::feed(&mut session, self.keep_play));
+        }
         if self.late {
             session.join_late();
         }
@@ -697,14 +712,46 @@ impl NetMatch {
         Line { ruled: self.ruled.borrow().clone(), hashes: self.hashes.borrow().clone() }
     }
 
+    /// (the port's own) The KO cam's keep is fed by the session's confirmed line from the go (before it).
+    pub fn keep_on(&mut self, play: bool) {
+        self.keep_wanted = true;
+        self.keep_play = play;
+    }
+
+    /// (the port's own) The game camera's view as drawn after `ticks` shown ticks, into the keep (`Keep::note_view`).
+    pub fn note_view(&mut self, ticks: u32, view: mvs_view::director::GameView, tan_half: [f64; 2]) {
+        if let Some(k) = &self.keep {
+            k.borrow_mut().note_view(ticks, view, tan_half);
+        }
+    }
+
+    /// (the port's own) The KO cam's keep at the match's end (its Travel), out of the session's hooks; the match is
+    /// left at once (`leave`: the result sent, the session gone), so that nobody waits for this game while it shows
+    /// the KO cam. None: no keep was wanted, the match never ran, or it stopped (a desync, a peer gone: its
+    /// confirmed line is not the match's end).
+    pub fn take_keep(&mut self) -> Option<crate::highlight::keep::Keep> {
+        let keep = self.keep.take()?;
+        self.leave();
+        (!self.stopped).then(|| crate::highlight::net::take(&keep))
+    }
+
     /// The match is over for this peer: its result (a match that reached its end, not stopped) before its
     /// match.leave (the server counts a leave with no result as a quit), the link closed, the menus' ping again.
-    pub fn finish(self) {
+    /// Once: a match left before (`take_keep`) has nothing more to do.
+    pub fn finish(mut self) {
+        self.leave();
+    }
+
+    fn leave(&mut self) {
+        if std::mem::replace(&mut self.left_match, true) {
+            return;
+        }
+        self.session = None;
         let mut h = self.hub.borrow_mut();
         let now = h.clock();
         h.match_inbox(false);
-        let result =
-            self.report.filter(|_| self.ended && !self.stopped && self.watcher.is_none()).map(|(team, players)| {
+        let result = self.report.take().filter(|_| self.ended && !self.stopped && self.watcher.is_none()).map(
+            |(team, players)| {
                 if self.queue
                     && let Some(q) = &mut h.queue_end
                 {
@@ -716,7 +763,8 @@ impl NetMatch {
                         map: (!self.map.is_empty()).then(|| self.map.clone()),
                     }
                 }
-            });
+            },
+        );
         let OnlineHub { client, port, .. } = &mut *h;
         if let Some(c) = client {
             if let Some(r) = result {
@@ -945,6 +993,7 @@ mod tests {
             perks: Vec::new(),
             weather: mvs_protocol::weather::Weather::DEFAULT,
             watcher: None,
+            highlights: mvs_protocol::online::Highlights::default(),
         };
         let mut base = ReportBase::of(&started);
         base.ran(&peers[1].0);

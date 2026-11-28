@@ -34,7 +34,8 @@ impl Core {
     /// match; a match with one human is local). `set`: a queue match's record, whose result the match's end waits
     /// for. `weather` (the port's own): a lobby match's weather pick, sent where it is not Default. `watchers`: a
     /// lobby match's spectators by watcher index (`setup.spectators`; None one that left), each told match.start with
-    /// its watcher index in place of a slot; a match they watch is never local (it goes through the referee).
+    /// its watcher index in place of a slot; a match they watch is never local (it goes through the referee). A lobby
+    /// match's start carries the lobby's highlights (its KO cam and play of the match options) to every game of it.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_match(
         &mut self,
@@ -85,6 +86,8 @@ impl Core {
         if lobby && let Some(l) = self.lobby.as_mut() {
             l.match_id = Some(id);
         }
+        // (the port's own) a lobby match's highlights, its options' as the match starts; a queue's none
+        let highlights = if lobby { self.lobby.as_ref().and_then(|l| l.rules.options.highlights()) } else { None };
         // (a queue set's from its humans' combined draws, a lobby's the host's own)
         let seed = match set.and_then(|p| self.pms.get_mut(&p)).and_then(|p| p.rand.as_mut()) {
             Some(r) => 1 + r.int(0x7fff_ffff - 1),
@@ -106,7 +109,7 @@ impl Core {
                 perks: Some(perks.clone()),
                 weather: (!weather.is_default()).then_some(weather),
                 watcher: None,
-                highlights: None,
+                highlights,
             };
             self.send(k, &ServerMessage::MatchStart(msg));
         }
@@ -125,7 +128,7 @@ impl Core {
                 perks: Some(perks.clone()),
                 weather: (!weather.is_default()).then_some(weather),
                 watcher: None,
-                highlights: None,
+                highlights,
             });
         }
         for (i, k) in watchers.iter().enumerate() {
@@ -147,7 +150,7 @@ impl Core {
                 perks: Some(perks.clone()),
                 weather: (!weather.is_default()).then_some(weather),
                 watcher: Some(watcher),
-                highlights: None,
+                highlights,
             };
             self.send(k, &ServerMessage::MatchStart(msg));
         }

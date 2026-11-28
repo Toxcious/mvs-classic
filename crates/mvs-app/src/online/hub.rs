@@ -1627,6 +1627,7 @@ impl OnlineHub {
                 perks,
                 weather: mvs_protocol::weather::Weather::DEFAULT,
                 watcher: None,
+                highlights: mvs_protocol::online::Highlights::default(),
             },
             queue: Some(mode),
         });
