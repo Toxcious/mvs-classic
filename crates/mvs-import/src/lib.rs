@@ -10,7 +10,8 @@
 //! - `game`: what the game kinds share (versions, entry paths, the stages); `stage_levels`: a stage's levels as the
 //!   kinds that draw it read them.
 //! - `json`, `jsonbin`: entries as an earlier importer wrote them: JSON.stringify's JSON and the json-bin container.
-//! - `run`: the import of every stale kind into a store; `lock`: one import on the machine at a time.
+//! - `run`: the import of every stale kind into a store; `lock`: one import on the machine at a time; `mods`: the
+//!   mod layer over the player's mod paks.
 
 pub mod catalog;
 pub mod fighter_port;
@@ -20,6 +21,7 @@ pub mod jsonbin;
 pub mod kind;
 pub mod kinds;
 pub mod lock;
+pub mod mods;
 pub mod objview;
 pub mod reads;
 pub mod run;

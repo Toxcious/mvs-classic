@@ -88,6 +88,66 @@ pub fn mod_paks(mods_dir: &Path, list: &ModList) -> Vec<PathBuf> {
         .collect()
 }
 
+/// A mod's name as the launcher shows it: the file's name without `.pak`, then without a trailing `_P`
+/// (`Luffy_P.pak` is "Luffy", `Sonic_Pv3.5.pak` "Sonic_Pv3.5", `MinecraftSteve.pak` "MinecraftSteve").
+pub fn display_name(file: &str) -> String {
+    let stem = match file.len().checked_sub(4) {
+        Some(n) if file.is_char_boundary(n) && file[n..].eq_ignore_ascii_case(".pak") => &file[..n],
+        _ => file,
+    };
+    let stem = stem.strip_suffix("_P").or_else(|| stem.strip_suffix("_p")).unwrap_or(stem);
+    stem.to_string()
+}
+
+/// What the last mod import made of the mods, written beside the mod layer (`<store>/mods/report.json`) by the
+/// import and read by the launcher's Mods page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModReport {
+    /// The mods the layer was built from, in the order they lay over the beta's (lowest first).
+    pub mods: Vec<ModInfo>,
+}
+
+/// One mod of a [`ModReport`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModInfo {
+    /// The file's name in the mods folder.
+    pub file: String,
+    /// The pak's bytes and their hash (hex) when the layer was built: a changed file makes the layer stale.
+    pub bytes: u64,
+    pub hash: String,
+    /// What it changes, as the player reads it: per fighter or stage it reaches, the parts ("model", "textures",
+    /// "materials", "sounds", "portrait", "effects", "stage"). One mod may reach several fighters.
+    pub changes: Vec<ModTarget>,
+    /// Its files (package bases) by what they are, for the page's file list: `(path, part)`.
+    pub files: Vec<(String, String)>,
+    /// Paths of gameplay files (Blueprints, data tables, CharacterData, SkinData, collision): ignored, said.
+    pub gameplay: Vec<String>,
+    /// Files whose build failed: the beta's entry stays for them.
+    pub failures: Vec<ModFailure>,
+    /// Paths another mod later in the list also replaces: `(path, the winning mod's file)`.
+    pub overridden: Vec<(String, String)>,
+    /// Refused whole (a mod for the 2024 game, a pak that does not read): why. Nothing of it is in the layer.
+    pub refused: Option<String>,
+}
+
+/// A fighter or stage a mod reaches and the parts of it the mod changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModTarget {
+    /// The store's key (`shaggy`, `m011`).
+    pub key: String,
+    /// The name the player reads (from the player's text, or the key when the text has none).
+    pub name: String,
+    pub parts: Vec<String>,
+}
+
+/// A mod file whose build failed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModFailure {
+    pub path: String,
+    pub kind: String,
+    pub reason: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +176,14 @@ mod tests {
         let l = ModList::load(&path);
         assert!(l.use_mods && l.mods == vec![ModEntry { file: "x.pak".into(), on: true }]);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn display_names() {
+        assert_eq!(display_name("Luffy_P.pak"), "Luffy");
+        assert_eq!(display_name("MinecraftSteve.pak"), "MinecraftSteve");
+        assert_eq!(display_name("Sonic_Pv3.5.pak"), "Sonic_Pv3.5");
+        assert_eq!(display_name("shrek_p.PAK"), "shrek");
     }
 
     #[test]
