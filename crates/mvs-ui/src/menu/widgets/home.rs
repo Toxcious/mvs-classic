@@ -502,14 +502,22 @@ impl Controller for Homescreen {
         let label = json!({ "CultureInvariantString": cx.view.game_text(BROWSER_TEXT) });
         let bp =
             json!({ P_LABEL: label, P_ICON: null, P_ID: BROWSER_ID, P_TOOLTIP: { "CultureInvariantString": null } });
-        // (the port's own) REPLAYS, right after THE LAB
+        // (the port's own) REPLAYS, after CUSTOM GAMES
         let replays = json!({ "CultureInvariantString": custom_text::REPLAYS_BUTTON });
         let rp =
             json!({ P_LABEL: replays, P_ICON: null, P_ID: REPLAYS_ID, P_TOOLTIP: { "CultureInvariantString": null } });
+        // Deviation: the list is THE LAB, CUSTOM GAMES, REPLAYS, LOCAL PLAY; the build's ARCADE and TUTORIALS
+        // leave it (the PLAY screen still reaches both).
         cx.visit::<SectionBar, _>(bar, |b, cx| {
+            let local = b.params_for_id("localplay").cloned();
+            for id in ["custom", "arcade", "tutorials", "advancedtuts", "localplay"] {
+                b.remove_option(cx, id);
+            }
             b.add_option(cx, bp, "training");
-            b.add_option(cx, rp, "training");
-            b.remove_option(cx, "custom");
+            b.add_option(cx, rp, BROWSER_ID);
+            if let Some(lp) = local {
+                b.add_option(cx, lp, REPLAYS_ID);
+            }
         });
         self.update_badges(cx, bar);
         self.add_background_switch(cx);
