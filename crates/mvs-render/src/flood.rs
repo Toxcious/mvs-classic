@@ -4,7 +4,7 @@
 //! surface, its front face just before the fighters; the storm's sky, rain and lightning. Where a fighter crosses the
 //! surface the water splashes. A stage's own sea (`StageData.sea`) is the same water, always risen, its level the
 //! tide's; on it the pieces are wet above the surface up to where the tide last reached, and the foam line shimmers
-//! as the tide turns.
+//! as the tide turns, and its geysers bubble, shoot their column and rain back (`own_rules::geyser_at`).
 
 use std::path::Path;
 
@@ -27,6 +27,11 @@ const STORM_FADE: f32 = 1.5;
 /// A splash's life (s) and the crossing speed (cm/s) of a full one.
 const SPLASH_LIFE: f32 = 1.6;
 const SPLASH_FULL: f32 = 1800.0;
+/// (the port's own) A geyser's tell and burst (s), as the sim's `GEYSER_TELL` and `GEYSER_BURST` ticks; the shader's
+/// `G_TELL` and `G_BURST` are the same numbers. After the burst its column falls back for `GEYSER_FALL`.
+pub const GEYSER_TELL_S: f32 = 1.0;
+pub const GEYSER_BURST_S: f32 = 0.5;
+pub const GEYSER_FALL: f32 = 1.4;
 
 /// Which water.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +79,26 @@ pub struct FloodAt {
     pub crossings: [Option<Crossing>; 8],
     /// A stage's own sea's tide (None: a Flood rule's water).
     pub sea: Option<SeaAt>,
+    /// A stage's own sea's geyser erupting now (its tell or its burst).
+    pub geyser: Option<GeyserAt>,
+}
+
+/// (the port's own) A stage's sea's geyser as the sim has it this frame (`own_rules::geyser_at`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GeyserAt {
+    /// Its vent (UE Y, cm).
+    pub y: f32,
+    /// Seconds since its tell began.
+    pub age: f32,
+}
+
+/// The eruption drawn: on after the sim's geyser is over, while its column falls back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Eruption {
+    y: f32,
+    /// The look's clock at its tell's start.
+    start: f32,
+    seed: f32,
 }
 
 /// (the port's own) A stage's sea's tide as drawn this frame.
@@ -102,6 +127,7 @@ pub struct Flood {
     tropical: Option<Look>,
     storm: Option<Look>,
     splashes: [Option<Splash>; 4],
+    eruption: Option<Eruption>,
 }
 
 impl Flood {
@@ -121,6 +147,7 @@ impl Flood {
     /// style was not loaded.
     pub(crate) fn place(&mut self, at: &FloodAt) -> Option<&mut Look> {
         self.splash(at);
+        self.erupt(at);
         let rows = self.rows(at);
         let look = match at.style {
             FloodStyle::Tropical => self.tropical.as_mut(),
@@ -150,6 +177,11 @@ impl Flood {
             FloodStyle::Tropical => {
                 rows[0] = [level, level, -1.0, TROPICAL_FRONT];
                 rows[1] = TROPICAL_WATER;
+                // (the tropical look reads only the first of row 2: the rest is the geyser's, its age under 0 none)
+                rows[2][1..].copy_from_slice(&match self.eruption {
+                    Some(e) if at.time - e.start < GEYSER_END => [e.y, at.time - e.start, e.seed],
+                    _ => [0.0, -1.0, 0.0],
+                });
             }
             FloodStyle::Storm => {
                 rows[0] = [level, level, -1.0, STORM_WAVES];
@@ -164,6 +196,23 @@ impl Flood {
             };
         }
         rows
+    }
+
+    /// The geyser of `at` taken as the eruption drawn (a new one when its start or its vent moved), and an eruption
+    /// over or ahead of the clock (a last match's) let go.
+    fn erupt(&mut self, at: &FloodAt) {
+        if let Some(g) = at.geyser {
+            let start = at.time - g.age;
+            // (the same eruption drawn on: its start moves only by the clocks' rounding)
+            let same = self.eruption.is_some_and(|e| e.y == g.y && (e.start - start).abs() < 0.25);
+            if !same {
+                let seed = (start * 0.618_034 + g.y * 0.000_414_2).fract().abs();
+                self.eruption = Some(Eruption { y: g.y, start, seed });
+            }
+        }
+        if self.eruption.is_some_and(|e| e.start > at.time || at.time - e.start >= GEYSER_END) {
+            self.eruption = None;
+        }
     }
 
     /// A new splash for each crossing not seen yet, over the oldest.
@@ -196,6 +245,9 @@ impl Flood {
         }
     }
 }
+
+/// How long an eruption draws: its tell, its burst and its fall (s).
+const GEYSER_END: f32 = GEYSER_TELL_S + GEYSER_BURST_S + GEYSER_FALL;
 
 /// Storm Flood's own fade of `at` (0 none .. 1 whole: in with the rise, out with the drain), which takes the place of
 /// the match's weather (`weather::Weather::place`); 0 for the tropical water.
@@ -251,7 +303,39 @@ mod tests {
             time,
             crossings,
             sea: None,
+            geyser: None,
         }
+    }
+
+    #[test]
+    fn the_geysers_times_are_the_sims() {
+        use mvs_sim::world::own_rules::{GEYSER_BURST, GEYSER_TELL};
+        #[allow(clippy::cast_precision_loss)]
+        let s = |t: i32| t as f32 * mvs_sim::consts::DT;
+        assert_eq!((s(GEYSER_TELL), s(GEYSER_BURST)), (GEYSER_TELL_S, GEYSER_BURST_S));
+    }
+
+    #[test]
+    fn a_floods_water_has_no_geyser_and_an_eruption_draws_on_through_its_fall() {
+        let mut f = Flood::default();
+        let flood = at(1.0, [None; 8]);
+        assert_eq!(f.rows(&flood)[2][2], -1.0);
+        let g = FloodAt { geyser: Some(GeyserAt { y: 1950.0, age: 1.2 }), ..at(5.0, [None; 8]) };
+        f.erupt(&g);
+        let r = f.rows(&g);
+        assert_eq!((r[2][1], r[2][2]), (1950.0, 1.2));
+        // (the next frame, a hair later on the look's clock: the same eruption)
+        let next = FloodAt { geyser: Some(GeyserAt { y: 1950.0, age: 1.21 }), ..at(5.01, [None; 8]) };
+        f.erupt(&next);
+        assert!((f.rows(&next)[2][2] - 1.21).abs() < 1e-4);
+        // (the sim's geyser is over: the column falls on, then is gone)
+        let fall = at(5.0 - 1.2 + GEYSER_TELL_S + GEYSER_BURST_S + 0.5, [None; 8]);
+        f.erupt(&fall);
+        assert!(f.rows(&fall)[2][2] > 1.9);
+        let gone = at(5.0 - 1.2 + GEYSER_END + 0.1, [None; 8]);
+        f.erupt(&gone);
+        assert_eq!(f.rows(&gone)[2][2], -1.0);
+        assert!(f.eruption.is_none());
     }
 
     #[test]

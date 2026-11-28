@@ -680,6 +680,7 @@ fn calm_sea(sea: &mvs_data::stage::StageSea, data: &mvs_data::stage::StageData) 
         time: 0.0,
         crossings: [None; 8],
         sea: Some(mvs_render::flood::SeaAt { turn: 0.0, wet: level }),
+        geyser: None,
     }
 }
 

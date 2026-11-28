@@ -138,10 +138,11 @@ fn hole_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::hole::HoleAt>
 
 /// The port's own Flood or Storm Flood as drawn this frame: the water between the last two ticks and the fighters
 /// whose middle crossed its surface in the last tick (their splashes), None while no flood is on or it is down at
-/// the blast box's bottom. A stage's own sea is the same water, always risen, with its tide's turn and wet line.
+/// the blast box's bottom. A stage's own sea is the same water, always risen, with its tide's turn and wet line and
+/// its geyser.
 fn flood_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::flood::FloodAt> {
     use mvs_render::flood::{Crossing, FloodAt, FloodStyle};
-    use mvs_sim::world::own_rules::{WATER_RISE_TICKS, WaterStyle, water_at};
+    use mvs_sim::world::own_rules::{WATER_RISE_TICKS, WaterStyle, geyser_at, water_at};
     let wa = water_at(w, alpha - 1.0).filter(|wa| wa.risen > 0.0)?;
     let s = mvs_sim::consts::DT;
     let b = &w.stage.blast;
@@ -180,6 +181,8 @@ fn flood_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::flood::Flood
         time,
         crossings,
         sea: w.data.stage.sea.as_ref().map(|sea| sea_at(w, sea, alpha, wa.age)),
+        // (sim x is UE -Y)
+        geyser: geyser_at(w, alpha - 1.0).map(|g| mvs_render::flood::GeyserAt { y: -g.x, age: g.age * s }),
     })
 }
 

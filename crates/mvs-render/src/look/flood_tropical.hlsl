@@ -12,7 +12,8 @@
 // fighters cross the surface (UE Y, seconds since, strength, seed; none while the seconds are under 0).
 // A stage's own sea (the port's own) sets Params[3].z to 1: Params[3].y is how near its tide is to a turn (0..1, the
 // foam line's shimmer) and Params[3].w how far over the surface the faces are still wet (cm). A Flood's water leaves
-// the three at 0 and draws as it did.
+// the three at 0 and draws as it did. Its geyser takes the rest of Params[2] (GeyserOver): its vent (UE Y, cm), the
+// seconds since its tell began (none under 0) and its seed.
 
 static const float3 SHALLOW = float3(0.01, 0.38, 0.52);
 static const float3 DEEP = float3(0.003, 0.10, 0.22);
@@ -256,6 +257,212 @@ float3 Horizon(float3 d, float t, out float w) {
     return SceneColor(uv);
 }
 
+// (a stage's sea, the port's own) Its geyser: Params[2].y its vent (UE Y, cm), .z the seconds since its tell began
+// (none under 0), .w its seed. G_TELL and G_BURST are the sim's GEYSER_TELL and GEYSER_BURST (60 and 30 ticks),
+// G_FALL is flood.rs's GEYSER_FALL. All of it is drawn on the fighters' plane (UE X 0), where the column launches.
+static const float G_TELL = 1.0;
+static const float G_BURST = 0.5;
+static const float G_FALL = 1.4;
+// The column's height over the surface (cm) and the pull on its water as it falls back (cm/s^2).
+static const float G_HEIGHT = 900;
+static const float G_PULL = 980;
+
+bool AnyGeyser() {
+    return Game() && Params[2].z >= 0 && Params[2].z < G_TELL + G_BURST + G_FALL;
+}
+
+// The column's top over the surface (cm) `a` s into the eruption: up in 0.15 s from the burst's start, held, and from
+// the burst's end falling back under the pull; 0 before the burst.
+float GeyserTop(float a) {
+    float u = a - G_TELL;
+    if (u < 0) {
+        return 0;
+    }
+    float k = 1 - saturate(u / 0.15);
+    float v = max(u - G_BURST, 0);
+    return max(G_HEIGHT * (1 - k * k * k) - 0.5 * G_PULL * v * v, 0);
+}
+
+// The boil over the vent (white, 0..1) at (dy, up) from the vent on the plane: a low dome of churning white water,
+// growing through the tell and heaving, that stays at the column's foot and settles as the column falls back.
+float GeyserBoil(float dy, float up, float a, float seed, float px) {
+    float k = saturate(a / G_TELL);
+    float burst = saturate((a - G_TELL) / 0.25);
+    float settle = 1 - smoothstep(G_TELL + G_BURST, G_TELL + G_BURST + 0.9, a);
+    float wid = 60 + 140 * k + 90 * burst;
+    float hgt = (10 + 60 * k * k + 40 * burst) * settle * saturate(1 - dy * dy / (wid * wid));
+    hgt *= 0.65 + 0.55 * Noise(float2(dy / 18 + seed * 29, a * 7));
+    float body = smoothstep(max(px, 2), -max(px, 2), up - hgt) * smoothstep(-10, 0, up) * smoothstep(3, 10, hgt);
+    float froth = Fbm(float2(dy / 16 + seed * 17, (up - a * 60) / 14), 3);
+    return body * lerp(0.3, 1, smoothstep(0.4, 0.68, froth)) * smoothstep(0, 0.25, a);
+}
+
+// The column (white, 0..1): a shaft of white water from the surface to GeyserTop, narrowing upward and swaying, its
+// froth streaming up; a cloud of spray round its top while it stands; falling back it tears into strands.
+float GeyserColumn(float dy, float up, float a, float seed, float px) {
+    float top = GeyserTop(a);
+    if (top <= 0 || up < -15 || up > top + 220) {
+        return 0;
+    }
+    float u = a - G_TELL;
+    float v = max(u - G_BURST, 0);
+    float k = saturate(up / max(top, 1));
+    float sway = (Noise(float2(up / 300 - a * 1.1, seed * 7.3)) - 0.5) * 70 * k;
+    float x = dy - sway;
+    float wide = lerp(85, 45, k) * (1 + 0.35 * (Noise(float2(up / 45 - a * 9, seed * 3.1)) - 0.5)) + 30 * v;
+    float body = smoothstep(wide + max(px, 2), wide - 12, abs(x)) * smoothstep(top + 4, top - 60, up)
+        * smoothstep(-15, 0, up);
+    float fr = Fbm(float2(x / 16 + seed * 11, (up - u * 1500) / 46), 3);
+    float core = smoothstep(wide, wide * 0.2, abs(x));
+    body *= lerp(0.5, 1, smoothstep(0.3, 0.62, fr)) * lerp(0.7, 1, core);
+    float tear = smoothstep(0, 0.8, v);
+    body *= lerp(1, smoothstep(0.42 + 0.2 * tear, 0.7, fr), tear) * (1 - 0.5 * tear);
+    // The spray at its top.
+    float2 o = float2(x, up - top + 20);
+    float r = 60 + 110 * saturate(u / 0.35) + 80 * v;
+    float spray = smoothstep(r, r * 0.25, length(o * float2(0.85, 1.25)))
+        * smoothstep(0.42, 0.7, Fbm(o / 26 + float2(seed * 5, -a * 2.5), 3)) * (1 - smoothstep(0, 0.6, v));
+    return saturate(max(body, spray * 0.85));
+}
+
+// The droplets (white, 0..1): spat up by the boil late in the tell, thrown out of the column's top and sides while it
+// stands, then a short rain over its foot as it falls back, each hashed off the eruption's seed.
+float GeyserDrops(float dy, float up, float a, float seed, float px) {
+    float drops = 0;
+    // (the boil's spits: each a short hop, more of them as the burst nears)
+    if (a > G_TELL * 0.4 && a < G_TELL + 0.4) {
+        [loop] for (int i = 0; i < 12; i++) {
+            float2 id = float2(i * 3.17, seed * 23.9);
+            float t = a - G_TELL * lerp(0.4, 1, sqrt(Hash(id)));
+            if (t <= 0 || t > 0.6) {
+                continue;
+            }
+            float2 at = float2((Hash(id + 1.7) - 0.5) * 240 * t, 30 + lerp(150, 380, Hash(id + 2.9)) * t - 490 * t * t);
+            float r = 3 + 3 * Hash(id + 4.1);
+            float rr = max(r, px * 0.9);
+            drops = max(drops, saturate(1.5 - length(float2(dy, up) - at) / rr) * min(r / rr, 1));
+        }
+    }
+    float u = a - G_TELL;
+    if (u < 0) {
+        return drops;
+    }
+    [loop] for (int j = 0; j < 28; j++) {
+        float2 id = float2(j * 1.91, seed * 61.7);
+        float2 h = Hash2(id);
+        // When it leaves the column (s into the burst) and from how high.
+        float t0 = j < 14 ? 0.08 + 0.4 * Hash(id + 1.1) : G_BURST + 0.05 * Hash(id + 1.1);
+        float t = u - t0;
+        if (t <= 0) {
+            continue;
+        }
+        float z0 = GeyserTop(G_TELL + t0) * lerp(0.5, 1, Hash(id + 2.3));
+        float vy = (h.x - 0.5) * 2 * lerp(60, 300, h.y);
+        float vz = lerp(-40, 260, Hash(id + 3.3));
+        float2 at = float2(vy * t, z0 + vz * t - 0.5 * G_PULL * t * t);
+        if (at.y < -4) {
+            continue;
+        }
+        float r = 3 + 5 * Hash(id + 5.1);
+        float rr = max(r, px * 0.9);
+        float2 q = float2(dy, up) - at;
+        // (drawn out along a fast fall)
+        q.y /= 1 + saturate((G_PULL * t - vz) / 900) * 1.5;
+        drops = max(drops, saturate(1.5 - length(q) / rr) * min(r / rr, 1));
+    }
+    return drops;
+}
+
+// The tell's bubbles (body, rim, highlight) at (dy, up) from the vent on the plane, under the surface: rising from
+// the vent, more and faster as the tell goes on, a churn of them through the burst.
+float3 GeyserBubbles(float dy, float up, float a, float seed, float px) {
+    float3 acc = 0;
+    if (a > G_TELL + G_BURST + 1.5 || up > 0 || up < -480) {
+        return acc;
+    }
+    [loop] for (int j = 0; j < 16; j++) {
+        float2 sid = float2(j * 2.37, seed * 41.3);
+        float gap = lerp(0.25, 0.45, Hash(sid));
+        float ph = Hash(sid + 0.9) * gap;
+        float x0 = (Hash(sid + 1.7) - 0.5) * 70;
+        float z0 = -lerp(200, 450, Hash(sid + 2.9));
+        float v = lerp(300, 480, Hash(sid + 3.7));
+        // (from the newest emission back: a bubble lives until it reaches the surface, 1.5 s at most)
+        float e0 = floor((a - ph) / gap);
+        [loop] for (int m = 0; m < 6; m++) {
+            float e = e0 - m;
+            float te = e * gap + ph;
+            float2 kid = float2(e, j * 7.3 + seed);
+            if (te < 0 || te > G_TELL + G_BURST || Hash(kid) > 0.25 + 0.75 * saturate(te / G_TELL)) {
+                continue;
+            }
+            float t = a - te;
+            float z = z0 + v * (1 + 0.8 * saturate(te / G_TELL)) * t + 60 * t * t;
+            if (z > 4) {
+                continue;
+            }
+            float x = x0 * (1 + t) + sin(t * lerp(3, 7, Hash(kid + 1.3)) + Hash(kid + 2.1) * 6.28) * 9;
+            float r = lerp(3, 9, Hash(kid + 3.3)) * (1 + 0.3 * t);
+            acc = max(acc, Bubble(float2(dy - x, up - z), r, max(1.2, px)) * smoothstep(0, 0.1, t));
+        }
+    }
+    return saturate(acc);
+}
+
+// The geyser over col on the ray from C along d to the scene at tP: its bubbles under the surface, its boil, column
+// and drops over it.
+// Unverified: drawn on the plane over whatever stands up to 80 cm in front of it, so a vent before an island's face
+// draws over the rock; the vents are taken to stand in open water.
+float3 GeyserOver(float3 col, float3 C, float3 d, float tP, float level, float px) {
+    float s = -C.x / min(d.x, -1e-5);
+    if (s <= 0 || s > tP + 80) {
+        return col;
+    }
+    float3 Q = C + d * s;
+    float dy = Q.y - Params[2].y;
+    if (abs(dy) > 650) {
+        return col;
+    }
+    float a = Params[2].z;
+    float seed = Params[2].w;
+    float up = Q.z - level - Wave(Q.yx, FootAt(s));
+    if (up < 0) {
+        float3 bb = GeyserBubbles(dy, up, a, seed, px);
+        float fade = smoothstep(-2, -20, up) * exp(up / 900);
+        col = lerp(col, col * 1.25 + SheenC * 0.12, bb.x * fade * 0.5);
+        col = lerp(col, FoamC, (bb.y * 0.7 + bb.z) * fade);
+    }
+    float white = max(GeyserBoil(dy, up, a, seed, px), GeyserColumn(dy, up, a, seed, px)) * 0.92;
+    white = max(white, GeyserDrops(dy, up, a, seed, px));
+    return lerp(col, FoamC, white);
+}
+
+// The geyser's foam on the top seen from above at world (x, y) (UE): a churning patch over the vent through the tell,
+// a broken ring spreading from the column's foot at the burst, the patch settling as it falls back.
+float GeyserFoam(float2 p, float fp) {
+    float a = Params[2].z;
+    float2 o = p - float2(0, Params[2].y);
+    float r = length(o);
+    if (r > 800) {
+        return 0;
+    }
+    float seed = Params[2].w;
+    float k = saturate(a / G_TELL);
+    float settle = 1 - smoothstep(G_TELL + G_BURST, G_TELL + G_BURST + G_FALL, a);
+    float rad = 30 + 100 * k + 60 * saturate((a - G_TELL) / 0.3);
+    float patch = smoothstep(rad, rad * 0.5, r) * smoothstep(0.38, 0.62, Fbm(o / 20 + float2(seed * 9, a * 1.5), 2));
+    patch *= smoothstep(0, 0.3, a) * settle;
+    float u = a - G_TELL;
+    float ring = 0;
+    if (u > 0) {
+        float rr = 80 + 380 * sqrt(u);
+        float thick = max(10 + 14 * u, fp);
+        float torn = step(0.4, Noise(float2(atan2(o.y, o.x) * 5 + seed * 19, u * 2)));
+        ring = saturate(1 - abs(r - rr) / thick) * torn * saturate((G_BURST + G_FALL - u) / 0.8);
+    }
+    return saturate(max(patch, ring));
+}
+
 float4 Water(ScreenIn i) : SV_Target {
     float level = Level();
     float front = Params[0].w;
@@ -273,9 +480,10 @@ float4 Water(ScreenIn i) : SV_Target {
     float fpS = fpP.x / max(dot(n, n) > 0 ? abs(dot(d, n)) : 1, 0.08);
     float3 seen = SceneColor(i.uv);
     // A ray that stays well over the highest wave (46 cm) draws nothing: no part of the water reaches higher than the
-    // ripple light (160 cm over the surface), the foam ring (its footprint) or a splash (460 cm, looked up to 60 cm
-    // past the scene).
-    float reach = max(max(160, fpS), Params[3].w + 30) + (AnySplash() ? 60 + 460 : 0);
+    // ripple light (160 cm over the surface), the foam ring (its footprint), a splash (460 cm, looked up to 60 cm
+    // past the scene) or a geyser (its column and spray).
+    float reach = max(max(160, fpS), Params[3].w + 30)
+        + max(AnySplash() ? 60 + 460 : 0, AnyGeyser() ? G_HEIGHT + 300 : 0);
     if (min(C.z, P.z) > level + 60 + reach) {
         return float4(seen, 1);
     }
@@ -408,6 +616,9 @@ float4 Water(ScreenIn i) : SV_Target {
             if (AnySplash()) {
                 col = lerp(col, FoamC, SplashFoam(E.xy, fpE.y) * 0.85);
             }
+            if (AnyGeyser()) {
+                col = lerp(col, FoamC, GeyserFoam(E.xy, fpE.y) * 0.85);
+            }
         }
     }
 
@@ -460,7 +671,10 @@ float4 Water(ScreenIn i) : SV_Target {
         }
     }
 
-    // Splashes where fighters cross the surface.
+    // A stage's sea's geyser, and splashes where fighters cross the surface.
+    if (AnyGeyser()) {
+        col = GeyserOver(col, C, d, tP, level, FootAt(max(-C.x / min(d.x, -1e-5), 1)).x);
+    }
     if (AnySplash()) {
         col = lerp(col, FoamC, Splashes(C, d, tP, level, FootAt(max(-C.x / min(d.x, -1e-5), 1)).x));
     }

@@ -42,9 +42,10 @@ pub(super) struct Flood {
 }
 
 impl Flood {
-    /// The tick's water: the splash and the loop as it starts to rise, the loop stopped as it is gone.
+    /// The tick's water: the splash and the loop as it starts to rise, the loop stopped as it is gone. A stage's own
+    /// sea is `sea.rs`'s.
     pub(super) fn tick(&mut self, world: &World, c: &mut Calls) {
-        let w = water(world);
+        let w = water(world).filter(|_| world.data.stage.sea.is_none());
         let level = w.map(|w| f64::from(w.level));
         match (self.level, w) {
             (None, Some(w)) => {
