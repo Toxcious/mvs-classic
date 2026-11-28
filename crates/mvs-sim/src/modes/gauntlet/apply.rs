@@ -262,7 +262,7 @@ pub fn on_ring_out(w: &mut World, enemy: FighterId, tier: EnemyTier) {
         let cls = classes::MOMENTUM[usize::from(momentum.min(3)) - 1];
         spawn_buff(w, p, cls, classes::MOMENTUM_SECONDS, Some(1), Some(p), true, None);
     }
-    let outs = w.fighter(p).stats.ring_outs;
+    let outs = run(w).stats.ring_outs;
     if growth > 0 && outs > 0 && outs % classes::GROWTH_EVERY == 0 {
         give_perk_stack(w, p, classes::GIANT_GROWTH, 1);
     }

@@ -100,6 +100,9 @@ pub fn spawn_pass(w: &mut World) {
     let tick = w.flow.tick;
     let ev = events::items(w);
     let r = run(w);
+    if r.items_next != 0 && tick < r.items_next {
+        return;
+    }
     let mut list = pool(r);
     for &it in ev.map_or(&[][..], |(items, _)| items) {
         if !list.contains(&it) {

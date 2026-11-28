@@ -526,7 +526,7 @@ pub fn start(w: &mut World) {
 }
 
 /// A run started at wave `wave` (from 1) in place of the first: its countdown begun now, with `level` levels and
-/// `gold` gold banked as a run would have them by then (the picks of those levels to come in the next intermission).
+/// `gold` gold banked as a run would have them by then (the picks of those levels not given).
 /// For the trace matches and the tests that reach a late wave in a short run (a trace's spec `gauntletFrom`); the
 /// game never calls it. A World past its first latent pass, or with no run, is left as it is.
 pub fn start_at(w: &mut World, wave: i32, level: i32, gold: i32) {
@@ -636,6 +636,7 @@ fn wave_clear(w: &mut World) {
     let r = run_mut(w);
     apply::pay(r, clear_gold(r.hit));
     score::wave_clear(r);
+    chest::bank_all(r);
     r.phase_at = tick;
     if r.wave >= WAVES {
         r.phase = Phase::Won;
@@ -806,7 +807,7 @@ pub fn choose(w: &mut World, c: Choice) -> bool {
             next_beat(w);
         }
         Choice::Skip => {
-            run_mut(w).gold += SKIP_GOLD;
+            apply::pay(run_mut(w), SKIP_GOLD);
             spend_draft(w);
             next_beat(w);
         }
@@ -866,7 +867,8 @@ fn card_view(r: &GauntletRun, id: CardId) -> CardView {
     let held = r.build.iter().find(|(b, _)| *b == id).map_or(0, |&(_, l)| l);
     let mut evolves = catalogue::CARDS.iter().filter_map(|c| {
         let (a, b) = c.parts?;
-        (a == id || b == id).then_some(Evolves { evolution: c.id, with: if a == id { b } else { a } })
+        (apply::in_pool(c.id) && (a == id || b == id))
+            .then_some(Evolves { evolution: c.id, with: if a == id { b } else { a } })
     });
     CardView {
         id,

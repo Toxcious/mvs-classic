@@ -121,7 +121,13 @@ pub fn price(r: &GauntletRun, stock: Stock) -> i32 {
 pub fn open(w: &mut World) {
     let tick = w.flow.tick;
     let relic = super::relics::draw(w).map_or(Stock::Banish, Stock::Relic);
-    let card = super::draft::draw_card(w, Some(CARD_FLOOR), &[]).map_or(Stock::Banish, Stock::Card);
+    let mut card = super::draft::draw_card(w, Some(CARD_FLOOR), &[]);
+    if let Stock::Relic(rl) = relic
+        && card.and_then(super::relics::of_card) == Some(rl)
+    {
+        card = super::draft::draw_card(w, Some(CARD_FLOOR), &[card]);
+    }
+    let card = card.map_or(Stock::Banish, Stock::Card);
     let r = super::run_mut(w);
     let wind = if r.second_wind || r.second_wind_used { Stock::Banish } else { Stock::SecondWind };
     let stocks = [Stock::Reroll, Stock::Heal, relic, card, wind];

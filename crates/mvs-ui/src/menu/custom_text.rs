@@ -813,7 +813,7 @@ pub fn gauntlet_card_effect(key: &str) -> &'static str {
         "air_show" => "Unlimited air specials.",
         "feather_fall" => "Lower gravity for you.",
         "dodge_frenzy" => "Air dodges are not spent.",
-        "refresher" => "A ring-out refreshes your jumps and dodges.",
+        "refresher" => "A ring-out refreshes your specials.",
         "quick_draw" => "Cooldowns x0.9 / 0.8 / 0.7.",
         "ability_frenzy" => "Cooldowns x0.1 for 6 s after a ring-out.",
         "big_brain" => "A big head, and cooldowns x0.25.",

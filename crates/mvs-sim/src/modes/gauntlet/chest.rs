@@ -2,14 +2,14 @@
 //! gold box, a plain enemy's by chance ([`PLAIN_CHANCE`], Lucky's [`LUCK_CHANCE`] a level more), at its drop point:
 //! where it left the blast box, brought back over the stage (the box of the enemies' starts). The player's touch in
 //! a Fight takes it, and each chest taken opens a draft of a rarity floor ([`FLOOR`], `draft::draw_floor`) in the
-//! next intermission, after the levels' drafts. An untouched chest stays for a later wave. The port's own: no line
-//! ports a Blueprint.
+//! next intermission, after the levels' drafts; a wave's clear banks every chest still on the stage.
+//! The port's own: no line ports a Blueprint.
 
 use crate::world::World;
 use crate::{Real, State};
 
 use super::catalogue::Rarity;
-use super::{EnemyTier, apply, director, run, run_mut};
+use super::{EnemyTier, GauntletRun, apply, director, run, run_mut};
 
 /// The rarity floor of a chest's draft.
 pub const FLOOR: Rarity = Rarity::Rare;
@@ -48,6 +48,12 @@ pub fn on_ring_out(w: &mut World, tier: EnemyTier, at: (Real, Real)) {
     let at = (min(max(at.0, lo.0), hi.0), min(max(at.1, lo.1), hi.1));
     let dropped = w.flow.tick;
     run_mut(w).drops.push(Chest { at, dropped });
+}
+
+/// A wave's clear: every chest still on the stage banked, its draft in this intermission.
+pub fn bank_all(r: &mut GauntletRun) {
+    r.chests += i32::try_from(r.drops.len()).expect("a few chests");
+    r.drops.clear();
 }
 
 /// The latent pass's touch: each chest the player touches leaves the stage and banks a chest's draft
