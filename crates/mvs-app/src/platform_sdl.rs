@@ -220,6 +220,12 @@ impl Window {
         unsafe { SDL_MinimizeWindow(self.win) };
     }
 
+    /// The window hidden (the program quits: what it lets go of after shows on no frozen frame).
+    pub fn hide(&self) {
+        // SAFETY: the window's own pointer.
+        unsafe { SDL_HideWindow(self.win) };
+    }
+
     /// Whether the window has the keyboard (a test run's background window counts as it).
     pub fn foreground(&self) -> bool {
         BACKGROUND.load(Ordering::Relaxed) || self.flags().0 & SDL_WINDOW_INPUT_FOCUS.0 != 0

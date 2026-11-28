@@ -196,6 +196,14 @@ impl Window {
         }
     }
 
+    /// The window hidden (the program quits: what it lets go of after shows on no frozen frame).
+    pub fn hide(&self) {
+        // SAFETY: the window's own handle.
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+    }
+
     /// Whether the window is the foreground one (a test run's background window counts as it: it is never activated).
     pub fn foreground(&self) -> bool {
         // SAFETY: a plain read of the foreground window.

@@ -635,6 +635,7 @@ impl App {
             let cpu_start = Instant::now();
             let mut resized = None;
             if !self.shell.window.pump(&mut self.shell.devices, &mut resized) {
+                self.shell.window.hide();
                 self.state.leave(&mut self.shell)?;
                 bench_line(&self.shell);
                 return Ok(());
@@ -777,6 +778,9 @@ impl App {
             match go {
                 Go::Stay => {}
                 Go::Quit => {
+                    // (gone from the screen at once: the program's teardown, the online service's sign-out
+                    // included, takes a moment after)
+                    self.shell.window.hide();
                     bench_line(&self.shell);
                     return Ok(());
                 }
