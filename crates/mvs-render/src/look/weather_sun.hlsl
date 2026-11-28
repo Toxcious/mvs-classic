@@ -12,6 +12,7 @@
 // light's height above the picture's top (uv y, negative), how much of a painted backdrop in the sky (a
 // stage's own figures, such as the faces over m009) the sky keeps (0..1); Night's Params[4].w the same.
 // Sunny Params[5].x: how much of the sun's light on what faces it is kept (1; less under a fall's cloud).
+// Sunny / Sunset Tex0: the frame's share of sky (`SkyShare`).
 // Params[7]: the frame's fade (0 the scene alone .. 1 whole), the seed (0..1).
 // The only rays are the shafts the scenery casts across the sky (the sky mask's march): none fan out from a disc on
 // its own. Indoors, where no sky shows, soft beams come from the light above the picture.
@@ -60,14 +61,10 @@ float2 LightUV() {
     return INDOOR ? float2(Params[3].w, Params[4].z) : Params[0].xy;
 }
 
-// How much sky the picture shows (0 indoors): a few hashed spots over its top third.
+// How much sky the picture shows (0 indoors): the share of its top third that sees the sky, counted once a frame
+// (`weather/share.rs`, Tex0), a quarter of it the whole share.
 float SkyShare() {
-    float s = 0;
-    [loop] for (int k = 0; k < 10; k++) {
-        float2 p = float2(Hash(float2(k, 3.1)), Hash(float2(k, 7.7)) * 0.3);
-        s += SkyAt(p);
-    }
-    return saturate(s / 2.5);
+    return Tex0.Load(int3(0, 0, 0)).r;
 }
 
 static const float TAU = 6.2831853;

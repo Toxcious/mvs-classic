@@ -17,6 +17,7 @@ use crate::renderer::Frame;
 
 mod rain;
 mod rave;
+pub(crate) mod share;
 mod snow;
 mod sun;
 
@@ -416,6 +417,8 @@ pub struct Weather {
     pub(crate) rave_tier: RaveTier,
     rave_frame: Option<(String, StageFrame)>,
     rave_placed: Vec<crate::look::Placed>,
+    /// The frame's share of sky Sunny's and Sunset's looks read (made with the first of them).
+    share: Option<share::SkyShare>,
 }
 
 impl Weather {
@@ -432,7 +435,14 @@ impl Weather {
             return Ok(());
         }
         let Some(f) = form(kind, key.1) else { return Ok(()) };
-        let look = Look::build(gpu, assets, f.file, Some(f.shader), Path::new(kind.name()))?;
+        let mut look = Look::build(gpu, assets, f.file, Some(f.shader), Path::new(kind.name()))?;
+        if matches!(kind, WeatherKind::Sunny | WeatherKind::Sunset) {
+            if self.share.is_none() {
+                self.share = Some(share::SkyShare::new(gpu)?);
+            }
+            let share = self.share.as_ref().expect("made above");
+            look.set_texture(0, share.texture.clone());
+        }
         self.looks.push((key, look));
         Ok(())
     }
@@ -488,6 +498,9 @@ impl Weather {
                 };
                 rows[row][at] = u;
                 rows[row][at + 1] = v;
+            }
+            if let (WeatherKind::Sunny | WeatherKind::Sunset, Some(share)) = (kind, &self.share) {
+                share.count(fr, rows[3][0], row.indoor);
             }
             look.file.params = rows.to_vec();
             look.time = at.clock;

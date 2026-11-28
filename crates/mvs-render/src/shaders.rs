@@ -136,6 +136,8 @@ pub(crate) fn shaders() -> Vec<Shader> {
         shader!(weather, SUN, "Sunny", "ps_5_0", weather_source(WeatherKind::Sunny)),
         shader!(weather, SUN, "Sunset", "ps_5_0", weather_source(WeatherKind::Sunset)),
         shader!(weather, SUN, "Night", "ps_5_0", weather_source(WeatherKind::Night)),
+        // (Sunny's and Sunset's share of sky, counted once a frame)
+        shader!(weather_share, SOURCE, "Main", "cs_5_0", crate::weather::share::SOURCE),
         // (the hidden Rave: its house and the four fixtures' shapes)
         shader!(weather_rave, SOURCE, "ShapeVS", "vs_5_0", weather_source(WeatherKind::Rave)),
         shader!(weather_rave, SOURCE, "ScreenVS", "vs_5_0", weather_source(WeatherKind::Rave)),

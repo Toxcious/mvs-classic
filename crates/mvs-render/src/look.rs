@@ -377,6 +377,17 @@ impl Look {
         })
     }
 
+    /// Binds `texture` as Tex`k` in place of the file's: a texture the renderer writes (the weather's share of sky).
+    /// `k` is at most the count bound so far.
+    pub(crate) fn set_texture(&mut self, k: usize, texture: Arc<Texture>) {
+        assert!(k <= self.textures.len() && k < TEXTURES, "Tex{k} past the look's {} textures", self.textures.len());
+        if k == self.textures.len() {
+            self.textures.push(texture);
+        } else {
+            self.textures[k] = texture;
+        }
+    }
+
     /// The look's shapes, then its screen passes, into SceneColor (after the translucency, before the post chain).
     pub(crate) fn draw(&mut self, fr: &Frame) -> Result<()> {
         let t = f64::from(self.time);
