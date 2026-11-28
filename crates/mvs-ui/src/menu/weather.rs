@@ -14,6 +14,7 @@ pub fn time_icon(pick: TimePick) -> &'static str {
         TimePick::Sunset => i::WEATHER_SUNSET,
         TimePick::Night => i::WEATHER_NIGHT,
         TimePick::Random => i::WEATHER_RANDOM,
+        TimePick::Rave => i::WEATHER_RAVE,
     }
 }
 
@@ -41,6 +42,7 @@ pub fn time_of(pick: TimePick) -> Option<TimeOfDay> {
         TimePick::Day => Some(TimeOfDay::Day),
         TimePick::Sunset => Some(TimeOfDay::Sunset),
         TimePick::Night => Some(TimeOfDay::Night),
+        TimePick::Rave => Some(TimeOfDay::Rave),
     }
 }
 
@@ -90,7 +92,7 @@ pub fn weather_seed(match_seed: i32) -> u32 {
 /// part on its own. A part's own look where the stage takes it; for Random one the stage takes, drawn from the seed
 /// (a time among the stage as built, Day, Sunset and Night; a sky among Clear, Rain, Thunder and Snow); None for
 /// Default (the stage as built: a custom map's own comes in through `with_map_default` first), for Clear and for a
-/// look the stage does not take.
+/// look the stage does not take. Thunder under Rave comes to Rain.
 pub fn resolve(pick: Weather, stage_key: &str, seed: u32) -> (Option<TimeOfDay>, Option<Precip>) {
     let row = stage(stage_key);
     let time = match pick.time {
@@ -108,6 +110,12 @@ pub fn resolve(pick: Weather, stage_key: &str, seed: u32) -> (Option<TimeOfDay>,
             on[mix(seed ^ 0x7f4a_7c15) as usize % on.len()]
         }
         p => precip_of(p).filter(|&p| row.takes_precip(p)),
+    };
+    // (no thunder under the rave: its flashes would pass the strobe's cap; the rain stays, so the draw, the loads and
+    // the sounds agree)
+    let precip = match (time, precip) {
+        (Some(TimeOfDay::Rave), Some(Precip::Thunder)) => Some(Precip::Rain),
+        _ => precip,
     };
     (time, precip)
 }
@@ -150,6 +158,14 @@ mod tests {
         assert_eq!(resolve(w(TimePick::Default, SkyPick::Snow), "m011", 1), (None, Some(Precip::Snow)));
         assert_eq!(resolve(w(TimePick::Night, SkyPick::Rain), "m011", 1), (Some(TimeOfDay::Night), Some(Precip::Rain)));
         assert_eq!(resolve(w(TimePick::Day, SkyPick::Clear), "m011", 1), (Some(TimeOfDay::Day), None));
+        // (Rave takes every sky but thunder, which comes to rain; Random never draws Rave)
+        let rave = |s| resolve(w(TimePick::Rave, s), "m011", 1);
+        assert_eq!(rave(SkyPick::Thunder), (Some(TimeOfDay::Rave), Some(Precip::Rain)));
+        assert_eq!(rave(SkyPick::Snow), (Some(TimeOfDay::Rave), Some(Precip::Snow)));
+        let wild = w(TimePick::Rave, SkyPick::Random);
+        assert!((0..512).all(|s| resolve(wild, "m011", weather_seed(s)).1 != Some(Precip::Thunder)));
+        let any = w(TimePick::Random, SkyPick::Default);
+        assert!((0..512).all(|s| resolve(any, "m011", weather_seed(s)).0 != Some(TimeOfDay::Rave)));
         assert!(TimePick::ALL.iter().all(|&t| SkyPick::ALL.iter().all(|&s| takes("m011", w(t, s)))));
         // Random: each part one the stage takes, the same for the same seed, the parts drawn apart (every pair
         // seen across the seeds)

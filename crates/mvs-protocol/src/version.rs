@@ -24,7 +24,8 @@
 /// 34: a weather pick is its time of day and its sky (`weather::Weather`, the object `{"time","sky"}`) in a lobby's
 /// `mapWeathers`, `lobby.setMaps`' `weathers` and a match start's `weather`.
 /// 35: a lobby's KO cam and play of the match options (`koCam`, `playOfMatch`) and its match start's `highlights`.
-pub const PROTOCOL: u32 = 35;
+/// 36: a weather pick's time of day `rave` (`weather::TimePick::Rave`).
+pub const PROTOCOL: u32 = 36;
 
 /// The origin of the app's game window (`mvs://game/`): the raw `Origin` header the server lets in by default.
 pub const APP_ORIGIN: &str = "mvs://game";

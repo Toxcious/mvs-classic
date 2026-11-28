@@ -261,11 +261,13 @@ pub struct WeatherSettings {
     /// By stage key (`mvs_render::stage::stage_key`): the pick last made for it (its time and sky); a stage without
     /// one is Default.
     pub stages: BTreeMap<String, Weather>,
+    /// The stage select screen's secret time of day (Rave) was found: its pick shows from then on.
+    pub rave_found: bool,
 }
 
 impl Default for WeatherSettings {
     fn default() -> WeatherSettings {
-        WeatherSettings { effects: true, stages: BTreeMap::new() }
+        WeatherSettings { effects: true, stages: BTreeMap::new(), rave_found: false }
     }
 }
 
@@ -287,7 +289,11 @@ impl WeatherSettings {
 
 pub(crate) fn weather_from(root: &Map<String, Value>, empty: &Map<String, Value>) -> WeatherSettings {
     let s = section(root, "weather", empty);
-    let mut w = WeatherSettings { effects: take(s, "effects", true, any), stages: BTreeMap::new() };
+    let mut w = WeatherSettings {
+        effects: take(s, "effects", true, any),
+        stages: BTreeMap::new(),
+        rave_found: take(s, "rave_found", false, any),
+    };
     // (a stage whose value is no pick is left out; an earlier single pick's id reads as its time and sky)
     for (k, v) in section(s, "stages", empty) {
         if let Ok(pick) = mvs_protocol::weather::old_or_new(v.clone()) {
@@ -480,6 +486,7 @@ mod tests {
         s.weather.set("m009", Weather::new(TimePick::Night, SkyPick::Clear));
         s.weather.set("m011", Weather::DEFAULT);
         s.weather.effects = false;
+        s.weather.rave_found = true;
         let back = Settings::from_value(&serde_json::to_value(&s).unwrap());
         assert_eq!(back.weather, s.weather);
         assert_eq!((back.weather.of("batcave"), back.weather.of("m011")), (random, Weather::DEFAULT));
@@ -489,6 +496,7 @@ mod tests {
             json!({ "a": "fog", "b": "night", "c": "rain", "d": "sunny", "e": "random", "f": { "sky": "snow" } });
         let bad = Settings::from_value(&json!({ "weather": { "effects": 3, "stages": stages } }));
         assert!(bad.weather.effects);
+        assert!(!bad.weather.rave_found);
         assert_eq!(bad.weather.stages.len(), 5);
         assert_eq!(bad.weather.of("b"), Weather::new(TimePick::Night, SkyPick::Default));
         assert_eq!(bad.weather.of("c"), Weather::new(TimePick::Default, SkyPick::Rain));

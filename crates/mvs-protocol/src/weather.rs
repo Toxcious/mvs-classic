@@ -16,12 +16,15 @@ pub enum TimePick {
     Night,
     /// One of the times the stage takes (its own among them), drawn from the match's seed (the same on every game).
     Random,
+    /// (a secret one, shown once found) The house goes down and a club's lights play over the stage; never
+    /// drawn by Random.
+    Rave,
 }
 
 impl TimePick {
     /// The picks in the stage select screen's order.
-    pub const ALL: [TimePick; 5] =
-        [TimePick::Default, TimePick::Day, TimePick::Sunset, TimePick::Night, TimePick::Random];
+    pub const ALL: [TimePick; 6] =
+        [TimePick::Default, TimePick::Day, TimePick::Sunset, TimePick::Night, TimePick::Random, TimePick::Rave];
 
     /// Its name on the wire and in the settings file.
     pub fn id(self) -> &'static str {
@@ -31,6 +34,7 @@ impl TimePick {
             TimePick::Sunset => "sunset",
             TimePick::Night => "night",
             TimePick::Random => "random",
+            TimePick::Rave => "rave",
         }
     }
 
