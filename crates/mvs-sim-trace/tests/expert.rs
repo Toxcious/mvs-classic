@@ -167,3 +167,41 @@ fn the_workers_give_the_inline_match() {
         eprintln!("{threads} workers: the same over {t} ticks");
     }
 }
+
+/// A keepable Expert bot (`BtBot::set_keepable`) cloned at every tick while its decisions are on a worker, each clone
+/// played on beside the original on a copy of the same World, gives the original's inputs: the clone takes the job as
+/// it was sent, without waiting, and runs it at its due think. Each clone plays the decision's plan and the next few.
+#[test]
+fn a_keepable_clone_plans_as_the_original() {
+    use mvs_sim::ai::expert::{HORIZON, REACTION, Workers};
+    let Some((mut w, trees)) = world([4.0, 4.0]) else {
+        eprintln!("note: no dev store; nothing checked");
+        return;
+    };
+    let workers = Arc::new(Workers::new(1));
+    let mut bots = vec![BtBot::match_bot(5, &trees, 4), BtBot::match_bot(6, &trees, 4)];
+    for b in &mut bots {
+        b.set_workers(Some(&workers));
+        b.set_keepable(true);
+    }
+    // (the decision's delay and plan, then about three decisions more)
+    let span = 4 * (REACTION + HORIZON);
+    let mut clones: Vec<(i32, World, Vec<BtBot>)> = Vec::new();
+    let (mut away, mut t) = (0, 0);
+    while t < 1300 && !w.flow.match_over {
+        if (500..700).contains(&t) && bots.iter().any(BtBot::job_away) {
+            away += 1;
+            clones.push((t, w.clone(), bots.clone()));
+        }
+        let a = tick(&mut w, &mut bots);
+        for (from, wc, bc) in &mut clones {
+            let c = tick(wc, bc);
+            assert_eq!(a, c, "tick {t}: the inputs of the clone made at tick {from}");
+            assert_eq!(hash_of(&w), hash_of(wc), "tick {t}: the World of the clone made at tick {from}");
+        }
+        clones.retain(|(from, ..)| t - *from < span);
+        t += 1;
+    }
+    assert!(away > 50, "only {away} clones were made with a decision away");
+    eprintln!("{away} clones made with a decision away, each the same for {span} ticks");
+}

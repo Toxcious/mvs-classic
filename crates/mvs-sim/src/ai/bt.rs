@@ -267,8 +267,16 @@ impl BtBot {
         }
     }
 
-    /// (the port's own) An Expert bot's decision is away on a worker (a clone of the bot waits for it); false for
-    /// every other bot.
+    /// (the port's own) An Expert bot keepable (`Expert::set_keepable`): a clone of it never waits for a decision on a
+    /// worker; nothing for another level.
+    pub fn set_keepable(&mut self, on: bool) {
+        if let Some(e) = &mut self.expert {
+            e.set_keepable(on);
+        }
+    }
+
+    /// (the port's own) An Expert bot's decision is away on a worker (a clone of the bot waits for it unless it is
+    /// keepable); false for every other bot.
     pub fn job_away(&self) -> bool {
         self.expert.as_ref().is_some_and(|e| e.job_away())
     }

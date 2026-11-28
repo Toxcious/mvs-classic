@@ -94,7 +94,9 @@ pub struct Sample {
 
 /// The Expert layer of a bot. Cloning one clones its scratch worlds and its job whole: a clone plans exactly as the
 /// original would (`World::clone_from` keeps a destination's own value of the fields the rollback leaves out, so a
-/// scratch World made again could differ in them). A job on a worker is waited for and copied back.
+/// scratch World made again could differ in them). A job on a worker is waited for and copied back, unless the
+/// Expert is keepable (`set_keepable`): then the clone takes the job as it was sent and runs it itself at its due
+/// think.
 pub struct Expert {
     seed: i32,
     rng: Rng,
@@ -116,6 +118,13 @@ pub struct Expert {
     started: i32,
     /// The job, while it is on a worker (`job` is `None` then); a given-up one stays here until it comes back.
     away: Option<worker::Ticket>,
+    /// Keepable: each job sent to a worker is also copied as sent (`sent`, while it is away), which a clone takes
+    /// instead of waiting for the worker.
+    keepable: bool,
+    sent: Option<Box<Job>>,
+    /// `job` is the decision under way as it was sent (a clone's): it is run to its end at the due think, the same
+    /// steps from the same start as on the worker.
+    behind: bool,
     workers: Option<Arc<Workers>>,
     lead: Lead,
     /// Every this many decisions (0: never) a teacher's sample is taken (`teach`), and the decisions so far.
@@ -136,10 +145,12 @@ impl std::fmt::Debug for Expert {
 
 impl Clone for Expert {
     fn clone(&self) -> Expert {
-        // (a job on a worker comes home in the clone, finished or given up)
-        let job = match &self.away {
-            Some(away) => Some(away.copy()),
-            None => self.job.clone(),
+        // (a job on a worker comes home in the clone, finished or given up; a keepable one's copy as sent, run in
+        // the clone at its due think)
+        let (job, behind) = match (&self.away, &self.sent) {
+            (Some(_), Some(sent)) => (Some(sent.clone()), true),
+            (Some(away), None) => (Some(away.copy()), false),
+            (None, _) => (self.job.clone(), self.behind),
         };
         Expert {
             seed: self.seed,
@@ -153,6 +164,9 @@ impl Clone for Expert {
             running: self.running,
             started: self.started,
             away: None,
+            keepable: self.keepable,
+            sent: None,
+            behind,
             workers: self.workers.clone(),
             lead: self.lead.clone(),
             teach_every: self.teach_every,
@@ -284,6 +298,9 @@ impl Expert {
             running: false,
             started: 0,
             away: None,
+            keepable: false,
+            sent: None,
+            behind: false,
             workers: None,
             lead: Lead::Net(net::built_in()),
             teach_every: 0,
@@ -298,9 +315,16 @@ impl Expert {
         self.workers = workers;
     }
 
-    /// The decision under way is on a worker (a clone waits for it).
+    /// The decision under way is on a worker (a clone waits for it unless the Expert is keepable).
     pub fn job_away(&self) -> bool {
         self.away.is_some()
+    }
+
+    /// Keepable from the next decision sent to a worker on: a clone never waits for a worker, at the cost of one copy
+    /// of the job (its two scratch worlds) per decision sent. For a caller that clones the bot often (the KO cam's
+    /// keep); the bot gives the same inputs either way, and so does its clone.
+    pub fn set_keepable(&mut self, on: bool) {
+        self.keepable = on;
     }
 
     /// Who picks the candidates from the next decision on.
@@ -378,7 +402,9 @@ impl Expert {
         if can && !self.running && last_end <= t + REACTION {
             if let Some(away) = self.away.take() {
                 self.job = Some(away.take());
+                self.sent = None;
             }
+            self.behind = false;
             let job = self.job.get_or_insert_with(|| Box::new(Job::new()));
             let teach = self.teach_every != 0 && self.decisions.is_multiple_of(self.teach_every);
             self.decisions = self.decisions.wrapping_add(1);
@@ -387,7 +413,9 @@ impl Expert {
             self.started = t;
             // (a teacher's decision stays inline: its sample is taken at the think its base is reached)
             if let Some(workers) = self.workers.as_deref().filter(|_| !teach) {
-                self.away = Some(worker::Ticket::send(workers, self.job.take().expect("started")));
+                let job = self.job.take().expect("started");
+                self.sent = self.keepable.then(|| job.clone());
+                self.away = Some(worker::Ticket::send(workers, job));
             }
         }
         if self.running {
@@ -396,15 +424,30 @@ impl Expert {
         out
     }
 
-    /// The decision under way at the think of tick `t`: its share advanced inline (none on a worker); taken at the
-    /// think of `started + REACTION - 1`, the last before its plan starts, which waits for a worker not done by then.
+    /// The decision under way at the think of tick `t`: its share advanced inline (none on a worker, none for a job
+    /// behind); taken at the think of `started + REACTION - 1`, the last before its plan starts, which waits for a
+    /// worker not done by then, or runs a job behind to its end as the worker does.
     fn advance(&mut self, t: i32) {
         let due = t == self.started + REACTION - 1;
         match self.away.take() {
-            Some(away) if due => self.job = Some(away.take()),
+            Some(away) if due => {
+                self.job = Some(away.take());
+                self.sent = None;
+            }
             Some(away) => {
                 self.away = Some(away);
                 return;
+            }
+            None if self.behind => {
+                if !due {
+                    return;
+                }
+                // (`worker::Ticket::send`'s loop: a job is a function of its start)
+                let job = self.job.as_mut().expect("a decision under way");
+                while !job.done() {
+                    job.advance();
+                }
+                self.behind = false;
             }
             None => {
                 let job = self.job.as_mut().expect("a decision under way");
