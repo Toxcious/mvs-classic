@@ -324,8 +324,10 @@ impl Rec {
         let (mesh, mats) = drawn.unwrap_or_else(|| (SANDWICH.to_owned(), Vec::new()));
         let info = meshes.get(&mesh).cloned().unwrap_or_else(|| panic!("prop mesh {mesh} not loaded"));
         let mats = prop_materials(&info, mats);
-        self.view.add_prop(tag, at);
-        self.props.push(PropMesh { info, mats });
+        // (the view's props and these are drawn side by side: none of either for a bone the mesh lacks)
+        if self.view.add_prop(tag, at) {
+            self.props.push(PropMesh { info, mats });
+        }
     }
 
     /// `montageMeshAttach` for a pawn component's SCS attach (the build's socket `socket`, the component's relative

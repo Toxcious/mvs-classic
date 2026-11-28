@@ -22,7 +22,7 @@ use std::sync::Arc;
 use mvs_data::sound::{MediumHeader, SOUND_KIND, SOUND_VERSION, encode_medium};
 use mvs_pak::paths::split_object_path;
 use mvs_uasset::bulk::PAYLOAD_IN_SEPERATE_FILE;
-use mvs_uasset::natives::texture::read_bulk_range;
+use mvs_uasset::natives::texture::{bulk_file_len, fit_bulk_size, read_bulk_range};
 use mvs_uasset::natives::wwise::media_chunks;
 use mvs_uasset::value::Value;
 use rayon::prelude::*;
@@ -125,7 +125,13 @@ fn media_place(cx: &Cx<'_>, path: &str) -> Result<Place, KindError> {
     }
     let offset = u64::try_from(h.offset_in_file)
         .map_err(|_| KindError::Failed(format!("wem: {path}: a media chunk at {}", h.offset_in_file)))?;
-    Ok(Place { offset, size: h.size_on_disk })
+    // (a mod's .ubulk alone under the beta's record: the file's own size)
+    let size = match bulk_file_len(cx.paks, cx.paths, split_object_path(path).0) {
+        Some(len) => u32::try_from(fit_bulk_size(offset, u64::from(h.size_on_disk), len))
+            .map_err(|_| KindError::Failed(format!("wem: {path}: a .ubulk of {len} bytes")))?,
+        None => h.size_on_disk,
+    };
+    Ok(Place { offset, size })
 }
 
 /// The first `len` bytes (at most) of the medium's wem.

@@ -501,21 +501,23 @@ pub fn bind_fighter_draws(
                 if m.skeletal { "skeletal" } else { "static" }
             ));
         }
-        if m.slots.len() != r.materials.len() {
-            return failed(format!(
-                "fighter draws {key}: {}: {} slots vs {} materials",
-                r.cls,
-                m.slots.len(),
-                r.materials.len()
-            ));
-        }
-        for (_, v) in r.variants.iter().flatten() {
+        // A mod's mesh with another slot count than the row's (Sonic's BMO 4 vs 1, its coin 2 vs 1): the mesh's own
+        // slots with its own materials, no team variants. The beta's meshes all match their rows.
+        // Unverified: the build's actor sets the row's materials by slot index over the mesh's own; which slots a
+        // mod mesh's author meant the row's materials for is not known, so none are taken.
+        let own_slots = m.slots.len() != r.materials.len();
+        let materials: Vec<String> = if own_slots {
+            m.slots.iter().map(|x| x.clone().unwrap_or_else(|| WORLD_GRID.to_owned())).collect()
+        } else {
+            r.materials.clone()
+        };
+        for (_, v) in r.variants.iter().flatten().filter(|_| !own_slots) {
             if v.len() != m.slots.len() {
                 return failed(format!("fighter draws {key}: {}: a variant with {} materials", r.cls, v.len()));
             }
         }
         let ctx = if r.is_static { "locallm" } else { "skin" };
-        let variants = match &r.variants {
+        let variants = match r.variants.as_ref().filter(|_| !own_slots) {
             Some(v) => Some(
                 v.iter()
                     .map(|(name, l)| Ok((name.clone(), slot_refs(cx, l, ctx)?)))
@@ -525,7 +527,7 @@ pub fn bind_fighter_draws(
         };
         let a = Actor {
             mesh: r.mesh.clone(),
-            materials: slot_refs(cx, &r.materials, ctx)?,
+            materials: slot_refs(cx, &materials, ctx)?,
             variants,
             white_vertex_color: m.white.then_some(true),
             skin: r.skin.clone(),

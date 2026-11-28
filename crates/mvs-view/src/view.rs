@@ -460,9 +460,15 @@ impl CharView {
     }
 
     /// `setLayer`: AnimNode_LayeredBoneBlend (local space, BlendDepth 0) of the single-frame `clip` on the subtree
-    /// under `branch`, faded over `blend_time`.
+    /// under `branch`, faded over `blend_time`. A mesh without the bone (a mod's) gets no layer, with a warning.
     pub fn set_layer(&mut self, clips: &mut Clips, clip: usize, branch: &str, blend_time: f64) {
-        let b = self.rig.index(branch).unwrap_or_else(|| panic!("layer bone missing: {branch}"));
+        let Some(b) = self.rig.index(branch) else {
+            // Unverified: what the build's LayeredBoneBlend does with a branch bone its mesh lacks is not read; the
+            // port blends nothing. Only a mod's mesh lacks one.
+            eprintln!("warning: the mesh has no layer bone {branch}: no layer");
+            self.layer = None;
+            return;
+        };
         let mut pose = Pose::new(self.rest.n);
         sample_clip(clips, clip, &self.rig, &self.rest, 0.0, &mut pose, self.root_index);
         // (Object3D.traverse: the bone, then each child's subtree in order)
@@ -476,9 +482,15 @@ impl CharView {
         self.layer = Some(Layer { pose, idx, time: blend_time });
     }
 
-    /// `addProp`: a static mesh component on a socket of the bone `at.bone`, hidden until set_prop shows it.
-    pub fn add_prop(&mut self, tag: &'static str, at: &PropAttach<'_>) {
-        let bone = self.rig.index(at.bone).unwrap_or_else(|| panic!("prop bone missing: {}", at.bone));
+    /// `addProp`: a static mesh component on a socket of the bone `at.bone`, hidden until set_prop shows it. A mesh
+    /// without the bone (a mod's) gets no prop, with a warning. Whether the prop was added.
+    pub fn add_prop(&mut self, tag: &'static str, at: &PropAttach<'_>) -> bool {
+        let Some(bone) = self.rig.index(at.bone) else {
+            // Unverified: where the build attaches a component to a socket its mesh lacks is not read; the port
+            // draws no prop. Only a mod's mesh lacks one.
+            eprintln!("warning: the mesh has no prop bone {}: no prop {tag}", at.bone);
+            return false;
+        };
         let k = if at.abs_scale { 1.0 / self.mesh_scale } else { 1.0 };
         let build = |socket_loc: [f64; 3], socket_rot: Option<[f64; 3]>, loc: [f64; 3], rot: [f64; 3]| {
             let socket = math::compose(
@@ -500,6 +512,7 @@ impl CharView {
             math::mul(&flip, &build(sl, Some(sr), l, r))
         });
         self.props.push(Prop { tag, bone, right, left, on: false });
+        true
     }
 
     /// `setProp`.
@@ -928,5 +941,58 @@ fn turn_com(p: &mut Pose, turn: Option<usize>, above: &[usize], to: [f64; 4]) {
     let r = math::qmul(inv, to);
     for (k, v) in r.iter().enumerate() {
         p.r[b * 4 + k] = *v as f32;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::SkeletonEntry;
+
+    /// A two-bone mesh (Root, then hand_r under it) and its view.
+    fn view() -> CharView {
+        let bones = vec!["Root".to_owned(), "hand_r".to_owned()];
+        let mut pose = Vec::new();
+        for _ in 0..2 {
+            pose.extend_from_slice(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
+        }
+        let skeleton =
+            SkeletonEntry { path: "/Game/Test/Skel".into(), bones: bones.clone(), parents: vec![-1, 0], pose };
+        let info = MeshInfo {
+            path: "/Game/Test/Mesh".into(),
+            slots: Vec::new(),
+            sections: Vec::new(),
+            skeleton: Some(skeleton),
+            inv_ref: vec![[0.0; 16]; 2],
+            rest: Pose::new(2),
+            used_joints: Vec::new(),
+        };
+        let rig = Rig::bind(&Clips::default(), bones);
+        CharView::new(&info, rig, 1.0, 0.0)
+    }
+
+    fn attach(bone: &str) -> PropAttach<'_> {
+        PropAttach {
+            bone,
+            socket_loc: [0.0; 3],
+            socket_rot: None,
+            loc: [0.0; 3],
+            rot: [0.0; 3],
+            scale: [1.0; 3],
+            abs_scale: false,
+            left: None,
+        }
+    }
+
+    #[test]
+    fn a_missing_bone_skips_the_prop_or_layer() {
+        let mut v = view();
+        assert!(v.add_prop("Held", &attach("hand_r")));
+        assert!(!v.add_prop("Other", &attach("hand_l")));
+        assert_eq!(v.props.len(), 1);
+        assert_eq!(v.props[0].bone, 1);
+        // (no clip is sampled for a bone the mesh lacks)
+        v.set_layer(&mut Clips::default(), 0, "spine_03", 0.2);
+        assert!(v.layer.is_none());
     }
 }

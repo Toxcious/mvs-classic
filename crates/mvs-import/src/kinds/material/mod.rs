@@ -45,6 +45,9 @@ use mvs_uasset::natives::frozen::global_map_content;
 /// The entry's magic.
 pub const MATERIAL_MAGIC: &[u8; 4] = b"MVMT";
 
+/// The engine's default surface material, whose entry a material without its shaders' code gets.
+const DEFAULT_MATERIAL: &str = "/Engine/EngineMaterials/WorldGridMaterial.WorldGridMaterial";
+
 /// EMaterialShadingModel (4.26's order, which the base Materials' ShadingModelField bits follow: MSM_Unlit 1,
 /// MSM_Subsurface 4, MSM_TwoSidedFoliage 64).
 const SHADING_MODELS: [&str; 12] = [
@@ -179,6 +182,20 @@ fn bind_material(cx: &Cx<'_>, path: &str) -> Result<Vec<u8>, KindError> {
     )?;
     let (two_sided, _) = overridden(cx, &m, BaseOverride::TwoSided, false, false, conv_bool)?;
     let content = material_shader_map(cx, &m.shader_map)?;
+    if content.record.code.b_share_code && path != DEFAULT_MATERIAL {
+        // A map cooked with bShareCode keeps its code in a shader code library (ShaderArchive-*.ushaderbytecode),
+        // which neither the beta nor the mods that have such maps (Minecraft Steve's Dummy materials) ship.
+        // Unverified: taken as UE 4.26's GetMaterialWithFallback, a surface material with no shaders draws as the
+        // default material (BaseEngine.ini DefaultMaterialName, WorldGridMaterial); not read from the exe.
+        let domain = m.prop("MaterialDomain").and_then(|v| string(cx.cache, v));
+        if domain.as_deref().is_none_or(|d| d == "MD_Surface") {
+            return bind_material(cx, DEFAULT_MATERIAL);
+        }
+        return Err(KindError::NotPorted(format!(
+            "material: {path}: a {} map with its code in a shader code library",
+            domain.unwrap_or_default()
+        )));
+    }
     let map = &content.record;
     let layout = material_layout(cx, &m, &content)?;
     let ues = &map.material_compilation_output.uniform_expression_set;

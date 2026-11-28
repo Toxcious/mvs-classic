@@ -3,7 +3,8 @@
 //! FTexturePlatformData / FTexture2DMipMap).
 //!
 //! Each mip's payload place is kept beside the JSON ([`texture_platform`]): an inline payload by its position in the
-//! package's export data, a .ubulk one by its OffsetInFile; [`mip_bytes`] slices it (the texture kind).
+//! package's export data, a .ubulk one by its OffsetInFile (a .uptnl one, BULKDATA_OptionalPayload, alike: a mod's
+//! cooked top mip; the beta has none); [`mip_bytes`] slices it (the texture kind).
 //!
 //! What a texture keeps in `UObj::data`: `Format` (the first cooked pixel format's name), `PlatformData` (a struct of
 //! the fields UTexture's WriteJson writes: SizeX, SizeY, PackedData, OptData, FirstMipToSerialize, Mips) and
@@ -15,7 +16,7 @@ use mvs_pak::{BuildPaths, PakSet};
 
 use super::Native;
 use crate::archive::{ReadError, Result};
-use crate::bulk::{PAYLOAD_IN_SEPERATE_FILE, bulk_json, read_bulk_payload};
+use crate::bulk::{OPTIONAL_PAYLOAD, PAYLOAD_IN_SEPERATE_FILE, bulk_json, read_bulk_payload};
 use crate::objects::{ExportArchive, UObj, super_deserialize};
 use crate::package::Package;
 use crate::value::{Props, Value};
@@ -37,13 +38,16 @@ pub enum MipFile {
     Uexp,
     /// The package's .ubulk.
     Ubulk,
+    /// The package's .uptnl (the optional bulk data).
+    Uptnl,
 }
 
 impl MipFile {
-    fn ext(self) -> &'static str {
+    pub fn ext(self) -> &'static str {
         match self {
             MipFile::Uexp => "uexp",
             MipFile::Ubulk => "ubulk",
+            MipFile::Uptnl => "uptnl",
         }
     }
 }
@@ -97,6 +101,7 @@ fn place_of(v: &Value) -> Option<MipPlace> {
     let get = |k: &str| p.get(k).and_then(Value::as_i64);
     let file = match p.get("file")?.as_str()? {
         "uexp" => MipFile::Uexp,
+        "uptnl" => MipFile::Uptnl,
         _ => MipFile::Ubulk,
     };
     Some(MipPlace {
@@ -134,7 +139,8 @@ fn read_mip(ar: &mut ExportArchive<'_>) -> Result<(Value, Option<MipPlace>)> {
     let place = if let Some(at) = read.inline_at {
         Some(place(MipFile::Uexp, at as i64))
     } else if header.flags & PAYLOAD_IN_SEPERATE_FILE != 0 {
-        Some(place(MipFile::Ubulk, header.offset_in_file))
+        let file = if header.flags & OPTIONAL_PAYLOAD != 0 { MipFile::Uptnl } else { MipFile::Ubulk };
+        Some(place(file, header.offset_in_file))
     } else {
         None // BULKDATA_PayloadAtEndOfFile alone: none in this build
     };
@@ -304,21 +310,19 @@ pub fn texture_platform(obj: &UObj) -> Option<TexturePlatform> {
 
 /// A mip's bytes: a slice of the package's export data, or of its .ubulk (`ubulk`: the caller's read of it with
 /// offsets from the file's start, else the mip's own span is read here from the paks, as [`read_bulk_range`] does, not
-/// the whole file). Fails naming the mip when its place lies outside the file.
+/// the whole file), or of its .uptnl (read here alike). Fails naming the mip when its place lies outside the file.
 pub fn mip_bytes<'a>(paks: &PakSet, pkg: &'a Package, m: &MipPlace, ubulk: Option<&'a [u8]>) -> Result<Cow<'a, [u8]>> {
-    match m.file {
-        MipFile::Uexp => slice_mip(m, Some(pkg.uexp()?), &pkg.path).map(Cow::Borrowed),
-        MipFile::Ubulk => match ubulk {
-            Some(b) => slice_mip(m, Some(b), &pkg.path).map(Cow::Borrowed),
-            None => {
-                let file = format!("{}.ubulk", pkg.path);
-                let Some(e) = paks.entry(&file) else { return slice_mip(m, None, &pkg.path).map(Cow::Borrowed) };
-                let at = u64::try_from(m.at).ok().filter(|at| at.saturating_add(m.size.into()) <= e.uncompressed_size);
-                let Some(at) = at else { return Err(outside(m, &pkg.path, e.uncompressed_size)) };
-                let span = paks.read_range(&e.path, at, m.size.into())?;
-                Ok(Cow::Owned(span))
-            }
-        },
+    match (m.file, ubulk) {
+        (MipFile::Uexp, _) => slice_mip(m, Some(pkg.uexp()?), &pkg.path).map(Cow::Borrowed),
+        (MipFile::Ubulk, Some(b)) => slice_mip(m, Some(b), &pkg.path).map(Cow::Borrowed),
+        (MipFile::Ubulk | MipFile::Uptnl, _) => {
+            let file = format!("{}.{}", pkg.path, m.file.ext());
+            let Some(e) = paks.entry(&file) else { return slice_mip(m, None, &pkg.path).map(Cow::Borrowed) };
+            let at = u64::try_from(m.at).ok().filter(|at| at.saturating_add(m.size.into()) <= e.uncompressed_size);
+            let Some(at) = at else { return Err(outside(m, &pkg.path, e.uncompressed_size)) };
+            let span = paks.read_range(&e.path, at, m.size.into())?;
+            Ok(Cow::Owned(span))
+        }
     }
 }
 
@@ -341,6 +345,28 @@ pub fn read_bulk_range(
         )));
     }
     Ok(Some(paks.read_range(&e.path, offset, len)?))
+}
+
+/// The length of a package's .ubulk in the paks (`None`: the paks hold none).
+pub fn bulk_file_len(paks: &PakSet, paths: &BuildPaths, object_path: &str) -> Option<u64> {
+    let file = paths.package_file(object_path)?;
+    paks.entry(&format!("{file}.ubulk")).map(|e| e.uncompressed_size)
+}
+
+/// The size of a payload that fills its .ubulk from `offset` 0 (a Wwise medium's one chunk), taken from the file of
+/// `file_len` bytes the paks hold when the record's `size` differs: a mod that replaces a medium's .ubulk alone leaves
+/// the beta's .uexp, whose record names the beta's size. A payload further in keeps its size, bounded by the file.
+// Unverified: what the build does with a .ubulk of another size than its record (the Wwise integration's bulk read
+// of the record's size) is not read from the exe; the port takes the mod's file whole. The beta's own media fill
+// their files.
+pub fn fit_bulk_size(offset: u64, size: u64, file_len: u64) -> u64 {
+    if offset == 0 {
+        file_len
+    } else if offset < file_len {
+        size.min(file_len - offset)
+    } else {
+        size
+    }
 }
 
 /// The mip's bytes in the file it is in (`src`: the export data or the .ubulk, as `m.file` says; `None` when that
@@ -388,6 +414,20 @@ mod tests {
         assert!(slice_mip(&mip(MipFile::Ubulk, 5, 4), Some(&src), "p").is_err());
         assert!(slice_mip(&mip(MipFile::Ubulk, -1, 4), Some(&src), "p").is_err());
         assert!(slice_mip(&mip(MipFile::Uexp, 0, 4), None, "p").is_err());
+        assert!(slice_mip(&mip(MipFile::Uptnl, 0, 4), None, "p").is_err());
+    }
+
+    #[test]
+    fn a_bulk_size_fits_its_file() {
+        // a medium that fills its file: the file's length, shorter or longer
+        assert_eq!(fit_bulk_size(0, 1000, 1000), 1000);
+        assert_eq!(fit_bulk_size(0, 1000, 600), 600);
+        assert_eq!(fit_bulk_size(0, 1000, 1400), 1400);
+        // further in: bounded by the file
+        assert_eq!(fit_bulk_size(100, 1000, 600), 500);
+        assert_eq!(fit_bulk_size(100, 200, 600), 200);
+        // past the file: kept, the read fails on it
+        assert_eq!(fit_bulk_size(700, 200, 600), 200);
     }
 
     #[test]
@@ -403,6 +443,8 @@ mod tests {
         };
         assert_eq!(place_of(&place_value(&m)), Some(m));
         let m = MipPlace { file: MipFile::Uexp, ..m };
+        assert_eq!(place_of(&place_value(&m)), Some(m));
+        let m = MipPlace { file: MipFile::Uptnl, ..m };
         assert_eq!(place_of(&place_value(&m)), Some(m));
     }
 

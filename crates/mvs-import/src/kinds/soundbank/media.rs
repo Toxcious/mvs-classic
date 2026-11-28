@@ -5,7 +5,7 @@
 use mvs_data::sound::MediaRef;
 use mvs_math::libm::log10;
 use mvs_uasset::bulk::PAYLOAD_IN_SEPERATE_FILE;
-use mvs_uasset::natives::texture::read_bulk_range;
+use mvs_uasset::natives::texture::{bulk_file_len, fit_bulk_size, read_bulk_range};
 use mvs_uasset::natives::wwise::media_chunks;
 use mvs_uasset::value::Value;
 
@@ -65,7 +65,10 @@ pub(super) fn read_wem(cx: &Cx<'_>, path: &str) -> Result<Option<Vec<u8>>, KindE
         return fail(&what, format!("a media chunk neither inline nor in the .ubulk (flags {:x})", h.flags));
     }
     let Ok(offset) = u64::try_from(h.offset_in_file) else { return fail(&what, "a negative chunk offset") };
-    let bytes = read_bulk_range(cx.paks, cx.paths, path, offset, u64::from(h.size_on_disk))?;
+    // (a mod's .ubulk alone under the beta's record: the file's own size)
+    let size = bulk_file_len(cx.paks, cx.paths, path)
+        .map_or(u64::from(h.size_on_disk), |len| fit_bulk_size(offset, u64::from(h.size_on_disk), len));
+    let bytes = read_bulk_range(cx.paks, cx.paths, path, offset, size)?;
     let Some(bytes) = bytes else { return fail(&what, "its media chunk is in a .ubulk the paks do not hold") };
     if bytes.len() < 22 || &bytes[..4] != b"RIFF" || bytes[20] != 0xff || bytes[21] != 0xff {
         return fail(&what, "not a Wwise Vorbis wem");

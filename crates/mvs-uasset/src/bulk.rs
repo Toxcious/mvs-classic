@@ -12,6 +12,9 @@ pub const UNUSED: u32 = 0x20;
 const FORCE_INLINE_PAYLOAD: u32 = 0x40;
 /// BULKDATA_PayloadInSeperateFile: the payload is in the package's .ubulk at `offset_in_file`.
 pub const PAYLOAD_IN_SEPERATE_FILE: u32 = 0x100;
+/// BULKDATA_OptionalPayload: a payload in a separate file is in the package's .uptnl, not its .ubulk (UE 4.26
+/// FBulkDataBase::ConvertFilenameFromFlags). No payload of the beta has it; a mod's cooked top mip can.
+pub const OPTIONAL_PAYLOAD: u32 = 0x800;
 const SIZE_64_BIT: u32 = 0x2000;
 const DUPLICATE_NON_OPTIONAL_PAYLOAD: u32 = 0x4000;
 const BAD_DATA_VERSION: u32 = 0x8000;

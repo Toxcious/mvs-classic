@@ -6,7 +6,8 @@
 //!
 //! A mip's bytes are its bulk payload as cooked: inline in the .uexp, or (the build's streamed mips) in the
 //! package's .ubulk, the span of the texture's own mips read through the pak blocks it lies in
-//! (`natives::texture::read_bulk_range`). `streamed` is how many top mips are in the .ubulk. Each mip's SizeOnDisk is
+//! (`natives::texture::read_bulk_range`); a mod's top mip may be in the .uptnl (BULKDATA_OptionalPayload), read on its
+//! own. `streamed` is how many top mips are in the .ubulk or the .uptnl. Each mip's SizeOnDisk is
 //! checked against what its format needs for its size (times six faces for a cube).
 //!
 //! Two ring-out sprites the build ships as B8G8R8A8 with one mip are stored cooked (`cook`): DXT5 at 1024 with a mip
@@ -141,7 +142,7 @@ struct Mip {
     place: MipPlace,
     width: u16,
     height: u16,
-    /// An inline payload (a .ubulk one is read after, in one span).
+    /// An inline or .uptnl payload (a .ubulk one is read after, in one span).
     bytes: Option<Vec<u8>>,
 }
 
@@ -195,18 +196,19 @@ impl Kind for Texture {
         let (pkg, top) = cx.read(&top_path)?;
         let mut r = read_texture(cx, &pkg, top, &chain, path)?;
 
+        // (a mod's top mip in the .uptnl counts as streamed, its bytes read by read_texture)
         let mut streamed = 0;
-        while streamed < r.mips.len() && r.mips[streamed].place.file == MipFile::Ubulk {
+        while streamed < r.mips.len() && r.mips[streamed].place.file != MipFile::Uexp {
             streamed += 1;
         }
-        if r.mips[streamed..].iter().any(|m| m.place.file == MipFile::Ubulk) {
+        if r.mips[streamed..].iter().any(|m| m.place.file != MipFile::Uexp) {
             return Err(KindError::Failed(format!("texture: {path}: a .ubulk mip below an inline one")));
         }
         // the streamed mips' span of the .ubulk (a registry's lightmaps share one file: each reads its own part)
         let mut span: Option<Vec<u8>> = None;
         let mut base = 0;
-        if streamed > 0 {
-            let top = &r.mips[..streamed];
+        let top: Vec<&Mip> = r.mips[..streamed].iter().filter(|m| m.place.file == MipFile::Ubulk).collect();
+        if !top.is_empty() {
             base = top.iter().map(|m| m.place.at).min().unwrap_or(0);
             let end = top.iter().map(|m| m.place.at + i64::from(m.place.size)).max().unwrap_or(0);
             let (Ok(off), Ok(len)) = (u64::try_from(base), u64::try_from(end - base)) else {
@@ -386,7 +388,7 @@ fn read_texture(cx: &Cx<'_>, pkg: &Arc<Package>, top: usize, chain: &[&str], pat
                 m.depth, m.size, plat.pixel_format
             )));
         }
-        let bytes = if m.file == MipFile::Uexp { Some(mip_bytes(cx.paks, pkg, m, None)?.into_owned()) } else { None };
+        let bytes = if m.file == MipFile::Ubulk { None } else { Some(mip_bytes(cx.paks, pkg, m, None)?.into_owned()) };
         let (Ok(w), Ok(h)) = (u16::try_from(width), u16::try_from(height)) else {
             return Err(KindError::Failed(format!("texture: {path}: a {width} x {height} mip")));
         };
