@@ -56,6 +56,15 @@ pub fn resolve(pick: Weather, stage_key: &str, seed: u32) -> Option<WeatherKind>
     }
 }
 
+/// The pick a match on a map draws: the map's own weather (a shipped layout's `weather`, a pick's id) where the
+/// player's pick is Default, else the player's.
+pub fn with_map_default(pick: Weather, map_weather: Option<&str>) -> Weather {
+    match map_weather.and_then(|id| Weather::ALL.into_iter().find(|w| w.id() == id)) {
+        Some(own) if pick.is_default() => own,
+        _ => pick,
+    }
+}
+
 /// A 32-bit mix (the lowbias32 finalizer).
 fn mix(mut x: u32) -> u32 {
     x ^= x >> 16;
@@ -79,5 +88,19 @@ mod tests {
         assert!(seen.iter().all(Option::is_some));
         assert_eq!(seen[5], resolve(Weather::Random, "m011", weather_seed(5)));
         assert!(WeatherKind::ALL.iter().all(|k| seen.contains(&Some(*k))), "{seen:?}");
+    }
+
+    #[test]
+    fn a_map_s_own_weather_stands_in_for_default() {
+        assert_eq!(with_map_default(Weather::Default, Some("sunny")), Weather::Sunny);
+        assert_eq!(with_map_default(Weather::Rain, Some("sunny")), Weather::Rain);
+        assert_eq!(with_map_default(Weather::Random, Some("sunny")), Weather::Random);
+        assert_eq!(with_map_default(Weather::Default, None), Weather::Default);
+        // (every shipped map's own weather is a look its base stage takes)
+        for l in mvs_stage::shipped() {
+            let Some(id) = l.weather.as_deref() else { continue };
+            let own = with_map_default(Weather::Default, Some(id));
+            assert!(kind_of(own).is_some() && takes(&l.base, own), "{}: its weather {id}", l.key);
+        }
     }
 }

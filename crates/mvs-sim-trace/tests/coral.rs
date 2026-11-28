@@ -181,13 +181,29 @@ fn inside_an_island(w: &World, f: FighterId) -> Option<String> {
 /// moment, as on any stage; one stuck there stays.
 const MOST_INSIDE: u32 = 30;
 
+/// A bot's time in the sea over a match: the live ticks it swam and the most in a row; and the most live ticks in a
+/// row it stayed within `STILL` of one place.
+#[derive(Clone, Copy, Debug, Default)]
+struct Swim {
+    ticks: u32,
+    longest: u32,
+    run: u32,
+    still: u32,
+    still_run: u32,
+    at: (Real, Real),
+}
+
+/// How near one place (cm, each way) a bot counts as standing still.
+const STILL: Real = 60.0;
+
 /// Plays the bot match to its end (panics past `limit` ticks), checking every tick that no live fighter stays
-/// inside an island; the World at its end.
-fn play(mut w: World, limit: u32) -> World {
+/// inside an island; the World at its end and each bot's time in the sea.
+fn play(mut w: World, limit: u32) -> (World, Vec<Swim>) {
     let trees = w.bot_trees.clone().expect("the bots' trees");
     let n = w.players.len();
     let mut bots: Vec<BtBot> = (0..n).map(|i| BtBot::match_bot(70 + i32::try_from(i).unwrap(), &trees, 3)).collect();
     let mut inside = vec![0u32; n];
+    let mut swim = vec![Swim::default(); n];
     for t in 0..limit {
         let players = w.players.clone();
         let ins: Vec<_> = bots.iter_mut().zip(&players).map(|(b, &f)| b.think(&mut w, f)).collect();
@@ -198,28 +214,110 @@ fn play(mut w: World, limit: u32) -> World {
             inside[k] = if island.is_some() { inside[k] + 1 } else { 0 };
             let b = &w.fighter(f).body;
             assert!(inside[k] <= MOST_INSIDE, "tick {t}: fighter {k} stuck inside {island:?} at ({}, {})", b.x, b.y);
+            let s = &mut swim[k];
+            if own_rules::swimming(&w, f) {
+                s.ticks += 1;
+                s.run += 1;
+                s.longest = s.longest.max(s.run);
+            } else {
+                s.run = 0;
+            }
+            let (x, y) = (b.x, b.y);
+            if w.flow.match_started
+                && w.fighter(f).life.dead <= 0.0
+                && (x - s.at.0).abs() < STILL
+                && (y - s.at.1).abs() < STILL
+            {
+                s.still_run += 1;
+                s.still = s.still.max(s.still_run);
+            } else {
+                (s.still_run, s.at) = (0, (x, y));
+            }
         }
         if w.flow.match_over {
-            return w;
+            return (w, swim);
         }
     }
     panic!("the match did not end in {limit} ticks");
 }
 
-/// A 1v1 and a Free For All of four, Hard bots, play to their end; somebody was hit or knocked out.
+/// A 1v1, a 2v2 and a Free For All of four, Hard bots with hazards on, play to their end; somebody was hit or
+/// knocked out. Each prints its ring-outs and its bots' time in the sea.
 #[test]
 fn bot_matches_play_to_their_end() {
     for (cast, style) in [
         (&["shaggy", "superman"][..], TeamStyle::OneVsOne),
+        (&["bugs", "shaggy", "superman", "taz"][..], TeamStyle::TwoVsTwo),
         (&["bugs", "shaggy", "superman", "taz"][..], TeamStyle::FreeForAll),
     ] {
-        let s = setup(cast, style, true, true, true);
+        let mut s = setup(cast, style, true, true, true);
+        if style == TeamStyle::TwoVsTwo {
+            for (i, p) in s.players.iter_mut().enumerate() {
+                p.team = Some(u8::try_from(i / 2).unwrap());
+            }
+        }
         let Some(w) = world(cast, &s) else { return };
-        let w = play(w, 90 * 60 + 3000);
+        let (w, swim) = play(w, 90 * 60 + 3000);
         let hurt = w.players.iter().filter(|&&f| w.fighter(f).stats.damage > 0.0).count();
         let ring_outs: Vec<_> = w.players.iter().map(|&f| w.fighter(f).stats.ring_outs).collect();
-        eprintln!("{style:?}: over at tick {}, ring-outs {ring_outs:?}", w.flow.tick);
+        let kos: Vec<_> = w.players.iter().map(|&f| w.fighter(f).stats.kos).collect();
+        let sea: Vec<_> = swim.iter().map(|s| format!("{}s (longest {}s)", s.ticks / 60, s.longest / 60)).collect();
+        let still: Vec<_> = swim.iter().map(|s| s.still / 60).collect();
+        eprintln!(
+            "{style:?}: over at tick {}, ring-outs {ring_outs:?}, kos {kos:?}, in the sea {sea:?}, \
+             most still {still:?} s",
+            w.flow.tick
+        );
         assert!(hurt > 0 || ring_outs.iter().any(|&k| k > 0), "{style:?}: nobody was hit");
+    }
+}
+
+/// A bot in the sea between the main island and the sandbar swims out onto an island; a bot pushed toward
+/// deep water off the sandbar's edge stops short of it (`ai::sea`).
+#[test]
+fn a_bot_in_the_sea_swims_to_an_island_and_keeps_off_deep_water() {
+    let cast = ["shaggy", "superman"];
+    let s = setup(&cast, TeamStyle::OneVsOne, true, false, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let trees = w.bot_trees.clone().expect("the bots' trees");
+    let mut bot = BtBot::match_bot(70, &trees, 3);
+    let f: FighterId = w.players[0];
+    let half = mvs_sim::fighter::body::cap_half(&w, f);
+    let sand = sim_box(solid(&w, "Sandbar"));
+    let shoulder = sim_box(solid(&w, "MainShoulderRight"));
+    // (at low tide: the gap between the main island's right shoulder and the sandbar is open sea)
+    float(&mut w, f, (shoulder.1 + sand.0) / 2.0, 0.0);
+    let mut landed = None;
+    for t in 0..600 {
+        let i = bot.think(&mut w, f);
+        w.step(&[i, InputState::default()]);
+        w.events.clear();
+        if mvs_sim::fighter::grounded(&w, f) && !own_rules::swimming(&w, f) {
+            landed = Some(t);
+            break;
+        }
+    }
+    let b = &w.fighter(f).body;
+    assert!(landed.is_some(), "still in the sea after 600 ticks at ({}, {})", b.x, b.y);
+    let fl = &w.data.stage.floor;
+    let main = box_of(&fl.center, &fl.half_extent);
+    let on = [main, shoulder, sand].iter().any(|&(l, r, _, top)| b.x >= l && b.x <= r && b.y - half >= top - 1.0);
+    assert!(on, "landed at ({}, {}) on no island", b.x, b.y);
+
+    // (the steering alone: on the sandbar's far edge, pushed outward, the stick is let go)
+    put(&mut w, f, sand.1 - 50.0, sand.3 + half + 5.0);
+    for _ in 0..20 {
+        idle(&mut w);
+    }
+    let mut i = InputState { x: 1.0, ..InputState::default() };
+    if mvs_sim::fighter::grounded(&w, f) {
+        mvs_sim::ai::sea::steer(&w, f, &mut i);
+        assert_eq!(i.x, 0.0, "walks off into deep water");
+        let mut back = InputState { x: -1.0, ..InputState::default() };
+        mvs_sim::ai::sea::steer(&w, f, &mut back);
+        assert_eq!(back.x, -1.0, "walking inland is left alone");
+    } else {
+        panic!("not standing on the sandbar at ({}, {})", w.fighter(f).body.x, w.fighter(f).body.y);
     }
 }
 

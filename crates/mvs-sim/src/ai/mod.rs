@@ -20,6 +20,7 @@ pub mod props;
 mod runner;
 #[cfg(test)]
 mod runner_tests;
+pub mod sea;
 pub mod services;
 pub mod sweep;
 #[cfg(test)]

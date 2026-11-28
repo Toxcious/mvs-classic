@@ -58,6 +58,10 @@ pub struct Layout {
     /// The map's sea, always there (the stage data's `sea`); none when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water: Option<StageSea>,
+    /// The map's own weather where the player's pick is Default: a pick's id (`mvs_protocol::weather::Weather::id`,
+    /// `sunny`). The picture only, never the match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather: Option<String>,
 }
 
 /// A piece: a copy of an instance of a stage's scenery (`stage`, the base when absent), or the base's own instance

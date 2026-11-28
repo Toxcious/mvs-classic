@@ -197,6 +197,8 @@ struct Loaded {
     made: WarmMade,
     /// A custom map: the particles' surfaces are the composed stage's, read at the install.
     custom: bool,
+    /// A custom map's own weather (its layout's `weather`).
+    map_weather: Option<String>,
 }
 
 struct Job {
@@ -222,6 +224,8 @@ struct Shown {
     acc: f64,
     /// The stage's own sea (a custom map's), drawn calm at its middle level; None on a stage with none.
     sea: Option<mvs_render::flood::FloodAt>,
+    /// A custom map's own weather for the Default pick (its layout's `weather`).
+    map_weather: Option<String>,
 }
 
 /// The weather drawn on the backdrop.
@@ -388,7 +392,8 @@ impl BackdropHost {
         let key = stage_key(&ms.stage);
         let lists = WarmLists { meshes: Vec::new(), emitters: fx.player.warm(&[key.as_str()]), decals: Vec::new() };
         let made = warm.run(&lists)?;
-        Ok(Loaded { prep, fx, lists, made, custom: ms.layout.is_some() })
+        let map_weather = ms.layout.as_ref().and_then(|l| l.weather.clone());
+        Ok(Loaded { prep, fx, lists, made, custom: ms.layout.is_some(), map_weather })
     }
 
     /// A load taken into the stage slot: the last backdrop's scenery ended, the stage set, its scenery begun, the
@@ -397,7 +402,7 @@ impl BackdropHost {
         let loaded = since.elapsed();
         let t0 = std::time::Instant::now();
         self.end(r);
-        let Loaded { prep, mut fx, lists, made, custom } = l;
+        let Loaded { prep, mut fx, lists, made, custom, map_weather } = l;
         r.set_stage_prepared(prep)?;
         let (key, data) = r.shown_stage().ok_or_else(|| crate::Error::Match("no stage set".into()))?;
         let key = key.to_owned();
@@ -428,7 +433,7 @@ impl BackdropHost {
                 false
             }
         });
-        self.shown = Some(Shown { key, fx, rig, aspect, cam, fit, time: 0.0, acc: 0.0, sea });
+        self.shown = Some(Shown { key, fx, rig, aspect, cam, fit, time: 0.0, acc: 0.0, sea, map_weather });
         self.weather = WeatherShown { failed: std::mem::take(&mut self.weather.failed), ..WeatherShown::default() };
         Ok(())
     }
@@ -460,10 +465,11 @@ impl BackdropHost {
             return;
         };
         let w = &mut self.weather;
-        let from = (b.weather, s.key.clone(), self.switch.seed(), ask.effects);
+        let pick = mvs_ui::menu::weather::with_map_default(b.weather, s.map_weather.as_deref());
+        let from = (pick, s.key.clone(), self.switch.seed(), ask.effects);
         if w.from.as_ref() != Some(&from) {
             let seed = self.switch.seed();
-            let kind = if ask.effects { mvs_ui::menu::weather::resolve(b.weather, &s.key, seed) } else { None };
+            let kind = if ask.effects { mvs_ui::menu::weather::resolve(pick, &s.key, seed) } else { None };
             let on = kind.map(|k| (k, seed, s.key.clone()));
             if on != w.on {
                 w.on = on;
