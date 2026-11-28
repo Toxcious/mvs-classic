@@ -993,6 +993,19 @@ const CODE_SHOWN_ICON: &str = "port_icon_eye";
 /// (the port's own) The gap between the code and the eye (Slate units).
 const CODE_EYE_GAP: f64 = 8.0;
 
+/// (the port's own) The ring-out drop's highest count (the build's lists stop at 4).
+const MAX_RINGOUTS: u32 = 8;
+
+/// (the port's own) A ring-out drop's counts past the build's 1 to 4: 5 to 8, for the matches of up to eight and
+/// the stock rule's lives. Each item is labelled by its count, as the build's are. The custom lobby's and Local
+/// Play's drops take them.
+pub(crate) fn offer_more_ringouts(cx: &mut Cx<'_>, menu: WidgetId) {
+    for n in 5..=MAX_RINGOUTS {
+        let id = n.to_string();
+        DropMenu::offer_own_item(cx, menu, &id, &id);
+    }
+}
+
 fn team_h(team: usize, kind: u32) -> u32 {
     G_TEAM + team as u32 * 16 + kind
 }
@@ -2198,6 +2211,8 @@ impl Modal for CustomGame {
     fn post_show(&mut self, cx: &mut Cx<'_>, _instructions: &str, _extra_data: &str) {
         let me = cx.w;
         Self::offer_styles(cx);
+        let d = Self::drop_menu(cx, "UI_DropRingouts");
+        offer_more_ringouts(cx, d);
         let scroll = find(cx, "scrollContainer");
         let mut list: Vec<WidgetId> = LOBBY_DROPS.iter().map(|n| Self::main_interactor(cx, n)).collect();
         list.push(Self::hazards_interactor(cx));

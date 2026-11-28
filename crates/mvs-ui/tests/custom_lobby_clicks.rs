@@ -18,6 +18,7 @@ use mvs_ui::menu::online::{
     LocalReason, OfflineWhy, OnlineCmd, OnlineEvent, OnlineLine, OnlineView, SessionLink, SessionView,
 };
 use mvs_ui::menu::screens::stage_select::{StageInteractors, StageSelect};
+use mvs_ui::menu::widgets::controls::bar_buttons::P_ID;
 use mvs_ui::menu::widgets::controls::drop_menu::DropMenu;
 use mvs_ui::menu::{Manager, MenuInput, MenuScreen, MenuView, NoSound};
 use mvs_ui::slate::{Vis, WidgetId};
@@ -995,4 +996,34 @@ fn every_place_of_a_big_lobby_shows_above_the_chat() {
     l.screen.view.session.online.events = vec![lobby_with(ffa, LobbyStyle::FreeForAll)];
     l.frames(30, &[]);
     check(&l, "WBP_CustomGameTeam_ffa", 8);
+}
+
+/// (the port's own) The ring-out drop offers 1 to 8 (the build's 1 to 4, then 5 to 8 for the lobbies of up to
+/// eight), and a pick of 8 is sent to the lobby.
+#[test]
+fn the_ringout_drop_offers_up_to_eight() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let drop = l.find("customGame", "UI_DropRingouts");
+    let items = l.screen.view.tree().props(drop).get("Items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let id = |i: &serde_json::Value| i.get(P_ID).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    assert_eq!(items.iter().map(id).collect::<Vec<_>>(), ["1", "2", "3", "4", "5", "6", "7", "8"]);
+    l.screen.view.take_online_cmds();
+    l.screen.with_cx(&mut l.env.run(), |cx| {
+        cx.visit::<DropMenu, _>(drop, |m, cx| cx.emit(m, |c| &c.on_click, &(7, "8".to_string())));
+    });
+    l.frames(2, &[]);
+    let sent: Vec<u32> = l
+        .screen
+        .view
+        .take_online_cmds()
+        .into_iter()
+        .filter_map(|c| match c {
+            OnlineCmd::Send(m) => match *m {
+                ClientMessage::LobbySetNumRingoutsForWin { n } => Some(n),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [8]);
 }

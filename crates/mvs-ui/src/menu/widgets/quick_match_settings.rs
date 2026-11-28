@@ -241,6 +241,9 @@ impl Modal for QuickMatchSettings {
         cx.visit::<CapturePlayersFocus, _>(cap, |c, cx| c.focus(cx));
         let ctx = find(cx, "contextInteractor");
         interactor::set_focused(cx, ctx, true);
+        // (the port's own) counts 5 to 8 past the build's list
+        let r = Self::menu(cx, "UI_DropMenu_Ringouts");
+        super::custom_game::offer_more_ringouts(cx, r);
         self.load(cx);
     }
 
