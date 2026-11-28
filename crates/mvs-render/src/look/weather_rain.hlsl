@@ -52,10 +52,10 @@ static const float SHELTER_STEP = 16;
 // The puddles: the noise level a pool starts at (higher: fewer, smaller), how much of the wet ground's colour shows
 // under its water, its least mirror share and how much of the wet ground the pool's look takes (kept under 1 so a
 // pool mirroring a dark storm does not read as a hole).
-static const float POOL_LEVEL = 0.63;
+static const float POOL_LEVEL = 0.69;
 static const float POOL_DARK = 0.6;
-static const float POOL_MIRROR = 0.4;
-static const float POOL_SHARE = 0.7;
+static const float POOL_MIRROR = 0.2;
+static const float POOL_SHARE = 0.55;
 
 static float T;
 static float Thunder;
@@ -263,7 +263,11 @@ float3 PoolMirror(float3 Pt, float3 r, float3 skyc) {
             break;
         }
         if (SceneDepth(ruv * Screen.xy) < dot(X, ahead) - 20) {
-            return SceneColor(ruv);
+            // (soft: a small cross of samples, the water's surface is never a clean mirror)
+            float2 o = float2(6, 10) * Screen.zw;
+            float3 c = SceneColor(ruv) * 2 + SceneColor(ruv + float2(o.x, 0)) + SceneColor(ruv - float2(o.x, 0));
+            c += SceneColor(ruv + float2(0, o.y)) + SceneColor(ruv - float2(0, o.y));
+            return c / 6;
         }
     }
     return skyc;
@@ -330,9 +334,9 @@ float3 SkyPass(ScreenIn i) {
                 float puddle = smoothstep(0.38, 0.72, Fbm(P.xy * float2(0.011, 0.0035) + 3.1, 3));
                 // Puddles: a few pools where the water stands, ragged (a warped noise, moved by the weather's seed),
                 // longer across the stage than deep into it.
-                float2 pp = P.xy * float2(0.0036, 0.0012) + Params[7].y * 41.3;
+                float2 pp = P.xy * float2(0.0058, 0.0019) + Params[7].y * 41.3;
                 float2 warp = float2(Noise(pp * 2.7 + 1.7), Noise(pp * 2.7 + 8.1)) - 0.5;
-                float pool = smoothstep(POOL_LEVEL, POOL_LEVEL + 0.05, Fbm(pp + warp * 0.7, 3)) * flat;
+                float pool = smoothstep(POOL_LEVEL, POOL_LEVEL + 0.09, Fbm(pp + warp * 0.7, 3)) * flat;
                 float wet = wetAmt * flat * lerp(0.55, 1.0, puddle);
                 float2 g;
                 float ring = Ripples(P.xy, g);
@@ -369,7 +373,7 @@ float3 SkyPass(ScreenIn i) {
                 float mirror = POOL_MIRROR + (1 - POOL_MIRROR) * 0.6 * graze;
                 float3 poolc = wetc * POOL_DARK * (1 - mirror);
                 if (pool > 0.01) {
-                    poolc += (PoolMirror(Pt, r, skyc) * 0.85 + skyc * 0.35) * mirror;
+                    poolc += (PoolMirror(Pt, r, skyc) * 0.6 + skyc * 0.3) * mirror;
                 }
                 wetc = lerp(wetc, poolc, pool * POOL_SHARE);
                 col = lerp(col, wetc, saturate(lerp(wet, wetAmt * 1.1, pool)));
