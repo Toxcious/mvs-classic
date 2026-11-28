@@ -366,10 +366,28 @@ pub(crate) fn seed_unit(seed: u32) -> f32 {
     (seed >> 8) as f32 / 16_777_216.0
 }
 
+/// How far out the sun or the moon sits (cm along its first frame's view): past where the outdoor stages' skies
+/// start, so it pans as their far scenery does, not with the screen.
+// Unverified: set by eye (the port's own look).
+const LIGHT_DEPTH: f64 = 50_000.0;
+
+/// The sun's or the moon's place in the world: where the stage's screen place (`sun::light_uv`) points at its first
+/// frame of a weather, `LIGHT_DEPTH` out.
+#[derive(Clone, Debug, PartialEq)]
+struct LightAnchor {
+    stage: String,
+    time: TimeOfDay,
+    seed: u32,
+    /// UE world, cm.
+    world: [f64; 3],
+}
+
 /// The weathers' compiled looks (each loaded when a match or the stage select screen shows it).
 #[derive(Debug, Default)]
 pub struct Weather {
     looks: Vec<((WeatherKind, bool), Look)>,
+    /// The time's light in the world (the last weather drawn).
+    anchor: Option<LightAnchor>,
     /// (the port's own) A stage's blizzard as the snow's flakes take it (`winter::Winter::snow_rows`; zeros: none),
     /// set each frame before `place`.
     pub(crate) blizzard: [f32; 4],
@@ -404,6 +422,7 @@ impl Weather {
             return Ok(false);
         }
         let blizzard = self.blizzard;
+        let light = at.time.map(|t| self.light_at(fr.input.camera, t, stage_key, at.seed));
         let mut drawn = false;
         for kind in at.kinds() {
             let Some(look) = self.looks.iter_mut().find(|(k, _)| *k == (kind, row.indoor)).map(|(_, l)| l) else {
@@ -413,6 +432,16 @@ impl Weather {
             if kind == WeatherKind::Snow {
                 rows[snow::BLIZZARD_ROW] = blizzard;
             }
+            // (the sun or the moon where its world place is seen this frame)
+            if let Some([u, v]) = light {
+                let (row, at) = match kind {
+                    WeatherKind::Sunny | WeatherKind::Sunset | WeatherKind::Night => (0, 0),
+                    WeatherKind::Rain | WeatherKind::Thunder => (7, 2),
+                    WeatherKind::Snow => (3, 0),
+                };
+                rows[row][at] = u;
+                rows[row][at + 1] = v;
+            }
             look.file.params = rows.to_vec();
             look.time = at.clock;
             look.draw(fr)?;
@@ -420,11 +449,70 @@ impl Weather {
         }
         Ok(drawn)
     }
+
+    /// The screen place (uv) of the light of `time` through `cam`: its world place set at the weather's first frame
+    /// from the stage's screen place, then seen from wherever the camera goes.
+    fn light_at(&mut self, cam: &mvs_view::Camera, time: TimeOfDay, stage_key: &str, seed: u32) -> [f32; 2] {
+        let m = crate::lighting::translated_world_to_clip(cam);
+        let same = |a: &LightAnchor| a.stage == stage_key && a.time == time && a.seed == seed;
+        if !self.anchor.as_ref().is_some_and(same) {
+            let uv = sun::light_uv(time, stage_key);
+            let world = anchor_of(&m, cam.origin, uv);
+            self.anchor = Some(LightAnchor { stage: stage_key.to_owned(), time, seed, world });
+        }
+        let world = self.anchor.as_ref().map_or([0.0; 3], |a| a.world);
+        uv_of(&m, cam.origin, world)
+    }
+}
+
+/// A row vector times `m` (HLSL's `mul(v, M)` of a row-major M).
+fn row_mul(v: [f64; 4], m: &mvs_view::M4) -> [f64; 4] {
+    let mut out = [0.0; 4];
+    for (j, o) in out.iter_mut().enumerate() {
+        *o = (0..4).map(|i| v[i] * m[i][j]).sum();
+    }
+    out
+}
+
+/// The world point `LIGHT_DEPTH` out along the screen place `uv` through translated-world-to-clip `m` from
+/// `origin`.
+fn anchor_of(m: &mvs_view::M4, origin: [f64; 3], uv: [f32; 2]) -> [f64; 3] {
+    let inv = crate::view::inverse(m);
+    let clip = [f64::from(uv[0]) * 2.0 - 1.0, 1.0 - f64::from(uv[1]) * 2.0, 0.5, 1.0];
+    let p = row_mul(clip, &inv);
+    let p = [p[0] / p[3], p[1] / p[3], p[2] / p[3]];
+    let len = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt().max(1e-9);
+    [0, 1, 2].map(|k| origin[k] + p[k] / len * LIGHT_DEPTH)
+}
+
+/// The screen place (uv) of the world point `world` through `m` from `origin`; far off the screen behind it.
+#[allow(clippy::cast_possible_truncation)]
+fn uv_of(m: &mvs_view::M4, origin: [f64; 3], world: [f64; 3]) -> [f32; 2] {
+    let c = row_mul([world[0] - origin[0], world[1] - origin[1], world[2] - origin[2], 1.0], m);
+    if c[3] <= 1e-6 {
+        return [-10.0, -10.0];
+    }
+    [(c[0] / c[3] * 0.5 + 0.5) as f32, (0.5 - c[1] / c[3] * 0.5) as f32]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_light_is_set_in_the_world_and_pans_a_little() {
+        // a camera looking along +X: clip x = Y, y = Z, w = X
+        let m: mvs_view::M4 = [[0.0, 0.0, 0.1, 1.0], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 10.0, 0.0]];
+        let origin = [100.0, -50.0, 300.0];
+        let world = anchor_of(&m, origin, [0.3, 0.2]);
+        let d = [0, 1, 2].map(|k| world[k] - origin[k]);
+        assert!(((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() - LIGHT_DEPTH).abs() < 1.0, "{world:?}");
+        let back = uv_of(&m, origin, world);
+        assert!((back[0] - 0.3).abs() < 1e-4 && (back[1] - 0.2).abs() < 1e-4, "{back:?}");
+        // the camera pans 15 m: the light moves against it, a little
+        let moved = uv_of(&m, [origin[0], origin[1] + 1500.0, origin[2]], world);
+        assert!(moved[0] < back[0] && back[0] - moved[0] < 0.05, "{moved:?}");
+    }
 
     /// Every strike of `seed` from 0 to `end` s, in order, found by walking the schedule.
     fn walk(seed: u32, end: f32) -> Vec<Strike> {

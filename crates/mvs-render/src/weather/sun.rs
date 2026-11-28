@@ -14,11 +14,11 @@ const SHADER_NAME: &str = "weather_sun.hlsl";
 
 /// Sunny: the sun's size and strength (Params[0].zw); cloud shadow, motes, heat shimmer (Params[1].yzw); shafts,
 /// halo, warm grade, saturation (Params[2]).
-const SUNNY_SUN: [f32; 2] = [0.026, 1.0];
+const SUNNY_SUN: [f32; 2] = [0.026, 0.62];
 const SUNNY_AIR: [f32; 3] = [0.4, 0.22, 0.8];
-const SUNNY_GRADE: [f32; 4] = [0.9, 1.0, 0.85, 1.22];
+const SUNNY_GRADE: [f32; 4] = [0.65, 0.7, 0.85, 1.22];
 /// Sunset: the sun's size and strength; embers, haze, shafts; grade, side light, sky gradient, saturation.
-const SUNSET_SUN: [f32; 2] = [0.046, 1.0];
+const SUNSET_SUN: [f32; 2] = [0.046, 0.65];
 const SUNSET_AIR: [f32; 3] = [0.26, 0.25, 1.2];
 const SUNSET_GRADE: [f32; 4] = [1.0, 1.1, 0.9, 1.15];
 /// Night: the moon's size and strength; fireflies, stars, shooting-star chance per 7 s; the fighters' plane's
@@ -295,7 +295,8 @@ mod tests {
         let row = super::super::stage("m011");
         for kind in [WeatherKind::Sunny, WeatherKind::Sunset, WeatherKind::Night] {
             let clear = rows(kind, &at(kind, 9), "m011", &row);
-            assert_eq!((clear[0][3], clear[5][0]), (1.0, 1.0), "{kind:?}: no fall, the whole light");
+            let whole = [SUNNY_SUN[1], SUNSET_SUN[1], NIGHT_MOON[1]][kind as usize];
+            assert_eq!((clear[0][3], clear[5][0]), (whole, 1.0), "{kind:?}: no fall, the whole light");
             for (precip, shown) in [(Precip::Rain, false), (Precip::Thunder, false), (Precip::Snow, true)] {
                 let r = rows(kind, &WeatherAt { precip: Some(precip), ..at(kind, 9) }, "m011", &row);
                 assert_eq!(r[0][3] > 0.0, shown, "{kind:?} {precip:?}: the sun or the moon");
