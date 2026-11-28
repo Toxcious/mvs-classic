@@ -5,6 +5,7 @@
 pub mod banner;
 pub mod format;
 pub mod main_menu;
+mod montage_meshes;
 mod notify_vfx;
 pub mod podium;
 pub mod pre_match;

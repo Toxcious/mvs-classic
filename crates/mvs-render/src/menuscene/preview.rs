@@ -24,6 +24,7 @@ use super::format::{
     PreviewEntry, SceneData, SceneMontage, ShadowPlace, SpotLight, material_ref,
 };
 use super::main_menu::GlowShell;
+use super::montage_meshes::{MESH_NOTIFIES, MontageMeshes};
 use super::notify_vfx::{NotifyVfx, set_tag_visible};
 use super::{MenuEvent, MenuFrame, PreviewSpec};
 use crate::fx::warn_once;
@@ -130,6 +131,14 @@ struct Shown {
     shell: Option<GlowShell>,
     /// AnimNotify_PlayVFX's components on it.
     fx: NotifyVfx,
+    /// AnimNotify_SubMeshSpawn's meshes on it.
+    meshes: MontageMeshes,
+}
+
+impl Shown {
+    fn new(view: PreviewView, shell: Option<GlowShell>) -> Shown {
+        Shown { fx: NotifyVfx::new(&view), meshes: MontageMeshes::default(), view, shell }
+    }
 }
 
 /// SpawnLighting's rig: its lights and whether the mirrored ones take Y -1.
@@ -553,7 +562,7 @@ impl PreviewSet {
         self.play_vfx(slot);
         self.remove_fighter(slot);
         self.place(slot);
-        self.slots[slot].ready = Some(Shown { fx: NotifyVfx::new(&view), view, shell });
+        self.slots[slot].ready = Some(Shown::new(view, shell));
         Ok(())
     }
 
@@ -655,7 +664,7 @@ impl PreviewSet {
             None => self.kills.clear(),
         }
         for i in 0..self.slots.len() {
-            self.tick_slot(i, vfx.as_deref_mut(), events, dt);
+            self.tick_slot(i, assets.store(), vfx.as_deref_mut(), events, dt);
         }
         // (the views make their buffers at the draw; their warm-ups' commands go before it)
         for r in self.recorded.drain(..) {
@@ -911,7 +920,7 @@ impl PreviewSet {
             Ok((view, recorded)) => {
                 self.recorded.extend(recorded);
                 let shell = self.glow.as_ref().map(GlowShell::new);
-                self.slots[slot].ready = Some(Shown { fx: NotifyVfx::new(&view), view, shell });
+                self.slots[slot].ready = Some(Shown::new(view, shell));
                 let e = MenuEvent::PreviewSettled { slot, key };
                 match events {
                     Some(ev) => ev.push(e),
@@ -983,7 +992,14 @@ impl PreviewSet {
         s.active.clear();
     }
 
-    fn tick_slot(&mut self, slot: usize, mut vfx: Option<&mut Player>, events: &mut Vec<MenuEvent>, dt: f64) {
+    fn tick_slot(
+        &mut self,
+        slot: usize,
+        store: &mvs_store::Store,
+        mut vfx: Option<&mut Player>,
+        events: &mut Vec<MenuEvent>,
+        dt: f64,
+    ) {
         // (the loader's view, in since the last tick: shown at this one)
         if let Some(made) = self.slots[slot].loading.as_mut().and_then(|l| l.ticket.try_take()) {
             let l = self.slots[slot].loading.take().expect("polled above");
@@ -1047,25 +1063,27 @@ impl PreviewSet {
             if ended && s.clearing {
                 self.remove_fighter(slot);
             } else {
-                self.pose_fighter(slot, dt, vfx);
+                self.pose_fighter(slot, store, dt, vfx);
             }
         }
     }
 
     /// Montage_Advance: the position moves by dt; at a section's end it continues at
-    /// the next section's start. The notifies over this tick's steps (as the podium's), then the view posed at the
-    /// segment's time (no montage: the view keeps the pose it was made in), then the notifies' effects placed on its
-    /// pose.
-    fn pose_fighter(&mut self, slot: usize, dt: f64, mut vfx: Option<&mut Player>) {
+    /// the next section's start. The montage meshes' animations advance, the notifies over this tick's steps (as the
+    /// podium's), then the view posed at the segment's time (no montage: the view keeps the pose it was made in), the
+    /// montage meshes posed on it, then the notifies' effects placed on its pose.
+    fn pose_fighter(&mut self, slot: usize, store: &mvs_store::Store, dt: f64, mut vfx: Option<&mut Player>) {
         let world = self.mesh_world(slot);
         let s = &mut self.slots[slot];
         let (Some(m), Some(f)) = (&s.montage, &mut s.fighter) else { return };
         let (pos, section, steps) = advance(m, s.pos, s.section, dt);
         s.pos = pos;
         s.section = section;
+        f.meshes.advance(dt);
         if let Some(list) = m.notifies.as_deref().filter(|l| !l.is_empty()) {
             let mut fx = Vec::new();
-            notifies(&mut s.active, &mut f.view, list, &steps, &mut fx);
+            let mut meshes = Meshes { on: &mut f.meshes, store, left: s.facing_left };
+            notifies(&mut s.active, &mut f.view, list, &steps, &mut fx, Some(&mut meshes));
             if let Some(p) = vfx.as_deref_mut() {
                 for (i, begin) in fx {
                     if begin {
@@ -1090,6 +1108,7 @@ impl PreviewSet {
             blend_in: m.blend_in.unwrap_or(0.0),
         };
         f.view.step(&at, dt);
+        f.meshes.pose(&mut f.view);
         if let Some(p) = vfx {
             f.fx.follow(&mut f.view, &world, s.facing_left, p);
         }
@@ -1293,7 +1312,8 @@ pub(super) fn take_ended(active: &mut Vec<usize>, now: &[usize]) -> Vec<usize> {
 /// AnimNotify_SetSubmeshVisibility by its SubmeshTag (Comp_FighterVisibilityManager;
 /// the preview is no BPI_Base_Fighter, so never the MirrorSubmeshTag), reversed at its end with
 /// ReverseAtNotifyEnd; AnimNotify_Equip ([`equip`]). AnimNotify_PlayVFX's begins, and its ends with KillOnNotifyEnd,
-/// go to `fx` (notify index, begin) for the slot's effects.
+/// go to `fx` (notify index, begin) for the slot's effects; AnimNotify_SubMeshSpawn's and SubMeshAnimChange's begins
+/// and ends to `meshes` (None: skipped).
 /// Comp_Pawn_SkinManager GetColorIndex on a preview actor: no PlayerData has it as its fighter (GetByFighter fails,
 /// @1525 -> @3068), so 0 (and not a local online player).
 const PREVIEW_COLOR_INDEX: u8 = 0;
@@ -1304,12 +1324,18 @@ fn notifies(
     list: &[MontageNotify],
     steps: &[[f64; 2]],
     fx: &mut Vec<(usize, bool)>,
+    mut meshes: Option<&mut Meshes<'_>>,
 ) {
     let now = listed(list, steps);
     let prop = |n: &MontageNotify, k: &str| n.props.get(k).is_some_and(truthy);
     for i in take_ended(active, &now) {
         let n = &list[i];
         match n.class.as_deref().unwrap_or("None") {
+            c if MESH_NOTIFIES.contains(&c) => {
+                if let Some(m) = meshes.as_deref_mut() {
+                    m.notify(view, c, n, false);
+                }
+            }
             "AnimNotify_SetSubmeshVisibility" if prop(n, "ReverseAtNotifyEnd") => {
                 set_tag_visible(view, tag_of(n, "SubmeshTag"), !prop(n, "Visible"));
             }
@@ -1335,9 +1361,28 @@ fn notifies(
             }
             "AnimNotify_Equip" => equip(view, n, true),
             "AnimNotify_PlayVFX" => fx.push((i, true)),
+            c if MESH_NOTIFIES.contains(&c) => {
+                if let Some(m) = meshes.as_deref_mut() {
+                    m.notify(view, c, n, true);
+                }
+            }
             _ if NOTIFY_SKIPPED.contains(&class) => {}
             _ => warn_once(format!("pre-match preview: notify {class} not ported")),
         }
+    }
+}
+
+/// A slot's montage meshes with what their notifies read: the store and the actor's FacingLeft.
+struct Meshes<'a> {
+    on: &'a mut MontageMeshes,
+    store: &'a mvs_store::Store,
+    left: bool,
+}
+
+impl Meshes<'_> {
+    fn notify(&mut self, view: &mut PreviewView, class: &str, n: &MontageNotify, begin: bool) {
+        let p = json_props(&n.props);
+        self.on.notify(view, self.store, class, &p, begin, self.left, "pre-match preview");
     }
 }
 
@@ -1751,16 +1796,51 @@ mod tests {
         let mut view = PreviewView::new(&store, "batman", "").unwrap();
         let mut active = Vec::new();
         let mut fx = Vec::new();
-        notifies(&mut active, &mut view, list, &[[0.0, 0.3]], &mut fx);
+        notifies(&mut active, &mut view, list, &[[0.0, 0.3]], &mut fx, None);
         let full = drawn(&mut view);
-        notifies(&mut active, &mut view, list, &[[0.3, 0.55]], &mut fx);
-        notifies(&mut active, &mut view, list, &[[0.55, 0.8]], &mut fx);
+        notifies(&mut active, &mut view, list, &[[0.3, 0.55]], &mut fx, None);
+        notifies(&mut active, &mut view, list, &[[0.55, 0.8]], &mut fx, None);
         let detailed = drawn(&mut view);
         assert!(fx.is_empty());
         assert_eq!(full.len(), detailed.len(), "one cape for another: {full:?} {detailed:?}");
         assert_ne!(full, detailed);
-        notifies(&mut active, &mut view, list, &[[0.8, 1.2]], &mut fx);
+        notifies(&mut active, &mut view, list, &[[0.8, 1.2]], &mut fx, None);
         assert_eq!(drawn(&mut view), detailed, "CapeDetailedA stays at its end");
+    }
+
+    /// The PreviewIdle's AnimNotify_SubMeshSpawn: Stripe's eggshell is on from the start, playing its own clip, and
+    /// off at the notify's end (the Loop section's start, 4.27 s); Tom and Jerry's JerryBomb and TomClub are on for
+    /// the whole montage, facing either way.
+    #[test]
+    fn preview_idle_puts_on_its_montage_meshes() {
+        let Some(store) = dev_store() else { return };
+        let cases: [(&str, &[&str], Option<f64>); 2] =
+            [("stripe", &["C023B_Eggshell_SkelMesh"], Some(4.5)), ("tomandjerry", &["JerryBomb", "TomClub"], None)];
+        for (key, want, off) in cases {
+            let entry = preview_asset(&store, key, "").unwrap();
+            let m = entry.preview_idle.expect("the PreviewIdle");
+            let list = m.notifies.as_deref().unwrap_or(&[]);
+            for left in [false, true] {
+                let mut view = PreviewView::new(&store, key, "").unwrap();
+                let before = drawn(&mut view).len();
+                let mut on = MontageMeshes::default();
+                let (mut active, mut fx) = (Vec::new(), Vec::new());
+                let mut meshes = Meshes { on: &mut on, store: &store, left };
+                notifies(&mut active, &mut view, list, &[[0.0, 0.1]], &mut fx, Some(&mut meshes));
+                assert_eq!(on.meshes(), want, "{key}");
+                on.advance(0.5);
+                on.pose(&mut view);
+                assert_eq!(drawn(&mut view).len(), before + want.len(), "{key} facing left {left}");
+                if let Some(t) = off {
+                    let mut meshes = Meshes { on: &mut on, store: &store, left };
+                    for step in [[0.1, t], [t, t + 0.1]] {
+                        notifies(&mut active, &mut view, list, &[step], &mut fx, Some(&mut meshes));
+                    }
+                    assert!(on.meshes().is_empty(), "{key}");
+                    assert_eq!(drawn(&mut view).len(), before, "{key}");
+                }
+            }
+        }
     }
 
     /// Black Adam's PreviewIdle: AnimNotify_PlayVFX plays its five systems on their sockets, facing either way, and
@@ -1775,7 +1855,7 @@ mod tests {
         let mut player = mvs_vfx::Player::new(&store, 7).unwrap();
         let mut active = Vec::new();
         let mut fx = Vec::new();
-        notifies(&mut active, &mut view, list, &[[0.0, m.length]], &mut fx);
+        notifies(&mut active, &mut view, list, &[[0.0, m.length]], &mut fx, None);
         let begun: Vec<usize> = fx.iter().filter(|(_, b)| *b).map(|(i, _)| *i).collect();
         assert_eq!(begun.len(), 5, "{fx:?}");
         let world = mesh_world([0.0; 3], [1.0; 3], false);
@@ -1802,16 +1882,16 @@ mod tests {
         let view = || PreviewView::new(&store, "shaggy", "").unwrap();
         set.slots[0].ready = Some({
             let view = view();
-            Shown { fx: NotifyVfx::new(&view), view, shell: None }
+            Shown::new(view, None)
         });
-        set.tick_slot(0, None, &mut events, 1.0 / 60.0);
+        set.tick_slot(0, &store, None, &mut events, 1.0 / 60.0);
         assert!(set.slots[0].ready.is_some() && !set.has_fighter(0));
         set.slots[0].ready = None;
 
         set.state = PreviewState::CharSelect;
         set.set_fighter(&store, 0, view(), entry(), "").unwrap();
         set.set_anchor(0, [9.0; 3]);
-        set.tick_slot(0, None, &mut events, 1.0 / 60.0);
+        set.tick_slot(0, &store, None, &mut events, 1.0 / 60.0);
         assert!(set.has_fighter(0));
         set.dispose(None);
         assert_eq!(set.state, PreviewState::MainMenu);
@@ -1829,7 +1909,7 @@ mod tests {
         }
         // (the view is made on the loader: the slot shows it at the first tick after it is in, and says so)
         for _ in 0..500 {
-            set.tick_slot(0, None, &mut events, 1.0 / 60.0);
+            set.tick_slot(0, &store, None, &mut events, 1.0 / 60.0);
             if set.has_fighter(0) {
                 break;
             }
@@ -1857,7 +1937,7 @@ mod tests {
         let harley = PreviewSpec { key: "harley".into(), skin: "HarleyWithJacket".into(), team: 0 };
         set.change_fighter(&store, 2, &harley, false).unwrap();
         let mut events = Vec::new();
-        set.tick_slot(2, None, &mut events, 1.0 / 60.0);
+        set.tick_slot(2, &store, None, &mut events, 1.0 / 60.0);
         assert!(set.has_fighter(2));
 
         // (Player3 at Start_Char_2 (-350, 265, -15): MainMenu_Friend (0, -15, 30) x 0.9 here, CharSelect_Friend

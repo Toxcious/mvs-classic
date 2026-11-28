@@ -18,6 +18,7 @@ use super::format::{
     material_ref,
 };
 use super::main_menu::{GlowShell, menu_camera};
+use super::montage_meshes::{MESH_NOTIFIES, MontageMeshes, truthy};
 use super::notify_vfx::{NotifyVfx, set_tag_visible};
 use super::preview::{attachment, mesh_world, section_at, segment_at};
 use super::sequence::{eval_channel, eval_podium_channel, eval_weighted};
@@ -170,18 +171,10 @@ struct Fighter {
     /// The montage's notifies (the character's data), the montage meshes on the view and the PlayVFX components by
     /// notify.
     notifies: Vec<Notify>,
-    meshes: Vec<MeshOn>,
+    meshes: MontageMeshes,
     fx: NotifyVfx,
     /// GetColorIndex: 1 for a winner, 0 for a loser.
     color_index: u8,
-}
-
-/// A montage mesh on a fighter's view: its name, whether its animation loops, and seconds since it began.
-#[derive(Debug)]
-struct MeshOn {
-    mesh: String,
-    looped: bool,
-    age: f64,
 }
 
 /// A banner of a preview actor: its record's BannerData slug ("" none), and once Apply Banner Appearance ran, the
@@ -754,7 +747,7 @@ impl PodiumLevel {
             swirl: None,
             glow: None,
             notifies: view_notifies,
-            meshes: Vec::new(),
+            meshes: MontageMeshes::default(),
             fx,
             color_index: u8::from(is_winner),
         })
@@ -902,9 +895,7 @@ impl PodiumLevel {
                 sh.tick(g, dt);
             }
             // The meshes' ages advance before the notifies
-            for e in &mut f.meshes {
-                e.age += dt;
-            }
+            f.meshes.advance(dt);
             // the steps of this frame's advance, for the notifies (previous, current)
             let m = &f.montage;
             let mut steps: Vec<[f64; 2]> = Vec::new();
@@ -931,9 +922,7 @@ impl PodiumLevel {
             let blend_in = f.montage.blend_in.unwrap_or(0.0);
             let at = PreviewAt { clip: &seg.clip, time, facing_left: f.left, montage: &f.montage.name, blend_in };
             f.view.step(&at, dt);
-            for e in &f.meshes {
-                f.view.pose_mesh(&e.mesh, e.age, e.looped);
-            }
+            f.meshes.pose(&mut f.view);
             if let Some(v) = cx.vfx.as_deref_mut() {
                 let world: M4 = mesh_world(f.loc, [f.scale; 3], f.left);
                 f.fx.follow(&mut f.view, &world, f.left, v);
@@ -1085,13 +1074,7 @@ fn fighter_notifies(
     for i in ended {
         let n = f.notifies[i].clone();
         match n.cls.trim_end_matches("_C") {
-            "AnimNotify_SubMeshSpawn" => {
-                let mesh = n.p.get("Mesh").and_then(|v| v.as_str()).unwrap_or_default();
-                if let Some(at) = f.meshes.iter().position(|e| e.mesh == mesh) {
-                    f.view.remove_mesh(mesh);
-                    f.meshes.remove(at);
-                }
-            }
+            c if MESH_NOTIFIES.contains(&c) => f.meshes.notify(&mut f.view, store, c, &n.p, false, f.left, "podium"),
             "AnimNotify_SetSubmeshVisibility" if prop(&n, "ReverseAtNotifyEnd") => vis(f, &n, !prop(&n, "Visible")),
             "AnimNotify_PlayVFX" if prop(&n, "KillOnNotifyEnd") => {
                 if let Some(v) = vfx.as_deref_mut() {
@@ -1109,29 +1092,7 @@ fn fighter_notifies(
         let n = f.notifies[i].clone();
         let p = &n.p;
         match n.cls.trim_end_matches("_C") {
-            "AnimNotify_SubMeshSpawn" => {
-                let Some(mesh) = p.get("Mesh").and_then(|v| v.as_str()).filter(|m| !m.is_empty()) else { continue };
-                if f.meshes.iter().any(|e| e.mesh == mesh) {
-                    continue;
-                }
-                match f.view.add_mesh(store, p, f.left) {
-                    Ok(true) => {
-                        f.meshes.push(MeshOn { mesh: mesh.to_owned(), looped: prop(&n, "LoopAnimation"), age: 0.0 })
-                    }
-                    Ok(false) => {}
-                    Err(e) => warn_once(format!("podium: montage mesh {mesh}: {e}")),
-                }
-            }
-            "AnimNotify_SubMeshAnimChange" => {
-                let mesh = p.get("Mesh").and_then(|v| v.as_str()).unwrap_or_default();
-                if let Some(e) = f.meshes.iter_mut().find(|e| e.mesh == mesh) {
-                    // Deviation: the animation is resolved as a montage's too where it is no clip (mesh_clip's
-                    // fallback).
-                    f.view.mesh_anim(mesh, p.get("Animation").and_then(|v| v.as_str()));
-                    e.looped = prop(&n, "LoopAnimation");
-                    e.age = 0.0;
-                }
-            }
+            c if MESH_NOTIFIES.contains(&c) => f.meshes.notify(&mut f.view, store, c, p, true, f.left, "podium"),
             "AnimNotify_PlayVFX" => {
                 if let Some(v) = vfx.as_deref_mut() {
                     f.fx.begin(&mut f.view, &world, i, p, f.left, f.color_index, v);
@@ -1148,16 +1109,6 @@ fn fighter_notifies(
             }
             _ => {}
         }
-    }
-}
-
-/// JavaScript's truthiness of a property.
-fn truthy(v: &mvs_data::Value) -> bool {
-    use mvs_data::Value;
-    match v {
-        Value::Bool(b) => *b,
-        Value::Str(s) => !s.is_empty(),
-        v => v.as_f64().is_none_or(|x| x != 0.0 && !x.is_nan()),
     }
 }
 
