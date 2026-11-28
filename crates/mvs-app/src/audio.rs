@@ -16,6 +16,7 @@ mod lava;
 pub mod posted;
 pub(crate) mod scopes;
 mod water;
+pub mod weather;
 mod wind;
 
 use std::collections::{HashMap, HashSet};
@@ -70,6 +71,12 @@ const SFX_STOP_ALL_CHARACTER: &str = "mix_stop_all_character_sfx";
 /// PHYSMAT: the surface of a hit's victim (0 and 6 are flesh, 7 up sets nothing).
 const PHYSMAT: [&str; 7] = ["flesh", "rock", "wood_thin", "wood_thick", "metal_solid", "metal_grate", "flesh"];
 const STEP: f64 = 1.0 / 60.0;
+
+/// (the port's own) Storm Flood's fade (0 none .. 1 risen): its rain and thunder take the weather's place.
+fn storm_fade(world: &World) -> f32 {
+    use mvs_sim::world::own_rules::{WaterStyle, water};
+    water(world).filter(|w| w.style == WaterStyle::Storm).map_or(0.0, |w| w.risen.clamp(0.0, 1.0))
+}
 
 /// A call the scenery made on its sound sink, kept until the frame's calls.
 #[derive(Clone, Debug, PartialEq)]
@@ -261,6 +268,11 @@ pub struct MatchAudio {
     wind: wind::Gusts,
     hole: hole::Hum,
     water: water::Flood,
+    /// (the port's own) The weather's sound, the frame's weather (`set_weather`) and the fighter whose surface switch
+    /// was the last event (its next sound is a step).
+    weather: weather::WeatherSound,
+    weather_frame: weather::Frame,
+    step_of: Option<i32>,
     /// `BeginOpts::podium`.
     podium: Vec<(String, PodiumMontages)>,
 }
@@ -408,6 +420,9 @@ impl MatchAudio {
             wind: wind::Gusts::default(),
             hole: hole::Hum::default(),
             water: water::Flood::default(),
+            weather: weather::WeatherSound::new(weather::Level::Match, Self::stage_own_events(world)),
+            weather_frame: weather::Frame::default(),
+            step_of: None,
             podium: podium.unwrap_or_default(),
         };
         if let Some(k) = kept {
@@ -592,6 +607,7 @@ impl MatchAudio {
     pub fn lab_reset(&mut self, tick: i32, out: &mut Vec<Line>) {
         let mut c = Calls { tick: u32::try_from(tick).unwrap_or(0), out };
         c.push(Call::StopAll { fade: 0.1, keep: Some(STAGE_AMBIENCE.into()) });
+        self.weather.forget();
     }
 
     /// The characters of the match: each player's key, or in a mode's match its cast alone
@@ -986,6 +1002,7 @@ impl MatchAudio {
         self.wind.tick(world, &mut c);
         self.hole.tick(world, &mut c);
         self.water.tick(world, &mut c);
+        self.weather_frame.storm = storm_fade(world);
         // (presentTick: the modules' place posts their sounds after handleEvents, then the scenery's tick)
         for (ev, at) in views.take_sounds() {
             c.post(&ev, Some(-1), None, None, Some(at));
@@ -1072,8 +1089,25 @@ impl MatchAudio {
             return;
         }
         let s = |n: mvs_sim::names::Name| world.names.str(n);
+        let step = self.step_of.take();
+        if let Event::Rtpc { fighter, .. } = e
+            && step == Some(*fighter)
+        {
+            self.step_of = step;
+        }
         match e {
             Event::Sound { fighter, ev, x, y, hit, pooled, key } => {
+                if hit.is_none()
+                    && !*pooled
+                    && step == Some(*fighter)
+                    && let Some(f) = world.by_id(*fighter)
+                {
+                    let b = &world.fighter(f).body;
+                    let (x, y) = (x.unwrap_or(b.x), y.unwrap_or(b.y));
+                    let mut calls = Vec::new();
+                    self.weather.step([0.0, -f64::from(x), f64::from(y)], &mut calls);
+                    calls.into_iter().for_each(|call| c.push(call));
+                }
                 let ev = s(*ev);
                 if [mvs_sim::world::own_rules::LAVA_HIT_SOUND, mvs_sim::world::own_rules::HOLE_HIT_SOUND].contains(&ev)
                 {
@@ -1145,7 +1179,11 @@ impl MatchAudio {
             Event::Rtpc { fighter, name, value, interp_ms } => {
                 c.rtpc(s(*name), f64::from(*value), *fighter, f64::from(*interp_ms))
             }
-            Event::Switch { fighter, group, value } => c.switch(s(*group), s(*value), *fighter),
+            Event::Switch { fighter, group, value } => {
+                c.switch(s(*group), s(*value), *fighter);
+                // (the port's own) a floor under a surface sound: the weather's step layer goes with the sound
+                self.step_of = (s(*group) == "physmat" && s(*value) == "flesh").then_some(*fighter);
+            }
             Event::Hit { victim, pain_damage, .. } => {
                 if Self::off_record(world, *victim) {
                     self.minion_pain_vo(world, *victim, f64::from(*pain_damage), c);
@@ -1367,6 +1405,20 @@ impl MatchAudio {
 
     // ---- the frame
 
+    /// (the port's own) The frame's weather (None: none), on the stage `stage_key`, with the player's switch
+    /// (`settings.weather.effects`): the next [`MatchAudio::frame`] plays its bed and claps and the steps after it
+    /// take its layer.
+    pub fn set_weather(&mut self, at: Option<mvs_render::weather::WeatherAt>, stage_key: &str, effects: bool) {
+        let indoor = mvs_render::weather::stage(stage_key).indoor;
+        self.weather_frame = weather::Frame { at, indoor, effects, ..self.weather_frame };
+    }
+
+    /// The events the stage's own ambience posts (lower case): a weather bed's layer of the same is left out.
+    fn stage_own_events(world: &World) -> Vec<String> {
+        let audio = world.data.stage.audio.as_ref();
+        audio.into_iter().flat_map(|a| &a.emitters).filter_map(|e| e.event.as_deref()).map(str::to_lowercase).collect()
+    }
+
     /// The HUD's posts (UI_Game's PF_Post_Global_Event) of the frame.
     pub fn hud_sounds(&mut self, tick: i32, events: Vec<String>, out: &mut Vec<Line>) {
         let mut c = Calls { tick: u32::try_from(tick).unwrap_or(0), out };
@@ -1388,6 +1440,10 @@ impl MatchAudio {
         self.wind.place(pov.pos, &mut c);
         self.hole.place(pov.pos, &mut c);
         self.water.place(pov.pos, &mut c);
+        let mut calls = Vec::new();
+        let known = &self.known;
+        self.weather.frame(self.weather_frame, pov.pos, pov.right, pov.front, &|e| known.has(e), &mut calls);
+        calls.into_iter().for_each(|call| c.push(call));
         c.push(Call::SetListener { pos: pov.pos, right: pov.right, up: pov.up, front: pov.front });
     }
 
@@ -1395,6 +1451,7 @@ impl MatchAudio {
     pub fn end(&mut self, tick: i32, level_goes_on: bool, out: &mut Vec<Line>) {
         let mut c = Calls { tick: u32::try_from(tick).unwrap_or(0), out };
         c.push(Call::StopAll { fade: 0.1, keep: level_goes_on.then(|| STAGE_AMBIENCE.into()) });
+        self.weather.forget();
     }
 
     /// A scenery actor's own game object, by the key it was first placed under.
@@ -1735,5 +1792,36 @@ mod tests {
         assert_eq!(key_text("proj#d", 0, 7), "proj7d");
         assert_eq!(key_text(":vo", 1, 3), "1:vo3");
         assert_eq!(key_text(":", 1, 6), "1:6");
+    }
+    /// (the port's own) A surface sound on a floor takes the weather's step layer; with no weather the same events
+    /// post nothing more.
+    #[test]
+    fn a_step_on_snow_takes_its_crunch() {
+        let step = |w: &World, ev: &[Event]| {
+            ev.windows(3).any(|e| {
+                matches!(e[0], Event::Switch { value, .. } if w.names.str(value) == "flesh")
+                    && matches!(e[2], Event::Sound { hit: None, pooled: false, .. })
+            })
+        };
+        let Some((h, ev)) = step_to("finn-shaggy", 0, 3000, step) else { return };
+        let crunches = |at: Option<mvs_render::weather::WeatherAt>| {
+            let mut out = Vec::new();
+            let mut m = MatchAudio::with_index(&h.w, Index::new(Vec::<String>::new()), &mut out);
+            m.set_weather(at, "m011", true);
+            let pov =
+                Pov { pos: [-1500.0, 0.0, 200.0], right: [0.0, 1.0, 0.0], up: [0.0, 0.0, 1.0], front: [1.0, 0.0, 0.0] };
+            m.frame(h.w.flow.tick, &pov, &mut NoViews, &mut out);
+            out.clear();
+            m.tick(&h.w, &ev, &mut out);
+            out.iter().filter(|l| matches!(&l.call, Call::Post { ev, .. } if ev == weather::CRUNCH)).count()
+        };
+        let snow = mvs_render::weather::WeatherAt {
+            kind: mvs_render::weather::WeatherKind::Snow,
+            time: 30.0,
+            seed: 1,
+            fade: 1.0,
+        };
+        assert_eq!(crunches(None), 0);
+        assert!(crunches(Some(snow)) >= 1);
     }
 }

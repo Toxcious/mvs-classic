@@ -2419,6 +2419,10 @@ impl MatchLoop {
         {
             renderer.weather_at = Some(w.at(self.world.flow.tick, alpha));
         }
+        // (its sound follows the look drawn, posted at the next frame's audio)
+        if let Some(m) = &mut self.match_audio {
+            m.set_weather(renderer.weather_at, &self.stage_key, settings.weather.effects);
+        }
         let input = FrameInput {
             #[allow(clippy::cast_sign_loss)]
             tick: self.world.flow.tick.max(0) as u32,
