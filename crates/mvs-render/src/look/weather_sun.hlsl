@@ -61,13 +61,48 @@ float SkyShare() {
     return saturate(s / 2.5);
 }
 
+static const float TAU = 6.2831853;
+
 // The beams' strength over the angle around the light, without the sky mask (set by `Shafts`).
 static float Beams;
 
-// God rays: a march from the pixel toward the light's place through the sky mask. `march`: the reach (screen
-// heights), steps and decay; `beam`: the base and gain of the beams that come and go over the angle, and the
-// falloff with distance; `freq`: the two noises' angular frequencies; `drift`: their speeds and the second's row.
-float Shafts(float2 uv, float2 light, float2 px, float3 march, float3 beam, float2 freq, float4 drift) {
+// Four values in 0..1 out of one hash, each its own (the hash's lower digits pulled apart): cheaper than four hashes
+// where a pixel needs many per slot.
+float4 Hash4(float2 p) {
+    return frac(Hash(p) * float4(1, 97.31, 3917.7, 271.13) + float4(0, 0.31, 0.57, 0.83));
+}
+
+// A slow swell in 0..1 at the clock `t` (its own rate already in it) with its own phases `ph`: two waves whose rates do
+// not divide, so it never comes back the same.
+float Breathe(float t, float2 ph) {
+    return 0.5 + 0.3 * sin(t + ph.x * TAU) + 0.2 * sin(t * 1.618 + ph.y * TAU);
+}
+
+// A ring of soft beams around a light, `n` slots over the turn: each slot holds a beam or none, at its own angle in
+// the slot, of its own width and strength, coming and going at its own slow rate, so no two neighbours match and no
+// spacing repeats. `q`: the pixel's angle in slots (0..n), `salt`: the ring's own hashes.
+float BeamRing(float q, float n, float salt) {
+    float i0 = floor(q);
+    float sum = 0;
+    [unroll] for (int k = -1; k <= 1; k++) {
+        float i = i0 + k;
+        float2 h = float2(fmod(i + n, n), salt);
+        float4 a = Hash4(h);
+        float4 b = Hash4(h + 7.7);
+        float at = i + 0.5 + (a.x - 0.5) * 0.8;
+        float w = 0.1 + 0.45 * a.y;
+        float life = Breathe(T * (0.08 + 0.2 * a.z), b.xy);
+        float s = smoothstep(0.3, 0.8, life) * (0.25 + 0.75 * a.w) * step(0.22, b.z);
+        float x = (q - at) / w;
+        sum += exp(-x * x) * s;
+    }
+    return sum;
+}
+
+// God rays: a march from the pixel toward the light's place through the sky mask, so the shafts are what the
+// scenery leaves of the light. `march`: the reach (screen heights), steps and decay; `beam`: the base and gain of the
+// beam ring's play on them, and the falloff with distance; `ring`: the beam ring's slots and the dust's drift.
+float Shafts(float2 uv, float2 light, float2 px, float3 march, float3 beam, float2 ring) {
     float2 delta = light - uv;
     float len = length(delta * float2(Aspect(), 1));
     float2 stp = delta * min(1, march.x / max(len, 1e-3)) / march.y;
@@ -81,22 +116,94 @@ float Shafts(float2 uv, float2 light, float2 px, float3 march, float3 beam, floa
         p += stp;
     }
     float s = sum / wsum;
-    s *= s;
-    float ang = atan2(delta.y, delta.x * Aspect());
-    float b = beam.x + beam.y * Noise(float2(ang * freq.x + T * drift.x, T * drift.y)) *
-        Noise(float2(ang * freq.y - T * drift.z, drift.w + SEED * 61.7));
-    Beams = b * exp(-len * beam.z) * smoothstep(0.06, 0.4, len);
-    return s * b * exp(-len * beam.z);
+    s = s * s * (3 - 2 * s);
+    // (the beams' play: the ring, and dust drifting along them that thins and thickens each beam over its length)
+    float q = (atan2(delta.y, delta.x * Aspect()) / TAU + 0.5) * ring.x;
+    float dust = Noise(float2(len * 11 - T * ring.y, q * 0.73 + SEED * 41.3));
+    float b = beam.x + beam.y * BeamRing(q, ring.x, 5.17 + SEED * 61.7) * (0.55 + 0.9 * dust);
+    // (a soft fall with distance: a long tail, not an edge)
+    float fall = exp(-len * beam.z) / (1 + len * len * beam.z);
+    Beams = b * fall * smoothstep(0.06, 0.4, len);
+    // (none over the light's own disc, where every beam meets)
+    return s * b * fall * smoothstep(0.02, 0.12, len);
 }
 
-// How much of the light's disc is seen (0..1): six spots around it, `r` across.
+// How much of the light's disc is seen (0..1): its middle and two rings of spots around it, `r` and half that across.
 float Seen(float2 light, float r) {
-    float vis = 0;
-    [loop] for (int k = 0; k < 6; k++) {
-        float a = k * 1.047;
-        vis += SkyAt(light + float2(cos(a), sin(a)) * r * float2(1 / Aspect(), 1));
+    float vis = SkyAt(light);
+    [loop] for (int k = 0; k < 8; k++) {
+        float a = k * 0.7854 + 0.3;
+        vis += SkyAt(light + float2(cos(a), sin(a)) * r * ((k & 1) ? 0.5 : 1) * float2(1 / Aspect(), 1));
     }
-    return vis / 6;
+    return vis / 9;
+}
+
+// A sun on the sky `sky` (`sd` the pixel's distance from its middle, aspect-corrected): a disc of radius `r` whose
+// `core` grades to a coloured `rim` at a soft, darkened limb, then a halo of the rim's colour and wide veils of `col`,
+// each warmer and deeper than the one inside it. `look`: the core's brightness over the rim's, the veils' strength.
+// The disc stands in for the sky behind it rather than adding to it, its rim kept near 2 and saturated, the core a
+// few times that: in the tonemapper's slope, not its shoulder, so the limb's grade and the warm rim still read after
+// the curve.
+float3 SunDisc(float3 sky, float sd, float r, float3 core, float3 rim, float3 col, float2 look) {
+    float x = sd / r;
+    float mu = sqrt(saturate(1 - x * x));
+    float3 deep = col * col;
+    float3 face = lerp(rim, core, pow(mu, 0.8)) * (1 + look.x * pow(mu, 1.3));
+    float inside = smoothstep(1.0, 0.9, x);
+    float3 c = lerp(sky, face, inside);
+    // (the halo hugs the limb, well under it, so the disc keeps its edge; the veils start at the limb and run wide
+    // and low rather than piling up against it)
+    float o = max(x - 1, 0);
+    float beyond = max(sd - r, 0);
+    float3 v = rim * 0.3 * exp(-o * 2.0);
+    v += col * 0.4 * exp(-beyond * 9) * look.y;
+    v += lerp(col, deep, 0.5) * 0.38 * exp(-beyond * 2.8) * look.y;
+    v += deep * 0.2 / (1 + beyond * beyond * 7) * look.y;
+    c += v * (1 - inside);
+    return c;
+}
+
+// A lens's glare about a bright light: a ring of `n` slots of thin streaks, each slot a streak or none at its own
+// angle, its own length (up to `reach`, screen heights), width (about `width`) and strength, each breathing at its own
+// slow rate. `dist`, `a01`: the pixel's distance from the light (aspect-corrected) and its angle in turns (0..1);
+// `salt` the ring's own hashes.
+float Streaks(float dist, float a01, float n, float reach, float width, float salt) {
+    float q = a01 * n;
+    float i0 = floor(q);
+    float sum = 0;
+    [unroll] for (int k = -1; k <= 1; k++) {
+        float i = i0 + k;
+        float2 h = float2(fmod(i + n, n), salt);
+        float4 a = Hash4(h);
+        float4 b = Hash4(h + 5.3);
+        float at = i + 0.5 + (a.x - 0.5) * 0.92;
+        float breathe = Breathe(T * (0.25 + 0.9 * b.x), b.yz);
+        float len = reach * (0.1 + 0.9 * a.y * a.y) * (0.75 + 0.45 * breathe);
+        // (thin far out, a little thicker toward the light)
+        float w = width * (0.4 + 1.4 * a.z) * (1 + 1.5 * exp(-dist / (len * 0.25)));
+        float perp = abs(q - at) / n * TAU * dist;
+        float s = a.w * a.w * (0.35 + 0.65 * breathe) * step(0.18, b.w);
+        sum += s * exp(-perp * perp / (w * w)) * exp(-dist / len) * len / (dist + len);
+    }
+    return sum;
+}
+
+// The glare of a sun `r` across at `d` from it: a fine ring of many short streaks and a sparse one of long ones,
+// each laid out by the seed, faded in past the disc (inside it the bloom holds).
+float Glare(float2 d, float r, float4 fine, float4 bold) {
+    float dist = length(d);
+    float a01 = atan2(d.y, d.x) / TAU + 0.5;
+    // (each ring is left out where its longest streaks have faded: most of the picture)
+    float g = 0;
+    if (dist < fine.y * 2.2) {
+        g += fine.w * Streaks(dist, a01, fine.x, fine.y, fine.z, 3.1 + SEED * 71.3) *
+            smoothstep(fine.y * 2.2, fine.y * 1.4, dist);
+    }
+    if (dist < bold.y * 2.2) {
+        g += bold.w * Streaks(dist, a01, bold.x, bold.y, bold.z, 9.7 + SEED * 53.9) *
+            smoothstep(bold.y * 2.2, bold.y * 1.4, dist);
+    }
+    return g * smoothstep(r, r * 2, dist);
 }
 
 // The specks of the air (motes, embers, fireflies) sit in world layers between the camera and the scenery (UE X
@@ -221,30 +328,39 @@ float3 Fireflies(float3 ray, float sceneD) {
     return col;
 }
 
-// Sunny: a soft disc with a faint rim, radius r (aspect-corrected units).
-float Ghost(float2 d, float r) {
-    float x = length(d) / r;
-    return smoothstep(1.0, 0.6, x) * 0.6 + smoothstep(0.08, 0, abs(x - 0.95)) * 0.4;
+// Sunny: a ghost of the lens's iris, radius r (aspect-corrected units): a six-bladed shape turned by `turn`, a faint
+// fill that brightens toward its edge and a thin rim whose colours part a little (red outermost), as a coated lens's.
+float3 Ghost(float2 d, float r, float turn) {
+    if (dot(d, d) > r * r * 1.3) {
+        return 0;
+    }
+    float seg = TAU / 6;
+    float a = atan2(d.y, d.x) - turn + TAU * 4;
+    float blade = cos(seg * 0.5) / cos(fmod(a, seg) - seg * 0.5);
+    float3 x = length(d) / (r * lerp(1, blade, 0.75)) / float3(1.04, 1.0, 0.965);
+    float3 fill = smoothstep(1.0, 0.82, x) * (0.3 + 0.7 * x * x);
+    float3 rim = exp(-(x - 0.97) * (x - 0.97) * 900);
+    return fill * 0.55 + rim * 0.45;
 }
 
-// Sunny's lens flare: uneven ghosts along the line through the middle, a thin streak and slow star rays.
+// Sunny's lens flare: a few faint iris ghosts along the line through the middle, each of its own place, size, tint
+// and turn by the seed, and a thin soft streak across the sun.
 float3 Flare(float2 uv, float2 sunUV, float vis) {
     float2 a = float2(Aspect(), 1);
     float2 toC = float2(0.5, 0.5) - sunUV;
     float3 f = 0;
-    float spots[5] = { 0.42, 0.78, 1.21, 1.47, 1.93 };
-    float sizes[5] = { 0.035, 0.012, 0.06, 0.022, 0.09 };
-    float3 tints[5] = { float3(1.0, 0.7, 0.35), float3(0.6, 1.0, 0.7), float3(0.9, 0.55, 0.9), float3(1.0, 0.9, 0.5), float3(0.45, 0.7, 1.0) };
-    [loop] for (int k = 0; k < 5; k++) {
-        float2 c = sunUV + toC * spots[k];
-        f += tints[k] * Ghost((uv - c) * a, sizes[k]) * 0.11;
+    [loop] for (int k = 0; k < 6; k++) {
+        float2 h = float2(k, 17.9 + SEED * 37.7);
+        float along = 0.3 + k * 0.32 + (Hash(h) - 0.5) * 0.3;
+        float r = 0.008 + 0.075 * pow(Hash(h + 1.1), 1.8);
+        float3 tint = lerp(float3(1.0, 0.75, 0.45), float3(0.5, 0.75, 1.0), Hash(h + 2.3));
+        tint = lerp(tint, float3(0.65, 1.0, 0.75), step(0.75, Hash(h + 3.9)) * 0.7);
+        // (small ghosts are brighter, wide ones a faint veil)
+        float gain = (0.055 + 0.075 * Hash(h + 4.7)) * saturate(0.025 / r + 0.25);
+        f += tint * Ghost((uv - (sunUV + toC * along)) * a, r, Hash(h + 5.3) * TAU) * gain;
     }
     float2 d = (uv - sunUV) * a;
-    float streak = exp(-abs(d.y) * 400) * exp(-abs(d.x) * 4.5);
-    float ang = atan2(d.y, d.x) + T * 0.02;
-    float rays = pow(abs(cos(ang * 3.0)), 60) + 0.6 * pow(abs(cos(ang * 4.0 + 1.1)), 90);
-    rays *= exp(-length(d) * 9);
-    f += SUNNY_COL * (streak * 0.9 + rays * 0.5);
+    f += float3(1.0, 0.9, 0.78) * exp(-abs(d.y) * 520) * exp(-abs(d.x) * 5.5) * 0.4;
     return f * vis;
 }
 
@@ -372,12 +488,14 @@ float4 Sunny(ScreenIn i) : SV_Target {
     float green = saturate((col.g - max(col.r, col.b)) / max(col.g, 1e-3) * 1.6);
     col = max(lum + (col - lum) * lerp(Params[2].w, 1.0, green * 0.85), 0);
 
+    float2 dv = (uv - sunUV) * float2(Aspect(), 1);
+    float sd = length(dv);
     if (isSky > 0) {
-        // A warmer, deeper sky; a glow around the sun and the disc.
-        float sd = length((uv - sunUV) * float2(Aspect(), 1));
+        // A warmer, deeper sky; the sun, its halo and its veils of light.
         col = lerp(col, col * float3(1.05, 0.98, 0.9), 0.5);
-        col += SUNNY_COL * (0.9 * exp(-sd * 6) + 0.35 * exp(-sd * 1.8)) * Params[0].w;
-        col += SUNNY_COL * 30 * smoothstep(Params[0].z, Params[0].z * 0.75, sd) * Params[0].w;
+        float3 disc = SunDisc(col, sd, Params[0].z, float3(1.0, 0.96, 0.88), float3(1.0, 0.55, 0.15) * 2.2, SUNNY_COL,
+            float2(4.5, 1.35));
+        col = lerp(col, disc, Params[0].w);
     } else {
         float3 n = SceneNormal(px);
         float3 P = SceneWorld(px, uv);
@@ -400,14 +518,21 @@ float4 Sunny(ScreenIn i) : SV_Target {
     // Light shafts in the air, by how much air lies in front of the scene; where no sky shows (a cave, a hall), soft
     // beams from the light's side as if through openings.
     float air = pow(saturate((d - 1500) / 20000), 0.7);
-    float sh = Shafts(uv, light, px, float3(0.55, 24, 0.95), float3(0.45, 0.9, 2.2), float2(9, 23),
-        float4(0.05, 0.07, 0.03, 4.2)) * share;
+    float sh = Shafts(uv, light, px, float3(0.55, 24, 0.95), float3(0.65, 1.0, 2.0), float2(41, 0.05)) * share;
     sh += Beams * (INDOOR ? 0.75 : 0.35) * (1 - share) * Params[3].y;
     col += SUNNY_COL * sh * (0.3 + 0.7 * air) * Params[2].x;
 
-    // The flare, by how much of the sun is seen.
+    // The lens's part, by how much of the sun is seen: a veil of glare over everything near it, the streaks and the
+    // flare.
     if (all(sunUV > -0.1) && all(sunUV < 1.1)) {
-        col += Flare(uv, sunUV, Seen(sunUV, 0.012) * Params[2].y);
+        float vis = Seen(sunUV, Params[0].z * 0.6) * Params[2].y;
+        float r = Params[0].z;
+        if (vis > 0) {
+            col += SUNNY_COL * vis * (0.5 * exp(-sd * 10) + 0.08 * exp(-sd * 3)) * smoothstep(r * 0.9, r * 1.3, sd);
+            col += lerp(SUNNY_COL, float3(1.0, 0.96, 0.88), 0.6) * vis *
+                Glare(dv, r, float4(150, 0.2, 0.001, 1.4), float4(37, 0.45, 0.0015, 1.3));
+            col += Flare(uv, sunUV, vis);
+        }
     }
 
     col += Motes(ray, d, sh, sun) * 0.9;
@@ -444,8 +569,10 @@ float4 Sunset(ScreenIn i) : SV_Target {
         col = lerp(col, grad * (0.75 + 0.4 * detail), Params[2].z);
         // (a painted backdrop's figures stay, lit by the low sun)
         col = lerp(col, seen * float3(1.05, 0.62, 0.6), Params[4].w);
-        col += SUNSET_COL * (0.9 * exp(-sd * 8) + 0.35 * exp(-sd * 2.2)) * Params[0].w;
-        col += float3(1.0, 0.42, 0.14) * 3.5 * smoothstep(Params[0].z, Params[0].z * 0.85, sd) * Params[0].w;
+        // (a big low sun: a golden core, a deep orange limb, wide red veils)
+        float3 disc = SunDisc(col, sd, Params[0].z, float3(1.0, 0.75, 0.4), float3(1.0, 0.32, 0.07) * 2.0, SUNSET_COL,
+            float2(2.2, 1.1));
+        col = lerp(col, disc, Params[0].w);
     } else {
         float3 n = SceneNormal(px);
         float3 P = SceneWorld(px, uv);
@@ -471,14 +598,24 @@ float4 Sunset(ScreenIn i) : SV_Target {
     col = max(l2 + (col - l2) * Params[2].w, 0);
 
     float air = pow(saturate((d - 1500) / 20000), 0.7);
-    float sh = Shafts(uv, light, px, float3(0.7, 26, 0.955), float3(0.35, 1.1, 1.5), float2(7, 19),
-        float4(0.04, 0.05, 0.025, 8.1)) * share;
+    float sh = Shafts(uv, light, px, float3(0.7, 26, 0.955), float3(0.6, 1.1, 1.4), float2(29, 0.035)) * share;
     sh += Beams * (INDOOR ? 0.75 : 0.35) * (1 - share) * Params[3].y;
     col += SUNSET_COL * sh * (0.3 + 0.7 * air) * Params[1].w;
 
-    // A wide low streak across the sun, by how much of it is seen.
-    float2 dv = (uv - sunUV) * float2(Aspect(), 1);
-    col += SUNSET_COL * exp(-abs(dv.y) * 260) * exp(-abs(dv.x) * 2.5) * 0.8 * Seen(sunUV, 0.015);
+    // The lens's part, by how much of the sun is seen: a warm veil, a softer glare of fewer streaks and a wide
+    // low streak across the sun.
+    if (all(sunUV > -0.1) && all(sunUV < 1.1)) {
+        float2 dv = (uv - sunUV) * float2(Aspect(), 1);
+        float vis = Seen(sunUV, Params[0].z * 0.6);
+        // (the same for every pixel: a hidden sun, indoors always, skips it all)
+        if (vis > 0) {
+            col += SUNSET_COL * vis * (0.45 * exp(-sd * 7) + 0.08 * exp(-sd * 2.2)) *
+                smoothstep(Params[0].z * 0.9, Params[0].z * 1.3, sd);
+            col += lerp(SUNSET_COL, float3(1.0, 0.8, 0.55), 0.5) * vis *
+                Glare(dv, Params[0].z, float4(110, 0.2, 0.0012, 0.9), float4(27, 0.4, 0.0018, 0.5));
+            col += SUNSET_COL * exp(-abs(dv.y) * 260) * exp(-abs(dv.x) * 2.5) * 0.7 * vis;
+        }
+    }
 
     col += Embers(ray, d);
     return Faded(seen, col);

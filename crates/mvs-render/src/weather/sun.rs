@@ -11,11 +11,11 @@ const SHADER_NAME: &str = "weather_sun.hlsl";
 
 /// Sunny: the sun's size and strength (Params[0].zw); cloud shadow, motes, heat shimmer (Params[1].yzw); shafts,
 /// flare, warm grade, saturation (Params[2]).
-const SUNNY_SUN: [f32; 2] = [0.022, 1.0];
+const SUNNY_SUN: [f32; 2] = [0.026, 1.0];
 const SUNNY_AIR: [f32; 3] = [0.4, 0.22, 0.8];
 const SUNNY_GRADE: [f32; 4] = [0.9, 1.0, 0.85, 1.22];
 /// Sunset: the sun's size and strength; embers, haze, shafts; grade, side light, sky gradient, saturation.
-const SUNSET_SUN: [f32; 2] = [0.04, 1.0];
+const SUNSET_SUN: [f32; 2] = [0.046, 1.0];
 const SUNSET_AIR: [f32; 3] = [0.26, 0.25, 1.2];
 const SUNSET_GRADE: [f32; 4] = [1.0, 1.1, 0.9, 1.15];
 /// Night: the moon's size and strength; fireflies, stars, shooting-star chance per 7 s; the fighters' plane's
