@@ -4,7 +4,7 @@
 //! list and the orange button; its BACK left out, the nav bar's back arrow and the cancel leave), with a look of its
 //! own on it: the header with its accent strip and the list's count, rows on the map's picture (a result tab, the map
 //! and mode, the fighters' portraits, the length and date), and beside the list the picked replay's panel (the map's
-//! picture, its players, length and date) that holds the actions (WATCH, DELETE, OPEN FOLDER). Every replay stays:
+//! picture, its players, length and date) that holds the actions (WATCH, DELETE, SHOW IN FOLDER). Every replay stays:
 //! the player clears the folder.
 //!
 //! The menus read no file: the program fills `ReplaysState` (the rows, newest first) when the screen asks
@@ -101,8 +101,9 @@ pub struct ReplayRow {
 pub enum ReplayCmd {
     /// The replay to the Recycle Bin.
     Delete { path: String },
-    /// The replays folder in the system's file manager (made first when it is not there).
-    OpenFolder,
+    /// The replays folder in the system's file manager (made first when it is not there), `select` (a replay's path)
+    /// selected in it.
+    OpenFolder { select: Option<String> },
 }
 
 /// The replays as the program hands them to the menus, and what the menus ask.
@@ -189,7 +190,7 @@ fn tab_look(cx: &Cx<'_>, r: &ReplayResult) -> Option<TabLook> {
         }
         ReplayResult::Draw => TabLook { fill: PLAIN_BADGE, edge: accent, icon: None },
         ReplayResult::Unfinished => TabLook { fill: DIM_BADGE, edge: DIM_EDGE, icon: Some(ICON_UNFINISHED) },
-        ReplayResult::Watched { .. } => TabLook { fill: BANNER_TITLE, edge: accent, icon: Some(ICON_WATCHED) },
+        ReplayResult::Watched { .. } => TabLook { fill: BANNER_TITLE, edge: accent, icon: Some(ICON_CROWN) },
         ReplayResult::Unknown => return None,
     })
 }
@@ -222,10 +223,30 @@ const DIM_EDGE: Rgba = [0.3, 0.33, 0.38, 1.0];
 const ICON_VICTORY: &str = "ui_icons_trophy_victory";
 const ICON_DEFEAT: &str = "ui_icons_trophy_defeat";
 const ICON_UNFINISHED: &str = "ui_icon_clock";
-const ICON_WATCHED: &str = "UI_Icon_Crown";
+const ICON_CROWN: &str = "UI_Icon_Crown";
+/// A winner's mark on a portrait: the victory trophy in gold (UI_Icon_Crown is drawn green in its texture, which no
+/// tint turns gold), its share of the portrait's size.
+const WINNER_MARK: &str = ICON_VICTORY;
+const WINNER_SHARE: f64 = 0.46;
+const WINNER_GOLD: Rgba = [1.0, 0.74, 0.16, 1.0];
+const ICON_SHADOW: Rgba = [0.0, 0.0, 0.0, 0.55];
+const ICON_SHADOW_OFF: f64 = 2.0;
 /// The shade over a tab's block (the menu bundle's gradient mask, darker toward its foot).
 const TAB_SHADE: &str = "UI_GradientMask";
-const TAB_SHADE_COLOR: Rgba = [0.0, 0.0, 0.0, 0.5];
+const TAB_SHADE_COLOR: Rgba = [0.0, 0.0, 0.0, 0.62];
+const TAB_SHEEN: &str = "UI_GradientMask_White_Top";
+const TAB_SHEEN_COLOR: Rgba = [1.0, 1.0, 1.0, 0.2];
+const TAB_HALFTONE: &str = "halftone_jagged";
+const TAB_HALFTONE_COLOR: Rgba = [1.0, 1.0, 1.0, 0.08];
+/// The bright line along the face's top (the edge's colour at this alpha) and the dark one along its foot, TAB_LINE
+/// thick; the dark seam between the face and the edge, TAB_SEAM_W wide.
+const TAB_TOP_LINE_ALPHA: f64 = 0.85;
+const TAB_FOOT_LINE: Rgba = [0.0, 0.0, 0.0, 0.4];
+const TAB_LINE: f64 = 3.0;
+const TAB_SEAM: Rgba = [0.0, 0.0, 0.0, 0.55];
+const TAB_SEAM_W: f64 = 3.0;
+/// The room kept each side of the tab's icon and word.
+const TAB_PAD: f64 = 28.0;
 /// A tab's slant (degrees, its right edge leaning as the header's shapes do) and its lighter edge's width.
 const TAB_SLANT: f64 = 14.0;
 const TAB_EDGE: f64 = 9.0;
@@ -280,7 +301,6 @@ const PLAYER_FONT: f64 = 26.0;
 const PLAYER_PORTRAIT: f64 = 64.0;
 /// A big match's players (past four): half on each line, a portrait over its name.
 const BIG_PLAYER_FONT: f64 = 21.0;
-const BIG_WINNER_FONT: f64 = 17.0;
 const BIG_PLAYER_PORTRAIT: f64 = 58.0;
 /// A big match's picture is this much lower, for the players' second lines.
 const BIG_PICTURE_H: f64 = 250.0;
@@ -288,7 +308,7 @@ const BIG_PICTURE_H: f64 = 250.0;
 const PANEL_TAB_W: f64 = 300.0;
 const PANEL_TAB_H: f64 = 62.0;
 const PANEL_TAB_ICON: f64 = 34.0;
-const FACT_FONT: f64 = 32.0;
+const FACT_FONT: f64 = 34.0;
 const SECTION_GAP: f64 = 26.0;
 const BUTTON_GAP: f64 = 20.0;
 const BUTTON_H: f64 = 72.0;
@@ -312,7 +332,7 @@ const LEFT_OUT: [&str; 7] = [
     "LoadingIndicator",
 ];
 const H_WATCH: u32 = 1;
-const H_OPEN_FOLDER: u32 = 3;
+const H_SHOW_IN_FOLDER: u32 = 3;
 const H_DELETE: u32 = 4;
 const H_SCROLL: u32 = 5;
 const H_DELETE_YES: u32 = 6;
@@ -402,13 +422,16 @@ fn cover_picture(cx: &mut Cx<'_>, name: &str) -> (WidgetId, WidgetId) {
     (room, img)
 }
 
-/// A result's tab, `w` x `h`: a block in the result's colour whose right edge leans (TAB_SLANT) over a lighter edge,
-/// the gradient's shade on it, and the result's icon and word on top in the title's face, `stacked` the icon over
-/// the word (else beside it). None for a result with no look.
+/// A result's tab, `w` x `h`, leaning (TAB_SLANT) at its right and cut square at its left: a light edge, a dark seam,
+/// then the result's face (its block, the gradient's shade, a sheen over its upper half, the bundle's halftone, a
+/// bright line along its top and a dark one along its foot), and on it the icon and the word in the title's face,
+/// centred in the face's room, `stacked` the icon over the word (else beside it). None for a result with no look.
 fn result_tab(cx: &mut Cx<'_>, r: &ReplayResult, words: &str, size: [f64; 3], stacked: bool) -> Option<WidgetId> {
     let [w, h, icon_size] = size;
     let look = tab_look(cx, r)?;
     let run = TAB_SLANT.to_radians().tan() * h;
+    // (the face's right edge at half its height; it leans run / 2 further at its top)
+    let face_r = run / 2.0 + TAB_EDGE;
     let root = sized(cx, "ResultTab", w, h);
     let clip = plain(cx, "Overlay", "ResultTabClip");
     set(cx, clip, |x| x.clip = true);
@@ -423,39 +446,58 @@ fn result_tab(cx: &mut Cx<'_>, r: &ReplayResult, words: &str, size: [f64; 3], st
     let edge = block(cx, "TabEdge", look.edge);
     slanted(cx, edge, run / 2.0);
     add(cx, clip, edge);
+    let seam = block(cx, "TabSeam", TAB_SEAM);
+    slanted(cx, seam, face_r - TAB_SEAM_W);
+    add(cx, clip, seam);
+    let face = plain(cx, "Overlay", "TabFace");
+    slanted(cx, face, face_r);
+    add(cx, clip, face);
     let fill = block(cx, "TabFill", look.fill);
-    slanted(cx, fill, run / 2.0 + TAB_EDGE);
-    add(cx, clip, fill);
-    let shade = plain(cx, "Image", "TabShade");
-    cx.view.load_texture(TAB_SHADE);
-    set(cx, shade, |x| {
-        x.tex = Some(TAB_SHADE.to_string());
-        x.color = TAB_SHADE_COLOR;
-        x.brush_tint = [1.0; 4];
-    });
-    slanted(cx, shade, run / 2.0 + TAB_EDGE);
-    add(cx, clip, shade);
-    // the icon and the word, in the block's room left of its slant
+    add(cx, face, fill);
+    for (name, tex, color, part) in [
+        ("TabShade", TAB_SHADE, TAB_SHADE_COLOR, 1.0),
+        ("TabSheen", TAB_SHEEN, TAB_SHEEN_COLOR, 0.5),
+        ("TabHalftone", TAB_HALFTONE, TAB_HALFTONE_COLOR, 1.0),
+    ] {
+        cx.view.load_texture(tex);
+        let img = plain(cx, "Image", name);
+        set(cx, img, |x| {
+            x.tex = Some(tex.to_string());
+            x.color = color;
+            x.brush_tint = [1.0; 4];
+        });
+        if part < 1.0 {
+            let b = sized(cx, "TabSheenBox", f64::NAN, h * part);
+            set(cx, b, |x| x.v_align = VAlign::Top);
+            add(cx, b, img);
+            add(cx, face, b);
+        } else {
+            add(cx, face, img);
+        }
+    }
+    let light = [look.edge[0], look.edge[1], look.edge[2], TAB_TOP_LINE_ALPHA];
+    for (name, color, at) in [("TabTopLine", light, VAlign::Top), ("TabFootLine", TAB_FOOT_LINE, VAlign::Bottom)] {
+        let b = sized(cx, name, f64::NAN, TAB_LINE);
+        set(cx, b, |x| x.v_align = at);
+        let f = block(cx, "Line", color);
+        add(cx, b, f);
+        add(cx, face, b);
+    }
+    // the icon and the word, centred in the face's room
     let content = plain(cx, if stacked { "VerticalBox" } else { "HorizontalBox" }, "TabContent");
     set(cx, content, |x| {
         x.h_align = HAlign::Center;
         x.v_align = VAlign::Center;
-        x.pad = Margin { l: 10.0, t: 0.0, r: run + TAB_EDGE, b: 0.0 };
+        x.pad = Margin { l: TAB_PAD, t: 0.0, r: face_r + TAB_PAD, b: 0.0 };
     });
     add(cx, clip, content);
     if let Some(icon) = look.icon {
-        cx.view.load_texture(icon);
-        let img = plain(cx, "Image", "TabIcon");
+        let img = shadowed_icon(cx, "TabIcon", icon, icon_size, CREAM);
         set(cx, img, |x| {
-            x.tex = Some(icon.to_string());
-            x.brush_w = icon_size;
-            x.brush_h = icon_size;
-            x.color = CREAM;
-            x.brush_tint = [1.0; 4];
             x.h_align = HAlign::Center;
             x.v_align = VAlign::Center;
             x.pad =
-                if stacked { Margin { b: 4.0, ..Margin::default() } } else { Margin { r: 12.0, ..Margin::default() } };
+                if stacked { Margin { b: 6.0, ..Margin::default() } } else { Margin { r: 12.0, ..Margin::default() } };
         });
         add(cx, content, img);
     }
@@ -471,7 +513,9 @@ fn result_tab(cx: &mut Cx<'_>, r: &ReplayResult, words: &str, size: [f64; 3], st
         x.v_align = VAlign::Center;
         x.justify = Justify::Center;
     });
-    let room = w - run - TAB_EDGE - 10.0 - if stacked { 12.0 } else { icon_size + 24.0 };
+    let icon_room = if stacked || look.icon.is_none() { 0.0 } else { icon_size + 12.0 };
+    // (the face's width at its foot, the narrowest it is)
+    let room = w - face_r - run / 2.0 - 2.0 * TAB_PAD - icon_room;
     let fitted = sized(cx, "TabWordRoom", f64::NAN, f64::NAN);
     set(cx, fitted, |x| {
         x.max_w = room;
@@ -483,6 +527,45 @@ fn result_tab(cx: &mut Cx<'_>, r: &ReplayResult, words: &str, size: [f64; 3], st
     add(cx, fitted, f);
     add(cx, content, fitted);
     Some(root)
+}
+
+/// An icon of the bundle, `size` square in `tint`, over a dark copy of it set off down and right.
+fn shadowed_icon(cx: &mut Cx<'_>, name: &str, tex: &str, size: f64, tint: Rgba) -> WidgetId {
+    cx.view.load_texture(tex);
+    let ov = plain(cx, "Overlay", name);
+    for (color, off) in [(ICON_SHADOW, ICON_SHADOW_OFF), (tint, 0.0)] {
+        let img = plain(cx, "Image", "Icon");
+        set(cx, img, |x| {
+            x.tex = Some(tex.to_string());
+            x.brush_w = size;
+            x.brush_h = size;
+            x.color = color;
+            x.brush_tint = [1.0; 4];
+            x.h_align = HAlign::Center;
+            x.v_align = VAlign::Center;
+            x.transform.translation = [off, off];
+        });
+        add(cx, ov, img);
+    }
+    ov
+}
+
+/// A portrait `img` (`size` square) in a cell of its own, a winner's with the gold trophy on its top right corner. The
+/// caller puts the cell where the portrait goes.
+fn portrait_cell(cx: &mut Cx<'_>, img: WidgetId, size: f64, winner: bool) -> WidgetId {
+    let cell = plain(cx, "Overlay", "PortraitCell");
+    add(cx, cell, img);
+    if winner {
+        let c = size * WINNER_SHARE;
+        let mark = shadowed_icon(cx, "WinnerMark", WINNER_MARK, c, WINNER_GOLD);
+        set(cx, mark, |x| {
+            x.h_align = HAlign::Right;
+            x.v_align = VAlign::Top;
+            x.transform.translation = [c * 0.3, -c * 0.3];
+        });
+        add(cx, cell, mark);
+    }
+    cell
 }
 
 fn add(cx: &mut Cx<'_>, parent: WidgetId, child: WidgetId) {
@@ -693,7 +776,7 @@ impl ReplaysBrowser {
             let h = label(cx, "Heading", TITLE_FACE, HEADING_FONT, accent);
             set(cx, h, |x| x.text = words.to_string());
             add(cx, f, h);
-            let v = label(cx, "Value", BODY_FACE, FACT_FONT, CREAM);
+            let v = label(cx, "Value", TITLE_FACE, FACT_FONT, CREAM);
             add(cx, f, v);
             values.push(v);
         }
@@ -961,7 +1044,7 @@ impl ReplaysBrowser {
             x.v_align = VAlign::Center;
             x.pad = Margin::default();
         });
-        let pictures = Self::portraits(cx, w, &row.fighters);
+        let pictures = Self::portraits(cx, w, &row.fighters, &row.winners);
         let when = sized(cx, "When", WHEN_W, f64::NAN);
         set(cx, when, |x| {
             x.v_align = VAlign::Center;
@@ -1014,57 +1097,50 @@ impl ReplaysBrowser {
         (r, pictures)
     }
 
-    /// The fighters' portraits on the row: CharacterPortrait the first, a copy of it each after, all of one size
-    /// so the row fits PORTRAITS_W; past four on two lines (the first half, then the rest), smaller. A fighter the
-    /// roster lacks shows none.
-    fn portraits(cx: &mut Cx<'_>, w: WidgetId, fighters: &[String]) -> Vec<String> {
+    /// The fighters' portraits on the row, each in a cell (a winner's marked): CharacterPortrait the first, a copy
+    /// of it each after, all of one size so the row fits PORTRAITS_W; past four on two lines (the first half, then the
+    /// rest), smaller. A fighter the roster lacks shows none.
+    fn portraits(cx: &mut Cx<'_>, w: WidgetId, fighters: &[String], winners: &[usize]) -> Vec<String> {
         let first = cx.view.tree().find_in(w, "CharacterPortrait");
         let ally = cx.view.tree().find_in(w, "SpectatedAllyPortait");
-        let shown: Vec<String> = fighters
+        let shown: Vec<(usize, String)> = fighters
             .iter()
-            .filter_map(|k| character_of(cx.view, k))
-            .map(|c| c.portrait)
-            .filter(|p| !p.is_empty())
+            .enumerate()
+            .filter_map(|(i, k)| character_of(cx.view, k).map(|c| (i, c.portrait)))
+            .filter(|(_, p)| !p.is_empty())
             .collect();
         let two = shown.len() > 4;
         let per_line = if two { shown.len().div_ceil(2) } else { shown.len().max(1) };
         let n = per_line as f64;
         let size = (if two { PORTRAIT_TWO_LINES } else { PORTRAIT }).min((PORTRAITS_W - PORTRAIT_GAP * (n - 1.0)) / n);
         let style = cx.view.tree().widget(first).clone();
-        let mut parent = cx.view.tree().widget(first).parent;
-        // (two lines: a box of two rows where the portraits went)
-        let mut lines = Vec::new();
-        if two && let Some(p) = parent {
+        let Some(home) = cx.view.tree().widget(first).parent else { return Vec::new() };
+        let at = cx.view.tree().widget(home).children.iter().position(|&c| c == first);
+        // (one line: the cells where the first portrait was; two: a box of two rows there)
+        let mut lines = vec![home];
+        if two {
             let col = plain(cx, "VerticalBox", "PortraitLines");
             set(cx, col, |x| x.v_align = VAlign::Center);
-            add(cx, p, col);
+            add(cx, home, col);
+            lines.clear();
             for k in 0..2 {
                 let line = plain(cx, "HorizontalBox", "PortraitLine");
                 set(cx, line, |x| x.pad = Margin { t: if k == 0 { 0.0 } else { PORTRAIT_GAP }, ..Margin::default() });
                 add(cx, col, line);
                 lines.push(line);
             }
-            cx.view.tree_mut().insert(lines[0], first, None);
-            parent = Some(lines[0]);
         }
-        for (i, p) in shown.iter().enumerate() {
-            let at_line_start = i % per_line == 0;
-            if two {
-                parent = lines.get(i / per_line).copied();
-            }
-            let img = if i == 0 {
+        for (k, (i, p)) in shown.iter().enumerate() {
+            let at_line_start = k % per_line == 0;
+            let line = lines[if two { k / per_line } else { 0 }];
+            let img = if k == 0 {
                 first
             } else {
                 let img = plain(cx, "Image", "CharacterPortrait");
                 set(cx, img, |x| {
                     x.brush_tint = style.brush_tint;
                     x.color = style.color;
-                    x.h_align = style.h_align;
-                    x.v_align = VAlign::Center;
                 });
-                if let Some(parent) = parent {
-                    add(cx, parent, img);
-                }
                 img
             };
             set(cx, img, |x| {
@@ -1073,14 +1149,24 @@ impl ReplaysBrowser {
                 x.brush_w = size;
                 x.brush_h = size;
                 x.vis = Vis::HitTestInvisible;
+                x.h_align = HAlign::Center;
+                x.v_align = VAlign::Center;
+                x.pad = Margin::default();
+            });
+            let cell = portrait_cell(cx, img, size, winners.contains(i));
+            set(cx, cell, |x| {
+                x.h_align = style.h_align;
+                x.v_align = VAlign::Center;
                 x.pad = Margin { l: if at_line_start { 0.0 } else { PORTRAIT_GAP }, ..Margin::default() };
             });
+            let place = if k == 0 && !two { at } else { None };
+            cx.view.tree_mut().insert(line, cell, place);
         }
         if shown.is_empty() {
             set(cx, first, |x| x.vis = Vis::Hidden);
         }
         set(cx, ally, |x| x.vis = Vis::Collapsed);
-        shown
+        shown.into_iter().map(|(_, p)| p).collect()
     }
 
     /// The panel drawn for the selected row (its details hidden and a line shown while none is).
@@ -1161,13 +1247,12 @@ impl ReplaysBrowser {
         }
     }
 
-    /// The panel's players, the winners tagged: up to four a portrait and the fighter's name beside it, two to a line;
-    /// past four (a big match) half on each line, a portrait over its name.
+    /// The panel's players, the winners' portraits marked (the gold trophy): up to four a portrait and the fighter's name beside it,
+    /// two to a line; past four (a big match) half on each line, a portrait over its name.
     fn fill_players(&self, cx: &mut Cx<'_>, players: WidgetId, row: &ReplayRow) {
         for c in cx.view.tree().widget(players).children.clone() {
             MenuView::discard(cx, c);
         }
-        let accent = palette_entry(cx, ACCENT);
         let big = row.fighters.len() > 4;
         let per_line = if big { row.fighters.len().div_ceil(2) } else { 2 };
         let mut line = None;
@@ -1195,12 +1280,17 @@ impl ReplaysBrowser {
                 x.brush_tint = [1.0; 4];
                 x.brush_w = size;
                 x.brush_h = size;
-                x.h_align = if big { HAlign::Center } else { HAlign::Left };
+                x.h_align = HAlign::Center;
                 x.v_align = VAlign::Center;
                 x.vis = if tex.is_some() { Vis::HitTestInvisible } else { Vis::Hidden };
                 x.tex = tex;
             });
-            add(cx, cell, img);
+            let pc = portrait_cell(cx, img, size, row.winners.contains(&i));
+            set(cx, pc, |x| {
+                x.h_align = if big { HAlign::Center } else { HAlign::Left };
+                x.v_align = VAlign::Center;
+            });
+            add(cx, cell, pc);
             let words = plain(cx, "VerticalBox", "PlayerWords");
             set(cx, words, |x| {
                 x.fill = 1.0;
@@ -1220,20 +1310,10 @@ impl ReplaysBrowser {
                 set(cx, n, |x| x.h_align = HAlign::Center);
             }
             add(cx, words, n_fit);
-            if row.winners.contains(&i) {
-                let t = label(cx, "PlayerWinner", TITLE_FACE, if big { BIG_WINNER_FONT } else { HEADING_FONT }, accent);
-                set(cx, t, |x| {
-                    x.text = custom_text::REPLAY_WINNER.to_string();
-                    if big {
-                        x.h_align = HAlign::Center;
-                    }
-                });
-                add(cx, words, t);
-            }
         }
     }
 
-    /// WATCH and DELETE as the selected row allows (OPEN FOLDER always).
+    /// WATCH and DELETE as the selected row allows (SHOW IN FOLDER always).
     fn buttons_follow(&mut self, cx: &mut Cx<'_>) {
         let sel = self.selected.and_then(|i| self.rows.get(i));
         let (any, playable) = sel.map_or((false, false), |r| (true, r.data.playable));
@@ -1289,9 +1369,11 @@ impl ReplaysBrowser {
         );
     }
 
-    /// OPEN FOLDER: the program opens the replays folder (the list is read again when the screen shows next).
+    /// SHOW IN FOLDER: the program opens the replays folder, the selected replay selected in it (none: the folder
+    /// alone).
     fn open_folder(&mut self, cx: &mut Cx<'_>) {
-        cx.view.session.replays.cmds.push(ReplayCmd::OpenFolder);
+        let select = self.selected.and_then(|i| self.rows.get(i)).map(|r| r.data.path.clone());
+        cx.view.session.replays.cmds.push(ReplayCmd::OpenFolder { select });
     }
 
     /// DELETE's confirm: its left button deletes.
@@ -1365,10 +1447,10 @@ impl Modal for ReplaysBrowser {
                 Some(self.add_panel_button(cx, "buttonDelete", custom_text::REPLAY_DELETE, true, H_DELETE));
             self.folder_button = Some(self.add_panel_button(
                 cx,
-                "buttonOpenFolder",
-                custom_text::REPLAY_OPEN_FOLDER,
+                "buttonShowInFolder",
+                custom_text::REPLAY_SHOW_IN_FOLDER,
                 false,
-                H_OPEN_FOLDER,
+                H_SHOW_IN_FOLDER,
             ));
             Self::header_colors(cx);
         }
@@ -1450,7 +1532,7 @@ impl Controller for ReplaysBrowser {
                     self.watch(cx, i);
                 }
             }
-            H_OPEN_FOLDER => self.open_folder(cx),
+            H_SHOW_IN_FOLDER => self.open_folder(cx),
             H_DELETE => self.ask_delete(cx),
             H_DELETE_YES => self.delete(cx),
             id if (H_ROW_FOCUS..H_ROW_FOCUS + ROW_IDS).contains(&id) => {

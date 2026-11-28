@@ -613,13 +613,11 @@ pub fn replays_count(n: usize) -> String {
 pub const REPLAY_PLAYERS: &str = "PLAYERS";
 pub const REPLAY_LENGTH: &str = "LENGTH";
 pub const REPLAY_PLAYED: &str = "PLAYED";
-/// A player of the replay who won.
-pub const REPLAY_WINNER: &str = "WINNER";
 /// The panel while no replay is picked.
 pub const REPLAY_NONE_PICKED: &str = "Pick a replay to see it here";
 pub const REPLAY_WATCH: &str = "WATCH";
 pub const REPLAY_DELETE: &str = "DELETE";
-pub const REPLAY_OPEN_FOLDER: &str = "OPEN FOLDER";
+pub const REPLAY_SHOW_IN_FOLDER: &str = "SHOW IN FOLDER";
 pub const REPLAY_CANCEL: &str = "CANCEL";
 pub const REPLAY_DELETE_TITLE: &str = "DELETE REPLAY?";
 pub const REPLAY_DELETE_BODY: &str = "The replay goes to the Recycle Bin.";

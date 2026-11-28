@@ -8,18 +8,23 @@ use mvs_ui::menu::replays::{ReplayCmd, ReplayMode, ReplayResult, ReplayRow, Repl
 use super::file::{EXT, Header, ReplayKind, kept_mark, read_header};
 
 /// The menus' asks of the frame: the list read when the screen wants it, a replay deleted (the list then read again),
-/// the folder opened. `data` the data folder, `content` the open store's compatibility id
+/// the folder shown (a replay selected in it). `data` the data folder, `content` the open store's compatibility id
 /// (`online::glue::compat_id`).
 pub fn serve(state: &mut ReplaysState, data: &Path, content: &str) {
-    serve_with(state, data, content, |folder| {
-        if let Err(e) = crate::launcher::setup_os::open_folder(folder) {
+    serve_with(state, data, content, |folder, file| {
+        let shown = match file {
+            Some(f) => crate::launcher::setup_os::show_in_folder(f),
+            None => crate::launcher::setup_os::open_folder(folder),
+        };
+        if let Err(e) = shown {
             eprintln!("mvs: replay: open {}: {e}", folder.display());
         }
     });
 }
 
-/// [`serve`] with the folder opened by `open` (made first when it is not there).
-pub fn serve_with(state: &mut ReplaysState, data: &Path, content: &str, mut open: impl FnMut(&Path)) {
+/// [`serve`] with the folder shown by `open` (made first when it is not there), with the replay to select in it when
+/// the ask names one that is there.
+pub fn serve_with(state: &mut ReplaysState, data: &Path, content: &str, mut open: impl FnMut(&Path, Option<&Path>)) {
     let folder = data.join(super::REPLAY_DIR);
     let mut moved = false;
     for c in std::mem::take(&mut state.cmds) {
@@ -30,11 +35,12 @@ pub fn serve_with(state: &mut ReplaysState, data: &Path, content: &str, mut open
                 }
                 moved = true;
             }
-            ReplayCmd::OpenFolder => {
+            ReplayCmd::OpenFolder { select } => {
                 if let Err(e) = std::fs::create_dir_all(&folder) {
                     eprintln!("mvs: replay: {}: {e}", folder.display());
                 }
-                open(&folder);
+                let file = select.as_deref().map(Path::new).filter(|f| f.is_file());
+                open(&folder, file);
             }
         }
     }
@@ -424,18 +430,26 @@ mod tests {
         let folder = data.join(super::super::REPLAY_DIR);
         // (the folder opened before any replay: made first)
         let mut s = ReplaysState::default();
-        s.cmds.push(ReplayCmd::OpenFolder);
+        s.cmds.push(ReplayCmd::OpenFolder { select: None });
         let mut opened = Vec::new();
-        serve_with(&mut s, &data, "c0", |f| opened.push(f.to_path_buf()));
-        assert_eq!(opened, std::slice::from_ref(&folder));
+        serve_with(&mut s, &data, "c0", |f, file| opened.push((f.to_path_buf(), file.map(Path::to_path_buf))));
+        assert_eq!(opened, [(folder.clone(), None)]);
         assert!(folder.is_dir());
         assert!(s.cmds.is_empty());
         let p = put(&folder, "x.mvsreplay", &header("2026-11-27T10:00:00.000Z", ReplayKind::Versus));
         // (an earlier version's kept mark: not a row of its own)
         std::fs::write(kept_mark(&p), b"").unwrap();
         s.wanted = true;
-        serve_with(&mut s, &data, "c0", |_| {});
+        serve_with(&mut s, &data, "c0", |_, _| {});
         assert_eq!(s.rows.len(), 1);
+        // (a replay picked: shown selected; one gone since: the folder alone)
+        let gone = folder.join("gone.mvsreplay");
+        for select in [&p, &gone] {
+            s.cmds.push(ReplayCmd::OpenFolder { select: Some(select.to_string_lossy().into_owned()) });
+        }
+        let mut opened = Vec::new();
+        serve_with(&mut s, &data, "c0", |f, file| opened.push((f.to_path_buf(), file.map(Path::to_path_buf))));
+        assert_eq!(opened, [(folder.clone(), Some(p.clone())), (folder.clone(), None)]);
         let v = s.version;
         // (the delete: through a remover of the test's, not the machine's Recycle Bin)
         let mut gone = Vec::new();

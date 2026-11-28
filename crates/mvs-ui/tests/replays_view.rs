@@ -178,12 +178,14 @@ fn a_big_match_shows_its_eight_fighters_on_two_lines() {
     let players = tr.find_in(w, "PanelPlayers");
     let panel_lines = &tr.widget(players).children;
     assert_eq!(panel_lines.len(), 2, "the panel's players on two lines");
-    let winners = showing(&s, players, custom_text::REPLAY_WINNER);
-    assert_eq!(winners, 2);
+    let marks =
+        |under: WidgetId| tr.post_order(under).into_iter().filter(|&n| tr.widget(n).name == "WinnerMark").count();
+    assert_eq!(marks(players), 2, "the panel's winners marked");
+    assert_eq!(marks(entry), 2, "the row's winners marked");
 }
 
 #[test]
-fn open_folder_asks_the_program_and_the_cancel_leaves() {
+fn show_in_folder_asks_the_program_and_the_cancel_leaves() {
     let Some(mut e) = env() else { return };
     let mut s = e.screen();
     s.with_cx(&mut e.run(), replays::open);
@@ -199,22 +201,33 @@ fn open_folder_asks_the_program_and_the_cancel_leaves() {
     assert_eq!(tr.widget(back).vis, Vis::Collapsed);
     let bi = tr.find_in(back, "UI_Interactor");
     assert!(!s.view.manager.interactor(bi).unwrap().is_enabled());
-    // OPEN FOLDER works with no replay
-    let folder = tr.find_in(w, "buttonOpenFolder");
+    // SHOW IN FOLDER works with no replay: the folder alone
+    let folder = tr.find_in(w, "buttonShowInFolder");
     let fi = tr.find_in(folder, "UI_Interactor");
-    assert!(s.view.manager.interactor(fi).unwrap().is_enabled(), "OPEN FOLDER is on with an empty list");
-    let [x, y] = centre(&s, folder);
-    step(&mut e, &mut s, &[MenuInput::MouseMove { x: x - 3.0, y }], &mut t);
-    for _ in 0..3 {
-        step(&mut e, &mut s, &[MenuInput::MouseMove { x, y }], &mut t);
-    }
-    for _ in 0..3 {
-        step(&mut e, &mut s, &[MenuInput::MouseButton { button: 0, down: true }], &mut t);
-    }
+    assert!(s.view.manager.interactor(fi).unwrap().is_enabled(), "SHOW IN FOLDER is on with an empty list");
+    let click = |e: &mut Env, s: &mut MenuScreen, t: &mut f64| {
+        let [x, y] = centre(s, folder);
+        step(e, s, &[MenuInput::MouseMove { x: x - 3.0, y }], t);
+        for _ in 0..3 {
+            step(e, s, &[MenuInput::MouseMove { x, y }], t);
+        }
+        for _ in 0..3 {
+            step(e, s, &[MenuInput::MouseButton { button: 0, down: true }], t);
+        }
+        for _ in 0..10 {
+            step(e, s, &[MenuInput::MouseButton { button: 0, down: false }], t);
+        }
+    };
+    click(&mut e, &mut s, &mut t);
+    assert_eq!(s.view.session.replays.cmds, [ReplayCmd::OpenFolder { select: None }]);
+    // a replay picked: shown selected
+    s.view.session.replays.cmds.clear();
+    s.view.session.replays.set_rows(vec![row("a", true)]);
     for _ in 0..10 {
-        step(&mut e, &mut s, &[MenuInput::MouseButton { button: 0, down: false }], &mut t);
+        step(&mut e, &mut s, &[], &mut t);
     }
-    assert_eq!(s.view.session.replays.cmds, [ReplayCmd::OpenFolder]);
+    click(&mut e, &mut s, &mut t);
+    assert_eq!(s.view.session.replays.cmds, [ReplayCmd::OpenFolder { select: Some("a".into()) }]);
     // the cancel (Escape) leaves the screen
     step(&mut e, &mut s, &[MenuInput::Key { key: "Escape", down: true, repeat: false, player: 0 }], &mut t);
     step(&mut e, &mut s, &[MenuInput::Key { key: "Escape", down: false, repeat: false, player: 0 }], &mut t);

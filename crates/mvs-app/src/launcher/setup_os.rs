@@ -339,6 +339,35 @@ pub fn open_folder(root: &Path) -> Result<(), String> {
     shell_open(nearest_dir(root).as_os_str())
 }
 
+/// Explorer on `file`'s folder with `file` selected (`explorer /select,"<file>"`).
+#[cfg(windows)]
+pub fn show_in_folder(file: &Path) -> Result<(), String> {
+    // (absolute, with Windows' own separators: Explorer's /select takes no relative or forward-slash path)
+    let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
+    let mut args = std::ffi::OsString::from("/select,\"");
+    args.push(file.as_os_str());
+    args.push("\"");
+    // SAFETY: the strings are null-terminated and live through the call.
+    let r = unsafe {
+        ShellExecuteW(
+            None,
+            &HSTRING::from("open"),
+            &HSTRING::from("explorer.exe"),
+            &HSTRING::from(args.as_os_str()),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if r.0 as usize > 32 { Ok(()) } else { Err(w::windows_answered(r.0 as usize)) }
+}
+
+/// The file manager on `file`'s folder.
+#[cfg(not(windows))]
+pub fn show_in_folder(file: &Path) -> Result<(), String> {
+    // Deviation: xdg-open opens a folder but cannot select a file in it; Windows' Explorer selects the file.
+    open_folder(file.parent().unwrap_or(file))
+}
+
 /// Steam's console (setup.ts setupSteamConsole).
 pub fn steam_console() -> Result<(), String> {
     shell_open(std::ffi::OsStr::new("steam://open/console"))
