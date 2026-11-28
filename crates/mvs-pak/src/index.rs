@@ -514,11 +514,17 @@ pub(crate) fn check_record(rec: &Record, file_size: u64) -> std::result::Result<
         }
         return Ok(());
     }
+    // (the blocks lie one after another: a read takes a run of them as one span from the first's start)
+    let mut before = 0;
     for &(s, e) in &rec.blocks {
         // zlib may grow a block a little; the stored extent of an encrypted one is padded to 16
         if s > e || e > room || e - s > rec.block_size.saturating_mul(2).saturating_add(1024) {
             return Err(format!("block [{s}, {e}) is not inside its entry or its block size {}", rec.block_size));
         }
+        if s < before {
+            return Err(format!("block [{s}, {e}) starts before the end of the block ahead of it"));
+        }
+        before = e;
     }
     Ok(())
 }
@@ -567,4 +573,28 @@ pub(crate) fn entry_at(
     let at = *record_at.get(i).ok_or_else(|| format!("bad entry location {loc}"))?;
     let mut r = Reader { b: records, p: at as usize };
     read_record(&mut r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A compressed entry's blocks lie one after another; one that starts inside or ahead of the block before it
+    /// is refused before any read slices by them.
+    #[test]
+    fn blocks_out_of_order_are_refused() {
+        let rec = |blocks: Vec<(u64, u64)>| Record {
+            offset: 0,
+            size: 300,
+            uncompressed_size: 3 * 65536,
+            method: 1,
+            encrypted: false,
+            block_size: 65536,
+            blocks,
+            sha1: None,
+        };
+        assert!(check_record(&rec(vec![(100, 200), (200, 300), (300, 400)]), 1000).is_ok());
+        assert!(check_record(&rec(vec![(300, 400), (200, 300), (100, 200)]), 1000).is_err());
+        assert!(check_record(&rec(vec![(100, 200), (150, 300), (300, 400)]), 1000).is_err());
+    }
 }

@@ -514,7 +514,9 @@ impl PakSet {
                 let s = (b0 - start) as usize;
                 let len = (b1 - b0) as usize;
                 let block: &[u8] = if rec.encrypted && !whole {
-                    let b = &mut raw[s..s + align16(len as u64) as usize];
+                    let b = raw
+                        .get_mut(s..s + align16(len as u64) as usize)
+                        .ok_or_else(|| self.bad(i, "a block's padding runs past the blocks read with it".into()))?;
                     index::aes_decrypt(&self.cipher, b).map_err(|w| self.bad(i, w))?;
                     &b[..len]
                 } else {
