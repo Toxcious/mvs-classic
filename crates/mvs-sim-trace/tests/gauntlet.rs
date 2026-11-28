@@ -102,9 +102,14 @@ fn the_same_seed_and_choices_give_the_same_drafts() {
 #[test]
 fn a_cards_level_climbs_and_it_leaves_the_draws_at_its_max() {
     let Some(mut w) = world(5) else { return };
-    with_picks(&mut w, 60);
+    // (the cards the player's fighter may draw now: its kinds, no cursed card before wave 5)
+    let drawable = |w: &World| -> u32 {
+        let ids = apply::POOL.iter().map(|&id| CardId(id)).filter(|&id| gauntlet::draft::eligible_for(w, id));
+        ids.map(|id| u32::from(catalogue::card_of(id).expect("a card").max_level)).sum()
+    };
+    let total = drawable(&w);
+    with_picks(&mut w, i32::try_from(total).expect("a short pool") + 2);
     let p = player(&w);
-    let total: u8 = apply::POOL.iter().map(|&id| catalogue::card_of(CardId(id)).expect("a card").max_level).sum();
     for _ in 0..total {
         let s = gauntlet::status(&w).expect("the status");
         let d = s.draft.expect("a draft");

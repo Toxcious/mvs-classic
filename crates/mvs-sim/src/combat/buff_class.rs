@@ -332,11 +332,20 @@ pub enum BuffClass {
     C023AForceDanceDebuff,
     // world (the match flow's catch-up loop)
     BuffCatchUpSpeedBuff,
+    // modes (the Gauntlet's own card classes, `modes::gauntlet::classes`)
+    GauntletBully,
+    GauntletFinisher,
+    GauntletSpecOps,
+    GauntletBackOff,
+    GauntletChainLightning,
+    GauntletBurningCombo,
+    GauntletGrappler,
+    GauntletOverclock,
 }
 
 impl BuffClass {
     /// Every class, in the order of the variants.
-    pub const ALL: [BuffClass; 289] = [
+    pub const ALL: [BuffClass; 297] = [
         BuffClass::BuffInvisibility,
         BuffClass::BuffInvisibilityFog,
         BuffClass::BuffInvulnerable,
@@ -626,6 +635,14 @@ impl BuffClass {
         BuffClass::C023ADanceCountDebuff,
         BuffClass::C023AForceDanceDebuff,
         BuffClass::BuffCatchUpSpeedBuff,
+        BuffClass::GauntletBully,
+        BuffClass::GauntletFinisher,
+        BuffClass::GauntletSpecOps,
+        BuffClass::GauntletBackOff,
+        BuffClass::GauntletChainLightning,
+        BuffClass::GauntletBurningCombo,
+        BuffClass::GauntletGrappler,
+        BuffClass::GauntletOverclock,
     ];
 
     /// The class of a Blueprint class name: a registered one by its name, else the data's (`None`: the name is not
@@ -940,6 +957,14 @@ impl BuffClass {
             BuffClass::C023ADanceCountDebuff => "C023A_DanceCount_Debuff_C",
             BuffClass::C023AForceDanceDebuff => "C023A_ForceDance_Debuff_C",
             BuffClass::BuffCatchUpSpeedBuff => "Buff_CatchUpSpeedBuff_C",
+            BuffClass::GauntletBully => "Buff_GauntletBully_C",
+            BuffClass::GauntletFinisher => "Buff_GauntletFinisher_C",
+            BuffClass::GauntletSpecOps => "Buff_GauntletSpecOps_C",
+            BuffClass::GauntletBackOff => "Buff_GauntletBackOff_C",
+            BuffClass::GauntletChainLightning => "Buff_GauntletChainLightning_C",
+            BuffClass::GauntletBurningCombo => "Buff_GauntletBurningCombo_C",
+            BuffClass::GauntletGrappler => "Buff_GauntletGrappler_C",
+            BuffClass::GauntletOverclock => "Buff_GauntletOverclock_C",
         })
     }
 }

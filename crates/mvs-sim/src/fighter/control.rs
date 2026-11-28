@@ -3192,7 +3192,12 @@ pub fn ability_row(w: &World, f: FighterId, slot: i32) -> Option<AbilityRow> {
         return Some(o.row);
     }
     let a = char_data(w, f).def.abilities.get(usize::try_from(slot).ok()?)?;
-    Some(AbilityRow::of(&w.names, a))
+    let mut row = AbilityRow::of(&w.names, a);
+    // The port's own Gauntlet: Deep Pockets' more ammo on the run's player's ammo rows.
+    if w.gauntlet.is_some() && crate::modes::gauntlet::kinds::ammo_row(a) {
+        row.max_count += crate::modes::gauntlet::apply::more_ammo(w, f);
+    }
+    Some(row)
 }
 
 /// The row's AlternateCooldowns[alt].

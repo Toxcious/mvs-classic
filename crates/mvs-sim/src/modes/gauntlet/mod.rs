@@ -944,3 +944,5 @@ pub fn setup(player: MatchPlayer, cast: Vec<String>) -> MatchSetup {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_cards;

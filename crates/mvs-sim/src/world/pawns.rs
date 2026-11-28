@@ -482,6 +482,10 @@ pub fn spawn_minion(w: &mut World, o: MinionSpawn) -> FighterId {
     if w.scratch.step_at != 0 {
         w.pawn_ctl.new_pawns.push(NewPawn { m, at: o.at });
     }
+    // The port's own Gauntlet: Summoner's class on the run's player's minion.
+    if w.gauntlet.is_some() {
+        crate::modes::gauntlet::apply::on_minion(w, m, o.owner);
+    }
     m
 }
 

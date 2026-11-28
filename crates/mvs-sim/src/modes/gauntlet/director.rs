@@ -86,9 +86,8 @@ const T70: usize = 1;
 const T80: usize = 2;
 const T90: usize = 3;
 const T100: usize = 4;
-// (x1.1 and x1.2: the cards track's TIERS entries 5 and 6, flipped to them at the batch's merge; x1.0 until then)
-const T110: usize = 4;
-const T120: usize = 4;
+const T110: usize = 5;
+const T120: usize = 6;
 
 const fn row(quota: i32, cap: i32, levels: [i32; 3], damage: Real, tier: usize, elites: i32, event: i32) -> Row {
     Row { quota, cap, levels, damage, tier: TIERS[tier], elites, event, boss: None, adds: 0, add_every: 0 }

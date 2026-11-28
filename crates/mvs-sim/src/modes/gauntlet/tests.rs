@@ -183,7 +183,7 @@ fn eligibility_is_the_pool_less_the_banished_and_the_maxed() {
         assert!(draft::eligible(&r, CardId(id)), "card {id}");
     }
     // (a card outside the run's pool is never drawn)
-    assert!(!draft::eligible(&r, CardId(5)));
+    assert!(!draft::eligible(&r, CardId(57)));
     assert!(!draft::eligible(&r, CardId(201)));
     r.banished.push(PILE_ON);
     assert!(!draft::eligible(&r, PILE_ON));
@@ -218,7 +218,7 @@ fn every_pool_card_is_a_class_or_a_rule_and_the_rules_climb() {
     use apply::*;
     for id in POOL {
         let id = CardId(id);
-        let rule = [VAMPIRES_KISS, RING_OUT_SNACK, BOUNTY_HUNTER, PIE_TIN].contains(&id);
+        let rule = RULES.contains(&id);
         assert_eq!(class_of(id).is_none(), rule, "card {}", id.0);
     }
     let tiers = classes::TIERS.map(|t| t.class);

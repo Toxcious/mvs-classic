@@ -127,6 +127,8 @@ pub fn tick_rage(w: &mut World, f: FighterId) {
     let dt = me.clock.time - me.clock.prev_time;
     if me.rage.rage_charging {
         let inc = pawn_num(w, f, RAGE_COMP, "RageChargeIncrement").unwrap_or(RAGE_CHARGE_INCREMENT);
+        // The port's own Gauntlet: Rage Engine's faster charge on the run's player (x1 elsewhere).
+        let inc = if w.gauntlet.is_some() { inc * crate::modes::gauntlet::apply::rage_mult(w, f) } else { inc };
         let r = &mut w.fighter_mut(f).rage;
         r.rage = js::min(js::max(r.rage + (dt * inc), 0.0), thr);
     } else if me.rage.rage != thr && me.rage.rage > 0.0 {
@@ -276,7 +278,9 @@ pub fn enable_rage(w: &mut World, f: FighterId, play_animation: bool) {
     w.fighter_mut(f).rage.rage_enabled = true;
     // K2_SetTimerDelegate(RageBuffDuration, no loop) from the component's tick (243): pending for this frame, then it
     // fires at the timer tick of the 900th later frame (timerFrames), which tickRage runs at the next beginFrame.
-    w.fighter_mut(f).rage.rage_timer = timer_frames(Some(RAGE_BUFF_DURATION));
+    // The port's own Gauntlet: Rage Engine's longer rage on the run's player (x1 elsewhere).
+    let len = if w.gauntlet.is_some() { crate::modes::gauntlet::apply::rage_mult(w, f) } else { 1.0 };
+    w.fighter_mut(f).rage.rage_timer = timer_frames(Some(RAGE_BUFF_DURATION * len));
     // The success montage replaces the builder (IsFalling picks the air one); the builder's RageCharge NotifyEnd then
     // ends the charge.
     let key =
