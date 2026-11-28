@@ -1376,20 +1376,10 @@ impl MatchLoop {
             }
             _ => None,
         };
-        // (the port's own) the KO cam and the play of the match: a custom lobby's options (`highlights`: an online
-        // lobby's match.start carries them, a queue's never), or `--ko-cam` / `--play-of-match` in any match the menus
-        // or the command line make (a queue's online match too: the dev flags only); they re-run the recorder's
-        // inputs, so a match recorded alone. Online the keep is the session's confirmed line's (`highlight::net`).
-        let shown = match &kind {
-            MatchKind::Custom { .. } | MatchKind::Online { .. } => mvs_protocol::online::Highlights {
-                ko_cam: highlights.ko_cam || sh.ko_cam,
-                play: highlights.play || sh.play_of_match,
-            },
-            MatchKind::Default | MatchKind::LocalPlay => {
-                mvs_protocol::online::Highlights { ko_cam: sh.ko_cam, play: sh.play_of_match }
-            }
-            _ => mvs_protocol::online::Highlights::default(),
-        };
+        // (the port's own) the KO cam and the play of the match re-run the recorder's inputs, so a match recorded
+        // alone. Online the keep is the session's confirmed line's (`highlight::net`).
+        let dev = mvs_protocol::online::Highlights { ko_cam: sh.ko_cam, play: sh.play_of_match };
+        let shown = highlights_shown(&kind, highlights, dev);
         let kept = (shown.ko_cam || shown.play) && recorder.is_some() && replay.is_none() && playback.is_none();
         if kept && let Some(o) = &mut online {
             o.keep_on(shown.play);
@@ -3964,9 +3954,43 @@ fn ms(a: Instant, b: Instant) -> f64 {
     (b - a).as_secs_f64() * 1e3
 }
 
+/// (the port's own) The highlights a match of `kind` shows at its end: a custom lobby's options (`lobby`: an online
+/// lobby's match.start carries them, a queue's never) or the command line's (`dev`: `--ko-cam`,
+/// `--play-of-match`) in a lobby's match and an online one; `dev` alone in Local Play; none in the other kinds. An
+/// online lobby's match with no other human runs as this game's alone, a default match with the lobby's options
+/// (`glue::match_start_of`); every other default match's are none.
+fn highlights_shown(
+    kind: &MatchKind,
+    lobby: mvs_protocol::online::Highlights,
+    dev: mvs_protocol::online::Highlights,
+) -> mvs_protocol::online::Highlights {
+    match kind {
+        MatchKind::Custom { .. } | MatchKind::Online { .. } | MatchKind::Default => {
+            mvs_protocol::online::Highlights { ko_cam: lobby.ko_cam || dev.ko_cam, play: lobby.play || dev.play }
+        }
+        MatchKind::LocalPlay => dev,
+        _ => mvs_protocol::online::Highlights::default(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lobby's highlights show in the default match an online lobby with no other human runs as; Local Play and
+    /// an Arcade round take none of them.
+    #[test]
+    fn a_lobbys_highlights_show_in_its_match_run_alone() {
+        use mvs_protocol::online::Highlights;
+        let lobby = Highlights { ko_cam: true, play: true };
+        let none = Highlights::default();
+        assert_eq!(highlights_shown(&MatchKind::Default, lobby, none), lobby);
+        assert_eq!(highlights_shown(&MatchKind::Default, none, none), none);
+        assert_eq!(highlights_shown(&MatchKind::LocalPlay, lobby, none), none);
+        let dev = Highlights { ko_cam: true, play: false };
+        assert_eq!(highlights_shown(&MatchKind::LocalPlay, none, dev), dev);
+        assert_eq!(highlights_shown(&MatchKind::Arcade, lobby, dev), none);
+    }
 
     /// A mode's World (Waves: the player and the enemies spawn later) has no fighter at the start, and its player is
     /// no spectator.
