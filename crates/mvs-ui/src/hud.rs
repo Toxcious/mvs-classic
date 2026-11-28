@@ -395,6 +395,9 @@ pub(crate) struct Texts {
     /// The Neutral modifier as UI_InputLabel writes it (Format("{modifier} + ") of the Neutral text @830,
     /// upper-cased): Taz's cloud label.
     neutral_prefix: String,
+    /// Taz's eat labels: Pawn_C015 BPI_SetEatUI's EX_TextConst Label of the Chew label @1603 and the Spit label @2624.
+    chew: String,
+    spit: String,
     /// Buff_TurnEnemyAwayOnHit SharpenVisuals @1118.
     turn_attack: String,
     /// Buff_AllyTornadoed's Pop Text Params default (its text).
@@ -448,6 +451,8 @@ impl Texts {
             neutral_prefix: t("7F1D1BC742809C58145B67995339C8CA")
                 .replace("{modifier}", &t("0DF6CDB94285A1F8D39A3A83C742B63A"))
                 .to_uppercase(),
+            chew: t("3D6CD0C949AE07B4CD521AB0ED277905"),
+            spit: t("66613C274F6F14D394EE9F8C563792AC"),
             turn_attack: t("1ED294654DF10DA7E21083920ED3ACEB"),
             reflect: t("43B0EB124D3E7ACB549E2BA4641AD045"),
             cheese_damage: t("07DD8CEB405E51012D83F59BCC90C331"),
@@ -463,6 +468,11 @@ impl Texts {
 /// The key of Buff_C015_TeamFightCloud's UILabels widget by Taz and mate (`n`: Taz's id x 16 + the mate's).
 fn cloud_label(n: i64) -> i64 {
     -5001 - n
+}
+
+/// The key of Taz's n-th eat label (Pawn_C015 InputUILabels' widgets, numbered as they are made).
+fn eat_label(n: i64) -> i64 {
+    -4001 - n
 }
 
 /// What the HUD last sent a fighter's widgets (FighterHud.sent).
@@ -534,6 +544,10 @@ pub struct Hud {
     /// mode pawn's wait for its attach and play at its first observe after it.
     ui_ops: IndexMap<Fid, Vec<UiStateOp>>,
     ability_ops: IndexMap<Fid, Vec<(i32, HudAbilityOp)>>,
+    /// Each Taz's InputUILabels (Pawn_C015 BPI_SetEatUI): the keys of the eat labels shown, by his id, and the count
+    /// of eat labels made.
+    eat_labels: IndexMap<Fid, Vec<i64>>,
+    eat_label_seq: i64,
     sent: Vec<Sent>,
     facing_left: Vec<bool>,
     scoreboard: Scoreboard,
@@ -852,6 +866,8 @@ impl Hud {
             minion_pops: Vec::new(),
             ui_ops: IndexMap::new(),
             ability_ops: IndexMap::new(),
+            eat_labels: IndexMap::new(),
+            eat_label_seq: 0,
             texts,
             bundle_texts: b.texts.clone(),
             setup: setup.clone(),
@@ -1498,6 +1514,68 @@ impl Hud {
         }
     }
 
+    /// Pawn_C015 BPI_SetEatUI(Active, OnGround) @1128-3870 (the sim's EatUi events, `chars/taz/ui.rs`, from
+    /// AnimNotify_C015EatUI's begin and end), for a locally controlled Taz only (@1128-1240). Active, on the ground:
+    /// the Chew label, UI_Functions PopInputLabel with Action 1 (Special), Label "Chew", his PlayerIndex, TextFontInfo
+    /// Display 1 16, KeyFontInfo NormsCond-ExtraBoldItalic 16, icon 32 x 32, no CustomActionIcon; positioning
+    /// Lifetime 0, Location (0, 85, 300), Justification 1, space 3, attached to him. Then (alone in the air, @2270) the
+    /// Spit label: Action 26, Modifier 0, Label "Spit", AutomaticInputType false with FixedInputType 0, Tint (0.68,
+    /// 0.8, 0.85, 1), the same fonts and icon size, CustomActionIcon PC_Icon_Direction_3Way @3136; Location (0, -85,
+    /// 300), Justification 2, space 3. UI_PopInputLabel centres the widget on its point whatever the Justification.
+    /// Each widget is AddUnique'd to InputUILabels, made visible and entered, with no guard against a second call (a
+    /// second Active call adds two more). PopInputLabel makes none for a bot's pawn (@213-372). Inactive @3474-3759:
+    /// Exit on every stored label, the list cleared.
+    fn eat_ui(&mut self, w: &World, fighter: Fid, active: bool, on_ground: bool, real: f64) {
+        let Some(k) = self.k_of(fighter) else { return };
+        let Some(b) = self.broker(k) else { return };
+        if !b.is_local {
+            return;
+        }
+        let bot = b.is_bot;
+        if !active {
+            for key in self.eat_labels.shift_remove(&fighter).unwrap_or_default() {
+                self.inputs.exit(key, real);
+            }
+            return;
+        }
+        if bot {
+            return;
+        }
+        let map = common::PlayerMap::of(&self.setup);
+        let pawn = w.by_id(fighter).and_then(|f| map.index(w, f)).unwrap_or(usize::MAX);
+        let mut made = Vec::new();
+        if on_ground {
+            made.push(LabelParams {
+                action: 1,
+                location: [0.0, 85.0, 300.0],
+                label: self.texts.chew.clone(),
+                text_size: 16.0,
+                attach: Some(k),
+                player: pawn,
+                icon_size: 32.0,
+                custom_icon: None,
+                modifier: String::new(),
+            });
+        }
+        made.push(LabelParams {
+            action: 26,
+            location: [0.0, -85.0, 300.0],
+            label: self.texts.spit.clone(),
+            text_size: 16.0,
+            attach: Some(k),
+            player: pawn,
+            icon_size: 32.0,
+            custom_icon: Some("PC_Icon_Direction_3Way".into()),
+            modifier: String::new(),
+        });
+        for p in made {
+            let key = eat_label(self.eat_label_seq);
+            self.eat_label_seq += 1;
+            self.inputs.show_for(key, p, real, &mut self.order, &self.res.labels);
+            self.eat_labels.entry(fighter).or_default().push(key);
+        }
+    }
+
     /// Buff_C015_TeamFightCloud CreateUIPopUp / RemoveUIPopUp and OnDogpileEndMulticast's Exit (the sim's CloudLabel
     /// events, `chars/taz/perks_cloud.rs`): a locally controlled mate's label, made by UI_Functions PopInputLabel only
     /// for a pawn that is no bot's (@213-372). Action 0 (NormalAttack), Modifier 1 (Neutral: the modifier text
@@ -1583,6 +1661,7 @@ impl Hud {
                     self.inputs.exit(i64::from(*item), real);
                 }
             }
+            Event::EatUi { fighter, on, on_ground } => self.eat_ui(w, *fighter, *on, *on_ground, real),
             Event::CloudLabel { fighter, owner, on, hide } => {
                 self.cloud_label(w, *fighter, *owner, *on, hide.unwrap_or(false), real);
             }
@@ -2311,11 +2390,54 @@ mod tests {
         assert_eq!(t.solve_mystery, "Solve the Mystery!");
         assert_eq!(t.down_prefix, "DOWN + ");
         assert_eq!(t.neutral_prefix, "NEUTRAL + ");
+        assert_eq!((t.chew.as_str(), t.spit.as_str()), ("Chew", "Spit"));
     }
 
     /// Taz's TeamFightCloud label (a 2v2: Taz 0 with the perk, his mate 2 walks into his up special's cloud, then
     /// presses a neutral attack): "NEUTRAL + " and the attack's key over a human mate while he is in the cloud, gone
     /// at his press; none over a bot mate (needs the dev store).
+    /// Taz's eat labels (a 1v1, his BPI_SetEatUI calls as the sim sends them): Chew and Spit on the ground, Spit alone
+    /// in the air and added to the ones shown, all taken off at the inactive call; none for a bot's Taz (needs the
+    /// dev store).
+    #[test]
+    fn tazs_eat_labels_show_chew_and_spit() {
+        use mvs_sim::setup::{MatchPlayer, MatchSetup};
+        let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else { return };
+        let (Ok(text), Ok(bundle)) = (GameText::load(&store), Bundle::load(&store, "hud")) else { return };
+        for bot in [false, true] {
+            let player = |c: &str| MatchPlayer { character: Some(c.to_owned()), ..MatchPlayer::default() };
+            let ms = MatchSetup { players: vec![player("taz"), player("shaggy")], ..MatchSetup::default() };
+            let Some(mut h) = mvs_sim_trace::harness::fresh(&ms, 1) else { return };
+            let s = setup(1, &[0, 1], &[bot, false]);
+            let mut hud = Hud::new(&bundle, &text, &h.w, &s).expect("the HUD");
+            let taz = h.w.fighter(h.w.players[0]).id;
+            let texts = |hud: &Hud| -> Vec<String> {
+                hud.inputs
+                    .labels()
+                    .map(|l| l.t.widget(l.t.find_in(l.t.find("UI_InputLabel"), "textLabel")).text.clone())
+                    .collect()
+            };
+            let mut t = 1.0;
+            let mut send = |hud: &mut Hud, h: &mut mvs_sim_trace::harness::Harness, on: bool, on_ground: bool| {
+                h.step(&[mvs_sim::InputState::default(); 2]);
+                let mut ev = std::mem::take(&mut h.w.events);
+                ev.push(Event::EatUi { fighter: taz, on, on_ground });
+                t += 1.0 / 60.0;
+                hud.observe(&h.w, &ev, t, t);
+            };
+            send(&mut hud, &mut h, true, true);
+            if bot {
+                assert!(texts(&hud).is_empty(), "no label for a bot's Taz");
+                continue;
+            }
+            assert_eq!(texts(&hud), vec!["Chew".to_owned(), "Spit".to_owned()]);
+            send(&mut hud, &mut h, true, false);
+            assert_eq!(texts(&hud).len(), 3, "a second call adds its Spit label");
+            send(&mut hud, &mut h, false, false);
+            assert!(hud.eat_labels.is_empty(), "the inactive call exits every label");
+        }
+    }
+
     #[test]
     fn tazs_cloud_shows_its_mate_the_neutral_attack() {
         use mvs_sim::InputState;
