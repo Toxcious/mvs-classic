@@ -736,6 +736,7 @@ mod tests {
             map: "map_check".into(),
             local: false,
             perks: Vec::new(),
+            weather: mvs_protocol::weather::Weather::Default,
         };
         let mut base = ReportBase::of(&started);
         base.ran(&peers[1].0);

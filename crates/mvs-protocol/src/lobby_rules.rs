@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::setup::{FREE_FOR_ALL, ONE_VS_ONE, TWO_VS_TWO, TeamStyle, WheelWire};
+use crate::weather::Weather;
 
 /// The lobby's style, its Game Mode drop: on the wire its number (`teamStyle`, `lobby.setTeamStyle`, a listing's
 /// `style`). The match it starts has the ETeamStyle `match_setup` derives from its teams.
@@ -429,6 +430,9 @@ pub struct LobbyRules {
     /// Deviation: the lobby's first maps are the backend's; here the one custom-rotation map the port has a stage
     /// for (Sky Arena: CustomDuos and CustomFreeForAll).
     pub enabled_maps: Vec<String>,
+    /// (the port's own) The leader's weather pick of each enabled map, by its index there: always as long as
+    /// `enabled_maps`.
+    pub map_weathers: Vec<Weather>,
     pub leader_id: String,
     pub teams: [Vec<LobbyPlayer>; 2],
     /// The ready humans (CachedReadyPlayers).
@@ -448,6 +452,7 @@ impl Default for LobbyRules {
             num_ringouts_for_win: 4,
             allow_hazards: true,
             enabled_maps: vec!["map_m011_largenoplat".to_string()],
+            map_weathers: vec![Weather::Default],
             leader_id: String::new(),
             teams: [Vec::new(), Vec::new()],
             ready: Vec::new(),
@@ -466,10 +471,18 @@ pub struct LobbyData {
     pub num_ringouts_for_win: u32,
     pub allow_hazards: bool,
     pub enabled_maps: Vec<String>,
+    /// (the port's own) The weather pick of each enabled map, by its index; absent (an older core's lobby) or short:
+    /// Default for the rest. Not sent while every pick is Default.
+    #[serde(default, skip_serializing_if = "all_default")]
+    pub map_weathers: Vec<Weather>,
     pub leader_id: String,
     pub teams: Vec<Vec<LobbyPlayer>>,
     pub ready: Vec<String>,
     pub options: LobbyOptions,
+}
+
+fn all_default(w: &[Weather]) -> bool {
+    w.iter().all(Weather::is_default)
 }
 
 impl LobbyRules {
@@ -485,6 +498,7 @@ impl LobbyRules {
             num_ringouts_for_win: self.num_ringouts_for_win,
             allow_hazards: self.allow_hazards,
             enabled_maps: self.enabled_maps.clone(),
+            map_weathers: self.map_weathers.clone(),
             leader_id: self.leader_id.clone(),
             teams: self.teams.to_vec(),
             ready: self.ready.clone(),
@@ -499,6 +513,8 @@ impl LobbyRules {
         self.num_ringouts_for_win = d.num_ringouts_for_win;
         self.allow_hazards = d.allow_hazards;
         self.enabled_maps = d.enabled_maps.clone();
+        self.map_weathers = d.map_weathers.clone();
+        self.map_weathers.resize(self.enabled_maps.len(), Weather::Default);
         self.leader_id = d.leader_id.clone();
         let mut teams = d.teams.iter().cloned();
         self.teams = [teams.next().unwrap_or_default(), teams.next().unwrap_or_default()];
@@ -679,13 +695,29 @@ impl LobbyRules {
     /// SetMaps.
     /// Deviation: a team style change leaves the maps as they are (the backend's rule is not in the build).
     pub fn set_maps(&mut self, maps: &[String]) {
+        self.set_maps_with(maps, &[]);
+    }
+
+    /// (the port's own) SetMaps with the leader's weather pick of each map, by its index in `maps`: a map past the
+    /// end of `weathers` keeps the pick it had (Default for a map that was not enabled). A map named twice keeps
+    /// its first.
+    pub fn set_maps_with(&mut self, maps: &[String], weathers: &[Weather]) {
         let mut out: Vec<String> = Vec::new();
-        for m in maps {
+        let mut picks: Vec<Weather> = Vec::new();
+        for (i, m) in maps.iter().enumerate() {
             if !out.contains(m) {
                 out.push(m.clone());
+                picks.push(weathers.get(i).copied().unwrap_or_else(|| self.weather_of(m)));
             }
         }
         self.enabled_maps = out;
+        self.map_weathers = picks;
+    }
+
+    /// (the port's own) The leader's weather pick of an enabled map (Default for one that is not).
+    pub fn weather_of(&self, map: &str) -> Weather {
+        let at = self.enabled_maps.iter().position(|m| m == map);
+        at.and_then(|i| self.map_weathers.get(i)).copied().unwrap_or_default()
     }
 
     pub fn promote_new_leader(&mut self, account_id: &str) -> bool {
@@ -1183,5 +1215,45 @@ mod tests {
         assert_eq!(r.enabled_maps, vec!["a", "b"]);
         r.set_maps(&[]);
         assert!(r.get_start_match_blockers().contains(&BLOCKER_NO_MAPS));
+    }
+
+    #[test]
+    fn the_weathers_stay_in_step_with_the_maps() {
+        let mut r = lobby();
+        assert_eq!(r.map_weathers, vec![Weather::Default], "the first map's");
+        r.set_maps_with(&["a".into(), "b".into(), "a".into()], &[Weather::Rain, Weather::Snow, Weather::Night]);
+        assert_eq!(
+            (r.enabled_maps.clone(), r.map_weathers.clone()),
+            (vec!["a".into(), "b".into()], vec![Weather::Rain, Weather::Snow])
+        );
+        // (a map that stays keeps its pick, a new one is Default)
+        r.set_maps(&["c".into(), "b".into()]);
+        assert_eq!(r.map_weathers, vec![Weather::Default, Weather::Snow]);
+        assert_eq!((r.weather_of("b"), r.weather_of("a")), (Weather::Snow, Weather::Default));
+        // (a short list: the rest keep theirs)
+        r.set_maps_with(&["b".into(), "c".into()], &[Weather::Random]);
+        assert_eq!(r.map_weathers, vec![Weather::Random, Weather::Default]);
+        let mut d = r.data();
+        let mut back = LobbyRules::new();
+        back.load(&d);
+        assert_eq!(back.weather_of("b"), Weather::Random);
+        // (a short list on the wire: Default for the rest)
+        d.map_weathers.clear();
+        back.load(&d);
+        assert_eq!(back.map_weathers, vec![Weather::Default, Weather::Default]);
+    }
+
+    #[test]
+    fn a_lobby_without_weathers_reads() {
+        let mut v = serde_json::to_value(LobbyRules::new().data()).unwrap();
+        assert!(v.get("mapWeathers").is_none(), "every pick Default: not sent");
+        v["enabledMaps"] = serde_json::json!(["a", "b"]);
+        let d: LobbyData = serde_json::from_value(v).unwrap();
+        let mut r = LobbyRules::new();
+        r.load(&d);
+        assert_eq!(r.map_weathers, vec![Weather::Default, Weather::Default]);
+        r.set_maps_with(&["a".into()], &[Weather::Sunset]);
+        let v = serde_json::to_value(r.data()).unwrap();
+        assert_eq!(v["mapWeathers"], serde_json::json!(["sunset"]));
     }
 }

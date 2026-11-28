@@ -382,6 +382,7 @@ impl FakeCore {
             local: Some(true),
             match_id: Some(f.match_id.clone()),
             perks: Some(sent),
+            weather: None,
         }));
     }
 
@@ -530,6 +531,7 @@ impl FakeCore {
             local: Some(true),
             match_id: Some(format!("fake-rematch-{game}")),
             perks: Some(sent),
+            weather: None,
         }));
     }
 }

@@ -70,7 +70,13 @@ pub enum ClientMessage {
     #[serde(rename = "lobby.setAllowHazards")]
     LobbySetAllowHazards { on: bool },
     #[serde(rename = "lobby.setMaps")]
-    LobbySetMaps { maps: Vec<String> },
+    /// (the port's own) `weathers`: the leader's weather pick of each map, by its index in `maps`
+    /// (`LobbyRules::set_maps_with`); absent: each map keeps the pick it had.
+    LobbySetMaps {
+        maps: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        weathers: Option<Vec<crate::weather::Weather>>,
+    },
     /// One of the lobby's own settings (`lobby_rules::OptionKey`, by its key): the leader's.
     #[serde(rename = "lobby.setOption")]
     LobbySetOption { key: String, value: OptionWire },
@@ -651,6 +657,7 @@ mod tests {
             local: None,
             match_id: None,
             perks: None,
+            weather: None,
         });
         m.clean_names();
         let ServerMessage::MatchStart(s) = m else { panic!("match.start") };

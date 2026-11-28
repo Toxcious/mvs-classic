@@ -566,7 +566,11 @@ impl NetLobby {
         self.send(ClientMessage::LobbySetAllowHazards { on });
     }
     pub fn set_maps(&mut self, maps: &[String]) {
-        self.send(ClientMessage::LobbySetMaps { maps: maps.to_vec() });
+        self.send(ClientMessage::LobbySetMaps { maps: maps.to_vec(), weathers: None });
+    }
+    /// (the port's own) The maps with the leader's weather pick of each.
+    pub fn set_maps_with(&mut self, maps: &[String], weathers: &[mvs_protocol::weather::Weather]) {
+        self.send(ClientMessage::LobbySetMaps { maps: maps.to_vec(), weathers: Some(weathers.to_vec()) });
     }
     pub fn set_option(&mut self, key: OptionKey, value: OptionValue) {
         let key = match key {

@@ -32,7 +32,7 @@ impl Core {
 
     /// A match starts on its peers: `match_id` the pre-match's id and `perks` its perks by slot (match.start names the
     /// match; a match with one human is local). `set`: a queue match's record, whose result the match's end waits
-    /// for.
+    /// for. `weather` (the port's own): a lobby match's weather pick, sent where it is not Default.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_match(
         &mut self,
@@ -45,6 +45,7 @@ impl Core {
         perks: Vec<Vec<String>>,
         map_pick: Option<u32>,
         set: Option<PmId>,
+        weather: mvs_protocol::weather::Weather,
     ) -> MatchId {
         let local = peers.len() == 1;
         let count = mvs_protocol::setup::team_count(setup.team_style, setup.players.len());
@@ -96,6 +97,7 @@ impl Core {
                 local: local.then_some(true),
                 match_id: Some(match_id.clone()),
                 perks: Some(perks.clone()),
+                weather: (!weather.is_default()).then_some(weather),
             };
             self.send(k, &ServerMessage::MatchStart(msg));
         }

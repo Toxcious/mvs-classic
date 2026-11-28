@@ -84,6 +84,10 @@ impl Lobby {
     pub fn enabled_maps(&self) -> &[String] {
         &self.rules().enabled_maps
     }
+    /// (the port's own) The leader's weather pick of an enabled map.
+    pub fn weather_of(&self, map: &str) -> mvs_protocol::weather::Weather {
+        self.rules().weather_of(map)
+    }
     pub fn leader_id(&self) -> &str {
         &self.rules().leader_id
     }
@@ -163,6 +167,13 @@ impl Lobby {
         match self {
             Lobby::Local(l) => l.set_maps(maps),
             Lobby::Net(l) => l.set_maps(maps),
+        }
+    }
+    /// (the port's own) The maps with the leader's weather pick of each, by index.
+    pub fn set_maps_with(&mut self, maps: &[String], weathers: &[mvs_protocol::weather::Weather]) {
+        match self {
+            Lobby::Local(l) => l.set_maps_with(maps, weathers),
+            Lobby::Net(l) => l.set_maps_with(maps, weathers),
         }
     }
     pub fn set_option(&mut self, key: OptionKey, value: OptionValue) {

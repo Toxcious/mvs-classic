@@ -15,6 +15,7 @@ use mvs_protocol::loadout::NetLoadout;
 use mvs_protocol::messages::{ClientMessage, PmEndWhy, ServerMessage};
 use mvs_protocol::online::{PlayerCosmetics, PmBegin, PmKind, PmRematch, QueueMode, QueuePlayer};
 use mvs_protocol::setup::MatchSetupWire;
+use mvs_protocol::weather::Weather;
 use mvs_ui::menu::online::NetPick;
 
 use super::tables::Tables;
@@ -122,6 +123,8 @@ pub struct PreMatchStarted {
     pub map: String,
     pub local: bool,
     pub perks: Vec<Vec<String>>,
+    /// (the port's own) A lobby match's weather pick (match.start's `weather`): a queue's Default.
+    pub weather: Weather,
 }
 
 /// What a screen is handed, in the order it came.
@@ -220,6 +223,7 @@ impl NetPreMatch {
                     map: self.map_of(tables, &s.map, s.map_pick),
                     local: s.local == Some(true),
                     perks,
+                    weather: s.weather.unwrap_or_default(),
                 };
                 self.started = Some(start.clone());
                 // (nothing more of the pre-match comes: the match's own messages follow)
@@ -515,6 +519,7 @@ mod tests {
                     vec![],
                     vec![],
                 ]),
+                weather: Some(mvs_protocol::weather::Weather::Snow),
             })
         };
         pm.take(&start("other"), &t);
@@ -526,6 +531,7 @@ mod tests {
         assert!(sp.ring_out.as_deref() == Some(drawn.ring_out.as_str()) && sp.skin.as_deref() == Some("S"));
         assert_eq!(sp.banner.as_deref(), Some(drawn.banner.as_str()).filter(|b| !b.is_empty()));
         assert!(s.perks[3] == t.bot_perks("taz") && s.perks[0][0] == "a" && s.seed == 5 && !pm.open());
+        assert_eq!(s.weather, mvs_protocol::weather::Weather::Snow, "the lobby's pick of the map");
         assert!(pm.delivered().is_empty());
         pm.attach();
         assert!(matches!(&pm.delivered()[..], [Kept::Start(s)] if s.slot == 0 && s.perks.len() == 4));

@@ -1613,7 +1613,16 @@ impl OnlineHub {
         self.queue = None;
         self.queue_end = Some(NetQueueEnd::new(mode, &mut self.hub));
         self.start(NetMatchStart {
-            start: PreMatchStarted { seed, setup, slot: me, usernames, map, local, perks },
+            start: PreMatchStarted {
+                seed,
+                setup,
+                slot: me,
+                usernames,
+                map,
+                local,
+                perks,
+                weather: mvs_protocol::weather::Weather::Default,
+            },
             queue: Some(mode),
         });
     }

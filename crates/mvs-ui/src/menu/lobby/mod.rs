@@ -314,6 +314,13 @@ impl LocalLobby {
         self.defer(Echo::EnabledMaps);
     }
 
+    /// (the port's own) The maps with the weather pick of each, kept for the screen to show: an offline match takes
+    /// the player's own pick from the settings at its start.
+    pub fn set_maps_with(&mut self, maps: &[String], weathers: &[mvs_protocol::weather::Weather]) {
+        self.rules.set_maps_with(maps, weathers);
+        self.defer(Echo::EnabledMaps);
+    }
+
     /// (the port's own) one of the lobby's settings, the leader's.
     pub fn set_option(&mut self, key: OptionKey, value: OptionValue) {
         self.rules.set_option(key, value);
@@ -641,5 +648,18 @@ mod tests {
         assert_eq!(m.setup.players.len(), 3);
         assert_eq!(m.me, 1);
         assert_eq!(m.usernames, vec!["Finn", "Me", "Batman"]);
+    }
+
+    #[test]
+    fn the_maps_keep_their_weather_picks() {
+        use mvs_protocol::weather::Weather;
+        let mut l = LocalLobby::new("Me");
+        l.start();
+        l.take_events(&mut zero());
+        l.set_maps_with(&["map_a".into(), "map_b".into()], &[Weather::Rain, Weather::Night]);
+        let ev = l.take_events(&mut zero());
+        assert_eq!(ev, [LobbyEvent::EnabledMapsUpdated(vec!["map_a".into(), "map_b".into()])]);
+        l.set_maps(&["map_b".into()]);
+        assert_eq!(l.rules.map_weathers, [Weather::Night], "a map that stays keeps its pick");
     }
 }

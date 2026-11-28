@@ -269,6 +269,8 @@ pub(crate) struct PreMatch {
     pub map: String,
     /// a queue's: each game takes the map of the pick from its pool
     pub map_pick: u32,
+    /// (the port's own) a lobby's: its leader's weather pick of `map` (a queue's Default)
+    pub weather: mvs_protocol::weather::Weather,
     /// a queue's: the generator of its humans' combined draws, for the map pick, the bots and every match seed of
     /// the set; a lobby's None (its leader's host draws them)
     pub rand: Option<CombinedDraws>,

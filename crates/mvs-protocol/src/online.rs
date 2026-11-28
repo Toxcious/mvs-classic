@@ -5,6 +5,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::weather::Weather;
+
 // ---------- the compatibility id ----------
 
 /// The longest id a join may carry.
@@ -281,6 +283,14 @@ pub struct MatchStartMsg<S> {
     pub match_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub perks: Option<Vec<Vec<String>>>,
+    /// (the port's own) A lobby match's weather: the leader's pick of the map it starts on, never the look it
+    /// resolves to (each game resolves Random from the match's seed). Absent: Default (a queue's, an older core's).
+    #[serde(default, skip_serializing_if = "no_weather")]
+    pub weather: Option<Weather>,
+}
+
+fn no_weather(w: &Option<Weather>) -> bool {
+    w.is_none_or(|w| w.is_default())
 }
 
 #[cfg(test)]
@@ -328,5 +338,29 @@ mod tests {
             r#"{"id":"p","kind":"lobby","mode":null,"teamStyle":1,"map":"","players":[],"me":0}"#
         );
         assert_eq!(serde_json::to_string(&QueueMode::OneVOne).unwrap(), r#""1v1""#);
+    }
+
+    #[test]
+    fn a_start_carries_its_weather_and_omits_default() {
+        let start = |weather| MatchStartMsg {
+            seed: 1,
+            setup: 0,
+            slot: 0,
+            usernames: vec![],
+            map: "map_a".into(),
+            map_pick: None,
+            local: None,
+            match_id: None,
+            perks: None,
+            weather,
+        };
+        let t = r#"{"seed":1,"setup":0,"slot":0,"usernames":[],"map":"map_a"}"#;
+        assert_eq!(serde_json::to_string(&start(None)).unwrap(), t);
+        assert_eq!(serde_json::to_string(&start(Some(Weather::Default))).unwrap(), t);
+        let rain = serde_json::to_string(&start(Some(Weather::Rain))).unwrap();
+        assert_eq!(rain, r#"{"seed":1,"setup":0,"slot":0,"usernames":[],"map":"map_a","weather":"rain"}"#);
+        assert_eq!(serde_json::from_str::<MatchStartMsg<u8>>(&rain).unwrap(), start(Some(Weather::Rain)));
+        // (an older core's start: no weather)
+        assert_eq!(serde_json::from_str::<MatchStartMsg<u8>>(t).unwrap().weather, None);
     }
 }

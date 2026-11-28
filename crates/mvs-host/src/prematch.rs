@@ -110,6 +110,7 @@ impl Core {
             team_style,
             map,
             map_pick,
+            weather: mvs_protocol::weather::Weather::Default,
             rand,
             players,
             setup,
@@ -511,7 +512,8 @@ impl Core {
         let usernames: Vec<String> = p.players.iter().map(|x| x.name.clone()).collect();
         let (lobby, map, id) = (p.lobby, p.map.clone(), p.id.clone());
         let map_pick = (p.kind == PmKind::Queue).then_some(p.map_pick);
-        let m = self.start_match(&peers, setup.clone(), usernames, lobby, map, id, perks, map_pick, set);
+        let weather = p.weather;
+        let m = self.start_match(&peers, setup.clone(), usernames, lobby, map, id, perks, map_pick, set, weather);
         let played = self.new_played(pm, &setup, &peers);
         let chosen = self.path_chosen(pm);
         if let Some(m) = self.matches.get_mut(&m) {

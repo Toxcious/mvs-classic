@@ -13,6 +13,7 @@ use mvs_protocol::queue_rules::pick_bots;
 use mvs_protocol::roster::CHARACTERS;
 use mvs_protocol::setup::{MatchPlayerWire, MatchRulesWire, MatchSetupWire, team_count};
 use mvs_protocol::version::PROTOCOL;
+use mvs_protocol::weather::Weather;
 use serde_json::{Map, Value};
 
 use crate::HostEvent;
@@ -485,15 +486,28 @@ impl Core {
     }
 
     /// SetMaps { maps }: MapData names (a game without a stage for the match's map plays on the default one).
+    /// (the port's own) `weathers`: the weather pick of each map, by its index in `maps` (one that does not read is
+    /// Default); absent, each map that stays keeps its pick.
     pub(crate) fn on_lobby_set_maps(&mut self, k: ConnKey, m: &Map<String, Value>) {
         if !self.leader_of(k) {
             return;
         }
-        let maps: Vec<String> = match m.get("maps") {
-            Some(Value::Array(a)) => a.iter().take(64).filter_map(map_name).collect(),
-            _ => Vec::new(),
-        };
-        self.lobby_mut().rules.set_maps(&maps);
+        let sent: Option<&Vec<Value>> = m.get("weathers").and_then(Value::as_array);
+        let mut maps: Vec<String> = Vec::new();
+        let mut weathers: Vec<Weather> = Vec::new();
+        if let Some(Value::Array(a)) = m.get("maps") {
+            for (i, v) in a.iter().take(64).enumerate() {
+                let Some(map) = map_name(v) else { continue };
+                let kept = self.lobby_ref().rules.weather_of(&map);
+                let pick = match sent {
+                    Some(w) => w.get(i).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
+                    None => kept,
+                };
+                maps.push(map);
+                weathers.push(pick);
+            }
+        }
+        self.lobby_mut().rules.set_maps_with(&maps, &weathers);
         self.lobby_state("enabledMaps", None, None);
     }
 
@@ -733,6 +747,9 @@ impl Core {
         // (Deviation, the backend's rule is not in the build: any of the enabled maps, each as likely; told at pm.all,
         // the build's reveal)
         let pm = self.new_pre_match(PmKind::Lobby, None, true, team_style, Some(&maps), players, base, &peers, None);
+        // (the port's own) the leader's weather pick of the drawn map, told at match.start
+        let weather = self.lobby_ref().rules.weather_of(&self.pm(pm).map);
+        self.pm_mut(pm).weather = weather;
         self.lobby_mut().pm = Some(pm);
         for &p in &peers {
             self.cm(p).pm = Some(pm);

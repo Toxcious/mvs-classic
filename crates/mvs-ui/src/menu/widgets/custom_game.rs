@@ -2530,3 +2530,26 @@ impl Controller for CustomGame {
         Some(self)
     }
 }
+
+/// (the port's own) The stage select screen's side of the lobby: the maps with their weather picks.
+impl CustomGame {
+    /// The stage select screen's accept: the picked maps, each with its weather pick, become the lobby's (online:
+    /// lobby.setMaps with its `weathers`; offline: the local lobby's rules). The leader's only: a member's is
+    /// dropped (the host core would refuse it).
+    pub fn set_map_picks(&mut self, picks: &[(String, mvs_protocol::weather::Weather)]) {
+        let Some(l) = self.lobby.as_mut() else { return };
+        if !l.am_i_leader() {
+            return;
+        }
+        let maps: Vec<String> = picks.iter().map(|(m, _)| m.clone()).collect();
+        let weathers: Vec<mvs_protocol::weather::Weather> = picks.iter().map(|&(_, w)| w).collect();
+        l.set_maps_with(&maps, &weathers);
+    }
+
+    /// The lobby's maps with the leader's weather pick of each, as every member sees them (a member's screen shows
+    /// them and changes nothing).
+    pub fn map_picks(&self) -> Vec<(String, mvs_protocol::weather::Weather)> {
+        let Some(l) = self.lobby.as_ref() else { return Vec::new() };
+        l.enabled_maps().iter().map(|m| (m.clone(), l.weather_of(m))).collect()
+    }
+}
