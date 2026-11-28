@@ -227,13 +227,18 @@ const ICON_VICTORY: &str = "ui_icons_trophy_victory";
 const ICON_DEFEAT: &str = "ui_icons_trophy_defeat";
 const ICON_UNFINISHED: &str = "ui_icon_clock";
 const ICON_CROWN: &str = "UI_Icon_Crown";
-/// A winner's mark on a portrait: the victory trophy in gold (UI_Icon_Crown is drawn green in its texture, which no
-/// tint turns gold), its share of the portrait's size.
-const WINNER_MARK: &str = ICON_VICTORY;
-const WINNER_SHARE: f64 = 0.46;
-/// The mark's share on the panel's portraits.
-const PANEL_WINNER_SHARE: f64 = 0.6;
-const WINNER_GOLD: Rgba = [1.0, 0.74, 0.16, 1.0];
+/// A fighter's side in a match that has winners, shown under its portrait: a glow rising from the portrait's foot
+/// (the port's soft edge, `port_ramp_v`) and a thin bar along it, a winner's in the Ally colour (the VICTORY tab's),
+/// a loser's in the Enemy colour (the DEFEAT tab's) and fainter. The glow's and the bar's alpha, the bar's height as a
+/// share of the portrait.
+const SIDE_GLOW: &str = crate::menu::weather::RAMP;
+const WINNER_GLOW: f64 = 0.6;
+const LOSER_GLOW: f64 = 0.32;
+const WINNER_BAR: f64 = 0.95;
+const LOSER_BAR: f64 = 0.6;
+const SIDE_BAR_SHARE: f64 = 0.04;
+/// The glow's height, a share of the portrait.
+const SIDE_GLOW_SHARE: f64 = 0.55;
 const ICON_SHADOW: Rgba = [0.0, 0.0, 0.0, 0.55];
 const ICON_SHADOW_OFF: f64 = 2.0;
 /// The shade over a tab's block (the menu bundle's gradient mask, darker toward its foot).
@@ -288,10 +293,8 @@ const PORTRAIT: f64 = 96.0;
 const PORTRAIT_TWO_LINES: f64 = 66.0;
 const PORTRAITS_W: f64 = 400.0;
 const PORTRAIT_GAP: f64 = 4.0;
-/// Between two teams: a line TEAM_DIVIDER_W wide in TEAM_DIVIDER, TEAM_DIVIDER_GAP each side.
-const TEAM_DIVIDER_W: f64 = 3.0;
-const TEAM_DIVIDER_GAP: f64 = 8.0;
-const TEAM_DIVIDER: Rgba = [0.89627, 0.973446, 0.871367, 0.75];
+/// The gap between two teams on a line (their sides' colours tell them apart).
+const TEAM_GAP: f64 = 16.0;
 /// A row's focus frame is this much bigger on each side than its card; the room the list leaves for it.
 const FOCUS_OUT: f64 = 8.0;
 const FOCUS_ROOM: f64 = 25.0;
@@ -559,22 +562,48 @@ fn shadowed_icon(cx: &mut Cx<'_>, name: &str, tex: &str, size: f64, tint: Rgba) 
     ov
 }
 
-/// A portrait `img` (`size` square) in a cell of its own, a winner's with the gold trophy (`share` of `size`) on its
-/// top right corner. The caller puts the cell where the portrait goes.
-fn portrait_cell(cx: &mut Cx<'_>, img: WidgetId, size: f64, winner: bool, share: f64) -> WidgetId {
+/// A portrait `img` (`size` square) in a cell of its own, over its side's glow and bar (`side`: Some(true) a winner,
+/// Some(false) a loser, None a match with no winners). The caller puts the cell where the portrait goes.
+fn portrait_cell(cx: &mut Cx<'_>, img: WidgetId, size: f64, side: Option<bool>) -> WidgetId {
     let cell = plain(cx, "Overlay", "PortraitCell");
-    add(cx, cell, img);
-    if winner {
-        let c = size * share;
-        let mark = shadowed_icon(cx, "WinnerMark", WINNER_MARK, c, WINNER_GOLD);
-        set(cx, mark, |x| {
-            x.h_align = HAlign::Right;
-            x.v_align = VAlign::Top;
-            x.transform.translation = [c * 0.3, -c * 0.3];
+    if let Some(won) = side {
+        let mut c = palette_entry(cx, if won { 0 } else { 1 });
+        cx.view.load_texture(SIDE_GLOW);
+        let glow = plain(cx, "Image", if won { "WinnerGlow" } else { "LoserGlow" });
+        c[3] = if won { WINNER_GLOW } else { LOSER_GLOW };
+        let h = size * SIDE_GLOW_SHARE;
+        set(cx, glow, |x| {
+            x.tex = Some(SIDE_GLOW.to_string());
+            x.brush_w = size;
+            x.brush_h = h;
+            x.color = c;
+            x.brush_tint = [1.0; 4];
+            x.vis = Vis::HitTestInvisible;
         });
-        add(cx, cell, mark);
+        let glow_box = sized(cx, "SideGlow", f64::NAN, h);
+        set(cx, glow_box, |x| {
+            x.h_align = HAlign::Fill;
+            x.v_align = VAlign::Bottom;
+        });
+        add(cx, glow_box, glow);
+        add(cx, cell, glow_box);
+        c[3] = if won { WINNER_BAR } else { LOSER_BAR };
+        let bar = sized(cx, "SideBar", f64::NAN, (size * SIDE_BAR_SHARE).max(2.0));
+        set(cx, bar, |x| {
+            x.h_align = HAlign::Fill;
+            x.v_align = VAlign::Bottom;
+        });
+        let fill = block(cx, "Bar", c);
+        add(cx, bar, fill);
+        add(cx, cell, bar);
     }
+    add(cx, cell, img);
     cell
+}
+
+/// A fighter's side for `portrait_cell`: None where the match has no winners.
+fn side_of(row: &ReplayRow, i: usize) -> Option<bool> {
+    (!row.winners.is_empty()).then(|| row.winners.contains(&i))
 }
 
 /// The fighters' slots by team: the team that won first, then the others by team number, slot order within each.
@@ -606,18 +635,6 @@ fn lay_out(groups: &[Vec<usize>], per_line: usize, lines: usize) -> Vec<Vec<(usi
         return tagged;
     }
     tagged.concat().chunks(per_line.max(1)).map(<[_]>::to_vec).collect()
-}
-
-/// A thin upright line between two teams on a line, `h` high.
-fn team_divider(cx: &mut Cx<'_>, h: f64) -> WidgetId {
-    let b = sized(cx, "TeamDivider", TEAM_DIVIDER_W, h);
-    set(cx, b, |x| {
-        x.v_align = VAlign::Center;
-        x.pad = Margin { l: TEAM_DIVIDER_GAP, t: 0.0, r: TEAM_DIVIDER_GAP, b: 0.0 };
-    });
-    let f = block(cx, "Line", TEAM_DIVIDER);
-    add(cx, b, f);
-    b
 }
 
 fn add(cx: &mut Cx<'_>, parent: WidgetId, child: WidgetId) {
@@ -1112,7 +1129,7 @@ impl ReplaysBrowser {
             x.justify = Justify::Right;
         });
         add(cx, when_col, length);
-        let date = label(cx, "Date", BODY_FACE, DATE_FONT, CREAM_DIM);
+        let date = label(cx, "Date", TITLE_FACE, DATE_FONT, CREAM_DIM);
         set(cx, date, |x| {
             x.text = row.date.clone();
             x.h_align = HAlign::Right;
@@ -1149,7 +1166,7 @@ impl ReplaysBrowser {
         (r, pictures)
     }
 
-    /// The fighters' portraits on the row by team (`team_groups`), each in a cell (a winner's marked), a thin line
+    /// The fighters' portraits on the row by team (`team_groups`), each in a cell over its side's glow, a thin line
     /// between two teams on a line: CharacterPortrait the first, a copy of it each after, all of one size so the row
     /// fits PORTRAITS_W; past four on two lines (a team to a line where each fits four, else the first half, then the
     /// rest), smaller. A fighter the roster lacks shows none.
@@ -1168,7 +1185,7 @@ impl ReplaysBrowser {
         let two = n > 4;
         let per_line = if two { n.div_ceil(2).max(groups.iter().map(Vec::len).max().unwrap_or(0)).min(4) } else { 4 };
         let laid = lay_out(&groups, per_line, if two { 2 } else { 1 });
-        // (the widest line, with its dividers, fits PORTRAITS_W)
+        // (the widest line, with its team gaps, fits PORTRAITS_W)
         let widest = laid
             .iter()
             .map(|l| {
@@ -1177,7 +1194,7 @@ impl ReplaysBrowser {
             })
             .fold((1.0_f64, 0.0_f64), |a, b| if b.0 + b.1 > a.0 + a.1 { b } else { a });
         let (count, splits) = widest;
-        let room = PORTRAITS_W - splits * (TEAM_DIVIDER_W + 2.0 * TEAM_DIVIDER_GAP);
+        let room = PORTRAITS_W - splits * TEAM_GAP;
         let size = (if two { PORTRAIT_TWO_LINES } else { PORTRAIT })
             .min((room - PORTRAIT_GAP * (count - 1.0 - splits).max(0.0)) / count);
         let style = cx.view.tree().widget(first).clone();
@@ -1203,11 +1220,6 @@ impl ReplaysBrowser {
             for (k, &(i, g)) in slots.iter().enumerate() {
                 let Some(p) = portrait(cx, i) else { continue };
                 let new_team = k > 0 && slots[k - 1].1 != g;
-                if new_team {
-                    let d = team_divider(cx, size * 0.8);
-                    cx.view.tree_mut().insert(line, d, place);
-                    place = place.map(|a| a + 1);
-                }
                 let img = if shown.is_empty() {
                     first
                 } else {
@@ -1228,8 +1240,14 @@ impl ReplaysBrowser {
                     x.v_align = VAlign::Center;
                     x.pad = Margin::default();
                 });
-                let cell = portrait_cell(cx, img, size, row.winners.contains(&i), WINNER_SHARE);
-                let gap = if k == 0 || new_team { 0.0 } else { PORTRAIT_GAP };
+                let cell = portrait_cell(cx, img, size, side_of(row, i));
+                let gap = if k == 0 {
+                    0.0
+                } else if new_team {
+                    TEAM_GAP
+                } else {
+                    PORTRAIT_GAP
+                };
                 set(cx, cell, |x| {
                     x.h_align = style.h_align;
                     x.v_align = VAlign::Center;
@@ -1325,10 +1343,10 @@ impl ReplaysBrowser {
         }
     }
 
-    /// The panel's players by team (`team_groups`), the winners' portraits marked (the gold trophy): up to four a
+    /// The panel's players by team (`team_groups`), each portrait over its side's glow: up to four a
     /// portrait and the fighter's name beside it, two to a line; past four (a big match) up to four to a line, a
-    /// portrait over its name. A team to a line where each fits one (a thin line between the teams' lines), else in
-    /// turn with a thin upright line between two teams on a line; short lines keep the columns.
+    /// portrait over its name. A team to a line where each fits one, else in turn with a gap between two teams on a
+    /// line; short lines keep the columns.
     fn fill_players(&self, cx: &mut Cx<'_>, players: WidgetId, row: &ReplayRow) {
         for c in cx.view.tree().widget(players).children.clone() {
             MenuView::discard(cx, c);
@@ -1339,30 +1357,19 @@ impl ReplaysBrowser {
         let per_line = if big { n.div_ceil(2).max(groups.iter().map(Vec::len).max().unwrap_or(0)).min(4) } else { 2 };
         let laid = lay_out(&groups, per_line, 2);
         let size = if big { BIG_PLAYER_PORTRAIT } else { PLAYER_PORTRAIT };
-        for (li, slots) in laid.iter().enumerate() {
-            // (a thin line between two teams' lines)
-            if li > 0 && laid[li - 1].last().map(|s| s.1) != slots.first().map(|s| s.1) {
-                let b = sized(cx, "TeamDivider", f64::NAN, TEAM_DIVIDER_W);
-                set(cx, b, |x| x.pad = Margin { t: 0.0, b: if big { 12.0 } else { 10.0 }, l: 0.0, r: 0.0 });
-                let f = block(cx, "Line", TEAM_DIVIDER);
-                add(cx, b, f);
-                add(cx, players, b);
-            }
+        for slots in &laid {
             let l = plain(cx, "HorizontalBox", "PlayersLine");
             set(cx, l, |x| x.pad = Margin { b: if big { 12.0 } else { 8.0 }, ..Margin::default() });
             add(cx, players, l);
             for (k, &(i, g)) in slots.iter().enumerate() {
-                if k > 0 && slots[k - 1].1 != g {
-                    let d = team_divider(cx, size);
-                    add(cx, l, d);
-                }
+                let team_gap = if k > 0 && slots[k - 1].1 != g { TEAM_GAP } else { 0.0 };
                 let key = &row.fighters[i];
                 let who = character_of(cx.view, key);
                 let cell = plain(cx, if big { "VerticalBox" } else { "HorizontalBox" }, "Player");
                 set(cx, cell, |x| {
                     x.fill = 1.0;
                     x.clip = true;
-                    x.pad = Margin { r: if big { 6.0 } else { 12.0 }, ..Margin::default() };
+                    x.pad = Margin { l: team_gap, r: if big { 6.0 } else { 12.0 }, ..Margin::default() };
                 });
                 add(cx, l, cell);
                 let img = plain(cx, "Image", "PlayerPortrait");
@@ -1377,12 +1384,10 @@ impl ReplaysBrowser {
                     x.vis = if tex.is_some() { Vis::HitTestInvisible } else { Vis::Hidden };
                     x.tex = tex;
                 });
-                let pc = portrait_cell(cx, img, size, row.winners.contains(&i), PANEL_WINNER_SHARE);
+                let pc = portrait_cell(cx, img, size, side_of(row, i));
                 set(cx, pc, |x| {
                     x.h_align = if big { HAlign::Center } else { HAlign::Left };
                     x.v_align = VAlign::Center;
-                    // (room for the mark over the cell's top)
-                    x.pad = Margin { t: size * PANEL_WINNER_SHARE * 0.3, ..Margin::default() };
                 });
                 add(cx, cell, pc);
                 let words = plain(cx, "VerticalBox", "PlayerWords");

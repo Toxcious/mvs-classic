@@ -180,9 +180,9 @@ fn a_big_match_shows_its_eight_fighters_on_two_lines() {
     let panel_lines = &tr.widget(players).children;
     assert_eq!(panel_lines.len(), 2, "the panel's players on two lines");
     let marks =
-        |under: WidgetId| tr.post_order(under).into_iter().filter(|&n| tr.widget(n).name == "WinnerMark").count();
-    assert_eq!(marks(players), 2, "the panel's winners marked");
-    assert_eq!(marks(entry), 2, "the row's winners marked");
+        |under: WidgetId| tr.post_order(under).into_iter().filter(|&n| tr.widget(n).name == "WinnerGlow").count();
+    assert_eq!(marks(players), 2, "the panel's winners glow");
+    assert_eq!(marks(entry), 2, "the row's winners glow");
 }
 
 /// A 4v4 and a 2v2 by team: the team that won first, a thin line between the teams; the 4v4 a team to a line.
@@ -222,18 +222,19 @@ fn fighters_sit_by_team_the_winners_first() {
     // the 4v4: the winning team's line first, all four marked; the other line none
     let lines = named(entries[0], "PortraitLine");
     assert_eq!(lines.len(), 2);
-    let marks: Vec<usize> = lines.iter().map(|&l| named(l, "WinnerMark").len()).collect();
+    let marks: Vec<usize> = lines.iter().map(|&l| named(l, "WinnerGlow").len()).collect();
     assert_eq!(marks, [4, 0]);
-    assert!(named(entries[0], "TeamDivider").is_empty(), "a line each: no upright line");
-    // the 2v2: one line, the winners first, one line between the teams
+    let losers: Vec<usize> = lines.iter().map(|&l| named(l, "LoserGlow").len()).collect();
+    assert_eq!(losers, [0, 4], "the losing team glows its own colour");
+    // the 2v2: one line, the winners first; no line between teams anywhere
     assert!(named(entries[1], "PortraitLine").is_empty());
-    assert_eq!(named(entries[1], "TeamDivider").len(), 1);
-    // the panel (the 4v4 picked): a team to a line, a line between
+    assert!(named(w, "TeamDivider").is_empty());
+    // the panel (the 4v4 picked): a team to a line
     let players = tr.find_in(w, "PanelPlayers");
     let kids: Vec<&str> = tr.widget(players).children.iter().map(|&c| tr.widget(c).name.as_str()).collect();
-    assert_eq!(kids, ["PlayersLine", "TeamDivider", "PlayersLine"]);
+    assert_eq!(kids, ["PlayersLine", "PlayersLine"]);
     let first = tr.widget(players).children[0];
-    assert_eq!(named(first, "WinnerMark").len(), 4, "the winners' line first");
+    assert_eq!(named(first, "WinnerGlow").len(), 4, "the winners' line first");
 }
 
 #[test]
