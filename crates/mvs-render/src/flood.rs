@@ -6,7 +6,9 @@
 //! tide's; on it the pieces are wet above the surface up to where the tide last reached, and the foam line shimmers
 //! as the tide turns, and its geysers bubble, shoot their column and rain back (`own_rules::geyser_at`). A sea of
 //! style `ice` is a frozen pond (`look/flood_ice.hlsl`): a sheet of ice over dark cold water, bounded across by the
-//! sea's extent and in depth by the pond's back and front faces.
+//! sea's extent and in depth by the pond's back and front faces, its top the ice solid's (`FloodAt::top`); it cracks
+//! where struck, breaks into open water and plates, and freezes over again (`IceBreak`, the sim's
+//! `winter::pond_ice_at`).
 
 use std::path::Path;
 
@@ -30,9 +32,13 @@ const STORM_SKY: [f32; 4] = [420.0, 3.6, 5.2, 1.0];
 pub const ICE_BACK: f32 = -500.0;
 pub const ICE_FRONT: f32 = TROPICAL_FRONT;
 pub const ICE_DEEP: f32 = 500.0;
-/// The ice pond's rows (`look/flood_ice.hlsl`): Params[1] is its break (`IceBreak`), Params[2] its extent.
+/// The ice pond's rows (`look/flood_ice.hlsl`): Params[1] is its break (`IceBreak`), Params[2] its extent and its
+/// sheet's top, Params[3] its cracks.
 const ICE_BREAK_ROW: usize = 1;
 const ICE_EXTENT_ROW: usize = 2;
+const ICE_CRACK_ROW: usize = 3;
+/// A crack's place in the rows where there is none (UE Y, cm): far past any pond.
+const NO_CRACK: f32 = 1.0e6;
 /// The extent across of a sea with none (UE Y, cm): far past any blast box.
 const NO_EXTENT: [f32; 2] = [-1.0e6, 1.0e6];
 /// The storm's fade in from the rise's start (s).
@@ -103,12 +109,15 @@ pub struct FloodAt {
     /// The water's extent across (UE Y, cm: the lower, then the upper), a pond's; None: the whole width. Only the ice
     /// pond's look bounds its water by it.
     pub across: Option<[f32; 2]>,
-    /// The ice pond's break (None: its sheet whole).
+    /// The ice pond's cracks and break (None: its sheet whole).
     pub ice_break: Option<IceBreak>,
+    /// The ice pond's sheet's top (UE Z, cm: its solid's, which the fighters stand on), over the water's `level`;
+    /// None: at the level.
+    pub top: Option<f64>,
 }
 
-/// (the port's own) Where an ice pond's sheet is broken: open water across `width` round `middle`, `share` of it
-/// (0 whole .. 1 open across the width).
+/// (the port's own) An ice pond's sheet cracked or broken: open water across `width` round `middle`, `share` of it
+/// (0 whole .. 1 open across the width), closing as it refreezes; its cracks where it was struck.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IceBreak {
     pub share: f32,
@@ -116,6 +125,18 @@ pub struct IceBreak {
     pub middle: f32,
     /// cm.
     pub width: f32,
+    /// The cracks where it was struck (UE Y, cm), the first's then the second's; None: no crack there.
+    pub cracks: [Option<f32>; 2],
+    /// Seconds since the last crack, or since the break: a crack's flash, the break's shards.
+    pub age: f32,
+    /// Broken (open, then refreezing), not only cracked.
+    pub broken: bool,
+}
+
+impl IceBreak {
+    /// A sheet whole and uncracked.
+    pub const WHOLE: IceBreak =
+        IceBreak { share: 0.0, middle: 0.0, width: 0.0, cracks: [None; 2], age: -1.0, broken: false };
 }
 
 /// (the port's own) A stage's sea's geyser as the sim has it this frame (`own_rules::geyser_at`).
@@ -228,10 +249,14 @@ impl Flood {
             }
             FloodStyle::Ice => {
                 rows[0] = [level, ICE_BACK, -1.0, ICE_FRONT];
-                let b = at.ice_break.unwrap_or(IceBreak { share: 0.0, middle: 0.0, width: 0.0 });
+                let b = at.ice_break.unwrap_or(IceBreak::WHOLE);
                 rows[ICE_BREAK_ROW] = [b.share, b.middle, b.width, ICE_DEEP];
                 let [lo, hi] = at.across.unwrap_or(NO_EXTENT);
-                rows[ICE_EXTENT_ROW] = [at.risen, lo, hi, at.age];
+                // (the sheet's top never under the water)
+                let top = at.top.map_or(level, |t| t.max(at.level) as f32);
+                rows[ICE_EXTENT_ROW] = [at.risen, lo, hi, top];
+                let [a, c] = b.cracks.map(|c| c.unwrap_or(NO_CRACK));
+                rows[ICE_CRACK_ROW] = [a, c, b.age, f32::from(u8::from(b.broken))];
             }
         }
         for (k, s) in self.splashes.iter().enumerate() {
@@ -353,6 +378,7 @@ mod tests {
             geyser: None,
             across: None,
             ice_break: None,
+            top: None,
         }
     }
 
@@ -408,8 +434,32 @@ mod tests {
         assert_eq!(r[0], [-150.0, ICE_BACK, -1.0, ICE_FRONT]);
         assert_eq!(r[ICE_EXTENT_ROW][1..3], [-2700.0, -1450.0]);
         assert_eq!(r[ICE_BREAK_ROW], [0.0, 0.0, 0.0, ICE_DEEP]);
-        let broken = FloodAt { ice_break: Some(IceBreak { share: 0.5, middle: -2000.0, width: 400.0 }), ..pond };
-        assert_eq!(f.rows(&broken)[ICE_BREAK_ROW], [0.5, -2000.0, 400.0, ICE_DEEP]);
+        // (a whole sheet: no crack, its top at the level)
+        assert_eq!(r[ICE_CRACK_ROW], [NO_CRACK, NO_CRACK, -1.0, 0.0]);
+        assert_eq!(r[ICE_EXTENT_ROW][3], -150.0);
+        let broken = FloodAt {
+            ice_break: Some(IceBreak {
+                share: 0.5,
+                middle: -2000.0,
+                width: 400.0,
+                cracks: [Some(-1800.0), Some(-2300.0)],
+                age: 0.25,
+                broken: true,
+            }),
+            top: Some(-120.0),
+            ..pond
+        };
+        let r = f.rows(&broken);
+        assert_eq!(r[ICE_BREAK_ROW], [0.5, -2000.0, 400.0, ICE_DEEP]);
+        assert_eq!(r[ICE_CRACK_ROW], [-1800.0, -2300.0, 0.25, 1.0]);
+        assert_eq!(r[ICE_EXTENT_ROW][3], -120.0, "the sheet's top over the water");
+        let cracked = FloodAt {
+            ice_break: Some(IceBreak { cracks: [Some(-1900.0), None], broken: false, ..IceBreak::WHOLE }),
+            ..pond
+        };
+        assert_eq!(f.rows(&cracked)[ICE_CRACK_ROW][..2], [-1900.0, NO_CRACK]);
+        // (a top under the water is taken at the water)
+        assert_eq!(f.rows(&FloodAt { top: Some(-400.0), ..pond })[ICE_EXTENT_ROW][3], -150.0);
         let wide = FloodAt { across: None, ..pond };
         assert_eq!(f.rows(&wide)[ICE_EXTENT_ROW][1..3], NO_EXTENT);
         assert_eq!(storm_fade(&pond), 0.0);

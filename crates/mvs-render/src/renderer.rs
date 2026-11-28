@@ -256,6 +256,9 @@ pub struct Renderer {
     /// Flood's and Storm Flood's looks (`load_flood`) and the water this frame (None: not drawn).
     flood: crate::flood::Flood,
     pub flood_at: Option<crate::flood::FloodAt>,
+    /// (the port's own) A stage's winter hazards' look (`winter.rs`) and their state this frame (None: not drawn).
+    pub(crate) winter: crate::winter::Winter,
+    pub winter_at: Option<crate::winter::WinterAt>,
     /// (the port's own) A custom stage's own shapes, lights and snow (its layout's), set with the stage.
     pub(crate) stage_look: crate::stage_look::StageLook,
     /// (the port's own) The weathers' looks (`load_weather`) and the weather this frame (None: not drawn).
@@ -512,6 +515,8 @@ impl Renderer {
             flood: crate::flood::Flood::default(),
             stage_look: crate::stage_look::StageLook::default(),
             flood_at: None,
+            winter: crate::winter::Winter::default(),
+            winter_at: None,
             weather: crate::weather::Weather::default(),
             weather_at: None,
             stage_shown: None,
@@ -1401,6 +1406,10 @@ impl Renderer {
             self.post.fog(&mut fr, &self.view)?;
             self.timer.mark(gpu, "fog");
         }
+        // (the port's own: a custom stage's snow on its tops, under the translucent effects)
+        if !menu {
+            self.stage_look.draw_snow(&fr, f.time.real)?;
+        }
         let stencil = if passes.custom_depth && self.custom_depth_alone {
             Some(self.post.stencil_srv(gpu, &self.targets)?)
         } else {
@@ -1456,6 +1465,8 @@ impl Renderer {
         }
         // (Storm Flood's own sky and rain take the weather's place while they are up)
         let storm = self.flood_at.as_ref().map_or(0.0, crate::flood::storm_fade);
+        // (a stage's blizzard drives the snow weather's flakes)
+        self.weather.blizzard = self.winter_at.as_ref().map_or([0.0; 4], |w| self.winter.prepare(w));
         if let (false, Some(at), Some((key, _))) = (menu, self.weather_at, &self.stage_shown)
             && let Some(look) = self.weather.place(&at, key, storm)
         {
@@ -1473,6 +1484,12 @@ impl Renderer {
             && let Some(look) = self.flood.place(&at)
         {
             look.draw(&fr)?;
+        }
+        // (the port's own: a stage's winter hazards, over its pond)
+        if !menu && let Some(at) = &self.winter_at {
+            let snow = self.weather_at.filter(|w| w.kind == crate::weather::WeatherKind::Snow).map_or(0.0, |w| w.fade);
+            self.winter.draw(&fr, at, snow)?;
+            self.timer.mark(gpu, "winter");
         }
         if let (false, Some(at), Some(hole)) = (menu, self.hole_at, &mut self.hole) {
             hole.place(at);
@@ -1516,6 +1533,11 @@ impl Renderer {
     /// Compiles the look of a flood of `style` for a match whose rules may turn it on.
     pub fn load_flood(&mut self, style: crate::flood::FloodStyle) -> Result<()> {
         self.flood.load(&self.gpu, &self.assets, style)
+    }
+
+    /// Compiles the look of a stage's winter hazards for a match on a stage that has them.
+    pub fn load_winter(&mut self) -> Result<()> {
+        self.winter.load(&self.gpu, &self.assets)
     }
 
     /// Compiles the look of the weather `kind` for the stage `stage_key` (a match's, or the stage select

@@ -272,6 +272,8 @@ pub struct Look {
     constants: Buffer,
     /// SceneColor's copy the shaders read while SceneColor is drawn to.
     copy: Option<Texture>,
+    /// `draw`'s shapes placed, kept so a frame makes no new list.
+    placed: Vec<Placed>,
     raster: StateId,
     no_depth: StateId,
     opaque: StateId,
@@ -355,6 +357,7 @@ impl Look {
             textures,
             constants: gpu.buffer(&BufDesc { kind: BufKind::Constant, size: ROWS as u32 * 16, dynamic: true }, None)?,
             copy: None,
+            placed: Vec::new(),
             raster: gpu.state(StateKey::Raster(RasterKey {
                 fill: D3D11_FILL_SOLID.0 as u8,
                 cull: D3D11_CULL_NONE.0 as u8,
@@ -377,26 +380,31 @@ impl Look {
     /// The look's shapes, then its screen passes, into SceneColor (after the translucency, before the post chain).
     pub(crate) fn draw(&mut self, fr: &Frame) -> Result<()> {
         let t = f64::from(self.time);
-        let placed: Vec<Placed> = self
-            .file
-            .shapes
-            .iter()
-            .enumerate()
-            .map(|(k, s)| Placed {
-                shape: k,
-                center: [0, 1, 2].map(|i| s.center[i] + s.velocity[i] * t),
-                u: s.u,
-                v: s.v,
-                params: Vec::new(),
-            })
-            .collect();
-        self.draw_parts(fr, &placed, true, false)
+        // (the file's shapes placed into a buffer kept from frame to frame)
+        let mut placed = std::mem::take(&mut self.placed);
+        placed.clear();
+        placed.extend(self.file.shapes.iter().enumerate().map(|(k, s)| Placed {
+            shape: k,
+            center: [0, 1, 2].map(|i| s.center[i] + s.velocity[i] * t),
+            u: s.u,
+            v: s.v,
+            params: Vec::new(),
+        }));
+        let done = self.draw_parts(fr, &placed, true, false);
+        self.placed = placed;
+        done
     }
 
     /// The screen passes (when `screens`), then the shapes `placed`, into SceneColor: the shapes a caller places each
     /// frame over a look compiled once.
     pub(crate) fn draw_placed(&mut self, fr: &Frame, placed: &[Placed], screens: bool) -> Result<()> {
         self.draw_parts(fr, placed, screens, true)
+    }
+
+    /// The shapes `placed`, then (when `screens`) the screen passes, into SceneColor: a look whose screen pass draws
+    /// over its shapes.
+    pub(crate) fn draw_shapes_then_screens(&mut self, fr: &Frame, placed: &[Placed], screens: bool) -> Result<()> {
+        self.draw_parts(fr, placed, screens, false)
     }
 
     /// The shapes `placed` and, when `screens`, the screen passes: after the shapes, or before them when
@@ -448,11 +456,15 @@ impl Look {
         let samplers = [Some(gpu.sampler(self.wrap)), Some(gpu.sampler(self.clamp))];
         gpu.viewport([0, 0, size[0], size[1]]);
         gpu.set_geometry_shader(None);
+        // (a screen pass drawn first takes its own copy: none here then)
+        let copy_now = !(screens_first && screen_count > 0);
         // SAFETY: SceneColor's copy (made with SceneColor's size and format) is taken before any draw reads it; the
         // targets, views, shaders and buffers are this device's, and the views are unbound after.
         unsafe {
             let ctx = &gpu.ctx;
-            ctx.CopyResource(&copy.res, &t.scene_color.res);
+            if copy_now {
+                ctx.CopyResource(&copy.res, &t.scene_color.res);
+            }
             ctx.OMSetRenderTargets(Some(std::slice::from_ref(&t.scene_color.rtv)), None);
             ctx.IASetInputLayout(None);
             ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);

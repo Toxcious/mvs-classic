@@ -15,6 +15,9 @@
 //            depth the flakes start at (cm from the camera: past the back wall, seen through its openings), and how
 //            much of the sky turns to the pale overcast (0..1; a painted backdrop keeps more of its own).
 // Params[5]: the night's lift (0..1: on a dark stage the snow in shade stays paler than the ground it lies on).
+// Params[6]: (the port's own) a stage's blizzard (`winter.rs`): the flakes' drift offset across (UE Y, cm), their
+//            slant (0..1: streaked along their path), how much thicker they fall (0..1), the way it blows (UE Y,
+//            +1 / -1); all 0 without one.
 // Params[7]: the frame's fade (0 not drawn .. 1 whole) and the weather's seed (0..1): the gusts, the drifts, the
 //            flakes' and glints' places come from it, so no two matches snow alike.
 
@@ -254,7 +257,8 @@ float4 Flakes(ScreenIn i) : SV_Target {
     float dist = length(d);
     float3 dn = d / max(dist, 1e-3);
     float t = Time;
-    float dens = Params[1].x;
+    // (a stage's blizzard thickens the fall)
+    float dens = Params[1].x * (1 + 0.9 * Params[6].z);
     uint salt = Salt();
     // Under a roof the flakes fall only outside, past the back wall.
     float from = Params[0].z > 0 ? 0 : Params[4].z;
@@ -280,7 +284,9 @@ float4 Flakes(ScreenIn i) : SV_Target {
         float fall = (70 + 45 * HashI(int2(k, 4), salt)) * Params[1].z;
         float sd = k * 1.37 + Seed() * 5.0;
         float off = 57.0 * k + 900.0 * HashI(int2(k, 5), salt);
-        float u = Q.y - Drift(t, sd) + off;
+        // (a blizzard's push: further on the nearer sheets)
+        float bz = Params[6].x * (1.15 - 0.4 * fk);
+        float u = Q.y - Drift(t, sd) - bz + off;
         float v = Q.z + t * fall + 311.0 * k;
         float2 q = float2(u, v) / cw;
         float2 cell = floor(q);
@@ -296,7 +302,14 @@ float4 Flakes(ScreenIn i) : SV_Target {
         float size = lerp(3.0, 7.5, h.z * h.z) * lerp(1.0, 1.6, defocus);
         // (a near one at most about 24 pixels across its middle: never a wash over a fighter)
         float r = min(max(size, px * 1.7) * (1 + defocus * 1.3), px * 18);
-        float e = length((q - c0) * cw) / r;
+        float2 dq = (q - c0) * cw;
+        float slant = Params[6].y;
+        if (slant > 0) {
+            // (in a blizzard each flake is streaked along its slanting path)
+            float2 along = normalize(float2(Params[6].w * slant * 1.8, -1));
+            dq = float2(dot(dq, along) / (1 + 2.2 * slant), dot(dq, float2(-along.y, along.x)));
+        }
+        float e = length(dq) / r;
         if (e >= 1.5) {
             continue;
         }
@@ -306,7 +319,7 @@ float4 Flakes(ScreenIn i) : SV_Target {
         a = lerp(a, saturate(1.15 - e) * (0.75 + 0.25 * smoothstep(0.55, 0.95, e)), defocus * 0.8);
         a *= lerp(1.0, Params[1].w, defocus) * lerp(1.0, 0.62, fk);
         // None under cover (tested at the flake's middle).
-        float3 F = float3(x, c0.x * cw + Drift(t, sd) - off, c0.y * cw - t * fall - 311.0 * k);
+        float3 F = float3(x, c0.x * cw + Drift(t, sd) + bz - off, c0.y * cw - t * fall - 311.0 * k);
         a *= 1 - Covered(F, 380);
         snow = max(snow, a);
         tint = lerp(float3(0.95, 0.97, 1.0), float3(0.86, 0.9, 0.98), fk);

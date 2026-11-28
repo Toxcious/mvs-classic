@@ -10,6 +10,10 @@ use super::{Form, StageWeather, WeatherAt};
 
 const SHADER: &str = include_str!("../look/weather_snow.hlsl");
 
+/// (the port's own) The row a stage's blizzard drives the flakes by (`Weather::blizzard`): their drift's offset
+/// across (UE Y, cm), their slant (0..1) and thickening (0..1); all 0 without one, which draws as before.
+pub(super) const BLIZZARD_ROW: usize = 6;
+
 /// The cover's build-up: it eases in with this time constant (s) and is whole at `BUILD_END` (s), within a short
 /// match's first stretch; the stage select screen's clock starts past it, so the cover there is settled.
 const BUILD_TAU: f32 = 10.0;

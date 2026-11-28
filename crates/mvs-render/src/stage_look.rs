@@ -3,8 +3,8 @@
 //! `look/xmas.hlsl`, approved in `tools/looks/christmas`), the lights it adds to its base's (`Layout.lights`), and
 //! snow on its tops (`Layout.snowy`, `look/snow_cap.hlsl`). One look serves every layout: a pixel shader per entry
 //! whatever the layout places, so its source never changes and its blobs are committed (`shaders.rs`). It is drawn
-//! every frame of a match and of the stage select, after the weather and before the floods' water: the snow first,
-//! then the shapes on the picture (one off it is not drawn).
+//! every frame of a match and of the stage select: the snow after the lighting and the fog, before the translucency;
+//! the shapes on the picture (one off it is not drawn) after the weather and before the floods' water.
 
 use std::path::Path;
 
@@ -114,14 +114,25 @@ impl StageLook {
         Ok(())
     }
 
-    /// The stage's own look into SceneColor, its clock at `time` (s).
-    pub(crate) fn draw(&mut self, fr: &Frame, time: f32) -> Result<()> {
+    /// The stage's snow into SceneColor, its clock at `time` (s): after the lighting and the fog, before the
+    /// translucency, so a translucent effect in front of a snowy top is not whitened.
+    pub(crate) fn draw_snow(&mut self, fr: &Frame, time: f32) -> Result<()> {
         let Some(look) = &mut self.look else { return Ok(()) };
-        if !self.own.draws() {
+        if !self.own.snowy {
             return Ok(());
         }
         look.time = time;
-        look.draw_placed(fr, &self.own.shapes, self.own.snowy)
+        look.draw_placed(fr, &[], true)
+    }
+
+    /// The stage's own shapes into SceneColor, its clock at `time` (s).
+    pub(crate) fn draw(&mut self, fr: &Frame, time: f32) -> Result<()> {
+        let Some(look) = &mut self.look else { return Ok(()) };
+        if self.own.shapes.is_empty() {
+            return Ok(());
+        }
+        look.time = time;
+        look.draw_placed(fr, &self.own.shapes, false)
     }
 }
 

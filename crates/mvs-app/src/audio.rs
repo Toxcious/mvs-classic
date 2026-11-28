@@ -19,6 +19,7 @@ mod sea;
 mod water;
 pub mod weather;
 mod wind;
+mod winter;
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -271,6 +272,8 @@ pub struct MatchAudio {
     water: water::Flood,
     /// (the port's own) A stage's own sea's bed and geysers.
     sea: sea::Sea,
+    /// (the port's own) A stage's winter hazards.
+    winter: winter::Winter,
     /// (the port's own) The weather's sound, the frame's weather (`set_weather`) and the fighter whose surface switch
     /// was the last event (its next sound is a step).
     weather: weather::WeatherSound,
@@ -424,6 +427,7 @@ impl MatchAudio {
             hole: hole::Hum::default(),
             water: water::Flood::default(),
             sea: sea::Sea::default(),
+            winter: winter::Winter::default(),
             weather: weather::WeatherSound::new(weather::Level::Match, Self::stage_own_events(world)),
             weather_frame: weather::Frame::default(),
             step_of: None,
@@ -573,6 +577,8 @@ impl MatchAudio {
         c.scope("water", water, Vec::new());
         let sea = sea::scope(world).into_iter().filter(|e| self.known.has(e)).collect();
         c.scope("sea", sea, Vec::new());
+        let winter = winter::scope(world).into_iter().filter(|e| self.known.has(e)).collect();
+        c.scope("winter", winter, Vec::new());
         if self.kept {
             let items = self.item_events(world);
             c.scope("items", items, Vec::new());
@@ -1019,6 +1025,7 @@ impl MatchAudio {
         self.hole.tick(world, &mut c);
         self.water.tick(world, &mut c);
         self.sea.tick(world, &mut c);
+        self.winter.tick(world, &mut c);
         self.weather_frame.storm = storm_fade(world);
         // (presentTick: the modules' place posts their sounds after handleEvents, then the scenery's tick)
         for (ev, at) in views.take_sounds() {
@@ -1458,6 +1465,7 @@ impl MatchAudio {
         self.hole.place(pov.pos, &mut c);
         self.water.place(pov.pos, &mut c);
         self.sea.place(pov.pos, &mut c);
+        self.winter.place(pov.pos, &mut c);
         let mut calls = Vec::new();
         let known = &self.known;
         self.weather.frame(self.weather_frame, pov.pos, pov.right, pov.front, &|e| known.has(e), &mut calls);

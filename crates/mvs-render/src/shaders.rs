@@ -6,7 +6,7 @@
 use crate::flood::{FloodStyle, look_source as flood};
 use crate::post::skip::src;
 use crate::weather::WeatherKind;
-use crate::{capture, hole, lava, lighting, post, scenery, stage_look, translucency, wind};
+use crate::{capture, hole, lava, lighting, post, scenery, stage_look, translucency, wind, winter};
 
 /// One compiled shader: its blob's name (`<module>.<const>.<entry>.<target>`), the source, entry and target it is
 /// compiled with, and the committed blob.
@@ -110,6 +110,15 @@ pub(crate) fn shaders() -> Vec<Shader> {
         shader!(stage_look, SOURCE, "LookShape1", "ps_5_0", stage_look::look_source()),
         shader!(stage_look, SOURCE, "LookShape2", "ps_5_0", stage_look::look_source()),
         shader!(stage_look, SOURCE, "Snow", "ps_5_0", stage_look::look_source()),
+        // (a stage's winter hazards: its shapes and the blizzard)
+        shader!(winter, SOURCE, "ShapeVS", "vs_5_0", winter::look_source()),
+        shader!(winter, SOURCE, "ScreenVS", "vs_5_0", winter::look_source()),
+        shader!(winter, SOURCE, "LookShape0", "ps_5_0", winter::look_source()),
+        shader!(winter, SOURCE, "LookShape1", "ps_5_0", winter::look_source()),
+        shader!(winter, SOURCE, "LookShape2", "ps_5_0", winter::look_source()),
+        shader!(winter, SOURCE, "LookShape3", "ps_5_0", winter::look_source()),
+        shader!(winter, SOURCE, "LookShape4", "ps_5_0", winter::look_source()),
+        shader!(winter, SOURCE, "Blizzard", "ps_5_0", winter::look_source()),
         // (Rain and Thunder share one shader file)
         shader!(weather, RAIN, "ShapeVS", "vs_5_0", weather_source(WeatherKind::Rain)),
         shader!(weather, RAIN, "ScreenVS", "vs_5_0", weather_source(WeatherKind::Rain)),
@@ -140,7 +149,7 @@ mod look_tests {
     #[test]
     fn every_look_entry_is_listed() {
         let snow = |indoor| crate::weather::form(crate::weather::WeatherKind::Snow, indoor).expect("written");
-        let looks: [(LookFile, String); 9] = [
+        let looks: [(LookFile, String); 10] = [
             (crate::lava::look_file(), crate::lava::look_source()),
             (crate::wind::look_file(), crate::wind::look_source()),
             (crate::hole::look_file(), crate::hole::look_source()),
@@ -148,6 +157,7 @@ mod look_tests {
             (crate::flood::look_file(FloodStyle::Storm), crate::flood::look_source(FloodStyle::Storm)),
             (crate::flood::look_file(FloodStyle::Ice), crate::flood::look_source(FloodStyle::Ice)),
             (crate::stage_look::look_file(), crate::stage_look::look_source()),
+            (crate::winter::look_file(), crate::winter::look_source()),
             (snow(false).file, snow(false).source()),
             (snow(true).file, snow(true).source()),
         ];

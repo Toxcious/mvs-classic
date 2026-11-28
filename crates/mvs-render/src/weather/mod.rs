@@ -264,6 +264,9 @@ pub(crate) fn seed_unit(seed: u32) -> f32 {
 #[derive(Debug, Default)]
 pub struct Weather {
     looks: Vec<((WeatherKind, bool), Look)>,
+    /// (the port's own) A stage's blizzard as the snow's flakes take it (`winter::Winter::snow_rows`; zeros: none),
+    /// set each frame before `place`.
+    pub(crate) blizzard: [f32; 4],
 }
 
 impl Weather {
@@ -294,7 +297,11 @@ impl Weather {
             return None;
         }
         let look = self.looks.iter_mut().find(|(k, _)| *k == (at.kind, row.indoor)).map(|(_, l)| l)?;
-        look.file.params = rows(&at, stage_key, &row).to_vec();
+        let mut rows = rows(&at, stage_key, &row);
+        if at.kind == WeatherKind::Snow {
+            rows[snow::BLIZZARD_ROW] = self.blizzard;
+        }
+        look.file.params = rows.to_vec();
         look.time = at.time;
         Some(look)
     }

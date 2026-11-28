@@ -47,6 +47,7 @@ pub mod view;
 pub mod warm;
 pub mod weather;
 pub mod wind;
+pub mod winter;
 
 pub use assets::Assets;
 pub use gpu::Gpu;

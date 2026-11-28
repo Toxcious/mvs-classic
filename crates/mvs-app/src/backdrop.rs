@@ -690,6 +690,7 @@ fn calm_sea(sea: &mvs_data::stage::StageSea, data: &mvs_data::stage::StageData) 
         #[allow(clippy::cast_possible_truncation)]
         across: sea.across.map(|a| a.map(|y| y as f32)),
         ice_break: None,
+        top: crate::run::ice_top(data),
     }
 }
 

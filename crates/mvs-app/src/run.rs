@@ -154,7 +154,8 @@ fn flood_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::flood::Flood
             let (y, py) = (fi.body.y, fi.body.prev_y);
             // (a fighter the water rose past, standing, makes no splash)
             let crossed = (py - was.level) * (y - now.level) < 0.0 && (y - py).abs() > 4.0;
-            if fi.life.dead != 0.0 || !crossed || k == crossings.len() {
+            // (only where the water is: a stage's sea with banks has none past them)
+            if fi.life.dead != 0.0 || !crossed || !now.covers(fi.body.x) || k == crossings.len() {
                 continue;
             }
             crossings[k] = Some(Crossing {
@@ -165,6 +166,17 @@ fn flood_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::flood::Flood
                 speed: (y - py).abs() / s,
             });
             k += 1;
+        }
+    }
+    let ice = mvs_sim::world::winter::pond_ice_at(w, alpha - 1.0);
+    // (the pond's ice breaking: a splash out of each crack it broke at, the tick it broke; kept apart from the
+    // fighters' keys)
+    if let Some(p) = ice.filter(|p| p.refreeze.is_some() && p.crack_age * s < BREAK_SPLASH_S) {
+        #[allow(clippy::cast_possible_truncation)]
+        let tick = w.flow.tick - p.crack_age.round() as i32;
+        let free = crossings.iter_mut().filter(|c| c.is_none());
+        for (n, (c, &x)) in free.zip(&p.crack_x).enumerate() {
+            *c = Some(Crossing { key: BREAK_KEY + u32::try_from(n).unwrap_or(0), tick, y: -x, speed: BREAK_SPEED });
         }
     }
     #[allow(clippy::cast_precision_loss)]
@@ -185,7 +197,76 @@ fn flood_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::flood::Flood
         // (sim x is UE -Y)
         geyser: geyser_at(w, alpha - 1.0).map(|g| mvs_render::flood::GeyserAt { y: -g.x, age: g.age * s }),
         across: across(wa.left, wa.right),
-        ice_break: None,
+        ice_break: ice.map(|p| ice_break(&p)),
+        top: ice_top(&w.data.stage).or(ice.map(|p| f64::from(p.top))),
+    })
+}
+
+/// (the port's own) The pond's ice breaking's splashes: their keys (past any fighter's), how long after the break
+/// they are made (s) and the crossing speed each is drawn as (cm/s).
+const BREAK_KEY: u32 = 100;
+const BREAK_SPLASH_S: f32 = 0.25;
+const BREAK_SPEED: f32 = 1100.0;
+
+/// The pond's ice as the look takes it (sim x = -UE Y; ticks to seconds): open water across the pond once it
+/// broke, closing as it refreezes, and its cracks.
+fn ice_break(p: &mvs_sim::world::winter::PondIce) -> mvs_render::flood::IceBreak {
+    let crack = |k: usize| (k < usize::from(p.cracks)).then(|| -p.crack_x[k]);
+    mvs_render::flood::IceBreak {
+        share: p.refreeze.map_or(0.0, |r| 1.0 - r.clamp(0.0, 1.0)),
+        middle: -(p.left + p.right) / 2.0,
+        width: p.right - p.left,
+        cracks: [crack(0), crack(1)],
+        age: p.crack_age * mvs_sim::consts::DT,
+        broken: p.refreeze.is_some(),
+    }
+}
+
+/// The top (UE Z, cm) of a stage's pond's ice, its `winter.ice` solid's: the sheet the fighters stand on.
+pub(crate) fn ice_top(data: &mvs_data::stage::StageData) -> Option<f64> {
+    let name = data.winter.as_ref()?.ice.as_ref()?;
+    let s = data.solids.iter().flatten().find(|s| &s.name == name)?;
+    Some(s.center.get(2)? + s.half_extent.get(2)?)
+}
+
+/// (the port's own) A stage's winter hazards as drawn this frame (`mvs_sim::world::winter`'s views between the
+/// last two ticks; sim x = -UE Y, sim y = UE Z, ticks to seconds); None on a stage without them.
+fn winter_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::winter::WinterAt> {
+    use mvs_render::winter::{BlizzardAt, IcicleAt, IcicleLook, PresentAt, SleighAt, WinterAt};
+    use mvs_sim::world::winter::{IcicleState, blizzard_at, icicles_at, present_at, sleigh_at};
+    w.data.stage.winter.as_ref()?;
+    let s = mvs_sim::consts::DT;
+    let part = alpha - 1.0;
+    let icicles = icicles_at(w, part)
+        .into_iter()
+        .map(|ic| IcicleAt {
+            y: -ic.x,
+            root: ic.root,
+            look: match ic.state {
+                IcicleState::Hanging { grown } => IcicleLook::Hanging { grown },
+                IcicleState::Shaking { age } => IcicleLook::Shaking { age: age * s },
+                IcicleState::Falling { tip } => IcicleLook::Falling { tip },
+                IcicleState::Shattered { y, age } => IcicleLook::Shattered { z: y, age: age * s },
+            },
+        })
+        .collect();
+    Some(WinterAt {
+        time,
+        icicles,
+        blizzard: blizzard_at(w, part).map(|b| BlizzardAt {
+            dir: -b.dir,
+            strength: b.strength,
+            age: b.age * s,
+            tell: b.tell,
+        }),
+        // (its bells ring before it comes in sight)
+        sleigh: sleigh_at(w, part).filter(|sl| sl.age >= 0.0).map(|sl| SleighAt {
+            y: -sl.x,
+            z: sl.y,
+            dir: -sl.dir,
+            age: sl.age * s,
+        }),
+        present: present_at(w, part).map(|(x, y, age)| PresentAt { y: -x, z: y, age: age * s }),
     })
 }
 
@@ -1024,6 +1105,9 @@ impl MatchLoop {
             }
             if let Some(sea) = &world.data.stage.sea {
                 renderer.load_flood(mvs_render::flood::FloodStyle::of_sea(sea))?;
+            }
+            if world.data.stage.winter.is_some() {
+                renderer.load_winter()?;
             }
             // (the port's own weather: with the player's switch off it loads when the switch is turned on)
             if let Some(w) = &mut weather
@@ -2539,6 +2623,7 @@ impl MatchLoop {
         renderer.wind_at = wind_at(&self.world, alpha, game as f32);
         renderer.hole_at = hole_at(&self.world, alpha, game as f32);
         renderer.flood_at = flood_at(&self.world, alpha, game as f32);
+        renderer.winter_at = winter_at(&self.world, alpha, game as f32);
         // (the port's own weather, on the ticks' clock; the player's switch read each frame: a look switched on mid
         // match loads then)
         renderer.weather_at = None;
@@ -2764,6 +2849,7 @@ impl MatchLoop {
         self.rumble.stop_all(&mut sh.devices);
         if let Some(r) = &mut sh.renderer {
             r.weather_at = None;
+            r.winter_at = None;
         }
         // (the scenery's blocks hand back what they took, before the effects end; a Lab fighter change keeps the
         // level, the scenery outliving the match)

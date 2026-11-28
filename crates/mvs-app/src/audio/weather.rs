@@ -74,7 +74,7 @@ pub const SOUNDS: [&str; 16] = [
 /// An attenuation as measured through the port's mixer: the level (dB under the event's own) by the distance in
 /// front of the listener (m), the last point silent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Att {
+pub(super) enum Att {
     /// The stage ambience's (55537229) and the fighters' (762270123): whole to 112.5 m, silent at 300 m.
     Near,
     /// The wide beds' (268412202): whole to 125 m, silent at 500 m.
@@ -102,7 +102,7 @@ impl Att {
     }
 
     /// The distance (cm) that plays an event `db` under its own level (0 or more: whole, at 100 m).
-    fn at(self, db: f64) -> f64 {
+    pub(super) fn at(self, db: f64) -> f64 {
         let p = self.pts();
         if db >= 0.0 {
             return 10_000.0;
