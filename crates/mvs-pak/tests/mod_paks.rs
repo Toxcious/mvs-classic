@@ -485,10 +485,14 @@ fn version_of(path: &Path) -> i32 {
     i32::from_le_bytes(tail[at + 4..at + 8].try_into().unwrap())
 }
 
-/// Every `.pak` of the user's mods folder, over the beta's paks when they are at hand, every entry of it read.
+/// Every `.pak` of the user's mods folder (`MVS_MODS`, else the tree's `.dev/mods`), over the beta's paks when
+/// they are at hand, every entry of it read.
 #[test]
 fn the_users_mods_open_and_read() {
-    let mods = Path::new("../../.dev/mods");
+    let mods = std::env::var_os("MVS_MODS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/mods"));
+    let mods = mods.as_path();
     if !mods.is_dir() {
         eprintln!("no mods folder at {}: skipped", mods.display());
         return;

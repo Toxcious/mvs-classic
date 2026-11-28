@@ -22,7 +22,12 @@ use mvs_store::dev_store_dir;
 use mvs_uasset::PackageCache;
 use mvs_uasset::package::FileSource;
 
-const MODS: &str = "../../.dev/mods";
+/// The test mods' folder: `MVS_MODS`, else the tree's `.dev/mods`.
+fn mods_dir() -> PathBuf {
+    std::env::var_os("MVS_MODS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/mods"))
+}
 
 fn paks_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("MVS_PAKS") {
@@ -42,7 +47,7 @@ fn beta() -> Option<(Vec<PathBuf>, AesKey)> {
 
 /// The mod's pak (`<mods>/<folder>/<file>`), when the folder and the beta are at hand.
 fn mod_and_beta(rel: &str) -> Option<(PathBuf, Vec<PathBuf>, AesKey)> {
-    let p = Path::new(MODS).join(rel);
+    let p = mods_dir().join(rel);
     if !p.is_file() {
         eprintln!("no {}: skipped", p.display());
         return None;
