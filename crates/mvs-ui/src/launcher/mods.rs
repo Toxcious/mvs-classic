@@ -100,7 +100,9 @@ pub fn rows(list: &ModList, files: &[ModFile], report: Option<&ModReport>) -> Ve
             if f.is_some_and(|f| f.relaunch) {
                 row.refused = Some(w::MOD_2024.to_owned());
             }
-            let Some(m) = info(&e.file).filter(|m| m.bytes == bytes) else { return row };
+            // (the report names a mod by its file name alone; a mod in a folder of its own is listed with the folder)
+            let leaf = e.file.rsplit(['/', '\\']).next().unwrap_or(&e.file);
+            let Some(m) = info(leaf).filter(|m| m.bytes == bytes) else { return row };
             row.applied = true;
             row.changes = m
                 .changes
@@ -130,10 +132,10 @@ pub fn rows(list: &ModList, files: &[ModFile], report: Option<&ModReport>) -> Ve
             }
             // (its wins over mods above it)
             if let Some(r) = report {
-                for other in r.mods.iter().filter(|o| !o.file.eq_ignore_ascii_case(&e.file)) {
+                for other in r.mods.iter().filter(|o| !o.file.eq_ignore_ascii_case(leaf)) {
                     let mut parts = Vec::new();
                     for (path, winner) in &other.overridden {
-                        if winner.eq_ignore_ascii_case(&e.file) {
+                        if winner.eq_ignore_ascii_case(leaf) {
                             push_new(&mut parts, part_of(&other.files, path));
                         }
                     }
@@ -205,6 +207,11 @@ mod tests {
         assert_eq!(r[0].changes, "Shaggy: model");
         let r = rows(&l, &[file("Luffy_P.pak", 9)], Some(&report));
         assert!(!r[0].applied && r[0].changes.is_empty() && !r[0].marked());
+        // a mod in a folder of its own is the report's by its file name
+        let l2 = list(&["Luffy/Luffy_P.pak"]);
+        let r = rows(&l2, &[file("Luffy/Luffy_P.pak", 4_184_095)], Some(&report));
+        assert!(r[0].applied, "applied from a folder of its own");
+        assert_eq!(r[0].changes, "Shaggy: model");
         // a 2024 game's mod is refused before any apply
         let r = rows(&l, &[ModFile { relaunch: true, ..file("Luffy_P.pak", 9) }], None);
         assert_eq!(r[0].refused.as_deref(), Some(w::MOD_2024));
