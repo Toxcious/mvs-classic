@@ -275,13 +275,10 @@ impl Motion {
             })
             .collect();
         // the strip centred while it fits; else the scroll keeps the focused card (at its full size) on the screen
-        // (the cards the filter hides take no room)
-        let shown: Vec<usize> = (0..sizes.len()).filter(|&k| board.shown(k)).collect();
-        let rest: Vec<f64> = shown.iter().map(|&k| if k == board.focus { CARD_FOCUS[0] } else { CARD[0] }).collect();
+        let rest: Vec<f64> = (0..sizes.len()).map(|k| if k == board.focus { CARD_FOCUS[0] } else { CARD[0] }).collect();
         let total: f64 = rest.iter().sum::<f64>() + GAP * (rest.len().saturating_sub(1)) as f64;
         let room = w - 2.0 * STRIP_SIDE;
-        let before = shown.iter().take_while(|&&k| k != board.focus).count();
-        let at: f64 = rest[..before.min(rest.len())].iter().map(|r| r + GAP).sum();
+        let at: f64 = rest[..board.focus.min(rest.len())].iter().map(|r| r + GAP).sum();
         let want = if total <= room {
             -(room - total) / 2.0
         } else {
@@ -296,13 +293,6 @@ impl Motion {
         let base = h - STRIP_BOTTOM;
         let top = self.layers.iter().map(|l| l.order).max().unwrap_or(0) + 2;
         for (k, (bw, chh, g)) in sizes.iter().copied().enumerate() {
-            if !board.shown(k) {
-                // (a card hidden while it shrank: its outline and bar out with it)
-                let t = cx.view.tree_mut();
-                t.widget_mut(ui.cards[k].outline).vis = Vis::Collapsed;
-                t.widget_mut(ui.cards[k].bar).vis = Vis::Collapsed;
-                continue;
-            }
             // (the cut: a box sheared about its middle, its edges 87% of the card's box)
             let cw = bw - SLANT * chh;
             let cx_ = x + SLANT * chh / 2.0;

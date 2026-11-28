@@ -536,10 +536,7 @@ pub const STATUS_MATCH: &str = "In a Match";
 pub const STAGE_SELECT: &str = "Stage Select";
 pub const STAGE_WORD: &str = "Stage";
 pub const WEATHER_WORD: &str = "Weather";
-/// The filter row's key hint, its first word (every map) and the kind of a custom map.
-pub const FILTER_WORD: &str = "Filter";
-pub const ALL_WORD: &str = "All";
-pub const CUSTOM_WORD: &str = "Custom";
+pub const LAYOUT_WORD: &str = "Layout";
 pub const RANDOM_WORD: &str = "Random";
 pub const SELECT_WORD: &str = "Select";
 pub const PICK_WORD: &str = "Pick";
@@ -549,7 +546,7 @@ pub const RANDOM_META: &str = "Any stage, drawn at the pick";
 pub const RANDOM_META_MULTI: &str = "Tick every stage";
 /// The weathers' names, in `mvs_protocol::weather::Weather::ALL`'s order.
 pub const WEATHERS: [&str; 8] = ["Default", "Sunny", "Sunset", "Night", "Rain", "Thunder", "Snow", "Random"];
-/// The layouts of a stage: a card's kind on the filter row.
+/// A stage's layouts on its tabs.
 pub const LAYOUT_STANDARD: &str = "Standard";
 pub const LAYOUT_1V1: &str = "1 vs 1";
 pub const LAYOUT_PLATFORMS: &str = "Platforms";

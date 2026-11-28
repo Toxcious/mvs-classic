@@ -160,7 +160,7 @@ impl StageSelect {
         held.extend(Weather::ALL.iter().map(|&w| crate::menu::weather::icon(w)));
         held.push(crate::menu::weather::RAMP.to_string());
         cx.view.hold_pictures(PICTURES, held.iter().map(String::as_str));
-        let tabs = board.filters.len();
+        let tabs = board.places.iter().map(|p| p.variants.len()).max().unwrap_or(1);
         let content = tree::panel(cx, "CanvasPanel", "StageSelectContent");
         {
             let x = cx.view.tree_mut().widget_mut(content);
@@ -334,8 +334,7 @@ impl StageSelect {
         let t = cx.view.tree_mut();
         match &place {
             Some(p) => {
-                let (at, of) = b.shown_number();
-                let (at, of) = words::stage_number(at, of);
+                let (at, of) = words::stage_number(b.focus, b.places.len());
                 t.widget_mut(ui.number).text = at;
                 t.widget_mut(ui.number_of).text = of;
                 let long = p.name.chars().count() > 16;
@@ -343,11 +342,11 @@ impl StageSelect {
                 x.text = p.name.clone();
                 x.font_size = tree::pt(if long { tree::NAME_LONG } else { tree::NAME });
                 let (lo, hi) = p.players();
-                t.widget_mut(ui.meta).text = words::rules_line(&[words::players_line(lo, hi), p.kind.clone()]);
+                t.widget_mut(ui.meta).text = words::players_line(lo, hi);
             }
             None => {
                 t.widget_mut(ui.number).text = words::RANDOM_WORD.to_string();
-                t.widget_mut(ui.number_of).text = format!("/ {:02}", b.shown_number().1);
+                t.widget_mut(ui.number_of).text = format!("/ {:02}", b.places.len());
                 let x = t.widget_mut(ui.name);
                 x.text = words::RANDOM_WORD.to_string();
                 x.font_size = tree::pt(tree::NAME);
@@ -355,43 +354,34 @@ impl StageSelect {
                 t.widget_mut(ui.meta).text = meta.to_string();
             }
         }
-        // the filter row: All, then the layout kinds; a multi pick's mark on a kind with a pick
-        let many = b.filters.len() > 2;
+        // the layouts: a tab per layout of a place that has more than one
+        let variants = place.as_ref().map_or(&[][..], |p| &p.variants[..]);
+        let many = variants.len() > 1;
         t.widget_mut(ui.tabs_row).vis = if many { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
         let mut tab_open = Vec::new();
         for (j, tab) in ui.tabs.iter().enumerate() {
-            let Some(word) = b.filters.get(j) else {
+            let Some(v) = variants.get(j) else {
                 t.widget_mut(tab.root).vis = Vis::Collapsed;
                 tab_open.push((tab.interactor, false));
                 continue;
             };
-            let current = b.filter == j;
+            let current = place.as_ref().is_some_and(|p| p.current == j);
             t.widget_mut(tab.root).vis = Vis::SelfHitTestInvisible;
-            t.widget_mut(tab.text).text = word.clone();
-            t.widget_mut(tab.root).opacity = if current { 1.0 } else { 0.5 };
+            t.widget_mut(tab.text).text = v.word.clone();
+            t.widget_mut(tab.root).opacity = if !v.open {
+                0.2
+            } else if current {
+                1.0
+            } else {
+                0.5
+            };
             t.widget_mut(tab.line).vis = if current { Vis::HitTestInvisible } else { Vis::Hidden };
-            let ticked = b.multi
-                && j > 0
-                && b.places.iter().any(|p| p.kind == *word && b.picked.contains(&p.variant().map.name));
+            let ticked = b.multi && b.picked.contains(&v.map.name);
             t.widget_mut(tab.tick).vis = if ticked { Vis::HitTestInvisible } else { Vis::Collapsed };
-            tab_open.push((tab.interactor, !current));
-        }
-        // the strip: the cards the filter hides out of it, the arrows round the shown ones
-        for (k, c) in ui.cards.iter().enumerate() {
-            let on = b.shown(k);
-            t.widget_mut(c.clip).vis = if on { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
+            tab_open.push((tab.interactor, v.open && !current));
         }
         for (i, on) in tab_open {
             set_interactable(cx, i, on);
-        }
-        for (k, c) in ui.cards.iter().enumerate() {
-            let on = b.shown(k);
-            set_interactable(cx, c.interactor, on);
-            let (l, r) = (ui.cards[b.next(k, -1)].interactor, ui.cards[b.next(k, 1)].interactor);
-            if on && let Some(s) = cx.view.manager.interactor_mut(c.interactor) {
-                s.manual_left = Some(l);
-                s.manual_right = Some(r);
-            }
         }
         // the weather row: the focused stage's pick; the weathers it does not take dimmer and not picked
         let stage = place.as_ref().map(|p| p.variant().stage.clone());
@@ -595,8 +585,10 @@ impl Controller for StageSelect {
                 }
             }
             H_SUBMIT2 => {
-                if self.board.as_mut().is_some_and(|b| b.step_filter(1)) {
-                    self.filtered(cx);
+                if self.board.as_mut().is_some_and(|b| b.step_layout(1)) {
+                    cx.post("ui_menu_hover_generic");
+                    self.moved_at = cx.now();
+                    self.refresh(cx);
                 }
             }
             H_SUBMIT3 => self.accept(cx),
@@ -629,7 +621,8 @@ impl Controller for StageSelect {
                     && amount != 0.0
                 {
                     let Some(b) = &self.board else { return };
-                    let k = b.next(b.focus, -(amount.signum() as i32));
+                    let n = b.cards();
+                    let k = (b.focus as i32 - amount.signum() as i32).rem_euclid(n as i32) as usize;
                     self.focus_card(cx, k);
                 }
             }
@@ -650,8 +643,9 @@ impl Controller for StageSelect {
             }
             _ if (H_TAB..H_TAB + 0x100).contains(&id) => {
                 let j = (id - H_TAB) as usize;
-                if self.board.as_mut().is_some_and(|b| b.set_filter(j)) {
-                    self.filtered(cx);
+                if self.board.as_mut().is_some_and(|b| b.set_layout(j)) {
+                    self.moved_at = cx.now();
+                    self.refresh(cx);
                 }
             }
             _ => {}
@@ -664,22 +658,10 @@ impl Controller for StageSelect {
 }
 
 impl StageSelect {
-    /// The filter changed: the strip shows its cards and the focus is on the board's card.
-    fn filtered(&mut self, cx: &mut Cx<'_>) {
-        cx.post("ui_menu_hover_generic");
-        self.moved_at = cx.now();
-        self.refresh(cx);
-        let k = self.board.as_ref().map_or(0, |b| b.focus);
-        if let Some(i) = self.ui.as_ref().and_then(|u| u.cards.get(k)).map(|c| c.interactor) {
-            set_focused(cx, i, false);
-        }
-    }
-
-    /// The focus on a shown card drawn among those that can be picked (R, the pad's View).
+    /// The focus on a place drawn among those that can be picked (R, the pad's View).
     fn random_focus(&mut self, cx: &mut Cx<'_>) {
         let Some(b) = &self.board else { return };
-        let open: Vec<usize> =
-            (0..b.places.len()).filter(|&i| b.shown(i + 1) && b.places[i].open() && i + 1 != b.focus).collect();
+        let open: Vec<usize> = (0..b.places.len()).filter(|&i| b.places[i].open() && i + 1 != b.focus).collect();
         if open.is_empty() {
             return;
         }

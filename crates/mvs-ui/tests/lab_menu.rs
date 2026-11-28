@@ -688,8 +688,8 @@ fn the_labs_experimental_settings_tick_mutators_into_the_config() {
     s.remove(&mut e.run(&mut lab));
 }
 
-/// (the port's own) The map tile opens the stage select screen over the Lab's maps; a card's pick (a stage's later
-/// layout) goes to the Lab's config and closes the screen, and the Lab's match stays behind it (no backdrop asked).
+/// (the port's own) The map tile opens the stage select screen over the Lab's maps; a card's pick goes to the Lab's
+/// config with the layout on show and closes the screen, and the Lab's match stays behind it (no backdrop asked).
 #[test]
 fn the_map_tile_opens_the_stage_select_screen_and_its_pick_goes_to_the_config() {
     use mvs_ui::menu::scene::SceneCmd;
@@ -726,13 +726,12 @@ fn the_map_tile_opens_the_stage_select_screen_and_its_pick_goes_to_the_config() 
         .with_cx(&mut e.run(&mut lab), |cx| {
             cx.visit::<StageSelect, _>(m, |st, _| {
                 let b = st.board()?;
-                let later = |i: usize| b.places[i].stages().next() != Some(b.places[i].variant().stage.as_str());
-                let k = (0..b.places.len()).find(|&i| later(i) && b.places[i].open())?;
+                let k = (0..b.places.len()).find(|&i| b.places[i].variants.len() > 1 && b.places[i].open())?;
                 Some((st.interactors()?.cards[k + 1], b.places[k].variant().map.name.clone()))
             })
         })
         .flatten()
-        .expect("a card of a later layout");
+        .expect("a place of several layouts");
     press(&mut s, &mut e, &mut lab, card);
     tick(&mut s, &mut e, &mut lab, 4.0);
     assert!(s.view.manager.get_modal("mapSelector").is_none(), "a pick closes the screen");

@@ -1,6 +1,6 @@
-//! (the port's own) The stage select screen's board: a card per map offered, in the order of the stages the build
-//! draws (Sky Arena's four layouts side by side), the filter that shows the cards of one layout kind (All first),
-//! the card in focus and the picks. Plain state without widgets, so the screen's rules are tested alone.
+//! (the port's own) The stage select screen's board: the maps offered grouped into places, one card per stage the
+//! build draws (Sky Arena's four layouts are one place), the card in focus, each place's layout shown and the picks.
+//! Plain state without widgets, so the screen's rules are tested alone.
 
 use indexmap::IndexSet;
 
@@ -51,18 +51,14 @@ pub struct Variant {
     rank: usize,
 }
 
-/// A place: a stage's layouts grouped (`group`), or a card of the strip (`cards`: one layout).
+/// A place: a card of the strip.
 #[derive(Clone, Debug)]
 pub struct Place {
-    /// The name: a stage's, the display name of its first layout; a card's, its map's display name.
+    /// The card's name: the display name of its first layout from the player's text.
     pub name: String,
     pub variants: Vec<Variant>,
-    /// The layout on show (a card's only one).
+    /// The layout on show (its tab underlined, the one a pick takes).
     pub current: usize,
-    /// The layout kind a filter shows it under: its layout's word, `words::CUSTOM_WORD` for a custom map.
-    pub kind: String,
-    /// Every stage key of its stage's layouts (a weather pick is kept for each).
-    family: Vec<String>,
 }
 
 impl Place {
@@ -75,9 +71,9 @@ impl Place {
         self.variants.iter().any(|v| v.open)
     }
 
-    /// Every stage key of the place's stage, its other layouts' too (a weather pick is kept for each).
+    /// Every stage key of the place (a weather pick is kept for each).
     pub fn stages(&self) -> impl Iterator<Item = &str> {
-        self.family.iter().map(String::as_str)
+        self.variants.iter().map(|v| v.stage.as_str())
     }
 
     /// The players a layout takes, as its meta line shows them.
@@ -114,13 +110,7 @@ pub fn group(maps: &[MapInfo], open: &dyn Fn(&MapInfo) -> bool) -> Vec<Place> {
             Some(i) => places[i].variants.push(v),
             None => {
                 keys.push(key);
-                places.push(Place {
-                    name: String::new(),
-                    variants: vec![v],
-                    current: 0,
-                    kind: String::new(),
-                    family: Vec::new(),
-                });
+                places.push(Place { name: String::new(), variants: vec![v], current: 0 });
             }
         }
     }
@@ -133,39 +123,8 @@ pub fn group(maps: &[MapInfo], open: &dyn Fn(&MapInfo) -> bool) -> Vec<Place> {
         let first = p.variants.iter().find(|v| !v.map.data.custom).unwrap_or(&p.variants[0]);
         p.name = first.map.data.display_name.clone();
         p.current = p.variants.iter().position(|v| v.open).unwrap_or(0);
-        p.family = p.variants.iter().map(|v| v.stage.clone()).collect();
     }
     places
-}
-
-/// The order of the layout kinds on the filter row, after All.
-const KINDS: [&str; 8] = [
-    words::LAYOUT_STANDARD,
-    words::LAYOUT_1V1,
-    words::LAYOUT_PLATFORMS,
-    words::LAYOUT_PLATFORMS_1V1,
-    words::LAYOUT_ONE_PLATFORM,
-    words::LAYOUT_TWO_PLATFORMS,
-    words::LAYOUT_NO_ROOF,
-    words::CUSTOM_WORD,
-];
-
-/// The strip's cards: a card per map of `maps`, the stages in `group`'s order, each stage's layouts side by side.
-pub fn cards(maps: &[MapInfo], open: &dyn Fn(&MapInfo) -> bool) -> Vec<Place> {
-    let mut out = Vec::new();
-    for p in group(maps, open) {
-        for v in &p.variants {
-            let kind = if v.map.data.custom { words::CUSTOM_WORD.to_string() } else { v.word.clone() };
-            out.push(Place {
-                name: v.map.data.display_name.clone(),
-                variants: vec![v.clone()],
-                current: 0,
-                kind,
-                family: p.family.clone(),
-            });
-        }
-    }
-    out
 }
 
 /// The strip's cards: the Random card first, then a card per place.
@@ -189,12 +148,7 @@ pub enum Picked {
 /// The screen's state.
 #[derive(Clone, Debug)]
 pub struct Board {
-    /// The cards after the Random card, every map's (a filter hides some).
     pub places: Vec<Place>,
-    /// The filter row's words: All, then the layout kinds the maps have.
-    pub filters: Vec<String>,
-    /// The filter on (0: All).
-    pub filter: usize,
     /// The focused card: 0 the Random card, 1.. the places.
     pub focus: usize,
     /// Several maps are picked (a rotation): a pick ticks or unticks.
@@ -208,19 +162,9 @@ pub struct Board {
 impl Board {
     /// The board of `maps` with the maps `picked` ticked (multi) or the first of them in focus.
     pub fn new(maps: &[MapInfo], picked: &[String], multi: bool, open: &dyn Fn(&MapInfo) -> bool) -> Board {
-        let places = cards(maps, open);
-        let mut filters = vec![words::ALL_WORD.to_string()];
-        filters.extend(KINDS.iter().filter(|k| places.iter().any(|p| p.kind == **k)).map(|k| k.to_string()));
-        // (a kind the table does not order, after the rest)
-        for p in &places {
-            if !filters.contains(&p.kind) {
-                filters.push(p.kind.clone());
-            }
-        }
+        let places = group(maps, open);
         let mut b = Board {
             places,
-            filters,
-            filter: 0,
             focus: 1,
             multi,
             picked: IndexSet::new(),
@@ -233,8 +177,9 @@ impl Board {
                 .cloned()
                 .collect();
         }
-        // the focus on the first pick, else on the first card that can be picked
-        if let Some((p, _)) = picked.iter().find_map(|n| b.find(n)) {
+        // the focus on the first pick (its layout on show), else on the first place that can be picked
+        if let Some((p, v)) = picked.iter().find_map(|n| b.find(n)) {
+            b.places[p].current = v;
             b.focus = p + 1;
         } else if let Some(p) = b.places.iter().position(Place::open) {
             b.focus = p + 1;
@@ -253,34 +198,9 @@ impl Board {
             .find_map(|(i, p)| p.variants.iter().position(|v| v.map.name == name).map(|j| (i, j)))
     }
 
-    /// The number of cards (the Random card and the places, the hidden ones too).
+    /// The number of cards (the Random card and the places).
     pub fn cards(&self) -> usize {
         self.places.len() + 1
-    }
-
-    /// Card `k` shows under the filter (the Random card always).
-    pub fn shown(&self, k: usize) -> bool {
-        match k.checked_sub(1).and_then(|i| self.places.get(i)) {
-            None => k == 0,
-            Some(p) => self.filter == 0 || self.filters.get(self.filter) == Some(&p.kind),
-        }
-    }
-
-    /// The cards shown, in the strip's order (the Random card first).
-    pub fn shown_cards(&self) -> Vec<usize> {
-        (0..self.cards()).filter(|&k| self.shown(k)).collect()
-    }
-
-    /// The places shown that can be picked.
-    fn open_shown(&self) -> Vec<usize> {
-        (0..self.places.len()).filter(|&i| self.shown(i + 1) && self.places[i].open()).collect()
-    }
-
-    /// The card `dir` shown cards on from card `k`, round the strip.
-    pub fn next(&self, k: usize, dir: i32) -> usize {
-        let shown = self.shown_cards();
-        let at = shown.iter().position(|&c| c == k).unwrap_or(0) as i32;
-        shown[(at + dir).rem_euclid(shown.len() as i32) as usize]
     }
 
     pub fn card(&self, i: usize) -> Card {
@@ -292,48 +212,48 @@ impl Board {
         self.focus.checked_sub(1).and_then(|i| self.places.get(i))
     }
 
-    /// The focus `dir` shown cards on, round the strip.
+    /// The focus `dir` cards on, round the strip.
     pub fn step(&mut self, dir: i32) {
-        self.focus = self.next(self.focus, dir);
+        let n = self.cards() as i32;
+        self.focus = (self.focus as i32 + dir).rem_euclid(n) as usize;
     }
 
-    /// The filter `dir` words on, round the row; false when it did not change.
-    pub fn step_filter(&mut self, dir: i32) -> bool {
-        let n = self.filters.len() as i32;
-        self.set_filter((self.filter as i32 + dir).rem_euclid(n) as usize)
+    /// The focused place's layout `dir` tabs on, round its tabs, past those that cannot be picked; false when it
+    /// did not change.
+    pub fn step_layout(&mut self, dir: i32) -> bool {
+        let Some(i) = self.focus.checked_sub(1) else { return false };
+        let Some(p) = self.places.get_mut(i) else { return false };
+        let n = p.variants.len() as i32;
+        for k in 1..n {
+            let j = (p.current as i32 + dir * k).rem_euclid(n) as usize;
+            if p.variants[j].open {
+                p.current = j;
+                return true;
+            }
+        }
+        false
     }
 
-    /// The filter set to `j` (a click on its word); false when it did not change. A focus the filter hides moves
-    /// to the first shown card that can be picked (else the first shown, else the Random card).
-    pub fn set_filter(&mut self, j: usize) -> bool {
-        if j >= self.filters.len() || j == self.filter {
+    /// The focused place's layout set to `j` (a click on its tab); false when it cannot be picked.
+    pub fn set_layout(&mut self, j: usize) -> bool {
+        let Some(p) = self.focus.checked_sub(1).and_then(|i| self.places.get_mut(i)) else { return false };
+        if p.variants.get(j).is_none_or(|v| !v.open) || p.current == j {
             return false;
         }
-        self.filter = j;
-        if !self.shown(self.focus) {
-            let first = (0..self.places.len()).find(|&i| self.shown(i + 1));
-            self.focus = self.open_shown().first().copied().or(first).map_or(0, |i| i + 1);
-        }
+        p.current = j;
         true
     }
 
-    /// The focused card's place among the shown places (0 the Random card) and how many places are shown: the
-    /// name block's number.
-    pub fn shown_number(&self) -> (usize, usize) {
-        let shown = self.shown_cards();
-        (shown.iter().position(|&k| k == self.focus).unwrap_or(0), shown.len() - 1)
-    }
-
-    /// Every map shown that can be picked, in the caller's order.
+    /// Every map that can be picked, in the caller's order.
     fn open_maps(&self) -> Vec<String> {
         self.order
             .iter()
-            .filter(|n| self.find(n).is_some_and(|(p, v)| self.shown(p + 1) && self.places[p].variants[v].open))
+            .filter(|n| self.find(n).is_some_and(|(p, v)| self.places[p].variants[v].open))
             .cloned()
             .collect()
     }
 
-    /// Every map shown that can be picked is picked.
+    /// Every map that can be picked is picked.
     pub fn all_picked(&self) -> bool {
         let open = self.open_maps();
         !open.is_empty() && open.iter().all(|n| self.picked.contains(n))
@@ -344,13 +264,13 @@ impl Board {
         self.places.get(i).is_some_and(|p| p.variants.iter().any(|v| self.picked.contains(&v.map.name)))
     }
 
-    /// A pick on the focused card. One pick: the card's map, or for the Random card one drawn with `draw` (a number
-    /// in [0, 1)) among the shown that can be picked. Multi: the card's map ticked or unticked; the Random card
-    /// ticks every map shown, or unticks them when every one is ticked (a hidden pick stays).
+    /// A pick on the focused card. One pick: the place's layout, or for the Random card a place drawn with `draw`
+    /// (a number in [0, 1)) among those that can be picked, its layout on show. Multi: the place's layout ticked or
+    /// unticked; the Random card ticks every map, or unticks them all when every one is ticked.
     pub fn pick(&mut self, draw: f64) -> Picked {
         match (self.card(self.focus), self.multi) {
             (Card::Random, false) => {
-                let open = self.open_shown();
+                let open: Vec<usize> = (0..self.places.len()).filter(|&i| self.places[i].variant().open).collect();
                 if open.is_empty() {
                     return Picked::None;
                 }
@@ -358,11 +278,10 @@ impl Board {
                 Picked::One(self.places[open[k]].variant().map.name.clone())
             }
             (Card::Random, true) => {
-                let shown = self.open_maps();
                 if self.all_picked() {
-                    self.picked.retain(|n| !shown.contains(n));
+                    self.picked.clear();
                 } else {
-                    self.picked.extend(shown);
+                    self.picked = self.open_maps().into_iter().collect();
                 }
                 Picked::Changed
             }
@@ -452,64 +371,32 @@ mod tests {
     }
 
     #[test]
-    fn a_card_per_map_with_its_kind_and_its_stages_weathers() {
-        let b = Board::new(&maps(), &[], false, &all);
-        let cards: Vec<(&str, &str)> = b.places.iter().map(|p| (p.name.as_str(), p.kind.as_str())).collect();
-        assert_eq!(
-            cards,
-            [
-                ("Sky Arena", words::LAYOUT_STANDARD),
-                ("Sky Arena (1 vs 1)", words::LAYOUT_1V1),
-                ("Sky Arena Platforms", words::LAYOUT_PLATFORMS),
-                ("Rising Arena", words::CUSTOM_WORD),
-                ("Batcave", words::LAYOUT_STANDARD),
-                ("Somewhere", words::LAYOUT_STANDARD),
-            ],
-            "each stage's layouts side by side, a custom map under Custom"
-        );
-        assert_eq!(
-            b.filters,
-            [words::ALL_WORD, words::LAYOUT_STANDARD, words::LAYOUT_1V1, words::LAYOUT_PLATFORMS, words::CUSTOM_WORD],
-            "All first, then the kinds the maps have"
-        );
-        assert_eq!(b.filter, 0, "the screen opens on All");
-        assert_eq!(b.shown_cards(), [0, 1, 2, 3, 4, 5, 6]);
-        assert_eq!(b.places[1].stages().count(), 4, "a weather pick is kept for every layout of the stage");
+    fn the_layout_steps_past_those_that_cannot_be_picked() {
+        let mut b = Board::new(&maps(), &[], false, &|m| m.name != "MD_Small");
+        assert_eq!(b.focus, 1);
+        assert_eq!(b.place().unwrap().variant().map.name, "MD_Sky");
+        assert!(b.step_layout(1));
+        assert_eq!(b.place().unwrap().variant().map.name, "MD_NoPlat");
+        assert!(b.step_layout(1));
+        assert!(b.step_layout(1));
+        assert_eq!(b.place().unwrap().variant().map.name, "MD_Sky", "round the tabs");
+        assert!(!b.set_layout(1), "a closed layout is not set");
+        b.step(1);
+        assert!(!b.step_layout(1), "a place of one layout keeps it");
+        b.step(-3);
+        assert_eq!(b.card(b.focus), Card::Place(2), "the focus goes round the strip");
     }
 
     #[test]
-    fn a_filter_shows_its_kind_and_moves_a_hidden_focus() {
-        let mut b = Board::new(&maps(), &[], false, &|m| m.name != "MD_Sky");
-        assert_eq!(b.focus, 2, "the focus starts on a map that can be picked");
-        assert!(b.set_filter(1));
-        assert_eq!(b.shown_cards(), [0, 1, 5, 6], "Standard: the Random card and the standard maps");
-        assert_eq!(b.focus, 5, "the focus off a hidden card, onto the first shown that can be picked");
-        assert_eq!(b.shown_number(), (2, 3));
-        b.step(1);
-        assert_eq!(b.focus, 6);
-        b.step(1);
-        assert_eq!(b.focus, 0, "round the shown cards");
-        assert_eq!(b.next(0, -1), 6);
-        assert!(!b.set_filter(1), "the same filter again changes nothing");
-        assert!(b.step_filter(1));
-        assert_eq!(b.shown_cards(), [0, 2]);
-        assert!(b.step_filter(-2));
-        assert_eq!(b.filter, 0, "back to All");
-        assert_eq!(b.shown_cards().len(), 7);
-    }
-
-    #[test]
-    fn a_single_pick_takes_the_card_shown() {
+    fn a_single_pick_takes_the_layout_on_show() {
         let mut b = Board::new(&maps(), &["MD_NoPlat".to_string()], false, &all);
-        assert_eq!(b.focus, 3, "the current map in focus");
-        assert_eq!(b.pick(0.0), Picked::One("MD_NoPlat".into()));
+        assert_eq!(b.focus, 1, "the current map's place in focus");
+        assert_eq!(b.pick(0.0), Picked::One("MD_NoPlat".into()), "with its layout on show");
         b.focus = 0;
-        assert_eq!(b.pick(0.99), Picked::One("MD_New".into()), "Random draws a map");
-        assert_eq!(b.pick(0.0), Picked::One("MD_Sky".into()));
-        b.set_filter(2);
-        assert_eq!(b.pick(0.99), Picked::One("MD_Small".into()), "Random draws among the shown");
+        assert_eq!(b.pick(0.99), Picked::One("MD_New".into()), "Random draws a place");
+        assert_eq!(b.pick(0.0), Picked::One("MD_NoPlat".into()));
         let mut shut = Board::new(&maps(), &[], false, &|m| m.name == "MD_Batcave");
-        assert_eq!(shut.focus, 5, "the focus starts on a map that can be picked");
+        assert_eq!(shut.focus, 2, "the focus starts on a place that can be picked");
         shut.focus = 1;
         assert_eq!(shut.pick(0.0), Picked::None);
         shut.focus = 0;
@@ -520,15 +407,15 @@ mod tests {
     fn a_multi_pick_ticks_and_unticks() {
         let mut b = Board::new(&maps(), &["MD_Batcave".into(), "MD_Gone".into()], true, &|m| m.name != "MD_New");
         assert_eq!(b.picks(), ["MD_Batcave"], "a map not offered is not kept");
-        assert_eq!(b.focus, 5);
+        assert_eq!(b.focus, 2);
         b.focus = 1;
         assert_eq!(b.pick(0.0), Picked::Changed);
         assert!(b.place_picked(0));
         assert_eq!(b.picks(), ["MD_Batcave", "MD_Sky"], "in the caller's order");
-        b.step(1);
+        b.step_layout(1);
         b.pick(0.0);
         assert_eq!(b.picks(), ["MD_Small", "MD_Batcave", "MD_Sky"]);
-        b.focus = 6;
+        b.focus = 3;
         assert_eq!(b.pick(0.0), Picked::None, "a closed map is not ticked");
         b.focus = 0;
         b.pick(0.0);
@@ -536,15 +423,9 @@ mod tests {
         assert_eq!(b.picks().len(), 5, "Random ticks every map that can be picked");
         b.pick(0.0);
         assert!(b.picks().is_empty(), "and unticks them all");
-        b.set_filter(2);
-        b.pick(0.0);
-        assert_eq!(b.picks(), ["MD_Small"], "under a filter Random ticks the shown maps");
-        b.set_filter(0);
         b.focus = 1;
         b.pick(0.0);
-        b.set_filter(2);
-        b.focus = 0;
         b.pick(0.0);
-        assert_eq!(b.picks(), ["MD_Sky"], "and unticks them, a hidden pick kept");
+        assert!(!b.place_picked(0), "a second pick unticks");
     }
 }

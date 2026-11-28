@@ -139,25 +139,17 @@ fn a_waves_card_opens_the_stage_select_screen_and_its_keys_pick() {
     m.key("A");
     m.key("A");
     assert_eq!(m.board(|b| b.focus), first - 1, "A steps left");
-    // the screen opens on All; Tab steps the filter: the strip shows the cards of its kind
-    assert_eq!(m.board(|b| (b.filter, b.shown_cards().len())), (0, m.board(|b| b.cards())), "All shows every map");
-    m.key("Tab");
-    let (kind, shown, focus) = m.board(|b| (b.filters[1].clone(), b.shown_cards(), b.focus));
-    assert_eq!(m.board(|b| b.filter), 1, "Tab shows the next filter");
-    assert!(shown.len() < m.board(|b| b.cards()), "a filter hides the other kinds");
-    assert!(shown.contains(&focus), "the focus on a shown card");
-    assert!(m.board(|b| shown[1..].iter().all(|&k| b.places[k - 1].kind == kind)), "its kind's cards only");
-    // to a card of a stage of several layouts, along the shown cards: E the next weather, kept for every layout
-    let at = m.board(|b| {
-        shown.iter().copied().find(|&k| k > 0 && b.places[k - 1].stages().count() > 1).expect("a stage of layouts")
+    // to a place of several layouts: Tab shows the next, E the next weather, kept for every layout
+    let (at, n) = m.board(|b| {
+        let k = (0..b.places.len()).find(|&i| b.places[i].variants.len() > 1).expect("a place of several layouts");
+        (k + 1, b.cards())
     });
-    let steps = (shown.iter().position(|&k| k == at).unwrap() + shown.len()
-        - shown.iter().position(|&k| k == focus).unwrap())
-        % shown.len();
-    for _ in 0..steps {
+    for _ in 0..(at + n - m.board(|b| b.focus)) % n {
         m.key("D");
     }
     assert_eq!(m.board(|b| b.focus), at);
+    m.key("Tab");
+    assert_eq!(m.board(|b| b.place().unwrap().current), 1, "Tab shows the second layout");
     m.key("E");
     let stages: Vec<String> = m.board(|b| b.place().unwrap().stages().map(str::to_string).collect());
     let kept: Vec<Weather> = stages.iter().map(|s| m.env.prefs.weather.of(s)).collect();
