@@ -1289,7 +1289,14 @@ fn run_do(
             for r in &tape.roots {
                 for w in r.widgets.iter().filter(|w| w.vis != 1 && w.vis != 2 && w.path.contains(want.as_str())) {
                     let text = w.text.as_deref().map(|t| format!(" {t:?}")).unwrap_or_default();
-                    eprintln!("mvs: script: frame {frame}: widget {} {} at {:?}{text}", w.path, w.ty, widget_centre(w));
+                    let (c, [a, b, cc, d, ..]) = (widget_centre(w), w.matrix);
+                    eprintln!(
+                        "mvs: script: frame {frame}: widget {} {} at {c:?} size {:?} axes {:?}{text}",
+                        w.path,
+                        w.ty,
+                        w.size,
+                        [a, b, cc, d]
+                    );
                 }
             }
         }
