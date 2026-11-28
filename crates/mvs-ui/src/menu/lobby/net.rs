@@ -584,6 +584,8 @@ impl NetLobby {
             OptionKey::InvitedOnly => "invitedOnly",
             OptionKey::Mutators => "mutators",
             OptionKey::Wheel => "wheel",
+            OptionKey::KoCam => "koCam",
+            OptionKey::PlayOfMatch => "playOfMatch",
         };
         let value = match value {
             OptionValue::Bool(b) => OptionWire::Bool(b),

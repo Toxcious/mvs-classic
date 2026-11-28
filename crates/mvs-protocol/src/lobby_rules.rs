@@ -119,11 +119,22 @@ pub enum OptionKey {
     /// The Chaos Wheel (`wheel_rule`): a mutator of `mvs_mutators::ALL` rolled for every fighter every so often, as
     /// the lobby's `WheelOptions` set it.
     Wheel,
+    /// (the port's own) The KO cam: the match-winning ring-out shown again, slowed, before the results.
+    KoCam,
+    /// (the port's own) The play of the match: the match's best combo shown again before the results.
+    PlayOfMatch,
 }
 
 impl OptionKey {
-    pub const ALL: [OptionKey; 5] =
-        [OptionKey::Public, OptionKey::Stocks, OptionKey::InvitedOnly, OptionKey::Mutators, OptionKey::Wheel];
+    pub const ALL: [OptionKey; 7] = [
+        OptionKey::Public,
+        OptionKey::Stocks,
+        OptionKey::InvitedOnly,
+        OptionKey::Mutators,
+        OptionKey::Wheel,
+        OptionKey::KoCam,
+        OptionKey::PlayOfMatch,
+    ];
 }
 
 /// One setting's value: a bool row's true or false, a set row's set, the Chaos Wheel's choices.
@@ -265,6 +276,24 @@ pub struct LobbyOptions {
     pub mutators: MutatorSet,
     #[serde(default, skip_serializing_if = "WheelOptions::is_default")]
     pub wheel: WheelOptions,
+    /// (the port's own) Left off the wire when off, as an older core's lobby has it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ko_cam: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub play_of_match: bool,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // (serde's skip_serializing_if takes a reference)
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+impl LobbyOptions {
+    /// The match's highlights as these options ask for them (None: neither).
+    pub fn highlights(&self) -> Option<crate::online::Highlights> {
+        (self.ko_cam || self.play_of_match)
+            .then_some(crate::online::Highlights { ko_cam: self.ko_cam, play: self.play_of_match })
+    }
 }
 
 impl LobbyOptions {
@@ -275,6 +304,8 @@ impl LobbyOptions {
             OptionKey::InvitedOnly => OptionValue::Bool(self.invited_only),
             OptionKey::Mutators => OptionValue::Set(self.mutators),
             OptionKey::Wheel => OptionValue::Wheel(self.wheel),
+            OptionKey::KoCam => OptionValue::Bool(self.ko_cam),
+            OptionKey::PlayOfMatch => OptionValue::Bool(self.play_of_match),
         }
     }
 
@@ -285,6 +316,8 @@ impl LobbyOptions {
             (OptionKey::Public, OptionValue::Bool(b)) => self.public = b,
             (OptionKey::Stocks, OptionValue::Bool(b)) => self.stocks = b,
             (OptionKey::InvitedOnly, OptionValue::Bool(b)) => self.invited_only = b,
+            (OptionKey::KoCam, OptionValue::Bool(b)) => self.ko_cam = b,
+            (OptionKey::PlayOfMatch, OptionValue::Bool(b)) => self.play_of_match = b,
             (OptionKey::Mutators, OptionValue::Set(m)) if MutatorSet::of(m.0).is_some() => self.mutators = m,
             (OptionKey::Wheel, OptionValue::Wheel(o)) if o.valid() => self.wheel = o,
             _ => return false,

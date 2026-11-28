@@ -529,6 +529,7 @@ mod tests {
                 ]),
                 weather: Some(mvs_protocol::weather::Weather::of_name("night+snow").unwrap()),
                 watcher: None,
+                highlights: None,
             })
         };
         pm.take(&start("other"), &t);

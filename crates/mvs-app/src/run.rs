@@ -927,6 +927,7 @@ impl MatchLoop {
             lab_ahead,
             layout,
             weather,
+            highlights: _highlights,
         } = start;
         // (the port's own) a shipped custom map plays its layout; a custom stage's match is loaded here, its parts
         // with the layout (`--stage-layout`'s, which no replay holds)

@@ -106,6 +106,7 @@ impl Core {
                 perks: Some(perks.clone()),
                 weather: (!weather.is_default()).then_some(weather),
                 watcher: None,
+                highlights: None,
             };
             self.send(k, &ServerMessage::MatchStart(msg));
         }
@@ -124,6 +125,7 @@ impl Core {
                 perks: Some(perks.clone()),
                 weather: (!weather.is_default()).then_some(weather),
                 watcher: None,
+                highlights: None,
             });
         }
         for (i, k) in watchers.iter().enumerate() {
@@ -145,6 +147,7 @@ impl Core {
                 perks: Some(perks.clone()),
                 weather: (!weather.is_default()).then_some(weather),
                 watcher: Some(watcher),
+                highlights: None,
             };
             self.send(k, &ServerMessage::MatchStart(msg));
         }

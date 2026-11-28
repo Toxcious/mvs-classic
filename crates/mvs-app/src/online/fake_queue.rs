@@ -384,6 +384,7 @@ impl FakeCore {
             perks: Some(sent),
             weather: None,
             watcher: None,
+            highlights: None,
         }));
     }
 
@@ -535,6 +536,7 @@ impl FakeCore {
             perks: Some(sent),
             weather: None,
             watcher: None,
+            highlights: None,
         }));
     }
 }

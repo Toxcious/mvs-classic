@@ -28,6 +28,8 @@ fn option_value(key: Option<&Value>, value: Option<&Value>) -> Option<(OptionKey
         "invitedOnly" => OptionKey::InvitedOnly,
         "mutators" => OptionKey::Mutators,
         "wheel" => OptionKey::Wheel,
+        "koCam" => OptionKey::KoCam,
+        "playOfMatch" => OptionKey::PlayOfMatch,
         _ => return None,
     };
     match key {

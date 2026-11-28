@@ -297,6 +297,21 @@ pub struct MatchStartMsg<S> {
     /// watch acknowledgements carry (`crate::match_wire::MSG_WATCH_ACK`). Absent: a player's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watcher: Option<u32>,
+    /// (the port's own) A lobby match's highlights shown before the results (the lobby's KO cam and play of the
+    /// match options). Absent: none (a queue's, an older core's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlights: Option<Highlights>,
+}
+
+/// (the port's own) The highlights a match shows before its results: a picture only, never in the set-up (the sim
+/// and the trace headers never see it).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Highlights {
+    /// The match-winning ring-out again, slowed, with the director camera.
+    pub ko_cam: bool,
+    /// The match's best combo again, with its card.
+    pub play: bool,
 }
 
 fn no_weather(w: &Option<Weather>) -> bool {
@@ -367,6 +382,7 @@ mod tests {
             perks: None,
             weather,
             watcher: None,
+            highlights: None,
         };
         let t = r#"{"seed":1,"setup":0,"slot":0,"usernames":[],"map":"map_a"}"#;
         assert_eq!(serde_json::to_string(&start(None)).unwrap(), t);

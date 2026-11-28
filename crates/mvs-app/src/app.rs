@@ -456,6 +456,9 @@ pub struct MatchStart {
     /// (the port's own) The weather picked for the match's stage (`crate::weather::pick_of`): a picture only, never
     /// in `setup` (the sim, the prepared parts' key and the trace headers never see it).
     pub weather: mvs_protocol::weather::Weather,
+    /// (the port's own) The highlights shown before the results (a lobby's KO cam and play of the match options): a
+    /// picture only, never in `setup`. Default: none.
+    pub highlights: mvs_protocol::online::Highlights,
 }
 
 impl MatchStart {
@@ -474,6 +477,7 @@ impl MatchStart {
             lab_ahead: None,
             layout: None,
             weather: mvs_protocol::weather::Weather::DEFAULT,
+            highlights: mvs_protocol::online::Highlights::default(),
         }
     }
 

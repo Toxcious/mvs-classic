@@ -715,6 +715,7 @@ mod tests {
             perks: None,
             weather: None,
             watcher: None,
+            highlights: None,
         });
         m.clean_names();
         let ServerMessage::MatchStart(s) = m else { panic!("match.start") };
