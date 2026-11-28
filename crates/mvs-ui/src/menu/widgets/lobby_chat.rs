@@ -47,6 +47,11 @@ pub fn box_background() -> Rgba {
     srgb(0x0b0e1f, 0.55)
 }
 
+/// (the port's own) The spectator block's outline beside the chat: the empty player slots' frame tone.
+pub fn box_outline() -> Rgba {
+    srgb(0x3f6370, 1.0)
+}
+
 /// The space over the chat's box in its slot (unscaled): the spectator block beside it starts as low.
 pub const CHAT_TOP: f64 = 8.0;
 

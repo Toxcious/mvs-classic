@@ -68,6 +68,8 @@ const ADD_SIZE: f64 = 64.0;
 /// The spectator block's box beside the chat: the space inside its edge, and under it over the error line.
 const PANEL_INSET: f64 = 16.0;
 const PANEL_GAP: f64 = 4.0;
+/// The spectator box's outline width (unscaled).
+const PANEL_LINE: f64 = 2.0;
 /// (the port's own) Seconds the leader's start waits for the lobby's answer before the lobby fades back in.
 const START_WAIT: f64 = 10.0;
 
@@ -1484,6 +1486,16 @@ impl CustomGame {
             "VerticalBoxSlot",
         );
         cx.view.tree_mut().add(side, panel);
+        // (an overlay over the box's fill: the slots' column and a thin outline, one edge a side)
+        let frame = lobby_chat::plain(
+            cx,
+            "Overlay",
+            "SpectatorPanelFrame",
+            json!({}),
+            json!({ "HorizontalAlignment": "HAlign_Fill", "VerticalAlignment": "VAlign_Fill" }),
+            "BorderSlot",
+        );
+        cx.view.tree_mut().add(panel, frame);
         let inner = lobby_chat::plain(
             cx,
             "VerticalBox",
@@ -1494,9 +1506,37 @@ impl CustomGame {
                 "HorizontalAlignment": "HAlign_Fill",
                 "VerticalAlignment": "VAlign_Fill",
             }),
-            "BorderSlot",
+            "OverlaySlot",
         );
-        cx.view.tree_mut().add(panel, inner);
+        cx.view.tree_mut().add(frame, inner);
+        for (k, (h, v, size)) in [
+            ("HAlign_Fill", "VAlign_Top", [1.0, PANEL_LINE]),
+            ("HAlign_Fill", "VAlign_Bottom", [1.0, PANEL_LINE]),
+            ("HAlign_Left", "VAlign_Fill", [PANEL_LINE, 1.0]),
+            ("HAlign_Right", "VAlign_Fill", [PANEL_LINE, 1.0]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let edge = lobby_chat::plain(
+                cx,
+                "Border",
+                &format!("SpectatorPanelEdge{k}"),
+                json!({ "Background": {}, "BrushColor": lobby_chat::linear(lobby_chat::box_outline()) }),
+                json!({ "HorizontalAlignment": h, "VerticalAlignment": v }),
+                "OverlaySlot",
+            );
+            cx.view.tree_mut().add(frame, edge);
+            let spacer = lobby_chat::plain(
+                cx,
+                "Spacer",
+                &format!("SpectatorPanelEdgeSize{k}"),
+                json!({ "Size": { "X": size[0], "Y": size[1] } }),
+                json!({}),
+                "BorderSlot",
+            );
+            cx.view.tree_mut().add(edge, spacer);
+        }
         for n in ["JoinSpectatorOrPlayer", "AddSpectatorsBox"] {
             let w = find(cx, n);
             cx.view.tree_mut().add(inner, w);
