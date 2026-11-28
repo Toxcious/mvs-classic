@@ -1656,7 +1656,7 @@ impl LocalPlay {
             maps: soft,
             picked: selected,
             multi: true,
-            start: true,
+            accept: Some(custom_text::START_WORD),
             stay_open: true,
             rules: [custom_text::RULES_1V1, custom_text::RULES_2V2, custom_text::RULES_FFA, ""][style].to_string(),
             backdrop: true,

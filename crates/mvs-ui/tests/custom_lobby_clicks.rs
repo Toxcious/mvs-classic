@@ -590,8 +590,8 @@ impl Lobby {
 }
 
 /// (the port's own) The stage select screen picks the lobby's rotation: a click on a card ticks its stage's layout on
-/// show and a second unticks it, the Random card ticks every stage and then none, Accept counts the picks and sends
-/// them to the lobby.
+/// show and a second unticks it, the Random card ticks every stage and then none, Confirm sends the picks to the
+/// lobby.
 #[test]
 fn the_stage_select_screen_ticks_the_lobbys_rotation() {
     let Some(mut l) = Lobby::new(env()) else { return };
@@ -628,28 +628,41 @@ fn the_stage_select_screen_ticks_the_lobbys_rotation() {
         .collect();
     assert!(want.iter().all(|(_, w)| w.time != TimePick::Default && w.sky != SkyPick::Default), "{want:?}");
     let _ = l.maps_sent();
-    l.key("Escape");
+    l.key("V");
     l.frames(10, &[]);
-    assert!(!l.up("mapSelector"), "Back closes the screen");
+    assert!(!l.up("mapSelector"), "Confirm closes the screen");
     assert_eq!(l.maps_sent(), [want], "the picks to the lobby, each with its stage's weather");
 }
 
-/// (the port's own) The stage select screen's Back with nothing ticked: the rotation stays as it was, nothing sent to
-/// the lobby (with picks Back sends them: `the_stage_select_screen_ticks_the_lobbys_rotation`).
+/// (the port's own) The stage select screen's Back keeps the lobby's rotation, stages ticked or none: nothing is sent
+/// and the screen opens again on the lobby's maps. Confirm with nothing ticked does nothing.
 #[test]
-fn escape_with_nothing_ticked_keeps_the_rotation() {
+fn back_keeps_the_rotation() {
     let Some(mut l) = Lobby::new(env()) else { return };
     let b = l.find("customGame", "SelectMapsButton");
     l.click(b);
     l.frames(30, &[]);
     let _ = l.maps_sent();
+    let kept = l.ticked();
+    l.click_card(0);
+    assert!(l.ticked().len() > kept.len(), "Random ticks every stage");
+    l.key("Escape");
+    l.frames(10, &[]);
+    assert!(!l.up("mapSelector"), "Back closes the screen");
+    assert!(l.maps_sent().is_empty(), "and sends nothing");
+    l.click(b);
+    l.frames(30, &[]);
+    assert_eq!(l.ticked(), kept, "the lobby's maps as they were");
     // Select All, then Clear All
     l.key("F");
     l.key("F");
     assert!(l.ticked().is_empty(), "nothing ticked");
+    l.key("V");
+    l.frames(10, &[]);
+    assert!(l.up("mapSelector"), "Confirm with nothing ticked: the screen stays");
     l.key("Escape");
     l.frames(10, &[]);
-    assert!(!l.up("mapSelector"), "Escape closes the screen");
+    assert!(!l.up("mapSelector"), "Back closes the screen");
     assert!(l.maps_sent().is_empty(), "and sends nothing");
 }
 

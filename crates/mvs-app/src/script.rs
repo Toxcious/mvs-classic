@@ -26,7 +26,7 @@
 //! shown, its move, press and release one a frame; `widgets` (args [text]) logs every shown widget whose path holds
 //! the text, with its centre and a TextBlock's text; `joinCode` (args [code]) is the join box's GO with that code;
 //! `lobby` logs the custom game's lobby as its Start button sees it (leader, teams, ready list, blockers);
-//! `stageSelect` (args ["multi"] for a rotation, ["start"] for one a match starts from) opens the stage select
+//! `stageSelect` (args ["multi"] for a rotation, ["start"] or ["confirm"] for one with that button) opens the stage select
 //! screen on the offline maps. Online, each exe's `--data` needs a player name (settings.json profile.name: without
 //! one the session sends no hello and the host core takes no lobby request), and the lobby opens as Versus, which
 //! starts two humans as a 1v1. A dev config's run logs the net service's own lines (`mvs: net:`). A scripted run

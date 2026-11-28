@@ -557,6 +557,8 @@ pub const BACK_WORD: &str = "Back";
 pub const TOGGLE_WORD: &str = "Toggle";
 /// The button that starts a match from the ticked stages (Local Play).
 pub const START_WORD: &str = "Start";
+/// The button that gives the ticked stages to a custom game's lobby.
+pub const CONFIRM_WORD: &str = "Confirm";
 /// The Random card's line: a stage drawn at the pick, or (a rotation) every stage ticked.
 pub const RANDOM_META: &str = "Any stage, drawn at the pick";
 pub const RANDOM_META_MULTI: &str = "Tick every stage";

@@ -61,9 +61,10 @@ pub struct StageSpec {
     pub closed: Vec<String>,
     /// Several maps are picked (a rotation), given back when the screen closes.
     pub multi: bool,
-    /// A rotation a match starts from: Start gives the picks back and Back cancels, picks or none.
-    pub start: bool,
-    /// The screen stays up after a pick or a Start: the opener dismisses it.
+    /// A rotation's accept button, by its word (Start, Confirm): it gives the picks back and Back cancels, picks
+    /// or none. None: Back gives the ticked maps back.
+    pub accept: Option<&'static str>,
+    /// The screen stays up after a pick or an accept: the opener dismisses it.
     pub stay_open: bool,
     /// The line beside the title: the match's rules.
     pub rules: String,
@@ -196,7 +197,7 @@ impl StageSelect {
             x.h_align = crate::slate::HAlign::Fill;
             x.v_align = crate::slate::VAlign::Fill;
         }
-        let ui = tree::build(cx, content, &textures, tabs, spec.multi, spec.multi && spec.start);
+        let ui = tree::build(cx, content, &textures, tabs, spec.multi, spec.accept.filter(|_| spec.multi));
         let me = cx.w;
         MenuView::add_child(cx, self.root, content, None);
         for (k, c) in ui.cards.iter().enumerate() {
@@ -417,9 +418,9 @@ impl StageSelect {
     }
 
     /// Back: the screen closes; a rotation's picks are given back (none ticked: the rotation stays as it was, a
-    /// cancel). Where Start gives them back, Back is a cancel with picks too.
+    /// cancel). Where the accept button gives them back, Back is a cancel with picks too.
     fn back(&mut self, cx: &mut Cx<'_>) {
-        let picks = if self.spec.start { Vec::new() } else { self.picks(cx) };
+        let picks = if self.spec.accept.is_some() { Vec::new() } else { self.picks(cx) };
         if picks.is_empty() {
             self.dismiss(cx, true);
             return;
@@ -428,9 +429,9 @@ impl StageSelect {
         self.dismiss(cx, false);
     }
 
-    /// Start: the ticked maps given back to the opener, which starts its match (none ticked: nothing).
+    /// The accept button (Start, Confirm): the ticked maps given back to the opener (none ticked: nothing).
     fn start(&mut self, cx: &mut Cx<'_>) {
-        if !self.spec.start || cx.view.manager.is_transitioning() {
+        if self.spec.accept.is_none() || cx.view.manager.is_transitioning() {
             return;
         }
         let picks = self.picks(cx);
@@ -573,7 +574,7 @@ impl StageSelect {
         let key = if b.all_picked() { CLEAR_ALL_KEY } else { SELECT_ALL_KEY };
         let all = cx.view.text.get("", key).unwrap_or_default().to_string();
         cx.view.tree_mut().widget_mut(ui.select_all_text).text = all;
-        // Start, dim until a stage is picked
+        // the accept button, dim until a stage is picked
         let any = !b.picks().is_empty();
         set_interactable(cx, ui.start, any);
         if let Some(spot) = cx.view.tree().widget(ui.start).parent {
@@ -661,7 +662,7 @@ pub struct StageInteractors {
     pub back: WidgetId,
     /// A rotation's Select All button.
     pub select_all: WidgetId,
-    /// The Start button of a rotation a match starts from.
+    /// A rotation's accept button (Start, Confirm).
     pub start: WidgetId,
 }
 

@@ -498,15 +498,15 @@ fn pick_row(
 }
 
 /// The screen's widgets on its root `root` for `cards` cards (the Random card first) of the textures `textures`
-/// and a place of at most `tabs` layouts; `multi`: the picks tick (Toggle and Select All show); `start`: a match
-/// starts from the picks (the Start button shows).
+/// and a place of at most `tabs` layouts; `multi`: the picks tick (Toggle and Select All show); `accept`: the
+/// word of the button that gives the picks back (Start, Confirm), shown with one.
 pub fn build(
     cx: &mut Cx<'_>,
     root: WidgetId,
     textures: &[(String, [f64; 2])],
     tabs: usize,
     multi: bool,
-    start: bool,
+    accept: Option<&str>,
 ) -> Ui {
     let mut glyphs = Vec::new();
     // the backdrop: the night (under the live stage until it is drawn), then the shades over it
@@ -813,8 +813,10 @@ pub fn build(
         cx.view.tree_mut().widget_mut(spot).vis = Vis::Collapsed;
     }
     let (start_button, _) =
-        button(cx, hint_right, ("V", "Gamepad_Special_Right"), words::START_WORD, true, &mut glyphs);
-    if !start && let Some(spot) = cx.view.tree().widget(start_button).parent {
+        button(cx, hint_right, ("V", "Gamepad_Special_Right"), accept.unwrap_or_default(), true, &mut glyphs);
+    if accept.is_none()
+        && let Some(spot) = cx.view.tree().widget(start_button).parent
+    {
         cx.view.tree_mut().widget_mut(spot).vis = Vis::Collapsed;
     }
     add(cx, root, hint_right);

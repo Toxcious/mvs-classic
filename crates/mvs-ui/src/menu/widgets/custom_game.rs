@@ -2382,7 +2382,8 @@ impl CustomGame {
     /// SelectMapsButton OnClick @15203: the map picker in its multi select mode, over the maps of the three custom
     /// rotations; the rotation of the lobby's style says which are available while connected (the port's rule is
     /// the Lab's: the maps it has a stage for). Accept -> SetMaps; the echo redraws the grid.
-    /// Deviation: the port's stage select screen stands in for UI_LAB_MapSelector, the picked stage drawn behind it.
+    /// Deviation: the port's stage select screen stands in for UI_LAB_MapSelector, the picked stage drawn behind it;
+    /// its Confirm button is the build's Accept and its Back the build's cancel.
     fn select_maps(&mut self, cx: &mut Cx<'_>) {
         let maps = cx.view.soft_maps(&LOBBY_MAP_ROTATIONS);
         let spec = StageSpec {
@@ -2390,6 +2391,7 @@ impl CustomGame {
             picked: self.cached_selected_maps.clone(),
             multi: true,
             rules: self.rules_line(),
+            accept: Some(custom_text::CONFIRM_WORD),
             backdrop: true,
             weather: true,
             ..StageSpec::default()
