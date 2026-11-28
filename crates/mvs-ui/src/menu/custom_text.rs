@@ -555,6 +555,8 @@ pub const PICK_WORD: &str = "Pick";
 pub const BACK_WORD: &str = "Back";
 /// A rotation's hint: a card ticked or unticked.
 pub const TOGGLE_WORD: &str = "Toggle";
+/// The button that starts a match from the ticked stages (Local Play).
+pub const START_WORD: &str = "Start";
 /// The Random card's line: a stage drawn at the pick, or (a rotation) every stage ticked.
 pub const RANDOM_META: &str = "Any stage, drawn at the pick";
 pub const RANDOM_META_MULTI: &str = "Tick every stage";

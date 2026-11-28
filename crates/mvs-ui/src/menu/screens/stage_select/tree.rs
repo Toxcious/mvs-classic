@@ -1,6 +1,6 @@
 //! (the port's own) The stage select screen's widgets, made in code on the screen's root canvas: the night under the
 //! live stage and the shades over it, the top bar with the time and weather rows, the stage's name block with its
-//! layout tiles, the strip of cards and the hints with a rotation's Select All and Save buttons.
+//! layout tiles, the strip of cards and the hints with a rotation's Select All and Start buttons.
 //! Where each sits and how it moves is `motion.rs`'s, each frame.
 
 use mvs_protocol::weather::{SkyPick, TimePick};
@@ -155,6 +155,8 @@ pub struct Ui {
     /// A rotation's Select All button (Clear All once every stage is picked) and its word.
     pub select_all: WidgetId,
     pub select_all_text: WidgetId,
+    /// The Start button of a rotation a match starts from.
+    pub start: WidgetId,
     pub glyphs: Vec<Glyph>,
     /// The layout key's glyph, dimmer on a stage of one layout.
     pub layout_hint: WidgetId,
@@ -496,8 +498,16 @@ fn pick_row(
 }
 
 /// The screen's widgets on its root `root` for `cards` cards (the Random card first) of the textures `textures`
-/// and a place of at most `tabs` layouts; `multi`: the picks tick (the Accept hint shows).
-pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], tabs: usize, multi: bool) -> Ui {
+/// and a place of at most `tabs` layouts; `multi`: the picks tick (Toggle and Select All show); `start`: a match
+/// starts from the picks (the Start button shows).
+pub fn build(
+    cx: &mut Cx<'_>,
+    root: WidgetId,
+    textures: &[(String, [f64; 2])],
+    tabs: usize,
+    multi: bool,
+    start: bool,
+) -> Ui {
     let mut glyphs = Vec::new();
     // the backdrop: the night (under the live stage until it is drawn), then the shades over it
     let base = flat(cx, "Night", [1.0, 1.0], col(NIGHT));
@@ -785,7 +795,7 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
     }
 
     // the hints: stage, time and weather, layout on the left; on the right one pick's Pick and Back, a rotation's
-    // Toggle, Select All and Back (which keeps its picks)
+    // Toggle, Select All and Back (which keeps its picks), or Back (a cancel) and the Start button
     let hints = panel(cx, "HorizontalBox", "Hints");
     on_canvas(cx, hints, [0.0, 1.0], [0.0, 1.0], [3.0 * HINT, -0.95 * HINT]);
     hint(cx, hints, &[("A", "Gamepad_DPad_Left"), ("D", "Gamepad_DPad_Right")], words::STAGE_WORD, &mut glyphs);
@@ -800,6 +810,11 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
     let (select_all, select_all_text) = button(cx, hint_right, ("F", "Gamepad_Special_Left"), "", false, &mut glyphs);
     hint(cx, hint_right, &[("Escape", "Gamepad_FaceButton_Right")], words::BACK_WORD, &mut glyphs);
     if !multi && let Some(spot) = cx.view.tree().widget(select_all).parent {
+        cx.view.tree_mut().widget_mut(spot).vis = Vis::Collapsed;
+    }
+    let (start_button, _) =
+        button(cx, hint_right, ("V", "Gamepad_Special_Right"), words::START_WORD, true, &mut glyphs);
+    if !start && let Some(spot) = cx.view.tree().widget(start_button).parent {
         cx.view.tree_mut().widget_mut(spot).vis = Vis::Collapsed;
     }
     add(cx, root, hint_right);
@@ -832,6 +847,7 @@ pub fn build(cx: &mut Cx<'_>, root: WidgetId, textures: &[(String, [f64; 2])], t
         hint_right,
         select_all,
         select_all_text,
+        start: start_button,
         glyphs,
         layout_hint,
         banner,

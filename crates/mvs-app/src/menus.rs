@@ -1262,12 +1262,13 @@ fn run_do(
             screen.with_cx(run, |cx| Manager::show_modal(cx, &cls, &id, &instructions, ""));
         }
         // (the port's own, dev) the stage select screen over the menus on the offline maps, its live backdrop drawn;
-        // args ["multi"]: a rotation's toggles and Save
+        // args ["multi"]: a rotation's toggles; ["start"]: a rotation a match starts from, with its Start button
         "stageSelect" => screen.with_cx(run, |cx| {
             use mvs_ui::menu::screens::stage_select::{self, StageSpec};
             let maps = cx.view.offline_maps().to_vec();
-            let multi = s(0) == "multi";
-            stage_select::open(cx, StageSpec { maps, multi, backdrop: true, ..StageSpec::default() });
+            let start = s(0) == "start";
+            let multi = start || s(0) == "multi";
+            stage_select::open(cx, StageSpec { maps, multi, start, backdrop: true, ..StageSpec::default() });
         }),
         "dismissModal" => {
             let id = args.as_str().unwrap_or_default().to_owned();

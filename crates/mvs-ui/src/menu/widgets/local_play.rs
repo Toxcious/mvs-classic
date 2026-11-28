@@ -1643,7 +1643,8 @@ impl LocalPlay {
     /// MapSlugsToData(Maps, Get-LocalPlay-Maps), {2,4,4,0}[style], true, true) @724: the saved maps selected, the
     /// player count label, multi select, no dismiss at Accept (LabMapSelector.init); then MultiSelectedEvent ->
     /// OnMapsSelected @865, CanceledEvent -> OnMapSelectionCanceled @929.
-    /// Deviation: the port's stage select screen stands in for UI_LAB_MapSelector, the picked stage drawn behind it.
+    /// Deviation: the port's stage select screen stands in for UI_LAB_MapSelector, the picked stage drawn behind it;
+    /// its Start button is the build's Accept and its Back the build's cancel.
     fn show_map_selector(&mut self, cx: &mut Cx<'_>) {
         let style = usize::from(style_of(cx)).min(3);
         let soft: Vec<String> = cx.view.offline_maps_local().to_vec();
@@ -1655,6 +1656,7 @@ impl LocalPlay {
             maps: soft,
             picked: selected,
             multi: true,
+            start: true,
             stay_open: true,
             rules: [custom_text::RULES_1V1, custom_text::RULES_2V2, custom_text::RULES_FFA, ""][style].to_string(),
             backdrop: true,
@@ -1671,6 +1673,11 @@ impl LocalPlay {
 
     /// OnMapSelectionCanceled @28636: the first Ready slot back to ConfirmReady (Set State(8)), the screen to 1
     fn on_map_selection_canceled(&mut self, cx: &mut Cx<'_>) {
+        // (the port's own: a Back in the moment between Start and the fade does not unready a slot of a match
+        // that is beginning)
+        if self.begin_pending {
+            return;
+        }
         if let Some(i) = (0..4).find(|i| self.shadow[*i].state == READY) {
             Self::slot_do(cx, i, |p, cx| p.set_state(cx, CONFIRM_READY, false));
         }

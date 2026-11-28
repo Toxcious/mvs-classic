@@ -59,9 +59,11 @@ pub struct StageSpec {
     pub picked: Vec<String>,
     /// The maps offered that cannot be picked (beside those the port has no stage for).
     pub closed: Vec<String>,
-    /// Several maps are picked (a rotation), given back by Accept.
+    /// Several maps are picked (a rotation), given back when the screen closes.
     pub multi: bool,
-    /// The screen stays up after a pick or an Accept: the opener dismisses it.
+    /// A rotation a match starts from: Start gives the picks back and Back cancels, picks or none.
+    pub start: bool,
+    /// The screen stays up after a pick or a Start: the opener dismisses it.
     pub stay_open: bool,
     /// The line beside the title: the match's rules.
     pub rules: String,
@@ -95,6 +97,7 @@ const H_RESET: u32 = 4;
 const H_KEY: u32 = 5;
 const H_SCROLL: u32 = 6;
 const H_BACK: u32 = 7;
+const H_START: u32 = 8;
 const H_NAV: u32 = 9;
 const H_POST_SHOW: u32 = 10;
 const H_SCROLL_H: u32 = 11;
@@ -142,7 +145,7 @@ impl StageSelect {
     }
 
     /// The widgets a test clicks: the cards' interactors (the Random card first), the time icons' then the weather
-    /// icons' (`TimePick::ALL`, `SkyPick::ALL`), the layout tiles', Back's and Select All's.
+    /// icons' (`TimePick::ALL`, `SkyPick::ALL`), the layout tiles', Back's, Select All's and Start's.
     pub fn interactors(&self) -> Option<StageInteractors> {
         let ui = self.ui.as_ref()?;
         Some(StageInteractors {
@@ -151,6 +154,7 @@ impl StageSelect {
             tabs: ui.tabs.iter().map(|t| t.interactor).collect(),
             back: ui.back,
             select_all: ui.select_all,
+            start: ui.start,
         })
     }
 
@@ -192,7 +196,7 @@ impl StageSelect {
             x.h_align = crate::slate::HAlign::Fill;
             x.v_align = crate::slate::VAlign::Fill;
         }
-        let ui = tree::build(cx, content, &textures, tabs, spec.multi);
+        let ui = tree::build(cx, content, &textures, tabs, spec.multi, spec.multi && spec.start);
         let me = cx.w;
         MenuView::add_child(cx, self.root, content, None);
         for (k, c) in ui.cards.iter().enumerate() {
@@ -218,6 +222,7 @@ impl StageSelect {
         }
         bind(cx, ui.back, |s| &mut s.on_click, H_BACK);
         bind(cx, ui.select_all, |s| &mut s.on_click, H_SELECT_ALL);
+        bind(cx, ui.start, |s| &mut s.on_click, H_START);
         // (the screen covers the layers under it: the opener's and the menus' screens are neither drawn nor hit)
         cx.view.set_covering(me, true);
         self.motion = Some(Motion::new(ui.cards.len(), ui.cells.len()));
@@ -403,19 +408,40 @@ impl StageSelect {
         Some(StagePick { map: v.map.clone(), weather: self.weather_of(cx, &v.stage) })
     }
 
-    /// Back: the screen closes; a rotation's picks are given back (none ticked: the rotation stays as it was, a
-    /// cancel).
-    fn back(&mut self, cx: &mut Cx<'_>) {
-        let picks: Vec<StagePick> = match (&self.board, self.spec.multi) {
+    /// A rotation's ticked maps.
+    fn picks(&self, cx: &Cx<'_>) -> Vec<StagePick> {
+        match (&self.board, self.spec.multi) {
             (Some(b), true) => b.picks().iter().filter_map(|n| self.pick_of(cx, n)).collect(),
             _ => Vec::new(),
-        };
+        }
+    }
+
+    /// Back: the screen closes; a rotation's picks are given back (none ticked: the rotation stays as it was, a
+    /// cancel). Where Start gives them back, Back is a cancel with picks too.
+    fn back(&mut self, cx: &mut Cx<'_>) {
+        let picks = if self.spec.start { Vec::new() } else { self.picks(cx) };
         if picks.is_empty() {
             self.dismiss(cx, true);
             return;
         }
         cx.emit(self, |c| &c.accepted_event, &picks);
         self.dismiss(cx, false);
+    }
+
+    /// Start: the ticked maps given back to the opener, which starts its match (none ticked: nothing).
+    fn start(&mut self, cx: &mut Cx<'_>) {
+        if !self.spec.start || cx.view.manager.is_transitioning() {
+            return;
+        }
+        let picks = self.picks(cx);
+        if picks.is_empty() {
+            return;
+        }
+        cx.post("ui_menu_confirm");
+        cx.emit(self, |c| &c.accepted_event, &picks);
+        if !self.spec.stay_open {
+            self.dismiss(cx, false);
+        }
     }
 
     /// Select All, or Clear All once every stage is picked (a rotation).
@@ -547,6 +573,12 @@ impl StageSelect {
         let key = if b.all_picked() { CLEAR_ALL_KEY } else { SELECT_ALL_KEY };
         let all = cx.view.text.get("", key).unwrap_or_default().to_string();
         cx.view.tree_mut().widget_mut(ui.select_all_text).text = all;
+        // Start, dim until a stage is picked
+        let any = !b.picks().is_empty();
+        set_interactable(cx, ui.start, any);
+        if let Some(spot) = cx.view.tree().widget(ui.start).parent {
+            cx.view.tree_mut().widget_mut(spot).opacity = if any { 1.0 } else { 0.45 };
+        }
         let layout_hint = if many { 1.0 } else { 0.35 };
         cx.view.tree_mut().widget_mut(ui.layout_hint).opacity = layout_hint;
         // the name block's entry
@@ -613,7 +645,7 @@ impl StageSelect {
         let mut list: Vec<WidgetId> = ui.cards.iter().map(|c| c.interactor).collect();
         list.extend(ui.cells.iter().map(|c| c.interactor));
         list.extend(ui.tabs.iter().map(|t| t.interactor));
-        list.extend([ui.back, ui.select_all]);
+        list.extend([ui.back, ui.select_all, ui.start]);
         batch_set_context(cx, &list, ctx);
         let me = cx.w;
         cx.view.manager.navigation_start.insert(ctx.to_string(), Handler { owner: me, id: H_NAV });
@@ -629,6 +661,8 @@ pub struct StageInteractors {
     pub back: WidgetId,
     /// A rotation's Select All button.
     pub select_all: WidgetId,
+    /// The Start button of a rotation a match starts from.
+    pub start: WidgetId,
 }
 
 impl Modal for StageSelect {
@@ -747,8 +781,10 @@ impl Controller for StageSelect {
             H_SELECT_ALL => self.select_all(cx),
             H_KEY => {
                 let Some((p, key)) = arg.downcast_ref::<(i32, String)>() else { return };
-                if key == "F" {
-                    return self.select_all(cx);
+                match key.as_str() {
+                    "F" => return self.select_all(cx),
+                    "V" | "Gamepad_Special_Right" => return self.start(cx),
+                    _ => {}
                 }
                 // a step from the mouse's mode: the manager's first key only lands the focus on the navigation's
                 // start, so the strip steps here and that start is the next card (no key spent on a card already
@@ -780,6 +816,7 @@ impl Controller for StageSelect {
                 }
             }
             H_BACK => self.back(cx),
+            H_START => self.start(cx),
             _ if (H_CARD_FOCUS..H_CARD_FOCUS + 0x100).contains(&id) => {
                 self.on_card_focus(cx, (id - H_CARD_FOCUS) as usize);
             }
