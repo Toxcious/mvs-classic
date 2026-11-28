@@ -90,6 +90,29 @@ pub fn dev_open_draft(w: &mut World) {
     }
 }
 
+/// (dev) The shop opened now with 120 gold in hand (`MVS_GAUNTLET_DRAFT=shop`), to look at it. A run it touched is no
+/// replay of its set-up: its recording is spoiled by the caller.
+pub fn dev_open_shop(w: &mut World) {
+    if let Some(r) = w.gauntlet.as_deref_mut() {
+        r.gold = r.gold.max(120);
+    }
+    gauntlet::shop::open(w);
+}
+
+/// (dev) `MVS_GAUNTLET_FROM=wave,level,gold`, read: where a run starts in place of wave 1 (`dev_start_at`); None
+/// when unset or not three whole numbers.
+pub fn dev_from() -> Option<(i32, i32, i32)> {
+    let v = std::env::var("MVS_GAUNTLET_FROM").ok()?;
+    let mut n = v.split(',').map(|p| p.trim().parse::<i32>().ok());
+    Some((n.next()??, n.next()??, n.next()??))
+}
+
+/// (dev) The run started at `(wave, level, gold)` before its first tick (`gauntlet::start_at`, as the trace matches'
+/// `gauntletFrom`). A run it touched is no replay of its set-up: its recording is spoiled by the caller.
+pub fn dev_start_at(w: &mut World, (wave, level, gold): (i32, i32, i32)) {
+    gauntlet::start_at(w, wave, level, gold);
+}
+
 /// Whether the World's set-up is a Gauntlet run's.
 pub fn is_gauntlet(world: &World) -> bool {
     matches!(world.setup.mode, Some(MatchMode::Gauntlet { .. }))

@@ -2213,6 +2213,16 @@ impl MatchLoop {
                 self.acc += dt * scale;
             }
             while self.acc >= STEP && self.phase == Phase::Playing && self.lab_effect.is_none() {
+                // (dev) `MVS_GAUNTLET_FROM=wave,level,gold`: a Gauntlet run started at a later wave, to look at it
+                if self.gauntlet.is_some()
+                    && self.world.flow.tick == 0
+                    && let Some(from) = crate::gauntlet::dev_from()
+                {
+                    crate::gauntlet::dev_start_at(&mut self.world, from);
+                    if let Some(r) = &mut self.recorder {
+                        r.spoil("MVS_GAUNTLET_FROM changed the run".to_owned());
+                    }
+                }
                 self.tick(sh)?;
                 self.acc -= STEP;
                 // (dev) `MVS_GAUNTLET_DRAFT`: a Gauntlet run's first draft opened at its tick 10, to look at it
@@ -2220,7 +2230,11 @@ impl MatchLoop {
                     && self.world.flow.tick == 10
                     && std::env::var_os("MVS_GAUNTLET_DRAFT").is_some()
                 {
-                    crate::gauntlet::dev_open_draft(&mut self.world);
+                    if std::env::var("MVS_GAUNTLET_DRAFT").is_ok_and(|v| v == "shop") {
+                        crate::gauntlet::dev_open_shop(&mut self.world);
+                    } else {
+                        crate::gauntlet::dev_open_draft(&mut self.world);
+                    }
                     if let Some(r) = &mut self.recorder {
                         r.spoil("MVS_GAUNTLET_DRAFT changed the run".to_owned());
                     }
