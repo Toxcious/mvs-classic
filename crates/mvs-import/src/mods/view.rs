@@ -207,7 +207,7 @@ pub fn part_of(g: &ModFile) -> &'static str {
         if low.contains("/ui/") || low.contains("portrait") { "portrait" } else { "textures" }
     } else if class(&["Material", "MaterialInstanceConstant", "MaterialFunction"]) {
         "materials"
-    } else if class(&["AkMediaAsset", "AkAudioEvent", "AkAudioBank", "SoundWave", "SoundCue"])
+    } else if class(&["AkMediaAsset", "AkLocalizedMediaAsset", "AkAudioEvent", "AkAudioBank", "SoundWave", "SoundCue"])
         || g.exts.iter().any(|e| e == ".bnk" || e == ".wem")
     {
         "sounds"
@@ -221,5 +221,26 @@ pub fn part_of(g: &ModFile) -> &'static str {
         "fonts"
     } else {
         "other"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(class: &str, ext: &str) -> ModFile {
+        ModFile {
+            base: "a/b".into(),
+            path: "/Game/A/B".into(),
+            classes: vec![format!("/Script/AkAudio.{class}")],
+            exts: vec![ext.into()],
+            gameplay: false,
+        }
+    }
+
+    #[test]
+    fn a_vo_mods_localized_media_is_listed_with_the_sounds() {
+        assert_eq!(part_of(&file("AkLocalizedMediaAsset", ".ubulk")), "sounds");
+        assert_eq!(part_of(&file("AkMediaAsset", ".uasset")), "sounds");
     }
 }
