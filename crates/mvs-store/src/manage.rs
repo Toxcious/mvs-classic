@@ -19,7 +19,8 @@ pub const MANIFEST: &str = "store.json";
 pub const LOCK: &str = "import.lock";
 
 /// Whether a file name in a store folder is one of the store's own layout besides the manifest and the lock: packs
-/// and catalogs (and their temp files while written), the manifest's temp file and a dead run's lock (`STORE_FILE`).
+/// and catalogs (and their temp files while written), a pack's dependency file (`<pack>.deps`: what each entry's
+/// build read, for the mod layer), the manifest's temp file and a dead run's lock (`STORE_FILE`).
 pub fn is_layout_file(name: &str) -> bool {
     let lower_alnum = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase());
     let name_run = |s: &str, ext: &str, head: &dyn Fn(&str) -> bool| -> bool {
@@ -37,7 +38,11 @@ pub fn is_layout_file(name: &str) -> bool {
                 && v.bytes().all(|c| c.is_ascii_digit())
         })
     };
-    if name_run(name, ".pack", &pack) || name_run(name, ".json", &|h| h == "catalog") || name == "store.json.tmp" {
+    if name_run(name, ".pack", &pack)
+        || name_run(name, ".pack.deps", &pack)
+        || name_run(name, ".json", &|h| h == "catalog")
+        || name == "store.json.tmp"
+    {
         return true;
     }
     // import.lock.<hex>.dead
@@ -122,6 +127,8 @@ pub fn clean_store(dir: &Path, m: Option<&Manifest>, writing: &dyn Fn(&str) -> b
         keep.extend(m.catalog.as_deref());
         keep.extend(m.kinds.values().map(|k| k.file.as_str()));
     }
+    let deps: Vec<String> = m.iter().flat_map(|m| m.kinds.values()).map(|k| deps_file(&k.file)).collect();
+    keep.extend(deps.iter().map(String::as_str));
     let mut removed = Vec::new();
     let Ok(names) = std::fs::read_dir(dir) else { return Ok(removed) };
     for e in names.flatten() {
@@ -138,6 +145,11 @@ pub fn clean_store(dir: &Path, m: Option<&Manifest>, writing: &dyn Fn(&str) -> b
     }
     removed.sort();
     Ok(removed)
+}
+
+/// The dependency file of a pack file's name: `<pack>.deps`.
+pub fn deps_file(pack: &str) -> String {
+    format!("{pack}.deps")
 }
 
 /// Whether a file is a finished pack: its head and footer are there, the footer naming the index right before it
@@ -266,6 +278,8 @@ mod tests {
         for n in [
             "texture@2-mvw30m9z141e98.pack",
             "texture@2-mvw30m9z141e98.pack.tmp",
+            "texture@2-mvw30m9z141e98.pack.deps",
+            "texture@2-mvw30m9z141e98.pack.deps.tmp",
             "catalog-mvw30m9z141e98.json",
             "catalog-abc.json.tmp",
             "store.json.tmp",
@@ -341,8 +355,12 @@ mod tests {
         std::fs::write(dir.join("skeleton@1-old.pack"), b"x").unwrap();
         std::fs::write(dir.join("mesh@2-r2.pack.tmp"), b"x").unwrap();
         std::fs::write(dir.join("notes.txt"), b"x").unwrap();
+        std::fs::write(dir.join("skeleton@1-r1.pack.deps"), b"x").unwrap();
+        std::fs::write(dir.join("skeleton@1-old.pack.deps"), b"x").unwrap();
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
         let removed = clean_store(&dir, Some(&m), &|n| n == "mesh@2-r2.pack.tmp").unwrap();
-        assert_eq!(removed, ["skeleton@1-old.pack"]);
+        assert_eq!(removed, ["skeleton@1-old.pack", "skeleton@1-old.pack.deps"]);
+        assert!(dir.join("skeleton@1-r1.pack.deps").is_file() && dir.join("mods").is_dir());
         assert!(dir.join("notes.txt").is_file() && dir.join("skeleton@1-r1.pack").is_file());
 
         std::fs::write(dir.join(MANIFEST), b"{\"format\": 1}").unwrap();

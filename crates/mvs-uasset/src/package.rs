@@ -583,6 +583,16 @@ impl Resolved {
     }
 }
 
+/// A resolved import's package noted as read (a resolution the cache held reads no file).
+fn note_resolved(r: &Option<Resolved>) {
+    if !mvs_pak::deps::recording() {
+        return;
+    }
+    if let Some(Resolved::Export { pkg, .. } | Resolved::Package(pkg)) = r {
+        mvs_pak::deps::note_base(&pkg.path);
+    }
+}
+
 /// What the cache holds of one package: its resolved imports and its objects, each set once.
 struct Held {
     pkg: Arc<Package>,
@@ -703,8 +713,9 @@ impl PackageCache {
 
     /// The package at a pak path without extension (`MultiVersus/Content/A/B`, looked up without regard to case;
     /// its .uasset or .umap), `None` when the paks hold none. A package that is there and does not parse is an
-    /// error, to every asker.
+    /// error, to every asker. Noted as a read of the package ([`mvs_pak::deps`]), held or not.
     pub fn get(&self, pak_path: &str) -> Result<Option<Arc<Package>>> {
+        mvs_pak::deps::note_base(pak_path);
         let slot = self.slot(pak_path.to_lowercase());
         let r = slot.cell.get_or_init(|| self.load(pak_path));
         match r {
@@ -766,7 +777,8 @@ impl PackageCache {
 
     /// CUE4Parse's ResolvePackageIndex on a legacy package: an export of `pkg`, or an import resolved through the
     /// package it names (the export there of its name and outer path), else the import itself. Errors: a package an
-    /// import names that is there and does not parse.
+    /// import names that is there and does not parse. An import resolved to another package notes that package as
+    /// read ([`mvs_pak::deps`]), also when the cache held the resolution.
     pub fn try_resolve(&self, pkg: &Arc<Package>, index: i32) -> Result<Option<Resolved>> {
         if index > 0 {
             return Ok(pkg.export_at(index).map(|i| Resolved::Export { pkg: pkg.clone(), index: i }));
@@ -774,6 +786,7 @@ impl PackageCache {
         let Some(i) = pkg.import_at(index) else { return Ok(None) };
         let held = self.held_of(pkg);
         if let Some(r) = held.as_ref().and_then(|h| h.imports[i].get()) {
+            note_resolved(r);
             return Ok(r.clone());
         }
         let r = self.resolve_import(pkg, i)?;
@@ -836,6 +849,7 @@ impl PackageCache {
     /// Export `index` of `pkg`, read once (`objects::deserialize_object`). A read that failed is an object with
     /// what it read and its issues listed (CUE4Parse keeps what it read).
     pub fn object(&self, pkg: &Arc<Package>, index: usize) -> Arc<UObj> {
+        mvs_pak::deps::note_base(&pkg.path);
         assert!(
             index < pkg.exports.len(),
             "{}: export {index} past the export table ({})",

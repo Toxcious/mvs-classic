@@ -99,6 +99,26 @@ pub fn display_name(file: &str) -> String {
     stem.to_string()
 }
 
+/// A file's size and SHA-256 (lower-case hex), read in chunks: what the mod layer's manifest keeps of a mod pak.
+pub fn hash_file(path: &Path) -> std::io::Result<(u64, String)> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut n = 0u64;
+    loop {
+        let got = f.read(&mut buf)?;
+        if got == 0 {
+            break;
+        }
+        h.update(&buf[..got]);
+        n += got as u64;
+    }
+    let hex: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Ok((n, hex))
+}
+
 /// What the last mod import made of the mods, written beside the mod layer (`<store>/mods/report.json`) by the
 /// import and read by the launcher's Mods page.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +195,15 @@ mod tests {
         std::fs::write(&path, r#"{"mods":[{"file":"x.pak"}]}"#).unwrap();
         let l = ModList::load(&path);
         assert!(l.use_mods && l.mods == vec![ModEntry { file: "x.pak".into(), on: true }]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn hashes_a_file() {
+        let d = tmp("hash");
+        std::fs::write(d.join("a.pak"), b"abc").unwrap();
+        let (n, h) = hash_file(&d.join("a.pak")).unwrap();
+        assert_eq!((n, h.as_str()), (3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
         std::fs::remove_dir_all(&d).unwrap();
     }
 

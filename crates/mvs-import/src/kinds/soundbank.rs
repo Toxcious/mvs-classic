@@ -111,7 +111,15 @@ fn event_paths(cx: &Cx<'_>) -> Result<Vec<String>, KindError> {
     cx.shared
         .get_or_init(|| {
             let all = cx.catalog.paths_of(&[AK_EVENT]);
-            let ok: Result<Vec<bool>, KindError> = all.par_iter().map(|p| has_bank(cx, p)).collect();
+            // (each event's reads recorded on the thread that reads it and passed on: the list is a shared value)
+            let got: Vec<_> = all.par_iter().map(|p| mvs_pak::deps::record(|| has_bank(cx, p))).collect();
+            let ok: Result<Vec<bool>, KindError> = got
+                .into_iter()
+                .map(|(r, reads)| {
+                    mvs_pak::deps::add(&reads);
+                    r
+                })
+                .collect();
             EventPaths(ok.map(|ok| all.into_iter().zip(ok).filter(|(_, ok)| *ok).map(|(p, _)| p).collect()))
         })
         .0

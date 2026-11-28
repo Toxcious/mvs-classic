@@ -7,6 +7,7 @@ use std::any::{Any, TypeId};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use indexmap::IndexMap;
+use mvs_pak::deps::{self, Reads};
 use mvs_pak::paths::split_object_path;
 use mvs_pak::{BuildPaths, PakSet};
 use mvs_uasset::typed::ObjectError;
@@ -108,28 +109,38 @@ pub struct Progress<'a> {
 /// What one run of the import shares between its kinds and threads, built once on first ask by the first that
 /// needs it: the material scan the shadermap and shader kinds' lists share, the global shader cache, the animation
 /// kind's bone counts per skeleton. Keyed by the value's type (each kind's own type, in its own file), so a kind adds
-/// one without touching this file. A second asker of the same type waits for the first's.
+/// one without touching this file. A second asker of the same type waits for the first's. What making a value read
+/// is kept with it and passed on to each taker's recording (`mvs_pak::deps`: an entry built from a shared value
+/// depends on what that value read).
 #[derive(Default)]
 pub struct Shared {
     slots: Mutex<IndexMap<TypeId, Arc<Slot>>>,
 }
 
-/// One shared value, made once.
-type Slot = OnceLock<Arc<dyn Any + Send + Sync>>;
+/// One shared value, made once, with what its making read.
+type Slot = OnceLock<(Arc<dyn Any + Send + Sync>, Reads)>;
 
 impl Shared {
     /// The run's one value of type `T`, made by `init` on the first ask.
     pub fn get_or_init<T: Any + Send + Sync>(&self, init: impl FnOnce() -> T) -> Arc<T> {
         let slot = self.slots.lock().unwrap_or_else(|e| e.into_inner()).entry(TypeId::of::<T>()).or_default().clone();
-        let v = slot.get_or_init(|| Arc::new(init())).clone();
-        v.downcast::<T>().unwrap_or_else(|_| unreachable!("a slot holds its own type"))
+        let (v, reads) = slot.get_or_init(|| {
+            let (v, reads) = deps::record(init);
+            (Arc::new(v) as Arc<dyn Any + Send + Sync>, reads)
+        });
+        deps::add(reads);
+        v.clone().downcast::<T>().unwrap_or_else(|_| unreachable!("a slot holds its own type"))
     }
 }
 
 /// One value per key made once in a run, a failure kept as the value (the per-path memos of the helpers several
 /// kinds call: a mesh's header, a particle system read whole). A helper holds it in a type of its own in
-/// [`Shared`] (`struct Headers(Memo<..>)`); a second asker of a key waits for the first's.
-pub struct Memo<V>(Mutex<IndexMap<String, Arc<OnceLock<V>>>>);
+/// [`Shared`] (`struct Headers(Memo<..>)`); a second asker of a key waits for the first's. What making a key's
+/// value read is passed on to each taker, as [`Shared`]'s.
+pub struct Memo<V>(Mutex<IndexMap<String, MemoSlot<V>>>);
+
+/// One key of a [`Memo`]: its value, set once, and what making it read.
+type MemoSlot<V> = Arc<OnceLock<(V, Reads)>>;
 
 impl<V> Default for Memo<V> {
     fn default() -> Memo<V> {
@@ -141,7 +152,9 @@ impl<V: Clone> Memo<V> {
     /// The value of `key`, made by `make` on the first ask.
     pub fn get(&self, key: &str, make: impl FnOnce() -> V) -> V {
         let slot = self.0.lock().unwrap_or_else(|e| e.into_inner()).entry(key.to_owned()).or_default().clone();
-        slot.get_or_init(make).clone()
+        let (v, reads) = slot.get_or_init(|| deps::record(make));
+        deps::add(reads);
+        v.clone()
     }
 }
 
@@ -210,6 +223,14 @@ pub fn export_index_of(pkg: &Package, path: &str) -> Option<usize> {
     found
 }
 
+/// Which pak set a kind reads: the beta's alone (what the sim reads: `gamedata`), or the beta's with the player's mods
+/// over it (every kind that draws, sounds or names: its entries may go in the mod layer, `crate::mods`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Sim,
+    Look,
+}
+
 /// One kind of the store built from the paks.
 pub trait Kind: Sync {
     /// Its id: the store's kind name and the pack's (`texture`).
@@ -240,6 +261,11 @@ pub trait Kind: Sync {
     fn stored(&self) -> bool {
         true
     }
+
+    /// Its side: [`Side::Look`] unless the sim reads it.
+    fn side(&self) -> Side {
+        Side::Look
+    }
 }
 
 /// A list or build stub: the error its kind gives until its track ports it.
@@ -269,6 +295,38 @@ mod tests {
         assert_eq!(m.get("a", || Ok(2)).unwrap(), 1);
         assert!(matches!(m.get("b", || Err(KindError::NotFound("b".into()))), Err(KindError::NotFound(_))));
         assert!(m.get("b", || Ok(3)).is_err());
+    }
+
+    #[test]
+    fn shared_and_memo_pass_their_reads_on() {
+        #[derive(Default)]
+        struct Heads(Memo<u32>);
+        struct Scan(u32);
+        let s = Shared::default();
+        let keys = |r: &Reads| r.iter().map(str::to_owned).collect::<Vec<_>>();
+        // the first taker makes them; the second reads nothing itself, and still gets what they read
+        for _ in 0..2 {
+            let ((), r) = deps::record(|| {
+                let v = s.get_or_init(|| {
+                    deps::note_file("Game/Scan.uasset");
+                    Scan(1)
+                });
+                let h = s.get_or_init(Heads::default).0.get("a", || {
+                    deps::note_base("Game/A");
+                    2
+                });
+                assert_eq!((v.0, h), (1, 2));
+            });
+            assert_eq!(keys(&r), ["game/a", "game/scan"]);
+        }
+        // made outside any recording (a list), taken by a build: passed on all the same
+        let m = Memo::<u32>::default();
+        m.get("b", || {
+            deps::note_base("Game/B");
+            3
+        });
+        let (_, r) = deps::record(|| m.get("b", || 4));
+        assert_eq!(keys(&r), ["game/b"]);
     }
 
     #[test]

@@ -245,14 +245,26 @@ fn read_scan(cx: &Cx<'_>) -> Result<MaterialScan, KindError> {
             candidates.push(join_object_path(p, &names));
         }
     }
-    let read: Vec<Result<Option<Vec<Sha1>>, KindError>> = candidates
+    // (each candidate's reads recorded on the thread that reads it and passed on: the scan is a shared value)
+    type Scanned = (Result<Option<Vec<Sha1>>, KindError>, mvs_pak::deps::Reads);
+    let read: Vec<Scanned> = candidates
         .par_iter()
         .map(|path| {
-            let r = with_material_maps(cx, path, |maps| {
-                Ok((!maps.is_empty())
-                    .then(|| maps.iter().flatten().flat_map(|m| m.map.code.shader_hashes.iter().copied()).collect()))
+            let r = mvs_pak::deps::record(|| {
+                with_material_maps(cx, path, |maps| {
+                    Ok((!maps.is_empty()).then(|| {
+                        maps.iter().flatten().flat_map(|m| m.map.code.shader_hashes.iter().copied()).collect()
+                    }))
+                })
             });
             cx.cache.trim();
+            r
+        })
+        .collect();
+    let read: Vec<Result<Option<Vec<Sha1>>, KindError>> = read
+        .into_iter()
+        .map(|(r, reads)| {
+            mvs_pak::deps::add(&reads);
             r
         })
         .collect();

@@ -22,9 +22,13 @@
 //! there, or its read failed in an earlier wave of this run) fails whole and keeps its record; the other kinds go on.
 //! Its record keeps the pack files it read (as named when its wave starts): it is stale once one of them is rebuilt, by
 //! this run or a later one (`mvs_store::manage::staleness`).
+//!
+//! Each entry of a look kind (`Kind::side`) is built under a recording of what it read (`mvs_pak::deps`), written
+//! beside its pack as the pack's dependency file (`crate::deps`): the mod import's input. The packs themselves are
+//! the same with or without it.
 
 pub mod memory;
-mod store_lock;
+pub(crate) mod store_lock;
 pub mod tasks;
 #[cfg(test)]
 mod tests;
@@ -37,6 +41,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime};
 
 use indexmap::IndexMap;
+use mvs_pak::deps::{self, Reads};
 use mvs_pak::{BuildPaths, PakSet, setup};
 use mvs_store::manage::{Asked, clean_store, rename_retry, staleness, write_synced};
 use mvs_store::writer::{PackWriter, encode_entry};
@@ -45,7 +50,7 @@ use mvs_uasset::PackageCache;
 use mvs_uasset::package::FileSource;
 
 use crate::catalog::{CATALOG_VERSION, Catalog, scan_catalog};
-use crate::kind::{Cx, Failure, Item, Kind, Phase, Progress, Shared};
+use crate::kind::{Cx, Failure, Item, Kind, Phase, Progress, Shared, Side};
 use crate::kinds::KINDS;
 use crate::reads::StoreReads;
 pub use memory::Budget;
@@ -164,7 +169,7 @@ pub fn clean(dir: &Path) -> Result<Vec<String>, ImportError> {
 }
 
 /// A run's name in its files: the time in base 36 and six hex digits.
-fn run_id() -> String {
+pub(crate) fn run_id() -> String {
     let t = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
     let mut ms = t.as_millis() as u64;
     let mut s = Vec::new();
@@ -178,8 +183,8 @@ fn run_id() -> String {
 }
 
 /// What the manifest holds next, and when it is written.
-struct Switch<'a> {
-    dir: &'a Path,
+pub(crate) struct Switch<'a> {
+    pub(crate) dir: &'a Path,
     state: Mutex<SwitchState>,
     /// This run's packs being written or written and not yet switched in: no switch removes them.
     writing: Mutex<Vec<String>>,
@@ -189,8 +194,21 @@ struct Switch<'a> {
 
 struct SwitchState {
     next: Manifest,
-    /// Another build's store: every piece waits for one switch at the end of the first wave.
+    /// Another build's store: every piece waits for one switch at the end of the first wave. The mod layer's run
+    /// stays deferred: it writes its own manifest at its end (`crate::mods`).
     deferred: bool,
+}
+
+impl<'a> Switch<'a> {
+    /// A switch that only gathers what it is told (`next`), never writing a manifest: the mod layer's.
+    pub(crate) fn gathering(dir: &'a Path, reads: &'a StoreReads, next: Manifest) -> Switch<'a> {
+        Switch { dir, reads, state: Mutex::new(SwitchState { next, deferred: true }), writing: Mutex::new(Vec::new()) }
+    }
+
+    /// What it was told so far.
+    pub(crate) fn next(&self) -> Manifest {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).next.clone()
+    }
 }
 
 impl Switch<'_> {
@@ -247,6 +265,14 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 struct CatalogFile {
     classes: Vec<String>,
     packages: Vec<(String, Vec<(String, u32)>)>,
+}
+
+/// The store's catalog file `file`.
+pub(crate) fn read_catalog(file: &Path) -> Result<Catalog, ImportError> {
+    let text = std::fs::read(file).map_err(|e| ImportError::Io(file.to_path_buf(), e))?;
+    let c: CatalogFile = serde_json::from_slice(&text)
+        .map_err(|e| ImportError::Store(StoreError::Format(file.to_path_buf(), format!("not a catalog: {e}"))))?;
+    Ok(Catalog { classes: c.classes, packages: c.packages })
 }
 
 /// [`import`] over the kinds of `registry` (the tests' kinds), the paks' mount table and the build id given.
@@ -391,12 +417,10 @@ pub fn import_kinds(
         c
     } else {
         let file = dir.join(live.and_then(|m| m.catalog.as_ref()).expect("a current catalog is named"));
-        let text = std::fs::read(&file).map_err(|e| ImportError::Io(file.clone(), e))?;
-        let c: CatalogFile = serde_json::from_slice(&text)
-            .map_err(|e| ImportError::Store(StoreError::Format(file.clone(), format!("not a catalog: {e}"))))?;
+        let c = read_catalog(&file)?;
         let n = c.packages.len() as u64;
         progress(Progress { phase: Phase::Catalog, kind: None, done: n, total: n, bytes: 0 });
-        Catalog { classes: c.classes, packages: c.packages }
+        c
     };
     summary.packages = catalog.packages.len();
     if cancelled() {
@@ -418,7 +442,8 @@ pub fn import_kinds(
             return Err(ImportError::Cancelled);
         }
         let ks: Vec<&dyn Kind> = stale.iter().zip(&wave).filter(|(_, x)| **x == w).map(|(k, _)| *k).collect();
-        let mut done = run_wave(&ks, &cx, &pool, &gate, &switch, &run, opts, &failed, &failures, progress)?;
+        let mut done =
+            run_wave(&ks, &cx, &pool, &gate, &switch, &run, opts, &failed, &failures, &Hooks::default(), progress)?;
         failed.extend(done.iter().filter(|k| matches!(k.status, KindStatus::Failed(_))).map(|k| k.kind.clone()));
         if cancelled() {
             return Err(ImportError::Cancelled);
@@ -469,11 +494,41 @@ pub fn import_kinds(
     Ok(summary)
 }
 
-/// An entry on its way to its kind's writer, or the kind's end (every item landed).
+/// An entry on its way to its kind's writer (with what its build read, for a look kind), or the kind's end (every
+/// item landed).
 enum Msg {
-    Entry { path: String, content_type: &'static str, data: Vec<u8>, codec: u8, size: u32 },
+    Entry {
+        path: String,
+        content_type: &'static str,
+        data: Vec<u8>,
+        codec: u8,
+        size: u32,
+        reads: Option<Reads>,
+    },
+    /// A look kind's item whose build failed: what it read, for the dependency file (a mod import rebuilds it only
+    /// when a mod reaches what it read).
+    Failed {
+        path: String,
+        reads: Reads,
+    },
     End,
 }
+
+/// Narrows a kind's list to the items the mod layer rebuilds.
+pub(crate) type Select<'a> = &'a (dyn Fn(&dyn Kind, Vec<Item>) -> Vec<Item> + Sync);
+
+/// What the mod layer's run changes of a wave (`crate::mods`); the plain import's is the default.
+#[derive(Default)]
+pub(crate) struct Hooks<'a> {
+    /// Applied to a kind's list after the filter; a kind left with none is not written (its summary `Current`, no
+    /// entries).
+    pub(crate) select: Option<Select<'a>>,
+    /// What each failed build read, by kind and path.
+    pub(crate) failed_reads: Option<&'a FailedReads>,
+}
+
+/// What each failed build of a run read: (kind, path, reads).
+pub(crate) type FailedReads = Mutex<Vec<(String, String, Reads)>>;
 
 /// One kind in its wave.
 struct KindRun<'k> {
@@ -501,7 +556,7 @@ impl KindRun<'_> {
 
 /// Lists, builds, writes and switches in one wave's kinds; their summaries.
 #[allow(clippy::too_many_arguments)]
-fn run_wave(
+pub(crate) fn run_wave(
     ks: &[&dyn Kind],
     cx: &Cx<'_>,
     pool: &rayon::ThreadPool,
@@ -511,6 +566,7 @@ fn run_wave(
     opts: &ImportOptions,
     failed: &[String],
     failures: &Mutex<Vec<Failure>>,
+    hooks: &Hooks<'_>,
     progress: &(dyn Fn(Progress<'_>) + Sync),
 ) -> Result<Vec<KindSummary>, ImportError> {
     let started = Instant::now();
@@ -562,6 +618,9 @@ fn run_wave(
                         if let Some(f) = &opts.filter {
                             l.retain(|i| i.path.starts_with(f.as_str()));
                         }
+                        if let Some(select) = hooks.select {
+                            l = select(*k, l);
+                        }
                         Ok(l)
                     }
                     Ok(Err(e)) => Err(format!("its list: {e}")),
@@ -575,6 +634,15 @@ fn run_wave(
     let mut runs: Vec<KindRun<'_>> = Vec::new();
     for (k, l) in ks.iter().zip(lists) {
         match l {
+            Ok(list) if list.is_empty() && hooks.select.is_some() => out.push(KindSummary {
+                kind: k.id().into(),
+                version: k.version(),
+                status: KindStatus::Current,
+                entries: 0,
+                bytes: 0,
+                failed: 0,
+                seconds: started.elapsed().as_secs_f64(),
+            }),
             Ok(list) => runs.push(KindRun {
                 kind: *k,
                 remaining: AtomicUsize::new(list.len()),
@@ -633,7 +701,26 @@ fn run_wave(
                     let id = kr.kind.id();
                     let item = &kr.list[i];
                     if !kr.dead.load(Ordering::Relaxed) {
-                        match catch_unwind(AssertUnwindSafe(|| kr.kind.build(cx, item))) {
+                        let build = || catch_unwind(AssertUnwindSafe(|| kr.kind.build(cx, item)));
+                        let (built, reads) = if kr.kind.side() == Side::Look {
+                            let (b, r) = deps::record(build);
+                            (b, Some(r))
+                        } else {
+                            (build(), None)
+                        };
+                        if !matches!(built, Ok(Ok(_)))
+                            && let Some(r) = &reads
+                        {
+                            if let Some(fr) = hooks.failed_reads {
+                                fr.lock().unwrap_or_else(|e| e.into_inner()).push((
+                                    id.to_string(),
+                                    item.path.clone(),
+                                    r.clone(),
+                                ));
+                            }
+                            let _ = senders[k].send(Msg::Failed { path: item.path.clone(), reads: r.clone() });
+                        }
+                        match built {
                             Ok(Ok(b)) => {
                                 let content_type = kr.kind.content_type(&b);
                                 match (encode_entry(&b, content_type), u32::try_from(b.len())) {
@@ -645,8 +732,14 @@ fn run_wave(
                                         let n = data.len() as u64;
                                         gate.take(n);
                                         kr.bytes.fetch_add(n, Ordering::Relaxed);
-                                        let msg =
-                                            Msg::Entry { path: item.path.clone(), content_type, data, codec, size };
+                                        let msg = Msg::Entry {
+                                            path: item.path.clone(),
+                                            content_type,
+                                            data,
+                                            codec,
+                                            size,
+                                            reads,
+                                        };
                                         // (a writer gone has failed, and says so)
                                         if senders[k].send(msg).is_err() {
                                             gate.give(n);
@@ -739,7 +832,13 @@ fn write_kind(
     let id = kr.kind.id();
     let name = format!("{id}@{}-{run}.pack", kr.kind.version());
     let tmp = format!("{name}.tmp");
+    let deps_name = mvs_store::manage::deps_file(&name);
+    let deps_tmp = format!("{deps_name}.tmp");
     switch.writing([&name, &tmp], true);
+    switch.writing([&deps_name, &deps_tmp], true);
+    // what each entry read, for the pack's dependency file (a look kind's), and each failed item
+    let mut entry_reads: Vec<(String, Reads)> = Vec::new();
+    let mut failed_reads: Vec<(String, Reads)> = Vec::new();
     let mut err: Option<String> = None;
     let mut writer = match PackWriter::create(&switch.dir.join(&name)) {
         Ok(w) => Some(w),
@@ -752,15 +851,19 @@ fn write_kind(
     let mut ended = false;
     for msg in rx.iter() {
         match msg {
-            Msg::Entry { path, content_type, data, codec, size } => {
+            Msg::Entry { path, content_type, data, codec, size, reads } => {
                 if let Some(w) = writer.as_mut()
                     && let Err(e) = w.add_stored(&path, content_type, &data, codec, size)
                 {
                     err = Some(format!("its pack: {e}"));
                     writer = None;
                 }
+                if let Some(r) = reads {
+                    entry_reads.push((path, r));
+                }
                 gate.give(data.len() as u64);
             }
+            Msg::Failed { path, reads } => failed_reads.push((path, reads)),
             Msg::End => {
                 ended = true;
                 break;
@@ -786,6 +889,10 @@ fn write_kind(
         }
         progress(Progress { phase: Phase::Write, kind: Some(id), done: 0, total: 1, bytes: 0 });
         let sum = w.finish().map_err(|e| format!("its pack: {e}"))?;
+        if kr.kind.side() == Side::Look {
+            crate::deps::write(&switch.dir.join(&deps_name), &entry_reads, &failed_reads)
+                .map_err(|e| format!("its dependency file: {e}"))?;
+        }
         progress(Progress { phase: Phase::Write, kind: Some(id), done: 1, total: 1, bytes: sum.bytes });
         let rec = KindRecord {
             version: kr.kind.version(),
@@ -818,5 +925,6 @@ fn write_kind(
         }
     }
     switch.writing([&name, &tmp], false);
+    switch.writing([&deps_name, &deps_tmp], false);
     r
 }

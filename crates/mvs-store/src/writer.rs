@@ -66,7 +66,7 @@ pub struct PackWriter {
 
 /// Ordinal order over UTF-16 code units (JavaScript's sort order). UTF-8 byte order is the same
 /// except where a character above U+FFFF meets one in U+E000..U+FFFF.
-fn cmp_utf16(a: &str, b: &str) -> std::cmp::Ordering {
+pub(crate) fn cmp_utf16(a: &str, b: &str) -> std::cmp::Ordering {
     let astral = |s: &str| s.bytes().any(|c| c >= 0xF0);
     if astral(a) || astral(b) { a.encode_utf16().cmp(b.encode_utf16()) } else { a.cmp(b) }
 }

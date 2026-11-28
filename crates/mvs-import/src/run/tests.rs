@@ -155,11 +155,19 @@ fn a_run_then_nothing_stale_then_one_forced() {
     assert_eq!(s.kinds.len(), 1);
     assert_eq!(status(&s, "alpha").status, KindStatus::Built);
     let after = files(&dir);
-    let alpha = |v: &[String]| v.iter().filter(|f| f.starts_with("alpha@")).cloned().collect::<Vec<_>>();
-    assert_eq!(alpha(&after).len(), 1);
-    assert_ne!(alpha(&after), alpha(&before));
-    assert_eq!(after.iter().filter(|f| f.starts_with("beta@")).count(), 1);
-    assert!(before.contains(after.iter().find(|f| f.starts_with("beta@")).unwrap()));
+    let pack_of = |v: &[String], k: &str| {
+        v.iter().filter(|f| f.starts_with(&format!("{k}@")) && f.ends_with(".pack")).cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(pack_of(&after, "alpha").len(), 1);
+    assert_ne!(pack_of(&after, "alpha"), pack_of(&before, "alpha"));
+    assert_eq!(pack_of(&after, "beta").len(), 1);
+    assert!(before.contains(&pack_of(&after, "beta")[0]));
+    // each pack with its dependency file, the old one's removed with it
+    for k in ["alpha", "beta"] {
+        let p = &pack_of(&after, k)[0];
+        assert!(after.contains(&mvs_store::manage::deps_file(p)), "{p}");
+        assert_eq!(after.iter().filter(|f| f.starts_with(&format!("{k}@"))).count(), 2, "{k}");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

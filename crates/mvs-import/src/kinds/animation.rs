@@ -17,8 +17,7 @@
 //! 9 sequences fail: their Skeleton is absent from the paks (8 WonderWomanV2/TempAnimations on Hulk's,
 //! Gandalf's eagle).
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use mvs_uasset::PackageCache;
 use mvs_uasset::natives::anim_codec::{AnimCurve, decode_curves, track_blocks};
@@ -160,21 +159,20 @@ fn skeleton_bone_count(cx: &Cx<'_>, skeleton: &str) -> Result<usize, KindError> 
     Ok(read_skeleton(cx.cache, &pkg, i)?.bones.len() + virtual_bones)
 }
 
-/// Per import run, each Skeleton's bone count with its virtual bones (read once, a failure kept).
+/// Per import run, each Skeleton's bone count with its virtual bones (read once, a failure kept; what it read passed
+/// on to every sequence that takes it).
 #[derive(Default)]
-struct BoneCounts(Mutex<HashMap<String, BoneSlot>>);
-
-type BoneSlot = Arc<OnceLock<Result<usize, String>>>;
+struct BoneCounts(Memo<Result<usize, String>>);
 
 fn bones_of(cx: &Cx<'_>, skeleton: &str) -> Result<usize, KindError> {
     let counts = cx.shared.get_or_init(BoneCounts::default);
-    let slot = counts.0.lock().unwrap_or_else(|e| e.into_inner()).entry(skeleton.to_owned()).or_default().clone();
-    slot.get_or_init(|| {
-        skeleton_bone_count(cx, skeleton)
-            .map_err(|e| format!("its Skeleton {skeleton} does not read, so its track map cannot be checked: {e}"))
-    })
-    .clone()
-    .map_err(KindError::Failed)
+    counts
+        .0
+        .get(skeleton, || {
+            skeleton_bone_count(cx, skeleton)
+                .map_err(|e| format!("its Skeleton {skeleton} does not read, so its track map cannot be checked: {e}"))
+        })
+        .map_err(KindError::Failed)
 }
 
 /// Fails, naming the sequence, unless every track of `map` maps to a bone below `bones`.

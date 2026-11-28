@@ -5,6 +5,7 @@
 
 mod compare;
 mod menuscene_compare;
+mod mods;
 mod soundbank_compare;
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -39,11 +40,24 @@ const USAGE: &str = "mvs-import [--paks <dir>] <command>
                                      --out (--catalog: the catalog too, as the store's file); takes the machine's
                                      import lock; --store: the store a game kind reads, else the dev store
   import --store <dir> [--kind <id>]... [--force] [--threads <n>] [--filter <path prefix>] [--dev-<id>]...
-                                     [--budget <MB>]
+                                     [--budget <MB>] [--mods <dir>]
                                      every stale kind into the store (--kind: these alone; --dev-object,
                                      --dev-shadermap: a kind the game does not read, built as its proof;
                                      --budget: the package cache's, else from the free memory); takes the
-                                     machine's import lock and the store's
+                                     machine's import lock and the store's; --mods: over the beta with the
+                                     folder's mod paks laid over it as a mod import reads them (the check of
+                                     the layer, into a store of its own)
+  mods [--store <dir>] [--mods <dir>] [--data <dir>] [--threads <n>] [--budget <MB>]
+                                     the store's mod layer from the mods (--data: its mods.json's list and order
+                                     over the paks of --mods, else every pak of --mods in name order; none: the
+                                     layer deleted); prints the report
+  layer-check --store <dir> --whole <dir>
+                                     the layer of --store against --whole, the same kinds imported whole over the
+                                     same mods (import --mods): each entry of the layer is the whole import's,
+                                     each entry the whole import changes from the base is in the layer, no
+                                     gamedata in the layer
+  same-entries --store <dir> --other <dir> [--kind <id>]...
+                                     the kinds both stores hold, entry for entry (paths, content types, bytes)
   entry <kind> <path> [--source <object path>] [-o <file>] [--store <dir>]
                                      one entry of a kind (its JSON, or a container's header, to stdout; -o: its bytes;
                                      --source: the item's source, a shader code's material; --store: as kind)
@@ -65,6 +79,9 @@ fn main() {
         Some("import") => cmd_import(paks, &mut args[1..].to_vec()),
         Some("entry") => cmd_entry(paks, &mut args[1..].to_vec()),
         Some("compare") => cmd_compare(&mut args[1..].to_vec()),
+        Some("mods") => mods::cmd_mods(paks, &mut args[1..].to_vec()),
+        Some("layer-check") => mods::cmd_layer_check(&mut args[1..].to_vec()),
+        Some("same-entries") => mods::cmd_same_entries(&mut args[1..].to_vec()),
         _ => Err(USAGE.to_string()),
     };
     let wall = t0.elapsed().as_secs_f64();
@@ -458,6 +475,7 @@ fn cmd_import(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
     while let Some(k) = take_opt(args, "--kind") {
         opts.kinds.push(k);
     }
+    let mods_dir = take_opt(args, "--mods").map(PathBuf::from);
     let mut rest = Vec::new();
     for a in args.drain(..) {
         match a.strip_prefix("--dev-") {
@@ -471,24 +489,15 @@ fn cmd_import(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
     }
     let _lock = MachineLock::take(|pid| eprintln!("waiting for the import of process {pid} (the machine's lock)"))
         .map_err(|e| format!("the machine's import lock: {e}"))?;
-    let set = open_paks(paks)?;
+    let mut set = open_paks(paks)?;
+    if let Some(d) = &mods_dir {
+        let list = mods::list_of(d, None);
+        set = mvs_import::mods::mods_over(&set, &list)?;
+        eprintln!("over {} mods of {}", list.len(), d.display());
+    }
     let t0 = Instant::now();
-    // a line per tenth of a phase (per kind)
-    let last: Mutex<Vec<(Phase, String, u64)>> = Mutex::new(Vec::new());
-    let progress = |p: Progress<'_>| {
-        let kind = p.kind.unwrap_or("");
-        let tenth = p.done * 10 / p.total.max(1);
-        let mut l = last.lock().unwrap();
-        match l.iter_mut().find(|e| e.0 == p.phase && e.1 == kind) {
-            Some(e) if e.2 == tenth => return,
-            Some(e) => e.2 = tenth,
-            None => l.push((p.phase, kind.to_string(), tenth)),
-        }
-        drop(l);
-        let bytes = if p.bytes > 0 { format!(", {}", mb(p.bytes)) } else { String::new() };
-        let mem = format!("; {}", peak_memory());
-        eprintln!("  {:?} {kind} {}/{}{bytes} at {:.1} s{mem}", p.phase, p.done, p.total, t0.elapsed().as_secs_f64());
-    };
+    let last = Mutex::new(Vec::new());
+    let progress = |p: Progress<'_>| progress_line(&last, t0, p);
     let s = import(&set, &opts, &progress).map_err(|e| e.to_string())?;
     for f in &s.failures {
         println!("FAIL {} {}: {}", f.kind, f.path, f.message);
@@ -527,6 +536,22 @@ fn cmd_import(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
         peak_memory()
     );
     if failed_kinds.is_empty() { Ok(()) } else { Err(format!("kinds not built: {}", failed_kinds.join(", "))) }
+}
+
+/// A line per tenth of a phase (per kind), `last` the tenths said so far.
+fn progress_line(last: &Mutex<Vec<(Phase, String, u64)>>, t0: Instant, p: Progress<'_>) {
+    let kind = p.kind.unwrap_or("");
+    let tenth = p.done * 10 / p.total.max(1);
+    let mut l = last.lock().unwrap();
+    match l.iter_mut().find(|e| e.0 == p.phase && e.1 == kind) {
+        Some(e) if e.2 == tenth => return,
+        Some(e) => e.2 = tenth,
+        None => l.push((p.phase, kind.to_string(), tenth)),
+    }
+    drop(l);
+    let bytes = if p.bytes > 0 { format!(", {}", mb(p.bytes)) } else { String::new() };
+    let mem = format!("; {}", peak_memory());
+    eprintln!("  {:?} {kind} {}/{}{bytes} at {:.1} s{mem}", p.phase, p.done, p.total, t0.elapsed().as_secs_f64());
 }
 
 /// One entry of a kind, built with the catalog the whole import scans (a build that lists packages needs it).

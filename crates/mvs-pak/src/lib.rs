@@ -14,6 +14,7 @@
 //!
 //! [`PakSet`] reads from any number of threads at once (`&self`, positioned reads).
 
+pub mod deps;
 mod index;
 pub mod mods;
 pub mod paths;
@@ -195,7 +196,17 @@ impl PakSet {
     /// Unverified: the later-wins order is not decoded from the engine (how 4.26 orders paks of equal priority); no
     /// path of this build is in two paks, and setup refuses extra paks until the order is decoded.
     pub fn open(files: &[PathBuf], key: &AesKey) -> Result<PakSet> {
-        let cipher = Aes256::new(&key.0.into());
+        PakSet::open_cipher(files, Aes256::new(&key.0.into()), &|_, _| false)
+    }
+
+    /// Opens `files` (lowest priority first) with the key this set was opened with: a mod pak over the beta's, or
+    /// alone. `skip(pak, path)` leaves a path of the pak at that place of `files` out of the merge (the path of a lower
+    /// pak stays).
+    pub fn open_like(&self, files: &[PathBuf], skip: &dyn Fn(usize, &str) -> bool) -> Result<PakSet> {
+        PakSet::open_cipher(files, self.cipher.clone(), skip)
+    }
+
+    fn open_cipher(files: &[PathBuf], cipher: Aes256, skip: &dyn Fn(usize, &str) -> bool) -> Result<PakSet> {
         let sizes = setup::build_sizes();
         let mut paks = Vec::with_capacity(files.len());
         let mut raws = Vec::with_capacity(files.len());
@@ -261,6 +272,9 @@ impl PakSet {
                 return Err(bad(format!("{distinct} paths for {} entries", raw.entry_count)));
             }
             for (path, loc) in list {
+                if skip(p, &path) {
+                    continue;
+                }
                 let hash = lower_hash(&path);
                 let mut s = hash as usize & mask;
                 loop {
@@ -345,6 +359,7 @@ impl PakSet {
     }
 
     fn find(&self, path: &str) -> Option<usize> {
+        deps::note_file(path);
         let h = lower_hash(path);
         let mask = self.slots.len() - 1;
         let mut s = h as usize & mask;

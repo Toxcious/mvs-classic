@@ -14,6 +14,8 @@ serde.workspace = true
 # ulp off)
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 rayon.workspace = true
+# the dependency files beside the packs (deps.rs)
+zstd.workspace = true
 ryu-js.workspace = true
 mvs-pak.workspace = true
 mvs-uasset.workspace = true

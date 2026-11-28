@@ -12,8 +12,13 @@
 //! A [`Store`] is shared by every part of the game that reads it (a clone is the same store): each kind's pack is
 //! opened once, its index read once, and its entries read by positioned reads, so any number of threads read one pack
 //! at once. What the game builds from the entries is kept in the store's [`cache::Cache`].
+//!
+//! The mod layer (`layer`): when `<dir>/mods/manifest` is there and current for the store's manifest, a kind's pack
+//! is the base's with the layer's entries of that kind over it (an entry of the layer wins, by path); a stale or
+//! broken layer is ignored with a line on stderr.
 
 pub mod cache;
+pub mod layer;
 pub mod manage;
 pub mod writer;
 
@@ -105,6 +110,8 @@ pub struct Store {
 struct Inner {
     dir: PathBuf,
     manifest: Manifest,
+    /// The mod layer laid over the base: its folder and manifest.
+    layer: Option<(PathBuf, layer::LayerManifest)>,
     /// The packs opened, by kind (a cache: two threads asking for one kind read its index once, another kind's
     /// open does not wait for it).
     packs: Cache,
@@ -120,7 +127,7 @@ impl std::fmt::Debug for Store {
 }
 
 impl Store {
-    /// Opens the store in `dir` (its manifest read once).
+    /// Opens the store in `dir` (its manifest read once), with its mod layer over it when that is current.
     pub fn open(dir: impl Into<PathBuf>) -> Result<Store> {
         let dir = dir.into();
         let file = dir.join("store.json");
@@ -133,10 +140,12 @@ impl Store {
                 format!("format {} (this reader reads {STORE_FORMAT})", manifest.format),
             ));
         }
+        let layer = layer::open_layer(&dir, &manifest);
         Ok(Store {
             inner: Arc::new(Inner {
                 dir,
                 manifest,
+                layer,
                 packs: Cache::new(),
                 cache: Cache::new(),
                 load_start: AtomicU64::new(0),
@@ -152,6 +161,11 @@ impl Store {
         &self.inner.manifest
     }
 
+    /// The mod layer laid over this store, if any: its manifest (the mods it was built from, its kinds).
+    pub fn mods_layer(&self) -> Option<&layer::LayerManifest> {
+        self.inner.layer.as_ref().map(|(_, m)| m)
+    }
+
     /// The kind's version in this store, if it has the kind.
     pub fn version(&self, kind: &str) -> Option<u64> {
         self.inner.manifest.kinds.get(kind).map(|k| k.version)
@@ -165,7 +179,25 @@ impl Store {
             .kinds
             .get(kind)
             .ok_or_else(|| StoreError::NoKind { kind: kind.to_string(), dir: self.inner.dir.clone() })?;
-        self.inner.packs.get_or(kind, || Pack::open(kind, self.inner.dir.join(&rec.file)))
+        self.inner.packs.get_or(kind, || {
+            let base = Pack::open(kind, self.inner.dir.join(&rec.file))?;
+            let over = self
+                .inner
+                .layer
+                .as_ref()
+                .filter(|_| !layer::NEVER_LAYERED.contains(&kind))
+                .and_then(|(dir, m)| Some(dir.join(&m.kinds.get(kind)?.file)));
+            Ok(match over {
+                None => base,
+                Some(file) => match Pack::open(kind, &file) {
+                    Ok(l) => base.over(l),
+                    Err(e) => {
+                        eprintln!("store: the mod layer's {kind} does not read ({e}): the base's alone");
+                        base
+                    }
+                },
+            })
+        })
     }
 
     /// What the game built from this store's entries, kept for the process (cache.rs).
@@ -205,7 +237,10 @@ pub struct Pack {
     path: PathBuf,
     file: File,
     types: Vec<String>,
+    /// Every path of the pack, the layer's included (a path only the layer has keeps the layer's record).
     index: IndexMap<String, EntryRecord>,
+    /// The mod layer's pack of the kind laid over this one: its entries win.
+    layer: Option<Box<Pack>>,
 }
 
 impl Pack {
@@ -268,7 +303,29 @@ impl Pack {
         if r.at != raw.len() {
             return Err(bad(format!("{} bytes after the index's last entry", raw.len() - r.at)));
         }
-        Ok(Pack { kind: kind.to_string(), path, file, types, index })
+        Ok(Pack { kind: kind.to_string(), path, file, types, index, layer: None })
+    }
+
+    /// This pack with `layer`'s entries over it: a path of both reads the layer's, the paths are the union in path
+    /// order.
+    pub fn over(mut self, layer: Pack) -> Pack {
+        let mut added = false;
+        for (p, e) in &layer.index {
+            if !self.index.contains_key(p) {
+                self.index.insert(p.clone(), *e);
+                added = true;
+            }
+        }
+        if added {
+            self.index.sort_by(|a, _, b, _| writer::cmp_utf16(a, b));
+        }
+        self.layer = Some(Box::new(layer));
+        self
+    }
+
+    /// The layer's pack where it has `path`.
+    fn layer_of(&self, path: &str) -> Option<&Pack> {
+        self.layer.as_deref().filter(|l| l.index.contains_key(path))
     }
 
     pub fn kind(&self) -> &str {
@@ -293,16 +350,25 @@ impl Pack {
     }
 
     pub fn record(&self, path: &str) -> Option<&EntryRecord> {
-        self.index.get(path)
+        match self.layer_of(path) {
+            Some(l) => l.record(path),
+            None => self.index.get(path),
+        }
     }
 
     /// An entry's content type (`application/json`, ...).
     pub fn content_type(&self, path: &str) -> Option<&str> {
+        if let Some(l) = self.layer_of(path) {
+            return l.content_type(path);
+        }
         self.index.get(path).map(|e| self.types[e.content_type as usize].as_str())
     }
 
     /// An entry's own bytes, whatever its codec.
     pub fn bytes(&self, path: &str) -> Result<Vec<u8>> {
+        if let Some(l) = self.layer_of(path) {
+            return l.bytes(path);
+        }
         let e = *self
             .index
             .get(path)

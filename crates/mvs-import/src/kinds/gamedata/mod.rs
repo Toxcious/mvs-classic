@@ -10,7 +10,7 @@
 use mvs_data::path;
 use serde::Serialize;
 
-use crate::kind::{Cx, Item, Kind, KindError};
+use crate::kind::{Cx, Item, Kind, KindError, Side};
 
 pub mod actor_class;
 pub mod announcer;
@@ -177,6 +177,11 @@ pub struct GameData;
 impl Kind for GameData {
     fn id(&self) -> &'static str {
         mvs_data::KIND
+    }
+
+    /// The sim's data: the beta's paks alone, never a mod's.
+    fn side(&self) -> Side {
+        Side::Sim
     }
 
     fn version(&self) -> u64 {

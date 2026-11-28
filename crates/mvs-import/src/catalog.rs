@@ -158,6 +158,76 @@ fn header_exports(pkg: &Package) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The top-level exports and their classes of the package file `file` (a pak path of its .uasset / .umap), from its
+/// header alone.
+fn read_header(
+    paks: &PakSet,
+    source: &Arc<dyn FileSource>,
+    file: &str,
+    object_path: &str,
+) -> Result<Vec<(String, String)>, String> {
+    paks.read(file).map_err(|e| e.to_string()).and_then(|uasset| {
+        let ext = if file.to_ascii_lowercase().ends_with(".umap") { 5 } else { 7 };
+        let path = &file[..file.len() - ext];
+        Package::parse(&uasset, path, object_path, source.clone())
+            .map(|p| header_exports(&p))
+            .map_err(|e| e.to_string())
+    })
+}
+
+/// The class object paths of each top-level export of a package file's header (`read_header`), for a caller that
+/// sorts packages by class (the mod import's gameplay check).
+pub fn header_classes(paks: &Arc<PakSet>, file: &str, object_path: &str) -> Result<Vec<String>, String> {
+    let source: Arc<dyn FileSource> = paks.clone();
+    Ok(read_header(paks, &source, file, object_path)?.into_iter().map(|(_, c)| c).collect())
+}
+
+/// `base` with the packages of `files` (pak paths of their .uasset / .umap) read again from `paks`, each in its place
+/// by path (a new one inserted in order): the catalog of a pak set that differs from `base`'s in those packages alone
+/// (the beta's with mods over it). A header that does not parse is a failure, its exports none, as in a scan; the
+/// class numbers differ from a whole scan's, the exports and their classes do not.
+pub fn overlay(base: &Catalog, paks: &Arc<PakSet>, paths: &BuildPaths, files: &[String]) -> (Catalog, Vec<Failure>) {
+    let source: Arc<dyn FileSource> = paks.clone();
+    let mut packages: IndexMap<String, Vec<(String, String)>> = base
+        .packages
+        .iter()
+        .map(|(p, e)| (p.clone(), e.iter().map(|(n, ci)| (n.clone(), base.classes[*ci as usize].clone())).collect()))
+        .collect();
+    let mut failures = Vec::new();
+    for file in files {
+        let Some(object_path) = paths.package_path(file) else { continue };
+        let exports = match read_header(paks, &source, file, &object_path) {
+            Ok(e) => e,
+            Err(message) => {
+                failures.push(Failure { kind: "catalog".into(), path: object_path.clone(), message });
+                Vec::new()
+            }
+        };
+        packages.insert(object_path, exports);
+    }
+    packages.sort_by(|a, _, b, _| cmp_utf16(a, b));
+    let mut classes = base.classes.clone();
+    let mut class_ix: IndexMap<String, u32> =
+        classes.iter().enumerate().map(|(i, c)| (c.clone(), u32::try_from(i).expect("classes under 2^32"))).collect();
+    let packages = packages
+        .into_iter()
+        .map(|(p, exports)| {
+            let exports = exports
+                .into_iter()
+                .map(|(name, cls)| {
+                    let ci = *class_ix.entry(cls.clone()).or_insert_with(|| {
+                        classes.push(cls);
+                        u32::try_from(classes.len() - 1).expect("classes under 2^32")
+                    });
+                    (name, ci)
+                })
+                .collect();
+            (p, exports)
+        })
+        .collect();
+    (Catalog { classes, packages }, failures)
+}
+
 /// Scans every package header of the paks on the current rayon pool (the catalog is the same whatever the thread
 /// order). A package whose header does not parse is a failure of kind `catalog`, its exports none.
 pub fn scan_catalog(
@@ -183,13 +253,7 @@ pub fn scan_catalog(
     let got: Vec<Result<Vec<(String, String)>, String>> = files
         .par_iter()
         .map(|(file, object_path)| {
-            let r = paks.read(file).map_err(|e| e.to_string()).and_then(|uasset| {
-                let ext = if file.to_ascii_lowercase().ends_with(".umap") { 5 } else { 7 };
-                let path = &file[..file.len() - ext];
-                Package::parse(&uasset, path, object_path, source.clone())
-                    .map(|p| header_exports(&p))
-                    .map_err(|e| e.to_string())
-            });
+            let r = read_header(paks, &source, file, object_path);
             let n = done.fetch_add(1, Ordering::Relaxed) + 1;
             if n.is_multiple_of(256) || n == total {
                 progress(Progress { phase: Phase::Catalog, kind: None, done: n, total, bytes: 0 });

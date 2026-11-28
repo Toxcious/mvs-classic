@@ -351,9 +351,17 @@ fn a_mod_wins_over_the_base_by_path_without_case() {
     assert_eq!(set.read("Game/Content/Chars/Only.uasset").unwrap(), base[1].data);
     assert_eq!(set.read("Game/Content/New.uasset").unwrap(), modp[1].data);
     // a later mod wins over an earlier one
-    let set = PakSet::open(&[a, b, c], &key()).unwrap();
+    let set = PakSet::open(&[a.clone(), b.clone(), c.clone()], &key()).unwrap();
     assert_eq!(set.read("Game/Content/Chars/Body.uasset").unwrap(), mod2[0].data);
     assert_eq!(set.entry("Game/Content/Chars/Body.uasset").unwrap().pak, 2);
+    // opened like the set (its key), a mod's path left out: the lower pak's stays, a new path is gone
+    let base_only = PakSet::open(std::slice::from_ref(&a), &key()).unwrap();
+    let skip = |p: usize, path: &str| p >= 1 && path.to_lowercase().contains("body");
+    let set = base_only.open_like(&[a, b.clone(), c], &skip).unwrap();
+    assert_eq!(set.read("Game/Content/Chars/Body.uasset").unwrap(), base[0].data);
+    assert_eq!(set.read("Game/Content/New.uasset").unwrap(), modp[1].data);
+    let set = base_only.open_like(&[b], &|_, p| p.ends_with("New.uasset")).unwrap();
+    assert_eq!(set.len(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
