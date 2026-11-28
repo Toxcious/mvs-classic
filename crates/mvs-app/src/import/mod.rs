@@ -49,6 +49,10 @@ pub struct ImportRequest {
     pub force: bool,
     /// The worker threads (0: the import's own choice, the machine's logical cores).
     pub threads: usize,
+    /// (the port's own) The mod paks on, lowest priority first (`mvs_pak::mods::mod_paks`): the mods op's layer, the
+    /// state op's `mods_stale` against them.
+    #[serde(default)]
+    pub mods: Vec<PathBuf>,
 }
 
 /// The worker's operations (`--import-worker <op>`).
@@ -62,6 +66,8 @@ pub enum WorkerOp {
     Detect,
     /// A folder's check (mvs_pak::setup's SourceCheck).
     Check,
+    /// (the port's own) The mod layer built over the store from the request's mods (none: taken out).
+    Mods,
 }
 
 impl WorkerOp {
@@ -72,11 +78,14 @@ impl WorkerOp {
             WorkerOp::State => "state",
             WorkerOp::Detect => "detect",
             WorkerOp::Check => "check",
+            WorkerOp::Mods => "mods",
         }
     }
 
     pub fn parse(s: &str) -> Option<WorkerOp> {
-        [WorkerOp::Run, WorkerOp::State, WorkerOp::Detect, WorkerOp::Check].into_iter().find(|o| o.name() == s)
+        [WorkerOp::Run, WorkerOp::State, WorkerOp::Detect, WorkerOp::Check, WorkerOp::Mods]
+            .into_iter()
+            .find(|o| o.name() == s)
     }
 }
 

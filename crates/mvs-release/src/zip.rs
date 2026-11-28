@@ -1,6 +1,7 @@
 //! Zip files as a release uses them: the packing tool's writer (deflated entries, no zip64), and one reader for the
-//! guard (in memory) and the updater (to files): its central directory read with Zip64, each entry stored or
-//! deflated and checked against its CRC-32. Encrypted entries and other methods are refused.
+//! guard (in memory), the updater (to files) and the launcher's mods (one entry at a time): its central directory
+//! read with Zip64, each entry stored or deflated and checked against its CRC-32. Encrypted entries and other
+//! methods are refused.
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Cursor, Read, Seek, SeekFrom, Write};
@@ -261,8 +262,12 @@ fn directory<R: Read + Seek>(f: &mut R) -> Result<Vec<Item>, String> {
     Ok(out)
 }
 
-/// Copies the entry `it` of `f` to `out`, checking its size and CRC-32.
-fn extract<R: Read + Seek>(f: &mut R, it: &Item, out: &mut dyn Write) -> Result<(), String> {
+/// Copies the entry `it` of `f` to `out`, checking its size and CRC-32; at most `cap` bytes are unpacked, whatever
+/// the directory says.
+fn extract<R: Read + Seek>(f: &mut R, it: &Item, out: &mut dyn Write, cap: u64) -> Result<(), String> {
+    if it.size > cap {
+        return Err(format!("zip: {}: larger than {cap} bytes", it.name));
+    }
     f.seek(SeekFrom::Start(it.at)).map_err(io)?;
     let mut h = [0u8; 30];
     f.read_exact(&mut h).map_err(io)?;
@@ -270,7 +275,9 @@ fn extract<R: Read + Seek>(f: &mut R, it: &Item, out: &mut dyn Write) -> Result<
         return Err(format!("zip: {}: a damaged local header", it.name));
     }
     let skip = u64::from(u16_at(&h, 26)) + u64::from(u16_at(&h, 28));
-    f.seek(SeekFrom::Start(it.at + 30 + skip)).map_err(io)?;
+    // (an offset from a damaged or made-up Zip64 field may lie anywhere: no sum that overflows)
+    let body = it.at.checked_add(30 + skip).ok_or_else(|| format!("zip: {}: a damaged local header", it.name))?;
+    f.seek(SeekFrom::Start(body)).map_err(io)?;
     let raw = f.take(it.packed);
     let mut src: Box<dyn Read + '_> = match it.method {
         STORED => Box::new(raw),
@@ -286,6 +293,9 @@ fn extract<R: Read + Seek>(f: &mut R, it: &Item, out: &mut dyn Write) -> Result<
             break;
         }
         got += n as u64;
+        if got > cap {
+            return Err(format!("zip: {}: larger than {cap} bytes", it.name));
+        }
         if got > it.size {
             return Err(format!("zip: {}: longer than its size", it.name));
         }
@@ -305,10 +315,41 @@ pub fn read(zip: &[u8]) -> Result<Vec<Entry>, String> {
     let mut out = Vec::with_capacity(items.len());
     for it in &items {
         let mut data = Vec::with_capacity(usize::try_from(it.size).unwrap_or(0).min(zip.len() * 8));
-        extract(&mut f, it, &mut data)?;
+        extract(&mut f, it, &mut data, u64::MAX)?;
         out.push(Entry { name: it.name.clone(), data, executable: it.executable });
     }
     Ok(out)
+}
+
+/// A file of a zip as its central directory gives it: its place in the directory (two entries may share a name),
+/// its name and its unpacked size.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZipEntry {
+    pub index: usize,
+    pub name: String,
+    pub size: u64,
+}
+
+/// The files of the zip file `zip` (no folders), nothing unpacked: for a caller that picks some of them and caps
+/// their sizes before it unpacks one.
+pub fn entries(zip: &Path) -> Result<Vec<ZipEntry>, String> {
+    let mut f = BufReader::new(File::open(zip).map_err(|e| format!("zip: {}: {e}", zip.display()))?);
+    let items = directory(&mut f)?;
+    Ok(items
+        .into_iter()
+        .enumerate()
+        .filter(|(_, it)| !it.name.ends_with(['/', '\\']))
+        .map(|(index, it)| ZipEntry { index, name: it.name, size: it.size })
+        .collect())
+}
+
+/// Unpacks the entry `index` (`ZipEntry::index`) of the zip file `zip` to `out`, checked against its size and
+/// CRC-32, and stopped past `cap` bytes while it inflates; a zip without it is an error.
+pub fn extract_entry(zip: &Path, index: usize, cap: u64, out: &mut dyn Write) -> Result<(), String> {
+    let mut f = BufReader::new(File::open(zip).map_err(|e| format!("zip: {}: {e}", zip.display()))?);
+    let items = directory(&mut f)?;
+    let it = items.get(index).ok_or_else(|| format!("zip: no entry {index} in it"))?;
+    extract(&mut f, it, out, cap)
 }
 
 /// Unpacks the zip file `zip` into the folder `into` (made when missing); a name that `parts` refuses stops it.
@@ -327,7 +368,7 @@ pub fn unpack(zip: &Path, into: &Path) -> Result<(), String> {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
         let mut out = BufWriter::new(File::create(&path).map_err(|e| format!("zip: {}: {e}", path.display()))?);
-        extract(&mut f, it, &mut out)?;
+        extract(&mut f, it, &mut out, u64::MAX)?;
         out.flush().map_err(io)?;
     }
     Ok(())
@@ -355,6 +396,42 @@ mod tests {
         let mut z64 = zip.clone();
         z64[cd + 20..cd + 24].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(read(&z64).err().unwrap(), "zip: mvs.exe: a Zip64 marker with no Zip64 field");
+    }
+
+    /// A zip file's entries listed without unpacking, one of them unpacked; a damaged or truncated zip is an error,
+    /// never a panic.
+    #[test]
+    fn a_zip_file_lists_and_unpacks_one_entry() {
+        let dir = std::env::temp_dir().join(format!("mvs-release-zip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("mod.zip");
+        let files = vec![
+            Entry { name: "Mod/".into(), data: Vec::new(), executable: false },
+            Entry { name: "Mod/Luffy_P.pak".into(), data: vec![3; 5000], executable: false },
+            Entry { name: "readme.txt".into(), data: b"hi".to_vec(), executable: false },
+        ];
+        let zip = write(&files).unwrap();
+        std::fs::write(&file, &zip).unwrap();
+        let listed = entries(&file).unwrap();
+        let named: Vec<(usize, &str, u64)> = listed.iter().map(|e| (e.index, e.name.as_str(), e.size)).collect();
+        assert_eq!(named, [(1, "Mod/Luffy_P.pak", 5000), (2, "readme.txt", 2)]);
+        let mut out = Vec::new();
+        extract_entry(&file, 1, 5000, &mut out).unwrap();
+        assert_eq!(out, vec![3; 5000]);
+        assert!(extract_entry(&file, 9, u64::MAX, &mut Vec::new()).is_err());
+        // a cap under its size stops it, whatever was written before
+        assert!(extract_entry(&file, 1, 4999, &mut Vec::new()).is_err());
+        // a directory that says less than the entry inflates to is stopped at the cap while it inflates
+        let cd = zip.windows(4).position(|w| w == CENTRAL_SIG.to_le_bytes()).unwrap();
+        let mut liar = zip.clone();
+        liar[cd + 24..cd + 28].copy_from_slice(&10u32.to_le_bytes());
+        std::fs::write(&file, &liar).unwrap();
+        assert!(extract_entry(&file, 1, 100, &mut Vec::new()).is_err());
+        for cut in [0, 3, 30, zip.len() / 2, zip.len() - 1] {
+            std::fs::write(&file, &zip[..cut]).unwrap();
+            assert!(entries(&file).is_err() || extract_entry(&file, 1, u64::MAX, &mut Vec::new()).is_err());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

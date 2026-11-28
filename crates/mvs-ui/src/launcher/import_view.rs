@@ -86,6 +86,10 @@ pub struct ImportState {
     pub new_build: bool,
     /// The kinds to rebuild (`catalog` first when the catalog is stale and the build is the store's).
     pub stale: Vec<String>,
+    /// (the port's own) The mod layer was not built from the mods on now (`mvs_import::mods::mods_current`): Play
+    /// applies them first.
+    #[serde(default)]
+    pub mods_stale: bool,
 }
 
 /// Why setup does not hold: codes and fields, worded by `words::why`.
@@ -373,6 +377,8 @@ pub struct ImportView {
     pub then_play: bool,
     /// The data root the store goes in ("Installing to ..."; None when none was chosen).
     pub data_root: Option<PathBuf>,
+    /// (the port's own) The mod layer's run: the names of the mods it applies (none: the layer taken out).
+    pub mods: Option<Vec<String>>,
     pub kinds: Vec<String>,
     /// Each kind's fraction done and its stored bytes, by `kinds`' index.
     frac: Vec<f64>,
@@ -426,6 +432,7 @@ impl ImportView {
             setup,
             then_play,
             data_root,
+            mods: None,
             frac: vec![0.0; kinds.len()],
             bytes: vec![0; kinds.len()],
             kinds,
@@ -436,6 +443,21 @@ impl ImportView {
             started: now,
             log: Vec::new(),
             ended: None,
+        }
+    }
+
+    /// (the port's own) The mod layer's run applying the mods `names`: no check of the beta's folder; its kinds are
+    /// the ones its events name.
+    // (the layer's kinds are known only from its events: mvs_import::mods names none ahead, so the bar
+    // weighs the kinds met so far)
+    pub fn mods(names: Vec<String>, then_play: bool, data_root: Option<PathBuf>, now: f64) -> ImportView {
+        ImportView {
+            mods: Some(names),
+            kinds: Vec::new(),
+            frac: Vec::new(),
+            bytes: Vec::new(),
+            check: 1.0,
+            ..ImportView::new(false, then_play, false, None, data_root, now)
         }
     }
 

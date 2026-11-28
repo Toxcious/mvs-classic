@@ -71,6 +71,8 @@ thread_local! {
     static SURROGATE: RefCell<Option<u16>> = const { RefCell::new(None) };
     /// TrackMouseEvent asked for the pointer's WM_MOUSELEAVE (asked again at the next move after it came).
     static TRACKING: RefCell<bool> = const { RefCell::new(false) };
+    /// (the port's own) The files dropped on a window that takes them (the launcher's mods), until taken.
+    static DROPPED: RefCell<Vec<std::path::PathBuf>> = const { RefCell::new(Vec::new()) };
 }
 
 fn push(m: Msg) {
@@ -507,6 +509,17 @@ impl Window {
         Some([f64::from(x), f64::from(y)])
     }
 
+    /// (the port's own) Files dropped from Explorer onto the window are taken from now on (`take_dropped`).
+    pub fn accept_drops(&self) {
+        // SAFETY: the window this thread made.
+        unsafe { windows::Win32::UI::Shell::DragAcceptFiles(self.hwnd, true) };
+    }
+
+    /// The files dropped on the window since the last call.
+    pub fn take_dropped(&mut self) -> Vec<std::path::PathBuf> {
+        DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()))
+    }
+
     /// The keys that went down since the last call.
     pub fn take_menu_keys(&mut self) -> Vec<&'static str> {
         self.keys.take()
@@ -843,6 +856,25 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
         WM_MOUSELEAVE => {
             TRACKING.with(|t| t.replace(false));
             push(Msg::Pointer(None));
+            return LRESULT(0);
+        }
+        // (the port's own) Files dropped from Explorer (a window that called `accept_drops`)
+        WM_DROPFILES => {
+            use std::os::windows::ffi::OsStringExt;
+            use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+            let h = HDROP(wparam.0 as *mut _);
+            // SAFETY: the drop's handle Windows gave this message, read and then freed once.
+            unsafe {
+                let n = DragQueryFileW(h, u32::MAX, None);
+                for k in 0..n {
+                    let len = DragQueryFileW(h, k, None) as usize;
+                    let mut buf = vec![0u16; len + 1];
+                    let got = DragQueryFileW(h, k, Some(&mut buf)) as usize;
+                    let path = std::ffi::OsString::from_wide(&buf[..got.min(len)]);
+                    DROPPED.with(|d| d.borrow_mut().push(path.into()));
+                }
+                DragFinish(h);
+            }
             return LRESULT(0);
         }
         WM_MOUSEWHEEL => {

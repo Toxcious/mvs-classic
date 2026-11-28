@@ -681,3 +681,116 @@ pub fn no_exe(exe: &str) -> String {
 pub fn not_under(from: &str, target: &str) -> String {
     format!("{from} is not a release unpacked under {target}")
 }
+
+// Mods (the port's own): the Mods page over Home, its list, its problems, and the apply before Play.
+pub const MODS: &str = "Mods";
+pub const USE_MODS: &str = "Use mods";
+pub const USE_MODS_DESC: &str = "Turn every mod off at once to check whether a problem comes from one.";
+pub const MODS_FOLDER: &str = "Mods folder";
+pub const OPEN_MODS_FOLDER: &str = "Open mods folder";
+pub const ADD_MOD: &str = "Add mod\u{2026}";
+pub const PICK_MOD: &str = "Select a mod (.pak or .zip)";
+pub const PICK_MOD_TYPES: &str = "Mods (.pak, .zip)";
+pub const MODS_WHAT: &str = "A mod is a .pak file made for the 2022-2023 Open Beta by its players. It changes how a fighter, a stage or a sound looks or sounds in your game.";
+pub const MODS_WORKS: &str = "Looks and sound work: models, textures, recolours, stages, voices and music. Moves, stats and stage collision always stay as the beta had them, so a match plays the same for everyone.";
+pub const MODS_HOW: &str = "Three ways to add one";
+pub const MODS_WAYS: [&str; 3] = [
+    "Open mods folder and put the mod's .pak file in it.",
+    "Add mod\u{2026} and choose a .pak, or a .zip as mod sites ship them.",
+    "Drag a .pak or .zip onto this window.",
+];
+pub const MODS_SIG: &str = "A .sig file that comes with a mod is not needed: MVS Classic does not read it.";
+pub const MODS_TEAM_COLOURS: &str = "Team colours cover a model mod's own colours: turn off \u{201c}Characters use team colors\u{201d} in the game's Interface settings to see them.";
+pub const MODS_ORDER: &str =
+    "A mod lower in the list wins over the ones above it. Drag a mod, or use its arrows, to change the order.";
+pub const NOT_APPLIED: &str = "Not applied yet";
+pub const MOD_ON: &str = "On";
+pub const MOD_OFF: &str = "Off";
+pub const MOVE_UP: &str = "Move up";
+pub const MOVE_DOWN: &str = "Move down";
+pub const BACK_TO_MODS: &str = "Back to the list";
+pub const MOD_FILES: &str = "Its files";
+pub const MOD_FILES_LATER: &str = "Its files are listed once it is applied.";
+pub const MOD_NO_FILES: &str = "It replaces no file of the beta's.";
+pub const MOD_2024: &str = "This mod is for the 2024 game, not the beta. It cannot be used.";
+pub const MOD_GAMEPLAY: &str =
+    "Parts of this mod change gameplay, which MVS Classic keeps as the beta had it. Its looks still work.";
+pub const MOD_IGNORED: &str = "Ignored (gameplay)";
+pub const OPEN_FOR_WHY: &str = "open the mod to see why";
+pub const APPLY_NOW: &str = "Apply now";
+pub const PLAY_WITHOUT_MODS: &str = "Play without mods";
+pub const MODS_PENDING: &str = "Changes apply when you press PLAY, or now.";
+pub const MODS_CURRENT: &str = "Applied: the game shows these mods.";
+pub const MODS_NONE_ON: &str = "No mod is on: the game looks as the beta did.";
+pub const MODS_APPLYING: &str = "Applying the mods\u{2026}";
+pub const MODS_STORE_GIVEN: &str = "This launcher plays a store given to it: mods cannot be applied to it.";
+pub fn mods_failed(why: &str) -> String {
+    format!("The mods could not be applied: {why}")
+}
+pub fn mods_on(n: usize) -> String {
+    if n == 1 { "1 mod on".into() } else { format!("{} mods on", thousands(n as u64)) }
+}
+/// Home's status while the mods are applied, and the names under it.
+pub const APPLYING_STATUS: &str = "Applying mods";
+pub fn applying(names: &[String]) -> String {
+    if names.is_empty() { "Taking the mods out of the game".into() } else { format!("Applying {}", names.join(", ")) }
+}
+pub fn files_failed(n: usize) -> String {
+    format!("{} could not be read: {OPEN_FOR_WHY}", plural(n, "file"))
+}
+pub fn gameplay_ignored(n: usize) -> String {
+    format!("{} of gameplay ignored", plural(n, "file"))
+}
+/// A mod that loses to one below it: the winner, the loser, what they both replace.
+pub fn wins_over(winner: &str, loser: &str, what: &str) -> String {
+    format!("{winner} wins over {loser}: {what}")
+}
+/// The parts two mods both replace, of one fighter or stage (`Wonder Woman's model, textures`) or of several.
+pub fn whose(name: Option<&str>, parts: &str) -> String {
+    match name {
+        Some(n) => format!("{n}'s {parts}"),
+        None => parts.to_string(),
+    }
+}
+pub fn deep_pak(folder: &str) -> String {
+    format!(
+        "The folder {folder} holds a mod too deep to be found: move its .pak file into the mods folder, or into one \
+         folder inside it."
+    )
+}
+pub fn mods_adding(files: &[String]) -> String {
+    format!("Adding {}\u{2026}", files.join(", "))
+}
+pub fn mod_added(name: &str) -> String {
+    format!("Added {name}.")
+}
+pub fn mod_replaced(name: &str) -> String {
+    format!("Replaced {name} with the new copy.")
+}
+pub fn zip_left(files: &[String]) -> String {
+    format!("Left in the zip (not a mod's file): {}", files.join(", "))
+}
+pub fn zip_no_pak(zip: &str) -> String {
+    format!("{zip} holds no .pak file: it is not a mod for the beta.")
+}
+pub fn zip_too_large(name: &str, size: &str) -> String {
+    format!("{name} in the zip is {size}, larger than a mod can be: it was not taken out.")
+}
+pub fn zip_total_too_large(zip: &str, size: &str) -> String {
+    format!("The mod files in {zip} come to {size}, more than mods can be: nothing was taken out of it.")
+}
+pub fn zip_twins(zip: &str, name: &str) -> String {
+    format!("{zip} holds more than one {name}: it is not clear which is the mod, so nothing was taken out of it.")
+}
+pub fn pak_too_large(name: &str, size: &str) -> String {
+    format!("{name} is {size}, larger than a mod can be: it was not added.")
+}
+pub fn not_a_mod(file: &str) -> String {
+    format!("{file} is not a .pak or .zip file.")
+}
+pub fn mod_not_added(file: &str, why: &str) -> String {
+    format!("{file} could not be added: {why}")
+}
+pub fn mods_not_saved(why: &str) -> String {
+    format!("The mods list could not be saved: {why}")
+}

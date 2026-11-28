@@ -15,6 +15,7 @@ mvs-freetype.workspace = true
 mvs-material.workspace = true
 # the online menus' view of the net service (its requests, events and targets)
 mvs-net.workspace = true
+mvs-pak.workspace = true
 mvs-protocol.workspace = true
 mvs-render.workspace = true
 mvs-settings.workspace = true

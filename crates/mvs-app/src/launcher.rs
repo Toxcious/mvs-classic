@@ -5,13 +5,15 @@
 //! starts the game's program on the store (game.rs) and Home shows it running until it ends (window.ts: the
 //! launcher stays open beside the game). The updater (`crate::update`) checks the feed when the launcher opens and
 //! the splash waits for it a moment; an update found is offered on Home, downloaded when the player asks and handed
-//! over to, and the launcher quits.
+//! over to, and the launcher quits. (the port's own) The mods folder is watched (mods.rs) and the mod layer is
+//! built by the worker's `mods` op before Play whenever the mods on are not the layer's.
 //!
 //! Deviation: no Account tab in the settings (the Online tab: online.rs), no stats export.
 
 pub mod game;
 pub mod host;
 pub mod link;
+pub mod mods;
 pub mod net_test;
 pub mod notes;
 pub mod online;
@@ -80,7 +82,8 @@ enum Then {
 /// An op of the worker waiting for its answer.
 #[derive(Debug)]
 enum Ask {
-    State(Then),
+    /// The state, asked at the mods' change count (`Mods::changes`).
+    State(Then, u64),
     Detect,
     /// A folder the player picked.
     Check,
@@ -137,6 +140,13 @@ pub struct Launcher {
     update_asked: bool,
     /// The answer to the menu's check, on Home's detail line while it is ready ("" none): the log is not drawn.
     update_note: String,
+    /// (the port's own) The mods folder and its list.
+    mods: mods::Mods,
+    /// The paks the last apply that ended well was built from, and the ones of the apply going on (file, size,
+    /// time): Play starts the game on a layer built from the paks as they are now even when the state still calls it
+    /// stale (a mod whose files all failed), so Play never applies in a loop; any change since applies again.
+    mods_built: Option<mods::Stamp>,
+    mods_applying: Option<mods::Stamp>,
 }
 
 impl std::fmt::Debug for Launcher {
@@ -219,7 +229,12 @@ impl Launcher {
             checking: false,
             update_asked: false,
             update_note: String::new(),
+            mods: mods::Mods::new(&host.data),
+            mods_built: None,
+            mods_applying: None,
         };
+        host.window.accept_drops();
+        l.mods.read_report(&Self::store(host));
         l.log(w::LAUNCHER_OPENED, Tone::Plain, w::EM_STARTED);
         l.m.app_problem = setup_os::app_problem().map(str::to_string);
         if let Some(p) = setup_os::app_problem() {
@@ -275,8 +290,8 @@ impl Launcher {
         host.store.clone().unwrap_or_else(|| store_dir(&Self::root(host)))
     }
 
-    fn request(host: &Host) -> ImportRequest {
-        ImportRequest { data_root: Self::root(host), ..Default::default() }
+    fn request(&self, host: &Host) -> ImportRequest {
+        ImportRequest { data_root: Self::root(host), mods: self.mods.paks().0, ..Default::default() }
     }
 
     fn ask(&mut self, op: WorkerOp, req: &ImportRequest, ask: Ask) {
@@ -300,7 +315,9 @@ impl Launcher {
             self.then(Some(host), then);
             return;
         }
-        self.ask(WorkerOp::State, &Self::request(host), Ask::State(then));
+        // (the answer is the layer's state for the mods on now: a change after this keeps them marked)
+        let req = self.request(host);
+        self.ask(WorkerOp::State, &req, Ask::State(then, self.mods.changes()));
     }
 
     /// Whether the game can open now: setup done, the store current, no run (setup.ts storeReady).
@@ -315,14 +332,15 @@ impl Launcher {
     /// An op's answer (`host` None: the op did not start, nothing more to do than its failure).
     fn answer(&mut self, host: Option<&mut Host>, ask: Ask, e: &ImportEvent) {
         match (ask, e) {
-            (Ask::State(then), ImportEvent::State { state }) => {
+            (Ask::State(then, at), ImportEvent::State { state }) => {
+                self.mods.answered(at);
                 self.state = Some(state.clone());
                 if let Some(h) = &host {
                     self.facts(h);
                 }
                 self.then(host, then);
             }
-            (Ask::State(then), ImportEvent::Failed { say }) => {
+            (Ask::State(then, _), ImportEvent::Failed { say }) => {
                 self.log(&w::say(say), Tone::Bad, w::EM_ERROR);
                 if self.state.is_none() {
                     self.state = Some(ImportState { why: Some(Why::SetupNotDone), ..Default::default() });
@@ -451,7 +469,7 @@ impl Launcher {
         self.m.beta.problem = None;
         self.found.clear();
         let last = s.beta_dir.or_else(|| host.settings.launcher.beta_dir.clone());
-        let req = ImportRequest { last, ..Self::request(host) };
+        let req = ImportRequest { last, ..self.request(host) };
         self.asks.retain(|(a, _)| !matches!(a, Ask::Detect));
         self.ask(WorkerOp::Detect, &req, Ask::Detect);
     }
@@ -522,6 +540,7 @@ impl Launcher {
             then_play,
             force,
             threads: 0,
+            mods: Vec::new(),
         };
         self.m.build = Build::default();
         match Worker::start(WorkerOp::Run, &req) {
@@ -551,7 +570,10 @@ impl Launcher {
         let written = r.written();
         let b = &mut self.m.build;
         b.frac = f;
-        b.now = w::group(r.now).to_string();
+        b.now = match &r.mods {
+            Some(names) => w::applying(names),
+            None => w::group(r.now).to_string(),
+        };
         b.count = match &r.count {
             CountLine::None => String::new(),
             CountLine::Check { done, total } => w::checked(*done, *total),
@@ -593,6 +615,24 @@ impl Launcher {
             match &e {
                 // (the launcher log keeps the errors only: a build's warnings are per file, its details' business)
                 ImportEvent::Log { level: LogLevel::Error, say } => self.log(&w::say(&say.clone()), Tone::Bad, ""),
+                ImportEvent::Done { .. } if view.mods.is_some() => {
+                    let then_play = view.then_play;
+                    self.run = None;
+                    self.log(w::MODS_CURRENT, Tone::Ok, w::MODS);
+                    self.mods.read_report(&Self::store(host));
+                    self.mods.failed = None;
+                    self.mods_built = self.mods_applying.take();
+                    self.ask_state(host, Then::Ended { then_play });
+                    return;
+                }
+                ImportEvent::Failed { say } if view.mods.is_some() => {
+                    self.run = None;
+                    self.mods_applying = None;
+                    let why = w::say(say);
+                    self.mods.failed = Some(why.clone());
+                    self.stopped(host, false, &w::mods_failed(&why));
+                    return;
+                }
                 ImportEvent::Done { kinds } => {
                     self.draw_run();
                     let Some((_, view)) = self.run.take() else { return };
@@ -643,6 +683,8 @@ impl Launcher {
         self.m.screen = Screen::Home;
         let s = self.state.clone().unwrap_or_default();
         let rebuild = self.run.as_ref().is_some_and(|(_, v)| !v.setup);
+        let applying = self.run.as_ref().and_then(|(_, v)| v.mods.clone());
+        let mods_pending = host.store.is_none() && self.mods_pending(host);
         let available = self.update.available().map(str::to_owned);
         let running = self.game.is_some();
         let h = &mut self.m.home;
@@ -671,7 +713,13 @@ impl Launcher {
                 if s.new_build { w::REBUILT_FIRST.into() } else { w::parts_rebuilt_first(s.stale.len()) },
             ),
             // Deviation: no version after "Ready to play" (launcher.ts's status line).
+            HomeState::Ready if mods_pending && self.update_note.is_empty() => {
+                (Tone::Plain, w::READY_TO_PLAY.into(), w::MODS_PENDING.into())
+            }
             HomeState::Ready => (Tone::Plain, w::READY_TO_PLAY.into(), self.update_note.clone()),
+            HomeState::Rebuild if let Some(names) = &applying => {
+                (Tone::Warn, w::APPLYING_STATUS.into(), w::applying(names))
+            }
             HomeState::Rebuild => (Tone::Warn, w::BUILDING_STATUS.into(), w::STARTS_AFTER.into()),
             HomeState::Update => (Tone::Warn, w::is_out(&version), w::INSTALLS_SOON.into()),
             HomeState::Updating => (Tone::Warn, w::UPDATING_STATUS.into(), w::STARTS_AGAIN.into()),
@@ -853,6 +901,12 @@ impl Launcher {
             self.ask_state(host, Then::Route);
             return false;
         }
+        // (the port's own) the mods on are the layer's, else it is built first and Play goes on after it: the game
+        // never starts silently on a layer of other mods
+        if host.store.is_none() && self.mods_pending(host) {
+            self.start_mods(host, true);
+            return false;
+        }
         match Game::start(&host.game, &Self::store(host)) {
             Ok(g) => {
                 self.game = Some(g);
@@ -865,6 +919,63 @@ impl Launcher {
                 self.log(&w::game_not_started(&why), Tone::Warn, "");
                 false
             }
+        }
+    }
+
+    /// (the port's own) The mods on differ from the layer's: the list changed since the state was asked, or the
+    /// state says so; not when the last apply was built from the paks on as they are now, nor with no mods on and no
+    /// layer to take out.
+    fn mods_pending(&self, host: &Host) -> bool {
+        let (paks, _) = self.mods.paks();
+        if paks.is_empty() && !mvs_import::mods::layer_dir(&Self::store(host)).exists() {
+            return false;
+        }
+        if self.mods_built.as_ref().is_some_and(|b| *b == mods::stamp(&paks)) {
+            return false;
+        }
+        self.mods.dirty() || self.state.as_ref().is_some_and(|s| s.mods_stale)
+    }
+
+    /// (the port's own) The mod layer built by the worker's `mods` op, of the mods on (none takes the layer out);
+    /// Home shows it as a rebuild with the mods' names, and Play goes on after it when `then_play`. Not while the
+    /// game runs (it holds the store's packs) nor on `--store`'s store.
+    fn start_mods(&mut self, host: &mut Host, then_play: bool) {
+        if self.run.is_some() {
+            return;
+        }
+        if self.game_running(host) {
+            self.log(w::GAME_RUNNING, Tone::Warn, "");
+            return;
+        }
+        if host.store.is_some() {
+            self.log(w::MODS_STORE_GIVEN, Tone::Warn, "");
+            return;
+        }
+        let (paks, names) = self.mods.paks();
+        let root = Self::root(host);
+        self.mods.failed = None;
+        self.mods_applying = Some(mods::stamp(&paks));
+        self.log(&w::applying(&names), Tone::Plain, w::MODS);
+        let view = ImportView::mods(names, then_play, Some(root.clone()), self.now());
+        let req = ImportRequest { data_root: root, then_play, mods: paks, ..Default::default() };
+        self.m.build = Build::default();
+        match Worker::start(WorkerOp::Mods, &req) {
+            Ok(wk) => {
+                self.run = Some((wk, view));
+                self.draw_run();
+                self.home(host);
+            }
+            Err(e) => {
+                self.mods.failed = Some(e.to_string());
+                self.stopped(host, false, &w::not_started(&e.to_string()));
+            }
+        }
+    }
+
+    /// (the port's own) The mods list or files changed: Home's line says again whether Play applies them first.
+    fn mods_changed(&mut self, host: &mut Host) {
+        if self.m.screen == Screen::Home {
+            self.home(host);
         }
     }
 
@@ -1028,7 +1139,7 @@ impl Launcher {
             Action::BackToInstall | Action::BackToSetup | Action::MoveRoot => self.step_install(host),
             Action::PickBeta => {
                 if let Some(dir) = setup_os::pick_folder(hwnd, w::PICK_BETA) {
-                    let req = ImportRequest { paks: dir, ..Self::request(host) };
+                    let req = ImportRequest { paks: dir, ..self.request(host) };
                     self.ask(WorkerOp::Check, &req, Ask::Check);
                 }
             }
@@ -1171,7 +1282,7 @@ impl Launcher {
             },
             Action::BetaTyped(text) => match typed_folder(&text) {
                 Ok(dir) => {
-                    let req = ImportRequest { paks: dir, ..Self::request(host) };
+                    let req = ImportRequest { paks: dir, ..self.request(host) };
                     self.ask(WorkerOp::Check, &req, Ask::Check);
                 }
                 Err(why) => {
@@ -1194,6 +1305,44 @@ impl Launcher {
                     Err(e) => self.log(&w::shortcut_failed(&e), Tone::Warn, ""),
                 }
                 self.m.settings.shortcuts = setup_os::shortcuts();
+            }
+            Action::ModsOpened => {
+                self.mods.rescan();
+                self.mods_changed(host);
+            }
+            Action::ToggleUseMods => {
+                self.mods.toggle_use();
+                self.mods_changed(host);
+            }
+            Action::ToggleMod(file) => {
+                self.mods.toggle(&file);
+                self.mods_changed(host);
+            }
+            Action::MoveMod(file, to) => {
+                self.mods.move_to(&file, to);
+                self.mods_changed(host);
+            }
+            Action::OpenModsFolder => {
+                let dir = self.mods.dir().to_path_buf();
+                let opened =
+                    std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| setup_os::open_folder(&dir));
+                if let Err(e) = opened {
+                    self.log(&w::open_failed(&e), Tone::Warn, "");
+                }
+            }
+            Action::AddMod => {
+                if let Some(file) = setup_os::pick_file(hwnd, w::PICK_MOD, &[(w::PICK_MOD_TYPES, "*.pak;*.zip")]) {
+                    self.mods.add(&[file]);
+                }
+            }
+            Action::ApplyMods => self.start_mods(host, false),
+            // (the page's Use mods switch turned off, saved and seen, then Play: the apply of no mods takes the layer
+            // out first when there is one)
+            Action::PlayWithoutMods => {
+                self.mods.failed = None;
+                self.mods.set_use(false);
+                self.mods_changed(host);
+                self.play(host);
             }
             Action::Minimize => host.window.minimize(),
             // (the game keeps running when the launcher closes: window.ts launcherClose)
@@ -1250,6 +1399,9 @@ impl Launcher {
             }
         }
         self.run_events(host);
+        if self.mods.poll() {
+            self.mods_changed(host);
+        }
         self.poll_picture(host);
         self.poll_notes(host);
         self.poll_note_pictures(host);
@@ -1304,6 +1456,17 @@ impl Launcher {
         } else if *self.m.settings.online != self.online.view(&host.settings.online) {
             *self.m.settings.online = self.online.view(&host.settings.online);
         }
+        // (the port's own) files dropped on the window: added to the mods folder, the Mods page opened on Home
+        let dropped = host.window.take_dropped();
+        if !dropped.is_empty() {
+            self.mods.add(&dropped);
+            if self.m.screen == Screen::Home {
+                self.ui.open_mods(Some(None));
+            }
+        }
+        let stale = self.state.as_ref().is_some_and(|s| s.mods_stale);
+        let applying = self.run.as_ref().is_some_and(|(_, v)| v.mods.is_some());
+        self.m.mods = self.mods.view(stale, applying, host.store.is_some());
         let actions = self.ui.frame(&host.gpu, host.swap.back_buffer(), &self.m, pointer, &keys, &typed, t)?;
         let mut next = Next::Stay;
         for a in actions {

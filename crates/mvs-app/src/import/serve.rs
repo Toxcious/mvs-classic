@@ -9,6 +9,8 @@
 //! - state: setup.json still holds (build, folder, sizes, exe) and the store's staleness over every stored kind.
 //! - detect: steam.rs's candidates, each checked.
 //! - check: mvs_pak::setup::source_check of one folder.
+//! - mods (the port's own): the mod layer (mvs_import::mods::apply_mods) of the request's mod paks over the paks
+//!   setup.json names, the key read again; no setup check (a run did it), so a store not set up is refused.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -428,7 +430,58 @@ fn state(req: &ImportRequest) -> Result<ImportState, Say> {
         current: stale.is_empty() && !st.new_build,
         new_build: st.new_build,
         stale,
+        mods_stale: !mvs_import::mods::mods_current(&root, &req.mods),
     })
+}
+
+/// The mods op: the layer of `req.mods` built over the store's beta, its report's problems logged.
+fn apply(req: &ImportRequest, out: &Out, cancel: &Arc<AtomicBool>) -> Result<(), Say> {
+    let t0 = Instant::now();
+    let build = setup::build_list().map_err(error)?;
+    if let Some(why) = setup_holds(&req.data_root, &build) {
+        return Err(Say::Unusable { why });
+    }
+    let rec = read_setup(&req.data_root).ok_or(Say::NoBetaChosen)?;
+    let exe = setup::exe_beside_paks(&rec.paks);
+    let key = setup::key_from_exe(&exe).map_err(|e| Say::KeyUnread { exe: exe.clone(), detail: e.to_string() })?;
+    let files: Vec<PathBuf> = build.paks.iter().map(|p| rec.paks.join(&p.name)).collect();
+    let set = Arc::new(PakSet::open(&files, &key).map_err(error)?);
+    let free = free_memory().min(super::job::own_memory_cap().unwrap_or(u64::MAX));
+    let root = store_dir(&req.data_root);
+    let opts = ImportOptions {
+        store: root.clone(),
+        threads: (req.threads > 0).then_some(req.threads),
+        budget: Some(Budget::from_free(free)),
+        cancel: cancel.clone(),
+        ..Default::default()
+    };
+    let tick = Throttle::new();
+    let progress = |p: Progress<'_>| {
+        let key = format!("{:?}{}", p.phase, p.kind.unwrap_or(""));
+        if tick.pass(&key, p.done, p.total) {
+            out.send(&ImportEvent::Progress {
+                phase: phase(p.phase),
+                kind: p.kind.map(str::to_string),
+                done: p.done,
+                total: p.total,
+                bytes: p.bytes,
+            });
+        }
+    };
+    out.log(LogLevel::Info, Say::Importing { store: root });
+    let report = mvs_import::mods::apply_mods(&set, &req.mods, &opts, &progress).map_err(|e| match e {
+        ImportError::Cancelled => Say::Cancelled,
+        e => error(e),
+    })?;
+    for m in &report.mods {
+        for f in &m.failures {
+            let (kind, path, detail) = (f.kind.clone(), f.path.clone(), f.reason.clone());
+            out.log(LogLevel::Warn, Say::ItemFailed { kind, path, detail });
+        }
+    }
+    out.log(LogLevel::Info, Say::ImportDone { secs: t0.elapsed().as_secs_f64() });
+    out.send(&ImportEvent::Done { kinds: Vec::new() });
+    Ok(())
 }
 
 /// One op served; its events written to `out`. The process's exit code: 0 for a run done or an op answered.
@@ -442,6 +495,13 @@ pub fn serve(op: WorkerOp, req: &ImportRequest, out: &Out, cancel: &Arc<AtomicBo
         WorkerOp::Check => setup::build_list()
             .map_err(error)
             .map(|b| out.send(&ImportEvent::Source { source: source_info(&setup::source_check(&req.paks, &b)) })),
+        WorkerOp::Mods => match apply(req, out, cancel) {
+            Ok(()) => Ok(()),
+            Err(_) if cancel.load(Ordering::Relaxed) => {
+                return ended(out, Ended::Cancelled);
+            }
+            Err(e) => Err(e),
+        },
         WorkerOp::Run => match run(req, out, cancel) {
             Ok(()) => Ok(()),
             Err(_) if cancel.load(Ordering::Relaxed) => {

@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// One mod pak of the mods folder: its file name and whether it is on.
+/// One mod pak of the mods folder: its file name (`Name.pak`, or `Folder/Name.pak` for one in a folder of the mods
+/// folder) and whether it is on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModEntry {
     pub file: String,
@@ -47,18 +48,42 @@ impl ModList {
     }
 }
 
-/// Brings `list` in line with the `*.pak` files of `mods_dir` (any name; `.sig` and other files are ignored): a new
-/// file is appended, on; an entry whose file is gone is dropped; the rest keep their order. True when the list
-/// changed.
+/// What `paks_in` finds in a folder: its `*.pak` files by name, and its folders by name and path.
+type Found = (Vec<String>, Vec<(String, PathBuf)>);
+
+/// The `*.pak` files of `dir` by name (any name; `.sig` and other files are ignored), and the folders in it; None when
+/// it does not read.
+fn paks_in(dir: &Path) -> Option<Found> {
+    let mut paks = Vec::new();
+    let mut folders = Vec::new();
+    for ent in std::fs::read_dir(dir).ok()?.flatten() {
+        let Ok(name) = ent.file_name().into_string() else { continue };
+        let path = ent.path();
+        if path.is_dir() {
+            folders.push((name, path));
+        } else if Path::new(&name).extension().is_some_and(|e| e.eq_ignore_ascii_case("pak")) && path.is_file() {
+            paks.push(name);
+        }
+    }
+    Some((paks, folders))
+}
+
+/// Brings `list` in line with the `*.pak` files of `mods_dir` and of the folders in it (a mod unzipped into a folder
+/// of its own, listed as `Folder/Name.pak`; deeper ones are not): a new file is appended, on; an entry whose file is
+/// gone is dropped; the rest keep their order. A folder that does not read (missing, locked) leaves the list as it
+/// is. True when the list changed.
 pub fn scan(mods_dir: &Path, list: &mut ModList) -> bool {
-    let mut found: Vec<String> = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(mods_dir) {
-        for ent in rd.flatten() {
-            let name = ent.file_name().to_string_lossy().into_owned();
-            let is_pak = Path::new(&name).extension().is_some_and(|e| e.eq_ignore_ascii_case("pak"));
-            if is_pak && ent.path().is_file() {
-                found.push(name);
-            }
+    let Some((mut found, folders)) = paks_in(mods_dir) else { return false };
+    for (folder, path) in folders {
+        // (a folder that does not read keeps its mods listed: its files are not known to be gone)
+        match paks_in(&path) {
+            Some((paks, _)) => found.extend(paks.into_iter().map(|p| format!("{folder}/{p}"))),
+            None => found.extend(
+                list.mods
+                    .iter()
+                    .filter(|m| m.file.split_once('/').is_some_and(|(f, _)| f == folder))
+                    .map(|m| m.file.clone()),
+            ),
         }
     }
     found.sort_by_key(|n| n.to_lowercase());
@@ -74,23 +99,37 @@ pub fn scan(mods_dir: &Path, list: &mut ModList) -> bool {
     changed
 }
 
+/// Whether `file` names a pak the mods folder may hold: a plain file name, or a folder's and a file's joined by one
+/// `/` (no `..`, root, drive or backslash).
+pub fn plain_name(file: &str) -> bool {
+    let plain = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && !part.contains(['\\', ':'])
+            && Path::new(part).file_name().is_some_and(|n| n == part)
+    };
+    let parts: Vec<&str> = file.split('/').collect();
+    parts.len() <= 2 && parts.iter().all(|p| plain(p))
+}
+
 /// The paks of the mods that are on, in list order (lowest priority first: a later one wins), for
-/// [`crate::PakSet::open`] after the beta's; empty when mods are off. A name that is not a plain file name is
-/// skipped.
+/// [`crate::PakSet::open`] after the beta's; empty when mods are off. A name that is not `plain_name` is skipped.
 pub fn mod_paks(mods_dir: &Path, list: &ModList) -> Vec<PathBuf> {
     if !list.use_mods {
         return Vec::new();
     }
     list.mods
         .iter()
-        .filter(|m| m.on && Path::new(&m.file).file_name().is_some_and(|n| n == m.file.as_str()))
-        .map(|m| mods_dir.join(&m.file))
+        .filter(|m| m.on && plain_name(&m.file))
+        .map(|m| m.file.split('/').fold(mods_dir.to_path_buf(), |p, part| p.join(part)))
         .collect()
 }
 
 /// A mod's name as the launcher shows it: the file's name without `.pak`, then without a trailing `_P`
 /// (`Luffy_P.pak` is "Luffy", `Sonic_Pv3.5.pak` "Sonic_Pv3.5", `MinecraftSteve.pak` "MinecraftSteve").
 pub fn display_name(file: &str) -> String {
+    let file = file.rsplit('/').next().unwrap_or(file);
     let stem = match file.len().checked_sub(4) {
         Some(n) if file.is_char_boundary(n) && file[n..].eq_ignore_ascii_case(".pak") => &file[..n],
         _ => file,
@@ -213,6 +252,7 @@ mod tests {
         assert_eq!(display_name("MinecraftSteve.pak"), "MinecraftSteve");
         assert_eq!(display_name("Sonic_Pv3.5.pak"), "Sonic_Pv3.5");
         assert_eq!(display_name("shrek_p.PAK"), "shrek");
+        assert_eq!(display_name("shrek/ShrekV2_P.pak"), "ShrekV2");
     }
 
     #[test]
@@ -239,8 +279,42 @@ mod tests {
         list.use_mods = false;
         assert!(mod_paks(&d, &list).is_empty());
         list.use_mods = true;
-        list.mods.push(ModEntry { file: "../evil.pak".into(), on: true });
+        for evil in [
+            "../evil.pak",
+            "a/../evil.pak",
+            "a/b/c.pak",
+            "/evil.pak",
+            "C:evil.pak",
+            "a\\evil.pak",
+            "a//b.pak",
+            "./a.pak",
+        ] {
+            assert!(!plain_name(evil), "{evil}");
+            list.mods.push(ModEntry { file: evil.into(), on: true });
+        }
         assert_eq!(mod_paks(&d, &list).len(), 2);
+        assert!(plain_name("shrek/ShrekV2_P.pak") && plain_name("Luffy_P.pak"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A mod in a folder of its own is listed by the folder and the file; a folder deeper is not; a mods folder that
+    /// does not read leaves the list alone.
+    #[test]
+    fn scan_one_level_of_folders() {
+        let d = tmp("folders");
+        std::fs::create_dir_all(d.join("shrek/inner")).unwrap();
+        std::fs::write(d.join("shrek/ShrekV2_P.pak"), b"x").unwrap();
+        std::fs::write(d.join("shrek/README.txt"), b"x").unwrap();
+        std::fs::write(d.join("shrek/inner/deep.pak"), b"x").unwrap();
+        std::fs::write(d.join("Luffy_P.pak"), b"x").unwrap();
+        let mut list = ModList::default();
+        assert!(scan(&d, &mut list));
+        let names: Vec<&str> = list.mods.iter().map(|m| m.file.as_str()).collect();
+        assert_eq!(names, ["Luffy_P.pak", "shrek/ShrekV2_P.pak"]);
+        assert_eq!(mod_paks(&d, &list)[1], d.join("shrek").join("ShrekV2_P.pak"));
+        let before = list.clone();
+        assert!(!scan(&d.join("gone"), &mut list));
+        assert_eq!(list, before);
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

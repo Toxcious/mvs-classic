@@ -11,6 +11,7 @@ use super::{
     Action, HOME_PICTURE, HomeState, Model, PageState, PhaseState, Screen, TITLE_BAR, Tone, WINDOW_BUTTON, words as w,
 };
 
+mod mods_page;
 mod patch_notes;
 
 fn tone(t: Tone, plain: Rgba) -> Rgba {
@@ -24,8 +25,8 @@ fn tone(t: Tone, plain: Rgba) -> Rgba {
 
 /// The page: its screen, then the overlays over it.
 pub(super) fn page(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Vec<Star>; 3], out: &mut Vec<Action>) {
-    c.blocked = st.guide || st.settings || st.note.is_some();
-    let shut = (!st.guide, !st.settings, st.note.is_none());
+    c.blocked = st.guide || st.settings || st.mods || st.note.is_some();
+    let shut = (!st.guide, !st.settings, st.note.is_none(), !st.mods);
     match m.screen {
         Screen::Splash => splash(c, m, &stars[0]),
         Screen::Install | Screen::Beta | Screen::Build => setup(c, m, st, &stars[1], out),
@@ -36,7 +37,7 @@ pub(super) fn page(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Vec<S
     c.blocked = false;
     // The click that opened an overlay is the opener's: the overlay, drawn this same frame, would take it for a
     // click outside its box and close at once.
-    if (shut.0 && st.guide) || (shut.1 && st.settings) || (shut.2 && st.note.is_some()) {
+    if (shut.0 && st.guide) || (shut.1 && st.settings) || (shut.2 && st.note.is_some()) || (shut.3 && st.mods) {
         c.pointer.click = false;
     }
     if st.guide {
@@ -44,6 +45,11 @@ pub(super) fn page(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Vec<S
     }
     if st.settings && m.screen == Screen::Home {
         settings(c, m, st, out);
+    }
+    if m.screen == Screen::Home {
+        mods_page::window(c, m, st, out);
+    } else {
+        st.mods = false;
     }
     if m.screen == Screen::Home {
         patch_notes::window(c, m, st);
@@ -1200,6 +1206,12 @@ fn home(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Star], out: &mut
     if h.state == HomeState::Problem && banner(c, 52.0, 640.0, &h.problem, Some(w::LOCATE_IT), rgba(60, 8, 24, 0.9)) {
         out.push(Action::Locate);
     }
+    if let super::mods::Applied::Failed(why) = &m.mods.applied
+        && !st.mods
+        && banner(c, 52.0, 640.0, &w::mods_failed(why), Some(w::PLAY_WITHOUT_MODS), rgba(60, 8, 24, 0.9))
+    {
+        out.push(Action::PlayWithoutMods);
+    }
     play_zone(c, m, st, out);
     patch_notes::cards(c, m, st);
     // The settings button, top right: left of the window buttons, 12 px from them (.topright).
@@ -1486,6 +1498,23 @@ fn play_zone(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action
         );
     }
     let more_clicked = !c.blocked && c.clicked(mr);
+    // (the port's own) The mods on, over PLAY's right end: a click opens the Mods page.
+    let label = if m.mods.on > 0 { w::mods_on(m.mods.on) } else { w::MODS.to_owned() };
+    let lw = c.width(Face::Medium, 14.0, 0.0, &label);
+    let lr = [x + play_w - lw - 22.0, row_y - 30.0, lw + 22.0, 24.0];
+    let lhover = !c.blocked && c.hover(lr);
+    if lhover {
+        c.solid(lr, rgba(255, 255, 255, 0.08), 12.0);
+    }
+    let dot_col = if m.mods.on > 0 { GOLD } else { FAINT };
+    c.dot([lr[0] + 9.0, lr[1] + 12.0], 3.0, dot_col);
+    c.text(Face::Medium, 14.0, lr[0] + 17.0, lr[1], 24.0, &label, if lhover { WHITE } else { DIM });
+    if lhover && c.pointer.click {
+        st.mods = true;
+        st.mod_open = None;
+        st.menu = false;
+        out.push(Action::ModsOpened);
+    }
     // The more menu.
     if st.menu {
         let mut items: Vec<(&str, Icon, bool, Action)> = Vec::new();
@@ -1497,6 +1526,7 @@ fn play_zone(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action
             items.push((w::CHECK_UPDATES, ICON_CHECK, enabled, Action::CheckUpdates));
         }
         items.push((w::OPEN_INSTALL_FOLDER, ICON_FOLDER, true, Action::OpenRoot));
+        items.push((w::MODS, ICON_FOLDER, true, Action::ModsOpened));
         // (the rule above the last item)
         let rule = items.len();
         items.push((w::REBUILD, ICON_DOWN, h.can_rebuild, Action::Rebuild));
@@ -1523,6 +1553,10 @@ fn play_zone(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action
             c.text_with(Face::Body, 14.5, 0.0, ir[0] + 12.0 + 16.0 + 10.0, iy, ih, label, Fill::Solid(WHITE), None, op);
             if hv && c.pointer.click {
                 st.menu = false;
+                if action == Action::ModsOpened {
+                    st.mods = true;
+                    st.mod_open = None;
+                }
                 out.push(action);
             }
             iy += ih;

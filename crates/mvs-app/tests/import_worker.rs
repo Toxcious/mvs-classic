@@ -237,6 +237,28 @@ fn state_before_setup_and_a_killed_runs_leftovers() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// (the port's own) The mods op on a data root never set up fails with why (the launcher's "could not be applied"
+/// and its Play without mods), never a panic; the state op names a layer that is not the mods asked for.
+#[test]
+fn mods_before_setup_fail_and_the_state_names_them() {
+    let root = scratch("mods");
+    let mods = vec![root.join("mods").join("Luffy_P.pak")];
+    std::fs::create_dir_all(root.join("mods")).unwrap();
+    std::fs::write(&mods[0], b"not a pak").unwrap();
+    let req = ImportRequest { data_root: root.clone(), mods: mods.clone(), ..Default::default() };
+    match answer(WorkerOp::Mods, &req) {
+        ImportEvent::Failed { say: Say::Unusable { why: Why::SetupNotDone } } => {}
+        e => panic!("mods before setup: {e:?}"),
+    }
+    let s = match answer(WorkerOp::State, &req) {
+        ImportEvent::State { state } => state,
+        e => panic!("state: {e:?}"),
+    };
+    assert!(s.mods_stale);
+    assert!(!state(&root).mods_stale, "no mods and no layer: nothing to apply");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Whether process `pid` is there (running, or a zombie not reaped).
 #[cfg(not(windows))]
 fn there(pid: u32) -> bool {

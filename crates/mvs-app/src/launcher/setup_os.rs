@@ -29,8 +29,8 @@ use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, Glo
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 #[cfg(windows)]
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_Programs, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
-    IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, SIGDN_FILESYSPATH, ShellExecuteW, ShellLink,
+    FOLDERID_Desktop, FOLDERID_Programs, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog,
+    IFileOpenDialog, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, SIGDN_FILESYSPATH, ShellExecuteW, ShellLink,
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -244,6 +244,36 @@ pub fn pick_folder(hwnd: HWND, title: &str) -> Option<PathBuf> {
     }
 }
 
+/// (the port's own) The file picker over `hwnd` for a mod, titled `title`, its files of type `types` (each a name
+/// and its patterns, `*.pak;*.zip`): the file chosen, None when the player closed it.
+#[cfg(windows)]
+pub fn pick_file(hwnd: HWND, title: &str, types: &[(&str, &str)]) -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    com();
+    let names: Vec<(HSTRING, HSTRING)> = types.iter().map(|(n, p)| (HSTRING::from(*n), HSTRING::from(*p))).collect();
+    let specs: Vec<COMDLG_FILTERSPEC> = names
+        .iter()
+        .map(|(n, p)| COMDLG_FILTERSPEC { pszName: PCWSTR(n.as_ptr()), pszSpec: PCWSTR(p.as_ptr()) })
+        .collect();
+    // SAFETY: COM calls on the dialog this thread made; the strings and the specs outlive the calls; the result's
+    // buffer freed with CoTaskMemFree as the API asks.
+    unsafe {
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let o = d.GetOptions().ok()?;
+        d.SetOptions(o | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST).ok()?;
+        d.SetTitle(&HSTRING::from(title)).ok()?;
+        if !specs.is_empty() {
+            d.SetFileTypes(&specs).ok()?;
+        }
+        d.Show(Some(hwnd)).ok()?;
+        let item = d.GetResult().ok()?;
+        let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok();
+        CoTaskMemFree(Some(name.0 as *const _));
+        path.map(PathBuf::from)
+    }
+}
+
 /// The folder picker over `hwnd` (the launcher's `SDL_Window*`), titled `title`: the folder chosen, None when the
 /// player closed it or SDL could not show one. SDL answers through a callback, from its event pump (the desktop's
 /// portal, over D-Bus) or from a thread of its own (zenity), so this pumps SDL's events until it has answered.
@@ -253,17 +283,33 @@ pub fn pick_folder(hwnd: HWND, title: &str) -> Option<PathBuf> {
 // dialog left the page running).
 #[cfg(not(windows))]
 pub fn pick_folder(hwnd: HWND, title: &str) -> Option<PathBuf> {
+    sdl_pick(hwnd, title, None)
+}
+
+/// (the port's own) The file picker over `hwnd` for a mod, titled `title`, its files of type `types` (each a name
+/// and its patterns, `*.pak;*.zip`): the file chosen, None when the player closed it. SDL's as `pick_folder`'s.
+// (not built nor run on Linux yet: written on a Windows machine)
+#[cfg(not(windows))]
+pub fn pick_file(hwnd: HWND, title: &str, types: &[(&str, &str)]) -> Option<PathBuf> {
+    sdl_pick(hwnd, title, Some(types))
+}
+
+/// SDL's picker of a folder (`types` None) or of a file of `types`.
+#[cfg(not(windows))]
+fn sdl_pick(hwnd: HWND, title: &str, types: Option<&[(&str, &str)]>) -> Option<PathBuf> {
     use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_void};
     use std::os::unix::ffi::OsStrExt;
     use std::sync::mpsc::{Sender, channel};
 
     use sdl3_sys::dialog::{
-        SDL_FILEDIALOG_OPENFOLDER, SDL_PROP_FILE_DIALOG_TITLE_STRING, SDL_PROP_FILE_DIALOG_WINDOW_POINTER,
+        SDL_DialogFileFilter, SDL_FILEDIALOG_OPENFILE, SDL_FILEDIALOG_OPENFOLDER, SDL_PROP_FILE_DIALOG_FILTERS_POINTER,
+        SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, SDL_PROP_FILE_DIALOG_TITLE_STRING, SDL_PROP_FILE_DIALOG_WINDOW_POINTER,
         SDL_ShowFileDialogWithProperties,
     };
     use sdl3_sys::events::SDL_PumpEvents;
     use sdl3_sys::properties::{
-        SDL_CreateProperties, SDL_DestroyProperties, SDL_SetPointerProperty, SDL_SetStringProperty,
+        SDL_CreateProperties, SDL_DestroyProperties, SDL_SetNumberProperty, SDL_SetPointerProperty,
+        SDL_SetStringProperty,
     };
 
     /// SDL's answer: the first folder of the list (null: an error; empty: closed), sent on the channel `userdata`.
@@ -279,6 +325,17 @@ pub fn pick_folder(hwnd: HWND, title: &str) -> Option<PathBuf> {
     }
 
     let title = CString::new(title.replace('\0', "")).unwrap_or_default();
+    // (SDL's patterns are extensions without `*.`, split by `;`)
+    let texts: Vec<(CString, CString)> = types
+        .unwrap_or_default()
+        .iter()
+        .map(|(n, p)| {
+            let pat = p.split(';').map(|x| x.trim().trim_start_matches("*.")).collect::<Vec<_>>().join(";");
+            (CString::new(n.replace('\0', "")).unwrap_or_default(), CString::new(pat).unwrap_or_default())
+        })
+        .collect();
+    let filters: Vec<SDL_DialogFileFilter> =
+        texts.iter().map(|(n, p)| SDL_DialogFileFilter { name: n.as_ptr(), pattern: p.as_ptr() }).collect();
     let (tx, rx) = channel();
     // SAFETY: the properties outlive the dialog (destroyed once it has answered) and hold the window, alive while the
     // launcher waits here, and the title, alive through the wait; the sender is SDL's until the callback takes it.
@@ -289,8 +346,13 @@ pub fn pick_folder(hwnd: HWND, title: &str) -> Option<PathBuf> {
         }
         SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, hwnd.0);
         SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title.as_ptr());
+        if !filters.is_empty() {
+            SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, filters.as_ptr().cast_mut().cast());
+            SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, filters.len() as i64);
+        }
+        let kind = if types.is_some() { SDL_FILEDIALOG_OPENFILE } else { SDL_FILEDIALOG_OPENFOLDER };
         let userdata = Box::into_raw(Box::new(tx)).cast::<c_void>();
-        SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFOLDER, Some(answered), userdata, props);
+        SDL_ShowFileDialogWithProperties(kind, Some(answered), userdata, props);
         let answer = loop {
             match rx.try_recv() {
                 Ok(a) => break a,

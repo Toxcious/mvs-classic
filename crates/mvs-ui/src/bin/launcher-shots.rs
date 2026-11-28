@@ -9,17 +9,24 @@
 //!
 //! `--only <prefix>` draws the screens whose name starts with it alone.
 //!
+//! (the port's own) The Mods page: empty, its list, a mod opened, the mods applied with a clash, an apply that failed,
+//! and Home with the mods on, applying and failed. `--mods <dir>` lists the `.pak` files of a folder and of the
+//! folders in it, read in place (names and sizes only); `--mods-report <file>` a mod layer's report (`report.json`,
+//! `mvs_pak::mods::ModReport`) for the applied shots. Without them the list is made up.
+//!
 //! Usage: launcher-shots --out <dir> [--size 1600x900] [--store <dir>] [--notes <file>] [--time <seconds>]
-//!        [--only <prefix>]
+//!        [--only <prefix>] [--mods <dir>] [--mods-report <file>]
 
 use std::path::{Path, PathBuf};
 
 use mvs_d3d::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
+use mvs_pak::mods::{ModEntry, ModList, ModReport};
 use mvs_render::Assets;
 use mvs_render::gpu::{Gpu, TexDesc, TexKind, TexViews};
 use mvs_render::image::write_png;
 use mvs_store::Store;
 use mvs_ui::launcher::draw::Pointer;
+use mvs_ui::launcher::mods::{Applied, ModFile, ModsView, on_count, rows};
 use mvs_ui::launcher::notes::{self, NoteAge, PatchNote};
 use mvs_ui::launcher::{
     Build, HomeState, LauncherUi, LogLine, Model, Note, OnlineSettingsView, OnlineSummary, Phase, PhaseState, Screen,
@@ -35,11 +42,21 @@ struct Args {
     notes: Option<PathBuf>,
     time: f64,
     only: String,
+    mods: Option<PathBuf>,
+    mods_report: Option<PathBuf>,
 }
 
 fn args() -> Result<Args, String> {
-    let mut a =
-        Args { out: PathBuf::from("."), size: [1600, 900], store: None, notes: None, time: 3.0, only: String::new() };
+    let mut a = Args {
+        out: PathBuf::from("."),
+        size: [1600, 900],
+        store: None,
+        notes: None,
+        time: 3.0,
+        only: String::new(),
+        mods: None,
+        mods_report: None,
+    };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut val = || it.next().ok_or(format!("{arg}: no value"));
@@ -49,6 +66,8 @@ fn args() -> Result<Args, String> {
             "--notes" => a.notes = Some(PathBuf::from(val()?)),
             "--time" => a.time = val()?.parse().map_err(|_| "--time: a number")?,
             "--only" => a.only = val()?,
+            "--mods" => a.mods = Some(PathBuf::from(val()?)),
+            "--mods-report" => a.mods_report = Some(PathBuf::from(val()?)),
             "--size" => {
                 let v = val()?;
                 let (x, y) = v.split_once('x').ok_or("--size: WxH")?;
@@ -238,6 +257,76 @@ fn model(notes: Vec<PatchNote>) -> Model {
     m.settings.shortcuts = Shortcuts { available: true, desktop: true, start_menu: false };
     m.notes = notes;
     m
+}
+
+/// The Mods page's facts: the mods folder shown, its list and files, the report of its layer.
+struct ModsFacts {
+    folder: String,
+    list: ModList,
+    files: Vec<ModFile>,
+    report: Option<ModReport>,
+}
+
+/// The `.pak` files of `dir` and of the folders in it (read only: names and sizes), else made-up ones.
+fn mods_facts(dir: Option<&Path>, report: Option<&Path>) -> Result<ModsFacts, String> {
+    let mut files = Vec::new();
+    match dir {
+        Some(dir) => {
+            let mut look = |d: &Path| {
+                let Ok(rd) = std::fs::read_dir(d) else { return };
+                for e in rd.flatten() {
+                    let path = e.path();
+                    let pak = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("pak"));
+                    if pak && let Ok(meta) = e.metadata() {
+                        let relaunch = ["utoc", "ucas"].iter().any(|x| path.with_extension(x).is_file());
+                        let file = e.file_name().to_string_lossy().into_owned();
+                        files.push(ModFile { file, bytes: meta.len(), relaunch });
+                    }
+                }
+            };
+            look(dir);
+            let subs: Vec<PathBuf> = std::fs::read_dir(dir)
+                .map_err(|e| format!("{}: {e}", dir.display()))?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            for s in subs {
+                look(&s);
+            }
+        }
+        None => {
+            for (file, bytes) in
+                [("Luffy_P.pak", 4_184_095), ("Sonic_Pv3.5.pak", 6_422_484), ("shrek/ShrekV2_P.pak", 879_919)]
+            {
+                files.push(ModFile { file: file.into(), bytes, relaunch: false });
+            }
+        }
+    }
+    let report = match report {
+        Some(f) => {
+            let at = |e: &dyn std::fmt::Display| format!("{}: {e}", f.display());
+            Some(serde_json::from_slice(&std::fs::read(f).map_err(|e| at(&e))?).map_err(|e| at(&e))?)
+        }
+        None => None,
+    };
+    let list =
+        ModList { use_mods: true, mods: files.iter().map(|f| ModEntry { file: f.file.clone(), on: true }).collect() };
+    let folder = "D:\\Games\\MVS Classic\\data\\mods".into();
+    Ok(ModsFacts { folder, list, files, report })
+}
+
+/// The page's view of `f`, with its report or none.
+fn mods_view(f: &ModsFacts, applied: bool) -> ModsView {
+    let report = if applied { f.report.as_ref() } else { None };
+    ModsView {
+        use_mods: f.list.use_mods,
+        folder: f.folder.clone(),
+        rows: rows(&f.list, &f.files, report),
+        applied: if applied { Applied::Current } else { Applied::Pending },
+        notes: Vec::new(),
+        on: on_count(&f.list),
+    }
 }
 
 /// Home's picture and the note pictures, from the store.
@@ -500,6 +589,49 @@ fn main() -> Result<(), String> {
         let home: Shot = (name, |m| m.screen = Screen::Home, none);
         (home, k)
     }));
+    // (the Mods page and Home with mods: each its view, the page open or not and the mod opened)
+    let facts = mods_facts(a.mods.as_deref(), a.mods_report.as_deref())?;
+    let nth = |k: usize| facts.list.mods.get(k).map(|e| e.file.clone());
+    let first = nth(0);
+    let names: Vec<String> = facts.list.mods.iter().map(|e| mvs_pak::mods::display_name(&e.file)).collect();
+    let empty = ModsView { use_mods: true, folder: facts.folder.clone(), ..ModsView::default() };
+    let mut failed_view = mods_view(&facts, false);
+    failed_view.applied = Applied::Failed("the mod layer is not built yet".into());
+    let mod_shots: Vec<(&str, ModsView, Option<Option<String>>)> = vec![
+        ("mods-empty", empty, Some(None)),
+        ("mods-list", mods_view(&facts, false), Some(None)),
+        ("mods-open", mods_view(&facts, true), Some(nth(1))),
+        ("mods-open-failed", mods_view(&facts, true), Some(nth(3))),
+        ("mods-open-not-applied", mods_view(&facts, false), Some(first)),
+        ("mods-clash", mods_view(&facts, true), Some(None)),
+        ("mods-failed", failed_view.clone(), Some(None)),
+        ("home-mods-on", mods_view(&facts, true), None),
+        ("home-mods-applying", mods_view(&facts, false), None),
+        ("home-mods-failed", failed_view, None),
+    ];
+    for (name, view, open) in mod_shots {
+        if !name.starts_with(a.only.as_str()) {
+            continue;
+        }
+        let mut m = base.clone();
+        m.screen = Screen::Home;
+        m.mods = view;
+        if name == "home-mods-applying" {
+            m.home.state = HomeState::Rebuild;
+            m.home.status = (Tone::Warn, w::APPLYING_STATUS.into(), w::applying(&names));
+            m.build = Build { frac: 0.31, now: w::applying(&names), ..Build::default() };
+            m.mods.applied = Applied::Applying;
+        }
+        ui.frame(&gpu, &target, &m, pointer, &[], &[], 0.0).map_err(|e| e.to_string())?;
+        ui.open(false, None, false, false);
+        ui.open_mods(open);
+        ui.frame(&gpu, &target, &m, pointer, &[], &[], a.time).map_err(|e| e.to_string())?;
+        ui.frame(&gpu, &target, &m, pointer, &[], &[], a.time).map_err(|e| e.to_string())?;
+        let px = gpu.read_texture(&target).map_err(|e| e.to_string())?;
+        let file = a.out.join(format!("launcher-{name}.png"));
+        write_png(&file, a.size[0], a.size[1], &px)?;
+        println!("{}", file.display());
+    }
     for ((name, set, (guide, settings, menu, details)), note) in shots {
         if !name.starts_with(a.only.as_str()) {
             continue;

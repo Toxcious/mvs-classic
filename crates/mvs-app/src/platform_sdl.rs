@@ -24,6 +24,11 @@ use sdl3_sys::video::*;
 use crate::input::Devices;
 use crate::{Error, Result};
 
+thread_local! {
+    /// (the port's own) The files dropped on the window (the launcher's mods), until taken.
+    static DROPPED: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 pub use crate::platform_common::{FIRST_RUN, content_size, launcher_size};
 
 /// What the event pump saw, as `platform.rs`'s window procedure queues it.
@@ -465,6 +470,13 @@ impl Window {
                     if w.y != 0.0 {
                         out.push(Msg::Wheel(w.y * flip));
                     }
+                } else if t == SDL_EVENT_DROP_FILE {
+                    // (the port's own) a file dropped on the window: the launcher's mods
+                    if !ev.drop.data.is_null() {
+                        use std::os::unix::ffi::OsStrExt;
+                        let path = std::ffi::OsStr::from_bytes(CStr::from_ptr(ev.drop.data).to_bytes());
+                        DROPPED.with(|d| d.borrow_mut().push(path.into()));
+                    }
                 } else if t == SDL_EVENT_WINDOW_FOCUS_LOST {
                     out.push(Msg::Blur);
                 } else if t == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED {
@@ -515,6 +527,14 @@ impl Window {
         unsafe { SDL_WarpMouseInWindow(self.win, x as f32 / d, y as f32 / d) };
         self.mouse_at = Some((x as f32, y as f32));
         Some([f64::from(x), f64::from(y)])
+    }
+
+    /// (the port's own) Files dropped on the window are taken (SDL sends their events whatever a window asked).
+    pub fn accept_drops(&self) {}
+
+    /// The files dropped on the window since the last call.
+    pub fn take_dropped(&mut self) -> Vec<std::path::PathBuf> {
+        DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()))
     }
 
     /// The keys that went down since the last call.

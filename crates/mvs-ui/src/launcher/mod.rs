@@ -13,6 +13,7 @@
 pub mod draw;
 pub mod fonts;
 pub mod import_view;
+pub mod mods;
 pub mod notes;
 pub mod paint;
 mod screens;
@@ -308,6 +309,8 @@ pub struct Model {
     pub checking: bool,
     /// (the port's own) The latest releases' notes, the newest first: Home's cards and the notes over it.
     pub notes: Vec<notes::PatchNote>,
+    /// (the port's own) The Mods page over Home, and Home's "N mods on".
+    pub mods: mods::ModsView,
 }
 
 /// The player's choices.
@@ -385,6 +388,18 @@ pub enum Action {
     /// (the port's own) Enter in step 1's install box and in step 2's folder box: the folder typed or pasted.
     RootTyped(String),
     BetaTyped(String),
+    /// (the port's own) The Mods page opened: the app looks at the folder at once.
+    ModsOpened,
+    /// The "Use mods" switch, a mod's switch (its file), a mod moved to a place of the list.
+    ToggleUseMods,
+    ToggleMod(String),
+    MoveMod(String, usize),
+    OpenModsFolder,
+    /// The file picker for a .pak or .zip.
+    AddMod,
+    ApplyMods,
+    /// After an apply failed: the game without the mod layer.
+    PlayWithoutMods,
     /// The title bar's buttons (launcher.ts win-min, win-close).
     Minimize,
     Close,
@@ -438,6 +453,23 @@ struct PageState {
     beta_box: String,
     /// The beta step's problem line was scrolled into view (once each time one appears).
     beta_problem_shown: bool,
+    /// (the port's own) The Mods page over Home: open, the mod opened in it (its file), the list's scroll, a row
+    /// being dragged, the pointer's button last frame (a press starts a drag).
+    mods: bool,
+    mod_open: Option<String>,
+    mods_scroll: f32,
+    drag: Option<Drag>,
+    was_down: bool,
+}
+
+/// A mod's row held by the pointer: its file, its place when it was taken, the pointer's y then (page pixels), and
+/// whether it moved far enough to be a drag (its release is then no click).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Drag {
+    file: String,
+    from: usize,
+    y0: f32,
+    moved: bool,
 }
 
 impl PageState {
@@ -568,6 +600,25 @@ impl LauncherUi {
         self.page.note_scroll = 0.0;
     }
 
+    /// (the port's own) The Mods page opened over Home (`file`: the mod opened in it), or closed (None): a tool's
+    /// pictures, and a file dropped on the window.
+    pub fn open_mods(&mut self, open: Option<Option<String>>) {
+        self.page.mods = open.is_some();
+        self.page.mod_open = open.flatten();
+        self.page.mods_scroll = 0.0;
+        self.page.drag = None;
+        if self.page.mods {
+            self.page.settings = false;
+            self.page.menu = false;
+            self.page.note = None;
+        }
+    }
+
+    /// Whether the Mods page is open.
+    pub fn mods_open(&self) -> bool {
+        self.page.mods
+    }
+
     /// The Online tab scrolled `px` down as the wheel would (a tool's pictures; its draw clamps it to the foot).
     pub fn scroll_online(&mut self, px: f32) {
         self.page.online_scroll = px;
@@ -603,6 +654,11 @@ impl LauncherUi {
             self.page.guide = false;
             self.page.menu = false;
             self.page.note = None;
+            // (the Mods page: an opened mod goes back to the list first)
+            if self.page.mod_open.take().is_none() {
+                self.page.mods = false;
+            }
+            self.page.drag = None;
         }
         if self.page.note.is_some_and(|k| k >= m.notes.len()) {
             self.page.note = None;
@@ -612,6 +668,9 @@ impl LauncherUi {
                 self.page.settings = false;
                 self.page.menu = false;
                 self.page.note = None;
+                self.page.mods = false;
+                self.page.mod_open = None;
+                self.page.drag = None;
             }
             if m.screen != Screen::Beta {
                 self.page.guide = false;
@@ -633,6 +692,7 @@ impl LauncherUi {
         let mut out = Vec::new();
         self.page.type_into(m, keys, typed, t, &mut out);
         screens::page(&mut c, m, &mut self.page, &self.stars, &mut out);
+        self.page.was_down = pointer.down;
         self.painter.draw(gpu, target)?;
         Ok(out)
     }
