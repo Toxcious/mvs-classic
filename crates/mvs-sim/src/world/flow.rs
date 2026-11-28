@@ -1379,7 +1379,7 @@ pub fn ffa_items_on(setup: &MatchSetup) -> bool {
 /// `itemsDataOf`: the items part a match reads (`GameData::items`): only in a match with items, so the class lookups
 /// of a match without them are the same whether or not the data holds it.
 pub fn items_data_of(w: &World) -> Option<&ItemsData> {
-    if S::items_on(&w.setup) { w.data.items.as_ref() } else { None }
+    if S::items_data_on(&w.setup) { w.data.items.as_ref() } else { None }
 }
 
 // ---- the run-time delegates

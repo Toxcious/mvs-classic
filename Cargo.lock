@@ -943,6 +943,7 @@ dependencies = [
  "mvs-collision",
  "mvs-data",
  "mvs-mutators",
+ "mvs-protocol",
  "mvs-sim",
  "mvs-stage",
  "mvs-store",

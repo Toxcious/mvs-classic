@@ -82,7 +82,7 @@ fn char_index(w: &World, f: FighterId) -> Option<usize> {
 
 /// `itemsDataOf(w)`: the items part a match reads, only in a match with items.
 fn items_part(w: &World) -> Option<&ItemsData> {
-    if crate::setup::items_on(&w.setup) { w.data.items.as_ref() } else { None }
+    if crate::setup::items_data_on(&w.setup) { w.data.items.as_ref() } else { None }
 }
 
 fn idx(i: usize) -> u32 {

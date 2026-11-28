@@ -339,6 +339,14 @@ pub fn add_player_perks(w: &mut World, f: FighterId, player: usize) {
     }
 }
 
+/// The port's own Gauntlet mode's card levels (`modes::gauntlet`): `stacks` stacks of the perk buff class `cls` on
+/// `f` as a perk's grant gives its buff (duration 0, no life timer; BreakIfBlocked; `f` its own instigator): a new buff
+/// with `stacks` stacks, or as many added to the live one of the class (its CanStack, up to its MaxStacks). A level is
+/// a stack of the Small class, never the Medium or Large class on top (both would count).
+pub fn give_perk_stack(w: &mut World, f: FighterId, cls: Name, stacks: i32) -> Option<BuffRef> {
+    spawn_buff(w, f, cls, 0.0, Some(stacks), Some(f), true, None)
+}
+
 /// `w.perks[id] ?? []`.
 fn perks_of(w: &World, id: i32) -> Vec<Name> {
     usize::try_from(id).ok().and_then(|i| w.fixed.perks.get(i)).cloned().unwrap_or_default()

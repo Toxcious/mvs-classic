@@ -57,21 +57,30 @@ named_enum!(Event, "Gauntlet event", [
 plain_struct!(Draft { "cards" = cards, "opened" = opened });
 
 plain_struct!(GauntletRun {
+    "banished" = banished,
     "banishes" = banishes,
     "begun" = begun,
     "build" = build,
     "draft" = draft,
     "endTick" = end_tick,
+    "enemies" = enemies,
     "event" = event,
     "gold" = gold,
+    "goldPart" = gold_part,
+    "gone" = gone,
     "level" = level,
+    "nextSpawn" = next_spawn,
+    "out" = out,
     "phase" = phase,
+    "phaseAt" = phase_at,
     "picks" = picks,
     "player" = player,
+    "points" = points,
     "quota" = quota,
     "rerolls" = rerolls,
     "rungOut" = rung_out,
     "score" = score,
+    "spawned" = spawned,
     "wave" = wave,
     "xp" = xp,
 });
@@ -92,4 +101,20 @@ pub fn rest_load(w: &mut World, ob: &Obj, l: &mut Lx) {
     if let (Some(v), Some(run)) = (v, w.gauntlet.as_deref_mut()) {
         l.at("gauntlet", |l| run.load_value(v, l));
     }
+}
+
+// ---- headless runs (the tuning arena `gauntlet-arena` and the tests)
+
+/// A Gauntlet set-up with a bot in the player's seat at `level` (the tuning arena's, the tests' and the trace's
+/// player; the game's player is the local one, `mvs_sim::modes::gauntlet::setup`). A run's data, World and step are
+/// the Waves runs' (`crate::waves`).
+pub fn bot_setup(character: &str, level: i32, cast: Vec<String>) -> mvs_sim::setup::MatchSetup {
+    let player = mvs_sim::setup::MatchPlayer {
+        character: Some(character.to_owned()),
+        difficulty: Some(mvs_sim::real(level)),
+        ..mvs_sim::setup::MatchPlayer::default()
+    };
+    let mut s = mvs_sim::modes::gauntlet::setup(player, cast);
+    s.players[0].bot = true;
+    s
 }

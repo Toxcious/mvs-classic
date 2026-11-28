@@ -12,11 +12,24 @@
 //! catalogue's ids, keys and tags ([`catalogue`]). What they send: a [`Choice`] through [`choose`], recorded as its
 //! two bytes ([`Choice::to_bytes`]).
 //!
-//! Today the run holds the player alone: the waves, the quotas, the enemies, the draft's draws and the cards'
-//! effects are still to come.
+//! The run (`director`): a countdown, then a wave of enemies until its quota is rung out; the "Wave clear" beat
+//! (a heal of [`CLEAR_HEAL`], the clear's gold); a draft per banked pick (`draft`); the countdown to the next wave.
+//! One life: the player's ring-out ends the run (Fell); the last wave's clear wins it. An enemy's ring-out gives
+//! XP ([`XP_RING_OUT`], [`XP_JUGGLE`] more after a juggle of [`JUGGLE_AT`] hits or more) and gold
+//! ([`GOLD_RING_OUT`]); each level ([`xp_next`]) banks a pick. The cards' effects are `apply`'s.
+//!
+//! A choice is applied at once inside [`choose`], between two ticks: live play calls it while the World is held
+//! (after the step of tick t - 1, before the step of tick t) and records it at tick t, and a replay applies the
+//! choice of tick t before that tick's step, at the same place in the World's history. A choice's draws (a reroll's,
+//! the next draft's) come from the World's rng there, the same on both.
 
+pub mod apply;
 pub mod catalogue;
+pub mod classes;
+pub mod director;
+pub mod draft;
 
+use crate::Real;
 use crate::State;
 use crate::fighter::FighterId;
 use crate::modes::crowd;
@@ -25,6 +38,7 @@ use crate::world::World;
 use crate::world::pawns::ModeHooks;
 
 pub use crate::modes::waves::draw_cast;
+pub use apply::lifesteal;
 pub use catalogue::{CardId, Rarity, Tag};
 
 /// The stage a run plays on (Sky Arena, no platforms).
@@ -33,10 +47,26 @@ pub const STAGE: &str = "m011_largenoplat";
 /// The waves of a full run.
 pub const WAVES: i32 = 20;
 
-/// The ticks an open draft or shop waits on a bot's seat before the sim picks for it (a player's seat holds the
-/// World instead, [`holds`]).
-// Unverified: a first value, the sim track's to set.
+/// The waves of a run today: the curve's first ten, the run won at the tenth's clear. The bosses, the shop, the
+/// score and the waves past ten are not built; a run of all of them plays [`WAVES`].
+pub const G1_WAVES: i32 = 10;
+
+/// The ticks a bot seat's open draft waits before the sim picks for it (a draw among the cards, `bot_pick`): the
+/// traces and the tuning runs. A player's seat has no timeout: its draft holds the World ([`holds`]) until the
+/// player's choice. Two seconds: a bot's run shows each draft as long as a quick player's pick.
+// Unverified: set by eye.
 pub const DRAFT_WAIT: i32 = 120;
+
+// Unverified: the heal, XP and gold below are set by eye.
+/// The damage off the player at a wave's clear.
+pub const CLEAR_HEAL: Real = 20.0;
+/// The XP of an enemy's ring-out, and the more of one after a juggle of [`JUGGLE_AT`] hits or more.
+pub const XP_RING_OUT: i32 = 1;
+pub const XP_JUGGLE: i32 = 1;
+pub const JUGGLE_AT: i32 = 3;
+/// The gold of an enemy's ring-out and of a wave's clear.
+pub const GOLD_RING_OUT: i32 = 2;
+pub const GOLD_CLEAR: i32 = 10;
 
 /// The gold a skipped draft gives.
 pub const SKIP_GOLD: i32 = 10;
@@ -173,6 +203,8 @@ pub struct GauntletRun {
     /// The XP toward the next level.
     pub xp: i32,
     pub gold: i32,
+    /// The hundredths of a gold earned past `gold` (`apply::pay`: Bounty Hunter's share of a small sum).
+    pub gold_part: i32,
     /// The rerolls and banishes left.
     pub rerolls: i32,
     pub banishes: i32,
@@ -185,6 +217,22 @@ pub struct GauntletRun {
     pub score: i32,
     /// The World's tick at the run's end (Won or Fell).
     pub end_tick: i32,
+    /// The tick the phase on began at.
+    pub phase_at: i32,
+    /// The cards banished, out of the run's draws for good.
+    pub banished: Vec<CardId>,
+    /// The enemies this wave has spawned.
+    pub spawned: i32,
+    /// The enemies in the match and not rung out, in spawn order.
+    pub enemies: Vec<FighterId>,
+    /// The enemies rung out since the last latent pass, which despawns them.
+    pub out: Vec<FighterId>,
+    /// The despawned enemies whose arena slots a spawn may take, with the tick each left at, oldest first.
+    pub gone: Vec<(FighterId, i32)>,
+    /// The first tick the next spawn may come at.
+    pub next_spawn: i32,
+    /// The places the enemies arrive at (`crowd::points`, sim plane).
+    pub points: Vec<(Real, Real)>,
 }
 
 /// A card as a draft shows it.
@@ -257,33 +305,130 @@ pub fn xp_next(level: i32) -> i32 {
 }
 
 /// The mode's begin play at the World's construction (`reset.rs`): the run on `World::gauntlet`, the World's
-/// `ModeHooks`, the player's pawn (`crowd::spawn_player`).
+/// `ModeHooks`, the player's pawn (`crowd::spawn_player`), and the first wave's countdown.
 pub fn start(w: &mut World) {
     let points = crowd::points(w);
     let at = crowd::player_start(w, &points);
-    w.gauntlet =
-        Some(Box::new(GauntletRun { wave: 1, rerolls: REROLLS, banishes: BANISHES, ..GauntletRun::default() }));
+    let mut r = GauntletRun {
+        wave: 1,
+        rerolls: REROLLS,
+        banishes: BANISHES,
+        phase: Phase::Countdown,
+        points,
+        ..GauntletRun::default()
+    };
+    director::ready_wave(&mut r);
+    w.gauntlet = Some(Box::new(r));
     w.mode = Some(ModeHooks { round_end, latent: Some(latent) });
     let f = crowd::spawn_player(w, at);
     run_mut(w).player = Some(f);
 }
 
-/// The World's `ModeHooks::round_end`, for every loser that leaves the blast box: the player's ring-out ends the run.
+/// The World's `ModeHooks::round_end`, for every loser that leaves the blast box: the player's ring-out ends the run;
+/// an enemy's counts toward the wave's quota (in a Fight) and leaves the match in the next latent pass. The loser is
+/// hidden behind the blast's death effects, as a Waves run's. A fighter rung out twice (its inner and outer blast box
+/// both left) is counted once.
 pub fn round_end(w: &mut World, f: FighterId) {
     let r = run(w);
-    if r.player != Some(f) || r.phase == Phase::Fell {
+    let counted =
+        if r.player == Some(f) { matches!(r.phase, Phase::Won | Phase::Fell) } else { !r.enemies.contains(&f) };
+    if counted {
         return;
     }
     crate::world::blast::blast_box_death_fx(w, f);
+    // (as a match's OnPlayerRingoutImpl: the characters' and the perks' handlers, with the loser still in)
     crate::world::blast::player_knocked_out(w, f);
     w.fighter_mut(f).vis.invisible = true;
     let tick = w.flow.tick;
+    if run(w).player == Some(f) {
+        if !matches!(run(w).phase, Phase::Won) {
+            let r = run_mut(w);
+            r.phase = Phase::Fell;
+            r.end_tick = tick;
+        }
+        return;
+    }
+    let juggled = run(w).player.is_some_and(|p| {
+        let a = &w.fighter(p).attackers;
+        a.last_knocked_back == crate::real(w.fighter(f).id) && a.juggle_count >= JUGGLE_AT
+    });
     let r = run_mut(w);
-    r.phase = Phase::Fell;
-    r.end_tick = tick;
+    let Some(i) = r.enemies.iter().position(|&e| e == f) else { return };
+    r.enemies.remove(i);
+    r.out.push(f);
+    if r.phase != Phase::Fight {
+        return;
+    }
+    r.rung_out += 1;
+    let xp = XP_RING_OUT + if juggled { XP_JUGGLE } else { 0 };
+    gain_xp(r, xp);
+    apply::pay(r, GOLD_RING_OUT);
+    let (snack, player, cleared) = (apply::snack(r), r.player, r.rung_out >= r.quota);
+    if let Some(p) = player
+        && snack > 0.0
+    {
+        crate::combat::buffs::apply_healing(w, p, snack);
+    }
+    if cleared {
+        wave_clear(w);
+    }
 }
 
-/// The World's `ModeHooks::latent`: the director.
+/// `xp` more, each level reached banking a pick.
+fn gain_xp(r: &mut GauntletRun, xp: i32) {
+    r.xp += xp;
+    while r.xp >= xp_next(r.level) {
+        r.xp -= xp_next(r.level);
+        r.level += 1;
+        r.picks += 1;
+    }
+}
+
+/// The wave's quota met: the clear's heal and gold, then the "Wave clear" beat, or the run won at its last wave.
+fn wave_clear(w: &mut World) {
+    let tick = w.flow.tick;
+    if let Some(p) = run(w).player {
+        crate::combat::buffs::apply_healing(w, p, CLEAR_HEAL);
+    }
+    let r = run_mut(w);
+    apply::pay(r, GOLD_CLEAR);
+    r.phase_at = tick;
+    if r.wave >= G1_WAVES {
+        r.phase = Phase::Won;
+        r.end_tick = tick;
+    } else {
+        r.phase = Phase::Clear;
+    }
+}
+
+/// The intermission after the clear's beat or a draft: the next draft where a pick is banked, else the next wave's
+/// countdown.
+fn next_beat(w: &mut World) {
+    let tick = w.flow.tick;
+    if run(w).picks > 0 {
+        open_draft(w);
+        return;
+    }
+    let r = run_mut(w);
+    r.draft = None;
+    r.wave += 1;
+    director::ready_wave(r);
+    r.phase = Phase::Countdown;
+    r.phase_at = tick;
+}
+
+/// A draft of three cards drawn now (`draft::draw`).
+fn open_draft(w: &mut World) {
+    let tick = w.flow.tick;
+    let cards = draft::draw(w);
+    let r = run_mut(w);
+    r.draft = Some(Draft { cards, opened: tick });
+    r.phase = Phase::Draft;
+    r.phase_at = tick;
+}
+
+/// The World's `ModeHooks::latent`: the director (`director`), the run's beats, and the pick of a bot seat's draft
+/// left open for [`DRAFT_WAIT`] ticks (a player's draft holds the World, [`holds`], and is never picked for).
 pub fn latent(w: &mut World) {
     if !run(w).begun {
         run_mut(w).begun = true;
@@ -291,6 +436,35 @@ pub fn latent(w: &mut World) {
             crowd::possess_player_bot(w, f);
         }
     }
+    let tick = w.flow.tick;
+    for f in std::mem::take(&mut run_mut(w).out) {
+        crowd::despawn(w, f);
+        run_mut(w).gone.push((f, tick));
+    }
+    let r = run(w);
+    let since = tick - r.phase_at;
+    match r.phase {
+        Phase::Fight => director::spawn_pass(w),
+        Phase::Clear if since >= director::CLEAR_TICKS => next_beat(w),
+        Phase::Draft if !holds(w) && r.draft.as_ref().is_some_and(|d| tick - d.opened >= DRAFT_WAIT) => bot_pick(w),
+        Phase::Countdown if since >= director::COUNTDOWN_TICKS => {
+            let r = run_mut(w);
+            r.phase = Phase::Fight;
+            r.phase_at = tick;
+            r.next_spawn = tick;
+            apply::wave_start(w);
+            director::spawn_pass(w);
+        }
+        _ => {}
+    }
+}
+
+/// The sim's pick of the open draft: a draw among its cards, a skip where it holds none.
+fn bot_pick(w: &mut World) {
+    let Some(d) = run(w).draft.as_ref() else { return };
+    let places: Vec<u8> = (0u8..3).filter(|&i| d.cards[usize::from(i)].is_some()).collect();
+    let c = if places.is_empty() { Choice::Skip } else { Choice::Pick(places[crowd::pick(w, places.len())]) };
+    choose(w, c);
 }
 
 /// Whether the World runs a Gauntlet run.
@@ -305,14 +479,63 @@ pub fn holds(w: &World) -> bool {
     matches!(r.phase, Phase::Draft | Phase::Shop) && w.setup.players.first().is_some_and(|p| !p.bot)
 }
 
-/// The player's choice `c` in the open draft or shop, applied between two ticks; false (and nothing done) where
-/// none is open or the choice does not apply (a place out of range, no reroll left).
+/// The player's choice `c` in the open draft or shop, applied at once, between two ticks (the module's doc); false
+/// (and nothing done) where none is open or the choice does not apply (an empty place or one out of range, no reroll
+/// or banish left, a shop's choice with no shop open).
 pub fn choose(w: &mut World, c: Choice) -> bool {
     let Some(r) = w.gauntlet.as_deref() else { return false };
-    if !matches!(r.phase, Phase::Draft | Phase::Shop) {
-        return false;
+    let Some(d) = r.draft.as_ref().filter(|_| r.phase == Phase::Draft) else { return false };
+    let card = |i: u8| d.cards.get(usize::from(i)).copied().flatten();
+    match c {
+        Choice::Pick(i) => {
+            let Some(id) = card(i) else { return false };
+            take(w, id);
+            run_mut(w).picks -= 1;
+            next_beat(w);
+        }
+        Choice::Skip => {
+            let r = run_mut(w);
+            r.gold += SKIP_GOLD;
+            r.picks -= 1;
+            next_beat(w);
+        }
+        Choice::Reroll => {
+            if r.rerolls <= 0 {
+                return false;
+            }
+            run_mut(w).rerolls -= 1;
+            redraw(w);
+        }
+        Choice::Banish(i) => {
+            let Some(id) = card(i).filter(|_| r.banishes > 0) else { return false };
+            let r = run_mut(w);
+            r.banishes -= 1;
+            r.banished.push(id);
+            redraw(w);
+        }
+        Choice::Buy(_) | Choice::Continue => return false,
     }
-    crate::unported!("modes/gauntlet choose", c)
+    true
+}
+
+/// The open draft's cards drawn again (its opening tick kept: a bot's wait does not start over).
+fn redraw(w: &mut World) {
+    let cards = draft::draw(w);
+    if let Some(d) = run_mut(w).draft.as_mut() {
+        d.cards = cards;
+    }
+}
+
+/// Card `id` taken: its level one up in the build (a new card at level 1), then its effect on the player.
+fn take(w: &mut World, id: CardId) {
+    let r = run_mut(w);
+    match r.build.iter_mut().find(|(b, _)| *b == id) {
+        Some((_, l)) => *l += 1,
+        None => r.build.push((id, 1)),
+    }
+    if let Some(p) = r.player {
+        apply::on_take(w, p, id);
+    }
 }
 
 /// The card of the open draft's place as the UI shows it.
@@ -341,7 +564,7 @@ pub fn status(w: &World) -> Option<GauntletStatus> {
     });
     Some(GauntletStatus {
         wave: count(r.wave),
-        waves: count(WAVES),
+        waves: count(G1_WAVES),
         quota: count(r.quota),
         rung_out: count(r.rung_out),
         phase: r.phase,

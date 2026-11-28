@@ -221,6 +221,12 @@ pub fn items_on(setup: &MatchSetup) -> bool {
         || setup.wheel.as_ref().is_some_and(|w| w.pool.iter().any(|m| WHEEL_ITEM_KEYS.contains(&m.as_str())))
 }
 
+/// The match reads the items part's classes (`GameData::items`): a match with items (`items_on`), or the port's own
+/// Gauntlet run, whose Pie Tin card hands the player a pie with no spawner running.
+pub fn items_data_on(setup: &MatchSetup) -> bool {
+    items_on(setup) || matches!(setup.mode, Some(MatchMode::Gauntlet { .. }))
+}
+
 /// The wheel's pool entries that run the item area's spawner: Random Items, and the port's own Bomb Rain and
 /// Projectile Party (`world::own_rules`).
 const WHEEL_ITEM_KEYS: [&str; 3] = ["Mutator_RandomItemSpawns", "Chaos_BombRain", "Chaos_ProjectileParty"];

@@ -257,14 +257,16 @@ pub fn taken_knockback(w: &World) -> Real {
 }
 
 /// Behind a damage record: Hot Potato's pass (`wheel_events::potato_dealt`), then Vampire: `dealer` heals its
-/// share of `damage` dealt to another fighter.
+/// share of `damage` dealt to another fighter ([`VAMPIRE`] under the rule; else a Gauntlet run's Vampire's Kiss card
+/// on the player, `modes::gauntlet::lifesteal`).
 pub fn damage_dealt(w: &mut World, f: FighterId, damage: Real, dealer: Option<FighterId>) {
     crate::world::wheel_events::potato_dealt(w, f, damage, dealer);
     let Some(d) = dealer.filter(|&d| d != f && damage > 0.0) else { return };
-    if w.fighter(d).life.is_minion || !on(w, Rule::Vampire) {
+    let share = if on(w, Rule::Vampire) { VAMPIRE } else { crate::modes::gauntlet::lifesteal(w, d) };
+    if w.fighter(d).life.is_minion || share == 0.0 {
         return;
     }
-    buffs::apply_healing(w, d, damage * VAMPIRE);
+    buffs::apply_healing(w, d, damage * share);
 }
 
 /// The air dodges a fighter may make in one airtime: the build's, or no limit under Dodge Frenzy.

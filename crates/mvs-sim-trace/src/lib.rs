@@ -387,9 +387,13 @@ pub fn setup_of(v: &serde_json::Value) -> Result<MatchSetup, String> {
     Ok(s)
 }
 
-/// A set-up's `mode` (`record::TutorialMode`, `record::WavesMode`): the sim's, and the actor's tutorial data where the
-/// header has it.
+/// A set-up's `mode` (`record::TutorialMode`, `record::WavesMode`, `record::GauntletMode`): the sim's, and the
+/// actor's tutorial data where the header has it.
 fn mode_of(v: &serde_json::Value) -> Result<(MatchMode, Option<mvs_data::tutorial::TutorialActorData>), String> {
+    if v.get("kind").and_then(serde_json::Value::as_str) == Some("gauntlet") {
+        let m: mvs_trace::GauntletMode = serde_json::from_value(v.clone()).map_err(|e| format!("mode: {e}"))?;
+        return Ok((MatchMode::Gauntlet { cast: m.cast }, None));
+    }
     if v.get("kind").and_then(serde_json::Value::as_str) == Some("waves") {
         let m: mvs_trace::WavesMode = serde_json::from_value(v.clone()).map_err(|e| format!("mode: {e}"))?;
         let variant = match m.variant.as_str() {

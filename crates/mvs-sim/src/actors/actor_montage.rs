@@ -186,7 +186,7 @@ pub fn montage_of<'d>(d: &'d GameData, w: &World, a: ActorRef, name: &str) -> Op
             return Some(m);
         }
     }
-    if crate::setup::items_on(&w.setup) {
+    if crate::setup::items_data_on(&w.setup) {
         return d.items.as_ref()?.actor_montages.get(name);
     }
     None

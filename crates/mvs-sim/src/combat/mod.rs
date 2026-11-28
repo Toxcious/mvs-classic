@@ -68,6 +68,8 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     polymorph::register(r)?;
     // Registration order: the fighter mutators and the grow-with-damage mutator behind the arcade buffs.
     mutator_buffs::register(r)?;
+    // the port's own Gauntlet's enemy tiers, on its spawned actors
+    crate::modes::gauntlet::classes::register(r)?;
     grow_with_damage::register(r)?;
     // AnimNotify_HoldChargeSet
     hits::register(r)?;

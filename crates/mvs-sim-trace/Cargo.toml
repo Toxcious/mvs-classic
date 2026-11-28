@@ -12,6 +12,8 @@ mvs-sim = { path = "../mvs-sim" }
 mvs-trace.workspace = true
 mvs-data.workspace = true
 mvs-store.workspace = true
+# the roster, the casts' pool of gauntlet-arena
+mvs-protocol.workspace = true
 mvs-stage.workspace = true
 mvs-anim = { path = "../mvs-anim" }
 mvs-collision = { path = "../mvs-collision" }

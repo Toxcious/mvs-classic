@@ -494,8 +494,15 @@ fn find_buff_def(w: &World, own: ActorRef, cls: Name) -> Option<&Props> {
     {
         return Some(d);
     }
-    if crate::setup::items_on(&w.setup)
+    // (a Gauntlet run's cards hand the player items: Pie Tin's pie, `modes::gauntlet`)
+    if crate::setup::items_data_on(&w.setup)
         && let Some(d) = w.data.items.as_ref().and_then(|i| i.buffs.get(key))
+    {
+        return Some(d);
+    }
+    // (a Gauntlet run's own classes, built in code: `modes::gauntlet::classes`)
+    if w.gauntlet.is_some()
+        && let Some(d) = crate::modes::gauntlet::classes::def(key)
     {
         return Some(d);
     }
