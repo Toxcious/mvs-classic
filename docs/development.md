@@ -33,6 +33,14 @@ cargo run --release -p mvs-import -- import --store content/.store
 A later run rebuilds only the kinds whose code or source changed (`--kind <id>` builds one, `--force` all). The tools
 and tests find the dev store by themselves; `CONTENT_STORE=<dir>` points them at another one.
 
+Mods (`docs/mods.md`) lay a layer over the store in `<store>/mods/`: only the look kinds' entries the mods touch,
+rebuilt over the beta's paks with the mods on top. `mvs-import mods --store content/.store --mods <dir>` builds it
+from a folder's paks (one level of subfolders, in name order; `--data <dir>`: that data folder's `mods.json` gives
+the order and switches, as the launcher's) and
+prints what each mod changes; an empty folder deletes the layer. `mvs-import layer-check` compares the layered store
+with a whole import over beta and mods, and `mvs-import same-entries --store <a> --other <b>` compares two stores
+entry by entry (packs are not byte-stable: entries land in the order the threads finish them).
+
 ## Run it
 - `play.bat` builds the launcher and the game and opens the launcher on the dev store, at its Home: PLAY starts the
   game. `play.bat --play` goes straight into the game. Arguments the launcher does not know go on to the game, for
@@ -44,6 +52,8 @@ and tests find the dev store by themselves; `CONTENT_STORE=<dir>` points them at
   before it is published, write it into a file and draw the launcher's screens with it:
   `cargo run --profile trace -p mvs-ui --bin launcher-shots -- --out <dir> --store content/.store --notes <file>`
   (the file's shape is in the tool's header). A `## Download` section is the page's and is left out.
+- `mvs --fighters <key>[,..]` (dev) sets the command line's match's fighters, player by player, the last one for the
+  rest: with `--bots 1 --shot <tick>[,..] --out <dir>`, a picture of any fighter (a mod's say) without a menu.
 - `mvs --free-cam [<yaw>,<pitch>,<zoom>]` (dev, any match) draws through a free camera: an orbit about the point the
   game's lens looks at. The optional start is degrees, degrees and a distance factor (`90,5,1.4` is the side view;
   `0,0,1`, the default, is the game's own). Mouse: right-drag orbits, middle-drag or Shift + right-drag pans, the wheel

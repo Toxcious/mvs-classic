@@ -78,9 +78,12 @@ fn text(s: &Store, kind: &str, path: &str) -> String {
 #[test]
 fn the_layer_wins_per_path_and_never_for_the_sim() {
     let dir = tmp_dir("layer-wins");
-    store(&dir);
+    let base = store(&dir);
     let s = Store::open(&dir).unwrap();
     assert!(s.mods_layer().is_some());
+    // the manifest stays the base's: online play's compatibility id and the replays' id are made from it alone
+    let json = |m: &Manifest| serde_json::to_string(m).unwrap();
+    assert_eq!(json(s.manifest()), json(&base));
     let f = s.kind("fighter").unwrap();
     assert_eq!(f.paths().collect::<Vec<_>>(), ["/F/A.A", "/F/B.B", "/F/C.C"]);
     assert_eq!(f.len(), 3);

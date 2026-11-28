@@ -1,0 +1,40 @@
+# Mods
+
+MVS Classic plays mods made for the 2022-2023 open beta: `.pak` files that change how a fighter, a stage or a sound
+looks or sounds. They change only your own game. Everyone else in an online match sees and hears their own game, and
+the match itself is the same for everyone.
+
+## Adding a mod
+
+Open the launcher's **Mods** page (the "mods on" link beside PLAY, or the more menu). There are three ways to add one:
+
+1. **Open mods folder** and put the mod's `.pak` file in it. A mod in a folder of its own inside it works too (one
+   level down).
+2. **Add mod...** and choose a `.pak`, or the `.zip` a mod site ships it in: the paks and their `.sig` files are taken
+   out of the zip, the rest is left.
+3. Drag a `.pak` or `.zip` onto the launcher's window.
+
+A new mod is on at once. The next PLAY applies the mods before the game starts (about ten seconds a mod the first
+time; **Apply now** does it at once). If an apply fails, the launcher says why and offers to play without mods.
+
+## What works and what does not
+
+- Looks and sound work: models, textures, recolours, materials, portraits, effects, stage looks, voices and music.
+- Moves, stats, hit boxes and stage collision always stay as the beta had them. A mod's gameplay files (Blueprints,
+  data tables, a fighter's character or skin data, collision) are left out; the page lists them as ignored, and the
+  mod's looks still work.
+- Mods made for the 2024 game are refused: they are a different format.
+- `.sig` files are not needed.
+- In a team match, team colours tint a model mod. Turn off "Characters use team colors" (Settings, Interface) to see
+  the mod's own colours.
+
+## The order of mods
+
+When two mods change the same thing, the one lower in the list wins; the page marks both and names the winner. Drag
+a mod, or use its arrows, to change the order. **Use mods** at the top turns them all off at once, to check whether a
+problem comes from one.
+
+## When a file of a mod does not work
+
+A file the game cannot read keeps the beta's own in its place, so a mod may show partly (its model with the beta's
+texture, say). The page marks the mod, and opening it shows which file failed and why.

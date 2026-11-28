@@ -19,6 +19,8 @@ These rules hold for anyone changing the code, by hand or with an agent.
 - Features of the port's own are welcome around that core: menus, tools and opt-in rules (`docs/experimental.md`).
   A custom rule is off by default, for custom games only, kept in its own code where it can be, and never changes a
   fighter's moves or feel.
+- A player's own mods (`docs/mods.md`) may change what that player sees and hears, never a match: the files that
+  decide how a match plays always come from the beta. The game has none unless the player adds them.
 - Where the port does not do what the build does, the code says so where it happens: `// Deviation:` says what the
   port does and what the build does; `// Unverified:` says what the port assumes where the build's behaviour is not
   known. A change that makes the port match the build removes its marker.

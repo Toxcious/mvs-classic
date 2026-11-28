@@ -19,6 +19,7 @@
 //!                        and view)
 //!   [--test-3d]   (dev: with `--play` too: the 3D movement feel test, see docs/development.md)
 //!   [--swim-test <key>[,<key>]]   (dev: a Flood match of these fighters with scripted inputs, to picture the swim pose)
+//!   [--fighters <key>[,..]]   (dev: the command line's match's fighters, player by player, the last for the rest)
 //!   [--weather <pick>]   (dev: with `--play` too: every match, a replay's too, takes this weather pick:
 //!   <time>+<sky> (time default, day, sunset, night or random; sky default, clear, rain, thunder, snow or random),
 //!   or one part alone (`night`, `snow`))
@@ -75,7 +76,7 @@ mvs --play --store <dir> [--data <dir>] [--size 1920x1080] [--full-screen] [--ad
 mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter <text>] [--seed <n>] [--no-ui] \
 [--replay <trace match> [--trace-out <file>]] [--play-replay <file>] [--real-pace] [--shot <tick>[,..]] [--out <dir>] [--throttle <rate>] \
 [--bench <secs>] [--stage <key>] [--stage-layout <file>] [--bots <level>] [--shot-results <secs>] [--no-audio] [--input-script <jsonl>] [--menu-tape <out>] [--shot-frames <frame>[,..]] \
-[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--spectate-test] [--weather <pick>] [--hazards]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
+[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--spectate-test] [--fighters <key>[,..]] [--weather <pick>] [--hazards]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
 [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>] \
 [--online-desync-at <tick>] [--feed <trace match>]]
 \n[--queue-fake [--queue-bots <s>] [--queue-start <s>] [--queue-vote-no] [--queue-path <pm.path json>]]\n\
@@ -167,6 +168,9 @@ struct Args {
     /// whose inputs are scripted (`mvs_app::swim_test`), to picture the swim pose; with `--wheel` the water is the
     /// wheel's (`--wheel-pool Chaos_Flood`: a longer window).
     swim_test: Option<Vec<String>>,
+    /// (dev) `--fighters <key>[,..]`: the command line's match's fighters, player by player (the last one for the
+    /// players past the list): a picture of any fighter, a mod's say.
+    fighters: Option<Vec<String>>,
     /// (the port's own, dev) `--weather <pick>`: every match of the run takes this weather pick.
     weather: Option<mvs_protocol::weather::Weather>,
 }
@@ -292,6 +296,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         spectate_test: false,
         backdrops: Vec::new(),
         swim_test: None,
+        fighters: None,
         weather: None,
     };
     let (mut mute, mut sound, mut test, mut back, mut front) = (false, false, false, false, false);
@@ -371,6 +376,14 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                 }
                 o.swim_test = true;
                 a.swim_test = Some(keys);
+            }
+            "--fighters" => {
+                let keys: Vec<String> =
+                    it.next().ok_or("--fighters: no value")?.split(',').map(str::to_owned).collect();
+                if let Some(k) = keys.iter().find(|k| !mvs_protocol::roster::CHARACTERS.contains(&k.as_str())) {
+                    return Err(format!("--fighters: {k} is not a roster key"));
+                }
+                a.fighters = Some(keys);
             }
             "--bots" => {
                 let v = it.next().ok_or("--bots: no value")?;
@@ -766,6 +779,11 @@ fn run(a: Args) -> mvs_app::Result<()> {
                         }
                         if !a.wheel {
                             start.setup.mutators = vec!["Chaos_Flood".to_owned()];
+                        }
+                    }
+                    if let Some(keys) = &a.fighters {
+                        for (k, p) in start.setup.players.iter_mut().enumerate() {
+                            p.character = Some(keys[k.min(keys.len() - 1)].clone());
                         }
                     }
                     if a.hazards {
