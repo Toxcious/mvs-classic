@@ -357,8 +357,8 @@ impl ThroneRoom {
     /// A bone's UE world transform as an emitter's attachment.
     fn bone_at(host: &SceneryHost, f: &Fire) -> mvs_vfx::Attachment {
         let m = host
-            .bone_world(&f.skeletal, &f.bone)
-            .unwrap_or_else(|| panic!("scenery: throne room {} has no bone {}", f.skeletal, f.bone));
+            .bone_world_or_first(&f.skeletal, &f.bone)
+            .unwrap_or_else(|| panic!("scenery: throne room has no skeletal mesh {} with bones", f.skeletal));
         attachment_of(&m)
     }
 

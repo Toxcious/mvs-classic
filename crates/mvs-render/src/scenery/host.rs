@@ -777,6 +777,20 @@ impl SceneryHost<'_> {
         Some(self.state.bone_world_at(k, b))
     }
 
+    /// [`Self::bone_world`] for what follows the bone: where the mesh has no bone of that name (a mod's mesh), its
+    /// first bone, so the follower stays with the mesh. None: no such skeletal mesh, or one with no bone.
+    // Unverified: where the build puts an effect attached to a bone its mesh lacks is not read; the port keeps it
+    // at the mesh's first bone. Only a mod's mesh lacks one.
+    pub fn bone_world_or_first(&self, skeletal: &str, bone: &str) -> Option<M4> {
+        let k = self.skeletal_index(skeletal)?;
+        let bones = self.state.skins[k].info.bones();
+        if bones.is_empty() {
+            return None;
+        }
+        let b = bones.iter().position(|n| n == bone).unwrap_or(0);
+        Some(self.state.bone_world_at(k, b))
+    }
+
     /// A skeletal mesh shown or hidden.
     pub fn show_skeletal(&mut self, name: &str, on: bool) {
         if let Some(k) = self.skeletal_index(name) {

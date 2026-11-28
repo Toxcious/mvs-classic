@@ -755,15 +755,18 @@ pub struct BranchFilter {
 }
 
 /// CreateMaskWeights for one layer: the branch filters' bones and their descendants, clamp((depth + 1) x inc) with
-/// inc = 1 / BlendDepth (1 at 0), a negative BlendDepth taking the branch out; filters add up.
+/// inc = 1 / BlendDepth (1 at 0), a negative BlendDepth taking the branch out; filters add up. A filter whose bone
+/// the mesh lacks (a mod's mesh) adds nothing, with a warning.
 pub fn branch_mask(names: &[String], parents: &[i32], filters: &[BranchFilter]) -> Vec<f32> {
     let n = names.len();
     let mut w = vec![0.0f32; n];
     for f in filters {
-        let b = names
-            .iter()
-            .position(|s| s.eq_ignore_ascii_case(f.bone))
-            .unwrap_or_else(|| panic!("actor anim: no bone {} for a branch filter", f.bone));
+        // Unverified: what the build's LayeredBoneBlend does with a branch bone its mesh lacks is not read; the
+        // port blends nothing on that branch. Only a mod's mesh lacks one.
+        let Some(b) = names.iter().position(|s| s.eq_ignore_ascii_case(f.bone)) else {
+            eprintln!("warning: the mesh has no bone {} for a branch filter: no blend there", f.bone);
+            continue;
+        };
         let inc = if f.depth != 0 { 1.0 / f64::from(f.depth) } else { 1.0 };
         for (i, wi) in w.iter_mut().enumerate() {
             let (mut d, mut j) = (0.0, i as i32);
@@ -931,5 +934,8 @@ mod tests {
         let parents = [-1, 0, 1, 2];
         let w = branch_mask(&names, &parents, &[BranchFilter { bone: "Spine", depth: 2 }]);
         assert_eq!(w, vec![0.0, 0.5, 1.0, 1.0]);
+        // a bone the mesh lacks adds nothing; the other filters stand
+        let filters = [BranchFilter { bone: "Tail", depth: 0 }, BranchFilter { bone: "Arm", depth: 0 }];
+        assert_eq!(branch_mask(&names, &parents, &filters), vec![0.0, 0.0, 1.0, 1.0]);
     }
 }

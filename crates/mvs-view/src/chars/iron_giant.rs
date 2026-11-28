@@ -286,7 +286,15 @@ fn giant_pose(view: &mut CharView, clips: &Clips, of: &PoseOf<'_>) -> Box<dyn Po
     let names = &view.rig.names;
     let parents = view.parents.clone();
     let n = names.len();
-    let bone = |b: &str| names.iter().position(|x| x == b).unwrap_or_else(|| panic!("C017 pose: bone missing: {b}"));
+    // Unverified: what the build's LayeredBoneBlend does with a branch bone its mesh lacks is not read; the port
+    // blends nothing on that branch. Only a mod's mesh lacks one.
+    let bone = |b: &str| {
+        let at = names.iter().position(|x| x == b);
+        if at.is_none() {
+            eprintln!("warning: C017 pose: bone missing: {b}: no blend on its branch");
+        }
+        at
+    };
     let in_branch = |i: usize, top: usize| {
         let mut k = i as i32;
         while k >= 0 {
@@ -298,7 +306,7 @@ fn giant_pose(view: &mut CharView, clips: &Clips, of: &PoseOf<'_>) -> Box<dyn Po
         false
     };
     let branches = |tops: &[&str]| -> Vec<f32> {
-        let ix: Vec<usize> = tops.iter().map(|t| bone(t)).collect();
+        let ix: Vec<usize> = tops.iter().filter_map(|t| bone(t)).collect();
         (0..n).map(|i| if ix.iter().any(|&t| in_branch(i, t)) { 1.0 } else { 0.0 }).collect()
     };
     let depth = |i: usize| {

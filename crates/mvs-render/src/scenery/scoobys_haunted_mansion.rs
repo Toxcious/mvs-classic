@@ -364,7 +364,9 @@ impl Core {
     /// The notify's attachment now: the component's Root as it is posed with the notify's offset.
     fn follow(&self, host: &SceneryHost, comp: usize, play: usize, notify: usize) -> Attachment {
         let name = &self.comps[comp].name;
-        let m = host.bone_world(name, "Root").unwrap_or_else(|| panic!("scenery: scooby {name}: no bone Root"));
+        let m = host
+            .bone_world_or_first(name, "Root")
+            .unwrap_or_else(|| panic!("scenery: scooby has no skeletal mesh {name} with bones"));
         notify_follow(&attachment_of(&m), &self.plays[play].notifies[notify])
     }
 
