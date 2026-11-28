@@ -6,12 +6,13 @@
 //! widget drains in its Tick (`LocalLobby::take_events`: a Delay(0)). The rows of a column know what
 //! they read of the lobby through `Facts`.
 //!
-//! Not ported (R4 or other tracks'): the online lobby (NetLobby, the room code and settings buttons, the chat), the
-//! social panel and invite modal, the spectator block.
+//! The spectator block (WBP_CustomGame's SpectatorDivider and AddSpectatorsBox: the Join Spectators / Join Players
+//! switch and one UI_LobbySpectator a slot, `lobby_spectator.rs`) shows in an online lobby, where a member can
+//! take the other side of it.
 //!
 //! Start: after the 1.0 s of the build's rematch start the modals are dismissed and the PreMatch level is opened
 //! (`MenuExit::PreMatch`) with the set-up of the lobby, the lobby going with it to take the picks and show again at
-//! the match's end.
+//! the match's end. A spectator's start opens its own screen over the lobby instead (`spectate_pre_match.rs`).
 
 use std::any::Any;
 
@@ -30,6 +31,7 @@ use super::controls::{bind, find, focus_frame, slot_z_order, wd};
 use super::custom_settings::{CustomGameSettings, LobbyView, SettingsPage, experimental_page, room_page, wheel_page};
 use super::home::Homescreen;
 use super::lobby_chat::{self, ChatAction, LobbyChat};
+use super::lobby_spectator::{LobbySpectator, MIN_SLOTS, SLOT_PADDING};
 use super::nav::{GlobalNav, live};
 use super::social::{SocialInviteModal, SocialPanel};
 use crate::bundle::Rgba;
@@ -964,6 +966,18 @@ const G_INVITED: u32 = 14;
 const G_KEY: u32 = 15;
 const G_MAPS_SELECTED: u32 = 16;
 const G_WHEEL: u32 = 18;
+/// The spectator block's Join Spectators / Join Players buttons and the slots' events.
+const G_JOIN_SPECTATORS: u32 = 19;
+const G_JOIN_PLAYERS: u32 = 20;
+const G_SPEC_INVITE: u32 = 21;
+const G_SPEC_KICK: u32 = 22;
+const G_SPEC_PROMOTE: u32 = 23;
+/// The Game target's keys of the two switch buttons' labels (spec 55 section 5).
+const KEY_JOIN_SPECTATORS: &str = "84F484F74EE15D116732858CAC064148";
+const KEY_JOIN_PLAYERS: &str = "1EA53EC9462B23A7BF042AAFCEA8B711";
+/// The modal of a spectator's pre-match (the build's `spectateLobby`) and its class.
+pub const SPECTATE_MODAL: &str = "spectateLobby";
+pub const SPECTATE_CLASS: &str = "UI_SpectatorPreMatch";
 /// (the port's own) The eye beside the room code: shows or masks it.
 const G_EYE: u32 = 17;
 /// The chat input's events (lobby_chat::H_*) arrive under these ids.
@@ -1039,6 +1053,10 @@ pub struct CustomGame {
     cached_selected_maps: Vec<String>,
     /// The ring-out drop's heading (CustomGames_2) as the tree has it (the stock rule shows its own).
     ringouts_label: String,
+    /// The spectator block's slots, in order (UpdateSpectators clears and makes them each time).
+    spectator_slots: Vec<WidgetId>,
+    /// The invite modal in flight was asked from a spectator slot (IsSpectator of its invites).
+    invite_spectator: bool,
 }
 
 impl CustomGame {
@@ -1061,6 +1079,8 @@ impl CustomGame {
             map_thumbs: Vec::new(),
             cached_selected_maps: Vec::new(),
             ringouts_label: String::new(),
+            spectator_slots: Vec::new(),
+            invite_spectator: false,
         })
     }
 
@@ -1070,7 +1090,13 @@ impl CustomGame {
         Facts {
             my_id: l.my_id().to_string(),
             am_leader: l.am_i_leader(),
-            ready: l.players().iter().filter(|p| l.is_ready(&p.account_id)).map(|p| p.account_id.clone()).collect(),
+            ready: l
+                .players()
+                .into_iter()
+                .chain(l.spectators())
+                .filter(|p| l.is_ready(&p.account_id))
+                .map(|p| p.account_id.clone())
+                .collect(),
             ready_button: l.has_ready_button(),
         }
     }
@@ -1087,7 +1113,7 @@ impl CustomGame {
     /// invite modal's choice makes it (its keeper message and the online invite).
     pub fn invite(&mut self, id: &str) {
         if let Some(l) = self.lobby.as_mut() {
-            l.invite(id);
+            l.invite(id, false);
         }
     }
 
@@ -1426,16 +1452,26 @@ impl CustomGame {
 
     /// ShowInviteDialog: the invite modal over the lobby; each selected player is invited (BPI_InviteToCustomGame:
     /// InvitePlayerToCurrentCustomGameLobby, with nothing shown to the sender on success).
-    fn show_invite_dialog(&mut self, cx: &mut Cx<'_>) {
+    /// `spectator`: asked from a spectator slot (Show Invite Dialog(IsSpectator = true)): its invites are to the
+    /// spectators; a team slot's are not.
+    fn show_invite_dialog(&mut self, cx: &mut Cx<'_>, spectator: bool) {
         if cx.view.manager.get_modal("socialInvite").is_some() {
             return;
         }
+        self.invite_spectator = spectator;
         let Some(w) = Manager::show_modal(cx, "UI_SocialInviteModal", "socialInvite", "customGame", "") else {
             return;
         };
-        // (the port's) the lobby's members are not listed
-        let ids: Vec<String> =
-            self.lobby().teams().iter().flatten().filter(|p| !p.is_bot).map(|p| p.account_id.clone()).collect();
+        // (the port's) the lobby's members, the spectators too, are not listed
+        let ids: Vec<String> = self
+            .lobby()
+            .teams()
+            .iter()
+            .flatten()
+            .chain(self.lobby().spectators())
+            .filter(|p| !p.is_bot)
+            .map(|p| p.account_id.clone())
+            .collect();
         let me = cx.w;
         cx.visit::<SocialInviteModal, _>(w, |m, cx| {
             m.set_excluded(cx, ids);
@@ -1506,6 +1542,15 @@ impl CustomGame {
             l.get_start_match_blockers(),
             l.can_start_match(),
         )
+    }
+
+    /// (the port's own) `do spectators` of an input script: spectators in a local lobby, for a picture of the block.
+    pub fn script_spectators(&mut self, names: &[String]) {
+        if let Some(Lobby::Local(l)) = self.lobby.as_mut() {
+            for (i, n) in names.iter().enumerate() {
+                l.add_spectator(&format!("spectator{i}"), n);
+            }
+        }
     }
 
     fn team(cx: &Cx<'_>, i: usize) -> WidgetId {
@@ -1656,7 +1701,17 @@ impl CustomGame {
         // the picks and the match are the net session's (the program's).
         if let Some(Lobby::Net(mut n)) = self.lobby.take_if(|l| l.online()) {
             n.detach();
+            let watching = n.watch_begin.take().map(|begin| {
+                let start = super::spectate_pre_match::SpectatePreMatchStart { begin: *begin, leader: n.am_i_leader() };
+                serde_json::to_string(&start).unwrap_or_default()
+            });
             lobby::keep_net(n);
+            // A spectator has no pre-match level: the screen of UI_SpectatorPreMatch over the lobby (the build's
+            // `spectateLobby` modal), which the lobby page leaves up under it.
+            if let Some(start) = watching {
+                Manager::show_modal(cx, SPECTATE_CLASS, SPECTATE_MODAL, "", &start);
+                return;
+            }
             Manager::dismiss_all_modals(cx);
             Manager::open_level_now(cx, "PreMatch", "Lobby");
             return;
@@ -1732,6 +1787,9 @@ impl CustomGame {
         for i in 0..3 {
             let t = Self::team(cx, i);
             cx.visit::<CustomGameTeam, _>(t, |t, cx| t.update_context(cx, ctx));
+        }
+        for w in self.spectator_slots.clone() {
+            cx.visit::<LobbySpectator, _>(w, |s, cx| s.update_context(cx, ctx));
         }
     }
 
@@ -1867,8 +1925,76 @@ impl CustomGame {
             cx.visit::<CustomGameTeam, _>(t0, |t, cx| t.populate(cx, leader, &leader_id, &teams[0], 0, slots, &facts));
             cx.visit::<CustomGameTeam, _>(t1, |t, cx| t.populate(cx, leader, &leader_id, &teams[1], 1, slots, &facts));
         }
+        self.update_spectators(cx);
         let ctx = self.base.context.clone();
         self.update_context(cx, &ctx);
+    }
+
+    /// UpdateSpectators: the block's slots (one UI_LobbySpectator each, `max(4, n)` of them, spectators first, the slot
+    /// padding 20) and the switch (JoinSpectatorOrPlayer: Join Spectators while the local member is on a team or in the
+    /// free-for-all, Join Players while a spectator; otherwise the last one stays).
+    /// Deviation: the build shows the block when its native `IsSpectatorModeEnabled` says so; the port shows it in
+    /// every online lobby (and in an offline one that holds a spectator), the lobby that can have them.
+    fn update_spectators(&mut self, cx: &mut Cx<'_>) {
+        let (show, spectators, leader_id, am_leader, my_id, on_team) = {
+            let l = self.lobby();
+            let my = l.my_id().to_string();
+            let on_team = l.players().iter().any(|p| p.account_id == my);
+            (
+                l.online() || !l.spectators().is_empty(),
+                l.spectators().to_vec(),
+                l.leader_id().to_string(),
+                l.am_i_leader(),
+                my,
+                on_team,
+            )
+        };
+        let vis = if show { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
+        for n in ["SpectatorDivider", "AddSpectatorsBox"] {
+            set_vis(cx, n, vis);
+        }
+        // (WCG @21261: the divider's EXPERIMENTAL tag shows under the same test as the divider and the box)
+        set_vis(cx, "UI_PM_Experimental", vis);
+        let sw = find(cx, "JoinSpectatorOrPlayer");
+        if on_team {
+            wd(cx, sw).active = 0;
+        } else if spectators.iter().any(|p| p.account_id == my_id) {
+            wd(cx, sw).active = 1;
+        }
+        for w in std::mem::take(&mut self.spectator_slots) {
+            MenuView::discard(cx, w);
+        }
+        if !show {
+            return;
+        }
+        let at = find(cx, "SpectatorHorizontalBox");
+        let me = cx.w;
+        for i in 0..spectators.len().max(MIN_SLOTS) {
+            let w = MenuView::create(cx, "UI_LobbySpectator");
+            wd(cx, w).pad = Margin { l: SLOT_PADDING, t: SLOT_PADDING, r: SLOT_PADDING, b: SLOT_PADDING };
+            MenuView::add_child(cx, at, w, None);
+            let s = spectators.get(i).cloned();
+            cx.visit::<LobbySpectator, _>(w, |c, cx| {
+                c.populate(cx, s.as_ref(), &leader_id, am_leader);
+                c.invite_clicked.add(Handler { owner: me, id: G_SPEC_INVITE });
+                c.kick_clicked.add(Handler { owner: me, id: G_SPEC_KICK });
+                c.promote_clicked.add(Handler { owner: me, id: G_SPEC_PROMOTE });
+            });
+            self.spectator_slots.push(w);
+        }
+    }
+
+    /// The Join Spectators / Join Players buttons (@28034 / @27911): JoinTeam(4) / JoinTeam(GetAvailableTeamIndex),
+    /// then Start is not interactable and ToggleLoading(true, true) until the lobby answers.
+    fn join_other_side(&mut self, cx: &mut Cx<'_>, spectators: bool) {
+        let id = self.lobby().my_id().to_string();
+        if spectators {
+            self.lobby_mut().join_spectators(&id);
+        } else {
+            self.lobby_mut().join_players(&id);
+        }
+        Self::set_start_interactable(cx, false);
+        self.toggle_loading(cx, true, true);
     }
 
     /// Btn_StartMatch of a player who is not the leader. The build: "Waiting for Lobby Leader", never interactable
@@ -2085,7 +2211,7 @@ impl CustomGame {
     /// The Leave button: a confirmation while others are in the lobby, then LeaveConfirmed (the lobby is left as the
     /// widget goes). Unverified: the player count the dialog starts at is not decoded; here it is two.
     fn leave(&mut self, cx: &mut Cx<'_>) {
-        if self.lobby().players().len() < 2 {
+        if self.lobby().players().len() + self.lobby().spectators().len() < 2 {
             let id = self.base.modal_id.clone();
             Manager::dismiss_modal(cx, &id);
             return;
@@ -2146,12 +2272,16 @@ impl CustomGame {
                 if let Some(id) = arg.downcast_ref::<String>() {
                     Self::action(cx);
                     self.lobby_mut().kick_player(id);
+                    // (WCG @28094-28153) ToggleLoading(true, true) as a join's
+                    self.toggle_loading(cx, true, true);
                 }
             }
             K_PROMOTE => {
                 if let Some(id) = arg.downcast_ref::<String>() {
                     Self::action(cx);
                     self.lobby_mut().promote_new_leader(id);
+                    // (WCG @28189)
+                    self.toggle_loading(cx, true, true);
                 }
             }
             K_BOT_SETTINGS => {
@@ -2191,7 +2321,7 @@ impl CustomGame {
                     self.lobby_mut().add_bot(team.min(1), character, skin, 4);
                 }
             }
-            K_INVITE if !self.local() => self.show_invite_dialog(cx),
+            K_INVITE if !self.local() => self.show_invite_dialog(cx, false),
             _ => {}
         }
     }
@@ -2237,6 +2367,17 @@ impl Modal for CustomGame {
         ] {
             let b = find(cx, n);
             cx.visit::<ButtonSecondary, _>(b, |b, _| b.on_click.add(Handler { owner: me, id }));
+        }
+        for (n, id, key) in [
+            ("Button_JoinSpectators", G_JOIN_SPECTATORS, KEY_JOIN_SPECTATORS),
+            ("Button_JoinPlayers", G_JOIN_PLAYERS, KEY_JOIN_PLAYERS),
+        ] {
+            let label = cx.view.game_text(key).to_string();
+            let b = find(cx, n);
+            cx.visit::<ButtonSecondary, _>(b, |b, cx| {
+                b.init(cx, &label);
+                b.on_click.add(Handler { owner: me, id });
+            });
         }
         let st = find(cx, "Btn_StartMatch");
         cx.visit::<ButtonMain, _>(st, |b, _| b.on_click.add(Handler { owner: me, id: G_START }));
@@ -2512,9 +2653,27 @@ impl Controller for CustomGame {
             G_ROOM_SETTINGS if !self.local() => self.show_settings(cx, SETTINGS_MODAL, room_page()),
             G_INVITED => {
                 if let Some(players) = arg.downcast_ref::<Vec<super::social::SocialPlayerData>>() {
+                    let spectator = self.invite_spectator;
                     for p in players {
-                        self.lobby_mut().invite(&p.id);
+                        self.lobby_mut().invite(&p.id, spectator);
                     }
+                }
+            }
+            G_JOIN_SPECTATORS => self.join_other_side(cx, true),
+            G_JOIN_PLAYERS => self.join_other_side(cx, false),
+            // the slot's Add: Show Invite Dialog(IsSpectator = true)
+            G_SPEC_INVITE if !self.local() => self.show_invite_dialog(cx, true),
+            // a spectator's kick has no dialog (the build's slot asks nothing); the promote is direct
+            G_SPEC_KICK => {
+                if let Some(id) = arg.downcast_ref::<String>() {
+                    Self::action(cx);
+                    self.lobby_mut().kick_player(id);
+                }
+            }
+            G_SPEC_PROMOTE => {
+                if let Some(id) = arg.downcast_ref::<String>() {
+                    Self::action(cx);
+                    self.lobby_mut().promote_new_leader(id);
                 }
             }
             G_KEY => {

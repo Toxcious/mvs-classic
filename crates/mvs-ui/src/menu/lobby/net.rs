@@ -122,6 +122,9 @@ pub struct NetLobby {
     received_all: Option<ChatGate>,
     /// A pm.begin of kind lobby came: the match is starting (the program runs its pre-match).
     pub started_match: bool,
+    /// The pm.begin this lobby's spectator was sent (its `watcher` set): the spectator's pre-match screen reads
+    /// the players, teams and map from it. None: a player's start.
+    pub watch_begin: Option<Box<mvs_protocol::online::PmBegin>>,
     /// This player's name (the sign-in's), for a chat line of its own before the lobby lists it.
     name: String,
 }
@@ -150,6 +153,7 @@ impl NetLobby {
             received: IndexMap::new(),
             received_all: None,
             started_match: false,
+            watch_begin: None,
             name: name.to_string(),
         }
     }
@@ -338,6 +342,7 @@ impl NetLobby {
                     return;
                 }
                 self.started_match = true;
+                self.watch_begin = pm.watcher.is_some().then(|| Box::new(pm.clone()));
                 self.emit(LobbyEvent::MatchStarting);
             }
             _ => {}
@@ -601,6 +606,14 @@ impl NetLobby {
     pub fn join_team(&mut self, _account_id: &str, team: usize) {
         self.send(ClientMessage::LobbyJoinTeam { team: u32::try_from(team).unwrap_or(0) });
     }
+    /// JoinSpectators: the host core moves the sender to the spectators (a refused move leaves the lobby as it was).
+    pub fn join_spectators(&mut self, _account_id: &str) {
+        self.send(ClientMessage::LobbyJoinSpectators);
+    }
+    /// JoinPlayers: the host core puts the sender, a spectator, on the team a joiner would take.
+    pub fn join_players(&mut self, _account_id: &str) {
+        self.send(ClientMessage::LobbyJoinPlayers);
+    }
     pub fn update_settings_for_bot(&mut self, id: &str, character: &str, difficulty: i32, skin: &str) {
         self.send(ClientMessage::LobbyUpdateSettingsForBot {
             id: id.to_string(),
@@ -613,8 +626,9 @@ impl NetLobby {
         self.send(ClientMessage::LobbyPromoteNewLeader { id: id.to_string() });
     }
     /// (the port's own) the keeper lets an invited id in while the lobby's invitedOnly option is on.
-    pub fn invite(&mut self, id: &str) {
-        self.send(ClientMessage::LobbyInvite { id: id.to_string(), spectator: false });
+    /// `spectator`: the invited id joins as a spectator (the host core keeps it in `spectator_invites`).
+    pub fn invite(&mut self, id: &str, spectator: bool) {
+        self.send(ClientMessage::LobbyInvite { id: id.to_string(), spectator });
         if self.session.is_some() {
             self.out.push(OnlineCmd::Invite { to: id.to_string() });
         }
@@ -672,4 +686,37 @@ pub fn note_text(n: &LobbyNote) -> String {
 /// A session's end worded for the lobby page.
 fn closed_text(why: &ClosedWhy) -> String {
     crate::menu::online_text::closed_why_text(why)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lobby() -> NetLobby {
+        let mut n = NetLobby::new("me", None, "", "Me");
+        n.session = Some(Taken { me: "me".into(), ..Taken::default() });
+        n
+    }
+
+    fn sent(n: &mut NetLobby) -> Vec<ClientMessage> {
+        n.take_cmds().into_iter().filter_map(|c| if let OnlineCmd::Send(m) = c { Some(*m) } else { None }).collect()
+    }
+
+    #[test]
+    fn the_switch_and_the_invites_reach_the_wire_with_the_spectator_flag() {
+        let mut n = lobby();
+        n.join_spectators("me");
+        n.join_players("me");
+        n.invite("a", true);
+        n.invite("b", false);
+        assert_eq!(
+            sent(&mut n),
+            vec![
+                ClientMessage::LobbyJoinSpectators,
+                ClientMessage::LobbyJoinPlayers,
+                ClientMessage::LobbyInvite { id: "a".into(), spectator: true },
+                ClientMessage::LobbyInvite { id: "b".into(), spectator: false },
+            ]
+        );
+    }
 }

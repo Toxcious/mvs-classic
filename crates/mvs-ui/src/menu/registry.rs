@@ -127,6 +127,8 @@ pub fn make(class: &str) -> Option<Make> {
         "WBP_CustomGame" => Some(super::widgets::custom_game::CustomGame::make as Make),
         "WBP_CustomGameTeam" => Some(super::widgets::custom_game::CustomGameTeam::make as Make),
         "WBP_CustomGamePlayer" => Some(super::widgets::custom_game::CustomGamePlayer::make as Make),
+        "UI_SpectatorPreMatch" => Some(super::widgets::spectate_pre_match::SpectatorPreMatch::make as Make),
+        "UI_LobbySpectator" => Some(super::widgets::lobby_spectator::LobbySpectator::make as Make),
         "WBP_CustomGameMapThumbnail" => Some(super::widgets::custom_game::CustomGameMapThumbnail::make as Make),
         "UI_CanvasProgressionContainer" => Some(super::widgets::end_of_game::CanvasProgressionContainer::make as Make),
         "UI_EOG_MatchResults" => Some(super::widgets::end_of_game::EOGMatchResults::make as Make),

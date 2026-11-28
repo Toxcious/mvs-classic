@@ -412,6 +412,12 @@ pub const MENU_ROOTS: &[&str] = &[
     "UI/Prototype/Reskin/CustomGame/WBP_CustomGame",
     "UI/Prototype/Reskin/CustomGame/WBP_CustomGamePlayer",
     "UI/Prototype/Reskin/CustomGame/WBP_CustomGameMapThumbnail",
+    // the spectator block of the lobby (WBP_CustomGame UpdateSpectators @27870 creates UI_LobbySpectator), the
+    // spectator pre-match modal (the spectateLobby modal), its player cards and the team selector they hold
+    "UI/CustomGames/UI_LobbySpectator",
+    "UI/CustomGames/UI_SpectatorPreMatch",
+    "UI/CustomGames/UI_SPM_Player",
+    "UI/CustomGames/UI_TeamSelector",
     // the end-of-game screen of a custom game: the step container, its results and NEXT steps,
     // and the podium banner's stat sheet with the item class it creates
     "UI/SteppedProgressionElements/UI_CanvasProgressionContainer",
@@ -818,6 +824,8 @@ pub const MENU_LITERAL_TEXTURES: &[&str] = &[
     "UI/Prototype/Reskin/MatchOptions/UI_GameMode_1vs1_BG",
     "UI/Prototype/Reskin/MatchOptions/UI_GameMode_FFA_BG",
     "UI/Prototype/Reskin/MatchOptions/UI_ModeSelect_BG_1",
+    // the spectator pre-match's picture when its map slug is empty (UpdateBGTexture)
+    "UI/Prototype/Reskin/MatchOptions/UI_ModeSelect_BG_Training",
     "UI/Prototype/Reskin/MatchOptions/UI_ModeSelect_BG_2",
     "UI/Prototype/Reskin/MatchOptions/GameMode_AXEasy_BG",
     "UI/Prototype/Reskin/MatchOptions/GameMode_AXMedium_BG",

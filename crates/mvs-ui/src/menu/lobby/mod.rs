@@ -347,9 +347,28 @@ impl LocalLobby {
         self.defer(Echo::Teams);
     }
 
+    /// JoinSpectators (WBP_CustomGame @28034): the player leaves its team for the spectators.
+    pub fn join_spectators(&mut self, account_id: &str) {
+        self.rules.join_spectators(account_id);
+        self.defer(Echo::Teams);
+    }
+
+    /// (the port's own) A spectator of the local lobby (`do spectators` of an input script: a local lobby has one
+    /// human, so only a script makes one).
+    pub fn add_spectator(&mut self, account_id: &str, username: &str) {
+        self.rules.add_spectator(account_id, username, "");
+        self.defer(Echo::Teams);
+    }
+
+    /// JoinPlayers (WBP_CustomGame @27911): a spectator takes a player's place.
+    pub fn join_players(&mut self, account_id: &str) {
+        self.rules.join_players(account_id);
+        self.defer(Echo::Teams);
+    }
+
     /// Nobody else is here.
     pub fn promote_new_leader(&mut self, _account_id: &str) {}
-    pub fn invite(&mut self, _account_id: &str) {}
+    pub fn invite(&mut self, _account_id: &str, _spectator: bool) {}
     pub fn leave(&mut self) {}
 
     /// StartMatch: the answer comes with the next drain (a `MatchStarting` or a `StartMatchFailed`). `maps`: the
@@ -575,6 +594,16 @@ mod tests {
         let m = l.match_setup(&src(&drawable, &h, &p), &mut zero());
         assert_eq!((m.setup.team_style, m.setup.players.len()), (TeamStyle::TwoVsTwo, 6));
         assert_eq!(m.map.as_deref(), Some("map_m011_largenoplat"));
+    }
+
+    #[test]
+    fn a_local_player_switches_to_the_spectators_and_back() {
+        let mut l = LocalLobby::new("Me");
+        let me = l.rules.players()[0].account_id.clone();
+        l.join_spectators(&me);
+        assert!(l.rules.is_spectator(&me) && l.rules.player_count() == 0);
+        l.join_players(&me);
+        assert!(!l.rules.is_spectator(&me) && l.rules.player_count() == 1);
     }
 
     fn zero() -> impl FnMut() -> f64 {

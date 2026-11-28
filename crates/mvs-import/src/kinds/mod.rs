@@ -110,7 +110,7 @@ mod tests {
                 ("stage", 3_951_951_923),
                 ("sky", 3_013_001_004_011),
                 ("scenery", 8_015_013_011),
-                ("ui", 31_011),
+                ("ui", 32_011),
                 // (a hash of the folder's versions, game.rs `banner_kind_version`: the other pins here move it)
                 crate::game::BANNER,
                 ("menuscene", 7_015_002_001_011),

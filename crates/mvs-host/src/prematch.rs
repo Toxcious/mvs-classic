@@ -182,6 +182,14 @@ impl Core {
         }
     }
 
+    /// A lobby's spectators of the pre-match see every preview, lock and reveal (their screen follows them all).
+    fn tell_watchers(&mut self, pm: PmId, m: &ServerMessage) {
+        let text = m.text();
+        for k in self.pm(pm).watchers.clone().into_iter().flatten() {
+            self.send_text(k, &text);
+        }
+    }
+
     /// The human team-mates of a slot (2v2; nobody in 1v1 or Free For All): they see its preview and its lock.
     fn team_mates(&self, pm: PmId, slot: usize) -> Vec<ConnKey> {
         let p = self.pm(pm);
@@ -354,6 +362,8 @@ impl Core {
         // (a lobby's spectators: the same players, no slot of their own)
         let p = self.pm(pm);
         let no_slot = u32::try_from(mvs_protocol::match_wire::MAX_SLOTS).expect("a slot count");
+        // (a lobby's map is known from its start: the spectator's screen shows its picture)
+        let watch_map = if kind == PmKind::Lobby { p.map.clone() } else { String::new() };
         for (i, k) in p.watchers.clone().into_iter().enumerate() {
             let Some(k) = k else { continue };
             let begin = PmBegin {
@@ -361,7 +371,7 @@ impl Core {
                 kind,
                 mode,
                 team_style,
-                map: String::new(),
+                map: watch_map.clone(),
                 players: players.clone(),
                 me: no_slot,
                 rematch: None,
@@ -439,6 +449,7 @@ impl Core {
         for k in self.team_mates(pm, slot) {
             self.send(k, &msg);
         }
+        self.tell_watchers(pm, &msg);
         if self.pm(pm).picks.iter().all(Option::is_some) {
             self.all_locked(pm);
         }
@@ -475,6 +486,7 @@ impl Core {
             map_pick: (p.kind == PmKind::Queue).then_some(p.map_pick),
             cosmetics: (0..p.players.len()).map(|s| self.slot_cosmetics(pm, s)).collect(),
         };
+        self.tell_watchers(pm, &ServerMessage::PmAll(all.clone()));
         self.tell_humans(pm, &ServerMessage::PmAll(all));
         let ms = self.times.perks_ms;
         self.pm_later(pm, ms, PmDue::Start);
@@ -928,6 +940,7 @@ impl Core {
         for x in self.team_mates(pm, slot) {
             self.send(x, &msg);
         }
+        self.tell_watchers(pm, &msg);
     }
 
     /// pm.lock { character, skin }: the sender's lock, once (a later one, or one after the pick time, changes
@@ -954,6 +967,7 @@ impl Core {
         }
         self.pm_mut(pm).perks[slot] = Some(clean_perks(m.get("perks").unwrap_or(&Value::Null)));
         self.tell_humans(pm, &ServerMessage::PmReady { slot: u32::try_from(slot).expect("a slot") });
+        self.tell_watchers(pm, &ServerMessage::PmReady { slot: u32::try_from(slot).expect("a slot") });
         let p = self.pm(pm);
         if p.humans.iter().all(|&h| p.perks[slot_index(self.c(h).slot)].is_some()) {
             self.start_pre_match(pm);

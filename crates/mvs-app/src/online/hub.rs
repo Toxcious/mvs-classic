@@ -1833,7 +1833,8 @@ impl OnlineHub {
         if self.attached {
             return None;
         }
-        self.hub.current.as_ref().filter(|c| c.open()).map(|c| &c.begin)
+        // (a spectator's pre-match opens no level: the lobby page's own screen follows it)
+        self.hub.current.as_ref().filter(|c| c.open() && !c.begin.watcher).map(|c| &c.begin)
     }
 
     /// The queue a Lab entered with Wait in the Lab runs beside (app.queue as app/match/lab.ts reads it): None

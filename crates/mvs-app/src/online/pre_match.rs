@@ -36,12 +36,15 @@ pub struct PreMatchBegin {
     pub players: Vec<QueuePlayer>,
     pub me: usize,
     pub rematch: Option<PmRematch>,
+    /// A spectator's pre-match (its `me` is past every slot): the lobby page's spectator screen follows it, no
+    /// PreMatch level is opened for it.
+    pub watcher: bool,
 }
 
 /// pm.begin read (None: not one the game can run: no slot of its own).
 pub fn read_begin(m: &PmBegin, tables: &Tables) -> Option<PreMatchBegin> {
     let me = m.me as usize;
-    if me >= m.players.len() {
+    if me >= m.players.len() && m.watcher.is_none() {
         return None;
     }
     Some(PreMatchBegin {
@@ -68,6 +71,7 @@ pub fn read_begin(m: &PmBegin, tables: &Tables) -> Option<PreMatchBegin> {
             .collect(),
         me,
         rematch: if m.kind == PmKind::Queue { m.rematch.clone() } else { None },
+        watcher: m.watcher.is_some(),
     })
 }
 

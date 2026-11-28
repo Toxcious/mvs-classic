@@ -131,13 +131,24 @@ fn two_spectators_watch_a_lobby_match() {
     // a spectator's pick and perks are not taken; the players' start the match
     say(&mut core, &s1, json!({ "t": "pm.lock", "character": "", "skin": "" }), 0.0);
     say(&mut core, &s1, json!({ "t": "pm.perks", "perks": [] }), 0.0);
+    // the spectators see every player's preview, lock, the reveal with the lobby's map, and the perks' ready marks
+    say(&mut core, &a, json!({ "t": "pm.preview", "character": "", "skin": "" }), 0.0);
+    for s in [&s1, &s2] {
+        assert_eq!(s.of("pm.preview").len(), 1, "a preview of a player of the other team too");
+    }
     for p in [&a, &b] {
         say(&mut core, p, json!({ "t": "pm.lock", "character": "", "skin": "" }), 0.0);
+    }
+    for s in [&s1, &s2] {
+        assert_eq!(s.of("pm.locked").len(), 2, "both players' locks");
+        assert_eq!(s.of("pm.all").len(), 1);
+        assert_eq!(s.of("pm.all")[0]["map"], s.of("pm.begin")[0]["map"], "the lobby's map from the begin");
     }
     assert!(s1.of("pm.ready").is_empty() && a.of("pm.ready").is_empty(), "no perk of a spectator counted");
     for p in [&a, &b] {
         say(&mut core, p, json!({ "t": "pm.perks", "perks": [] }), 0.0);
     }
+    assert_eq!(s1.of("pm.ready").len(), 2, "the players' perks, not the spectator's");
     let spectators =
         json!([{ "accountId": "p2", "username": "Player2" }, { "accountId": "p3", "username": "Player3" }]);
     for (slot, p) in [&a, &b].into_iter().enumerate() {

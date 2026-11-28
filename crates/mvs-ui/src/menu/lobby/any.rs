@@ -97,6 +97,14 @@ impl Lobby {
     pub fn players(&self) -> Vec<&LobbyPlayer> {
         self.rules().players()
     }
+    /// The spectators of the lobby, in the order they came.
+    pub fn spectators(&self) -> &[LobbyPlayer] {
+        &self.rules().spectators
+    }
+    /// The local member is a spectator.
+    pub fn am_spectator(&self) -> bool {
+        self.rules().is_spectator(self.my_id())
+    }
     pub fn options(&self) -> &LobbyOptions {
         &self.rules().options
     }
@@ -200,6 +208,20 @@ impl Lobby {
             Lobby::Net(l) => l.join_team(id, team),
         }
     }
+    /// JoinTeam(4): the member leaves its team (or the free-for-all) for the spectators.
+    pub fn join_spectators(&mut self, id: &str) {
+        match self {
+            Lobby::Local(l) => l.join_spectators(id),
+            Lobby::Net(l) => l.join_spectators(id),
+        }
+    }
+    /// JoinTeam(GetAvailableTeamIndex): a spectator takes a player's place.
+    pub fn join_players(&mut self, id: &str) {
+        match self {
+            Lobby::Local(l) => l.join_players(id),
+            Lobby::Net(l) => l.join_players(id),
+        }
+    }
     pub fn update_settings_for_bot(&mut self, id: &str, character: &str, difficulty: i32, skin: &str) {
         match self {
             Lobby::Local(l) => l.update_settings_for_bot(id, character, difficulty, skin),
@@ -212,10 +234,11 @@ impl Lobby {
             Lobby::Net(l) => l.promote_new_leader(id),
         }
     }
-    pub fn invite(&mut self, id: &str) {
+    /// `spectator`: the invite is to the spectators (InvitePlayerToCurrentCustomGameLobby's IsSpectator).
+    pub fn invite(&mut self, id: &str, spectator: bool) {
         match self {
-            Lobby::Local(l) => l.invite(id),
-            Lobby::Net(l) => l.invite(id),
+            Lobby::Local(l) => l.invite(id, spectator),
+            Lobby::Net(l) => l.invite(id, spectator),
         }
     }
     /// `maps`: the enabled maps the match may draw from (`LobbyRules::match_maps`).

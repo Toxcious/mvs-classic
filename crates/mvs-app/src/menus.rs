@@ -1269,6 +1269,20 @@ fn run_do(
             let line = cx.visit::<mvs_ui::menu::widgets::custom_game::CustomGame, _>(m, |g, cx| g.probe(cx));
             eprintln!("mvs: script: frame {frame}: do lobby -> {}", line.unwrap_or_default());
         }),
+        // `spectators` and `spectatePreMatch` are the port's own: pictures of the spectator screens with no second
+        // player (spectators: names in the local lobby; spectatePreMatch: the spectator's pre-match of a made-up 2v2,
+        // two fighters previewed and locked)
+        "spectators" => screen.with_cx(run, |cx| {
+            let Some(m) = cx.view.manager.get_modal("customGame") else {
+                eprintln!("mvs: script: frame {frame}: do spectators -> no customGame");
+                return;
+            };
+            let names: Vec<String> = args
+                .as_array()
+                .map_or_else(Vec::new, |a| a.iter().filter_map(|n| n.as_str().map(str::to_owned)).collect());
+            cx.visit::<mvs_ui::menu::widgets::custom_game::CustomGame, _>(m, |g, _| g.script_spectators(&names));
+        }),
+        "spectatePreMatch" => screen.with_cx(run, |cx| script_spectate_pre_match(cx, frame)),
         "widgets" => {
             let tape = screen.view.tape_frame(frame);
             let want = s(0);
@@ -1281,6 +1295,45 @@ fn run_do(
         }
         o => eprintln!("mvs: script: frame {frame}: do {o} {args}: not run on the menus"),
     }
+}
+
+/// `do spectatePreMatch`: the spectator's pre-match of a made-up 2v2 (the first four fighters of the bundle), the first
+/// human's fighter locked and the second's previewed.
+fn script_spectate_pre_match(cx: &mut mvs_ui::menu::controller::Cx<'_>, frame: u32) {
+    use mvs_ui::menu::online::{NetPick, OnlineEvent, PreMatchEvent};
+    use mvs_ui::menu::widgets::custom_game::{SPECTATE_CLASS, SPECTATE_MODAL};
+    use mvs_ui::menu::widgets::spectate_pre_match::SpectatePreMatchStart;
+    let fighters: Vec<String> = cx.view.fighters().keys().take(4).cloned().collect();
+    let map = cx
+        .view
+        .bundle
+        .menu
+        .as_ref()
+        .and_then(|m| {
+            // Sky Arena (map_m011) when the store has it, else the first map with a picture
+            let own = |n: &str| m.maps.get(n).is_some_and(|d| !d.texture.is_empty());
+            let sky = Some("map_m011".to_string()).filter(|n| own(n));
+            sky.or_else(|| m.maps.iter().find(|(_, d)| !d.texture.is_empty()).map(|(n, _)| n.clone()))
+        })
+        .unwrap_or_default();
+    let player = |i: usize, name: &str, team: u32, bot: bool| {
+        serde_json::json!({ "id": if bot { String::new() } else { format!("p{i}") }, "name": name, "team": team,
+            "character": if bot { fighters.get(i).cloned().unwrap_or_default() } else { String::new() },
+            "skin": "", "bot": bot })
+    };
+    let begin = serde_json::json!({ "id": "pm", "kind": "lobby", "mode": null, "teamStyle": 1, "map": map, "me": 8,
+        "players": [player(0, "Ann", 0, false), player(1, "Bob", 1, false), player(2, "Taz", 0, true),
+            player(3, "Cat", 1, true)], "watcher": 0 });
+    let Ok(begin) = serde_json::from_value(begin) else {
+        eprintln!("mvs: script: frame {frame}: do spectatePreMatch: no begin");
+        return;
+    };
+    let start = serde_json::to_string(&SpectatePreMatchStart { begin, leader: false }).unwrap_or_default();
+    mvs_ui::menu::manager::Manager::show_modal(cx, SPECTATE_CLASS, SPECTATE_MODAL, "", &start);
+    let pick = |i: usize| NetPick { character: fighters.get(i).cloned().unwrap_or_default(), skin: String::new() };
+    let online = &mut cx.view.session.online.events;
+    online.push(OnlineEvent::PreMatch(PreMatchEvent::Locked { account: "p0".into(), pick: pick(0) }));
+    online.push(OnlineEvent::PreMatch(PreMatchEvent::Previewed { account: "p1".into(), pick: pick(1) }));
 }
 
 /// The centre of a painted widget, device pixels.
