@@ -8,7 +8,7 @@ use mvs_sim::World;
 use mvs_sim::input::NO_INPUT;
 use mvs_sim::setup::{MatchPlayer, MatchSetup, Rules, TeamStyle};
 
-use super::keep::Keep;
+use super::keep::{EVERY, Keep};
 use super::pick::Pick;
 use super::show::{LEAD, PLAY_LEAD, PLAY_SLOW, PLAY_TAIL, Rerun, SLOW, SLOW_AFTER, SLOW_BEFORE, play_speed, prepare};
 use super::show::{prepare_play, speed};
@@ -285,4 +285,43 @@ fn the_keep_picks_only_with_the_play_on() {
     // (no state kept yet: nothing to pin)
     assert!(on.play().is_none());
     assert_eq!(on.pins, 0);
+}
+
+/// A save keeps the pawns' controllers as they stand at its tick (a minion spawned or gone since the ring's first
+/// save), in the ring and in a pinned state.
+#[test]
+fn a_save_keeps_the_pawns_controllers_of_its_tick() {
+    use mvs_sim::world::pawns::PawnCtl;
+    let setup = bots(2, 3.0, Rules { knockouts_to_win: 3.0, duration: 600.0, stocks: false });
+    let Some(data) = data_for(&setup) else { return };
+    let mut world = World::new(data, 17, &setup).expect("binds");
+    let bots = crate::run::match_bots(&mut world);
+    let mut keep = Keep::default();
+    keep.play = true;
+    let ctls = |k: &Keep, tick: u32| k.at_or_before(tick).map(|s| (s.tick, s.world.pawn_ctl.ctl.len()));
+    keep.save_due(EVERY, &world, &bots);
+    assert_eq!(ctls(&keep, EVERY), Some((EVERY, 0)));
+    // (a pawn's controller made after the ring's slots were: the next save holds it)
+    world.pawn_ctl.ctl.insert(world.players[1], PawnCtl::None);
+    keep.save_due(2 * EVERY, &world, &bots);
+    assert_eq!(ctls(&keep, 2 * EVERY), Some((2 * EVERY, 1)));
+    assert_eq!(ctls(&keep, EVERY), Some((EVERY, 0)), "the earlier save is as it was");
+    // (a moment pinned from the first save, then one from the second into the same pinned slot)
+    let hit = |fighter: i32, damage: f64| mvs_sim::Event::ComboCounts {
+        fighter,
+        juggler: 1 - fighter,
+        juggle_count: 1,
+        juggle_damage: mvs_sim::math::real(damage),
+        hitstun_count: 1,
+        hitstun_damage: mvs_sim::math::real(damage),
+    };
+    let pinned = |k: &Keep| k.play().map(|(_, p)| (p.kept.tick, p.kept.world.pawn_ctl.ctl.len()));
+    keep.note_events(EVERY + PLAY_LEAD + 1, &[hit(1, 40.0)]);
+    assert_eq!(pinned(&keep), Some((EVERY, 0)));
+    world.pawn_ctl.ctl.clear();
+    keep.save_due(3 * EVERY, &world, &bots);
+    assert_eq!(ctls(&keep, 3 * EVERY), Some((3 * EVERY, 0)), "a controller gone since is gone from the save");
+    keep.note_events(2 * EVERY + PLAY_LEAD + 1, &[hit(0, 60.0)]);
+    assert_eq!(pinned(&keep), Some((2 * EVERY, 1)), "the better moment's state, in the slot the first had");
+    assert_eq!(keep.pins, 2);
 }

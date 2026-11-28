@@ -116,6 +116,14 @@ impl std::fmt::Debug for Keep {
     }
 }
 
+/// `dst` made `src` as a re-run steps it: `clone_from` for the state, and the pawns' controllers it leaves out (a
+/// minion's is made and dropped mid-match, so a slot's own would stay the one of the ring's first save). The other
+/// fields `clone_from` leaves are the match's, the same in every save.
+fn copy_world(dst: &mut World, src: &World) {
+    dst.clone_from(src);
+    dst.pawn_ctl.clone_from(&src.pawn_ctl);
+}
+
 impl Keep {
     /// The tick stepped (`ticks` stepped now, `world` and `bots` after it): a save from every EVERY-th; the win noted
     /// on the step that ended the match, and nothing kept after it.
@@ -172,7 +180,7 @@ impl Keep {
         self.made += 1;
         let slot = &mut self.slots[i];
         slot.tick = ticks;
-        slot.world.clone_from(world);
+        copy_world(&mut slot.world, world);
         slot.bots.clone_from_slice(bots);
         self.held[i] = true;
         self.saves += 1;
@@ -235,7 +243,7 @@ impl Keep {
         match into {
             Some(p) => {
                 p.kept.tick = tick;
-                p.kept.world.clone_from(&kept.world);
+                copy_world(&mut p.kept.world, &kept.world);
                 p.kept.bots.clone_from(&kept.bots);
                 p.id = id;
                 p.check = check;
