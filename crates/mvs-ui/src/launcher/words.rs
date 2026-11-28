@@ -685,7 +685,11 @@ pub fn not_under(from: &str, target: &str) -> String {
 // Mods (the port's own): the Mods page over Home, its list, its problems, and the apply before Play.
 pub const MODS: &str = "Mods";
 pub const USE_MODS: &str = "Use mods";
-pub const USE_MODS_DESC: &str = "Turn every mod off at once to check whether a problem comes from one.";
+pub const USE_MODS_DESC_ON: &str =
+    "Mods are on. Turn this off to play without any mod, to check whether a problem comes from one.";
+pub const USE_MODS_DESC_OFF: &str = "Every mod is off, whatever its own switch says: the game looks as the beta did.";
+pub const MODS_ARE_ON: &str = "Mods on";
+pub const MODS_ARE_OFF: &str = "Mods off";
 pub const MODS_FOLDER: &str = "Mods folder";
 pub const OPEN_MODS_FOLDER: &str = "Open mods folder";
 pub const ADD_MOD: &str = "Add mod\u{2026}";
@@ -726,9 +730,6 @@ pub const MODS_APPLYING: &str = "Applying the mods\u{2026}";
 pub const MODS_STORE_GIVEN: &str = "This launcher plays a store given to it: mods cannot be applied to it.";
 pub fn mods_failed(why: &str) -> String {
     format!("The mods could not be applied: {why}")
-}
-pub fn mods_on(n: usize) -> String {
-    if n == 1 { "1 mod on".into() } else { format!("{} mods on", thousands(n as u64)) }
 }
 /// Home's status while the mods are applied, and the names under it.
 pub const APPLYING_STATUS: &str = "Applying mods";

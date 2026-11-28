@@ -64,12 +64,12 @@ pub(super) fn window(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Ve
         st.mod_open = None;
     }
     y += tl + 8.0;
-    // The switch for every mod, at the top.
-    let (hit, ny) = switch(c, x, y, wd - 60.0, w::USE_MODS, w::USE_MODS_DESC, v.use_mods);
-    if hit {
-        out.push(Action::ToggleUseMods);
-    }
-    y = ny + 14.0;
+    // Whether the mods are on, beside the title (the switch for them is at the foot).
+    let on = v.use_mods;
+    let (state, scol) = if on { (w::MODS_ARE_ON, GOLD) } else { (w::MODS_ARE_OFF, FAINT) };
+    let tw = c.width(Face::Display, 24.0, 0.24, &w::MODS.to_uppercase());
+    c.dot([x + tw + 22.0, y - tl - 8.0 + tl * 0.5], 4.0, scol);
+    c.text(Face::Medium, 14.0, x + tw + 34.0, y - tl - 8.0, tl, state, if on { WHITE } else { DIM });
     // The folder: its path, Copy, Open mods folder, Add mod.
     let (cw, ow, aw) = (
         c.btn_width(w::COPY, true, Btn::Ghost),
@@ -93,10 +93,17 @@ pub(super) fn window(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Ve
     }
     y += ph + 14.0;
     c.hline(x, y, wd, LINE);
-    // The foot: where the layer stands, Apply now, and Play without mods after a failed apply.
+    // The foot: where the layer stands, Apply now, and Play without mods after a failed apply; over it the one
+    // switch that turns every mod on or off.
     let foot_y = r[1] + r[3] - 22.0 - 38.0;
     foot(c, m, x, wd, foot_y, out);
-    let pane = [x, y + 1.0, wd, foot_y - 12.0 - (y + 1.0)];
+    let sw_y = foot_y - 14.0 - 46.0;
+    c.hline(x, sw_y - 12.0, wd, LINE);
+    let desc = if on { w::USE_MODS_DESC_ON } else { w::USE_MODS_DESC_OFF };
+    if switch(c, x, sw_y, wd, w::USE_MODS, desc, on).0 {
+        out.push(Action::ToggleUseMods);
+    }
+    let pane = [x, y + 1.0, wd, sw_y - 20.0 - (y + 1.0)];
     let mut scroll = st.mods_scroll;
     match st.mod_open.clone() {
         Some(file) => {

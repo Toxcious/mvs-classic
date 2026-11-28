@@ -1214,6 +1214,19 @@ fn home(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Star], out: &mut
     }
     play_zone(c, m, st, out);
     patch_notes::cards(c, m, st);
+    // (the port's own) The Mods button, left of the settings button: the Mods page.
+    let mr = [c.size[0] - 2.0 * WINDOW_BUTTON - 12.0 - 34.0 - 38.0, 7.0, 34.0, 34.0];
+    let mhover = !c.blocked && c.hover(mr);
+    if mhover {
+        c.solid(mr, rgba(255, 255, 255, 0.08), 17.0);
+    }
+    mods_icon(c, [mr[0] + 17.0, mr[1] + 17.0], if mhover { WHITE } else { DIM });
+    if mhover && c.pointer.click {
+        st.mods = true;
+        st.mod_open = None;
+        st.menu = false;
+        out.push(Action::ModsOpened);
+    }
     // The settings button, top right: left of the window buttons, 12 px from them (.topright).
     let r = [c.size[0] - 2.0 * WINDOW_BUTTON - 12.0 - 34.0, 7.0, 34.0, 34.0];
     let hover = c.hover(r);
@@ -1300,6 +1313,21 @@ fn moon_and_logo(c: &mut Canvas) {
     let f = c.linear(&[(0.0, hex(0xf9c850, 0.9)), (1.0, hex(0xe27f2c, 0.0))], [x, ry], [x + 120.0, ry]);
     c.rect([x, ry, 120.0, 2.0], f, 1.0);
     c.para(Face::Body, 17.0, 17.0 * 1.45, x, ry + 16.0, 320.0, w::TAGLINE, DIM);
+}
+
+/// (the port's own) The Mods button's icon: a cube seen corner on (17 px across), its three edges meeting in the middle.
+fn mods_icon(c: &mut Canvas, at: [f32; 2], col: Rgba) {
+    let r = 8.0;
+    let p = |k: usize| {
+        let a = k as f32 * PI / 3.0 - PI / 2.0;
+        [at[0] + r * a.cos(), at[1] + r * a.sin()]
+    };
+    for k in 0..6 {
+        c.seg(p(k), p((k + 1) % 6), 1.8, col);
+    }
+    for k in [1, 3, 5] {
+        c.seg(at, p(k), 1.8, col);
+    }
 }
 
 /// The settings cogwheel: a solid wheel with a round hole and eight rounded teeth (17 px across).
@@ -1498,23 +1526,6 @@ fn play_zone(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action
         );
     }
     let more_clicked = !c.blocked && c.clicked(mr);
-    // (the port's own) The mods on, over PLAY's right end: a click opens the Mods page.
-    let label = if m.mods.on > 0 { w::mods_on(m.mods.on) } else { w::MODS.to_owned() };
-    let lw = c.width(Face::Medium, 14.0, 0.0, &label);
-    let lr = [x + play_w - lw - 22.0, row_y - 30.0, lw + 22.0, 24.0];
-    let lhover = !c.blocked && c.hover(lr);
-    if lhover {
-        c.solid(lr, rgba(255, 255, 255, 0.08), 12.0);
-    }
-    let dot_col = if m.mods.on > 0 { GOLD } else { FAINT };
-    c.dot([lr[0] + 9.0, lr[1] + 12.0], 3.0, dot_col);
-    c.text(Face::Medium, 14.0, lr[0] + 17.0, lr[1], 24.0, &label, if lhover { WHITE } else { DIM });
-    if lhover && c.pointer.click {
-        st.mods = true;
-        st.mod_open = None;
-        st.menu = false;
-        out.push(Action::ModsOpened);
-    }
     // The more menu.
     if st.menu {
         let mut items: Vec<(&str, Icon, bool, Action)> = Vec::new();
@@ -1526,7 +1537,7 @@ fn play_zone(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action
             items.push((w::CHECK_UPDATES, ICON_CHECK, enabled, Action::CheckUpdates));
         }
         items.push((w::OPEN_INSTALL_FOLDER, ICON_FOLDER, true, Action::OpenRoot));
-        items.push((w::MODS, ICON_FOLDER, true, Action::ModsOpened));
+        items.push((w::OPEN_MODS_FOLDER, ICON_FOLDER, true, Action::OpenModsFolder));
         // (the rule above the last item)
         let rule = items.len();
         items.push((w::REBUILD, ICON_DOWN, h.can_rebuild, Action::Rebuild));
@@ -1553,10 +1564,6 @@ fn play_zone(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action
             c.text_with(Face::Body, 14.5, 0.0, ir[0] + 12.0 + 16.0 + 10.0, iy, ih, label, Fill::Solid(WHITE), None, op);
             if hv && c.pointer.click {
                 st.menu = false;
-                if action == Action::ModsOpened {
-                    st.mods = true;
-                    st.mod_open = None;
-                }
                 out.push(action);
             }
             iy += ih;

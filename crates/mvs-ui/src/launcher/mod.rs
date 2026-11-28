@@ -34,8 +34,8 @@ pub const TITLE_BAR: f32 = 48.0;
 /// A window button's width (.wbtn): Minimize and Close at the bar's right.
 pub const WINDOW_BUTTON: f32 = 50.0;
 /// The bar's width at its right that does not drag: the window buttons and Home's settings button left of them
-/// (.topright's 34 px button, 12 px from them).
-pub const TITLE_BAR_KEEP: f32 = 2.0 * WINDOW_BUTTON + 12.0 + 34.0;
+/// (.topright's 34 px button, 12 px from them) and the Mods button left of it.
+pub const TITLE_BAR_KEEP: f32 = 2.0 * WINDOW_BUTTON + 12.0 + 34.0 + 38.0;
 
 /// A line's colour (the page's ok / warn / bad notes and log levels).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

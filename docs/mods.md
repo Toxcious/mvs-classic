@@ -6,7 +6,7 @@ the match itself is the same for everyone.
 
 ## Adding a mod
 
-Open the launcher's **Mods** page (the "mods on" link beside PLAY, or the more menu). There are three ways to add one:
+Open the launcher's **Mods** page (the cube button left of the settings cogwheel at the launcher's top right; the more menu beside PLAY has **Open mods folder**). There are three ways to add one:
 
 1. **Open mods folder** and put the mod's `.pak` file in it. A mod in a folder of its own inside it works too (one
    level down).
@@ -31,7 +31,7 @@ time; **Apply now** does it at once). If an apply fails, the launcher says why a
 ## The order of mods
 
 When two mods change the same thing, the one lower in the list wins; the page marks both and names the winner. Drag
-a mod, or use its arrows, to change the order. **Use mods** at the top turns them all off at once, to check whether a
+a mod, or use its arrows, to change the order. **Use mods** at the foot of the page is one switch that turns them all on or off at once (the page says "Mods on" or "Mods off" beside its title), to check whether a
 problem comes from one.
 
 ## When a file of a mod does not work
