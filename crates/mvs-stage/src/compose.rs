@@ -250,6 +250,7 @@ pub fn compose_stage(
     d.respawns = layout.respawns.clone();
     d.waypoints = layout.waypoints.clone();
     d.sea = layout.water.clone();
+    d.winter = layout.winter.clone();
     if let Some(c) = &layout.camera {
         d.camera = c.clone();
     }
@@ -308,6 +309,7 @@ pub fn starter(base: &StageData, base_areas: &[SpawnArea], key: &str, base_key: 
         looks: Vec::new(),
         lights: Vec::new(),
         snowy: false,
+        winter: None,
     }
 }
 

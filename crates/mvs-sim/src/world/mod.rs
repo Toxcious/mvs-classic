@@ -30,6 +30,7 @@ pub mod starts;
 pub mod wall_bp;
 pub mod wheel;
 pub mod wheel_events;
+pub mod winter;
 
 pub use blast::{BlastBounds, KoBox, Shrunk};
 pub use flow::{BonusTracker, MatchState, Timer, TimerCmd, VoShared};

@@ -74,6 +74,9 @@ pub struct StageData {
     /// (the port's own) The stage's sea: water always there, which the islands stand in (a custom map's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sea: Option<StageSea>,
+    /// (the port's own) The stage's winter hazards: breakable pond ice, icicles, the blizzard, the sleigh.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winter: Option<StageWinter>,
 }
 
 /// A camera default: a number or UseEasedMovement's boolean.
@@ -425,6 +428,25 @@ pub struct StageSea {
     /// Its geysers' vents on the sea floor (UE Y each, cm); none when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vents: Vec<f64>,
+}
+
+/// (the port's own) A stage's winter hazards (Frostfall Village's). Each is off when absent; the match's Hazards
+/// switch turns them all off.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StageWinter {
+    /// The breakable ice: the name of the solid that is the pond's ice, over the stage's sea.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ice: Option<String>,
+    /// The icicles: each where its root hangs from an eave (UE Y, UE Z; cm).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub icicles: Vec<[f64; 2]>,
+    /// The blizzard's gusts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blizzard: bool,
+    /// The sleigh's flight height (UE Z, cm); its present drops into the stage's first item area.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleigh: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

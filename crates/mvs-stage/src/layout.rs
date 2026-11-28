@@ -5,7 +5,7 @@
 use mvs_data::fighter::Map;
 use mvs_data::stage::{
     BlastBox, BlastBoxCorners, NumOrBool, PlatformDrift, PlatformMoving, PlatformRise, StageCenter, StageSea,
-    StageSolidData, StageStart, Waypoint,
+    StageSolidData, StageStart, StageWinter, Waypoint,
 };
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +71,9 @@ pub struct Layout {
     /// (the port's own) Snow lies on the scene's tops.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub snowy: bool,
+    /// (the port's own) The map's winter hazards (the stage data's `winter`); none when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winter: Option<StageWinter>,
 }
 
 /// The entries a layout's shape may draw with: the pixel shaders of the render's stage look (`look/xmas.hlsl`).

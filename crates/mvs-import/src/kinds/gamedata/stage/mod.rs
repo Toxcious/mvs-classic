@@ -64,6 +64,7 @@ fn stage_data(cx: &Cx<'_>, key: &str, mf: &StageManifest) -> Result<StageData, K
         blast_box_corners: sim.blast_box_corners,
         blast_shrink: Some(sim.blast_shrink),
         sea: None,
+        winter: None,
         camera_shrunk_angle: sim.camera_shrunk_angle,
         solids: non_empty(col.solids),
         query_bodies: non_empty(col.query_bodies),
