@@ -98,21 +98,27 @@ pub fn default_memory_cap() -> u64 {
 }
 
 /// Windows' process creation flags: no console window, below normal priority.
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
 const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 
-/// The Windows process flags taken and dropped (a Linux child has no console to hide).
-// (the Linux branch of the flags: the spawn's chain stays the Windows one)
-// Deviation: the import worker runs at normal priority on Linux, where Windows starts it below normal.
-#[cfg(not(windows))]
-trait CommandExt {
-    fn creation_flags(&mut self, flags: u32) -> &mut Self;
-}
-
-#[cfg(not(windows))]
-impl CommandExt for Command {
-    fn creation_flags(&mut self, _flags: u32) -> &mut Self {
-        self
+/// The command of a process of this program's at `exe` held by `job` (the import worker, the custom maps'
+/// picture maker): on Windows below normal priority with no console window; on Linux the job's own (its cap and
+/// its parent's death signal set in the child before its exec).
+// Deviation: the child runs at normal priority on Linux, where Windows starts it below normal.
+pub(crate) fn child_command(job: &job::Job, exe: &Path) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = job;
+        let mut c = Command::new(exe);
+        c.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+        c
+    }
+    #[cfg(not(windows))]
+    {
+        job.command(exe)
     }
 }
 
@@ -147,28 +153,13 @@ impl Worker {
 
     /// [`Worker::start_capped`] of the game's exe at `exe` (the tests': Cargo's `mvs`).
     pub fn start_exe(exe: &Path, op: WorkerOp, req: &ImportRequest, memory: u64) -> Result<Worker> {
-        #[cfg(windows)]
-        use std::os::windows::process::CommandExt;
         let os = |what: &str, e: std::io::Error| Error::Match(format!("the import worker: {what}: {e}"));
         let job = job::Job::new(memory)?;
-        #[cfg(windows)]
-        let mut child = Command::new(exe)
+        let mut child = child_command(&job, exe)
             .args(["--import-worker", op.name()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
-            .creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS)
-            .spawn()
-            .map_err(|e| os("its start", e))?;
-        // (the job's command: its cap and its parent's death signal are set in the child before its exec)
-        #[cfg(not(windows))]
-        let mut child = job
-            .command(exe)
-            .args(["--import-worker", op.name()])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS)
             .spawn()
             .map_err(|e| os("its start", e))?;
         // Unverified: the child runs a moment before it is in the job (std starts no process suspended); it reads

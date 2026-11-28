@@ -811,6 +811,29 @@ impl Ui {
         Ok(Some(t))
     }
 
+    /// The picture a brush naming `path` draws: a custom map's picture (`mvs_render::map_pictures`) its shot once
+    /// that is on the GPU, else its base map's picture (its shot not made, being read, or failed to read: the file
+    /// let go, `Assets::map_picture_failed`); any other path as it is.
+    fn map_picture<'a>(&mut self, assets: &Assets, path: &'a str) -> std::borrow::Cow<'a, str> {
+        use std::borrow::Cow;
+        let Some((base, made)) = assets.map_picture(path) else { return Cow::Borrowed(path) };
+        if !made {
+            return Cow::Owned(base);
+        }
+        match self.picture(assets, path) {
+            Ok(Some(_)) => Cow::Borrowed(path),
+            Ok(None) => {
+                // (the base drawn while the shot loads: no blank frame at the swap)
+                self.waiting += 1;
+                Cow::Owned(base)
+            }
+            Err(e) => {
+                assets.map_picture_failed(path, &e.to_string());
+                Cow::Owned(base)
+            }
+        }
+    }
+
     /// Whether a UI material's instance can be made or found without a store read: its material warmed and the
     /// textures `mid` sets on the GPU (each asked of a loader if not). Always true unless `stream_pictures`.
     fn mid_ready(&self, assets: &Assets, mid: &Mid) -> Result<bool> {
@@ -1293,7 +1316,8 @@ impl Ui {
         match &p.element {
             Element::Box(e) => {
                 let g = &e.geometry;
-                let (tex, tex_size) = match &e.texture {
+                let path = e.texture.as_deref().map(|p| self.map_picture(assets, p));
+                let (tex, tex_size) = match path.as_deref() {
                     None => (Tex::White, [1.0, 1.0]),
                     // A brush naming a texture the build does not hold (UI_IconButton's default icon_128_15, cooked
                     // out) draws nothing, as for any texture it has no image of.
@@ -1311,7 +1335,7 @@ impl Ui {
                             self.waiting += 1;
                             return Ok(());
                         };
-                        (Tex::Path(path.clone()), [t.desc.size[0] as f64, t.desc.size[1] as f64])
+                        (Tex::Path(path.to_string()), [t.desc.size[0] as f64, t.desc.size[1] as f64])
                     }
                 };
                 // FSlateElementBatcher::AddBoxElement: a tiled axis repeats the texture every texture size, the

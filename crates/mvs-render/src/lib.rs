@@ -27,6 +27,7 @@ pub mod landscape;
 pub mod lava;
 pub mod lighting;
 pub mod look;
+pub mod map_pictures;
 pub mod material;
 pub mod menuscene;
 pub mod particles;

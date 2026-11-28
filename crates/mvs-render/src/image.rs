@@ -46,6 +46,18 @@ pub fn write_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String>
     wr.write_image_data(rgba).map_err(|e| e.to_string())
 }
 
+/// RGBA8 rows as a PNG file's bytes.
+pub fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut wr = enc.write_header().map_err(|e| e.to_string())?;
+    wr.write_image_data(rgba).map_err(|e| e.to_string())?;
+    wr.finish().map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
 /// A PNG as RGBA8 rows.
 pub fn read_png(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     let f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;

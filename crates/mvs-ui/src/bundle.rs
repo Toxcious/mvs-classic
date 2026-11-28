@@ -600,6 +600,10 @@ pub struct MapData {
     /// (the port's own) A shipped layout's map (`Bundle::add_custom_maps`): the Custom tag on its tile.
     #[serde(skip)]
     pub custom: bool,
+    /// (the port's own) A shipped layout's map: the entry of its base map's picture, which its own picture
+    /// (`texture`, `mvs_render::map_pictures::name`) draws until its shot is made.
+    #[serde(skip)]
+    pub base_picture: String,
 }
 
 /// A MapData with its asset name (MapInfo).
@@ -876,8 +880,9 @@ impl Bundle {
 
     /// (the port's own) A map per layout (`map_custom_<key>`) after the build's: on the custom lobby's list (the
     /// base map's custom rotations), Local Play's and the Lab's, its level `Custom_<key>` opening the base stage. It
-    /// takes the base map's picture, players and property (the first map of the Lab's list on the base stage), its
-    /// name from `custom_text`. A layout whose base no map of the list opens is left out.
+    /// takes the base map's players and property (the first map of the Lab's list on the base stage), its name from
+    /// `custom_text`, and a picture of its own (`mvs_render::map_pictures`, square as the build's), which draws the
+    /// base map's picture until the game has made it. A layout whose base no map of the list opens is left out.
     pub fn add_custom_maps(&mut self, layouts: &[mvs_stage::Layout]) {
         for l in layouts {
             let Some(menu) = &self.menu else { return };
@@ -885,6 +890,10 @@ impl Bundle {
             let base = menu.offline_maps.iter().filter_map(|n| menu.maps.get(n)).find(|d| opens(d));
             let Some(base) = base.cloned() else { continue };
             let (name, level) = (mvs_stage::map_name(&l.key), l.stage_name());
+            let picture = mvs_render::map_pictures::name(&name);
+            let base_info = self.textures.get(&base.texture).cloned().unwrap_or_default();
+            let side = mvs_render::map_pictures::SIZE;
+            let info = TextureInfo { path: None, image: Some(picture.clone()), w: side, h: side, mips: 1, ..base_info };
             let data = MapData {
                 display_name: crate::menu::custom_text::custom_map_name(&l.key).to_string(),
                 experimental: false,
@@ -893,13 +902,37 @@ impl Bundle {
                 rotations: base.rotations.iter().filter(|r| r.starts_with("Custom")).cloned().collect(),
                 slug: name.clone(),
                 custom: true,
+                base_picture: self.textures.get(&base.texture).map_or_else(String::new, |t| t.entry().to_string()),
+                texture: picture.clone(),
                 ..base
             };
+            self.textures.insert(picture, info);
             self.stages.push((level, l.base.clone()));
             let Some(menu) = &mut self.menu else { return };
             menu.maps.insert(name.clone(), data);
             menu.offline_maps.push(name.clone());
             menu.offline_maps_local.push(name);
+        }
+    }
+
+    /// (the port's own) Each custom map's name, its picture's name and its base map's picture's entry
+    /// (`add_custom_maps`), in the maps' order.
+    pub fn custom_map_pictures(&self) -> Vec<(String, String, String)> {
+        let Some(menu) = &self.menu else { return Vec::new() };
+        menu.maps
+            .iter()
+            .filter(|(_, d)| d.custom)
+            .map(|(n, d)| (n.clone(), d.texture.clone(), d.base_picture.clone()))
+            .collect()
+    }
+
+    /// (the port's own) Each custom map's picture not yet registered with `assets` registered as its base map's: a
+    /// program that makes no shots (`mvs_app::map_pictures`) draws the base pictures, not nothing.
+    pub fn register_map_pictures(&self, assets: &mvs_render::Assets) {
+        for (_, picture, base) in self.custom_map_pictures() {
+            if assets.map_picture(&picture).is_none() {
+                assets.set_map_picture(&picture, &base, None);
+            }
         }
     }
 

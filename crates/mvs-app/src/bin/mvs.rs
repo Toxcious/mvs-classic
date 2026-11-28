@@ -32,6 +32,9 @@
 //!   (dev: faults on this side's relay link, any run that goes online: a cut of <s> seconds from <s> (10 unless
 //!   given) after the online match's go, the share of datagrams lost, a delay each way and up to that much more)
 //! mvs --import-worker <op>   (an import process: its request on stdin, its events on stdout; the self-test's)
+//! mvs --map-pictures --store <dir> [--adapter <text>] [--map <name>]... [--out <dir>]
+//!   (the custom maps' pictures made, with no window: `mvs_app::map_pictures`; the game starts it when one is
+//!   missing; `--out` writes every one there)
 //! mvs --update-now           (check the update feed, download and hand over, with no window)
 //! mvs --finish-update <dir> --wait-pid <pid>   (an unpacked release copying itself over <dir>)
 //! mvs --version   (prints `mvs <version>` and leaves)
@@ -824,6 +827,10 @@ fn main() -> ExitCode {
     if args.peek().is_some_and(|a| a == "--import-worker") {
         let op = args.nth(1).unwrap_or_default();
         return ExitCode::from(u8::try_from(mvs_app::import::worker_main(&op)).unwrap_or(1));
+    }
+    // (the custom maps' pictures, made with no window: mvs_app::map_pictures)
+    if args.peek().is_some_and(|a| a == mvs_app::map_pictures::FLAG) {
+        return ExitCode::from(mvs_app::map_pictures::maker_main(args.skip(1)));
     }
     // The updater's jobs, with no window (mvs_app::update).
     if args.peek().is_some_and(|a| a == "--update-now") {

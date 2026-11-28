@@ -295,6 +295,13 @@ impl Default for BackdropHost {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.subsec_nanos() ^ (d.as_secs() as u32));
+        BackdropHost::seeded(seed)
+    }
+}
+
+impl BackdropHost {
+    /// A host whose weather and effects start from `seed` (a custom map's picture: the same pixels each time).
+    pub fn seeded(seed: u32) -> BackdropHost {
         BackdropHost {
             switch: Switch::new(seed),
             job: None,
@@ -546,6 +553,28 @@ impl BackdropHost {
 
     /// The frame's draw of the stage to `out`: the stage alone (no fighters, no actors) through the backdrop's camera.
     pub fn draw(&mut self, r: &mut Renderer, out: &Texture, aspect: f64) -> crate::Result<mvs_render::FrameTimes> {
+        self.draw_with(r, out, aspect, None)
+    }
+
+    /// `draw` through a still camera (a custom map's picture, `map_pictures`): the rig's place at the stage's
+    /// starts, `zoom` times its match view (nearer where the view has to be to stay inside the blast box), no drift.
+    pub fn draw_still(
+        &mut self,
+        r: &mut Renderer,
+        out: &Texture,
+        aspect: f64,
+        zoom: f64,
+    ) -> crate::Result<mvs_render::FrameTimes> {
+        self.draw_with(r, out, aspect, Some(zoom))
+    }
+
+    fn draw_with(
+        &mut self,
+        r: &mut Renderer,
+        out: &Texture,
+        aspect: f64,
+        still: Option<f64>,
+    ) -> crate::Result<mvs_render::FrameTimes> {
         let s = self.shown.as_mut().ok_or_else(|| crate::Error::Match("no backdrop drawn".into()))?;
         if (aspect - s.aspect).abs() > 1e-6 {
             let (_, data) = r.shown_stage().ok_or_else(|| crate::Error::Match("no stage set".into()))?;
@@ -553,7 +582,17 @@ impl BackdropHost {
             s.fit = Fit::of(&mut s.rig, data, &s.cam);
             s.aspect = aspect;
         }
-        let (camera, center) = drift_camera(&mut s.rig, &s.cam, &s.fit, s.time);
+        let (camera, center) = match still {
+            None => drift_camera(&mut s.rig, &s.cam, &s.fit, s.time),
+            Some(zoom) => {
+                // (no drift: the view only kept inside the blast box, nearer than `zoom` where it has to be)
+                #[allow(clippy::cast_possible_truncation)]
+                let cam = PreviewCam { zoom: zoom as f32, drift: [0.0; 2], ..s.cam };
+                let (_, data) = r.shown_stage().ok_or_else(|| crate::Error::Match("no stage set".into()))?;
+                let fit = Fit::of(&mut s.rig, data, &cam);
+                drift_camera(&mut s.rig, &cam, &fit, 0.0)
+            }
+        };
         // (what a match sets each frame: none of it is the backdrop's)
         r.lava_at = None;
         r.wind_at = None;

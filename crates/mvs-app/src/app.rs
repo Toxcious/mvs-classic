@@ -140,6 +140,9 @@ pub struct Shell {
     pub dev_backdrops: Vec<crate::backdrop::DevBackdrop>,
     /// (the port's own, dev) `--weather <pick>`: every match of the run takes this weather pick, a replay's too.
     pub weather: Option<mvs_protocol::weather::Weather>,
+    /// (the port's own) The custom maps' pictures: registered with the renderer's assets when the store opens, their
+    /// maker started for the missing ones (`crate::map_pictures`).
+    pub map_pictures: crate::map_pictures::MapPictures,
     want_ui: bool,
     want_audio: bool,
     audio_backend: Backend,
@@ -204,6 +207,7 @@ impl Shell {
             test_3d: false,
             dev_backdrops: Vec::new(),
             weather: None,
+            map_pictures: crate::map_pictures::MapPictures::default(),
             want_ui: o.ui,
             want_audio: o.audio,
             audio_backend: if o.audio_offline { Backend::Offline } else { Backend::Wasapi },
@@ -276,6 +280,10 @@ impl Shell {
         } else {
             None
         };
+        if let Some(u) = &ui {
+            self.map_pictures =
+                crate::map_pictures::MapPictures::start(renderer.assets(), &u.menu, Some(&renderer.gpu().adapter));
+        }
         self.renderer = Some(renderer);
         self.audio = audio;
         // (the base scope, held from the sound engine's start)
@@ -293,6 +301,8 @@ impl Shell {
     /// the store's packs (an import switches them: Windows removes no pack still open), the GPU kept for the next
     /// `open_store`.
     pub fn close_store(&mut self) {
+        // (a maker at work ends with its job: it reads the store's packs)
+        self.map_pictures = crate::map_pictures::MapPictures::default();
         self.audio = None;
         self.ui = None;
         self.apply.store_closed();

@@ -53,6 +53,8 @@ impl Loading {
     /// One frame of the screen; `Go::Match` once the match's load has ended. A scripted run waits for it on its
     /// second frame, so its frames do not depend on the load's time.
     pub fn frame(&mut self, shell: &mut Shell, _f: &Frame) -> Result<Go> {
+        // (the custom maps' picture maker does not run beside a match's load: the menus start it again)
+        shell.map_pictures.pause();
         let Some(shown) = self.shown else {
             self.shown = Some(Instant::now());
             self.draw(shell, 0.0)?;

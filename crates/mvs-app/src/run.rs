@@ -910,6 +910,8 @@ impl MatchLoop {
     /// The match loaded on the shell: its World, the stage on the renderer, the views, the camera, the effects, the
     /// match's sound, the humans' devices, the HUD.
     pub fn new(sh: &mut Shell, start: MatchStart, o: &MatchOptions) -> Result<MatchLoop> {
+        // (the custom maps' picture maker does not run beside a match: the menus start it again)
+        sh.map_pictures.pause();
         let load_start = Instant::now();
         let mut laps = crate::perf::LoadLaps::new();
         let MatchStart {

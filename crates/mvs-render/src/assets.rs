@@ -46,9 +46,19 @@ struct Shared {
     /// The material parameter collections set at run time (`Renderer::set_collection`): object path -> buffer rows.
     /// An instance made after takes these rows in place of its entry's.
     collections: Mutex<HashMap<String, Vec<[u32; 4]>>>,
-    /// The engine brush files (the image kind) made, by path: few and small, kept.
+    /// The engine brush files (the image kind) made, by path: few and small, kept. The custom maps' pictures made
+    /// from their files too (`map_pictures`).
     images: Mutex<HashMap<String, Arc<Texture>>>,
+    /// The custom maps' pictures by name (`map_pictures::name`): what each draws (`Assets::set_map_picture`).
+    map_pictures: Mutex<HashMap<String, MapPictureAt>>,
     loads: Loads,
+}
+
+/// What a custom map's picture draws: its shot's file once it is made, else its base map's picture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MapPictureAt {
+    base: String,
+    file: Option<std::path::PathBuf>,
 }
 
 /// A picture loader's job.
@@ -403,6 +413,36 @@ pub fn upload_texture(gpu: &Gpu, b: &[u8], what: &str) -> Result<Texture> {
 /// An `image` kind entry (an engine Slate brush .png) as an sRGB RGBA8 texture.
 // Unverified: Slate's resource manager makes a brush file's texture sRGB (FSlateRHIResourceManager, 4.26).
 fn image_texture(gpu: &Gpu, bytes: &[u8], path: &str) -> Result<Texture> {
+    let (w, h, rgba) = png_rgba(bytes, path)?;
+    let desc = TexDesc {
+        kind: TexKind::D2,
+        size: [w, h, 1],
+        mips: 1,
+        format: DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+        views: TexViews { srv: true, ..Default::default() },
+    };
+    gpu.texture(&desc, &[Subresource { data: &rgba, row_pitch: w * 4, slice_pitch: 0 }])
+}
+
+/// A custom map's picture (`map_pictures`) from its PNG file as an sRGB RGBA8 texture with its mips.
+fn map_picture_texture(gpu: &Gpu, file: &std::path::Path, name: &str) -> Result<Texture> {
+    let bytes = std::fs::read(file).map_err(|e| bad(name, format!("{}: {e}", file.display())))?;
+    let (w, h, rgba) = png_rgba(&bytes, name)?;
+    let below = crate::map_pictures::mips(&rgba, w, h);
+    let desc = TexDesc {
+        kind: TexKind::D2,
+        size: [w, h, 1],
+        mips: 1 + below.len() as u32,
+        format: DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+        views: TexViews { srv: true, ..Default::default() },
+    };
+    let mut subs = vec![Subresource { data: &rgba, row_pitch: w * 4, slice_pitch: 0 }];
+    subs.extend(below.iter().map(|(mw, _, px)| Subresource { data: px, row_pitch: mw * 4, slice_pitch: 0 }));
+    gpu.texture(&desc, &subs)
+}
+
+/// A PNG's size and its pixels as RGBA8, rows top first.
+fn png_rgba(bytes: &[u8], path: &str) -> Result<(u32, u32, Vec<u8>)> {
     let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
     dec.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = dec.read_info().map_err(|e| bad(path, e.to_string()))?;
@@ -416,14 +456,7 @@ fn image_texture(gpu: &Gpu, bytes: &[u8], path: &str) -> Result<Texture> {
         png::ColorType::Grayscale => px.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         png::ColorType::Indexed => return Err(bad(path, "an indexed image after the expansion".into())),
     };
-    let desc = TexDesc {
-        kind: TexKind::D2,
-        size: [info.width, info.height, 1],
-        mips: 1,
-        format: DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
-        views: TexViews { srv: true, ..Default::default() },
-    };
-    gpu.texture(&desc, &[Subresource { data: &rgba, row_pitch: info.width * 4, slice_pitch: 0 }])
+    Ok((info.width, info.height, rgba))
 }
 
 /// One of the port's own icons (`port_icons`) as an sRGB RGBA8 texture with its mips.
@@ -835,6 +868,37 @@ impl Assets {
         self.shared.image(path)
     }
 
+    /// (the port's own) The custom map picture `name` (`map_pictures::name`) draws `base` (its base map's picture's
+    /// entry) until its shot's `file` is given, then that file (made on its first draw, as an image).
+    pub fn set_map_picture(&self, name: &str, base: &str, file: Option<&std::path::Path>) {
+        let at = MapPictureAt { base: base.to_string(), file: file.map(std::path::Path::to_path_buf) };
+        let mut m = lock(&self.shared.map_pictures);
+        if m.get(name) != Some(&at) {
+            // (a file made again is read again)
+            lock(&self.shared.images).remove(name);
+            m.insert(name.to_string(), at);
+        }
+    }
+
+    /// A custom map's picture `path` as registered (`set_map_picture`): its base map's picture's entry and whether its
+    /// shot's file is given. None for any other path, and for a custom map's picture no one registered.
+    pub fn map_picture(&self, path: &str) -> Option<(String, bool)> {
+        if !crate::map_pictures::is_map_picture(path) {
+            return None;
+        }
+        lock(&self.shared.map_pictures).get(path).map(|p| (p.base.clone(), p.file.is_some()))
+    }
+
+    /// The custom map picture `name`'s file did not read or decode (`why`): it draws its base map's picture from
+    /// now on (logged once: its file is let go), and the file is deleted so the maker makes it again.
+    pub fn map_picture_failed(&self, name: &str, why: &str) {
+        let mut m = lock(&self.shared.map_pictures);
+        let Some(file) = m.get_mut(name).and_then(|p| p.file.take()) else { return };
+        lock(&self.shared.images).remove(name);
+        let gone = std::fs::remove_file(&file).map_or_else(|e| format!("; not deleted: {e}"), |()| String::new());
+        eprintln!("mvs: {name}: {}: {why}; its base map's picture drawn{gone}", file.display());
+    }
+
     /// A texture kind entry if it is on the GPU; else None and a loader makes it (the frame thread draws on without
     /// it). A load that failed is its error.
     // Deviation: the build loads a widget's brush texture with its widget (the UI's textures are cooked into its
@@ -986,6 +1050,7 @@ impl Shared {
             far: OnceLock::new(),
             collections: Mutex::default(),
             images: Mutex::default(),
+            map_pictures: Mutex::default(),
             loads: Loads::default(),
         })
     }
@@ -1074,9 +1139,11 @@ impl Shared {
         if let Some(t) = lock(&self.images).get(path) {
             return Ok(t.clone());
         }
-        let t = match crate::port_icons::mips(path) {
-            Some(mips) => Arc::new(port_icon_texture(&self.gpu, &mips)?),
-            None => Arc::new(image_texture(&self.gpu, &self.store.kind("image")?.bytes(path)?, path)?),
+        let file = lock(&self.map_pictures).get(path).and_then(|p| p.file.clone());
+        let t = match (crate::port_icons::mips(path), file) {
+            (Some(mips), _) => Arc::new(port_icon_texture(&self.gpu, &mips)?),
+            (None, Some(file)) => Arc::new(map_picture_texture(&self.gpu, &file, path)?),
+            (None, None) => Arc::new(image_texture(&self.gpu, &self.store.kind("image")?.bytes(path)?, path)?),
         };
         Ok(lock(&self.images).entry(path.to_string()).or_insert(t).clone())
     }

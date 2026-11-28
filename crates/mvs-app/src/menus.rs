@@ -657,6 +657,15 @@ impl MenuHost {
         shell.music.tick = shell.music.tick.wrapping_add(1);
 
         online_before(shell, &mut self.screen.view);
+        // (the custom maps' pictures swap in once their maker ends; a scripted run waits for it, before its first
+        // frame)
+        if let Some(r) = &shell.renderer {
+            if waits_loads {
+                shell.map_pictures.wait(r.assets());
+            } else {
+                shell.map_pictures.poll(r.assets());
+            }
+        }
         let Shell {
             ui,
             settings,

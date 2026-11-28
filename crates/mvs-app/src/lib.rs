@@ -17,6 +17,7 @@ pub mod lab_tools;
 pub mod launcher;
 pub mod load_bench;
 pub mod loading;
+pub mod map_pictures;
 pub mod match_chat;
 pub mod match_lab;
 pub mod match_sweep;

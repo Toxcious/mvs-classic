@@ -84,6 +84,7 @@ fn run() -> Result<(), String> {
     let gpu = Gpu::new(None, false).map_err(e)?;
     let assets = Assets::open(Store::open(dev_store_dir()).map_err(|x| x.to_string())?, &gpu).map_err(e)?;
     let bundle = Bundle::load(&store, &a.bundle).map_err(|x| x.to_string())?;
+    bundle.register_map_pictures(&assets);
     let mut fonts = Fonts::new(&store, &bundle).map_err(|x| x.to_string())?;
     let mut tree = instantiate(&bundle, &a.class, &a.class);
     let scale = a.scale;
