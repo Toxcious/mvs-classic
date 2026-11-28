@@ -297,6 +297,11 @@ impl Homescreen {
             TransitionParams { next_level: String::new(), kind: 1, delay: 1.25, force: true, ..Default::default() },
         );
         cx.view.delay(1.25, Handler { owner: me, id: D_READY });
+        // (the port's own) back from a replay watched from the Replays screen: the screen again at once, under the
+        // fade in (the readiness above leaves the focus to it)
+        if std::mem::take(&mut cx.view.session.replays.reopen) {
+            crate::menu::replays::open(cx);
+        }
         // @7328 UI_AccountLevel_XPBar.Init(0, 0, GUID): the level and XP literals (the backend's never came).
         // Deviation: the level and XP the profile shows (profile_rules::shown_level), so the two agree
         let (level, xp) = shown_level(account_levels(cx.view));
@@ -582,10 +587,6 @@ impl Controller for Homescreen {
                 // (the port's own) a Waves run's result page, once after the run
                 let (again, back) = (Handler { owner: me, id: H_WAVES_AGAIN }, Handler { owner: me, id: H_WAVES_BACK });
                 crate::menu::waves::show_result(cx, again, back);
-                // (the port's own) back from a replay watched from the Replays screen: the screen again
-                if std::mem::take(&mut cx.view.session.replays.reopen) {
-                    crate::menu::replays::open(cx);
-                }
             }
             D_TRAINING => {
                 Manager::dismiss_all_modals(cx);

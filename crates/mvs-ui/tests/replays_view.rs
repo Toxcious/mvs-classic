@@ -1,6 +1,7 @@
 //! The Replays screen on the menu bundle: the list asked for and drawn (a replay of another version greyed and
 //! tagged), a big match's portraits and players, the empty list's line, its disabled buttons taking no hover, OPEN
-//! FOLDER's ask, no BACK and the cancel leaving. Needs the dev store; without one each test says so and passes.
+//! FOLDER's ask, no BACK, the cancel leaving and the screen again at once back from a watched replay. Needs the dev
+//! store; without one each test says so and passes.
 
 use std::sync::Arc;
 
@@ -339,4 +340,24 @@ fn an_empty_list_says_so_and_its_buttons_take_no_hover() {
         }
         assert_eq!(look(&s), before, "and once the mouse left it");
     }
+}
+
+/// Back from a replay watched from the screen, the main menu shows the Replays screen again from its first frame, not
+/// once its fade in is over, and it stays up past the home's readiness.
+#[test]
+fn back_from_a_watched_replay_the_screen_is_up_at_once() {
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    s.view.session.replays.reopen = true;
+    mvs_ui::menu::screens::main_menu::show(&mut s, &mut e.run());
+    let mut out = ElementList::default();
+    s.frame(&mut e.run(), &[], 1.0, &mut out);
+    assert!(s.view.manager.get_modal(replays::MODAL_ID).is_some(), "the Replays screen on the first frame");
+    assert!(!s.view.session.replays.reopen, "asked once");
+    let mut t = 1.0;
+    while t < 4.0 {
+        t += 1.0 / 30.0;
+        s.frame(&mut e.run(), &[], t, &mut out);
+    }
+    assert!(s.view.manager.get_modal(replays::MODAL_ID).is_some(), "still up once the home is ready");
 }
