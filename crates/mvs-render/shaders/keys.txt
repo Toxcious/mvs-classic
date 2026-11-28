@@ -45,3 +45,8 @@ weather_snow.SOURCE.ShapeVS.vs_5_0 f25d9bf447864e04
 weather_snow.SOURCE.ScreenVS.vs_5_0 91975dc1164a014b
 weather_snow.SOURCE.Cold.ps_5_0 9becc415baaf6eee
 weather_snow.SOURCE.Flakes.ps_5_0 c84710b8e3480326
+weather.SUN.ShapeVS.vs_5_0 268887ccb5a87bd5
+weather.SUN.ScreenVS.vs_5_0 325c6013e2407ef4
+weather.SUN.Sunny.ps_5_0 ac5a845bc0c92374
+weather.SUN.Sunset.ps_5_0 d0caa3b4a4de8565
+weather.SUN.Night.ps_5_0 55d53a91adcde07f

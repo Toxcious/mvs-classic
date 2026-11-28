@@ -111,6 +111,12 @@ pub(crate) fn shaders() -> Vec<Shader> {
         shader!(weather_snow, SOURCE, "ScreenVS", "vs_5_0", weather_source(WeatherKind::Snow)),
         shader!(weather_snow, SOURCE, "Cold", "ps_5_0", weather_source(WeatherKind::Snow)),
         shader!(weather_snow, SOURCE, "Flakes", "ps_5_0", weather_source(WeatherKind::Snow)),
+        // (Sunny, Sunset and Night share one shader file)
+        shader!(weather, SUN, "ShapeVS", "vs_5_0", weather_source(WeatherKind::Sunny)),
+        shader!(weather, SUN, "ScreenVS", "vs_5_0", weather_source(WeatherKind::Sunny)),
+        shader!(weather, SUN, "Sunny", "ps_5_0", weather_source(WeatherKind::Sunny)),
+        shader!(weather, SUN, "Sunset", "ps_5_0", weather_source(WeatherKind::Sunset)),
+        shader!(weather, SUN, "Night", "ps_5_0", weather_source(WeatherKind::Night)),
     ]
 }
 
