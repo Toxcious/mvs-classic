@@ -54,9 +54,6 @@ pub enum ReplayMode {
     Versus,
     Custom,
     LocalPlay,
-    Arcade,
-    Waves,
-    Gauntlet,
     Online,
     /// An online match watched.
     Watch,
@@ -155,15 +152,11 @@ fn mode_text(view: &MenuView, row: &ReplayRow) -> String {
         ReplayMode::Versus => custom_text::REPLAY_VERSUS,
         ReplayMode::Custom => custom_text::REPLAY_CUSTOM,
         ReplayMode::LocalPlay => custom_text::REPLAY_LOCAL,
-        ReplayMode::Arcade => custom_text::REPLAY_ARCADE,
-        ReplayMode::Waves => custom_text::REPLAY_WAVES,
-        ReplayMode::Gauntlet => custom_text::REPLAY_GAUNTLET,
         ReplayMode::Online => custom_text::REPLAY_ONLINE,
         ReplayMode::Watch => custom_text::REPLAY_WATCHED,
     };
     let style = TEAM_STYLES.get(usize::from(row.team_style)).map(|k| view.game_text(k).to_string());
-    match style.filter(|s| !s.is_empty() && !matches!(m, ReplayMode::Arcade | ReplayMode::Waves | ReplayMode::Gauntlet))
-    {
+    match style.filter(|s| !s.is_empty()) {
         Some(s) => format!("{kind} {} {s}", custom_text::REPLAY_DOT),
         None => kind.to_string(),
     }

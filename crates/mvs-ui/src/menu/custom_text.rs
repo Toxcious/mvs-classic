@@ -637,9 +637,6 @@ pub const REPLAY_OTHER_VERSION: &str = "Made on another version";
 pub const REPLAY_VERSUS: &str = "Versus";
 pub const REPLAY_CUSTOM: &str = "Custom Game";
 pub const REPLAY_LOCAL: &str = "Local Play";
-pub const REPLAY_ARCADE: &str = "Arcade";
-pub const REPLAY_WAVES: &str = "Waves";
-pub const REPLAY_GAUNTLET: &str = "Gauntlet";
 pub const REPLAY_ONLINE: &str = "Online";
 pub const REPLAY_WATCHED: &str = "Watched";
 /// Between a row's mode and its team style.

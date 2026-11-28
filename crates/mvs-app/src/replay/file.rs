@@ -9,10 +9,10 @@ use mvs_protocol::match_wire::{INPUT_BYTES, WireInput};
 use mvs_protocol::setup::{InputPrefsWire, MatchPlayerWire, MatchRulesWire, MatchSetupWire, WheelWire};
 use mvs_protocol::weather::Weather;
 use mvs_sim::InputState;
-use mvs_sim::setup::{ArcadeRound, InputPrefs, MatchMode, MatchSetup, TeamStyle, WavesVariant};
+use mvs_sim::setup::{InputPrefs, MatchSetup, TeamStyle};
 use serde::{Deserialize, Serialize};
 
-/// The file's format; a file of another is refused. 2: a Gauntlet run's header field and choice events.
+/// The file's format; a file of another is refused.
 pub const FORMAT: u32 = 2;
 /// The file's extension.
 pub const EXT: &str = "mvsreplay";
@@ -32,10 +32,6 @@ pub enum ReplayKind {
     Versus,
     Custom,
     LocalPlay,
-    Arcade,
-    Waves,
-    /// (the port's own) A Gauntlet run: its draft choices are in the file's tick events.
-    Gauntlet,
     /// An online match this game played in.
     Online,
     /// An online match this game watched.
@@ -47,26 +43,6 @@ impl ReplayKind {
     pub fn online(self) -> bool {
         matches!(self, ReplayKind::Online | ReplayKind::Watch)
     }
-}
-
-/// UMatchConfig's arcade round of a set-up (MatchSetup's `arcade`, which the wire has not).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArcadeWire {
-    pub difficulty: u8,
-    pub stage: u8,
-}
-
-/// A Waves run's mode (MatchSetup's `mode`, which the wire has not): its variant and the cast it drew.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WavesWire {
-    pub endless: bool,
-    pub cast: Vec<String>,
-}
-
-/// A Gauntlet run's mode (MatchSetup's `mode`, which the wire has not): the cast it drew.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GauntletWire {
-    pub cast: Vec<String>,
 }
 
 /// The header line.
@@ -83,12 +59,6 @@ pub struct Header {
     /// The match: its set-up as the World was made of it, what the wire's form has not, the World's seed, the stage
     /// key the World loaded, the map (a custom map's layout is the map's) and the weather it was shown with.
     pub setup: MatchSetupWire,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub arcade: Option<ArcadeWire>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub waves: Option<WavesWire>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gauntlet: Option<GauntletWire>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spare_opponents: bool,
     pub seed: i32,
@@ -101,7 +71,7 @@ pub struct Header {
     pub kind: ReplayKind,
     /// The player who recorded it (a watcher's: the player count).
     pub me: usize,
-    /// The length of each tick's input list (the players, or one for a mode's match) and the indexes of it recorded:
+    /// The length of each tick's input list (the players) and the indexes of it recorded:
     /// every one (a bot's input as it thought it, so a later version's bots do not change the match); an earlier
     /// version's file holds the humans' alone, its bots' inputs thought again on playback.
     pub inputs: usize,
@@ -153,8 +123,6 @@ impl Stream {
 pub enum TickEvent {
     /// (dev) An input script's `win`: HandleWinLoss for this team.
     WinLoss { team: i32 },
-    /// A Gauntlet run's draft or shop choice (`mvs_sim::modes::gauntlet::choose`).
-    Gauntlet(mvs_sim::modes::gauntlet::Choice),
 }
 
 /// A replay: its header and its inputs.
@@ -281,10 +249,6 @@ impl ReplayFile {
                     out.push(1);
                     out.extend_from_slice(&team.to_le_bytes());
                 }
-                TickEvent::Gauntlet(c) => {
-                    out.push(2);
-                    out.extend_from_slice(&c.to_bytes());
-                }
             }
         }
         put_u32(&mut out, count_of(self.hashes.len()));
@@ -338,12 +302,6 @@ impl ReplayFile {
             let tick = b.u32()?;
             let e = match b.u8()? {
                 1 => TickEvent::WinLoss { team: b.i32()? },
-                2 => {
-                    let bytes = b.take(2)?;
-                    let choice = mvs_sim::modes::gauntlet::Choice::of_bytes([bytes[0], bytes[1]])
-                        .ok_or_else(|| ReplayError::Bad(format!("a Gauntlet choice of bytes {bytes:?}")))?;
-                    TickEvent::Gauntlet(choice)
-                }
                 k => return Err(ReplayError::Bad(format!("a tick event of kind {k}"))),
             };
             events.push((tick, e));
@@ -425,13 +383,13 @@ fn prefs_wire(p: &InputPrefs) -> Option<InputPrefsWire> {
     (w != InputPrefsWire::default()).then_some(w)
 }
 
-/// What a replay's header holds of a set-up: the wire's form and what the wire has not. None for a set-up a replay
-/// does not hold (a tutorial's mode, a float the wire's integers cannot say): `setup_of` must give it back whole,
-/// which the recorder checks.
-#[allow(clippy::type_complexity, reason = "the header's parts a set-up splits into")]
-pub fn wire_of(
-    s: &MatchSetup,
-) -> Option<(MatchSetupWire, Option<ArcadeWire>, Option<WavesWire>, Option<GauntletWire>)> {
+/// A set-up in the wire's form, as a replay's header holds it. None for a set-up a replay does not hold (a mode's
+/// run or an arcade round, which are not recorded; a float the wire's integers cannot say): `setup_of` must give
+/// it back whole, which the recorder checks.
+pub fn wire_of(s: &MatchSetup) -> Option<MatchSetupWire> {
+    if s.mode.is_some() || s.arcade.is_some() {
+        return None;
+    }
     let list = |v: &[String]| (!v.is_empty()).then(|| v.to_vec());
     let mut players = Vec::with_capacity(s.players.len());
     for p in &s.players {
@@ -471,20 +429,12 @@ pub fn wire_of(
         }),
         None => None,
     };
-    let (waves, gauntlet) = match &s.mode {
-        None => (None, None),
-        Some(MatchMode::Waves { variant, cast }) => {
-            (Some(WavesWire { endless: *variant == WavesVariant::Endless, cast: cast.clone() }), None)
-        }
-        Some(MatchMode::Gauntlet { cast }) => (None, Some(GauntletWire { cast: cast.clone() })),
-        Some(MatchMode::Tutorial { .. }) => return None,
-    };
     let team_style = match s.team_style {
         TeamStyle::OneVsOne => mvs_protocol::setup::ONE_VS_ONE,
         TeamStyle::TwoVsTwo => mvs_protocol::setup::TWO_VS_TWO,
         TeamStyle::FreeForAll => mvs_protocol::setup::FREE_FOR_ALL,
     };
-    let wire = MatchSetupWire {
+    Some(MatchSetupWire {
         team_style,
         players,
         rules,
@@ -494,23 +444,12 @@ pub fn wire_of(
         mutators: list(&s.mutators),
         wheel,
         spectators: Vec::new(),
-    };
-    let arcade = s.arcade.map(|a| ArcadeWire { difficulty: a.difficulty, stage: a.stage });
-    Some((wire, arcade, waves, gauntlet))
+    })
 }
 
 /// The set-up a header holds ([`wire_of`]'s inverse).
 pub fn setup_of(h: &Header) -> Result<MatchSetup, String> {
     let mut s = crate::online::glue::setup_of_wire(&h.setup)?;
-    s.arcade = h.arcade.map(|a| ArcadeRound { difficulty: a.difficulty, stage: a.stage });
-    s.mode = h
-        .waves
-        .as_ref()
-        .map(|w| MatchMode::Waves {
-            variant: if w.endless { WavesVariant::Endless } else { WavesVariant::RingOuts100 },
-            cast: w.cast.clone(),
-        })
-        .or_else(|| h.gauntlet.as_ref().map(|g| MatchMode::Gauntlet { cast: g.cast.clone() }));
     s.spare_opponents = h.spare_opponents;
     Ok(s)
 }
@@ -518,7 +457,7 @@ pub fn setup_of(h: &Header) -> Result<MatchSetup, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mvs_sim::setup::{MatchPlayer, Rules, Wheel};
+    use mvs_sim::setup::{ArcadeRound, MatchMode, MatchPlayer, Rules, WavesVariant, Wheel};
 
     fn header() -> Header {
         Header {
@@ -527,9 +466,6 @@ mod tests {
             version: mvs_release::VERSION.to_owned(),
             content: "c0".to_owned(),
             setup: MatchSetupWire::default(),
-            arcade: None,
-            waves: None,
-            gauntlet: None,
             spare_opponents: false,
             seed: -7,
             stage: "m006".to_owned(),
@@ -576,36 +512,6 @@ mod tests {
         assert_eq!(read_header(&path), Ok(f.header.clone()));
         assert_eq!(ReplayFile::read(&path), Ok(f));
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// A Gauntlet run's choices are tick events: each kind of choice reads back, in order, beside a win-loss event;
-    /// bytes no choice writes do not read.
-    #[test]
-    fn a_gauntlet_replays_choices_read_back_in_order() {
-        use mvs_sim::modes::gauntlet::Choice;
-        let mut f = file();
-        f.header.kind = ReplayKind::Gauntlet;
-        f.events = vec![
-            (1, TickEvent::Gauntlet(Choice::Pick(2))),
-            (1, TickEvent::Gauntlet(Choice::Reroll)),
-            (3, TickEvent::Gauntlet(Choice::Banish(0))),
-            (3, TickEvent::WinLoss { team: 0 }),
-            (4, TickEvent::Gauntlet(Choice::Skip)),
-            (4, TickEvent::Gauntlet(Choice::Buy(4))),
-            (5, TickEvent::Gauntlet(Choice::Continue)),
-        ];
-        let bytes = f.to_bytes();
-        assert_eq!(ReplayFile::from_bytes(&bytes), Ok(f.clone()));
-        // (the header's kind is the file's own word)
-        let header_end = bytes.iter().position(|&b| b == b'\n').unwrap();
-        assert!(String::from_utf8_lossy(&bytes[..header_end]).contains("\"gauntlet\""));
-        // (a choice of bytes no run writes)
-        let mut bad = f.clone();
-        bad.events = vec![(1, TickEvent::Gauntlet(Choice::Pick(2)))];
-        let mut bytes = bad.to_bytes();
-        let at = bytes.windows(2).rposition(|w| w == [0, 2]).expect("the choice's bytes");
-        bytes[at] = 9;
-        assert!(matches!(ReplayFile::from_bytes(&bytes), Err(ReplayError::Bad(_))));
     }
 
     #[test]
@@ -663,25 +569,25 @@ mod tests {
             allow_hazards: false,
             local_play: true,
             mutators: vec!["Mutator_Giant".into()],
-            arcade: Some(ArcadeRound { difficulty: 2, stage: 3 }),
-            mode: Some(MatchMode::Waves { variant: WavesVariant::Endless, cast: vec!["jake".into()] }),
+            arcade: None,
+            mode: None,
             wheel: Some(Wheel::of(vec!["Mutator_Giant".into()])),
             spare_opponents: true,
         };
-        let (setup, arcade, waves, gauntlet) = wire_of(&s).expect("a replay holds it");
-        let h = Header { setup, arcade, waves, gauntlet, spare_opponents: true, ..header() };
+        let setup = wire_of(&s).expect("a replay holds it");
+        let h = Header { setup, spare_opponents: true, ..header() };
         let text = serde_json::to_string(&h).unwrap();
         let back: Header = serde_json::from_str(&text).unwrap();
         assert_eq!(setup_of(&back), Ok(s.clone()));
-        // (a Gauntlet run's set-up reads back whole from its header, its cast the wire's)
+        // (the solo modes are not recorded: a Waves run, a Gauntlet run, an arcade round)
         let mut run = s.clone();
+        run.mode = Some(MatchMode::Waves { variant: WavesVariant::Endless, cast: vec!["jake".into()] });
+        assert!(wire_of(&run).is_none());
         run.mode = Some(MatchMode::Gauntlet { cast: vec!["jake".into(), "batman".into()] });
-        let (setup, arcade, waves, gauntlet) = wire_of(&run).expect("a replay holds a Gauntlet run");
-        assert!(waves.is_none() && gauntlet.is_some());
-        let h =
-            Header { setup, arcade, waves, gauntlet, spare_opponents: true, kind: ReplayKind::Gauntlet, ..header() };
-        let back: Header = serde_json::from_str(&serde_json::to_string(&h).unwrap()).unwrap();
-        assert_eq!(setup_of(&back), Ok(run));
+        assert!(wire_of(&run).is_none());
+        let mut round = s.clone();
+        round.arcade = Some(ArcadeRound { difficulty: 2, stage: 3 });
+        assert!(wire_of(&round).is_none());
         // (a difficulty the wire's integer cannot say: not held)
         let mut odd = s;
         odd.players[1].difficulty = Some(2.5);

@@ -2020,14 +2020,8 @@ impl MatchLoop {
             let character = character.unwrap_or(&world.data.default_character).to_owned();
             host.outcome = Some(crate::gauntlet::record(&mut sh.session.stats, &character, &status));
         }
-        let (world, recorder) = (&mut self.world, &mut self.recorder);
-        let mut send = |c| {
-            let took = mvs_sim::modes::gauntlet::choose(world, c);
-            if took && let Some(r) = recorder {
-                r.event(crate::replay::file::TickEvent::Gauntlet(c));
-            }
-            took
-        };
+        let world = &mut self.world;
+        let mut send = |c| mvs_sim::modes::gauntlet::choose(world, c);
         match host.frame(screen, &input, &status, sh.swap.size, &mut send) {
             Step::Stay => {}
             Step::Back => self.phase = Phase::Over,
@@ -2225,9 +2219,6 @@ impl MatchLoop {
                     && let Some(from) = crate::gauntlet::dev_from()
                 {
                     crate::gauntlet::dev_start_at(&mut self.world, from);
-                    if let Some(r) = &mut self.recorder {
-                        r.spoil("MVS_GAUNTLET_FROM changed the run".to_owned());
-                    }
                 }
                 self.tick(sh)?;
                 self.acc -= STEP;
@@ -2240,9 +2231,6 @@ impl MatchLoop {
                         crate::gauntlet::dev_open_shop(&mut self.world);
                     } else {
                         crate::gauntlet::dev_open_draft(&mut self.world);
-                    }
-                    if let Some(r) = &mut self.recorder {
-                        r.spoil("MVS_GAUNTLET_DRAFT changed the run".to_owned());
                     }
                 }
                 // (each tick's: a catch-up frame of many ticks skips no part of the beat)

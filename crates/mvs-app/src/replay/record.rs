@@ -21,18 +21,21 @@ pub fn hash(w: &World) -> u32 {
     mvs_net::session::wire_hash(mvs_sim::state::hash_of(w))
 }
 
-/// What kind of replay a match of `kind` makes, None for one never recorded: the Lab (its menu writes the World
-/// between ticks), a tutorial (its widgets do), a trace's or a replay's playback.
+/// What kind of replay a match of `kind` makes, None for one never recorded: the solo modes (an arcade round, a
+/// Waves run, a Gauntlet run), the Lab, a tutorial, a trace's or a replay's playback.
 pub fn kind_of(kind: &MatchKind, spectating: bool) -> Option<ReplayKind> {
     match kind {
         MatchKind::Default => Some(ReplayKind::Versus),
         MatchKind::Custom { .. } => Some(ReplayKind::Custom),
         MatchKind::LocalPlay => Some(ReplayKind::LocalPlay),
-        MatchKind::Arcade => Some(ReplayKind::Arcade),
-        MatchKind::Waves { .. } => Some(ReplayKind::Waves),
-        MatchKind::Gauntlet => Some(ReplayKind::Gauntlet),
         MatchKind::Online { .. } => Some(if spectating { ReplayKind::Watch } else { ReplayKind::Online }),
-        MatchKind::Replay { .. } | MatchKind::Lab { .. } | MatchKind::Tutorial | MatchKind::Playback { .. } => None,
+        MatchKind::Arcade
+        | MatchKind::Waves { .. }
+        | MatchKind::Gauntlet
+        | MatchKind::Replay { .. }
+        | MatchKind::Lab { .. }
+        | MatchKind::Tutorial
+        | MatchKind::Playback { .. } => None,
     }
 }
 
@@ -122,7 +125,7 @@ impl Recorder {
     /// The recording of the match `b` on `world`: every slot's input (a bot's as it thought it; an online match's
     /// from its line). None, with the reason said, when a replay cannot hold its set-up.
     pub fn new(b: Begin, world: &World) -> Option<Recorder> {
-        let Some((setup, arcade, waves, gauntlet)) = super::file::wire_of(&b.setup) else {
+        let Some(setup) = super::file::wire_of(&b.setup) else {
             eprintln!("mvs: replay: this match's set-up is not one a replay holds: not recorded");
             return None;
         };
@@ -132,9 +135,6 @@ impl Recorder {
             version: mvs_release::VERSION.to_owned(),
             content: b.content,
             setup,
-            arcade,
-            waves,
-            gauntlet,
             spare_opponents: b.setup.spare_opponents,
             seed: b.seed,
             stage: b.stage,
@@ -142,8 +142,7 @@ impl Recorder {
             weather: b.weather,
             kind: b.kind,
             me: b.me,
-            // (a mode's match has one input, the local player's)
-            inputs: if world.setup.mode.is_some() { 1 } else { world.players.len() },
+            inputs: world.players.len(),
             humans: Vec::new(),
             names: b.names,
             date: crate::import::serve::iso_utc(std::time::SystemTime::now()),
@@ -247,13 +246,8 @@ impl Recorder {
         }
         let mut header = self.header;
         header.ticks = self.ticks;
-        // (a Waves run ends by its own rule, with no match over: cleared is the player's win, rung out no one's)
-        let run = world.waves.as_ref().and_then(|r| r.end);
-        header.ended = world.flow.match_over || run.is_some();
-        header.winners = match run {
-            Some(mvs_sim::modes::waves::WavesEnd::Cleared) => vec![header.me],
-            _ => winners(world),
-        };
+        header.ended = world.flow.match_over;
+        header.winners = winners(world);
         Some(ReplayFile { header, streams: self.streams, events: self.events, hashes: self.hashes })
     }
 

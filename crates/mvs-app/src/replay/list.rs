@@ -121,9 +121,6 @@ fn mode_of(k: ReplayKind) -> ReplayMode {
         ReplayKind::Versus => ReplayMode::Versus,
         ReplayKind::Custom => ReplayMode::Custom,
         ReplayKind::LocalPlay => ReplayMode::LocalPlay,
-        ReplayKind::Arcade => ReplayMode::Arcade,
-        ReplayKind::Waves => ReplayMode::Waves,
-        ReplayKind::Gauntlet => ReplayMode::Gauntlet,
         ReplayKind::Online => ReplayMode::Online,
         ReplayKind::Watch => ReplayMode::Watch,
     }
@@ -133,10 +130,6 @@ fn mode_of(k: ReplayKind) -> ReplayMode {
 fn result_of(h: &Header) -> ReplayResult {
     if !h.ended {
         return ReplayResult::Unfinished;
-    }
-    // (a Waves run has one player: cleared it is won, rung out it is lost, never a draw)
-    if h.kind == ReplayKind::Waves {
-        return if h.winners.contains(&h.me) { ReplayResult::Won } else { ReplayResult::Lost };
     }
     let Some(&first) = h.winners.first() else { return ReplayResult::Draw };
     if h.kind == ReplayKind::Watch {
@@ -329,9 +322,6 @@ mod tests {
                 players: vec![player("shaggy", 0), player("batman", 1)],
                 ..MatchSetupWire::default()
             },
-            arcade: None,
-            waves: None,
-            gauntlet: None,
             spare_opponents: false,
             seed: 1,
             stage: "m006".to_owned(),
@@ -446,14 +436,6 @@ mod tests {
         h.kind = ReplayKind::Watch;
         h.winners = vec![1];
         assert_eq!(row_of(p, &h).result, ReplayResult::Watched { winner: "b".into() });
-        // (a Waves run: cleared, rung out, left)
-        h.kind = ReplayKind::Waves;
-        h.winners = vec![h.me];
-        assert_eq!(row_of(p, &h).result, ReplayResult::Won);
-        h.winners.clear();
-        assert_eq!(row_of(p, &h).result, ReplayResult::Lost);
-        h.ended = false;
-        assert_eq!(row_of(p, &h).result, ReplayResult::Unfinished);
     }
 
     #[test]

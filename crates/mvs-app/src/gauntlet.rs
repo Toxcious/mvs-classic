@@ -1,8 +1,8 @@
 //! (the port's own) A Gauntlet run's program side: its match from the command line, its HUD set-up and counter, its
 //! record at the run's end, and the screens held over the World: the draft, the shop and the end page. While one is
 //! up the match loop
-//! steps no tick (as the pause menu does), reads the player's choice here and sends it through `gauntlet::choose`,
-//! recorded as `TickEvent::Gauntlet` so a replay makes the same choice before the same tick's step.
+//! steps no tick (as the pause menu does), reads the player's choice here and sends it through `gauntlet::choose`.
+//! A run is not recorded: the solo modes save no replay.
 //!
 //! Deviation: the held World plays no pause mix (the pause menu posts the SFX buses muted and the voices paused): what
 //! sounds goes on as it was, and the sim's sounds stop with its ticks. The build has no such mode.
@@ -79,8 +79,7 @@ pub fn again(world: &World, seed: i32, stage: &str, usernames: &[String]) -> Mat
 }
 
 /// (dev) The run set one clear beat from its first draft: a pick banked and the wave's clear begun, so the draft
-/// opens after `director::CLEAR_TICKS` (a human's run cannot reach one in a short check). A run it touched is no
-/// replay of its set-up: its recording is spoiled by the caller.
+/// opens after `director::CLEAR_TICKS` (a human's run cannot reach one in a short check).
 pub fn dev_open_draft(w: &mut World) {
     let tick = w.flow.tick;
     if let Some(r) = w.gauntlet.as_deref_mut() {
@@ -90,8 +89,7 @@ pub fn dev_open_draft(w: &mut World) {
     }
 }
 
-/// (dev) The shop opened now with 120 gold in hand (`MVS_GAUNTLET_DRAFT=shop`), to look at it. A run it touched is no
-/// replay of its set-up: its recording is spoiled by the caller.
+/// (dev) The shop opened now with 120 gold in hand (`MVS_GAUNTLET_DRAFT=shop`), to look at it.
 pub fn dev_open_shop(w: &mut World) {
     if let Some(r) = w.gauntlet.as_deref_mut() {
         r.gold = r.gold.max(120);
@@ -108,7 +106,7 @@ pub fn dev_from() -> Option<(i32, i32, i32)> {
 }
 
 /// (dev) The run started at `(wave, level, gold)` before its first tick (`gauntlet::start_at`, as the trace matches'
-/// `gauntletFrom`). A run it touched is no replay of its set-up: its recording is spoiled by the caller.
+/// `gauntletFrom`).
 pub fn dev_start_at(w: &mut World, (wave, level, gold): (i32, i32, i32)) {
     gauntlet::start_at(w, wave, level, gold);
 }

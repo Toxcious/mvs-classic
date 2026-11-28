@@ -5,12 +5,11 @@
 //! The run's state is [`GauntletRun`] on `World::gauntlet`, set at the World's construction (`start`, set-up mode
 //! Gauntlet). It is a crowd mode (`modes::crowd`): the player is a mode pawn of set-up player 0 on team 0, the
 //! enemies mode pawns on team 1. Every draw comes from the World's rng and every choice enters as a mode input
-//! between two ticks ([`choose`]: live play calls it while the World is held, a replay at its recorded tick), so a
-//! run is the same on a replay of its inputs and its choices.
+//! between two ticks ([`choose`], which the app calls while the World is held), so a run is the same from the same
+//! inputs and choices. A run is not recorded: the solo modes save no replay.
 //!
 //! What the app and the UI read: [`status`] each frame, [`holds`] (the app steps no tick while it is true), and the
-//! catalogue's ids, keys and tags ([`catalogue`]). What they send: a [`Choice`] through [`choose`], recorded as its
-//! two bytes ([`Choice::to_bytes`]).
+//! catalogue's ids, keys and tags ([`catalogue`]). What they send: a [`Choice`] through [`choose`].
 //!
 //! The run (`director`): [`WAVES`] waves, each a countdown, then enemies until its quota is rung out (its event on,
 //! `events`); the "Wave clear" beat (a heal of [`CLEAR_HEAL`], the clear's gold, half again with no hit taken); a
@@ -25,10 +24,9 @@
 //! `score`, `events`) and the cards' (`catalogue`, `classes`, `apply`, `draft`, `kinds`, `relics`) meet at the seams
 //! named there; `seams` is the cards' per-fighter answers to `world::own_rules`.
 //!
-//! A choice is applied at once inside [`choose`], between two ticks: live play calls it while the World is held
-//! (after the step of tick t - 1, before the step of tick t) and records it at tick t, and a replay applies the
-//! choice of tick t before that tick's step, at the same place in the World's history. A choice's draws (a reroll's,
-//! the next draft's) come from the World's rng there, the same on both.
+//! A choice is applied at once inside [`choose`], between two ticks: the app calls it while the World is held
+//! (after the step of tick t - 1, before the step of tick t). A choice's draws (a reroll's, the next draft's) come
+//! from the World's rng there.
 
 pub mod apply;
 pub mod catalogue;
@@ -106,34 +104,6 @@ pub enum Choice {
     Buy(u8),
     /// Leave the shop.
     Continue,
-}
-
-impl Choice {
-    /// The choice's two bytes in a replay: a tag, then its place (0 for a choice with none). Stable: a recorded run
-    /// reads its choices back with [`Choice::of_bytes`].
-    pub fn to_bytes(self) -> [u8; 2] {
-        match self {
-            Choice::Pick(i) => [0, i],
-            Choice::Reroll => [1, 0],
-            Choice::Banish(i) => [2, i],
-            Choice::Skip => [3, 0],
-            Choice::Buy(i) => [4, i],
-            Choice::Continue => [5, 0],
-        }
-    }
-
-    /// [`Choice::to_bytes`]'s inverse; None for bytes no choice writes.
-    pub fn of_bytes(b: [u8; 2]) -> Option<Choice> {
-        Some(match b {
-            [0, i] => Choice::Pick(i),
-            [1, 0] => Choice::Reroll,
-            [2, i] => Choice::Banish(i),
-            [3, 0] => Choice::Skip,
-            [4, i] => Choice::Buy(i),
-            [5, 0] => Choice::Continue,
-            _ => return None,
-        })
-    }
 }
 
 /// Where a run stands.
