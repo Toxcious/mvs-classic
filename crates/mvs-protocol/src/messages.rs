@@ -510,6 +510,9 @@ pub enum ServerMessage {
         in_ms: u32,
         humans: Vec<PathPeer>,
         slots: u32,
+        /// The match's spectators: `slot` the watcher index, `epic` its product user id.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        watchers: Vec<PathPeer>,
     },
     /// To the referee's game: a human left the match.
     #[serde(rename = "ref.left")]
@@ -637,7 +640,7 @@ mod tests {
         );
         let path = ServerMessage::PmPath { referee: -1, ms: vec![Some(0), None], far: vec![false, true] };
         assert_eq!(path.text(), r#"{"t":"pm.path","referee":-1,"ms":[0,null],"far":[false,true]}"#);
-        let go = ServerMessage::RefGo { r#match: 2, in_ms: 250, humans: peers, slots: 6 };
+        let go = ServerMessage::RefGo { r#match: 2, in_ms: 250, humans: peers, slots: 6, watchers: Vec::new() };
         let t = go.text();
         assert_eq!(t, r#"{"t":"ref.go","match":2,"in":250,"humans":[{"slot":0,"epic":"e0"}],"slots":6}"#);
         assert_eq!(serde_json::from_str::<ServerMessage>(&t).unwrap(), go);

@@ -395,13 +395,19 @@ impl Core {
             let in_ms = START_AHEAD_MS as u32;
             let line = format!("match go refereed by {}", self.c(b).name);
             self.log(&line);
-            self.send(b, &ServerMessage::RefGo { r#match: m, in_ms, humans, slots });
+            self.send(b, &ServerMessage::RefGo { r#match: m, in_ms, humans, slots, watchers: Vec::new() });
             referee = chosen.epic;
         } else if self.referee.is_some() {
             self.match_mut(m).refereed = true;
             let humans =
                 peers.iter().map(|&p| RefereeHuman { slot: slot_u32(self.c(p).slot), id: self.c(p).id.clone() });
-            let start = RefereeStart { match_id: m, slots, humans: humans.collect(), tick0: now + START_AHEAD_MS };
+            let start = RefereeStart {
+                match_id: m,
+                slots,
+                humans: humans.collect(),
+                watchers: Vec::new(),
+                tick0: now + START_AHEAD_MS,
+            };
             referee = self.referee.as_mut().expect("checked").start(&start, now);
         }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

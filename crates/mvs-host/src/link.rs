@@ -38,6 +38,9 @@ pub struct RefereeStart {
     pub match_id: u32,
     pub slots: u32,
     pub humans: Vec<RefereeHuman>,
+    /// The spectators' ids on the referee's way (as `RefereeHuman.id` is a human's), by watcher index (=
+    /// `MatchSetupWire.spectators` index).
+    pub watchers: Vec<String>,
     pub tick0: f64,
 }
 

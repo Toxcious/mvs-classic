@@ -259,7 +259,7 @@ impl PathSide {
     /// nothing, and the others' ref.lost or the leaver rule ends the match.
     pub fn ref_told(&mut self, svc: &mut NetService, base: &SessionBase, m: &ServerMessage, now: f64) {
         match m {
-            ServerMessage::RefGo { r#match, in_ms, humans, slots: match_slots } => {
+            ServerMessage::RefGo { r#match, in_ms, humans, slots: match_slots, watchers: _ } => {
                 self.end_referee();
                 let forced = !self.direct && svc.epic_relay_mode() != Some(RelayMode::Force);
                 let twice = humans.iter().enumerate().any(|(i, h)| humans[..i].iter().any(|o| o.epic == h.epic));
@@ -770,7 +770,7 @@ mod tests {
         let told = peers(&[(0, "ea"), (1, "eb")]);
         a.path.peers_told(&mut a.svc, &a.base, &told, false, 0.0);
         a.path.chose(&mut a.svc, 0, 10.0);
-        let go = ServerMessage::RefGo { r#match: 4, in_ms: 250, humans: told.clone(), slots: 2 };
+        let go = ServerMessage::RefGo { r#match: 4, in_ms: 250, humans: told.clone(), slots: 2, watchers: Vec::new() };
         a.path.ref_told(&mut a.svc, &a.base, &go, 10.0);
         assert_eq!(a.path.open_as(), Some(false), "the referee keeps its links");
         assert!(!a.path.referee_take(&mut a.svc, &a.base, "ex", &[1, 2, 3], 11.0), "no human of the match");
