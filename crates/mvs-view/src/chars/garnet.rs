@@ -372,7 +372,7 @@ fn glove_mesh(host: &mut ActorHost<'_>, w: &World, a: ActorRef, cs: &ActorCompon
     let from = mvs_sim::fighter::common::actor_def_owner(w, own, pr.cls);
     let pick =
         usize::try_from(w.fighter(from).id).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
-    let skin = crate::skins::skin_of(&w.char_data(from).fighter, pick).ok()?;
+    let skin = crate::skins::skin_of(&w.char_data(from).fighter, host.draws_of(w, from)?, pick).ok()?;
     // (the instigator's pick of the owner's applied skin's material sets)
     let variant = match host.colour(w, own).variant {
         Variant::Menu => Variant::Local,

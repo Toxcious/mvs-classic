@@ -73,7 +73,7 @@ pub use preview::{PreviewAt, PreviewView};
 /// What Stripe's effects (mvs-render) read of his actors' views.
 pub mod stripe {
     pub use crate::chars::stripe::{
-        BoomPlace, SawCall, SawToggle, ally_saw_place, bomb_drawn, boom_place, boom_place_of, saw_of,
+        BoomPlace, SawCall, SawToggle, ally_saw_place, bomb_drawn, bomb_from, boom_place, boom_place_of, saw_of,
     };
 }
 /// What Rick's effects (mvs-render) read of his actors' views.

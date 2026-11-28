@@ -33,7 +33,7 @@ use mvs_sim::fighter::common::truthy;
 use mvs_sim::names::Name;
 use mvs_sim::{Event, World};
 
-use crate::skins::Skin;
+use crate::skins::{FighterDraws, Skin};
 
 const DT: f64 = 1.0 / 60.0;
 /// The notify classes whose presentation this module draws for a skin's intro; another warns once.
@@ -201,15 +201,14 @@ pub struct IntroPose {
 
 impl SkinIntro {
     /// `make`: fighter data `d`'s skin intro for the view of skin `skin` (None: the skin plays the default's intro).
-    pub fn new(w: &World, d: &FighterData, skin: &Skin) -> Option<SkinIntro> {
+    pub fn new(w: &World, d: &FighterData, draws: &FighterDraws, skin: &Skin) -> Option<SkinIntro> {
         let (def, own, dm) = montages(d, skin)?;
         let name = &own.name;
         if !own.auto_blend_out {
             warn_once(format!("skin intro {name}: no auto blend-out; drawn as if it had one"));
         }
         // the look's sub-meshes and their tags (a part the look does not list, a default part kept, has none)
-        let look = d.skins.as_ref().and_then(|m| m.get(&skin.name));
-        let subs: &[SubMesh] = look.map_or(&d.skin.sub_meshes, |l| &l.sub_meshes);
+        let subs: &[SubMesh] = draws.look(&skin.name).map_or(&d.skin.sub_meshes, |l| &l.sub_meshes);
         let mut sounds = Vec::new();
         let mut parts = Vec::new();
         for n in &own.notifies {

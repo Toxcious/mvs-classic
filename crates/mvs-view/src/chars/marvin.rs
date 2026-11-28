@@ -448,7 +448,7 @@ fn flag_view(host: &mut ActorHost<'_>, w: &World, a: ActorRef, cs: &ActorCompone
     let variant = host.variant(w, owner);
     let pick =
         usize::try_from(w.fighter(from).id).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
-    let skin = crate::skins::skin_of(&w.char_data(from).fighter, pick).ok()?;
+    let skin = crate::skins::skin_of(&w.char_data(from).fighter, host.draws_of(w, from)?, pick).ok()?;
     let part = skin.parts.iter().find(|p| p.key.eq_ignore_ascii_case(FLAG_KEY));
     let draws = host.draws_of(w, from)?;
     // (the owner's applied skin's Flag entry; the variant of its set)

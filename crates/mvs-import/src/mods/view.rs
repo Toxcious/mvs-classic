@@ -384,6 +384,7 @@ pub fn part_of(g: &ModFile) -> &'static str {
 fn part_word(p: Part) -> &'static str {
     match p {
         Part::Names => "names",
+        Part::Model => "model",
         Part::Materials => "materials",
         Part::Portrait => "portrait",
         Part::Colours => "colours",

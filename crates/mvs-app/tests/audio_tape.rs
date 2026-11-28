@@ -62,13 +62,16 @@ struct Rec {
 }
 
 impl Rec {
-    fn new(w: &World) -> Rec {
+    fn new(w: &World, store: &mvs_store::Store) -> Rec {
         let mut intros = HashMap::new();
         for fid in w.all_ids() {
             let id = w.fighter(fid).id;
             let d = &w.char_data(fid).fighter;
             let pick = usize::try_from(id).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
-            if let Some(m) = skin_of(d, pick).ok().as_ref().and_then(|s| IntroMute::of(d, s)) {
+            let Ok(draws) = mvs_view::skins::FighterDraws::shared(store, w.names.str(w.fighter(fid).ch)) else {
+                continue;
+            };
+            if let Some(m) = skin_of(d, &draws, pick).ok().as_ref().and_then(|s| IntroMute::of(d, s)) {
                 intros.insert(id, m);
             }
         }
@@ -331,7 +334,7 @@ fn check(name: &str, path: &std::path::Path, index: Index) -> Report {
     if listeners.is_empty() {
         return skip("the tape's run has no listener");
     }
-    let mut rec = Rec::new(&w);
+    let mut rec = Rec::new(&w, &store);
     let mut hud_fed = 0;
     let mut frames = 0;
     // (the oracle writes a listener only when the point of view changes: a frame takes the latest of the tape's

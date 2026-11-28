@@ -6,6 +6,10 @@
 //! each slot as the actor's Blueprint sets it (C019_Ship ReceiveBeginPlay: dynamic instances of
 //! c019_Props2_Base_MIC_Local on slot 0 and C019_Ship_Glass_MAT on slot 1). A material without the base-pass shader
 //! below is written as null, as for the skins.
+//!
+//! The meshes the montages' AnimNotify_SubMeshSpawn put on are not here: `draws.rs` notify_rows makes their rows from
+//! the notifies. A row here of such a mesh stands over that one (its actor's team sets, a material the bind reads
+//! otherwise).
 
 /// A row: the actor class (or mesh) it is keyed by, the characters whose matches draw it, the mesh package, the
 /// material package per mesh slot (the local player's set) and the team sets a class's SetTeamColor puts on instead.
@@ -36,65 +40,6 @@ pub const ACTOR_TABLE: &[Row] = &[
         ],
         variants: None,
         is_static: false,
-    }),
-    // AnimNotify_SubMeshSpawn's meshes (BaseFighter Add Montage Mesh), keyed by the mesh; no material overrides on
-    // the notifies, so the meshes' own slot materials.
-    Row::Actor(ActorRow {
-        cls: "C019_Juice_Carton_SkelMesh",
-        owner: &["morty"],
-        mesh: "Panda_Main/Characters/C019/C019_Juice_Carton_SkelMesh",
-        materials: &["Panda_Main/Characters/C019/C019_JuiceCarton_Base_MIC_Local"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "C019_Juice_Stream_SkelMesh",
-        owner: &["morty"],
-        mesh: "Panda_Main/Characters/C019/C019_Juice_Stream_SkelMesh",
-        materials: &["Panda_Main/Characters/C019/VFX/C019_OJ_MAT"],
-        variants: None,
-        is_static: false,
-    }),
-    // the defeat montage's skeleton in the vat: the mesh's one slot is the test map's lambert1 material
-    Row::Actor(ActorRow {
-        cls: "C019_Bones_SkelMesh",
-        owner: &["morty"],
-        mesh: "Panda_Main/Characters/C019/Animations/Emotes/C019_Bones_SkelMesh",
-        materials: &["Panda_Main/Maps/LionwatchTest/lambert1"],
-        variants: None,
-        is_static: false,
-    }),
-    // the defeat montage's vat: a static mesh (FLocalVertexFactory shaders, staticMesh below)
-    Row::Actor(ActorRow {
-        cls: "SM_C019_AcidVat_01",
-        owner: &["morty"],
-        mesh: "Panda_Main/Characters/C019/VFX/SM_C019_AcidVat_01",
-        materials: &[
-            "Panda_Main/Characters/C019/VFX/C019_AcidVat_01_MAT",
-            "Panda_Main/Characters/C019/VFX/C019_AcidVat_02_MAT",
-            "Panda_Main/Characters/C019/VFX/C019_Vat_Acid_Mesh_MAT",
-        ],
-        variants: None,
-        is_static: true,
-    }),
-    // Shaggy's podium montages. Shaggy_Emote_Victory_Montage: the nunchucks, a skeletal mesh on its own
-    // skeleton with its one slot's nunchucks_MIC (0_Character_MAT).
-    Row::Actor(ActorRow {
-        cls: "nunchucks_SkelMesh",
-        owner: &["shaggy"],
-        mesh: "Panda_Main/Characters/Shaggy/Mesh/nunchucks_SkelMesh",
-        materials: &["Panda_Main/Characters/Shaggy/Mesh/nunchucks_MIC"],
-        variants: None,
-        is_static: false,
-    }),
-    // Shaggy_Emote_Defeat_Montage: the sandwich, a static mesh with its one slot's Sandwich_MAT
-    Row::Actor(ActorRow {
-        cls: "Sandwich",
-        owner: &["shaggy"],
-        mesh: "Panda_Main/Characters/Shaggy/Props/Sandwich",
-        materials: &["Panda_Main/Characters/Shaggy/Props/Sandwich_MAT"],
-        variants: None,
-        is_static: true,
     }),
     // ScoobySnackBox.ScoobySnackStaticMesh (ScoobySnack, OverrideMaterials [null], no graph sets one): its one slot's
     // lambert2.
@@ -185,49 +130,10 @@ pub const ACTOR_TABLE: &[Row] = &[
         ]),
         is_static: true,
     }),
-    // AnimNotify_SubMeshSpawn's C017_DiscArms_SkelMesh (the three C017_WeaponMode_EnergyDisc montages): a skeletal
-    // mesh whose one slot (lambert1) has a null material, and the notifies name none (no Materials, SkinOverride or
-    // SkinMesdhOverride entry), so BaseFighter's Add Montage Mesh @3965 sets nothing: UMaterial::GetDefaultMaterial
-    // (MD_Surface), WorldGridMaterial, as BoltMesh below. Ahead of the static meshes with that material (a material
-    // on both kinds is built for the skeletal mesh first, see the loop over ACTORS).
-    Row::Actor(ActorRow {
-        cls: "C017_DiscArms_SkelMesh",
-        owner: &["irongiant"],
-        mesh: "Panda_Main/Characters/C017/Submeshes/DiscArms/C017_DiscArms_SkelMesh",
-        materials: &["Engine/Content/EngineMaterials/WorldGridMaterial"],
-        variants: None,
-        is_static: false,
-    }),
-    // His podium montages' AnimNotify_SubMeshSpawn meshes (C017_Emote_Victory_Montage: Bolt_Emote_Victory_Enter on
-    // Root; C017_Emote_Defeat_Montage: PlantArt_Emote_Defeat_Loop2, twice): skeletal meshes whose one slot has a null
-    // material, and the notifies name none: WorldGridMaterial, as C017_DiscArms_SkelMesh.
-    Row::Actor(ActorRow {
-        cls: "Bolt_Emote_Victory_Enter",
-        owner: &["irongiant"],
-        mesh: "Panda_Main/Characters/C017/Animations/Emotes/Bolt_Emote_Victory_Enter",
-        materials: &["Engine/Content/EngineMaterials/WorldGridMaterial"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "PlantArt_Emote_Defeat_Loop2",
-        owner: &["irongiant"],
-        mesh: "Panda_Main/Characters/C017/Animations/Emotes/PlantArt_Emote_Defeat_Loop2",
-        materials: &["Engine/Content/EngineMaterials/WorldGridMaterial"],
-        variants: None,
-        is_static: false,
-    }),
-    // C017_AntenaBolts.StaticMesh (AntenaMesh: its slot is the engine's WorldGridMaterial) and the BoltMesh components
-    // it adds, also C017_Spit_Bolt.StaticMesh (BoltMesh: a null slot, which draws with UMaterial::GetDefaultMaterial
-    // (MD_Surface) = DefaultMaterialName of BaseEngine.ini, WorldGridMaterial). No graph sets a material on either.
-    Row::Actor(ActorRow {
-        cls: "AntenaMesh",
-        owner: &["irongiant"],
-        mesh: "Panda_Main/Characters/C017/Submeshes/AntenaMesh",
-        materials: &["Engine/Content/EngineMaterials/WorldGridMaterial"],
-        variants: None,
-        is_static: true,
-    }),
+    // C017_AntenaBolts.StaticMesh adds BoltMesh components, also C017_Spit_Bolt.StaticMesh (BoltMesh: a null slot,
+    // which draws with UMaterial::GetDefaultMaterial (MD_Surface) = DefaultMaterialName of BaseEngine.ini,
+    // WorldGridMaterial). No graph sets a material on it. (AntenaMesh, its notify mesh, is a row of the notifies:
+    // draws.rs notify_rows.)
     Row::Actor(ActorRow {
         cls: "BoltMesh",
         owner: &["irongiant"],
@@ -235,28 +141,6 @@ pub const ACTOR_TABLE: &[Row] = &[
         materials: &["Engine/Content/EngineMaterials/WorldGridMaterial"],
         variants: None,
         is_static: true,
-    }),
-    // Wonder Woman's podium victory (character_wonder_woman DefaultVictoryMontage = WonderWoman_Emote_JumpRope_Montage):
-    // AnimNotify_SubMeshSpawn's WW_SkelMesh_JumpRope, a skeletal mesh on its own skeleton; no material on the notify,
-    // so the mesh's one slot (lambert1) with WW_Lasso_JumpRope_MAT.
-    Row::Actor(ActorRow {
-        cls: "WW_SkelMesh_JumpRope",
-        owner: &["wonderwoman"],
-        mesh: "Panda_Main/Characters/WonderWomanV2/VFX/WW_SkelMesh_JumpRope",
-        materials: &["Panda_Main/Characters/WonderWomanV2/VFX/WW_Lasso_JumpRope_MAT"],
-        variants: None,
-        is_static: false,
-    }),
-    // Her WeightLifting taunt (WonderWoman_Emote_WeightLifting_Montage, a taunt slot's): AnimNotify_SubMeshSpawn's
-    // WonderWoman_Emote_Weight, a skeletal mesh on its own skeleton; no Materials / SkinOverride on the notifies, so
-    // the mesh's one slot (WW_Weight_Mat) with WW_Weight_Mic.
-    Row::Actor(ActorRow {
-        cls: "WonderWoman_Emote_Weight",
-        owner: &["wonderwoman"],
-        mesh: "Panda_Main/Characters/WonderWomanV2/WonderWoman_Emote_Weight",
-        materials: &["Panda_Main/Characters/WonderWomanV2/WW_Weight_Mic"],
-        variants: None,
-        is_static: false,
     }),
     // Harley Quinn's props that are not skeletal SubMeshes of her skin, keyed by the mesh. Pawn_Harley's components
     // Glove, ConfettiGun, Detonator (StaticMeshComponents) and Pistol (a SkeletalMeshComponent with its own mesh),
@@ -302,32 +186,6 @@ pub const ACTOR_TABLE: &[Row] = &[
         materials: &["Panda_Main/Characters/HarleyQuinn/HarleyQuinnProps_MIC"],
         variants: None,
         is_static: false,
-    }),
-    // HarleyQuinn_Special_JackInTheBox_Montage / _Air_Montage: AnimNotify_SubMeshSpawn's mesh (the box in her hand
-    // before the actor is placed), keyed by the mesh. The notify's Materials entry: MaterialName HarleyPropMat,
-    // LocalPlayer HarleyQuinnProps_Yellow_MIC, Red HarleyQuinnProps_MIC, Blue HarleyQuinnProps_Blue_MIC (the sets of
-    // the skin's JackInTheBox SubMeshes entry, which the placed actor draws with).
-    Row::Actor(ActorRow {
-        cls: "HarleyQuinn_JackInTheBox_SkelMesh",
-        owner: &["harley"],
-        mesh: "Panda_Main/Characters/HarleyQuinn/HarleyQuinn_JackInTheBox_SkelMesh",
-        materials: &["Panda_Main/Characters/HarleyQuinn/HarleyQuinnProps_Yellow_MIC"],
-        variants: Some(&[
-            ("red", &["Panda_Main/Characters/HarleyQuinn/HarleyQuinnProps_MIC"]),
-            ("blue", &["Panda_Main/Characters/HarleyQuinn/HarleyQuinnProps_Blue_MIC"]),
-        ]),
-        is_static: false,
-    }),
-    // The gum bubble of her alt idle and character select (HarleyQuinn_Nav_IdleAlt_Loop, HarleyQuinn_CharacterSelect_Idle
-    // / _Intro: AnimNotify_SubMeshSpawn on fml_un_C_prop3, in those sequences and the montages over them): a static
-    // mesh, no Materials on the notify, so its one slot's (HarleyPropMat) BubbleGum_MAT.
-    Row::Actor(ActorRow {
-        cls: "HarleyQuinn_Bubble",
-        owner: &["harley"],
-        mesh: "Panda_Main/Characters/HarleyQuinn/HarleyQuinn_Bubble",
-        materials: &["Panda_Main/Characters/HarleyQuinn/VFX/BubbleGum_MAT"],
-        variants: None,
-        is_static: true,
     }),
     // LeBron's hoop, keyed by the mesh as his data names it (the package is c016_Hoop_SkelMesh, its object
     // C016_Hoop_SkelMesh): Pawn_C016's Hoop component (a SkeletalMeshComponent on HoopSocket, scale 0.6, tag Hoop,
@@ -399,60 +257,6 @@ pub const ACTOR_TABLE: &[Row] = &[
         variants: None,
         is_static: true,
     }),
-    // Batman's podium defeat (Character_Batman DefaultDefeatMontage = Batman_GunBreak_Taunt_Montage):
-    // AnimNotify_SubMeshSpawn's three StaticMeshes, no Materials / SkinOverride on the notifies, so each mesh's one
-    // slot (Ak_MAT) with Batman_AK_Color_Mat (unlit).
-    Row::Actor(ActorRow {
-        cls: "BatmanGun",
-        owner: &["batman"],
-        mesh: "Panda_Main/Characters/BatmanV2/SubMeshes/BatmanGun",
-        materials: &["Panda_Main/Characters/BatmanV2/SubMeshes/Batman_AK_Color_Mat"],
-        variants: None,
-        is_static: true,
-    }),
-    Row::Actor(ActorRow {
-        cls: "BatmanGun_Broken_Front",
-        owner: &["batman"],
-        mesh: "Panda_Main/Characters/BatmanV2/SubMeshes/BatmanGun_Broken_Front",
-        materials: &["Panda_Main/Characters/BatmanV2/SubMeshes/Batman_AK_Color_Mat"],
-        variants: None,
-        is_static: true,
-    }),
-    Row::Actor(ActorRow {
-        cls: "BatmanGun_Broken_Back",
-        owner: &["batman"],
-        mesh: "Panda_Main/Characters/BatmanV2/SubMeshes/BatmanGun_Broken_Back",
-        materials: &["Panda_Main/Characters/BatmanV2/SubMeshes/Batman_AK_Color_Mat"],
-        variants: None,
-        is_static: true,
-    }),
-    // His UtilityBelt taunt (Batman_Taunt_UtilityBelt_Montage, a taunt slot's): AnimNotify_SubMeshSpawn's three
-    // StaticMeshes, no Materials / SkinOverride on the notifies, so each mesh's one slot (MAT_BatItem) with
-    // Batman_Belt_Items_Color_Mat.
-    Row::Actor(ActorRow {
-        cls: "Batman_Radio",
-        owner: &["batman"],
-        mesh: "Panda_Main/Characters/BatmanV2/SubMeshes/Batman_Radio",
-        materials: &["Panda_Main/Characters/BatmanV2/SubMeshes/Batman_Belt_Items_Color_Mat"],
-        variants: None,
-        is_static: true,
-    }),
-    Row::Actor(ActorRow {
-        cls: "Batman_Remote",
-        owner: &["batman"],
-        mesh: "Panda_Main/Characters/BatmanV2/SubMeshes/Batman_Remote",
-        materials: &["Panda_Main/Characters/BatmanV2/SubMeshes/Batman_Belt_Items_Color_Mat"],
-        variants: None,
-        is_static: true,
-    }),
-    Row::Actor(ActorRow {
-        cls: "Batman_SharkRepelent",
-        owner: &["batman"],
-        mesh: "Panda_Main/Characters/BatmanV2/SubMeshes/Batman_SharkRepelent",
-        materials: &["Panda_Main/Characters/BatmanV2/SubMeshes/Batman_Belt_Items_Color_Mat"],
-        variants: None,
-        is_static: true,
-    }),
     // Reindog: TetherProjectile's TetherObject, SM_heart with the template's OverrideMaterials Creature_Mat
     // (Characters/Common/Materials); no graph of the tether sets a material on it.
     Row::Actor(ActorRow {
@@ -460,57 +264,6 @@ pub const ACTOR_TABLE: &[Row] = &[
         owner: &["creature"],
         mesh: "Panda_Main/Characters/Common/SM_heart",
         materials: &["Panda_Main/Characters/Common/Materials/Creature_Mat"],
-        variants: None,
-        is_static: true,
-    }),
-    // Black Adam's podium victory (C021_S00 VictoryMontageOverride = C021_Emote_Victory_Montage): AnimNotify_SubMeshSpawn's
-    // StaticMesh C021_Throne, no Materials / SkinOverride on the notify, so the mesh's one slot (C021_Throne_M) with
-    // C021_Throne_01_MAT.
-    Row::Actor(ActorRow {
-        cls: "C021_Throne",
-        owner: &["blackadam"],
-        mesh: "Panda_Main/Characters/C021/C021_Throne",
-        materials: &["Panda_Main/Characters/C021/C021_Throne_01_MAT"],
-        variants: None,
-        is_static: true,
-    }),
-    // Taz's podium victory (C015_Emote_Victory_Montage): AnimNotify_SubMeshSpawn's C015_Bouquet_SkelMesh and StaticMesh
-    // C015_BouquetPetal_Mesh, no Materials on the notifies, so each mesh's one slot, C015_Flowers_MIC_Local.
-    Row::Actor(ActorRow {
-        cls: "C015_Bouquet_SkelMesh",
-        owner: &["taz"],
-        mesh: "Panda_Main/Characters/C015/C015_Bouquet_SkelMesh",
-        materials: &["Panda_Main/Characters/C015/C015_Flowers_MIC_Local"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "C015_BouquetPetal_Mesh",
-        owner: &["taz"],
-        mesh: "Panda_Main/Characters/C015/C015_BouquetPetal_Mesh",
-        materials: &["Panda_Main/Characters/C015/C015_Flowers_MIC_Local"],
-        variants: None,
-        is_static: true,
-    }),
-    // Arya's podium defeat (Arya_Emote_Defeat_Montage): AnimNotify_SubMeshSpawn's Arya_Cloth_SkelMesh, no Materials on
-    // the notify, so the mesh's one slot, AryaCloth_MIC.
-    Row::Actor(ActorRow {
-        cls: "Arya_Cloth_SkelMesh",
-        owner: &["arya"],
-        mesh: "Panda_Main/Characters/Arya/Arya_Cloth_SkelMesh",
-        materials: &["Panda_Main/Characters/Arya/AryaCloth_MIC"],
-        variants: None,
-        is_static: false,
-    }),
-    // Rick's C020_Emote_Schwifty_Montage: its sequence's AnimNotify_SubMeshSpawn (C020_Emote_Schwifty
-    // AnimNotify_SubMeshSpawn_C_0) spawns StaticMesh C020_MicProp with no Materials / SkinOverride, so BaseFighter Add
-    // Montage Mesh's SetMaterial loop (@3965-4137) runs over an empty list and the mesh keeps its one slot (lambert2):
-    // the parent Material C020_MicProp_MAT, not the skin's SubMeshes "Mic" C020_MicProp_MAT_Inst (the C020_S00.Mic entry).
-    Row::Actor(ActorRow {
-        cls: "C020_MicProp",
-        owner: &["rick"],
-        mesh: "Panda_Main/Characters/C020/C020_MicProp",
-        materials: &["Panda_Main/Characters/C020/C020_MicProp_MAT"],
         variants: None,
         is_static: true,
     }),
@@ -584,17 +337,6 @@ pub const ACTOR_TABLE: &[Row] = &[
             ("red", &["Panda_Main/Characters/BugsBunnyV2/BugsBunny_Props_Red_MIC"]),
             ("blue", &["Panda_Main/Characters/BugsBunnyV2/BugsBunny_Props_Blue_MIC"]),
         ]),
-        is_static: true,
-    }),
-    // BugsBunny_Emote_RabbitOutOfTheHat_Montage (Pawn_BugsBunny's IntroAnimation): AnimNotify_SubMeshSpawn's StaticMesh
-    // BugsBunny_Prop_TopHat on fml_un_C_prop1, no Materials / SkinOverride on the notify: the mesh's slot,
-    // BugsBunny_Props_Local_MIC.
-    Row::Actor(ActorRow {
-        cls: "BugsBunny_Prop_TopHat",
-        owner: &["bugs"],
-        mesh: "Panda_Main/Characters/BugsBunnyV2/BugsBunny_Prop_TopHat",
-        materials: &["Panda_Main/Characters/BugsBunnyV2/BugsBunny_Props_Local_MIC"],
-        variants: None,
         is_static: true,
     }),
     // The ACME box's helpers' skeletal meshes, keyed by the mesh.
@@ -825,58 +567,9 @@ pub const ACTOR_TABLE: &[Row] = &[
         ]),
         is_static: false,
     }),
-    // AnimNotify_SubMeshSpawn's Steven_Cookie_Static (Steven_Emote_DefaultTaunt_Montage, Steven_Emote_EatCookieCat_Montage):
-    // no material on the notifies, the mesh's one slot Steven_Cookie_MIC.
-    Row::Actor(ActorRow {
-        cls: "Steven_Cookie_Static",
-        owner: &["steven"],
-        mesh: "Panda_Main/Characters/Steven/Steven_Cookie_Static",
-        materials: &["Panda_Main/Characters/Steven/Steven_Cookie_MIC"],
-        variants: None,
-        is_static: true,
-    }),
-    // Garnet: AnimNotify_SubMeshSpawn's meshes of her emotes, each on a skeleton of its
-    // own; no Materials / SkinOverride on the notifies, so each mesh's own slots: Garnet_Emote_Intro_Gems (the intro)
-    // GarnetGem_Triangle_MIC and GarnetGem_Square_MIC, Butterfly_Skelmesh (the defeat, the podium) Butterfly_MAT,
-    // Garnet_TinyCar_SkelMesh (the TinyCar taunt) Garnet_TinyCar_MIC.
-    Row::Actor(ActorRow {
-        cls: "Garnet_Emote_Intro_Gems",
-        owner: &["garnet"],
-        mesh: "Panda_Main/Characters/Garnet/Garnet_Emote_Intro_Gems",
-        materials: &[
-            "Panda_Main/Characters/Garnet/VFX/GarnetGem_Triangle_MIC",
-            "Panda_Main/Characters/Garnet/VFX/GarnetGem_Square_MIC",
-        ],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "Butterfly_Skelmesh",
-        owner: &["garnet"],
-        mesh: "Panda_Main/Characters/Garnet/Animations/Emotes/Butterfly_Skelmesh",
-        materials: &["Panda_Main/Characters/Garnet/Animations/Emotes/Butterfly_MAT"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "Garnet_TinyCar_SkelMesh",
-        owner: &["garnet"],
-        mesh: "Panda_Main/Characters/Garnet/Garnet_TinyCar_SkelMesh",
-        materials: &["Panda_Main/Characters/Garnet/Materials/Garnet_TinyCar_MIC"],
-        variants: None,
-        is_static: false,
-    }),
-    // Finn: his actors' meshes. No OverrideMaterials on their components and no
-    // SetMaterial in BMO_FallowActor's, Finn_Shop's or FinnTreasure's graphs (FinnTreasure's SetTeamColor @2745-3096
-    // sets its sparkle's Team parameter only): each mesh's own slot, Bmo_Material, ChooseGoose_MAT, FinnCoin_MAT_Inst.
-    Row::Actor(ActorRow {
-        cls: "Bmo_SkeletalMesh",
-        owner: &["finn"],
-        mesh: "Panda_Main/Characters/Finn/Submeshes/Bmo/Bmo_SkeletalMesh",
-        materials: &["Panda_Main/Characters/Finn/Submeshes/Bmo/Bmo_Material"],
-        variants: None,
-        is_static: false,
-    }),
+    // Finn: his actors' meshes. No OverrideMaterials on their components and no SetMaterial in Finn_Shop's or
+    // FinnTreasure's graphs (FinnTreasure's SetTeamColor @2745-3096 sets its sparkle's Team parameter only): each
+    // mesh's own slot, ChooseGoose_MAT, FinnCoin_MAT_Inst.
     Row::Actor(ActorRow {
         cls: "ChooseGoose_SkelMesh",
         owner: &["finn"],
@@ -897,8 +590,8 @@ pub const ACTOR_TABLE: &[Row] = &[
     // DynamiteMesh (SkeletalMesh Dynamite, OverrideMaterials [Red]) @5507 SetMaterial(0, ...): IsLocalOnline Yellow
     // (Characters/Common/Materials), else colour index 0 Tom_and_Jerry_Prop_Red_MIC, 1 _Blue_MIC. Here, ahead of Finn's
     // Gem: Yellow is drawn on this skeletal mesh and on that static one, and the skeletal entry has to come first (the
-    // static one then takes Yellow#static). The Dynamite montage's prop (AnimNotify_SubMeshSpawn) is the entry
-    // 'Dynamite' with the Tom and Jerry entries at the end.
+    // static one then takes Yellow#static). The Dynamite montage's prop (AnimNotify_SubMeshSpawn) is the notifies' row
+    // 'Dynamite'.
     Row::Actor(ActorRow {
         cls: "Dynamite_SpawnedActor_C",
         owner: &["tomandjerry"],
@@ -968,10 +661,9 @@ pub const ACTOR_TABLE: &[Row] = &[
         variants: None,
         is_static: true,
     }),
-    // Tom and Jerry (key tomandjerry, Characters/TomAndJerry/SubMeshes): the meshes of
-    // the montages' AnimNotify_SubMeshSpawn (no Materials / SkinOverride on any of them: each mesh's own slots) and of
-    // his actors' components. The skeletal ones first: Tom_and_Jerry_Prop_MIC, Champagne_MAT, Cheese_MAT and
-    // Tom_andJerry_PropTemp_Mat are drawn on both kinds.
+    // Tom and Jerry (key tomandjerry, Characters/TomAndJerry/SubMeshes): the meshes of his actors' components (the
+    // montages' AnimNotify_SubMeshSpawn meshes are the notifies' rows). The skeletal ones first:
+    // Tom_and_Jerry_Prop_MIC, Champagne_MAT, Cheese_MAT and Tom_andJerry_PropTemp_Mat are drawn on both kinds.
     // JerryRocket (JerryRocket / JerryKickedRocket RocketMesh; slots lambert1, Tom_and_Jerry_Prop_MAT): @10289 / @7671
     // SetMaterial(0, ...): IsLocalOnline Tom_and_Jerry_Prop_MIC, else colour index 0 _Prop_Red_MIC, 1 _Prop_Blue_MIC;
     // slot 1 keeps its Prop_MIC. JerryRocket_NoRope (TomAimRocket1 RocketMesh, @4812 the same select; Jerry's hidden
@@ -1014,6 +706,7 @@ pub const ACTOR_TABLE: &[Row] = &[
         ]),
         is_static: false,
     }),
+    // MouseTrap: its team sets stand over the row its AnimNotify_SubMeshSpawn (no Materials) would give.
     Row::Actor(ActorRow {
         cls: "MouseTrap",
         owner: &["tomandjerry"],
@@ -1025,95 +718,9 @@ pub const ACTOR_TABLE: &[Row] = &[
         ]),
         is_static: false,
     }),
-    // The skeletal props in their own slots: Dynamite (the Dynamite montage), Tom_FishingPole (Fishing_Ground / _Air),
-    // Trash_Lids (Air_Attack_TrashLids), Tennis_Racket (Attack_Tennis / _Air), Tom_Mallet (Combo_01-04, Emote_Hurt_Toe),
-    // PaddleBall and PaddleBall_NoBall (PaddleBall_No_Jerry, PaddleBall), SlingShot (the four SlingShot montages):
-    // Tom_and_Jerry_Prop_MIC; DefeatFlag (Defeat): Tom_andJerry_PropTemp_Mat; Milk_Bottle (Victory): BottleGlass_MAT,
-    // Milk_MAT; Champagne_Mesh (Jerry_SpawnedActor's hidden Champagne): Champagne_MAT; Cheese (MouseTrap_SpawnedActor's
-    // Cheese, Cheese_SpawnedActor): Cheese_MAT.
-    Row::Actor(ActorRow {
-        cls: "Dynamite",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/Dynamite/Dynamite",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_and_Jerry_Prop_MIC"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "Tom_FishingPole",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/FishingPole/Tom_FishingPole",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_and_Jerry_Prop_MIC"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "Trash_Lids",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/TrashLids/Trash_Lids",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_and_Jerry_Prop_MIC"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "Tennis_Racket",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/TenisRacket/Tennis_Racket",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_and_Jerry_Prop_MIC"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "Tom_Mallet",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/TomMallet/Tom_Mallet",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_and_Jerry_Prop_MIC"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "PaddleBall",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/PaddleBall/PaddleBall",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_and_Jerry_Prop_MIC"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "PaddleBall_NoBall",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/PaddleBall/PaddleBall_NoBall",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_and_Jerry_Prop_MIC"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "SlingShot",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/SlingShot/SlingShot",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_and_Jerry_Prop_MIC"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "DefeatFlag",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/DefeatFlag/DefeatFlag",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_andJerry_PropTemp_Mat"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "Milk_Bottle",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/Milk/Milk_Bottle",
-        materials: &[
-            "Panda_Main/Characters/TomAndJerry/SubMeshes/Milk/BottleGlass_MAT",
-            "Panda_Main/Characters/TomAndJerry/SubMeshes/Milk/Milk_MAT",
-        ],
-        variants: None,
-        is_static: false,
-    }),
+    // The skeletal props no notify spawns: Champagne_Mesh (Jerry_SpawnedActor's hidden Champagne): Champagne_MAT;
+    // Cheese (MouseTrap_SpawnedActor's Cheese, Cheese_SpawnedActor): Cheese_MAT. The notifies' props are rows of the
+    // notifies (draws.rs notify_rows).
     Row::Actor(ActorRow {
         cls: "Champagne_Mesh",
         owner: &["tomandjerry"],
@@ -1130,36 +737,10 @@ pub const ACTOR_TABLE: &[Row] = &[
         variants: None,
         is_static: false,
     }),
-    // The static ones, each in its own slot (no OverrideMaterials, no SetMaterial): FryingPan (Air_Attack_DownSpike),
-    // JerryBomb and TomClub (CharacterSelect, Emote_DefaultTaunt), Lure and LureBase (FishingLure's Lure / LureNoRope):
-    // Tom_and_Jerry_Prop_MIC; JoyStick and JoyStick_Pad (Rocket_Ground): Tom_andJerry_PropTemp_Mat; Cheese_Clump and
-    // Cheese_SM (Victory): Cheese_MAT; Champagne_Cork (JerryCork): Champagne_MAT; TennisBall (Jerry's hidden TennisBall,
-    // the tennis balls): MAT_TennisBall; Tennis_Rachet_Mesh (Jerry's hidden Tenis_Rachet_Mesh): its slot's
+    // The static ones, each in its own slot (no OverrideMaterials, no SetMaterial): Lure and LureBase (FishingLure's
+    // Lure / LureNoRope): Tom_and_Jerry_Prop_MIC; Champagne_Cork (JerryCork): Champagne_MAT; TennisBall (Jerry's hidden
+    // TennisBall, the tennis balls): MAT_TennisBall; Tennis_Rachet_Mesh (Jerry's hidden Tenis_Rachet_Mesh): its slot's
     // WorldGridMaterial.
-    Row::Actor(ActorRow {
-        cls: "FryingPan",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/FyingPan/FryingPan",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_and_Jerry_Prop_MIC"],
-        variants: None,
-        is_static: true,
-    }),
-    Row::Actor(ActorRow {
-        cls: "JerryBomb",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/JerryBomb/JerryBomb",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_and_Jerry_Prop_MIC"],
-        variants: None,
-        is_static: true,
-    }),
-    Row::Actor(ActorRow {
-        cls: "TomClub",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/TomClub/TomClub",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_and_Jerry_Prop_MIC"],
-        variants: None,
-        is_static: true,
-    }),
     Row::Actor(ActorRow {
         cls: "Lure",
         owner: &["tomandjerry"],
@@ -1173,38 +754,6 @@ pub const ACTOR_TABLE: &[Row] = &[
         owner: &["tomandjerry"],
         mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/Lure/LureBase",
         materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_and_Jerry_Prop_MIC"],
-        variants: None,
-        is_static: true,
-    }),
-    Row::Actor(ActorRow {
-        cls: "JoyStick",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/JoyStick/JoyStick",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_andJerry_PropTemp_Mat"],
-        variants: None,
-        is_static: true,
-    }),
-    Row::Actor(ActorRow {
-        cls: "JoyStick_Pad",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/JoyStick/JoyStick_Pad",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Tom_andJerry_PropTemp_Mat"],
-        variants: None,
-        is_static: true,
-    }),
-    Row::Actor(ActorRow {
-        cls: "Cheese_Clump",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/Cheese/Cheese_Clump",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Cheese/Cheese_MAT"],
-        variants: None,
-        is_static: true,
-    }),
-    Row::Actor(ActorRow {
-        cls: "Cheese_SM",
-        owner: &["tomandjerry"],
-        mesh: "Panda_Main/Characters/TomAndJerry/SubMeshes/Cheese/Cheese_SM",
-        materials: &["Panda_Main/Characters/TomAndJerry/SubMeshes/Cheese/Cheese_MAT"],
         variants: None,
         is_static: true,
     }),
@@ -1255,34 +804,6 @@ pub const ACTOR_TABLE: &[Row] = &[
         owner: &["velma"],
         mesh: "Panda_Main/Characters/Velma/VFX/SM_VelmaClue",
         materials: &["Panda_Main/Characters/Velma/VFX/Velma_Clues_3x3_MESH_MAT_Inst"],
-        variants: None,
-        is_static: true,
-    }),
-    // Velma_Emote_DefaultTaunt_Montage's and Velma_Emote_Victory_Montage's AnimNotify_SubMeshSpawn StaticMesh
-    // Velma_Flashlight_SkelMesh, keyed by the mesh (the skin's Flashlight SubMesh above is keyed by its tag): no
-    // Materials on the notifies, so the mesh's one slot, Velma_Base_Props1_MIC.
-    Row::Actor(ActorRow {
-        cls: "Velma_Flashlight_SkelMesh",
-        owner: &["velma"],
-        mesh: "Panda_Main/Characters/Velma/Velma_Flashlight_SkelMesh",
-        materials: &["Panda_Main/Characters/Velma/Velma_Base_Props1_MIC"],
-        variants: None,
-        is_static: true,
-    }),
-    // Velma_Emote_Defeat_Montage's AnimNotify_SubMeshSpawn meshes (no Materials on the notify: the slot's own).
-    Row::Actor(ActorRow {
-        cls: "Velma_Broken_Glasses_L_Mesh",
-        owner: &["velma"],
-        mesh: "Panda_Main/Characters/Velma/Velma_Broken_Glasses_L_Mesh",
-        materials: &["Panda_Main/Characters/Velma/Velma_Base_MIC"],
-        variants: None,
-        is_static: true,
-    }),
-    Row::Actor(ActorRow {
-        cls: "Velma_Broken_Glasses_R_Mesh",
-        owner: &["velma"],
-        mesh: "Panda_Main/Characters/Velma/Velma_Broken_Glasses_R_Mesh",
-        materials: &["Panda_Main/Characters/Velma/Velma_Base_MIC"],
         variants: None,
         is_static: true,
     }),
@@ -1402,40 +923,6 @@ pub const ACTOR_TABLE: &[Row] = &[
         variants: None,
         is_static: false,
     }),
-    Row::Actor(ActorRow {
-        cls: "C023B_Tricycle_SkelMesh",
-        owner: &["stripe"],
-        mesh: "Panda_Main/Characters/C023B/SubMeshes/Tricycle/C023B_Tricycle_SkelMesh",
-        materials: &["Panda_Main/Characters/C023B/SubMeshes/C023B_Props_A_MIC"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "Toys_Emote_Taunt",
-        owner: &["stripe"],
-        mesh: "Panda_Main/Characters/C023B/SubMeshes/Toys/Toys_Emote_Taunt",
-        materials: &[
-            "Panda_Main/Characters/C023B/SubMeshes/Toys/fml_un_rig_v001_Stipe_Base_STRIPE_Mat",
-            "Panda_Main/Characters/C023B/SubMeshes/Toys/lambert2",
-            "Panda_Main/Characters/C023B/SubMeshes/Toys/lambert3",
-            "Panda_Main/Characters/C023B/SubMeshes/Toys/lambert4",
-            "Panda_Main/Characters/C023B/SubMeshes/Toys/M_StripeFace",
-            "Panda_Main/Characters/C023B/SubMeshes/Toys/M_Reindog",
-        ],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "C023B_Eggshell_SkelMesh",
-        owner: &["stripe"],
-        mesh: "Panda_Main/Characters/C023B/SubMeshes/Eggshell/C023B_Eggshell_SkelMesh",
-        materials: &[
-            "Panda_Main/Characters/C023B/SubMeshes/Eggshell/C023B_Webbing_MIC",
-            "Panda_Main/Characters/C023B/SubMeshes/Eggshell/C023B_Eggshell_MIC",
-        ],
-        variants: None,
-        is_static: false,
-    }),
     // Gizmo's car (C023A_Car_SpawnedActor): ReceiveBeginPlay @6369-@6557 SetMaterial(0, a dynamic instance of a select on
     // the owner's GetColorIndex: a local online player C023A_Corvette_Overheat_MIC (also the SCS OverrideMaterials[0]),
     // colour 0 C023A_Props_A_MIC_Red, 1 C023A_Props_A_MIC_Blue, both of SubMeshes/Corvette); slot 1 keeps the mesh's
@@ -1465,60 +952,6 @@ pub const ACTOR_TABLE: &[Row] = &[
             ),
         ]),
         is_static: false,
-    }),
-    // C023A_Emote_Victory_Montage's AnimNotify_SubMeshSpawn props, keyed by the mesh (no Materials on the notifies: the
-    // meshes' own slots). The skeletal ones first: C023A_Props_B_MIC is the TV's too.
-    // C023A_Popcorn_SkelMesh is the skin's Popcorn SubMesh too (keyed by the skin there); here by the mesh.
-    Row::Actor(ActorRow {
-        cls: "C023A_Popcorn_SkelMesh",
-        owner: &["gizmo"],
-        mesh: "Panda_Main/Characters/C023A/SubMeshes/C023A_Popcorn_SkelMesh",
-        materials: &["Panda_Main/Characters/C023A/SubMeshes/C023A_Props_B_MIC"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "C023A_PopcornKernel_SkelMesh",
-        owner: &["gizmo"],
-        mesh: "Panda_Main/Characters/C023A/SubMeshes/C023A_PopcornKernel_SkelMesh",
-        materials: &["Panda_Main/Characters/C023A/SubMeshes/C023A_Props_B_MIC"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "C023A_WallClock",
-        owner: &["gizmo"],
-        mesh: "Panda_Main/Characters/C023A/SubMeshes/C023A_WallClock",
-        materials: &[
-            "Panda_Main/Characters/C023A/SubMeshes/C023A_Props_B_MIC",
-            "Panda_Main/Characters/C023A/SubMeshes/ClockGlass_MAT",
-        ],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "C023A_Glasses_SkelMesh",
-        owner: &["gizmo"],
-        mesh: "Panda_Main/Characters/C023A/SubMeshes/C023A_Glasses_SkelMesh",
-        materials: &["Panda_Main/Characters/lambert1", "Panda_Main/Characters/C023A/SubMeshes/C023A_3DGlassesLens_MAT"],
-        variants: None,
-        is_static: false,
-    }),
-    Row::Actor(ActorRow {
-        cls: "C023A_Beanbag",
-        owner: &["gizmo"],
-        mesh: "Panda_Main/Characters/C023A/SubMeshes/C023A_Beanbag",
-        materials: &["Panda_Main/Characters/C023A/SubMeshes/C023A_Props_A_MIC"],
-        variants: None,
-        is_static: true,
-    }),
-    Row::Actor(ActorRow {
-        cls: "C023A_TV",
-        owner: &["gizmo"],
-        mesh: "Panda_Main/Characters/C023A/SubMeshes/C023A_TV",
-        materials: &["Panda_Main/Characters/C023A/SubMeshes/C023A_Props_B_MIC"],
-        variants: None,
-        is_static: true,
     }),
     // The arrow: C023A_Arrow_Projectile's StaticMesh (SCS OverrideMaterials[0] C023A_B_Props_EOG_MIC, a Skin01 material,
     // slot 1 its own C023A_Props_A_MIC; no graph sets one), and Pawn_C023A's ArrowCharge (no override: the mesh's slots),

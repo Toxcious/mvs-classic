@@ -298,7 +298,7 @@ pub(super) fn jerry_mesh(
     let variant = selected(host, w, owner);
     let d = host.draws_of(w, from)?;
     // (the owner's applied skin's JerryMesh part)
-    let skin = crate::skins::skin_of(&w.char_data(from).fighter, skin_pick(w, from)).ok()?;
+    let skin = crate::skins::skin_of(&w.char_data(from).fighter, d, skin_pick(w, from)).ok()?;
     let p = skin.parts.iter().find(|p| p.key.eq_ignore_ascii_case(JERRY_PART))?;
     let keys = if p.own { d.actor(&p.mesh, None).map(|a| a.1) } else { d.set(&skin.name, &p.key, variant).ok() }?;
     let mut sk = SkinnedActor::new(p.path.as_deref().and_then(|x| host.mesh(x))?, &keys);

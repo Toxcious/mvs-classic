@@ -4,7 +4,7 @@
 
 use indexmap::IndexMap;
 use mvs_data::Value;
-use mvs_data::fighter::{Component, FighterData, Map, SubMesh};
+use mvs_data::fighter::{Component, FighterData, LookMeshes, Map, SubMesh};
 use mvs_sim::setup::{MatchPlayer, MatchSetup, TeamStyle, player_team};
 
 use crate::{Error, Result};
@@ -433,23 +433,40 @@ fn lookup<'a>(m: &'a Map<String>, name: &str) -> Option<&'a str> {
     m.get(name).or_else(|| m.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v)).map(String::as_str)
 }
 
-/// The skin a pick stands for: its look and its parts.
-pub fn skin_of(d: &FighterData, pick: Option<&str>) -> Result<Skin> {
+/// A skin the gamedata has a look of and the fighter kind's `looks` lack (a fighter entry older than the gamedata's):
+/// it draws as the default skin's meshes; said once a run.
+fn stale_look(name: &str) {
+    static WARNED: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut w = WARNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if w.insert(name.to_owned()) {
+        eprintln!("warning: skin {name}: no meshes in the fighter kind's looks (a stale entry): its default's drawn");
+    }
+}
+
+/// The skin a pick stands for: its look (the gamedata's) and its meshes (the fighter kind's `looks`, `draws`).
+pub fn skin_of(d: &FighterData, draws: &FighterDraws, pick: Option<&str>) -> Result<Skin> {
     let def = &d.skin;
+    let picked = |n: &str| {
+        let look = d.skins.as_ref().and_then(|m| m.get(n))?;
+        let meshes = draws.look(n);
+        if meshes.is_none() {
+            stale_look(n);
+        }
+        Some(look).zip(meshes)
+    };
     let look = match pick {
-        Some(s) if !s.is_empty() && s != def.name => d.skins.as_ref().and_then(|m| m.get(s)),
+        Some(s) if !s.is_empty() && s != def.name => picked(s),
         _ => None,
     };
     // (a pick the data has no look of draws the default)
-    let default_look = d.skins.as_ref().and_then(|m| m.get(&def.name));
-    let slug = look.or(default_look).map_or("", |l| l.slug.as_str());
-    let (name, mesh_name, mesh_path, subs, intro): (&str, &str, Option<&str>, &[SubMesh], Option<&str>) = match look {
-        Some(l) => (&l.name, &l.mesh, l.mesh_path.as_deref(), &l.sub_meshes, l.intro_montage.as_deref()),
-        None => match default_look {
-            Some(l) => (&l.name, &l.mesh, l.mesh_path.as_deref(), &l.sub_meshes, l.intro_montage.as_deref()),
+    let default_look = picked(&def.name);
+    let slug = look.or(default_look).map_or("", |(l, _)| l.slug.as_str());
+    let (name, mesh_name, mesh_path, subs, intro): (&str, &str, Option<&str>, &[SubMesh], Option<&str>) =
+        match look.or(default_look) {
+            Some((l, m)) => (&l.name, &m.mesh, Some(&m.mesh_path), &m.sub_meshes, l.intro_montage.as_deref()),
             None => (&def.name, &def.mesh, None, &def.sub_meshes, def.intro_montage.as_deref()),
-        },
-    };
+        };
     let mesh = mesh_path
         .or_else(|| lookup(&d.paths.meshes, mesh_name))
         .ok_or_else(|| Error::Format {
@@ -523,9 +540,11 @@ pub const ARMOR_OVERLAY: &str = "/Game/Panda_Main/Characters/Superman/VFX/ArmorB
 pub const ARMOR_OVERLAY_LOCAL: &str =
     "/Game/Panda_Main/Characters/Superman/VFX/ArmorBuffOverlay_Yellow_MAT.ArmorBuffOverlay_Yellow_MAT";
 
-/// What a fighter's meshes are drawn with (the fighter kind entry's `skinSlots` and `actors`):
-/// per skin and mesh the material of each slot by variant, and per actor or prop its mesh and materials.
+/// What a fighter's meshes are drawn with (the fighter kind entry's `looks`, `skinSlots` and `actors`): per skin its
+/// meshes (body, sub-meshes, props), per skin and mesh the material of each slot by variant, and per actor or prop its
+/// mesh and materials.
 pub struct FighterDraws {
+    looks: Map<LookMeshes>,
     skin_slots: serde_json::Value,
     actors: serde_json::Value,
     materials: std::sync::Arc<mvs_store::Pack>,
@@ -566,7 +585,13 @@ impl FighterDraws {
             .to_owned();
         let v: serde_json::Value = serde_json::from_slice(&pack.bytes(&path)?)
             .map_err(|e| Error::Format { what: path.clone(), why: e.to_string() })?;
+        let looks = match v.get("looks") {
+            Some(l) => serde_json::from_value(l.clone())
+                .map_err(|e| Error::Format { what: format!("{path} looks"), why: e.to_string() })?,
+            None => Map::new(),
+        };
         Ok(FighterDraws {
+            looks,
             skin_slots: v.get("skinSlots").cloned().unwrap_or_default(),
             actors: v.get("actors").cloned().unwrap_or_default(),
             materials,
@@ -575,7 +600,12 @@ impl FighterDraws {
 
     /// An actors table alone (the items entry's draws: crate::items), no skin sets; `materials` the material kind's.
     pub(crate) fn of_actors(actors: serde_json::Value, materials: std::sync::Arc<mvs_store::Pack>) -> FighterDraws {
-        FighterDraws { skin_slots: serde_json::Value::Null, actors, materials }
+        FighterDraws { looks: Map::new(), skin_slots: serde_json::Value::Null, actors, materials }
+    }
+
+    /// The meshes of skin `name` (a SkinData asset name the picker offers).
+    pub fn look(&self, name: &str) -> Option<&LookMeshes> {
+        self.looks.get(name)
     }
 
     /// K2_GetScalarParameterValue of an unset instance: the material's own value of scalar `name` (None: the material

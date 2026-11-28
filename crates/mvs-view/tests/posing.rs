@@ -38,7 +38,8 @@ fn shaggy_world(store: &mvs_store::Store) -> World {
 
 fn body_and_clips(store: &mvs_store::Store, w: &World) -> (MeshInfo, Clips) {
     let cd = &w.data.chars["shaggy"];
-    let skin = skins::skin_of(&cd.fighter, None).expect("the default skin");
+    let skin = skins::skin_of(&cd.fighter, &skins::FighterDraws::load(store, "shaggy").expect("the draws"), None)
+        .expect("the default skin");
     let body = MeshInfo::load(store, &skin.mesh).expect("the main mesh");
     let clips =
         Clips::load(store, cd.fighter.paths.clips.iter().map(|(k, v)| (k.as_str(), v.as_str()))).expect("clips");
@@ -124,7 +125,8 @@ fn shaggys_sections_are_his_slots() {
     let Some(store) = store() else { return };
     let w = shaggy_world(&store);
     let cd = &w.data.chars["shaggy"];
-    let skin = skins::skin_of(&cd.fighter, None).unwrap();
+    let skin =
+        skins::skin_of(&cd.fighter, &skins::FighterDraws::load(&store, "shaggy").expect("the draws"), None).unwrap();
     let paths = std::iter::once(skin.mesh.clone()).chain(skin.parts.iter().filter_map(|p| p.path.clone()));
     for p in paths {
         let m = MeshInfo::load(&store, &p).unwrap();

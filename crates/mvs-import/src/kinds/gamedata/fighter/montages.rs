@@ -276,7 +276,7 @@ fn class_defaults_of(b: &MontageBind<'_>, cls: &str) -> Result<Props, KindError>
 }
 
 /// The inner object a notify reference names (`<pkg>.<export>:<chain>`), in `owner`.
-fn inner_of<'a>(owner: &ObjView<'a>, r: &str) -> Result<Option<ObjView<'a>>, KindError> {
+pub(super) fn inner_of<'a>(owner: &ObjView<'a>, r: &str) -> Result<Option<ObjView<'a>>, KindError> {
     let Some(at) = r.find(':') else { return Ok(None) };
     owner.inner_named(&r[at + 1..])
 }

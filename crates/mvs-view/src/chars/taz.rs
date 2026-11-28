@@ -527,8 +527,8 @@ fn pawn_props(host: &ActorHost<'_>, w: &World, f: FighterId) -> Vec<Box<dyn Pawn
     let d = &w.char_data(f).fighter;
     let pick =
         usize::try_from(w.fighter(f).id).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
-    let skin = crate::skins::skin_of(d, pick).ok();
     let draws = host.draws_of(w, f);
+    let skin = draws.and_then(|dr| crate::skins::skin_of(d, dr, pick).ok());
     let mut out: Vec<Box<dyn PawnActor>> = Vec::new();
     for (name, tag) in PROPS {
         let c = d.components.pawn.get(name);

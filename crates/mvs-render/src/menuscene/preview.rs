@@ -1843,6 +1843,26 @@ mod tests {
         }
     }
 
+    /// Stripe C023B_S03's HomescreenIdle (C023B_Emote_Combat_CharacterSelect_Montage): its SubMeshSpawn at 3.18 s puts
+    /// on the grenade, an actor row of the fighter kind made from the notify's mesh, and it draws.
+    #[test]
+    fn homescreen_idle_puts_on_the_skins_grenade() {
+        let Some(store) = dev_store() else { return };
+        let entry = preview_asset(&store, "stripe", "C023B_S03").unwrap();
+        let m = entry.homescreen_idle.expect("C023B_S03's HomescreenIdle");
+        let list = m.notifies.as_deref().unwrap_or(&[]);
+        let mut view = PreviewView::new(&store, "stripe", "C023B_S03").unwrap();
+        let before = drawn(&mut view).len();
+        let mut on = MontageMeshes::default();
+        let (mut active, mut fx) = (Vec::new(), Vec::new());
+        let mut meshes = Meshes { on: &mut on, store: &store, left: false };
+        notifies(&mut active, &mut view, list, &[[0.0, 3.25]], &mut fx, Some(&mut meshes));
+        assert!(on.meshes().contains(&"C023B_Grenade_SkelMesh"), "{:?}", on.meshes());
+        on.advance(0.05);
+        on.pose(&mut view);
+        assert_eq!(drawn(&mut view).len(), before + on.meshes().len());
+    }
+
     /// Black Adam's PreviewIdle: AnimNotify_PlayVFX plays its five systems on their sockets, facing either way, and
     /// they follow the pose.
     #[test]

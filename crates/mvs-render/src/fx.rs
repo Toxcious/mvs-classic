@@ -782,7 +782,7 @@ impl Fx {
         // (a crowd run's pawns: the player's skin is set-up player 0's by its bound slot, as the view picks it)
         let player = if mvs_sim::modes::crowd::on(w) { mvs_sim::world::pawns::slot_of(w, fid) } else { id };
         let pick = usize::try_from(player).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
-        let look = skin_of(d, pick).ok();
+        let look = self.draws(w.names.str(f.ch)).and_then(|dr| skin_of(d, dr, pick).ok());
         // (skin_intro.rs mutedByIntro: what of the sim's default intro a skin's own intro does not present)
         let intro = look.as_ref().and_then(|s| IntroMute::of(d, s));
         let parts = look

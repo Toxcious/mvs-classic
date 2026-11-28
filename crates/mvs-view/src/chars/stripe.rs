@@ -73,6 +73,7 @@ use crate::anim::{Clips, HeadScaleNode, Pose};
 use crate::anim_nodes::{AnimNode, AnimNodeSkel, BoneDrivenControllerNode, ConstraintNode, CsPose, UeXf};
 use crate::curves::{CurveKey, CurveTable, rich_curve};
 use crate::frame::MeshPose;
+use crate::skins::FighterDraws;
 use crate::view::{CharView, PoseCx, PoseRules};
 
 pub(crate) const RENDER: CharRender = CharRender {
@@ -722,19 +723,24 @@ struct BombMesh {
     rs: V3,
 }
 
-/// The dropped bomb's instigator (the character whose data has the class) and that fighter's applied skin.
-fn bomb_skin(w: &World, it: &mvs_sim::actors::Item) -> Option<(FighterId, crate::skins::Skin)> {
+/// The dropped bomb's instigator: the fighter of the character whose data has the class.
+pub fn bomb_from(w: &World, it: &mvs_sim::actors::Item) -> Option<FighterId> {
     let owner = it.owner.or(it.spawner)?;
-    let from = mvs_sim::fighter::common::actor_def_owner(w, owner, it.cls);
-    let pick =
-        usize::try_from(w.fighter(from).id).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
-    Some((from, crate::skins::skin_of(&w.char_data(from).fighter, pick).ok()?))
+    Some(mvs_sim::fighter::common::actor_def_owner(w, owner, it.cls))
 }
 
-/// Whether the dropped bomb item `it` is drawn (bombMesh): its instigator's applied skin has a Bomb entry. Its
-/// TimerEffect (the effects') is made with the mesh alone.
-pub fn bomb_drawn(w: &World, it: &mvs_sim::actors::Item) -> bool {
-    bomb_skin(w, it).is_some_and(|(_, s)| s.parts.iter().any(|p| p.key.eq_ignore_ascii_case(BOMB_KEY)))
+/// The bomb's instigator's applied skin (`draws`: its character's).
+fn bomb_skin(w: &World, it: &mvs_sim::actors::Item, draws: &FighterDraws) -> Option<crate::skins::Skin> {
+    let from = bomb_from(w, it)?;
+    let pick =
+        usize::try_from(w.fighter(from).id).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
+    crate::skins::skin_of(&w.char_data(from).fighter, draws, pick).ok()
+}
+
+/// Whether the dropped bomb item `it` is drawn (bombMesh): its instigator's applied skin has a Bomb entry (`draws`:
+/// the instigator's character's, [`bomb_from`]). Its TimerEffect (the effects') is made with the mesh alone.
+pub fn bomb_drawn(w: &World, it: &mvs_sim::actors::Item, draws: &FighterDraws) -> bool {
+    bomb_skin(w, it, draws).is_some_and(|s| s.parts.iter().any(|p| p.key.eq_ignore_ascii_case(BOMB_KEY)))
 }
 
 fn bomb_mesh(host: &mut ActorHost<'_>, w: &World, a: ActorRef, cs: &ActorComponents) -> Option<Box<dyn ActorMesh>> {
@@ -742,7 +748,7 @@ fn bomb_mesh(host: &mut ActorHost<'_>, w: &World, a: ActorRef, cs: &ActorCompone
     let it = w.actors.items.get(id)?;
     let owner = it.owner.or(it.spawner)?;
     let from = mvs_sim::fighter::common::actor_def_owner(w, owner, it.cls);
-    let skin = bomb_skin(w, it).map(|(_, s)| s);
+    let skin = host.draws_of(w, from).and_then(|d| bomb_skin(w, it, d));
     // (the instigator's applied skin's Bomb entry)
     let part = skin.as_ref().and_then(|s| s.parts.iter().find(|p| p.key.eq_ignore_ascii_case(BOMB_KEY)));
     let c = cs.get("SkeletalMesh");

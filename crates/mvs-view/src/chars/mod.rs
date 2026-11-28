@@ -92,7 +92,7 @@ pub(crate) struct MinionView {
     /// The minion's character (its data, clips and draws).
     pub(crate) key: &'static str,
     /// The skin it is drawn with, from its data.
-    pub(crate) skin: fn(&mvs_data::fighter::FighterData) -> crate::Result<Skin>,
+    pub(crate) skin: fn(&mvs_data::fighter::FighterData, &crate::skins::FighterDraws) -> crate::Result<Skin>,
     /// The mesh component's scale; None: its data's.
     pub(crate) mesh_scale: Option<f64>,
     /// The creator's local Team (0.6) draws the skin's Local set (the car's SelectMaterialColor on IsLocalOnline);

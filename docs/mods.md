@@ -24,9 +24,11 @@ time; **Apply now** does it at once). If an apply fails, the launcher says why a
   the data tables a match reads, collision) are left out; the page lists them as ignored, and the mod's looks still
   work.
 - A fighter's character data and skin data give their looks only: the fighter's and the skin's names, the franchise
-  and bio, the colours, the portraits and icons, and the skin's materials. The rest stays as the beta had it: the
-  list of skins and its order, unlocks, ids and everything a match reads. A skin's mesh only changes when the mod
-  replaces the beta's own mesh file; a mesh at a new path is not drawn yet.
+  and bio, the colours, the portraits and icons, and the skin's meshes and materials (a mesh at a new path too, and
+  a sub-mesh only the mod's skin lists). The rest stays as the beta had it: the list of skins and its order, unlocks,
+  ids and everything a match reads.
+- A sub-mesh only the mod's skin lists shows only when its name is one of the fighter's own model parts. A part the
+  beta keeps hidden until a move uses it (a weapon, a prop) starts hidden for the mod too. Any other name never shows.
 - A name a mod gives shows as the mod wrote it.
 - Data tables only the menus read are taken whole: the loading-screen tips, the button icons, the menu colours, the
   class icons and names, the shop's tiles, the Glossary and each fighter's Move List.

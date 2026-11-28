@@ -1,6 +1,6 @@
 //! The `fighter` kind: per key of the port's fighters (`fighter_port::FIGHTER_PORT`), the materials its skins and
 //! actors draw, and the BlendSpacePlayer nodes its drawing runs:
-//! `{key, bindVersion, objectVersion, textVersion, culture, skinSlots, actors, blendSpaces}`, JSON.
+//! `{key, bindVersion, objectVersion, textVersion, culture, looks, skinSlots, actors, blendSpaces}`, JSON.
 //!
 //! The entry holds the draws alone: the key's fighter data and skin audio (`data`, `skinAudio`) are read from the
 //! gamedata kind; `compare` leaves the two keys out of an earlier entry.
@@ -13,6 +13,8 @@
 
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
+
+use mvs_data::fighter::LookMeshes;
 
 use self::draws::{Actor, Draws, SkinMesh, bind_fighter_draws};
 use crate::fighter_port::{CHARACTER_DATA, FIGHTER_PORT, blend_spaces, fighter_port};
@@ -73,8 +75,9 @@ pub fn items() -> Vec<Item> {
     FIGHTER_PORT.iter().map(|(k, _)| Item::new(exported(&fighter_entry_path(k)))).collect()
 }
 
-/// An entry as written: `{key, bindVersion, objectVersion, textVersion, culture, skinSlots, actors, blendSpaces}` (an
-/// earlier entry has no `blendSpaces` and also holds `data` and `skinAudio`, between `culture` and `skinSlots`).
+/// An entry as written: `{key, bindVersion, objectVersion, textVersion, culture, looks, skinSlots, actors,
+/// blendSpaces}` (an earlier entry has no `blendSpaces` and also holds `data` and `skinAudio`, between `culture` and
+/// `skinSlots`).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
@@ -83,6 +86,8 @@ struct Entry {
     object_version: u32,
     text_version: u64,
     culture: &'static str,
+    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    looks: IndexMap<String, LookMeshes>,
     #[serde(skip_serializing_if = "Option::is_none")]
     skin_slots: Option<IndexMap<String, IndexMap<String, SkinMesh>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -118,13 +123,15 @@ impl Kind for Fighter {
         let port =
             fighter_port(key).ok_or_else(|| KindError::NotFound(format!("fighter {key}: not in the port table")))?;
         let character_data = CHARACTER_DATA.iter().find(|(k, _)| *k == key).map(|(_, p)| *p).or(port.character_data);
-        let Draws { skin_slots, actors } = bind_fighter_draws(cx, key, port, character_data, &chars.get(key)?.fighter)?;
+        let Draws { looks, skin_slots, actors } =
+            bind_fighter_draws(cx, key, port, character_data, &chars.get(key)?.fighter)?;
         let entry = Entry {
             key,
             bind_version: FIGHTER_BIND_VERSION,
             object_version: OBJECT_KIND_VERSION,
             text_version: TEXT_KIND_VERSION,
             culture: GAME_CULTURE,
+            looks,
             skin_slots,
             actors,
             blend_spaces: bind_blend_space_players(cx, blend_spaces(key))?,

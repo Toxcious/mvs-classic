@@ -1,8 +1,9 @@
 //! The look fields of a mod's SkinData and CharacterData. Those packages stay the beta's in the pak set the look kinds
 //! read, so the skin list and its order, the ids, unlocks, tags, montages and every field gamedata reads are the
-//! beta's; the overlay lays the mod's look fields (the names a player reads, the materials, portraits and colours) over
-//! the beta's object as the package cache reads it. Every reader of the look kinds gets that one object and knows
-//! nothing of mods.
+//! beta's; the overlay lays the mod's look fields (the names a player reads, the meshes, materials, portraits and
+//! colours) over the beta's object as the package cache reads it. Every reader of the look kinds gets that one object
+//! and knows nothing of mods. Gamedata never reads a mod (it is the sim's), so its reads of a skin's MeshOverride and
+//! SubMeshes (the default skin's tags, the polymorph mesh) stay the beta's.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -21,15 +22,16 @@ use crate::json::props_json;
 pub enum Take {
     /// The mod's value whole.
     Whole,
-    /// A SkinData `SubMeshes` map: the beta's keys, their order and every member but `Materials`, which is the mod's
-    /// where the mod has the key.
-    SubMeshMaterials,
+    /// A SkinData `SubMeshes` map: the beta's keys in their order, each with `Mesh` and `Materials` the mod's where
+    /// the mod has the key and its other members the beta's, then the keys only the mod has, the mod's entries whole.
+    SubMeshLooks,
 }
 
 /// What a player sees a field change as, on the Mods page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Names,
+    Model,
     Materials,
     Portrait,
     Colours,
@@ -38,15 +40,14 @@ pub enum Part {
 /// A class's look fields: (field, how it is taken, what it is).
 pub type LookFields = &'static [(&'static str, Take, Part)];
 
-/// SkinData's fields only the look kinds read: the fighter kind's materials (`Materials`, each sub-mesh's
-/// `Materials`), the ui and cosmetics kinds' name, icons and portraits.
-// Deviation: MeshOverride and SubMeshes' Mesh stay the beta's, so a mod's new mesh path is not drawn: the game draws
-// a skin's meshes at the paths gamedata's FighterData skin look names (mvs-view `skins::skin_of`), and gamedata is
-// always the beta's. A mod that replaces the mesh at the beta's own path draws.
+/// SkinData's look fields: the fighter kind's meshes and materials (`MeshOverride`, `Materials`, each sub-mesh's
+/// `Mesh` and `Materials`: the entry's `looks` and `skinSlots`), the ui and cosmetics kinds' name, icons and
+/// portraits.
 pub const SKIN_LOOKS: LookFields = &[
     ("DisplayName", Take::Whole, Part::Names),
+    ("MeshOverride", Take::Whole, Part::Model),
     ("Materials", Take::Whole, Part::Materials),
-    ("SubMeshes", Take::SubMeshMaterials, Part::Materials),
+    ("SubMeshes", Take::SubMeshLooks, Part::Materials),
     ("VariantIconMaterial", Take::Whole, Part::Portrait),
     ("VariantLocalPlayPortraitMaterial", Take::Whole, Part::Portrait),
     ("VariantUnlockedPortraitMaterial", Take::Whole, Part::Portrait),
@@ -185,31 +186,38 @@ fn key_of(v: &Value) -> Option<&str> {
     }
 }
 
-/// The beta's `SubMeshes` with each entry's `Materials` the mod's where the mod's map has the same key.
-// Deviation: a sub-mesh entry only the mod's map has is dropped, where the build would draw it: the sub-mesh list
-// belongs with the mesh paths, which stay the beta's (SKIN_LOOKS).
-fn sub_mesh_materials(beta: &Value, mods: &Value) -> Value {
+/// The beta's `SubMeshes` with each entry's `Mesh` and `Materials` the mod's where the mod's map has the same key
+/// (in any case), then the mod's entries of the keys the beta's lacks (ApplySubMeshes visits the skin's own keys: one
+/// whose tag names a pawn component sets that component's mesh, one that names none sets nothing).
+fn sub_mesh_looks(beta: &Value, mods: &Value) -> Value {
     let (Value::Map(b), Value::Map(m)) = (beta, mods) else { return beta.clone() };
-    let out = b
+    let mut out: Vec<(Value, Value)> = b
         .iter()
         .map(|(k, v)| {
             let theirs = key_of(k).and_then(|kb| {
                 m.iter().find(|(km, _)| key_of(km).is_some_and(|km| km.eq_ignore_ascii_case(kb))).map(|(_, x)| x)
             });
             let (Value::Struct(own), Some(Value::Struct(theirs))) = (v, theirs) else { return (k.clone(), v.clone()) };
-            let Some(mat) = position(theirs, "Materials").map(|i| theirs[i].clone()) else {
-                return (k.clone(), v.clone());
-            };
             let mut own = own.clone();
-            match position(&own, "Materials") {
-                Some(i) => own[i] = mat,
-                None => {
-                    own.insert("Materials".into(), mat);
+            for name in ["Mesh", "Materials"] {
+                let Some(x) = position(theirs, name).map(|i| theirs[i].clone()) else { continue };
+                match position(&own, name) {
+                    Some(i) => own[i] = x,
+                    None => {
+                        own.insert(name.into(), x);
+                    }
                 }
             }
             (k.clone(), Value::Struct(own))
         })
         .collect();
+    for (km, v) in m {
+        let known = key_of(km)
+            .is_some_and(|km| b.iter().any(|(kb, _)| key_of(kb).is_some_and(|kb| kb.eq_ignore_ascii_case(km))));
+        if !known {
+            out.push((km.clone(), v.clone()));
+        }
+    }
     Value::Map(out)
 }
 
@@ -224,10 +232,10 @@ pub fn merge(fields: LookFields, beta: &Props, mods: &Props, text: &LocresEntrie
         let own = position(&out, name).map(|i| out[i].clone());
         let v = match take {
             Take::Whole => m.clone(),
-            Take::SubMeshMaterials => match &own {
-                Some(b) => sub_mesh_materials(b, m),
-                // (no beta's map: the beta's keys are none)
-                None => continue,
+            Take::SubMeshLooks => match &own {
+                Some(b) => sub_mesh_looks(b, m),
+                // no beta's map (an empty one is left out of the file): every entry is one only the mod has
+                None => m.clone(),
             },
         };
         let v = shown_text(v, own.as_ref(), text);
@@ -453,19 +461,21 @@ mod tests {
             Value::Str(x) => x.clone(),
             v => panic!("{n}: {v:?}"),
         };
-        // gameplay and the mesh paths: the beta's
+        // gameplay: the beta's; the mesh: the mod's
         assert_eq!(str_at("Slug"), "skin_finn_default");
         assert_eq!(str_at("AudioName"), "Finn");
-        assert_eq!(str_at("MeshOverride"), "/Game/Finn/Mesh.Mesh");
+        assert_eq!(str_at("MeshOverride"), "/Game/Sonic/Mesh.Mesh");
         assert_eq!(str_at("CharacterScale"), "beta");
         // looks: the mod's; a look field the mod lacks keeps the beta's
         assert!(matches!(&m["Materials"], Value::Array(a) if matches!(&a[0], Value::Str(x) if x == "/Game/Sonic/M.M")));
         assert_eq!(str_at("VariantIconMaterial"), "/Game/Finn/Icon.Icon");
-        // sub-meshes: the beta's keys and meshes, the mod's materials
+        // sub-meshes: the beta's keys with the mod's meshes and materials, then the key only the mod has
         let Value::Map(subs) = &m["SubMeshes"] else { panic!() };
-        assert_eq!(subs.len(), 1);
+        assert_eq!(subs.len(), 2);
+        assert!(matches!(&subs[0].0, Value::Str(x) if x == "SwordMesh"));
+        assert!(matches!(&subs[1].0, Value::Str(x) if x == "Extra"));
         let Value::Struct(sw) = &subs[0].1 else { panic!() };
-        assert!(matches!(&sw["Mesh"], Value::Str(x) if x == "/Game/Finn/Sword"));
+        assert!(matches!(&sw["Mesh"], Value::Str(x) if x == "/Game/Sonic/Sword"));
         assert!(
             matches!(&sw["Materials"], Value::Array(a) if matches!(&a[0], Value::Str(x) if x == "/Game/Sonic/SwordM"))
         );
@@ -474,6 +484,20 @@ mod tests {
         assert!(matches!(&m["DisplayName"], Value::Text(TextValue::Invariant { source: Some(x) }) if x == "Sonic"));
         // the beta's order of properties
         assert_eq!(m.keys().collect::<Vec<_>>(), beta.keys().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_skin_without_the_betas_sub_meshes_takes_the_mods_whole() {
+        // UE leaves an empty map out of the file: the beta's skin has no SubMeshes property
+        let beta = props(&[("Slug", s("skin_superman_s01")), ("MeshOverride", s("/Game/Superman/S01.S01"))]);
+        let mods = props(&[("SubMeshes", Value::Map(vec![(s("Cape"), sub("/Game/Mod/Cape", "/Game/Mod/CapeM"))]))]);
+        let m = merge(SKIN_LOOKS, &beta, &mods, &LocresEntries::new());
+        let Value::Map(subs) = &m["SubMeshes"] else { panic!("{m:?}") };
+        assert_eq!(subs.len(), 1);
+        assert!(matches!(&subs[0].0, Value::Str(x) if x == "Cape"));
+        let Value::Struct(cape) = &subs[0].1 else { panic!() };
+        assert!(matches!(&cape["Mesh"], Value::Str(x) if x == "/Game/Mod/Cape"));
+        assert!(matches!(&cape["Tags"], Value::Str(x) if x == "T"));
     }
 
     #[test]

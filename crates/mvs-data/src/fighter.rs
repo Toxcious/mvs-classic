@@ -568,17 +568,26 @@ pub struct PropMesh {
     pub socket: String,
 }
 
+/// A skin's meshes as the fighter kind's entry holds them (`looks`, by SkinData asset name; what the views draw, so a
+/// mod's skin gives its own): the main mesh by name and object path, the skeletal SubMeshes on the body's skeleton
+/// and those on another (`propMeshes`, written only when there are any), each with its object path.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LookMeshes {
+    pub mesh: String,
+    pub mesh_path: String,
+    pub sub_meshes: Vec<SubMesh>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prop_meshes: Option<Vec<PropMesh>>,
+}
+
+/// A skin's look as the gamedata kind holds it: its name, slug, montages, scales, lighting and audio (its meshes are
+/// the fighter kind's, [`LookMeshes`]).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SkinLook {
     pub name: String,
     pub slug: String,
-    pub mesh: String,
-    pub sub_meshes: Vec<SubMesh>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mesh_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prop_meshes: Option<Vec<PropMesh>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intro_montage: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

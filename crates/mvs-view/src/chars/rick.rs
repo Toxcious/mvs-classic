@@ -631,8 +631,9 @@ fn pawn_props(host: &ActorHost<'_>, w: &World, f: FighterId) -> Vec<Box<dyn Pawn
     let d = &w.char_data(f).fighter;
     let pick =
         usize::try_from(w.fighter(f).id).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
-    let skin = crate::skins::skin_of(d, pick).ok();
-    let default = crate::skins::skin_of(d, None).ok().map(|s| s.name.clone());
+    let dr = host.draws_of(w, f);
+    let skin = dr.and_then(|dr| crate::skins::skin_of(d, dr, pick).ok());
+    let default = dr.and_then(|dr| crate::skins::skin_of(d, dr, None).ok()).map(|s| s.name.clone());
     let own_skin = skin.as_ref().map(|s| s.name.clone()).filter(|s| Some(s) != default.as_ref());
     let mut out: Vec<Box<dyn PawnActor>> = Vec::new();
     for c in d.components.pawn.values() {

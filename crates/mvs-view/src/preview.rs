@@ -101,7 +101,7 @@ impl PreviewView {
         let mut clips = Clips::load(store, list)?;
         let draws = FighterDraws::shared(store, key)?;
         let pick = (!skin.is_empty()).then_some(skin);
-        let sk = skins::skin_of(&cd.fighter, pick)?;
+        let sk = skins::skin_of(&cd.fighter, &draws, pick)?;
         let body_info = MeshInfo::shared(store, &sk.mesh)?;
         let mut part_infos = Vec::new();
         for p in &sk.parts {

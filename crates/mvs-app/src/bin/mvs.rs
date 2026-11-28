@@ -28,6 +28,7 @@
 //!                        last hit to `<out>/play.png` and leaves)
 //!   [--swim-test <key>[,<key>]]   (dev: a Flood match of these fighters with scripted inputs, to picture the swim pose)
 //!   [--fighters <key>[,..]]   (dev: the command line's match's fighters, player by player, the last for the rest)
+//!   [--skins <SkinData name>[,..]]   (dev: the command line's match's skins, as --fighters; "-" the default)
 //!   [--weather <pick>]   (dev: with `--play` too: every match, a replay's too, takes this weather pick:
 //!   <time>+<sky> (time default, day, sunset, night or random; sky default, clear, rain, thunder, snow or random),
 //!   or one part alone (`night`, `snow`); the time may also be the secret `rave`)
@@ -86,7 +87,7 @@ mvs --play --store <dir> [--data <dir>] [--size 1920x1080] [--full-screen] [--ad
 mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter <text>] [--seed <n>] [--no-ui] \
 [--replay <trace match> [--trace-out <file>]] [--play-replay <file>] [--real-pace] [--shot <tick>[,..]] [--out <dir>] [--throttle <rate>] \
 [--bench <secs>] [--stage <key>] [--stage-layout <file>] [--bots <level>] [--shot-results <secs>] [--no-audio] [--input-script <jsonl>] [--menu-tape <out>] [--shot-frames <frame>[,..]] \
-[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--gauntlet <fighter>] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--ko-cam [--ko-cam-shot <tick>]] [--play-of-match [--play-shot <tick>]] [--spectate-test] [--fighters <key>[,..]] [--weather <pick>] [--rave-tier high|low] [--hazards]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
+[--live-loads] [--audio-tape <file>] [--waves endless|100 [--character <key>] [--waves-bot <level>]] [--gauntlet <fighter>] [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]] [--free-cam [<yaw>,<pitch>,<zoom>]] [--test-3d] [--ko-cam [--ko-cam-shot <tick>]] [--play-of-match [--play-shot <tick>]] [--spectate-test] [--fighters <key>[,..]] [--skins <SkinData name>[,..]] [--weather <pick>] [--rave-tier high|low] [--hazards]\n[--relay <addr> (--host | --join <lobby>) [--key <file>] [--feed <trace match>]]\n\
 [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>] \
 [--online-desync-at <tick>] [--feed <trace match>]]
 \n[--queue-fake [--queue-bots <s>] [--queue-start <s>] [--queue-vote-no] [--queue-path <pm.path json>]]\n\
@@ -188,6 +189,9 @@ struct Args {
     /// (dev) `--fighters <key>[,..]`: the command line's match's fighters, player by player (the last one for the
     /// players past the list): a picture of any fighter, a mod's say.
     fighters: Option<Vec<String>>,
+    /// (dev) `--skins <SkinData name>[,..]`: the command line's match's skins, player by player as `--fighters` ("-"
+    /// the default skin): a picture of a skin's podium, say.
+    skins: Option<Vec<String>>,
     /// (the port's own, dev) `--weather <pick>`: every match of the run takes this weather pick.
     weather: Option<mvs_protocol::weather::Weather>,
     /// (the port's own, dev) `--rave-tier high|low`: a Rave match keeps this tier.
@@ -321,6 +325,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         backdrops: Vec::new(),
         swim_test: None,
         fighters: None,
+        skins: None,
         weather: None,
         rave_tier: None,
     };
@@ -416,6 +421,9 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                     return Err(format!("--fighters: {k} is not a roster key"));
                 }
                 a.fighters = Some(keys);
+            }
+            "--skins" => {
+                a.skins = Some(it.next().ok_or("--skins: no value")?.split(',').map(str::to_owned).collect());
             }
             "--bots" => {
                 let v = it.next().ok_or("--bots: no value")?;
@@ -861,6 +869,12 @@ fn run(a: Args) -> mvs_app::Result<()> {
                     if let Some(keys) = &a.fighters {
                         for (k, p) in start.setup.players.iter_mut().enumerate() {
                             p.character = Some(keys[k.min(keys.len() - 1)].clone());
+                        }
+                    }
+                    if let Some(skins) = &a.skins {
+                        for (k, p) in start.setup.players.iter_mut().enumerate() {
+                            let s = &skins[k.min(skins.len() - 1)];
+                            p.skin = (s != "-").then(|| s.clone());
                         }
                     }
                     if a.hazards {

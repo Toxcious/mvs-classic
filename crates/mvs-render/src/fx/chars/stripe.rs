@@ -485,7 +485,10 @@ impl Stripe {
             let at = att([0.0, -p.x, p.y], &p.rot, Some([ts * p.scale; 3]));
             let h = *self.bombs.entry(it.seq).or_insert_with(|| {
                 // (made with the bomb's mesh: no mesh, no TimerEffect)
-                if !mvs_view::stripe::bomb_drawn(w, it) || comp(w, a, it.cls, "SkeletalMesh").is_none() {
+                let drawn = mvs_view::stripe::bomb_from(w, it)
+                    .and_then(|from| fx.draws(w.names.str(w.fighter(from).ch)))
+                    .is_some_and(|d| mvs_view::stripe::bomb_drawn(w, it, d));
+                if !drawn || comp(w, a, it.cls, "SkeletalMesh").is_none() {
                     return None;
                 }
                 let t = template(tc)?;

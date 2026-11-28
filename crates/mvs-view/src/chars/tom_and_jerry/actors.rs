@@ -223,7 +223,7 @@ fn skel_view(
 ) -> Option<SkinnedActor> {
     let d = host.draws_of(w, from)?;
     if let Some(key) = sub
-        && let Ok(skin) = crate::skins::skin_of(&w.char_data(from).fighter, skin_pick(w, from))
+        && let Ok(skin) = crate::skins::skin_of(&w.char_data(from).fighter, d, skin_pick(w, from))
         && let Some(p) = skin.parts.iter().find(|p| p.key.eq_ignore_ascii_case(key))
     {
         let info = p.path.as_deref().and_then(|x| host.mesh(x))?;

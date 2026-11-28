@@ -32,10 +32,12 @@ impl ViewPoser {
             for k in cast {
                 let Some(cd) = w.data.chars.get(k.as_str()) else { continue };
                 let mut skins = Vec::new();
-                skins.extend(skins::skin_of(&cd.fighter, None).ok().map(|s| (k.as_str(), s)));
+                if let Some(dr) = self.draws.get(k.as_str()) {
+                    skins.extend(skins::skin_of(&cd.fighter, dr, None).ok().map(|s| (k.as_str(), s)));
+                }
                 for m in render_of(k).minions {
-                    let Some(md) = w.data.chars.get(m.key) else { continue };
-                    skins.extend((m.skin)(&md.fighter).ok().map(|s| (m.key, s)));
+                    let (Some(md), Some(dr)) = (w.data.chars.get(m.key), self.draws.get(m.key)) else { continue };
+                    skins.extend((m.skin)(&md.fighter, dr).ok().map(|s| (m.key, s)));
                 }
                 for (key, sk) in skins {
                     if !self.recs.iter().any(|r| r.key == key && r.skin.name == sk.name) {
@@ -104,7 +106,7 @@ impl ViewPoser {
         let Some(d) = self.draws.get(key) else { return };
         let Some(cd) = w.data.chars.get(key) else { return };
         let fd = &cd.fighter;
-        let look = fd.skins.as_ref().and_then(|m| m.get(&sk.name));
+        let look = fd.skins.as_ref().and_then(|m| m.get(&sk.name)).and(d.look(&sk.name));
         let props = look.map_or(fd.skin.prop_meshes.as_ref(), |l| l.prop_meshes.as_ref());
         let path_of = |key: &str| -> Option<String> {
             if key.is_empty() {

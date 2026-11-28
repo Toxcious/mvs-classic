@@ -422,7 +422,8 @@ impl ActorHost<'_> {
             .ok()
             .and_then(|i| w.setup.players.get(i))
             .and_then(|pl| pl.skin.as_deref());
-        crate::skins::skin_of(&w.char_data(f).fighter, pick).is_ok_and(|s| s.name == w.char_data(f).fighter.skin.name)
+        let fd = &w.char_data(f).fighter;
+        self.draws_of(w, f).is_some_and(|dr| crate::skins::skin_of(fd, dr, pick).is_ok_and(|s| s.name == fd.skin.name))
     }
 
     /// `skinStatic` for fighter `f`'s skin over a pawn component's properties `p`: the skin's static
@@ -436,8 +437,8 @@ impl ActorHost<'_> {
             .ok()
             .and_then(|i| w.setup.players.get(i))
             .and_then(|pl| pl.skin.as_deref());
-        let skin = crate::skins::skin_of(d, pick).ok()?;
         let draws = self.draws_of(w, f)?;
+        let skin = crate::skins::skin_of(d, draws, pick).ok()?;
         if let Some(tags) = p.get("ComponentTags").and_then(Value::as_arr) {
             for t in tags.iter().filter_map(Value::as_str) {
                 if let Some(k) = draws.actor_key(&format!("{}.{t}", skin.name)) {
@@ -821,14 +822,13 @@ fn typed_world_actors(w: &World) -> impl Iterator<Item = (ActorRef, Name)> + '_ 
     w.actors.ships.iter().filter(|(_, s)| !s.dead && has_mesh_rule(w, s.cls)).map(|(id, s)| (ActorRef::Ship(id), s.cls))
 }
 
-/// The default skin's sub-meshes (key, mesh name) of the character whose data has class `cls` of a projectile's owner.
+/// The default skin's sub-meshes (key, mesh name) of the character whose data has class `cls` of a projectile's owner:
+/// the beta's (gamedata's), which the class's components name; the part a key draws is the applied look's, which a
+/// mod may change.
 fn skin_sub_meshes(w: &World, owner: Option<FighterId>, cls: Name) -> Vec<(String, String)> {
     let Some(o) = owner else { return Vec::new() };
     let from = mvs_sim::fighter::common::actor_def_owner(w, o, cls);
-    match crate::skins::skin_of(&w.char_data(from).fighter, None) {
-        Ok(s) => s.parts.into_iter().map(|p| (p.key, p.mesh)).collect(),
-        Err(_) => Vec::new(),
-    }
+    w.char_data(from).fighter.skin.sub_meshes.iter().map(|m| (m.key.clone(), m.mesh.clone())).collect()
 }
 
 impl ActorViews {
@@ -909,7 +909,7 @@ impl ActorViews {
             .ok()
             .and_then(|i| w.setup.players.get(i))
             .and_then(|p| p.skin.as_deref());
-        let skin = crate::skins::skin_of(fd, pick).ok();
+        let skin = host.draws_of(w, from).and_then(|dr| crate::skins::skin_of(fd, dr, pick).ok());
         let part = sub_mesh.as_ref().and_then(|k| skin.as_ref()?.parts.iter().find(|p| p.key.eq_ignore_ascii_case(k)));
         let (Some(skin), Some(part)) = (skin.as_ref(), part) else {
             warn_once(&mut self.undrawn, format!("{name}: actor mesh {mesh} is not a skin sub-mesh"));

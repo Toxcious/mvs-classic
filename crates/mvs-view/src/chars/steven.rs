@@ -782,7 +782,7 @@ fn mesh_path(d: &FighterData, name: &str) -> crate::Result<String> {
 }
 
 /// The Watermelon's look: its main mesh and the Mouth component (shown, no sim tag) with the Mouth1 materials.
-fn watermelon_skin(d: &FighterData) -> crate::Result<Skin> {
+fn watermelon_skin(d: &FighterData, _: &crate::skins::FighterDraws) -> crate::Result<Skin> {
     let mouth = mesh_path(d, MOUTH_MESH)?;
     Ok(Skin {
         name: WATERMELON_SKIN.to_owned(),

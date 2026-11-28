@@ -806,9 +806,11 @@ impl ViewPoser {
         // the enemies' slot has none, so they take the default skin)
         let player = if mvs_sim::modes::crowd::on(w) { mvs_sim::world::pawns::slot_of(w, f) } else { fi.id };
         let pick = usize::try_from(player).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
+        self.load_draws(store, &key)?;
+        let draws = self.draws[&key].clone();
         let skin = match minion {
-            Some(m) => (m.skin)(&cd.fighter)?,
-            None => skins::skin_of(&cd.fighter, pick)?,
+            Some(m) => (m.skin)(&cd.fighter, &draws)?,
+            None => skins::skin_of(&cd.fighter, &draws, pick)?,
         };
         // Unverified: a pawn bound to no slot takes the second player's colours (an opponent's), the first's without
         // one.
@@ -844,7 +846,7 @@ impl ViewPoser {
         });
         rec.heart = rec.heart_state(&self.draws[&key], &cd.fighter, &key);
         // (the load's fighters whose skin has an intro of its own: skin_intro.rs; a minion's view, returned above, has none)
-        rec.intro = SkinIntro::new(w, &cd.fighter, &rec.skin);
+        rec.intro = SkinIntro::new(w, &cd.fighter, &self.draws[&key], &rec.skin);
         if rec.intro.is_some() {
             rec.intro_vis = vec![-1; rec.skin.parts.len()];
         }
@@ -1040,7 +1042,9 @@ impl ViewPoser {
     /// the default skin.
     fn load_skin_props(&mut self, store: &mvs_store::Store, cd: &mvs_data::CharData, skin: &str) -> Result<()> {
         let fd = &cd.fighter;
-        let look = fd.skins.as_ref().and_then(|m| m.get(skin));
+        self.load_draws(store, &cd.key)?;
+        let draws = self.draws[&cd.key].clone();
+        let look = fd.skins.as_ref().and_then(|m| m.get(skin)).and(draws.look(skin));
         let props = look.map_or(fd.skin.prop_meshes.as_deref(), |l| l.prop_meshes.as_deref()).unwrap_or(&[]);
         for p in props {
             let Some(path) = p.path.as_ref().or_else(|| fd.paths.meshes.get(&p.mesh)) else {

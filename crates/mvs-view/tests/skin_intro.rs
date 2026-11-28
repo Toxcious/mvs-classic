@@ -28,8 +28,9 @@ fn the_skins_with_an_intro_of_their_own() {
         let Ok(data) = GameData::load(&store, &[key], "trainingroomsmall") else { continue };
         let Some(cd) = data.chars.get(*key) else { continue };
         let d = &cd.fighter;
+        let draws = skins::FighterDraws::load(&store, key).expect("the draws");
         for name in d.skins.iter().flat_map(|m| m.keys()) {
-            let skin = skins::skin_of(d, Some(name)).expect("the skin");
+            let skin = skins::skin_of(d, &draws, Some(name)).expect("the skin");
             if IntroMute::of(d, &skin).is_some() {
                 let own = skin.intro.as_deref().unwrap_or("");
                 let look = d.skins.as_ref().and_then(|m| m.get(name));

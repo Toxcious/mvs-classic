@@ -550,7 +550,7 @@ fn box_view(host: &mut ActorHost<'_>, w: &World, a: ActorRef, cs: &ActorComponen
     let d = host.draws.get(&ch)?;
     let (path, _) = d.actor(mesh, None)?;
     // (the skin's prop mesh entry of that key is what the material sets are built from)
-    let skin = crate::skins::skin_of(&w.data.chars[&ch].fighter, pick).ok()?;
+    let skin = crate::skins::skin_of(&w.data.chars[&ch].fighter, d, pick).ok()?;
     let variant = host.colour(w, x.owner).variant;
     let keys = d.set(&skin.name, JACK_KEY, variant).ok()?;
     let info = host.mesh(&path)?;

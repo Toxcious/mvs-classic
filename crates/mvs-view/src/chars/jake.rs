@@ -972,23 +972,24 @@ fn ticks_since(last: Option<i32>, tick: i32) -> i32 {
 
 /// What the owner's skin draws an actor's meshes with: the fighter whose data has the class, its skin, the skin
 /// pick's variant.
-struct Look<'w> {
+struct Look {
     from: FighterId,
     name: String,
-    /// The look's prop meshes (SkinLook.propMeshes; the default skin's where the look has none).
-    props: &'w [PropMesh],
+    /// The look's prop meshes (the fighter kind's look's propMeshes; the default skin's where the look has none).
+    props: Vec<PropMesh>,
     variant: Variant,
     default: bool,
 }
 
-fn look_of<'w>(host: &ActorHost<'_>, w: &'w World, owner: FighterId, cls: Name) -> Option<Look<'w>> {
+fn look_of(host: &ActorHost<'_>, w: &World, owner: FighterId, cls: Name) -> Option<Look> {
     let from = mvs_sim::fighter::common::actor_def_owner(w, owner, cls);
     let pick =
         usize::try_from(w.fighter(from).id).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
-    let fd: &'w FighterData = &w.char_data(from).fighter;
-    let skin = crate::skins::skin_of(fd, pick).ok()?;
-    let look = fd.skins.as_ref().and_then(|m| m.get(&skin.name));
-    let props = look.and_then(|l| l.prop_meshes.as_deref()).or(fd.skin.prop_meshes.as_deref()).unwrap_or(&[]);
+    let fd: &FighterData = &w.char_data(from).fighter;
+    let draws = host.draws_of(w, from)?;
+    let skin = crate::skins::skin_of(fd, draws, pick).ok()?;
+    let look = draws.look(&skin.name);
+    let props = look.and_then(|l| l.prop_meshes.as_deref()).or(fd.skin.prop_meshes.as_deref()).unwrap_or(&[]).to_vec();
     // (the instigator's pick of the owner's applied skin's material sets)
     let variant = match host.colour(w, owner).variant {
         Variant::Menu => Variant::Local,
@@ -1278,7 +1279,7 @@ impl HouseMesh {
         self.mesh_index = index;
         self.last_tick = None;
         let Some(lk) = look_of(host, w, owner, cls) else { return };
-        let swaps = mesh_swaps(lk.props);
+        let swaps = mesh_swaps(&lk.props);
         let swap = usize::try_from(index).ok().and_then(|i| swaps.get(i)).copied();
         let info = swap.and_then(|s| prop_info(host, w, lk.from, s));
         let keys = swap.and_then(|s| host.draws_of(w, lk.from)?.set(&lk.name, &s.key, lk.variant).ok());

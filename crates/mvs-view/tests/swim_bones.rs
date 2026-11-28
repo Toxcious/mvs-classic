@@ -38,7 +38,9 @@ const ROSTER: [&str; 23] = [
 
 fn body(store: &Store, key: &str) -> MeshInfo {
     let data = Arc::new(GameData::load(store, &[key], "trainingroomsmall").expect("the gamedata kind loads"));
-    let skin = skins::skin_of(&data.chars[key].fighter, None).expect("the default skin");
+    let skin =
+        skins::skin_of(&data.chars[key].fighter, &skins::FighterDraws::load(store, key).expect("the draws"), None)
+            .expect("the default skin");
     MeshInfo::load(store, &skin.mesh).expect("the main mesh")
 }
 

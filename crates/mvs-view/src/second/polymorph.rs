@@ -285,7 +285,7 @@ fn build(
     let (rec, set) = if !prop {
         // (the held character of the buff's mesh in its default skin, the victim's variant and stencil; the
         // relative location and scale are the buff's)
-        let skin = skins::skin_of(&cd.fighter, None)?;
+        let skin = skins::skin_of(&cd.fighter, &*crate::skins::FighterDraws::shared(store, &key)?, None)?;
         let mut rec = p.make_rec(store, w, i, &key, skin, colour, Some(SecondKind::Polymorph))?;
         rec.view.mesh_scale = 1.0;
         rec.view.mesh_z = 0.0;

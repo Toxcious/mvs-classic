@@ -5,12 +5,14 @@
 //! subfolders; '.' the folder's own files) and of EXTRA_CLIPS, and the sequences of its skins' montages (the slot
 //! segments of each skin's Intro / Victory / DefeatMontageOverride, PreviewIdle and HomescreenIdle) that are under the
 //! folder, minus its anim_skip; a data-only key that shares its owner's folder (companion_of: velmapolice) takes only
-//! those of its own anim_dirs; then every sequence of ACTOR_CLIPS' folders. Two sequences of one name are one clip when
-//! their objects' properties are the same (the first is taken), else an error; two names that differ by case alone are
-//! an error.
+//! those of its own anim_dirs; then every sequence of ACTOR_CLIPS' folders, then the AnimSequences the sub-mesh
+//! notifies play (`sub_mesh.rs`: the Animation of AnimNotify_SubMeshSpawn / SubMeshAnimChange, wherever it is; none
+//! for a companion key). Two sequences of one name are one clip when their objects' properties are the same (the first
+//! is taken), else an error; two names that differ by case alone are an error.
 //! meshes: every SkeletalMesh and StaticMesh package under the character's folder (recursive), then ACTOR_MESHES: a
-//! name is a mesh of the folder (an error when the folder has none), a path a package of another folder. Two meshes of
-//! one name: the first in listing order (a later one of another folder is an error).
+//! name is a mesh of the folder (an error when the folder has none), a path a package of another folder; then the
+//! sub-mesh notifies' Mesh packages. Two meshes of one name: the first in listing order (a later one of another folder
+//! is an error).
 
 use std::collections::{HashMap, HashSet};
 
@@ -20,6 +22,7 @@ use mvs_data::fighter::Paths;
 
 use super::bag::{arr_of, at, str_of};
 use super::montages::{js_cmp, skipped};
+use super::sub_mesh::sub_mesh_notifies;
 use crate::fighter_port::{FighterPort, asset_name, asset_of, character_data_of, pkg_of, port_default_skin};
 use crate::kind::{Cx, KindError};
 use crate::kinds::gamedata::shape::{fail, properties};
@@ -334,18 +337,18 @@ fn taken(key: &str, port: &FighterPort, pkg: &str, skin_seqs: &HashSet<String>) 
 const SKIN_MONTAGES: [&str; 5] =
     ["IntroMontageOverride", "VictoryMontageOverride", "DefeatMontageOverride", "PreviewIdle", "HomescreenIdle"];
 
-/// The packages (lower case) of the sequences the montages of the skins `skin_names` (FighterData.skins' keys) play in
-/// their slot tracks: the default skin and the CharacterData Skins entries of those names.
-fn skin_sequences(
+/// The packages of the montages and idles (SKIN_MONTAGES) of the skins `skin_names` (FighterData.skins' keys): the
+/// default skin and the CharacterData Skins entries of those names, in that order, each once.
+pub fn skin_montages(
     cx: &Cx<'_>,
     key: &str,
     port: &FighterPort,
     character_data: Option<&str>,
     skin_names: &[String],
-) -> Result<HashSet<String>, KindError> {
-    let mut out = HashSet::new();
+) -> Result<Vec<String>, KindError> {
+    let mut montages: Vec<String> = Vec::new();
     if skin_names.is_empty() {
-        return Ok(out);
+        return Ok(montages);
     }
     let cd = character_data_of(cx, character_data)?;
     let def = port_default_skin(cx, key, port, cd.as_ref())?;
@@ -357,7 +360,6 @@ fn skin_sequences(
             by_name.entry(asset_name(p).to_lowercase()).or_insert_with(|| p.to_owned());
         }
     }
-    let mut montages: Vec<String> = Vec::new();
     for n in skin_names {
         let Some(pkg) = by_name.get(&n.to_lowercase()) else {
             return fail(format!(
@@ -374,11 +376,17 @@ fn skin_sequences(
             }
         }
     }
+    Ok(montages)
+}
+
+/// The packages (lower case) of the sequences the skins' montages `montages` (skin_montages) play in their slot tracks.
+fn skin_sequences(cx: &Cx<'_>, montages: &[String]) -> Result<HashSet<String>, KindError> {
+    let mut out = HashSet::new();
     for m in montages {
-        if !cx.exists(&m) {
+        if !cx.exists(m) {
             continue;
         }
-        let mp = properties(&cx.object(&asset_of(&m))?)?;
+        let mp = properties(&cx.object(&asset_of(m))?)?;
         for t in arr_of(mp.get("SlotAnimTracks")) {
             for seg in arr_of(at(t, "AnimTrack").and_then(|a| at(a, "AnimSegments"))) {
                 if let Some(Value::Str(r)) = at(seg, "AnimReference") {
@@ -399,7 +407,14 @@ pub fn bind_paths(
     character_data: Option<&str>,
     skin_names: &[String],
 ) -> Result<Paths, KindError> {
-    let skin_seqs = skin_sequences(cx, key, port, character_data, skin_names)?;
+    let skin_mons = skin_montages(cx, key, port, character_data, skin_names)?;
+    let skin_seqs = skin_sequences(cx, &skin_mons)?;
+    // The sub-mesh notifies' clips and meshes, wherever they are (a key that shares its owner's folder takes none, as
+    // it takes no skin sequences).
+    let notifies = match port.companion_of {
+        None => sub_mesh_notifies(cx, port, &skin_mons)?,
+        Some(_) => Vec::new(),
+    };
 
     // clips
     let mut seq_pkgs: Vec<String> = cx
@@ -410,6 +425,12 @@ pub fn bind_paths(
         .collect();
     for d in table(ACTOR_CLIPS, key) {
         seq_pkgs.extend(cx.catalog.list_packages(d, true, Some(ANIM_SEQUENCE)));
+    }
+    for a in notifies.iter().filter_map(|n| n.animation.as_deref()) {
+        let pkg = pkg_of(a);
+        if cx.exists(pkg) && cx.object(&asset_of(pkg))?.class() == ANIM_SEQUENCE {
+            seq_pkgs.push(pkg.to_owned());
+        }
     }
     let mut clip_obj: IndexMap<String, (String, String, mvs_data::Props)> = IndexMap::new();
     let mut lower: HashMap<String, String> = HashMap::new();
@@ -445,6 +466,12 @@ pub fn bind_paths(
             far.push((*m).to_owned());
         } else if !by_base.contains(&m.to_lowercase()) {
             return fail(format!("fighter paths {key}: ACTOR_MESHES names {m}, no mesh package of {}", port.folder));
+        }
+    }
+    for m in notifies.iter().filter_map(|n| n.mesh.as_deref()) {
+        let pkg = pkg_of(m);
+        if cx.exists(pkg) && !far.iter().any(|f| f.eq_ignore_ascii_case(pkg)) {
+            far.push(pkg.to_owned());
         }
     }
     let mut meshes: IndexMap<String, String> = IndexMap::new();

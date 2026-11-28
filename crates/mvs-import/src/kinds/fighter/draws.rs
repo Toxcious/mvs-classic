@@ -1,4 +1,6 @@
-//! What a fighter's meshes are drawn with (the fighter entry's `skinSlots` and `actors`): per skin and mesh the
+//! A fighter's skins' meshes and what they are drawn with (the fighter entry's `looks`, `skinSlots` and `actors`):
+//! per skin the picker offers its meshes and their object paths (gamedata `skin::look_meshes`, read from the
+//! SkinData as the views load them: a mod's skin gives its own), per skin and mesh the
 //! material of each slot by team variant, and per spawned actor or prop the materials its Blueprint sets, each a
 //! DrawRef (the skin context on a skeletal mesh, locallm on a static one).
 //!
@@ -23,6 +25,10 @@
 //!   own where the entry has none; the view picks the set as a team's SetTeamColor does), drawn by that skin's
 //!   matches. The default skin's stand where the table names them (Bugs, Rick, Taz, Velma); every pickable skin's
 //!   that no table row keys follow.
+//! - The montages' sub-mesh props (AnimNotify_SubMeshSpawn of the character's montages and sequences and of those its
+//!   skins name, `sub_mesh_notifies`), keyed by the mesh's asset name where no row of the key's has it: the mesh's own
+//!   slots, each overridden by the notify's Materials entry of that index (BaseFighter Add Montage Mesh @3965-4137,
+//!   BP_CharacterPreview AddMontageMesh @3156-3509), with its Red / Blue sets as team variants where it has any.
 //! - The pawn template's mesh components a skin keeps because its SubMeshes lack their key (Rick C020_S02's Blaster,
 //!   Iron Giant S01 / S02 / S04's scrap and junkyard car, Bugs Bunny's Brunhilde ears on every skin but S03,
 //!   Gizmo C023A_S00's FireArrowNullMesh): the mesh's own materials, no team pick, keyed by the mesh's asset name,
@@ -42,7 +48,7 @@
 // from memory of the 4.26 source).
 
 use indexmap::{IndexMap, IndexSet};
-use mvs_data::fighter::FighterData;
+use mvs_data::fighter::{FighterData, LookMeshes};
 use mvs_data::value::Value as Data;
 use mvs_uasset::value::{Props, Value};
 use serde::{Deserialize, Serialize};
@@ -50,6 +56,10 @@ use serde::{Deserialize, Serialize};
 use super::table::{ACTOR_TABLE, ActorRow, Row};
 use crate::fighter_port::{FighterPort, asset_name, asset_of, character_data_of, pkg_of, port_default_skin};
 use crate::kind::{Cx, KindError, Memo};
+use crate::kinds::gamedata::fighter::montages::export_name;
+use crate::kinds::gamedata::fighter::paths::skin_montages;
+use crate::kinds::gamedata::fighter::skin::look_meshes;
+use crate::kinds::gamedata::fighter::sub_mesh::{NotifyMaterial, SPAWN, sub_mesh_notifies};
 use crate::kinds::material::resolve::{BaseOverride, conv_string, overridden, resolve_material};
 use crate::kinds::mesh;
 use crate::objview::{field, string};
@@ -87,9 +97,11 @@ pub struct Actor {
     pub skin: Option<String>,
 }
 
-/// A fighter's draws: the entry's `skinSlots` (per skin asset name, per mesh key) and `actors`.
+/// A fighter's draws: the entry's `looks` (per skin the picker offers, by asset name), `skinSlots` (per skin asset
+/// name, per mesh key) and `actors`.
 #[derive(Debug, Default)]
 pub struct Draws {
+    pub looks: IndexMap<String, LookMeshes>,
     pub skin_slots: Option<IndexMap<String, IndexMap<String, SkinMesh>>>,
     pub actors: Option<IndexMap<String, Actor>>,
 }
@@ -340,6 +352,7 @@ pub fn bind_fighter_draws(
         }
         Ok(out)
     };
+    let looks = look_meshes(cx, key, &picks.iter().map(|p| pick_pkg(p)).collect::<Result<Vec<_>, _>>()?)?;
     let mut skin_slots: IndexMap<String, IndexMap<String, SkinMesh>> = IndexMap::new();
     let skin_pkgs: Vec<String> =
         picks.iter().map(|p| pick_pkg(p)).chain(extra.iter().map(|e| Ok((*e).to_owned()))).collect::<Result<_, _>>()?;
@@ -427,6 +440,16 @@ pub fn bind_fighter_draws(
     for skin in &picks {
         for r in skin_statics(skin)? {
             if !have(&rows, &r.cls) {
+                rows.push(r);
+            }
+        }
+    }
+    // (a key that shares its owner's folder has no montages of its own: gamedata paths.rs takes none of its notifies)
+    if port.companion_of.is_none() {
+        let skin_mons = skin_montages(cx, key, port, character_data, &picks)?;
+        // (a row of another key's of that name does not stand for this key's: Morty's Meeseeks is Rick's mesh)
+        for r in notify_rows(cx, port, &skin_mons)? {
+            if !rows.iter().any(|x| x.cls == r.cls) {
                 rows.push(r);
             }
         }
@@ -537,9 +560,55 @@ pub fn bind_fighter_draws(
         }
     }
     Ok(Draws {
+        looks,
         skin_slots: (!skin_slots.is_empty()).then_some(skin_slots),
         actors: (!actors.is_empty()).then_some(actors),
     })
+}
+
+/// The meshes of the key's AnimNotify_SubMeshSpawn notifies (`sub_mesh.rs`: its montages and sequences and its skins'
+/// montages) as actor rows keyed by the mesh's name, the notify's Mesh: BP_CharacterPreview AddMontageMesh (@3156-3509)
+/// and BaseFighter Add Montage Mesh (@3965-4137) set slot i to SelectMaterialColor(Materials[i]) over the mesh's own
+/// slots, so a notify with no Materials draws the mesh's own materials (a null slot WorldGridMaterial, as a skin's);
+/// one with Materials the entries' LocalPlayer set, Red and Blue its variants, the mesh's own past them. The first
+/// notify of a mesh gives its row.
+// Deviation: one row per mesh, so a later notify of the mesh with other Materials draws the first one's (Rick's
+// Meeseeks cheers; his hand-written row stands for them all). The build sets each notify's own.
+// Unverified: SkinMesdhOverride / SkinOverride (the mesh by the owner's AppliedSkin, AnimNotify_SubMeshSpawn
+// NotifyBegin @112-2097) are not read: the notify's own Mesh is the row. Only Rick's two Meeseeks cheer montages set
+// one (SkinMesdhOverride: C020_S03 and C020B_S00 to their Meeseeks meshes), which no view draws yet.
+fn notify_rows(cx: &Cx<'_>, port: &FighterPort, skin_mons: &[String]) -> Result<Vec<DrawRow>, KindError> {
+    let mut out: Vec<DrawRow> = Vec::new();
+    for n in sub_mesh_notifies(cx, port, skin_mons)? {
+        let Some(mesh) = n.mesh.as_deref().filter(|_| n.cls == SPAWN) else { continue };
+        // (a soft reference to a package the build lacks names nothing)
+        if !cx.exists(pkg_of(mesh)) {
+            continue;
+        }
+        let name = export_name(mesh);
+        if out.iter().any(|r| r.cls == name) {
+            continue;
+        }
+        let m = mesh_info(cx, mesh)?;
+        let own: Vec<String> = m.slots.iter().map(|x| x.clone().unwrap_or_else(|| WORLD_GRID.to_owned())).collect();
+        let set = |pick: fn(&NotifyMaterial) -> &Option<String>| -> Vec<String> {
+            own.iter()
+                .enumerate()
+                .map(|(i, o)| n.materials.get(i).and_then(|e| pick(e).clone()).unwrap_or_else(|| o.clone()))
+                .collect()
+        };
+        let variants = (!n.materials.is_empty())
+            .then(|| vec![("red".to_owned(), set(|e| &e.red)), ("blue".to_owned(), set(|e| &e.blue))]);
+        out.push(DrawRow {
+            cls: name.to_owned(),
+            mesh: mesh.to_owned(),
+            materials: set(|e| &e.local),
+            variants,
+            is_static: !m.skeletal,
+            skin: None,
+        });
+    }
+    Ok(out)
 }
 
 /// A pawn template's mesh component a skin keeps.

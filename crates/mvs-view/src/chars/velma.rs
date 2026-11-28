@@ -572,7 +572,7 @@ fn book_mesh(host: &mut ActorHost<'_>, w: &World, a: ActorRef, cs: &ActorCompone
     let from = mvs_sim::fighter::common::actor_def_owner(w, pr.owner?, pr.cls);
     let pick =
         usize::try_from(w.fighter(from).id).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
-    let skin = crate::skins::skin_of(&w.char_data(from).fighter, pick).ok()?;
+    let skin = crate::skins::skin_of(&w.char_data(from).fighter, host.draws_of(w, from)?, pick).ok()?;
     let part = skin.parts.iter().find(|p| sub_mesh.as_ref().is_some_and(|k| p.key.eq_ignore_ascii_case(k)))?;
     let info = host.mesh(part.path.as_deref()?)?;
     let keys = host.draws_of(w, from).and_then(|d| {
@@ -681,8 +681,8 @@ const POLICE_CAR: MinionView = MinionView {
 };
 
 /// The companion's own skin (VelmaAIBotPolice: a held character draws its default skin; no player picks one for it).
-fn car_skin(d: &FighterData) -> crate::Result<Skin> {
-    crate::skins::skin_of(d, None)
+fn car_skin(d: &FighterData, draws: &crate::skins::FighterDraws) -> crate::Result<Skin> {
+    crate::skins::skin_of(d, draws, None)
 }
 
 /// @3340-3649: Mesh.SetMorphTarget(Damage_Adj, v, bRemoveZeroWeight true) @3467 and DamageAmount on every material of

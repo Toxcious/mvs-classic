@@ -1,5 +1,6 @@
 //! The fighter data's skins and voices part: the default skin's VO rows and tags,
-//! its meshes, every skin's look, the taunts and the taunt slot pool.
+//! its meshes, every skin's look, the taunts and the taunt slot pool; and the meshes of a skin the views draw
+//! (`look_meshes`, the fighter kind's `looks`).
 //!
 //! The default skin: the CharacterData's Skins entry with IsDefaultSkin (Comp_Pawn_SkinManager GetDefaultSkin @465),
 //! but where the port table's default_skin names another (Iron Giant's C017_S00. Deviation: a user decision). The
@@ -8,11 +9,12 @@
 use std::collections::HashSet;
 
 use indexmap::IndexMap;
+use mvs_data::fighter::LookMeshes;
 use mvs_data::{Props, Value};
 
 use super::Bind;
 use super::bag::{arr_of, at, num, obj, s, some, str_of, truthy};
-use super::body::{BASE_FIGHTER, body_sources_of, shape};
+use super::body::{BASE_FIGHTER, body_sources, body_sources_of, shape};
 use super::montages::{MontageBind, montage_value};
 use crate::fighter_port::{asset_name, asset_of, character_data_of, pkg_of, port_default_skin};
 use crate::kind::{Cx, KindError};
@@ -68,8 +70,9 @@ fn inner_exact<'a>(o: &ObjView<'a>, chain: &str) -> Result<Option<ObjView<'a>>, 
 // ---- skins
 
 /// What the skins' meshes are read against: the body's skeleton and the pawn's SCS sockets by variable name.
-struct MeshCtx<'b, 'c, 'a> {
-    b: &'b Bind<'c, 'a>,
+struct MeshCtx<'c, 'a> {
+    cx: &'c Cx<'a>,
+    key: &'c str,
     body_skeleton: String,
     scs_socket: IndexMap<String, String>,
 }
@@ -101,11 +104,11 @@ fn scs_sockets(cx: &Cx<'_>, pawn_class: &str) -> Result<IndexMap<String, String>
 /// the tags the skin gives them. A skeletal SubMesh on a Skeleton other than the body's goes in `propMeshes` with its
 /// pawn SCS node's socket (Pawn_Harley: JackInTheBox on fml_un_C_prop3; its UserConstructionScript @0-168 gives the
 /// master pose to the body parts alone), written only when there are any. The skeleton is written as the dump spelt
-/// the reference (`Skeleton'<name>'`). `with_paths` (the skin looks): each mesh's object path beside its name
+/// the reference (`Skeleton'<name>'`). `with_paths` (the fighter kind's looks): each mesh's object path beside its name
 /// (meshPath, `path`), the one the game loads it by: two skins may name meshes of one name in two packages (Shaggy's
 /// C002_S02 and C002_S03, C002_S02_B_SkelMesh in Skins/S02 and Skins/S03).
-fn skin_meshes(m: &MeshCtx<'_, '_, '_>, pkg: &str, with_paths: bool) -> Result<(Props, Props), KindError> {
-    let cx = m.b.cx;
+fn skin_meshes(m: &MeshCtx<'_, '_>, pkg: &str, with_paths: bool) -> Result<Props, KindError> {
+    let cx = m.cx;
     let sp = props_at(cx, &asset_of(pkg))?;
     let subs: Vec<(String, Value)> = arr_of(sp.get("SubMeshes"))
         .iter()
@@ -136,7 +139,8 @@ fn skin_meshes(m: &MeshCtx<'_, '_, '_>, pkg: &str, with_paths: bool) -> Result<(
         if with_paths {
             entry.insert("path".into(), s(mesh.path()));
         }
-        entry.insert("tags".into(), shaped(m.b, at(v, "Tags"))?);
+        let tags = some(at(v, "Tags")).cloned().unwrap_or(Value::Arr(Vec::new()));
+        entry.insert("tags".into(), shape(cx, m.key, &tags)?);
         let mprops = properties(&mesh)?;
         let skel = text(mprops.get("Skeleton")).map(short_name);
         // (asset names are without case: Morty's c019_ / C019_)
@@ -159,7 +163,35 @@ fn skin_meshes(m: &MeshCtx<'_, '_, '_>, pkg: &str, with_paths: bool) -> Result<(
     if !props.is_empty() {
         look.insert("propMeshes".into(), Value::Arr(props.into_iter().map(Value::Obj).collect()));
     }
-    Ok((look, sp))
+    Ok(look)
+}
+
+impl<'c, 'a> MeshCtx<'c, 'a> {
+    /// The skins' mesh context of a key: its body's skeleton and its pawn's SCS sockets (the body part's sources).
+    fn of(cx: &'c Cx<'a>, key: &'c str) -> Result<MeshCtx<'c, 'a>, KindError> {
+        let src = body_sources(cx, key)?;
+        Ok(MeshCtx {
+            cx,
+            key,
+            body_skeleton: short_name(&src.skeleton).to_owned(),
+            scs_socket: scs_sockets(cx, &src.pawn)?,
+        })
+    }
+}
+
+/// The meshes of skins `pkgs` (SkinData packages) of a key, by asset name, each with its object paths: the fighter
+/// kind's `looks`, what the views draw a skin with ([`skin_meshes`]).
+pub fn look_meshes(cx: &Cx<'_>, key: &str, pkgs: &[String]) -> Result<IndexMap<String, LookMeshes>, KindError> {
+    let m = MeshCtx::of(cx, key)?;
+    let mut out = IndexMap::new();
+    for pkg in pkgs {
+        let mut look = skin_meshes(&m, pkg, true)?;
+        look.shift_remove("name");
+        let v = mvs_data::value::from_value(Value::Obj(look))
+            .map_err(|e| KindError::Failed(format!("skin {pkg}: its meshes: {e}")))?;
+        out.insert(asset_name(pkg).to_owned(), v);
+    }
+    Ok(out)
 }
 
 fn vec3(v: Option<&Value>, d: [f64; 3]) -> Value {
@@ -187,13 +219,12 @@ pub fn override_events(cx: &Cx<'_>, sp: &Props) -> Result<Vec<String>, KindError
 /// (a soft reference to a package it does not ship loads as null) and that are not IsUnavailableOffline (the `_Server`
 /// skins the dedicated server applies), by asset name.
 fn skin_looks(
-    m: &MeshCtx<'_, '_, '_>,
+    cx: &Cx<'_>,
     mb: &MontageBind<'_>,
     cd: Option<&ObjView<'_>>,
     def: &str,
     mons: &HashSet<String>,
 ) -> Result<Value, KindError> {
-    let cx = m.b.cx;
     let mut pkgs = vec![def.to_owned()];
     let listed: Vec<String> = match cd {
         Some(cd) => arr_of(properties(cd)?.get("Skins"))
@@ -216,8 +247,10 @@ fn skin_looks(
     }
     let mut out = Props::new();
     for pkg in pkgs {
-        let (mut o, sp) = skin_meshes(m, &pkg, true)?;
-        let name = str_of(o.get("name")).unwrap_or_default().to_owned();
+        let sp = props_at(cx, &asset_of(&pkg))?;
+        let name = asset_name(&pkg).to_owned();
+        let mut o = Props::new();
+        o.insert("name".into(), s(name.clone()));
         let Some(slug) = sp.get("Slug") else { return fail(format!("skin {name} has no Slug")) };
         o.insert("slug".into(), slug.clone());
         // (a soft reference to a package the build lacks, BugsBunny_S03's intro, is left out: nothing of it can play.
@@ -470,8 +503,13 @@ pub fn bind_skin(b: &mut Bind<'_, '_>, mb: &MontageBind<'_>) -> Result<(), KindE
     // reference is valid; one of the character's own montages).
     // (the pawn class and its skeleton by the body's chain, as the body part reads them)
     let src = body_sources_of(b)?;
-    let m = MeshCtx { b, body_skeleton: short_name(&src.skeleton).to_owned(), scs_socket: scs_sockets(cx, &src.pawn)? };
-    let (mut skin, _) = skin_meshes(&m, &def, false)?;
+    let m = MeshCtx {
+        cx,
+        key: &b.key,
+        body_skeleton: short_name(&src.skeleton).to_owned(),
+        scs_socket: scs_sockets(cx, &src.pawn)?,
+    };
+    let mut skin = skin_meshes(&m, &def, false)?;
     if let Some(intro) = text(sp.get("IntroMontageOverride")) {
         if !mons.contains(short_name(intro)) {
             return fail(format!("{def}: IntroMontageOverride {} is not among the montages", short_name(intro)));
@@ -479,7 +517,7 @@ pub fn bind_skin(b: &mut Bind<'_, '_>, mb: &MontageBind<'_>) -> Result<(), KindE
         skin.insert("introMontage".into(), s(short_name(intro)));
     }
     out.insert("skin".into(), Value::Obj(skin));
-    out.insert("skins".into(), skin_looks(&m, mb, cd.as_ref(), &def, &mons)?);
+    out.insert("skins".into(), skin_looks(cx, mb, cd.as_ref(), &def, &mons)?);
 
     // Comp_Pawn_TauntManager offline (TauntDataMap empty @4202, no DefaultTaunt): slot 0 is AvailableTauntData[0]
     // (@4489-5089: its Montage and Conditions), and the slot pool. A key without AvailableTauntData (velmapolice) has
@@ -506,7 +544,6 @@ pub fn bind_skin(b: &mut Bind<'_, '_>, mb: &MontageBind<'_>) -> Result<(), KindE
     }
     out.insert("danceMontage".into(), dance_montage(cx, &src.pawn, &mons)?);
     // (the announcer's rows, PandaGameState's own Comp_Actor_VO, are no fighter's)
-    drop(m);
     for (k, v) in out {
         b.out.insert(k, v);
     }

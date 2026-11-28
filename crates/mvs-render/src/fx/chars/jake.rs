@@ -296,11 +296,11 @@ struct Look {
     variant: Option<&'static str>,
 }
 
-fn look(fx: &Fx, w: &World, owner: FighterId, from: FighterId) -> Option<Look> {
+fn look(fx: &mut Fx, w: &World, owner: FighterId, from: FighterId) -> Option<Look> {
     let pick =
         usize::try_from(w.fighter(from).id).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
     let fd = &w.char_data(from).fighter;
-    let skin = skin_of(fd, pick).ok()?;
+    let skin = skin_of(fd, fx.draws(w.names.str(w.fighter(from).ch))?, pick).ok()?;
     // (the instigator's pick of the owner's applied skin's material sets; the views'
     // colours, with team-coloured skins (mvs-view pose.rs), not the effects' own)
     let colours = fighter_colours(&w.setup, fx.me, fx.online, fx.team_skins);

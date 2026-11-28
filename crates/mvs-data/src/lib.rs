@@ -50,8 +50,8 @@ pub use value::{F32s, Props, Value};
 /// The store kind.
 pub const KIND: &str = "gamedata";
 /// The kind's format this reader reads: the low three digits of the
-/// store's version of the kind ([`format_of`]).
-pub const KIND_VERSION: u64 = 2;
+/// store's version of the kind ([`format_of`]). 3: a skin look without its meshes (the fighter kind's `looks`).
+pub const KIND_VERSION: u64 = 3;
 
 /// The format of a store's gamedata version: its low three digits. The native importer's version is
 /// `fold * 1000 + KIND_VERSION` (the fold of its bind's and its in-process reads' versions, so a code change
