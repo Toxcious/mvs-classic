@@ -80,6 +80,7 @@ pub fn row_of(path: &Path, h: &Header, kept: bool, content: &str) -> ReplayRow {
         team_style: h.setup.team_style,
         ticks: h.ticks,
         result: result_of(h),
+        winners: if h.ended { h.winners.clone() } else { Vec::new() },
         kept,
         playable: plays_here(h, content),
     }
@@ -96,6 +97,7 @@ fn unread_row(path: &Path, date: String, kept: bool) -> ReplayRow {
         team_style: 0,
         ticks: 0,
         result: ReplayResult::Unknown,
+        winners: Vec::new(),
         kept,
         playable: false,
     }

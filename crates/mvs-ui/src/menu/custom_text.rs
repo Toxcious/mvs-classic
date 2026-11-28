@@ -602,7 +602,25 @@ pub fn accept_count(n: usize) -> String {
 /// buttons, the delete confirm and the results screen's button.
 pub const REPLAYS_BUTTON: &str = "REPLAYS";
 pub const REPLAYS_TITLE: &str = "REPLAYS";
-pub const REPLAYS_EMPTY: &str = "No replays yet: every match you play is kept here";
+pub const REPLAYS_EMPTY: &str = "No replays yet: play a match and it will appear here";
+/// The line under it.
+pub const REPLAYS_EMPTY_HINT: &str = "Every match you play is recorded; KEEP holds one for good";
+/// The header's count beside the title.
+pub fn replays_count(n: usize, kept: usize) -> String {
+    let s = if n == 1 { "REPLAY" } else { "REPLAYS" };
+    if kept == 0 { format!("{n} {s}") } else { format!("{n} {s}  {REPLAY_DOT}  {kept} KEPT") }
+}
+/// The details panel's headings and its kept state.
+pub const REPLAY_PLAYERS: &str = "PLAYERS";
+pub const REPLAY_LENGTH: &str = "LENGTH";
+pub const REPLAY_PLAYED: &str = "PLAYED";
+pub const REPLAY_SAVED: &str = "SAVED";
+pub const REPLAY_KEPT_STATE: &str = "Kept";
+pub const REPLAY_NOT_KEPT: &str = "Not kept";
+/// A player of the replay who won.
+pub const REPLAY_WINNER: &str = "WINNER";
+/// The panel while no replay is picked.
+pub const REPLAY_NONE_PICKED: &str = "Pick a replay to see it here";
 pub const REPLAY_WATCH: &str = "WATCH";
 pub const REPLAY_KEEP: &str = "KEEP";
 pub const REPLAY_UNKEEP: &str = "UNKEEP";

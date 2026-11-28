@@ -427,6 +427,13 @@ impl Controller for ButtonSecondary {
                     return;
                 }
                 cx.emit(self, |c| &c.on_focus, &());
+                // Deviation: the build's OnFocus / OnUnfocus draw the focused / plain look whatever Interactable;
+                // the port keeps a non-interactable button's disabled look (a button disabled while it had the
+                // focus, or focused by its screen), so it never reads as one that can be pressed.
+                if !self.interactable {
+                    self.reset_style(cx, None);
+                    return;
+                }
                 wd(cx, backing).vis = SHOWN;
                 if kind > 1 {
                     return;
@@ -442,6 +449,10 @@ impl Controller for ButtonSecondary {
             // backing's opacity 0.4 for type 0 @6943, 0.75 for type 1 @6905 (type 2 keeps it).
             H_UNFOCUS => {
                 cx.emit(self, |c| &c.on_unfocus, &());
+                if !self.interactable {
+                    self.reset_style(cx, None);
+                    return;
+                }
                 wd(cx, backing).vis = hidden(prop_bool(cx, "HideButton"));
                 let c = if kind > 1 { CLEAR } else { rgba(&prop(cx, "WhiteColor")) };
                 Self::set_content_color(cx, c);

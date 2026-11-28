@@ -399,8 +399,18 @@ pub fn submit(cx: &mut Cx<'_>, w: WidgetId, player: i32) {
     ev.fire(cx, &w);
 }
 
+/// A disabled interactor (SetInteractable false, or an ancestor disabled) takes no hover: no hover time, no
+/// OnInteractorHover, no focus. Unverified: the build's hitbox Button is disabled with it in Slate, and the port takes
+/// a disabled Slate button to hear no OnHovered / OnUnhovered (the hit test that would skip it is not decoded).
+fn hover_off(cx: &Cx<'_>, w: WidgetId) -> bool {
+    cx.view.manager.interactor(w).is_some_and(|s| !s.is_enabled())
+}
+
 /// The hitbox Button's OnHovered.
 pub fn on_hovered(cx: &mut Cx<'_>, w: WidgetId) {
+    if hover_off(cx, w) {
+        return;
+    }
     let t = cx.view.manager.internal_time;
     cx.view.manager.last_hover_time = t;
     if let Some(s) = st(cx, w) {
@@ -411,6 +421,9 @@ pub fn on_hovered(cx: &mut Cx<'_>, w: WidgetId) {
 
 /// ForceCursorHover (also called by UI_Cursor's VisibilityCheckLoop for the interactor it last hovered).
 pub fn force_cursor_hover(cx: &mut Cx<'_>, w: WidgetId) {
+    if hover_off(cx, w) {
+        return;
+    }
     let Some(s) = cx.view.manager.interactor(w) else { return };
     let (p, ctx) = (s.p(), s.context.clone());
     let m = &cx.view.manager;
@@ -424,9 +437,14 @@ pub fn force_cursor_hover(cx: &mut Cx<'_>, w: WidgetId) {
     }
 }
 
-/// The hitbox Button's OnUnhovered.
+/// The hitbox Button's OnUnhovered. A disabled interactor that holds neither the focus nor the cursor's hover took
+/// no hover (`hover_off`): nothing to undo, and no OnUnfocus, which would draw a disabled button's look as enabled
+/// (UI_ButtonSecondary's OnUnfocus colours its label WhiteColor). One disabled while it had them lets them go.
 pub fn on_unhovered(cx: &mut Cx<'_>, w: WidgetId) {
     let Some(s) = cx.view.manager.interactor(w) else { return };
+    if !s.is_enabled() && !s.is_focused && cx.view.manager.cursor_hovered != Some(w) {
+        return;
+    }
     let p = s.p();
     let m = &cx.view.manager;
     if !(m.input_type[p] == 2 || m.cursor_mode[p]) {
