@@ -601,6 +601,9 @@ pub struct MatchLoop {
     reshow: bool,
     /// (the port's own) The ms the seek under way has stepped so far.
     seek_ms: f64,
+    /// (the port's own) Where the last drawn frame's UI list holds a replay's bar: a seek's held frames draw the bar
+    /// anew in its place.
+    held_bar: std::ops::Range<usize>,
     /// (the port's own) The real time (s) since a replay's control last asked for a seek: what was shown is made
     /// again once it reaches SEEK_SETTLE.
     seek_quiet: f64,
@@ -1418,6 +1421,7 @@ impl MatchLoop {
             rumble,
             ui: ui_parts,
             reshow: false,
+            held_bar: 0..0,
             seek_ms: 0.0,
             seek_quiet: 0.0,
             keep,
@@ -3225,12 +3229,14 @@ impl MatchLoop {
             if c.hidden {
                 s.list.clear();
             }
+            let from = s.list.elements.len();
             if c.bar_shown()
                 && let Ticks::File(p) = &self.ticks
             {
                 let bar = c.bar(p.ticks(), p.length(), p.drifted.is_some());
                 mvs_ui::hud::replay_bar::draw(size, TOP_LAYER + 2, &bar, &u.hud.clock_style(), fonts, &mut s.list);
             }
+            self.held_bar = from..s.list.elements.len();
         }
         // PreTravel's fade to black, over everything; (the port's own) the KO cam's in from black and out to it.
         let fade = match &self.highlight {
@@ -3588,21 +3594,32 @@ impl MatchLoop {
         Ok(())
     }
 
-    /// (the port's own) The frame while a replay's seek steps on: its cover and the bar, nothing of the match.
+    /// (the port's own) The frame while a replay's seek steps on and settles: the last drawn frame held (the match's
+    /// picture and its UI as they were), the bar drawn anew at the spot the seek goes to, and a long seek's plate of
+    /// how far it has come. Nothing covers the match.
     fn draw_seeking(&mut self, sh: &mut Shell, progress: f64) -> Result<()> {
         let Shell { swap, renderer, ui, .. } = sh;
         let renderer = renderer.as_mut().expect(NO_STORE);
         let (Some(u), Some(s)) = (&mut self.ui, ui.as_mut()) else { return Ok(()) };
-        s.list.clear();
         let size = swap.size;
-        mvs_ui::hud::replay_bar::draw_seeking(size, TOP_LAYER - 5, progress, &mut u.hud_fonts, &mut s.list);
-        if let (Some(c), Ticks::File(p)) = (&self.controls, &self.ticks)
-            && c.bar_shown()
-        {
-            let bar = c.bar(p.seek.map_or(p.ticks(), |s| s.to), p.length(), p.drifted.is_some());
+        renderer.draw_held(swap.back_buffer())?;
+        let mut bar_list = mvs_ui::element::ElementList::default();
+        if let (Some(c), Ticks::File(p)) = (&self.controls, &self.ticks) {
             let style = u.hud.clock_style();
-            mvs_ui::hud::replay_bar::draw(size, TOP_LAYER + 2, &bar, &style, &mut u.hud_fonts, &mut s.list);
+            if c.bar_shown() {
+                let bar = c.bar(p.seek.map_or(p.ticks(), |s| s.to), p.length(), p.drifted.is_some());
+                mvs_ui::hud::replay_bar::draw(size, TOP_LAYER + 2, &bar, &style, &mut u.hud_fonts, &mut bar_list);
+            }
+            if p.seek.is_some() && self.seek_ms >= SEEK_SAID_MS {
+                let fonts = &mut u.hud_fonts;
+                mvs_ui::hud::replay_bar::draw_seeking(size, TOP_LAYER + 2, progress, &style, fonts, &mut bar_list);
+            }
         }
+        // (the list is the last drawn frame's: the bar's elements make way for the new ones)
+        let len = s.list.elements.len();
+        let at = self.held_bar.start.min(len)..self.held_bar.end.min(len);
+        self.held_bar = at.start..at.start + bar_list.elements.len();
+        s.list.elements.splice(at, bar_list.elements);
         s.ui.time = Some(self.real);
         s.ui.draw(renderer.gpu(), renderer.assets(), &mut u.hud_fonts, &s.list, swap.back_buffer())?;
         Ok(())
@@ -3917,12 +3934,16 @@ impl MatchLoop {
     }
 }
 
-/// (the port's own) The longest a frame steps a replay's seek headless before it draws (the seek's cover, while it
-/// goes on): the cover and the bar keep 20 frames a second while it steps.
+/// (the port's own) The longest a frame steps a replay's seek headless before it draws (the held frame, while it
+/// goes on): the bar keeps 20 frames a second while it steps.
 const SEEK_BUDGET: std::time::Duration = std::time::Duration::from_millis(50);
+/// (the port's own) The ms a replay's seek has stepped before its plate says how far it has come: a skip of a few
+/// seconds lands well within it and shows none.
+const SEEK_SAID_MS: f64 = 300.0;
 /// (the port's own) How long (s) a replay's landed seek waits with no new seek asked before what is shown is made
-/// again: a key's repeat or fast presses come well within it, so a burst of skips pays for one presentation.
-const SEEK_SETTLE: f64 = 0.2;
+/// again: a held key's repeats come well within it, so they pay for one presentation, and a press on its own shows
+/// its spot at once to the eye (measured, 2 players: a 5 s skip steps in about 10 ms and is shown again in 20).
+const SEEK_SETTLE: f64 = 0.1;
 
 /// (the port's own) The events that put a new HUD's scores and lives where `world` has them, after a replay's seek:
 /// each team's score as UpdateTeamScore gives it (Free For All's leader and ties), each player's lives under the stock

@@ -1191,6 +1191,12 @@ impl Renderer {
         }))
     }
 
+    /// (the port's own) The last drawn frame's picture on `out` again (an RGBA8 target of the renderer's size),
+    /// nothing drawn anew: a held frame (a replay's seek). The caller draws its UI over it as after `draw`.
+    pub fn draw_held(&mut self, out: &Texture) -> Result<()> {
+        self.post.redraw(&self.gpu, &self.assets, out)
+    }
+
     /// Draws `f` with `vfx`'s emitters (its draws from the camera at the frame's alpha); the final picture goes to
     /// `out` (an RGBA8 target of the renderer's size) when given and the post pass is on.
     // The pass order: the priority captures, the base pass into the G-buffer (the opaque and masked particles last in

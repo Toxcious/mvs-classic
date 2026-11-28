@@ -13,8 +13,8 @@ pub fn draw(size: [u32; 2], layer: i32, progress: f64, fonts: &mut Fonts, list: 
     draw_line(size, layer, &catching_up(percent), progress, fonts, list);
 }
 
-/// The cover with `line` over its bar (a replay's seek draws it too).
-pub fn draw_line(size: [u32; 2], layer: i32, line: &str, progress: f64, fonts: &mut Fonts, list: &mut ElementList) {
+/// The cover with `line` over its bar.
+fn draw_line(size: [u32; 2], layer: i32, line: &str, progress: f64, fonts: &mut Fonts, list: &mut ElementList) {
     let geometry = PaintGeometry { size: size.map(f64::from), transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] };
     let el = BoxEl { geometry, tint: [0.02, 0.03, 0.08, 1.0], uv: [0.0, 0.0, 1.0, 1.0], ..BoxEl::default() };
     list.push(layer, None, DrawEffects::NONE, Element::Box(el));

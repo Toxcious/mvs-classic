@@ -47,6 +47,9 @@ const KNOB: [f64; 2] = [6.0, 18.0];
 /// How far above and below the track a press still takes it.
 const REACH: f64 = 14.0;
 const PLATE: Rgba = [0.04, 0.05, 0.12, 0.75];
+/// A long seek's plate: its size, and its gap over the bar's plate.
+const SEEK_PLATE: [f64; 2] = [220.0, 44.0];
+const SEEK_GAP: f64 = 10.0;
 const GROUND: Rgba = [1.0, 1.0, 1.0, 0.15];
 
 /// One u: a pixel of a 1280 x 720 screen.
@@ -156,11 +159,29 @@ pub fn draw(size: [u32; 2], layer: i32, s: &BarState, style: &BarStyle, fonts: &
     text(list, fonts, layer + 2, style, [w / 2.0, mid + 22.0 * u], 0.5, 11.0 * u, keys, 0.7);
 }
 
-/// The cover while a seek steps the match to its spot, `progress` 0 to 1, on `layer` and the next two.
-pub fn draw_seeking(size: [u32; 2], layer: i32, progress: f64, fonts: &mut Fonts, list: &mut ElementList) {
+/// A long seek's plate over the held picture, above the bar's place: how far the match has stepped to its spot,
+/// `progress` 0 to 1, on `layer` and the next two.
+pub fn draw_seeking(
+    size: [u32; 2],
+    layer: i32,
+    progress: f64,
+    style: &BarStyle,
+    fonts: &mut Fonts,
+    list: &mut ElementList,
+) {
+    let progress = progress.clamp(0.0, 1.0);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0 ..= 100")]
-    let percent = (progress.clamp(0.0, 1.0) * 100.0).floor() as u32;
-    super::catch_up::draw_line(size, layer, &replay_seeking(percent), progress, fonts, list);
+    let percent = (progress * 100.0).floor() as u32;
+    let u = unit(size);
+    let (w, h) = (f64::from(size[0]), f64::from(size[1]));
+    let (pw, ph) = (SEEK_PLATE[0] * u, SEEK_PLATE[1] * u);
+    let (x, y) = ((w - pw) / 2.0, h - (PLATE_H + SEEK_GAP) * u - ph);
+    rect(list, layer, [x, y, pw, ph], PLATE);
+    text(list, fonts, layer + 1, style, [w / 2.0, y + 15.0 * u], 0.5, 14.0 * u, &replay_seeking(percent), 1.0);
+    let (bw, bh) = (pw - 28.0 * u, 4.0 * u);
+    let (bx, by) = ((w - bw) / 2.0, y + ph - 12.0 * u);
+    rect(list, layer + 1, [bx, by, bw, bh], GROUND);
+    rect(list, layer + 2, [bx, by, bw * progress, bh], style.color);
 }
 
 #[cfg(test)]

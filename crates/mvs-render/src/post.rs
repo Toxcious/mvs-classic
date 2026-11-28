@@ -319,6 +319,30 @@ impl Post {
         Ok(())
     }
 
+    /// (the port's own) The last drawn frame's picture written to `out` again (an RGBA8 target of the frame's
+    /// size), from the tonemapper's as `draw` ends: a held frame.
+    pub(crate) fn redraw(&mut self, gpu: &Gpu, assets: &Assets, out: &Texture) -> Result<()> {
+        if [out.desc.size[0], out.desc.size[1]] != self.full || out.desc.format != DXGI_FORMAT_R8G8B8A8_UNORM {
+            return Err(Error::Format {
+                what: "post output".into(),
+                why: format!("{:?} format {} for an RGBA8 target of {:?}", out.desc.size, out.desc.format.0, self.size),
+            });
+        }
+        let up = self.size != self.full;
+        let aa = self.tonemap.has_fxaa();
+        if aa {
+            self.tonemap.fxaa(gpu, &self.quad, &self.states, &self.ldr, if up { &self.aa_out } else { out })?;
+        }
+        if up {
+            let input = if aa { &self.aa_out } else { &self.ldr };
+            self.upscale.draw(gpu, assets, &self.quad, &self.states, input, out)?;
+        } else if !aa {
+            // SAFETY: two textures of this device, the same size and format.
+            unsafe { gpu.ctx.CopyResource(&out.res, &self.ldr.res) };
+        }
+        Ok(())
+    }
+
     /// The chain's own output (the last frame's picture when `draw` was given no target).
     pub fn output(&self) -> &Texture {
         &self.own_out
