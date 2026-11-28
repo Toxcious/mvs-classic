@@ -71,10 +71,13 @@ impl std::fmt::Debug for Keep {
 impl Keep {
     /// The tick stepped (`ticks` stepped now, `world` and `bots` after it): a save from every EVERY-th; the win noted
     /// on the step that ended the match, and nothing kept after it.
+    /// Offline, the one call a step makes; online the session's hooks make the same three calls themselves:
+    /// `note_events` for every confirmed tick, a save at the confirmed states it keeps, the win at the match's end.
     pub fn after_step(&mut self, ticks: u32, world: &World, bots: &[Option<BtBot>]) {
         if self.win.is_some() {
             return;
         }
+        self.note_events(ticks, &world.events);
         self.ticks = ticks;
         if world.flow.match_over {
             self.win = Some(Win { tick: ticks, hash: mvs_sim::state::hash_of(world), ko: winning_ko(world) });
@@ -102,6 +105,12 @@ impl Keep {
         self.held[i] = true;
         self.saves += 1;
         self.save_s += t0.elapsed().as_secs_f64();
+    }
+
+    /// The events of the step that made `ticks` ticks stepped, each tick once, in order (the play of the match's
+    /// pick scores its moments from them).
+    pub fn note_events(&mut self, ticks: u32, events: &[Event]) {
+        let _ = (ticks, events);
     }
 
     /// The win, once the match is won.
