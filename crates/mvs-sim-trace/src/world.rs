@@ -303,13 +303,14 @@ plain_struct!(mvs_sim::world::items::ItemArea {
 plain_struct!(mvs_sim::world::mutators::WorldMutator { "bound" = bound, "chosen" = chosen, "cls" = cls, "delayAt" = delay_at });
 plain_struct!(mvs_sim::world::flow::WorldMutatorHandler { "buffs" = buffs });
 
-const REST_KEYS: [&str; 26] = [
+const REST_KEYS: [&str; 27] = [
     "blast",
     "blastOuter",
     "blastShrinkBy",
     "blastShrinkTick",
     "blastShrinkTime",
     "comboReset",
+    "gauntlet",
     "ground",
     "itemArea",
     "koBox",
@@ -371,6 +372,7 @@ fn rest_put(w: &World, x: &Wx) -> Value {
     // A mode's keys: the tutorial's, its run-time solids and the pawns' controllers.
     crate::tutorial::rest_put(w, x, &mut o);
     crate::waves::rest_put(w, x, &mut o);
+    crate::gauntlet::rest_put(w, x, &mut o);
     crate::wheel::rest_put(w, x, &mut o);
     // (`pawns`, a mode's list of every pawn, is the frame's fighters: `frame_of`.)
     if let Some(r) = &w.stage_run {
@@ -451,5 +453,6 @@ fn rest_load(w: &mut World, v: &Value, l: &mut Lx) {
     w.pawn_seq = ob.get("pawnSeq").and_then(|v| l.at("pawnSeq", |l| i32::from_value(v, l)));
     crate::tutorial::rest_load(w, ob, l);
     crate::waves::rest_load(w, ob, l);
+    crate::gauntlet::rest_load(w, ob, l);
     crate::wheel::rest_load(w, ob, l);
 }

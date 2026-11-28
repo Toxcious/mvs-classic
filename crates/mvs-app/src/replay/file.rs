@@ -451,7 +451,8 @@ pub fn wire_of(s: &MatchSetup) -> Option<(MatchSetupWire, Option<ArcadeWire>, Op
         Some(MatchMode::Waves { variant, cast }) => {
             Some(WavesWire { endless: *variant == WavesVariant::Endless, cast: cast.clone() })
         }
-        Some(MatchMode::Tutorial { .. }) => return None,
+        // (a Gauntlet run's header is the app track's: `GauntletWire`)
+        Some(MatchMode::Tutorial { .. } | MatchMode::Gauntlet { .. }) => return None,
     };
     let team_style = match s.team_style {
         TeamStyle::OneVsOne => mvs_protocol::setup::ONE_VS_ONE,

@@ -90,13 +90,16 @@ pub enum MatchMode {
     /// The port's own Waves mode (`modes/waves/`): the player, set-up player 0, against a stream of bots drawn from
     /// `cast` (`modes::waves::draw_cast`), which the match loads up front.
     Waves { variant: WavesVariant, cast: Vec<String> },
+    /// The port's own Gauntlet mode (`modes/gauntlet/`): the player, set-up player 0, through a run of waves of bots
+    /// drawn from `cast` (`modes::gauntlet::draw_cast`), which the match loads up front, picking cards between them.
+    Gauntlet { cast: Vec<String> },
 }
 
 impl MatchMode {
     /// The character keys the mode may spawn past the set-up's players, loaded with them.
     pub fn cast(&self) -> &[String] {
         match self {
-            MatchMode::Tutorial { cast, .. } | MatchMode::Waves { cast, .. } => cast,
+            MatchMode::Tutorial { cast, .. } | MatchMode::Waves { cast, .. } | MatchMode::Gauntlet { cast } => cast,
         }
     }
 }

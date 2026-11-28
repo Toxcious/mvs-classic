@@ -163,9 +163,9 @@ fn born_pawn(
     }
     let in_use = |w: &World, id: i32| w.pawns.as_ref().is_some_and(|ps| ps.iter().any(|&p| w.fighter(p).id == id));
     let mut seq = w.pawn_seq.unwrap_or(0);
-    // (the port's own Waves mode spawns without end while its player keeps the first id all run: its spawns pass
-    // over the ids still in use, `modes::waves`)
-    if crate::modes::waves::on(w) {
+    // (the port's own crowd modes spawn without end while their player keeps the first id all run: their spawns
+    // pass over the ids still in use, `modes::crowd`)
+    if crate::modes::crowd::on(w) {
         let mut tries = 0;
         while in_use(w, MINION_ID_BASE + seq % MINION_IDS) && tries < MINION_IDS {
             seq += 1;

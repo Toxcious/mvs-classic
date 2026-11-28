@@ -5,7 +5,7 @@
 use indexmap::IndexMap;
 use mvs_data::Value;
 use mvs_data::fighter::{Component, FighterData, Map, SubMesh};
-use mvs_sim::setup::{MatchMode, MatchPlayer, MatchSetup, TeamStyle, player_team};
+use mvs_sim::setup::{MatchPlayer, MatchSetup, TeamStyle, player_team};
 
 use crate::{Error, Result};
 
@@ -228,10 +228,10 @@ pub fn hud_palette(store: &mvs_store::Store) -> Result<Option<PaletteRows>> {
 /// `fighterColours` (the rules are in its body): `me` the local player,
 /// `playing_online` a relay match, `team_skins` the world-useTeamColoredSkins preference.
 pub fn fighter_colours(setup: &MatchSetup, me: usize, playing_online: bool, team_skins: bool) -> Vec<FighterColour> {
-    // The port's own Waves mode: its set-up holds the player alone, and its enemies' slot (`ENEMY_SLOT`, 1) takes
+    // The port's own crowd modes: the set-up holds the player alone, and the enemies' slot (`ENEMY_SLOT`, 1) takes
     // the colours a 1v1's second player gets (a bot on team 1: the enemy outline, the red variant).
-    if matches!(setup.mode, Some(MatchMode::Waves { .. })) && setup.players.len() == 1 {
-        const _: () = assert!(mvs_sim::modes::waves::ENEMY_SLOT == 1);
+    if mvs_sim::modes::crowd::in_setup(setup) && setup.players.len() == 1 {
+        const _: () = assert!(mvs_sim::modes::crowd::ENEMY_SLOT == 1);
         let mut s = setup.clone();
         s.players.push(MatchPlayer { bot: true, team: Some(1), ..MatchPlayer::default() });
         return fighter_colours(&s, me, playing_online, team_skins);

@@ -17,6 +17,7 @@ mod events;
 mod fighter;
 mod finn;
 mod garnet;
+pub mod gauntlet;
 mod gizmo;
 mod harley;
 pub mod harness;
@@ -259,7 +260,7 @@ fn sync_pawns(w: &mut World, r: &mvs_trace::WorldRecord, l: &mut Lx) {
         let Some(owner) = creator.and_then(|c| l.at(&at, |l| l.fighter(c))) else {
             // A pawn with no creator is a mode's own (the tutorial's `spawnFighter`, a Waves run's): its slot and team are the
             // record's.
-            if w.tutorial.is_some() || w.waves.is_some() {
+            if w.tutorial.is_some() || mvs_sim::modes::crowd::on(w) {
                 want.push(mode_pawn(w, id, fr, l));
                 continue;
             }
@@ -581,9 +582,9 @@ pub fn world_for(header: &Header, store: &mvs_store::Store) -> Result<(World, Bo
     let book = Book::new(&data);
     // (the oracle's recorder sets World.botTrees when a player is a bot or the match's spec asks for it: a minion's
     // controller runs its tree by name)
-    // A Waves run's enemies are bots: its World always holds them.
-    let waves = matches!(setup.mode, Some(MatchMode::Waves { .. }));
-    let bot_trees = (setup.players.iter().any(|p| p.bot) || header.spec["botTrees"].as_bool() == Some(true) || waves)
+    // A crowd run's enemies are bots: its World always holds them.
+    let crowd = mvs_sim::modes::crowd::in_setup(&setup);
+    let bot_trees = (setup.players.iter().any(|p| p.bot) || header.spec["botTrees"].as_bool() == Some(true) || crowd)
         .then(|| Arc::new(data.bot_trees.clone()));
     #[allow(clippy::cast_possible_truncation)]
     let seed = header.world_seed as i32;

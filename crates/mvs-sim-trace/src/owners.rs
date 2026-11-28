@@ -493,6 +493,7 @@ const WORLD: &[(&str, &str)] = &[
     ("runtimeSolids", "world::stage"),
     ("pawnCtl", "world::pawns"),
     ("waves", "modes::waves"),
+    ("gauntlet", "modes::gauntlet"),
     ("wheel", "world::wheel"),
     ("newPawns", "world::pawns"),
 ];

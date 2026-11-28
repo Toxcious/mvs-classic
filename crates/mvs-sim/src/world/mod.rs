@@ -347,6 +347,8 @@ pub struct World {
     pub tutorial: Option<Box<crate::modes::tutorial::TutorialRun>>,
     /// The port's own Waves run (`modes/waves/`), set by `modes::waves::start`.
     pub waves: Option<Box<crate::modes::waves::WavesRun>>,
+    /// The port's own Gauntlet run (`modes/gauntlet/`), set by `modes::gauntlet::start`.
+    pub gauntlet: Option<Box<crate::modes::gauntlet::GauntletRun>>,
     /// The port's own Chaos Wheel rule (`world/wheel.rs`), in a match whose set-up has a wheel.
     pub wheel: Option<wheel::WheelState>,
     /// (the port's own, dev) The 3D feel test (`world/depth3d.rs`), switched on by `depth3d::enable`; None: off.
@@ -454,6 +456,7 @@ impl World {
             runtime_solids: None,
             tutorial: None,
             waves: None,
+            gauntlet: None,
             wheel: None,
             depth3d: None,
             mode: None,

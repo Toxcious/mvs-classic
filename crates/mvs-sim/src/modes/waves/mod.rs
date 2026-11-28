@@ -38,27 +38,20 @@
 //!
 //! No set brings a Hard bot near 100 in 4 to 8 minutes, so the 100 variant's pace is left to the play test.
 //!
-//! The arena: a despawned enemy keeps its arena slot (`despawn_pawn`), and an Endless run spawns without end, so a
-//! spawn takes the slot of an enemy gone for [`REUSE_AFTER`] ticks where there is one (`pawns::spawn_pawn_into`):
-//! the World holds at most the enemies of the last [`REUSE_AFTER`] ticks past the ones alive. An id still held to
-//! the old enemy (a projectile's owner, the player's last attacker) then reads the new one.
-// Unverified: that after REUSE_AFTER ticks no holder of a fighter id still reads the old enemy in a way a Waves run
-// shows (an actor of the pawn's that outlives it longer would take the new enemy as its owner).
+//! The player's pawn, the enemies' spawns and despawns and the arena's slot reuse are the crowd modes' shared
+//! code (`modes::crowd`).
 
 use crate::Real;
 use crate::State;
-use crate::ai::bt::BtBot;
 use crate::fighter::FighterId;
 use crate::math::to_int32;
-use crate::modes::tutorial::pawn::{place_of_loc, starts_with_tag};
+use crate::modes::crowd::{self, EnemySpawn};
 use crate::rng::Rng;
 use crate::setup::{MatchMode, MatchPlayer, MatchSetup, WavesVariant};
 use crate::world::World;
-use crate::world::pawns::{self, FirstTicks, ModeHooks, PawnCtl, PawnSpawn};
+use crate::world::pawns::ModeHooks;
 
-/// The HUD slot every enemy is bound to (`pawns::bind_slot`): the HUD gives a slot's pawns their damage readout,
-/// and the app gives this slot a bot's broker. The player is slot 0.
-pub const ENEMY_SLOT: i32 = 1;
+pub use crate::modes::crowd::{ENEMY_SLOT, REUSE_AFTER};
 
 /// How many characters a run's cast holds (`draw_cast`).
 pub const CAST_SIZE: usize = 5;
@@ -87,14 +80,10 @@ pub const GIANT_HEAL: Real = 20.0;
 pub const FIRST_SPAWN: i32 = 60;
 /// The least ticks between two spawns.
 pub const SPAWN_GAP: i32 = 120;
-/// The ticks a despawned enemy's arena slot waits before a spawn takes it.
-pub const REUSE_AFTER: i32 = 600;
 /// An enemy's bot level (`BtBot::match_bot`): Easy.
 pub const ENEMY_LEVEL: i32 = 1;
 /// A Giant's bot level: Hard.
 pub const GIANT_LEVEL: i32 = 3;
-/// The Actor Tag of the stage starts the enemies arrive at (every map's free-for-all starts and respawns).
-const START_TAG: &str = "FreeForAll";
 /// Mutator_Giant's key in the mutators' map.
 const GIANT_MUTATOR: &str = "Mutator_Giant";
 
@@ -119,7 +108,7 @@ pub struct WavesRun {
     pub gone: Vec<(FighterId, i32)>,
     /// The first tick the next spawn may come at.
     pub next_spawn: i32,
-    /// The places the enemies arrive at (the stage's starts of [`START_TAG`], sim plane).
+    /// The places the enemies arrive at (`crowd::points`, sim plane).
     pub points: Vec<(Real, Real)>,
     pub end: Option<WavesEnd>,
     /// The World's tick at the end.
@@ -170,50 +159,15 @@ fn len_real(n: usize) -> Real {
     crate::real(u32::try_from(n).expect("a short list"))
 }
 
-/// A draw of `0..n` from the World's rng.
-fn pick(w: &mut World, n: usize) -> usize {
-    usize::try_from(to_int32(w.random_int(len_real(n)))).expect("an index")
-}
-
 /// The mode's begin play at the World's construction (`reset.rs`): the run on `World::waves`, the World's
 /// `ModeHooks`, the player's pawn (set-up player 0, its perks); the first spawns come from the latent pass.
 pub fn start(w: &mut World) {
-    let st = &w.data.stage;
-    let mut points: Vec<(Real, Real)> = starts_with_tag(st, START_TAG).iter().map(|s| place_of_loc(&s.loc)).collect();
-    if points.is_empty() {
-        points = st.spawns.iter().chain(&st.respawns).map(|s| place_of_loc(&s.loc)).collect();
-    }
-    if points.is_empty() {
-        panic!("waves: the stage has no PlayerStart");
-    }
-    // The player's start: Player1 of the 1v1 starts, as a match's first player.
-    let at = st
-        .spawns
-        .iter()
-        .find(|s| s.tag.as_deref() == Some("Player1") && s.tags.iter().any(|t| t == "1v1"))
-        .or_else(|| st.spawns.first())
-        .map_or(points[0], |s| place_of_loc(&s.loc));
+    let points = crowd::points(w);
+    let at = crowd::player_start(w, &points);
     w.waves = Some(Box::new(WavesRun { points, next_spawn: FIRST_SPAWN, ..WavesRun::default() }));
     w.mode = Some(ModeHooks { round_end, latent: Some(latent) });
-    let p = w.setup.players.first().cloned().unwrap_or_default();
-    let key = p.character.clone().unwrap_or_else(|| crate::world::DEFAULT_CHARACTER.to_owned());
-    let character = w.lit(&key);
-    let o = PawnSpawn { character, x: at.0, y: at.1, facing_left: at.0 > 0.0, at: FirstTicks::Leftover };
-    let f = pawns::spawn_pawn(w, o);
-    pawns::bind_slot(w, f, 0);
-    {
-        let fr = w.fighter_mut(f);
-        fr.team.team = 0;
-        fr.team.bot_controlled = p.bot;
-        fr.controls.bot_controlled = p.bot;
-    }
-    let taunts: Vec<crate::names::Name> = p.taunts.iter().map(|k| w.lit(k)).collect();
-    crate::fighter::anim::set_taunt_slots(w, f, Some(&taunts));
+    let f = crowd::spawn_player(w, at);
     run_mut(w).player = Some(f);
-    if !p.bot {
-        pawns::possess(w, f, PawnCtl::Player);
-    }
-    crate::combat::perks::add_player_perks(w, f, 0);
 }
 
 /// The World's `ModeHooks::round_end`, for every loser that leaves the blast box: a counted enemy goes from the match
@@ -282,21 +236,13 @@ fn carries_giant(w: &World, f: FighterId) -> bool {
 pub fn latent(w: &mut World) {
     if !run(w).begun {
         run_mut(w).begun = true;
-        possess_player_bot(w);
+        if let Some(f) = run(w).player {
+            crowd::possess_player_bot(w, f);
+        }
     }
     let tick = w.flow.tick;
     for f in std::mem::take(&mut run_mut(w).out) {
-        // The holds the enemy is the instigator of end with it (a match ends them at the respawn, which never comes).
-        let victims = w.fighter(f).holds.hold_victims.clone();
-        for v in victims {
-            if w.fighter(v).holds.hold.as_ref().is_some_and(|h| h.bound) {
-                crate::combat::holds::end_hold_buff(w, v);
-            }
-        }
-        // Its projectiles, items and actors go with it: a respawn would end the Die With Instigator ones, and the
-        // rest would play on with no owner in the match (a Garnet marker's bolt, a Bugs dispenser's pies).
-        crate::world::spawning::destroy_all_spawned(w, f);
-        pawns::despawn_pawn(w, f, false);
+        crowd::despawn(w, f);
         run_mut(w).gone.push((f, tick));
     }
     let r = run(w);
@@ -327,38 +273,6 @@ pub fn is_giant(n: i32) -> bool {
     n % GIANT_EVERY == 0
 }
 
-/// A match bot of `level` for the pawn `f`, its first think read as a tutorial's bag's (`possess_bot`).
-fn bot_ctl(w: &World, f: FighterId, seed: i32, level: i32) -> PawnCtl {
-    let Some(trees) = w.bot_trees.clone() else { panic!("waves: a bot needs World::bot_trees") };
-    let mut bot = BtBot::match_bot(seed, &trees, level);
-    let cl = &w.fighter(f).clock;
-    bot.ticks = 1;
-    bot.now = if w.scratch.step_at != 0 { cl.prev_time } else { cl.time };
-    bot.fighter_born = cl.creation_time;
-    PawnCtl::Bot(Box::new(pawns::bot_ctl(bot, None, None)))
-}
-
-/// A bot in the player's seat (set-up player 0 a bot): a match bot at its difficulty, seeded as the app seeds a
-/// player's bot (12345 + the slot).
-fn possess_player_bot(w: &mut World) {
-    let Some(p) = w.setup.players.first().filter(|p| p.bot) else { return };
-    let level = to_int32(p.difficulty.unwrap_or(0.0));
-    let Some(f) = run(w).player else { return };
-    let ctl = bot_ctl(w, f, 12345, level);
-    pawns::possess(w, f, ctl);
-}
-
-/// The place of the next enemy: a draw among the stage's points, the half furthest from the player along x.
-fn spawn_point(w: &mut World) -> (Real, Real) {
-    let px = run(w).player.map_or(0.0, |p| w.fighter(p).body.x);
-    let mut order: Vec<(Real, Real)> = run(w).points.clone();
-    // (a stable sort: the points' order breaks ties)
-    order.sort_by(|a, b| (b.0 - px).abs().total_cmp(&(a.0 - px).abs()));
-    let n = order.len().div_ceil(2);
-    let i = pick(w, n);
-    order[i]
-}
-
 /// One enemy of the run (the module's doc).
 fn spawn_enemy(w: &mut World) {
     let n = run(w).spawned + 1;
@@ -368,36 +282,18 @@ fn spawn_enemy(w: &mut World) {
     let key = if cast.is_empty() {
         crate::world::DEFAULT_CHARACTER.to_owned()
     } else {
-        let i = pick(w, cast.len());
+        let i = crowd::pick(w, cast.len());
         cast[i].clone()
     };
     let character = w.lit(&key);
-    let (x, y) = spawn_point(w);
     let px = run(w).player.map_or(0.0, |p| w.fighter(p).body.x);
+    let points = run(w).points.clone();
+    let at = crowd::spawn_point(w, &points, px);
     let tick = w.flow.tick;
-    let reuse = match run(w).gone.first() {
-        Some(&(g, at)) if at + REUSE_AFTER <= tick => {
-            run_mut(w).gone.remove(0);
-            Some(g)
-        }
-        _ => None,
-    };
-    let o = PawnSpawn { character, x, y, facing_left: x > px, at: FirstTicks::Leftover };
-    let f = pawns::spawn_pawn_into(w, o, reuse);
-    pawns::bind_slot(w, f, ENEMY_SLOT);
+    let reuse = crowd::take_gone(&mut run_mut(w).gone, tick);
     let damage = if giant { 0.0 } else { starting_damage(run(w).ring_outs) };
-    {
-        let fr = w.fighter_mut(f);
-        fr.team.team = 1;
-        fr.team.bot_controlled = true;
-        fr.controls.bot_controlled = true;
-        fr.stats.starting_damage = damage;
-        fr.stats.damage = damage;
-    }
-    crate::fighter::match_side::spawn_invulnerability(w, f);
-    let seed = to_int32(w.random_int(2_147_483_648.0));
-    let ctl = bot_ctl(w, f, seed, if giant { GIANT_LEVEL } else { ENEMY_LEVEL });
-    pawns::possess(w, f, ctl);
+    let level = if giant { GIANT_LEVEL } else { ENEMY_LEVEL };
+    let f = crowd::spawn_enemy(w, EnemySpawn { character, at, px, reuse, damage, level });
     if giant {
         match w.data.mutators.map.get(GIANT_MUTATOR).filter(|c| !c.is_empty()) {
             Some(cls) => {

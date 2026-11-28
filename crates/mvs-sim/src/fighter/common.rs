@@ -487,9 +487,9 @@ fn find_buff_def(w: &World, own: ActorRef, cls: Name) -> Option<&Props> {
     {
         return Some(d);
     }
-    // (a Waves run gives its Giants the Giant mutator: `modes::waves`)
-    let waves = matches!(w.setup.mode, Some(crate::setup::MatchMode::Waves { .. }));
-    if (crate::setup::reads_mutators(&w.setup) || waves)
+    // (a crowd run gives its enemies mutators: a Waves run's Giants the Giant mutator, `modes::waves`)
+    let crowd = crate::modes::crowd::in_setup(&w.setup);
+    if (crate::setup::reads_mutators(&w.setup) || crowd)
         && let Some(d) = w.data.mutators.buffs.get(key)
     {
         return Some(d);
@@ -501,8 +501,8 @@ fn find_buff_def(w: &World, own: ActorRef, cls: Name) -> Option<&Props> {
     }
     // the general table's, else the owner's part, else the first of the peers' parts.
     let d = crate::combat::perks::perk_buff_def(w, f, Some(peers(w)), key);
-    if d.is_none() && waves {
-        // (a Waves enemy's actors outlive its despawn: their buffs' classes are in the data of a character no
+    if d.is_none() && crowd {
+        // (a crowd enemy's actors outlive its despawn: their buffs' classes are in the data of a character no
         // longer among the peers; the run's cast is all in the match's data)
         return w.data.chars.values().find_map(|c| c.fighter.buffs.as_ref().and_then(|m| m.get(key)));
     }

@@ -134,6 +134,7 @@ pub fn construct(w: &mut World) {
     match setup.mode {
         Some(S::MatchMode::Tutorial { .. }) => flow::start_tutorial(w), // the tutorial level's begin play
         Some(S::MatchMode::Waves { .. }) => crate::modes::waves::start(w),
+        Some(S::MatchMode::Gauntlet { .. }) => crate::modes::gauntlet::start(w),
         None => {}
     }
 }

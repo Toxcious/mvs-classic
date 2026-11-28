@@ -399,8 +399,8 @@ fn ring_out(w: &mut World, f: FighterId) {
     // A mode World (`setup.mode`): its game mode's RoundEnd (TutorialGameMode RoundEnd @3502 overrides
     // PandaGameMode's for every loser) in place of the score and defeat path, then @704 as below.
     if let Some(mode) = w.mode {
-        // (the port's own Waves mode runs a minion's ring-out as a match does; its mode hook takes the fighters')
-        if w.waves.is_some() && w.fighter(f).life.is_minion {
+        // (the port's own crowd modes run a minion's ring-out as a match does; their mode hook takes the fighters')
+        if crate::modes::crowd::on(w) && w.fighter(f).life.is_minion {
             minion_ring_out(w, f);
             return;
         }
