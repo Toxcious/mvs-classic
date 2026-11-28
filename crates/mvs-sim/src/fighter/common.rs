@@ -482,7 +482,8 @@ fn find_buff_def(w: &World, own: ActorRef, cls: Name) -> Option<&Props> {
     if let Some(d) = w.data.stage.buffs.as_ref().and_then(|m| m.get(key)) {
         return Some(d);
     }
-    if w.setup.arcade.is_some()
+    // (a Gauntlet run gives its elites and bosses arcade buffs: `modes::gauntlet::director`)
+    if (w.setup.arcade.is_some() || w.gauntlet.is_some())
         && let Some(d) = w.data.arcade.get(key)
     {
         return Some(d);

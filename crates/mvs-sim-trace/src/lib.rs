@@ -594,6 +594,7 @@ pub fn world_for(header: &Header, store: &mvs_store::Store) -> Result<(World, Bo
     let seed = header.world_seed as i32;
     let mut w = World::new(Arc::new(data), seed, &setup).map_err(|e| format!("the bind: {e:?}"))?;
     w.bot_trees = bot_trees;
+    crate::gauntlet::from_spec(&mut w, &header.spec); // (a Gauntlet trace's late start: `gauntletFrom`)
     Ok((w, book))
 }
 

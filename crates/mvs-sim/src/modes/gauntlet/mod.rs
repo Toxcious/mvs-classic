@@ -12,11 +12,14 @@
 //! catalogue's ids, keys and tags ([`catalogue`]). What they send: a [`Choice`] through [`choose`], recorded as its
 //! two bytes ([`Choice::to_bytes`]).
 //!
-//! The run (`director`): a countdown, then a wave of enemies until its quota is rung out; the "Wave clear" beat
-//! (a heal of [`CLEAR_HEAL`], the clear's gold); a draft per banked pick (`draft`); the countdown to the next wave.
-//! One life: the player's ring-out ends the run (Fell); the last wave's clear wins it. An enemy's ring-out gives
-//! XP ([`XP_RING_OUT`], [`XP_JUGGLE`] more after a juggle of [`JUGGLE_AT`] hits or more) and gold
-//! ([`GOLD_RING_OUT`]); each level ([`xp_next`]) banks a pick. The cards' effects are `apply`'s.
+//! The run (`director`): [`WAVES`] waves, each a countdown, then enemies until its quota is rung out (its event on,
+//! `events`); the "Wave clear" beat (a heal of [`CLEAR_HEAL`], the clear's gold, half again with no hit taken); a
+//! draft per banked pick (`draft`), then one per chest taken (`chest`); the shop after waves 5, 10 and 15 (`shop`);
+//! the countdown to the next wave. One life: the player's ring-out ends the run (Fell), unless Second Wind is held
+//! (bought in the shop): then the player comes back at its start at 0 damage and the run goes on. The last wave's
+//! clear wins it. An enemy's ring-out gives XP ([`XP_RING_OUT`] times its tier's, `score::tier_mult`, and
+//! [`XP_JUGGLE`] more after a juggle of [`JUGGLE_AT`] hits or more) and gold ([`GOLD_RING_OUT`] times its tier's);
+//! each level ([`xp_next`]) banks a pick. The score is `score`'s; the cards' effects are `apply`'s.
 //!
 //! The G2 shapes (`docs/gauntlet-plan.md` "G2 shapes"): the flow's files (this one, `director`, `shop`, `chest`,
 //! `score`, `events`) and the cards' (`catalogue`, `classes`, `apply`, `draft`, `kinds`, `relics`) meet at the seams
@@ -59,12 +62,8 @@ pub use shop::{Shop, ShopSlot, ShopSlotView, ShopView, Stock};
 /// The stage a run plays on (Sky Arena, no platforms).
 pub const STAGE: &str = "m011_largenoplat";
 
-/// The waves of a full run.
+/// The waves of a run: the last one's clear wins it.
 pub const WAVES: i32 = 20;
-
-/// The waves of a run today: the curve's first ten, the run won at the tenth's clear. The bosses, the shop, the
-/// score and the waves past ten are not built; a run of all of them plays [`WAVES`].
-pub const G1_WAVES: i32 = 10;
 
 /// The ticks a bot seat's open draft waits before the sim picks for it (a draw among the cards, `bot_pick`): the
 /// traces and the tuning runs. A player's seat has no timeout: its draft holds the World ([`holds`]) until the
@@ -79,9 +78,11 @@ pub const CLEAR_HEAL: Real = 20.0;
 pub const XP_RING_OUT: i32 = 1;
 pub const XP_JUGGLE: i32 = 1;
 pub const JUGGLE_AT: i32 = 3;
-/// The gold of an enemy's ring-out and of a wave's clear.
+/// The gold of an enemy's ring-out (times its tier's, `score::tier_mult`) and of a wave's clear.
 pub const GOLD_RING_OUT: i32 = 2;
 pub const GOLD_CLEAR: i32 = 10;
+/// A no-hit wave's clear gives this much gold more, in 100 of the clear's.
+pub const NO_HIT_GOLD: i32 = 50;
 
 /// The gold a skipped draft gives.
 pub const SKIP_GOLD: i32 = 10;
@@ -509,7 +510,7 @@ pub fn xp_next(level: i32) -> i32 {
 pub fn start(w: &mut World) {
     let points = crowd::points(w);
     let at = crowd::player_start(w, &points);
-    let mut r = GauntletRun {
+    let r = GauntletRun {
         wave: 1,
         rerolls: REROLLS,
         banishes: BANISHES,
@@ -517,21 +518,37 @@ pub fn start(w: &mut World) {
         points,
         ..GauntletRun::default()
     };
-    director::ready_wave(&mut r);
     w.gauntlet = Some(Box::new(r));
+    director::ready_wave(w);
     w.mode = Some(ModeHooks { round_end, latent: Some(latent) });
     let f = crowd::spawn_player(w, at);
     run_mut(w).player = Some(f);
 }
 
-/// The World's `ModeHooks::round_end`, for every loser that leaves the blast box: the player's ring-out ends the run;
-/// an enemy's counts toward the wave's quota (in a Fight) and leaves the match in the next latent pass. The loser is
-/// hidden behind the blast's death effects, as a Waves run's. A fighter rung out twice (its inner and outer blast box
-/// both left) is counted once.
+/// A run started at wave `wave` (from 1) in place of the first: its countdown begun now, with `level` levels and
+/// `gold` gold banked as a run would have them by then (the picks of those levels to come in the next intermission).
+/// For the trace matches and the tests that reach a late wave in a short run (a trace's spec `gauntletFrom`); the
+/// game never calls it. A World past its first latent pass, or with no run, is left as it is.
+pub fn start_at(w: &mut World, wave: i32, level: i32, gold: i32) {
+    let Some(r) = w.gauntlet.as_deref_mut().filter(|r| !r.begun) else { return };
+    r.wave = wave.clamp(1, WAVES);
+    r.level = level.max(0);
+    r.picks = 0;
+    r.gold = gold.max(0);
+    director::ready_wave(w);
+}
+
+/// The World's `ModeHooks::round_end`, for every loser that leaves the blast box: the player's ring-out ends the run
+/// (or spends Second Wind); an enemy's counts toward the wave's quota (in a Fight, not a boss wave's add) and leaves
+/// the match in the next latent pass. The loser is hidden behind the blast's death effects, as a Waves run's. A
+/// fighter rung out twice (its inner and outer blast box both left) is counted once.
 pub fn round_end(w: &mut World, f: FighterId) {
     let r = run(w);
-    let counted =
-        if r.player == Some(f) { matches!(r.phase, Phase::Won | Phase::Fell) } else { !r.enemies.contains(&f) };
+    let counted = if r.player == Some(f) {
+        matches!(r.phase, Phase::Won | Phase::Fell) || r.out.contains(&f)
+    } else {
+        !r.enemies.contains(&f)
+    };
     if counted {
         return;
     }
@@ -541,8 +558,13 @@ pub fn round_end(w: &mut World, f: FighterId) {
     w.fighter_mut(f).vis.invisible = true;
     let tick = w.flow.tick;
     if run(w).player == Some(f) {
-        if !matches!(run(w).phase, Phase::Won) {
-            let r = run_mut(w);
+        let r = run_mut(w);
+        if r.second_wind {
+            // (the next latent pass brings the player back: `second_wind`)
+            r.second_wind = false;
+            r.second_wind_used = true;
+            r.out.push(f);
+        } else {
             r.phase = Phase::Fell;
             r.end_tick = tick;
         }
@@ -556,17 +578,21 @@ pub fn round_end(w: &mut World, f: FighterId) {
     let tier = director::tier_of(run(w), f);
     let at = (w.fighter(f).body.x, w.fighter(f).body.y);
     let r = run_mut(w);
+    let add = director::is_add(r, f);
     let Some(i) = r.enemies.iter().position(|&e| e == f) else { return };
     r.enemies.remove(i);
     r.out.push(f);
     if r.phase != Phase::Fight {
         return;
     }
-    r.rung_out += 1;
-    let xp = XP_RING_OUT + if juggled { XP_JUGGLE } else { 0 };
+    if !add {
+        r.rung_out += 1;
+    }
+    let mult = score::tier_mult(tier);
+    let xp = XP_RING_OUT * mult + if juggled { XP_JUGGLE } else { 0 };
     let xp = apply::scholar(r, xp);
     gain_xp(r, xp);
-    apply::pay(r, GOLD_RING_OUT);
+    apply::pay(r, GOLD_RING_OUT * mult);
     score::ring_out(r, tier, juggle);
     apply::on_ring_out(w, f, tier);
     chest::on_ring_out(w, tier, at);
@@ -592,9 +618,15 @@ fn gain_xp(r: &mut GauntletRun, xp: i32) {
     }
 }
 
-/// The wave's quota met: the clear's heal and gold, then the "Wave clear" beat, or the run won at its last wave.
+/// The wave's quota met: the enemies still in (a boss wave's adds) leave, the clear's heal and gold (half again
+/// with no hit taken), its points, then the "Wave clear" beat, or the run won at its last wave.
 fn wave_clear(w: &mut World) {
     let tick = w.flow.tick;
+    for f in std::mem::take(&mut run_mut(w).enemies) {
+        crate::world::blast::blast_box_death_fx(w, f);
+        w.fighter_mut(f).vis.invisible = true;
+        run_mut(w).out.push(f);
+    }
     if let Some(p) = run(w).player {
         let heal = CLEAR_HEAL * apply::heal_mult(run(w));
         crate::combat::buffs::apply_healing(w, p, heal);
@@ -602,31 +634,49 @@ fn wave_clear(w: &mut World) {
     events::end(w);
     apply::on_clear(w);
     let r = run_mut(w);
-    apply::pay(r, GOLD_CLEAR);
+    apply::pay(r, clear_gold(r.hit));
     score::wave_clear(r);
     r.phase_at = tick;
-    if r.wave >= G1_WAVES {
+    if r.wave >= WAVES {
         r.phase = Phase::Won;
         r.end_tick = tick;
+        score::victory(r, tick);
     } else {
         r.phase = Phase::Clear;
     }
 }
 
-/// The intermission after the clear's beat or a draft: the next draft where a pick is banked, else the next wave's
+/// A clear's gold: [`GOLD_CLEAR`], [`NO_HIT_GOLD`] in 100 more where no hit was taken.
+pub fn clear_gold(hit: bool) -> i32 {
+    if hit { GOLD_CLEAR } else { GOLD_CLEAR * (100 + NO_HIT_GOLD) / 100 }
+}
+
+/// The intermission after the clear's beat, a draft or the shop: the next draft where a pick is banked, then one per
+/// chest taken (at the chest's floor), then the shop after a wave of `shop::SHOP_AFTER`, else the next wave's
 /// countdown.
 fn next_beat(w: &mut World) {
-    let tick = w.flow.tick;
-    if run(w).picks > 0 {
+    let r = run(w);
+    if r.picks > 0 {
         open_draft(w, None);
-        return;
+    } else if r.chests > 0 {
+        open_draft(w, Some(chest::FLOOR));
+    } else if shop::after(r.wave) && r.shop.is_none() {
+        shop::open(w);
+    } else {
+        countdown(w);
     }
+}
+
+/// The next wave's countdown from now (its quota, counts and theme: `director::ready_wave`).
+fn countdown(w: &mut World) {
+    let tick = w.flow.tick;
     let r = run_mut(w);
     r.draft = None;
+    r.shop = None;
     r.wave += 1;
-    director::ready_wave(r);
     r.phase = Phase::Countdown;
     r.phase_at = tick;
+    director::ready_wave(w);
 }
 
 /// A draft of three cards drawn now, of rarity `floor` or above where given (`draft::draw_floor`).
@@ -639,8 +689,29 @@ fn open_draft(w: &mut World, floor: Option<Rarity>) {
     r.phase_at = tick;
 }
 
-/// The World's `ModeHooks::latent`: the director (`director`), the run's beats, and the pick of a bot seat's draft
-/// left open for [`DRAFT_WAIT`] ticks (a player's draft holds the World, [`holds`], and is never picked for).
+/// Second Wind spent: the player back at its start (as the build's respawn moves a pawn and resets it: no hit, 0
+/// damage, spawn invulnerability, its perks and cards kept), shown again, in the blast box again.
+// Unverified: the respawn's place (the player's start) and that the mode pawn's reset needs nothing of a match's
+// RespawnCharacter but the move, the reset and the blast box's overlaps.
+fn second_wind(w: &mut World, f: FighterId) {
+    let points = run(w).points.clone();
+    let (x, y) = crowd::player_start(w, &points);
+    let facing = if x > 0.0 { -1.0 } else { 1.0 };
+    crate::fighter::match_side::spawn(w, f, x, y, facing);
+    crate::fighter::match_side::reset_for_respawn(w, f);
+    let b = crate::world::blast::blast_overlaps(w, f);
+    let fr = w.fighter_mut(f);
+    fr.life.blast_in = b;
+    if b & 1 != 0 {
+        fr.life.blast_listed = false;
+    }
+    fr.vis.invisible = false;
+    fr.vis.on_camera = true;
+}
+
+/// The World's `ModeHooks::latent`: the director (`director`), the run's beats, the event's close (`events::pass`),
+/// and the pick of a bot seat's draft or shop left open for [`DRAFT_WAIT`] ticks (a player's holds the World,
+/// [`holds`], and is never picked for).
 pub fn latent(w: &mut World) {
     if !run(w).begun {
         run_mut(w).begun = true;
@@ -650,11 +721,24 @@ pub fn latent(w: &mut World) {
     }
     let tick = w.flow.tick;
     for f in std::mem::take(&mut run_mut(w).out) {
+        if run(w).player == Some(f) {
+            second_wind(w, f);
+            continue;
+        }
         crowd::despawn(w, f);
-        run_mut(w).gone.push((f, tick));
+        let r = run_mut(w);
+        r.tiers.retain(|(e, _)| *e != f);
+        r.gone.push((f, tick));
     }
+    events::pass(w);
     let r = run(w);
     let since = tick - r.phase_at;
+    let opened = match r.phase {
+        Phase::Draft => r.draft.as_ref().map_or(tick, |d| d.opened),
+        Phase::Shop => r.shop.as_ref().map_or(tick, |s| s.opened),
+        _ => tick,
+    };
+    let waited = tick - opened;
     match r.phase {
         Phase::Fight => {
             director::spawn_pass(w);
@@ -662,12 +746,17 @@ pub fn latent(w: &mut World) {
             relics::spawn_pass(w);
         }
         Phase::Clear if since >= director::CLEAR_TICKS => next_beat(w),
-        Phase::Draft if !holds(w) && r.draft.as_ref().is_some_and(|d| tick - d.opened >= DRAFT_WAIT) => bot_pick(w),
+        Phase::Draft if !holds(w) && waited >= DRAFT_WAIT => bot_pick(w),
+        Phase::Shop if !holds(w) && waited >= DRAFT_WAIT => shop::bot_shop(w),
         Phase::Countdown if since >= director::COUNTDOWN_TICKS => {
             let r = run_mut(w);
             r.phase = Phase::Fight;
             r.phase_at = tick;
             r.next_spawn = tick;
+            r.hit = false;
+            if let Some(e) = events::draw(w) {
+                events::begin(w, e);
+            }
             apply::wave_start(w);
             director::spawn_pass(w);
         }
@@ -697,7 +786,7 @@ pub fn holds(w: &World) -> bool {
 
 /// The player's choice `c` in the open draft or shop, applied at once, between two ticks (the module's doc); false
 /// (and nothing done) where none is open or the choice does not apply (an empty place or one out of range, no reroll
-/// or banish left, a shop's choice with no shop open).
+/// or banish left, a shop's choice with no shop open, a draft's in the shop).
 pub fn choose(w: &mut World, c: Choice) -> bool {
     let Some(r) = w.gauntlet.as_deref() else { return false };
     if r.phase == Phase::Shop {
@@ -713,13 +802,12 @@ pub fn choose(w: &mut World, c: Choice) -> bool {
         Choice::Pick(i) => {
             let Some(id) = card(i) else { return false };
             take(w, id);
-            run_mut(w).picks -= 1;
+            spend_draft(w);
             next_beat(w);
         }
         Choice::Skip => {
-            let r = run_mut(w);
-            r.gold += SKIP_GOLD;
-            r.picks -= 1;
+            run_mut(w).gold += SKIP_GOLD;
+            spend_draft(w);
             next_beat(w);
         }
         Choice::Reroll => {
@@ -739,6 +827,16 @@ pub fn choose(w: &mut World, c: Choice) -> bool {
         Choice::Buy(_) | Choice::Continue => return false,
     }
     true
+}
+
+/// The open draft taken or skipped: a chest's (a draft with a floor) spends a chest, a level's a pick.
+fn spend_draft(w: &mut World) {
+    let r = run_mut(w);
+    if r.draft.as_ref().is_some_and(|d| d.floor.is_some()) {
+        r.chests -= 1;
+    } else {
+        r.picks -= 1;
+    }
 }
 
 /// The open draft's cards drawn again, its floor kept (its opening tick kept: a bot's wait does not start over).
@@ -806,7 +904,7 @@ pub fn status(w: &World) -> Option<GauntletStatus> {
     };
     Some(GauntletStatus {
         wave: count(r.wave),
-        waves: count(G1_WAVES),
+        waves: count(WAVES),
         quota: count(r.quota),
         rung_out: count(r.rung_out),
         phase: r.phase,

@@ -57,7 +57,7 @@ fn a_run_starts_as_a_crowd_world_and_holds_nothing_without_a_draft() {
         run::step(&mut w);
     }
     let s = gauntlet::status(&w).expect("the status");
-    assert_eq!((s.wave, s.waves, s.phase, s.quota), (1, 10, Phase::Fight, 5));
+    assert_eq!((s.wave, s.waves, s.phase, s.quota), (1, 20, Phase::Fight, 5));
     assert!(s.draft.is_none() && s.build.is_empty());
     assert!(!gauntlet::holds(&w), "no draft is open");
     assert!(!gauntlet::choose(&mut w, Choice::Pick(0)), "a choice with no draft open is ignored");

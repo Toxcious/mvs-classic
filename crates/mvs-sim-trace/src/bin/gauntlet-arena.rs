@@ -3,11 +3,11 @@
 //! and a crash finder.
 //!
 //!   gauntlet-arena [--runs <n>] [--char <key>] [--level <0..3>] [--minutes <n>] [--seed <n>] [--cast <a,b,..>]
-//!                  [--jobs <n>]
+//!                  [--jobs <n>] [--from <wave> [--start-level <n>] [--gold <n>] [--second-wind]]
 //!
 //! Each run is its own World on the mode's stage: the player's bot at `--level` (3, Hard, by default) playing
 //! `--char` (Superman), the cast drawn from the run's seed over the roster (or `--cast`), up to `--minutes` of match
-//! time (20). One line per run: the World's seed, the end (won, fell, or the time limit), the wave reached, the run's
+//! time (20); `--from` starts each run at a later wave (`gauntlet::start_at`, as a trace's `gauntletFrom`). One line per run: the World's seed, the end (won, fell, or the time limit), the wave reached, the run's
 //! time, the level, the build and the player's damage at the end; a run whose sim panics prints its message and seed.
 //! Runs at idle priority; `--jobs` runs at once (a quarter of the logical processors by default).
 
@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 
 const USAGE: &str = "usage: gauntlet-arena [--runs <n>] [--char <key>] [--level <0..3>] [--minutes <n>] [--seed <n>] \
-                     [--cast <a,b,..>] [--jobs <n>]";
+                     [--cast <a,b,..>] [--jobs <n>] [--from <wave>] [--start-level <n>] [--gold <n>] [--second-wind]";
 
 struct Args {
     runs: usize,
@@ -28,6 +28,10 @@ struct Args {
     seed: i32,
     cast: Option<Vec<String>>,
     jobs: usize,
+    from: i32,
+    start_level: i32,
+    gold: i32,
+    second_wind: bool,
 }
 
 fn args() -> Result<Args, String> {
@@ -38,6 +42,10 @@ fn args() -> Result<Args, String> {
         minutes: 20,
         seed: 1,
         cast: None,
+        from: 1,
+        start_level: 0,
+        gold: 0,
+        second_wind: false,
         jobs: std::thread::available_parallelism().map_or(2, |n| (n.get() / 4).max(1)),
     };
     let mut it = std::env::args().skip(1);
@@ -50,6 +58,10 @@ fn args() -> Result<Args, String> {
             "--minutes" => a.minutes = v()?.parse().map_err(|e| format!("--minutes: {e}"))?,
             "--seed" => a.seed = v()?.parse().map_err(|e| format!("--seed: {e}"))?,
             "--cast" => a.cast = Some(v()?.split(',').map(str::to_owned).collect()),
+            "--from" => a.from = v()?.parse().map_err(|e| format!("--from: {e}"))?,
+            "--start-level" => a.start_level = v()?.parse().map_err(|e| format!("--start-level: {e}"))?,
+            "--gold" => a.gold = v()?.parse().map_err(|e| format!("--gold: {e}"))?,
+            "--second-wind" => a.second_wind = true,
             "--jobs" => a.jobs = v()?.parse().map_err(|e| format!("--jobs: {e}"))?,
             _ => return Err(USAGE.to_owned()),
         }
@@ -63,8 +75,23 @@ fn play(store: &mvs_store::Store, a: &Args, seed: i32) -> Result<String, String>
     let setup = bot_setup(&a.character, a.level, cast);
     let data = run::data_for(store, &setup, gauntlet::STAGE)?;
     let mut w = run::world(&data, &setup, seed)?;
+    if a.from > 1 {
+        gauntlet::start_at(&mut w, a.from, a.start_level, a.gold);
+        if let Some(r) = w.gauntlet.as_deref_mut() {
+            r.second_wind = a.second_wind;
+        }
+    }
+    let (mut event, mut shop) = (None, None);
     for _ in 0..a.minutes * 3600 {
         run::step(&mut w);
+        if let Some(r) = w.gauntlet.as_deref() {
+            if event.is_none() && r.event.is_some() {
+                event = Some((r.wave, w.flow.tick));
+            }
+            if shop.is_none() && r.phase == Phase::Shop {
+                shop = Some(w.flow.tick);
+            }
+        }
         if gauntlet::status(&w).is_some_and(|s| matches!(s.phase, Phase::Won | Phase::Fell)) {
             break;
         }
@@ -78,7 +105,7 @@ fn play(store: &mvs_store::Store, a: &Args, seed: i32) -> Result<String, String>
     let build: Vec<String> = s.build.iter().map(|&(id, l)| format!("{}:{l}", catalogue::key(id))).collect();
     let damage = w.gauntlet.as_ref().and_then(|r| r.player).map_or(0.0, |p| w.fighter(p).stats.damage);
     Ok(format!(
-        "seed {seed:>6}  {end:<5} wave {:>2}/{}  {:>2}:{:02} ({} ticks)  level {:>2}  gold {:>4}  player at {damage:.0}  [{}]",
+        "seed {seed:>6}  {end:<5} wave {:>2}/{}  {:>2}:{:02} ({} ticks)  level {:>2}  gold {:>4}  score {:>5}  ro {} elites {} bosses {}  player at {damage:.0}  event {event:?} shop {shop:?}  [{}]",
         s.wave,
         s.waves,
         s.ticks / 3600,
@@ -86,6 +113,10 @@ fn play(store: &mvs_store::Store, a: &Args, seed: i32) -> Result<String, String>
         s.ticks,
         s.level,
         s.gold,
+        s.score,
+        s.stats.ring_outs,
+        s.stats.elites,
+        s.stats.bosses,
         build.join(" "),
     ))
 }

@@ -258,3 +258,18 @@ pub fn bot_setup(character: &str, level: i32, cast: Vec<String>) -> mvs_sim::set
     s.players[0].bot = true;
     s
 }
+
+/// A trace match's late start (its spec's `gauntletFrom`: `{"wave": n, "level": n, "gold": n, "secondWind": b}`),
+/// read where the World of a trace is made (`world_for`), so the match reaches a late wave's elites, events, boss
+/// and shop in a short run (`mvs_sim::modes::gauntlet::start_at`; Second Wind held where `secondWind`). The game has
+/// no such setting. Nothing without the key.
+pub fn from_spec(w: &mut World, spec: &serde_json::Value) {
+    let s = &spec["gauntletFrom"];
+    let n = |k: &str| s[k].as_i64().and_then(|v| i32::try_from(v).ok());
+    if let Some(wave) = n("wave") {
+        mvs_sim::modes::gauntlet::start_at(w, wave, n("level").unwrap_or(0), n("gold").unwrap_or(0));
+        if let Some(r) = w.gauntlet.as_deref_mut() {
+            r.second_wind = s["secondWind"].as_bool() == Some(true);
+        }
+    }
+}
