@@ -2083,7 +2083,9 @@ impl CustomGame {
         let label = if leader { "Start Match".to_string() } else { self.ready_label() };
         let b = find(cx, "Btn_StartMatch");
         cx.visit::<ButtonMain, _>(b, |b, cx| b.set_label(cx, &label));
-        let on = leader || self.lobby().has_ready_button();
+        // Deviation: the leader's Start follows the start test here too (the build's turns it on and a later
+        // UpdateStartMatchEnabled turns it off, which a local lobby's start order never reaches).
+        let on = if leader { self.can_start(cx) } else { self.lobby().has_ready_button() };
         Self::set_start_interactable(cx, on);
         let ctx = self.base.context.clone();
         self.update_context(cx, &ctx);

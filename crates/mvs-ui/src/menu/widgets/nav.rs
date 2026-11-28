@@ -772,6 +772,11 @@ impl Controller for PartyMemberSlot {
         } else {
             let i = find(cx, "UI_Interactor");
             wd(cx, i).vis = Vis::Visible;
+            // Deviation: the own slot's level is the one the home screen's bar shows (`shown_level`); the build's
+            // Set Level Info reads the backend's, and the tree's literal 1 stayed.
+            let (level, _) = crate::menu::profile_rules::shown_level(crate::menu::own_profile::account_levels(cx.view));
+            let t = find(cx, "TextBlock_Level");
+            wd(cx, t).text = level.to_string();
         }
     }
 
