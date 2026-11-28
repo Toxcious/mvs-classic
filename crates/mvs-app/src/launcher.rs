@@ -17,7 +17,7 @@ pub mod notes;
 pub mod online;
 pub mod setup_os;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Instant;
 
@@ -161,6 +161,33 @@ fn source(s: &SourceInfo) -> Source {
 /// The open beta with its key: it can be imported (launcher.ts sourceItem's usable).
 fn usable(s: &SourceInfo) -> bool {
     s.kind == SourceKind::Beta && s.key_ok
+}
+
+/// (the port's own) A folder path typed or pasted into a setup box: without the spaces and quotes around it
+/// (Explorer's "Copy as path" quotes it), a full path to a folder that is there; else why not.
+fn typed_folder(text: &str) -> std::result::Result<PathBuf, String> {
+    let t = text.trim().trim_matches('"').trim();
+    if t.is_empty() {
+        return Err(w::PATH_EMPTY.to_owned());
+    }
+    let p = PathBuf::from(t);
+    if !p.is_absolute() {
+        return Err(w::PATH_NOT_FULL.to_owned());
+    }
+    if !p.is_dir() {
+        return Err(w::PATH_NO_FOLDER.to_owned());
+    }
+    Ok(p)
+}
+
+/// (the port's own) An install folder typed: one the launcher can write to and that has its drive's space read, as
+/// a picked one is checked (`setup_os::space`), refused before it is saved.
+fn usable_root(dir: &Path) -> std::result::Result<(), String> {
+    match setup_os::space(dir) {
+        Ok(p) if p.blocked => Err(w::path_unusable(p.problem.unwrap_or(w::NOT_WRITABLE))),
+        Ok(_) => Ok(()),
+        Err(e) => Err(w::path_unusable(&e)),
+    }
 }
 
 impl Launcher {
@@ -318,6 +345,7 @@ impl Launcher {
                 self.log(&w::say(say), Tone::Warn, "");
             }
             (Ask::Check, ImportEvent::Source { source: s }) => {
+                self.m.beta.problem = None;
                 self.found.insert(0, s.clone());
                 self.m.beta.sources.get_or_insert_with(Vec::new).insert(0, source(s));
                 if usable(s) {
@@ -327,7 +355,11 @@ impl Launcher {
                     self.log(&dir, Tone::Warn, &s.note.clone());
                 }
             }
-            (Ask::Check, ImportEvent::Failed { say }) => self.log(&w::say(say), Tone::Warn, ""),
+            (Ask::Check, ImportEvent::Failed { say }) => {
+                let why = w::say(say);
+                self.m.beta.problem = Some(mvs_ui::launcher::Note::new(&why, Tone::Bad));
+                self.log(&why, Tone::Warn, "");
+            }
             _ => {}
         }
     }
@@ -416,6 +448,7 @@ impl Launcher {
         self.chosen = None;
         self.m.beta.chosen = None;
         self.m.beta.sources = None;
+        self.m.beta.problem = None;
         self.found.clear();
         let last = s.beta_dir.or_else(|| host.settings.launcher.beta_dir.clone());
         let req = ImportRequest { last, ..Self::request(host) };
@@ -1116,6 +1149,36 @@ impl Launcher {
                     }
                 }
             }
+            Action::TrustRelay => {
+                let said = self.online.trust_new_key(&mut host.settings.online);
+                self.online_saved(host, said);
+            }
+            Action::CopyText(text) => match setup_os::copy_text(hwnd, &text) {
+                Ok(()) => self.log(w::TEXT_COPIED, Tone::Ok, ""),
+                Err(e) => self.log(&e, Tone::Warn, ""),
+            },
+            Action::RootTyped(text) => match typed_folder(&text).and_then(|d| usable_root(&d).map(|()| d)) {
+                Ok(dir) => {
+                    self.log(&dir.display().to_string(), Tone::Plain, w::EM_INSTALL);
+                    host.settings.launcher.data_root = Some(dir);
+                    self.save(host);
+                    self.new_root(host);
+                }
+                Err(why) => {
+                    self.m.install.problem = Some(mvs_ui::launcher::Note::new(why.clone(), Tone::Bad));
+                    self.log(&why, Tone::Warn, w::EM_INSTALL);
+                }
+            },
+            Action::BetaTyped(text) => match typed_folder(&text) {
+                Ok(dir) => {
+                    let req = ImportRequest { paks: dir, ..Self::request(host) };
+                    self.ask(WorkerOp::Check, &req, Ask::Check);
+                }
+                Err(why) => {
+                    self.m.beta.problem = Some(mvs_ui::launcher::Note::new(why.clone(), Tone::Bad));
+                    self.log(&why, Tone::Warn, "");
+                }
+            },
             Action::ToggleAdvanced => {
                 self.online.toggle_advanced();
                 *self.m.settings.online = self.online.view(&host.settings.online);
@@ -1263,7 +1326,15 @@ impl Launcher {
         #[cfg(windows)]
         use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
         let wheel = host.devices.take_wheel();
-        self.online.typed.extend(host.devices.take_chars());
+        // (the port's own) Ctrl+V (U+0016): the clipboard's first line typed into the focused box
+        for ch in host.devices.take_chars() {
+            if ch == '\u{16}' {
+                let text = setup_os::paste_text(host.window.hwnd).unwrap_or_default();
+                self.online.typed.extend(mvs_ui::menu::MenuView::pasted(&text));
+            } else {
+                self.online.typed.push(ch);
+            }
+        }
         let at = host.devices.pointer.map(|(x, y)| [x, y]);
         // SAFETY: plain reads of the foreground window and the button's state.
         #[cfg(windows)]
@@ -1276,5 +1347,24 @@ impl Launcher {
         let click = self.was_down && !down && at.is_some();
         self.was_down = down;
         mvs_ui::launcher::draw::Pointer { at, down, click, wheel }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A typed folder: quotes and spaces around it dropped; empty, not a full path, or no folder there refused.
+    #[test]
+    fn a_typed_folder_is_checked() {
+        let here = std::env::temp_dir();
+        let quoted = format!("  \"{}\" ", here.display());
+        assert_eq!(typed_folder(&quoted), Ok(here.clone()));
+        assert_eq!(typed_folder("  "), Err(w::PATH_EMPTY.to_owned()));
+        assert_eq!(typed_folder("Games/MVS"), Err(w::PATH_NOT_FULL.to_owned()));
+        let missing = here.join("mvs-no-such-folder-for-a-test");
+        assert_eq!(typed_folder(&missing.display().to_string()), Err(w::PATH_NO_FOLDER.to_owned()));
+        let file = std::env::current_exe().expect("the test's exe");
+        assert_eq!(typed_folder(&file.display().to_string()), Err(w::PATH_NO_FOLDER.to_owned()));
     }
 }

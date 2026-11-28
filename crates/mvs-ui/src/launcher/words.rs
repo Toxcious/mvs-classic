@@ -55,6 +55,18 @@ pub fn beta_again(why: &str) -> String {
 pub const LOOKING: &str = "Searching for the Open Beta…";
 pub const NONE_FOUND: &str = "The Open Beta was not found on this PC.";
 pub const CHOOSE_FOLDER: &str = "Choose folder";
+/// (the port's own) The setup steps' folder boxes, and why a folder typed there is not taken.
+pub const ROOT_PLACEHOLDER: &str = "Type or paste a folder path, then press Enter";
+pub const BETA_PATH_LABEL: &str = "Or type or paste the folder's path";
+pub const BETA_PATH_PLACEHOLDER: &str = "The Open Beta folder's path, then press Enter";
+pub const PATH_EMPTY: &str = "No folder path was typed.";
+pub const PATH_NOT_FULL: &str =
+    "Type the folder's full path, starting with its drive (for example D:\\Games\\MVS Classic).";
+pub const PATH_NO_FOLDER: &str = "There is no folder at that path. Check the path, or create the folder first.";
+pub fn path_unusable(why: &str) -> String {
+    format!("That folder cannot be used: {why}")
+}
+pub const TEXT_COPIED: &str = "Copied to the clipboard";
 pub const AUTO_DETECT: &str = "Auto detect";
 pub const NO_BETA: &str = "Don't have the Open Beta?";
 pub const NO_BETA_TEXT: &str = "Follow the step-by-step guide to download it through Steam.";
@@ -441,7 +453,7 @@ pub fn reached(ms: u64, version: u32, udp: bool) -> String {
     format!("Connected ({ms} ms, wire version {version}). {way}")
 }
 /// The look's relay proved another key than the one expected (its id `id`): the release's own relay (the game will
-/// not connect to it), one played on before (a second Enter trusts the new key).
+/// not connect to it), one played on before (Trust new key under it, or a second Enter, trusts the new key).
 pub fn relay_other_key_release(id: &str) -> String {
     format!(
         "This is the game's relay server address, but the server there did not prove the key this version expects (it proved relay id {id}). It may not be the game's server: the game will not connect to it."
@@ -449,9 +461,11 @@ pub fn relay_other_key_release(id: &str) -> String {
 }
 pub fn relay_other_key_known(id: &str) -> String {
     format!(
-        "This relay server proved another key than when you last played on it (now relay id {id}). Its owner may have changed it, or it may not be the same server. Press Enter to trust the new key."
+        "This relay server proved another key than when you last played on it (now relay id {id}). Its owner may have changed it, or it may not be the same server. If you trust this server, click Trust new key."
     )
 }
+/// (the port's own) The link under a relay that proved another key than the one kept for it.
+pub const TRUST_NEW_KEY: &str = "Trust new key";
 pub fn relay_key_trusted(t: &str) -> String {
     format!("Relay server at {t} trusted with its new key")
 }
@@ -517,7 +531,12 @@ pub fn test_relay_other_key(release: bool, id: &str) -> String {
     } else {
         "the key it proved when you last played on it"
     };
-    format!("Relay server reached, but it proved another key than {whose} (relay id {id}): the game will not use it.")
+    let then = if release {
+        "the game will not use it"
+    } else {
+        "the game will not use it until you click Trust new key below"
+    };
+    format!("Relay server reached, but it proved another key than {whose} (relay id {id}): {then}.")
 }
 pub const TEST_NO_RELAY: &str = "No relay server set.";
 pub const TEST_UDP_ON: &str = "UDP gets through: matches go over UDP.";

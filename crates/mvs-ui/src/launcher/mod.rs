@@ -107,6 +107,8 @@ pub struct BetaStep {
     /// The folders found (None while they are looked for).
     pub sources: Option<Vec<Source>>,
     pub chosen: Option<PathBuf>,
+    /// (the port's own) Why the folder typed or picked was not taken, under the folder box.
+    pub problem: Option<Note>,
 }
 
 /// A group's line of the build (launcher.ts runGroups).
@@ -252,6 +254,8 @@ pub struct OnlineSettingsView {
     /// The look at the typed address (launcher.ts relayStatus), and the relay's, Epic's, LAN's and the direct
     /// links' lines.
     pub relay_status: Note,
+    /// (the port's own) The look's relay is known with another key than it proved: "Trust new key" under its line.
+    pub relay_trust: bool,
     pub relay_now: Note,
     pub epic_now: Note,
     pub lan_now: Note,
@@ -266,6 +270,9 @@ pub struct OnlineSettingsView {
     /// The last Test connection's lines (none: not run), and a test under way.
     pub test: Vec<Note>,
     pub testing: bool,
+    /// (the port's own) The test's relay is one the player chose, known with another key than it proved: "Trust new
+    /// key" under the test's lines.
+    pub test_trust: bool,
     /// The Advanced fold (LAN's port and the direct links) is open.
     pub advanced: bool,
 }
@@ -370,19 +377,32 @@ pub enum Action {
     TestConnection,
     CopyTest,
     ToggleAdvanced,
+    /// (the port's own) "Trust new key": the relay in the box or the test's, known with another key than it proved
+    /// now, kept with the new one.
+    TrustRelay,
+    /// (the port's own) A text box's Ctrl+C / Ctrl+X: its text to the clipboard.
+    CopyText(String),
+    /// (the port's own) Enter in step 1's install box and in step 2's folder box: the folder typed or pasted.
+    RootTyped(String),
+    BetaTyped(String),
     /// The title bar's buttons (launcher.ts win-min, win-close).
     Minimize,
     Close,
 }
 
-/// A box of the Online tab that has the keyboard.
+/// A text box that has the keyboard: the Online tab's two, and (the port's own) the setup steps' folder boxes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Focus {
     #[default]
     None,
     Relay,
     Port,
+    Root,
+    Beta,
 }
+
+/// The longest folder path a setup box holds.
+const PATH_MAX: usize = 1024;
 
 /// How long after the last key a box's text is looked at (launcher.ts RELAY_TYPE_MS), s.
 const TYPE_PAUSE: f64 = 0.6;
@@ -413,33 +433,77 @@ struct PageState {
     relay_box: String,
     port_box: String,
     typed_at: [Option<f64>; 2],
+    /// (the port's own) The setup steps' folder boxes: the install location, the beta's folder.
+    root_box: String,
+    beta_box: String,
 }
 
 impl PageState {
-    /// The keys typed into the Online tab's focused box: its text, the pause that looks at it, Enter. The relay
-    /// box holds 255 characters (maxlength), the port box 5.
+    /// The keys typed into the focused box: its text, the pause that looks at it, Enter. The relay box holds 255
+    /// characters (maxlength), the port box 5, a folder box PATH_MAX. (the port's own) Ctrl+C copies the box's text,
+    /// Ctrl+X copies and empties it, Ctrl+Backspace empties it; a Ctrl+V comes as the clipboard's characters (the
+    /// app's).
     fn type_into(&mut self, m: &Model, keys: &[&str], typed: &[char], t: f64, out: &mut Vec<Action>) {
-        let _ = m;
-        if !self.settings || self.tab != screens::ONLINE_TAB || self.focus == Focus::None {
+        let online = self.settings && self.tab == screens::ONLINE_TAB;
+        let open = match self.focus {
+            Focus::None => false,
+            Focus::Relay | Focus::Port => online,
+            Focus::Root => !self.settings && m.screen == Screen::Install,
+            Focus::Beta => !self.settings && m.screen == Screen::Beta,
+        };
+        if !open {
             self.focus = Focus::None;
             return;
         }
-        let (k, max) = if self.focus == Focus::Relay { (0, 255) } else { (1, 5) };
-        let text = if k == 0 { &mut self.relay_box } else { &mut self.port_box };
+        let (k, max) = match self.focus {
+            Focus::Relay => (0, 255),
+            Focus::Port => (1, 5),
+            _ => (2, PATH_MAX),
+        };
+        let text = match self.focus {
+            Focus::Relay => &mut self.relay_box,
+            Focus::Port => &mut self.port_box,
+            Focus::Root => &mut self.root_box,
+            _ => &mut self.beta_box,
+        };
         let mut edited = false;
-        for ch in typed.iter().filter(|c| !c.is_control()) {
-            if text.chars().count() < max {
-                text.push(*ch);
-                edited = true;
+        for ch in typed {
+            match *ch {
+                // Ctrl+C, Ctrl+X
+                '\u{3}' | '\u{18}' if !text.is_empty() => {
+                    out.push(Action::CopyText(text.clone()));
+                    if *ch == '\u{18}' {
+                        text.clear();
+                        edited = true;
+                    }
+                }
+                // Ctrl+Backspace (Windows' WM_CHAR 0x7F)
+                '\u{7f}' if !text.is_empty() => {
+                    text.clear();
+                    edited = true;
+                }
+                c if !c.is_control() && text.chars().count() < max => {
+                    text.push(c);
+                    edited = true;
+                }
+                _ => {}
             }
         }
-        if keys.contains(&"BackSpace") && text.pop().is_some() {
+        if keys.contains(&"BackSpace") && !typed.contains(&'\u{7f}') && text.pop().is_some() {
             edited = true;
+        }
+        let text = text.clone();
+        if k == 2 {
+            // (a folder box acts on Enter only, then lets the keyboard go: the box shows the folder the launcher took)
+            if keys.contains(&"Enter") {
+                self.focus = Focus::None;
+                out.push(if m.screen == Screen::Install { Action::RootTyped(text) } else { Action::BetaTyped(text) });
+            }
+            return;
         }
         if edited {
             self.typed_at[k] = Some(t);
         }
-        let text = text.clone();
         if keys.contains(&"Enter") {
             self.typed_at[k] = None;
             out.push(if k == 0 { Action::RelayEnter(text) } else { Action::PortEnter(text) });
@@ -614,7 +678,37 @@ fn local_seconds() -> u64 {
 
 #[cfg(all(test, not(windows)))]
 mod tests {
-    use super::local_seconds;
+    use super::{Action, Focus, Model, PageState, Screen, local_seconds};
+
+    /// The setup's folder boxes: typed and pasted characters, Ctrl+C / Ctrl+X / Ctrl+Backspace, and Enter that hands
+    /// the folder on and lets the keyboard go; a box of another screen takes nothing.
+    #[test]
+    fn a_folder_box_takes_typing_copy_and_enter() {
+        let m = Model { screen: Screen::Install, ..Model::default() };
+        let mut st = PageState { focus: Focus::Root, ..PageState::default() };
+        let mut out = Vec::new();
+        let typed: Vec<char> = "D:\\Games".chars().collect();
+        st.type_into(&m, &[], &typed, 0.0, &mut out);
+        assert_eq!((st.root_box.as_str(), out.len()), ("D:\\Games", 0));
+        st.type_into(&m, &[], &['\u{3}'], 0.0, &mut out);
+        assert_eq!(out.pop(), Some(Action::CopyText("D:\\Games".into())));
+        assert_eq!(st.root_box, "D:\\Games");
+        st.type_into(&m, &[], &['\u{18}'], 0.0, &mut out);
+        assert_eq!(out.pop(), Some(Action::CopyText("D:\\Games".into())));
+        assert!(st.root_box.is_empty());
+        st.type_into(&m, &[], &['E', ':', '\\'], 0.0, &mut out);
+        st.type_into(&m, &["BackSpace"], &['\u{7f}'], 0.0, &mut out);
+        assert!(st.root_box.is_empty());
+        st.type_into(&m, &[], &['F', ':', '\\', 'x'], 0.0, &mut out);
+        st.type_into(&m, &["BackSpace"], &[], 0.0, &mut out);
+        st.type_into(&m, &["Enter"], &[], 0.0, &mut out);
+        assert_eq!(out, vec![Action::RootTyped("F:\\".into())]);
+        assert_eq!(st.focus, Focus::None);
+        // the beta's box on step 1: dropped
+        st.focus = Focus::Beta;
+        st.type_into(&m, &["Enter"], &['x'], 0.0, &mut out);
+        assert_eq!((st.focus, st.beta_box.as_str(), out.len()), (Focus::None, "", 1));
+    }
 
     /// The offset from UTC, s, of the zone `TZ` names: `UTC` or `Etc/GMT±N` (POSIX signs: `Etc/GMT+5` is UTC-5).
     fn tz_offset() -> i64 {

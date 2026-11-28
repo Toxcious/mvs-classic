@@ -314,7 +314,20 @@ fn note_line(c: &mut Canvas, n: &super::Note, x: f32, y: f32, wd: f32) -> f32 {
     y + 10.0 + h
 }
 
-/// A text box of the Online tab (styles.css .field): its text, or the placeholder, and the caret while it has the
+/// (the port's own) "Trust new key" at `x, y`, orange as "Use default", white under the pointer; the y after it.
+fn trust_link(c: &mut Canvas, x: f32, y: f32, out: &mut Vec<Action>) -> f32 {
+    let lh = 14.0 * 1.45;
+    let tw = c.width(Face::Semi, 14.0, 0.0, w::TRUST_NEW_KEY);
+    let r = [x, y, tw, lh];
+    let col = if c.hover(r) { WHITE } else { ORANGE };
+    c.text(Face::Semi, 14.0, x, y, lh, w::TRUST_NEW_KEY, col);
+    if c.clicked(r) {
+        out.push(Action::TrustRelay);
+    }
+    y + lh
+}
+
+/// A text box (styles.css .field): its text, or the placeholder, and the caret while it has the
 /// focus; whether it was clicked.
 #[allow(clippy::too_many_arguments)]
 /// `dim`: its text dim (the relay's box while its switch is off).
@@ -483,6 +496,9 @@ fn online_lines(
             y += h;
         }
     }
+    if o.test_trust && !o.testing {
+        y = trust_link(c, x, y + 8.0, out);
+    }
     y += 16.0;
     c.hline(x, y, wd, LINE);
     online_switches(c, o, st, x, wd, y + 17.0, out) + 16.0
@@ -568,6 +584,9 @@ fn online_switches(
         y += lh;
     }
     y = note_line(c, &o.relay_status, x, y, wd);
+    if o.relay_trust {
+        y = trust_link(c, x, y + 6.0, out);
+    }
     y = note_line(c, &o.relay_now, x, y, wd);
     y += 16.0;
     c.hline(x, y, wd, LINE);
@@ -665,7 +684,18 @@ fn install(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut
         let y0 = y;
         c.text(Face::Semi, 13.5, r[0], y, 19.6, w::INSTALL_LABEL, FAINT);
         y += 19.6 + 6.0;
-        y += path_box(c, [r[0], y, r[2]], &s.root, [10.0, 8.0]);
+        // (the port's own) the box takes a typed or pasted folder, Enter to use it
+        if st.focus != super::Focus::Root {
+            st.root_box.clone_from(&s.root);
+        }
+        let rb = [r[0], y, r[2], 38.0];
+        let text = st.root_box.clone();
+        if field(c, rb, &text, w::ROOT_PLACEHOLDER, st.focus == super::Focus::Root, false, false) {
+            st.focus = super::Focus::Root;
+        } else if c.pointer.click && !c.hover(rb) && st.focus == super::Focus::Root {
+            st.focus = super::Focus::None;
+        }
+        y += 38.0;
         y += 10.0;
         let (pick, bw) = c.button(r[0], y, w::CHANGE_LOCATION, true, Btn::Plain, false);
         if pick {
@@ -797,6 +827,21 @@ fn beta(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Ve
                     y += note(c, r[0], y - 10.0, r[2], w::NONE_FOUND, Tone::Plain) - 10.0;
                 }
             }
+        }
+        y += 10.0;
+        // (the port's own) a folder typed or pasted, Enter to check it as the picker's
+        c.text(Face::Semi, 13.5, r[0], y, 19.6, w::BETA_PATH_LABEL, FAINT);
+        y += 19.6 + 6.0;
+        let fb = [r[0], y, r[2], 38.0];
+        let text = st.beta_box.clone();
+        if field(c, fb, &text, w::BETA_PATH_PLACEHOLDER, st.focus == super::Focus::Beta, false, false) {
+            st.focus = super::Focus::Beta;
+        } else if c.pointer.click && !c.hover(fb) && st.focus == super::Focus::Beta {
+            st.focus = super::Focus::None;
+        }
+        y += 38.0;
+        if let Some(n) = &b.problem {
+            y += note(c, r[0], y, r[2], &n.text, n.tone);
         }
         y += 10.0;
         let (pick, bw) = c.button(r[0], y, w::CHOOSE_FOLDER, true, Btn::Plain, false);

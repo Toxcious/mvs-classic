@@ -276,7 +276,7 @@ pub const OFF_WHY_LAN_SETTING: &str = "the LAN setting changed";
 /// The relay proved another key than the one expected (OffWhy::RelayKey): the release's own relay, a relay the
 /// player chose.
 pub const OFF_WHY_RELAY_KEY_RELEASE: &str = "the relay did not prove the key this version of the game expects, so it may not be the game's server (trying again in {in})";
-pub const OFF_WHY_RELAY_KEY_KNOWN: &str = "the relay proved another key than when you last played on it, so it may not be the same server; if its owner changed it, trust the new key in the launcher's Online settings, then restart the game (trying again in {in})";
+pub const OFF_WHY_RELAY_KEY_KNOWN: &str = "the relay proved another key than when you last played on it, so it may not be the same server; if its owner changed it, click Trust new key in the launcher's Online settings (trying again in {in})";
 /// Why a text is not a lobby code (codes.ts, direct-code.ts).
 pub const CODE_EMPTY: &str = "there is no lobby code";
 pub const CODE_UNKNOWN_KIND: &str =

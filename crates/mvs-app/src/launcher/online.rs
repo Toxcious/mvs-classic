@@ -282,6 +282,7 @@ impl OnlineTab {
             lan_port: c.lan.or(self.file.lan).unwrap_or(RELAY_PORT).to_string(),
             direct: c.direct,
             relay_status: self.status.clone(),
+            relay_trust: self.other_key.is_some(),
             relay_now,
             epic_now,
             lan_now,
@@ -296,6 +297,10 @@ impl OnlineTab {
                 None => Vec::new(),
             },
             testing: self.test.is_some(),
+            test_trust: matches!(
+                &self.tested,
+                Some(Ok(r)) if r.relay_address.is_some() && r.other_key.as_ref().is_some_and(|(release, _)| !release)
+            ),
             advanced: self.advanced,
         }
     }
@@ -420,6 +425,30 @@ impl OnlineTab {
             Ok(r) => Some(net_test::as_text(r)),
             Err(why) => Some(w::test_failed(why)),
         }
+    }
+
+    /// (the port's own) "Trust new key": the relay the look or the last test found known with another key than it
+    /// proved, kept with the new one; the test's lines dropped (they said the game will not use it) and the box's
+    /// address looked at again. The log line when the setting changed.
+    pub fn trust_new_key(&mut self, s: &mut OnlineSetting) -> Option<String> {
+        let tested = match &self.tested {
+            Some(Ok(r)) => match (&r.other_key, &r.relay_address) {
+                (Some((false, id)), Some(a)) => Some(KnownRelay { address: a.clone(), id: Some(id.clone()) }),
+                _ => None,
+            },
+            _ => None,
+        };
+        let k = self.other_key.take().or(tested)?;
+        let address = k.address.clone();
+        let changed = s.know_relay(&self.file, k);
+        if matches!(&self.tested, Some(Ok(r)) if r.other_key.as_ref().is_some_and(|(release, _)| !release)) {
+            self.tested = None;
+        }
+        let text = self.relay_text.clone();
+        if same_address(&text, &address) {
+            self.start_look(&text);
+        }
+        changed.then(|| w::relay_key_trusted(&address))
     }
 
     pub fn toggle_advanced(&mut self) {
@@ -913,6 +942,44 @@ mod tests {
         // a look that fails keeps nothing
         let failed = look_answer(&mut tab, &mut s, "new.example", RelayProbe::Failed("nothing answers".into()));
         assert_eq!((failed, s.known_relays.len()), (None, 1));
+    }
+
+    /// "Trust new key" keeps the id the look's bad line or the last test found: the link shows only then, and the
+    /// release's own relay is never trusted that way.
+    #[test]
+    fn trust_new_key_keeps_the_proved_id() {
+        let mut tab = pinned_tab();
+        let mut s = OnlineSetting::default();
+        look_answer(&mut tab, &mut s, "mine.example:9000", found(ID_A));
+        assert!(!tab.view(&s).relay_trust);
+        assert_eq!(tab.trust_new_key(&mut s), None);
+        // from the look's bad line
+        assert_eq!(look_answer(&mut tab, &mut s, "mine.example:9000", found(ID_B)), None);
+        assert!(tab.view(&s).relay_trust);
+        assert_eq!(tab.trust_new_key(&mut s), Some(w::relay_key_trusted("mine.example:9000")));
+        assert_eq!(s.known_relays[0].id.as_deref(), Some(ID_B));
+        assert!(!tab.view(&s).relay_trust);
+        // from the test's line
+        tab.relay_text.clear();
+        let id_c = "rfedcba9876543210fedcba98765432ff";
+        let r = TestResult {
+            relay: Ok((20, 7)),
+            other_key: Some((false, id_c.into())),
+            relay_address: Some("mine.example:9000".into()),
+            ..TestResult::default()
+        };
+        tab.tested = Some(Ok(r.clone()));
+        assert!(tab.view(&s).test_trust);
+        assert_eq!(tab.trust_new_key(&mut s), Some(w::relay_key_trusted("mine.example:9000")));
+        assert_eq!(s.known_relays[0].id.as_deref(), Some(id_c));
+        assert!(tab.tested.is_none() && !tab.view(&s).test_trust);
+        // the release's relay proving another key: no link, nothing kept
+        let release =
+            TestResult { other_key: Some((true, id_c.into())), relay_address: Some("relay.example".into()), ..r };
+        tab.tested = Some(Ok(release));
+        assert!(!tab.view(&s).test_trust);
+        assert_eq!(tab.trust_new_key(&mut s), None);
+        assert_eq!(s.known_relays.len(), 1);
     }
 
     /// The line from the game's state stays at not reached through the relay's next try.
