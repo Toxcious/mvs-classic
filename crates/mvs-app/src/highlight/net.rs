@@ -21,7 +21,7 @@ pub fn feed(session: &mut Session, play: bool) -> SharedKeep {
     let keep = SharedKeep::default();
     keep.borrow_mut().play = play;
     let k = keep.clone();
-    // (every CHECKSUM_EVERY: a save the keep lets slip past an Expert's job away comes at the next of them)
+    // (every CHECKSUM_EVERY: the keep saves at the first of them past its due tick)
     session.on_kept(
         CHECKSUM_EVERY,
         Box::new(move |ticks, w, bots| {

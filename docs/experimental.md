@@ -192,5 +192,22 @@ The ring-out that wins the match is shown again in slow motion from a closer cam
   online one's too, a queue's included: a dev run's), `--ko-cam-shot <n>` writes the frame n ticks after the
   ring-out and quits.
 
-The row beside it, Play of the Match (`playOfMatch`), is on the page and carried by the start; it shows nothing
-yet.
+## Play of the Match (`playOfMatch`)
+
+The match's best combo shown again after the KO cam, with a PLAY OF THE MATCH card naming the player. Carried and
+kept as the KO cam is (`highlights.play`); the pick is `mvs-app` `highlight/pick.rs`, the camera
+`Director::moment`.
+
+- The best combo: the most damage one fighter dealt another within one combo of the victim (each hitter's own share
+  when two hit it), half again when the victim was rung out within a second of the last hit; at least 20 damage.
+  Ties go to the earlier. It is read from each tick's events, so online it is the confirmed line's.
+- The keep copies the state from before a new best's first hit into a slot of its own, so a combo older than the
+  last six seconds can still be shown; the re-run from it checks a later state's hash, as the KO cam's does.
+- It plays at full speed, slowed to a third for its last hit, framed on the pair and then the hitter; the same
+  rules as the KO cam for the HUD, the sound and skipping.
+- Shown after the KO cam, or alone when the KO cam is off or the match ended on time; not when it is the KO cam's
+  own ring-out (the same victim and end).
+- Dev flags: `--play-of-match`, `--play-shot <n>` (the frame n ticks after the last hit, then quit).
+
+A kept match's Expert bots keep each decision as sent to a worker (`BtBot::set_keepable`), so a copy never waits
+for one.

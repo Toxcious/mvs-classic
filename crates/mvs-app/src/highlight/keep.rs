@@ -23,11 +23,10 @@ use super::show::PLAY_LEAD;
 pub const EVERY: u32 = 60;
 /// The saves kept (the last six seconds).
 pub const SLOTS: usize = 6;
-/// The most ticks a save slips past its due tick while an Expert bot's job is away (then it waits for the job).
-pub const SLIP: u32 = 120;
-/// The ticks of the game camera's view kept: the ring's span, a save's slip and the play of the match's lead-in, so
-/// a pin taken from the ring's oldest state has the views from its tick on (and past the KO cam's lead-in and end).
-const VIEWS: usize = SLOTS * EVERY as usize + SLIP as usize + PLAY_LEAD as usize;
+/// The ticks of the game camera's view kept: the ring's span, a save's lateness online (a hook's tick) and the play
+/// of the match's lead-in, so a pin taken from the ring's oldest state has the views from its tick on (and past the
+/// KO cam's lead-in and end).
+const VIEWS: usize = SLOTS * EVERY as usize + EVERY as usize + PLAY_LEAD as usize;
 
 /// A match's state after a tick: the ticks stepped, the World, its bots.
 #[derive(Clone, Debug)]
@@ -150,11 +149,12 @@ impl Keep {
         if self.win.is_some() {
             return;
         }
-        // (an Expert's copy waits for its job on a worker: a save slips to a tick with none away, SLIP ticks at most)
+        // (the match's bots are keepable (`BtBot::set_keepable`): an Expert's copy takes its decision as sent to a
+        // worker and does not wait for it)
         if self.due == 0 {
             self.due = EVERY;
         }
-        if ticks < self.due || (ticks - self.due < SLIP && bots.iter().flatten().any(BtBot::job_away)) {
+        if ticks < self.due {
             return;
         }
         self.due = (ticks / EVERY + 1) * EVERY;

@@ -1377,6 +1377,11 @@ impl MatchLoop {
         if kept && let Some(o) = &mut online {
             o.keep_on(shown.play);
         }
+        // (a kept match's Expert bots keep each decision as sent, so that a save does not wait for a worker)
+        let mut bots = bots;
+        if kept {
+            bots.iter_mut().flatten().for_each(|b| b.set_keepable(true));
+        }
         let keep = (kept && online.is_none()).then(|| {
             // (`--play-shot`: bots' combos are short, so its pick takes moments of PLAY_SHOT_LEAST damage)
             let mut keep = match o.play_shot {
