@@ -47,3 +47,16 @@ Two markers, written at the code they concern:
 - A folder with more than about 30 files directly in it gets subfolders by subject.
 - Code that two crates share lives in a crate both depend on (`mvs-math`, `protocol`), never in a `#[path]` or a
   relative include that reaches out of a crate.
+
+## Words a player reads
+
+The port's own UI words (the word modules: `mvs-ui` `menu/custom_text.rs`, `hud/custom_text.rs`,
+`launcher/words.rs`) are as few and as plain as the screen allows: the layout, the controls and their states say
+what they do.
+
+- A label names the thing: "All mods", "Open mods folder". No line under a control that repeats what the control
+  shows or does: a switch's state is the switch, so no "On" / "Off" caption and no "Turn this off to ..." text.
+- A hint or description only where a player would otherwise get it wrong or lose something: what cannot be undone,
+  a rule that is not visible (which mod wins over which), why something failed and what to do about it. One short
+  sentence, no second one that explains the first.
+- No status text that a control beside it already shows.

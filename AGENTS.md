@@ -36,7 +36,7 @@ These rules hold for anyone changing the code, by hand or with an agent.
   logic ported from the build. Text a player reads (UI strings, Move List text) comes from the player's
   `Game.locres` at run time, never typed into the source; the words of the port's own features, which the beta has
   no line for, are typed in the UI crate's word modules (`mvs-ui` `menu/custom_text.rs`, `hud/custom_text.rs`,
-  `launcher/words.rs`).
+  `launcher/words.rs`), short and plain as `docs/code-style.md` "Words a player reads" says.
 - `content/` (the developer's pak folder and the store built from it) is ignored by git and stays local.
 
 ## The match code
