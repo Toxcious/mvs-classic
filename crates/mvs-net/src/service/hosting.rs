@@ -17,7 +17,7 @@ use indexmap::{IndexMap, IndexSet};
 use mvs_host::{ConnKey, Connection, Core, HostEvent, HostOptions, HostWhy, MatchReferee, RefereeStart, SessionKind};
 use mvs_protocol::match_wire::packet_fits;
 use mvs_protocol::p2p_frame::{FRAME_BYE, FRAME_OPEN, MessageJoiner, Taken, signal, split_message};
-use mvs_protocol::referee::{Referee, SlotNews};
+use mvs_protocol::referee::SlotNews;
 
 use crate::backend::{Channel, LobbyChange, P2P_MAX_PACKET};
 use crate::service::api::ClosedWhy;
@@ -186,13 +186,8 @@ impl MatchReferee for HostReferee {
         if cell(&self.cell).ended {
             return self.me.clone();
         }
-        let _ = now;
-        let slots: Vec<usize> = m.humans.iter().map(|h| h.slot as usize).collect();
-        let r = Refereed {
-            referee: Referee::new(usize::try_from(m.slots).unwrap_or(0), &slots, m.tick0),
-            ids: m.humans.iter().map(|h| (h.slot, h.id.clone())).collect(),
-            slots: m.humans.iter().map(|h| (h.id.clone(), h.slot)).collect(),
-        };
+        let humans: Vec<(u32, String)> = m.humans.iter().map(|h| (h.slot, h.id.clone())).collect();
+        let r = Refereed::new(usize::try_from(m.slots).unwrap_or(0), &humans, &m.watchers, m.tick0, now);
         let mut c = cell(&self.cell);
         c.refereed.insert(m.match_id, r);
         c.started.push(m.match_id);
@@ -210,6 +205,14 @@ impl MatchReferee for HostReferee {
 
     fn end(&mut self, match_id: u32) {
         self.end_match(match_id);
+    }
+
+    fn watcher_left(&mut self, match_id: u32, watcher: u32) {
+        let mut c = cell(&self.cell);
+        let Some(r) = c.refereed.get_mut(&match_id) else { return };
+        if r.unwatch(watcher as usize).is_some() {
+            r.referee.remove_watcher(watcher as usize);
+        }
     }
 }
 
@@ -384,6 +387,25 @@ impl Hosting {
                     self.core_news(match_id, slot as u32, news, now);
                     self.after_core(svc, base, now);
                 }
+                RefOut::Watch(w, bytes) => {
+                    if self.ended {
+                        continue;
+                    }
+                    let id = cell(&self.cell).refereed.get(&match_id).and_then(|r| r.watcher_id(w).cloned());
+                    let Some(id) = id else { continue };
+                    if id == self.me {
+                        base.from_referee(svc, &bytes);
+                    } else if let Some(b) = &self.backend {
+                        send_on(b, &id, Channel::Match, &bytes);
+                    }
+                }
+                // Unverified: the dropped watcher is sent nothing more and not told; its match screen finds the
+                // referee silent (the port's own; a word to it is the lobby's).
+                RefOut::WatcherGone(w) => {
+                    if let Some(r) = cell(&self.cell).refereed.get_mut(&match_id) {
+                        r.unwatch(w);
+                    }
+                }
             }
         }
     }
@@ -412,7 +434,7 @@ impl Hosting {
             let c = cell(&self.cell);
             c.refereed.iter().find_map(|(m, r)| r.slots.get(from).map(|s| (*m, *s, r.referee.match_slots())))
         };
-        let Some((m, slot, n)) = found else { return false };
+        let Some((m, slot, n)) = found else { return self.watcher_take(svc, base, from, bytes, now) };
         if !packet_fits(bytes, n) {
             return true;
         }
@@ -423,6 +445,25 @@ impl Hosting {
         self.referee_outs(svc, base, m, outs, now);
         // (what it ruled goes out now, not at the clock's next pump)
         self.run_referee(svc, base, m, now);
+        true
+    }
+
+    /// A watcher's acknowledgements to the referee of its match here (no pump after them: the referee's beat sends
+    /// it what it lacks); false when it watches none.
+    fn watcher_take(&mut self, svc: &mut NetService, base: &SessionBase, from: &str, bytes: &[u8], now: f64) -> bool {
+        let found = {
+            let c = cell(&self.cell);
+            c.refereed.iter().find_map(|(m, r)| r.watchers.get(from).map(|w| (*m, *w, r.referee.match_slots())))
+        };
+        let Some((m, w, n)) = found else { return false };
+        if !packet_fits(bytes, n) {
+            return true;
+        }
+        let mut outs = Outs::default();
+        if let Some(r) = cell(&self.cell).refereed.get_mut(&m) {
+            r.referee.receive_watcher(w, bytes, now, &mut outs);
+        }
+        self.referee_outs(svc, base, m, outs, now);
         true
     }
 

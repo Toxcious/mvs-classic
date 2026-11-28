@@ -692,6 +692,8 @@ impl Paced {
 pub(crate) struct HostedMatch {
     slots: usize,
     humans: Vec<(usize, String)>,
+    /// Its watchers' ids, by watcher index.
+    watchers: Vec<String>,
     tick0: f64,
 }
 
@@ -701,6 +703,8 @@ struct Hosted {
     /// By slot, its human's id; by id, its slot.
     ids: IndexMap<usize, String>,
     slots: IndexMap<String, usize>,
+    /// By id, its watcher index (one the referee dropped is out).
+    watchers: IndexMap<String, usize>,
     pumped: f64,
     /// A call of the referee panicked (logged once a match: the pump runs every few ms).
     failed: bool,
@@ -711,6 +715,9 @@ struct Hosted {
 struct Collect {
     sends: Vec<(usize, Vec<u8>)>,
     silent: Vec<(usize, SlotNews)>,
+    /// To the watchers by index, and the watchers dropped.
+    watched: Vec<(usize, Vec<u8>)>,
+    gone: Vec<usize>,
 }
 
 impl RefereeOut for Collect {
@@ -720,6 +727,14 @@ impl RefereeOut for Collect {
 
     fn news(&mut self, slot: usize, n: SlotNews) {
         self.silent.push((slot, n));
+    }
+
+    fn send_watcher(&mut self, watcher: usize, bytes: &[u8]) {
+        self.watched.push((watcher, bytes.to_vec()));
+    }
+
+    fn watcher_gone(&mut self, watcher: usize) {
+        self.gone.push(watcher);
     }
 }
 
@@ -908,12 +923,20 @@ impl Net {
             Cmd::Match { referee, to_game, hosted } => {
                 let now = self.now();
                 self.faults.go.get_or_insert(now);
-                let hosted = hosted.map(|HostedMatch { slots, humans, tick0 }| Hosted {
-                    referee: Referee::new(slots, &humans.iter().map(|h| h.0).collect::<Vec<_>>(), tick0),
-                    slots: humans.iter().map(|(s, id)| (id.clone(), *s)).collect(),
-                    ids: humans.into_iter().collect(),
-                    pumped: now,
-                    failed: false,
+                let hosted = hosted.map(|HostedMatch { slots, humans, watchers, tick0 }| {
+                    let mut referee = Referee::new(slots, &humans.iter().map(|h| h.0).collect::<Vec<_>>(), tick0);
+                    let watchers = (watchers.into_iter().enumerate())
+                        .filter(|(w, _)| referee.add_watcher(*w, now))
+                        .map(|(w, id)| (id, w))
+                        .collect();
+                    Hosted {
+                        referee,
+                        slots: humans.iter().map(|(s, id)| (id.clone(), *s)).collect(),
+                        ids: humans.into_iter().collect(),
+                        watchers,
+                        pumped: now,
+                        failed: false,
+                    }
                 });
                 self.route = Some(Route { referee, to_game, hosted });
                 self.match_heard = None;
@@ -1540,6 +1563,15 @@ impl Net {
                 }
                 return;
             }
+            // a watcher's acknowledgements
+            if let Some(h) = &mut r.hosted
+                && let Some(&w) = h.watchers.get(&from)
+            {
+                if packet_fits(bytes, h.referee.match_slots()) {
+                    self.referee(|r, out| r.receive_watcher(w, bytes, now, out));
+                }
+                return;
+            }
             // the referee's packet to this player's session
             if r.referee == from {
                 // (of a match the game's session checks them against)
@@ -1610,9 +1642,22 @@ impl Net {
                 sends.push((id.clone(), bytes));
             }
         }
+        for (w, bytes) in out.watched {
+            if let Some((id, _)) = h.watchers.iter().find(|x| *x.1 == w) {
+                sends.push((id.clone(), bytes));
+            }
+        }
         let silent = out.silent;
         for (to, bytes) in sends {
             self.send(&to, CHANNEL_MATCH, &bytes);
+        }
+        // (a watcher the referee dropped: its link closed, as a refused peer's)
+        for w in out.gone {
+            let Some(h) = self.route.as_mut().and_then(|r| r.hosted.as_mut()) else { break };
+            let Some(i) = h.watchers.values().position(|&x| x == w) else { continue };
+            let (id, _) = h.watchers.shift_remove_index(i).expect("a watcher");
+            self.write_json(&ClientMessage::ClosePeer { id: id.clone() });
+            self.free_peer(&id);
         }
         for (slot, news) in silent {
             self.event(RelayEvent::Slot { slot: u32::try_from(slot).unwrap_or(u32::MAX), news });
@@ -2169,8 +2214,20 @@ impl RelayClient {
     /// A match the net thread referees itself: its slot count (its bots' among them), its humans (slot, id), its tick
     /// 0 on the client's clock. Its referee's id is this player's.
     pub fn host_match(&self, slots: usize, humans: Vec<(usize, String)>, tick0: f64) -> RelayMatchLink {
+        self.host_watched_match(slots, humans, Vec::new(), tick0)
+    }
+
+    /// [`RelayClient::host_match`] with watchers (spectators): their ids by watcher index, each added to the referee
+    /// at the start (`Referee::add_watcher`).
+    pub fn host_watched_match(
+        &self,
+        slots: usize,
+        humans: Vec<(usize, String)>,
+        watchers: Vec<String>,
+        tick0: f64,
+    ) -> RelayMatchLink {
         let (tx, rx) = mpsc::channel();
-        let hosted = Some(HostedMatch { slots, humans, tick0 });
+        let hosted = Some(HostedMatch { slots, humans, watchers, tick0 });
         let _ = self.cmds.send(Cmd::Match { referee: self.me.clone(), to_game: tx, hosted });
         RelayMatchLink { cmds: self.cmds.clone(), from: rx }
     }

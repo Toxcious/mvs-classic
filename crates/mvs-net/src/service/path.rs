@@ -19,7 +19,6 @@
 //!
 //! Deviation: the port's own (the build's matches go through its own servers).
 
-use indexmap::IndexMap;
 use serde_json::Value;
 
 use mvs_protocol::match_wire::{
@@ -27,7 +26,7 @@ use mvs_protocol::match_wire::{
 };
 use mvs_protocol::messages::{ClientMessage, PathLink, PathPeer, RefNewsWire, ServerMessage};
 use mvs_protocol::path::{PATH_PING_MS, PATH_PINGS, PATH_WAIT_MS};
-use mvs_protocol::referee::{Referee, SlotNews};
+use mvs_protocol::referee::SlotNews;
 
 use crate::backend::{BackendKind, Channel, RelayMode};
 use crate::service::hosting::Guesting;
@@ -242,7 +241,10 @@ impl PathSide {
         let mut out: Vec<String> = self.peers.iter().map(|p| p.epic.clone()).collect();
         if let Some((_, r)) = &self.refereed {
             out.extend(
-                r.slots.keys().filter(|id| **id != self.me_epic && !out.contains(id)).cloned().collect::<Vec<_>>(),
+                (r.slots.keys().chain(r.watchers.keys()))
+                    .filter(|id| **id != self.me_epic && !out.contains(id))
+                    .cloned()
+                    .collect::<Vec<_>>(),
             );
         }
         out
@@ -259,7 +261,7 @@ impl PathSide {
     /// nothing, and the others' ref.lost or the leaver rule ends the match.
     pub fn ref_told(&mut self, svc: &mut NetService, base: &SessionBase, m: &ServerMessage, now: f64) {
         match m {
-            ServerMessage::RefGo { r#match, in_ms, humans, slots: match_slots, watchers: _ } => {
+            ServerMessage::RefGo { r#match, in_ms, humans, slots: match_slots, watchers } => {
                 self.end_referee();
                 let forced = !self.direct && svc.epic_relay_mode() != Some(RelayMode::Force);
                 let twice = humans.iter().enumerate().any(|(i, h)| humans[..i].iter().any(|o| o.epic == h.epic));
@@ -272,12 +274,15 @@ impl PathSide {
                 // Unverified: tick 0 as now + in - rtt / 2 (the port's own estimate of the core's send time).
                 let rtt = base.eos(svc).and_then(|b| lock(&b).rtt()).filter(|r| r.is_finite() && *r >= 0.0);
                 let tick0 = now + f64::from(*in_ms) - rtt.unwrap_or(0.0) / 2.0;
-                let slots: Vec<usize> = humans.iter().map(|h| h.slot as usize).collect();
-                let r = Refereed {
-                    referee: Referee::new(usize::try_from(*match_slots).unwrap_or(0), &slots, tick0),
-                    ids: humans.iter().map(|h| (h.slot, h.epic.clone())).collect(),
-                    slots: humans.iter().map(|h| (h.epic.clone(), h.slot)).collect::<IndexMap<_, _>>(),
-                };
+                let by_slot: Vec<(u32, String)> = humans.iter().map(|h| (h.slot, h.epic.clone())).collect();
+                // (a watcher's slot is its index: those out of order or past the limit watch not)
+                let mut by_index: Vec<String> = Vec::new();
+                for w in watchers {
+                    if w.slot as usize == by_index.len() {
+                        by_index.push(w.epic.clone());
+                    }
+                }
+                let r = Refereed::new(usize::try_from(*match_slots).unwrap_or(0), &by_slot, &by_index, tick0, now);
                 self.refereed = Some((*r#match, r));
                 self.keep = true;
                 self.timers.every(now, REFEREE_PUMP_MS, PathDue::Pump);
@@ -325,6 +330,15 @@ impl PathSide {
         // (the own page's packets come by this player's id on either backend)
         let from = if from_epic == base.me { self.me_epic.as_str() } else { from_epic };
         let Some((_, r)) = self.refereed.as_mut() else { return false };
+        // (a watcher's acknowledgements: no pump after them, the referee's beat sends it what it lacks)
+        if let Some(w) = r.watchers.get(from).copied().filter(|_| !r.slots.contains_key(from)) {
+            if packet_fits(bytes, r.referee.match_slots()) {
+                let mut outs = Outs::default();
+                r.referee.receive_watcher(w, bytes, now, &mut outs);
+                self.referee_outs(svc, base, outs);
+            }
+            return true;
+        }
         let Some(slot) = r.slots.get(from).copied() else { return false };
         if !packet_fits(bytes, r.referee.match_slots()) {
             return true;
@@ -356,6 +370,17 @@ impl PathSide {
                         base.from_referee(svc, &bytes);
                     } else {
                         lock(&self.epic).send(id, Channel::Match, &bytes);
+                    }
+                }
+                RefOut::Watch(w, bytes) => {
+                    let Some(id) = r.watcher_id(w) else { continue };
+                    lock(&self.epic).send(id, Channel::Match, &bytes);
+                }
+                // Unverified: the dropped watcher is sent nothing more and not told; its match screen finds the
+                // referee silent (the port's own).
+                RefOut::WatcherGone(w) => {
+                    if let Some((_, r)) = self.refereed.as_mut() {
+                        r.unwatch(w);
                     }
                 }
                 RefOut::News(slot, news) => {

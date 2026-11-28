@@ -64,6 +64,8 @@ pub enum HostOut {
     Left { match_id: u32, slot: u32 },
     /// The match is over for the core: its referee goes.
     End { match_id: u32 },
+    /// A spectator left a match: its referee sends that watcher nothing more.
+    WatcherLeft { match_id: u32, watcher: u32 },
     /// A line of the core's log.
     Log(String),
 }
@@ -140,6 +142,10 @@ impl MatchReferee for RelayReferee {
 
     fn end(&mut self, match_id: u32) {
         outbox(&self.out).push(HostOut::End { match_id });
+    }
+
+    fn watcher_left(&mut self, match_id: u32, watcher: u32) {
+        outbox(&self.out).push(HostOut::WatcherLeft { match_id, watcher });
     }
 
     fn room(&self, pending: usize) -> bool {

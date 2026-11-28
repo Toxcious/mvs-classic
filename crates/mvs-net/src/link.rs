@@ -2,7 +2,7 @@
 //! session's caller talks to, and [`SimNet`], an in-memory network with a referee on it for the tests (latency, jitter,
 //! loss, a cut, a mute or deaf peer). The relay client on its net thread is the other link.
 
-use mvs_protocol::referee::{Referee, RefereeOut, SlotNews};
+use mvs_protocol::referee::{MAX_WATCHERS, Referee, RefereeOut, SlotNews};
 
 pub mod relay;
 
@@ -52,11 +52,20 @@ struct InFlight {
     held: bool,
 }
 
-/// What the referee sent in one call: the packets by slot, and its news of the slots.
-#[derive(Default)]
+/// What the referee sent in one call: the packets by end (a slot, or the match's slot count and a watcher's index),
+/// its news of the slots, the watchers it dropped.
 struct Sent {
+    /// The match's slot count: the first end of a watcher.
+    n: usize,
     packets: Vec<(usize, Vec<u8>)>,
     news: Vec<(usize, SlotNews)>,
+    gone: Vec<usize>,
+}
+
+impl Sent {
+    fn new(n: usize) -> Sent {
+        Sent { n, packets: Vec::new(), news: Vec::new(), gone: Vec::new() }
+    }
 }
 
 impl RefereeOut for Sent {
@@ -67,16 +76,24 @@ impl RefereeOut for Sent {
     fn news(&mut self, slot: usize, n: SlotNews) {
         self.news.push((slot, n));
     }
+
+    fn send_watcher(&mut self, watcher: usize, bytes: &[u8]) {
+        self.packets.push((self.n + watcher, bytes.to_vec()));
+    }
+
+    fn watcher_gone(&mut self, watcher: usize) {
+        self.gone.push(watcher);
+    }
 }
 
 /// An in-memory network: a [`Referee`] for the match's humans and, per human slot, its ways to and from it. Time is
 /// the callers' (ms): [`SimNet::pump`] delivers what is due to the referee, pumps it, and puts what it sends on the
 /// ways down; a peer's [`SimLink`] sends up and takes what has come down. The randomness (jitter, loss) is a seeded
-/// stream of its own, so a run repeats.
+/// stream of its own, so a run repeats. A watcher has ways of its own ([`SimNet::add_watcher`], [`SimNet::watch_link`]).
 #[derive(Debug)]
 pub struct SimNet {
     referee: Referee,
-    /// By slot: its ways, what is on its way up and down.
+    /// By end (the match's slots, then its watchers by index): its ways, what is on its way up and down.
     ways: Vec<Option<Ways>>,
     up: Vec<Vec<InFlight>>,
     down: Vec<Vec<InFlight>>,
@@ -84,6 +101,8 @@ pub struct SimNet {
     rng: u64,
     /// The referee's news of the slots, in order.
     news: Vec<(usize, SlotNews)>,
+    /// The watchers the referee dropped, in order.
+    gone: Vec<usize>,
     /// Every packet the referee sent, by slot, before the ways (`log_sent`).
     log: Option<Vec<(usize, Vec<u8>)>>,
 }
@@ -94,7 +113,7 @@ impl SimNet {
     pub fn new(slots: usize, humans: &[usize], ways: Ways, tick0: f64, seed: u64) -> SimNet {
         let referee = Referee::new(slots, humans, tick0);
         let n = referee.match_slots();
-        let mut by_slot = vec![None; n];
+        let mut by_slot = vec![None; n + MAX_WATCHERS];
         for &h in humans {
             if let Some(w) = by_slot.get_mut(h) {
                 *w = Some(ways);
@@ -103,18 +122,45 @@ impl SimNet {
         SimNet {
             referee,
             ways: by_slot,
-            up: vec![Vec::new(); n],
-            down: vec![Vec::new(); n],
+            up: vec![Vec::new(); n + MAX_WATCHERS],
+            down: vec![Vec::new(); n + MAX_WATCHERS],
             seq: 0,
             rng: seed ^ 0x9e37_79b9_7f4a_7c15,
             news: Vec::new(),
+            gone: Vec::new(),
             log: None,
         }
+    }
+
+    /// A watcher of the match (`Referee::add_watcher`) with `ways`; false as the referee's.
+    pub fn add_watcher(&mut self, watcher: usize, ways: Ways, now: f64) -> bool {
+        if !self.referee.add_watcher(watcher, now) {
+            return false;
+        }
+        self.ways[self.referee.match_slots() + watcher] = Some(ways);
+        true
+    }
+
+    /// The watcher left (`Referee::remove_watcher`): nothing more goes either way.
+    pub fn remove_watcher(&mut self, watcher: usize) {
+        self.referee.remove_watcher(watcher);
+        let at = self.referee.match_slots() + watcher;
+        if let Some(w) = self.ways.get_mut(at) {
+            *w = None;
+        }
+    }
+
+    /// The watchers the referee dropped so far, in order.
+    pub fn watchers_gone(&self) -> &[usize] {
+        &self.gone
     }
 
     /// The ways of one slot from now on (what is already on its way keeps its time; what waits on a way that opens
     /// arrives now).
     pub fn set_ways(&mut self, slot: usize, ways: Ways) {
+        if slot >= self.referee.match_slots() {
+            return;
+        }
         let Some(w) = self.ways.get_mut(slot) else { return };
         *w = Some(ways);
         if !ways.up.cut {
@@ -127,7 +173,7 @@ impl SimNet {
 
     /// Delivers to the referee what has come up by `now`, then pumps it: what it sends goes on the ways down.
     pub fn pump(&mut self, now: f64) {
-        let mut sent = Sent::default();
+        let mut sent = Sent::new(self.referee.match_slots());
         self.deliver_into(now, &mut sent);
         self.referee.pump(now, &mut sent);
         self.sent(sent, now);
@@ -136,7 +182,7 @@ impl SimNet {
     /// Delivers to the referee what has come up by `now`, without a pump (a referee's owner that takes packets as
     /// they come and pumps on its own beat): what it sends (checksums passed on) goes on the ways down.
     pub fn deliver(&mut self, now: f64) {
-        let mut sent = Sent::default();
+        let mut sent = Sent::new(self.referee.match_slots());
         self.deliver_into(now, &mut sent);
         self.sent(sent, now);
     }
@@ -145,9 +191,9 @@ impl SimNet {
     /// referee pump after every packet they take): what it sends goes on the ways down.
     pub fn deliver_pumped(&mut self, now: f64) {
         while let Some((s, i)) = self.next_up(now) {
-            let mut sent = Sent::default();
+            let mut sent = Sent::new(self.referee.match_slots());
             let p = self.up[s].remove(i);
-            self.referee.receive(s, &p.bytes, now, &mut sent);
+            self.take_up(s, &p.bytes, now, &mut sent);
             self.referee.pump(now, &mut sent);
             self.sent(sent, now);
         }
@@ -156,7 +202,17 @@ impl SimNet {
     fn deliver_into(&mut self, now: f64, sent: &mut Sent) {
         while let Some((s, i)) = self.next_up(now) {
             let p = self.up[s].remove(i);
-            self.referee.receive(s, &p.bytes, now, sent);
+            self.take_up(s, &p.bytes, now, sent);
+        }
+    }
+
+    /// A packet come up from end `e` into the referee: a slot's, or a watcher's.
+    fn take_up(&mut self, e: usize, bytes: &[u8], now: f64, sent: &mut Sent) {
+        let n = self.referee.match_slots();
+        if e < n {
+            self.referee.receive(e, bytes, now, sent);
+        } else {
+            self.referee.receive_watcher(e - n, bytes, now, sent);
         }
     }
 
@@ -170,6 +226,10 @@ impl SimNet {
     /// What the referee sent onto the ways down.
     fn sent(&mut self, sent: Sent, now: f64) {
         self.news.extend(&sent.news);
+        for &w in &sent.gone {
+            self.gone.push(w);
+            self.ways[sent.n + w] = None;
+        }
         for (slot, bytes) in sent.packets {
             if let Some(log) = &mut self.log {
                 log.push((slot, bytes.clone()));
@@ -232,6 +292,12 @@ impl SimNet {
     pub fn link(&mut self, slot: usize) -> SimLink<'_> {
         SimLink { net: self, slot }
     }
+
+    /// Watcher `watcher`'s end of the network.
+    pub fn watch_link(&mut self, watcher: usize) -> SimLink<'_> {
+        let slot = self.referee.match_slots() + watcher;
+        SimLink { net: self, slot }
+    }
 }
 
 /// The order packets arrive in: by time, then as sent.
@@ -244,10 +310,11 @@ fn due(way: &[InFlight], now: f64) -> Option<usize> {
     way.iter().enumerate().filter(|(_, p)| !p.held && p.at <= now).min_by(|a, b| order(a.1, b.1)).map(|(i, _)| i)
 }
 
-/// One peer's end of a [`SimNet`].
+/// One peer's (or watcher's) end of a [`SimNet`].
 #[derive(Debug)]
 pub struct SimLink<'a> {
     net: &'a mut SimNet,
+    /// Its end: a slot, or the match's slot count and a watcher's index.
     slot: usize,
 }
 

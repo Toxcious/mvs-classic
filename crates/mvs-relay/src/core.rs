@@ -205,10 +205,14 @@ struct Refereed {
     r#match: u32,
     ids: IndexMap<usize, String>,
     slots: IndexMap<String, usize>,
+    /// Its watchers (spectators): by id, the watcher index (one dropped or gone is out).
+    watchers: IndexMap<String, usize>,
     referee: Option<Referee>,
     live: bool,
     busy: bool,
     out: Vec<(String, bool)>,
+    /// The watchers that left while its referee was busy, taken out after the call.
+    unwatched: Vec<usize>,
     /// Its pump has panicked once (logged once).
     failed: bool,
 }
@@ -380,7 +384,7 @@ pub struct Core {
     short_misses: Buckets,
     /// The live referees, by referee id.
     refereed: IndexMap<String, Refereed>,
-    /// The live referees each player id is a human of (by id, so a reconnect finds them).
+    /// The live referees each player id is a human or a watcher of (by id, so a reconnect finds them).
     human_of: IndexMap<String, IndexSet<String>>,
     /// The per-address rates and counts, by address group.
     group_invites: Buckets,
@@ -427,6 +431,27 @@ impl RefereeOut for ToHumans<'_> {
         let Some(q) = self.core.players.get_mut(&h).filter(|q| !q.gone && q.seat == Seat::Live) else { return };
         let taken = q.p.packet(1, self.rid, bytes);
         self.core.after_packet(&h, self.rid, taken);
+    }
+
+    /// To a watcher, as to a human: nothing once the referee ended, nor while its seat is parked.
+    fn send_watcher(&mut self, watcher: usize, bytes: &[u8]) {
+        let Some(r) = self.core.refereed.get(self.rid).filter(|r| r.serial == self.serial && r.live) else { return };
+        let Some(h) = r.watchers.iter().find(|x| *x.1 == watcher).map(|x| x.0.clone()) else { return };
+        let Some(q) = self.core.players.get_mut(&h).filter(|q| !q.gone && q.seat == Seat::Live) else { return };
+        let taken = q.p.packet(1, self.rid, bytes);
+        self.core.after_packet(&h, self.rid, taken);
+    }
+
+    /// The referee dropped a watcher (too far behind, or silent): it is told peerClosed for the referee's id, as a
+    /// human taken out.
+    fn watcher_gone(&mut self, watcher: usize) {
+        let Some(r) = self.core.refereed.get_mut(self.rid).filter(|r| r.serial == self.serial && r.live) else {
+            return;
+        };
+        let Some(i) = r.watchers.values().position(|&w| w == watcher) else { return };
+        let (id, _) = r.watchers.shift_remove_index(i).expect("a watcher");
+        self.core.unmatched(&id, self.rid);
+        self.core.tell(&id, &ServerMessage::PeerClosed { id: self.rid.to_string() });
     }
 
     /// To the owner, the host core in this process: an away, back or gone slot ([`Core::host_news`]).
@@ -711,17 +736,38 @@ impl Core {
         let Some(mut r) = self.refereed.shift_remove(&id) else { return };
         self.running.fetch_sub(1, Ordering::Relaxed);
         r.live = false;
-        for h in r.ids.values() {
-            if let Some(s) = self.human_of.get_mut(h) {
-                s.shift_remove(&id);
-                if s.is_empty() {
-                    self.human_of.shift_remove(h);
-                }
-            }
+        for h in r.ids.values().chain(r.watchers.keys()) {
+            self.unmatched(h, &id);
         }
-        for h in r.ids.values() {
+        for h in r.ids.values().chain(r.watchers.keys()) {
             self.tell(h, &ServerMessage::PeerClosed { id: id.clone() });
         }
+    }
+
+    /// The player is no more a human or a watcher of the referee `rid`.
+    fn unmatched(&mut self, id: &str, rid: &str) {
+        if let Some(s) = self.human_of.get_mut(id) {
+            s.shift_remove(rid);
+            if s.is_empty() {
+                self.human_of.shift_remove(id);
+            }
+        }
+    }
+
+    /// A spectator left the match (its host core's `MatchReferee::watcher_left`): its watcher out of the referee
+    /// (after the referee's call under way, if one is), sent nothing more. It is not told: the core told it.
+    fn unwatch(&mut self, rid: &str, watcher: usize) {
+        let Some(r) = self.refereed.get_mut(rid).filter(|r| r.live) else { return };
+        if r.busy {
+            r.unwatched.push(watcher);
+            return;
+        }
+        let Some(i) = r.watchers.values().position(|&w| w == watcher) else { return };
+        let (id, _) = r.watchers.shift_remove_index(i).expect("a watcher");
+        if let Some(rf) = r.referee.as_mut() {
+            rf.remove_watcher(watcher);
+        }
+        self.unmatched(&id, rid);
     }
 
     /// `inReferee`: runs `f` on the referee's Referee, then takes out the humans that were taken out meanwhile. A panic
@@ -746,6 +792,10 @@ impl Core {
         while let Some(r) = self.refereed.get_mut(rid).filter(|r| r.serial == serial && !r.out.is_empty()) {
             let (id, tell) = r.out.remove(0);
             self.take_out(rid, &id, tell);
+        }
+        while let Some(r) = self.refereed.get_mut(rid).filter(|r| r.serial == serial && !r.unwatched.is_empty()) {
+            let w = r.unwatched.remove(0);
+            self.unwatch(rid, w);
         }
     }
 
@@ -820,6 +870,14 @@ impl Core {
             slots.insert(h.id.clone(), slot);
         }
         let humans: Vec<usize> = ids.keys().copied().collect();
+        let mut referee = Referee::new(usize::try_from(m.slots).unwrap_or(0), &humans, m.tick0);
+        // (a spectator that is also a human, or named twice, watches not)
+        let mut watchers: IndexMap<String, usize> = IndexMap::new();
+        for (w, id) in m.watchers.iter().enumerate() {
+            if !slots.contains_key(id) && !watchers.contains_key(id) && referee.add_watcher(w, self.now) {
+                watchers.insert(id.clone(), w);
+            }
+        }
         let serial = self.next_serial;
         self.next_serial += 1;
         let x = Refereed {
@@ -828,13 +886,15 @@ impl Core {
             r#match: m.match_id,
             ids,
             slots,
-            referee: Some(Referee::new(usize::try_from(m.slots).unwrap_or(0), &humans, m.tick0)),
+            watchers,
+            referee: Some(referee),
             live: true,
             busy: false,
             out: Vec::new(),
+            unwatched: Vec::new(),
             failed: false,
         };
-        let ids: Vec<String> = x.slots.keys().cloned().collect();
+        let ids: Vec<String> = x.slots.keys().chain(x.watchers.keys()).cloned().collect();
         for id in &ids {
             self.human_of.entry(id.clone()).or_default().insert(rid.clone());
             self.reopened(id, &rid);
@@ -970,6 +1030,9 @@ impl Core {
                 }
             }
             Step::Out(HostOut::End { match_id }) => self.end_match(id, match_id),
+            Step::Out(HostOut::WatcherLeft { match_id, watcher }) => {
+                self.unwatch(&referee_id(id, match_id), watcher as usize);
+            }
             Step::Out(HostOut::Log(line)) => self.log(&format!("{id} {line}")),
             // (the core is over: it goes after its steps)
             Step::Event(HostEvent::End(_)) | Step::Event(HostEvent::Found(_)) => {}
@@ -1506,6 +1569,12 @@ impl Core {
     /// has, never the packet's), then a pump; else dropped (a channel 0 one answered as a packet to no one).
     fn packet_to_referee(&mut self, me: &str, channel: u8, rid: &str, bytes: &[u8]) {
         let slot = self.refereed.get(rid).and_then(|r| r.slots.get(me).copied());
+        // (a watcher's acknowledgements: taken, no pump after them; the referee's beat sends it what it lacks)
+        let watcher = self.refereed.get(rid).and_then(|r| r.watchers.get(me).copied());
+        if let Some(w) = watcher.filter(|_| channel == 1 && slot.is_none()) {
+            self.in_referee(rid, |referee, now, out| referee.receive_watcher(w, bytes, now, out));
+            return;
+        }
         let Some(slot) = slot.filter(|_| channel == 1) else {
             if channel == 0 {
                 self.tell(me, &ServerMessage::PeerClosed { id: rid.to_string() });

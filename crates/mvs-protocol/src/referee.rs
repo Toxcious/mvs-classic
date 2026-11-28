@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use crate::match_wire::{
     ALL_TICKS, CHECKSUM_BYTES, CLOCK_MS, DEADLINE, FAR_AHEAD, INPUT_BYTES, INPUT_DELAY, InputHeader, MAX_PACKET,
-    MAX_RUN, MAX_SLOTS, MSG_CHECKSUM, MSG_INPUT, NO_END, NO_STAMP, RESUME_MS, RULED_HEADER, RUN_HEADER, RuledHeader,
-    RunHeader, SILENT_MS, TICK_MS, WireInput, max_runs, packet_fits, packet_inputs,
+    MAX_RUN, MAX_SLOTS, MSG_CHECKSUM, MSG_INPUT, MSG_WATCH_ACK, NO_END, NO_STAMP, RESUME_MS, RULED_HEADER, RUN_HEADER,
+    RuledHeader, RunHeader, SILENT_MS, TICK_MS, WatchAck, WireInput, max_runs, packet_fits, packet_inputs,
 };
 
 /// Where a referee's packets go (`RefereeOptions.send` / `onSilent`).
@@ -99,7 +99,7 @@ pub const LOSSY_FIRST_MS: f64 = 300.0;
 /// packets lost between them. Deviation: the port's own bound.
 pub const SEQ_LATE: u8 = 128;
 
-/// One tick of a stream as sent a peer: when it first and last went, and whether its acknowledgement is a round trip
+/// One tick of a stream as sent a reader: when it first and last went, and whether its acknowledgement is a round trip
 /// sample (not when it went again past a resend timeout: which of its sends came back is not known).
 #[derive(Clone, Copy, Debug)]
 struct Went {
@@ -108,9 +108,9 @@ struct Went {
     sample: bool,
 }
 
-/// What a healthy peer was sent of one slot's ruled stream: each ruled tick goes soon after it is ruled and with its
-/// stream's next ([`REPEAT_TICKS`]), and again only when the peer has not acknowledged it within its resend timeout
-/// ([`Referee::resend_ms`]).
+/// What a healthy reader was sent of one slot's ruled stream: each ruled tick goes soon after it is ruled and with its
+/// stream's next ([`REPEAT_TICKS`]), and again only when the reader has not acknowledged it within its resend timeout
+/// ([`Reader::resend_ms`]).
 #[derive(Clone, Debug, Default)]
 struct Paced {
     /// The first tick never sent.
@@ -167,31 +167,37 @@ impl Paced {
     }
 }
 
-/// One human slot: its stream as ruled, and its peer.
+/// One human slot's stream as ruled.
 #[derive(Clone, Debug)]
 struct Slot {
     slot: usize,
     /// The first tick not ruled yet.
     next: u32,
-    /// The first tick still kept of the ruled stream (the oldest some peer has not acknowledged).
+    /// The first tick still kept of the ruled stream (the oldest some reader has not acknowledged).
     base: u32,
     /// Ticks base .. next - 1: the input as its peer sent it, `None` a substitution.
-    ruled: std::collections::VecDeque<Option<WireInput>>,
+    ruled: VecDeque<Option<WireInput>>,
     /// Inputs that came for ticks from next on, by tick.
     pending: BTreeMap<u32, WireInput>,
     /// The tick its stream ends at (its player left), NO_END.
     end: u32,
-    /// What its peer has of each slot's ruled stream, by slot of the match.
+}
+
+/// A reader of the ruled streams: a human slot's peer, or a watcher. What it has, what it was sent and how its way
+/// goes.
+#[derive(Clone, Debug)]
+struct Reader {
+    /// What it has of each slot's ruled stream, by slot of the match.
     acks: Vec<u32>,
-    /// Its peer's newest clock stamp (-1: none yet) and when that came.
+    /// Its newest clock stamp (-1: none yet; a watcher sends none) and when that came.
     stamp: i64,
     stamp_at: f64,
-    /// The sequence byte of its peer's newest input packet.
+    /// The sequence byte of its newest input packet.
     seq: u8,
-    /// When its peer was last heard from, when it was last sent a packet.
+    /// When it was last heard from, when it was last sent a packet.
     heard: f64,
     sent_at: f64,
-    /// Told away and not back yet.
+    /// Away (a peer: told away) and not back yet.
     away: bool,
     /// Told gone: no more news of it, and nothing more is kept for it.
     gone: bool,
@@ -204,12 +210,27 @@ struct Slot {
     burst_acks: Vec<u32>,
     /// What it was sent of each slot's ruled stream, by slot of the match.
     paced: Vec<Paced>,
-    /// Its peer's round trip (ms; NaN: not known yet) and its spread, from the ticks it acknowledged that were sent
-    /// once.
+    /// Its round trip (ms; NaN: not known yet) and its spread, from the ticks it acknowledged that were sent once.
     srtt: f64,
     rttvar: f64,
-    /// Until when its peer counts as losing packets ([`LOSSY_MS`]).
+    /// Until when it counts as losing packets ([`LOSSY_MS`]).
     lossy_until: f64,
+}
+
+/// Where a reader's packets go.
+#[derive(Clone, Copy, Debug)]
+enum To {
+    /// The peer of a slot.
+    Peer(usize),
+    /// A watcher.
+    Watcher(usize),
+}
+
+fn put(out: &mut dyn RefereeOut, to: To, bytes: &[u8]) {
+    match to {
+        To::Peer(s) => out.send(s, bytes),
+        To::Watcher(w) => out.send_watcher(w, bytes),
+    }
 }
 
 /// `Math.round`: halves go up.
@@ -222,6 +243,10 @@ fn js_round(v: f64) -> f64 {
 #[derive(Clone, Debug)]
 pub struct Referee {
     slots: Vec<Slot>,
+    /// The peer of each of `slots`, by the same index.
+    peers: Vec<Reader>,
+    /// By watcher index ([`MAX_WATCHERS`]): the watchers.
+    watchers: Vec<Option<Reader>>,
     /// The index in `slots` of each slot's, by slot of the match: its length is the match's slot count.
     by_slot: Vec<Option<usize>>,
     /// A tick was ruled since the last pump.
@@ -230,8 +255,30 @@ pub struct Referee {
     tick0: f64,
 }
 
-impl Slot {
-    /// A round trip sample (ms) into its peer's smoothed round trip and spread (RFC 6298's gains).
+impl Reader {
+    /// A reader of a match of `n` slots that has nothing yet, heard from at `heard`.
+    fn new(n: usize, heard: f64) -> Reader {
+        Reader {
+            acks: vec![INPUT_DELAY; n],
+            stamp: -1,
+            seq: 0,
+            stamp_at: 0.0,
+            heard,
+            sent_at: f64::NEG_INFINITY,
+            away: false,
+            gone: false,
+            catch_up: false,
+            pushed: vec![0; n],
+            burst_at: f64::NEG_INFINITY,
+            burst_acks: vec![INPUT_DELAY; n],
+            paced: vec![Paced::new(INPUT_DELAY); n],
+            srtt: f64::NAN,
+            lossy_until: f64::NEG_INFINITY,
+            rttvar: 0.0,
+        }
+    }
+
+    /// A round trip sample (ms) into its smoothed round trip and spread (RFC 6298's gains).
     fn round_trip(&mut self, ms: f64) {
         if self.srtt.is_nan() {
             (self.srtt, self.rttvar) = (ms, ms / 2.0);
@@ -240,6 +287,67 @@ impl Slot {
             self.srtt = 0.875 * self.srtt + 0.125 * ms;
         }
     }
+
+    /// Its acknowledgements of a packet (`ack` by slot of the match): each only goes forward, ALL_TICKS the whole
+    /// stream of a slot that left; the newest send of a tick it now acknowledges that went once is its round trip's
+    /// sample.
+    fn take_acks(&mut self, slots: &[Slot], ack: impl Fn(usize) -> u32, now: f64) {
+        let mut newest: Option<f64> = None;
+        for y in slots {
+            let (ys, a) = (y.slot, ack(y.slot));
+            let most = if a == ALL_TICKS && y.end != NO_END { ALL_TICKS } else { a.min(y.next) };
+            if most > self.acks[ys] {
+                self.acks[ys] = most;
+                if most != ALL_TICKS
+                    && let Some(w) = self.paced[ys].went(most - 1).filter(|w| w.sample)
+                {
+                    newest = Some(newest.map_or(w.first, |n: f64| n.max(w.first)));
+                }
+            }
+        }
+        if let Some(at) = newest {
+            self.round_trip(now - at);
+        }
+    }
+
+    /// Whether its acknowledgement of a stream still in the match trails its ruled line by more than `ticks`.
+    fn behind(&self, slots: &[Slot], ticks: u32) -> bool {
+        slots.iter().any(|y| y.end == NO_END && i64::from(y.next) - i64::from(self.acks[y.slot]) > i64::from(ticks))
+    }
+
+    /// Whether it counts as losing packets at `now`.
+    fn losing(&self, now: f64) -> bool {
+        now < self.lossy_until || self.srtt.is_nan()
+    }
+
+    /// Its resend timeout (ms): its round trip, four times its spread (a tick at the least) and
+    /// [`RESEND_MARGIN_MS`]; [`RESEND_FIRST_MS`] while no round trip is known.
+    fn resend_ms(&self) -> f64 {
+        if self.srtt.is_nan() {
+            RESEND_FIRST_MS
+        } else {
+            self.srtt + (4.0 * self.rttvar).max(TICK_MS) + RESEND_MARGIN_MS
+        }
+    }
+
+    /// Whether a pump sends it a packet now: an away reader on the CLOCK_MS beat, and a burst when it is heard from
+    /// and its acknowledgements moved (not at each newly ruled tick, which it is not taking); a healthy one every pump,
+    /// which sends it what was ruled since and what its resend timeout let go.
+    fn due(&self, fresh: bool, now: f64) -> bool {
+        let due = if self.away {
+            now - self.heard < CLOCK_MS && self.acks != self.burst_acks
+        } else {
+            !self.catch_up || fresh
+        };
+        due || now - self.sent_at >= CLOCK_MS
+    }
+}
+
+/// The ruled streams as a pump sends them: the referee's slots, the match's slot count and its tick 0.
+struct Lines<'a> {
+    slots: &'a [Slot],
+    n: usize,
+    tick0: f64,
 }
 
 impl Referee {
@@ -253,7 +361,14 @@ impl Referee {
             "a match of {slots} slots does not hold its humans' {humans:?}"
         );
         let n = slots.min(MAX_SLOTS);
-        let mut r = Referee { slots: Vec::new(), by_slot: vec![None; n], fresh: false, tick0 };
+        let mut r = Referee {
+            slots: Vec::new(),
+            peers: Vec::new(),
+            watchers: vec![None; MAX_WATCHERS],
+            by_slot: vec![None; n],
+            fresh: false,
+            tick0,
+        };
         for &s in humans {
             if s >= n || r.by_slot[s].is_some() {
                 continue;
@@ -264,26 +379,11 @@ impl Referee {
                 slot: s,
                 next: INPUT_DELAY,
                 base: INPUT_DELAY,
-                ruled: Default::default(),
+                ruled: VecDeque::new(),
                 pending: BTreeMap::new(),
                 end: NO_END,
-                acks: vec![INPUT_DELAY; n],
-                stamp: -1,
-                seq: 0,
-                stamp_at: 0.0,
-                heard: tick0,
-                sent_at: f64::NEG_INFINITY,
-                away: false,
-                gone: false,
-                catch_up: false,
-                pushed: vec![0; n],
-                burst_at: f64::NEG_INFINITY,
-                burst_acks: vec![INPUT_DELAY; n],
-                paced: vec![Paced::new(INPUT_DELAY); n],
-                srtt: f64::NAN,
-                lossy_until: f64::NEG_INFINITY,
-                rttvar: 0.0,
             });
+            r.peers.push(Reader::new(n, tick0));
         }
         r
     }
@@ -294,19 +394,28 @@ impl Referee {
     }
 
     /// `receive`: a packet from the peer of `slot` (the link vouches for the sender; a packet that names another slot
-    /// is dropped). A checksum is passed on to the others at once.
+    /// is dropped). A checksum is passed on to the others at once, and to every watcher.
     pub fn receive(&mut self, slot: usize, bytes: &[u8], now: f64, out: &mut dyn RefereeOut) {
         let Some(xi) = self.by_slot.get(slot).copied().flatten() else { return };
         let n = self.match_slots();
-        if self.slots[xi].end != NO_END || !packet_fits(bytes, n) || usize::from(bytes[1]) != slot {
+        if self.slots[xi].end != NO_END
+            || !packet_fits(bytes, n)
+            || bytes[0] == MSG_WATCH_ACK
+            || usize::from(bytes[1]) != slot
+        {
             return;
         }
-        self.slots[xi].heard = now;
+        self.peers[xi].heard = now;
         if bytes[0] == MSG_CHECKSUM {
             // (passed on unchanged to the others)
             for (yi, y) in self.slots.iter().enumerate() {
                 if yi != xi && y.end == NO_END {
                     out.send(y.slot, &bytes[..CHECKSUM_BYTES]);
+                }
+            }
+            for (w, r) in self.watchers.iter().enumerate() {
+                if r.is_some() {
+                    out.send_watcher(w, &bytes[..CHECKSUM_BYTES]);
                 }
             }
             return;
@@ -315,7 +424,7 @@ impl Referee {
             return;
         }
         let Some(h) = InputHeader::read(bytes, n) else { return };
-        let x = &mut self.slots[xi];
+        let x = &mut self.peers[xi];
         // (a peer first heard from counts as losing packets a while: nothing is known of its ways yet)
         if x.stamp < 0 {
             x.lossy_until = now + LOSSY_FIRST_MS;
@@ -327,34 +436,16 @@ impl Referee {
                 x.lossy_until = now + LOSSY_MS;
             }
         }
-        if self.slots[xi].stamp < 0 || h.seq.wrapping_sub(self.slots[xi].seq) < SEQ_LATE {
-            self.slots[xi].seq = h.seq;
+        if x.stamp < 0 || h.seq.wrapping_sub(x.seq) < SEQ_LATE {
+            x.seq = h.seq;
         }
-        self.slots[xi].stamp = i64::from(h.stamp);
-        self.slots[xi].stamp_at = now;
-        // (the newest send of a tick it now acknowledges that went once: its round trip's sample)
-        let mut newest: Option<f64> = None;
-        for yi in 0..self.slots.len() {
-            let (ys, yend, ynext) = (self.slots[yi].slot, self.slots[yi].end, self.slots[yi].next);
-            let a = h.acks[ys];
-            // (an acknowledgement only goes forward; ALL_TICKS: the whole stream of a slot that left)
-            let most = if a == ALL_TICKS && yend != NO_END { ALL_TICKS } else { a.min(ynext) };
-            if most > self.slots[xi].acks[ys] {
-                self.slots[xi].acks[ys] = most;
-                if most != ALL_TICKS
-                    && let Some(w) = self.slots[xi].paced[ys].went(most - 1).filter(|w| w.sample)
-                {
-                    newest = Some(newest.map_or(w.first, |n: f64| n.max(w.first)));
-                }
-            }
-        }
-        if let Some(at) = newest {
-            self.slots[xi].round_trip(now - at);
-        }
+        x.stamp = i64::from(h.stamp);
+        x.stamp_at = now;
+        x.take_acks(&self.slots, |s| h.acks[s], now);
         // (heard from and taking again: back, and told away once more if it stops again)
-        let x = &self.slots[xi];
-        if x.away && !x.gone && !self.behind(xi, BEHIND_TICKS) {
-            self.slots[xi].away = false;
+        let x = &self.peers[xi];
+        if x.away && !x.gone && !x.behind(&self.slots, BEHIND_TICKS) {
+            self.peers[xi].away = false;
             out.news(slot, SlotNews::Back);
         }
         // Lateness is judged by the clock at the input's arrival: what came due meanwhile is ruled first.
@@ -373,39 +464,53 @@ impl Referee {
         self.take(xi);
     }
 
-    /// `pump`: rules the ticks that came due and sends each peer what it lacks; called at least every TICK_MS (a late
-    /// call rules what came due meanwhile).
+    /// `pump`: rules the ticks that came due and sends each peer and watcher what it lacks; called at least every
+    /// TICK_MS (a late call rules what came due meanwhile). The peers are sent before the watchers.
     pub fn pump(&mut self, now: f64, out: &mut dyn RefereeOut) {
         let tick = self.tick(now);
         for xi in 0..self.slots.len() {
             self.due(xi, tick);
-            let x = &self.slots[xi];
-            if x.end != NO_END || x.gone {
+            let x = &self.peers[xi];
+            if self.slots[xi].end != NO_END || x.gone {
                 continue;
             }
             let quiet = now - x.heard;
-            if quiet >= RESUME_MS || self.behind(xi, GONE_TICKS) {
-                let x = &mut self.slots[xi];
+            if quiet >= RESUME_MS || x.behind(&self.slots, GONE_TICKS) {
+                let x = &mut self.peers[xi];
                 (x.gone, x.away, x.catch_up) = (true, false, false);
-                out.news(x.slot, SlotNews::Gone);
-            } else if !x.away && (quiet >= SILENT_MS || self.behind(xi, BEHIND_TICKS)) {
-                let x = &mut self.slots[xi];
+                out.news(self.slots[xi].slot, SlotNews::Gone);
+            } else if !x.away && (quiet >= SILENT_MS || x.behind(&self.slots, BEHIND_TICKS)) {
+                let x = &mut self.peers[xi];
                 (x.away, x.catch_up) = (true, true);
-                out.news(x.slot, SlotNews::Away);
+                out.news(self.slots[xi].slot, SlotNews::Away);
             }
         }
-        for xi in 0..self.slots.len() {
-            let x = &self.slots[xi];
-            // (an away peer is sent on the CLOCK_MS beat, and a burst when it is heard from and its acknowledgements
-            // moved; not at each newly ruled tick, which it is not taking)
-            // (a healthy peer: every pump, which sends it what was ruled since and what its resend timeout let go)
-            let due =
-                if x.away { now - x.heard < CLOCK_MS && x.acks != x.burst_acks } else { !x.catch_up || self.fresh };
+        // Deviation: the port's own rule. A watcher, as a peer, is away (sent bursts to catch up, nobody told) when it
+        // has sent nothing for SILENT_MS or trails a stream by more than BEHIND_TICKS, and dropped (its owner closes
+        // its link) at RESUME_MS or GONE_TICKS: the referee keeps the streams for it no longer than that.
+        for w in 0..self.watchers.len() {
+            let Some(x) = &self.watchers[w] else { continue };
+            let quiet = now - x.heard;
+            if quiet >= RESUME_MS || x.behind(&self.slots, GONE_TICKS) {
+                self.watchers[w] = None;
+                out.watcher_gone(w);
+            } else if !x.away && (quiet >= SILENT_MS || x.behind(&self.slots, BEHIND_TICKS)) {
+                let x = self.watchers[w].as_mut().expect("a watcher");
+                (x.away, x.catch_up) = (true, true);
+            }
+        }
+        let lines = Lines { slots: &self.slots, n: self.by_slot.len(), tick0: self.tick0 };
+        for (xi, x) in self.peers.iter_mut().enumerate() {
             // Deviation: a gone peer is sent nothing, not even the CLOCK_MS beat (the referee's own rule before paced
             // sends sent it one): the referee gave it up, its owner tells the match it left, and a packet to it would
             // be read by no session.
-            if x.end == NO_END && !x.gone && (due || now - x.sent_at >= CLOCK_MS) {
-                self.send_to(xi, now, out);
+            if lines.slots[xi].end == NO_END && !x.gone && x.due(self.fresh, now) {
+                lines.send_to(x, To::Peer(lines.slots[xi].slot), now, out);
+            }
+        }
+        for (w, x) in self.watchers.iter_mut().enumerate() {
+            if let Some(x) = x.as_mut().filter(|x| x.due(self.fresh, now)) {
+                lines.send_to(x, To::Watcher(w), now, out);
             }
         }
         self.fresh = false;
@@ -431,21 +536,44 @@ impl Referee {
 
     /// A watcher (a spectator: it sends no input and is never ruled) takes every slot's ruled stream from tick
     /// [`INPUT_DELAY`] on, paced as a healthy peer's, and the peers' checksums. False when [`MAX_WATCHERS`] watch or
-    /// `watcher` already does. Its acknowledgements never hold back a stream's trim.
-    // (spectate: the wire)
+    /// `watcher` already does (a `watcher` of [`MAX_WATCHERS`] or more), or when the streams from INPUT_DELAY on are no
+    /// longer kept (a match under way: a watcher joins at its start). Its acknowledgements never hold back what the
+    /// peers are sent: the streams are kept for it until it acknowledged them, GONE_TICKS at the most (it is dropped
+    /// past them).
+    /// Deviation: the port's own spectating; the build's spectators were clients of its dedicated server.
     pub fn add_watcher(&mut self, watcher: usize, now: f64) -> bool {
-        let _ = (watcher, now);
-        false
+        if self.watchers.get(watcher).is_none_or(Option::is_some) || self.slots.iter().any(|y| y.base > INPUT_DELAY) {
+            return false;
+        }
+        self.watchers[watcher] = Some(Reader::new(self.match_slots(), now.max(self.tick0)));
+        true
     }
 
-    /// A packet from `watcher` (its [`crate::match_wire::MSG_WATCH_ACK`]; anything else is dropped).
+    /// A packet from `watcher` (its [`crate::match_wire::MSG_WATCH_ACK`]; anything else is dropped, and one that names
+    /// another watcher).
     pub fn receive_watcher(&mut self, watcher: usize, bytes: &[u8], now: f64, out: &mut dyn RefereeOut) {
-        let _ = (watcher, bytes, now, out);
+        let _ = out;
+        let n = self.match_slots();
+        let Some(x) = self.watchers.get_mut(watcher).and_then(Option::as_mut) else { return };
+        let Some(acks) = WatchAck::read(bytes, n).filter(|a| usize::from(a.watcher) == watcher) else { return };
+        x.heard = now;
+        x.take_acks(&self.slots, |s| acks.acks[s], now);
+        if x.away && !x.behind(&self.slots, BEHIND_TICKS) {
+            x.away = false;
+        }
     }
 
     /// The watcher left (or its link is gone): nothing more is sent it.
     pub fn remove_watcher(&mut self, watcher: usize) {
-        let _ = watcher;
+        if let Some(w) = self.watchers.get_mut(watcher) {
+            *w = None;
+        }
+        self.forget();
+    }
+
+    /// Whether `watcher` watches (added and not removed nor dropped).
+    pub fn watching(&self, watcher: usize) -> bool {
+        self.watchers.get(watcher).is_some_and(Option::is_some)
     }
 
     /// `tick`: the referee's tick of the match at `now` (below 0 before tick 0).
@@ -483,11 +611,7 @@ impl Referee {
     /// Whether the referee counts the slot's peer as losing packets at `now` (its sends carry more again; for
     /// readouts and tests).
     pub fn losing(&self, slot: usize, now: f64) -> bool {
-        self.by_slot
-            .get(slot)
-            .copied()
-            .flatten()
-            .is_some_and(|i| now < self.slots[i].lossy_until || self.slots[i].srtt.is_nan())
+        self.by_slot.get(slot).copied().flatten().is_some_and(|i| self.peers[i].losing(now))
     }
 
     /// `kept`: the ticks of the slot's ruled stream the referee keeps (for readouts and tests).
@@ -495,22 +619,19 @@ impl Referee {
         self.by_slot.get(slot).copied().flatten().map_or(0, |i| self.slots[i].ruled.len())
     }
 
-    // Whether the peer's acknowledgement of a stream still in the match trails its ruled line by more than `ticks`.
-    fn behind(&self, xi: usize, ticks: u32) -> bool {
-        let x = &self.slots[xi];
-        self.slots.iter().any(|y| y.end == NO_END && i64::from(y.next) - i64::from(x.acks[y.slot]) > i64::from(ticks))
-    }
-
-    // Of each slot's ruled stream what some peer still in the match has not acknowledged is kept, for an away peer
-    // too (it may come back); not for a gone one (its owner takes it out).
+    // Of each slot's ruled stream what some peer still in the match or some watcher has not acknowledged is kept, for
+    // an away peer too (it may come back); not for a gone one (its owner takes it out).
     fn forget(&mut self) {
         for yi in 0..self.slots.len() {
             let mut least = self.slots[yi].next;
             let ys = self.slots[yi].slot;
             for xi in 0..self.slots.len() {
-                if self.slots[xi].end == NO_END && !self.slots[xi].gone {
-                    least = least.min(self.slots[xi].acks[ys]);
+                if self.slots[xi].end == NO_END && !self.peers[xi].gone {
+                    least = least.min(self.peers[xi].acks[ys]);
                 }
+            }
+            for x in self.watchers.iter().flatten() {
+                least = least.min(x.acks[ys]);
             }
             let y = &mut self.slots[yi];
             if least > y.base {
@@ -519,16 +640,18 @@ impl Referee {
             }
         }
     }
+}
 
-    // A peer's packets: per slot the oldest ticks it lacks (MAX_RUN of them) and the newest, with the slot's end; the
-    // header's clock and the echo of the peer's stamp in each. They go in as few packets as hold them: max_runs runs
-    // and MAX_PACKET bytes each at the most. An away peer not heard from within CLOCK_MS gets one
-    // packet of the oldest runs alone. A peer catching up after it was away (heard from again within CLOCK_MS) gets no
-    // newest of a stream it lacks more of: a burst (catch_up_packets) of the ticks after the oldest when its
+impl Lines<'_> {
+    // A reader's packets: per slot the oldest ticks it lacks (MAX_RUN of them) and the newest, with the slot's end; the
+    // header's clock and the echo of the reader's stamp in each. They go in as few packets as hold them: max_runs runs
+    // and MAX_PACKET bytes each at the most. An away reader not heard from within CLOCK_MS gets one
+    // packet of the oldest runs alone. A reader catching up after it was away (heard from again within CLOCK_MS) gets
+    // no newest of a stream it lacks more of: a burst (catch_up_packets) of the ticks after the oldest when its
     // acknowledgements moved since the last burst or CLOCK_MS has passed, the oldest runs alone between bursts.
-    fn send_to(&mut self, xi: usize, now: f64, out: &mut dyn RefereeOut) {
-        if !self.slots[xi].away && !self.slots[xi].catch_up {
-            self.send_paced(xi, now, out);
+    fn send_to(&self, x: &mut Reader, to: To, now: f64, out: &mut dyn RefereeOut) {
+        if !x.away && !x.catch_up {
+            self.send_paced(x, to, now, out);
             return;
         }
         // (slot index, first tick, count)
@@ -536,16 +659,15 @@ impl Referee {
         // (per slot index: the first tick after its oldest run, its next)
         let mut gaps: Vec<(usize, u32, u32)> = Vec::new();
         let max_run = MAX_RUN as u32;
-        let max_runs = max_runs(self.match_slots());
-        let burst_packets = catch_up_packets(self.match_slots());
-        let x = &self.slots[xi];
+        let max_runs = max_runs(self.n);
+        let burst_packets = catch_up_packets(self.n);
         let unheard = x.away && now - x.heard >= CLOCK_MS;
         let catching = x.catch_up && !x.gone && !unheard;
         let burst = catching && (x.acks != x.burst_acks || now - x.burst_at >= CLOCK_MS);
         // (it lacks more than two runs of a stream)
         let mut far = false;
         for (yi, y) in self.slots.iter().enumerate() {
-            let a = self.slots[xi].acks[y.slot];
+            let a = x.acks[y.slot];
             if a == ALL_TICKS {
                 continue;
             }
@@ -567,25 +689,23 @@ impl Referee {
                 }
             }
         }
-        let x = &self.slots[xi];
         if x.catch_up && !x.away && !far {
-            self.slots[xi].catch_up = false;
+            x.catch_up = false;
         }
         let mut most = if unheard { 1 } else { usize::MAX };
         let regular = runs.len();
         if !gaps.is_empty() {
-            let x = &mut self.slots[xi];
             x.burst_at = now;
             x.burst_acks.clone_from(&x.acks);
             // (the gaps' runs, a run of each slot in turn, each slot's from where the last pump's stopped (none came
-            // back yet) up to CATCH_UP_AHEAD ticks past what the peer has, then from the gap's start again; a packet
+            // back yet) up to CATCH_UP_AHEAD ticks past what the reader has, then from the gap's start again; a packet
             // holds max_runs runs at the most)
             most = burst_packets;
             let mut at: Vec<(usize, u32, u32)> = gaps
                 .iter()
                 .map(|&(yi, lo, newest)| {
                     let hi = newest.min(lo - max_run + CATCH_UP_AHEAD);
-                    let p = self.slots[xi].pushed[self.slots[yi].slot];
+                    let p = x.pushed[self.slots[yi].slot];
                     (yi, if p > lo && p < hi { p } else { lo }, hi)
                 })
                 .collect();
@@ -599,45 +719,44 @@ impl Referee {
                 }
             }
         }
-        self.send_runs(xi, now, &runs, regular, most, out);
+        self.send_runs(x, to, now, &runs, regular, most, out);
         // (what went counts as sent, as resent: no round trip sample, and a resend only past the timeout)
         for &(yi, first, count) in &runs {
-            let ys = self.slots[yi].slot;
-            let (from, end) = (self.slots[xi].acks[ys].max(self.slots[yi].base), self.slots[yi].end);
-            let p = &mut self.slots[xi].paced[ys];
+            let y = &self.slots[yi];
+            let from = x.acks[y.slot].max(y.base);
+            let p = &mut x.paced[y.slot];
             p.trim(from);
             p.mark(first, count, now, false);
-            if end != NO_END {
+            if y.end != NO_END {
                 p.end_at = now;
             }
         }
     }
 
-    // A healthy peer's packets: per slot what was ruled since it was last sent that stream (MAX_RUN ticks a run, from
-    // REPEAT_TICKS before it; for a peer losing packets from the oldest it has not acknowledged, MAX_RUN ticks back at
-    // the most), and the oldest ticks it has not acknowledged when they were last sent [`Referee::resend_ms`] ago or
+    // A healthy reader's packets: per slot what was ruled since it was last sent that stream (MAX_RUN ticks a run, from
+    // REPEAT_TICKS before it; for a reader losing packets from the oldest it has not acknowledged, MAX_RUN ticks back
+    // at the most), and the oldest ticks it has not acknowledged when they were last sent [`Reader::resend_ms`] ago or
     // more (one run); a stream that ended, a run with its end when the end has not gone or went that long ago. A packet
-    // that goes to a peer losing packets also carries, of each stream with nothing new, the ticks first sent it within
-    // the last tick. Nothing to send: a packet of no runs once CLOCK_MS has passed since the last (the clock and the
-    // stamp's echo). Every carrier's owner pumps after each packet it takes and on its beat: a ruled tick goes out at
-    // the pump that ruled it.
-    fn send_paced(&mut self, xi: usize, now: f64, out: &mut dyn RefereeOut) {
+    // that goes to a reader losing packets also carries, of each stream with nothing new, the ticks first sent it
+    // within the last tick. Nothing to send: a packet of no runs once CLOCK_MS has passed since the last (the clock and
+    // the stamp's echo). Every carrier's owner pumps after each packet it takes and on its beat: a ruled tick goes out
+    // at the pump that ruled it.
+    fn send_paced(&self, x: &mut Reader, to: To, now: f64, out: &mut dyn RefereeOut) {
         let max_run = MAX_RUN as u32;
-        let resend = self.resend_ms(xi);
-        let losing = self.losing(self.slots[xi].slot, now);
+        let resend = x.resend_ms();
+        let losing = x.losing(now);
         let mut lossy = false;
         let mut runs: Vec<(usize, u32, u32)> = Vec::new();
         // (the runs that ride on a packet that goes anyway)
         let mut riders: Vec<(usize, u32, u32)> = Vec::new();
-        for yi in 0..self.slots.len() {
-            let (ys, next, end, base) =
-                (self.slots[yi].slot, self.slots[yi].next, self.slots[yi].end, self.slots[yi].base);
-            let a = self.slots[xi].acks[ys];
+        for (yi, y) in self.slots.iter().enumerate() {
+            let (ys, next, end, base) = (y.slot, y.next, y.end, y.base);
+            let a = x.acks[ys];
             if a == ALL_TICKS {
                 continue;
             }
             let from = a.max(base);
-            let p = &mut self.slots[xi].paced[ys];
+            let p = &mut x.paced[ys];
             p.trim(from);
             let had = runs.len();
             // (the oldest it lacks, sent long enough ago)
@@ -658,8 +777,8 @@ impl Referee {
             } else {
                 p.upto.saturating_sub(REPEAT_TICKS).max(resent)
             };
-            // (a peer losing packets: with no new tick of the stream, the ticks first sent it within the last tick go
-            // again in each packet, so a lost one comes with the next packet of any stream)
+            // (a reader losing packets: with no new tick of the stream, the ticks first sent it within the last tick
+            // go again in each packet, so a lost one comes with the next packet of any stream)
             let mut window = p.upto;
             while losing && window > resent && p.went(window - 1).is_some_and(|w| now - w.first < TICK_MS) {
                 window -= 1;
@@ -683,46 +802,39 @@ impl Referee {
             }
         }
         if lossy {
-            self.slots[xi].lossy_until = now + LOSSY_MS;
+            x.lossy_until = now + LOSSY_MS;
         }
         if !runs.is_empty() {
             for &(yi, first, count) in &riders {
-                let ys = self.slots[yi].slot;
-                self.slots[xi].paced[ys].mark(first, count, now, true);
+                x.paced[self.slots[yi].slot].mark(first, count, now, true);
             }
             runs.extend(riders);
         }
-        if runs.is_empty() && now - self.slots[xi].sent_at < CLOCK_MS {
+        if runs.is_empty() && now - x.sent_at < CLOCK_MS {
             return;
         }
         let regular = runs.len();
-        self.send_runs(xi, now, &runs, regular, usize::MAX, out);
+        self.send_runs(x, to, now, &runs, regular, usize::MAX, out);
     }
 
-    /// The resend timeout of the peer of slot index `xi` (ms): its round trip, four times its spread (a tick at the
-    /// least) and [`RESEND_MARGIN_MS`]; [`RESEND_FIRST_MS`] while no round trip is known.
-    fn resend_ms(&self, xi: usize) -> f64 {
-        let x = &self.slots[xi];
-        if x.srtt.is_nan() { RESEND_FIRST_MS } else { x.srtt + (4.0 * x.rttvar).max(TICK_MS) + RESEND_MARGIN_MS }
-    }
-
-    // The runs as packets to the peer of slot index `xi`: as few as hold them, max_runs runs and MAX_PACKET bytes each
-    // at the most, `most` packets at the most; the runs from `regular` on are a burst's (`pushed`).
+    // The runs as packets to the reader: as few as hold them, max_runs runs and MAX_PACKET bytes each at the most,
+    // `most` packets at the most; the runs from `regular` on are a burst's (`pushed`).
+    #[allow(clippy::too_many_arguments, reason = "the reader, its way and the runs of one send")]
     fn send_runs(
-        &mut self,
-        xi: usize,
+        &self,
+        x: &mut Reader,
+        to: To,
         now: f64,
         runs: &[(usize, u32, u32)],
         regular: usize,
         most: usize,
         out: &mut dyn RefereeOut,
     ) {
-        let max_runs = max_runs(self.match_slots());
-        let x = &self.slots[xi];
+        let max_runs = max_runs(self.n);
         let mut packets = 0;
         let mut pushed = x.pushed.clone();
         let mut msg = vec![0u8; MAX_PACKET];
-        // (held NO_STAMP: no stamp of the peer's has come yet)
+        // (held NO_STAMP: no stamp of the reader's has come yet; a watcher's never does)
         #[allow(clippy::cast_possible_truncation, reason = "Math.round of the referee's ms clock into an i32 field")]
         let clock = js_round(now - self.tick0) as i32;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped to 0 ..= NO_STAMP - 1")]
@@ -746,7 +858,7 @@ impl Referee {
             // (the packet so far, when it is the last or the next run does not fit in it)
             if run.is_none() || at + RUN_HEADER + inputs * INPUT_BYTES > MAX_PACKET || usize::from(n) == max_runs {
                 msg[1] = n;
-                out.send(x.slot, &msg[..at]);
+                put(out, to, &msg[..at]);
                 at = RULED_HEADER;
                 n = 0;
                 packets += 1;
@@ -770,8 +882,8 @@ impl Referee {
             }
         }
         if regular < runs.len() {
-            self.slots[xi].pushed = pushed;
+            x.pushed = pushed;
         }
-        self.slots[xi].sent_at = now;
+        x.sent_at = now;
     }
 }

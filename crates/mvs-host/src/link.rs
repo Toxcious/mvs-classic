@@ -56,6 +56,10 @@ pub trait MatchReferee: Send {
     fn left(&mut self, match_id: u32, slot: u32);
     /// The match is over for the core.
     fn end(&mut self, match_id: u32);
+    /// A spectator left the match or its link dropped: the referee sends that watcher nothing more.
+    fn watcher_left(&mut self, match_id: u32, watcher: u32) {
+        let _ = (match_id, watcher);
+    }
     /// Whether one more match may start now, beside the `pending` ones this core has found that have not started
     /// yet (in their pre-match or loading; false: the relay referees as many as it may). Asked when a queue group is
     /// found and at a lobby.startMatch with the core's pending count, and at a match's go with 0 (a place for it

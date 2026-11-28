@@ -25,7 +25,7 @@ use std::time::Instant;
 
 use mvs_protocol::match_wire::{
     ALL_TICKS, Checksum, DEADLINE, INPUT_DELAY, InputHeader, MAX_LOCAL_DELAY, MAX_RUN, MAX_SLOTS, MSG_CHECKSUM,
-    MSG_RULED, NO_END, NO_STAMP, RuledHeader, TICK_MS, WireInput, input_packet, packet_fits, runs,
+    MSG_RULED, NO_END, NO_STAMP, RuledHeader, TICK_MS, WatchAck, WireInput, input_packet, packet_fits, runs,
 };
 use mvs_sim::ai::bt::BtBot;
 use mvs_sim::events::EndPhase;
@@ -120,9 +120,12 @@ pub enum SlotKind {
 /// `SessionConfig` but the World, the bots and the callbacks (passed to the calls).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionConfig {
-    /// One per fighter, the match's slots (the length of its input headers); exactly one [`SlotKind::Local`], at most
-    /// [`MAX_SLOTS`].
+    /// One per fighter, the match's slots (the length of its input headers); one [`SlotKind::Local`] at the most (none:
+    /// a watcher's session, [`WATCH_DELAY`]), at most [`MAX_SLOTS`].
     pub slots: Vec<SlotKind>,
+    /// A watcher's session: its watcher index, which its acknowledgements name (`MSG_WATCH_ACK`; the referee's owner
+    /// adds the watcher by it). Not read with a local slot.
+    pub watcher: u8,
     /// The smallest input delay: at least [`INPUT_DELAY`] (where the referee starts the streams).
     pub delay: u32,
     pub max_prediction: u32,
@@ -137,7 +140,7 @@ impl SessionConfig {
     /// [`keep_behind_for`]).
     pub fn new(slots: Vec<SlotKind>) -> SessionConfig {
         let (max_prediction, keep_behind) = (max_prediction_for(slots.len()), keep_behind_for(slots.len()));
-        SessionConfig { slots, delay: INPUT_DELAY, max_prediction, keep_behind }
+        SessionConfig { slots, delay: INPUT_DELAY, max_prediction, keep_behind, watcher: 0 }
     }
 }
 
@@ -146,7 +149,7 @@ impl SessionConfig {
 pub enum SessionError {
     #[error("session: the input delay {0} is under the referee's {INPUT_DELAY}")]
     Delay(u32),
-    #[error("session: bad slots (no local one, two, or more than the match's)")]
+    #[error("session: bad slots (two local ones, or more than the match's)")]
     Slots,
 }
 
@@ -236,7 +239,10 @@ pub fn wire_hash(h: u64) -> u32 {
 /// `Session`: one peer's side of the match.
 pub struct Session {
     cfg: SessionConfig,
+    /// The local slot (a watcher's: the slot count, none of the match's).
     local: usize,
+    /// A watcher's session (no local slot): see [`WATCH_DELAY`].
+    watch: bool,
     /// Ticks of the shown (predicted) line: the next tick to simulate.
     frame: u32,
     /// Ticks of the confirmed line.
@@ -362,7 +368,8 @@ impl Session {
             return Err(SessionError::Delay(cfg.delay));
         }
         let locals = cfg.slots.iter().filter(|&&k| k == SlotKind::Local).count();
-        let local = cfg.slots.iter().position(|&k| k == SlotKind::Local).ok_or(SessionError::Slots)?;
+        let watch = locals == 0;
+        let local = cfg.slots.iter().position(|&k| k == SlotKind::Local).unwrap_or(cfg.slots.len());
         if locals > 1 || cfg.slots.len() > MAX_SLOTS {
             return Err(SessionError::Slots);
         }
@@ -384,6 +391,7 @@ impl Session {
         let keep_behind = if cfg.slots.contains(&SlotKind::Bot) { 0 } else { cfg.keep_behind };
         Ok(Session {
             local,
+            watch,
             frame: 0,
             confirmed: 0,
             simulated: 0,
@@ -580,6 +588,16 @@ impl Session {
 
     /// A ruled packet's header: the referee's clock, and this peer's round trip from the echo of its stamp.
     fn clock_sample(&mut self, h: &RuledHeader, now: f64) {
+        if self.watch {
+            // A watcher sends no stamp: its sample is the referee's clock as it came, its way here left in (the best is
+            // the one that came the soonest, the largest offset). Deviation: the port's own; the shortfall, a one-way
+            // time, is a few ticks of the watcher's delay.
+            self.clock.push_back(ClockSample { at: now, rtt: 0.0, offset: f64::from(h.clock) - now });
+            while self.clock.front().is_some_and(|c| c.at < now - CLOCK_WINDOW_MS) {
+                self.clock.pop_front();
+            }
+            return;
+        }
         if h.held == NO_STAMP {
             return;
         }
@@ -598,7 +616,7 @@ impl Session {
     fn best(&self) -> Option<ClockSample> {
         let mut b: Option<ClockSample> = None;
         for x in &self.clock {
-            if b.is_none_or(|b| x.rtt < b.rtt) {
+            if b.is_none_or(|b| if self.watch { x.offset > b.offset } else { x.rtt < b.rtt }) {
                 b = Some(*x);
             }
         }
@@ -675,6 +693,9 @@ impl Session {
     /// confirmed and predicted ticks) and is left at the shown line. The frame's input packet (and any checksum) waits
     /// in the outbox.
     pub fn advance(&mut self, w: &mut World, bots: &mut [Option<BtBot>], device: InputState, now: f64) -> Advance {
+        if self.watch {
+            return self.advance_watch(w, bots, now);
+        }
         let me = self.local;
         let mut out = Vec::new();
         // the referee has ruled every human slot up to here
@@ -910,6 +931,100 @@ impl Session {
         Advance { events: out, stalled, skipped: skip, caught }
     }
 
+    /// A watcher's frame ([`WATCH_DELAY`]): the World on the confirmed line alone, its goal the referee's tick less
+    /// DEADLINE (a ruling's latest) and WATCH_DELAY, followed with the pace rule of a player's frame (CATCHUP: a jump
+    /// when far behind, a tick left out or run twice now and then when more than one off), never past the confirmed
+    /// line (it waits there: a stall). Nothing before its first ruled packet. Its acknowledgements go each frame.
+    /// Deviation: the port's own spectating.
+    fn advance_watch(&mut self, w: &mut World, bots: &mut [Option<BtBot>], now: f64) -> Advance {
+        let mut out = Vec::new();
+        let all = (0..self.cfg.slots.len()).filter(|&s| self.human(s)).map(|s| self.avail(s)).min().unwrap_or(NEVER);
+        let frame = i64::from(self.frame);
+        let goal = self.referee_tick(now).map(|sv| sv - f64::from(DEADLINE + WATCH_DELAY));
+        let ahead = goal.map_or(0.0, |g| f64::from(self.frame) - g);
+        let jump = goal.is_some() && -ahead > f64::from(CATCHUP);
+        let (mut skip, mut step) = (false, i64::from(goal.is_some()));
+        if let Some(g) = goal.filter(|_| jump) {
+            self.pace = 0.0;
+            #[allow(clippy::cast_possible_truncation, reason = "a tick of the match: floor of a finite clock")]
+            let to = (g.floor() as i64).min(frame + i64::from(MAX_JUMP));
+            step = to - frame;
+        } else if ahead > 1.0 || ahead < -1.0 {
+            self.pace += PACE;
+            if self.pace >= 1.0 {
+                self.pace -= 1.0;
+                if ahead > 1.0 {
+                    skip = true;
+                } else {
+                    step = 2;
+                }
+            }
+        } else {
+            self.pace = 0.0;
+        }
+        let target = if skip { frame } else { frame.max((frame + step).min(i64::from(all))) };
+        let stalled = target == frame && !skip;
+        let caught = jump && target > frame + 1;
+        if skip {
+            self.stats.skips += 1;
+        } else if stalled {
+            self.stats.stalls += 1;
+        } else if caught {
+            self.stats.catchups += 1;
+            self.stats.jumped += u64::try_from(target - frame - 1).expect("a jump forward");
+        } else if target > frame + 1 {
+            self.stats.extra += 1;
+        }
+        let target = tick_of(target);
+        let mut t0 = Instant::now();
+        let mut ins = Vec::with_capacity(self.cfg.slots.len());
+        for k in self.frame..target {
+            // the bots think here: on the confirmed state before tick k, as on every peer
+            ins.clear();
+            for s in 0..self.cfg.slots.len() {
+                if self.cfg.slots[s] == SlotKind::Bot {
+                    let me = w.players[s];
+                    let i = bots.get_mut(s).and_then(Option::as_mut).map_or(NO_INPUT, |b| b.think(w, me));
+                    debug_assert_eq!(self.inputs[s].len(), k as usize);
+                    self.inputs[s].push(i);
+                    ins.push(i);
+                } else {
+                    ins.push(self.ruled_input(s, k));
+                }
+            }
+            w.step(&ins);
+            if let Some(hook) = &mut self.on_ruled {
+                hook(k, &ins);
+            }
+            if let Some(hook) = &mut self.on_confirmed {
+                hook(k, w, &ins, &w.events);
+            }
+            self.show(w, &mut out, k, true, None);
+            if (k + 1) % CHECKSUM_EVERY == 0 {
+                self.checksum(w, k + 1);
+            }
+        }
+        self.stats.steps += u64::from(target - self.frame);
+        self.stats.ms_confirm += lap(&mut t0);
+        if target > self.frame {
+            self.log.forget(target - 1);
+        }
+        (self.frame, self.confirmed, self.simulated) = (target, target, target);
+        let mut acks = [0u32; MAX_SLOTS];
+        for (s, a) in acks.iter_mut().enumerate().take(self.cfg.slots.len()) {
+            if self.human(s) {
+                *a = if self.avail(s) == NEVER { ALL_TICKS } else { self.have[s] };
+            }
+        }
+        self.outbox.push(WatchAck { watcher: self.cfg.watcher, acks }.bytes(self.cfg.slots.len()));
+        Advance { events: out, stalled, skipped: skip, caught }
+    }
+
+    /// Whether this is a watcher's session (no local slot: [`WATCH_DELAY`]).
+    pub fn watching(&self) -> bool {
+        self.watch
+    }
+
     /// The events of tick `tick` to show: `held` its whole list held back before, else the World's buffer (emptied).
     fn show(&mut self, w: &mut World, out: &mut Vec<Event>, tick: u32, fin: bool, held: Option<Vec<Event>>) {
         let from_world = held.is_none();
@@ -986,8 +1101,11 @@ impl Session {
         if let Some(hook) = &mut self.on_checksum {
             hook(ticks, value, w);
         }
-        let slot = u8::try_from(self.local).expect("a slot of the match");
-        self.outbox.push(Checksum { slot, ticks, value }.bytes().to_vec());
+        // (a watcher's own is compared, never sent: nobody reads it)
+        if !self.watch {
+            let slot = u8::try_from(self.local).expect("a slot of the match");
+            self.outbox.push(Checksum { slot, ticks, value }.bytes().to_vec());
+        }
         for &(slot, theirs) in self.their_sums.get(&ticks).map_or(&[][..], Vec::as_slice) {
             if theirs != value {
                 self.desync.get_or_insert(Desync { tick: ticks, slot, mine: value, theirs });
@@ -1067,7 +1185,8 @@ impl Session {
 
     /// `rtt`: ms to the referee and back, the shortest of the clock's window; `None` before the first.
     pub fn rtt(&self) -> Option<f64> {
-        self.best().map(|b| b.rtt)
+        // (a watcher's samples measure no round trip)
+        self.best().filter(|_| !self.watch).map(|b| b.rtt)
     }
 
     /// `slotInfo`.

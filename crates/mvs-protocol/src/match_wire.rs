@@ -24,6 +24,8 @@
 //!   substitution and carries no input), u32 the tick the slot's stream ends at when its player left ([`NO_END`]:
 //!   none), then one input per tick of the run that is not a substitution (count 0: the end alone).
 //!
+//! - watch ack: a watcher (a spectator) to the referee: type, u8 its watcher index, per slot of the match a u32 as an
+//!   input packet's acknowledgements ([`WatchAck`]).
 //! - path ping and pong: a game to another over Epic before a match ([`crate::path`]): type, u8 n, u32 the sender's
 //!   clock (ms); a pong echoes the ping's n and stamp. No referee or session takes one ([`packet_fits`] is false).
 //!
@@ -176,10 +178,11 @@ fn ruled_fits(b: &[u8], slots: usize) -> bool {
     at == b.len()
 }
 
-/// `packetFits`: a packet of one of the three types of a match of `slots` slots (1 ..= [`MAX_SLOTS`]), exactly its
+/// `packetFits`: a packet of one of the four types of a match of `slots` slots (1 ..= [`MAX_SLOTS`]), exactly its
 /// length and within [`MAX_PACKET`]: an input its header and its count of inputs ([`MAX_RUN`] at the most), a checksum
 /// [`CHECKSUM_BYTES`], a ruled packet its header and its runs ([`max_runs`] at the most, no slot past the match's, no
-/// run longer than [`MAX_RUN`], no substitution past the run's end). The carriers take no other, in either direction;
+/// run longer than [`MAX_RUN`], no substitution past the run's end), a watch ack an acknowledgement per slot (of the
+/// match's slots at the most: [`WatchAck::read`] takes exactly the match's). The carriers take no other, in either direction;
 /// one that carries the referee's packets to a game without knowing the match passes [`MAX_SLOTS`] (the game's
 /// session checks them against its own).
 pub fn packet_fits(b: &[u8], slots: usize) -> bool {
@@ -193,6 +196,9 @@ pub fn packet_fits(b: &[u8], slots: usize) -> bool {
             b.len() >= head && usize::from(b[6]) <= MAX_RUN && b.len() == head + usize::from(b[6]) * INPUT_BYTES
         }
         MSG_RULED => ruled_fits(b, slots),
+        // (an acknowledgement per slot, of the match's slots at the most: a carrier that does not know the match passes
+        // MAX_SLOTS, and the referee reads one of exactly its match's, WatchAck::read)
+        MSG_WATCH_ACK => b.len() > 2 && (b.len() - 2).is_multiple_of(4) && (b.len() - 2) / 4 <= slots,
         _ => false,
     }
 }
@@ -288,6 +294,36 @@ impl Checksum {
             return None;
         }
         Some(Checksum { slot: b[1], ticks: u32_at(b, 2), value: u32_at(b, 6) })
+    }
+}
+
+/// A watcher's acknowledgements ([`MSG_WATCH_ACK`]). `acks` by slot: the match's slots go on the wire; a slot past
+/// the match's is 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WatchAck {
+    pub watcher: u8,
+    pub acks: [u32; MAX_SLOTS],
+}
+
+impl WatchAck {
+    /// The packet of a match of `slots` slots: `2 + 4 * slots` bytes.
+    pub fn bytes(&self, slots: usize) -> Vec<u8> {
+        let mut b = vec![MSG_WATCH_ACK, self.watcher];
+        for a in self.acks.iter().take(slots) {
+            b.extend_from_slice(&a.to_le_bytes());
+        }
+        b
+    }
+
+    /// `None` when `b` is not a watch ack of a match of `slots` slots (1 ..= [`MAX_SLOTS`]), exactly its length.
+    pub fn read(b: &[u8], slots: usize) -> Option<WatchAck> {
+        if slots == 0 || slots > MAX_SLOTS || b.len() != 2 + 4 * slots || b[0] != MSG_WATCH_ACK {
+            return None;
+        }
+        Some(WatchAck {
+            watcher: b[1],
+            acks: std::array::from_fn(|s| if s < slots { u32_at(b, 2 + 4 * s) } else { 0 }),
+        })
     }
 }
 
@@ -484,6 +520,19 @@ mod tests {
         // (four slots or fewer: the four-slot cap)
         assert!(packet_fits(&ruled(&[1; 8]), 2));
         assert!(!packet_fits(&ruled(&[1; 9]), 3));
+    }
+
+    /// A watch ack fits a match of its slots or more (a carrier's MAX_SLOTS), and reads back at exactly its own.
+    #[test]
+    fn a_watch_ack_reads_back_at_its_matchs_slots() {
+        let a = WatchAck { watcher: 3, acks: [5, 6, 7, 0, 0, 0, 0, 0] };
+        let b = a.bytes(3);
+        assert_eq!(b.len(), 14);
+        assert!(packet_fits(&b, 3) && packet_fits(&b, MAX_SLOTS) && !packet_fits(&b, 2));
+        assert!(!packet_fits(&[MSG_WATCH_ACK, 0], MAX_SLOTS) && !packet_fits(&b[..13], MAX_SLOTS));
+        assert_eq!(WatchAck::read(&b, 3), Some(a));
+        assert_eq!(WatchAck::read(&b, 4), None);
+        assert_eq!(WatchAck::read(&b, 2), None);
     }
 
     #[test]
