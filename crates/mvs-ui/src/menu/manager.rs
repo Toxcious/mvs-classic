@@ -1788,6 +1788,18 @@ impl Manager {
 
     // ---------- transitions (UI_Transitioner) ----------
 
+    /// (the port's own) A transition runs: a call to `transition` now is dropped unless the running one was forced.
+    pub fn transition_running(&self) -> bool {
+        self.transition_run.is_some()
+    }
+
+    /// (the port's own) The running transition dropped and the fader clear, with no event: a page that goes away
+    /// mid fade does not leave the menu under it black.
+    pub fn clear_transition(cx: &mut Cx<'_>) {
+        cx.view.manager.transition_run = None;
+        cx.view.manager.fader = 0.0;
+    }
+
     /// IsTransitioning: the fader is not clear, or a transition runs.
     pub fn is_transitioning(&self) -> bool {
         self.fader != 0.0 || self.transition_run.is_some()

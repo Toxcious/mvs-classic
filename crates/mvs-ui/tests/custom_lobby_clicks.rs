@@ -1030,3 +1030,123 @@ fn the_ringout_drop_offers_up_to_eight() {
         .collect();
     assert_eq!(sent, [8]);
 }
+
+/// A spectator of the lobby's answers.
+fn spectator(n: usize) -> LobbyPlayer {
+    LobbyPlayer { account_id: format!("spec{n}"), username: format!("Watcher {n}"), ..me() }
+}
+
+/// The lobby's answer with `teams` and `spectators`, every human ready.
+fn lobby_watched(teams: Vec<Vec<LobbyPlayer>>, spectators: Vec<LobbyPlayer>) -> OnlineEvent {
+    let ready = teams.iter().flatten().chain(&spectators).filter(|p| !p.is_bot).map(|p| p.account_id.clone()).collect();
+    let data = LobbyData { leader_id: "local".into(), teams, spectators, ready, ..LobbyRules::new().data() };
+    OnlineEvent::Server(Box::new(ServerMessage::LobbyState { id: "L1".into(), ev: "teams".into(), data, who: None }))
+}
+
+impl Lobby {
+    /// The Start button takes a click.
+    fn start_on(&self) -> bool {
+        let i = self.screen.view.tree().find_in(self.find("customGame", "Btn_StartMatch"), "UI_Interactor");
+        self.screen.view.manager.interactor(i).is_some_and(|s| s.get_interactable())
+    }
+
+    /// The error line over the buttons, None while hidden.
+    fn error_line(&self) -> Option<String> {
+        let w = self.screen.view.tree().widget(self.find("customGame", "ErrorInfoText"));
+        (w.vis != Vis::Hidden && w.vis != Vis::Collapsed).then(|| w.text.clone())
+    }
+
+    /// The start requests the page sent since the last call.
+    fn starts_sent(&mut self) -> usize {
+        let cmds = self.screen.view.take_online_cmds();
+        cmds.iter()
+            .filter(|c| matches!(c, OnlineCmd::Send(m) if matches!(**m, ClientMessage::LobbyStartMatch { .. })))
+            .count()
+    }
+}
+
+/// Beside the chat, the spectator block's box starts at the chat's top and ends over the error line and the buttons,
+/// the switch and the slots in it; the chat's foot is the buttons' foot.
+#[test]
+fn the_spectator_box_lines_up_with_the_chat() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    l.screen.view.session.online.events =
+        vec![lobby_watched(vec![vec![me(), bot(1)], vec![bot(2), bot(3)]], vec![spectator(1), spectator(2)])];
+    l.frames(30, &[]);
+    let at = |l: &Lobby, n: &str| top_bottom(l, l.find("customGame", n)).unwrap_or_else(|| panic!("{n} painted"));
+    let (chat, log, panel) = (at(&l, "LobbyChat"), at(&l, "LobbyChatLog"), at(&l, "SpectatorPanel"));
+    let (switch, slots, error, start) =
+        (at(&l, "JoinSpectatorOrPlayer"), at(&l, "AddSpectatorsBox"), at(&l, "Overlay_87"), at(&l, "Btn_StartMatch"));
+    assert!((chat.1 - start.1).abs() < 0.5, "the chat's foot {chat:?} is the buttons' {start:?}");
+    assert!((panel.0 - log.0).abs() < 0.5, "the box's top {panel:?} is the chat's {log:?}");
+    assert!(panel.1 <= error.0 && error.1 <= start.0, "the box {panel:?} over the error line {error:?} and {start:?}");
+    for (n, w) in [("switch", switch), ("slots", slots)] {
+        assert!(w.0 >= panel.0 && w.1 <= panel.1, "the {n} at {w:?} in the box {panel:?}");
+    }
+    assert!(switch.1 <= slots.0, "the switch {switch:?} over the slots {slots:?}");
+}
+
+/// (the port's own) A lobby whose humans all joined the spectators has nobody to play its match: Start is off and
+/// the error line says why; a click sends no start. With a human back on a team it starts.
+#[test]
+fn a_lobby_of_spectators_and_bots_does_not_start() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    l.screen.view.session.online.events =
+        vec![lobby_watched(vec![vec![bot(1)], vec![bot(2)]], vec![me(), spectator(1)])];
+    l.frames(30, &[]);
+    assert!(!l.start_on(), "Start is off");
+    assert_eq!(l.error_line().as_deref(), Some(mvs_ui::menu::custom_text::BLOCKER_NO_PLAYER));
+    l.starts_sent();
+    let b = l.find("customGame", "Btn_StartMatch");
+    l.click(b);
+    assert_eq!(l.starts_sent(), 0, "no start went out");
+    assert_eq!(l.screen.view.manager.fader, 0.0, "the lobby did not fade out");
+    l.screen.view.session.online.events =
+        vec![lobby_watched(vec![vec![me(), bot(1)], vec![bot(2), bot(3)]], vec![spectator(1)])];
+    l.frames(30, &[]);
+    assert!(l.start_on(), "Start is on with a human playing");
+    assert_eq!(l.error_line(), None);
+}
+
+/// A start the lobby refuses at once (inside the fade out of the click) fades the lobby back in once that fade is
+/// over: the fade in was dropped while the fade out ran, which left the lobby black.
+#[test]
+fn a_start_refused_at_once_fades_the_lobby_back_in() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    l.screen.view.session.online.events =
+        vec![lobby_watched(vec![vec![me(), bot(1)], vec![bot(2), bot(3)]], Vec::new())];
+    l.frames(30, &[]);
+    assert!(l.start_on(), "Start is on");
+    l.starts_sent();
+    let b = l.find("customGame", "Btn_StartMatch");
+    let (x, y) = l.centre(b);
+    l.frames(3, &[MenuInput::MouseMove { x, y }]);
+    l.frames(3, &[MenuInput::MouseButton { button: 0, down: true }]);
+    l.frames(1, &[MenuInput::MouseButton { button: 0, down: false }]);
+    assert_eq!(l.starts_sent(), 1, "the start went out");
+    assert!(l.screen.view.manager.transition_running(), "the fade out runs");
+    l.screen.view.session.online.events = vec![OnlineEvent::Server(Box::new(ServerMessage::LobbyStartFailed))];
+    l.frames(1, &[]);
+    assert!(l.screen.view.manager.fader < 1.0, "the refusal came inside the fade out");
+    l.frames(60, &[]);
+    assert_eq!(l.screen.view.manager.fader, 0.0, "the lobby is back in view");
+    assert!(!l.screen.view.manager.is_transitioning());
+}
+
+/// (the port's own) A start the lobby never answers fades the lobby back in after a while, Start on again.
+#[test]
+fn an_unanswered_start_fades_the_lobby_back_in() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    l.screen.view.session.online.events =
+        vec![lobby_watched(vec![vec![me(), bot(1)], vec![bot(2), bot(3)]], Vec::new())];
+    l.frames(30, &[]);
+    l.starts_sent();
+    let b = l.find("customGame", "Btn_StartMatch");
+    l.click(b);
+    assert_eq!(l.starts_sent(), 1, "the start went out");
+    l.frames(60, &[]);
+    assert_eq!(l.screen.view.manager.fader, 1.0, "black while the start waits");
+    l.frames(11 * 60, &[]);
+    assert_eq!(l.screen.view.manager.fader, 0.0, "the lobby is back in view");
+    assert!(l.start_on(), "Start is on again");
+}

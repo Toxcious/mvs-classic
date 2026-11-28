@@ -65,6 +65,11 @@ const JOIN_HEIGHT: f64 = 52.0;
 /// The spectator slots in a row beside the chat, and an empty one's Add button's side.
 const SLOTS_BESIDE_CHAT: usize = 2;
 const ADD_SIZE: f64 = 64.0;
+/// The spectator block's box beside the chat: the space inside its edge, and under it over the error line.
+const PANEL_INSET: f64 = 16.0;
+const PANEL_GAP: f64 = 4.0;
+/// (the port's own) Seconds the leader's start waits for the lobby's answer before the lobby fades back in.
+const START_WAIT: f64 = 10.0;
 
 /// (the port's own) The lobby's difficulty of the Expert bot, after EBotDifficulty's Hard (5), offline and online:
 /// its match level is the Expert level (lobby_rules' difficulty - 2).
@@ -1066,6 +1071,10 @@ pub struct CustomGame {
     spectator_slots: Vec<WidgetId>,
     /// The invite modal in flight was asked from a spectator slot (IsSpectator of its invites).
     invite_spectator: bool,
+    /// (the port's own) A refused start's fade in waits for the fade out of its click (fade_back_in).
+    fade_in_owed: bool,
+    /// (the port's own) The menu time the leader's start went out, until the lobby's answer.
+    start_wait: Option<f64>,
 }
 
 impl CustomGame {
@@ -1090,6 +1099,8 @@ impl CustomGame {
             ringouts_label: String::new(),
             spectator_slots: Vec::new(),
             invite_spectator: false,
+            fade_in_owed: false,
+            start_wait: None,
         })
     }
 
@@ -1459,10 +1470,36 @@ impl CustomGame {
         );
         cx.view.tree_mut().add(row, side);
         wd(cx, side).fill = 1.0 - CHAT_SHARE;
-        // (no divider or EXPERIMENTAL tag beside the chat: the switch heads the column, the slots under it)
+        // (no divider or EXPERIMENTAL tag beside the chat: the switch heads the column, the slots under it, both in a
+        // box of the chat's own background whose top is the chat's, over the error line and the buttons)
+        let panel = lobby_chat::plain(
+            cx,
+            "Border",
+            "SpectatorPanel",
+            json!({ "Background": {}, "BrushColor": lobby_chat::linear(lobby_chat::box_background()) }),
+            json!({
+                "Size": { "SizeRule": "ESlateSizeRule::Fill" },
+                "Padding": { "Top": lobby_chat::CHAT_TOP, "Bottom": PANEL_GAP },
+            }),
+            "VerticalBoxSlot",
+        );
+        cx.view.tree_mut().add(side, panel);
+        let inner = lobby_chat::plain(
+            cx,
+            "VerticalBox",
+            "SpectatorPanelBox",
+            json!({}),
+            json!({
+                "Padding": { "Left": PANEL_INSET, "Top": PANEL_INSET, "Right": PANEL_INSET, "Bottom": PANEL_INSET },
+                "HorizontalAlignment": "HAlign_Fill",
+                "VerticalAlignment": "VAlign_Fill",
+            }),
+            "BorderSlot",
+        );
+        cx.view.tree_mut().add(panel, inner);
         for n in ["JoinSpectatorOrPlayer", "AddSpectatorsBox"] {
             let w = find(cx, n);
-            cx.view.tree_mut().add(side, w);
+            cx.view.tree_mut().add(inner, w);
         }
         let divider = find(cx, "SpectatorDivider");
         wd(cx, divider).vis = Vis::Collapsed;
@@ -1703,24 +1740,14 @@ impl CustomGame {
                 self.refresh_settings(cx);
                 self.update_ringouts(cx, None);
             }
-            // OnStartMatchResult false (CG@23044-23174) and the failed party call (CG@22531-22695): the fade back
-            // in, the Game Mode drop on again
-            LobbyEvent::StartMatchFailed => {
-                Manager::transition(
-                    cx,
-                    TransitionParams { kind: 1, level_options: "Lobby".into(), ..TransitionParams::default() },
-                );
-                let leader = self.lobby().am_i_leader();
-                let m = Self::main_interactor(cx, "UI_DropGameMode");
-                interactor::set_interactable(cx, m, leader);
-                self.update_start_match_enabled(cx);
-            }
+            LobbyEvent::StartMatchFailed => self.start_failed(cx),
             // The match start. Every client's Matchmaking_HandleOnRematchStarted (PGI_MatchmakingHandler
             // MH@40271): CleanupForRematch, Delay(1.0) MH@29602, then MH@562 UnfocusAll(0) and Disable All
             // Interactors, BPI_OpenLevel(PreMatch) MH@2015 and BPI_RemoveCustomGameUI MH@3220 (DismissModal
             // customGame). Not ported: Disable All Interactors (the Start button is off since its click).
             // The Delay(1.0) runs on the menu's clock.
             LobbyEvent::MatchStarting => {
+                (self.start_wait, self.fade_in_owed) = (None, false);
                 let me = cx.w;
                 cx.view.delay(1.0, Handler { owner: me, id: R_START });
             }
@@ -1754,6 +1781,9 @@ impl CustomGame {
             LobbyEvent::Error(n) => {
                 let title = cx.view.game_text(super::main_menu::NOTICE_TITLE).to_string();
                 Self::note(cx, &title, &note_text(&n));
+                if self.start_wait.is_some() {
+                    self.start_failed(cx);
+                }
                 if self.loaded {
                     self.update_teams(cx);
                     self.update_start_match_enabled(cx);
@@ -1776,6 +1806,32 @@ impl CustomGame {
                 }
             }
         }
+    }
+
+    /// OnStartMatchResult false (CG@23044-23174) and the failed party call (CG@22531-22695): the fade back in, the
+    /// Game Mode drop on again.
+    /// (the port's own) Also a start the lobby did not answer within START_WAIT, or answered with an error.
+    fn start_failed(&mut self, cx: &mut Cx<'_>) {
+        (self.start_wait, self.fade_in_owed) = (None, true);
+        self.fade_back_in(cx);
+        let leader = self.lobby().am_i_leader();
+        let m = Self::main_interactor(cx, "UI_DropGameMode");
+        interactor::set_interactable(cx, m, leader);
+        self.update_start_match_enabled(cx);
+    }
+
+    /// (the port's own) The fade in of a refused start, once the fade out of its click is over: a transition that
+    /// runs drops another (Manager::transition), and a refusal that comes back within the fade's 0.3 s (the host
+    /// core answers at once) left the lobby black under a fader nothing cleared.
+    fn fade_back_in(&mut self, cx: &mut Cx<'_>) {
+        if !self.fade_in_owed || cx.view.manager.transition_running() {
+            return;
+        }
+        self.fade_in_owed = false;
+        Manager::transition(
+            cx,
+            TransitionParams { kind: 1, level_options: "Lobby".into(), ..TransitionParams::default() },
+        );
     }
 
     fn note(cx: &mut Cx<'_>, title: &str, body: &str) {
@@ -2056,6 +2112,7 @@ impl CustomGame {
         set_vis(cx, "SpectatorDivider", if beside_chat { Vis::Collapsed } else { vis });
         if beside_chat {
             set_vis(cx, "JoinSpectatorOrPlayer", vis);
+            set_vis(cx, "SpectatorPanel", vis);
         }
         // (WCG @21261: the divider's EXPERIMENTAL tag shows under the same test as the divider and the box)
         set_vis(cx, "UI_PM_Experimental", vis);
@@ -2149,19 +2206,32 @@ impl CustomGame {
         })
     }
 
+    /// (the port's own) The start blockers of the port's own with the lobby's, in the order shown (the last one):
+    /// a big match with no enabled map that holds it first, so it shows once the build's are gone; a match with no
+    /// human player last, over the build's. A lobby whose humans all joined the spectators would start a match of
+    /// bots with no peer to run it (the host core refuses that start too).
+    fn start_blockers(&self, cx: &Cx<'_>) -> Vec<&'static str> {
+        let l = self.lobby();
+        let mut out = Vec::new();
+        if self.start_maps(cx).is_empty() && !l.enabled_maps().is_empty() {
+            out.push(custom_text::BLOCKER_NO_BIG_MAP);
+        }
+        out.extend(l.get_start_match_blockers());
+        if l.players().iter().all(|p| p.is_bot) {
+            out.push(custom_text::BLOCKER_NO_PLAYER);
+        }
+        out
+    }
+
+    /// The leader's start may go out: the lobby's own test and no blocker of the port's.
+    fn can_start(&self, cx: &Cx<'_>) -> bool {
+        self.lobby().can_start_match() && self.start_blockers(cx).is_empty()
+    }
+
     /// The last blocker of the list is the one shown.
     fn update_start_match_enabled(&mut self, cx: &mut Cx<'_>) {
-        let maps = self.start_maps(cx);
-        let (leader, mut blockers, mut can, ready_button) = {
-            let l = self.lobby();
-            (l.am_i_leader(), l.get_start_match_blockers(), l.can_start_match(), l.has_ready_button())
-        };
-        // (the port's own) a big match with no enabled map that holds it: first in the list, so it shows once the
-        // build's own are gone
-        if maps.is_empty() && !self.lobby().enabled_maps().is_empty() {
-            blockers.insert(0, custom_text::BLOCKER_NO_BIG_MAP);
-            can = false;
-        }
+        let (leader, ready_button) = (self.lobby().am_i_leader(), self.lobby().has_ready_button());
+        let (blockers, can) = (self.start_blockers(cx), self.can_start(cx));
         if leader {
             let error = find(cx, "ErrorInfoText");
             let w = wd(cx, error);
@@ -2376,7 +2446,7 @@ impl CustomGame {
             return;
         }
         let maps = self.start_maps(cx);
-        if !self.lobby().can_start_match() || maps.is_empty() {
+        if !self.can_start(cx) || maps.is_empty() {
             return;
         }
         // CG@17287: the Game Mode drop off; CG@17346-17556: the fade to black, which stays over the 1.0 s before the
@@ -2388,6 +2458,7 @@ impl CustomGame {
             TransitionParams { kind: 0, level_options: "Lobby".into(), ..TransitionParams::default() },
         );
         self.lobby_mut().start_match(maps);
+        self.start_wait = Some(cx.now());
     }
 
     fn on_team_event(&mut self, cx: &mut Cx<'_>, team: usize, kind: u32, arg: &dyn Any) {
@@ -2659,6 +2730,10 @@ impl Controller for CustomGame {
             self.on_event(cx, e);
         }
         self.flush(cx);
+        if self.start_wait.is_some_and(|t| cx.now() - t > START_WAIT) {
+            self.start_failed(cx);
+        }
+        self.fade_back_in(cx);
         self.show_link(cx);
         if let Some(mut c) = self.chat.take() {
             c.tick(cx, dt);
@@ -2679,6 +2754,11 @@ impl Controller for CustomGame {
         cx.view.manager.on_key_input.remove(Handler { owner: me, id: G_KEY });
         if let Some(c) = self.chat.take() {
             c.destroy(cx);
+        }
+        // (the port's own) the page closed (a lost connection, a kick) while its start was unanswered or its fade in
+        // owed: the menu under it is not left black
+        if self.start_wait.is_some() || self.fade_in_owed {
+            Manager::clear_transition(cx);
         }
         if let Some(l) = self.lobby.as_mut() {
             l.detach();

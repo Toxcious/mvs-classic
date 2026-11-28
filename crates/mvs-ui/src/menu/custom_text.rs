@@ -5,6 +5,8 @@
 /// The custom lobby's start blocker of a big match (more than four players) whose enabled maps hold none of it, in
 /// the words of the build's "Too many players for selected game mode".
 pub const BLOCKER_NO_BIG_MAP: &str = "Too many players for selected maps";
+/// The custom lobby's start blocker while every human is a spectator: a match of bots alone has nobody to play it.
+pub const BLOCKER_NO_PLAYER: &str = "At least one player must be in the match";
 
 /// The tag on a custom map's tile, in the place of the build's Experimental tag.
 pub const CUSTOM_TAG: &str = "CUSTOM";

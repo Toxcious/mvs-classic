@@ -38,9 +38,17 @@ fn specified(c: Rgba) -> Value {
     json!({ "SpecifiedColor": { "R": c[0], "G": c[1], "B": c[2], "A": c[3] } })
 }
 
-fn linear(c: Rgba) -> Value {
+pub fn linear(c: Rgba) -> Value {
     json!({ "R": c[0], "G": c[1], "B": c[2], "A": c[3] })
 }
+
+/// The log's background: the chat's box, and the spectator block's beside it (custom_game).
+pub fn box_background() -> Rgba {
+    srgb(0x0b0e1f, 0.55)
+}
+
+/// The space over the chat's box in its slot (unscaled): the spectator block beside it starts as low.
+pub const CHAT_TOP: f64 = 8.0;
 
 /// A plain widget (`new Widget(type, name, props, slotProps, slot)`).
 pub fn plain(cx: &mut Cx<'_>, t: &str, name: &str, p: Value, s: Value, slot: &str) -> WidgetId {
@@ -112,14 +120,15 @@ impl LobbyChat {
     pub fn new(cx: &mut Cx<'_>, log: &[ChatLine]) -> LobbyChat {
         let text_c = srgb(0xe5f8de, 1.0); // the cards' name colour (WBP_CustomGamePlayer PlayerTitle)
         let note_c = srgb(0x9aa3c0, 1.0);
-        let log_bg = srgb(0x0b0e1f, 0.55);
+        let log_bg = box_background();
         let input_bg = srgb(0x0b0e1f, 0.8);
         let root = plain(
             cx,
             "VerticalBox",
             "LobbyChat",
             json!({}),
-            json!({ "Size": { "SizeRule": "ESlateSizeRule::Fill" }, "Padding": { "Top": 8, "Bottom": 12 } }),
+            // (no space under it: its foot is the foot of the lobby's buttons beside it)
+            json!({ "Size": { "SizeRule": "ESlateSizeRule::Fill" }, "Padding": { "Top": CHAT_TOP } }),
             "VerticalBoxSlot",
         );
         let body = plain(
