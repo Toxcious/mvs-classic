@@ -239,3 +239,16 @@ fn the_shipped_layouts_read_and_pass() {
     assert!(layout_of_map("map_m011").is_none());
     assert!(!fingerprint().is_empty());
 }
+
+/// Coral Cove's boxes are all given by hand (it composes with no mesh bounds, as the sim's tests compose it), its sea
+/// reaches the stage data and its islands are its floor and solids.
+#[test]
+fn coral_composes_with_its_sea() {
+    let l = Layout::read(include_str!("../layouts/coral.json")).expect("coral");
+    let c = compose_stage(&base(), &[], &l, &|_| None).expect("composed");
+    let sea = c.data.sea.as_ref().expect("the sea");
+    assert_eq!(sea.style, "tropical");
+    assert!(sea.low < sea.high && sea.period > 0.0);
+    assert!(!l.floor.parked, "the main island is the floor");
+    assert_eq!(c.data.solids.as_ref().map(Vec::len), Some(5));
+}

@@ -4,7 +4,7 @@
 use crate::Layout;
 
 /// The shipped layouts' files.
-pub const FILES: [&str; 1] = [include_str!("../layouts/rising.json")];
+pub const FILES: [&str; 2] = [include_str!("../layouts/rising.json"), include_str!("../layouts/coral.json")];
 
 /// The menus' name of every shipped layout's map starts so (`map_custom_<key>`); the host lets in map names that
 /// start `map_`.

@@ -13,6 +13,7 @@ pub const CUSTOM_TAG: &str = "CUSTOM";
 pub fn custom_map_name(key: &str) -> &str {
     match key {
         "rising" => "Rising Arena",
+        "coral" => "Coral Cove",
         _ => key,
     }
 }
