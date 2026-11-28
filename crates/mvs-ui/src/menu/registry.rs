@@ -234,6 +234,8 @@ pub fn make(class: &str) -> Option<Make> {
         "UI_TutorialEndScreen" => Some(super::screens::tutorial::widgets::TutorialEndScreen::make as Make),
         "UI_QuickMatchSettings" => Some(super::widgets::quick_match_settings::QuickMatchSettings::make as Make),
         "CustomGameBrowser" => Some(super::widgets::custom_browser::CustomGameBrowser::make as Make),
+        super::replays::CLASS => Some(super::replays::ReplaysBrowser::make as Make),
+        super::replays::KEEP_CLASS => Some(super::replays::KeepReplayButton::make as Make),
         "CustomGameSettings" => Some(super::widgets::custom_settings::CustomGameSettings::make as Make),
         "UI_ProfileStats" => Some(super::widgets::profile::ProfileStats::make as Make),
         "UI_ProfileStat" => Some(super::widgets::profile::ProfileStat::make as Make),

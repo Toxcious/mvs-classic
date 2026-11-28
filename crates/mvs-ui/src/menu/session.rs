@@ -32,6 +32,9 @@ pub struct Session {
     pub arcade: Box<ArcadeState>,
     /// (the port's own) The Waves mode's pick and its last run's result (`waves.rs`).
     pub waves: Box<super::waves::WavesState>,
+    /// (the port's own) The replays the program read for the Replays screen, what the screens ask of them, and the
+    /// results screen's replay (`replays.rs`).
+    pub replays: Box<super::replays::ReplaysState>,
     /// The stats file: the profile, the badges' counts, the arcade and
     /// tutorial records and the toasts.
     pub stats: mvs_settings::stats::StatsFile,

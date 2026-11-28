@@ -2,6 +2,7 @@
 
 pub mod controls;
 pub mod file;
+pub mod list;
 pub mod play;
 pub mod record;
 

@@ -165,7 +165,7 @@ fn format_arg(text: &str, name: &str, value: &str) -> String {
 
 /// PGI_GlobalData GlobalCharacterData[slug]: the record names a fighter by the port's character key, whose
 /// CharacterData is the fighter's slug; None when the map has none.
-fn character_of(view: &MenuView, key: &str) -> Option<RosterEntry> {
+pub(crate) fn character_of(view: &MenuView, key: &str) -> Option<RosterEntry> {
     if key.is_empty() {
         return None;
     }

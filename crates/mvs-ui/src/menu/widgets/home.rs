@@ -117,6 +117,8 @@ impl Controller for MainButton {
 // takes CUSTOM GAME's place: the browser's CREATE LOBBY makes a new lobby. The build's list has no such entry.
 const BROWSER_ID: &str = "customgames";
 const BROWSER_TEXT: &str = "32F116FE401FD7FA44F89C8092021B79"; // CUSTOM GAMES
+/// (the port's own) REPLAYS after THE LAB opens the Replays screen (`replays.rs`); the build has no replays.
+const REPLAYS_ID: &str = "replays";
 const QUIT_TITLE: &str = "36924E7E411267B011CEF682C769F7D3"; // THANKS FOR PLAYING!
 const QUIT_LEFT: &str = "B44373DE4DAF3C90FA88BCB3086BC546"; // Quit To Desktop
 const QUIT_RIGHT: &str = "05C8AD994CF4B72D41E9D9B6FA5CC125"; // Back To Game
@@ -429,6 +431,10 @@ impl Homescreen {
                 Manager::show_modal(cx, "CustomGameBrowser", "customGames", "", "");
                 cx.post("ui_menu_global_select_customgame");
             }
+            REPLAYS_ID => {
+                crate::menu::replays::open(cx);
+                cx.post("ui_menu_confirm");
+            }
             "training" => {
                 self.run_transition_to_training(cx);
                 cx.post("ui_menu_global_select_lab");
@@ -496,8 +502,13 @@ impl Controller for Homescreen {
         let label = json!({ "CultureInvariantString": cx.view.game_text(BROWSER_TEXT) });
         let bp =
             json!({ P_LABEL: label, P_ICON: null, P_ID: BROWSER_ID, P_TOOLTIP: { "CultureInvariantString": null } });
+        // (the port's own) REPLAYS, right after THE LAB
+        let replays = json!({ "CultureInvariantString": custom_text::REPLAYS_BUTTON });
+        let rp =
+            json!({ P_LABEL: replays, P_ICON: null, P_ID: REPLAYS_ID, P_TOOLTIP: { "CultureInvariantString": null } });
         cx.visit::<SectionBar, _>(bar, |b, cx| {
             b.add_option(cx, bp, "training");
+            b.add_option(cx, rp, "training");
             b.remove_option(cx, "custom");
         });
         self.update_badges(cx, bar);
@@ -563,6 +574,10 @@ impl Controller for Homescreen {
                 // (the port's own) a Waves run's result page, once after the run
                 let (again, back) = (Handler { owner: me, id: H_WAVES_AGAIN }, Handler { owner: me, id: H_WAVES_BACK });
                 crate::menu::waves::show_result(cx, again, back);
+                // (the port's own) back from a replay watched from the Replays screen: the screen again
+                if std::mem::take(&mut cx.view.session.replays.reopen) {
+                    crate::menu::replays::open(cx);
+                }
             }
             D_TRAINING => {
                 Manager::dismiss_all_modals(cx);

@@ -15,6 +15,7 @@ use mvs_render::Renderer;
 use mvs_render::fx::Fx;
 use mvs_render::menuscene::{MenuEvent, MenuLevel, PreviewSpec, SeqCmd};
 use mvs_ui::menu::input::MenuPad;
+use mvs_ui::menu::replays::REPLAY_LEVEL;
 use mvs_ui::menu::rich_text::RichTexts;
 use mvs_ui::menu::scene::SceneCmd;
 use mvs_ui::menu::screens::main_menu::{self, PartnerClick, PartnerNameplate};
@@ -363,6 +364,9 @@ impl MenuHost {
         }
         // (an arcade run ends at the main menu: its card starts a new one)
         view.session.arcade.leave();
+        // (the results' replay is theirs alone)
+        crate::replay::record::forget_last();
+        view.session.replays.last = None;
         let player1 = main_menu::preferred_character(&view, &shell.settings);
         let Shell { ui, settings, audio, music, window, .. } = shell;
         let ui = ui.as_mut().ok_or_else(|| Error::Match(NO_UI.into()))?;
@@ -824,11 +828,24 @@ impl MenuHost {
                 self.screen.remove(&mut run);
             }
         }
+        // (the port's own) the Replays screen's list and asks
+        {
+            let replays = &mut self.screen.view.session.replays;
+            if replays.wanted || !replays.cmds.is_empty() {
+                let content = renderer
+                    .as_ref()
+                    .map(|r| crate::online::glue::compat_id(r.assets().store().manifest()))
+                    .unwrap_or_default();
+                crate::replay::list::serve(replays, &shell.data, &content);
+                // (no results screen here: its ask is dropped)
+                replays.cmds.clear();
+            }
+        }
         if let Some(h) = online.as_ref() {
             online_after(h, settings, ui, &mut self.screen.view, &mut go);
             // (the online pre-match's or the queue's match, at the screen's level)
             let to_match = matches!(&exit, Some(MenuExit::OpenLevel { level, .. })
-                if level != "New_MainMenu" && level != "TrainingContainer");
+                if level != "New_MainMenu" && level != "TrainingContainer" && level != REPLAY_LEVEL);
             // (taken in a statement of its own: a let chain's borrow would hold the hub through the start)
             let started = if to_match { h.borrow_mut().started.take() } else { None };
             if let Some(m) = started {
@@ -1095,6 +1112,18 @@ impl MenuHost {
                         Go::Load(Box::new(start))
                     }
                     "New_MainMenu" => Go::Menu(MenuReturn::default()),
+                    // (the port's own) the Replays screen's Watch: the replay at `options` played back; the main
+                    // menu, which opens the list again, when it cannot play
+                    REPLAY_LEVEL => {
+                        let content = store.map(|s| crate::online::glue::compat_id(s.manifest())).unwrap_or_default();
+                        match crate::replay::play::start_of(std::path::Path::new(&options), &content) {
+                            Ok(start) => Go::Load(Box::new(start)),
+                            Err(e) => {
+                                eprintln!("mvs: replay: {e}");
+                                Go::Menu(MenuReturn::default())
+                            }
+                        }
+                    }
                     // A tutorial's OpenLevel (UI_MainMenu BPI_LaunchTutorial): Map_TrophyRoom_Tutorial, whose
                     // WorldSettings' DefaultGameMode is TutorialGameMode_C, runs the game instance's tutorial actor
                     // (Intro when none was set). Without its data the main menu opens again.

@@ -587,3 +587,36 @@ pub fn minutes(n: i32) -> String {
 pub fn accept_count(n: usize) -> String {
     format!("{ACCEPT_WORD} ({n})")
 }
+
+/// The Replays screen (replays.rs): the home screen's button, the page's title, the list's line with no replay, its
+/// buttons, the delete confirm and the results screen's button.
+pub const REPLAYS_BUTTON: &str = "REPLAYS";
+pub const REPLAYS_TITLE: &str = "REPLAYS";
+pub const REPLAYS_EMPTY: &str = "No replays yet: every match you play is kept here";
+pub const REPLAY_WATCH: &str = "WATCH";
+pub const REPLAY_KEEP: &str = "KEEP";
+pub const REPLAY_UNKEEP: &str = "UNKEEP";
+pub const REPLAY_DELETE: &str = "DELETE";
+pub const REPLAY_CANCEL: &str = "CANCEL";
+pub const REPLAY_DELETE_TITLE: &str = "DELETE REPLAY?";
+pub const REPLAY_DELETE_BODY: &str = "The replay goes to the Recycle Bin.";
+pub const REPLAY_KEEP_LAST: &str = "KEEP REPLAY";
+pub const REPLAY_KEPT: &str = "REPLAY KEPT";
+/// A row's tags over its result: kept (never removed to make room), or made on another version (not watchable).
+pub const REPLAY_KEPT_TAG: &str = "Kept";
+pub const REPLAY_OTHER_VERSION: &str = "Made on another version";
+/// A row's modes.
+pub const REPLAY_VERSUS: &str = "Versus";
+pub const REPLAY_CUSTOM: &str = "Custom Game";
+pub const REPLAY_LOCAL: &str = "Local Play";
+pub const REPLAY_ARCADE: &str = "Arcade";
+pub const REPLAY_WAVES: &str = "Waves";
+pub const REPLAY_ONLINE: &str = "Online";
+pub const REPLAY_WATCHED: &str = "Watched";
+/// Between a row's mode and its team style.
+pub const REPLAY_DOT: &str = "\u{00B7}";
+/// A row's result: a match left before its end, a watched match's winner.
+pub const REPLAY_UNFINISHED: &str = "Unfinished";
+pub fn replay_won_by(name: &str) -> String {
+    if name.is_empty() { "Watched".into() } else { format!("{name} won") }
+}

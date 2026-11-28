@@ -1,0 +1,468 @@
+//! (the port's own) The replays folder as the Replays screen lists it: each file's header read alone, newest first,
+//! with its kept mark; and what the screen asks of a replay (kept or not, deleted to the Recycle Bin).
+
+use std::path::{Path, PathBuf};
+
+use mvs_ui::menu::replays::{ReplayCmd, ReplayMode, ReplayResult, ReplayRow, ReplaysState};
+
+use super::file::{EXT, Header, ReplayKind, is_kept, kept_mark, read_header, set_kept};
+
+/// The menus' asks of the frame: the list read when the screen wants it, a replay kept or deleted (the list then read
+/// again). `data` the data folder, `content` the open store's compatibility id (`online::glue::compat_id`).
+pub fn serve(state: &mut ReplaysState, data: &Path, content: &str) {
+    let folder = data.join(super::REPLAY_DIR);
+    let mut moved = false;
+    // (the results screen's KeepLast is its host's: it is left in the list)
+    let mut keep = Vec::new();
+    for c in std::mem::take(&mut state.cmds) {
+        match c {
+            ReplayCmd::Keep { path, on } => {
+                if let Err(e) = set_kept(Path::new(&path), on) {
+                    eprintln!("mvs: replay: {path}: kept: {e}");
+                }
+                moved = true;
+            }
+            ReplayCmd::Delete { path } => {
+                if let Err(e) = delete(Path::new(&path)) {
+                    eprintln!("mvs: replay: {path}: delete: {e}");
+                }
+                moved = true;
+            }
+            c @ ReplayCmd::KeepLast(_) => keep.push(c),
+        }
+    }
+    state.cmds = keep;
+    if state.wanted || moved {
+        state.set_rows(entries(&folder, content));
+    }
+}
+
+/// The replays of `folder` as the screen's rows, newest first (by the header's date, then by name); a file whose
+/// header does not read is a row of its own, greyed, its date from its name. None in a folder that is not there.
+pub fn entries(folder: &Path, content: &str) -> Vec<ReplayRow> {
+    let Ok(dir) = std::fs::read_dir(folder) else { return Vec::new() };
+    let paths: Vec<PathBuf> = dir
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == EXT) && p.is_file())
+        .collect();
+    let mut rows: Vec<(String, ReplayRow)> = paths
+        .into_iter()
+        .map(|p| {
+            let kept = is_kept(&p);
+            match read_header(&p) {
+                Ok(h) => (h.date.clone(), row_of(&p, &h, kept, content)),
+                Err(e) => {
+                    eprintln!("mvs: replay: {}: {e}", p.display());
+                    let date = date_of_name(&p);
+                    (date.clone(), unread_row(&p, date, kept))
+                }
+            }
+        })
+        .collect();
+    rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.path.cmp(&a.1.path)));
+    rows.into_iter().map(|(_, r)| r).collect()
+}
+
+/// The replay plays on this game: made on its version, protocol and data (`ReplayFile::other_build`).
+pub fn plays_here(h: &Header, content: &str) -> bool {
+    h.protocol == mvs_protocol::version::PROTOCOL && h.version == mvs_release::VERSION && h.content == content
+}
+
+/// A header's row.
+pub fn row_of(path: &Path, h: &Header, kept: bool, content: &str) -> ReplayRow {
+    ReplayRow {
+        path: path.to_string_lossy().into_owned(),
+        date: local_date(&h.date),
+        map: h.map.clone(),
+        fighters: h.setup.players.iter().map(|p| p.character.clone().unwrap_or_default()).collect(),
+        mode: Some(mode_of(h.kind)),
+        team_style: h.setup.team_style,
+        ticks: h.ticks,
+        result: result_of(h),
+        kept,
+        playable: plays_here(h, content),
+    }
+}
+
+/// The row of a file whose header does not read: greyed, its date `date` (the file name's, UTC).
+fn unread_row(path: &Path, date: String, kept: bool) -> ReplayRow {
+    ReplayRow {
+        path: path.to_string_lossy().into_owned(),
+        date: local_date(&date),
+        map: None,
+        fighters: Vec::new(),
+        mode: None,
+        team_style: 0,
+        ticks: 0,
+        result: ReplayResult::Unknown,
+        kept,
+        playable: false,
+    }
+}
+
+fn mode_of(k: ReplayKind) -> ReplayMode {
+    match k {
+        ReplayKind::Versus => ReplayMode::Versus,
+        ReplayKind::Custom => ReplayMode::Custom,
+        ReplayKind::LocalPlay => ReplayMode::LocalPlay,
+        ReplayKind::Arcade => ReplayMode::Arcade,
+        ReplayKind::Waves => ReplayMode::Waves,
+        ReplayKind::Online => ReplayMode::Online,
+        ReplayKind::Watch => ReplayMode::Watch,
+    }
+}
+
+/// How the match ended for the player who recorded it (a watched match: its first winner's name).
+fn result_of(h: &Header) -> ReplayResult {
+    if !h.ended {
+        return ReplayResult::Unfinished;
+    }
+    let Some(&first) = h.winners.first() else { return ReplayResult::Draw };
+    if h.kind == ReplayKind::Watch {
+        return ReplayResult::Watched { winner: h.names.get(first).cloned().unwrap_or_default() };
+    }
+    if h.winners.contains(&h.me) { ReplayResult::Won } else { ReplayResult::Lost }
+}
+
+/// A file name's date (`2026-11-27_10-00-00_custom`) as the header's (`2026-11-27T10:00:00.000Z`); empty when the
+/// name holds none.
+fn date_of_name(path: &Path) -> String {
+    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let b = name.as_bytes();
+    let digits = |r: std::ops::Range<usize>| b.get(r).is_some_and(|s| s.iter().all(u8::is_ascii_digit));
+    let shaped = b.len() >= 19
+        && digits(0..4)
+        && digits(5..7)
+        && digits(8..10)
+        && digits(11..13)
+        && digits(14..16)
+        && digits(17..19);
+    if !shaped {
+        return String::new();
+    }
+    format!("{}T{}:{}:{}.000Z", &name[0..10], &name[11..13], &name[14..16], &name[17..19])
+}
+
+/// A date and time of day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Civil {
+    year: u16,
+    month: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+}
+
+/// The header's UTC date (`2026-11-27T10:00:00.000Z`) read.
+fn parse_iso(s: &str) -> Option<Civil> {
+    let n = |r: std::ops::Range<usize>| s.get(r).and_then(|t| t.parse::<u16>().ok());
+    let c = Civil {
+        year: n(0..4)?,
+        month: n(5..7)?,
+        day: n(8..10)?,
+        hour: n(11..13)?,
+        minute: n(14..16)?,
+        second: n(17..19)?,
+    };
+    let ok = (1..=12).contains(&c.month) && (1..=31).contains(&c.day) && c.hour < 24 && c.minute < 60 && c.second < 61;
+    ok.then_some(c)
+}
+
+/// A date as the list shows it.
+fn date_text(c: Civil) -> String {
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", c.year, c.month, c.day, c.hour, c.minute)
+}
+
+/// The header's UTC date in this machine's local time, as the list shows it; the UTC time when the zone cannot be
+/// read, the text as it is when it does not read.
+fn local_date(iso: &str) -> String {
+    match parse_iso(iso) {
+        Some(utc) => date_text(to_local(utc).unwrap_or(utc)),
+        None => iso.to_owned(),
+    }
+}
+
+/// Windows: the zone's time of a UTC time, by the rules of that date (SystemTimeToTzSpecificLocalTime).
+#[cfg(windows)]
+fn to_local(c: Civil) -> Option<Civil> {
+    use windows::Win32::Foundation::SYSTEMTIME;
+    let utc = SYSTEMTIME {
+        wYear: c.year,
+        wMonth: c.month,
+        wDay: c.day,
+        wHour: c.hour,
+        wMinute: c.minute,
+        wSecond: c.second,
+        ..SYSTEMTIME::default()
+    };
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: the call reads the first SYSTEMTIME and writes only the second, both live for it; no zone is passed (the
+    // machine's own).
+    unsafe { windows::Win32::System::Time::SystemTimeToTzSpecificLocalTime(None, &raw const utc, &raw mut local) }
+        .ok()?;
+    Some(Civil {
+        year: local.wYear,
+        month: local.wMonth,
+        day: local.wDay,
+        hour: local.wHour,
+        minute: local.wMinute,
+        second: local.wSecond,
+    })
+}
+
+/// Elsewhere: the zone's time of a UTC time by `localtime_r` (the zone `TZ` names, else `/etc/localtime`).
+#[cfg(not(windows))]
+fn to_local(c: Civil) -> Option<Civil> {
+    // (days from civil: H. Hinnant's algorithm)
+    let (y, m) = (i64::from(c.year) - i64::from(c.month <= 2), i64::from(c.month));
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(c.day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + i64::from(c.hour) * 3600 + i64::from(c.minute) * 60 + i64::from(c.second);
+    let t = libc::time_t::try_from(secs).ok()?;
+    // SAFETY: localtime_r reads the time_t and writes only the tm it is given, both live for the call.
+    let tm = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        (!libc::localtime_r(&raw const t, &raw mut tm).is_null()).then_some(tm)
+    }?;
+    let f = |v: libc::c_int| u16::try_from(v).ok();
+    Some(Civil {
+        year: f(tm.tm_year + 1900)?,
+        month: f(tm.tm_mon + 1)?,
+        day: f(tm.tm_mday)?,
+        hour: f(tm.tm_hour)?,
+        minute: f(tm.tm_min)?,
+        second: f(tm.tm_sec)?,
+    })
+}
+
+/// The replay at `path` and its kept mark to the Recycle Bin.
+pub fn delete(path: &Path) -> std::io::Result<()> {
+    delete_with(path, recycle)
+}
+
+/// The replay at `path` and its kept mark (when there is one) handed to `remove`.
+pub fn delete_with(path: &Path, mut remove: impl FnMut(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
+    remove(path)?;
+    let mark = kept_mark(path);
+    if mark.is_file() {
+        remove(&mark)?;
+    }
+    Ok(())
+}
+
+/// Windows: the file to the Recycle Bin (SHFileOperationW, FO_DELETE with FOF_ALLOWUNDO), with no dialog.
+#[cfg(windows)]
+fn recycle(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::UI::Shell::{
+        FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW, SHFileOperationW,
+    };
+    // (the call wants a whole path, its list ended by two nulls)
+    let full = std::path::absolute(path)?;
+    let mut from: Vec<u16> = full.as_os_str().encode_wide().collect();
+    from.extend([0, 0]);
+    let flags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: windows::core::PCWSTR(from.as_ptr()),
+        fFlags: u16::try_from(flags.0).expect("the delete's flags fit a u16"),
+        ..SHFILEOPSTRUCTW::default()
+    };
+    // SAFETY: the struct and the name list it points to live for the call; no window and no progress title.
+    let r = unsafe { SHFileOperationW(&raw mut op) };
+    if r != 0 || op.fAnyOperationsAborted.as_bool() {
+        return Err(std::io::Error::other(format!("the Recycle Bin refused it ({r:#x})")));
+    }
+    Ok(())
+}
+
+/// Elsewhere: the file removed.
+// Unverified: no Recycle Bin outside Windows (the desktop's trash is not used); the file goes for good.
+#[cfg(not(windows))]
+fn recycle(path: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mvs_protocol::setup::{MatchPlayerWire, MatchSetupWire};
+
+    fn header(date: &str, kind: ReplayKind) -> Header {
+        let player = |c: &str, team: u32| MatchPlayerWire {
+            character: Some(c.to_owned()),
+            team: Some(team),
+            ..MatchPlayerWire::default()
+        };
+        Header {
+            format: super::super::file::FORMAT,
+            protocol: mvs_protocol::version::PROTOCOL,
+            version: mvs_release::VERSION.to_owned(),
+            content: "c0".to_owned(),
+            setup: MatchSetupWire {
+                team_style: 0,
+                players: vec![player("shaggy", 0), player("batman", 1)],
+                ..MatchSetupWire::default()
+            },
+            arcade: None,
+            waves: None,
+            spare_opponents: false,
+            seed: 1,
+            stage: "m006".to_owned(),
+            map: Some("Map_Test".to_owned()),
+            weather: mvs_protocol::weather::Weather::Default,
+            kind,
+            me: 0,
+            inputs: 2,
+            humans: vec![0],
+            names: vec!["a".into(), "b".into()],
+            date: date.to_owned(),
+            ticks: 3725,
+            ended: true,
+            winners: vec![0],
+        }
+    }
+
+    /// A replay file of `h` in `dir`: its header line alone (all the list reads).
+    fn put(dir: &Path, name: &str, h: &Header) -> PathBuf {
+        let path = dir.join(name);
+        let mut line = serde_json::to_vec(h).unwrap();
+        line.push(b'\n');
+        std::fs::write(&path, line).unwrap();
+        path
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mvs-replay-list-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_header_reads_as_its_row() {
+        let dir = scratch("row");
+        let p = put(&dir, "x.mvsreplay", &header("2026-11-27T10:00:00.000Z", ReplayKind::Custom));
+        let rows = entries(&dir, "c0");
+        assert_eq!(rows.len(), 1);
+        let r = &rows[0];
+        assert_eq!(r.path, p.to_string_lossy());
+        assert_eq!(r.map.as_deref(), Some("Map_Test"));
+        assert_eq!(r.fighters, ["shaggy", "batman"]);
+        assert_eq!(r.mode, Some(ReplayMode::Custom));
+        assert_eq!(r.ticks, 3725);
+        assert_eq!(r.result, ReplayResult::Won);
+        assert!(r.playable && !r.kept);
+        // (local time: the shape alone, the zone is the machine's)
+        assert_eq!(r.date.len(), 16, "{}", r.date);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_list_is_newest_first() {
+        let dir = scratch("sort");
+        put(&dir, "a.mvsreplay", &header("2026-11-25T10:00:00.000Z", ReplayKind::Versus));
+        put(&dir, "b.mvsreplay", &header("2026-11-27T09:00:00.000Z", ReplayKind::Versus));
+        put(&dir, "c.mvsreplay", &header("2026-11-26T23:59:59.000Z", ReplayKind::Versus));
+        // (a header that does not read: its name's date)
+        std::fs::write(dir.join("2026-11-26_12-00-00_versus.mvsreplay"), b"not a replay\n").unwrap();
+        std::fs::write(dir.join("other.txt"), b"x").unwrap();
+        let names: Vec<String> = entries(&dir, "c0")
+            .iter()
+            .map(|r| Path::new(&r.path).file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["b.mvsreplay", "c.mvsreplay", "2026-11-26_12-00-00_versus.mvsreplay", "a.mvsreplay"]);
+        let unread = &entries(&dir, "c0")[2];
+        assert_eq!(unread.result, ReplayResult::Unknown);
+        assert!(!unread.playable);
+        assert_eq!(unread.date.len(), 16, "{}", unread.date);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn another_versions_replay_is_greyed() {
+        let h = header("2026-11-27T10:00:00.000Z", ReplayKind::Versus);
+        let p = Path::new("x.mvsreplay");
+        assert!(row_of(p, &h, false, "c0").playable);
+        assert!(!row_of(p, &h, false, "c1").playable, "other data");
+        let mut v = h.clone();
+        v.version = "0.0.0".into();
+        assert!(!row_of(p, &v, false, "c0").playable, "other version");
+        let mut q = h;
+        q.protocol += 1;
+        assert!(!row_of(p, &q, false, "c0").playable, "other protocol");
+    }
+
+    #[test]
+    fn a_result_is_the_recorders() {
+        let mut h = header("2026-11-27T10:00:00.000Z", ReplayKind::Versus);
+        let p = Path::new("x.mvsreplay");
+        h.winners = vec![1];
+        assert_eq!(row_of(p, &h, false, "c0").result, ReplayResult::Lost);
+        h.winners.clear();
+        assert_eq!(row_of(p, &h, false, "c0").result, ReplayResult::Draw);
+        h.ended = false;
+        assert_eq!(row_of(p, &h, false, "c0").result, ReplayResult::Unfinished);
+        h.ended = true;
+        h.kind = ReplayKind::Watch;
+        h.winners = vec![1];
+        assert_eq!(row_of(p, &h, false, "c0").result, ReplayResult::Watched { winner: "b".into() });
+    }
+
+    #[test]
+    fn keep_and_delete_go_through_the_list() {
+        let dir = scratch("keep");
+        let data = dir.join("data");
+        let folder = data.join(super::super::REPLAY_DIR);
+        std::fs::create_dir_all(&folder).unwrap();
+        let p = put(&folder, "x.mvsreplay", &header("2026-11-27T10:00:00.000Z", ReplayKind::Versus));
+        let mut s = ReplaysState::default();
+        s.cmds.push(ReplayCmd::Keep { path: p.to_string_lossy().into_owned(), on: true });
+        s.cmds.push(ReplayCmd::KeepLast(true));
+        serve(&mut s, &data, "c0");
+        assert!(is_kept(&p));
+        assert_eq!(s.rows.len(), 1);
+        assert!(s.rows[0].kept);
+        assert_eq!(s.cmds, [ReplayCmd::KeepLast(true)], "the results' ask is its host's");
+        let v = s.version;
+        // (the delete: through a remover of the test's, not the machine's Recycle Bin)
+        let mut gone = Vec::new();
+        delete_with(&p, |q| {
+            gone.push(q.to_path_buf());
+            std::fs::remove_file(q)
+        })
+        .unwrap();
+        assert_eq!(gone, [p.clone(), kept_mark(&p)]);
+        assert!(!p.exists() && !kept_mark(&p).exists());
+        s.wanted = true;
+        serve(&mut s, &data, "c0");
+        assert!(s.rows.is_empty());
+        assert_eq!(s.version, v + 1);
+        // (a replay with no mark: the file alone)
+        let q = put(&folder, "y.mvsreplay", &header("2026-11-27T10:00:00.000Z", ReplayKind::Versus));
+        let mut n = 0;
+        delete_with(&q, |r| {
+            n += 1;
+            std::fs::remove_file(r)
+        })
+        .unwrap();
+        assert_eq!(n, 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn dates_read_and_show() {
+        let c = parse_iso("2026-11-27T10:05:09.000Z").unwrap();
+        assert_eq!(date_text(c), "2026-11-27 10:05");
+        assert_eq!(parse_iso("2026-13-27T10:05:09.000Z"), None);
+        assert_eq!(parse_iso("junk"), None);
+        assert_eq!(local_date("junk"), "junk");
+        assert_eq!(date_of_name(Path::new("2026-11-27_10-00-00_custom.mvsreplay")), "2026-11-27T10:00:00.000Z");
+        assert_eq!(date_of_name(Path::new("x.mvsreplay")), "");
+    }
+}

@@ -28,6 +28,7 @@ pub mod pictures;
 pub mod prefs;
 pub mod profile_rules;
 pub mod registry;
+pub mod replays;
 pub mod rich_text;
 pub mod scene;
 pub mod screen;
