@@ -1919,7 +1919,7 @@ fn place_view(r: &mut Rec, clips: &mut Clips, w: &World, ghost: Ghost) {
                 }
             }
         }
-        let loco = match nav {
+        let mut loco = match nav {
             Some(_) => Loco { dur: 0.0, hermite: false, key: NAV_KEY },
             None => Loco { dur: f64::from(fi.anim.loco_blend.0), hermite: fi.anim.loco_blend.1, key },
         };
@@ -1939,6 +1939,15 @@ fn place_view(r: &mut Rec, clips: &mut Clips, w: &World, ghost: Ghost) {
             Some(n) if sm.is_none() => (clips.get(n), 0.0),
             _ => (clips.get(w.names.str(anim)), f64::from(fi.anim.anim_time)),
         };
+        // (the port's own Flood: floating, the idle loop treads water in place of the fall pose and its blend's rows)
+        if sm.is_none()
+            && nav.is_none()
+            && let Some((c, t, n)) = v.swim.idle(w, f, clips)
+        {
+            (clip, time) = (Some(c), t);
+            loco = Loco { dur: crate::swim::IDLE_BLEND, hermite: false, key: ViewKey::Anim(n) };
+            mix.clear();
+        }
         // A montage whose track is an additive slot's (Iron Giant's MissileLaunchMode in FullBodyAdditive) has no
         // DefaultSlot track: that slot passes the state machines' pose on and the additive is the AnimBP's own slot
         // node's (`PoseHook::main_additive`), or, with none, applied over the whole pose. An additive clip drawn as

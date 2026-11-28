@@ -482,6 +482,7 @@ fn fast_fall_stacks(w: &World, f: FighterId) -> bool {
         || crate::chars::iron_giant::giant_hover_fast_fall_block(w, f)
         || fly_is_flying(w, f)
         || buff_block_fast_fall(w, f)
+        || crate::world::own_rules::swimming(w, f) // (the port's own Flood: the water's dive is its own)
 }
 
 /// `fastFallTick`: Tick > HandleFastFallTrigger, then HandleBlockFastFallTime. `late`: called inside `physics`,

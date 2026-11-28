@@ -189,10 +189,10 @@ pub const WATER_ROW_REST: i32 = 600;
 pub const WATER_SPEED: Real = 0.65;
 /// Flood: the fastest a fighter sinks at full depth (units a second), against its own terminal speed out of it.
 pub const WATER_FALL: Real = 700.0;
-/// Flood: the water's lift on a fighter off the ground, a share of its gravity at full depth. Over 1, a fighter whose
-/// middle is under the surface floats up and rests where the lift meets the gravity (`1 / WATER_LIFT` deep: head
-/// and shoulders out), bobbing there.
-pub const WATER_LIFT: Real = 1.25;
+/// Flood: the water's lift on a fighter off the ground, a share of its gravity with the whole capsule under (`immersed`
+/// 1). Over 1, a fighter under the surface floats up and rests where the lift meets the gravity, `1 / WATER_LIFT` of
+/// its height under (its shoulders at the surface), bobbing there.
+pub const WATER_LIFT: Real = 1.2;
 /// Flood: the fastest the lift raises a fighter (units a second); a jump or a stroke rises faster on its own, the lift
 /// then only bearing its gravity.
 pub const WATER_RISE: Real = 400.0;
@@ -203,7 +203,7 @@ pub const WATER_DRAG: Real = 3.0;
 pub const WATER_KNOCK_DRAG: Real = 2.5;
 /// Flood: the stick held down past this (below 0) dives: the lift lets go and the fighter sinks at `WATER_FALL`.
 pub const WATER_DIVE: Real = -0.5;
-/// Flood: the depth from which a jump off the ground is a swim stroke, and the stroke's speed as a share of the air
+/// Flood: the share of the capsule under the surface (`immersed`) from which a jump off the ground is a swim stroke, and the stroke's speed as a share of the air
 /// jump's (its height that share squared). A jump nearer the surface leaps out as high as one out of the water.
 pub const WATER_DEEP: Real = 0.95;
 pub const WATER_STROKE: Real = 0.6;
@@ -517,6 +517,13 @@ pub fn submerged(w: &World, f: FighterId, wa: &Water) -> Real {
     if half <= 0.0 { 0.0 } else { crate::math::max(0.0, crate::math::min((wa.level - feet) / half, 1.0)) }
 }
 
+/// The share of `f`'s capsule under a flood's surface `wa` (0 to 1, feet to top): the lift's and the stroke's depth.
+pub fn immersed(w: &World, f: FighterId, wa: &Water) -> Real {
+    let half = crate::fighter::body::cap_half(w, f);
+    let feet = w.fighter(f).body.y - half;
+    if half <= 0.0 { 0.0 } else { crate::math::max(0.0, crate::math::min((wa.level - feet) / (2.0 * half), 1.0)) }
+}
+
 /// How deep `f` is in a flood's water now (`submerged`), 0 with no flood on and for a dead fighter.
 pub fn water_depth(w: &World, f: FighterId) -> Real {
     match water(w) {
@@ -554,7 +561,8 @@ pub fn swimming(w: &World, f: FighterId) -> bool {
 /// Flood's share of an air jump's speed (`moves::do_jump`): `WATER_STROKE` for a stroke, `WATER_DEEP` or deeper,
 /// else 1.
 pub fn stroke_share(w: &World, f: FighterId, air: bool) -> Real {
-    if air && !crate::fighter::grounded(w, f) && water_depth(w, f) >= WATER_DEEP { WATER_STROKE } else { 1.0 }
+    let deep = water(w).is_some_and(|wa| w.fighter(f).life.dead <= 0.0 && immersed(w, f, &wa) >= WATER_DEEP);
+    if air && !crate::fighter::grounded(w, f) && deep { WATER_STROKE } else { 1.0 }
 }
 
 /// A swim stroke's sound on `f`, behind `moves::try_jump`'s jump in the water (a leap out of it has the splash).
@@ -614,12 +622,19 @@ fn flood(w: &mut World) {
         if d <= 0.0 || held || crate::fighter::grounded(w, f) || crate::fighter::body::no_collision(w, f) {
             continue;
         }
+        if fr.fast_fall.fast_falling {
+            // The water's dive is its own: a fast fall ends in it (`moves::fast_fall_stacks` blocks a new one).
+            w.fighter_mut(f).fast_fall.fast_falling = false;
+            crate::fighter::moves::fast_fall_end(w, f);
+            crate::fighter::moves::set_terminal(w, f, true, 0.0, false);
+        }
+        let fr = w.fighter(f);
         let kb = fr.hit.kb_mode;
         let dive = fr.controls.inp.y < WATER_DIVE;
         let g = crate::consts::GRAVITY_Z * fr.moves.gravity_scale;
         let mut vy = if kb { vy } else { vy * (1.0 - min(WATER_DRAG * d * dt, 1.0)) };
         if !dive && g > 0.0 {
-            let up = g * WATER_LIFT * d * dt;
+            let up = g * WATER_LIFT * immersed(w, f, &wa) * dt;
             vy = if vy >= WATER_RISE { vy + min(up, g * dt) } else { min(vy + up, WATER_RISE) };
         }
         w.fighter_mut(f).body.vy = vy;

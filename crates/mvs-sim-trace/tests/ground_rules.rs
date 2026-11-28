@@ -156,8 +156,11 @@ fn flood_floats_a_fighter_up_to_its_surface() {
     let fr = h.w.fighter(f);
     assert!(fr.body.y > y0 + 400.0, "floated from {y0} to {}", fr.body.y);
     assert!(fr.body.y < top + 60.0, "rests at the surface {top}: {}", fr.body.y);
-    let d = own_rules::water_depth(&h.w, f);
-    assert!(d > 0.2 && d < 1.0, "head and shoulders out: {d}");
+    let wa = own_rules::water(&h.w).expect("on");
+    let d = own_rules::immersed(&h.w, f, &wa);
+    assert!(d > 0.7 && d < own_rules::WATER_DEEP, "shoulders at the surface, the head out: {d} of it under");
+    // A jump from there leaps out: no stroke.
+    assert_eq!(own_rules::stroke_share(&h.w, f, true), 1.0);
 }
 
 /// The fastest `f` falls diving (the stick held down) from deep in the water, or the same place without one.
@@ -247,4 +250,36 @@ fn flood_makes_a_jump_in_the_water_a_stroke_as_often_as_pressed() {
         idle(&mut h, 12);
     }
     assert_eq!(strokes, 3, "a stroke's sound each");
+}
+
+/// The times the second fighter's air state turns to FastFall over 90 ticks with the stick held at `y` from a dive in
+/// from over the surface, and the ticks the swim leaves it there.
+fn fast_falls(y: Real) -> Option<(usize, usize)> {
+    use mvs_sim::fighter::anim::GroundState;
+    let mut h = flooded("Chaos_Flood")?;
+    let f = h.fighter(1);
+    off_stage(&mut h, f, -200.0);
+    let mut i = [InputState::default(); 2];
+    i[1].y = y;
+    let (mut turns, mut swum) = (0, 0);
+    let mut was = h.w.fighter(f).sm.gs;
+    for _ in 0..90 {
+        h.step(&i);
+        let gs = h.w.fighter(f).sm.gs;
+        if own_rules::swimming(&h.w, f) {
+            swum += 1;
+            turns += usize::from(gs == GroundState::FastFall && was != GroundState::FastFall);
+        }
+        was = gs;
+    }
+    Some((turns, swum))
+}
+
+#[test]
+fn flood_holds_no_fast_fall_in_the_water() {
+    for y in [-0.45, -1.0] {
+        let Some((turns, swum)) = fast_falls(y) else { return };
+        assert!(swum > 30, "stick {y}: in the water {swum} ticks");
+        assert_eq!(turns, 0, "stick {y}: no fast fall turned on in the water");
+    }
 }
