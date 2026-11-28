@@ -24,7 +24,7 @@ use serde_json::{Map, Value};
 pub use input::{InputPlayerSettings, InputSettings, LOCAL_PLAYERS};
 pub use saved::{
     AssetRef, CharacterPrefs, HydraDefaultsRun, HydraSettings, LOCAL_PLAY_MAX, LOCAL_PLAY_PADS, LabSettings,
-    LocalPlayPlayer, LocalPlaySettings, RememberedPerks,
+    LocalPlayPlayer, LocalPlaySettings, RememberedPerks, WeatherSettings,
 };
 
 /// The settings file's name in the data folder.
@@ -56,6 +56,8 @@ pub struct Settings {
     pub lab: LabSettings,
     /// The Local Play screen's preferences.
     pub local_play: LocalPlaySettings,
+    /// (the port's own) The weather picked for each stage and its switch.
+    pub weather: WeatherSettings,
     /// The online config's fields the player set, and the relays they said yes to.
     pub online: online::OnlineSetting,
 }
@@ -373,6 +375,7 @@ impl Settings {
         let hydra = saved::hydra_from(root, &empty);
         let perks = saved::perks_from(root);
         let local_play = saved::local_play_from(root, &empty);
+        let weather = saved::weather_from(root, &empty);
         // (an online.json matters only to an old one-backend form, which no settings.json of this program holds)
         let online = online::online_setting_of(root.get("online").unwrap_or(&Value::Null), &online::ONLINE_DEFAULTS);
         Settings {
@@ -387,6 +390,7 @@ impl Settings {
             perks,
             lab: LabSettings::default(),
             local_play,
+            weather,
             online,
         }
     }

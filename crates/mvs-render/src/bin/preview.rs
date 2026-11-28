@@ -1,14 +1,16 @@
 //! (the port's own) Draws a look (`mvs_render::look`) into a recorded match: a visual idea seen on a real stage, with
 //! the fighters, the effects and the post chain, before it is built as a feature.
 //!
-//! preview [--store <dir>] --match <trace match> --tick <n> [--stage <stage>] --look <dir> [--clip <seconds>]
-//!   [--fps 30] [--size 1920x1080] --out <dir>
+//! preview [--store <dir>] --match <trace match> --tick <n> [--stage <stage>] (--look <dir> | --weather <kind>)
+//!   [--seed <n>] [--zoom <z>] [--clip <seconds>] [--fps 30] [--size 1920x1080] --out <dir>
 //!
 //! The trace match `<MVS_TRACES>/<name>.trace` is stepped to `--tick` (on `--stage` when given: its level, emitters
 //! and surfaces, the World the trace's), then the look is added: its lights, meshes and particle systems, its camera
 //! roll and zoom, its shapes and screen passes. A still writes `<out>/still.png`; `--clip` steps on for that many
 //! seconds and writes `<out>/clip.mp4` through ffmpeg (on PATH). The look's clock starts at 0 at `--tick`. It prints
 //! the camera, the blast box and the fighters' places (UE cm), what a look file is written against.
+//! `--weather` draws a built weather (`mvs_render::weather`: sunny, sunset, night, rain, thunder, snow) as a match
+//! does, with `--seed` its seed, in place of or over a look; `--zoom` sets the camera's zoom (under 1 widens).
 //!
 //! The fighters move as the recording moved them: a preview judges a look, not how a rule plays.
 
@@ -27,15 +29,19 @@ use mvs_render::scenery::level_emitters;
 use mvs_render::stage::{to_world, transform};
 use mvs_view::{FrameInput, FrameTime, MatchCamera, MaterialRef, MeshPose, ViewPoser};
 
-const USAGE: &str = "usage: preview [--store <dir>] --match <trace match> --tick <n> [--stage <stage>] --look <dir> \
-                     [--clip <seconds>] [--fps 30] [--size 1920x1080] --out <dir>";
+const USAGE: &str = "usage: preview [--store <dir>] --match <trace match> --tick <n> [--stage <stage>] (--look <dir> | --weather <kind>) \
+                     [--seed <n>] [--zoom <z>] [--clip <seconds>] [--fps 30] [--size 1920x1080] --out <dir>";
 
 struct Args {
     store: PathBuf,
     name: String,
     tick: u32,
     stage: Option<String>,
-    look: PathBuf,
+    look: Option<PathBuf>,
+    /// A built weather drawn as a match draws it, its seed, and the camera's zoom (under 1 widens).
+    weather: Option<mvs_render::weather::WeatherKind>,
+    seed: u32,
+    zoom: Option<f64>,
     clip: Option<f64>,
     fps: u32,
     size: [u32; 2],
@@ -46,6 +52,7 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let (mut store, mut name, mut tick, mut stage, mut look, mut clip, mut out) =
         (None, None, None, None, None, None, None);
     let (mut fps, mut size) = (30, [1920, 1080]);
+    let (mut weather, mut seed, mut zoom) = (None, 1, None);
     while let Some(a) = it.next() {
         let mut val = || it.next().ok_or(format!("{a}: no value"));
         match a.as_str() {
@@ -54,6 +61,13 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--tick" => tick = Some(val()?.parse().map_err(|e| format!("--tick: {e}"))?),
             "--stage" => stage = Some(val()?),
             "--look" => look = Some(PathBuf::from(val()?)),
+            "--weather" => {
+                let v = val()?;
+                weather =
+                    Some(mvs_render::weather::WeatherKind::of_name(&v).ok_or(format!("--weather: no weather {v}"))?);
+            }
+            "--seed" => seed = val()?.parse().map_err(|e| format!("--seed: {e}"))?,
+            "--zoom" => zoom = Some(val()?.parse().map_err(|e| format!("--zoom: {e}"))?),
             "--clip" => clip = Some(val()?.parse().map_err(|e| format!("--clip: {e}"))?),
             "--fps" => fps = val()?.parse().map_err(|e| format!("--fps: {e}"))?,
             "--size" => {
@@ -73,7 +87,13 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         name: name.ok_or("--match: no value")?,
         tick: tick.ok_or("--tick: no value")?,
         stage,
-        look: look.ok_or("--look: no value")?,
+        look: match (look, weather) {
+            (None, None) => return Err("--look or --weather: no value".into()),
+            (l, _) => l,
+        },
+        weather,
+        seed,
+        zoom,
         clip,
         fps,
         size,
@@ -105,7 +125,13 @@ fn static_of(m: &mvs_render::look::LookMesh) -> StaticMesh {
 
 fn run(a: &Args) -> Result<(), String> {
     let e = |x: &dyn std::fmt::Display| x.to_string();
-    let file = LookFile::read(&a.look.join("look.json")).map_err(|x| e(&x))?;
+    let mut file = match &a.look {
+        Some(dir) => LookFile::read(&dir.join("look.json")).map_err(|x| e(&x))?,
+        None => LookFile::default(),
+    };
+    if let Some(z) = a.zoom {
+        file.camera.zoom = z;
+    }
     let st = mvs_store::Store::open(&a.store).map_err(|x| e(&x))?;
     let gpu = Gpu::new(None, false).map_err(|x| e(&x))?;
     let assets = Assets::open(mvs_store::Store::open(&a.store).map_err(|x| e(&x))?, &gpu).map_err(|x| e(&x))?;
@@ -130,7 +156,13 @@ fn run(a: &Args) -> Result<(), String> {
     r.set_stage(&stage).map_err(|x| e(&x))?;
     r.scenery_begin(Some(&mut fx.player), None, Some(cam.rig.center));
     r.statics.extend(file.meshes.iter().map(static_of));
-    let mut look = Look::load(r.gpu(), r.assets(), &a.look).map_err(|x| e(&x))?;
+    let mut look = match &a.look {
+        Some(dir) => Some(Look::load(r.gpu(), r.assets(), dir).map_err(|x| e(&x))?),
+        None => None,
+    };
+    if let Some(kind) = a.weather {
+        r.load_weather(kind, &mvs_render::stage::stage_key(&stage)).map_err(|x| e(&x))?;
+    }
     let (mut fighters, mut actors) = (Vec::new(), Vec::new());
     let ticks = a.clip.map_or(0, |s| (s * 60.0).round() as u32);
     let every = 60 / a.fps;
@@ -199,8 +231,16 @@ fn run(a: &Args) -> Result<(), String> {
                 }
                 let base = r.lights.radial.len();
                 r.lights.radial.extend(file.lights.iter().enumerate().map(|(k, l)| l.light(k, t)));
-                look.time = t as f32;
-                r.look = Some(look);
+                if let Some(l) = &mut look {
+                    l.time = t as f32;
+                }
+                r.look = look.take();
+                r.weather_at = a.weather.map(|kind| mvs_render::weather::WeatherAt {
+                    kind,
+                    time: t as f32,
+                    seed: a.seed,
+                    fade: 1.0,
+                });
                 let game = fx.player.game_time() as f32;
                 let input = FrameInput {
                     tick: now,
@@ -212,7 +252,7 @@ fn run(a: &Args) -> Result<(), String> {
                     events: &w.events,
                 };
                 let drawn = r.draw(&input, Some(&mut fx.player), Some(&out_tex)).map(|_| ());
-                look = r.look.take().expect("set above");
+                look = r.look.take();
                 r.lights.radial.truncate(base);
                 drawn.map_err(|x| e(&x))?;
                 let px = r.read_back(&out_tex).map_err(|x| e(&x))?;

@@ -393,6 +393,8 @@ impl ResultsHost {
                 SceneCmd::ClickVo => Ok(()),
                 // (the pre-match's)
                 SceneCmd::TeamStyle(_) => Ok(()),
+                // (the stage select screen's: never open over the results)
+                SceneCmd::Backdrop(_) => Ok(()),
             });
             match done {
                 Some(Ok(())) => {}

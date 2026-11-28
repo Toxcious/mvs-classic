@@ -490,6 +490,8 @@ impl MenuHost {
             SceneCmd::TeamStyle(s) => r.set_menu_team_style(s),
             // (the main menu's click voice, taken by apply_scene)
             SceneCmd::ClickVo => {}
+            // (the stage select screen's backdrop: the backdrop track's)
+            SceneCmd::Backdrop(_) => {}
         }
         Ok(())
     }

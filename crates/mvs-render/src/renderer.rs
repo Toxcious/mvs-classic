@@ -256,6 +256,11 @@ pub struct Renderer {
     /// Flood's and Storm Flood's looks (`load_flood`) and the water this frame (None: not drawn).
     flood: crate::flood::Flood,
     pub flood_at: Option<crate::flood::FloodAt>,
+    /// (the port's own) The weathers' looks (`load_weather`) and the weather this frame (None: not drawn).
+    weather: crate::weather::Weather,
+    pub weather_at: Option<crate::weather::WeatherAt>,
+    /// The stage in the stage slot (`set_stage_prepared`): its key and data.
+    pub(crate) stage_shown: Option<(String, Arc<mvs_data::stage::StageData>)>,
     /// The stage's radial lights before the lava's were added to them (the next frame takes them back off).
     lava_base: Option<usize>,
     /// The frame's size (the output's); the scene targets and the post chain run at the view's size inside it.
@@ -504,6 +509,9 @@ impl Renderer {
             hole_at: None,
             flood: crate::flood::Flood::default(),
             flood_at: None,
+            weather: crate::weather::Weather::default(),
+            weather_at: None,
+            stage_shown: None,
             lava_base: None,
             captures,
             decals,
@@ -1443,6 +1451,13 @@ impl Renderer {
         if !menu && let Some(look) = &mut self.look {
             look.draw(&fr)?;
         }
+        if let (false, Some(at), Some((key, _))) = (menu, self.weather_at, &self.stage_shown)
+            // (the weather track: Storm Flood's fade in place of the 0)
+            && let Some(look) = self.weather.place(&at, key, 0.0)
+        {
+            look.draw(&fr)?;
+            self.timer.mark(gpu, "weather");
+        }
         if let (Some(at), Some(lava)) = (lava_at, &mut self.lava) {
             lava.place(at);
             lava.look.draw(&fr)?;
@@ -1494,6 +1509,17 @@ impl Renderer {
     /// Compiles the look of a flood of `style` for a match whose rules may turn it on.
     pub fn load_flood(&mut self, style: crate::flood::FloodStyle) -> Result<()> {
         self.flood.load(&self.gpu, &self.assets, style)
+    }
+
+    /// Compiles the look of the weather `kind` for the stage `stage_key` (a match's, or the stage select
+    /// screen's).
+    pub fn load_weather(&mut self, kind: crate::weather::WeatherKind, stage_key: &str) -> Result<()> {
+        self.weather.load(&self.gpu, &self.assets, kind, stage_key)
+    }
+
+    /// The stage in the stage slot: its key (`stage::stage_key`) and data. None before the first stage is set.
+    pub fn shown_stage(&self) -> Option<(&str, &mvs_data::stage::StageData)> {
+        self.stage_shown.as_ref().map(|(k, d)| (k.as_str(), &**d))
     }
 
     /// Compiles Wind's look for a match whose rules may turn it on.

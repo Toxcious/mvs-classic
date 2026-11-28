@@ -232,6 +232,7 @@ impl Renderer {
         self.lightmap_scene = scene;
         self.lights = LightSet { directional, radial, sky: Some(sky), view };
         self.tlv.set_shadows(shadows);
+        self.stage_shown = Some((key, Arc::new(data)));
         Ok(())
     }
 }

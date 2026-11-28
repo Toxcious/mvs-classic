@@ -2,7 +2,25 @@
 //! commands the view keeps in order until the program takes them
 //! (`MenuView::take_scene_cmds`) and hands them to the renderer's `menu_*` calls.
 
+use mvs_protocol::weather::Weather;
 use mvs_render::menuscene::{MenuLevel, PreviewSpec, SeqCmd};
+
+/// (the port's own) The stage the stage select screen wants drawn behind it: a map (its MapData name) under a
+/// weather pick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Backdrop {
+    pub map: String,
+    pub weather: Weather,
+}
+
+/// What the program draws of the screens' backdrop, told to the view each frame (`MenuView::backdrop`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BackdropState {
+    /// The backdrop drawn behind the menus this frame, its stage loaded and its weather on; None while the program
+    /// draws none (none asked, one still loading, one that did not load, a program that draws none: the Lab's
+    /// match stays behind its menu). The screen shows the map's picture until this is the one it asked for.
+    pub shown: Option<Backdrop>,
+}
 
 /// A call into the menus' level.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,4 +48,8 @@ pub enum SceneCmd {
     /// (`lobby_rules::LobbyRules::match_setup`), not the lobby's own style. Sent when the pre-match opens and when the
     /// style changes.
     TeamStyle(Option<u8>),
+    /// (the port's own) The stage select screen's backdrop: the stage to draw behind the menus in the level's
+    /// place, None back to the level. The program loads it off the frame thread and answers through
+    /// `BackdropState`; the newest command wins.
+    Backdrop(Option<Backdrop>),
 }

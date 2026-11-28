@@ -1,0 +1,210 @@
+//! (the port's own) A match's weather: screen passes over the scene that never change the match (sun, sunset, night,
+//! rain, thunder, snow), each with an outdoor and an indoor form picked by the stage's row (`stage`). Drawn before the
+//! mutators' looks, so Rising Lava and the floods sit in the weather; Storm Flood's own sky and rain take its place
+//! while they are up.
+//!
+//! Each look is a file of its own (`rain`: Rain and Thunder; `sun`: Sunny, Sunset and Night; `snow`): its form (the
+//! screen passes and shader text of its outdoor or indoor look) and its rows (the Params of a frame). This file holds
+//! what they share: the kinds, a frame's weather, the stages' rows, Thunder's strikes and the compiled looks.
+
+use std::path::Path;
+
+use crate::Result;
+use crate::gpu::Gpu;
+use crate::look::{Look, LookFile};
+
+mod rain;
+mod snow;
+mod sun;
+
+/// A weather the renderer draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WeatherKind {
+    Sunny,
+    Sunset,
+    Night,
+    Rain,
+    Thunder,
+    Snow,
+}
+
+impl WeatherKind {
+    pub const ALL: [WeatherKind; 6] = [
+        WeatherKind::Sunny,
+        WeatherKind::Sunset,
+        WeatherKind::Night,
+        WeatherKind::Rain,
+        WeatherKind::Thunder,
+        WeatherKind::Snow,
+    ];
+
+    /// Its name (the preview tool's `--weather`, a look's label).
+    pub fn name(self) -> &'static str {
+        match self {
+            WeatherKind::Sunny => "sunny",
+            WeatherKind::Sunset => "sunset",
+            WeatherKind::Night => "night",
+            WeatherKind::Rain => "rain",
+            WeatherKind::Thunder => "thunder",
+            WeatherKind::Snow => "snow",
+        }
+    }
+
+    pub fn of_name(name: &str) -> Option<WeatherKind> {
+        WeatherKind::ALL.into_iter().find(|k| k.name() == name)
+    }
+}
+
+/// A look's form: its look file (the screen passes in order, eight Params rows) and its shader file's name and text.
+/// The same text for two forms compiles once (`shaders.rs` lists each form's entries).
+pub(crate) struct Form {
+    pub file: LookFile,
+    pub shader: (&'static str, &'static str),
+}
+
+impl Form {
+    /// A form of the screen passes `screen` in the shader file `name` of text `text`.
+    #[allow(dead_code)]
+    pub(crate) fn new(screen: &[&str], name: &'static str, text: &'static str) -> Form {
+        let screen = screen.iter().map(|&s| s.to_owned()).collect();
+        Form { file: LookFile { params: vec![[0.0; 4]; 8], screen, ..LookFile::default() }, shader: (name, text) }
+    }
+
+    /// The HLSL the form compiles (`shaders.rs` lists it for Linux).
+    #[allow(dead_code)]
+    pub(crate) fn source(&self) -> String {
+        crate::look::source(&self.file, Some(self.shader))
+    }
+}
+
+/// The form of `kind` indoors or outdoors; None while its look is not written.
+pub(crate) fn form(kind: WeatherKind, indoor: bool) -> Option<Form> {
+    match kind {
+        WeatherKind::Rain | WeatherKind::Thunder => rain::form(kind, indoor),
+        WeatherKind::Sunny | WeatherKind::Sunset | WeatherKind::Night => sun::form(kind, indoor),
+        WeatherKind::Snow => snow::form(indoor),
+    }
+}
+
+/// The Params rows of `at` on the stage `stage_key` (`row` its weather row).
+fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32; 4]; 8] {
+    match at.kind {
+        WeatherKind::Rain | WeatherKind::Thunder => rain::rows(at, stage_key, row),
+        WeatherKind::Sunny | WeatherKind::Sunset | WeatherKind::Night => sun::rows(at, stage_key, row),
+        WeatherKind::Snow => snow::rows(at, stage_key, row),
+    }
+}
+
+/// The weather this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WeatherAt {
+    pub kind: WeatherKind,
+    /// The look's clock (seconds). A match's is its ticks' (the same on every game, so the lightning is); the stage
+    /// select screen's is its own.
+    pub time: f32,
+    /// What the lightning's moments and the look's own draws come from (`mvs_ui::menu::weather::weather_seed`).
+    pub seed: u32,
+    /// 0 not drawn .. 1 whole: the fade in at a match's start and between the stage select screen's picks.
+    pub fade: f32,
+}
+
+/// The stage select screen's camera on a stage: the match's rig drawn wider and drifting.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PreviewCam {
+    /// The look camera's zoom (`look::LookCamera`; under 1 widens).
+    pub zoom: f32,
+    /// How far the camera's centre drifts each way (UE Y and Z, cm) and the drift's period (s).
+    pub drift: [f32; 2],
+    pub period: f32,
+}
+
+/// A stage's weather row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StageWeather {
+    /// Under a roof: no sky is painted and nothing falls on the stage; rain, thunder and snow show past its back
+    /// wall, the sun's looks light the room.
+    pub indoor: bool,
+    /// The weathers the stage does not take (the stage select screen shows them disabled).
+    pub off: &'static [WeatherKind],
+    pub camera: PreviewCam,
+}
+
+impl StageWeather {
+    pub fn takes(&self, kind: WeatherKind) -> bool {
+        !self.off.contains(&kind)
+    }
+}
+
+/// The row of a stage (`stage::stage_key`); a stage with none takes every weather outdoors.
+pub fn stage(key: &str) -> StageWeather {
+    // (the weather track's table)
+    let _ = key;
+    StageWeather { indoor: false, off: &[], camera: PreviewCam { zoom: 0.72, drift: [60.0, 20.0], period: 40.0 } }
+}
+
+/// A lightning strike of Thunder.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Strike {
+    /// When it flashes (seconds on `WeatherAt::time`'s clock).
+    pub at: f32,
+    /// 0..1.
+    pub strength: f32,
+    /// Where across the screen (0 left .. 1 right).
+    pub side: f32,
+    /// A bolt drawn, not only the sky's flash.
+    pub bolt: bool,
+}
+
+/// Thunder's strikes around `time` for `seed`: the one flashing or last flashed, and the next. The look draws them
+/// and the weather's sound plays its thunder at them, so both read this one schedule.
+pub fn strikes(seed: u32, time: f32) -> [Option<Strike>; 2] {
+    // (the weather track's schedule)
+    let _ = (seed, time);
+    [None, None]
+}
+
+/// A weather seed as a float in 0..1 (Params[7].y of every look).
+#[allow(clippy::cast_precision_loss)]
+pub(crate) fn seed_unit(seed: u32) -> f32 {
+    (seed >> 8) as f32 / 16_777_216.0
+}
+
+/// The weathers' compiled looks (each loaded when a match or the stage select screen shows it).
+#[derive(Debug, Default)]
+pub struct Weather {
+    looks: Vec<((WeatherKind, bool), Look)>,
+}
+
+impl Weather {
+    /// Compiles `kind`'s look for the stage `stage_key` (its indoor or outdoor form) when it is not yet.
+    pub fn load(
+        &mut self,
+        gpu: &Gpu,
+        assets: &crate::assets::Assets,
+        kind: WeatherKind,
+        stage_key: &str,
+    ) -> Result<()> {
+        let key = (kind, stage(stage_key).indoor);
+        if self.looks.iter().any(|(k, _)| *k == key) {
+            return Ok(());
+        }
+        let Some(f) = form(kind, key.1) else { return Ok(()) };
+        let look = Look::build(gpu, assets, f.file, Some(f.shader), Path::new(kind.name()))?;
+        self.looks.push((key, look));
+        Ok(())
+    }
+
+    /// The look of `at` on the stage `stage_key`, its parameters set; `storm` is Storm Flood's own fade (0 none ..
+    /// 1 whole), which takes the weather's place. None when the look was not loaded or nothing of it shows.
+    pub(crate) fn place(&mut self, at: &WeatherAt, stage_key: &str, storm: f32) -> Option<&mut Look> {
+        let row = stage(stage_key);
+        let at = WeatherAt { fade: at.fade * (1.0 - storm.clamp(0.0, 1.0)), ..*at };
+        if at.fade <= 0.0 {
+            return None;
+        }
+        let look = self.looks.iter_mut().find(|(k, _)| *k == (at.kind, row.indoor)).map(|(_, l)| l)?;
+        look.file.params = rows(&at, stage_key, &row).to_vec();
+        look.time = at.time;
+        Some(look)
+    }
+}

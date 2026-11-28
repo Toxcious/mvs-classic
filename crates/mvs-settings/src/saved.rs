@@ -1,7 +1,8 @@
 //! What the machine keeps of the player's loadout and the menus' own saves:
 //! the Hydra preferences (the Collection's equipped ring-out, announcer, banner, stat trackers, profile icon, each
 //! character's taunts and selected skin), the perks the pre-match screen remembers per character, and the Local Play
-//! preferences; the Lab Tools' switch and page are held here for one Lab visit, never saved.
+//! preferences; the Lab Tools' switch and page are held here for one Lab visit, never saved; (the port's own) the
+//! weather picked for each stage.
 //!
 //! Deviation: the build keeps the Hydra preferences on the Hydra server; the port keeps them in the settings file
 //! with the rest.
@@ -10,6 +11,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+use mvs_protocol::weather::Weather;
 
 use crate::{any, section, take};
 
@@ -250,6 +253,49 @@ impl LocalPlaySettings {
 /// empty one None, by the port's character name.
 pub type RememberedPerks = BTreeMap<String, Vec<Option<String>>>;
 
+/// (the port's own) The weather: the stage select screen's pick for each stage, and the player's switch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WeatherSettings {
+    /// Off: this game draws no weather and plays none of its sounds, whatever a match's pick is.
+    pub effects: bool,
+    /// By stage key (`mvs_render::stage::stage_key`): the pick last made for it; a stage without one is Default.
+    pub stages: BTreeMap<String, Weather>,
+}
+
+impl Default for WeatherSettings {
+    fn default() -> WeatherSettings {
+        WeatherSettings { effects: true, stages: BTreeMap::new() }
+    }
+}
+
+impl WeatherSettings {
+    /// The pick kept for `stage`.
+    pub fn of(&self, stage: &str) -> Weather {
+        self.stages.get(stage).copied().unwrap_or_default()
+    }
+
+    /// Keeps `pick` for `stage` (Default: no entry).
+    pub fn set(&mut self, stage: &str, pick: Weather) {
+        if pick.is_default() {
+            self.stages.remove(stage);
+        } else {
+            self.stages.insert(stage.to_string(), pick);
+        }
+    }
+}
+
+pub(crate) fn weather_from(root: &Map<String, Value>, empty: &Map<String, Value>) -> WeatherSettings {
+    let s = section(root, "weather", empty);
+    let mut w = WeatherSettings { effects: take(s, "effects", true, any), stages: BTreeMap::new() };
+    // (a stage whose value is no pick is left out)
+    for (k, v) in section(s, "stages", empty) {
+        if let Ok(pick) = serde_json::from_value::<Weather>(v.clone()) {
+            w.set(k, pick);
+        }
+    }
+    w
+}
+
 fn asset(o: &Map<String, Value>, key: &str) -> AssetRef {
     take(o, key, AssetRef::default(), any)
 }
@@ -420,5 +466,22 @@ mod tests {
         assert_eq!(bad.local_play.team_style, 1);
         assert_eq!(bad.local_play.time, 420);
         assert!(bad.perks.is_empty());
+    }
+
+    #[test]
+    fn the_weather_picks_round_trip() {
+        let mut s = Settings::default();
+        assert!(s.weather.effects);
+        s.weather.set("m011", Weather::Snow);
+        s.weather.set("batcave", Weather::Random);
+        s.weather.set("m011", Weather::Default);
+        s.weather.effects = false;
+        let back = Settings::from_value(&serde_json::to_value(&s).unwrap());
+        assert_eq!(back.weather, s.weather);
+        assert_eq!((back.weather.of("batcave"), back.weather.of("m011")), (Weather::Random, Weather::Default));
+        let bad = Settings::from_value(&json!({ "weather": { "effects": 3, "stages": { "a": "fog", "b": "night" } } }));
+        assert!(bad.weather.effects);
+        assert_eq!(bad.weather.stages.len(), 1);
+        assert_eq!(bad.weather.of("b"), Weather::Night);
     }
 }

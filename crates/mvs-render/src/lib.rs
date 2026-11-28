@@ -44,6 +44,7 @@ mod texture_quality;
 pub mod translucency;
 pub mod view;
 pub mod warm;
+pub mod weather;
 pub mod wind;
 
 pub use assets::Assets;

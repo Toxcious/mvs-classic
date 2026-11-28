@@ -22,6 +22,7 @@ pub mod relay_wire;
 pub mod roster;
 pub mod setup;
 pub mod version;
+pub mod weather;
 
 #[doc(hidden)]
 pub mod vectors;

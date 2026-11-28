@@ -319,6 +319,9 @@ pub struct MenuView {
     fighters: IndexMap<String, FighterInfo>,
     /// The calls into the level behind the menus, in order, until the program takes them.
     scene_cmds: Vec<super::scene::SceneCmd>,
+    /// (the port's own) What the program draws of the stage select screen's backdrop (the program writes it each
+    /// frame).
+    pub backdrop: super::scene::BackdropState,
     online_cmds: Vec<super::online::OnlineCmd>,
     /// The widgets dismissed for good (`discard`), freed at the end of the frame's tick unless added again by then.
     doomed: Vec<WidgetId>,
@@ -375,6 +378,7 @@ impl MenuView {
             roster,
             fighters,
             scene_cmds: Vec::new(),
+            backdrop: super::scene::BackdropState::default(),
             online_cmds: Vec::new(),
             doomed: Vec::new(),
         }
