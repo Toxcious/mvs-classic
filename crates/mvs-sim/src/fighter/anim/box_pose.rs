@@ -374,3 +374,19 @@ pub fn turn_boxes(w: &World, f: FighterId, s: &mut [f32], pitch: Real) {
         s[o + 1] = u;
     }
 }
+
+/// Two pitches as quaternions (FRotator::Quaternion), blended as FQuat's shortest-path nlerp at alpha (the second
+/// negated when their dot is below 0), normalised (InvSqrt): the pitch of the result (FQuat::Rotator), in degrees. A
+/// rotation Replace at 0 < alpha < 1 (FAnimNode_ModifyBone) blends so from the pitch of the pose below it.
+pub fn nlerp_pitch(from: Real, to: Real, a: Real) -> Real {
+    use crate::math::ue::{inv_sqrt, quat_rotator, rotator_quaternion};
+    let q0 = rotator_quaternion([from, 0.0, 0.0]);
+    let mut q1 = rotator_quaternion([to, 0.0, 0.0]);
+    if ((q0[0] * q1[0] + q0[1] * q1[1]) + q0[2] * q1[2]) + q0[3] * q1[3] < 0.0 {
+        q1 = q1.map(|v| -v);
+    }
+    let b = 1.0 - a;
+    let q: [Real; 4] = std::array::from_fn(|k| b * q0[k] + a * q1[k]);
+    let s = inv_sqrt(((q[0] * q[0] + q[1] * q[1]) + q[2] * q[2]) + q[3] * q[3]);
+    quat_rotator(q.map(|v| v * s))[0]
+}

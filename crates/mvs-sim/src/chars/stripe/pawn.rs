@@ -25,17 +25,14 @@ use crate::Real;
 use crate::actors::ActorRef;
 use crate::consts::DELTA_SECONDS;
 use crate::events::NotifyRef;
-use crate::fighter::anim::box_pose::turn_boxes;
+use crate::fighter::anim::box_pose::{nlerp_pitch, turn_boxes};
 use crate::fighter::anim::update::anim_set_switched;
 use crate::fighter::anim::{SetRef, SlotMix};
 use crate::fighter::control::{set_ability_cooldown_on_authority, set_ammo_cooldown_on_authority, update_ability_ammo};
 use crate::fighter::match_side::sfx;
 use crate::fighter::moves::is_falling;
 use crate::fighter::{FighterId, actor_y, facing};
-use crate::math::ue::{
-    SMALL_NUMBER, deg_atan2, finterp_constant_to, finterp_to, inv_sqrt, quat_rotator, rot_from_x, rotator_quaternion,
-    safe_normal,
-};
+use crate::math::ue::{SMALL_NUMBER, deg_atan2, finterp_constant_to, finterp_to, rot_from_x, safe_normal};
 use crate::math::{max, min};
 use crate::name;
 use crate::names::Name;
@@ -280,20 +277,6 @@ fn pose_shapes(w: &World, f: FighterId, s: &mut [f32]) -> bool {
         turn_boxes(w, f, s, pitch);
     }
     true
-}
-
-/// Two pitches as quaternions (FRotator::Quaternion), blended as FQuat's shortest-path nlerp at alpha (the second
-/// negated when their dot is below 0), normalised (InvSqrt): the pitch of the result (FQuat::Rotator), in degrees.
-fn nlerp_pitch(from: Real, to: Real, a: Real) -> Real {
-    let q0 = rotator_quaternion([from, 0.0, 0.0]);
-    let mut q1 = rotator_quaternion([to, 0.0, 0.0]);
-    if ((q0[0] * q1[0] + q0[1] * q1[1]) + q0[2] * q1[2]) + q0[3] * q1[3] < 0.0 {
-        q1 = q1.map(|v| -v);
-    }
-    let b = 1.0 - a;
-    let q: [Real; 4] = std::array::from_fn(|k| b * q0[k] + a * q1[k]);
-    let s = inv_sqrt(((q[0] * q[0] + q[1] * q[1]) + q[2] * q[2]) + q[3] * q[3]);
-    quat_rotator(q.map(|v| v * s))[0]
 }
 
 // ---------------------------------------------------------------- C023B_AnimBP's slot graph

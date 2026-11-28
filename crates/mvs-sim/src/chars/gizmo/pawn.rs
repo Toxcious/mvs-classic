@@ -19,12 +19,13 @@ use crate::Real;
 use crate::actors::ActorRef;
 use crate::combat::disguise::{copy_running, set_copy_aim};
 use crate::events::NotifyRef;
+use crate::fighter::anim::box_pose::{nlerp_pitch, turn_boxes};
 use crate::fighter::anim::slot_blend::{slot_blend_reset, slot_players_reset};
 use crate::fighter::anim::{SlotMix, graph_player_time_from_end, graph_relevant_anim_time_remaining, set_sub_mesh};
 use crate::fighter::common::latent_frames;
 use crate::fighter::moves::is_falling;
 use crate::fighter::{FighterId, actor_y, facing};
-use crate::math::to_int32;
+use crate::math::{max, min, to_int32};
 use crate::name;
 use crate::names::Name;
 use crate::registry::char_hooks::{AllyAttach, DashTarget};
@@ -34,7 +35,7 @@ use crate::world::World;
 // ---------------------------------------------------------------- the hooks
 
 /// `pawnHooks`' hooks that are not joined with another file's (`setComAngle`, `lastDashTarget`, `allyAttach`,
-/// `slotInput`, `slotLayer`, `slotMix`, `tick`, `turned`, `death`): `matchReset` and `timerTick` are composed in
+/// `slotInput`, `slotLayer`, `slotMix`, `tick`, `turned`, `death`, `pose`): `matchReset` and `timerTick` are composed in
 /// mod.rs.
 pub fn hooks(h: &mut CharHooks) {
     h.set_com_angle = Some(set_com_angle);
@@ -47,6 +48,7 @@ pub fn hooks(h: &mut CharHooks) {
     h.tick = Some(tick);
     h.turned = Some(turned);
     h.death = Some(death);
+    h.pose = Some(pose_shapes);
 }
 
 /// pawn.rs's part of the joined matchReset (after mod.rs's new state): ReceiveBeginPlay @4685 -> 1030 (a new pawn:
@@ -266,7 +268,7 @@ fn slot_layer(w: &World, _f: FighterId, node: Name) -> Real {
 /// (`set_com_angle` hook), Comp_C023A_AllyAttach @2048 (attach.rs, on the AnimBP directly: the same call here). The
 /// event @11227-11462: On -> COM_Override_Angle = Angle, COM_Override_Alpha = 1, COM_BlendStartTime = BlendStartTime +
 /// GetGameTimeInSeconds (UWorld TimeSeconds: the fighter's clock), COM_BlendTime = BlendTime; Off -> COM_Override_Alpha
-/// = 0 alone. ModifyBone_12 (@5848-6294) is the drawing's.
+/// = 0 alone. ModifyBone_12 (@5848-6294) turns the drawing and the shapes ([`pose_shapes`]).
 pub fn set_com_angle(w: &mut World, f: FighterId, angle: Real, on: bool, blend_time: Real, blend_start_time: Real) {
     let time = w.fighter(f).clock.time;
     let s = gizmo_w(w, f);
@@ -278,6 +280,47 @@ pub fn set_com_angle(w: &mut World, f: FighterId, angle: Real, on: bool, blend_t
     s.com_override_alpha = 1.0;
     s.pawn.com_blend_start = blend_start_time + time;
     s.pawn.com_blend_time = blend_time;
+}
+
+/// CharHooks.pose: C023A_AnimBP's ModifyBone_12 on the shapes. The node (fml_un_COM, rotation BMM_Replace in
+/// BCS_ParentBoneSpace, translation and scale ignored) sits above DefaultSlot, so over the montage's pose, under the
+/// mirror node (the pose before the mirror, as the box tracks hold it): Rotation = MakeRotator(0, FacingLeft ?
+/// -COM_Override_Angle : COM_Override_Angle, 0), Alpha = FMin(COM_Override_Alpha, Lerp(1, 0, FClamp(NormalizeToRange(
+/// GameTime - COM_BlendStartTime, 0, COM_BlendTime), 0, 1))) (@5848-6294; not evaluated at alpha <= 1e-5). The hit and
+/// hurt components hang on the mesh's bones, so they turn with it: the up special (C023A_DashGrab and
+/// _DashGrab_Ground, COM_Rotation 15.899-53.629 over the Hitframe 13.812-29.294) flies at its move's angle with its
+/// Head / LeftArm / LeftHand boxes on the turned bones.
+///
+/// fml_un_COM's parent is Root and its component rotation is the identity in 159 of his 163 clips (C023A_Ally_Attach
+/// and C023A_AttachAttackOff, the up special's, among them: checked over the store's clips), so the Replace is the
+/// turn of the shapes on the bone about its point (`turn_boxes`, the rotator's sense, as Stripe's same node). A Replace
+/// at 0 < alpha < 1 blends from the pose below it (`nlerp_pitch`): Base_AnimBP's hit pitch, or none.
+// Unverified: the four clips whose COM turns (C023A_Car_Turn, C023A_Evade_U_Air / _FU_Air / _FD_Air) are taken as
+// never shown under the override (the turn here is about the identity).
+// Deviation: ModifyBone_11 (FallLean, alpha OverrideFallLean) under it and the driving nodes under DefaultSlot are the
+// drawing's alone (the blend's pose below is the hit pitch); LayeredBoneBlend_1 (attached && !StopOverrides, mesh-space
+// rotation over spine_a, face_att, head and ear_att from the pose before ModifyBone_11) is not followed; the slot mix
+// is left out while the node is on, as Stripe's (the up special's montage has its DefaultSlot track only).
+// Deviation: the alpha is read from the state at the hit test, so a COM_Rotation begin queued in a frame turns that
+// frame's shapes; the build's evaluation of the frame comes before the notify's dispatch (Stripe's `ev_com_*`
+// snapshot), one frame later.
+fn pose_shapes(w: &World, f: FighterId, s: &mut [f32]) -> bool {
+    let Some(g) = super::gizmo_of(w, f) else { return false };
+    let since = w.fighter(f).clock.time - g.pawn.com_blend_start;
+    let bt = g.pawn.com_blend_time;
+    // NormalizeToRange over an empty range: 0 below the start, else 1 (Unverified: stock)
+    let k = if bt == 0.0 { if since < 0.0 { 0.0 } else { 1.0 } } else { since / bt };
+    let a = min(g.com_override_alpha, 1.0 - min(max(k, 0.0), 1.0));
+    if a <= 1e-5 {
+        return false;
+    }
+    let to = if facing(w, f) < 0.0 { -g.com_override } else { g.com_override };
+    let pitch =
+        if a >= 0.99999 { to } else { nlerp_pitch(crate::fighter::anim::hit_pitch(w, f).unwrap_or(0.0), to, a) };
+    if pitch != 0.0 {
+        turn_boxes(w, f, s, pitch);
+    }
+    true
 }
 
 // ---------------------------------------------------------------- the small notifies
