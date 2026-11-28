@@ -1855,7 +1855,9 @@ impl MatchLoop {
             u.hud.set_lab_combos(self.lab.as_ref().map(LabHost::combos));
             // (the port's own) a Waves run's counter and clock (a replay's too)
             u.hud.set_waves(mvs_sim::modes::waves::status(&self.world).map(|s| crate::waves::hud_of(&s)));
-            u.hud.set_gauntlet(mvs_sim::modes::gauntlet::status(&self.world).map(|s| crate::gauntlet::hud_of(&s)));
+            u.hud.set_gauntlet(
+                mvs_sim::modes::gauntlet::status(&self.world).map(|s| crate::gauntlet::hud_of(&s, &self.world)),
+            );
             u.hud.set_wheel(crate::wheel::hud(&self.world));
             u.hud.observe(&self.world, &self.world.events, self.hud_time, self.real);
             for p in pops {
@@ -1895,7 +1897,9 @@ impl MatchLoop {
         }
         if let Some(u) = &mut self.ui {
             u.hud.set_waves(mvs_sim::modes::waves::status(&self.world).map(|s| crate::waves::hud_of(&s)));
-            u.hud.set_gauntlet(mvs_sim::modes::gauntlet::status(&self.world).map(|s| crate::gauntlet::hud_of(&s)));
+            u.hud.set_gauntlet(
+                mvs_sim::modes::gauntlet::status(&self.world).map(|s| crate::gauntlet::hud_of(&s, &self.world)),
+            );
             u.hud.set_wheel(crate::wheel::hud(&self.world));
             u.hud.observe(&self.world, &self.world.events, self.hud_time, self.real);
             // (its posts are of ticks long past: not heard)
@@ -2003,6 +2007,13 @@ impl MatchLoop {
             input.append(&mut s.match_input);
         }
         let Some(status) = mvs_sim::modes::gauntlet::status(&self.world) else { return };
+        if screen == Screen::End && host.outcome.is_none() {
+            // (the run's end: its record written once, and the end page told whether it beat the best)
+            let world = &self.world;
+            let character = world.setup.players.first().and_then(|p| p.character.as_deref());
+            let character = character.unwrap_or(&world.data.default_character).to_owned();
+            host.outcome = Some(crate::gauntlet::record(&mut sh.session.stats, &character, &status));
+        }
         let (world, recorder) = (&mut self.world, &mut self.recorder);
         let mut send = |c| {
             let took = mvs_sim::modes::gauntlet::choose(world, c);
@@ -2014,6 +2025,10 @@ impl MatchLoop {
         match host.frame(screen, &input, &status, sh.swap.size, &mut send) {
             Step::Stay => {}
             Step::Back => self.phase = Phase::Over,
+            Step::Change => {
+                sh.session.waves.change = true;
+                self.phase = Phase::Over;
+            }
             Step::Again => {
                 let seed = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -3192,6 +3207,20 @@ impl MatchLoop {
         {
             g.draw(self.gauntlet_screen, &status, size, TOP_LAYER - 8, &u.hud.clock_style(), fonts, &mut s.list);
         }
+        // (the port's own) the pause menu of a Gauntlet run shows the build beside it
+        if self.gauntlet.is_some()
+            && self.pause.as_ref().is_some_and(|p| p.pause.paused)
+            && let Some(status) = mvs_sim::modes::gauntlet::status(&self.world)
+        {
+            mvs_ui::menu::gauntlet::draw_build_list(
+                size,
+                TOP_LAYER - 9,
+                &status.build,
+                &u.hud.clock_style(),
+                fonts,
+                &mut s.list,
+            );
+        }
         // (the port's own) a replay's controls: the HUD hidden with the bar, the bar over the HUD and the fade
         if let Some(c) = &self.controls {
             if c.hidden {
@@ -3522,7 +3551,9 @@ impl MatchLoop {
                 u.hud.start_card(self.real - f64::from(p.ticks()) * STEP);
             }
             u.hud.set_waves(mvs_sim::modes::waves::status(&self.world).map(|s| crate::waves::hud_of(&s)));
-            u.hud.set_gauntlet(mvs_sim::modes::gauntlet::status(&self.world).map(|s| crate::gauntlet::hud_of(&s)));
+            u.hud.set_gauntlet(
+                mvs_sim::modes::gauntlet::status(&self.world).map(|s| crate::gauntlet::hud_of(&s, &self.world)),
+            );
             u.hud.set_wheel(crate::wheel::hud(&self.world));
             u.hud.observe(&self.world, &score_events(&self.world), self.hud_time, self.real);
             let _ = u.hud.take_sounds();

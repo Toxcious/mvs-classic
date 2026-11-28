@@ -2,9 +2,9 @@
 //! words every card of the catalogue has. The drawing needs the dev store's fonts and is checked by the app's picture.
 
 use mvs_sim::modes::gauntlet::catalogue::{CARDS, CardId, Rarity};
-use mvs_sim::modes::gauntlet::{CardView, Choice, DraftView};
+use mvs_sim::modes::gauntlet::{CardView, Choice, DraftView, ShopSlotView, ShopView, Stock};
 use mvs_ui::menu::custom_text as words;
-use mvs_ui::menu::gauntlet::{Draft, End, EndAsk, Target, end_layout, hit, layout};
+use mvs_ui::menu::gauntlet::{Draft, End, EndAsk, Shop, ShopTarget, Target, end_layout, hit, layout, shop_layout};
 use mvs_ui::menu::input::{MenuInput, MenuPad};
 
 const SIZE: [u32; 2] = [1920, 1080];
@@ -146,16 +146,88 @@ fn the_layout_keeps_its_parts_apart_on_any_canvas() {
 }
 
 #[test]
-fn the_end_screen_asks_back_or_again() {
+fn the_end_page_asks_again_change_or_back() {
     let mut e = End::default();
-    assert_eq!(e.focus(), EndAsk::Back);
-    assert_eq!(e.frame(&[key("Right"), key("Enter")], SIZE), Some(EndAsk::Again));
+    assert_eq!(e.focus(), EndAsk::Again);
+    assert_eq!(e.frame(&[key("Right"), key("Enter")], SIZE), Some(EndAsk::Change));
+    assert_eq!(e.frame(&[key("Right"), key("Enter")], SIZE), Some(EndAsk::Back));
     let r = end_layout(SIZE);
-    let (x, y) = center(r[1]);
+    let (x, y) = center(r[0]);
     let input = [MenuInput::MouseMove { x, y }, MenuInput::MouseButton { button: 0, down: true }];
     assert_eq!(e.frame(&input, SIZE), Some(EndAsk::Again));
     assert_eq!(e.frame(&[pad(1 << 1)], SIZE), None, "a button held on arrival");
     assert_eq!(e.frame(&[pad(0), pad(1 << 1)], SIZE), Some(EndAsk::Back));
+}
+
+fn slot(stock: Stock, price: u32, bought: bool, affordable: bool) -> ShopSlotView {
+    ShopSlotView { stock, card: None, price, bought, affordable }
+}
+
+fn shop() -> ShopView {
+    ShopView {
+        slots: [
+            slot(Stock::Reroll, 30, false, true),
+            slot(Stock::Banish, 40, true, false),
+            slot(Stock::Heal, 25, false, false),
+            slot(Stock::SecondWind, 120, false, true),
+            slot(Stock::Reroll, 60, false, true),
+        ],
+    }
+}
+
+#[test]
+fn the_shop_buys_what_is_there_and_the_gold_allows_and_continues() {
+    let mut s = Shop::default();
+    let v = shop();
+    let at = |s: &mut Shop, input: &[MenuInput]| s.frame(input, Some(&v), SIZE);
+    assert_eq!(at(&mut s, &[key("Enter")]), [Choice::Buy(0)]);
+    // (a bought slot and a slot past the gold buy nothing)
+    assert_eq!(at(&mut s, &[key("Right"), key("Enter")]), []);
+    assert_eq!(at(&mut s, &[key("Right"), key("Enter")]), []);
+    assert_eq!(at(&mut s, &[key("Right"), key("Enter")]), [Choice::Buy(3)]);
+    // (the focus stops at the last slot; Down goes to Continue)
+    at(&mut s, &[key("Right"), key("Right")]);
+    assert_eq!(s.focus(), ShopTarget::Slot(4));
+    assert_eq!(at(&mut s, &[key("Down"), key("Enter")]), [Choice::Continue]);
+    assert_eq!(at(&mut s, &[key("Up")]), []);
+    assert_eq!(s.focus(), ShopTarget::Slot(4));
+    assert_eq!(at(&mut s, &[key("C")]), [Choice::Continue]);
+}
+
+#[test]
+fn the_shop_mouse_and_the_pad_and_a_shop_with_no_slots() {
+    let (slots, button) = shop_layout(SIZE);
+    let v = shop();
+    let mut s = Shop::default();
+    let click =
+        |p: (f64, f64)| [MenuInput::MouseMove { x: p.0, y: p.1 }, MenuInput::MouseButton { button: 0, down: true }];
+    assert_eq!(s.frame(&click(center(slots[3])), Some(&v), SIZE), [Choice::Buy(3)]);
+    assert_eq!(s.frame(&click(center(slots[1])), Some(&v), SIZE), [], "sold");
+    assert_eq!(s.frame(&click(center(button)), Some(&v), SIZE), [Choice::Continue]);
+    // (a pad: A buys, Y continues; a button held on arrival is no press)
+    let mut p = Shop::default();
+    assert_eq!(p.frame(&[pad(1)], Some(&v), SIZE), []);
+    assert_eq!(p.frame(&[pad(0), pad(1)], Some(&v), SIZE), [Choice::Buy(0)]);
+    assert_eq!(p.frame(&[pad(0), pad(1 << 3)], Some(&v), SIZE), [Choice::Continue]);
+    // (no shop view: only Continue is there)
+    let mut n = Shop::default();
+    assert_eq!(n.frame(&click(center(slots[0])), None, SIZE), []);
+    assert_eq!(n.frame(&[key("Enter")], None, SIZE), [Choice::Continue]);
+}
+
+#[test]
+fn the_shop_layout_keeps_its_slots_apart_on_any_canvas() {
+    for size in [[1280, 720], [1920, 1080], [2560, 1080], [1000, 1000]] {
+        let (slots, b) = shop_layout(size);
+        let all: Vec<[f64; 4]> = slots.iter().copied().chain([b]).collect();
+        for (i, a) in all.iter().enumerate() {
+            assert!(a[0] >= 0.0 && a[0] + a[2] <= f64::from(size[0]) && a[1] + a[3] <= f64::from(size[1]));
+            for o in &all[i + 1..] {
+                let apart = a[0] + a[2] <= o[0] || o[0] + o[2] <= a[0] || a[1] + a[3] <= o[1] || o[1] + o[3] <= a[1];
+                assert!(apart, "{size:?}: {a:?} and {o:?}");
+            }
+        }
+    }
 }
 
 /// Every card of the catalogue has a name and a one-line effect of the port's own words.
@@ -175,4 +247,37 @@ fn the_banked_picks_line_counts_the_picks_after_this_one() {
     assert_eq!(words::gauntlet_picks(1), "");
     assert_eq!(words::gauntlet_picks(2), "1 more pick banked");
     assert_eq!(words::gauntlet_picks(3), "2 more picks banked");
+}
+
+#[test]
+fn every_name_the_ui_shows_has_its_word() {
+    use mvs_sim::modes::gauntlet::{Elite, Event, Theme};
+    for e in [
+        Event::ItemRain,
+        Event::BombRain,
+        Event::ProjectileParty,
+        Event::BlackHole,
+        Event::IceRink,
+        Event::Wind,
+        Event::RisingLava,
+        Event::LowGravity,
+        Event::Featherweight,
+        Event::Ghosts,
+        Event::Flood,
+    ] {
+        assert_ne!(words::gauntlet_event_name(e.key()), e.key(), "{}", e.key());
+    }
+    for e in Elite::ALL {
+        assert!(!words::gauntlet_tier_name(e.key()).is_empty(), "{}", e.key());
+    }
+    for t in [Theme::Horde, Theme::Swarm, Theme::GiantPair] {
+        assert_ne!(words::gauntlet_theme_name(t.key()), t.key(), "{}", t.key());
+    }
+    for k in ["reroll", "banish", "heal", "second_wind"] {
+        assert_ne!(words::gauntlet_stock_name(k), k);
+        assert!(!words::gauntlet_stock_effect(k).is_empty(), "{k}");
+    }
+    assert_eq!(words::gauntlet_floor(Rarity::Rare), "CHEST: Rare or better");
+    assert_eq!(words::gauntlet_level(2, 3), "Level 2 / 3");
+    assert_eq!(words::gauntlet_clock(125.9), "2:05");
 }

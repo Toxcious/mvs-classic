@@ -110,16 +110,22 @@ pub fn ko_cam_skip(button: Option<&str>) -> String {
 /// (Play of the match) The card's label.
 pub const PLAY_OF_THE_MATCH: &str = "PLAY OF THE MATCH";
 
-/// (Gauntlet) The scoreboard's counter: the wave of the run's waves, then the wave's ring-outs against its quota.
-pub fn gauntlet_counter(wave: u32, waves: u32, ring_outs: u32, quota: u32) -> String {
-    format!("WAVE {wave} / {waves}  RING-OUTS {ring_outs} / {quota}")
+/// (Gauntlet) The scoreboard's counter: the wave of the run's waves.
+pub fn gauntlet_counter(wave: u32, waves: u32) -> String {
+    format!("WAVE {wave}/{waves}")
 }
 
-/// (Gauntlet) The line under the clock: level, XP toward the next, gold, and the picks banked when there are some.
-pub fn gauntlet_line(level: u32, xp: u32, xp_next: u32, gold: u32, picks: u32) -> String {
-    let mut s = format!("LV {level}  XP {xp} / {xp_next}  GOLD {gold}");
-    if picks > 0 {
-        s.push_str(&format!("  PICKS {picks}"));
-    }
-    s
+/// (Gauntlet) The ring-outs of the wave's quota, beside the quota's pips.
+pub fn gauntlet_quota(ring_outs: u32, quota: u32) -> String {
+    format!("{ring_outs} / {quota}")
+}
+
+/// (Gauntlet) The level beside the XP bar.
+pub fn gauntlet_lv(level: u32) -> String {
+    format!("LV {level}")
+}
+
+/// (Gauntlet) The picks banked for the next intermission, beside the gold.
+pub fn gauntlet_banked(picks: u32) -> String {
+    if picks == 1 { "1 PICK".to_owned() } else { format!("{picks} PICKS") }
 }

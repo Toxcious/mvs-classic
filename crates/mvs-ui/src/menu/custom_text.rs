@@ -661,7 +661,6 @@ pub const GAUNTLET_HINT: &str = "Left / Right choose    Enter take    R reroll  
 pub const GAUNTLET_CURSED: &str = "CURSED";
 pub const GAUNTLET_EVOLUTION: &str = "EVOLUTION";
 pub const GAUNTLET_SHOP: &str = "SHOP";
-pub const GAUNTLET_SHOP_SOON: &str = "The shop opens in a later version";
 pub const GAUNTLET_CONTINUE: &str = "Continue";
 /// A button with the count it has left.
 pub fn gauntlet_button(label: &str, n: u32) -> String {
@@ -866,5 +865,253 @@ pub fn gauntlet_card_effect(key: &str) -> &'static str {
         "event_horizon" => "The gravity well bursts when it ends.",
         "army_of_me" => "Two partners, sharing Momentum.",
         _ => "",
+    }
+}
+
+// (Gauntlet) The run's second set of words: the card's frame (rarity, tag and evolution lines), the chest's floor,
+// the shop, the end page, the HUD's event card and the elites' names, each by the sim's word key (`Event::key`,
+// `Elite::key`, `Theme::key`, `EnemyTier::key`, `Stock::key`). The port's own: the build has none.
+pub const GAUNTLET_CHANGE: &str = "Change Fighter";
+pub const GAUNTLET_SOLD: &str = "SOLD";
+pub const GAUNTLET_GOLD: &str = "Gold";
+pub const GAUNTLET_NEW_BEST: &str = "New best";
+pub const GAUNTLET_VICTORY_BODY: &str = "Every wave cleared";
+pub const GAUNTLET_YOUR_BUILD: &str = "Your build";
+pub const GAUNTLET_NO_BUILD: &str = "No cards yet";
+pub const GAUNTLET_SHOP_HINT: &str = "Left / Right choose    Enter buy    C continue";
+pub const GAUNTLET_CARD_HINT: &str = "20 waves, build your fighter";
+pub const GAUNTLET_PICKER_TITLE: &str = "Gauntlet";
+pub const GAUNTLET_CHEST: &str = "CHEST";
+pub const GAUNTLET_EVENT: &str = "EVENT";
+pub const GAUNTLET_NOT_ENOUGH: &str = "Not enough gold";
+
+/// The title of a draft a chest or a shop opened: the lowest rarity it holds.
+pub fn gauntlet_floor(r: mvs_sim::modes::gauntlet::catalogue::Rarity) -> String {
+    format!("{}: {} or better", GAUNTLET_CHEST, gauntlet_rarity(r))
+}
+
+/// A rarity's name (the card's top line).
+pub fn gauntlet_rarity(r: mvs_sim::modes::gauntlet::catalogue::Rarity) -> &'static str {
+    use mvs_sim::modes::gauntlet::catalogue::Rarity;
+    match r {
+        Rarity::Common => "Common",
+        Rarity::Rare => "Rare",
+        Rarity::Epic => "Epic",
+        Rarity::Legendary => "Legendary",
+        Rarity::Cursed => "Cursed",
+        Rarity::Evolution => "Evolution",
+    }
+}
+
+/// A synergy tag's name.
+pub fn gauntlet_tag(t: mvs_sim::modes::gauntlet::catalogue::Tag) -> &'static str {
+    use mvs_sim::modes::gauntlet::catalogue::Tag;
+    match t {
+        Tag::Fire => "Fire",
+        Tag::Ice => "Ice",
+        Tag::Shock => "Shock",
+        Tag::Dodge => "Dodge",
+        Tag::Air => "Air",
+        Tag::Ground => "Ground",
+        Tag::Projectile => "Projectile",
+        Tag::RingOut => "Ring-out",
+        Tag::Gold => "Gold",
+        Tag::Ally => "Ally",
+        Tag::Cursed => "Cursed",
+    }
+}
+
+/// A card's tags as its tag line.
+pub fn gauntlet_tags(tags: &[mvs_sim::modes::gauntlet::catalogue::Tag]) -> String {
+    tags.iter().map(|&t| gauntlet_tag(t)).collect::<Vec<_>>().join("  ")
+}
+
+/// The hint on a card that is a part of an evolution: what it fuses with, and into what.
+pub fn gauntlet_evolves(with: &str, into: &str) -> String {
+    format!("Evolves with {with} into {into}")
+}
+
+/// An evolution card's line: the two cards it fuses.
+pub fn gauntlet_fuses(a: &str, b: &str) -> String {
+    format!("Fuses {a} + {b}")
+}
+
+/// A wave event's name by its key.
+pub fn gauntlet_event_name(key: &str) -> &str {
+    match key {
+        "item_rain" => "Item Rain",
+        "bomb_rain" => "Bomb Rain",
+        "projectile_party" => "Projectile Party",
+        "black_hole" => "Black Hole",
+        "ice_rink" => "Ice Rink",
+        "wind" => "Wind Gusts",
+        "rising_lava" => "Rising Lava",
+        "low_gravity" => "Low Gravity",
+        "featherweight" => "Featherweight",
+        "ghosts" => "Ghosts",
+        "flood" => "Flood",
+        k => k,
+    }
+}
+
+/// An elite's name (its mutator's) or a boss's, by the tier's key; empty for a plain enemy.
+pub fn gauntlet_tier_name(key: &str) -> &str {
+    match key {
+        "heavy_hitters" => "Heavy Hitters",
+        "shields_up" => "Shields Up",
+        "ice_charge" => "Ice Charge",
+        "freeze_touch" => "Freeze Touch",
+        "giant" => "Giant",
+        "ability_frenzy" => "Ability Frenzy",
+        "double_damage" => "Double Damage",
+        "boss" => "Boss",
+        _ => "",
+    }
+}
+
+/// A themed wave's title by its key.
+pub fn gauntlet_theme_name(key: &str) -> &str {
+    match key {
+        "horde" => "Horde",
+        "swarm" => "Swarm",
+        "giant_pair" => "Giant Pair",
+        k => k,
+    }
+}
+
+/// A shop slot's name by its stock's key (a card's or a relic's own name is its card key's: `gauntlet_card_name`).
+pub fn gauntlet_stock_name(key: &str) -> &str {
+    match key {
+        "reroll" => "Extra Reroll",
+        "banish" => "Extra Banish",
+        "heal" => "Heal",
+        "second_wind" => "Second Wind",
+        "relic" => "Relic",
+        "card" => "Card",
+        k => k,
+    }
+}
+
+/// A shop slot's effect line by its stock's key.
+pub fn gauntlet_stock_effect(key: &str) -> &'static str {
+    match key {
+        "reroll" => "One more reroll for the run's drafts.",
+        "banish" => "One more banish for the run's drafts.",
+        "heal" => "Takes damage off you.",
+        "second_wind" => "One extra life: a ring-out gives you back your stock once.",
+        _ => "",
+    }
+}
+
+/// A price in gold.
+pub fn gauntlet_price(gold: u32) -> String {
+    format!("{gold} gold")
+}
+
+/// The gold the player holds, on the shop.
+pub fn gauntlet_gold(gold: u32) -> String {
+    format!("{GAUNTLET_GOLD} {gold}")
+}
+
+/// A card's level in the build strip.
+pub fn gauntlet_pip(level: u8) -> String {
+    format!("L{level}")
+}
+
+/// The end page's line for a run that was won.
+pub fn gauntlet_won(waves: u32) -> String {
+    format!("{GAUNTLET_VICTORY_BODY}: {waves} waves")
+}
+
+/// The end page's stats, a (label, value) row each.
+pub fn gauntlet_end_rows(
+    time: &str,
+    s: &mvs_sim::modes::gauntlet::EndStats,
+    best_score: u32,
+) -> Vec<(&'static str, String)> {
+    let mut rows = vec![
+        ("Time", time.to_owned()),
+        ("Ring-outs", s.ring_outs.to_string()),
+        ("Best combo", s.best_combo.to_string()),
+        ("Damage dealt", s.damage_dealt.to_string()),
+    ];
+    if s.elites + s.bosses > 0 {
+        rows.push(("Elites / bosses", format!("{} / {}", s.elites, s.bosses)));
+    }
+    if s.no_hit_waves > 0 {
+        rows.push(("No-hit waves", s.no_hit_waves.to_string()));
+    }
+    if best_score > 0 {
+        rows.push(("Best score", best_score.to_string()));
+    }
+    rows
+}
+
+/// A run's clock as "m:ss".
+pub fn gauntlet_clock(seconds: f64) -> String {
+    let s = seconds.max(0.0) as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// The Waves tab's card line: the fighter's best score and wave.
+pub fn gauntlet_card_best(score: u32, wave: u32, who: &str) -> String {
+    format!("Best {score}, wave {wave} ({who})")
+}
+
+/// The next level's effect of a card: its effect line with each "a / b / c" run of values cut to the one at `level`
+/// (1-based, the last value past the run's end).
+pub fn gauntlet_level_effect(text: &str, level: u8) -> String {
+    let words: Vec<&str> = text.split(' ').collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let mut j = i;
+        while j + 2 < words.len() && words[j + 1] == "/" {
+            j += 2;
+        }
+        if j == i {
+            out.push(words[i].to_owned());
+            i += 1;
+            continue;
+        }
+        let n = (j - i) / 2 + 1;
+        let at = usize::from(level.max(1) - 1).min(n - 1);
+        let sign: String = words[i].chars().take_while(|c| !c.is_ascii_digit()).collect();
+        let last = words[j];
+        let core = last.trim_end_matches(['.', ',']);
+        let stop = &last[core.len()..];
+        let percent = core.ends_with('%');
+        let item = if at == n - 1 { core } else { words[i + 2 * at] };
+        let mut v = item.trim_start_matches(|c: char| !c.is_ascii_digit()).trim_end_matches('%').to_owned();
+        if percent {
+            v.push('%');
+        }
+        out.push(format!("{sign}{v}{stop}"));
+        i = j + 1;
+    }
+    out.join(" ")
+}
+
+#[cfg(test)]
+mod gauntlet_words_tests {
+    use super::gauntlet_level_effect as at;
+
+    #[test]
+    fn a_run_of_values_is_cut_to_the_level() {
+        let t = "Ground melee hits deal x1.05 / 1.1 / 1.15 damage.";
+        assert_eq!(at(t, 1), "Ground melee hits deal x1.05 damage.");
+        assert_eq!(at(t, 2), "Ground melee hits deal x1.1 damage.");
+        assert_eq!(at(t, 3), "Ground melee hits deal x1.15 damage.");
+        assert_eq!(at("Heal 10 / 20 / 30% of the damage you deal.", 2), "Heal 20% of the damage you deal.");
+        assert_eq!(at("Gold +20 / 40 / 60%.", 3), "Gold +60%.");
+        assert_eq!(at("Damage taken x0.94 / 0.88 / 0.82.", 3), "Damage taken x0.82.");
+        assert_eq!(at("A hit you take gives back 3 / 5 / 8 damage.", 1), "A hit you take gives back 3 damage.");
+        assert_eq!(at("Cooldowns x0.1 for 6 s after a ring-out.", 2), "Cooldowns x0.1 for 6 s after a ring-out.");
+        assert_eq!(
+            at("Armor for 1 s after a dodge, 3 s at level 2.", 1),
+            "Armor for 1 s after a dodge, 3 s at level 2."
+        );
+        // (a level past the run's end takes its last value)
+        assert_eq!(at("Run speed x1.05 / 1.1 / 1.15.", 9), "Run speed x1.15.");
     }
 }

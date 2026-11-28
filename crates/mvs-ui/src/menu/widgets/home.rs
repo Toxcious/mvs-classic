@@ -587,6 +587,10 @@ impl Controller for Homescreen {
                 // (the port's own) a Waves run's result page, once after the run
                 let (again, back) = (Handler { owner: me, id: H_WAVES_AGAIN }, Handler { owner: me, id: H_WAVES_BACK });
                 crate::menu::waves::show_result(cx, again, back);
+                // (the port's own) the Gauntlet's end page asked for another fighter: its pick opens at once
+                if crate::menu::waves::take_change(cx) {
+                    crate::menu::waves::open_gauntlet_pick(cx);
+                }
             }
             D_TRAINING => {
                 Manager::dismiss_all_modals(cx);

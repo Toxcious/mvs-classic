@@ -1185,8 +1185,13 @@ impl MenuHost {
             Some(mvs_sim::setup::MatchMode::Waves { variant, .. }) => Some(*variant),
             _ => None,
         };
+        let gauntlet = matches!(&m.setup.mode, Some(mvs_sim::setup::MatchMode::Gauntlet { .. }));
         let kind = if m.humans.is_some() {
             MatchKind::LocalPlay
+        } else if gauntlet {
+            // (the port's own) a Gauntlet run: its cast was drawn from the seed the pick kept
+            seed = session.waves.seed.take().unwrap_or(seed);
+            MatchKind::Gauntlet
         } else if let Some(variant) = waves {
             seed = session.waves.seed.take().unwrap_or(seed);
             MatchKind::Waves { variant }

@@ -34,6 +34,12 @@ pub struct WavesState {
     /// The seed the run's cast was drawn from, taken by the program for the match (`MatchStart`'s seed), so the
     /// World's draws and the loaded cast agree.
     pub seed: Option<i32>,
+    /// (the Gauntlet) The run being chosen or started is a Gauntlet run (its card, `gauntlet_pick`), not a Waves
+    /// variant's: `variant` is not read for it.
+    pub gauntlet: bool,
+    /// (the Gauntlet) The end page's Change Fighter asked for the fighter pick again: the main menu's home opens it
+    /// once its screen is ready (`take_change`).
+    pub change: bool,
 }
 
 /// The player's pick for a run, as the pre-match screen locked it.
@@ -78,6 +84,17 @@ pub fn best_of(r: &WavesRecord, variant: WavesVariant) -> Option<f64> {
         WavesVariant::Endless => (r.endless_best > 0).then(|| f64::from(r.endless_best)),
         WavesVariant::RingOuts100 => r.ring_outs_100_ticks.map(seconds),
     }
+}
+
+/// (the Gauntlet) The best score of every fighter (the Waves tab's card line): the score, the furthest wave of that
+/// fighter's record and its character key.
+pub fn best_gauntlet(stats: &mut StatsFile) -> Option<(u32, u32, String)> {
+    let g = stats.gauntlet();
+    g.fighters
+        .iter()
+        .filter(|(_, r)| r.best_score > 0)
+        .max_by_key(|(_, r)| r.best_score)
+        .map(|(k, r)| (r.best_score, r.best_wave, k.clone()))
 }
 
 /// The best of every fighter for `variant` (the Waves cards' line): the best value and its character key.
@@ -222,11 +239,68 @@ pub fn waves_match(
     LobbyMatch { setup, me: 0, usernames: vec![src.username.to_string()], map, humans: None, lobby: None }
 }
 
+/// (the Gauntlet) A run's match: `mvs_sim::modes::gauntlet::setup` with the local player as `waves_match` makes it,
+/// on `map`.
+pub fn gauntlet_match(pick: &WavesPick, map: Option<String>, cast: Vec<String>, src: &WavesSource<'_>) -> LobbyMatch {
+    let skin = Some(picked_skin(src.fighters.get(&pick.character), &pick.skin)).filter(|s| !s.is_empty());
+    let player = MatchPlayer {
+        character: Some(pick.character.clone()).filter(|c| !c.is_empty()),
+        skin,
+        perks: perk_list(&pick.perks),
+        ..MatchPlayer::default()
+    };
+    let mut setup = mvs_sim::modes::gauntlet::setup(player, cast);
+    let drawable = |c: &str| src.fighters.contains_key(c);
+    ported_setup(&mut setup, &drawable);
+    let (ring_out, banner) = (local_ring_out(src.hydra), local_banner(src.hydra));
+    with_local_loadout(
+        &mut setup,
+        src.hydra,
+        src.roster,
+        &mut |_, _| ring_out.clone(),
+        &mut |_, _| banner.clone(),
+        &mut |_, _| Some(crate::menu::prefs::sim_input_prefs(src.input, 0)),
+    );
+    LobbyMatch { setup, me: 0, usernames: vec![src.username.to_string()], map, humans: None, lobby: None }
+}
+
+/// The menu map the Gauntlet plays on (`mvs_sim::modes::gauntlet::STAGE`'s: Sky Arena, no platforms).
+pub const GAUNTLET_MAP: &str = "map_m011_largenoplat";
+
+/// The Gauntlet's fighter pick: the run's pre-match screen with the player alone on the Gauntlet's map; its end makes
+/// the run's match (`start_from_picks`). The caller closes what is open.
+pub fn open_gauntlet_pick(cx: &mut Cx<'_>) {
+    let w = &mut cx.view.session.waves;
+    w.gauntlet = true;
+    w.stage = Some(GAUNTLET_MAP.to_owned());
+    w.choosing = true;
+    let level = cx.view.map(GAUNTLET_MAP).map(|m| m.data.level).unwrap_or_default();
+    let setup = gauntlet_pre_match_setup(&cx.prefs.profile.name, Some(GAUNTLET_MAP.to_owned()), level);
+    crate::menu::lobby::with_carry(|c| {
+        c.pre_match = Some(Box::new(crate::menu::screens::pre_match::setup::PreMatchStart { setup, lobby: None }));
+    });
+    Manager::open_level_now(cx, "PreMatch", "Lobby");
+}
+
+/// The pre-match screen's set-up for a Gauntlet run (`pre_match_setup` with the mode's own title).
+pub fn gauntlet_pre_match_setup(username: &str, map: Option<String>, level: String) -> PreMatchSetup {
+    let mut s = pre_match_setup(username, WavesVariant::Endless, map, level);
+    s.solo = Some(SoloMode { title: crate::menu::custom_text::GAUNTLET_PICKER_TITLE.to_owned() });
+    s
+}
+
+/// Whether the end page's Change Fighter was asked for (taken: once).
+pub fn take_change(cx: &mut Cx<'_>) -> bool {
+    std::mem::take(&mut cx.view.session.waves.change)
+}
+
 /// A run of the session's variant, stage and pick: a new seed (kept for the program, `WavesState::seed`), the
 /// cast drawn from it over the fighters the port can draw, and its match. None: no variant or pick yet.
 pub fn start_run(cx: &mut Cx<'_>) -> Option<LobbyMatch> {
     let w = &cx.view.session.waves;
-    let (variant, pick, map) = (w.variant?, w.pick.clone()?, w.stage.clone());
+    let gauntlet = w.gauntlet;
+    let (variant, pick, map) =
+        (if gauntlet { WavesVariant::Endless } else { w.variant? }, w.pick.clone()?, w.stage.clone());
     // (the clock's time mixed in: the menus' random numbers start from one seed in every session)
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     #[allow(clippy::cast_possible_truncation)] // (the clock's low bits)
@@ -240,6 +314,9 @@ pub fn start_run(cx: &mut Cx<'_>) -> Option<LobbyMatch> {
         fighters: cx.view.fighters(),
         username: &cx.prefs.profile.name,
     };
+    if gauntlet {
+        return Some(gauntlet_match(&pick, map, cast, &src));
+    }
     Some(waves_match(variant, &pick, map, cast, &src))
 }
 

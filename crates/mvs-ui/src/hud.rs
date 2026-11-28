@@ -2247,22 +2247,22 @@ impl Hud {
             self.scoreboard.waves(&counter, &custom_text::waves_clock(r.seconds, r.target.is_some()));
         }
         if self.setup.mode == MODE_GAUNTLET
-            && let Some(g) = self.gauntlet
+            && let Some(g) = &self.gauntlet
         {
-            self.scoreboard.waves(&gauntlet::counter(&g), &custom_text::waves_clock(g.seconds, false));
+            self.scoreboard.waves(&gauntlet::counter(g), &custom_text::waves_clock(g.seconds, false));
         }
         self.scoreboard.tick(&self.res, now, real, f.round_time_remaining, &mut self.sounds);
         if self.scoreboard.draw(fonts, out, size[0], size[1], dpi) {
             self.drawn.push(Part::Scoreboard);
         }
-        // (the port's own) the Gauntlet's line of level, XP and gold, under the clock just painted
+        // (the port's own) the Gauntlet's wave bar, event card, XP bar and build strip, under the clock just painted
         if self.setup.mode == MODE_GAUNTLET
             && let Some(g) = &self.gauntlet
         {
             let at = self.scoreboard.clock_place().map(|p| p.0);
             let style = self.clock_style();
             let layer = i32::try_from(out.elements.len()).unwrap_or(i32::MAX);
-            gauntlet::draw_line(g, at, f.size, layer, &style, fonts, out);
+            gauntlet::draw(g, at, f.size, layer, &style, fonts, out);
         }
         // (the port's own) the Chaos Wheel's card, under the clock just painted
         if let Some(c) = &mut self.wheel_card {

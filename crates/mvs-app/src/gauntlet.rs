@@ -1,15 +1,17 @@
-//! (the port's own) A Gauntlet run's program side: its match from the command line, its HUD set-up and counter, and
-//! the screens held over the World: the draft, the shop's stand-in and the end text. While one is up the match loop
+//! (the port's own) A Gauntlet run's program side: its match from the command line, its HUD set-up and counter, its
+//! record at the run's end, and the screens held over the World: the draft, the shop and the end page. While one is
+//! up the match loop
 //! steps no tick (as the pause menu does), reads the player's choice here and sends it through `gauntlet::choose`,
 //! recorded as `TickEvent::Gauntlet` so a replay makes the same choice before the same tick's step.
 //!
 //! Deviation: the held World plays no pause mix (the pause menu posts the SFX buses muted and the voices paused): what
 //! sounds goes on as it was, and the sim's sounds stop with its ticks. The build has no such mode.
 
+use mvs_settings::stats::StatsFile;
 use mvs_sim::World;
 use mvs_sim::modes::gauntlet::{self, GauntletStatus, Phase};
 use mvs_sim::setup::{MatchMode, MatchPlayer};
-use mvs_ui::hud::gauntlet::GauntletHud;
+use mvs_ui::hud::gauntlet::{EnemyHud, GauntletHud};
 use mvs_ui::hud::replay_bar::BarStyle;
 use mvs_ui::hud::{HudPlayer, HudSetup, MODE_GAUNTLET};
 use mvs_ui::menu::gauntlet::{Draft, End, EndAsk, EndView, Shop};
@@ -108,9 +110,26 @@ fn first_enemy(world: &World) -> Option<String> {
     world.setup.mode.as_ref().and_then(|m| m.cast().first().cloned())
 }
 
-/// The HUD's counter of a run's status.
-pub fn hud_of(s: &GauntletStatus) -> GauntletHud {
+/// A fighter's name as the HUD lists it: its character's key, capitalised.
+fn fighter_name(world: &World, f: mvs_sim::fighter::FighterId) -> String {
+    let Some(fighter) = world.fighters.get(f) else { return String::new() };
+    let key = world.names.str(fighter.ch);
+    let mut c = key.chars();
+    c.next().map(|h| h.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// The HUD's view of a run's status: the counter, the XP bar, the build, the event and the tiers on the stage.
+pub fn hud_of(s: &GauntletStatus, world: &World) -> GauntletHud {
     GauntletHud {
+        build: s.build.clone(),
+        relics: s.relics.clone(),
+        event: s.event,
+        theme: s.theme,
+        enemies: s
+            .enemies
+            .iter()
+            .map(|e| EnemyHud { tier: e.tier.key(), name: fighter_name(world, e.fighter) })
+            .collect(),
         wave: s.wave,
         waves: s.waves,
         rung_out: s.rung_out,
@@ -159,6 +178,39 @@ pub enum Step {
     Back,
     /// Another run.
     Again,
+    /// Back to the main menu, which opens the Gauntlet's fighter pick.
+    Change,
+}
+
+/// What a run's end wrote to the player's record, for the end page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Outcome {
+    /// The run's score beat the fighter's best (and was saved).
+    pub new_best: bool,
+    /// The fighter's best score after the run.
+    pub best_score: u32,
+}
+
+/// A run's end, written to the fighter's record: a run counted, the furthest wave, a clear and its fastest time, and
+/// the score with its build when it beats the best. A save that fails keeps the record in memory
+/// (`StatsFile::set_gauntlet`).
+pub fn record(stats: &mut StatsFile, character: &str, s: &GauntletStatus) -> Outcome {
+    let mut g = stats.gauntlet();
+    let r = g.fighters.entry(character.to_owned()).or_default();
+    r.runs = r.runs.saturating_add(1);
+    r.best_wave = r.best_wave.max(s.wave);
+    if s.phase == Phase::Won {
+        r.clears = r.clears.saturating_add(1);
+        r.fastest_clear_ticks = Some(r.fastest_clear_ticks.map_or(s.ticks, |t| t.min(s.ticks)));
+    }
+    let new_best = s.score > r.best_score;
+    if new_best {
+        r.best_score = s.score;
+        r.best_build = s.build.iter().map(|&(id, level)| (id.0, level)).collect();
+    }
+    let out = Outcome { new_best, best_score: r.best_score };
+    stats.set_gauntlet(g);
+    out
 }
 
 /// The screens' input state, made with the match.
@@ -169,6 +221,8 @@ pub struct Host {
     end: End,
     /// The screen shown last frame: a new one starts with fresh input state.
     shown: Option<Screen>,
+    /// What the run's record took at the end (None: not written yet).
+    pub outcome: Option<Outcome>,
 }
 
 impl Host {
@@ -214,14 +268,15 @@ impl Host {
                 Step::Stay
             }
             Screen::Shop => {
-                if self.shop.frame(input, size) {
-                    send(gauntlet::Choice::Continue);
+                for c in self.shop.frame(input, status.shop.as_ref(), size) {
+                    send(c);
                 }
                 Step::Stay
             }
             Screen::End => match self.end.frame(input, size) {
                 Some(EndAsk::Back) => Step::Back,
                 Some(EndAsk::Again) => Step::Again,
+                Some(EndAsk::Change) => Step::Change,
                 None => Step::Stay,
             },
             Screen::None => Step::Stay,
@@ -246,9 +301,20 @@ impl Host {
                     self.draft.draw(size, layer, view, status.picks, style, fonts, list);
                 }
             }
-            Screen::Shop => self.shop.draw(size, layer, style, fonts, list),
+            Screen::Shop => self.shop.draw(size, layer, status.shop.as_ref(), status.gold, style, fonts, list),
             Screen::End => {
-                let v = EndView { won: status.phase == Phase::Won, wave: status.wave, score: status.score };
+                let o = self.outcome.unwrap_or_default();
+                let v = EndView {
+                    won: status.phase == Phase::Won,
+                    wave: status.wave,
+                    waves: status.waves,
+                    score: status.score,
+                    seconds: f64::from(status.ticks) / TICKS_PER_SECOND,
+                    stats: status.stats,
+                    build: status.build.clone(),
+                    new_best: o.new_best,
+                    best_score: o.best_score,
+                };
                 self.end.draw(size, layer, &v, style, fonts, list);
             }
             Screen::None => {}
@@ -343,13 +409,26 @@ mod tests {
         assert_eq!(sent, [Choice::Continue]);
         let over = status(Phase::Fell, None, 900);
         let mut none = |_| true;
-        assert_eq!(h.frame(Screen::End, &[key("Enter")], &over, [1920, 1080], &mut none), Step::Back);
-        assert_eq!(h.frame(Screen::End, &[key("Right"), key("Enter")], &over, [1920, 1080], &mut none), Step::Again);
+        assert_eq!(h.frame(Screen::End, &[key("Enter")], &over, [1920, 1080], &mut none), Step::Again);
+        assert_eq!(h.frame(Screen::End, &[key("Right"), key("Enter")], &over, [1920, 1080], &mut none), Step::Change);
+        let two = [key("Right"), key("Right"), key("Enter")];
+        assert_eq!(h.frame(Screen::End, &two, &over, [1920, 1080], &mut none), Step::Back);
     }
 
     #[test]
     fn the_hud_counter_reads_the_status() {
-        let h = hud_of(&status(Phase::Fight, None, 600));
+        let s = status(Phase::Fight, None, 600);
+        let h = GauntletHud {
+            wave: s.wave,
+            waves: s.waves,
+            rung_out: s.rung_out,
+            quota: s.quota,
+            level: s.level,
+            gold: s.gold,
+            picks: s.picks,
+            seconds: f64::from(s.ticks) / TICKS_PER_SECOND,
+            ..GauntletHud::default()
+        };
         assert_eq!((h.wave, h.waves, h.rung_out, h.quota, h.level, h.gold, h.picks), (4, 10, 3, 7, 3, 20, 2));
         assert!((h.seconds - 10.0).abs() < 1e-9);
     }

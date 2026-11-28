@@ -332,8 +332,12 @@ impl GameModeCard {
             return;
         }
         // (the port's own) the Waves cards: the variant, and a line of the record the tab sets (`waves_lines`)
-        if o == WAVES_100_CARD || o == WAVES_ENDLESS_CARD {
-            let t = if o == WAVES_100_CARD { custom_text::WAVES_100 } else { custom_text::WAVES_ENDLESS };
+        if o == WAVES_100_CARD || o == WAVES_ENDLESS_CARD || o == GAUNTLET_CARD {
+            let t = match o.as_str() {
+                WAVES_100_CARD => custom_text::WAVES_100,
+                WAVES_ENDLESS_CARD => custom_text::WAVES_ENDLESS,
+                _ => custom_text::GAUNTLET_PICKER_TITLE,
+            };
             wd(cx, mode).text = t.to_string();
             return;
         }
@@ -748,9 +752,11 @@ const WAVES_TAB: &str = "waves";
 pub const WAVES_INSTRUCTIONS: &str = "Waves";
 const WAVES_100_CARD: &str = "Waves100";
 const WAVES_ENDLESS_CARD: &str = "WavesEndless";
-const WAVES_ROW: [&str; 2] = [WAVES_100_CARD, WAVES_ENDLESS_CARD];
+/// (the Gauntlet) The Waves tab's third card: a run of waves and picked cards (`menu/waves.rs`).
+const GAUNTLET_CARD: &str = "Gauntlet";
+const WAVES_ROW: [&str; 3] = [WAVES_100_CARD, WAVES_ENDLESS_CARD, GAUNTLET_CARD];
 /// The Arcade card each Waves card copies (its character art and size).
-const WAVES_FROM: [&str; 2] = ["ArcadeEasy", "ArcadeNormal"];
+const WAVES_FROM: [&str; 3] = ["ArcadeEasy", "ArcadeNormal", "ArcadeHard"];
 
 /// A Waves card's variant by its ModeOverride (lowercase, as GameModeSelected reads it).
 fn waves_variant(o: &str) -> Option<WavesVariant> {
@@ -760,7 +766,7 @@ fn waves_variant(o: &str) -> Option<WavesVariant> {
         _ => None,
     }
 }
-const ALL_CARDS: [&str; 19] = [
+const ALL_CARDS: [&str; 20] = [
     "2v2",
     "FFA",
     "1v1",
@@ -780,6 +786,7 @@ const ALL_CARDS: [&str; 19] = [
     EXPERT_CARD,
     WAVES_100_CARD,
     WAVES_ENDLESS_CARD,
+    GAUNTLET_CARD,
 ];
 const ONLINE_CARDS: [&str; 5] = ["2v2", "FFA", "1v1", "CoopVsAI", "Casual"];
 /// GetCardsForMode: normal, bots, ranked.
@@ -877,7 +884,7 @@ const RANKED_LEVEL_MET: bool = false;
 /// (ToggleDisable(false): greyed, its "COMING SOON!" Disabled Text) and takes no input. The online tab runs the
 /// Normal 1v1, 2v2, FFA and Chaos (the Casual card) queues only (BOTS has no queue in the port); of the tutorials, the
 /// Beginner Tutorial and the Advanced Tutorials (Tutorial_chars, the character tutorials, stays off).
-const PORTED_CARDS: [&str; 15] = [
+const PORTED_CARDS: [&str; 16] = [
     "1v1",
     "2v2",
     "FFA",
@@ -893,6 +900,7 @@ const PORTED_CARDS: [&str; 15] = [
     EXPERT_CARD,
     WAVES_100_CARD,
     WAVES_ENDLESS_CARD,
+    GAUNTLET_CARD,
 ];
 /// @778-1077 / @1248-1457: the cards a full party (GetIsPartyFull) cannot queue. Deviation (the user's call): FFA,
 /// the build's third, stays a party's.
@@ -1147,8 +1155,8 @@ impl MatchOptions {
             x.offsets = h.offsets;
             x.align = h.align;
             x.auto_size = h.auto_size;
-            #[allow(clippy::cast_precision_loss)] // (two cards)
-            let at = (i as f64 - 0.5) * ARCADE_GAP;
+            #[allow(clippy::cast_precision_loss)] // (three cards)
+            let at = (i as f64 - (WAVES_ROW.len() - 1) as f64 / 2.0) * ARCADE_GAP;
             x.offsets.l = at;
             x.vis = Vis::Collapsed;
             MenuView::add_child(cx, row, w, None);
@@ -1196,12 +1204,32 @@ impl MatchOptions {
                 wd(cx, sub).text = line;
             });
         }
+        // (the Gauntlet's: the best score of every fighter and the wave it reached)
+        let best = crate::menu::waves::best_gauntlet(&mut cx.view.session.stats);
+        let line = match best {
+            Some((score, wave, key)) => {
+                let who = cx
+                    .view
+                    .roster()
+                    .iter()
+                    .find(|r| r.fighter.as_deref() == Some(key.as_str()))
+                    .map_or(key.clone(), |r| r.display_name.clone());
+                custom_text::gauntlet_card_best(score, wave, &who)
+            }
+            None => custom_text::GAUNTLET_CARD_HINT.to_string(),
+        };
+        Self::with_card(cx, GAUNTLET_CARD, |c, cx| {
+            c.set_arcade_subtitle(cx, true);
+            let sub = find(cx, "SubtitleText");
+            wd(cx, sub).text = line;
+        });
     }
 
     /// (the port's own) A Waves card (`menu/waves.rs`): the variant to the session, then the Lab's map selector over
     /// this modal, one map picked from every stage the port has, the Training Rooms first (`waves_maps`).
     fn waves_selected(&mut self, cx: &mut Cx<'_>, variant: WavesVariant) {
         cx.view.session.waves.variant = Some(variant);
+        cx.view.session.waves.gauntlet = false;
         let maps = waves_maps(cx.view);
         let selected: Vec<String> = cx.view.session.waves.stage.iter().cloned().collect();
         let spec = StageSpec {
@@ -1214,6 +1242,13 @@ impl MatchOptions {
         let me = cx.w;
         let Some(w) = stage_select::open(cx, spec) else { return };
         cx.visit::<StageSelect, _>(w, |s, _| s.picked_event.add(Handler { owner: me, id: M_WAVES_MAP }));
+    }
+
+    /// (the port's own) The Gauntlet card: no map to pick (the run has its own), straight to the pre-match screen's
+    /// fighter pick (`menu/waves.rs`).
+    fn gauntlet_selected(&mut self, cx: &mut Cx<'_>) {
+        self.request_dismiss_self(cx);
+        crate::menu::waves::open_gauntlet_pick(cx);
     }
 
     /// (the port's own) The Waves map picked: the run's pre-match screen with the player alone, as the arcade's
@@ -1782,6 +1817,8 @@ impl MatchOptions {
             self.arcade_selected(cx, d);
         } else if let Some(v) = waves_variant(&o) {
             self.waves_selected(cx, v);
+        } else if o == "gauntlet" {
+            self.gauntlet_selected(cx);
         } else if o == "local" {
             show_modal_generic(cx, false, "UI_LocalPlay", "localPlay", "");
             self.request_dismiss_self(cx);
