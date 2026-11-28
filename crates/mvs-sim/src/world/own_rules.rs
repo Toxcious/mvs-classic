@@ -671,6 +671,10 @@ fn geysers(w: &mut World) {
             if crate::fighter::in_hitstun(w, f) || crate::fighter::body::no_collision(w, f) {
                 continue;
             }
+            // (held: carried, thrown or with no move, as the Flood's lift skips it)
+            if fr.moves.move_none || crate::fighter::moves::is_flying(w, f) {
+                continue;
+            }
             let (half, rad) = (crate::fighter::body::cap_half(w, f), crate::fighter::body::cap_radius(w, f));
             let b = &w.fighter(f).body;
             if b.x + rad < l || b.x - rad > r || b.y - half > top || b.y + half < bottom {
@@ -789,7 +793,7 @@ fn rip(w: &mut World) {
 #[allow(clippy::cast_precision_loss)]
 pub fn drift_offset(w: &World, d: &mvs_data::stage::PlatformDrift, cx: Real, top: Real) -> (Real, Real) {
     use crate::math::{max, min, narrow};
-    let dy = water_at(w, 0.0).map_or(0.0, |wa| wa.level + narrow(d.freeboard) - top);
+    let dy = sea_at(w, 0.0).map_or(0.0, |wa| wa.level + narrow(d.freeboard) - top);
     let held = !w.setup.allow_hazards || (w.setup.flow && !w.flow.match_started);
     let start = if w.setup.flow { w.flow.match_start_tick } else { 0 };
     let t = if held { 0 } else { (w.flow.tick - start).max(0) };
