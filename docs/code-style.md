@@ -56,7 +56,9 @@ what they do.
 
 - A label names the thing: "All mods", "Open mods folder". No line under a control that repeats what the control
   shows or does: a switch's state is the switch, so no "On" / "Off" caption and no "Turn this off to ..." text.
-- A hint or description only where a player would otherwise get it wrong or lose something: what cannot be undone,
-  a rule that is not visible (which mod wins over which), why something failed and what to do about it. One short
-  sentence, no second one that explains the first.
-- No status text that a control beside it already shows.
+- An instruction where a player has a step to take, in its simplest form: "Press Apply now to use your changes".
+  Name the control by its label; no "or ..." that leaves the reader guessing what it refers to.
+- A hint where a player would otherwise get it wrong or lose something: what cannot be undone, a rule that is not
+  visible (which mod wins over which), why something failed and what to do about it.
+- One short sentence each, no second one that explains the first, and no status text that a control beside it
+  already shows.
