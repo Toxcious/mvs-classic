@@ -1,5 +1,5 @@
-//! The beta's paks as the import reads them: UE 4.26 pak v11 (zlib only, the index AES-256-ECB), several paks merged
-//! in priority order, paths looked up without regard to case as UE does.
+//! The beta's paks as the import reads them: UE 4.26 pak v11 (zlib only, the index AES-256-ECB), and the older versions
+//! (3 to 10) a mod pak may be in, several paks merged in priority order, paths looked up without regard to case as UE does.
 //!
 //! Layout (each point checked against the build's paks by the tests):
 //! - Footer, the last 221 bytes: key guid (16), encrypted-index flag (u8), magic 0x5A6F12E1, version (11), index
@@ -9,10 +9,13 @@
 //!   encoded entries and the entries too large to encode.
 //! - An entry's data starts with a copy of its FPakEntry record; compression blocks are offsets relative to the
 //!   entry's offset, each block zlib, aligned to 16 bytes when the entry is encrypted.
+//! - A pak before v10 (a mod's) has a footer of another size (see `index.rs` `FOOTERS`) and one index: mount point,
+//!   count, then per entry its path and full record; its compression blocks are absolute in the file before v5.
 //!
 //! [`PakSet`] reads from any number of threads at once (`&self`, positioned reads).
 
 mod index;
+pub mod mods;
 pub mod paths;
 pub mod setup;
 
@@ -28,7 +31,7 @@ use aes::cipher::KeyInit;
 use flate2::{Decompress, FlushDecompress, Status};
 use sha1::{Digest, Sha1};
 
-use index::{align16, header_size, read_at};
+use index::{align16, check_record, header_size, read_at};
 pub use paths::BuildPaths;
 
 #[derive(Debug, thiserror::Error)]
@@ -80,6 +83,7 @@ pub struct PakEntry {
 /// One mounted pak: its file handles (positioned reads) and its index's records.
 struct Pak {
     name: String,
+    size: u64,
     /// One handle per core: Windows serializes the reads of one handle opened for synchronous I/O, so threads that
     /// share one wait on each other; each thread reads through the handle of its slot ([`thread_slot`]).
     handles: Vec<File>,
@@ -201,6 +205,7 @@ impl PakSet {
         for path in files {
             let io = |e| PakError::Io(path.clone(), e);
             let file = File::open(path).map_err(io)?;
+            let file_size = file.metadata().map_err(io)?.len();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             if let Some(&want) = sizes.get(&name.to_lowercase()) {
                 let size = file.metadata().map_err(io)?.len();
@@ -215,6 +220,7 @@ impl PakSet {
             }
             paks.push(Pak {
                 name,
+                size: file_size,
                 handles,
                 methods: raw.methods.clone(),
                 encoded: Vec::new(),
@@ -390,6 +396,7 @@ impl PakSet {
         let pak = &self.paks[e.pak];
         let rec =
             index::entry_at(&pak.encoded, &pak.records, &pak.record_at, self.locs[i]).map_err(|w| self.bad(i, w))?;
+        check_record(&rec, pak.size).map_err(|w| self.bad(i, w))?;
         if rec.method != 0 {
             let m = pak.methods.get(rec.method as usize - 1);
             if !m.is_some_and(|m| m.eq_ignore_ascii_case("zlib")) {
