@@ -243,6 +243,22 @@
       "platform": "RockShelf"
     },
     {
+      "instance": "M011_Rubble_B_05_26",
+      "name": "RaftDeck",
+      "loc": [
+        0,
+        -1770,
+        -641
+      ],
+      "scale": [
+        1,
+        1,
+        0.3
+      ],
+      "light": "baked",
+      "platform": "Raft"
+    },
+    {
       "instance": "M011_Rubble_B_03_20",
       "name": "ReefRockA",
       "loc": [
@@ -417,6 +433,26 @@
           350,
           10
         ]
+      }
+    },
+    {
+      "name": "Raft",
+      "box": {
+        "center": [
+          0,
+          -1770,
+          -615
+        ],
+        "halfExtent": [
+          150,
+          150,
+          10
+        ]
+      },
+      "drift": {
+        "to": -2130,
+        "period": 26,
+        "freeboard": 15
       }
     }
   ],
@@ -813,6 +849,11 @@
     "low": -620,
     "high": -100,
     "period": 40,
-    "style": "tropical"
+    "style": "tropical",
+    "vents": [
+      1950,
+      3800,
+      -3950
+    ]
   }
 }

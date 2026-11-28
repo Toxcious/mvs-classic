@@ -368,6 +368,8 @@ pub enum StageOwn {
     Batcave(crate::stages::batcave::BatcaveOwn),
     ThroneRoom(crate::stages::throne_room::ThroneRoomOwn),
     Court(crate::stages::the_court::CourtOwn),
+    /// (the port's own) A custom stage's sea with geysers.
+    Sea(crate::world::own_rules::SeaOwn),
 }
 
 /// `StageRun`: the stage's sim state.
@@ -612,7 +614,10 @@ pub fn make_stage_run(w: &mut World) {
         warn_text(w, &format!("stage not entered: {} (sim/stages: no stage sim)", sd.name));
     }
     let placed_n = sd.placed.as_ref().map_or(0, Vec::len);
-    let moving = sd.platforms.as_ref().is_some_and(|p| p.iter().any(|p| p.moving.is_some() || p.rise.is_some()));
+    let moving = sd
+        .platforms
+        .as_ref()
+        .is_some_and(|p| p.iter().any(|p| p.moving.is_some() || p.rise.is_some() || p.drift.is_some()));
     let hooked = h.is_some_and(|h| {
         h.create.is_some()
             || h.tickers.is_some()
@@ -991,14 +996,15 @@ fn make_solid(d: &StageSolidData) -> StageSolid {
 /// `makeMovingPlatforms` (`make_stage_run`, at the load: `IDLE`): their state, and BasePlatformBP BeginPlay @656 ->
 /// @15: with Moving (authority; every peer here), Delay(2.0) @196, whose link @251 is Move Platform(ActorLocation,
 /// CurrentCurve) (`platform_delayed`). No match-start or player gate precedes it. A layout's rising platform
-/// (the port's own) takes the same state and no Delay: it rises from the first step (`rise`).
+/// (the port's own) takes the same state and no Delay: it rises from the first step (`rise`). So does a drifting one
+/// (the port's own raft), placed on the sea at once (`drift`).
 fn make_moving_platforms(w: &mut World) {
     let data = std::sync::Arc::clone(&w.data);
     for (i, d) in data.stage.platforms.iter().flatten().enumerate() {
-        let delayed = match (&d.moving, &d.rise) {
-            (Some(_), _) => true,
-            (None, Some(_)) => false,
-            (None, None) => continue,
+        let delayed = match (&d.moving, &d.rise, &d.drift) {
+            (Some(_), _, _) => true,
+            (None, Some(_), _) | (None, None, Some(_)) => false,
+            (None, None, None) => continue,
         };
         if d.moving.as_ref().is_some_and(|mv| mv.curves.is_empty()) {
             warn_text(w, &format!("moving platform with no PlatformCurves: {}", d.name));
@@ -1021,7 +1027,14 @@ fn make_moving_platforms(w: &mut World) {
             last_move_z: 0.0,
             m: StageMoved { owner, ev: -1, ..StageMoved::default() },
         };
+        let (cx, t0) = (r.cx, r.t0);
         run_mut(w).platforms.push(r);
+        if let Some(dr) = &d.drift {
+            let (dx, dy) = crate::world::own_rules::drift_offset(w, dr, cx, t0);
+            let p = run_mut(w).platforms.last_mut().expect("the platform just made");
+            (p.m.dx, p.m.dy) = (dx, dy);
+            place_platform(w, idx(i));
+        }
         if delayed {
             stage_delay(w, owner, DELAY_NODE, 2.0, DELAY_LINK);
         }
@@ -1168,10 +1181,14 @@ fn stage_moves(w: &mut World, h: Option<StageEntry>) {
         }
     }
     for k in 0..r.platforms.len() {
+        let p = &run(w).platforms[k];
+        let d = data.stage.platforms.as_ref().and_then(|d| d.get(p.index as usize));
+        let to = d.and_then(|d| d.drift.as_ref()).map(|dr| crate::world::own_rules::drift_offset(w, dr, p.cx, p.t0));
         let p = &mut run_mut(w).platforms[k];
-        let rising = data.stage.platforms.as_ref().and_then(|d| d.get(p.index as usize)).and_then(|d| d.rise.as_ref());
-        if let Some(rs) = rising {
+        if let Some(rs) = d.and_then(|d| d.rise.as_ref()) {
             rise(p, rs, dt);
+        } else if let Some((dx, dy)) = to {
+            drift(p, dx, dy, dt);
         } else if update(&mut p.m, dt) {
             links.push((p.m.owner, p.m.ev));
         }
@@ -1213,6 +1230,20 @@ fn rise(p: &mut PlatformRun, rs: &mvs_data::stage::PlatformRise, dt: Real) {
     }
     o.mx = 0.0;
     o.my = step;
+}
+
+/// `drift`: a layout's drifting platform's pass (the port's own raft): to its place this tick (`dx`, `dy`, off
+/// `own_rules::drift_offset`), the pass's move the step there, as a rise's. Its LastMove.Z, which the one-way gate
+/// takes off the top, is the step's rise.
+fn drift(p: &mut PlatformRun, dx: Real, dy: Real, dt: Real) {
+    let o = &mut p.m;
+    o.vx = o.mx / dt;
+    o.vy = o.my / dt;
+    o.mx = dx - o.dx;
+    o.my = dy - o.dy;
+    o.dx = dx;
+    o.dy = dy;
+    p.last_move_z = o.my;
 }
 
 /// One piece's pass: true when its action ended (it is gone by then: a call at the link makes a new one).

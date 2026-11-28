@@ -191,6 +191,14 @@ fn run_of_put(r: &PlatformRun, data: Option<&Platform>, x: &Wx) -> Value {
         "ev" = m.ev, "l0" = l0, "lastMoveZ" = last_move_z, "mx" = m.mx, "my" = m.my, "owner" = m.owner, "r0" = r0,
         "t0" = t0, "tpx" ~ m.tpx, "tpy" ~ m.tpy, "vx" = m.vx, "vy" = m.vy);
     match data.map(|d| (&d.moving, &d.rise)) {
+        Some((None, None)) if data.and_then(|d| d.drift.as_ref()).is_some() => {
+            let d = data.and_then(|d| d.drift.as_ref()).expect("the drift");
+            let n = Value::Num;
+            o.push((
+                "d".to_owned(),
+                obj(vec![("freeboard", n(d.freeboard)), ("period", n(d.period)), ("to", n(d.to))]),
+            ));
+        }
         Some((None, Some(rs))) => {
             let n = Value::Num;
             o.push(("d".to_owned(), obj(vec![("bottom", n(rs.bottom)), ("speed", n(rs.speed)), ("top", n(rs.top))])));

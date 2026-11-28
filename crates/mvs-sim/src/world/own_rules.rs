@@ -6,11 +6,15 @@
 //!
 //! What is on is read off the set-up and the wheel's state, Wind's gusts, Black Hole's opening, Rising Lava's and
 //! Flood's height off the match's tick. The one state of their own is a fighter's `body.wet` (Flood's splash).
+//!
+//! A custom stage's sea (`StageData.sea`) is here too: its tide, geysers, rip current and drifting raft, off the
+//! tick, with one state of its own, which players an eruption launched (`SeaOwn`).
 
-use crate::Real;
 use crate::combat::buffs;
 use crate::fighter::FighterId;
 use crate::world::World;
+use crate::world::stage::StageOwn;
+use crate::{Real, State};
 
 /// One of the port's own rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -591,6 +595,215 @@ pub fn geyser_at(w: &World, part: Real) -> Option<Geyser> {
     Some(Geyser { x: -crate::math::narrow(sea.vents[vent]), age, vent })
 }
 
+/// (the port's own) A geyser's column while it bursts: a band `GEYSER_HALF` either side of its vent from the blast
+/// box's bottom (the sea floor stands over it) up to `GEYSER_OVER` over the sea's surface.
+pub const GEYSER_HALF: Real = 80.0;
+pub const GEYSER_OVER: Real = 500.0;
+/// (the port's own) The column's launch (units a second, straight up, the fighter's rise replaced): enough to take a
+/// fighter floating at the low tide's surface over the main island's top.
+pub const GEYSER_LAUNCH: Real = 3600.0;
+/// (the port's own) The least rise (units a second) the column gives an item lying in it and a projectile flying in
+/// it, every tick of its burst.
+pub const GEYSER_ITEM_LIFT: Real = 1600.0;
+pub const GEYSER_PROJECTILE_LIFT: Real = 1200.0;
+/// (the port's own) The rip current's pull (units a second) at its strongest, mid-way down the falling tide, on a
+/// swimmer at full depth: well under any swimmer's own speed. It dies out over `RIP_FADE` toward `RIP_SHORE` short
+/// of the blast box's side, so it never carries a swimmer out on its own.
+pub const RIP_PULL: Real = 160.0;
+pub const RIP_SHORE: Real = 600.0;
+pub const RIP_FADE: Real = 600.0;
+
+/// (the port's own) A stage sea's own state (`StageOwn::Sea`): which players its geysers launched in the last
+/// eruption that came, so each is launched once an eruption.
+#[derive(State, Debug, Default)]
+pub struct SeaOwn {
+    /// That eruption: the tick its tell started.
+    pub eruption: i32,
+    /// The players it launched, a bit by their place in `World::players`.
+    pub launched: u32,
+}
+
+/// (the port's own) A custom stage's create (`StageEntry::create`): a sea with vents gets its own state.
+pub fn sea_create(w: &mut World) {
+    if w.data.stage.sea.as_ref().is_some_and(|s| !s.vents.is_empty())
+        && let Some(r) = w.stage_run.as_mut()
+    {
+        r.s = StageOwn::Sea(SeaOwn { eruption: -1, launched: 0 });
+    }
+}
+
+/// The geyser's column (sim x, left and right; y, bottom and top) while one bursts this tick, with its eruption's
+/// tick (its tell's start).
+#[allow(clippy::cast_possible_truncation, reason = "a whole number of ticks at part 0")]
+fn column(w: &World) -> Option<(Real, Real, Real, Real, i32)> {
+    let g = geyser_at(w, 0.0).filter(|g| g.age >= GEYSER_TELL as Real)?;
+    let level = water(w)?.level;
+    let eruption = w.flow.tick - g.age as i32;
+    Some((g.x - GEYSER_HALF, g.x + GEYSER_HALF, w.stage.blast.bottom, level + GEYSER_OVER, eruption))
+}
+
+/// A stage sea's geysers (the port's own), through each burst: a live player not in a hit's pause, launch or hitstun
+/// and colliding, whose capsule is in the column, is launched straight up (`moves::net_impulse`, the build's
+/// LaunchSelf path: no damage, no hitstun), once an eruption; an item lying free in it and a projectile flying free
+/// in it rise at `GEYSER_ITEM_LIFT` / `GEYSER_PROJECTILE_LIFT` at least.
+// Deviation: the beta has no geysers; they are the port's own (a custom map's sea).
+fn geysers(w: &mut World) {
+    use crate::math::max;
+    let Some((l, r, bottom, top, eruption)) = column(w) else { return };
+    let launched = match w.stage_run.as_mut().map(|r| &mut r.s) {
+        Some(StageOwn::Sea(s)) => {
+            if s.eruption != eruption {
+                s.eruption = eruption;
+                s.launched = 0;
+            }
+            Some(s.launched)
+        }
+        _ => None,
+    };
+    if let Some(mut bits) = launched {
+        for k in 0..w.players.len().min(32) {
+            let f = w.players[k];
+            let bit = 1u32 << k;
+            let fr = w.fighter(f);
+            if bits & bit != 0 || fr.life.dead > 0.0 || fr.hit.hitpause > 0.0 || fr.hit.launch.is_some() {
+                continue;
+            }
+            if crate::fighter::in_hitstun(w, f) || crate::fighter::body::no_collision(w, f) {
+                continue;
+            }
+            let (half, rad) = (crate::fighter::body::cap_half(w, f), crate::fighter::body::cap_radius(w, f));
+            let b = &w.fighter(f).body;
+            if b.x + rad < l || b.x - rad > r || b.y - half > top || b.y + half < bottom {
+                continue;
+            }
+            crate::fighter::moves::net_impulse(w, f, 0.0, GEYSER_LAUNCH, false, true, 0.0, false, 0.0);
+            bits |= bit;
+        }
+        if let Some(StageOwn::Sea(s)) = w.stage_run.as_mut().map(|r| &mut r.s) {
+            s.launched = bits;
+        }
+    }
+    let inside = |x: Real, y: Real| x >= l && x <= r && y >= bottom && y <= top;
+    let ids: Vec<_> = w.actors.items.ids().collect();
+    for id in ids {
+        let Some(it) = w.actors.items.get_mut(id) else { continue };
+        if it.dead || it.held || it.flying || it.mobility.is_some() || it.no_collision == Some(true) {
+            continue;
+        }
+        if inside(it.x, it.y) {
+            it.vy = max(it.vy, GEYSER_ITEM_LIFT);
+        }
+    }
+    let ids: Vec<_> = w.actors.projectiles.ids().collect();
+    for id in ids {
+        let Some(p) = w.actors.projectiles.get_mut(id) else { continue };
+        if p.dead || p.attached || !p.moving {
+            continue;
+        }
+        if inside(p.x, p.y) {
+            p.vy = max(p.vy, GEYSER_PROJECTILE_LIFT);
+        }
+    }
+}
+
+/// Where the stage sea's tide is in its period this tick (0 at low tide, a half at high tide, to 1), None with no
+/// tide, hazards off or before GO: `sea_at`'s clock.
+#[allow(clippy::cast_precision_loss)]
+fn tide_phase(w: &World) -> Option<Real> {
+    let sea = w.data.stage.sea.as_ref()?;
+    if !w.setup.allow_hazards || (w.setup.flow && !w.flow.match_started) {
+        return None;
+    }
+    let start = if w.setup.flow { w.flow.match_start_tick } else { 0 };
+    let t = (w.flow.tick - start).max(0);
+    #[allow(clippy::cast_possible_truncation)]
+    let period = (sea.period * f64::from(crate::consts::TICK_HZ) + 0.5) as i32;
+    (period >= 2).then(|| t.rem_euclid(period) as Real / period as Real)
+}
+
+/// The stage sea's islands' span (sim x, left and right): the floor's box and the solids whose tops stand over the
+/// low tide.
+fn islands(w: &World) -> Option<(Real, Real)> {
+    use crate::math::{max, min, narrow};
+    let sea = w.data.stage.sea.as_ref()?;
+    let fl = &w.data.stage.floor;
+    let floor = std::iter::once((&fl.center, &fl.half_extent));
+    let boxes = floor.chain(w.data.stage.solids.iter().flatten().map(|s| (&s.center, &s.half_extent)));
+    let mut span: Option<(Real, Real)> = None;
+    for (c, h) in boxes {
+        if c[2] + h[2] <= sea.low {
+            continue;
+        }
+        let (a, b) = (narrow(-(c[1] + h[1])), narrow(-(c[1] - h[1])));
+        span = Some(span.map_or((a, b), |(l, r)| (min(l, a), max(r, b))));
+    }
+    span
+}
+
+/// A stage sea's rip current (the port's own): while the tide falls, a live swimmer not in a hit's pause or launch
+/// and colliding, past the islands' outer edges, is swept outward (as Wind's push) by `RIP_PULL`, by its depth and
+/// by how fast the tide falls (none at its turns), dying out toward the blast box's side.
+// Deviation: the beta has no sea and no current; it is the port's own (a custom map's sea).
+fn rip(w: &mut World) {
+    use crate::math::{max, min};
+    let Some(p) = tide_phase(w).filter(|&p| p > 0.5) else { return };
+    let (Some((l, r)), Some(wa)) = (islands(w), water(w)) else { return };
+    let q = (p - 0.5) * 2.0;
+    let pull = RIP_PULL * 4.0 * q * (1.0 - q);
+    if pull <= 0.0 {
+        return;
+    }
+    let (bl, br) = (w.stage.blast.left, w.stage.blast.right);
+    let dt = crate::consts::DT;
+    for f in w.players.clone() {
+        let fr = w.fighter(f);
+        if fr.life.dead > 0.0 || fr.hit.hitpause > 0.0 || fr.hit.launch.is_some() {
+            continue;
+        }
+        if crate::fighter::body::no_collision(w, f) {
+            continue;
+        }
+        let d = submerged(w, f, &wa);
+        let x = w.fighter(f).body.x;
+        let (dir, room) = if x > r {
+            (1.0, br - RIP_SHORE - x)
+        } else if x < l {
+            (-1.0, x - (bl + RIP_SHORE))
+        } else {
+            continue;
+        };
+        let fade = max(0.0, min(room / RIP_FADE, 1.0));
+        if d <= 0.0 || fade <= 0.0 {
+            continue;
+        }
+        let ay = crate::fighter::body::actor_y(w, f);
+        crate::fighter::moves::sweep_move(w, f, x + dir * pull * d * fade * dt, ay);
+    }
+}
+
+/// (the port's own) A drifting platform's place (`StageData.platforms[..].drift`, a raft) this tick, as its box's
+/// offset from where it is placed (sim x, y; `cx` its placed centre, `top` its placed top): its top `freeboard` over
+/// the stage sea's surface (where it is placed with no sea), its centre toward `to` and back over its period from GO,
+/// eased at each end. With hazards off it stays where it is placed, on the calm sea.
+// Deviation: the beta has no floating platform; the raft is the port's own (a custom map's sea).
+#[allow(clippy::cast_precision_loss)]
+pub fn drift_offset(w: &World, d: &mvs_data::stage::PlatformDrift, cx: Real, top: Real) -> (Real, Real) {
+    use crate::math::{max, min, narrow};
+    let dy = water_at(w, 0.0).map_or(0.0, |wa| wa.level + narrow(d.freeboard) - top);
+    let held = !w.setup.allow_hazards || (w.setup.flow && !w.flow.match_started);
+    let start = if w.setup.flow { w.flow.match_start_tick } else { 0 };
+    let t = if held { 0 } else { (w.flow.tick - start).max(0) };
+    #[allow(clippy::cast_possible_truncation)]
+    let period = (d.period * f64::from(crate::consts::TICK_HZ) + 0.5) as i32;
+    if period < 2 {
+        return (0.0, dy);
+    }
+    let p = t.rem_euclid(period) as Real / period as Real;
+    let tri = max(0.0, min(if p < 0.5 { 2.0 * p } else { 2.0 - 2.0 * p }, 1.0));
+    let share = tri * tri * (3.0 - 2.0 * tri);
+    (share * (-narrow(d.to) - cx), dy)
+}
+
 /// A flood's water this tick, None while no flood is on or it is down at the blast box's bottom.
 pub fn water(w: &World) -> Option<Water> {
     water_at(w, 0.0).filter(|wa| wa.risen > 0.0)
@@ -835,7 +1048,7 @@ pub fn ghost_hidden(w: &World, f: FighterId) -> bool {
 }
 
 /// `ownRulesLatent`: the rules' tick, behind the wheel's in the world's latent pass: Wind's gusts, Black Hole's pull
-/// and core, Rising Lava's touch, then Flood's water.
+/// and core, Rising Lava's touch, a stage sea's geysers and rip current, then Flood's water.
 pub fn own_rules_latent(w: &mut World) {
     if w.flow.match_over || (w.setup.flow && !w.flow.match_started) {
         return;
@@ -843,5 +1056,7 @@ pub fn own_rules_latent(w: &mut World) {
     gusts(w);
     hole(w);
     lava(w);
+    geysers(w);
+    rip(w);
     flood(w);
 }

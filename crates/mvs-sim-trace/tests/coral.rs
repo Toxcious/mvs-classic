@@ -1,6 +1,8 @@
 //! Coral Cove (`crates/mvs-stage/layouts/coral.json`, the port's own map): its sea's tide by the tick and with hazards
 //! off, a fighter over the sandbar at high tide swims, bot matches play to their end with nobody inside an island, and
-//! a bot match gives the same hashes run twice and with rollbacks. The layout's boxes are all given by hand, so the
+//! a bot match gives the same hashes run twice and with rollbacks; its hazards: a geyser launches a fighter over its
+//! vent once in its burst, the raft floats, drifts and carries a fighter, the rip current pulls only outside on a
+//! falling tide, and hazards off turns them all off. The layout's boxes are all given by hand, so the
 //! match composes here as the game composes it. On the dev store; a tree without one says so and passes.
 
 use std::sync::Arc;
@@ -8,6 +10,7 @@ use std::sync::Arc;
 use mvs_data::stage::StageSolidData;
 use mvs_sim::ai::bt::BtBot;
 use mvs_sim::fighter::FighterId;
+use mvs_sim::fighter::body::PlatformRef;
 use mvs_sim::math::narrow;
 use mvs_sim::rng::Rng;
 use mvs_sim::setup::{MatchPlayer, MatchSetup, Rules, TeamStyle};
@@ -235,7 +238,7 @@ fn the_big_matches_have_their_starts() {
 /// 1 to 12 steps ahead on other inputs and loads back hashes as the straight run every tick.
 #[test]
 fn a_bot_match_is_the_same_twice_and_with_rollbacks() {
-    const TICKS: u32 = 1800;
+    const TICKS: u32 = 2400;
     let cast = ["shaggy", "superman"];
     let s = setup(&cast, TeamStyle::OneVsOne, true, true, true);
     let Some(w0) = world(&cast, &s) else { return };
@@ -295,4 +298,224 @@ fn a_bot_match_is_the_same_twice_and_with_rollbacks() {
         assert_eq!(hash_of(&w), *want, "tick {t}: the hash differs from the straight run's");
     }
     assert!(rolls > 100, "{rolls} rollbacks");
+}
+
+/// Steps a copy of `w` (no flow) to the next geyser's tell: its tick and its vent (sim x).
+fn next_eruption(w: &World) -> (i32, Real) {
+    let mut c = w.clone();
+    for _ in 0..2000 {
+        if let Some(g) = own_rules::geyser_at(&c, 0.0) {
+            return (c.flow.tick - g.age as i32, g.x);
+        }
+        idle(&mut c);
+    }
+    panic!("no eruption in 2000 ticks");
+}
+
+/// Puts `f` at rest at (`x`, its middle at `y`).
+fn put(w: &mut World, f: FighterId, x: Real, y: Real) {
+    let b = &mut w.fighter_mut(f).body;
+    (b.x, b.y) = (x, y);
+    (b.prev_x, b.prev_y, b.vx, b.vy) = (x, y, 0.0, 0.0);
+}
+
+/// Puts `f` at rest at `x`, its middle `dy` over the sea's surface.
+fn float(w: &mut World, f: FighterId, x: Real, dy: Real) {
+    let y = level(w) + dy;
+    put(w, f, x, y);
+}
+
+/// The fastest a fighter swimming idle rises on its own (the water's lift), with room.
+const SWIM_RISE: Real = own_rules::WATER_RISE + 50.0;
+
+/// A fighter floating over a vent: through the geyser's tell and before it nothing lifts him past the water's own
+/// lift; in its burst he is launched, his feet over the main island's top at the peak; held back in the column, he is
+/// not launched again by the same eruption, and the next eruption of the same vent launches him again.
+#[test]
+fn a_geyser_launches_a_fighter_over_it_once_in_its_burst() {
+    let cast = ["shaggy", "superman"];
+    let s = setup(&cast, TeamStyle::OneVsOne, false, false, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let (t0, vx) = next_eruption(&w);
+    let f: FighterId = w.players[0];
+    let half = mvs_sim::fighter::body::cap_half(&w, f);
+    while w.flow.tick < t0 - 120 {
+        idle(&mut w);
+    }
+    let surface = level(&w);
+    put(&mut w, f, vx, surface);
+    let burst = t0 + own_rules::GEYSER_TELL;
+    while w.flow.tick < burst {
+        idle(&mut w);
+        let vy = w.fighter(f).body.vy;
+        assert!(vy < SWIM_RISE, "tick {}: rises at {vy} before the burst", w.flow.tick);
+    }
+    let mut launched = None;
+    while w.flow.tick < burst + own_rules::GEYSER_BURST {
+        idle(&mut w);
+        if w.fighter(f).body.vy > 2000.0 {
+            launched = Some(w.flow.tick);
+            break;
+        }
+    }
+    let at = launched.expect("launched in the burst");
+    let mut peak = Real::MIN;
+    let probe = {
+        let mut c = w.clone();
+        for _ in 0..90 {
+            idle(&mut c);
+            peak = peak.max(c.fighter(f).body.y - half);
+        }
+        c
+    };
+    drop(probe);
+    let top = narrow(w.data.stage.floor.top);
+    assert!(peak > top, "the launch's peak {peak} is over the main island's top {top}");
+    assert_eq!(w.fighter(f).stats.damage, 0.0, "no damage");
+    assert!(!mvs_sim::fighter::in_hitstun(&w, f), "no hitstun");
+    // held back in the column for the rest of the burst: no second launch
+    while w.flow.tick < burst + own_rules::GEYSER_BURST + 4 {
+        float(&mut w, f, vx, 0.0);
+        idle(&mut w);
+        let vy = w.fighter(f).body.vy;
+        assert!(vy < SWIM_RISE, "tick {} (launched at {at}): launched again at {vy}", w.flow.tick);
+    }
+    // the next eruption of that vent launches him again
+    let mut again = false;
+    for _ in 0..12 {
+        let (t1, x1) = next_eruption(&w);
+        if x1 != vx {
+            while w.flow.tick < t1 + own_rules::GEYSER_TELL + own_rules::GEYSER_BURST {
+                idle(&mut w);
+            }
+            continue;
+        }
+        while w.flow.tick < t1 {
+            idle(&mut w);
+        }
+        while w.flow.tick < t1 + own_rules::GEYSER_TELL + own_rules::GEYSER_BURST {
+            if w.fighter(f).body.vy < 2000.0 {
+                float(&mut w, f, vx, 0.0);
+            }
+            idle(&mut w);
+            again |= w.fighter(f).body.vy > 2000.0;
+        }
+        break;
+    }
+    assert!(again, "the vent's next eruption launches him");
+}
+
+/// The raft's platform: its index in the stage's list.
+fn raft(w: &World) -> usize {
+    w.data.stage.platforms.iter().flatten().position(|p| p.name == "Raft").expect("the raft")
+}
+
+/// The raft rides the sea `freeboard` over its surface and drifts between the main island's right shoulder and the
+/// sandbar, clear of both; a fighter let down on it stands on it and is carried across.
+#[test]
+fn the_raft_floats_drifts_and_carries_a_fighter() {
+    let cast = ["shaggy", "superman"];
+    let s = setup(&cast, TeamStyle::OneVsOne, false, false, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let i = raft(&w);
+    let d = w.data.stage.platforms.as_ref().unwrap()[i].drift.clone().expect("it drifts");
+    let shoulder = sim_box(solid(&w, "MainShoulderRight"));
+    let sand = sim_box(solid(&w, "Sandbar"));
+    let f: FighterId = w.players[0];
+    let half = mvs_sim::fighter::body::cap_half(&w, f);
+    let p = w.stage.stage_platforms[i].clone();
+    near(p.top, level(&w) + narrow(d.freeboard), "afloat at the start");
+    put(&mut w, f, (p.left + p.right) / 2.0, p.top + half + 20.0);
+    for _ in 0..40 {
+        idle(&mut w);
+    }
+    let on = |w: &World| w.fighter(f).platforms.base == Some(PlatformRef::Stage(u32::try_from(i).unwrap()));
+    assert!(on(&w), "stands on the raft");
+    let x0 = w.fighter(f).body.x;
+    #[allow(clippy::cast_possible_truncation, reason = "a whole number of ticks")]
+    let period = (d.period * 60.0 + 0.5) as i32;
+    let (mut lo, mut hi) = (Real::MAX, Real::MIN);
+    while w.flow.tick < period / 2 {
+        idle(&mut w);
+        let p = &w.stage.stage_platforms[i];
+        near(p.top, level(&w) + narrow(d.freeboard), &format!("afloat at tick {}", w.flow.tick));
+        assert!(p.left > shoulder.1 && p.right < sand.0, "tick {}: clear of the islands", w.flow.tick);
+        (lo, hi) = (lo.min(p.left), hi.max(p.right));
+        assert!(on(&w), "tick {}: still on the raft", w.flow.tick);
+    }
+    let b = &w.fighter(f).body;
+    let p = &w.stage.stage_platforms[i];
+    assert!(b.x - x0 > 300.0, "carried from {x0} to {}", b.x);
+    let over = b.y - half - p.top;
+    assert!((0.0..3.0).contains(&over), "standing on its top (the movement's floor gap): {over}");
+    assert!(hi - lo > 600.0, "it drifts across the channel: {lo} to {hi}");
+}
+
+/// The rip current: a swimmer past the islands' outer edges is pulled outward while the tide falls, not while it
+/// rises; one between the islands is not pulled; and it is weaker than a swimmer's own top speed.
+#[test]
+fn the_rip_current_pulls_outside_on_a_falling_tide_only() {
+    let cast = ["shaggy", "superman"];
+    let s = setup(&cast, TeamStyle::OneVsOne, false, false, true);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let (_, _, period) = tide(&w);
+    let high = sim_box(solid(&w, "HighIsland"));
+    let sand = sim_box(solid(&w, "Sandbar"));
+    let f: FighterId = w.players[0];
+    let half = mvs_sim::fighter::body::cap_half(&w, f);
+    let run = |w: &mut World, at: i32, x: Real| -> Real {
+        let mut c = w.clone();
+        while c.flow.tick < at {
+            idle(&mut c);
+        }
+        float(&mut c, f, x, -half * 0.5);
+        for _ in 0..60 {
+            idle(&mut c);
+        }
+        assert!(own_rules::swimming(&c, f), "swims");
+        c.fighter(f).body.x - x
+    };
+    let rising = period / 4;
+    let falling = 3 * period / 4;
+    let (left, right) = (high.0 - 300.0, sand.1 + 300.0);
+    let middle = -1950.0;
+    let out_r = run(&mut w, falling, right);
+    let out_l = run(&mut w, falling, left);
+    assert!(out_r > 100.0 && out_l < -100.0, "pulled outward on the falling tide: {out_r}, {out_l}");
+    let top = 0.65 * mvs_sim::fighter::max_walk(&w, f);
+    assert!(out_r < top && -out_l < top, "weaker than a swimmer's own speed {top}: {out_r}, {out_l}");
+    for (at, x, what) in [(rising, right, "rising, right"), (rising, left, "rising, left"), (falling, middle, "inside")]
+    {
+        let dx = run(&mut w, at, x);
+        assert!(dx.abs() < 1.0, "{what}: moved {dx}");
+    }
+}
+
+/// With hazards off a fighter floating over a vent is never launched, the raft stays where it is placed on the calm
+/// sea, and no current pulls past the islands.
+#[test]
+fn hazards_off_turns_the_sea_hazards_off() {
+    let cast = ["shaggy", "superman"];
+    let s = setup(&cast, TeamStyle::OneVsOne, false, false, false);
+    let Some(mut w) = world(&cast, &s) else { return };
+    let on = setup(&cast, TeamStyle::OneVsOne, false, false, true);
+    let (_, vx) = next_eruption(&world(&cast, &on).expect("the same store"));
+    let (_, _, period) = tide(&w);
+    let i = raft(&w);
+    let p0 = w.stage.stage_platforms[i].clone();
+    let f: FighterId = w.players[0];
+    let g: FighterId = w.players[1];
+    let half = mvs_sim::fighter::body::cap_half(&w, g);
+    let far = sim_box(solid(&w, "Sandbar")).1 + 300.0;
+    float(&mut w, f, vx, 0.0);
+    float(&mut w, g, far, -half * 0.5);
+    for _ in 0..period {
+        idle(&mut w);
+        assert!(own_rules::geyser_at(&w, 0.0).is_none(), "no geyser");
+        assert!(w.fighter(f).body.vy < SWIM_RISE, "tick {}: launched", w.flow.tick);
+        let p = &w.stage.stage_platforms[i];
+        assert_eq!((p.left, p.top), (p0.left, p0.top), "tick {}: the raft moved", w.flow.tick);
+        float(&mut w, f, vx, 0.0);
+    }
+    assert!((w.fighter(g).body.x - far).abs() < 1.0, "pulled to {}", w.fighter(g).body.x);
 }

@@ -18,6 +18,7 @@ pub mod wall;
 
 pub use run::{box_put, platform_put, platforms_load, platforms_put, run_load, run_put};
 
+use mvs_sim::world::own_rules::SeaOwn;
 use mvs_sim::world::stage::StageOwn;
 use mvs_sim::world::stage_actors::StageActorOwn;
 use mvs_trace::{Obj, Value};
@@ -34,6 +35,7 @@ pub fn own_put(s: &StageOwn, x: &Wx) -> Value {
         StageOwn::Batcave(s) => batcave::own_put(s, x),
         StageOwn::ThroneRoom(s) => throne_room::own_put(s, x),
         StageOwn::Court(s) => the_court::own_put(s, x),
+        StageOwn::Sea(s) => sea_put(s),
     }
 }
 
@@ -51,7 +53,21 @@ pub fn own_load(s: &mut StageOwn, v: &Value, l: &mut Lx) {
         StageOwn::Batcave(s) => batcave::own_load(s, v, l),
         StageOwn::ThroneRoom(s) => throne_room::own_load(s, v, l),
         StageOwn::Court(s) => the_court::own_load(s, v, l),
+        StageOwn::Sea(s) => sea_load(s, v, l),
     }
+}
+
+/// A custom stage sea's own state (the port's own): no recorded match has one.
+fn sea_put(s: &SeaOwn) -> Value {
+    let n = Value::Num;
+    Value::Obj(Obj::new(vec![
+        ("eruption".to_owned(), n(f64::from(s.eruption))),
+        ("launched".to_owned(), n(f64::from(s.launched))),
+    ]))
+}
+
+fn sea_load(_: &mut SeaOwn, _: &Value, l: &mut Lx) {
+    l.miss("a stage sea's own state (no recorded match has one)");
 }
 
 /// A stage actor's class's own keys (beside `cls`, `dead`, `index`, `team`, `x`, `y`), pushed on `o`.

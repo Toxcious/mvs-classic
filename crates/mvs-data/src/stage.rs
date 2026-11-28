@@ -212,6 +212,9 @@ pub struct Platform {
     /// The port's own rising platform (a layout's; the build has none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rise: Option<PlatformRise>,
+    /// The port's own floating platform (a layout's; the build has none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drift: Option<PlatformDrift>,
     /// The platform's mesh as the render draws it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh: Option<PlatformMesh>,
@@ -232,6 +235,17 @@ pub struct PlatformRise {
     pub bottom: f64,
     pub top: f64,
     pub speed: f64,
+}
+
+/// A layout's floating platform (a raft on the stage's sea): its top rides `freeboard` (cm) over the sea's surface,
+/// and its box's centre drifts from where it is placed to UE Y `to` and back over `period` seconds, eased at each
+/// end. With no sea it keeps its height.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlatformDrift {
+    pub to: f64,
+    pub period: f64,
+    pub freeboard: f64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

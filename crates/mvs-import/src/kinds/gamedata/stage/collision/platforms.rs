@@ -87,6 +87,7 @@ pub fn platform(ctx: &StageCtx<'_>, a: &ObjView<'_>) -> Result<Option<Platform>,
         z: vec![loc[2] - he[2], loc[2] + he[2]],
         moving: None,
         rise: None,
+        drift: None,
         mesh: None,
     };
     if moving {

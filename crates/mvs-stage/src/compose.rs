@@ -95,6 +95,14 @@ pub fn check(layout: &Layout) -> Result<(), LayoutError> {
                 return invalid(format!("the platform {} rises with no speed or no height", a.name));
             }
         }
+        if let Some(d) = &a.drift {
+            if a.moving.is_some() || a.rise.is_some() {
+                return invalid(format!("the platform {} both drifts and moves or rises", a.name));
+            }
+            if d.period.is_nan() || d.period <= 0.0 {
+                return invalid(format!("the platform {} drifts with no period", a.name));
+            }
+        }
         if let Some(piece) = &a.bx.piece {
             let p = piece_named(layout, piece)?;
             if p.platform.as_deref() != Some(a.name.as_str()) {
@@ -164,6 +172,7 @@ pub fn compose_stage(
             z: vec![cz - hz, cz + hz],
             moving: p.moving.clone(),
             rise: p.rise.clone(),
+            drift: p.drift.clone(),
             mesh: None,
         });
         // (BasePlatformBP_Visual's polygon for the EdgeTraceGenerator, as the build's platforms register theirs)

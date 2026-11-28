@@ -4,8 +4,8 @@
 
 use mvs_data::fighter::Map;
 use mvs_data::stage::{
-    BlastBox, BlastBoxCorners, NumOrBool, PlatformMoving, PlatformRise, StageCenter, StageSea, StageSolidData,
-    StageStart, Waypoint,
+    BlastBox, BlastBoxCorners, NumOrBool, PlatformDrift, PlatformMoving, PlatformRise, StageCenter, StageSea,
+    StageSolidData, StageStart, Waypoint,
 };
 use serde::{Deserialize, Serialize};
 
@@ -164,6 +164,9 @@ pub struct PlatformSpec {
     /// The port's own: the platform rises and, past its top, starts again at its bottom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rise: Option<PlatformRise>,
+    /// The port's own: the platform floats on the stage's sea and drifts to and fro.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drift: Option<PlatformDrift>,
 }
 
 /// An item spawn area: its box (origin and half extent) and the big objects' Y offsets from its origin.
