@@ -375,6 +375,8 @@ const H_CLICKABLE_FOCUS: u32 = 23;
 const H_CLICKABLE_UNFOCUS: u32 = 24;
 const H_EQ_PERK: u32 = 25;
 const H_EQ_CLEARED: u32 = 26;
+/// The timer's expiry run on the next tick (`H_TIME_EXPIRED`).
+const H_TIME_EXPIRED_NEXT: u32 = 27;
 
 const D_INIT: u32 = 100;
 const D_LOADING: u32 = 101;
@@ -3691,7 +3693,11 @@ impl Controller for PreMatch {
 
     fn handle(&mut self, cx: &mut Cx<'_>, id: u32, arg: &dyn Any) {
         match id {
-            H_TIME_EXPIRED => self.on_time_expired(cx),
+            // Deviation: PMStateInfo fires OnTimeExpired from its own timer, and the build's handler sets PMStateInfo's
+            // state at once; here PMStateInfo is busy in that call (a visit of it would be dropped), so the handler
+            // runs on the next tick, a frame later than the build.
+            H_TIME_EXPIRED => cx.view.delay(0.0, Handler { owner: cx.w, id: H_TIME_EXPIRED_NEXT }),
+            H_TIME_EXPIRED_NEXT => self.on_time_expired(cx),
             H_GRID_FOCUSED => {
                 if let Some(ev) = arg.downcast_ref::<TileEvent>() {
                     self.on_character_grid_focused(cx, ev);
