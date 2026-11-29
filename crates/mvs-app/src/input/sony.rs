@@ -7,6 +7,7 @@
 //! layouts below are the public ones.
 
 use std::mem::size_of;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW, CM_Get_Device_Interface_ListW,
@@ -17,7 +18,8 @@ use windows::Win32::Devices::HumanInterfaceDevice::{
     HidP_GetCaps, PHIDP_PREPARSED_DATA,
 };
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, HANDLE,
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_PATH_NOT_FOUND, GENERIC_READ,
+    GENERIC_WRITE, HANDLE,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_OVERLAPPED, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -33,8 +35,12 @@ use super::pad::PadState;
 pub const SONY_VID: u16 = 0x054c;
 /// The most reports drained from one pad in a poll (the HID driver queues 32 by default).
 const DRAIN: usize = 64;
+/// How often a pad that could not be opened is tried again.
+const OPEN_RETRY: Duration = Duration::from_secs(1);
 
-/// The pads WinDualShock opens (the PIDs it matches: 0x05C4, 0x09CC, 0x0BA0, 0x0CE6).
+/// The pads WinDualShock opens (the PIDs it matches: 0x05C4, 0x09CC, 0x0BA0, 0x0CE6), and the DualSense Edge.
+// Deviation: the build does not open the DualSense Edge (0x0DF2), which is newer. Unverified on one: its reports are
+// read and written as the DualSense's (its own back and Fn buttons are not read).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Model {
     /// DualShock 4, first and second revision.
@@ -49,7 +55,7 @@ impl Model {
         match pid {
             0x05c4 | 0x09cc => Some(Model::Ds4),
             0x0ba0 => Some(Model::Ds4Adapter),
-            0x0ce6 => Some(Model::DualSense),
+            0x0ce6 | 0x0df2 => Some(Model::DualSense),
             _ => None,
         }
     }
@@ -229,26 +235,59 @@ struct SonyPad {
     dead: bool,
 }
 
+/// What came of opening a HID device.
+enum Opened {
+    Pad(SonyPad),
+    /// Not a pad read here, or no longer connected.
+    No,
+    /// A pad (or one by its path) that does not open now: another program holds it, or it is still starting.
+    Later,
+}
+
+/// Whether a HID device's path names Sony's vendor id (`vid_054c` on USB, `vid&0002054c` on Bluetooth).
+fn sony_path(path: &[u16]) -> bool {
+    let p = String::from_utf16_lossy(path).to_ascii_lowercase();
+    p.contains("vid_054c") || p.contains("vid&0002054c")
+}
+
 impl SonyPad {
-    /// `path` (NUL-terminated) opened for overlapped reads and writes, if it is a Sony pad WinDualShock reads.
-    fn open(path: &[u16], serial: u32) -> Option<SonyPad> {
+    /// `path` (NUL-terminated) opened for overlapped reads and writes, if it is a Sony pad read here; for reads
+    /// alone, with no rumble, when it does not open for both.
+    // Deviation: how libScePad opens a pad is not read; the reads alone and the tries again (`SonyPads::poll`) are the
+    // port's own.
+    fn open(path: &[u16], serial: u32) -> Opened {
         let p = PCWSTR(path.as_ptr());
         let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-        // SAFETY: `path` is NUL-terminated; the handle is closed before return. No access rights: any HID device
-        // opens this way, its attributes readable.
-        let model = unsafe {
-            let h = CreateFileW(p, 0, share, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None).ok()?;
-            let mut a = HIDD_ATTRIBUTES { Size: size_of::<HIDD_ATTRIBUTES>() as u32, ..Default::default() };
-            let ok = HidD_GetAttributes(h, &mut a);
-            let _ = CloseHandle(h);
-            if !ok || a.VendorID != SONY_VID {
-                return None;
-            }
-            Model::of(a.ProductID)?
+        // SAFETY: `path` is NUL-terminated; the handle is closed before the block ends. No access rights: any HID
+        // device opens this way, its attributes readable.
+        let ids = unsafe {
+            CreateFileW(p, 0, share, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None).map(|h| {
+                let mut a = HIDD_ATTRIBUTES { Size: size_of::<HIDD_ATTRIBUTES>() as u32, ..Default::default() };
+                let ok = HidD_GetAttributes(h, &mut a);
+                let _ = CloseHandle(h);
+                ok.then_some((a.VendorID, a.ProductID))
+            })
         };
-        let rw = GENERIC_READ.0 | GENERIC_WRITE.0;
+        let model = match ids {
+            Ok(Some((SONY_VID, pid))) => match Model::of(pid) {
+                Some(m) => m,
+                None => return Opened::No,
+            },
+            Ok(Some(_)) => return Opened::No,
+            Err(e) if [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND].iter().any(|x| e.code() == x.to_hresult()) => {
+                return Opened::No;
+            }
+            Ok(None) | Err(_) => return if sony_path(path) { Opened::Later } else { Opened::No },
+        };
         // SAFETY: as above; the handle is owned by the SonyPad (closed in its drop) or closed here on a failure.
-        let handle = unsafe { CreateFileW(p, rw, share, None, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None) }.ok()?;
+        let open = |access| unsafe { CreateFileW(p, access, share, None, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None) };
+        let (handle, writes) = match open(GENERIC_READ.0 | GENERIC_WRITE.0) {
+            Ok(h) => (h, true),
+            Err(_) => match open(GENERIC_READ.0) {
+                Ok(h) => (h, false),
+                Err(_) => return Opened::Later,
+            },
+        };
         let mut caps = HIDP_CAPS::default();
         let mut pre = PHIDP_PREPARSED_DATA::default();
         // SAFETY: a valid HID handle and out-pointers; the preparsed data is freed right after.
@@ -265,17 +304,18 @@ impl SonyPad {
             unsafe {
                 let _ = CloseHandle(handle);
             }
-            return None;
+            return Opened::Later;
         };
         // Unverified: the transport by the input report's length (64 on USB for both pads).
         let bt = caps.InputReportByteLength != 64;
-        Some(SonyPad {
+        Opened::Pad(SonyPad {
             serial,
             path: path.to_vec(),
             handle,
             model,
             bt,
-            out_len: usize::from(caps.OutputReportByteLength),
+            // (0: no output report is sent)
+            out_len: if writes { usize::from(caps.OutputReportByteLength) } else { 0 },
             read,
             write,
             state: None,
@@ -414,12 +454,16 @@ pub struct SonyPads {
     pads: Vec<SonyPad>,
     /// The HID devices are looked through at the next poll (at the start, and when one arrived).
     rescan: bool,
+    /// The paths of the pads that did not open or stopped answering, and when they are tried (again): no arrival
+    /// comes for a pad that stays connected.
+    waiting: Vec<Vec<u16>>,
+    retry_at: Option<Instant>,
     next_serial: u32,
 }
 
 impl Default for SonyPads {
     fn default() -> SonyPads {
-        SonyPads { pads: Vec::new(), rescan: true, next_serial: 0 }
+        SonyPads { pads: Vec::new(), rescan: true, waiting: Vec::new(), retry_at: None, next_serial: 0 }
     }
 }
 
@@ -429,23 +473,42 @@ impl SonyPads {
         self.rescan = true;
     }
 
-    /// New pads opened (after an arrival), every pad's reports drained, the gone ones closed.
+    /// New pads opened (after an arrival), the waiting ones tried again, every pad's reports drained, the gone ones
+    /// closed (and tried again: an unplugged one's path is then not found and dropped).
     pub fn poll(&mut self) {
-        if std::mem::take(&mut self.rescan) {
-            for path in hid_paths() {
+        let now = Instant::now();
+        let paths = if std::mem::take(&mut self.rescan) {
+            hid_paths()
+        } else if self.retry_at.is_some_and(|t| now >= t) {
+            std::mem::take(&mut self.waiting)
+        } else {
+            Vec::new()
+        };
+        if !paths.is_empty() {
+            // (a rescan's paths hold every connected pad's, the waiting ones too)
+            self.waiting.clear();
+            for path in paths {
                 if self.pads.iter().any(|p| p.path == path) {
                     continue;
                 }
-                if let Some(p) = SonyPad::open(&path, self.next_serial) {
-                    self.next_serial += 1;
-                    self.pads.push(p);
+                match SonyPad::open(&path, self.next_serial) {
+                    Opened::Pad(p) => {
+                        self.next_serial += 1;
+                        self.pads.push(p);
+                    }
+                    Opened::Later => self.waiting.push(path),
+                    Opened::No => {}
                 }
             }
+            self.retry_at = (!self.waiting.is_empty()).then(|| now + OPEN_RETRY);
         }
         for p in &mut self.pads {
             p.drain();
         }
-        self.pads.retain(|p| !p.dead);
+        for p in self.pads.extract_if(.., |p| p.dead) {
+            self.waiting.push(p.path.clone());
+            self.retry_at.get_or_insert(now + OPEN_RETRY);
+        }
     }
 
     /// Each open pad's serial and state (None: no report yet, or no pad behind the adapter).
@@ -528,6 +591,29 @@ mod tests {
         // (Create maps to no key)
         assert_eq!(p.buttons, 1 << 3 | 1 << 6 | 1 << 13);
         assert!(!p.stick_up);
+    }
+
+    #[test]
+    fn the_edge_is_read_as_a_dualsense() {
+        assert_eq!(Model::of(0x0df2), Some(Model::DualSense));
+        assert_eq!(Model::of(0x0df3), None);
+    }
+
+    #[test]
+    fn a_path_names_sony_on_usb_and_bluetooth() {
+        let is = |p: &str| sony_path(&p.encode_utf16().chain([0]).collect::<Vec<_>>());
+        assert!(is(r"\\?\HID#VID_054C&PID_0CE6&MI_03#8&1&0&0000#{4d1e55b2}"));
+        assert!(is(r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&0ce6#9&1&0&0000#{4d1e55b2}"));
+        assert!(!is(r"\\?\HID#VID_045E&PID_054C#8&1&0&0000#{4d1e55b2}"));
+    }
+
+    #[test]
+    fn a_path_that_is_gone_is_not_tried_again() {
+        let path: Vec<u16> = r"\\?\HID#VID_054C&PID_0CE6#none".encode_utf16().chain([0]).collect();
+        let mut pads =
+            SonyPads { rescan: false, waiting: vec![path], retry_at: Some(Instant::now()), ..SonyPads::default() };
+        pads.poll();
+        assert!(pads.waiting.is_empty() && pads.retry_at.is_none());
     }
 
     #[test]

@@ -21,9 +21,10 @@ pub const SLOTS: usize = 4;
 /// told otherwise, so a level held this long is sent again.
 const RUMBLE_MS: u32 = 0xffff;
 const RUMBLE_AGAIN: Duration = Duration::from_secs(60);
-/// The Sony pads `sony.rs` reads (SONY_VID, Model::of): DualShock 4 (two), its wireless adapter, DualSense.
+/// The Sony pads `sony.rs` reads (SONY_VID, Model::of): DualShock 4 (two), its wireless adapter, DualSense, DualSense
+/// Edge.
 const SONY_VID: u16 = 0x054c;
-const SONY_PIDS: [u16; 4] = [0x05c4, 0x09cc, 0x0ba0, 0x0ce6];
+const SONY_PIDS: [u16; 5] = [0x05c4, 0x09cc, 0x0ba0, 0x0ce6, 0x0df2];
 
 /// One pad's state at a poll: the buttons as bits by the standard mapping's index (mvs_ui::bindings::PAD_BUTTONS), the
 /// thumbs as their analog events carry them (up positive), and Gamepad_LeftStick_Up by the reader's own threshold.
@@ -343,11 +344,6 @@ impl Pads {
     /// A device arrived: SDL finds new pads itself.
     pub fn device_arrived(&mut self) {}
 
-    /// The lowest controller id with a pad ('kbm+pad0''s pad), if any.
-    pub fn first(&self) -> Option<usize> {
-        self.state.iter().position(Option::is_some)
-    }
-
     /// The motors of controller id `id` (the low-frequency motor `strong`, the high-frequency one `weak`, 0..1
     /// each), sent on a change over 1e-8: XInput's XINPUT_VIBRATION (14162ddf0), WinDualShock's
     /// ScePadVibrationParam of (int)(v * 255) per motor (1409c5c20).
@@ -444,7 +440,7 @@ mod tests {
         p.take(&[pad(7, false), pad(3, false)]);
         assert_eq!(p.owner, [Some(Owner::Gamepad(7)), Some(Owner::Gamepad(3)), None, None]);
         p.take(&[pad(3, false)]);
-        assert_eq!(p.first(), Some(1));
+        assert!(p.state[0].is_none() && p.state[1].is_some());
         p.take(&[pad(3, false), pad(9, false)]);
         assert_eq!(p.owner[..2], [Some(Owner::Gamepad(9)), Some(Owner::Gamepad(3))]);
     }

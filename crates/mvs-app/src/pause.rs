@@ -318,7 +318,7 @@ impl MatchPauseSession for MatchPause {
 
 // ---------- the menu screen over a match ----------
 
-/// The frame's menu input: the window's, in the order it came, with the first pad's state (the menus' feeder, as
+/// The frame's menu input: the window's, in the order it came, with the pads' states (the menus' feeder, as
 /// `MenuHost` reads it); nothing while the menu is not up (the window's queue is drained).
 pub fn menu_input(sh: &mut Shell, active: bool) -> Vec<MenuInput> {
     let input = sh.window.take_menu_input();
@@ -339,12 +339,12 @@ pub fn releases(input: Vec<MenuInput>) -> Vec<MenuInput> {
 }
 
 /// The window's menu input with each key's local player, and each pad's state for the local player that holds it
-///: outside Local Play the first pad is player 0's ('kbm+pad0') and another
+///: outside Local Play the main pad is player 0's ('kbm+pad0') and another
 /// pad has none. A pad plugged in or out since the last poll is told to the devices table first.
 pub fn with_pads(sh: &mut Shell, input: Vec<MenuInput>) -> Vec<MenuInput> {
     sh.devices.poll();
     let state = sh.devices.pads_mut().state;
-    let first = state.iter().position(Option::is_some).map_or(-1, |i| i as i64);
+    let first = sh.devices.main_pad().map_or(-1, |i| i as i64);
     for (i, p) in state.iter().enumerate() {
         if p.is_some() != sh.pads_seen[i] {
             sh.pads_seen[i] = p.is_some();

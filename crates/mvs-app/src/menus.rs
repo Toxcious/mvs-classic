@@ -574,7 +574,7 @@ impl MenuHost {
         })
     }
 
-    /// The window's input of the frame in the order it came, with the first pad's state.
+    /// The window's input of the frame in the order it came, with the pads' states.
     pub(crate) fn live_input(shell: &mut Shell) -> Vec<MenuInput> {
         let input = shell.window.take_menu_input();
         crate::pause::with_pads(shell, input)

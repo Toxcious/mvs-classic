@@ -81,8 +81,8 @@ impl Action {
 pub enum DeviceKind {
     /// The keyboard and the mouse alone.
     Kbm,
-    /// The build's device 0: the keyboard, the mouse and the first pad (the one human of every match but Local
-    /// Play).
+    /// The build's device 0: the keyboard, the mouse and the main pad (`Devices::main_pad`; the one human of every
+    /// match but Local Play).
     KbmPad0,
     /// Controller id n's pad alone.
     Pad(usize),
@@ -619,10 +619,16 @@ pub struct Devices {
     /// Each pad's buttons and left stick keys (Gamepad_LeftStick_Left, Right, Up, Down as bits 0..3) at the last
     /// poll: a touch is one going down.
     pads_down: [(u16, u8); pad::SLOTS],
+    /// 'kbm+pad0''s pad (`main_pad`), and when it was last in use (None: not since it became the main one).
+    main: Option<usize>,
+    main_used: Option<std::time::Instant>,
     /// A scripted run's pads (`script_pads`): Some, the poll gives controller id 0 this state (None: no pad) and
     /// reads no hardware.
     scripted: Option<Option<PadState>>,
 }
+
+/// How long the main pad is idle before a press on another pad makes that one the main pad.
+const MAIN_PAD_IDLE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The left stick's directions as keys (past LEFT_STICK_DEAD_ZONE, the engine's key threshold): axis (0 X, 1 Y up
 /// positive), sign, key.
@@ -653,7 +659,18 @@ impl Devices {
         let pads = std::mem::take(&mut self.pads);
         let (pointer, stick_at, touches, pads_down, scripted) =
             (self.pointer, self.stick_at, std::mem::take(&mut self.touches), self.pads_down, self.scripted);
-        *self = Devices { pads, pointer, stick_at, touches, pads_down, scripted, ..Devices::new(bindings, humans) };
+        let (main, main_used) = (self.main, self.main_used);
+        *self = Devices {
+            pads,
+            pointer,
+            stick_at,
+            touches,
+            pads_down,
+            main,
+            main_used,
+            scripted,
+            ..Devices::new(bindings, humans)
+        };
     }
 
     /// The bindings as they are now, on every seated device (a rebind made while the match runs). A held key may be
@@ -702,8 +719,8 @@ impl Devices {
 
     /// Whether `s`'s input is menu player 0's: the one whose last device the menus keep.
     fn player_0s(&self, s: InputSource) -> bool {
-        let first = self.pads.first().map_or(-1, |k| k as i64);
-        local_player_of(s, first) == Some(0)
+        let main = self.main.map_or(-1, |k| k as i64);
+        local_player_of(s, main) == Some(0)
     }
 
     /// Each device's preferences, its binding set's (read at each read: a change made during a match
@@ -810,7 +827,7 @@ impl Devices {
         }
     }
 
-    /// The pads polled and each device's pad state of this tick set ('kbm+pad0' the first pad, a pad device its
+    /// The pads polled and each device's pad state of this tick set ('kbm+pad0' the main pad, a pad device its
     /// controller id's).
     pub fn poll(&mut self) {
         match self.scripted {
@@ -848,12 +865,55 @@ impl Devices {
         self.give_pads();
     }
 
+    /// 'kbm+pad0''s pad: the controller id of the pad the one human plays with, None with no pad.
+    pub fn main_pad(&self) -> Option<usize> {
+        self.main
+    }
+
+    /// The main pad chosen at a poll: the one it was while it is connected (the lowest controller id with a pad
+    /// otherwise), until a button goes down on another one after the main pad was idle for MAIN_PAD_IDLE. A stick
+    /// alone takes nothing over (one that drifts would), nor does a press while the main pad is in use: a pad that
+    /// another program also shows as a virtual one is two pads with the same presses, and one of them is to be read.
+    /// A match with a pad device of its own (Local Play) keeps the main pad: the other pads are its players'.
+    // Deviation: the build's player 0 reads controller id 0 alone, so a virtual or unused pad that took id 0 leaves
+    // the player's own pad unread.
+    fn choose_main(&mut self, now: std::time::Instant) {
+        let state = self.pads.state;
+        if self.main.is_none_or(|k| state[k].is_none()) {
+            self.main = state.iter().position(Option::is_some);
+            self.main_used = None;
+        }
+        let Some(main) = self.main else { return };
+        let in_use = state[main].is_some_and(|p| {
+            p.buttons != 0
+                || p.lx.abs().max(p.ly.abs()) > LEFT_STICK_DEAD_ZONE
+                || p.rx.abs().max(p.ry.abs()) > RIGHT_STICK_DEAD_ZONE
+        });
+        if in_use {
+            self.main_used = Some(now);
+            return;
+        }
+        if self.main_used.is_some_and(|t| now.duration_since(t) < MAIN_PAD_IDLE)
+            || self.slots.iter().flatten().any(|d| matches!(d.kind, DeviceKind::Pad(_)))
+        {
+            return;
+        }
+        let pressed = |k: usize| state[k].is_some_and(|p| p.buttons & !self.pads_down[k].0 != 0);
+        if let Some(k) = (0..pad::SLOTS).find(|&k| k != main && pressed(k)) {
+            // (the pad left behind would keep its motors running)
+            self.pads.rumble(main, 0.0, 0.0);
+            self.main = Some(k);
+            self.main_used = Some(now);
+        }
+    }
+
     fn give_pads(&mut self) {
-        let first = self.pads.first();
+        self.choose_main(std::time::Instant::now());
+        let main = self.main;
         for d in self.slots.iter_mut().flatten() {
             d.pad = match d.kind {
                 DeviceKind::Kbm => None,
-                DeviceKind::KbmPad0 => first.and_then(|k| self.pads.state[k]),
+                DeviceKind::KbmPad0 => main.and_then(|k| self.pads.state[k]),
                 DeviceKind::Pad(k) => self.pads.state.get(k).copied().flatten(),
             };
         }
@@ -907,7 +967,7 @@ impl Devices {
         let d = self.slots.get(slot)?.as_ref()?;
         match d.kind {
             DeviceKind::Kbm => None,
-            DeviceKind::KbmPad0 => self.pads.first(),
+            DeviceKind::KbmPad0 => self.main,
             DeviceKind::Pad(k) => self.pads.state.get(k)?.map(|_| k),
         }
     }
@@ -1050,8 +1110,10 @@ mod tests {
     #[test]
     fn a_pad_no_menu_player_holds_touches_nothing() {
         let mut d = devices();
-        // a second pad, no menu player's ('kbm+pad0' holds the first): its presses and its stick's drift are not read
-        d.set_pads([Some(PadState::default()), Some(PadState::default()), None, None]);
+        // a second pad, no menu player's ('kbm+pad0' holds the first, in use): its presses and its stick's drift are
+        // not read
+        d.set_pads([Some(PadState { buttons: 2, ..PadState::default() }), Some(PadState::default()), None, None]);
+        d.take_touches();
         d.set_pads([
             Some(PadState::default()),
             Some(PadState { buttons: 1, lx: 0.9, ..PadState::default() }),
@@ -1060,6 +1122,75 @@ mod tests {
         ]);
         assert!(d.take_touches().is_empty());
         assert!(d.mouse_moved(30.0), "the second pad's stick keeps no mouse move from the menus");
+    }
+
+    fn pressed(buttons: u16) -> Option<PadState> {
+        Some(PadState { buttons, ..PadState::default() })
+    }
+
+    #[test]
+    fn a_press_on_another_pad_takes_over_from_an_idle_one() {
+        let mut d = devices();
+        // (an unused pad with the lowest id, and the player's own)
+        d.set_pads([pressed(0), pressed(0), None, None]);
+        assert_eq!(d.main_pad(), Some(0));
+        d.set_pads([pressed(0), Some(PadState { lx: 0.9, ..PadState::default() }), None, None]);
+        assert_eq!(d.main_pad(), Some(0), "a stick alone takes nothing over");
+        d.set_pads([pressed(0), pressed(1), None, None]);
+        assert_eq!((d.main_pad(), d.pad_slot(0)), (Some(1), Some(1)));
+        assert_eq!(d.device(0).unwrap().pad, pressed(1), "the press that takes over is read");
+        // (it stays the player's after its release and for the next match; unplugged, the other pad is)
+        d.set_pads([pressed(0), pressed(0), None, None]);
+        d.seat(Bindings::default(), &[(0, DeviceKind::KbmPad0, 0)]);
+        assert_eq!(d.main_pad(), Some(1));
+        d.set_pads([pressed(0), None, None, None]);
+        assert_eq!(d.main_pad(), Some(0));
+        d.set_pads([None; 4]);
+        assert_eq!(d.main_pad(), None);
+    }
+
+    #[test]
+    fn one_pad_shown_as_two_is_read_once() {
+        let mut d = devices();
+        d.set_pads([pressed(0), pressed(0), None, None]);
+        // (the second shows each press a poll before the first)
+        for buttons in [[0, 1], [1, 1], [1, 0], [0, 0], [0, 1], [1, 1], [0, 0]] {
+            d.set_pads([pressed(buttons[0]), pressed(buttons[1]), None, None]);
+            assert_eq!(d.main_pad(), Some(1));
+        }
+    }
+
+    #[test]
+    fn the_main_pad_is_kept_while_in_use_and_until_it_was_idle_for_a_while() {
+        let mut d = devices();
+        let t = std::time::Instant::now();
+        let mut at = |state: [Option<PadState>; pad::SLOTS], ms: u64| {
+            d.pads.state = state;
+            d.choose_main(t + std::time::Duration::from_millis(ms));
+            for (k, p) in state.iter().enumerate() {
+                d.pads_down[k] = (p.map_or(0, |p| p.buttons), 0);
+            }
+            d.main_pad()
+        };
+        let held = Some(PadState { lx: -0.8, ..PadState::default() });
+        assert_eq!(at([held, pressed(0), None, None], 0), Some(0));
+        assert_eq!(at([held, pressed(0), None, None], 3000), Some(0));
+        assert_eq!(at([held, pressed(1), None, None], 3010), Some(0), "a held stick is use");
+        assert_eq!(at([pressed(0), pressed(0), None, None], 3020), Some(0));
+        assert_eq!(at([pressed(0), pressed(1), None, None], 3900), Some(0), "idle too short");
+        assert_eq!(at([pressed(0), pressed(1), None, None], 5000), Some(0), "a held button is no press");
+        assert_eq!(at([pressed(0), pressed(0), None, None], 5010), Some(0));
+        assert_eq!(at([pressed(0), pressed(1), None, None], 5020), Some(1));
+    }
+
+    #[test]
+    fn local_play_pads_stay_their_players() {
+        let mut d = Devices::new(Bindings::default(), &[(0, DeviceKind::Pad(0), 0), (1, DeviceKind::Pad(1), 1)]);
+        d.set_pads([pressed(0), pressed(0), None, None]);
+        d.set_pads([pressed(0), pressed(1), None, None]);
+        assert_eq!(d.main_pad(), Some(0));
+        assert_eq!((d.pad_slot(0), d.pad_slot(1)), (Some(0), Some(1)));
+        assert_eq!((d.device(0).unwrap().pad, d.device(1).unwrap().pad), (pressed(0), pressed(1)));
     }
 
     #[test]

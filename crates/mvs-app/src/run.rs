@@ -763,7 +763,7 @@ fn with_workers(bot: &mut BtBot) {
 
 /// The keyboard's held keys and presses let go (the chat box's keys reach no match input): each
 /// keyboard device reset as at a match's start.
-// Deviation: a device of the keyboard and the first pad (kbm+pad0) loses its pad's presses of the frame as well.
+// Deviation: a device of the keyboard and the main pad (kbm+pad0) loses its pad's presses of the frame as well.
 fn release_keyboard(devices: &mut Devices) {
     let slots: Vec<usize> = devices.slots().collect();
     for i in slots {
@@ -2772,7 +2772,7 @@ impl MatchLoop {
         let keys: Vec<&'static str> = if sh.window.pressed("Escape") { vec!["Escape"] } else { Vec::new() };
         sh.devices.poll();
         let Some(host) = &mut self.pause else { return false };
-        // Each controller's pad is its human's device's ('kbm+pad0' the first pad, a pad device
+        // Each controller's pad is its human's device's ('kbm+pad0' the main pad, a pad device
         // its own, the keyboard alone none).
         let down: Vec<bool> = host
             .pause

@@ -125,9 +125,9 @@ pub struct LabHost {
     cover_out: Option<f64>,
     /// The Move List was shown over the running match (the screen is up for it).
     list_up: bool,
-    /// The first pad's Start at the last frame (the Lab's pause is on its press).
+    /// The main pad's Start at the last frame (the Lab's pause is on its press).
     start_prev: bool,
-    /// The first pad's Back (Gamepad_Special_Left, UIReset) at the last frame.
+    /// The main pad's Back (Gamepad_Special_Left, UIReset) at the last frame.
     back_prev: bool,
     /// A scripted run's pad state, from its last pad event on.
     script_pad: Option<MenuPad>,
@@ -353,17 +353,17 @@ impl LabHost {
 
     /// One frame: the controller's hold and the keys, the menu's frame painted into the shell's element list, the
     /// menu's own calls (Resume, Cancel) answered.
-    /// The frame's input: the window's and the first pad's, or a scripted run's events (the window's dropped); and
+    /// The frame's input: the window's and the main pad's, or a scripted run's events (the window's dropped); and
     /// whether Escape and Tab went down.
     /// The frame's input, and whether Escape, Tab and Home were pressed.
     fn frame_input(&mut self, sh: &mut Shell) -> (FrameIn, bool, bool, bool) {
         let window = sh.window.take_menu_input();
         let Some(s) = &mut sh.script else {
             sh.devices.poll();
+            let main = sh.devices.main_pad();
             let pads = sh.devices.pads_mut();
             // (the pad's Y is up positive, the menus' down)
-            let pad = pads
-                .first()
+            let pad = main
                 .and_then(|k| pads.state[k])
                 .map(|p| MenuPad { axes: [p.lx, -p.ly, p.rx, -p.ry], buttons: u32::from(p.buttons) });
             let (escape, tab, home) =

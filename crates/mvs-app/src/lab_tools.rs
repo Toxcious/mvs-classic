@@ -76,7 +76,7 @@ struct Pins {
 #[derive(Clone, Debug, Default)]
 pub struct FrameIn {
     pub menu: Vec<MenuInput>,
-    /// The first pad's state (the first standard pad), the menus' axes (Y down positive).
+    /// The main pad's state, the menus' axes (Y down positive).
     pub pad: Option<MenuPad>,
 }
 
@@ -86,10 +86,10 @@ pub struct LabTools {
     panel: WidgetId,
     /// The panel's pages show; the cursor and the pad are the panel's.
     open: bool,
-    /// The pads are still kept from the game after a close, until all the first pad's buttons are up (the B or the
+    /// The pads are still kept from the game after a close, until all the main pad's buttons are up (the B or the
     /// key that closed it is no press of the game's).
     pad_held: bool,
-    /// The first pad's buttons down at the last frame.
+    /// The main pad's buttons down at the last frame.
     pad_prev: u32,
     pins: Vec<Option<Pins>>,
     speed_at: usize,
@@ -546,7 +546,7 @@ impl LabTools {
             }
         }
         let down = input.pad.map_or(0, |p| p.buttons);
-        // (after a close the game has the pads back once the first pad's buttons are up, whether the panel shows
+        // (after a close the game has the pads back once the main pad's buttons are up, whether the panel shows
         // or not)
         // Deviation: the hold is cleared whenever the panel is closed, not only while it shows: a close by the switch
         // going off (the

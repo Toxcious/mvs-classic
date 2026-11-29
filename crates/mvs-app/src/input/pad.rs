@@ -196,11 +196,6 @@ impl Pads {
         self.sony.rescan();
     }
 
-    /// The lowest controller id with a pad ('kbm+pad0''s pad), if any.
-    pub fn first(&self) -> Option<usize> {
-        self.state.iter().position(Option::is_some)
-    }
-
     /// The motors of controller id `id` (the low-frequency motor `strong`, the high-frequency one `weak`, 0..1
     /// each), sent on a change over 1e-8: XInput's XINPUT_VIBRATION (14162ddf0), WinDualShock's
     /// ScePadVibrationParam of (int)(v * 255) per motor (1409c5c20).
@@ -243,7 +238,7 @@ mod tests {
         p.set(Owner::Sony(0), s);
         assert_eq!(p.owner[..2], [Some(Owner::XInput(2)), Some(Owner::Sony(0))]);
         p.set(Owner::XInput(2), None);
-        assert_eq!(p.first(), Some(1));
+        assert!(p.state[0].is_none() && p.state[1].is_some());
         p.set(Owner::XInput(0), s);
         assert_eq!(p.owner[0], Some(Owner::XInput(0)));
     }
