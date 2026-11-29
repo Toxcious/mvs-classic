@@ -326,6 +326,8 @@ fn the_posing_matches_the_pose_tape() {
         eprintln!("no dev store: skipped");
         return;
     };
+    // (the tape is of the beta's animations: no mod layer)
+    let store = store.base();
     let trace_path = traces.join(format!("{}.trace", tape.header.run));
     let Ok(trace) = mvs_trace::Trace::read(&trace_path) else {
         eprintln!("no trace at {}: skipped", trace_path.display());

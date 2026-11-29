@@ -83,7 +83,8 @@ fn inputs() -> Option<Inputs> {
     assert!(tapes.iter().any(|(n, _)| n.starts_with("vo-")), "no vo-<set> voice tape in {}", dir.display());
     let store = mvs_store::Store::open(mvs_store::dev_store_dir())
         .unwrap_or_else(|e| panic!("no store at {} ({e:?})", mvs_store::dev_store_dir().display()));
-    let store = Arc::new(store);
+    // (the tapes are of the beta's sounds: no mod layer)
+    let store = Arc::new(store.base());
     let init = Arc::new(mvs_data::sound::load_init(&store).unwrap());
     Some(Inputs { tapes, store, init })
 }

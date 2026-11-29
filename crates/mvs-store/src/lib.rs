@@ -483,7 +483,8 @@ mod tests {
     fn reads_the_dev_store() {
         let dir = dev_store_dir();
         let store = match Store::open(&dir) {
-            Ok(s) => s,
+            // (the counts are the base manifest's: no mod layer)
+            Ok(s) => s.base(),
             Err(e) => {
                 eprintln!("no store to read ({e}): skipped");
                 return;
