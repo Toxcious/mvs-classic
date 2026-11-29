@@ -176,7 +176,7 @@ so the limits of one address and of one invited player are the ones that hold:
 | `lobbiesPerAddress` | 8 | lobbies the players of one address own at once (an IPv6 one counts by its /64) |
 | `joinsPerMinute` | 20 | lobby joins per player (a join of a lobby gone or full counts) |
 | `joinsPerAddress` | 20 | lobby joins of the players of one address |
-| `membersPerLobby` | 8 | the largest lobby |
+| `membersPerLobby` | 12 | the largest lobby: 8 players and 4 spectators; a smaller number refuses every custom lobby, so the relay uses 12 for it and says so in its log (0.1.14 does not: set it to 12 there) |
 | `matches` | 250 | matches the relay's host cores run at once, all of them together; past it a custom lobby's start is refused and the queue holds its tickets, nobody disconnected |
 | `matchesPerAddress` | 16 | bounds nothing now (no player opens a match on the relay); still read, so an older config starts |
 | `searchesPerMinute` | 60 | lobby searches per player, refused past it (a player queueing searches about 20 times a minute per mode; the custom game browser 4 times a minute, more while its SEARCH is pressed) |

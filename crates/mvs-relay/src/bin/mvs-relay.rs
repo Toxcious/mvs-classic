@@ -15,7 +15,7 @@ use std::task::Poll;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mvs_protocol::relay_wire::{RELAY_PORT, RELAY_WIRE_VERSION};
-use mvs_relay::limits::{DEFAULT_LIMITS, MIN_PACKET_BYTES, RelayLimits};
+use mvs_relay::limits::{CUSTOM_LOBBY_MEMBERS, DEFAULT_LIMITS, MIN_PACKET_BYTES, RelayLimits};
 use mvs_relay::server::{Options, start_relay};
 use serde_json::{Value, json};
 
@@ -132,6 +132,15 @@ fn read_config(file: &Path) -> Config {
                 "{f}: limits.packetBytes is under {MIN_PACKET_BYTES} or limits.frameBytes under {}",
                 MIN_PACKET_BYTES + 5.0
             ));
+        }
+        // (the first start writes every default, so the config of a relay made when custom lobbies were smaller
+        // holds their size; the file stays as it is)
+        if out.limits.members_per_lobby < CUSTOM_LOBBY_MEMBERS {
+            say(&format!(
+                "{f}: limits.membersPerLobby {} is under the {CUSTOM_LOBBY_MEMBERS} places of a custom lobby, which is used",
+                out.limits.members_per_lobby
+            ));
+            out.limits.members_per_lobby = CUSTOM_LOBBY_MEMBERS;
         }
     }
     out

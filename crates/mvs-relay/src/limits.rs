@@ -2,10 +2,15 @@
 //! can push on has a bound, set in its config. [`TokenBucket`] is the rate limiter each uses.
 
 use indexmap::IndexMap;
+use mvs_protocol::lobby_rules::{MAX_LOBBY_PLAYERS, MAX_SPECTATORS};
 use mvs_protocol::relay_wire::{HELLO_MS, MAX_FRAME, SILENT_MS, normal_address};
 
 /// EOS_P2P_MAX_PACKET_SIZE: the most bytes one packet carries on the online interface, so a relay never needs more.
 pub const P2P_MAX_PACKET: usize = 1170;
+
+/// The places a game's custom lobby asks for, its players' and its spectators': a relay whose `members_per_lobby` is
+/// smaller refuses every custom lobby.
+pub const CUSTOM_LOBBY_MEMBERS: f64 = (MAX_LOBBY_PLAYERS + MAX_SPECTATORS) as f64;
 
 /// `RelayLimits`, its config's field names.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -70,7 +75,7 @@ pub const DEFAULT_LIMITS: RelayLimits = RelayLimits {
     joins_per_minute: 20.0,
     joins_per_address: 20.0,
     // Deviation: the port's own lobby size, 8 players and 4 spectators; the build's are the backend's.
-    members_per_lobby: 12.0,
+    members_per_lobby: CUSTOM_LOBBY_MEMBERS,
     matches: 250.0,
     matches_per_address: 16.0,
     searches_per_minute: 60.0,
