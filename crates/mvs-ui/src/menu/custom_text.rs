@@ -522,6 +522,9 @@ pub const DESYNC_NOTE: &str =
     "The match went out of sync. A report was saved on this PC: add it to a bug report to help fix it.";
 pub const OPEN_FOLDER: &str = "OPEN FOLDER";
 
+/// A started online match whose set-up this game could not read: back at the main menu.
+pub const MATCH_NOT_STARTED: &str = "The match could not start on your PC.";
+
 // A join link (mvsclassic://join/<code>) that came while online play is held (the gate): it waits, then joins.
 pub const LINK_HELD: &str = "The join link waits until online play is on.";
 

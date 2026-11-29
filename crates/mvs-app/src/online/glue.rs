@@ -23,6 +23,7 @@ use mvs_ui::bundle::Bundle;
 use mvs_ui::menu::lobby::loadout::{
     BotPool, asset_name, character_slug, local_badges, local_ring_out, local_taunts, ported_setup,
 };
+use mvs_ui::menu::online::OnlineNotice;
 
 use super::hub::{NetMatchStart, OnlineHub, Prefs};
 use super::net_match::NetMatch;
@@ -442,9 +443,13 @@ pub fn input_prefs_wire(s: &mvs_settings::InputSettings, player: usize) -> Optio
 
 /// The sim's set-up of the wire's (the MatchSetup as the net sends it): the trace reader's fields, then each
 /// player's team, start, starting damage, ring-out, banner and input preferences, which a trace's set-up never holds.
+/// The spectators are left out: they have no slot, and the sim has none.
 pub(crate) fn setup_of_wire(w: &mvs_protocol::setup::MatchSetupWire) -> Result<mvs_sim::setup::MatchSetup, String> {
     const PLAYER_ONLY: [&str; 6] = ["team", "start", "startingDamage", "ringOut", "banner", "input"];
     let mut v = serde_json::to_value(w).map_err(|e| e.to_string())?;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("spectators");
+    }
     if let Some(ps) = v.get_mut("players").and_then(serde_json::Value::as_array_mut) {
         for p in ps.iter_mut().filter_map(serde_json::Value::as_object_mut) {
             for k in PLAYER_ONLY {
@@ -488,7 +493,9 @@ pub fn match_start_of(
         Ok(v) => v,
         Err(e) => {
             eprintln!("mvs: online: the match's set-up: {e}");
-            hub.borrow_mut().match_inbox(false);
+            let mut h = hub.borrow_mut();
+            h.match_inbox(false);
+            h.notice(OnlineNotice::Host(mvs_ui::menu::custom_text::MATCH_NOT_STARTED.to_owned()));
             return None;
         }
     };
@@ -687,6 +694,27 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(setup_of_wire(&wire).expect("the set-up reads").wheel, Some(crate::wheel::whole_pool()));
+    }
+
+    /// Every part of the set-up the net sends reads (no `..Default`: a new field is added here), its spectators too.
+    #[test]
+    fn a_whole_set_up_with_spectators_reads() {
+        use mvs_protocol::setup::{MatchPlayerWire, MatchRulesWire, MatchSetupWire, SpectatorWire, WheelWire};
+        let wire = MatchSetupWire {
+            team_style: mvs_protocol::setup::ONE_VS_ONE,
+            players: vec![MatchPlayerWire::default(), MatchPlayerWire::default()],
+            rules: Some(MatchRulesWire { knockouts_to_win: 4, duration: 420, stocks: Some(true) }),
+            flow: Some(true),
+            allow_hazards: Some(false),
+            local_play: Some(false),
+            mutators: Some(vec!["Mutator".into()]),
+            wheel: Some(WheelWire { pool: vec!["Mutator".into()], seconds: 20, warn: 5, chaos: None, two: true }),
+            spectators: vec![SpectatorWire { account_id: "s".into(), username: "Ann".into() }],
+        };
+        let setup = setup_of_wire(&wire).expect("the set-up reads");
+        assert_eq!(setup.players.len(), 2);
+        let none = MatchSetupWire { spectators: Vec::new(), ..wire };
+        assert_eq!(setup, setup_of_wire(&none).expect("the set-up reads"), "spectators change nothing in the match");
     }
 
     /// The pin: the release's relay with its relayId, another relay with the id kept for it, else none.
