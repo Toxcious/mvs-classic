@@ -208,8 +208,15 @@ stops the program with the reason.
 - **"port 7777 is in use by another program":** another relay or program has it; stop it, or pick another port
   (`--port`, or `port` in the config) and forward that one.
 - **"wire version ...":** the player's launcher and the relay are of different releases; update the older one.
-  A relay does not need to be updated for each game release, only when the relay's wire changes. Wire 3 (the
-  online list and its settings) refuses the launchers of wire 2 and before, and theirs a relay of wire 2.
+  Wire 3 (the online list and its settings) refuses the launchers of wire 2 and before, and theirs a relay of
+  wire 2.
+- **"this server runs another game version (32, this game 36)":** the relay runs the matches' lobbies itself, so it
+  must have the game's number (`PROTOCOL` in `crates/mvs-protocol/src/version.rs`), which most releases change
+  while the wire stays the same. Update the older of the two: a relay to the release its players run. Then check
+  the version in its start line, or `mvs-relay --version`. When it still shows the old one, the old program is
+  still the one that runs: stop it and put the new one where the service starts it from (`ExecStart`), or rebuild
+  the container. When the new program shows it too, the source is old: `git log -1` and the version in
+  `Cargo.toml` say what was built, and a fork or a branch must first take in the release.
 - **Matches lag or stutter for everyone:** UDP does not get through (forward UDP too), or the relay's connection
   is too slow for its players. Each player in a match sends about 60 small packets a second to each other player.
 - **"signed in elsewhere":** the same launcher connected again (a second copy of the game on one PC); the first
