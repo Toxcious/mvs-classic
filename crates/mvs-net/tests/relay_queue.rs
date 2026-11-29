@@ -1,4 +1,4 @@
-//! The queue and the party over a relay on 127.0.0.1: an
+//! The queue, the party and the making of a custom lobby over a relay on 127.0.0.1: an
 //! mvs-relay in this process, each player a net service signed in to it by its own relay client, driven by the wall
 //! clock. Since wire 5 the relay's one queue core holds every queuer: two queuers pair off into one 1v1, four into one
 //! 2v2; a queuer alone waits on (a queue never fills with bots); a party of two queues as one ticket (with two solo
@@ -271,6 +271,18 @@ fn queue_pairs_two_queuers_over_the_relay() {
     w.post(1, json!({ "t": "close" }));
     w.run(1500);
     assert!(w.all[1].last("closed").is_some(), "the closed session is told so");
+}
+
+/// A relay whose config holds a lobby smaller than the game's custom one refuses every custom lobby.
+#[test]
+fn a_custom_lobby_is_made_over_the_relay() {
+    let mut w = World::new(1);
+    w.post(0, json!({ "t": "open", "target": { "host": true } }));
+    w.until(8000, |w| w.all[0].last("opened").is_some() || w.all[0].last("closed").is_some());
+    let closed = w.all[0].last("closed").map(|e| e["why"].clone());
+    assert!(w.all[0].last("opened").is_some(), "no lobby: {closed:?}");
+    w.post(0, json!({ "t": "close" }));
+    w.run(300);
 }
 
 #[test]
