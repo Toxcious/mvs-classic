@@ -1,8 +1,8 @@
 //! The relay client against a running relay (the TS relay, `node relay/main.ts`, or `mvs-relay`) on this PC: sign-in,
 //! a lobby made and joined, channel 0 both ways, a match refereed by the host's net thread, over UDP and over TCP
 //! alone. The relay's address comes from `MVS_TEST_RELAY` (`127.0.0.1:<port>`); without it the test
-//! says so and passes. The drop, the resume and the faults, the round trip's timing and a match of the relay's queue
-//! core refereed on the relay run on an `mvs-relay` in this process.
+//! says so and passes. The presence, the drop, the resume and the faults, the round trip's timing and a match of the
+//! relay's queue core refereed on the relay run on an `mvs-relay` in this process.
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -146,6 +146,7 @@ fn a_probe_finds_the_relay_and_its_udp() {
 #[test]
 fn presence_who_and_invite() {
     use mvs_net::backend::{Answer, Ask, Backend, BackendEvent, RelayPresence};
+    use mvs_protocol::online::QueueMode;
     use mvs_protocol::relay_wire::PresenceStatus;
     fn ask(c: &mut RelayClient, a: Ask) -> Result<Answer, String> {
         let until = Instant::now() + Duration::from_secs(5);
@@ -161,7 +162,7 @@ fn presence_who_and_invite() {
         }
         panic!("no answer in time");
     }
-    let Some(addr) = relay() else { return };
+    let addr = local_relay();
     let epoch = Instant::now();
     let mut a = client(&addr, epoch, false);
     let b = client(&addr, epoch, false);
@@ -172,7 +173,8 @@ fn presence_who_and_invite() {
         busy: false,
         listed: true,
         invites: true,
-        status: Some(PresenceStatus::Lobby),
+        status: Some(PresenceStatus::Queue),
+        modes: vec![QueueMode::TwoVTwo, QueueMode::Chaos],
     });
     assert!(matches!(ask(&mut c, t), Ok(Answer::Done)));
     let t = a.presence().expect("presence").who(50);
@@ -180,8 +182,9 @@ fn presence_who_and_invite() {
     assert_eq!(list.len(), 1, "{list:?}");
     assert_eq!(
         (list[0].id.as_str(), list[0].name.as_str(), list[0].icon.as_str(), list[0].busy, list[0].status),
-        (c.me(), "Pat", "ProfileIcon_Test", false, Some(PresenceStatus::Lobby))
+        (c.me(), "Pat", "ProfileIcon_Test", false, Some(PresenceStatus::Queue))
     );
+    assert_eq!(list[0].modes, [QueueMode::TwoVTwo, QueueMode::Chaos]);
     // an invite reaches the one invited
     let t = a.invite(b.me(), "come");
     assert!(matches!(ask(&mut a, t), Ok(Answer::Done)));

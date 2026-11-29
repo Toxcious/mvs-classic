@@ -781,6 +781,7 @@ impl Presence for MemoryBackend {
                     icon: p.icon.clone(),
                     busy: p.busy,
                     status: p.status,
+                    modes: p.modes.clone(),
                 })
                 .collect();
             // (JS's < on strings: by UTF-16 code units)
@@ -801,7 +802,15 @@ mod tests {
     }
 
     fn presence(name: &str, invites: bool) -> RelayPresence {
-        RelayPresence { name: name.into(), icon: String::new(), busy: false, listed: true, invites, status: None }
+        RelayPresence {
+            name: name.into(),
+            icon: String::new(),
+            busy: false,
+            listed: true,
+            invites,
+            status: None,
+            modes: Vec::new(),
+        }
     }
 
     #[test]
@@ -924,6 +933,7 @@ mod tests {
             icon: String::new(),
             busy: false,
             status: None,
+            modes: Vec::new(),
         };
         assert_eq!(
             drain(&mut a, 22.0).pop(),

@@ -25,7 +25,7 @@ use mvs_protocol::messages::QueueWhy;
 use mvs_protocol::names::{BAD_WORDS, NAME_LIMIT, Profanity, clean_name};
 use mvs_protocol::online::{PARTY_MAX, QueueMode};
 use mvs_protocol::p2p_frame::FRAME_PARTY;
-use mvs_protocol::queue_rules::QUEUE_MODES;
+use mvs_protocol::queue_rules::modes_of;
 use mvs_protocol::relay_wire::Presence as RelayPresence;
 
 use crate::backend::{Answer, Ask, BackendKind, Channel, LobbyChange, P2P_MAX_PACKET};
@@ -108,13 +108,8 @@ pub(crate) fn presence_of(p: &RelayPresence) -> RelayPresence {
         listed: p.listed,
         invites: p.invites,
         status: p.status,
+        modes: p.modes.clone(),
     }
-}
-
-/// The modes of `asks` (wire names) in the queue's order.
-fn modes_of(asks: &Value) -> Vec<QueueMode> {
-    let asks = asks.as_array().map(Vec::as_slice).unwrap_or_default();
-    QUEUE_MODES.iter().copied().filter(|m| asks.iter().any(|a| a.as_str() == Some(m.id()))).collect()
 }
 
 /// A PartySay as another net service sent it (sessions.ts partySayOf); None when it is not one.

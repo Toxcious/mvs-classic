@@ -45,6 +45,7 @@ impl From<&OnlinePlayer> for SocialPlayerData {
             present: p.present,
             icon: p.icon.clone(),
             status: p.status,
+            modes: p.modes.clone(),
         }
     }
 }

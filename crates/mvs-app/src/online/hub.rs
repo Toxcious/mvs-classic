@@ -558,6 +558,7 @@ impl OnlineHub {
                     icon: p.icon.clone(),
                     present: now.is_some(),
                     status: now.and_then(|l| l.status),
+                    modes: now.map(|l| l.modes.clone()).unwrap_or_default(),
                 }
             })
             .collect()
@@ -845,6 +846,7 @@ impl OnlineHub {
                             icon: p.icon.clone(),
                             present: true,
                             status: p.status,
+                            modes: p.modes.clone(),
                         })
                         .collect();
                     self.take_listed(list, note);
@@ -1253,6 +1255,7 @@ impl OnlineHub {
             listed: self.prefs.listed,
             invites: self.prefs.invites,
             status: Some(self.status()),
+            modes: self.searching_modes(),
         };
         if self.presence_sent.as_ref() == Some(&p) {
             return;
@@ -1296,6 +1299,15 @@ impl OnlineHub {
             return PresenceStatus::Lobby;
         }
         PresenceStatus::Menus
+    }
+
+    /// (the port's own) The queues this player searches in, for the online list: none on the queue's screen before
+    /// the search starts, or once a match is found.
+    fn searching_modes(&self) -> Vec<QueueMode> {
+        if self.status() != PresenceStatus::Queue {
+            return Vec::new();
+        }
+        self.queue.as_ref().filter(|q| q.searching).map(|q| q.modes.clone()).unwrap_or_default()
     }
 
     fn set_icon(&mut self, icon: String) {
@@ -2455,6 +2467,35 @@ mod tests {
         h.local = Some(LocalMatch { queue: false, map: String::new() });
         h.local_over(None);
         assert_eq!(h.fake.as_ref().expect("the fake core").sent, ["match.leave"]);
+    }
+
+    #[test]
+    fn the_online_list_names_the_queues_only_while_searching() {
+        let (mut h, w) = hub();
+        let last = |w: &std::rc::Rc<std::cell::RefCell<fake::Wire>>| {
+            w.borrow().posted.iter().rev().find_map(|r| match r {
+                NetRequest::Presence(p) => Some((p.status, p.modes.clone())),
+                _ => None,
+            })
+        };
+        let modes = vec![QueueMode::OneVOne, QueueMode::Chaos];
+        w.borrow_mut().events = vec![NetEvent::Status { online: true, me: "a".into(), why: StatusWhy::Online }];
+        h.frame(prefs(true), 0.0);
+        h.run(OnlineCmd::Queue { modes: modes.clone() }, &|_| None, 0.0);
+        w.borrow_mut().events = vec![
+            NetEvent::Opened { code: "q-1".into(), me: "a".into(), chosen: true, on: SessionOn::Relay },
+            msg(&ServerMessage::Server { proto: PROTOCOL, name: "core".into() }),
+        ];
+        h.frame(prefs(true), 10.0);
+        assert_eq!(last(&w), Some((Some(PresenceStatus::Queue), Vec::new())), "the queue's screen, no search yet");
+        let pick = mvs_ui::menu::online::NetPick { character: "shaggy".into(), skin: String::new() };
+        h.run(OnlineCmd::PreMatch(PreMatchCmd::LocalLocked(pick)), &|_| None, 20.0);
+        h.run(OnlineCmd::PreMatch(PreMatchCmd::StartMatchmaking), &|_| None, 20.0);
+        h.frame(prefs(true), 30.0);
+        assert_eq!(last(&w), Some((Some(PresenceStatus::Queue), modes)));
+        h.queue.as_mut().expect("the queue").searching = false;
+        h.frame(prefs(true), 40.0);
+        assert_eq!(last(&w), Some((Some(PresenceStatus::Queue), Vec::new())), "the search over");
     }
 
     #[test]

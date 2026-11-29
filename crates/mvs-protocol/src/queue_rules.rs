@@ -20,6 +20,13 @@ pub struct QueueFound {
 
 pub const QUEUE_MODES: [QueueMode; 4] = [QueueMode::OneVOne, QueueMode::TwoVTwo, QueueMode::Ffa, QueueMode::Chaos];
 
+/// The modes of `asks` (an array of wire names), each once, in the queue's order; what is not a mode's name is left
+/// out.
+pub fn modes_of(asks: &Value) -> Vec<QueueMode> {
+    let asks = asks.as_array().map(Vec::as_slice).unwrap_or_default();
+    QUEUE_MODES.into_iter().filter(|m| asks.iter().any(|a| a.as_str() == Some(m.id()))).collect()
+}
+
 /// Fighters in a match of the mode (QUEUE_SIZE).
 pub fn queue_size(mode: QueueMode) -> usize {
     match mode {

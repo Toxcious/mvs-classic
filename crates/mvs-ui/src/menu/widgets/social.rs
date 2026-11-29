@@ -31,6 +31,7 @@ use crate::menu::own_profile::{profile_icon_by_asset, watch_profile_icon};
 use crate::menu::scroll::{scroll_list, scroll_to_start, set_scroll_bar_visibility, set_scrollbar_padding};
 use crate::menu::view::MenuView;
 use crate::slate::{HAlign, Margin, VAlign, Vis, WidgetId};
+use mvs_protocol::online::QueueMode;
 
 /// The online service is signed in (online.ts connected).
 fn online_connected(cx: &Cx<'_>) -> bool {
@@ -55,6 +56,8 @@ pub struct SocialPlayerData {
     pub icon: String,
     /// (the port's own) What they are doing, from their presence (None: not known).
     pub status: Option<PresenceStatus>,
+    /// (the port's own) The queues they search in (empty: none, or not known).
+    pub modes: Vec<QueueMode>,
 }
 
 /// (the port's own) The words of the line under a row's name.
@@ -70,6 +73,24 @@ pub fn status_words(s: PresenceStatus) -> &'static str {
         PresenceStatus::Match => t::STATUS_MATCH,
         PresenceStatus::Spectating => t::STATUS_SPECTATING,
     }
+}
+
+/// (the port's own) The line under a row's name: the status' words, a searching player's queues named after them.
+fn status_line_text(s: PresenceStatus, modes: &[QueueMode]) -> String {
+    use crate::menu::custom_text as t;
+    if s != PresenceStatus::Queue || modes.is_empty() {
+        return status_words(s).to_owned();
+    }
+    let names: Vec<&str> = modes
+        .iter()
+        .map(|m| match m {
+            QueueMode::OneVOne => t::STATUS_QUEUE_1V1,
+            QueueMode::TwoVTwo => t::STATUS_QUEUE_2V2,
+            QueueMode::Ffa => t::STATUS_QUEUE_FFA,
+            QueueMode::Chaos => t::STATUS_QUEUE_CHAOS,
+        })
+        .collect();
+    format!("{}: {}", t::STATUS_QUEUE, names.join(", "))
 }
 
 /// Whether a row's player is shown busy (the dot orange): by their status when they sent one (anything but the
@@ -231,7 +252,7 @@ impl SocialPlayer {
         let x = wd(cx, line);
         match d.status.filter(|_| d.present) {
             Some(st) => {
-                x.text = status_words(st).to_owned();
+                x.text = status_line_text(st, &d.modes);
                 x.color = color;
                 x.vis = Vis::HitTestInvisible;
             }
@@ -1808,6 +1829,16 @@ mod tests {
         assert!(!shown_busy(&d(false, Some(PresenceStatus::Menus))));
         assert!(shown_busy(&d(true, None)) && !shown_busy(&d(false, None)));
         assert!(PresenceStatus::ALL.iter().all(|s| !status_words(*s).is_empty()));
+    }
+
+    #[test]
+    fn a_searching_players_line_names_their_queues() {
+        use PresenceStatus::{Menus, Queue};
+        use QueueMode::*;
+        assert_eq!(status_line_text(Queue, &[]), "In Queue");
+        assert_eq!(status_line_text(Queue, &[OneVOne]), "In Queue: 1v1");
+        assert_eq!(status_line_text(Queue, &[OneVOne, TwoVTwo, Ffa, Chaos]), "In Queue: 1v1, 2v2, FFA, Chaos");
+        assert_eq!(status_line_text(Menus, &[OneVOne]), "In Menus");
     }
 
     #[test]

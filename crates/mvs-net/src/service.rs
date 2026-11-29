@@ -1808,6 +1808,7 @@ impl NetService {
                                 icon: if icon_ok(&r.icon) { r.icon.clone() } else { String::new() },
                                 busy: r.busy,
                                 status: r.status,
+                                modes: r.modes.clone(),
                             }
                         })
                         .collect();

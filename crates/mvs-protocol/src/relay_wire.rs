@@ -42,6 +42,9 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::online::QueueMode;
+use crate::queue_rules::modes_of;
+
 /// The wire's version: a relay or a client of another one is refused with the reason.
 pub const RELAY_WIRE_VERSION: u32 = 7;
 /// (wire 6) A hosted lobby's short code: this many characters of [`SHORT_ALPHABET`], given at its create and kept by
@@ -107,7 +110,9 @@ pub struct Listed {
 
 /// `RelayPresence` (wire 3): a player's presence. `busy` in a match, a queue or a pre-match; `listed` the online list
 /// shows them; `invites` false: an invite to them is answered as one to an id that is not online; `status` (the
-/// port's own, in wire 7 with no new version) what they are doing, for the online list's line under the name.
+/// port's own, in wire 7 with no new version) what they are doing, for the online list's line under the name;
+/// `modes` (as `status`, the port's own) the queues they search in, empty when they do not search. The modes are a
+/// field of their own, not more statuses, so a client of before them still shows the queue's status.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Presence {
     pub name: String,
@@ -117,10 +122,12 @@ pub struct Presence {
     pub invites: bool,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "status_or_none")]
     pub status: Option<PresenceStatus>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "known_modes")]
+    pub modes: Vec<QueueMode>,
 }
 
 /// `RelayWho`: a player of a 'who' answer, never an address. `status` as their presence gave it (None: none given,
-/// a relay of before it, or a status this build does not know).
+/// a relay of before it, or a status this build does not know), `modes` too (empty: none given or known).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Who {
     pub id: String,
@@ -129,6 +136,8 @@ pub struct Who {
     pub busy: bool,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "status_or_none")]
     pub status: Option<PresenceStatus>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "known_modes")]
+    pub modes: Vec<QueueMode>,
 }
 
 /// (the port's own) What a player is doing, as the online list shows it under their name. On the wire a short word
@@ -202,6 +211,11 @@ impl PresenceStatus {
 fn status_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PresenceStatus>, D::Error> {
     let v = serde_json::Value::deserialize(d)?;
     Ok(v.as_str().and_then(PresenceStatus::of))
+}
+
+/// A modes field read leniently ([`modes_of`]): a value of another type is no modes.
+fn known_modes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<QueueMode>, D::Error> {
+    Ok(modes_of(&serde_json::Value::deserialize(d)?))
 }
 
 /// `RelayRequest`: the lobby calls a client makes, tagged by `op`.
@@ -907,7 +921,25 @@ mod tests {
             assert_eq!(PresenceStatus::of(s.id()), Some(s));
             assert_eq!(serde_json::to_value(s).unwrap(), serde_json::json!(s.id()));
         }
-        let w = Who { id: "r1".into(), name: "A".into(), icon: String::new(), busy: false, status: None };
-        assert!(!serde_json::to_string(&w).unwrap().contains("status"), "none is left out");
+        let w = Who {
+            id: "r1".into(),
+            name: "A".into(),
+            icon: String::new(),
+            busy: false,
+            status: None,
+            modes: Vec::new(),
+        };
+        let text = serde_json::to_string(&w).unwrap();
+        assert!(!text.contains("status") && !text.contains("modes"), "none is left out");
+    }
+
+    #[test]
+    fn the_modes_are_optional_and_unknown_ones_are_left_out() {
+        let p = |s: &str| {
+            serde_json::from_str::<Who>(&format!(r#"{{"id":"r1","name":"A","icon":"","busy":true{s}}}"#)).unwrap().modes
+        };
+        assert!(p("").is_empty());
+        assert_eq!(p(r#","modes":["chaos","3v3",4,"1v1","1v1"]"#), [QueueMode::OneVOne, QueueMode::Chaos]);
+        assert!(p(r#","modes":"1v1""#).is_empty());
     }
 }

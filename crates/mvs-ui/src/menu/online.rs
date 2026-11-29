@@ -28,6 +28,8 @@ pub struct OnlinePlayer {
     pub present: bool,
     /// (the port's own) What they are doing, as their presence says (None: not known, or a client of before it).
     pub status: Option<PresenceStatus>,
+    /// (the port's own) The queues they search in, as their presence says (empty: none, or not known).
+    pub modes: Vec<QueueMode>,
 }
 
 /// An invitation (online.ts LobbyInvite): Custom to a custom game lobby, `lobby` its code; Party to the sender's

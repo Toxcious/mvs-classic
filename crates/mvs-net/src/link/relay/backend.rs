@@ -4,6 +4,7 @@
 
 use indexmap::IndexSet;
 use mvs_protocol::names::clean_name;
+use mvs_protocol::queue_rules::modes_of;
 use mvs_protocol::relay_wire::{Listed, PresenceStatus, Request, WHO_LIMIT, Who, is_host_id};
 use serde_json::Value;
 
@@ -107,7 +108,8 @@ impl RelayClient {
                         let icon = if icon_name(icon) { icon.to_owned() } else { String::new() };
                         // (an unknown or missing status is none: a relay of before it, or a later build's word)
                         let status = x.get("status").and_then(Value::as_str).and_then(PresenceStatus::of);
-                        out.push(Who { id: id.to_owned(), name, icon, busy, status });
+                        let modes = modes_of(x.get("modes").unwrap_or(&Value::Null));
+                        out.push(Who { id: id.to_owned(), name, icon, busy, status, modes });
                     }
                     if out.len() >= limit.min(WHO_LIMIT) as usize {
                         break;

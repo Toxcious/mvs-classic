@@ -14,6 +14,7 @@ use mvs_host::{HostEvent, HostOptions, HostWhy, RefereeStart, SessionKind};
 use mvs_protocol::match_wire::{MAX_SLOTS, RESUME_MS};
 use mvs_protocol::names::{BAD_WORDS, Profanity, clean_name};
 use mvs_protocol::p2p_frame::{FRAME_OPEN, MessageJoiner, Taken as Frame, host_bye, split_message};
+use mvs_protocol::queue_rules::modes_of;
 use mvs_protocol::referee::{Referee, RefereeOut, SlotNews};
 use mvs_protocol::relay_wire::{
     Presence, PresenceStatus, QUEUE_HOST, RELAY_CODE_BYTES, RELAY_INFO_BYTES, SHORT_ALPHABET, SHORT_LEN, ServerMessage,
@@ -310,7 +311,8 @@ fn presence_of(v: Option<&Value>, refused: &Profanity) -> Option<Presence> {
     // (the port's own status: optional, and an unknown word is kept as none, so an older or newer client's presence
     // is taken whole)
     let status = o.get("status").and_then(Value::as_str).and_then(PresenceStatus::of);
-    Some(Presence { name, icon: icon.to_string(), busy, listed, invites, status })
+    let modes = modes_of(o.get("modes").unwrap_or(&Value::Null));
+    Some(Presence { name, icon: icon.to_string(), busy, listed, invites, status, modes })
 }
 
 /// JavaScript's `<` of two strings: by UTF-16 units.
@@ -1645,6 +1647,7 @@ impl Core {
                         icon: p.icon.clone(),
                         busy: p.busy,
                         status: p.status,
+                        modes: p.modes.clone(),
                     })
                     .collect();
                 all.sort_by(by_name);

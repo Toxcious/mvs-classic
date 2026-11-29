@@ -534,6 +534,11 @@ pub const PATH_FAR: &str = "You are far from the other players: this match may l
 pub const STATUS_MENUS: &str = "In Menus";
 pub const STATUS_LOBBY: &str = "In Lobby";
 pub const STATUS_QUEUE: &str = "In Queue";
+// The queues a searching player's line names after STATUS_QUEUE ("In Queue: 1v1, FFA").
+pub const STATUS_QUEUE_1V1: &str = "1v1";
+pub const STATUS_QUEUE_2V2: &str = "2v2";
+pub const STATUS_QUEUE_FFA: &str = "FFA";
+pub const STATUS_QUEUE_CHAOS: &str = "Chaos";
 pub const STATUS_1V1: &str = "In a 1v1 Match";
 pub const STATUS_2V2: &str = "In a 2v2 Match";
 pub const STATUS_FFA: &str = "In a Free-for-all Match";

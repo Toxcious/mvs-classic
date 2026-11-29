@@ -434,3 +434,41 @@ fn the_quick_invite_keeps_its_rows_plus_when_the_online_list_arrives() {
     let style = s.with_cx(&mut e.run(), |cx| cx.visit::<SocialList, _>(l, |l, _| (l.style, l.players.len())));
     assert_eq!(style, Some((2, 1)), "the online row is listed with the quick invite's style");
 }
+
+/// A player who searches in every queue (busy, so the row has no "+"): the longest line under a name is whole and
+/// inside the row's clipped panel.
+#[test]
+fn the_longest_queue_line_fits_the_row() {
+    use mvs_protocol::queue_rules::QUEUE_MODES;
+    use mvs_ui::menu::online::{OnlinePlayer, PresenceStatus};
+    use mvs_ui::menu::widgets::social::{SocialList, SocialPanel};
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    s.view.session.online.connected = true;
+    let w = shown(&mut e, &mut s, "UI_SocialPanel");
+    frames(&mut e, &mut s, 1.0, 0.2);
+    s.with_cx(&mut e.run(), |cx| cx.visit::<SocialPanel, _>(w, |p, cx| p.set_mode(cx, 1, true, true)));
+    frames(&mut e, &mut s, 1.3, 0.1);
+    s.view.session.online.listed = vec![OnlinePlayer {
+        id: "pal".into(),
+        name: "pal".into(),
+        busy: true,
+        present: true,
+        status: Some(PresenceStatus::Queue),
+        modes: QUEUE_MODES.to_vec(),
+        ..Default::default()
+    }];
+    frames(&mut e, &mut s, 1.5, 1.5);
+    let l = s.view.tree().find_in(w, "socialListOnline");
+    let row =
+        s.with_cx(&mut e.run(), |cx| cx.visit::<SocialList, _>(l, |l, cx| l.player_widgets(cx)[0])).expect("the row");
+    let t = s.view.tree();
+    let line = t.find_in(row, "PresenceStatusLine");
+    assert_eq!(t.widget(line).text, "In Queue: 1v1, 2v2, FFA, Chaos");
+    let p = t.painted(line).expect("the line is painted");
+    let end = p.transform[4] + p.transform[0] * p.size[0];
+    assert!(p.size[0] + 0.5 >= t.desired_size(line)[0], "the line has its full width");
+    let c = t.painted(t.find_in(row, "mainPanel")).expect("the panel is painted");
+    let right = c.transform[4] + c.transform[0] * c.size[0];
+    assert!(p.transform[4] >= c.transform[4] && end <= right, "the line ends at {end}, the row at {right}");
+}

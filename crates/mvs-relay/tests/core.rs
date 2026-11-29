@@ -528,6 +528,29 @@ fn who_carries_a_status_and_leaves_out_none_or_an_unknown_one() {
     }
 }
 
+/// The queues a player searches in go to the online list too, with their status as it was; none, or none the relay
+/// knows, is left out.
+#[test]
+fn who_carries_the_queue_modes_and_leaves_out_unknown_ones() {
+    let mut w = World::new(RelayLimits { who_per_minute: 100.0, who_per_address: 100.0, ..DEFAULT_LIMITS });
+    let a = w.join("ra");
+    let b = w.join_at("rb", "10.0.0.2");
+    for (modes, want) in [
+        (json!(["1v1", "chaos"]), Some(json!(["1v1", "chaos"]))),
+        (json!(["ffa", "3v3", 7, "ffa"]), Some(json!(["ffa"]))),
+        (json!(["3v3"]), None),
+        (json!("1v1"), None),
+        (Value::Null, None),
+    ] {
+        w.wait(DEFAULT_LIMITS.presence_every_ms);
+        set_presence(&mut w, &a, with(with(presence("One"), "status", json!("queue")), "modes", modes.clone()));
+        let got = who(&mut w, &b, 200.0);
+        assert_eq!(got.len(), 1, "{modes} taken");
+        assert_eq!(got[0]["status"], json!("queue"), "{modes}");
+        assert_eq!(got[0].get("modes").cloned(), want, "{modes}");
+    }
+}
+
 #[test]
 fn who_the_listed_players_but_the_asker_by_name_at_most_the_limit() {
     let mut w = World::new(RelayLimits { who_per_minute: 100.0, who_per_address: 100.0, ..DEFAULT_LIMITS });
