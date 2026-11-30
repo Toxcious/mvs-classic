@@ -842,7 +842,11 @@ impl MenuHost {
             }
         }
         if let Some(h) = online.as_ref() {
-            online_after(h, settings, ui, &mut self.screen.view, &mut go);
+            // (a main menu that stays: the one a party's member follows its leader's queue from)
+            let idle = matches!(self.level, Level::Menu)
+                && exit.is_none()
+                && self.screen.view.session.main_menu.live.is_some();
+            online_after(h, settings, ui, &mut self.screen.view, &mut go, idle);
             // (the online pre-match's or the queue's match, at the screen's level)
             let to_match = matches!(&exit, Some(MenuExit::OpenLevel { level, .. })
                 if level != "New_MainMenu" && level != "TrainingContainer" && level != REPLAY_LEVEL);
@@ -1500,13 +1504,14 @@ fn online_before(shell: &mut Shell, view: &mut MenuView) {
 }
 
 /// The screens' online commands run, with this game's loadout for a character; the queue's pre-match screen opened
-/// when one asked for it.
+/// when one asked for it, or (`idle`: the main menu is up and stays) when the party's leader opened its own.
 fn online_after(
     hub: &std::rc::Rc<std::cell::RefCell<crate::online::hub::OnlineHub>>,
     settings: &mvs_settings::Settings,
     ui: &UiShared,
     view: &mut MenuView,
     go: &mut Go,
+    idle: bool,
 ) {
     let mut h = hub.borrow_mut();
     // (a join link's and a dev run's --online-open wait for the sign-ins, a relay trying again included, up to
@@ -1532,6 +1537,13 @@ fn online_after(
         for c in cmds {
             h.run(c, &loadout, now);
         }
+    }
+    if idle
+        && matches!(go, Go::Stay)
+        && let Some(modes) = h.follow_open(now)
+    {
+        // (the member's PLAY AGAIN searches the leader's queues too)
+        view.session.main_menu.last_queue = Some(modes);
     }
     if let Some(modes) = h.open_queue.take()
         && matches!(go, Go::Stay)

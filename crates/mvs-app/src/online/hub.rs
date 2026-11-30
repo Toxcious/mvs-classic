@@ -151,6 +151,9 @@ pub struct OnlineHub {
     pub records: Vec<serde_json::Value>,
     /// The queue's pre-match screen to open on these modes (OnlineCmd::Queue, a member following its leader).
     pub open_queue: Option<Vec<QueueMode>>,
+    /// The party leader's 'open' this member has not followed yet: its modes, and until when it is held
+    /// (`follow_open`).
+    held_open: Option<(Vec<QueueMode>, f64)>,
     /// A match the session started with no other human, played as this game's alone (custom-pre-match.ts's
     /// `m.local`): its result and match.leave go at its end (`local_over`).
     pub local: Option<LocalMatch>,
@@ -344,6 +347,9 @@ impl LineLatch {
 /// relay trying again, from the menus' first frame: then they run and fail with the true reason.
 pub const PENDING_WAIT_MS: f64 = 10_000.0;
 
+/// (the port's own) How long a party's member holds its leader's 'open' it cannot follow yet.
+const OPEN_HOLD_MS: f64 = 120_000.0;
+
 /// Whether a backend of the status is still on its way in: signing in, connecting, or the relay trying again.
 pub fn still_signing(status: &NetStatus) -> bool {
     if status.online {
@@ -441,6 +447,7 @@ impl OnlineHub {
             started: None,
             records: Vec::new(),
             open_queue: None,
+            held_open: None,
             profiles: Profiles::default(),
             fake: None,
             fake_lobbies: None,
@@ -1562,25 +1569,49 @@ impl OnlineHub {
             .unwrap_or_default()
     }
 
-    // app/party-flow.ts: the leader's 'open' opens the member's queue screen on its modes; the rest goes to the search.
+    // app/party-flow.ts: the leader's 'open' is held until the member can follow it (`follow_open`); the rest goes to
+    // the search.
     fn party_say(&mut self, from: &str, say: &PartySay, now: f64) {
         let other = self.party_other();
         let mut out = Vec::new();
         let took = self.queue.as_mut().is_some_and(|q| q.party_say(say, &other, now, &mut out));
         self.q_out(out);
-        if !took
-            && let PartySay::Open { modes } = say
-            && self.party.as_ref().is_some_and(|p| p.leader != p.me && p.leader == from)
-            && self.queue.is_none()
-        {
-            self.open_queue = Some(modes.clone());
+        if !took && self.party.as_ref().is_some_and(|p| p.leader != p.me && p.leader == from) {
+            match say {
+                PartySay::Open { modes } if self.queue.is_none() => {
+                    self.held_open = Some((modes.clone(), now + OPEN_HOLD_MS));
+                }
+                // (the leader left its queue before this member came to it)
+                PartySay::Home => self.held_open = None,
+                _ => {}
+            }
         }
         self.events.push(OnlineEvent::PartySay { from: from.to_owned(), say: say.clone() });
+    }
+
+    /// The party leader's held 'open' followed, from an idle main menu (the caller's check): this member's queue
+    /// opened on its modes, with the session its lock and its 'ready' go through, and its screen asked for
+    /// (`open_queue`). A member in a lobby keeps it held. It is let go when a queue of this game's own opened first,
+    /// the party ended or the hold is over. Returns the modes it followed.
+    pub fn follow_open(&mut self, now: f64) -> Option<Vec<QueueMode>> {
+        let until = self.held_open.as_ref()?.1;
+        let member = self.party_full().is_some_and(|(leader, _)| !leader);
+        if self.queue.is_some() || !member || now > until {
+            self.held_open = None;
+            return None;
+        }
+        if self.client.is_some() && !self.queue_session {
+            return None;
+        }
+        let (modes, _) = self.held_open.take()?;
+        self.queue_open(modes.clone(), now);
+        Some(modes)
     }
 
     // ---------- the queue (app/queue.ts) ----------
 
     fn queue_open(&mut self, modes: Vec<QueueMode>, now: f64) {
+        self.held_open = None;
         let party = self.party_full();
         // (a full party queues no 1v1: WBP_MatchOptions @1248-1457 turns its card off)
         let modes: Vec<QueueMode> =
@@ -2285,6 +2316,79 @@ mod tests {
         h.frame(prefs(true), 70.0);
         h.run(OnlineCmd::PreMatch(PreMatchCmd::ScreenUp), &|_| None, 80.0);
         assert_eq!(paths(&h.frame(prefs(true), 90.0)), 0);
+    }
+
+    fn party_of_two(me: &str) -> NetEvent {
+        let member = |id: &str| PartyMember { id: id.into(), name: id.into(), icon: String::new() };
+        let members = vec![member("p1"), member("p2")];
+        NetEvent::Party { party: Some(PartyView { leader: "p1".into(), members, me: me.into() }), why: ClosedWhy::Left }
+    }
+
+    fn says(w: &std::rc::Rc<std::cell::RefCell<fake::Wire>>) -> Vec<PartySay> {
+        let posted = &w.borrow().posted;
+        posted.iter().filter_map(|r| if let NetRequest::PartySay(s) = r { Some(s.clone()) } else { None }).collect()
+    }
+
+    fn leader_says(say: PartySay) -> NetEvent {
+        NetEvent::PartySay { from: "p1".into(), say }
+    }
+
+    #[test]
+    fn a_member_that_follows_its_leaders_queue_says_ready_at_its_lock_and_joins() {
+        let modes = vec![QueueMode::TwoVTwo];
+        let (mut h, w) = hub();
+        w.borrow_mut().events = vec![party_of_two("p2"), leader_says(PartySay::Open { modes: modes.clone() })];
+        h.frame(prefs(true), 0.0);
+        assert_eq!(h.follow_open(1.0), Some(modes.clone()));
+        assert_eq!(h.open_queue.take(), Some(modes.clone()));
+        assert!(h.queue_session && h.follow_open(2.0).is_none());
+        assert!(says(&w).is_empty(), "the leader's open is not said back");
+        h.run(OnlineCmd::PreMatch(PreMatchCmd::ScreenUp), &|_| None, 3.0);
+        let pick = mvs_ui::menu::online::NetPick { character: "shaggy".into(), skin: String::new() };
+        h.run(OnlineCmd::PreMatch(PreMatchCmd::LocalLocked(pick)), &|_| None, 4.0);
+        h.run(OnlineCmd::PreMatch(PreMatchCmd::StartMatchmaking), &|_| None, 5.0);
+        assert_eq!(says(&w), [PartySay::Ready]);
+        assert!(h.queue.as_ref().is_some_and(|q| !q.searching), "its join waits for the leader's");
+        w.borrow_mut().events = vec![leader_says(PartySay::Queue { modes })];
+        h.frame(prefs(true), 6.0);
+        assert!(h.queue.as_ref().is_some_and(|q| q.searching));
+    }
+
+    #[test]
+    fn a_leaders_open_is_held_until_the_member_can_follow_it() {
+        let modes = vec![QueueMode::Ffa];
+        let open = || leader_says(PartySay::Open { modes: vec![QueueMode::Ffa] });
+        // in a lobby: held, the lobby kept; followed once out of it
+        let (mut h, w) = hub();
+        h.run(OnlineCmd::Open(SessionTarget::Host), &|_| None, 0.0);
+        w.borrow_mut().events = vec![party_of_two("p2"), open()];
+        h.frame(prefs(true), 0.0);
+        assert!(h.follow_open(1.0).is_none() && h.client.is_some() && !h.queue_session);
+        assert!(h.queue.is_none() && h.open_queue.is_none());
+        h.run(OnlineCmd::Close, &|_| None, 2.0);
+        assert_eq!(h.follow_open(3.0), Some(modes.clone()));
+        // the hold is over
+        let (mut h, w) = hub();
+        w.borrow_mut().events = vec![party_of_two("p2"), open()];
+        h.frame(prefs(true), 0.0);
+        assert!(h.follow_open(OPEN_HOLD_MS + 1.0).is_none() && h.follow_open(1.0).is_none());
+        // the leader left its queue, or the party ended, meanwhile
+        let ended = NetEvent::Party { party: None, why: ClosedWhy::LeaderLeft };
+        for end in [leader_says(PartySay::Home), ended] {
+            w.borrow_mut().events = vec![party_of_two("p2"), open(), end];
+            h.frame(prefs(true), 2.0);
+            assert!(h.follow_open(3.0).is_none() && h.queue.is_none());
+        }
+        // a queue of its own (PLAY AGAIN) takes its place, and nothing is followed after it
+        w.borrow_mut().events = vec![party_of_two("p2"), open()];
+        h.frame(prefs(true), 4.0);
+        h.run(OnlineCmd::Queue { modes }, &|_| None, 5.0);
+        h.end_queue();
+        assert!(h.follow_open(6.0).is_none());
+        // a leader follows no one
+        w.borrow_mut().events = vec![party_of_two("p1"), open()];
+        h.frame(prefs(true), 7.0);
+        assert!(h.follow_open(8.0).is_none());
     }
 
     /// "Party Disbanded" goes to the one a full party ended under, not to the one who left it.
