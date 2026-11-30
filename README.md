@@ -204,9 +204,10 @@ gh attestation verify MVS-Classic-<version>.zip --repo Toxcious/mvs-classic \
   --signer-workflow Toxcious/mvs-classic/.github/workflows/release.yml --source-ref refs/tags/v<version>
 ```
 
-The programs inside were built and tested on GitHub too ([build.yml](.github/workflows/build.yml)), which attests
-them when it built them for a push to the default branch. The release's notes say whether they were. If they were,
-check a program from the zip the same way, with build.yml as the signer and the default branch (`main`) as the ref:
+The programs inside were built on GitHub too, by [build.yml](.github/workflows/build.yml), which attests them when it
+built them for a push to the default branch ([test.yml](.github/workflows/test.yml) runs the tests). The release's
+notes say whether they were attested. If they were, check a program from the zip the same way, with build.yml as the
+signer and the default branch (`main`) as the ref:
 
 ```
 gh attestation verify "game\MVS Classic.exe" --repo Toxcious/mvs-classic \

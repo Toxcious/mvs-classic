@@ -111,17 +111,21 @@ library) and the credentials from `MVS_EOS_CREDENTIALS`. The guard reads the pak
 tools at your beta". `release-check` tests the Windows updater and needs Windows.
 
 The releases on the repo's Releases page are packed on GitHub instead, as "Make a release" shows. Every push to a
-branch also builds a Linux test build (no EOS files, not a release): when the run's tests passed, open the run on
-the repo's Actions tab and download `mvs-classic-linux` under "Artifacts".
+branch also makes a Linux test build (no EOS files, not a release): when its tests have passed, open the push's
+"test" run on the repo's Actions tab and download `mvs-classic-linux` under "Artifacts".
 
 ### Make a release
-A release is packed on GitHub from the programs GitHub already built and tested for the commit you tag; nothing is
-built again for it. [`build.yml`](../.github/workflows/build.yml) builds every push to every branch, and
-[`release.yml`](../.github/workflows/release.yml) packs the release when a version tag is pushed. Their header
-comments say what each step does and why.
+A release is packed on GitHub from the programs GitHub already built for the commit you tag; nothing is built again
+for it. On every push to every branch, [`build.yml`](../.github/workflows/build.yml) builds the programs and
+[`test.yml`](../.github/workflows/test.yml) runs the format check, Clippy and the tests.
+[`release.yml`](../.github/workflows/release.yml) packs the release when a version tag is pushed. It waits for the
+commit's build, not for its tests: those take much longer, most of all after a version change, which compiles every
+crate again. So the code is tested before its version is set. The workflows' header comments say what each step does
+and why.
 
-1. Set the version in `Cargo.toml` (`version` under `[workspace.package]`, `0.2.0` say) and commit it with the rest
-   of the release's code.
+1. Push the release's code and wait until both `test.yml` and `build.yml` have passed on its last commit, the
+   **tested commit**. Then set the version in `Cargo.toml` (`version` under `[workspace.package]`, `0.2.0` say) and
+   commit it with `Cargo.lock` and nothing else.
 2. On that clean tree, make the self check's reference for that code, `self-check.json`:
    - on Windows, `powershell -NoProfile -File tools/self-check.ps1 -Version 0.2.0`;
    - on Linux, `pwsh -NoProfile -File tools/self-check.ps1 -Version 0.2.0`, with PowerShell (`pwsh`) installed and
@@ -130,10 +134,14 @@ comments say what each step does and why.
    The script refuses to run while the code has uncommitted changes, because the release checks that the code has
    not changed since the commit that holds `self-check.json`, and not in that commit either: commit the code first,
    then `self-check.json` on its own. Push; `build.yml` builds that commit.
-3. Tag the commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`. Both can be pushed together:
-   `release.yml` waits for the commit's build if it is still running. A suffix (`v0.2.0-test1`) makes a
-   prerelease: a test tag. For one, `Cargo.toml`'s version must be `0.2.0-test1` exactly (step 1 and
-   `self-check.json` are made for it), and the zips are named by it. The updater never offers it.
+3. Check that `git diff --stat <tested commit>..HEAD` names only `Cargo.toml`, `Cargo.lock` and `self-check.json`,
+   with only our crates' versions changed in the first two. If anything else changed, wait until `test.yml` has
+   passed on this commit too. Once `build.yml` has passed on this commit, tag it and push the tag:
+   `git tag v0.2.0 && git push origin v0.2.0`. `release.yml` also waits for the commit's build if it is still
+   running, but a version tag cannot be moved or deleted on this repo, so a tag on a commit whose build then fails
+   costs its version number. A suffix (`v0.2.0-test1`) makes a prerelease: a test tag. For one,
+   `Cargo.toml`'s version must be `0.2.0-test1` exactly (step 1 and `self-check.json` are made for it), and the zips
+   are named by it. The updater never offers it.
    A tag that already has a release, a draft included, is refused before anything runs: delete that release (and
    the tag, if it is to move) first.
 4. When `release.yml` has run, the release is a draft on the repo's Releases page: three zips (the Windows game, the

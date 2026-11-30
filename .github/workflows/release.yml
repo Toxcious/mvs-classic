@@ -1,14 +1,16 @@
 # Makes a draft release when a version tag is pushed. Publishing it is done by hand.
 #
-# Nothing is built here. The release is packed from the programs that build.yml already built and tested for the
-# tagged commit (that run's "Artifacts"), not from a second build of them. mvs-dist, the packer, comes from the same
-# run. It checks every program's version, the Windows programs' update feed, the self check's reference
-# (self-check.json, committed with the code it was made from) and runs the guard, which searches the zips for the
-# paks' key and the EOS secrets before anything is handed out.
+# Nothing is built here. The release is packed from the programs that build.yml already built for the tagged commit
+# (that run's "Artifacts"), not from a second build of them. mvs-dist, the packer, comes from the same run. The tests
+# (test.yml) are not waited for: step 1 says which commit must have passed them. mvs-dist checks every program's
+# version, the Windows programs' update feed, the self check's reference (self-check.json, made from the release's
+# code) and runs the guard, which searches the zips for the paks' key and the EOS secrets before anything is handed
+# out.
 #
 # To make a release:
-#   1. Set the version in Cargo.toml ([workspace.package] version, 0.2.0 say) and commit it. On that clean tree make
-#      self-check.json for that code (tools/self-check.ps1, which refuses uncommitted code), commit it and push.
+#   1. Push the release's code and wait until test.yml has passed on it. Then set the version in Cargo.toml
+#      ([workspace.package] version, 0.2.0 say) and commit it with Cargo.lock and nothing else. On that clean tree
+#      make self-check.json for that code (tools/self-check.ps1, which refuses uncommitted code), commit it and push.
 #      build.yml builds the commit.
 #   2. Tag that commit v0.2.0 and push the tag: git tag v0.2.0 && git push origin v0.2.0
 #      This workflow waits for the build if it is still running. A tag that already has a release (a draft

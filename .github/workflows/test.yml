@@ -1,0 +1,240 @@
+# Checks every push to every branch. Two jobs:
+#   - test:  the format check, Clippy and the tests, built for Linux inside the Steam Runtime "sniper" container
+#            (tools/linux-build.sh), plus two checks of the source itself;
+#   - offer: once the tests passed, the Linux build that build.yml made of the same commit, under one plain name for
+#            testers to find.
+#
+# Apart from build.yml because a release waits for that one only, and the tests take longer than the builds, most of
+# all after a version change, which compiles every crate again. A release's code is tested before its version is set:
+# docs/development.md "Make a release" says what must have passed before a tag.
+#
+# Pull requests are not run, and the caches are kept, as build.yml's header says. The jobs of both workflows share the
+# DXVK cache; the test job's own build has a key of its own.
+name: test
+
+on:
+  push:
+    # Branches only: a tag's commit was pushed to a branch, and tested there.
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Every `run:` in bash with pipefail. Without a shell named, GitHub runs `bash -e`, where a command that fails before a
+# pipe (the prune into `tee`, say) does not fail its step, and the cache would then be saved anyway.
+defaults:
+  run:
+    shell: bash
+
+env:
+  # 'true' on a run of the default branch (a push to it, or a run started by hand on it), else 'false'. Only such
+  # runs save caches.
+  ON_DEFAULT_BRANCH: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      # The runner has 14 GB of disk for the container image (about 4 GB), the toolchains and the builds (about
+      # 7 GB): remove preinstalled toolchains this job never uses, for room to spare.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      # With the whole history: tools/ci-mtimes.sh diffs this commit against the one the cached build was made from,
+      # which can be on another branch (the default branch's cache, for a new branch) and need not be an ancestor of
+      # this one.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # DXVK-native (the library that turns the game's Direct3D 11 calls into Vulkan), built by `deps` at the tag
+      # the script pins, is kept between runs under that tag: building it takes minutes and gives the same files
+      # each time.
+      - name: DXVK and container
+        id: dxvk
+        run: |
+          tag=$(sed -n 's/^DXVK_TAG=//p' tools/linux-build.sh)
+          commit=$(sed -n 's/^DXVK_COMMIT=//p' tools/linux-build.sh)
+          image=$(sed -n 's/^IMAGE=//p' tools/linux-build.sh)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::DXVK_COMMIT in tools/linux-build.sh is not a commit"; exit 1; }
+          [[ "$image" =~ @sha256:([0-9a-f]{64})$ ]] || { echo "::error::IMAGE in tools/linux-build.sh is not pinned by digest"; exit 1; }
+          {
+            echo "tag=$tag"
+            echo "commit=${commit:0:12}"
+            echo "image=${BASH_REMATCH[1]:0:12}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: dxvk-cache
+        with:
+          # The library and DXVK's license: `release` copies the license from DXVK's source folder, which is
+          # not kept otherwise.
+          path: |
+            target/linux-deps/dxvk
+            target/linux-deps/src/LICENSE
+          key: dxvk-${{ steps.dxvk.outputs.tag }}-${{ steps.dxvk.outputs.commit }}-sniper-${{ steps.dxvk.outputs.image }}
+      - name: Build DXVK-native
+        if: steps.dxvk-cache.outputs.cache-hit != 'true'
+        run: tools/linux-build.sh deps
+      # Saved as soon as it is built: it depends on nothing else this job builds.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.dxvk-cache.outputs.cache-hit != 'true' && env.ON_DEFAULT_BRANCH == 'true'
+        with:
+          path: |
+            target/linux-deps/dxvk
+            target/linux-deps/src/LICENSE
+          key: ${{ steps.dxvk-cache.outputs.cache-primary-key }}
+
+      # The builds (Clippy's and the tests') are kept between runs, the workspace's own crates and test binaries
+      # included: compiling those is most of the job. The key names what Cargo cannot see for itself: the toolchain
+      # file (every unit's file name holds rustc's version, so an old toolchain's build is only dead weight), the
+      # container image (its C compiler and libraries; the digest) and the DXVK the game links (its commit). Then the
+      # lock, then the commit. The newest entry with the same toolchain, image and DXVK is restored, whatever its
+      # lock, so a dependency's update rebuilds only what it touches.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: target-cache
+        with:
+          path: target/linux-sniper
+          key: >-
+            test-target-${{ hashFiles('rust-toolchain.toml') }}-sniper-${{ steps.dxvk.outputs.image }}-dxvk-${{
+            steps.dxvk.outputs.commit }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: >-
+            test-target-${{ hashFiles('rust-toolchain.toml') }}-sniper-${{ steps.dxvk.outputs.image }}-dxvk-${{
+            steps.dxvk.outputs.commit }}-
+      # The checkout stamped every file with the time of the checkout, newer than every build in the cache;
+      # tools/ci-mtimes.sh sets the files back, except those changed since the cache's commit, so Cargo rebuilds only
+      # what reads a changed file. Each build below writes Cargo's list of the units it used ("units") to a file in
+      # $RUNNER_TEMP/units: the prune before the save keeps those and removes the rest.
+      - name: Cached build's file times
+        run: |
+          tools/ci-mtimes.sh target/linux-sniper
+          mkdir -p "$RUNNER_TEMP/units"
+
+      - name: Format
+        run: tools/linux-build.sh cargo fmt --check
+      # The container's image is pinned by digest in tools/linux-build.sh; the summary names the one this run used.
+      - name: Build container's image
+        run: |
+          engine=$(command -v podman || command -v docker)
+          image=$(sed -n 's/^IMAGE=//p' tools/linux-build.sh)
+          {
+            echo "### Build container"
+            echo
+            echo "$image"
+            echo
+            "$engine" image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      # --message-format=json-render-diagnostics: Cargo prints the units as JSON on stdout, into the file, and the
+      # warnings and errors as usual on stderr, into the log.
+      - name: Clippy
+        id: clippy
+        run: >-
+          tools/linux-build.sh cargo clippy --release --locked --all-targets --message-format=json-render-diagnostics
+          -- -D warnings > "$RUNNER_TEMP/units/clippy.json"
+      # Without incremental data and debug info, which a run that starts cold never uses: the test build is about
+      # 6 GB, not 40. Built in a step of its own, so the cache is saved only when every build in it succeeded (below);
+      # the next step's build is then up to date, and builds nothing.
+      - name: Build the tests
+        id: test-build
+        run: >-
+          tools/linux-build.sh cargo test --locked --profile trace --config profile.trace.incremental=false
+          --config profile.trace.debug=false --workspace --no-fail-fast --no-run
+          --message-format=json-render-diagnostics > "$RUNNER_TEMP/units/test-build.json"
+      - name: Tests
+        id: tests
+        run: >-
+          tools/linux-build.sh cargo test --locked --profile trace --config profile.trace.incremental=false
+          --config profile.trace.debug=false --workspace --no-fail-fast
+
+      # Saved when both builds (Clippy's and the tests') succeeded, failing tests or not: a build that failed or was
+      # cancelled can leave a crate built from an older commit than the one recorded, which tools/ci-mtimes.sh would
+      # then take as up to date. Not saved when this commit's cache already exists (an exact hit: a run started again).
+      - name: Prune the cached build
+        id: prune
+        if: >-
+          always() && env.ON_DEFAULT_BRANCH == 'true' && steps.clippy.outcome == 'success'
+          && steps.test-build.outcome == 'success' && steps.target-cache.outputs.cache-hit != 'true'
+        run: |
+          git rev-parse HEAD > target/linux-sniper/.ci-commit
+          tools/ci-prune.sh target/linux-sniper "$RUNNER_TEMP"/units/*.json | tee "$RUNNER_TEMP/prune.log"
+          { echo "### Cached build"; echo; grep -E ' is [^ ]+ (before|after);' "$RUNNER_TEMP/prune.log"; } \
+            >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.prune.outcome == 'success'
+        with:
+          path: target/linux-sniper
+          key: ${{ steps.target-cache.outputs.cache-primary-key }}
+
+      # On the runner itself: the generator is not part of the workspace, and rust-toolchain.toml picks its compiler
+      # and the rustfmt it formats with.
+      - name: D3D bindings
+        run: |
+          rustup toolchain install
+          cargo run --locked --manifest-path tools/d3d-bindings/Cargo.toml -- --check
+      - name: No stubs left
+        run: "! grep -rn '// Unverified: stub' crates/"
+
+  # A Linux build to try, offered only from a run whose tests passed: a build whose tests failed is never offered under
+  # this name. Find it on this run's page on GitHub (the Actions tab, then the newest "test" run), under "Artifacts", as
+  # mvs-classic-linux; it downloads as a .zip with the .tar.gz inside. It is a test build, not a release: it has no
+  # EOS files (Epic's online services), so online play goes through the relay only. The .tar.gz keeps the two
+  # programs marked executable; unpack it with: tar -xzf MVS-Classic-<version>-linux-<commit>.tar.gz
+  offer:
+    needs: test
+    runs-on: ubuntu-26.04
+    # Up to 45 minutes waiting for the build, which is mostly done before the tests are.
+    timeout-minutes: 60
+    permissions:
+      actions: read  # find build.yml's run for this commit and download its Linux game
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      # The newest build of this commit on this branch, waited for while it runs.
+      - name: Find the build for this commit
+        id: build
+        run: |
+          deadline=$(( $(date +%s) + 45*60 ))
+          grace=$(( $(date +%s) + 5*60 ))
+          while :; do
+            last=$(gh run list --repo "$REPO" --workflow build.yml --commit "$GITHUB_SHA" --branch "$GITHUB_REF_NAME" \
+                     --json databaseId,status,conclusion --limit 50 \
+                   | jq -r 'sort_by(.databaseId) | last // empty | "\(.databaseId) \(.status) \(.conclusion)"')
+            read -r run status conclusion <<<"$last" || true
+            if [ "$status" = completed ]; then
+              [ "$conclusion" = success ] || { echo "::error::build run $run ended as $conclusion: nothing to offer"; exit 1; }
+              break
+            fi
+            now=$(date +%s)
+            if [ -z "$run" ] && [ "$now" -ge "$grace" ]; then
+              echo "::error::no build exists for $GITHUB_SHA on $GITHUB_REF_NAME"; exit 1
+            fi
+            [ "$now" -lt "$deadline" ] || { echo "::error::timed out waiting for the build of $GITHUB_SHA"; exit 1; }
+            echo "waiting for the build of $GITHUB_SHA (${run:-none yet})"
+            sleep 30
+          done
+          name=$(gh api "repos/$REPO/actions/runs/$run/artifacts?per_page=100" \
+                   --jq '.artifacts[] | select(.expired == false) | .name' \
+                 | grep -E '^mvs-classic-[0-9a-f]{12}-game-linux$' || true)
+          [ -n "$name" ] || { echo "::error::build run $run has no unexpired game-linux artifact"; exit 1; }
+          [ "$(wc -l <<<"$name")" -eq 1 ] || { echo "::error::build run $run has more than one game-linux artifact"; exit 1; }
+          echo "offering $name of build run $run"
+          {
+            echo "run=$run"
+            echo "name=$name"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.build.outputs.name }}
+          run-id: ${{ steps.build.outputs.run }}
+          github-token: ${{ github.token }}
+          path: game-linux
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mvs-classic-linux
+          path: game-linux/*.tar.gz
+          if-no-files-found: error
