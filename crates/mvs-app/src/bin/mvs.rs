@@ -719,7 +719,7 @@ fn log_panics(data: &std::path::Path) {
         let thread = std::thread::current().name().unwrap_or("?").to_owned();
         let trace = std::backtrace::Backtrace::force_capture();
         let at = mvs_app::import::serve::iso_utc(std::time::SystemTime::now());
-        let line = format!("{} at {at}\nthread {thread}: {info}\n{trace}\n", mvs_release::version_line());
+        let line = format!("{} at {at}\nthread {thread}: {info}\n{trace}\n", mvs_version::version_line());
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.log")) {
             let _ = std::io::Write::write_all(&mut f, line.as_bytes());
@@ -968,7 +968,7 @@ fn main() -> ExitCode {
     }
     // (before anything opens: no window, no store, no settings read)
     if args.peek().is_some_and(|a| a == "--version") {
-        println!("{}", mvs_release::version_line());
+        println!("{}", mvs_version::version_line());
         return ExitCode::SUCCESS;
     }
     // (the compatibility id a fresh import gets: the release's reference file must be for it)

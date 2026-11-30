@@ -117,7 +117,7 @@ pub fn backends_of(
     if c.relay.is_some() && pin.is_none() {
         eprintln!("mvs: online: the relay's key is not pinned (no relayId in the online config, no id kept for it)");
     }
-    let version = mvs_release::VERSION.to_owned();
+    let version = mvs_version::VERSION.to_owned();
     let epic = c.eos.then(|| epic_of(data, &version));
     let key_file = data.join("relay.key");
     let direct =
@@ -201,7 +201,7 @@ pub fn start(
             stamp: settings_stamp(data),
             looked: None,
         });
-        super::gate::arm(&mut hub, mvs_release::FEED, mvs_release::VERSION);
+        super::gate::arm(&mut hub, mvs_release::FEED, mvs_version::VERSION);
     }
     (handle, Rc::new(RefCell::new(hub)))
 }
@@ -584,7 +584,7 @@ fn compat_of<'a>(build_id: &str, kinds: impl Iterator<Item = (&'a str, u64)>) ->
     // (the shipped custom maps' layouts: two games play a custom map alike only with the same layouts)
     let layouts = hash53(&mvs_stage::fingerprint());
     let parts =
-        format!("{build_id}|{}n{}|{}|l{layouts}", mvs_release::VERSION, mvs_sim::NUMERICS_VERSION, kinds.join(","));
+        format!("{build_id}|{}n{}|{}|l{layouts}", mvs_version::VERSION, mvs_sim::NUMERICS_VERSION, kinds.join(","));
     format!("c{}", hash53(&parts))
 }
 

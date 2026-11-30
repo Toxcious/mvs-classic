@@ -6,8 +6,8 @@
 #              xwin copy of Microsoft's C runtime and Windows SDK, exactly as mvs-dist builds them for a release;
 #   - tools:   the relay for Linux servers (one static file) and mvs-dist, the program that packs a release.
 #
-# The tests are test.yml's, a workflow of its own: they take longer than the builds, and a release waits for this
-# workflow only (docs/development.md "Make a release" says what must have passed before a tag).
+# The tests are test.yml's, a workflow of its own: release.yml waits for this workflow only (docs/development.md
+# "Make a release" says what must have passed before a tag).
 #
 # release.yml packs a release from the programs this workflow built for the tagged commit, rather than building them
 # again. So every commit that may be tagged needs a build of its own: there is no path filter here (a commit that
@@ -45,7 +45,7 @@ env:
 
 jobs:
   # The Linux game and its launcher, built as tools/linux-build.sh release builds them on a desktop: inside the
-  # sniper container, so they run on a Steam Deck and on ordinary desktop distributions. At the workspace's version
+  # sniper container, so they run on a Steam Deck and on ordinary desktop distributions. At the release's version
   # and with the update feed of this repo (the launcher opens a newer release's page). release.yml packs the Linux
   # zip from this job's folder.
   linux:
@@ -71,12 +71,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # The commit's short name (12 characters in every job, so the artifacts of one run carry the same one) and the
-      # workspace's version, from [workspace.package] in Cargo.toml.
+      # release's version, from crates/mvs-version/Cargo.toml.
       - name: Names
         id: names
         run: |
-          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\(.*\)"$/\1/p' Cargo.toml)
-          [ -n "$version" ] || { echo "::error::no version in Cargo.toml's [workspace.package]"; exit 1; }
+          version=$(sed -n '/^\[package\]/,/^\[/s/^version *= *"\(.*\)"$/\1/p' crates/mvs-version/Cargo.toml)
+          [ -n "$version" ] || { echo "::error::no version in crates/mvs-version/Cargo.toml"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "short=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
 
@@ -154,7 +154,7 @@ jobs:
       - name: Build the release folder
         id: release
         run: tools/linux-build.sh release
-      # Each program must report the workspace's version: release.yml holds a tag to that version.
+      # Each program must report the release's version (mvs-version's): release.yml holds a tag to that version.
       # The programs run in the container the build used, not on the runner: the SDL3 library in game/ comes from
       # the Steam Runtime and loads the sound and window-system libraries (PulseAudio, ALSA, X11, Wayland) that a
       # desktop has and this runner does not. The image is already here from the build, under the same engine.
@@ -232,7 +232,7 @@ jobs:
   # The Windows programs (mvs.exe, mvs-launcher.exe, mvs-relay.exe), built on Linux for Windows: Cargo compiles for
   # the x86_64-pc-windows-msvc target, clang-cl compiles mvs-freetype's C, lld-link links, and xwin supplies the
   # Windows headers and libraries Microsoft's compiler would. tools/windows-cross.sh puts those together. The builds
-  # are exactly mvs-dist's for a release, at the workspace's version and with the update feed of this repo.
+  # are exactly mvs-dist's for a release, at the release's version and with the update feed of this repo.
   windows:
     runs-on: ubuntu-26.04
     timeout-minutes: 90
@@ -364,7 +364,7 @@ jobs:
       - name: Build the relay
         id: relay
         run: >-
-          tools/windows-cross.sh build --release --locked -p mvs-relay --bin mvs-relay
+          tools/windows-cross.sh build --release --locked -p mvs-relay-server --bin mvs-relay
           --message-format=json-render-diagnostics > "$RUNNER_TEMP/units/relay.json"
       # Each program is there and is a Windows program (it starts with "MZ"), and the game and the launcher hold the
       # feed's URL as text. mvs-dist refuses programs without it when it packs the tag's release, and a release
@@ -434,8 +434,8 @@ jobs:
       - name: Names
         id: names
         run: |
-          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\(.*\)"$/\1/p' Cargo.toml)
-          [ -n "$version" ] || { echo "::error::no version in Cargo.toml's [workspace.package]"; exit 1; }
+          version=$(sed -n '/^\[package\]/,/^\[/s/^version *= *"\(.*\)"$/\1/p' crates/mvs-version/Cargo.toml)
+          [ -n "$version" ] || { echo "::error::no version in crates/mvs-version/Cargo.toml"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "short=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
       # The compiler rust-toolchain.toml names, and the musl target the relay is built for.
@@ -465,9 +465,9 @@ jobs:
           CARGO_PROFILE_RELEASE_DEBUG: '0'
           CARGO_PROFILE_RELEASE_STRIP: symbols
         run: >-
-          cargo build --release --locked --target x86_64-unknown-linux-musl -p mvs-relay
+          cargo build --release --locked --target x86_64-unknown-linux-musl -p mvs-relay-server
           --message-format=json-render-diagnostics > "$RUNNER_TEMP/units/relay.json"
-      # The relay must report the workspace's version: release.yml holds a tag to that version.
+      # The relay must report the release's version (mvs-version's): release.yml holds a tag to that version.
       - name: Check the relay's version
         env:
           version: ${{ steps.names.outputs.version }}

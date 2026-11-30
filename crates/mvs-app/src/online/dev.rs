@@ -219,7 +219,7 @@ pub fn connect(o: &OnlineOptions, data: &Path, seed: i32, stage: &str) -> Result
     let epoch = Instant::now();
     let key_file = o.key.clone().unwrap_or_else(|| data.join("relay.key"));
     let key = RelayKey::load(&key_file).map_err(net_err)?;
-    let app = format!("mvs {}", mvs_release::VERSION);
+    let app = format!("mvs {}", mvs_version::VERSION);
     let mut c = ClientOptions::new(&app, epoch);
     c.faults = o.faults;
     let client = RelayClient::connect(&o.relay, &key, &c).map_err(net_err)?;

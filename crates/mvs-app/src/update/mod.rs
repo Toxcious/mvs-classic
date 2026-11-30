@@ -438,8 +438,8 @@ pub fn update_now_main() -> u8 {
     };
     let run = || -> Result<u8, UpdateError> {
         let place = Place::current()?;
-        say(&format!("this is {}; checking", mvs_release::VERSION));
-        let Some(r) = latest(feed, mvs_release::VERSION)? else {
+        say(&format!("this is {}; checking", mvs_version::VERSION));
+        let Some(r) = latest(feed, mvs_version::VERSION)? else {
             say("no newer release");
             return Ok(UPDATE_NONE);
         };

@@ -29,6 +29,7 @@ mvs-pak.workspace = true
 mvs-render.workspace = true
 mvs-stage.workspace = true
 mvs-release.workspace = true
+mvs-version.workspace = true
 mvs-settings.workspace = true
 mvs-sim = { path = "../mvs-sim" }
 mvs-sim-trace = { path = "../mvs-sim-trace" }
@@ -86,6 +87,10 @@ sdl3-sys.workspace = true
 ureq.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
+
+[build-dependencies]
+# the version in the programs' Windows resources
+mvs-version.workspace = true
 
 [dev-dependencies]
 # the updater test's hand-written zip (deflate, CRC-32)

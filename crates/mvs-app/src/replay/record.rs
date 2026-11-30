@@ -132,7 +132,7 @@ impl Recorder {
         let header = Header {
             format: super::file::FORMAT,
             protocol: mvs_protocol::version::PROTOCOL,
-            version: mvs_release::VERSION.to_owned(),
+            version: mvs_version::VERSION.to_owned(),
             content: b.content,
             setup,
             spare_opponents: b.setup.spare_opponents,

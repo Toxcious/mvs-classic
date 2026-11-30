@@ -83,7 +83,7 @@ fn main() -> ExitCode {
         return ExitCode::from(mvs_app::update::finish_update_main(std::path::Path::new(target), pid));
     }
     if args.peek().is_some_and(|a| a == "--version") {
-        println!("{}", mvs_release::launcher_version_line());
+        println!("{}", mvs_version::launcher_version_line());
         return ExitCode::SUCCESS;
     }
     if args.peek().is_some_and(|a| a == "--link") {

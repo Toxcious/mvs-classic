@@ -31,7 +31,7 @@ Put the program in a folder of its own and start it:
 - Windows: double-click `mvs-relay.exe`, or run it from a terminal to see its log.
 - Linux: `chmod +x mvs-relay` and `./mvs-relay`.
 - From the source: `powershell -File tools/relay-linux.ps1` builds the Linux program on Windows (one static file,
-  musl, linked by Rust's own rust-lld: nothing else to install on the server); `cargo build --release -p mvs-relay`
+  musl, linked by Rust's own rust-lld: nothing else to install on the server); `cargo build --release -p mvs-relay-server`
   builds it for the PC it runs on.
 
 A fault in one player's connection closes that connection only. A fault outside them (a bug) logs

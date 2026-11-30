@@ -7,8 +7,8 @@
 #   tools/linux-build.sh cargo <args...> run `cargo <args>` in the container, target dir target/linux-sniper
 #   tools/linux-build.sh release         build mvs and mvs-launcher for release and lay out target/linux-release
 #
-# MVS_VERSION and MVS_UPDATE_FEED, when set, are passed into the container: the programs' version (unset, the
-# workspace's) and the update feed they check (unset, none). `release`
+# MVS_VERSION and MVS_UPDATE_FEED, when set, are passed into the container: the programs' version (unset, mvs-version's
+# own) and the update feed they check (unset, none). `release`
 # needs `deps` run first; it writes game/linux-build.json (the version the game prints, the SHA-256 of both
 # programs) and fails if any program or library in the folder needs a glibc newer than 2.31.
 #
@@ -60,7 +60,7 @@ in_container() {
     if [ -t 0 ] && [ -t 1 ]; then
         tty=(-it)
     fi
-    # (only those the caller set: unset, the crates take the workspace's version and no feed)
+    # (only those the caller set: unset, the programs take mvs-version's version and no feed)
     local env=()
     if [ -n "${MVS_VERSION+set}" ]; then
         env+=(-e MVS_VERSION)

@@ -4,9 +4,8 @@
 #   - offer: once the tests passed, the Linux build that build.yml made of the same commit, under one plain name for
 #            testers to find.
 #
-# Apart from build.yml because a release waits for that one only, and the tests take longer than the builds, most of
-# all after a version change, which compiles every crate again. A release's code is tested before its version is set:
-# docs/development.md "Make a release" says what must have passed before a tag.
+# Apart from build.yml, which makes what a release is packed from: release.yml waits for that one only. Whoever tags a
+# release waits for both (docs/development.md "Make a release").
 #
 # Pull requests are not run, and the caches are kept, as build.yml's header says. The jobs of both workflows share the
 # DXVK cache; the test job's own build has a key of its own.

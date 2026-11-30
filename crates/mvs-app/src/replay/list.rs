@@ -315,7 +315,7 @@ mod tests {
         Header {
             format: super::super::file::FORMAT,
             protocol: mvs_protocol::version::PROTOCOL,
-            version: mvs_release::VERSION.to_owned(),
+            version: mvs_version::VERSION.to_owned(),
             content: "c0".to_owned(),
             setup: MatchSetupWire {
                 team_style: 0,

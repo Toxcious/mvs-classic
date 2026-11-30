@@ -205,7 +205,7 @@ pub fn desync_report_of(
     ruled: &[Vec<WireInput>],
 ) -> DesyncReport {
     DesyncReport {
-        version: mvs_release::VERSION.to_owned(),
+        version: mvs_version::VERSION.to_owned(),
         compat,
         setup: base.setup.clone(),
         seed: base.seed,

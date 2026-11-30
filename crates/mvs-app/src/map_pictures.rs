@@ -70,7 +70,7 @@ pub fn key(store: &mvs_store::Store, layout: &mvs_stage::Layout) -> String {
     let packs: Vec<String> = store.manifest().kinds.iter().map(|(k, r)| format!("{k}={}", r.file)).collect();
     let layout = serde_json::to_string(layout).unwrap_or_default();
     let shot = format!("{SHOT_VERSION} {SIZE} {FRAMES} {DRAWN} {ZOOM} {SEED}");
-    format!("{:016x}", fnv(&[&packs.join(","), &layout, &shot, env!("CARGO_PKG_VERSION")]))
+    format!("{:016x}", fnv(&[&packs.join(","), &layout, &shot, mvs_version::VERSION]))
 }
 
 /// The file of map `map`'s picture of key `key` in the store at `store_dir`.

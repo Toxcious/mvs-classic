@@ -15,7 +15,7 @@ pub const DESYNC_KEPT: usize = 20;
 /// One desync's report.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DesyncReport {
-    /// The game's version (mvs_release::VERSION) and the game data's compatibility id.
+    /// The game's version (mvs_version::VERSION) and the game data's compatibility id.
     pub version: String,
     pub compat: String,
     /// The match: its set-up as the World ran it (the sent perks, a fighter the port does not draw as the default

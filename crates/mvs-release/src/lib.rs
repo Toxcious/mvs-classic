@@ -1,17 +1,10 @@
-//! What a release of the game is: its version and update feed, the feed's `latest.json`, its two programs (the
+//! What a release of the game is: its update feed, the feed's `latest.json`, its two programs (the
 //! launcher and the game), the files a release folder holds beside them, and the zip it is handed out in. The
 //! packaging tool writes them, the programs read them.
 
 pub mod zip;
 
 use serde::{Deserialize, Serialize};
-
-/// This build's version: `MVS_VERSION` when it was built (the packaging tool sets it), else the crate's own (a dev
-/// build, `0.0.0`).
-pub const VERSION: &str = match option_env!("MVS_VERSION") {
-    Some(v) => v,
-    None => env!("CARGO_PKG_VERSION"),
-};
 
 /// The update feed this build checks: `MVS_UPDATE_FEED` when it was built, the GitHub API's address of the
 /// repository's latest release (`https://api.github.com/repos/<owner>/<repo>/releases/latest`, or a local one in its
@@ -110,16 +103,6 @@ pub fn launcher_exe(dir: &std::path::Path) -> std::path::PathBuf {
 fn beside(dir: &std::path::Path, release: &str, built: &str) -> std::path::PathBuf {
     let r = dir.join(release);
     if r.is_file() { r } else { dir.join(built) }
-}
-
-/// The line `mvs.exe --version` prints.
-pub fn version_line() -> String {
-    format!("mvs {VERSION}")
-}
-
-/// The line `mvs-launcher.exe --version` prints.
-pub fn launcher_version_line() -> String {
-    format!("mvs-launcher {VERSION}")
 }
 
 /// The line `mvs.exe --self-test` ends with when every check passed (`self-test result: FAIL` when one did not).

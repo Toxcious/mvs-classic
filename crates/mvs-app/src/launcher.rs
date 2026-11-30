@@ -243,9 +243,9 @@ impl Launcher {
         if l.update.enabled() {
             l.checking = true;
             l.m.checking = true;
-            l.update.check(mvs_release::VERSION);
+            l.update.check(mvs_version::VERSION);
         }
-        l.m.notes = notes::model(&l.notes, mvs_release::VERSION);
+        l.m.notes = notes::model(&l.notes, mvs_version::VERSION);
         l.fetch_notes(host);
         // (join links open this launcher; a developer's or a test's run, `--store`, `--data` or the dev tree's
         // `.dev` data folder, leaves them alone)
@@ -813,7 +813,7 @@ impl Launcher {
         match got {
             Ok(list) if list != self.notes => {
                 self.notes = list;
-                self.m.notes = notes::model(&self.notes, mvs_release::VERSION);
+                self.m.notes = notes::model(&self.notes, mvs_version::VERSION);
                 self.load_note_pictures(host);
             }
             Ok(_) => {}
@@ -1198,7 +1198,7 @@ impl Launcher {
                     self.update_asked = true;
                     self.log(w::CHECKING_UPDATES, Tone::Plain, "");
                     self.note_update(host, format!("{}\u{2026}", w::CHECKING_UPDATES));
-                    self.update.check(mvs_release::VERSION);
+                    self.update.check(mvs_version::VERSION);
                 }
             }
             Action::Rebuild => {

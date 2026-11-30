@@ -125,7 +125,7 @@ fn lock(c: &Arc<Mutex<Child>>) -> std::sync::MutexGuard<'_, Child> {
 
 /// The relay's probe at `text`, under the game's product and version (the game's own sign-in's `app`).
 fn look(text: &str) -> Look {
-    let app = format!("{} {}", crate::online::glue::PRODUCT, mvs_release::VERSION);
+    let app = format!("{} {}", crate::online::glue::PRODUCT, mvs_version::VERSION);
     probe_relay(text, &ClientOptions::new(&app, Instant::now()))
 }
 

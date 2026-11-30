@@ -139,7 +139,7 @@ pub fn main(mut args: impl Iterator<Item = String>) -> u8 {
     let say = |k: &str, v: &str| println!("self-test {k}: {v}");
     let mut ok = true;
 
-    say("version", &format!("app {}", mvs_release::VERSION));
+    say("version", &format!("app {}", mvs_version::VERSION));
     let exe = std::env::current_exe();
     let program = exe.as_ref().ok().and_then(|e| e.parent()).map(Path::to_path_buf);
     match &exe {

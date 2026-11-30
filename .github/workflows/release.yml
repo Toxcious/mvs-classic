@@ -2,20 +2,19 @@
 #
 # Nothing is built here. The release is packed from the programs that build.yml already built for the tagged commit
 # (that run's "Artifacts"), not from a second build of them. mvs-dist, the packer, comes from the same run. The tests
-# (test.yml) are not waited for: step 1 says which commit must have passed them. mvs-dist checks every program's
+# (test.yml) are not waited for: step 2 says to tag only a commit that has passed them. mvs-dist checks every program's
 # version, the Windows programs' update feed, the self check's reference (self-check.json, made from the release's
 # code) and runs the guard, which searches the zips for the paks' key and the EOS secrets before anything is handed
 # out.
 #
 # To make a release:
-#   1. Push the release's code and wait until test.yml has passed on it. Then set the version in Cargo.toml
-#      ([workspace.package] version, 0.2.0 say) and commit it with Cargo.lock and nothing else. On that clean tree
-#      make self-check.json for that code (tools/self-check.ps1, which refuses uncommitted code), commit it and push.
-#      build.yml builds the commit.
-#   2. Tag that commit v0.2.0 and push the tag: git tag v0.2.0 && git push origin v0.2.0
+#   1. Set the version in crates/mvs-version/Cargo.toml (0.2.0 say) and commit it with Cargo.lock and nothing else.
+#      On that clean tree make self-check.json for that code (tools/self-check.ps1, which refuses uncommitted code),
+#      commit it on its own and push everything together. build.yml and test.yml run on the last commit.
+#   2. When both have passed, tag that commit v0.2.0 and push the tag: git tag v0.2.0 && git push origin v0.2.0
 #      This workflow waits for the build if it is still running. A tag that already has a release (a draft
 #      included) is refused before anything else: delete that release, and the tag, first.
-#      A suffix (v0.2.0-test1) makes a prerelease, a test tag: Cargo.toml's version must then be 0.2.0-test1 too,
+#      A suffix (v0.2.0-test1) makes a prerelease, a test tag: mvs-version's version must then be 0.2.0-test1 too,
 #      exactly, and the zips are named by it.
 #   3. When this has run, the release is a draft on the repo's Releases page. Check it, then publish it there (Edit,
 #      then "Publish release") or with: gh release edit v0.2.0 --draft=false
@@ -108,22 +107,22 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The programs report the workspace's version and the updater compares versions, so a release whose tag
+      # The programs report mvs-version's version and the updater compares versions, so a release whose tag
       # disagrees with the programs is worse than no release.
       - name: Tag must match the version
         id: version
         run: |
           tag="$GITHUB_REF_NAME"
-          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\(.*\)"$/\1/p' Cargo.toml)
-          echo "tag $tag   workspace version $version"
-          [ -n "$version" ] || { echo "::error::no version in Cargo.toml's [workspace.package]"; exit 1; }
+          version=$(sed -n '/^\[package\]/,/^\[/s/^version *= *"\(.*\)"$/\1/p' crates/mvs-version/Cargo.toml)
+          echo "tag $tag   version $version"
+          [ -n "$version" ] || { echo "::error::no version in crates/mvs-version/Cargo.toml"; exit 1; }
           if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::tag $tag is not v<x.y.z> or v<x.y.z>-<suffix> (v0.2.0, v0.2.0-test1)"; exit 1
           fi
           # The whole version, suffix included: the programs report it, and the zips are named by it.
           tagged="${tag#v}"
           [ "$tagged" = "$version" ] || {
-            echo "::error::tag $tag is for $tagged, but Cargo.toml's version is $version: set the version and tag that commit"
+            echo "::error::tag $tag is for $tagged, but crates/mvs-version's version is $version: set the version and tag that commit"
             exit 1
           }
           # A suffix makes a prerelease, which the game's updater never offers.

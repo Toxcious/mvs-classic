@@ -201,7 +201,7 @@ async fn stop_signal() -> &'static str {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let version = mvs_release::VERSION;
+    let version = mvs_version::VERSION;
     if args.iter().any(|a| a == "--version") {
         println!("mvs-relay {version} (wire {RELAY_WIRE_VERSION})");
         return;

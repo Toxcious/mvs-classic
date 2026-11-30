@@ -1,6 +1,6 @@
 [package]
 name = "mvs-release"
-description = "What a release of the game is: its version and update feed (set when it is built), the GitHub release the updater reads, and the names of the files a release folder holds."
+description = "What a release of the game is: its update feed (set when it is built), the GitHub release the updater reads, and the names of the files a release folder holds."
 edition.workspace = true
 version.workspace = true
 license.workspace = true

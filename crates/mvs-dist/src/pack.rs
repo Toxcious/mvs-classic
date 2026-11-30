@@ -233,7 +233,7 @@ fn linux_build_command(o: &Options, args: &[&str]) -> Command {
 const LINUX_GAME_BUILD: &[&str] = &["release"];
 /// The container's build of the Linux relay ([`LINUX_RELAY`]).
 const LINUX_RELAY_BUILD: &[&str] =
-    &["cargo", "build", "--release", "--locked", "-p", "mvs-relay", "--bin", "mvs-relay"];
+    &["cargo", "build", "--release", "--locked", "-p", "mvs-relay-server", "--bin", "mvs-relay"];
 
 fn linux_build(o: &Options, args: &[&str], what: &str) -> Result<(), String> {
     println!("dist: building {what} {} in the container", o.version);
@@ -836,7 +836,7 @@ pub fn run(o: &Options) -> Result<(), String> {
     } else {
         let _ = std::fs::remove_file(&stamp_file);
         cargo_build(o, host, "mvs-app", &["mvs", "mvs-launcher"])?;
-        cargo_build(o, host, "mvs-relay", &["mvs-relay"])?;
+        cargo_build(o, host, "mvs-relay-server", &["mvs-relay"])?;
         let stamp = Stamp {
             exe: sha256_hex(&read(&exe)?),
             launcher: sha256_hex(&read(&launcher_exe)?),
@@ -1251,15 +1251,15 @@ mod tests {
 
     #[test]
     fn the_linux_build_goes_through_the_cross_script() {
-        let c = build_command(&options(Some("https://feed")), Host::Linux, true, "mvs-relay", &["mvs-relay"]);
+        let c = build_command(&options(Some("https://feed")), Host::Linux, true, "mvs-relay-server", &["mvs-relay"]);
         assert_eq!(Path::new(c.get_program()), Path::new("/r/tools/windows-cross.sh"));
-        assert_eq!(args(&c), ["build", "--release", "--locked", "-p", "mvs-relay", "--bin", "mvs-relay"]);
+        assert_eq!(args(&c), ["build", "--release", "--locked", "-p", "mvs-relay-server", "--bin", "mvs-relay"]);
         assert_eq!(c.get_current_dir(), Some(Path::new("/r")));
         assert_eq!(env(&c, "MVS_VERSION"), Some(Some("0.1.0".to_owned())));
         // the script adds the splat's paths after this
         assert_eq!(env(&c, RUSTFLAGS), Some(Some(CRT_STATIC.to_owned())));
         assert_eq!(env(&c, "MVS_UPDATE_FEED"), Some(Some("https://feed".to_owned())));
-        let c = build_command(&options(None), Host::Linux, false, "mvs-relay", &["mvs-relay"]);
+        let c = build_command(&options(None), Host::Linux, false, "mvs-relay-server", &["mvs-relay"]);
         assert_eq!(env(&c, "MVS_UPDATE_FEED"), Some(None));
     }
 
@@ -1355,7 +1355,7 @@ mod tests {
             (LINUX_GAME_BUILD, vec!["release"]),
             (
                 LINUX_RELAY_BUILD,
-                vec!["cargo", "build", "--release", "--locked", "-p", "mvs-relay", "--bin", "mvs-relay"],
+                vec!["cargo", "build", "--release", "--locked", "-p", "mvs-relay-server", "--bin", "mvs-relay"],
             ),
         ] {
             let c = linux_build_command(&options(Some("https://feed")), build);

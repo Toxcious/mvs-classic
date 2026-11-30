@@ -6,12 +6,7 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[[bin]]
-name = "mvs-relay"
-path = "src/bin/mvs-relay.rs"
-
 [dependencies]
-mvs-release.workspace = true
 mvs-protocol.workspace = true
 # the host cores the relay runs (hosted.rs)
 mvs-host.workspace = true

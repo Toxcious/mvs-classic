@@ -101,7 +101,7 @@ pub fn get(
     mut on_chunk: impl FnMut(&[u8]) -> Result<(), UpdateError>,
 ) -> Result<(), UpdateError> {
     let u = parse_url(url)?;
-    let agent = HSTRING::from(format!("MVS-Classic/{}", mvs_release::VERSION));
+    let agent = HSTRING::from(format!("MVS-Classic/{}", mvs_version::VERSION));
     // SAFETY: WinHTTP calls on handles this function owns; the strings and the buffer outlive the calls that read
     // them.
     unsafe {
@@ -172,7 +172,7 @@ pub fn get(
 
     let u = parse_url(url)?;
     let mut config = ureq::Agent::config_builder()
-        .user_agent(format!("MVS-Classic/{}", mvs_release::VERSION))
+        .user_agent(format!("MVS-Classic/{}", mvs_version::VERSION))
         // (a status is the caller's to judge)
         .http_status_as_error(false)
         // (no redirect from https to plain http)

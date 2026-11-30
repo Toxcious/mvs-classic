@@ -14,7 +14,8 @@ that compare against them skip and say so.
 | `mvs-app` | the game's program: the window, input, the match loop, the menus' flow, online glue; the `mvs` and `mvs-launcher` binaries |
 | `mvs-settings` | the player's settings file and stats file in the data folder |
 | `mvs-load` | the loader's worker threads: loads built off the frame thread |
-| `mvs-release` | what a release is: its version, the update feed, the files a release folder holds |
+| `mvs-release` | what a release is: the update feed, the files a release folder holds |
+| `mvs-version` | the release's version; only what must know it depends on this, since each release changes it |
 | `mvs-dist` | the release tool: builds and packs a release, guards its zips, serves a local feed for the update check |
 | **The import** | |
 | `mvs-pak` | the beta's paks: index, AES, zlib, mounts, and the check of the player's copy |
@@ -48,7 +49,8 @@ that compare against them skip and say so.
 | `mvs-protocol` | what the game, the host core and the relay share: lobby rules, a match's packets and referee, the relay's wire |
 | `mvs-net` | online play: rollback over the deterministic sim, the input codec, the links (in-memory, relay, LAN, Epic) |
 | `mvs-host` | the host core: the rules of one online session, run by the player who hosts it |
-| `mvs-relay` | the relay anyone may run: lobbies, searches, invites, the links that carry packets, the referees |
+| `mvs-relay` | the relay: lobbies, searches, invites, the links that carry packets, the referees (the game's direct host runs it too) |
+| `mvs-relay-server` | the `mvs-relay` program anyone may run: its config, key and log around `mvs-relay` |
 | **Experiments** | |
 | `trial-light` | UE 4.26's own deferred lighting and tonemapper from the global shader cache over a captured G-buffer |
 

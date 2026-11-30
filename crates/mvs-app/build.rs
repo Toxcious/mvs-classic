@@ -94,7 +94,6 @@ fn main() {
     for (_, ico, _, _) in PROGRAMS {
         println!("cargo:rerun-if-changed={ico}");
     }
-    println!("cargo:rerun-if-env-changed=MVS_VERSION");
     // Linux: each program finds the libraries a release puts beside the game (`game/`, tools/linux-build.sh
     // release): the game in its own folder, the launcher in `game/` below its own. An RPATH, not a RUNPATH
     // (--disable-new-dtags), so it also serves the libraries' own loads (DXVK's of SDL3).
@@ -107,10 +106,10 @@ fn main() {
         println!("cargo:warning=mvs: no icon or version resource for the target {target} (MSVC only)");
         return;
     }
-    // (the file and product version: `MVS_VERSION`, else the crate's, as `mvs_release::VERSION` takes it)
-    let version = std::env::var("MVS_VERSION").unwrap_or_else(|_| std::env::var("CARGO_PKG_VERSION").unwrap());
-    let parts = version_parts(&version)
-        .unwrap_or_else(|| panic!("MVS_VERSION {version} is not x.y.z or x.y.z-suffix with each number at most 65535"));
+    // (the file and product version; a new one builds this script again, so it runs again)
+    let version = mvs_version::VERSION;
+    let parts = version_parts(version)
+        .unwrap_or_else(|| panic!("the version {version} is not x.y.z or x.y.z-suffix with each number at most 65535"));
     // (one .res a program: each names its own file)
     for (bin, ico, description, file) in PROGRAMS {
         let ico = std::fs::read(ico).unwrap_or_else(|e| panic!("mvs-app/{ico}: {e}"));
@@ -118,7 +117,7 @@ fn main() {
         // (a .res file starts with an empty entry)
         entry(&mut res, 0, 0, 0, &[]);
         icons(&mut res, &ico);
-        entry(&mut res, RT_VERSION, 1, 0x0030, &version_info(bin, description, file, &version, parts));
+        entry(&mut res, RT_VERSION, 1, 0x0030, &version_info(bin, description, file, version, parts));
         entry(&mut res, RT_MANIFEST, 1, 0x0030, MANIFEST.as_bytes());
         let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join(format!("{bin}.res"));
         std::fs::write(&out, &res).expect("the .res file writes");

@@ -142,7 +142,7 @@ fn test(o: &TestOptions, all: bool) -> TestResult {
 /// version: the id of the key it proved and the game protocol its welcome named among what it found. None: no relay
 /// set.
 fn relay_test(address: Option<&str>) -> Option<RelayProbe> {
-    let app = format!("{} {}", crate::online::glue::PRODUCT, mvs_release::VERSION);
+    let app = format!("{} {}", crate::online::glue::PRODUCT, mvs_version::VERSION);
     address.map(|a| probe_relay(a, &ClientOptions::new(&app, Instant::now())))
 }
 
@@ -168,7 +168,7 @@ fn epic_test(b: &OnlineBackends) -> Result<(), OffWhy> {
     let direct = mvs_net::service::api::DirectOptions {
         key_file: PathBuf::new(),
         product: crate::online::glue::PRODUCT.to_owned(),
-        version: mvs_release::VERSION.to_owned(),
+        version: mvs_version::VERSION.to_owned(),
         loopback: false,
     };
     handle.backends(only, direct);
@@ -274,7 +274,7 @@ pub fn notes(r: &TestResult) -> Vec<Note> {
 
 /// The result as text, for the Copy button (a bug report's lines): the release's version, then the lines.
 pub fn as_text(r: &TestResult) -> String {
-    let mut s = format!("mvs {}\n", mvs_release::VERSION);
+    let mut s = format!("mvs {}\n", mvs_version::VERSION);
     for n in notes(r) {
         s += &n.text;
         s.push('\n');

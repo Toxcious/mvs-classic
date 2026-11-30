@@ -994,7 +994,7 @@ impl OnlineHub {
         self.hello_icon.clone_from(&self.prefs.icon);
         let icon = Some(self.prefs.icon.clone());
         // (the release's semver, as platform appVersion: the host core keeps only a bare version)
-        let app = mvs_release::VERSION.to_owned();
+        let app = mvs_version::VERSION.to_owned();
         // (epic, rtt and direct are the net service's to add)
         self.send(&ClientMessage::Hello {
             proto: PROTOCOL,
@@ -2261,7 +2261,7 @@ mod tests {
             msg(&ServerMessage::Server { proto: PROTOCOL, name: "core".into() }),
         ];
         h.frame(prefs(true), 10.0);
-        let app = format!(r#""app":"{}""#, mvs_release::VERSION);
+        let app = format!(r#""app":"{}""#, mvs_version::VERSION);
         assert!(sent(&w).iter().any(|t| t.contains(r#""t":"hello""#) && t.contains(&app)));
         let begin = serde_json::json!({ "t": "pm.begin", "id": "pm1", "kind": "lobby", "mode": null, "teamStyle": 0,
             "map": "", "me": 0, "players": [
