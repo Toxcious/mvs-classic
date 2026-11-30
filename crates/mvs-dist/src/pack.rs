@@ -218,10 +218,14 @@ fn built_dir(host: Host, repo: &Path, target_dir: Option<PathBuf>) -> PathBuf {
     }
 }
 
-/// `tools/linux-build.sh <args>` for the version: the build never checks a feed.
+/// `tools/linux-build.sh <args>` for the version and feed, which the script passes into the container.
 fn linux_build_command(o: &Options, args: &[&str]) -> Command {
     let mut c = Command::new(o.repo.join(LINUX_SCRIPT));
-    c.args(args).current_dir(&o.repo).env("MVS_VERSION", &o.version).env_remove("MVS_UPDATE_FEED");
+    c.args(args).current_dir(&o.repo).env("MVS_VERSION", &o.version);
+    match &o.feed {
+        Some(f) => c.env("MVS_UPDATE_FEED", f),
+        None => c.env_remove("MVS_UPDATE_FEED"),
+    };
     c
 }
 
@@ -1346,7 +1350,7 @@ mod tests {
     }
 
     #[test]
-    fn the_linux_builds_take_the_version_and_no_feed() {
+    fn the_linux_builds_take_the_version_and_the_feed() {
         for (build, want) in [
             (LINUX_GAME_BUILD, vec!["release"]),
             (
@@ -1359,6 +1363,8 @@ mod tests {
             assert_eq!(args(&c), want);
             assert_eq!(c.get_current_dir(), Some(Path::new("/r")));
             assert_eq!(env(&c, "MVS_VERSION"), Some(Some("0.1.0".to_owned())));
+            assert_eq!(env(&c, "MVS_UPDATE_FEED"), Some(Some("https://feed".to_owned())));
+            let c = linux_build_command(&options(None), build);
             assert_eq!(env(&c, "MVS_UPDATE_FEED"), Some(None));
         }
     }

@@ -115,7 +115,10 @@ The port also has a few features of its own. None of them change the characters 
    3. Build the game. The launcher builds it from your copy of the beta. This happens once and needs about 8 GB of
       free space. Your copy of the beta is only read, never changed.
 4. **Play.** Press Play in the launcher. Each time it opens, it checks this repository's releases for a newer
-   version and offers to update.
+   version and offers to update. On Linux, Update opens the new version's download page: close the game and the
+   launcher, then unzip the new version over the folder you have. Your `data` folder is kept. The Linux launcher of
+   0.1.15 and earlier doesn't check for updates, so download the next version yourself from the
+   [latest release](https://github.com/Toxcious/mvs-classic/releases/latest).
 
 ## Online
 

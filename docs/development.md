@@ -88,7 +88,8 @@ DXVK-native, which turns Direct3D 11 into Vulkan.
 - `tools/linux-build.sh release` builds the launcher and the game for release and lays out the release folder in
   `target/linux-release`: `MVSC Launcher` at the top, and in `game/` the game (`MVS Classic`), DXVK's and SDL3's
   libraries, `online.json`, their licenses and `linux-build.json` (the version and both programs' SHA-256). It
-  fails if anything in the folder needs a glibc newer than 2.31. `MVS_VERSION` sets the programs' version.
+  fails if anything in the folder needs a glibc newer than 2.31. `MVS_VERSION` sets the programs' version
+  and `MVS_UPDATE_FEED` the update feed they check (none when it is not set).
 
 ### Pack a release on Linux
 On Linux, `cargo run --release -p mvs-dist -- build --version <x.y.z>` makes the whole release: the Windows and

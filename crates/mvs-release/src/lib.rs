@@ -159,7 +159,7 @@ pub struct SelfCheckRef {
     pub hash: u32,
 }
 
-/// The game's zip of release `version`, the asset of its GitHub release the updater downloads.
+/// The Windows game's zip of release `version`, the asset of its GitHub release the updater downloads.
 pub fn game_zip_name(version: &str) -> String {
     format!("MVS-Classic-{version}.zip")
 }
@@ -170,12 +170,17 @@ pub fn game_zip_name_linux(version: &str) -> String {
     format!("MVS-Classic-{version}-linux.zip")
 }
 
+/// This platform's game zip of release `version`: [`game_zip_name`] on Windows, else [`game_zip_name_linux`].
+pub fn platform_zip_name(version: &str) -> String {
+    if cfg!(windows) { game_zip_name(version) } else { game_zip_name_linux(version) }
+}
+
 /// The release the feed offers: its game zip.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     /// `x.y.z`
     pub version: String,
-    /// The zip's name ([`game_zip_name`]).
+    /// The zip's name ([`platform_zip_name`]).
     pub file: String,
     /// Where the zip is downloaded from.
     pub url: String,
@@ -203,14 +208,14 @@ struct GitHubAsset {
 
 impl Release {
     /// The GitHub API's release (`GET /repos/<owner>/<repo>/releases/latest`): its tag `v<x.y.z>` and its asset
-    /// [`game_zip_name`] with the asset's size, digest and download address. Refused when one does not read.
+    /// [`platform_zip_name`] with the asset's size, digest and download address. Refused when one does not read.
     pub fn from_github(text: &str) -> Result<Release, String> {
         let g: GitHubRelease = serde_json::from_str(text).map_err(|e| format!("not a GitHub release: {e}"))?;
         let version = g.tag_name.strip_prefix('v').unwrap_or(&g.tag_name).to_owned();
         if parse_version(&version).is_none() {
             return Err(format!("its tag {} is not v<x.y.z>", g.tag_name));
         }
-        let file = game_zip_name(&version);
+        let file = platform_zip_name(&version);
         let a = g.assets.into_iter().find(|a| a.name == file).ok_or_else(|| format!("it has no {file}"))?;
         let sha256 = a.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).unwrap_or("").to_ascii_lowercase();
         if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -310,6 +315,14 @@ struct GitHubNotes {
 /// `.../releases/latest` gives `.../releases`. Another feed (the release check's local one) has no list.
 pub fn notes_feed(feed: &str) -> Option<String> {
     feed.strip_suffix("/releases/latest").map(|repo| format!("{repo}/releases?per_page={NOTES_KEPT}"))
+}
+
+/// The web page of release `version` in the update feed's repository: the GitHub API's
+/// `https://api.github.com/repos/<owner>/<repo>/releases/latest` gives
+/// `https://github.com/<owner>/<repo>/releases/tag/v<version>`. Another feed has no pages.
+pub fn release_page(feed: &str, version: &str) -> Option<String> {
+    let repo = feed.strip_prefix("https://api.github.com/repos/")?.strip_suffix("/releases/latest")?;
+    Some(format!("https://github.com/{repo}/releases/tag/v{version}"))
 }
 
 /// The GitHub API's list of releases (`GET /repos/<owner>/<repo>/releases`) as the patch notes' releases, the
@@ -484,8 +497,8 @@ mod tests {
     fn the_github_release_is_read() {
         let r = Release {
             version: "0.1.1".into(),
-            file: game_zip_name("0.1.1"),
-            url: "https://github.com/o/r/releases/download/v0.1.1/MVS-Classic-0.1.1.zip".into(),
+            file: platform_zip_name("0.1.1"),
+            url: format!("https://github.com/o/r/releases/download/v0.1.1/{}", platform_zip_name("0.1.1")),
             size: 12,
             sha256: "ab".repeat(32),
         };
@@ -494,13 +507,25 @@ mod tests {
         assert_eq!(Release::from_github(&upper).unwrap(), r);
         assert!(Release::from_github(&r.to_github().replace("v0.1.1", "v0.1")).is_err());
         assert!(Release::from_github(&r.to_github().replace("sha256:", "md5:")).is_err());
-        assert!(Release::from_github(&r.to_github().replace("\"MVS-Classic-0.1.1.zip\"", "\"x.zip\"")).is_err());
+        assert!(Release::from_github(&r.to_github().replace(&format!("\"{}\"", r.file), "\"x.zip\"")).is_err());
         assert!(Release::from_github(&r.to_github().replace("https://", "file://")).is_err());
         // (GitHub's own answer holds many more fields)
         let full = r#"{"url":"u","tag_name":"v0.2.0","name":"n","body":"b","assets":[{"name":"SHA256SUMS","size":1,
             "digest":null,"browser_download_url":"https://x/S"},{"name":"MVS-Classic-0.2.0.zip","size":5,"digest":
             "sha256:00000000000000000000000000000000000000000000000000000000000000ff","browser_download_url":"https://x/z",
-            "uploader":{"login":"o"}}]}"#;
-        assert_eq!(Release::from_github(full).unwrap().size, 5);
+            "uploader":{"login":"o"}},{"name":"MVS-Classic-0.2.0-linux.zip","size":6,"digest":
+            "sha256:00000000000000000000000000000000000000000000000000000000000000fe","browser_download_url":"https://x/l"}]}"#;
+        // (each platform takes its own zip)
+        assert_eq!(Release::from_github(full).unwrap().size, if cfg!(windows) { 5 } else { 6 });
+    }
+
+    #[test]
+    fn a_release_has_its_page_on_github() {
+        assert_eq!(
+            release_page("https://api.github.com/repos/o/r/releases/latest", "0.2.0").as_deref(),
+            Some("https://github.com/o/r/releases/tag/v0.2.0")
+        );
+        assert_eq!(release_page("http://127.0.0.1:8000/feed/latest", "0.2.0"), None);
+        assert_eq!(release_page("https://example.com/repos/o/r/releases/latest", "0.2.0"), None);
     }
 }

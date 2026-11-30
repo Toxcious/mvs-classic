@@ -600,6 +600,8 @@ pub const UPDATING: &str = "UPDATING";
 pub const EM_UPDATE: &str = "Update";
 pub const UP_TO_DATE: &str = "MVS Classic is up to date";
 pub const INSTALLS_SOON: &str = "Press UPDATE to install it, or play without updating from the menu";
+/// Linux, where the player installs a release.
+pub const OPENS_PAGE: &str = "Press UPDATE to open its download page, or play without updating from the menu";
 pub const UPDATING_STATUS: &str = "Updating";
 pub const STARTS_AGAIN: &str = "The launcher will restart when the update is complete";
 pub fn is_out(v: &str) -> String {
@@ -646,6 +648,11 @@ pub fn notes_unread(why: &str) -> String {
     format!("The patch notes could not be read: {why}")
 }
 pub const NO_FEED: &str = "this build names no update feed";
+pub const NOT_INSTALLED_HERE: &str = "on Linux, download the new version from its release page";
+pub const NO_PAGE: &str = "this build's update feed has no release pages";
+pub fn page_unopened(why: &str) -> String {
+    format!("The download page did not open: {why}")
+}
 pub const NOTHING_STAGED: &str = "no release downloaded yet";
 pub const NOTHING_FOUND: &str = "no update found to download: check for updates first";
 pub const NO_EXE_DIR: &str = "this program's folder was not found";

@@ -1,19 +1,23 @@
-//! A plain HTTP(S) GET through WinHTTP: Windows' own TLS and the system's proxy settings, redirects followed (a
-//! GitHub release's download answers with one). The body comes in chunks to a callback.
+//! A plain HTTP(S) GET, redirects followed (a GitHub release's download answers with one), its body in chunks to a
+//! callback. On Windows through WinHTTP: Windows' own TLS and the system's proxy settings. On Linux through ureq:
+//! rustls with the system's root certificates, and the proxy the environment names.
 
+#[cfg(windows)]
 use std::ffi::c_void;
 
+#[cfg(windows)]
 use windows::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_REFRESH, WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS,
     WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen,
     WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
     WinHttpSetTimeouts,
 };
+#[cfg(windows)]
 use windows::core::{HSTRING, PCWSTR};
 
 use super::UpdateError;
 
-/// A URL's parts WinHTTP is given.
+/// A URL's parts, as WinHTTP is given them.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Url {
     pub secure: bool,
@@ -61,8 +65,10 @@ pub fn parse_url(url: &str) -> Result<Url, UpdateError> {
 }
 
 /// A WinHTTP handle, closed when dropped.
+#[cfg(windows)]
 struct Handle(*mut c_void);
 
+#[cfg(windows)]
 impl Drop for Handle {
     fn drop(&mut self) {
         // SAFETY: a handle WinHTTP returned and nothing else closes.
@@ -72,6 +78,7 @@ impl Drop for Handle {
     }
 }
 
+#[cfg(windows)]
 fn handle(h: *mut c_void, what: &str) -> Result<Handle, UpdateError> {
     if h.is_null() {
         Err(UpdateError::Http(format!("{what}: {}", windows::core::Error::from_thread())))
@@ -80,12 +87,14 @@ fn handle(h: *mut c_void, what: &str) -> Result<Handle, UpdateError> {
     }
 }
 
+#[cfg(windows)]
 fn os(what: &'static str) -> impl Fn(windows::core::Error) -> UpdateError {
     move |e| UpdateError::Http(format!("{what}: {}", e.message()))
 }
 
 /// GETs `url`: the status code once the headers are in (`on_status`: refused, the body is not read), then each chunk
 /// of the body to `on_chunk`, which stops the read with an error of its own.
+#[cfg(windows)]
 pub fn get(
     url: &str,
     mut on_status: impl FnMut(u32) -> Result<(), UpdateError>,
@@ -143,6 +152,71 @@ pub fn get(
                 return Ok(());
             }
             on_chunk(&buf[..got as usize])?;
+        }
+    }
+}
+
+/// GETs `url`: the status code once the headers are in (`on_status`: refused, the body is not read), then each chunk
+/// of the body to `on_chunk`, which stops the read with an error of its own.
+#[cfg(not(windows))]
+pub fn get(
+    url: &str,
+    mut on_status: impl FnMut(u32) -> Result<(), UpdateError>,
+    mut on_chunk: impl FnMut(&[u8]) -> Result<(), UpdateError>,
+) -> Result<(), UpdateError> {
+    use std::io::Read;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use ureq::tls::{Certificate, RootCerts, TlsConfig};
+
+    let u = parse_url(url)?;
+    let mut config = ureq::Agent::config_builder()
+        .user_agent(format!("MVS-Classic/{}", mvs_release::VERSION))
+        // (a status is the caller's to judge)
+        .http_status_as_error(false)
+        // (no redirect from https to plain http)
+        .https_only(u.secure)
+        // (WinHTTP's times above)
+        .timeout_resolve(Some(Duration::from_secs(15)))
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_send_request(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_per_read(Some(Duration::from_secs(30)));
+    if u.secure {
+        // (a certificate file that does not read is passed over while others do)
+        let found = rustls_native_certs::load_native_certs();
+        if found.certs.is_empty() {
+            let why = found.errors.first().map_or_else(|| "none found".to_owned(), ToString::to_string);
+            return Err(UpdateError::Http(format!("the system's root certificates: {why}")));
+        }
+        let roots: RootCerts = found.certs.iter().map(|c| Certificate::from_der(c.as_ref()).to_owned()).into();
+        config = config.tls_config(
+            TlsConfig::builder()
+                .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .root_certs(roots)
+                .build(),
+        );
+    }
+    let http = |e: &dyn std::fmt::Display| UpdateError::Http(e.to_string());
+    let mut answer = config
+        .build()
+        .new_agent()
+        .get(url)
+        // (no cache between the feed and this copy: the latest release changes in place)
+        .header("Cache-Control", "no-cache")
+        .header("Pragma", "no-cache")
+        .call()
+        .map_err(|e| http(&e))?;
+    on_status(u32::from(answer.status().as_u16()))?;
+    let mut body = answer.body_mut().as_reader();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match body.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(got) => on_chunk(&buf[..got])?,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(http(&e)),
         }
     }
 }

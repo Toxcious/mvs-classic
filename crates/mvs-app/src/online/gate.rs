@@ -29,7 +29,7 @@ pub enum Gate {
 }
 
 /// The longest the feed's answer holds online play: past it a missing answer counts as no newer release (a PC with
-/// no network, a feed that does not answer). WinHTTP's own failure (no network at all) ends the wait at once.
+/// no network, a feed that does not answer). The connection's own failure (no network at all) ends the wait at once.
 // Unverified: the port's own number, 4 s: long enough for a feed on another continent, short enough not to hold a
 // start that no update holds.
 pub const FEED_WAIT: Duration = Duration::from_secs(4);

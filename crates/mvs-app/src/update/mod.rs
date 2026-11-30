@@ -6,10 +6,12 @@
 //! this one quits: a running exe cannot overwrite its own files. That copy waits for this one to end, copies its
 //! files over the exe's folder (`data\`, the player's, never), starts the folder's exe and ends. The next start
 //! clears `data\update\`. `--update-now` checks, downloads and hands over with no window.
+//!
+//! On Linux the check is the same, but nothing is downloaded or installed ([`INSTALLS`]): the launcher opens the
+//! release's page, and the player unzips the new version over the folder.
 
 #[cfg(windows)]
 pub mod finish;
-#[cfg(windows)]
 pub mod http;
 
 #[cfg(windows)]
@@ -23,13 +25,14 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-#[cfg(not(windows))]
-use mvs_release::{DATA_DIR, Release, UPDATE_DIR};
-#[cfg(windows)]
 use mvs_release::{DATA_DIR, Release, UPDATE_DIR, newer};
 use mvs_ui::launcher::words as w;
 #[cfg(windows)]
 use sha2::{Digest, Sha256};
+
+/// This platform's updater downloads and installs a release; else (Linux) it only finds one, and the launcher opens
+/// the release's page.
+pub const INSTALLS: bool = cfg!(windows);
 
 /// Why a check, a download or a hand-over did not finish.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -38,7 +41,10 @@ pub enum UpdateError {
     NoFeed,
     #[error("{}", w::bad_feed_url(.0))]
     BadUrl(String),
-    /// WinHTTP's own failure (no network, a name not found, TLS).
+    /// Linux: a release is not installed by the program.
+    #[error("{}", w::NOT_INSTALLED_HERE)]
+    ByHand,
+    /// The connection's own failure (no network, a name not found, TLS).
     #[error("{}", w::feed_unreached(.0))]
     Http(String),
     #[error("{}", w::feed_answered(*.0))]
@@ -93,7 +99,6 @@ impl Place {
 }
 
 /// The feed's release when it is newer than `version`, else None.
-#[cfg(windows)]
 pub fn latest(feed: &str, version: &str) -> Result<Option<Release>, UpdateError> {
     let mut body = Vec::new();
     http::get(
@@ -111,13 +116,6 @@ pub fn latest(feed: &str, version: &str) -> Result<Option<Release>, UpdateError>
     let text = String::from_utf8(body).map_err(|e| UpdateError::Latest(e.to_string()))?;
     let r = Release::from_github(&text).map_err(UpdateError::Latest)?;
     Ok(newer(&r.version, version).then_some(r))
-}
-
-/// The feed's release when it is newer than `version`: none on Linux, where the updater is off (no WinHTTP, and
-/// `mvs_release::FEED` is None by build).
-#[cfg(not(windows))]
-pub fn latest(_feed: &str, _version: &str) -> Result<Option<Release>, UpdateError> {
-    Ok(None)
 }
 
 /// Removes a file or a folder whole; a missing one is fine. A virus scanner may hold a file just written for a
@@ -204,10 +202,10 @@ pub fn stage(place: &Place, r: &Release, mut progress: impl FnMut(u32)) -> Resul
     }
 }
 
-/// Downloads release `r` into the place's stage: never on Linux, where the updater is off.
+/// Downloads release `r` into the place's stage: never on Linux ([`INSTALLS`]).
 #[cfg(not(windows))]
 pub fn stage(_place: &Place, _r: &Release, _progress: impl FnMut(u32)) -> Result<PathBuf, UpdateError> {
-    Err(UpdateError::NoFeed)
+    Err(UpdateError::ByHand)
 }
 
 /// The process flags of what the updater starts: no console window, its own process group.
@@ -234,10 +232,10 @@ pub fn hand_over(place: &Place, staged: &Path) -> Result<(), UpdateError> {
         .map_err(io_at(&exe))
 }
 
-/// Starts the unpacked release in `staged`: never on Linux, where the updater is off.
+/// Starts the unpacked release in `staged`: never on Linux ([`INSTALLS`]).
 #[cfg(not(windows))]
 pub fn hand_over(_place: &Place, _staged: &Path) -> Result<(), UpdateError> {
-    Err(UpdateError::NoFeed)
+    Err(UpdateError::ByHand)
 }
 
 /// What the launcher hears of the updater.
@@ -319,6 +317,11 @@ impl Updater {
     /// The release found, while it is newer than this one.
     pub fn available(&self) -> Option<&str> {
         self.available.as_ref().map(|r| r.version.as_str())
+    }
+
+    /// The web page of the release found (None: none found, or a feed that is not GitHub's).
+    pub fn page(&self) -> Option<String> {
+        mvs_release::release_page(self.feed.as_deref()?, self.available()?)
     }
 
     /// A download or its hand-over goes on.
@@ -498,9 +501,9 @@ pub fn finish_update_main(target: &Path, pid: Option<u32>) -> u8 {
     code
 }
 
-/// `--finish-update <dir> --wait-pid <pid>`: not on Linux, where the updater is off. Exit 1.
+/// `--finish-update <dir> --wait-pid <pid>`: not on Linux ([`INSTALLS`]). Exit 1.
 #[cfg(not(windows))]
 pub fn finish_update_main(_target: &Path, _pid: Option<u32>) -> u8 {
-    println!("finish-update: failed: {}", UpdateError::NoFeed);
+    println!("finish-update: failed: {}", UpdateError::ByHand);
     1
 }

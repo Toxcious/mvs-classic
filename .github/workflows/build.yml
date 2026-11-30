@@ -189,8 +189,9 @@ jobs:
         run: "! grep -rn '// Unverified: stub' crates/"
 
   # The Linux game and its launcher, built as tools/linux-build.sh release builds them on a desktop: inside the
-  # sniper container, so they run on a Steam Deck and on ordinary desktop distributions. At the workspace's version,
-  # with no update feed: the game's updater is off on Linux. release.yml packs the Linux zip from this job's folder.
+  # sniper container, so they run on a Steam Deck and on ordinary desktop distributions. At the workspace's version
+  # and with the update feed of this repo (the launcher opens a newer release's page). release.yml packs the Linux
+  # zip from this job's folder.
   linux:
     runs-on: ubuntu-26.04
     timeout-minutes: 90
@@ -200,6 +201,9 @@ jobs:
       attestations: write
     outputs:
       short: ${{ steps.names.outputs.short }}
+    env:
+      # The update feed the game and launcher check, built in as text (tools/linux-build.sh passes it on).
+      MVS_UPDATE_FEED: https://api.github.com/repos/${{ github.repository }}/releases/latest
     steps:
       # The runner has 14 GB of disk for the container image (about 4 GB) and the build: remove preinstalled
       # toolchains this job never uses, for room to spare.
@@ -319,6 +323,10 @@ jobs:
               }
               check "/r/MVSC Launcher" mvs-launcher
               check "/r/game/MVS Classic" mvs'
+          for p in "MVSC Launcher" "game/MVS Classic"; do
+            grep -a -q -F "$MVS_UPDATE_FEED" "target/linux-release/$p" ||
+              { echo "::error::$p was not built with the feed $MVS_UPDATE_FEED"; exit 1; }
+          done
           sha256sum "target/linux-release/MVSC Launcher" "target/linux-release/game/MVS Classic"
       # Packed with tar first because GitHub's artifact upload drops Unix file permissions, and a player needs the
       # two programs ("MVSC Launcher" and game/"MVS Classic") marked executable to start them; a .tar.gz keeps

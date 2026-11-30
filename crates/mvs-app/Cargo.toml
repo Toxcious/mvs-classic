@@ -82,6 +82,10 @@ windows = { workspace = true, features = [
 [target.'cfg(not(windows))'.dependencies]
 libc.workspace = true
 sdl3-sys.workspace = true
+# the update feed and the patch notes over HTTPS
+ureq.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
 
 [dev-dependencies]
 # the updater test's hand-written zip (deflate, CRC-32)

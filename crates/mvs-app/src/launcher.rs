@@ -34,7 +34,7 @@ use mvs_ui::launcher::{
 
 use crate::Result;
 use crate::import::{ImportRequest, Worker, WorkerOp};
-use crate::update::{UpdateEvent, Updater};
+use crate::update::{self, UpdateEvent, Updater};
 use game::Game;
 use host::Host;
 use setup_os::{ShortcutKind, store_dir};
@@ -721,6 +721,7 @@ impl Launcher {
                 (Tone::Warn, w::APPLYING_STATUS.into(), w::applying(names))
             }
             HomeState::Rebuild => (Tone::Warn, w::BUILDING_STATUS.into(), w::STARTS_AFTER.into()),
+            HomeState::Update if !update::INSTALLS => (Tone::Warn, w::is_out(&version), w::OPENS_PAGE.into()),
             HomeState::Update => (Tone::Warn, w::is_out(&version), w::INSTALLS_SOON.into()),
             HomeState::Updating => (Tone::Warn, w::UPDATING_STATUS.into(), w::STARTS_AGAIN.into()),
             HomeState::Problem => (Tone::Bad, w::CANT_PLAY.into(), w::UNREADABLE.into()),
@@ -1070,11 +1071,19 @@ impl Launcher {
         Next::Stay
     }
 
-    /// The download of the release offered (launcher.ts startUpdate). The new version starts on Home.
+    /// The download of the release offered (launcher.ts startUpdate); on Linux its page opened instead. The
+    /// new version starts on Home.
     // Deviation: launcher.ts played the game at the new version's first start; here the player presses PLAY.
     fn start_update(&mut self, host: &mut Host) {
         let Some(v) = self.update.available().map(str::to_owned) else { return };
         if self.updating {
+            return;
+        }
+        if !update::INSTALLS {
+            let opened = self.update.page().ok_or_else(|| w::NO_PAGE.to_owned()).and_then(|p| setup_os::web_page(&p));
+            if let Err(e) = opened {
+                self.log(&w::page_unopened(&e), Tone::Warn, "");
+            }
             return;
         }
         // Deviation: refused while the game runs (its exe cannot be copied over while it runs; in launcher.ts the game

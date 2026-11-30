@@ -430,6 +430,11 @@ pub fn show_in_folder(file: &Path) -> Result<(), String> {
     open_folder(file.parent().unwrap_or(file))
 }
 
+/// The web page `url` in the player's browser.
+pub fn web_page(url: &str) -> Result<(), String> {
+    shell_open(std::ffi::OsStr::new(url))
+}
+
 /// Steam's console (setup.ts setupSteamConsole).
 pub fn steam_console() -> Result<(), String> {
     shell_open(std::ffi::OsStr::new("steam://open/console"))
