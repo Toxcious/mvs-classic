@@ -1677,6 +1677,27 @@ pub fn capsule_overlap_actors(
     run(w, &objects(types, ignore, None, -1), &q, None, |w, h| actors_of(w, h, -1))
 }
 
+/// A component's capsule moved with its sweep from (x0, y0) to (x1, y1): a sphere of radius r over the segment
+/// +- (sx, sy), what it touches on the way or at either end; the actors as `sphere_overlap_actors`.
+#[allow(clippy::too_many_arguments, reason = "the call's parameters")]
+pub fn capsule_sweep_actors(
+    w: &mut World,
+    x0: Real,
+    y0: Real,
+    x1: Real,
+    y1: Real,
+    sx: Real,
+    sy: Real,
+    radius: Real,
+    types: &[Real],
+    ignore: &[Option<ActorRef>],
+    responder: Real,
+) -> Vec<ActorRef> {
+    let responder = crate::math::to_int32(responder);
+    let q = query(x0, y0, x1, y1, sx, sy, radius, 0.0);
+    run(w, &objects(types, ignore, None, responder), &q, None, |w, h| actors_of(w, h, responder))
+}
+
 /// `actorsOf`: the hits' actors, each once. responder: for a component's overlap events in place of the query (a
 /// begin overlap needs both sides at Overlap or more, GetCollisionResponseToComponent's minimum), the object type of
 /// the querying component: a body whose template answers it with Ignore is dropped (its actor stays when another of

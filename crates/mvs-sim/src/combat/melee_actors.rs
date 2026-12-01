@@ -113,7 +113,7 @@ fn sphere_meets(s: &WorldSphere, x: Real, y: Real, r: Real) -> bool {
 }
 
 /// `HURT_CH`: an object type as `hitSpheres`' channel.
-fn hurt_ch(kind: i32) -> Option<u8> {
+pub(crate) fn hurt_ch(kind: i32) -> Option<u8> {
     match kind {
         obj::PAWN => Some(CH_PAWN),
         obj::DAMAGE_DESTRUCTIBLE => Some(CH_DAMAGE),

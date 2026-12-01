@@ -25,7 +25,7 @@ use crate::fighter::moves::V2;
 use crate::fighter::traces::{body_info, response_to};
 use crate::names::Name;
 use crate::registry::ActorHooks;
-use crate::registry::entries::{ProjectileHooks, WorldActorHooks};
+use crate::registry::entries::{ProjectileHooks, StageActorEntry, WorldActorHooks};
 use crate::registry::signals::{ActorBuffArg, ActorBuffSignal};
 use crate::world::World;
 use crate::world::items;
@@ -144,6 +144,21 @@ fn attack_type(w: &World, a: ActorRef) -> i32 {
             world_hooks(w, cls).and_then(|h| h.attack_type).map_or(0, |f| f(w, id))
         }
         _ => crate::unported!("spawned hits: attackType of this family", w, a),
+    }
+}
+
+/// The attack type of the dealer `a`: a projectile's or an item's own, a World.actors actor's where its kind's hook
+/// gives one; `None` for another dealer.
+// Deviation: a World.actors dealer whose kind has no hook gives none, also where its class saves a
+// ProjectileAttackType.
+fn dealer_attack_type(w: &World, a: ActorRef) -> Option<i32> {
+    match a {
+        ActorRef::Projectile(_) | ActorRef::Item(_) => Some(attack_type(w, a)),
+        ActorRef::Actor(id) => {
+            let cls = w.actors.actors.get(id)?.cls;
+            world_hooks(w, cls).and_then(|h| h.attack_type).map(|f| f(w, id))
+        }
+        _ => None,
     }
 }
 
@@ -521,8 +536,8 @@ pub fn hit_box_types(comp: Option<&Props>) -> Vec<Real> {
 }
 
 /// `hit_box_types` with HurtBox when the template answers it: the object types a hit body or a hit box meets on one
-/// world actor's trace bodies (`hit_body_over_bodies`, the sass bubbles' Box). The gather of every actor
-/// (`hits::hit_box_actor_hits`) keeps `hit_box_types`.
+/// world actor's trace bodies (`hit_body_over_bodies`, the sass bubbles' Box), and Marvin's ray on every actor's. The
+/// other dealers of `hits::hit_box_actor_hits` keep `hit_box_types`.
 // A HurtBox is asked too (not the fighters' alone, which the dealer's fighter test meets): VelmaEvidence's
 // Destructible (ECC_GameTraceChannel17, Overlap to HitBox only) is a world actor's HurtBox body the port gathers.
 pub fn actor_body_types(comp: Option<&Props>) -> Vec<Real> {
@@ -1204,8 +1219,8 @@ pub(crate) fn damage_spawned_actor_call(
     }
     let is_proj = comp(w, bref, "Comp_Actor_Destructible").is_some_and(|c| hits::truthy(c, "IsProjectile"));
     let spawned = matches!(a, ActorRef::Projectile(_) | ActorRef::Item(_));
-    // the dealer's attack type read at each HitBy call (`sp ? sp.attackType : -1`)
-    let sp_type = |w: &World| if spawned { attack_type(w, a) } else { -1 };
+    // the dealer's attack type read at each HitBy call (-1: none)
+    let sp_type = |w: &World| dealer_attack_type(w, a).unwrap_or(-1);
     let mut clanked = false;
     if is_proj || ctx.clank {
         let reflect = hit.reflect_projectiles.unwrap_or(false);
@@ -1235,7 +1250,7 @@ pub(crate) fn damage_spawned_actor_call(
     // ApplyDamage(HitActor, Damage, null, DamageDealer, null) @2591: the causer is the dealer actor itself.
     if can {
         let gone = if is_proj {
-            let t = if spawned { attack_type(w, a) } else { 0 };
+            let t = dealer_attack_type(w, a).unwrap_or(0);
             projectile_any_damage(w, b, dmg, t, a)
         } else {
             let any = hooks_of(w, bref).and_then(|h| h.any_damage);
@@ -1521,26 +1536,71 @@ fn stage_body_overlap(w: &mut World, a: ActorRef, i: u32, set: Set, on: bool) {
     if hit.hit_each_actor_only_once.unwrap_or(false) && seen_once(w, a, bref) {
         return;
     }
-    let k = kind.expect("an overlap of a stage actor with a kind");
+    damage_stage_actor(w, a, kind.expect("an overlap of a stage actor with a kind"), bref, &hit);
+}
+
+/// A spawned dealer's pfgDoDamage on a placed stage actor from IsVulnerableTo (@4608) on: DamageAndLaunch, then on a
+/// Hit the owner's pause, the HitNonPlayer of a projectile or an item, and HitAnything.
+fn damage_stage_actor(w: &mut World, a: ActorRef, k: &'static StageActorEntry, bref: ActorRef, hit: &HitPacket) {
     // Deviation: a dealer with no owner (an actor the world spawned) deals no hit here; the one class that has such an
     // actor (BugsBunnySafe) has no hit box of the parent's and hits fighters alone from its own test.
     let Some(o) = owner(w, a) else { return };
     if !sa::stage_vulnerable(w, k, bref) {
         return;
     }
-    let dmg = charged_damage(w, a, &hit);
+    let dmg = charged_damage(w, a, hit);
     let team = owner_team(w, a);
     let at = at_of(w, a);
-    if !sa::stage_damage_and_launch(w, bref, team, &hit, dmg, a, o, at, false) {
+    if !sa::stage_damage_and_launch(w, bref, team, hit, dmg, a, o, at, false) {
         return;
     }
-    spawned_owner_pause(w, a, &hit, |w| sa::stage_hit_pause_scale(w, k, bref));
-    dealer_hit_non_player(w, a, crate::real(prj::NOT_SPAWNED_ACTOR), bref);
+    spawned_owner_pause(w, a, hit, |w| sa::stage_hit_pause_scale(w, k, bref));
+    if matches!(a, ActorRef::Projectile(_) | ActorRef::Item(_)) {
+        dealer_hit_non_player(w, a, crate::real(prj::NOT_SPAWNED_ACTOR), bref);
+    }
     hits::hit_anything(w, a, bref);
 }
 
+/// `hits::hit_box_actor_hits` for the placed stage actors, which the trace gather does not hold: a dealer's hit box
+/// (`shapes`, met by any of them) over their hurt shapes of the object types `types`. `over`, `once`: that pass's sets.
+// Deviation: tested at the dealer's tick, after its other overlaps; `over` keeps what any of the shapes meets. The
+// packet's DoLOSCheck is not tested (no caller's has it).
+pub(crate) fn hit_box_stage_hits(
+    w: &mut World,
+    dealer: ActorRef,
+    hit: &HitPacket,
+    types: &[Real],
+    shapes: &[WorldSphere],
+    over: &mut IndexSet<ActorRef>,
+    once: &mut IndexSet<ActorRef>,
+) {
+    let mut body = Vec::new();
+    for i in 0..stage_actor_count(w) {
+        if dead(w, dealer) {
+            return;
+        }
+        let bref = ActorRef::Stage(i);
+        let Some(kind) = stage_kind(w, i) else { continue };
+        let channel = sa::stage_hurt(w, kind, bref, &mut body);
+        let asked = channel.is_some_and(|c| {
+            types.iter().any(|&t| {
+                crate::combat::melee_actors::hurt_ch(crate::math::to_int32(t)).map(i32::from)
+                    == Some(crate::math::to_int32(c))
+            })
+        });
+        if !asked || !shapes.iter().any(|s| sa::stage_hurt_over(s, &body)) {
+            over.shift_remove(&bref);
+            continue;
+        }
+        if !over.insert(bref) || (hit.hit_each_actor_only_once.unwrap_or(false) && !once.insert(bref)) {
+            continue;
+        }
+        damage_stage_actor(w, dealer, kind, bref, hit);
+    }
+}
+
 /// The registry's entry of the stage's actor `i` (`STAGE_ACTORS.get(b.cls)`).
-pub(crate) fn stage_kind(w: &World, i: u32) -> Option<&'static crate::registry::entries::StageActorEntry> {
+pub(crate) fn stage_kind(w: &World, i: u32) -> Option<&'static StageActorEntry> {
     let cls = w.stage_run.as_ref()?.actors.get(usize::try_from(i).ok()?)?;
     w.registry.stage_actors.get(cls.cls.name())
 }

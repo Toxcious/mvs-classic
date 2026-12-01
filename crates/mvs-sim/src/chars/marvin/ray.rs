@@ -6,9 +6,14 @@
 //! MulticastDistance(Lerp(MinDistance, MaxDistance, GetChargeValue(4))) @3229 and Delay(0.0) @3252 -> HitBoxOn? true);
 //! MulticastDistance @3307 (EndingDistance, the timeline's play rate 1 / TimeToFullLength, the HitBox detached and
 //! turned, PlayFromStart); the GrowBeamTimeline's update @4613 -> @42 (the HitBox's scale and place, VFXOffset, the
-//! beam points); HitEnemyPlayer @4427 (SetDisintegrationHit(true) @4550, the sound @4298); EndPlay @4618
+//! beam points; @1065 moves the HitBox with a sweep); HitEnemyPlayer @4427 (SetDisintegrationHit(true) @4550, the sound @4298); EndPlay @4618
 //! (SetDisintegrationHit(false) @4732). The ProjectileMovement (InitialSpeed / MaxSpeed 1) is not modelled: the actor
 //! rides the socket.
+//!
+//! The HitBox deals to the spawned actors and the placed stage actors it begins to overlap too ([`actor_hits`]):
+//! DestroyProjectiles takes the projectiles and the items. HitEachActorOnlyOnce (SpawnedActorParent's CDO) and one
+//! HitBoxesOn @16: each is dealt to once at most. HitEnemyPlayer is a fighter's alone: a hit on another actor makes no
+//! sound and no SetDisintegrationHit. Its ProjectileAttackType is 4 (Enum_ProjectileType's Transcendent).
 
 use indexmap::IndexSet;
 use mvs_data::value::Props;
@@ -22,9 +27,11 @@ use crate::actors::{ActorClass, ActorId, ActorRef, WorldActor, WorldActorClass};
 use crate::combat::HitPacket;
 use crate::combat::boxes::WorldSphere;
 use crate::combat::elem::charge_pct;
-use crate::combat::hits::{actor_hit_enemy, apply_projectile_hit, dealer, projectile_blocks};
+use crate::combat::hits::{
+    HitShape, actor_hit_enemy, apply_projectile_hit, dealer, hit_box_actor_hits, projectile_blocks,
+};
 use crate::combat::phases::{alive, give_vbuf, los_blocked, victim_pose};
-use crate::combat::spawned_hits::class_rows;
+use crate::combat::spawned_hits::{actor_body_types, class_rows, comp, hit_box_stage_hits};
 use crate::consts as C;
 use crate::events::{Event, NotifyRef};
 use crate::fighter::anim::sample_boxes;
@@ -98,6 +105,13 @@ pub struct Ray {
     pub hit_age: Real,
     /// HitEachActorOnlyOnce, by fighter id.
     pub hit_set: IndexSet<i32>,
+    /// The actors that are no fighter the HitBox overlaps (`hit_box_actor_hits`).
+    pub over: IndexSet<ActorRef>,
+    /// Their HitEachActorOnlyOnce track.
+    pub once: IndexSet<ActorRef>,
+    /// Where this tick's sweep @1065 starts, else the HitBox's place: written by each step for the tick's hits.
+    pub from_x: Real,
+    pub from_y: Real,
     /// EndingDistance.
     pub end_dist: Real,
     /// The timeline's play rate.
@@ -134,6 +148,10 @@ impl Default for Ray {
             hit_on: false,
             hit_age: -1.0,
             hit_set: IndexSet::new(),
+            over: IndexSet::new(),
+            once: IndexSet::new(),
+            from_x: 0.0,
+            from_y: 0.0,
             end_dist: 0.0,
             rate: 1.0,
             playing: false,
@@ -258,24 +276,44 @@ fn owner_of(w: &World, f: FighterId) -> Owner {
     }
 }
 
-/// `rayShape`: the HitBox capsule as a thin box rounded by the radius: the segment of half length (half height -
-/// radius) along the play plane's x (Down: upright).
-// Deviation: the capsule is the exact solid but for the THIN width of the core box; the sweep of
-// K2_SetWorldLocation(sweep) @1065 (what the HitBox passes over between two places) is not tested: the place of the
-// frame alone.
-pub fn ray_shape(s: &Ray) -> WorldSphere {
-    let d = s.half - s.radius;
-    let seg = if d > THIN { d } else { THIN };
+/// The capsule's segment (its half length along x and along y): half height - radius, along the play plane's x
+/// (Down: upright).
+fn segment(s: &Ray) -> (Real, Real) {
+    let d = crate::math::max(s.half - s.radius, 0.0);
+    if s.down { (0.0, d) } else { (d, 0.0) }
+}
+
+/// `rayShape`: the HitBox capsule at (x, y) as a thin box rounded by the radius.
+// Deviation: the capsule is the exact solid but for the THIN width of the core box.
+fn ray_shape(s: &Ray, x: Real, y: Real) -> WorldSphere {
+    let (sx, sy) = segment(s);
     let mut b = [0.0; 9];
     if s.down {
-        b[1] = seg;
+        b[1] = crate::math::max(sy, THIN);
         b[3] = THIN;
     } else {
-        b[0] = seg;
+        b[0] = crate::math::max(sx, THIN);
         b[4] = THIN;
     }
     b[8] = THIN;
-    WorldSphere { x: s.hx, y: s.hy, z: Some(0.0), r: s.radius, bx: Some(b), ..WorldSphere::default() }
+    WorldSphere { x, y, z: Some(0.0), r: s.radius, bx: Some(b), ..WorldSphere::default() }
+}
+
+/// The HitBox where the sweep @1065 ends and, when it moved this tick, where it starts: SetRelativeScale3D @274 gave
+/// it the new size there and updated its overlaps, and along its own axis a capsule's sweep is the two ends' union.
+// Deviation: on a fighter and a stage actor a sweep across its axis (the socket moved against the owner's root) is
+// taken as its two ends; a spawned actor meets the whole sweep.
+fn swept_shapes(s: &Ray) -> Vec<WorldSphere> {
+    let mut v = vec![ray_shape(s, s.hx, s.hy)];
+    if s.from_x != s.hx || s.from_y != s.hy {
+        v.push(ray_shape(s, s.from_x, s.from_y));
+    }
+    v
+}
+
+/// BPI_GetProjectileAttackType: the class's ProjectileAttackType.
+fn attack_type(w: &World, id: ActorId) -> i32 {
+    num(actor_p(w, ActorRef::Actor(id)), "ProjectileAttackType").map_or(0, crate::math::to_int32)
 }
 
 fn ray_of(w: &World, id: ActorId) -> Option<&Ray> {
@@ -360,6 +398,7 @@ fn step(w: &mut World, id: ActorId) {
         // The HitBox rides the Instigator's root between the updates.
         s.hx = owner.x + s.lx * owner.facing;
         s.hy = owner.actor_y + s.ly;
+        (s.from_x, s.from_y) = (s.hx, s.hy);
         beam(s); // ReceiveTick @2471
         if crate::real(s.age) == s.hit_age {
             s.hit_on = true; // the Delay's resume @16
@@ -386,17 +425,50 @@ fn step(w: &mut World, id: ActorId) {
     }
 }
 
-/// The HitBox against the enemies' hurt shapes, by the handler's pfgDoDamage gates in World.projectileTest's order.
-// Deviation: the HitBox against the other spawned actors' hurt shapes is not tested, and its packet's
-// DestroyProjectiles is not ported (as Superman's laser).
+/// The hits pass: the fighters, then the other actors.
+// Deviation: HitBoxesOn's own overlap update (@16817 of the handler, at the size and place ahead of the tick's update)
+// is not tested: the Down ray, which shrinks, reaches a tick's shrink lower there.
 fn hits(w: &mut World, id: ActorId) {
+    fighter_hits(w, id);
+    actor_hits(w, id);
+}
+
+/// The HitBox against what is no fighter (Comp_Pawn_HitBoxHandler OnComponentBeginOverlap_Event @7466): the spawned
+/// actors by the shared pass of a hit box dealer, then the placed stage actors.
+/// It clanks with nothing (SpawnedActorParent's BPI_CanProjectileClank: neither ray saves CanProjectileClank), so its
+/// DestroyProjectiles damages what is IsProjectile, HarleyBomb and HarleyJackInTheBox included.
+fn actor_hits(w: &mut World, id: ActorId) {
+    let me = ActorRef::Actor(id);
+    if w.actors.actors.get(id).is_none_or(|a| a.dead) {
+        return;
+    }
+    let types = actor_body_types(comp(w, me, "HitBox"));
+    let Some(s) = ray_mut(w, id) else { return };
+    let on = s.hit_on && s.radius > 0.0;
+    let (sx, sy) = segment(s);
+    let shape = HitShape::Capsule { x0: s.from_x, y0: s.from_y, x: s.hx, y: s.hy, sx, sy, r: s.radius };
+    let shapes = swept_shapes(s);
+    let hit = s.hit.clone();
+    let (mut over, mut once) = (std::mem::take(&mut s.over), std::mem::take(&mut s.once));
+    hit_box_actor_hits(w, me, &hit, &types, on.then_some(shape), &mut over, &mut once);
+    if on {
+        hit_box_stage_hits(w, me, &hit, &types, &shapes, &mut over, &mut once);
+    }
+    if let Some(s) = ray_mut(w, id) {
+        s.over = over;
+        s.once = once;
+    }
+}
+
+/// The HitBox against the enemies' hurt shapes, by the handler's pfgDoDamage gates in World.projectileTest's order.
+fn fighter_hits(w: &mut World, id: ActorId) {
     let me = ActorRef::Actor(id);
     let Some(s) = ray_of(w, id) else { return };
     if !s.hit_on || s.radius <= 0.0 {
         return;
     }
     let (attack_id, hit, hx, hy, sx, sy) = (s.attack_id, s.hit.clone(), s.hx, s.hy, s.x, s.y);
-    let shape = ray_shape(s);
+    let shapes = swept_shapes(s);
     let Some(f) = w.actors.actors.get(id).map(|a| a.owner) else { return };
     let team = w.fighter(f).team.team;
     for vic in match_fighters(w) {
@@ -410,7 +482,7 @@ fn hits(w: &mut World, id: ActorId) {
             continue;
         }
         let Some(vp) = victim_pose(w, vic) else { continue };
-        let met = crate::combat::hit::hurt_hit(w, vic, std::slice::from_ref(&shape), &vp).is_some();
+        let met = crate::combat::hit::hurt_hit(w, vic, &shapes, &vp).is_some();
         give_vbuf(w, vp);
         if !met {
             continue;
@@ -491,6 +563,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         spawn: Some(spawn),
         step: Some(step),
         hits: Some(hits),
+        attack_type: Some(attack_type),
         end: Some(end),
         ..WorldActorHooks::default()
     };

@@ -61,6 +61,15 @@ impl<T> Unset for Vec<T> {
     }
 }
 
+impl<T> Unset for IndexSet<T> {
+    fn unset(&self) -> bool {
+        self.is_empty()
+    }
+    fn clear(&mut self) {
+        IndexSet::clear(self);
+    }
+}
+
 impl Unset for bool {
     fn unset(&self) -> bool {
         !*self

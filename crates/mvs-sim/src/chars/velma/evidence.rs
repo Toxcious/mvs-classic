@@ -65,13 +65,13 @@
 //   it here.
 // The Destructible sphere is a body of the traces (`evidence_bodies`): a dealer's hit box that begins to overlap it
 //   runs its handler's pfgDoDamage on the clue, as on any HitActor: a projectile's or a thrown item's hit body
-//   (`ActorEntry::spawned_meet_bodies`) and the sass bubbles' Box (`chars::lebron::bubble::box_hits`), both with
-//   HurtBox among the types they ask (`combat::spawned_hits::actor_body_types`). Comp_Pawn_DamageManager's
+//   (`ActorEntry::spawned_meet_bodies`), the sass bubbles' Box (`chars::lebron::bubble::box_hits`) and Marvin's ray,
+//   with HurtBox among the types they ask (`combat::spawned_hits::actor_body_types`). Comp_Pawn_DamageManager's
 //   CanTakeDamage false makes DamageAndLaunch refuse every one, so what lands is the entry rows, the dealer's dealt
 //   pass and a team mate's ally rows @5931-6835 (the sass bubbles' Buff_ArmorPack, an actor buff with no hooks).
 // Deviation: a fighter's Hitframes do not run pfgDoDamage on the clue (`combat::melee_actors` meets the World.actors'
 //   pawn bodies, damage boxes and IsProjectile hurt boxes alone): their entry rows and dealt pass on it are not made.
-// Deviation: an actor's hit box (`combat::hits::hit_box_actor_hits`: the laser's, the dogpile's) gathers its
+// Deviation: another actor's hit box (`combat::hits::hit_box_actor_hits`: the laser's, the dogpile's) gathers its
 //   seven object types, no HurtBox, so it does not meet the clue either.
 // Deviation: the order inside the actor's frame (the body's step, the blast box timer, the overlaps, then the Delays) is
 //   the port's.
@@ -805,7 +805,7 @@ fn enemy_hit_over(w: &mut World, id: ActorId) -> bool {
 /// location), its radius at the root's scale (`grab_radius`), round in depth; its template's body: Custom, object
 /// type HurtBox (ECC_GameTraceChannel17), query on, Overlap to HitBox alone (no trace channel blocked). What meets it:
 /// the object queries for HurtBox whose responder is a HitBox: the projectiles' and items' hit bodies through
-/// `spawned_meet_bodies` and the sass bubbles' Box (`actor_body_types`).
+/// `spawned_meet_bodies`, the sass bubbles' Box and Marvin's ray (`actor_body_types`).
 fn evidence_bodies(w: &World, id: ActorId, out: &mut Vec<TraceBody>) {
     let Some(a) = w.actors.actors.get(id) else { return };
     let WorldActorState::Evidence(ev) = &a.state else { return };

@@ -2895,8 +2895,28 @@ pub fn do_damage(w: &mut World, dealer: ActorRef, victim: ActorRef, hit: &HitPac
 /// `HitShape`: the dealer's hit shape in the play plane.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum HitShape {
-    Sphere { x: Real, y: Real, r: Real },
-    Box { x: Real, y: Real, hx: Real, hy: Real, depth: Real },
+    Sphere {
+        x: Real,
+        y: Real,
+        r: Real,
+    },
+    Box {
+        x: Real,
+        y: Real,
+        hx: Real,
+        hy: Real,
+        depth: Real,
+    },
+    /// A capsule (a sphere of radius r over the segment +- (sx, sy)) moved with its sweep from (x0, y0) to (x, y).
+    Capsule {
+        x0: Real,
+        y0: Real,
+        x: Real,
+        y: Real,
+        sx: Real,
+        sy: Real,
+        r: Real,
+    },
 }
 
 /// A dealer's actor is gone or dead (`a.dead`), for the kinds a hit box can overlap.
@@ -2922,6 +2942,10 @@ fn actor_gone(w: &World, a: ActorRef) -> bool {
 /// `over`: the actors the box overlaps now (an overlap that goes on deals once), cleared with the box off; `once`: the
 /// handler's TrackActorsHitByTag list for HitEachActorOnlyOnce (@2883, @5290), cleared by the dealer's HitBoxesOff.
 /// The caller takes both sets out of its state for the call and puts them back.
+/// A moved capsule begins to overlap what it meets on its way; `over` keeps what it meets where it ends. The stage
+/// actors `over` holds are [`spawned_hits::hit_box_stage_hits`]'s.
+///
+/// [`spawned_hits::hit_box_stage_hits`]: crate::combat::spawned_hits::hit_box_stage_hits
 // Deviation: tested at the dealer's tick in the play plane, after its fighter test; the actors in the gather's order.
 #[allow(clippy::too_many_arguments, reason = "the call's inputs")]
 pub fn hit_box_actor_hits(
@@ -2940,6 +2964,8 @@ pub fn hit_box_actor_hits(
         return;
     };
     let ignore = [Some(dealer)];
+    // What a moved shape overlaps where it ends, when that is not all it met.
+    let mut at_end = None;
     let (found, x, y) = match shape {
         HitShape::Sphere { x, y, r } => {
             (crate::fighter::traces::sphere_overlap_actors(w, x, y, r, types, &ignore, OBJ_HIT_BOX), x, y)
@@ -2947,8 +2973,15 @@ pub fn hit_box_actor_hits(
         HitShape::Box { x, y, hx, hy, depth } => {
             (crate::fighter::traces::box_overlap_actors(w, x, y, hx, hy, depth, types, &ignore, OBJ_HIT_BOX), x, y)
         }
+        HitShape::Capsule { x0, y0, x, y, sx, sy, r } => {
+            let sweep = crate::fighter::traces::capsule_sweep_actors;
+            if x0 != x || y0 != y {
+                at_end = Some(sweep(w, x, y, x, y, sx, sy, r, types, &ignore, OBJ_HIT_BOX));
+            }
+            (sweep(w, x0, y0, x, y, sx, sy, r, types, &ignore, OBJ_HIT_BOX), x, y)
+        }
     };
-    over.retain(|o| found.contains(o));
+    over.retain(|o| matches!(o, ActorRef::Stage(_)) || found.contains(o));
     let each_once = hit.hit_each_actor_only_once.unwrap_or(false);
     for v in found {
         if matches!(v, ActorRef::Fighter(_)) || over.contains(&v) || actor_gone(w, v) {
@@ -2972,6 +3005,9 @@ pub fn hit_box_actor_hits(
         if actor_gone(w, dealer) {
             return;
         }
+    }
+    if let Some(end) = at_end {
+        over.retain(|o| matches!(o, ActorRef::Stage(_)) || end.contains(o));
     }
 }
 
