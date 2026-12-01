@@ -862,7 +862,8 @@ fn hurt_radius(w: &World, id: ActorId) -> Option<(Real, crate::fighter::traces::
 /// (HitBox) are of object types no query gathers.
 // Deviation: the centre is taken at the actor, as the attach sphere's (the mesh hangs 13.5 off the AttachPoint at
 // rest, turned with the body); the mesh's own rag doll bodies (Ragdoll, PhysicsBody, until @4998) are not entered
-// (no physics asset is read; no query of the port asks for PhysicsBody).
+// (no physics asset is read), so a query for PhysicsBody (the mine's, the kicked rocket's, BLAST_TYPES) does not meet
+// them.
 fn bodies(w: &World, id: ActorId, out: &mut Vec<TraceBody>) {
     let Some(b) = bomb_of(w, id) else { return };
     if b.no_collision {

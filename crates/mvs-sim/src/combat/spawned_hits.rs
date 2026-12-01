@@ -641,7 +641,8 @@ fn clank_rows_of(w: &World, a: ActorRef) -> Vec<OnHitBuffRow> {
 // the other spawned hit boxes), and a World.actors actor (VelmaHealBeam, HarleyBomb, HarleyJackInTheBox).
 // Deviation: a World.actors actor keeps no HitEachActorOnlyOnce track of its reciprocal clank packets (HarleyBomb's and
 // HarleyJackInTheBox's have the flag). In the build a second clank with the same actor pops at @2985: the reciprocal hit
-// is not dealt, and IsProjectileClanking stays set on the HitActor.
+// is not dealt, and IsProjectileClanking stays set on the HitActor. A projectile's or an item's reciprocal hit on a
+// World.actors dealer is not held back by its own track or by the dealer's IsInvulnerableToProjectiles either.
 fn clank(w: &mut World, a: ActorRef, b: ActorRef, hit: &mut HitPacket, is_clank: bool) -> bool {
     let both = || {
         spawned_actor(a)
@@ -1682,6 +1683,8 @@ fn actor_route_body(
             // @19122: the HitBy broadcasts alone (no World.actors kind ported binds them)
             return false;
         }
+        // Deviation: a HitActor its own clank ended takes no more of the call; the build goes on to the dealer's later
+        // steps.
         if dead(w, bref) {
             return false;
         }

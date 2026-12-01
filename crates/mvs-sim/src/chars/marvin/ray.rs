@@ -427,7 +427,8 @@ fn step(w: &mut World, id: ActorId) {
 
 /// The hits pass: the fighters, then the other actors.
 // Deviation: HitBoxesOn's own overlap update (@16817 of the handler, at the size and place ahead of the tick's update)
-// is not tested: the Down ray, which shrinks, reaches a tick's shrink lower there.
+// is not tested: the Down ray, which shrinks, reaches a tick's shrink lower there. Nor is its size from before each
+// later update where the owner's root takes it: it reaches about 9 further than the size the port tests there.
 fn hits(w: &mut World, id: ActorId) {
     fighter_hits(w, id);
     actor_hits(w, id);
