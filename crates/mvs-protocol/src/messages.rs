@@ -504,11 +504,14 @@ pub enum ServerMessage {
     #[serde(rename = "toast")]
     Toast { from: String, name: String },
     /// A path's measure starts (`crate::path`), with pm.begin or queue.found: the other humans to ping over Epic;
-    /// `direct` a custom lobby whose humans all have Direct connections on.
+    /// `direct` a custom lobby whose humans all have Direct connections on. To a spectator of a match that a human's
+    /// app referees, just before its match.go: the referee alone, never `direct`, and its pm.path at once after it
+    /// (nothing is measured).
     #[serde(rename = "path.peers")]
     PathPeers { peers: Vec<PathPeer>, direct: bool },
     /// The path chosen, to every human: `referee` its slot (-1: the relay), `ms` by slot the round trip to the
     /// referee (0 the referee's own, None a bot or not known), `far` by slot past `path::FAR_ONE_WAY_MS` on every way.
+    /// A spectator's (after its path.peers): `ms` and `far` empty.
     #[serde(rename = "pm.path")]
     PmPath { referee: i32, ms: Vec<Option<u32>>, far: Vec<bool> },
     /// To the game whose app referees the match: it goes `in` ms from now, with these humans, in a match of `slots`

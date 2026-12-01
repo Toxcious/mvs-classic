@@ -294,6 +294,15 @@ impl Core {
         if mt.local || mt.peers.is_empty() {
             return;
         }
+        // (a match that a human's app referees, or will from its go: one it cannot be sent to waits for the next)
+        let app = if mt.going { mt.by.is_some() } else { mt.chosen.is_some() };
+        if let Some(chosen) = mt.chosen.as_ref().filter(|_| app) {
+            let watchers: Vec<ConnKey> = mt.watchers.iter().flatten().copied().chain([k]).collect();
+            let humans: Vec<&str> = chosen.epics.iter().map(|(_, e)| e.as_str()).collect();
+            if !self.watch_on_epic(&watchers, &humans) {
+                return;
+            }
+        }
         let (Some(begin), Some(start)) = (mt.watch_begin.clone(), mt.watch_start.clone()) else { return };
         let i = match mt.watchers.iter().position(Option::is_none) {
             Some(i) => i,
@@ -337,6 +346,7 @@ impl Core {
         let Some(mt) = self.matches.get(&m) else { return };
         let Some((peers, referee)) = mt.go.clone() else { return };
         let (refereed, by) = (mt.refereed, mt.by);
+        let chosen = mt.chosen.clone().filter(|_| by.is_some());
         self.cm(k).late_watch = false;
         if refereed {
             if let Some(b) = by {
@@ -344,6 +354,9 @@ impl Core {
             } else if let Some(r) = self.referee.as_mut() {
                 r.watcher_joined(m, i, &id);
             }
+        }
+        if let Some(c) = chosen {
+            self.path_watch(k, &c);
         }
         self.send(k, &ServerMessage::MatchGo { in_ms: 0, peers, referee });
     }
@@ -584,7 +597,7 @@ impl Core {
         let watchers = self.match_ref(m).watchers.clone();
         let watcher_ids: Vec<String> =
             watchers.iter().map(|w| w.map(|k| self.c(k).id.clone()).unwrap_or_default()).collect();
-        if let Some(chosen) = by {
+        if let Some(chosen) = &by {
             let b = chosen.key;
             let mt = self.match_mut(m);
             mt.refereed = true;
@@ -610,7 +623,7 @@ impl Core {
                 .collect();
             let watchable = self.match_ref(m).lobby;
             self.send(b, &ServerMessage::RefGo { r#match: m, in_ms, humans, slots, watchers, watchable });
-            referee = chosen.epic;
+            referee.clone_from(&chosen.epic);
         } else if self.referee.is_some() {
             self.match_mut(m).refereed = true;
             let humans =
@@ -634,6 +647,9 @@ impl Core {
         }
         // (its spectators send their acknowledgements to the same referee)
         for w in self.watchers_of(m) {
+            if let Some(chosen) = &by {
+                self.path_watch(w, chosen);
+            }
             self.send(w, &msg);
         }
     }

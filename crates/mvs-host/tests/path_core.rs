@@ -443,3 +443,154 @@ fn a_chosen_human_gone_before_the_go_leaves_the_relay() {
     assert_eq!(b.of("match.go")[0]["referee"], json!("relay.m1"));
     assert!(a.of("ref.go").is_empty());
 }
+
+/// A custom lobby of two far players on Epic (0 and 1) and these spectators, to its pm.begin.
+fn watched_lobby(r: &mut Run, spectators: &[&Player]) -> (Player, Player) {
+    let (a, b) = (r.player(0, true, 200.0, true), r.player(1, true, 200.0, true));
+    r.send(&a, &json!({ "t": "lobby.enter", "compat": "c1" }));
+    r.send(&a, &json!({ "t": "lobby.setTeamStyle", "style": 0 }));
+    r.send(&b, &json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }));
+    for s in spectators {
+        spectate(r, &a, s);
+    }
+    for p in [&b].into_iter().chain(spectators.iter().copied()) {
+        r.send(p, &json!({ "t": "lobby.setReady", "on": true }));
+    }
+    r.send(&a, &json!({ "t": "lobby.startMatch" }));
+    assert_eq!(a.of("pm.begin").len(), 1, "{:?}", a.types());
+    (a, b)
+}
+
+/// `s` into the lobby's spectators, invited by `a`.
+fn spectate(r: &mut Run, a: &Player, s: &Player) {
+    let id = s.log.lock().expect("log").got.iter().find(|m| m["t"] == "welcome").expect("welcomed")["id"].clone();
+    r.send(a, &json!({ "t": "lobby.invite", "id": id, "spectator": true }));
+    r.send(s, &json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }));
+}
+
+/// The players' reports (p0's app the choice), their locks, perks and level loads: the match goes.
+fn measured_go(r: &mut Run, a: &Player, b: &Player) {
+    r.report(a, 200.0, 1, Some(50.0));
+    r.report(b, 200.0, 0, Some(50.0));
+    for p in [a, b] {
+        r.send(p, &json!({ "t": "pm.lock", "character": "", "skin": "" }));
+    }
+    r.play(&[a, b]);
+}
+
+/// A spectator was told the referee's Epic id alone (never direct) and its pm.path with no round trips, then its go.
+fn told_the_referee(s: &Player) {
+    let t = s.types();
+    let at = |x: &str| t.iter().position(|y| y == x).unwrap_or_else(|| panic!("{x} sent: {t:?}"));
+    assert_eq!((at("pm.path"), at("match.go")), (at("path.peers") + 1, at("path.peers") + 2), "{t:?}");
+    let peers = json!({ "t": "path.peers", "peers": [{ "slot": 0, "epic": "e0" }], "direct": false });
+    assert_eq!(s.of("path.peers"), [peers]);
+    assert_eq!(s.of("pm.path"), [json!({ "t": "pm.path", "referee": 0, "ms": [], "far": [] })]);
+    assert_eq!(s.of("match.go")[0]["referee"], json!("e0"));
+}
+
+#[test]
+fn a_spectator_is_not_measured_and_is_told_the_referee_at_the_go() {
+    let mut r = Run::new(SessionKind::Custom, "p0", true);
+    let s = r.player(2, true, 900.0, false);
+    let (a, b) = watched_lobby(&mut r, &[&s]);
+    assert!(s.of("path.peers").is_empty(), "nothing to measure");
+    for (p, slot) in [(&a, 1), (&b, 0)] {
+        let peers = json!([{ "slot": slot, "epic": format!("e{slot}") }]);
+        assert_eq!(p.of("path.peers")[0]["peers"], peers, "the other human alone");
+        assert_eq!(p.of("path.peers")[0]["direct"], json!(true), "the spectator's Direct setting is not asked");
+    }
+    // (its report is dropped: the choice still waits for the players', and takes theirs alone)
+    r.report(&s, 1.0, 0, Some(1.0));
+    r.report(&a, 200.0, 1, Some(50.0));
+    r.report(&s, 1.0, 1, Some(1.0));
+    assert!(a.of("pm.path").is_empty(), "the choice waits for both players' reports");
+    measured_go(&mut r, &a, &b);
+    assert_eq!(a.of("pm.path")[0]["ms"], json!([0, 50]));
+    assert_eq!(a.of("ref.go")[0]["watchers"], json!([{ "slot": 0, "epic": "e2" }]), "the referee takes its link");
+    told_the_referee(&s);
+    assert_eq!((a.of("path.peers").len(), b.of("pm.path").len()), (1, 1), "nothing new to the players");
+    assert!(r.calls().is_empty(), "the core's referee is not asked: {:?}", r.calls());
+    // (its word that the referee is lost, or any slot's news, changes nothing)
+    r.send(&s, &json!({ "t": "ref.lost", "match": 1 }));
+    r.send(&s, &json!({ "t": "ref.news", "match": 1, "slot": 1, "news": "gone" }));
+    assert!(a.of("match.left").is_empty() && b.of("match.left").is_empty() && b.of("match.away").is_empty());
+    // the players' results and leaves: the match is over for the spectator
+    for p in [&a, &b] {
+        r.send(p, &result(0));
+        r.send(p, &json!({ "t": "match.leave" }));
+    }
+    assert_eq!(a.of("ref.end").len(), 1);
+    assert_eq!(s.of("match.left").last().expect("told")["slot"], json!(-1));
+}
+
+#[test]
+fn a_spectator_that_cannot_use_epic_leaves_the_match_to_the_relay() {
+    // (not on Epic; another spectator's Epic id; a player's)
+    for (second, epic) in [(None, None), (Some("e3"), Some("e3")), (None, Some("e1"))] {
+        let mut r = Run::new(SessionKind::Custom, "p0", true);
+        let named = |r: &mut Run, n: usize, epic: Option<&str>| {
+            let p = r.player(n, false, 200.0, false);
+            let mut hello = json!({ "t": "hello", "proto": PROTOCOL, "name": format!("Player{n}"), "rtt": 200.0,
+                "direct": false });
+            if let Some(e) = epic {
+                hello["epic"] = json!(e);
+            }
+            r.send(&p, &hello);
+            p
+        };
+        let s = named(&mut r, 2, epic);
+        let other = second.map(|e| named(&mut r, 3, Some(e)));
+        let all: Vec<&Player> = [&s].into_iter().chain(other.as_ref()).collect();
+        let (a, b) = watched_lobby(&mut r, &all);
+        assert!([&a, &b].iter().all(|p| p.of("path.peers").is_empty()), "not measured: {epic:?}");
+        assert_eq!(a.of("pm.path")[0]["referee"], json!(-1));
+        for p in [&a, &b] {
+            r.send(p, &json!({ "t": "pm.lock", "character": "", "skin": "" }));
+        }
+        r.play(&[&a, &b]);
+        assert_eq!(r.calls(), ["start 1"], "{epic:?}");
+        for w in all {
+            assert_eq!(w.of("match.go")[0]["referee"], json!("relay.m1"));
+            assert!(w.of("path.peers").is_empty() && w.of("pm.path").is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_late_spectator_joins_an_apps_match_over_epic_alone() {
+    let mut r = Run::new(SessionKind::Custom, "p0", true);
+    let (a, b) = watched_lobby(&mut r, &[]);
+    r.report(&a, 200.0, 1, Some(50.0));
+    r.report(&b, 200.0, 0, Some(50.0));
+    for p in [&a, &b] {
+        r.send(p, &json!({ "t": "pm.lock", "character": "", "skin": "" }));
+    }
+    for p in [&a, &b] {
+        r.send(p, &json!({ "t": "pm.perks", "perks": [] }));
+    }
+    assert_eq!(a.of("match.start").len(), 1);
+    // before its go (the app is chosen): one not on Epic waits for the next match, one on Epic gets the go with all
+    let (off, early) = (r.player(2, false, 200.0, false), r.player(3, true, 200.0, false));
+    spectate(&mut r, &a, &off);
+    spectate(&mut r, &a, &early);
+    assert!(off.of("pm.begin").is_empty() && off.of("match.start").is_empty(), "{:?}", off.types());
+    assert_eq!(early.of("match.start")[0]["watcher"], json!(0));
+    for p in [&a, &b] {
+        r.send(p, &json!({ "t": "match.loaded" }));
+    }
+    assert_eq!(a.of("ref.go")[0]["watchers"], json!([{ "slot": 0, "epic": "e3" }]));
+    told_the_referee(&early);
+    // under way: the same, one on Epic by ref.watch once its level is loaded
+    let (off2, late) = (r.player(4, false, 200.0, false), r.player(5, true, 200.0, false));
+    spectate(&mut r, &a, &off2);
+    spectate(&mut r, &a, &late);
+    assert!(off2.of("match.start").is_empty(), "{:?}", off2.types());
+    assert_eq!(late.of("match.start")[0]["watcher"], json!(1));
+    assert!(late.of("path.peers").is_empty(), "told once its level is loaded");
+    r.send(&late, &json!({ "t": "match.loaded" }));
+    let watch = json!({ "t": "ref.watch", "match": 1, "watcher": { "slot": 1, "epic": "e5" } });
+    assert_eq!(a.of("ref.watch"), [watch]);
+    told_the_referee(&late);
+    assert!(r.calls().is_empty());
+}

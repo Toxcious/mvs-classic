@@ -96,6 +96,8 @@ pub struct NetMatch {
     /// (the port's own) A watcher that joined the match under way (a go with no time ahead): its session catches up
     /// on it from tick 0 (`Session::join_late`), covered meanwhile (`catching_up`).
     late: bool,
+    /// The clock (ms) as the match went on (`play`).
+    play_at: f64,
     /// A watcher heard match.left -1 (the host: no player is left, the ruled line is complete) at this clock (ms).
     watch_over: Option<f64>,
     /// A late watcher catching up past watch_over: its confirmed line when the WATCH_END_MS clock last started.
@@ -251,6 +253,12 @@ fn watch_run_out(over_at: f64, now: f64) -> bool {
     now - over_at >= WATCH_END_MS
 }
 
+/// How long (ms) no ruled packet has come to a match on since `play_at`: from the last one (`ruled_at`), and, for a
+/// watcher, from the match's start before the first. None: a player's before the first.
+fn quiet_for(watching: bool, ruled_at: Option<f64>, play_at: f64, now: f64) -> Option<f64> {
+    ruled_at.or(watching.then_some(play_at)).map(|at| now - at)
+}
+
 /// Each slot's kind for the player at slot `me`: a bot's, this game's, another human's. A watcher's `me` is past
 /// every slot: none is local, which makes its session a watcher's.
 fn slot_kinds(bots: &[bool], me: usize) -> Vec<SlotKind> {
@@ -326,6 +334,7 @@ impl NetMatch {
             hashes: SharedHashes::default(),
             watcher,
             late: false,
+            play_at: 0.0,
             watch_over: None,
             watch_line: None,
             wire_slot: start.start.slot,
@@ -455,6 +464,11 @@ impl NetMatch {
         {
             self.stop("no player is left in the match".to_owned());
         }
+        // (the port's own) a watcher whose referee sends it nothing is out of its match, as a silent player is: the
+        // referee dropped it, or its game cannot reach a referee on Epic. No message tells it.
+        if self.watcher.is_some() && self.watch_over.is_none() && self.quiet(now).is_some_and(|q| q >= RESUME_MS) {
+            self.stop("the connection to the other players was lost".to_owned());
+        }
         if let Some(why) = inbox.closed.filter(|_| self.watch_over.is_none()) {
             self.stop(if why == ClosedWhy::HostLeft {
                 "the host left the match".to_owned()
@@ -464,6 +478,11 @@ impl NetMatch {
         }
         self.after_tick();
         go
+    }
+
+    // How long no ruled packet has come to the match that is on (`quiet_for`).
+    fn quiet(&self, now: f64) -> Option<f64> {
+        quiet_for(self.watcher.is_some(), self.session.as_ref()?.ruled_at(), self.play_at, now)
     }
 
     // a leaver decided once the confirmed line is where its stream ends.
@@ -555,6 +574,7 @@ impl NetMatch {
             self.feed = Some(Feed { trace, book: Book::new(&world.data), next: 0 });
         }
         self.gate = Gate::Play;
+        self.play_at = now;
         eprintln!("mvs: online match on");
         Ok(())
     }
@@ -670,8 +690,7 @@ impl NetMatch {
             return (Vec::new(), None);
         }
         let now = self.hub.borrow().clock();
-        let quiet = self.session.as_ref().and_then(Session::ruled_at).map(|r| now - r);
-        let left = quiet.filter(|&q| q >= RESUME_TRY_MS).map(|q| {
+        let left = self.quiet(now).filter(|&q| q >= RESUME_TRY_MS).map(|q| {
             // (whole seconds left, up: 18 when first shown at RESUME_TRY_MS, 1 in the last second, then 0)
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0 ..= 18 s")]
             let s = ((RESUME_MS - q) / 1000.0).ceil().max(0.0) as u32;
@@ -812,6 +831,15 @@ mod tests {
             jump: frame.is_multiple_of(45),
             ..InputState::default()
         }
+    }
+
+    /// (the port's own) A watcher's silence counts from its match's start, a player's from its first ruled packet.
+    #[test]
+    fn a_watcher_never_sent_a_packet_is_quiet_from_the_start() {
+        assert_eq!(quiet_for(true, None, 1000.0, 1000.0 + RESUME_MS), Some(RESUME_MS));
+        assert_eq!(quiet_for(true, Some(4000.0), 1000.0, 5000.0), Some(1000.0));
+        assert_eq!(quiet_for(false, None, 1000.0, 90_000.0), None);
+        assert_eq!(quiet_for(false, Some(4000.0), 1000.0, 5000.0), Some(1000.0));
     }
 
     /// (the port's own) The match's ping per case: a guest's or a relay match's live round trip (the path's before

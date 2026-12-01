@@ -1,7 +1,10 @@
 //! A match's path (`mvs_protocol::path`): on a core that measures (`HostOptions::paths`), each pre-match of 2+ humans
 //! asks whether to measure, sends the humans each other's Epic ids (path.peers), takes their reports (path.report)
 //! and chooses who referees the match: the relay, or one human's app. The choice goes to every human (pm.path) and
-//! to the match at its start; at the go a chosen human still in the match referees it (ref.go, play.rs).
+//! to the match at its start; at the go a chosen human still in the match referees it (ref.go, play.rs), and each of
+//! its spectators is told where its streams come from (`path_watch`). A spectator takes no part in the measure; one
+//! that cannot be sent a match over Epic (`watch_on_epic`) leaves a lobby's match to the relay, as a human without
+//! Epic does, and does not join one that a human's app referees.
 //!
 //! Deviation: the port's own rule (the build's matches go through its own servers).
 
@@ -41,6 +44,7 @@ pub(crate) struct PathState {
 #[derive(Clone, Debug)]
 pub(crate) struct Chosen {
     pub key: ConnKey,
+    pub slot: i32,
     pub epic: String,
     pub epics: Vec<(ConnKey, String)>,
 }
@@ -96,7 +100,11 @@ impl Core {
         let relay: Vec<Option<f64>> = keys.iter().map(|&k| self.c(k).relay_rtt).collect();
         // (two humans that give one Epic id cannot be told apart on Epic: the relay referees, unmeasured)
         let twice = epic.iter().enumerate().any(|(i, e)| e.is_some() && epic[..i].contains(e));
-        let measure = !twice && should_measure(&relay, &epic.iter().map(Option::is_some).collect::<Vec<bool>>());
+        let ids: Vec<&str> = epic.iter().flatten().map(String::as_str).collect();
+        let watchers: Vec<ConnKey> = self.pm(pm).watchers.iter().flatten().copied().collect();
+        let watched = self.watch_on_epic(&watchers, &ids);
+        let measure =
+            !twice && watched && should_measure(&relay, &epic.iter().map(Option::is_some).collect::<Vec<bool>>());
         let direct = self.pm(pm).lobby && keys.iter().all(|&k| self.c(k).direct == Some(true));
         let mut state = PathState {
             keys: keys.clone(),
@@ -195,8 +203,12 @@ impl Core {
             PathChoice::Relay => -1,
             PathChoice::Player(i) => {
                 let epics = st.keys.iter().zip(&st.epic).map(|(&k, e)| (k, e.clone().unwrap_or_default())).collect();
-                st.chosen =
-                    Some(Chosen { key: st.keys[i], epic: st.epic[i].clone().expect("a candidate is on Epic"), epics });
+                st.chosen = Some(Chosen {
+                    key: st.keys[i],
+                    slot: st.slots[i],
+                    epic: st.epic[i].clone().expect("a candidate is on Epic"),
+                    epics,
+                });
                 st.slots[i]
             }
         };
@@ -221,5 +233,28 @@ impl Core {
     /// The pre-match's chosen referee, for its match (start_match): None the relay.
     pub(crate) fn path_chosen(&self, pm: PmId) -> Option<Chosen> {
         self.pm(pm).path.as_ref().and_then(|p| p.chosen.clone())
+    }
+
+    /// Whether a human's app can send each of these spectators a match: its hello named an Epic id, which is none of
+    /// the match's humans' (`humans`) and no other spectator's (the referee knows its senders by it alone).
+    pub(crate) fn watch_on_epic(&self, watchers: &[ConnKey], humans: &[&str]) -> bool {
+        let mut ids = humans.to_vec();
+        watchers.iter().all(|&w| {
+            let Some(e) = self.c(w).epic.as_deref().filter(|e| !ids.contains(e)) else { return false };
+            ids.push(e);
+            true
+        })
+    }
+
+    /// A spectator of a match that a human's app referees, before its match.go: path.peers with the referee alone
+    /// (the one Epic id it needs, which its match.go names too) and its pm.path at once, so that its game takes that
+    /// link and measures nothing (a ping or a report it sends all the same is let be). Its side of the link always
+    /// goes through Epic's relays, whatever the lobby's Direct settings: it shows the match behind and needs no
+    /// shorter way. It is told no round trip (`ms` and `far` empty).
+    pub(crate) fn path_watch(&mut self, k: ConnKey, chosen: &Chosen) {
+        let peers =
+            vec![PathPeer { slot: u32::try_from(chosen.slot).expect("a human's slot"), epic: chosen.epic.clone() }];
+        self.send(k, &ServerMessage::PathPeers { peers, direct: false });
+        self.send(k, &ServerMessage::PmPath { referee: chosen.slot, ms: Vec::new(), far: Vec::new() });
     }
 }

@@ -5,6 +5,8 @@
 //! player's app: its referee rules both ways over Epic, tells the core who went silent, is told who left and the
 //! end. Held Epic delivery stands for the referee's app cut off: back within RESUME_MS it rules on; past it the
 //! match ends on every page. Near players and a player without Epic are never measured: the relay referees.
+//! A spectator is sent such a match's streams over Epic to their ends, from its start or joined late; one without
+//! Epic leaves the match to the relay, or does not join one that a player's app referees.
 //! Real sockets and the wall clock.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +24,10 @@ use mvs_net::link::relay::{ClientOptions, NetFaults, RelayClient};
 use mvs_net::service::api::{NetEvent, NetRequest, SessionTarget};
 use mvs_net::service::page::PageId;
 use mvs_net::service::{NetService, ServiceConfig, ServiceOptions};
-use mvs_protocol::match_wire::{INPUT_BYTES, MSG_INPUT, RESUME_MS, SILENT_MS, input_header};
+use mvs_protocol::match_wire::{
+    INPUT_BYTES, INPUT_DELAY, MAX_SLOTS, MSG_INPUT, MSG_RULED, NO_END, RESUME_MS, SILENT_MS, WatchAck, input_header,
+    runs,
+};
 use mvs_protocol::relay_wire::is_host_id;
 use mvs_protocol::version::PROTOCOL;
 use mvs_relay::server::{Options, start_relay};
@@ -123,6 +128,55 @@ impl Backend for Holdable {
     }
 }
 
+/// A spectator's game: the ruled ticks it has of the match's two streams, acknowledged every 50 ms (as its session
+/// does each step).
+struct Watch {
+    index: u8,
+    /// The page's events looked at.
+    seen: usize,
+    /// By slot, the next tick it lacks, and its stream's end.
+    have: [u32; 2],
+    end: [u32; 2],
+    acked: f64,
+}
+
+impl Watch {
+    fn new(index: u8) -> Watch {
+        Watch { index, seen: 0, have: [INPUT_DELAY; 2], end: [NO_END; 2], acked: 0.0 }
+    }
+
+    /// The new packets taken: true when its acknowledgements are due.
+    fn take(&mut self, events: &[NetEvent], now: f64) -> bool {
+        for e in &events[self.seen..] {
+            let NetEvent::Packets { packets, .. } = e else { continue };
+            for run in packets.iter().filter(|b| b[0] == MSG_RULED).flat_map(|b| runs(b)) {
+                let s = usize::from(run.head.slot);
+                if run.head.first <= self.have[s] {
+                    self.have[s] = self.have[s].max(run.head.first + u32::from(run.head.count));
+                }
+                self.end[s] = self.end[s].min(run.head.end);
+            }
+        }
+        self.seen = events.len();
+        let due = now - self.acked >= 50.0;
+        if due {
+            self.acked = now;
+        }
+        due
+    }
+
+    fn ack(&self) -> Vec<u8> {
+        let mut ack = WatchAck { watcher: self.index, ..WatchAck::default() };
+        ack.acks[..2].copy_from_slice(&self.have);
+        ack.bytes(2)
+    }
+
+    /// Both streams had to their ends.
+    fn whole(&self) -> bool {
+        (0..2).all(|s| self.end[s] != NO_END && self.have[s] >= self.end[s])
+    }
+}
+
 /// One player: its service, its page, the page's events, the messages taken, its ids, its Epic hold, its log.
 struct P {
     svc: NetService,
@@ -135,6 +189,8 @@ struct P {
     held: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     log: Arc<Mutex<Vec<String>>>,
+    /// A spectator given its match.
+    watch: Option<Watch>,
 }
 
 impl P {
@@ -171,6 +227,7 @@ impl P {
             held,
             muted,
             log,
+            watch: None,
         }
     }
     fn post(&mut self, m: NetRequest, epoch: Instant) {
@@ -241,6 +298,12 @@ fn step(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
         p.svc.pump(now);
         let page = p.page;
         p.events.extend(p.svc.events(page));
+        if let Some(w) = p.watch.as_mut()
+            && w.take(&p.events, now)
+        {
+            let ack = w.ack();
+            p.svc.take(page, NetRequest::Send(ack), now);
+        }
     }
     std::thread::sleep(Duration::from_millis(1));
 }
@@ -306,6 +369,12 @@ fn queue_to_pm(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
 
 /// A custom lobby of the first player's on the relay, the second in it by its code, to its pm.begin.
 fn custom_to_pm(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
+    custom_lobby(ps, net, epoch);
+    start(ps, net, epoch);
+}
+
+/// A custom lobby of the first player's on the relay, the second in it by its code: the code.
+fn custom_lobby(ps: &mut [P], net: &MemoryNet, epoch: Instant) -> String {
     ps[0].post(NetRequest::Open(SessionTarget::Host), epoch);
     until(ps, net, epoch, 5000.0, "the host's server message", |ps| ps[0].has("server", |_| true));
     let code = ps[0]
@@ -324,7 +393,7 @@ fn custom_to_pm(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
     until(ps, net, epoch, 5000.0, "the guest's server message", |ps| ps[1].has("server", |_| true));
     ps[1].say("hello", json!({}), epoch);
     until(ps, net, epoch, 5000.0, "the guest's welcome", |ps| ps[1].has("welcome", |_| true));
-    ps[1].say("lobby.join", json!({ "lobby": code }), epoch);
+    ps[1].say("lobby.join", json!({ "lobby": &code }), epoch);
     until(ps, net, epoch, 5000.0, "the guest in the lobby", |ps| ps[1].has("lobby.state", |m| m["ev"] == "started"));
     let g = ps[1].me.clone();
     until(ps, net, epoch, 5000.0, "the guest in the core's lobby", |ps| {
@@ -332,24 +401,47 @@ fn custom_to_pm(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
     });
     ps[0].say("lobby.setTeamStyle", json!({ "style": 0 }), epoch);
     ps[0].say("lobby.setMaps", json!({ "maps": ["map_a"] }), epoch);
-    ps[1].say("lobby.setReady", json!({ "on": true }), epoch);
+    code
+}
+
+/// Player `w` into the lobby of `code` as a spectator, invited by the first player.
+fn spectate(ps: &mut [P], w: usize, code: &str, net: &MemoryNet, epoch: Instant) {
+    let me = ps[w].me.clone();
+    ps[0].say("lobby.invite", json!({ "id": &me, "spectator": true }), epoch);
+    ps[w].post(NetRequest::Open(SessionTarget::Join(code.to_string())), epoch);
+    until(ps, net, epoch, 5000.0, "the spectator's server message", |ps| ps[w].has("server", |_| true));
+    ps[w].say("hello", json!({}), epoch);
+    until(ps, net, epoch, 5000.0, "the spectator's welcome", |ps| ps[w].has("welcome", |_| true));
+    ps[w].say("lobby.join", json!({ "lobby": code }), epoch);
+    until(ps, net, epoch, 5000.0, "the spectator in the lobby", |ps| {
+        let spectates =
+            |m: &Value| m["t"] == "lobby.state" && m["data"]["spectators"].to_string().contains(me.as_str());
+        ps[0].msgs().iter().any(|(_, m)| spectates(m))
+    });
+}
+
+/// The lobby's match started: each page's pm.begin.
+fn start(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
+    for p in ps.iter_mut().skip(1) {
+        p.say("lobby.setReady", json!({ "on": true }), epoch);
+    }
     pump(ps, net, epoch, 100.0);
     ps[0].say("lobby.startMatch", json!({}), epoch);
     until(ps, net, epoch, 5000.0, "pm.begin", |ps| ps.iter().all(|p| p.has("pm.begin", |_| true)));
 }
 
 /// The match from its pre-match (a custom lobby's pm.begin, a queue's found) to its go, each page given the match:
-/// each page's slot and the go's referee.
+/// each player's slot and the go's referee. The pages past the first two are the match's spectators.
 fn pm_to_go(ps: &mut [P], net: &MemoryNet, epoch: Instant, queue: bool) -> (Vec<u8>, String) {
     if !queue {
-        for (i, p) in ps.iter_mut().enumerate() {
+        for (i, p) in ps.iter_mut().take(2).enumerate() {
             p.next("pm.begin");
             let loadout = json!({ "taunts": ["", "", "", ""], "ringOut": format!("ROV_{i}") });
             p.say("pm.lock", json!({ "character": "shaggy", "skin": "", "loadout": loadout }), epoch);
         }
-        until(ps, net, epoch, 10000.0, "pm.all", |ps| ps.iter().all(|p| p.has("pm.all", |_| true)));
+        until(ps, net, epoch, 10000.0, "pm.all", |ps| ps[..2].iter().all(|p| p.has("pm.all", |_| true)));
     }
-    for p in ps.iter_mut() {
+    for p in ps.iter_mut().take(2) {
         p.say("pm.perks", json!({ "perks": [] }), epoch);
     }
     until(ps, net, epoch, 30000.0, "match.start", |ps| ps.iter().all(|p| p.has("match.start", |_| true)));
@@ -367,8 +459,39 @@ fn pm_to_go(ps: &mut [P], net: &MemoryNet, epoch: Instant, queue: bool) -> (Vec<
         let peers =
             gos[i]["peers"].as_array().expect("peers").iter().map(|x| x.as_str().unwrap_or("").to_string()).collect();
         p.post(NetRequest::Match { peers, slot: u32::from(slots[i]), referee: referee.clone() }, epoch);
+        if i >= 2 {
+            let index = starts[i]["watcher"].as_u64().expect("a watcher's index");
+            p.watch = Some(Watch::new(u8::try_from(index).expect("a watcher's index")));
+        }
     }
-    (slots, referee)
+    (slots[..2].to_vec(), referee)
+}
+
+/// Spectator `w`, joined to the match under way: its level loaded, its go, its page given the match.
+fn watch_late(ps: &mut [P], w: usize, net: &MemoryNet, epoch: Instant) {
+    until(ps, net, epoch, 5000.0, "the spectator's match.start", |ps| ps[w].has("match.start", |_| true));
+    let index = ps[w].next("match.start")["watcher"].as_u64().expect("a watcher's index");
+    ps[w].say("match.loaded", json!({}), epoch);
+    until(ps, net, epoch, 5000.0, "the spectator's match.go", |ps| ps[w].has("match.go", |_| true));
+    let go = ps[w].next("match.go");
+    let peers = go["peers"].as_array().expect("peers").iter().map(|x| x.as_str().unwrap_or("").to_string()).collect();
+    let referee = go["referee"].as_str().expect("a referee").to_string();
+    ps[w].post(NetRequest::Match { peers, slot: u32::try_from(MAX_SLOTS).expect("slots"), referee }, epoch);
+    ps[w].watch = Some(Watch::new(u8::try_from(index).expect("a watcher's index")));
+}
+
+/// The match to its end, both players' results and leaves: spectator `w` has both streams to their ends (ticks past
+/// `past`) and is told the match is over.
+fn watched_to_the_end(ps: &mut [P], w: usize, past: u32, net: &MemoryNet, epoch: Instant) {
+    for p in ps.iter_mut().take(2) {
+        p.say("match.result", json!({ "team": 0 }), epoch);
+        p.say("match.leave", json!({}), epoch);
+        p.post(NetRequest::MatchEnd, epoch);
+    }
+    until(ps, net, epoch, 5000.0, "the spectator told the end", |ps| ps[w].has("match.left", |m| m["slot"] == -1));
+    until(ps, net, epoch, 5000.0, "the streams to their ends", |ps| ps[w].watch.as_ref().is_some_and(Watch::whole));
+    let end = ps[w].watch.as_ref().expect("watching").end;
+    assert!(end.iter().all(|&e| e > past), "the whole match ({past}): {end:?}");
 }
 
 /// The go's referee is the relay's (a core's match id).
@@ -404,7 +527,7 @@ fn play(
     silent: Option<usize>,
 ) {
     for _ in 0..rounds {
-        for (i, p) in ps.iter_mut().enumerate() {
+        for (i, p) in ps.iter_mut().take(slots.len()).enumerate() {
             if Some(i) != silent {
                 p.post(NetRequest::Send(input(slots[i], *tick, 1)), epoch);
             }
@@ -593,4 +716,93 @@ fn a_player_without_epic_gives_the_relay() {
     let (_, referee) = pm_to_go(&mut ps, &net, epoch, true);
     assert!(!ps.iter().any(|p| p.logged("path: measuring")), "no path.peers");
     assert!(relays(&referee), "the relay referees: {referee}");
+}
+
+/// `two` and a spectator of this Epic id, in the first player's lobby, its match begun.
+fn watched(epic: Option<&str>) -> (Vec<P>, MemoryNet, Instant) {
+    let address = relay();
+    let epoch = Instant::now();
+    let net = MemoryNet::new(MemoryNetOptions { delay_ms: 5.0, ..Default::default() }, ms(epoch));
+    let mut ps = vec![
+        P::new(&address, &net, "Velma", Some("e0"), 50.0, epoch),
+        P::new(&address, &net, "Fred", Some("e1"), 50.0, epoch),
+        P::new(&address, &net, "Shaggy", epic, 50.0, epoch),
+    ];
+    pump(&mut ps, &net, epoch, 2500.0);
+    let code = custom_lobby(&mut ps, &net, epoch);
+    spectate(&mut ps, 2, &code, &net, epoch);
+    start(&mut ps, &net, epoch);
+    (ps, net, epoch)
+}
+
+#[test]
+fn a_spectator_is_sent_an_apps_match_over_epic_to_its_end() {
+    let (mut ps, net, epoch) = watched(Some("e2"));
+    until(&mut ps, &net, epoch, 6000.0, "pm.path", |ps| ps[..2].iter().all(|p| p.has("pm.path", |_| true)));
+    path_names_a_player(&ps);
+    let (slots, referee) = pm_to_go(&mut ps, &net, epoch, false);
+    referee_of(&ps[..2], &referee);
+    assert!(ps[..2].iter().all(|p| p.logged("path: measuring 1 peers")), "each player measures the other alone");
+    let mut tick = 2;
+    play(&mut ps, &net, epoch, &slots, &mut tick, 20, None);
+    let have = ps[2].watch.as_ref().expect("watching").have;
+    assert!(have.iter().all(|&t| t > 30), "the streams reach the spectator as they are ruled: {have:?}");
+    let to_it: Vec<(String, bool)> = net.links().into_iter().filter(|(k, _)| k.contains("e2")).collect();
+    assert_eq!(to_it.iter().map(|(_, relayed)| *relayed).collect::<Vec<_>>(), [true], "the referee alone: {to_it:?}");
+    // (its link cut a while: it goes on from where it was)
+    ps[2].held.store(true, Ordering::SeqCst);
+    play(&mut ps, &net, epoch, &slots, &mut tick, 60, None);
+    let cut = ps[2].watch.as_ref().expect("watching").have;
+    ps[2].held.store(false, Ordering::SeqCst);
+    play(&mut ps, &net, epoch, &slots, &mut tick, 30, None);
+    let have = ps[2].watch.as_ref().expect("watching").have;
+    assert!((0..2).all(|s| have[s] > cut[s] + 300), "caught up after the cut: {cut:?} {have:?}");
+    watched_to_the_end(&mut ps, 2, 300, &net, epoch);
+    assert!(!ps.iter().any(|p| p.has("match.away", |_| true)), "the spectator holds no one up");
+    ps[2].say("match.leave", json!({}), epoch);
+    ps[2].post(NetRequest::MatchEnd, epoch);
+    ps[2].watch = None;
+    pump(&mut ps, &net, epoch, 1500.0);
+    assert!(net.links().is_empty(), "the path's links let go: {:?}", net.links());
+}
+
+#[test]
+fn a_spectator_without_epic_is_sent_the_match_by_the_relay() {
+    let (mut ps, net, epoch) = watched(None);
+    let (slots, referee) = pm_to_go(&mut ps, &net, epoch, false);
+    assert!(relays(&referee), "the relay referees: {referee}");
+    assert!(!ps.iter().any(|p| p.logged("path: measuring")), "no path.peers");
+    let mut tick = 2;
+    play(&mut ps, &net, epoch, &slots, &mut tick, 20, None);
+    watched_to_the_end(&mut ps, 2, 30, &net, epoch);
+}
+
+#[test]
+fn a_late_spectator_is_sent_an_apps_match_from_its_start() {
+    let address = relay();
+    let epoch = Instant::now();
+    let net = MemoryNet::new(MemoryNetOptions { delay_ms: 5.0, ..Default::default() }, ms(epoch));
+    let mut ps = vec![
+        P::new(&address, &net, "Velma", Some("e0"), 50.0, epoch),
+        P::new(&address, &net, "Fred", Some("e1"), 50.0, epoch),
+    ];
+    pump(&mut ps, &net, epoch, 2500.0);
+    let code = custom_lobby(&mut ps, &net, epoch);
+    start(&mut ps, &net, epoch);
+    until(&mut ps, &net, epoch, 6000.0, "pm.path", |ps| ps.iter().all(|p| p.has("pm.path", |_| true)));
+    let (slots, referee) = pm_to_go(&mut ps, &net, epoch, false);
+    referee_of(&ps, &referee);
+    let mut tick = 2;
+    play(&mut ps, &net, epoch, &slots, &mut tick, 20, None);
+    // (one without Epic, then one on Epic: the first waits for the next match)
+    ps.push(P::new(&address, &net, "Daphne", None, 50.0, epoch));
+    ps.push(P::new(&address, &net, "Shaggy", Some("e2"), 50.0, epoch));
+    spectate(&mut ps, 2, &code, &net, epoch);
+    spectate(&mut ps, 3, &code, &net, epoch);
+    watch_late(&mut ps, 3, &net, epoch);
+    play(&mut ps, &net, epoch, &slots, &mut tick, 30, None);
+    let have = ps[3].watch.as_ref().expect("watching").have;
+    assert!(have.iter().all(|&t| t > 150), "the streams from their start: {have:?}");
+    assert!(!ps[2].has("match.start", |_| true), "a spectator without Epic is not joined");
+    watched_to_the_end(&mut ps, 3, 150, &net, epoch);
 }
