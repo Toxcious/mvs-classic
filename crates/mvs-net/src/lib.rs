@@ -14,3 +14,4 @@ pub mod link;
 pub mod pending;
 pub mod service;
 pub mod session;
+pub mod wake;

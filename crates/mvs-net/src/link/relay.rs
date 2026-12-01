@@ -89,6 +89,7 @@ use self::key::{RelayKey, key_fingerprint, key_id, verify_sig};
 use self::resume::{Attempt, Ring};
 use super::MatchLink;
 use crate::service::REFEREE_PUMP_MS;
+use crate::wake::{WakeSender, Waker};
 
 /// The channel of a lobby's messages (reliable, in order: TCP).
 pub const CHANNEL_MESSAGES: u8 = 0;
@@ -221,6 +222,8 @@ pub struct ClientOptions {
     pub epoch: Instant,
     /// (dev) the faults of this client's link.
     pub faults: NetFaults,
+    /// The thread that polls the client (and its connect), woken at each event and at a change of its UDP link.
+    pub wake: Waker,
 }
 
 impl ClientOptions {
@@ -231,6 +234,7 @@ impl ClientOptions {
             udp_blocked: false,
             epoch,
             faults: NetFaults::default(),
+            wake: Waker::default(),
         }
     }
 }
@@ -774,7 +778,7 @@ struct Net {
     datagram: Vec<u8>,
     gone: Option<String>,
     ending: bool,
-    events: Sender<RelayEvent>,
+    events: WakeSender<RelayEvent>,
     cmds: Receiver<Cmd>,
     reqs: IndexMap<i64, Pending>,
     next_req: i64,
@@ -1364,7 +1368,9 @@ impl Net {
         } else {
             UDP_OFF
         };
-        self.shared_udp.store(v, Ordering::Relaxed);
+        if self.shared_udp.swap(v, Ordering::Relaxed) != v {
+            self.options.wake.wake();
+        }
     }
 
     /// A round trip timed (a ping's pong, a probe's acknowledgement): the smallest so far is the game's.
@@ -1978,7 +1984,7 @@ impl RelayClient {
             Some(u)
         };
         let (cmd_tx, cmd_rx) = mpsc::channel();
-        let (ev_tx, ev_rx) = mpsc::channel();
+        let (ev_tx, ev_rx) = crate::wake::channel(o.wake.clone());
         let me = w.id.clone();
         let (relay_key, version, proto, ms) = (w.relay_key.clone(), w.version, w.proto, w.ms);
         let now = o.epoch.elapsed().as_secs_f64() * 1000.0;
@@ -2250,7 +2256,7 @@ impl RelayClient {
         o: ClientOptions,
         x: StartWith,
     ) -> crate::pending::Pending<Result<RelayClient, RelayError>> {
-        crate::pending::Pending::start(move |cancel| {
+        crate::pending::Pending::start(&o.wake.clone(), move |cancel| {
             let x = StartWith { cancel: Some(cancel), ..x };
             RelayClient::connect_with(&address, &key, &o, &x)
         })
@@ -2337,7 +2343,7 @@ impl Drop for RelayClient {
 
 /// `probe_relay` on a thread of its own: the result is polled.
 pub fn begin_probe(address: String, o: ClientOptions) -> crate::pending::Pending<RelayProbe> {
-    crate::pending::Pending::start(move |_| probe_relay(&address, &o))
+    crate::pending::Pending::start(&o.wake.clone(), move |_| probe_relay(&address, &o))
 }
 
 #[cfg(test)]

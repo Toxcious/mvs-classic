@@ -57,6 +57,7 @@ fn host_options(dir: &Dir, name: &str, port: u16) -> DirectHostOptions {
         loopback: true,
         log: None,
         interfaces: None,
+        wake: Default::default(),
     }
 }
 

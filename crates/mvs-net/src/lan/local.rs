@@ -10,7 +10,7 @@
 //! the relay client takes them).
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use indexmap::{IndexMap, IndexSet};
 use mvs_protocol::relay_wire::{Created, Listed, Request, ServerMessage, is_host_id};
@@ -23,6 +23,7 @@ use crate::backend::{
 };
 use crate::fail::{HOST_CLOSED, UNWRITABLE};
 use crate::link::relay::backend::{Kind, answer_of};
+use crate::wake::WakeSender;
 
 /// A refused peer's packets close its link again at most this often (the relay client's REFUSE_EVERY_MS).
 const REFUSE_EVERY_MS: f64 = 1000.0;
@@ -74,7 +75,7 @@ pub(crate) enum LEvent {
 
 /// The own player as the core reaches it.
 pub(crate) struct LocalPlayer {
-    pub events: Sender<LEvent>,
+    pub events: WakeSender<LEvent>,
 }
 
 impl CorePlayer for LocalPlayer {
@@ -339,6 +340,10 @@ impl Backend for LocalBackend {
 
     fn presence(&mut self) -> Option<&mut dyn Presence> {
         None
+    }
+
+    fn next_due(&self) -> Option<f64> {
+        (!self.made.is_empty()).then_some(f64::NEG_INFINITY)
     }
 
     fn poll(&mut self, now: f64) -> Option<BackendEvent> {

@@ -204,7 +204,8 @@ pub trait Backend: Send {
     }
     /// The next event the backend has by `now` (the service's clock, ms), None when it has none.
     fn poll(&mut self, now: f64) -> Option<BackendEvent>;
-    /// When `poll` has something to do next (the service's clock, ms); None: only after a call. EOS sends and takes
+    /// When `poll` has something to do next (the service's clock, ms); None: only after a call, or once the backend
+    /// wakes the service's thread (`ServiceOptions::wake`: what its own threads have for it). EOS sends and takes
     /// packets only inside the ticks its polls make.
     fn next_due(&self) -> Option<f64> {
         None

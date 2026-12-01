@@ -526,6 +526,20 @@ fn lan_fails() {
     assert!(!t.state(RELAY).on && !t.state(EPIC).on, "lan fails: the others stay off");
 }
 
+/// A load under way is due only when it says so itself: the net thread sleeps while a relay answers.
+#[test]
+fn a_load_under_way_keeps_no_thread_busy() {
+    let mut t = T::new();
+    t.set(OnlineBackends { relay: Some(relay_of("a:1")), ..config() });
+    t.sleep(1.0);
+    assert_eq!(made(&t.rig).relay_loads, 1, "the load started");
+    assert!(!t.online(RELAY), "still signing in");
+    assert_eq!(t.sign.next_due(), None, "nothing due until the load wakes the thread");
+    assert!(t.wait_for(3000.0, |t| t.online(RELAY)), "signed in");
+    assert_eq!(t.sign.next_due(), None, "nothing due once signed in");
+    t.sign.quit();
+}
+
 #[test]
 fn fast_relay_changes() {
     let mut t = T::new();

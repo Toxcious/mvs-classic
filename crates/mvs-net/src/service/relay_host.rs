@@ -40,6 +40,7 @@ use crate::service::session::{SessionBase, Via};
 use crate::service::{
     CUSTOM_BUCKET, CUSTOM_MAX, CUSTOM_MEMBERS, LIST_GAP_MS, LIST_RETRY_MS, NetService, OwnKind, lock,
 };
+use crate::wake::Waker;
 
 /// What the queue's session knows of the page's place in the core's queue.
 #[derive(Default)]
@@ -184,10 +185,10 @@ impl RelayHosted {
     }
 
     /// A custom lobby on LAN: a direct host of its own (whose relay core hosts the lobby), its code the direct code.
-    pub fn open_lan(page: PageId, o: &LanOptions) -> RelayHosted {
+    pub fn open_lan(page: PageId, o: &LanOptions, wake: Waker) -> RelayHosted {
         let base = SessionBase::new(page, Some(BackendKind::Lan), false, false);
         let mut s = RelayHosted::new(base, false);
-        start_direct(&mut s, o);
+        start_direct(&mut s, o, wake);
         s
     }
 
@@ -681,7 +682,7 @@ impl RelayHosted {
 }
 
 /// The direct host's start for a LAN lobby.
-fn start_direct(s: &mut RelayHosted, o: &LanOptions) {
+fn start_direct(s: &mut RelayHosted, o: &LanOptions, wake: Waker) {
     let d = begin_host(DirectHostOptions {
         key_file: o.direct.key_file.clone(),
         max: CUSTOM_MEMBERS,
@@ -690,6 +691,7 @@ fn start_direct(s: &mut RelayHosted, o: &LanOptions) {
         loopback: o.direct.loopback,
         log: None,
         interfaces: None,
+        wake,
     });
     s.custom.starting = Some((d, o.direct.loopback));
 }

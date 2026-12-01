@@ -272,6 +272,11 @@ impl Backend for RelayClient {
         RelayClient::udp(self)
     }
 
+    fn next_due(&self) -> Option<f64> {
+        // (what the net thread has for it wakes the service: ClientOptions::wake)
+        (!self.made.is_empty()).then_some(f64::NEG_INFINITY)
+    }
+
     fn poll(&mut self, _now: f64) -> Option<BackendEvent> {
         loop {
             if let Some(e) = self.made.pop_front() {

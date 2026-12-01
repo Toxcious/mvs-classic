@@ -484,7 +484,8 @@ impl GuestSession {
                 self.relay_link(svc, RelayJoin { address, o, lobby, pin }, now);
             }
             GuestVia::Direct { o } => {
-                let client = ClientOptions::new(&app_of(&o), svc.epoch());
+                let mut client = ClientOptions::new(&app_of(&o), svc.epoch());
+                client.wake = svc.waker();
                 let o = DirectJoinOptions { key_file: o.key_file.clone(), loopback: o.loopback, client, cancel: None };
                 self.linking = Some(Linking::Direct(begin_join(self.code.clone(), o)));
             }
@@ -566,6 +567,7 @@ impl GuestSession {
                 };
                 let mut c = ClientOptions::new(&app_of(&j.o), svc.epoch());
                 c.faults = svc.config().relay_faults;
+                c.wake = svc.waker();
                 let x = StartWith { relay_id: j.pin.clone(), ..StartWith::default() };
                 let p = RelayClient::begin_connect(j.address.clone(), key, c, x);
                 svc.relay_connect_begin(&j.address, p)

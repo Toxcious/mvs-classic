@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
@@ -55,6 +56,7 @@ use crate::lan::direct::HostStartWhy;
 use crate::lan::direct_code::direct_text;
 use crate::link::relay::{NetFaults, RelayClient, RelayError};
 use crate::pending::Pending;
+use crate::wake::{self, Sleeper, WakeSender, Waker};
 use api::{
     BackendOff, BackendState, BackendText, BrowseWhy, BrowsedLobby, ClosedWhy, DirectOptions, DirectStatus, InviteKind,
     JoinWhy, LanOptions, LocalWhy, MenuFighter, NetEvent, NetRequest, NetState, OffWhy, OnlineBackends, PartyJoinWhy,
@@ -83,6 +85,8 @@ const _: () = assert!(CUSTOM_MEMBERS as usize == CUSTOM_MAX as usize + mvs_proto
 /// With LAN on, the LAN lobbies are listened for from a browse until this long after the last one (the browser's own
 /// refresh, every 15 s, keeps it open while it is up). Unverified: the port's own number.
 pub const BROWSE_LISTEN_MS: f64 = 30000.0;
+/// How often the LAN listener's socket is read while it is open. Unverified: the port's own number.
+const LISTEN_EVERY_MS: f64 = 16.0;
 /// A browse within this long of the listener's start waits until then: one announcement period and a little, so
 /// that the first browse has the lobbies already announced.
 pub const FIRST_LISTEN_MS: f64 = ANNOUNCE_EVERY_MS + 200.0;
@@ -191,6 +195,9 @@ pub struct ServiceOptions {
     pub lookup: Option<Lookup>,
     /// The clock's zero: `now` is ms since it (a relay link's client counts from it too).
     pub epoch: std::time::Instant,
+    /// The service's own thread ([`spawn`] sets it), woken at each thing its links, its starts and its own calls
+    /// leave for its next turn. Default: none, the owner pumps at its own beat.
+    pub wake: Waker,
     /// Where the service's thread writes the net state for the launcher (`api::NetState`; None: nowhere).
     pub state_file: Option<PathBuf>,
     /// A dev run's config (`--online-config`): its relay is a scratch one, the key it proves at a sign-in never
@@ -210,6 +217,7 @@ impl Default for ServiceOptions {
             host_rand: None,
             lookup: None,
             epoch: std::time::Instant::now(),
+            wake: Waker::default(),
         }
     }
 }
@@ -388,6 +396,8 @@ pub struct NetService {
     lan: Option<LanOn>,
     heard: Option<LanListener>,
     heard_since: f64,
+    /// When its socket is read next.
+    heard_next: f64,
     heard_stop: Option<TimerId>,
     /// Why each backend told of is off (None while on), in the order they were told.
     whys: IndexMap<BackendKind, Option<OffWhy>>,
@@ -497,6 +507,7 @@ impl NetService {
             lan: None,
             heard: None,
             heard_since: 0.0,
+            heard_next: 0.0,
             heard_stop: None,
             whys: IndexMap::new(),
             direct: None,
@@ -703,7 +714,7 @@ impl NetService {
                 Session::Host(Box::new(HostSession::open(self, page, BackendKind::Epic, now)))
             } else if lan {
                 let o = self.lan.as_ref().map(|l| l.o.clone()).expect("LAN is on");
-                Session::Hosted(Box::new(RelayHosted::open_lan(page, &o)))
+                Session::Hosted(Box::new(RelayHosted::open_lan(page, &o, self.waker())))
             } else {
                 let why =
                     if other.is_some() { LocalWhy::RelayVersion } else { LocalWhy::Status { why: self.status_why() } };
@@ -1055,6 +1066,8 @@ impl NetService {
             self.forget_backend(kind);
         }
         self.backends.insert(kind, b);
+        // (as add_own: its events from before)
+        self.o.wake.wake();
         self.accepts.shift_remove(&Via::Backend(kind));
         self.signed_in(kind, now);
         if had {
@@ -1429,6 +1442,8 @@ impl NetService {
     pub(crate) fn add_own(&mut self, backend: Box<dyn Backend>, kind: OwnKind) -> u32 {
         self.own_n += 1;
         self.own.insert(self.own_n, OwnLink { backend: Arc::new(Mutex::new(backend)), users: 1, kind });
+        // (its events from before: this turn's polls may be over)
+        self.o.wake.wake();
         self.own_n
     }
 
@@ -1893,6 +1908,7 @@ impl NetService {
             }
             self.heard = Some(heard);
             self.heard_since = now;
+            self.heard_next = now;
         }
         if let Some(t) = self.heard_stop.take() {
             self.timers.cancel(t);
@@ -2298,6 +2314,7 @@ impl NetService {
         }
         if let Some(h) = self.heard.as_mut() {
             h.pump(now);
+            self.heard_next = now + LISTEN_EVERY_MS;
         }
         self.settle(now);
         self.tell_way();
@@ -2345,17 +2362,24 @@ impl NetService {
         Some(at)
     }
 
-    /// When `pump` has a timer to run next (None: none). A backend's events are not in it: the owner pumps at least
-    /// at its own beat (spawn: every IDLE_MS) for them, and at `backends_due`.
+    /// When `pump` has a timer to run next (None: none). What its backends have for it is not in it: the owner pumps
+    /// when it is woken ([`ServiceOptions::wake`]) or at its own beat, and at `backends_due`.
     pub fn next_due(&self) -> Option<f64> {
         self.first_due().map(|x| x.0)
     }
 
-    /// When a backend's poll has something to do next (EOS: its next tick, 1 ms apart while a link is open; None:
-    /// no backend says).
+    /// When a backend's poll has something to do next (EOS: its next tick, 1 ms apart while a link is open), or the
+    /// LAN listener's socket while it is open (None: none says).
     pub fn backends_due(&self) -> Option<f64> {
+        let heard = self.heard.is_some().then_some(self.heard_next);
         let vias = self.backends.keys().map(|k| Via::Backend(*k)).chain(self.own.keys().map(|n| Via::Own(*n)));
-        vias.filter_map(|via| self.backend(via)).filter_map(|b| lock(&b).next_due()).reduce(f64::min)
+        vias.filter_map(|via| self.backend(via)).filter_map(|b| lock(&b).next_due()).chain(heard).reduce(f64::min)
+    }
+
+    /// What was left after a turn's `pump` (by the sign-ins' pump, which starts and stops backends) for the next
+    /// one: notes, a relay check, a change of the backends that is free to be set. A turn takes each.
+    fn left_over(&self) -> bool {
+        !self.notes.is_empty() || self.relay_check_queued || (self.backends_held() && !self.session_open())
     }
 
     /// Everyone's first timer: its time and whose it is.
@@ -2646,6 +2670,11 @@ impl NetService {
         self.o.epoch
     }
 
+    /// Wakes the service's own thread, if it has one (a link's and a start's).
+    pub(crate) fn waker(&self) -> Waker {
+        self.o.wake.clone()
+    }
+
     /// Who sent the party invite of that code ('' none).
     pub(crate) fn party_inviter(&self, code: &str) -> String {
         self.party_invites.get(code).cloned().unwrap_or_default()
@@ -2666,7 +2695,8 @@ impl NetService {
 
 /// A page's port to a service on its own thread (net.ts): its requests in, its events out.
 pub struct PagePort {
-    pub tx: Sender<NetRequest>,
+    /// Each request wakes the service's thread, the port's drop too.
+    pub tx: WakeSender<NetRequest>,
     pub rx: Receiver<NetEvent>,
 }
 
@@ -2685,11 +2715,13 @@ struct HandleState {
     states: Vec<BackendState>,
     known: Vec<KnownRelay>,
     direct: Option<DirectStatus>,
+    turns: u64,
 }
 
 /// The game's handle on a service on its own thread (netproc.ts and main's side of it).
 pub struct NetHandle {
-    tx: Sender<ToService>,
+    tx: WakeSender<ToService>,
+    wake: Waker,
     state: Arc<Mutex<HandleState>>,
     quit: Arc<AtomicBool>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
@@ -2698,7 +2730,7 @@ pub struct NetHandle {
 impl NetHandle {
     /// A new page's port.
     pub fn page(&self) -> PagePort {
-        let (req_tx, req_rx) = std::sync::mpsc::channel();
+        let (req_tx, req_rx) = wake::channel(self.wake.clone());
         let (ev_tx, ev_rx) = std::sync::mpsc::channel();
         let _ = self.tx.send(ToService::Page(ev_tx, req_rx));
         PagePort { tx: req_tx, rx: ev_rx }
@@ -2732,6 +2764,11 @@ impl NetHandle {
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).direct.clone()
     }
 
+    /// The turns the service's thread has run (the readout of how often it wakes).
+    pub fn turns(&self) -> u64 {
+        lock_state(&self.state).turns
+    }
+
     /// Ends the service and its thread: every session ended (its byes out), the backends shut down.
     pub fn quit(&self) {
         if self.quit.swap(true, Ordering::SeqCst) {
@@ -2750,25 +2787,26 @@ impl Drop for NetHandle {
     }
 }
 
-/// The longest the service's thread sleeps between turns while nothing is due (its backends' sockets, the LAN
-/// listener, are polled at least this often).
-const IDLE_MS: f64 = 16.0;
-
 /// Starts a service on a thread of its own (netproc.ts): its sign-ins (signin.rs), its pages' ports, its clock.
-pub fn spawn(o: ServiceOptions) -> NetHandle {
-    let (tx, rx) = std::sync::mpsc::channel::<ToService>();
+pub fn spawn(mut o: ServiceOptions) -> NetHandle {
+    let sleeper = Sleeper::new().expect("the net service's thread's signal is made");
+    let wake = sleeper.waker();
+    o.wake = wake.clone();
+    let (tx, rx) = wake::channel::<ToService>(wake.clone());
     let state = Arc::new(Mutex::new(HandleState::default()));
     let quit = Arc::new(AtomicBool::new(false));
     let st = state.clone();
     let thread = std::thread::Builder::new()
         .name("mvs-net".into())
-        .spawn(move || run(o, rx, st))
+        .spawn(move || run(o, rx, st, sleeper))
         .expect("the net service's thread starts");
-    NetHandle { tx, state, quit, thread: Mutex::new(Some(thread)) }
+    NetHandle { tx, wake, state, quit, thread: Mutex::new(Some(thread)) }
 }
 
-/// The service's thread.
-fn run(mut o: ServiceOptions, rx: Receiver<ToService>, state: Arc<Mutex<HandleState>>) {
+/// The service's thread: a turn takes everything that is there (the handle's messages, the pages' requests, the
+/// backends' events, the starts' results) and runs the timers due; then it waits until something comes ([`Waker`])
+/// or the next timer is due.
+fn run(mut o: ServiceOptions, rx: Receiver<ToService>, state: Arc<Mutex<HandleState>>, mut sleeper: Sleeper) {
     let epoch = o.epoch;
     let state_file = o.state_file.take();
     let record_relay = !o.dev;
@@ -2777,8 +2815,10 @@ fn run(mut o: ServiceOptions, rx: Receiver<ToService>, state: Arc<Mutex<HandleSt
     o.epoch = epoch;
     let mut svc = NetService::new(o, clock());
     svc.signin = true;
-    let mut signin =
-        signin::SignIn::new(signin::SignInOptions { record_relay, ..signin::SignInOptions::system(epoch) });
+    let mut signin = signin::SignIn::new(signin::SignInOptions {
+        record_relay,
+        ..signin::SignInOptions::system(epoch, sleeper.waker())
+    });
     let mut pages: Vec<(PageId, Sender<NetEvent>, Receiver<NetRequest>)> = Vec::new();
     let mut quitting: Option<(f64, Vec<Shared>)> = None;
     loop {
@@ -2848,7 +2888,11 @@ fn run(mut o: ServiceOptions, rx: Receiver<ToService>, state: Arc<Mutex<HandleSt
         if !signin.take_posts().is_empty() {
             svc.signin_follows(&signin.states());
         }
-        lock_state(&state).states = signin.states();
+        {
+            let mut st = lock_state(&state);
+            st.states = signin.states();
+            st.turns += 1;
+        }
         if let Some(file) = &state_file {
             let st = lock_state(&state);
             let now_state = NetState {
@@ -2884,14 +2928,15 @@ fn run(mut o: ServiceOptions, rx: Receiver<ToService>, state: Arc<Mutex<HandleSt
             }
             return;
         }
-        let next = [svc.next_due(), svc.backends_due(), signin.next_due()]
-            .into_iter()
-            .flatten()
-            .reduce(f64::min)
-            .unwrap_or(now + IDLE_MS);
-        let wait = (next - clock()).clamp(0.0, IDLE_MS);
-        if wait > 0.0 {
-            std::thread::sleep(std::time::Duration::from_secs_f64(wait / 1000.0));
+        if svc.left_over() {
+            continue;
+        }
+        let quit_at = quitting.as_ref().map(|(at, _)| *at);
+        let next = [svc.next_due(), svc.backends_due(), signin.next_due(), quit_at].into_iter().flatten();
+        match next.reduce(f64::min).map(|at| at - clock()) {
+            Some(ms) if ms <= 0.0 => {}
+            // (a time too far for a Duration: none)
+            ms => sleeper.wait(ms.and_then(|ms| Duration::try_from_secs_f64(ms / 1000.0).ok())),
         }
     }
 }

@@ -32,6 +32,7 @@ use crate::link::relay::{ClientOptions, NetFaults, RelayClient, RelayError, Star
 use crate::pending::Pending;
 use crate::service::api::{BackendState, EpicBackend, EpicMissing, LanOptions, OffWhy, OnlineBackends, RelayOptions};
 use crate::service::{BYE_MS, NetService, ServiceConfig, Shared, lock};
+use crate::wake::Waker;
 
 /// A relay's next try after a failed one: 2, 5, 10, then every 30 s.
 pub const RETRY_MS: [f64; 4] = [2000.0, 5000.0, 10000.0, 30000.0];
@@ -42,9 +43,10 @@ pub trait Load: Send {
     fn poll(&mut self, now: f64) -> Option<Result<Box<dyn Backend>, String>>;
     /// No more wanted (a relay's connect in flight stops where it can).
     fn cancel(&mut self) {}
-    /// When `poll` has something to do next (the service's clock, ms); by default at once.
+    /// When `poll` has something to do next (the service's clock, ms); None: once the service is woken for it. A
+    /// load is polled once where it starts whatever it says.
     fn next_due(&self) -> Option<f64> {
-        Some(f64::NEG_INFINITY)
+        None
     }
     /// A relay's sign-in, once `poll` gave its backend: the id of the key the relay proved (`relay_wire::key_id`).
     fn relay_id(&self) -> Option<String> {
@@ -123,6 +125,8 @@ impl Load for SigningIn {
 pub struct SystemLoaders {
     /// The service's clock's zero (the relay client's).
     pub epoch: Instant,
+    /// The service's thread, woken by the relay's connect and its client.
+    pub wake: Waker,
 }
 
 impl Loaders for SystemLoaders {
@@ -133,6 +137,7 @@ impl Loaders for SystemLoaders {
         };
         let mut c = ClientOptions::new(&format!("{} {}", o.product, o.version), self.epoch);
         c.faults = o.faults;
+        c.wake = self.wake.clone();
         let x = StartWith { relay_id: o.pin.as_ref().map(|p| p.id.clone()), ..StartWith::default() };
         Box::new(Connecting(RelayClient::begin_connect(o.address.clone(), key, c, x), None))
     }
@@ -197,9 +202,10 @@ pub struct SignInOptions {
 }
 
 impl SignInOptions {
-    /// The app's: its loaders, the build's waits, the relay's key kept.
-    pub fn system(epoch: Instant) -> SignInOptions {
-        SignInOptions { loaders: Box::new(SystemLoaders { epoch }), retry_ms: RETRY_MS.to_vec(), record_relay: true }
+    /// The app's: its loaders, the build's waits, the relay's key kept; `wake` the thread that pumps it.
+    pub fn system(epoch: Instant, wake: Waker) -> SignInOptions {
+        let loaders = Box::new(SystemLoaders { epoch, wake });
+        SignInOptions { loaders, retry_ms: RETRY_MS.to_vec(), record_relay: true }
     }
 }
 
@@ -578,20 +584,22 @@ impl SignIn {
         self.lane(kind).loading = Some((g, load));
     }
 
-    /// When `pump` has something to do next: a step's or a retry's time, a sign-in under way's or a parked backend's
-    /// next_due.
+    /// When `pump` has something to do next: a step's or a retry's time, a sign-in under way's (the lane's steps and
+    /// its retry wait for it) or a parked backend's next_due (at once when it has none: it is dropped).
     pub fn next_due(&self) -> Option<f64> {
-        let parked = self.parked.iter().filter_map(|(_, b)| lock(b).next_due());
+        let parked = self.parked.iter().map(|(_, b)| lock(b).next_due().unwrap_or(f64::NEG_INFINITY));
         [&self.relay, &self.epic]
             .into_iter()
             .flat_map(|l| {
+                if let Some((_, load)) = &l.loading {
+                    return [load.next_due(), None];
+                }
                 let step = match l.steps.front() {
                     Some(Step::Shutdown(_, at)) => Some(*at),
                     Some(Step::SignIn(_)) => Some(f64::NEG_INFINITY),
                     None => None,
                 };
-                let loading = l.loading.as_ref().and_then(|(_, l)| l.next_due());
-                [step, loading, l.retry.map(|r| r.0)]
+                [step, l.retry.map(|r| r.0)]
             })
             .flatten()
             .chain(parked)

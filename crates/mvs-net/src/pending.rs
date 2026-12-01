@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::Receiver;
+
+use crate::wake::{Waker, channel};
 
 pub struct Pending<T> {
     rx: Receiver<T>,
@@ -12,9 +14,10 @@ pub struct Pending<T> {
 }
 
 impl<T: Send + 'static> Pending<T> {
-    /// Runs `work` on a thread of its own; it is given the cancel flag and ends early when it is set.
-    pub fn start(work: impl FnOnce(Arc<AtomicBool>) -> T + Send + 'static) -> Pending<T> {
-        let (tx, rx) = mpsc::channel();
+    /// Runs `work` on a thread of its own; it is given the cancel flag and ends early when it is set. Its result
+    /// wakes `wake`'s thread.
+    pub fn start(wake: &Waker, work: impl FnOnce(Arc<AtomicBool>) -> T + Send + 'static) -> Pending<T> {
+        let (tx, rx) = channel(wake.clone());
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         std::thread::spawn(move || {

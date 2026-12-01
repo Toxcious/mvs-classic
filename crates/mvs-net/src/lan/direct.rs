@@ -42,6 +42,7 @@ use crate::fail::{HOST_CLOSED, NetFail};
 use crate::link::relay::key::{KeyError, RelayKey, key_fingerprint, key_id};
 use crate::link::relay::{ClientOptions, RelayClient, RelayError, StartWith};
 use crate::pending::Pending;
+use crate::wake::{WakeSender, Waker};
 
 /// The ports tried from the setting's on, when it is taken. Unverified: the port's own number.
 pub const PORT_TRIES: u16 = 20;
@@ -63,6 +64,8 @@ pub struct DirectHostOptions {
     pub log: Option<LogFn>,
     /// This PC's interfaces (tests); the system's by default.
     pub interfaces: Option<fn() -> Interfaces>,
+    /// The thread that polls the start and the host's backend, woken at each thing they have for it.
+    pub wake: Waker,
 }
 
 /// Why a direct host did not start. The menus word it; the `Display` is the log's words.
@@ -184,7 +187,7 @@ struct Setup {
 
 /// [`open_direct_host`] on a thread of its own: the result is polled.
 pub fn begin_host(o: DirectHostOptions) -> Pending<Result<DirectHost, HostStartWhy>> {
-    Pending::start(move |_| open_direct_host(o))
+    Pending::start(&o.wake.clone(), move |_| open_direct_host(o))
 }
 
 /// Starts a direct host (it returns once the listener is bound, a few ms; the service calls [`begin_host`]): Err when
@@ -198,7 +201,7 @@ pub fn open_direct_host(o: DirectHostOptions) -> Result<DirectHost, HostStartWhy
     }
     let me = key.id().to_owned();
     let (cmd_tx, cmd_rx) = unbounded_channel::<LCmd>();
-    let (ev_tx, ev_rx) = mpsc::channel::<LEvent>();
+    let (ev_tx, ev_rx) = crate::wake::channel::<LEvent>(o.wake);
     let (ready_tx, ready_rx) = mpsc::channel::<Result<u16, HostStartWhy>>();
     let setup = Setup {
         key_file: o.key_file.clone(),
@@ -242,7 +245,7 @@ fn host_thread(
     s: Setup,
     ready: &mpsc::Sender<Result<u16, HostStartWhy>>,
     cmds: UnboundedReceiver<LCmd>,
-    events: mpsc::Sender<LEvent>,
+    events: WakeSender<LEvent>,
 ) {
     let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(rt) => rt,
@@ -259,7 +262,7 @@ async fn host_run(
     s: Setup,
     ready: &mpsc::Sender<Result<u16, HostStartWhy>>,
     mut cmds: UnboundedReceiver<LCmd>,
-    events: mpsc::Sender<LEvent>,
+    events: WakeSender<LEvent>,
 ) {
     let top = s.port.saturating_add(PORT_TRIES - 1);
     let mut last: Option<std::io::Error> = None;
@@ -460,7 +463,9 @@ struct Race {
 /// [`join_direct`] on a thread of its own: the result is polled, and its cancel ends the join (the `cancel` of the
 /// options is replaced by it).
 pub fn begin_join(text: String, o: DirectJoinOptions) -> Pending<Result<DirectLink, DirectJoinWhy>> {
-    Pending::start(move |cancel| join_direct(&text, DirectJoinOptions { cancel: Some(cancel), ..o }))
+    Pending::start(&o.client.wake.clone(), move |cancel| {
+        join_direct(&text, DirectJoinOptions { cancel: Some(cancel), ..o })
+    })
 }
 
 /// Reads a direct code and signs in to its host, waiting for it (the service calls [`begin_join`]) (the first of its

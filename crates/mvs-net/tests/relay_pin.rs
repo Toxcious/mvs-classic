@@ -270,7 +270,8 @@ fn sign_in(
     let epoch = Instant::now();
     let now = || epoch.elapsed().as_secs_f64() * 1000.0;
     let mut svc = NetService::new(ServiceOptions { epoch, ..ServiceOptions::default() }, now());
-    let mut sign = SignIn::new(SignInOptions { retry_ms: vec![60_000.0], ..SignInOptions::system(epoch) });
+    let mut sign =
+        SignIn::new(SignInOptions { retry_ms: vec![60_000.0], ..SignInOptions::system(epoch, Default::default()) });
     let relay = RelayOptions {
         address: address.into(),
         key_file: dir.join("signin.key"),
