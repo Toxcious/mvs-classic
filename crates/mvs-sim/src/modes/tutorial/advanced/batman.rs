@@ -666,8 +666,9 @@ fn xyz(x: Real, y: Real, z: Real) -> Value {
 /// target's HurtBox: the target's ReceiveAnyDamage (Explode), then its OnTakeAnyDamage with the batarang as the
 /// DamageCauser (AActor::TakeDamage's order).
 /// Deviation: the build's hit is the batarang's pfgDoDamage on the jack (a projectile victim: the clank or
-/// DestroyProjectiles branch, spec 14 N3.6), which the port's item hits do not run against a world actor's HurtBox;
-/// this test stands for it, once a frame from the minigame's own latent loop, with no clank back on the batarang.
+/// DestroyProjectiles branch, spec 14 N3.6). The port's own route refuses it, as its jack is of the batarang's team
+/// (`spawn_target`); this test stands for it, once a frame from the minigame's own latent loop, with no clank back on
+/// the batarang.
 fn target_check(w: &mut World, id: u32) {
     let mut k = 0;
     while let Some(t) = target_of(w, id, k) {

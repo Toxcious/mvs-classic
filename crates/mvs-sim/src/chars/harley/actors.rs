@@ -58,11 +58,11 @@
 //! update); the two timers of BeginPlay and the lifetime count from the spawn frame's timer tick; the Delay(1.0)
 //! counts from the tick after the explosion; a fighter is one overlap (the engine's are per shape pair);
 //! ScanForEnemyFighters sees fighters only.
-//! ReceiveAnyDamage @8011: Explode (`any_damage`). A fighter's hit box over the HurtBox: the kind's `hurt_box`.
-//! Deviation: a projectile's or a thrown item's hit body over the HurtBox is not met (`spawned_meet_bodies` off, as
-//! HarleyBomb's): the clank it needs first while the box is armed (BPI_CanProjectileClank @0 = IsActive, with the own
-//! ProjectileClankHitBox) is not ported on World.actors. Before the arming (IsActive false, set @5406) the build deals
-//! such a hit without a clank.
+//! ReceiveAnyDamage @8011: Explode (`any_damage`), inside a clank too (the class does not read IsProjectileClanking).
+//! A fighter's hit box over the HurtBox: the kind's `hurt_box`; a projectile's or a thrown item's hit body: its bodies
+//! (`spawned_meet_bodies`). BPI_CanProjectileClank @0 = IsActive (set @5406, cleared by DeactivateTrap @9599): an
+//! enemy's clankable projectile clanks with an armed box, which deals its own ProjectileClankHitBox with no buffs back,
+//! over the HurtBox and as the detection shape's HitActor alike; before the arming it needs DestroyProjectiles.
 //! Not ported: the label and the pop text are the view's (labelFor,
 //! resetFor); BPI_IncrementCoopActions.
 //!
@@ -793,8 +793,14 @@ fn jack_step(w: &mut World, id: ActorId) {
     let shape = jack_detect(w, id).map(|s| HitShape::Sphere { x: s.x, y: s.y, r: s.r });
     let Some(j) = jack_mut(w, id) else { return };
     let (mut over, mut once, hit) = (std::mem::take(&mut j.over), std::mem::take(&mut j.once), j.hit.clone());
+    // Unverified: a clank that explodes the box here does not end the frame's other begin overlaps; whether the build
+    // still sends those once Explode has the shape's collision off is not known.
     hit_box_actor_hits(w, me, &hit, &types, shape, &mut over, &mut once);
     if let Some(j) = jack_mut(w, id) {
+        // (a clank's hit back explodes the box: its detection shape is off)
+        if j.exploded {
+            over.clear();
+        }
         j.over = over;
         j.once = once;
     }
@@ -1175,6 +1181,9 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     };
     r.actors.enter("HarleySideAirProjectile2_C", side)?;
     let jack = WorldActorHooks {
+        attack_type: Some(|w, id| num(actor_p(w, ActorRef::Actor(id)), "ProjectileAttackType").map_or(0, to_int32)),
+        can_clank: Some(|w, id| jack_of(w, id).is_some_and(|j| j.active)),
+        clank_packet: Some("ProjectileClankHitBox"),
         spawn: Some(jack_spawn),
         // its shapes read the actor's scale (the ground probe of BeginPlay is ahead of SetSizeScale: at 1); the view too
         size: Some(SizeHooks::default()),
@@ -1189,7 +1198,10 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     };
     r.actors.enter(
         JACK,
-        ActorEntry::new(ActorClass::World(WorldActorClass::HarleyJackInTheBox), ActorHooks::World(jack)),
+        ActorEntry {
+            spawned_meet_bodies: true,
+            ..ActorEntry::new(ActorClass::World(WorldActorClass::HarleyJackInTheBox), ActorHooks::World(jack))
+        },
     )?;
     r.buffs.enter(
         "Buff_ApplyConfetti_C",

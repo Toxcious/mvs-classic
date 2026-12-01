@@ -218,6 +218,11 @@ pub struct WorldActorHooks {
     pub attack_type: Option<fn(&World, ActorId) -> i32>,
     /// BPI_CanProjectileClank of a dealer of World.actors (none: false).
     pub can_clank: Option<fn(&World, ActorId) -> bool>,
+    /// The packet variable a class's own BPI_GetProjectileClankHitBox returns, with no OnHitBuffs (none: the parent's,
+    /// HitBoxDamage with the class's rows).
+    pub clank_packet: Option<&'static str>,
+    /// BPI_SetIsProjectileClanking of a class with its own (none: the parent's empty one).
+    pub set_clanking: Option<fn(&mut World, ActorId, bool)>,
     /// `spawn(w, f, r, a)`: the class's state made from the request (its actor data is the owner's `actor_def` of
     /// `r.cls`), and whether the parent's BeginPlay already destroyed it (`dead`); the World makes the actor around it.
     pub spawn: Option<fn(&mut World, FighterId, &SpawnRequest) -> (WorldActorState, bool)>,

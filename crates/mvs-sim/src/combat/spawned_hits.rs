@@ -147,8 +147,8 @@ fn attack_type(w: &World, a: ActorRef) -> i32 {
     }
 }
 
-/// BPI_SetIsProjectileClanking. A World.actors actor keeps no flag: the one that clanks (VelmaHealBeam) reads
-/// IsProjectileClanking nowhere in its graph and is never destroyed by a hit.
+/// BPI_SetIsProjectileClanking. A World.actors actor's is its kind's hook (HarleyBomb's); VelmaHealBeam and
+/// HarleyJackInTheBox have the parent's, which is empty.
 fn set_clanking(w: &mut World, a: ActorRef, v: bool) {
     match a {
         ActorRef::Projectile(id) => {
@@ -161,7 +161,12 @@ fn set_clanking(w: &mut World, a: ActorRef, v: bool) {
                 i.clanking = v;
             }
         }
-        ActorRef::Actor(_) => {}
+        ActorRef::Actor(id) => {
+            let hook = w.actors.actors.get(id).map(|x| x.cls).and_then(|c| world_hooks(w, c)?.set_clanking);
+            if let Some(f) = hook {
+                f(w, id, v);
+            }
+        }
         _ => crate::unported!("spawned hits: clanking of this family", w, a, v),
     }
 }
@@ -237,8 +242,14 @@ fn own_hit(w: &World, a: ActorRef) -> HitPacket {
     }
 }
 
-/// `a.clankHit` (BPI_GetProjectileClankHitBox): a projectile class's own packet, else HitBoxDamage; an item's
-/// HitBoxDamage.
+/// The packet variable of a World.actors class's own BPI_GetProjectileClankHitBox (`WorldActorHooks::clank_packet`).
+fn own_clank_packet(w: &World, a: ActorRef) -> Option<&'static str> {
+    let ActorRef::Actor(id) = a else { return None };
+    world_hooks(w, w.actors.actors.get(id)?.cls)?.clank_packet
+}
+
+/// `a.clankHit` (BPI_GetProjectileClankHitBox): a projectile's or World.actors class's own packet, else HitBoxDamage;
+/// an item's HitBoxDamage.
 fn clank_hit(w: &World, a: ActorRef) -> HitPacket {
     match a {
         ActorRef::Projectile(id) => {
@@ -249,6 +260,13 @@ fn clank_hit(w: &World, a: ActorRef) -> HitPacket {
             }
             prj::clank_hit_props(w, p).map_or_else(|| p.hit.clone(), |c| HitPacket::from_props(&w.names, c, None))
         }
+        ActorRef::Actor(_) => match own_clank_packet(w, a) {
+            Some(k) => {
+                let props = def(w, a).and_then(|d| hits::obj(&d.p, k));
+                HitPacket::from_props(&w.names, props.unwrap_or(&Props::new()), None)
+            }
+            None => own_hit(w, a),
+        },
         _ => own_hit(w, a),
     }
 }
@@ -580,7 +598,8 @@ fn spawned_actor(a: ActorRef) -> bool {
     matches!(a, ActorRef::Projectile(_) | ActorRef::Item(_) | ActorRef::Actor(_))
 }
 
-/// BPI_GetProjectileClankHitBox's OnHitBuffs: a projectile class's clank rows, else the class's.
+/// BPI_GetProjectileClankHitBox's OnHitBuffs: a projectile class's clank rows, none for a World.actors class with its
+/// own packet, else the class's.
 fn clank_rows_of(w: &World, a: ActorRef) -> Vec<OnHitBuffRow> {
     match a {
         ActorRef::Projectile(id) => {
@@ -591,6 +610,7 @@ fn clank_rows_of(w: &World, a: ActorRef) -> Vec<OnHitBuffRow> {
                 .map(|r| OnHitBuffRow::from_props(&w.names, r))
                 .collect()
         }
+        _ if own_clank_packet(w, a).is_some() => Vec::new(),
         _ => class_rows(w, a),
     }
 }
@@ -603,7 +623,10 @@ fn clank_rows_of(w: &World, a: ActorRef) -> Vec<OnHitBuffRow> {
 /// the Damage zeroes by the two attack types. True: the call goes on to DamageAndLaunch @15514 with `hit` changed.
 // Every BPI_SpawnedActor dealer clanks an enemy clankable spawned
 // HitActor: a projectile or item through `damage_spawned_actor` (the bolts, rockets, car, shockwave, mine, dynamite and
-// the other spawned hit boxes), and a World.actors dealer (VelmaHealBeam).
+// the other spawned hit boxes), and a World.actors actor (VelmaHealBeam, HarleyBomb, HarleyJackInTheBox).
+// Deviation: a World.actors actor keeps no HitEachActorOnlyOnce track of its reciprocal clank packets (HarleyBomb's and
+// HarleyJackInTheBox's have the flag). In the build a second clank with the same actor pops at @2985: the reciprocal hit
+// is not dealt, and IsProjectileClanking stays set on the HitActor.
 fn clank(w: &mut World, a: ActorRef, b: ActorRef, hit: &mut HitPacket, is_clank: bool) -> bool {
     let both = || {
         spawned_actor(a)
@@ -1326,7 +1349,7 @@ fn spawned_hit_non_player(w: &mut World, a: ActorRef, other_type: Real, victim: 
 /// `actorBodyOverlap`: a projectile's HitBox2D / HitBox or an item's ThrowHitBox over a World.actors actor: all
 /// its bodies when its entry says so (`ActorEntry::spawned_meet_bodies`, a pawn's too), else a pawn's root capsule
 /// (WorldActorHooks::pawn_body); the begin of the overlap is pfgDoDamage: the entry rows (`entry_rows`),
-/// TrackActorsHitByTag, then [`damage_world_actor`] (an IsProjectile victim takes damage only from a hit with
+/// TrackActorsHitByTag, then [`damage_world_actor`] (an IsProjectile victim takes damage only from a clank or a hit with
 /// DestroyProjectiles).
 // Unverified: over a root capsule, only a hit body of object type HitBox is taken.
 // Unverified: a hit body is taken to meet its own instigator's actors (Velma's bubble, book, mark and camera flash
@@ -1366,7 +1389,7 @@ fn actor_body_overlap(w: &mut World, a: ActorRef, b: crate::actors::ActorId, set
 /// `hitBodyOverBodies`: the hit body's sphere over the actor's trace bodies of the object types the hit body's
 /// template answers with Overlap or Block, HurtBox among them (`ActorEntry::spawned_meet_bodies`: C018_Platform's
 /// Hurtbox1 / Hurtbox2, VelmaEvidence's Destructible, WW_ShieldActor's BlockCollision, the mouse trap's
-/// ProjectileCollision).
+/// ProjectileCollision, HarleyBomb's and HarleyJackInTheBox's HurtBox).
 /// Deviation: tested at the end of the moves in the play plane, as the projectiles' other overlaps.
 fn hit_body_over_bodies(w: &mut World, a: ActorRef, b: crate::actors::ActorId) -> bool {
     let r = hit_radius(w, a);
@@ -1546,13 +1569,10 @@ pub(crate) fn damage_actor_call(
 /// [`damage_actor`] with the call's OnHitBuffsParam and IsClankParam (`ctx`); `gate`: the HitActor's
 /// Comp_Actor_Destructible IsProjectile is read (@15084, `damage_world_actor`). The ally rows come behind the dealt
 /// pass (`ally_rows`). A call with IsClankParam (Handle Projectile Clank's reciprocal one, on VelmaHealBeam) goes to
-/// @20004 whatever the flag: HitPauseTime 0, the Damage zeroed by the two attack types, then DamageAndLaunch.
-// Unverified: the reflect @15158 of an IsClankParam call on a World.actors HitActor is not made (no clank hit of a
-// ported class has ReflectProjectiles); a dealer's own clank on a World.actors HitActor (@20004 without IsClankParam)
-// is not made. The kinds whose BPI_CanProjectileClank can be true and whose HurtBox a hit box meets in the build are
-// HarleyBomb (HitBoxOn? and CanProjectileClank) and HarleyJackInTheBox (IsActive): both have `spawned_meet_bodies` off
-// for that, so no projectile's or item's hit body meets them here, nor the jack's before it arms, when it would take
-// the hit without a clank.
+/// @20004 whatever the flag; any other call on an IsProjectile actor makes the clank of two clankable enemies there
+/// (`clank`).
+// Unverified: the reflect @15158 on a World.actors HitActor is not made: a hit with ReflectProjectiles makes no clank
+// and goes on as a failed reflect.
 fn actor_route(
     w: &mut World,
     a: ActorRef,
@@ -1562,16 +1582,18 @@ fn actor_route(
     ctx: &hits::DamageCall<'_>,
     gate: bool,
 ) -> bool {
-    let hit_ok = actor_route_body(w, a, b, packet, at, ctx, gate);
+    let mut clanked = ctx.clank;
+    let hit_ok = actor_route_body(w, a, b, packet, at, ctx, gate, &mut clanked);
     // @21484: a clanking dealer's call ends with SetIsProjectileClanking(false) on every way out (the ally loop's exit
     // @8400 included).
-    if ctx.clank {
+    if clanked {
         clank_end(w, a);
     }
     hit_ok
 }
 
-/// [`actor_route`] up to the clank's end.
+/// [`actor_route`] up to the clank's end; `clanked` set when the call made a clank.
+#[allow(clippy::too_many_arguments, reason = "the route's parts")]
 fn actor_route_body(
     w: &mut World,
     a: ActorRef,
@@ -1580,6 +1602,7 @@ fn actor_route_body(
     at: Option<V2>,
     ctx: &hits::DamageCall<'_>,
     gate: bool,
+    clanked: &mut bool,
 ) -> bool {
     let bref = ActorRef::Actor(b);
     // Deviation: a dealer with no owner (an actor the world spawned) deals no hit here; the one class that has such an
@@ -1592,14 +1615,16 @@ fn actor_route_body(
     if ally_rows(w, a, bref, packet, ctx.rows) {
         return false;
     }
-    if ctx.clank {
-        hit.hit_pause_time = Some(0.0); // @20555
-        if zeroed(attack_type(w, a), attack_type(w, bref)) {
-            hit.damage = Some(0.0);
+    if ctx.clank || world_actor_is_projectile(w, b) {
+        if !hit.reflect_projectiles.unwrap_or(false) && clank(w, a, bref, &mut hit, ctx.clank) {
+            *clanked = true;
+        } else if gate && !hit.destroy_projectiles.unwrap_or(false) {
+            // @19122: the HitBy broadcasts alone (no World.actors kind ported binds them)
+            return false;
         }
-    } else if gate && world_actor_is_projectile(w, b) && !hit.destroy_projectiles.unwrap_or(false) {
-        // @19122: the HitBy broadcasts alone (no World.actors kind ported binds them)
-        return false;
+        if dead(w, bref) {
+            return false;
+        }
     }
     actor_tail(w, a, b, o, packet, &hit, at, ctx.rows)
 }
@@ -1626,8 +1651,8 @@ fn actor_tail(
     spawned_owner_pause(w, a, hit, |_| 1.0);
     victim_rows(w, a, bref, packet, rows);
     if matches!(a, ActorRef::Projectile(_) | ActorRef::Item(_)) {
-        // A HitActor with BPI_GetProjectileAttackType (its kind's hook: VelmaHealBeam, the mouse trap) is a SpawnedActorParent: its
-        // type; any other NOT_SPAWNED_ACTOR.
+        // A HitActor with BPI_GetProjectileAttackType (its kind's hook: VelmaHealBeam, the mouse trap, HarleyBomb,
+        // HarleyJackInTheBox) is a SpawnedActorParent: its type; any other NOT_SPAWNED_ACTOR.
         // Unverified: the other World.actors classes that are SpawnedActorParent children pass NOT_SPAWNED_ACTOR.
         let cls = cls_of(w, bref);
         let bt = world_hooks(w, cls).and_then(|h| h.attack_type).map_or(prj::NOT_SPAWNED_ACTOR, |f| f(w, b));
@@ -1757,9 +1782,9 @@ pub(crate) fn damage_mortar(
 }
 
 /// `damageWorldActor`: pfgDoDamage on a World.actors entry: one whose
-/// Comp_Actor_Destructible has IsProjectile takes @15084: without DestroyProjectiles the HitBy broadcasts alone (no
-/// World.actors kind ported binds them), with it DamageAndLaunch as one without the flag (`damageActor`). `at`: as
-/// [`damage_actor`]'s.
+/// Comp_Actor_Destructible has IsProjectile takes @15084: the clank (`clank`), else without DestroyProjectiles the
+/// HitBy broadcasts alone (no World.actors kind ported binds them), with it DamageAndLaunch as one without the flag
+/// (`damageActor`). `at`: as [`damage_actor`]'s.
 // The dealt pass and the ally rows come first, as @5617-6835 precede @15084.
 pub(crate) fn damage_world_actor(
     w: &mut World,

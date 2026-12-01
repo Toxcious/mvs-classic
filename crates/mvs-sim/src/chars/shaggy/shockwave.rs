@@ -18,7 +18,7 @@ use crate::combat::hit::hurt_hit;
 use crate::combat::hits::{
     actor_hit_enemy, ally_hit, apply_projectile_hit, dealer, hit_buffs_ally, hit_buffs_call, projectile_blocks,
 };
-use crate::combat::spawned_hits::{damage_actor_call, damage_spawned_actor_call};
+use crate::combat::spawned_hits::{damage_spawned_actor_call, damage_world_actor};
 use crate::combat::{HitPacket, OnHitBuffRow, hits::DamageCall, hits::do_damage};
 use crate::consts::DELTA_SECONDS;
 use crate::events::Event;
@@ -701,15 +701,15 @@ pub fn actor_victim_hit(
             damage_spawned_actor_call(w, dealer, b, &hp, &call);
         }
         ActorRef::Actor(b) => {
-            if dest.is_some_and(|d| flag(d, "IsProjectile")) && !flag(packet, "DestroyProjectiles") {
-                if flag(packet, "ReflectProjectiles") {
-                    warn_once(w, name!("reflect of a World.actors actor not ported"));
-                }
-                return; // @19122
+            if dest.is_some_and(|d| flag(d, "IsProjectile"))
+                && flag(packet, "ReflectProjectiles")
+                && !flag(packet, "DestroyProjectiles")
+            {
+                warn_once(w, name!("reflect of a World.actors actor not ported"));
             }
             let at = V2 { x: v.x.unwrap_or(0.0), y: v.y.unwrap_or(0.0) };
             let at = dealer_at(w, dealer, at, v);
-            damage_actor_call(w, dealer, b, &hp, Some(at), &call);
+            damage_world_actor(w, dealer, b, &hp, Some(at), &call);
         }
         _ => {
             do_damage(w, dealer, o, &hp, &call);

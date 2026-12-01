@@ -88,16 +88,17 @@
 //! in the sim's order, one hit each, by their hurt shapes in the play plane; the curve is held at its end keys; the
 //! Delays count from the spawn frame.
 //! ReceiveAnyDamage @6382 (`any_damage`):
-//! IsProjectileClanking -> QueueDestroyAfterClank @6396, else Detonate Server @6408. IsProjectileClanking is written
-//! by BPI_SetIsProjectileClanking @8956 alone, inside a clank, which the port does not make for this class: false.
+//! IsProjectileClanking -> QueueDestroyAfterClank @6396, else Detonate Server @6408. BPI_SetIsProjectileClanking
+//! @8956-9052 ([`set_clanking`]) alone writes the flag; its false runs a queued Detonate Server. A clank (the parent's
+//! BPI_CanProjectileClank: HitBoxOn?, which no graph writes, and CanProjectileClank) deals the class's own
+//! ProjectileClankHitbox with no buffs back.
 //! Blocked @5114 (`blocked`; no parent call): Detonate Server @5194. Its one ported caller: an enemy
 //! Steven_ShieldActor's BlockBox (ProjectileDestructible, HitBox: Overlap) over PlayerAttachCollision (object type
 //! HitBox, ProjectileDestructible: Overlap; its overlap events off from the attach @566: `hit_shapes` none), the
 //! bomb's Comp_Actor_Destructible IsProjectile (Steven's barrier blockTick, BPI_Blocked @2013).
-//! A fighter's hit box over the HurtBox: `hurt_box`; the blast on actors that are no fighters: [`blast_actors`]. Not
-//! ported: the clank, BPI_IncrementCoopActions.
-//! Deviation: a projectile's or a thrown item's hit body does not meet the HurtBox (`spawned_meet_bodies` is off), as
-//! the clank that comes first is not ported.
+//! A fighter's hit box over the HurtBox: `hurt_box`; a projectile's or a thrown item's hit body: `bodies`
+//! (`spawned_meet_bodies`); the blast on actors that are no fighters: [`blast_actors`]. Not ported:
+//! BPI_IncrementCoopActions.
 
 #![allow(clippy::neg_cmp_op_on_partial_ord, reason = "NaN-keeping negated tests")]
 
@@ -241,6 +242,13 @@ pub struct Bomb {
     pub exit_r: Real,
     /// SetActorEnableCollision(false) (the carry hook): no body contact, no overlap, no query.
     pub no_collision: bool,
+    /// Detonate Server's DoOnce @1552-1567. It, `clanking` and `queue_destroy` change only inside a hit's call: the
+    /// trace's record has no field for them.
+    pub detonated: bool,
+    /// IsProjectileClanking.
+    pub clanking: bool,
+    /// QueueDestroyAfterClank.
+    pub queue_destroy: bool,
 }
 
 impl Default for Bomb {
@@ -278,6 +286,9 @@ impl Default for Bomb {
             attach_r: 0.0,
             exit_r: 0.0,
             no_collision: false,
+            detonated: false,
+            clanking: false,
+            queue_destroy: false,
         }
     }
 }
@@ -533,15 +544,47 @@ fn blast_actors(w: &mut World, id: ActorId, r: Real, rows: &[Props], mut same: b
     }
 }
 
-/// Detonate (a do-once through `dead`): the blast, the client's effects.
+/// ReceiveAnyDamage @6382-6408.
+fn any_damage(w: &mut World, id: ActorId, _damage: Real, _causer: ActorRef) {
+    match bomb_mut(w, id) {
+        Some(b) if b.clanking => b.queue_destroy = true,
+        _ => detonate(w, id),
+    }
+}
+
+/// BPI_SetIsProjectileClanking @8956-9052.
+fn set_clanking(w: &mut World, id: ActorId, on: bool) {
+    let Some(b) = bomb_mut(w, id) else { return };
+    b.clanking = on;
+    if !on && b.queue_destroy {
+        detonate(w, id);
+    }
+}
+
+/// SpawnedActorParent's BPI_CanProjectileClank: HitBoxOn? (its default true) and CanProjectileClank.
+fn can_clank(w: &World, id: ActorId) -> bool {
+    let p = actor_p(w, ActorRef::Actor(id));
+    p.get("HitBoxOn?") != Some(&Value::Bool(false)) && flag(p, "CanProjectileClank")
+}
+
+/// Detonate Server (@1494: a DoOnce @1552-1567): Detonate's blast and the client's effects, then ReleaseToPool @1624.
+/// The bomb lives through its blast, so a hit back from it (a clank's) is dealt.
 fn detonate(w: &mut World, id: ActorId) {
-    let me = ActorRef::Actor(id);
     if dead_of(w, id) {
         return;
     }
-    if let Some(a) = w.actors.actors.get_mut(id) {
-        a.dead = true;
+    let Some(b) = bomb_mut(w, id) else { return };
+    if !std::mem::replace(&mut b.detonated, true) {
+        blast(w, id);
+        if let Some(a) = w.actors.actors.get_mut(id) {
+            a.dead = true;
+        }
     }
+}
+
+/// Detonate.
+fn blast(w: &mut World, id: ActorId) {
+    let me = ActorRef::Actor(id);
     let f = owner_of(w, id);
     let Some(b) = bomb_of(w, id) else { return };
     let (carrier, attached, ally, left, attack_id) =
@@ -1141,7 +1184,11 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         hit_shapes: Some(hit_shapes),
         blocked: Some(|w, id, _by| detonate(w, id)),
         activate: Some(detonate),
-        any_damage: Some(|w, id, _damage, _by| detonate(w, id)),
+        any_damage: Some(any_damage),
+        attack_type: Some(|w, id| num(actor_p(w, ActorRef::Actor(id)), "ProjectileAttackType").map_or(0, to_int32)),
+        can_clank: Some(can_clank),
+        clank_packet: Some("ProjectileClankHitbox"),
+        set_clanking: Some(set_clanking),
         step: Some(step),
         end: Some(end),
         ..WorldActorHooks::default()
@@ -1159,6 +1206,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     };
     let entry = ActorEntry {
         carry: Some(carry),
+        spawned_meet_bodies: true,
         ..ActorEntry::new(ActorClass::World(WorldActorClass::HarleyBomb), ActorHooks::World(hooks))
     };
     r.actors.enter(BOMB, entry)
