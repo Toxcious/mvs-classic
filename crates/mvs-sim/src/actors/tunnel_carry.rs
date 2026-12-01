@@ -1,8 +1,8 @@
 //! The carry hooks of a spawned actor: what a buff's graph does to the
 //! spawned actor it holds (its place, its velocity, SetActorEnableCollision, its MaxLifetimeTimer), through the actor's
-//! `CarryHooks` (`registry::entries`): a class's own `carry` entry (HarleyBomb's), else the shared Projectile and Item
-//! hooks here. Buff_GarnetStopProjectile and Buff_C015HitProjectile call [`carry_hooks`]; what a kind keeps across
-//! the carry lives on their extensions ([`CarryExt`]).
+//! `CarryHooks` (`registry::entries`): a class's own `carry` entry (HarleyBomb's, Jerry's), else the shared
+//! Projectile and Item hooks here. Buff_GarnetStopProjectile and Buff_C015HitProjectile call [`carry_hooks`]; what a
+//! kind keeps across the carry lives on their extensions ([`CarryExt`]).
 //!
 //! Buff_ProjectileThroughTunnel itself (the buff on an actor carried from one of Bugs Bunny's tunnels to another:
 //! canTunnel, carryTeam, carryVelocity, setCarryVelocity, throughTunnel, startMove, carryTrail and its begin / tick /

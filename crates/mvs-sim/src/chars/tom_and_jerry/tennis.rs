@@ -597,6 +597,7 @@ fn touches(w: &World, b: ProjectileId, j: ActorId) -> bool {
 }
 
 /// Jerry's ReceiveActorBeginOverlap with the ball: ForceReflect's path @15868 at each begin.
+// Deviation: his place is tested, not his bodies: the build's collision is off while Taz eats him.
 fn jerry_overlaps(w: &mut World, b: ProjectileId) {
     let ids: Vec<ActorId> = w
         .actors

@@ -357,8 +357,8 @@ fn respond(a: &mut BouncePad, nx: Real, ny: Real, pen: Real, moving: bool) {
     if !moving {
         return;
     }
-    // Deviation: the `kinematicOf` term (a moving stage piece as a kinematic body) is left out; the six traced
-    // stages mark none, as `item_boxes`.
+    // Deviation: the `kinematicOf` term (a moving stage piece as a kinematic body) is left out, as in
+    // `item_boxes`: each piece is taken at rest.
     let vn = a.vx * nx + a.vy * ny;
     if vn >= 0.0 {
         return;

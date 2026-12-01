@@ -87,7 +87,7 @@
 //! carrier's move in the build) are read at the bomb's tick, not inside the fighter's; the blast visits the fighters
 //! in the sim's order, one hit each, by their hurt shapes in the play plane; the curve is held at its end keys; the
 //! Delays count from the spawn frame.
-//! ReceiveAnyDamage @6382 (`any_damage`; its one ported caller: C021_ForceField's Damage-1 hit):
+//! ReceiveAnyDamage @6382 (`any_damage`):
 //! IsProjectileClanking -> QueueDestroyAfterClank @6396, else Detonate Server @6408. IsProjectileClanking is written
 //! by BPI_SetIsProjectileClanking @8956 alone, inside a clank, which the port does not make for this class: false.
 //! Blocked @5114 (`blocked`; no parent call): Detonate Server @5194. Its one ported caller: an enemy
@@ -96,6 +96,8 @@
 //! bomb's Comp_Actor_Destructible IsProjectile (Steven's barrier blockTick, BPI_Blocked @2013).
 //! A fighter's hit box over the HurtBox: `hurt_box`; the blast on actors that are no fighters: [`blast_actors`]. Not
 //! ported: the clank, BPI_IncrementCoopActions.
+//! Deviation: a projectile's or a thrown item's hit body does not meet the HurtBox (`spawned_meet_bodies` is off), as
+//! the clank that comes first is not ported.
 
 #![allow(clippy::neg_cmp_op_on_partial_ord, reason = "NaN-keeping negated tests")]
 

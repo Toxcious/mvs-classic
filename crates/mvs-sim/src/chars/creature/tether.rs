@@ -533,6 +533,8 @@ fn begin(w: &mut World, id: ProjectileId) {
 /// `receiveHit.boxes`, besides the stage block: the stage's solids that block PhysicsBody, the Capsule's object type
 /// (its Custom profile saves none, so its parent's; it blocks WorldStatic, unlisted in its saved responses). One the
 /// Capsule touches as a pass starts is a hit at time 0 whichever way it moves.
+// Unverified: that time 0 hit for this Capsule. The rule was run in PhysX for Bugs' safe, a sphere, and read in the
+// exe; there is no live read.
 fn hit_boxes(w: &mut World, _id: ProjectileId, out: &mut StageShapes) {
     out.boxes.clear();
     out.polys.clear();

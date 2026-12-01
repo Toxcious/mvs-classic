@@ -1115,8 +1115,9 @@ fn ground_channel(w: &World, p: &Projectile) -> i32 {
 
 /// @3026 (authority, an owner BP_FighterCharacter): SphereTraceSingle(r 250) from the hand socket (FacingLeft ?
 /// R_Hand : L_Hand) + 100 to - 5000; SetActorLocation((0, ImpactPoint.Y, ImpactPoint.Z), sweep, teleport) whether it
-/// hit or not (no hit: ImpactPoint (0, 0, 0)), attached to the hit component (the stage's: none moves), then
-/// Delay(TimeTillActivation) @4339 -> ActivateObject.
+/// hit or not (no hit: ImpactPoint (0, 0, 0)), attached to the hit component, then Delay(TimeTillActivation)
+/// @4339 -> ActivateObject.
+// Deviation: not attached: it stays where it was set when a moving floor under it (a Mansion trapdoor) goes down.
 fn begin_drop(w: &mut World, id: ProjectileId) {
     let f = pr(w, id).owner.expect("a safe drop has an owner");
     let at = socket_point(w, f, if facing(w, f) < 0.0 { "R_Hand" } else { "L_Hand" });

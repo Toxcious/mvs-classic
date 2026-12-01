@@ -2472,6 +2472,8 @@ fn charge_hit_sound(w: &mut World, vic: FighterId, pct: Real) {
 /// @10359-11499: X x LocalLeftRightModifier (the facing); IgnoreFacing takes -1 for either facing. DirectionalKnockback
 /// (@8525-8996) takes the vector from the hit to the HitActor in the (Y, Z) plane in their place, zero without a
 /// HitBox. Then KnockBackMirror.
+/// Deviation: on a projectile, an item or a damage box (`melee_actors`), VelocityInsteadOfFacing and the socket and
+/// legacy vacuum steps are left out.
 /// Deviation: a capsule hit shape's `at` is its first end, not the component's centre (no capsule hit shape of the
 /// ported data has the DirectionalKnockback flag).
 pub fn fighter_base_dir(

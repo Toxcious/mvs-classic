@@ -575,6 +575,7 @@ fn jerry_begin(w: &mut World, id: ProjectileId, j: ActorId) {
     play_montage(w, j, HR_03); // PlayMontageOnJerryServer -> Multicast -> Jerry.PlayMontage
 }
 
+// Deviation: his place is tested, not his bodies: the build's collision is off while Taz eats him.
 fn jerry_overlaps(w: &mut World, id: ProjectileId) {
     let list: Vec<(ActorId, Name, i32)> = w
         .actors
