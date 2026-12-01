@@ -10,6 +10,7 @@ use common::{Fault, Net, check, setup, versus};
 use mvs_net::session::{
     BIG_MATCH_KEEP_BEHIND, BIG_MATCH_PREDICTION, KEEP_BEHIND, MAX_PREDICTION, SessionConfig, SlotKind,
 };
+use mvs_protocol::match_wire::INPUT_DELAY;
 
 fn net(lat: &[f64], jitter: f64) -> Net {
     Net { lat: lat.to_vec(), jitter, ..Net::default() }
@@ -82,5 +83,59 @@ fn bytes_a_second_by_slots_and_way() {
         let n = Net { pump_each: true, loss, pace: vec![pace; slots], ..net(&vec![lat; slots], 0.0) };
         let name = format!("bytes, {slots} slots, {lat} ticks one way, loss {loss}, {pace} ticks a frame");
         check(&name, &setup(&versus(slots, None)), 900, &n);
+    }
+}
+
+/// A match of `slots` with nothing lost: every peer `way` ticks from the referee, its game drawing a frame each
+/// `drawn` ticks, the peers' frames apart by an eighth of a tick.
+fn drawn_every(slots: usize, way: f64, drawn: f64) -> Net {
+    let start = (0_u8..).take(slots).map(|s| 0.3125 + f64::from(s) * 0.125).collect();
+    Net { pump_each: true, drawn: vec![drawn; slots], start, ..net(&vec![way; slots], 0.0) }
+}
+
+/// A game drawing one frame in two ticks, six ticks from the referee: no tick substituted, the input delay the same
+/// as at one tick a frame.
+#[test]
+fn two_ticks_a_frame_on_a_long_way_lose_no_tick() {
+    for slots in [2, 4] {
+        for drawn in [1.0, 2.0] {
+            let n = Net { whole: Some(0.0), delay: Some(INPUT_DELAY), ..drawn_every(slots, 6.0, drawn) };
+            check(&format!("{slots} slots, way 6, drawn every {drawn}"), &setup(&versus(slots, None)), 900, &n);
+        }
+    }
+}
+
+/// On a short way a frame of two or three ticks can jump to the clock over a tick whose last input is ruled already:
+/// that tick is sent as well, so the ticks after it do not wait for its deadline.
+#[test]
+fn a_jump_on_a_short_way_loses_no_tick() {
+    for slots in [2, 4] {
+        for drawn in [1.0, 2.25, 2.5, 3.0] {
+            let n = Net { whole: Some(0.0), delay: Some(INPUT_DELAY), ..drawn_every(slots, 1.0, drawn) };
+            check(&format!("{slots} slots, way 1, drawn every {drawn}"), &setup(&versus(slots, None)), 900, &n);
+        }
+    }
+}
+
+/// A measure, not a check: the ticks substituted by slots, way, the ticks between two drawn frames (the game's loop,
+/// `Net::drawn`) and the peers' phases, nothing lost.
+#[test]
+#[ignore = "a measure: run it by name"]
+fn substitutions_by_ticks_a_frame() {
+    for slots in [2, 4] {
+        for lat in [1.0, 2.0, 3.0, 4.0, 6.0, 6.5, 8.0] {
+            for drawn in [1.0, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0, 4.0] {
+                for phase in [0.0, 0.3125, 0.625, 0.9375] {
+                    if slots == 4 && phase != 0.3125 {
+                        continue;
+                    }
+                    let start = (0..slots).map(|s| phase + f64::from(s) * 0.125).collect();
+                    let n = slots as usize;
+                    let net = Net { pump_each: true, drawn: vec![drawn; n], start, ..net(&vec![lat; n], 0.0) };
+                    let name = format!("{slots} slots, way {lat}, drawn every {drawn}, phase {phase}");
+                    check(&name, &setup(&versus(n, None)), 600, &net);
+                }
+            }
+        }
     }
 }

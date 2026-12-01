@@ -310,6 +310,8 @@ pub struct Session {
     seq: u8,
     /// The first tick of the run of own inputs that ends at `sent` (a gap starts a new one).
     stream_from: u32,
+    /// The input sent for tick `sent` (None: none yet). A gap after it takes it held, ruled already or not.
+    last_sent: Option<InputState>,
     /// The frame of the last miss, raise or lowering: LOWER_AFTER frames on, the delay goes down.
     quiet: u32,
     /// Misses of ticks before this one are not counted (NEVER: until the next tick is sent).
@@ -448,6 +450,7 @@ impl Session {
             sent: INPUT_DELAY - 1,
             seq: 0,
             stream_from: INPUT_DELAY,
+            last_sent: None,
             quiet: 0,
             miss_from: 0,
             pace: 0.0,
@@ -821,16 +824,18 @@ impl Session {
             // referee has ruled already, nor for one sent before (the frame after the delay was lowered): the ticks
             // sent only go up. The ticks in between (a raised delay's, a jump's) take the last input held and stay in
             // the run that is sent again until ruled, so a lost packet after a jump costs nothing; their misses are not
-            // counted after a jump (they were late before they were sent). A gap of more than MAX_LOCAL_DELAY starts a
-            // new run: the referee substitutes it.
+            // counted after a jump (they were late before they were sent). That holds where the last input is ruled
+            // already (a short way): the referee rules a slot's ticks in order, so one never sent would hold up the
+            // later ones until its deadline. A gap of more than MAX_LOCAL_DELAY starts a new run: the referee
+            // substitutes it.
             #[allow(clippy::cast_possible_truncation, reason = "a tick of the match: floor of a finite clock")]
             let clock = sv.map_or(0, |sv| sv.floor() as i64);
             let tick = target.max(clock) - 1 + i64::from(self.local_delay);
             if tick >= i64::from(self.have[me]) && tick > i64::from(self.sent) {
                 let tick = tick_of(tick);
-                match self.mine.get(&self.sent).copied() {
+                match self.last_sent {
                     Some(prev) if tick - self.sent <= MAX_LOCAL_DELAY => {
-                        for k in self.sent + 1..tick {
+                        for k in (self.sent + 1).max(self.have[me])..tick {
                             self.mine.insert(k, held(&prev));
                         }
                     }
@@ -839,7 +844,9 @@ impl Session {
                 if caught {
                     self.miss_from = self.miss_from.max(tick);
                 }
-                self.mine.insert(tick, decode(&encode(&canon_input(&device))));
+                let input = decode(&encode(&canon_input(&device)));
+                self.mine.insert(tick, input);
+                self.last_sent = Some(input);
                 self.sent = tick;
                 if self.miss_from == NEVER {
                     self.miss_from = tick;

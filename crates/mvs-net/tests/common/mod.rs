@@ -140,6 +140,9 @@ pub struct Net {
     pub loss: f64,
     pub start: Vec<f64>,
     pub pace: Vec<f64>,
+    /// Ticks of real time between two frames a peer's game draws: each runs every tick owed at once, one `advance`
+    /// after another at the same time, as the game's loop does (`online_ticks`). 0: each tick as it falls due.
+    pub drawn: Vec<f64>,
     pub steps: Vec<(usize, f64, f64)>,
     pub cut: Vec<Fault>,
     pub hold: Vec<Fault>,
@@ -151,6 +154,10 @@ pub struct Net {
     pub fine: Vec<usize>,
     pub twin: Option<usize>,
     pub pump_each: bool,
+    /// From this tick on no peer's tick may be substituted.
+    pub whole: Option<f64>,
+    /// Every peer's input delay at the end.
+    pub delay: Option<u32>,
 }
 
 struct Peer {
@@ -161,6 +168,9 @@ struct Peer {
     m: Masher,
     got: Rc<RefCell<BTreeMap<u32, u32>>>,
     next: f64,
+    /// When its game draws its next frame (0: at any time, `Net::drawn`), and the ticks between two.
+    draw_at: f64,
+    drawn: f64,
     first: f64,
     pace: f64,
     stopped: bool,
@@ -271,6 +281,8 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
                 m: Masher::new(40 + i32::try_from(slot).expect("a slot")),
                 got,
                 next: first,
+                draw_at: first,
+                drawn: net.drawn.get(p).copied().unwrap_or(0.0),
                 first,
                 pace: net.pace.get(p).copied().unwrap_or(1.0),
                 stopped: false,
@@ -430,95 +442,108 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
                     twin.as_mut().expect("the twin").0.receive(&b, ms(now));
                 }
             }
-            if now < p.next {
+            if now < p.next || now < p.draw_at {
                 continue;
             }
-            // (a game that stood still owes a quarter second of ticks at the most: the loop's limit)
-            p.next = p.next.max(now - 15.0) + p.pace;
-            let input = p.m.at(p.s.frame() as usize);
-            let (t0, c0, s0) = (std::time::Instant::now(), p.s.confirmed(), p.s.stats().steps);
-            let res = p.s.advance(&mut p.w, &mut p.bots, input, ms(now));
-            p.most_predicted = p.most_predicted.max(p.s.predicted());
-            if now >= 0.0 {
-                ahead += u64::from(p.s.predicted());
-                frames += 1;
+            if p.drawn > 0.0 {
+                p.draw_at += p.drawn;
             }
-            if throttle > 1.0 {
-                let until = std::time::Instant::now() + t0.elapsed().mul_f64(throttle - 1.0);
-                while std::time::Instant::now() < until {
-                    std::hint::spin_loop();
-                }
-            }
-            p.frames.push((t0.elapsed().as_secs_f64() * 1000.0, p.s.confirmed() - c0, p.s.stats().steps - s0));
-            let sent: Vec<Vec<u8>> = p.s.packets().collect();
-            for b in &sent {
-                if usize::from(b[1]) != p.slot {
-                    fail(&mut bad, format!("peer {i} sent a packet that says slot {}", b[1]));
-                }
-                packets += 1;
-                most = most.max(b.len());
-                if !packet_fits(b, slots) {
-                    fail(&mut bad, format!("a packet of type {} and {} bytes does not fit", b[0], b.len()));
-                }
+            loop {
+                // (a game that stood still owes a quarter second of ticks at the most: the loop's limit)
+                p.next = p.next.max(now - 15.0) + p.pace;
+                let input = p.m.at(p.s.frame() as usize);
+                let (t0, c0, s0) = (std::time::Instant::now(), p.s.confirmed(), p.s.stats().steps);
+                let stalls = p.s.stats().stalls;
+                let res = p.s.advance(&mut p.w, &mut p.bots, input, ms(now));
+                p.most_predicted = p.most_predicted.max(p.s.predicted());
                 if now >= 0.0 {
-                    up[p.slot] += b.len();
+                    ahead += u64::from(p.s.predicted());
+                    frames += 1;
                 }
-                sim.link(p.slot).send(b, ms(now));
-            }
-            if net.twin == Some(i) {
-                let (ts, tw, tb) = twin.as_mut().expect("the twin");
-                let r2 = ts.advance(tw, tb, input, ms(now));
-                twin_frames += 1;
-                if r2 != res {
-                    fail(
-                        &mut bad,
-                        format!(
-                            "peer {i}, frame {}: the session going back every frame shows other events",
-                            p.s.frame()
-                        ),
-                    );
+                if throttle > 1.0 {
+                    let until = std::time::Instant::now() + t0.elapsed().mul_f64(throttle - 1.0);
+                    while std::time::Instant::now() < until {
+                        std::hint::spin_loop();
+                    }
                 }
-                let sent2: Vec<Vec<u8>> = ts.packets().collect();
-                if sent2 != sent {
-                    fail(
-                        &mut bad,
-                        format!(
-                            "peer {i}, frame {}: the session going back every frame sends other packets",
-                            p.s.frame()
-                        ),
-                    );
+                p.frames.push((t0.elapsed().as_secs_f64() * 1000.0, p.s.confirmed() - c0, p.s.stats().steps - s0));
+                let sent: Vec<Vec<u8>> = p.s.packets().collect();
+                for b in &sent {
+                    if usize::from(b[1]) != p.slot {
+                        fail(&mut bad, format!("peer {i} sent a packet that says slot {}", b[1]));
+                    }
+                    packets += 1;
+                    most = most.max(b.len());
+                    if !packet_fits(b, slots) {
+                        fail(&mut bad, format!("a packet of type {} and {} bytes does not fit", b[0], b.len()));
+                    }
+                    if now >= 0.0 {
+                        up[p.slot] += b.len();
+                    }
+                    sim.link(p.slot).send(b, ms(now));
                 }
-            }
-            shown += res.events.len();
-            for e in &res.events {
-                match e {
-                    Event::IntroFx { fighter } => *p.intro.entry((false, *fighter)).or_default() += 1,
-                    Event::IntroReveal { fighter } => *p.intro.entry((true, *fighter)).or_default() += 1,
-                    _ => {}
+                if net.twin == Some(i) {
+                    let (ts, tw, tb) = twin.as_mut().expect("the twin");
+                    let r2 = ts.advance(tw, tb, input, ms(now));
+                    twin_frames += 1;
+                    if r2 != res {
+                        fail(
+                            &mut bad,
+                            format!(
+                                "peer {i}, frame {}: the session going back every frame shows other events",
+                                p.s.frame()
+                            ),
+                        );
+                    }
+                    let sent2: Vec<Vec<u8>> = ts.packets().collect();
+                    if sent2 != sent {
+                        fail(
+                            &mut bad,
+                            format!(
+                                "peer {i}, frame {}: the session going back every frame sends other packets",
+                                p.s.frame()
+                            ),
+                        );
+                    }
                 }
-            }
-            // (a jump to the clock: the frame owes no more ticks, the loop's accumulator starts again)
-            if res.caught {
-                p.next = now + p.pace;
-            }
-            if let Some(d) = p.s.desync() {
-                fail(&mut bad, format!("desync reported at tick {}", d.tick));
-            }
-            if now >= p.first + 1.0 {
-                p.behind = p.behind.max(now.floor() as i64 - i64::from(p.s.frame()));
-            }
-            for b in &mut p.back {
-                if b.1 < 0.0 && now >= b.0 && f64::from(p.s.frame()) >= now.floor() - 2.0 {
-                    b.1 = now - b.0;
+                shown += res.events.len();
+                for e in &res.events {
+                    match e {
+                        Event::IntroFx { fighter } => *p.intro.entry((false, *fighter)).or_default() += 1,
+                        Event::IntroReveal { fighter } => *p.intro.entry((true, *fighter)).or_default() += 1,
+                        _ => {}
+                    }
                 }
-            }
-            for b in &mut p.level {
-                if b.1 < 0.0
-                    && now >= b.0
-                    && f64::from(p.s.frame()) >= now.floor() - 2.0
-                    && f64::from(p.s.confirmed()) >= now.floor() - LEVEL_TICKS
-                {
-                    b.1 = now - b.0;
+                // (a jump to the clock: the frame owes no more ticks, the loop's accumulator starts again)
+                if res.caught {
+                    p.next = now + p.pace;
+                }
+                if let Some(d) = p.s.desync() {
+                    fail(&mut bad, format!("desync reported at tick {}", d.tick));
+                }
+                if now >= p.first + 1.0 {
+                    p.behind = p.behind.max(now.floor() as i64 - i64::from(p.s.frame()));
+                }
+                for b in &mut p.back {
+                    if b.1 < 0.0 && now >= b.0 && f64::from(p.s.frame()) >= now.floor() - 2.0 {
+                        b.1 = now - b.0;
+                    }
+                }
+                for b in &mut p.level {
+                    if b.1 < 0.0
+                        && now >= b.0
+                        && f64::from(p.s.frame()) >= now.floor() - 2.0
+                        && f64::from(p.s.confirmed()) >= now.floor() - LEVEL_TICKS
+                    {
+                        b.1 = now - b.0;
+                    }
+                }
+                if p.drawn > 0.0 && p.s.stats().stalls > stalls {
+                    // (a tick that waited ends the frame, at most half a tick owed)
+                    p.next = p.next.max(now + 0.5);
+                }
+                if p.drawn == 0.0 || now < p.next || p.stopped {
+                    break;
                 }
             }
         }
@@ -635,6 +660,18 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
         (lo..hi).filter(|&t| ruled[slot].get(t) == Some(&Some(None))).count()
     };
     let mut notes: Vec<String> = vec![bytes_note];
+    if let Some(from) = net.whole {
+        let subs: Vec<usize> = humans.iter().map(|&h| count(h, from, tickf)).collect();
+        if subs.iter().any(|&n| n > 0) {
+            fail(&mut bad, format!("ticks substituted from tick {from} on, by slot: {subs:?}"));
+        }
+    }
+    if let Some(want) = net.delay {
+        let delays: Vec<u32> = peers.iter().map(|p| p.s.local_delay()).collect();
+        if delays.iter().any(|&d| d != want) {
+            fail(&mut bad, format!("input delays {delays:?}, not {want}"));
+        }
+    }
     for &i in &net.fine {
         let st = peers[i].s.stats();
         if st.stalls > 0 || st.skips > 0 {
