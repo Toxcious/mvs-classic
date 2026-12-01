@@ -323,10 +323,11 @@ fn detonate(t: &mut MouseTrap) {
 
 // ---------------------------------------------------------------- the trigger volume
 
-/// A fighter's id, an actor's 1000 + its count (`keyOf`).
+/// A fighter's id, an actor's 1000 + its count (`keyOf`), an item's -1 - its count: items have a count of their own.
 fn key_of(w: &World, o: ActorRef) -> i32 {
     match o {
         ActorRef::Fighter(f) => w.fighter(f).id,
+        ActorRef::Item(it) => -1 - w.actors.items.get(it).map_or(0, |i| i.seq),
         o => 1000 + crate::chars::shaggy::shockwave::actor_key(w, o).map_or(0, |(_, n)| n),
     }
 }

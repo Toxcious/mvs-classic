@@ -235,3 +235,31 @@ fn an_enemy_projectile_in_the_volume_springs_the_trap() {
         assert_eq!(trap(&h, t).sprung, team == 1, "a projectile of team {team}");
     }
 }
+
+/// Items have a count of their own: with an item of Tom's team in the armed trap's volume, an enemy projectile of the
+/// same number still springs it.
+#[test]
+fn an_item_and_a_projectile_of_one_number_are_two_actors() {
+    let Some((mut h, t, at)) = trap_match("shaggy", 1, true) else { return };
+    let (x, y) = (at.x + 160.0, at.y);
+    let (tom, cls) = (h.fighter(0), h.w.lit("Item_Sandwich_C"));
+    h.w.actors.item_seq = h.w.actors.actor_seq;
+    let it = spawn_item(&mut h.w, cls, tom, x, y, 0.0, 0.0, false, None).expect("the item spawns");
+    hold(&mut h, it, x, y);
+    h.w.actors.items.get_mut(it).expect("it lives").hit_on = false;
+    let seq = h.w.actors.items.get(it).expect("it lives").seq;
+    step(&mut h);
+    hold(&mut h, it, x, y);
+    step(&mut h);
+    let s = trap(&h, t);
+    assert!(!s.inside.is_empty() && !s.sprung, "Tom's item is in the volume: {:?}", s.inside);
+    h.w.actors.actor_seq = seq;
+    let p = projectile(&mut h, at.x - 160.0, at.y, false, false);
+    assert_eq!(h.w.actors.projectiles.get(p).expect("it lives").seq, seq, "one number");
+    for _ in 0..2 {
+        hold(&mut h, it, x, y);
+        step(&mut h);
+    }
+    let s = trap(&h, t);
+    assert!(s.sprung, "the projectile springs it: {:?}", s.inside);
+}

@@ -1626,7 +1626,7 @@ fn actor_tail(
     spawned_owner_pause(w, a, hit, |_| 1.0);
     victim_rows(w, a, bref, packet, rows);
     if matches!(a, ActorRef::Projectile(_) | ActorRef::Item(_)) {
-        // A HitActor with BPI_GetProjectileAttackType (its kind's hook: VelmaHealBeam) is a SpawnedActorParent: its
+        // A HitActor with BPI_GetProjectileAttackType (its kind's hook: VelmaHealBeam, the mouse trap) is a SpawnedActorParent: its
         // type; any other NOT_SPAWNED_ACTOR.
         // Unverified: the other World.actors classes that are SpawnedActorParent children pass NOT_SPAWNED_ACTOR.
         let cls = cls_of(w, bref);

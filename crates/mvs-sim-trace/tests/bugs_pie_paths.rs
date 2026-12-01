@@ -312,7 +312,11 @@ fn a_directional_swing_sends_the_pie_away_from_the_box() {
     let id = throw(&mut h, bugs, PIE);
     swing(&mut h, garnet, "Garnet_Attack_Air_N_Montage", id, (-150.0, 100.0), |p| p.deflect_left > 0);
     let p = at(&h, id);
+    let speed = mvs_sim::math::ue::size2d([p.vx, p.vy]);
+    assert!((speed - SPEED).abs() <= MOVED, "it flies on at ({}, {})", p.vx, p.vy);
     assert!(!flies_within(p, 1.0, 1.0, MOVED), "turned to ({}, {})", p.vx, p.vy);
+    // The box's centre is 49 to the left of the pie and 144 over it.
+    assert!(p.vx > 0.0 && p.vy < 0.0, "away from the box, to ({}, {})", p.vx, p.vy);
 }
 
 /// The steps of the direction, one at a time and together, for either facing.
