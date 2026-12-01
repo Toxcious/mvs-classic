@@ -893,7 +893,7 @@ pub fn attach_parent(cs: &Props, name: &str) -> AttachParentOut {
 
 /// The one component of a class's SCS whose ComponentTags hold `tag`
 /// (lower case), with its sphere's or capsule's radius; `None` for none, for several, or for a box.
-fn tagged_hit_box<'a>(cs: &'a Props, tag: &str) -> Option<(&'a str, Real)> {
+pub(crate) fn tagged_hit_box<'a>(cs: &'a Props, tag: &str) -> Option<(&'a str, Real)> {
     let mut out = None;
     for (name, c) in cs {
         let Some(tags) = c.as_obj().and_then(|c| c.get("ComponentTags")).and_then(Value::as_arr) else { continue };

@@ -443,19 +443,35 @@ fn give_owner_pause(w: &mut World, a: ActorRef, sec: Real, raw: Real) {
 // ---- the hit body's type
 
 /// `hitBodyComp`: the body a projectile or an item deals with (HitBox2D or the HitBox sphere; an item's
-/// ThrowHitBox) and its template.
-fn hit_body_comp(w: &World, a: ActorRef) -> (&'static str, Option<&Props>) {
-    let comps = def(w, a).map(|d| &d.components);
-    let name = match a {
-        ActorRef::Item(_) => "ThrowHitBox",
-        _ if sphere_z(w, a).is_none() && comps.is_some_and(|c| c.get("HitBox2D").is_some()) => "HitBox2D",
-        _ => "HitBox",
-    };
-    (name, comps.and_then(|c| hits::obj(c, name)))
+/// ThrowHitBox) and its template. A projectile's body of another name is the one tagged component.
+fn hit_body_comp(w: &World, a: ActorRef) -> (&str, Option<&Props>) {
+    let item = matches!(a, ActorRef::Item(_));
+    match def(w, a).map(|d| &d.components) {
+        Some(cs) => {
+            let name = hit_body_name(cs, item, sphere_z(w, a).is_some());
+            (name, hits::obj(cs, name))
+        }
+        None => (if item { "ThrowHitBox" } else { "HitBox" }, None),
+    }
 }
 
-/// `hitBodyType`: the object type of that body (`bodyInfo`); a class whose hit body has another name or comes from
-/// a parent template is warned and taken as HitBox.
+/// The name of [`hit_body_comp`]'s body in the class's components. GetHitBoxes takes the components by tag, HitBox or
+/// in 2D HitBox2D (GetComponentsByTag @646), so a projectile class with no component of the name uses the one the
+/// tag finds (C023B_SpawnedGunShot's Sphere, LingeringLoveProjectile's Hitbox), as its hit radius does
+/// (`projectile::tagged_hit_box`). With none or several tagged, the name stays.
+fn hit_body_name(cs: &Props, item: bool, sphere_3d: bool) -> &str {
+    if item {
+        return "ThrowHitBox";
+    }
+    let name = if !sphere_3d && cs.get("HitBox2D").is_some() { "HitBox2D" } else { "HitBox" };
+    if hits::obj(cs, name).is_some() {
+        return name;
+    }
+    prj::tagged_hit_box(cs, if sphere_3d { "hitbox" } else { "hitbox2d" }).map_or(name, |(n, _)| n)
+}
+
+/// `hitBodyType`: the object type of that body (`bodyInfo`); a class with neither the name nor one tagged component is
+/// warned and taken as HitBox.
 fn hit_body_type(w: &World, a: ActorRef) -> i32 {
     let (name, c) = hit_body_comp(w, a);
     match body_info(c, None) {
@@ -1313,6 +1329,10 @@ fn spawned_hit_non_player(w: &mut World, a: ActorRef, other_type: Real, victim: 
 /// TrackActorsHitByTag, then [`damage_world_actor`] (an IsProjectile victim takes damage only from a hit with
 /// DestroyProjectiles).
 // Unverified: over a root capsule, only a hit body of object type HitBox is taken.
+// Unverified: a hit body is taken to meet its own instigator's actors (Velma's bubble, book, mark and camera flash
+// over her own evidence); whether the build's ignores them while moving is not read.
+// Deviation: HitOnlyOneFighter is not tested here: once it has hit a fighter, the build's hit body deals to nothing
+// more (pfgDoDamage @3236-3288).
 // Deviation: tested at the end of the moves, as the projectiles' other overlaps.
 fn actor_body_overlap(w: &mut World, a: ActorRef, b: crate::actors::ActorId, set: Set, on: bool) {
     let bref = ActorRef::Actor(b);
@@ -2115,7 +2135,38 @@ pub(crate) fn is_vulnerable_to(w: &World, o: ActorRef, team: i32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::zeroed;
+    use super::{hit_body_name, zeroed};
+    use mvs_data::value::{Props, Value};
+
+    /// Class components: a name and its one tag each, all spheres.
+    fn comps(list: &[(&str, &str)]) -> Props {
+        let one = |(name, tag): &(&str, &str)| {
+            let c = format!(r#"{{"SphereRadius": 10, "ComponentTags": ["{tag}"]}}"#);
+            ((*name).to_owned(), serde_json::from_str::<Value>(&c).expect("a JSON object"))
+        };
+        list.iter().map(one).collect()
+    }
+
+    #[test]
+    fn a_hit_body_of_the_name_is_kept() {
+        let both = comps(&[("Sphere", "HitBox"), ("HitBox", "Other"), ("HitBox2D", "Other"), ("Cap", "HitBox2D")]);
+        assert_eq!(hit_body_name(&both, false, true), "HitBox");
+        assert_eq!(hit_body_name(&both, false, false), "HitBox2D");
+        // In 2D a class with no HitBox2D keeps its HitBox.
+        let one = comps(&[("HitBox", "HitBox"), ("Cap", "HitBox2D")]);
+        assert_eq!(hit_body_name(&one, false, false), "HitBox");
+        assert_eq!(hit_body_name(&comps(&[("Sphere", "HitBox")]), true, true), "ThrowHitBox");
+    }
+
+    #[test]
+    fn a_hit_body_of_another_name_is_the_one_tagged() {
+        let love = comps(&[("Hitbox", "HitBox"), ("Hitbox2D", "Hitbox2D")]);
+        assert_eq!(hit_body_name(&love, false, true), "Hitbox");
+        assert_eq!(hit_body_name(&love, false, false), "Hitbox2D");
+        // None or several tagged: as before.
+        assert_eq!(hit_body_name(&comps(&[("Box", "Other")]), false, true), "HitBox");
+        assert_eq!(hit_body_name(&comps(&[("A", "HitBox"), ("B", "HitBox")]), false, true), "HitBox");
+    }
 
     #[test]
     fn clank_zeroes_by_attack_type() {
