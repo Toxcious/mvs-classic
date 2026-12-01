@@ -939,6 +939,16 @@ pub fn spawned_plat(w: &World, a: ActorRef, i: u32) -> Plat {
     v
 }
 
+/// The centre of the box `i` of actor `a` (a ship's piece), `None` for one dead or gone.
+pub fn spawned_anchor(w: &World, a: ActorRef, i: u32) -> Option<(Real, Real)> {
+    match box_at(w, a, i) {
+        BoxAt::Part(x, s) => (!x.dead && !s.dead).then_some((s.x, s.y)),
+        BoxAt::Projectile(p, b) => (!p.dead && !b.dead).then_some((b.x, b.y)),
+        BoxAt::Ship(s) => s.pieces.get(i as usize).filter(|_| !s.dead).map(|c| (s.x + c.dx, s.y + c.dy)),
+        BoxAt::Gone => None,
+    }
+}
+
 /// `spanAt`: the box itself under x.
 pub fn spawned_span_at(w: &World, a: ActorRef, i: u32, x: Real) -> Option<Span> {
     if let BoxAt::Ship(s) = box_at(w, a, i) {

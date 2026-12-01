@@ -272,6 +272,21 @@ pub fn plat(w: &World, p: PlatformRef) -> Plat {
     }
 }
 
+/// A point of the floor `p` that moves as it does, whatever its collision: an actor attached to it (KeepWorld) keeps
+/// its offset from it. `None` for a floor destroyed or gone.
+pub fn floor_anchor(w: &World, p: PlatformRef) -> Option<(Real, Real)> {
+    match p {
+        PlatformRef::Stage(i) => w.stage.stage_platforms.get(i as usize).map(|s| (s.left, s.top)),
+        PlatformRef::Solid(i) => {
+            let run = w.stage_run.as_ref()?;
+            floor_anchor(w, PlatformRef::Poly(run.boxes.get(i as usize).filter(|b| !b.dead)?.solid))
+        }
+        PlatformRef::Poly(i) => w.stage_run.as_ref()?.solids.get(i as usize).map(|s| (s.m.dx, s.m.dy)),
+        PlatformRef::Runtime(spec) => runtime_solid(w, spec).map(|s| (s.state.m.dx, s.state.m.dy)),
+        PlatformRef::Spawned(a, i) => crate::world::spawned_platform::spawned_anchor(w, a, i),
+    }
+}
+
 /// `spanAt`: the run of pieces with collision under x.
 pub fn span_at(w: &World, p: &Plat, x: Real) -> Option<Span> {
     match p.r {

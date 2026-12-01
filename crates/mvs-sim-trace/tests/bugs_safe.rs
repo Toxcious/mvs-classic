@@ -1,14 +1,24 @@
 //! Bugs Bunny's safe, the paths no trace match runs (`chars/bugs/safe.rs`): a safe dropped on the stage floor lands and
 //! comes to rest on its body and its hitbox goes off; the same on every solid floor beside the stage block; a side
-//! wall it touches as it starts is its landing in the air.
+//! wall it touches as it starts is its landing in the air; its target goes with the floor it landed on.
 
+use mvs_anim::montage::PROXY_NONE;
+use mvs_sim::Real;
+use mvs_sim::World;
 use mvs_sim::actors::projectile::ProjectileExt;
 use mvs_sim::actors::{ActorRef, ProjectileId};
-use mvs_sim::chars::bugs::safe::BugsBunnySafe;
+use mvs_sim::chars::bugs::safe::{BugsBunnySafe, DropAttach};
+use mvs_sim::fighter::PlatformRef;
+use mvs_sim::fighter::anim::montages::start_montage;
+use mvs_sim::fighter::body::{floor_anchor, plat};
 use mvs_sim::input::NO_INPUT;
 use mvs_sim::name;
 use mvs_sim::setup::{MatchPlayer, MatchSetup};
+use mvs_sim::snapshot::SnapshotRing;
+use mvs_sim::state::hash_of;
 use mvs_sim::world::spawning::comp_spawn_projectile;
+use mvs_sim::world::stage::{StagePiece, stage_move_to, stage_solid_enable};
+use mvs_sim::world::stage_actors::{StageActor, StageActorOwn};
 use mvs_sim_trace::harness;
 
 const NONE: [mvs_sim::input::InputState; 2] = [NO_INPUT, NO_INPUT];
@@ -280,5 +290,319 @@ fn a_knocked_safe_loses_3_hp_on_the_fighter_it_hits() {
         } else {
             assert_eq!(m.0.2, 10.5, "tick {t}: 3 HP lost at the contact (tick {hit}), no more");
         }
+    }
+}
+
+// ---------------------------------------------------------------- the target and its floor
+
+/// Bugs at (`x`, `y`) drops his target: its id, its place set by its BeginPlay. He then stands clear of its strike.
+fn target(w: &mut World, x: Real, y: Real) -> ProjectileId {
+    let bugs = w.players[0];
+    let old = (w.fighter(bugs).body.x, w.fighter(bugs).body.y);
+    let b = &mut w.fighter_mut(bugs).body;
+    (b.x, b.y) = (x, y);
+    let cls = w.lit("BugsBunny_SafeDrop_C");
+    let id = comp_spawn_projectile(w, bugs, cls, x, y, [Some(0.0); 3], 0.0, 0.0, None).expect("the target");
+    let b = &mut w.fighter_mut(bugs).body;
+    (b.x, b.y) = old;
+    id
+}
+
+/// A target's place and its attachment, `None` once it is gone.
+fn drop_state(w: &World, id: ProjectileId) -> Option<(Real, Real, Option<DropAttach>)> {
+    let p = w.actors.projectiles.get(id)?;
+    let ProjectileExt::SafeDrop(d) = &p.ext else { panic!("a target: {:?}", p.ext) };
+    Some((p.x, p.y, d.attached))
+}
+
+fn idle(w: &mut World) {
+    w.step(&vec![NO_INPUT; w.players.len()]);
+    w.events.clear();
+}
+
+/// The safe a target spawned, where it is.
+fn spawned_safe(w: &World) -> Option<(Real, Real)> {
+    w.actors.projectiles.iter().find(|(_, p)| matches!(p.ext, ProjectileExt::BugsBunnySafe(_))).map(|(_, p)| (p.x, p.y))
+}
+
+/// Flips every switch of the Mansion: both trapdoors go down (or up).
+fn flip(w: &mut World) {
+    let any = w.registry.stage_actors.get("ScoobyElevatorSwitch_C").and_then(|k| k.any_damage).expect("its hook");
+    let run = w.stage_run.as_ref().expect("the stage's run");
+    let live = |a: &StageActor| matches!(a.own, StageActorOwn::ScoobySwitch(_)) && !a.dead;
+    let slots: Vec<usize> = run.actors.iter().enumerate().filter(|(_, a)| live(a)).map(|(i, _)| i).collect();
+    assert!(!slots.is_empty(), "the switches are there with hazards on");
+    for s in slots {
+        let s = u32::try_from(s).expect("a slot");
+        any(w, s, 1.0, ActorRef::Stage(s));
+    }
+}
+
+/// A target on the left trapdoor, with its attachment.
+fn on_trapdoor(stage: &str) -> Option<(harness::Harness, ProjectileId, DropAttach)> {
+    let mut h = on_stage(stage, true)?;
+    let bugs = h.fighter(0);
+    let y = h.w.fighter(bugs).body.y;
+    let id = target(&mut h.w, -1000.0, y);
+    let (_, ty, at) = drop_state(&h.w, id).expect("alive");
+    assert_eq!(ty, -9.0, "{stage}: on the trapdoor's top");
+    let at = at.expect("attached to the trapdoor");
+    assert!(matches!(at.floor, PlatformRef::Solid(_)), "{stage}: {at:?}");
+    Some((h, id, at))
+}
+
+/// Steps the target once over a floor that moves behind the projectiles (a stage's): it is where the floor was as the
+/// step began, as far from it as at the attach. False once it is gone.
+fn follows(w: &mut World, id: ProjectileId, at: DropAttach) -> bool {
+    let (fx, fy) = floor_anchor(w, at.floor).expect("the floor");
+    idle(w);
+    let Some((x, y, _)) = drop_state(w, id) else { return false };
+    assert_eq!((x, y), (at.x + (fx - at.floor_x), at.y + (fy - at.floor_y)));
+    true
+}
+
+/// The trapdoor goes down under the target (2850 over 1.65 s) and takes it along. 1.5 s on the target is at the
+/// trapdoor's place, far down: it is not destroyed there, it strikes and its safe comes from over that place. The
+/// trapdoor goes on down without it and stays there.
+#[test]
+fn the_target_goes_down_with_a_mansion_trapdoor() {
+    for stage in ["scoobydoo", "scoobydoo_noroof"] {
+        let Some((mut h, id, at)) = on_trapdoor(stage) else { return };
+        flip(&mut h.w);
+        let mut last = (at.x, at.y);
+        let mut safe = None;
+        for _ in 0..120 {
+            if !follows(&mut h.w, id, at) {
+                break;
+            }
+            let (x, y, _) = drop_state(&h.w, id).expect("alive");
+            assert!(y <= last.1, "{stage}: only down");
+            last = (x, y);
+            safe = safe.or_else(|| spawned_safe(&h.w));
+        }
+        assert!(drop_state(&h.w, id).is_none(), "{stage}: it ends behind its strike");
+        let safe = safe.expect("its safe");
+        assert!(safe.0 == last.0 && safe.1 > last.1 + 1300.0, "{stage}: the safe {safe:?} from over {last:?}");
+        assert!(last.1 < -2300.0, "{stage}: it went down with the trapdoor ({last:?})");
+        for _ in 0..60 {
+            idle(&mut h.w);
+        }
+        assert_eq!(floor_anchor(&h.w, at.floor), Some((at.floor_x, -2850.0)), "{stage}: the trapdoor stays down");
+    }
+}
+
+/// A floor that does not move leaves the target's place as it was set, to the bit: the Mansion's centre floor (it is
+/// attached) and the stage block (nothing to attach to).
+#[test]
+fn the_target_stays_on_a_still_floor() {
+    for (x, attached) in [(0.0, true), (-1966.0, false)] {
+        let Some(mut h) = on_stage("scoobydoo", true) else { return };
+        let bugs = h.fighter(0);
+        let y = h.w.fighter(bugs).body.y;
+        let id = target(&mut h.w, x, y);
+        let (tx, ty, at) = drop_state(&h.w, id).expect("alive");
+        assert_eq!(at.is_some(), attached, "x {x}: {at:?}");
+        assert_eq!(ty, -9.0);
+        let mut ticks = 0;
+        for _ in 0..120 {
+            idle(&mut h.w);
+            let Some((nx, ny, _)) = drop_state(&h.w, id) else { break };
+            assert_eq!((nx.to_bits(), ny.to_bits()), (tx.to_bits(), ty.to_bits()), "x {x}");
+            ticks += 1;
+        }
+        assert!((85..95).contains(&ticks), "x {x}: it strikes 1.5 s on ({ticks} ticks)");
+    }
+}
+
+/// A trapdoor that moves while its collision is off still takes the target along.
+#[test]
+fn a_floor_turned_off_keeps_the_target() {
+    let Some((mut h, id, at)) = on_trapdoor("scoobydoo") else { return };
+    let PlatformRef::Solid(b) = at.floor else { unreachable!() };
+    let solid = h.w.stage_run.as_ref().expect("the stage's run").boxes[b as usize].solid;
+    stage_solid_enable(&mut h.w, solid, false);
+    flip(&mut h.w);
+    for _ in 0..30 {
+        assert!(follows(&mut h.w, id, at), "alive");
+    }
+    assert!(drop_state(&h.w, id).is_some_and(|s| s.1 < -500.0));
+}
+
+/// The attachment is in the snapshot and the hash: the same ticks again behind a load.
+#[test]
+fn the_attached_target_survives_a_rollback() {
+    let Some((mut h, id, _)) = on_trapdoor("scoobydoo") else { return };
+    flip(&mut h.w);
+    for _ in 0..20 {
+        idle(&mut h.w);
+    }
+    let mut ring = SnapshotRing::new(1, &h.w);
+    ring.save(5, &h.w);
+    let saved = hash_of(&h.w);
+    let run = |w: &mut World| {
+        let mut out = Vec::new();
+        for _ in 0..100 {
+            idle(w);
+            out.push((hash_of(w), drop_state(w, id).map(|s| (s.0, s.1))));
+        }
+        out
+    };
+    let first = run(&mut h.w);
+    assert!(ring.load(5, &mut h.w));
+    assert_eq!(hash_of(&h.w), saved);
+    let mut free = h.w.clone();
+    let ProjectileExt::SafeDrop(d) = &mut free.actors.projectiles.get_mut(id).expect("alive").ext else { panic!() };
+    d.attached = None;
+    assert_ne!(hash_of(&free), saved, "the hash tells an attached target from one that is not");
+    assert!(run(&mut h.w) == first, "the same 100 ticks again");
+}
+
+/// The record of a World into a fresh one: the same attachment, and the same record again.
+fn reloads(w: &World, fresh: &mut harness::Harness, id: ProjectileId) {
+    let frame = mvs_sim_trace::frame_of(w, &fresh.book, &NONE, &[]).frame;
+    let loaded = mvs_sim_trace::load_frame(&mut fresh.w, &fresh.book, &frame);
+    assert!(!loaded.misses.iter().any(|m| m.contains("floorAttach")), "{:?}", loaded.misses);
+    let seq = w.actors.projectiles.get(id).expect("alive").seq;
+    let (new, _) = fresh.w.actors.projectiles.iter().find(|(_, p)| p.seq == seq).expect("the target");
+    let (a, b) = (drop_state(w, id).expect("alive"), drop_state(&fresh.w, new).expect("alive"));
+    assert_eq!((a.0, a.1), (b.0, b.1));
+    let (a, b) = (a.2.expect("attached"), b.2.expect("attached, loaded"));
+    assert_eq!((a.floor_x, a.floor_y, a.x, a.y), (b.floor_x, b.floor_y, b.x, b.y));
+    assert_eq!(floor_anchor(w, a.floor), floor_anchor(&fresh.w, b.floor));
+    let again = mvs_sim_trace::frame_of(&fresh.w, &fresh.book, &NONE, &[]).frame;
+    let diffs = mvs_trace::diff_frames(&frame, &again);
+    assert!(!diffs.iter().any(|d| d.path.contains("floorAttach")), "the attachment is written as it was read");
+}
+
+#[test]
+fn the_attached_target_reads_back_from_the_record() {
+    let Some((mut h, id, at)) = on_trapdoor("scoobydoo") else { return };
+    let mut fresh = on_stage("scoobydoo", true).expect("as the first");
+    flip(&mut h.w);
+    for _ in 0..20 {
+        idle(&mut h.w);
+    }
+    reloads(&h.w, &mut fresh, id);
+    let new = fresh.w.actors.projectiles.iter().find(|(_, p)| matches!(p.ext, ProjectileExt::SafeDrop(_)));
+    let new = new.expect("the target").0;
+    for _ in 0..30 {
+        assert!(follows(&mut fresh.w, new, at), "loaded, it follows on");
+        idle(&mut h.w);
+        assert_eq!(drop_state(&fresh.w, new).map(|s| s.1), drop_state(&h.w, id).map(|s| s.1));
+    }
+}
+
+/// On the Throne Room's side (a solid) it goes where the side goes.
+#[test]
+fn the_target_goes_with_a_throne_room_side() {
+    let Some(mut h) = on_stage("m008", true) else { return };
+    let id = target(&mut h.w, -2000.0, 190.0);
+    let (_, _, at) = drop_state(&h.w, id).expect("alive");
+    let at = at.expect("attached to the side");
+    let PlatformRef::Solid(b) = at.floor else { panic!("{at:?}") };
+    let solid = h.w.stage_run.as_ref().expect("the stage's run").boxes[b as usize].solid;
+    assert_eq!(h.w.data.stage.solids.as_deref().expect("solids")[solid as usize].name, "ThroneRoomLeftElevator_7.Box");
+    stage_move_to(&mut h.w, StagePiece::Solid(solid), 0.0, -1800.0, 2.0, 0, -1, 0, false, false);
+    for _ in 0..60 {
+        assert!(follows(&mut h.w, id, at), "alive");
+    }
+    assert!(drop_state(&h.w, id).is_some_and(|s| s.1 < at.y - 800.0));
+}
+
+/// On Rising Arena a target goes up with its platform, and down with it where the platform starts again.
+#[test]
+fn the_target_goes_with_a_rising_platform() {
+    let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else { return };
+    let layout = mvs_stage::shipped().into_iter().find(|l| l.key == "rising").expect("Rising Arena");
+    let setup = MatchSetup { players: vec![player("bugs", false), player("shaggy", false)], ..MatchSetup::default() };
+    let mut data = mvs_data::GameData::load(&store, &["bugs", "shaggy"], &layout.base).expect("the data");
+    // (a piece's size does not matter here, only its move)
+    let bounds = mvs_stage::MeshBounds { origin: [0.0, 0.0, -150.0], extent: [280.0, 440.0, 150.0] };
+    mvs_stage::apply(&mut data, &layout, &|_| Some(bounds)).expect("composes");
+    let mut w = World::new(std::sync::Arc::new(data), 1, &setup).expect("binds");
+    for _ in 0..13 {
+        idle(&mut w);
+    }
+    let rising = |r: &&mvs_sim::world::stage::PlatformRun| r.m.my > 0.0;
+    let i = w.stage_run.as_ref().and_then(|r| r.platforms.iter().find(rising)).expect("a rising platform").index;
+    let floor = PlatformRef::Stage(i);
+    let p = plat(&w, floor);
+    // Clear over its top: the trace's sphere starts outside it.
+    let id = target(&mut w, (p.left + p.right) / 2.0, p.top + 400.0);
+    let (_, y, at) = drop_state(&w, id).expect("alive");
+    let at = at.expect("attached to the platform");
+    assert_eq!((at.floor, y), (floor, p.top));
+    let ticks = 20;
+    for _ in 0..ticks {
+        assert!(follows(&mut w, id, at), "alive");
+    }
+    assert!(drop_state(&w, id).is_some_and(|s| s.1 > y + 80.0), "up with it");
+    // The platform at its highest place: its next move starts it again from its lowest.
+    let rise = w.data.stage.platforms.as_ref().expect("platforms")[i as usize].rise.as_ref().expect("its rise").top;
+    let run = w.stage_run.as_mut().expect("the stage's run").platforms.iter_mut().find(|r| r.index == i);
+    let run = run.expect("its run");
+    run.m.dy = mvs_sim::math::narrow(rise) - run.cy - 1.0;
+    idle(&mut w);
+    for _ in 0..5 {
+        assert!(follows(&mut w, id, at), "alive");
+    }
+    let low = drop_state(&w, id).expect("alive").1;
+    assert!(low < y, "down with it ({low} from {y})");
+}
+
+/// On Morty's ship a target goes with the piece it landed on, reads back from the record, and stays where it is once
+/// the ship is gone.
+#[test]
+fn the_target_goes_with_a_ship_until_it_is_gone() {
+    let setup = MatchSetup { players: vec![player("bugs", false), player("morty", false)], ..MatchSetup::default() };
+    let Some(mut h) = harness::fresh(&setup, 1) else { return };
+    let mut fresh = harness::fresh(&setup, 1).expect("as the first");
+    for _ in 0..20 {
+        idle(&mut h.w);
+        idle(&mut fresh.w);
+    }
+    let morty = h.fighter(1);
+    let m = h.w.lit("C019_Attack_Special_U_Montage");
+    start_montage(&mut h.w, morty, m, &PROXY_NONE, None);
+    let mut ship = None;
+    for _ in 0..120 {
+        idle(&mut h.w);
+        let over = mvs_sim::math::narrow(h.w.stage.ground.top) + 100.0;
+        ship =
+            h.w.actors
+                .ships
+                .iter()
+                .find(|(_, s)| !s.dead && s.pieces.iter().all(|p| p.on && s.y + p.dy > over))
+                .map(|(id, _)| id);
+        if ship.is_some() {
+            break;
+        }
+    }
+    let ship = ship.expect("his up special, the ship up over the floor");
+    // A piece that is not the first.
+    let s = h.w.actors.ships.get(ship).expect("alive");
+    let (i, pc) = s.pieces.iter().enumerate().skip(1).find(|(_, p)| p.on && p.trace).expect("a second piece");
+    let (x, y) = (s.x + pc.dx, s.y + pc.dy + pc.hh);
+    let id = target(&mut h.w, x, y + 400.0);
+    let (_, ty, at) = drop_state(&h.w, id).expect("alive");
+    let at = at.expect("attached to the ship");
+    assert!(matches!(at.floor, PlatformRef::Spawned(ActorRef::Ship(r), _) if r == ship), "{at:?} (piece {i})");
+    assert!((ty - y).abs() < 0.01, "on its top ({ty}, {y})");
+    // (a ship moves at the frame's head, ahead of the target: no move behind)
+    let mut moved = false;
+    for _ in 0..5 {
+        idle(&mut h.w);
+        let (fx, fy) = floor_anchor(&h.w, at.floor).expect("the ship");
+        let (x, y, _) = drop_state(&h.w, id).expect("alive");
+        assert_eq!((x, y), (at.x + (fx - at.floor_x), at.y + (fy - at.floor_y)));
+        moved |= y != at.y;
+    }
+    assert!(moved, "the ship moves");
+    reloads(&h.w, &mut fresh, id);
+    h.w.actors.ships.get_mut(ship).expect("alive").dead = true;
+    let (x, y, _) = drop_state(&h.w, id).expect("alive");
+    for _ in 0..10 {
+        idle(&mut h.w);
+        assert_eq!(drop_state(&h.w, id), Some((x, y, None)), "left where it was");
     }
 }
