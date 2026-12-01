@@ -215,12 +215,13 @@ impl Net {
         let stop = cancel.clone();
         let spawned = std::thread::Builder::new().name("mvs-net-resume".to_owned()).spawn(move || {
             if let Some(h) = hold {
-                let until = h.saturating_duration_since(Instant::now());
-                let step = Duration::from_millis(20);
-                let mut slept = Duration::ZERO;
-                while slept < until && !stop.load(Ordering::Relaxed) {
-                    std::thread::sleep(step.min(until - slept));
-                    slept += step;
+                // (in slices, so that a cancel is seen; by the clock, as each sleep runs long on a busy PC)
+                while !stop.load(Ordering::Relaxed) {
+                    let left = h.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        break;
+                    }
+                    std::thread::sleep(left.min(Duration::from_millis(20)));
                 }
             }
             let r = start(&address, &key, &o, &x, Some(got));
