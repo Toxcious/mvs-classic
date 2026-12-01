@@ -10,7 +10,8 @@
 //!
 //! C018SwapProjectile's own graph (BeginPlay @375 / Reflected @326 / EndPlay @248: OriginalInstigator, ClearMoveToPositions
 //! destroying C018WarpToPosition_C actors, which no live graph spawns) does nothing the sim can see beyond its
-//! parent's, so it is entered with no hooks.
+//! parent's. Its one hook is an empty `reflected`, which lets a reflect take it: the new owner's hit then pulls the
+//! fighter it meets to him.
 
 use crate::Real;
 use crate::State;
@@ -30,7 +31,9 @@ use crate::fighter::{FighterId, actor_y, set_grounded};
 use crate::math::ue::{safe_normal2d, size2d};
 use crate::math::{max, min};
 use crate::name;
-use crate::registry::entries::{ActorBuffHooks, ActorEntry, ActorHooks, BuffEntry, BuffHooks, ProjectileHooks};
+use crate::registry::entries::{
+    ActorBuffHooks, ActorEntry, ActorHooks, BuffEntry, BuffHooks, ProjectileHooks, ReflectHooks,
+};
 use crate::registry::props::{num, obj};
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
@@ -61,7 +64,7 @@ pub struct WarpExt {
     pub min_t: Real,
     /// MaximumTime.
     pub max_t: Real,
-    /// GetInstigator (SpawnBuffActor's Instigator: Marvin).
+    /// GetInstigator (SpawnBuffActor's Instigator: Marvin, or who reflected the shot).
     pub inst: Option<FighterId>,
     /// WarpEnemy: PostMoveKnockback.AttackID @2130.
     pub attack_id: i32,
@@ -254,6 +257,10 @@ fn warp_fighter_hit_actor_begin(_w: &mut World, _a: ActorRef, _i: u32, _from: Op
     true
 }
 
+/// C018SwapProjectile's Reflected override (@326, @10-72): behind its parent's, ClearMoveToPositions and
+/// OriginalInstigator = the new Instigator, neither with anything to do here.
+fn swap_reflected(_w: &mut World, _a: ActorRef) {}
+
 /// This file's registry entries: the swap projectile, the two warp buffs through `dynamic_move_buffs` (WarpEnemy is a
 /// child of WarpMove: WarpMove's overrides, its own begin and end behind them) and Buff_C018WarpFighterHit_C.
 pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
@@ -261,7 +268,10 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         SWAP,
         ActorEntry::new(
             ActorClass::Projectile(ProjectileClass::C018SwapProjectile),
-            ActorHooks::Projectile(ProjectileHooks::default()),
+            ActorHooks::Projectile(ProjectileHooks {
+                reflect: ReflectHooks { reflected: Some(swap_reflected), ..ReflectHooks::default() },
+                ..ProjectileHooks::default()
+            }),
         ),
     )?;
     dynamic_move_buffs(

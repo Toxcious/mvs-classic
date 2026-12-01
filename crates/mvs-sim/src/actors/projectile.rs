@@ -176,6 +176,9 @@ pub struct Projectile {
     pub ally_over: Option<IndexSet<i32>>,
     pub can_turn_on_hit_box: bool,
     pub hit_gate_tick: i32,
+    /// SpawnedActorParent OnHitByAlly's DoOnce (`hits::ally_deflect`): the frames left of the Delay that opens it
+    /// again, 0 while it is open.
+    pub deflect_left: i32,
     pub restore_tick: i32,
     pub base_hit: Real,
     pub base_hurt: Real,
@@ -363,6 +366,7 @@ impl Projectile {
             ally_over: None,
             can_turn_on_hit_box: true,
             hit_gate_tick: -1,
+            deflect_left: 0,
             restore_tick: -1,
             base_hit: 0.0,
             base_hurt: 0.0,

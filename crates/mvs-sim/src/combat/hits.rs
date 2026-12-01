@@ -808,8 +808,8 @@ pub fn fighter_ally_actor_hit(
     }
 }
 
-/// `hitBy`: a projectile's own OnHitByAlly / OnHitByEnemy (SpawnedActorParent's
-/// handlers do nothing, so a class without the hook gets no call).
+/// `hitBy`: a projectile's own OnHitByAlly / OnHitByEnemy. SpawnedActorParent's OnHitByEnemy (@24333) does nothing,
+/// so a class without the hook gets no call; its OnHitByAlly is [`ally_deflect`], a fighter's hit's alone.
 #[allow(clippy::too_many_arguments, reason = "the call's inputs")]
 pub fn hit_by(
     w: &mut World,
@@ -829,6 +829,40 @@ pub fn hit_by(
     if let Some(h) = hook {
         h(w, g, ally, dx, dy, bkb, attack_type, by);
     }
+}
+
+/// SpawnedActorParent OnHitByAlly (@24031) with a fighter as the Attacker (@24144): a projectile with
+/// AlliesCanDeflectMoveDirection and EnableProjectileMovement goes on in the hit's direction at the speed it has
+/// (`dx`, `dy`: the hit's, in the sim's axes; zero stops it), for a packet with neither DirectKnockbackTowardsSocket
+/// nor VacuumKnockback (@24154-24268), once in AllyDeflectBufferDuration (the DoOnce @3829-3844, Delay @4122 ->
+/// @3138). MulticastDeflectVelocity (@24283) writes ProjectileMovement.Velocity alone: GetVelocity keeps the velocity
+/// of the movement's last tick, as in `projectile::launch_from_hit`.
+// Unverified: the Delay is counted in the projectile's pass, as `reflect_tick`'s, and held in its own hit pause;
+// whether the build counts the hit's own frame is not read.
+// PieProjectile alone has the flag, and no class that overrides OnHitByAlly does.
+pub fn ally_deflect(w: &mut World, pr: crate::actors::ProjectileId, p: &HitPacket, dx: Real, dy: Real) {
+    let Some(x) = w.actors.projectiles.get(pr) else { return };
+    if x.dead || x.deflect_left != 0 {
+        return;
+    }
+    let c = crate::actors::projectile::class_p(w, x);
+    if !truthy(c, "AlliesCanDeflectMoveDirection") || !truthy(c, "EnableProjectileMovement") {
+        return;
+    }
+    let direct = p.direct_knockback_toward_socket.or(p.direct_knockback_towards_socket).unwrap_or(false);
+    if direct || p.vacuum_knockback.unwrap_or(false) {
+        return;
+    }
+    let delay = crate::registry::props::num(c, "AllyDeflectBufferDuration").unwrap_or(0.0);
+    let [_, nx, ny] = ue::normal([0.0, dx, dy], ue::KINDA_SMALL_NUMBER); // @3952
+    let speed = ue::size2d([x.vx, x.vy]); // @3994
+    let x = w.actors.projectiles.get_mut(pr).expect("a live projectile");
+    x.deflect_left = crate::math::to_int32(crate::fighter::common::latent_frames(delay));
+    if x.comp_v.is_none() {
+        x.comp_v = Some(if x.age == 0 { (0.0, 0.0) } else { (x.vx, x.vy) });
+    }
+    x.vx = nx * speed;
+    x.vy = ny * speed;
 }
 
 /// `projectileHitDir`: pfgDoDamage's direction for a hitbox owned by a spawned actor
@@ -2432,13 +2466,42 @@ fn charge_hit_sound(w: &mut World, vic: FighterId, pct: Real) {
     w.events.push(Event::Sound { fighter: id, ev, x: Some(x), y: Some(y), hit: None, pooled: true, key: None });
 }
 
-/// `fighterHitDir`: pfgDoDamage's direction for a fighter's handler. `d`: the packet's
-/// direction; `at`, `hit_box`: LocalHitLocation and the call's HitBox; `lv`: the legacy vacuum's direction.
-/// @10359-11499: X x LocalLeftRightModifier (the facing); IgnoreFacing takes -1 for either facing. Then
-/// DirectionalKnockback, KnockBackMirror, the socket direction and the legacy vacuum, each overwriting the one
-/// before.
+/// pfgDoDamage's direction for a fighter's handler up to its socket step, for any HitActor (@8525-12094). `d`: the
+/// packet's direction; `vic`: the HitActor's location, which is its BPI_GetRootCapsule's too (a fighter's capsule
+/// and SpawnedActorParent's Capsule are the root); `at`: LocalHitLocation, `None` for a call without a HitBox.
+/// @10359-11499: X x LocalLeftRightModifier (the facing); IgnoreFacing takes -1 for either facing. DirectionalKnockback
+/// (@8525-8996) takes the vector from the hit to the HitActor in the (Y, Z) plane in their place, zero without a
+/// HitBox. Then KnockBackMirror.
 /// Deviation: a capsule hit shape's `at` is its first end, not the component's centre (no capsule hit shape of the
 /// ported data has the DirectionalKnockback flag).
+pub fn fighter_base_dir(
+    w: &World,
+    att: FighterId,
+    p: &HitPacket,
+    d: Option<crate::combat::DataVec>,
+    vic: V2,
+    at: Option<V2>,
+) -> V2 {
+    let (ddx, ddy) = d.map_or((1.0, 0.0), |d| (d.x.unwrap_or(Real::NAN), d.y.unwrap_or(Real::NAN)));
+    let a = w.fighter(att);
+    let mut dx = ddx * if p.ignore_facing.unwrap_or(false) { -1.0 } else { a.body.facing_dir };
+    let mut dy = ddy;
+    if p.directional_knockback.unwrap_or(false) {
+        (dx, dy) = at.map_or((0.0, 0.0), |at| (vic.x - at.x, vic.y - at.y));
+    }
+    if p.knock_back_mirror.unwrap_or(false) {
+        // @11535-12094: the horizontal direction flips when the HitActor is behind the attacker.
+        let behind = if a.body.facing_dir < 0.0 { vic.x >= a.body.x } else { vic.x <= a.body.x };
+        if behind {
+            dx = -dx;
+        }
+    }
+    V2 { x: dx, y: dy }
+}
+
+/// `fighterHitDir`: pfgDoDamage's direction for a fighter's handler on a fighter. `d`, `at`, `hit_box`: as
+/// [`fighter_base_dir`]'s; `lv`: the legacy vacuum's direction. The socket direction and the legacy vacuum each
+/// overwrite what is before them.
 #[allow(clippy::too_many_arguments, reason = "the call's inputs")]
 fn fighter_hit_dir(
     w: &World,
@@ -2451,24 +2514,8 @@ fn fighter_hit_dir(
     lv: Option<(Real, Real)>,
     open: Option<&OpenPose>,
 ) -> V2 {
-    let (ddx, ddy) = d.map_or((1.0, 0.0), |d| (d.x.unwrap_or(Real::NAN), d.y.unwrap_or(Real::NAN)));
-    let a = w.fighter(att);
-    let mut dx = ddx * if p.ignore_facing.unwrap_or(false) { -1.0 } else { a.body.facing_dir };
-    let mut dy = ddy;
-    if p.directional_knockback.unwrap_or(false) {
-        // @8405-8996: the victim's root capsule location minus LocalHitLocation in the (Y, Z) plane; without a HitBox
-        // the vector is zero.
-        dx = if hit_box { w.fighter(vic).body.x - at.x } else { 0.0 };
-        dy = if hit_box { fighter::actor_y(w, vic) - at.y } else { 0.0 };
-    }
-    if p.knock_back_mirror.unwrap_or(false) {
-        // The horizontal direction flips when the victim is behind the attacker.
-        let vx = w.fighter(vic).body.x;
-        let behind = if a.body.facing_dir < 0.0 { vx >= a.body.x } else { vx <= a.body.x };
-        if behind {
-            dx = -dx;
-        }
-    }
+    let place = V2 { x: w.fighter(vic).body.x, y: fighter::actor_y(w, vic) };
+    let V2 { x: mut dx, y: mut dy } = fighter_base_dir(w, att, p, d, place, hit_box.then_some(at));
     // @12462-12649: "Direct Knockback Toward Socket" with VacuumKnockback off and DoesSocketExist.
     let direct = p.direct_knockback_toward_socket.or(p.direct_knockback_towards_socket).unwrap_or(false);
     if !p.vacuum_knockback.unwrap_or(false) && direct && socket_exists(w, att, p.knockback_target_socket) {

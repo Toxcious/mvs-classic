@@ -64,18 +64,6 @@ fn put_pose(w: &World, pose: Pose) {
     }
 }
 
-/// The packet's KnockBackDirection, {X: 1, Y: 0} without one (a missing part is NaN).
-fn kb_dir(q: &HitPacket) -> (Real, Real) {
-    match &q.knock_back_direction {
-        None => (1.0, 0.0),
-        Some(d) => (d.x.unwrap_or(Real::NAN), d.y.unwrap_or(Real::NAN)),
-    }
-}
-
-fn facing(w: &World, f: FighterId) -> Real {
-    w.fighter(f).body.facing_dir
-}
-
 fn team(w: &World, f: FighterId) -> i32 {
     w.fighter(f).team.team
 }
@@ -159,8 +147,8 @@ fn ch_of(s: &WorldSphere) -> i32 {
 /// actor of World.actors (its kind's `hurt_box`: `fighterHitsActor`). Each Hitframe hits an actor once (its hit
 /// set, the actor's id + 1000); the entry rows and the stops (`entryStops`), then the dealer's dealt pass
 /// (@5617-5904) ahead of the direction.
-/// Not ported: the hitbox shapes are tested in the play plane; the direction is the Hitframe's with the dealer's
-/// facing (no KnockBackMirror), BaseKnockBack without charge.
+/// Not ported: the hitbox shapes are tested in the play plane; BaseKnockBack is without charge; the direction is
+/// `hits::fighter_base_dir`'s, without VelocityInsteadOfFacing and the socket and legacy vacuum steps behind it.
 pub fn melee_projectile_test(w: &mut World, att: FighterId) {
     let mut pose: Pose = None;
     melee_projectile_test_with(w, att, &mut pose);
@@ -220,11 +208,18 @@ fn melee_projectile_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             }
             // @5617-5904: the dealer's dealt pass with the projectile as Victim, ahead of the direction.
             let q = buff::apply_dealt_damage_mods(w, att, prr, &h.p, true);
-            let (kx, ky) = kb_dir(&q);
-            let dx = kx * facing(w, att);
+            let pj = w.actors.projectiles.get(pr).expect("a live projectile");
+            let d = hits::fighter_base_dir(
+                w,
+                att,
+                &q,
+                q.knock_back_direction,
+                V2 { x: pj.x, y: pj.y },
+                Some(V2 { x: over.x, y: over.y }),
+            );
             // @15158-15462: ReflectProjectiles -> the dealer's Comp_ReflectProjectile.ReflectProjectile(HitActor, the
             // hit); reflect timing: ahead in the fighter pass, behind in detectProjectileHits.
-            fighter_hits_projectile(w, att, pr, &q, dx, ky, true, h.charged);
+            fighter_hits_projectile(w, att, pr, &q, d.x, d.y, true, h.charged);
         }
         phases::give_actives(w, hs);
     }
@@ -326,7 +321,8 @@ pub fn fighter_hits_actor(
 
 /// `fighterHitsProjectile`: pfgDoDamage of fighter `att`'s handler with the projectile
 /// `pr` as HitActor and the packet `p`, from @15084 on: `dx`, `dy` the packet's knockback direction in the sim's
-/// axes (the facing applied). Also the call of a buff's graph on the owner's handler (Buff_DodgeReflect @1115).
+/// axes (its facing, DirectionalKnockback and mirror steps applied). Also the call of a buff's graph on the owner's
+/// handler (Buff_DodgeReflect @1115).
 /// `hit_box`: the call has a hit box (HitAnything's HitBoxInfo.HitBox); `charged_time`: the Hitframe's, for the
 /// dealer's hit pause on a Hit. NotifyAllyOfHit (@8400 -> @21344) at the end, whichever way the call ended, with the
 /// actor's team as it is then: a projectile the call reflected is of the reflector's team.
@@ -403,6 +399,9 @@ fn hits_projectile(
     // HitByAlly / HitByEnemy's Attacker: the dealer (Comp_Pawn_HitBoxHandler @19466-19486, DamageManager @8047).
     let bkb = p.base_knock_back.unwrap_or(0.0);
     hits::hit_by(w, pr, ally, dx, dy, bkb, -1, Some(ActorRef::Fighter(att)));
+    if ally {
+        hits::ally_deflect(w, pr, p, dx, dy);
+    }
     // HitByEnemy's other bindings: the actor's buffs.
     if !ally && !sh::dead(w, prr) && has_elem(w) {
         let arg = ActorBuffArg { by: att, kx: -dx, ky: dy };
@@ -502,9 +501,10 @@ fn melee_item_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
                 continue;
             }
             let q = buff::apply_dealt_damage_mods(w, att, ir, &h.p, true); // @5617-5904
-            let (dx, dy) = kb_dir(&q);
-            let kx = -dx * facing(w, att); // the packet's X (UE Y), as meleeProjectileTest
-            fighter_hits_item(w, att, it, &q, kx, dy, h.charged, true, V2 { x: over.x, y: over.y });
+            let at = V2 { x: over.x, y: over.y };
+            let d = hits::fighter_base_dir(w, att, &q, q.knock_back_direction, V2 { x, y }, Some(at));
+            // (the packet's X is UE Y, as meleeProjectileTest)
+            fighter_hits_item(w, att, it, &q, -d.x, d.y, h.charged, true, at);
         }
         phases::give_actives(w, hs);
     }
@@ -870,12 +870,16 @@ fn melee_damage_box_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             }
             // CanBeHitBy @659: another team takes the damage; either team then gets DamageAndLaunch's HitByEnemy
             // @3723 / HitByAlly @8047 broadcast (a victim ApplyDamage destroyed gets none), the direction the
-            // packet's KnockBackDirection with X along the attacker's facing. Between ApplyDamage and HitByEnemy the
-            // attacker's rumble (@3668). A refused hit with ForceKnockback (@8516 goto 3222) runs that tail after its
-            // HitByAlly, Hit false.
+            // attacker's (`hits::fighter_base_dir`). Between ApplyDamage and HitByEnemy the attacker's rumble
+            // (@3668). A refused hit with ForceKnockback (@8516 goto 3222) runs that tail after its HitByAlly, Hit
+            // false.
             let d = sh::can_be_hit_by_d(sh::comp(w, prr, "Comp_Actor_Destructible"));
             let ally = !sa::can_be_hit_by(team(w, att), owner_team(w, prr), d); // @659
             let q = buff::apply_dealt_damage_mods(w, att, prr, &h.p, true); // @5617-5904
+            let x = w.actors.projectiles.get(pr).expect("a live projectile");
+            let place = V2 { x: x.x, y: x.y };
+            let hit_at = V2 { x: met.x, y: met.y };
+            let dir = hits::fighter_base_dir(w, att, &q, q.knock_back_direction, place, Some(hit_at));
             let dmg = q.damage.unwrap_or(0.0) * w.fighter(att).charge.charge_dmg_mult;
             if !ally
                 && dmg != 0.0
@@ -884,19 +888,17 @@ fn melee_damage_box_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             {
                 spawning::destroy_projectile(w, pr, false);
             }
-            let (kx, ky) = kb_dir(&q);
-            let dx = kx * facing(w, att);
             let bkb = q.base_knock_back.unwrap_or(0.0);
             let by = Some(ActorRef::Fighter(att));
             if ally && !sh::dead(w, prr) {
-                hits::hit_by(w, pr, true, dx, ky, bkb, -1, by); // @8047
+                hits::hit_by(w, pr, true, dir.x, dir.y, bkb, -1, by); // @8047
             }
             if ally && !q.force_knockback.unwrap_or(false) {
                 continue;
             }
             crate::fighter::tick::controller_rumble(w, att, q.controller_rumble); // @3668
             if !sh::dead(w, prr) {
-                hits::hit_by(w, pr, false, dx, ky, bkb, -1, by); // @3723
+                hits::hit_by(w, pr, false, dir.x, dir.y, bkb, -1, by); // @3723
             }
             if ally {
                 continue;

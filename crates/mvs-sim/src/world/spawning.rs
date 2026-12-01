@@ -988,6 +988,10 @@ pub fn projectiles_pass(w: &mut World) {
         if !pm_ref(w, pr).dead && pm_ref(w, pr).reflect.is_some() {
             crate::combat::reflect::reflect_tick(w, ActorRef::Projectile(pr));
         }
+        // The Delay of its OnHitByAlly's gate (`hits::ally_deflect`), a latent action too.
+        if pm_ref(w, pr).deflect_left > 0 {
+            pm(w, pr).deflect_left -= 1;
+        }
         // Its skeletal mesh's tick (TG_PrePhysics, behind the actor's), then its simulating
         // body's step.
         if !pm_ref(w, pr).dead && crate::actors::actor_montage::has_anim(w, ActorRef::Projectile(pr)) {
