@@ -544,6 +544,7 @@ impl World {
         each(w, Ps, items::release_items);
         items::items_pass(w);
         phases::item_spawned_hits(w);
+        phases::projectile_own_hits(w);
         phases::dodge_ticks(w);
 
         // The leftover latent pass and the timers.

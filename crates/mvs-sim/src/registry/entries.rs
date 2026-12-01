@@ -286,6 +286,9 @@ pub struct ProjectileHooks {
     /// family), for a spawn by a fighter; the spawn sets `by_fighter` after it.
     pub make_opts: Option<fn(&World, FighterId, &SpawnRequest) -> crate::actors::projectile::MakeOpts>,
     pub begin: Option<fn(&mut World, ProjectileId)>,
+    /// A move inside BeginPlay, ahead of the rest of `begin`: the overlaps that begin in it. The blast-box clamp's
+    /// (@14989, ahead of NumberOfActorsAllowed), and the class's own to UE X 0 where it spawned off it.
+    pub begin_moved: Option<fn(&mut World, ProjectileId)>,
     pub receive_hit: Option<ProjectileReceiveHit>,
     pub damage_box: Option<fn(&World, ProjectileId) -> Option<WorldSphere>>,
     pub reflect: ReflectHooks,
@@ -300,6 +303,10 @@ pub struct ProjectileHooks {
     pub moved: Option<fn(&mut World, ProjectileId)>,
     pub split: Option<fn(&mut World, ProjectileId)>,
     pub overlap: Option<fn(&mut World, ProjectileId, FighterId)>,
+    /// Its damage body's bGenerateOverlapEvents where the class's graph writes it (none: the template's).
+    pub overlap_events: Option<fn(&World, ProjectileId) -> bool>,
+    /// Its own hits on what is no fighter, once a tick behind the items' moves and hits.
+    pub hits: Option<fn(&mut World, ProjectileId)>,
     pub non_item_pickup: Option<fn(&mut World, ProjectileId, FighterId)>,
     pub pickup_label: bool,
     pub hitbox_begin_overlap: Option<fn(&mut World, ProjectileId, ActorRef)>,

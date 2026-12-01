@@ -83,6 +83,17 @@ pub fn item_spawned_hits(w: &mut World) {
     }
 }
 
+/// The projectile classes' own hits on what is no fighter (`ProjectileHooks::hits`), behind the items' moves and hits.
+pub fn projectile_own_hits(w: &mut World) {
+    let mut k = 0;
+    while let Some(pr) = w.actors.projectiles.nth(k) {
+        k += 1;
+        if let Some(h) = projectile_hooks(w, pr).and_then(|k| k.hits) {
+            h(w, pr);
+        }
+    }
+}
+
 /// `dodgeTick` of the fighters, then of every actor family in that order: projectiles, items,
 /// actors, markers, mortars, aim punches, accelerators.
 pub fn dodge_ticks(w: &mut World) {

@@ -31,6 +31,7 @@ use crate::world::World;
 use crate::world::items;
 use crate::world::spawning;
 use crate::world::stage_actors as sa;
+use crate::world::stage_actors::StageHurt;
 use indexmap::IndexSet;
 use mvs_data::fighter::ActorDef;
 use mvs_data::value::{Props, Value};
@@ -1426,32 +1427,33 @@ fn hit_body_over_bodies(w: &mut World, a: ActorRef, b: crate::actors::ActorId) -
 
 /// `lightHitSound`: DamageAndLaunch's light path on a victim that is no fighter
 /// (@3222 -> @3346: BaseKnockBack and HitStunMult not above 0): with a positive Damage LightHitReactionMulticast
-/// @3468 -> PlayHitSound at the hit, none when the dealer is a fighter in hitstun (@140-329). `instigator`: the
-/// victim's owner.
+/// @3468 -> PlayHitSound at the hit, none when the dealer is a fighter in hitstun (@140-329). `owner`: the dealer's,
+/// `None` for an actor the world spawned; `instigator`: the victim's owner.
 // Unverified: GetVictimPhysmat is taken as 6 (flesh, no PhysMaterialOverride) for every spawned victim.
 #[allow(clippy::too_many_arguments, reason = "the call's inputs")]
 pub fn light_hit_sound(
     w: &mut World,
     hit: &HitPacket,
     dmg: Real,
-    owner: FighterId,
+    owner: Option<FighterId>,
     at: V2,
     by_fighter: bool,
     instigator: crate::events::Fid,
 ) {
+    let fighter_dealer = owner.filter(|_| by_fighter);
     let Some(ev) = hit.on_hit_sound.or(hit.on_hit_audio) else { return };
     if hit.base_knock_back.unwrap_or(0.0) > 0.0
         || hit.hit_stun_mult.unwrap_or(0.0) > 0.0
         || dmg.is_nan()
         || dmg <= 0.0
-        || (by_fighter && hits::in_hitstun(w.fighter(owner)))
+        || fighter_dealer.is_some_and(|o| hits::in_hitstun(w.fighter(o)))
     {
         return;
     }
-    let charge = by_fighter.then(|| crate::fighter::percent_charged(w, owner));
+    let charge = fighter_dealer.map(|o| crate::fighter::percent_charged(w, o));
     let sh = SoundHit { victim: -1, z_floor: None, charge, surface: Some(6), instigator: Some(instigator) };
-    let fighter = w.fighter(owner).id;
-    w.events.push(Event::Sound { fighter, ev, x: Some(at.x), y: Some(at.y), hit: Some(sh), pooled: false, key: None });
+    let (fighter, pooled) = owner.map_or((-1, true), |o| (w.fighter(o).id, false));
+    w.events.push(Event::Sound { fighter, ev, x: Some(at.x), y: Some(at.y), hit: Some(sh), pooled, key: None });
 }
 
 /// `actorDamageAndLaunch`: Comp_Pawn_DamageManager DamageAndLaunch on a
@@ -1466,7 +1468,7 @@ pub fn actor_damage_and_launch(
     hit: &HitPacket,
     dmg: Real,
     causer: ActorRef,
-    owner: FighterId,
+    owner: Option<FighterId>,
     at: V2,
     by_fighter: bool,
 ) -> bool {
@@ -1495,8 +1497,8 @@ pub fn actor_damage_and_launch(
     light_hit_sound(w, hit, dmg, owner, at, by_fighter, inst);
     // @3589-3668: a BPI_BaseFighter dealer's BPI_ControllerRumble(ControllerRumble), on the refused ForceKnockback
     // branch too (@8516 goto 3222).
-    if by_fighter {
-        crate::fighter::tick::controller_rumble(w, owner, hit.controller_rumble);
+    if by_fighter && let Some(o) = owner {
+        crate::fighter::tick::controller_rumble(w, o, hit.controller_rumble);
     }
     can
 }
@@ -1541,25 +1543,77 @@ fn stage_body_overlap(w: &mut World, a: ActorRef, i: u32, set: Set, on: bool) {
 }
 
 /// A spawned dealer's pfgDoDamage on a placed stage actor from IsVulnerableTo (@4608) on: DamageAndLaunch, then on a
-/// Hit the owner's pause, the HitNonPlayer of a projectile or an item, and HitAnything.
-fn damage_stage_actor(w: &mut World, a: ActorRef, k: &'static StageActorEntry, bref: ActorRef, hit: &HitPacket) {
-    // Deviation: a dealer with no owner (an actor the world spawned) deals no hit here; the one class that has such an
-    // actor (BugsBunnySafe) has no hit box of the parent's and hits fighters alone from its own test.
-    let Some(o) = owner(w, a) else { return };
+/// Hit the owner's pause, the HitNonPlayer of a projectile or an item, and HitAnything. Returns Hit. A dealer with no
+/// owner (an actor the world spawned) is of team -1, a stage actor's own: only one with FriendlyFire takes its hit.
+fn damage_stage_actor(
+    w: &mut World,
+    a: ActorRef,
+    k: &'static StageActorEntry,
+    bref: ActorRef,
+    hit: &HitPacket,
+) -> bool {
     if !sa::stage_vulnerable(w, k, bref) {
-        return;
+        return false;
     }
     let dmg = charged_damage(w, a, hit);
     let team = owner_team(w, a);
     let at = at_of(w, a);
+    let o = owner(w, a);
     if !sa::stage_damage_and_launch(w, bref, team, hit, dmg, a, o, at, false) {
-        return;
+        return false;
     }
     spawned_owner_pause(w, a, hit, |w| sa::stage_hit_pause_scale(w, k, bref));
     if matches!(a, ActorRef::Projectile(_) | ActorRef::Item(_)) {
         dealer_hit_non_player(w, a, crate::real(prj::NOT_SPAWNED_ACTOR), bref);
     }
     hits::hit_anything(w, a, bref);
+    true
+}
+
+/// A projectile's own pfgDoDamage call (its class's graph, not the parent's hit box; the dealer has IsProjectile or
+/// BPI_Projectiles) on the actor `b` that is no fighter (itself too), with the call's OnHitBuffsParam `rows`.
+/// Returns HitSuccessful.
+pub(crate) fn projectile_own_hit(
+    w: &mut World,
+    pr: ProjectileId,
+    b: ActorRef,
+    hit: &HitPacket,
+    rows: &[OnHitBuffRow],
+) -> bool {
+    let a = ActorRef::Projectile(pr);
+    let ctx = hits::DamageCall { hit_box: true, comp: None, clank: false, rows: Some(rows) };
+    // @4032-4598: a victim with a HitBoxHandler (a SpawnedActorParent's) that is IsInvulnerableToProjectiles (saved by
+    // Steven_ShieldActor alone, which _Up takes it from) pops the call of a dealer that has IsProjectile or
+    // BPI_Projectiles (the safe).
+    if matches!(b, ActorRef::Projectile(_) | ActorRef::Actor(_))
+        && comp(w, b, "Comp_Actor_Destructible").is_some_and(|c| hits::truthy(c, "IsInvulnerableToProjectiles"))
+    {
+        return false;
+    }
+    match b {
+        ActorRef::Stage(i) => stage_kind(w, i).is_some_and(|k| damage_stage_actor(w, a, k, b, hit)),
+        // (owned or not, IsProjectile or a damage body alone)
+        ActorRef::Projectile(id) => !spawned_refuses(w, a, b) && damage_spawned_actor_call(w, a, id, hit, &ctx),
+        _ => hits::do_damage(w, a, b, hit, &ctx),
+    }
+}
+
+/// The placed stage actor `i` has a hurt shape of one of the object types `types` that one of `shapes` meets.
+/// `body`: the caller's buffer.
+pub(crate) fn stage_actor_met(
+    w: &mut World,
+    i: u32,
+    types: &[Real],
+    shapes: &[WorldSphere],
+    body: &mut Vec<StageHurt>,
+) -> bool {
+    let Some(kind) = stage_kind(w, i) else { return false };
+    sa::stage_hurt(w, kind, ActorRef::Stage(i), body).is_some_and(|c| {
+        types.iter().any(|&t| {
+            crate::combat::melee_actors::hurt_ch(crate::math::to_int32(t)).map(i32::from)
+                == Some(crate::math::to_int32(c))
+        })
+    }) && shapes.iter().any(|s| sa::stage_hurt_over(s, body))
 }
 
 /// `hits::hit_box_actor_hits` for the placed stage actors, which the trace gather does not hold: a dealer's hit box
@@ -1582,14 +1636,7 @@ pub(crate) fn hit_box_stage_hits(
         }
         let bref = ActorRef::Stage(i);
         let Some(kind) = stage_kind(w, i) else { continue };
-        let channel = sa::stage_hurt(w, kind, bref, &mut body);
-        let asked = channel.is_some_and(|c| {
-            types.iter().any(|&t| {
-                crate::combat::melee_actors::hurt_ch(crate::math::to_int32(t)).map(i32::from)
-                    == Some(crate::math::to_int32(c))
-            })
-        });
-        if !asked || !shapes.iter().any(|s| sa::stage_hurt_over(s, &body)) {
+        if !stage_actor_met(w, i, types, shapes, &mut body) {
             over.shift_remove(&bref);
             continue;
         }
@@ -1666,9 +1713,6 @@ fn actor_route_body(
     clanked: &mut bool,
 ) -> bool {
     let bref = ActorRef::Actor(b);
-    // Deviation: a dealer with no owner (an actor the world spawned) deals no hit here; the one class that has such an
-    // actor (BugsBunnySafe) has no hit box of the parent's and hits fighters alone from its own test.
-    let Some(o) = owner(w, a) else { return false };
     if dead(w, bref) {
         return false;
     }
@@ -1689,7 +1733,7 @@ fn actor_route_body(
             return false;
         }
     }
-    actor_tail(w, a, b, o, packet, &hit, at, ctx.rows)
+    actor_tail(w, a, b, packet, &hit, at, ctx.rows)
 }
 
 /// [`actor_route`] from DamageAndLaunch on.
@@ -1698,7 +1742,6 @@ fn actor_tail(
     w: &mut World,
     a: ActorRef,
     b: crate::actors::ActorId,
-    o: FighterId,
     packet: &HitPacket,
     hit: &HitPacket,
     at: Option<V2>,
@@ -1708,6 +1751,7 @@ fn actor_tail(
     let at = at.unwrap_or_else(|| at_of(w, a));
     let dmg = charged_damage(w, a, hit);
     let team = owner_team(w, a);
+    let o = owner(w, a);
     if !actor_damage_and_launch(w, b, team, hit, dmg, a, o, at, false) {
         return false;
     }

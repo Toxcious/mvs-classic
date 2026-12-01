@@ -2920,7 +2920,7 @@ pub enum HitShape {
 }
 
 /// A dealer's actor is gone or dead (`a.dead`), for the kinds a hit box can overlap.
-fn actor_gone(w: &World, a: ActorRef) -> bool {
+pub(crate) fn actor_gone(w: &World, a: ActorRef) -> bool {
     match a {
         ActorRef::Projectile(id) => w.actors.projectiles.get(id).is_none_or(|p| p.dead),
         ActorRef::Item(id) => w.actors.items.get(id).is_none_or(|i| i.dead),

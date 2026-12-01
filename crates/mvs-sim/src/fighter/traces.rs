@@ -1604,6 +1604,43 @@ pub fn box_overlap_actors(
     run(w, &objects(types, ignore, None, responder), &q, None, |w, h| actors_of(w, h, responder))
 }
 
+/// [`box_overlap_actors`] for the begin overlaps of a component of the type `responder`: a body that generates no
+/// overlap events begins none (UpdateOverlapsImpl 14297ec80), and an actor is ignored only where the caller says so
+/// (its own too, unless the component is its root).
+#[allow(clippy::too_many_arguments, reason = "the call's parameters")]
+pub fn box_begin_overlaps(
+    w: &mut World,
+    x: Real,
+    y: Real,
+    hx: Real,
+    hy: Real,
+    depth: Real,
+    types: &[Real],
+    ignore: &[Option<ActorRef>],
+    responder: Real,
+) -> Vec<ActorRef> {
+    let responder = crate::math::to_int32(responder);
+    let q = box_overlap_query(x, y, hx, hy, depth);
+    run(w, &objects(types, ignore, None, responder), &q, None, |w, h| {
+        let on: Vec<TraceHit> = h.iter().filter(|h| overlap_events(w, h)).cloned().collect();
+        actors_of(w, &on, responder)
+    })
+}
+
+/// A hit body's bGenerateOverlapEvents: its class's hook (`ProjectileHooks::overlap_events`), else its template's.
+/// Of the decoded graphs only the cars' turn it off on a damage body that keeps its collision (the bombs', the
+/// tether's and the pool's turn that off too).
+fn overlap_events(w: &World, h: &TraceHit) -> bool {
+    if let Some(ActorRef::Projectile(id)) = h.actor
+        && let Some(own) = crate::actors::projectile::hooks_of(w, id).and_then(|k| k.overlap_events)
+    {
+        return own(w, id);
+    }
+    // (a HurtBox sphere is gathered with its radius, 0 where its events are off: `hurt_radius`)
+    h.component == name!("HurtBox")
+        || template_of(w, h).and_then(|t| t.get("bGenerateOverlapEvents")) != Some(&Value::Bool(false))
+}
+
 /// `boxOverlapsActor`: whether `box_overlap_actors` lists this actor, with only its own
 /// bodies gathered.
 #[allow(clippy::too_many_arguments, reason = "the call's parameters")]

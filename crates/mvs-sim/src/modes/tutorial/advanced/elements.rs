@@ -723,7 +723,7 @@ fn extinguish_fire(w: &mut World, id: u32, c: Call<'_>) {
                 );
                 crate::actors::firewall::make_world_wall(w, &mut p, narrow(rot_at(1)));
                 let pid = w.actors.projectiles.insert(p);
-                crate::world::spawning::spawn_world_projectile(w, pid);
+                crate::world::spawning::spawn_world_projectile(w, pid, 0.0);
                 if let Some(crate::actors::projectile::ProjectileExt::FireWall(fw)) =
                     w.actors.projectiles.get_mut(pid).map(|p| &mut p.ext)
                 {

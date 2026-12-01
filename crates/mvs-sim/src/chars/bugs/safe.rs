@@ -7,7 +7,7 @@
 //! (ProjectileMovement, no bounce), lifetime, blast-box check and spawner list. Neither has a component tagged HitBox
 //! that deals the parent's hit (the safe's Hitbox is tagged IgnoreHitstun / collision; the target's HitBox is a box
 //! the parent's circle test cannot take), so HitBoxOn? stays false and each class deals its own hit in `overlap` (the
-//! fighters' root capsules against the box).
+//! fighters' root capsules against the box); the safe's Hitbox hits what is no fighter in `hits`.
 //!
 //! The safe's Capsule (radius = half height = 170) moves by the movement component until it lands or is knocked;
 //! from then on it simulates (Capsule.SetSimulatePhysics(true)): a sphere
@@ -57,9 +57,14 @@ use crate::actors::projectile::{
     OwnerOverride, ProjectileExt, class_def, class_p, hitboxes_off, pause_max_lifetime, unpause_max_lifetime,
 };
 use crate::actors::{ActorClass, ActorRef, Projectile, ProjectileClass, ProjectileId};
-use crate::combat::boxes::WorldSphere;
+use crate::combat::boxes::{WorldSphere, obj as obj_type};
 use crate::combat::elem::{charge_kb, charge_pct, elem_buff_mut, instigator_charge};
-use crate::combat::hits::{Dealer, actor_hit_enemy, ally_hit, apply_projectile_hit, dealer, projectile_blocks};
+use crate::combat::hits::{
+    Dealer, actor_gone, actor_hit_enemy, ally_hit, apply_projectile_hit, dealer, projectile_blocks,
+};
+use crate::combat::spawned_hits::{
+    actor_body_types, comp, dead, projectile_own_hit, stage_actor_count, stage_actor_met,
+};
 use crate::combat::{DataVec, HitPacket};
 use crate::consts::{DELTA_SECONDS, SOLID_ITEM};
 use crate::events::Event;
@@ -69,8 +74,8 @@ use crate::fighter::control::{attack_dodged, data_name, dodge_over};
 use crate::fighter::moves::V2;
 use crate::fighter::traces::solids::sphere_static;
 use crate::fighter::traces::{
-    TRACE_PROJECTILE_GROUND, TRACE_PROJECTILE_GROUND_NO_PLATFORM, TraceBody, TraceHit, body_info, box_trace_single,
-    sphere_trace_single,
+    TRACE_PROJECTILE_GROUND, TRACE_PROJECTILE_GROUND_NO_PLATFORM, TraceBody, TraceHit, body_info, box_begin_overlaps,
+    box_trace_single, sphere_trace_single,
 };
 use crate::fighter::{FighterId, actor_y, cap_radius, capsule_half, facing, in_hitstun, invulnerable, no_collision};
 use crate::math::ue::{KINDA_SMALL_NUMBER, normal, safe_normal2d, size2d};
@@ -146,6 +151,8 @@ pub struct SafeStatic {
     /// The Hitbox's half extents in the plane (UE Y, Z).
     pub hit_hx: Real,
     pub hit_hy: Real,
+    /// Its depth (UE X).
+    pub hit_hd: Real,
     /// The DamageCollision's (UE X: its depth, Y, Z).
     pub dmg_hd: Real,
     pub dmg_hx: Real,
@@ -195,6 +202,7 @@ fn compute_static(w: &World, p: &Projectile) -> Option<SafeStatic> {
         radius: r,
         hit_hx: num_of(w, p.cls, he, "Y"),
         hit_hy: num_of(w, p.cls, he, "Z"),
+        hit_hd: num_of(w, p.cls, he, "X"),
         dmg_hd: ex,
         dmg_hx: ey,
         dmg_hy: ez,
@@ -228,6 +236,10 @@ pub struct BugsBunnySafe {
     pub safe_hits: IndexSet<i32>,
     /// The fighters the Hitbox overlaps now (its begin events).
     pub inside: IndexSet<i32>,
+    /// HitActors' entries that are no fighter, cleared with `safe_hits`.
+    pub actor_hits: IndexSet<ActorRef>,
+    /// The actors that are no fighter the Hitbox overlaps now.
+    pub actors_inside: IndexSet<ActorRef>,
     /// TimeSinceLastHit (game seconds).
     pub last_hit: Real,
     /// HasLanded.
@@ -279,6 +291,8 @@ impl Default for BugsBunnySafe {
             box_on: false,
             safe_hits: IndexSet::new(),
             inside: IndexSet::new(),
+            actor_hits: IndexSet::new(),
+            actors_inside: IndexSet::new(),
             last_hit: 0.0,
             landed: false,
             land_dist: 0.0,
@@ -379,6 +393,23 @@ fn set_box(s: &mut BugsBunnySafe, on: bool) {
     if !on {
         s.safe_hits.clear();
         s.inside.clear();
+        s.actor_hits.clear();
+        s.actors_inside.clear();
+    }
+}
+
+/// SetHitbox(true): on a change the Hitbox's SetCollisionEnabled @6434 updates its overlaps inside the call, so what
+/// it already overlaps is hit there. In BeginPlay (@3731) it changes nothing (the template is QueryOnly already): the
+/// overlaps of a spawn BeginPlay moved began in that move (`begin_moved_safe`), the others begin in the
+/// UpdateOverlaps behind BeginPlay. So a safe spawned beside a wall it then stops on hits the wall, although its first
+/// Tick @5376 turns the box off again.
+// Deviation: a fighter it overlaps then is met where the safe's next move ends (`hitbox_overlap`), none if the box is
+// off by then.
+fn hitbox_on(w: &mut World, id: ProjectileId) {
+    let s = safe_mut(pm(w, id));
+    if !s.box_on {
+        set_box(s, true);
+        actor_hits(w, id);
     }
 }
 
@@ -439,7 +470,7 @@ fn knockback_safe(w: &mut World, id: ProjectileId, inst: FighterId, kb: Real, dx
     let p = pm(w, id);
     safe_mut(p).facing_left = facing_left;
     facing_packet(p);
-    set_box(safe_mut(p), true);
+    hitbox_on(w, id);
 }
 
 /// SetInstigator @6957, which writes neither the actor's Instigator nor a spawner list: with the fighter's PlayerData
@@ -551,8 +582,6 @@ fn hitbox_overlap(w: &mut World, id: ProjectileId, vic: FighterId) {
         return;
     }
     // pfgDoDamage(Hitbox, the fighter, HitBoxDamage, null, [], [], false, false): Success is the hit's.
-    // Deviation: the Hitbox's other overlaps (DamageDestructible, ItemDestructible, ProjectileDestructible: the
-    // spawned actors' and items' damage bodies) are not tested.
     let p = pr(w, id);
     let inst = p.owner; // (none: team -1, every fighter an enemy)
     let (at, attack_id) = (V2 { x: p.x, y: p.y }, p.attack_id);
@@ -575,13 +604,82 @@ fn hitbox_overlap(w: &mut World, id: ProjectileId, vic: FighterId) {
         }
         actor_hit_enemy(w, &d, vic); // pfgDoDamage @4362 -> HitEnemyPlayer @22770 (its granted buffs)
         let p = pm(w, id);
-        let s = safe_mut(p);
-        s.safe_hits.insert(vid);
-        s.hp -= 3.0;
-        damage_taken(p);
+        safe_mut(p).safe_hits.insert(vid);
+        hit_cost(p);
     } else if Some(vic) != inst {
         let (d, packet) = dealt(w, id);
         ally_hit(w, &d, vic, &packet);
+    }
+}
+
+/// @4591-4660: a hit of the Hitbox that went through costs the safe 3 HP.
+fn hit_cost(p: &mut Projectile) {
+    safe_mut(p).hp -= 3.0;
+    damage_taken(p);
+}
+
+/// The safe's Hitbox against what is no fighter (the same begin overlap @4248): the spawned actors' and items' bodies
+/// of the object types its template answers, and the placed stage actors' hurt shapes. The safe's own DamageCollision
+/// is one of them (only a root component ignores its own actor, and @4248 does not test for it): each time the box
+/// turns on the safe hits itself, its own team refuses (CanBeHitBy; -1 its own too), and the HitByAlly (@9355, `bound`:
+/// once BeginPlay has bound it) costs it 0.5 HP at 1 HP or more. A refused hit is not in HitActors.
+// Deviation: tested where the box turns on (for a spawn in its BeginPlay, in place of behind it), and then once a
+// tick behind the hits of the projectiles and the items; the build's other overlaps begin inside the moves and the
+// physics step of either side.
+// Behind the items' hits, as ItemActorParent's throw: its hit box turns on (@372) and it goes to its release location
+// (@10092) ahead of the Sphere the safe meets (@10251).
+// Unverified: the order of the begin overlaps of one tick, but for that throw: the spawned actors in the gather's
+// order, then the stage's.
+fn actor_hits(w: &mut World, id: ProjectileId) {
+    actor_begins(w, id, true);
+}
+
+fn actor_begins(w: &mut World, id: ProjectileId, bound: bool) {
+    let a = ActorRef::Projectile(id);
+    let p = pr(w, id);
+    if !safe(p).box_on || p.dead || p.no_collision {
+        safe_mut(pm(w, id)).actors_inside.clear();
+        return;
+    }
+    let Some(st) = static_of(w, p) else { return };
+    let (x, y) = (p.x, p.y);
+    let types = actor_body_types(comp(w, a, "Hitbox"));
+    let mut found =
+        box_begin_overlaps(w, x, y, st.hit_hx, st.hit_hy, st.hit_hd, &types, &[], crate::real(obj_type::HIT_BOX));
+    found.retain(|v| !matches!(v, ActorRef::Fighter(_)));
+    let shape = [WorldSphere {
+        x,
+        y,
+        z: Some(0.0),
+        r: 0.0,
+        bx: Some([0.0, 0.0, st.hit_hd, st.hit_hx, 0.0, 0.0, 0.0, st.hit_hy, 0.0]),
+        ..WorldSphere::default()
+    }];
+    let gone = |w: &World, v| if matches!(v, ActorRef::Stage(_)) { dead(w, v) } else { actor_gone(w, v) };
+    let mut body = Vec::new();
+    for i in 0..stage_actor_count(w) {
+        if stage_actor_met(w, i, &types, &shape, &mut body) {
+            found.push(ActorRef::Stage(i));
+        }
+    }
+    safe_mut(pm(w, id)).actors_inside.retain(|v| found.contains(v));
+    for v in found {
+        // (a hit can end the safe, or turn its box off)
+        let Some(p) = w.actors.projectiles.get_mut(id).filter(|p| !p.dead) else { return };
+        let s = safe_mut(p);
+        if !s.box_on {
+            return;
+        }
+        if !s.actors_inside.insert(v) || s.actor_hits.contains(&v) || gone(w, v) || (v == a && !bound) {
+            continue;
+        }
+        let packet = pr(w, id).hit.clone();
+        if !projectile_own_hit(w, id, v, &packet, &[]) {
+            continue; // @4493: HitSuccessful false pops
+        }
+        let Some(p) = w.actors.projectiles.get_mut(id) else { return };
+        safe_mut(p).actor_hits.insert(v);
+        hit_cost(p);
     }
 }
 
@@ -738,26 +836,40 @@ fn construct_safe(w: &World, p: &mut Projectile) {
     });
 }
 
+/// BeginPlay moved the new safe: the blast-box clamp (ForceSpawnPositionInsideBlastBox) in the parent's @3180, or
+/// @3373's K2_SetActorLocation to X 0 of one that spawned off it (the centre safe, where the stage's spawn area is off
+/// X 0). The Hitbox (QueryOnly from its template) begins its overlaps at the new place inside that move. CurrentHP is
+/// still the class's (10000), so @3512 takes back what those hits cost, and OnHitByAlly is not bound yet (@3539): the
+/// overlap with its own DamageCollision costs nothing, and does not begin again while the box stays on.
+// Deviation: a fighter the Hitbox overlaps there is met as in `hitbox_on`, so its hit costs the safe 3 HP.
+fn begin_moved_safe(w: &mut World, id: ProjectileId) {
+    set_box(safe_mut(pm(w, id)), true);
+    actor_begins(w, id, false);
+}
+
 fn begin_safe(w: &mut World, id: ProjectileId) {
-    // The parent's NumberOfActorsAllowed (the oldest safe's K2_DestroyActor: its EndPlay drops its loot) and the
-    // blast-box clamp (ForceSpawnPositionInsideBlastBox) came ahead.
+    // The parent's blast-box clamp (`begin_moved_safe`) and NumberOfActorsAllowed (the oldest safe's K2_DestroyActor:
+    // its EndPlay drops its loot) came ahead.
+    // Unverified: that a safe a fighter's spawner makes is within 1e-4 of X 0, so @3373 moves nothing (the port has no
+    // X; the build's recordings show it for the air special's). Not read: the ground special's at a Mansion wall,
+    // Item_Safe's and Taz's.
     let s = safe_mut(pm(w, id));
-    s.hp = s.max_hp; // @3180 authority
-    set_box(s, true);
+    s.hp = s.max_hp; // @3512
+    hitbox_on(w, id); // @3731
 }
 
 /// What the movement's sweep meets besides the stage block: the stage's solids that block Item, the Capsule's object
 /// type (it blocks WorldStatic, unlisted in its saved responses, and ignores Platform). A solid the Capsule touches
 /// as a pass starts is a hit at time 0 whichever way it moves (no move flag or graph test drops it), so a safe the
 /// spawn push-out leaves in contact with a side wall lands there in mid-air and falls on as a body.
-// Unverified: that mid-air landing. It rests on the exe's sweep rules and PhysX runs of one Mansion wall at a time
-// (no live read); the right wall's exact contact depends on the last bits of its yaw -179.99995 quaternion, which the
-// port's box does not have.
+// Unverified: that mid-air landing. It rests on the exe's sweep rules and PhysX runs of one Mansion wall at a time;
+// the right wall's exact contact depends on the last bits of its yaw -179.99995 quaternion, which the port's box does
+// not have.
 // Unverified: the body of a safe at the Haunted Mansion's wall and ceiling. From a spawn just above y 1842.8 beside a
-// side wall, the spawn push-out finds no spot, so the safe starts at its spawn, its centre on the wall's face (the
-// build's push-out rules on PhysX's own push-out directions find none either: a model, no live read). The time 0 hit
-// there rests on the single-wall runs. In the port's runs (spawns from y 1933 to 2698) its body then ends inside the
-// wall; where the build's goes is not settled.
+// side wall, the spawn push-out finds no spot, so the safe starts at its spawn, its centre on the wall's face (a
+// model). In the port's runs (spawns from y 1933 to 2698) its body then ends inside the wall. Live, at the one spawn
+// height read (1933.24, in the Lab, the target moved there by a tool), it ends inside an unbroken wall too, at |x|
+// 2650.3; other heights and a match are not read.
 fn solid_boxes(w: &mut World, _id: ProjectileId, out: &mut StageShapes) {
     out.boxes.clear();
     out.polys.clear();
@@ -828,7 +940,7 @@ fn step_safe(w: &mut World, id: ProjectileId) -> bool {
         let s = safe_mut(p);
         s.facing_left = !s.facing_left;
         facing_packet(p);
-        set_box(safe_mut(p), true);
+        hitbox_on(w, id);
     }
     let s = safe(pr(w, id));
     if a == s.reflect_idle_at {
@@ -1422,11 +1534,13 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         construct: Some(construct_safe),
         bodies: Some(bodies_safe),
         begin: Some(begin_safe),
+        begin_moved: Some(begin_moved_safe),
         receive_hit: Some(ProjectileReceiveHit { boxes: solid_boxes, hit: receive_hit }),
         damage_box: Some(damage_box_safe),
         reflect: ReflectHooks { reflected: Some(reflected), ..ReflectHooks::default() },
         step: Some(step_safe),
         overlap: Some(overlap_safe),
+        hits: Some(actor_hits),
         hit_by: Some(hit_by),
         blocked: Some(blocked),
         any_damage: Some(any_damage_safe),

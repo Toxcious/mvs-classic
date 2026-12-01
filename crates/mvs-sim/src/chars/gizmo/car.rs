@@ -1731,6 +1731,7 @@ pub fn car_kind() -> ProjectileHooks {
         // SetPickupIcon @3604-4472, BPI_NonItemHidePickupUI @5937 -> @5525-6091
         pickup_label: true,
         damage_box: Some(car_damage_box),
+        overlap_events: Some(|w, id| car(w, id).hurt_on),
         any_damage: Some(car_any_damage),
         destroyed: Some(car_destroyed),
         ..ProjectileHooks::default()

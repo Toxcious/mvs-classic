@@ -304,7 +304,7 @@ pub fn fighter_hits_actor(
     }
     let dmg = q.damage.unwrap_or(0.0) * w.fighter(att).charge.charge_dmg_mult;
     let t = team(w, att);
-    if !sh::actor_damage_and_launch(w, b, t, q, dmg, ActorRef::Fighter(att), att, at, true) {
+    if !sh::actor_damage_and_launch(w, b, t, q, dmg, ActorRef::Fighter(att), Some(att), at, true) {
         return; // CanBeHitBy refused (a DamageDisabled barrier): no ApplyDamage, no ReceiveAnyDamage
     }
     if dmg != 0.0 && sh::world_hooks(w, cls).and_then(|k| k.any_damage).is_none() {
@@ -578,7 +578,7 @@ fn hits_item(
         if p.force_knockback.unwrap_or(false) {
             let dmg = p.damage.unwrap_or(0.0) * w.fighter(att).charge.charge_dmg_mult;
             let inst = w.fighter(owner).id;
-            sh::light_hit_sound(w, p, dmg, att, at, true, inst);
+            sh::light_hit_sound(w, p, dmg, Some(att), at, true, inst);
             crate::fighter::tick::controller_rumble(w, att, p.controller_rumble);
             if !sh::dead(w, ir) && has_elem(w) {
                 elem::actor_buff_signal(w, ir, ActorBuffSignal::HitByEnemy, Some(&arg));
@@ -602,7 +602,7 @@ fn hits_item(
     // The light path's PlayHitSound (@3468; no victim pause: the item has no Comp_Actor_Damage, @4012), the
     // attacker's rumble (@3589-3668), then HitByEnemy @3723.
     let inst = w.fighter(owner).id;
-    sh::light_hit_sound(w, p, dmg, att, at, true, inst);
+    sh::light_hit_sound(w, p, dmg, Some(att), at, true, inst);
     crate::fighter::tick::controller_rumble(w, att, p.controller_rumble); // @3589-3668
     if !gone && !sh::dead(w, ir) && has_elem(w) {
         elem::actor_buff_signal(w, ir, ActorBuffSignal::HitByEnemy, Some(&arg));
@@ -999,7 +999,7 @@ fn melee_actor_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             // (the attacker's rumble, DamageAndLaunch @3668, is actorDamageAndLaunch's)
             let t = team(w, att);
             let at = V2 { x: met.x, y: met.y };
-            if !sh::actor_damage_and_launch(w, b, t, &q, dmg, ActorRef::Fighter(att), att, at, true) {
+            if !sh::actor_damage_and_launch(w, b, t, &q, dmg, ActorRef::Fighter(att), Some(att), at, true) {
                 continue;
             }
             dealer_hit_pause(w, att, &q, h.charged, None);
@@ -1064,7 +1064,7 @@ fn melee_stage_actor_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             let dmg = q.damage.unwrap_or(0.0) * w.fighter(att).charge.charge_dmg_mult;
             let t = team(w, att);
             let at = V2 { x: met.x, y: met.y };
-            if !sa::stage_damage_and_launch(w, bref, t, &q, dmg, ActorRef::Fighter(att), att, at, true) {
+            if !sa::stage_damage_and_launch(w, bref, t, &q, dmg, ActorRef::Fighter(att), Some(att), at, true) {
                 continue; // (its rumble @3668 too)
             }
             let raw = q.hit_pause_time.unwrap_or(0.0) + h.charged * q.charge_hit_pause_mult.unwrap_or(0.0);

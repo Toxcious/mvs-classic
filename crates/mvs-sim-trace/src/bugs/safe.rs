@@ -13,8 +13,9 @@ macro_rules! safe_keys {
     ($mac:ident $($pre:tt)*) => {
         $mac!($($pre)*
             "origInst" = orig_inst, "hp" = hp, "maxHp" = max_hp, "boxOn" = box_on, "safeHits" = safe_hits,
-            "inside" = inside, "lastHit" = last_hit, "landed" = landed, "landDist" = land_dist,
-            "landAt" = land_at, "landedAge" = landed_age, "sim" = sim, "pmActive" = pm_active, "bvx" = bvx,
+            "inside" = inside, "actorHits" ~ actor_hits, "actorsInside" ~ actors_inside, "lastHit" = last_hit,
+            "landed" = landed, "landDist" = land_dist, "landAt" = land_at, "landedAge" = landed_age, "sim" = sim,
+            "pmActive" = pm_active, "bvx" = bvx,
             "bvy" = bvy, "bspin" = bspin, "facingLeft" = facing_left, "dying" = dying, "deathAt" = death_at,
             "blockOpen" = block_open, "blockAt" = block_at, "reflectAt" = reflect_at,
             "reflectIdleAt" = reflect_idle_at, "shakeAge" = shake_age, "loot" = loot,
@@ -28,7 +29,8 @@ macro_rules! drop_keys {
     };
 }
 
-/// A BugsBunnySafe_C's own keys.
+/// A BugsBunnySafe_C's own keys. The actors that are no fighter its Hitbox has hit and overlaps (`actor_hits`,
+/// `actors_inside`, which the oracle does not have) are left out while empty.
 pub fn safe_put(s: &BugsBunnySafe, x: &Wx, o: &mut Vec<(String, Value)>) {
     safe_keys!(plain_keys put s, x, o;);
 }

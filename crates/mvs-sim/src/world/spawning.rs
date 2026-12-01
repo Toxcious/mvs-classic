@@ -310,6 +310,7 @@ fn plain_projectile(e: &ActorEntry) -> bool {
         && h.moved.is_none()
         && h.split.is_none()
         && h.overlap.is_none()
+        && h.hits.is_none()
         && h.non_item_pickup.is_none()
         && !h.pickup_label
         && h.hitbox_begin_overlap.is_none()
@@ -2305,7 +2306,18 @@ fn begin_blast_box(w: &mut World, pr: ProjectileId) -> bool {
     let force = truthy(p, "ForceSpawnPositionInsideBlastBox");
     let destroy = truthy(p, "DestroyOnExitedArena?");
     let Projectile { x, y, prev_x, prev_y, blast_bounds, .. } = pm(w, pr);
-    crate::world::blast::blast_box_loop(&sb, x, y, Some((prev_x, prev_y)), force, blast_bounds, destroy)
+    let from = (*x, *y);
+    let doomed = crate::world::blast::blast_box_loop(&sb, x, y, Some((prev_x, prev_y)), force, blast_bounds, destroy);
+    if (*x, *y) != from {
+        begin_moved(w, pr);
+    }
+    doomed
+}
+
+fn begin_moved(w: &mut World, pr: ProjectileId) {
+    if let Some(moved) = proj_hooks(w, pm_ref(w, pr).cls).and_then(|k| k.begin_moved) {
+        moved(w, pr);
+    }
 }
 
 /// `parentBeginPlay`: a new projectile's begin up to its class's own part, on every route, behind its number and its
@@ -2373,10 +2385,14 @@ pub fn list_projectile(w: &mut World, pr: ProjectileId) {
 /// NumberOfActorsAllowed, no Comp_Spawner (no AfterSpawnedActor). Collision handling 0 there: AlwaysSpawn with no
 /// FindTeleportSpot. The components' and the class's BeginPlay, then the begin overlaps of FinishSpawningActor's
 /// UpdateOverlaps. No BPI_UpdateHitbox call follows (DoesImplementInterface(null) @3783 is false), so no spawn-place
-/// hit test.
-pub fn spawn_world_projectile(w: &mut World, pr: ProjectileId) {
+/// hit test. `depth`: the UE X it spawns at, which its class's BeginPlay sets to 0: K2_SetActorLocation moves nothing
+/// within 1e-4 (InternalSetWorldLocationAndRotation 142995180).
+pub fn spawn_world_projectile(w: &mut World, pr: ProjectileId, depth: Real) {
     pm(w, pr).seq = next_seq(w);
     let doomed = parent_begin_play(w, pr);
+    if depth.abs() > crate::math::ue::KINDA_SMALL_NUMBER {
+        begin_moved(w, pr);
+    }
     if let Some(b) = proj_hooks(w, pm_ref(w, pr).cls).and_then(|k| k.begin) {
         b(w, pr);
     }

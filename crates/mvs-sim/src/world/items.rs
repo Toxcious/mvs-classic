@@ -1483,7 +1483,7 @@ pub fn spawn_center_actor(w: &mut World, area: &MapSpawnArea, cls: Name) {
         let z = area.root[2] + area.extent[2];
         // (sim x = -UE Y; 0 - y keeps +0)
         let pr = crate::actors::projectile::make_world_at_rest(w, cls, look, 0.0 - y, z);
-        crate::world::spawning::spawn_world_projectile(w, pr);
+        crate::world::spawning::spawn_world_projectile(w, pr, area.root[0]);
     }
 }
 

@@ -117,8 +117,8 @@ pub fn stage_mesh_ticks(w: &mut World) {
 ///
 /// The dealer's own hit pause on a Hit is the caller's (pfgDoDamage @16603-17442: `stage_hit_pause_scale`).
 /// Not ported: DoLOSCheck (pfgDoDamage @1007-1012) is not tested; its elemental calls are not made.
-/// `owner`: the dealer's owning fighter (the fighter itself for its melee); `by_fighter`: the dealer actor is that
-/// fighter.
+/// `owner`: the dealer's owning fighter (the fighter itself for its melee; `None` for an actor the world spawned,
+/// whose `dealer_team` is -1); `by_fighter`: the dealer actor is that fighter.
 #[allow(clippy::too_many_arguments, reason = "the call keeps the build function's parameters")]
 pub fn stage_damage_and_launch(
     w: &mut World,
@@ -127,7 +127,7 @@ pub fn stage_damage_and_launch(
     hit: &HitPacket,
     dmg: Real,
     causer: ActorRef,
-    owner: FighterId,
+    owner: Option<FighterId>,
     at: V2,
     by_fighter: bool,
 ) -> bool {
@@ -157,8 +157,8 @@ pub fn stage_damage_and_launch(
     if !actor(w, a).dead {
         reaction(w, &k, a, hit, dmg, causer, owner, at, by_fighter);
     }
-    if by_fighter {
-        crate::fighter::tick::controller_rumble(w, owner, hit.controller_rumble);
+    if by_fighter && let Some(o) = owner {
+        crate::fighter::tick::controller_rumble(w, o, hit.controller_rumble);
     }
     if !actor(w, a).dead
         && let Some(h) = k.hit_by_enemy
@@ -190,7 +190,7 @@ fn reaction(
     hit: &HitPacket,
     dmg: Real,
     causer: ActorRef,
-    owner: FighterId,
+    owner: Option<FighterId>,
     at: V2,
     by_fighter: bool,
 ) {
@@ -201,7 +201,8 @@ fn reaction(
         return;
     }
     let Some(ev) = hit.on_hit_sound.or(hit.on_hit_audio) else { return };
-    if dmg.is_nan() || dmg <= 0.0 || (by_fighter && crate::fighter::in_hitstun(w, owner)) {
+    let fighter_dealer = owner.filter(|_| by_fighter);
+    if dmg.is_nan() || dmg <= 0.0 || fighter_dealer.is_some_and(|o| crate::fighter::in_hitstun(w, o)) {
         return;
     }
     // Deviation: a kind without `surface` posts the sound with SurfaceType 6 (flesh, no PhysMaterialOverride),
@@ -209,10 +210,10 @@ fn reaction(
     if k.surface.is_none() {
         warn_text(w, &format!("stage actor {}: no surface for the light hit sound (6 taken)", k.class.name()));
     }
-    let charge = if by_fighter { Some(crate::fighter::percent_charged(w, owner)) } else { None };
+    let charge = fighter_dealer.map(|o| crate::fighter::percent_charged(w, o));
     let hit = SoundHit { victim: -1, z_floor: None, charge, surface: Some(k.surface.unwrap_or(6)), instigator: None };
-    let fighter = w.fighter(owner).id;
-    w.events.push(Event::Sound { fighter, ev, x: Some(at.x), y: Some(at.y), hit: Some(hit), pooled: false, key: None });
+    let (fighter, pooled) = owner.map_or((-1, true), |o| (w.fighter(o).id, false));
+    w.events.push(Event::Sound { fighter, ev, x: Some(at.x), y: Some(at.y), hit: Some(hit), pooled, key: None });
 }
 
 /// `stageHitActorRows`: pfgDoDamage's OnHitBuffs rows for the HitActor on a Hit
