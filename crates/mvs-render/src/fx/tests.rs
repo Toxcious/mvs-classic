@@ -326,3 +326,73 @@ fn iron_giant_s04_electricity_draws() {
     assert_eq!(live(0), Some(3), "the S04 Giant's shoulders and head");
     assert_eq!(live(1), Some(0), "the S01 Giant's none");
 }
+
+/// A rollback gives an actor's sequence number out again: the stretch body made for one Jake is not left drawn for
+/// the other Jake's stretch, nor beside a spit aimer, that has the number now.
+#[test]
+fn a_reused_number_ends_the_stretch_body() {
+    use mvs_anim::montage::PROXY_NONE;
+    use mvs_sim::fighter::anim::montages::start_montage;
+
+    let Some(store) = store() else { return };
+    let data = Arc::new(GameData::load(&store, &["jake"], "trainingroomsmall").expect("the gamedata kind loads"));
+    let jake = |skin: Option<&str>| MatchPlayer {
+        character: Some("jake".into()),
+        skin: skin.map(Into::into),
+        ..MatchPlayer::default()
+    };
+    let setup = MatchSetup {
+        players: vec![jake(None), jake(Some("C005_S03"))],
+        rules: None,
+        flow: true,
+        allow_hazards: true,
+        ..MatchSetup::default()
+    };
+    let mut start = World::new(data, 1, &setup).expect("binds");
+    for _ in 0..60 {
+        start.step(&[InputState::default(), InputState::default()]);
+        start.events.clear();
+    }
+    // the world one Jake's montage leaves once its actor is out, and the actor's number
+    let spawned = |player: usize, montage: &str, cls: &str| {
+        let mut w = start.clone();
+        let f = w.players[player];
+        let m = w.lit(montage);
+        start_montage(&mut w, f, m, &PROXY_NONE, None);
+        for _ in 0..120 {
+            w.step(&[InputState::default(), InputState::default()]);
+            w.events.clear();
+            let found = w.actors.actors.iter().find(|(_, x)| !x.dead && w.names.str(x.cls) == cls);
+            if let Some(seq) = found.map(|(_, x)| x.seq) {
+                return (w, seq);
+            }
+        }
+        panic!("{montage} spawns a {cls}");
+    };
+    let step = |fx: &mut Fx, w: &World| -> Vec<String> {
+        let mut poser = ViewPoser::new(&store, w).expect("the views");
+        let (mut fighters, mut actors) = (Vec::<FighterPose>::new(), Vec::new());
+        poser.place(w);
+        poser.present(w, 1.0, &mut fighters, &mut actors);
+        fx.step(w, &fighters, &[]).expect("the step");
+        let mut out: Vec<String> =
+            fx.components.iter().map(|(_, m)| format!("{} {:?}", m.material, m.scalars)).collect();
+        out.sort();
+        out
+    };
+    let (first, seq) = spawned(0, "Jake_Stretch_Montage", "JakeStretch_C");
+    for (player, montage, cls) in [
+        (1, "Jake_Stretch_Montage", "JakeStretch_C"),
+        (0, "Jake_Eat_Attack_Spit_Montage", "ProjectileAimer_SpitJake_C"),
+    ] {
+        let (then, now) = spawned(player, montage, cls);
+        assert_eq!(seq, now, "{cls}: the number is given out again");
+        let mut fx = Fx::new(&store, 1).expect("the player");
+        let old = step(&mut fx, &first);
+        assert_eq!(old.len(), 2, "the stretch body's two draw groups: {old:?}");
+        let after = step(&mut fx, &then);
+        let new = step(&mut Fx::new(&store, 1).expect("the player"), &then);
+        assert_ne!(old, new, "{cls}: the two do not look the same");
+        assert_eq!(after, new, "{cls}");
+    }
+}

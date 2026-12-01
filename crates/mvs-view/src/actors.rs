@@ -734,14 +734,41 @@ enum View {
     Empty,
 }
 
+/// What an actor's view was made for. A rollback gives its spawns' ids out again, so an id alone can come to name
+/// another actor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Made {
+    cls: Name,
+    seq: i32,
+    /// The fighter whose look the view took, where nothing changes it in the actor's life: a World actor's or a ship's
+    /// owner, an item's spawner. A projectile's owner changes with a reflect, which keeps its view.
+    by: Option<FighterId>,
+}
+
+impl Made {
+    /// The live actor's (`None`: gone, or of a kind without views).
+    fn of(w: &World, a: ActorRef) -> Option<Made> {
+        let (cls, seq, by) = match a {
+            ActorRef::Projectile(id) => w.actors.projectiles.get(id).map(|p| (p.cls, p.seq, None))?,
+            ActorRef::Item(id) => w.actors.items.get(id).map(|it| (it.cls, it.seq, it.spawner))?,
+            ActorRef::Actor(id) => {
+                w.actors.actors.get(id).filter(|x| !x.dead).map(|x| (x.cls, x.seq, Some(x.owner)))?
+            }
+            ActorRef::Ship(id) => w.actors.ships.get(id).filter(|x| !x.dead).map(|x| (x.cls, x.seq, Some(x.owner)))?,
+            _ => return None,
+        };
+        Some(Made { cls, seq, by })
+    }
+}
+
 /// The actors' views: the static models by the name the class data gives them, and what is kept per view.
 #[derive(Debug, Default)]
 pub(crate) struct ActorViews {
     pub(crate) models: HashMap<&'static str, StaticModel>,
     /// A projectile's root scale at its view's first draw.
     scales: HashMap<ProjectileId, f64>,
-    /// The views by actor (projViews; a rollback's actors keep their ids).
-    views: HashMap<ActorRef, View>,
+    /// The views by actor (projViews; a rollback's actors keep their ids), each with the actor it was made for.
+    views: HashMap<ActorRef, (Made, View)>,
     /// The classes' components, resolved at a class's first view.
     comps: HashMap<Name, Arc<ActorComponents>>,
     /// The classes met whose mesh components no ported rule draws.
@@ -865,9 +892,9 @@ impl ActorViews {
     fn view(&mut self, host: &mut ActorHost<'_>, w: &World, a: ActorRef, cls: Name) -> &mut View {
         if !self.views.contains_key(&a) {
             let v = self.make_view(host, w, a, cls);
-            self.views.insert(a, v);
+            self.views.insert(a, (Made::of(w, a).expect("a live actor's view"), v));
         }
-        self.views.get_mut(&a).expect("the view just made")
+        &mut self.views.get_mut(&a).expect("the view just made").1
     }
 
     fn make_view(&mut self, host: &mut ActorHost<'_>, w: &World, a: ActorRef, cls: Name) -> View {
@@ -937,7 +964,7 @@ impl ActorViews {
 
     /// The views whose meshes are the stage scenery's, as the last `present` placed them.
     pub(crate) fn scenery_places(&self, out: &mut Vec<crate::frame::SceneryPlace>) {
-        for v in self.views.values() {
+        for (_, v) in self.views.values() {
             if let View::Rule(m) = v
                 && let Some(p) = m.scenery()
             {
@@ -946,27 +973,28 @@ impl ActorViews {
         }
     }
 
-    /// The views of the actors gone from the world end (placeProjectiles' drop).
-    fn drop_gone(&mut self, w: &World) {
-        self.scales.retain(|id, _| w.actors.projectiles.get(*id).is_some());
-        self.views.retain(|a, v| {
-            let live = match *a {
-                ActorRef::Projectile(id) => w.actors.projectiles.get(id).is_some(),
-                ActorRef::Item(id) => w.actors.items.get(id).is_some(),
-                ActorRef::Actor(id) => w.actors.actors.get(id).is_some_and(|x| !x.dead),
-                ActorRef::Ship(id) => w.actors.ships.get(id).is_some_and(|x| !x.dead),
-                _ => false,
-            };
-            if !live && let View::Rule(m) = v {
-                m.end();
+    /// The views whose id names another actor now end, with `gone` those of the actors gone from the world too
+    /// (placeProjectiles' drop).
+    fn drop_stale(&mut self, w: &World, gone: bool) {
+        let scales = &mut self.scales;
+        self.views.retain(|a, (made, v)| {
+            let keep = Made::of(w, *a).map_or(!gone, |now| now == *made);
+            if !keep {
+                if let ActorRef::Projectile(id) = a {
+                    scales.remove(id);
+                }
+                if let View::Rule(m) = v {
+                    m.end();
+                }
             }
-            live
+            keep
         });
     }
 
     /// `spawnViews`: the views a class rule draws of the actors spawned in the tick, placed at the actor's place of
     /// the tick at once (their bones there for a PlayVFX of the tick's events).
     pub(crate) fn spawn_views(&mut self, host: &mut ActorHost<'_>, w: &World) {
+        self.drop_stale(w, false);
         let mut scratch = Vec::new();
         for (id, pr) in w.actors.projectiles.iter() {
             let a = ActorRef::Projectile(id);
@@ -1001,7 +1029,7 @@ impl ActorViews {
             }
             scratch.clear();
         }
-        for v in self.views.values_mut() {
+        for (_, v) in self.views.values_mut() {
             if let View::Rule(m) = v {
                 m.tick(host, w);
             }
@@ -1010,7 +1038,7 @@ impl ActorViews {
 
     /// placeProjectiles: every projectile's and item's mesh at `alpha` between the last two ticks.
     pub(crate) fn present(&mut self, host: &mut ActorHost<'_>, w: &World, alpha: f64, out: &mut Vec<ActorPose>) {
-        self.drop_gone(w);
+        self.drop_stale(w, true);
         let lerp = |p: f64, c: f64| p + (c - p) * alpha;
         for (id, pr) in w.actors.projectiles.iter() {
             let a = ActorRef::Projectile(id);
@@ -1166,7 +1194,7 @@ impl ActorViews {
 impl Drop for ActorViews {
     /// The match's end (endActors): every rule's view ends.
     fn drop(&mut self) {
-        for v in self.views.values_mut() {
+        for (_, v) in self.views.values_mut() {
             if let View::Rule(m) = v {
                 m.end();
             }

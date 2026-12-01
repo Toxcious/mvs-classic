@@ -29,6 +29,9 @@ use crate::cmesh::{CMeshGeometry, CMeshId, SplineSource, spline_geometry, spline
 use crate::fx::Fx;
 use crate::fx::attach::{att, mesh_rows, warn_once, xyz};
 
+/// The class and owner a spline mesh's look was made for.
+type Made = (mvs_sim::names::Name, FighterId);
+
 /// What Jake's effects keep between steps.
 #[derive(Debug, Default)]
 pub(crate) struct Jake {
@@ -38,9 +41,10 @@ pub(crate) struct Jake {
     ally: IndexMap<i32, (u32, Vec<SystemId>)>,
     /// By the horse actor's sequence number.
     horses: IndexMap<i32, HorseSnack>,
-    /// By the actor's sequence number: the stretch bodies and the aim arcs (None: not drawn).
-    bodies: IndexMap<i32, Option<StretchBody>>,
-    arcs: IndexMap<i32, Option<AimArc>>,
+    /// By the actor's sequence number: the stretch bodies and the aim arcs (None: not drawn), each with the class and
+    /// owner its look was made for (a rollback gives the numbers out again).
+    bodies: IndexMap<i32, (Made, Option<StretchBody>)>,
+    arcs: IndexMap<i32, (Made, Option<AimArc>)>,
     warned: BTreeSet<String>,
 }
 
@@ -105,14 +109,7 @@ impl Jake {
             }
         }
         fx.snack_destroy.clear();
-        for b in self.bodies.drain(..).filter_map(|b| b.1) {
-            for id in b.ids {
-                fx.components.remove(id);
-            }
-        }
-        for a in self.arcs.drain(..).filter_map(|a| a.1) {
-            fx.components.remove(a.id);
-        }
+        self.keep_splines(fx, &[], &[]);
     }
 
     /// The system when it is loaded, else a warning once.
@@ -220,48 +217,63 @@ const ALLY_AIM_CLS: &str = "JakeEatAlly_Aim_C";
 
 impl Jake {
     fn place_splines(&mut self, fx: &mut Fx, w: &World) {
-        let mut seen = Vec::new();
+        // (the entries of other actors end before any is made)
+        let (mut bodies, mut arcs) = (Vec::new(), Vec::new());
+        for (_, x) in w.actors.actors.iter().filter(|(_, x)| !x.dead) {
+            match (&x.state, w.names.str(x.cls)) {
+                (WorldActorState::Stretch(_), STRETCH_CLS) => bodies.push((x.seq, (x.cls, x.owner))),
+                (WorldActorState::SpitAimer(_), SPIT_AIMER_CLS)
+                | (WorldActorState::JakeEatAllyAim(_), ALLY_AIM_CLS) => arcs.push((x.seq, (x.cls, x.owner))),
+                _ => {}
+            }
+        }
+        self.keep_splines(fx, &bodies, &arcs);
         for (_, x) in w.actors.actors.iter() {
             if x.dead {
                 continue;
             }
             match &x.state {
                 WorldActorState::Stretch(s) if w.names.str(x.cls) == STRETCH_CLS => {
-                    seen.push(x.seq);
                     if !self.bodies.contains_key(&x.seq) {
                         let b = StretchBody::new(fx, w, x.owner, x.cls);
-                        self.bodies.insert(x.seq, b);
+                        self.bodies.insert(x.seq, ((x.cls, x.owner), b));
                     }
-                    if let Some(b) = self.bodies.get_mut(&x.seq).expect("entered above") {
+                    if let Some(b) = &mut self.bodies.get_mut(&x.seq).expect("entered above").1 {
                         b.place(fx, s, f64::from(x.size_scale.unwrap_or(1.0)));
                     }
                 }
                 WorldActorState::SpitAimer(a) if w.names.str(x.cls) == SPIT_AIMER_CLS => {
-                    seen.push(x.seq);
                     let arc: Vec<f64> = a.arc.iter().map(|&v| f64::from(v)).collect();
                     let from = (f64::from(a.x), f64::from(a.y));
                     self.place_arc(fx, w, x.seq, x.owner, x.cls, false, |s| s.walk(from, &arc, a.count));
                 }
                 WorldActorState::JakeEatAllyAim(a) if w.names.str(x.cls) == ALLY_AIM_CLS => {
-                    seen.push(x.seq);
                     let seg = a.spline.map(f64::from);
                     self.place_arc(fx, w, x.seq, x.owner, x.cls, true, |_| Some(seg));
                 }
                 _ => {}
             }
         }
-        let gone: Vec<i32> =
-            self.bodies.keys().chain(self.arcs.keys()).copied().filter(|k| !seen.contains(k)).collect();
-        for k in gone {
-            if let Some(b) = self.bodies.shift_remove(&k).flatten() {
+    }
+
+    /// Removes the stretch bodies and the aim arcs that are not of the actors given, with their component meshes.
+    fn keep_splines(&mut self, fx: &mut Fx, bodies: &[(i32, Made)], arcs: &[(i32, Made)]) {
+        self.bodies.retain(|&seq, (made, b)| {
+            let keep = bodies.contains(&(seq, *made));
+            if !keep && let Some(b) = b {
                 for id in b.ids {
                     fx.components.remove(id);
                 }
             }
-            if let Some(a) = self.arcs.shift_remove(&k).flatten() {
+            keep
+        });
+        self.arcs.retain(|&seq, (made, a)| {
+            let keep = arcs.contains(&(seq, *made));
+            if !keep && let Some(a) = a {
                 fx.components.remove(a.id);
             }
-        }
+            keep
+        });
     }
 
     /// `seg`: the aimer's SetStartAndEnd (start, start tangent, end, end tangent; sim x, y each) from its view's state.
@@ -278,9 +290,9 @@ impl Jake {
     ) {
         if !self.arcs.contains_key(&seq) {
             let a = AimArc::new(fx, w, owner, cls, ally);
-            self.arcs.insert(seq, a);
+            self.arcs.insert(seq, ((cls, owner), a));
         }
-        if let Some(a) = self.arcs.get_mut(&seq).expect("entered above") {
+        if let Some(a) = &mut self.arcs.get_mut(&seq).expect("entered above").1 {
             let s = seg(a);
             a.place(fx, s);
         }
