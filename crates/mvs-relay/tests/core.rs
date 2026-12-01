@@ -1624,6 +1624,102 @@ fn a_watcher_of_a_hosted_match_is_sent_its_packets_acks_them_and_leaves() {
     assert_eq!(c.f.npackets(), 0, "a watcher that left is sent nothing");
 }
 
+/// The next ticks `f` lacks, `acks` moved on by what the referee `rid` sent it that joins on, as a game's; how many
+/// ruled packets that was, all then cleared.
+fn took_ruled(f: &Fake, rid: &str, acks: &mut [u32; MAX_SLOTS]) -> usize {
+    let mut n = 0;
+    for (channel, from, b) in f.packets() {
+        if from != rid || channel != 1 || b[0] != MSG_RULED {
+            continue;
+        }
+        n += 1;
+        for run in runs(&b) {
+            let have = &mut acks[usize::from(run.head.slot)];
+            if run.head.first <= *have {
+                *have = (run.head.first + u32::from(run.head.count)).max(*have);
+            }
+        }
+    }
+    f.clear_packets();
+    n
+}
+
+/// A player and a watcher of a match the relay referees, their seats taken over again and again: after a stall past
+/// SILENT_MS (the referee has the player away), at once, and after a drop. After each the referee sends both a packet a
+/// tick again, not one a CLOCK_MS; the old connections, which go on sending, take and change nothing.
+#[test]
+fn a_seat_taken_over_is_sent_the_referees_packets_at_their_pace() {
+    let (mut w, [a, b, c, _], m) = watched_match();
+    let rid = m.rid.clone();
+    let mut seats = [b, c];
+    let mut acks = [[INPUT_DELAY; MAX_SLOTS]; 2];
+    let mut got = [0, 0];
+    let mut old: Vec<P> = Vec::new();
+    let mut seq = 0u8;
+    let mut tick = |w: &mut World, seats: &[P; 2], old: &[P], acks: &mut [[u32; MAX_SLOTS]; 2], silent: bool| {
+        w.later(TICK_MS);
+        w.packet(&a, 1, &rid, &input(m.n, m.slots[0], 2, 1, 1));
+        a.f.clear_packets();
+        for p in old {
+            w.packet(p, 1, &rid, &input(m.n, m.slots[1], 2, 3, 1));
+        }
+        if silent {
+            seats.iter().for_each(|p| p.f.clear_packets());
+            return [0, 0];
+        }
+        let n = [took_ruled(&seats[0].f, &rid, &mut acks[0]), took_ruled(&seats[1].f, &rid, &mut acks[1])];
+        seq = seq.wrapping_add(1);
+        let h = InputHeader { slot: m.slots[1], acks: acks[0], seq, ..InputHeader::default() };
+        w.packet(&seats[0], 1, &rid, &input_packet(&h, m.n, &[]));
+        w.packet(&seats[1], 1, &rid, &WatchAck { watcher: 0, acks: acks[1] }.bytes(m.n));
+        n
+    };
+    for (what, stall_ms, drop) in [
+        ("first", 0.0, None),
+        ("a stall", SILENT_MS + 3000.0, Some(false)),
+        ("at once", 0.0, Some(false)),
+        ("again", 0.0, Some(false)),
+        ("a drop", SILENT_MS + 3000.0, Some(true)),
+    ] {
+        if drop == Some(true) {
+            seats.iter().for_each(|p| w.cut(p));
+        }
+        let mut t = 0.0;
+        while t < stall_ms {
+            tick(&mut w, &seats, &old, &mut acks, true);
+            t += TICK_MS;
+        }
+        if stall_ms > 0.0 {
+            assert!(a.f.host_took("match.away").is_some_and(|m| m["away"] == true), "{what}: away");
+        }
+        if let Some(dropped) = drop {
+            for (i, seat) in seats.iter_mut().enumerate() {
+                got[i] += seat.f.got0();
+                let (p, took, resumed) = w.rejoin(&seat.id.clone(), Some(got[i]));
+                assert!(took && resumed.is_some(), "{what}: {} resumed", seat.id);
+                assert_eq!(seat.f.dropped().is_some(), !dropped, "{what}: the old connection told");
+                seat.f.clear_packets();
+                old.push(std::mem::replace(seat, p));
+            }
+        }
+        // (the streams caught up on in the first half second)
+        for _ in 0..30 {
+            tick(&mut w, &seats, &old, &mut acks, false);
+        }
+        let mut sent = [0, 0];
+        for _ in 0..60 {
+            let n = tick(&mut w, &seats, &old, &mut acks, false);
+            sent = [sent[0] + n[0], sent[1] + n[1]];
+        }
+        assert!(sent.iter().all(|&n| n >= 55), "{what}: the packets in 60 ticks to the player, the watcher: {sent:?}");
+        if stall_ms > 0.0 {
+            assert!(a.f.host_took("match.away").is_some_and(|m| m["away"] == false), "{what}: back");
+        }
+        assert!(a.f.host_took("match.away").is_none(), "{what}: away no more");
+        assert!(old.iter().all(|p| p.f.npackets() == 0), "{what}: nothing goes to an old connection");
+    }
+}
+
 /// (the port's own) A spectator that joins a hosted match under way (the host core's WatcherJoined, at its
 /// match.loaded) gets a go with no time ahead and is sent the streams from their start, which it catches up on by
 /// its acknowledgements.

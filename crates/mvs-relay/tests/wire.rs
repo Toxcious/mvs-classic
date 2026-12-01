@@ -728,6 +728,50 @@ fn a_second_connection_of_a_key_takes_the_seat_over() {
     });
 }
 
+/// A connection whose seat a second one took over, come back to life late: its probe, its datagrams and its frames
+/// (sealed with its own keys and token) are not taken, and the seat's channel 1 goes by UDP to the second's address.
+#[test]
+fn a_connection_taken_over_takes_nothing_back() {
+    run(async {
+        let (relay, _) = relay();
+        let (a, b, _c, [ida, idb, _]) = trio(&relay).await;
+        a.send(json!({ "t": "peer", "handle": 1, "id": idb }));
+        a.write(&packet_frame(FT_MATCH, 1, &[1]).unwrap());
+        assert_eq!(match_bytes(&b.next(is_ty(FT_MATCH)).await), [1]);
+        b.send(json!({ "t": "peer", "handle": 1, "id": ida }));
+        b.write(&packet_frame(FT_MATCH, 1, &[2]).unwrap());
+        assert_eq!(match_bytes(&a.next(is_ty(FT_MATCH)).await), [2]);
+        b.open_udp("127.0.0.1").await;
+        b.probe(true);
+        b.datagram(|d| d.kind == UDP_PROBE_ACK).await;
+        // (a frame of the first that is still on its way at the takeover)
+        let frame = b.sealed_frame(FT_MATCH, &[&1u32.to_be_bytes()[..], &[3]].concat());
+        let b2 = Client::new(relay.port, Some(b.key.clone())).await;
+        b2.sign_in_got(&relay.id, Some(0)).await;
+        assert_eq!(b2.resumed(), Some(0));
+        assert_eq!(b.refused().await, "resumed elsewhere");
+        b2.open_udp("127.0.0.1").await;
+        b2.probe(true);
+        b2.datagram(|d| d.kind == UDP_PROBE_ACK).await;
+        b.write_raw(&frame);
+        b.udp_send(UDP_MATCH, 1, &[4]);
+        b.probe(true);
+        sleep(100).await;
+        // a -> b: the new handle's first on TCP, the next by UDP, both to the second connection
+        a.write(&packet_frame(FT_MATCH, 1, &[5]).unwrap());
+        a.write(&packet_frame(FT_MATCH, 1, &[6]).unwrap());
+        assert_eq!(match_bytes(&b2.next(is_ty(FT_MATCH)).await), [5]);
+        let d = b2.datagram(|d| d.kind == UDP_MATCH).await;
+        assert_eq!((d.token, d.bytes), (b2.token(), vec![6]));
+        assert_eq!(b.datagrams(), 0, "the first connection's probe is not answered, nor is it sent the packets");
+        // b -> a: the second's alone
+        b2.send(json!({ "t": "peer", "handle": 1, "id": ida }));
+        b2.write(&packet_frame(FT_MATCH, 1, &[7]).unwrap());
+        assert_eq!(match_bytes(&a.next(is_ty(FT_MATCH)).await), [7], "nothing of the first's since the takeover");
+        relay.close().await;
+    });
+}
+
 #[test]
 fn a_seat_parked_for_resume_ms_leaves() {
     run(async {

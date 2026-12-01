@@ -11,8 +11,11 @@ use mvs_net::link::MatchLink;
 use mvs_net::link::relay::P2P_MAX_PACKET;
 use mvs_net::link::relay::key::RelayKey;
 use mvs_net::link::relay::{CHANNEL_MESSAGES, ClientOptions, NetFaults, RelayClient, RelayEvent, RelayMatchLink};
-use mvs_protocol::match_wire::{InputHeader, MSG_RULED, input_packet};
+use mvs_protocol::match_wire::{
+    CLOCK_MS, INPUT_DELAY, InputHeader, MAX_SLOTS, MSG_RULED, SILENT_MS, input_packet, runs,
+};
 use mvs_protocol::p2p_frame::{FRAME_OPEN, MessageJoiner, Taken, signal, split_message};
+use mvs_protocol::referee::SlotNews;
 use mvs_protocol::relay_wire::QUEUE_HOST;
 use mvs_protocol::version::PROTOCOL;
 use mvs_relay::server::{Options, start_relay};
@@ -52,6 +55,42 @@ fn header(slot: u8, now: f64) -> Vec<u8> {
     let stamp = now as u32;
     // (its matches are two humans')
     input_packet(&InputHeader { slot, stamp, ..InputHeader::default() }, 2, &[])
+}
+
+/// A player of a match of two that acknowledges what it took, as a game does: one that never does trails the streams
+/// by BEHIND_TICKS after 5 s of a match and is away from then on, sent a packet a CLOCK_MS whatever its link.
+struct Player {
+    slot: u8,
+    seq: u8,
+    acks: [u32; MAX_SLOTS],
+    /// When each ruled packet came (ms of the test's clock).
+    at: Vec<f64>,
+}
+
+impl Player {
+    fn new(slot: u8) -> Player {
+        Player { slot, seq: 0, acks: [INPUT_DELAY; MAX_SLOTS], at: Vec::new() }
+    }
+
+    /// Takes the ruled packets that came, then sends its header.
+    fn step(&mut self, link: &mut dyn MatchLink, now: f64) {
+        while let Some(p) = link.recv(now) {
+            assert_eq!(p[0], MSG_RULED);
+            self.at.push(now);
+            for run in runs(&p) {
+                let end = run.head.first + u32::from(run.head.count);
+                let have = &mut self.acks[usize::from(run.head.slot)];
+                if run.head.first <= *have {
+                    *have = end.max(*have);
+                }
+            }
+        }
+        self.seq = self.seq.wrapping_add(1);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a test's ms")]
+        let stamp = now as u32;
+        let h = InputHeader { slot: self.slot, stamp, acks: self.acks, seq: self.seq, ..InputHeader::default() };
+        link.send(&input_packet(&h, 2, &[]), now);
+    }
 }
 
 /// Both sides' links get ruled packets for 600 ms while they send their headers.
@@ -268,8 +307,8 @@ fn lobby_of_two(a: &RelayClient, b: &RelayClient) {
     wait_for(a, |e| matches!(e, RelayEvent::Lobby { members: Some(m), .. } if m.len() == 2).then_some(()));
 }
 
-/// A match for `a` (slot 0) and `b` (slot 1), both links sending their headers every 16 ms for `for_ms`: the times
-/// (ms of `epoch`) `a`'s link took a ruled packet, and how many `b`'s took. The events of either client go to `seen`.
+/// A match for `a` (slot 0) and `b` (slot 1), each a [`Player`] that sends every 16 ms for `for_ms`: the times (ms of
+/// `epoch`) `a`'s and `b`'s links took a ruled packet. The events of either client go to `seen`.
 /// Its referee is `b`'s net thread, so `a`'s packets cross the relay both ways (O2 prep: it was the relay's, by
 /// match.open, which wire 5 drops; a later wire may put a relay-hosted core's referee back).
 fn relay_match(
@@ -278,30 +317,23 @@ fn relay_match(
     b: &RelayClient,
     for_ms: f64,
     seen: &mut Vec<RelayEvent>,
-) -> (Vec<f64>, usize) {
+) -> (Vec<f64>, Vec<f64>) {
     let humans = vec![(0, a.me().to_owned()), (1, b.me().to_owned())];
     let mut lb: RelayMatchLink = b.host_match(2, humans, ms(epoch) + 50.0);
     let mut la = a.join_match(b.me());
-    let (mut at_a, mut got_b) = (Vec::new(), 0);
+    let (mut pa, mut pb) = (Player::new(0), Player::new(1));
     let end = ms(epoch) + for_ms;
     while ms(epoch) < end {
         let now = ms(epoch);
-        la.send(&header(0, now), now);
-        lb.send(&header(1, now), now);
-        while let Some(p) = la.recv(now) {
-            assert_eq!(p[0], MSG_RULED);
-            at_a.push(ms(epoch));
-        }
-        while lb.recv(now).is_some() {
-            got_b += 1;
-        }
+        pa.step(&mut la, now);
+        pb.step(&mut lb, now);
         seen.extend(std::iter::from_fn(|| a.poll()));
         seen.extend(std::iter::from_fn(|| b.poll()));
         std::thread::sleep(Duration::from_millis(16));
     }
     a.end_match();
     b.end_match();
-    (at_a, got_b)
+    (pa.at, pb.at)
 }
 
 fn signed_out(seen: &[RelayEvent]) -> Option<&str> {
@@ -423,23 +455,42 @@ fn a_dropped_socket_takes_its_seat_back() {
     b.shutdown();
 }
 
-/// A link that stands still in a match (a 3 s cut): at RESUME_TRY_MS without the referee a second connection starts,
-/// goes once the cut is over, and takes the seat over; the referee's packets come again.
+/// A link that stands still in a match (a 6.5 s cut: past the stall's check, about 3 s in, and past SILENT_MS, so the
+/// referee has the player away): a second connection starts, goes once the cut is over, and takes the seat over. The
+/// player is back, and the referee's packets come at their pace again, not one a CLOCK_MS as to an away player.
 #[test]
 fn a_second_connection_takes_over_a_stalled_first() {
+    const CUT_MS: f64 = 6500.0;
+    const { assert!(CUT_MS > SILENT_MS + 1000.0) };
     let addr = local_relay();
     let epoch = Instant::now();
-    let a = faulty(&addr, epoch, NetFaults { cut_s: 3.0, cut_at_s: 0.5, ..NetFaults::default() });
+    let a = faulty(&addr, epoch, NetFaults { cut_s: CUT_MS / 1000.0, cut_at_s: 0.5, ..NetFaults::default() });
     let b = faulty(&addr, epoch, NetFaults::default());
     lobby_of_two(&a, &b);
     let go = ms(epoch);
     let mut seen = Vec::new();
-    let (at_a, got_b) = relay_match(epoch, &a, &b, 6000.0, &mut seen);
+    let (at_a, at_b) = relay_match(epoch, &a, &b, 500.0 + CUT_MS + 4000.0, &mut seen);
     assert_eq!(signed_out(&seen), None, "{seen:?}");
     assert_eq!(a.stats().resumes, 1);
-    assert!(got_b > 100, "b ruled throughout: {got_b}");
-    let after = at_a.iter().filter(|t| **t > go + 4000.0).count();
-    assert!(after > 20, "a ruled again after the cut: {after}");
+    let news: Vec<SlotNews> = seen
+        .iter()
+        .filter_map(|e| match e {
+            RelayEvent::Slot { slot: 0, news } => Some(*news),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(news, [SlotNews::Away, SlotNews::Back]);
+    assert!(at_b.len() > 100, "b ruled throughout: {}", at_b.len());
+    // (the takeover and the streams' catch-up in the first 2 s after the cut)
+    let paced = |at: &[f64]| {
+        let late: Vec<f64> = at.iter().copied().filter(|t| *t > go + 500.0 + CUT_MS + 2000.0).collect();
+        let mut gaps: Vec<f64> = late.windows(2).map(|w| w[1] - w[0]).collect();
+        gaps.sort_by(f64::total_cmp);
+        assert!(!gaps.is_empty(), "ruled packets after the takeover: {late:?}");
+        gaps[gaps.len() / 2]
+    };
+    let (gap_a, gap_b) = (paced(&at_a), paced(&at_b));
+    assert!(gap_a < CLOCK_MS / 2.0 && gap_b < CLOCK_MS / 2.0, "median gaps (ms): {gap_a} and {gap_b}");
 }
 
 /// A cut shorter than RESUME_TRY_MS holds the match's packets and lets them go again, with no second connection.
@@ -471,10 +522,10 @@ fn all_datagrams_lost_leaves_tcp() {
     let b = faulty(&addr, epoch, NetFaults::default());
     lobby_of_two(&a, &b);
     let mut seen = Vec::new();
-    let (at_a, got_b) = relay_match(epoch, &a, &b, 1500.0, &mut seen);
+    let (at_a, at_b) = relay_match(epoch, &a, &b, 1500.0, &mut seen);
     let s = a.stats();
     assert_eq!((s.udp, s.both), (0, 0), "{s:?}");
-    assert!(s.tcp_match > 20 && at_a.len() > 20 && got_b > 20, "{s:?} {} {got_b}", at_a.len());
+    assert!(s.tcp_match > 20 && at_a.len() > 20 && at_b.len() > 20, "{s:?} {} {}", at_a.len(), at_b.len());
 }
 
 /// A delay holds channel 0 that long on the way in.
