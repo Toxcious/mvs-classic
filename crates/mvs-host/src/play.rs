@@ -396,7 +396,7 @@ impl Core {
             *w = None;
         }
         // (one that joined under way and left before its level was loaded: the referee never had it)
-        let (refereed, by) = (mt.refereed && !late, mt.by);
+        let (refereed, by, played) = (mt.refereed && !late, mt.by, mt.played);
         let line = format!("match watch left {}", self.c(k).name);
         self.log(&line);
         if refereed
@@ -410,7 +410,11 @@ impl Core {
         // spec 55 §4.7); any other spectator's leave changes nothing. The match ends as a fighter's disconnect.
         // Deviation: a leader that joined the match under way (the port's own, watch_late) was no spectator of it in
         // the build: its leave never ends the players' match.
-        if leader && !joined_late {
+        // Deviation: once a player's result is in, neither does any other leader's. Each game ends its match on its
+        // own (the build's server ends it for all at once), so a slower one is still on its way to the same end: an
+        // end here would cut it short and record its player as a leaver.
+        let result_in = played.and_then(|pl| self.played.get(&pl)).is_some_and(|p| p.done || !p.reports.is_empty());
+        if leader && !joined_late && !result_in {
             self.end_match(m, LeftWhy::Disconnected);
         }
     }

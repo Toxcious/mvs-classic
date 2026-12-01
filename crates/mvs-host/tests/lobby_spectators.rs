@@ -1,7 +1,8 @@
 //! A custom lobby with two spectators on the core: an invite as a spectator lands its joiner in the spectators, a
 //! player moves to them and back, the start waits for no spectator, the pre-match and the match start name each
 //! spectator by its watcher index (no slot), the match's go reaches them and its referee is told them, a spectator's
-//! leave reaches the referee, and the match's record has no spectator in it.
+//! leave reaches the referee, and the match's record has no spectator in it. The lobby's leader as a spectator: its
+//! leave ends the match, but not once a result is in.
 
 mod common;
 
@@ -294,4 +295,66 @@ fn a_spectator_joins_a_match_under_way() {
     // its leave frees the index for the referee
     say(&mut core, &p, json!({ "t": "match.leave" }), 9000.0);
     assert_eq!(calls.0.lock().unwrap().last().unwrap(), "watcher left 1 1");
+}
+
+/// A match of p1 and p2 going, watched by the lobby's leader p0.
+fn watched_by_the_leader(calls: &Calls) -> (Core, [Peer; 3]) {
+    let mut core = core(calls);
+    let (a, b, c) = (peer(&mut core, 0), peer(&mut core, 1), peer(&mut core, 2));
+    say(&mut core, &a, json!({ "t": "lobby.enter", "compat": "c1" }), 0.0);
+    say(&mut core, &a, json!({ "t": "lobby.joinSpectators" }), 0.0);
+    for p in [&b, &c] {
+        say(&mut core, p, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
+        say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+    }
+    assert_eq!(ids(&a.state()["spectators"]), ["p0"]);
+    say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
+    assert_eq!(b.of("pm.begin").len(), 1, "{:?}", a.of("lobby.startFailed"));
+    for m in [
+        json!({ "t": "pm.lock", "character": "", "skin": "" }),
+        json!({ "t": "pm.perks", "perks": [] }),
+        json!({ "t": "match.loaded" }),
+    ] {
+        for p in [&b, &c] {
+            say(&mut core, p, m.clone(), 0.0);
+        }
+    }
+    assert_eq!(a.of("match.go").len(), 1, "the leader watches");
+    (core, [a, b, c])
+}
+
+#[test]
+fn the_leader_spectator_leaving_after_a_result_makes_no_leaver() {
+    let calls = Calls::default();
+    let (mut core, [a, b, c]) = watched_by_the_leader(&calls);
+    say(&mut core, &b, json!({ "t": "match.result", "team": 0 }), 10_000.0);
+    say(&mut core, &a, json!({ "t": "match.leave" }), 10_000.0);
+    assert_eq!(calls.0.lock().unwrap().last().unwrap(), "watcher left 1 0");
+    for p in [&b, &c] {
+        assert!(p.of("match.left").is_empty(), "the match goes on to the slower game's end: {:?}", p.of("match.left"));
+        assert!(p.of("match.record").is_empty(), "the last result is waited for");
+    }
+    say(&mut core, &c, json!({ "t": "match.result", "team": 0 }), 11_000.0);
+    for p in [&b, &c] {
+        let records = p.of("match.record");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].get("left"), None, "no leaver: {}", records[0]);
+    }
+    for p in [&b, &c] {
+        say(&mut core, p, json!({ "t": "match.leave" }), 12_000.0);
+    }
+    assert_eq!(calls.0.lock().unwrap().last().unwrap(), "end 1");
+}
+
+#[test]
+fn the_leader_spectator_leaving_before_any_result_ends_the_match() {
+    let calls = Calls::default();
+    let (mut core, [a, b, c]) = watched_by_the_leader(&calls);
+    say(&mut core, &a, json!({ "t": "match.leave" }), 10_000.0);
+    for p in [&b, &c] {
+        let left = p.of("match.left");
+        assert_eq!(left.last().map(|m| m["slot"].clone()), Some(json!(-1)), "{left:?}");
+        assert!(p.of("match.record").is_empty(), "a match with no result has no record");
+    }
+    assert_eq!(calls.0.lock().unwrap().last().unwrap(), "end 1");
 }
