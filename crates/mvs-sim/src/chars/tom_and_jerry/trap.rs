@@ -33,9 +33,8 @@
 // pfgDoDamage on them) are `hit_box_actor_hits` behind the fighter pass: at the
 // trap's tick, in the play plane, and a hit there is no HitEnemyPlayer.
 // Deviation (trap e): the trap's ProjectileCollision (r 32, ProjectileDestructible) is met by a fighter's
-// DestroyProjectiles hit box (`hurt_box`), on every hit channel (the world reads a HurtBox component for the channel;
-// the trap has none). A projectile's or a thrown item's hit body meets it through `bodies` (`spawned_meet_bodies`)
-// at the end of the moves; the trap is IsProjectile, so only one with DestroyProjectiles damages it. It never clanks:
+// DestroyProjectiles hit box (`hurt_box`) in the fighters' hit tests, and by a projectile's or a thrown item's hit
+// body through `bodies` (`spawned_meet_bodies`) at the end of the moves; the trap is IsProjectile, so only one with DestroyProjectiles damages it. It never clanks:
 // CanProjectileClank is false (SpawnedActorParent's BPI_CanProjectileClank @0).
 // Unverified (trap f): the ground probe runs in the `spawned` hook (the trap's id is known there), after the actor is
 // listed; the probe ignores the trap itself either way.

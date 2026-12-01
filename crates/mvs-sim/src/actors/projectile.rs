@@ -17,6 +17,7 @@ use crate::combat::{BuffRef, ChargeVals, ElemState, HitPacket};
 use crate::consts::{DELTA_SECONDS, GRAVITY_Z};
 use crate::fighter::moves::V2;
 use crate::fighter::traces::solids::PolyBlock;
+use crate::fighter::traces::{BodyInfo, TraceBody, body_info};
 use crate::fighter::{DodgeState, FighterId};
 use crate::math;
 use crate::names::Name;
@@ -2195,6 +2196,49 @@ pub fn movement_active(p: &Projectile) -> bool {
 pub fn speed_buff(p: &mut Projectile, m: Real) {
     p.sped_up = true;
     scale_speed(p, m, false);
+}
+
+/// ProjectileCollision, the hurt sphere of a class with no HurtBox (FartBomb, BoomBox_SpawnedActor): its template and
+/// its body.
+fn projectile_collision<'a>(w: &'a World, p: &Projectile) -> Option<(&'a Props, BodyInfo)> {
+    let def = crate::fighter::common::actor_class_def(w, p.owner?, p.cls)?;
+    let pc = obj(Some(&def.components), "ProjectileCollision")?;
+    Some((pc, body_info(Some(pc), None).filter(|i| i.on)?))
+}
+
+/// ProjectileCollision's radius at the root's scale (a SphereComponent on the root; with no SphereRadius in its
+/// template, the native default 32), 0 for none: the `hurt_radius` of a class whose hurt sphere it is.
+pub fn projectile_collision_radius(w: &World, p: &Projectile) -> Real {
+    projectile_collision(w, p).map_or(0.0, |(pc, _)| {
+        num(Some(pc), "SphereRadius").unwrap_or(32.0)
+            * num(obj(Some(pc), "RelativeScale3D"), "X").unwrap_or(1.0)
+            * p.scale
+    })
+}
+
+/// ProjectileCollision as a body of the traces (`ProjectileHooks::bodies`), while `hurt_radius` > 0 as a HurtBox's.
+pub fn projectile_collision_bodies(w: &World, a: ActorRef, out: &mut Vec<TraceBody>) {
+    let ActorRef::Projectile(id) = a else { return };
+    let p = pm_ref(w, id);
+    let Some((_, info)) = projectile_collision(w, p).filter(|_| p.hurt_radius > 0.0) else { return };
+    out.push(TraceBody {
+        ax: p.x,
+        ay: p.y,
+        bx: p.x,
+        by: p.y,
+        hx: 0.0,
+        hy: 0.0,
+        r: p.hurt_radius,
+        z: Real::NAN,
+        object_type: info.kind,
+        profile: info.profile,
+        component: crate::name!("ProjectileCollision"),
+        actor: Some(a),
+        platform: -1,
+        blocks: info.blocks,
+        poly: None,
+        floor: None,
+    });
 }
 
 /// `setActorScale`: AActor::SetActorScale3D(s) (Comp_SizeManager SetSizeScale @566): the root's world scale becomes s,

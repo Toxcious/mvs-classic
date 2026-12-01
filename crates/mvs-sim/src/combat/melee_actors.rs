@@ -125,12 +125,13 @@ fn hurt_ch(kind: i32) -> Option<u8> {
 }
 
 /// `actorHurtChannel`: the object type of a projectile's or a World.actors actor's HurtBox body as `hitSpheres`'
-/// channel: the class's HurtBox component template; ProjectileBarrier's and its children's StopProjectiles
-/// (ProjectileDestructible) where the class has no HurtBox.
+/// channel: the class's HurtBox component template; where the class has none, ProjectileBarrier's and its children's
+/// StopProjectiles, and the ProjectileCollision of MouseTrap, FartBomb and BoomBox_SpawnedActor (both
+/// ProjectileDestructible).
 /// Deviation: a class whose data has no such component, or whose body is of none of the five object types the HitBox
 /// profile overlaps, keeps the rule from before the detectors: every hit shape meets it (CH_ALL).
 fn actor_hurt_channel(w: &World, a: ActorRef) -> u8 {
-    let c = sh::comp(w, a, "HurtBox").or_else(|| sh::comp(w, a, "StopProjectiles"));
+    let c = ["HurtBox", "StopProjectiles", "ProjectileCollision"].into_iter().find_map(|k| sh::comp(w, a, k));
     body_info(c, None).and_then(|i| hurt_ch(i.kind)).unwrap_or(CH_ALL)
 }
 

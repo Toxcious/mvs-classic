@@ -64,16 +64,20 @@
 //! the projectile branch @15084 (meleeProjectileTest, projectileHitsProjectile, spawnedHit): the bomb has no
 //! CanProjectileClank (no clank), so only a Hitframe or a HitBoxDamage with DestroyProjectiles reaches DamageAndLaunch, and
 //! CanBeHitBy @659 lets another team's alone through (a team mate's: HitByAlly, which SpawnedActorParent ignores). The
-//! damage's size is not read. The sphere is a body of the traces too ([`bodies`]: no graph turns it off), so the object
-//! queries for ProjectileDestructible meet it (the polymorph grenade's blast passes, which do nothing to this class).
+//! damage's size is not read. The sphere is a body of the traces too ([`projectile_collision_bodies`]: no graph turns it
+//! off), so the object queries for ProjectileDestructible meet it (the polymorph grenade's blast passes, which do nothing
+//! to this class).
 
 use crate::Real;
 use crate::State;
-use crate::actors::projectile::{Projectile, ProjectileExt, hit_collision, hit_near, set_hitbox};
+use crate::actors::projectile::{
+    Projectile, ProjectileExt, hit_collision, hit_near, projectile_collision_bodies, projectile_collision_radius,
+    set_hitbox,
+};
 use crate::actors::{ActorClass, ActorRef, ProjectileClass, ProjectileId};
 use crate::events::Event;
 use crate::fighter::common::{actor_class_def, latent_frames, warn_text};
-use crate::fighter::traces::{TRACE_PROJECTILE_GROUND, TraceBody, body_info, box_trace_single};
+use crate::fighter::traces::{TRACE_PROJECTILE_GROUND, box_trace_single};
 use crate::math::to_int32;
 use crate::name;
 use crate::names::Name;
@@ -163,17 +167,6 @@ fn mesh_y(p: &Projectile, b: &FartBomb) -> Real {
     p.y + b.mesh_off * p.scale
 }
 
-/// ProjectileCollision's radius at the root's scale (`pc.SphereRadius ?? 32` x its relative X scale x the root's), and its
-/// body info, `None` for a class with no component.
-fn collision_radius(w: &World, p: &Projectile) -> Option<(Real, crate::fighter::traces::BodyInfo)> {
-    let owner = p.owner?;
-    let def = actor_class_def(w, owner, p.cls)?;
-    let pc = obj(&def.components, "ProjectileCollision")?;
-    let info = body_info(Some(pc), None)?;
-    let sx = obj(pc, "RelativeScale3D").and_then(|s| num(s, "X")).unwrap_or(1.0);
-    Some((num(pc, "SphereRadius").unwrap_or(32.0) * sx * p.scale, info))
-}
-
 /// The constructor's tail: the offsets, and ProjectileCollision as the hurt sphere (GetScaledSphereRadius: the root's scale;
 /// the parent's HurtBox is none).
 fn construct(w: &World, p: &mut Projectile) {
@@ -182,10 +175,7 @@ fn construct(w: &World, p: &mut Projectile) {
         comps.and_then(|m| obj(m, c)).and_then(|c| obj(c, "RelativeLocation")).and_then(|l| num(l, "Z")).unwrap_or(0.0)
     };
     p.ext = ProjectileExt::FartBomb(FartBomb { hit_off: z("HitBox2D"), mesh_off: z("Mesh"), ..FartBomb::default() });
-    p.hurt_radius = match collision_radius(w, p) {
-        Some((r, info)) if info.on => r,
-        _ => 0.0,
-    };
+    p.hurt_radius = projectile_collision_radius(w, p);
 }
 
 fn detonate(w: &mut World, id: ProjectileId) {
@@ -326,35 +316,6 @@ fn any_damage(w: &mut World, id: ProjectileId, _amount: Real, _by: ActorRef) -> 
     false
 }
 
-/// ProjectileCollision: a SphereComponent with no SphereRadius in its template (the native default 32) on the root Capsule
-/// at its origin, profile ProjectileDestructible, at the root's scale.
-fn bodies(w: &World, a: ActorRef, out: &mut Vec<TraceBody>) {
-    let ActorRef::Projectile(id) = a else { return };
-    let p = pr(w, id);
-    let Some((r, info)) = collision_radius(w, p) else { return };
-    if !info.on {
-        return;
-    }
-    out.push(TraceBody {
-        ax: p.x,
-        ay: p.y,
-        bx: p.x,
-        by: p.y,
-        hx: 0.0,
-        hy: 0.0,
-        r,
-        z: Real::NAN,
-        object_type: info.kind,
-        profile: info.profile,
-        component: name!("ProjectileCollision"),
-        actor: Some(a),
-        platform: -1,
-        blocks: info.blocks,
-        poly: None,
-        floor: None,
-    });
-}
-
 /// BPI_EnvironmentalHazard (C019ScrubShield). What its Sphere overlaps: HitBox and HitBox2D (object type HitBox, Overlap to
 /// ProjectileDestructible) while HitBoxOn? has them on (the hit circle, as `actors::barrier` reads a projectile's);
 /// ProjectileCollision is of the Sphere's own type (Ignore).
@@ -384,7 +345,7 @@ fn clean(w: &mut World, a: ActorRef) -> bool {
 pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     let hooks = ProjectileHooks {
         construct: Some(construct),
-        bodies: Some(bodies),
+        bodies: Some(projectile_collision_bodies),
         begin: Some(begin),
         step: Some(step),
         any_damage: Some(any_damage),

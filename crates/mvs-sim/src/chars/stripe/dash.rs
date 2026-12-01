@@ -43,7 +43,9 @@ use super::perks::{LEAP_CLASS, attached_to_enemy};
 use super::state::{stripe_mut, stripe_of};
 use crate::Real;
 use crate::State;
-use crate::actors::projectile::{ProjectileExt, set_hitbox};
+use crate::actors::projectile::{
+    Projectile, ProjectileExt, projectile_collision_bodies, projectile_collision_radius, set_hitbox,
+};
 use crate::actors::world_actor::actor_p;
 use crate::actors::{ActorClass, ActorId, ActorRef, ProjectileClass, ProjectileId, WorldActorClass, WorldActorState};
 use crate::combat::BuffClass;
@@ -363,7 +365,10 @@ fn move_to_actor_hit_begin(w: &mut World, f: FighterId, _n: NotifyRef, _key: i32
 //   No gate: a second call posts the effect again and turns the hit box on again; a Delay already pending is not
 //   started again (the latent manager keeps the first).
 // - ActivateObject @3863 (the parent's first) -> Detonate. ReceiveAnyDamage @3063: MulticastDamageTaken (the
-//   MouseTrap_SnapFast animation, the drawing's) and Detonate.
+//   MouseTrap_SnapFast animation, the drawing's) and Detonate. A hit box meets the box at its ProjectileCollision
+//   (the native default radius 32 at the root, ProjectileDestructible, Overlap to HitBox alone: `hurt_radius`, and a
+//   body of the traces). Its Comp_Actor_Destructible has IsProjectile and the class no CanProjectileClank, so only
+//   another team's hit with DestroyProjectiles gets there (HitBoxHandler @15084-15514).
 // - HitEnemyPlayer @3740 (no parent call): the owner's Comp_C023B_TargetTracker.HitEnemy(HitPlayer, null) (gun.rs
 //   `tracker_hit_enemy`).
 // - ReceiveTick @180: not HasHit -> a loop over OverlappingInvulnerableFighters, which nothing fills: nothing.
@@ -378,6 +383,11 @@ pub const HIT_Z: Real = 76.44884;
 /// The Mesh's RelativeLocation Z under the Capsule (the actor's rotation is a yaw: the Z is the world's, at the actor's
 /// scale): PF_Post_Event_At_Location's place (Mesh.K2_GetComponentLocation @3607).
 const MESH_Z: Real = -39.033_134;
+
+/// The constructor's tail: ProjectileCollision as the hurt sphere (the class has no HurtBox).
+fn boom_construct(w: &World, p: &mut Projectile) {
+    p.hurt_radius = projectile_collision_radius(w, p);
+}
 
 fn boom_make(_w: &World, _f: FighterId, _r: &SpawnRequest) -> ProjectileExt {
     ProjectileExt::BoomBox(BoomBox::default())
@@ -541,7 +551,9 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         ActorEntry::new(
             ActorClass::Projectile(ProjectileClass::BoomBoxSpawnedActor),
             ActorHooks::Projectile(ProjectileHooks {
+                construct: Some(boom_construct),
                 make: Some(boom_make),
+                bodies: Some(projectile_collision_bodies),
                 begin: Some(boom_begin),
                 step: Some(boom_step),
                 activate: Some(boom_activate),
