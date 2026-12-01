@@ -29,7 +29,7 @@ pub const PREVIEW_DEBOUNCE_MS: f64 = 500.0;
 pub struct PreMatchBegin {
     pub id: String,
     pub kind: PmKind,
-    /// A queue's: its pool names the map of the server's mapPick.
+    /// A queue's: its pool names the map of the set's mapPick and the game's number.
     pub mode: Option<QueueMode>,
     pub team_style: u8,
     pub map: String,
@@ -334,11 +334,14 @@ impl NetPreMatch {
         self.open = false;
     }
 
-    // The map of pm.all or match.start: a queue's from the server's mapPick over this game's pool, a lobby's the
-    // MapData name the server sends.
+    // The map of pm.all or match.start: a queue's from the set's mapPick and the number of the game it starts over
+    // this game's pool, a lobby's the MapData name the server sends.
     fn map_of(&self, tables: &Tables, map: &str, pick: Option<u32>) -> String {
         match (self.begin.kind, self.begin.mode) {
-            (PmKind::Queue, Some(mode)) => pick.map(|p| tables.queue_map(mode, p)).unwrap_or_default(),
+            (PmKind::Queue, Some(mode)) => {
+                let game = self.begin.rematch.as_ref().map_or(1, |r| r.game);
+                pick.map(|p| tables.queue_map(mode, p, game)).unwrap_or_default()
+            }
             _ => map.to_owned(),
         }
     }
@@ -562,6 +565,7 @@ mod tests {
         v["id"] = json!("pmq");
         v["kind"] = json!("queue");
         v["mode"] = json!("2v2");
+        v["rematch"] = json!({ "game": 2, "wins": [1, 0] });
         let ServerMessage::PmBegin(b) = msg(v) else { panic!() };
         let mut pm = NetPreMatch::new(read_begin(&b, &t).unwrap());
         pm.take(
@@ -569,7 +573,9 @@ mod tests {
                 "slot": 0, "usernames": [], "map": "", "mapPick": 1_234_567, "perks": [] })),
             &t,
         );
-        assert_eq!(pm.started.unwrap().map, t.queue_map(QueueMode::TwoVTwo, 1_234_567));
+        let map = pm.started.unwrap().map;
+        assert_eq!(map, t.queue_map(QueueMode::TwoVTwo, 1_234_567, 2));
+        assert_ne!(map, t.queue_map(QueueMode::TwoVTwo, 1_234_567, 1));
     }
 
     #[test]

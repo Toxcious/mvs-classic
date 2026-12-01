@@ -214,7 +214,7 @@ pub struct QueuePlayer {
 }
 
 /// queue.found as the server sends it: `players[i]` is fighter slot i, `me` the receiving game's slot; the map is the
-/// mode's pool entry `map_pick % pool length`.
+/// mode's pool entry `map_pick % pool length` (a rematch's: another entry, drawn from the same pick).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueFoundMsg {

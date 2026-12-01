@@ -13,7 +13,7 @@
 //! the set with no vote; else the bots vote yes from VOTE_BOT_MS, one VOTE_GAP_S after the other (the server draws
 //! VOTE_BOT_GAP_MS: a fixed step here), a decline ends the set, all yes is match.set {rematch: true} and the
 //! rematch's pm.begin REMATCH_MS later, whose pre-match runs on the rematch path: the same players, slots and bots, a
-//! new map (pick game - 1), the bots' relock PM_BOT_RELOCK_MS in (told when a team-mate), pm.all when this game and
+//! new map (the same pick, the next game), the bots' relock PM_BOT_RELOCK_MS in (told when a team-mate), pm.all when this game and
 //! the bots are locked, pm.ready and match.start (local) at this game's perks. `--queue-vote-no`: the first bot
 //! declines.
 //!
@@ -300,7 +300,7 @@ impl FakeCore {
                 self.out.push(ServerMessage::PmAll(PmAll {
                     picks: r.picks.clone(),
                     map: String::new(),
-                    map_pick: Some(r.game - 1),
+                    map_pick: Some(0),
                     cosmetics: Vec::new(),
                 }));
             }
@@ -530,7 +530,7 @@ impl FakeCore {
             slot: ME as u32,
             usernames: self.set.players.iter().map(|p| p.name.clone()).collect(),
             map: String::new(),
-            map_pick: Some(game - 1),
+            map_pick: Some(0),
             local: Some(true),
             match_id: Some(format!("fake-rematch-{game}")),
             perks: Some(sent),

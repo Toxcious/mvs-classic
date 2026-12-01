@@ -64,10 +64,28 @@ impl Tables {
         Tables { maps, pool, perks }
     }
 
-    /// The queue map of a pick: the mode's pool entry `pick % length` ('' with an empty pool).
-    pub fn queue_map(&self, mode: QueueMode, pick: u32) -> String {
-        let pool = self.maps.get(&mode).map_or(&[][..], Vec::as_slice);
-        if pool.is_empty() { String::new() } else { pool[pick as usize % pool.len()].clone() }
+    /// The map of game `game` (from 1) of a queue set, '' with an empty pool: the first game's is the mode's pool
+    /// entry `pick % length`, the next games' are the rest of the pool in an order drawn from the pick, so no map
+    /// comes again before every other one was played.
+    /// Unverified: the build's rematch map is its backend's (RematchMapPath).
+    pub fn queue_map(&self, mode: QueueMode, pick: u32, game: u32) -> String {
+        let mut left = self.maps.get(&mode).cloned().unwrap_or_default();
+        if left.is_empty() {
+            return String::new();
+        }
+        let first = left.remove(pick as usize % left.len());
+        let at = game.saturating_sub(1) as usize % (left.len() + 1);
+        if at == 0 {
+            return first;
+        }
+        let mut draw = seeded_random(pick);
+        for i in (1..left.len()).rev() {
+            // (a draw below 1 over a small count)
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+            let j = (draw() * (i + 1) as f64) as usize;
+            left.swap(i, j);
+        }
+        left.swap_remove(at - 1)
     }
 
     /// A bot's perks (queueBotPerksOf, lobbyBotPerksOf).
@@ -100,7 +118,7 @@ impl Tables {
         QueueFound {
             match_id: m.match_id.clone(),
             mode: m.mode,
-            map: self.queue_map(m.mode, m.map_pick),
+            map: self.queue_map(m.mode, m.map_pick, 1),
             players: m.players.iter().map(|p| self.with_bot_draw(p, true)).collect(),
             me: m.me,
         }
@@ -202,10 +220,36 @@ mod tests {
     }
 
     #[test]
+    fn a_set_plays_another_map_each_game() {
+        let mut t = Tables::default();
+        for n in 1..9 {
+            let pool: Vec<String> = (0..n).map(|i| format!("map{i}")).collect();
+            t.maps.insert(QueueMode::OneVOne, pool.clone());
+            let mut second = std::collections::BTreeSet::new();
+            for pick in 0..200 {
+                let set: Vec<String> = (1..=n).map(|g| t.queue_map(QueueMode::OneVOne, pick, g)).collect();
+                assert_eq!(set[0], pool[pick as usize % pool.len()]);
+                let mut all = set.clone();
+                all.sort();
+                assert_eq!(all, pool, "every map once, pick {pick}");
+                if pick % n == 0 && n > 1 {
+                    second.insert(set[1].clone());
+                }
+            }
+            assert_eq!(second.len(), pool.len() - 1, "any other map may follow the first");
+        }
+        assert_eq!(t.queue_map(QueueMode::OneVOne, 5, 0), t.queue_map(QueueMode::OneVOne, 5, 1));
+    }
+
+    #[test]
     fn maps_and_bots() {
         let mut t = Tables::default();
         t.maps.insert(QueueMode::OneVOne, vec!["a".into(), "b".into()]);
-        assert!(t.queue_map(QueueMode::OneVOne, 3) == "b" && t.queue_map(QueueMode::Ffa, 3).is_empty());
+        assert!(t.queue_map(QueueMode::OneVOne, 3, 1) == "b" && t.queue_map(QueueMode::Ffa, 3, 1).is_empty());
+        assert_eq!(
+            (t.queue_map(QueueMode::OneVOne, 3, 2), t.queue_map(QueueMode::OneVOne, 3, 3)),
+            ("a".into(), "b".into())
+        );
         t.perks.insert("shaggy".into(), vec!["s".into(), "g".into(), String::new(), String::new()]);
         let bot = QueuePlayer {
             id: "bot1".into(),

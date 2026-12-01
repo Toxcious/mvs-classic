@@ -305,7 +305,7 @@ impl Core {
 
     /// pm.begin: the pick phase (a lobby's start; a queue set's rematch, OnRematchStarted, on the same humans, bots
     /// and slots). A rematch takes its humans out of the set's previous match (match.left 'rematch' to a peer still in
-    /// it), keeps the set's map pick and each human's loadout (a pick sent without one keeps it, keep_loadout).
+    /// it), keeps the set's map pick (each game draws the next game's map from it) and each human's loadout (a pick sent without one keeps it, keep_loadout).
     pub(crate) fn begin_pre_match(&mut self, pm: PmId) {
         self.clear_timers(pm);
         let id = base36(self.rand.int(1, 0x7fff_ffff));
@@ -318,9 +318,6 @@ impl Core {
         p.previews = vec![None; n];
         p.perks = vec![None; n];
         let rematch = (p.kind == PmKind::Queue).then(|| PmRematch { game: p.game, wins: p.wins.clone() });
-        // Unverified: a rematch keeps the set's map (pm.mapPick as drawn at the set's start): the build's
-        // RematchMapPath is the backend's, from CharacterSelectManager.CopyMatchForPlayAgain (PodiumGameMode
-        // PGM@3641), whose native is not read
         if rematch.is_some() {
             for k in self.pm(pm).humans.clone() {
                 let Some(m) = self.c(k).match_id else { continue };
