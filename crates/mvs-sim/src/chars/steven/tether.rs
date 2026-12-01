@@ -57,10 +57,10 @@
 //!   DisableProjectile (no caller), the TetherBreakWarning test @8309 (nothing writes it).
 //!
 //! Model: a Projectile of the world's list, as Creature's: no hit box (HitBox untagged, HitBox2D and HurtBox
-//! NoCollision), its move swept against the stage block (`receive_hit`; the Capsule ignores Platform), on an ally
-//! riding that fighter's actor location ([`ride`], called by the shared step). Its Delays and its timer count on the
-//! actor's age in its step, as Creature's (one made in BeginPlay or an overlap event counts that frame, one made in a
-//! Delay's link the next).
+//! NoCollision), its move swept against the stage block and the stage's solids (`receive_hit`; the Capsule ignores
+//! Platform), on an ally riding that fighter's actor location ([`ride`], called by the shared step). Its Delays and
+//! its timer count on the actor's age in its step, as Creature's (one made in BeginPlay or an overlap event counts
+//! that frame, one made in a Delay's link the next).
 // Deviation (as Creature's): the begin overlaps are tested once a frame behind the move against the root capsules; the
 // Cylinder is the rectangle of half width 25 (the Cylinder mesh's radius 50 x scale 0.5) from the Gem to the actor;
 // the ally's OnExitedArena is read at the tether's next step (`dead`); the Delays are taken in the projectile pass.
@@ -144,6 +144,7 @@ use crate::combat::hit::knockback::timer_ticks;
 use crate::combat::hits::{self, Dealer};
 use crate::combat::packet::HitPacket;
 use crate::combat::pop_text::{GraphPopText, pop_text_on};
+use crate::consts::SOLID_NAV;
 use crate::events::{Event, SoundKey, UiStateOp, UiStateParams};
 use crate::fighter::common::{buff_def, latent_frames, peers};
 use crate::fighter::control::attack_dodged;
@@ -164,6 +165,7 @@ use crate::registry::signals::{BuffSignal, BuffSignalArg};
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
 use crate::world::flow::tutorial_event;
+use crate::world::stage_query::{StageShapes, static_solid_shapes};
 use indexmap::IndexSet;
 use mvs_data::value::Value;
 
@@ -612,10 +614,13 @@ fn begin(w: &mut World, id: ProjectileId) {
     attach_overlaps(w, id, 0.0); // the overlaps at the spawn place
 }
 
-/// `receive_hit.boxes`: none besides the stage block.
-fn hit_boxes(_w: &mut World, _id: ProjectileId, out: &mut crate::world::stage_query::StageShapes) {
+/// `receive_hit.boxes`, besides the stage block: the stage's solids that block PhysicsBody, the Capsule's object type
+/// (profile ProjectileNavNoPlatform: it blocks WorldStatic and ignores Platform). One the Capsule touches as a pass
+/// starts is a hit at time 0 whichever way it moves.
+fn hit_boxes(w: &mut World, _id: ProjectileId, out: &mut StageShapes) {
     out.boxes.clear();
     out.polys.clear();
+    static_solid_shapes(w, SOLID_NAV, name!("StevenTetherStunProjectile sweep"), out);
 }
 
 /// The Capsule's blocking hit: no ReceiveHit of its own; HandleImpact stops the movement.

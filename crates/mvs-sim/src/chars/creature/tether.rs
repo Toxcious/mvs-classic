@@ -75,11 +75,11 @@
 //!
 //! Model. The tether is a projectile of the world's list; on an ally it rides that fighter's actor location
 //! (SnapToTarget), as Batman's grapple does. Its HitBox (untagged) and HitBox2D / HurtBox (NoCollision) leave it no
-//! hit box and no hurt shape. Its move is swept against the stage block (`receive_hit`; the Capsule ignores the
-//! Platform channel), whose hit stops it (HandleImpact: StopSimulating). The spawn place is FindTeleportSpot's (the
-//! Capsule's 22 / 44, the stage block alone). Its Delays and its timer count on the actor's age in its kind's step
-//! (the projectile pass): one the graph creates in its BeginPlay, its ActivateObject or an overlap event counts the
-//! frame it is made in, one made in a Delay's link counts from the next frame.
+//! hit box and no hurt shape. Its move is swept against the stage block and the stage's solids (`receive_hit`; the
+//! Capsule ignores the Platform channel), whose hit stops it (HandleImpact: StopSimulating). The spawn place is
+//! FindTeleportSpot's (the Capsule's 22 / 44: `push_out_root`). Its Delays and its timer count on the actor's age in
+//! its kind's step (the projectile pass): one the graph creates in its BeginPlay, its ActivateObject or an overlap
+//! event counts the frame it is made in, one made in a Delay's link counts from the next frame.
 // Unverified: ReceiveTick's TickInterval 0.033 at the fixed step: every 2nd frame from the spawn frame, the first
 // tick's DeltaSeconds the world's (0.0166668), every later one 2 x 0.0166668; the cooldown's carry-over of the
 // overshoot (one 1-frame interval in about 50) is not read in the exe.
@@ -124,7 +124,7 @@ use crate::combat::buffs::{break_buff_states, buff_of, remove_buff};
 use crate::combat::hit::apply_direct_damage;
 use crate::combat::hit::knockback::timer_ticks;
 use crate::combat::holds::{picked_up, pull_launch, pull_time, pull_toward};
-use crate::consts::DELTA_SECONDS;
+use crate::consts::{DELTA_SECONDS, SOLID_NAV};
 use crate::events::{Event, SoundKey};
 use crate::fighter::common::{last_ally, latent_frames, peers, warn_text};
 use crate::fighter::control::data_name;
@@ -140,6 +140,7 @@ use crate::registry::{Registry, RegistryError};
 use crate::world::World;
 use crate::world::flow::{reset_pass, tutorial_event};
 use crate::world::spawning::destroy_projectile;
+use crate::world::stage_query::{StageShapes, static_solid_shapes};
 use indexmap::IndexSet;
 
 /// `TETHER`: the class, and the pull's end key (`PULL_ENDS`).
@@ -512,7 +513,7 @@ fn construct(w: &World, p: &mut Projectile) {
 fn begin(w: &mut World, id: ProjectileId) {
     let f = owner(w, id);
     // AdjustIfPossibleButAlwaysSpawn (Comp_Pawn_Tether's spawn): FindTeleportSpot for the Capsule came ahead of
-    // BeginPlay (the stage block alone). BPI_SetTether(self) on the Instigator @14148.
+    // BeginPlay (`push_out_root`). BPI_SetTether(self) on the Instigator @14148.
     set_tether(w, f, Some(id));
     // CheckForHomingTarget: the last ally of GetAllies (`common::last_ally`).
     if let Some(o) = last_ally(w, f) {
@@ -529,10 +530,13 @@ fn begin(w: &mut World, id: ProjectileId) {
     attach_overlaps(w, id, 0.0);
 }
 
-/// `receiveHit.boxes`: none besides the stage block.
-fn hit_boxes(_w: &mut World, _id: ProjectileId, out: &mut crate::world::stage_query::StageShapes) {
+/// `receiveHit.boxes`, besides the stage block: the stage's solids that block PhysicsBody, the Capsule's object type
+/// (its Custom profile saves none, so its parent's; it blocks WorldStatic, unlisted in its saved responses). One the
+/// Capsule touches as a pass starts is a hit at time 0 whichever way it moves.
+fn hit_boxes(w: &mut World, _id: ProjectileId, out: &mut StageShapes) {
     out.boxes.clear();
     out.polys.clear();
+    static_solid_shapes(w, SOLID_NAV, name!("TetherProjectile sweep"), out);
 }
 
 /// The Capsule's blocking hit: no ReceiveHit of its own; HandleImpact stops the movement.

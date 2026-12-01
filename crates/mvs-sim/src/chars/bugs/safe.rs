@@ -10,10 +10,11 @@
 //! fighters' root capsules against the box).
 //!
 //! The safe's Capsule (radius = half height = 170) moves by the movement component until it lands or is knocked;
-//! from then on it simulates (Capsule.SetSimulatePhysics(true)): a sphere of the stage block
+//! from then on it simulates (Capsule.SetSimulatePhysics(true)): a sphere
 //! (`mvs_collision::rigid_sphere` `sphere_step`: X translation and X rotation locked, so it slides and cannot roll;
 //! the DamageCollision box welded into its body for the mass: 21000 kg, k 2.4282), stepped behind the actor's tick
-//! (the physics scene steps after the tick groups). The Capsule ignores Platform, so no stage platform meets it.
+//! (the physics scene steps after the tick groups). Both meet the stage block and the stage's solids that block Item,
+//! the Capsule's object type; it ignores Platform, so no stage platform meets it.
 //! Sim space: x = -UE Y, y = UE Z. The body's velocity is the safe's own (`bvx`, `bvy`); `vx` / `vy` stay the
 //! ProjectileMovement's (a reflect writes those, which the deactivated movement never uses).
 //!
@@ -27,7 +28,8 @@
 //! - ReceiveTick @5376: HitboxActive && now - TimeSinceLastHit >= BufferForHitboxActivate (.35) && |Capsule's
 //!   GetComponentVelocity| <= StoppingSpeed (500) -> SetVelocityMulticast((0, 0, .1), false), SetHitbox(false); then
 //!   the GameState's BPI_GetWallbounceCollisions, each one's BPI_IgnoreWallbounceCollision(self, true) @1583-1629
-//!   (those walls ignore the safe: the body meets the stage block alone, so nothing to do).
+//!   (those ignore the safe: SpawnedPlatformParent's and SupermanWallbounce's alone, no stage wall; neither the flight
+//!   nor the body meets a spawned actor, so nothing to do).
 //! - The Hitbox's begin overlap @4248: not in HitActors -> pfgDoDamage(Hitbox, the actor, HitBoxDamage) and on its
 //!   success HitActors[actor] = now, CurrentHP -= 3, HandleDamageTaken.
 //! - ReceiveAnyDamage @6603: CurrentHP -= Damage, HandleDamageTaken.
@@ -742,11 +744,22 @@ fn begin_safe(w: &mut World, id: ProjectileId) {
     set_box(s, true);
 }
 
-/// The movement's sweep meets the stage block (the Capsule blocks WorldStatic and PlatformDetection, ignores
-/// Platform): no other box.
-fn no_boxes(_w: &mut World, _id: ProjectileId, out: &mut crate::world::stage_query::StageShapes) {
+/// What the movement's sweep meets besides the stage block: the stage's solids that block Item, the Capsule's object
+/// type (it blocks WorldStatic, unlisted in its saved responses, and ignores Platform). A solid the Capsule touches
+/// as a pass starts is a hit at time 0 whichever way it moves (no move flag or graph test drops it), so a safe the
+/// spawn push-out leaves in contact with a side wall lands there in mid-air and falls on as a body.
+// Unverified: that mid-air landing. It rests on the exe's sweep rules and PhysX runs of one Mansion wall at a time
+// (no live read); the right wall's exact contact depends on the last bits of its yaw -179.99995 quaternion, which the
+// port's box does not have.
+// Unverified: the body of a safe at the Haunted Mansion's wall and ceiling. From a spawn just above y 1842.8 beside a
+// side wall, the spawn push-out finds no spot, so the safe starts at its spawn, its centre on the wall's face (the
+// build's push-out rules on PhysX's own push-out directions find none either: a model, no live read). The time 0 hit
+// there rests on the single-wall runs. In the port's runs (spawns from y 1933 to 2698) its body then ends inside the
+// wall; where the build's goes is not settled.
+fn solid_boxes(w: &mut World, _id: ProjectileId, out: &mut StageShapes) {
     out.boxes.clear();
     out.polys.clear();
+    static_solid_shapes(w, SOLID_ITEM, name!("BugsBunnySafe sweep"), out);
 }
 
 /// The hit inside the movement's tick, ahead of the actor's: its Delay(.02) counts this frame. Hit.Distance: the
@@ -1342,7 +1355,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         construct: Some(construct_safe),
         bodies: Some(bodies_safe),
         begin: Some(begin_safe),
-        receive_hit: Some(ProjectileReceiveHit { boxes: no_boxes, hit: receive_hit }),
+        receive_hit: Some(ProjectileReceiveHit { boxes: solid_boxes, hit: receive_hit }),
         damage_box: Some(damage_box_safe),
         reflect: ReflectHooks { reflected: Some(reflected), ..ReflectHooks::default() },
         step: Some(step_safe),

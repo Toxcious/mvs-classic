@@ -134,24 +134,23 @@ fn hooks(w: &World, it: ItemId) -> Option<&'static crate::registry::entries::Ite
 }
 
 /// The boxes an item's body meets besides the stage block (`World.blockers('item')`), with their marks, into `out`
-/// (cleared first).
-/// Unverified: the stage solids' marks (isStaticSolid, kinematicOf) are not read: every box is
-/// taken as a moving platform's at rest, though `BoxMark::Solid` now names its solid; the six traced stages have no
-/// marked box.
+/// (cleared first). A stage solid's box takes its static mark (`StageSolid::is_static`, `mark_static_solid`): an item
+/// that ignores Platform meets it. The other boxes have none.
+/// Unverified: a run-time Floor box comes with no mark (`BoxMark::Plain`), so an item that ignores Platform passes
+/// it; and no box names the body that moves it (`kin`): each is taken at rest.
 fn item_boxes(w: &mut World, out: &mut Vec<ItemBox>) {
     out.clear();
     let mut boxes = std::mem::take(&mut w.scratch.blockers);
     let mut marks = std::mem::take(&mut w.scratch.item_marks);
     w.blockers_marked_into(BlockKind::Item, &mut boxes, &mut marks);
-    out.extend(boxes.iter().zip(&marks).map(|(&g, m)| ItemBox {
-        g,
-        is_static: false,
-        kin: None,
-        solid: match m {
+    let run = w.stage_run.as_ref();
+    out.extend(boxes.iter().zip(&marks).map(|(&g, m)| {
+        let solid = match m {
             crate::world::spawned_platform::BoxMark::Solid(id) => Some(*id),
             _ => None,
-        },
-        poly: None,
+        };
+        let of = solid.and_then(|id| run.and_then(|r| r.solids.iter().find(|s| s.id == id)));
+        ItemBox { g, is_static: of.is_some_and(|s| s.is_static), kin: None, solid, poly: None }
     }));
     w.scratch.blockers = boxes;
     w.scratch.item_marks = marks;
