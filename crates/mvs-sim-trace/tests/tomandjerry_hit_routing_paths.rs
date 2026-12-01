@@ -77,14 +77,17 @@ fn trap_on(h: &mut Harness, id: ActorId, on: bool) {
     }
 }
 
-/// Shaggy's sandwich projectile (an enemy of Tom's) at (x, y), standing still.
+/// Shaggy's sandwich projectile (an enemy of Tom's) at (x, y), standing still. It spawns far off: its hit box deals at
+/// the spawn place inside the spawn, and over a trap it would detonate the trap and be destroyed.
 fn enemy_projectile(h: &mut Harness, x: Real, y: Real) -> ProjectileId {
     let s = h.fighter(1);
     let cls = h.w.lit("ShaggySandwichProjectile_C");
-    let p = comp_spawn_projectile(&mut h.w, s, cls, x, y, [Some(0.0), Some(0.0), Some(0.0)], 0.0, 0.0, None)
+    let p = comp_spawn_projectile(&mut h.w, s, cls, x + 1500.0, y, [Some(0.0), Some(0.0), Some(0.0)], 0.0, 0.0, None)
         .expect("the projectile spawns");
     // its own hit box stays off: it is a victim here, not a dealer
-    h.w.actors.projectiles.get_mut(p).expect("it lives").hit_on = false;
+    let pr = h.w.actors.projectiles.get_mut(p).expect("it lives");
+    pr.hit_on = false;
+    (pr.x, pr.y) = (x, y);
     p
 }
 
@@ -111,6 +114,7 @@ fn a_detonating_trap_deals_to_an_enemy_projectile() {
         Some(projectile_state(&h, p))
     };
     let (Some(off), Some(on)) = (run(false), run(true)) else { return };
+    assert_ne!(off, "gone", "the projectile outlives a resting trap");
     assert_ne!(off, on, "the trap's hit box reached the projectile ({off})");
 }
 

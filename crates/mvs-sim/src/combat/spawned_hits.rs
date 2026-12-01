@@ -1307,20 +1307,22 @@ fn spawned_hit_non_player(w: &mut World, a: ActorRef, other_type: Real, victim: 
 
 // ---- a World.actors pawn and a placed stage actor
 
-/// `actorBodyOverlap`: a projectile's HitBox2D / HitBox or an item's ThrowHitBox over a World.actors pawn's root
-/// capsule (WorldActorHooks::pawn_body); the begin of the overlap is pfgDoDamage: the entry rows (`entry_rows`),
-/// TrackActorsHitByTag, then `damageActor`.
-// Unverified: only a hit body of object type HitBox is taken.
+/// `actorBodyOverlap`: a projectile's HitBox2D / HitBox or an item's ThrowHitBox over a World.actors actor: all
+/// its bodies when its entry says so (`ActorEntry::spawned_meet_bodies`, a pawn's too), else a pawn's root capsule
+/// (WorldActorHooks::pawn_body); the begin of the overlap is pfgDoDamage: the entry rows (`entry_rows`),
+/// TrackActorsHitByTag, then [`damage_world_actor`] (an IsProjectile victim takes damage only from a hit with
+/// DestroyProjectiles).
+// Unverified: over a root capsule, only a hit body of object type HitBox is taken.
 // Deviation: tested at the end of the moves, as the projectiles' other overlaps.
 fn actor_body_overlap(w: &mut World, a: ActorRef, b: crate::actors::ActorId, set: Set, on: bool) {
     let bref = ActorRef::Actor(b);
     let live = on && !dead(w, bref) && !dead(w, a);
     let cls = cls_of(w, bref);
-    let body: Option<ExtraHurt> =
-        if live { world_hooks(w, cls).and_then(|h| h.pawn_body).and_then(|f| f(w, b)) } else { None };
     let meet_bodies = live && w.registry.actors.get(w.names.str(cls)).is_some_and(|k| k.spawned_meet_bodies);
+    let body: Option<ExtraHurt> =
+        if live && !meet_bodies { world_hooks(w, cls).and_then(|h| h.pawn_body).and_then(|f| f(w, b)) } else { None };
     let mut over = false;
-    if body.is_none() && meet_bodies {
+    if meet_bodies {
         over = hit_body_over_bodies(w, a, b);
     } else if let Some(body) = body {
         let n = near(w, a, body.x, (body.y0 + body.y1) / 2.0);
@@ -1338,12 +1340,13 @@ fn actor_body_overlap(w: &mut World, a: ActorRef, b: crate::actors::ActorId, set
     if hit.hit_each_actor_only_once.unwrap_or(false) && seen_once(w, a, bref) {
         return;
     }
-    damage_actor(w, a, b, &hit, None);
+    damage_world_actor(w, a, b, &hit, None, &hits::DamageCall::default());
 }
 
 /// `hitBodyOverBodies`: the hit body's sphere over the actor's trace bodies of the object types the hit body's
 /// template answers with Overlap or Block, HurtBox among them (`ActorEntry::spawned_meet_bodies`: C018_Platform's
-/// Hurtbox1 / Hurtbox2, VelmaEvidence's Destructible, WW_ShieldActor's BlockCollision).
+/// Hurtbox1 / Hurtbox2, VelmaEvidence's Destructible, WW_ShieldActor's BlockCollision, the mouse trap's
+/// ProjectileCollision).
 /// Deviation: tested at the end of the moves in the play plane, as the projectiles' other overlaps.
 fn hit_body_over_bodies(w: &mut World, a: ActorRef, b: crate::actors::ActorId) -> bool {
     let r = hit_radius(w, a);
@@ -1526,7 +1529,10 @@ pub(crate) fn damage_actor_call(
 /// @20004 whatever the flag: HitPauseTime 0, the Damage zeroed by the two attack types, then DamageAndLaunch.
 // Unverified: the reflect @15158 of an IsClankParam call on a World.actors HitActor is not made (no clank hit of a
 // ported class has ReflectProjectiles); a dealer's own clank on a World.actors HitActor (@20004 without IsClankParam)
-// is not made: no ported World.actors kind with BPI_CanProjectileClank has a body a hit box meets.
+// is not made. The kinds whose BPI_CanProjectileClank can be true and whose HurtBox a hit box meets in the build are
+// HarleyBomb (HitBoxOn? and CanProjectileClank) and HarleyJackInTheBox (IsActive): both have `spawned_meet_bodies` off
+// for that, so no projectile's or item's hit body meets them here, nor the jack's before it arms, when it would take
+// the hit without a clank.
 fn actor_route(
     w: &mut World,
     a: ActorRef,

@@ -15,10 +15,12 @@
 //!   Delay(0.4) @5169 -> @56 K2_DestroyActor.
 //
 // Deviation (trap a): the TriggerVolume's overlaps are taken in the trap's tick, at the places the frame's moves
-// left, as one overlap per actor: the bodies of Pawn, PhysicsBody and ProjectileDestructible that answer its
-// WorldDynamic with Overlap (`sphere_overlap_actors` with that responder). The build's begin overlaps come inside the
-// other actor's move. Another actor's Comp_Actor_Destructible invulnerability is taken as none for a spawned actor
-// (no InvulnerabilityCount in the port).
+// left, as one overlap per actor: the bodies of Pawn, PhysicsBody, ProjectileDestructible and Item that answer its
+// WorldDynamic with Overlap or Block (`sphere_overlap_actors` with that responder; Item is unlisted in its saved
+// responses: the channel's default, Overlap). The build's begin overlaps come inside the other actor's move; the items
+// move behind the trap's step, so theirs are seen a tick later. An item with its collision off (`no_collision`) and
+// one with no owner are not met; nor are the bodies of WorldDynamic, which the volume overlaps too. Another actor's
+// Comp_Actor_Destructible invulnerability is taken as none for a spawned actor (no InvulnerabilityCount in the port).
 // Deviation (trap b): the ride is the hit body's own move of the frame (`TraceHit::floor`: a moving stage platform, a
 // stage solid, a spawned box), added at the head of the trap's step; the build's weld moves the actor inside its
 // parent's move. A HitActor with no floor of its own in the port is warned and not ridden. Unverified (trap b): the
@@ -32,7 +34,9 @@
 // trap's tick, in the play plane, and a hit there is no HitEnemyPlayer.
 // Deviation (trap e): the trap's ProjectileCollision (r 32, ProjectileDestructible) is met by a fighter's
 // DestroyProjectiles hit box (`hurt_box`), on every hit channel (the world reads a HurtBox component for the channel;
-// the trap has none); an enemy projectile's hit box over it is not tested.
+// the trap has none). A projectile's or a thrown item's hit body meets it through `bodies` (`spawned_meet_bodies`)
+// at the end of the moves; the trap is IsProjectile, so only one with DestroyProjectiles damages it. It never clanks:
+// CanProjectileClank is false (SpawnedActorParent's BPI_CanProjectileClank @0).
 // Unverified (trap f): the ground probe runs in the `spawned` hook (the trap's id is known there), after the actor is
 // listed; the probe ignores the trap itself either way.
 
@@ -57,8 +61,8 @@ use crate::fighter::control::{attack_dodged, dodge_over};
 use crate::fighter::match_side::SpawnRequest;
 use crate::fighter::moves::V2;
 use crate::fighter::traces::{
-    OBJ_PAWN, OBJ_PHYSICS_BODY, OBJ_PROJECTILE_DESTRUCTIBLE, OBJ_WORLD_DYNAMIC, TRACE_PROJECTILE_GROUND, TraceBody,
-    body_info, box_trace_single, sphere_overlap_actors,
+    OBJ_ITEM, OBJ_PAWN, OBJ_PHYSICS_BODY, OBJ_PROJECTILE_DESTRUCTIBLE, OBJ_WORLD_DYNAMIC, TRACE_PROJECTILE_GROUND,
+    TraceBody, body_info, box_trace_single, sphere_overlap_actors,
 };
 use crate::fighter::{FighterId, facing, invulnerable};
 use crate::name;
@@ -351,6 +355,11 @@ fn is_trigger_actor(w: &World, me: ActorRef, o: ActorRef) -> bool {
     if o == me {
         return false;
     }
+    if let ActorRef::Item(it) = o
+        && w.actors.items.get(it).is_none_or(|i| i.no_collision == Some(true))
+    {
+        return false;
+    }
     let (Some(cls), Some(own)) =
         (crate::actors::world_actor::actor_cls(w, o), crate::actors::world_actor::actor_owner(w, o))
     else {
@@ -415,7 +424,7 @@ fn overlaps(w: &mut World, id: ActorId) {
         let s = state(w, id);
         (s.x, s.y, s.trigger_r * scale(w, id))
     };
-    let types = [crate::real(OBJ_PAWN), crate::real(OBJ_PHYSICS_BODY), crate::real(OBJ_PROJECTILE_DESTRUCTIBLE)];
+    let types = [OBJ_PAWN, OBJ_PHYSICS_BODY, OBJ_PROJECTILE_DESTRUCTIBLE, OBJ_ITEM].map(crate::real);
     let listed = sphere_overlap_actors(w, x, y, r, &types, &[Some(me)], crate::real(OBJ_WORLD_DYNAMIC));
     let found: Vec<ActorRef> = listed.into_iter().filter(|&o| is_trigger_actor(w, me, o)).collect();
     let keys: Vec<i32> = found.iter().map(|&o| key_of(w, o)).collect();
@@ -622,6 +631,12 @@ fn any_damage(w: &mut World, id: ActorId, dmg: Real, by: ActorRef) {
     detonate(t);
 }
 
+/// BPI_GetProjectileAttackType: ProjectileAttackType, which neither the trap nor its parent saves (Normal). What a
+/// dealer's HitNonPlayer takes of it.
+fn attack_type(w: &World, id: ActorId) -> i32 {
+    num(actor_p(w, ActorRef::Actor(id)), "ProjectileAttackType").map_or(0, crate::math::to_int32)
+}
+
 fn hurt_box(w: &World, id: ActorId) -> Option<WorldSphere> {
     if is_dead(w, id) {
         return None;
@@ -760,6 +775,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     let hooks = WorldActorHooks {
         // the spheres read k; the view draws the actor at it
         size: Some(SizeHooks::default()),
+        attack_type: Some(attack_type),
         spawn: Some(spawn),
         spawned: Some(spawned),
         step: Some(step),
@@ -772,7 +788,10 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     };
     r.actors.enter(
         TRAP,
-        ActorEntry::new(ActorClass::World(WorldActorClass::MouseTrapSpawnedActor), ActorHooks::World(hooks)),
+        ActorEntry {
+            spawned_meet_bodies: true,
+            ..ActorEntry::new(ActorClass::World(WorldActorClass::MouseTrapSpawnedActor), ActorHooks::World(hooks))
+        },
     )?;
     Ok(())
 }

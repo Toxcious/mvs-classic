@@ -58,9 +58,12 @@
 //! update); the two timers of BeginPlay and the lifetime count from the spawn frame's timer tick; the Delay(1.0)
 //! counts from the tick after the explosion; a fighter is one overlap (the engine's are per shape pair);
 //! ScanForEnemyFighters sees fighters only.
-//! ReceiveAnyDamage @8011: Explode (`any_damage`; its one ported caller: C021_ForceField's Damage-1 hit). A fighter's
-//! hit box over the HurtBox: the kind's `hurt_box`.
-//! Not ported: the clank (BPI_CanProjectileClank = IsActive); the label and the pop text are the view's (labelFor,
+//! ReceiveAnyDamage @8011: Explode (`any_damage`). A fighter's hit box over the HurtBox: the kind's `hurt_box`.
+//! Deviation: a projectile's or a thrown item's hit body over the HurtBox is not met (`spawned_meet_bodies` off, as
+//! HarleyBomb's): the clank it needs first while the box is armed (BPI_CanProjectileClank @0 = IsActive, with the own
+//! ProjectileClankHitBox) is not ported on World.actors. Before the arming (IsActive false, set @5406) the build deals
+//! such a hit without a clank.
+//! Not ported: the label and the pop text are the view's (labelFor,
 //! resetFor); BPI_IncrementCoopActions.
 //!
 //! Buff_ApplyConfetti and Buff_ConfettiCount (the on-hit row of the bomb, the box and Harley's hit frames):
