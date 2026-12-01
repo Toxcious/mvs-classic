@@ -17,6 +17,7 @@ use crate::Real;
 use crate::State;
 use crate::actors::actor_montage::{ActorAnim, MontageEvent, montage_active, montage_play, montage_stop};
 use crate::actors::follower::{FollowerMeshVis, follower_broadcast};
+use crate::actors::projectile::ProjectileExt;
 use crate::actors::world_actor::{WorldActorState, actor_p};
 use crate::actors::{ActorClass, ActorId, ActorRef, WorldActor, WorldActorClass};
 use crate::combat::boxes::{ExtraHurt, WorldSphere};
@@ -33,7 +34,7 @@ use crate::combat::spawned_hits::{class_rows, hit_box_types};
 use crate::combat::{BuffClass, HitPacket};
 use crate::consts::{DELTA_SECONDS, DT, GRAVITY_Z};
 use crate::events::{Event, SoundKey};
-use crate::fighter::common::{actor_class_def, data_of, latent_frames, warn_text};
+use crate::fighter::common::{actor_class_def, data_of, latent_frames, owner_team, warn_text};
 use crate::fighter::control::{attack_dodged, dodge_over, game_mode_cooldown_disabled};
 use crate::fighter::moves::V2;
 use crate::fighter::traces::{TraceBody, body_info};
@@ -42,7 +43,9 @@ use crate::math::ue::{SMALL_NUMBER, clamped_to_max_size, rot_from_x, safe_normal
 use crate::math::{max, min, to_int32};
 use crate::name;
 use crate::names::Name;
-use crate::registry::entries::{ActorEntry, ActorHooks, MeshHooks, SizeHooks, WorldActorHooks};
+use crate::registry::entries::{
+    ActorEntry, ActorHooks, CarryHooks, HurtCapsule, MeshHooks, SizeHooks, WorldActorHooks,
+};
 use crate::registry::props::{flag, num as pnum, obj};
 use crate::registry::signals::ActorBuffSignal;
 use crate::registry::{Registry, RegistryError};
@@ -186,6 +189,10 @@ pub struct JerryActor {
     pub sliding: bool,
     /// AttackID (the owner's attack count at the spawn, -1337 for the TempInvincibility child).
     pub attack_id: i32,
+    /// SetActorEnableCollision(false) (the carry hook): no move, no overlap, no query.
+    pub no_collision: bool,
+    /// The bounce's K2_AttachToActor(the hit's actor) @23942 has run.
+    pub floor_attached: bool,
 }
 
 impl Default for JerryActor {
@@ -260,6 +267,8 @@ impl Default for JerryActor {
             prev_ny: 0.0,
             sliding: false,
             attack_id: 0,
+            no_collision: false,
+            floor_attached: false,
         }
     }
 }
@@ -544,8 +553,13 @@ fn on_bounce(w: &mut World, id: ActorId) {
         elem_spawn(w, me, BuffClass::BuffElementalFireproof, 0);
         jm(w, id).aim_down = false;
         sound(w, id, name!("sfx_cha_tomandjerry_paddleball_bounce"));
-        // @23942 K2_AttachToActor(the hit's actor) at a speed of 500 or less. Deviation: not ported (the stage's boxes are the
-        // only blockers of the move here; a moving platform would carry him).
+        // @23942 K2_AttachToActor(the hit's actor) at a speed of 500 or less (nothing detaches him again).
+        // Deviation: only that he is attached is kept (the stage's boxes are the only blockers of the move here; a
+        // moving platform would carry him).
+        // Unverified: the attach is taken to succeed whatever he hit, and to last when that actor is destroyed.
+        if sp <= 500.0 {
+            jm(w, id).floor_attached = true;
+        }
         rotation_zero(jm(w, id));
         flying_end(w, id);
         // @24029 Widget.SetVisibility(true): CorkAmmoSetrMulticast(CorkAmmo) @31094 does that and sets the count it has.
@@ -1046,6 +1060,10 @@ fn overlaps_capsule(w: &World, id: ActorId, x: Real, y: Real, r: Real, hh: Real)
 // Deviation: the build raises it inside the move that makes it (the fighter's or Jerry's); here the overlaps are tested
 // as they stand at Jerry's tick, behind his move, and a begin is a fighter that was not inside at the last test.
 fn fighter_overlaps(w: &mut World, id: ActorId) {
+    if let Some(j) = jerry_mut(w, id).filter(|j| j.no_collision) {
+        j.inside.clear();
+        return;
+    }
     for f in w.all_ids() {
         let (fx, fy, fr, fh) = (w.fighter(f).body.x, actor_y(w, f), cap_radius(w, f), capsule_half(w, f));
         let fid = w.fighter(f).id;
@@ -1184,7 +1202,9 @@ fn step(w: &mut World, id: ActorId) {
     let j = jm(w, id);
     j.age += 1;
     receive_tick(j);
-    if j.following.is_none() && j.moving && movable {
+    // Deviation: no move while his collision is off (Taz's eat: StopMovementImmediately, and its timeline writes his
+    // place each tick); whether the build's ProjectileMovement still adds gravity there is not read.
+    if j.following.is_none() && j.moving && movable && !j.no_collision {
         bounce_move(w, id);
     }
     if is_dead(w, id) {
@@ -1217,7 +1237,7 @@ fn step(w: &mut World, id: ActorId) {
 fn hits(w: &mut World, id: ActorId) {
     let me = ActorRef::Actor(id);
     let (Some(a), Some(j)) = (w.actors.actors.get(id), jerry_of(w, id)) else { return };
-    if !j.hit_on || a.dead || j.following.is_some() {
+    if !j.hit_on || a.dead || j.following.is_some() || j.no_collision {
         if let Some(j) = jerry_mut(w, id) {
             j.over.clear();
         }
@@ -1383,8 +1403,29 @@ fn pawn_body(w: &World, id: ActorId) -> Option<ExtraHurt> {
     if is_dead(w, id) {
         return None;
     }
-    let j = jerry_of(w, id)?;
+    let j = jerry_of(w, id).filter(|j| !j.no_collision)?;
     let Cap { r, hh } = cap_of(w, id);
+    let s = max(hh - r, 0.0);
+    Some(ExtraHurt { x: j.x, y0: j.y - s, y1: j.y + s, r })
+}
+
+/// ProjectileHurtBox's radius and half height (RelativeScale3D times the root's scale).
+fn hurt_box_size(w: &World, id: ActorId) -> Option<(Real, Real)> {
+    let a = w.actors.actors.get(id)?;
+    let h = obj(&actor_class_def(w, a.owner, a.cls)?.components, "ProjectileHurtBox")?;
+    let rel = obj(h, "RelativeScale3D").and_then(|v| pnum(v, "X")).unwrap_or(1.0);
+    let sc = rel * a.size_scale.unwrap_or(1.0);
+    Some((pnum(h, "CapsuleRadius").unwrap_or(0.0) * sc, pnum(h, "CapsuleHalfHeight").unwrap_or(0.0) * sc))
+}
+
+/// ProjectileHurtBox (ProjectileDestructible) where a fighter's hit shape meets it: Taz's eat detectors and the other
+/// shapes that answer no Pawn.
+fn projectile_hurt_box(w: &World, id: ActorId) -> Option<ExtraHurt> {
+    if is_dead(w, id) {
+        return None;
+    }
+    let j = jerry_of(w, id).filter(|j| !j.no_collision)?;
+    let (r, hh) = hurt_box_size(w, id)?;
     let s = max(hh - r, 0.0);
     Some(ExtraHurt { x: j.x, y0: j.y - s, y1: j.y + s, r })
 }
@@ -1427,7 +1468,7 @@ fn add_body(
 
 fn bodies(w: &World, id: ActorId, out: &mut Vec<TraceBody>) {
     let (Some(a), Some(j)) = (w.actors.actors.get(id), jerry_of(w, id)) else { return };
-    if a.dead {
+    if a.dead || j.no_collision {
         return;
     }
     let Some(d) = actor_class_def(w, a.owner, a.cls) else { return };
@@ -1436,11 +1477,8 @@ fn bodies(w: &World, id: ActorId, out: &mut Vec<TraceBody>) {
     let (x, y) = (j.x, j.y);
     add_body(out, id, x, y, name!("Capsule"), obj(cs, "Capsule"), cap.r, cap.hh, 0.0, 0.0);
     let g = a.size_scale.unwrap_or(1.0);
-    let hb = obj(cs, "ProjectileHurtBox");
-    let sc = hb.and_then(|h| obj(h, "RelativeScale3D")).and_then(|v| pnum(v, "X")).unwrap_or(1.0) * g;
-    if let Some(h) = hb {
-        let (hr, hh) = (pnum(h, "CapsuleRadius").unwrap_or(0.0) * sc, pnum(h, "CapsuleHalfHeight").unwrap_or(0.0) * sc);
-        add_body(out, id, x, y, name!("ProjectileHurtBox"), Some(h), hr, hh, 0.0, 0.0);
+    if let Some((hr, hh)) = hurt_box_size(w, id) {
+        add_body(out, id, x, y, name!("ProjectileHurtBox"), obj(cs, "ProjectileHurtBox"), hr, hh, 0.0, 0.0);
     }
     if let Some(e) = obj(cs, "Box").and_then(|b| obj(b, "BoxExtent")) {
         let (ey, ez) = (pnum(e, "Y").unwrap_or(0.0) * g, pnum(e, "Z").unwrap_or(0.0) * g);
@@ -1457,6 +1495,90 @@ fn destructible(w: &World, id: ActorId) -> Option<&Props> {
     Some(if jerry_of(w, id)?.damage_disabled { &ON } else { &OFF })
 }
 
+// ---- the calls another class's graph makes on him (CarryHooks: Buff_C015HitProjectile's, Comp_Pawn_Portal's)
+
+fn carry_jerry(w: &World, a: ActorRef) -> Option<&JerryActor> {
+    let ActorRef::Actor(id) = a else { return None };
+    jerry_of(w, id)
+}
+
+fn carry_jerry_mut(w: &mut World, a: ActorRef) -> Option<&mut JerryActor> {
+    let ActorRef::Actor(id) = a else { return None };
+    jerry_mut(w, id)
+}
+
+/// GetAttachParentActor is valid: the ally he rides (@2146), what he came to rest on (@23942) or the lure that pulls
+/// him (FishingLure @1089, @11638; its end destroys him).
+fn attached(w: &World, a: ActorRef) -> bool {
+    carry_jerry(w, a).is_some_and(|j| j.following.is_some() || j.floor_attached)
+        || w.actors
+            .projectiles
+            .iter()
+            .any(|(_, p)| !p.dead && matches!(&p.ext, ProjectileExt::Lure(l) if l.pulling_jerry == Some(a)))
+}
+
+/// ProjectileMovement is active.
+fn carry_moving(w: &World, a: ActorRef) -> bool {
+    carry_jerry(w, a).is_some_and(|j| j.moving)
+}
+
+fn carry_at(w: &World, a: ActorRef) -> V2 {
+    carry_jerry(w, a).map_or(V2 { x: 0.0, y: 0.0 }, |j| V2 { x: j.x, y: j.y })
+}
+
+/// K2_SetActorLocation(teleport) of the eat, and Rick's portal's K2_TeleportTo.
+// Deviation: PortalParent TeleportActor stops at an attached actor (@7601-7741); the port's portal reads no attach
+// parent of a spawned actor, so its call is refused here (its effects and its list entry still come). The eat's call
+// (his collision off) moves him attached or not, as in the build.
+fn carry_place(w: &mut World, a: ActorRef, x: Real, y: Real) {
+    if carry_jerry(w, a).is_none_or(|j| !j.no_collision) && attached(w, a) {
+        return;
+    }
+    if let Some(j) = carry_jerry_mut(w, a) {
+        j.x = x;
+        j.y = y;
+    }
+}
+
+/// GetVelocity().
+// Deviation: 0 while attached, where the build's is his ProjectileMovement's: Rick's portal alone reads it, and the
+// build's portal has stopped at an attached actor before that (carry_place).
+fn carry_velocity(w: &World, a: ActorRef) -> V2 {
+    if attached(w, a) {
+        return V2 { x: 0.0, y: 0.0 };
+    }
+    carry_jerry(w, a).map_or(V2 { x: 0.0, y: 0.0 }, |j| V2 { x: j.vx, y: j.vy })
+}
+
+fn carry_set_velocity(w: &mut World, a: ActorRef, vx: Real, vy: Real) {
+    if let Some(j) = carry_jerry_mut(w, a) {
+        j.vx = vx;
+        j.vy = vy;
+    }
+}
+
+/// SetActorEnableCollision: every component's collision (the Capsule, the Box, ProjectileHurtBox, ReflectDamageArea).
+fn carry_collision(w: &mut World, a: ActorRef, _buff: u32, on: bool) {
+    if let Some(j) = carry_jerry_mut(w, a) {
+        j.no_collision = !on;
+    }
+}
+
+/// MaxLifetime 0 (saved by no class of his chain, and nothing writes it): no MaxLifetimeTimer to pause.
+fn carry_pause_life(_w: &mut World, _a: ActorRef, _buff: u32, _on: bool) {}
+
+const CARRY: CarryHooks = CarryHooks {
+    moving: carry_moving,
+    team: owner_team,
+    at: carry_at,
+    place: carry_place,
+    velocity: carry_velocity,
+    set_velocity: carry_set_velocity,
+    collision: carry_collision,
+    pause_life: carry_pause_life,
+    tick: None,
+};
+
 /// The proxy's OnCompleted / OnBlendOut / OnInterrupted: pop_flows (nothing).
 fn montage_event(_w: &mut World, _a: ActorRef, _e: MontageEvent, _m: Name) {}
 
@@ -1471,6 +1593,7 @@ fn kind() -> WorldActorHooks {
         hits: Some(hits),
         any_damage: Some(any_damage),
         pawn_body: Some(pawn_body),
+        hurt_capsules: &[HurtCapsule { comp: "ProjectileHurtBox", at: projectile_hurt_box }],
         end: Some(end),
         bodies: Some(bodies),
         fighter_signal: Some(follower::follower_signal),
@@ -1478,9 +1601,10 @@ fn kind() -> WorldActorHooks {
     }
 }
 
-/// The kind's entry of `class` (`kind` with its follower and mesh hooks).
+/// The kind's entry of `class` (`kind` with its carry, follower and mesh hooks).
 fn entry(class: WorldActorClass, hooks: WorldActorHooks) -> ActorEntry {
     ActorEntry {
+        carry: Some(CARRY),
         follower: Some(follower::JERRY_FOLLOWER),
         mesh: Some(MeshHooks {
             montage_event: Some(montage_event),

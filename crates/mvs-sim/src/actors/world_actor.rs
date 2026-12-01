@@ -909,6 +909,7 @@ mod place_tests {
                 (h.hits.is_some(), "hits"),
                 (h.hit_shapes.is_some(), "hit_shapes"),
                 (h.pawn_body.is_some(), "pawn_body"),
+                (!h.hurt_capsules.is_empty(), "hurt_capsules"),
                 (h.hurt_box.is_some(), "hurt_box"),
                 (h.destructible.is_some(), "destructible"),
                 (h.hit_box_on.is_some(), "hit_box_on"),

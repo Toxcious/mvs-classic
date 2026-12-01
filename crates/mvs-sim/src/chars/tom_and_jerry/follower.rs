@@ -312,10 +312,13 @@ fn is_falling(w: &World, a: ActorRef) -> bool {
 
 /// The overlap shapes: the root Capsule (ECC_Pawn, query on; its data's half height and radius, 80 / 45) at the
 /// actor's place; ProjectileHurtBox is ProjectileDestructible, the rest HitBox or custom: none of the zones' Pawn /
-/// HurtBox types.
+/// HurtBox types. None while his collision is off.
 fn shapes(w: &World, a: ActorRef, out: &mut Vec<FollowerShape>) {
     let Some(id) = id_of(a) else { return };
     let (Some(act), Some(s)) = (w.actors.actors.get(id), jerry_of(w, id)) else { return };
+    if s.no_collision {
+        return;
+    }
     let cap = actor_def(w, ActorRef::Fighter(act.owner), act.cls).and_then(|d| obj(&d.components, "Capsule"));
     let (Some(r), Some(h)) =
         (cap.and_then(|c| prop(c, "CapsuleRadius")), cap.and_then(|c| prop(c, "CapsuleHalfHeight")))

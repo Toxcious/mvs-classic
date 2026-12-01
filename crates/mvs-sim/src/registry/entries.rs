@@ -194,6 +194,14 @@ pub struct DamageBox {
     pub at: fn(&mut World, ActorId) -> Option<WorldSphere>,
 }
 
+/// A `WorldActorHooks.hurt_capsules` row: a capsule component a fighter's hit box meets on the component's own object
+/// type, and where it is now (none: its collision is off).
+#[derive(Clone, Copy, Debug)]
+pub struct HurtCapsule {
+    pub comp: &'static str,
+    pub at: fn(&World, ActorId) -> Option<ExtraHurt>,
+}
+
 /// The family part of an [`ActorEntry`]: `projectile` (`ProjectileKind`), `item` (`ItemKind`), or the world actor
 /// hooks of `ActorKind` itself.
 #[derive(Clone, Copy, Debug)]
@@ -220,6 +228,8 @@ pub struct WorldActorHooks {
     pub deferred: Option<fn(&mut World, FighterId, Name, Real, Real) -> ActorId>,
     /// `pawnBody`: its capsule as a pawn's hurt body.
     pub pawn_body: Option<fn(&World, ActorId) -> Option<ExtraHurt>>,
+    /// The capsules a fighter's hit box meets besides `pawn_body`.
+    pub hurt_capsules: &'static [HurtCapsule],
     pub hurt_box: Option<fn(&World, ActorId) -> Option<WorldSphere>>,
     /// `destructible`: its Comp_Actor_Destructible values now.
     pub destructible: Option<fn(&World, ActorId) -> Option<&Props>>,

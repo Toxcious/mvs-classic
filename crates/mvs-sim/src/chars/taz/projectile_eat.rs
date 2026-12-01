@@ -8,6 +8,7 @@ use crate::State;
 use crate::actors::ActorRef;
 use crate::actors::tunnel_carry::{CarryExt, carry_hooks};
 use crate::actors::world_actor::{actor_cls, actor_dead, actor_entry, actor_p, instance_attack_type, warn};
+use crate::chars::tom_and_jerry::jerry::jerry_of;
 use crate::combat::buff_class::BuffClass;
 use crate::combat::buffs::{BuffRef, buff_of, end_buff};
 use crate::combat::elem::{ElemExt, actor_inst_def, elem_buff_mut, set_destroy_blocked};
@@ -96,7 +97,8 @@ pub fn set_is_eating_projectile(w: &mut World, f: FighterId, on: bool, a: Option
 
 // ---- Buff_C015HitProjectile
 // Its owner: a Projectile, an Item, or a world actor whose kind has carry hooks (registry CarryHooks: the place and
-// SetActorEnableCollision this graph writes; HarleyBomb's, chars/harley/bomb.rs).
+// SetActorEnableCollision this graph writes; HarleyBomb's, chars/harley/bomb.rs, and Jerry_SpawnedActor's,
+// chars/tom_and_jerry/jerry.rs).
 
 /// Buff_C015HitProjectile_C's extension (its `Ext`, saved with the actor's buff list); `None`: the key absent.
 /// It is made `{}` at its first read (the tick or the end of a buff whose begin stopped early).
@@ -239,11 +241,11 @@ fn fighter_begin(w: &mut World, f: FighterId, b: BuffRef, _from: Option<FighterI
 /// @1576; the Instigator's facing @1716 (false without the interface); PlayFromStart @1762, whose
 /// SetPlaybackPosition(0) fires the update at once.
 ///
-/// A world actor owner (HarleyBomb: attack type 0, neither reflectable nor in SpecialProjectilesThatCanBeSpit, so the
-/// eat refills the ability) has no destroy-blocked flags in the port: SpawnedActorParent's EndPlay reads them for
-/// DeathVFX and SpawnActorAtDeath @15557 / @16070, which its class data does not set (warned where it does). Its
-/// StopMovementImmediately is not ported: HarleyBomb's ProjectileMovement is deactivated, its simulating root keeps
-/// its velocity (the timeline places it each tick).
+/// A world actor owner (HarleyBomb: attack type 0, Jerry_SpawnedActor: 1; neither reflectable nor in
+/// SpecialProjectilesThatCanBeSpit, so the eat refills the ability) has no destroy-blocked flags in the port:
+/// SpawnedActorParent's EndPlay reads them for DeathVFX and SpawnActorAtDeath @15557 / @16070, which its class data
+/// does not set (warned where it does). StopMovementImmediately stops Jerry_SpawnedActor's ProjectileMovement.
+/// HarleyBomb's is deactivated, so its simulating root keeps its velocity (the timeline places it each tick).
 // Deviation: an Item's StopMovementImmediately is taken as its velocity 0 while its movement is active (a simulating
 // root keeps its own velocity).
 // Unverified: the timeline's first advance is the actor's next buff pass (`combat::elem` actor_buff_tick, behind the
@@ -296,6 +298,11 @@ fn begin(w: &mut World, h: ActorRef, i: u32, from: Option<FighterId>) -> bool {
                 it.vy = 0.0;
             }
         }
+        ActorRef::Actor(id) if jerry_of(w, id).is_some() => {
+            if let Some(k) = carry_hooks(w, a) {
+                (k.set_velocity)(w, a, 0.0, 0.0);
+            }
+        }
         _ => {}
     }
     let sx = scale_of(w, a);
@@ -315,7 +322,8 @@ fn begin(w: &mut World, h: ActorRef, i: u32, from: Option<FighterId>) -> bool {
 }
 
 /// The timeline's tick; Finished (@15): the owner's ReleaseToPool, then the buff's K2_DestroyActor (its EndPlay). A
-/// world actor owner: ReleaseToPool with CanBePooled false (HarleyBomb's) is K2_DestroyActor @23658.
+/// world actor owner: ReleaseToPool with CanBePooled false (HarleyBomb's, Jerry_SpawnedActor's) is K2_DestroyActor
+/// @23658.
 // Deviation: ReleaseToPool is taken as the destroy (K2_DestroyActor without CanBePooled; a pooled class's return to
 // the pool is not modelled apart).
 fn tick(w: &mut World, h: ActorRef, i: u32) -> bool {
@@ -357,9 +365,10 @@ fn tick(w: &mut World, h: ActorRef, i: u32) -> bool {
 /// Comp_Pawn_HitBoxHandler valid, pfgDoDamage(null, the owner, Damage) and K2_DestroyActor.
 // Deviation: the pfgDoDamage on an owner already released (the timeline's end, the one path the port reaches) is
 // taken as no hit; one on a live owner (the buff ended some other way) is not ported (warned).
-// Unverified: a world actor owner (HarleyBomb) is released by K2_DestroyActor (SpawnedActorParent @23658), so this
-// EndPlay runs inside its destroy (DestroyChildren @15512) and pfgDoDamage @481 meets an actor in its own EndPlay;
-// whether its ReceiveAnyDamage still runs (HarleyBomb Detonate @6408, a blast on Taz) is not read: no hit.
+// Unverified: a world actor owner (HarleyBomb, Jerry_SpawnedActor) is released by K2_DestroyActor
+// (SpawnedActorParent @23658), so this EndPlay runs inside its destroy (DestroyChildren @15512) and pfgDoDamage @481
+// meets an actor in its own EndPlay; whether its ReceiveAnyDamage still runs (HarleyBomb Detonate @6408, a blast on
+// Taz; Jerry_SpawnedActor @21458) is not read: no hit.
 fn end(w: &mut World, a: ActorRef, i: u32) {
     let Some(x) = ext_mut(w, a, i) else { return };
     if x.act != Some(true) {

@@ -918,6 +918,8 @@ fn melee_damage_box_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
 /// `meleeActorTest`: a fighter's Hitframes over a World.actors pawn's root capsule
 /// (the kind's `pawn_body`: ItemHelper_BananaGuard's CollisionCylinder, profile Pawn) or its own HitBox-overlapping
 /// boxes (the kind's `damage_box`: Steven_ShieldActor's Hurtbox and BlockBox, each by its component's object type)
+/// or capsules (the kind's `hurt_capsules`: Jerry_SpawnedActor's ProjectileHurtBox; one whose object type no hit
+/// shape meets is skipped), one hit per Hitframe and actor whichever it meets,
 /// run pfgDoDamage with the actor as HitActor, as meleeDamageBoxTest: the hit-once record (key 1000 + the actor's
 /// id), the entry rows and the stops, the dealt pass; no IsProjectile, so @15084 -> DamageAndLaunch @15630
 /// (`actorDamageAndLaunch`). On a Hit the attacker's hit pause, the Hit's rows (@18293-19011), HitNonPlayer and
@@ -945,9 +947,10 @@ fn melee_actor_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
         }
         let (cls, seq) = (x.cls, x.seq);
         let kind = sh::world_hooks(w, cls);
-        let body = kind.and_then(|k| k.pawn_body).and_then(|f| f(w, b));
+        let mut body = kind.and_then(|k| k.pawn_body).and_then(|f| f(w, b));
         let dbs = if body.is_some() { &[][..] } else { kind.map_or(&[][..], |k| k.damage_box) };
-        if body.is_none() && dbs.is_empty() {
+        let capsules = kind.map_or(&[][..], |k| k.hurt_capsules);
+        if body.is_none() && dbs.is_empty() && capsules.is_empty() {
             continue;
         }
         let key = actor_key(seq);
@@ -961,6 +964,10 @@ fn melee_actor_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
                 return;
             };
             let mut met = None;
+            if !capsules.is_empty() {
+                // an earlier Hitframe's hit can have turned the actor's collision off
+                body = kind.and_then(|k| k.pawn_body).and_then(|f| f(w, b));
+            }
             if let Some(body) = &body {
                 met = phases::hit_sphere_find(w, att, &h.p, pv, CH_PAWN, |s| shape_over_capsule(s, body));
             } else {
@@ -972,6 +979,15 @@ fn melee_actor_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
                         break;
                     }
                 }
+            }
+            for c in capsules {
+                if met.is_some() {
+                    break;
+                }
+                let Some(hurt) = (c.at)(w, b) else { continue };
+                let info = body_info(sh::comp(w, bref, c.comp), None).filter(|i| i.on);
+                let Some(ch) = info.and_then(|i| hurt_ch(i.kind)) else { continue };
+                met = phases::hit_sphere_find(w, att, &h.p, pv, ch, |s| shape_over_capsule(s, &hurt));
             }
             let Some(met) = met else { continue };
             if !record_and_stops(w, att, h, key, &met) {
