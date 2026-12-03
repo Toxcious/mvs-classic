@@ -172,8 +172,13 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         activate: Some(activate),
         ..ProjectileHooks::default()
     };
+    // foreign_owner (Arya's copy of Steven's air neutral): the graph reads its owner and Instigator through
+    // BPI_BaseFighter (@1089: BPI_IsFacingLeft) and BaseFighter (@2256, @2971, @3349, @3688) casts alone.
     r.actors.enter(
         "Steven_BubbleCharge_C",
-        ActorEntry::new(ActorClass::Projectile(ProjectileClass::StevenBubbleCharge), ActorHooks::Projectile(kind)),
+        ActorEntry {
+            foreign_owner: true,
+            ..ActorEntry::new(ActorClass::Projectile(ProjectileClass::StevenBubbleCharge), ActorHooks::Projectile(kind))
+        },
     )
 }

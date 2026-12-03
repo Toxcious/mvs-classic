@@ -1307,8 +1307,21 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         r.actors.enter(cls, ActorEntry::new(ActorClass::Projectile(class), ActorHooks::Projectile(saw_kind())))
     };
     enter(r, SAW, ProjectileClass::C023BSawBladeEdgeTrace)?;
-    // a data child with no graph: the parent's kind by name
-    enter(r, SAW_ON_GROUND, ProjectileClass::C023BSawBladeEdgeTraceStartOnGround)?;
+    // a data child with no graph: the parent's kind by name. foreign_owner (Arya's copy of Stripe's ground neutral):
+    // the graph reads its owner through CharacterMovement's CurrentFloor (@510), Comp_FighterVisibilityManager (@872),
+    // Comp_Pawn_SkinManager (@1895), Comp_Spawner (@8195: the ally saw) and a BPI_BaseFighter cast (@10628); the
+    // BPI_C023B test (@7287) and Comp_C023B_TargetTracker (@7738) are of the attacker that hits it. StripeState.saws
+    // (`begin`, `end`) is a Stripe owner's alone.
+    r.actors.enter(
+        SAW_ON_GROUND,
+        ActorEntry {
+            foreign_owner: true,
+            ..ActorEntry::new(
+                ActorClass::Projectile(ProjectileClass::C023BSawBladeEdgeTraceStartOnGround),
+                ActorHooks::Projectile(saw_kind()),
+            )
+        },
+    )?;
     enter(r, SAW_FROM_ALLY, ProjectileClass::C023BSawBladeFromAllyEdgeTrace)?;
     let ally = WorldActorHooks {
         begin_play: Some(ally_begin),

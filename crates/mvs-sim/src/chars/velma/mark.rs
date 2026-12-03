@@ -842,35 +842,48 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     )?;
     r.conditions.enter("MarkProjectileVelmaCondition_C", Condition::Fn(mark_condition))?;
     r.conditions.enter("NoMarkProjectileVelmaCondition_C", Condition::Fn(no_mark_condition))?;
+    // foreign_owner (Arya's copy of Velma's neutrals spawns the mark, then the aim projectile at a mark): the mark's
+    // graph reads its owner and Instigator through BaseFighter (@1750, @3851, @5860, @7251), BP_FighterCharacter
+    // (@5607, @6335, @6825, @9342) and BPI_BaseFighter (@8181) casts, Comp_Actor_Destructible GetAllies (@3614) and
+    // Comp_State_Manager (@7032); the aim projectile's through Comp_Spawner (@2779, @3011, @3240: the owner's marks),
+    // Comp_Pawn_AbilityManager (@1820, @2195, @4060: ability 0's ammo), Comp_Actor_Destructible (@1056) and
+    // Comp_Pawn_SkinManager (@724). The hooks' reads of VelmaState (`velma_mut`) are Velma's own list of her marks:
+    // nothing for another owner.
     r.actors.enter(
         MARK,
-        ActorEntry::new(
-            ActorClass::Projectile(ProjectileClass::VelmaMarkProjectile),
-            ActorHooks::Projectile(ProjectileHooks {
-                construct: Some(mark_construct),
-                begin: Some(mark_begin),
-                receive_hit: Some(ProjectileReceiveHit { boxes: mark_boxes, hit: mark_hit }),
-                step: Some(mark_step),
-                hit_enemy: Some(mark_hit_enemy),
-                hit_ally: Some(mark_hit_ally),
-                end: Some(mark_end),
-                ..ProjectileHooks::default()
-            }),
-        ),
+        ActorEntry {
+            foreign_owner: true,
+            ..ActorEntry::new(
+                ActorClass::Projectile(ProjectileClass::VelmaMarkProjectile),
+                ActorHooks::Projectile(ProjectileHooks {
+                    construct: Some(mark_construct),
+                    begin: Some(mark_begin),
+                    receive_hit: Some(ProjectileReceiveHit { boxes: mark_boxes, hit: mark_hit }),
+                    step: Some(mark_step),
+                    hit_enemy: Some(mark_hit_enemy),
+                    hit_ally: Some(mark_hit_ally),
+                    end: Some(mark_end),
+                    ..ProjectileHooks::default()
+                }),
+            )
+        },
     )?;
     r.actors.enter(
         AIM_PROJECTILE,
-        ActorEntry::new(
-            ActorClass::Projectile(ProjectileClass::VelmaAimProjectile),
-            ActorHooks::Projectile(ProjectileHooks {
-                construct: Some(aim_construct),
-                begin: Some(aim_begin),
-                step: Some(aim_step),
-                overlap: Some(aim_overlap),
-                reflect: ReflectHooks { reflected: Some(aim_reflected), ..ReflectHooks::default() },
-                ..ProjectileHooks::default()
-            }),
-        ),
+        ActorEntry {
+            foreign_owner: true,
+            ..ActorEntry::new(
+                ActorClass::Projectile(ProjectileClass::VelmaAimProjectile),
+                ActorHooks::Projectile(ProjectileHooks {
+                    construct: Some(aim_construct),
+                    begin: Some(aim_begin),
+                    step: Some(aim_step),
+                    overlap: Some(aim_overlap),
+                    reflect: ReflectHooks { reflected: Some(aim_reflected), ..ReflectHooks::default() },
+                    ..ProjectileHooks::default()
+                }),
+            )
+        },
     )?;
     r.actors.enter(
         SASS_FOLLOW_UP,
