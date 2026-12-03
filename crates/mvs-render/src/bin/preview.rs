@@ -3,7 +3,7 @@
 //!
 //! preview [--store <dir>] --match <trace match> --tick <n> [--stage <stage>] (--look <dir> | --time <time> |
 //!   --precip <fall>) [--seed <n>] [--clock <s>] [--rave-tier high|low] [--zoom <z>] [--clip <seconds>] [--fps 30]
-//!   [--size 1920x1080] [--bench <frames>] --out <dir>
+//!   [--size 1920x1080] [--bench <frames>] [--depth] --out <dir>
 //!
 //! The trace match `<MVS_TRACES>/<name>.trace` is stepped to `--tick` (on `--stage` when given: its level, emitters
 //! and surfaces, the World the trace's), then the look is added: its lights, meshes and particle systems, its camera
@@ -14,7 +14,10 @@
 //! (`mvs_render::weather`) as a match does, with `--seed` its seed and `--clock` its clock's start (s: a weather that
 //! builds up seen settled), in place of or over a look; `--rave-tier` sets Rave's tier (high by default); `--zoom`
 //! sets the camera's zoom (under 1 widens). `--bench` draws the first frame that many times more back to back (the GPU
-//! kept busy, as a match keeps it) and prints the weather pass's median GPU time.
+//! kept busy, as a match keeps it) and prints the weather pass's median GPU time. `--depth` writes the first frame's
+//! scene depth (`<out>/depth.bin`: per pixel, rows top first, the device Z as a little-endian f32, reversed: 0 far)
+//! and its camera (`<out>/camera.json`: origin, TranslatedWorldToView and ViewToClip, UE row vectors), so a point
+//! of the picture maps back to the world.
 //!
 //! The fighters move as the recording moved them: a preview judges a look, not how a rule plays.
 
@@ -35,7 +38,7 @@ use mvs_view::{FrameInput, FrameTime, MatchCamera, MaterialRef, MeshPose, ViewPo
 
 const USAGE: &str = "usage: preview [--store <dir>] --match <trace match> --tick <n> [--stage <stage>] (--look <dir> | --time <time> | \
                      --precip <fall>) [--seed <n>] [--clock <s>] [--rave-tier high|low] [--zoom <z>] [--clip <seconds>] [--fps 30] \
-                     [--size 1920x1080] [--bench <frames>] --out <dir>";
+                     [--size 1920x1080] [--bench <frames>] [--depth] --out <dir>";
 
 struct Args {
     store: PathBuf,
@@ -53,6 +56,8 @@ struct Args {
     rave_tier: mvs_render::weather::RaveTier,
     /// The first frame drawn this many times more, the weather pass timed.
     bench: u32,
+    /// The still's scene depth and camera written beside it (`depth.bin`, `camera.json`).
+    depth: bool,
     zoom: Option<f64>,
     clip: Option<f64>,
     fps: u32,
@@ -67,6 +72,7 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let (mut time, mut precip, mut seed, mut clock, mut zoom) = (None, None, 1, 0.0, None);
     let mut rave_tier = mvs_render::weather::RaveTier::High;
     let mut bench = 0;
+    let mut depth = false;
     while let Some(a) = it.next() {
         let mut val = || it.next().ok_or(format!("{a}: no value"));
         match a.as_str() {
@@ -88,6 +94,10 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--rave-tier" => {
                 let v = val()?;
                 rave_tier = mvs_render::weather::RaveTier::of_name(&v).ok_or(format!("--rave-tier: no tier {v}"))?;
+            }
+            "--depth" => {
+                depth = true;
+                continue;
             }
             "--bench" => bench = val()?.parse().map_err(|e| format!("--bench: {e}"))?,
             "--zoom" => zoom = Some(val()?.parse().map_err(|e| format!("--zoom: {e}"))?),
@@ -120,6 +130,7 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         clock,
         rave_tier,
         bench,
+        depth,
         zoom,
         clip,
         fps,
@@ -303,6 +314,9 @@ fn run(a: &Args) -> Result<(), String> {
                 look = r.look.take();
                 r.lights.radial.truncate(base);
                 drawn.map_err(|x| e(&x))?;
+                if now == a.tick && a.depth {
+                    write_depth(&r, &camera, &a.out)?;
+                }
                 let px = r.read_back(&out_tex).map_err(|x| e(&x))?;
                 let name = if a.clip.is_some() { format!("frame_{frames:04}.png") } else { "still.png".into() };
                 write_png(&a.out.join(name), a.size[0], a.size[1], &px)?;
@@ -351,6 +365,26 @@ fn run(a: &Args) -> Result<(), String> {
 }
 
 /// What a look file is written against: the camera, the blast box and where each fighter stands.
+/// The scene depth's device Z (each texel's first four bytes) to `<out>/depth.bin` and the camera to
+/// `<out>/camera.json`.
+fn write_depth(r: &Renderer, camera: &mvs_view::Camera, out: &Path) -> Result<(), String> {
+    let t = &r.targets.depth;
+    let raw = r.read_back(t).map_err(|x| x.to_string())?;
+    let z: Vec<u8> = raw.as_chunks::<8>().0.iter().flat_map(|c| [c[0], c[1], c[2], c[3]]).collect();
+    std::fs::write(out.join("depth.bin"), z).map_err(|x| x.to_string())?;
+    let m = |m: &mvs_view::M4| format!("{m:?}");
+    let json = format!(
+        "{{\"size\": [{}, {}], \"origin\": {:?}, \"world_to_view\": {}, \"view_to_clip\": {}}}
+",
+        t.desc.size[0],
+        t.desc.size[1],
+        camera.origin,
+        m(&camera.translated_world_to_view),
+        m(&camera.view_to_clip)
+    );
+    std::fs::write(out.join("camera.json"), json).map_err(|x| x.to_string())
+}
+
 fn print_places(camera: &mvs_view::Camera, w: &mvs_sim::world::World, fighters: &[mvs_view::FighterPose]) {
     let f = [0, 1, 2].map(|i| camera.translated_world_to_view[i][2]);
     let o = camera.origin;
