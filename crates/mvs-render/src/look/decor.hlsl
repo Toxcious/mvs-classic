@@ -560,17 +560,17 @@ float4 TreeBase(ShapeIn i) {
     if (kind > 2.5) {
         float z = p.z / ph;
         bool band = abs(z - 0.62) < 0.08 || abs(z - 0.9) < 0.06;
-        float3 col = band ? float3(0.85, 0.58, 0.15) : float3(0.5, 0.03, 0.03);
+        float3 col = band ? float3(0.75, 0.52, 0.16) : float3(0.3, 0.05, 0.04);
         float sp = pow(saturate(dot(n, normalize(Ld + F))), band ? 30 : 12);
         c = col * L * (0.35 + 0.85 * diff) + sp * (band ? 1.6 : 0.5) * L;
     } else if (kind > 1.5) {
         float f = 0.8 + 0.2 * Noise(p.xy * 0.4);
-        c = float3(0.92, 0.9, 0.86) * f * L * (0.45 + 0.65 * diff);
+        c = float3(0.6, 0.56, 0.5) * f * L * (0.45 + 0.6 * diff);
     } else {
         // Velvet: darker facing the light, a sheen at grazing angles.
         float ndv = saturate(dot(n, F));
-        float3 col = float3(0.55, 0.03, 0.04);
-        c = col * L * (0.3 + 0.7 * diff) + col * L * pow(1 - ndv, 3) * 0.8;
+        float3 col = float3(0.34, 0.035, 0.04);
+        c = col * L * (0.35 + 0.65 * diff) + col * L * pow(1 - ndv, 3) * 0.35;
     }
     return float4(c, 1);
 }
