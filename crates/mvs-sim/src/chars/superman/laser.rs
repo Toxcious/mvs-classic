@@ -273,7 +273,8 @@ fn team_of(w: &World, a: ActorRef) -> i32 {
 /// one with the least dot with the trace delta: the top face on a corner unless the ray runs flatter than 45
 /// degrees), else the sweep's normal.
 // Unverified: the boxes are the bodies the traces give a floor object (the stage block, its platforms and solid
-// boxes, the ships' pieces, the actors' solids); a box an actor class's `bodies` entry adds keeps the sweep's normal.
+// boxes, the ships' pieces, the actors' solids, a `bodies` entry's box that names its floor); a box an actor class's
+// `bodies` entry adds without a floor keeps the sweep's normal.
 fn impact_normal(h: &TraceHit, dx: Real, dy: Real) -> (Real, Real) {
     let boxed = match h.floor {
         Some(PlatformRef::Stage(_) | PlatformRef::Spawned(..) | PlatformRef::Solid(_) | PlatformRef::Runtime(_)) => {

@@ -1154,7 +1154,9 @@ fn solid_hit(w: &mut World, f: FighterId, p: PlatformRef, ox: Real, oy: Real) {
 // substep sweep or pull-back); 'from above' is the capsule's bottom of the frame's start against the face before
 // the ship's move; a bounce off a piece in hitstun is taken as off the stage block; the way out is the 2D capsule's
 // against the run as one box, taken after the frame's move instead of before it for a capsule that was not inside
-// at the frame's start, and the resolve's sweeps for a place that is not free are left out.
+// at the frame's start (one that came level from a side goes out of that side, the sweep's first face; one that
+// crossed the whole box in a frame is not stopped), and the resolve's sweeps for a place that is not free are left
+// out.
 pub fn collide_platforms(w: &mut World, f: FighterId, hitstun: bool, kb_slide: Option<Real>) -> bool {
     let r = cap_radius(w, f);
     let half = cap_half(w, f);
@@ -1263,9 +1265,11 @@ pub fn collide_platforms(w: &mut World, f: FighterId, hitstun: bool, kb_slide: O
                 // web/src/sim/fighter/platforms.ts), which took the nearer face of the end place for every side entry.
                 let (x, y) = (fi.body.x, fi.body.y);
                 let level = y + (half - r) >= b && y - (half - r) <= t;
-                let (depth, n1x, n1y) = if level && prev_x < s.left - p.dx && x >= s.left {
+                // (a centre that ends past the far side crossed the whole box, over or under it: the round end's way
+                // out, not a throw back across it)
+                let (depth, n1x, n1y) = if level && prev_x < s.left - p.dx && x >= s.left && x <= s.right {
                     (x - (s.left - r), -1.0, 0.0)
-                } else if level && prev_x > s.right - p.dx && x <= s.right {
+                } else if level && prev_x > s.right - p.dx && x <= s.right && x >= s.left {
                     ((s.right + r) - x, 1.0, 0.0)
                 } else {
                     cap_out(s.left, s.right, b, t, x, y, r, half - r)

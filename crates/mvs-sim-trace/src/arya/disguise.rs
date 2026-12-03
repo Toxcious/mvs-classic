@@ -177,7 +177,8 @@ impl Plain for Disguise {
             sub_hidden: Default::default(),
             hurt_off: Default::default(),
             aim: 0.0,
-            // (not in the record: the oracle's copy has no slot graph; a loaded frame starts it at INDEX_NONE)
+            // (not in the record: the oracle's copy has no slot graph; a loaded frame starts it with no slot blend,
+            // so a copy loaded mid-play weighs the graph's lists by their inputs and does not step it)
             mix: Default::default(),
         };
         d.load_value(v, l);
