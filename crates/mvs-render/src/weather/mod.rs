@@ -419,6 +419,8 @@ pub struct Weather {
     rave_placed: Vec<crate::look::Placed>,
     /// The frame's share of sky Sunny's and Sunset's looks read (made with the first of them).
     share: Option<share::SkyShare>,
+    /// Snow's flake sheets' constants (`snow::sheet_rows`), its look's Tex0, filled each frame it draws.
+    sheets: Option<std::sync::Arc<crate::gpu::Texture>>,
 }
 
 impl Weather {
@@ -442,6 +444,21 @@ impl Weather {
             }
             let share = self.share.as_ref().expect("made above");
             look.set_texture(0, share.texture.clone());
+        }
+        if kind == WeatherKind::Snow {
+            if self.sheets.is_none() {
+                self.sheets = Some(std::sync::Arc::new(gpu.texture(
+                    &crate::gpu::TexDesc {
+                        kind: crate::gpu::TexKind::D2,
+                        size: [snow::SHEETS as u32 * 2, 1, 1],
+                        mips: 1,
+                        format: mvs_d3d::Dxgi::Common::DXGI_FORMAT_R32G32B32A32_FLOAT,
+                        views: crate::gpu::TexViews { srv: true, ..Default::default() },
+                    },
+                    &[],
+                )?));
+            }
+            look.set_texture(0, self.sheets.clone().expect("made above"));
         }
         self.looks.push((key, look));
         Ok(())
@@ -487,6 +504,13 @@ impl Weather {
             let mut rows = rows(kind, &at, stage_key, &row);
             if kind == WeatherKind::Snow {
                 rows[snow::BLIZZARD_ROW] = blizzard;
+                if let Some(t) = &self.sheets {
+                    let data = snow::sheet_rows(&rows, at.clock);
+                    // SAFETY: a default-usage 2D texture of SHEETS x 2 RGBA32F texels, one row of them in `data`.
+                    unsafe {
+                        fr.gpu.ctx.UpdateSubresource(&t.res, 0, None, data.as_ptr().cast(), 16 * data.len() as u32, 0);
+                    }
+                }
             }
             // (the sun or the moon where its world place is seen this frame)
             if let Some([u, v]) = light {
@@ -500,7 +524,8 @@ impl Weather {
                 rows[row][at + 1] = v;
             }
             if let (WeatherKind::Sunny | WeatherKind::Sunset, Some(share)) = (kind, &self.share) {
-                share.count(fr, rows[3][0], row.indoor);
+                // (Seen's spiral: the sun's place and its radius, `weather_sun.hlsl`)
+                share.count(fr, rows[3][0], row.indoor, [rows[0][0], rows[0][1], rows[0][2] * 0.6]);
             }
             look.file.params = rows.to_vec();
             look.time = at.clock;

@@ -152,19 +152,12 @@ float Shafts(float2 uv, float2 light, float2 px, float3 march, float3 beam, floa
     return s * beam.x * fall * smoothstep(0.02, 0.12, len);
 }
 
-// How much of the light's disc is seen (0..1): 48 spots on a sunflower spiral out to `r` and a half, the outer
-// ones counting less, so a thin branch or pole passing over the sun dims its halo a little and smoothly rather than
-// switching it as it crosses a few spots.
-float Seen(float2 light, float r) {
-    float vis = 0, wsum = 0;
-    [loop] for (int k = 0; k < 48; k++) {
-        float f = (k + 0.5) / 48;
-        float a = k * 2.39996;
-        float w = 1.2 - f;
-        vis += SkyAt(light + float2(cos(a), sin(a)) * sqrt(f) * r * 1.5 * float2(1 / Aspect(), 1)) * w;
-        wsum += w;
-    }
-    return smoothstep(0, 1, vis / wsum);
+// How much of the sun's disc is seen (0..1): 48 spots on a sunflower spiral out to its radius x 0.6 and a half, the
+// outer ones counting less, so a thin branch or pole passing over the sun dims its halo a little and smoothly rather
+// than switching it as it crosses a few spots. The same for every pixel: counted once a frame (`weather/share.rs`,
+// Tex0's second texel).
+float Seen() {
+    return Tex0.Load(int3(1, 0, 0)).r;
 }
 
 // A sun on the sky `sky` (`sd` the pixel's distance from its middle, aspect-corrected): a disc of radius `r` whose
@@ -478,7 +471,7 @@ float4 Sunny(ScreenIn i) : SV_Target {
     // The lens's part, by how much of the sun is seen: a soft halo over everything near it (the bloom takes the
     // disc's glare; no streak or ghost).
     if (all(sunUV > -0.1) && all(sunUV < 1.1)) {
-        float vis = Seen(sunUV, Params[0].z * 0.6) * Params[2].y * Params[0].w;
+        float vis = Seen() * Params[2].y * Params[0].w;
         float r = Params[0].z;
         if (vis > 0) {
             col += SUNNY_COL * vis * (SUN_HALO.x * exp(-sd * 10) + SUN_HALO.y * exp(-sd * 3)) *
@@ -563,7 +556,7 @@ float4 Sunset(ScreenIn i) : SV_Target {
 
     // The lens's part, by how much of the sun is seen: a warm veil (no streak).
     if (all(sunUV > -0.1) && all(sunUV < 1.1)) {
-        float vis = Seen(sunUV, Params[0].z * 0.6) * Params[0].w;
+        float vis = Seen() * Params[0].w;
         // (the same for every pixel: a hidden sun, indoors always, skips it all)
         if (vis > 0) {
             col += SUNSET_COL * vis * (SUNSET_HALO.x * exp(-sd * 7) + SUNSET_HALO.y * exp(-sd * 2.2)) *

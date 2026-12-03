@@ -512,8 +512,8 @@ impl Look {
         let shape_depth = if dsv.is_some() { self.no_fighters } else { self.no_depth };
         gpu.viewport([0, 0, size[0], size[1]]);
         gpu.set_geometry_shader(None);
-        // (a screen pass drawn first takes its own copy: none here then)
-        let copy_now = !(screens_first && screen_count > 0);
+        // (the shapes' copy; a screen pass takes its own: none here when the screens draw first or no shape draws)
+        let copy_now = !placed.is_empty() && !(screens_first && screen_count > 0);
         // SAFETY: SceneColor's copy (made with SceneColor's size and format) is taken before any draw reads it; the
         // targets, views, shaders and buffers are this device's, and the views are unbound after.
         unsafe {

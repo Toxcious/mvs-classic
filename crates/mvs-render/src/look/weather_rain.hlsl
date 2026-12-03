@@ -274,6 +274,25 @@ float3 PoolMirror(float3 Pt, float3 r, float3 skyc) {
 }
 
 // ---- the sky pass ----
+// The sky's colour at uv: overcast grey or rolling storm cloud, structure of the sky kept a little; its cloud's noise
+// (0..1) in `cloud`.
+float3 SkyColor(float2 uv, out float cloud) {
+    float2 cu = float2(uv.x * 2.4 + T * lerp(0.010, 0.022, Thunder), uv.y * 4.5);
+    cloud = Fbm(cu, 4);
+    float3 skyc;
+    if (Thunder > 0) {
+        float c2 = Fbm(float2(uv.x * 5.5 - T * 0.035, uv.y * 7 + T * 0.01), 3);
+        float billow = saturate(cloud * 1.3 + c2 * 0.6 - 0.5);
+        skyc = STORMSKY * lerp(0.5, 1.9, billow) * lerp(1.0, 0.6, 1 - smoothstep(0.0, 0.6, uv.y)) * SkyTint;
+        // the flash lights the clouds' undersides, brightest on its side
+        float sideUV = BoltSide > 0 ? 1 - uv.x : uv.x;
+        skyc += float3(0.45, 0.5, 0.68) * Flash * (0.3 + 0.7 * billow) * lerp(1.0, 0.35, sideUV);
+    } else {
+        skyc = OVERCAST * lerp(0.78, 1.12, cloud) * lerp(0.9, 1.05, uv.y) * SkyTint;
+    }
+    return skyc;
+}
+
 float SkyAmount(float dist) {
     return saturate((dist - 15000) / 5000);
 }
@@ -309,23 +328,16 @@ float3 SkyPass(ScreenIn i) {
         col += rimC * rimW * lerp(0.5, 0.32, dark) * (1 + 2 * Flash);
     }
 
-    // The sky: overcast grey or rolling storm cloud, structure of the sky kept a little.
-    float2 cu = float2(i.uv.x * 2.4 + T * lerp(0.010, 0.022, Thunder), i.uv.y * 4.5);
-    float cloud = Fbm(cu, 4);
-    float3 skyc;
-    if (Thunder > 0) {
-        float c2 = Fbm(float2(i.uv.x * 5.5 - T * 0.035, i.uv.y * 7 + T * 0.01), 3);
-        float billow = saturate(cloud * 1.3 + c2 * 0.6 - 0.5);
-        skyc = STORMSKY * lerp(0.5, 1.9, billow) * lerp(1.0, 0.6, 1 - smoothstep(0.0, 0.6, i.uv.y)) * SkyTint;
-        // the flash lights the clouds' undersides, brightest on its side
-        float sideUV = BoltSide > 0 ? 1 - i.uv.x : i.uv.x;
-        skyc += float3(0.45, 0.5, 0.68) * Flash * (0.3 + 0.7 * billow) * lerp(1.0, 0.35, sideUV);
-    } else {
-        skyc = OVERCAST * lerp(0.78, 1.12, cloud) * lerp(0.9, 1.05, i.uv.y) * SkyTint;
-    }
+    // The sky (`SkyColor`), made only where the pixel uses it: the far scene, a wet floor's sheen, no scene.
     // (the scene's own light and shade kept under the tint: far stages read through it, painted clouds stay)
     float skyMix = saturate(far * Params[2].y) * lerp(1.0, 0.4, Indoor);
-    col = lerp(col, skyc * lerp(0.55, 1.6, saturate(lum * 2.2)), skyMix);
+    float cloud = 0;
+    float3 skyc = 0;
+    bool sky = skyMix > 0 || dist >= 1e8;
+    if (sky) {
+        skyc = SkyColor(i.uv, cloud);
+        col = lerp(col, skyc * lerp(0.55, 1.6, saturate(lum * 2.2)), skyMix);
+    }
     // The time's sun or moon, a soft blur through Rain's cloud.
     if (any(Glow > 0)) {
         float2 gd = (i.uv - Params[7].zw) * float2(Screen.x * Screen.w, 1);
@@ -342,6 +354,9 @@ float3 SkyPass(ScreenIn i) {
             float3 nu = SceneNormal(i.pos.xy + float2(0, -4));
             float flat = saturate((min(min(nl.z, nr.z), nu.z) - 0.72) * 6) * saturate((dot(nl, nr) - 0.985) * 70);
             if (flat > 0) {
+                if (!sky) {
+                    skyc = SkyColor(i.uv, cloud);
+                }
                 // damp patches: some places glossier than others
                 float puddle = smoothstep(0.38, 0.72, Fbm(P.xy * float2(0.011, 0.0035) + 3.1, 3));
                 // Puddles: a few pools where the water stands, ragged (a warped noise, moved by the weather's seed),
@@ -552,6 +567,10 @@ float3 RainPass(ScreenIn i) {
             float u = Q.y - Drift * speed + slope0 * v + 37 * k;
             float2 cell = float2(floor(u / cw), floor(v / ch));
             float pick = Hash(cell + 0.37 * k);
+            // (no drop past the densest the band can make: its noise skipped)
+            if (pick >= Params[0].y * (Thunder > 0 ? 1.3 : 1.0)) {
+                continue;
+            }
             // the density: steady for Rain; for Thunder gusts in time and bands sweeping across
             float band = Noise(float2(T * 0.21 - Q.y * 0.00035, 9.1 + k * 0.01));
             float thr = Params[0].y * lerp(1.0, lerp(0.55, 1.3, saturate(GustT * 0.6 + band * 0.7)), Thunder);

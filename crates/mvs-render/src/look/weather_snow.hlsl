@@ -282,6 +282,16 @@ float4 Cold(ScreenIn i) : SV_Target {
 
 static const int SHEETS = 14;
 
+// Sheet k's constants, made once a frame (`weather/snow.rs` sheet_rows, Tex0): its place behind the camera (cm along
+// UE X), its cell's width, its fall speed and its offset; then its drift (cm along UE Y).
+float4 Sheet(int k) {
+    return Tex0.Load(int3(k * 2, 0, 0));
+}
+
+float SheetDrift(int k) {
+    return Tex0.Load(int3(k * 2 + 1, 0, 0)).x;
+}
+
 float4 Flakes(ScreenIn i) : SV_Target {
     float3 scene = SceneColor(i.uv);
     float3 col = scene;
@@ -303,8 +313,9 @@ float4 Flakes(ScreenIn i) : SV_Target {
         float fk = k / float(SHEETS - 1);
         uint ks = salt + uint(k) * 7919u;
         // Sheets from near the camera to far behind the stage, spaced wider with distance, jittered.
-        float x = C.x - 1900 - 11000 * pow(fk, 1.35) - 260 * HashI(int2(k, 1), salt);
-        float s = (x - C.x) / dn.x;
+        float4 sheet = Sheet(k);
+        float x = C.x + sheet.x;
+        float s = sheet.x / dn.x;
         if (s <= from || s >= dist) {
             continue;
         }
@@ -314,13 +325,13 @@ float4 Flakes(ScreenIn i) : SV_Target {
         float px = s * 0.00055;
         float defocus = saturate((3400 - s) / 1500);
         // (cells wide enough to hold a near flake's soft disc as it sways: never cut off at a cell's edge)
-        float cw = lerp(260, 150, fk) + 30 * HashI(int2(k, 3), salt);
-        float fall = (70 + 45 * HashI(int2(k, 4), salt)) * Params[1].z;
-        float sd = k * 1.37 + Seed() * 5.0;
-        float off = 57.0 * k + 900.0 * HashI(int2(k, 5), salt);
+        float cw = sheet.y;
+        float fall = sheet.z;
+        float off = sheet.w;
+        float drift = SheetDrift(k);
         // (a blizzard's push: further on the nearer sheets)
         float bz = Params[6].x * (1.15 - 0.4 * fk);
-        float u = Q.y - Drift(t, sd) - bz + off;
+        float u = Q.y - drift - bz + off;
         float v = Q.z + t * fall + 311.0 * k;
         float2 q = float2(u, v) / cw;
         float2 cell = floor(q);
@@ -353,7 +364,7 @@ float4 Flakes(ScreenIn i) : SV_Target {
         a = lerp(a, saturate(1.15 - e) * (0.75 + 0.25 * smoothstep(0.55, 0.95, e)), defocus * 0.8);
         a *= lerp(1.0, Params[1].w, defocus) * lerp(1.0, 0.62, fk);
         // None under cover (tested at the flake's middle).
-        float3 F = float3(x, c0.x * cw + Drift(t, sd) + bz - off, c0.y * cw - t * fall - 311.0 * k);
+        float3 F = float3(x, c0.x * cw + drift + bz - off, c0.y * cw - t * fall - 311.0 * k);
         a *= 1 - Covered(F, 380);
         snow = max(snow, a);
         tint = lerp(float3(0.95, 0.97, 1.0), float3(0.86, 0.9, 0.98), fk);

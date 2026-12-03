@@ -116,6 +116,80 @@ fn build(time: f32) -> f32 {
 }
 
 /// Its Params rows of `at` on the stage `stage_key` (`row` its weather row).
+/// The flakes' sheets (`look/weather_snow.hlsl` SHEETS).
+pub(super) const SHEETS: usize = 14;
+
+/// The flakes' sheets' constants at the look's clock `time` under its rows `rows`, two texels a sheet as the Flakes
+/// pass reads them (Tex0): its place behind the camera (cm along UE X), its cell's width, its fall speed and its
+/// offset; then its drift (cm along UE Y). The shader's own math (HashI, Noise, Drift) in f32, made once a frame
+/// rather than in every pixel.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+pub(super) fn sheet_rows(rows: &[[f32; 4]; 8], time: f32) -> [[f32; 4]; SHEETS * 2] {
+    let seed = rows[7][1];
+    let salt = (seed * 16_777_216.0) as u32;
+    let mut out = [[0.0f32; 4]; SHEETS * 2];
+    for k in 0..SHEETS {
+        let fk = k as f32 / (SHEETS - 1) as f32;
+        let ki = k as i32;
+        let x = -1900.0 - 11000.0 * fk.powf(1.35) - 260.0 * hash_i([ki, 1], salt);
+        let cw = 260.0 + (150.0 - 260.0) * fk + 30.0 * hash_i([ki, 3], salt);
+        let fall = (70.0 + 45.0 * hash_i([ki, 4], salt)) * rows[1][2];
+        let off = 57.0 * k as f32 + 900.0 * hash_i([ki, 5], salt);
+        let sd = k as f32 * 1.37 + seed * 5.0;
+        out[k * 2] = [x, cw, fall, off];
+        out[k * 2 + 1] = [drift(rows[1][1], seed, time, sd), 0.0, 0.0, 0.0];
+    }
+    out
+}
+
+/// `weather_snow.hlsl` HashI.
+fn hash_i(c: [i32; 2], salt: u32) -> f32 {
+    #[allow(clippy::cast_sign_loss)]
+    let mut h = (c[0] as u32).wrapping_mul(0x8da6_b343)
+        ^ (c[1] as u32).wrapping_mul(0xd816_3841)
+        ^ salt.wrapping_mul(0xcb1a_b31f);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297a_2d39);
+    h ^= h >> 15;
+    #[allow(clippy::cast_precision_loss)]
+    let v = (h & 0x00ff_ffff) as f32;
+    v / 16_777_216.0
+}
+
+/// HLSL's frac.
+fn frac(x: f32) -> f32 {
+    x - x.floor()
+}
+
+/// `look/prelude.hlsl` Hash.
+fn hash(p: [f32; 2]) -> f32 {
+    let mut p = [frac(p[0] * 123.34), frac(p[1] * 456.21)];
+    let d = p[0] * (p[0] + 45.32) + p[1] * (p[1] + 45.32);
+    p = [p[0] + d, p[1] + d];
+    frac(p[0] * p[1])
+}
+
+/// `look/prelude.hlsl` Noise.
+fn noise(p: [f32; 2]) -> f32 {
+    let i = [p[0].floor(), p[1].floor()];
+    let f = [p[0] - i[0], p[1] - i[1]];
+    let u = f.map(|f| f * f * (3.0 - 2.0 * f));
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let a = lerp(hash(i), hash([i[0] + 1.0, i[1]]), u[0]);
+    let b = lerp(hash([i[0], i[1] + 1.0]), hash([i[0] + 1.0, i[1] + 1.0]), u[0]);
+    lerp(a, b, u[1])
+}
+
+/// `weather_snow.hlsl` Drift: the wind `wind` (Params[1].y), the weather's seed `seed` (Params[7].y).
+fn drift(wind: f32, seed: f32, t: f32, sheet: f32) -> f32 {
+    let s = seed * 61.0;
+    let t = t + sheet * 0.9;
+    let g = 520.0 * noise([t * 0.11, 3.1 + s]) + 210.0 * noise([t * 0.27, 8.7 + s]) + 40.0 * noise([t * 0.7, 1.3 + s]);
+    wind * (-38.0 * t + g * 1.25)
+}
+
 pub(super) fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32; 4]; 8] {
     let mut rows = [[0.0f32; 4]; 8];
     rows[7] = [at.fade, super::seed_unit(at.seed), 0.0, 0.0];
