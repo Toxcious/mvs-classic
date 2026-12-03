@@ -89,6 +89,9 @@ const SHOCKWAVES: [&str; 3] =
 const ELECTRIC_ZONE: &str = "GarnetElectricZone_C";
 const STOP_VFX: &str = "PS_Garnet_StopProjectile";
 
+/// The class and owner a world actor's effects were made for (a rollback hands a seq out again).
+type Made = (mvs_sim::names::Name, mvs_sim::fighter::FighterId);
+
 /// What Garnet's effects keep between steps.
 #[derive(Debug, Default)]
 pub(crate) struct Garnet {
@@ -101,7 +104,8 @@ pub(crate) struct Garnet {
     gloves: HashMap<i32, (Option<SystemId>, bool)>,
     markers: HashMap<i32, Marker>,
     /// Per World actor (its sequence number): the zone's or shockwave's VFX, its base scale and absolute rotation.
-    actors: HashMap<i32, ActorVfx>,
+    /// With the class and owner it was made for (a rollback hands a seq out again).
+    actors: HashMap<i32, (Made, ActorVfx)>,
     /// Per stopped projectile (its sequence number): Buff_GarnetStopProjectile's VFX.
     stops: HashMap<i32, Option<SystemId>>,
     warned: BTreeSet<String>,
@@ -150,7 +154,7 @@ impl Garnet {
             .drain()
             .filter_map(|(_, h)| h)
             .chain(self.glow.drain().flat_map(|(_, v)| v))
-            .chain(self.actors.drain().filter_map(|(_, a)| a.h))
+            .chain(self.actors.drain().filter_map(|(_, a)| a.1.h))
             .chain(self.stops.drain().filter_map(|(_, h)| h))
             .chain(self.gloves.drain().filter_map(|(_, (h, _))| h))
             .chain(self.markers.drain().flat_map(|(_, m)| [m.star, m.beam, m.sparkles].into_iter().flatten()))
@@ -236,7 +240,22 @@ impl Garnet {
 
     /// garnetActors' place: the zone's and the shockwaves' VFX, the stopped projectiles'.
     fn place_actors(&mut self, fx: &mut Fx, w: &World) {
-        let mut seen = Vec::new();
+        let mut seen: Vec<(i32, _)> = Vec::new();
+        for (_, a) in w.actors.actors.iter().filter(|(_, a)| !a.dead) {
+            let cls = w.names.str(a.cls);
+            if cls == ELECTRIC_ZONE || SHOCKWAVES.contains(&cls) {
+                seen.push((a.seq, (a.cls, a.owner)));
+            }
+        }
+        // K2_DestroyActor (or the pool's release) takes the actor's components with it; the entries of other
+        // actors end before any is made.
+        let gone: Vec<i32> =
+            self.actors.iter().filter(|(s, (m, _))| !seen.contains(&(**s, *m))).map(|(s, _)| *s).collect();
+        for s in gone {
+            if let Some((_, ActorVfx { h: Some(h), .. })) = self.actors.remove(&s) {
+                fx.player.kill(h);
+            }
+        }
         for (aid, a) in w.actors.actors.iter() {
             if a.dead {
                 continue;
@@ -246,7 +265,6 @@ impl Garnet {
             if !zone && !SHOCKWAVES.contains(&cls) {
                 continue;
             }
-            seen.push(a.seq);
             let xy = match &a.state {
                 WorldActorState::ElectricZone(z) => (z.x, z.y),
                 WorldActorState::ShockwaveHitBox(s) => (s.hx, s.hy),
@@ -254,7 +272,7 @@ impl Garnet {
             };
             let k = a.size_scale.unwrap_or(1.0);
             let v = match self.actors.remove(&a.seq) {
-                Some(v) => v,
+                Some((_, v)) => v,
                 None => self.actor_vfx(fx, w, ActorRef::Actor(aid), a.cls, a.owner_id, !zone),
             };
             let mut v = v;
@@ -268,14 +286,7 @@ impl Garnet {
                 None => {}
             }
             // (spawned at the origin: placed here before the player's first tick)
-            self.actors.insert(a.seq, v);
-        }
-        // K2_DestroyActor (or the pool's release) takes the actor's components with it.
-        let gone: Vec<i32> = self.actors.keys().copied().filter(|s| !seen.contains(s)).collect();
-        for s in gone {
-            if let Some(ActorVfx { h: Some(h), .. }) = self.actors.remove(&s) {
-                fx.player.kill(h);
-            }
+            self.actors.insert(a.seq, ((a.cls, a.owner), v));
         }
         self.place_stops(fx, w);
     }

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use mvs_data::GameData;
+use mvs_sim::actors::world_actor::WorldActorState;
 use mvs_sim::input::InputState;
 use mvs_sim::setup::{MatchPlayer, MatchSetup};
 use mvs_sim::{Event, World};
@@ -395,4 +396,145 @@ fn a_reused_number_ends_the_stretch_body() {
         assert_ne!(old, new, "{cls}: the two do not look the same");
         assert_eq!(after, new, "{cls}");
     }
+}
+
+/// The live systems of the player: (template, Team param), in handle order (a probe over the handles' range).
+fn live_systems(fx: &Fx) -> Vec<(String, Option<f64>)> {
+    let mut out = Vec::new();
+    for index in 0..512 {
+        for generation in 0..64 {
+            let id = mvs_vfx::player::SystemId { index, generation };
+            if fx.player.alive(id)
+                && let Some(s) = fx.player.system(id)
+            {
+                out.push((s.t.name.to_string(), s.sys.params.get("Team").copied()));
+            }
+        }
+    }
+    out
+}
+
+/// An actor to draw: its owner's index, class name, class and state.
+type Variant<'a> = (usize, &'a str, mvs_sim::actors::classes::WorldActorClass, fn() -> WorldActorState);
+
+/// A rollback gives an actor's sequence number out again: what a world actor of Marvin, Garnet or Finn made for one
+/// class or owner is not left drawn, nor placed, for the actor that has the number now. `variants`: the first is
+/// drawn, then the second on the same effects, and the systems left must be the second's alone, as a fresh
+/// effects' of the second world.
+fn a_reused_number_ends_the_actor_effects(character: &str, variants: [Variant<'_>; 2]) {
+    use mvs_sim::actors::world_actor::WorldActor;
+
+    let Some(store) = store() else { return };
+    let data = Arc::new(GameData::load(&store, &[character], "trainingroomsmall").expect("the gamedata kind loads"));
+    let player = |team| MatchPlayer { character: Some(character.into()), team: Some(team), ..MatchPlayer::default() };
+    let setup = MatchSetup {
+        players: vec![player(0), player(1)],
+        rules: None,
+        flow: true,
+        allow_hazards: true,
+        ..MatchSetup::default()
+    };
+    let mut start = World::new(data, 1, &setup).expect("binds");
+    for _ in 0..30 {
+        start.step(&[InputState::default(), InputState::default()]);
+        start.events.clear();
+    }
+    let with = |(owner, cls, class, state): &(usize, &str, _, fn() -> WorldActorState)| {
+        let mut w = start.clone();
+        let f = w.players[*owner];
+        let actor = WorldActor {
+            cls: w.lit(cls),
+            class: *class,
+            seq: 900,
+            dead: false,
+            owner: f,
+            owner_id: w.fighter(f).id,
+            charge: None,
+            elem: None,
+            lifetime_pause: None,
+            destroy_fx_blocked: None,
+            destroy_spawn_blocked: None,
+            size_scale: None,
+            plat: None,
+            dodge: None,
+            doom: None,
+            mobility: None,
+            stationary_count: None,
+            state: state(),
+        };
+        w.actors.actors.insert(actor);
+        w
+    };
+    let step = |fx: &mut Fx, w: &World| {
+        let mut poser = ViewPoser::new(&store, w).expect("the views");
+        let (mut fighters, mut actors) = (Vec::<FighterPose>::new(), Vec::new());
+        poser.place(w);
+        poser.present(w, 1.0, &mut fighters, &mut actors);
+        fx.step(w, &fighters, &[]).expect("the step");
+        let mut out = live_systems(fx);
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    };
+    let (first, second) = (with(&variants[0]), with(&variants[1]));
+    let mut fx = Fx::new(&store, 1).expect("the player");
+    let old = step(&mut fx, &first);
+    let new = step(&mut Fx::new(&store, 1).expect("the player"), &second);
+    assert!(!old.is_empty() && !new.is_empty(), "{character}: the actors draw something: {old:?} {new:?}");
+    assert_ne!(old, new, "{character}: the two do not look the same");
+    let after = step(&mut fx, &second);
+    assert_eq!(after, new, "{character}");
+}
+
+#[test]
+fn a_reused_number_ends_marvins_actor_effects() {
+    use mvs_sim::actors::classes::WorldActorClass as C;
+    use mvs_sim::chars::marvin::{ray, ufo};
+    a_reused_number_ends_the_actor_effects(
+        "marvin",
+        [
+            (0, ufo::ROCKET_EXPLOSION, C::C018RocketExplosion, || {
+                WorldActorState::RocketExplosion(ufo::RocketExplosion::default())
+            }),
+            (1, ray::RAY, C::C018DisintegrationRay, || WorldActorState::Ray(ray::Ray::default())),
+        ],
+    );
+    // the same class by the other player: the team tint is its own
+    a_reused_number_ends_the_actor_effects(
+        "marvin",
+        [
+            (0, ray::RAY, C::C018DisintegrationRay, || WorldActorState::Ray(ray::Ray::default())),
+            (1, ray::RAY, C::C018DisintegrationRay, || WorldActorState::Ray(ray::Ray::default())),
+        ],
+    );
+}
+
+#[test]
+fn a_reused_number_ends_garnets_actor_effects() {
+    use mvs_sim::actors::classes::WorldActorClass as C;
+    use mvs_sim::chars::garnet::zone;
+    let zone = |owner| {
+        (
+            owner,
+            zone::ELECTRIC_ZONE,
+            C::GarnetElectricZone,
+            (|| WorldActorState::ElectricZone(zone::ElectricZone::default())) as fn() -> WorldActorState,
+        )
+    };
+    a_reused_number_ends_the_actor_effects("garnet", [zone(0), zone(1)]);
+}
+
+#[test]
+fn a_reused_number_ends_finns_actor_effects() {
+    use mvs_sim::actors::classes::WorldActorClass as C;
+    use mvs_sim::chars::finn::high_five::{self, HighFiveShockwave};
+    let wave = |owner| {
+        (
+            owner,
+            "Finn_HighFive_Shockwave_C",
+            C::FinnHighFiveShockwave,
+            (|| WorldActorState::HighFiveShockwave(HighFiveShockwave::default())) as fn() -> WorldActorState,
+        )
+    };
+    let _ = high_five::hit;
+    a_reused_number_ends_the_actor_effects("finn", [wave(0), wave(1)]);
 }

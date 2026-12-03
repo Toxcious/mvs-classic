@@ -129,11 +129,14 @@ struct FlagFx {
     shown: bool,
 }
 
+/// The class and owner a world actor's effects were made for (a rollback hands a seq out again).
+type Made = (mvs_sim::names::Name, mvs_sim::fighter::FighterId);
+
 /// What Marvin the Martian's effects keep between steps.
 #[derive(Debug, Default)]
 pub(crate) struct Marvin {
-    /// By World actor seq.
-    actors: IndexMap<i32, ActorFx>,
+    /// By World actor seq, with the class and owner it was made for (a rollback hands a seq out again).
+    actors: IndexMap<i32, (Made, ActorFx)>,
     /// By fighter index: the mark's buff seen at the last step, its system.
     marks: Vec<(bool, Option<SystemId>)>,
     /// By flag projectile seq.
@@ -285,19 +288,30 @@ impl Marvin {
 
     /// `marvinActors.place`: each live actor's view made at its first sight and placed; the gone ones' killed.
     fn place_actors(&mut self, fx: &mut Fx, w: &World) {
-        let mut seen = HashSet::new();
-        for (id, x) in w.actors.actors.iter() {
+        let live = |x: &WorldActor| {
             let cls = w.names.str(x.cls);
-            if x.dead || !(UFOS.contains(&cls) || EXPLOSIONS.contains(&cls) || RAYS.contains(&cls)) {
+            !x.dead && (UFOS.contains(&cls) || EXPLOSIONS.contains(&cls) || RAYS.contains(&cls))
+        };
+        // (the entries of other actors end before any is made)
+        let seen: Vec<(i32, _)> =
+            w.actors.actors.iter().filter(|(_, x)| live(x)).map(|(_, x)| (x.seq, (x.cls, x.owner))).collect();
+        let gone: Vec<i32> =
+            self.actors.iter().filter(|(s, (m, _))| !seen.contains(&(**s, *m))).map(|(s, _)| *s).collect();
+        for s in gone {
+            if let Some((_, v)) = self.actors.shift_remove(&s) {
+                v.kill(fx);
+            }
+        }
+        for (id, x) in w.actors.actors.iter() {
+            if !live(x) {
                 continue;
             }
-            seen.insert(x.seq);
             if !self.actors.contains_key(&x.seq) {
                 let v = self.make(fx, w, id, x);
-                self.actors.insert(x.seq, v);
+                self.actors.insert(x.seq, ((x.cls, x.owner), v));
             }
             let k = x.size_scale.unwrap_or(1.0);
-            match (&x.state, self.actors.get_mut(&x.seq)) {
+            match (&x.state, self.actors.get_mut(&x.seq).map(|e| &mut e.1)) {
                 (WorldActorState::Ufo(u), Some(ActorFx::Ufo(v))) => v.place(fx, w, id, x, u, f64::from(k)),
                 (WorldActorState::RocketExplosion(e), Some(ActorFx::One(Some(h), rot))) => {
                     fx.player.attach(*h, &att([0.0, f64::from(-e.x), f64::from(e.y)], rot, Some([f64::from(k); 3])));
@@ -310,12 +324,6 @@ impl Marvin {
                     ray_points(fx, *h, f64::from(r.end_x), f64::from(r.end_y));
                 }
                 _ => {}
-            }
-        }
-        let gone: Vec<i32> = self.actors.keys().copied().filter(|s| !seen.contains(s)).collect();
-        for s in gone {
-            if let Some(v) = self.actors.shift_remove(&s) {
-                v.kill(fx);
             }
         }
     }
@@ -353,7 +361,7 @@ impl Marvin {
     }
 
     fn clear(&mut self, fx: &mut Fx, kill: bool) {
-        for (_, v) in self.actors.drain(..) {
+        for (_, (_, v)) in self.actors.drain(..) {
             if kill {
                 v.kill(fx);
             }

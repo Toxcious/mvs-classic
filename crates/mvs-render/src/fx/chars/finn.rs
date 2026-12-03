@@ -59,11 +59,15 @@ pub(crate) const DECAL_MAT: &str = "ShaggyGroundDecal_MAT";
 const SHOCK_X: [f64; 4] = [0.0, 8.0, 120.0, 267.0];
 const SHOCK_SY: [f64; 4] = [0.0, 0.4, 0.8, 1.4];
 
+/// The class and owner a world actor's effects were made for (a rollback hands a seq out again).
+type Made = (mvs_sim::names::Name, mvs_sim::fighter::FighterId);
+
 /// What Finn's effects keep between steps.
 #[derive(Debug, Default)]
 pub(crate) struct Finn {
-    /// The actors' components by actor seq: its system and its scale at a root scale of 1.
-    actors: IndexMap<i32, (Option<SystemId>, V3)>,
+    /// The actors' components by actor seq: the class and owner it was made for (a rollback hands a seq out again),
+    /// its system and its scale at a root scale of 1.
+    actors: IndexMap<i32, (Made, Option<SystemId>, V3)>,
     /// The gems' sparkles by item seq.
     sparkles: IndexMap<i32, Option<SystemId>>,
     /// By fighter id: the `trail_at` last taken (a new one spawns the trail).
@@ -133,7 +137,7 @@ impl Finn {
         let hs: Vec<SystemId> = self
             .actors
             .drain(..)
-            .filter_map(|(_, (h, _))| h)
+            .filter_map(|(_, (_, h, _))| h)
             .chain(self.sparkles.drain(..).filter_map(|(_, h)| h))
             .collect();
         for h in hs {
@@ -145,18 +149,31 @@ impl Finn {
 impl CharFxHooks for Finn {
     fn actors(&mut self, fx: &mut Fx, w: &World) {
         // the shockwave's and the blast's particle systems
-        let mut seen = Vec::new();
+        let particle = |w: &World, a: &mvs_sim::actors::world_actor::WorldActor| match (w.names.str(a.cls), &a.state) {
+            (HIGH_FIVE_SHOCKWAVE, WorldActorState::HighFiveShockwave(_)) => Some("PS_Finn_SPN_HighFive"),
+            (GEM_BOOST_BLAST, WorldActorState::GemBoostBlast(_)) => Some("ParticleSystem"),
+            _ => None,
+        };
+        // (the entries of other actors end before any is made)
+        let seen: Vec<(i32, _)> = w
+            .actors
+            .actors
+            .iter()
+            .filter(|(_, a)| !a.dead && particle(w, a).is_some())
+            .map(|(_, a)| (a.seq, (a.cls, a.owner)))
+            .collect();
+        let gone: Vec<i32> =
+            self.actors.iter().filter(|(k, (m, ..))| !seen.contains(&(**k, *m))).map(|(k, _)| *k).collect();
+        for k in gone {
+            if let Some((_, Some(h), _)) = self.actors.shift_remove(&k) {
+                fx.player.kill(h);
+            }
+        }
         for (id, a) in w.actors.actors.iter() {
-            let cls = w.names.str(a.cls);
-            let name = match (cls, &a.state) {
-                (HIGH_FIVE_SHOCKWAVE, WorldActorState::HighFiveShockwave(_)) => "PS_Finn_SPN_HighFive",
-                (GEM_BOOST_BLAST, WorldActorState::GemBoostBlast(_)) => "ParticleSystem",
-                _ => continue,
-            };
+            let Some(name) = particle(w, a) else { continue };
             if a.dead {
                 continue;
             }
-            seen.push(a.seq);
             let Some((x, y, _)) = mvs_sim::actors::world_actor::actor_place(w, ActorRef::Actor(id)) else { continue };
             if !self.actors.contains_key(&a.seq) {
                 let made = (|| {
@@ -175,19 +192,13 @@ impl CharFxHooks for Finn {
                     Some((fx.player.spawn_attached(template, &at, 1.0, &[("Team", team)]), base))
                 })();
                 let (h, base) = made.unwrap_or((None, [1.0; 3]));
-                self.actors.insert(a.seq, (h, base));
+                self.actors.insert(a.seq, ((a.cls, a.owner), h, base));
             }
-            let Some(&(Some(h), base)) = self.actors.get(&a.seq) else { continue };
+            let Some(&(_, Some(h), base)) = self.actors.get(&a.seq) else { continue };
             let rot = actor_rot(w, a.cls, id, name);
             let k = a.size_scale.unwrap_or(1.0);
             let scale: V3 = std::array::from_fn(|i| base[i] * f64::from(k));
             fx.player.attach(h, &att([0.0, f64::from(-x), f64::from(y)], &rot, Some(scale)));
-        }
-        let gone: Vec<i32> = self.actors.keys().copied().filter(|k| !seen.contains(k)).collect();
-        for k in gone {
-            if let Some((Some(h), _)) = self.actors.shift_remove(&k) {
-                fx.player.kill(h);
-            }
         }
         self.place_gems(fx, w);
         self.place_shocks(fx, w);
