@@ -1034,7 +1034,7 @@ const G_SPEC_INVITE: u32 = 21;
 const G_SPEC_KICK: u32 = 22;
 const G_SPEC_PROMOTE: u32 = 23;
 const G_MAPS_CANCELED: u32 = 24;
-/// (the port's own) The GAME NAME button, and the name box's answer.
+/// (the port's own) The name pencil beside the title, and the name box's answer.
 const G_GAME_NAME: u32 = 25;
 const G_NAME_ENTERED: u32 = 26;
 /// The Game target's keys of the two switch buttons' labels (spec 55 section 5).
@@ -1065,6 +1065,8 @@ const R_SHOW_CODE: u32 = 4;
 const CODE_ICON: &str = "ui_icons_hyperlink";
 const SETTINGS_ICON: &str = "ui_icons_settings";
 const NAME_ICON: &str = "ui_icons_edit";
+/// (the port's own) The name pencil's square side (profile.rs's rename button's).
+const NAME_SIZE: f64 = 64.0;
 const NAME_MODAL: &str = "lobbyName";
 /// (the port's own) A game's name of up to this many characters shows at the title's own size; a longer one shrinks.
 const TITLE_FULL: usize = 15;
@@ -1378,15 +1380,37 @@ impl CustomGame {
         ));
     }
 
-    /// (the port's own) The leader's GAME NAME button: a button of the top row left of the settings button, shown
-    /// to the leader of an online lobby.
+    /// (the port's own) The leader's pencil after the header's title (profile.rs's rename button's make), shown to
+    /// the leader of an online lobby: the top row keeps its room only for the code, however long a relay's code is.
     fn add_name_button(&mut self, cx: &mut Cx<'_>) {
-        self.name_button =
-            Some(self.top_button(cx, "LobbyNameButton", custom_text::GAME_NAME, NAME_ICON, 2, TOP_GAP, G_GAME_NAME));
+        let w = MenuView::create(cx, "UI_ButtonSecondary");
+        let header = find(cx, "WBP_MenuHeader");
+        let row = cx.view.tree().find_in(header, "CollectionHomeHeader");
+        let t = cx.view.tree_mut();
+        t.set_prop(w, "buttonLabel", json!({ "CultureInvariantString": "" }));
+        t.set_prop(w, "Tooltip", json!({ "CultureInvariantString": custom_text::GAME_NAME }));
+        t.set_prop(w, "icon", json!(NAME_ICON));
+        t.set_prop(w, "IconSizeW", json!(40));
+        t.set_prop(w, "IconSizeH", json!(40));
+        t.set_prop(w, "OverrideSize", json!({ "X": NAME_SIZE, "Y": NAME_SIZE }));
+        t.set_prop(w, "LabelPadding", json!({ "Left": 0, "Top": 0, "Right": 0, "Bottom": 0 }));
+        {
+            let x = wd(cx, w);
+            x.name = "LobbyNameButton".to_string();
+            x.h_align = HAlign::Left;
+            x.v_align = VAlign::Center;
+            x.fill = 0.0;
+            x.pad = Margin { l: TOP_GAP, ..Margin::default() };
+            x.vis = Vis::Collapsed;
+        }
+        MenuView::add_child(cx, row, w, None);
+        let h = Handler { owner: cx.w, id: G_GAME_NAME };
+        cx.visit::<ButtonSecondary, _>(w, |b, _| b.on_click.add(h));
+        self.name_button = Some(w);
     }
 
     /// (the port's own) The header's title is the game's name while it has one (every member sees it), else the page's
-    /// own title; the GAME NAME button is the leader's alone.
+    /// own title; the name pencil after it is the leader's alone.
     fn show_title(&mut self, cx: &mut Cx<'_>) {
         // (the header is touched only when the game's name changes: `title_shown` is the name last drawn)
         if self.title_shown.as_deref() != Some(self.lobby().rules().name.as_str()) {
