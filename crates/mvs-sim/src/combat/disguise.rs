@@ -17,9 +17,15 @@
 //!
 //! Unverified: the second mesh is ticked right behind the pawn's Mesh (`fighter::tick` mesh tick); the order of the
 //! two is the level's tick set order, which only a live read gives.
-//! Deviation: the copy's anim instance is its montage alone. The victim's AnimBP on the second mesh (locomotion under
-//! the montage's blends, slot mixes, layers, the hit rotation) gives its shapes no pose here: outside a montage the
-//! mesh is at scale zero, and inside one the montage's slot track is taken at full weight.
+//! The copy's anim instance runs the victim's AnimBP (Buff_Disguise @23231 SetAnimClass(DisguiseAnimClass), @1994: the
+//! victim Mesh's anim class), its pawn owner the wearer. For a victim whose AnimBP's slot graph reads the wearer
+//! (CharHooks.copy_slot_input: Finn_AnimBP's GroundMovingSlot / GroundStillSlot / AirAttack on IsFalling and Moving),
+//! the graph runs here on the wearer's inputs ([`copy_graph`]): the copy's pose is its parts' mix.
+//! Deviation: for any other victim the copy is its montage alone: the montage's slot track (`MontageState::pose`'s
+//! choice) at full weight. And for every victim, the AnimBP's locomotion under the montage, its layers and the hit
+//! rotation give the shapes no pose here: outside a montage the mesh is at scale zero.
+//! Unverified: the locomotion part of a copy's slot graph (a slot the montage has no track in) is taken as the
+//! victim's idle at time 0, as the drawn copy's outside a montage.
 
 use crate::Real;
 use crate::actors::ActorRef;
@@ -42,7 +48,10 @@ use crate::fighter::anim::notify_sink::{begin_of, end_of, instant_of};
 use crate::fighter::anim::taunts::taunt_info_montage;
 use crate::fighter::anim::update::nm;
 use crate::fighter::anim::visibility::{add_invisibility, invisibility_count, remove_invisibility};
-use crate::fighter::anim::{MontageSlot, MontageState, OpenPose, slot_jump_to_section};
+use crate::fighter::anim::{
+    MontageSlot, MontageState, OpenPose, SlotMix, SlotPose, foreign_graph_new, foreign_graph_poses, foreign_graph_step,
+    slot_jump_to_section,
+};
 use crate::fighter::common::{buff_def, char_data, knock_back_shapes, latent_frames, warn_text};
 use crate::fighter::control::{
     AbilityOver, ability_row, data_name_in, emit, override_ability, reset_ability, trigger_ability,
@@ -244,6 +253,11 @@ fn init_disguise(w: &mut World, f: FighterId, b: BuffRef, from: FighterId) {
         sub_hidden,
         hurt_off: Default::default(),
         aim: 0.0,
+        // the second mesh's new anim instance of the victim's AnimBP
+        mix: match w.fighter(from).hooks.char.copy_slot_input {
+            Some(_) => foreign_graph_new(w, w.fighter(from).ch),
+            None => SlotMix::default(),
+        },
     };
     // The Cooldowns row of the victim (U@7978-8809): nine values written into the owner's Abilities[0] in place,
     // then OverrideAbility(Abilities[0], 0).
@@ -351,10 +365,87 @@ fn with_copy<R>(w: &mut World, f: FighterId, uid: u32, body: impl FnOnce(&mut Co
     Some(running(w, f, uid, |w| body(&mut CopyHost { w, f, key, m, spare: MontageState::new(key, false) })))
 }
 
-/// The pose of the copy (`cp.m.pose()`): its current anim and time.
+/// The pose of the copy (`cp.m.pose()`): its current anim and time; with the victim's slot graph, its heaviest part
+/// ([`copy_poses`]).
 fn copy_pose(w: &World, f: FighterId) -> Option<(Name, Real)> {
     let uid = copy_uid(w, f)?;
+    if dis(w, f).and_then(|d| copy_graph(w, d)).is_some() {
+        let mut v = Vec::new();
+        copy_poses(w, f, &mut v);
+        return v.first().map(|p| (p.anim, p.time));
+    }
     crate::fighter::anim::update::inst_pose(&w.data, w, f, uid, None)
+}
+
+/// A slot graph input hook (`CharHooks::copy_slot_input`).
+type SlotInput = fn(&World, FighterId, Name) -> Real;
+
+/// The victim's AnimBP slot graph on the second mesh: its character and its inputs read from the wearer
+/// (CharHooks.copy_slot_input); `None` for a victim whose AnimBP reads no other pawn.
+fn copy_graph(w: &World, d: &Disguise) -> Option<(Name, SlotInput)> {
+    let v = w.fighter(d.from);
+    Some((v.ch, v.hooks.char.copy_slot_input?))
+}
+
+/// `copyPoses`: the copy's pose through the victim's slot graph on the wearer's inputs: the heaviest part first,
+/// then the others in the graph's order with the running weights of pose = lerp(pose, mix, w) (as `graph_slots` mixes
+/// a fighter's: `SlotMix`); a locomotion part is the victim's idle at time 0 (the head's Unverified). False (and
+/// `out` empty) without a copy or without the victim's graph (the copy is then `MontageState::pose`'s one track).
+pub fn copy_poses(w: &World, f: FighterId, out: &mut Vec<SlotPose>) -> bool {
+    out.clear();
+    let Some(d) = dis(w, f) else { return false };
+    let Some((ch, input)) = copy_graph(w, d) else { return false };
+    let Some(uid) = d.copy.as_ref().map(|c| c.m.montage.uid) else { return false };
+    let (Some(m), Some(st)) = (instance_data(&w.data, w, f, uid), state_ref(w, f, uid)) else { return false };
+    foreign_graph_poses(w, f, ch, input, &d.mix, Some((m, st)), out);
+    let idle = crate::fighter::anim_set_def(w, d.from).idle.as_deref().map_or(Name::NONE, |s| nm(&w.names, s));
+    for p in out.iter_mut() {
+        if p.anim == Name::NONE {
+            (p.anim, p.time) = (idle, 0.0);
+        }
+    }
+    heaviest_first(out);
+    true
+}
+
+/// The heaviest pose (the first of equal ones) to the front at its own weight, the others after it in order with the
+/// running weights `w / (the weights up to it)` (`fighter::anim` mix_out's order).
+fn heaviest_first(poses: &mut Vec<SlotPose>) {
+    if poses.is_empty() {
+        return;
+    }
+    let mut first = 0;
+    for i in 1..poses.len() {
+        if poses[i].w > poses[first].w {
+            first = i;
+        }
+    }
+    let head = poses.remove(first);
+    let mut sum = head.w;
+    for p in poses.iter_mut() {
+        sum += p.w;
+        p.w /= sum;
+    }
+    poses.insert(0, head);
+}
+
+/// `copyGraphTick`: the update of the victim's slot graph on the second mesh (every update of its anim instance,
+/// a copy playing or not), after the copy's advance, by the mesh's delta (dilated under a hit pause).
+// Deviation: as for a pawn's own AnimBP (`chars/finn` pawn.rs), the port does not update the mesh of a dead pawn.
+fn copy_graph_tick(w: &mut World, f: FighterId, mode: FrameMode) {
+    if mode == FrameMode::Dead {
+        return;
+    }
+    let Some((ch, input)) = dis(w, f).and_then(|d| copy_graph(w, d)) else { return };
+    let dil = if mode == FrameMode::Paused { consts::HITPAUSE_DILATION } else { 1.0 };
+    let data = w.data.clone();
+    let play = copy_of(w, f).filter(|c| !c.stopped).map(|c| c.m.montage.uid).and_then(|u| {
+        let m = instance_data(&data, w, f, u)?;
+        Some((m, state_ref(w, f, u)?.weight(m)))
+    });
+    let mut mix = std::mem::take(&mut dis_mut(w, f).expect("a disguise").mix);
+    foreign_graph_step(w, f, ch, input, &mut mix, play, dil);
+    dis_mut(w, f).expect("a disguise").mix = mix;
 }
 
 /// `setPrev`.
@@ -616,7 +707,10 @@ pub fn stop_copy_montage(w: &mut World, f: FighterId) {
 /// `copyTick`: the second mesh's anim instance update, behind the owner's Mesh in the
 /// fighter's mesh tick.
 pub fn copy_tick(w: &mut World, f: FighterId, mode: FrameMode) {
-    let Some(cp) = copy_of(w, f) else { return };
+    let Some(cp) = copy_of(w, f) else {
+        copy_graph_tick(w, f, mode);
+        return;
+    };
     let (uid, stopped, neutral) = (cp.m.montage.uid, cp.stopped, cp.neutral.unwrap_or(false));
     if stopped {
         // the dispatch behind the stop ends its queued states (under a hit pause too); its Terminate the others
@@ -631,6 +725,7 @@ pub fn copy_tick(w: &mut World, f: FighterId, mode: FrameMode) {
         if late {
             proxy_event(w, f, neutral, true);
         }
+        copy_graph_tick(w, f, mode);
         return;
     }
     if mode == FrameMode::Dead {
@@ -642,7 +737,7 @@ pub fn copy_tick(w: &mut World, f: FighterId, mode: FrameMode) {
     set_prev(w, f);
     let prev = copy_of(w, f).and_then(|c| c.prev);
     let traces = w.fighter(f).frame.surface_traces.len();
-    let (alive, now) = with_copy(w, f, uid, |h| {
+    let (alive, mut now) = with_copy(w, f, uid, |h| {
         let alive = h.advance(consts::DT * dil, false, dil != 1.0);
         let m = h.m;
         let now = h
@@ -652,6 +747,11 @@ pub fn copy_tick(w: &mut World, f: FighterId, mode: FrameMode) {
         (alive, now)
     })
     .expect("the copy's montage in its victim's data");
+    // the victim's slot graph after the montage's advance, before the pose is read
+    copy_graph_tick(w, f, mode);
+    if copy_uid(w, f) == Some(uid) && dis(w, f).and_then(|d| copy_graph(w, d)).is_some() {
+        now = copy_pose(w, f);
+    }
     flush_copy_traces(w, f, prev, now, traces);
     // ended or stopped by one of its own handlers
     if copy_uid(w, f) != Some(uid) || copy_of(w, f).is_some_and(|c| c.stopped) {
@@ -757,8 +857,15 @@ fn clone_pose(w: &World, f: FighterId, at: Option<(Name, Real)>, any_scale: bool
     if !d.scaled && !any_scale {
         return None;
     }
+    // with the victim's slot graph, the other parts of the mix (a kept pose is its heaviest part alone, as a
+    // fighter's own Hitframe keeps)
+    let mut mix = Vec::new();
     let (anim, time) = match at {
         Some(p) => p,
+        None if copy_graph(w, d).is_some() => {
+            copy_poses(w, f, &mut mix);
+            mix.first().map(|p| (p.anim, p.time))?
+        }
         None => copy_pose(w, f)?,
     };
     let ch = w.fighter(d.from).ch;
@@ -768,6 +875,20 @@ fn clone_pose(w: &World, f: FighterId, at: Option<(Name, Real)>, any_scale: bool
     if !sample_of(w, ch, w.names.str(anim), time, &mut out) {
         put_pose(w, out);
         return None;
+    }
+    if mix.len() > 1 {
+        let mut buf = take_pose(w);
+        buf.resize(stride, 0.0);
+        for p in &mix[1..] {
+            if !sample_of(w, ch, w.names.str(p.anim), p.time, &mut buf) {
+                continue;
+            }
+            for (v, &b) in out.iter_mut().zip(&buf) {
+                let s = crate::real(*v);
+                *v = s + (crate::real(b) - s) * p.w;
+            }
+        }
+        put_pose(w, buf);
     }
     let k = w.fighter(f).body.size_scale;
     if k != 1.0 {

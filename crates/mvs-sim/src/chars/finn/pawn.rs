@@ -132,6 +132,9 @@ pub fn reset_high_five(w: &mut World, f: FighterId) {
 /// hit_anything and match_reset composed in mod.rs).
 pub fn hooks(h: &mut CharHooks) {
     h.slot_input = Some(slot_input);
+    // Finn_AnimBP's Fighter is TryGetPawnOwner cast to BP_FighterCharacter (@5518-5617), whose CharacterMovement the
+    // two inputs read: a Disguise's copy of Finn takes them from the wearer
+    h.copy_slot_input = Some(slot_input);
     h.slot_mix = Some(slot_mix);
     h.slot_mix_mut = Some(slot_mix_mut);
     h.death = Some(death);

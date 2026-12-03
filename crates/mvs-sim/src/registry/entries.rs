@@ -69,6 +69,10 @@ pub struct ActorEntry {
     /// `parents`: the classes Comp_Spawner's FilterArray finds it as.
     pub parents: &'static [&'static str],
     pub foreign_owner: bool,
+    /// `foreignAttach`: a spawn of a Disguise's copied montage with AttachToActor goes through (with
+    /// `foreign_owner`): nothing of the class reads the place it is attached at, which for a copy is the owner's own
+    /// mesh, not the second one (`world::spawning` serve_spawn).
+    pub foreign_attach: bool,
     pub ownerless: bool,
     pub keep_at_lab_reset: bool,
     pub spawned_meet_bodies: bool,
@@ -93,6 +97,7 @@ impl ActorEntry {
             class,
             parents: &[],
             foreign_owner: false,
+            foreign_attach: false,
             ownerless: false,
             keep_at_lab_reset: false,
             spawned_meet_bodies: false,
@@ -268,6 +273,9 @@ pub struct WorldActorHooks {
     pub on_hit_anything: Option<fn(&mut World, ActorId, ActorRef)>,
     pub owner_signal: Option<fn(&mut World, ActorId, FighterId, OwnerSignal, bool)>,
     pub fighter_signal: Option<fn(&mut World, ActorId, FighterId, FighterSignal, bool, Real, Name, Option<FighterId>)>,
+    /// `ownerHitEnemy`: a bind of the class's BeginPlay to its owner's Comp_Pawn_HitBoxHandler HitEnemyPlayer
+    /// (the actor, the owner, the fighter hit), called while the actor lives (`fighter::owner_hit_enemy`).
+    pub owner_hit_enemy: Option<fn(&mut World, ActorId, FighterId, FighterId)>,
 }
 
 /// `ProjectileKind`.

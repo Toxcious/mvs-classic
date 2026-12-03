@@ -1461,6 +1461,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
             class: ActorClass::Item(ItemClass::ItemSandwich),
             parents: &[],
             foreign_owner: false,
+            foreign_attach: false,
             ownerless: false,
             keep_at_lab_reset: false,
             spawned_meet_bodies: false,

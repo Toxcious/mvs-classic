@@ -344,6 +344,7 @@ fn plain_projectile(e: &ActorEntry) -> bool {
     // Unverified: the `reflect` part's hooks are taken as unset (ReflectHooks is not compared).
     empty
         && !e.foreign_owner
+        && !e.foreign_attach
         && !e.ownerless
         && !e.keep_at_lab_reset
         && !e.spawned_meet_bodies
@@ -409,11 +410,13 @@ fn serve_spawn(w: &mut World, f: FighterId, r: &SpawnRequest) {
     // @620) for any class. The port's own: a class's code is written against its own pawn as the owner, so it
     // spawns only where that code was read against another one: the entry's `foreign_owner` mark, or a
     // ParentProjectilePhysics child with no graph of its own (an empty projectile entry). Every other class and an
-    // attached actor (the attach is to the owner's own mesh: not read for the second one) are refused, by name.
+    // attached actor (the attach is to the owner's own mesh: not read for the second one) are refused, by name,
+    // but for an attached class whose place nothing reads (the entry's `foreign_attach` mark).
     // `r.copy` is the other thing: the socket was read on the second mesh (Comp_Spawner @651-720).
     if ap.is_some() && r.foreign != Foreign::None {
         let plain = ent.is_some_and(plain_projectile);
-        if !(ent.is_some_and(|e| e.foreign_owner) || plain) || truthy(&np, "AttachToActor") {
+        let attach_refused = truthy(&np, "AttachToActor") && !ent.is_some_and(|e| e.foreign_attach);
+        if !(ent.is_some_and(|e| e.foreign_owner) || plain) || attach_refused {
             let what =
                 if r.foreign == Foreign::Burp { "burp of an eaten actor" } else { "spawn from a disguise montage" };
             let msg = format!("{what} refused ({})", w.names.str(r.cls));

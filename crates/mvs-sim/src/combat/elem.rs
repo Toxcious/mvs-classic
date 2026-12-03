@@ -2323,6 +2323,7 @@ pub fn register(r: &mut crate::registry::Registry) -> Result<(), crate::registry
             class: crate::actors::ActorClass::Item(crate::actors::ItemClass::IceBlockItem),
             parents: &[],
             foreign_owner: false,
+            foreign_attach: false,
             ownerless: true,
             keep_at_lab_reset: false,
             spawned_meet_bodies: false,

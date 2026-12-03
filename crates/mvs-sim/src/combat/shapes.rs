@@ -4,6 +4,7 @@
 use crate::Real;
 use crate::State;
 use crate::events::NotifyRef;
+use crate::fighter::anim::SlotMix;
 use crate::fighter::{FighterId, MontageState};
 use crate::names::Name;
 use indexmap::IndexSet;
@@ -49,6 +50,9 @@ pub struct Disguise {
     pub sub_hidden: IndexSet<Name>,
     pub hurt_off: IndexSet<i32>,
     pub aim: Real,
+    /// The victim's AnimBP slot graph state on the second mesh (its timed lists and players; `combat::disguise`
+    /// copy_graph), for a victim with CharHooks.copy_slot_input.
+    pub mix: SlotMix,
 }
 
 /// `Polymorph`.

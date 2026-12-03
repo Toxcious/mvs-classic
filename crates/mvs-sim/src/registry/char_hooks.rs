@@ -114,6 +114,11 @@ pub struct CharHooks {
     pub slot_mix_mut: Option<fn(&mut World, FighterId) -> Option<&mut SlotMix>>,
     pub slot_input: Option<fn(&World, FighterId, Name) -> Real>,
     pub slot_layer: Option<fn(&World, FighterId, Name) -> Real>,
+    /// `copySlotInput`: the AnimBP's slot graph inputs read from another fighter's pawn, for a Disguise's copy of
+    /// this character (Buff_Disguise @23231 SetAnimClass: the victim's AnimBP on the second mesh, its pawn owner the
+    /// wearer). Set for an AnimBP whose inputs reach the wearer (they cast the pawn to BP_FighterCharacter); `None`:
+    /// the copy is posed from one montage slot (`combat::disguise`).
+    pub copy_slot_input: Option<fn(&World, FighterId, Name) -> Real>,
     pub pose_updated: Option<fn(&mut World, FighterId)>,
     pub nav_pose: Option<fn(&mvs_data::fighter::Montage) -> bool>,
     pub layer_held: Option<fn(&World, FighterId) -> bool>,

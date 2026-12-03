@@ -1,6 +1,6 @@
 //! Finn's high five and kick: FinnHighFiveListener and FinnKickListener
 //! ([`FinnListener`]), Finn_HighFive_Shockwave ([`HighFiveShockwave`], a DealerActor),
-//! AnimNotify_FinnHighFive_Hitframe; joined to hitAnything, hitAlly and hitEnemy.
+//! AnimNotify_FinnHighFive_Hitframe; joined to hitAnything and hitAlly.
 //!
 //! The joined hooks: a listener's binds come at its BeginPlay, after Pawn_Finn's own, so the joined hooks run behind
 //! pawn.rs's; each passes the call to the fighter's live listeners (the build's delegate holds only a live
@@ -16,11 +16,15 @@
 //!
 //! FinnKickListener (Finn_F_Attack_Kick_Montage's Spawner, t 0.023 to 0.321, BranchingPoint).
 //! - ReceiveBeginPlay @769: the owner a BP_FighterCharacter -> its Comp_Pawn_HitBoxHandler's HitEnemyPlayer bound to
-//!   LaunchSelf (@968 / @991).
+//!   LaunchSelf (@968 / @991): the kind's `owner_hit_enemy`, the listener's own bind, so any owner's hits reach it
+//!   (Arya's copy of the air neutral: `foreign_owner`; the Spawner's AttachToActor puts it on her own mesh, and
+//!   nothing reads its place: `foreign_attach`).
 //! - LaunchSelf @1037 -> @581 (authority): TriggerAbilityCheck(0) @686 -> LaunchSelfClient @750 -> @1042 -> @294:
 //!   TriggerAbilityActual(0) @365, BPI_IsFacingLeft @514, LaunchCharacter((LaunchDirection.X, IsFacingLeft ? Y : -Y,
-//!   Z), true, true) @242: (0, 1800, 1400) is 1800 forward and 1400 up. Every enemy hit of Finn's own handler while
-//!   it lives goes there (the kick's later hits find the ability on cooldown).
+//!   Z), true, true) @242: (0, 1800, 1400) is 1800 forward and 1400 up. Every enemy hit of its owner's handler while
+//!   it lives goes there (the kick's later hits find the ability on cooldown). Every read is of the owner through
+//!   BP_FighterCharacter / BPI_BaseFighter casts and its Comp_Pawn_AbilityManager (slot 0: a Disguise's wearer holds
+//!   the victim's Cooldowns row there).
 //!
 //! FinnHighFiveListener (the high fives' Spawners: HighFive_Montage t 0.213, HighFive_Ground t 0.192,
 //! HighFive_Ground_Run t 0.250, HighFive_Air t 0.250; Queued, attached, DestroyAllActorsOnNotifyEnd).
@@ -224,15 +228,13 @@ fn listener_spawn(_w: &mut World, _f: FighterId, _r: &SpawnRequest) -> (WorldAct
     (WorldActorState::FinnListener(FinnListener::default()), false)
 }
 
-/// The kick's LaunchSelf on every enemy hit of Finn's own handler while a kick listener lives.
-fn kick_hit_enemy(w: &mut World, f: FighterId, _vic: FighterId) {
-    for l in live(w, f, name!("FinnKickListener_C")) {
-        if !trigger_ability_check(w, f, 0) {
-            continue;
-        }
-        trigger_ability(w, f, 0);
-        launch_self(w, f, l);
+/// The kick listener's LaunchSelf @1037 on an enemy hit of its owner's handler (the bind @968 / @991).
+fn kick_hit_enemy(w: &mut World, l: ActorId, f: FighterId, _vic: FighterId) {
+    if !trigger_ability_check(w, f, 0) {
+        return;
     }
+    trigger_ability(w, f, 0);
+    launch_self(w, f, l);
 }
 
 /// high_five.rs's part of the joined hitAnything (after pawn.rs's): Hit @4278 -> @2759 for a fighter of another team.
@@ -501,27 +503,31 @@ fn high_five_end(w: &mut World, f: FighterId, n: NotifyRef, idx: i32) {
     crate::registry::notifies::hitframe_end(w, f, n, idx);
 }
 
-/// The hooks this file joins in Finn's CharHooks (`hit_ally`, `hit_enemy`); `hit_anything` is composed in mod.rs.
+/// The hooks this file joins in Finn's CharHooks (`hit_ally`); `hit_anything` is composed in mod.rs.
 pub fn hooks(h: &mut CharHooks) {
     h.hit_ally = Some(high_five_hit_ally);
-    h.hit_enemy = Some(kick_hit_enemy);
 }
 
 /// This file's registry entries (the two listeners, Finn_HighFive_Shockwave_C, the notify), in registration order.
 pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     // listeners: no shape of their own and nothing drawn
-    let listener = |class: WorldActorClass| {
+    let listener = |class: WorldActorClass, owner_hit_enemy| {
         ActorEntry::new(
             ActorClass::World(class),
             ActorHooks::World(WorldActorHooks {
                 spawn: Some(listener_spawn),
                 size: Some(SizeHooks::default()),
+                owner_hit_enemy,
                 ..WorldActorHooks::default()
             }),
         )
     };
-    r.actors.enter(KICK_LISTENER, listener(WorldActorClass::FinnKickListener))?;
-    r.actors.enter(HIGH_FIVE_LISTENER, listener(WorldActorClass::FinnHighFiveListener))?;
+    // the kick listener: a Disguise's copy of Finn's air neutral spawns it on the wearer (the head's notes)
+    let mut kick = listener(WorldActorClass::FinnKickListener, Some(kick_hit_enemy));
+    kick.foreign_owner = true;
+    kick.foreign_attach = true;
+    r.actors.enter(KICK_LISTENER, kick)?;
+    r.actors.enter(HIGH_FIVE_LISTENER, listener(WorldActorClass::FinnHighFiveListener, None))?;
     r.actors.enter(
         HIGH_FIVE_SHOCKWAVE,
         ActorEntry::new(

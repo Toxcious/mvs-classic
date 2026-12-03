@@ -709,6 +709,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
             // @7800, @8978, @9453), and Reflected @8239 names Pawn_Arya; `return_z` finds no 'Batarang Return'
             // on her, so her batarang does not home back, as in the build
             foreign_owner: true,
+            foreign_attach: false,
             ownerless: false,
             keep_at_lab_reset: false,
             spawned_meet_bodies: false,

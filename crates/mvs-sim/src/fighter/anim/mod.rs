@@ -600,8 +600,9 @@ pub use machines::{
 };
 pub use sequences::{seq_base, seq_fade_start, seq_fire, seq_frame_start, seq_notify_tick, seq_reset, seq_states_tick};
 pub use slot_mix::{
-    blend_slots, fade_weight, graph_player_time_from_end, graph_relevant_anim_time_remaining, graph_slots, mix_slots,
-    set_sub_mesh, slot_graph_tick, slot_source_share, submesh_notify,
+    blend_slots, fade_weight, foreign_graph_new, foreign_graph_poses, foreign_graph_step, graph_player_time_from_end,
+    graph_relevant_anim_time_remaining, graph_slots, mix_slots, set_sub_mesh, slot_graph_tick, slot_source_share,
+    submesh_notify,
 };
 pub use update::{
     FALL_RATE, FollowedMove, anim_direction, anim_direction_tick, anim_fast_falling, anim_len_of, anim_set_switched,

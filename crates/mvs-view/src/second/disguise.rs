@@ -13,9 +13,11 @@
 //! sub-mesh map reads the owner's.
 //! Unverified: what the victim's AnimBP shows outside a montage on the owner's pawn is not decoded: the copy is posed
 //! with the victim's idle there.
+//! In a montage the copy is the sim's pose: the victim's slot graph mix on the owner's inputs where the victim has one
+//! (`combat::disguise` copy_poses: Finn's GroundMovingSlot while the owner runs), else the montage's one slot track.
 
 use mvs_sim::World;
-use mvs_sim::combat::disguise::{disguise_mesh_y, disguise_shown};
+use mvs_sim::combat::disguise::{copy_poses, disguise_mesh_y, disguise_shown};
 use mvs_sim::fighter::FighterId;
 use mvs_sim::fighter::anim::montages::instance_data;
 use mvs_sim::names::Name;
@@ -27,7 +29,7 @@ use crate::anim::Clips;
 use crate::frame::SecondKind;
 use crate::pose::{Rec, ViewPoser};
 use crate::skins::{FighterColour, Variant};
-use crate::view::{Loco, PoseRules, ViewKey};
+use crate::view::{Loco, MixArg, PoseRules, ViewKey};
 
 /// The characters whose kit gives the buff (Arya's).
 const WARM: [&str; 1] = [mvs_sim::chars::arya::KEY];
@@ -44,6 +46,9 @@ struct CopyView {
     tags: Vec<Option<String>>,
     idle: Option<usize>,
     posed: bool,
+    /// The sim's slot graph mix of the copy (copy_poses), and its clips. Not state: rewritten each step.
+    poses: Vec<mvs_sim::fighter::anim::SlotPose>,
+    mix: Vec<MixArg>,
 }
 
 /// The Disguise copies of a match.
@@ -152,6 +157,8 @@ fn build(
         tags,
         idle,
         posed: false,
+        poses: Vec::new(),
+        mix: Vec::new(),
     }))
 }
 
@@ -184,10 +191,26 @@ fn tick(v: &mut CopyView, w: &World, f: FighterId, clips: &mut Clips) {
     let halted = c.is_some_and(|m| m.ended && !m.terminated);
     let over = c.is_some_and(|m| m.terminated || m.ended);
     let md = c.and_then(|m| instance_data(&w.data, w, f, m.montage.uid));
-    let mp = match (c, md) {
-        (Some(m), Some(md)) if !over => m.pose(md, None),
+    // (anim, time): the victim's slot graph's heaviest part, the rest in `v.mix`; else the montage's one track
+    v.mix.clear();
+    let graph = !over && copy_poses(w, f, &mut v.poses);
+    let mp: Option<(&str, f64)> = match (c, md) {
+        (Some(_), Some(_)) if graph => v.poses.first().map(|p| (w.names.str(p.anim), f64::from(p.time))),
+        (Some(m), Some(md)) if !over => {
+            m.pose(md, None).map(|(si, gi, t)| (md.slots[si].segments[gi].anim.as_str(), t))
+        }
         _ => None,
     };
+    if graph {
+        for p in v.poses.iter().skip(1) {
+            let a = w.names.str(p.anim);
+            let clip = clips.get(a);
+            if clip.is_none() {
+                warn_once(format!("disguise: clip not loaded: {a} ({})", v.key));
+            }
+            v.mix.push(MixArg { clip, time: f64::from(p.time), w: f64::from(p.w) });
+        }
+    }
     if mp.is_some() || shown || !v.posed {
         if let Some(h) = pose.as_mut() {
             h.set(w, f, view, clips);
@@ -197,8 +220,7 @@ fn tick(v: &mut CopyView, w: &World, f: FighterId, clips: &mut Clips) {
         let loco = Loco { dur: 0.1, hermite: false, key: idle_key };
         let rules = pose.as_deref_mut().map(|p| p as &mut (dyn PoseRules + 'static));
         match (c, md, mp) {
-            (Some(m), Some(md), Some((si, gi, t))) => {
-                let anim = &md.slots[si].segments[gi].anim;
+            (Some(m), Some(md), Some((anim, t))) => {
                 let clip = clips.get(anim);
                 if clip.is_none() {
                     warn_once(format!("disguise: clip not loaded: {anim} ({})", v.key));
@@ -208,7 +230,7 @@ fn tick(v: &mut CopyView, w: &World, f: FighterId, clips: &mut Clips) {
                     view.slot_under(v.idle, 0.0, wt, idle_key);
                 }
                 let name = Some(m.montage.name);
-                view.pose(clips, clip, t, name, md.blend_in, md.blend_out, STEP, false, &loco, None, &[], rules);
+                view.pose(clips, clip, t, name, md.blend_in, md.blend_out, STEP, false, &loco, None, &v.mix, rules);
             }
             _ => {
                 if halted {

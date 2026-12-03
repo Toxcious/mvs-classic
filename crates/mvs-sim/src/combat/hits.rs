@@ -2862,6 +2862,8 @@ pub fn apply_hit_behind_entry(
     if let Some(h) = w.fighter(att).hooks.char.hit_enemy {
         h(w, att, vic);
     }
+    // then the actors that bound it at their BeginPlay (after the pawn's own bind)
+    crate::fighter::owner_hit_enemy(w, att, vic);
     // HitEnemyMulticastDispatch (attacker) and HitDispatchMulticast (victim, knockback path only) refund dodge meter.
     crate::fighter::control::replenish_evade(w, att, C::EVADE_HIT_REFUND);
     if !light {

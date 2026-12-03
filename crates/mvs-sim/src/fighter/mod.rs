@@ -506,6 +506,27 @@ fn signal_bound_of(
     }
 }
 
+/// `ownerHitEnemy`: the HitEnemyPlayer broadcast of `att`'s Comp_Pawn_HitBoxHandler to the live world actors of its
+/// list whose class bound it at its BeginPlay (`WorldActorHooks::owner_hit_enemy`), in the list's order (their
+/// spawn order, the binds' order). The bind is the actor's own: it works for any owner (a Disguise's copy spawns the
+/// victim's class on the wearer).
+pub fn owner_hit_enemy(w: &mut World, att: FighterId, vic: FighterId) {
+    let mut i = 0;
+    while let Some(&a) = w.fighter(att).items.spawned_actors.get(i) {
+        i += 1;
+        let ActorRef::Actor(id) = a else { continue };
+        let Some((dead, cls)) = actor_state(w, a) else { continue };
+        if dead {
+            continue;
+        }
+        if let Some(crate::registry::entries::ActorHooks::World(h)) = actor_entry(w, cls).map(|e| e.hooks)
+            && let Some(h) = h.owner_hit_enemy
+        {
+            h(w, id, att, vic);
+        }
+    }
+}
+
 /// `airSpecialMax`: BaseFighter AirSpecialMax as a graph wrote it, else the class default.
 pub fn air_special_max(w: &World, f: FighterId) -> Real {
     w.fighter(f).air.air_special_max_set.unwrap_or(C::AIR_SPECIAL_MAX)

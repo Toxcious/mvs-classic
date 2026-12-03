@@ -9,7 +9,7 @@ use super::slot_blend::{
 };
 use super::update::{nm, shown_uid, slot_mix_of};
 use super::visibility::sub_mesh_hidden;
-use super::{Fade, SlotBlend, SlotPlayers, SlotPose};
+use super::{Fade, SlotBlend, SlotMix, SlotPlayers, SlotPose};
 use crate::Real;
 use crate::consts;
 use crate::events::NotifyRef;
@@ -165,17 +165,20 @@ fn montage_has_track(m: &Montage, slot: &str) -> bool {
     m.slots.iter().any(|s| s.slot == slot && !s.segments.is_empty() && s.additive != Some(true))
 }
 
-/// `graphIn`: the slot graph walk's view of the fighter's AnimBP.
+/// `graphIn`: the slot graph walk's view of an AnimBP: character `ch`'s (its data, its sequences) on fighter `f`'s
+/// pawn (the inputs `input` and `layer` read).
 struct GraphIn<'w> {
     w: &'w World,
     f: FighterId,
+    ch: Name,
     input: fn(&World, FighterId, Name) -> Real,
+    layer: Option<fn(&World, FighterId, Name) -> Real>,
     nodes: usize,
 }
 
 impl SlotGraphIn for GraphIn<'_> {
     fn who(&self) -> &str {
-        self.w.names.str(self.w.fighter(self.f).ch)
+        self.w.names.str(self.ch)
     }
 
     fn warn(&self, msg: &str) {
@@ -206,26 +209,32 @@ impl SlotGraphIn for GraphIn<'_> {
     }
 
     fn layer(&self, node: &str) -> Option<Real> {
-        let l = self.w.fighter(self.f).hooks.char.slot_layer?;
+        let l = self.layer?;
         Some(l(self.w, self.f, nm(&self.w.names, node)))
     }
 
     fn anim(&self, anim: &str) -> Option<SeqInfo> {
-        graph_seq(self.w, self.f, anim)
+        graph_seq_of(self.w, self.ch, anim)
     }
 }
 
 fn graph_in<'w>(w: &'w World, f: FighterId, input: fn(&World, FighterId, Name) -> Real, g: &SlotGraph) -> GraphIn<'w> {
-    GraphIn { w, f, input, nodes: g.nodes.len() }
+    let fi = w.fighter(f);
+    GraphIn { w, f, ch: fi.ch, input, layer: fi.hooks.char.slot_layer, nodes: g.nodes.len() }
 }
 
 /// `graphSeq`: a SequencePlayer's sequence of the slot graph: its length and RateScale from
 /// the box index; one missing there warns (`None`: the player holds its time), never a made-up length.
 fn graph_seq(w: &World, f: FighterId, a: &str) -> Option<SeqInfo> {
-    let cd = super::montages::char_data(&w.data, &w.names, w.fighter(f).ch)?;
+    graph_seq_of(w, w.fighter(f).ch, a)
+}
+
+/// [`graph_seq`] of character `ch`'s data.
+fn graph_seq_of(w: &World, ch: Name, a: &str) -> Option<SeqInfo> {
+    let cd = super::montages::char_data(&w.data, &w.names, ch)?;
     let x = cd.boxes.anims.get(a);
     if x.is_none() {
-        let who = w.names.str(w.fighter(f).ch);
+        let who = w.names.str(ch);
         warn_text(w, &format!("{who}: the slot graph sequence {a} is not in the box index"));
     }
     x.map(|x| SeqInfo { length: crate::math::narrow(x.length), rate_scale: crate::math::narrow(x.rate_scale) })
@@ -381,6 +390,106 @@ pub fn slot_graph_tick(w: &mut World, f: FighterId, dilation: Real) {
     }
     if players {
         mix.slot_players = p;
+    }
+}
+
+/// `foreignGraphNew`: a new anim instance of character `ch`'s AnimBP on a second mesh: the slot mix its graph
+/// needs (every list at INDEX_NONE, every player at its start at the first update).
+pub fn foreign_graph_new(w: &World, ch: Name) -> SlotMix {
+    let cd = super::montages::char_data(&w.data, &w.names, ch).expect("the character's data");
+    let g = &cd.fighter.slot_holds.graph;
+    SlotMix {
+        slot_mix: Vec::new(),
+        slot_blend: has_timed_lists(g).then(SlotBlend::default),
+        slot_players: has_players(g).then(SlotPlayers::default),
+    }
+}
+
+/// `foreignGraphStep`: the update of character `ch`'s AnimBP slot graph on a second mesh of fighter `f` (a
+/// Disguise's copy: the victim's AnimBP on the wearer's pawn, its inputs read from the wearer by `input`): `mix`'s
+/// timed lists and players by the mesh's delta, under the play `sm` (its montage and weight), by
+/// [`slot_graph_tick`]'s rules. The character's `slot_layer` hook reads its own pawn: not taken (none on the
+/// wearer).
+pub fn foreign_graph_step(
+    w: &mut World,
+    f: FighterId,
+    ch: Name,
+    input: fn(&World, FighterId, Name) -> Real,
+    mix: &mut SlotMix,
+    sm: Option<(&Montage, f64)>,
+    dilation: Real,
+) {
+    let d = w.data.clone();
+    let cd = super::montages::char_data(&d, &w.names, ch).expect("the character's data");
+    let g = &cd.fighter.slot_holds.graph;
+    if mix.slot_blend.is_none() && mix.slot_players.is_none() {
+        return;
+    }
+    let holds = &cd.fighter.slot_holds.nodes;
+    let mut sc = std::mem::take(&mut w.scratch.slot_walk);
+    {
+        let wr: &World = w;
+        let gi = GraphIn { w: wr, f, ch, input, layer: None, nodes: g.nodes.len() };
+        let who = wr.names.str(ch);
+        let mut updated = |node: &str, slot: &str| {
+            let Some((m, weight)) = sm else { return true };
+            if !montage_has_track(m, slot) {
+                return true;
+            }
+            let h = holds
+                .iter()
+                .find(|x| x.node == node)
+                .unwrap_or_else(|| panic!("{who}: {node} is not in slotHolds.nodes"));
+            h.always || 1.0 - crate::math::narrow(weight) > ZERO_W
+        };
+        let dt = consts::DELTA_SECONDS * dilation;
+        slot_blend_step(g, mix.slot_blend.as_mut(), dt, &gi, &mut updated, mix.slot_players.as_mut(), &mut sc);
+    }
+    w.scratch.slot_walk = sc;
+    w.scratch.live_players.borrow_mut().0 = false;
+}
+
+/// `foreignGraphPoses`: the poses of a play on a second mesh that runs character `ch`'s AnimBP on fighter `f`'s
+/// pawn ([`foreign_graph_step`]; `play`: the montage and its state), weighed by the graph's nodes as `mix` holds
+/// them: one entry per part with weight, in the parts' order; the locomotion part is `Name::NONE` at time 0 (the
+/// caller's source pose).
+pub fn foreign_graph_poses(
+    w: &World,
+    f: FighterId,
+    ch: Name,
+    input: fn(&World, FighterId, Name) -> Real,
+    mix: &SlotMix,
+    play: Option<(&Montage, &super::MontageState)>,
+    out: &mut Vec<SlotPose>,
+) {
+    out.clear();
+    let cd = super::montages::char_data(&w.data, &w.names, ch).expect("the character's data");
+    let g = &cd.fighter.slot_holds.graph;
+    let gi = GraphIn { w, f, ch, input, layer: None, nodes: g.nodes.len() };
+    let mut parts = Vec::new();
+    let p = mix.slot_players.as_ref();
+    slot_graph_parts(
+        g,
+        mix.slot_blend.as_ref(),
+        &gi,
+        &mut |slot| play.is_some_and(|(m, _)| montage_has_track(m, slot)),
+        &mut parts,
+        p,
+    );
+    for (part, wt) in parts {
+        if wt <= 0.0 {
+            continue;
+        }
+        let pose = match part {
+            SlotPart::Slot(s) => play.and_then(|(m, st)| {
+                let (si, gi, t) = st.pose_in(m, s)?;
+                Some((nm(&w.names, &m.slots[si].segments[gi].anim), crate::math::narrow(t)))
+            }),
+            SlotPart::Seq(id) => slot_player_pose(g, p, id).map(|(a, t)| (nm(&w.names, a), t)),
+            SlotPart::Loco => None,
+        };
+        let (anim, time) = pose.unwrap_or((Name::NONE, 0.0));
+        out.push(SlotPose { anim, time, w: wt });
     }
 }
 
