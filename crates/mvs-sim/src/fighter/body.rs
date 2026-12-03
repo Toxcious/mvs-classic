@@ -1160,13 +1160,13 @@ fn solid_hit(w: &mut World, f: FighterId, p: PlatformRef, ox: Real, oy: Real) {
 
 /// `collidePlatforms`: a fighter in the air against the spawned platforms' pieces, after its move. Returns true on
 /// a landing. `kb_slide`: `collide`'s (the frame's PhysKnockback slide Z without stick).
-// Deviation: the first tests are a box of the capsule's radius and half height, a frame's move at a time (no
-// substep sweep or pull-back); 'from above' is the capsule's bottom of the frame's start against the face before
-// the ship's move; a bounce off a piece in hitstun is taken as off the stage block; the way out is the 2D capsule's
-// against the run as one box, taken after the frame's move instead of before it for a capsule that was not inside
-// at the frame's start (one that came level from a side goes out of that side, the sweep's first face; one that
-// crossed the whole box in a frame is not stopped), and the resolve's sweeps for a place that is not free are left
-// out.
+// Deviation: the first tests are a box of the capsule's radius and half height, a frame's move at a time (no substep
+// sweep or pull-back); 'from above' is the capsule's bottom of the frame's start against the face before the ship's
+// move; a bounce off a piece in hitstun is taken as off the stage block; the way out is the 2D capsule's against the
+// run as one box, taken after the frame's move instead of before it for a capsule that was not inside at the frame's
+// start (one that came level from a side goes out of that side, the sweep's first face; one that crossed the whole box
+// level in a frame stops at its near face, met by a capsule sweep: `crossed`), and the resolve's sweeps for a place
+// that is not free are left out.
 pub fn collide_platforms(w: &mut World, f: FighterId, hitstun: bool, kb_slide: Option<Real>) -> bool {
     let r = cap_radius(w, f);
     let half = cap_half(w, f);

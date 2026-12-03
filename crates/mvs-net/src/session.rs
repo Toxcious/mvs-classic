@@ -174,15 +174,16 @@ pub struct Desync {
     pub theirs: u32,
 }
 
-/// `Session.stats`. steps: the World's ticks run in all (confirmed, simulated again and predicted); late: rulings for
-/// a tick the shown line had already run on a guess; stalls: frames this peer did not step because its own rulings were
+/// `Session.stats`. steps: the World's ticks run in all (confirmed, simulated again and predicted); late: rulings for a
+/// tick the shown line had already run on a guess; stalls: frames this peer did not step because its own rulings were
 /// late (the prediction limit); skips: frames left out because this peer ran ahead of the referee's clock; extra:
 /// frames that ran a second tick because it ran behind; catchups / jumped: jumps to the referee's clock and the ticks
 /// they ran beyond the frame's own; missed: the times an input this peer sent came back substituted and the delay was
 /// raised for it; substituted: by slot, the ticks ruled without an input; the ms are the time spent, by part.
-/// hits_taken_back: hit one-shots (`events::hit_one_shot`, but the camera shake, which names no side) shown for a
-/// tick whose confirmed run lacked them; hits_late / hits_late_ticks: hit one-shots first shown for a tick behind the shown line (one that waited for its confirmation,
-/// `events::hits_waiting`, or one a guess had missed), and the ticks they came late by, summed.
+/// hits_taken_back: hit one-shots (`events::hit_one_shot`, but the camera shake, which names no side) shown for a tick
+/// whose confirmed run lacked them; hits_late / hits_late_ticks: hit one-shots first shown for a tick behind the shown
+/// line (one that waited for its confirmation, `events::hits_waiting`, or one a guess had missed), and the ticks they
+/// came late by, summed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {
     pub rollbacks: u64,
@@ -1154,16 +1155,17 @@ impl Session {
         self.kept_over |= over;
     }
 
-    /// Whether fighter `fid` is a remote player's.
+    /// Whether fighter `fid`'s input on a predicted tick is a guess: a remote player's, or a bot's (held from its
+    /// last ruled input until the tick is ruled).
     fn remote(&self, w: &World, fid: mvs_sim::events::Fid) -> bool {
         w.players
             .iter()
             .position(|&f| w.fighter(f).id == fid)
-            .is_some_and(|s| self.cfg.slots.get(s) == Some(&SlotKind::Remote))
+            .is_some_and(|s| self.cfg.slots.get(s).is_some_and(|k| *k != SlotKind::Local))
     }
 
     /// The events of tick `tick` to show: `held` its whole list held back before, else the World's buffer (emptied).
-    /// On a predicted tick (`fin` false) the `confirmed_only` ones and the hit one-shots of a remote player
+    /// On a predicted tick (`fin` false) the `confirmed_only` ones and the hit one-shots of a guessed fighter
     /// (`events::hits_waiting`) wait for its confirmation: the tick's whole list is held back, and the confirmed run's
     /// list is shown again then (the ones that waited come as fresh, those it lacks never show).
     fn show(&mut self, w: &mut World, out: &mut Vec<Event>, tick: u32, fin: bool, held: Option<Vec<Event>>) {
@@ -1172,7 +1174,7 @@ impl Session {
         let hits = if fin {
             None
         } else {
-            let any = self.cfg.slots.contains(&SlotKind::Remote);
+            let any = self.cfg.slots.iter().any(|k| *k != SlotKind::Local);
             hits_waiting(&all, |fid| self.remote(w, fid), any)
         };
         if fin

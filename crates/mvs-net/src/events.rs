@@ -354,25 +354,28 @@ pub fn hit_one_shot(e: &Event) -> Option<HitSides> {
         Event::ArmorHit { fighter, .. }
         | Event::ArmorBreak { fighter }
         | Event::EvadeFx { fighter }
-        | Event::PopText { fighter, kind: PopKind::Dodged, .. } => sides(None, Some(*fighter)),
+        // (the DODGED word and its removal wait alike, so the removal never comes first)
+        | Event::PopText { fighter, kind: PopKind::Dodged | PopKind::DodgedOff, .. } => sides(None, Some(*fighter)),
         Event::CameraShake { .. } => sides(None, None),
         _ => None,
     }
 }
 
 /// Which of a predicted tick's events (one not confirmed yet) are hit one-shots that wait for its confirmation (by
-/// index; `None`: none waits). `remote`: whether a fighter is a remote player's; `any`: whether the match has one.
+/// index; `None`: none waits). `remote`: whether a fighter's input on the tick is a guess (a remote player's or a
+/// bot's); `any`: whether the match has such a fighter.
 ///
 /// A rollback session shows a predicted tick's events at once, and a wrong guess of the other player's input can turn
 /// the hit it showed into a dodge: the hit's sound and sparks would have played for a hit that never was (a one-shot
-/// cannot be taken back). So a hit's one-shots wait while its tick is not confirmed and its attacker or its victim is
-/// a remote player, and play the frame the tick is confirmed, as the confirmed run has them (the ones it lacks never
-/// play), a round trip late at the most. A hit between fighters whose inputs this peer knows (its own player, the
-/// bots) plays at once. A remote player's stream ruled up to the tick waits all the same (another's guess can still
-/// move the hit, and the choice stays the same each time the tick is shown again, so a session that goes back every
-/// frame shows what one that kept its predicted line does). A one-shot that names only its victim takes the attackers
-/// the tick's two-sided events pair with that victim; one with no attacker in the tick (a dodge's DODGED, a lone
-/// armour block) waits in a match with a remote player. The port's own: the beta's servers ruled the hits.
+/// cannot be taken back). So a hit's one-shots wait while its tick is not confirmed and its attacker or its victim is a
+/// guessed fighter, and play the frame the tick is confirmed, as the confirmed run has them (the ones it lacks never
+/// play), a round trip late at the most. A hit between fighters whose inputs this peer knows (its own players) plays at
+/// once; a bot's input on a predicted tick is held from its last ruled one, so its hits wait too. A remote player's
+/// stream ruled up to the tick waits all the same (another's guess can still move the hit, and the choice stays the
+/// same each time the tick is shown again, so a session that goes back every frame shows what one that kept its
+/// predicted line does). A one-shot that names only its victim takes the attackers the tick's two-sided events pair
+/// with that victim; one with no attacker in the tick (a dodge's DODGED, a lone armour block) waits in a match with a
+/// remote player. The port's own: the beta's servers ruled the hits.
 pub fn hits_waiting(events: &[Event], remote: impl Fn(Fid) -> bool, any: bool) -> Option<Vec<bool>> {
     if !any {
         return None;
