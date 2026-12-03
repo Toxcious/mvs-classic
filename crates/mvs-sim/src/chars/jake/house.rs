@@ -41,8 +41,12 @@
 // animations, JakeHouse_Bounce / Exit and the AnimBP's Intro / Idle, are not sampled for it).
 // Deviation: the fighters' root capsule alone is tested against the boxes (the hurt shapes on the mesh are not).
 // Deviation: the begin overlaps are tested once a frame (at the spawn and in the house's tick), where the build raises
-// them inside the moves of either side; LastUpdateVelocity is the velocity of the frame; the fighters before the
-// projectiles; an Item (a thrown one is IsProjectile) and the World.actors classes are not tested.
+// them inside the moves of either side; LastUpdateVelocity is the velocity of the frame; the fighters, then the
+// projectiles, then the items; the World.actors classes are not tested.
+// Deviation: the items are tested (the build's cast to SpawnedActorParent @10535 lets an ItemActorParent through, its
+// Comp_Actor_Destructible.IsProjectile gates it @10661); the TS oracle (house.ts) tested projectiles alone.
+// Unverified: an item's root Capsule is taken upright (its pitch not applied) and as overlapping the boxes'
+// OverlapAllDynamic whatever its class's profile (Item_BatarangV2's Capsule is a 60 sphere that does).
 // Deviation: the fart clouds against the other spawned actors are not tested.
 // Deviation: the hitStunStart call marks the house dead; its EndPlay @12791 (Jake's visibility, weapons, houseActor)
 // runs at the world's end-of-frame actor sweep, not inside the broadcast.
@@ -59,6 +63,7 @@ use crate::Real;
 use crate::State;
 use crate::actors::actor_montage::{ActorAnim, MontageEvent, montage_play};
 use crate::actors::carry_run::calculate_jump_stop_time;
+use crate::actors::item::item_is_projectile;
 use crate::actors::projectile::hurt_y;
 use crate::actors::world_actor::{WorldActorState, actor_p};
 use crate::actors::{ActorClass, ActorId, ActorRef, WorldActor, WorldActorClass};
@@ -161,7 +166,7 @@ pub struct JakeHouse {
     pub fart_game_time: Real,
     /// The fighters (ids) whose root capsule overlaps a box.
     pub inside: Vec<i32>,
-    /// The projectiles overlapping a box.
+    /// The projectiles and items overlapping a box.
     pub inside_p: Vec<ActorRef>,
     /// ReflectedActors.
     pub reflected: Vec<Reflected>,
@@ -403,9 +408,22 @@ fn projectile_over(w: &World, shapes: &[WorldSphere], pr: ActorRef) -> bool {
     over_sphere(shapes, p.x, p.y, p.hit_radius) || over_sphere(shapes, p.x, hurt_y(p), p.hurt_radius)
 }
 
+/// An item's root Capsule against the boxes: none while it is dead, held or its collision off.
+fn item_over(w: &World, shapes: &[WorldSphere], pr: ActorRef) -> bool {
+    let ActorRef::Item(id) = pr else { return false };
+    let Some(i) = w.actors.items.get(id) else { return false };
+    if i.dead || i.held || i.no_collision == Some(true) {
+        return false;
+    }
+    let r = i.capsule_radius();
+    let seg = max(i.capsule_half_height() - r, 0.0);
+    let e = ExtraHurt { x: i.x, y0: i.y - seg, y1: i.y + seg, r };
+    r > 0.0 && shapes.iter().any(|s| shape_over_capsule(s, &e))
+}
+
 // ---------------------------------------------------------------- the overlaps
 
-/// The begin overlaps of this frame: each fighter and projectile that touches a box now and did not at the last test,
+/// The begin overlaps of this frame: each fighter, projectile and item that touches a box now and did not at the last test,
 /// in the world's lists' order.
 fn overlaps(w: &mut World, id: ActorId) {
     let shapes = house_boxes(w, id);
@@ -435,11 +453,14 @@ fn overlaps(w: &mut World, id: ActorId) {
     while i > 0 {
         i -= 1;
         let pr = state(w, id).inside_p[i];
-        let gone = match pr {
-            ActorRef::Projectile(p) => w.actors.projectiles.get(p).is_none_or(|p| p.dead),
-            _ => true,
+        let over = match pr {
+            ActorRef::Projectile(p) => {
+                w.actors.projectiles.get(p).is_some_and(|p| !p.dead) && projectile_over(w, &shapes2, pr)
+            }
+            ActorRef::Item(_) => item_over(w, &shapes2, pr),
+            _ => false,
         };
-        if gone || !projectile_over(w, &shapes2, pr) {
+        if !over {
             state_mut(w, id).inside_p.remove(i);
         }
     }
@@ -454,6 +475,19 @@ fn overlaps(w: &mut World, id: ActorId) {
             || state(w, id).inside_p.contains(&pr)
             || !projectile_over(w, &shapes2, pr)
         {
+            continue;
+        }
+        state_mut(w, id).inside_p.push(pr);
+        projectile_overlap(w, id, pr);
+    }
+    let mut k = 0;
+    while let Some(it) = w.actors.items.nth(k) {
+        k += 1;
+        if is_dead(w, id) {
+            return;
+        }
+        let pr = ActorRef::Item(it);
+        if state(w, id).inside_p.contains(&pr) || !item_over(w, &shapes2, pr) {
             continue;
         }
         state_mut(w, id).inside_p.push(pr);
@@ -597,12 +631,24 @@ fn projectile_overlap(w: &mut World, id: ActorId, pr: ActorRef) {
     {
         return;
     }
-    let ActorRef::Projectile(p) = pr else { return };
-    let Some((cls, vx, vy)) = w.actors.projectiles.get(p).map(|p| (p.cls, p.vx, p.vy)) else { return };
-    let owner = lookup_owner(w, pr);
-    if !actor_is_projectile(w, ActorRef::Fighter(owner), cls) {
-        return; // @10610-10661
-    }
+    // @10535 the cast to SpawnedActorParent (a projectile or an item), @10610-10661 IsProjectile.
+    let (vx, vy) = match pr {
+        ActorRef::Projectile(p) => {
+            let Some((cls, vx, vy)) = w.actors.projectiles.get(p).map(|p| (p.cls, p.vx, p.vy)) else { return };
+            if !actor_is_projectile(w, ActorRef::Fighter(lookup_owner(w, pr)), cls) {
+                return;
+            }
+            (vx, vy)
+        }
+        ActorRef::Item(it) => {
+            let Some((vx, vy)) = w.actors.items.get(it).map(|i| (i.vx, i.vy)) else { return };
+            if !item_is_projectile(w, it) {
+                return;
+            }
+            (vx, vy)
+        }
+        _ => return,
+    };
     // KnockBackDirectionVector (-Velocity.Y, Velocity.Z): sim (vx, vy). The owner's Comp_ReflectProjectile.
     if !reflect_projectile(w, own, pr, V2 { x: vx, y: vy }, None) {
         return;
