@@ -548,6 +548,8 @@ pub(crate) struct ParticlesMade {
 /// The particle draws' vertex buffers, materials and the frame's items.
 #[derive(Debug)]
 pub struct Particles {
+    /// This frame's draw put an item into the separate translucency target (`Translucency::drew_separate`).
+    pub(crate) drew_separate: bool,
     materials: Vec<ParticleMaterial>,
     /// Per material: the assets' load mark it was last used at (`trim`).
     used: Vec<u64>,
@@ -850,6 +852,7 @@ impl Particles {
             gpu.buffer(&BufDesc { kind, size: bytes.len() as u32, dynamic: false }, Some(bytes))
         };
         Ok(Particles {
+            drew_separate: false,
             materials: Vec::new(),
             used: Vec::new(),
             by_path: HashMap::new(),
@@ -1189,6 +1192,7 @@ impl Particles {
     }
 
     fn draw_into(&mut self, fr: &mut Frame, into: Into, pass: PassInput) -> Result<()> {
+        self.drew_separate = false;
         if self.items.is_empty() {
             return Ok(());
         }
@@ -1214,6 +1218,7 @@ impl Particles {
                 // SAFETY: as above; the depth is read-only, so the pixel shaders may read it.
                 unsafe { gpu.ctx.OMSetRenderTargets(Some(&[rtv]), &read_only) };
                 bound = Some(separate);
+                self.drew_separate |= separate;
             }
             self.draw_item(fr, i, false, depth_srv.as_ref(), Some(pass))?;
         }

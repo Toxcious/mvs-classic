@@ -179,6 +179,9 @@ pub fn execute(
     let lightmap_sampler =
         gpu.state(StateKey::Sampler(SamplerKey::of(D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT, D3D11_TEXTURE_ADDRESS_WRAP)));
     let mut last_primitive = u32::MAX;
+    // (the shaders and states the last draw set: a run of items of one material sets them once)
+    let mut last_shaders = None;
+    let mut last_states = None;
     let under_fighters = gpu.state(StateKey::Depth(crate::material::under_fighters_depth()));
     for item in items.iter().filter(|i| i.passes.has(pass)) {
         let slice = item.mesh.as_ref().unwrap_or_else(|| panic!("a {:?} item with no mesh", item.vf));
@@ -191,7 +194,10 @@ pub fn execute(
         inst.bind(gpu, assets, item.vf, pass, item.policy)?;
         let inst = &*inst;
         let bp = inst.bound(item.vf, pass, item.policy).expect("bound above");
-        gpu.set_shaders(bp.vs, bp.ps);
+        if last_shaders != Some((bp.vs, bp.ps)) {
+            gpu.set_shaders(bp.vs, bp.ps);
+            last_shaders = Some((bp.vs, bp.ps));
+        }
         let (stencil, depth) = match pass {
             PassKind::CustomDepth => (item.custom_stencil, bp.depth),
             _ => {
@@ -203,7 +209,11 @@ pub fn execute(
                 }
             }
         };
-        gpu.set_states(bp.blend, if item.mirrored { bp.raster_mirrored } else { bp.raster }, depth, stencil as u32);
+        let states = (bp.blend, if item.mirrored { bp.raster_mirrored } else { bp.raster }, depth, stencil as u32);
+        if last_states != Some(states) {
+            gpu.set_states(states.0, states.1, states.2, states.3);
+            last_states = Some(states);
+        }
         set_streams(gpu, scene, item, slice, bp.vs)?;
         let b = &lod.buffers;
         let index_format =

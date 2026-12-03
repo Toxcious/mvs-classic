@@ -1506,8 +1506,12 @@ impl Renderer {
             self.particles.distortion(&mut fr)?;
             self.timer.mark(gpu, "particles");
         }
-        if passes.translucency {
+        // (skipped when nothing drew into the separate translucency or modulate target: it would add nothing)
+        let separate = self.translucency.drew_separate || (passes.particles && self.particles.drew_separate);
+        if passes.translucency && separate {
             self.translucency.composite(&mut fr)?;
+        }
+        if passes.translucency {
             self.timer.mark(gpu, "translucency composite");
         }
         if !menu && let Some(look) = &mut self.look {

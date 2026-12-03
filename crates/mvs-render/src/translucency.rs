@@ -78,6 +78,9 @@ pub struct Translucency {
     /// TranslucentBasePass's resources by index: the views (set each draw) and the samplers.
     pass_srvs: Vec<Option<ID3D11ShaderResourceView>>,
     pass_samplers: Vec<Option<ID3D11SamplerState>>,
+    /// Something of this frame's drew into the separate translucency or modulate target (`run`); the particles say
+    /// their own (`Particles::drew_separate`). Without either the composite is skipped: it would add nothing.
+    pub(crate) drew_separate: bool,
     /// Custom depth's stencil for CustomStencilTexture at the next fill (None: the slot left empty).
     custom_stencil: Option<ID3D11ShaderResourceView>,
     /// A read-only view of the scene depth and the texture it views: the passes test against the depth while their
@@ -358,6 +361,7 @@ impl Translucency {
             pass_buffer: gpu
                 .buffer(&BufDesc { kind: BufKind::Constant, size: (PASS_ROWS * 16) as u32, dynamic: true }, None)?,
             pass_srvs: vec![None; PASS_RESOURCES],
+            drew_separate: false,
             custom_stencil: None,
             pass_samplers: (0..PASS_RESOURCES)
                 .map(|k| pass_sampler(k).map(|key| gpu.sampler(gpu.state(StateKey::Sampler(key)))))
@@ -553,6 +557,12 @@ impl Translucency {
         gpu.viewport([0, 0, t.size[0], t.size[1]]);
         gpu.set_geometry_shader(None);
         let sep = t.separate_translucency.rtv.clone();
+        {
+            let items = if late { &self.late } else { &self.passes };
+            let widgets = !late && !self.widgets.places().is_empty();
+            let drew = !items[1].is_empty() || !items[2].is_empty() || widgets;
+            self.drew_separate = drew || (late && self.drew_separate);
+        }
         for (k, target) in [t.scene_color.rtv.clone(), sep, modulate].into_iter().enumerate() {
             let rtv = target.expect("a render target view");
             // SAFETY: views of this device's targets; the clear colours are four floats.
