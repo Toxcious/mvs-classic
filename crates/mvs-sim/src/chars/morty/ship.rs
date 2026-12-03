@@ -268,6 +268,13 @@ pub fn span_near(x: &Ship, px: Real, r: Real) -> Option<Span> {
     spans(x).into_iter().find(|s| px > s.left - r && px < s.right + r)
 }
 
+/// The run a move from x0 to x1 passes within r of: the first it meets.
+pub fn span_across(x: &Ship, x0: Real, x1: Real, r: Real) -> Option<Span> {
+    let (lo, hi) = (min(x0, x1), max(x0, x1));
+    let mut met = spans(x).into_iter().filter(|s| lo < s.right + r && hi > s.left - r);
+    if x1 >= x0 { met.next() } else { met.next_back() }
+}
+
 /// `spanAt`.
 pub fn span_at(x: &Ship, px: Real) -> Option<Span> {
     spans(x).into_iter().find(|s| px >= s.left && px <= s.right)

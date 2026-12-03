@@ -975,6 +975,15 @@ pub fn spawned_span_near(w: &World, a: ActorRef, i: u32, x: Real, r: Real) -> Op
     (x > left - r && x < right + r).then_some(Span { left, right })
 }
 
+/// The box a move from x0 to x1 passes within r of (a ship's first run it meets).
+pub fn spawned_span_across(w: &World, a: ActorRef, i: u32, x0: Real, x1: Real, r: Real) -> Option<Span> {
+    if let BoxAt::Ship(s) = box_at(w, a, i) {
+        return ship::span_across(s, x0, x1, r);
+    }
+    let (left, right) = sides(w, a, i)?;
+    (min(x0, x1) < right + r && max(x0, x1) > left - r).then_some(Span { left, right })
+}
+
 /// `clampX`.
 pub fn spawned_clamp_x(w: &World, a: ActorRef, i: u32, x: Real) -> Real {
     if let BoxAt::Ship(s) = box_at(w, a, i) {

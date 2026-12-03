@@ -7,6 +7,7 @@ use crate::State;
 use crate::actors::ActorRef;
 use crate::consts::{MAX_DEPENETRATION, MAX_STEP_HEIGHT, SOLID_STEP, SOLID_WALLJUMP};
 use crate::fighter::FighterId;
+use crate::fighter::common::BoxPart;
 use crate::math::{max, min, sign, to_int32};
 use crate::world::World;
 use mvs_collision::Ground;
@@ -302,6 +303,15 @@ pub fn span_near(w: &World, p: &Plat, x: Real, r: Real) -> Option<Span> {
         PlatformRef::Spawned(a, i) => crate::world::spawned_platform::spawned_span_near(w, a, i, x, r),
         PlatformRef::Poly(_) => None,
         _ => (x > p.left - r && x < p.right + r).then_some(Span { left: p.left, right: p.right }),
+    }
+}
+
+/// The box a move from x0 to x1 passes within r of: [`span_near`] for a move that may clear the box whole.
+pub fn span_across(w: &World, p: &Plat, x0: Real, x1: Real, r: Real) -> Option<Span> {
+    match p.r {
+        PlatformRef::Spawned(a, i) => crate::world::spawned_platform::spawned_span_across(w, a, i, x0, x1, r),
+        PlatformRef::Poly(_) => None,
+        _ => (min(x0, x1) < p.right + r && max(x0, x1) > p.left - r).then_some(Span { left: p.left, right: p.right }),
     }
 }
 
@@ -1169,11 +1179,15 @@ pub fn collide_platforms(w: &mut World, f: FighterId, hitstun: bool, kb_slide: O
             continue;
         }
         let fi = w.fighter(f);
-        let Some(s) = span_near(w, &p, fi.body.x, r) else { continue };
         let (t, b) = (p.top, p.bottom);
-        if fi.body.y - half >= t || fi.body.y + half <= b {
-            continue;
-        }
+        let near = span_near(w, &p, fi.body.x, r).filter(|_| !(fi.body.y - half >= t || fi.body.y + half <= b));
+        let (s, through) = match near {
+            Some(s) => (s, None),
+            None => match crossed(w, f, &p, r, half) {
+                Some((s, c)) => (s, Some(c)),
+                None => continue,
+            },
+        };
         if fi.body.x >= s.left && fi.body.x <= s.right && fi.body.prev_y - half >= t - p.dy - 1.0 {
             if fi.body.vy > 0.0 {
                 w.fighter_mut(f).body.y = t + half;
@@ -1263,11 +1277,14 @@ pub fn collide_platforms(w: &mut World, f: FighterId, hitstun: bool, kb_slide: O
                 // whose axis ends above or below the box keeps the round end's way out; below and above at the
                 // frame's start are the branches before. This differs from the TS oracle (`collidePlatforms`,
                 // web/src/sim/fighter/platforms.ts), which took the nearer face of the end place for every side entry.
+                // A move that cleared the box whole is [`crossed`]'s.
                 let (x, y) = (fi.body.x, fi.body.y);
                 let level = y + (half - r) >= b && y - (half - r) <= t;
                 // (a centre that ends past the far side crossed the whole box, over or under it: the round end's way
                 // out, not a throw back across it)
-                let (depth, n1x, n1y) = if level && prev_x < s.left - p.dx && x >= s.left && x <= s.right {
+                let (depth, n1x, n1y) = if let Some(c) = through {
+                    c
+                } else if level && prev_x < s.left - p.dx && x >= s.left && x <= s.right {
                     (x - (s.left - r), -1.0, 0.0)
                 } else if level && prev_x > s.right - p.dx && x <= s.right && x >= s.left {
                     ((s.right + r) - x, 1.0, 0.0)
@@ -1317,6 +1334,47 @@ pub fn collide_platforms(w: &mut World, f: FighterId, hitstun: bool, kb_slide: O
         }
     }
     false
+}
+
+/// A move that cleared the box whole in one frame and ends clear of it (no TS oracle line: it let the capsule
+/// through): one that started beside the box, outside it and level with it (the branches' frame: the box's place
+/// before its own move), whose centre ends past the far side and whose capsule's sweep meets the near side's face
+/// first, its axis level with the box there. The box, and the way out of the near face as `collide_platforms`' side
+/// branch takes it: the depth and the face's normal.
+// Deviation: the build sweeps every move (SafeMoveUpdatedComponent) and stops at the first part it meets; the port
+// sweeps only this case. A move that ends overlapping the box keeps the end place's rules, one whose sweep meets a
+// corner first, or that starts above or below the box and clears it, goes through, and the sweep's first touch is
+// not pulled back (PullBackHit) nor slid along the face again.
+fn crossed(w: &World, f: FighterId, p: &Plat, r: Real, half: Real) -> Option<(Span, (Real, Real, Real))> {
+    let fi = w.fighter(f);
+    let (prev_x, prev_y, x, y) = (fi.body.prev_x, fi.body.prev_y, fi.body.x, fi.body.y);
+    let (t, b) = (p.top, p.bottom);
+    if prev_y - half >= t - p.dy - 1.0 || prev_y + half <= b - p.dy + 1.0 {
+        return None;
+    }
+    let s = span_across(w, p, prev_x + p.dx, x, r)?;
+    let from_left = prev_x < s.left - p.dx && x > s.right;
+    if !from_left && !(prev_x > s.right - p.dx && x < s.left) {
+        return None;
+    }
+    if cap_out1(s.left, s.right, b, t, prev_x, prev_y, r, half - r) >= 0.0 {
+        return None;
+    }
+    let h = crate::fighter::common::capsule_sweep_part(
+        s.left,
+        s.right,
+        b,
+        t,
+        (prev_x + p.dx, prev_y + p.dy),
+        (x, y),
+        r,
+        half - r,
+    )?;
+    match h.part {
+        BoxPart::Left if from_left => Some((s, (x - (s.left - r), -1.0, 0.0))),
+        BoxPart::Right if !from_left => Some((s, ((s.right + r) - x, 1.0, 0.0))),
+        _ => None,
+    }
 }
 
 /// `capsuleOut` with its `OUT_N`: the depth (negative: no overlap) and the way out's normal.

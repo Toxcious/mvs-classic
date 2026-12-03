@@ -573,6 +573,124 @@ pub struct ActorSoundFromOut {
     pub pooled: bool,
 }
 
+/// A part of a box a capsule meets: a face, or a corner, where the capsule's round end meets it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BoxPart {
+    Left,
+    Right,
+    Bottom,
+    Top,
+    Corner { right: bool, top: bool },
+}
+
+impl BoxPart {
+    /// The part a way out `(nx, ny)` of [`capsule_out`] leaves by.
+    pub fn of_normal(nx: Real, ny: Real) -> Self {
+        if ny == 0.0 {
+            if nx < 0.0 { Self::Left } else { Self::Right }
+        } else if nx == 0.0 {
+            if ny > 0.0 { Self::Top } else { Self::Bottom }
+        } else {
+            Self::Corner { right: nx > 0.0, top: ny > 0.0 }
+        }
+    }
+}
+
+/// Where an upright capsule's swept move first meets a box: the part, the centre's place there and the normal.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct SweepHit {
+    pub part: BoxPart,
+    pub x: Real,
+    pub y: Real,
+    pub nx: Real,
+    pub ny: Real,
+}
+
+/// The sweep of an upright capsule (radius r, the axis reaching hs up and down) whose centre moves from (ax, ay) to
+/// (bx, by) against a box: its centre against the box grown hs up and down and rounded by r (the capsule's round
+/// ends meet the corners), stopped at the first part it touches. A start in touch meets the part nearest it at the
+/// start; `None` for a move that meets nothing or starts with the axis in the box.
+#[allow(clippy::too_many_arguments, reason = "the call's parameters")]
+pub fn capsule_sweep_part(
+    left: Real,
+    right: Real,
+    bottom: Real,
+    top: Real,
+    (ax, ay): (Real, Real),
+    (bx, by): (Real, Real),
+    r: Real,
+    hs: Real,
+) -> Option<SweepHit> {
+    let (lo, hi) = (bottom - hs, top + hs);
+    let cx = math::max(left, math::min(ax, right));
+    let cy = math::max(lo, math::min(ay, hi));
+    let (vx, vy) = (ax - cx, ay - cy);
+    let d = (vx * vx + vy * vy).sqrt();
+    if d <= r {
+        if d == 0.0 {
+            return None;
+        }
+        let part = match (vx != 0.0, vy != 0.0) {
+            (true, false) => BoxPart::of_normal(sign_of(vx), 0.0),
+            (false, true) => BoxPart::of_normal(0.0, sign_of(vy)),
+            _ => BoxPart::Corner { right: vx > 0.0, top: vy > 0.0 },
+        };
+        return Some(SweepHit { part, x: ax, y: ay, nx: vx / d, ny: vy / d });
+    }
+    let (dx, dy) = (bx - ax, by - ay);
+    let mut slab = (0.0, 1.0);
+    if !slab_axis(&mut slab, ax, dx, left - r, right + r) || !slab_axis(&mut slab, ay, dy, lo - r, hi + r) {
+        return None;
+    }
+    let k = slab.0;
+    let (ex, ey) = (ax + dx * k, ay + dy * k);
+    if ex >= left && ex <= right {
+        let ny = if ey > hi { 1.0 } else { -1.0 };
+        return Some(SweepHit { part: BoxPart::of_normal(0.0, ny), x: ex, y: ey, nx: 0.0, ny });
+    }
+    if ey >= lo && ey <= hi {
+        let nx = if ex > right { 1.0 } else { -1.0 };
+        return Some(SweepHit { part: BoxPart::of_normal(nx, 0.0), x: ex, y: ey, nx, ny: 0.0 });
+    }
+    // a corner's zone: the first touch of the arc about the corner
+    let (rx, ty) = (ex > right, ey > hi);
+    let (ccx, ccy) = (if rx { right } else { left }, if ty { hi } else { lo });
+    let (ox, oy) = (ax - ccx, ay - ccy);
+    let qa = dx * dx + dy * dy;
+    let qb = 2.0 * (ox * dx + oy * dy);
+    let qc = ox * ox + oy * oy - r * r;
+    let disc = qb * qb - 4.0 * qa * qc;
+    if qa == 0.0 || disc < 0.0 {
+        return None;
+    }
+    let k = (-qb - disc.sqrt()) / (2.0 * qa);
+    if !(0.0..=1.0).contains(&k) {
+        return None;
+    }
+    let (ex, ey) = (ax + dx * k, ay + dy * k);
+    let (vx, vy) = (ex - ccx, ey - ccy);
+    let d = (vx * vx + vy * vy).sqrt();
+    Some(SweepHit { part: BoxPart::Corner { right: rx, top: ty }, x: ex, y: ey, nx: vx / d, ny: vy / d })
+}
+
+fn sign_of(v: Real) -> Real {
+    if v < 0.0 { -1.0 } else { 1.0 }
+}
+
+/// One axis of the slab test: narrows the interval of the move inside the slab (lo, hi), false when it misses.
+fn slab_axis(slab: &mut (Real, Real), p: Real, d: Real, lo: Real, hi: Real) -> bool {
+    if d == 0.0 {
+        return p >= lo && p <= hi;
+    }
+    let (mut u, mut v) = ((lo - p) / d, (hi - p) / d);
+    if u > v {
+        std::mem::swap(&mut u, &mut v);
+    }
+    slab.0 = math::max(slab.0, u);
+    slab.1 = math::min(slab.1, v);
+    slab.0 <= slab.1
+}
+
 /// `capsuleOut` with its `OUT_N`: the length and the direction (x, y).
 #[allow(clippy::too_many_arguments, reason = "the call's parameters")]
 pub fn capsule_out_n(
@@ -628,5 +746,30 @@ mod tests {
         let o = capsule_out(0.0, 100.0, 0.0, 100.0, 105.0, 50.0, 10.0, 20.0);
         assert_eq!(o, CapsuleOut { d: 5.0, nx: 1.0, ny: 0.0 });
         assert_eq!(capsule_out(0.0, 100.0, 0.0, 100.0, 125.0, 50.0, 10.0, 20.0).d, -1.0);
+    }
+
+    #[test]
+    fn capsule_sweep_part_first_touch() {
+        let sweep = |a, b| capsule_sweep_part(0.0, 100.0, 0.0, 100.0, a, b, 10.0, 20.0);
+        // level, across the whole box: the near face
+        let h = sweep((-50.0, 50.0), (200.0, 50.0)).expect("a touch");
+        assert_eq!((h.part, h.x, h.nx, h.ny), (BoxPart::Left, -10.0, -1.0, 0.0));
+        let h = sweep((150.0, 50.0), (60.0, 50.0)).expect("a touch");
+        assert_eq!((h.part, h.x, h.nx), (BoxPart::Right, 110.0, 1.0));
+        // down onto the top: the grown box's top is 100 + 20 + 10
+        let h = sweep((50.0, 200.0), (50.0, 100.0)).expect("a touch");
+        assert_eq!((h.part, h.y, h.ny), (BoxPart::Top, 130.0, 1.0));
+        // over the top left corner's arc, about (0, 120)
+        let h = sweep((-30.0, 140.0), (10.0, 115.0)).expect("a touch");
+        assert_eq!(h.part, BoxPart::Corner { right: false, top: true });
+        assert!(h.nx < 0.0 && h.ny > 0.0);
+        let d = ((h.x * h.x) + (h.y - 120.0) * (h.y - 120.0)).sqrt();
+        assert!((d - 10.0).abs() < 1e-4, "on the arc: {d}");
+        // a start in touch meets the face nearest it
+        let h = sweep((-10.0, 50.0), (5.0, 50.0)).expect("a touch");
+        assert_eq!((h.part, h.x), (BoxPart::Left, -10.0));
+        // a miss over the corner, and a start with the axis in the box
+        assert_eq!(sweep((-20.0, 150.0), (20.0, 135.0)), None);
+        assert_eq!(sweep((50.0, 50.0), (60.0, 50.0)), None);
     }
 }
