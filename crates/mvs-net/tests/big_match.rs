@@ -9,6 +9,7 @@ mod common;
 use common::{Fault, Net, check, setup, versus};
 use mvs_net::session::{
     BIG_MATCH_KEEP_BEHIND, BIG_MATCH_PREDICTION, KEEP_BEHIND, MAX_PREDICTION, SessionConfig, SlotKind,
+    max_prediction_for,
 };
 use mvs_protocol::match_wire::INPUT_DELAY;
 
@@ -94,12 +95,14 @@ fn drawn_every(slots: usize, way: f64, drawn: f64) -> Net {
 }
 
 /// A game drawing one frame in two ticks, six ticks from the referee: no tick substituted, the input delay the same
-/// as at one tick a frame.
+/// as at one tick a frame: the first, or past four slots the round trip's floor over the smaller prediction limit
+/// (12 ticks and 2, less BIG_MATCH_PREDICTION).
 #[test]
 fn two_ticks_a_frame_on_a_long_way_lose_no_tick() {
-    for slots in [2, 4] {
+    for slots in [2, 4, 8] {
+        let delay = INPUT_DELAY.max((12_u32 + 2).saturating_sub(max_prediction_for(slots)));
         for drawn in [1.0, 2.0] {
-            let n = Net { whole: Some(0.0), delay: Some(INPUT_DELAY), ..drawn_every(slots, 6.0, drawn) };
+            let n = Net { whole: Some(0.0), delay: Some(delay), ..drawn_every(slots, 6.0, drawn) };
             check(&format!("{slots} slots, way 6, drawn every {drawn}"), &setup(&versus(slots, None)), 900, &n);
         }
     }
@@ -109,7 +112,7 @@ fn two_ticks_a_frame_on_a_long_way_lose_no_tick() {
 /// that tick is sent as well, so the ticks after it do not wait for its deadline.
 #[test]
 fn a_jump_on_a_short_way_loses_no_tick() {
-    for slots in [2, 4] {
+    for slots in [2, 4, 8] {
         for drawn in [1.0, 2.25, 2.5, 3.0] {
             let n = Net { whole: Some(0.0), delay: Some(INPUT_DELAY), ..drawn_every(slots, 1.0, drawn) };
             check(&format!("{slots} slots, way 1, drawn every {drawn}"), &setup(&versus(slots, None)), 900, &n);
@@ -136,6 +139,21 @@ fn substitutions_by_ticks_a_frame() {
                     check(&name, &setup(&versus(n, None)), 600, &net);
                 }
             }
+        }
+    }
+}
+
+/// The same measure at eight slots, phase 0.3125 as the four-slot rows. Every tick substituted falls before tick 30,
+/// before a peer has heard the referee's clock and while it sends at the first input delay: six ticks away, at 2.25
+/// and 3 ticks a frame, only slots 6 and 7 miss, whose first frame falls after tick 1 (`drawn_every`).
+#[test]
+#[ignore = "a measure: run it by name"]
+fn substitutions_8_slots_by_ticks_a_frame() {
+    for lat in [1.0, 2.0, 6.0, 6.5, 8.0] {
+        for drawn in [2.0, 2.25, 3.0, 4.0] {
+            let n = drawn_every(8, lat, drawn);
+            let name = format!("8 slots, way {lat}, drawn every {drawn}, phase 0.3125");
+            check(&name, &setup(&versus(8, None)), 600, &n);
         }
     }
 }
