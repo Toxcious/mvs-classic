@@ -40,7 +40,8 @@
 //!   [--queue-fake [--queue-bots <s>] [--queue-start <s>] [--queue-vote-no] [--queue-path <pm.path json>]]
 //!   [--fake-lobbies] (dev: the custom games list shows ten made-up lobbies)
 //!   [--fake-device-lost <frame>] (dev: with `--play` too: the graphics device taken as lost at the window's
-//!   <frame>th present: the run ends as a driver crash would end it, with its box, crash.log line and exit code 3)
+//!   <frame>th present: the run ends as a driver crash would end it, with its crash.log line and exit code 3; the box
+//!   shows with `--foreground` only, a test run being a background one)
 //!   [--backdrop <map>[,<weather>][@<frame>]].. (dev: the stage select screen's backdrop asked for on the main menu
 //!   at that frame, a script's frame on a scripted run; `none` for none; a stage key in place of a map)
 //!   [--net-cut <s> [--net-cut-at <s>]] [--net-loss <share>] [--net-delay <ms>] [--net-jitter <ms>]

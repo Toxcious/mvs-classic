@@ -650,8 +650,8 @@ impl Gpu {
         Ok(s.expect("CreateShaderResourceView"))
     }
 
-    /// A dynamic buffer's new contents (Map WRITE_DISCARD). A Map that fails (the device lost) writes nothing: its
-    /// code is kept for the swap chain's next present to report ([`Gpu::lost`]), and every write after it is
+    /// A dynamic buffer's new contents (Map WRITE_DISCARD). A Map that fails writes nothing; a lost device's code is
+    /// kept for the swap chain's next present to report ([`Gpu::lost`]), and every write after it is
     /// skipped.
     pub fn write(&self, b: &Buffer, bytes: &[u8]) {
         assert!(b.desc.dynamic, "write to an immutable buffer");
@@ -664,7 +664,10 @@ impl Gpu {
         unsafe {
             let mut m = D3D11_MAPPED_SUBRESOURCE::default();
             if let Err(e) = self.ctx.Map(&b.buf, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut m)) {
-                self.set_lost(e.code());
+                // (another failure, E_OUTOFMEMORY, skips this write alone)
+                if crate::DEVICE_LOST.contains(&e.code()) {
+                    self.set_lost(e.code());
+                }
                 return;
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), m.pData as *mut u8, bytes.len());
@@ -681,6 +684,16 @@ impl Gpu {
     /// The device taken as lost with `code`: writes stop and the next present fails with it.
     fn set_lost(&self, code: HRESULT) {
         keep_lost(&self.lost, code);
+    }
+
+    /// A call's error that says the device is gone, kept in the lost flag (a loader thread's, whose error goes on as
+    /// text): the next present reports it.
+    pub(crate) fn note_lost(&self, e: &crate::Error) {
+        if let crate::Error::Device { source, .. } = e
+            && e.is_device_lost()
+        {
+            self.set_lost(source.code());
+        }
     }
 
     /// The lost flag every handle on this device shares, for the swap chain.

@@ -948,6 +948,10 @@ impl Assets {
     /// failure may pass, E_OUTOFMEMORY from a create while a match loads). Starts a loader while fewer run than
     /// wanted.
     fn ask(&self, job: Job) -> Result<()> {
+        // (a lost device: nothing is asked, the frame goes on to its present, which reports the loss)
+        if self.shared.gpu.lost().is_some() {
+            return Ok(());
+        }
         let loads = &self.shared.loads;
         let mut st = lock(&loads.state);
         if let Some(why) = st.failed.remove(&job) {
@@ -1029,6 +1033,7 @@ fn loader(weak: &Weak<Shared>) {
                 }
             }
             Err(e) => {
+                s.gpu.note_lost(&e);
                 st.failed.insert(job, e.to_string());
             }
         }

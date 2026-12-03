@@ -443,7 +443,8 @@ impl WeatherSound {
         let kind = f.at.map(|a| (a.time, a.precip)).filter(|_| heard > 0.0);
         if kind.is_some() && !self.scoped && self.level != Level::Match {
             self.scoped = true;
-            out.push(Call::Scope { name: "weather".into(), keep: Self::scope(has), lazy: Vec::new() });
+            // (a name of its own: a match's begin sets "weather")
+            out.push(Call::Scope { name: "backdrop-weather".into(), keep: Self::scope(has), lazy: Vec::new() });
         }
         let start = self.playing != kind;
         if start {
