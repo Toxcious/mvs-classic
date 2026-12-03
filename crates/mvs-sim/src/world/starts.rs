@@ -1,7 +1,7 @@
 //! The players' start points: ParentGameMode.GetPlayerStart's PlayerStart by tag and team-sorted index, and the port's
 //! own starts past the stage's four for the big matches (more than four players).
 
-use crate::consts::SOLID_FLOOR;
+use crate::consts::{BF_CAPSULE_RADIUS, SOLID_FLOOR};
 use crate::setup::{self as S, MatchSetup, TeamStyle};
 use crate::world::SpawnPoint;
 use mvs_data::stage::{SolidKind, StageData, StageStart};
@@ -44,7 +44,7 @@ pub fn sorted_index(setup: &MatchSetup, teams: &[i32], i: usize) -> usize {
 /// The starts of team-sorted indexes `ns` for the team style `tag`, one per entry of `ns`: below four the stage's
 /// `Player<n + 1>` / `Respawn<n + 1>`, the first one with the style's actor tag (ParentGameMode.GetPlayerStart).
 /// From four on (the port's own big matches), taken in index order: the stage's own point of that index when it stands
-/// [`MIN_START_GAP`] or more from every start taken before it, else the port's own ([`extra_start`]). None where the
+/// [`MIN_START_GAP`] or more from every start taken before it and over a floor ([`grounded`]), else the port's own ([`extra_start`]). None where the
 /// stage lacks one of its four or an extra start finds no place.
 // Deviation: the build reads four starts per tag. The Player5..8 / Respawn5..8 some stages hold (TrainingRoomSmall's
 // Respawn5..8) are data the beta never used, and some of them stand on another start (Batcave's Player5 on Player3,
@@ -61,7 +61,7 @@ pub fn match_starts(st: &StageData, kind: StartKind, tag: &str, ns: &[usize]) ->
         let p = if n < STAGE_STARTS {
             own?
         } else {
-            match own.filter(|p| clear(&taken, *p)) {
+            match own.filter(|p| clear(&taken, *p) && grounded(st, *p)) {
                 Some(p) => p,
                 None => extra_start(st, kind, tag, n, &taken)?,
             }
@@ -140,9 +140,19 @@ fn extra_start(st: &StageData, kind: StartKind, tag: &str, n: usize, taken: &[Sp
             StartKind::Respawn => by,
         };
         let p = SpawnPoint { x: crate::math::narrow(x), y: crate::math::narrow(y), facing };
-        clear(taken, p).then_some(p)
+        (clear(taken, p) && grounded(st, p)).then_some(p)
     })
 }
+/// Whether a fighter standing at `p` has a floor under it ([`floor_top`]) with its whole capsule
+/// ([`BF_CAPSULE_RADIUS`]) inside the floor's span, not hanging past its end.
+// Deviation: the port's own test for its big matches' starts; Trophy's Edge's unused Player7 / 8 stand past its floor.
+pub fn grounded(st: &StageData, p: SpawnPoint) -> bool {
+    let r = f64::from(BF_CAPSULE_RADIUS);
+    // A start's height is narrowed to f32: a floor top up to 1 above it still counts as under it.
+    let (x, y) = (f64::from(p.x), f64::from(p.y) + 1.0);
+    floor_top(st, x - r, y).is_some() && floor_top(st, x + r, y).is_some()
+}
+
 /// The trace down from (x, y): the highest top at or below `y` of the stage's walking boxes whose span holds `x`.
 fn floor_top(st: &StageData, x: f64, y: f64) -> Option<f64> {
     let mut best: Option<f64> = None;

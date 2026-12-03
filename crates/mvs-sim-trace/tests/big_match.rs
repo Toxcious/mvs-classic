@@ -200,7 +200,7 @@ fn a_perk_counts_twice_at_most_from_a_team() {
 /// starts only) and is listed apart.
 #[test]
 fn every_stage_holds_a_big_match() {
-    use mvs_sim::world::starts::{StartKind, big_match_indexes, match_starts};
+    use mvs_sim::world::starts::{StartKind, big_match_indexes, grounded, match_starts};
     let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
         eprintln!("note: no dev store; nothing checked");
         return;
@@ -223,7 +223,10 @@ fn every_stage_holds_a_big_match() {
             let before = failed.len();
             for ns in big_match_indexes(style) {
                 for kind in [StartKind::Spawn, StartKind::Respawn] {
-                    if match_starts(&st.data, kind, tag, &ns).is_some() {
+                    if let Some(ps) = match_starts(&st.data, kind, tag, &ns) {
+                        for (n, p) in ns.iter().zip(&ps).filter(|(n, _)| **n >= 4) {
+                            assert!(grounded(&st.data, *p), "{key} {style:?} {ns:?} {kind:?}: index {n} has no floor");
+                        }
                         continue;
                     }
                     let first = (1..=ns.len()).find(|&k| match_starts(&st.data, kind, tag, &ns[..k]).is_none());
