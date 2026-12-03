@@ -3,22 +3,24 @@
 //! reports it (the present waits on vsync unless the frame rate limit is above the refresh or unlimited; the limit holds
 //! back the start of the next frame, before its input is read).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
-use mvs_d3d::Direct3D11::ID3D11Texture2D;
+use mvs_d3d::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use mvs_d3d::Dxgi::Common::*;
 use mvs_d3d::Dxgi::*;
 #[cfg(windows)]
 use mvs_d3d::Foundation::HANDLE;
 use mvs_d3d::Foundation::HWND;
-use mvs_d3d::core::{BOOL, Interface};
+use mvs_d3d::core::{BOOL, HRESULT, Interface};
 #[cfg(windows)]
 use windows::Win32::Foundation::CloseHandle;
 #[cfg(windows)]
 use windows::Win32::System::Threading::WaitForSingleObjectEx;
 
-use crate::Result;
-use crate::gpu::{Gpu, TexDesc, TexKind, TexViews, Texture, dx};
+use crate::gpu::{Gpu, TexDesc, TexKind, TexViews, Texture, dx, keep_lost};
+use crate::{DEVICE_LOST, Error, Result};
 
 const BUFFERS: u32 = 2;
 const FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -46,6 +48,14 @@ pub struct SwapChain {
     presented: bool,
     /// The last present was paced: the next wait holds the frame's start to the limit.
     pace_next: bool,
+    /// The device, asked why it was removed when a present finds it lost.
+    dev: ID3D11Device,
+    /// The device's lost flag (`Gpu::lost`): a write's failed Map, reported by the next present.
+    lost: Arc<AtomicI32>,
+    /// The presents so far.
+    presents: u64,
+    /// (dev, `--fake-device-lost`) The present, counted from 1, from which the device is taken as removed.
+    fake_lost_at: Option<u64>,
 }
 
 /// The swap chain's flags: the waitable object, and tearing when allowed (ResizeBuffers takes the same).
@@ -135,6 +145,10 @@ impl SwapChain {
                 due: None,
                 presented: true,
                 pace_next: false,
+                dev: gpu.dev.clone(),
+                lost: gpu.lost_flag(),
+                presents: 0,
+                fake_lost_at: None,
             })
         }
     }
@@ -246,8 +260,44 @@ impl SwapChain {
             (0, DXGI_PRESENT(0))
         };
         self.presented = true;
+        self.presents += 1;
+        if self.fake_lost_at.is_some_and(|at| self.presents >= at) {
+            keep_lost(&self.lost, DXGI_ERROR_DEVICE_REMOVED);
+            return Err(Error::Device {
+                what: "IDXGISwapChain Present (faked by --fake-device-lost)".into(),
+                source: DXGI_ERROR_DEVICE_REMOVED.into(),
+            });
+        }
         // SAFETY: a present of this swap chain from the thread that owns its device context.
-        unsafe { self.swap.Present(interval, flags).ok().map_err(dx("IDXGISwapChain Present")) }
+        match unsafe { self.swap.Present(interval, flags).ok() } {
+            Err(source) if DEVICE_LOST.contains(&source.code()) => {
+                Err(Error::Device { what: format!("IDXGISwapChain Present ({})", self.removed_reason()), source })
+            }
+            Err(source) => Err(Error::Device { what: "IDXGISwapChain Present".into(), source }),
+            Ok(()) => match self.lost.load(Ordering::Relaxed) {
+                0 => Ok(()),
+                code => Err(Error::Device {
+                    what: format!("Map WRITE_DISCARD ({})", self.removed_reason()),
+                    source: HRESULT(code).into(),
+                }),
+            },
+        }
+    }
+
+    /// (dev, `--fake-device-lost`) The device taken as removed from the `present`th present on (counted from 1):
+    /// that present and every one after fails with DXGI_ERROR_DEVICE_REMOVED without presenting, and the device's
+    /// writes stop as after a failed Map.
+    pub fn fake_device_lost_at(&mut self, present: u64) {
+        self.fake_lost_at = Some(present);
+    }
+
+    /// Why the device was removed (GetDeviceRemovedReason), as a line for the log.
+    fn removed_reason(&self) -> String {
+        // SAFETY: a device method with no arguments; it answers on a removed device too.
+        match unsafe { self.dev.GetDeviceRemovedReason() } {
+            Ok(()) => "the device reports no removed reason".to_owned(),
+            Err(e) => format!("removed reason: {e}"),
+        }
     }
 }
 

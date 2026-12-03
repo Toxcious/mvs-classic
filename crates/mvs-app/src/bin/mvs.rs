@@ -39,6 +39,8 @@
 //!   [--online-desync-at <tick>] [--feed <trace match>]]
 //!   [--queue-fake [--queue-bots <s>] [--queue-start <s>] [--queue-vote-no] [--queue-path <pm.path json>]]
 //!   [--fake-lobbies] (dev: the custom games list shows ten made-up lobbies)
+//!   [--fake-device-lost <frame>] (dev: with `--play` too: the graphics device taken as lost at the window's
+//!   <frame>th present: the run ends as a driver crash would end it, with its box, crash.log line and exit code 3)
 //!   [--backdrop <map>[,<weather>][@<frame>]].. (dev: the stage select screen's backdrop asked for on the main menu
 //!   at that frame, a script's frame on a scripted run; `none` for none; a stage key in place of a map)
 //!   [--net-cut <s> [--net-cut-at <s>]] [--net-loss <share>] [--net-delay <ms>] [--net-jitter <ms>]
@@ -91,7 +93,7 @@ mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter
 [--online-config <file> [--direct-loopback] [--online-open host|join:<code>|queue:<mode>[,..]] [--online-lag <ms>] \
 [--online-desync-at <tick>] [--feed <trace match>]]
 \n[--queue-fake [--queue-bots <s>] [--queue-start <s>] [--queue-vote-no] [--queue-path <pm.path json>]]\n\
-[--fake-lobbies] [--backdrop <map>[,<weather>][@<frame>]]..\n\
+[--fake-lobbies] [--fake-device-lost <frame>] [--backdrop <map>[,<weather>][@<frame>]]..\n\
 [--net-cut <s> [--net-cut-at <s>]] [--net-loss <share>] [--net-delay <ms>] [--net-jitter <ms>]";
 
 /// The exe's arguments.
@@ -200,7 +202,7 @@ struct Args {
 
 /// The flags of a test or scripted run: one of them mutes the device unless `--sound` is given, so a run the agents
 /// make does not play over the user's own work.
-const TEST_FLAGS: [&str; 15] = [
+const TEST_FLAGS: [&str; 16] = [
     "--ko-cam-shot",
     "--play-shot",
     "--input-script",
@@ -216,6 +218,7 @@ const TEST_FLAGS: [&str; 15] = [
     "--direct-loopback",
     "--queue-fake",
     "--online-config",
+    "--fake-device-lost",
 ];
 
 /// `--online-open`'s value as the menus' command.
@@ -276,6 +279,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                 .ok()
                 .and_then(|e| e.parent().map(|d| mvs_release::online_json(&mvs_release::app_root(d))))
                 .unwrap_or_else(|| PathBuf::from(mvs_release::ONLINE_JSON)),
+            fake_device_lost: None,
         },
         play: false,
         data_given: None,
@@ -544,6 +548,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                 a.queue_fake.get_or_insert_with(Default::default).find_s = secs(it.next(), "--queue-bots")?
             }
             "--fake-lobbies" => a.fake_lobbies = Some(10),
+            "--fake-device-lost" => a.shell.fake_device_lost = Some(u64::from(num(it.next(), "--fake-device-lost")?)),
             "--queue-start" => {
                 a.queue_fake.get_or_insert_with(Default::default).start_s = secs(it.next(), "--queue-start")?
             }
@@ -718,13 +723,18 @@ fn log_panics(data: &std::path::Path) {
         printed(info);
         let thread = std::thread::current().name().unwrap_or("?").to_owned();
         let trace = std::backtrace::Backtrace::force_capture();
-        let at = mvs_app::import::serve::iso_utc(std::time::SystemTime::now());
-        let line = format!("{} at {at}\nthread {thread}: {info}\n{trace}\n", mvs_version::version_line());
-        let _ = std::fs::create_dir_all(&dir);
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.log")) {
-            let _ = std::io::Write::write_all(&mut f, line.as_bytes());
-        }
+        log_crash(&dir, &format!("thread {thread}: {info}\n{trace}"));
     }));
+}
+
+/// `what` appended to `crash.log` in the data folder under the version and the time (UTC).
+fn log_crash(dir: &std::path::Path, what: &str) {
+    let at = mvs_app::import::serve::iso_utc(std::time::SystemTime::now());
+    let line = format!("{} at {at}\n{what}\n", mvs_version::version_line());
+    let _ = std::fs::create_dir_all(dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.log")) {
+        let _ = std::io::Write::write_all(&mut f, line.as_bytes());
+    }
 }
 
 fn run(a: Args) -> mvs_app::Result<()> {
@@ -1002,8 +1012,15 @@ fn main() -> ExitCode {
     }
     mvs_audio::out::wasapi::set_muted(a.muted);
     mvs_app::platform::set_background(a.background);
+    let data = a.shell.data.clone();
     match run(a) {
         Ok(()) => ExitCode::SUCCESS,
+        // (a driver update or crash: the player is told, the reason kept in crash.log)
+        Err(e) if e.is_device_lost() => {
+            log_crash(&data, &format!("the graphics device was lost: {e}\n"));
+            mvs_app::platform::device_lost(&e);
+            ExitCode::from(mvs_app::EXIT_DEVICE_LOST)
+        }
         Err(e) => {
             eprintln!("mvs: {e}");
             ExitCode::FAILURE

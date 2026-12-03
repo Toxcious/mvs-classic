@@ -79,3 +79,18 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// The exit code of a run the graphics device was lost in (`Error::is_device_lost`): 1 is any other failure, 2 a
+/// command line that does not parse.
+pub const EXIT_DEVICE_LOST: u8 = 3;
+
+impl Error {
+    /// The graphics device was lost (`mvs_render::Error::is_device_lost`): the run cannot go on.
+    pub fn is_device_lost(&self) -> bool {
+        match self {
+            Error::Render(e) => e.is_device_lost(),
+            Error::Ui(mvs_ui::Error::Render(e)) => e.is_device_lost(),
+            _ => false,
+        }
+    }
+}

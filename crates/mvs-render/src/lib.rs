@@ -76,3 +76,19 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// The codes a call returns once the device is gone (a driver update or crash, the GPU taken away): nothing on it
+/// works again, and only a new device would.
+pub const DEVICE_LOST: [mvs_d3d::core::HRESULT; 4] = [
+    mvs_d3d::Dxgi::DXGI_ERROR_DEVICE_REMOVED,
+    mvs_d3d::Dxgi::DXGI_ERROR_DEVICE_RESET,
+    mvs_d3d::Dxgi::DXGI_ERROR_DEVICE_HUNG,
+    mvs_d3d::Dxgi::DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+];
+
+impl Error {
+    /// A device call that failed because the device is gone (`DEVICE_LOST`).
+    pub fn is_device_lost(&self) -> bool {
+        matches!(self, Error::Device { source, .. } if DEVICE_LOST.contains(&source.code()))
+    }
+}

@@ -61,6 +61,9 @@ pub struct ShellOptions {
     /// The release's online defaults (`online.json` beside the program; `--online-defaults`): read by a normal run's
     /// sign-in and the launcher's Online tab.
     pub online_defaults: PathBuf,
+    /// (dev) `--fake-device-lost <frame>`: the graphics device taken as lost from that present of the window's swap
+    /// chain on (counted from 1), as a driver update or crash would leave it (`SwapChain::fake_device_lost_at`).
+    pub fake_device_lost: Option<u64>,
 }
 
 /// What the UI crate's screens share, loaded once with the store: the element batches, the menus' widget bundle,
@@ -180,7 +183,10 @@ impl Shell {
         #[cfg(not(windows))]
         let gpu = gpu.inspect_err(|e| crate::platform::no_device(&window, e));
         let gpu = gpu?;
-        let swap = SwapChain::new(&gpu, window.hwnd, window.size)?;
+        let mut swap = SwapChain::new(&gpu, window.hwnd, window.size)?;
+        if let Some(frame) = o.fake_device_lost {
+            swap.fake_device_lost_at(frame);
+        }
         let perf = Perf::new(&gpu, true);
         let mut settings = Settings::load(&o.data);
         // (the settings as on disk are the saved ones; an update's new default background is then given once, and

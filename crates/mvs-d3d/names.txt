@@ -156,6 +156,10 @@ Windows.Win32.Graphics.Direct3D11.ID3D11VertexShader
 
 # Windows.Win32.Graphics.Dxgi
 Windows.Win32.Graphics.Dxgi.CreateDXGIFactory1
+Windows.Win32.Graphics.Dxgi.DXGI_ERROR_DEVICE_HUNG
+Windows.Win32.Graphics.Dxgi.DXGI_ERROR_DEVICE_REMOVED
+Windows.Win32.Graphics.Dxgi.DXGI_ERROR_DEVICE_RESET
+Windows.Win32.Graphics.Dxgi.DXGI_ERROR_DRIVER_INTERNAL_ERROR
 Windows.Win32.Graphics.Dxgi.DXGI_FEATURE_PRESENT_ALLOW_TEARING
 Windows.Win32.Graphics.Dxgi.DXGI_MEMORY_SEGMENT_GROUP_LOCAL
 Windows.Win32.Graphics.Dxgi.DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL

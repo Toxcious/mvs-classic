@@ -9659,6 +9659,11 @@ pub mod Windows {
                         unsafe { core::mem::zeroed() }
                     }
                 }
+                pub const DXGI_ERROR_DEVICE_HUNG: windows_core::HRESULT = windows_core::HRESULT(0x887A0006_u32 as _);
+                pub const DXGI_ERROR_DEVICE_REMOVED: windows_core::HRESULT = windows_core::HRESULT(0x887A0005_u32 as _);
+                pub const DXGI_ERROR_DEVICE_RESET: windows_core::HRESULT = windows_core::HRESULT(0x887A0007_u32 as _);
+                pub const DXGI_ERROR_DRIVER_INTERNAL_ERROR: windows_core::HRESULT =
+                    windows_core::HRESULT(0x887A0020_u32 as _);
                 #[repr(transparent)]
                 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
                 pub struct DXGI_FEATURE(pub i32);

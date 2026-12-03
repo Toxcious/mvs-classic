@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use mvs_d3d::Direct3D::*;
@@ -10,7 +11,7 @@ use mvs_d3d::Direct3D11::*;
 use mvs_d3d::Dxgi::Common::*;
 use mvs_d3d::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1};
 use mvs_d3d::Foundation::{HMODULE, S_FALSE};
-use mvs_d3d::core::{Interface, PCSTR};
+use mvs_d3d::core::{HRESULT, Interface, PCSTR};
 
 use crate::{Error, Result};
 
@@ -18,6 +19,11 @@ use crate::{Error, Result};
 pub(crate) fn dx(what: impl Into<String>) -> impl FnOnce(mvs_d3d::core::Error) -> Error {
     let what = what.into();
     move |source| Error::Device { what, source }
+}
+
+/// `code` kept in a device's lost flag unless one is kept already (a failed call's code is never S_OK, 0).
+pub(crate) fn keep_lost(flag: &AtomicI32, code: HRESULT) {
+    let _ = flag.compare_exchange(0, code.0, Ordering::Relaxed, Ordering::Relaxed);
 }
 
 /// The device on one adapter and a context on it. The device is free-threaded: its creation methods (textures,
@@ -33,6 +39,9 @@ pub struct Gpu {
     /// The adapter's own video memory, bytes (DXGI's DedicatedVideoMemory; 0 for one that shares the system's).
     pub video_memory: u64,
     cache: Arc<Mutex<Cache>>,
+    /// The code of the first write whose Map failed (a lost device's, most often), 0: none; shared by every handle
+    /// on the device and read by the swap chain's next present ([`Gpu::lost`]).
+    lost: Arc<AtomicI32>,
 }
 
 /// A created shader by its stage.
@@ -348,6 +357,7 @@ impl Gpu {
                 adapter: name,
                 video_memory,
                 cache: Arc::default(),
+                lost: Arc::default(),
             })
         }
     }
@@ -360,6 +370,7 @@ impl Gpu {
             adapter: self.adapter.clone(),
             video_memory: self.video_memory,
             cache: self.cache.clone(),
+            lost: self.lost.clone(),
         }
     }
 
@@ -376,6 +387,7 @@ impl Gpu {
             adapter: self.adapter.clone(),
             video_memory: self.video_memory,
             cache: self.cache.clone(),
+            lost: self.lost.clone(),
         })
     }
 
@@ -638,17 +650,42 @@ impl Gpu {
         Ok(s.expect("CreateShaderResourceView"))
     }
 
-    /// A dynamic buffer's new contents (Map WRITE_DISCARD).
+    /// A dynamic buffer's new contents (Map WRITE_DISCARD). A Map that fails (the device lost) writes nothing: its
+    /// code is kept for the swap chain's next present to report ([`Gpu::lost`]), and every write after it is
+    /// skipped.
     pub fn write(&self, b: &Buffer, bytes: &[u8]) {
         assert!(b.desc.dynamic, "write to an immutable buffer");
         assert!(bytes.len() <= b.desc.size as usize, "{} bytes into a buffer of {}", bytes.len(), b.desc.size);
-        // SAFETY: the mapped pointer covers the buffer's `size` bytes, at least `bytes.len()`; unmapped after.
+        if self.lost().is_some() {
+            return;
+        }
+        // SAFETY: the mapped pointer covers the buffer's `size` bytes, at least `bytes.len()`; unmapped after, and
+        // only a Map that succeeded is written through or unmapped.
         unsafe {
             let mut m = D3D11_MAPPED_SUBRESOURCE::default();
-            self.ctx.Map(&b.buf, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut m)).expect("Map WRITE_DISCARD");
+            if let Err(e) = self.ctx.Map(&b.buf, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut m)) {
+                self.set_lost(e.code());
+                return;
+            }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), m.pData as *mut u8, bytes.len());
             self.ctx.Unmap(&b.buf, 0);
         }
+    }
+
+    /// The code of the first write whose Map failed on this device, if one did.
+    pub fn lost(&self) -> Option<HRESULT> {
+        let code = self.lost.load(Ordering::Relaxed);
+        (code != 0).then_some(HRESULT(code))
+    }
+
+    /// The device taken as lost with `code`: writes stop and the next present fails with it.
+    fn set_lost(&self, code: HRESULT) {
+        keep_lost(&self.lost, code);
+    }
+
+    /// The lost flag every handle on this device shares, for the swap chain.
+    pub(crate) fn lost_flag(&self) -> Arc<AtomicI32> {
+        self.lost.clone()
     }
 
     /// A dynamic uniform buffer's new rows (Map WRITE_DISCARD).
@@ -1273,5 +1310,36 @@ impl GpuTimer {
         f.pending = false;
         self.oldest = (self.oldest + 1) % TIMER_FRAMES;
         Some(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BufDesc, BufKind, Gpu, HRESULT};
+    use crate::{DEVICE_LOST, Error};
+
+    #[test]
+    fn device_lost_codes_read_as_lost() {
+        for code in DEVICE_LOST {
+            assert!(Error::Device { what: "Present".into(), source: code.into() }.is_device_lost(), "{code:?}");
+        }
+        // (E_OUTOFMEMORY)
+        let other = Error::Device { what: "Map".into(), source: HRESULT(0x8007_000E_u32.cast_signed()).into() };
+        assert!(!other.is_device_lost());
+    }
+
+    #[test]
+    fn writes_after_a_lost_device_are_skipped() {
+        let Ok(gpu) = Gpu::new(None, false) else {
+            eprintln!("no D3D11 device: skipped");
+            return;
+        };
+        let b = gpu.buffer(&BufDesc { kind: BufKind::Constant, size: 16, dynamic: true }, None).unwrap();
+        gpu.write(&b, &[1; 16]);
+        assert_eq!(gpu.lost(), None);
+        gpu.set_lost(mvs_d3d::Dxgi::DXGI_ERROR_DEVICE_REMOVED);
+        // (no Map, no panic; every handle on the device sees it)
+        gpu.write(&b, &[2; 16]);
+        assert_eq!(gpu.share().lost(), Some(mvs_d3d::Dxgi::DXGI_ERROR_DEVICE_REMOVED));
     }
 }

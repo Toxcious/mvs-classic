@@ -744,6 +744,25 @@ pub fn no_device(window: &Window, error: &dyn std::fmt::Display) {
     vulkan_box(window.win, error);
 }
 
+/// The graphics device was lost (`Error::is_device_lost`, `why` its error): a box says so, with no parent (the window
+/// has closed with the run), unless this is a test run (`set_background`), whose box nobody would close; the error
+/// line is printed either way.
+// Unverified: that DXVK-native reports a lost Vulkan device as DXGI_ERROR_DEVICE_REMOVED at Present or Map, as
+// DXGI does (not run on Linux).
+pub fn device_lost(why: &dyn std::fmt::Display) {
+    eprintln!("mvs: the graphics device was lost ({why})");
+    if BACKGROUND.load(Ordering::Relaxed) {
+        eprintln!("mvs: a background run: no message box");
+        return;
+    }
+    let text = CString::new(mvs_ui::launcher::words::DEVICE_LOST).unwrap_or_default();
+    // SAFETY: a modal box with no parent, its strings alive through the call.
+    let shown = unsafe {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, c"MVS Classic".as_ptr(), text.as_ptr(), std::ptr::null_mut())
+    };
+    eprintln!("mvs: the message box closed (shown: {shown})");
+}
+
 /// The box that names Vulkan and DXVK, over `parent` (null: none), with `error`.
 fn vulkan_box(parent: *mut SDL_Window, error: &dyn std::fmt::Display) {
     let text =

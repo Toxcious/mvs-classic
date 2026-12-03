@@ -187,6 +187,22 @@ pub fn set_background(on: bool) {
     BACKGROUND.store(on, Ordering::Relaxed);
 }
 
+/// The graphics device was lost (`Error::is_device_lost`, `why` its error): a box says so, with no parent (the window
+/// has closed with the run), unless this is a test run (`set_background`), whose box nobody would close; the error
+/// line is printed either way.
+pub fn device_lost(why: &dyn std::fmt::Display) {
+    eprintln!("mvs: the graphics device was lost ({why})");
+    if BACKGROUND.load(Ordering::Relaxed) {
+        eprintln!("mvs: a background run: no message box");
+        return;
+    }
+    let text = HSTRING::from(mvs_ui::launcher::words::DEVICE_LOST);
+    // SAFETY: a modal box with no owner, its strings alive through the call.
+    unsafe {
+        MessageBoxW(None, &text, w!("MVS Classic"), MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
+    }
+}
+
 /// The display a background window sits on: the third, else the last that is not the primary, else the primary.
 fn background_display() -> Option<Display> {
     let all = refresh_displays();

@@ -590,6 +590,9 @@ pub fn no_vulkan(e: &str) -> String {
          maker's) and start the game again."
     )
 }
+/// The box when the graphics device is lost while the game or the launcher runs (a driver update or crash, a
+/// laptop's switch of graphics card): the program closes after it.
+pub const DEVICE_LOST: &str = "The graphics card stopped responding (a driver update or crash), so MVS Classic has to close. Start it again to play.";
 
 // Updates (the launcher's lines, and why a check or a download did not finish).
 pub const CHECKING_UPDATES: &str = "Checking for updates";

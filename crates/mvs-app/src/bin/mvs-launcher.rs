@@ -110,6 +110,11 @@ fn main() -> ExitCode {
     };
     match run(&o) {
         Ok(()) => ExitCode::SUCCESS,
+        // (a driver update or crash: the player is told)
+        Err(e) if e.is_device_lost() => {
+            mvs_app::platform::device_lost(&e);
+            ExitCode::from(mvs_app::EXIT_DEVICE_LOST)
+        }
         Err(e) => {
             eprintln!("mvs-launcher: {e}");
             ExitCode::FAILURE

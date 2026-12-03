@@ -22,6 +22,7 @@ fn a_failed_open_keeps_the_gpu() {
         audio: false,
         audio_offline: false,
         online_defaults: data.join("online.json"),
+        fake_device_lost: None,
     };
     let shell = Shell::new(&o);
     // (Linux: SDL has no video device, as in a container with no display, so there is no window to make)
