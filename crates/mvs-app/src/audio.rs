@@ -278,6 +278,8 @@ pub struct MatchAudio {
     /// was the last event (its next sound is a step).
     weather: weather::WeatherSound,
     weather_frame: weather::Frame,
+    /// `BeginOpts::weather`.
+    weather_scoped: bool,
     step_of: Option<i32>,
     /// `BeginOpts::podium`.
     podium: Vec<(String, PodiumMontages)>,
@@ -305,6 +307,9 @@ pub struct BeginOpts {
     /// that is not the Lab's; None: read from the renderer's store at such a match's begin (empty: the scope holds
     /// the wind bed alone).
     pub podium: Option<Vec<(String, PodiumMontages)>>,
+    /// (the port's own) The match has a weather look with a sound (`weather::WeatherSound::sounds`), whatever the
+    /// player's switch (a look switched on mid match is heard): its scope is one of the begin's.
+    pub weather: bool,
 }
 
 /// A fighter's podium victory and defeat montages: the default skin's, and those of each skin with an entry of its
@@ -375,6 +380,11 @@ impl MatchAudio {
         renderer.set_scenery_sound(Box::new(SceneSound { calls: self.scene.clone(), rtpc }));
     }
 
+    /// Whether it was begun with the weather's scope (`BeginOpts::weather`).
+    pub(crate) fn weather_scoped(&self) -> bool {
+        self.weather_scoped
+    }
+
     /// The events of the scenery it was begun with (`BeginOpts::scenery_events`).
     pub(crate) fn scenery_events(&self) -> &[String] {
         &self.scenery_events
@@ -400,7 +410,7 @@ impl MatchAudio {
 
     /// [`MatchAudio::with_index`] with the begin's options.
     pub fn with_opts(world: &World, known: Index, out: &mut Vec<Line>, opts: BeginOpts) -> MatchAudio {
-        let BeginOpts { kept, music_skin, net_me, scenery_events, me, announcer, podium } = opts;
+        let BeginOpts { kept, music_skin, net_me, scenery_events, me, announcer, podium, weather } = opts;
         let lab = !world.setup.flow;
         let skin = music_skin.unwrap_or_else(|| Self::draw_music_skin(world));
         let mut m = MatchAudio {
@@ -430,6 +440,7 @@ impl MatchAudio {
             winter: winter::Winter::default(),
             weather: weather::WeatherSound::new(weather::Level::Match, Self::stage_own_events(world)),
             weather_frame: weather::Frame::default(),
+            weather_scoped: weather,
             step_of: None,
             podium: podium.unwrap_or_default(),
         };
@@ -579,6 +590,11 @@ impl MatchAudio {
         c.scope("sea", sea, Vec::new());
         let winter = winter::scope(world).into_iter().filter(|e| self.known.has(e)).collect();
         c.scope("winter", winter, Vec::new());
+        // (the port's own) The weather's sounds: with a match's weather its banks load with the match's; an empty list
+        // lets go of the last match's.
+        let weather =
+            if self.weather_scoped { weather::WeatherSound::scope(|e| self.known.has(e)) } else { Vec::new() };
+        c.scope("weather", weather, Vec::new());
         if self.kept {
             let items = self.item_events(world);
             c.scope("items", items, Vec::new());
@@ -1818,6 +1834,46 @@ mod tests {
         assert_eq!(key_text("proj#d", 0, 7), "proj7d");
         assert_eq!(key_text(":vo", 1, 3), "1:vo3");
         assert_eq!(key_text(":", 1, 6), "1:6");
+    }
+    /// (the port's own) The weather's scope is one of the begin's: its sounds the build has with a weather, an empty
+    /// list (the last match's let go) without one; a frame of the weather then scopes nothing more.
+    #[test]
+    fn the_weather_s_scope_is_set_at_the_begin() {
+        let Some(h) = harness::at("finn-shaggy", 0) else { return };
+        let known = || Index::new(weather::SOUNDS.iter().map(|e| (*e).to_owned()));
+        let scope = |out: &[Line]| {
+            let named = out.iter().filter_map(|l| match &l.call {
+                Call::Scope { name, keep, lazy } if name == "weather" => Some((keep.clone(), lazy.clone())),
+                _ => None,
+            });
+            named.collect::<Vec<_>>()
+        };
+        let mut out = Vec::new();
+        let opts = BeginOpts { weather: true, ..BeginOpts::default() };
+        let mut m = MatchAudio::with_opts(&h.w, known(), &mut out, opts);
+        let all: Vec<String> = weather::SOUNDS.iter().map(|e| (*e).to_owned()).collect();
+        assert_eq!(scope(&out), [(all, Vec::new())]);
+        assert!(m.weather_scoped());
+        out.clear();
+        let rain = mvs_render::weather::WeatherAt {
+            time: None,
+            precip: Some(mvs_render::weather::Precip::Rain),
+            clock: 30.0,
+            seed: 1,
+            fade: 1.0,
+        };
+        m.set_weather(Some(rain), "m011", true);
+        let pov =
+            Pov { pos: [-1500.0, 0.0, 200.0], right: [0.0, 1.0, 0.0], up: [0.0, 0.0, 1.0], front: [1.0, 0.0, 0.0] };
+        m.frame(h.w.flow.tick, &pov, &mut NoViews, &mut out);
+        assert!(out.iter().any(|l| matches!(&l.call, Call::Post { key: Some(_), .. })), "the bed plays");
+        assert!(scope(&out).is_empty(), "no scope of the frame's");
+        out.clear();
+        let _ = MatchAudio::with_opts(&h.w, known(), &mut out, BeginOpts::default());
+        assert_eq!(scope(&out), [(Vec::new(), Vec::new())]);
+        assert!(weather::WeatherSound::sounds(None, Some(mvs_render::weather::Precip::Rain)));
+        assert!(!weather::WeatherSound::sounds(Some(mvs_render::weather::TimeOfDay::Rave), None));
+        assert!(!weather::WeatherSound::sounds(None, None));
     }
     /// (the port's own) A surface sound on a floor takes the weather's step layer; with no weather the same events
     /// post nothing more.

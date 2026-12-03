@@ -98,6 +98,8 @@ struct AudioJob {
     /// The open scenery's events (a kept level's), else None: the job reads the stage's.
     scenery_events: Option<Vec<String>>,
     net_me: Option<i32>,
+    /// (the port's own) `BeginOpts::weather`: the match's weather has a sound.
+    weather: bool,
 }
 
 /// The HUD's part of a job.
@@ -149,11 +151,19 @@ impl PrepareJob {
             _ => None,
         };
         let net_me = if key.online { i32::try_from(key.me).ok() } else { None };
+        // (the port's own weather as `MatchLoop::new` resolves it: a job's match is on no custom map, so the pick is
+        // the start's, or `--weather`)
+        let pick = sh.weather.unwrap_or(start.weather);
+        let stage_key = mvs_render::stage::stage_key(&key.stage);
+        let (time, precip) =
+            mvs_ui::menu::weather::resolve(pick, &stage_key, mvs_ui::menu::weather::weather_seed(key.seed));
+        let weather = crate::audio::weather::WeatherSound::sounds(time, precip);
         let audio = sh.audio.as_ref().map(|a| AudioJob {
             source: a.source(),
             announcer_pack: sh.settings.hydra.announcer_pack.path.clone(),
             scenery_events,
             net_me,
+            weather,
         });
         let hud = sh.ui.as_ref().map(|u| HudJob {
             text: u.text.clone(),
@@ -284,6 +294,7 @@ fn begin_audio(world: &World, key: &PrepKey, a: AudioJob) -> AudioBegun {
         scenery_events,
         // (the podium only follows a match that is not the Lab's)
         podium: world.setup.flow.then(|| crate::audio::podium_montages(a.source.store())),
+        weather: a.weather,
         ..BeginOpts::default()
     };
     let mut calls: Vec<Line> = Vec::new();

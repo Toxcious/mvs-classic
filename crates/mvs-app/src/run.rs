@@ -1249,12 +1249,16 @@ impl MatchLoop {
         } else {
             None
         };
-        // (the glue a loader thread began, when the scenery's events and the kept music it assumed hold)
+        // (the port's own) the weather's sound scope is the begin's when the match's look has a sound
+        let weather_sounds =
+            weather.as_ref().is_some_and(|w| crate::audio::weather::WeatherSound::sounds(w.time, w.precip));
+        // (the glue a loader thread began, when the scenery's events, the kept music and the weather it assumed hold)
         let scenery_events = renderer.scenery_sound_events();
-        let begun = parts
-            .as_mut()
-            .and_then(|p| p.audio.take())
-            .filter(|(m, _)| m.scenery_events() == scenery_events.as_slice() && taken.music.is_some() == level_kept);
+        let begun = parts.as_mut().and_then(|p| p.audio.take()).filter(|(m, _)| {
+            m.scenery_events() == scenery_events.as_slice()
+                && taken.music.is_some() == level_kept
+                && m.weather_scoped() == weather_sounds
+        });
         let match_audio = match (&sh.audio, begun) {
             (Some(audio), Some((mut m, begin))) => {
                 if let Some(k) = &taken.music {
@@ -1282,7 +1286,14 @@ impl MatchLoop {
                         (Index::new(audio.init().events.keys().cloned()), announcer)
                     }
                 };
-                let opts = BeginOpts { kept: taken.music.clone(), net_me, me, announcer, ..BeginOpts::default() };
+                let opts = BeginOpts {
+                    kept: taken.music.clone(),
+                    net_me,
+                    me,
+                    announcer,
+                    weather: weather_sounds,
+                    ..BeginOpts::default()
+                };
                 let rtpc = Some(audio.rtpc_mirror());
                 Some(MatchAudio::begin_known(&world, renderer, known, rtpc, opts, &mut calls)?)
             }

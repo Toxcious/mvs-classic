@@ -422,19 +422,26 @@ impl WeatherSound {
         SOUNDS.iter().filter(|e| has(e)).map(|e| (*e).to_owned()).collect()
     }
 
+    /// Whether a weather of `time` and `precip` plays a sound: a bed (Rave alone has none), and with it the claps and
+    /// the steps' layer.
+    pub fn sounds(time: Option<TimeOfDay>, precip: Option<Precip>) -> bool {
+        !bed((time, precip)).is_empty()
+    }
+
     /// The bed's layers this weather plays (the stage's own left out).
     fn layers(&self, b: Bed) -> Vec<(usize, Layer)> {
         bed(b).into_iter().enumerate().filter(|(_, l)| !self.own.iter().any(|e| e == l.ev)).collect()
     }
 
     /// The frame's weather and the listener (`pos`, `right`, `front`): the bed started, placed, or stopped, the claps
-    /// due played. `has` says which events the build has (the scope's).
+    /// due played. `has` says which events the build has (the scope's). A match's scope is one of its begin's
+    /// (`MatchAudio`'s `begin_match_calls`); another level scopes the first frame it is heard.
     pub fn frame(&mut self, f: Frame, pos: V3, right: V3, front: V3, has: &dyn Fn(&str) -> bool, out: &mut Vec<Call>) {
         self.frame = f;
         self.pov = Some((pos, right, front));
         let heard = f.heard();
         let kind = f.at.map(|a| (a.time, a.precip)).filter(|_| heard > 0.0);
-        if kind.is_some() && !self.scoped {
+        if kind.is_some() && !self.scoped && self.level != Level::Match {
             self.scoped = true;
             out.push(Call::Scope { name: "weather".into(), keep: Self::scope(has), lazy: Vec::new() });
         }
@@ -658,7 +665,7 @@ mod tests {
         let mut f = Frame { at: weather(WeatherKind::Thunder, 0.0, 0.2), indoor: false, effects: true, storm: 0.0 };
         w.frame(f, [0.0; 3], RIGHT, FRONT, &has, &mut out);
         let posts = |out: &[Call]| out.iter().filter(|c| matches!(c, Call::Post { key: Some(_), .. })).count();
-        assert!(matches!(&out[0], Call::Scope { name, .. } if name == "weather"));
+        assert!(!out.iter().any(|c| matches!(c, Call::Scope { .. })), "a match's scope is its begin's");
         assert_eq!(posts(&out), 3, "rain, its wash and the storm's wind");
         let far = out.iter().find_map(|c| match c {
             Call::SetEmitter { owner: AK_BED, pos, .. } => Some(pos[0]),
