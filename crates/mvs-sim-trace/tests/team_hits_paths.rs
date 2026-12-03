@@ -195,7 +195,9 @@ fn the_sass_bubble_arms_a_team_mates_evidence() {
     let cls = w.lit("VelmaEvidence_C");
     let ev = spawn_evidence_actor(w, v, cls, x, y, 0.0, 0.0, 0.0, 0.0).expect("the evidence spawns");
     let bs = bodies(w, ev);
-    assert_eq!(bs.len(), 1, "the evidence's Destructible sphere is a trace body");
+    // the Destructible sphere, then the Capsule (WorldDynamic, Tom's trap meets it)
+    assert_eq!(bs.len(), 2, "the evidence's Destructible sphere and Capsule are its trace bodies");
+    assert_eq!(bs[1].object_type, 1, "the Capsule is WorldDynamic");
     assert!(bs[0].r > 0.0 && bs[0].object_type == 18, "the sphere (r {}), HurtBox ({})", bs[0].r, bs[0].object_type);
     let (ex, ey) = (bs[0].ax, bs[0].ay);
     let (armed, listed) = bubble_on(&mut h, ev, ex, ey);

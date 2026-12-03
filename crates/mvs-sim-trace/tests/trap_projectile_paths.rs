@@ -1,7 +1,7 @@
-//! Items and projectiles of another team on Tom and Jerry's mouse trap: its TriggerVolume (r 200, once TriggerGate is
-//! up) and its ProjectileCollision (r 32, IsProjectile: damage only from a hit with DestroyProjectiles). The oracle
-//! has neither the items in the volume nor the hit boxes over the collision. On fresh Worlds; without a store they
-//! check nothing.
+//! Items, projectiles and World.actors of another team on Tom and Jerry's mouse trap: its TriggerVolume (r 200, once
+//! TriggerGate is up) and its ProjectileCollision (r 32, IsProjectile: damage only from a hit with
+//! DestroyProjectiles). The oracle has neither the items in the volume, nor the world actors' WorldDynamic bodies in
+//! it, nor the hit boxes over the collision. On fresh Worlds; without a store they check nothing.
 //! Unverified: no oracle probe exists; the asserts are the build's graphs (MouseTrap_SpawnedActor @3894-4568 and
 //! @5410-5424, HitBoxHandler @15084-15630, ItemActorParent's HitNonPlayer @9018-9354).
 
@@ -262,4 +262,73 @@ fn an_item_and_a_projectile_of_one_number_are_two_actors() {
     }
     let s = trap(&h, t);
     assert!(s.sprung, "the projectile springs it: {:?}", s.inside);
+}
+
+/// A World.actors actor of fighter 1's at `at` (its spawn place far off, then put there).
+fn world_actor(h: &mut Harness, cls: &str, at: V2) -> ActorId {
+    let f = h.fighter(1);
+    let r = SpawnRequest {
+        cls: h.w.lit(cls),
+        n: NotifyRef { montage: Name::NONE, index: 0 },
+        attack_id: h.w.fighter(f).decay.attack_count,
+        foreign: Foreign::None,
+        copy: None,
+        charge: None,
+        aim: None,
+        props: Some(Arc::new(Props::new())),
+        instigator: None,
+        origin: Some(at),
+    };
+    let id = spawn_world_actor(&mut h.w, f, &r).unwrap_or_else(|| panic!("{cls} spawns"));
+    hold_actor(h, id, at);
+    id
+}
+
+/// The actor kept at `at`, standing still.
+fn hold_actor(h: &mut Harness, id: ActorId, at: V2) {
+    let Some(a) = h.w.actors.actors.get_mut(id) else { return };
+    match &mut a.state {
+        WorldActorState::Evidence(s) => (s.x, s.y, s.vx, s.vy) = (at.x, at.y, 0.0, 0.0),
+        WorldActorState::SnackBox(s) => (s.x, s.y, s.vx, s.vy) = (at.x, at.y, 0.0, 0.0),
+        WorldActorState::JakeHouse(s) => (s.x, s.y) = (at.x, at.y),
+        WorldActorState::Bolt(s) => (s.x, s.y) = (at.x, at.y),
+        WorldActorState::MouseTrap(s) => (s.x, s.y) = (at.x, at.y),
+        _ => panic!("an actor the test does not hold"),
+    }
+}
+
+/// The World.actors whose WorldDynamic bodies the TriggerVolume answers: the owner, the class, the body.
+const BODIES: [(&str, &str, &str); 6] = [
+    ("velma", "VelmaEvidence_C", "the Capsule"),
+    ("velma", "VelmaEvidenceNoGrav_C", "the Capsule"),
+    ("shaggy", "ScoobySnackBox_C", "the Capsule"),
+    ("jake", "JakeHouse_Actor_C", "Box"),
+    ("blackadam", "C021_Bolt_C", "the root Capsule"),
+    ("tomandjerry", "MouseTrap_SpawnedActor_C", "the root Capsule"),
+];
+
+/// Each World.actors actor above 160 from the armed trap, standing still: another team's springs it; one of Tom's
+/// team does not.
+#[test]
+fn an_enemy_world_actors_body_in_the_volume_springs_the_trap() {
+    for (owner, cls, body) in BODIES {
+        for team in [1, 0] {
+            let Some((mut h, t, at)) = trap_match(owner, team, true) else { return };
+            let p = V2 { x: at.x + 160.0, y: at.y };
+            let a = world_actor(&mut h, cls, p);
+            let mut sprung = None;
+            for n in 0..6 {
+                step(&mut h);
+                hold_actor(&mut h, a, p);
+                if trap(&h, t).sprung && sprung.is_none() {
+                    sprung = Some(n);
+                }
+            }
+            let what = format!("{cls} ({body}) of team {team}");
+            assert_eq!(sprung.is_some(), team == 1, "{what}");
+            if team == 1 {
+                assert!(trap(&h, t).inside.iter().any(|&k| k >= 1000), "{what}: an actor in the volume's list");
+            }
+        }
+    }
 }

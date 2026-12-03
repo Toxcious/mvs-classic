@@ -806,27 +806,60 @@ fn enemy_hit_over(w: &mut World, id: ActorId) -> bool {
 /// type HurtBox (ECC_GameTraceChannel17), query on, Overlap to HitBox alone (no trace channel blocked). What meets it:
 /// the object queries for HurtBox whose responder is a HitBox: the projectiles' and items' hit bodies through
 /// `spawned_meet_bodies`, the sass bubbles' Box and Marvin's ray (`actor_body_types`).
+///
+/// Then the Capsule (`capsule_over`'s segment, turned by the body's roll): Custom with no saved ObjectType
+/// (WorldDynamic), QueryAndPhysics, Overlap to WorldDynamic, Pawn and HitBox: what the object queries for WorldDynamic
+/// meet (Tom's trap's TriggerVolume among them). Its one SetActorEnableCollision(false) @6960 is ActivateGeometric's,
+/// which nothing calls: it stays on for the actor's life.
 fn evidence_bodies(w: &World, id: ActorId, out: &mut Vec<TraceBody>) {
     let Some(a) = w.actors.actors.get(id) else { return };
     let WorldActorState::Evidence(ev) = &a.state else { return };
-    if a.dead || ev.grab_radius.is_nan() || ev.grab_radius <= 0.0 {
+    if a.dead {
         return;
     }
-    let comp =
-        actor_data(w, &w.data, ActorRef::Fighter(a.owner), a.cls).and_then(|d| obj(&d.components, "Destructible"));
-    let Some(info) = body_info(comp, None).filter(|i| i.on) else { return };
+    let comps = actor_data(w, &w.data, ActorRef::Fighter(a.owner), a.cls).map(|d| &d.components);
+    if !ev.grab_radius.is_nan()
+        && ev.grab_radius > 0.0
+        && let Some(info) = body_info(comps.and_then(|c| obj(c, "Destructible")), None).filter(|i| i.on)
+    {
+        out.push(TraceBody {
+            ax: ev.x,
+            ay: ev.y,
+            bx: ev.x,
+            by: ev.y,
+            hx: 0.0,
+            hy: 0.0,
+            r: ev.grab_radius,
+            z: 0.0,
+            object_type: info.kind,
+            profile: info.profile,
+            component: name!("Destructible"),
+            actor: Some(ActorRef::Actor(id)),
+            platform: -1,
+            blocks: info.blocks,
+            poly: None,
+            floor: None,
+        });
+    }
+    let Some(info) = body_info(comps.and_then(|c| obj(c, "Capsule")), None) else { return };
+    if !info.on || info.kind < 0 || ev.radius.is_nan() || ev.radius <= 0.0 {
+        return;
+    }
+    let l = max(ev.half - ev.radius, 0.0);
+    let r = quat_rotate_vector(rotator_quaternion([0.0, 0.0, ev.angle * RAD_TO_DEG]), [0.0, 0.0, l]);
+    let (ux, uy) = (-r[1], r[2]);
     out.push(TraceBody {
-        ax: ev.x,
-        ay: ev.y,
-        bx: ev.x,
-        by: ev.y,
+        ax: ev.x + ux,
+        ay: ev.y + uy,
+        bx: ev.x - ux,
+        by: ev.y - uy,
         hx: 0.0,
         hy: 0.0,
-        r: ev.grab_radius,
-        z: 0.0,
+        r: ev.radius,
+        z: Real::NAN,
         object_type: info.kind,
         profile: info.profile,
-        component: name!("Destructible"),
+        component: name!("Capsule"),
         actor: Some(ActorRef::Actor(id)),
         platform: -1,
         blocks: info.blocks,

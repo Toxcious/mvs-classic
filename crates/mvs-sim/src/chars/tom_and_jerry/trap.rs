@@ -15,16 +15,22 @@
 //!   Delay(0.4) @5169 -> @56 K2_DestroyActor.
 //
 // Deviation (trap a): the TriggerVolume's overlaps are taken in the trap's tick, at the places the frame's moves
-// left, as one overlap per actor: the bodies of Pawn, PhysicsBody, ProjectileDestructible and Item that answer its
-// WorldDynamic with Overlap or Block (`sphere_overlap_actors` with that responder; Item is unlisted in its saved
-// responses: the channel's default, Overlap). The build's begin overlaps come inside the other actor's move; the items
-// move behind the trap's step, so theirs are seen a tick later. An item with its collision off (`no_collision`) and
-// one with no owner are not met; nor are the bodies of WorldDynamic, which the volume overlaps too. Another actor's
-// Comp_Actor_Destructible invulnerability is taken as none for a spawned actor (no InvulnerabilityCount in the port).
+// left, as one overlap per actor: the bodies of WorldDynamic, Pawn, PhysicsBody, ProjectileDestructible and Item
+// that answer its WorldDynamic with Overlap or Block (`sphere_overlap_actors` with that responder; Item is unlisted in
+// its saved responses: the channel's default, Overlap). The build's begin overlaps come inside the other actor's move;
+// the items move behind the trap's step, so theirs are seen a tick later. An item with its collision off
+// (`no_collision`) and one with no owner are not met. A World.actors class meets it with the bodies its `bodies` hook
+// gives: a class whose hook leaves out a WorldDynamic body (most leave out SpawnedActorParent's root Capsule) is not
+// met by it. Another actor's Comp_Actor_Destructible invulnerability is taken as none for a spawned actor (no
+// InvulnerabilityCount in the port).
 // Deviation (trap b): the ride is the hit body's own move of the frame (`TraceHit::floor`: a moving stage platform, a
 // stage solid, a spawned box), added at the head of the trap's step; the build's weld moves the actor inside its
 // parent's move. A HitActor with no floor of its own in the port is warned and not ridden. Unverified (trap b): the
 // attach parent's own destroy is taken as the stock detach with KeepWorld: the trap stays where it is.
+// Unverified (trap b): while Taz eats the trap (Buff_C015HitProjectile) the attach stays, as in the build, so the
+// ride still adds the parent's move; the eat's teleport (`carry_place`) comes behind it in the frame (the actor's buff
+// pass follows its step) and sets the place the timeline gives. Which of the parent's move and the timeline's update
+// comes last in the build's frame is not read.
 // Unverified (trap c): the latent Delays count from the call's age (World.actors kinds tick behind the spawn loop: a
 // Delay of BeginPlay counts the spawn frame); a second Detonate while a Delay of it is pending leaves that Delay as
 // it is (UE's Delay node ignores a call while its action is pending).
@@ -38,6 +44,10 @@
 // CanProjectileClank is false (SpawnedActorParent's BPI_CanProjectileClank @0).
 // Unverified (trap f): the ground probe runs in the `spawned` hook (the trap's id is known there), after the actor is
 // listed; the probe ignores the trap itself either way.
+// The calls another class's graph makes on it (CarryHooks): Buff_C015HitProjectile's SetActorEnableCollision(false)
+// @1289 and K2_SetActorLocation(teleport) each update; Comp_Pawn_Portal's K2_TeleportTo, which PortalParent's
+// TeleportActor never makes on an attached actor (@7601-7741). Its root has no ProjectileMovement and does not
+// simulate: the tunnel refuses it (`moving` false).
 
 use indexmap::IndexSet;
 
@@ -60,13 +70,13 @@ use crate::fighter::control::{attack_dodged, dodge_over};
 use crate::fighter::match_side::SpawnRequest;
 use crate::fighter::moves::V2;
 use crate::fighter::traces::{
-    OBJ_ITEM, OBJ_PAWN, OBJ_PHYSICS_BODY, OBJ_PROJECTILE_DESTRUCTIBLE, OBJ_WORLD_DYNAMIC, TRACE_PROJECTILE_GROUND,
-    TraceBody, body_info, box_trace_single, sphere_overlap_actors,
+    BodyInfo, OBJ_ITEM, OBJ_PAWN, OBJ_PHYSICS_BODY, OBJ_PROJECTILE_DESTRUCTIBLE, OBJ_WORLD_DYNAMIC,
+    TRACE_PROJECTILE_GROUND, TraceBody, body_info, box_trace_single, sphere_overlap_actors,
 };
 use crate::fighter::{FighterId, facing, invulnerable};
 use crate::name;
 use crate::names::Name;
-use crate::registry::entries::{ActorEntry, ActorHooks, SizeHooks, WorldActorHooks};
+use crate::registry::entries::{ActorEntry, ActorHooks, CarryHooks, SizeHooks, WorldActorHooks};
 use crate::registry::props::{all_fighters, flag, num, num_or, obj};
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
@@ -135,6 +145,10 @@ pub struct MouseTrap {
     pub ended: bool,
     /// The attach parent's floor it rides (the BeginPlay probe's `TraceHit::floor`), `None` for none.
     pub floor: Option<PlatformRef>,
+    /// K2_AttachToActor(HitActor) @2341 found a HitActor: GetAttachParentActor is valid (until its destroy detaches).
+    pub attached: bool,
+    /// SetActorEnableCollision(false) (the carry hook): no overlap, no query, no hit box.
+    pub no_collision: bool,
     /// The spheres' radii at scale 1 (the root's scale is taken at the read).
     pub trigger_r: Real,
     pub hit_r: Real,
@@ -175,6 +189,8 @@ impl Default for MouseTrap {
             destroy_at: -1.0,
             ended: false,
             floor: None,
+            attached: false,
+            no_collision: false,
             trigger_r: 32.0,
             hit_r: 32.0,
             hurt_r: 32.0,
@@ -424,8 +440,12 @@ fn overlaps(w: &mut World, id: ActorId) {
         let s = state(w, id);
         (s.x, s.y, s.trigger_r * scale(w, id))
     };
-    let types = [OBJ_PAWN, OBJ_PHYSICS_BODY, OBJ_PROJECTILE_DESTRUCTIBLE, OBJ_ITEM].map(crate::real);
-    let listed = sphere_overlap_actors(w, x, y, r, &types, &[Some(me)], crate::real(OBJ_WORLD_DYNAMIC));
+    let types = [OBJ_WORLD_DYNAMIC, OBJ_PAWN, OBJ_PHYSICS_BODY, OBJ_PROJECTILE_DESTRUCTIBLE, OBJ_ITEM].map(crate::real);
+    let listed = if state(w, id).no_collision {
+        Vec::new()
+    } else {
+        sphere_overlap_actors(w, x, y, r, &types, &[Some(me)], crate::real(OBJ_WORLD_DYNAMIC))
+    };
     let found: Vec<ActorRef> = listed.into_iter().filter(|&o| is_trigger_actor(w, me, o)).collect();
     let keys: Vec<i32> = found.iter().map(|&o| key_of(w, o)).collect();
     let mut i = state(w, id).inside.len();
@@ -464,6 +484,8 @@ fn attach_trap(w: &mut World, id: ActorId) {
     else {
         return; // K2_AttachToActor(None): nothing; the cast fails
     };
+    // (the level's bodies are actors of the build too: every hit attaches)
+    state_mut(w, id).attached = true;
     if let Some(fl) = hit.floor {
         state_mut(w, id).floor = Some(fl);
     } else if let Some(a) = hit.actor {
@@ -479,11 +501,13 @@ fn attach_trap(w: &mut World, id: ActorId) {
     bind_ground_destroyed(w, Some(&hit), me, GROUND_DESTROYED);
 }
 
-/// GroundDestroyed @5405 -> the hit gate @4328 (no Audio Trigger).
+/// GroundDestroyed @5405 -> the hit gate @4328 (no Audio Trigger). The attach parent's destroy detaches the trap
+/// (Unverified trap b).
 fn ground_destroyed(w: &mut World, a: ActorRef, _wall: WallActor) {
     if let ActorRef::Actor(id) = a
         && !is_dead(w, id)
     {
+        state_mut(w, id).attached = false;
         hit_gate(w, id);
     }
 }
@@ -558,7 +582,7 @@ fn hits(w: &mut World, id: ActorId) {
     if is_dead(w, id) {
         return;
     }
-    if !state(w, id).hit_on {
+    if !state(w, id).hit_on || state(w, id).no_collision {
         state_mut(w, id).over.clear();
         return;
     }
@@ -638,7 +662,7 @@ fn attack_type(w: &World, id: ActorId) -> i32 {
 }
 
 fn hurt_box(w: &World, id: ActorId) -> Option<WorldSphere> {
-    if is_dead(w, id) {
+    if is_dead(w, id) || state(w, id).no_collision {
         return None;
     }
     let s = state(w, id);
@@ -654,16 +678,30 @@ fn sphere_body(
     name: Name,
     out: &mut Vec<TraceBody>,
 ) {
-    let Some(info) = body_info(comp, None) else { return };
+    capsule_body(w, id, body_info(comp, None), r, r, name, out);
+}
+
+/// One upright capsule body at the root (radius `r`, half height `h`; a sphere where they are equal).
+fn capsule_body(
+    w: &World,
+    id: ActorId,
+    info: Option<BodyInfo>,
+    r: Real,
+    h: Real,
+    name: Name,
+    out: &mut Vec<TraceBody>,
+) {
+    let Some(info) = info else { return };
     if !info.on || info.kind < 0 {
         return;
     }
     let s = state(w, id);
+    let l = crate::math::max(h - r, 0.0);
     out.push(TraceBody {
         ax: s.x,
-        ay: s.y,
+        ay: s.y - l,
         bx: s.x,
-        by: s.y,
+        by: s.y + l,
         hx: 0.0,
         hy: 0.0,
         r,
@@ -679,15 +717,22 @@ fn sphere_body(
     });
 }
 
-/// Its bodies for the traces: ProjectileCollision (ProjectileDestructible) always, TriggerVolume once the gate has
-/// turned it on (QueryOnly @71), HitBox while HitBoxOn? (UpdateHitbox), each a sphere at the root.
+/// Its bodies for the traces: the root Capsule (SpawnedActorParent's: no profile saved, the shape's OverlapAllDynamic,
+/// WorldDynamic, QueryOnly; no size saved, the CapsuleComponent's 22 / 44) and ProjectileCollision
+/// (ProjectileDestructible) always, TriggerVolume once the gate has turned it on (QueryOnly @71), HitBox while
+/// HitBoxOn? (UpdateHitbox), the spheres at the root; none with its collision off (`no_collision`).
 fn bodies(w: &World, id: ActorId, out: &mut Vec<TraceBody>) {
     let a = w.actors.actors.get(id).expect("a live world actor");
-    if a.dead {
+    if a.dead || state(w, id).no_collision {
         return;
     }
     let Some(def) = actor_class_def(w, a.owner, a.cls) else { return };
     let (s, k) = (state(w, id), scale(w, id));
+    let cap = obj(&def.components, "Capsule");
+    let size = |key: &str, d: Real| cap.and_then(|c| num(c, key)).unwrap_or(d);
+    let (cr, ch) = (size("CapsuleRadius", 22.0), size("CapsuleHalfHeight", 44.0));
+    let info = body_info(cap, Some(name!("OverlapAllDynamic")));
+    capsule_body(w, id, info, cr * k, ch * k, name!("Capsule"), out);
     sphere_body(w, id, obj(&def.components, "ProjectileCollision"), s.hurt_r * k, name!("ProjectileCollision"), out);
     if s.trigger_gate {
         sphere_body(w, id, obj(&def.components, "TriggerVolume"), s.trigger_r * k, name!("TriggerVolume"), out);
@@ -764,6 +809,83 @@ fn spawn(w: &mut World, f: FighterId, r: &SpawnRequest) -> (WorldActorState, boo
     (WorldActorState::MouseTrap(t), dead)
 }
 
+// ---------------------------------------------------------------- the calls of another class's graph (CarryHooks)
+
+fn carry_trap(w: &World, a: ActorRef) -> Option<&MouseTrap> {
+    let ActorRef::Actor(id) = a else { return None };
+    match &w.actors.actors.get(id)?.state {
+        WorldActorState::MouseTrap(s) => Some(s),
+        _ => None,
+    }
+}
+
+fn carry_trap_mut(w: &mut World, a: ActorRef) -> Option<&mut MouseTrap> {
+    let ActorRef::Actor(id) = a else { return None };
+    match &mut w.actors.actors.get_mut(id)?.state {
+        WorldActorState::MouseTrap(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// No ProjectileMovement, a root that does not simulate.
+fn carry_moving(_w: &World, _a: ActorRef) -> bool {
+    false
+}
+
+fn carry_at(w: &World, a: ActorRef) -> V2 {
+    carry_trap(w, a).map_or(V2 { x: 0.0, y: 0.0 }, |t| V2 { x: t.x, y: t.y })
+}
+
+/// K2_SetActorLocation(teleport) of the eat, and the portal's K2_TeleportTo.
+// Deviation: PortalParent TeleportActor stops at an attached actor (@7601-7741); the port's portal reads no attach
+// parent of a spawned actor, so its call is refused here (its effects and its list entry still come). The eat's call
+// (the collision off) moves it attached or not, as in the build.
+fn carry_place(w: &mut World, a: ActorRef, x: Real, y: Real) {
+    let Some(t) = carry_trap_mut(w, a) else { return };
+    if t.attached && !t.no_collision {
+        return;
+    }
+    t.x = x;
+    t.y = y;
+}
+
+/// GetVelocity(): no movement component, a root that does not simulate.
+fn carry_velocity(_w: &World, _a: ActorRef) -> V2 {
+    V2 { x: 0.0, y: 0.0 }
+}
+
+/// No movement component to take a velocity.
+fn carry_set_velocity(_w: &mut World, _a: ActorRef, _vx: Real, _vy: Real) {}
+
+/// SetActorEnableCollision: every component's collision (the Capsule, ProjectileCollision, TriggerVolume, HitBox).
+/// Turned off, the overlaps end at once: the TriggerVolume's (its end overlap's RemoveItem @1307 on
+/// OverlappingInvulnerableFighters) and the HitBox's.
+fn carry_collision(w: &mut World, a: ActorRef, _buff: u32, on: bool) {
+    let Some(t) = carry_trap_mut(w, a) else { return };
+    t.no_collision = !on;
+    if !on {
+        t.inside.clear();
+        t.invulnerable.clear();
+        t.over.clear();
+    }
+}
+
+/// MaxLifetime 0 (neither the trap nor its parent saves one): no MaxLifetimeTimer to pause. Its 12 s Delay is a
+/// latent action, which BPI_SetLifetimePaused does not touch.
+fn carry_pause_life(_w: &mut World, _a: ActorRef, _buff: u32, _on: bool) {}
+
+const CARRY: CarryHooks = CarryHooks {
+    moving: carry_moving,
+    team: owner_team,
+    at: carry_at,
+    place: carry_place,
+    velocity: carry_velocity,
+    set_velocity: carry_set_velocity,
+    collision: carry_collision,
+    pause_life: carry_pause_life,
+    tick: None,
+};
+
 /// The probe and the bind, once the actor is listed (Unverified trap f).
 fn spawned(w: &mut World, id: ActorId) {
     attach_trap(w, id);
@@ -790,6 +912,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         TRAP,
         ActorEntry {
             spawned_meet_bodies: true,
+            carry: Some(CARRY),
             ..ActorEntry::new(ActorClass::World(WorldActorClass::MouseTrapSpawnedActor), ActorHooks::World(hooks))
         },
     )?;

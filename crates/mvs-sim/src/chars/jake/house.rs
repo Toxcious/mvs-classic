@@ -88,6 +88,7 @@ use crate::fighter::common::{actor_class_def, actor_is_projectile, latent_frames
 use crate::fighter::control::{attack_dodged, dodge_over};
 use crate::fighter::match_side::{SpawnRequest, post_vo};
 use crate::fighter::moves::{Impulse, V2, fast_fall_end, nav_jump, net_impulse, reset_jump_counts};
+use crate::fighter::traces::{TraceBody, body_info};
 use crate::fighter::{FighterId, actor_y, facing, grounded, in_air, in_hitstun, invulnerable};
 use crate::math::max;
 use crate::math::ue::{quat_rotate_vector, rotator_quaternion};
@@ -383,6 +384,88 @@ fn fart_shapes(w: &World, id: ActorId) -> Vec<WorldSphere> {
         out.push(place_box(b, a, g));
     }
     out
+}
+
+/// A placed box's section in the play plane (depth 0): its centre and half extents (x, y), `None` where it does not
+/// reach depth 0. `local_box` turns a box about its X alone, so its X axis lies along x and the other two in (y,
+/// depth): the section spans the whole X extent and the y the (y, depth) rectangle has at depth 0.
+fn depth_section(s: &WorldSphere) -> Option<(Real, Real, Real, Real)> {
+    let b = s.bx?;
+    let d0 = s.z.unwrap_or(0.0);
+    let (vy, vd, wy, wd) = (b[4], b[5], b[7], b[8]);
+    let mut lo = Real::INFINITY;
+    let mut hi = Real::NEG_INFINITY;
+    let mut take = |y: Real| {
+        lo = crate::math::min(lo, y);
+        hi = crate::math::max(hi, y);
+    };
+    if vd == 0.0 && wd == 0.0 {
+        if d0 == 0.0 {
+            let e = vy.abs() + wy.abs();
+            take(-e);
+            take(e);
+        }
+    } else {
+        for side in [-1.0, 1.0] {
+            if wd != 0.0 {
+                let t = -(d0 + (side * vd)) / wd;
+                if t.abs() <= 1.0 {
+                    take((side * vy) + (t * wy));
+                }
+            }
+            if vd != 0.0 {
+                let v = -(d0 + (side * wd)) / vd;
+                if v.abs() <= 1.0 {
+                    take((v * vy) + (side * wy));
+                }
+            }
+        }
+    }
+    if lo > hi {
+        return None;
+    }
+    Some((s.x, s.y + ((lo + hi) / 2.0), b[0].abs(), (hi - lo) / 2.0))
+}
+
+/// Box, Box1 and Box2 as bodies of the traces (`ActorKind.bodies`): no BodyInstance saved, so the shape's
+/// OverlapAllDynamic (WorldDynamic, QueryOnly; the ledger's "JakeHouse_Actor Box / Box1 / Box2"), where `overlaps`
+/// tests them (`house_boxes`), each as its section at depth 0 extruded along the depth.
+// Deviation: a box turned in (y, depth) (Box1 and Box2, the roof, rolled 38.8 and 140.5 degrees) is its section at
+// depth 0, extruded: a query reaching the box off that plane alone (a sphere at depth 0 meeting a part of the roof
+// in front of or behind it) does not meet it here.
+fn bodies(w: &World, id: ActorId, out: &mut Vec<TraceBody>) {
+    let Some(a) = w.actors.actors.get(id) else { return };
+    if a.dead {
+        return;
+    }
+    let Some(def) = actor_class_def(w, a.owner, a.cls) else { return };
+    let (h, g) = (state(w, id), size_scale(w, id));
+    for n in [name!("Box"), name!("Box1"), name!("Box2")] {
+        let Some(c) = obj(&def.components, w.names.str(n)) else { continue };
+        let Some(info) = body_info(Some(c), Some(name!("OverlapAllDynamic"))) else { continue };
+        if !info.on || info.kind < 0 {
+            continue;
+        }
+        let Some((x, y, hx, hy)) = depth_section(&place_box(&local_box(c), h, g)) else { continue };
+        out.push(TraceBody {
+            ax: x,
+            ay: y,
+            bx: x,
+            by: y,
+            hx,
+            hy,
+            r: 0.0,
+            z: Real::NAN,
+            object_type: info.kind,
+            profile: info.profile,
+            component: n,
+            actor: Some(ActorRef::Actor(id)),
+            platform: -1,
+            blocks: info.blocks,
+            poly: None,
+            floor: None,
+        });
+    }
 }
 
 /// The fighter's root capsule (the Pawn profile against OverlapAllDynamic).
@@ -999,6 +1082,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
             activate: Some(activate),
             fighter_signal: Some(fighter_signal),
             end: Some(end),
+            bodies: Some(bodies),
             ..WorldActorHooks::default()
         }),
     );

@@ -99,7 +99,7 @@ use crate::fighter::match_side::SpawnRequest;
 use crate::fighter::moves::V2;
 use crate::fighter::traces::{
     OBJ_HURT_BOX, OBJ_PAWN, OBJ_PLATFORM, OBJ_PROJECTILE_DESTRUCTIBLE, OBJ_WORLD_STATIC, TRACE_PROJECTILE_GROUND,
-    TRACE_PROJECTILE_GROUND_NO_PLATFORM, TraceBody, box_overlap_actors, box_trace_single_for_objects,
+    TRACE_PROJECTILE_GROUND_NO_PLATFORM, TraceBody, body_info, box_overlap_actors, box_trace_single_for_objects,
     sphere_trace_single,
 };
 use crate::fighter::{FighterId, actor_y, facing, invulnerable, mesh_wx, mesh_wy, no_hit};
@@ -423,8 +423,47 @@ fn b_attack_id(w: &World, id: ActorId) -> i32 {
     bolt_of(w, id).map_or(0, |b| b.attack_id)
 }
 
-/// The Capsule (no profile in the data: the shape default OverlapAllDynamic, WorldDynamic, not gathered) is the
-/// actor's one body: no query of the port asks for its type.
+/// The Capsule, the actor's one body (SpawnedActorParent's root: no profile saved, the shape's OverlapAllDynamic,
+/// WorldDynamic, QueryOnly; no size saved, the CapsuleComponent's 22 / 44), upright at the actor's place: what the
+/// object queries for WorldDynamic meet (Tom's trap's TriggerVolume among them). No graph of the class turns it off.
+fn bolt_bodies(w: &World, id: ActorId, out: &mut Vec<TraceBody>) {
+    let Some(a) = w.actors.actors.get(id) else { return };
+    let Some(b) = bolt_of(w, id) else { return };
+    if a.dead {
+        return;
+    }
+    let me = ActorRef::Actor(id);
+    let def = actor_def(w, ActorRef::Fighter(lookup_owner(w, me)), a.cls);
+    let cap = def.and_then(|d| obj(&d.components, "Capsule"));
+    let Some(info) = body_info(cap, Some(name!("OverlapAllDynamic"))) else { return };
+    if !info.on || info.kind < 0 {
+        return;
+    }
+    let k = a.size_scale.unwrap_or(1.0);
+    let size = |key: &str, d: Real| cap.and_then(|c| crate::registry::props::num(c, key)).unwrap_or(d) * k;
+    let (r, h) = (size("CapsuleRadius", 22.0), size("CapsuleHalfHeight", 44.0));
+    let l = math::max(h - r, 0.0);
+    out.push(TraceBody {
+        ax: b.x,
+        ay: b.y - l,
+        bx: b.x,
+        by: b.y + l,
+        hx: 0.0,
+        hy: 0.0,
+        r,
+        z: Real::NAN,
+        object_type: info.kind,
+        profile: info.profile,
+        component: name!("Capsule"),
+        actor: Some(me),
+        platform: -1,
+        blocks: info.blocks,
+        poly: None,
+        floor: None,
+    });
+}
+
+/// C021_EarthSmashIn's Capsule is SpawnedActorParent's too, but the actor is dead at its spawn (@912): no body.
 fn no_bodies(_: &World, _: ActorId, _: &mut Vec<TraceBody>) {}
 
 // ------------------------------------------------------------------ C021_EarthSmashIn
@@ -737,7 +776,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         spawn: Some(bolt_spawn),
         // nothing reads it: its traces have their own radii and extents, its effects are emitters at locations
         size: Some(SizeHooks::default()),
-        bodies: Some(no_bodies),
+        bodies: Some(bolt_bodies),
         activate: Some(bolt_activate),
         step: Some(bolt_step),
         ..WorldActorHooks::default()
