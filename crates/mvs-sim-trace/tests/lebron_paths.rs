@@ -112,3 +112,28 @@ fn the_distance_shot_explosion_over_an_invulnerable_victim_is_a_dodge() {
             .any(|e| matches!(e, mvs_sim::events::Event::EvadeFx { fighter } if *fighter == id));
     assert!(fx, "the dodge burst");
 }
+
+// ---- CanStickToWall (Pawn_c016's default): the wall slide's cap, BaseFighter @132073-132367
+
+#[test]
+fn a_pawn_that_sticks_hangs_on_the_wall_until_the_penalty_passes_1() {
+    use mvs_sim::fighter::moves::{can_stick_to_wall, set_wall_slide_velocity};
+    let Some(mut h) = harness::at_baseline(MATCH, FRAME) else { return };
+    let (lebron, shaggy) = (h.fighter(0), h.fighter(1));
+    assert!(can_stick_to_wall(&h.w, lebron), "Pawn_c016 sets CanStickToWall");
+    assert!(!can_stick_to_wall(&h.w, shaggy), "BaseFighter's default is false");
+    for (f, up, mult, cap) in [
+        (lebron, 0.0, 1.0, 230.0 * 0.0001),
+        (lebron, 1.0, 1.0, 230.0 * 0.0001),
+        (lebron, 0.0, 2.0, 460.0),
+        (shaggy, 0.0, 1.0, 230.0),
+        (shaggy, 1.0, 1.0, 57.5),
+    ] {
+        let fi = h.w.fighter_mut(f);
+        fi.wall.wall_capped = true; // the multiplier as set, not lerped from the timers
+        fi.wall.wall_mult = mult;
+        fi.controls.inp.y = up;
+        set_wall_slide_velocity(&mut h.w, f);
+        assert_eq!(h.w.fighter(f).hit.terminal_v, cap, "fighter {f:?} MoveY {up} multiplier {mult}");
+    }
+}

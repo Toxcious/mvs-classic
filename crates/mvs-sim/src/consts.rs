@@ -200,6 +200,8 @@ pub const HITSTUN_FLOOR: Real = 0.3;
 pub const WALL_SLIDE_TERMINAL: Real = 230.0;
 /// WallSlideSlowMultiplier, MoveY >= 0.5
 pub const WALL_SLIDE_SLOW_MULT: Real = 0.25;
+/// The slide multiplier of a pawn with CanStickToWall (BaseFighter @132073)
+pub const WALL_STICK_MULT: Real = 0.0001;
 /// WallStallPenaltyMultiplierMax
 pub const WALL_STALL_MULT_MAX: Real = 6.0;
 /// WallStallTimer → SetWallStallPenaltyCapped

@@ -5,6 +5,7 @@ use crate::consts::{
     DELTA_SECONDS, FAST_FALL_JUMP_BOOST, GRAVITY_SCALE, GRAVITY_Z, JUMP_MIN_TIME, TRACE_OFFSET_01, WALL_FATIGUE_TIME,
     WALL_JUMP_PUSH, WALL_JUMP_TRACE_REACH, WALL_SLIDE_SLOW_MULT, WALL_SLIDE_TERMINAL, WALL_SLIDE_TRACE_HALF,
     WALL_SLIDE_TRACE_REACH, WALL_SLIDE_TRACE_Z, WALL_STALL_MULT_MAX, WALL_STALL_TIME, WALL_STALL_TOUCH_CAP,
+    WALL_STICK_MULT,
 };
 use crate::events::{Event, NotifyRef, PopKind};
 use crate::fighter::body::{Bounds, blocks_wall_jump, cap_half, cap_radius, def, plat};
@@ -22,6 +23,12 @@ pub fn allow_wall_play(w: &World, f: FighterId) -> bool {
     }
     let d = &w.data.chars[w.names.str(w.fighter(f).ch)].fighter;
     d.pawn.get("AllowWallPlay?").or_else(|| d.base.get("AllowWallPlay?")).and_then(|v| v.as_bool()) == Some(true)
+}
+
+/// BaseFighter CanStickToWall: the pawn CDO's (Pawn_c016, Pawn_C017 set it); BPI_SetCanStickToWall has no caller.
+pub fn can_stick_to_wall(w: &World, f: FighterId) -> bool {
+    let d = &w.data.chars[w.names.str(w.fighter(f).ch)].fighter;
+    d.pawn.get("CanStickToWall").or_else(|| d.base.get("CanStickToWall")).and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// `bpiAllowWallPlay`.
@@ -152,7 +159,10 @@ pub fn set_wall_slide_velocity(w: &mut World, f: FighterId) {
     }
     let slow = if fi.controls.inp.y >= 0.5 { WALL_SLIDE_SLOW_MULT } else { 1.0 }; // BaseFighter @131955
     let m = fi.wall.wall_mult;
-    let v = if m > 1.0 { WALL_SLIDE_TERMINAL * m } else { WALL_SLIDE_TERMINAL * slow };
+    // @132073-132115: a pawn with CanStickToWall hangs at 0.0001 of the terminal whatever the stick, until the
+    // penalty multiplier passes 1 (@132205) and its slide takes over as for everyone.
+    let base = if can_stick_to_wall(w, f) { WALL_STICK_MULT } else { slow };
+    let v = if m > 1.0 { WALL_SLIDE_TERMINAL * m } else { WALL_SLIDE_TERMINAL * base };
     set_terminal(w, f, false, v, false);
 }
 
