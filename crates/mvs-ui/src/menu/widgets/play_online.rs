@@ -8,10 +8,12 @@ use serde_json::{Value, json};
 
 use super::controls::interactor::{batch_set_context, set_interactable};
 use super::controls::{bind, find, focus_frame, prop_f64, wd};
+use super::holiday_lights::{self, Bulb, Rng};
 use super::modals::show_modal_generic;
+use crate::element::MeshVertex;
 use crate::menu::controller::{Controller, Cx};
 use crate::menu::manager::Manager;
-use crate::slate::Vis;
+use crate::slate::{Painted, Vis, Widget};
 
 /// PartyChange's NewModeText (@4116): FIGHT!
 const FIGHT_TEXT: &str = "250CA85D4185D46D58D9FD8A24049621";
@@ -74,17 +76,30 @@ impl PlayOnline {
     }
 
     /// UpdateFWOTDTime: the first win bonus inactive (Deviation: the port has no first-win bonus, so it takes the inactive
-    /// branch where the live game's capture showed it active; the strip over PLAY! is hidden).
+    /// branch where the live game's capture showed it active).
     fn update_fwotd_time(cx: &mut Cx<'_>) {
         for (n, v) in [
             ("FWOTD_Strip", Vis::Collapsed),
             ("FWOTD_TextContainer", Vis::Collapsed),
             ("UI_FocusedCommon_Play", Vis::SelfHitTestInvisible),
             ("UI_FocusedCommon_PlayFWOTD", Vis::Collapsed),
-            ("Winter_Treatment", Vis::Hidden),
         ] {
             let w = find(cx, n);
             wd(cx, w).vis = v;
+        }
+        Self::update_winter(cx);
+    }
+
+    /// UpdateFWOTDTime's Winter_Treatment @2550, the snow on the PLAY! button: shown while event_002 is active.
+    // Deviation: the build shows it only while the first win bonus, which the port does not have, is also more than a
+    // day away; the active event is the menu background the player chose. Its picture (festiversus_snow, made to lie
+    // over FWOTD_Strip, which the port hides) is not drawn: `lay_winter` draws the port's own snow on the face.
+    fn update_winter(cx: &mut Cx<'_>) {
+        let shown = cx.prefs.ui.menu_background == holiday_lights::FESTIVERSUS;
+        let vis = if shown { Vis::SelfHitTestInvisible } else { Vis::Hidden };
+        let w = find(cx, "Winter_Treatment");
+        if cx.view.tree().widget(w).vis != vis {
+            wd(cx, w).vis = vis;
         }
     }
 
@@ -179,6 +194,12 @@ impl Controller for PlayOnline {
         Self::update_fwotd_time(cx);
     }
 
+    /// (the port's own) The background switch changes the active event while the button shows.
+    fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
+        Self::update_winter(cx);
+        lay_winter(cx);
+    }
+
     fn destruct(&mut self, cx: &mut Cx<'_>) {
         let me = cx.w;
         cx.view.manager.on_submit3.remove(crate::menu::controller::Handler { owner: me, id: H_SUBMIT3 });
@@ -194,4 +215,218 @@ impl Controller for PlayOnline {
             _ => {}
         }
     }
+}
+
+/// (the port's own) The snow on the PLAY! face, in Slate units in the face's frame: x along its top edge from the top
+/// left corner, y down its slanted sides (negative above the edge). Its mounds and drips (centre, half width, height),
+/// uneven on purpose; how far it rises over the edge and hangs over the face; how far its ends round past the sides
+/// and hang there; the shadow it casts below it.
+const SNOW_MOUNDS: [[f64; 3]; 7] = [
+    [26.0, 55.0, 2.6],
+    [110.0, 80.0, 5.0],
+    [196.0, 50.0, 1.8],
+    [293.0, 105.0, 5.8],
+    [390.0, 60.0, 2.4],
+    [466.0, 80.0, 4.4],
+    [547.0, 50.0, 3.0],
+];
+const SNOW_DRIPS: [[f64; 3]; 5] =
+    [[66.0, 15.0, 8.0], [196.0, 11.0, 5.0], [262.0, 17.0, 11.0], [438.0, 13.0, 7.0], [521.0, 10.0, 5.5]];
+/// Where the pack hangs lower: broad sags under the drips, as deep snow sags.
+const SNOW_SAGS: [[f64; 3]; 6] = [
+    [40.0, 48.0, 8.0],
+    [148.0, 64.0, 15.0],
+    [238.0, 26.0, 5.0],
+    [342.0, 72.0, 19.0],
+    [468.0, 38.0, 7.0],
+    [538.0, 34.0, 12.0],
+];
+const SNOW_UP: f64 = 2.5;
+const SNOW_DOWN: f64 = 18.0;
+const SNOW_CAP: f64 = 8.0;
+const SNOW_DROOP: f64 = 6.0;
+const SNOW_SHADOW: f64 = 6.0;
+/// How deep the top of the pack, seen from above, reaches before it turns to its front, and how soft that crease is.
+const SNOW_TOP: f64 = 7.0;
+const SNOW_CREASE: f64 = 1.3;
+/// Its colours (linear): the top, the crease, the front from its lit top to its shaded foot, the rim under it, the
+/// shadow on the face.
+const SNOW_WHITE: [f64; 4] = [1.0, 1.0, 1.0, 1.0];
+const SNOW_CREASED: [f64; 4] = [0.861, 0.906, 0.977, 1.0];
+const SNOW_LIT: [f64; 4] = [0.890, 0.931, 1.0, 1.0];
+const SNOW_BLUE: [f64; 4] = [0.539, 0.694, 0.913, 1.0];
+const SNOW_RIM: [f64; 4] = [0.40, 0.53, 0.82, 1.0];
+const SNOW_SHADE: [f64; 4] = [0.10, 0.013, 0.0, 0.32];
+
+/// (the port's own) The PLAY! snow: a soft cap over the button's face (WBP_QuadButton, as last painted), its ends
+/// rounded over the corners, drawn in place of the event's strip; the focus outline goes round it.
+fn lay_winter(cx: &mut Cx<'_>) {
+    let image = find(cx, "Image_36");
+    let winter = find(cx, "Winter_Treatment");
+    let face = find(cx, "WBP_QuadButton");
+    let t = cx.view.tree();
+    if !t.widget(winter).shown() {
+        return;
+    }
+    let now = cx.now();
+    let quads = t.painted(face).map(|p| snow_mesh(t.widget(face), p, now)).unwrap_or_default();
+    wd(cx, image).mesh = Some(quads);
+}
+
+/// Raised-cosine mounds (centre, half width, height) summed at `x`.
+fn soft(x: f64, spec: &[[f64; 3]]) -> f64 {
+    spec.iter()
+        .map(|&[c, w, h]| {
+            let t = ((x - c).abs() / w).min(1.0);
+            h * (0.5 + 0.5 * (std::f64::consts::PI * t).cos())
+        })
+        .sum()
+}
+
+/// The cap's top and bottom at `x` on a face `len` long (None: past its rounded ends).
+fn snow_profile(x: f64, len: f64) -> Option<(f64, f64)> {
+    let mut top = -(SNOW_UP + soft(x, &SNOW_MOUNDS));
+    let mut bot =
+        SNOW_DOWN + 1.6 * (x / 41.0 + 0.7).sin() * (x / 17.0 + 2.0).sin() + soft(x, &SNOW_SAGS) + soft(x, &SNOW_DRIPS);
+    for (end, side) in [(0.0, -1.0), (len, 1.0)] {
+        let near = (1.0 - (x - end).abs() / 40.0).max(0.0).powi(2);
+        bot += SNOW_DROOP * near;
+        top += 2.5 * near;
+        let past = ((x - end) * side).max(0.0) / SNOW_CAP;
+        if past >= 1.0 {
+            return None;
+        }
+        if past > 0.0 {
+            let f = (1.0 - past * past).sqrt();
+            let mid = 0.5 * (top + bot);
+            top = mid + (top - mid) * f;
+            bot = mid + (bot - mid) * f;
+        }
+    }
+    Some((top, bot))
+}
+
+/// The cap's quads over the face `q` painted as `p`, at `t` s: per column across it, the shadow, then the snow from its
+/// top (as seen from above) over the crease and down its front to its rim, each edge softened over a pixel; then the
+/// Christmas lights buried in its front (`holiday_lights`), their glow on the snow under them.
+fn snow_mesh(q: &Widget, p: Painted, t: f64) -> Vec<[MeshVertex; 4]> {
+    let m = p.transform;
+    let corner = |k: &str| {
+        let s = |axis: &str| {
+            let n = format!("{k}_{axis}");
+            q.quad.iter().flatten().find(|(a, _)| *a == n).map_or(0.0, |(_, v)| f64::from(*v))
+        };
+        let (x, y) = (s("X") * p.size[0], s("Y") * p.size[1]);
+        [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]
+    };
+    let (tl, tr, bl) = (corner("TopLeft"), corner("TopRight"), corner("BottomLeft"));
+    let px = m[0].hypot(m[1]);
+    let unit = |a: [f64; 2], b: [f64; 2]| {
+        let (x, y) = (b[0] - a[0], b[1] - a[1]);
+        let l = x.hypot(y).max(1e-6);
+        ([x / l, y / l], l)
+    };
+    let (along, edge) = unit(tl, tr);
+    let (down, _) = unit(tl, bl);
+    if px <= 0.0 || edge <= 0.0 {
+        return Vec::new();
+    }
+    let len = edge / px;
+    let place = |x: f64, y: f64| [tl[0] + (along[0] * x + down[0] * y) * px, tl[1] + (along[1] * x + down[1] * y) * px];
+    let feather = 1.0 / px;
+    let mix = |a: [f64; 4], b: [f64; 4], t: f64| -> [f64; 4] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
+    let clear = |c: [f64; 4]| [c[0], c[1], c[2], 0.0];
+    // (a column's rows, top down: the top seen from above, the crease, then the front by its share of the rest; each
+    // row's depth below the column's top and its colour)
+    let rows = |t: f64, b: f64| -> [(f64, [f64; 4]); 8] {
+        let front = |k: f64| {
+            let d = SNOW_TOP + SNOW_CREASE + (b - t - SNOW_TOP - SNOW_CREASE).max(0.0) * k;
+            (d, mix(SNOW_LIT, SNOW_BLUE, k.powf(1.2)))
+        };
+        [
+            (0.0, SNOW_WHITE),
+            (SNOW_TOP - SNOW_CREASE, SNOW_WHITE),
+            (SNOW_TOP, SNOW_CREASED),
+            front(0.0),
+            front(0.25),
+            front(0.5),
+            front(0.75),
+            front(1.0),
+        ]
+        .map(|(d, c)| ((t + d).min(b), c))
+    };
+    let step = 1.5;
+    let mut cols = Vec::new();
+    let mut x = -SNOW_CAP;
+    while x <= len + SNOW_CAP {
+        if let Some((top, bot)) = snow_profile(x, len) {
+            cols.push((x, top, bot));
+        }
+        x += step;
+    }
+    let mut shadow = Vec::new();
+    let mut snow = Vec::new();
+    for w in cols.windows(2) {
+        let [(x0, t0, b0), (x1, t1, b1)] = [w[0], w[1]];
+        let vert = |x: f64, y: f64, c: [f64; 4]| MeshVertex { pos: place(x, y), uv: [0.0; 2], color: c };
+        let rim = (SNOW_RIM, 1.6);
+        if x0 > 0.0 && x1 < len {
+            let s0 = MeshVertex { pos: place(x0, b0), uv: [0.0; 2], color: SNOW_SHADE };
+            let s1 = MeshVertex { pos: place(x1, b1), uv: [0.0; 2], color: SNOW_SHADE };
+            let e0 = MeshVertex { pos: place(x0, b0 + SNOW_SHADOW), uv: [0.0; 2], color: clear(SNOW_SHADE) };
+            let e1 = MeshVertex { pos: place(x1, b1 + SNOW_SHADOW), uv: [0.0; 2], color: clear(SNOW_SHADE) };
+            shadow.push([s0, s1, e0, e1]);
+        }
+        // the rows from the top down, the last band the rim
+        let (r0, r1) = (rows(t0, b0), rows(t1, b1));
+        for k in 0..r0.len() - 1 {
+            snow.push([
+                vert(x0, r0[k].0, r0[k].1),
+                vert(x1, r1[k].0, r1[k].1),
+                vert(x0, r0[k + 1].0, r0[k + 1].1),
+                vert(x1, r1[k + 1].0, r1[k + 1].1),
+            ]);
+        }
+        let rim0 = (b0 - rim.1).max(t0);
+        let rim1 = (b1 - rim.1).max(t1);
+        let low = SNOW_BLUE;
+        snow.push([vert(x0, rim0, low), vert(x1, rim1, low), vert(x0, b0, rim.0), vert(x1, b1, rim.0)]);
+        // a pixel of soft edge over the top and under the rim
+        snow.push([
+            vert(x0, t0 - feather, clear(SNOW_WHITE)),
+            vert(x1, t1 - feather, clear(SNOW_WHITE)),
+            vert(x0, t0, SNOW_WHITE),
+            vert(x1, t1, SNOW_WHITE),
+        ]);
+        snow.push([
+            vert(x0, b0, rim.0),
+            vert(x1, b1, rim.0),
+            vert(x0, b0 + feather, clear(rim.0)),
+            vert(x1, b1 + feather, clear(rim.0)),
+        ]);
+    }
+    shadow.extend(snow);
+    // the lights: buried to their glass a little above the pack's foot, at gaps and tilts of their own
+    let mut rng = Rng::new(0x5eed_51ab);
+    let (s, c) = (-down[0], down[1]);
+    let tilt = s.atan2(c);
+    let mut bulbs = Vec::new();
+    let mut last = usize::MAX;
+    let mut x = 14.0 + rng.range(0.0, 10.0);
+    while x < len - 10.0 {
+        if let Some((_, bot)) = snow_profile(x, len) {
+            let size = rng.range(1.45, 1.65);
+            let y = bot - rng.range(3.1, 5.4) - 4.5 * size;
+            let angle = tilt + rng.range(-28.0, 28.0).to_radians();
+            bulbs.push(Bulb::random(&mut rng, place(x, y), angle, size * px, &mut last));
+        }
+        x += rng.range(52.0, 88.0);
+    }
+    for b in &bulbs {
+        holiday_lights::bloom(&mut shadow, b, t);
+    }
+    for b in &bulbs {
+        holiday_lights::bulb(&mut shadow, b, t, false);
+    }
+    shadow
 }

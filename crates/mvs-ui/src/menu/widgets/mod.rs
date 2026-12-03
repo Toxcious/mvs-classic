@@ -14,6 +14,7 @@ pub mod custom_settings;
 pub mod dialogs;
 pub mod end_of_game;
 pub mod glossary;
+pub mod holiday_lights;
 pub mod home;
 pub mod input_binding_modal;
 pub mod lobby_chat;

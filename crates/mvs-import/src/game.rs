@@ -269,8 +269,8 @@ pub fn system_name(p: &str) -> &str {
 
 /// The ui bind's own version (27, plus one: the textures' `filter`; plus one: the menu
 /// bundle's UI_LAB_Hotkeys; plus one: UI_SocialContextMenu; plus one: no UI_ConnectionState; plus one: the
-/// spectator lobby widgets).
-pub const UI_BIND_VERSION: u64 = 32;
+/// spectator lobby widgets; plus one: the Festiversus promotion).
+pub const UI_BIND_VERSION: u64 = 33;
 /// The `ui` kind's version: the bind's and the object kind's.
 pub const UI_KIND_VERSION: u64 = UI_BIND_VERSION * 1000 + OBJECT;
 /// The ui kind's entries: the HUD's widget bundle, the menus' and the loading screen.
@@ -532,7 +532,7 @@ mod tests {
         assert_eq!(exported(&scenery_entry_path("M011")), "/Scenery/b8d15s13o11l1m2/M011.M011");
         assert_eq!(SCENERY_KIND_VERSION, 8_015_013_011);
         assert_eq!(PARTICLES_KIND_VERSION, 11_015_002_001_002_011);
-        assert_eq!(UI_KIND_VERSION, 32_011);
+        assert_eq!(UI_KIND_VERSION, 33_011);
         assert_eq!(FIGHTER_KIND_VERSION, 16_002_001_011);
         assert_eq!(MENUSCENE.1, 7_015_002_001_011);
         assert_eq!(menuscene_dir(), "/MenuScene/b7d15s2h1o11");
@@ -545,7 +545,7 @@ mod tests {
         assert_eq!(particles_index_path(), "/Particles/b11o11m2/Index.Owners");
         assert_eq!(system_name("/Game/A/P_X.P_X:Sub"), "P_X");
         assert_eq!(package_of("/Game/A/P_X"), "/Game/A/P_X");
-        assert_eq!(exported(&ui_entry_path("menu")), "/Ui/b32o11t1i1/menu.menu");
+        assert_eq!(exported(&ui_entry_path("menu")), "/Ui/b33o11t1i1/menu.menu");
         assert_eq!(exported(&fighter_entry_path("arya")), "/Fighter/b16m2o11t1/en/arya.arya");
         assert_eq!(banner_index_path(), "/Banner/b1d15s2h1p11o11m2/Index.Banners");
         assert_eq!(sky_levels(["A/a", "B/b", "A/a"]), ["A/a", "B/b", PODIUM_SKY_LEVEL]);

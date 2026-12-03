@@ -261,6 +261,8 @@ pub struct Renderer {
     pub winter_at: Option<crate::winter::WinterAt>,
     /// (the port's own) A custom stage's own shapes, lights and snow (its layout's), set with the stage.
     pub(crate) stage_look: crate::stage_look::StageLook,
+    /// The main menu's Festiversus picture's look.
+    holiday: crate::menuscene::holiday::Holiday,
     /// (the port's own) The weathers' looks (`load_weather`) and the weather this frame (None: not drawn).
     weather: crate::weather::Weather,
     pub weather_at: Option<crate::weather::WeatherAt>,
@@ -514,6 +516,7 @@ impl Renderer {
             hole_at: None,
             flood: crate::flood::Flood::default(),
             stage_look: crate::stage_look::StageLook::default(),
+            holiday: crate::menuscene::holiday::Holiday::default(),
             flood_at: None,
             winter: crate::winter::Winter::default(),
             winter_at: None,
@@ -1415,6 +1418,10 @@ impl Renderer {
         // (the port's own: a custom stage's snow on its tops, under the translucent effects)
         if !menu {
             self.stage_look.draw_snow(&fr, f.time.real)?;
+        }
+        // (the port's own: the main menu's Festiversus picture, under the slants and the preview's effects)
+        if menu {
+            self.holiday.draw(&fr, self.menu.holiday_plane(), f.time.real)?;
         }
         let stencil = if passes.custom_depth && self.custom_depth_alone {
             Some(self.post.stencil_srv(gpu, &self.targets)?)

@@ -10,22 +10,23 @@ use serde_json::Value;
 
 use serde_json::json;
 
-use super::common::ModalBase;
+use super::common::{ModalBase, Quadrilateral, rgba};
 use super::controls::bar_buttons::{P_ICON, P_ID, P_LABEL, P_TOOLTIP};
 use super::controls::buttons::ButtonSecondary;
 use super::controls::interactor::{FocusedCommon, InteractorState, batch_set_context, set_focused};
 use super::controls::pips::PaginationPips;
-use super::controls::{bind, find, wd};
+use super::controls::{bind, find, prop_bool, prop_f64, prop_str, wd};
 use super::modals::show_modal_generic;
 use super::nav::live;
 use super::section_bar::SectionBar;
+use super::shop_cells::rarity_color;
 use super::social::SocialPanel;
 use crate::bundle::{Bundle, WData};
 use crate::menu::controller::{Controller, Cx, Handler};
 use crate::menu::manager::{Manager, Modal};
 use crate::menu::scroll::{ScrollDestination, scroll_into_view};
 use crate::menu::view::MenuView;
-use crate::slate::{HAlign, Margin, VAlign, Vis, WidgetId};
+use crate::slate::{HAlign, Margin, Mid, VAlign, Vis, WidgetId};
 
 /// What UI_PromoTickerItemSmall reads of a Promotion (the struct's other fields are not read by the two classes).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -56,10 +57,21 @@ pub fn promo_pictures(b: &Bundle) -> Vec<String> {
         .collect()
 }
 
-/// (the port's own) The promotions the ticker shows: three of the build's own UI_PromoParent children named as
-/// PreDeterminedWidget, standing in for the backend's (the build waits for ClientHydraManager's PromotionsManager and
-/// its GetCachedPromotions, which never come without the backend).
+/// (the port's own) The promotions the ticker shows, by slug: the holidays' one. The others the bundle has (what it
+/// shows the rest of the year): cromulons, batmanday, scoobymansion.
+pub const SHOWN: &[&str] = &["festiversus"];
+
+/// (the port's own) The promotions the ticker shows (`SHOWN`): some of the build's own UI_PromoParent children named
+/// as PreDeterminedWidget, standing in for the backend's (the build waits for ClientHydraManager's PromotionsManager
+/// and its GetCachedPromotions, which never come without the backend).
 pub fn local_promotions(b: &Bundle) -> Vec<Promotion> {
+    let mut list = bundle_promotions(b);
+    list.retain(|p| SHOWN.contains(&p.slug.as_str()));
+    list
+}
+
+/// Every promotion of the menu bundle.
+pub fn bundle_promotions(b: &Bundle) -> Vec<Promotion> {
     let Some(Value::Array(list)) = b.menu.as_ref().map(|m| &m.promotions) else { return Vec::new() };
     list.iter()
         .map(|p| Promotion {
@@ -679,5 +691,192 @@ impl Controller for PromoParent {
             let me = cx.w;
             cx.view.play(me, "AnimIn", false, 1.0);
         }
+    }
+}
+
+// ---------- UI_Promo_Winter2022 ----------
+
+/// UI_Promo_Winter2022, the Festiversus page: PostShow plays AnimIn and the two staggered entrances (@562-820).
+/// RequestDismiss is `PromoParent`'s.
+// Deviation: the date line, the Holiday Cookie Shop's text and its button, which PostShow focuses and whose click
+// opens UI_Event002_Shop, are hidden (the port has neither the event's shop nor its cookies); so is each tile's
+// unlock icon, the cookie price tag.
+#[derive(Debug, Default)]
+pub struct PromoWinter {
+    base: PromoParent,
+}
+
+impl PromoWinter {
+    pub fn make(_cx: &mut Cx<'_>) -> Box<dyn Controller> {
+        Box::new(PromoWinter { base: PromoParent { post_show_speed: Some(1.0), ..PromoParent::default() } })
+    }
+}
+
+impl Modal for PromoWinter {
+    fn pre_show(&mut self, cx: &mut Cx<'_>, id: &str) {
+        self.base.pre_show(cx, id);
+    }
+
+    fn post_show(&mut self, cx: &mut Cx<'_>, instructions: &str, extra_data: &str) {
+        self.base.post_show(cx, instructions, extra_data);
+        // (UI_StaggerEnter_Main moves the hidden text and button alone)
+        let me = cx.w;
+        let s = find(cx, "UI_StaggerEnter_Rewards");
+        cx.visit::<StaggerEnter, _>(s, |s, cx| s.play(cx, me, 1.0));
+    }
+
+    fn pre_dismiss(&mut self, cx: &mut Cx<'_>) {
+        self.base.pre_dismiss(cx);
+    }
+
+    fn post_dismiss(&mut self, cx: &mut Cx<'_>) {
+        self.base.post_dismiss(cx);
+    }
+
+    fn request_dismiss(&mut self, cx: &mut Cx<'_>, reason: &str, from_cancel: bool) {
+        self.base.request_dismiss(cx, reason, from_cancel);
+    }
+
+    fn get_modal_context(&self) -> String {
+        self.base.get_modal_context()
+    }
+}
+
+impl Controller for PromoWinter {
+    fn as_modal(&mut self) -> Option<&mut dyn Modal> {
+        Some(self)
+    }
+
+    fn on_initialized(&mut self, cx: &mut Cx<'_>) {
+        for n in ["Border_0", "descriptionContainer", "UI_ButtonMain"] {
+            let w = find(cx, n);
+            wd(cx, w).vis = Vis::Collapsed;
+        }
+    }
+}
+
+// ---------- UI_PromoEventItem ----------
+
+/// UI_PromoEventItem: a promotion page's tile.
+#[derive(Debug)]
+pub struct PromoEventItem;
+
+impl PromoEventItem {
+    pub fn make(_cx: &mut Cx<'_>) -> Box<dyn Controller> {
+        Box::new(PromoEventItem)
+    }
+}
+
+impl Controller for PromoEventItem {
+    /// PreConstruct @15-1630. The instances the port shows set no Associated Asset, Type, Cost Amount or Asset
+    /// Texture: the title is Title, labelType and costContainer are Collapsed, the picture is the Asset Icon.
+    fn pre_construct(&mut self, cx: &mut Cx<'_>) {
+        let p = cx.view.tree().props(cx.w).clone();
+        let color = |k: &str| p.get(k).map(rgba).unwrap_or_default();
+        let bg = find(cx, "imageBackground");
+        wd(cx, bg).color = color("Background Color");
+        let trim = if prop_bool(cx, "Trim Color From Rarity") {
+            rarity_color(prop_str(cx, "Rarity").rsplit("::").next().unwrap_or_default())
+        } else {
+            color("Custom Trim Color")
+        };
+        let slant = find(cx, "quadSlant");
+        cx.visit::<Quadrilateral, _>(slant, |q, cx| q.update_color(cx, trim));
+        let unlock = find(cx, "ClaimableIndicator_4");
+        wd(cx, unlock).vis = Vis::Collapsed;
+        let title = super::common::text(p.get("Title"));
+        let label = find(cx, "labelTitle");
+        let x = wd(cx, label);
+        x.text = title;
+        x.color = p.get("titleColor").and_then(|c| c.get("SpecifiedColor")).map(rgba).unwrap_or([1.0; 4]);
+        let title_bg = find(cx, "titleBG");
+        wd(cx, title_bg).color = color("titleBGColor");
+        let square = prop_bool(cx, "Is Square");
+        let size = find(cx, "sizeContainer");
+        wd(cx, size).h_override = if square { 330.0 } else { 240.0 };
+        let holder = find(cx, "titleContainer");
+        wd(cx, holder).transform.translation = [0.0, if square { 345.0 } else { 255.0 }];
+        for n in ["costContainer", "labelType"] {
+            let w = find(cx, n);
+            wd(cx, w).vis = Vis::Collapsed;
+        }
+        let icon = prop_str(cx, "Asset Icon");
+        let Some(path) = cx.view.bundle.material_path(&icon).map(str::to_string) else {
+            warn_once(&format!("promo icon {icon}"), &format!("promo tile: {icon} is not in the menu bundle"));
+            return;
+        };
+        let image = find(cx, "imageIcon");
+        let x = wd(cx, image);
+        x.mid = Some(Mid::of(&path));
+        x.tex = Some(path);
+    }
+}
+
+// ---------- UI_StaggerEnter ----------
+
+/// UI_StaggerEnter: its Widgets come in one after the other, each fading in from OffsetAdd over Enter Time, Stagger
+/// Delay after the last (no Reverse, ScaleAdd or Auto Play: nothing the port shows uses them).
+#[derive(Debug, Default)]
+pub struct StaggerEnter {
+    widgets: Vec<(WidgetId, [f64; 2])>,
+    /// The time since Play, and its Speed; None: not playing.
+    playing: Option<(f64, f64)>,
+}
+
+impl StaggerEnter {
+    /// The AutoPlayTimer between Play and DoPlay (@5240).
+    const WAIT: f64 = 0.1;
+
+    pub fn make(_cx: &mut Cx<'_>) -> Box<dyn Controller> {
+        Box::<StaggerEnter>::default()
+    }
+
+    /// Play(false, Speed) @5128, its Widgets found in `owner`: every widget's opacity 0, then DoPlay after the timer.
+    /// StoreHomeValues (DoPlay's first step) runs on the first Play alone, so a Play during another keeps the places.
+    pub fn play(&mut self, cx: &mut Cx<'_>, owner: WidgetId, speed: f64) {
+        if self.widgets.is_empty() {
+            let names: Vec<String> = cx
+                .view
+                .tree()
+                .props(cx.w)
+                .get("Widgets")
+                .and_then(Value::as_array)
+                .map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default();
+            // (they are beside this widget, in `owner`)
+            for n in names {
+                let w = cx.view.tree().find_in(owner, &n);
+                self.widgets.push((w, cx.view.tree().widget(w).transform.translation));
+            }
+        }
+        self.playing = Some((0.0, speed));
+        self.apply(cx, 0.0);
+    }
+
+    /// The widgets `t` seconds (at Speed 1) into the entrance (@1156-2547).
+    fn apply(&self, cx: &mut Cx<'_>, t: f64) {
+        let (enter, delay) = (prop_f64(cx, "Enter Time", 0.15), prop_f64(cx, "Stagger Delay", 0.15));
+        let add = cx.view.tree().props(cx.w).get("OffsetAdd").cloned().unwrap_or_default();
+        let add = ["X", "Y"].map(|k| add.get(k).and_then(Value::as_f64).unwrap_or(0.0));
+        for (i, &(w, home)) in self.widgets.iter().enumerate() {
+            let a = ((t - i as f64 * delay) / enter).clamp(0.0, 1.0);
+            // Ease(0, 1, a, EaseOut, 3)
+            let a = 1.0 - (1.0 - a) * (1.0 - a) * (1.0 - a);
+            let x = wd(cx, w);
+            x.opacity = a;
+            x.transform.translation = [home[0] + add[0] * (1.0 - a), home[1] + add[1] * (1.0 - a)];
+        }
+    }
+}
+
+impl Controller for StaggerEnter {
+    fn tick(&mut self, cx: &mut Cx<'_>, dt: f64) {
+        let Some((time, speed)) = self.playing else { return };
+        let time = time + dt;
+        let t = (time - Self::WAIT).max(0.0) * speed;
+        self.apply(cx, t);
+        let n = self.widgets.len().saturating_sub(1) as f64;
+        let total = prop_f64(cx, "Enter Time", 0.15) + n * prop_f64(cx, "Stagger Delay", 0.15);
+        self.playing = (t < total).then_some((time, speed));
     }
 }

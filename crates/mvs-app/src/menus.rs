@@ -38,8 +38,8 @@ use crate::{Error, Result};
 /// main menu's background draws (MainMenuBackground UpdateBGForEvents); none for the background's own picture.
 // Deviation: the build's list comes from the Hydra server's calendar (empty offline, so the default Trophy Room
 // picture); the port has no calendar and lists the background the player picks with the home screen's switch,
-// Festiversus (event_002, MI_MenuBG_Event002) by default (the user's choice). Only the background follows it: the
-// event's PLAY snow strip and home screen buttons are not ported.
+// Festiversus (event_002, MI_MenuBG_Event002) by default (the user's choice). The background and the PLAY snow strip
+// follow it; the event's home screen buttons are not ported.
 pub fn active_events(menu_background: &str) -> Vec<String> {
     if menu_background == mvs_settings::MENU_BACKGROUND_OWN { Vec::new() } else { vec![menu_background.to_owned()] }
 }

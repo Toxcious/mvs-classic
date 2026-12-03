@@ -347,11 +347,11 @@ fn the_ranked_help_draws_its_bullet_images() {
 /// The promo modal shows the clicked promotion's widget in ContentPanel, and a page change swaps it.
 #[test]
 fn the_large_promo_ticker_shows_the_promotion_of_its_page() {
-    use mvs_ui::menu::widgets::promo::{PromoTickerLarge, local_promotions};
+    use mvs_ui::menu::widgets::promo::{PromoTickerLarge, bundle_promotions};
     let Some(mut e) = env() else { return };
     let mut s = e.screen();
-    let list = local_promotions(&e.bundle);
-    assert!(list.len() > 1, "the local promotions");
+    let list = bundle_promotions(&e.bundle);
+    assert!(list.len() > 1, "the bundle's promotions");
     let m = s.with_cx(&mut e.run(), |cx| show_modal_generic(cx, false, "UI_PromoTickerLarge", "promoTicker", ""));
     let m = m.expect("the large ticker is shown");
     let l2 = list.clone();
@@ -377,6 +377,7 @@ fn the_large_promo_ticker_shows_the_promotion_of_its_page() {
 
 #[test]
 fn the_promo_ticker_scrolls_to_the_page_its_timer_turns() {
+    use mvs_ui::menu::widgets::promo::{PromoTickerSmall, bundle_promotions};
     let Some(mut e) = env() else { return };
     let mut s = e.screen();
     s.view.set_parts(
@@ -384,6 +385,8 @@ fn the_promo_ticker_scrolls_to_the_page_its_timer_turns() {
         Box::new(mvs_ui::menu::rich_text::RichTexts::new(e.bundle.clone())),
     );
     let w = shown(&mut e, &mut s, "UI_PromoTickerSmall");
+    let list = bundle_promotions(&e.bundle);
+    s.with_cx(&mut e.run(), |cx| cx.visit::<PromoTickerSmall, _>(w, |t, cx| t.populate(cx, list)));
     frames(&mut e, &mut s, 0.0, 0.2);
     s.with_cx(&mut e.run(), |cx| {
         let p = cx.view.tree().find_in(w, "UI_PaginationPips");

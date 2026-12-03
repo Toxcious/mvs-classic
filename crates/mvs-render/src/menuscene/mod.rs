@@ -4,6 +4,7 @@
 
 pub mod banner;
 pub mod format;
+pub(crate) mod holiday;
 pub mod main_menu;
 mod montage_meshes;
 mod notify_vfx;
@@ -239,6 +240,14 @@ pub struct MenuScenes {
 impl MenuScenes {
     pub fn level(&self) -> MenuLevel {
         self.level
+    }
+
+    /// The background's plane while the main menu shows the Festiversus picture (`holiday`).
+    pub(crate) fn holiday_plane(&self) -> Option<&format::ScenePlane> {
+        match &self.scene {
+            Some(LevelScene::MainMenu(l)) if holiday::shows(&l.data, &self.active_events) => Some(&l.data.background),
+            _ => None,
+        }
     }
 
     /// The static shadow maps of the shown level's lights (the podium's; the other levels' lights have none).

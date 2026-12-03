@@ -222,6 +222,20 @@ pub struct UiSettings {
     // Deviation: the build picks it from the server calendar's active events (empty offline: the Trophy Room); here
     // the player picks it on the home screen (mvs-ui widgets/home.rs), Festiversus by default (the user's choice).
     pub menu_background: String,
+    /// (the port's own) The default background this player was last given (`UiSettings::offer_menu_background`):
+    /// "" before the first.
+    pub menu_background_offered: String,
+}
+
+impl UiSettings {
+    /// An update's default background shown once: when the default is one this player was not given yet, the
+    /// background becomes it; after that the player's own pick on the home screen stays.
+    pub fn offer_menu_background(&mut self) {
+        if self.menu_background_offered != MENU_BACKGROUND_DEFAULT {
+            self.menu_background = MENU_BACKGROUND_DEFAULT.into();
+            self.menu_background_offered = MENU_BACKGROUND_DEFAULT.into();
+        }
+    }
 }
 
 /// `UiSettings::menu_background`'s value of MainMenuBackground's own material.
@@ -258,6 +272,7 @@ impl Default for UiSettings {
             invites: true,
             chat_in_match: true,
             menu_background: MENU_BACKGROUND_DEFAULT.into(),
+            menu_background_offered: String::new(),
         }
     }
 }
@@ -365,6 +380,7 @@ impl Settings {
             invites: take(s, "invites", u.invites, any),
             chat_in_match: take(s, "chat_in_match", u.chat_in_match, any),
             menu_background: take(s, "menu_background", u.menu_background, any),
+            menu_background_offered: take(s, "menu_background_offered", u.menu_background_offered, any),
         };
         let input = input::input_from(root, &empty);
         let s = section(root, "profile", &empty);
@@ -540,6 +556,26 @@ mod tests {
         assert_eq!(s.ui.menu_background, MENU_BACKGROUND_DEFAULT);
         assert_eq!(s.profile.name, "Sam");
         assert_eq!(s.launcher, d.launcher);
+    }
+
+    #[test]
+    fn a_new_default_background_is_given_once() {
+        let mut s = Settings::default();
+        // (a player who picked the Trophy Room before the default was offered gets the default once)
+        s.ui.menu_background = MENU_BACKGROUND_OWN.into();
+        s.ui.offer_menu_background();
+        assert_eq!(s.ui.menu_background, MENU_BACKGROUND_DEFAULT);
+        assert_eq!(s.ui.menu_background_offered, MENU_BACKGROUND_DEFAULT);
+        // then their own pick stays
+        s.ui.menu_background = MENU_BACKGROUND_OWN.into();
+        s.ui.offer_menu_background();
+        assert_eq!(s.ui.menu_background, MENU_BACKGROUND_OWN);
+        // and the offer is saved with the rest
+        let d = scratch("offer");
+        s.save(&d).unwrap();
+        let mut back = Settings::load(&d);
+        back.ui.offer_menu_background();
+        assert_eq!(back.ui.menu_background, MENU_BACKGROUND_OWN);
     }
 
     #[test]

@@ -182,7 +182,11 @@ impl Shell {
         let gpu = gpu?;
         let swap = SwapChain::new(&gpu, window.hwnd, window.size)?;
         let perf = Perf::new(&gpu, true);
-        let settings = Settings::load(&o.data);
+        let mut settings = Settings::load(&o.data);
+        // (the settings as on disk are the saved ones; an update's new default background is then given once, and
+        // saved with the next change)
+        let apply = SettingsApply::new(&settings, &o.data);
+        settings.ui.offer_menu_background();
         let mut shell = Box::new(Shell {
             window,
             swap,
@@ -192,7 +196,7 @@ impl Shell {
             perf,
             audio: None,
             ui: None,
-            apply: SettingsApply::new(&settings, &o.data),
+            apply,
             settings,
             data: o.data.clone(),
             online_defaults: o.online_defaults.clone(),

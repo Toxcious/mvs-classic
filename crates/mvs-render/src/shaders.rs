@@ -4,6 +4,7 @@
 //! nothing.
 
 use crate::flood::{FloodStyle, look_source as flood};
+use crate::menuscene::holiday;
 use crate::post::skip::src;
 use crate::weather::WeatherKind;
 use crate::{capture, hole, lava, lighting, post, scenery, stage_look, translucency, wind, winter};
@@ -90,6 +91,9 @@ pub(crate) fn shaders() -> Vec<Shader> {
         shader!(wind, SOURCE, "ShapeVS", "vs_5_0", wind::look_source()),
         shader!(wind, SOURCE, "ScreenVS", "vs_5_0", wind::look_source()),
         shader!(wind, SOURCE, "Wind", "ps_5_0", wind::look_source()),
+        shader!(holiday, SOURCE, "ShapeVS", "vs_5_0", holiday::look_source()),
+        shader!(holiday, SOURCE, "ScreenVS", "vs_5_0", holiday::look_source()),
+        shader!(holiday, SOURCE, "HolidayMenu", "ps_5_0", holiday::look_source()),
         shader!(hole, SOURCE, "ShapeVS", "vs_5_0", hole::look_source()),
         shader!(hole, SOURCE, "ScreenVS", "vs_5_0", hole::look_source()),
         shader!(hole, SOURCE, "Lens", "ps_5_0", hole::look_source()),
@@ -160,9 +164,10 @@ mod look_tests {
     #[test]
     fn every_look_entry_is_listed() {
         let snow = |indoor| crate::weather::form(crate::weather::WeatherKind::Snow, indoor).expect("written");
-        let looks: [(LookFile, String); 10] = [
+        let looks: [(LookFile, String); 11] = [
             (crate::lava::look_file(), crate::lava::look_source()),
             (crate::wind::look_file(), crate::wind::look_source()),
+            (crate::menuscene::holiday::look_file(), crate::menuscene::holiday::look_source()),
             (crate::hole::look_file(), crate::hole::look_source()),
             (crate::flood::look_file(FloodStyle::Tropical), crate::flood::look_source(FloodStyle::Tropical)),
             (crate::flood::look_file(FloodStyle::Storm), crate::flood::look_source(FloodStyle::Storm)),

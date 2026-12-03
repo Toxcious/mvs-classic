@@ -115,6 +115,25 @@ pub struct BlurEl {
     pub strength: f64,
 }
 
+/// (the port's own) Quads of the port's own shapes, in the paint's pixels: each corner its colour and, with a
+/// picture, its uv there.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MeshEl {
+    /// The picture: an object path or a store texture; None: white.
+    pub texture: Option<String>,
+    pub tint: Rgba,
+    /// Each quad's corners (top left, top right, bottom left, bottom right).
+    pub quads: Vec<[MeshVertex; 4]>,
+}
+
+/// A corner of a `MeshEl` quad.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MeshVertex {
+    pub pos: [f64; 2],
+    pub uv: [f64; 2],
+    pub color: Rgba,
+}
+
 /// A line strip (FSlateDrawElement::MakeLines).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LineEl {
@@ -130,6 +149,7 @@ pub enum Element {
     Text(TextEl),
     Material(MaterialEl),
     Line(LineEl),
+    Mesh(MeshEl),
     Retained(Box<RetainedEl>),
     Blur(BlurEl),
 }
@@ -504,7 +524,9 @@ impl Builder {
     /// a rotated or sheared clip rect draws; the cut corners' attributes interpolated as the rasterizer would).
     fn quad(&mut self, shading: &Shading, scissor: RECT, effects: DrawEffects, v: [Vertex; 4]) {
         let first = u32::try_from(self.idx.len()).expect("ui: indices past u32");
-        match self.zone.clone() {
+        // (a quad wholly inside the zone needs no cut: a mesh's thousands each frame)
+        let zone = self.zone.clone().filter(|z| !v.iter().all(|p| inside(p, z)));
+        match zone {
             None => {
                 let base = u32::try_from(self.verts.len()).expect("ui: vertices past u32");
                 self.verts.extend_from_slice(&v);
@@ -620,6 +642,21 @@ impl Builder {
 
 /// The convex polygon `poly` cut to the convex `zone` (Sutherland-Hodgman), each new corner's attributes interpolated
 /// along its edge.
+/// `v` on or inside the convex `zone` (either winding).
+fn inside(v: &Vertex, zone: &[[f64; 2]]) -> bool {
+    let (x, y) = (f64::from(v.pos[0]), f64::from(v.pos[1]));
+    let n = zone.len();
+    let (mut pos, mut neg) = (false, false);
+    for i in 0..n {
+        let (a, b) = (zone[i], zone[(i + 1) % n]);
+        let s = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+        pos |= s > 0.0;
+        neg |= s < 0.0;
+    }
+    let area: f64 = (0..n).map(|i| zone[i][0] * zone[(i + 1) % n][1] - zone[(i + 1) % n][0] * zone[i][1]).sum();
+    n >= 3 && area != 0.0 && !(pos && neg)
+}
+
 fn cut(poly: &[Vertex], zone: &[[f64; 2]]) -> Vec<Vertex> {
     // (the zone's winding: inside is the side of each edge its area's sign gives)
     let n = zone.len();
@@ -1430,6 +1467,30 @@ impl Ui {
                         fx,
                         [v(p0, -1.0, 0.0), v(p1, -1.0, 0.0), v(p0, 1.0, 1.0), v(p1, 1.0, 1.0)],
                     );
+                }
+            }
+            Element::Mesh(e) => {
+                let tex = match e.texture.as_deref() {
+                    None => Tex::White,
+                    Some(p) => {
+                        let path = self.map_picture(assets, p).into_owned();
+                        if self.picture(assets, &path)?.is_none() {
+                            self.waiting += 1;
+                            return Ok(());
+                        }
+                        Tex::Path(path)
+                    }
+                };
+                let shading = Shading::Element { ps: ElementPs::Default, tex, wrap: [false; 2], params: [0.0; 4] };
+                let v = |c: MeshVertex| Vertex {
+                    tex: [c.uv[0] as f32, c.uv[1] as f32, 1.0, 1.0],
+                    mat: [0.0; 2],
+                    pos: [c.pos[0] as f32, c.pos[1] as f32],
+                    color: vertex_color(std::array::from_fn(|i| c.color[i] * e.tint[i])),
+                    pixel: [0; 2],
+                };
+                for q in &e.quads {
+                    b.quad(&shading, scissor, fx, [v(q[0]), v(q[1]), v(q[2]), v(q[3])]);
                 }
             }
             Element::Retained(e) => {

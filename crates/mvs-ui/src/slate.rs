@@ -16,7 +16,8 @@ use serde_json::Value;
 
 use crate::bundle::{AnimData, Bundle, Channel, Rgba, Section, WData};
 use crate::element::{
-    BlurEl, BoxEl, DrawEffects, Element, ElementList, MaterialEl, PaintGeometry, RetainedEl, TextEl, Zone,
+    BlurEl, BoxEl, DrawEffects, Element, ElementList, MaterialEl, MeshEl, MeshVertex, PaintGeometry, RetainedEl,
+    TextEl, Zone,
 };
 pub use crate::text::Justify;
 use crate::text::{FontInfo, Fonts, GlyphPart, ShapedRun};
@@ -316,6 +317,9 @@ pub struct Widget {
     pub quad: Option<Vec<(String, f32)>>,
     /// WBP_Quadrilateral with IsOutline.
     pub retained: Option<Retained>,
+    /// (the port's own) Quads of the port's own drawn in place of the widget and its children (in the paint's
+    /// pixels, white: no picture), tinted by its colour and opacity.
+    pub mesh: Option<Vec<[MeshVertex; 4]>>,
     /// The port's own paint order among the siblings: equal values in child order, a higher
     /// value over a lower one; 0 for every widget the build makes.
     pub paint_order: i32,
@@ -430,6 +434,7 @@ impl Default for Widget {
             auto_size: false,
             quad: None,
             retained: None,
+            mesh: None,
             paint_order: 0,
             keep_aspect: 0.0,
             pieces: 3,
@@ -2845,6 +2850,7 @@ impl Painter<'_> {
                 }
                 Element::Material(m) => mul(&mut m.tint),
                 Element::Line(l) => mul(&mut l.color),
+                Element::Mesh(r) => mul(&mut r.tint),
                 Element::Retained(r) => mul(&mut r.tint),
                 Element::Blur(_) => {}
             }
@@ -2940,6 +2946,11 @@ impl Painter<'_> {
         // SImage: ColorAndOpacity x the brush's TintColor
         let color: Rgba = std::array::from_fn(|i| x.color[i] * x.brush_tint[i]);
         let brush = x.tex.as_deref().map(|p| t.refs.path(p));
+        if let Some(quads) = &x.mesh {
+            let e = MeshEl { texture: None, tint: tint_of(color, a), quads: quads.clone() };
+            self.push(clip, none, Element::Mesh(e));
+            return;
+        }
         match n.ty {
             Ty::Image => match brush {
                 Some(tex) if t.refs.materials.contains(tex) => {
