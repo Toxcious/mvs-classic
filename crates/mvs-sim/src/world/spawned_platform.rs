@@ -123,12 +123,20 @@ pub struct GonePlat {
 }
 
 /// The list pass's keep of `Actors::gone_plats`, ahead of the removal of the dead world actors: the entries a
-/// fighter's base still names stay, and each dead child with a SpawnedPlatform a fighter stands on joins them.
+/// fighter's platform fields (its base, walk base, swept base and hit, platform list) still name stay, and each dead child with a SpawnedPlatform a fighter stands on or
+/// still lists joins them.
 pub fn keep_gone_plats(w: &mut World) {
+    let names = |r: &PlatformRef, id: ActorId| matches!(*r, PlatformRef::Spawned(ActorRef::Actor(a), _) if a == id);
     let based = |w: &World, id: ActorId| {
-        w.fighters
-            .iter()
-            .any(|(_, f)| matches!(f.platforms.base, Some(PlatformRef::Spawned(ActorRef::Actor(a), _)) if a == id))
+        w.fighters.iter().any(|(_, f)| {
+            let p = &f.platforms;
+            let one = |r: Option<&PlatformRef>| r.is_some_and(|r| names(r, id));
+            one(p.base.as_ref())
+                || one(p.walk_base.as_ref())
+                || one(p.swept_base.as_ref())
+                || one(p.swept_hit.as_ref().and_then(Option::as_ref))
+                || p.platforms.iter().any(|r| names(r, id))
+        })
     };
     let mut gone = std::mem::take(&mut w.actors.gone_plats);
     gone.retain(|g| based(w, g.id));
