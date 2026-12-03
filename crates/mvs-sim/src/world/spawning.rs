@@ -410,9 +410,10 @@ fn serve_spawn(w: &mut World, f: FighterId, r: &SpawnRequest) {
     // @620) for any class. The port's own: a class's code is written against its own pawn as the owner, so it
     // spawns only where that code was read against another one: the entry's `foreign_owner` mark, or a
     // ParentProjectilePhysics child with no graph of its own (an empty projectile entry). Every other class and an
-    // attached actor (the attach is to the owner's own mesh: not read for the second one) are refused, by name,
-    // but for an attached class whose place nothing reads (the entry's `foreign_attach` mark).
-    // `r.copy` is the other thing: the socket was read on the second mesh (Comp_Spawner @651-720).
+    // attached actor are refused, by name, but for an attached class whose entry is marked `foreign_attach` (its
+    // place read nowhere, or read where the port places a copy's attached spawn: on the second mesh,
+    // `Projectile.on_copy`). `r.copy` is the other thing: the socket was read on the second mesh (Comp_Spawner
+    // @651-720).
     if ap.is_some() && r.foreign != Foreign::None {
         let plain = ent.is_some_and(plain_projectile);
         let attach_refused = truthy(&np, "AttachToActor") && !ent.is_some_and(|e| e.foreign_attach);
@@ -552,6 +553,7 @@ fn serve_spawn(w: &mut World, f: FighterId, r: &SpawnRequest) {
     // The class's own constructor options (ProjectileHooks::make_opts, a subclass's `make`), else the base ones.
     let mut opts = hooks.and_then(|h| h.make_opts).map_or_else(MakeOpts::default, |mo| mo(w, f, r));
     opts.by_fighter = r.copy.is_some();
+    opts.on_copy = r.copy.is_some();
     let mut p = make_projectile(w, r.cls, class, Some(f), r.attack_id, &np, r.copy.flatten(), opts);
     if let Some(i) = r.instigator
         && i != f

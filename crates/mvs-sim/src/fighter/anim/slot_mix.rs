@@ -466,7 +466,7 @@ pub fn foreign_graph_poses(
     let cd = super::montages::char_data(&w.data, &w.names, ch).expect("the character's data");
     let g = &cd.fighter.slot_holds.graph;
     let gi = GraphIn { w, f, ch, input, layer: None, nodes: g.nodes.len() };
-    let mut parts = Vec::new();
+    let mut parts: Vec<(SlotPart, Real)> = recycle(std::mem::take(&mut *w.scratch.anim.foreign_parts.borrow_mut()));
     let p = mix.slot_players.as_ref();
     slot_graph_parts(
         g,
@@ -476,7 +476,7 @@ pub fn foreign_graph_poses(
         &mut parts,
         p,
     );
-    for (part, wt) in parts {
+    for &(part, wt) in &parts {
         if wt <= 0.0 {
             continue;
         }
@@ -491,6 +491,7 @@ pub fn foreign_graph_poses(
         let (anim, time) = pose.unwrap_or((Name::NONE, 0.0));
         out.push(SlotPose { anim, time, w: wt });
     }
+    *w.scratch.anim.foreign_parts.borrow_mut() = recycle(parts);
 }
 
 /// Whether the AnimBP's update reaches the locomotion under montage `m` at `weight`, for a character whose hooks

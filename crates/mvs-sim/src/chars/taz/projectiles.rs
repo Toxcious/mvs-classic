@@ -167,6 +167,11 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         ActorEntry {
             parents: &[STEW],
             foreign_owner: true,
+            // Arya's copy of the aerial neutral (C015_Neutral_Normal_Air_Montage: AttachToActor, Socket Root,
+            // Translation (200, 0, 200)) attaches it to the DisguiseMesh's Root (Comp_Spawner @720, @10581), where the
+            // port places it (`Projectile.on_copy`): Root of Taz's skeleton at the copy's pose, 200 x his mesh scale
+            // up (X 200 is the depth).
+            foreign_attach: true,
             ..ActorEntry::new(
                 ActorClass::Projectile(ProjectileClass::C015StewSpitAir),
                 ActorHooks::Projectile(ProjectileHooks {

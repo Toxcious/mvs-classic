@@ -663,6 +663,12 @@ pub struct AnimScratch {
     pub poses: Vec<SlotPose>,
     /// The slot graph's parts (`graph_slots`): empty between two uses (its entries borrow the match data).
     pub parts: Vec<(slot_blend::SlotPart<'static>, Real)>,
+    /// The poses of a Disguise copy's slot graph (`combat::disguise` copy_pose, clone_pose); a cell because those
+    /// read the World shared.
+    pub copy_poses: std::cell::RefCell<Vec<SlotPose>>,
+    /// The parts of a second mesh's slot graph (`slot_mix::foreign_graph_poses`): empty between two uses; a cell
+    /// because it reads the World shared.
+    pub foreign_parts: std::cell::RefCell<Vec<(slot_blend::SlotPart<'static>, Real)>>,
 }
 
 /// What `activeOf` takes or gives (a plain record).

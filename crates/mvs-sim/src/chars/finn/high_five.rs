@@ -522,7 +522,9 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
             }),
         )
     };
-    // the kick listener: a Disguise's copy of Finn's air neutral spawns it on the wearer (the head's notes)
+    // the kick listener: a Disguise's copy of Finn's air neutral spawns it on the wearer (the head's notes); a world
+    // actor, not placed on the second mesh as a copy's attached projectile is: `foreign_attach` holds as its place is
+    // read nowhere
     let mut kick = listener(WorldActorClass::FinnKickListener, Some(kick_hit_enemy));
     kick.foreign_owner = true;
     kick.foreign_attach = true;

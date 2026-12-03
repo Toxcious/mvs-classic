@@ -3,7 +3,7 @@
 //! read the owner through the fighter casts alone). No baseline match has Arya copy these victims.
 
 use mvs_anim::montage::PROXY_NONE;
-use mvs_sim::combat::disguise::disguise_as;
+use mvs_sim::combat::disguise::{copy_attach_at, disguise_as};
 use mvs_sim::fighter::FighterId;
 use mvs_sim::fighter::anim::montages::start_montage;
 use mvs_sim::input::InputState;
@@ -99,4 +99,36 @@ fn velma_ground_throws_the_mark_then_the_aim_projectile() {
 #[test]
 fn stripe_ground_throws_the_saw() {
     spawns("stripe", false, "C023B_SawBlade_EdgeTrace_StartOnGround_C");
+}
+
+/// A copy's attached projectile of `cls` (the victim's air neutral): spawned with Arya as its owner, no refused
+/// spawn, and each tick it lives attached it rides the second mesh: the victim's socket at the copy's pose
+/// (`copy_attach_at`, Comp_Spawner @10581), near the wearer.
+fn rides_the_copy(victim: &str, cls: &str) {
+    let Some((mut h, a)) = copy(victim, true) else { return };
+    let c = h.w.lit(cls);
+    let mut seen = 0;
+    for _ in 0..90 {
+        h.step(&[InputState::default(), InputState::default()]);
+        let fx = h.w.fighter(a).body.x;
+        for (_, p) in h.w.actors.projectiles.iter().filter(|(_, p)| p.cls == c && p.owner == Some(a) && p.attached) {
+            assert!(p.on_copy && p.socket.is_some(), "{cls}: not on the second mesh's socket");
+            let at = copy_attach_at(&h.w, a, p.socket, p.rel).expect("the disguise");
+            assert_eq!((p.facing, p.x, p.y), at, "{cls}: not at the copy's socket");
+            assert!((p.x - fx).abs() < 400.0, "{cls} at x {} with Arya at {fx}", p.x);
+            seen += 1;
+        }
+    }
+    assert!(seen > 0, "{victim}: no attached {cls} of Arya");
+    assert!(refused(&h).is_empty(), "{victim}: {:?}", refused(&h));
+}
+
+#[test]
+fn taz_air_spits_the_stew_on_the_copy() {
+    rides_the_copy("taz", "C015StewSpitAir_C");
+}
+
+#[test]
+fn steven_air_blows_the_bubble_on_the_copy() {
+    rides_the_copy("steven", "Steven_BubbleCharge_C");
 }

@@ -70,8 +70,8 @@ pub struct ActorEntry {
     pub parents: &'static [&'static str],
     pub foreign_owner: bool,
     /// `foreignAttach`: a spawn of a Disguise's copied montage with AttachToActor goes through (with
-    /// `foreign_owner`): nothing of the class reads the place it is attached at, which for a copy is the owner's own
-    /// mesh, not the second one (`world::spawning` serve_spawn).
+    /// `foreign_owner`): nothing of the class reads the place it is attached at, or the class is a projectile whose
+    /// attach the port puts on the second mesh's socket (`Projectile.on_copy`; `world::spawning` serve_spawn).
     pub foreign_attach: bool,
     pub ownerless: bool,
     pub keep_at_lab_reset: bool,

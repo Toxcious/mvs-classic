@@ -370,9 +370,11 @@ fn with_copy<R>(w: &mut World, f: FighterId, uid: u32, body: impl FnOnce(&mut Co
 fn copy_pose(w: &World, f: FighterId) -> Option<(Name, Real)> {
     let uid = copy_uid(w, f)?;
     if dis(w, f).and_then(|d| copy_graph(w, d)).is_some() {
-        let mut v = Vec::new();
+        let mut v = std::mem::take(&mut *w.scratch.anim.copy_poses.borrow_mut());
         copy_poses(w, f, &mut v);
-        return v.first().map(|p| (p.anim, p.time));
+        let head = v.first().map(|p| (p.anim, p.time));
+        *w.scratch.anim.copy_poses.borrow_mut() = v;
+        return head;
     }
     crate::fighter::anim::update::inst_pose(&w.data, w, f, uid, None)
 }
@@ -858,12 +860,26 @@ fn clone_pose(w: &World, f: FighterId, at: Option<(Name, Real)>, any_scale: bool
         return None;
     }
     // with the victim's slot graph, the other parts of the mix (a kept pose is its heaviest part alone, as a
-    // fighter's own Hitframe keeps)
-    let mut mix = Vec::new();
+    // fighter's own Hitframe keeps), in the World's list (handed back on every way out)
+    let mut mix = std::mem::take(&mut *w.scratch.anim.copy_poses.borrow_mut());
+    mix.clear();
+    let out = clone_pose_mix(w, f, d, at, &mut mix);
+    *w.scratch.anim.copy_poses.borrow_mut() = mix;
+    out
+}
+
+/// [`clone_pose`] past its scale test, with `mix` (empty) for the copy's slot poses.
+fn clone_pose_mix(
+    w: &World,
+    f: FighterId,
+    d: &Disguise,
+    at: Option<(Name, Real)>,
+    mix: &mut Vec<SlotPose>,
+) -> Option<Vec<f32>> {
     let (anim, time) = match at {
         Some(p) => p,
         None if copy_graph(w, d).is_some() => {
-            copy_poses(w, f, &mut mix);
+            copy_poses(w, f, mix);
             mix.first().map(|p| (p.anim, p.time))?
         }
         None => copy_pose(w, f)?,
@@ -1179,6 +1195,47 @@ pub fn copy_spawn_point(w: &mut World, f: FighterId, p: &Props) -> Option<V2> {
     };
     put_pose(w, pose);
     Some(r)
+}
+
+/// The victim of fighter `f`'s Disguise (the second mesh's skeleton), while it has one.
+pub fn victim(w: &World, f: FighterId) -> Option<FighterId> {
+    dis(w, f).map(|d| d.from)
+}
+
+/// `copyAttachAt`: the facing and place of an actor a Spawner attached to the second mesh (Comp_Spawner @10581
+/// K2_AttachToComponent(DisguiseMesh, socket), then @10515 K2_SetActorRelativeTransform(the notify's Transforms)):
+/// socket `si` (an index of the victim's sampler) at the copy's pose, as the clones are placed, plus `rel` (Y, Z)
+/// under the socket times the mesh's world scale: the victim Mesh's RelativeScale3D (SDM@1073-1676, the mesh's
+/// relative transform) times the owner's size scale. At scale zero (outside a copied move: "Set Disguise Scale For
+/// Hit And Hurt Boxes" @59 SetRelativeScale3D(0)) the socket and the relative place collapse onto the mesh's
+/// origin. `None` without a Disguise.
+// Unverified: the socket's rotation is not applied to `rel` (as the pawn's own attached spawns: `rel` along the
+// facing and up).
+pub fn copy_attach_at(w: &World, f: FighterId, si: Option<i32>, rel: (Real, Real)) -> Option<(Real, Real, Real)> {
+    let d = dis(w, f)?;
+    let fi = w.fighter(f);
+    let (facing, x0, y0) = (fi.body.facing_dir, fi.body.x, clone_y(w, f, d.from));
+    if !d.scaled {
+        return Some((facing, x0, y0));
+    }
+    let k = crate::math::narrow(char_data(w, w.fighter(d.from).ch).def.mesh_scale) * fi.body.size_scale;
+    let (mut fwd, mut up) = (0.0, 0.0);
+    let b = sampler_of(w, d.from);
+    let at = si.and_then(|si| usize::try_from(si).ok()).map(|si| b.offsets[si] as usize);
+    match (at, clone_pose(w, f, None, false)) {
+        (Some(o), Some(pose)) => {
+            fwd = crate::real(pose[o]);
+            up = crate::real(pose[o + 1]);
+            put_pose(w, pose);
+        }
+        (_, pose) => {
+            if let Some(p) = pose {
+                put_pose(w, p);
+            }
+            crate::actors::world_actor::warn("spawn socket missing (attached to the disguise mesh)");
+        }
+    }
+    Some((facing, x0 + (fwd + rel.0 * k) * facing, y0 + up + rel.1 * k))
 }
 
 // ---- the registry

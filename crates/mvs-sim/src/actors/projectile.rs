@@ -95,6 +95,9 @@ pub struct Projectile {
     pub tl_playing: bool,
     pub attached: bool,
     pub socket: Option<i32>,
+    /// Attached to the owner's Disguise mesh (Comp_Spawner @720, @10581: a Spawner while BPI_CheckIsDisguised attaches
+    /// to the DisguiseMesh at its socket): `socket` is an index of the victim's sampler, read at the copy's pose.
+    pub on_copy: bool,
     /// `rel`: Y, Z.
     pub rel: (Real, Real),
     pub buff_home: Option<BuffHome>,
@@ -301,6 +304,7 @@ impl Projectile {
             tl_playing: false,
             attached: false,
             socket: None,
+            on_copy: false,
             rel: (0.0, 0.0),
             buff_home: None,
             sped_up: false,
@@ -968,6 +972,9 @@ pub struct MakeOpts {
     pub charge_scale: bool,
     pub life: Option<Real>,
     pub by_fighter: bool,
+    /// The spawn is a Spawner's of a Disguise's wearer while the second mesh is read (`SpawnRequest.copy`): an
+    /// attached one rides that mesh (`Projectile.on_copy`).
+    pub on_copy: bool,
     pub ridden: bool,
     pub lookup: Option<FighterId>,
 }
@@ -1305,8 +1312,16 @@ pub fn make_projectile(
     let (t_y, t_z) = (num(t, "Y").unwrap_or(0.0), num(t, "Z").unwrap_or(0.0));
     // Socket names are FNames, compared without case (Creature_Firewall_Spit_Montage names 'snout' for Snout).
     let df = data_fighter(&pr);
-    let bs = sampler(w, df);
     let n_socket = text(n, "Socket");
+    // A copy's attached spawn: the DisguiseMesh's socket, of the victim's skeleton (socket None: K2_AttachToActor,
+    // the actor's root, as any spawner's @10321-10335).
+    let copy_of = if pr.attached && opts.on_copy && n_socket.is_some_and(|s| !s.is_empty() && s != "None") {
+        crate::combat::disguise::victim(w, df)
+    } else {
+        None
+    };
+    pr.on_copy = copy_of.is_some();
+    let bs = sampler(w, copy_of.unwrap_or(df));
     let si = socket_index(w, bs, &format!("socket:{}", n_socket.unwrap_or("")));
     pr.socket = sock(si);
     let t_socket = tether.as_ref().and_then(|t| t.socket);
@@ -1713,6 +1728,11 @@ fn pm_ref(w: &World, id: ProjectileId) -> &Projectile {
 /// Gives the facing and the place.
 fn follow_at(w: &World, p: &Projectile) -> (Real, Real, Real) {
     let f = p.parent_fighter.or(p.owner).expect("an attached projectile has an owner");
+    if p.on_copy {
+        // Unverified: with the Disguise gone (its mesh component destroyed with the buff) the actor is taken to stay
+        // where it was.
+        return crate::combat::disguise::copy_attach_at(w, f, p.socket, p.rel).unwrap_or((p.facing, p.x, p.y));
+    }
     let s = char_def(w, f).mesh_scale;
     let (facing, _, _, _, _) = fighter_body(w, f);
     // The sampler the socket was looked up on: the parent fighter's, else the class data's fighter's.
