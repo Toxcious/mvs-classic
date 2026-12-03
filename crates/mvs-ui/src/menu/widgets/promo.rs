@@ -107,6 +107,9 @@ impl NewsPage {
                 let art = ["CromulonHeadSmall_1", "CromulonHeadSmall_2", "CromulonHeadSmall_3", "CromulonHead"];
                 hide(cx, &art);
                 hide(cx, &["ScaleBox_3", "Stage", "Image_231"]);
+                // the challenge's two yellow lines under the headline (Hidden: the headline keeps its size)
+                let lines = at(cx, "HorizontalBox_2");
+                wd(cx, lines).vis = Vis::Hidden;
                 // the decorated stage over the whole page, in the place of the sky's colour and picture
                 hide(cx, &["ScaleBox_2"]);
                 picture(cx, "BackingColor", mvs_render::map_pictures::NEWS_HOLIDAYS, NEWS_PICTURE);
@@ -115,10 +118,8 @@ impl NewsPage {
                 (x.color, x.brush_tint) = ([1.0; 4], [1.0; 4]);
                 text(cx, "ItemTypeLabel", t::NEWS_HOLIDAYS_TAG);
                 text(cx, "Header", t::NEWS_HOLIDAYS_HEADLINE);
-                text(cx, "TextBlock_101", t::NEWS_HOLIDAYS_LEFT);
-                text(cx, "TextUNLOCKANEW", t::NEWS_HOLIDAYS_RIGHT);
                 text(cx, "RichTextBlock_328", t::NEWS_HOLIDAYS_NOTE);
-                // the text under the lines made a note at the page's foot, over the stage
+                // the text made a note at the page's foot, over the stage
                 let note = at(cx, "RichTextBlock_328");
                 let x = wd(cx, note);
                 x.v_align = VAlign::Bottom;
