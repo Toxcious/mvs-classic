@@ -375,7 +375,7 @@ fn run_ally_melee(
         // of a VacuumKnockback Hitframe) and the dealer.
         let mut hit = q.into_owned();
         if hit.vacuum_knockback.unwrap_or(false) {
-            hit.base_knock_back = Some(hits::legacy_vacuum(w, att, vic, &hit, open.as_ref()).bkb);
+            hit.base_knock_back = Some(hits::legacy_vacuum(w, att, hits::body_at(w, vic), &hit, open.as_ref()).bkb);
             hit.knock_back_scaling = Some(1.0);
         }
         let arg = BuffSignalArg { hit: Some(Box::new(hit)), dealer: Some(att), ..Default::default() };

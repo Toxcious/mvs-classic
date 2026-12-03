@@ -1345,6 +1345,8 @@ fn activate_drop(w: &mut World, id: ProjectileId) {
     let h = sphere_trace_single(w, x, y, x, y - len, 0.0, ch, &[], Some(a));
     let p = pm(w, id);
     drop_mut(p).dest = h.map_or(len, |h| h.distance); // SetDestinationMultcast: the distance, the movement's Velocity 0 and Deactivate
+    // Deviation: the movement's Deactivate (@5456) is not ported: the target reads as moving (`movement_active`)
+    // in the frame left before LandDestroyDelay destroys it.
     p.vx = 0.0;
     p.vy = 0.0;
     p.stopped = true;

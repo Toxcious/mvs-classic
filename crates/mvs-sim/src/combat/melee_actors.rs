@@ -151,7 +151,7 @@ fn ch_of(s: &WorldSphere) -> i32 {
 /// set, the actor's id + 1000); the entry rows and the stops (`entryStops`), then the dealer's dealt pass
 /// (@5617-5904) ahead of the direction.
 /// Not ported: the hitbox shapes are tested in the play plane; BaseKnockBack is without charge; the direction is
-/// `hits::fighter_base_dir`'s, without VelocityInsteadOfFacing and the socket and legacy vacuum steps behind it.
+/// `hits::actor_hit_dir`'s, without VelocityInsteadOfFacing.
 pub fn melee_projectile_test(w: &mut World, att: FighterId) {
     let mut pose: Pose = None;
     melee_projectile_test_with(w, att, &mut pose);
@@ -213,14 +213,10 @@ fn melee_one_projectile(
         // @5617-5904: the dealer's dealt pass with the projectile as Victim, ahead of the direction.
         let q = buff::apply_dealt_damage_mods(w, att, prr, &h.p, true);
         let pj = w.actors.projectiles.get(pr).expect("a live projectile");
-        let d = hits::fighter_base_dir(
-            w,
-            att,
-            &q,
-            q.knock_back_direction,
-            V2 { x: pj.x, y: pj.y },
-            Some(V2 { x: over.x, y: over.y }),
-        );
+        let place = V2 { x: pj.x, y: pj.y };
+        let at = Some(V2 { x: over.x, y: over.y });
+        let (d, lv) = hits::actor_hit_dir(w, att, &q, q.knock_back_direction, place, at, None);
+        let q = hits::with_vacuum(q, lv.as_ref()); // @14980-15016
         // @15158-15462: ReflectProjectiles -> the dealer's Comp_ReflectProjectile.ReflectProjectile(HitActor, the
         // hit); reflect timing: ahead in the fighter pass, behind in detectProjectileHits.
         fighter_hits_projectile(w, att, pr, &q, d.x, d.y, true, h.charged);
@@ -610,7 +606,8 @@ fn melee_item_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             }
             let q = buff::apply_dealt_damage_mods(w, att, ir, &h.p, true); // @5617-5904
             let at = V2 { x: over.x, y: over.y };
-            let d = hits::fighter_base_dir(w, att, &q, q.knock_back_direction, V2 { x, y }, Some(at));
+            let (d, lv) = hits::actor_hit_dir(w, att, &q, q.knock_back_direction, V2 { x, y }, Some(at), None);
+            let q = hits::with_vacuum(q, lv.as_ref()); // @14980-15016
             // (the packet's X is UE Y, as meleeProjectileTest)
             fighter_hits_item(w, att, it, &q, -d.x, d.y, h.charged, true, at);
         }
@@ -978,7 +975,7 @@ fn melee_damage_box_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             }
             // CanBeHitBy @659: another team takes the damage; either team then gets DamageAndLaunch's HitByEnemy
             // @3723 / HitByAlly @8047 broadcast (a victim ApplyDamage destroyed gets none), the direction the
-            // attacker's (`hits::fighter_base_dir`). Between ApplyDamage and HitByEnemy the attacker's rumble
+            // attacker's (`hits::actor_hit_dir`), the hit's BaseKnockBack behind the legacy vacuum. Between ApplyDamage and HitByEnemy the attacker's rumble
             // (@3668). A refused hit with ForceKnockback (@8516 goto 3222) runs that tail after its HitByAlly, Hit
             // false.
             let d = sh::can_be_hit_by_d(sh::comp(w, prr, "Comp_Actor_Destructible"));
@@ -987,7 +984,8 @@ fn melee_damage_box_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             let x = w.actors.projectiles.get(pr).expect("a live projectile");
             let place = V2 { x: x.x, y: x.y };
             let hit_at = V2 { x: met.x, y: met.y };
-            let dir = hits::fighter_base_dir(w, att, &q, q.knock_back_direction, place, Some(hit_at));
+            let (dir, lv) = hits::actor_hit_dir(w, att, &q, q.knock_back_direction, place, Some(hit_at), None);
+            let q = hits::with_vacuum(q, lv.as_ref()); // @14980-15016
             let dmg = q.damage.unwrap_or(0.0) * w.fighter(att).charge.charge_dmg_mult;
             if !ally
                 && dmg != 0.0
@@ -1102,10 +1100,15 @@ fn melee_actor_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
                 continue;
             }
             let q = buff::apply_dealt_damage_mods(w, att, bref, &h.p, true); // @5617-5904
+            // The legacy vacuum's BaseKnockBack (DamageAndLaunch reads no direction on a world actor).
+            let at = V2 { x: met.x, y: met.y };
+            // Unverified: a class without a place (`actor_place`) is taken at the hit's point.
+            let place = crate::actors::world_actor::actor_place(w, bref).map_or(at, |(x, y, _)| V2 { x, y });
+            let lv = hits::actor_hit_dir(w, att, &q, q.knock_back_direction, place, Some(at), None).1;
+            let q = hits::with_vacuum(q, lv.as_ref()); // @14980-15016
             let dmg = q.damage.unwrap_or(0.0) * w.fighter(att).charge.charge_dmg_mult;
             // (the attacker's rumble, DamageAndLaunch @3668, is actorDamageAndLaunch's)
             let t = team(w, att);
-            let at = V2 { x: met.x, y: met.y };
             if !sh::actor_damage_and_launch(w, b, t, &q, dmg, ActorRef::Fighter(att), Some(att), at, true) {
                 continue;
             }
@@ -1168,9 +1171,13 @@ fn melee_stage_actor_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
                 continue; // @4608
             }
             let q = buff::apply_dealt_damage_mods(w, att, bref, &h.p, true); // @5617-5904
+            // The legacy vacuum's BaseKnockBack (DamageAndLaunch reads no direction on a stage actor).
+            let at = V2 { x: met.x, y: met.y };
+            let place = sa::stage_actor_place(w, bref);
+            let lv = hits::actor_hit_dir(w, att, &q, q.knock_back_direction, place, Some(at), None).1;
+            let q = hits::with_vacuum(q, lv.as_ref()); // @14980-15016
             let dmg = q.damage.unwrap_or(0.0) * w.fighter(att).charge.charge_dmg_mult;
             let t = team(w, att);
-            let at = V2 { x: met.x, y: met.y };
             if !sa::stage_damage_and_launch(w, bref, t, &q, dmg, ActorRef::Fighter(att), Some(att), at, true) {
                 continue; // (its rumble @3668 too)
             }

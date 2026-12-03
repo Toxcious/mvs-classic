@@ -929,7 +929,7 @@ fn notify_ally_of_hit(w: &mut World, pr: &Dealer, vic: FighterId, p: &HitPacket,
         // KnockbackTargetSocket's fighter: the dealer's Instigator; the rest GetOwner.
         let vacuum = p.vacuum_knockback.unwrap_or(false);
         let bkb = if vacuum {
-            legacy_vacuum(w, pr.inst.unwrap_or(att), vic, p, None).bkb
+            legacy_vacuum(w, pr.inst.unwrap_or(att), body_at(w, vic), p, None).bkb
         } else {
             projectile_hit_dir(w, pr, p, None).bkb
         };
@@ -1260,7 +1260,14 @@ fn spawned_hit(
         && p.direct_knockback_towards_socket.unwrap_or(false)
         && socket_exists(w, inst, p.knockback_target_socket)
     {
-        Some(direct_socket_dir(w, inst, vic, &p, p.account_for_velocity_with_vacuum_knockback.unwrap_or(true), None))
+        Some(direct_socket_dir(
+            w,
+            inst,
+            body_at(w, vic),
+            &p,
+            p.account_for_velocity_with_vacuum_knockback.unwrap_or(true),
+            None,
+        ))
     } else {
         None
     };
@@ -2196,41 +2203,90 @@ fn socket_target(
 /// and after the facing flip and KnockBackMirror: target = the active mesh's socket, + the offset, + the fighter's
 /// velocity x 0.5 clamped to 800 when the hit accounts for it (the notify's CDO has it set).
 /// KnockBackDirectionVector = (Y, FClamp(Z, 0, 1)) of the unit vector to the target, BaseKnockBack = FMax(the
-/// distance x 1.5, 500) and KnockBackScaling = 1.
+/// distance x 1.5, 500) and KnockBackScaling = 1. `vic`: the HitActor's location (@14033, any HitActor: a fighter's
+/// [`body_at`]).
 /// Not ported: an owner that is no fighter (@20717).
-pub fn legacy_vacuum(
-    w: &World,
-    att: FighterId,
-    vic: FighterId,
-    p: &HitPacket,
-    open: Option<&OpenPose>,
-) -> LegacyVacuumOut {
+pub fn legacy_vacuum(w: &World, att: FighterId, vic: V2, p: &HitPacket, open: Option<&OpenPose>) -> LegacyVacuumOut {
     let acc = p.account_for_velocity_vacuum_notify.unwrap_or(true);
     let (tx, ty) = socket_target(w, att, p, acc, "legacy vacuum", open);
-    let vb = &w.fighter(vic).body;
-    let (ex, ey) = (tx - vb.x, ty - vb.y);
+    let (ex, ey) = (tx - vic.x, ty - vic.y);
     // @14628 GetDirectionUnitVector (GetSafeNormal of the difference: zero when the two are at one place), @14859
     // VSize of the difference.
-    let [ux, uy, _] = ue::direction_unit_vector([vb.x, vb.y, 0.0], [tx, ty, 0.0]);
+    let [ux, uy, _] = ue::direction_unit_vector([vic.x, vic.y, 0.0], [tx, ty, 0.0]);
     let dist = ue::size2d([ex, ey]);
     LegacyVacuumOut { dx: ux, dy: min(max(uy, 0.0), 1.0), bkb: max(dist * 1.5, 500.0) }
 }
 
 /// `directSocketDir`: pfgDoDamage's DirectKnockbackTowardsSocket step (@12130-13685): the
-/// (Y, Z) of the unit vector from the victim to the socket + the offset [+ the velocity term], Z not clamped.
+/// (Y, Z) of the unit vector from the victim (`vic`: the HitActor's location, @12952) to the socket + the offset [+ the
+/// velocity term], Z not clamped.
 fn direct_socket_dir(
     w: &World,
     att: FighterId,
-    vic: FighterId,
+    vic: V2,
     p: &HitPacket,
     account_vel: bool,
     open: Option<&OpenPose>,
 ) -> V2 {
     let (tx, ty) = socket_target(w, att, p, account_vel, "direct socket", open);
-    let vb = &w.fighter(vic).body;
     // @13547 GetDirectionUnitVector.
-    let [x, y, _] = ue::direction_unit_vector([vb.x, vb.y, 0.0], [tx, ty, 0.0]);
+    let [x, y, _] = ue::direction_unit_vector([vic.x, vic.y, 0.0], [tx, ty, 0.0]);
     V2 { x, y }
+}
+
+/// A fighter's location as the vacuum and socket steps read it (K2_GetActorLocation of the HitActor).
+pub fn body_at(w: &World, f: FighterId) -> V2 {
+    let b = &w.fighter(f).body;
+    V2 { x: b.x, y: b.y }
+}
+
+/// pfgDoDamage's socket step (@12462-13685): with VacuumKnockback off, "Direct Knockback Toward Socket" and
+/// DoesSocketExist, the direction to the dealer's socket from the HitActor at `vic`; else `None`.
+fn socket_step(w: &World, att: FighterId, vic: V2, p: &HitPacket, open: Option<&OpenPose>) -> Option<V2> {
+    let direct = p.direct_knockback_toward_socket.or(p.direct_knockback_towards_socket).unwrap_or(false);
+    if p.vacuum_knockback.unwrap_or(false) || !direct || !socket_exists(w, att, p.knockback_target_socket) {
+        return None;
+    }
+    let acc = p.account_for_velocity_vacuum_notify.or(p.account_for_velocity_with_vacuum_knockback).unwrap_or(true);
+    Some(direct_socket_dir(w, att, vic, p, acc, open))
+}
+
+/// `actorHitDir`: pfgDoDamage's direction for a fighter's handler on a HitActor that is no fighter (a projectile, an
+/// item, a damage box, a world or stage actor), at `place` (its location): [`fighter_base_dir`], then behind the
+/// BPI_BaseFighter owner gate (@12130-12188) the socket step and the legacy vacuum, each overwriting what is before
+/// it, as on a fighter. The vacuum's out, when it ran, rewrites the hit too ([`with_vacuum`]).
+#[allow(clippy::too_many_arguments, reason = "the call's inputs")]
+pub fn actor_hit_dir(
+    w: &World,
+    att: FighterId,
+    p: &HitPacket,
+    d: Option<crate::combat::DataVec>,
+    place: V2,
+    at: Option<V2>,
+    open: Option<&OpenPose>,
+) -> (V2, Option<LegacyVacuumOut>) {
+    let mut dir = fighter_base_dir(w, att, p, d, place, at);
+    if let Some(ds) = socket_step(w, att, place, p, open) {
+        dir = ds;
+    }
+    let lv = if p.vacuum_knockback.unwrap_or(false) { Some(legacy_vacuum(w, att, place, p, open)) } else { None };
+    if let Some(l) = &lv {
+        dir = V2 { x: l.dx, y: l.dy };
+    }
+    (dir, lv)
+}
+
+/// The hit behind the legacy vacuum (@14980-15016): BaseKnockBack the vacuum's, KnockBackScaling 1; the rest as it
+/// was, for DamageAndLaunch and the HitByAlly / HitByEnemy broadcasts.
+pub fn with_vacuum<'a>(
+    mut p: std::borrow::Cow<'a, HitPacket>,
+    lv: Option<&LegacyVacuumOut>,
+) -> std::borrow::Cow<'a, HitPacket> {
+    let Some(l) = lv else { return p };
+    let q = p.to_mut();
+    q.base_knock_back = Some(l.bkb);
+    q.knock_back_scaling = Some(1.0);
+    p
 }
 
 /// `directHit`: a fighter's pfgDoDamage called by a notify with its own packet and no
@@ -2304,7 +2360,8 @@ pub fn refused_damage_and_launch(
     wall_bounce: bool,
     dealer: ActorRef,
 ) {
-    let lv = if p.vacuum_knockback.unwrap_or(false) { Some(legacy_vacuum(w, att, vic, p, open)) } else { None };
+    let lv =
+        if p.vacuum_knockback.unwrap_or(false) { Some(legacy_vacuum(w, att, body_at(w, vic), p, open)) } else { None };
     let mut q = p.clone();
     if let Some(l) = &lv {
         q.base_knock_back = Some(l.bkb);
@@ -2472,8 +2529,8 @@ fn charge_hit_sound(w: &mut World, vic: FighterId, pct: Real) {
 /// @10359-11499: X x LocalLeftRightModifier (the facing); IgnoreFacing takes -1 for either facing. DirectionalKnockback
 /// (@8525-8996) takes the vector from the hit to the HitActor in the (Y, Z) plane in their place, zero without a
 /// HitBox. Then KnockBackMirror.
-/// Deviation: on a projectile, an item or a damage box (`melee_actors`), VelocityInsteadOfFacing and the socket and
-/// legacy vacuum steps are left out.
+/// Deviation: on a projectile, an item, a damage box or a world or stage actor (`melee_actors`)
+/// VelocityInsteadOfFacing is left out.
 /// Deviation: a capsule hit shape's `at` is its first end, not the component's centre (no capsule hit shape of the
 /// ported data has the DirectionalKnockback flag).
 pub fn fighter_base_dir(
@@ -2519,10 +2576,7 @@ fn fighter_hit_dir(
     let place = V2 { x: w.fighter(vic).body.x, y: fighter::actor_y(w, vic) };
     let V2 { x: mut dx, y: mut dy } = fighter_base_dir(w, att, p, d, place, hit_box.then_some(at));
     // @12462-12649: "Direct Knockback Toward Socket" with VacuumKnockback off and DoesSocketExist.
-    let direct = p.direct_knockback_toward_socket.or(p.direct_knockback_towards_socket).unwrap_or(false);
-    if !p.vacuum_knockback.unwrap_or(false) && direct && socket_exists(w, att, p.knockback_target_socket) {
-        let acc = p.account_for_velocity_vacuum_notify.or(p.account_for_velocity_with_vacuum_knockback).unwrap_or(true);
-        let ds = direct_socket_dir(w, att, vic, p, acc, open);
+    if let Some(ds) = socket_step(w, att, body_at(w, vic), p, open) {
         dx = ds.x;
         dy = ds.y;
     }
@@ -2637,7 +2691,8 @@ pub fn apply_hit_behind_entry(
     // pfgDoDamage @5617-5904: the dealer's State Manager rewrites the hit (ApplyBuffDamageMods, DamageTaken false).
     let mut p = buff::apply_dealt_damage_mods(w, att, ActorRef::Fighter(vic), p, hit_box);
     // pfgDoDamage ahead of DamageAndLaunch: the legacy vacuum rewrites the packet's knockback.
-    let lv = if p.vacuum_knockback.unwrap_or(false) { Some(legacy_vacuum(w, att, vic, &p, open)) } else { None };
+    let lv =
+        if p.vacuum_knockback.unwrap_or(false) { Some(legacy_vacuum(w, att, body_at(w, vic), &p, open)) } else { None };
     if let Some(l) = &lv {
         let q = p.to_mut();
         q.base_knock_back = Some(l.bkb);

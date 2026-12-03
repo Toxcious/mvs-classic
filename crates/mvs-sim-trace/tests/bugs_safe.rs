@@ -1079,3 +1079,46 @@ fn the_target_goes_with_a_ship_until_it_is_gone() {
         assert_eq!(drop_state(&h.w, id), Some((x, y, None)), "left where it was");
     }
 }
+
+// ---------------------------------------------------------------- Bugs's hits on his own safe
+
+/// Bugs's neutral air (BugsBunny_Attack_Air_SpinPunch_Montage) on his own safe at rest, moving forward: its first
+/// Hitframe (VacuumKnockback, Direct Knockback Toward Socket, Root + (0, 250)) takes pfgDoDamage's legacy vacuum on
+/// the safe too (@13721-15048): the direction to his Root socket + the offset + half his velocity, BaseKnockBack
+/// FMax(1.5 x the distance, 500). The safe's KnockbackSafe (Normal2D(X, min(Y, 0.25))) sends it ahead, near flat,
+/// not straight up as the Hitframe's own (0, 0.5) would.
+#[test]
+fn a_forward_neutral_air_knocks_the_safe_ahead() {
+    let Some(mut h) = on_stage("scoobydoo", false) else { return };
+    let bugs = h.fighter(0);
+    let id = spawn(&mut h, 0.0, 1000.0);
+    for _ in 0..200 {
+        h.step(&NONE);
+    }
+    let (sx, sy, landed, ..) = state(&h, id).expect("alive");
+    assert!(landed, "at rest");
+    // Bugs held in the air just behind it, facing it, moving toward it.
+    let (bx, by, vx) = (sx - 60.0, sy + 40.0, 900.0);
+    let hold = |h: &mut harness::Harness| {
+        let b = &mut h.w.fighter_mut(bugs).body;
+        (b.x, b.prev_x, b.y, b.prev_y, b.vx, b.vy) = (bx, bx, by, by, vx, 0.0);
+    };
+    hold(&mut h);
+    mvs_sim::fighter::set_facing(&mut h.w, bugs, 1.0);
+    let m = h.w.lit("BugsBunny_Attack_Air_SpinPunch_Montage");
+    start_montage(&mut h.w, bugs, m, &PROXY_NONE, None);
+    let mut knocked = None;
+    for _ in 0..40 {
+        hold(&mut h);
+        h.step(&NONE);
+        // the root body's velocity (it simulates at rest)
+        let ProjectileExt::BugsBunnySafe(s) = &h.w.actors.projectiles.get(id).expect("alive").ext else { panic!() };
+        if s.bvx != 0.0 || s.bvy != 0.0 {
+            knocked = Some((s.bvx, s.bvy));
+            break;
+        }
+    }
+    let (kx, ky) = knocked.expect("the neutral air knocks the safe");
+    assert!(kx > 0.0, "ahead, the way Bugs faces: ({kx}, {ky})");
+    assert!(ky.abs() < 0.5 * kx, "near flat: ({kx}, {ky})");
+}

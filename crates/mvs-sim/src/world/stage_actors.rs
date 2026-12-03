@@ -340,6 +340,12 @@ pub fn stage_hit_actor_rows_typed(w: &World, a: ActorRef, rows: &[crate::combat:
     }
 }
 
+/// The root's place of the stage actor `a` (its K2_GetActorLocation).
+pub fn stage_actor_place(w: &World, a: ActorRef) -> V2 {
+    let s = actor(w, a);
+    V2 { x: s.x, y: s.y }
+}
+
 /// `StageActor.dead` of the stage's actor `i`.
 pub fn stage_actor_dead(w: &World, i: u32) -> bool {
     w.stage_run.as_ref().and_then(|r| r.actors.get(usize::try_from(i).ok()?)).is_some_and(|a| a.dead)
