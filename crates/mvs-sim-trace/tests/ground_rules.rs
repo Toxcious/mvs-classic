@@ -114,7 +114,7 @@ fn black_hole_opens_over_a_split_floors_middle() {
     };
     let Some(mut h) = harness::fresh_on(&s, 11, "scoobydoo") else { return };
     idle(&mut h, 120);
-    let g = h.w.stage.ground.clone();
+    let g = h.w.stage.ground;
     assert!((g.left + g.right) / 2.0 < -1000.0, "the ground is the left outer floor: {} .. {}", g.left, g.right);
     let hole = hole_at(&h.w, 0.0).expect("the hole open");
     assert!(hole.x.abs() < 100.0, "over the floor's middle: {}", hole.x);

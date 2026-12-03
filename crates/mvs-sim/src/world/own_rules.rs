@@ -435,8 +435,7 @@ fn floor_middle(w: &World) -> Real {
     use crate::consts::SOLID_FLOOR;
     use mvs_data::stage::SolidKind;
     let g = &w.stage.ground;
-    let (mut left, mut right) = (f64::from(g.left), f64::from(g.right));
-    let top = f64::from(g.top);
+    let (mut left, mut right, top) = (g.left, g.right, g.top);
     for s in w.data.stage.solids.iter().flatten() {
         if s.kind != SolidKind::Box || s.flags & SOLID_FLOOR == 0 || s.enabled == Some(false) {
             continue;
@@ -444,8 +443,13 @@ fn floor_middle(w: &World) -> Real {
         if (s.center[2] + s.half_extent[2] - top).abs() > FLOOR_PIECE_TOP {
             continue;
         }
-        left = left.min(-(s.center[1] + s.half_extent[1]));
-        right = right.max(-(s.center[1] - s.half_extent[1]));
+        let (l, r) = (-(s.center[1] + s.half_extent[1]), -(s.center[1] - s.half_extent[1]));
+        if l < left {
+            left = l;
+        }
+        if r > right {
+            right = r;
+        }
     }
     crate::math::narrow((left + right) / 2.0)
 }
