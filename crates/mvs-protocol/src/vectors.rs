@@ -230,7 +230,20 @@ fn move_in_hex(h: &str, now: u32) -> String {
         (0..h.len() / 2).map(|i| h.get(2 * i..2 * i + 2).and_then(|x| u8::from_str_radix(x, 16).ok())).collect();
     let Some(b) = b.filter(|_| h.len().is_multiple_of(2)) else { return h.to_owned() };
     let b = PROTOCOL_KEYS.iter().fold(b, |b, k| move_key_bytes(&b, k, now));
+    let b = move_lobby_frame(&b).unwrap_or(b);
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// A whole message frame (a 1 byte, then the text: one piece) of the tape's lobby with its mutator and style moved as
+/// its message text is ([`move_mutators`], [`move_styles`]), so a guest of the port passes on the host's text in this
+/// build's form, as the tape's page events hold it; None for a frame that is no whole message or has nothing to move.
+/// A message in several pieces stays (its text is cut across frames).
+fn move_lobby_frame(b: &[u8]) -> Option<Vec<u8>> {
+    let (&kind, text) = b.split_first()?;
+    let text = std::str::from_utf8(text).ok().filter(|_| kind == 1)?;
+    let moved = move_mutators(text);
+    let moved = move_styles(moved.as_deref().unwrap_or(text)).or(moved)?;
+    Some(std::iter::once(1).chain(moved.bytes()).collect())
 }
 
 fn move_key_bytes(s: &[u8], key: &str, now: u32) -> Vec<u8> {

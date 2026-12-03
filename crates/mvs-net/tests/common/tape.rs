@@ -528,6 +528,44 @@ fn norm_args(name: &str, args: &Value) -> Value {
     a
 }
 
+/// The port's own differences of a backend call, compared apart: each side's value is checked against its own, then
+/// taken out (or, for the listing's style, moved to the port's form) so what both share is compared as it was.
+/// - A custom lobby's size (the big lobbies, 88726bd8b's neighbours: `CUSTOM_MEMBERS`): the oracle's lobby held 4 and
+///   its tape cannot be recorded again.
+/// - A lobby listing (`setListed`'s info text): the port's is version 2 (`LISTING_V`, ac9d1f90a: its `style` is
+///   the lobby's own `LobbyStyle`, the build's 1v1 / 2v2 merged into Versus) and its `slots` the lobby's players
+///   cap (`MAX_LOBBY_PLAYERS`, the big matches) where the oracle's were 4 (2 for 1v1).
+fn port_own_apart(name: &str, a: &mut Value, tape: bool) {
+    use mvs_protocol::lobby_listing::LISTING_V;
+    use mvs_protocol::lobby_rules::MAX_LOBBY_PLAYERS;
+    if name == "createLobby"
+        && let Some(o) = a.get_mut(0).and_then(Value::as_object_mut)
+        && o.get("bucket").and_then(Value::as_str) == Some(mvs_net::service::CUSTOM_BUCKET)
+    {
+        let want = if tape { 4.0 } else { f64::from(mvs_net::service::CUSTOM_MEMBERS) };
+        assert_eq!(o.remove("max").and_then(|m| m.as_f64()), Some(want), "a custom createLobby's size ({tape})");
+    }
+    if name == "setListed"
+        && let Some(listed) = a.get_mut(1).and_then(Value::as_object_mut)
+        && let Some(info) = listed.get("info").and_then(Value::as_str)
+    {
+        let mut i: Value = serde_json::from_str(info).expect("a listing's text");
+        let o = i.as_object_mut().expect("a listing");
+        let (v, slots) = (o.remove("v").and_then(|x| x.as_f64()), o.remove("slots").and_then(|x| x.as_f64()));
+        if tape {
+            assert_eq!(v, Some(1.0), "the tape's listing version");
+            assert!(matches!(slots, Some(2.0 | 4.0)), "the tape's listing slots {slots:?}");
+            // (the build's ETeamStyle 0 / 1 as Versus, 2 as Free For All: vectors.rs move_styles)
+            let style = if o.get("style").and_then(Value::as_f64) == Some(2.0) { 1.0 } else { 0.0 };
+            o.insert("style".into(), json!(style));
+        } else {
+            assert_eq!(v, Some(f64::from(LISTING_V)), "the port's listing version");
+            assert_eq!(slots, Some(MAX_LOBBY_PLAYERS as f64), "the port's listing slots");
+        }
+        listed.insert("info".into(), norm(&i));
+    }
+}
+
 /// A packet of the tape as the port is given it: a host's bye text as the port's code.
 fn packet_in(channel: u32, b: &[u8]) -> Vec<u8> {
     if channel != 0 {
@@ -556,6 +594,24 @@ fn message(text: &str, tape: bool) -> Value {
         let why = o.remove("why").and_then(|w| w.as_str().map(str::to_string)).unwrap_or_default();
         let name = o.remove("name").and_then(|w| w.as_str().map(str::to_string)).unwrap_or_default();
         o.insert("text".to_string(), json!(lobby_error_text(&why, &name)));
+    }
+    // The port's own KO cam (01410d8d2, on by default since 88726bd8b), which the oracle's lobby had none of: its
+    // option and a match start's `highlights` at the default are taken out of the port's side, the tape's holds neither.
+    if let Some(opts) = v.pointer_mut("/data/options").and_then(Value::as_object_mut) {
+        if tape {
+            assert!(!opts.contains_key("koCam"), "the tape's lobby has a KO cam option");
+        } else if opts.get("koCam") == Some(&json!(true)) {
+            opts.remove("koCam");
+        }
+    }
+    if let Some(o) = v.as_object_mut()
+        && o.get("t").and_then(Value::as_str) == Some("match.start")
+    {
+        if tape {
+            assert!(!o.contains_key("highlights"), "the tape's match start has highlights");
+        } else if o.get("highlights") == Some(&json!({ "koCam": true, "play": false })) {
+            o.remove("highlights");
+        }
     }
     norm(&v)
 }
@@ -590,11 +646,21 @@ fn event_cmp(page: usize, e: &Value, tape: bool) -> Value {
 /// The calls as compared: a message's pieces joined (one call when its last piece goes), its text as compared, a bye
 /// by its why's oracle text (`tape`: the tape's, a text already), a match packet by its bytes.
 fn calls_cmp(calls: &[(f64, String, Value)], tape: bool) -> Vec<(f64, Value)> {
-    let mut out = Vec::new();
+    let mut out: Vec<(f64, Value)> = Vec::new();
     let mut pieces: HashMap<String, Vec<u8>> = HashMap::new();
     for (t, name, args) in calls {
         if name != "send" {
-            out.push((*t, json!({ "call": name, "args": norm_args(name, args) })));
+            let mut a = norm_args(name, args);
+            port_own_apart(name, &mut a, tape);
+            // The oracle listed again on a change the port's listing does not show (1v1 to 2v2, one Versus): the port
+            // publishes only a changed text (custom.rs `list`), so a tape call equal to the last of its lobby is dropped.
+            if tape
+                && name == "setListed"
+                && out.iter().rev().find(|(_, c)| c["call"] == "setListed").is_some_and(|(_, c)| c["args"] == a)
+            {
+                continue;
+            }
+            out.push((*t, json!({ "call": name, "args": a })));
             continue;
         }
         let to = text(&args[0]);
