@@ -1254,8 +1254,22 @@ pub fn collide_platforms(w: &mut World, f: FighterId, hitstun: bool, kb_slide: O
                     slid = true;
                 }
             } else {
+                // The build sweeps the move (SafeMoveUpdatedComponent) and stops at the first face it meets: a centre
+                // that came from beside the box (its start of frame, against the box's place before its own move)
+                // and crossed that side's plane with the capsule's axis level with the box goes out of that side's
+                // face, not the nearer face of its end place, which for one past the mid-plane is the far face. One
+                // whose axis ends above or below the box keeps the round end's way out; below and above at the
+                // frame's start are the branches before. This differs from the TS oracle (`collidePlatforms`,
+                // web/src/sim/fighter/platforms.ts), which took the nearer face of the end place for every side entry.
                 let (x, y) = (fi.body.x, fi.body.y);
-                let (depth, n1x, n1y) = cap_out(s.left, s.right, b, t, x, y, r, half - r);
+                let level = y + (half - r) >= b && y - (half - r) <= t;
+                let (depth, n1x, n1y) = if level && prev_x < s.left - p.dx && x >= s.left {
+                    (x - (s.left - r), -1.0, 0.0)
+                } else if level && prev_x > s.right - p.dx && x <= s.right {
+                    ((s.right + r) - x, 1.0, 0.0)
+                } else {
+                    cap_out(s.left, s.right, b, t, x, y, r, half - r)
+                };
                 if depth < 0.0 {
                     continue;
                 }
