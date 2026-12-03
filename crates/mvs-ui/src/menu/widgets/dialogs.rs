@@ -350,13 +350,16 @@ impl SetUsername {
     /// GO pressed (the menu tape driver's hook).
     #[doc(hidden)]
     pub fn press_go(&mut self, cx: &mut Cx<'_>) {
-        self.submit(cx);
+        self.submit(cx, None);
     }
 
-    /// ClientHydraManager.UpdateUsername(text, OnSuccess, OnFailed): the owner answers through `answered`.
-    fn submit(&mut self, cx: &mut Cx<'_>) {
+    /// ClientHydraManager.UpdateUsername(text, OnSuccess, OnFailed): the owner answers through `answered`. `typed`
+    /// is the text of the input's commit: while the input's own controller runs (an Enter commit) it cannot be
+    /// visited, so its text is read from the box only for GO.
+    fn submit(&mut self, cx: &mut Cx<'_>, typed: Option<String>) {
         let input = Self::input(cx);
-        let t = cx.visit::<TextInput, _>(input, |_, cx| TextInput::get_text(cx)).unwrap_or_default();
+        let t = typed
+            .unwrap_or_else(|| cx.visit::<TextInput, _>(input, |_, cx| TextInput::get_text(cx)).unwrap_or_default());
         if self.join {
             let code = t.trim().to_string();
             if code.is_empty() {
@@ -510,10 +513,10 @@ impl Controller for SetUsername {
 
     fn handle(&mut self, cx: &mut Cx<'_>, id: u32, arg: &dyn Any) {
         match id {
-            U_GO => self.submit(cx),
+            U_GO => self.submit(cx, None),
             U_COMMITTED => {
-                if arg.downcast_ref::<(String, u8)>().is_some_and(|a| a.1 == 1) {
-                    self.submit(cx);
+                if let Some((t, 1)) = arg.downcast_ref::<(String, u8)>() {
+                    self.submit(cx, Some(t.clone()));
                 }
             }
             U_ESCAPE => {

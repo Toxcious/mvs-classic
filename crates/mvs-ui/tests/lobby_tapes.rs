@@ -15,7 +15,7 @@ use mvs_ui::bindings::Bindings;
 use mvs_ui::element::ElementList;
 use mvs_ui::menu::controller::MenuRun;
 use mvs_ui::menu::input::Pointer;
-use mvs_ui::menu::online::{BrowseAnswer, BrowseNote, OnlineEvent, OnlineView, SessionLink, SessionView};
+use mvs_ui::menu::online::{BrowseAnswer, BrowseNote, OnlineCmd, OnlineEvent, OnlineView, SessionLink, SessionView};
 use mvs_ui::menu::tape::{MenuHeader, MenuTape};
 use mvs_ui::menu::widgets::custom_game::CustomGame;
 use mvs_ui::menu::{Manager, MenuInput, MenuScreen, MenuView, NoSound};
@@ -401,4 +401,28 @@ fn lobby_code_join_flow() {
         p.frame(n, view, &input);
     }
     p.finish("lobby-code-flow.native.menutape.zst");
+}
+
+/// Enter in the name box sends the typed name, as GO does (the commit read the box while its own controller ran: an
+/// empty text, answered "taken" at once).
+#[test]
+fn name_box_enter_sends_the_name() {
+    let Some(mut p) = Play::new(env(), "name-enter") else { return };
+    p.frame(0, view(Vec::new(), true), &[]);
+    p.show("UI_SetUsername", "chooseUsername");
+    let key = |down| MenuInput::Key { key: "Enter", down, repeat: false, player: 0 };
+    let mut sent = Vec::new();
+    for n in 1..=80u32 {
+        let input: Vec<MenuInput> = match n {
+            20 | 50 => vec![key(true)],
+            21 | 51 => vec![key(false)],
+            35 => "Bugsy".chars().map(MenuInput::Char).collect(),
+            _ => Vec::new(),
+        };
+        p.frame(n, view(Vec::new(), true), &input);
+        sent.extend(p.screen.view.take_online_cmds());
+    }
+    let names: Vec<String> =
+        sent.into_iter().filter_map(|c| if let OnlineCmd::SetName(n) = c { Some(n) } else { None }).collect();
+    assert_eq!(names, ["Bugsy"]);
 }
