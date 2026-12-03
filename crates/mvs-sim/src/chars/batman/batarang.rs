@@ -704,7 +704,11 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         ActorEntry {
             class: ActorClass::Item(ItemClass::ItemBatarangV2),
             parents: &[],
-            foreign_owner: false,
+            // Arya's copy of Batman's neutral spawns it too: the graph reads its owner only through BaseFighter /
+            // BPI_BaseFighter / BP_FighterCharacter casts and Comp_State_Manager (@1809, @3130, @4730, @7073,
+            // @7800, @8978, @9453), and Reflected @8239 names Pawn_Arya; `return_z` finds no 'Batarang Return'
+            // on her, so her batarang does not home back, as in the build
+            foreign_owner: true,
             ownerless: false,
             keep_at_lab_reset: false,
             spawned_meet_bodies: false,
