@@ -93,7 +93,7 @@ impl Drop for Sdl {
 impl Wasapi {
     /// Opens the default device and starts the mixer on the output thread.
     pub fn start(mut mixer: Box<Mixer>) -> Result<Wasapi, AudioError> {
-        Wasapi::spawn(mixer.channels, move |b: &mut [f32]| mixer.render(b))
+        Wasapi::spawn(mixer.channels, move |b: &mut [f32]| mixer.render_guarded(b))
     }
 
     /// The output thread, pulling quanta of `channels` from `render`. Without SDL's audio it runs on the clock alone.

@@ -14,7 +14,9 @@ pub(crate) mod media;
 pub(crate) mod stream;
 pub(crate) mod voice;
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use mvs_data::sound::{Id, InitBank};
 
@@ -61,6 +63,16 @@ const MAX_MUSIC_SCOPE: usize = 4_096;
 /// The most voices reported ended in a quantum: the pool's run-outs and the starts that failed.
 const MAX_ENDED: usize = MAX_VOICES + MAX_CONTROLS;
 
+/// A live output's mixer that panics this many times within [`PANIC_WINDOW`] is not started again.
+const MAX_PANICS: usize = 3;
+const PANIC_WINDOW: Duration = Duration::from_secs(10);
+
+/// The warning a live output's mixer sends the game side when it started again after a panic (its id: the how
+/// many'th time): what was playing stopped, the music included, and plays again once the game posts it again.
+pub const MIXER_RESTARTED: &str = "the mixer stopped on a panic and started again";
+/// The warning sent once the mixer gave up after [`MAX_PANICS`] panics close together: no sound from then on.
+pub const MIXER_GAVE_UP: &str = "the mixer panicked again and again: no sound from now on";
+
 /// The DSP side of the mixer: the voice pool, the bus tree and the media it plays. It takes [`Control`]s and renders
 /// quanta; the checks drive it offline with a control list.
 pub struct Dsp {
@@ -90,8 +102,13 @@ pub struct Dsp {
 
 impl Dsp {
     pub fn new(init: &InitBank) -> Dsp {
+        Dsp::with(init, 0, Streamer::new())
+    }
+
+    /// A Dsp at clock `now` on `streamer`.
+    fn with(init: &InitBank, now: u64, streamer: Streamer) -> Dsp {
         Dsp {
-            now: 0,
+            now,
             slots: (0..MAX_VOICES).map(|_| Voice::empty()).collect(),
             active: Vec::with_capacity(MAX_VOICES),
             free: (0..MAX_VOICES).rev().collect(),
@@ -99,7 +116,7 @@ impl Dsp {
             pending: Vec::with_capacity(MAX_PENDING),
             due: Vec::with_capacity(MAX_PENDING),
             media: Media::new(),
-            streamer: Streamer::new(),
+            streamer,
             sc: Box::new(Scratch::new()),
             out: Block::new(BUS_CHANNELS),
             loose: Block::new(BUS_CHANNELS),
@@ -293,6 +310,33 @@ impl Dsp {
     pub fn voices(&self) -> usize {
         self.active.len()
     }
+
+    /// After a panic: the playing state made new (the voices, the buses, the changes waiting, the meters, the
+    /// scratch); the clock, the media, the streamer's thread and the output volume kept. The voices' decoded media
+    /// go back to the game side as a retire sends them, their streams are closed.
+    fn reset(&mut self, init: &InitBank, notes: &mut rtrb::Producer<Note>) {
+        for v in &mut self.slots {
+            match std::mem::replace(&mut v.src, Source::None) {
+                Source::Mem(p) => {
+                    if !self.media.holds(&p) {
+                        media::free(Held::Pcm(p), notes);
+                    }
+                }
+                Source::Stream(slot) => self.streamer.close(slot),
+                Source::None => {}
+            }
+        }
+        // (a stream opened for a voice the panic left out of the pool)
+        for slot in 0..self.streamer.slots.len() {
+            self.streamer.close(slot);
+        }
+        // (the streamer kept, its place filled meanwhile by one with no thread)
+        let streamer = std::mem::replace(&mut self.streamer, Streamer::inline());
+        let fresh = Dsp::with(init, self.now, streamer);
+        let media = std::mem::replace(&mut self.media, Media::new());
+        let master = std::mem::replace(&mut self.master, Auto::new(1.0));
+        *self = Dsp { media, master, ..fresh };
+    }
 }
 
 /// Writes the stereo mix to the output's channels: left and right to the first two, silence on the rest; a mono
@@ -335,6 +379,14 @@ pub struct Mixer {
     released: Vec<(u64, Id)>,
     /// The media the last music scope asked for (owner, medium).
     music_scope: Vec<(u64, Id)>,
+    /// A live output's: when the last panics in a render came (oldest first), how many times the mixer started
+    /// again, and whether it gave up.
+    panics: [Option<Instant>; MAX_PANICS],
+    restarts: u64,
+    gave_up: bool,
+    /// Tests: the next renders that panic.
+    #[cfg(test)]
+    pub(crate) panic_next: u32,
 }
 
 impl Mixer {
@@ -366,6 +418,11 @@ impl Mixer {
             controls: Vec::with_capacity(MAX_CONTROLS),
             released: Vec::with_capacity(MAX_RELEASED),
             music_scope: Vec::with_capacity(MAX_MUSIC_SCOPE),
+            panics: [None; MAX_PANICS],
+            restarts: 0,
+            gave_up: false,
+            #[cfg(test)]
+            panic_next: 0,
         }
     }
 
@@ -452,8 +509,84 @@ impl Mixer {
         self.controls.clear();
     }
 
+    /// A live output's render: [`Mixer::render`], and on a panic in it silence, then the mixer started again in a
+    /// clean state ([`Mixer::recover`]) for the next call; the panic's text is the panic hook's (crash.log). Past
+    /// [`MAX_PANICS`] panics within [`PANIC_WINDOW`] it gives up: silence from then on, the commands taken and
+    /// dropped. (The offline output and the tests call `render`, so that a panic there fails them.)
+    pub fn render_guarded(&mut self, out: &mut [f32]) {
+        let from = self.dsp.now;
+        if self.gave_up {
+            self.silent(out, from);
+            return;
+        }
+        if std::panic::catch_unwind(AssertUnwindSafe(|| self.render(out))).is_ok() {
+            return;
+        }
+        self.silent(out, from);
+        let now = Instant::now();
+        self.panics.rotate_left(1);
+        self.panics[MAX_PANICS - 1] = Some(now);
+        let close = self.panics[0].is_some_and(|t| now.duration_since(t) < PANIC_WINDOW);
+        // (a panic in the recovery gives up too)
+        if !close && std::panic::catch_unwind(AssertUnwindSafe(|| self.recover())).is_ok() {
+            self.restarts += 1;
+            eprintln!("audio: {MIXER_RESTARTED}");
+            let _ = self.notes.push(Note::Warn { what: MIXER_RESTARTED, id: self.restarts });
+        } else {
+            self.gave_up = true;
+            eprintln!("audio: {MIXER_GAVE_UP}");
+            let _ = self.notes.push(Note::Warn { what: MIXER_GAVE_UP, id: self.restarts });
+        }
+    }
+
+    /// Silence in `out` and the clock where a render of it from `from` would have left it; once the mixer gave up,
+    /// the commands come off the ring unread (dropped on this thread: it plays nothing).
+    fn silent(&mut self, out: &mut [f32], from: u64) {
+        out.fill(0.0);
+        let frames = (out.len() / self.channels.max(1)) as u64;
+        self.dsp.now = from + frames;
+        self.now = self.dsp.now;
+        if self.gave_up {
+            while self.cmds.pop().is_ok() {}
+        }
+    }
+
+    /// Starts the mixer again after a panic in a render. What the game side sent and will not send again is kept:
+    /// the rings, the InitBank, the game parameters, the banks the game side last sent, the media, the syncs
+    /// (switches, states, objects' values), the listener, the emitters, the level's reverb volumes, the streaming
+    /// flag, the random draw, the music media's bookkeeping, the clock and the output volume. What plays is made new
+    /// (the interpreter's voices, music, buses, limits and fades; the DSP's voices, buses and changes waiting): the
+    /// sounds playing end, the next posts play, the music plays again once the game posts it again (the game side
+    /// reads [`MIXER_RESTARTED`]). It allocates, the one place the mixer thread does.
+    // Unverified: what a panic leaves half-done in the kept state (a sync's transition, a held medium) is kept too; a
+    // panic it causes again ends in the give-up.
+    pub(crate) fn recover(&mut self) {
+        let init = self.ctl.init.clone();
+        let rtpc = self.ctl.rtpc.clone();
+        let rng = std::mem::replace(&mut self.ctl.rng, Rng::Seeded(0));
+        let mut fresh = Ctl::new(init.clone(), rtpc, rng);
+        let old = &mut self.ctl;
+        std::mem::swap(&mut fresh.banks, &mut old.banks);
+        std::mem::swap(&mut fresh.syncs, &mut old.syncs);
+        std::mem::swap(&mut fresh.listener, &mut old.listener);
+        std::mem::swap(&mut fresh.emitters, &mut old.emitters);
+        std::mem::swap(&mut fresh.reverb, &mut old.reverb);
+        fresh.streaming = old.streaming;
+        self.ctl = fresh;
+        self.dsp.reset(&init, &mut self.notes);
+        self.controls.clear();
+        self.now = self.dsp.now;
+        // (no music plays now: its released media go)
+        self.let_go();
+    }
+
     /// Mixes the next quanta into `out` (interleaved, the output's channels; a multiple of [`QUANTUM`] frames).
     pub fn render(&mut self, out: &mut [f32]) {
+        #[cfg(test)]
+        if self.panic_next > 0 {
+            self.panic_next -= 1;
+            panic!("audio test: a render made to panic");
+        }
         let ch = self.channels;
         for q in out.chunks_exact_mut(QUANTUM * ch) {
             while let Ok(s) = self.cmds.peek() {
@@ -491,3 +624,129 @@ pub(crate) mod tests;
 
 #[cfg(test)]
 mod level_tests;
+
+/// A live output's render through a panic: silence, then the mixer started again with its banks and media.
+#[cfg(test)]
+mod guard_tests {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use mvs_data::sound::{Action, Bus, EventBank, Id, InitBank, MediaRef, Node, Obj, Sound};
+
+    use super::{MIXER_GAVE_UP, MIXER_RESTARTED, Mixer};
+    use crate::ctl::bank::Banks;
+    use crate::ctl::scope::ScopeLoad;
+    use crate::decode::Pcm;
+    use crate::{Cmd, Note, Post, PostId, QUANTUM, Stamped};
+
+    const MASTER: Id = 1;
+    const CHILD: Id = 2;
+    const EVENT: Id = 100;
+    const ACTION: Id = 101;
+    const SOUND: Id = 102;
+    const MEDIUM: Id = 77;
+    const FRAMES: u32 = 48_000;
+
+    struct Rig {
+        m: Mixer,
+        tx: rtrb::Producer<Stamped>,
+        rx: rtrb::Consumer<Note>,
+    }
+
+    /// A mixer on a bank of one event that plays a sound of a second of 0.5 on both channels.
+    fn rig() -> Rig {
+        let mut init = InitBank::default();
+        init.buses.insert(MASTER, Bus::default());
+        init.buses.insert(CHILD, Bus { parent: Some(MASTER), ..Bus::default() });
+        let init = Arc::new(init);
+        let (tx, cmds) = rtrb::RingBuffer::new(64);
+        let (notes, rx) = rtrb::RingBuffer::new(1024);
+        let rtpc = Arc::new(crate::RtpcMirror::new(&init));
+        let mut m = Mixer::new(init, cmds, notes, rtpc, 2);
+        m.inline_streams();
+        let play = Action { target: Some(SOUND), ..Action::default() };
+        let sound = Sound { node: Node { bus: Some(CHILD), ..Node::default() }, src: MEDIUM, ..Sound::default() };
+        let objs = BTreeMap::from([(ACTION, Obj::EventAction(play)), (SOUND, Obj::SoundSfxVoice(sound))]);
+        let media = BTreeMap::from([(
+            MEDIUM,
+            MediaRef { frames: FRAMES, rate: crate::RATE, channels: 2, ..MediaRef::default() },
+        )]);
+        let bank =
+            EventBank { name: "b".into(), id: EVENT, actions: vec![ACTION], objs, media, ..EventBank::default() };
+        let mut b = Banks::default();
+        b.add([("b".to_owned(), Arc::new(bank))]);
+        let pcm = Arc::new(Pcm {
+            id: MEDIUM,
+            rate: crate::RATE,
+            channels: 2,
+            frames: FRAMES,
+            loop_points: None,
+            data: vec![0.5; 2 * FRAMES as usize].into_boxed_slice(),
+        });
+        m.dsp.hold(9, &ScopeLoad { media: vec![pcm], ..ScopeLoad::default() }, &mut m.notes);
+        let mut r = Rig { m, tx, rx };
+        r.send(Cmd::Banks(Arc::new(b.view())));
+        r
+    }
+
+    impl Rig {
+        fn send(&mut self, cmd: Cmd) {
+            self.tx.push(Stamped { tick: 0, cmd }).unwrap();
+        }
+        fn post(&mut self) {
+            let p = Post { id: PostId(1), event: EVENT, obj: None, key: None, stop_key: None, at: None, sure: true };
+            self.send(Cmd::Post(p));
+        }
+        /// The loudest sample of `quanta` guarded renders.
+        fn peak(&mut self, quanta: usize) -> f32 {
+            let mut out = vec![1.0f32; QUANTUM * 2 * quanta];
+            self.m.render_guarded(&mut out);
+            out.iter().fold(0.0f32, |a, v| a.max(v.abs()))
+        }
+        fn warns(&mut self) -> Vec<&'static str> {
+            let mut w = Vec::new();
+            while let Ok(n) = self.rx.pop() {
+                if let Note::Warn { what, .. } = n {
+                    w.push(what);
+                }
+            }
+            w
+        }
+    }
+
+    #[test]
+    fn a_panic_in_a_render_starts_the_mixer_again() {
+        let mut r = rig();
+        r.post();
+        assert!(r.peak(4) > 0.1, "the post plays");
+        assert_eq!(r.m.dsp.voices(), 1);
+        r.m.panic_next = 1;
+        let clock = r.m.now;
+        assert_eq!(r.peak(4), 0.0, "a render that panics gives silence");
+        assert_eq!(r.m.now, clock + 4 * QUANTUM as u64, "the clock goes on");
+        assert!(r.warns().contains(&MIXER_RESTARTED));
+        assert_eq!(r.m.dsp.voices(), 0, "what played ended");
+        assert_eq!(r.peak(4), 0.0);
+        // (the banks and the media were kept: the event is found and its medium plays)
+        r.post();
+        assert!(r.peak(4) > 0.1, "a post after the panic plays");
+        assert!(r.m.dsp.media.get(MEDIUM).is_some());
+    }
+
+    #[test]
+    fn panics_close_together_end_in_silence() {
+        let mut r = rig();
+        r.m.panic_next = 2;
+        assert_eq!(r.peak(1), 0.0);
+        assert_eq!(r.peak(1), 0.0);
+        r.post();
+        assert!(r.peak(4) > 0.1, "started again twice");
+        r.m.panic_next = 1;
+        assert_eq!(r.peak(1), 0.0);
+        assert!(r.m.gave_up, "the third panic within the window gives up");
+        assert!(r.warns().contains(&MIXER_GAVE_UP));
+        r.post();
+        assert_eq!(r.peak(4), 0.0, "silence from then on");
+        assert!(r.tx.slots() == r.tx.buffer().capacity(), "the commands are taken and dropped");
+    }
+}

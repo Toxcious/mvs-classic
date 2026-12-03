@@ -286,7 +286,7 @@ impl Feed {
         let mut done = 0;
         while done < out.len() {
             if self.at == self.buf.len() {
-                mixer.render(&mut self.buf);
+                mixer.render_guarded(&mut self.buf);
                 self.at = 0;
             }
             let n = (self.buf.len() - self.at).min(out.len() - done);
@@ -351,7 +351,7 @@ fn run(mut mixer: Box<Mixer>, stop: &AtomicBool, ready: std::sync::mpsc::Sender<
             let (since, done) = idle.get_or_insert((now, 0));
             let due = (now - *since).as_secs_f64() * f64::from(RATE) / QUANTUM as f64;
             while (*done as f64) < due {
-                mixer.render(&mut feed.buf);
+                mixer.render_guarded(&mut feed.buf);
                 *done += 1;
             }
             feed.at = feed.buf.len();
