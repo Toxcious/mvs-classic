@@ -24,7 +24,7 @@ use crate::fighter::control::attack_dodged;
 use crate::fighter::moves::V2;
 use crate::fighter::traces::solids::QUERY_UNKNOWN;
 use crate::fighter::traces::{OBJ_HURT_BOX, OBJ_PAWN, OBJ_PHYSICS_BODY, TraceBody, body_info, sphere_overlap_actors};
-use crate::fighter::{FighterId, invulnerable, unequip_object};
+use crate::fighter::{FighterId, PlatformRef, invulnerable, unequip_object};
 use crate::math::{max, min};
 use crate::name;
 use crate::registry::entries::{ActorEntry, ActorHooks, ProjectileHooks};
@@ -766,6 +766,40 @@ fn bodies_up(w: &World, a: ActorRef, out: &mut Vec<TraceBody>) {
     }
 }
 
+/// RocketF's Collision as a body of the traces (object type Platform, ProjectileGroundTrace Block; QueryAndPhysics from
+/// @516 on): the floor a fighter and his tunnel land on. Its floor is the box, which the tunnel's attach (@1968)
+/// follows (`floor_attach`). The queries that gather object type Platform meet it: the walkers' floor traces and every
+/// ProjectileGroundTrace cast.
+fn bodies_f(w: &World, a: ActorRef, out: &mut Vec<TraceBody>) {
+    let ActorRef::Projectile(id) = a else { return };
+    let p = pr(w, id);
+    let info = body_info(class_def(w, p).and_then(|d| obj(&d.components, "Collision")), None);
+    for (i, s) in p.solids.iter().flatten().enumerate() {
+        let Some(info) = info else { continue };
+        if !s.on || p.no_collision {
+            continue;
+        }
+        out.push(TraceBody {
+            ax: s.x,
+            ay: s.y,
+            bx: s.x,
+            by: s.y,
+            hx: s.hx,
+            hy: s.hy,
+            r: 0.0,
+            z: Real::NAN,
+            object_type: info.kind,
+            profile: info.profile,
+            component: name!("Collision"),
+            actor: Some(a),
+            platform: -1,
+            blocks: info.blocks,
+            poly: None,
+            floor: Some(PlatformRef::Spawned(a, u32::try_from(i).expect("a box index"))),
+        });
+    }
+}
+
 /// This file's registry entries (the two rockets). `foreign_owner` (Taz's burp: a rocket he ate is spawned again with
 /// him as its owner): the classes' code reads of the owner only what any fighter answers: its id and team, its actor
 /// data (`actor_class_def` falls back to the match's other fighters), BPI_UnequipObject('Rocket') (a tag he has no mesh
@@ -773,6 +807,7 @@ fn bodies_up(w: &World, a: ActorRef, out: &mut Vec<TraceBody>) {
 pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     let rocket_f = ProjectileHooks {
         construct: Some(construct),
+        bodies: Some(bodies_f),
         begin: Some(begin_f),
         step: Some(step_f),
         hit_enemy: Some(hit_enemy),

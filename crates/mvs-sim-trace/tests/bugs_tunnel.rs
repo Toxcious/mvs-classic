@@ -319,3 +319,59 @@ fn the_attached_tunnel_reads_back_from_the_record() {
         assert_eq!(tunnel(&fresh.w, new).map(|s| s.1), tunnel(&h.w, id).map(|s| s.1));
     }
 }
+
+// ---------------------------------------------------------------- the tunnel on a sideways rocket
+
+/// BugsBunnyRocketF's Collision (object type Platform, ProjectileGroundTrace Block from @516) is a floor of the
+/// traces: Bugs standing on a live rocket digs a tunnel on it, attached to its box, and it moves with the rocket.
+#[test]
+fn a_tunnel_dug_on_a_sideways_rocket_rides_it() {
+    let Some((mut h, b, _)) = pair() else { return };
+    let cls = h.w.lit("BugsBunnyRocketFProjectile_C");
+    let (rx, ry) = (-300.0, 400.0);
+    let east = [Some(0.0), Some(1.0), Some(0.0)];
+    let id = comp_spawn_projectile(&mut h.w, b, cls, rx, ry, east, 1200.0, 1200.0, None).expect("the rocket");
+    // the box is on after 0.067 s; Bugs is put above it and falls onto it
+    for _ in 0..6 {
+        h.step(&NONE);
+    }
+    let top = {
+        let p = h.w.actors.projectiles.get(id).expect("the rocket");
+        let s = p.solids.as_ref().and_then(|v| v.first()).expect("its box");
+        assert!(s.on, "the box is on");
+        (p.x, s.top)
+    };
+    {
+        let body = &mut h.w.fighter_mut(b).body;
+        (body.x, body.prev_x, body.y, body.prev_y) = (top.0, top.0, top.1 + 60.0, top.1 + 60.0);
+        body.vx = 0.0;
+        body.vy = 0.0;
+    }
+    let mut rode = false;
+    for _ in 0..30 {
+        h.step(&NONE);
+        let f = h.w.fighter(b);
+        if f.body.on_floor
+            && matches!(f.platforms.base, Some(PlatformRef::Spawned(ActorRef::Projectile(p), _)) if p == id)
+        {
+            rode = true;
+            break;
+        }
+    }
+    assert!(rode, "Bugs stands on the rocket");
+    dig(&mut h, b);
+    let ids = tunnels_of(&h.w, b);
+    assert_eq!(ids.len(), 1, "the dig's tunnel");
+    let (x0, y0, at) = tunnel(&h.w, ids[0]).expect("alive");
+    let at = at.expect("attached to the rocket");
+    assert!(matches!(at.floor, PlatformRef::Spawned(ActorRef::Projectile(p), _) if p == id), "{at:?}");
+    let rocket_top = h.w.actors.projectiles.get(id).and_then(|p| p.solids.as_ref()?.first().map(|s| s.top)).unwrap();
+    assert!((y0 - rocket_top).abs() < 200.0, "the tunnel (y {y0}) sits on the rocket (top {rocket_top})");
+    for _ in 0..10 {
+        h.step(&NONE);
+    }
+    let (x1, y1, _) = tunnel(&h.w, ids[0]).expect("alive");
+    let (fx, fy) = floor_anchor(&h.w, at.floor).expect("the rocket's box");
+    assert_eq!((x1, y1), (at.x + (fx - at.floor_x), at.y + (fy - at.floor_y)), "it follows the box");
+    assert!(x1 > x0 + 100.0, "it moved with the rocket ({x0} to {x1})");
+}
