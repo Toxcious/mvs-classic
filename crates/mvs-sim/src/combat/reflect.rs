@@ -152,6 +152,19 @@ fn overrides(w: &World, t: ActorRef) -> bool {
     supers.split(' ').any(is_override)
 }
 
+/// The actor's class defaults (`actor_p`); an item no one owns (a stage item never picked up: The Court's ball) is
+/// looked up through the fighter it was spawned to look its class up through, where `actor_p` has nothing.
+fn class_p(w: &World, t: ActorRef) -> &Props {
+    if let ActorRef::Item(_) = t
+        && crate::actors::world_actor::actor_owner(w, t).is_none()
+        && let Some(cls) = crate::actors::world_actor::actor_cls(w, t)
+        && let Some(d) = crate::fighter::common::actor_class_def(w, crate::fighter::common::lookup_owner(w, t), cls)
+    {
+        return &d.p;
+    }
+    crate::actors::world_actor::actor_p(w, t)
+}
+
 /// `canBeReflected`: BPI_CanBeReflected, SpawnedActorParent's CanBeReflected: the class
 /// default unless the class's graph writes it (`ReflectHooks::can_be_reflected`, a projectile's: Meeseeks_Base
 /// ActivateObject @296).
@@ -161,7 +174,7 @@ pub fn can_be_reflected(w: &World, t: ActorRef) -> bool {
     {
         return own(w, t);
     }
-    truthy(crate::actors::world_actor::actor_p(w, t).get("CanBeReflected"))
+    truthy(class_p(w, t).get("CanBeReflected"))
 }
 
 /// The target's reflect overrides (`None`: its kind has no entry, or no reflect hooks).
@@ -251,12 +264,12 @@ pub fn reflect_projectile(w: &mut World, f: FighterId, t: ActorRef, kb: V2, deal
         crate::actors::world_actor::warn("reflect: no Comp_ReflectProjectile in the fighter's data");
         return false;
     };
-    let reflectable = match t {
-        ActorRef::Projectile(_) => true,
-        ActorRef::Item(id) => crate::actors::item::is_owned(w, id),
-        _ => false,
-    };
-    if crate::actors::world_actor::actor_dead(w, t) || !can_be_reflected(w, t) || !reflectable {
+    // @5-436: BPI_CanBeReflected alone, whoever owns the actor. An item no one owns (a stage item never picked up,
+    // The Court's ball in Jake's house) is reflected too: its TeamIndex is the component's default -1, no ally
+    // (@196-400); its GetOwner() None makes RemoveActorListServer @761 and UpdateParent read nothing and leaves
+    // LocalShouldPause true (@1021-1322: IsValid false); @2034-2462 and SetOwner @1385 make it the reflector's.
+    let kind = matches!(t, ActorRef::Projectile(_) | ActorRef::Item(_));
+    if !kind || crate::actors::world_actor::actor_dead(w, t) || !can_be_reflected(w, t) {
         return false;
     }
     let hooks = hooks_of(w, t);
@@ -271,7 +284,7 @@ pub fn reflect_projectile(w: &mut World, f: FighterId, t: ActorRef, kb: V2, deal
     let team = w.fighter(f).team.team;
     let ally = old_team == team;
     // @452-761: BPI_ReflectionInfo, RemoveActorListServer on the old owner's spawner.
-    let p = crate::actors::world_actor::actor_p(w, t);
+    let p = class_p(w, t);
     let can_aim = truthy(p.get("CanAimReflect"));
     let aim_max = crate::math::narrow(p.get("MaxReflectAngle").and_then(Value::as_f64).unwrap_or(0.0));
     let aim_min = crate::math::narrow(p.get("MinReflectAngle").and_then(Value::as_f64).unwrap_or(0.0));
@@ -490,7 +503,7 @@ fn set_hit(w: &mut World, t: ActorRef, h: crate::combat::HitPacket) {
 // Not ported: a HitBoxScale other than (1, 1, 1) (no reflectable class of the data has one) is warned and its box
 // keeps its size.
 fn activate_boxes(w: &mut World, t: ActorRef) {
-    let s = crate::actors::world_actor::actor_p(w, t).get("HitBoxScale").and_then(Value::as_obj);
+    let s = class_p(w, t).get("HitBoxScale").and_then(Value::as_obj);
     if let Some(s) = s {
         let c = |k: &str| s.get(k).and_then(Value::as_f64).unwrap_or(1.0) != 1.0;
         if c("X") || c("Y") || c("Z") {

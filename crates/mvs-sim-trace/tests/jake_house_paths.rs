@@ -1,11 +1,12 @@
 //! Jake's house and stretch paths that no match runs (`chars/jake/house.rs`, `stretch.rs`), on the World of the
 //! baseline trace at a frame with the actor live: the house's InputTriggered jump and its stop, the stretch's bounce of
-//! an enemy standing on the spline; and, on a fresh World, an enemy Batarang thrown into the house. Without a store or
-//! a trace the tests check nothing and say so.
+//! an enemy standing on the spline; and, on a fresh World, an enemy Batarang thrown into the house and The Court's
+//! ball, which no one owns, falling into it. Without a store or a trace the tests check nothing and say so.
 
 use mvs_anim::montage::PROXY_NONE;
 use mvs_sim::actors::item::ItemExt;
 use mvs_sim::actors::{ActorRef, WorldActorState};
+use mvs_sim::events::Event;
 use mvs_sim::fighter::anim::montages::start_montage;
 use mvs_sim::fighter::set_grounded;
 use mvs_sim::fighter::signal_bound;
@@ -147,4 +148,63 @@ fn the_house_reflects_an_enemy_batarang_onto_jakes_team() {
         assert!(!b.collected, "the Batarang never returns to Batman");
         assert_eq!(b.team, jake_team, "it stays on Jake's team");
     }
+}
+
+/// The Court's ball (a stage item no one has picked up, no owner) falling into the house: Comp_ReflectProjectile has
+/// no owner gate (BPI_CanBeReflected @106-152 alone), so the begin overlap reflects it onto Jake's team with the
+/// reflect sound, PS_Reflect and the house's Bounce.
+#[test]
+fn the_house_reflects_the_courts_ball_no_one_owns() {
+    let player =
+        |c: &str, team: u8| MatchPlayer { character: Some(c.to_owned()), team: Some(team), ..MatchPlayer::default() };
+    let setup = MatchSetup { players: vec![player("jake", 0), player("shaggy", 1)], ..MatchSetup::default() };
+    let Some(mut h) = harness::fresh_on(&setup, 1, "m010") else { return };
+    for _ in 0..10 {
+        h.step(&NONE);
+    }
+    let (jake, shaggy) = (h.fighter(0), h.fighter(1));
+    for (f, x, d) in [(jake, 600.0, -1.0), (shaggy, -1500.0, 1.0)] {
+        let b = &mut h.w.fighter_mut(f).body;
+        (b.x, b.prev_x, b.facing_dir) = (x, x, d);
+    }
+    let m = h.w.lit("Jake_House_Montage");
+    start_montage(&mut h.w, jake, m, &PROXY_NONE, None);
+    for _ in 0..40 {
+        h.step(&NONE);
+        if house_of(&h).is_some() {
+            break;
+        }
+    }
+    let (hx, hy) = {
+        let s = house_of(&h).expect("the house is up");
+        (s.x, s.y)
+    };
+    let ball = h.w.lit("Item_Basketball_C");
+    let it = mvs_sim::world::items::spawn_stage_item(&mut h.w, ball, hx, hy + 300.0).expect("the ball");
+    let seq = h.w.actors.items.get(it).expect("the ball").seq;
+    assert_eq!(h.w.actors.items.get(it).expect("the ball").owner, None, "no one owns the ball");
+    h.w.events.clear();
+    for _ in 0..40 {
+        h.step(&NONE);
+        if house_of(&h).is_none_or(|s| s.reflected.iter().any(|r| r.pr == ActorRef::Item(it))) {
+            break;
+        }
+    }
+    let s = house_of(&h).expect("the house is still up");
+    assert!(s.reflected.iter().any(|r| r.pr == ActorRef::Item(it)), "the house reflected the ball");
+    let i = h.w.actors.items.get(it).filter(|i| !i.dead).expect("the ball lives");
+    assert_eq!(i.owner, Some(jake), "Jake owns the reflected ball");
+    let team = h.w.fighter(jake).team.team;
+    assert_eq!(mvs_sim::actors::item::item_destructible_team(&h.w, it), team, "its TeamIndex is Jake's");
+    let jid = h.w.fighter(jake).id;
+    let sfx = h.w.lit("sfx_shared_combat_reflect");
+    let ev = &h.w.events;
+    assert!(
+        ev.iter().any(|e| matches!(e, Event::Sound { fighter, ev, .. } if *fighter == jid && *ev == sfx)),
+        "the reflect sound"
+    );
+    assert!(
+        ev.iter().any(|e| matches!(e, Event::ReflectFx { actor, item: true, owner } if *actor == seq && *owner == jid)),
+        "PS_Reflect on the ball in Jake's colour"
+    );
 }
