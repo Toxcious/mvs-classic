@@ -323,7 +323,9 @@ pub fn wire_axis(v: Real) -> Real {
 
 /// `decodeInput`: the input `encodeInput` wrote at `d[..INPUT_BYTES]`; equal to `canonInput` of what was encoded
 /// while its sticks are within [-1, 1]. A peer's bytes are untrusted: each stick axis is clamped to [-1, 1] and a NaN
-/// read as 0 ([`wire_axis`]), the same on every machine (the oracle took them as sent).
+/// read as 0 ([`wire_axis`]), the same on every machine.
+/// Deviation: the oracle's `decodeInput` took a peer's sticks as sent; the port clamps them (a peer's bytes are
+/// untrusted, docs/shipped.md).
 /// Deviation: an `atkDir` byte past the enum's values (a malformed packet: 11..15) reads as none; the number is not
 /// kept.
 pub fn decode_input(d: &[u8]) -> InputState {

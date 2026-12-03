@@ -1,8 +1,8 @@
 //! The input codec against the oracle's golden vectors (`encode-input.json`): the same
 //! bytes both ways, and `decode(encode(i))` equal to `canon_input(i)` with its sticks clamped at the wire
 //! (`wire_axis`; the vectors hold out-of-range and non-finite sticks on purpose), and the sticks to the oracle's own
-//! decode clamped the same, bit for bit. The vectors are the oracle's at 22 bytes: the port's 4 more (the right stick's Y) are zero with no Y
-//! (the oracle's fixture widener).
+//! decode clamped the same, bit for bit. The vectors are the oracle's at 22 bytes: the port's 4 more (the right
+//! stick's Y) are zero with no Y (the oracle's fixture widener).
 
 use mvs_net::codec::{decode, encode, same_input};
 use mvs_protocol::vectors;

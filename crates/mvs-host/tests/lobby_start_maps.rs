@@ -78,13 +78,13 @@ fn a_free_for_all_starts_only_on_the_maps_the_leaders_game_sends() {
     // a start whose maps were judged for another shape (a 1 vs 1 or a big match; the lobby is a Free For All of
     // four), or whose shape does not read: refused
     let judged = |shape: Value| json!({ "t": "lobby.startMatch", "maps": ["map_m011_largenoplat"], "shape": shape });
-    say(&mut core, &a, judged(json!({ "team_style": 0, "big": false })), 0.0);
-    say(&mut core, &a, judged(json!({ "team_style": 2, "big": true })), 0.0);
+    say(&mut core, &a, judged(json!({ "teamStyle": 0, "big": false })), 0.0);
+    say(&mut core, &a, judged(json!({ "teamStyle": 2, "big": true })), 0.0);
     say(&mut core, &a, judged(json!("ffa")), 0.0);
     assert_eq!(a.of("lobby.startFailed").len(), 4, "three wrong shapes refused");
     assert!(a.of("pm.begin").is_empty());
     // the leader's game's list and the lobby's shape: Sky Arena alone, of the two enabled
-    say(&mut core, &a, judged(json!({ "team_style": 2, "big": false })), 0.0);
+    say(&mut core, &a, judged(json!({ "teamStyle": 2, "big": false })), 0.0);
     assert_eq!(a.of("pm.begin").len(), 1, "{:?}", a.of("lobby.startFailed"));
     for p in [&a, &b] {
         say(&mut core, p, json!({ "t": "pm.lock", "character": "shaggy", "skin": "" }), 0.0);

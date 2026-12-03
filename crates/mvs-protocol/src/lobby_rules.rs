@@ -485,6 +485,7 @@ pub struct LobbySetup {
 
 /// What a map has to hold for the match a lobby starts now (`LobbyRules::match_shape`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MatchShape {
     /// The match's ETeamStyle (`ONE_VS_ONE`, `TWO_VS_TWO`, `FREE_FOR_ALL`).
     pub team_style: TeamStyle,

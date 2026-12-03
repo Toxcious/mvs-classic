@@ -119,7 +119,8 @@ fn a_short_weathers_list_leaves_the_other_maps_their_picks() {
     say(&mut core, &b, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
     let (x, y, z) = (json!({ "sky": "rain" }), json!({ "sky": "snow" }), json!({ "time": "night" }));
     let none = json!({ "time": "default", "sky": "default" });
-    let full = |v: &Value| json!({ "time": v["time"].as_str().unwrap_or("default"), "sky": v["sky"].as_str().unwrap_or("default") });
+    let part = |v: &Value, k: &str| v[k].as_str().unwrap_or("default").to_string();
+    let full = |v: &Value| json!({ "time": part(v, "time"), "sky": part(v, "sky") });
     say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": ["map_a", "map_b"], "weathers": [x, y] }), 0.0);
     assert_eq!(b.state()["mapWeathers"], json!([full(&x), full(&y)]));
     // A takes the one entry, B keeps its pick, the new C has none: the rules' own rule
