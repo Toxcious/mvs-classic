@@ -1168,12 +1168,9 @@ impl StretchMesh {
 // - The Car and Boat meshes on the House's sequences: Jake_House_Skeleton gives every bone but Root (Animation) the
 //   TranslationRetargetingMode AnimationRelative, and the JakeHouse_* sequences (authored on the skeleton, whose
 //   reference pose is Jake_House's rest: Face (182.2, 0.19, 322.5) cm; AnimRetargetSources empty) carry the House's
-//   translations. A key's translation plays as key + (the mesh's rest - the skeleton's reference): retarget_delta
-//   adds that delta to the shown pose of the Car / Boat (Face (263, 130) / (285, 158) cm). Every JakeHouse_* clip
-//   tracks every bone of the skeleton, so the delta is the same for each part of a blend; the rests' rotations and
-//   scales are identity in all three meshes (a mesh whose differ is warned and drawn on translations).
-//   Unverified: the rule is stock UE 4.26's FAnimationRuntime::RetargetBoneTransform as read from memory (translation
-//   += playing ref - authored ref), not a native read of this build.
+//   translations. The clips' sample plays them on the Car / Boat (Face (263, 130) / (285, 158) cm) by the
+//   Skeleton's modes (mvs-view anim.rs Retarget: UAnimSequence::GetBonePose 142872570, key + the mesh's rest - the
+//   Skeleton's reference pose).
 // Not drawn: the armor mesh (AddedArmorMesh: Jake has no armor packs in this build). The fart's PS_JakeGroundImpact
 // is the sim's projectileDeath event (FartCloudVisuals @15311).
 
@@ -1208,42 +1205,6 @@ fn mesh_swaps(props: &[PropMesh]) -> Vec<&PropMesh> {
     props.iter().filter(|p| p.tags.iter().any(|t| t == "MeshSwap")).collect()
 }
 
-/// The AnimationRelative delta of a MeshSwap mesh: per bone of its skeleton (pose order) the translation to add, 0 for
-/// the root and for a bone the House's rest lacks; None when every delta is 0 (the House itself).
-fn retarget_delta(sk: &SkinnedActor, house: &crate::mesh::MeshInfo, mesh: &str) -> Option<Vec<f32>> {
-    let names = house.bones();
-    let rest = &house.rest;
-    let mut d = vec![0.0f32; sk.names.len() * 3];
-    let mut any = false;
-    for (i, n) in sk.names.iter().enumerate() {
-        let Some(h) = names.iter().position(|b| b == n) else { continue };
-        if i as i32 == sk.root {
-            continue;
-        }
-        let (o, q) = (i * 3, i * 4);
-        for k in 0..3 {
-            d[o + k] = sk.rest.t[o + k] - rest.t[h * 3 + k];
-            if d[o + k].abs() > 1e-7 {
-                any = true;
-            }
-            if (sk.rest.s[o + k] - rest.s[h * 3 + k]).abs() > 1e-4 {
-                eprintln!(
-                    "warning: Jake: {mesh} {n} rest scale differs from the House rest: the retarget takes the \
-                     translation alone"
-                );
-            }
-        }
-        let dot: f32 = (0..4).map(|k| sk.rest.r[q + k] * rest.r[h * 4 + k]).sum();
-        if dot.abs() < 1.0 - 1e-6 {
-            eprintln!(
-                "warning: Jake: {mesh} {n} rest rotation differs from the House rest: the retarget takes the \
-                 translation alone"
-            );
-        }
-    }
-    any.then_some(d)
-}
-
 #[derive(Debug)]
 struct HouseShown {
     sk: SkinnedActor,
@@ -1251,7 +1212,6 @@ struct HouseShown {
     slot: ActorSlot,
     base: Pose,
     out: Pose,
-    delta: Option<Vec<f32>>,
 }
 
 #[derive(Debug)]
@@ -1283,21 +1243,13 @@ impl HouseMesh {
         let swap = usize::try_from(index).ok().and_then(|i| swaps.get(i)).copied();
         let info = swap.and_then(|s| prop_info(host, w, lk.from, s));
         let keys = swap.and_then(|s| host.draws_of(w, lk.from)?.set(&lk.name, &s.key, lk.variant).ok());
-        let (Some(swap), Some(info), Some(keys)) = (swap, info, keys) else {
+        let (Some(_), Some(info), Some(keys)) = (swap, info, keys) else {
             eprintln!(
                 "warning: Jake: the house mesh {index} is not drawn (no MeshSwap sub-mesh, its mesh or materials)"
             );
             return;
         };
         let mut sk = SkinnedActor::new(info, &keys);
-        let house = (index > 0).then(|| swaps.first().copied()).flatten();
-        let house_info = house.and_then(|h| prop_info(host, w, lk.from, h));
-        if let Some(h) = house
-            && house_info.is_none()
-        {
-            eprintln!("warning: Jake: {} not loaded: {} plays the House sequences unretargeted", h.mesh, swap.mesh);
-        }
-        let delta = house_info.and_then(|h| retarget_delta(&sk, &h, &swap.mesh));
         let Some(clips) = host.clips_of(w, lk.from) else { return };
         for n in ["JakeHouse_Intro", "JakeHouse_Idle"] {
             if clips.get(n).is_none() {
@@ -1313,7 +1265,6 @@ impl HouseMesh {
             slot: ActorSlot::new("DefaultSlot", n),
             base: Pose::new(n),
             out: Pose::new(n),
-            delta,
         });
     }
 
@@ -1342,13 +1293,7 @@ impl HouseMesh {
         let sks = sh.sk.skeleton(clips);
         sh.machine.evaluate(clips, &sks, &mut sh.base);
         let slotted = sh.slot.apply(clips, &sks, m, &sh.base, &mut sh.out);
-        let shown = if slotted { &mut sh.out } else { &mut sh.base };
-        if let Some(d) = &sh.delta {
-            for (t, dv) in shown.t.iter_mut().zip(d) {
-                *t += dv;
-            }
-        }
-        sh.sk.show(shown);
+        sh.sk.show(if slotted { &sh.out } else { &sh.base });
     }
 }
 

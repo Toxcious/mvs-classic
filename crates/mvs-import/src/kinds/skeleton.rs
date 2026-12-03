@@ -1,20 +1,22 @@
 //! The `skeleton` kind: every Skeleton's reference skeleton as JSON: bone names,
-//! parent indices and the stored reference pose (`mvs_uasset::natives::skeleton::read_skeleton`), written by
+//! parent indices, the stored reference pose (`mvs_uasset::natives::skeleton::read_reference_skeleton`) and the
+//! BoneTree's translation retargeting modes, written by
 //! [`skeleton_entry`], the one function a skeletal mesh's header writes its own `skeleton` with. Virtual bones,
-//! sockets, slot groups and the BoneTree stay in the object kind. Covers every Skeleton of the build.
+//! sockets, slot groups and the rest of the BoneTree stay in the object kind. Covers every Skeleton of the build.
 
 use std::sync::Arc;
 
 use mvs_pak::paths::split_object_path;
-use mvs_uasset::natives::skeleton::{ReferenceSkeleton, read_skeleton};
+use mvs_uasset::natives::skeleton::{ReferenceSkeleton, at_native_data, read_reference_skeleton};
 use mvs_uasset::typed::f32_dotnet;
+use mvs_uasset::value::{Props, Value};
 use serde::Serialize;
 
 use crate::json;
 use crate::kind::{Cx, Item, Kind, KindError, Memo};
 
 /// The kind's version.
-pub const SKELETON_KIND_VERSION: u64 = 1;
+pub const SKELETON_KIND_VERSION: u64 = 2;
 const SKELETON: &str = "/Script/Engine.Skeleton";
 
 /// A reference skeleton as the skeleton kind's entry and a skeletal mesh header's `skeleton` hold it
@@ -26,6 +28,11 @@ pub struct SkeletonEntry {
     /// The pose's float32 values as the object kind writes floats (the shortest decimal that reads back to the same
     /// float32, `f32_dotnet`).
     pub pose: Vec<f64>,
+    /// The Skeleton's per-bone TranslationRetargetingMode (its BoneTree, the EBoneTranslationRetargetingMode names
+    /// without the enum's prefix), what UAnimSequence::GetBonePose plays a key by on a mesh of the skeleton. Empty in
+    /// a skeletal mesh's header (a mesh has no BoneTree).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<String>,
 }
 
 /// The entry of a reference skeleton named `path`. A pose value that is not finite
@@ -45,7 +52,43 @@ pub fn skeleton_entry(path: &str, s: &ReferenceSkeleton) -> Result<SkeletonEntry
         }
         pose.push(f32_dotnet(v));
     }
-    Ok(SkeletonEntry { path: path.into(), bones: s.bones.clone(), parents: s.parents.clone(), pose })
+    Ok(SkeletonEntry { path: path.into(), bones: s.bones.clone(), parents: s.parents.clone(), pose, modes: Vec::new() })
+}
+
+/// The modes of a Skeleton's BoneTree (one per bone, in the reference skeleton's order; a node without the property
+/// is the enum's default, Animation). A BoneTree of another length, a mode other than the enum's five, or an
+/// AnimRetargetSources entry (a retarget source pose, which the kind does not hold) fails it.
+fn bone_modes(path: &str, props: &Props, bones: usize) -> Result<Vec<String>, KindError> {
+    let fail = |why: String| Err(KindError::Failed(format!("skeleton: {path}: {why}")));
+    if let Some(v) = props.get("AnimRetargetSources")
+        && !matches!(v, Value::Map(m) if m.is_empty())
+    {
+        return fail("retarget source poses (AnimRetargetSources) are not ported".into());
+    }
+    let tree = match props.get("BoneTree") {
+        Some(Value::Array(a)) => a.as_slice(),
+        None => &[],
+        Some(v) => return fail(format!("BoneTree is {v:?}")),
+    };
+    if tree.len() != bones {
+        return fail(format!("{} BoneTree nodes for {bones} bones", tree.len()));
+    }
+    let mut out = Vec::with_capacity(bones);
+    for node in tree {
+        let mode = match node {
+            Value::Struct(p) => match p.get("TranslationRetargetingMode") {
+                None => "Animation",
+                Some(Value::Str(s)) => s.rsplit_once("::").map_or(s.as_str(), |(_, m)| m),
+                Some(v) => return fail(format!("a TranslationRetargetingMode is {v:?}")),
+            },
+            v => return fail(format!("a BoneTree node is {v:?}")),
+        };
+        if !matches!(mode, "Animation" | "Skeleton" | "AnimationScaled" | "AnimationRelative" | "OrientAndScale") {
+            return fail(format!("TranslationRetargetingMode {mode}"));
+        }
+        out.push(mode.to_owned());
+    }
+    Ok(out)
 }
 
 /// The entry of the Skeleton at `path` (the kind's build without its bytes).
@@ -55,10 +98,13 @@ fn read_entry(cx: &Cx<'_>, path: &str) -> Result<SkeletonEntry, KindError> {
     if name != SKELETON {
         return Err(KindError::NotFound(format!("skeleton: {path} is a {name}, not a {SKELETON}")));
     }
-    let s = read_skeleton(cx.cache, &pkg, i)?;
+    let mut d = at_native_data(cx.cache, &pkg, i, "USkeleton")?;
+    let s = read_reference_skeleton(&mut d.ar)?;
     // the entry names the export, also when asked by its bare package path
     let named = format!("{}.{}", split_object_path(path).0, pkg.exports[i].object_name);
-    skeleton_entry(&named, &s)
+    let mut e = skeleton_entry(&named, &s)?;
+    e.modes = bone_modes(&named, &d.obj.props, s.bones.len())?;
+    Ok(e)
 }
 
 /// The run's entries, by path.

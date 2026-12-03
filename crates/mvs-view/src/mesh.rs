@@ -19,6 +19,21 @@ pub struct SkeletonEntry {
     pub parents: Vec<i32>,
     /// 10 a bone: translation xyz cm, rotation xyzw, scale xyz, float32 values.
     pub pose: Vec<f32>,
+    /// The skeleton kind's per-bone TranslationRetargetingMode; empty (a mesh header's) is Animation for every bone.
+    #[serde(default)]
+    pub modes: Vec<RetargetMode>,
+}
+
+/// EBoneTranslationRetargetingMode: how UAnimSequence::GetBonePose plays a key on a mesh whose reference pose
+/// differs from the Skeleton's (exe 142872570).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+pub enum RetargetMode {
+    #[default]
+    Animation,
+    Skeleton,
+    AnimationScaled,
+    AnimationRelative,
+    OrientAndScale,
 }
 
 impl SkeletonEntry {
@@ -31,6 +46,13 @@ impl SkeletonEntry {
         }
         if self.pose.len() != n * 10 {
             return bad(format!("{n} bones, {} pose values", self.pose.len()));
+        }
+        if !self.modes.is_empty() && self.modes.len() != n {
+            return bad(format!("{n} bones, {} retargeting modes", self.modes.len()));
+        }
+        if self.modes.contains(&RetargetMode::OrientAndScale) {
+            // (no Skeleton of the build has a bone in it)
+            return bad("the retargeting mode OrientAndScale is not ported".into());
         }
         for (i, &p) in self.parents.iter().enumerate() {
             if p >= i as i32 || p < -1 || (p == -1 && i != 0) {

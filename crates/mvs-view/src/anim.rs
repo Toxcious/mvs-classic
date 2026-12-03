@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 use mvs_anim::clip::{AnimClip, ROOT_LOCK_FIRST_FRAME, ROOT_LOCK_REF_POSE, ROOT_LOCK_ZERO};
 use mvs_anim::pose::BonePose;
 
-use crate::mesh::SkeletonEntry;
+use crate::mesh::{RetargetMode, SkeletonEntry};
 use crate::{Error, Result};
 
 // The additive thresholds: DAT_143b3a298, DAT_143ce1700, DAT_143b46c24.
@@ -150,6 +150,102 @@ pub struct ClipSkeleton {
     ref_: BonePose,
     out: BonePose,
     last: Option<(usize, f64, bool)>,
+    /// The retargeting of its bones; None when every bone is in mode Animation (keys play as they are).
+    retarget: Option<Retarget>,
+}
+
+/// A Skeleton's translation retargeting (UAnimSequence::GetBonePose 142872570):
+/// per Skeleton bone its mode and the source pose, the Skeleton's own reference pose (no Skeleton of
+/// the build has AnimRetargetSources: the skeleton kind fails one that has), in the view's space. The target pose is
+/// the mesh's reference pose, the rig's rest a sample is given.
+#[derive(Debug)]
+struct Retarget {
+    modes: Vec<RetargetMode>,
+    src: Pose,
+    /// Per bone: |src.T| > 1e-4 cm (AnimationScaled's test, on the UE pose).
+    src_long: Vec<bool>,
+}
+
+impl Retarget {
+    fn new(entry: &SkeletonEntry) -> Option<Retarget> {
+        if entry.modes.iter().all(|&m| m == RetargetMode::Animation) {
+            return None;
+        }
+        let n = entry.bones.len();
+        let mut src = Pose::new(n);
+        let cm = |v: f32| (f64::from(v) * f64::from(0.01f32)) as f32;
+        let mut src_long = Vec::with_capacity(n);
+        for i in 0..n {
+            let p = &entry.pose[i * 10..i * 10 + 10];
+            let (t3, q4) = (i * 3, i * 4);
+            src.t[t3..t3 + 3].copy_from_slice(&[cm(p[0]), cm(p[2]), cm(p[1])]);
+            src.r[q4..q4 + 4].copy_from_slice(&[p[3], p[5], p[4], -p[6]]);
+            src.s[t3..t3 + 3].copy_from_slice(&[p[7], p[9], p[8]]);
+            let len = (0..3).map(|k| f64::from(p[k]) * f64::from(p[k])).sum::<f64>().sqrt();
+            src_long.push(len > 1e-4);
+        }
+        Some(Retarget { modes: entry.modes.clone(), src, src_long })
+    }
+
+    /// Rig bone `i`'s sampled key in `out` (Skeleton bone `s`) played on the target pose `tgt` by the bone's mode.
+    fn apply(&self, s: usize, i: usize, additive: bool, tgt: &Pose, out: &mut Pose) {
+        let Some(&mode) = self.modes.get(s) else { return };
+        let (t3, q4, s3) = (i * 3, i * 4, s * 3);
+        let f = |v: f32| f64::from(v);
+        match mode {
+            // (OrientAndScale fails the skeleton's check)
+            RetargetMode::Animation | RetargetMode::OrientAndScale => {}
+            RetargetMode::Skeleton => {
+                for k in 0..3 {
+                    out.t[t3 + k] = if additive { 0.0 } else { tgt.t[t3 + k] };
+                }
+            }
+            RetargetMode::AnimationScaled => {
+                if self.src_long[s] {
+                    let len = |p: &[f32]| (0..3).map(|k| f(p[k]) * f(p[k])).sum::<f64>().sqrt();
+                    let k = len(&tgt.t[t3..t3 + 3]) / len(&self.src.t[s3..s3 + 3]);
+                    for v in &mut out.t[t3..t3 + 3] {
+                        *v = (f(*v) * k) as f32;
+                    }
+                }
+            }
+            // (a baked additive's delta plays as it is)
+            RetargetMode::AnimationRelative if additive => {}
+            RetargetMode::AnimationRelative => {
+                // R = normalize(clip.R x src.R^-1 x tgt.R): the view's (x, z, y, -w) keeps the products
+                let sq = (s * 4, q4);
+                let q = |p: &[f32], o: usize| [f(p[o]), f(p[o + 1]), f(p[o + 2]), f(p[o + 3])];
+                let src_inv = {
+                    let [x, y, z, w] = q(&self.src.r, sq.0);
+                    [-x, -y, -z, w]
+                };
+                let r = quat_mul(quat_mul(q(&out.r, q4), src_inv), q(&tgt.r, sq.1));
+                let l2 = r.iter().map(|v| v * v).sum::<f64>();
+                let r = if l2 >= 1e-8 { r.map(|v| v / l2.sqrt()) } else { [0.0, 0.0, 0.0, 1.0] };
+                for (o, v) in out.r[q4..q4 + 4].iter_mut().zip(r) {
+                    *o = v as f32;
+                }
+                for k in 0..3 {
+                    out.t[t3 + k] = out.t[t3 + k] + tgt.t[t3 + k] - self.src.t[s3 + k];
+                    let ss = self.src.s[s3 + k];
+                    let inv = if ss.abs() <= 1e-8 { 0.0 } else { 1.0 / f(ss) };
+                    out.s[t3 + k] = (f(out.s[t3 + k]) * f(tgt.s[t3 + k]) * inv) as f32;
+                }
+            }
+        }
+    }
+}
+
+/// The Hamilton product a x b (FQuat operator*).
+fn quat_mul(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    let [ax, ay, az, aw] = a;
+    let [bx, by, bz, bw] = b;
+    [
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    ]
 }
 
 impl ClipSkeleton {
@@ -173,7 +269,8 @@ impl ClipSkeleton {
                 };
             }
         }
-        ClipSkeleton { entry, ref_, out: BonePose::new(n), last: None }
+        let retarget = Retarget::new(&entry);
+        ClipSkeleton { entry, ref_, out: BonePose::new(n), last: None, retarget }
     }
 }
 
@@ -318,7 +415,8 @@ impl Rig {
 
 /// `sampleClip`: clip `c` at `time` into `out` over the rig (rest: the rig's reference pose, for the bones the clip
 /// does not track). `root_index >= 0`: root motion is extracted (a bEnableRootMotion clip locks its root); -1: not (a
-/// bForceRootLock clip still does). An additive clip gives its delta.
+/// bForceRootLock clip still does). An additive clip gives its delta. A tracked bone the Skeleton gives a
+/// retargeting mode other than Animation plays on `rest` by its rule (the mesh's reference pose: the target pose).
 pub fn sample_clip(clips: &mut Clips, c: usize, rig: &Rig, rest: &Pose, time: f64, out: &mut Pose, root_index: i32) {
     let Clips { skeletons, clips, .. } = clips;
     let clip = &mut clips[c];
@@ -386,6 +484,9 @@ pub fn sample_clip(clips: &mut Clips, c: usize, rig: &Rig, rest: &Pose, time: f6
             out.s[t3] = p.s[a3];
             out.s[t3 + 1] = p.s[a3 + 2];
             out.s[t3 + 2] = p.s[a3 + 1];
+        }
+        if let Some(rt) = &st.retarget {
+            rt.apply(s as usize, i, additive, rest, out);
         }
     }
 }

@@ -956,8 +956,13 @@ mod tests {
         for _ in 0..2 {
             pose.extend_from_slice(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
         }
-        let skeleton =
-            SkeletonEntry { path: "/Game/Test/Skel".into(), bones: bones.clone(), parents: vec![-1, 0], pose };
+        let skeleton = SkeletonEntry {
+            path: "/Game/Test/Skel".into(),
+            bones: bones.clone(),
+            parents: vec![-1, 0],
+            pose,
+            modes: Vec::new(),
+        };
         let info = MeshInfo {
             path: "/Game/Test/Mesh".into(),
             slots: Vec::new(),

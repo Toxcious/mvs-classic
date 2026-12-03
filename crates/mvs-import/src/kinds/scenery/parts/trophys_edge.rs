@@ -359,18 +359,6 @@ impl<'a> SceneryPartRun<'a> for TrophyRun {
             return fail(PART, "crate: sockets on the mesh".into());
         }
         let skeleton = ctx.load(&reference(mesh.get("Skeleton"), "the crate skeleton")?)?;
-        // The animations' translations as UAnimSequence::GetBonePose retargets them: per bone by the skeleton's
-        // BoneTree TranslationRetargetingMode. The renderer plays the keys as they are, mode Animation's rule: another
-        // mode stops the bind.
-        let skeleton_props = props_of(&skeleton);
-        let modes = arr_of(skeleton_props.get("BoneTree")).unwrap_or(&[]);
-        if modes.is_empty()
-            || modes
-                .iter()
-                .any(|b| !is_str(b.get("TranslationRetargetingMode"), "EBoneTranslationRetargetingMode::Animation"))
-        {
-            return fail(PART, "crate: a bone translation retargeting mode other than Animation".into());
-        }
         let sockets = sockets_of(&skeleton)?;
         let used: IndexSet<&String> = shake.sockets.iter().chain(&burst.sockets).collect();
         let mut socket = JsonProps::new();
