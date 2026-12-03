@@ -408,6 +408,8 @@ fn lobby_data() {
     let (mut steps, mut skipped, mut resumed, mut sized) = (0, 0, 0, 0);
     for (s, script) in field(&v, "lobbyRules")["scripts"].as_array().unwrap().iter().enumerate() {
         let mut lobby = LobbyRules::new();
+        // (the oracle's lobby has no KO cam; the port's own starts with it on)
+        lobby.options.ko_cam = false;
         // (in an oracle 1v1 stretch: the ops still run, nothing is compared; the stretch ends at the oracle's next
         // setTeamStyle to 2v2 or Free For All, where the oracle's state is loaded and the compare resumes)
         let mut in_one_v_one = false;
