@@ -139,14 +139,13 @@ fn the_promo_ticker_shows_the_local_promotions() {
     let mut s = e.screen();
     let w = shown(&mut e, &mut s, "UI_PromoTickerSmall");
     assert!(frames(&mut e, &mut s, 1.0, 0.2) > 0);
-    let n = mvs_ui::menu::widgets::promo::local_promotions(&e.bundle).len();
-    assert!(n > 0, "the bundle has promotions");
+    let list = mvs_ui::menu::widgets::promo::local_promotions(&e.bundle);
     let t = s.view.tree();
     let sc = t.find_in(w, "scrollContainer");
-    assert_eq!(t.widget(sc).children.len(), n);
+    assert_eq!(t.widget(sc).children.len(), list.len());
     let first = t.widget(sc).children[0];
     let label = t.find_in(first, "titleLabel");
-    assert!(!t.widget(label).text.is_empty(), "the class defaults' title");
+    assert_eq!(t.widget(label).text, list[0].title_small, "the news' own title, not its page class's");
     assert_eq!(t.widget(t.find_in(first, "thumbnail")).vis, Vis::SelfHitTestInvisible);
 }
 
@@ -375,39 +374,50 @@ fn the_large_promo_ticker_shows_the_promotion_of_its_page() {
     assert_eq!(shown(&s), list[2 % list.len()].pre_determined_widget);
 }
 
-/// The port's own news has no widget: the promo modal shows the hydra look, its title, text and picture, with no
-/// button, and a page change shows the next one's.
+/// The port's own news is drawn on the build's own pages: the promo modal shows the holidays on UI_Promo_Cromulons
+/// and the mods on UI_Promo_BatmanDay, each with the port's words and picture, and a page change shows the next.
 #[test]
-fn the_large_promo_ticker_shows_the_news_in_the_hydra_look() {
-    use mvs_ui::menu::widgets::promo::{PromoTickerLarge, local_promotions};
+fn the_large_promo_ticker_shows_the_news_on_the_build_pages() {
+    use mvs_ui::menu::custom_text as t;
+    use mvs_ui::menu::widgets::promo::{NewsPage, PromoTickerLarge, local_promotions};
     let Some(mut e) = env() else { return };
     let mut s = e.screen();
     let list = local_promotions(&e.bundle);
-    assert_eq!(list.len(), 2, "the holidays and the mods");
+    let pages: Vec<_> = list.iter().map(|p| p.page).collect();
+    assert_eq!(pages, [Some(NewsPage::Holidays), Some(NewsPage::Mods)]);
     let m = s.with_cx(&mut e.run(), |cx| show_modal_generic(cx, false, "UI_PromoTickerLarge", "promoTicker", ""));
     let m = m.expect("the large ticker is shown");
     let l2 = list.clone();
     s.with_cx(&mut e.run(), |cx| cx.visit::<PromoTickerLarge, _>(m, |l, cx| l.init(cx, l2, 0)));
     frames(&mut e, &mut s, 1.0, 0.5);
-    let check = |s: &MenuScreen, p: &mvs_ui::menu::widgets::promo::Promotion| {
+    // the page shown in ContentPanel, of `class`; its widget `n`
+    let page = |s: &MenuScreen, class: &str| {
         let t = s.view.tree();
-        let w = |n: &str| t.widget(t.find_in(m, n));
-        assert_eq!(w("HydraData").vis, Vis::Visible);
-        assert_eq!(w("titleLabel").text, p.title);
-        assert_eq!(w("descriptionLabel").text, p.description);
-        assert_eq!(w("promoImage").tex.as_deref(), Some(p.large_image_url.as_str()));
-        assert_eq!(w("promoImage").vis, Vis::SelfHitTestInvisible);
-        for b in ["Btn_Purchase", "Btn_Link", "Btn_DeepLink"] {
-            assert_eq!(w(b).vis, Vis::Hidden, "{b}");
-        }
+        assert_eq!(t.widget(t.find_in(m, "HydraData")).vis, Vis::Collapsed);
+        let panel = t.find_in(m, "ContentPanel");
+        let c: Vec<_> = t.widget(panel).children.iter().filter(|&&c| t.user_class(c).is_some()).copied().collect();
+        assert_eq!(c.len(), 1, "one page");
+        assert_eq!(t.user_class(c[0]), Some(class));
+        c[0]
     };
-    check(&s, &list[0]);
+    let p = page(&s, "UI_Promo_Cromulons");
+    let tr = s.view.tree();
+    let w = |n: &str| tr.widget(tr.find_in(p, n));
+    assert_eq!(w("Header").text, t::NEWS_HOLIDAYS_HEADLINE);
+    assert_eq!(w("RichTextBlock_328").text, t::NEWS_HOLIDAYS_TEXT);
+    assert_eq!(w("BackingColor").tex.as_deref(), Some(mvs_render::map_pictures::NEWS_HOLIDAYS));
+    assert_eq!(w("CromulonHead").vis, Vis::Collapsed);
     s.with_cx(&mut e.run(), |cx| {
         let p = cx.view.tree().find_in(m, "UI_PaginationPips");
         cx.visit::<PaginationPips, _>(p, |p, cx| p.increment_page(cx, 1));
     });
     frames(&mut e, &mut s, 1.6, 0.2);
-    check(&s, &list[1]);
+    let p = page(&s, "UI_Promo_BatmanDay");
+    let tr = s.view.tree();
+    let w = |n: &str| tr.widget(tr.find_in(p, n));
+    assert_eq!(w("TextBlock").text, t::NEWS_MODS_HEADLINE);
+    assert_eq!(w("Icon").tex.as_deref(), Some(mvs_render::port_pictures::NEWS_MODS));
+    assert_eq!(w("CapedCrusader").parent, Some(tr.find_in(p, "Overlay_1")), "the tile left the text's column");
 }
 
 #[test]

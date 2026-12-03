@@ -42,9 +42,113 @@ pub struct Promotion {
     /// (`mvs_render::port_pictures`, `mvs_render::map_pictures::NEWS_HOLIDAYS`).
     pub small_image_url: String,
     pub large_image_url: String,
-    /// (the port's own) The large picture is a screenshot of one of the port's screens: set under the text on a dark
-    /// page (`PromoTickerLarge::hydra_look`), not behind it.
-    pub inset: bool,
+    /// (the port's own) A news page of the port's own: `pre_determined_widget` is its page class, filled with the
+    /// port's words and pictures (`NewsPage::fill`); its card on the box is drawn as one without a class (its
+    /// `title_small` and `small_image_url`), not from the class's defaults.
+    pub page: Option<NewsPage>,
+}
+
+/// (the port's own) The port's own news pages, each drawn on one of the build's hand-made promotion pages: its class's
+/// layout (tag, headline, lines, text, tile) and entrance with the port's words and pictures in, the build's art
+/// hidden.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NewsPage {
+    /// The stages' holiday decorations, on UI_Promo_Cromulons: the decorated stage behind it all.
+    Holidays,
+    /// The mods the launcher adds, on UI_Promo_BatmanDay: the launcher's Mods page on its tile.
+    Mods,
+}
+
+/// (the port's own) The mods page's tile, the launcher's Mods page at its own shape (its picture's size), in the
+/// page's units.
+const MODS_TILE: [f64; 2] = [960.0, 540.0];
+/// (the port's own) The mods tile's margin from the page's left and bottom, its turn in degrees and its trim (the
+/// FestiVersus tiles' blue, linear).
+const MODS_TILE_PAD: Margin = Margin { l: 110.0, t: 0.0, r: 0.0, b: 60.0 };
+const MODS_TILE_ANGLE: f64 = -3.0;
+const MODS_TRIM: [f64; 4] = [0.0, 0.25, 1.0, 1.0];
+/// (the port's own) The mods page under its halftone, in the place of Batman's art: the launcher's night blue (linear).
+const MODS_PAGE: [f64; 4] = [0.004, 0.007, 0.04, 1.0];
+
+impl NewsPage {
+    pub fn class(self) -> &'static str {
+        match self {
+            NewsPage::Holidays => "UI_Promo_Cromulons",
+            NewsPage::Mods => "UI_Promo_BatmanDay",
+        }
+    }
+
+    /// The port's words and pictures into `page`, a widget of `class()`, made once per modal.
+    fn fill(self, cx: &mut Cx<'_>, page: WidgetId) {
+        use crate::menu::custom_text as t;
+        let at = |cx: &Cx<'_>, n: &str| cx.view.tree().find_in(page, n);
+        let text = |cx: &mut Cx<'_>, n: &str, s: &str| {
+            let w = at(cx, n);
+            wd(cx, w).text = s.to_string();
+        };
+        let hide = |cx: &mut Cx<'_>, names: &[&str]| {
+            for n in names {
+                let w = at(cx, n);
+                wd(cx, w).vis = Vis::Collapsed;
+            }
+        };
+        let picture = |cx: &mut Cx<'_>, n: &str, tex: &str, [w, h]: [f64; 2]| {
+            let i = at(cx, n);
+            let x = wd(cx, i);
+            x.tex = Some(tex.to_string());
+            x.mid = None;
+            [x.brush_w, x.brush_h] = [w, h];
+        };
+        match self {
+            NewsPage::Holidays => {
+                // the Cromulons' heads, the desert's mountains and stage, the tag's timer icon
+                let art = ["CromulonHeadSmall_1", "CromulonHeadSmall_2", "CromulonHeadSmall_3", "CromulonHead"];
+                hide(cx, &art);
+                hide(cx, &["ScaleBox_3", "Stage", "Image_231"]);
+                // the decorated stage over the whole page, in the place of the sky's colour and picture
+                hide(cx, &["ScaleBox_2"]);
+                picture(cx, "BackingColor", mvs_render::map_pictures::NEWS_HOLIDAYS, NEWS_PICTURE);
+                let b = at(cx, "BackingColor");
+                let x = wd(cx, b);
+                (x.color, x.brush_tint) = ([1.0; 4], [1.0; 4]);
+                text(cx, "ItemTypeLabel", t::NEWS_HOLIDAYS_TAG);
+                text(cx, "Header", t::NEWS_HOLIDAYS_HEADLINE);
+                text(cx, "TextBlock_101", t::NEWS_HOLIDAYS_LEFT);
+                text(cx, "TextUNLOCKANEW", t::NEWS_HOLIDAYS_RIGHT);
+                text(cx, "RichTextBlock_328", t::NEWS_HOLIDAYS_TEXT);
+            }
+            NewsPage::Mods => {
+                picture(cx, "Icon", mvs_render::port_pictures::NEWS_MODS, NEWS_PICTURE);
+                let size = at(cx, "SizeBox_1");
+                let x = wd(cx, size);
+                [x.w_override, x.h_override] = MODS_TILE;
+                // the tile with its name out of the text's column, on the page's left, a little turned
+                let (tile, root) = (at(cx, "CapedCrusader"), at(cx, "Overlay_1"));
+                let t = cx.view.tree_mut();
+                t.remove(tile);
+                t.insert(root, tile, None);
+                let x = wd(cx, tile);
+                (x.h_align, x.v_align) = (HAlign::Left, VAlign::Center);
+                x.pad = MODS_TILE_PAD;
+                x.transform.angle = MODS_TILE_ANGLE;
+                x.transform.pivot = [0.5, 0.5];
+                let trim = at(cx, "QuadTypeSlant");
+                cx.visit::<Quadrilateral, _>(trim, |q, cx| q.update_color(cx, MODS_TRIM));
+                // the text's column across from the tile, and the halftone night blue where Batman's art was
+                let column = at(cx, "VerticalBox_1");
+                let x = wd(cx, column);
+                x.v_align = VAlign::Center;
+                x.pad = Margin { t: 0.0, b: MODS_TILE_PAD.b, ..x.pad };
+                let bg = at(cx, "Image_115");
+                let x = wd(cx, bg);
+                (x.tex, x.mid, x.color) = (None, None, MODS_PAGE);
+                text(cx, "titleLabel", t::NEWS_MODS_TILE);
+                text(cx, "TextBlock", t::NEWS_MODS_HEADLINE);
+                text(cx, "TextBlock_101", t::NEWS_MODS_LINE);
+                text(cx, "TextBlock_2", t::NEWS_MODS_NOTE);
+            }
+        }
+    }
 }
 
 /// The part of the page's width one thumbnail covers: the box's sizeContainer, 500 of the 1920 wide layout (the mip
@@ -62,7 +166,7 @@ fn promo_widget<'a>(b: &'a Bundle, cls: &str) -> Option<(&'a str, &'a str)> {
 pub fn promo_pictures(b: &Bundle) -> Vec<String> {
     local_promotions(b)
         .iter()
-        .filter_map(|p| match promo_widget(b, &p.pre_determined_widget) {
+        .filter_map(|p| match promo_widget(b, &p.pre_determined_widget).filter(|_| p.page.is_none()) {
             Some((_, t)) => Some(t.to_string()),
             None => (!p.small_image_url.is_empty()).then(|| p.small_image_url.clone()),
         })
@@ -77,34 +181,27 @@ pub fn holidays_base_picture(b: &Bundle) -> Option<String> {
     promo_widget(b, &p.pre_determined_widget).map(|(_, t)| t.to_string())
 }
 
-/// (the port's own) The promotions the ticker shows, the port's own news in the hydra look, standing in for the
-/// backend's (the build waits for ClientHydraManager's PromotionsManager and its GetCachedPromotions, which never
-/// come without the backend): the holidays (the stages' Christmas decorations, and where they are turned off) and
-/// the mods the launcher adds. Their cards on the box draw build pictures (`holidays_base_picture`,
-/// `MODS_CARD`); their pages the port's own. The build's own UI_PromoParent children (`bundle_promotions`) are not
+/// (the port's own) The promotions the ticker shows, the port's own news standing in for the backend's (the build
+/// waits for ClientHydraManager's PromotionsManager and its GetCachedPromotions, which never come without the
+/// backend): the holidays (the stages' Christmas decorations, and where they are turned off) and the mods the
+/// launcher adds, each on a page of the build's (`NewsPage`). Their cards on the box draw build pictures
+/// (`holidays_base_picture`, `MODS_CARD`). The build's own UI_PromoParent children (`bundle_promotions`) are not
 /// shown.
 pub fn local_promotions(b: &Bundle) -> Vec<Promotion> {
     use crate::menu::custom_text as t;
-    let news = |slug: &str, title: &str, description: &str, (small, large): (&str, &str), inset: bool| Promotion {
+    let news = |slug: &str, title: &str, card: &str, page: NewsPage| Promotion {
         slug: slug.to_string(),
-        pre_determined_widget: String::new(),
+        pre_determined_widget: page.class().to_string(),
         title_small: title.to_string(),
         title: title.to_string(),
-        description: description.to_string(),
-        small_image_url: small.to_string(),
-        large_image_url: large.to_string(),
-        inset,
+        small_image_url: card.to_string(),
+        page: Some(page),
+        ..Promotion::default()
     };
     let holiday_card = holidays_base_picture(b).unwrap_or_default();
     vec![
-        news(
-            "holidays",
-            t::NEWS_HOLIDAYS_TITLE,
-            t::NEWS_HOLIDAYS_TEXT,
-            (&holiday_card, mvs_render::map_pictures::NEWS_HOLIDAYS),
-            false,
-        ),
-        news("mods", t::NEWS_MODS_TITLE, t::NEWS_MODS_TEXT, (MODS_CARD, mvs_render::port_pictures::NEWS_MODS), true),
+        news("holidays", t::NEWS_HOLIDAYS_TITLE, &holiday_card, NewsPage::Holidays),
+        news("mods", t::NEWS_MODS_TITLE, MODS_CARD, NewsPage::Mods),
     ]
 }
 
@@ -341,7 +438,8 @@ impl PromoTickerItemSmall {
     /// fails). Port: the class loads at once (the thumbnail is asked for and drawn when the renderer has it).
     fn update_appearance(&mut self, cx: &mut Cx<'_>) {
         let cls = self.promotion.pre_determined_widget.clone();
-        if !cls.is_empty() {
+        // (a page of the port's own: its card is its own, not its class's)
+        if !cls.is_empty() && self.promotion.page.is_none() {
             Self::toggle_image_loading(cx, true);
             let b = cx.view.bundle.clone();
             let Some((title, thumb)) = promo_widget(&b, &cls) else {
@@ -425,15 +523,6 @@ impl Controller for PromoTickerItemSmall {}
 /// (the port's own) The size of the port's own news pictures (`mvs_render::map_pictures::NEWS_SIZE`, the Mods page's
 /// shot).
 const NEWS_PICTURE: [f64; 2] = [1600.0, 900.0];
-/// (the port's own) The hydra look's shade: its height in the page's units, its darkness at the top.
-const SHADE_HEIGHT: f64 = 560.0;
-const SHADE_ALPHA: f64 = 0.65;
-/// (the port's own) An inset picture's size and its margin from the page's left and top: under the text, at its
-/// left edge. In the page's units, which ScaleBox_0 draws at 3/4 on a 1080p screen.
-const INSET_SIZE: [f64; 2] = [1400.0, 788.0];
-const INSET_PAD: Margin = Margin { l: 100.0, t: 390.0, r: 0.0, b: 0.0 };
-/// (the port's own) The page behind an inset picture: the launcher's night blue (linear).
-const NEWS_PAGE: [f64; 4] = [0.004, 0.007, 0.04, 1.0];
 
 const L_BACK: u32 = 1;
 const L_BAR_CLICK: u32 = 2;
@@ -456,8 +545,6 @@ pub struct PromoTickerLarge {
     /// PreDeterminedWidgets: the widgets in ContentPanel.
     shown: Vec<WidgetId>,
     section_bar_params: Vec<Value>,
-    /// (the port's own) The hydra look's shade under the text (`hydra_look`), made on its first.
-    shade: Option<WidgetId>,
 }
 
 impl PromoTickerLarge {
@@ -497,7 +584,13 @@ impl PromoTickerLarge {
                     Some(e) => e.1 = w,
                     None => self.widgets.push((cls.clone(), w)),
                 }
-                title.to_string()
+                match p.page {
+                    Some(page) => {
+                        page.fill(cx, w);
+                        p.title_small.clone()
+                    }
+                    None => title.to_string(),
+                }
             };
             self.section_bar_params.push(json!({
                 P_LABEL: { "CultureInvariantString": label },
@@ -576,25 +669,11 @@ impl PromoTickerLarge {
     /// action or deep link data: Conditional Visibility's false); the loading look on and the Image Downloader's
     /// GetImage(LargeImageUrl) -> OnImageReady @4700: promoImage.SetBrushFromTextureDynamic(its texture, false) when
     /// it is still the current promotion's, the loading look off and ImageLoadedAnim; then ChangeAnim (@2227).
-    // Deviation: no download (no backend): the port's own promotions name a picture of the port's own, there at once
-    // (drawn when the renderer has it). The port's own look adds a shade over the picture's top, so the white text
-    // reads over a bright stage, and sets an `inset` picture under the text on a dark page.
+    // Deviation: no download (no backend): a promotion of the hydra look names a picture, there at once (drawn when
+    // the renderer has it). The port shows none: its own news has pages (`NewsPage`).
     fn hydra_look(&mut self, cx: &mut Cx<'_>, p: &Promotion) {
         let hd = find(cx, "HydraData");
         wd(cx, hd).vis = Vis::Visible;
-        let shade = self.news_shade(cx, hd);
-        wd(cx, shade).vis = if p.inset { Vis::Collapsed } else { Vis::HitTestInvisible };
-        let bg = find(cx, "promoImageBG");
-        wd(cx, bg).color = if p.inset { NEWS_PAGE } else { [0.0, 0.0, 0.0, 1.0] };
-        let img = find(cx, "promoImage");
-        let x = wd(cx, img);
-        let (size, align, pad) = match p.inset {
-            true => (INSET_SIZE, (HAlign::Left, VAlign::Top), INSET_PAD),
-            false => ([1920.0, 1080.0], (HAlign::Fill, VAlign::Fill), Margin::default()),
-        };
-        [x.brush_w, x.brush_h] = size;
-        (x.h_align, x.v_align) = align;
-        x.pad = pad;
         for (n, t) in [("titleLabel", &p.title), ("descriptionLabel", &p.description)] {
             let l = find(cx, n);
             wd(cx, l).text = t.clone();
@@ -614,30 +693,6 @@ impl PromoTickerLarge {
             cx.view.play(me, "ImageLoadedAnim", false, 1.0);
         }
         cx.view.play(me, "ChangeAnim", false, 1.0);
-    }
-
-    /// (the port's own) The shade over the hydra look's picture under its text: the soft edge (`port_ramp_v`) turned
-    /// over, dark at the top, put in HydraData over promoImage and under the text.
-    fn news_shade(&mut self, cx: &mut Cx<'_>, hydra: WidgetId) -> WidgetId {
-        if let Some(s) = self.shade {
-            return s;
-        }
-        let b = cx.view.bundle.clone();
-        let s = cx.view.tree_mut().create_plain(&b, "Image", "NewsShade");
-        let x = wd(cx, s);
-        x.tex = Some(mvs_render::port_icons::RAMP_V.to_string());
-        x.brush_w = 1.0;
-        x.brush_h = SHADE_HEIGHT;
-        x.brush_tint = [1.0; 4];
-        x.color = [0.0, 0.0, 0.0, SHADE_ALPHA];
-        x.h_align = HAlign::Fill;
-        x.v_align = VAlign::Top;
-        x.transform.angle = 180.0;
-        x.transform.pivot = [0.5, 0.5];
-        // (after promoImageBG and promoImage)
-        cx.view.tree_mut().insert(hydra, s, Some(2));
-        self.shade = Some(s);
-        s
     }
 
     /// RemoveAllPreDeterminedWidgets: from the last, each Collapsed, its RequestDismiss("", false) when it is a
