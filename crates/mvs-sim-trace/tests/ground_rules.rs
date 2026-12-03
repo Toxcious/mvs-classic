@@ -101,6 +101,52 @@ fn black_hole_pulls_fighters_in_and_throws_them_out() {
     assert!(h.w.fighter(f).body.x > hole.x + 60.0, "thrown out its side: {}", h.w.fighter(f).body.x);
 }
 
+/// On the Mansion, whose floor is five pieces (the outer floors, the trapdoors, the centre; `stage.ground` is the
+/// left outer one at x -1966), the hole opens over the whole floor's middle.
+#[test]
+fn black_hole_opens_over_a_split_floors_middle() {
+    use mvs_sim::world::own_rules::hole_at;
+    let s = MatchSetup {
+        players: vec![player("superman"), player("shaggy")],
+        rules: Some(Rules { knockouts_to_win: 99.0, duration: 420.0, stocks: false }),
+        mutators: vec!["Chaos_Magnet".to_owned()],
+        ..MatchSetup::default()
+    };
+    let Some(mut h) = harness::fresh_on(&s, 11, "scoobydoo") else { return };
+    idle(&mut h, 120);
+    let g = h.w.stage.ground.clone();
+    assert!((g.left + g.right) / 2.0 < -1000.0, "the ground is the left outer floor: {} .. {}", g.left, g.right);
+    let hole = hole_at(&h.w, 0.0).expect("the hole open");
+    assert!(hole.x.abs() < 100.0, "over the floor's middle: {}", hole.x);
+}
+
+/// A stick x of -0.0 is a stick let go in the water, as +0.0: two floods, one fighter floating in each with
+/// the stick at -0.0 and at +0.0, move the same tick by tick.
+#[test]
+fn a_stick_at_minus_zero_floats_as_one_at_zero() {
+    let runs: Vec<Vec<(Real, Real)>> = [-0.0, 0.0]
+        .iter()
+        .filter_map(|&sx: &Real| {
+            let mut h = flooded("Chaos_Flood")?;
+            let f = h.fighter(0);
+            off_stage(&mut h, f, 40.0);
+            let held = InputState { x: sx, ..InputState::default() };
+            Some(
+                (0..120)
+                    .map(|_| {
+                        h.step(&[held, InputState::default()]);
+                        let b = &h.w.fighter(f).body;
+                        (b.x, b.y)
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    if let [a, b] = &runs[..] {
+        assert_eq!(a, b, "-0.0 drifts");
+    }
+}
+
 /// A 1v1 with the flood `rule` on all match (none for ""), its water settled over the main floor.
 fn flooded(rule: &str) -> Option<Harness> {
     let mut h = landed(rule)?;
