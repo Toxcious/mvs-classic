@@ -130,7 +130,7 @@ use mvs_data::value::Props;
 use crate::Real;
 use crate::State;
 use crate::actors::projectile::set_hitbox;
-use crate::actors::world_actor::{WorldActor, WorldActorState, actor_p};
+use crate::actors::world_actor::{WorldActor, WorldActorState, actor_p, destroy_fx_blocked};
 use crate::actors::{ActorClass, ActorId, ActorRef, ProjectileClass, ProjectileId, WorldActorClass};
 use crate::combat::HitPacket;
 use crate::combat::boxes::WorldSphere;
@@ -146,7 +146,7 @@ use crate::combat::phases::{give_vbuf, no_hit, victim_pose};
 use crate::combat::spawned_hits::hit_box_types;
 use crate::consts::DELTA_SECONDS;
 use crate::events::{Event, UiStateOp, UiStateParams};
-use crate::fighter::common::{actor_data, actor_def, latent_frames, warn_once};
+use crate::fighter::common::{actor_data, actor_def, latent_frames, owner_team, warn_once};
 use crate::fighter::control::{DodgeState, attack_dodged, dodge_over};
 use crate::fighter::match_side::SpawnRequest;
 use crate::fighter::moves::V2;
@@ -159,7 +159,7 @@ use crate::math::ue::{SMALL_NUMBER, deg_atan2, normal, safe_normal};
 use crate::name;
 use crate::names::Name;
 use crate::registry::entries::{
-    ActorEntry, ActorHooks, BuffEntry, BuffHooks, ProjectileHooks, SizeHooks, WorldActorHooks,
+    ActorEntry, ActorHooks, BuffEntry, BuffHooks, CarryHooks, ProjectileHooks, SizeHooks, WorldActorHooks,
 };
 use crate::registry::props::{flag, num, obj, text};
 use crate::registry::signals::{BuffSignal, BuffSignalArg};
@@ -328,6 +328,9 @@ pub struct JackBox {
     /// record: the trace's record has no field for it.
     /// Unverified: a MaxLifetime of 0 is taken as no lifetime timer (SpawnedActorParent's update is not read).
     pub endless: bool,
+    /// SetActorEnableCollision(false) (the carry hook: Taz's eat): every primitive off, so no body, hurt box,
+    /// detection shape or scan.
+    pub no_collision: bool,
 }
 
 impl Default for JackBox {
@@ -360,6 +363,7 @@ impl Default for JackBox {
             detect_r: 0.0,
             blast_r: 0.0,
             endless: false,
+            no_collision: false,
         }
     }
 }
@@ -557,7 +561,7 @@ fn jack_overlap(w: &mut World, id: ActorId, o: FighterId) {
 /// box, C021_ForceField's overlap); the other bodies of the class are NoCollision or HitBox, which no query gathers.
 fn jack_bodies(w: &World, id: ActorId, out: &mut Vec<TraceBody>) {
     let (Some(a), Some(j)) = (w.actors.actors.get(id), jack_of(w, id)) else { return };
-    if j.exploded || a.dead {
+    if j.exploded || a.dead || j.no_collision {
         return;
     }
     let hb = actor_def(w, ActorRef::Fighter(a.owner), a.cls).and_then(|d| obj(&d.components, "HurtBox"));
@@ -598,7 +602,7 @@ fn jack_bodies(w: &World, id: ActorId, out: &mut Vec<TraceBody>) {
 /// the play plane's axes: local X along x, local Z up, local Y the depth.
 fn jack_hurt(w: &World, id: ActorId) -> Option<WorldSphere> {
     let (a, j) = (w.actors.actors.get(id)?, jack_of(w, id)?);
-    if j.exploded || a.dead {
+    if j.exploded || a.dead || j.no_collision {
         return None;
     }
     let hb = actor_def(w, ActorRef::Fighter(a.owner), a.cls).and_then(|d| obj(&d.components, "HurtBox"))?;
@@ -645,7 +649,7 @@ pub fn receive_any_damage(w: &mut World, id: ActorId) {
 /// ActivateHitbox to Explode's collision off.
 fn jack_detect(w: &World, id: ActorId) -> Option<WorldSphere> {
     let (a, j) = (w.actors.actors.get(id)?, jack_of(w, id)?);
-    if !j.active || j.exploded || a.dead {
+    if !j.active || j.exploded || a.dead || j.no_collision {
         return None;
     }
     let k = scale_of(w, id);
@@ -761,12 +765,12 @@ fn jack_step(w: &mut World, id: ActorId) {
     if !j.active {
         return;
     }
-    let (jx, cy, dr) = (j.x, j.y + j.detect_y * k, j.detect_r * k);
+    let (jx, cy, dr, off) = (j.x, j.y + j.detect_y * k, j.detect_r * k, j.no_collision);
     for o in match_fighters(w) {
         let oid = w.fighter(o).id;
         let Some(j) = jack_mut(w, id) else { return };
         let at = j.inside.iter().position(|&i| i == oid);
-        if !touches(w, f, o, jx, cy, dr, true) {
+        if off || !touches(w, f, o, jx, cy, dr, true) {
             let Some(at) = at else { continue };
             let Some(j) = jack_mut(w, id) else { return };
             j.inside.remove(at);
@@ -857,7 +861,8 @@ fn jack_jump_pressed(w: &mut World, id: ActorId, o: FighterId) {
 }
 
 /// ReceiveEndPlay @8157 (the labels) and the parent's (DestroySpawnedActor @15507 / EndPlay @17018): DeathVFX
-/// PS_HarleySPD_ConfettiMine at DeathVFXScale and the 'Ak Death Location' sound, after an explosion too.
+/// PS_HarleySPD_ConfettiMine at DeathVFXScale and the 'Ak Death Location' sound, after an explosion too, unless
+/// DestroyVFXBlocked (Taz's eat, Buff_C015HitProjectile @1214: `WorldActor::destroy_fx_blocked`).
 fn jack_end(w: &mut World, id: ActorId) {
     let me = ActorRef::Actor(id);
     let Some(j) = jack_mut(w, id) else { return };
@@ -872,6 +877,9 @@ fn jack_end(w: &mut World, id: ActorId) {
         for o in allies {
             unbind_jump(w, o, me);
         }
+    }
+    if destroy_fx_blocked(w, id) {
+        return;
     }
     let f = owner_of(w, id);
     let (fid, cls) = (w.fighter(f).id, w.actors.actors.get(id).expect("a live actor").cls);
@@ -890,6 +898,75 @@ fn jack_end(w: &mut World, id: ActorId) {
         sound(w, fid, a, x, y);
     }
 }
+
+// ---- the calls a buff's graph makes on the box (CarryHooks: Buff_C015HitProjectile's)
+
+fn carry_id(a: ActorRef) -> ActorId {
+    match a {
+        ActorRef::Actor(id) => id,
+        _ => unreachable!("a HarleyJackInTheBox carry hook is called with its own actor"),
+    }
+}
+
+/// No movement component is enabled: it never moves of its own (the tunnel refuses it).
+fn carry_moving(_w: &World, _a: ActorRef) -> bool {
+    false
+}
+
+fn carry_at(w: &World, a: ActorRef) -> V2 {
+    jack_of(w, carry_id(a)).map_or(V2 { x: 0.0, y: 0.0 }, |j| V2 { x: j.x, y: j.y })
+}
+
+/// K2_SetActorLocation(teleport) of the eat.
+fn carry_place(w: &mut World, a: ActorRef, x: Real, y: Real) {
+    if let Some(j) = jack_mut(w, carry_id(a)) {
+        j.x = x;
+        j.y = y;
+    }
+}
+
+/// GetVelocity(): still.
+fn carry_velocity(_w: &World, _a: ActorRef) -> V2 {
+    V2 { x: 0.0, y: 0.0 }
+}
+
+/// StopMovementImmediately: no movement to stop.
+fn carry_set_velocity(_w: &mut World, _a: ActorRef, _vx: Real, _vy: Real) {}
+
+/// SetActorEnableCollision: every primitive (HurtBox, FighterDetectionHitbox, the explosion shape). A disable ends the
+/// actor's overlaps inside the call (SetActorEnableCollision 142809d50): AllyEndOverlap @9797 for each
+/// ally (out of OverlappedFighters, the jump unbound, the label gone), and the scan's next tick finds no one (its
+/// timer cleared, @9573).
+fn carry_collision(w: &mut World, a: ActorRef, _buff: u32, on: bool) {
+    let id = carry_id(a);
+    let Some(j) = jack_mut(w, id) else { return };
+    j.no_collision = !on;
+    if on {
+        return;
+    }
+    let allies = std::mem::take(&mut j.allies);
+    j.inside.clear();
+    j.over.clear();
+    for o in allies {
+        unbind_jump(w, o, a);
+    }
+}
+
+/// BPI_SetLifetimePaused: not called on the box by any path the port reaches (the tunnel refuses an actor that does
+/// not move; Marvin's bubble tests no World.actors actor), so its MaxLifetime count (`jack_step`) has no pause.
+fn carry_pause_life(_w: &mut World, _a: ActorRef, _buff: u32, _on: bool) {}
+
+const CARRY: CarryHooks = CarryHooks {
+    moving: carry_moving,
+    team: owner_team,
+    at: carry_at,
+    place: carry_place,
+    velocity: carry_velocity,
+    set_velocity: carry_set_velocity,
+    collision: carry_collision,
+    pause_life: carry_pause_life,
+    tick: None,
+};
 
 // ---- the confetti buffs
 
@@ -1200,6 +1277,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         JACK,
         ActorEntry {
             spawned_meet_bodies: true,
+            carry: Some(CARRY),
             ..ActorEntry::new(ActorClass::World(WorldActorClass::HarleyJackInTheBox), ActorHooks::World(jack))
         },
     )?;

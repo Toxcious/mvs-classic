@@ -22,7 +22,7 @@ macro_rules! shield_keys {
             "age" = age, "blastAt" = blast_at, "blastBounds" = blast_bounds, "block" = block, "bounceCounter" = bounce_counter, "bouncePerk" = bounce_perk,
             "detect" = detect, "endAge" = end_age, "facing" = facing, "grounded" = grounded, "health" = health,
             "hitHeavy" ~ hit_heavy, "hitTick" ~ hit_tick, "hurt" = hurt, "inside" = inside, "near" = near,
-            "pendingDeath" = pending_death, "solid" = solid, "tunneling" = tunneling,
+            "noCollision" ~ no_collision, "pendingDeath" = pending_death, "solid" = solid, "tunneling" = tunneling,
         )
     };
 }

@@ -20,7 +20,7 @@ use crate::fighter::control::update_ability_ammo;
 use crate::math::max;
 use crate::name;
 use crate::registry::entries::{ActorBuffHooks, BuffHooks};
-use crate::registry::props::{arr, num, truthy};
+use crate::registry::props::{arr, num};
 use crate::registry::{BuffEntry, Registry, RegistryError};
 use crate::world::World;
 
@@ -97,8 +97,9 @@ pub fn set_is_eating_projectile(w: &mut World, f: FighterId, on: bool, a: Option
 
 // ---- Buff_C015HitProjectile
 // Its owner: a Projectile, an Item, or a world actor whose kind has carry hooks (registry CarryHooks: the place and
-// SetActorEnableCollision this graph writes; HarleyBomb's, chars/harley/bomb.rs, and Jerry_SpawnedActor's,
-// chars/tom_and_jerry/jerry.rs).
+// SetActorEnableCollision this graph writes; HarleyBomb's, chars/harley/bomb.rs, HarleyJackInTheBox's,
+// chars/harley/actors.rs, Jerry_SpawnedActor's, chars/tom_and_jerry/jerry.rs, the Steven_ShieldActor classes',
+// chars/steven/barrier.rs, and BMO_FallowActor's, chars/finn/bmo.rs).
 
 /// Buff_C015HitProjectile_C's extension (its `Ext`, saved with the actor's buff list); `None`: the key absent.
 /// It is made `{}` at its first read (the tick or the end of a buff whose begin stopped early).
@@ -241,19 +242,21 @@ fn fighter_begin(w: &mut World, f: FighterId, b: BuffRef, _from: Option<FighterI
 /// @1576; the Instigator's facing @1716 (false without the interface); PlayFromStart @1762, whose
 /// SetPlaybackPosition(0) fires the update at once.
 ///
-/// A world actor owner (HarleyBomb: attack type 0, Jerry_SpawnedActor: 1; neither reflectable nor in
-/// SpecialProjectilesThatCanBeSpit, so the eat refills the ability) has no destroy-blocked flags in the port:
-/// SpawnedActorParent's EndPlay reads them for DeathVFX and SpawnActorAtDeath @15557 / @16070, which its class data
-/// does not set (warned where it does). StopMovementImmediately stops Jerry_SpawnedActor's ProjectileMovement.
-/// HarleyBomb's is deactivated, so its simulating root keeps its velocity (the timeline places it each tick).
+/// A world actor owner (HarleyBomb, HarleyJackInTheBox, the Steven_ShieldActor and _Up, BMO_FallowActor: attack type 0;
+/// Jerry_SpawnedActor: 1; none reflectable nor in SpecialProjectilesThatCanBeSpit, so the eat refills the ability)
+/// keeps the two flags on its WorldActor: SpawnedActorParent's EndPlay reads DestroyVFXBlocked for DeathVFX and 'Ak
+/// Death Location' (the box's and the shields' ends) and DestroySpawnedActorBlocked for SpawnActorAtDeath @15557 /
+/// @16070, which none of these classes sets. StopMovementImmediately stops Jerry_SpawnedActor's ProjectileMovement; the
+/// box, the shields and BMO move by none of their own. HarleyBomb's is deactivated, so its simulating root keeps its
+/// velocity (the timeline places it each tick). Tom and Jerry's MouseTrap is eaten the same way, through its own carry
+/// hooks (`chars::tom_and_jerry::trap`).
 // Deviation: an Item's StopMovementImmediately is taken as its velocity 0 while its movement is active (a simulating
 // root keeps its own velocity).
 // Unverified: the timeline's first advance is the actor's next buff pass (`combat::elem` actor_buff_tick, behind the
 // actor's tick); the build's TG_PrePhysics tick of a component registered inside the frame is not read.
-// Deviation: a world actor kind without carry hooks (C015Dogpile, HarleyJackInTheBox, the other SpawnedActorParent
-// children of the world actors) is eaten in the build (@674-739 takes any SpawnedActorParent); the port has no place
-// or collision write for it: refused, warned, the buff ended (the build's K2_DestroyActor of a non-SpawnedActorParent
-// owner @1820).
+// Deviation: a world actor kind without carry hooks (C015Dogpile, the other SpawnedActorParent children of the world
+// actors) is eaten in the build (@674-739 takes any SpawnedActorParent); the port has no place or collision write for
+// it: refused, warned, the buff ended (the build's K2_DestroyActor of a non-SpawnedActorParent owner @1820).
 fn begin(w: &mut World, h: ActorRef, i: u32, from: Option<FighterId>) -> bool {
     let Some(a) = eaten(w, h) else {
         warn("Buff_C015HitProjectile_C: an owner with no carry hooks (registry CarryHooks) not ported");
@@ -271,15 +274,8 @@ fn begin(w: &mut World, h: ActorRef, i: u32, from: Option<FighterId>) -> bool {
     {
         set_is_eating_projectile(w, f, true, Some(a));
     }
-    if !is_actor(a) {
-        set_destroy_blocked(w, a, true, true);
-        set_destroy_blocked(w, a, false, true);
-    } else {
-        let p = actor_p(w, a);
-        if p.get("DeathVFX").is_some_and(truthy) || p.get("SpawnActorAtDeath").is_some_and(truthy) {
-            warn("Buff_C015HitProjectile_C: its destroy-blocked flags not ported (DeathVFX / SpawnActorAtDeath)");
-        }
-    }
+    set_destroy_blocked(w, a, true, true);
+    set_destroy_blocked(w, a, false, true);
     if let Some(k) = carry_hooks(w, a) {
         (k.collision)(w, a, i, false);
     }
@@ -322,8 +318,9 @@ fn begin(w: &mut World, h: ActorRef, i: u32, from: Option<FighterId>) -> bool {
 }
 
 /// The timeline's tick; Finished (@15): the owner's ReleaseToPool, then the buff's K2_DestroyActor (its EndPlay). A
-/// world actor owner: ReleaseToPool with CanBePooled false (HarleyBomb's, Jerry_SpawnedActor's) is K2_DestroyActor
-/// @23658.
+/// world actor owner: ReleaseToPool with CanBePooled false (HarleyBomb's, Jerry_SpawnedActor's, the box's, _Up's,
+/// BMO's) is K2_DestroyActor @23658; with it (Steven_ShieldActor) the return to the owner's pool @22789, which the
+/// kind's `end` keeps as its pool rule has it (`chars/steven/barrier.rs` shield_end).
 // Deviation: ReleaseToPool is taken as the destroy (K2_DestroyActor without CanBePooled; a pooled class's return to
 // the pool is not modelled apart).
 fn tick(w: &mut World, h: ActorRef, i: u32) -> bool {
@@ -347,13 +344,7 @@ fn tick(w: &mut World, h: ActorRef, i: u32) -> bool {
         match a {
             ActorRef::Projectile(id) => crate::world::spawning::destroy_projectile(w, id, false),
             ActorRef::Item(id) => crate::world::items::destroy_item(w, id),
-            _ => {
-                if actor_p(w, a).get("CanBePooled").is_some_and(truthy) {
-                    warn("Buff_C015HitProjectile_C: ReleaseToPool of a poolable class not ported");
-                } else {
-                    crate::actors::world_actor::mark_spawned_dead(w, a);
-                }
-            }
+            _ => crate::actors::world_actor::mark_spawned_dead(w, a),
         }
     }
     true

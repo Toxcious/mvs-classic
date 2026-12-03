@@ -1367,7 +1367,7 @@ pub fn actor_put(a: &WorldActor, x: &Wx) -> ActorRecord {
     };
     let mut o: Vec<(String, Value)> = Vec::new();
     plain_keys!(put a, x, o;
-        "charge" ~ charge, "elem" ~ elem, "lifetimePause" ~ lifetime_pause, "sizeScale" ~ size_scale, "dodge" ~ dodge, "doom" ~ doom, "mobility" ~ mobility, "stationaryCount" ~ stationary_count,
+        "charge" ~ charge, "elem" ~ elem, "lifetimePause" ~ lifetime_pause, "destroyFxBlocked" ~ destroy_fx_blocked, "destroySpawnBlocked" ~ destroy_spawn_blocked, "sizeScale" ~ size_scale, "dodge" ~ dodge, "doom" ~ doom, "mobility" ~ mobility, "stationaryCount" ~ stationary_count,
     );
     match &a.state {
         WorldActorState::Shockwave(s) => {
@@ -1534,11 +1534,22 @@ pub fn actor_load(a: &mut WorldActor, r: &ActorRecord, l: &mut Lx) {
     let Some(ob) = l.at("rest", |l| as_obj(&r.rest, l).cloned()) else { return };
     l.at("rest", |l| {
         plain_keys!(load a, ob, l;
-            "charge" ~ charge, "elem" ~ elem, "lifetimePause" ~ lifetime_pause, "sizeScale" ~ size_scale, "dodge" ~ dodge, "doom" ~ doom, "mobility" ~ mobility, "stationaryCount" ~ stationary_count,
+            "charge" ~ charge, "elem" ~ elem, "lifetimePause" ~ lifetime_pause, "destroyFxBlocked" ~ destroy_fx_blocked, "destroySpawnBlocked" ~ destroy_spawn_blocked, "sizeScale" ~ size_scale, "dodge" ~ dodge, "doom" ~ doom, "mobility" ~ mobility, "stationaryCount" ~ stationary_count,
         );
     });
-    let mut known: Vec<&str> =
-        vec!["charge", "elem", "lifetimePause", "sizeScale", "dodge", "doom", "mobility", "stationaryCount", "p"];
+    let mut known: Vec<&str> = vec![
+        "charge",
+        "elem",
+        "lifetimePause",
+        "destroyFxBlocked",
+        "destroySpawnBlocked",
+        "sizeScale",
+        "dodge",
+        "doom",
+        "mobility",
+        "stationaryCount",
+        "p",
+    ];
     match &mut a.state {
         WorldActorState::Shockwave(s) => {
             opt_load(&mut s.x, r.x, "x", l);
@@ -1794,6 +1805,8 @@ pub(crate) fn actor_make(r: &ActorRecord, l: &mut Lx) -> Option<WorldActor> {
         charge: None,
         elem: None,
         lifetime_pause: None,
+        destroy_fx_blocked: None,
+        destroy_spawn_blocked: None,
         size_scale: None,
         plat: None,
         dodge: None,

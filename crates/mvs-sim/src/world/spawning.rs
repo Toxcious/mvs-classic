@@ -608,6 +608,8 @@ pub(crate) fn new_world_actor(
         charge: None,
         elem: None,
         lifetime_pause: None,
+        destroy_fx_blocked: None,
+        destroy_spawn_blocked: None,
         size_scale: None,
         plat: None,
         dodge: None,

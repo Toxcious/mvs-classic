@@ -88,12 +88,15 @@ use crate::combat::elem::{instigator_charge, projectile_like};
 use crate::events::{Event, SoundKey};
 use crate::fighter::common::{actor_def, latent_frames, owner_team, peers, warn_text};
 use crate::fighter::match_side::SpawnRequest;
+use crate::fighter::moves::V2;
 use crate::fighter::traces::{TraceBody, body_info};
 use crate::fighter::{FighterId, cap_half, cap_radius, grounded, in_hitstun};
 use crate::math::max;
 use crate::name;
 use crate::names::Name;
-use crate::registry::entries::{ActorEntry, ActorHooks, DamageBox, ProjectileHooks, SizeHooks, WorldActorHooks};
+use crate::registry::entries::{
+    ActorEntry, ActorHooks, CarryHooks, DamageBox, ProjectileHooks, SizeHooks, WorldActorHooks,
+};
 use crate::registry::props::{flag, num, num_in, obj, text};
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
@@ -175,6 +178,9 @@ pub struct StevenShield {
     pub blast_at: crate::Clock,
     /// BlastBoxBoundsMin / Max, stored by the BeginPlay loop ([`blast_loop`]).
     pub blast_bounds: BlastBounds,
+    /// SetActorEnableCollision(false) (the carry hook: Taz's eat): every primitive off (the platform parts, BlockBox,
+    /// Hurtbox, the detection sphere).
+    pub no_collision: bool,
 }
 
 /// The StevenShield's place (its `x`, `y`).
@@ -438,11 +444,12 @@ fn destroy_shield(w: &mut World, id: ActorId) {
     }
 }
 
-/// ReceiveEndPlay, however the actor ended (its own destroys, _Up's dedup, Die With Instigator, the Lab reset): the
-/// parent's (SpawnedPlatformParent @483 -> SpawnedActorParent @15507; the pool's release @23788 the same): the 'Ak
-/// Death Location' sound (sfx_cha_steven_barrierthrow_end) and DeathVFX (none in the class data) at the actor unless
-/// DestroyVFXBlocked (written only by BPI_SetDestroyEffectsBlocked, which no caller makes on these classes: false);
-/// then the game state's platform lists. The outro (PS_StevenShield_Outro) is presentation. The parent's EndPlay
+/// ReceiveEndPlay, however the actor ended (its own destroys, _Up's dedup, Die With Instigator, the Lab reset, the end
+/// of Taz's eat): the parent's (SpawnedPlatformParent @483 -> SpawnedActorParent @15507; the pool's release @23788 the
+/// same): the 'Ak Death Location' sound (sfx_cha_steven_barrierthrow_end) and DeathVFX (none in the class data) at the
+/// actor unless DestroyVFXBlocked (BPI_SetDestroyEffectsBlocked: Taz's eat, Buff_C015HitProjectile @1214,
+/// `WorldActor::destroy_fx_blocked`); then the game state's platform lists. The outro (PS_StevenShield_Outro) is
+/// presentation. The parent's EndPlay
 /// begins with DestroyChildrenWithIgnore @15512 (its buff children: the World runs `end_actor_children` ahead of every
 /// World.actors end).
 fn shield_end(w: &mut World, id: ActorId) {
@@ -454,9 +461,10 @@ fn shield_end(w: &mut World, id: ActorId) {
     if cls == BARRIER && super::steven_of(w, owner).is_some() {
         super::steven_w(w, owner).barrier.pool.push(bounds);
     }
+    let blocked = crate::actors::world_actor::destroy_fx_blocked(w, id);
     let p = crate::actors::world_actor::actor_p(w, ActorRef::Actor(id));
-    let ev = text(p, "Ak Death Location").filter(|e| !e.is_empty()).map(str::to_owned);
-    let vfx = flag(p, "DeathVFX");
+    let ev = text(p, "Ak Death Location").filter(|e| !e.is_empty() && !blocked).map(str::to_owned);
+    let vfx = !blocked && flag(p, "DeathVFX");
     if let Some(ev) = ev {
         let ev = w.lit(&ev);
         sound(w, fighter, ev, x, y);
@@ -725,7 +733,12 @@ fn shield_box_on(w: &mut World, id: ActorId, pr: ProjectileId, _comp: Name, s: &
 fn shield_tick(w: &mut World, id: ActorId) {
     let Some(s) = st_mut(w, id) else { return };
     s.age += 1;
+    let off = s.no_collision;
     platform_step(w, id);
+    if off {
+        // a component's own SetCollisionEnabled does not turn on what the actor's collision holds off
+        parts_off(w, id);
+    }
     let Some(s) = st(w, id) else { return };
     if s.pending_death || crate::real(s.age) >= s.end_age {
         destroy_shield(w, id);
@@ -741,6 +754,9 @@ fn shield_tick(w: &mut World, id: ActorId) {
     if blast_timer_exit(doe, &mut s.blast_at, &s.blast_bounds, frames, s.x, s.y) {
         destroy_shield(w, id);
         return;
+    }
+    if off {
+        return; // no overlap begins or ends while the actor's collision is off
     }
     let sphere = actor_def(w, ActorRef::Fighter(owner), cls)
         .and_then(|d| num_in(&d.components, "FighterDetectionSphere", "SphereRadius"))
@@ -775,7 +791,7 @@ fn box_at(w: &mut World, id: ActorId, block: bool) -> Option<WorldSphere> {
     if w.actors.actors.get(id).is_none_or(|a| a.dead) {
         return None;
     }
-    let s = st_mut(w, id)?;
+    let s = st_mut(w, id).filter(|s| !s.no_collision)?;
     let h = if block { s.block } else { s.hurt }?;
     let (x, y) = (s.x, s.y);
     let c = if block { &mut s.block_box } else { &mut s.hurt_box };
@@ -851,6 +867,9 @@ fn spawn_up(w: &mut World, f: FighterId, r: &SpawnRequest) -> (WorldActorState, 
 /// with their collision on.
 fn shield_bodies(w: &World, id: ActorId, out: &mut Vec<TraceBody>) {
     let (Some(s), Some(a)) = (st(w, id), w.actors.actors.get(id)) else { return };
+    if s.no_collision {
+        return;
+    }
     let comps = actor_def(w, ActorRef::Fighter(a.owner), a.cls).map(|d| &d.components);
     for (comp, h) in [(name!("BlockBox"), s.block), (name!("Hurtbox"), s.hurt)] {
         let Some(h) = h else { continue };
@@ -930,6 +949,92 @@ fn shield_move_z(w: &mut World, id: ActorId, dz: Real) {
     place_shield(w, id);
 }
 
+/// Every platform part off (Collision, WallbounceCollision, WallBox): a fighter on Collision loses his floor.
+fn parts_off(w: &mut World, id: ActorId) {
+    if let Some(pl) = crate::world::spawned_platform::plat_mut(w, id) {
+        for part in &mut pl.parts {
+            part.on = false;
+        }
+    }
+}
+
+// ---- the calls a buff's graph makes on the shield (CarryHooks: Buff_C015HitProjectile's)
+
+fn carry_id(a: ActorRef) -> ActorId {
+    match a {
+        ActorRef::Actor(id) => id,
+        _ => unreachable!("a Steven_ShieldActor carry hook is called with its own actor"),
+    }
+}
+
+/// No movement component: it never moves of its own (the tunnel refuses it).
+fn carry_moving(_w: &World, _a: ActorRef) -> bool {
+    false
+}
+
+fn carry_at(w: &World, a: ActorRef) -> V2 {
+    st(w, carry_id(a)).map_or(V2 { x: 0.0, y: 0.0 }, |s| V2 { x: s.x, y: s.y })
+}
+
+/// K2_SetActorLocation(teleport) of the eat, and Rick's portal's K2_TeleportTo: the actor and its boxes, as a size
+/// change places them (`place_shield`).
+fn carry_place(w: &mut World, a: ActorRef, x: Real, y: Real) {
+    let id = carry_id(a);
+    if let Some(s) = st_mut(w, id) {
+        s.x = x;
+        s.y = y;
+    }
+    place_shield(w, id);
+}
+
+/// GetVelocity(): still.
+fn carry_velocity(_w: &World, _a: ActorRef) -> V2 {
+    V2 { x: 0.0, y: 0.0 }
+}
+
+/// StopMovementImmediately: no movement to stop.
+fn carry_set_velocity(_w: &mut World, _a: ActorRef, _vx: Real, _vy: Real) {}
+
+/// SetActorEnableCollision(false): every primitive off; the disable ends the actor's overlaps inside the call
+/// (SetActorEnableCollision 142809d50): the detection sphere's end overlap for each fighter in it
+/// (ReactivateCollisionForFighter: the WallBox no longer ignores him) and BlockBox's (no handler).
+// Not ported: a re-enable (no caller makes one on a shield: Garnet's stop and the bubble take no World.actors actor);
+// warned.
+fn carry_collision(w: &mut World, a: ActorRef, _buff: u32, on: bool) {
+    let id = carry_id(a);
+    if on {
+        crate::actors::world_actor::warn("Steven_ShieldActor: SetActorEnableCollision(true) not ported");
+        return;
+    }
+    let Some(s) = st_mut(w, id) else { return };
+    s.no_collision = true;
+    let near = std::mem::take(&mut s.near);
+    s.inside.clear();
+    parts_off(w, id);
+    for i in 0..peers(w).len() {
+        let f = peers(w)[i];
+        if near.contains(&w.fighter(f).id) {
+            set_wall_ignored(w, id, f, |_| false);
+        }
+    }
+}
+
+/// BPI_SetLifetimePaused: not called on the shield by any path the port reaches (the tunnel refuses an actor that does
+/// not move; Marvin's bubble tests no World.actors actor), so its MaxLifetime count (`end_age`) has no pause.
+fn carry_pause_life(_w: &mut World, _a: ActorRef, _buff: u32, _on: bool) {}
+
+const CARRY: CarryHooks = CarryHooks {
+    moving: carry_moving,
+    team: owner_team,
+    at: carry_at,
+    place: carry_place,
+    velocity: carry_velocity,
+    set_velocity: carry_set_velocity,
+    collision: carry_collision,
+    pause_life: carry_pause_life,
+    tick: None,
+};
+
 /// Steven_ShieldActor's kind: the owner's team, buffs, facing (_Up's yaw) and BPI_Steven behind the cast are read, any
 /// pawn (`foreign_owner`). Neither class overrides the parent's two platform calls.
 fn shield_hooks() -> WorldActorHooks {
@@ -997,6 +1102,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     let mut barrier =
         ActorEntry::new(ActorClass::World(WorldActorClass::StevenShieldActor), ActorHooks::World(shield_hooks()));
     barrier.foreign_owner = true;
+    barrier.carry = Some(CARRY);
     r.actors.enter("Steven_ShieldActor_C", barrier)?;
 
     let mut up = ActorEntry::new(
@@ -1004,6 +1110,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         ActorHooks::World(WorldActorHooks { spawn: Some(spawn_up), spawned: Some(spawned), ..shield_hooks() }),
     );
     up.foreign_owner = true;
+    up.carry = Some(CARRY);
     r.actors.enter("Steven_ShieldActor_Up_C", up)?;
 
     // the shield kind of `actors::shield_actor`, with its own step and bounce getter

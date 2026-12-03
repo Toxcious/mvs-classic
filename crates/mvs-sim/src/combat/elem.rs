@@ -1509,10 +1509,10 @@ pub fn hit_actor_rows(w: &mut World, src: FighterId, a: ActorRef, rows: Option<&
 /// BPI_SetDestroySpawnedActorBlocked(Blocked) of BPI_SpawnedActor on the actor (SpawnedActorParent's own: ubergraph
 /// @5202 DestroyVFXBlocked, @5222 DestroySpawnedActorBlocked; no class overrides them). Callers in the build:
 /// Buff_C015HitProjectile @1214 / @1251, GarnetElectricZone. A projectile and an item keep them (their EndPlay reads
-/// them: `world::spawning::destroy_projectile`, `world::items::destroy_item`).
-// Not ported: a World.actors actor given the call is refused with a warning. No caller makes it on one: Taz's eat
-// leaves a world actor's flags alone, GarnetElectricZone keeps its own (`chars::garnet::zone`), and the world
-// actors' ends that play the parent's death effects (HarleyJackInTheBox) read no flag.
+/// them: `world::spawning::destroy_projectile`, `world::items::destroy_item`), and so does a World.actors actor
+/// (`WorldActor::destroy_fx_blocked` / `destroy_spawn_blocked`: its kind's `end` reads the first where it plays the
+/// parent's death effects, HarleyJackInTheBox's and the Steven_ShieldActor classes'). GarnetElectricZone keeps its
+/// own (`chars::garnet::zone`). Another actor (a stage actor, a fighter) is refused with a warning.
 pub fn set_destroy_blocked(w: &mut World, a: ActorRef, effects: bool, blocked: bool) {
     match a {
         ActorRef::Projectile(id) => {
@@ -1531,7 +1531,15 @@ pub fn set_destroy_blocked(w: &mut World, a: ActorRef, effects: bool, blocked: b
                 it.destroy_spawn_blocked = blocked;
             }
         }
-        _ => crate::actors::world_actor::warn("BPI_SetDestroy*Blocked: not ported for a World.actors actor"),
+        ActorRef::Actor(id) => {
+            let Some(x) = w.actors.actors.get_mut(id) else { return };
+            if effects {
+                x.destroy_fx_blocked = Some(blocked);
+            } else {
+                x.destroy_spawn_blocked = Some(blocked);
+            }
+        }
+        _ => crate::actors::world_actor::warn("BPI_SetDestroy*Blocked: not ported for this actor"),
     }
 }
 

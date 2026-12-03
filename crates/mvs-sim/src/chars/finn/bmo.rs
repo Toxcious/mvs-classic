@@ -34,6 +34,14 @@
 //! its X is the pawn's forward, so sim x = facing x X; Y is the depth (dropped: not in the play plane); Z is sim y
 //! over the Instigator's actor location (`actor_y`). The follow is taken in the actor pass (behind the fighters'
 //! moves), as an attached child moves with its parent.
+//!
+//! Its Capsule (45 / 80, object type Pawn, HitBox Overlap) is its body (`pawn_body`): another team's hit box over it
+//! runs the hitter's pfgDoDamage on it. BMO is on Finn's team (SpawnedActorParent @11027-11258: the owner a
+//! BP_FighterCharacter -> SetTeamIndexOnSpawn(the owner's TeamIndex): the actor's owner's team in
+//! `actor_damage_and_launch`). It has no ReceiveAnyDamage (nor has SpawnedActorParent): a hit does nothing to it; the
+//! hitter gets its hit pause, the Hit's rows, HitNonPlayer and HitAnything (`melee_actor_test`). Taz's eat takes it
+//! (attack type 0, CanBePooled false: K2_DestroyActor at its end; Bmo_Chop_Buff stays, DieWithBuff binds the other
+//! way): its carry hooks.
 // Unverified: the pawn's local X taken as its facing in sim x.
 // Unverified: its two Delays are counted from the spawn frame in the actor's step (`latent_frames`).
 // Deviation: AdjustedVisibility's broadcast is taken by reading the Instigator's InvisibilityCount in the step (the
@@ -41,7 +49,7 @@
 // Deviation: DieWithFollower (OnExitedArena) is run from Bmo_Chop_Buff's ExitedArena signal (the buff is alive
 // whenever the BMO is past its 0.1 s check); the BMO's own blast-box timer ends it too.
 // Not ported: the custom depth stencil (drawing), its Comp_Pawn_PassiveBuffManager (Fireproof / Iceproof on itself:
-// nothing in the port hits the BMO), its capsule's Pawn collision. KeepOnCamera? true: `on_camera`.
+// it matters only if a fire or ice row of a hit on BMO did something to it). KeepOnCamera? true: `on_camera`.
 
 use super::state::finn_mut;
 use crate::Real;
@@ -49,18 +57,21 @@ use crate::State;
 use crate::actors::world_actor::{WorldActorState, actor_p};
 use crate::actors::{ActorClass, ActorId, ActorRef, WorldActor, WorldActorClass};
 use crate::combat::BuffClass;
+use crate::combat::boxes::ExtraHurt;
 use crate::combat::buffs::{BuffRef, buff_of, end_buff};
 use crate::events::NotifyRef;
 use crate::fighter::anim::visibility::invisibility_count;
-use crate::fighter::common::{actor_data, latent_frames};
+use crate::fighter::common::{actor_class_def, actor_data, latent_frames, owner_team};
 use crate::fighter::match_side::post_vo;
+use crate::fighter::moves::V2;
 use crate::fighter::{FighterId, actor_y, cap_half, capsule_half, facing};
+use crate::math::max;
 use crate::name;
 use crate::names::Name;
 use crate::registry::entries::{
-    ActorEntry, ActorHooks, BuffEntry, BuffHooks, Condition, NotifyHandler, SizeHooks, WorldActorHooks,
+    ActorEntry, ActorHooks, BuffEntry, BuffHooks, CarryHooks, Condition, NotifyHandler, SizeHooks, WorldActorHooks,
 };
-use crate::registry::props::flag;
+use crate::registry::props::{flag, num, obj};
 use crate::registry::signals::{BuffSignal, BuffSignalArg, OwnerSignal};
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
@@ -112,6 +123,8 @@ pub struct BmoActor {
     pub age: i32,
     pub blast_at: Real,
     pub blast_bounds: BlastBounds,
+    /// SetActorEnableCollision(false) (the carry hook: Taz's eat): its Capsule off.
+    pub no_collision: bool,
 }
 
 impl Default for BmoActor {
@@ -137,6 +150,7 @@ impl Default for BmoActor {
             age: 0,
             blast_at: 0.1,
             blast_bounds: new_blast_bounds(),
+            no_collision: false,
         }
     }
 }
@@ -314,6 +328,86 @@ fn bmo_end(w: &mut World, id: ActorId) {
     }
 }
 
+/// Its Capsule (Pawn) where a fighter's hit shape meets it: the class data's radius and half height at the root's
+/// scale, at its place; none with its collision off.
+fn pawn_body(w: &World, id: ActorId) -> Option<ExtraHurt> {
+    let a = w.actors.actors.get(id).filter(|a| !a.dead)?;
+    let s = bmo_of(w, id).filter(|s| !s.no_collision)?;
+    let g = a.size_scale.unwrap_or(1.0);
+    let c = actor_class_def(w, a.owner, a.cls).and_then(|d| obj(&d.components, "Capsule"));
+    let r = c.and_then(|c| num(c, "CapsuleRadius")).unwrap_or(0.0) * g;
+    let hh = c.and_then(|c| num(c, "CapsuleHalfHeight")).unwrap_or(0.0) * g;
+    let h = max(hh - r, 0.0);
+    Some(ExtraHurt { x: s.x, y0: s.y - h, y1: s.y + h, r })
+}
+
+// ---- the calls a buff's graph makes on BMO (CarryHooks: Buff_C015HitProjectile's, Comp_Pawn_Portal's)
+
+fn carry_id(a: ActorRef) -> ActorId {
+    match a {
+        ActorRef::Actor(id) => id,
+        _ => unreachable!("a BMO_FallowActor carry hook is called with its own actor"),
+    }
+}
+
+/// Its ProjectileMovement is held still by the attachment: it never moves of its own (the tunnel refuses it).
+fn carry_moving(_w: &World, _a: ActorRef) -> bool {
+    false
+}
+
+fn carry_at(w: &World, a: ActorRef) -> V2 {
+    bmo_of(w, carry_id(a)).map_or(V2 { x: 0.0, y: 0.0 }, |s| V2 { x: s.x, y: s.y })
+}
+
+/// K2_SetActorLocation(teleport) of the eat on an attached root: its relative location to Finn changes and the
+/// attachment keeps carrying it (`follow` keeps the new offset). The relative X is along Finn's facing, as `follow`
+/// reads it.
+// Deviation: PortalParent TeleportActor stops at an attached actor (@7601-7741), and BMO is always attached; the port's
+// portal reads no attach parent of a spawned actor, so its call (BMO's collision on) is refused here, as Jerry's is
+// (`chars/tom_and_jerry/jerry.rs` carry_place). The portal's boxes meet no body of BMO's (it has no `bodies`).
+fn carry_place(w: &mut World, a: ActorRef, x: Real, y: Real) {
+    let id = carry_id(a);
+    let Some(f) = w.actors.actors.get(id).map(|a| a.owner) else { return };
+    let (ox, oy, fc) = (w.fighter(f).body.x, actor_y(w, f), facing(w, f));
+    let Some(s) = bmo_mut(w, id).filter(|s| s.no_collision) else { return };
+    s.rel_x = (x - ox) * fc;
+    s.rel_z = y - oy;
+    s.x = x;
+    s.y = y;
+}
+
+/// GetVelocity(): the attachment holds it still in its parent's frame.
+// Deviation: 0, where the build's is its parent's move; Rick's portal alone reads it, and the build's portal has
+// stopped at an attached actor before that (`carry_place`).
+fn carry_velocity(_w: &World, _a: ActorRef) -> V2 {
+    V2 { x: 0.0, y: 0.0 }
+}
+
+/// StopMovementImmediately: its ProjectileMovement holds no velocity of its own.
+fn carry_set_velocity(_w: &mut World, _a: ActorRef, _vx: Real, _vy: Real) {}
+
+/// SetActorEnableCollision: its Capsule (the one primitive with collision).
+fn carry_collision(w: &mut World, a: ActorRef, _buff: u32, on: bool) {
+    if let Some(s) = bmo_mut(w, carry_id(a)) {
+        s.no_collision = !on;
+    }
+}
+
+/// MaxLifetime 0 (not saved by the class: SpawnedActorParent's default): no MaxLifetimeTimer to pause.
+fn carry_pause_life(_w: &mut World, _a: ActorRef, _buff: u32, _on: bool) {}
+
+const CARRY: CarryHooks = CarryHooks {
+    moving: carry_moving,
+    team: owner_team,
+    at: carry_at,
+    place: carry_place,
+    velocity: carry_velocity,
+    set_velocity: carry_set_velocity,
+    collision: carry_collision,
+    pause_life: carry_pause_life,
+    tick: None,
+};
+
 /// The owner's live BMOs, in their spawn order.
 fn live_bmos(w: &World, f: FighterId) -> Vec<ActorId> {
     w.fighter(f)
@@ -395,10 +489,16 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         step: Some(bmo_step),
         owner_signal: Some(bmo_owner_signal),
         end: Some(bmo_end),
+        pawn_body: Some(pawn_body),
         ..WorldActorHooks::default()
     };
-    r.actors
-        .enter(BMO, ActorEntry::new(ActorClass::World(WorldActorClass::BMOFallowActor), ActorHooks::World(hooks)))?;
+    r.actors.enter(
+        BMO,
+        ActorEntry {
+            carry: Some(CARRY),
+            ..ActorEntry::new(ActorClass::World(WorldActorClass::BMOFallowActor), ActorHooks::World(hooks))
+        },
+    )?;
     r.buffs.enter(
         BMO_CHOP,
         BuffEntry::new(

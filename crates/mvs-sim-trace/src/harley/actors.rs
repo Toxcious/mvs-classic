@@ -16,7 +16,8 @@ macro_rules! jack_keys {
             "blastAt" = blast_at, "blastBounds" = blast_bounds, "blastR" = blast_r, "detectR" = detect_r,
             "detectY" = detect_y, "ended" = ended, "explodeAge" = explode_age, "exploded" = exploded,
             "facing" = facing, "grounded" = grounded, "hit" = hit, "hitSet" = hit_set, "inside" = inside,
-            "once" = once, "over" = over, "resetAge" = reset_age, "resetFor" = reset_for, "scanAt" = scan_at,
+            "noCollision" ~ no_collision, "once" = once, "over" = over, "resetAge" = reset_age, "resetFor" = reset_for,
+            "scanAt" = scan_at,
         )
     };
 }

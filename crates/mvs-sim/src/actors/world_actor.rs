@@ -26,6 +26,11 @@ pub struct WorldActor {
     pub charge: Option<ChargeVals>,
     pub elem: Option<ElemState>,
     pub lifetime_pause: Option<LifetimePause>,
+    /// SpawnedActorParent's DestroyVFXBlocked and DestroySpawnedActorBlocked (BPI_SetDestroyEffectsBlocked /
+    /// BPI_SetDestroySpawnedActorBlocked, `combat::elem::set_destroy_blocked`), `None` while no call wrote them
+    /// (false). A kind's `end` that plays the parent's death effects reads the first.
+    pub destroy_fx_blocked: Option<bool>,
+    pub destroy_spawn_blocked: Option<bool>,
     /// The root's scale (`SimActor.sizeScale`), `None` at 1.
     pub size_scale: Option<Real>,
     /// A SpawnedPlatformParent child's parent part (`PlatformActor.plat`, its parts the actor's `solids`).
@@ -223,6 +228,12 @@ pub enum WorldActorState {
     BouncePad(crate::items::bounce_pad::BouncePad),
     /// ItemHelper_Nepter_C.
     Nepter(crate::items::nepter::Nepter),
+}
+
+/// DestroyVFXBlocked of a World.actors actor (`WorldActor::destroy_fx_blocked`): SpawnedActorParent's EndPlay skips
+/// DeathVFX and 'Ak Death Location' while it holds.
+pub fn destroy_fx_blocked(w: &crate::world::World, id: super::ActorId) -> bool {
+    w.actors.actors.get(id).is_some_and(|a| a.destroy_fx_blocked == Some(true))
 }
 
 /// `s.dead = true` on one of a fighter's `spawnedActors`: the

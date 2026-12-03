@@ -14,7 +14,7 @@ macro_rules! bmo_keys {
             "checkLeft" = check_left, "crouchHeight" = crouch_height, "facingLeft" = facing_left,
             "followX" = follow_x, "followZ" = follow_z, "isCrouching" = is_crouching, "meshVisible" = mesh_visible,
             "onCamera" = on_camera, "relX" = rel_x, "relZ" = rel_z, "visible" = visible, "voLeft" = vo_left,
-            "wallSliding" = wall_sliding,
+            "noCollision" ~ no_collision, "wallSliding" = wall_sliding,
         )
     };
 }

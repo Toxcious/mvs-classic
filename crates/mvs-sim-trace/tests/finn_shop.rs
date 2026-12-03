@@ -3,13 +3,19 @@
 //! oracle's source, not an oracle probe: the matches never buy at the shop. The purchase itself (the
 //! wallet's FinnTreasureBuff) waits on coins.rs's `wallet_stacks`.
 
+use mvs_anim::montage::PROXY_NONE;
 use mvs_sim::InputState;
-use mvs_sim::actors::ActorRef;
+use mvs_sim::actors::world_actor::WorldActorState;
+use mvs_sim::actors::{ActorId, ActorRef};
+use mvs_sim::chars::finn::bmo::BmoActor;
 use mvs_sim::chars::finn::finn_of;
 use mvs_sim::combat::buffs::{buff_of, buff_signal, end_buff, spawn_buff};
+use mvs_sim::combat::elem::ElemExt;
 use mvs_sim::fighter::FighterId;
+use mvs_sim::fighter::anim::montages::start_montage;
 use mvs_sim::name;
 use mvs_sim::registry::signals::{BuffSignal, BuffSignalArg};
+use mvs_sim::setup::{MatchPlayer, MatchSetup};
 use mvs_sim_trace::harness::{self, Harness};
 
 /// An early frame of finn-finn: Finn is fighter 0, the other Finn fighter 1.
@@ -117,4 +123,130 @@ fn bmo_follows_finn_and_ends_with_its_buff() {
     tick(&mut h, 1);
     assert!(h.w.actors.actors.get(id).is_none_or(|a| a.dead), "DieWithBuff");
     assert_eq!(finn_of(&h.w, f).and_then(|s| s.bmo), None);
+}
+
+// ---- BMO's body and Taz's chomp on it (fresh Worlds)
+
+/// Finn and `other` (character, team), landed: Finn at x = -800 facing +x with BMO bought and bound, `other` at 200.
+fn with_bmo(other: (&str, u8)) -> Option<(Harness, ActorId)> {
+    let p = |c: &str, t| MatchPlayer { character: Some(c.to_owned()), team: Some(t), ..MatchPlayer::default() };
+    let players = vec![p("finn", 0), p(other.0, other.1), p("shaggy", 2)];
+    let mut h = harness::fresh(&MatchSetup { players, ..MatchSetup::default() }, 1)?;
+    tick(&mut h, 40);
+    for (n, x) in [(0, -800.0), (1, 200.0), (2, 900.0)] {
+        let f = h.fighter(n);
+        let b = &mut h.w.fighter_mut(f).body;
+        (b.x, b.prev_x) = (x, x);
+    }
+    let f = h.fighter(0);
+    h.w.fighter_mut(f).body.facing_dir = 1.0;
+    tick(&mut h, 2);
+    spawn_buff(&mut h.w, f, name!("Bmo_Chop_Buff_C"), 0.0, Some(1), Some(f), true, Some(f));
+    let Some(ActorRef::Actor(id)) = finn_of(&h.w, f).and_then(|s| s.bmo) else { panic!("the BMO is Finn's") };
+    tick(&mut h, 10);
+    Some((h, id))
+}
+
+fn bmo(h: &Harness, id: ActorId) -> &BmoActor {
+    match &h.w.actors.actors.get(id).expect("the BMO").state {
+        WorldActorState::BmoActor(s) => s,
+        _ => panic!("not a BMO"),
+    }
+}
+
+/// BMO held `dx` in front of Finn at his height (its relative X along his facing; the build's follow offsets are behind
+/// him and lower).
+fn hold_bmo(h: &mut Harness, id: ActorId, dx: mvs_sim::Real) {
+    if let WorldActorState::BmoActor(s) = &mut h.w.actors.actors.get_mut(id).expect("the BMO").state {
+        (s.follow_x, s.rel_x, s.follow_z, s.rel_z) = (dx, dx, 0.0, 0.0);
+    }
+}
+
+/// An attacker's jab whose box overlaps BMO and not Finn: another team's gives the attacker his hit pause and leaves
+/// BMO as it was; Finn's team mate's passes it. Finn stands 600 off BMO.
+fn jab_on_bmo(team: u8) -> Option<(bool, bool)> {
+    let (mut h, id) = with_bmo(("shaggy", team))?;
+    let (finn, att) = (h.fighter(0), h.fighter(1));
+    hold_bmo(&mut h, id, 600.0);
+    tick(&mut h, 1);
+    let x = bmo(&h, id).x - 180.0;
+    let b = &mut h.w.fighter_mut(att).body;
+    (b.x, b.prev_x, b.facing_dir) = (x, x, 1.0);
+    tick(&mut h, 1);
+    let damage = h.w.fighter(finn).stats.damage;
+    let m = h.w.lit("Shaggy_NeutralAttack1_Montage");
+    start_montage(&mut h.w, att, m, &PROXY_NONE, None);
+    let mut paused = false;
+    for _ in 0..30 {
+        tick(&mut h, 1);
+        paused |= h.w.fighter(att).hit.hitpause > 0.0;
+    }
+    assert_eq!(h.w.fighter(finn).stats.damage, damage, "the jab met Finn");
+    let live = h.w.actors.actors.get(id).is_some_and(|a| !a.dead);
+    Some((paused, live))
+}
+
+#[test]
+fn an_enemy_jab_on_bmo_gives_its_hit_pause_and_leaves_it() {
+    let Some((paused, live)) = jab_on_bmo(1) else { return };
+    assert!(paused && live, "hit pause {paused}, BMO there {live}");
+}
+
+#[test]
+fn a_team_mates_jab_passes_bmo() {
+    let Some((paused, live)) = jab_on_bmo(0) else { return };
+    assert!(!paused && live, "hit pause {paused}, BMO there {live}");
+}
+
+/// Taz's chomp montage 150 in front of BMO: a Hitframe of it meets BMO's capsule and gives it the eat buff.
+#[test]
+fn tazs_chomp_meets_bmo() {
+    let Some((mut h, id)) = with_bmo(("taz", 1)) else { return };
+    let taz = h.fighter(1);
+    hold_bmo(&mut h, id, 600.0);
+    tick(&mut h, 1);
+    let x = bmo(&h, id).x + 150.0;
+    let b = &mut h.w.fighter_mut(taz).body;
+    (b.x, b.prev_x, b.facing_dir) = (x, x, -1.0);
+    let m = h.w.lit("C015_Eat_Ground_Montage2");
+    start_montage(&mut h.w, taz, m, &PROXY_NONE, None);
+    let eaten = (0..70).any(|_| {
+        tick(&mut h, 1);
+        h.w.actors.actors.get(id).and_then(|a| a.elem.as_ref()).is_some_and(|e| {
+            e.buffs.iter().any(|b| matches!(b.ext, ElemExt::C015HitProjectile(x) if x.act == Some(true)))
+        })
+    });
+    assert!(eaten);
+}
+
+/// Taz's eat on BMO: it shrinks toward Taz, Finn's follow does not take it back, it is gone at the timeline's end and
+/// Finn keeps Bmo_Chop_Buff.
+#[test]
+fn tazs_eat_takes_bmo_and_finn_keeps_the_buff() {
+    let Some((mut h, id)) = with_bmo(("taz", 1)) else { return };
+    let (finn, taz) = (h.fighter(0), h.fighter(1));
+    hold_bmo(&mut h, id, 600.0);
+    tick(&mut h, 1);
+    let x = bmo(&h, id).x + 150.0;
+    let b = &mut h.w.fighter_mut(taz).body;
+    (b.x, b.prev_x, b.facing_dir) = (x, x, -1.0);
+    tick(&mut h, 1);
+    let cls = h.w.lit("Buff_C015HitProjectile_C");
+    mvs_sim::combat::elem::spawn_actor_buff(&mut h.w, ActorRef::Actor(id), cls, 0, 0.0, true, Some(taz));
+    assert!(bmo(&h, id).no_collision);
+    let mut d = (bmo(&h, id).x - h.w.fighter(taz).body.x).abs();
+    let mut gone = None;
+    for n in 1..=20 {
+        tick(&mut h, 1);
+        if h.w.actors.actors.get(id).is_none_or(|a| a.dead) {
+            gone = Some(n);
+            break;
+        }
+        let dn = (bmo(&h, id).x - h.w.fighter(taz).body.x).abs();
+        assert!(dn < d, "tick {n}: {dn} from Taz after {d}");
+        d = dn;
+    }
+    assert!(gone.is_some_and(|n| (10..=13).contains(&n)), "{gone:?}");
+    assert_eq!(finn_of(&h.w, finn).and_then(|s| s.bmo), None);
+    assert!(buff_of(&h.w, finn, name!("Bmo_Chop_Buff_C")).is_some(), "Bmo_Chop_Buff stays");
 }
