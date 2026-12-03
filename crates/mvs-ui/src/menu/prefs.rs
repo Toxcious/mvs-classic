@@ -304,7 +304,8 @@ pub fn set_input_buffer_cap(s: &mut InputSettings, v: f64, player: usize) {
 }
 
 /// Set-Input-AllDefaults(Legacy, Player Index), in the build's order (the buffer cap's 10000 stored as its clamp,
-/// 31). Not reset: ignoreRightStickDiagonals. (LockMouseToViewport for player 0: not kept.)
+/// 31). Not reset: ignoreRightStickDiagonals. LockMouseToViewport goes to the port's default, off (the build sets it
+/// on for player 0).
 pub fn set_input_all_defaults(s: &mut InputSettings, legacy: bool, player: usize) {
     let Some(p) = s.players.get_mut(player) else { return };
     *p = InputPlayerSettings {

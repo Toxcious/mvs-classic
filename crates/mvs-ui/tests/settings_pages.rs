@@ -4,18 +4,19 @@
 
 use std::sync::Arc;
 
-use mvs_settings::Settings;
+use mvs_settings::{Settings, WindowMode};
 use mvs_ui::Bundle;
 use mvs_ui::bindings::Bindings;
 use mvs_ui::element::ElementList;
 use mvs_ui::menu::controller::{Controller, MenuRun};
 use mvs_ui::menu::input::{MenuInput, MenuPad, Pointer};
+use mvs_ui::menu::prefs::{DisplayInfo, WindowInfo};
 use mvs_ui::menu::widgets::controls::buttons::ToggleSwitch;
 use mvs_ui::menu::widgets::controls::input_binding::{InputBinding, InputBindingSet};
 use mvs_ui::menu::widgets::preferences_graphics::PreferencesGraphics;
 use mvs_ui::menu::widgets::preferences_interface::PreferencesInterface;
 use mvs_ui::menu::widgets::section_bar::SectionBar;
-use mvs_ui::menu::{MenuScreen, MenuView, NoSound};
+use mvs_ui::menu::{MenuScreen, MenuSink, MenuView};
 use mvs_ui::slate::{Vis, Widget, WidgetId};
 use mvs_ui::text::{Fonts, GameText};
 
@@ -25,8 +26,29 @@ struct Env {
     fonts: Fonts,
     prefs: Settings,
     bindings: Bindings,
-    sink: NoSound,
+    sink: Sink,
     pointer: Pointer,
+}
+
+/// No sound; with a window mode, one display and the window on it in that mode (the Graphics page's window rows).
+#[derive(Default)]
+struct Sink(Option<WindowMode>);
+
+impl MenuSink for Sink {
+    fn post(&mut self, _event: &str) {}
+    fn has_event(&self, _event: &str) -> bool {
+        true
+    }
+    fn set_rtpc(&mut self, _name: &str, _value: f64, _interp_ms: f64) {}
+    fn set_switch(&mut self, _group: &str, _value: &str) {}
+    fn set_state(&mut self, _group: &str, _value: &str) {}
+    fn displays(&self) -> Vec<DisplayInfo> {
+        let d = DisplayInfo { name: "DISPLAY1".into(), size: [1920, 1080], refresh_hz: 60.0, primary: true };
+        self.0.map(|_| d).into_iter().collect()
+    }
+    fn window(&self) -> WindowInfo {
+        WindowInfo { mode: self.0.unwrap_or(WindowMode::Windowed), size: [1280, 720], display: 0 }
+    }
 }
 
 fn env() -> Option<Env> {
@@ -50,7 +72,7 @@ fn env() -> Option<Env> {
         fonts,
         prefs: Settings::default(),
         bindings: Bindings::default(),
-        sink: NoSound,
+        sink: Sink::default(),
         pointer: Pointer::default(),
     })
 }
@@ -90,6 +112,12 @@ fn the_panel_builds_its_graphics_page_and_writes_the_picks() {
     assert_eq!(s.view.tree().widget(vs).vis, Vis::Collapsed);
     let wm = s.view.tree().find_in(g, "DropdownWindowMode");
     assert_eq!(s.view.tree().widget(wm).vis, Vis::Collapsed);
+    // Constrain Mouse Cursor to Viewport: off, shown only in windowed fullscreen (none here), its switch writes it
+    let lock = s.view.tree().find_in(g, "UI_ToggleLockMouseToViewport");
+    assert_eq!(s.view.tree().widget(lock).vis, Vis::Collapsed);
+    assert!(!s.with_cx(&mut e.run(), |cx| cx.visit::<ToggleSwitch, _>(lock, |t, _| t.is_on)).unwrap());
+    s.with_cx(&mut e.run(), |cx| click_toggle(cx, lock));
+    assert!(e.prefs.input.players[0].lock_mouse_to_viewport);
     // the frame rate row is added under the display row
     assert!(
         s.view.tree().widget(s.view.tree().widget(wm).parent.unwrap()).children.iter().any(|&c| s
@@ -134,6 +162,30 @@ fn the_panel_builds_its_graphics_page_and_writes_the_picks() {
     });
     let weather = s.view.tree().find_in(g, "UI_ToggleWeatherEffects");
     assert!(!s.with_cx(&mut e.run(), |cx| cx.visit::<ToggleSwitch, _>(weather, |t, _| t.is_on)).unwrap());
+}
+
+#[test]
+fn the_mouse_lock_row_shows_in_windowed_fullscreen_only() {
+    let Some(mut e) = env() else { return };
+    e.sink = Sink(Some(WindowMode::WindowedFullscreen));
+    let mut s = e.screen();
+    let g = s.with_cx(&mut e.run(), |cx| {
+        let w = MenuView::create(cx, "UI_PreferencesGraphicsRework");
+        MenuView::add_to_viewport(cx, w, 0);
+        w
+    });
+    let lock = s.view.tree().find_in(g, "UI_ToggleLockMouseToViewport");
+    assert_eq!(s.view.tree().widget(lock).vis, Vis::Visible);
+    // a pick of Windowed hides it, of Windowed Fullscreen shows it again
+    let pick = |s: &mut MenuScreen, e: &mut Env, id: &str| {
+        s.with_cx(&mut e.run(), |cx| {
+            cx.visit::<PreferencesGraphics, _>(g, |p, cx| p.handle(cx, 1, &(0_i32, id.to_string())))
+        })
+    };
+    pick(&mut s, &mut e, "windowed");
+    assert_eq!(s.view.tree().widget(lock).vis, Vis::Collapsed);
+    pick(&mut s, &mut e, "windowedFullscreen");
+    assert_eq!(s.view.tree().widget(lock).vis, Vis::Visible);
 }
 
 #[test]

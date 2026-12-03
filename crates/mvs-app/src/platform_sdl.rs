@@ -86,6 +86,8 @@ pub struct Window {
     windowed: [u32; 2],
     /// The OS pointer's last point in the client area (kept when it leaves): a motion there again is no motion.
     mouse_at: Option<(f32, f32)>,
+    /// SDL holds the pointer in the window (`confine_cursor`).
+    grabbed: bool,
 }
 
 /// The keyboard as the window keeps it between `take_menu_keys` calls (as `platform.rs`'s).
@@ -252,6 +254,17 @@ impl Window {
         self.flags().0 & SDL_WINDOW_MINIMIZED.0 != 0
     }
 
+    /// Constrain Mouse Cursor to Viewport, as `platform.rs`'s: SDL's mouse grab while `on` and borderless (SDL
+    /// lets the pointer go itself while the window has no focus).
+    pub fn confine_cursor(&mut self, on: bool) {
+        let want = on && self.mode == WindowMode::WindowedFullscreen && !BACKGROUND.load(Ordering::Relaxed);
+        if want != self.grabbed {
+            // SAFETY: the window's own pointer.
+            unsafe { SDL_SetWindowMouseGrab(self.win, want) };
+            self.grabbed = want;
+        }
+    }
+
     fn flags(&self) -> SDL_WindowFlags {
         // SAFETY: the window's own pointer.
         unsafe { SDL_GetWindowFlags(self.win) }
@@ -345,6 +358,7 @@ impl Window {
                 },
                 windowed: [1, 1],
                 mouse_at: None,
+                grabbed: false,
             };
             window.size = window.client_size();
             window.windowed = window.size;

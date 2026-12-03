@@ -27,16 +27,19 @@ use crate::slate::{Margin, Vis, WidgetId};
 use mvs_settings::WindowMode;
 
 /// The rows that are not shown (GRAPHICS_UNUSED).
-const UNUSED: [&str; 8] = [
+const UNUSED: [&str; 7] = [
     "UI_ToggleVerticalSync",
     "UI_ToggleOneFrameThreadLag",
     "DropdownQualityPresets",
     "DropdownMaterialQuality",
     "DropdownVisualFXQuality",
     "DropdownShadowQuality",
-    "UI_ToggleLockMouseToViewport",
     "AutodetectGraphicsSettingsButton",
 ];
+/// Constrain Mouse Cursor to Viewport.
+// Deviation: shown in windowed fullscreen only, and the lock holds there only (the port's own choice); the build
+// shows the row on PC in every mode (U@12482) and locks in every mode.
+const LOCK_ROW: &str = "UI_ToggleLockMouseToViewport";
 /// The window's rows: collapsed where the program has no window to give.
 const DISPLAY_ROWS: [&str; 3] = ["DropdownWindowMode", "DropDownResolution", "DropdownDisplayMonitor"];
 /// The headers by section, top to bottom, each with its rows.
@@ -101,6 +104,7 @@ const H_FPS: u32 = 8;
 const H_FRAME_RATE: u32 = 9;
 const H_SCROLL: u32 = 10;
 const H_WEATHER: u32 = 11;
+const H_LOCK: u32 = 12;
 
 /// A drop menu item (a UI_ButtonParams: label and id).
 fn item(label: &str, id: &str) -> Value {
@@ -139,6 +143,12 @@ impl PreferencesGraphics {
     fn toggle<R>(cx: &mut Cx<'_>, name: &str, f: impl FnOnce(&mut ToggleSwitch, &mut Cx<'_>) -> R) -> Option<R> {
         let w = find(cx, name);
         cx.visit::<ToggleSwitch, _>(w, f)
+    }
+
+    /// The lock row shows in windowed fullscreen only.
+    fn show_lock_row(cx: &mut Cx<'_>, mode: WindowMode) {
+        let w = find(cx, LOCK_ROW);
+        wd(cx, w).vis = if mode == WindowMode::WindowedFullscreen { Vis::Visible } else { Vis::Collapsed };
     }
 
     fn set_items(cx: &mut Cx<'_>, name: &str, items: Vec<Value>) {
@@ -234,6 +244,7 @@ impl PreferencesGraphics {
             let r = find(cx, "DropDownResolution");
             wd(cx, r).vis = Vis::Collapsed;
         }
+        Self::show_lock_row(cx, w.mode);
     }
 
     /// B @12690: each display's name, " (Primary)" after the primary's, id its index.
@@ -381,6 +392,9 @@ impl PreferencesGraphics {
         // @11866 Character Occlusion shows the inverse of the preference; @12297 ui-showFPS
         Self::toggle(cx, "UI_ToggleCharacterOcclusion", |t, cx| t.set_on(cx, !g.skip_character_occlusion_sorting));
         Self::toggle(cx, "UI_ToggleFramerate", |t, cx| t.set_on(cx, g.show_fps));
+        // @12206 Get-Input-LockMouseToViewport (player 0's)
+        let lock = cx.prefs.input.players[0].lock_mouse_to_viewport;
+        Self::toggle(cx, LOCK_ROW, |t, cx| t.set_on(cx, lock));
         if let Some(w) = self.weather {
             let on = cx.prefs.weather.effects;
             cx.visit::<ToggleSwitch, _>(w, |t, cx| t.set_on(cx, on));
@@ -412,6 +426,7 @@ impl PreferencesGraphics {
         } else {
             wd(cx, row).vis = Vis::Collapsed;
         }
+        Self::show_lock_row(cx, mode);
         self.changed(cx);
     }
 
@@ -456,7 +471,7 @@ impl PreferencesGraphics {
 impl Controller for PreferencesGraphics {
     fn on_initialized(&mut self, cx: &mut Cx<'_>) {
         let display = !cx.sink.displays().is_empty();
-        for n in UNUSED {
+        for n in UNUSED.into_iter().chain([LOCK_ROW]) {
             let w = find(cx, n);
             wd(cx, w).vis = Vis::Collapsed;
         }
@@ -511,6 +526,7 @@ impl Controller for PreferencesGraphics {
             t.on_toggle_changed.add(Handler { owner: me, id: H_OCCLUSION })
         });
         Self::toggle(cx, "UI_ToggleFramerate", |t, _| t.on_toggle_changed.add(Handler { owner: me, id: H_FPS }));
+        Self::toggle(cx, LOCK_ROW, |t, _| t.on_toggle_changed.add(Handler { owner: me, id: H_LOCK }));
     }
 
     fn construct(&mut self, cx: &mut Cx<'_>) {
@@ -555,6 +571,12 @@ impl Controller for PreferencesGraphics {
             (H_FPS, _) => {
                 let Some(&on) = arg.downcast_ref::<bool>() else { return };
                 cx.prefs.graphics.show_fps = on;
+                self.changed(cx);
+            }
+            // U@36376: Set-Input-LockMouseToViewport (the app applies it; the build broadcasts only when it goes off)
+            (H_LOCK, _) => {
+                let Some(&on) = arg.downcast_ref::<bool>() else { return };
+                cx.prefs.input.players[0].lock_mouse_to_viewport = on;
                 self.changed(cx);
             }
             (H_WEATHER, _) => {

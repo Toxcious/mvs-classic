@@ -12,7 +12,7 @@ use crate::{any, section, take};
 pub const LOCAL_PLAYERS: usize = 4;
 
 /// Struct_Preferences_Input's entry of one local player (a SizeToFit Array_Set per field in the build). Not kept:
-/// controlGuid (analytics only) and lockMouseToViewport (its Graphics row is not shown).
+/// controlGuid (analytics only).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct InputPlayerSettings {
     pub vibration: bool,
@@ -34,6 +34,8 @@ pub struct InputPlayerSettings {
     pub input_buffer_cap: i32,
     pub input_buffer_hold: bool,
     pub ignore_right_stick_diagonals: bool,
+    /// lockMouseToViewport, the Graphics page's Constrain Mouse Cursor to Viewport: read for player 0 only.
+    pub lock_mouse_to_viewport: bool,
 }
 
 impl Default for InputPlayerSettings {
@@ -54,6 +56,9 @@ impl Default for InputPlayerSettings {
             input_buffer_cap: 10000,
             input_buffer_hold: false,
             ignore_right_stick_diagonals: false,
+            // Deviation: off; the build's default is on (and Set-Input-AllDefaults sets it on for player 0). The
+            // port leaves the pointer free unless the player asks.
+            lock_mouse_to_viewport: false,
         }
     }
 }
@@ -103,6 +108,7 @@ pub(crate) fn input_from(root: &Map<String, Value>, empty: &Map<String, Value>) 
             input_buffer_cap: take(p, "input_buffer_cap", d.input_buffer_cap, |v| *v >= 0),
             input_buffer_hold: take(p, "input_buffer_hold", d.input_buffer_hold, any),
             ignore_right_stick_diagonals: take(p, "ignore_right_stick_diagonals", d.ignore_right_stick_diagonals, any),
+            lock_mouse_to_viewport: take(p, "lock_mouse_to_viewport", d.lock_mouse_to_viewport, any),
         }
     });
     // (a name of a player 0..3 and a list of strings each; anything else is dropped)

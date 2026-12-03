@@ -108,6 +108,8 @@ pub struct Window {
     windowed: [u32; 2],
     /// The OS pointer's last point in the client area (kept when it leaves): a WM_MOUSEMOVE there again is no motion.
     mouse_at: Option<(f32, f32)>,
+    /// The pointer is held to the client area (`confine_cursor`).
+    clipped: bool,
 }
 
 /// The keyboards as the window keeps them between `take_menu_keys` calls; each key by its keyboard (`Keyboards`'
@@ -236,6 +238,45 @@ impl Window {
     pub fn minimized(&self) -> bool {
         // SAFETY: the window's own handle.
         unsafe { IsIconic(self.hwnd) }.as_bool()
+    }
+
+    /// Constrain Mouse Cursor to Viewport (SetViewportMouseCaptureMode / lock mode 2): while `on`, the window
+    /// borderless and really the foreground one (a background test run never is), the pointer is held to the
+    /// client area; otherwise it is let go. Checked each frame: Windows drops a clip on some desktop changes.
+    pub fn confine_cursor(&mut self, on: bool) {
+        // SAFETY: plain Win32 calls on the window's own handle with rects and points on the stack.
+        unsafe {
+            let want = on
+                && self.mode == WindowMode::WindowedFullscreen
+                && GetForegroundWindow() == self.hwnd
+                && !IsIconic(self.hwnd).as_bool();
+            if !want {
+                self.release_cursor();
+                return;
+            }
+            let mut c = RECT::default();
+            if GetClientRect(self.hwnd, &mut c).is_err() {
+                return;
+            }
+            let mut tl = POINT { x: c.left, y: c.top };
+            let mut br = POINT { x: c.right, y: c.bottom };
+            let _ = ClientToScreen(self.hwnd, &mut tl);
+            let _ = ClientToScreen(self.hwnd, &mut br);
+            let r = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
+            let mut now = RECT::default();
+            if !self.clipped || GetClipCursor(&mut now).is_err() || now != r {
+                self.clipped = ClipCursor(Some(&r)).is_ok();
+            }
+        }
+    }
+
+    /// The pointer let go, if this held it.
+    fn release_cursor(&mut self) {
+        if self.clipped {
+            // SAFETY: no rect: the clip is lifted.
+            let _ = unsafe { ClipCursor(None) };
+            self.clipped = false;
+        }
     }
 
     fn open(title: &str, placement: Placement) -> Result<Window> {
@@ -373,6 +414,7 @@ impl Window {
                 mode,
                 windowed: size,
                 mouse_at: None,
+                clipped: false,
             })
         }
     }
@@ -440,6 +482,7 @@ impl Window {
                     self.menu_input.push(MenuInput::Char(c));
                 }
                 Msg::Blur => {
+                    self.release_cursor();
                     self.keys.held.clear();
                     self.blurred = true;
                     devices.blur();
@@ -815,6 +858,7 @@ impl Window {
 
 impl Drop for Window {
     fn drop(&mut self) {
+        self.release_cursor();
         // SAFETY: the window this made.
         unsafe {
             let _ = DestroyWindow(self.hwnd);

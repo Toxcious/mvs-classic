@@ -560,6 +560,7 @@ mod tests {
         s.ui.menu_background = MENU_BACKGROUND_OWN.into();
         s.input.players[2].up_to_jump = true;
         s.input.players[1].input_buffer_cap = 12;
+        s.input.players[0].lock_mouse_to_viewport = true;
         s.input.bindings = Some(indexmap::IndexMap::from([("Attack-P0".to_string(), vec!["J".to_string()])]));
         s.profile.name = "Velma".into();
         s.save(&d).unwrap();
