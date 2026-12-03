@@ -11,8 +11,9 @@ use crate::bindings::PAD_BUTTONS;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MenuInput {
     /// A key or a pad button went down or up (its FKey name); a down of a key already down is a repeat. `player`:
-    /// the local player whose device it came from.
-    Key { key: &'static str, down: bool, repeat: bool, player: usize },
+    /// the local player whose device it came from. `keyboard`: (the port's own) the keyboard of a key, by the window's
+    /// numbering (0: the first one pressed, a key no keyboard sent, a pad button).
+    Key { key: &'static str, down: bool, repeat: bool, player: usize, keyboard: usize },
     /// The mouse moved to `x`, `y` in device pixels of the window's client area.
     MouseMove { x: f64, y: f64 },
     /// A mouse button (0 left, 1 middle, 2 right) went down or up.

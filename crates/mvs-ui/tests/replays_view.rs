@@ -332,8 +332,18 @@ fn show_in_folder_asks_the_program_and_the_cancel_leaves() {
     click(&mut e, &mut s, &mut t);
     assert_eq!(s.view.session.replays.cmds, [ReplayCmd::OpenFolder { select: Some("a".into()) }]);
     // the cancel (Escape) leaves the screen
-    step(&mut e, &mut s, &[MenuInput::Key { key: "Escape", down: true, repeat: false, player: 0 }], &mut t);
-    step(&mut e, &mut s, &[MenuInput::Key { key: "Escape", down: false, repeat: false, player: 0 }], &mut t);
+    step(
+        &mut e,
+        &mut s,
+        &[MenuInput::Key { key: "Escape", down: true, repeat: false, player: 0, keyboard: 0 }],
+        &mut t,
+    );
+    step(
+        &mut e,
+        &mut s,
+        &[MenuInput::Key { key: "Escape", down: false, repeat: false, player: 0, keyboard: 0 }],
+        &mut t,
+    );
     for _ in 0..60 {
         step(&mut e, &mut s, &[], &mut t);
     }

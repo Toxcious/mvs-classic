@@ -238,7 +238,16 @@ impl InputLabel {
             }
         } else {
             let name = action_name(&q.action).unwrap_or_default();
-            break_apart_mappings(cx.bindings.action_mapping(name, q.player_index.max(0) as usize))
+            let set = q.player_index.max(0) as usize;
+            let mut s = break_apart_mappings(cx.bindings.action_mapping(name, set));
+            // (the port's own) a prompt that follows its player's device (automatic input type) shows set P0's
+            // keyboard slots for every player: sets 1..3 hold no keyboard key, and a Local Play player on a keyboard
+            // reads P0's (mvs-app `InputDevice::key_actions`). A binding row (a fixed type) shows its own set's.
+            if set != 0 && q.automatic_input_type {
+                let p0 = break_apart_mappings(cx.bindings.action_mapping(name, 0));
+                (s.k1, s.k2) = (p0.k1, p0.k2);
+            }
+            s
         };
         let binding_slot = prop(cx, "Binding Slot");
         let second = !ui && binding_slot.as_f64().unwrap_or(1.0) == 2.0;

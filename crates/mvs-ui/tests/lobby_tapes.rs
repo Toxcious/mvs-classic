@@ -410,7 +410,7 @@ fn name_box_enter_sends_the_name() {
     let Some(mut p) = Play::new(env(), "name-enter") else { return };
     p.frame(0, view(Vec::new(), true), &[]);
     p.show("UI_SetUsername", "chooseUsername");
-    let key = |down| MenuInput::Key { key: "Enter", down, repeat: false, player: 0 };
+    let key = |down| MenuInput::Key { key: "Enter", down, repeat: false, player: 0, keyboard: 0 };
     let mut sent = Vec::new();
     for n in 1..=80u32 {
         let input: Vec<MenuInput> = match n {

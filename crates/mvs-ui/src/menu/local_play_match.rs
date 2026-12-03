@@ -29,6 +29,9 @@ pub struct LocalPlayFlow {
     /// The pad events the listener has not heard yet: (pad, connected, the local player that held the pad before the
     /// table changed).
     pad_events: Vec<PadEvent>,
+    /// (the port's own) The keyboard that pressed first on the Local Play screen: the 'kbm' player's own, which takes
+    /// no seat (`seat_keyboard`); None outside Local Play and until one presses there.
+    kbm_keyboard: Option<usize>,
 }
 
 /// A pad plugged in or out, as the Local Play screen hears it: `player` is the local
@@ -44,16 +47,29 @@ pub struct PadEvent {
 /// Deviation: in Local Play the keyboard and mouse are a device of their own (`Kbm`), apart from pad 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Device {
+    /// The mouse and every keyboard no player holds as its own (`Keyboard`).
     Kbm,
+    /// Every keyboard, the mouse and the main pad.
     KbmPad0,
     Pad(usize),
+    /// (the port's own) Keyboard n (the window's numbering) alone: a Local Play player on a keyboard of its own. The
+    /// build has one keyboard device.
+    Keyboard(usize),
 }
 
-/// What sent a menu input: the keyboard or mouse, or a pad by its device index.
+/// What sent a menu input: the mouse or a keyboard no player holds as its own, a pad by its device index, or (the
+/// port's own) keyboard n that a player holds as its own (`keyboard_source`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputSource {
     Kbm,
     Pad(usize),
+    Keyboard(usize),
+}
+
+/// (the port's own) The source of a key of keyboard `n` (the window's numbering): its own when a player holds it as
+/// its own, else the keyboard and mouse's.
+pub fn keyboard_source(n: usize) -> InputSource {
+    flow(|f| if f.players.contains(&Some(Device::Keyboard(n))) { InputSource::Keyboard(n) } else { InputSource::Kbm })
 }
 
 impl Default for LocalPlayFlow {
@@ -63,6 +79,7 @@ impl Default for LocalPlayFlow {
             last_menu: InputSource::Kbm,
             pad_listener: false,
             pad_events: Vec::new(),
+            kbm_keyboard: None,
         }
     }
 }
@@ -98,6 +115,7 @@ fn holds(d: Device, s: InputSource, first: i64) -> bool {
         (Device::Kbm | Device::KbmPad0, InputSource::Kbm) => true,
         (Device::KbmPad0, InputSource::Pad(p)) => i64::try_from(p).ok() == Some(first),
         (Device::Pad(q), InputSource::Pad(p)) => q == p,
+        (Device::Keyboard(a), InputSource::Keyboard(b)) => a == b,
         _ => false,
     }
 }
@@ -123,14 +141,18 @@ pub fn player_id_for_device(s: InputSource, first: i64) -> Option<usize> {
 /// 'kbm+pad0', the menus' one player outside Local Play.
 pub fn toggle_multi_input(on: bool) {
     if !on {
-        set_local_player_devices(vec![Some(Device::KbmPad0)]);
+        flow(|f| {
+            f.players = vec![Some(Device::KbmPad0)];
+            f.kbm_keyboard = None;
+        });
         return;
     }
     flow(|f| {
         let mut t: Vec<Option<Device>> = (0..4).map(|i| f.players.get(i).copied().flatten()).collect();
         if matches!(t[0], None | Some(Device::KbmPad0)) {
+            // (a keyboard's last input is the keyboard and mouse's: the screens set no other)
             t[0] = Some(match f.last_menu {
-                InputSource::Kbm => Device::Kbm,
+                InputSource::Kbm | InputSource::Keyboard(_) => Device::Kbm,
                 InputSource::Pad(p) => Device::Pad(p),
             });
         }
@@ -146,6 +168,58 @@ pub fn toggle_multi_input(on: bool) {
         }
         f.players = t;
     });
+}
+
+/// (the port's own) A key of keyboard `k` (the window's numbering) went down: the local player it reaches. A keyboard
+/// a player holds as its own reaches that player. Else, while the Local Play screen is up (`listen_pads`) with a
+/// player on 'kbm': the first keyboard to press there becomes that player's own and the others take a seat, as a pad
+/// finds its player there already: the last of players 3, 2, 1 with no device, else the last holding a pad that is
+/// not plugged in (`plugged`), whose player has nothing to press with (a pad plugged in later finds a player with none,
+/// `pad_connection_changed`). Every other keyboard (none pressed there, a mouse's keyboard interface, a fifth
+/// keyboard with no seat left) reaches 'kbm''s player; outside Local Play that is 'kbm+pad0''s, player 0.
+pub fn seat_keyboard(k: usize, first: i64, plugged: impl Fn(usize) -> bool) -> Option<usize> {
+    flow(|f| {
+        if !f.pad_listener || f.players.contains(&Some(Device::Keyboard(k))) {
+            return;
+        }
+        let Some(kbm) = f.players.iter().position(|d| *d == Some(Device::Kbm)) else { return };
+        match f.kbm_keyboard {
+            None => f.kbm_keyboard = Some(k),
+            Some(own) if own == k => {}
+            Some(_) => {
+                let free = |want_none: bool| {
+                    (1..f.players.len()).rev().find(|&i| match f.players[i] {
+                        None => want_none,
+                        Some(Device::Pad(p)) => !want_none && !plugged(p),
+                        Some(_) => false,
+                    })
+                };
+                if let Some(i) = free(true).or_else(|| free(false)).filter(|&i| i != kbm) {
+                    f.players[i] = Some(Device::Keyboard(k));
+                }
+            }
+        }
+    });
+    local_player_of(keyboard_source(k), first)
+}
+
+/// (the port's own) The keyboard number a Local Play player's label shows while players play on more than one
+/// keyboard: 1 for 'kbm''s player, then 2 and up for the players on keyboards of their own, in the order the window
+/// numbered their keyboards; None for no keyboard or one keyboard alone.
+pub fn keyboard_number(player: usize) -> Option<usize> {
+    flow(|f| {
+        let mut own: Vec<usize> =
+            f.players.iter().filter_map(|d| if let Some(Device::Keyboard(k)) = d { Some(*k) } else { None }).collect();
+        if own.is_empty() {
+            return None;
+        }
+        own.sort_unstable();
+        match f.players.get(player).copied().flatten()? {
+            Device::Keyboard(k) => own.iter().position(|&o| o == k).map(|i| i + 2),
+            Device::Kbm => Some(1),
+            _ => None,
+        }
+    })
 }
 
 /// FighterGameInstance HandleControllerConnectionChange (1410c6e40): OnControllerConnectionChange is broadcast first
@@ -478,6 +552,58 @@ mod tests {
         assert_eq!(player_id_for_device(InputSource::Kbm, 0), Some(0));
         toggle_multi_input(false);
         assert_eq!(local_player_devices(), vec![Some(Device::KbmPad0)]);
+    }
+
+    #[test]
+    fn a_keyboard_takes_a_player_in_local_play_only() {
+        set_local_player_devices(vec![Some(Device::KbmPad0)]);
+        // outside Local Play every keyboard is player 0's, and none is seated
+        assert_eq!(seat_keyboard(2, 0, |_| false), Some(0));
+        assert_eq!(local_player_devices(), vec![Some(Device::KbmPad0)]);
+        assert_eq!(keyboard_number(0), None);
+        set_last_menu_device(InputSource::Kbm);
+        toggle_multi_input(true);
+        assert_eq!(seat_keyboard(1, 0, |_| false), Some(0), "no Local Play screen up: 'kbm''s player");
+        listen_pads(true);
+        // keyboard 5 presses first on the screen: it is 'kbm''s own, no seat
+        let plugged = |p: usize| p == 0;
+        assert_eq!(seat_keyboard(5, 0, plugged), Some(0));
+        // pad 0 is plugged in: its player waits for it; pads 1 and 2 are not, so their players are free
+        assert_eq!(seat_keyboard(1, 0, plugged), Some(3));
+        assert_eq!(seat_keyboard(2, 0, plugged), Some(2));
+        assert_eq!(seat_keyboard(1, 0, plugged), Some(3), "a seated keyboard keeps its player");
+        assert_eq!(seat_keyboard(5, 0, plugged), Some(0), "'kbm''s keyboard takes no seat");
+        assert_eq!(seat_keyboard(3, 0, plugged), Some(0), "no seat left but pad 0's: 'kbm''s player");
+        assert_eq!(
+            local_player_devices(),
+            vec![Some(Device::Kbm), Some(Device::Pad(0)), Some(Device::Keyboard(2)), Some(Device::Keyboard(1))]
+        );
+        assert_eq!(local_player_of(keyboard_source(1), 0), Some(3));
+        assert_eq!(local_player_of(keyboard_source(0), 0), Some(0), "a keyboard never pressed there is 'kbm''s");
+        assert_eq!([0, 1, 2, 3].map(keyboard_number), [Some(1), None, Some(3), Some(2)]);
+        // a player with no device is taken before one holding an unplugged pad
+        set_local_player_devices(vec![Some(Device::Kbm), None, Some(Device::Pad(1)), Some(Device::Pad(2))]);
+        assert_eq!(seat_keyboard(1, 0, |_| false), Some(1));
+        listen_pads(false);
+        toggle_multi_input(false);
+        assert_eq!(local_player_of(keyboard_source(1), 0), Some(0));
+    }
+
+    #[test]
+    fn a_mouse_keyboard_pressed_before_local_play_does_not_take_player_1() {
+        // the mouse's keyboard interface (keyboard 0) sent the first key of the session, the real keyboard (1) the rest
+        set_local_player_devices(vec![Some(Device::KbmPad0)]);
+        set_last_menu_device(InputSource::Kbm);
+        toggle_multi_input(true);
+        listen_pads(true);
+        // on the Local Play screen the real keyboard presses first: it keeps 'kbm''s player
+        assert_eq!(seat_keyboard(1, 0, |_| false), Some(0));
+        assert_eq!(local_player_of(keyboard_source(0), 0), Some(0), "the mouse's keys still reach player 1");
+        assert!(!local_player_devices().iter().any(|d| matches!(d, Some(Device::Keyboard(_)))));
+        // a second real keyboard splits off
+        assert_eq!(seat_keyboard(2, 0, |_| false), Some(3));
+        listen_pads(false);
+        toggle_multi_input(false);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! and the mouse's events and the pads (XInput and the Sony pads over HID), each player's device read once a tick into the sim's canonical
 //! InputState through the default bindings of InputDefaults.
 
+pub mod keyboards;
 pub mod keys;
 // (the build's RawInput plugin, 140b14770, is linked but idle: no device configured)
 #[cfg(windows)]
@@ -20,7 +21,7 @@ use mvs_sim::input::{AttackBtn, Btn, Order, canon_input};
 
 use mvs_ui::bindings::{Bindings, PAD_BUTTONS};
 use mvs_ui::menu::input::{LEFT_STICK_DEAD_ZONE, RIGHT_STICK_DEAD_ZONE, STICK_MOUSE_GRACE, Touch};
-use mvs_ui::menu::local_play_match::{InputSource, local_player_of};
+use mvs_ui::menu::local_play_match::{InputSource, keyboard_source, local_player_of};
 use pad::{PadState, Pads};
 use stick::{DirKey, MoveStick, massage_axis};
 
@@ -86,6 +87,16 @@ pub enum DeviceKind {
     KbmPad0,
     /// Controller id n's pad alone.
     Pad(usize),
+    /// (the port's own) Keyboard n (the window's numbering) alone: a Local Play player on a keyboard of its own.
+    /// The device with the mouse ('kbm', 'kbm+pad0') reads every keyboard no device reads as its own.
+    Keyboard(usize),
+}
+
+impl DeviceKind {
+    /// The device reads the mouse.
+    pub fn reads_mouse(self) -> bool {
+        matches!(self, DeviceKind::Kbm | DeviceKind::KbmPad0)
+    }
 }
 
 /// The input preferences a device reads (Struct_Preferences_Input), its binding set's.
@@ -234,7 +245,7 @@ impl InputDevice {
             untapped: Actions::default(),
             stick: MoveStick::default(),
             is_game_pad_key: false,
-            last_interaction: if kind == DeviceKind::Kbm { 1 } else { 0 },
+            last_interaction: if matches!(kind, DeviceKind::Kbm | DeviceKind::Keyboard(_)) { 1 } else { 0 },
             pad: None,
             rs_tilted: false,
             rsx: 0.0,
@@ -250,9 +261,9 @@ impl InputDevice {
         }
     }
 
-    /// The device has the keyboard and the mouse.
+    /// The device reads a keyboard.
     pub fn keyboard(&self) -> bool {
-        matches!(self.kind, DeviceKind::Kbm | DeviceKind::KbmPad0)
+        matches!(self.kind, DeviceKind::Kbm | DeviceKind::KbmPad0 | DeviceKind::Keyboard(_))
     }
 
     /// The actions of a key of binding set `set`.
@@ -260,7 +271,9 @@ impl InputDevice {
         self.bindings.actions_of(key, set).iter().filter_map(|a| Action::of(a)).collect()
     }
 
-    /// A keyboard key's or mouse button's actions (set P0: sets 1..3 hold no keyboard key).
+    /// A keyboard key's or mouse button's actions: set P0's on every keyboard. Sets 1..3 hold no keyboard key (the
+    /// build's bindings with multi keyboard off drop them), so (the port's own) a Local Play player on a keyboard of
+    /// its own reads P0's keyboard keys too; its pad settings are its own set's.
     pub fn key_actions(&self, key: &str) -> Vec<Action> {
         self.actions(key, 0)
     }
@@ -603,8 +616,9 @@ pub struct Devices {
     /// Per player slot: its device (None: no human there).
     slots: Vec<Option<InputDevice>>,
     pads: Pads,
-    /// The keyboard's keys down (a repeat is a key already down).
-    keys_down: Vec<&'static str>,
+    /// The keyboards' keys down, by keyboard (the window's numbering; a repeat is a key already down on its
+    /// keyboard).
+    keys_down: Vec<(usize, &'static str)>,
     /// The mouse pointer in client pixels of the window (WM_MOUSEMOVE); None while it is outside the window.
     pub pointer: Option<(f32, f32)>,
     /// The wheel's notches since the last `take_wheel` (up positive).
@@ -688,9 +702,9 @@ impl Devices {
         std::mem::take(&mut self.touches)
     }
 
-    /// The mouse button `name`'s press taken back from the keyboard's device (`InputDevice::take_back`).
+    /// The mouse button `name`'s press taken back from the mouse's device (`InputDevice::take_back`).
     pub fn take_back_mouse(&mut self, name: &str) {
-        if let Some(d) = self.keyboard() {
+        if let Some(d) = self.mouse_device() {
             let ks = d.key_actions(name);
             d.take_back(&ks);
         }
@@ -758,25 +772,45 @@ impl Devices {
         self.get(player).or_else(|| if player == 0 && !local_play { self.get(me) } else { None })
     }
 
-    /// The device with the keyboard and the mouse (the first that reads them).
-    fn keyboard(&mut self) -> Option<&mut InputDevice> {
-        self.slots.iter_mut().flatten().find(|d| d.keyboard())
+    /// The device with the mouse (the first that reads it).
+    fn mouse_device(&mut self) -> Option<&mut InputDevice> {
+        self.slots.iter_mut().flatten().find(|d| d.kind.reads_mouse())
     }
 
-    /// A keyboard key went down or up (its FKey name). A down of a key already down is a repeat.
+    /// The player slot whose device reads keyboard `n`: the one holding it as its own (`DeviceKind::Keyboard`), else
+    /// the one with the mouse, which reads every other keyboard (outside Local Play every keyboard is the one
+    /// device's).
+    pub fn keyboard_slot(&self, n: usize) -> Option<usize> {
+        let at = |f: &dyn Fn(DeviceKind) -> bool| self.slots.iter().position(|d| d.as_ref().is_some_and(|d| f(d.kind)));
+        at(&|k| k == DeviceKind::Keyboard(n)).or_else(|| at(&DeviceKind::reads_mouse))
+    }
+
+    /// The device that reads keyboard `n` (`keyboard_slot`).
+    fn keyboard_device(&mut self, n: usize) -> Option<&mut InputDevice> {
+        let slot = self.keyboard_slot(n)?;
+        self.device(slot)
+    }
+
+    /// A key of keyboard 0 went down or up (`key_on`).
     pub fn key(&mut self, name: &'static str, down: bool) {
-        let repeat = down && self.keys_down.contains(&name);
+        self.key_on(0, name, down);
+    }
+
+    /// A key of keyboard `n` (the window's numbering) went down or up (its FKey name). A down of a key already down
+    /// on that keyboard is a repeat.
+    pub fn key_on(&mut self, n: usize, name: &'static str, down: bool) {
+        let repeat = down && self.keys_down.contains(&(n, name));
         if down {
             if !repeat {
-                self.keys_down.push(name);
+                self.keys_down.push((n, name));
             }
         } else {
-            self.keys_down.retain(|k| *k != name);
+            self.keys_down.retain(|k| *k != (n, name));
         }
-        if down && !repeat && self.player_0s(InputSource::Kbm) {
+        if down && !repeat && self.player_0s(keyboard_source(n)) {
             self.touches.push(Touch::Key(name));
         }
-        let Some(d) = self.keyboard() else { return };
+        let Some(d) = self.keyboard_device(n) else { return };
         if down && name != "Escape" && name != "Tab" {
             d.last_interaction = 1;
         }
@@ -789,15 +823,15 @@ impl Devices {
         if down && self.player_0s(InputSource::Kbm) {
             self.touches.push(Touch::MouseButton);
         }
-        let Some(d) = self.keyboard() else { return };
+        let Some(d) = self.mouse_device() else { return };
         d.last_interaction = 2;
         let ks = d.key_actions(name);
         if down { d.mouse_down(&ks) } else { d.mouse_up(&ks) }
     }
 
-    /// (the port's own, dev) A keyboard key (its FKey name) is held.
+    /// (the port's own, dev) A keyboard key (its FKey name) is held, on any keyboard.
     pub fn key_held(&self, name: &str) -> bool {
-        self.keys_down.contains(&name)
+        self.keys_down.iter().any(|&(_, k)| k == name)
     }
 
     /// The mouse moved `dist` pixels. False: a pad's stick made it through a pointer
@@ -812,17 +846,17 @@ impl Devices {
             if self.player_0s(InputSource::Kbm) {
                 self.touches.push(Touch::MouseMove);
             }
-            if let Some(d) = self.keyboard() {
+            if let Some(d) = self.mouse_device() {
                 d.last_interaction = 2;
             }
         }
         true
     }
 
-    /// The window lost the keyboard: every held key let go.
+    /// The window lost the keyboard: every held key of every keyboard let go.
     pub fn blur(&mut self) {
         self.keys_down.clear();
-        if let Some(d) = self.keyboard() {
+        for d in self.slots.iter_mut().flatten().filter(|d| d.keyboard()) {
             d.blur();
         }
     }
@@ -851,7 +885,7 @@ impl Devices {
         use crate::script::DeviceInput;
         for i in input {
             match i {
-                DeviceInput::Key(k, down) => self.key(k, down),
+                DeviceInput::Key(k, down, n) => self.key_on(n, k, down),
                 DeviceInput::Mouse(k, down) => self.mouse(k, down),
                 DeviceInput::Pad(p) => self.script_pads(Some(PadState::of_page(p.axes, p.buttons))),
             }
@@ -912,7 +946,7 @@ impl Devices {
         let main = self.main;
         for d in self.slots.iter_mut().flatten() {
             d.pad = match d.kind {
-                DeviceKind::Kbm => None,
+                DeviceKind::Kbm | DeviceKind::Keyboard(_) => None,
                 DeviceKind::KbmPad0 => main.and_then(|k| self.pads.state[k]),
                 DeviceKind::Pad(k) => self.pads.state.get(k).copied().flatten(),
             };
@@ -966,7 +1000,7 @@ impl Devices {
     pub fn pad_slot(&self, slot: usize) -> Option<usize> {
         let d = self.slots.get(slot)?.as_ref()?;
         match d.kind {
-            DeviceKind::Kbm => None,
+            DeviceKind::Kbm | DeviceKind::Keyboard(_) => None,
             DeviceKind::KbmPad0 => self.main,
             DeviceKind::Pad(k) => self.pads.state.get(k)?.map(|_| k),
         }
@@ -1181,6 +1215,57 @@ mod tests {
         assert_eq!(at([pressed(0), pressed(1), None, None], 5000), Some(0), "a held button is no press");
         assert_eq!(at([pressed(0), pressed(0), None, None], 5010), Some(0));
         assert_eq!(at([pressed(0), pressed(1), None, None], 5020), Some(1));
+    }
+
+    /// `devices()`'s bindings with these humans.
+    fn seated(humans: &[(usize, DeviceKind, usize)]) -> Devices {
+        let mut d = devices();
+        let b = d.get(0).unwrap().bindings.as_ref().clone();
+        d.seat(b, humans);
+        d
+    }
+
+    fn attacks(d: &Devices, slot: usize) -> bool {
+        d.get(slot).unwrap().held.has(Action::Attack)
+    }
+
+    #[test]
+    fn two_keyboards_drive_their_own_local_play_players() {
+        let mut d =
+            seated(&[(0, DeviceKind::Kbm, 0), (1, DeviceKind::Keyboard(1), 1), (2, DeviceKind::Keyboard(2), 2)]);
+        // each keyboard reads set P0's keys: J is Attack on every one
+        d.key_on(1, "J", true);
+        assert_eq!([0, 1, 2].map(|s| attacks(&d, s)), [false, true, false]);
+        // the same key on another keyboard is that keyboard's press, no repeat, and its release lets go of its own
+        d.key_on(2, "J", true);
+        assert!(d.get(2).unwrap().tapped.has(Action::Attack));
+        d.key_on(1, "J", false);
+        assert_eq!([0, 1, 2].map(|s| attacks(&d, s)), [false, false, true]);
+        // a key no keyboard sent (an injected one: keyboard 0) is 'kbm''s player's
+        d.key("J", true);
+        assert!(attacks(&d, 0));
+        // the mouse is 'kbm''s
+        d.mouse("LeftMouseButton", true);
+        assert_eq!(d.get(0).unwrap().last_interaction, 2);
+        assert_eq!(d.get(1).unwrap().last_interaction, 1);
+        // a keyboard no player holds as its own (a mouse's keyboard interface, one never pressed on the Local Play
+        // screen) is 'kbm''s player's
+        d.key_on(3, "A", true);
+        assert!(d.get(0).unwrap().held.has(Action::Dir(DirKey::Left)));
+        assert!((1..3).all(|s| !d.get(s).unwrap().held.has(Action::Dir(DirKey::Left))));
+        assert_eq!((d.keyboard_slot(3), d.keyboard_slot(2)), (Some(0), Some(2)));
+        d.blur();
+        assert!((0..3).all(|s| !attacks(&d, s)), "a blur lets every keyboard's keys go");
+    }
+
+    #[test]
+    fn outside_local_play_every_keyboard_is_the_one_device() {
+        let mut d = devices();
+        d.key_on(2, "J", true);
+        assert!(attacks(&d, 0));
+        d.key_on(1, "A", true);
+        assert!(d.get(0).unwrap().held.has(Action::Dir(DirKey::Left)));
+        assert_eq!(d.take_touches(), [Touch::Key("J"), Touch::Key("A")], "player 0's touches");
     }
 
     #[test]

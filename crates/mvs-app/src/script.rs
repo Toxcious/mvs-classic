@@ -12,7 +12,8 @@
 //! {"f":3,"ev":"down","button":0}                 a mouse button down (0 left, 1 middle, 2 right)
 //! {"f":5,"ev":"up","button":0}
 //! {"f":9,"ev":"wheel","dy":-100}                 a wheel event's deltaY (one notch is 100, up is negative)
-//! {"f":12,"ev":"key","code":"Enter","down":true} a key by its KeyboardEvent.code; down false: up
+//! {"f":12,"ev":"key","code":"Enter","down":true} a key by its KeyboardEvent.code; down false: up; "keyboard":n
+//!                                                (the port's own) the keyboard it came from, 0 when absent
 //! {"f":20,"ev":"pad","axes":[0,0,0,0],"buttons":[0]}  pad 0's whole state from here on: the four axes (left X, Y,
 //!                                                right X, Y), the standard mapping's buttons held (by index)
 //! {"f":40,"ev":"gate","for":"lab"}          wait for the Lab's match (see below)
@@ -165,10 +166,11 @@ pub enum Event {
     },
     /// Typed characters (the port's own).
     Text(String),
-    /// A key by its FKey name.
+    /// A key by its FKey name, of keyboard `keyboard` (the window's numbering).
     Key {
         key: &'static str,
         down: bool,
+        keyboard: usize,
     },
     Pad(PadState),
     /// Wait for what loads in real time (`Gate`).
@@ -195,6 +197,7 @@ struct Line {
     dy: Option<f64>,
     code: Option<String>,
     down: Option<bool>,
+    keyboard: Option<usize>,
     axes: Option<[f64; 4]>,
     buttons: Option<Vec<u32>>,
     query: Option<String>,
@@ -349,7 +352,7 @@ impl Script {
                 "key" => {
                     let code = line.code.as_deref().ok_or_else(|| bad(&at, "key: no code"))?;
                     let key = key_name(code).ok_or_else(|| bad(&at, format!("key: no FKey for {code}")))?;
-                    Event::Key { key, down: line.down.unwrap_or(true) }
+                    Event::Key { key, down: line.down.unwrap_or(true), keyboard: line.keyboard.unwrap_or(0) }
                 }
                 "pad" => {
                     let mut buttons = 0;
@@ -388,8 +391,8 @@ impl Script {
 /// A script's event for the match's devices, as the window hands its raw input to them (`platform::Window::pump`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DeviceInput {
-    /// A key by its FKey name, down or up.
-    Key(&'static str, bool),
+    /// A key by its FKey name, down or up, and its keyboard (the window's numbering).
+    Key(&'static str, bool, usize),
     /// A mouse button by its FKey name, down or up.
     Mouse(&'static str, bool),
     /// Pad 0's whole state from here on.
@@ -400,7 +403,7 @@ impl DeviceInput {
     /// The frame's events the devices take: keys, mouse buttons and the pad.
     fn of(fed: &[Fed]) -> impl Iterator<Item = DeviceInput> + '_ {
         fed.iter().filter_map(|f| match *f {
-            Fed::Input(MenuInput::Key { key, down, .. }) => Some(DeviceInput::Key(key, down)),
+            Fed::Input(MenuInput::Key { key, down, keyboard, .. }) => Some(DeviceInput::Key(key, down, keyboard)),
             Fed::Input(MenuInput::MouseButton { button, down }) => {
                 let name = mvs_ui::menu::input::mouse_button_key(button);
                 (name != "None").then_some(DeviceInput::Mouse(name, down))
@@ -425,7 +428,7 @@ pub struct Player {
     script: Script,
     next: usize,
     frame: u32,
-    held: BTreeSet<&'static str>,
+    held: BTreeSet<(usize, &'static str)>,
     waiting: Option<Gate>,
     /// Program frames spent at the gate.
     waited: u32,
@@ -517,12 +520,12 @@ impl Player {
                 Event::Button { button, down } => Fed::Input(MenuInput::MouseButton { button, down }),
                 // (a wheel's notches are -deltaY / 100)
                 Event::Wheel { dy } => Fed::Input(MenuInput::Wheel { notches: -dy / 100.0 }),
-                Event::Key { key, down } => {
-                    let repeat = down && !self.held.insert(key);
+                Event::Key { key, down, keyboard } => {
+                    let repeat = down && !self.held.insert((keyboard, key));
                     if !down {
-                        self.held.remove(key);
+                        self.held.remove(&(keyboard, key));
                     }
-                    Fed::Input(MenuInput::Key { key, down, repeat, player: 0 })
+                    Fed::Input(MenuInput::Key { key, down, repeat, player: 0, keyboard })
                 }
                 Event::Pad(p) => Fed::Pad(p),
                 Event::Gate(_) | Event::Do { .. } | Event::Text(_) => {
@@ -809,8 +812,14 @@ mod tests {
         assert_eq!(p.feed(), [Fed::Input(MenuInput::MouseMove { x: 960.0, y: 540.0 })]);
         assert!(p.feed().is_empty());
         let f2 = p.feed();
-        assert_eq!(f2[0], Fed::Input(MenuInput::Key { key: "Enter", down: true, repeat: false, player: 0 }));
-        assert_eq!(f2[1], Fed::Input(MenuInput::Key { key: "Enter", down: true, repeat: true, player: 0 }));
+        assert_eq!(
+            f2[0],
+            Fed::Input(MenuInput::Key { key: "Enter", down: true, repeat: false, player: 0, keyboard: 0 })
+        );
+        assert_eq!(
+            f2[1],
+            Fed::Input(MenuInput::Key { key: "Enter", down: true, repeat: true, player: 0, keyboard: 0 })
+        );
         let f3 = p.feed();
         assert_eq!(f3[1], Fed::Input(MenuInput::Wheel { notches: 2.0 }));
         let Fed::Pad(pad) = p.feed()[0] else { panic!("pad") };
@@ -839,7 +848,10 @@ mod tests {
         assert_eq!(p.frame(), 2);
         p.release();
         let f = p.feed();
-        assert_eq!(f, [Fed::Input(MenuInput::Key { key: "Escape", down: true, repeat: false, player: 0 })]);
+        assert_eq!(
+            f,
+            [Fed::Input(MenuInput::Key { key: "Escape", down: true, repeat: false, player: 0, keyboard: 0 })]
+        );
         assert_eq!(p.frame(), 3);
     }
 
@@ -925,7 +937,10 @@ mod tests {
         assert_eq!(r.player.waiting(), None);
         assert!(r.drive(true).is_empty(), "frame 0's rest");
         assert_eq!(r.passive(true, None), None);
-        assert_eq!(r.drive(true), [Fed::Input(MenuInput::Key { key: "F1", down: true, repeat: false, player: 0 })]);
+        assert_eq!(
+            r.drive(true),
+            [Fed::Input(MenuInput::Key { key: "F1", down: true, repeat: false, player: 0, keyboard: 0 })]
+        );
         assert_eq!(r.passive(true, None), Some(1), "frame 1's picture after its paint");
     }
 

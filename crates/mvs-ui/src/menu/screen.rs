@@ -158,7 +158,7 @@ impl MenuScreen {
     fn take_input(&mut self, run: &mut MenuRun<'_>, input: &[MenuInput], pads: &mut Vec<(usize, usize, MenuPad)>) {
         for ev in input {
             match *ev {
-                MenuInput::Key { key, down: true, repeat, player } => {
+                MenuInput::Key { key, down: true, repeat, player, .. } => {
                     if let Some(i) = ctrl_index(key) {
                         self.ctrl[i] = true;
                     }

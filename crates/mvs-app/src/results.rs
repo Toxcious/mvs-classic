@@ -453,11 +453,11 @@ impl ResultsHost {
         };
         if self.release {
             self.release = false;
-            input.push(MenuInput::Key { key: "V", down: false, repeat: false, player: 0 });
+            input.push(MenuInput::Key { key: "V", down: false, repeat: false, player: 0, keyboard: 0 });
         } else if self.press.is_some_and(|t| self.clock >= t) {
             self.press = None;
             self.release = true;
-            input.push(MenuInput::Key { key: "V", down: true, repeat: false, player: 0 });
+            input.push(MenuInput::Key { key: "V", down: true, repeat: false, player: 0, keyboard: 0 });
         }
         let exit;
         let left = self.shot_taken;

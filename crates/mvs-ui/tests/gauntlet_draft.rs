@@ -22,7 +22,7 @@ fn three() -> DraftView {
 }
 
 fn key(key: &'static str) -> MenuInput {
-    MenuInput::Key { key, down: true, repeat: false, player: 0 }
+    MenuInput::Key { key, down: true, repeat: false, player: 0, keyboard: 0 }
 }
 
 fn pad(buttons: u32) -> MenuInput {

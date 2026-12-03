@@ -589,7 +589,7 @@ impl MenuHost {
         let gate = &mut shell.script_gate;
         let open = match &self.level {
             Level::Title(_) if gate.press || menu_gate => {
-                input.push(MenuInput::Key { key: "Enter", down: true, repeat: false, player: 0 });
+                input.push(MenuInput::Key { key: "Enter", down: true, repeat: false, player: 0, keyboard: 0 });
                 false
             }
             Level::Title(_) => {
@@ -620,8 +620,16 @@ impl MenuHost {
         }
         let n = s.player.frame();
         let fed = s.feed();
+        // (the port's own) a key of a keyboard past 0 goes to its player as the window's does (`pause::key_player`);
+        // keyboard 0's keep player 0, as in every script before it
+        let pads = shell.devices.pads_mut().state;
+        let first = shell.devices.main_pad().map_or(-1, |i| i as i64);
         for fed in fed {
             match fed {
+                Fed::Input(MenuInput::Key { key, down, repeat, keyboard, .. }) if keyboard > 0 => {
+                    let player = crate::pause::key_player(&pads, first, keyboard, down && !repeat);
+                    input.extend(player.map(|player| MenuInput::Key { key, down, repeat, player, keyboard }));
+                }
                 Fed::Input(i) => input.push(i),
                 Fed::Pad(p) => s.pad = Some(MenuPad { axes: p.axes, buttons: p.buttons }),
             }
@@ -1239,6 +1247,7 @@ fn device_kind(d: mvs_ui::menu::local_play_match::Device) -> crate::input::Devic
         Device::Kbm => DeviceKind::Kbm,
         Device::KbmPad0 => DeviceKind::KbmPad0,
         Device::Pad(p) => DeviceKind::Pad(p),
+        Device::Keyboard(k) => DeviceKind::Keyboard(k),
     }
 }
 

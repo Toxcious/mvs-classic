@@ -26,8 +26,8 @@ use crate::bundle::{Rgba, RosterEntry, SkinInfo};
 use crate::menu::controller::{Controller, Cx, Event, Handler};
 use crate::menu::custom_text;
 use crate::menu::local_play_match::{
-    Device, InputSource, begin_local_play_match, listen_pads, local_player_devices, set_local_player_devices,
-    take_pad_events, team_style_alias, toggle_multi_input,
+    Device, InputSource, begin_local_play_match, keyboard_number, listen_pads, local_player_devices,
+    set_local_player_devices, take_pad_events, team_style_alias, toggle_multi_input,
 };
 use crate::menu::manager::{DialogParams, Manager, Modal, TransitionParams};
 use crate::menu::pictures::{roster_pictures, skin_pictures};
@@ -842,13 +842,25 @@ impl MatchSetupPlayer {
     }
 
     /// Get Header Text: "{username}: Team {team}" for styles 0-2 (Get Username: Use Usernames is false, so
-    /// GetLocalPlayUsername's PlayerNumberShort "P{player}")
+    /// GetLocalPlayUsername's PlayerNumberShort "P{player}"). (the port's own) Then the player's keyboard while
+    /// players play on more than one (`keyboard_number`).
     fn header_text(&self, cx: &Cx<'_>) -> String {
-        if style_of(cx) <= 2 {
-            format!("P{}: Team {}", Self::player_index(cx) + 1, self.team_index + 1)
-        } else {
-            String::new()
+        if style_of(cx) > 2 {
+            return String::new();
         }
+        let p = Self::player_index(cx);
+        let head = format!("P{}: Team {}", p + 1, self.team_index + 1);
+        match usize::try_from(p).ok().and_then(keyboard_number) {
+            Some(n) => format!("{head}   {}", custom_text::keyboard(n)),
+            None => head,
+        }
+    }
+
+    /// (the port's own) The header's text again: a keyboard took or left a player (`LocalPlay::timers`).
+    pub fn refresh_header(&mut self, cx: &mut Cx<'_>) {
+        let text = self.header_text(cx);
+        let hl = find(cx, "headerLabel");
+        wd(cx, hl).text = text;
     }
 
     /// Update Appearance @11108
@@ -1225,6 +1237,8 @@ pub struct LocalPlay {
     begin_pending: bool,
     /// (the port's own big matches) The bot seats past the pads' four.
     bots: Option<BotSeats>,
+    /// (the port's own) The keyboard each slot's header shows (`keyboard_number`), as last written.
+    keyboards: [Option<usize>; 4],
 }
 
 impl LocalPlay {
@@ -1240,6 +1254,7 @@ impl LocalPlay {
             maps: None,
             begin_pending: false,
             bots: None,
+            keyboards: [None; 4],
         })
     }
 
@@ -2077,6 +2092,19 @@ impl LocalPlay {
         Manager::dismiss_modal(cx, &id);
     }
 
+    /// (the port's own) A keyboard took a player (`seat_keyboard`) or the players' devices moved: each slot's header
+    /// shows its keyboard again.
+    fn hear_keyboards(&mut self, cx: &mut Cx<'_>) {
+        let now = [0, 1, 2, 3].map(keyboard_number);
+        if now == self.keyboards {
+            return;
+        }
+        self.keyboards = now;
+        for i in 0..4 {
+            Self::slot_do(cx, i, |p, cx| p.refresh_header(cx));
+        }
+    }
+
     /// Controller connection changes the program queued (`pad_connection_changed`), heard in order, each before the
     /// table moves.
     fn hear_pads(&mut self, cx: &mut Cx<'_>) {
@@ -2165,6 +2193,7 @@ impl Controller for LocalPlay {
             self.apply_toggle(cx, t);
         }
         self.hear_pads(cx);
+        self.hear_keyboards(cx);
     }
 
     fn handle(&mut self, cx: &mut Cx<'_>, id: u32, arg: &dyn Any) {

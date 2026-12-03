@@ -363,7 +363,7 @@ impl Window {
                     devices.key(k, down);
                     // (the menus' own input: a key down while held is a repeat; Deviation: the mouse is player 0's)
                     let repeat = self.keys.key(k, down);
-                    self.menu_input.push(MenuInput::Key { key: k, down, repeat, player: 0 });
+                    self.menu_input.push(MenuInput::Key { key: k, down, repeat, player: 0, keyboard: 0 });
                 }
                 Msg::Mouse(k, down) => {
                     devices.mouse(k, down);
@@ -491,6 +491,17 @@ impl Window {
     /// `key` was pressed since the last `take_menu_keys` (a fresh press: a held key's repeats are not).
     pub fn pressed(&self, key: &str) -> bool {
         self.keys.pressed(key)
+    }
+
+    /// (the port's own) The keyboards that pressed `key` since the last `take_menu_keys`: keyboard 0, the one keyboard
+    /// this window tells apart (`platform.rs` numbers each).
+    pub fn pressed_on(&self, key: &str) -> Vec<usize> {
+        if self.keys.pressed(key) { vec![0] } else { Vec::new() }
+    }
+
+    /// (the port's own) The keyboards that hold `key` now: keyboard 0's, as `pressed_on`.
+    pub fn held_on(&self, key: &str) -> Vec<usize> {
+        if self.keys.held.contains(key) { vec![0] } else { Vec::new() }
     }
 
     /// `key` is held now.

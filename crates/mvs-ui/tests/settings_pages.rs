@@ -411,8 +411,8 @@ fn a_rebound_key_slot_shows_its_new_key_and_takes_it_from_the_action_that_had_it
     assert_eq!(key(&c, jump), Some(name(&c, "SpaceBar")));
     // Attack's first key slot listens, then Jump's key
     c.listen(attack, 2);
-    c.frames(3, &[MenuInput::Key { key: "SpaceBar", down: true, repeat: false, player: 0 }], None);
-    c.frames(10, &[MenuInput::Key { key: "SpaceBar", down: false, repeat: false, player: 0 }], None);
+    c.frames(3, &[MenuInput::Key { key: "SpaceBar", down: true, repeat: false, player: 0, keyboard: 0 }], None);
+    c.frames(10, &[MenuInput::Key { key: "SpaceBar", down: false, repeat: false, player: 0, keyboard: 0 }], None);
     assert_eq!(c.e.bindings.action_mapping("Attack", 0).collect::<Vec<_>>(), ["SpaceBar", "Gamepad_FaceButton_Left"]);
     assert_eq!(c.e.bindings.action_mapping("Jump", 0).collect::<Vec<_>>(), ["Gamepad_FaceButton_Bottom"]);
     assert_eq!(c.e.prefs.input.bindings.as_ref().expect("the settings' copy")["Attack-P0"].len(), 2);

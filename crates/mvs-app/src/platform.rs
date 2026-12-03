@@ -1,6 +1,7 @@
 //! The window: a Win32 window (windowed or borderless full screen) and its message pump, raw keyboard input
-//! (WM_INPUT), the mouse's buttons, its pointer and wheel and the typed characters handed to the input devices, and
-//! the HID devices' arrivals (WM_DEVICECHANGE) that send the pads looking for Sony pads again.
+//! (WM_INPUT) with the keyboard each key came from, the mouse's buttons, its pointer and wheel and the typed
+//! characters handed to the input devices, and the HID devices' arrivals (WM_DEVICECHANGE) that send the pads
+//! looking for Sony pads again.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -8,6 +9,10 @@ use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use windows::Win32::Devices::DeviceAndDriverInstallation::{
+    CM_DRP_BASE_CONTAINERID, CM_Get_DevNode_Registry_PropertyW, CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW,
+    CR_SUCCESS,
+};
 use windows::Win32::Devices::HumanInterfaceDevice::HidD_GetHidGuid;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
@@ -23,8 +28,8 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::Input::{
-    GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTDEVICE_FLAGS, RAWINPUTHEADER, RID_INPUT,
-    RIM_TYPEKEYBOARD, RegisterRawInputDevices,
+    GetRawInputData, GetRawInputDeviceInfoW, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTDEVICE_FLAGS, RAWINPUTHEADER,
+    RID_INPUT, RIDI_DEVICENAME, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
@@ -33,6 +38,7 @@ use mvs_settings::WindowMode;
 use mvs_ui::menu::MenuInput;
 
 use crate::input::Devices;
+use crate::input::keyboards::Keyboards;
 use crate::input::keys::key_name;
 use crate::{Error, Result};
 
@@ -52,7 +58,8 @@ const WM_MOUSELEAVE: u32 = 0x02a3;
 /// What the window procedure saw, drained by `pump`.
 #[derive(Clone, Copy, Debug)]
 enum Msg {
-    Key(&'static str, bool),
+    /// A key went down or up, and its keyboard (`Keyboards`' numbering).
+    Key(&'static str, bool, usize),
     Mouse(&'static str, bool),
     /// The pointer moved to a point of the client area (pixels), or left it (None).
     Pointer(Option<(f32, f32)>),
@@ -73,6 +80,8 @@ thread_local! {
     static TRACKING: RefCell<bool> = const { RefCell::new(false) };
     /// (the port's own) The files dropped on a window that takes them (the launcher's mods), until taken.
     static DROPPED: RefCell<Vec<std::path::PathBuf>> = const { RefCell::new(Vec::new()) };
+    /// (the port's own) The keyboards' numbers, kept for the program's life.
+    static KEYBOARDS: RefCell<Keyboards> = RefCell::new(Keyboards::default());
 }
 
 fn push(m: Msg) {
@@ -101,36 +110,47 @@ pub struct Window {
     mouse_at: Option<(f32, f32)>,
 }
 
-/// The keyboard as the window keeps it between `take_menu_keys` calls.
+/// The keyboards as the window keeps them between `take_menu_keys` calls; each key by its keyboard (`Keyboards`'
+/// numbering; the mouse's buttons keyboard 0's).
 #[derive(Debug, Default)]
 struct KeyRecord {
     /// The keys that went down (a screen's menu input), a held key's repeats included.
     menu_keys: Vec<&'static str>,
     /// The keys pressed, no repeat (`pressed`: a keydown with !e.repeat, as the pause's and the Lab's Escape and Tab
     /// read it: lab.ts 441, pause.ts 224).
-    fresh_keys: Vec<&'static str>,
-    /// The keys held (a key down again is the menus' repeat).
-    held: HashSet<&'static str>,
+    fresh_keys: Vec<(usize, &'static str)>,
+    /// The keys held (a key down again on its keyboard is the menus' repeat).
+    held: HashSet<(usize, &'static str)>,
 }
 
 impl KeyRecord {
-    /// A key down or up; true for a down of a key held (a repeat).
-    fn key(&mut self, k: &'static str, down: bool) -> bool {
+    /// A key of keyboard `n` down or up; true for a down of a key that keyboard holds (a repeat).
+    fn key(&mut self, n: usize, k: &'static str, down: bool) -> bool {
         if down && !self.menu_keys.contains(&k) {
             self.menu_keys.push(k);
         }
-        let repeat = down && !self.held.insert(k);
+        let repeat = down && !self.held.insert((n, k));
         if !down {
-            self.held.remove(k);
+            self.held.remove(&(n, k));
         }
-        if down && !repeat && !self.fresh_keys.contains(&k) {
-            self.fresh_keys.push(k);
+        if down && !repeat && !self.fresh_keys.contains(&(n, k)) {
+            self.fresh_keys.push((n, k));
         }
         repeat
     }
 
     fn pressed(&self, key: &str) -> bool {
-        self.fresh_keys.contains(&key)
+        self.fresh_keys.iter().any(|&(_, k)| k == key)
+    }
+
+    /// The keyboards that pressed `key` since the last `take`, in the order the presses came.
+    fn pressed_on(&self, key: &str) -> Vec<usize> {
+        self.fresh_keys.iter().filter(|&&(_, k)| k == key).map(|&(n, _)| n).collect()
+    }
+
+    /// The keyboards that hold `key` now.
+    fn held_on(&self, key: &str) -> Vec<usize> {
+        self.held.iter().filter(|&&(_, k)| k == key).map(|&(n, _)| n).collect()
     }
 
     fn take(&mut self) -> Vec<&'static str> {
@@ -372,18 +392,19 @@ impl Window {
         for m in QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut())) {
             match m {
                 Msg::Close => open = false,
-                Msg::Key(k, down) => {
-                    devices.key(k, down);
-                    // (the menus' own input: a key down while held is a repeat; Deviation: the mouse is player 0's)
-                    let repeat = self.keys.key(k, down);
-                    self.menu_input.push(MenuInput::Key { key: k, down, repeat, player: 0 });
+                Msg::Key(k, down, n) => {
+                    devices.key_on(n, k, down);
+                    // (the menus' own input: a key down while its keyboard holds it is a repeat; the player is
+                    // `pause::with_pads`'; Deviation: the mouse is player 0's)
+                    let repeat = self.keys.key(n, k, down);
+                    self.menu_input.push(MenuInput::Key { key: k, down, repeat, player: 0, keyboard: n });
                 }
                 Msg::Mouse(k, down) => {
                     devices.mouse(k, down);
                     if down {
-                        self.keys.held.insert(k);
+                        self.keys.held.insert((0, k));
                     } else {
-                        self.keys.held.remove(k);
+                        self.keys.held.remove(&(0, k));
                     }
                     if let Some(button) = mvs_ui::menu::input::button_of_key(k) {
                         self.menu_input.push(MenuInput::MouseButton { button, down });
@@ -450,9 +471,20 @@ impl Window {
         self.keys.pressed(key)
     }
 
-    /// `key` is held now.
+    /// (the port's own) The keyboards (`Keyboards`' numbering) that pressed `key` since the last `take_menu_keys`,
+    /// in the order the presses came.
+    pub fn pressed_on(&self, key: &str) -> Vec<usize> {
+        self.keys.pressed_on(key)
+    }
+
+    /// (the port's own) The keyboards that hold `key` now.
+    pub fn held_on(&self, key: &str) -> Vec<usize> {
+        self.keys.held_on(key)
+    }
+
+    /// `key` is held now, on any keyboard.
     pub fn held(&self, key: &str) -> bool {
-        self.keys.held.contains(key)
+        self.keys.held.iter().any(|&(_, k)| k == key)
     }
 
     /// Hide the OS cursor over the window, or show it again. Windows asks for the cursor (WM_SETCURSOR) only when the
@@ -790,8 +822,8 @@ impl Drop for Window {
     }
 }
 
-/// A WM_INPUT's keyboard event: its FKey name and whether it went down.
-fn raw_key(lparam: LPARAM) -> Option<(&'static str, bool)> {
+/// A WM_INPUT's keyboard event: its FKey name, whether it went down and its keyboard's number.
+fn raw_key(lparam: LPARAM) -> Option<(&'static str, bool, usize)> {
     let mut raw = RAWINPUT::default();
     let mut size = size_of::<RAWINPUT>() as u32;
     // SAFETY: the WM_INPUT's handle and a buffer of `size` bytes.
@@ -810,7 +842,60 @@ fn raw_key(lparam: LPARAM) -> Option<(&'static str, bool)> {
     // SAFETY: a keyboard's RAWINPUT holds its RAWKEYBOARD.
     let k = unsafe { raw.data.keyboard };
     let name = key_name(k.VKey, k.MakeCode, k.Flags & RI_KEY_E0 != 0)?;
-    Some((name, k.Flags & RI_KEY_BREAK == 0))
+    let handle = raw.header.hDevice;
+    let n = KEYBOARDS.with(|ks| ks.borrow_mut().number(handle.0 as isize, || keyboard_identity(handle)));
+    Some((name, k.Flags & RI_KEY_BREAK == 0, n))
+}
+
+/// (the port's own) What tells a keyboard apart from the others (`Keyboards::number`): its device's container id, which
+/// every interface of one physical keyboard shares (a keyboard that sends some keys through a second HID interface is
+/// one keyboard), else its raw input device name; None when neither can be read.
+fn keyboard_identity(handle: HANDLE) -> Option<String> {
+    let mut len = 0u32;
+    // SAFETY: the size query of a raw input device's name (a handle from a WM_INPUT; a stale one fails).
+    if unsafe { GetRawInputDeviceInfoW(Some(handle), RIDI_DEVICENAME, None, &mut len) } != 0 || len == 0 {
+        return None;
+    }
+    let mut name = vec![0u16; len as usize];
+    // SAFETY: a buffer of `len` characters, as the query asked.
+    let got =
+        unsafe { GetRawInputDeviceInfoW(Some(handle), RIDI_DEVICENAME, Some(name.as_mut_ptr().cast()), &mut len) };
+    if got == u32::MAX || got == 0 {
+        return None;
+    }
+    let path = String::from_utf16_lossy(&name[..(got as usize).min(name.len())]).trim_end_matches('\0').to_owned();
+    Some(container_id(&path).unwrap_or(path))
+}
+
+/// The container id of the device of a device interface path (`\\?\HID#VID_..&PID_..#<instance>#{class}`): the
+/// instance id is the path between its prefix and its class guid, its #s turned into backslashes.
+fn container_id(path: &str) -> Option<String> {
+    let inner = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let inner = inner.rfind("#{").map_or(inner, |i| &inner[..i]);
+    let instance: Vec<u16> = inner.replace('#', r"\").encode_utf16().chain(Some(0)).collect();
+    let mut node = 0u32;
+    // SAFETY: a NUL-ended instance id and a node out-parameter.
+    if unsafe { CM_Locate_DevNodeW(&mut node, PCWSTR(instance.as_ptr()), CM_LOCATE_DEVNODE_NORMAL) } != CR_SUCCESS {
+        return None;
+    }
+    let mut buf = [0u16; 64];
+    let mut size = size_of_val(&buf) as u32;
+    // SAFETY: the node located above and a buffer of `size` bytes (a GUID's string is 39 characters).
+    let r = unsafe {
+        CM_Get_DevNode_Registry_PropertyW(
+            node,
+            CM_DRP_BASE_CONTAINERID,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            &mut size,
+            0,
+        )
+    };
+    if r != CR_SUCCESS {
+        return None;
+    }
+    let s = String::from_utf16_lossy(&buf[..(size as usize / 2).min(buf.len())]).trim_end_matches('\0').to_owned();
+    (!s.is_empty()).then(|| format!("container {s}"))
 }
 
 extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -820,8 +905,8 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
     };
     match msg {
         WM_INPUT => {
-            if let Some((k, down)) = raw_key(lparam) {
-                push(Msg::Key(k, down));
+            if let Some((k, down, n)) = raw_key(lparam) {
+                push(Msg::Key(k, down, n));
             }
         }
         WM_LBUTTONDOWN => return mouse("LeftMouseButton", true),
@@ -955,18 +1040,31 @@ mod tests {
     #[test]
     fn a_held_key_is_pressed_once() {
         let mut k = super::KeyRecord::default();
-        assert!(!k.key("Escape", true));
+        assert!(!k.key(0, "Escape", true));
         assert!(k.pressed("Escape"));
         k.take();
         // the OS's auto-repeat while Escape is held: downs again, no press (the pause would toggle at each)
         for _ in 0..5 {
-            assert!(k.key("Escape", true));
+            assert!(k.key(0, "Escape", true));
             assert!(!k.pressed("Escape"));
             assert_eq!(k.take(), ["Escape"]);
         }
-        k.key("Escape", false);
-        assert!(!k.key("Escape", true));
+        k.key(0, "Escape", false);
+        assert!(!k.key(0, "Escape", true));
         assert!(k.pressed("Escape"));
+    }
+
+    #[test]
+    fn each_keyboard_holds_its_own_keys() {
+        let mut k = super::KeyRecord::default();
+        assert!(!k.key(0, "A", true));
+        k.take();
+        // another keyboard's press of a key keyboard 0 holds is a press, no repeat
+        assert!(!k.key(1, "A", true));
+        assert_eq!(k.pressed_on("A"), [1]);
+        k.key(0, "A", false);
+        assert!(k.key(1, "A", true), "keyboard 1 still holds it");
+        assert_eq!(k.held_on("A"), [1]);
     }
 
     use super::*;

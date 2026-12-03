@@ -93,8 +93,8 @@ impl Menu {
     }
 
     fn key(&mut self, key: &'static str) {
-        self.frames(2, &[MenuInput::Key { key, down: true, repeat: false, player: 0 }]);
-        self.frames(10, &[MenuInput::Key { key, down: false, repeat: false, player: 0 }]);
+        self.frames(2, &[MenuInput::Key { key, down: true, repeat: false, player: 0, keyboard: 0 }]);
+        self.frames(10, &[MenuInput::Key { key, down: false, repeat: false, player: 0, keyboard: 0 }]);
     }
 
     fn up(&self) -> bool {

@@ -14,6 +14,7 @@ use mvs_ui::menu::{MenuExit, MenuInput, MenuScreen, MenuView};
 use mvs_ui::slate::{Vis, WidgetId};
 
 use crate::app::{MatchKind, Shell};
+use crate::input::pad::PadState;
 use crate::menu_audio::MenuAudio;
 use crate::{Error, Result};
 
@@ -86,8 +87,6 @@ pub struct MatchPause {
     /// Leave Match was asked: the transition to the main menu runs on the screen.
     pub leave: bool,
     is_pie: bool,
-    /// Escape held at the last frame (its release edge).
-    escape_held: bool,
     /// A tutorial match: BPI_GetGameModeType 4 (TutorialGameMode), else 1 (PandaGameMode).
     pub tutorial: bool,
     /// UI_Game Can Pause's tutorial tests (@599-1210, the loop's from the tutorial widgets each frame): false while
@@ -145,7 +144,6 @@ impl MatchPause {
             reset_inputs: false,
             leave: false,
             is_pie: false,
-            escape_held: false,
             tutorial: false,
             tutorial_can_pause: true,
             tutorial_skippable: false,
@@ -351,11 +349,11 @@ pub fn with_pads(sh: &mut Shell, input: Vec<MenuInput>) -> Vec<MenuInput> {
             devices::pad_connection_changed(i, p.is_some(), first);
         }
     }
-    let kbm = devices::local_player_of(InputSource::Kbm, first);
     let mut out: Vec<MenuInput> = input
         .into_iter()
         .filter_map(|i| match i {
-            MenuInput::Key { key, down, repeat, .. } => kbm.map(|player| MenuInput::Key { key, down, repeat, player }),
+            MenuInput::Key { key, down, repeat, keyboard, .. } => key_player(&state, first, keyboard, down && !repeat)
+                .map(|player| MenuInput::Key { key, down, repeat, player, keyboard }),
             i => Some(i),
         })
         .collect();
@@ -367,6 +365,16 @@ pub fn with_pads(sh: &mut Shell, input: Vec<MenuInput>) -> Vec<MenuInput> {
         out.push(MenuInput::Pad { pad: i, player, state });
     }
     out
+}
+
+/// The local player of a key of keyboard `keyboard` (the window's numbering): the keyboard and mouse's player, or (the
+/// port's own) the player that holds the keyboard as its own, which a fresh press (`press`) on the Local Play screen
+/// seats (`seat_keyboard`; `pads`: the pads plugged in).
+pub fn key_player(pads: &[Option<PadState>], first: i64, keyboard: usize, press: bool) -> Option<usize> {
+    if !press {
+        return devices::local_player_of(devices::keyboard_source(keyboard), first);
+    }
+    devices::seat_keyboard(keyboard, first, |p| pads.get(p).is_some_and(Option::is_some))
 }
 
 /// A screen of the menu bundle's view with the widget `class` created collapsed in it (UI_Game's `Create`,
@@ -481,12 +489,33 @@ pub struct PauseHost {
     pub screen: MenuScreen,
     /// UI_PauseMenu.
     pub widget: WidgetId,
+    /// The controllers one of whose keyboards held Escape at the last frame (their release edges).
+    escape_ctrls: Vec<usize>,
 }
 
 impl std::fmt::Debug for PauseHost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PauseHost").field("paused", &self.pause.paused).finish_non_exhaustive()
     }
+}
+
+/// Escape at a frame, by controller: each keyboard that pressed or holds it gives the controller whose device reads
+/// that keyboard (the one keyboard's controller outside Local Play).
+#[derive(Debug, Default)]
+pub struct EscapeKeys {
+    /// The controllers whose keyboards pressed Escape this frame, in the order the presses came.
+    pub pressed: Vec<usize>,
+    /// The controllers one of whose keyboards holds Escape now.
+    pub held: Vec<usize>,
+}
+
+/// The controllers that stop holding Escape: those that held it at the last frame (`was`) or pressed it this frame,
+/// and of whose keyboards none holds it now.
+fn escape_released(was: &[usize], pressed: &[usize], held: &[usize]) -> Vec<usize> {
+    let mut out: Vec<usize> = was.iter().chain(pressed).copied().filter(|n| !held.contains(n)).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// What the pause menu's frame leaves for the loop.
@@ -506,7 +535,7 @@ impl PauseHost {
     pub fn new(sh: &mut Shell, setup: &MatchSetup, me: usize, humans: Option<&[(usize, usize)]>) -> Result<PauseHost> {
         let mut pause = MatchPause::new(setup, me, humans);
         let (screen, widget) = make_screen(sh, "UI_PauseMenu", None, Some(&mut pause))?;
-        Ok(PauseHost { pause, screen, widget })
+        Ok(PauseHost { pause, screen, widget, escape_ctrls: Vec::new() })
     }
 
     /// UI_Game.MatchSetPause(pause, playerPausing, isControllerDisconnect) (UG @14953) and SetGamePaused.
@@ -611,19 +640,16 @@ impl PauseHost {
         self.match_set_pause(sh, on, slot, false);
     }
 
-    /// One frame of the pause: the controllers' pass, the key, the menu's frame painted when it shows. `keys`: the
-    /// keys pressed this frame; `escape_held`: Escape held now; `start_down`: each controller's pad Start; `kb`: the
-    /// controller whose device has the keyboard (none: Escape reaches no controller); `dt`: the
-    /// frame's real time; `tutorial_up`: a tutorial's widgets' screen is up under this one (it takes the frame's
-    /// input while this one is not; the port's own: the build's UIManager gives it the focus).
+    /// One frame of the pause: the controllers' pass, the key, the menu's frame painted when it shows. `escape`: the
+    /// controllers whose keyboards pressed and hold Escape this frame (`EscapeKeys`); `start_down`: each controller's
+    /// pad Start; `dt`: the frame's real time; `tutorial_up`: a tutorial's widgets' screen is up under this one (it
+    /// takes the frame's input while this one is not; the port's own: the build's UIManager gives it the focus).
     #[allow(clippy::too_many_arguments)]
     pub fn frame(
         &mut self,
         sh: &mut Shell,
-        keys: &[&'static str],
-        escape_held: bool,
+        escape: &EscapeKeys,
         start_down: &[bool],
-        kb: Option<usize>,
         world_tick: u32,
         dt: f64,
         now: f64,
@@ -636,23 +662,22 @@ impl PauseHost {
         }
         // Escape (PC @6011 -> @232-342; both behind NOT GetIsMultikeyboardEnabled, off in the port). While the menu is
         // up the manager takes the press and the controller never sees it.
+        // Deviation: (the port's own) Escape finds its controller per keyboard (each Local Play keyboard is its
+        // player's); the build's multi keyboard branches are off, and its one keyboard is controller 0's.
         let active = self.screen.active();
         let instant = self.pause.instant();
         if !active
-            && keys.contains(&"Escape")
-            && let Some(n) = kb
+            && let Some(&n) = escape.pressed.first()
             && self.pause.pause_pressed(n, instant)
         {
             self.hold_to_pause_complete(sh, n, world_tick);
         }
-        // Escape's release (the keyboard controller stops holding), a press and release in one frame included.
-        if !escape_held
-            && (self.pause.escape_held || keys.contains(&"Escape"))
-            && let Some(n) = kb
-        {
+        // Escape's release (a controller stops holding once none of its keyboards holds it), a press and release in
+        // one frame included.
+        for n in escape_released(&self.escape_ctrls, &escape.pressed, &escape.held) {
             self.pause.pause_released(n);
         }
-        self.pause.escape_held = escape_held;
+        self.escape_ctrls = escape.held.clone();
         // (a tutorial's widgets' screen under this one takes the frame's input while this one is not up: `rest`)
         // Deviation: the input is split by screen (this one while up, else the tutorial's, releases to both); the
         // build's UIManager gives the focus by widget.
@@ -725,6 +750,49 @@ mod tests {
     }
 
     #[test]
+    fn two_keyboards_join_local_play_as_two_players() {
+        use crate::input::keyboards::Keyboards;
+        let mut ks = Keyboards::default();
+        let mut number = |h: isize| ks.number(h, || Some(format!("container {h}")));
+        // two physical keyboards, numbered as their first keys come; an injected key is keyboard 0's
+        let (a, b) = (number(0x41), number(0x42));
+        assert_eq!((a, b, number(0)), (0, 1, 0));
+        let pads = [None; crate::input::pad::SLOTS];
+        devices::set_local_player_devices(vec![Some(devices::Device::KbmPad0)]);
+        // outside Local Play both keyboards are player 0's, and no keyboard takes a player
+        assert_eq!(key_player(&pads, -1, b, true), Some(0));
+        assert_eq!(devices::local_player_devices(), vec![Some(devices::Device::KbmPad0)]);
+        // the Local Play screen: the first keyboard to press there keeps player 0, the other takes a player
+        devices::set_last_menu_device(InputSource::Kbm);
+        devices::toggle_multi_input(true);
+        devices::listen_pads(true);
+        assert_eq!(key_player(&pads, -1, b, false), Some(0), "a release seats nobody: 'kbm''s player");
+        assert_eq!(key_player(&pads, -1, a, true), Some(0));
+        let p = key_player(&pads, -1, b, true);
+        assert_eq!(p, Some(3));
+        assert_eq!(key_player(&pads, -1, b, false), p);
+        assert_eq!(key_player(&pads, -1, 0, true), Some(0));
+        let humans: Vec<_> = devices::local_player_devices().into_iter().map(Option::unwrap).collect();
+        assert_eq!(humans[0], devices::Device::Kbm);
+        assert_eq!(humans[3], devices::Device::Keyboard(1));
+        devices::listen_pads(false);
+        devices::toggle_multi_input(false);
+    }
+
+    #[test]
+    fn each_controller_lets_go_of_escape_when_its_own_keyboards_do() {
+        // P1 (controller 0) holds Escape, P3 (controller 1) presses it, P1 lets go, then P3
+        assert!(escape_released(&[], &[0], &[0]).is_empty());
+        assert!(escape_released(&[0], &[1], &[0, 1]).is_empty());
+        assert_eq!(escape_released(&[0, 1], &[], &[1]), [0]);
+        assert_eq!(escape_released(&[1], &[], &[]), [1]);
+        // a press and release in one frame
+        assert_eq!(escape_released(&[], &[1], &[]), [1]);
+        // two keyboards of one controller: it holds while either does
+        assert!(escape_released(&[0], &[0], &[0]).is_empty());
+    }
+
+    #[test]
     fn local_play_has_a_controller_per_human() {
         let p = MatchPause::new(&setup(true), 0, Some(&[(2, 1), (0, 0)]));
         assert_eq!(p.ctrls.iter().map(|c| (c.id, c.slot)).collect::<Vec<_>>(), [(0, 0), (1, 2)]);
@@ -776,7 +844,7 @@ mod tests {
 
     #[test]
     fn a_screen_not_active_hears_the_releases_alone() {
-        let key = |down, repeat| MenuInput::Key { key: "Escape", down, repeat, player: 0 };
+        let key = |down, repeat| MenuInput::Key { key: "Escape", down, repeat, player: 0, keyboard: 0 };
         let input = vec![
             key(true, true),
             key(false, false),

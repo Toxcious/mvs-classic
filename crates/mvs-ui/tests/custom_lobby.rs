@@ -168,7 +168,12 @@ fn the_custom_browser_has_no_back_and_the_cancel_leaves() {
     assert!(!s.view.manager.interactor(bi).unwrap().is_enabled());
     for down in [true, false] {
         t += 1.0 / 60.0;
-        s.frame(&mut e.run(), &[MenuInput::Key { key: "Escape", down, repeat: false, player: 0 }], t, &mut out);
+        s.frame(
+            &mut e.run(),
+            &[MenuInput::Key { key: "Escape", down, repeat: false, player: 0, keyboard: 0 }],
+            t,
+            &mut out,
+        );
     }
     for _ in 0..60 {
         t += 1.0 / 60.0;

@@ -193,8 +193,8 @@ impl Lobby {
     }
 
     fn key(&mut self, key: &'static str) {
-        self.frames(2, &[MenuInput::Key { key, down: true, repeat: false, player: 0 }]);
-        self.frames(10, &[MenuInput::Key { key, down: false, repeat: false, player: 0 }]);
+        self.frames(2, &[MenuInput::Key { key, down: true, repeat: false, player: 0, keyboard: 0 }]);
+        self.frames(10, &[MenuInput::Key { key, down: false, repeat: false, player: 0, keyboard: 0 }]);
     }
 
     fn up(&self, id: &str) -> bool {
@@ -263,10 +263,10 @@ fn the_chat_hint_shows_only_on_an_empty_box_without_the_keys() {
     assert!(!l.typing(), "Escape leaves the box");
     assert!(!l.hint_shown(), "the hint stays off over the text");
     l.key("Enter");
-    l.frames(1, &[MenuInput::Key { key: "BackSpace", down: true, repeat: false, player: 0 }]);
-    l.frames(1, &[MenuInput::Key { key: "BackSpace", down: false, repeat: false, player: 0 }]);
-    l.frames(1, &[MenuInput::Key { key: "BackSpace", down: true, repeat: false, player: 0 }]);
-    l.frames(5, &[MenuInput::Key { key: "BackSpace", down: false, repeat: false, player: 0 }]);
+    l.frames(1, &[MenuInput::Key { key: "BackSpace", down: true, repeat: false, player: 0, keyboard: 0 }]);
+    l.frames(1, &[MenuInput::Key { key: "BackSpace", down: false, repeat: false, player: 0, keyboard: 0 }]);
+    l.frames(1, &[MenuInput::Key { key: "BackSpace", down: true, repeat: false, player: 0, keyboard: 0 }]);
+    l.frames(5, &[MenuInput::Key { key: "BackSpace", down: false, repeat: false, player: 0, keyboard: 0 }]);
     l.key("Escape");
     assert!(!l.typing(), "Escape leaves the box");
     assert!(l.hint_shown(), "the hint is back on the empty box without the keys");

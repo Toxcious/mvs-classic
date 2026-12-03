@@ -11,6 +11,12 @@ pub const BLOCKER_NO_PLAYER: &str = "At least one player must be in the match";
 /// The tag on a custom map's tile, in the place of the build's Experimental tag.
 pub const CUSTOM_TAG: &str = "CUSTOM";
 
+/// A Local Play player's keyboard on its slot's header, beside its player and team, while players play on more than
+/// one keyboard: keyboard `n` (1 and up).
+pub fn keyboard(n: usize) -> String {
+    format!("Keyboard {n}")
+}
+
 /// A shipped layout's map name by its key; the key itself for one with no name here.
 pub fn custom_map_name(key: &str) -> &str {
     match key {

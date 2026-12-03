@@ -193,8 +193,8 @@ fn a_pointer_only_screens_keys_turn_cursor_mode_off() {
     step(&mut e, &mut s, &[MenuInput::MouseMove { x: 700.0, y: 500.0 }]);
     step(&mut e, &mut s, &[]);
     assert!(e.pointer.interaction.cursor_mode, "the mouse turned cursor mode on");
-    step(&mut e, &mut s, &[MenuInput::Key { key: "Enter", down: true, repeat: false, player: 0 }]);
-    step(&mut e, &mut s, &[MenuInput::Key { key: "Enter", down: false, repeat: false, player: 0 }]);
+    step(&mut e, &mut s, &[MenuInput::Key { key: "Enter", down: true, repeat: false, player: 0, keyboard: 0 }]);
+    step(&mut e, &mut s, &[MenuInput::Key { key: "Enter", down: false, repeat: false, player: 0, keyboard: 0 }]);
     assert!(!e.pointer.interaction.cursor_mode, "a key turned it off");
     assert_eq!(e.pointer.interaction.last_type, 1, "the keyboard the last device");
     step(&mut e, &mut s, &[MenuInput::MouseButton { button: 0, down: true }]);
