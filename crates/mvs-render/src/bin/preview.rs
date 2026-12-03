@@ -3,7 +3,7 @@
 //!
 //! preview [--store <dir>] --match <trace match> --tick <n> [--stage <stage>] (--look <dir> | --time <time> |
 //!   --precip <fall>) [--seed <n>] [--clock <s>] [--rave-tier high|low] [--zoom <z>] [--clip <seconds>] [--fps 30]
-//!   [--size 1920x1080] [--bench <frames>] [--depth] --out <dir>
+//!   [--size 1920x1080] [--bench <frames>] [--depth] [--no-decor] --out <dir>
 //!
 //! The trace match `<MVS_TRACES>/<name>.trace` is stepped to `--tick` (on `--stage` when given: its level, emitters
 //! and surfaces, the World the trace's), then the look is added: its lights, meshes and particle systems, its camera
@@ -17,7 +17,7 @@
 //! kept busy, as a match keeps it) and prints the weather pass's median GPU time. `--depth` writes the first frame's
 //! scene depth (`<out>/depth.bin`: per pixel, rows top first, the device Z as a little-endian f32, reversed: 0 far)
 //! and its camera (`<out>/camera.json`: origin, TranslatedWorldToView and ViewToClip, UE row vectors), so a point
-//! of the picture maps back to the world.
+//! of the picture maps back to the world. `--no-decor` leaves the game's Christmas decorations off.
 //!
 //! The fighters move as the recording moved them: a preview judges a look, not how a rule plays.
 
@@ -38,7 +38,7 @@ use mvs_view::{FrameInput, FrameTime, MatchCamera, MaterialRef, MeshPose, ViewPo
 
 const USAGE: &str = "usage: preview [--store <dir>] --match <trace match> --tick <n> [--stage <stage>] (--look <dir> | --time <time> | \
                      --precip <fall>) [--seed <n>] [--clock <s>] [--rave-tier high|low] [--zoom <z>] [--clip <seconds>] [--fps 30] \
-                     [--size 1920x1080] [--bench <frames>] [--depth] --out <dir>";
+                     [--size 1920x1080] [--bench <frames>] [--depth] [--no-decor] --out <dir>";
 
 struct Args {
     store: PathBuf,
@@ -58,6 +58,8 @@ struct Args {
     bench: u32,
     /// The still's scene depth and camera written beside it (`depth.bin`, `camera.json`).
     depth: bool,
+    /// The game's Christmas decorations left off (a look's picture of the stage as the build has it).
+    no_decor: bool,
     zoom: Option<f64>,
     clip: Option<f64>,
     fps: u32,
@@ -73,6 +75,7 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut rave_tier = mvs_render::weather::RaveTier::High;
     let mut bench = 0;
     let mut depth = false;
+    let mut no_decor = false;
     while let Some(a) = it.next() {
         let mut val = || it.next().ok_or(format!("{a}: no value"));
         match a.as_str() {
@@ -94,6 +97,10 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--rave-tier" => {
                 let v = val()?;
                 rave_tier = mvs_render::weather::RaveTier::of_name(&v).ok_or(format!("--rave-tier: no tier {v}"))?;
+            }
+            "--no-decor" => {
+                no_decor = true;
+                continue;
             }
             "--depth" => {
                 depth = true;
@@ -131,6 +138,7 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         rave_tier,
         bench,
         depth,
+        no_decor,
         zoom,
         clip,
         fps,
@@ -191,6 +199,7 @@ fn run(a: &Args) -> Result<(), String> {
     let mut fx = Fx::new(&st, trace.header.world_seed as u32).map_err(|x| e(&x))?;
     fx.begin_level(&level_emitters(&st, &stage).map_err(|x| e(&x))?, level_surfaces(&st, &stage).map_err(|x| e(&x))?)
         .map_err(|x| e(&x))?;
+    r.set_decorations(!a.no_decor);
     r.set_stage(&stage).map_err(|x| e(&x))?;
     r.set_rave_tier(a.rave_tier);
     if a.time == Some(mvs_render::weather::TimeOfDay::Rave)
