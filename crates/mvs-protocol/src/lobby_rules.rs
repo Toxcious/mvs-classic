@@ -266,8 +266,8 @@ impl MutatorSet {
 }
 
 /// The lobby settings' values (LobbyOptions). A new lobby starts with every option at its initial value; a lobby
-/// kept across its matches keeps them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// kept across its matches keeps them. (the port's own) A new lobby starts with the KO cam on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LobbyOptions {
     pub public: bool,
@@ -276,11 +276,26 @@ pub struct LobbyOptions {
     pub mutators: MutatorSet,
     #[serde(default, skip_serializing_if = "WheelOptions::is_default")]
     pub wheel: WheelOptions,
-    /// (the port's own) Left off the wire when off, as an older core's lobby has it.
+    /// (the port's own) Left off the wire when off, as an older core's lobby has it (so a lobby's text without it
+    /// reads off, whatever a new lobby starts with).
     #[serde(default, skip_serializing_if = "is_false")]
     pub ko_cam: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub play_of_match: bool,
+}
+
+impl Default for LobbyOptions {
+    fn default() -> LobbyOptions {
+        LobbyOptions {
+            public: false,
+            stocks: false,
+            invited_only: false,
+            mutators: MutatorSet::default(),
+            wheel: WheelOptions::default(),
+            ko_cam: true,
+            play_of_match: false,
+        }
+    }
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // (serde's skip_serializing_if takes a reference)

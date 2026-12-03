@@ -86,8 +86,12 @@ impl Core {
         if lobby && let Some(l) = self.lobby.as_mut() {
             l.match_id = Some(id);
         }
-        // (the port's own) a lobby match's highlights, its options' as the match starts; a queue's none
-        let highlights = if lobby { self.lobby.as_ref().and_then(|l| l.rules.options.highlights()) } else { None };
+        // (the port's own) a lobby match's highlights, its options' as the match starts; a queue's the KO cam
+        let highlights = if lobby {
+            self.lobby.as_ref().and_then(|l| l.rules.options.highlights())
+        } else {
+            Some(mvs_protocol::online::Highlights { ko_cam: true, play: false })
+        };
         // (a queue set's from its humans' combined draws, a lobby's the host's own)
         let seed = match set.and_then(|p| self.pms.get_mut(&p)).and_then(|p| p.rand.as_mut()) {
             Some(r) => 1 + r.int(0x7fff_ffff - 1),

@@ -72,9 +72,9 @@ fn the_ko_cam_reaches_every_start_and_the_next_waits_for_every_member() {
     say(&mut core, &b, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
     say(&mut core, &a, json!({ "t": "lobby.invite", "id": "p2", "spectator": true }), 0.0);
     say(&mut core, &s, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
-    // a member's option is refused; the leader's taken
-    say(&mut core, &b, json!({ "t": "lobby.setOption", "key": "koCam", "value": true }), 0.0);
-    say(&mut core, &a, json!({ "t": "lobby.setOption", "key": "koCam", "value": true }), 0.0);
+    // a member's option is refused (a new lobby's KO cam is on); the leader's taken
+    say(&mut core, &b, json!({ "t": "lobby.setOption", "key": "koCam", "value": false }), 0.0);
+    say(&mut core, &a, json!({ "t": "lobby.setOption", "key": "playOfMatch", "value": false }), 0.0);
     for p in [&a, &b, &s] {
         say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }), 0.0);
     }
@@ -122,6 +122,8 @@ fn a_lobby_with_neither_option_sends_no_highlights() {
     let mut core = core();
     let a = peer(&mut core, 0);
     say(&mut core, &a, json!({ "t": "lobby.enter", "compat": "c1" }), 0.0);
+    // (a new lobby starts with the KO cam on)
+    say(&mut core, &a, json!({ "t": "lobby.setOption", "key": "koCam", "value": false }), 0.0);
     say(&mut core, &a, json!({ "t": "lobby.setTeamStyle", "style": 0 }), 0.0);
     say(
         &mut core,

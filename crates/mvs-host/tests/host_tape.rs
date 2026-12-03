@@ -196,7 +196,31 @@ fn message(text: &str, tape: bool) -> Value {
         let name = o.remove("name").and_then(|w| w.as_str().map(str::to_string)).unwrap_or_default();
         o.insert("text".to_string(), json!(lobby_error_text(&why, &name)));
     }
+    // (the port's own) a queue match's start carries the KO cam and a new lobby's options have it on, which the TS
+    // core never sent
+    if !tape {
+        if let Some(o) = v.as_object_mut()
+            && o.get("t").and_then(Value::as_str) == Some("match.start")
+        {
+            o.remove("highlights");
+        }
+        drop_ko_cam(&mut v);
+    }
     norm(&v)
+}
+
+/// Every lobby options' `koCam` taken out (the port's own option).
+fn drop_ko_cam(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            if let Some(Value::Object(opts)) = o.get_mut("options") {
+                opts.remove("koCam");
+            }
+            o.values_mut().for_each(drop_ko_cam);
+        }
+        Value::Array(a) => a.iter_mut().for_each(drop_ko_cam),
+        _ => {}
+    }
 }
 
 /// An output as the comparison takes it.

@@ -641,8 +641,10 @@ mod tests {
             p.rows.iter().map(|r| r.key).collect::<Vec<_>>(),
             [OptionKey::Stocks, OptionKey::Mutators, OptionKey::KoCam, OptionKey::PlayOfMatch]
         );
-        // (off by default, and a value round-trips through the lobby's options)
+        // (the KO cam on and the play of the match off by default, and a value round-trips through the options)
         let mut o = mvs_protocol::lobby_rules::LobbyOptions::default();
+        assert_eq!(o.get(OptionKey::KoCam), OptionValue::Bool(true));
+        assert!(o.set(OptionKey::KoCam, OptionValue::Bool(false)));
         for k in [OptionKey::KoCam, OptionKey::PlayOfMatch] {
             assert_eq!(o.get(k), OptionValue::Bool(false));
             assert!(o.set(k, OptionValue::Bool(true)));

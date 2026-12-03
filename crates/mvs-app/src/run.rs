@@ -4002,7 +4002,8 @@ fn ms(a: Instant, b: Instant) -> f64 {
 
 /// (the port's own) The highlights a match of `kind` shows at its end: a custom lobby's options (`lobby`: an online
 /// lobby's match.start carries them, a queue's never) or the command line's (`dev`: `--ko-cam`,
-/// `--play-of-match`) in a lobby's match and an online one; `dev` alone in Local Play; none in the other kinds. An
+/// `--play-of-match`) in a lobby's match and an online one; in Local Play the KO cam (it has no options page)
+/// and `dev`'s play of the match; none in the other kinds. An
 /// online lobby's match with no other human runs as this game's alone, a default match with the lobby's options
 /// (`glue::match_start_of`); every other default match's are none.
 fn highlights_shown(
@@ -4014,7 +4015,7 @@ fn highlights_shown(
         MatchKind::Custom { .. } | MatchKind::Online { .. } | MatchKind::Default => {
             mvs_protocol::online::Highlights { ko_cam: lobby.ko_cam || dev.ko_cam, play: lobby.play || dev.play }
         }
-        MatchKind::LocalPlay => dev,
+        MatchKind::LocalPlay => mvs_protocol::online::Highlights { ko_cam: true, play: dev.play },
         _ => mvs_protocol::online::Highlights::default(),
     }
 }
@@ -4023,8 +4024,8 @@ fn highlights_shown(
 mod tests {
     use super::*;
 
-    /// A lobby's highlights show in the default match an online lobby with no other human runs as; Local Play and
-    /// an Arcade round take none of them.
+    /// A lobby's highlights show in the default match an online lobby with no other human runs as; Local Play
+    /// shows the KO cam and takes none of them; an Arcade round shows none.
     #[test]
     fn a_lobbys_highlights_show_in_its_match_run_alone() {
         use mvs_protocol::online::Highlights;
@@ -4032,10 +4033,10 @@ mod tests {
         let none = Highlights::default();
         assert_eq!(highlights_shown(&MatchKind::Default, lobby, none), lobby);
         assert_eq!(highlights_shown(&MatchKind::Default, none, none), none);
-        assert_eq!(highlights_shown(&MatchKind::LocalPlay, lobby, none), none);
-        let dev = Highlights { ko_cam: true, play: false };
-        assert_eq!(highlights_shown(&MatchKind::LocalPlay, none, dev), dev);
-        assert_eq!(highlights_shown(&MatchKind::Arcade, lobby, dev), none);
+        let ko = Highlights { ko_cam: true, play: false };
+        assert_eq!(highlights_shown(&MatchKind::LocalPlay, lobby, none), ko);
+        assert_eq!(highlights_shown(&MatchKind::LocalPlay, none, lobby), lobby);
+        assert_eq!(highlights_shown(&MatchKind::Arcade, lobby, ko), none);
     }
 
     /// A mode's World (Waves: the player and the enemies spawn later) has no fighter at the start, and its player is
