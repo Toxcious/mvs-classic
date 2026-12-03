@@ -449,10 +449,6 @@ impl Referee {
     /// not ruled: every peer thinks them alike; a slot past the match's or named twice is passed over) and the match's
     /// tick 0 in ms of the clock every later call passes.
     pub fn new(slots: usize, humans: &[usize], tick0: f64) -> Referee {
-        debug_assert!(
-            slots <= MAX_SLOTS && humans.iter().all(|&s| s < slots),
-            "a match of {slots} slots does not hold its humans' {humans:?}"
-        );
         let n = slots.min(MAX_SLOTS);
         let mut r = Referee {
             slots: Vec::new(),
