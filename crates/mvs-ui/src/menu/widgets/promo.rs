@@ -28,14 +28,23 @@ use crate::menu::scroll::{ScrollDestination, scroll_into_view};
 use crate::menu::view::MenuView;
 use crate::slate::{HAlign, Margin, Mid, VAlign, Vis, WidgetId};
 
-/// What UI_PromoTickerItemSmall reads of a Promotion (the struct's other fields are not read by the two classes).
+/// What UI_PromoTickerItemSmall and UI_PromoTickerLarge read of a Promotion (the struct's other fields, the purchase,
+/// action and deep link data, are none in every promotion of the port: their buttons stay hidden).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Promotion {
     pub slug: String,
-    /// A UI_PromoParent child class by name ("" = none).
+    /// A UI_PromoParent child class by name ("" = none: the hydra look, its title, description and pictures).
     pub pre_determined_widget: String,
     pub title_small: String,
+    pub title: String,
+    pub description: String,
+    /// The pictures the build downloads by URL; the port's own promotions name a picture of the port's own instead
+    /// (`mvs_render::port_pictures`, `mvs_render::map_pictures::NEWS_HOLIDAYS`).
     pub small_image_url: String,
+    pub large_image_url: String,
+    /// (the port's own) The large picture is a screenshot of one of the port's screens: set under the text on a dark
+    /// page (`PromoTickerLarge::hydra_look`), not behind it.
+    pub inset: bool,
 }
 
 /// The part of the page's width one thumbnail covers: the box's sizeContainer, 500 of the 1920 wide layout (the mip
@@ -49,26 +58,59 @@ fn promo_widget<'a>(b: &'a Bundle, cls: &str) -> Option<(&'a str, &'a str)> {
 }
 
 /// (the port's own) The thumbnails the main menu's promotions box draws (a promotion's PreDeterminedWidget class's
-/// Thumbnail). Held before the main menu's first frame.
+/// Thumbnail, else its small image). Held before the main menu's first frame.
 pub fn promo_pictures(b: &Bundle) -> Vec<String> {
     local_promotions(b)
         .iter()
-        .filter_map(|p| promo_widget(b, &p.pre_determined_widget).map(|(_, t)| t.to_string()))
+        .filter_map(|p| match promo_widget(b, &p.pre_determined_widget) {
+            Some((_, t)) => Some(t.to_string()),
+            None => (!p.small_image_url.is_empty()).then(|| p.small_image_url.clone()),
+        })
         .collect()
 }
 
-/// (the port's own) The promotions the ticker shows, by slug: the holidays' one. The others the bundle has (what it
-/// shows the rest of the year): cromulons, batmanday, scoobymansion.
-pub const SHOWN: &[&str] = &["festiversus"];
-
-/// (the port's own) The promotions the ticker shows (`SHOWN`): some of the build's own UI_PromoParent children named
-/// as PreDeterminedWidget, standing in for the backend's (the build waits for ClientHydraManager's PromotionsManager
-/// and its GetCachedPromotions, which never come without the backend).
-pub fn local_promotions(b: &Bundle) -> Vec<Promotion> {
-    let mut list = bundle_promotions(b);
-    list.retain(|p| SHOWN.contains(&p.slug.as_str()));
-    list
+/// (the port's own) The holidays' card's picture on the box, and the one its page draws until its own
+/// (`map_pictures::NEWS_HOLIDAYS`, made on the player's machine) is there: the build's holiday promotion's thumbnail
+/// (UI_Promo_Winter2022's).
+pub fn holidays_base_picture(b: &Bundle) -> Option<String> {
+    let p = bundle_promotions(b).into_iter().find(|p| p.slug == "festiversus")?;
+    promo_widget(b, &p.pre_determined_widget).map(|(_, t)| t.to_string())
 }
+
+/// (the port's own) The promotions the ticker shows, the port's own news in the hydra look, standing in for the
+/// backend's (the build waits for ClientHydraManager's PromotionsManager and its GetCachedPromotions, which never
+/// come without the backend): the holidays (the stages' Christmas decorations, and where they are turned off) and
+/// the mods the launcher adds. Their cards on the box draw build pictures (`holidays_base_picture`,
+/// `MODS_CARD`); their pages the port's own. The build's own UI_PromoParent children (`bundle_promotions`) are not
+/// shown.
+pub fn local_promotions(b: &Bundle) -> Vec<Promotion> {
+    use crate::menu::custom_text as t;
+    let news = |slug: &str, title: &str, description: &str, (small, large): (&str, &str), inset: bool| Promotion {
+        slug: slug.to_string(),
+        pre_determined_widget: String::new(),
+        title_small: title.to_string(),
+        title: title.to_string(),
+        description: description.to_string(),
+        small_image_url: small.to_string(),
+        large_image_url: large.to_string(),
+        inset,
+    };
+    let holiday_card = holidays_base_picture(b).unwrap_or_default();
+    vec![
+        news(
+            "holidays",
+            t::NEWS_HOLIDAYS_TITLE,
+            t::NEWS_HOLIDAYS_TEXT,
+            (&holiday_card, mvs_render::map_pictures::NEWS_HOLIDAYS),
+            false,
+        ),
+        news("mods", t::NEWS_MODS_TITLE, t::NEWS_MODS_TEXT, (MODS_CARD, mvs_render::port_pictures::NEWS_MODS), true),
+    ]
+}
+
+/// (the port's own) The mods' card on the box: the build's maintenance promotion's thumbnail, a wrench on a gear.
+pub const MODS_CARD: &str =
+    "/Game/Panda_Main/UI/MainMenu/PromoTicker/Maintenance_Promo_Thumbnails.Maintenance_Promo_Thumbnails";
 
 /// Every promotion of the menu bundle.
 pub fn bundle_promotions(b: &Bundle) -> Vec<Promotion> {
@@ -293,10 +335,10 @@ impl PromoTickerItemSmall {
     }
 
     /// UpdateAppearance @333: with a PreDeterminedWidget, the image's loading look and LoadAssetClass of it (->
-    /// OnLoaded @978); else the title from TitleSmall, the loading look and DownloadImage(SmallImageUrl) (@500),
-    /// which the port cannot do (no backend): warned once, the item stays loading. A class that is not in the
-    /// bundle's promo widgets is warned and stays loading (a class that does not load: the cast @1081 fails).
-    /// Port: the class loads at once (the thumbnail is asked for and drawn when the renderer has it).
+    /// OnLoaded @978); else the title from TitleSmall, the loading look and DownloadImage(SmallImageUrl) (@500) ->
+    /// OnSuccess @54: thumbnail.SetBrushFromTextureDynamic(its texture, false), the loading look off. A class that is
+    /// not in the bundle's promo widgets is warned and stays loading (a class that does not load: the cast @1081
+    /// fails). Port: the class loads at once (the thumbnail is asked for and drawn when the renderer has it).
     fn update_appearance(&mut self, cx: &mut Cx<'_>) {
         let cls = self.promotion.pre_determined_widget.clone();
         if !cls.is_empty() {
@@ -316,7 +358,29 @@ impl PromoTickerItemSmall {
         let t = self.promotion.title_small.clone();
         Self::update_title(cx, &t);
         Self::toggle_image_loading(cx, true);
-        warn_once("promodownload", "promo item: DownloadImage(SmallImageUrl) is not ported (no backend)");
+        // Deviation: no download (no backend): the port's own promotions name a picture of the port's own, drawn
+        // when the renderer has it.
+        let url = self.promotion.small_image_url.clone();
+        if url.is_empty() {
+            return;
+        }
+        // (a build texture, as on_loaded draws a class's Thumbnail: asked for now, its size kept when it is not
+        // square; else one of the port's own pictures, at its shape: the card shows the whole picture)
+        let b = cx.view.bundle.clone();
+        let info = b.textures.get(&url);
+        if info.is_some() {
+            cx.view.load_texture(&url);
+        }
+        let th = find(cx, "thumbnail");
+        let x = wd(cx, th);
+        x.tex = Some(info.map_or(url.as_str(), |t| t.entry()).to_string());
+        x.mid = None;
+        match info {
+            Some(t) if t.w != t.h => [x.brush_w, x.brush_h] = [f64::from(t.w), f64::from(t.h)],
+            Some(_) => {}
+            None => [x.brush_w, x.brush_h] = NEWS_PICTURE,
+        }
+        Self::toggle_image_loading(cx, false);
     }
 
     /// OnLoaded @978: the class's object (SpawnObject, cast to UI_PromoParent): Update Title(its Title),
@@ -358,16 +422,29 @@ impl Controller for PromoTickerItemSmall {}
 
 // ---------- UI_PromoTickerLarge (the modal promoTicker) ----------
 
+/// (the port's own) The size of the port's own news pictures (`mvs_render::map_pictures::NEWS_SIZE`, the Mods page's
+/// shot).
+const NEWS_PICTURE: [f64; 2] = [1600.0, 900.0];
+/// (the port's own) The hydra look's shade: its height in the page's units, its darkness at the top.
+const SHADE_HEIGHT: f64 = 560.0;
+const SHADE_ALPHA: f64 = 0.65;
+/// (the port's own) An inset picture's size and its margin from the page's left and top: under the text, at its
+/// left edge. In the page's units, which ScaleBox_0 draws at 3/4 on a 1080p screen.
+const INSET_SIZE: [f64; 2] = [1400.0, 788.0];
+const INSET_PAD: Margin = Margin { l: 100.0, t: 390.0, r: 0.0, b: 0.0 };
+/// (the port's own) The page behind an inset picture: the launcher's night blue (linear).
+const NEWS_PAGE: [f64; 4] = [0.004, 0.007, 0.04, 1.0];
+
 const L_BACK: u32 = 1;
 const L_BAR_CLICK: u32 = 2;
 const L_PAGE: u32 = 3;
 const R_POST_SHOW: u32 = 1;
 
 /// UI_PromoTickerLarge (a UI_ModalBase child): the promotions' titles on a section bar (Collapsed in its tree), the
-/// pips and the current promotion's PreDeterminedWidget in ContentPanel. The image downloader (PreConstruct @4479,
-/// OnImageReady), the analytics (Record UIFlow Event), the hydra promotion's look (@1558: title, description, the
-/// Purchase, Link and DeepLink buttons and the downloaded image; every promotion of the port has a widget, so it
-/// never shows) and those buttons' clicks are not ported.
+/// pips and the current promotion's PreDeterminedWidget in ContentPanel, or the hydra look of one without (its title,
+/// description and large picture). The image downloader (PreConstruct @4479; the port's own promotions name their
+/// pictures), the analytics (Record UIFlow Event) and the Purchase, Link and DeepLink buttons' clicks are not ported
+/// (no promotion of the port has their data).
 #[derive(Debug, Default)]
 pub struct PromoTickerLarge {
     base: ModalBase,
@@ -379,6 +456,8 @@ pub struct PromoTickerLarge {
     /// PreDeterminedWidgets: the widgets in ContentPanel.
     shown: Vec<WidgetId>,
     section_bar_params: Vec<Value>,
+    /// (the port's own) The hydra look's shade under the text (`hydra_look`), made on its first.
+    shade: Option<WidgetId>,
 }
 
 impl PromoTickerLarge {
@@ -457,14 +536,10 @@ impl PromoTickerLarge {
     /// (BPI_ModalInterface) @3980. Then UpdatingAppearance off (@4164).
     fn update_appearance(&mut self, cx: &mut Cx<'_>) {
         self.remove_all_pre_determined_widgets(cx);
-        let Some(p) = usize::try_from(self.current).ok().and_then(|i| self.promotions.get(i)).cloned() else {
-            // GetCurrentData of an index out of range: Array_Get's default Promotion, no widget
-            warn_once("promohydra", "promo ticker: a promotion without a widget (the hydra look) is not ported");
-            self.updating = false;
-            return;
-        };
+        // (GetCurrentData of an index out of range: Array_Get's default Promotion, no widget)
+        let p = usize::try_from(self.current).ok().and_then(|i| self.promotions.get(i)).cloned().unwrap_or_default();
         if p.pre_determined_widget.is_empty() {
-            warn_once("promohydra", "promo ticker: a promotion without a widget (the hydra look) is not ported");
+            self.hydra_look(cx, &p);
             self.updating = false;
             return;
         }
@@ -494,6 +569,75 @@ impl PromoTickerLarge {
             });
         }
         self.updating = false;
+    }
+
+    /// A promotion without a PreDeterminedWidget (@4121, then @2527 -> @1558): HydraData Visible, titleLabel and
+    /// descriptionLabel its Title and Description; Btn_Purchase, Btn_Link and Btn_DeepLink Hidden (it has no purchase,
+    /// action or deep link data: Conditional Visibility's false); the loading look on and the Image Downloader's
+    /// GetImage(LargeImageUrl) -> OnImageReady @4700: promoImage.SetBrushFromTextureDynamic(its texture, false) when
+    /// it is still the current promotion's, the loading look off and ImageLoadedAnim; then ChangeAnim (@2227).
+    // Deviation: no download (no backend): the port's own promotions name a picture of the port's own, there at once
+    // (drawn when the renderer has it). The port's own look adds a shade over the picture's top, so the white text
+    // reads over a bright stage, and sets an `inset` picture under the text on a dark page.
+    fn hydra_look(&mut self, cx: &mut Cx<'_>, p: &Promotion) {
+        let hd = find(cx, "HydraData");
+        wd(cx, hd).vis = Vis::Visible;
+        let shade = self.news_shade(cx, hd);
+        wd(cx, shade).vis = if p.inset { Vis::Collapsed } else { Vis::HitTestInvisible };
+        let bg = find(cx, "promoImageBG");
+        wd(cx, bg).color = if p.inset { NEWS_PAGE } else { [0.0, 0.0, 0.0, 1.0] };
+        let img = find(cx, "promoImage");
+        let x = wd(cx, img);
+        let (size, align, pad) = match p.inset {
+            true => (INSET_SIZE, (HAlign::Left, VAlign::Top), INSET_PAD),
+            false => ([1920.0, 1080.0], (HAlign::Fill, VAlign::Fill), Margin::default()),
+        };
+        [x.brush_w, x.brush_h] = size;
+        (x.h_align, x.v_align) = align;
+        x.pad = pad;
+        for (n, t) in [("titleLabel", &p.title), ("descriptionLabel", &p.description)] {
+            let l = find(cx, n);
+            wd(cx, l).text = t.clone();
+        }
+        for n in ["Btn_Purchase", "Btn_Link", "Btn_DeepLink"] {
+            let b = find(cx, n);
+            wd(cx, b).vis = Vis::Hidden;
+        }
+        Self::toggle_image_loading(cx, true);
+        let me = cx.w;
+        if !p.large_image_url.is_empty() {
+            let img = find(cx, "promoImage");
+            let x = wd(cx, img);
+            x.tex = Some(p.large_image_url.clone());
+            x.mid = None;
+            Self::toggle_image_loading(cx, false);
+            cx.view.play(me, "ImageLoadedAnim", false, 1.0);
+        }
+        cx.view.play(me, "ChangeAnim", false, 1.0);
+    }
+
+    /// (the port's own) The shade over the hydra look's picture under its text: the soft edge (`port_ramp_v`) turned
+    /// over, dark at the top, put in HydraData over promoImage and under the text.
+    fn news_shade(&mut self, cx: &mut Cx<'_>, hydra: WidgetId) -> WidgetId {
+        if let Some(s) = self.shade {
+            return s;
+        }
+        let b = cx.view.bundle.clone();
+        let s = cx.view.tree_mut().create_plain(&b, "Image", "NewsShade");
+        let x = wd(cx, s);
+        x.tex = Some(mvs_render::port_icons::RAMP_V.to_string());
+        x.brush_w = 1.0;
+        x.brush_h = SHADE_HEIGHT;
+        x.brush_tint = [1.0; 4];
+        x.color = [0.0, 0.0, 0.0, SHADE_ALPHA];
+        x.h_align = HAlign::Fill;
+        x.v_align = VAlign::Top;
+        x.transform.angle = 180.0;
+        x.transform.pivot = [0.5, 0.5];
+        // (after promoImageBG and promoImage)
+        cx.view.tree_mut().insert(hydra, s, Some(2));
+        self.shade = Some(s);
+        s
     }
 
     /// RemoveAllPreDeterminedWidgets: from the last, each Collapsed, its RequestDismiss("", false) when it is a

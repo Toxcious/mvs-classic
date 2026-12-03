@@ -1361,6 +1361,7 @@ impl Ui {
                     Some(path)
                         if !self.pictures.contains_key(path)
                             && !mvs_render::port_icons::is_port_icon(path)
+                            && !mvs_render::port_pictures::is_port_picture(path)
                             && !["texture", "image"]
                                 .iter()
                                 .any(|k| assets.store().kind(k).is_ok_and(|p| p.has(path))) =>

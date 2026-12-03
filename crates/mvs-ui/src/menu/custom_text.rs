@@ -8,6 +8,14 @@ pub const BLOCKER_NO_BIG_MAP: &str = "Too many players for selected maps";
 /// The custom lobby's start blocker while every human is a spectator: a match of bots alone has nobody to play it.
 pub const BLOCKER_NO_PLAYER: &str = "At least one player must be in the match";
 
+/// The home screen's news (`widgets::promo::local_promotions`): a card's title and its page's text. The holidays'
+/// names the Classic page's Christmas Decorations row.
+pub const NEWS_HOLIDAYS_TITLE: &str = "Happy Holidays!";
+pub const NEWS_HOLIDAYS_TEXT: &str = "All stages have been decorated for the holidays. For the Grinch: you can turn off the decorations in Settings, under Classic.";
+pub const NEWS_MODS_TITLE: &str = "Mods are supported!";
+pub const NEWS_MODS_TEXT: &str =
+    "Mods made for the Open Beta work here too. Add and turn them on from the launcher's Mods page.";
+
 /// The tag on a custom map's tile, in the place of the build's Experimental tag.
 pub const CUSTOM_TAG: &str = "CUSTOM";
 

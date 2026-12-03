@@ -33,6 +33,7 @@ pub mod material;
 pub mod menuscene;
 pub mod particles;
 pub mod port_icons;
+pub mod port_pictures;
 pub mod post;
 pub mod renderer;
 pub mod scene;

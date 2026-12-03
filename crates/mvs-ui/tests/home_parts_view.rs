@@ -375,6 +375,41 @@ fn the_large_promo_ticker_shows_the_promotion_of_its_page() {
     assert_eq!(shown(&s), list[2 % list.len()].pre_determined_widget);
 }
 
+/// The port's own news has no widget: the promo modal shows the hydra look, its title, text and picture, with no
+/// button, and a page change shows the next one's.
+#[test]
+fn the_large_promo_ticker_shows_the_news_in_the_hydra_look() {
+    use mvs_ui::menu::widgets::promo::{PromoTickerLarge, local_promotions};
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    let list = local_promotions(&e.bundle);
+    assert_eq!(list.len(), 2, "the holidays and the mods");
+    let m = s.with_cx(&mut e.run(), |cx| show_modal_generic(cx, false, "UI_PromoTickerLarge", "promoTicker", ""));
+    let m = m.expect("the large ticker is shown");
+    let l2 = list.clone();
+    s.with_cx(&mut e.run(), |cx| cx.visit::<PromoTickerLarge, _>(m, |l, cx| l.init(cx, l2, 0)));
+    frames(&mut e, &mut s, 1.0, 0.5);
+    let check = |s: &MenuScreen, p: &mvs_ui::menu::widgets::promo::Promotion| {
+        let t = s.view.tree();
+        let w = |n: &str| t.widget(t.find_in(m, n));
+        assert_eq!(w("HydraData").vis, Vis::Visible);
+        assert_eq!(w("titleLabel").text, p.title);
+        assert_eq!(w("descriptionLabel").text, p.description);
+        assert_eq!(w("promoImage").tex.as_deref(), Some(p.large_image_url.as_str()));
+        assert_eq!(w("promoImage").vis, Vis::SelfHitTestInvisible);
+        for b in ["Btn_Purchase", "Btn_Link", "Btn_DeepLink"] {
+            assert_eq!(w(b).vis, Vis::Hidden, "{b}");
+        }
+    };
+    check(&s, &list[0]);
+    s.with_cx(&mut e.run(), |cx| {
+        let p = cx.view.tree().find_in(m, "UI_PaginationPips");
+        cx.visit::<PaginationPips, _>(p, |p, cx| p.increment_page(cx, 1));
+    });
+    frames(&mut e, &mut s, 1.6, 0.2);
+    check(&s, &list[1]);
+}
+
 #[test]
 fn the_promo_ticker_scrolls_to_the_page_its_timer_turns() {
     use mvs_ui::menu::widgets::promo::{PromoTickerSmall, bundle_promotions};

@@ -2,6 +2,8 @@
 //! the game takes once on the player's machine and keeps beside the store (`mvs_app::map_pictures`), never one of the
 //! build's files. A map's picture is named `port_map_picture_<map>` wherever a brush names a texture; until its shot
 //! is made the name draws its base map's picture ([`Assets::set_map_picture`](crate::assets::Assets)).
+//!
+//! The holidays' news card has one too (`NEWS_HOLIDAYS`): a beta stage with its Christmas decorations, wide.
 
 /// The start of every map picture's name.
 pub const PREFIX: &str = "port_map_picture_";
@@ -10,6 +12,16 @@ pub const PREFIX: &str = "port_map_picture_";
 // Deviation: half the build's side: a card or a tile draws it at a few hundred pixels, and the picture is kept on the
 // GPU for the program's life (`Assets` images).
 pub const SIZE: u32 = 1024;
+
+/// The holidays' news card's picture (the menus' `promo`): a shot of `NEWS_STAGE` with its decorations on.
+pub const NEWS_HOLIDAYS: &str = "port_map_picture_news_holidays";
+
+/// The stage of `NEWS_HOLIDAYS`: Sky Arena (its standard layout) at night in the snow (`mvs_app::map_pictures`).
+pub const NEWS_STAGE: &str = "m011";
+
+/// The size of `NEWS_HOLIDAYS`: the news page's picture is 1920 x 1080 and its card's 500 x 275.
+// Deviation: under the page's size, as the maps' pictures are: the picture is kept on the GPU for the program's life.
+pub const NEWS_SIZE: [u32; 2] = [1600, 900];
 
 /// The picture name of the menus' map `map` (`map_custom_<key>`).
 pub fn name(map: &str) -> String {

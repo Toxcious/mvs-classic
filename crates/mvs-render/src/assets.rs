@@ -427,7 +427,12 @@ fn image_texture(gpu: &Gpu, bytes: &[u8], path: &str) -> Result<Texture> {
 /// A custom map's picture (`map_pictures`) from its PNG file as an sRGB RGBA8 texture with its mips.
 fn map_picture_texture(gpu: &Gpu, file: &std::path::Path, name: &str) -> Result<Texture> {
     let bytes = std::fs::read(file).map_err(|e| bad(name, format!("{}: {e}", file.display())))?;
-    let (w, h, rgba) = png_rgba(&bytes, name)?;
+    png_texture(gpu, &bytes, name)
+}
+
+/// A PNG as an sRGB RGBA8 texture with its mips (a custom map's picture, one of the port's own pictures).
+fn png_texture(gpu: &Gpu, bytes: &[u8], name: &str) -> Result<Texture> {
+    let (w, h, rgba) = png_rgba(bytes, name)?;
     let below = crate::map_pictures::mips(&rgba, w, h);
     let desc = TexDesc {
         kind: TexKind::D2,
@@ -858,7 +863,8 @@ impl Assets {
         self.shared.far_depth()
     }
 
-    /// An image kind entry (an engine Slate brush .png) or one of the port's own icons (`port_icons`) as an sRGB
+    /// An image kind entry (an engine Slate brush .png), one of the port's own icons (`port_icons`) or pictures
+    /// (`port_pictures`) as an sRGB
     /// RGBA8 texture, made now if no loader has it.
     pub fn image(&self, path: &str) -> Result<Arc<Texture>> {
         if let Some(t) = lock(&self.shared.images).get(path) {
@@ -1143,6 +1149,9 @@ impl Shared {
         let t = match (crate::port_icons::mips(path), file) {
             (Some(mips), _) => Arc::new(port_icon_texture(&self.gpu, &mips)?),
             (None, Some(file)) => Arc::new(map_picture_texture(&self.gpu, &file, path)?),
+            (None, None) if let Some(png) = crate::port_pictures::png(path) => {
+                Arc::new(png_texture(&self.gpu, png, path)?)
+            }
             (None, None) => Arc::new(image_texture(&self.gpu, &self.store.kind("image")?.bytes(path)?, path)?),
         };
         Ok(lock(&self.images).entry(path.to_string()).or_insert(t).clone())
