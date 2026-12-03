@@ -423,8 +423,8 @@ fn item_over(w: &World, shapes: &[WorldSphere], pr: ActorRef) -> bool {
 
 // ---------------------------------------------------------------- the overlaps
 
-/// The begin overlaps of this frame: each fighter, projectile and item that touches a box now and did not at the last test,
-/// in the world's lists' order.
+/// The begin overlaps of this frame: each fighter, projectile and item that touches a box now and did not at the last
+/// test, in the world's lists' order.
 fn overlaps(w: &mut World, id: ActorId) {
     let shapes = house_boxes(w, id);
     for f in match_fighters(w) {

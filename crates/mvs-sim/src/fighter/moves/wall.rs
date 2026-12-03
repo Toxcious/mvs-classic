@@ -161,6 +161,8 @@ pub fn set_wall_slide_velocity(w: &mut World, f: FighterId) {
     let m = fi.wall.wall_mult;
     // @132073-132115: a pawn with CanStickToWall hangs at 0.0001 of the terminal whatever the stick, until the
     // penalty multiplier passes 1 (@132205) and its slide takes over as for everyone.
+    // Deviation: the build then runs SFX_Wall_Disable each tick while such a pawn holds up, else SFX_Wall_Enter
+    // (@132392-132521); the port posts the wall effects at the slide's start only.
     let base = if can_stick_to_wall(w, f) { WALL_STICK_MULT } else { slow };
     let v = if m > 1.0 { WALL_SLIDE_TERMINAL * m } else { WALL_SLIDE_TERMINAL * base };
     set_terminal(w, f, false, v, false);

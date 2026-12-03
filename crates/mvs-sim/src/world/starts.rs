@@ -44,8 +44,8 @@ pub fn sorted_index(setup: &MatchSetup, teams: &[i32], i: usize) -> usize {
 /// The starts of team-sorted indexes `ns` for the team style `tag`, one per entry of `ns`: below four the stage's
 /// `Player<n + 1>` / `Respawn<n + 1>`, the first one with the style's actor tag (ParentGameMode.GetPlayerStart).
 /// From four on (the port's own big matches), taken in index order: the stage's own point of that index when it stands
-/// [`MIN_START_GAP`] or more from every start taken before it and over a floor ([`grounded`]), else the port's own ([`extra_start`]). None where the
-/// stage lacks one of its four or an extra start finds no place.
+/// [`MIN_START_GAP`] or more from every start taken before it and over a floor ([`grounded`]), else the port's own
+/// ([`extra_start`]). None where the stage lacks one of its four or an extra start finds no place.
 // Deviation: the build reads four starts per tag. The Player5..8 / Respawn5..8 some stages hold (TrainingRoomSmall's
 // Respawn5..8) are data the beta never used, and some of them stand on another start (Batcave's Player5 on Player3,
 // TreeHouse's Player7 on Player3, TreeHouseSmall's Player7 / 8 on Player5 / 6, M009 small's Player5 80 from
@@ -143,8 +143,9 @@ fn extra_start(st: &StageData, kind: StartKind, tag: &str, n: usize, taken: &[Sp
         (clear(taken, p) && grounded(st, p)).then_some(p)
     })
 }
-/// Whether a fighter standing at `p` has a floor under it ([`floor_top`]) with its whole capsule
-/// ([`BF_CAPSULE_RADIUS`]) inside the floor's span, not hanging past its end.
+
+/// Whether a fighter standing at `p` has a walking box under both sides of its capsule ([`BF_CAPSULE_RADIUS`]):
+/// a start hanging past a floor's end over nothing fails. The two sides may stand on different boxes.
 // Deviation: the port's own test for its big matches' starts; Trophy's Edge's unused Player7 / 8 stand past its floor.
 pub fn grounded(st: &StageData, p: SpawnPoint) -> bool {
     let r = f64::from(BF_CAPSULE_RADIUS);
