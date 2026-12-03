@@ -16,7 +16,7 @@
 
 use std::any::Any;
 
-use mvs_protocol::lobby_rules::{BOT_DIFFICULTY_EXPERT, LobbyPlayer, LobbyStyle};
+use mvs_protocol::lobby_rules::{BOT_DIFFICULTY_EXPERT, LobbyPlayer, LobbyRules, LobbyStyle, MatchShape};
 use serde_json::{Value, json};
 
 use super::super::screens::lab_selectors::{LabCharacterSelector, LabSkinSelector};
@@ -956,8 +956,34 @@ impl Controller for CustomGameMapThumbnail {
 
 /// The owner of the pictures the lobby holds ahead.
 const PICTURES_LOBBY: &str = "lobby";
-/// EMapRotation names of the three custom rotations: the maps the lobby picks from.
+/// EMapRotation names of the three custom rotations: the maps the lobby's picker shows (the lobby's style says which
+/// of them are available: `lobby_map_fits`).
 const LOBBY_MAP_ROTATIONS: [&str; 3] = ["CustomSolos", "CustomDuos", "CustomFreeForAll"];
+
+/// Whether the lobby's map picker makes the MapData `map` available to a lobby of `style` (`Bundle::map_fits`): Free
+/// For All, CustomFreeForAll's maps; Versus, those of either split's match (1 vs 1 or teams).
+/// Deviation: the build's lobby has a style per split (1 vs 1: CustomSolos, 2 vs 2: CustomDuos); the port's Versus
+/// takes both, and its start draws from those that fit the split it starts with (`map_plays`).
+pub fn lobby_map_fits(bundle: &crate::Bundle, map: &str, style: LobbyStyle) -> bool {
+    use mvs_sim::setup::TeamStyle;
+    match style {
+        LobbyStyle::Versus => bundle.map_fits(map, TeamStyle::OneVsOne) || bundle.map_fits(map, TeamStyle::TwoVsTwo),
+        LobbyStyle::FreeForAll => bundle.map_fits(map, TeamStyle::FreeForAll),
+    }
+}
+
+/// Whether the MapData `map` holds the lobby's match of `shape` (`LobbyRules::match_maps`): its rotation holds the
+/// match's team style (`Bundle::map_fits`) and, for a big match, its stage has a start for each player
+/// (`Bundle::map_holds_big`).
+pub fn map_plays(bundle: &crate::Bundle, map: &str, shape: MatchShape) -> bool {
+    use mvs_sim::setup::TeamStyle;
+    let style = match shape.team_style {
+        mvs_protocol::setup::ONE_VS_ONE => TeamStyle::OneVsOne,
+        mvs_protocol::setup::TWO_VS_TWO => TeamStyle::TwoVsTwo,
+        _ => TeamStyle::FreeForAll,
+    };
+    bundle.map_fits(map, style) && (!shape.big || bundle.map_holds_big(map, style))
+}
 /// How far a lobby scroll box's clip reaches past its sides: room for a hover outline.
 const CLIP_BLEED: f64 = 16.0;
 const LOBBY_DROPS: [&str; 4] = ["UI_DropGameMode", "UI_DropRingouts", "UI_DropTime", "UI_DropMatches"];
@@ -1824,6 +1850,7 @@ impl CustomGame {
     fn on_event(&mut self, cx: &mut Cx<'_>, e: LobbyEvent) {
         match e {
             LobbyEvent::LobbyStarted => {
+                self.keep_fitting_maps(cx);
                 self.update_teams(cx);
                 self.update_start_match_enabled(cx);
                 self.update_is_leader(cx);
@@ -1833,6 +1860,7 @@ impl CustomGame {
                 self.update_start_match_enabled(cx);
             }
             LobbyEvent::TeamStyleUpdated(style) => {
+                self.keep_fitting_maps(cx);
                 self.update_ringouts(cx, Some(style == LobbyStyle::FreeForAll));
                 let d = Self::drop_menu(cx, "UI_DropGameMode");
                 cx.visit::<DropMenu, _>(d, |d, cx| d.set_active_by_id(cx, style.id()));
@@ -2315,21 +2343,40 @@ impl CustomGame {
         }
     }
 
-    /// (the port's own) The enabled maps the lobby's match may draw from: every one, or for a big match (more than
-    /// four players) the ones whose stage holds it (`Bundle::map_holds_big`).
+    /// The enabled maps the lobby's match may draw from: those in the custom rotation of the match's team style
+    /// (`Bundle::map_fits`: a Versus lobby's split decides it, so a pick for 1 vs 1 can stop fitting as players
+    /// join), and (the port's own) for a big match (more than four players) whose stage holds it
+    /// (`Bundle::map_holds_big`).
     fn start_maps(&self, cx: &Cx<'_>) -> Vec<String> {
         let bundle = &cx.view.bundle;
-        self.lobby().rules().match_maps(&|m, s| {
-            let style = match s {
-                LobbyStyle::Versus => mvs_sim::setup::TeamStyle::TwoVsTwo,
-                LobbyStyle::FreeForAll => mvs_sim::setup::TeamStyle::FreeForAll,
-            };
-            bundle.map_holds_big(m, style)
-        })
+        self.lobby().rules().match_maps(&|m, s| map_plays(bundle, m, s))
+    }
+
+    /// (the port's own) The leader's game sends the enabled maps the lobby's style makes available (`lobby_map_fits`)
+    /// where some are not: after a team style change (a Free For All drops the 1 vs 1 maps), and as the lobby starts
+    /// (a lobby made before this rule). None left: the lobby's first map (`LobbyRules::default`), when it fits.
+    /// Each kept map keeps its weather pick.
+    /// Unverified: the build's lobby leaves the maps to the backend (SetTeamStyle sends the style alone), whose
+    /// rule is not in the build.
+    fn keep_fitting_maps(&mut self, cx: &Cx<'_>) {
+        let Some(l) = self.lobby.as_ref().filter(|l| l.am_i_leader()) else { return };
+        let style = l.team_style();
+        let bundle = &cx.view.bundle;
+        let enabled = l.enabled_maps();
+        let mut kept: Vec<String> = enabled.iter().filter(|m| lobby_map_fits(bundle, m, style)).cloned().collect();
+        if kept.len() == enabled.len() {
+            return;
+        }
+        if kept.is_empty() {
+            kept =
+                LobbyRules::default().enabled_maps.into_iter().filter(|m| lobby_map_fits(bundle, m, style)).collect();
+        }
+        let picks: Vec<_> = kept.iter().map(|m| (m.clone(), l.weather_of(m))).collect();
+        self.set_map_picks(&picks);
     }
 
     /// (the port's own) The start blockers of the port's own with the lobby's, in the order shown (the last one):
-    /// a big match with no enabled map that holds it first, so it shows once the build's are gone; a match with no
+    /// a match with no enabled map that holds it (`start_maps`) first, so it shows once the build's are gone; a match with no
     /// human player last, over the build's. A lobby whose humans all joined the spectators would start a match of
     /// bots with no peer to run it (the host core refuses that start too).
     fn start_blockers(&self, cx: &Cx<'_>) -> Vec<&'static str> {
@@ -2460,14 +2507,18 @@ impl CustomGame {
     }
 
     /// SelectMapsButton OnClick @15203: the map picker in its multi select mode, over the maps of the three custom
-    /// rotations; the rotation of the lobby's style says which are available while connected (the port's rule is
-    /// the Lab's: the maps it has a stage for). Accept -> SetMaps; the echo redraws the grid.
+    /// rotations (GetSoftMaps([6, 5, 7])); the rotation of the lobby's style (SelectedRotation) says which are
+    /// available (`lobby_map_fits`), the others shown and closed, a pick of them not ticked (UI_LAB_MapSelector
+    /// OnMapGridPopulated @5119). Accept -> SetMaps; the echo redraws the grid.
     /// Deviation: the port's stage select screen stands in for UI_LAB_MapSelector, the picked stage drawn behind it;
     /// its Confirm button is the build's Accept and its Back the build's cancel.
     fn select_maps(&mut self, cx: &mut Cx<'_>) {
         let maps = cx.view.soft_maps(&LOBBY_MAP_ROTATIONS);
+        let style = self.lobby().team_style();
+        let closed = maps.iter().filter(|m| !lobby_map_fits(&cx.view.bundle, m, style)).cloned().collect();
         let spec = StageSpec {
             maps,
+            closed,
             picked: self.cached_selected_maps.clone(),
             multi: true,
             rules: self.rules_line(),

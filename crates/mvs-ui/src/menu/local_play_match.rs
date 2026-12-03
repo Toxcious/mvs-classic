@@ -273,6 +273,15 @@ fn apply_pad_connection(pad: usize, connected: bool) {
     });
 }
 
+/// The match's team style of Local Play's style (its prefs' `team_style`): 0 1 vs 1, 1 2 vs 2, else Free For All.
+pub fn match_team_style(style: u8) -> TeamStyle {
+    match style {
+        0 => TeamStyle::OneVsOne,
+        1 => TeamStyle::TwoVsTwo,
+        _ => TeamStyle::FreeForAll,
+    }
+}
+
 /// D8 TranslateTeamStyleToGameModeAlias (exec 14087d9a0): Free For All "FreeForAll", every other style "Versus".
 pub fn team_style_alias(style: u8) -> &'static str {
     if style == 2 { "FreeForAll" } else { "Versus" }
@@ -381,24 +390,22 @@ pub fn begin_local_play_match(
             humans.push(LocalHuman { slot: i, device, set: i });
         }
     }
-    // Maps: GetMapsFromSlugs(prefs Maps), Array_Random, LoadAsset -> OnLoad (@1723)
+    // Maps: GetMapsFromSlugs(prefs Maps), Array_Random, LoadAsset -> OnLoad (@1723), of the selection the maps in
+    // the style's rotation (the map step ticks no other: `Bundle::map_fits`)
     // (the port's own big matches: of the selection, the maps whose stage holds one; a selection with none, custom
     // maps alone, plays on any of Local Play's maps that holds one, so the match the screen faded out for starts)
-    let team_style = match style {
-        0 => TeamStyle::OneVsOne,
-        1 => TeamStyle::TwoVsTwo,
-        _ => TeamStyle::FreeForAll,
-    };
+    let team_style = match_team_style(style);
     let big = count > pads;
+    let plays = |n: &&String| view.bundle.map_fits(n, team_style) && (!big || view.bundle.map_holds_big(n, team_style));
     let maps = &view.bundle.menu.as_ref()?.maps;
     let mut names: Vec<&String> = prefs
         .maps
         .iter()
         .filter_map(|slug| maps.iter().find(|(_, m)| m.slug == *slug).map(|(n, _)| n))
-        .filter(|n| !big || view.bundle.map_holds_big(n, team_style))
+        .filter(plays)
         .collect();
     if names.is_empty() && big {
-        names = view.offline_maps_local().iter().filter(|n| view.bundle.map_holds_big(n, team_style)).collect();
+        names = view.offline_maps_local().iter().filter(plays).collect();
     }
     if names.is_empty() {
         return None;
@@ -449,6 +456,7 @@ mod tests {
             slug: slug.to_owned(),
             level: level.to_owned(),
             levels: vec![level.to_owned()],
+            rotations: vec!["CustomDuos".to_owned(), "CustomFreeForAll".to_owned()],
             ..MapData::default()
         };
         let menu = MenuData {

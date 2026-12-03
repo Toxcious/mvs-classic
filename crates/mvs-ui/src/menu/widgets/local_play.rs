@@ -1657,18 +1657,24 @@ impl LocalPlay {
     /// port's, as everywhere) the soft maps are Get Offline Soft Maps(LocalPlay true) @275; Init(SoftMaps,
     /// MapSlugsToData(Maps, Get-LocalPlay-Maps), {2,4,4,0}[style], true, true) @724: the saved maps selected, the
     /// player count label, multi select, no dismiss at Accept (LabMapSelector.init); then MultiSelectedEvent ->
-    /// OnMapsSelected @865, CanceledEvent -> OnMapSelectionCanceled @929.
+    /// OnMapsSelected @865, CanceledEvent -> OnMapSelectionCanceled @929. The maps outside the style's rotation are
+    /// closed and a saved pick of them not ticked (IsMapAvailable?, `Bundle::map_fits`), as on the connected path:
+    /// forced offline the build makes every map available, and a Free For All on a 1 vs 1 map loses players 3
+    /// and 4 off its edges.
     /// Deviation: the port's stage select screen stands in for UI_LAB_MapSelector, the picked stage drawn behind it;
     /// its Start button is the build's Accept and its Back the build's cancel.
     fn show_map_selector(&mut self, cx: &mut Cx<'_>) {
         let style = usize::from(style_of(cx)).min(3);
         let soft: Vec<String> = cx.view.offline_maps_local().to_vec();
+        let fits = crate::menu::local_play_match::match_team_style(style_of(cx));
+        let closed = soft.iter().filter(|n| !cx.view.bundle.map_fits(n, fits)).cloned().collect();
         // MapSlugsToData: the soft maps whose slug was saved
         let saved = cx.prefs.local_play.maps.clone();
         let selected: Vec<String> =
             soft.iter().filter(|n| cx.view.map(n).is_some_and(|m| saved.contains(&m.data.slug))).cloned().collect();
         let spec = StageSpec {
             maps: soft,
+            closed,
             picked: selected,
             multi: true,
             accept: Some(custom_text::START_WORD),
@@ -1676,7 +1682,6 @@ impl LocalPlay {
             rules: [custom_text::RULES_1V1, custom_text::RULES_2V2, custom_text::RULES_FFA, ""][style].to_string(),
             backdrop: true,
             weather: true,
-            ..StageSpec::default()
         };
         let (h1, h2) = (handler(cx, L_MAPS), handler(cx, L_MAP_CANCELED));
         let Some(w) = stage_select::open(cx, spec) else { return };

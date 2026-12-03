@@ -639,11 +639,10 @@ impl NetLobby {
             self.out.push(OnlineCmd::Invite { to: id.to_string() });
         }
     }
-    /// `maps`: the enabled maps the match may draw from (`LobbyRules::match_maps`), sent for a big match only (the
-    /// host core draws from every enabled one otherwise).
+    /// `maps`: the enabled maps the match may draw from (`LobbyRules::match_maps`: those whose rotation holds the
+    /// match's team style, and for a big match whose stage holds it), always sent: the host core has no map data.
     pub fn start_match(&mut self, maps: Vec<String>) {
-        let maps = self.rules.is_big().then_some(maps);
-        self.send(ClientMessage::LobbyStartMatch { maps });
+        self.send(ClientMessage::LobbyStartMatch { maps: Some(maps) });
     }
     pub fn set_ready(&mut self, on: bool) {
         self.send(ClientMessage::LobbySetReady { on });

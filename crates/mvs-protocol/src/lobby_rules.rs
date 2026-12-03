@@ -483,6 +483,15 @@ pub struct LobbySetup {
     pub wheel: Option<WheelWire>,
 }
 
+/// What a map has to hold for the match a lobby starts now (`LobbyRules::match_shape`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MatchShape {
+    /// The match's ETeamStyle (`ONE_VS_ONE`, `TWO_VS_TWO`, `FREE_FOR_ALL`).
+    pub team_style: TeamStyle,
+    /// More players than a match of the build has (`LobbyRules::is_big`).
+    pub big: bool,
+}
+
 /// The started match config with the account of each player index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StartedMatch {
@@ -852,8 +861,9 @@ impl LobbyRules {
         }
     }
 
-    /// SetMaps.
-    /// Deviation: a team style change leaves the maps as they are (the backend's rule is not in the build).
+    /// SetMaps. These rules hold no map data: a team style change leaves the maps as they are here, and the leader's
+    /// game sends the maps the new style's rotation holds (`mvs-ui` custom_game `keep_fitting_maps`).
+    /// Unverified: what the backend does to the maps at a style change is not in the build.
     pub fn set_maps(&mut self, maps: &[String]) {
         self.set_maps_with(maps, &[]);
     }
@@ -954,12 +964,23 @@ impl LobbyRules {
         self.player_count() > BUILD_MAX_PLAYERS
     }
 
-    /// The enabled maps the started match draws from: every one, or for a big match the ones `holds_big` says hold
-    /// one of the lobby's style (the game's own stages decide it: the host core has no game data, so the leader's
-    /// game sends this list with its start). Empty: the match cannot start.
-    pub fn match_maps(&self, holds_big: &dyn Fn(&str, LobbyStyle) -> bool) -> Vec<String> {
-        let big = self.is_big();
-        self.enabled_maps.iter().filter(|m| !big || holds_big(m, self.team_style)).cloned().collect()
+    /// The match the lobby starts now (`match_setup`'s team style, `is_big`).
+    pub fn match_shape(&self) -> MatchShape {
+        let team_style = match self.team_style {
+            LobbyStyle::FreeForAll => FREE_FOR_ALL,
+            LobbyStyle::Versus if self.teams[0].len() == 1 && self.teams[1].len() == 1 => ONE_VS_ONE,
+            LobbyStyle::Versus => TWO_VS_TWO,
+        };
+        MatchShape { team_style, big: self.is_big() }
+    }
+
+    /// The enabled maps the started match draws from: the ones `plays` says hold the match the lobby starts now
+    /// (`match_shape`: the map's rotation holds its team style; a big match's stage has a start for each player).
+    /// The game's own data decides it: the host core has none, so the leader's game sends this list with its start.
+    /// Empty: the match cannot start.
+    pub fn match_maps(&self, plays: &dyn Fn(&str, MatchShape) -> bool) -> Vec<String> {
+        let shape = self.match_shape();
+        self.enabled_maps.iter().filter(|m| plays(m, shape)).cloned().collect()
     }
 
     /// The active match config of the started match, with the account of each player index. The team index of a
@@ -981,9 +1002,9 @@ impl LobbyRules {
         let stocks = self.options.stocks;
         let mut order: Vec<(&LobbyPlayer, u32)> = Vec::new();
         let sizes = [self.teams[0].len(), self.teams[1].len()];
-        let team_style = if ffa {
+        let team_style = self.match_shape().team_style;
+        if ffa {
             order.extend(self.players().into_iter().zip(0..));
-            FREE_FOR_ALL
         } else {
             let first = usize::from(sizes[1] > sizes[0]);
             for k in 0..sizes[0].max(sizes[1]) {
@@ -993,8 +1014,7 @@ impl LobbyRules {
                     }
                 }
             }
-            if sizes == [1, 1] { ONE_VS_ONE } else { TWO_VS_TWO }
-        };
+        }
         let character = |p: &LobbyPlayer| if p.character.is_empty() { None } else { Some(p.character.clone()) };
         StartedMatch {
             setup: LobbySetup {
@@ -1324,12 +1344,24 @@ mod tests {
     fn a_big_match_draws_only_the_maps_that_hold_it() {
         let mut r = versus(2, 2);
         r.set_maps(&["small".into(), "large".into()]);
-        let holds = |m: &str, s: LobbyStyle| m == "large" && s == LobbyStyle::Versus;
+        let holds = |m: &str, s: MatchShape| !s.big || (m == "large" && s.team_style == TWO_VS_TWO);
         assert_eq!(r.match_maps(&holds), vec!["small", "large"], "four players: every map");
         r.add_bot(1, "finn", "", 3);
         assert_eq!(r.match_maps(&holds), vec!["large"]);
         r.set_team_style(LobbyStyle::FreeForAll);
         assert!(r.match_maps(&holds).is_empty());
+    }
+
+    #[test]
+    fn the_match_shape_is_the_match_setups() {
+        let mut r = versus(1, 1);
+        assert_eq!(r.match_shape(), MatchShape { team_style: ONE_VS_ONE, big: false });
+        assert_eq!(r.match_setup().setup.team_style, ONE_VS_ONE);
+        r.add_bot(1, "finn", "", 3);
+        assert_eq!(r.match_shape().team_style, TWO_VS_TWO);
+        r.set_team_style(LobbyStyle::FreeForAll);
+        assert_eq!(r.match_shape().team_style, FREE_FOR_ALL);
+        assert_eq!(r.match_setup().setup.team_style, FREE_FOR_ALL);
     }
 
     #[test]

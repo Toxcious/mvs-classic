@@ -989,6 +989,26 @@ impl Bundle {
         !d.custom && stage.is_some_and(|k| self.big_stages.iter().any(|(s, t)| s == k && *t == style))
     }
 
+    /// Whether the MapData `map` is in the custom rotation of a match of `style`: UI_LAB_MapSelector
+    /// IsMapAvailable? (its `MapRotations` hold the opener's SelectedRotation), the rotation by the style as
+    /// WBP_CustomGame (SelectMapsButton @15203) and UI_LocalPlay (@9185) pick it: {6, 5, 7}[style], CustomSolos,
+    /// CustomDuos, CustomFreeForAll. A custom map has its base map's custom rotations (`add_custom_maps`).
+    /// Deviation: a 1 vs 1 also takes a CustomDuos map (the build: CustomSolos alone): the port's Versus lobby has
+    /// the style of its match follow who joins, so a 1 vs 1 there plays the lobby's maps for teams too.
+    /// Unverified: IsMapAvailable? skips the check in forced offline mode (which the port's menus mirror elsewhere)
+    /// and while the game instance's Lab map restriction is off (IsLabMapRestrictionEnabled, native, not read):
+    /// the port always checks, as the connected game with the restriction on.
+    pub fn map_fits(&self, map: &str, style: mvs_sim::setup::TeamStyle) -> bool {
+        use mvs_sim::setup::TeamStyle;
+        let Some(d) = self.menu.as_ref().and_then(|m| m.maps.get(map)) else { return false };
+        let holds = |r: &str| d.rotations.iter().any(|x| x == r);
+        match style {
+            TeamStyle::OneVsOne => holds("CustomSolos") || holds("CustomDuos"),
+            TeamStyle::TwoVsTwo => holds("CustomDuos"),
+            TeamStyle::FreeForAll => holds("CustomFreeForAll"),
+        }
+    }
+
     /// The stage whose gameplay level is the package `level` (`Map_M011`), or None (stageOfLevel).
     pub fn stage_of_level(&self, level: &str) -> Option<&str> {
         self.stages.iter().find(|(l, _)| l == level).map(|(_, k)| k.as_str())

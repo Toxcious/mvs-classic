@@ -98,8 +98,8 @@ pub enum ClientMessage {
     LobbyKickPlayer { id: String },
     #[serde(rename = "lobby.promoteNewLeader")]
     LobbyPromoteNewLeader { id: String },
-    /// `maps`: the enabled maps the match may draw from, the leader's game's `LobbyRules::match_maps` (a big match's
-    /// stages are known to the games only); absent: every enabled map.
+    /// `maps`: the enabled maps the match may draw from, the leader's game's `LobbyRules::match_maps` (the maps'
+    /// rotations and a big match's stages are known to the games only); absent (an older game): every enabled map.
     #[serde(rename = "lobby.startMatch")]
     LobbyStartMatch {
         #[serde(default, skip_serializing_if = "Option::is_none")]

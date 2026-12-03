@@ -149,8 +149,13 @@ impl Menu {
 
 /// Local Play up in its 1 vs 1 style, its two slots joined with a fighter each.
 fn local_play(env: Env) -> Menu {
+    local_play_in(env, 0, 2)
+}
+
+/// Local Play up in its style `style`, its first `n` slots joined with a fighter each.
+fn local_play_in(env: Env, style: u8, n: usize) -> Menu {
     let mut env = env;
-    env.prefs.local_play.team_style = 0;
+    env.prefs.local_play.team_style = style;
     let view = MenuView::new(env.bundle.clone(), env.text.clone(), [1920, 1080]);
     let mut screen = MenuScreen::new(view, &mut env.run());
     let lp = screen
@@ -160,8 +165,8 @@ fn local_play(env: Env) -> Menu {
     let mut m = Menu { env, screen, n: 0, slots };
     m.frames(120, &[]);
     let roster = m.screen.view.roster().to_vec();
-    assert!(roster.len() >= 2, "the roster");
-    for (i, c) in roster.iter().take(2).cloned().enumerate() {
+    assert!(roster.len() >= n, "the roster");
+    for (i, c) in roster.iter().take(n).cloned().enumerate() {
         m.slot(i, move |p, cx| {
             p.set_state(cx, CHARACTER, true);
             p.set_character(cx, Some(&c));
@@ -174,7 +179,12 @@ fn local_play(env: Env) -> Menu {
 
 /// Every joined slot Ready: the map step.
 fn ready(m: &mut Menu) {
-    for i in 0..2 {
+    ready_n(m, 2);
+}
+
+/// The first `n` slots Ready: the map step.
+fn ready_n(m: &mut Menu, n: usize) {
+    for i in 0..n {
         m.slot(i, |p, cx| p.set_state(cx, READY, false));
     }
     m.frames(30, &[]);
@@ -215,4 +225,42 @@ fn back_cancels_the_map_step_and_start_begins_the_match() {
     m.frames(120, &[]);
     assert!(m.started(), "Start begins the match");
     assert_eq!(m.env.prefs.local_play.maps.len(), 1, "with the ticked stage saved");
+}
+
+/// Local Play's map step offers a Free For All only CustomFreeForAll's maps (IsMapAvailable? on the
+/// style's SelectedRotation, UI_LocalPlay @9185): Sky Arena's 1 vs 1 layouts are shown closed and a saved pick of
+/// them is not ticked.
+#[test]
+fn a_free_for_all_takes_no_1v1_map() {
+    let Some(mut env) = env() else { return };
+    let small = ["map_m011_small", "map_m011_smallnoplat"];
+    let slugs: Vec<String> = small
+        .iter()
+        .filter_map(|n| env.bundle.menu.as_ref().and_then(|m| m.maps.get(*n)).map(|d| d.slug.clone()))
+        .collect();
+    if slugs.len() != small.len() {
+        eprintln!("the dev store's bundle has no Sky Arena 1 vs 1 map: skipped");
+        return;
+    }
+    env.prefs.local_play.maps = slugs;
+    let mut m = local_play_in(env, 2, 4);
+    ready_n(&mut m, 4);
+    let w = m.screen.view.manager.get_modal("mapSelector").expect("the stage select screen is up");
+    let open: Vec<(String, bool)> = m
+        .screen
+        .with_cx(&mut m.env.run(), |cx| {
+            cx.visit::<StageSelect, _>(w, |s, _| {
+                let b = s.board().expect("the board");
+                b.places
+                    .iter()
+                    .flat_map(|p| p.variants.iter().map(|v| (v.map.name.clone(), v.open)))
+                    .collect::<Vec<_>>()
+            })
+        })
+        .unwrap_or_default();
+    for name in small {
+        assert_eq!(open.iter().find(|(n, _)| n == name).map(|(_, o)| *o), Some(false), "{name} shown closed");
+    }
+    assert!(open.iter().any(|(_, o)| *o), "other maps open");
+    assert_eq!(m.ticked(), 0, "the saved 1 vs 1 maps are not ticked");
 }

@@ -723,10 +723,11 @@ impl Core {
     /// row's that the port lacks is drawn from them, as a queue's bots: one pick for every game). The lobby's ready
     /// list and screens are cleared as at a match's start; the lobby stays (a pre-match that ends sends its members
     /// to the main menu).
-    /// (the port's own) `maps`: the enabled maps the leader's game says hold the match (a big match's stages, which
-    /// only the games know): the map is drawn from those of them the lobby has enabled, every enabled one when it is
-    /// absent from a start of four or fewer; none left, or none sent for a bigger lobby (the leader's game judged a
-    /// stale copy of the lobby), refuses the start.
+    /// (the port's own) `maps`: the enabled maps the leader's game says hold the match (those whose rotation holds
+    /// the match's team style, a big match's stages: map data only the games have): the map is drawn from those of
+    /// them the lobby has enabled, every enabled one when it is absent (an older game) from a start of four or fewer;
+    /// none left, or none sent for a bigger lobby (the leader's game judged a stale copy of the lobby), refuses the
+    /// start.
     /// The spectators are ready as the players are (NotAllPlayersReady); those whose lobby screen is up and who are
     /// in nothing else watch the match, in the lobby's order (their watcher index); the others are left out of it.
     /// None picks in the pre-match or is waited for there.

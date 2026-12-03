@@ -1210,3 +1210,107 @@ fn an_unanswered_start_fades_the_lobby_back_in() {
     assert_eq!(l.screen.view.manager.fader, 0.0, "the lobby is back in view");
     assert!(l.start_on(), "Start is on again");
 }
+
+/// A lobby state `ev` from the host core: this player alone and its leader, of `style` with `maps` enabled.
+fn state(ev: &str, style: LobbyStyle, maps: &[&str]) -> OnlineEvent {
+    let data = LobbyData {
+        leader_id: "local".into(),
+        teams: vec![vec![me()], Vec::new()],
+        team_style: style,
+        enabled_maps: maps.iter().map(|m| m.to_string()).collect(),
+        map_weathers: vec![Weather::DEFAULT; maps.len()],
+        ..LobbyRules::new().data()
+    };
+    OnlineEvent::Server(Box::new(ServerMessage::LobbyState { id: "L1".into(), ev: ev.into(), data, who: None }))
+}
+
+/// A Free For All lobby offers only CustomFreeForAll's maps (UI_LAB_MapSelector IsMapAvailable? on the
+/// lobby's SelectedRotation): Sky Arena's 1 vs 1 layouts, whose players 3 and 4 start past the floor's end, are
+/// shown closed and never ticked; a lobby that holds one when it turns Free For All has its leader's game send the
+/// maps without it, and the lobby's first map when none is left.
+#[test]
+fn a_free_for_all_lobby_takes_no_1v1_map() {
+    let Some(e) = env() else { return };
+    let small = ["map_m011_small", "map_m011_smallnoplat"];
+    if small.iter().any(|m| !mvs_ui::menu::widgets::custom_game::lobby_map_fits(&e.bundle, m, LobbyStyle::Versus)) {
+        eprintln!("the dev store's bundle has no Sky Arena 1 vs 1 map: skipped");
+        return;
+    }
+    let large = "map_m011_largenoplat";
+    let both = [small[0], large];
+    // a Free For All lobby made with a 1 vs 1 map: its leader's game sends the lobby's maps without it
+    let mut l = Lobby::open(e, 0.0, vec![OnlineEvent::Opened, state("started", LobbyStyle::FreeForAll, &both)]);
+    let sent: Vec<Vec<String>> = l.maps_sent().into_iter().map(|v| v.into_iter().map(|(m, _)| m).collect()).collect();
+    assert_eq!(sent.first().map(Vec::as_slice), Some(&[large.to_string()][..]), "{sent:?}");
+    // the picker: every custom map shown, the 1 vs 1 ones closed and not ticked
+    l.screen.view.session.online.events.push(state("enabledMaps", LobbyStyle::FreeForAll, &both));
+    l.frames(10, &[]);
+    let b = l.find("customGame", "SelectMapsButton");
+    l.click(b);
+    l.frames(30, &[]);
+    let m = l.screen.view.manager.get_modal("mapSelector").expect("the stage select screen is up");
+    let open: Vec<(String, bool)> = l
+        .screen
+        .with_cx(&mut l.env.run(), |cx| {
+            cx.visit::<StageSelect, _>(m, |s, _| {
+                let b = s.board().expect("the board");
+                b.places
+                    .iter()
+                    .flat_map(|p| p.variants.iter().map(|v| (v.map.name.clone(), v.open)))
+                    .collect::<Vec<_>>()
+            })
+        })
+        .unwrap_or_default();
+    for name in small {
+        assert_eq!(open.iter().find(|(n, _)| n == name).map(|(_, o)| *o), Some(false), "{name} shown closed");
+    }
+    assert_eq!(open.iter().find(|(n, _)| n == large).map(|(_, o)| *o), Some(true), "{large} open");
+    assert!(!l.ticked().iter().any(|n| small.contains(&n.as_str())), "a 1 vs 1 map is not ticked");
+    l.click_card(0);
+    let all = l.ticked();
+    assert!(!all.is_empty() && !all.iter().any(|n| small.contains(&n.as_str())), "Random ticks no 1 vs 1 map");
+    l.key("Escape");
+    l.frames(10, &[]);
+    let _ = l.maps_sent();
+    // a Versus lobby on a 1 vs 1 map alone turns Free For All: the lobby's first map in its place
+    l.screen.view.session.online.events.push(state("enabledMaps", LobbyStyle::Versus, &small[..1]));
+    l.frames(10, &[]);
+    assert!(l.maps_sent().is_empty(), "Versus takes a 1 vs 1 map");
+    l.screen.view.session.online.events.push(state("teamStyle", LobbyStyle::FreeForAll, &small[..1]));
+    l.frames(10, &[]);
+    let sent: Vec<Vec<String>> = l.maps_sent().into_iter().map(|v| v.into_iter().map(|(m, _)| m).collect()).collect();
+    assert_eq!(sent, [vec![large.to_string()]], "the lobby's first map");
+}
+
+/// A match draws only the maps whose custom rotation holds its team style: a Free For All or teams never a
+/// 1 vs 1 map, a 1 vs 1 a 1 vs 1 map or (the port's Versus) a teams map.
+#[test]
+fn a_match_draws_only_the_maps_of_its_rotation() {
+    use mvs_protocol::lobby_rules::MatchShape;
+    use mvs_protocol::setup::{FREE_FOR_ALL, ONE_VS_ONE, TWO_VS_TWO};
+    use mvs_ui::menu::widgets::custom_game::map_plays;
+    let Some(e) = env() else { return };
+    let b = &e.bundle;
+    let shape = |team_style| MatchShape { team_style, big: false };
+    for m in ["map_m011_small", "map_m011_smallnoplat"] {
+        if b.menu.as_ref().is_none_or(|x| !x.maps.contains_key(m)) {
+            eprintln!("no {m} in the dev store's bundle: skipped");
+            return;
+        }
+        assert!(map_plays(b, m, shape(ONE_VS_ONE)), "{m} 1 vs 1");
+        assert!(!map_plays(b, m, shape(TWO_VS_TWO)), "{m} teams");
+        assert!(!map_plays(b, m, shape(FREE_FOR_ALL)), "{m} Free For All");
+    }
+    for s in [ONE_VS_ONE, TWO_VS_TWO, FREE_FOR_ALL] {
+        assert!(map_plays(b, "map_m011_largenoplat", shape(s)), "Sky Arena, style {s}");
+    }
+    // the lobby's start: a Free For All with both enabled draws Sky Arena alone
+    let mut r = LobbyRules::new();
+    r.add_player("local", "Tester", "");
+    for t in [0, 1, 1] {
+        r.add_bot(t, "finn", "", 3);
+    }
+    r.set_team_style(LobbyStyle::FreeForAll);
+    r.set_maps(&["map_m011_small".into(), "map_m011_largenoplat".into()]);
+    assert_eq!(r.match_maps(&|m, s| map_plays(b, m, s)), ["map_m011_largenoplat"]);
+}
