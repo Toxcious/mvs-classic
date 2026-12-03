@@ -931,8 +931,10 @@ impl Item {
     }
 
     /// `step`: one physics step plus the actor's timers; why it was destroyed, if it was. `platforms`: the boxes of
-    /// `World.blockers('item')`. The capsule's profile Item blocks them from every side (the one-way rule is the
-    /// fighters'); a throw sets the Platform response to Ignore until ItemThrowHitMulticast. `contacts`: cleared,
+    /// `World.blockers('item')`; an Anvil's before its first ItemThrowHit are the stage's WorldStatic solids that block
+    /// PhysicsBody (`world::items::items_pass`). The capsule's profile Item blocks them from every side (the one-way
+    /// rule is the fighters'); a throw sets the Platform response to Ignore until ItemThrowHitMulticast. `contacts`:
+    /// cleared,
     /// then the root Capsule's blocking contacts of the step ([`ItemContact`]: the hit normal out of the box, towards
     /// the item, and the box's stage solid), for the class's own OnComponentHit (`ItemKind.componentHit`).
     /// `q`: the World's ItemThrowHit queue (`Scratch::throw_hits`). `accel`: the move's homing acceleration, a buff's
@@ -982,11 +984,6 @@ impl Item {
         if self.dead {
             return out;
         }
-        // Anvil's override: no platforms until its first ItemThrowHit.
-        let platforms: &[ItemBox] = match &self.ext {
-            ItemExt::Anvil(a) if !a.platforms_on => &[],
-            _ => platforms,
-        };
         self.prev_x = self.x;
         self.prev_y = self.y;
         let frame = self.age; // frames since the spawn frame, less the ones spent in a hand

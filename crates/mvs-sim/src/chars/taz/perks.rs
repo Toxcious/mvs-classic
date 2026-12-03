@@ -35,16 +35,18 @@ use std::sync::Arc;
 /// false, CanBeHitWhileIdle / CanBeMeleedWhileIdle, Hit 10 / 1700 / 15 / (0.5, 0.5), pause 0.2, Heavy (attack type
 /// 1), DestroyProjectiles, OnHitBounce 500, ItemIdleLife 15; the ProjectileMovement on (EnableProjectileMovement),
 /// gravity scale 3, no bounce.
-/// The root Capsule's profile ProjectileNavNoPlatform ignores the Platform channel (and Pawn, PhysicsBody, Item): from
-/// the spawn the stage's pass-through platforms (and the other bodies of the item blockers) do not block it. Every
+/// The root Capsule's profile ProjectileNavNoPlatform (object PhysicsBody) blocks WorldStatic and WorldDynamic and
+/// ignores the Platform channel (and Pawn, PhysicsBody, Item): from the spawn it meets the stage block and the stage's
+/// WorldStatic solids that block PhysicsBody (a Mansion's floor pieces), not the pass-through platforms
+/// (`world::items`' `nav_static_boxes`). Every
 /// ItemThrowHit (a spend's, ItemActorParent ReceiveHit @4915 / HitEnemyPlayer / HitNonPlayer, and an ally's,
 /// HitAlly @7501) runs @7378 -> Server @7558 -> ItemThrowHitMulticast @7609, whose @7620
 /// SetCollisionResponseToChannel(20, Block) makes the capsule block the Platform channel from then on (the Platform
 /// profile blocks PhysicsBody, DefaultEngine.ini :574, :592): after its first hit the anvil falls back onto a
 /// platform and lies there (`Item::step`'s rule; a pick-up and a throw are Item's IsThrown rule as for any item).
 /// `platforms_on` is that response (`Item::throw_hit` sets it, `Item::step` passes the platforms only with it).
-/// Unverified: before the first hit the move takes the stage block alone; a body of the item blockers that is not of
-/// the Platform object type (a ship's piece, an actor's platform), which the profile may block, is not met.
+/// Unverified: before the first hit a body of the item blockers of object type WorldDynamic (a ship's piece, a spawned
+/// platform's box), which the profile blocks, is not met.
 #[derive(State, Debug, Default)]
 pub struct Anvil {
     /// The Capsule's response to channel 20 (Platform): Ignore from the profile, Block after @7620.

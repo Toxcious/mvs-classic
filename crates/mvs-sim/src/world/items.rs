@@ -13,6 +13,7 @@ use crate::actors::item::{
 use crate::actors::{ActorClass, ItemClass};
 use crate::combat::ChargeVals;
 use crate::combat::buffs::BuffRef;
+use crate::consts::SOLID_NAV;
 use crate::events::Event;
 use crate::fighter::FighterId;
 use crate::fighter::common::warn_text;
@@ -169,6 +170,41 @@ fn item_boxes(w: &mut World, out: &mut Vec<ItemBox>) {
     }));
 }
 
+/// The boxes a C015Anvil's (or NeutralAnvil's) root Capsule meets besides the stage block before its first
+/// ItemThrowHit, into `out` (cleared): its profile ProjectileNavNoPlatform (object PhysicsBody) blocks WorldStatic
+/// and ignores Platform, so it meets the stage's WorldStatic solids that block PhysicsBody (`static_solids_and_polys`
+/// for SOLID_NAV, the run-time Floor boxes first), each with its stage solid's id (a Tree Fort tree's bounce) and the
+/// static mark. ItemThrowHitMulticast @7620 turns the Platform response to Block (`Anvil::platforms_on`): from then
+/// on the anvil meets the item list as every item does.
+/// Unverified: a body of the item blockers of object type WorldDynamic (a ship's piece, a spawned platform's box),
+/// which the profile blocks (WorldDynamic Block), is not met before the first hit.
+fn nav_static_boxes(w: &mut World, out: &mut Vec<ItemBox>) {
+    out.clear();
+    let mut grounds = Vec::new();
+    let mut polys = Vec::new();
+    let why = crate::name!("C015Anvil_C capsule");
+    crate::fighter::traces::solids::static_solids_and_polys(w, SOLID_NAV, why, &mut grounds, Some(&mut polys));
+    for g in grounds {
+        let at = crate::fighter::traces::solids::solid_of_box(w, &g);
+        let run = w.stage_run.as_ref();
+        let solid = at.and_then(|i| run.and_then(|r| r.solids.get(i as usize)).map(|s| s.id));
+        out.push(ItemBox { g, is_static: true, kin: None, solid, poly: None });
+    }
+    let run = w.stage_run.as_ref();
+    out.extend(polys.into_iter().map(|q| ItemBox {
+        g: mvs_collision::Ground::default(),
+        is_static: true,
+        kin: None,
+        solid: run.and_then(|r| r.solids.get(q.solid as usize)).map(|s| s.id),
+        poly: Some(q),
+    }));
+}
+
+/// Whether the item is an anvil whose capsule ignores Platform yet (no ItemThrowHit so far).
+fn platforms_off(it: &Item) -> bool {
+    matches!(&it.ext, crate::actors::item::ItemExt::Anvil(a) if !a.platforms_on)
+}
+
 /// The stage actor's own hit of each of the step's contacts with a stage solid (`stage_solid_hit_by`: the Tree Fort
 /// trees' bounces of a spawned actor), behind the item's own ReceiveHit and OnComponentHit (DispatchBlockingHit
 /// 142961f50: the other actor's dispatch runs after the mover's, a destroyed mover's too).
@@ -294,6 +330,17 @@ pub fn pick_up_request(w: &mut World, f: FighterId) {
 pub fn items_pass(w: &mut World) {
     let mut boxes = std::mem::take(&mut w.scratch.item_boxes);
     item_boxes(w, &mut boxes);
+    // An anvil's list before its first hit, made when one is out.
+    let mut nav = Vec::new();
+    let mut j = 0;
+    while let Some(id) = w.actors.items.nth(j) {
+        j += 1;
+        let it = item(w, id);
+        if !it.dead && platforms_off(it) {
+            nav_static_boxes(w, &mut nav);
+            break;
+        }
+    }
     let data = Arc::clone(&w.data);
     let mut contacts = std::mem::take(&mut w.scratch.item_contacts);
     let mut i = 0;
@@ -333,7 +380,8 @@ pub fn items_pass(w: &mut World) {
         let accel = crate::actors::item::item_home_accel(w, id);
         let it = w.actors.items.get_mut(id).expect("a live item id");
         let d = it.def(&data);
-        let st = it.step(id, d, &ground, &boxes, &mut contacts, accel, &mut w.scratch.throw_hits);
+        let list = if platforms_off(it) { &nav } else { &boxes };
+        let st = it.step(id, d, &ground, list, &mut contacts, accel, &mut w.scratch.throw_hits);
         if pinned {
             crate::chars::creature::fastball::pin(w, id);
         }
