@@ -11,6 +11,7 @@ use crate::actors::{
 };
 use crate::combat::ChargeVals;
 use crate::combat::elem;
+use crate::combat::melee_actors::{SpawnMoment, melee_mesh_begins};
 use crate::events::{Event, Fid, SoundKey};
 use crate::fighter::common::{actor_def, actor_is_a, actor_sound_from, warn_text};
 use crate::fighter::match_side::{ActivateMode, ActivateRequest, DespawnRequest, Foreign, SpawnRequest};
@@ -237,17 +238,29 @@ fn frame_platforms(w: &mut World, out: &mut Vec<PlatformRef>) {
 /// of its spawns), the spawn requests, the activate requests, the despawn requests, `applyNearbyBuffs`,
 /// `applyAllyBuffs`, `dealHoldHits`, `consumeRequests` (a hold's DestroyAttachedConsumableActors), `aimerTick`.
 /// Spawned actors tick in TG_NewlySpawned, so a projectile moves in the frame it was spawned.
+/// The spawns, activates and despawns are taken as the notifies' of f's mesh tick (`SpawnMoment`); the mesh's overlap
+/// update on the new projectiles comes behind them.
+/// Unverified: a request made outside the mesh's notifies (a buff's, a hit's, a pawn tick's) takes the same moment,
+/// and so does a BranchingPoint notify's under root motion, which fires in the CMC tick (no mesh has ticked yet).
+/// Deviation: the spawns of `item_uses` and of the tail (nearby buffs, hold hits, consumes) meet every fighter's
+/// boxes as they stand, and a request pushed in `melee_mesh_begins` waits for the next step.
 pub fn serve_requests(w: &mut World, f: FighterId) {
     crate::world::items::item_uses(w, Some(f));
     // (a request a spawn's BeginPlay adds joins the list, as a `for of` over it does)
     let mut i = 0;
     while let Some(r) = w.fighter(f).requests.spawn_requests.get(i).cloned() {
         i += 1;
+        // (an aimer's shot comes from its activation, a literal request from no notify)
+        let n = Some(r.n).filter(|n| r.aim.is_none() && n.montage != Name::NONE);
+        w.scratch.spawn_moment = Some(SpawnMoment { f, moved: false, n });
         serve_spawn(w, f, &r);
     }
     w.fighter_mut(f).requests.spawn_requests.clear();
+    w.scratch.spawn_moment = Some(SpawnMoment { f, moved: false, n: None });
     serve_activates(w, f);
     serve_despawns(w, f);
+    w.scratch.spawn_moment = None;
+    melee_mesh_begins(w, f);
     if !w.fighter(f).requests.nearby_buff_requests.is_empty() {
         apply_nearby_buffs(w, f);
     }
@@ -567,7 +580,7 @@ fn serve_spawn(w: &mut World, f: FighterId, r: &SpawnRequest) {
     if end_doomed(w, pr, doomed) {
         return;
     }
-    spawn_begins(w, pr);
+    comp_spawn_begins(w, pr);
     if pm_ref(w, pr).dead {
         return;
     }
@@ -2035,7 +2048,7 @@ pub fn add_projectile(w: &mut World, pr: ProjectileId, begin: Option<fn(&mut Wor
     if end_doomed(w, pr, doomed) {
         return;
     }
-    spawn_begins(w, pr);
+    comp_spawn_begins(w, pr);
     if pm_ref(w, pr).dead {
         return;
     }
@@ -2047,9 +2060,8 @@ pub fn add_projectile(w: &mut World, pr: ProjectileId, begin: Option<fn(&mut Wor
 /// WorldTransforms argument true: the transform is taken as given, SelectTransform @3326 / @10425), from another
 /// actor's graph: SpawnedActorParent's death spawn (@16684), Firebolt's own. The owner's ability trigger
 /// (actorSpawnAbility), a plain Projectile at (x, y), then `add_projectile`. `dir`: the world direction (UE X, Y,
-/// Z), times the speed.
-/// Unverified: the direction is mirrored by the owner's facing as a notify's spawn (HandleActorPostSpawn's
-/// world-transform branch is not read for it).
+/// Z), times the speed, mirrored by the owner's facing as a notify's spawn (HandleActorPostSpawn @5786-6424:
+/// WorldTransforms selects the transform alone).
 /// `attack_id`: the call's AttackID argument when the graph passes one, else (or 0) the owner's count
 /// (HandleActorPostSpawn @2444-2747: the spawner's PlayerState BPI_GetPlayerAttackCount).
 #[allow(clippy::too_many_arguments, reason = "the call keeps the build function's parameters")]
@@ -2371,7 +2383,7 @@ pub fn list_projectile(w: &mut World, pr: ProjectileId) {
     if end_doomed(w, pr, doomed) {
         return;
     }
-    spawn_begins(w, pr);
+    comp_spawn_begins(w, pr);
     if pm_ref(w, pr).dead {
         return;
     }
@@ -2404,8 +2416,28 @@ pub fn spawn_world_projectile(w: &mut World, pr: ProjectileId, depth: Real) {
 
 /// `spawnBegins`: the begin overlaps on the new actor's HurtBox in FinishSpawningActor's UpdateOverlaps, ahead of
 /// AfterSpawnedActor.
+/// Deviation: the fighters' Hitframes are tested on a new projectile only; a World.actors actor or an item spawned
+/// under one meets it at the next per-tick test.
 pub fn spawn_begins(w: &mut World, pr: ProjectileId) {
     crate::combat::phases::spawn_hurt_begins(w, pr);
+    crate::combat::melee_actors::melee_spawn_begins(w, pr);
+}
+
+/// [`spawn_begins`] of a Comp_Spawner spawn, then BPI_SetInitialMovement @8407 (SpawnedActorParent @20742-20840):
+/// the launch's Velocity and MaxSpeed over what a begin overlap wrote. A projectile reflected there leaves its
+/// owner's SpawnedActors (ReflectProjectile @761) and still flies as launched. What begins behind the spawn
+/// (`melee_mesh_begins`) keeps what it writes. C023A_Music_Projectile's override @187 does not call the parent's;
+/// C019BlasterChargeProjectile's scales the velocity and calls it (scaled already in `initial_movement`).
+/// Deviation: a CompSpawnActor of the same spawner inside a begin overlap runs there, ahead of this write; the build
+/// queues it (SpawningActors @328, CheckNewActorQueue @7645) and serves it behind the write (@8491).
+fn comp_spawn_begins(w: &mut World, pr: ProjectileId) {
+    let p = pm_ref(w, pr);
+    let (vx, vy, max) = (p.vx, p.vy, p.max_speed);
+    spawn_begins(w, pr);
+    let p = pm(w, pr);
+    if !p.dead && p.class != crate::actors::ProjectileClass::C023AMusicProjectile {
+        (p.vx, p.vy, p.max_speed) = (vx, vy, max);
+    }
 }
 
 /// `spawnOverlap`: a spawned actor's hit box is on, and tested, where the actor spawns. Comp_Spawner

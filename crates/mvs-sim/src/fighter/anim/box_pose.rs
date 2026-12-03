@@ -169,8 +169,8 @@ fn mesh_boxes(w: &World, f: FighterId, out: &mut Vec<f32>) -> bool {
     true
 }
 
-/// The fighters' hurt shapes as the step found them (`Scratch::struck`): the pose each mesh holds when the step
-/// begins, before any tick of it. Taken at the start of every step, for every fighter of the match.
+/// The fighters' shapes and Hitframes as the step found them (`Scratch::struck`): the pose each mesh holds when the
+/// step begins, before any tick of it. Taken at the start of every step, for every fighter of the match.
 pub fn take_struck_poses(w: &mut World) {
     let mut kept = std::mem::take(&mut w.scratch.struck);
     let ids = w.pawns.as_ref().unwrap_or(&w.players);
@@ -181,6 +181,8 @@ pub fn take_struck_poses(w: &mut World) {
     for (k, &f) in kept.iter_mut().zip(ids) {
         k.f = Some(f);
         k.ok = mesh_boxes(w, f, &mut k.boxes);
+        k.open.clear();
+        k.open.extend(w.fighter(f).montages.active_hits.values().map(|h| (h.n, h.attack_id)));
     }
     w.scratch.struck = kept;
 }
@@ -200,10 +202,18 @@ pub struct StruckPose {
     /// The sample found the sequence (`boxes` holds a pose).
     pub ok: bool,
     pub boxes: Vec<f32>,
+    /// The Hitframes that were on: the notify and its AttackID (a stopped montage's hit takes another key).
+    pub open: Vec<(crate::events::NotifyRef, i32)>,
 }
 
-/// `vic.sampleBoxes(out)` for LeBron's ball's overlap with a fighter's hurt shapes: the pose the fighter held at the
-/// step's start, at the root where he stands now (the capsule's own shapes and the mesh offset of now). The live
+/// The Hitframe `n` of AttackID `id` was on when the step began (a fighter the step began without: true).
+pub fn struck_open(w: &World, f: FighterId, n: crate::events::NotifyRef, id: i32) -> bool {
+    w.scratch.struck.iter().find(|k| k.f == Some(f)).is_none_or(|k| k.open.contains(&(n, id)))
+}
+
+/// The pose the fighter held at the step's start, at the root where he stands now (the capsule's own shapes and the
+/// mesh offset of now): the boxes of a mesh that has not ticked yet (`melee_spawn_begins`), and
+/// `vic.sampleBoxes(out)` for LeBron's ball's overlap with a fighter's hurt shapes. The live
 /// read: the ball meets LeBron's HurtBox_LeftFoot at t49 with the t48 pose only, and misses it with the t49 one.
 /// The test of the fighter's own update (`World::overlap_mid_frame`), outside a step, and for a fighter the step
 /// began without (a pawn spawned in it) take the pose of now ([`sample_boxes`]).

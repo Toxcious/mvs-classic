@@ -625,7 +625,7 @@ pub fn hit_pitch(w: &World, f: FighterId) -> Option<Real> {
 /// (`put_pose` hands it back); `poseBoxes` the same.
 pub use box_pose::{
     SkelWork, StruckPose, drop_struck_poses, pose_boxes, posed_boxes, put_pose, put_skel_work, sample_boxes,
-    sampled_boxes, struck_boxes, take_pose, take_skel_work, take_struck_poses,
+    sampled_boxes, struck_boxes, struck_open, take_pose, take_skel_work, take_struck_poses,
 };
 
 // ---- the call surface of blend spaces

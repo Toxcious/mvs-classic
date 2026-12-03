@@ -13,8 +13,10 @@
 // The explosion meets the overlap's other actors too (projectiles, items and World.actors actors with a
 // Comp_Actor_Destructible): each that passes IsVulnerableTo gets `hits::do_damage` with the ExplosionHit and no rows
 // (pfgDoDamage @1799). The dynamite itself, which the overlap does not ignore, is the owner's team and fails the test.
-// Unverified (dynamite b): the splits' directions go through `comp_spawn_projectile`, which mirrors the Y part by the
-// owner's facing (the Unverified note there); the graph's Abs(Y) is read as that convention: forward of the owner.
+// The splits' Abs(Y) is forward of the owner: Comp_Spawner mirrors it by the facing (`comp_spawn_projectile`). The
+// Hitframe that reflects the dynamite is still on as each split spawns and reflects it inside FinishSpawningActor:
+// the split leaves SpawnedActors, so the inherited NumberOfActorsAllowed (2) does not end the first of the three,
+// and BPI_SetInitialMovement then gives it its own direction (`comp_spawn_begins`).
 // Unverified (dynamite c): the Delays count from the age the call finds (BeginPlay's counts the spawn frame), and a
 // Delay called again while pending is ignored (UE's Delay node).
 

@@ -203,6 +203,11 @@ pub struct Scratch {
     /// `stepAt`: 0 outside a step, 1 up to the fighters' `duringPhysicsTick`, 2 after it, 3 from the projectiles'
     /// pass on.
     pub step_at: u8,
+    /// The point of the fighters' mesh ticks a spawn served behind them stands for (`spawning::serve_requests`);
+    /// `None`: the fighters are as they stand.
+    pub spawn_moment: Option<crate::combat::melee_actors::SpawnMoment>,
+    /// `actorSeq` at the start of the owners' request pass.
+    pub requests_seq: i32,
     /// No input this frame (`closed`: `matchInputOpen`).
     pub closed: bool,
     /// `platforms`: the frame's platforms (`spawning::platforms_of_frame`), which every fighter of `fs` takes as
@@ -533,6 +538,7 @@ impl World {
         each(w, Ps, items::pick_up_request);
         each(w, Ps, items::release_items);
         each(w, Players, flow::respawn_if_owed);
+        w.scratch.requests_seq = w.actors.actor_seq;
         each(w, Ps, spawning::serve_requests);
 
         // The actors' passes.
