@@ -11,7 +11,8 @@
 //!
 //! A shape may ride a part of the stage that moves or breaks (`ride`: a scenery instance or skeletal mesh by name;
 //! Trophy's Edge's two platforms, the Cromulons' speakers): it moves as the part moves from where the level places
-//! it, and is not drawn while the part is not (a destroyed speaker). The presents stand on parts that stay.
+//! it, and is not drawn while the part is hidden. A speaker's damage meshes (a block's own, drawn in its place) bend
+//! its top, so its garland goes with its first damage. The presents stand on parts that stay.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -147,11 +148,11 @@ impl Part {
             .or_else(|| s.skeletal.iter().position(|k| k.name == name).map(Part::Skeletal))
     }
 
-    /// How the part has moved from where the level places it (UE, row-vector), None while it is not drawn.
+    /// How the part has moved from where the level places it (UE, row-vector), None while it is hidden.
     fn moved(self, s: &SceneryState) -> Option<[[f64; 4]; 4]> {
         let (shown, now, rest) = match self {
             Part::Instance(i) => (s.shown[i], s.instance_world(i), s.instance_rest_world(i)),
-            Part::Skeletal(k) => (s.skeletal_drawn(k), s.skeletal_world(k), s.skeletal_rest_world(k)),
+            Part::Skeletal(k) => (s.skeletal_shown[k], s.skeletal_world(k), s.skeletal_rest_world(k)),
         };
         shown.then(|| mul(&inverse(&rest), &now))
     }

@@ -383,11 +383,6 @@ impl SceneryState {
         }
     }
 
-    /// Whether skeletal mesh `k` is drawn: it, or a block's own mesh dressed as it (a damage state's).
-    pub(crate) fn skeletal_drawn(&self, k: usize) -> bool {
-        self.skeletal_shown[k] || self.own.iter().any(|o| o.like == k && o.shown)
-    }
-
     /// Skeletal mesh `k`'s skinning matrices as posed (MeshPose.bones: each bone's component-space transform in UE
     /// times its inverse reference matrix), into `out`.
     pub(crate) fn skin_bones(&self, k: usize, out: &mut Vec<[f32; 12]>) {
