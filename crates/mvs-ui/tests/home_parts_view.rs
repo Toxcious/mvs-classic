@@ -404,7 +404,7 @@ fn the_large_promo_ticker_shows_the_news_on_the_build_pages() {
     let tr = s.view.tree();
     let w = |n: &str| tr.widget(tr.find_in(p, n));
     assert_eq!(w("Header").text, t::NEWS_HOLIDAYS_HEADLINE);
-    assert_eq!(w("RichTextBlock_328").text, t::NEWS_HOLIDAYS_TEXT);
+    assert_eq!(w("RichTextBlock_328").text, t::NEWS_HOLIDAYS_NOTE);
     assert_eq!(w("BackingColor").tex.as_deref(), Some(mvs_render::map_pictures::NEWS_HOLIDAYS));
     assert_eq!(w("CromulonHead").vis, Vis::Collapsed);
     s.with_cx(&mut e.run(), |cx| {

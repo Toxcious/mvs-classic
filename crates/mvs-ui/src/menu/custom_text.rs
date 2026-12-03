@@ -9,14 +9,15 @@ pub const BLOCKER_NO_BIG_MAP: &str = "Too many players for selected maps";
 pub const BLOCKER_NO_PLAYER: &str = "At least one player must be in the match";
 
 /// The home screen's news (`widgets::promo::local_promotions`), each drawn on one of the beta's own news pages
-/// (`promo::NewsPage`): a card's title, then its page's tag, headline, lines and text. The holidays' names the
+/// (`promo::NewsPage`): a card's title, then its page's tag, headline, lines and note. The holidays' note names the
 /// Classic page's Christmas Decorations row; its text is rich text, `<callout>` the beta's yellow callout style.
 pub const NEWS_HOLIDAYS_TITLE: &str = "Happy Holidays!";
 pub const NEWS_HOLIDAYS_TAG: &str = "HOLIDAY EVENT";
 pub const NEWS_HOLIDAYS_HEADLINE: &str = "HAPPY HOLIDAYS!";
 pub const NEWS_HOLIDAYS_LEFT: &str = "ALL STAGES DECORATED!";
-pub const NEWS_HOLIDAYS_RIGHT: &str = "FEELING LIKE A GRINCH?";
-pub const NEWS_HOLIDAYS_TEXT: &str = "All stages have been decorated for the holidays. For the Grinch: you can turn off the decorations in<callout>SETTINGS, UNDER CLASSIC</>";
+pub const NEWS_HOLIDAYS_RIGHT: &str = "PRESENTS, GARLANDS AND LIGHTS!";
+pub const NEWS_HOLIDAYS_NOTE: &str =
+    "Feeling like a Grinch? Turn off the decorations in<callout>SETTINGS, UNDER CLASSIC</>";
 pub const NEWS_MODS_TITLE: &str = "Mods are supported!";
 pub const NEWS_MODS_HEADLINE: &str = "MODS ARE SUPPORTED!";
 pub const NEWS_MODS_LINE: &str = "MODS MADE FOR THE OPEN BETA WORK HERE TOO!";

@@ -61,10 +61,12 @@ pub enum NewsPage {
 
 /// (the port's own) The mods page's tile, the launcher's Mods page at its own shape (its picture's size), in the
 /// page's units.
-const MODS_TILE: [f64; 2] = [960.0, 540.0];
+const MODS_TILE: [f64; 2] = [1200.0, 675.0];
+/// (the port's own) The holidays page's note: its margin from the page's foot, over the slanted band.
+const HOLIDAYS_NOTE_BOTTOM: f64 = 170.0;
 /// (the port's own) The mods tile's margin from the page's left and bottom, its turn in degrees and its trim (the
 /// FestiVersus tiles' blue, linear).
-const MODS_TILE_PAD: Margin = Margin { l: 110.0, t: 0.0, r: 0.0, b: 60.0 };
+const MODS_TILE_PAD: Margin = Margin { l: 80.0, t: 0.0, r: 0.0, b: 60.0 };
 const MODS_TILE_ANGLE: f64 = -3.0;
 const MODS_TRIM: [f64; 4] = [0.0, 0.25, 1.0, 1.0];
 /// (the port's own) The mods page under its halftone, in the place of Batman's art: the launcher's night blue (linear).
@@ -115,7 +117,12 @@ impl NewsPage {
                 text(cx, "Header", t::NEWS_HOLIDAYS_HEADLINE);
                 text(cx, "TextBlock_101", t::NEWS_HOLIDAYS_LEFT);
                 text(cx, "TextUNLOCKANEW", t::NEWS_HOLIDAYS_RIGHT);
-                text(cx, "RichTextBlock_328", t::NEWS_HOLIDAYS_TEXT);
+                text(cx, "RichTextBlock_328", t::NEWS_HOLIDAYS_NOTE);
+                // the text under the lines made a note at the page's foot, over the stage
+                let note = at(cx, "RichTextBlock_328");
+                let x = wd(cx, note);
+                x.v_align = VAlign::Bottom;
+                x.pad = Margin { t: 0.0, b: HOLIDAYS_NOTE_BOTTOM, ..x.pad };
             }
             NewsPage::Mods => {
                 picture(cx, "Icon", mvs_render::port_pictures::NEWS_MODS, NEWS_PICTURE);
