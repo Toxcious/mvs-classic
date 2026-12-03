@@ -70,8 +70,9 @@
 //!   BugsBunny_SafeDrop's DamageCollision does not: the marker is never carried): a SpawnedActorParent whose root
 //!   simulates or whose ProjectileMovement is active, not tagged IgnorePortal, of the tunnel's team @11206;
 //!   TunneledProjectiles has no entry or one at least TunneledProjectileBufferTime old @11320-11585;
-//!   FindClosestTunnel(self, null) valid; the entry written here and on the closest @11781 / @11944; MulticastDustVFX (the view's); the velocity: (Velocity of the
-//!   ProjectileMovement when not exactly zero, else GetVelocity) with UE Y != 0 -> Normal((0, Y < 0 ? -0.2 : 0.2, 1)) x
+//!   FindClosestTunnel(self, null) valid; the entry written here and on the closest @11781 / @11944;
+//!   MulticastDustVFX (the view's); the velocity: (Velocity of the ProjectileMovement when not exactly zero, else
+//!   GetVelocity) with UE Y != 0 -> Normal((0, Y < 0 ? -0.2 : 0.2, 1)) x
 //!   FMin(VSize, MaxProjectileSpeedThroughTunnel) @12324-12910, else (0, closest.Y > self.Y ? 0.05 : -0.05, 1) x the
 //!   same FMin, not normalized @13502-14126; MulticastProjectileVelocity; SpawnBuffActor(
 //!   Buff_ProjectileThroughTunnel_C, it, the Instigator, 0, 0.0) and StartMove(self - (0, 0, 50), closest - (0, 0, 50),

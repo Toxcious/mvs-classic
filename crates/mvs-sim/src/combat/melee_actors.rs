@@ -975,8 +975,8 @@ fn melee_damage_box_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             }
             // CanBeHitBy @659: another team takes the damage; either team then gets DamageAndLaunch's HitByEnemy
             // @3723 / HitByAlly @8047 broadcast (a victim ApplyDamage destroyed gets none), the direction the
-            // attacker's (`hits::actor_hit_dir`), the hit's BaseKnockBack behind the legacy vacuum. Between ApplyDamage and HitByEnemy the attacker's rumble
-            // (@3668). A refused hit with ForceKnockback (@8516 goto 3222) runs that tail after its HitByAlly, Hit
+            // attacker's (`hits::actor_hit_dir`), the hit's BaseKnockBack behind the legacy vacuum. Between
+            // ApplyDamage and HitByEnemy the attacker's rumble (@3668). A refused hit with ForceKnockback (@8516 goto 3222) runs that tail after its HitByAlly, Hit
             // false.
             let d = sh::can_be_hit_by_d(sh::comp(w, prr, "Comp_Actor_Destructible"));
             let ally = !sa::can_be_hit_by(team(w, att), owner_team(w, prr), d); // @659
