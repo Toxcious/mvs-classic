@@ -1443,6 +1443,11 @@ impl Renderer {
             self.lighting.draw(&mut fr, Some(&self.shadows))?;
             self.timer.mark(gpu, "lighting");
         }
+        // (the port's own: the Christmas decorations lit by the scene, under the fog so the stage's haze takes them
+        // as it takes what stands beside them, and under the weather and the translucent effects)
+        if !menu {
+            self.decor.draw(&fr, f.time.real, false, self.scenery.as_ref().map(|s| &s.state))?;
+        }
         if passes.fog {
             self.post.fog(&mut fr, &self.view)?;
             self.timer.mark(gpu, "fog");
@@ -1450,8 +1455,6 @@ impl Renderer {
         // (the port's own: a custom stage's snow on its tops, under the translucent effects)
         if !menu {
             self.stage_look.draw_snow(&fr, f.time.real)?;
-            // (the port's own: the Christmas decorations under the weather and the translucent effects)
-            self.decor.draw(&fr, f.time.real, false, self.scenery.as_ref().map(|s| &s.state))?;
         }
         // (the port's own: the main menu's Festiversus picture, under the slants and the preview's effects)
         if menu {

@@ -453,7 +453,10 @@ float4 TreeBulb(ShapeIn i) {
     float tw = 0.7 + 0.3 * sin(Time * (1.2 + 2.5 * Params[0].w) + Params[0].w * 40);
     float core = saturate(1.6 - d * 1.2);
     float glow = exp(-d * 0.9) * 0.55;
-    float3 c = col * (core * 12 + glow * 3.2) * tw + core * core * 4;
+    // In a bright scene (day) the glow round the bulb and its white heart are smaller; at night they are full.
+    float3 bg = SceneColorTex.Load(int3(i.pos.xy, 0)).rgb;
+    float day = saturate(dot(bg, float3(0.3, 0.59, 0.11)) * 1.5);
+    float3 c = col * (core * lerp(12, 7, day) + glow * lerp(3.2, 0.9, day)) * tw + core * core * lerp(4, 1.2, day);
     return float4(c, 1);
 }
 

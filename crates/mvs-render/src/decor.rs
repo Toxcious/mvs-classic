@@ -7,10 +7,12 @@
 //! (`Renderer::set_decorations`) turns them off, and a match plays the same with or without them.
 //!
 //! The presents and the tree's pines are stage statics, drawn after the fighters and only where no fighter is, so a
-//! fighter is never behind them (`draw::Layer`); the shapes are a look drawn twice a frame, over no fighter either. Under the weather (after the fog, before
-//! the translucency) the shadows, the recolour, the garland and the strings' sockets, lit by the scene round them, so
-//! a time of day darkens or warms them as it does the stage and snow settles on the presents; over the weather the
-//! bulbs' glass, their glow and their light on the stone, which shine at night. The tree's lights join the stage's
+//! fighter is never behind them (`draw::Layer`). The presents take the stage meshes' lights (its lighting channel);
+//! the pines the fighters' too, as they stand in the play area. The shapes are a look drawn twice a frame, over no
+//! fighter either. Before the fog (so the stage's haze takes them) the shadows, the recolour, the garland and the
+//! strings' sockets and the tree's tint, baubles and skirt, lit by the scene round them, so a time of day darkens or
+//! warms them as it does the stage and snow settles on the presents; over the weather the bulbs' glass, their glow and
+//! their light on the stone, and the tree's bulbs and star, which shine at night. The tree's lights join the stage's
 //! radial lights, dark while the switch is off.
 //!
 //! A shape may ride a part of the stage that moves or breaks (`ride`: a scenery instance or skeletal mesh by name;
@@ -134,11 +136,18 @@ pub(crate) fn statics(key: &str) -> Vec<StaticMesh> {
         rotation: [0.0, p.yaw, 0.0],
         scale: p.scale,
     };
-    l.presents.iter().map(present).chain(l.meshes.iter().cloned()).map(|m| static_of(&m)).collect()
+    let presents = l.presents.iter().map(|p| static_of(&present(p), STAGE_CHANNEL));
+    presents.chain(l.meshes.iter().map(|m| static_of(m, STAGE_CHANNEL | FIGHTER_CHANNEL))).collect()
 }
 
-/// A mesh placed by a layout as a stage static.
-fn static_of(m: &LookMesh) -> StaticMesh {
+/// The stage meshes' lighting channel (channel 1: the stage's key light and its lights), the presents' too.
+const STAGE_CHANNEL: u8 = 0b010;
+/// The fighters' lighting channel (channel 0): the tree, which stands in the play area like a fighter, takes the
+/// lights that light the fighters as well as the stage's.
+const FIGHTER_CHANNEL: u8 = 0b001;
+
+/// A mesh placed by a layout as a stage static, lit by the lights of `channels`.
+fn static_of(m: &LookMesh, channels: u8) -> StaticMesh {
     StaticMesh {
         pose: mvs_view::MeshPose {
             mesh: m.mesh.as_str().into(),
@@ -152,7 +161,7 @@ fn static_of(m: &LookMesh) -> StaticMesh {
             ..Default::default()
         },
         lightmap: None,
-        channels: 1,
+        channels,
         instances: None,
         receives_decals: false,
         sort: 0.0,
