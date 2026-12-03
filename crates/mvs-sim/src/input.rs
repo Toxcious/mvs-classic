@@ -126,7 +126,8 @@ pub const NO_INPUT: InputState = InputState {
 };
 
 /// `canonInput`: the sticks to float32 (already float32) and the rest of what `canonInput` does (`!!` of each flag,
-/// `order.slice(0, 5)`): what the Rust type already holds.
+/// `order.slice(0, 5)`): what the Rust type already holds. It does not clamp the sticks (the oracle's does not, and
+/// every offline and bot input passes here); a peer's sticks are clamped at the wire, in [`decode_input`].
 pub fn canon_input(i: &InputState) -> InputState {
     *i
 }
@@ -157,8 +158,7 @@ pub fn get_direction(x: Real, y: Real, facing: Real) -> Dir {
 fn sector(x: Real, y: Real) -> usize {
     let s = crate::math::ue::round_to_int((crate::math::ue::atan2(y, x) * 4.0) / std::f32::consts::PI) + 8;
     // atan2 is within [-PI, PI]: the round is within [-4, 4], so `s` is in [4, 12].
-    // Unverified: a NaN stick (no input the sim makes has one; a malformed wire input could) gives sector 0 here,
-    // where no direction would be right.
+    // (no stick is NaN: the devices give none and `decode_input` reads a peer's NaN as 0)
     usize::try_from(s).unwrap_or(0) % 8
 }
 
@@ -307,7 +307,23 @@ const DIRS: [Dir; 10] = [
     Dir::BackDown,
 ];
 
-/// `decodeInput`: the input `encodeInput` wrote at `d[..INPUT_BYTES]`; equal to `canonInput` of what was encoded.
+/// A stick axis as read from the wire: a NaN as +0, below -1 as -1, above 1 as 1, else as sent (a -0 stays -0).
+#[allow(clippy::manual_clamp, reason = "comparisons, not the platform's clamp; a NaN is read as 0 first")]
+pub fn wire_axis(v: Real) -> Real {
+    if v.is_nan() {
+        0.0
+    } else if v < -1.0 {
+        -1.0
+    } else if v > 1.0 {
+        1.0
+    } else {
+        v
+    }
+}
+
+/// `decodeInput`: the input `encodeInput` wrote at `d[..INPUT_BYTES]`; equal to `canonInput` of what was encoded
+/// while its sticks are within [-1, 1]. A peer's bytes are untrusted: each stick axis is clamped to [-1, 1] and a NaN
+/// read as 0 ([`wire_axis`]), the same on every machine (the oracle took them as sent).
 /// Deviation: an `atkDir` byte past the enum's values (a malformed packet: 11..15) reads as none; the number is not
 /// kept.
 pub fn decode_input(d: &[u8]) -> InputState {
@@ -322,8 +338,8 @@ pub fn decode_input(d: &[u8]) -> InputState {
         order.len = n + 1;
     }
     InputState {
-        x: crate::math::narrow(f(6)),
-        y: crate::math::narrow(f(10)),
+        x: wire_axis(crate::math::narrow(f(6))),
+        y: wire_axis(crate::math::narrow(f(10))),
         attack: bit(b0, 4),
         special: bit(b0, 5),
         jump: bit(b0, 6),
@@ -340,8 +356,8 @@ pub fn decode_input(d: &[u8]) -> InputState {
         neutral_evade: bit(b1, 4),
         taunt: if (b2 >> 2) & 7 != 0 { Some(((b2 >> 2) & 7) - 1) } else { None },
         taunt_held: bit(b0, 2),
-        rsx: if bit(b5, 7) { Some(crate::math::narrow(f(14))) } else { None },
-        rsy: if bit(b0, 3) { Some(crate::math::narrow(f(18))) } else { None },
+        rsx: if bit(b5, 7) { Some(wire_axis(crate::math::narrow(f(14)))) } else { None },
+        rsy: if bit(b0, 3) { Some(wire_axis(crate::math::narrow(f(18)))) } else { None },
         axis: bit(b1, 5),
         call_x: bit(b0, 0),
         call_y: bit(b0, 1),
@@ -351,6 +367,24 @@ pub fn decode_input(d: &[u8]) -> InputState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_peers_sticks_are_clamped_at_the_wire() {
+        let cases: [(Real, Real); 6] =
+            [(Real::NAN, 0.0), (Real::INFINITY, 1.0), (Real::NEG_INFINITY, -1.0), (2.0, 1.0), (-0.0, -0.0), (1.0, 1.0)];
+        for (sent, want) in cases {
+            let mut d = [0u8; INPUT_BYTES];
+            for at in [6, 10, 14, 18] {
+                d[at..at + 4].copy_from_slice(&sent.to_le_bytes());
+            }
+            d[5] |= 0x80; // rsx present
+            d[0] |= 0x08; // rsy present
+            let i = decode_input(&d);
+            for v in [i.x, i.y, i.rsx.expect("rsx"), i.rsy.expect("rsy")] {
+                assert_eq!(v.to_bits(), want.to_bits(), "{sent} reads as {want}");
+            }
+        }
+    }
 
     #[test]
     fn directions() {

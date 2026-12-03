@@ -1,12 +1,13 @@
 //! The input codec against the oracle's golden vectors (`encode-input.json`): the same
-//! bytes both ways, and `decode(encode(i))` equal to `canon_input(i)` (and to the oracle's own decode, bit for bit on
-//! the sticks). The vectors are the oracle's at 22 bytes: the port's 4 more (the right stick's Y) are zero with no Y
+//! bytes both ways, and `decode(encode(i))` equal to `canon_input(i)` with its sticks clamped at the wire
+//! (`wire_axis`; the vectors hold out-of-range and non-finite sticks on purpose), and the sticks to the oracle's own
+//! decode clamped the same, bit for bit. The vectors are the oracle's at 22 bytes: the port's 4 more (the right stick's Y) are zero with no Y
 //! (the oracle's fixture widener).
 
 use mvs_net::codec::{decode, encode, same_input};
 use mvs_protocol::vectors;
 use mvs_sim::InputState;
-use mvs_sim::input::{AttackBtn, Btn, Dir, Order, canon_input};
+use mvs_sim::input::{AttackBtn, Btn, Dir, Order, canon_input, wire_axis};
 use serde_json::Value;
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -87,6 +88,14 @@ fn input_of(v: &Value) -> InputState {
     }
 }
 
+/// Equal, the sticks by their bits (a NaN is not equal to itself; a clamped stick never is one).
+fn same_bits(a: &InputState, b: &InputState) -> bool {
+    let bits = |i: &InputState| (i.x.to_bits(), i.y.to_bits(), i.rsx.map(f32::to_bits), i.rsy.map(f32::to_bits));
+    let (mut a2, mut b2) = (*a, *b);
+    (a2.x, a2.y, a2.rsx, a2.rsy, b2.x, b2.y, b2.rsx, b2.rsy) = (0.0, 0.0, None, None, 0.0, 0.0, None, None);
+    bits(a) == bits(b) && a2 == b2
+}
+
 #[test]
 fn encode_input_vectors() {
     let Some(v) = vectors::read("encode-input.json") else { return };
@@ -97,25 +106,24 @@ fn encode_input_vectors() {
         assert_eq!(wire.to_vec(), unhex(c["bytes"].as_str().expect("bytes")), "case {n}: the bytes");
         let back = decode(&wire);
         let canon = canon_input(&i);
-        assert_eq!(back, canon, "case {n}: decode(encode(i)) is canon_input(i)");
-        // The sticks as the oracle decoded them, to the bit (-0 and float32 rounding).
+        let mut clamped = canon;
+        clamped.x = wire_axis(canon.x);
+        clamped.y = wire_axis(canon.y);
+        clamped.rsx = canon.rsx.map(wire_axis);
+        clamped.rsy = canon.rsy.map(wire_axis);
+        assert!(same_bits(&back, &clamped), "case {n}: decode(encode(i)) is canon_input(i) clamped");
+        // The sticks as the oracle decoded them, clamped the same, to the bit (-0 and float32 rounding).
         let want = &c["decoded"]["bits"];
-        assert_eq!(
-            f64::from(back.x).to_bits(),
-            u64::from_str_radix(want["x"].as_str().expect("x"), 16).expect("hex"),
-            "case {n}: x bits"
-        );
-        assert_eq!(
-            f64::from(back.y).to_bits(),
-            u64::from_str_radix(want["y"].as_str().expect("y"), 16).expect("hex"),
-            "case {n}: y bits"
-        );
-        if let Some(r) = want.get("rsx") {
-            assert_eq!(
-                back.rsx.map(|r| f64::from(r).to_bits()),
-                Some(u64::from_str_radix(r.as_str().expect("rsx"), 16).expect("hex")),
-                "case {n}: rsx bits"
-            );
+        let oracle = |k: &str| {
+            let b = u64::from_str_radix(want[k].as_str().expect(k), 16).expect("hex");
+            #[allow(clippy::cast_possible_truncation)] // the oracle's float32 value, widened
+            let v = f64::from_bits(b) as f32;
+            f64::from(wire_axis(v)).to_bits()
+        };
+        assert_eq!(f64::from(back.x).to_bits(), oracle("x"), "case {n}: x bits");
+        assert_eq!(f64::from(back.y).to_bits(), oracle("y"), "case {n}: y bits");
+        if want.get("rsx").is_some() {
+            assert_eq!(back.rsx.map(|r| f64::from(r).to_bits()), Some(oracle("rsx")), "case {n}: rsx bits");
         }
         assert!(same_input(&i, &canon), "case {n}: an input and its canon are the same on the wire");
     }
