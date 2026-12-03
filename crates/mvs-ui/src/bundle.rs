@@ -995,9 +995,10 @@ impl Bundle {
     /// CustomDuos, CustomFreeForAll. A custom map has its base map's custom rotations (`add_custom_maps`).
     /// Deviation: a 1 vs 1 also takes a CustomDuos map (the build: CustomSolos alone): the port's Versus lobby has
     /// the style of its match follow who joins, so a 1 vs 1 there plays the lobby's maps for teams too.
-    /// Unverified: IsMapAvailable? skips the check in forced offline mode (which the port's menus mirror elsewhere)
-    /// and while the game instance's Lab map restriction is off (IsLabMapRestrictionEnabled, native, not read):
-    /// the port always checks, as the connected game with the restriction on.
+    /// Deviation: IsMapAvailable? skips the check in forced offline mode, which the port's menus run in; the port
+    /// checks there too, as the connected game does, so a Free For All never starts on a 1 vs 1 map.
+    /// Unverified: the check is also skipped while the game instance's Lab map restriction is off
+    /// (IsLabMapRestrictionEnabled, native, not read): the port always checks, as with the restriction on.
     pub fn map_fits(&self, map: &str, style: mvs_sim::setup::TeamStyle) -> bool {
         use mvs_sim::setup::TeamStyle;
         let Some(d) = self.menu.as_ref().and_then(|m| m.maps.get(map)) else { return false };

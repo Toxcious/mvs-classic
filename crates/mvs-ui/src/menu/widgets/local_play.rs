@@ -1658,9 +1658,9 @@ impl LocalPlay {
     /// MapSlugsToData(Maps, Get-LocalPlay-Maps), {2,4,4,0}[style], true, true) @724: the saved maps selected, the
     /// player count label, multi select, no dismiss at Accept (LabMapSelector.init); then MultiSelectedEvent ->
     /// OnMapsSelected @865, CanceledEvent -> OnMapSelectionCanceled @929. The maps outside the style's rotation are
-    /// closed and a saved pick of them not ticked (IsMapAvailable?, `Bundle::map_fits`), as on the connected path:
-    /// forced offline the build makes every map available, and a Free For All on a 1 vs 1 map loses players 3
-    /// and 4 off its edges.
+    /// closed and a saved pick of them not ticked (IsMapAvailable?, `Bundle::map_fits`), as on the connected path.
+    /// Deviation: forced offline the build makes every map available, and a Free For All on a 1 vs 1 map loses
+    /// players 3 and 4 off its edges.
     /// Deviation: the port's stage select screen stands in for UI_LAB_MapSelector, the picked stage drawn behind it;
     /// its Start button is the build's Accept and its Back the build's cancel.
     fn show_map_selector(&mut self, cx: &mut Cx<'_>) {
