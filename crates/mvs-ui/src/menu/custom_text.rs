@@ -168,6 +168,9 @@ pub const FRAME_RATE_TOOLTIP: &str = "Set the most frames drawn per second. Disp
 pub const WEATHER_EFFECTS_LABEL: &str = "Weather Effects";
 pub const WEATHER_EFFECTS_TOOLTIP: &str = "Draw the weather picked for a stage over its matches. Off, every stage \
      is drawn as it is.";
+/// The Graphics page's Christmas Decorations row (the port's own presents, garland and lights on the stages).
+pub const DECORATIONS_LABEL: &str = "Christmas Decorations";
+pub const DECORATIONS_TOOLTIP: &str = "Show presents, garland and lights on the stages. Only you see them.";
 
 /// The name of your own record in a match without usernames (the command-line match; the oracle's harness names it
 /// so).

@@ -73,6 +73,9 @@ pub struct Shape {
     /// Its move (cm a second).
     #[serde(default)]
     pub velocity: [f64; 3],
+    /// Its own rows over the look's `params` from Params[0].
+    #[serde(default)]
+    pub params: Vec<[f32; 4]>,
 }
 
 /// How a shape's colour joins the scene's.
@@ -399,7 +402,7 @@ impl Look {
             center: [0, 1, 2].map(|i| s.center[i] + s.velocity[i] * t),
             u: s.u,
             v: s.v,
-            params: Vec::new(),
+            params: s.params.clone(),
         }));
         let done = self.draw_parts(fr, &placed, true, false);
         self.placed = placed;

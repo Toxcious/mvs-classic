@@ -261,6 +261,8 @@ pub struct Renderer {
     pub winter_at: Option<crate::winter::WinterAt>,
     /// (the port's own) A custom stage's own shapes, lights and snow (its layout's), set with the stage.
     pub(crate) stage_look: crate::stage_look::StageLook,
+    /// (the port's own) The Christmas decorations of a beta stage (`decor.rs`), set with the stage.
+    pub(crate) decor: crate::decor::Decor,
     /// The main menu's Festiversus picture's look.
     holiday: crate::menuscene::holiday::Holiday,
     /// (the port's own) The weathers' looks (`load_weather`) and the weather this frame (None: not drawn).
@@ -516,6 +518,7 @@ impl Renderer {
             hole_at: None,
             flood: crate::flood::Flood::default(),
             stage_look: crate::stage_look::StageLook::default(),
+            decor: crate::decor::Decor::default(),
             holiday: crate::menuscene::holiday::Holiday::default(),
             flood_at: None,
             winter: crate::winter::Winter::default(),
@@ -1418,6 +1421,8 @@ impl Renderer {
         // (the port's own: a custom stage's snow on its tops, under the translucent effects)
         if !menu {
             self.stage_look.draw_snow(&fr, f.time.real)?;
+            // (the port's own: the Christmas decorations under the weather and the translucent effects)
+            self.decor.draw(&fr, f.time.real, false, self.scenery.as_ref().map(|s| &s.state))?;
         }
         // (the port's own: the main menu's Festiversus picture, under the slants and the preview's effects)
         if menu {
@@ -1486,6 +1491,8 @@ impl Renderer {
             self.timer.mark(gpu, "weather");
         }
         if !menu {
+            // (the decorations' bulbs, over the weather so they shine at night)
+            self.decor.draw(&fr, f.time.real, true, self.scenery.as_ref().map(|s| &s.state))?;
             self.stage_look.draw(&fr, f.time.real)?;
         }
         if let (Some(at), Some(lava)) = (lava_at, &mut self.lava) {
@@ -1557,6 +1564,25 @@ impl Renderer {
     /// screen's); a pair of a time and a fall loads each of its two.
     pub fn load_weather(&mut self, kind: crate::weather::WeatherKind, stage_key: &str) -> Result<()> {
         self.weather.load(&self.gpu, &self.assets, kind, stage_key)
+    }
+
+    /// (the port's own) The player's switch of the Christmas decorations (`decor.rs`): off, a stage draws none.
+    pub fn set_decorations(&mut self, on: bool) {
+        if self.decor.off != on {
+            return;
+        }
+        self.decor.off = !on;
+        self.show_presents();
+    }
+
+    /// The decorations' presents shown or hidden by the switch.
+    pub(crate) fn show_presents(&mut self) {
+        let on = !self.decor.off;
+        if let Some(s) = self.statics.get_mut(self.decor.statics.clone()) {
+            for m in s {
+                m.pose.shown.fill(on);
+            }
+        }
     }
 
     /// Rave's tier (the weather's rig: High everything, Low for weaker GPUs).

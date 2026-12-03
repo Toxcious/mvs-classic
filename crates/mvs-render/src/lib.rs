@@ -15,6 +15,7 @@ pub mod assets;
 pub mod capture;
 pub mod cmesh;
 pub mod decal;
+pub mod decor;
 pub mod draw;
 pub mod fighters;
 pub mod flood;

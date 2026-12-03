@@ -143,6 +143,7 @@ pub(crate) fn look_file() -> LookFile {
             v: [0.0, 0.0, 1.0],
             blend: Blend::Alpha,
             velocity: [0.0; 3],
+            params: Vec::new(),
         })
         .collect();
     LookFile { params: vec![[0.0; 4]; 2], shapes, screen: vec!["Blizzard".to_owned()], ..LookFile::default() }

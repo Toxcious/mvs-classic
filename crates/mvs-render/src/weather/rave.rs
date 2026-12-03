@@ -734,6 +734,7 @@ pub(super) fn form() -> Form {
             v: [0.0, 0.0, 1.0],
             blend,
             velocity: [0.0; 3],
+            params: Vec::new(),
         })
         .collect();
     Form {

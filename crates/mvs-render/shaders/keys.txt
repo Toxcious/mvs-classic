@@ -41,6 +41,15 @@ flood.STORM.Rain.ps_5_0 f6b16b38c5c0d995
 flood.ICE.ShapeVS.vs_5_0 1e1e92f779bbe005
 flood.ICE.ScreenVS.vs_5_0 f46a1797c6c22144
 flood.ICE.Ice.ps_5_0 e8813a6ee3aa0560
+decor.SOURCE.ShapeVS.vs_5_0 2b93fba46eba73a7
+decor.SOURCE.ScreenVS.vs_5_0 abefa98097e40dc6
+decor.SOURCE.LookShape0.ps_5_0 5448fa8c8f0db4d1
+decor.SOURCE.LookShape1.ps_5_0 532fc2d6e9c80494
+decor.SOURCE.LookShape2.ps_5_0 333e89779b7b77eb
+decor.SOURCE.LookShape3.ps_5_0 a3d8b275f06179be
+decor.SOURCE.LookShape4.ps_5_0 75c65469e1d70f55
+decor.SOURCE.LookShape5.ps_5_0 2a11c79f311d5418
+decor.SOURCE.LookShape6.ps_5_0 16cb165a8c0d5cbf
 stage_look.SOURCE.ShapeVS.vs_5_0 a08a66650fa2bce8
 stage_look.SOURCE.ScreenVS.vs_5_0 3d2b8b50aee35b37
 stage_look.SOURCE.LookShape0.ps_5_0 d88547383970a5c4

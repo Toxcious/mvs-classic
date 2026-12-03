@@ -96,6 +96,7 @@ fn file(at: LavaAt) -> LookFile {
         v,
         blend,
         velocity: [0.0; 3],
+        params: Vec::new(),
     };
     let mut shapes =
         vec![shape("Lava", [0.0, at.middle, at.level], [0.0, HALF_ACROSS, 0.0], [-HALF_DEEP, 0.0, 0.0], Blend::Opaque)];

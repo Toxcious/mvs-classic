@@ -365,6 +365,29 @@ impl SceneryState {
         }
     }
 
+    /// Instance `i`'s world transform (UE, row-vector) where the file places it (under its bone as posed when
+    /// attached).
+    pub(crate) fn instance_rest_world(&self, i: usize) -> M4 {
+        match self.inst_attach[i] {
+            Some((p, b)) => mul(&self.inst_base[i], &self.bone_world_at(p, b)),
+            None => self.inst_base[i],
+        }
+    }
+
+    /// Skeletal mesh `k`'s world transform (UE, row-vector) where the file places it (under its bone as posed when
+    /// attached).
+    pub(crate) fn skeletal_rest_world(&self, k: usize) -> M4 {
+        match self.skel_attach[k] {
+            Some((p, b)) => mul(&self.skel_base[k], &self.bone_world_at(p, b)),
+            None => self.skel_base[k],
+        }
+    }
+
+    /// Whether skeletal mesh `k` is drawn: it, or a block's own mesh dressed as it (a damage state's).
+    pub(crate) fn skeletal_drawn(&self, k: usize) -> bool {
+        self.skeletal_shown[k] || self.own.iter().any(|o| o.like == k && o.shown)
+    }
+
     /// Skeletal mesh `k`'s skinning matrices as posed (MeshPose.bones: each bone's component-space transform in UE
     /// times its inverse reference matrix), into `out`.
     pub(crate) fn skin_bones(&self, k: usize, out: &mut Vec<[f32; 12]>) {

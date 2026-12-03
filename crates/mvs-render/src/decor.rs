@@ -1,0 +1,272 @@
+//! (the port's own) Christmas decorations on the beta's stages: piles of the beta's Gizmo presents on the back of the
+//! main floor, some of them red, with soft shadows under them, and garland with bows and string lights along the
+//! platforms' front edges (`look/decor.hlsl`). Approved in the Christmas map previews (2026-12-02); each layout's
+//! places are `decor/layouts.json` (world cm, by stage key). Only this game draws them: the player's switch
+//! (`Renderer::set_decorations`) turns them off, and a match plays the same with or without them.
+//!
+//! The presents are stage statics; the shapes are a look drawn twice a frame. Under the weather (after the fog, before
+//! the translucency) the shadows, the recolour, the garland and the strings' sockets, lit by the scene round them, so
+//! a time of day darkens or warms them as it does the stage and snow settles on the presents; over the weather the
+//! bulbs' glass, their glow and their light on the stone, which shine at night.
+//!
+//! A shape may ride a part of the stage that moves or breaks (`ride`: a scenery instance or skeletal mesh by name;
+//! Trophy's Edge's two platforms, the Cromulons' speakers): it moves as the part moves from where the level places
+//! it, and is not drawn while the part is not (a destroyed speaker). The presents stand on parts that stay.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::path::Path;
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+
+use crate::Result;
+use crate::gpu::Gpu;
+use crate::look::{Blend, Look, LookFile, Placed, Shape};
+use crate::renderer::{Frame, StaticMesh};
+use crate::scenery::host::SceneryState;
+use crate::view::{inverse, mul};
+
+const SHADER: &str = include_str!("look/decor.hlsl");
+const LAYOUTS: &str = include_str!("decor/layouts.json");
+
+/// The beta's present (Gizmo's holiday emotes) and its material.
+const PRESENT: &str = "/Game/Panda_Main/Characters/C023A/Skins/Skin02/Mesh/C023A_Props_Present1.C023A_Props_Present1";
+const PRESENT_MATERIAL: &str = "/Game/Panda_Main/Characters/C023A/SubMeshes/M_Gizmo_Presents.M_Gizmo_Presents";
+
+/// The look's entries in its file's order: each one's blend and whether it is drawn over the weather.
+const ENTRIES: [(&str, Blend, bool); 7] = [
+    ("Blob", Blend::Alpha, false),
+    ("BoxShadow", Blend::Alpha, false),
+    ("RecolorBox", Blend::Alpha, false),
+    ("Garland", Blend::Alpha, false),
+    ("Lights", Blend::Alpha, false),
+    ("LightsSpill", Blend::Add, true),
+    ("LightsGlow", Blend::Alpha, true),
+];
+
+/// A layout's decorations.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LayoutData {
+    presents: Vec<PresentData>,
+    shapes: Vec<ShapeData>,
+}
+
+/// A present: its foot (cm), its yaw (degrees) and its scale.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PresentData {
+    at: [f64; 3],
+    yaw: f64,
+    scale: [f64; 3],
+}
+
+/// A shape: its entry, centre and half axes (cm), its rows and the part it rides.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShapeData {
+    entry: String,
+    center: [f64; 3],
+    u: [f64; 3],
+    v: [f64; 3],
+    params: Vec<[f32; 4]>,
+    #[serde(default)]
+    ride: Option<String>,
+}
+
+/// Every layout's decorations by stage key.
+fn layouts() -> &'static BTreeMap<String, LayoutData> {
+    static L: OnceLock<BTreeMap<String, LayoutData>> = OnceLock::new();
+    L.get_or_init(|| serde_json::from_str(LAYOUTS).expect("decor/layouts.json: a layout file"))
+}
+
+/// The look's file as it is compiled: a shape per entry (its place set per draw).
+pub(crate) fn look_file() -> LookFile {
+    let shapes = ENTRIES
+        .iter()
+        .map(|&(entry, blend, _)| Shape {
+            entry: entry.to_owned(),
+            center: [0.0; 3],
+            u: [0.0, 1.0, 0.0],
+            v: [0.0, 0.0, 1.0],
+            blend,
+            velocity: [0.0; 3],
+            params: Vec::new(),
+        })
+        .collect();
+    LookFile { shapes, ..LookFile::default() }
+}
+
+/// The HLSL the look compiles (`shaders.rs` lists it for Linux).
+pub(crate) fn look_source() -> String {
+    crate::look::source(&look_file(), Some(("decor.hlsl", SHADER)))
+}
+
+/// Whether the stage `key` has decorations.
+pub fn decorated(key: &str) -> bool {
+    layouts().contains_key(key)
+}
+
+/// The presents of the stage `key` as stage statics (none for a stage without decorations).
+pub(crate) fn present_statics(key: &str) -> Vec<StaticMesh> {
+    let Some(l) = layouts().get(key) else { return Vec::new() };
+    l.presents
+        .iter()
+        .map(|p| StaticMesh {
+            pose: mvs_view::MeshPose {
+                mesh: PRESENT.into(),
+                to_world: crate::stage::to_world(&crate::stage::transform(p.at, [0.0, p.yaw, 0.0], p.scale)),
+                shown: vec![true; 64],
+                materials: vec![mvs_view::MaterialRef { path: PRESENT_MATERIAL.into(), ..Default::default() }],
+                ..Default::default()
+            },
+            lightmap: None,
+            channels: 1,
+            instances: None,
+            receives_decals: false,
+            sort: 0.0,
+        })
+        .collect()
+}
+
+/// A part of the stage's scenery a shape rides.
+#[derive(Clone, Copy, Debug)]
+enum Part {
+    Instance(usize),
+    Skeletal(usize),
+}
+
+impl Part {
+    /// The part named `name` in the scenery.
+    fn find(s: &SceneryState, name: &str) -> Option<Part> {
+        s.instances
+            .iter()
+            .position(|i| i.name == name)
+            .map(Part::Instance)
+            .or_else(|| s.skeletal.iter().position(|k| k.name == name).map(Part::Skeletal))
+    }
+
+    /// How the part has moved from where the level places it (UE, row-vector), None while it is not drawn.
+    fn moved(self, s: &SceneryState) -> Option<[[f64; 4]; 4]> {
+        let (shown, now, rest) = match self {
+            Part::Instance(i) => (s.shown[i], s.instance_world(i), s.instance_rest_world(i)),
+            Part::Skeletal(k) => (s.skeletal_drawn(k), s.skeletal_world(k), s.skeletal_rest_world(k)),
+        };
+        shown.then(|| mul(&inverse(&rest), &now))
+    }
+}
+
+/// A shape, whether it is drawn over the weather, and the part it rides (its name, then the part once the scenery
+/// is read).
+#[derive(Clone, Debug)]
+struct Piece {
+    placed: Placed,
+    over: bool,
+    ride: Option<String>,
+    part: Option<Part>,
+}
+
+/// The point (`w` 1) or direction (`w` 0) `p` under the row-vector transform `m`.
+fn apply(m: &[[f64; 4]; 4], p: [f64; 3], w: f64) -> [f64; 3] {
+    [0, 1, 2].map(|j| p[0] * m[0][j] + p[1] * m[1][j] + p[2] * m[2][j] + w * m[3][j])
+}
+
+/// The decorations of the stage drawn: the look (compiled once a decorated stage is set), the stage's shapes, the
+/// range of its statics that are its presents, and the player's switch.
+#[derive(Debug, Default)]
+pub struct Decor {
+    look: Option<Look>,
+    pieces: Vec<Piece>,
+    /// The rides' parts are found (in the first frame drawn with the stage's scenery).
+    found: bool,
+    /// The presents' places in the renderer's statics.
+    pub(crate) statics: Range<usize>,
+    /// The player turned them off.
+    pub(crate) off: bool,
+    /// The shapes of one pass, kept between frames.
+    scratch: Vec<Placed>,
+}
+
+impl Decor {
+    /// The decorations of the stage `key` (None: a stage that has none, as a custom stage), its presents at
+    /// `statics` of the renderer's statics; the look compiled when they draw and it is not yet.
+    pub(crate) fn set(
+        &mut self,
+        gpu: &Gpu,
+        assets: &crate::assets::Assets,
+        key: Option<&str>,
+        statics: Range<usize>,
+    ) -> Result<()> {
+        let layout = key.and_then(|k| layouts().get(k));
+        self.pieces = layout.map_or_else(Vec::new, |l| {
+            l.shapes
+                .iter()
+                .map(|s| {
+                    let k = ENTRIES.iter().position(|e| e.0 == s.entry).expect("an entry of the look");
+                    Piece {
+                        placed: Placed { shape: k, center: s.center, u: s.u, v: s.v, params: s.params.clone() },
+                        over: ENTRIES[k].2,
+                        ride: s.ride.clone(),
+                        part: None,
+                    }
+                })
+                .collect()
+        });
+        self.statics = statics;
+        self.found = false;
+        if !self.pieces.is_empty() && self.look.is_none() {
+            self.look = Some(Look::build(gpu, assets, look_file(), Some(("decor.hlsl", SHADER)), Path::new("decor"))?);
+        }
+        Ok(())
+    }
+
+    /// The pieces of one pass (`over`: over the weather, else under it) into SceneColor, the clock at `time` (s),
+    /// the rides where the stage's `scenery` has their parts.
+    pub(crate) fn draw(&mut self, fr: &Frame, time: f32, over: bool, scenery: Option<&SceneryState>) -> Result<()> {
+        let Some(look) = &mut self.look else { return Ok(()) };
+        if self.off || self.pieces.is_empty() {
+            return Ok(());
+        }
+        if let (false, Some(s)) = (self.found, scenery) {
+            self.found = true;
+            for p in &mut self.pieces {
+                p.part = p.ride.as_deref().and_then(|n| Part::find(s, n));
+                // (a ride the scenery lacks leaves its shape where it is placed)
+                debug_assert!(p.ride.is_none() || p.part.is_some(), "decor: no part {:?}", p.ride);
+            }
+        }
+        self.scratch.clear();
+        for p in self.pieces.iter().filter(|p| p.over == over) {
+            let mut placed = p.placed.clone();
+            if let (Some(part), Some(s)) = (p.part, scenery) {
+                let Some(m) = part.moved(s) else { continue };
+                placed.center = apply(&m, placed.center, 1.0);
+                placed.u = apply(&m, placed.u, 0.0);
+                placed.v = apply(&m, placed.v, 0.0);
+            }
+            self.scratch.push(placed);
+        }
+        look.time = time;
+        look.draw_placed(fr, &self.scratch, false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every layout reads, names entries of the look and gives each shape at most the look's rows.
+    #[test]
+    fn layouts_read() {
+        let l = layouts();
+        assert_eq!(l.len(), 16);
+        for (key, d) in l {
+            for s in &d.shapes {
+                assert!(ENTRIES.iter().any(|e| e.0 == s.entry), "{key}: {}", s.entry);
+                assert!(s.params.len() <= 8, "{key}: {} rows", s.params.len());
+            }
+            assert!(d.presents.iter().all(|p| p.scale.iter().all(|&x| x > 0.0)), "{key}");
+        }
+    }
+}

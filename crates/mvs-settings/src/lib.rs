@@ -110,6 +110,8 @@ pub struct GraphicsSettings {
     pub show_fps: bool,
     /// SkipCharacterOcclusionSorting: PFGCamera's priority captures destroyed at its BeginPlay.
     pub skip_character_occlusion_sorting: bool,
+    /// (the port's own) The Christmas decorations on the stages (presents, garland, lights): this game's alone.
+    pub decorations: bool,
 }
 
 /// `GraphicsSettings::frame_rate_limit`'s value of no limit: frames drawn as fast as they can be, not waiting on the
@@ -134,6 +136,7 @@ impl Default for GraphicsSettings {
             frame_rate_limit: 0,
             show_fps: false,
             skip_character_occlusion_sorting: false,
+            decorations: true,
         }
     }
 }
@@ -340,6 +343,7 @@ impl Settings {
                 g.skip_character_occlusion_sorting,
                 any,
             ),
+            decorations: take(s, "decorations", g.decorations, any),
         };
         let s = section(root, "audio", &empty);
         let a = d.audio;

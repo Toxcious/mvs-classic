@@ -36,6 +36,7 @@ pub(crate) fn look_file() -> LookFile {
             v: [0.0, 0.0, 1.0],
             blend: Blend::Alpha,
             velocity: [0.0; 3],
+            params: Vec::new(),
         })
         .collect();
     LookFile { params: PARAMS.to_vec(), shapes, screen: vec!["Snow".to_owned()], ..LookFile::default() }

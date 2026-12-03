@@ -163,6 +163,10 @@ impl Shell {
                 self.apply.palette = Some(want);
             }
         }
+        // (the port's own: the Christmas decorations' switch; the renderer skips a value it has)
+        if let Some(r) = &mut self.renderer {
+            r.set_decorations(self.settings.graphics.decorations);
+        }
         // the main menu's background: read by the levels opened after it, and by the shown main menu at once
         let bg = &self.settings.ui.menu_background;
         if self.apply.menu_background.as_ref() != Some(bg)
