@@ -215,8 +215,8 @@ impl Renderer {
         statics.append(&mut sc.statics);
         statics.extend(own);
         statics.extend(crate::ism::foliage_statics(self, &mut sc)?);
-        // (the port's own: a beta stage's Christmas presents, last)
-        let presents = if beta { crate::decor::present_statics(&key) } else { Vec::new() };
+        // (the port's own: a beta stage's Christmas presents and tree, last)
+        let presents = if beta { crate::decor::statics(&key) } else { Vec::new() };
         let decor_statics = statics.len()..statics.len() + presents.len();
         statics.extend(presents);
         // A lightmap in a level with no volumetric lightmap (one with no build data) is refused.
@@ -234,7 +234,11 @@ impl Renderer {
         // (a custom stage's own lights, then its shapes and snow)
         radial.extend(own_look.lights());
         self.stage_look.set(&self.gpu, &self.assets, own_look)?;
-        self.decor.set(&self.gpu, &self.assets, beta.then_some(key.as_str()), decor_statics)?;
+        // (the port's own: the Christmas tree's lights, after the stage's)
+        let tree = if beta { crate::decor::lights(&key) } else { Vec::new() };
+        let decor_lights = (radial.len()..radial.len() + tree.len(), tree.iter().map(|l| l.color).collect());
+        radial.extend(tree);
+        self.decor.set(&self.gpu, &self.assets, beta.then_some(key.as_str()), decor_statics, decor_lights)?;
         eprintln!(
             "stage {key}: {} static meshes ({} lightmapped), {} directional and {} radial lights, volumetric \
              lightmap {}, atmospheric fog {}",
@@ -273,13 +277,13 @@ impl Renderer {
         self.members.rows.extend(view.rows.iter().cloned());
         self.members.textures.extend(view.textures.iter().cloned());
         self.statics = statics;
-        self.show_presents();
         self.landscape = landscape;
         self.level_emitters = sc.emitters;
         self.blast_border = border;
         self.scenery = Some(run);
         self.lightmap_scene = scene;
         self.lights = LightSet { directional, radial, sky: Some(sky), view };
+        self.show_presents();
         self.tlv.set_shadows(shadows);
         self.stage_shown = Some((key, Arc::new(data)));
         Ok(())

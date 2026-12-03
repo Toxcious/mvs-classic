@@ -1,13 +1,17 @@
 //! (the port's own) Christmas decorations on the beta's stages: piles of the beta's Gizmo presents on the back of the
 //! main floor, some of them red, with soft shadows under them, and garland with bows and string lights along the
-//! platforms' front edges (`look/decor.hlsl`). Approved in the Christmas map previews (2026-12-02); each layout's
+//! platforms' front edges (`look/decor.hlsl`); on the Court and Trophy's Edge (its standard layout) a Christmas tree
+//! too: four of the Court's own pines in one, their green deepened, with baubles, bulbs, a star, a skirt and a few warm
+//! lights on the branches. Approved in the Christmas map previews (2026-12-02); each layout's
 //! places are `decor/layouts.json` (world cm, by stage key). Only this game draws them: the player's switch
 //! (`Renderer::set_decorations`) turns them off, and a match plays the same with or without them.
 //!
-//! The presents are stage statics; the shapes are a look drawn twice a frame. Under the weather (after the fog, before
+//! The presents and the tree's pines are stage statics, drawn after the fighters and only where no fighter is, so a
+//! fighter is never behind them (`draw::Layer`); the shapes are a look drawn twice a frame, over no fighter either. Under the weather (after the fog, before
 //! the translucency) the shadows, the recolour, the garland and the strings' sockets, lit by the scene round them, so
 //! a time of day darkens or warms them as it does the stage and snow settles on the presents; over the weather the
-//! bulbs' glass, their glow and their light on the stone, which shine at night.
+//! bulbs' glass, their glow and their light on the stone, which shine at night. The tree's lights join the stage's
+//! radial lights, dark while the switch is off.
 //!
 //! A shape may ride a part of the stage that moves or breaks (`ride`: a scenery instance or skeletal mesh by name;
 //! Trophy's Edge's two platforms, the Cromulons' speakers): it moves as the part moves from where the level places
@@ -23,7 +27,7 @@ use serde::Deserialize;
 
 use crate::Result;
 use crate::gpu::Gpu;
-use crate::look::{Blend, Look, LookFile, Placed, Shape};
+use crate::look::{Blend, Look, LookFile, LookLight, LookMesh, Placed, Shape};
 use crate::renderer::{Frame, StaticMesh};
 use crate::scenery::host::SceneryState;
 use crate::view::{inverse, mul};
@@ -36,7 +40,7 @@ const PRESENT: &str = "/Game/Panda_Main/Characters/C023A/Skins/Skin02/Mesh/C023A
 const PRESENT_MATERIAL: &str = "/Game/Panda_Main/Characters/C023A/SubMeshes/M_Gizmo_Presents.M_Gizmo_Presents";
 
 /// The look's entries in its file's order: each one's blend and whether it is drawn over the weather.
-const ENTRIES: [(&str, Blend, bool); 7] = [
+const ENTRIES: [(&str, Blend, bool); 12] = [
     ("Blob", Blend::Alpha, false),
     ("BoxShadow", Blend::Alpha, false),
     ("RecolorBox", Blend::Alpha, false),
@@ -44,6 +48,11 @@ const ENTRIES: [(&str, Blend, bool); 7] = [
     ("Lights", Blend::Alpha, false),
     ("LightsSpill", Blend::Add, true),
     ("LightsGlow", Blend::Alpha, true),
+    ("TreeTint", Blend::Alpha, false),
+    ("TreeBase", Blend::Alpha, false),
+    ("TreeBauble", Blend::Alpha, false),
+    ("TreeBulb", Blend::Add, true),
+    ("Star", Blend::Alpha, true),
 ];
 
 /// A layout's decorations.
@@ -52,6 +61,12 @@ const ENTRIES: [(&str, Blend, bool); 7] = [
 struct LayoutData {
     presents: Vec<PresentData>,
     shapes: Vec<ShapeData>,
+    /// The tree's meshes.
+    #[serde(default)]
+    meshes: Vec<LookMesh>,
+    /// The tree's lights.
+    #[serde(default)]
+    lights: Vec<LookLight>,
 }
 
 /// A present: its foot (cm), its yaw (degrees) and its scale.
@@ -109,26 +124,44 @@ pub fn decorated(key: &str) -> bool {
     layouts().contains_key(key)
 }
 
-/// The presents of the stage `key` as stage statics (none for a stage without decorations).
-pub(crate) fn present_statics(key: &str) -> Vec<StaticMesh> {
+/// The presents and the tree's meshes of the stage `key` as stage statics (none for a stage without decorations).
+pub(crate) fn statics(key: &str) -> Vec<StaticMesh> {
     let Some(l) = layouts().get(key) else { return Vec::new() };
-    l.presents
-        .iter()
-        .map(|p| StaticMesh {
-            pose: mvs_view::MeshPose {
-                mesh: PRESENT.into(),
-                to_world: crate::stage::to_world(&crate::stage::transform(p.at, [0.0, p.yaw, 0.0], p.scale)),
-                shown: vec![true; 64],
-                materials: vec![mvs_view::MaterialRef { path: PRESENT_MATERIAL.into(), ..Default::default() }],
-                ..Default::default()
-            },
-            lightmap: None,
-            channels: 1,
-            instances: None,
-            receives_decals: false,
-            sort: 0.0,
-        })
-        .collect()
+    let present = |p: &PresentData| LookMesh {
+        mesh: PRESENT.into(),
+        materials: vec![PRESENT_MATERIAL.into()],
+        at: p.at,
+        rotation: [0.0, p.yaw, 0.0],
+        scale: p.scale,
+    };
+    l.presents.iter().map(present).chain(l.meshes.iter().cloned()).map(|m| static_of(&m)).collect()
+}
+
+/// A mesh placed by a layout as a stage static.
+fn static_of(m: &LookMesh) -> StaticMesh {
+    StaticMesh {
+        pose: mvs_view::MeshPose {
+            mesh: m.mesh.as_str().into(),
+            to_world: crate::stage::to_world(&crate::stage::transform(m.at, m.rotation, m.scale)),
+            shown: vec![true; 64],
+            materials: m
+                .materials
+                .iter()
+                .map(|p| mvs_view::MaterialRef { path: p.as_str().into(), ..Default::default() })
+                .collect(),
+            ..Default::default()
+        },
+        lightmap: None,
+        channels: 1,
+        instances: None,
+        receives_decals: false,
+        sort: 0.0,
+    }
+}
+
+/// The tree's lights of the stage `key` as the lighting pass takes them (none for a stage without a tree).
+pub(crate) fn lights(key: &str) -> Vec<crate::scene::Light> {
+    layouts().get(key).map_or_else(Vec::new, |l| l.lights.iter().enumerate().map(|(k, l)| l.light(k, 0.0)).collect())
 }
 
 /// A part of the stage's scenery a shape rides.
@@ -181,8 +214,11 @@ pub struct Decor {
     pieces: Vec<Piece>,
     /// The rides' parts are found (in the first frame drawn with the stage's scenery).
     found: bool,
-    /// The presents' places in the renderer's statics.
+    /// The presents' and the tree's places in the renderer's statics.
     pub(crate) statics: Range<usize>,
+    /// The tree's lights' places in the renderer's radial lights and their colours.
+    pub(crate) lights: Range<usize>,
+    pub(crate) light_colors: Vec<[f32; 3]>,
     /// The player turned them off.
     pub(crate) off: bool,
     /// The shapes of one pass, kept between frames.
@@ -190,14 +226,16 @@ pub struct Decor {
 }
 
 impl Decor {
-    /// The decorations of the stage `key` (None: a stage that has none, as a custom stage), its presents at
-    /// `statics` of the renderer's statics; the look compiled when they draw and it is not yet.
+    /// The decorations of the stage `key` (None: a stage that has none, as a custom stage), its presents and tree at
+    /// `statics` of the renderer's statics, its tree's lights (`colors`) at `lights` of its radial lights; the look
+    /// compiled when they draw and it is not yet.
     pub(crate) fn set(
         &mut self,
         gpu: &Gpu,
         assets: &crate::assets::Assets,
         key: Option<&str>,
         statics: Range<usize>,
+        (lights, colors): (Range<usize>, Vec<[f32; 3]>),
     ) -> Result<()> {
         let layout = key.and_then(|k| layouts().get(k));
         self.pieces = layout.map_or_else(Vec::new, |l| {
@@ -215,6 +253,8 @@ impl Decor {
                 .collect()
         });
         self.statics = statics;
+        self.lights = lights;
+        self.light_colors = colors;
         self.found = false;
         if !self.pieces.is_empty() && self.look.is_none() {
             let mut look = Look::build(gpu, assets, look_file(), Some(("decor.hlsl", SHADER)), Path::new("decor"))?;
@@ -263,7 +303,7 @@ mod tests {
     #[test]
     fn layouts_read() {
         let l = layouts();
-        assert_eq!(l.len(), 16);
+        assert_eq!(l.len(), 18);
         for (key, d) in l {
             for s in &d.shapes {
                 assert!(ENTRIES.iter().any(|e| e.0 == s.entry), "{key}: {}", s.entry);

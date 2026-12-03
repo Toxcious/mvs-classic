@@ -1,6 +1,7 @@
 // (the port's own) Christmas decorations on the beta's stages (`decor.rs`): soft shadows under the presents and
 // a recolour of some of them to red, garland with bows and string lights along the platforms' edges, the bulbs'
-// light on the stone. The pieces under the weather are lit by the scene round them (SceneLight); the bulbs' glass and
+// light on the stone, and on the Court and Trophy's Edge a Christmas tree (its pines' green deepened, baubles, a
+// skirt, bulbs and a star). The pieces under the weather are lit by the scene round them (SceneLight); the bulbs' glass and
 // glow and their light (LightsGlow, LightsSpill) are drawn after it, so they shine at night. Approved in the
 // Christmas map previews (2026-12-02). Each piece reads its own rows (Params[0..]).
 
@@ -11,7 +12,7 @@ static const float3 BULBS[7] = {
 
 static const float3 PAL_WARM[3] = {float3(1.0, 0.78, 0.45), float3(1.0, 0.7, 0.35), float3(1.0, 0.85, 0.6)};
 
-static const float3 BOWS[4] = {float3(0.62, 0.02, 0.04), float3(0.85, 0.6, 0.14), float3(0.85, 0.85, 0.82), float3(0.05, 0.3, 0.1)};
+static const float3 BOWS[4] = {float3(0.9, 0.025, 0.045), float3(0.85, 0.6, 0.14), float3(0.85, 0.85, 0.82), float3(0.05, 0.3, 0.1)};
 
 Texture2D BaseColorTex : register(t12);
 
@@ -211,7 +212,7 @@ float4 GarlandBase(ShapeIn i) {
                 float r = length(q) / (th * 0.24);
                 if (r < 1) {
                     float hl = saturate(1 - length(q / (th * 0.24) - float2(-0.35, 0.4)) * 2.5);
-                    return float4(float3(0.7, 0.02, 0.03) * (0.5 + 0.6 * (1 - r)) + hl * 0.9, 1);
+                    return float4(float3(0.9, 0.03, 0.04) * (0.5 + 0.6 * (1 - r)) + hl * 0.9, 1);
                 }
             }
         }
@@ -221,7 +222,7 @@ float4 GarlandBase(ShapeIn i) {
     if (abs(dn) < rr) {
         float needle = Noise(float2((s + dn * 0.9) / 1.4, dn / 6)) * Noise(float2((s - dn * 0.7) / 1.7, dn / 5 + 7));
         float sh = saturate(0.5 + 0.5 * dn / th);
-        float3 g = lerp(float3(0.008, 0.035, 0.015), float3(0.05, 0.19, 0.07), sh * (0.45 + 1.1 * needle));
+        float3 g = lerp(float3(0.01, 0.06, 0.02), float3(0.06, 0.3, 0.09), sh * (0.45 + 1.1 * needle));
         g += float3(0.5, 0.55, 0.6) * step(1 - 0.12 * frost, Noise(float2(s / 3.1, dn / 2.3))) * sh * 0.5 * (frost > 0);
         return float4(g, saturate((rr - abs(dn)) / 2.5));
     }
@@ -371,4 +372,188 @@ float4 RecolorBox(ShapeIn i) {
     tint = lerp(1, tint, saturate(min(base.r, min(base.g, base.b)) * 6));
     float3 nb = RedWrap(base);
     return float4(nb * lum * tint, 1);
+}
+
+// The canopy's mint to a deeper pine green, lit as the scene lit it. Row 0 the tree's foot (x, y, z) and height, row 1
+// its radius at the foot, the green's darkness (0..1).
+float4 TreeTint(ShapeIn i) {
+    float2 uv = i.pos.xy * Screen.zw;
+    float3 p = SceneWorld(i.pos.xy, uv) - Params[0].xyz;
+    float h = Params[0].w, rad = Params[1].x;
+    // (not the foot's bottom 6%, under the lowest branches: what grows on the ground round it)
+    if (p.z < h * 0.06 || p.z > h) return 0;
+    float rr = rad * (1.2 - p.z / h) + rad * 0.4;
+    if (length(p.xy) > rr) return 0;
+    float3 base = BaseColorTex.Load(int3(i.pos.xy, 0)).rgb;
+    float3 sc = SceneColorTex.Load(int3(i.pos.xy, 0)).rgb;
+    if (base.g < base.r + 0.02) return 0;
+    float3 hsv = ToHsv(base);
+    // The pine's own mint only, not the green of what stands behind it.
+    if (hsv.x < 0.38 || hsv.x > 0.58) return 0;
+    float3 w = float3(0.3, 0.59, 0.11);
+    float lum = dot(sc, w) / max(dot(base, w), 0.02);
+    float3 tint = sc / max(base, 0.05);
+    tint = dot(tint, w) > 0 ? tint / max(dot(tint, w), 1e-3) : 1;
+    tint = lerp(1, tint, 0.5);
+    float3 nb = ToRgb(float3(0.385 + (hsv.x - 0.45) * 0.25, saturate(hsv.y * 0.8 + 0.18), hsv.z * (1 - Params[1].y)));
+    return float4(nb * lum * tint, 1);
+}
+
+static const float3 TREE_BAUBLES[6] = {
+    float3(0.62, 0.03, 0.03), float3(0.85, 0.55, 0.12), float3(0.62, 0.03, 0.03),
+    float3(0.75, 0.75, 0.78), float3(0.85, 0.55, 0.12), float3(0.05, 0.12, 0.5)
+};
+
+// One bauble: a glossy ball of radius Params[0].x (cm), its colour index Params[0].y, pattern Params[0].z, seed
+// Params[0].w. The shape faces the camera at the ball's front (its centre + toward x radius); +u is the picture's
+// right, +v up.
+float4 TreeBauble(ShapeIn i) {
+    float R = Params[0].x;
+    float3 U = normalize(AxisU.xyz), V = normalize(AxisV.xyz);
+    float3 F = normalize(cross(V, U));
+    float2 q = float2((i.uv.x * 2 - 1) * length(AxisU.xyz), (1 - i.uv.y * 2) * length(AxisV.xyz)) / R;
+    float r2 = dot(q, q);
+    bool cap = abs(q.x) < 0.24 && q.y > 0.86 && q.y < 1.14;
+    if (r2 > 1 && !cap) return 0;
+    float z = cap ? 0.3 : sqrt(saturate(1 - r2));
+    float sd = SceneDepth(i.pos.xy);
+    if (sd < i.depth + (1 - z) * R - 4) return 0;
+    float ppc = PxPerCm(i);
+    float3 L = min(SceneLight(i.pos.xy, max(R * ppc * 1.8, 4)), 2.2) * 0.62;
+    if (cap) return float4(float3(0.7, 0.55, 0.3) * 0.6 * L, 1);
+    float3 n = normalize(q.x * U + q.y * V + z * F);
+    float3 Ld = normalize(F * 0.8 + V * 0.55 + U * 0.25);
+    float diff = saturate(dot(n, Ld));
+    float3 col = TREE_BAUBLES[(int)Params[0].y];
+    float pat = Params[0].z, seed = Params[0].w;
+    // A band or dots in the other gold or white.
+    float3 trim = col.r > 0.8 && col.b < 0.2 ? float3(0.62, 0.03, 0.03) : float3(0.85, 0.55, 0.12);
+    if (pat > 0.5 && pat < 1.5 && abs(q.y + 0.08 * q.x) < 0.13) col = trim;
+    if (pat > 1.5 && pat < 2.5) {
+        float2 g = frac(q * 2.6 + seed) - 0.5;
+        if (length(g) < 0.17) col = float3(0.9, 0.88, 0.8);
+    }
+    float3 c = col * L * (0.32 + 0.9 * diff);
+    // The ball's mirror: the scene beside it, squashed, at the rim more than the middle.
+    float fr = 0.06 + 0.45 * pow(1 - z, 3);
+    float2 ruv = i.pos.xy * Screen.zw + float2(q.x, -q.y) * R * ppc * 3.5 * Screen.zw;
+    c += SceneColor(ruv) * fr * col;
+    float sp = pow(saturate(dot(n, normalize(Ld + F))), 60);
+    c += sp * 3.0 * L;
+    return float4(c, 1);
+}
+
+// One bulb on the tree, added to the scene: core radius Params[0].x (cm), colour hash Params[0].y, palette Params[0].z,
+// seed Params[0].w; the shape's half size is the glow's reach.
+float4 TreeBulb(ShapeIn i) {
+    float R = Params[0].x;
+    float2 q = float2((i.uv.x * 2 - 1) * length(AxisU.xyz), (1 - i.uv.y * 2) * length(AxisV.xyz)) / R;
+    float d = length(q);
+    float3 col = BulbColor(Params[0].y, Params[0].z);
+    float tw = 0.7 + 0.3 * sin(Time * (1.2 + 2.5 * Params[0].w) + Params[0].w * 40);
+    float core = saturate(1.6 - d * 1.2);
+    float glow = exp(-d * 0.9) * 0.55;
+    float3 c = col * (core * 12 + glow * 3.2) * tw + core * core * 4;
+    return float4(c, 1);
+}
+
+// The skirt's height (cm) over the floor at a point (x, y) from the trunk: a red cloth draped from the stand to its
+// rim in soft folds, a fur trim round the rim. kind: 1 cloth, 2 trim.
+float SkirtH(float2 p, float R, float hc, float tw, float seed, out float kind) {
+    float r = length(p);
+    float a = atan2(p.y, p.x);
+    float wob = 1 + 0.05 * sin(a * 7 + seed * 6) + 0.03 * sin(a * 13 + seed * 2);
+    float Rw = R * wob;
+    kind = 0;
+    if (r > Rw) return -1;
+    float t = r / Rw;
+    float fold = 0.5 + 0.5 * sin(a * 11 + seed * 9 + t * 2.5);
+    float h = hc * pow(1 - t, 1.4) + 5 + fold * 7 * t;
+    kind = 1;
+    if (r > Rw - tw) {
+        float u = (r - (Rw - tw)) / tw;
+        float fur = sqrt(saturate(1 - (2 * u - 1) * (2 * u - 1)));
+        h = max(h, tw * 0.55 * fur + 2 + 2 * Noise(float2(a * 60, r * 0.2)));
+        kind = 2;
+    }
+    return h;
+}
+
+// The tree's skirt and stand, ray-marched against the scene. Row 0 the tree's foot (x, y, z) and the skirt's radius;
+// row 1 the skirt's height at the stand, the trim's width, the stand's radius and height; row 2 x seed. The shape faces
+// the camera at the skirt's front.
+float4 TreeBase(ShapeIn i) {
+    float3 foot = Params[0].xyz;
+    float R = Params[0].w, hc = Params[1].x, tw = Params[1].y, pr = Params[1].z, ph = Params[1].w, seed = Params[2].x;
+    float3 U = normalize(AxisU.xyz), V = normalize(AxisV.xyz);
+    float3 F = normalize(cross(V, U));
+    float3 dir = -F;
+    float3 o = i.world;
+    float len = R * 2.4, dt = len / 96;
+    float t = 0;
+    float kind = 0;
+    bool hit = false;
+    float3 p;
+    for (int k = 0; k < 96; k++) {
+        p = o + dir * t - foot;
+        float rr = length(p.xy);
+        if (rr < pr * (1 - 0.12 * saturate(p.z / ph)) && p.z < ph && p.z > -2) { kind = 3; hit = true; break; }
+        float kk;
+        float h = SkirtH(p.xy, R, hc, tw, seed, kk);
+        if (h > 0 && p.z < h) { kind = kk; hit = true; break; }
+        if (p.z < -2) break;
+        t += dt;
+    }
+    if (!hit) return 0;
+    if (SceneDepth(i.pos.xy) < i.depth + t - 6) return 0;
+    float3 n;
+    if (kind > 2.5) {
+        n = normalize(float3(p.xy, 0.1 * length(p.xy)));
+    } else {
+        float e = 6, k1;
+        float hx = SkirtH(p.xy + float2(e, 0), R, hc, tw, seed, k1) - SkirtH(p.xy - float2(e, 0), R, hc, tw, seed, k1);
+        float hy = SkirtH(p.xy + float2(0, e), R, hc, tw, seed, k1) - SkirtH(p.xy - float2(0, e), R, hc, tw, seed, k1);
+        n = normalize(float3(-hx / (2 * e), -hy / (2 * e), 1));
+        // The rim's front face, where the march met the side of the cloth.
+        if (abs(hx) > 30 || abs(hy) > 30) n = normalize(float3(p.xy, 20));
+    }
+    float3 Ld = normalize(F * 0.7 + float3(0, 0, 0.8) + U * 0.2);
+    float diff = saturate(dot(n, Ld));
+    float3 L = min(SceneLight(i.pos.xy, 14), 2.2) * 0.62;
+    float3 c;
+    if (kind > 2.5) {
+        float z = p.z / ph;
+        bool band = abs(z - 0.62) < 0.08 || abs(z - 0.9) < 0.06;
+        float3 col = band ? float3(0.85, 0.58, 0.15) : float3(0.5, 0.03, 0.03);
+        float sp = pow(saturate(dot(n, normalize(Ld + F))), band ? 30 : 12);
+        c = col * L * (0.35 + 0.85 * diff) + sp * (band ? 1.6 : 0.5) * L;
+    } else if (kind > 1.5) {
+        float f = 0.8 + 0.2 * Noise(p.xy * 0.4);
+        c = float3(0.92, 0.9, 0.86) * f * L * (0.45 + 0.65 * diff);
+    } else {
+        // Velvet: darker facing the light, a sheen at grazing angles.
+        float ndv = saturate(dot(n, F));
+        float3 col = float3(0.55, 0.03, 0.04);
+        c = col * L * (0.3 + 0.7 * diff) + col * L * pow(1 - ndv, 3) * 0.8;
+    }
+    return float4(c, 1);
+}
+
+float4 Star(ShapeIn i) {
+    float2 p = (i.uv - 0.5) * 2;
+    p.y = -p.y;
+    float a = atan2(p.x, p.y);
+    float r = length(p);
+    float edge = lerp(0.2, 0.5, pow(abs(cos(2.5 * a)), 2.2));
+    float3 gold = float3(1, 0.72, 0.22);
+    float pulse = 0.85 + 0.15 * sin(Time * 2.1);
+    if (r < edge) {
+        float face = 1 - r / edge;
+        // Each point's two faces, a ridge down its middle.
+        float ridge = sin(a * 5) > 0 ? 1.0 : 0.72;
+        return float4(gold * (2.5 + 5 * face * pulse) * ridge + face * face * 2, 1);
+    }
+    float rays = pow(abs(cos(4 * a + Time * 0.35)), 60) * exp(-r * 2.5) * 1.2;
+    float glow = exp(-(r - edge) * 7) * 0.9 + rays;
+    return float4(gold * 4 * pulse, saturate(glow) * 0.85);
 }

@@ -1604,12 +1604,17 @@ impl Renderer {
         self.show_presents();
     }
 
-    /// The decorations' presents shown or hidden by the switch.
+    /// The decorations' presents and tree shown or hidden by the switch, the tree's lights lit or dark.
     pub(crate) fn show_presents(&mut self) {
         let on = !self.decor.off;
         if let Some(s) = self.statics.get_mut(self.decor.statics.clone()) {
             for m in s {
                 m.pose.shown.fill(on);
+            }
+        }
+        if let Some(l) = self.lights.radial.get_mut(self.decor.lights.clone()) {
+            for (l, c) in l.iter_mut().zip(&self.decor.light_colors) {
+                l.color = if on { *c } else { [0.0; 3] };
             }
         }
     }
