@@ -51,9 +51,10 @@ const fn fold(versions: &[u64]) -> u64 {
 
 /// The native gamedata bind's own version (`kinds/gamedata`). Raised on any change to what a gamedata bind writes:
 /// the kind's version holds it, so a player's store rebuilds the kind and two players of one build hold the same data.
-/// 13: the sub-mesh notifies' clips and meshes in the paths, a skin's mesh paths moved to the fighter kind's looks
-/// (12: Jake_S01's intro from Pawn_Jake's graph, skin.rs PAWN_INTROS, with its clip).
-pub const GAMEDATA_BIND_VERSION: u64 = 13;
+/// 14: a Use 2D Hitboxes pawn's detectors its notifies' bare tags reach (a Disguise's clones; boxes/index.rs)
+/// (13: the sub-mesh notifies' clips and meshes in the paths, a skin's mesh paths moved to the fighter kind's looks;
+/// 12: Jake_S01's intro from Pawn_Jake's graph, skin.rs PAWN_INTROS, with its clip).
+pub const GAMEDATA_BIND_VERSION: u64 = 14;
 
 /// The `gamedata` kind's version: the fold of the bind's version and those of the kinds whose code the bind runs
 /// in-process (the object reads, the mesh, skeleton, animation (the box frames' build), config, lighting and text

@@ -193,6 +193,13 @@ fn plain_hit(
 const COLLISION_FIELDS: [&str; 4] = ["CollisionProfileName", "ObjectType", "CollisionResponses", "CollisionEnabled"];
 const SHAPE_TYPES: [&str; 3] = ["SphereComponent", "CapsuleComponent", "BoxComponent"];
 
+/// The pawn's shapes: those its own notifies can reach (with its hurt shapes and every other), and the detectors
+/// only a copy reaches (copy_reach), which the bind puts after every other shape so that no shape's index moves.
+pub struct PawnShapes {
+    pub shapes: Vec<Placed>,
+    pub copy_only: Vec<Placed>,
+}
+
 /// What pawn_shapes reads of the pawn.
 pub struct PawnShapeInput<'a> {
     /// fighter data components.pawn and components.base
@@ -205,6 +212,9 @@ pub struct PawnShapeInput<'a> {
     pub mesh_scale: f64,
     /// the component tags a notify's HitBoxTags reaches (with Use 2D Hitboxes: tag + 2D)
     pub hit_reach: &'a [String],
+    /// with Use 2D Hitboxes, those notifies' bare tags other than FullBody: what a copy of the pawn's moves
+    /// reaches on a wearer without the flag (a Disguise's clones)
+    pub copy_reach: &'a [String],
     pub bones: &'a Bones,
     pub sockets: &'a Map<Socket>,
     pub table: &'a CollisionTable,
@@ -223,9 +233,10 @@ fn overlapped(resp: Option<&Responses>, what: &str) -> Result<Vec<String>, KindE
 /// The pawn's shape components (sphere, capsule, box) by name, each a hit, hurt or detector shape by its body's
 /// resolved profile, object type and responses, with its place on its bone. BaseFighter's own components are left
 /// out (the sim has them in code: FLOOR_BOUNCE_HURT).
-pub fn pawn_shapes(k: &PawnShapeInput<'_>) -> Result<Vec<Placed>, KindError> {
+pub fn pawn_shapes(k: &PawnShapeInput<'_>) -> Result<PawnShapes, KindError> {
     let table = k.table;
     let mut shapes: Vec<Placed> = Vec::new();
+    let mut copy_only: Vec<Placed> = Vec::new();
     let mut names: Vec<&String> = k.comps.keys().collect();
     names.sort();
     for name in names {
@@ -243,6 +254,7 @@ pub fn pawn_shapes(k: &PawnShapeInput<'_>) -> Result<Vec<Placed>, KindError> {
         let mut bi: Props = get(p, "BodyInstance").and_then(Value::as_obj).cloned().unwrap_or_default();
         let tags = strings(get(p, "ComponentTags"));
         let reached = tags.iter().any(|t| k.hit_reach.contains(t));
+        let copy_reached = tags.iter().any(|t| k.copy_reach.contains(t));
         // A template that saves no collision field keeps its class default: a UShapeComponent's ctor sets the profile
         // OverlapAllDynamic (ctor 142984280). Pawn_C023B's ChainSawHitBox / ChainSawHitBox2: the handler's overlap
         // event (Comp_Pawn_HitBoxHandler @7466 -> pfgDoDamage @7502) takes any overlapped component's actor, so they
@@ -257,6 +269,7 @@ pub fn pawn_shapes(k: &PawnShapeInput<'_>) -> Result<Vec<Placed>, KindError> {
         let resp = body.resp.as_ref();
         let kind: BoxKind;
         let mut overlaps: Option<Vec<String>> = None;
+        let mut only_copy = false;
         let custom_hit = prof == Some("Custom") && obj == Some("HitBox");
         if prof == Some("OverlapAllDynamic") && reached {
             // a shape of that profile a Hitframe reaches: a hit shape whose overlaps are the HitBox profile's channels
@@ -279,10 +292,15 @@ pub fn pawn_shapes(k: &PawnShapeInput<'_>) -> Result<Vec<Placed>, KindError> {
                 || resp_of(resp, "ItemDestructible") == Some("ECR_Overlap"))
         {
             // a detector: written only when a Hitframe's tag reaches it
-            // (GetHitBoxes: with Use 2D Hitboxes a tag other than FullBody finds tag + "2D"; World.hitSpheres)
-            if !reached {
+            // (GetHitBoxes: with Use 2D Hitboxes a tag other than FullBody finds tag + "2D"; World.hitSpheres), or
+            // reaches the clone of it a Disguise makes: Buff_Disguise clones a shape of object type HitBox onto the
+            // wearer's DisguiseMesh with its tags (SDM@11433-12604), and GetHitBoxes reads the wearer's flag, so a
+            // wearer without Use 2D Hitboxes finds the bare tag. The pawn itself never looks the bare tag up (one only
+            // a copy reaches goes after every other shape: PawnShapes.copy_only).
+            if !reached && !copy_reached {
                 continue;
             }
+            only_copy = !reached;
             kind = BoxKind::Hit;
             let o = overlapped(resp, &v)?;
             // the sim tests a hit shape that overlaps Pawn against the victim's root capsule (World.meleeTest), which
@@ -353,12 +371,16 @@ pub fn pawn_shapes(k: &PawnShapeInput<'_>) -> Result<Vec<Placed>, KindError> {
             srot: None,
         };
         attach_bone(&mut sh, bone, k.bones, k.sockets, &v)?;
-        shapes.push(sh);
+        if only_copy {
+            copy_only.push(sh);
+        } else {
+            shapes.push(sh);
+        }
     }
     if !shapes.iter().any(|s| s.shape.kind == BoxKind::Hurt) {
         return fail("no hurt shape among the pawn's components (no hit box could reach it)");
     }
-    Ok(shapes)
+    Ok(PawnShapes { shapes, copy_only })
 }
 
 /// The sphere and capsule components attached to an actor's mesh component that are hit shapes by the pawn's rule,

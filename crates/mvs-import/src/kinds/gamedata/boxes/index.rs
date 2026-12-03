@@ -17,7 +17,7 @@ use super::super::profiles::collision_table;
 use super::super::reach::GRAPH_MONTAGES;
 use super::super::shape::{cdo_path, defaults_or_properties, fail, properties, short_name};
 use super::consts::{COM_BONE, skel_spec};
-use super::shapes::{Bones, PawnShapeInput, actor_shapes, check_table, pawn_shapes};
+use super::shapes::{Bones, PawnShapeInput, PawnShapes, actor_shapes, check_table, pawn_shapes};
 use super::sockets::{SocketInput, socket_shapes};
 use super::{
     ActorBindInput, BoneBoxInput, BoneBoxes, BoxBindInput, BoxClip, export_name, get, num_or, pkg_of, truthy, vec_of,
@@ -631,9 +631,13 @@ pub fn bind_box_input(cx: &Cx<'_>, key: &str, fd: &FighterData) -> Result<BoxBin
     let scs = scs_of(cx, &src.pawn)?;
     let sockets = &fd.skeleton.sockets;
     // The component tags a notify's HitBoxTags reaches (with the pawn's Use 2D Hitboxes a tag other than FullBody
-    // finds tag + "2D"): a detector is written only when one does.
+    // finds tag + "2D"): a detector is written only when one does. With the flag, the bare tags too (copy_reach): a
+    // wearer of the pawn's copy without it (Arya's Disguise) finds the bare tag on the clones.
+    // Unverified: that no detector is reached by a wearer's own notifies' tags alone (they reach the clones too); such
+    // a detector is not written.
     let use2d = truthy(nn(fd.pawn.get("Use 2D Hitboxes")).or_else(|| fd.base.get("Use 2D Hitboxes")));
     let mut hit_reach: Vec<String> = Vec::new();
+    let mut copy_reach: Vec<String> = Vec::new();
     let notifies = fd
         .montages
         .values()
@@ -641,13 +645,16 @@ pub fn bind_box_input(cx: &Cx<'_>, key: &str, fd: &FighterData) -> Result<BoxBin
         .chain(fd.seq_notifies.iter().flat_map(|s| s.values()).flatten());
     for n in notifies {
         for t in super::strings(n.p.get("HitBoxTags")) {
+            if use2d && t != "FullBody" && !copy_reach.contains(&t) {
+                copy_reach.push(t.clone());
+            }
             let t = if use2d && t != "FullBody" { t + "2D" } else { t };
             if !hit_reach.contains(&t) {
                 hit_reach.push(t);
             }
         }
     }
-    let mut placed = pawn_shapes(&PawnShapeInput {
+    let PawnShapes { shapes: mut placed, copy_only } = pawn_shapes(&PawnShapeInput {
         comps,
         base: &fd.components.base,
         attach: &scs.attach,
@@ -655,6 +662,7 @@ pub fn bind_box_input(cx: &Cx<'_>, key: &str, fd: &FighterData) -> Result<BoxBin
         scs_order: &scs.order,
         mesh_scale,
         hit_reach: &hit_reach,
+        copy_reach: &copy_reach,
         bones: &bones,
         sockets,
         table: &table,
@@ -662,6 +670,7 @@ pub fn bind_box_input(cx: &Cx<'_>, key: &str, fd: &FighterData) -> Result<BoxBin
     let (sock, axis_sockets) =
         socket_shapes(&SocketInput { key, fd, bones: &bones, sockets, skel: skel_spec(key).is_some() })?;
     placed.extend(sock);
+    placed.extend(copy_only);
     // (the shapes that ride the COM bone: the frame half marks them, `com`, from the mesh it samples)
     let clips = clip_list(cx, key, fd, &src.skeleton)?;
     let actors = actor_inputs(cx, fd)?;
