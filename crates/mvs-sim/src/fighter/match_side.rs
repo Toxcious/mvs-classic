@@ -1695,7 +1695,7 @@ pub fn match_start_vo(w: &mut World, f: FighterId) -> bool {
 /// SFX_Jump (SFX_Jump by PF_Surface_Effect_Trace, VO_Jump on the root AkComponent), SFX_Jump_Double (SFX_Jump_Double,
 /// VO_Jump), VFX_SFX_Land (SFX_Land by surface trace, VO_Land), SFX_FastFall (sfx_shared_combat_fastfall once the
 /// emitter is valid), SFX_Wall_Enter (SFX Wall Slide, kept as WallSlideID, and SFX_Wall_Attach) and SFX_Wall_Exit
-/// (stops WallSlideID over 100 ms, SFX_Wall_Exit). Jump, land and wall jump trace a line from the actor location -
+/// (stops WallSlideID over 100 ms, SFX_Wall_Exit), SFX_Wall_Disable (stops WallSlideID over 100 ms). Jump, land and wall jump trace a line from the actor location -
 /// Trace Offset 01; the wall sounds a sphere from the actor location (`surface_sfx`).
 pub fn move_fx(w: &mut World, f: FighterId, kind: MoveFxKind) {
     let (fighter, x, y) = {
@@ -1737,6 +1737,7 @@ pub fn move_fx(w: &mut World, f: FighterId, kind: MoveFxKind) {
             sound_stop(w, f, key, C::WALL_SLIDE_STOP_FADE);
             surface_sfx(w, f, exit, y, true, None, None);
         }
+        MoveFxKind::WallDisable => sound_stop(w, f, key, C::WALL_SLIDE_STOP_FADE),
     }
 }
 

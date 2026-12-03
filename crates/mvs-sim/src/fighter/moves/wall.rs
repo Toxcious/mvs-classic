@@ -157,22 +157,50 @@ pub fn set_wall_slide_velocity(w: &mut World, f: FighterId) {
             fi.wall.wall_mult = max(fi.wall.wall_mult, 1.0 + (WALL_STALL_MULT_MAX - 1.0) * (t / 5.0));
         }
     }
-    let slow = if fi.controls.inp.y >= 0.5 { WALL_SLIDE_SLOW_MULT } else { 1.0 }; // BaseFighter @131955
+    let can_slow = fi.controls.inp.y >= 0.5; // CanSlowWallSlide, BaseFighter @131955
+    let slow = if can_slow { WALL_SLIDE_SLOW_MULT } else { 1.0 };
     let m = fi.wall.wall_mult;
     // @132073-132115: a pawn with CanStickToWall hangs at 0.0001 of the terminal whatever the stick, until the
     // penalty multiplier passes 1 (@132205) and its slide takes over as for everyone.
-    // Deviation: the build then runs SFX_Wall_Disable each tick while such a pawn holds up, else SFX_Wall_Enter
-    // (@132392-132521); the port posts the wall effects at the slide's start only.
-    let base = if can_stick_to_wall(w, f) { WALL_STICK_MULT } else { slow };
+    let stick = can_stick_to_wall(w, f);
+    let base = if stick { WALL_STICK_MULT } else { slow };
     let v = if m > 1.0 { WALL_SLIDE_TERMINAL * m } else { WALL_SLIDE_TERMINAL * base };
     set_terminal(w, f, false, v, false);
+    // @132392-132521: CanStickToWall and CanSlowWallSlide run SFX_Wall_Disable, anything else SFX_Wall_Enter.
+    if stick && can_slow {
+        wall_fx_disable(w, f);
+    } else {
+        wall_fx_enter(w, f);
+    }
+}
+
+/// SFX_Wall_Enter from the pawn tick: it returns at once while WallSlideFX is valid (@0-43), so it acts only after an
+/// SFX_Wall_Disable; then it spawns the trail and the dust again and posts SFX Wall Slide and SFX_Wall_Attach.
+// Unverified: PS_WallTrail never ends on its own while the pawn slides, so an Enter with no Disable before it finds
+// WallSlideFX valid.
+fn wall_fx_enter(w: &mut World, f: FighterId) {
+    if w.fighter(f).wall.wall_fx_off {
+        w.fighter_mut(f).wall.wall_fx_off = false;
+        move_fx(w, f, crate::events::MoveFxKind::WallOn);
+    }
+}
+
+/// SFX_Wall_Disable: destroys WallSlideFX and WallSlideEnterFX and stops WallSlideID over 100 ms; run again each tick
+/// it finds nothing to destroy and stops a sound already stopped, so only the first is posted.
+fn wall_fx_disable(w: &mut World, f: FighterId) {
+    if !w.fighter(f).wall.wall_fx_off {
+        w.fighter_mut(f).wall.wall_fx_off = true;
+        move_fx(w, f, crate::events::MoveFxKind::WallDisable);
+    }
 }
 
 /// `wallSlideOff`: terminal reset; both timers pause; NetGravity(BFDefaultGravityScale)
 /// without touching GravityModifierCounter (HandleWallSlideCheck @79570-79608).
 pub fn wall_slide_off(w: &mut World, f: FighterId) {
     set_terminal(w, f, true, 0.0, false);
-    w.fighter_mut(f).wall.wall_sliding = false;
+    let wall = &mut w.fighter_mut(f).wall;
+    wall.wall_sliding = false;
+    wall.wall_fx_off = false;
     crate::fighter::signal_actors(w, f, OwnerSignal::WallSliding, false); // OnIsWallSliding @136085
     w.fighter_mut(f).moves.net_gravity = Some(GRAVITY_SCALE);
     move_fx(w, f, crate::events::MoveFxKind::WallOff); // SFX_Wall_Exit

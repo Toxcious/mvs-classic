@@ -137,3 +137,47 @@ fn a_pawn_that_sticks_hangs_on_the_wall_until_the_penalty_passes_1() {
         assert_eq!(h.w.fighter(f).hit.terminal_v, cap, "fighter {f:?} MoveY {up} multiplier {mult}");
     }
 }
+
+/// The type names and move FX kinds of the events a pawn tick's wall slide velocity posts for `f` with MoveY `up`.
+fn wall_fx_of(h: &mut harness::Harness, f: mvs_sim::fighter::FighterId, up: f32) -> Vec<String> {
+    use mvs_sim::events::Event;
+    h.w.fighter_mut(f).events.clear();
+    h.w.fighter_mut(f).controls.inp.y = up;
+    mvs_sim::fighter::moves::set_wall_slide_velocity(&mut h.w, f);
+    h.w.fighter(f)
+        .events
+        .iter()
+        .map(|e| match e {
+            Event::MoveFx { kind, .. } => format!("moveFx {kind:?}"),
+            e => e.type_name().to_owned(),
+        })
+        .collect()
+}
+
+// ---- SFX_Wall_Disable / SFX_Wall_Enter each pawn tick on the wall, BaseFighter @132392-132521
+
+#[test]
+fn a_pawn_that_sticks_holding_up_turns_its_wall_effects_off_and_back_on() {
+    let Some(mut h) = harness::at_baseline(MATCH, FRAME) else { return };
+    let (lebron, shaggy) = (h.fighter(0), h.fighter(1));
+    for f in [lebron, shaggy] {
+        let fi = h.w.fighter_mut(f);
+        fi.wall.wall_sliding = true;
+        fi.wall.wall_capped = true; // no timer lerp
+        fi.wall.wall_mult = 1.0;
+    }
+    let off = wall_fx_of(&mut h, lebron, 1.0);
+    assert!(off.contains(&"moveFx WallDisable".to_owned()) && off.contains(&"soundStop".to_owned()), "{off:?}");
+    assert!(h.w.fighter(lebron).wall.wall_fx_off);
+    assert_eq!(wall_fx_of(&mut h, lebron, 1.0), Vec::<String>::new(), "the next Disable finds nothing");
+    let on = wall_fx_of(&mut h, lebron, 0.0);
+    assert!(on.contains(&"moveFx WallOn".to_owned()) && on.contains(&"soundStart".to_owned()), "{on:?}");
+    assert!(!h.w.fighter(lebron).wall.wall_fx_off);
+    assert_eq!(wall_fx_of(&mut h, lebron, 0.0), Vec::<String>::new(), "Enter returns while WallSlideFX is valid");
+    // a pawn that does not stick runs SFX_Wall_Enter whatever the stick
+    assert_eq!(wall_fx_of(&mut h, shaggy, 1.0), Vec::<String>::new());
+    // off the wall SFX_Wall_Exit leaves the effects for the next slide's Enter
+    wall_fx_of(&mut h, lebron, 1.0);
+    mvs_sim::fighter::moves::wall_slide_off(&mut h.w, lebron);
+    assert!(!h.w.fighter(lebron).wall.wall_fx_off);
+}

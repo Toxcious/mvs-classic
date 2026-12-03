@@ -2024,8 +2024,8 @@ impl Fx {
                 }
                 self.pawns[&id].wall = [h0, h1];
             }
-            // SFX_Wall_Exit: DestroyComponent on both.
-            MoveFxKind::WallOff => {
+            // SFX_Wall_Exit and SFX_Wall_Disable: DestroyComponent on both.
+            MoveFxKind::WallOff | MoveFxKind::WallDisable => {
                 for h in std::mem::take(&mut self.pawns[&id].wall).into_iter().flatten() {
                     self.player.kill(h);
                 }

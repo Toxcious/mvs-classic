@@ -254,6 +254,9 @@ pub struct Wall {
     pub wall_fatigue_at: crate::Clock,
     pub wall_timer_pending: bool,
     pub no_wall_slide_until: i32,
+    /// SFX_Wall_Disable ran last, not SFX_Wall_Enter or SFX_Wall_Exit: WallSlideFX and WallSlideEnterFX are gone and
+    /// WallSlideID is stopped. Not in the record: a loaded frame has the effects on.
+    pub wall_fx_off: bool,
     /// BPI-written: AllowWallPlay.
     pub allow_wall_play: Option<bool>,
 }
