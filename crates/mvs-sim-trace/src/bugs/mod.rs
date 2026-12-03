@@ -4,6 +4,7 @@
 
 pub mod charm;
 pub mod dispenser;
+pub mod floor_attach;
 pub mod perks;
 pub mod rockets;
 pub mod safe;

@@ -1,12 +1,14 @@
 //! Marvin's bubble no trace match runs (`chars/marvin/bubble.rs`): a bubble of Marvin's over a projectile of Shaggy's
 //! (the other team): the capture (a reflect, the scale, Buff_C018BubbledProjectile with its carry), the held actor
-//! riding the bubble, and the release when the bubble ends (the buff ended, the collision back).
+//! riding the bubble, and the release when the bubble ends (the buff ended, the collision back); a projectile no one
+//! owns caught the same way, and The Court's idle ball, which no bubble meets and which is not viable for it.
 //! Unverified: no oracle probe of the same World was run; the asserts are the oracle's rules, not its printed values.
 
-use mvs_sim::actors::{ActorRef, ProjectileExt};
+use mvs_sim::actors::{ActorRef, ProjectileExt, ProjectileId};
 use mvs_sim::chars::marvin::bubble::BubbledExt;
 use mvs_sim::combat::elem::ElemExt;
 use mvs_sim::input::NO_INPUT;
+use mvs_sim::registry::ActorHooks;
 use mvs_sim::setup::{MatchPlayer, MatchSetup};
 use mvs_sim::world::spawning::{comp_spawn_projectile, destroy_projectile};
 use mvs_sim_trace::harness;
@@ -78,4 +80,80 @@ fn a_bubble_holds_an_enemy_projectile_and_lets_it_go() {
     let p = h.w.actors.projectiles.get(held).expect("the held projectile");
     assert!(bubbled(&h).is_none(), "the buff ended with the bubble");
     assert!(!p.no_collision, "the collision is back");
+}
+
+/// The bubble's own begin handler (HandleProjectileOverlap @1663), as the projectile pass calls it.
+fn begin_overlap(h: &mut harness::Harness, b: ProjectileId, other: ActorRef) {
+    let ActorHooks::Projectile(hooks) = &h.w.registry.actors.get("C018BubbleProj_C").expect("entered").hooks else {
+        panic!("a projectile's hooks");
+    };
+    (hooks.hitbox_begin_overlap.expect("its begin handler"))(&mut h.w, b, other);
+}
+
+fn captured(h: &harness::Harness, b: ProjectileId) -> Option<ActorRef> {
+    match &h.w.actors.projectiles.get(b)?.ext {
+        ProjectileExt::BubbleProj(e) => e.captured,
+        e => panic!("a bubble: {e:?}"),
+    }
+}
+
+/// A bubble of Marvin's over The Court's ball lying where it fell, which no one owns: its Sphere is off (no
+/// CanBeHitWhileIdle), the one body of it the bubble's HitBox profile overlaps (Item and WorldDynamic ignored), so no
+/// begin overlap and the ball stays no one's. Were the begin called, HandleProjectileOverlap has no owner gate, but
+/// BPI_IsViableForProjectileTweaks refuses the ball: its hit box is off and it is not thrown.
+#[test]
+fn a_bubble_over_the_courts_idle_ball() {
+    let setup = MatchSetup { players: vec![player("marvin"), player("shaggy")], ..MatchSetup::default() };
+    let Some(mut h) = harness::fresh_on(&setup, 1, "m010") else { return };
+    let m = h.fighter(0);
+    for _ in 0..10 {
+        h.step(&[NO_INPUT, NO_INPUT]);
+    }
+    let ball = h.w.lit("Item_Basketball_C");
+    let it = mvs_sim::world::items::spawn_stage_item(&mut h.w, ball, 300.0, 200.0).expect("the ball");
+    for _ in 0..90 {
+        h.step(&[NO_INPUT, NO_INPUT]);
+    }
+    let (x, y) = {
+        let i = h.w.actors.items.get(it).filter(|i| !i.dead).expect("the ball lies there");
+        assert_eq!((i.owner, i.hurt_radius()), (None, 0.0), "no one's, its Sphere off");
+        (i.x, i.y)
+    };
+    let bubble = h.w.lit("C018BubbleProj_C");
+    let b = comp_spawn_projectile(&mut h.w, m, bubble, x, y, [Some(0.0); 3], 0.0, 0.0, None).expect("the bubble");
+    for _ in 0..10 {
+        h.step(&[NO_INPUT, NO_INPUT]);
+        assert_eq!(captured(&h, b), None, "no begin overlap with the idle ball");
+    }
+    assert_eq!(h.w.actors.items.get(it).expect("the ball").owner, None);
+    begin_overlap(&mut h, b, ActorRef::Item(it));
+    assert_eq!(captured(&h, b), None, "not viable: the idle ball's hit box is off");
+    assert_eq!(h.w.actors.items.get(it).expect("the ball").owner, None, "not reflected");
+}
+
+/// A projectile no one owns (a stage's or an item's) under the bubble's hit box: the projectile pass's begin, no owner
+/// gate; its TeamIndex -1 is another team, so it is reflected (made Marvin's) and captured.
+#[test]
+fn a_bubble_holds_a_projectile_no_one_owns() {
+    let setup = MatchSetup { players: vec![player("marvin"), player("shaggy")], ..MatchSetup::default() };
+    let Some(mut h) = harness::fresh(&setup, 1) else { return };
+    let (m, s) = (h.fighter(0), h.fighter(1));
+    for _ in 0..10 {
+        h.step(&[NO_INPUT, NO_INPUT]);
+    }
+    let sandwich = h.w.lit("ShaggySandwichProjectile_C");
+    let bubble = h.w.lit("C018BubbleProj_C");
+    let (x, y) = (h.w.fighter(s).body.x, h.w.fighter(s).body.y + 700.0);
+    let held = comp_spawn_projectile(&mut h.w, s, sandwich, x, y, [Some(0.0); 3], 0.0, 0.0, None).expect("spawns");
+    let p = h.w.actors.projectiles.get_mut(held).expect("alive");
+    (p.owner, p.lookup_fighter) = (None, Some(s)); // as a world-owned one (`lookup`)
+    let b = comp_spawn_projectile(&mut h.w, m, bubble, x, y, [Some(0.0); 3], 0.0, 0.0, None).expect("the bubble");
+    for _ in 0..20 {
+        h.step(&[NO_INPUT, NO_INPUT]);
+        if captured(&h, b).is_some() {
+            break;
+        }
+    }
+    assert_eq!(captured(&h, b), Some(ActorRef::Projectile(held)), "the bubble caught it");
+    assert_eq!(h.w.actors.projectiles.get(held).expect("alive").owner, Some(m), "reflected onto Marvin's team");
 }

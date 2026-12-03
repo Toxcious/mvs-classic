@@ -113,8 +113,11 @@
 // Deviation: (c) the second Delay (Duration_0 - 2) counts from the frame after the first fired; the CheckForGround timer
 // is counted in the step (the timer pass comes after it in the frame: nothing it reads moves in between), a period of
 // timerTicks(0.1) each, not the looping timer's float sum.
-// Deviation: (d) the floor attach @1968 is a no-op on the static stages; a moving platform's tunnel stays where it was
-// spawned.
+// Deviation: (d) the floor attach @1968 (`floor_attach`) is followed in the tunnel's own step, at its head, where the
+// floor is by then: a floor moved later in the frame (a latent move, a spawned platform; not a ship, moved at the
+// frame's head) leads the tunnel by that one move (the build moves it in the same call). The build attaches to the hit
+// actor (its root), the port to the piece the trace met. Unverified: that a floor piece the trace meets moves with its
+// actor's root (a Mansion trapdoor, a Throne Room side, a Rising Arena platform, a ship's piece).
 // Deviation: (e) TeleportVisuals' DoOnce is the component's (per pawn); the port keeps it on the pawn's tunnels
 // (`Tunnel::visuals_open`, sim state), a new tunnel taking the latest of the pawn's tunnels still in the world's actors
 // (the ones destroyed in the same frame too). Lost only when every tunnel of his is gone for a whole frame and a new pair
@@ -174,6 +177,7 @@
 // frame (as Buff_ProjectileThroughTunnel's, `actors::tunnel_carry`), and the Delay counts that frame (the buff is spawned
 // in it); the timeline advances ahead of the Delay in each later tick.
 
+use super::floor_attach::{FloorAttach, attach_to, follow};
 use crate::Real;
 use crate::State;
 use crate::actors::tunnel_carry::{can_tunnel, carry_team, carry_velocity, set_carry_velocity, through_tunnel};
@@ -295,6 +299,8 @@ pub struct Tunnel {
     pub age: i32,
     /// CheckBlastBoxTimer's next expiry.
     pub blast_at: crate::Clock,
+    /// The floor it is attached to (K2_AttachToActor @1968).
+    pub attached: Option<FloorAttach>,
 }
 
 /// Buff_Tunneling_C's extension (`TunnelingExt`): `start`, StartTime; `left`, the Delay 1.5's frames left; `expired`;
@@ -550,10 +556,16 @@ fn spawn_object(w: &mut World, f: FighterId, at: V2, facing_left: bool, duration
     let id = w.actors.actors.insert(a);
     let charge = instigator_charge(w, f);
     add_actor(w, id, charge, true);
-    // @1586-2272: the ground trace, its HitActor cast to DestructibleObjectBP has ObjectDestroyed += Destroy
+    // @1586-2272: the ground trace, K2_AttachToActor(its HitActor) @1968, its HitActor cast to DestructibleObjectBP has
+    // ObjectDestroyed += Destroy
     let (x, y) = ts_mut(w, id).map_or((0.0, 0.0), |t| (t.x, t.y));
     let me = ActorRef::Actor(id);
     let hit = sphere_trace_single(w, x, y, x, y - 375.0, 70.0, TRACE_PROJECTILE_GROUND, &[], Some(me));
+    if let Some(a) = hit.as_ref().and_then(|h| attach_to(w, h, x, y, TUNNEL))
+        && let Some(t) = ts_mut(w, id)
+    {
+        t.attached = Some(a);
+    }
     bind_ground_destroyed(w, hit.as_ref(), me, DESTROY);
 }
 
@@ -738,7 +750,19 @@ fn holds_held(w: &World, f: FighterId) -> bool {
     })
 }
 
+/// The tunnel goes where its floor has gone (`floor_attach::follow`; Deviation (d)).
+fn follow_floor(w: &mut World, id: ActorId) {
+    let Some(a) = ts(w, id).and_then(|t| t.attached) else { return };
+    let at = follow(w, &a);
+    let Some(t) = ts_mut(w, id) else { return };
+    match at {
+        Some((x, y)) => (t.x, t.y) = (x, y),
+        None => t.attached = None,
+    }
+}
+
 fn tunnel_step(w: &mut World, id: ActorId) {
+    follow_floor(w, id);
     let owner = owner_of(w, id);
     if let Some(t) = ts_mut(w, id) {
         t.age += 1;

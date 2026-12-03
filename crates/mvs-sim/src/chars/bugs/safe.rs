@@ -51,6 +51,7 @@ use mvs_collision::Ground;
 use mvs_collision::rigid_sphere::{Body, Settings, Solver, Static};
 use mvs_data::value::Props;
 
+use super::floor_attach::{FloorAttach, attach_to, follow};
 use crate::Real;
 use crate::State;
 use crate::actors::projectile::{
@@ -68,13 +69,12 @@ use crate::combat::spawned_hits::{
 use crate::combat::{DataVec, HitPacket};
 use crate::consts::{DELTA_SECONDS, SOLID_ITEM};
 use crate::events::Event;
-use crate::fighter::body::{PlatformRef, floor_anchor};
 use crate::fighter::common::{actor_is_a, actor_sound_from, latent_frames, lookup_owner, owner_team, warn_text};
 use crate::fighter::control::{attack_dodged, data_name, dodge_over};
 use crate::fighter::moves::V2;
 use crate::fighter::traces::solids::sphere_static;
 use crate::fighter::traces::{
-    TRACE_PROJECTILE_GROUND, TRACE_PROJECTILE_GROUND_NO_PLATFORM, TraceBody, TraceHit, body_info, box_begin_overlaps,
+    TRACE_PROJECTILE_GROUND, TRACE_PROJECTILE_GROUND_NO_PLATFORM, TraceBody, body_info, box_begin_overlaps,
     box_trace_single, sphere_trace_single,
 };
 use crate::fighter::{FighterId, actor_y, cap_radius, capsule_half, facing, in_hitstun, invulnerable, no_collision};
@@ -91,7 +91,6 @@ use crate::registry::{Registry, RegistryError};
 use crate::world::World;
 use crate::world::flow::reset_pass;
 use crate::world::spawning::{comp_spawn_item, comp_spawn_projectile};
-use crate::world::stage::RuntimeBox;
 use crate::world::stage_query::{StageShapes, rigid_statics, static_solid_shapes};
 
 pub const SAFE: &str = "BugsBunnySafe_C";
@@ -1192,19 +1191,7 @@ pub struct SafeDrop {
     /// The strike's hit actors (HitEachActorOnlyOnce), fighters' ids.
     pub struck: IndexSet<i32>,
     /// The floor it is attached to.
-    pub attached: Option<DropAttach>,
-}
-
-/// The target's attachment to its floor (KeepWorld): where the two were at the attach.
-#[derive(State, Copy, PartialEq, Debug)]
-pub struct DropAttach {
-    pub floor: PlatformRef,
-    /// The floor's anchor (`floor_anchor`).
-    pub floor_x: Real,
-    pub floor_y: Real,
-    /// The target's place.
-    pub x: Real,
-    pub y: Real,
+    pub attached: Option<FloorAttach>,
 }
 
 impl Default for SafeDrop {
@@ -1259,53 +1246,23 @@ fn begin_drop(w: &mut World, id: ProjectileId) {
     p.y = y;
     p.prev_y = y;
     p.stopped = true; // the movement's gravity 0 and no speed
-    if let Some(h) = h {
-        attach_drop(w, id, &h);
+    // The attach @4300 to what the trace met (`floor_attach`).
+    if let Some(a) = h.and_then(|h| attach_to(w, &h, x, y, SAFE_DROP)) {
+        drop_mut(pm(w, id)).attached = Some(a);
     }
 }
 
-/// The attach @4300 to what the trace met. The stage block (no floor, no actor) never moves: nothing to keep.
-// Deviation: an actor's body that is no floor of the port's is warned and not followed; of a floor only its place is
-// followed, not its scale (the build's attachment takes both).
-fn attach_drop(w: &mut World, id: ProjectileId, h: &TraceHit) {
-    let floor = match h.floor {
-        // A run-time platform by its own number: the stage list's places move as its platforms leave.
-        Some(PlatformRef::Stage(i)) => {
-            let spec = w.runtime_solids.iter().flatten().find(|s| s.solid == RuntimeBox::Platform(i)).map(|s| s.spec);
-            spec.map_or(PlatformRef::Stage(i), PlatformRef::Runtime)
-        }
-        Some(f) => f,
-        None => {
-            if let Some(a) = h.actor {
-                let cls = crate::actors::world_actor::actor_cls(w, a).map_or("an actor", |c| w.names.str(c));
-                let part = w.names.str(h.component);
-                warn_text(w, &format!("{SAFE_DROP}: it lands on {cls} ({part}), which it does not follow"));
-            }
-            return;
-        }
-    };
-    let Some((floor_x, floor_y)) = floor_anchor(w, floor) else { return };
-    let p = pm(w, id);
-    let (x, y) = (p.x, p.y);
-    drop_mut(p).attached = Some(DropAttach { floor, floor_x, floor_y, x, y });
-}
-
-/// The target goes where its floor has gone. A floor only turned off (a broken wall, a pillar, ice) keeps it; one
-/// destroyed leaves it where it is.
+/// The target goes where its floor has gone (`floor_attach::follow`).
 // Deviation: placed in the target's own step, where the floor is by then: a floor moved later in the frame (a
 // latent move, a spawned platform; not a ship, moved at the frame's head) leads what is drawn and what can hit the
 // target by that one move (the build moves it in the same call). ActivateObject, in the target's tick, reads the
 // place the build's does.
-// Unverified: DestroyActor's detach of the actors attached to the floor's keeps their world place.
 fn follow_floor(w: &mut World, id: ProjectileId) {
     let Some(a) = drop_of(pr(w, id)).attached else { return };
-    let at = floor_anchor(w, a.floor);
+    let at = follow(w, &a);
     let p = pm(w, id);
     match at {
-        Some((x, y)) => {
-            p.x = a.x + (x - a.floor_x);
-            p.y = a.y + (y - a.floor_y);
-        }
+        Some((x, y)) => (p.x, p.y) = (x, y),
         None => drop_mut(p).attached = None,
     }
 }

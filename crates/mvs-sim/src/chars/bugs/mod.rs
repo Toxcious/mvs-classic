@@ -9,6 +9,7 @@
 
 pub mod charm;
 pub mod dispenser;
+pub mod floor_attach;
 pub mod glide;
 pub mod glide_box;
 pub mod pawn;

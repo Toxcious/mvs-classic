@@ -6,6 +6,7 @@ use mvs_sim::chars::bugs::tunnel::{ActorStamp, FighterStamp, TeleportExt, Tunnel
 use mvs_sim::fighter::FighterId;
 use mvs_trace::{ActorRecord, Obj, Value};
 
+use super::floor_attach::{attach_load, attach_put};
 use crate::actors::{opt_load, static_object};
 use crate::conv::{Plain, as_obj, plain_keys, plain_struct};
 use crate::cx::{Lx, Wx};
@@ -37,12 +38,15 @@ macro_rules! tunnel_keys {
     };
 }
 
-/// A BugsBunnyTunnelParent_C as the record writes it.
+/// A BugsBunnyTunnelParent_C as the record writes it; `floorAttach` (the oracle has none) while it is attached.
 pub fn tunnel_put(s: &Tunnel, x: &Wx, r: &mut ActorRecord, o: &mut Vec<(String, Value)>) {
     r.x = Some(f64::from(s.x));
     r.y = Some(f64::from(s.y));
     o.push(("p".into(), static_object()));
     tunnel_keys!(put s, x, o;);
+    if let Some(a) = s.attached.as_ref().and_then(|a| attach_put(a, x)) {
+        o.push(("floorAttach".into(), a));
+    }
 }
 
 /// [`tunnel_put`]'s inverse; the keys it knows go into `known`.
@@ -51,6 +55,8 @@ pub fn tunnel_load(s: &mut Tunnel, r: &ActorRecord, ob: &Obj, l: &mut Lx, known:
     opt_load(&mut s.y, r.y, "y", l);
     tunnel_keys!(load s, ob, l;);
     known.extend(tunnel_keys!(names));
+    s.attached = ob.get("floorAttach").and_then(|v| l.at("floorAttach", |l| attach_load(v, l)));
+    known.push("floorAttach");
 }
 
 /// Buff_Tunneling_C's extension as the oracle writes it; `listener` is the bare OnJumpPressed actor (Deviation (n): the

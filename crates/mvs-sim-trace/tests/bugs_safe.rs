@@ -9,7 +9,8 @@ use mvs_sim::World;
 use mvs_sim::actors::projectile::ProjectileExt;
 use mvs_sim::actors::world_actor::WorldActorState;
 use mvs_sim::actors::{ActorRef, ProjectileId};
-use mvs_sim::chars::bugs::safe::{BugsBunnySafe, DropAttach};
+use mvs_sim::chars::bugs::floor_attach::FloorAttach;
+use mvs_sim::chars::bugs::safe::BugsBunnySafe;
 use mvs_sim::combat::boxes::obj;
 use mvs_sim::events::NotifyRef;
 use mvs_sim::fighter::PlatformRef;
@@ -782,7 +783,7 @@ fn target(w: &mut World, x: Real, y: Real) -> ProjectileId {
 }
 
 /// A target's place and its attachment, `None` once it is gone.
-fn drop_state(w: &World, id: ProjectileId) -> Option<(Real, Real, Option<DropAttach>)> {
+fn drop_state(w: &World, id: ProjectileId) -> Option<(Real, Real, Option<FloorAttach>)> {
     let p = w.actors.projectiles.get(id)?;
     let ProjectileExt::SafeDrop(d) = &p.ext else { panic!("a target: {:?}", p.ext) };
     Some((p.x, p.y, d.attached))
@@ -812,7 +813,7 @@ fn flip(w: &mut World) {
 }
 
 /// A target on the left trapdoor, with its attachment.
-fn on_trapdoor(stage: &str) -> Option<(harness::Harness, ProjectileId, DropAttach)> {
+fn on_trapdoor(stage: &str) -> Option<(harness::Harness, ProjectileId, FloorAttach)> {
     let mut h = on_stage(stage, true)?;
     let bugs = h.fighter(0);
     let y = h.w.fighter(bugs).body.y;
@@ -826,7 +827,7 @@ fn on_trapdoor(stage: &str) -> Option<(harness::Harness, ProjectileId, DropAttac
 
 /// Steps the target once over a floor that moves behind the projectiles (a stage's): it is where the floor was as the
 /// step began, as far from it as at the attach. False once it is gone.
-fn follows(w: &mut World, id: ProjectileId, at: DropAttach) -> bool {
+fn follows(w: &mut World, id: ProjectileId, at: FloorAttach) -> bool {
     let (fx, fy) = floor_anchor(w, at.floor).expect("the floor");
     idle(w);
     let Some((x, y, _)) = drop_state(w, id) else { return false };

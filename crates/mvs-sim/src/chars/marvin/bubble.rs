@@ -32,7 +32,7 @@ use super::pawn::is_viable_for_projectile_tweaks;
 use super::state::marvin_of;
 use crate::Real;
 use crate::State;
-use crate::actors::item::{is_owned, item_attack_type};
+use crate::actors::item::item_attack_type;
 use crate::actors::projectile::{capsule_radius, class_p, hit_velocity, set_actor_scale, truthy};
 use crate::actors::tunnel_carry::{CarryExt, carry_hooks};
 use crate::actors::world_actor::{actor_dead, actor_elem, actor_p};
@@ -162,19 +162,17 @@ fn find_scale(w: &World, id: ProjectileId, t: ActorRef) -> Real {
     if own > 0.0 { max / own } else { 0.0 }
 }
 
-/// A spawned actor with an owner (`t.owner`): a projectile's or an item's.
-fn owned(w: &World, t: ActorRef) -> bool {
-    match t {
-        ActorRef::Projectile(id) => w.actors.projectiles.get(id).is_some_and(|p| p.owner.is_some()),
-        ActorRef::Item(id) => w.actors.items.get(id).is_some() && is_owned(w, id),
-        _ => false,
-    }
-}
-
-/// `bubbleKind.hitboxBeginOverlap`: HandleProjectileOverlap @1663.
+/// `bubbleKind.hitboxBeginOverlap`: HandleProjectileOverlap @1663. Whoever owns the actor: one no one owns (a
+/// stage's or an item's projectile, a stage item never picked up) has the Comp_Actor_Destructible's default TeamIndex
+/// -1 (`owner_team`), another team than Marvin's, so it is reflected (made his) ahead of the capture. (A stage item
+/// never picked up lies with its Sphere off, the one body of it the bubble's HitBox profile overlaps: no begin.)
 fn hitbox_begin_overlap(w: &mut World, pr: ProjectileId, other: ActorRef) {
-    if captured(w, pr).is_some() || actor_dead(w, other) || !owned(w, other) {
-        return; // IsValid(BubbledProjectile)
+    if captured(w, pr).is_some() {
+        return; // IsValid(BubbledProjectile) @1663
+    }
+    // The cast to SpawnedActorParent @1707: every projectile and item of the port (a World.actors actor is not met).
+    if !matches!(other, ActorRef::Projectile(_) | ActorRef::Item(_)) || actor_dead(w, other) {
+        return;
     }
     if actor_dead(w, ActorRef::Projectile(pr)) {
         return;
