@@ -449,9 +449,8 @@ fn destroy_shield(w: &mut World, id: ActorId) {
 /// same): the 'Ak Death Location' sound (sfx_cha_steven_barrierthrow_end) and DeathVFX (none in the class data) at the
 /// actor unless DestroyVFXBlocked (BPI_SetDestroyEffectsBlocked: Taz's eat, Buff_C015HitProjectile @1214,
 /// `WorldActor::destroy_fx_blocked`); then the game state's platform lists. The outro (PS_StevenShield_Outro) is
-/// presentation. The parent's EndPlay
-/// begins with DestroyChildrenWithIgnore @15512 (its buff children: the World runs `end_actor_children` ahead of every
-/// World.actors end).
+/// presentation. The parent's EndPlay begins with DestroyChildrenWithIgnore @15512 (its buff children: the World runs
+/// `end_actor_children` ahead of every World.actors end).
 fn shield_end(w: &mut World, id: ActorId) {
     let Some(s) = st(w, id) else { return };
     let (x, y, wall, bounds) = (s.x, s.y, s.wall_box, s.blast_bounds);

@@ -11,7 +11,7 @@ use crate::cx::{Lx, Wx};
 macro_rules! trap_keys {
     ($mac:ident $($pre:tt)*) => {
         $mac!($($pre)*
-            "age" = age, "attackId" = attack_id, "audioOnce" = audio_once, "aura" = aura, "bait" = bait,
+            "age" = age, "attached" ~ attached, "noCollision" ~ no_collision, "attackId" = attack_id, "audioOnce" = audio_once, "aura" = aura, "bait" = bait,
             "blastAt" = blast_at, "blastBounds" = blast_bounds, "cheese" = cheese, "destroyAt" = destroy_at,
             "detonateAt" = detonate_at, "ended" = ended, "facing" = facing, "floor" = floor, "gateAt" = gate_at,
             "hasHit" = has_hit, "hit" = hit, "hitOffAt" = hit_off_at, "hitOn" = hit_on, "hitOnce" = hit_once,

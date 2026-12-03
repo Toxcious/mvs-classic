@@ -934,8 +934,7 @@ impl Item {
     /// `World.blockers('item')`; an Anvil's before its first ItemThrowHit are the stage's WorldStatic solids that block
     /// PhysicsBody (`world::items::items_pass`). The capsule's profile Item blocks them from every side (the one-way
     /// rule is the fighters'); a throw sets the Platform response to Ignore until ItemThrowHitMulticast. `contacts`:
-    /// cleared,
-    /// then the root Capsule's blocking contacts of the step ([`ItemContact`]: the hit normal out of the box, towards
+    /// cleared, then the root Capsule's blocking contacts of the step ([`ItemContact`]: the hit normal out of the box, towards
     /// the item, and the box's stage solid), for the class's own OnComponentHit (`ItemKind.componentHit`).
     /// `q`: the World's ItemThrowHit queue (`Scratch::throw_hits`). `accel`: the move's homing acceleration, a buff's
     /// or the class's own, as the world works it out ([`item_home_accel`]).

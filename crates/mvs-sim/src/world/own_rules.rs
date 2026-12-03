@@ -157,8 +157,8 @@ pub const WIND_RAMP_IN: Real = 5.0;
 /// Wind: the gust's lift (units a second) on a fighter off the ground, so it swoops them up as it carries them.
 pub const WIND_AIR_LIFT: Real = 300.0;
 pub const WIND_RAMP_OUT: Real = 24.0;
-/// Black Hole: its middle's height over the main floor's top (units; over the whole floor's middle, `floor_middle`), the ticks it takes to open and to close (the
-/// window's last), its core's radius and the reach of its pull (units).
+/// Black Hole: its middle's height over the main floor's top (units; over the whole floor's middle, `floor_middle`),
+/// the ticks it takes to open and to close (the window's last), its core's radius and the reach of its pull (units).
 pub const HOLE_HEIGHT: Real = 520.0;
 pub const HOLE_OPEN: i32 = 60;
 pub const HOLE_CLOSE: i32 = 30;

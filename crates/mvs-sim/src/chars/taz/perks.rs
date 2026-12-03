@@ -38,13 +38,13 @@ use std::sync::Arc;
 /// The root Capsule's profile ProjectileNavNoPlatform (object PhysicsBody) blocks WorldStatic and WorldDynamic and
 /// ignores the Platform channel (and Pawn, PhysicsBody, Item): from the spawn it meets the stage block and the stage's
 /// WorldStatic solids that block PhysicsBody (a Mansion's floor pieces), not the pass-through platforms
-/// (`world::items`' `nav_static_boxes`). Every
-/// ItemThrowHit (a spend's, ItemActorParent ReceiveHit @4915 / HitEnemyPlayer / HitNonPlayer, and an ally's,
-/// HitAlly @7501) runs @7378 -> Server @7558 -> ItemThrowHitMulticast @7609, whose @7620
-/// SetCollisionResponseToChannel(20, Block) makes the capsule block the Platform channel from then on (the Platform
-/// profile blocks PhysicsBody, DefaultEngine.ini :574, :592): after its first hit the anvil falls back onto a
-/// platform and lies there (`Item::step`'s rule; a pick-up and a throw are Item's IsThrown rule as for any item).
-/// `platforms_on` is that response (`Item::throw_hit` sets it, `Item::step` passes the platforms only with it).
+/// (`world::items`' `nav_static_boxes`). Every ItemThrowHit (a spend's, ItemActorParent ReceiveHit @4915 /
+/// HitEnemyPlayer / HitNonPlayer, and an ally's, HitAlly @7501) runs @7378 -> Server @7558 -> ItemThrowHitMulticast
+/// @7609, whose @7620 SetCollisionResponseToChannel(20, Block) makes the capsule block the Platform channel from then
+/// on (the Platform profile blocks PhysicsBody, DefaultEngine.ini :574, :592): after its first hit the anvil falls
+/// back onto a platform and lies there (`Item::step`'s rule; a pick-up and a throw are Item's IsThrown rule as for
+/// any item). `platforms_on` is that response (`Item::throw_hit` sets it, `world::items::items_pass` gives the item
+/// list only with it).
 /// Unverified: before the first hit a body of the item blockers of object type WorldDynamic (a ship's piece, a spawned
 /// platform's box), which the profile blocks, is not met.
 #[derive(State, Debug, Default)]

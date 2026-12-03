@@ -2331,14 +2331,20 @@ pub fn resolve_actor_plats(w: &mut mvs_sim::World, l: &mut Lx) {
     };
     let ids: Vec<_> = w.fighters.iter().map(|(id, _)| id).collect();
     for id in ids {
-        let (base, list) = {
+        let (base, walk, swept, hit, list) = {
             let p = &w.fighter(id).platforms;
-            (p.base, p.platforms.clone())
+            (p.base, p.walk_base, p.swept_base, p.swept_hit, p.platforms.clone())
         };
         let base = base.map(|r| resolve(w, l, r));
+        let walk = walk.map(|r| resolve(w, l, r));
+        let swept = swept.map(|r| resolve(w, l, r));
+        let hit = hit.map(|h| h.map(|r| resolve(w, l, r)));
         let list: Vec<_> = list.into_iter().map(|r| resolve(w, l, r)).collect();
         let p = &mut w.fighter_mut(id).platforms;
         p.base = base;
+        p.walk_base = walk;
+        p.swept_base = swept;
+        p.swept_hit = hit;
         p.platforms = list;
     }
 }
