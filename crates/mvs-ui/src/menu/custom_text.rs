@@ -15,7 +15,7 @@ pub const NEWS_HOLIDAYS_TITLE: &str = "Happy Holidays!";
 pub const NEWS_HOLIDAYS_TAG: &str = "HOLIDAY EVENT";
 pub const NEWS_HOLIDAYS_HEADLINE: &str = "HAPPY HOLIDAYS!";
 pub const NEWS_HOLIDAYS_NOTE: &str =
-    "Feeling like a Grinch? Turn off the decorations in<callout>SETTINGS, UNDER CLASSIC</>";
+    "Feeling like a grinch? Turn off the decorations in<callout>SETTINGS, UNDER CLASSIC</>";
 pub const NEWS_MODS_TITLE: &str = "Mods are supported!";
 pub const NEWS_MODS_HEADLINE: &str = "MODS ARE SUPPORTED!";
 pub const NEWS_MODS_LINE: &str = "MODS MADE FOR THE OPEN BETA WORK HERE TOO!";
