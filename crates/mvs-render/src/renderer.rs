@@ -1446,7 +1446,7 @@ impl Renderer {
         // (the port's own: the Christmas decorations lit by the scene, under the fog so the stage's haze takes them
         // as it takes what stands beside them, and under the weather and the translucent effects)
         if !menu {
-            self.decor.draw(&fr, f.time.real, false, self.scenery.as_ref().map(|s| &s.state))?;
+            self.decor.draw(&fr, (f.time.real, f.time.game), false, self.scenery.as_ref().map(|s| &s.state))?;
         }
         if passes.fog {
             self.post.fog(&mut fr, &self.view)?;
@@ -1524,7 +1524,7 @@ impl Renderer {
         }
         if !menu {
             // (the decorations' bulbs, over the weather so they shine at night)
-            self.decor.draw(&fr, f.time.real, true, self.scenery.as_ref().map(|s| &s.state))?;
+            self.decor.draw(&fr, (f.time.real, f.time.game), true, self.scenery.as_ref().map(|s| &s.state))?;
             self.stage_look.draw(&fr, f.time.real)?;
         }
         if let (Some(at), Some(lava)) = (lava_at, &mut self.lava) {

@@ -406,51 +406,73 @@ float4 TreeTint(ShapeIn i) {
     float3 tint = sc / max(base, 0.05);
     tint = dot(tint, w) > 0 ? tint / max(dot(tint, w), 1e-3) : 1;
     tint = lerp(1, tint, 0.5);
-    float3 nb = ToRgb(float3(0.385 + (hsv.x - 0.45) * 0.25, saturate(hsv.y * 0.8 + 0.18), hsv.z * (1 - Params[1].y)));
+    float3 nb = ToRgb(float3(0.375 + (hsv.x - 0.45) * 0.2, saturate(hsv.y * 0.85 + 0.3), hsv.z * (1 - Params[1].y)));
     return float4(nb * lum * tint, 1);
 }
 
 static const float3 TREE_BAUBLES[6] = {
-    float3(0.62, 0.03, 0.03), float3(0.85, 0.55, 0.12), float3(0.62, 0.03, 0.03),
-    float3(0.75, 0.75, 0.78), float3(0.85, 0.55, 0.12), float3(0.05, 0.12, 0.5)
+    float3(0.7, 0.02, 0.03), float3(0.9, 0.58, 0.14), float3(0.7, 0.02, 0.03),
+    float3(0.8, 0.8, 0.84), float3(0.9, 0.58, 0.14), float3(0.04, 0.1, 0.48)
 };
 
 // One bauble: a glossy ball of radius Params[0].x (cm), its colour index Params[0].y, pattern Params[0].z, seed
-// Params[0].w. The shape faces the camera at the ball's front (its centre + toward x radius); +u is the picture's
-// right, +v up.
+// Params[0].w, with a ribbed gold cap and its loop on top. The shape faces the camera at the ball's front (its centre
+// + toward x radius); +u is the picture's right, +v up.
 float4 TreeBauble(ShapeIn i) {
     float R = Params[0].x;
     float3 U = normalize(AxisU.xyz), V = normalize(AxisV.xyz);
     float3 F = normalize(cross(V, U));
     float2 q = float2((i.uv.x * 2 - 1) * length(AxisU.xyz), (1 - i.uv.y * 2) * length(AxisV.xyz)) / R;
     float r2 = dot(q, q);
-    bool cap = abs(q.x) < 0.24 && q.y > 0.86 && q.y < 1.14;
-    if (r2 > 1 && !cap) return 0;
-    float z = cap ? 0.3 : sqrt(saturate(1 - r2));
+    bool cap = abs(q.x) < 0.2 && q.y > 0.9 && q.y < 1.1;
+    float ring = abs(length(q - float2(0, 1.17)) - 0.065);
+    bool loop = ring < 0.022 && q.y > 1.1;
+    if (r2 > 1 && !cap && !loop) return 0;
+    float z = (cap || loop) ? 0.3 : sqrt(saturate(1 - r2));
     float sd = SceneDepth(i.pos.xy);
     if (sd < i.depth + (1 - z) * R - 4) return 0;
     float ppc = PxPerCm(i);
     float3 L = min(SceneLight(i.pos.xy, max(R * ppc * 1.8, 4)), 2.2) * 0.62;
-    if (cap) return float4(float3(0.7, 0.55, 0.3) * 0.6 * L, 1);
+    float3 brass = float3(0.75, 0.55, 0.25);
+    if (loop) return float4(brass * 0.45 * L, 1);
+    if (cap) {
+        // Its ribs, its round across the front, a darker lip at the ball.
+        float rib = 0.8 + 0.2 * sin(q.x * 70);
+        float round = 0.55 + 0.45 * sqrt(saturate(1 - (q.x / 0.2) * (q.x / 0.2)));
+        float lip = q.y < 0.94 ? 0.6 : 1;
+        return float4(brass * 0.75 * rib * round * lip * L, 1);
+    }
     float3 n = normalize(q.x * U + q.y * V + z * F);
-    float3 Ld = normalize(F * 0.8 + V * 0.55 + U * 0.25);
+    float3 Ld = normalize(F * 0.8 + V * 0.55 - U * 0.3);
     float diff = saturate(dot(n, Ld));
-    float3 col = TREE_BAUBLES[(int)Params[0].y];
+    int k = (int)Params[0].y;
+    float3 col = TREE_BAUBLES[k];
+    bool metal = k == 1 || k == 3 || k == 4;
     float pat = Params[0].z, seed = Params[0].w;
     // A band or dots in the other gold or white.
-    float3 trim = col.r > 0.8 && col.b < 0.2 ? float3(0.62, 0.03, 0.03) : float3(0.85, 0.55, 0.12);
-    if (pat > 0.5 && pat < 1.5 && abs(q.y + 0.08 * q.x) < 0.13) col = trim;
+    float3 trim = col.r > 0.8 && col.b < 0.2 ? float3(0.7, 0.02, 0.03) : float3(0.9, 0.58, 0.14);
+    bool band = pat > 0.5 && pat < 1.5 && abs(q.y + 0.08 * q.x) < 0.13;
+    if (band) col = trim;
     if (pat > 1.5 && pat < 2.5) {
         float2 g = frac(q * 2.6 + seed) - 0.5;
-        if (length(g) < 0.17) col = float3(0.9, 0.88, 0.8);
+        if (length(g) < 0.17) col = float3(0.92, 0.9, 0.84);
     }
-    float3 c = col * L * (0.32 + 0.9 * diff);
-    // The ball's mirror: the scene beside it, squashed, at the rim more than the middle.
-    float fr = 0.06 + 0.45 * pow(1 - z, 3);
+    float3 c = col * L * (metal ? 0.18 + 0.55 * diff : 0.26 + 0.85 * diff);
+    // The ball's mirror: the scene beside it, squashed, at the rim more than the middle; metal mirrors all over.
+    float fr = metal ? 0.3 + 0.5 * pow(1 - z, 2) : 0.06 + 0.45 * pow(1 - z, 3);
     float2 ruv = i.pos.xy * Screen.zw + float2(q.x, -q.y) * R * ppc * 3.5 * Screen.zw;
-    c += SceneColor(ruv) * fr * col;
-    float sp = pow(saturate(dot(n, normalize(Ld + F))), 60);
-    c += sp * 3.0 * L;
+    // (its light more than its hue, so a gold ball on the green stays gold)
+    float3 mir = SceneColor(ruv);
+    c += lerp(dot(mir, float3(0.3, 0.59, 0.11)), mir, 0.25) * fr * col;
+    // A window's soft highlight up on the lit side, a sharp glint in it, and a faint warm one low on the other side
+    // (the tree's bulbs).
+    float2 hq = Rot(q - float2(-0.34, 0.42), 0.6) / float2(0.24, 0.13);
+    c += exp(-dot(hq, hq) * 1.6) * 1.1 * L;
+    c += pow(saturate(dot(n, normalize(Ld + F))), 90) * 3.0 * L;
+    float2 wq = (q - float2(0.42, -0.5)) / 0.22;
+    c += exp(-dot(wq, wq) * 2) * float3(1, 0.7, 0.35) * 0.35 * L;
+    // A darker rim, so the ball reads round on the green.
+    c *= lerp(1, 0.55, smoothstep(0.82, 1, sqrt(r2)));
     return float4(c, 1);
 }
 

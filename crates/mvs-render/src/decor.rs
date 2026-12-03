@@ -57,6 +57,46 @@ const ENTRIES: [(&str, Blend, bool); 12] = [
     ("Star", Blend::Alpha, true),
 ];
 
+/// The shapes that hang on the tree and sway with its pines (`Sway`).
+const ON_TREE: [&str; 3] = ["TreeBauble", "TreeBulb", "Star"];
+
+/// The pines' wind (M010_TreeCanopy_A_01_M's world position offset, its depth pass's vertex shader): each pine turns
+/// about its pivot on the axis square to the wind's direction (M010_Wind_MPC's Wind Direction, (1, 1)) by
+/// (sin((pivot.y / 4 + GameTime) * pi / 2) + 4) * Wind Intensity (0.8) * 1.5 degrees, the turn scaled by the point's
+/// height in the mesh's bounds; a second, per-leaf flutter (weighted by the vertex colours) is not followed. The
+/// tree's four pines share one pivot, so one sway moves every shape on it.
+#[derive(Clone, Copy, Debug)]
+struct Sway {
+    /// The pines' pivot (cm) and their height above it (the TreeTint shape's first row).
+    pivot: [f64; 3],
+    height: f64,
+}
+
+impl Sway {
+    const INTENSITY: f64 = 0.8;
+    /// The turn's degrees per unit of intensity (0.026180 rad).
+    const STEP: f64 = 1.5 * std::f64::consts::PI / 180.0;
+    /// The game clock of the still the shapes were placed on (tick 30 of a recorded match): they sit on the pines
+    /// as they were turned then.
+    const PLACED_AT: f64 = 0.5;
+
+    /// The pines' turn (rad) at the game clock `t` (s).
+    fn angle(self, t: f64) -> f64 {
+        let phase = (self.pivot[1] * 0.25 + t) * std::f64::consts::FRAC_PI_2;
+        (phase.sin() + 4.0) * Self::INTENSITY * Self::STEP
+    }
+
+    /// How far the point `p` on the pines has moved at the game clock `t` from where it was placed.
+    fn offset(self, p: [f64; 3], t: f64) -> [f64; 3] {
+        let r = [0, 1, 2].map(|i| p[i] - self.pivot[i]);
+        let ratio = (r[2] / self.height).clamp(0.0, 1.0);
+        let turn = (self.angle(t) - self.angle(Self::PLACED_AT)) * ratio;
+        // (the axis (-1, 1, 0) / sqrt 2 crossed with r, for a small turn)
+        let k = turn * std::f64::consts::FRAC_1_SQRT_2;
+        [r[2] * k, r[2] * k, -(r[0] + r[1]) * k]
+    }
+}
+
 /// A layout's decorations.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -206,6 +246,8 @@ impl Part {
 struct Piece {
     placed: Placed,
     over: bool,
+    /// It hangs on the tree (`ON_TREE`).
+    on_tree: bool,
     ride: Option<String>,
     part: Option<Part>,
 }
@@ -232,6 +274,8 @@ pub struct Decor {
     pub(crate) off: bool,
     /// The shapes of one pass, kept between frames.
     scratch: Vec<Placed>,
+    /// The tree's sway, on a stage with a tree.
+    sway: Option<Sway>,
 }
 
 impl Decor {
@@ -255,11 +299,16 @@ impl Decor {
                     Piece {
                         placed: Placed { shape: k, center: s.center, u: s.u, v: s.v, params: s.params.clone() },
                         over: ENTRIES[k].2,
+                        on_tree: ON_TREE.contains(&s.entry.as_str()),
                         ride: s.ride.clone(),
                         part: None,
                     }
                 })
                 .collect()
+        });
+        self.sway = layout.and_then(|l| l.shapes.iter().find(|s| s.entry == "TreeTint")).map(|s| {
+            let [x, y, z, h] = s.params[0].map(f64::from);
+            Sway { pivot: [x, y, z], height: h }
         });
         self.statics = statics;
         self.lights = lights;
@@ -273,9 +322,16 @@ impl Decor {
         Ok(())
     }
 
-    /// The pieces of one pass (`over`: over the weather, else under it) into SceneColor, the clock at `time` (s),
-    /// the rides where the stage's `scenery` has their parts.
-    pub(crate) fn draw(&mut self, fr: &Frame, time: f32, over: bool, scenery: Option<&SceneryState>) -> Result<()> {
+    /// The pieces of one pass (`over`: over the weather, else under it) into SceneColor, the look's clock at
+    /// `time` (s), the tree's shapes swayed as its pines at the game clock `game` (s), the rides where the stage's
+    /// `scenery` has their parts.
+    pub(crate) fn draw(
+        &mut self,
+        fr: &Frame,
+        (time, game): (f32, f32),
+        over: bool,
+        scenery: Option<&SceneryState>,
+    ) -> Result<()> {
         let Some(look) = &mut self.look else { return Ok(()) };
         if self.off || self.pieces.is_empty() {
             return Ok(());
@@ -296,6 +352,10 @@ impl Decor {
                 placed.center = apply(&m, placed.center, 1.0);
                 placed.u = apply(&m, placed.u, 0.0);
                 placed.v = apply(&m, placed.v, 0.0);
+            }
+            if let (true, Some(sway)) = (p.on_tree, self.sway) {
+                let d = sway.offset(placed.center, f64::from(game));
+                placed.center = [0, 1, 2].map(|i| placed.center[i] + d[i]);
             }
             self.scratch.push(placed);
         }
