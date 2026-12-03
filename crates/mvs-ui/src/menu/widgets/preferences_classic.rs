@@ -1,10 +1,10 @@
 //! (the port's own) The Settings panel's CLASSIC page: the port's own settings (Chat in Match, Show Me in the
-//! Online List, Invites), each a toggle of the Interface page's Knockback Influence row's class and props but for
+//! Online List, Invites, Weather Effects, Christmas Decorations), each a toggle of the Interface page's Knockback Influence row's class and props but for
 //! its label and tip. The page is built from the Audio page's own nodes (its VerticalBox, its ScrollBox and its
 //! title), so its title and rows sit where the Audio page's do. The panel (`preferences.rs`) owns it: it makes it,
 //! shows it from the section bar and takes its toggles' changes.
 // Deviation: the build has no such page or rows (the beta has no chat; its friends list and party invites were the
-// backend's): the rows and their words are the port's.
+// backend's; it has no weather and no decorations): the rows and their words are the port's.
 
 use serde_json::{Value, json};
 
@@ -16,7 +16,7 @@ use crate::menu::controller::{Cx, Handler};
 use crate::menu::custom_text;
 use crate::menu::view::MenuView;
 use crate::slate::WidgetId;
-use mvs_settings::UiSettings;
+use mvs_settings::Settings;
 
 /// The page's name in the panel's WidgetSwitcher.
 pub const PAGE: &str = "PanelClassic";
@@ -29,9 +29,11 @@ enum OwnRow {
     ChatInMatch,
     ShowInOnlineList,
     Invites,
+    WeatherEffects,
+    Decorations,
 }
 /// (field, widget name, label, tip), in the page's order.
-const OWN_ROWS: [(OwnRow, &str, &str, &str); 3] = [
+const OWN_ROWS: [(OwnRow, &str, &str, &str); 5] = [
     (OwnRow::ChatInMatch, "UI_ToggleChatInMatch", custom_text::CHAT_SETTING, custom_text::CHAT_SETTING_TOOLTIP),
     (
         OwnRow::ShowInOnlineList,
@@ -40,15 +42,24 @@ const OWN_ROWS: [(OwnRow, &str, &str, &str); 3] = [
         custom_text::ONLINE_LIST_SETTING_TOOLTIP,
     ),
     (OwnRow::Invites, "UI_ToggleInvites", custom_text::INVITES_SETTING, custom_text::INVITES_SETTING_TOOLTIP),
+    (
+        OwnRow::WeatherEffects,
+        "UI_ToggleWeatherEffects",
+        custom_text::WEATHER_EFFECTS_LABEL,
+        custom_text::WEATHER_EFFECTS_TOOLTIP,
+    ),
+    (OwnRow::Decorations, "UI_ToggleDecorations", custom_text::DECORATIONS_LABEL, custom_text::DECORATIONS_TOOLTIP),
 ];
 /// The number of rows: the panel's handler ids `first..first + ROWS` are theirs.
 pub const ROWS: u32 = OWN_ROWS.len() as u32;
 
-fn own_field(u: &mut UiSettings, r: OwnRow) -> &mut bool {
+fn own_field(s: &mut Settings, r: OwnRow) -> &mut bool {
     match r {
-        OwnRow::ChatInMatch => &mut u.chat_in_match,
-        OwnRow::ShowInOnlineList => &mut u.show_in_online_list,
-        OwnRow::Invites => &mut u.invites,
+        OwnRow::ChatInMatch => &mut s.ui.chat_in_match,
+        OwnRow::ShowInOnlineList => &mut s.ui.show_in_online_list,
+        OwnRow::Invites => &mut s.ui.invites,
+        OwnRow::WeatherEffects => &mut s.weather.effects,
+        OwnRow::Decorations => &mut s.graphics.decorations,
     }
 }
 
@@ -124,9 +135,9 @@ impl ClassicPage {
 
     /// Every toggle from the settings.
     pub fn refresh(&self, cx: &mut Cx<'_>) {
-        let mut ui = cx.prefs.ui.clone();
+        let mut s = cx.prefs.clone();
         for &(r, w) in &self.rows {
-            let on = *own_field(&mut ui, r);
+            let on = *own_field(&mut s, r);
             cx.visit::<ToggleSwitch, _>(w, |t, cx| t.set_on(cx, on));
         }
     }
@@ -145,7 +156,7 @@ impl ClassicPage {
     /// Row `row`'s toggle changed to `on`: its Settings field written.
     pub fn toggled(cx: &mut Cx<'_>, row: u32, on: bool) {
         if let Some(&(r, ..)) = OWN_ROWS.get(row as usize) {
-            *own_field(&mut cx.prefs.ui, r) = on;
+            *own_field(cx.prefs, r) = on;
         }
     }
 }
