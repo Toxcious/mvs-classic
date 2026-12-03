@@ -143,7 +143,9 @@ small crate `mvs-version`, and every other crate stays at `0.0.0`, so setting it
    the tag, if it is to move) first.
 4. When `release.yml` has run, the release is a draft on the repo's Releases page: three zips (the Windows game, the
    Linux game, the relay for both), a `.sha256` beside each and `SHA256SUMS`. Check it, then publish it there
-   (Edit, then "Publish release") or with `gh release edit v0.2.0 --draft=false`.
+   (Edit, then "Publish release") or with `gh release edit v0.2.0 --draft=false`. The launcher's patch notes show
+   the release's text with a picture its version chooses; a line `<!-- picture: festiversus -->` in the text picks
+   one by name instead (the names are `NAMED` in `mvs-ui` `launcher/notes.rs`; GitHub's page does not show the line).
 
 The game's updater offers only the newest published release that is not a prerelease, so players never see a draft
 or a prerelease.

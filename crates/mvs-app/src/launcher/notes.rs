@@ -77,9 +77,10 @@ pub fn fetch(url: String, data: PathBuf) -> Option<Receiver<Result<Vec<ReleaseNo
 
 /// The launcher's notes of `list` (the latest first) for a build of `version`.
 pub fn model(list: &[ReleaseNotes], version: &str) -> Vec<PatchNote> {
-    let versions: Vec<[u32; 3]> = list.iter().map(|n| parse_version(&n.version).unwrap_or_default()).collect();
+    let releases: Vec<([u32; 3], Option<usize>)> =
+        list.iter().map(|n| (parse_version(&n.version).unwrap_or_default(), ui::named_picture(&n.body))).collect();
     list.iter()
-        .zip(ui::pictures(&versions))
+        .zip(ui::pictures(&releases))
         .map(|(n, picture)| PatchNote {
             version: n.version.clone(),
             title: if n.name.trim().is_empty() { n.version.clone() } else { n.name.trim().to_owned() },

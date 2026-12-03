@@ -1,7 +1,9 @@
 //! (the port's own) A release's notes as the launcher shows them: the Markdown of the release's text on GitHub read
 //! into headings, list items, paragraphs and quotes with bold runs. A link keeps its words and code its text; a
 //! picture, a rule and the release's download section (the page's, of no use inside the launcher) are left out.
-//! Each release shows one of a few of the beta's pictures, chosen by its version.
+//! Each release shows one of a few of the beta's pictures: the one its text names on a line of its own,
+//! `<!-- picture: festiversus -->` (a comment, which the release's page on GitHub does not show), else one its
+//! version chooses.
 
 /// A release among the notes, against the build that runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,8 +32,9 @@ pub struct PatchNote {
 }
 
 /// The pictures a release's card and notes show, entries of the texture kind of the player's store: the beta's own
-/// pictures of its stages (the pre-match screen's) and of its main menu's news, its patch notes' first.
-pub const PICTURES: [&str; 12] = [
+/// pictures of its stages (the pre-match screen's) and of its main menu's news, its patch notes' first. A version
+/// chooses among the first `BY_VERSION`; the rest are only shown when a release's text names one (`NAMED`).
+pub const PICTURES: [&str; 13] = [
     "/Game/Panda_Main/UI/MainMenu/PromoTicker/PatchNotes/PatchNotes_Thumbnail.PatchNotes_Thumbnail",
     "/Game/Panda_Main/PreMatch/Maps/MapBG_Batcave.MapBG_Batcave",
     "/Game/Panda_Main/UI/MainMenu/PromoTicker/Preseason/UI_Promo_Preseason_Thumbnail.UI_Promo_Preseason_Thumbnail",
@@ -44,20 +47,41 @@ pub const PICTURES: [&str; 12] = [
     "/Game/Panda_Main/PreMatch/Maps/MapBG_TrophyRoom.MapBG_TrophyRoom",
     "/Game/Panda_Main/PreMatch/Maps/MapBG_M009.MapBG_M009",
     "/Game/Panda_Main/PreMatch/Maps/MapBG_M008.MapBG_M008",
+    "/Game/Panda_Main/UI/MainMenu/PromoTicker/Winter2022/holiday2022CarouselThumbnail.holiday2022CarouselThumbnail",
 ];
 
-/// The picture of each release of `versions` (their `x.y.z`, the newest first), `PICTURES`' index: a release's
-/// numbers choose it, so it keeps its picture from one day to the next and each release moves on by one; a release
-/// that would show the picture of the one before it takes the next.
-pub fn pictures(versions: &[[u32; 3]]) -> Vec<usize> {
-    let n = PICTURES.len();
-    let mut out = vec![0; versions.len()];
-    for (k, [major, minor, patch]) in versions.iter().enumerate().rev() {
-        let mut pick = (*major as usize * 97 + *minor as usize * 13 + *patch as usize) % n;
-        if out.get(k + 1) == Some(&pick) {
-            pick = (pick + 1) % n;
-        }
-        out[k] = pick;
+/// The pictures a release's version chooses among: `PICTURES`' first.
+pub const BY_VERSION: usize = 12;
+
+/// The pictures a release's text may name, by the name it uses, and their index in `PICTURES`.
+pub const NAMED: &[(&str, usize)] = &[("festiversus", 12)];
+
+/// The picture a release's text names: its line `<!-- picture: <name> -->` with a name of `NAMED`. None: it names
+/// none, or one this build does not know.
+pub fn named_picture(body: &str) -> Option<usize> {
+    body.lines().find_map(|l| {
+        let name = l.trim().strip_prefix("<!--")?.strip_suffix("-->")?.trim().strip_prefix("picture:")?.trim();
+        NAMED.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, k)| *k)
+    })
+}
+
+/// The picture of each release of `releases` (their `x.y.z` and the picture their text names, the newest first),
+/// `PICTURES`' index. A release that names none: its numbers choose it, so it keeps its picture from one day to the
+/// next and each release moves on by one; one that would show the picture of the one before it takes the next.
+pub fn pictures(releases: &[([u32; 3], Option<usize>)]) -> Vec<usize> {
+    let n = BY_VERSION;
+    let mut out = vec![0; releases.len()];
+    for (k, ([major, minor, patch], named)) in releases.iter().enumerate().rev() {
+        out[k] = match named {
+            Some(p) => *p,
+            None => {
+                let mut pick = (*major as usize * 97 + *minor as usize * 13 + *patch as usize) % n;
+                if out.get(k + 1) == Some(&pick) {
+                    pick = (pick + 1) % n;
+                }
+                pick
+            }
+        };
     }
     out
 }
@@ -421,13 +445,26 @@ mod tests {
 
     #[test]
     fn a_release_keeps_its_picture_and_differs_from_the_one_before() {
-        let n = PICTURES.len() as u32;
-        let all = pictures(&[[0, 1, 5], [0, 1, 4], [0, 1, 3]]);
-        assert_eq!(all[1..], pictures(&[[0, 1, 4], [0, 1, 3]]));
-        assert!(all.iter().all(|p| *p < PICTURES.len()));
+        let n = BY_VERSION as u32;
+        let all = pictures(&[([0, 1, 5], None), ([0, 1, 4], None), ([0, 1, 3], None)]);
+        assert_eq!(all[1..], pictures(&[([0, 1, 4], None), ([0, 1, 3], None)]));
+        assert!(all.iter().all(|p| *p < BY_VERSION));
         assert!(all.windows(2).all(|w| w[0] != w[1]));
         // (two releases whose numbers choose the same picture: the later takes the next)
-        assert_eq!(pictures(&[[0, 0, n], [0, 0, 0]]), vec![1, 0]);
+        assert_eq!(pictures(&[([0, 0, n], None), ([0, 0, 0], None)]), vec![1, 0]);
+        // (a release that names its picture shows it; the ones before it keep theirs)
+        let named = pictures(&[([0, 2, 0], Some(12)), ([0, 1, 4], None), ([0, 1, 3], None)]);
+        assert_eq!(named, [vec![12], all[1..].to_vec()].concat());
+    }
+
+    #[test]
+    fn a_release_text_names_its_picture() {
+        assert_eq!(named_picture("Words.\n\n  <!-- picture: Festiversus -->\n- An item."), Some(12));
+        assert_eq!(named_picture("<!-- picture: nowhere -->"), None);
+        assert_eq!(named_picture("<!-- a comment -->\nWords about a picture: festiversus"), None);
+        assert!(NAMED.iter().all(|(_, k)| (BY_VERSION..PICTURES.len()).contains(k)));
+        // (the line is not one of the notes' blocks)
+        assert_eq!(parse("<!-- picture: festiversus -->\nWords."), vec![Block::Para(vec![run(false, "Words.")])]);
     }
 
     #[test]

@@ -168,7 +168,7 @@ fn patch_notes(file: Option<&Path>) -> Result<Vec<PatchNote>, String> {
             })
             .collect(),
     };
-    let pictures = notes::pictures(&list.iter().map(|n| n.0).collect::<Vec<_>>());
+    let pictures = notes::pictures(&list.iter().map(|n| (n.0, notes::named_picture(&n.3))).collect::<Vec<_>>());
     Ok(list
         .into_iter()
         .zip(pictures)
