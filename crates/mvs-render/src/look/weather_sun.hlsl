@@ -536,7 +536,7 @@ float4 Sunset(ScreenIn i) : SV_Target {
         // Strong greens behind the fighters (foliage, grass) go a deep olive in the low light, so no leaf stays a
         // midday green; on the fighters' plane they turn less, so a fighter keeps its colours.
         float green = saturate((col.g - max(col.r, col.b)) / max(col.g, 1e-3) * 1.6) * lerp(0.7, 1, smoothstep(120, 450, abs(P.x)));
-        col = lerp(col, float3(col.g * 0.86, col.g * 0.8, col.b * 0.5), green * Params[2].x * 0.7);
+        col = lerp(col, float3(col.g * 0.8, col.g * 0.82, col.b * 0.55), green * Params[2].x * 0.4);
         lum = dot(col, LUM);
         // Split tone: shadows a cool violet, highlights gold, a little darker overall.
         float hi = smoothstep(0.03, 0.55, lum);

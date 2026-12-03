@@ -79,11 +79,11 @@ weather_snow.SOURCE.ShapeVS.vs_5_0 568fbbcb312f27e1
 weather_snow.SOURCE.ScreenVS.vs_5_0 c1303354bbf7bfa8
 weather_snow.SOURCE.Cold.ps_5_0 c77156d12d0d461d
 weather_snow.SOURCE.Flakes.ps_5_0 ec4445678c3b6ccd
-weather.SUN.ShapeVS.vs_5_0 46d43bb97330814d
-weather.SUN.ScreenVS.vs_5_0 2457a38919b08a1c
-weather.SUN.Sunny.ps_5_0 5677bf861beca56c
-weather.SUN.Sunset.ps_5_0 69097f7e18c4e84d
-weather.SUN.Night.ps_5_0 9a373fc759649bb7
+weather.SUN.ShapeVS.vs_5_0 91e1945f76ee5239
+weather.SUN.ScreenVS.vs_5_0 5634d4eb40a5dcf0
+weather.SUN.Sunny.ps_5_0 26f121e81dc96348
+weather.SUN.Sunset.ps_5_0 2723eae745b68c09
+weather.SUN.Night.ps_5_0 798932af03e16c93
 weather_share.SOURCE.Main.cs_5_0 34e62ea4d0d91bab
 weather_rave.SOURCE.ShapeVS.vs_5_0 e9cbc61336612168
 weather_rave.SOURCE.ScreenVS.vs_5_0 75a5a03c846820b7
