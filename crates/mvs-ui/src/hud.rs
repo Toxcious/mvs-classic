@@ -1290,6 +1290,7 @@ impl Hud {
                             active: p.active,
                             pop_text: w.names.str(p.pop_text).to_string(),
                             auto_remove_time: f64::from(p.auto_remove_time),
+                            timer: f64::from(p.timer),
                             subicon: p.subicon.map(|x| w.names.str(x).to_string()),
                         };
                         top.add_state(&self.res, p, now, real, &mut self.pops, &mut self.order);

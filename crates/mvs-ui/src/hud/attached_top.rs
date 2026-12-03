@@ -24,6 +24,8 @@ pub struct StateParams {
     pub active: bool,
     pub pop_text: String,
     pub auto_remove_time: f64,
+    /// Timer: the icon's fill drains from full to empty over it (game time); 0 or less, no drain.
+    pub timer: f64,
     pub subicon: Option<String>,
 }
 
@@ -51,6 +53,9 @@ struct State {
     pop_at: Option<[f64; 2]>,
     /// Auto Remove Timer (game time).
     auto_remove_at: f64,
+    /// Start Time and End Time of the Timer (game time); the fill drains while end > start.
+    timer_start: f64,
+    timer_end: f64,
     /// Real time of the last tick.
     last_tick: f64,
     /// The icon's visibility in the widget tree.
@@ -81,6 +86,8 @@ impl State {
     fn clear(&mut self) {
         self.params = None;
         self.auto_remove_at = f64::INFINITY;
+        self.timer_start = 0.0;
+        self.timer_end = 0.0;
         self.alpha_start = -1.0;
         self.pulse_start = -1.0;
         self.enter_start = -1.0;
@@ -158,6 +165,9 @@ impl State {
         self.alpha_start = now;
         // AutoRemoveTime > 0: a timer -> OnAutoRemove -> Broker.RemoveStateForPlayer(id).
         self.auto_remove_at = if p.auto_remove_time > 0.0 { now + p.auto_remove_time } else { f64::INFINITY };
+        // Start Time = game time, End Time = game time + Timer.
+        self.timer_start = now;
+        self.timer_end = now + p.timer;
         // Active with a PopText: DestroyExistingPopText, then UI_Functions PopText (upper-cased, lifetime 1, colour =
         // StateColor, space 1, scale 1, centred) and PositionPopText; Tick repositions it every frame.
         if p.active && !p.pop_text.is_empty() {
@@ -199,6 +209,11 @@ impl State {
                     pops.place(id, at);
                 }
             }
+        }
+        // Tick, while shown: Percentage = 1 - clamp((time - Start) / (End - Start)), the icon drains over the Timer.
+        if self.mat && self.timer_end > self.timer_start && self.visible(t) {
+            let k = clamp01((now - self.timer_start) / (self.timer_end - self.timer_start));
+            t.dynamic_material(self.icon).set_scalar("Percentage", (1.0 - k) as f32);
         }
         if self.alpha_start >= 0.0 && self.mat {
             let k = clamp01((now - self.alpha_start) / 0.2);
@@ -273,6 +288,8 @@ impl States {
                     pop: None,
                     pop_at: None,
                     auto_remove_at: f64::INFINITY,
+                    timer_start: 0.0,
+                    timer_end: 0.0,
                     last_tick: -1.0,
                     icon_vis: t.widget(icon).vis,
                 };
