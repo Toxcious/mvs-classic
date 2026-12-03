@@ -3,6 +3,7 @@
 # cargo runs; Windows closes it when the process ends, so a killed run never keeps its slot.
 #   powershell -NoProfile -File tools/cargo-slot.ps1 run --profile trace -p mvs-sim-trace --bin sim-trace -- ...
 # PowerShell drops a bare `--` from a script's arguments: write `__` for it (`clippy -p mvs-sim __ -D warnings`).
+# Only the bare one: a flag such as `--profile trace` passes as it is written.
 # The user works on this machine while agents build: never the whole CPU. The slots and jobs are sized from the
 # logical processors so that all slots together use at most about half of them, and cargo with everything it starts
 # (rustc, the test binaries, sim-trace, the exe) runs at Idle priority, so the desktop always comes first.
