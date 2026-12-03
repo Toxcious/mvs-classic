@@ -709,6 +709,13 @@ impl Controller for StageSelect {
         m.on_scroll_horizontal.add(Handler { owner: me, id: H_SCROLL_H });
     }
 
+    /// The wheel pans the strip like the right stick, one notch a step; up goes back along the strip.
+    fn wheel(&mut self, _cx: &mut Cx<'_>, notches: f64) -> bool {
+        let Some(m) = self.motion.as_mut() else { return false };
+        m.pan(-notches * PAN_STEP);
+        true
+    }
+
     fn destruct(&mut self, cx: &mut Cx<'_>) {
         let me = cx.w;
         let m = &mut cx.view.manager;

@@ -229,6 +229,33 @@ fn the_right_stick_pans_the_strip_and_keeps_the_focus() {
 }
 
 #[test]
+fn the_wheel_over_the_strip_pans_it_and_keeps_the_focus() {
+    let Some(env) = env() else { return };
+    let mut m = menu(env);
+    m.screen.view.resize([900, 1080]);
+    waves(&mut m);
+    let first = m.board(|b| b.focus);
+    let card = |m: &mut Menu, k: usize| {
+        let mm = m.screen.view.manager.get_modal("mapSelector").unwrap();
+        m.screen
+            .with_cx(&mut m.env.run(), |cx| cx.visit::<StageSelect, _>(mm, |s, _| s.interactors()))
+            .flatten()
+            .unwrap()
+            .cards[k]
+    };
+    let w = card(&mut m, 1);
+    let (x0, y) = m.centre(w);
+    m.frames(3, &[MenuInput::MouseMove { x: x0, y }]);
+    for _ in 0..8 {
+        m.frames(1, &[MenuInput::Wheel { notches: -1.0 }]);
+    }
+    m.frames(40, &[]);
+    let x1 = m.centre(w).0;
+    assert!(x1 < x0 - 50.0, "a wheel step down pans the strip on: {x0} to {x1}");
+    assert_eq!(m.board(|b| b.focus), first, "the wheel keeps the focus");
+}
+
+#[test]
 fn the_layers_under_the_screen_take_no_pointer() {
     let Some(env) = env() else { return };
     let mut m = menu(env);

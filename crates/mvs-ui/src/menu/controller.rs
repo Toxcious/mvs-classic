@@ -298,6 +298,11 @@ pub trait Controller: Any {
     fn tick(&mut self, _cx: &mut Cx<'_>, _dt: f64) {}
     /// The controller's own timers (Set Timer by Event): every frame while the widget is constructed.
     fn timers(&mut self, _cx: &mut Cx<'_>, _dt: f64) {}
+    /// The mouse wheel over this widget (`notches`: up is positive): true when it took it, so no ScrollBox above it
+    /// hears the wheel.
+    fn wheel(&mut self, _cx: &mut Cx<'_>, _notches: f64) -> bool {
+        false
+    }
     /// A named button of the widget hovered or left (OnHovered / OnUnhovered).
     fn on_button_hover(&mut self, _cx: &mut Cx<'_>, _name: &str, _hovered: bool) {}
     /// A handler of this controller called with an argument (an Event's fire).

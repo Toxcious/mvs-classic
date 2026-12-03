@@ -1488,8 +1488,9 @@ impl MenuView {
         }
     }
 
-    /// The mouse wheel: a listening row under the pointer takes it as a key, else the innermost ScrollBox under
-    /// the pointer that has something to scroll. Unverified: SScrollBox::OnMouseWheel is not decoded.
+    /// The mouse wheel: a listening row under the pointer takes it as a key, else walking up from the widget under
+    /// the pointer, a controller that takes it (Controller::wheel) or a ScrollBox that has something to scroll.
+    /// Unverified: SScrollBox::OnMouseWheel is not decoded.
     pub fn wheel(cx: &mut Cx<'_>, notches: f64) {
         if let Some(c) = cx.view.listening()
             && cx.view.under(c)
@@ -1504,6 +1505,9 @@ impl MenuView {
         }
         let mut w = cx.view.hit();
         while let Some(x) = w {
+            if cx.visit_dyn(x, |c, cx| c.wheel(cx, notches)) == Some(true) {
+                return;
+            }
             let view = &mut *cx.view;
             if view.tree.widget(x).kind == "ScrollBox" && view.bars.wheel(&mut view.tree, x, notches) {
                 return;
