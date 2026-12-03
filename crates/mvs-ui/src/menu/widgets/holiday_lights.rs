@@ -3,6 +3,7 @@
 //! dark ribbed socket, glass that glows hot round its filament and darker at its sides with a highlight down one side,
 //! and a soft bloom of its colour round it. Every bulb twinkles slowly on a clock of its own; places, gaps, sags and
 //! colours are random from a fixed seed, so no two swags or gaps match and the string looks the same each visit.
+//! Some bulbs now and then swell softly brighter and fade back, each at random times of its own.
 
 use std::f64::consts::PI;
 
@@ -70,11 +71,38 @@ impl Bulb {
         Bulb { at, angle, scale, colour: COLOURS[c], phase: rng.range(0.0, 100.0), speed: rng.range(0.3, 0.7) }
     }
 
-    /// Its brightness at `t` s, 0.75..1: two slow waves of unrelated lengths, so it never repeats a beat.
+    /// Its brightness at `t` s, 0.75..1.3: two slow waves of unrelated lengths, so it never repeats a beat, and its
+    /// swells.
     fn twinkle(&self, t: f64) -> f64 {
         let v =
             0.5 + 0.25 * (self.speed * t + self.phase).sin() + 0.25 * (1.04 * self.speed * t + 2.3 * self.phase).sin();
-        0.75 + 0.25 * v
+        0.75 + 0.25 * v + 0.3 * self.swell(t)
+    }
+
+    /// Its swell at `t` s, 0..1: a little under half the bulbs (picked by their own seed) have one. Its time is cut
+    /// into slots of a length of its own (7 to 16 s, at an offset of its own); a slot's own seed says whether it
+    /// swells (a little over half do), where in the slot, for how long (two to four fifths of it) and how
+    /// strongly, so the swells come at no beat and no two bulbs keep time. A slow rise and fall.
+    fn swell(&self, t: f64) -> f64 {
+        // (its seed from its phase, so the bulbs' draws from the string's generator are as before)
+        let seed = self.phase.to_bits();
+        let mut r = Rng::new(seed);
+        if r.unit() > 0.45 {
+            return 0.0;
+        }
+        let slot = r.range(7.0, 16.0);
+        let x = t.max(0.0) / slot + r.unit();
+        let n = x.floor();
+        let mut e = Rng::new(seed ^ (n as u64).wrapping_mul(0xd6e8_feb8_6659_fd93));
+        if e.unit() > 0.55 {
+            return 0.0;
+        }
+        let len = e.range(0.4, 0.8);
+        let s = (x - n - e.range(0.0, 1.0 - len)) / len;
+        if !(0.0..1.0).contains(&s) {
+            return 0.0;
+        }
+        e.range(0.45, 1.0) * (PI * s).sin().powi(2)
     }
 
     /// A point `u` down its length from the socket's top and `v` across (bulb units), in pixels.
@@ -397,4 +425,30 @@ pub fn top_string(origin: [f64; 2], size: [f64; 2], keep_clear: &[[f64; 4]], t: 
         bulb(&mut out, b, t, true);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Some bulbs swell and some never do; a swell stays in 0..1 and rises and falls with no jump between frames.
+    #[test]
+    fn swells_are_soft_and_some() {
+        let mut rng = Rng::new(7);
+        let mut last = usize::MAX;
+        let bulbs: Vec<Bulb> = (0..60).map(|_| Bulb::random(&mut rng, [0.0; 2], 0.0, 1.0, &mut last)).collect();
+        let mut swelling = 0;
+        for b in &bulbs {
+            let (mut prev, mut any) = (b.swell(0.0), false);
+            for i in 1..60 * 120 {
+                let s = b.swell(i as f64 / 60.0);
+                assert!((0.0..=1.0).contains(&s));
+                assert!((s - prev).abs() < 0.02, "a jump of {}", s - prev);
+                any |= s > 0.0;
+                prev = s;
+            }
+            swelling += usize::from(any);
+        }
+        assert!((10..50).contains(&swelling), "{swelling} of 60 swell");
+    }
 }
