@@ -851,6 +851,14 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
     }
     let st: Vec<_> = peers.iter().map(|p| p.s.stats().clone()).collect();
     let rollbacks: u64 = st.iter().map(|x| x.rollbacks).sum();
+    #[allow(clippy::cast_precision_loss, reason = "counts of a short match")]
+    let late_by: Vec<String> =
+        st.iter().map(|x| format!("{:.1}", x.hits_late_ticks as f64 / x.hits_late.max(1) as f64)).collect();
+    notes.push(format!(
+        "hit one-shots taken back {:?}, shown late {:?} by {late_by:?} ticks (mean)",
+        st.iter().map(|x| x.hits_taken_back).collect::<Vec<_>>(),
+        st.iter().map(|x| x.hits_late).collect::<Vec<_>>()
+    ));
     let summary = format!(
         "{ticks} ticks, {} peers, {}, {sums} hashes equal, {rollbacks} rollbacks (deepest {}), waits {:?}, skips {:?}, catch-ups {:?}, substituted {:?}, the most behind the clock {:?}, delays {:?} (missed {:?}), {packets} packets (largest {most} bytes), {shown} events shown; {}",
         peers.len(),

@@ -157,3 +157,17 @@ fn substitutions_8_slots_by_ticks_a_frame() {
         }
     }
 }
+
+/// A measure, not a check: a hit's one-shots (its sounds and bursts) shown for a guess of the other player's input and
+/// then taken back by the confirmed run, and those shown late (`Stats::hits_taken_back`, `hits_late`), at three and
+/// six ticks each way, two and four slots, one tick a frame. Printed on each summary's notes.
+#[test]
+#[ignore = "a measure: run it by name"]
+fn hit_effects_taken_back_by_way() {
+    for slots in [2, 4] {
+        for way in [3.0, 6.0] {
+            let n = drawn_every(slots, way, 1.0);
+            check(&format!("hits, {slots} slots, way {way}"), &setup(&versus(slots, None)), 1800, &n);
+        }
+    }
+}
