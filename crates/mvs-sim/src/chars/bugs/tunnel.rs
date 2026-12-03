@@ -66,10 +66,11 @@
 //! - Box begin overlap @8128: a fighter of the tunnel's team -> UpdateOverlappingAllies(it, true) @10278 (a locally
 //!   controlled one: AddUnique, the widget shown); end overlap @8491: present in TeleportedActor ->
 //!   RemoveTeleportedActor, UpdateOverlappingAllies(it, false) (RemoveItem; the widget shown while any is left).
-//! - ProjectileOverlap begin overlap @10766 (authority): a SpawnedActorParent whose root simulates or whose
-//!   ProjectileMovement is active, not tagged IgnorePortal, of the tunnel's team @11206; TunneledProjectiles has no entry
-//!   or one at least TunneledProjectileBufferTime old @11320-11585; FindClosestTunnel(self, null) valid; the entry written
-//!   here and on the closest @11781 / @11944; MulticastDustVFX (the view's); the velocity: (Velocity of the
+//! - ProjectileOverlap begin overlap @10766 (authority; begun only by a body that generates overlap events, which
+//!   BugsBunny_SafeDrop's DamageCollision does not: the marker is never carried): a SpawnedActorParent whose root
+//!   simulates or whose ProjectileMovement is active, not tagged IgnorePortal, of the tunnel's team @11206;
+//!   TunneledProjectiles has no entry or one at least TunneledProjectileBufferTime old @11320-11585;
+//!   FindClosestTunnel(self, null) valid; the entry written here and on the closest @11781 / @11944; MulticastDustVFX (the view's); the velocity: (Velocity of the
 //!   ProjectileMovement when not exactly zero, else GetVelocity) with UE Y != 0 -> Normal((0, Y < 0 ? -0.2 : 0.2, 1)) x
 //!   FMin(VSize, MaxProjectileSpeedThroughTunnel) @12324-12910, else (0, closest.Y > self.Y ? 0.05 : -0.05, 1) x the
 //!   same FMin, not normalized @13502-14126; MulticastProjectileVelocity; SpawnBuffActor(
@@ -98,15 +99,16 @@
 // Deviation: (a) the owner's OnExitedArena is met at the tunnel's next step (the owner's `dead`), a frame after
 // HandlePlayerKnockout's broadcast, so its end sound falls a frame late.
 // Deviation: (l) ProjectileOverlap meets the actors with a DamageDestructible, ItemDestructible or ProjectileDestructible
-// body (`capsule_x_overlap_actors`), inside the moves of the projectiles (the safe included); an item (its Sphere, out of
-// a hand) is met at the tunnel's step, at the place of its last step: a frame after the move the build meets it in (the
-// world has no item-move hook for world actors); a world actor host is not met. A projectile spawned inside it is met
-// after its first move.
+// body that generates overlap events and answers HitBox (`capsule_x_begin_overlaps`), inside the moves of the
+// projectiles (the safe included, not BugsBunny_SafeDrop's marker); an item (its Sphere, out of a hand) is met at the
+// tunnel's step, at the place of its last step: a frame after the move the build meets it in (the world has no
+// item-move hook for world actors); a world actor host is not met. A projectile spawned inside it is met after its
+// first move.
 // Deviation: (b) the Box's overlaps are tested once a frame in the tunnel's step (begin / end by the list of the last
 // step); the engine updates them inside each mover's move. GetOverlappingActors' order is the trace gather's
 // (`box_overlap_actors`). Unverified: that a fighter's capsule overlaps the Portal channel and a projectile's HurtBox
-// (its ProjectileDestructible body) is what ProjectileOverlap meets is taken from the profiles' names: the fighters' and
-// projectiles' responses to those channels are not read.
+// (its ProjectileDestructible body) is what ProjectileOverlap meets is taken from the profiles' names: the fighters'
+// responses to those channels are not read.
 // Deviation: (c) the second Delay (Duration_0 - 2) counts from the frame after the first fired; the CheckForGround timer
 // is counted in the step (the timer pass comes after it in the frame: nothing it reads moves in between), a period of
 // timerTicks(0.1) each, not the looping timer's float sum.
@@ -195,7 +197,7 @@ use crate::fighter::moves::{
 use crate::fighter::remove_active_attack;
 use crate::fighter::traces::{
     OBJ_DAMAGE_DESTRUCTIBLE, OBJ_ITEM_DESTRUCTIBLE, OBJ_PAWN, OBJ_PROJECTILE_DESTRUCTIBLE, TRACE_PROJECTILE_GROUND,
-    TraceBody, body_info, box_overlap_actors, box_trace_single, capsule_x_overlap_actors, sphere_trace_single,
+    TraceBody, body_info, box_overlap_actors, box_trace_single, capsule_x_begin_overlaps, sphere_trace_single,
 };
 use crate::fighter::{FighterId, actor_y, add_active_attack, facing, grounded, in_hitstun, is_attacking};
 use crate::math::{max, min};
@@ -427,13 +429,15 @@ fn box_fighters(w: &mut World, id: ActorId) -> Vec<FighterId> {
         .collect()
 }
 
-/// What ProjectileOverlap overlaps now: the actors with a DamageDestructible, ItemDestructible or ProjectileDestructible
-/// body in it (a projectile's HurtBox sphere, a kind's own bodies such as BugsBunnySafe's DamageCollision, an item's
-/// Sphere out of a hand).
+/// What ProjectileOverlap (a HitBox capsule) begins overlaps with now: the actors with a DamageDestructible,
+/// ItemDestructible or ProjectileDestructible body in it that generates overlap events and answers HitBox (a
+/// projectile's HurtBox sphere, a kind's own bodies such as BugsBunnySafe's DamageCollision, an item's Sphere out of a
+/// hand). BugsBunny_SafeDrop's DamageCollision generates none, so the marker is never met.
 fn overlapping(w: &mut World, id: ActorId) -> Vec<ActorRef> {
     let Some(t) = ts(w, id) else { return Vec::new() };
     let (x, y) = (t.x, t.y);
-    capsule_x_overlap_actors(w, x, y, po_half(), po_r(), &PO_TYPES, &[])
+    let hit_box = crate::real(crate::combat::boxes::obj::HIT_BOX);
+    capsule_x_begin_overlaps(w, x, y, po_half(), po_r(), &PO_TYPES, &[], hit_box)
 }
 
 /// AlliedTunnels of the pawn (see the head): the owner's live tunnels in spawn order.

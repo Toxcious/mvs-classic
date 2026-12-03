@@ -1697,6 +1697,27 @@ pub fn capsule_x_overlap_actors(
     run(w, &objects(types, ignore, None, -1), &q, None, |w, h| actors_of(w, h, -1))
 }
 
+/// [`capsule_x_overlap_actors`] for the begin overlaps of a component of the type `responder`, filtered as
+/// [`box_begin_overlaps`]: a body that generates no overlap events begins none (BugsBunny_SafeDrop's DamageCollision).
+#[allow(clippy::too_many_arguments, reason = "the call's parameters")]
+pub fn capsule_x_begin_overlaps(
+    w: &mut World,
+    x: Real,
+    y: Real,
+    half: Real,
+    radius: Real,
+    types: &[Real],
+    ignore: &[Option<ActorRef>],
+    responder: Real,
+) -> Vec<ActorRef> {
+    let responder = crate::math::to_int32(responder);
+    let q = query(x, y, x, y, half, 0.0, radius, 0.0);
+    run(w, &objects(types, ignore, None, responder), &q, None, |w, h| {
+        let on: Vec<TraceHit> = h.iter().filter(|h| overlap_events(w, h)).cloned().collect();
+        actors_of(w, &on, responder)
+    })
+}
+
 /// `capsuleOverlapActors`: CapsuleOverlapActors(WorldContext, CapsulePos, Radius,
 /// HalfHeight, ObjectTypes, ActorClassFilter None, ActorsToIgnore): an upright capsule (half height measured to the
 /// cap's end), the actors as `sphere_overlap_actors`.

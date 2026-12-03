@@ -2,16 +2,20 @@
 //! Bugs Bunny and a team mate: the dig (Buff_Tunneling) spawning its tunnel from the pawn's world tick, the jump that
 //! ends it early spawning the second, and a crouching team mate teleported from one to the other (Buff_TunnelTeleport).
 //! Without a store the tests check nothing and say so.
-//! Not reached: the carry of a projectile or an item through the tunnel (`overlap_began`: the safe and the items are
-//! other tracks' and no match shows a carried one), the Escapist perk, and the glide's slow fall on the stage's floor.
+//! A target in a tunnel is not carried and a falling safe is. Not reached: the carry of an item through the tunnel
+//! (`overlap_began`), the Escapist perk, and the glide's slow fall on the stage's floor.
 
-use mvs_sim::actors::WorldActorState;
+use mvs_sim::actors::{ActorId, ActorRef, WorldActorState};
 use mvs_sim::chars::bugs::tunnel::{TeleportExt, tunnels_of};
 use mvs_sim::combat::buffs::{BuffExt, buff_of, spawn_buff};
 use mvs_sim::fighter::FighterId;
+use mvs_sim::fighter::traces::{
+    OBJ_DAMAGE_DESTRUCTIBLE, OBJ_ITEM_DESTRUCTIBLE, OBJ_PROJECTILE_DESTRUCTIBLE, capsule_x_overlap_actors,
+};
 use mvs_sim::input::{InputState, NO_INPUT};
 use mvs_sim::registry::CharHooks;
 use mvs_sim::setup::{MatchPlayer, MatchSetup};
+use mvs_sim::world::spawning::comp_spawn_projectile;
 use mvs_sim_trace::harness::{self, Harness};
 
 const NONE: [InputState; 2] = [NO_INPUT, NO_INPUT];
@@ -104,4 +108,57 @@ fn a_crouching_team_mate_in_a_tunnel_is_teleported_to_the_other() {
     };
     assert_eq!(*by, Some(b), "the instigator");
     assert_eq!(*dx, places[1].0, "the destination is the other tunnel");
+}
+
+/// The tunnel's begin overlaps of its ProjectileOverlap (`ActorStamp`s of TunneledProjectiles) name `a`.
+fn stamped(h: &Harness, ids: &[ActorId], a: ActorRef) -> bool {
+    ids.iter().any(|&i| match &h.w.actors.actors.get(i).unwrap().state {
+        WorldActorState::Tunnel(t) => t.tunneled.iter().any(|s| s.a == a),
+        _ => unreachable!(),
+    })
+}
+
+/// A target (BugsBunny_SafeDrop_C) put down inside a tunnel's ProjectileOverlap is not carried: its DamageCollision
+/// generates no overlap events (bGenerateOverlapEvents false), so the begin overlap @10766 never runs for it. A safe
+/// falling into the same tunnel is carried (the control).
+#[test]
+fn a_target_in_a_tunnel_is_not_carried_and_a_falling_safe_is() {
+    let Some((mut h, b, _)) = pair() else { return };
+    dig(&mut h, b);
+    let mut hooks = CharHooks::default();
+    mvs_sim::chars::bugs::tunnel::hooks(&mut hooks);
+    (hooks.jump_pressed.expect("the pawn's jump hook"))(&mut h.w, b);
+    h.step(&NONE);
+    let ids = tunnels_of(&h.w, b);
+    assert_eq!(ids.len(), 2);
+    let WorldActorState::Tunnel(t) = &h.w.actors.actors.get(ids[0]).unwrap().state else { unreachable!() };
+    let (tx, ty) = (t.x, t.y);
+    // The target, put down under Bugs's hand as he stands on the first tunnel.
+    let old = (h.w.fighter(b).body.x, h.w.fighter(b).body.y);
+    (h.w.fighter_mut(b).body.x, h.w.fighter_mut(b).body.y) = (tx, ty);
+    let cls = h.w.lit("BugsBunny_SafeDrop_C");
+    let target = comp_spawn_projectile(&mut h.w, b, cls, tx, ty, [Some(0.0); 3], 0.0, 0.0, None).expect("the target");
+    (h.w.fighter_mut(b).body.x, h.w.fighter_mut(b).body.y) = old;
+    let tr = ActorRef::Projectile(target);
+    let at = |h: &Harness| h.w.actors.projectiles.get(target).map(|p| (p.x, p.y));
+    let put = at(&h).expect("the target");
+    // ProjectileOverlap (scale 1.25: half 25, radius 150) holds the target's DamageCollision.
+    let types = [OBJ_DAMAGE_DESTRUCTIBLE, OBJ_ITEM_DESTRUCTIBLE, OBJ_PROJECTILE_DESTRUCTIBLE].map(mvs_sim::real);
+    let inside = capsule_x_overlap_actors(&mut h.w, tx, ty, 25.0, 150.0, &types, &[]);
+    assert!(inside.contains(&tr), "the target at {put:?} is inside the tunnel at ({tx}, {ty})");
+    for _ in 0..30 {
+        h.step(&NONE);
+        assert!(!stamped(&h, &ids, tr), "the target is not met");
+        assert_eq!(at(&h), Some(put), "the target stays where it was put");
+    }
+    // The control: a safe falling onto the same tunnel.
+    let safe = h.w.lit("BugsBunnySafe_C");
+    let down = [Some(0.0), Some(0.0), Some(-1.0)];
+    let id = comp_spawn_projectile(&mut h.w, b, safe, tx, ty + 600.0, down, 1000.0, 1000.0, None).expect("the safe");
+    let mut met = false;
+    for _ in 0..30 {
+        h.step(&NONE);
+        met |= stamped(&h, &ids, ActorRef::Projectile(id));
+    }
+    assert!(met, "the falling safe is carried");
 }
