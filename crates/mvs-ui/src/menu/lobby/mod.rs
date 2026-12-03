@@ -314,8 +314,8 @@ impl LocalLobby {
         self.defer(Echo::EnabledMaps);
     }
 
-    /// (the port's own) The maps with the weather pick of each, kept for the screen to show: an offline match takes
-    /// the player's own pick from the settings at its start.
+    /// (the port's own) The maps with the weather pick of each, kept: the lobby's map thumbnails tell them to every
+    /// member, and an offline match takes the player's own pick from the settings at its start.
     pub fn set_maps_with(&mut self, maps: &[String], weathers: &[mvs_protocol::weather::Weather]) {
         self.rules.set_maps_with(maps, weathers);
         self.defer(Echo::EnabledMaps);

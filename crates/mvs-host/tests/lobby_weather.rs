@@ -112,6 +112,22 @@ fn the_leaders_picks_reach_the_members_and_the_start() {
 }
 
 #[test]
+fn a_short_weathers_list_leaves_the_other_maps_their_picks() {
+    let mut core = core();
+    let (a, b) = (peer(&mut core, 0), peer(&mut core, 1));
+    say(&mut core, &a, json!({ "t": "lobby.enter", "compat": "c1" }), 0.0);
+    say(&mut core, &b, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
+    let (x, y, z) = (json!({ "sky": "rain" }), json!({ "sky": "snow" }), json!({ "time": "night" }));
+    let none = json!({ "time": "default", "sky": "default" });
+    let full = |v: &Value| json!({ "time": v["time"].as_str().unwrap_or("default"), "sky": v["sky"].as_str().unwrap_or("default") });
+    say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": ["map_a", "map_b"], "weathers": [x, y] }), 0.0);
+    assert_eq!(b.state()["mapWeathers"], json!([full(&x), full(&y)]));
+    // A takes the one entry, B keeps its pick, the new C has none: the rules' own rule
+    say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": ["map_a", "map_b", "map_c"], "weathers": [z] }), 0.0);
+    assert_eq!(b.state()["mapWeathers"], json!([full(&z), full(&y), none]));
+}
+
+#[test]
 fn a_default_pick_is_not_sent_at_the_start() {
     let mut core = core();
     let a = peer(&mut core, 0);

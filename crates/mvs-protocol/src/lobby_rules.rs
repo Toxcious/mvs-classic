@@ -484,7 +484,7 @@ pub struct LobbySetup {
 }
 
 /// What a map has to hold for the match a lobby starts now (`LobbyRules::match_shape`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchShape {
     /// The match's ETeamStyle (`ONE_VS_ONE`, `TWO_VS_TWO`, `FREE_FOR_ALL`).
     pub team_style: TeamStyle,
@@ -868,9 +868,9 @@ impl LobbyRules {
         self.set_maps_with(maps, &[]);
     }
 
-    /// (the port's own) SetMaps with the leader's weather pick of each map, by its index in `maps`: a map past the
-    /// end of `weathers` keeps the pick it had (Default for a map that was not enabled). A map named twice keeps
-    /// its first.
+    /// (the port's own) SetMaps with the leader's weather pick of each map, by its index in `maps` (the rule is
+    /// `LobbySetMaps`'s doc: a map past the end of `weathers` keeps the pick it had). A map named twice keeps its
+    /// first.
     pub fn set_maps_with(&mut self, maps: &[String], weathers: &[Weather]) {
         let mut out: Vec<String> = Vec::new();
         let mut picks: Vec<Weather> = Vec::new();
@@ -972,6 +972,13 @@ impl LobbyRules {
             LobbyStyle::Versus => TWO_VS_TWO,
         };
         MatchShape { team_style, big: self.is_big() }
+    }
+
+    /// (the port's own) Whether a start that says it judged its maps for the shape `sent` (`lobby.startMatch`'s
+    /// `shape`) may go ahead: the shape is the one the lobby starts now (a bot added or a player joining after the
+    /// leader's game judged the maps changes it, a 1 vs 1 into a 1 vs 2). None (an older game): not checked.
+    pub fn start_shape_holds(&self, sent: Option<MatchShape>) -> bool {
+        sent.is_none_or(|s| s == self.match_shape())
     }
 
     /// The enabled maps the started match draws from: the ones `plays` says hold the match the lobby starts now
@@ -1567,6 +1574,33 @@ mod tests {
         d.map_weathers.clear();
         back.load(&d);
         assert_eq!(back.map_weathers, vec![Weather::DEFAULT, Weather::DEFAULT]);
+    }
+
+    #[test]
+    fn a_short_list_keeps_the_picks_of_the_maps_past_its_end() {
+        let mut r = lobby();
+        r.set_maps_with(&["a".into(), "b".into()], &[sky(SkyPick::Rain), sky(SkyPick::Snow)]);
+        r.set_maps_with(&["a".into(), "b".into(), "c".into()], &[time(TimePick::Night)]);
+        assert_eq!(r.map_weathers, vec![time(TimePick::Night), sky(SkyPick::Snow), Weather::DEFAULT]);
+    }
+
+    #[test]
+    fn an_unknown_weather_name_reads_as_default_in_a_lobby() {
+        let mut v = serde_json::to_value(LobbyRules::new().data()).unwrap();
+        v["enabledMaps"] = serde_json::json!(["a", "b"]);
+        v["mapWeathers"] = serde_json::json!([{"time": "night", "sky": "fog"}, {"sky": "snow"}]);
+        let d: LobbyData = serde_json::from_value(v).unwrap();
+        assert_eq!(d.map_weathers, vec![time(TimePick::Night), sky(SkyPick::Snow)]);
+    }
+
+    #[test]
+    fn a_start_judged_for_another_shape_does_not_hold() {
+        let r = lobby();
+        assert!(r.start_shape_holds(None), "an older game sends none");
+        assert!(r.start_shape_holds(Some(r.match_shape())));
+        let other = MatchShape { team_style: FREE_FOR_ALL, big: true };
+        assert_ne!(other, r.match_shape());
+        assert!(!r.start_shape_holds(Some(other)));
     }
 
     #[test]

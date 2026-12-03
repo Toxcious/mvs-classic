@@ -4,8 +4,9 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-/// The time of day picked, on the wire its name in lower case.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// The time of day picked, on the wire its name in lower case. A name this build does not know reads as Default
+/// (a bad id never fails the message that holds it); a value that is no string still fails.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimePick {
     /// The map's own: the stage as the build draws it, or a custom map's own time.
@@ -24,6 +25,12 @@ pub enum TimePick {
 /// Whether the Rave pick is offered (the sun's reveal, a kept pick): parked until its look is finished. Off, a kept
 /// Rave reads as the stage's own time.
 pub const RAVE_OPEN: bool = false;
+
+impl<'de> Deserialize<'de> for TimePick {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(TimePick::of_id(&String::deserialize(d)?).unwrap_or_default())
+    }
+}
 
 impl TimePick {
     /// The picks in the stage select screen's order.
@@ -47,8 +54,9 @@ impl TimePick {
     }
 }
 
-/// What the sky does, picked; on the wire its name in lower case.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// What the sky does, picked; on the wire its name in lower case. A name this build does not know reads as Default
+/// (as `TimePick`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkyPick {
     /// The map's own: clear on every beta stage, or a custom map's own sky.
@@ -61,6 +69,12 @@ pub enum SkyPick {
     Snow,
     /// Clear or one of the skies the stage takes, drawn from the match's seed (the same on every game).
     Random,
+}
+
+impl<'de> Deserialize<'de> for SkyPick {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(SkyPick::of_id(&String::deserialize(d)?).unwrap_or_default())
+    }
 }
 
 impl SkyPick {
@@ -86,7 +100,7 @@ impl SkyPick {
 }
 
 /// A weather pick: its time of day and its sky, on the wire an object of the two ids (`{"time":"night",
-/// "sky":"rain"}`; a part left out is Default).
+/// "sky":"rain"}`; a part left out, or a name this build does not know, is Default).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Weather {
     #[serde(default)]
@@ -175,7 +189,13 @@ mod tests {
             }
         }
         assert_eq!(serde_json::from_str::<Weather>(r#"{"sky":"snow"}"#).unwrap(), Weather::of_name("snow").unwrap());
-        assert!(serde_json::from_str::<Weather>(r#"{"time":"fog"}"#).is_err());
+        // (an id this build does not know reads as the map's own, per part)
+        assert_eq!(serde_json::from_str::<Weather>(r#"{"time":"fog"}"#).unwrap(), Weather::DEFAULT);
+        assert_eq!(
+            serde_json::from_str::<Weather>(r#"{"time":"night","sky":"fog"}"#).unwrap(),
+            Weather::new(TimePick::Night, SkyPick::Default)
+        );
+        assert!(serde_json::from_str::<Weather>(r#"{"time":3}"#).is_err());
         // (the wire takes the object alone: an id of the earlier single pick does not read)
         assert!(serde_json::from_str::<Weather>("\"rain\"").is_err());
     }

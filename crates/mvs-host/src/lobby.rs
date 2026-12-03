@@ -3,8 +3,8 @@
 //! to all members as "lobby.state" { id, ev, data }: the whole lobby and the event it stands for.
 
 use mvs_protocol::lobby_rules::{
-    BOT_DIFFICULTY_EXPERT, BOT_DIFFICULTY_MIN, LobbyPlayer, LobbyRules, LobbyStyle, MutatorSet, OptionKey, OptionValue,
-    WheelOptions, bot_name,
+    BOT_DIFFICULTY_EXPERT, BOT_DIFFICULTY_MIN, LobbyPlayer, LobbyRules, LobbyStyle, MatchShape, MutatorSet, OptionKey,
+    OptionValue, WheelOptions, bot_name,
 };
 use mvs_protocol::messages::{HostWhy, LobbyErrorWhy, LobbyRefusedWhy, RefusedWhy, ServerMessage};
 use mvs_protocol::names::clean_name;
@@ -510,8 +510,7 @@ impl Core {
     }
 
     /// SetMaps { maps }: MapData names (a game without a stage for the match's map plays on the default one).
-    /// (the port's own) `weathers`: the weather pick of each map, by its index in `maps` (one that does not read is
-    /// Default); absent, each map that stays keeps its pick.
+    /// (the port's own) `weathers`: the weather pick of each map (the rule is `LobbySetMaps`'s doc).
     pub(crate) fn on_lobby_set_maps(&mut self, k: ConnKey, m: &Map<String, Value>) {
         if !self.leader_of(k) {
             return;
@@ -524,7 +523,7 @@ impl Core {
                 let Some(map) = map_name(v) else { continue };
                 let kept = self.lobby_ref().rules.weather_of(&map);
                 let pick = match sent {
-                    Some(w) => w.get(i).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
+                    Some(w) => w.get(i).map_or(kept, |v| serde_json::from_value(v.clone()).unwrap_or_default()),
                     None => kept,
                 };
                 maps.push(map);
@@ -727,7 +726,8 @@ impl Core {
     /// the match's team style, a big match's stages: map data only the games have): the map is drawn from those of
     /// them the lobby has enabled, every enabled one when it is absent (an older game) from a start of four or fewer;
     /// none left, or none sent for a bigger lobby (the leader's game judged a stale copy of the lobby), refuses the
-    /// start.
+    /// start. `shape`: the match shape the maps were judged for; a lobby that has another now refuses the start
+    /// (`LobbyRules::start_shape_holds`).
     /// The spectators are ready as the players are (NotAllPlayersReady); those whose lobby screen is up and who are
     /// in nothing else watch the match, in the lobby's order (their watcher index); the others are left out of it.
     /// None picks in the pre-match or is waited for there.
@@ -740,6 +740,11 @@ impl Core {
         let l = self.lobby_ref();
         let r = &l.rules;
         if !r.can_start_match() || l.members.keys().any(|id| !r.ready.contains(id)) {
+            return self.send(k, &ServerMessage::LobbyStartFailed);
+        }
+        // (a shape sent that does not read is as good as a different one)
+        let shape = m.get("shape").filter(|v| !v.is_null()).map(|v| serde_json::from_value::<MatchShape>(v.clone()));
+        if shape.as_ref().is_some_and(Result::is_err) || !r.start_shape_holds(shape.and_then(Result::ok)) {
             return self.send(k, &ServerMessage::LobbyStartFailed);
         }
         let maps: Vec<String> = match m.get("maps") {

@@ -597,6 +597,16 @@ pub const RAVE_FOUND: &str = "Secret found: Rave";
 pub const RAVE_FOUND_LINE: &str = "The disco ball joins the times of day. Drop the beat!";
 /// The weather picks' names, in `mvs_protocol::weather::SkyPick::ALL`'s order.
 pub const SKIES: [&str; 6] = ["Default", "Clear", "Rain", "Thunder", "Snow", "Random"];
+/// The weather pick a lobby's map thumbnail tells under the map's name: the time and the sky by their index in
+/// `TIMES` / `SKIES`, a Default part left out ("Night, Rain", "Snow"); empty when both are Default.
+pub fn weather_line(time: usize, sky: usize) -> String {
+    fn part<'a>(names: &[&'a str], ix: usize) -> Option<&'a str> {
+        names.get(ix).filter(|_| ix != 0).copied()
+    }
+    let parts: Vec<&str> = [part(&TIMES, time), part(&SKIES, sky)].into_iter().flatten().collect();
+    parts.join(", ")
+}
+
 /// A stage's layouts on its tabs.
 pub const LAYOUT_STANDARD: &str = "Standard";
 pub const LAYOUT_1V1: &str = "1 vs 1";

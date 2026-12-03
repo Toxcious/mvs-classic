@@ -642,7 +642,8 @@ impl NetLobby {
     /// `maps`: the enabled maps the match may draw from (`LobbyRules::match_maps`: those whose rotation holds the
     /// match's team style, and for a big match whose stage holds it), always sent: the host core has no map data.
     pub fn start_match(&mut self, maps: Vec<String>) {
-        self.send(ClientMessage::LobbyStartMatch { maps: Some(maps) });
+        let shape = Some(self.rules.match_shape());
+        self.send(ClientMessage::LobbyStartMatch { maps: Some(maps), shape });
     }
     pub fn set_ready(&mut self, on: bool) {
         self.send(ClientMessage::LobbySetReady { on });

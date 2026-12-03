@@ -17,6 +17,7 @@
 use std::any::Any;
 
 use mvs_protocol::lobby_rules::{BOT_DIFFICULTY_EXPERT, LobbyPlayer, LobbyRules, LobbyStyle, MatchShape};
+use mvs_protocol::weather::{SkyPick, TimePick, Weather};
 use serde_json::{Value, json};
 
 use super::super::screens::lab_selectors::{LabCharacterSelector, LabSkinSelector};
@@ -921,6 +922,23 @@ impl Controller for CustomGameTeam {
 #[derive(Debug, Default)]
 pub struct CustomGameMapThumbnail {
     pub map_data: Option<MapInfo>,
+    /// (the port's own) The leader's weather pick of the map: a second line of the tip (`weather_tip`).
+    pub weather: Weather,
+}
+
+/// (the port's own) A thumbnail's tip: the map's name, and under it the leader's weather pick when it is not the
+/// map's own.
+pub fn weather_tip(name: &str, weather: Weather) -> String {
+    let ix = |ids: &[&str], id: &str| ids.iter().position(|x| *x == id).unwrap_or(0);
+    let time = ix(&TimePick::ALL.map(TimePick::id), weather.time.id());
+    let sky = ix(&SkyPick::ALL.map(SkyPick::id), weather.sky.id());
+    match custom_text::weather_line(time, sky) {
+        line if line.is_empty() => name.to_string(),
+        line => format!(
+            "{name}
+{line}"
+        ),
+    }
 }
 
 impl CustomGameMapThumbnail {
@@ -942,7 +960,7 @@ impl Controller for CustomGameMapThumbnail {
         wd(cx, label).text = m.data.display_name.clone();
         // @590-897: Offset (45, 45), Center
         let tt = find(cx, "UI_TooltipTarget");
-        let name = m.data.display_name.clone();
+        let name = weather_tip(&m.data.display_name, self.weather);
         cx.visit::<TooltipTarget, _>(tt, |t, _| t.params = tooltip_params(&name, true, 45.0, 45.0, 10));
         cx.view.load_texture(&m.data.texture); // SetBrushFromSoftTexture
         let icon = find(cx, "mapIcon");
@@ -2485,7 +2503,8 @@ impl CustomGame {
     }
 
     /// UpdateMaps @15118 -> UpdateMapGrid(EnabledMaps, GetAllMapsForContext, AmILeader): the grid is made anew, a
-    /// thumbnail per enabled map.
+    /// thumbnail per enabled map. (the port's own) Each tells the leader's weather pick of its map: a change of the
+    /// picks comes with the same `EnabledMapsUpdated` as a change of the maps.
     fn update_maps(&mut self, cx: &mut Cx<'_>, enabled: &[String]) {
         for w in std::mem::take(&mut self.map_thumbs) {
             MenuView::discard(cx, w);
@@ -2495,9 +2514,13 @@ impl CustomGame {
         let bx = find(cx, "MapWrapBox");
         for name in enabled {
             let m = cx.view.map(name);
+            let weather = self.lobby.as_ref().map(|l| l.weather_of(name)).unwrap_or_default();
             let w = MenuView::create(cx, "WBP_CustomGameMapThumbnail");
             let known = m.is_some();
-            cx.visit::<CustomGameMapThumbnail, _>(w, |t, _| t.map_data = m);
+            cx.visit::<CustomGameMapThumbnail, _>(w, |t, _| {
+                t.map_data = m;
+                t.weather = weather;
+            });
             MenuView::add_child(cx, bx, w, None);
             self.map_thumbs.push(w);
             if known {
@@ -3146,11 +3169,17 @@ impl CustomGame {
         }
         self.set_map_picks(&picks);
     }
+}
 
-    /// The lobby's maps with the leader's weather pick of each, as every member sees them (a member's screen shows
-    /// them and changes nothing).
-    pub fn map_picks(&self) -> Vec<(String, mvs_protocol::weather::Weather)> {
-        let Some(l) = self.lobby.as_ref() else { return Vec::new() };
-        l.enabled_maps().iter().map(|m| (m.clone(), l.weather_of(m))).collect()
+#[cfg(test)]
+mod weather_tip_tests {
+    use super::*;
+
+    #[test]
+    fn a_thumbnail_tells_the_weather_pick_under_the_name() {
+        assert_eq!(weather_tip("Court", Weather::DEFAULT), "Court");
+        assert_eq!(weather_tip("Court", Weather::new(TimePick::Night, SkyPick::Rain)), "Court\nNight, Rain");
+        assert_eq!(weather_tip("Court", Weather::new(TimePick::Default, SkyPick::Snow)), "Court\nSnow");
+        assert_eq!(weather_tip("Court", Weather::new(TimePick::Sunset, SkyPick::Default)), "Court\nSunset");
     }
 }

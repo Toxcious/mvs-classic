@@ -77,7 +77,9 @@ pub enum ClientMessage {
     LobbySetAllowHazards { on: bool },
     #[serde(rename = "lobby.setMaps")]
     /// (the port's own) `weathers`: the leader's weather pick of each map, by its index in `maps`
-    /// (`LobbyRules::set_maps_with`); absent: each map keeps the pick it had.
+    /// (`LobbyRules::set_maps_with`). A map with no entry (`weathers` absent, or shorter than `maps`) keeps the pick
+    /// it had (Default for a map not enabled before); an entry that does not read is Default. The host core and
+    /// `set_maps_with` both follow this.
     LobbySetMaps {
         maps: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,10 +102,15 @@ pub enum ClientMessage {
     LobbyPromoteNewLeader { id: String },
     /// `maps`: the enabled maps the match may draw from, the leader's game's `LobbyRules::match_maps` (the maps'
     /// rotations and a big match's stages are known to the games only); absent (an older game): every enabled map.
+    /// `shape`: the match shape those maps were judged for (`LobbyRules::match_shape` in the leader's copy of the
+    /// lobby); the core refuses the start when the lobby's shape now differs (`LobbyRules::start_shape_holds`), absent
+    /// (an older game): not checked. Not a protocol bump: an older core ignores the field.
     #[serde(rename = "lobby.startMatch")]
     LobbyStartMatch {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         maps: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shape: Option<crate::lobby_rules::MatchShape>,
     },
     /// `draw`: a random whole number in [0, 2^32) the game draws for each join; the core combines every human's into
     /// the found match's draws. `party`: the sender queues with its party. `rtt`: the game's smallest round trip to the relay (ms),
