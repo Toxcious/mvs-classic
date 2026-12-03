@@ -6,6 +6,7 @@ It doesn't include any of the game's files.
 
 <p>
   <a href="https://github.com/Toxcious/mvs-classic/releases/latest"><img src="https://img.shields.io/github/v/release/Toxcious/mvs-classic?label=Download&style=for-the-badge" alt="Download the latest release"></a>
+  <a href="https://discord.gg/gb7eUUNyS"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white&style=for-the-badge" alt="Join the Discord server"></a>
 </p>
 
 > [!IMPORTANT]
