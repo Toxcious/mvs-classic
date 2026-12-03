@@ -106,7 +106,7 @@ builds the rule itself, as it builds a queue match's tables).
   second the gust's way on the ground and 650 off it, so a launch carries further downwind; each gust's way is
   drawn, the same on every machine; a gust that would outlast the window does not come; streaks and dust drawn by
   the look approved in `tools/looks/wind`, a haunting howl heard with each) and Black Hole (key `Chaos_Magnet`: a
-  hole opens over 1 second 520 units over the main floor's middle and pulls every live player not in a hit toward
+  hole opens over 1 second 520 units over the whole main floor's middle (all its pieces where it is split) and pulls every live player not in a hit toward
   it, 150 units a second at 3200 units and up to 800 near it, along the ground while on it; a fighter whose middle
   reaches its 150 unit core takes 12 damage and is thrown out the way it came, lifted; ticked in the Mutators row it
   is open 20 seconds of every 30; drawn by the look approved in `tools/looks/black-hole`, with a burst, a hum and a
