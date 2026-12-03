@@ -309,8 +309,11 @@ impl Launcher {
             return;
         }
         // (`--store`: a store imported already, played as it is: setup holds and every kind is current)
-        if host.store.is_some() {
-            self.state = Some(ImportState { setup: true, current: true, ..Default::default() });
+        if let Some(store) = &host.store {
+            // (its layer against the mods on, as the state op answers it for the data root's store)
+            let mods_stale = !mvs_import::mods::mods_current(store, &self.mods.paks().0);
+            self.mods.answered(self.mods.changes());
+            self.state = Some(ImportState { setup: true, current: true, mods_stale, ..Default::default() });
             self.facts(host);
             self.then(Some(host), then);
             return;
@@ -541,6 +544,7 @@ impl Launcher {
             force,
             threads: 0,
             mods: Vec::new(),
+            store: None,
         };
         self.m.build = Build::default();
         match Worker::start(WorkerOp::Run, &req) {
@@ -684,7 +688,7 @@ impl Launcher {
         let s = self.state.clone().unwrap_or_default();
         let rebuild = self.run.as_ref().is_some_and(|(_, v)| !v.setup);
         let applying = self.run.as_ref().and_then(|(_, v)| v.mods.clone());
-        let mods_pending = host.store.is_none() && self.mods_pending(host);
+        let mods_pending = self.mods_pending(host);
         let available = self.update.available().map(str::to_owned);
         let running = self.game.is_some();
         let h = &mut self.m.home;
@@ -904,7 +908,7 @@ impl Launcher {
         }
         // (the port's own) the mods on are the layer's, else it is built first and Play goes on after it: the game
         // never starts silently on a layer of other mods
-        if host.store.is_none() && self.mods_pending(host) {
+        if self.mods_pending(host) {
             self.start_mods(host, true);
             return false;
         }
@@ -939,7 +943,7 @@ impl Launcher {
 
     /// (the port's own) The mod layer built by the worker's `mods` op, of the mods on (none takes the layer out);
     /// Home shows it as a rebuild with the mods' names, and Play goes on after it when `then_play`. Not while the
-    /// game runs (it holds the store's packs) nor on `--store`'s store.
+    /// game runs (it holds the store's packs). `--store`'s store takes its layer as the data root's would.
     fn start_mods(&mut self, host: &mut Host, then_play: bool) {
         if self.run.is_some() {
             return;
@@ -948,17 +952,14 @@ impl Launcher {
             self.log(w::GAME_RUNNING, Tone::Warn, "");
             return;
         }
-        if host.store.is_some() {
-            self.log(w::MODS_STORE_GIVEN, Tone::Warn, "");
-            return;
-        }
         let (paks, names) = self.mods.paks();
         let root = Self::root(host);
         self.mods.failed = None;
         self.mods_applying = Some(mods::stamp(&paks));
         self.log(&w::applying(&names), Tone::Plain, w::MODS);
         let view = ImportView::mods(names, then_play, Some(root.clone()), self.now());
-        let req = ImportRequest { data_root: root, then_play, mods: paks, ..Default::default() };
+        let req =
+            ImportRequest { data_root: root, then_play, mods: paks, store: host.store.clone(), ..Default::default() };
         self.m.build = Build::default();
         match Worker::start(WorkerOp::Mods, &req) {
             Ok(wk) => {
@@ -1475,7 +1476,7 @@ impl Launcher {
         }
         let stale = self.state.as_ref().is_some_and(|s| s.mods_stale);
         let applying = self.run.as_ref().is_some_and(|(_, v)| v.mods.is_some());
-        self.m.mods = self.mods.view(stale, applying, host.store.is_some());
+        self.m.mods = self.mods.view(stale, applying);
         let actions = self.ui.frame(&host.gpu, host.swap.back_buffer(), &self.m, pointer, &keys, &typed, t)?;
         let mut next = Next::Stay;
         for a in actions {

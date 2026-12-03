@@ -18,8 +18,6 @@ pub enum Applied {
     Applying,
     /// The last apply failed: why (Play without mods is offered).
     Failed(String),
-    /// A store given to the launcher (`--store`): no layer is built on it.
-    StoreGiven,
 }
 
 /// One mod of the page's list.

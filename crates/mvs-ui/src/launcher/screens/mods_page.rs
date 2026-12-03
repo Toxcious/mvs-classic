@@ -434,7 +434,6 @@ fn foot(c: &mut Canvas, m: &Model, x: f32, wd: f32, y: f32, out: &mut Vec<Action
         Applied::Pending => (Tone::Warn, w::MODS_PENDING.to_owned()),
         Applied::Applying => (Tone::Plain, w::MODS_APPLYING.to_owned()),
         Applied::Failed(why) => (Tone::Bad, w::mods_failed(why)),
-        Applied::StoreGiven => (Tone::Warn, w::MODS_STORE_GIVEN.to_owned()),
     };
     let aw = c.btn_width(w::APPLY_NOW, false, Btn::Primary);
     let failed = matches!(v.applied, Applied::Failed(_));

@@ -10,7 +10,8 @@
 //! - detect: steam.rs's candidates, each checked.
 //! - check: mvs_pak::setup::source_check of one folder.
 //! - mods (the port's own): the mod layer (mvs_import::mods::apply_mods) of the request's mod paks over the paks
-//!   setup.json names, the key read again; no setup check (a run did it), so a store not set up is refused.
+//!   setup.json names, the key read again; no setup check (a run did it), so a store not set up is refused. A store
+//!   given to the launcher (`--store`) takes its layer there, over setup.json's beta or the first one detect finds.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -438,16 +439,30 @@ fn state(req: &ImportRequest) -> Result<ImportState, Say> {
 fn apply(req: &ImportRequest, out: &Out, cancel: &Arc<AtomicBool>) -> Result<(), Say> {
     let t0 = Instant::now();
     let build = setup::build_list().map_err(error)?;
-    if let Some(why) = setup_holds(&req.data_root, &build) {
-        return Err(Say::Unusable { why });
-    }
-    let rec = read_setup(&req.data_root).ok_or(Say::NoBetaChosen)?;
-    let exe = setup::exe_beside_paks(&rec.paks);
+    let paks = match &req.store {
+        // (a given store was imported without this data root's setup: the beta setup.json names when it holds,
+        // else the first beta folder the detect op finds)
+        Some(_) => match read_setup(&req.data_root).filter(|_| setup_holds(&req.data_root, &build).is_none()) {
+            Some(rec) => rec.paks,
+            None => super::steam::detect_sources(None, None, &build)
+                .into_iter()
+                .find(|c| c.source.kind == SourceKind::Beta)
+                .map(|c| c.source.paks)
+                .ok_or(Say::NoBetaChosen)?,
+        },
+        None => {
+            if let Some(why) = setup_holds(&req.data_root, &build) {
+                return Err(Say::Unusable { why });
+            }
+            read_setup(&req.data_root).ok_or(Say::NoBetaChosen)?.paks
+        }
+    };
+    let exe = setup::exe_beside_paks(&paks);
     let key = setup::key_from_exe(&exe).map_err(|e| Say::KeyUnread { exe: exe.clone(), detail: e.to_string() })?;
-    let files: Vec<PathBuf> = build.paks.iter().map(|p| rec.paks.join(&p.name)).collect();
+    let files: Vec<PathBuf> = build.paks.iter().map(|p| paks.join(&p.name)).collect();
     let set = Arc::new(PakSet::open(&files, &key).map_err(error)?);
     let free = free_memory().min(super::job::own_memory_cap().unwrap_or(u64::MAX));
-    let root = store_dir(&req.data_root);
+    let root = req.store.clone().unwrap_or_else(|| store_dir(&req.data_root));
     let opts = ImportOptions {
         store: root.clone(),
         threads: (req.threads > 0).then_some(req.threads),

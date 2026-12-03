@@ -259,6 +259,22 @@ fn mods_before_setup_fail_and_the_state_names_them() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// (the port's own) The mods op on a store given to the launcher (`--store`) needs no setup of the data root: the
+/// beta is the one detect finds (none on this machine: no beta chosen), and a folder with no store is refused.
+#[test]
+fn mods_on_a_given_store_skip_the_setup() {
+    let root = scratch("mods-given");
+    let store = root.join("given");
+    let req = ImportRequest { data_root: root.clone(), store: Some(store.clone()), ..Default::default() };
+    match answer(WorkerOp::Mods, &req) {
+        ImportEvent::Failed { say: Say::NoBetaChosen } => {}
+        ImportEvent::Failed { say: Say::Error { detail } } => assert!(detail.contains("no store"), "{detail}"),
+        e => panic!("mods on a given store: {e:?}"),
+    }
+    assert!(!store.exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Whether process `pid` is there (running, or a zombie not reaped).
 #[cfg(not(windows))]
 fn there(pid: u32) -> bool {
