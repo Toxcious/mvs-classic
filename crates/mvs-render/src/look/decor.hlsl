@@ -89,7 +89,10 @@ void Swag(float ztop, float s, float w, float span, float sagBase, float seed, f
     slope = sag * 4 * (1 - 2 * t) / L;
 }
 
-// Lights: row 0 span, sag, bulb radius, seed; row 1 bulb spacing (radii), palette, twinkle 0..1, glow 0..1.
+// Lights: row 0 span, sag, bulb radius, seed; row 1 bulb spacing (radii), palette, twinkle 0..1, glow 0..1; row 4
+// the garland the string is wound into (x 1, y its thickness, z its bow size, w its sag; x 0 for a string alone): the
+// string then follows the garland's swags, its sockets come out of the garland's underside, its wire is hidden in it,
+// and its bulbs hang in the open middle of each swag, clear of the bows at the anchors.
 float4 LightsBase(ShapeIn i, out float3 spill, out float kind) {
     spill = 0;
     kind = 0;
@@ -99,27 +102,35 @@ float4 LightsBase(ShapeIn i, out float3 spill, out float kind) {
     float s = i.uv.x * w;
     float z = i.world.z;
     float ztop = Center.z + CameraOrigin.z + AxisV.z + AxisU.z * (i.uv.x * 2 - 1) - Params[2].z;
+    bool tied = Params[4].x > 0.5;
+    float gth = Params[4].y, gbs = Params[4].z > 0 ? Params[4].z : 1;
+    // (tied: the garland's centre line, its top 4 cm under the string's)
+    float drop = tied ? 4 + gth : 3;
     float k, a0, a1, zw, slope, n, sg;
-    Swag(ztop, s, w, span, sagBase, seed, 3, k, a0, a1, zw, slope, n, sg);
+    Swag(ztop, s, w, span, tied ? Params[4].w : sagBase, seed, drop, k, a0, a1, zw, slope, n, sg);
     float L = a1 - a0;
     float t = (s - a0) / L;
     float d = abs(z - zw) / sqrt(1 + slope * slope);
-    float nb = max(1, round(L / (R * spacing)));
-    float bi = floor(t * nb);
+    // The bulbs' run: the swag less a bow's reach at each end (tied), else the whole swag.
+    float clr = tied ? min(gth * gbs * 3.3 + R * 0.5, L * 0.3) : 0;
+    float Lin = L - 2 * clr;
+    float nb = max(1, round(Lin / (R * spacing)));
+    float bi = floor((s - a0 - clr) / Lin * nb);
+    float hang = tied ? gth * 0.45 : 0;
     float4 col = 0, glass = 0;
     float halo = 0;
     float3 haloCol = 0;
     for (int o = -1; o <= 1; o++) {
         float b = bi + o;
         if (b < 0 || b >= nb) continue;
-        float tb = (b + 0.5 + (Hash(float2(b, k + seed * 7)) - 0.5) * 0.35) / nb;
+        float tb = (clr + (b + 0.5 + (Hash(float2(b, k + seed * 7)) - 0.5) * (tied ? 0.2 : 0.35)) / nb * Lin) / L;
         float yb = a0 + tb * L;
-        float zwb = ztop - 3 - sg * 4 * tb * (1 - tb);
+        float zwb = ztop - drop - sg * 4 * tb * (1 - tb) - hang;
         float h = Hash(float2(b * 3.7 + k * 17.1, seed + 11));
         float h2 = Hash(float2(b * 5.3 + k * 2.9, seed + 23));
         float3 c = BulbColor(h, pal);
         float tw = 1 - twk * (0.5 + 0.5 * sin(Time * (0.8 + 1.6 * h2) + h * 40));
-        float2 q = Rot(float2(s - yb, z - zwb), (h2 - 0.5) * 0.5);
+        float2 q = Rot(float2(s - yb, z - zwb), (h2 - 0.5) * (tied ? 0.3 : 0.5));
         float sock = R * 0.55;
         float2 bq = float2(s - yb, z - (zwb - sock - R * 0.95));
         spill += c * tw * exp(-dot(bq, bq) / (R * R * 10));
@@ -150,7 +161,7 @@ float4 LightsBase(ShapeIn i, out float3 spill, out float kind) {
         haloCol += c * gl * tw;
     }
     if (halo > 0) col = float4(haloCol / max(halo, 1e-3) * 1.2, saturate(halo));
-    if (d < max(1.2, R * 0.1)) { col = float4(0.02, 0.07, 0.03, 1); kind = 1; }
+    if (!tied && d < max(1.2, R * 0.1)) { col = float4(0.02, 0.07, 0.03, 1); kind = 1; }
     if (glass.a > 0) col = glass;
     if (glass.a > 0 && kind == 0) kind = 1;
     return col;
