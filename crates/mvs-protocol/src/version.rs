@@ -25,6 +25,9 @@
 /// `mapWeathers`, `lobby.setMaps`' `weathers` and a match start's `weather`.
 /// 35: a lobby's KO cam and play of the match options (`koCam`, `playOfMatch`) and its match start's `highlights`.
 /// 36: a weather pick's time of day `rave` (`weather::TimePick::Rave`).
+/// Not bumped by a custom game's name (the lobby's optional `name`, the message `lobby.setName`, a listing's optional
+/// `title`): an older core drops the message and an older game ignores the fields, so both still list and read each
+/// other's lobbies.
 pub const PROTOCOL: u32 = 36;
 
 /// The origin of the app's game window (`mvs://game/`): the raw `Origin` header the server lets in by default.

@@ -357,9 +357,14 @@ impl CustomGameBrowser {
             .collect();
         // joinable first, then the more humans, then the name (Unverified: localeCompare as a case-folded compare)
         states.sort_by(|x, y| {
-            y.1.cmp(&x.1)
-                .then(y.0.listing.humans.cmp(&x.0.listing.humans))
-                .then_with(|| x.0.listing.name.to_lowercase().cmp(&y.0.listing.name.to_lowercase()))
+            y.1.cmp(&x.1).then(y.0.listing.humans.cmp(&x.0.listing.humans)).then_with(|| {
+                x.0.listing
+                    .title
+                    .as_ref()
+                    .unwrap_or(&x.0.listing.name)
+                    .to_lowercase()
+                    .cmp(&y.0.listing.title.as_ref().unwrap_or(&y.0.listing.name).to_lowercase())
+            })
         });
         let mut pictures: Vec<String> = Vec::new();
         let mut maps: Vec<&str> = Vec::new();
@@ -465,7 +470,7 @@ impl CustomGameBrowser {
             x.pad = Margin { l: ROW_PAD, t: 0.0, r: ROW_PAD, b: 0.0 };
         });
         set(cx, name_text, |x| {
-            x.text = l.name.clone();
+            x.text = l.title.clone().unwrap_or_else(|| l.name.clone());
             x.font_size = NAME_FONT;
             x.color = CREAM;
         });

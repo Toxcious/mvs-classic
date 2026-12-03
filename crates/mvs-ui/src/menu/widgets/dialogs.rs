@@ -230,6 +230,12 @@ pub enum UsernameAnswer {
 
 /// A name is at most this many characters.
 const NAME_LIMIT: f64 = 20.0;
+/// (the port's own) A custom game's name is at most this many characters.
+#[allow(clippy::cast_precision_loss)] // 24
+const LOBBY_NAME_LIMIT: f64 = mvs_protocol::names::LOBBY_NAME_LIMIT as f64;
+/// A game's name is refused by the same list a player's name is.
+static LOBBY_NAME_REFUSED: std::sync::LazyLock<mvs_protocol::names::Profanity> =
+    std::sync::LazyLock::new(|| mvs_protocol::names::Profanity::new(&mvs_protocol::names::BAD_WORDS));
 /// The longest lobby code the join box takes (an invitation's code of up to 64 characters).
 const CODE_LIMIT: f64 = 64.0;
 
@@ -262,6 +268,10 @@ const U_DISMISS: u32 = 6;
 /// Deviation: shown with the extra data "join" it is the box a lobby's code is pasted in (the PLAY screen's Join
 /// Lobby card): the title is the instructions (the card's own), the input starts empty, a cancel closes it, and GO
 /// hands the code to `code_entered`. The build has no such box (its Join Lobby card is off).
+/// Deviation: shown with the extra data "name:<current name>" it is the box of a custom game's name (the port's own:
+/// the leader's GAME NAME button): the title is the instructions, the input starts with the current name, a cancel
+/// closes it, and GO hands the name to `code_entered` (an empty one clears the name; a name with a word of the
+/// bad-words list keeps the box open with the refusal line).
 /// Deviation: the name service (identity.updateUsername, a request over the network) is not in this crate: GO fires
 /// `on_name_submitted(name)` and the busy look until the owner calls `answered`; the name the input starts with in
 /// "change" and "taken" is the instance's `CurrentName` property, written by the owner.
@@ -273,6 +283,8 @@ pub struct SetUsername {
     context: String,
     change: bool,
     join: bool,
+    /// (the port's own) The box of a custom game's name.
+    named: bool,
     /// The tree's text of UsernameTakenText.
     taken_text: String,
     /// The name asked of the online client (identity.updateUsername), until its answer.
@@ -288,6 +300,7 @@ impl SetUsername {
             context: NULL_GUID.to_string(),
             change: false,
             join: false,
+            named: false,
             taken_text: String::new(),
             asked: None,
         })
@@ -370,6 +383,17 @@ impl SetUsername {
             cx.emit(self, |c| &c.code_entered, &code);
             return;
         }
+        if self.named {
+            let name = mvs_protocol::names::clean_lobby_name(&t);
+            if LOBBY_NAME_REFUSED.refuses(&name) {
+                self.failed(cx, true);
+                return;
+            }
+            let id = self.modal_id.clone();
+            Manager::dismiss_modal(cx, &id);
+            cx.emit(self, |c| &c.code_entered, &name);
+            return;
+        }
         // identity.updateUsername: the name is the text without the spaces around it, at most NAME_LIMIT UTF-16
         // units, and not empty (an empty one is answered 'taken' at once); the host core checks the rest, its answer
         // a later frame's view
@@ -415,9 +439,16 @@ impl Modal for SetUsername {
 
     fn post_show(&mut self, cx: &mut Cx<'_>, instructions: &str, extra_data: &str) {
         self.join = extra_data == "join";
-        self.change = self.join || extra_data == "change";
+        let current = extra_data.strip_prefix("name:");
+        self.named = current.is_some();
+        self.change = self.join || self.named || extra_data == "change";
         let input = Self::input(cx);
-        if self.join {
+        if let Some(current) = current {
+            let t = find(cx, "Title");
+            wd(cx, t).text = instructions.to_string();
+            Self::set_input_limit(cx, LOBBY_NAME_LIMIT);
+            cx.visit::<TextInput, _>(input, |_, cx| TextInput::set_text(cx, current));
+        } else if self.join {
             let t = find(cx, "Title");
             wd(cx, t).text = instructions.to_string();
             Self::set_input_limit(cx, CODE_LIMIT);

@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::chat::js_space;
 use crate::loadout::in_object;
 use crate::lobby_rules::LobbyStyle;
-use crate::names::{BAD_WORDS, NAME_LIMIT, Profanity, name_showable};
+use crate::names::{BAD_WORDS, LOBBY_NAME_LIMIT, NAME_LIMIT, Profanity, name_showable};
 use crate::online::compat_of;
 use crate::setup::int_in;
 
@@ -31,7 +31,9 @@ pub enum ListingState {
     Match,
 }
 
-/// A listing. `name` / `icon` the hosting player's; `compat` / `app` the host's compatibility id and release;
+/// A listing. `title` (the port's own, optional: an older game's listing has none and reads it by ignoring it): the
+/// leader's name of the game, shown in the list where the hosting player's `name` is otherwise.
+/// `name` / `icon` the hosting player's; `compat` / `app` the host's compatibility id and release;
 /// `style` the lobby's style; `maps` its first map names and `map_count` all of them; `players` in it (bots too), of
 /// which `humans`, of `slots`; `time` seconds, `ringouts` to win, `hazards`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +41,8 @@ pub enum ListingState {
 pub struct LobbyListing {
     pub v: u32,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub icon: String,
     pub compat: String,
     pub app: String,
@@ -105,6 +109,21 @@ pub fn listing_of(text: &Value) -> Option<LobbyListing> {
     {
         return None;
     }
+    // (the port's own) a title is read by the rules of a game's name: one that does not hold refuses the listing
+    let title = match o.get("title") {
+        None => None,
+        Some(t) => {
+            let t = t.as_str()?;
+            if t.trim_matches(js_space).is_empty()
+                || units(t) > LOBBY_NAME_LIMIT
+                || !name_showable(t)
+                || NAME_REFUSED.refuses(t)
+            {
+                return None;
+            }
+            Some(t.to_owned())
+        }
+    };
     let app = o.get("app")?.as_str().filter(|a| units(a) <= 32)?;
     let style = int(o.get("style"), 0, u32::from(u8::from(LobbyStyle::FreeForAll)))?;
     let style = LobbyStyle::try_from(u8::try_from(style).ok()?).ok()?;
@@ -125,6 +144,7 @@ pub fn listing_of(text: &Value) -> Option<LobbyListing> {
     Some(LobbyListing {
         v: LISTING_V,
         name: name.to_owned(),
+        title,
         icon,
         compat,
         app: app.to_owned(),
@@ -139,4 +159,61 @@ pub fn listing_of(text: &Value) -> Option<LobbyListing> {
         ringouts,
         hazards,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listing(title: Option<&str>) -> LobbyListing {
+        LobbyListing {
+            v: LISTING_V,
+            name: "Velma".into(),
+            title: title.map(str::to_owned),
+            icon: String::new(),
+            compat: "c1".into(),
+            app: "0.1.19".into(),
+            style: LobbyStyle::Versus,
+            maps: vec!["map_a".into()],
+            map_count: 1,
+            players: 2,
+            humans: 1,
+            slots: 4,
+            state: ListingState::Lobby,
+            time: 420,
+            ringouts: 4,
+            hazards: true,
+        }
+    }
+
+    /// What a 0.1.18 reader takes of a listing: its fields by name, the rest ignored (the reader above, before the
+    /// title).
+    fn old_reader_reads(text: &str) -> bool {
+        let o: Value = serde_json::from_str(text).unwrap();
+        ["v", "name", "icon", "compat", "app", "style", "maps", "mapCount", "slots", "players", "humans", "state"]
+            .iter()
+            .chain(&["time", "ringouts", "hazards"])
+            .all(|k| o.get(k).is_some())
+    }
+
+    #[test]
+    fn a_title_round_trips_and_an_untitled_listing_is_the_old_text() {
+        let titled = listing_text(&listing(Some("Night Brawl")));
+        assert!(titled.contains(r#""title":"Night Brawl""#));
+        assert_eq!(listing_of(&Value::String(titled.clone())), Some(listing(Some("Night Brawl"))));
+        assert!(old_reader_reads(&titled), "an older game still finds every field it reads, and ignores the title");
+        let plain = listing_text(&listing(None));
+        assert!(!plain.contains("title"), "no title: the text an older game wrote");
+        assert_eq!(listing_of(&Value::String(plain)), Some(listing(None)));
+    }
+
+    #[test]
+    fn a_title_that_does_not_hold_refuses_the_listing() {
+        for t in ["", "   ", "abcdefghijklmnopqrstuvwxyz", "a\u{202e}b", "fuck"] {
+            let text = listing_text(&listing(Some(t)));
+            assert_eq!(listing_of(&Value::String(text)), None, "{t:?}");
+        }
+        let numbered = listing_text(&listing(None)).replace("\"name\"", "\"title\":3,\"name\"");
+        assert_eq!(listing_of(&Value::String(numbered)), None);
+    }
 }

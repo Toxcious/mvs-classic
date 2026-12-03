@@ -41,10 +41,23 @@ pub fn name_showable(name: &str) -> bool {
     !UNSHOWN.is_match(name)
 }
 
+/// (the port's own) A custom game's name is at most this many UTF-16 units: the page's title has room for about this
+/// many, and a name is a few words.
+pub const LOBBY_NAME_LIMIT: usize = 24;
+
 /// `cleanName`: a name another player sent, as it is shown: without control and format characters, whitespace runs
 /// as one space, trimmed and cut to [`NAME_LIMIT`]; '' when nothing is left.
 pub fn clean_name(v: &str) -> String {
-    let spaced: String = utf16_head(v, NAME_LIMIT * 8).chars().map(|c| if js_space(c) { ' ' } else { c }).collect();
+    clean_to(v, NAME_LIMIT)
+}
+
+/// (the port's own) A custom game's name as it is shown: [`clean_name`]'s rules, cut to [`LOBBY_NAME_LIMIT`].
+pub fn clean_lobby_name(v: &str) -> String {
+    clean_to(v, LOBBY_NAME_LIMIT)
+}
+
+fn clean_to(v: &str, limit: usize) -> String {
+    let spaced: String = utf16_head(v, limit * 8).chars().map(|c| if js_space(c) { ' ' } else { c }).collect();
     let shown = UNSHOWN.replace_all(&spaced, "");
     let mut one = String::with_capacity(shown.len());
     for c in shown.chars() {
@@ -52,7 +65,7 @@ pub fn clean_name(v: &str) -> String {
             one.push(c);
         }
     }
-    utf16_head(one.trim_matches(' '), NAME_LIMIT).trim_matches(' ').to_string()
+    utf16_head(one.trim_matches(' '), limit).trim_matches(' ').to_string()
 }
 
 /// `WordList`.
@@ -274,5 +287,13 @@ mod tests {
         for ok in ["Player", "push it", "Scunthorpe", "class", "as", "Dickens", "Montenegro"] {
             assert!(!p.refuses(ok), "{ok}");
         }
+    }
+
+    #[test]
+    fn a_game_name_is_cleaned_and_cut_at_its_own_limit() {
+        assert_eq!(clean_lobby_name("  Night   Brawl \u{202e}"), "Night Brawl");
+        assert_eq!(clean_lobby_name(&"x".repeat(40)).len(), LOBBY_NAME_LIMIT);
+        assert_eq!(clean_name(&"x".repeat(40)).len(), NAME_LIMIT);
+        assert_eq!(clean_lobby_name("   "), "");
     }
 }

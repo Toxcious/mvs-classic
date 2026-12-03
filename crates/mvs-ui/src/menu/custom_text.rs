@@ -413,6 +413,9 @@ pub const NO_PLAYERS_ONLINE: &str = "No players are currently online";
 pub const NO_PLAYERS_AVAILABLE: &str = "NO PLAYERS AVAILABLE";
 pub const INVITE_HINT: &str = "Players can only be invited if they are online and not already in a party.";
 pub const ROOM_SETTINGS: &str = "ROOM SETTINGS";
+/// (the port's own) The leader's button for the game's name, and the title of the box it opens.
+pub const GAME_NAME: &str = "GAME NAME";
+pub const GAME_NAME_TITLE: &str = "Name your game";
 /// The custom game browser's buttons.
 pub const ENTER_ROOM_CODE: &str = "ENTER ROOM CODE";
 pub const CREATE_LOBBY: &str = "CREATE LOBBY";

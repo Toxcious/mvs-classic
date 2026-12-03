@@ -53,6 +53,7 @@ pub fn listings(f: &FakeLobbies, compat: &str, tables: &Tables) -> Vec<BrowsedGa
             let listing = LobbyListing {
                 v: LISTING_V,
                 name: format!("Player {}", i + 2),
+                title: (i % 3 == 1).then(|| format!("Night Brawl {}", i + 2)),
                 icon: f.icons.get((i * 5) % f.icons.len().max(1)).cloned().unwrap_or_default(),
                 compat: compat.to_owned(),
                 app: String::new(),

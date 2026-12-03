@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::loadout::NetLoadout;
 use crate::lobby_rules::{LobbyData, LobbyPlayer, LobbyStyle};
-use crate::names::clean_name;
+use crate::names::{clean_lobby_name, clean_name};
 use crate::online::{MatchStartMsg, PlayerCosmetics, PmBegin, PmPick, QueueFoundMsg, QueueMode, QueueParty};
 use crate::profile::{MatchRecord, MatchReportPlayer, ProfileWire, TrackerCounts};
 use crate::setup::MatchSetupWire;
@@ -83,6 +83,10 @@ pub enum ClientMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         weathers: Option<Vec<crate::weather::Weather>>,
     },
+    /// (the port's own) The leader's name of the game ('' clears it): shown as the lobby's title and in the custom
+    /// games list. An older host core does not know the message and drops it.
+    #[serde(rename = "lobby.setName")]
+    LobbySetName { name: String },
     /// One of the lobby's own settings (`lobby_rules::OptionKey`, by its key): the leader's.
     #[serde(rename = "lobby.setOption")]
     LobbySetOption { key: String, value: OptionWire },
@@ -577,6 +581,7 @@ impl ServerMessage {
                 name.iter_mut().for_each(clean);
             }
             ServerMessage::LobbyState { data, who, .. } => {
+                data.name = clean_lobby_name(&data.name);
                 let rows = data.teams.iter_mut().flatten().chain(data.spectators.iter_mut()).chain(who.iter_mut());
                 rows.for_each(|p| clean(&mut p.username));
             }
@@ -606,6 +611,10 @@ mod tests {
         assert_eq!(
             ClientMessage::LobbySetOption { key: "mutator".into(), value: OptionWire::Number(3) }.text(),
             r#"{"t":"lobby.setOption","key":"mutator","value":3}"#
+        );
+        assert_eq!(
+            ClientMessage::LobbySetName { name: "Brawl".into() }.text(),
+            r#"{"t":"lobby.setName","name":"Brawl"}"#
         );
         assert_eq!(
             ServerMessage::MatchLeft { slot: -1, why: LeftWhy::LoadTimeout, tick: 0 }.text(),

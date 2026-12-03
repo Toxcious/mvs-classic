@@ -792,6 +792,7 @@ impl Core {
         Some(listing_text(&LobbyListing {
             v: LISTING_V,
             name: host.name.clone(),
+            title: (!r.name.is_empty()).then(|| r.name.clone()),
             icon: host.icon.clone(),
             compat: host.compat.clone(),
             app: utf16_slice(&host.app, 32),
@@ -1004,6 +1005,7 @@ impl Core {
             "lobby.setAllowHazards" => self.on_lobby_set_hazards(k, m),
             "lobby.setMaps" => self.on_lobby_set_maps(k, m),
             "lobby.setOption" => self.on_lobby_set_option(k, m),
+            "lobby.setName" => self.on_lobby_set_name(k, m),
             "lobby.addBot" => self.on_lobby_add_bot(k, m),
             "lobby.updateSettingsForBot" => self.on_lobby_update_bot(k, m),
             "lobby.kickPlayer" => self.on_lobby_kick(k, m),
@@ -1036,7 +1038,7 @@ impl Core {
 }
 
 /// The message types the core answers (the handlers).
-const HANDLERS: [&str; 40] = [
+const HANDLERS: [&str; 41] = [
     "hello",
     "ping",
     "profile.icon",
@@ -1051,6 +1053,7 @@ const HANDLERS: [&str; 40] = [
     "lobby.setAllowHazards",
     "lobby.setMaps",
     "lobby.setOption",
+    "lobby.setName",
     "lobby.addBot",
     "lobby.updateSettingsForBot",
     "lobby.kickPlayer",

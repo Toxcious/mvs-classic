@@ -15,6 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::names::{Profanity, clean_lobby_name};
 use crate::setup::{FREE_FOR_ALL, ONE_VS_ONE, TWO_VS_TWO, TeamStyle, WheelWire};
 use crate::weather::Weather;
 
@@ -506,6 +507,9 @@ pub struct LobbyRules {
     /// `enabled_maps`.
     pub map_weathers: Vec<Weather>,
     pub leader_id: String,
+    /// (the port's own) The leader's name of the game, shown as the lobby's title and in the custom games list;
+    /// '' (none): the lobby shows what it does without one. Set through `set_name`.
+    pub name: String,
     pub teams: [Vec<LobbyPlayer>; 2],
     /// The lobby's spectators (the build's TeamIndex 4; the port's `SPECTATOR_TEAM`), humans only, at most
     /// [`MAX_SPECTATORS`].
@@ -529,6 +533,7 @@ impl Default for LobbyRules {
             enabled_maps: vec!["map_m011_largenoplat".to_string()],
             map_weathers: vec![Weather::DEFAULT],
             leader_id: String::new(),
+            name: String::new(),
             teams: [Vec::new(), Vec::new()],
             spectators: Vec::new(),
             ready: Vec::new(),
@@ -552,6 +557,9 @@ pub struct LobbyData {
     #[serde(default, skip_serializing_if = "all_default")]
     pub map_weathers: Vec<Weather>,
     pub leader_id: String,
+    /// (the port's own) The game's name; absent (none, or an older core's lobby): ''.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub teams: Vec<Vec<LobbyPlayer>>,
     /// The spectators, in the order they came (none: absent).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -579,6 +587,7 @@ impl LobbyRules {
             enabled_maps: self.enabled_maps.clone(),
             map_weathers: self.map_weathers.clone(),
             leader_id: self.leader_id.clone(),
+            name: self.name.clone(),
             teams: self.teams.to_vec(),
             spectators: self.spectators.clone(),
             ready: self.ready.clone(),
@@ -596,11 +605,21 @@ impl LobbyRules {
         self.map_weathers = d.map_weathers.clone();
         self.map_weathers.resize(self.enabled_maps.len(), Weather::DEFAULT);
         self.leader_id = d.leader_id.clone();
+        self.name = d.name.clone();
         let mut teams = d.teams.iter().cloned();
         self.teams = [teams.next().unwrap_or_default(), teams.next().unwrap_or_default()];
         self.spectators = d.spectators.clone();
         self.ready = d.ready.clone();
         self.options = d.options;
+    }
+
+    /// (the port's own) The game's name as asked: cleaned as a name is ([`clean_lobby_name`]); '' clears it. A name
+    /// the bad-words list refuses is not taken: the host core says so by leaving the lobby as it was.
+    pub fn set_name(&mut self, name: &str, refused: &Profanity) {
+        let n = clean_lobby_name(name);
+        if !refused.refuses(&n) {
+            self.name = n;
+        }
     }
 
     /// Both teams' players in order.
@@ -1008,6 +1027,24 @@ impl LobbyRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_name_travels_only_when_set_and_is_refused_by_the_word_list() {
+        use crate::names::{BAD_WORDS, Profanity};
+        let list = Profanity::new(&BAD_WORDS);
+        let mut r = LobbyRules::new();
+        assert!(!serde_json::to_string(&r.data()).unwrap().contains("\"name\""), "unset: the older lobby's text");
+        r.set_name("  Night Brawl ", &list);
+        let text = serde_json::to_string(&r.data()).unwrap();
+        assert!(text.contains(r#""name":"Night Brawl""#));
+        let mut other = LobbyRules::new();
+        other.load(&serde_json::from_str(&text).unwrap());
+        assert_eq!(other.name, "Night Brawl");
+        r.set_name("fuck you", &list);
+        assert_eq!(r.name, "Night Brawl", "a refused name leaves the name as it was");
+        r.set_name("  ", &list);
+        assert_eq!(r.name, "", "an empty name clears it");
+    }
     use crate::weather::{SkyPick, TimePick};
 
     /// A pick of a sky alone, of a time alone.

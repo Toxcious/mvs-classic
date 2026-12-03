@@ -577,6 +577,10 @@ impl NetLobby {
     pub fn set_maps_with(&mut self, maps: &[String], weathers: &[mvs_protocol::weather::Weather]) {
         self.send(ClientMessage::LobbySetMaps { maps: maps.to_vec(), weathers: Some(weathers.to_vec()) });
     }
+    /// (the port's own) The leader's name of the game ('' clears it).
+    pub fn set_name(&mut self, name: &str) {
+        self.send(ClientMessage::LobbySetName { name: name.to_owned() });
+    }
     pub fn set_option(&mut self, key: OptionKey, value: OptionValue) {
         let key = match key {
             OptionKey::Public => "public",

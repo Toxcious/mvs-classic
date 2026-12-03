@@ -292,6 +292,7 @@ fn browser_lists_the_answer() {
     let listing = |name: &str, humans: u32, state: ListingState| LobbyListing {
         v: LISTING_V,
         name: name.into(),
+        title: None,
         icon: String::new(),
         compat: "c1".into(),
         app: "1.0".into(),

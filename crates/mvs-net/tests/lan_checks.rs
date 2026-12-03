@@ -21,6 +21,7 @@ fn info() -> String {
     listing_text(&LobbyListing {
         v: LISTING_V,
         name: "Velma".to_owned(),
+        title: None,
         icon: String::new(),
         compat: "compat1".to_owned(),
         app: "test".to_owned(),

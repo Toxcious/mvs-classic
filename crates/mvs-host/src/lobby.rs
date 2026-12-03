@@ -535,6 +535,17 @@ impl Core {
         self.lobby_state("enabledMaps", None, None);
     }
 
+    /// (the port's own) SetName { name }: the leader's name of the game, cleaned and kept unless it holds a word of the
+    /// bad-words list (then the lobby stays as it was, and the asker alone is answered).
+    pub(crate) fn on_lobby_set_name(&mut self, k: ConnKey, m: &Map<String, Value>) {
+        if !self.leader_of(k) {
+            return;
+        }
+        let name = text(m.get("name"), 256);
+        let refused = self.name_refused.clone();
+        self.lobby_change(k, "name", |r| r.set_name(&name, &refused));
+    }
+
     /// (the port's own) SetOption { key, value }: one of the lobby's settings, as its row allows.
     pub(crate) fn on_lobby_set_option(&mut self, k: ConnKey, m: &Map<String, Value>) {
         let leader = self.leader_of(k);

@@ -29,6 +29,7 @@ use super::controls::interactor::{self, batch_set_context, batch_set_scroll_box}
 use super::controls::tooltip::{TooltipTarget, tooltip_params};
 use super::controls::{bind, find, focus_frame, slot_z_order, wd};
 use super::custom_settings::{CustomGameSettings, LobbyView, SettingsPage, experimental_page, room_page, wheel_page};
+use super::dialogs::SetUsername;
 use super::home::Homescreen;
 use super::lobby_chat::{self, ChatAction, LobbyChat};
 use super::lobby_spectator::{LobbySpectator, MIN_SLOTS, SLOT_PADDING};
@@ -989,6 +990,9 @@ const G_SPEC_INVITE: u32 = 21;
 const G_SPEC_KICK: u32 = 22;
 const G_SPEC_PROMOTE: u32 = 23;
 const G_MAPS_CANCELED: u32 = 24;
+/// (the port's own) The GAME NAME button, and the name box's answer.
+const G_GAME_NAME: u32 = 25;
+const G_NAME_ENTERED: u32 = 26;
 /// The Game target's keys of the two switch buttons' labels (spec 55 section 5).
 const KEY_JOIN_SPECTATORS: &str = "84F484F74EE15D116732858CAC064148";
 const KEY_JOIN_PLAYERS: &str = "1EA53EC9462B23A7BF042AAFCEA8B711";
@@ -1016,6 +1020,10 @@ const R_SHOW_CODE: u32 = 4;
 // the code button: CODE_TEXT is the port's own (asked for by the user)
 const CODE_ICON: &str = "ui_icons_hyperlink";
 const SETTINGS_ICON: &str = "ui_icons_settings";
+const NAME_ICON: &str = "ui_icons_edit";
+const NAME_MODAL: &str = "lobbyName";
+/// (the port's own) A game's name of up to this many characters shows at the title's own size; a longer one shrinks.
+const TITLE_FULL: usize = 15;
 const CODE_BUTTON_H: f64 = 72.0;
 /// (the port's own) The room code button's icon (the port's own pictures, the build having no eye): the eye struck
 /// through while the code is masked, open while shown.
@@ -1054,6 +1062,15 @@ pub struct CustomGame {
     /// (the port's own) The code is shown, not masked: off each time the lobby opens.
     code_shown: bool,
     settings_button: Option<WidgetId>,
+    /// (the port's own) The leader's GAME NAME button, left of the settings button.
+    name_button: Option<WidgetId>,
+    /// (the port's own) The title the header shows now (the game's name, or the page's own title), and the page's
+    /// own title.
+    title_shown: Option<String>,
+    page_title: String,
+    page_title_size: f64,
+    /// (the port's own) The GAME NAME button as last shown.
+    name_shown: Option<bool>,
     /// (the port's own) The connection line left of the room code's buttons.
     link_line: Option<LinkLine>,
     /// (the port's own) The lobby is local as the controls last showed it (None: not shown yet).
@@ -1092,6 +1109,11 @@ impl CustomGame {
             code_view: None,
             code_shown: false,
             settings_button: None,
+            name_button: None,
+            title_shown: None,
+            page_title: String::new(),
+            page_title_size: 0.0,
+            name_shown: None,
             link_line: None,
             local_shown: None,
             chat: None,
@@ -1310,6 +1332,57 @@ impl CustomGame {
             TOP_GAP,
             G_ROOM_SETTINGS,
         ));
+    }
+
+    /// (the port's own) The leader's GAME NAME button: a button of the top row left of the settings button, shown
+    /// to the leader of an online lobby.
+    fn add_name_button(&mut self, cx: &mut Cx<'_>) {
+        self.name_button =
+            Some(self.top_button(cx, "LobbyNameButton", custom_text::GAME_NAME, NAME_ICON, 2, TOP_GAP, G_GAME_NAME));
+    }
+
+    /// (the port's own) The header's title is the game's name while it has one (every member sees it), else the page's
+    /// own title; the GAME NAME button is the leader's alone.
+    fn show_title(&mut self, cx: &mut Cx<'_>) {
+        // (the header is touched only when the game's name changes: `title_shown` is the name last drawn)
+        if self.title_shown.as_deref() != Some(self.lobby().rules().name.as_str()) {
+            let name = self.lobby().rules().name.clone();
+            let header = find(cx, "WBP_MenuHeader");
+            let pt = cx.view.tree().find_in(header, "txt_PageTitle");
+            if self.title_shown.is_none() {
+                self.page_title = wd(cx, pt).text.clone();
+                self.page_title_size = wd(cx, pt).font_size;
+            }
+            // (a long name shrinks so that the widest letters end before the top buttons)
+            let units = name.encode_utf16().count();
+            let shrink = if units > TITLE_FULL { TITLE_FULL as f64 / units as f64 } else { 1.0 };
+            let t = wd(cx, pt);
+            t.font_size = (self.page_title_size * shrink).floor();
+            t.text = if name.is_empty() { self.page_title.clone() } else { name.clone() };
+            self.title_shown = Some(name);
+        }
+        if let Some(b) = self.name_button {
+            let has_code = self.lobby().net().is_some_and(|n| !n.code().is_empty());
+            let on = self.lobby().am_i_leader() && has_code && !self.local();
+            if self.name_shown != Some(on) {
+                self.name_shown = Some(on);
+                wd(cx, b).vis = if on { Vis::Visible } else { Vis::Collapsed };
+                let i = cx.view.tree().find_in(b, "UI_Interactor");
+                interactor::set_interactable(cx, i, on);
+            }
+        }
+    }
+
+    /// (the port's own) The box of the game's name, over the lobby.
+    fn show_name_box(&mut self, cx: &mut Cx<'_>) {
+        if !self.lobby().am_i_leader() {
+            return;
+        }
+        let current = format!("name:{}", self.lobby().rules().name);
+        let title = custom_text::GAME_NAME_TITLE;
+        let Some(b) = Manager::show_modal(cx, "UI_SetUsername", NAME_MODAL, title, &current) else { return };
+        let me = cx.w;
+        cx.visit::<SetUsername, _>(b, |b, _| b.code_entered.add(Handler { owner: me, id: G_NAME_ENTERED }));
     }
 
     /// (the port's own) The connection line under the page's title: one row of runs (the state, what the lobby is
@@ -1971,7 +2044,7 @@ impl CustomGame {
                 list.extend(v);
             }
         }
-        for b in [self.code_button, self.code_view, self.settings_button].into_iter().flatten() {
+        for b in [self.code_button, self.code_view, self.settings_button, self.name_button].into_iter().flatten() {
             list.push(cx.view.tree().find_in(b, "UI_Interactor"));
         }
         if let Some(c) = &self.chat {
@@ -2650,6 +2723,7 @@ impl Modal for CustomGame {
         self.add_code_button(cx);
         self.add_code_view(cx);
         self.add_settings_button(cx);
+        self.add_name_button(cx);
         self.add_link_line(cx);
         self.show_link(cx);
         if self.lobby().online() {
@@ -2791,6 +2865,7 @@ impl Controller for CustomGame {
         }
         self.fade_back_in(cx);
         self.show_link(cx);
+        self.show_title(cx);
         if let Some(mut c) = self.chat.take() {
             c.tick(cx, dt);
             self.chat = Some(c);
@@ -2806,6 +2881,7 @@ impl Controller for CustomGame {
         Manager::dismiss_modal(cx, SETTINGS_MODAL);
         Manager::dismiss_modal(cx, EXPERIMENTAL_MODAL);
         Manager::dismiss_modal(cx, WHEEL_MODAL);
+        Manager::dismiss_modal(cx, NAME_MODAL);
         let me = cx.w;
         cx.view.manager.on_key_input.remove(Handler { owner: me, id: G_KEY });
         if let Some(c) = self.chat.take() {
@@ -2913,6 +2989,14 @@ impl Controller for CustomGame {
                 cx.view.delay(0.0, Handler { owner: cx.w, id: R_SHOW_CODE });
             }
             G_ROOM_SETTINGS if !self.local() => self.show_settings(cx, SETTINGS_MODAL, room_page()),
+            G_GAME_NAME if !self.local() => self.show_name_box(cx),
+            G_NAME_ENTERED => {
+                if let Some(name) = arg.downcast_ref::<String>()
+                    && let Some(l) = self.lobby.as_mut()
+                {
+                    l.set_name(name);
+                }
+            }
             G_INVITED => {
                 if let Some(players) = arg.downcast_ref::<Vec<super::social::SocialPlayerData>>() {
                     let spectator = self.invite_spectator;
@@ -2957,8 +3041,10 @@ impl Controller for CustomGame {
             }
             G_START => self.start_clicked(cx),
             G_OPTION => {
-                if let Some((key, value)) = arg.downcast_ref::<super::custom_settings::OptionRequest>() {
-                    self.lobby_mut().set_option(*key, *value);
+                if let Some((key, value)) = arg.downcast_ref::<super::custom_settings::OptionRequest>()
+                    && let Some(l) = self.lobby.as_mut()
+                {
+                    l.set_option(*key, *value);
                 }
             }
             id if id >= G_TEAM => {

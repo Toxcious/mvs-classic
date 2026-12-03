@@ -184,6 +184,12 @@ impl Lobby {
             Lobby::Net(l) => l.set_maps_with(maps, weathers),
         }
     }
+    /// (the port's own) The leader's name of the game; a local lobby has none.
+    pub fn set_name(&mut self, name: &str) {
+        if let Lobby::Net(l) = self {
+            l.set_name(name);
+        }
+    }
     pub fn set_option(&mut self, key: OptionKey, value: OptionValue) {
         match self {
             Lobby::Local(l) => l.set_option(key, value),
