@@ -402,7 +402,8 @@ pub fn view_sampler(name: &str) -> SamplerKey {
 
 /// The opaque base pass's draw state: depth written and tested GREATER_EQUAL (reversed Z), the stencil written as
 /// SetDepthStencilStateForBasePass (14193d4a0) has it: write mask 0xf0, the receive-decals bit in bit 7 and the
-/// lighting channels in bits 4-6 (lighting::channel_stencil); bit 0, the decal pass's sandbox bit, stays 0.
+/// lighting channels in bits 4-6 (lighting::channel_stencil); bit 0, the decal pass's sandbox bit, stays 0. The port's
+/// own draw::FIGHTER_BIT is written too (0 but for a fighter's items).
 // Unverified: no depth prepass (the base pass writes depth; r.EarlyZPass is not read from the exe).
 pub fn base_depth() -> DepthKey {
     let replace = StencilFace {
@@ -414,8 +415,25 @@ pub fn base_depth() -> DepthKey {
     DepthKey {
         depth_write: true,
         depth_func: D3D11_COMPARISON_GREATER_EQUAL.0 as u8,
-        stencil: Some(StencilKey { front: replace, back: replace, read_mask: 0xff, write_mask: 0xf0 }),
+        stencil: Some(StencilKey {
+            front: replace,
+            back: replace,
+            read_mask: 0xff,
+            write_mask: 0xf0 | crate::draw::FIGHTER_BIT,
+        }),
     }
+}
+
+/// (the port's own) base_depth for an item drawn under the fighters (draw::Layer::UnderFighters): its pixels only
+/// where no fighter's are (draw::FIGHTER_BIT clear, the reference's bit clear).
+pub fn under_fighters_depth() -> DepthKey {
+    let mut d = base_depth();
+    if let Some(s) = &mut d.stencil {
+        s.front.func = D3D11_COMPARISON_EQUAL.0 as u8;
+        s.back.func = D3D11_COMPARISON_EQUAL.0 as u8;
+        s.read_mask = crate::draw::FIGHTER_BIT;
+    }
+    d
 }
 
 /// The custom depth pass's draw state (the exe's custom depth state 144f8ceb8 / 144f99d30): depth written and tested

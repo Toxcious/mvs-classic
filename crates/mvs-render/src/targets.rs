@@ -1,10 +1,36 @@
 //! The scene targets of the deferred path: SceneColor, the G-buffer, the depth-stencil (reversed Z), custom depth,
 //! separate translucency, and the camera's priority captures.
 
+use mvs_d3d::Direct3D11::*;
 use mvs_d3d::Dxgi::Common::*;
 
-use crate::Result;
-use crate::gpu::{Gpu, TexDesc, TexKind, TexViews, Texture};
+use crate::gpu::{Gpu, TexDesc, TexKind, TexViews, Texture, dx};
+use crate::{Error, Result};
+
+/// A read-only depth-stencil view of the scene depth `depth`: bound while its depth is read as a texture, for a
+/// stencil test.
+pub fn read_only_depth_view(gpu: &Gpu, depth: &Texture) -> Result<ID3D11DepthStencilView> {
+    let format = match depth.desc.format {
+        DXGI_FORMAT_R32G8X24_TYPELESS => DXGI_FORMAT_D32_FLOAT_S8X24_UINT,
+        DXGI_FORMAT_R24G8_TYPELESS => DXGI_FORMAT_D24_UNORM_S8_UINT,
+        f => {
+            return Err(Error::Format {
+                what: "depth view".into(),
+                why: format!("depth format {} has no stencil", f.0),
+            });
+        }
+    };
+    let d = D3D11_DEPTH_STENCIL_VIEW_DESC {
+        Format: format,
+        ViewDimension: D3D11_DSV_DIMENSION_TEXTURE2D,
+        Flags: (D3D11_DSV_READ_ONLY_DEPTH.0 | D3D11_DSV_READ_ONLY_STENCIL.0) as u32,
+        Anonymous: D3D11_DEPTH_STENCIL_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_DSV { MipSlice: 0 } },
+    };
+    let mut v = None;
+    // SAFETY: a view description of this device's depth resource.
+    unsafe { gpu.dev.CreateDepthStencilView(&depth.res, Some(&d), Some(&mut v)).map_err(dx("read-only DSV"))? };
+    Ok(v.expect("CreateDepthStencilView"))
+}
 
 /// A priority capture's size (PFGCamera's SceneCaptureComponent2D_Priority1..3 render targets).
 pub const PRIORITY_CAPTURE_SIZE: [u32; 2] = [1024, 578];

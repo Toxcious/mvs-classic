@@ -476,6 +476,7 @@ impl Landscape {
                     sort_key: 0.0,
                     after_meshes: false,
                     instances: 1,
+                    layer: Default::default(),
                 });
             }
         }

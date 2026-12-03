@@ -36,6 +36,7 @@ impl Renderer {
                     let added = first as u32..self.list.opaque.len() as u32;
                     self.list.captures.extend(added.map(|i| (s, i)));
                 }
+                self.in_front_from(first);
             }
         }
         // (the port's own Ghosts) a local player's hidden fighter: its meshes into custom depth and stencil alone, so
@@ -50,9 +51,18 @@ impl Renderer {
         }
         for (a, ap) in f.actors.iter().enumerate() {
             for (k, p) in ap.meshes.iter().enumerate() {
+                let first = self.list.opaque.len();
                 self.add_pose(Owner::Actor(a as u32, k as u32), p, None, CHANNEL_0, !p.no_decals, None)?;
+                self.in_front_from(first);
             }
         }
         Ok(())
+    }
+
+    /// (the port's own) The opaque items from `first` on stand in front of the decorations' presents (draw::Layer).
+    fn in_front_from(&mut self, first: usize) {
+        for it in &mut self.list.opaque[first..] {
+            it.layer = crate::draw::Layer::Fighter;
+        }
     }
 }

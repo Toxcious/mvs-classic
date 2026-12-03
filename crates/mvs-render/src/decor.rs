@@ -217,7 +217,9 @@ impl Decor {
         self.statics = statics;
         self.found = false;
         if !self.pieces.is_empty() && self.look.is_none() {
-            self.look = Some(Look::build(gpu, assets, look_file(), Some(("decor.hlsl", SHADER)), Path::new("decor"))?);
+            let mut look = Look::build(gpu, assets, look_file(), Some(("decor.hlsl", SHADER)), Path::new("decor"))?;
+            look.under_fighters = true;
+            self.look = Some(look);
         }
         Ok(())
     }

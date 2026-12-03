@@ -88,6 +88,19 @@ pub struct LightmapRef {
     pub textures: Arc<LightmapTextures>,
 }
 
+/// (the port's own) Where an opaque item stands against the fighters in the base pass: a fighter's marks its pixels
+/// in the stencil's FIGHTER_BIT; a decoration's draws only where no fighter's did, so a fighter is never behind one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Layer {
+    #[default]
+    Scene,
+    Fighter,
+    UnderFighters,
+}
+
+/// The scene stencil's bit a fighter's base pass pixels hold (Layer::Fighter); no pass of the build uses bit 1.
+pub const FIGHTER_BIT: u8 = 0x02;
+
 #[derive(Clone, Debug)]
 pub struct DrawItem {
     /// None: the vertex factory's own geometry (sprite quads, beam and trail strips).
@@ -114,6 +127,8 @@ pub struct DrawItem {
     pub after_meshes: bool,
     /// The draw's instance count: 1, an instanced static mesh's instances.
     pub instances: u32,
+    /// The base pass's stand against the fighters.
+    pub layer: Layer,
 }
 
 /// The frame's items by where they draw.
@@ -164,6 +179,7 @@ pub fn execute(
     let lightmap_sampler =
         gpu.state(StateKey::Sampler(SamplerKey::of(D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT, D3D11_TEXTURE_ADDRESS_WRAP)));
     let mut last_primitive = u32::MAX;
+    let under_fighters = gpu.state(StateKey::Depth(crate::material::under_fighters_depth()));
     for item in items.iter().filter(|i| i.passes.has(pass)) {
         let slice = item.mesh.as_ref().unwrap_or_else(|| panic!("a {:?} item with no mesh", item.vf));
         let lod = &slice.mesh.lods[slice.lod as usize];
@@ -176,11 +192,18 @@ pub fn execute(
         let inst = &*inst;
         let bp = inst.bound(item.vf, pass, item.policy).expect("bound above");
         gpu.set_shaders(bp.vs, bp.ps);
-        let stencil = match pass {
-            PassKind::CustomDepth => item.custom_stencil,
-            _ => (item.lighting_channels & 0x80) | crate::lighting::channel_stencil(item.lighting_channels & 7),
+        let (stencil, depth) = match pass {
+            PassKind::CustomDepth => (item.custom_stencil, bp.depth),
+            _ => {
+                let s = (item.lighting_channels & 0x80) | crate::lighting::channel_stencil(item.lighting_channels & 7);
+                match (pass, item.layer) {
+                    (PassKind::Base, Layer::Fighter) => (s | FIGHTER_BIT, bp.depth),
+                    (PassKind::Base, Layer::UnderFighters) => (s, under_fighters),
+                    _ => (s, bp.depth),
+                }
+            }
         };
-        gpu.set_states(bp.blend, if item.mirrored { bp.raster_mirrored } else { bp.raster }, bp.depth, stencil as u32);
+        gpu.set_states(bp.blend, if item.mirrored { bp.raster_mirrored } else { bp.raster }, depth, stencil as u32);
         set_streams(gpu, scene, item, slice, bp.vs)?;
         let b = &lod.buffers;
         let index_format =

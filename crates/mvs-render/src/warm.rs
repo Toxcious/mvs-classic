@@ -365,6 +365,7 @@ fn warm_mesh(
                         sort_key: 0.0,
                         after_meshes: false,
                         instances: 1,
+                        layer: Default::default(),
                     };
                     set_streams(gpu, buffers, &item, item.mesh.as_ref().expect("set above"), vs)?;
                 }

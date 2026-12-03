@@ -1016,6 +1016,7 @@ impl Renderer {
                 sort_key: 0.0,
                 after_meshes: false,
                 instances: instance_count,
+                layer: Default::default(),
             };
             if custom_depth {
                 self.list.custom_depth.push(item.clone());
@@ -1060,6 +1061,43 @@ impl Renderer {
 
     /// The frame's component meshes' draw items (after the fighters'): a slot taken by a new mesh makes its material
     /// instance anew; an own geometry goes to the slot's dynamic buffers (made again when it outgrows them).
+    /// The static `i` of the stage's statics, as its scenery left it.
+    fn add_static(&mut self, i: usize, s: &StaticMesh) -> Result<()> {
+        // (a hidden one: none of its sections shown)
+        if !s.pose.shown.is_empty() && !s.pose.shown.contains(&true) {
+            return Ok(());
+        }
+        let instances = s.instances.as_ref();
+        let owner = Owner::Static(i as u32);
+        let from = self.list.translucent.len();
+        self.add_pose(owner, &s.pose, s.lightmap.as_ref(), s.channels, s.receives_decals, instances)?;
+        // Its translucent sections take its TranslucencySortPriority (above 0 they draw after the particles, as the
+        // blast border's frame; no scenery instance of the build has one).
+        for it in &mut self.list.translucent[from..] {
+            it.sort_key = s.sort;
+        }
+        Ok(())
+    }
+
+    /// (the port's own) The decorations' presents, after the fighters' items, drawn only where no fighter is
+    /// (draw::Layer::UnderFighters): a fighter standing behind a pile still shows in front of it.
+    fn add_statics_under_fighters(&mut self) -> Result<()> {
+        let statics = std::mem::take(&mut self.statics);
+        let range = self.decor.statics.clone();
+        let r = (|| {
+            for i in range.clone().filter(|&i| i < statics.len()) {
+                let first = self.list.opaque.len();
+                self.add_static(i, &statics[i])?;
+                for it in &mut self.list.opaque[first..] {
+                    it.layer = crate::draw::Layer::UnderFighters;
+                }
+            }
+            Ok::<(), Error>(())
+        })();
+        self.statics = statics;
+        r
+    }
+
     fn add_components(&mut self) -> Result<()> {
         let components = std::mem::take(&mut self.components);
         let mut p = std::mem::take(&mut self.component_pose);
@@ -1225,21 +1263,11 @@ impl Renderer {
         if let Some(s) = &self.scenery {
             s.apply(&mut statics);
         }
+        // (the decorations' presents after the fighters: add_statics_under_fighters)
+        let presents = self.decor.statics.clone();
         let r = (|| {
-            for (i, s) in statics.iter().enumerate() {
-                // (a hidden one: none of its sections shown)
-                if !s.pose.shown.is_empty() && !s.pose.shown.contains(&true) {
-                    continue;
-                }
-                let instances = s.instances.as_ref();
-                let owner = Owner::Static(i as u32);
-                let from = self.list.translucent.len();
-                self.add_pose(owner, &s.pose, s.lightmap.as_ref(), s.channels, s.receives_decals, instances)?;
-                // Its translucent sections take its TranslucencySortPriority (above 0 they draw after the
-                // particles, as the blast border's frame; no scenery instance of the build has one).
-                for it in &mut self.list.translucent[from..] {
-                    it.sort_key = s.sort;
-                }
+            for (i, s) in statics.iter().enumerate().filter(|(i, _)| !presents.contains(i)) {
+                self.add_static(i, s)?;
             }
             Ok::<(), Error>(())
         })();
@@ -1265,6 +1293,7 @@ impl Renderer {
         }
         self.add_fighters(f)?;
         self.add_components()?;
+        self.add_statics_under_fighters()?;
         let poses = std::mem::take(&mut self.custom_depth_only);
         let r = (|| {
             for (i, p) in poses.iter().enumerate() {
