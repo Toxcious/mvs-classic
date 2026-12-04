@@ -1,5 +1,5 @@
 # The default set of a plain sim-trace run: each match runs a region of the sim no other kept match runs
-# (tools/check/sim-coverage.js, 269211 regions over 162 matches, at commit 0683a85babfd8581ccca623a17719fcb544def66).
+# (tools/check/sim-coverage.js, 270720 regions over 162 matches, at commit bf79f22ab3db35708e831b24d7ba5973f0512c91).
 arya-arya
 arya-combat
 batman-batman
@@ -9,13 +9,14 @@ big-ffa8
 blackadam-blackadam
 blackadam-combat
 blackadam-shaggy
+bot-batman
 bot-expert
 bot-ffa-a
 bot-ffa-b
 bot-ffa-c
+bot-finn
 bot-garnet
-bot-gizmo
-bot-lab-3
+bot-jake
 bot-lab-7
 bot-lab-8
 bot-marvin
@@ -25,6 +26,7 @@ bot-tomandjerry
 bot-velma
 bugs-bugs
 bugs-combat
+bugs-shaggy
 creature-combat
 creature-creature
 creature-shaggy
@@ -40,17 +42,18 @@ gauntlet-bot
 gauntlet-late
 gizmo-combat
 gizmo-gizmo
-gizmo-shaggy
 harley-combat
 harley-harley
 harley-shaggy
 irongiant-combat
 irongiant-irongiant
+irongiant-shaggy
 jake-combat
 jake-jake
 layout-rise
 lebron-combat
 lebron-lebron
+lebron-shaggy
 m4-flow
 m5-combat
 m6-timeout
@@ -63,6 +66,7 @@ morty-shaggy
 mut-chargefreeze
 mut-greyhealth
 mut-instantkill
+mut-mini
 mut-shrink
 mut-silly
 rick-combat
@@ -75,8 +79,8 @@ skin-props-irongiant
 skin-props-taz
 skin-reindog
 skin-rick-seal
+skin-witch
 stage-batcave
-stage-classic3
 stage-m008
 stage-m009
 stage-m010
@@ -89,12 +93,10 @@ steven-combat
 steven-melon-combat
 steven-shaggy
 steven-steven
-stripe-combat
 stripe-shaggy
 stripe-stripe
 superman-combat
 superman-shaggy
-taz-combat
 taz-taz
 tomandjerry-combat
 tomandjerry-tomandjerry
@@ -112,11 +114,11 @@ tut-intro
 tut-kbi
 tut-walls
 velma-police
-velma-police-combat
 velma-shaggy
 velma-velma
 waves-100
 waves-endless
 wheel-combat
 wonderwoman-combat
+wonderwoman-shaggy
 wonderwoman-wonderwoman
