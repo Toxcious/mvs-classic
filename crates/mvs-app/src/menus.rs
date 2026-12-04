@@ -306,6 +306,9 @@ pub fn menu_view(shell: &mut Shell) -> Result<MenuView> {
     let ui = shell.ui.as_ref().ok_or_else(|| Error::Match(NO_UI.into()))?;
     let mut view = MenuView::new(ui.menu.clone(), ui.text.clone(), shell.swap.size);
     view.session = std::mem::take(&mut shell.session);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    #[allow(clippy::cast_possible_truncation)] // (the clock's low bits)
+    view.manager.reseed(nanos as u64);
     give_parts(&mut view, ui);
     Ok(view)
 }

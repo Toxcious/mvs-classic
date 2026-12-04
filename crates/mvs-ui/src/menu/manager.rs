@@ -552,6 +552,14 @@ impl Manager {
         new_guid(&mut || self.random())
     }
 
+    /// Starts the random source over from `seed` mixed into the fixed start (a zero state never moves, so it is
+    /// kept from that). The program seeds each menu view from the clock: one fixed start gave every view the same
+    /// draws (the first random map, fighter and look after each match).
+    pub fn reseed(&mut self, seed: u64) {
+        let s = 0x9e37_79b9_7f4a_7c15 ^ seed;
+        self.rng = if s == 0 { 0x9e37_79b9_7f4a_7c15 } else { s };
+    }
+
     /// The menus' random source (Math.random: NewGuid, RandomFloat), in [0, 1).
     pub fn random(&mut self) -> f64 {
         let mut rng = self.rng;
