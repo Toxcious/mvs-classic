@@ -290,6 +290,9 @@ pub struct Look {
     /// (the port's own) The shapes draw only where no fighter's base pass pixels are (draw::Layer): a fighter stands
     /// in front of them. The screen passes draw everywhere.
     pub under_fighters: bool,
+    /// Which of the file's shapes read SceneColor's copy (SceneColorTex), by shape; empty: every one does. A draw
+    /// whose shapes read none takes no copy.
+    pub(crate) reads_copy: Vec<bool>,
     /// The scene depth's read-only depth-stencil view (under_fighters), by its resource.
     depth_view: Option<(usize, ID3D11DepthStencilView)>,
 }
@@ -402,6 +405,7 @@ impl Look {
             wrap: sampler(D3D11_TEXTURE_ADDRESS_WRAP),
             clamp: sampler(D3D11_TEXTURE_ADDRESS_CLAMP),
             under_fighters: false,
+            reads_copy: Vec::new(),
             depth_view: None,
             file,
         })
@@ -514,8 +518,9 @@ impl Look {
         let shape_depth = if dsv.is_some() { self.no_fighters } else { self.no_depth };
         gpu.viewport([0, 0, size[0], size[1]]);
         gpu.set_geometry_shader(None);
-        // (the shapes' copy; a screen pass takes its own: none here when the screens draw first or no shape draws)
-        let copy_now = !placed.is_empty() && !(screens_first && screen_count > 0);
+        // (the shapes' copy; a screen pass takes its own: none here when the screens draw first or no shape reads it)
+        let reads = |s: &Placed| self.reads_copy.get(s.shape).copied().unwrap_or(true);
+        let copy_now = placed.iter().any(reads) && !(screens_first && screen_count > 0);
         // SAFETY: SceneColor's copy (made with SceneColor's size and format) is taken before any draw reads it; the
         // targets, views, shaders and buffers are this device's, and the views are unbound after.
         unsafe {

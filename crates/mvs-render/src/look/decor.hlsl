@@ -195,6 +195,8 @@ float4 GarlandBase(ShapeIn i) {
         float B = th * bowSize * (2.1 + 0.9 * Hash(float2(ka, seed + 6.1)));
         if (ka <= 0 && bows < 3.5) ax += B * 0.45;
         if (ka >= n) ax -= B * 0.45;
+        // (a bow reaches 2.04 B from its knot at most, its tails' tips)
+        if (length(float2(s - ax, z - (ztop - th))) > B * 2.1) continue;
         float ht = Hash(float2(ka, seed + 8.7));
         float tilt = (ht < 0.33 ? -0.3 : (ht < 0.66 ? 0 : 0.3)) + (Hash(float2(ka, seed + 9.9)) - 0.5) * 0.16;
         float2 q = Rot(float2(s - ax, z - (ztop - th)), tilt);
@@ -206,7 +208,11 @@ float4 GarlandBase(ShapeIn i) {
     for (int o = -1; o <= 1; o++) {
         float cell = cc + o;
         float h = Hash(float2(cell, seed + 61.0));
+        // (a cell with neither a cone nor berries draws nothing)
+        if (h >= cones * 0.5 + berries) continue;
         float x = (cell + 0.5) * cs;
+        // (a cone reaches 0.7 th across from its cell's middle, a berry 0.79 th)
+        if (abs(s - x) > th * 0.8) continue;
         float k2, b0, b1, zr, sl, n2, sg2;
         Swag(ztop, x, w, span, sagBase, seed, th, k2, b0, b1, zr, sl, n2, sg2);
         if (h < cones * 0.5) {
@@ -228,6 +234,8 @@ float4 GarlandBase(ShapeIn i) {
             }
         }
     }
+    // (past the needles' widest reach, th * 1.27, nothing to draw)
+    if (abs(dn) >= th * 1.28) return 0;
     float f = Fbm(float2(s / 6, dn / 6) + seed * 13, 3);
     float rr = th * (0.72 + 0.55 * f);
     if (abs(dn) < rr) {
@@ -305,19 +313,24 @@ float4 LightsSpill(ShapeIn i) {
 
 float4 Garland(ShapeIn i) {
     float4 c = GarlandBase(i);
-    float ppc = PxPerCm(i);
     float th = Params[0].z;
-    float3 L = SceneLight(i.pos.xy, max(th * ppc * 1.3, 3)) * LitGain();
+    // (the scene's light read only where the garland draws: most of the shape is its shadow or nothing)
+    float3 L = 0;
+    if (c.a > 0) L = SceneLight(i.pos.xy, max(th * PxPerCm(i) * 1.3, 3)) * LitGain();
     if (c.a > 0.5) return float4(c.rgb * L, c.a);
-    // A soft shadow on the wall below and behind it: the garland seen a few cm higher, at four offsets.
+    // A soft shadow on the wall below and behind it: the garland seen a few cm higher, at four offsets; none where
+    // the wall is too far behind to take it.
+    float near = Near(i, th * 3);
     float sh = 0;
-    for (int k = 1; k <= 4; k++) {
-        ShapeIn j = i;
-        j.world.z += th * 0.25 * k;
-        j.uv.x += (k - 2.5) * 1.5 / max(length(AxisU.xyz) * 2, 1);
-        sh += GarlandBase(j).a;
+    if (near > 0) {
+        for (int k = 1; k <= 4; k++) {
+            ShapeIn j = i;
+            j.world.z += th * 0.25 * k;
+            j.uv.x += (k - 2.5) * 1.5 / max(length(AxisU.xyz) * 2, 1);
+            sh += GarlandBase(j).a;
+        }
     }
-    float dark = (Params[3].y > 0 ? Params[3].y : 0.45) * sh / 4 * Near(i, th * 3);
+    float dark = (Params[3].y > 0 ? Params[3].y : 0.45) * sh / 4 * near;
     float4 shade = float4(0.02, 0.02, 0.04, dark);
     if (c.a <= 0) return shade;
     return float4(lerp(shade.rgb, c.rgb * L, c.a), saturate(c.a + dark * (1 - c.a)));

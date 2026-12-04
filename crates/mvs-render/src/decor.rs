@@ -41,20 +41,21 @@ const LAYOUTS: &str = include_str!("decor/layouts.json");
 const PRESENT: &str = "/Game/Panda_Main/Characters/C023A/Skins/Skin02/Mesh/C023A_Props_Present1.C023A_Props_Present1";
 const PRESENT_MATERIAL: &str = "/Game/Panda_Main/Characters/C023A/SubMeshes/M_Gizmo_Presents.M_Gizmo_Presents";
 
-/// The look's entries in its file's order: each one's blend and whether it is drawn over the weather.
-const ENTRIES: [(&str, Blend, bool); 12] = [
-    ("Blob", Blend::Alpha, false),
-    ("BoxShadow", Blend::Alpha, false),
-    ("RecolorBox", Blend::Alpha, false),
-    ("Garland", Blend::Alpha, false),
-    ("Lights", Blend::Alpha, false),
-    ("LightsSpill", Blend::Add, true),
-    ("LightsGlow", Blend::Alpha, true),
-    ("TreeTint", Blend::Alpha, false),
-    ("TreeBase", Blend::Alpha, false),
-    ("TreeBauble", Blend::Alpha, false),
-    ("TreeBulb", Blend::Add, true),
-    ("Star", Blend::Alpha, true),
+/// The look's entries in its file's order: each one's blend, whether it is drawn over the weather and whether it reads
+/// SceneColor (SceneColorTex: SceneLight and the like), which costs a draw a copy of the picture.
+const ENTRIES: [(&str, Blend, bool, bool); 12] = [
+    ("Blob", Blend::Alpha, false, false),
+    ("BoxShadow", Blend::Alpha, false, false),
+    ("RecolorBox", Blend::Alpha, false, true),
+    ("Garland", Blend::Alpha, false, true),
+    ("Lights", Blend::Alpha, false, true),
+    ("LightsSpill", Blend::Add, true, false),
+    ("LightsGlow", Blend::Alpha, true, false),
+    ("TreeTint", Blend::Alpha, false, true),
+    ("TreeBase", Blend::Alpha, false, true),
+    ("TreeBauble", Blend::Alpha, false, true),
+    ("TreeBulb", Blend::Add, true, true),
+    ("Star", Blend::Alpha, true, false),
 ];
 
 /// The shapes that hang on the tree and sway with its pines (`Sway`).
@@ -143,7 +144,7 @@ fn layouts() -> &'static BTreeMap<String, LayoutData> {
 pub(crate) fn look_file() -> LookFile {
     let shapes = ENTRIES
         .iter()
-        .map(|&(entry, blend, _)| Shape {
+        .map(|&(entry, blend, _, _)| Shape {
             entry: entry.to_owned(),
             center: [0.0; 3],
             u: [0.0, 1.0, 0.0],
@@ -317,6 +318,7 @@ impl Decor {
         if !self.pieces.is_empty() && self.look.is_none() {
             let mut look = Look::build(gpu, assets, look_file(), Some(("decor.hlsl", SHADER)), Path::new("decor"))?;
             look.under_fighters = true;
+            look.reads_copy = ENTRIES.iter().map(|e| e.3).collect();
             self.look = Some(look);
         }
         Ok(())
