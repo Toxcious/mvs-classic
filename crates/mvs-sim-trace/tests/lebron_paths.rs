@@ -19,7 +19,8 @@ fn run(lift: bool, n: usize) -> Option<Vec<String>> {
     let mut h = harness::at_baseline(MATCH, FRAME)?;
     let f = h.fighter(0);
     assert_eq!(montage_of(&h, f), "C016_NoBall_Attack_Normal_Forward_Montage");
-    h.w.fighter_mut(f).montages.montage_hit = true;
+    let d = &mut h.w.fighter_mut(f).decay;
+    d.landed_attack_ids.insert(d.attack_count);
     h.w.fighter_mut(f).branching.queued = None;
     if lift {
         // off the floor, above it: Falling from the next CMC on, so the montage's OffGroundStopAnim stops it

@@ -60,6 +60,12 @@ fn equipped(w: &World, f: FighterId, tag: Name) -> bool {
     fighter::has_equipped(w, f, tag)
 }
 
+/// LandedAttackIDs holds the current PlayerAttackCount (CurrentAttackHitCondition Check @277-367).
+fn current_attack_landed(w: &World, f: FighterId) -> bool {
+    let d = &w.fighter(f).decay;
+    d.landed_attack_ids.contains(&d.attack_count)
+}
+
 fn charge_pct(w: &World, f: FighterId) -> crate::Real {
     w.fighter(f).charge.charge_pct
 }
@@ -79,12 +85,14 @@ const PLAIN: &[(&str, CondFn)] = &[
             && fighter::in_air(w, f)
             && crate::real(w.fighter(f).air.air_specials) < control::air_special_max(w, f)
     }),
-    // Check @401 also writes the branch manager's PreviousAttackCancelled (noteAttackCancelled).
+    // Check @277-653: the fighter's LandedAttackIDs holds BPI_GetPlayerAttackCount (the current attack), which a
+    // spawned actor's hit carrying the attack's id fills as the fighter's own hit boxes do. @401 also writes the
+    // branch manager's PreviousAttackCancelled (noteAttackCancelled).
     ("CurrentAttackHitCondition_C", |w, f| {
-        let hit = w.fighter(f).montages.montage_hit;
+        let hit = current_attack_landed(w, f);
         crate::fighter::moves::note_attack_cancelled(w, f, hit)
     }),
-    ("CurrentAttackNotHitCondition_C", |w, f| !w.fighter(f).montages.montage_hit),
+    ("CurrentAttackNotHitCondition_C", |w, f| !current_attack_landed(w, f)),
     ("AllyNotWithinRangeCondition_C", |w, f| crate::fighter::match_side::ally_not_within_range(w, f)),
     // AlliesWithinDashDistance.Check: an ally within the owner's Comp_Pawn_TeleportToAlly
     // DashDistance, inclusive. Not the Not of the condition above (>= 2250 of the last ally, a literal).
