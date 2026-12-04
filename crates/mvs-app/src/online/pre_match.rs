@@ -70,7 +70,8 @@ pub fn read_begin(m: &PmBegin, tables: &Tables) -> Option<PreMatchBegin> {
             })
             .collect(),
         me,
-        rematch: if m.kind == PmKind::Queue { m.rematch.clone() } else { None },
+        // (a queue set's next game, or (the port's own) a lobby set's rematch)
+        rematch: m.rematch.clone(),
         watcher: m.watcher.is_some(),
     })
 }
@@ -134,6 +135,9 @@ pub struct PreMatchStarted {
     pub watcher: Option<u32>,
     /// (the port's own) A lobby match's highlights (match.start's `highlights`): a queue's none.
     pub highlights: mvs_protocol::online::Highlights,
+    /// (the port's own) A lobby match's end holds a rematch vote (match.start's `vote`): never a queue's, whose set
+    /// always has one, nor a spectator's.
+    pub vote: bool,
 }
 
 /// What a screen is handed, in the order it came (`PerkPreview`: the port's own pm.perkPreview).
@@ -239,6 +243,7 @@ impl NetPreMatch {
                     weather: s.weather.unwrap_or_default(),
                     watcher: s.watcher,
                     highlights: s.highlights.unwrap_or_default(),
+                    vote: s.vote && s.watcher.is_none() && self.begin.kind == PmKind::Lobby,
                 };
                 self.started = Some(start.clone());
                 // (nothing more of the pre-match comes: the match's own messages follow)
@@ -567,6 +572,7 @@ mod tests {
                 weather: Some(mvs_protocol::weather::Weather::of_name("night+snow").unwrap()),
                 watcher: None,
                 highlights: Some(mvs_protocol::online::Highlights { ko_cam: true, play: false }),
+                vote: false,
             })
         };
         pm.take(&start("other"), &t);

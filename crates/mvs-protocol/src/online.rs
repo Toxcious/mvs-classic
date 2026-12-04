@@ -301,6 +301,12 @@ pub struct MatchStartMsg<S> {
     /// match options). Absent: none (a queue's, an older core's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub highlights: Option<Highlights>,
+    /// (the port's own) A lobby match's end holds a rematch vote as a queue set's game does (match.vote,
+    /// match.votes, match.set, then the rematch's pm.begin): sent when every human of the match said in its hello
+    /// that its game takes one (`ClientMessage::Hello::rematch`). Absent: none (a queue match's set has its own; a
+    /// lobby match with an older game in it, or an older core's).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vote: bool,
 }
 
 /// (the port's own) The highlights a match shows before its results: a picture only, never in the set-up (the sim
@@ -383,6 +389,7 @@ mod tests {
             weather,
             watcher: None,
             highlights: None,
+            vote: false,
         };
         let t = r#"{"seed":1,"setup":0,"slot":0,"usernames":[],"map":"map_a"}"#;
         assert_eq!(serde_json::to_string(&start(None)).unwrap(), t);

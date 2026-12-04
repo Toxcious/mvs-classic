@@ -207,8 +207,8 @@ pub struct OnlineHub {
     latch: LineLatch,
 }
 
-/// A local match of the session (no other human): whether it is a queue match (its result goes through the set's
-/// end) and its MapData name.
+/// A local match of the session (no other human): whether it is a queue match or a lobby match with a rematch vote
+/// (its result goes through the set's end) and its MapData name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalMatch {
     pub queue: bool,
@@ -1004,7 +1004,7 @@ impl OnlineHub {
         let icon = Some(self.prefs.icon.clone());
         // (the release's semver, as platform appVersion: the host core keeps only a bare version)
         let app = mvs_version::VERSION.to_owned();
-        // (epic, rtt and direct are the net service's to add)
+        // (epic, rtt and direct are the net service's to add; this game takes a lobby match's rematch vote)
         self.send(&ClientMessage::Hello {
             proto: PROTOCOL,
             name: name.clone(),
@@ -1013,6 +1013,7 @@ impl OnlineHub {
             epic: None,
             rtt: None,
             direct: None,
+            rematch: Some(true),
         });
         self.hello = Some(Hello { name, until: now + ANSWER_MS, claim });
     }
@@ -1303,8 +1304,8 @@ impl OnlineHub {
         if self.playing {
             return self.playing_as;
         }
-        if let Some(q) = self.queue_end.as_ref().filter(|q| !q.closed()) {
-            return match_status(Some(q.mode), 0, 0);
+        if let Some(mode) = self.queue_end.as_ref().filter(|q| !q.closed()).and_then(|q| q.mode) {
+            return match_status(Some(mode), 0, 0);
         }
         if let Some(f) = self.queue.as_ref().and_then(|q| q.found.as_ref()) {
             return match_status(Some(f.mode), 0, 0);
@@ -1700,6 +1701,7 @@ impl OnlineHub {
                 weather: mvs_protocol::weather::Weather::DEFAULT,
                 watcher: None,
                 highlights: mvs_protocol::online::Highlights::default(),
+                vote: false,
             },
             queue: Some(mode),
         });
@@ -1846,6 +1848,12 @@ impl OnlineHub {
             if let Some(mode) = queue {
                 // (the rematch's set goes on: a new end session for its next game)
                 self.queue_end = Some(NetQueueEnd::new(mode, &mut self.hub));
+            } else if s.vote {
+                // (the port's own) a lobby match with a rematch vote: its end session, as a queue set's game
+                self.queue_end = Some(NetQueueEnd::lobby(s.setup.team_style, &mut self.hub));
+            } else {
+                // (a lobby match with none: no set's end follows it)
+                self.queue_end = None;
             }
             self.start(NetMatchStart { start: s, queue });
         }
@@ -1883,8 +1891,8 @@ impl OnlineHub {
     }
 
     /// The queue set a results screen shows (main.ts's queueEnd while open; None: not a queue match's end): its mode
-    /// and team style.
-    pub fn eog_queue(&self) -> Option<(QueueMode, u8)> {
+    /// (None: (the port's own) a lobby match's with a rematch vote) and team style.
+    pub fn eog_queue(&self) -> Option<(Option<QueueMode>, u8)> {
         self.queue_end.as_ref().filter(|q| !q.closed()).map(|q| (q.mode, q.team_style))
     }
 
@@ -2300,6 +2308,65 @@ mod tests {
         h.run(OnlineCmd::Close, &|_| None, 30.0);
         assert!(h.pending_pre_match().is_none());
         assert!(h.hub.current.as_ref().is_some_and(|c| c.ended == Some((PmEndWhy::Error, String::new()))));
+    }
+
+    /// (the port's own) A lobby match whose match.start has `vote` gets a set's end session as a queue match's: its
+    /// vote sent, the votes and the set heard, the rematch's lobby pm.begin taken as its next match; one without
+    /// `vote` has none.
+    #[test]
+    fn a_lobby_match_with_a_vote_ends_as_a_set_and_takes_its_rematch() {
+        let (mut h, w) = hub();
+        h.run(OnlineCmd::Open(SessionTarget::Host), &|_| None, 0.0);
+        w.borrow_mut().events = vec![
+            NetEvent::Opened { code: "r-1".into(), me: "a".into(), chosen: true, on: SessionOn::Relay },
+            msg(&ServerMessage::Server { proto: PROTOCOL, name: "core".into() }),
+        ];
+        h.frame(prefs(true), 10.0);
+        assert!(sent(&w).iter().any(|t| t.contains(r#""t":"hello""#) && t.contains(r#""rematch":true"#)));
+        let begin = |id: &str, rematch: bool| {
+            let mut b = serde_json::json!({ "t": "pm.begin", "id": id, "kind": "lobby", "mode": null,
+                "teamStyle": 0, "map": "", "me": 0, "players": [
+                    { "id": "a", "name": "Ann", "team": 0, "character": "", "skin": "", "bot": false },
+                    { "id": "b", "name": "Bob", "team": 1, "character": "", "skin": "", "bot": false },
+                ] });
+            if rematch {
+                b["rematch"] = serde_json::json!({ "game": 2, "wins": [1, 0] });
+            }
+            NetEvent::Msg(b.to_string())
+        };
+        let start = |id: &str, vote: bool| {
+            let s = serde_json::json!({ "t": "match.start", "seed": 1, "slot": 0, "usernames": ["Ann", "Bob"],
+                "map": "map_a", "match": id, "perks": [[], []], "vote": vote,
+                "setup": { "teamStyle": 0, "players": [{ "bot": false }, { "bot": false }] } });
+            NetEvent::Msg(s.to_string())
+        };
+        let mut t = 20.0;
+        let mut started = |h: &mut OnlineHub, id: &str, rematch: bool, vote: bool| {
+            w.borrow_mut().events = vec![begin(id, rematch)];
+            h.frame(prefs(true), t);
+            h.run(OnlineCmd::PreMatch(PreMatchCmd::ScreenUp), &|_| None, t);
+            w.borrow_mut().events = vec![start(id, vote)];
+            h.frame(prefs(true), t + 1.0);
+            t += 10.0;
+            assert!(h.started.take().is_some(), "{id} started");
+        };
+        started(&mut h, "pm1", false, false);
+        assert!(h.eog_queue().is_none(), "no vote: no set's end");
+        started(&mut h, "pm2", false, true);
+        assert_eq!(h.eog_queue(), Some((None, 0)), "a lobby set's end");
+        h.run(OnlineCmd::Vote(true), &|_| None, 50.0);
+        assert!(sent(&w).iter().any(|t| t == r#"{"t":"match.vote","yes":true}"#));
+        w.borrow_mut().events = vec![
+            msg(&ServerMessage::MatchVotes { slot: 0, yes: true }),
+            msg(&ServerMessage::MatchVotes { slot: 1, yes: true }),
+            msg(&ServerMessage::MatchSet { rematch: true, wins: vec![1, 0], game: 1 }),
+            begin("pm3", true),
+        ];
+        h.frame(prefs(true), 60.0);
+        let v = h.queue_end.as_ref().expect("the set's end").view().clone();
+        assert_eq!(v.votes, [(0, true), (1, true)]);
+        assert!(v.set.as_ref().is_some_and(|s| s.rematch) && v.rematch_begun, "{v:?}");
+        assert!(h.pending_pre_match().is_some_and(|b| b.rematch.is_some()), "the rematch's pre-match");
     }
 
     #[test]

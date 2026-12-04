@@ -5,6 +5,10 @@
 //! session is made at the match's start and lives across the podium and its end-of-game steps; what came is kept as
 //! its state, which a step that binds late reads (`QueueEndView`).
 //!
+//! (the port's own) A custom lobby match whose match.start had `vote` ends the same way: its vote, match.set, and
+//! after an all-yes vote the rematch's pm.begin (a lobby's, with `rematch`); its set has no mode and is never
+//! decided.
+//!
 //! Deviation: listeners are the state the view carries and `QeNews` items; the timers the owner's `now`.
 
 use mvs_protocol::messages::{ClientMessage, PmEndWhy, ServerMessage};
@@ -38,7 +42,8 @@ pub enum QeNews {
 }
 
 pub struct NetQueueEnd {
-    pub mode: QueueMode,
+    /// The queue's mode; None: a lobby match's end.
+    pub mode: Option<QueueMode>,
     pub team_style: u8,
     view: QueueEndView,
     voted: bool,
@@ -51,13 +56,23 @@ impl NetQueueEnd {
     pub fn new(mode: QueueMode, hub: &mut PreMatchHub) -> NetQueueEnd {
         hub.lost_end = None;
         NetQueueEnd {
-            mode,
+            mode: Some(mode),
             team_style: queue_team_style(mode),
             view: QueueEndView::default(),
             voted: false,
             timer: None,
             closed: false,
         }
+    }
+
+    /// (the port's own) A lobby match's end session at its start (match.start's `vote`), its team style the match's.
+    pub fn lobby(team_style: u8, hub: &mut PreMatchHub) -> NetQueueEnd {
+        NetQueueEnd { mode: None, team_style, ..NetQueueEnd::new(QueueMode::OneVOne, hub) }
+    }
+
+    /// The pre-match kind of this set's rematch.
+    fn kind(&self) -> PmKind {
+        if self.mode.is_some() { PmKind::Queue } else { PmKind::Lobby }
     }
 
     /// What it heard so far.
@@ -85,10 +100,11 @@ impl NetQueueEnd {
         out
     }
 
-    /// A pre-match the hub began: a queue's with `rematch` is this set's next game.
+    /// A pre-match the hub began: one of the set's kind (a queue's, a lobby's) with `rematch` is this set's next
+    /// game.
     pub fn begun(&mut self, b: &PreMatchBegin, hub: &mut PreMatchHub, now: f64) -> Vec<QeNews> {
         let mut out = Vec::new();
-        if self.closed || b.kind != PmKind::Queue {
+        if self.closed || b.kind != self.kind() {
             return out;
         }
         let Some(r) = &b.rematch else { return out };
@@ -377,6 +393,30 @@ mod tests {
         r.recv(msg(json!({ "t": "match.set", "rematch": false, "wins": [1, 1], "game": 2 })));
         r.recv(begin("pm9", "queue", true));
         assert_eq!(r.joined(), "set false 1-1 2");
+    }
+
+    /// (the port's own) A lobby match's end session: its rematch is a lobby's pm.begin with `rematch`, never a
+    /// queue's; its vote and set as a queue set's.
+    #[test]
+    fn a_lobby_set_takes_a_lobby_rematch() {
+        let mut r = Rig::new();
+        r.qe = NetQueueEnd::lobby(2, &mut r.hub);
+        assert_eq!((r.qe.mode, r.qe.team_style), (None, 2));
+        r.qe.send_result(0, None, "", 0.0);
+        assert_eq!(r.qe.vote(true), Some(ClientMessage::MatchVote { yes: true }));
+        r.recv(msg(json!({ "t": "match.set", "rematch": true, "wins": [1, 0, 0, 0], "game": 1 })));
+        r.recv(begin("pm9", "queue", true));
+        r.recv(begin("pm9", "lobby", false));
+        assert_eq!(r.joined(), "set true 1-0-0-0 1", "a queue's, or one with no rematch: not this set's");
+        r.recv(begin("pm10", "lobby", true));
+        assert_eq!(r.joined(), "set true 1-0-0-0 1,begin pm10");
+        // a decline: no rematch, nothing more taken
+        let mut d = Rig::new();
+        d.qe = NetQueueEnd::lobby(0, &mut d.hub);
+        d.recv(msg(json!({ "t": "match.votes", "slot": 1, "yes": false })));
+        d.recv(msg(json!({ "t": "match.set", "rematch": false, "wins": [1, 0], "game": 1 })));
+        d.recv(begin("pm9", "lobby", true));
+        assert_eq!((d.joined().as_str(), d.qe.view().votes.as_slice()), ("set false 1-0 1", &[(1, false)][..]));
     }
 
     #[test]

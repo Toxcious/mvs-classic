@@ -11,6 +11,10 @@
 //! Matchmade list, the bar's vote and PLAY AGAIN's leave sent, the votes and the set handed to the bar once its Enter
 //! has run, the rematch's pm.begin opening the PreMatch level a second later, the set ending in the rematch's wait
 //! taking the screen to the main menu with its note.
+//!
+//! (the port's own) A custom lobby match whose start had `vote` ends the same way on the Custom list with the bar:
+//! the rematch's pm.begin opens the PreMatch level on the rematch, any other end of the screen goes back to the
+//! lobby with pm.leave (a decline, when the vote still runs).
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::PathBuf;
@@ -82,6 +86,8 @@ pub struct ResultsHost {
     target_list: ElementList,
     /// A queue match's end: its set's queue (None: not a queue match).
     queue: Option<mvs_protocol::online::QueueMode>,
+    /// A set's end: a queue match's, or (the port's own) a lobby match's with a rematch vote.
+    set: bool,
     /// The set's votes handed to the bar, and whether the set's outcome was.
     votes_seen: usize,
     set_seen: bool,
@@ -129,20 +135,21 @@ impl ResultsHost {
     /// The results screen shown; its scene commands (the podium level) go to the renderer on
     /// the first frame.
     pub fn new(shell: &mut Shell, start: ResultsStart) -> Result<ResultsHost> {
-        let queue = shell.online.as_ref().and_then(|h| h.borrow().eog_queue());
+        let set = shell.online.as_ref().and_then(|h| h.borrow().eog_queue());
         let mut view = menu_view(shell)?;
         view.resize(shell.swap.size);
         // A queue match's end: the set's games (the build's EOGDataCache: a set's first game starts it, a match out of
-        // a set empties it).
-        if queue.is_some() {
+        // a set empties it). (the port's own) A lobby set's matches too: the bar's next match number.
+        if set.is_some() {
             let won = start.eog.players.get(start.eog.me).is_some_and(|p| p.is_winner);
             view.session.eog.cache.push(won);
         } else {
             view.session.eog.cache.clear();
         }
-        let queue_end = queue.map(|(mode, ts)| QueueEnd {
-            set_wins: i32::try_from(mvs_protocol::queue_rules::set_wins(mode)).unwrap_or(2),
+        let queue_end = set.map(|(mode, ts)| QueueEnd {
+            set_wins: mode.map_or(i32::MAX, |m| i32::try_from(mvs_protocol::queue_rules::set_wins(m)).unwrap_or(2)),
             team_style: usize::from(ts),
+            lobby: mode.is_none(),
         });
         let Shell { ui, settings, audio, music, window, .. } = shell;
         let ui = ui.as_mut().ok_or_else(|| Error::Match(NO_UI.into()))?;
@@ -166,7 +173,8 @@ impl ResultsHost {
             fx: None,
             targets: Vec::new(),
             target_list: ElementList::default(),
-            queue: queue.map(|q| q.0),
+            queue: set.and_then(|q| q.0),
+            set: set.is_some(),
             votes_seen: 0,
             set_seen: false,
             rematch_at: None,
@@ -286,16 +294,17 @@ impl ResultsHost {
         }
     }
 
-    /// The queue set's next screen at the PreMatch level: the rematch's pre-match on the
-    /// server's pm.begin (the set's games kept), else PLAY AGAIN's new search on the last Confirm's queues (the set's
-    /// games emptied).
-    fn queue_next(&mut self, shell: &Shell, mode: mvs_protocol::online::QueueMode) -> Option<PreMatchStart> {
+    /// The set's next screen at the PreMatch level: the rematch's pre-match on the
+    /// server's pm.begin (the set's games kept), else a queue set's PLAY AGAIN's new search on the last Confirm's
+    /// queues (the set's games emptied).
+    fn queue_next(&mut self, shell: &Shell) -> Option<PreMatchStart> {
         let h = shell.online.as_ref()?;
         let session = &mut self.screen.view.session;
         if self.rematch {
             let h = h.borrow();
             return crate::menus::online_pre_match(&h, &shell.settings.profile.name, session);
         }
+        let mode = self.queue?;
         session.eog.cache.clear();
         let modes = session.main_menu.last_queue.clone().unwrap_or_else(|| vec![mode]);
         let mut h = h.borrow_mut();
@@ -516,7 +525,7 @@ impl ResultsHost {
             self.screen.view.session.online.events =
                 online.as_ref().map(|h| h.borrow_mut().take_toasts()).unwrap_or_default();
             if let Some(h) = online.as_ref() {
-                if self.queue.is_some() {
+                if self.set {
                     self.queue_news(h, &mut run);
                 }
                 // (the banners' toasts, the podium's toasts: online.toast)
@@ -585,25 +594,29 @@ impl ResultsHost {
             eprintln!("mvs: results: the screen leaves: {e:?}");
         }
         let arcade = match &exit {
-            Some(MenuExit::OpenLevel { level, .. }) if self.queue.is_none() => self.arcade_next(shell, level),
+            Some(MenuExit::OpenLevel { level, .. }) if !self.set => self.arcade_next(shell, level),
             _ => None,
         };
         // (a queue set's end: queue?.close() first, the rematch's pm let go when the screen did not take it, the
         // queue's session left on the way to the main menu)
         if exit.is_some()
-            && self.queue.is_some()
+            && self.set
             && let Some(h) = &shell.online
         {
-            h.borrow_mut().close_queue_end();
-        }
-        let queue_next = match (&exit, self.queue) {
-            (Some(MenuExit::OpenLevel { level, .. }), Some(mode)) if level == "PreMatch" => {
-                self.queue_next(shell, mode)
+            let mut h = h.borrow_mut();
+            h.close_queue_end();
+            // ((the port's own) a lobby set left for the lobby: out of its vote, a decline while it runs)
+            if self.queue.is_none() && !self.rematch {
+                let now = h.clock();
+                h.run(OnlineCmd::LeaveSet, &|_| None, now);
             }
+        }
+        let queue_next = match &exit {
+            Some(MenuExit::OpenLevel { level, .. }) if self.set && level == "PreMatch" => self.queue_next(shell),
             _ => None,
         };
         if exit.is_some()
-            && self.queue.is_some()
+            && self.set
             && let Some(h) = &shell.online
         {
             let mut h = h.borrow_mut();

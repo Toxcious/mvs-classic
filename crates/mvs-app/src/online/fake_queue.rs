@@ -385,6 +385,7 @@ impl FakeCore {
             weather: None,
             watcher: None,
             highlights: None,
+            vote: false,
         }));
     }
 
@@ -537,6 +538,7 @@ impl FakeCore {
             weather: None,
             watcher: None,
             highlights: None,
+            vote: false,
         }));
     }
 }

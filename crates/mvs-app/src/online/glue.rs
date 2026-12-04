@@ -509,7 +509,8 @@ pub fn match_start_of(
     // OnlineHub::local_over)
     let kind = if s.local {
         hub.borrow_mut().match_inbox(false);
-        hub.borrow_mut().local = Some(super::hub::LocalMatch { queue: m.queue.is_some(), map: s.map.clone() });
+        hub.borrow_mut().local =
+            Some(super::hub::LocalMatch { queue: m.queue.is_some() || s.vote, map: s.map.clone() });
         MatchKind::Default
     } else {
         MatchKind::Online {

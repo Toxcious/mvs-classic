@@ -168,6 +168,8 @@ pub(crate) struct Client {
     pub relay_rtt: Option<f64>,
     /// its hello's Direct connections setting
     pub direct: Option<bool>,
+    /// (the port's own) its hello's `rematch`: its game takes a lobby match's rematch vote
+    pub rematch: bool,
 }
 
 /// A match in play: its peers by fighter slot, its spectators by watcher index. From match.go on each peer's
@@ -189,7 +191,8 @@ pub(crate) struct Match {
     pub gate: Option<TimerId>,
     /// from the go: the end of a match that runs too long (matchTicks)
     pub limit: Option<TimerId>,
-    /// a queue set's record while this is its game: the match's end waits for its result
+    /// a queue set's record while this is its game, or (the port's own) a lobby match's with a rematch vote: the
+    /// match's end waits for its result
     pub pm: Option<PmId>,
     /// its record to be
     pub played: Option<PlayedId>,
@@ -278,7 +281,8 @@ pub(crate) enum PmPhase {
 /// One pre-match record for a found queue match and a custom lobby's start. A lobby enters at phase pick (pm.begin),
 /// the queue at perks (queue.found: its picks were made before the join); both share perks onward. A queue match's
 /// record lives on through its match (phase match), its vote, the wait for its rematch and the rematches of its
-/// best-of-3 set; a lobby's ends at match.start.
+/// best-of-3 set; a lobby's ends at match.start, or (the port's own) when its match.start had `vote` lives on as a
+/// queue's, through each match of the lobby's rematches until a vote is not all yes.
 pub(crate) struct PreMatch {
     /// the pre-match's, and its match's (match.start's `match`); a new one per pm.begin
     pub id: String,
@@ -290,6 +294,10 @@ pub(crate) struct PreMatch {
     pub team_style: u8,
     /// a lobby's: drawn from its enabled maps
     pub map: String,
+    /// (the port's own) a lobby's: the enabled maps its start held to the match's shape, each rematch's drawn from
+    /// them, and those its set played since every one was last played
+    pub maps: Vec<String>,
+    pub maps_played: Vec<String>,
     /// a queue's: each game takes the map of the pick from its pool
     pub map_pick: u32,
     /// (the port's own) a lobby's: its leader's weather pick of `map` (a queue's Default)
@@ -317,8 +325,8 @@ pub(crate) struct PreMatch {
     pub alive: bool,
     /// the result's wait (resultMs) runs
     pub result_due: bool,
-    // the set (queue only)
-    /// the game being played (1..setGames)
+    // the set (a queue's; a lobby's with a vote)
+    /// the game being played (a queue's 1..setGames, a lobby's from 1 on)
     pub game: u32,
     /// by team
     pub wins: Vec<u32>,
@@ -343,6 +351,9 @@ pub(crate) struct Lobby {
     pub match_id: Option<MatchId>,
     /// its start's pre-match (pm.begin to match.start)
     pub pm: Option<PmId>,
+    /// (the port's own) its match's record from match.start to the end of the rematch vote and the wait for the
+    /// rematch (a match.start with `vote`): the lobby takes no change and no start meanwhile
+    pub set: Option<PmId>,
 }
 
 /// One session's rules.
@@ -596,6 +607,7 @@ impl Core {
             epic: None,
             relay_rtt: None,
             direct: None,
+            rematch: false,
         };
         self.clients.insert(key, c);
         // the first message: this host's protocol and its name; the game closes on another protocol
@@ -802,7 +814,11 @@ impl Core {
             players: count(players.len()),
             humans: count(players.iter().filter(|p| !p.is_bot).count()),
             slots: count(players.len() + r.get_available_player_slot_count()),
-            state: if l.match_id.is_some() || l.pm.is_some() { ListingState::Match } else { ListingState::Lobby },
+            state: if l.match_id.is_some() || l.pm.is_some() || l.set.is_some() {
+                ListingState::Match
+            } else {
+                ListingState::Lobby
+            },
             time: r.match_duration,
             ringouts: r.num_ringouts_for_win,
             hazards: r.allow_hazards,

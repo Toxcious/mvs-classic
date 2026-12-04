@@ -33,6 +33,8 @@ pub enum ClientMessage {
     /// release version. Who the player is comes from the link, never from the message. The net service adds, never
     /// the game's own menus: `epic` this game's Epic product user id while Epic is signed in, `rtt` its smallest round
     /// trip to the relay (ms), `direct` the player's Direct connections setting (a match's path, `crate::path`).
+    /// (the port's own) `rematch`: the game takes a custom lobby match's rematch vote (`MatchStartMsg::vote`);
+    /// absent, an older game's (its lobby matches end with none).
     #[serde(rename = "hello")]
     Hello {
         proto: u32,
@@ -46,6 +48,8 @@ pub enum ClientMessage {
         rtt: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         direct: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rematch: Option<bool>,
     },
     #[serde(rename = "profile.icon")]
     ProfileIcon { icon: String },
@@ -196,7 +200,8 @@ pub enum ClientMessage {
     /// The answer to profile.ask: this player's own profile (None: none to give) for the asker `to`.
     #[serde(rename = "profile.tell")]
     ProfileTell { to: String, profile: Option<ProfileWire> },
-    /// The sender's rematch vote in a queue set, the first one only.
+    /// The sender's rematch vote in a queue set or (the port's own) after a lobby match whose start had `vote`, the
+    /// first one only.
     #[serde(rename = "match.vote")]
     MatchVote { yes: bool },
     #[serde(rename = "match.leave")]
@@ -494,10 +499,11 @@ pub enum ServerMessage {
     /// A human of the match is away (`away`: its link dropped) or back.
     #[serde(rename = "match.away")]
     MatchAway { slot: u32, away: bool },
-    /// A rematch vote of a queue set, a human's or a bot's, to all.
+    /// A rematch vote of a queue set or of a lobby match's end, a human's or a bot's, to all.
     #[serde(rename = "match.votes")]
     MatchVotes { slot: u32, yes: bool },
-    /// A queue set's game decided: `wins` by team, `game` the games played; `rematch` true on every slot's yes.
+    /// A queue set's game decided: `wins` by team, `game` the games played; `rematch` true on every slot's yes. A
+    /// lobby match's vote ends with one too (its `wins` the lobby's matches since its start, never deciding).
     #[serde(rename = "match.set")]
     MatchSet { rematch: bool, wins: Vec<u32>, game: u32 },
     /// The answer to profile.get: None for an id not in the session, or no answer in time.
@@ -678,13 +684,14 @@ mod tests {
             epic: Some("e1".into()),
             rtt: Some(80),
             direct: Some(false),
+            rematch: None,
         };
         assert_eq!(
             hello.text(),
             r#"{"t":"hello","proto":26,"name":"A","app":"1","epic":"e1","rtt":80,"direct":false}"#
         );
         let old: ClientMessage = serde_json::from_str(r#"{"t":"hello","proto":26,"name":"A","app":"1"}"#).unwrap();
-        assert!(matches!(old, ClientMessage::Hello { epic: None, rtt: None, direct: None, .. }));
+        assert!(matches!(old, ClientMessage::Hello { epic: None, rtt: None, direct: None, rematch: None, .. }));
         let report = ClientMessage::PathReport {
             relay: Some(90),
             peers: vec![
@@ -760,6 +767,7 @@ mod tests {
             weather: None,
             watcher: None,
             highlights: None,
+            vote: false,
         });
         m.clean_names();
         let ServerMessage::MatchStart(s) = m else { panic!("match.start") };

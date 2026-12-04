@@ -1574,8 +1574,9 @@ pub fn hand_link_join(h: &mut crate::online::hub::OnlineHub, held: bool, session
 }
 
 /// The pre-match screen of the online pre-match the hub holds (a queue
-/// set's rematch, else an online lobby's start). A pre-match that is not a queue set's rematch empties the set's games
-/// (UI_PreMatch @13647-13730: bIsRematch false clears EOGDataCache). None: no pre-match is pending.
+/// set's rematch or (the port's own) a lobby set's, else an online lobby's start). A pre-match that is not a rematch
+/// empties the set's games (UI_PreMatch @13647-13730: bIsRematch false clears EOGDataCache). None: no pre-match is
+/// pending.
 pub fn online_pre_match(
     h: &crate::online::hub::OnlineHub,
     name: &str,
@@ -1583,12 +1584,12 @@ pub fn online_pre_match(
 ) -> Option<PreMatchStart> {
     use mvs_protocol::online::PmKind;
     let b = h.pending_pre_match()?;
-    let rematch = b.kind == PmKind::Queue && b.rematch.is_some();
+    let rematch = b.rematch.is_some();
     if !rematch {
         session.eog.cache.clear();
     }
-    // (a queue set's rematch: DetermineScore over the set's games)
-    let set_score = (rematch && !session.eog.cache.is_empty()).then(|| {
+    // (a queue set's rematch: DetermineScore over the set's games; a lobby's has no set score)
+    let set_score = (rematch && b.kind == PmKind::Queue && !session.eog.cache.is_empty()).then(|| {
         let (y, t) = session.eog.set_scores();
         (y.unsigned_abs(), t.unsigned_abs())
     });

@@ -32,7 +32,7 @@ impl Core {
 
     /// A match starts on its peers: `match_id` the pre-match's id and `perks` its perks by slot (match.start names the
     /// match; a match with one human is local). `set`: a queue match's record, whose result the match's end waits
-    /// for. `weather` (the port's own): a lobby match's weather pick, sent where it is not Default. `watchers`: a
+    /// for, or (the port's own) a lobby match's whose end holds a rematch vote (its players' match.start's `vote`). `weather` (the port's own): a lobby match's weather pick, sent where it is not Default. `watchers`: a
     /// lobby match's spectators by watcher index (`setup.spectators`; None one that left), each told match.start with
     /// its watcher index in place of a slot; a match they watch is never local (it goes through the referee). A lobby
     /// match's start carries the lobby's highlights (its KO cam and play of the match options) to every game of it.
@@ -114,6 +114,7 @@ impl Core {
                 weather: (!weather.is_default()).then_some(weather),
                 watcher: None,
                 highlights,
+                vote: lobby && set.is_some(),
             };
             self.send(k, &ServerMessage::MatchStart(msg));
         }
@@ -133,6 +134,7 @@ impl Core {
                 weather: (!weather.is_default()).then_some(weather),
                 watcher: None,
                 highlights,
+                vote: false,
             });
         }
         for (i, k) in watchers.iter().enumerate() {
@@ -155,6 +157,7 @@ impl Core {
                 weather: (!weather.is_default()).then_some(weather),
                 watcher: Some(watcher),
                 highlights,
+                vote: false,
             };
             self.send(k, &ServerMessage::MatchStart(msg));
         }

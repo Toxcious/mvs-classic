@@ -82,11 +82,12 @@ pub struct ResultsScreen {
 }
 
 /// Shows the results: the podium's level asked through the scene commands, the end-of-game widgets
-/// over it; `queue` a queue match's set (setEndOfGame's session; None: not a queue match). The audio goes through the
-/// view's sink.
+/// over it; `queue` a queue match's set (setEndOfGame's session; None: not a queue match) or a lobby match's vote. The
+/// audio goes through the view's sink.
 pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, queue: Option<QueueEnd>) -> ResultsScreen {
     screen.with_cx(run, |cx| {
-        let matchmade = queue.is_some();
+        let matchmade = queue.as_ref().is_some_and(|q| !q.lobby);
+        let vote = queue.as_ref().is_some_and(|q| q.lobby);
         cx.view.session.eog.set(Some(eog.clone()), queue);
         reset_podium_toasts(cx);
         // the match's end left the fader black
@@ -103,6 +104,8 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
             StepList::Arcade
         } else if matchmade {
             StepList::Matchmade
+        } else if vote {
+            StepList::CustomVote
         } else if eog.local_play {
             StepList::Local
         } else {
@@ -220,7 +223,7 @@ pub fn scene_widgets(state: &ResultsScreen) -> Vec<(SceneWidget, WidgetId)> {
 /// The widget is a target widget the scene draws as `SceneWidget::WinnerText`.
 fn winner_text(cx: &mut Cx<'_>, eog: &EndOfGame, winners: &[usize]) -> WidgetId {
     let n = cx.view.session.eog.cache.len();
-    let queue = cx.view.session.eog.queue.is_some();
+    let queue = cx.view.session.eog.queue_set();
     let won_two = cx.view.session.eog.won_in_two_rounds();
     let t = |cx: &Cx<'_>, k: &str| cx.view.game_text(k).to_string();
     let set_text = |cx: &Cx<'_>| {

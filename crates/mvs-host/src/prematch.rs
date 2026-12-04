@@ -109,6 +109,8 @@ impl Core {
             lobby,
             team_style,
             map,
+            maps: Vec::new(),
+            maps_played: Vec::new(),
             map_pick,
             weather: mvs_protocol::weather::Weather::DEFAULT,
             rand,
@@ -126,7 +128,14 @@ impl Core {
             alive: true,
             result_due: false,
             game: 1,
-            wins: vec![0; mode.map_or(2, queue_teams)],
+            // (a lobby's by its team style: a Free For All's teams are its players)
+            wins: vec![
+                0;
+                mode.map_or_else(
+                    || usize::try_from(mvs_protocol::setup::team_count(team_style, n)).expect("a team count"),
+                    queue_teams
+                )
+            ],
             results: Default::default(),
             early: Default::default(),
             votes: Vec::new(),
@@ -168,10 +177,13 @@ impl Core {
                 c.watch_pm = None;
             }
         }
-        if let Some(l) = self.lobby.as_mut()
-            && l.pm == Some(pm)
-        {
-            l.pm = None;
+        if let Some(l) = self.lobby.as_mut() {
+            if l.pm == Some(pm) {
+                l.pm = None;
+            }
+            if l.set == Some(pm) {
+                l.set = None;
+            }
         }
     }
 
@@ -304,8 +316,10 @@ impl Core {
     }
 
     /// pm.begin: the pick phase (a lobby's start; a queue set's rematch, OnRematchStarted, on the same humans, bots
-    /// and slots). A rematch takes its humans out of the set's previous match (match.left 'rematch' to a peer still in
-    /// it), keeps the set's map pick (each game draws the next game's map from it) and each human's loadout (a pick sent without one keeps it, keep_loadout).
+    /// and slots; (the port's own) a lobby set's rematch, alike). A rematch takes its humans out of the set's previous
+    /// match (match.left 'rematch' to a peer still in it), keeps the set's map pick (each game draws the next game's
+    /// map from it; a lobby's map is drawn again, lobby_rematch) and each human's loadout (a pick sent without one
+    /// keeps it, keep_loadout).
     pub(crate) fn begin_pre_match(&mut self, pm: PmId) {
         self.clear_timers(pm);
         let id = base36(self.rand.int(1, 0x7fff_ffff));
@@ -317,7 +331,8 @@ impl Core {
         p.picks = vec![None; n];
         p.previews = vec![None; n];
         p.perks = vec![None; n];
-        let rematch = (p.kind == PmKind::Queue).then(|| PmRematch { game: p.game, wins: p.wins.clone() });
+        // (a queue's every pm.begin, its first pre-match being queue.found's; a lobby's from its second match)
+        let rematch = (p.kind == PmKind::Queue || p.game > 1).then(|| PmRematch { game: p.game, wins: p.wins.clone() });
         if rematch.is_some() {
             for k in self.pm(pm).humans.clone() {
                 let Some(m) = self.c(k).match_id else { continue };
@@ -416,6 +431,9 @@ impl Core {
             PmDue::BotVote { slot, yes } => self.cast_vote(pm, slot, yes),
             PmDue::Rematch => {
                 self.pm_mut(pm).game += 1;
+                if self.pm(pm).kind == PmKind::Lobby {
+                    self.lobby_rematch(pm);
+                }
                 self.begin_pre_match(pm);
             }
         }
@@ -561,7 +579,10 @@ impl Core {
             .collect();
         let peers = p.humans.clone();
         let watchers = p.watchers.clone();
-        let set = (p.kind == PmKind::Queue).then_some(pm);
+        // (the port's own) a lobby match whose every human's game takes the rematch vote (its hello's `rematch`) is a
+        // set's game as a queue's: match.start's `vote`, its end waits for its result and holds the vote
+        let vote = p.kind == PmKind::Lobby && peers.iter().all(|&k| self.c(k).rematch);
+        let set = (p.kind == PmKind::Queue || vote).then_some(pm);
         let usernames: Vec<String> = p.players.iter().map(|x| x.name.clone()).collect();
         let (lobby, map, id) = (p.lobby, p.map.clone(), p.id.clone());
         let map_pick = (p.kind == PmKind::Queue).then_some(p.map_pick);
@@ -610,7 +631,8 @@ impl Core {
             m.chosen = chosen;
             m.watch_begin = watch_begin;
         }
-        // a lobby's record ends here (no set); a queue's waits for its match's result
+        // a lobby's record ends here (no set); a queue's waits for its match's result, as a lobby's with a vote
+        // does: its spectators are the match's from here (none waits in the record), the lobby's pre-match is over
         if set.is_some() {
             let p = self.pm_mut(pm);
             p.phase = PmPhase::Match;
@@ -618,6 +640,21 @@ impl Core {
             p.early.clear();
             p.gone.clear();
             p.result_due = false;
+            if vote {
+                for k in std::mem::take(&mut self.pm_mut(pm).watchers).into_iter().flatten() {
+                    if let Some(c) = self.clients.get_mut(&k)
+                        && c.watch_pm == Some(pm)
+                    {
+                        c.watch_pm = None;
+                    }
+                }
+                if let Some(l) = self.lobby.as_mut()
+                    && l.pm == Some(pm)
+                {
+                    l.pm = None;
+                    l.set = Some(pm);
+                }
+            }
         } else {
             self.drop_pre_match(pm);
         }
@@ -791,7 +828,11 @@ impl Core {
         }
     }
 
-    // ---------- the set: the result, the vote, the rematch (queue matches only; UI spec 31 5.4, PodiumGameMode) ----
+    // ---------- the set: the result, the vote, the rematch (queue matches; UI spec 31 5.4, PodiumGameMode) ----
+    // (the port's own) A lobby match whose start had `vote` runs the same: its humans' result, the vote (its bots
+    // yes, a leaver's slot no, spectators none), all yes a rematch of the same players, teams, bots and rules on a map
+    // drawn again (lobby_rematch), else match.set without one and the humans back to the lobby. A lobby's set is never
+    // decided: each match stands alone, its wins only counted.
 
     /// The match is over for the core (its last peer left): the result is waited for.
     pub(crate) fn match_over(&mut self, pm: PmId) {
@@ -856,9 +897,10 @@ impl Core {
             }
         }
         let p = self.pm(pm);
-        // (only a queue's record has a set)
-        let mode = p.mode.expect("host core: a set's mode");
-        if p.wins.iter().any(|&w| w >= set_wins(mode)) || p.game >= set_games(mode) {
+        // (a queue's set is decided by its mode; a lobby's never)
+        if let Some(mode) = p.mode
+            && (p.wins.iter().any(|&w| w >= set_wins(mode)) || p.game >= set_games(mode))
+        {
             return self.set_over(pm, false);
         }
         let p = self.pm_mut(pm);
@@ -1048,7 +1090,7 @@ impl Core {
         self.settle_result(pm, false);
     }
 
-    /// match.vote { yes }: the sender's rematch vote in a queue set, the first one only (BPI_SetRematchVoteForPlayer,
+    /// match.vote { yes }: the sender's rematch vote in a queue set (or a lobby's), the first one only (BPI_SetRematchVoteForPlayer,
     /// PGM@17479). One sent in the match phase (the sender's game saw the end before the core had every result) is
     /// kept for the vote's opening, the first one only.
     pub(crate) fn on_match_vote(&mut self, k: ConnKey, m: &Map<String, Value>) {

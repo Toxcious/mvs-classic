@@ -57,7 +57,7 @@ pub struct NetMatch {
     usernames: Vec<String>,
     slots: Vec<SlotKind>,
     map: String,
-    /// A queue match: its result goes through its set's end session.
+    /// A queue match, or a lobby match with a rematch vote: its result goes through its set's end session.
     queue: bool,
     gate: Gate,
     linked: bool,
@@ -312,7 +312,7 @@ impl NetMatch {
             usernames: start.start.usernames.clone(),
             slots,
             map: start.start.map.clone(),
-            queue: start.queue.is_some(),
+            queue: start.queue.is_some() || start.start.vote,
             gate: Gate::Load,
             linked: false,
             session: None,
@@ -1034,6 +1034,7 @@ mod tests {
             weather: mvs_protocol::weather::Weather::DEFAULT,
             watcher: None,
             highlights: mvs_protocol::online::Highlights::default(),
+            vote: false,
         };
         let mut base = ReportBase::of(&started);
         base.ran(&peers[1].0);

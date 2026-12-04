@@ -30,6 +30,9 @@ pub struct QueueEnd {
     pub set_wins: i32,
     /// The queue's team style (the votes needed: 0 -> 2, 1..3 -> 4).
     pub team_style: usize,
+    /// (the port's own) A custom lobby match's end with a rematch vote: the bar on the Custom list
+    /// (`StepList::CustomVote`), every player's vote needed, a set never decided and no rounds on the results.
+    pub lobby: bool,
 }
 
 /// The results screen's data and state.
@@ -67,6 +70,11 @@ impl EogState {
     pub fn set_scores(&self) -> (i32, i32) {
         let yours = self.cache.iter().filter(|&&w| w).count() as i32;
         (yours, self.cache.len() as i32 - yours)
+    }
+
+    /// A queue set's game (not a lobby match's end with a vote): the results name its rounds.
+    pub fn queue_set(&self) -> bool {
+        self.queue.as_ref().is_some_and(|q| !q.lobby)
     }
 
     /// WasWonInTwoRounds: the cache's last index is 1 and its two games' YourMatchData.IsWinner are the same.
@@ -150,7 +158,7 @@ impl Controller for EOGMatchResults {
         // (a spectator won no match: Get Team Label names the winner's team, Color for Team(winner))
         let you_won = !d.spectator && d.players[d.me].is_winner;
         let winner = d.players.iter().position(|p| p.is_winner);
-        let queue = cx.view.session.eog.queue.is_some();
+        let queue = cx.view.session.eog.queue_set();
         let round = if queue { cx.view.session.eog.cache.len().max(1) } else { 1 };
         // Get Winners Name and Team: the first winner of MatchData
         let name = d.players.iter().position(|p| p.is_winner).map_or("", |i| d.name(i)).to_string();
@@ -605,7 +613,8 @@ impl EOGRematchStatus {
     pub fn start(&mut self, cx: &mut Cx<'_>) {
         let (yours, theirs) = cx.view.session.eog.set_scores();
         // (the port's own) the set's wins by its queue: a Free For All or Chaos set is one game
-        let wins = cx.view.session.eog.queue.as_ref().map_or(2, |q| q.set_wins);
+        // ((the port's own) a lobby match's end is never decided)
+        let wins = cx.view.session.eog.queue.as_ref().map_or(2, |q| if q.lobby { i32::MAX } else { q.set_wins });
         if yours.max(theirs) >= wins {
             cx.emit(self, |c| &c.on_complete, &());
             return;
@@ -709,7 +718,9 @@ impl EOGRematchStatus {
         }
         let ts = cx.view.session.eog.queue.as_ref().map_or(0, |q| q.team_style);
         let players = cx.view.session.eog.data.as_ref().map_or(0, |d| d.players.len());
-        let needed = votes_needed(ts, players);
+        // ((the port's own) a lobby match's: every player of it, whatever its team style)
+        let lobby = cx.view.session.eog.queue.as_ref().is_some_and(|q| q.lobby);
+        let needed = if lobby { players } else { votes_needed(ts, players) };
         if self.votes.len() < needed {
             return;
         }
@@ -732,10 +743,12 @@ impl EOGRematchStatus {
         cx.post("ui_general_prompt");
     }
 
-    /// AllAcceptedFeedback (@5169): the next game's number is the cache's length + 1.
+    /// AllAcceptedFeedback (@5169): the next game's number is the cache's length + 1. (the port's own) A lobby's
+    /// rematches have no final round.
     fn all_accepted_feedback(&mut self, cx: &mut Cx<'_>) {
         let n = cx.view.session.eog.cache.len() + 1;
-        let t = if n == 3 {
+        let lobby = cx.view.session.eog.queue.as_ref().is_some_and(|q| q.lobby);
+        let t = if n == 3 && !lobby {
             game_text(cx, RS_FINAL_ROUND)
         } else {
             game_text(cx, RS_ROUND).replace("{number}", &int_text(n as i64))
@@ -1322,6 +1335,17 @@ const CUSTOM_STEPS: [CanvasStep; 5] = [
     widget("UI_SteppedNextButton", "NEXT", true, true),
     bare(Kind::ReturnHome),
 ];
+/// (the port's own) The Custom list of a lobby match with a rematch vote: the Matchmade list's bar after the
+/// results. All yes keeps the bar up until the rematch's pre-match opens; a decline, the bar's time or the set's end
+/// goes on to NEXT and the lobby.
+const CUSTOM_VOTE_STEPS: [CanvasStep; 6] = [
+    bare(Kind::Wait),
+    RESULTS_STEP,
+    widget("UI_EOG_RematchStatus", "Rematch Timer", true, false),
+    TOAST_STEP,
+    widget("UI_SteppedNextButton", "NEXT", true, true),
+    bare(Kind::ReturnHome),
+];
 /// The Matchmade list: "rematch" is the vote's bar (RemoveOnCompletion), "autoparty" completes at once, "next" is the
 /// localised "NEXT". Deviation: the build's "eog" step (UI_TabbedProgressionContainer, "EOG Progression",
 /// GenerateOwnContext: the progression pages and their prompt PLAY AGAIN) is cut: NEXT runs its PLAY AGAIN
@@ -1344,6 +1368,7 @@ const ARCADE_STEPS: [CanvasStep; 3] =
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepList {
     Custom,
+    CustomVote,
     Matchmade,
     Arcade,
     Local,
@@ -1353,6 +1378,7 @@ impl StepList {
     fn steps(self) -> &'static [CanvasStep] {
         match self {
             StepList::Custom => &CUSTOM_STEPS,
+            StepList::CustomVote => &CUSTOM_VOTE_STEPS,
             StepList::Matchmade => &MATCHMADE_STEPS,
             StepList::Arcade => &ARCADE_STEPS,
             StepList::Local => &LOCAL_STEPS,
@@ -1568,5 +1594,8 @@ mod tests {
         assert_eq!(StepList::Arcade.steps()[1].cls, "UI_ArcadeEOGContinue");
         // the matchmade list's rematch step is removed on completion, the toast step is not
         assert!(StepList::Matchmade.steps()[2].remove && !TOAST_STEP.remove);
+        // a lobby match's vote: the Custom list with the Matchmade one's bar after the results
+        let vote = StepList::CustomVote.steps();
+        assert_eq!((vote[2].cls, vote.last().and_then(|s| s.kind)), ("UI_EOG_RematchStatus", Some(Kind::ReturnHome)));
     }
 }
