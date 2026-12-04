@@ -90,7 +90,7 @@ use mvs_data::value::{Props, Value};
 use crate::Real;
 use crate::State;
 use crate::actors::{ActorClass, ActorId, ActorRef, WorldActor, WorldActorClass, WorldActorState};
-use crate::combat::boxes::{CH_HURT, seg_box_dist2};
+use crate::combat::boxes::CH_HURT;
 use crate::combat::buffs::{BuffExt, buff, buff_mut, buff_of, spawn_buff};
 use crate::combat::defense::add_temp_health_pack;
 use crate::combat::elem::instigator_charge;
@@ -752,14 +752,9 @@ fn pick_up(w: &mut World, id: ActorId, f: FighterId) {
     set_dead(w, id); // ReleaseToPool @3347
 }
 
-/// A WorldSphere of a hit box against the Destructible sphere at (x, y), radius r (the World's rule).
+/// A WorldSphere of a hit box (a capsule by its segment) against the Destructible sphere at (x, y), radius r.
 fn sphere_meets(s: &crate::combat::boxes::WorldSphere, x: Real, y: Real, r: Real) -> bool {
-    let rr = s.r + r;
-    if s.bx.is_some() {
-        return seg_box_dist2(s, x, y, 0.0, x, y, 0.0) <= rr * rr;
-    }
-    let (ex, ey, ez) = (s.x - x, s.y - y, s.z.unwrap_or(0.0));
-    ex * ex + ey * ey + ez * ez <= rr * rr
+    crate::combat::melee_actors::sphere_meets(s, x, y, r)
 }
 
 /// The Destructible sphere's begin overlap with an enemy's active hit shape (@7024 -> @3362).

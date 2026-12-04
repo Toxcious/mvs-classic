@@ -75,8 +75,8 @@ fn keep_gone_actors(w: &mut World) {
 
 /// `Actors::gone_items`, ahead of the removal of the dead items: the entries a Finn aimer or a set (a projectile's or
 /// an item's `hitActors`, an ice pellet's `touching`, a Bugs tunnel's `projInside`, a Superman laser's `once` / `over`,
-/// a fighter's reach list) still names stay, and each dead item one names joins them (the kept so the per-tick trace's
-/// record writes it whole).
+/// a fighter's reach list or RecentHitActor) still names stay, and each dead item one names joins them (the kept so
+/// the per-tick trace's record writes it whole).
 fn keep_gone_items(w: &mut World) {
     let named = |w: &World, id: ItemId| {
         let r = ActorRef::Item(id);
@@ -95,6 +95,8 @@ fn keep_gone_items(w: &mut World) {
             // a fighter's Comp_ItemManager list (ReachableItems): a destroy with BlockPickUp set leaves the item there
             || w.actors.reach.iter().any(|x| x.items.contains(&r))
             || w.fighters.iter().any(|(_, f)| f.items.item_reach.as_ref().is_some_and(|x| x.items.contains(&r)))
+            // a fighter's RecentHitActor: an item spawned and hit in one step is never live at a frame's end
+            || w.fighters.iter().any(|(_, f)| f.decay.recent_hit_actor == Some(r))
     };
     let mut gone = std::mem::take(&mut w.actors.gone_items);
     gone.retain(|(id, _)| named(w, *id));

@@ -105,7 +105,7 @@ fn hurt_target(w: &World, pr: ProjectileId) -> bool {
 }
 
 /// `sphereMeets`: a sphere of a hit box (`hitSpheres`) against a sphere at (x, y) in the play plane of radius r.
-fn sphere_meets(s: &WorldSphere, x: Real, y: Real, r: Real) -> bool {
+pub(crate) fn sphere_meets(s: &WorldSphere, x: Real, y: Real, r: Real) -> bool {
     let rr = s.r + r;
     if s.bx.is_some() {
         return seg_box_dist2(s, x, y, 0.0, x, y, 0.0) <= rr * rr;
@@ -217,7 +217,8 @@ fn melee_one_projectile(
         let q = buff::apply_dealt_damage_mods(w, att, prr, &h.p, true);
         let pj = w.actors.projectiles.get(pr).expect("a live projectile");
         let place = V2 { x: pj.x, y: pj.y };
-        let at = Some(V2 { x: over.x, y: over.y });
+        let (ox, oy) = over.place();
+        let at = Some(V2 { x: ox, y: oy });
         let (d, lv) = hits::actor_hit_dir(w, att, &q, q.knock_back_direction, place, at, None);
         let q = hits::with_vacuum(q, lv.as_ref()); // @14980-15016
         // @15158-15462: ReflectProjectiles -> the dealer's Comp_ReflectProjectile.ReflectProjectile(HitActor, the
@@ -609,7 +610,8 @@ fn melee_item_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
                 continue;
             }
             let q = buff::apply_dealt_damage_mods(w, att, ir, &h.p, true); // @5617-5904
-            let at = V2 { x: over.x, y: over.y };
+            let (ox, oy) = over.place();
+            let at = V2 { x: ox, y: oy };
             let (d, lv) = hits::actor_hit_dir(w, att, &q, q.knock_back_direction, V2 { x, y }, Some(at), None);
             let q = hits::with_vacuum(q, lv.as_ref()); // @14980-15016
             // (the packet's X is UE Y, as meleeProjectileTest)
