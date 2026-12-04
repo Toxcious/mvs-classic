@@ -118,13 +118,12 @@ fn two_spectators_watch_a_lobby_match() {
     let players: Vec<String> = st["teams"].as_array().unwrap().iter().flat_map(ids).collect();
     assert_eq!(players, ["p0", "p1"]);
 
-    // a spectator is waited for as a player (NotAllPlayersReady counts the spectators' team)
-    say(&mut core, &b, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+    // a spectator is not waited for: the players ready start it, s1 ready or not
     say(&mut core, &s1, json!({ "t": "lobby.setReady", "on": true }), 0.0);
     say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
-    assert_eq!(a.of("lobby.startFailed").len(), 1, "a spectator not ready");
-    say(&mut core, &s2, json!({ "t": "lobby.setReady", "on": true }), 0.0);
-    assert!(a.state()["ready"].as_array().unwrap().contains(&json!("p3")));
+    assert_eq!(a.of("lobby.startFailed").len(), 1, "a player not ready");
+    say(&mut core, &b, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+    assert!(!a.state()["ready"].as_array().unwrap().contains(&json!("p3")), "s2 is not ready");
     say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
     assert_eq!(a.of("pm.begin").len(), 1, "{:?}", a.of("lobby.startFailed"));
     let no_slot = json!(MAX_SLOTS);
@@ -357,4 +356,17 @@ fn the_leader_spectator_leaving_before_any_result_ends_the_match() {
         assert!(p.of("match.record").is_empty(), "a match with no result has no record");
     }
     assert_eq!(calls.0.lock().unwrap().last().unwrap(), "end 1");
+}
+
+#[test]
+fn a_lobby_with_no_player_cannot_start() {
+    let calls = Calls::default();
+    let mut core = core(&calls);
+    let a = peer(&mut core, 0);
+    say(&mut core, &a, json!({ "t": "lobby.enter", "compat": "c1" }), 0.0);
+    say(&mut core, &a, json!({ "t": "lobby.joinSpectators" }), 0.0);
+    assert_eq!(ids(&a.state()["spectators"]), ["p0"]);
+    say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
+    assert_eq!(a.of("lobby.startFailed").len(), 1);
+    assert!(a.of("pm.begin").is_empty());
 }

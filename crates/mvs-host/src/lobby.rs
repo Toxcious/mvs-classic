@@ -728,7 +728,7 @@ impl Core {
     /// none left, or none sent for a bigger lobby (the leader's game judged a stale copy of the lobby), refuses the
     /// start. `shape`: the match shape the maps were judged for; a lobby that has another now refuses the start
     /// (`LobbyRules::start_shape_holds`).
-    /// The spectators are ready as the players are (NotAllPlayersReady); those whose lobby screen is up and who are
+    /// Only the players are waited for to be ready (NotAllPlayersReady; a spectator need not be); those whose lobby screen is up and who are
     /// in nothing else watch the match, in the lobby's order (their watcher index); the others are left out of it.
     /// None picks in the pre-match or is waited for there.
     /// Unverified: the build's spectators are the backend's; who of them watches is the port's rule.
@@ -739,7 +739,7 @@ impl Core {
         }
         let l = self.lobby_ref();
         let r = &l.rules;
-        if !r.can_start_match() || l.members.keys().any(|id| !r.ready.contains(id)) {
+        if !r.can_start_match() || l.members.keys().any(|id| !r.is_spectator(id) && !r.ready.contains(id)) {
             return self.send(k, &ServerMessage::LobbyStartFailed);
         }
         // (a shape sent that does not read is as good as a different one)

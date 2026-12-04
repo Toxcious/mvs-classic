@@ -914,10 +914,13 @@ impl LobbyRules {
     ///   UnbalancedTeams     not Free For All, and the teams differ in size (@1410c5dd0..6074)
     ///   TooManySpectators   more than MAX_SPECTATORS team-4 members, whether or not the player checks ran
     ///   NoMapsSelected      no enabled map (@1410c61c3)
-    ///   NotAllPlayersReady  the ready count differs from the count of every team's members that are not bots
-    ///                       (@1410c6290..6369), the spectators' team 4 among them
+    ///   NotAllPlayersReady  a team's human member is not ready (the build: the ready count differs from the count
+    ///                       of every team's members that are not bots, @1410c6290..6369, the spectators' team 4
+    ///                       among them)
     ///   YouAreNotTheLeader  (the widget asks for the leader only)
     ///
+    /// Deviation: a spectator is not waited for (the port's own): only the humans in a team have to be
+    /// ready, and a lobby with no player in a team still fails the player counts. The build waits for team 4 too.
     /// Deviation: Versus (the port's own style) takes any split of up to 4 a team: NotEnoughPlayers while a team is
     /// empty, TooManyPlayers for a team over 4, no UnbalancedTeams. Free For All keeps the build's NotEnoughPlayers
     /// under 4 and takes up to 8 (the port's own big matches; the build's TooManyPlayers is over 4).
@@ -948,8 +951,7 @@ impl LobbyRules {
         if self.enabled_maps.is_empty() {
             out.push(BLOCKER_NO_MAPS);
         }
-        let humans = self.players().iter().filter(|p| !p.is_bot).count() + self.spectators.len();
-        if self.ready.len() != humans {
+        if self.players().iter().any(|p| !p.is_bot && !self.ready.contains(&p.account_id)) {
             out.push(BLOCKER_NOT_READY);
         }
         out
@@ -1462,11 +1464,10 @@ mod tests {
         assert!(r.ready.contains(&"h0".to_string()), "a move keeps the ready");
         assert!(!r.join_spectators("h0"), "already one");
         assert!(!r.join_spectators("bot-1"), "a bot is never a spectator");
-        // a spectator is waited for as a player (NotAllPlayersReady counts team 4)
+        // a spectator is not waited for
         r.set_ready("h0", false);
-        assert_eq!(r.get_start_match_blockers(), vec![BLOCKER_NOT_READY]);
-        r.set_ready("h0", true);
         assert!(r.can_start_match(), "{:?}", r.get_start_match_blockers());
+        r.set_ready("h0", true);
         assert_eq!(r.match_setup().ids.len(), 3, "a spectator has no slot");
         // back to the players: the smaller team
         assert!(r.join_players("h0"));
@@ -1474,6 +1475,34 @@ mod tests {
         assert_eq!(r.player_count(), 4);
         assert!(!r.join_players("h0"), "not a spectator");
         assert!(r.can_start_match(), "back as a player, still ready");
+    }
+
+    #[test]
+    fn an_unready_spectator_does_not_block_the_start() {
+        let mut r = humans(3);
+        r.add_bot(1, "finn", "", 3);
+        assert!(r.add_spectator("s", "S", ""));
+        assert!(!r.ready.contains(&"s".to_string()));
+        assert!(r.can_start_match(), "{:?}", r.get_start_match_blockers());
+    }
+
+    #[test]
+    fn an_unready_player_still_blocks_the_start() {
+        let mut r = humans(3);
+        r.add_bot(1, "finn", "", 3);
+        assert!(r.add_spectator("s", "S", ""));
+        r.set_ready("h1", false);
+        assert_eq!(r.get_start_match_blockers(), vec![BLOCKER_NOT_READY]);
+    }
+
+    #[test]
+    fn a_lobby_with_no_players_cannot_start() {
+        let mut r = versus(1, 0);
+        assert!(r.add_spectator("s", "S", ""));
+        r.set_ready("s", true);
+        assert!(r.join_spectators("local"));
+        assert!(r.players().is_empty());
+        assert!(!r.can_start_match());
     }
 
     #[test]

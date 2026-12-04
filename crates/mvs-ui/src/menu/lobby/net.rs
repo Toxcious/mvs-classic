@@ -209,8 +209,9 @@ impl NetLobby {
         true
     }
 
+    /// (a spectator is not waited for: no READY button)
     pub fn has_ready_button(&self) -> bool {
-        !self.am_i_leader()
+        !self.am_i_leader() && !self.rules.is_spectator(self.my_id())
     }
 
     pub fn am_i_leader(&self) -> bool {
