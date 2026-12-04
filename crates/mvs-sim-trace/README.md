@@ -89,7 +89,8 @@ The options:
 - `--not <record path prefix>` (repeatable, run and seeded) drops the differences whose path starts with it
   (`fighters[0].rest.buffs`, with or without the `world.`), counted as `--owner` counts (the unwritten values are
   then printed but not counted). `--not '*.<key>'` drops a key at any depth (`*.pitch`: every item's and
-  projectile's pitch). It is refused with `--round-trip`.
+  projectile's pitch); after `*.` comes one key, never a path (`*.overlapping`, not `*.overlapping.set.len`, which
+  matches nothing and drops nothing). It is refused with `--round-trip`.
 - `--stage-b` (run and seeded) counts only the differences of the stage-B class (`mvs_trace::stable::STABLE`: a
   table of record path patterns and rules), what the sim on the build's float32 and math routines must not move: the
   events (kinds, order, which fighter or actor, their integers; not their floats), every string and flag (states,
