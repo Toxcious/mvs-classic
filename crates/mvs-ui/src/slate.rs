@@ -319,7 +319,7 @@ pub struct Widget {
     pub retained: Option<Retained>,
     /// (the port's own) Quads of the port's own drawn in place of the widget and its children (in the paint's
     /// pixels, white: no picture), tinted by its colour and opacity.
-    pub mesh: Option<Vec<[MeshVertex; 4]>>,
+    pub mesh: Option<Arc<Vec<[MeshVertex; 4]>>>,
     /// The port's own paint order among the siblings: equal values in child order, a higher
     /// value over a lower one; 0 for every widget the build makes.
     pub paint_order: i32,

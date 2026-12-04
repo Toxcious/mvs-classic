@@ -3,7 +3,9 @@
 // picture is brightened round the village and kept dark where the menu's text lies; each window burns on its own,
 // smoke climbs the painted plumes, the moon and the Reindog's heart glow softly, and snow falls the way the painted
 // snow leans.
-// Tex0: the picture. Params[0]: its left and top edges, its width and its height on the menu's 16:9 frame (pixels of
+// Tex0: the picture. Tex1: what changes once a frame, not across the picture, made on the CPU (holiday.rs
+// `frame_rows`): texel k < 26 window k's Burn (x), texel 26 the moon's breath (x), texel 27 + k snow layer k's fall
+// (xy), gust and cell. Params[0]: its left and top edges, its width and its height on the menu's 16:9 frame (pixels of
 // 1920 x 1080). Params[1]: the depth past which a pixel is the background's (cm along the view).
 
 #define SEED 0x51f15e5u
@@ -55,10 +57,7 @@ float N1(float t, float seed) {
 
 // A window's brightness now, about 0.55..1.25: a slow swell and a quick candle waver, both its own.
 float Burn(int k) {
-    float a = HashI(int2(k, 1), SEED), b = HashI(int2(k, 2), SEED);
-    float slow = N1(Time * (0.16 + 0.22 * a) + a * 70, 3.1 + b * 50);
-    float quick = N1(Time * (1.6 + 2.2 * b) + b * 90, 9.7 + a * 50);
-    return 0.55 + 0.45 * slow + 0.25 * quick * smoothstep(0.35, 0.8, slow);
+    return Tex1.Load(int3(k, 0, 0)).x;
 }
 
 // The light of the windows at `p`: how much their panes burn (x), their glow in the air (y) and the light on the snow
@@ -285,11 +284,10 @@ float Snow(float2 uv, int from, int to) {
     float sum = 0;
     [loop] for (int k = from; k < to; k++) {
         float fk = k / 8.0;
-        // (the painted snow leans 28 degrees; each layer a little off it)
-        float lean = 0.48 + 0.14 * (HashI(int2(k, 11), SEED) - 0.5);
-        float2 down = float2(sin(lean), cos(lean));
-        float gust = (N1(Time * 0.07 + k * 0.31, 5.3) - 0.5) * lerp(0.05, 0.30, fk);
-        float cell = lerp(0.028, 0.30, fk * fk) * (0.9 + 0.2 * HashI(int2(k, 12), SEED));
+        // (the painted snow leans 28 degrees, each layer a little off it; a gust; the layer's cell)
+        float4 layer = Tex1.Load(int3(27 + k, 0, 0));
+        float2 down = layer.xy;
+        float gust = layer.z, cell = layer.w;
         float2 q = float2(dot(s, float2(down.y, -down.x)) - gust, dot(s, down)) / cell + 37.7 * k;
         int lane = int(floor(q.x));
         float speed = lerp(0.030, 0.15, fk) * (0.75 + 0.5 * HashI(int2(lane, k), SEED + 1u));
@@ -332,7 +330,7 @@ float4 HolidayMenu(ScreenIn i) : SV_Target {
     // The moon breathes: a wide halo round it, a little light on its face.
     float2 m = p - MOON.xy;
     float md = length(m) - MOON.z;
-    float breath = 0.85 + 0.3 * N1(Time * 0.11, 2.7);
+    float breath = Tex1.Load(int3(26, 0, 0)).x;
     col += float3(0.30, 0.36, 0.62) * 0.11 * breath * exp(-max(md, 0) * 24) * (md > 0 ? 1 : 0.5);
 
     col += float3(0.52, 0.62, 0.85) * 0.10 * Smoke(p);

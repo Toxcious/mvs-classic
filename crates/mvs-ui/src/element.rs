@@ -122,8 +122,8 @@ pub struct MeshEl {
     /// The picture: an object path or a store texture; None: white.
     pub texture: Option<String>,
     pub tint: Rgba,
-    /// Each quad's corners (top left, top right, bottom left, bottom right).
-    pub quads: Vec<[MeshVertex; 4]>,
+    /// Each quad's corners (top left, top right, bottom left, bottom right), shared with the widget that made them.
+    pub quads: Arc<Vec<[MeshVertex; 4]>>,
 }
 
 /// A corner of a `MeshEl` quad.
@@ -457,11 +457,58 @@ fn dx(what: &'static str) -> impl FnOnce(mvs_d3d::core::Error) -> Error {
 /// B, G, R, A as FColor holds them.
 fn vertex_color(c: Rgba) -> [u8; 4] {
     let byte = |x: f32| (x * 255.999).floor() as u8;
-    let srgb = |x: f64| {
-        let x = (x as f32).clamp(0.0, 1.0);
-        byte(if x <= 0.003_130_8 { x * 12.92 } else { x.powf(1.0 / 2.4) * 1.055 - 0.055 })
-    };
-    [srgb(c[2]), srgb(c[1]), srgb(c[0]), byte((c[3] as f32).clamp(0.0, 1.0))]
+    [srgb_byte(c[2]), srgb_byte(c[1]), srgb_byte(c[0]), byte((c[3] as f32).clamp(0.0, 1.0))]
+}
+
+/// The sRGB table's buckets across 0..1 (`srgb_byte`).
+const SRGB_BUCKETS: usize = 4096;
+
+/// The values where the sRGB byte steps up (`srgb_step`), and per bucket of 0..1 the byte at its low end.
+struct SrgbSteps {
+    steps: [f32; 255],
+    start: [u8; SRGB_BUCKETS + 1],
+}
+
+/// A linear channel's sRGB byte (`srgb_byte_of`): its bucket's low byte, then up the steps it is past, a step or two
+/// at most. The same byte without a powf, which a mesh's thousands of corners would pay each frame.
+fn srgb_byte(x: f64) -> u8 {
+    static TABLE: std::sync::OnceLock<SrgbSteps> = std::sync::OnceLock::new();
+    let t = TABLE.get_or_init(|| {
+        let steps: [f32; 255] = std::array::from_fn(|b| srgb_step(b as u8 + 1));
+        let start = std::array::from_fn(|i| {
+            let low = i as f32 / SRGB_BUCKETS as f32;
+            steps.partition_point(|&s| s <= low) as u8
+        });
+        SrgbSteps { steps, start }
+    });
+    let x = (x as f32).clamp(0.0, 1.0);
+    // (x * 4096 is exact, so x is at least its bucket's low end; NaN is bucket 0 and byte 0, as the curve gives it)
+    let mut b = t.start[(x * SRGB_BUCKETS as f32) as usize];
+    while b < 255 && t.steps[usize::from(b)] <= x {
+        b += 1;
+    }
+    b
+}
+
+/// A linear channel in 0..1 as an sRGB byte, by the curve.
+fn srgb_byte_of(x: f32) -> u8 {
+    let s = if x <= 0.003_130_8 { x * 12.92 } else { x.powf(1.0 / 2.4) * 1.055 - 0.055 };
+    (s * 255.999).floor() as u8
+}
+
+/// The least x in 0..1 whose sRGB byte is `b` or more (`b` 1..255): bisected over the floats' bits, which order
+/// as their values do for x >= 0.
+fn srgb_step(b: u8) -> f32 {
+    let (mut lo, mut hi) = (0u32, 1.0f32.to_bits());
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if srgb_byte_of(f32::from_bits(mid)) >= b {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    f32::from_bits(lo)
 }
 
 /// A point through the element's transform.
@@ -525,7 +572,7 @@ impl Builder {
     fn quad(&mut self, shading: &Shading, scissor: RECT, effects: DrawEffects, v: [Vertex; 4]) {
         let first = u32::try_from(self.idx.len()).expect("ui: indices past u32");
         // (a quad wholly inside the zone needs no cut: a mesh's thousands each frame)
-        let zone = self.zone.clone().filter(|z| !v.iter().all(|p| inside(p, z)));
+        let zone = self.zone.as_ref().filter(|z| !v.iter().all(|p| inside(p, z))).cloned();
         match zone {
             None => {
                 let base = u32::try_from(self.verts.len()).expect("ui: vertices past u32");
@@ -646,14 +693,16 @@ impl Builder {
 fn inside(v: &Vertex, zone: &[[f64; 2]]) -> bool {
     let (x, y) = (f64::from(v.pos[0]), f64::from(v.pos[1]));
     let n = zone.len();
-    let (mut pos, mut neg) = (false, false);
-    for i in 0..n {
-        let (a, b) = (zone[i], zone[(i + 1) % n]);
+    let (mut pos, mut neg, mut area) = (false, false, 0.0);
+    // (each edge from a corner to the next, the last back to the first: no division a corner, as a mesh's thousands
+    // of quads would pay)
+    for (i, &a) in zone.iter().enumerate() {
+        let b = zone[if i + 1 == n { 0 } else { i + 1 }];
         let s = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
         pos |= s > 0.0;
         neg |= s < 0.0;
+        area += a[0] * b[1] - b[0] * a[1];
     }
-    let area: f64 = (0..n).map(|i| zone[i][0] * zone[(i + 1) % n][1] - zone[(i + 1) % n][0] * zone[i][1]).sum();
     n >= 3 && area != 0.0 && !(pos && neg)
 }
 
@@ -1490,7 +1539,7 @@ impl Ui {
                     color: vertex_color(std::array::from_fn(|i| c.color[i] * e.tint[i])),
                     pixel: [0; 2],
                 };
-                for q in &e.quads {
+                for q in e.quads.iter() {
                     b.quad(&shading, scissor, fx, [v(q[0]), v(q[1]), v(q[2]), v(q[3])]);
                 }
             }
@@ -1647,6 +1696,30 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn srgb_bytes_by_their_steps_are_the_curve_s() {
+        // (every float in 0..1 where the step table could disagree: each step's neighbours, and a spread between)
+        let one = 1.0f32.to_bits();
+        let mut bits: Vec<u32> = (0..=one).step_by(4099).collect();
+        for b in 1..=255u8 {
+            let s = srgb_step(b).to_bits();
+            bits.extend(s.saturating_sub(64)..=(s + 64).min(one));
+        }
+        for x in bits.into_iter().map(f32::from_bits) {
+            assert_eq!(srgb_byte(f64::from(x)), srgb_byte_of(x), "at {x}");
+        }
+    }
+
+    /// Every float in 0..1 (a billion: run it by hand in release after a change to the curve).
+    #[test]
+    #[ignore = "slow: every float in 0..1"]
+    fn srgb_bytes_by_their_steps_are_the_curve_s_everywhere() {
+        for bits in 0..=1.0f32.to_bits() {
+            let x = f32::from_bits(bits);
+            assert_eq!(srgb_byte(f64::from(x)), srgb_byte_of(x), "at {x}");
+        }
+    }
 
     #[test]
     fn vertex_color_is_srgb_bgra() {

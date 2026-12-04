@@ -3,12 +3,13 @@
 //! Owed to the match options' track: the cards' pictures held while the home screen is up (`matchOptionsPictures`).
 
 use std::any::Any;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
 use super::controls::interactor::{batch_set_context, set_interactable};
 use super::controls::{bind, find, focus_frame, prop_f64, wd};
-use super::holiday_lights::{self, Bulb, Rng};
+use super::holiday_lights::{self, Bulb, Quad, Rng};
 use super::modals::show_modal_generic;
 use crate::element::MeshVertex;
 use crate::menu::controller::{Controller, Cx};
@@ -36,6 +37,8 @@ fn set_wobbler_top_left(cx: &mut Cx<'_>, fc: &str, x: f64, y: f64) {
 #[derive(Debug, Default)]
 pub struct PlayOnline {
     interact_timer: f64,
+    /// The PLAY! snow (`lay_winter`): the face's corners it was made for (`face_corners`), its quads and its bulbs.
+    winter: Option<([f64; 7], Vec<Quad>, Vec<Bulb>)>,
 }
 
 impl PlayOnline {
@@ -197,7 +200,7 @@ impl Controller for PlayOnline {
     /// (the port's own) The background switch changes the active event while the button shows.
     fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
         Self::update_winter(cx);
-        lay_winter(cx);
+        self.lay_winter(cx);
     }
 
     fn destruct(&mut self, cx: &mut Cx<'_>) {
@@ -258,19 +261,39 @@ const SNOW_BLUE: [f64; 4] = [0.539, 0.694, 0.913, 1.0];
 const SNOW_RIM: [f64; 4] = [0.40, 0.53, 0.82, 1.0];
 const SNOW_SHADE: [f64; 4] = [0.10, 0.013, 0.0, 0.32];
 
-/// (the port's own) The PLAY! snow: a soft cap over the button's face (WBP_QuadButton, as last painted), its ends
-/// rounded over the corners, drawn in place of the event's strip; the focus outline goes round it.
-fn lay_winter(cx: &mut Cx<'_>) {
-    let image = find(cx, "Image_36");
-    let winter = find(cx, "Winter_Treatment");
-    let face = find(cx, "WBP_QuadButton");
-    let t = cx.view.tree();
-    if !t.widget(winter).shown() {
-        return;
+impl PlayOnline {
+    /// (the port's own) The PLAY! snow: a soft cap over the button's face (WBP_QuadButton, as last painted), its ends
+    /// rounded over the corners, drawn in place of the event's strip; the focus outline goes round it. The snow is
+    /// made again only when the face moves: each frame only its lights twinkle.
+    fn lay_winter(&mut self, cx: &mut Cx<'_>) {
+        let image = find(cx, "Image_36");
+        let winter = find(cx, "Winter_Treatment");
+        let face = find(cx, "WBP_QuadButton");
+        let t = cx.view.tree();
+        if !t.widget(winter).shown() {
+            return;
+        }
+        let Some(p) = t.painted(face) else {
+            wd(cx, image).mesh = Some(Arc::default());
+            return;
+        };
+        let corners = face_corners(t.widget(face), p);
+        if self.winter.as_ref().is_none_or(|(c, _, _)| *c != corners) {
+            let (quads, bulbs) = snow_shape(corners);
+            self.winter = Some((corners, quads, bulbs));
+        }
+        let Some((_, snow, bulbs)) = &self.winter else { return };
+        let now = cx.now();
+        let tw: Vec<f64> = bulbs.iter().map(|b| b.twinkle(now)).collect();
+        let mut quads = snow.clone();
+        for (b, &tw) in bulbs.iter().zip(&tw) {
+            holiday_lights::bloom(&mut quads, b, tw);
+        }
+        for (b, &tw) in bulbs.iter().zip(&tw) {
+            holiday_lights::bulb(&mut quads, b, tw, false);
+        }
+        wd(cx, image).mesh = Some(Arc::new(quads));
     }
-    let now = cx.now();
-    let quads = t.painted(face).map(|p| snow_mesh(t.widget(face), p, now)).unwrap_or_default();
-    wd(cx, image).mesh = Some(quads);
 }
 
 /// Raised-cosine mounds (centre, half width, height) summed at `x`.
@@ -306,10 +329,8 @@ fn snow_profile(x: f64, len: f64) -> Option<(f64, f64)> {
     Some((top, bot))
 }
 
-/// The cap's quads over the face `q` painted as `p`, at `t` s: per column across it, the shadow, then the snow from its
-/// top (as seen from above) over the crease and down its front to its rim, each edge softened over a pixel; then the
-/// Christmas lights buried in its front (`holiday_lights`), their glow on the snow under them.
-fn snow_mesh(q: &Widget, p: Painted, t: f64) -> Vec<[MeshVertex; 4]> {
+/// The face `q` painted as `p`: its top left, top right and bottom left corners (pixels) and its pixels per Slate unit.
+fn face_corners(q: &Widget, p: Painted) -> [f64; 7] {
     let m = p.transform;
     let corner = |k: &str| {
         let s = |axis: &str| {
@@ -320,7 +341,16 @@ fn snow_mesh(q: &Widget, p: Painted, t: f64) -> Vec<[MeshVertex; 4]> {
         [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]
     };
     let (tl, tr, bl) = (corner("TopLeft"), corner("TopRight"), corner("BottomLeft"));
-    let px = m[0].hypot(m[1]);
+    [tl[0], tl[1], tr[0], tr[1], bl[0], bl[1], m[0].hypot(m[1])]
+}
+
+/// The cap's quads over the face of `corners` (`face_corners`): per column across it, the shadow, then the snow from
+/// its top (as seen from above) over the crease and down its front to its rim, each edge softened over a pixel; and
+/// the Christmas lights buried in its front (`holiday_lights`), whose quads, their glow on the snow under them, go
+/// over these.
+fn snow_shape(corners: [f64; 7]) -> (Vec<Quad>, Vec<Bulb>) {
+    let [tl, tr, bl] = [[corners[0], corners[1]], [corners[2], corners[3]], [corners[4], corners[5]]];
+    let px = corners[6];
     let unit = |a: [f64; 2], b: [f64; 2]| {
         let (x, y) = (b[0] - a[0], b[1] - a[1]);
         let l = x.hypot(y).max(1e-6);
@@ -329,7 +359,7 @@ fn snow_mesh(q: &Widget, p: Painted, t: f64) -> Vec<[MeshVertex; 4]> {
     let (along, edge) = unit(tl, tr);
     let (down, _) = unit(tl, bl);
     if px <= 0.0 || edge <= 0.0 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let len = edge / px;
     let place = |x: f64, y: f64| [tl[0] + (along[0] * x + down[0] * y) * px, tl[1] + (along[1] * x + down[1] * y) * px];
@@ -422,11 +452,5 @@ fn snow_mesh(q: &Widget, p: Painted, t: f64) -> Vec<[MeshVertex; 4]> {
         }
         x += rng.range(52.0, 88.0);
     }
-    for b in &bulbs {
-        holiday_lights::bloom(&mut shadow, b, t);
-    }
-    for b in &bulbs {
-        holiday_lights::bulb(&mut shadow, b, t, false);
-    }
-    shadow
+    (shadow, bulbs)
 }

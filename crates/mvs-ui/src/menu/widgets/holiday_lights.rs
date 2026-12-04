@@ -73,7 +73,7 @@ impl Bulb {
 
     /// Its brightness at `t` s, 0.75..1.3: two slow waves of unrelated lengths, so it never repeats a beat, and its
     /// swells.
-    fn twinkle(&self, t: f64) -> f64 {
+    pub fn twinkle(&self, t: f64) -> f64 {
         let v =
             0.5 + 0.25 * (self.speed * t + self.phase).sin() + 0.25 * (1.04 * self.speed * t + 2.3 * self.phase).sin();
         0.75 + 0.25 * v + 0.3 * self.swell(t)
@@ -126,26 +126,29 @@ fn vert(pos: [f64; 2], c: [f64; 3], a: f64) -> MeshVertex {
 pub fn glow(out: &mut Vec<Quad>, at: [f64; 2], radius: f64, colour: [f64; 3], fall: impl Fn(f64) -> f64) {
     const RINGS: [f64; 5] = [0.0, 0.18, 0.38, 0.65, 1.0];
     const SIDES: usize = 12;
-    let p = |r: f64, k: usize| {
+    // (the ring's alphas and the sides' directions once, not at each corner)
+    let alpha = RINGS.map(fall);
+    let dir: [[f64; 2]; SIDES + 1] = std::array::from_fn(|k| {
         let a = 2.0 * PI * k as f64 / SIDES as f64;
-        [at[0] + a.cos() * r * radius, at[1] + a.sin() * r * radius]
-    };
-    for w in RINGS.windows(2) {
-        let (r0, r1) = (w[0], w[1]);
+        [a.cos(), a.sin()]
+    });
+    let p = |r: f64, k: usize| [at[0] + dir[k][0] * r * radius, at[1] + dir[k][1] * r * radius];
+    for i in 0..RINGS.len() - 1 {
+        let (r0, r1) = (RINGS[i], RINGS[i + 1]);
+        let (a0, a1) = (alpha[i], alpha[i + 1]);
         for k in 0..SIDES {
             out.push([
-                vert(p(r0, k), colour, fall(r0)),
-                vert(p(r0, k + 1), colour, fall(r0)),
-                vert(p(r1, k), colour, fall(r1)),
-                vert(p(r1, k + 1), colour, fall(r1)),
+                vert(p(r0, k), colour, a0),
+                vert(p(r0, k + 1), colour, a0),
+                vert(p(r1, k), colour, a1),
+                vert(p(r1, k + 1), colour, a1),
             ]);
         }
     }
 }
 
-/// The bulb's bloom, following its twinkle: a wide faint halo of its colour, then a hot paler one hugging the glass.
-pub fn bloom(out: &mut Vec<Quad>, b: &Bulb, t: f64) {
-    let tw = b.twinkle(t);
+/// The bulb's bloom at its twinkle `tw`: a wide faint halo of its colour, then a hot paler one hugging the glass.
+pub fn bloom(out: &mut Vec<Quad>, b: &Bulb, tw: f64) {
     let r = 64.0 / 1.9 * b.scale;
     let fall = |f: f64| {
         let d = f * 64.0;
@@ -169,8 +172,9 @@ fn half_width(u: f64) -> f64 {
     GLASS_HALF * f
 }
 
-/// The glass's colour and alpha at (`u` past the socket, `v` across, as a share of the half width there).
-fn glass_colour(b: &Bulb, tw: f64, u: f64, v: f64) -> ([f64; 3], f64) {
+/// The glass's shading at (`u` past the socket, `v` across, as a share of the half width there), the same for every
+/// bulb: its hot core, its darker edge, the streak, the spark and the rim (`glass_colour`).
+fn glass_terms(u: f64, v: f64) -> [f64; 5] {
     let w = half_width(u).max(0.1);
     let va = v * w;
     let rr = ((u - 4.2).powi(2) / 9.0 + va * va / 2.6).sqrt();
@@ -181,6 +185,28 @@ fn glass_colour(b: &Bulb, tw: f64, u: f64, v: f64) -> ([f64; 3], f64) {
     let streak = (-((v + 0.55) / 0.13).powi(2) - ((u - 3.6) / 2.4).powi(2)).exp() * up;
     let spark = (-((v + 0.45) / 0.12).powi(2) - ((u - 1.7) / 0.7).powi(2)).exp() * up;
     let rim = (-((v - 0.86) / 0.1).powi(2)).exp() * (u / GLASS * PI).sin().max(0.0);
+    [core, edge, streak, spark, rim]
+}
+
+/// The glass's rows down its length and columns across (the highlight's own column at -0.48).
+const GLASS_US: [f64; 11] = [0.0, 0.9, 1.7, 2.6, 3.6, 4.8, 6.2, 7.6, 8.9, 10.0, GLASS];
+const GLASS_VS: [f64; 11] = [-1.0, -0.8, -0.66, -0.55, -0.44, -0.25, 0.05, 0.4, 0.74, 0.86, 1.0];
+
+/// `glass_terms` at each row and column of the glass, then at its rounded point (GLASS, 0).
+type GlassGrid = ([[[f64; 5]; 11]; 11], [f64; 5]);
+
+/// The `GlassGrid`, made once.
+fn glass_grid() -> &'static GlassGrid {
+    static GRID: std::sync::OnceLock<GlassGrid> = std::sync::OnceLock::new();
+    GRID.get_or_init(|| {
+        let grid = std::array::from_fn(|i| std::array::from_fn(|j| glass_terms(GLASS_US[i], GLASS_VS[j])));
+        (grid, glass_terms(GLASS, 0.0))
+    })
+}
+
+/// The glass's colour and alpha of the bulb `b` at its twinkle `tw` where its shading is `terms` (`glass_terms`).
+fn glass_colour(b: &Bulb, tw: f64, terms: &[f64; 5]) -> ([f64; 3], f64) {
+    let [core, edge, streak, spark, rim] = *terms;
     let c = std::array::from_fn(|i| {
         let lit = b.colour[i] * (0.32 + 1.55 * core) + core.powi(2) * 0.6;
         let g = lit * tw * (1.0 - 0.62 * edge);
@@ -189,10 +215,9 @@ fn glass_colour(b: &Bulb, tw: f64, u: f64, v: f64) -> ([f64; 3], f64) {
     (c, 1.0)
 }
 
-/// The bulb's quads: its socket (unless `socket` is false, where the bulb is buried to its glass), then its glass,
-/// each edge softened over about a pixel.
-pub fn bulb(out: &mut Vec<Quad>, b: &Bulb, t: f64, socket: bool) {
-    let tw = b.twinkle(t);
+/// The bulb's quads at its twinkle `tw`: its socket (unless `socket` is false, where the bulb is buried to its glass),
+/// then its glass, each edge softened over about a pixel.
+pub fn bulb(out: &mut Vec<Quad>, b: &Bulb, tw: f64, socket: bool) {
     let feather = 0.9 / b.scale;
     if socket {
         // dark ribbed plastic with a soft sheen up one side, its collar darkest where the glass sits in it and lit
@@ -230,17 +255,19 @@ pub fn bulb(out: &mut Vec<Quad>, b: &Bulb, t: f64, socket: bool) {
             }
         }
     }
-    // the glass: rows down its length, columns across (the highlight's own column at -0.48)
-    const US: [f64; 11] = [0.0, 0.9, 1.7, 2.6, 3.6, 4.8, 6.2, 7.6, 8.9, 10.0, GLASS];
-    const VS: [f64; 11] = [-1.0, -0.8, -0.66, -0.55, -0.44, -0.25, 0.05, 0.4, 0.74, 0.86, 1.0];
+    // the glass: rows down its length, columns across, its colours from the shading made once (`glass_grid`)
+    const US: [f64; 11] = GLASS_US;
+    const VS: [f64; 11] = GLASS_VS;
+    let (grid, tip) = glass_grid();
+    let colour: [[([f64; 3], f64); 11]; 11] =
+        std::array::from_fn(|i| std::array::from_fn(|j| glass_colour(b, tw, &grid[i][j])));
     let g = |u: f64| u + SOCKET;
-    for w in US.windows(2) {
-        let (u0, u1) = (w[0], w[1]);
+    for i in 0..US.len() - 1 {
+        let (u0, u1) = (US[i], US[i + 1]);
         let (w0, w1) = (half_width(u0), half_width(u1));
-        for p in VS.windows(2) {
-            let (v0, v1) = (p[0], p[1]);
-            let c = |u: f64, v: f64| glass_colour(b, tw, u, v);
-            let (a, ba, c0, d) = (c(u0, v0), c(u0, v1), c(u1, v0), c(u1, v1));
+        for j in 0..VS.len() - 1 {
+            let (v0, v1) = (VS[j], VS[j + 1]);
+            let (a, ba, c0, d) = (colour[i][j], colour[i][j + 1], colour[i + 1][j], colour[i + 1][j + 1]);
             out.push([
                 vert(b.place(g(u0), v0 * w0), a.0, a.1),
                 vert(b.place(g(u0), v1 * w0), ba.0, ba.1),
@@ -248,8 +275,9 @@ pub fn bulb(out: &mut Vec<Quad>, b: &Bulb, t: f64, socket: bool) {
                 vert(b.place(g(u1), v1 * w1), d.0, d.1),
             ]);
         }
-        for side in [-1.0, 1.0] {
-            let (c0, c1) = (glass_colour(b, tw, u0, side).0, glass_colour(b, tw, u1, side).0);
+        // (the outer columns are the sides, v -1 and 1)
+        for (side, j) in [(-1.0, 0), (1.0, VS.len() - 1)] {
+            let (c0, c1) = (colour[i][j].0, colour[i + 1][j].0);
             out.push([
                 vert(b.place(g(u0), side * w0), c0, 1.0),
                 vert(b.place(g(u1), side * w1), c1, 1.0),
@@ -259,7 +287,7 @@ pub fn bulb(out: &mut Vec<Quad>, b: &Bulb, t: f64, socket: bool) {
         }
     }
     // the rounded point's own soft edge
-    let tip = glass_colour(b, tw, GLASS, 0.0).0;
+    let tip = glass_colour(b, tw, tip).0;
     let (a, z) = (b.place(g(US[9]), -half_width(US[9])), b.place(g(US[9]), half_width(US[9])));
     out.push([
         vert(a, tip, 1.0),
@@ -269,8 +297,38 @@ pub fn bulb(out: &mut Vec<Quad>, b: &Bulb, t: f64, socket: bool) {
     ]);
 }
 
-/// A wire along `points` (pixels), `width` across, its edges softened over a pixel, lit by the `bulbs` near it.
-pub fn wire(out: &mut Vec<Quad>, points: &[[f64; 2]], width: f64, bulbs: &[Bulb], t: f64) {
+/// A wire along `points` (pixels), `width` across, and per point the bulbs near enough to light it, each with the
+/// share of its light that reaches the point at a twinkle of 1: all of it made once, only the twinkles change.
+#[derive(Debug)]
+pub struct Wire {
+    points: Vec<[f64; 2]>,
+    width: f64,
+    near: Vec<Vec<(usize, f64)>>,
+}
+
+impl Wire {
+    /// The wire along `points`, `width` across, among `bulbs`.
+    pub fn new(points: Vec<[f64; 2]>, width: f64, bulbs: &[Bulb]) -> Wire {
+        let near = points
+            .iter()
+            .map(|p| {
+                bulbs
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(k, b)| {
+                        let r = (p[0] - b.at[0]).hypot(p[1] - b.at[1]) / (5.5 * b.scale);
+                        (r < 2.5).then(|| (k, 0.28 * (-r * r).exp()))
+                    })
+                    .collect()
+            })
+            .collect();
+        Wire { points, width, near }
+    }
+}
+
+/// The wire `w`'s quads, its edges softened over a pixel, lit by the `bulbs` near it at their twinkles `tw`.
+pub fn wire(out: &mut Vec<Quad>, w: &Wire, bulbs: &[Bulb], tw: &[f64]) {
+    let (points, width) = (&w.points, w.width);
     let normal = |i: usize| {
         let (a, b) = (points[i.saturating_sub(1)], points[(i + 1).min(points.len() - 1)]);
         let (x, y) = (b[0] - a[0], b[1] - a[1]);
@@ -278,15 +336,11 @@ pub fn wire(out: &mut Vec<Quad>, points: &[[f64; 2]], width: f64, bulbs: &[Bulb]
         [-y / l, x / l]
     };
     let lit = |i: usize, base: [f64; 3]| -> [f64; 3] {
-        let p = points[i];
         let mut c = base;
-        for b in bulbs {
-            let r = (p[0] - b.at[0]).hypot(p[1] - b.at[1]) / (5.5 * b.scale);
-            if r < 2.5 {
-                let a = 0.28 * (-r * r).exp() * b.twinkle(t);
-                for (k, x) in c.iter_mut().enumerate() {
-                    *x += b.colour[k] * a;
-                }
+        for &(b, share) in &w.near[i] {
+            let a = share * tw[b];
+            for (k, x) in c.iter_mut().enumerate() {
+                *x += bulbs[b].colour[k] * a;
             }
         }
         c
@@ -346,11 +400,41 @@ fn catenary(a: [f64; 2], b: [f64; 2], length: f64, n: usize) -> Vec<[f64; 2]> {
         .collect()
 }
 
-/// The string hung over the top of a screen whose top left is `origin` and that is `size` pixels, at `t` s: a garland
-/// in three swags across the top and a short drop at each corner to a hook off the side. It hangs behind the screen's
-/// widgets; no bulb hangs where one of the rectangles in `keep_clear` (pixels: left, top, right, bottom) would hide
-/// it.
-pub fn top_string(origin: [f64; 2], size: [f64; 2], keep_clear: &[[f64; 4]], t: f64) -> Vec<Quad> {
+/// A string of lights laid out: its bulbs and its wires, made once for a place on the screen (`Lights::quads` draws
+/// it at a time).
+#[derive(Debug)]
+pub struct Lights {
+    bulbs: Vec<Bulb>,
+    wires: Vec<Wire>,
+}
+
+impl Lights {
+    /// The string hung over the top of a screen whose top left is `origin` and that is `size` pixels: a garland in
+    /// three swags across the top and a short drop at each corner to a hook off the side. It hangs behind the
+    /// screen's widgets; no bulb hangs where one of the rectangles in `keep_clear` (pixels: left, top, right,
+    /// bottom) would hide it.
+    pub fn top_string(origin: [f64; 2], size: [f64; 2], keep_clear: &[[f64; 4]]) -> Lights {
+        top_string(origin, size, keep_clear)
+    }
+
+    /// Its quads at `t` s into `out` (emptied first): the blooms, the wires, the bulbs.
+    pub fn quads(&self, t: f64, out: &mut Vec<Quad>) {
+        out.clear();
+        let tw: Vec<f64> = self.bulbs.iter().map(|b| b.twinkle(t)).collect();
+        for (b, &tw) in self.bulbs.iter().zip(&tw) {
+            bloom(out, b, tw);
+        }
+        for w in &self.wires {
+            wire(out, w, &self.bulbs, &tw);
+        }
+        for (b, &tw) in self.bulbs.iter().zip(&tw) {
+            bulb(out, b, tw, true);
+        }
+    }
+}
+
+/// `Lights::top_string`.
+fn top_string(origin: [f64; 2], size: [f64; 2], keep_clear: &[[f64; 4]]) -> Lights {
     let k = size[1] / 1080.0;
     let at = |x: f64, y: f64| [origin[0] + x * k, origin[1] + y * k];
     let right = size[0] / k;
@@ -381,7 +465,7 @@ pub fn top_string(origin: [f64; 2], size: [f64; 2], keep_clear: &[[f64; 4]], t: 
             catenary(a, b, length, 56)
         })
         .collect();
-    let mut wires = Vec::new();
+    let mut points = Vec::new();
     let mut bulbs = Vec::new();
     let mut last = usize::MAX;
     let mut gap = rng.range(20.0, 60.0) * k;
@@ -412,19 +496,10 @@ pub fn top_string(origin: [f64; 2], size: [f64; 2], keep_clear: &[[f64; 4]], t: 
             walked += l;
         }
         gap = next - walked;
-        wires.push(pts);
+        points.push(pts);
     }
-    let mut out = Vec::new();
-    for b in &bulbs {
-        bloom(&mut out, b, t);
-    }
-    for w in &wires {
-        wire(&mut out, w, 1.3 * k, &bulbs, t);
-    }
-    for b in &bulbs {
-        bulb(&mut out, b, t, true);
-    }
-    out
+    let wires = points.into_iter().map(|p| Wire::new(p, 1.3 * k, &bulbs)).collect();
+    Lights { bulbs, wires }
 }
 
 #[cfg(test)]

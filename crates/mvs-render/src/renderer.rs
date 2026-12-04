@@ -1460,6 +1460,7 @@ impl Renderer {
         // (the port's own: the main menu's Festiversus picture, under the slants and the preview's effects)
         if menu {
             self.holiday.draw(&fr, self.menu.holiday_plane(), f.time.real)?;
+            self.timer.mark(gpu, "holiday");
         }
         let stencil = if passes.custom_depth && self.custom_depth_alone {
             Some(self.post.stencil_srv(gpu, &self.targets)?)

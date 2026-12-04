@@ -7,6 +7,8 @@
 //!
 //! In a match the renderer draws no look but an approved one built as a feature: Rising Lava's (`lava.rs`).
 
+pub(crate) mod cpu;
+
 use std::path::Path;
 use std::sync::Arc;
 

@@ -184,7 +184,12 @@ pub struct Homescreen {
     background_switch: Option<WidgetId>,
     /// The Christmas lights' widget (`add_lights`).
     lights: Option<WidgetId>,
+    /// The string laid out (`lay_lights`) and the screen and the rectangles it was laid out for.
+    lights_laid: Option<(LightsPlace, holiday_lights::Lights)>,
 }
+
+/// Where the lights hang: the screen's top left and size, the rectangles they keep clear of.
+type LightsPlace = ([f64; 2], [f64; 2], Vec<[f64; 4]>);
 
 impl Homescreen {
     /// OnPartyChanged @13806: WBP_PlayOnline.PartyChange(party.full), on each change of the party and
@@ -363,7 +368,7 @@ impl Homescreen {
 
     /// The lights' quads now, over the screen the home screen fills, kept off the XP bar and the news card; none
     /// unless the Festiversus background shows.
-    fn lay_lights(&self, cx: &mut Cx<'_>) {
+    fn lay_lights(&mut self, cx: &mut Cx<'_>) {
         let Some(w) = self.lights else { return };
         let on = cx.prefs.ui.menu_background == holiday_lights::FESTIVERSUS;
         let t = cx.view.tree();
@@ -389,16 +394,21 @@ impl Homescreen {
                 [lo(xs), lo(ys), hi(xs), hi(ys)]
             })
         };
-        let quads = match (on, t.widget(w).parent.and_then(rect)) {
-            (true, Some(screen)) => {
-                let clear: Vec<[f64; 4]> =
-                    ["UI_AccountLevel_XPBar", "UI_PromoTickerSmall"].iter().filter_map(|n| rect(find(cx, n))).collect();
-                let size = [screen[2] - screen[0], screen[3] - screen[1]];
-                holiday_lights::top_string([screen[0], screen[1]], size, &clear, cx.now())
+        let mut quads = Vec::new();
+        if let (true, Some(screen)) = (on, t.widget(w).parent.and_then(rect)) {
+            let clear: Vec<[f64; 4]> =
+                ["UI_AccountLevel_XPBar", "UI_PromoTickerSmall"].iter().filter_map(|n| rect(find(cx, n))).collect();
+            let place = ([screen[0], screen[1]], [screen[2] - screen[0], screen[3] - screen[1]], clear);
+            // (laid out again only when the screen or what it keeps clear of moves: each frame only twinkles)
+            if self.lights_laid.as_ref().is_none_or(|(p, _)| *p != place) {
+                let lights = holiday_lights::Lights::top_string(place.0, place.1, &place.2);
+                self.lights_laid = Some((place, lights));
             }
-            _ => Vec::new(),
-        };
-        wd(cx, w).mesh = Some(quads);
+            if let Some((_, lights)) = &self.lights_laid {
+                lights.quads(cx.now(), &mut quads);
+            }
+        }
+        wd(cx, w).mesh = Some(std::sync::Arc::new(quads));
     }
 
     /// The switch's tip: "Menu Background: " and the shown background's name.
