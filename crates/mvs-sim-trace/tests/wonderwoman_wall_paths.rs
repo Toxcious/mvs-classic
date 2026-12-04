@@ -1,8 +1,10 @@
 //! A knockback that starts inside WW_ShieldActor's WallbounceCollision, no trace match runs (`fighter/body.rs`
-//! `collide_platforms`' start-penetrating side branch). wonderwoman-combat's frame 7867: the dummy (fighter 1) just
-//! hit, its launch pending, Wonder Woman's wall standing at [917.32, 989.32] (half thickness 36). The dummy is put
-//! inside the wall and its launch set to the Lab read's (a bot at the wall's near side, kb [2075, 1452], mirrored
-//! here: the launch goes left into the wall's right face); the shield's 1.0 s buffer is taken as past.
+//! `collide_platforms`' start-penetrating side branch). The frame is the oracle's wonderwoman-combat 7867
+//! (`harness::at`): the Rust baseline drifts from tick 2511, where Wonder Woman's hit-gated windows open after her
+//! shield's hit, and the frames of it with a shield have a wall that jumps on the launch frame. At 7867 the dummy
+//! (fighter 1) just hit, its launch pending, Wonder Woman's wall standing at [917.32, 989.32] (half thickness 36). The
+//! dummy is put inside the wall and its launch set to the Lab read's (a bot at the wall's near side, kb [2075, 1452],
+//! mirrored here: the launch goes left into the wall's right face); the shield's 1.0 s buffer is taken as past.
 //! Near side (short of the mid-plane): out of the near face, the bounce off it, x held there through the bounce's
 //! pause, y as the build's (23.999 over the bounce's frame, not the trapezoid move's 24.633). Far side: out the far
 //! face with the velocity kept.
@@ -19,7 +21,7 @@ const FACE: f32 = 989.3214;
 
 /// The frame with the dummy at `x` inside the wall, its launch the Lab's, the wall's buffer over.
 fn set_up(x: f32) -> Option<Harness> {
-    let mut h = harness::at_baseline("wonderwoman-combat", AT)?;
+    let mut h = harness::at("wonderwoman-combat", AT)?;
     let ids: Vec<_> =
         h.w.actors
             .actors
