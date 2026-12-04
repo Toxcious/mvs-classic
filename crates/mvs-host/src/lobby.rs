@@ -709,7 +709,9 @@ impl Core {
         let Some(l) = self.lobby.as_ref().filter(|_| c.in_lobby) else { return };
         // (refused to a member in the pre-match, its match or the lobby's rematch vote and wait; one in none of them
         // watches the match from its start, or from now when it runs)
-        if l.set.is_some() || c.pm.is_some() || c.watch_pm.is_some() || c.match_id.is_some() || c.watching.is_some() {
+        // (the set runs from its match's start: the vote and the wait are a set with its match over)
+        let voting = l.set.is_some() && l.match_id.is_none();
+        if voting || c.pm.is_some() || c.watch_pm.is_some() || c.match_id.is_some() || c.watching.is_some() {
             return;
         }
         let id = c.id.clone();

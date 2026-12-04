@@ -335,3 +335,15 @@ fn a_spectator_who_comes_up_in_the_pre_match_watches_the_match() {
         assert_eq!(p.of("pm.begin")[0]["watcher"], json!(w));
     }
 }
+
+/// A member who joins the spectators while a match that takes the vote runs watches it at once, as in a match with no
+/// vote: only the vote and the wait after it refuse the move.
+#[test]
+fn a_member_joins_the_spectators_of_a_match_under_way() {
+    let mut l = lobby(true, false);
+    let c = newcomer(&mut l, 3);
+    tell(&mut l, &c, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }));
+    tell(&mut l, &c, json!({ "t": "lobby.joinSpectators" }));
+    assert_eq!(spectators(&c), ["p2", "p3"]);
+    assert_eq!(c.of("match.start").len(), 1, "it watches the match under way");
+}
