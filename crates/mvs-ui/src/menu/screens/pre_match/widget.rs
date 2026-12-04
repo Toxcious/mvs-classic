@@ -1552,11 +1552,21 @@ impl PreMatch {
             let eq = self.equipper(cx);
             cx.visit::<PerksEquipper, _>(eq, |e, cx| e.update_context(cx, guid));
         }
+        // Deviation (the port's own, a player's request): from the reveal on (states 8 and 9) every loadout's slots,
+        // the big match's cards' too, take the local player's cursor and focus (player 0), so hovering anyone's perks
+        // shows their tooltips as the local loadout's do. The build gives each loadout its own Player Index, whose
+        // cursor is not this machine's.
+        let reveal = (REVEALING_PERKS..=READY).contains(&self.state);
         for lo in self.built_loadouts(cx) {
             cx.visit::<PerksLoadout, _>(lo, |l, cx| {
-                let p = l.player_index;
+                let p = if reveal { 0 } else { l.player_index };
                 l.update_context(cx, guid, p);
             });
+        }
+        if reveal && let Some(r) = &self.cards {
+            for (_, lo) in r.loadouts() {
+                cx.visit::<PerksLoadout, _>(lo, |l, cx| l.update_context(cx, guid, 0));
+            }
         }
         // PM@92081-92120 and PM@93029-93068: the nav (as its main context) and the social panel
         if let Some(n) = self.nav.filter(|&n| !cx.view.is_destroyed(n)) {
@@ -2297,6 +2307,7 @@ impl PreMatch {
                 PreMatchEvent::Locked { account, pick } => self.online_player_locked(cx, &account, &pick),
                 PreMatchEvent::PlayersReady { picks, map } => self.online_players_ready(cx, &picks, &map),
                 PreMatchEvent::ReadyPerks { account } => self.player_ready_perks(cx, &account),
+                PreMatchEvent::PerksPreviewed { account, perks } => self.ally_perks_previewed(cx, &account, &perks),
                 PreMatchEvent::AllLockedPerks { perks } => self.all_players_locked_perks(cx, perks),
                 PreMatchEvent::Kick(note) => self.kick_back_to_main_menu(cx, &kick_text(&note)),
                 PreMatchEvent::MatchmakingStarted => self.on_matchmaking_started(cx),
@@ -2430,6 +2441,23 @@ impl PreMatch {
             return;
         }
         self.player_locked_perks(cx, at);
+    }
+
+    /// Online pm.perkPreview (the port's own message): the ally's perks while it picks reach the ally preview
+    /// (native OnPreviewPerksToAlly on UI_Perks_LoadoutAllyPreview): its AllyPerksPreviewedEvent -> Refresh Loadout
+    /// Stacks PM@117153 first, then the preview's slots (UI_Perks_Loadout @9206). Kept as the ally's selection's
+    /// Perks too, which its lock shows until match.start brings the perks it locked.
+    fn ally_perks_previewed(&mut self, cx: &mut Cx<'_>, account: &str, perks: &[String]) {
+        let Some(at) = self.sel_of_account(account) else { return };
+        if self.kicked || self.is_me(at) || self.ally() != Some(at) || self.sels[at].perks_locked {
+            return;
+        }
+        let slots: Vec<String> = perks.iter().take(4).cloned().collect();
+        self.sels[at].perks = slots.iter().map(|x| Some(x.clone()).filter(|x| !x.is_empty())).collect();
+        self.hold_perk_pictures(cx, &[at]);
+        let lo = self.loadout(cx, 4);
+        self.refresh_loadout_stacks(cx);
+        cx.visit::<PerksLoadout, _>(lo, |l, cx| l.preview_perks_to_ally(cx, &slots));
     }
 
     /// The manager's "every player locked": the server's word (match.start) where it rules.
@@ -3206,6 +3234,28 @@ impl PreMatch {
         set(cx, p1, &three);
     }
 
+    /// HandlePerkSelected / HandlePerksSelected PM@116010-117183 (the page's entry, a pick, a clear): the build's
+    /// native tells the local player's allies the perks being chosen (their ally preview's OnPreviewPerksToAlly).
+    /// Online the page's four slots ('' an empty one) go to the server as pm.perkPreview (the port's own message),
+    /// which passes them on to the team-mates alone; in the perk phase only, before the local lock. Offline the
+    /// team-mates are bots, whose perks fill the ally preview at their lock (player_locked_perks).
+    /// Unverified: what the native does between HandlePerkSelected and the ally's OnPreviewPerksToAlly (whether it
+    /// waits on PerkManager.IsAllySharingUnlocked, debounces, or also runs before the perk phase) is not read: every
+    /// call here sends the page's slots at once, in the perk phase alone.
+    fn handle_perks_selected(&mut self, cx: &mut Cx<'_>) {
+        if !self.server() || self.kicked || self.state != CHOOSING_PERKS || self.me().perks_locked {
+            return;
+        }
+        let eq = find(cx, "UI_Perks_Equipper_P0");
+        let lo = cx.view.tree().find_in(eq, "UI_Perks_Loadout");
+        let slots = cx
+            .visit::<PerksLoadout, _>(lo, |l, _| {
+                l.perks().iter().map(|p| p.as_ref().map(|p| p.id.clone()).unwrap_or_default()).collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        self.hook(cx, PreMatchCmd::PerksPreviewed(slots));
+    }
+
     /// Toggle Perks Equipper(Visible) PM@120218: [perksBGDimmer, the equipper] Visible / Collapsed, and Enter(-1).
     fn toggle_perks_equipper(&mut self, cx: &mut Cx<'_>, show: bool) {
         let eq = self.equipper(cx);
@@ -3321,8 +3371,9 @@ impl PreMatch {
 
     /// Native OnPlayerLockedPerks(AccountID) PM@53598 -> PM@52777: the player's plate SetStatus (no text drawn: the
     /// build's tree), its loadout's ready check PM@53263; then the manager's "every player locked" ->
-    /// OnAllPlayersLockedPerks. Deviation: the ally preview's perks are the ally's lock here (ally sharing, which
-    /// fills it in the build, is off).
+    /// OnAllPlayersLockedPerks. Deviation: the ally preview is filled here from the ally's selection (a bot's lock
+    /// offline; online the last pm.perkPreview, until match.start), where the build leaves it to the native
+    /// OnPreviewPerksToAlly alone.
     fn player_locked_perks(&mut self, cx: &mut Cx<'_>, a: usize) {
         if self.sels[a].perks_locked {
             return;
@@ -3340,7 +3391,7 @@ impl PreMatch {
             let lo = self.loadout(cx, 4);
             self.fill_loadout(cx, lo, a, true);
             // Deviation: stands for the ally preview's AllyPerksPreviewedEvent -> Refresh Loadout Stacks PM@117153
-            // (the preview is filled from the ally's lock here, not by ally sharing).
+            // (the preview is filled from the ally's selection here, not by OnPreviewPerksToAlly).
             self.refresh_loadout_stacks(cx);
         }
         self.check_all_perks(cx);
@@ -3769,16 +3820,20 @@ impl Controller for PreMatch {
             // Hidden, HandlePerksSelected(the page's loadout) PM@116188, Refresh Loadout Stacks PM@115885.
             // OnPerkEquipped PM@116010 (HandlePerkSelected) and OnPerksCleared PM@117168 (HandlePerksSelected of
             // four nulls) end in the same refresh.
-            // Not ported: HandlePerkSelected / HandlePerksSelected, which tell the other players the perks being
-            // chosen (no message of the protocol carries them; only the lock does).
+            // HandlePerkSelected / HandlePerksSelected tell the team-mates the perks being chosen
+            // (handle_perks_selected).
             H_EQ_ENTERED => {
                 set_vis(cx, "perksBGDimmer", Vis::Visible);
                 let si = Self::state_info(cx);
                 let g = cx.view.tree().find_in(si, "GameModeInfo");
                 wd(cx, g).vis = Vis::Hidden;
+                self.handle_perks_selected(cx);
                 self.refresh_loadout_stacks(cx);
             }
-            H_EQ_PERK | H_EQ_CLEARED => self.refresh_loadout_stacks(cx),
+            H_EQ_PERK | H_EQ_CLEARED => {
+                self.handle_perks_selected(cx);
+                self.refresh_loadout_stacks(cx);
+            }
             // PerksEquipperExited PM@116354: perksBGDimmer Collapsed, GameModeInfo SelfHitTestInvisible, and
             // UI_Perks_AllyUnlockedInfo's Hide when it is visible PM@116297 -> PM@116053
             H_EQ_EXITED => {

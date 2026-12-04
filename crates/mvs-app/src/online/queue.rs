@@ -267,6 +267,13 @@ impl QueueSession {
                 }
                 self.started = Some(m);
             }
+            // (the port's own message) a team-mate's perks while it picks: the found match's slot's account
+            ServerMessage::PmPerkPreview { slot, perks } => {
+                let Some(f) = self.found.as_ref().filter(|_| self.live && !self.q_match) else { return };
+                let Some(p) = f.players.get(*slot as usize).filter(|_| *slot != f.me) else { return };
+                let (account, perks) = (p.id.clone(), perks.clone());
+                out.push(QOut::Screen(PreMatchEvent::PerksPreviewed { account, perks }));
+            }
             _ => {}
         }
     }
@@ -504,6 +511,14 @@ impl QueueSession {
         out.push(QOut::Send(ClientMessage::PmPerks { perks: perks.iter().take(4).cloned().collect() }));
     }
 
+    /// (the port's own message) The four slots while the player picks, for the team-mates' ally preview: in the
+    /// found match's pre-match alone.
+    pub fn perks_previewed(&self, perks: &[String], out: &mut Vec<QOut>) {
+        if self.found.is_some() && !self.q_match {
+            out.push(QOut::Send(ClientMessage::PmPerkPreview { perks: perks.iter().take(4).cloned().collect() }));
+        }
+    }
+
     // ---------- the party ----------
 
     /// The leader's search, once both picks are locked (its own and the member's 'ready'): state 11, its join, and
@@ -689,6 +704,23 @@ mod tests {
         q.take(&msg(found), &t, ("me", "Me"), 7.0, &mut out);
         let Some(QOut::Screen(PreMatchEvent::AllRegistered(r))) = out.first() else { panic!("{out:?}") };
         assert!(r.players[0].username == "Me" && r.players[1].account_id == "p2");
+        out.clear();
+        // (the port's own pm.perkPreview) the page's slots go out; another slot's come to the screen by its account,
+        // one naming this page's slot or no slot is dropped
+        q.perks_previewed(&["sig".into(), String::new()], &mut out);
+        assert_eq!(sends(&out), [r#"{"t":"pm.perkPreview","perks":["sig",""]}"#]);
+        out.clear();
+        for slot in [1, 0, 5] {
+            q.take(
+                &msg(json!({ "t": "pm.perkPreview", "slot": slot, "perks": ["g1"] })),
+                &t,
+                ("me", "Me"),
+                7.5,
+                &mut out,
+            );
+        }
+        let previewed = PreMatchEvent::PerksPreviewed { account: "p2".into(), perks: vec!["g1".into()] };
+        assert_eq!(out, [QOut::Screen(previewed)]);
         out.clear();
         // (another match's start is not this one's)
         let start = |id: &str| {

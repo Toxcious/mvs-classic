@@ -1738,6 +1738,7 @@ impl OnlineHub {
                 pm.lock(p, l)
             }
             PreMatchCmd::PerksLocked(perks) => pm.perks(&perks),
+            PreMatchCmd::PerksPreviewed(perks) => pm.perk_preview(&perks),
             // the leader's Back to Lobby: the server ends it for the others (pm.end); the screen's own kicks: out
             PreMatchCmd::BackToLobby | PreMatchCmd::Kick => {
                 self.attached = false;
@@ -1766,6 +1767,7 @@ impl OnlineHub {
             PreMatchCmd::StartMatchmaking => q.start_matchmaking(now, &mut out),
             PreMatchCmd::CancelMatchmaking => q.cancel_matchmaking(&mut out),
             PreMatchCmd::PerksLocked(perks) => QueueSession::perks_locked(&perks, &mut out),
+            PreMatchCmd::PerksPreviewed(perks) => q.perks_previewed(&perks, &mut out),
             PreMatchCmd::BackToLobby | PreMatchCmd::Kick => {
                 q.live = false;
                 self.end_queue();
@@ -1815,6 +1817,7 @@ impl OnlineHub {
                     PreMatchEvent::PlayersReady { picks, map }
                 }
                 Kept::Ready { slot } => PreMatchEvent::ReadyPerks { account: id(slot) },
+                Kept::PerkPreview { slot, perks } => PreMatchEvent::PerksPreviewed { account: id(slot), perks },
                 Kept::Start(m) => {
                     let perks = m.perks.clone();
                     start = Some(*m);

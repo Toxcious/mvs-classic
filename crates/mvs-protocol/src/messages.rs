@@ -157,6 +157,12 @@ pub enum ClientMessage {
     },
     #[serde(rename = "pm.perks")]
     PmPerks { perks: Vec<String> },
+    /// (the port's own message) The sender's four perk slots ('' an empty one) while it picks, before its pm.perks:
+    /// at the perk page's entry and at each pick or clear (HandlePerkSelected / HandlePerksSelected, UI_PreMatch
+    /// PM@116010-117183). The core passes it on to the sender's human team-mates alone (the ally preview,
+    /// OnPreviewPerksToAlly). A core that does not know it ignores it.
+    #[serde(rename = "pm.perkPreview")]
+    PmPerkPreview { perks: Vec<String> },
     #[serde(rename = "pm.leave")]
     PmLeave,
     #[serde(rename = "match.loaded")]
@@ -462,6 +468,10 @@ pub enum ServerMessage {
     PmAll(PmAll),
     #[serde(rename = "pm.ready")]
     PmReady { slot: u32 },
+    /// (the port's own message) A team-mate's perk slots while it picks (pm.perkPreview as the core checked them),
+    /// to the sender's human team-mates only. A game that does not know it drops it whole.
+    #[serde(rename = "pm.perkPreview")]
+    PmPerkPreview { slot: u32, perks: Vec<String> },
     #[serde(rename = "pm.end")]
     PmEnd { why: PmEndWhy, name: String },
     #[serde(rename = "match.start")]
@@ -611,6 +621,21 @@ impl ServerMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// pm.perkPreview both ways, and a type the enum does not know fails to read (the game drops it whole, as a
+    /// game of an older release drops pm.perkPreview).
+    #[test]
+    fn a_perk_preview_and_an_unknown_type() {
+        let up = ClientMessage::PmPerkPreview { perks: vec!["Perk_A".into(), String::new()] };
+        let t = up.text();
+        assert_eq!(t, r#"{"t":"pm.perkPreview","perks":["Perk_A",""]}"#);
+        assert_eq!(serde_json::from_str::<ClientMessage>(&t).unwrap(), up);
+        let down = ServerMessage::PmPerkPreview { slot: 2, perks: vec!["Perk_A".into()] };
+        let t = down.text();
+        assert_eq!(t, r#"{"t":"pm.perkPreview","slot":2,"perks":["Perk_A"]}"#);
+        assert_eq!(serde_json::from_str::<ServerMessage>(&t).unwrap(), down);
+        assert!(serde_json::from_str::<ServerMessage>(r#"{"t":"pm.somethingNew","slot":1}"#).is_err());
+    }
 
     #[test]
     fn names_and_bodies() {

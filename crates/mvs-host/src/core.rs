@@ -1021,6 +1021,7 @@ impl Core {
             "pm.preview" => self.on_pm_preview(k, m),
             "pm.lock" => self.on_pm_lock(k, m),
             "pm.perks" => self.on_pm_perks(k, m),
+            "pm.perkPreview" => self.on_pm_perk_preview(k, m),
             "pm.leave" => self.on_pm_leave(k),
             "match.result" => self.on_match_result(k, m),
             "match.vote" => self.on_match_vote(k, m),
@@ -1038,7 +1039,7 @@ impl Core {
 }
 
 /// The message types the core answers (the handlers).
-const HANDLERS: [&str; 41] = [
+const HANDLERS: [&str; 42] = [
     "hello",
     "ping",
     "profile.icon",
@@ -1069,6 +1070,7 @@ const HANDLERS: [&str; 41] = [
     "pm.preview",
     "pm.lock",
     "pm.perks",
+    "pm.perkPreview",
     "pm.leave",
     "match.result",
     "match.vote",

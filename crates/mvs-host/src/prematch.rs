@@ -996,6 +996,25 @@ impl Core {
         }
     }
 
+    /// pm.perkPreview { perks } (the port's own): a human's perk slots while it picks, in the perk phase before its
+    /// pm.perks, to its human team-mates only (the ally preview: the beta shows an ally's picks, never an
+    /// opponent's), not to the watchers. The slots are checked as pm.perks' are (at most four names of letters,
+    /// digits and '_', '' for any other); nothing is kept.
+    pub(crate) fn on_pm_perk_preview(&mut self, k: ConnKey, m: &Map<String, Value>) {
+        let Some(pm) = self.c(k).pm else { return };
+        let slot = slot_index(self.c(k).slot);
+        let p = self.pm(pm);
+        if p.phase != PmPhase::Perks || p.perks.get(slot).is_none_or(Option::is_some) {
+            return;
+        }
+        let Some(perks) = m.get("perks").filter(|v| v.is_array()) else { return };
+        let msg =
+            ServerMessage::PmPerkPreview { slot: u32::try_from(slot).expect("a slot"), perks: clean_perks(perks) };
+        for x in self.team_mates(pm, slot) {
+            self.send(x, &msg);
+        }
+    }
+
     /// pm.leave: out of the queue, or out of a pre-match (it ends for everyone: pm.end) or a queue set (in its vote a
     /// decline), without an answer.
     pub(crate) fn on_pm_leave(&mut self, k: ConnKey) {

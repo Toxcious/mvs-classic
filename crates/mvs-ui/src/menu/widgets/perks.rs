@@ -1425,6 +1425,8 @@ pub struct PerksLoadout {
     perks: [Option<Perk>; 4],
     /// Ally Equipped Perks (SetAllyEquipped), by perk id.
     ally_equipped: Vec<String>,
+    /// Ally Previewed Perks (OnPreviewPerksToAlly): kept from one preview to the next.
+    ally_previewed: Vec<Option<Perk>>,
     /// Stacked Timer: only the latest Refresh Stacked's delay runs.
     stacked_gen: u32,
 }
@@ -1443,6 +1445,7 @@ impl PerksLoadout {
             remember: false,
             perks: Default::default(),
             ally_equipped: Vec::new(),
+            ally_previewed: Vec::new(),
             stacked_gen: 0,
         })
     }
@@ -1501,6 +1504,34 @@ impl PerksLoadout {
         // @9145
         let ally = self.ally_equipped.clone();
         self.set_ally_equipped(cx, &ally);
+    }
+
+    /// OnPreviewPerksToAlly(PerkSlugs, PerkPaths, PerkIndexes) @9206, the ally preview alone (else nothing), after
+    /// its AllyPerksPreviewedEvent @9216 (the host's handler runs first, on the slots as they were): each slot of
+    /// Ally Previewed Perks set from its id (Array_Set, sized to fit): an empty one None @4856, a perk the game has
+    /// its Perk Data @5247 (one it has not leaves the slot as it was: the failed cast's pop_flow @5237);
+    /// SetPerks(Ally Previewed Perks) @5001; every slot with a perk Pulse(0.0, none) @1925.
+    pub fn preview_perks_to_ally(&mut self, cx: &mut Cx<'_>, ids: &[String]) {
+        if !prop_bool(cx, "Is Ally Preview") {
+            return;
+        }
+        for (i, id) in ids.iter().enumerate() {
+            if self.ally_previewed.len() <= i {
+                self.ally_previewed.resize(i + 1, None);
+            }
+            if id.is_empty() {
+                self.ally_previewed[i] = None;
+            } else if let Some(p) = perk_data(cx.view, Some(id)) {
+                self.ally_previewed[i] = Some(p);
+            }
+        }
+        let perks = self.ally_previewed.clone();
+        self.set_perks(cx, &perks);
+        for (slot, item) in Self::items(cx).into_iter().enumerate() {
+            if self.perks[slot].is_some() {
+                on_item(cx, item, |it, cx| it.pulse(cx, 0.0, None));
+            }
+        }
     }
 
     /// SetAllyEquipped @9174 -> @2608: Ally Equipped Perks, each slot's SetAllyEquipped(PerksContainsPerk?)

@@ -430,6 +430,9 @@ pub enum PreMatchEvent {
     PlayersReady { picks: Vec<NetPick>, map: String },
     /// A human's perks are in (playerReadyPerks: OnPlayerLockedPerks).
     ReadyPerks { account: String },
+    /// (the port's own message, pm.perkPreview) A team-mate's four perk slots while it picks ('' an empty one): the
+    /// ally preview's OnPreviewPerksToAlly.
+    PerksPreviewed { account: String, perks: Vec<String> },
     /// match.start (allPlayersLockedPerks: OnAllPlayersLockedPerks): every slot's four perks ('' empty).
     AllLockedPerks { perks: Vec<Vec<String>> },
     /// Out to the main menu with the note (kickBackToMainMenu: OnPlayerAbandonedPreMatch, the queue's errors).
@@ -468,6 +471,9 @@ pub enum PreMatchCmd {
     LocalUnlocked,
     /// The four slots ('' an empty one: HandlePerkSelected PM@31031).
     PerksLocked(Vec<String>),
+    /// (the port's own message, pm.perkPreview) The four slots ('' an empty one) while the local player picks:
+    /// HandlePerkSelected / HandlePerksSelected PM@116010-117183, for the team-mates' ally preview.
+    PerksPreviewed(Vec<String>),
     /// OnPlayersReadyToMatchmake's StartMatchmaking PM@68200.
     StartMatchmaking,
     /// Toggle Matchmaking(false), a member's AskLeaderToCancelMatchmaking PM@80191.
