@@ -112,3 +112,37 @@ fn a_perk_preview_reaches_the_team_mate_alone() {
     say(&mut core, a, preview(json!(["Perk_B"])));
     assert_eq!(b.of("pm.perkPreview").len(), 1, "a preview after the lock");
 }
+
+/// A sender's previews past its budget (a burst, then PERK_PREVIEW_PER_SEC a second) are dropped; the budget
+/// fills again with time.
+#[test]
+fn a_perk_preview_flood_is_dropped_past_its_budget() {
+    let mut core = core();
+    let ps: Vec<Peer> = (0..4).map(|n| peer(&mut core, n)).collect();
+    let [a, b, c, d] = [&ps[0], &ps[1], &ps[2], &ps[3]];
+    say(&mut core, a, json!({ "t": "lobby.enter", "compat": "c1" }));
+    for p in [b, c, d] {
+        say(&mut core, p, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }));
+    }
+    for (p, team) in [(a, 0), (b, 0), (c, 1), (d, 1)] {
+        say(&mut core, p, json!({ "t": "lobby.joinTeam", "team": team }));
+    }
+    let maps = json!(["map_m011_small"]);
+    say(&mut core, a, json!({ "t": "lobby.setMaps", "maps": maps }));
+    for p in [a, b, c, d] {
+        say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }));
+    }
+    say(&mut core, a, json!({ "t": "lobby.startMatch", "maps": maps }));
+    for p in [a, b, c, d] {
+        say(&mut core, p, json!({ "t": "pm.lock", "character": "shaggy", "skin": "" }));
+    }
+    for _ in 0..30 {
+        say(&mut core, a, preview(json!(["Perk_A"])));
+    }
+    assert_eq!(b.of("pm.perkPreview").len(), 8, "the burst, the rest dropped");
+    // a second later: four more
+    for _ in 0..30 {
+        core.message(a.key, &preview(json!(["Perk_B"])).to_string(), 1000.0);
+    }
+    assert_eq!(b.of("pm.perkPreview").len(), 12);
+}

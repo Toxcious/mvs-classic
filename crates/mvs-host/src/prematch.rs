@@ -658,6 +658,16 @@ impl Core {
         } else {
             self.drop_pre_match(pm);
         }
+        // (the port's own) a lobby's spectators whose screen came up during the pre-match, or who joined the
+        // spectators then, watch the match from its start as one who joins it under way (watch_late)
+        if lobby {
+            let waiting: Vec<ConnKey> = self.lobby.as_ref().map_or_else(Vec::new, |l| {
+                l.rules.spectators.iter().filter_map(|p| l.members.get(&p.account_id).copied()).collect()
+            });
+            for k in waiting {
+                self.watch_late(k);
+            }
+        }
     }
 
     // ---------- the match records (record.rs; each game keeps its own) ----------
@@ -1039,7 +1049,7 @@ impl Core {
     }
 
     /// pm.perkPreview { perks } (the port's own): a human's perk slots while it picks, in the perk phase before its
-    /// pm.perks, to its human team-mates only (the ally preview: the beta shows an ally's picks, never an
+    /// pm.perks, under its budget (PERK_PREVIEW_PER_SEC), to its human team-mates only (the ally preview: the beta shows an ally's picks, never an
     /// opponent's), not to the watchers. The slots are checked as pm.perks' are (at most four names of letters,
     /// digits and '_', '' for any other); nothing is kept.
     pub(crate) fn on_pm_perk_preview(&mut self, k: ConnKey, m: &Map<String, Value>) {
@@ -1050,6 +1060,11 @@ impl Core {
             return;
         }
         let Some(perks) = m.get("perks").filter(|v| v.is_array()) else { return };
+        // (past its budget a preview is dropped: the next one carries the slots as they are by then)
+        let now = self.now;
+        if !self.cm(k).perk_preview.take(1.0, now) {
+            return;
+        }
         let msg =
             ServerMessage::PmPerkPreview { slot: u32::try_from(slot).expect("a slot"), perks: clean_perks(perks) };
         for x in self.team_mates(pm, slot) {

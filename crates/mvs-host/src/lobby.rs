@@ -701,12 +701,15 @@ impl Core {
     }
 
     /// JoinSpectators: the sender leaves its team for the spectators (refused: a full spectator block).
-    /// (the port's own) While the lobby's match runs the join is let in for a member not in it, who then watches it
-    /// (watch_late); during its pre-match it is refused.
+    /// (the port's own) While the lobby's match or pre-match runs the join is let in for a member not in it, who then
+    /// watches the match (watch_late: at once, or from the match's start); a member in the pre-match or the match, and
+    /// anyone during the lobby's rematch vote and wait, is refused.
     pub(crate) fn on_lobby_join_spectators(&mut self, k: ConnKey) {
         let c = self.c(k);
         let Some(l) = self.lobby.as_ref().filter(|_| c.in_lobby) else { return };
-        if l.pm.is_some() || (l.match_id.is_some() && (c.match_id.is_some() || c.watching.is_some())) {
+        // (refused to a member in the pre-match, its match or the lobby's rematch vote and wait; one in none of them
+        // watches the match from its start, or from now when it runs)
+        if l.set.is_some() || c.pm.is_some() || c.watch_pm.is_some() || c.match_id.is_some() || c.watching.is_some() {
             return;
         }
         let id = c.id.clone();
@@ -897,7 +900,7 @@ impl Core {
     /// (the port's own) A lobby set's rematch, before its pm.begin: the next map drawn from the start's maps (each
     /// as likely, none played again before every one was, as a queue set's next game), the leader's weather pick of
     /// it, the spectators who watch it chosen as at a start (`setup.spectators` theirs), and the lobby's ready list
-    /// and screens cleared as at a start. The players, teams, bots and rules are the set's: the lobby's options as
+    /// and screens of the set's players and the chosen spectators cleared. The players, teams, bots and rules are the set's: the lobby's options as
     /// the set's first match started.
     /// Unverified: a lobby rematch is the port's own (the build's custom games end to the lobby); its map rule is the
     /// port's.
@@ -933,9 +936,13 @@ impl Core {
         p.weather = weather;
         p.setup.spectators = spectators;
         self.set_lobby_watchers(pm, &watchers);
+        // (only the set's players and the spectators who watch leave the lobby screen: a member who came in meanwhile
+        // keeps its screen and its READY)
+        let mut gone: Vec<String> = self.pm(pm).players.iter().filter(|x| !x.bot).map(|x| x.id.clone()).collect();
+        gone.extend(watching);
         let l = self.lobby_mut();
-        l.rules.ready.clear();
-        l.up.clear();
+        l.rules.ready.retain(|id| !gone.contains(id));
+        l.up.retain(|id| !gone.contains(id));
         l.set = None;
         l.pm = Some(pm);
     }

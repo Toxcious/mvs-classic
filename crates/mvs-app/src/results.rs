@@ -259,7 +259,7 @@ impl ResultsHost {
                 Manager::open_level_now(cx, "PreMatch", "Lobby");
             });
         }
-        // The set ended in the rematch's wait: the main menu with the pre-match leave's note (OnMatchAbandonedByPlayer
+        // The set ended in the rematch's wait: the main menu with the pre-match leave's note (a queue set's) (OnMatchAbandonedByPlayer
         // MH@31771, MH@34468; PM@51907 with no name), by the ExitToMainMenu transition
         if let Some((why, name)) = &v.ended
             && !self.ended_seen
@@ -274,7 +274,11 @@ impl ResultsHost {
             } else {
                 KickNote::Left
             };
-            self.screen.view.session.main_menu.note = mvs_ui::menu::online_text::kick_text(&note);
+            // ((the port's own) a lobby set's end goes back to its lobby, which the main menu opens over its note: none
+            // is left there)
+            if self.queue.is_some() {
+                self.screen.view.session.main_menu.note = mvs_ui::menu::online_text::kick_text(&note);
+            }
             self.screen.with_cx(run, |cx| {
                 for p in 0..4 {
                     Manager::unfocus_all(cx, p);

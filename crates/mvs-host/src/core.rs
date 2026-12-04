@@ -50,6 +50,10 @@ const PROFILE_BURST: f64 = 6.0;
 // taken once per RENAME_MS: a hello with another name sooner is answered welcome with the name the core keeps, which
 // the game reads as the new name refused. The core answers, so the game's own wait (4 s) does not let
 // the new name stand while the lobby keeps the old one.
+/// (the port's own) pm.perkPreview: a pick's changes, at most this many a second past the burst (the game sends one
+/// per change of a slot).
+pub(crate) const PERK_PREVIEW_PER_SEC: f64 = 4.0;
+const PERK_PREVIEW_BURST: f64 = 8.0;
 const CHANGE_PER_SEC: f64 = 4.0;
 const CHANGE_BURST: f64 = 8.0;
 pub(crate) const RENAME_MS: f64 = 2000.0;
@@ -152,6 +156,8 @@ pub(crate) struct Client {
     pub profile: Bucket,
     pub chat: ChatGate,
     pub change: Bucket,
+    /// its pm.perkPreview budget
+    pub perk_preview: Bucket,
     /// the clock's time of its last new name (-Infinity none)
     pub renamed_at: f64,
     /// the ids it may still toast: the other humans of the last match.record it got, each taken out by its toast
@@ -600,6 +606,7 @@ impl Core {
             profile: Bucket::new(PROFILE_PER_SEC, PROFILE_BURST, now),
             chat: ChatGate::new(1.0, now),
             change: Bucket::new(CHANGE_PER_SEC, CHANGE_BURST, now),
+            perk_preview: Bucket::new(PERK_PREVIEW_PER_SEC, PERK_PREVIEW_BURST, now),
             renamed_at: f64::NEG_INFINITY,
             toastable: IndexSet::new(),
             queued: None,
