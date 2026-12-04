@@ -836,12 +836,24 @@ pub fn cmc_pose_tick(w: &mut World, f: FighterId, dilation: Real) {
 // Deviation: the AnimBP's state machines, the locomotion players and the slot mixes built from the pose (Morty's
 // blendSlots, graphSlots) stand still (`anim::update_pose` steps them by whole frames); they are next updated by the
 // first frame after the pause. The montage layers' blend weights (anim_weights_tick) step on the dilated delta.
+// Deviation (from the oracle's pausedPose): where update_pose builds the shown montage's slot mix (graph_slots for a
+// character whose hooks give its slot inputs, Morty's blend_slots), the base pose that mix was built against (its
+// heaviest part, mix_out) stands still with it: the oracle wrote the montage's first track into anim / anim_time and
+// kept the mix, a pose the build never shows (Jake's aim punch held up drawn and boxed as AimPunchBase through his
+// own hit pause). Where the base is the first track itself, it steps on as the oracle's does. A section or
+// segment change under the pause (another first track) still shows at once. The mixes rebuilt by an anim_update hook
+// every update (Batman, Black Adam, Wonder Woman) write their base again after this.
 fn paused_pose(w: &mut World, f: FighterId) {
-    if let Some((a, t)) = anim::shown_pose(w, f) {
-        let fm = w.fighter_mut(f);
-        fm.anim.anim = a;
-        fm.anim.anim_time = t;
+    let Some((a, t)) = anim::shown_pose(w, f) else { return };
+    let fi = w.fighter(f);
+    let mixed = fi.hooks.char.slot_input.is_some() || crate::chars::morty::morty_slot_weights(w, f).is_some();
+    // (the last update's first track is still the shown one, and its mix's base is another part)
+    if mixed && fi.anim.anim_key == anim::AnimKey::Montage(a) && fi.anim.anim != a {
+        return;
     }
+    let fm = w.fighter_mut(f);
+    fm.anim.anim = a;
+    fm.anim.anim_time = t;
 }
 
 /// `Fighter.meshTick`: the mesh's anim tick (montages, notifies, root motion).

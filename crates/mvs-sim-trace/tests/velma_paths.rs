@@ -79,3 +79,37 @@ fn the_grenade_slows_an_enemy_into_ice() {
     h.step(&NONE);
     assert!(buff_of(&h.w, s, name!("Buff_SlowIntoStun_C")).is_none(), "leaving the box ends the slow");
 }
+
+/// Velma's pickup carry (Velma_Special_Pickup_HoldPose_Montage) through her own hit pause in ffa-items-d: the slot
+/// graph's base (CarryRun, the heaviest part, with an empty mix) stands still through the pause, where the oracle
+/// showed the montage's first track (NoCarryRun) whole (`fighter/tick.rs` `paused_pose`).
+#[test]
+fn the_carry_run_keeps_its_pose_through_her_hit_pause() {
+    let holds = |w: &mvs_sim::world::World| {
+        let fi = w.fighter(w.pawns.as_ref().unwrap_or(&w.players)[0]);
+        fi.hit.hitpause > 0.0
+            && fi
+                .montages
+                .montage
+                .as_ref()
+                .is_some_and(|m| w.names.str(m.montage.name) == "Velma_Special_Pickup_HoldPose_Montage")
+    };
+    let Some(mut h) = harness::at_baseline_where("ffa-items-d", 14000, holds) else { return };
+    let v = h.fighter(0);
+    let pose = |h: &Harness| {
+        let fi = h.w.fighter(v);
+        let mix: Vec<_> = velma(&h.w, v).pawn.slot_mix.slot_mix.iter().map(|m| (m.anim, m.time, m.w)).collect();
+        (fi.anim.anim, fi.anim.anim_time, mix)
+    };
+    let before = pose(&h);
+    assert_eq!(before.0, h.w.lit("Velma_Special_Pickup_CarryRun"));
+    let mut paused = 0;
+    while h.w.fighter(v).hit.hitpause > 0.0 {
+        h.step_recorded();
+        if h.w.fighter(v).hit.hitpause > 0.0 {
+            assert_eq!(pose(&h), before, "tick {}: the pose moved in the pause", h.w.flow.tick);
+            paused += 1;
+        }
+    }
+    assert!(paused >= 5, "a pause of {paused} ticks");
+}
