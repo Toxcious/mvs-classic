@@ -485,9 +485,6 @@ fn shape_channels(shapes: &[BoxShape]) -> Result<Vec<u8>, String> {
                 m |= b;
             }
         }
-        if sh.kind == BoxKind::Hit && sh.capsule && m != CH_PAWN {
-            return Err(format!("shape {}: a capsule hit shape that overlaps more than Pawn (not handled)", sh.name));
-        }
         v.push(m);
     }
     Ok(v)
@@ -514,6 +511,14 @@ pub struct WorldSphere {
 }
 
 impl WorldSphere {
+    /// The shape's place: a capsule's centre (its component's location), else (x, y).
+    pub fn place(&self) -> (Real, Real) {
+        match self.seg {
+            Some(g) => ((self.x + g[0]) / 2.0, (self.y + g[1]) / 2.0),
+            None => (self.x, self.y),
+        }
+    }
+
     fn tests(&self) -> cb::Sphere {
         cb::Sphere {
             x: f64::from(self.x),
@@ -575,6 +580,13 @@ fn with_victim<T>(
 #[allow(clippy::too_many_arguments, reason = "the shape test's inputs")]
 pub fn seg_box_dist2(s: &WorldSphere, ax: Real, ay: Real, az: Real, bx: Real, by: Real, bz: Real) -> Real {
     crate::math::narrow(cb::seg_box_dist2(&s.tests(), ax, ay, az, bx, by, bz))
+}
+
+/// The squared distance between the centre line of the shape `s` (a capsule's segment, else its centre) and the
+/// segment from a to b.
+#[allow(clippy::too_many_arguments, reason = "the shape test's inputs")]
+pub fn shape_seg_dist2(s: &WorldSphere, ax: Real, ay: Real, az: Real, bx: Real, by: Real, bz: Real) -> Real {
+    crate::math::narrow(cb::shape_seg_dist2(&s.tests(), ax, ay, az, bx, by, bz))
 }
 
 /// Whether the shape `s` overlaps the box `b`.

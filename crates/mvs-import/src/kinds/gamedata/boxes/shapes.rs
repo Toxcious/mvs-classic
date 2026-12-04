@@ -328,10 +328,10 @@ pub fn pawn_shapes(k: &PawnShapeInput<'_>) -> Result<PawnShapes, KindError> {
         }
         let abs_scale = truthy(get(p, "bAbsoluteScale"));
         let un = if abs_scale || on_cap { 1.0 } else { k.mesh_scale };
-        // A capsule stays a capsule for a hurt shape and an OverlapAllDynamic hit shape (Pawn_C023B's ChainSawHitBox),
-        // which the sim tests against the victim's root capsule; every other hit capsule is a sphere of its radius
-        // (the 2D ones extruded along the depth)
-        let keep_cap = kind == BoxKind::Hurt || prof == Some("OverlapAllDynamic");
+        // A capsule stays a capsule (its segment and radius: Pawn_Finn's Sword shapes, Pawn_BugsBunny's BatHitBox,
+        // Pawn_C023B's ChainSawHitBox), but for a "2D" hit capsule (half height 750 along the depth, bAbsoluteRotation
+        // pitch 90), which the sim takes as a sphere of its radius extruded along the depth
+        let keep_cap = kind == BoxKind::Hurt || !v.ends_with("2D");
         let order = k.scs_order.iter().position(|x| *x == v).map_or(-1, |i| i as i32);
         let nn = |key: &str| get(p, key).filter(|x| !x.is_null());
         let mut shape = new_shape(v.clone(), kind, bone.clone(), tags.clone());

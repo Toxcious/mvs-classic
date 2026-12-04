@@ -254,16 +254,23 @@ pub fn shape_over_box(s: &Sphere, b: &Sphere) -> bool {
         if s.box_.is_some() {
             return seg_box(&s, b.x, b.y, bz, b.x, b.y, bz) <= b.r * b.r;
         }
+        let rr = s.r + b.r;
+        if let Some(g) = &s.seg {
+            let sz = s.z.unwrap_or(0.0);
+            return seg_seg_dist2(s.x, s.y, sz, g[0], g[1], g[2], b.x, b.y, bz, b.x, b.y, bz) <= rr * rr;
+        }
         let (dx, dy) = (s.x - b.x, s.y - b.y);
         let dz = match s.z {
             None => 0.0,
             Some(z) => z - bz,
         };
-        let rr = s.r + b.r;
         return dx * dx + dy * dy + dz * dz <= rr * rr;
     }
     if s.box_.is_some() {
         return box_box(&s, &b);
+    }
+    if let Some(g) = &s.seg {
+        return seg_box(&b, s.x, s.y, s.z.unwrap_or(0.0), g[0], g[1], g[2]) <= s.r * s.r;
     }
     match s.z {
         None => seg_box(&b, s.x, s.y, -1e5, s.x, s.y, 1e5) <= s.r * s.r,
@@ -289,6 +296,9 @@ fn hurt_dist2(s: &Sh, v: &Vi, o: usize, e: usize) -> f32 {
         return seg_dist2(s.x, s.y, ax, ay, bx, by);
     };
     let (az, bz) = (v.p(o + 2), v.p(o + e + 2));
+    if let Some(g) = &s.seg {
+        return seg_seg_dist2(s.x, s.y, sz, g[0], g[1], g[2], ax, ay, az, bx, by, bz);
+    }
     let (dx, dy, dz) = (bx - ax, by - ay, bz - az);
     let l2 = dx * dx + dy * dy + dz * dz;
     let mut t = if l2 > 0.0 { ((s.x - ax) * dx + (s.y - ay) * dy + (sz - az) * dz) / l2 } else { 0.0 };
@@ -336,6 +346,24 @@ fn seg_seg_dist2(
     }
     let (qx, qy, qz) = (wx + ux * s - vx * t, wy + uy * s - vy * t, wz + uz * s - vz * t);
     qx * qx + qy * qy + qz * qz
+}
+
+/// The squared distance between a hit shape's centre line (its segment for a capsule, else its centre; depth 0 for
+/// one extruded along the depth) and the segment from a to b.
+#[allow(clippy::too_many_arguments)]
+pub fn shape_seg_dist2(
+    s: &Sphere,
+    ax: impl Into<f64>,
+    ay: impl Into<f64>,
+    az: impl Into<f64>,
+    bx: impl Into<f64>,
+    by: impl Into<f64>,
+    bz: impl Into<f64>,
+) -> f64 {
+    let s = Sh::of(s);
+    let sz = s.z.unwrap_or(0.0);
+    let g = s.seg.unwrap_or([s.x, s.y, sz]);
+    crate::out(seg_seg_dist2(s.x, s.y, sz, g[0], g[1], g[2], arg(ax), arg(ay), arg(az), arg(bx), arg(by), arg(bz)))
 }
 
 /// shapeOverCapsule: a hit shape against an upright capsule on the play plane.
@@ -524,6 +552,8 @@ fn point_touched(b: &Sampler, i: usize, s: &Sh, v: &Vi) -> bool {
     let rr = s.r + if cap { 1e-4 } else { 0.1 * v.p(o + 3) };
     let d2 = if s.box_.is_some() {
         seg_box(s, px, py, cz, px, py, cz)
+    } else if let Some(g) = &s.seg {
+        seg_seg_dist2(s.x, s.y, s.z.unwrap_or(0.0), g[0], g[1], g[2], px, py, cz, px, py, cz)
     } else {
         match s.z {
             None => (s.x - px) * (s.x - px) + (s.y - py) * (s.y - py),

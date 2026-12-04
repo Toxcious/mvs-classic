@@ -834,14 +834,17 @@ fn gather_fighter(w: &mut World, f: FighterId, q: &Filter, s: &mut TraceScratch)
                         continue;
                     }
                     let o = boxes.offsets[i as usize] as usize;
+                    // (a capsule: its two ends, its radius scale after them)
+                    let (e, rk) = if sh.capsule { (3, 6) } else { (0, 3) };
                     let (x, y) = (bx + at(o) * fc, by + at(o + 1));
-                    let r = sh.radius * f64::from(scale) * f64::from(at(o + 3));
+                    let (ex, ey) = (bx + at(o + e) * fc, by + at(o + e + 1));
+                    let r = sh.radius * f64::from(scale) * f64::from(at(o + rk));
                     add_round(
                         &mut s.pool,
                         x,
                         y,
-                        x,
-                        y,
+                        ex,
+                        ey,
                         crate::math::narrow(r),
                         at(o + 2),
                         &info,

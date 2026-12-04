@@ -965,7 +965,8 @@ fn deal(
 ) {
     let (aid, vid) = (w.fighter(att).id, w.fighter(vic).id);
     let once = h.p.hit_only_one_fighter.unwrap_or(false);
-    let at = V2 { x: s.x, y: s.y };
+    let (ax, ay) = s.place();
+    let at = V2 { x: ax, y: ay };
     if ally {
         // HitOnlyOneFighter (pfgDoDamage @3236-3288, ahead of the ally hand-off @8400 -> @21344): refused, ally or
         // enemy, once a hit with the option landed on a fighter; an ally hit never sets HasHitAFighter. Refused here
@@ -1490,6 +1491,48 @@ fn dead_hit_tag(ch: &str, tag: &str) -> bool {
     ch == "creature" && tag == "HitCollision"
 }
 
+/// A capsule hit shape of a pose (its two ends and radius scale, the sampler's 7 numbers `p`) at the HitBoxScale `hs`
+/// (each part through `lim`): its two ends (fwd, up, depth) and radius. ActivateHitbox sets the component's
+/// RelativeScale3D to HitBoxScale (Comp_Pawn_HitBoxHandler @16855; on a bAbsoluteScale shape, Finn's Sword ones, that
+/// is its whole scale; else the bone's times it, which the pose holds): at one scale on all three axes, the one every
+/// notify that reaches a hit capsule has, the radius and the half height both take it, so the segment is the pose's
+/// scaled about its centre. `rad`: the radius the shape is given (`unscaled` the component's, which the pose's half
+/// length was made with).
+/// Unverified: at a scale that differs by axis the radius takes min(|X|, |Y|) and the half height |Z| (the engine
+/// hit shape scale; the half length again from the pose's, plus the radius, x Z, less the new radius), and a
+/// capsule whose pose has no segment (half height at most its radius) stays a sphere.
+pub(crate) fn capsule_scaled(
+    p: &[f32],
+    rad: f64,
+    unscaled: f64,
+    hs: &DataVec,
+    lim: &dyn Fn(Real) -> Real,
+) -> ([Real; 3], [Real; 3], Real) {
+    let at = |k: usize| crate::real(p[k]);
+    let part = |v: Option<Real>| lim(v.unwrap_or(1.0)).abs();
+    let (sx, sy, sz) = (part(hs.x), part(hs.y), part(hs.z));
+    let rs = min(sx, sy);
+    let r0 = crate::math::narrow(unscaled * f64::from(at(6)));
+    let c = [(at(0) + at(3)) / 2.0, (at(1) + at(4)) / 2.0, (at(2) + at(5)) / 2.0];
+    let v = [(at(3) - at(0)) / 2.0, (at(4) - at(1)) / 2.0, (at(5) - at(2)) / 2.0];
+    let h = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    // the new half length over the old: x the scale itself where X, Y and Z are one scale
+    let k = if sx == sy && sy == sz {
+        sz
+    } else if h > 0.0 {
+        max((h + r0) * sz - r0 * rs, 0.0) / h
+    } else {
+        0.0
+    };
+    let r = crate::math::narrow(rad * f64::from(rs) * f64::from(at(6)));
+    if k == 1.0 {
+        return ([at(0), at(1), at(2)], [at(3), at(4), at(5)], r);
+    }
+    let a = [c[0] - v[0] * k, c[1] - v[1] * k, c[2] - v[2] * k];
+    let b = [c[0] + v[0] * k, c[1] + v[1] * k, c[2] + v[2] * k];
+    (a, b, r)
+}
+
 /// `hitSpheres`: the spheres (and boxes, capsules) of the Hitframe's tags at the
 /// pose. `chan`: the object types of the body the caller tests (CH_*): a shape whose own body overlaps none of them
 /// gives no sphere. The KnockBack shapes stay out of every test. `min_scale` 1 covers the activation's two overlap
@@ -1642,22 +1685,20 @@ pub fn hit_spheres_into(
                 }
                 let o = bx.offsets[i] as usize;
                 if sh.capsule {
-                    // A capsule hit shape (OverlapAllDynamic): its two ends and its radius x HitBoxScale.X.
-                    // Deviation: SetRelativeScale3D(HitBoxScale) scales a capsule's radius by min(X, Y) and its half
-                    // height by Z; every Hitframe that reaches one has HitBoxScale 1, so the ends are left unscaled.
-                    out.push(WorldSphere {
-                        x: mwx + at(o) * facing,
-                        y: mwy + at(o + 1),
-                        z: Some(at(o + 2)),
-                        r: crate::math::narrow(
-                            (if off { 0.1 } else { sh.radius }) * f64::from(scale) * f64::from(at(o + 6)),
-                        ),
+                    // A capsule hit shape: its segment and radius at the tag's HitBoxScale (capsule_scaled).
+                    let rad = if off { 0.1 } else { sh.radius };
+                    let (a, b, r) = capsule_scaled(&pose[o..o + 7], rad, sh.radius, hs, &lim);
+                    let mut s = WorldSphere {
+                        x: mwx + a[0] * facing,
+                        y: mwy + a[1],
+                        z: Some(a[2]),
+                        r,
                         order: Some(order(i)),
-                        ch: Some(i32::from(bx.shape_ch[i])),
-                        seg: Some([mwx + at(o + 3) * facing, mwy + at(o + 4), at(o + 5)]),
-                        ignore_stun: bx.shape_ignore_stun[i] != 0,
+                        seg: Some([mwx + b[0] * facing, mwy + b[1], b[2]]),
                         ..WorldSphere::default()
-                    });
+                    };
+                    flags(i, &mut s);
+                    out.push(s);
                     continue;
                 }
                 let mut s = WorldSphere {

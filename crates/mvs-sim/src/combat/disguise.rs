@@ -1032,6 +1032,17 @@ pub fn clone_hit_spheres(
                 bx: Some(v),
                 ..WorldSphere::default()
             });
+        } else if sh.capsule {
+            let (a, e, r) = crate::combat::phases::capsule_scaled(&pose[o..o + 7], sh.radius, sh.radius, hs, lim);
+            out.push(WorldSphere {
+                x: x + a[0] * facing,
+                y: y + a[1],
+                z: Some(a[2]),
+                r,
+                order,
+                seg: Some([x + e[0] * facing, y + e[1], e[2]]),
+                ..WorldSphere::default()
+            });
         } else {
             out.push(WorldSphere {
                 x: x + at(o) * facing,

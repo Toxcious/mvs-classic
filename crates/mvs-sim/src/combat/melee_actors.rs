@@ -12,7 +12,7 @@ use crate::actors::projectile as prj;
 use crate::combat::HitPacket;
 use crate::combat::boxes::{
     self, CH_ALL, CH_DAMAGE, CH_HURT, CH_ITEM, CH_PAWN, CH_PROJ, WorldSphere, obj, seg_box_dist2, shape_over_box,
-    shape_over_capsule,
+    shape_over_capsule, shape_seg_dist2,
 };
 use crate::combat::buffs as buff;
 use crate::combat::elem;
@@ -109,6 +109,9 @@ fn sphere_meets(s: &WorldSphere, x: Real, y: Real, r: Real) -> bool {
     let rr = s.r + r;
     if s.bx.is_some() {
         return seg_box_dist2(s, x, y, 0.0, x, y, 0.0) <= rr * rr;
+    }
+    if s.seg.is_some() {
+        return shape_seg_dist2(s, x, y, 0.0, x, y, 0.0) <= rr * rr;
     }
     let (ex, ey, ez) = (s.x - x, s.y - y, s.z.unwrap_or(0.0));
     ex * ex + ey * ey + ez * ez <= rr * rr
@@ -371,7 +374,8 @@ fn melee_projectile_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
                 continue;
             }
             let q = buff::apply_dealt_damage_mods(w, att, bref, &h.p, true); // @5617-5904
-            fighter_hits_actor(w, att, b, &q, V2 { x: met.x, y: met.y }, true, h.charged);
+            let (mx, my) = met.place();
+            fighter_hits_actor(w, att, b, &q, V2 { x: mx, y: my }, true, h.charged);
         }
         phases::give_actives(w, hs);
     }
@@ -983,7 +987,8 @@ fn melee_damage_box_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             let q = buff::apply_dealt_damage_mods(w, att, prr, &h.p, true); // @5617-5904
             let x = w.actors.projectiles.get(pr).expect("a live projectile");
             let place = V2 { x: x.x, y: x.y };
-            let hit_at = V2 { x: met.x, y: met.y };
+            let (mx, my) = met.place();
+            let hit_at = V2 { x: mx, y: my };
             let (dir, lv) = hits::actor_hit_dir(w, att, &q, q.knock_back_direction, place, Some(hit_at), None);
             let q = hits::with_vacuum(q, lv.as_ref()); // @14980-15016
             let dmg = q.damage.unwrap_or(0.0) * w.fighter(att).charge.charge_dmg_mult;
@@ -1101,7 +1106,8 @@ fn melee_actor_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             }
             let q = buff::apply_dealt_damage_mods(w, att, bref, &h.p, true); // @5617-5904
             // The legacy vacuum's BaseKnockBack (DamageAndLaunch reads no direction on a world actor).
-            let at = V2 { x: met.x, y: met.y };
+            let (mx, my) = met.place();
+            let at = V2 { x: mx, y: my };
             // Unverified: a class without a place (`actor_place`) is taken at the hit's point.
             let place = crate::actors::world_actor::actor_place(w, bref).map_or(at, |(x, y, _)| V2 { x, y });
             let lv = hits::actor_hit_dir(w, att, &q, q.knock_back_direction, place, Some(at), None).1;
@@ -1172,7 +1178,8 @@ fn melee_stage_actor_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             }
             let q = buff::apply_dealt_damage_mods(w, att, bref, &h.p, true); // @5617-5904
             // The legacy vacuum's BaseKnockBack (DamageAndLaunch reads no direction on a stage actor).
-            let at = V2 { x: met.x, y: met.y };
+            let (mx, my) = met.place();
+            let at = V2 { x: mx, y: my };
             let place = sa::stage_actor_place(w, bref);
             let lv = hits::actor_hit_dir(w, att, &q, q.knock_back_direction, place, Some(at), None).1;
             let q = hits::with_vacuum(q, lv.as_ref()); // @14980-15016
