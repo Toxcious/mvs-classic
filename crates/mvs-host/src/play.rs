@@ -675,7 +675,12 @@ impl Core {
             let line = format!("DESYNC reported by spectator {} {}", c.name, utf16_slice(data, 300));
             return self.log(&line);
         }
-        let peers = c.match_id.map(|m| self.match_ref(m).peers.clone()).unwrap_or_default();
+        // (one that came after its match ended, a spectator's included: logged, nobody told)
+        let Some(m) = c.match_id else {
+            let line = format!("DESYNC reported after its match by {} {}", c.name, utf16_slice(data, 300));
+            return self.log(&line);
+        };
+        let peers = self.match_ref(m).peers.clone();
         let apps: Vec<String> = peers
             .iter()
             .map(|&p| {

@@ -347,3 +347,12 @@ fn a_member_joins_the_spectators_of_a_match_under_way() {
     assert_eq!(spectators(&c), ["p2", "p3"]);
     assert_eq!(c.of("match.start").len(), 1, "it watches the match under way");
 }
+
+/// A spectator's desync report that comes after the match ended is logged: the core does not take it for a player's.
+#[test]
+fn a_spectator_s_late_desync_report_is_only_logged() {
+    let mut l = lobby(true, false);
+    l.end_match();
+    l.say(2, json!({ "t": "match.desync", "tick": 150, "slot": 0, "mine": 1, "theirs": 2 }));
+    assert!(l.a.of("match.desync").is_empty() && l.b.of("match.desync").is_empty(), "nobody told");
+}
