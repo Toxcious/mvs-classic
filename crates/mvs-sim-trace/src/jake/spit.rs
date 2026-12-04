@@ -22,8 +22,8 @@ macro_rules! hit_box_keys {
         $mac!($($pre)*
             "age" = age, "attackId" = attack_id, "blastAt" = blast_at, "blastBounds" = blast_bounds,
             "bound" = bound, "endAt" = end_at, "hit" = hit, "hitOn" = hit_on, "hitSet" = hit_set,
-            "initialSpeed" = initial_speed, "kbSeq" = kb_seq, "maxSpeed" = max_speed, "onAt" = on_at,
-            "parent" = parent, "radius" = radius, "stunEnd" = stun_end,
+            "initialSpeed" = initial_speed, "kbSeq" = kb_seq, "maxSpeed" = max_speed, "onAt" = on_at, "once" ~ once,
+            "over" ~ over, "parent" = parent, "radius" = radius, "stunEnd" = stun_end,
         )
     };
 }

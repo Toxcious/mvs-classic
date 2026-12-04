@@ -25,7 +25,7 @@ macro_rules! wave_keys {
     ($mac:ident $($pre:tt)*) => {
         $mac!($($pre)*
             "attackId" = attack_id, "end" = end, "facing" = facing, "hit" = hit, "hitOn" = hit_on,
-            "hitSet" = hit_set, "left" = left, "r" = r,
+            "hitSet" = hit_set, "left" = left, "once" ~ once, "over" ~ over, "r" = r,
         )
     };
 }

@@ -24,7 +24,7 @@
 // so the packet's vector gives the direction.
 // Deviation: the hit box's KnockedBack and HitStunEnded are sampled in its step (`knocked_back_count`,
 // `hitstun_end_time` against the values at the bind), not taken inside the broadcasts; the Delay and the life span fire
-// in its late pass (as house.rs). Its hit box meets fighters alone (no other spawned actor, no projectile).
+// in its late pass (as house.rs).
 
 use crate::Real;
 use crate::State;
@@ -37,9 +37,12 @@ use crate::combat::elem::charge_pct;
 use crate::combat::hit::hurt_hit;
 use crate::combat::hit::knockback::timer_ticks;
 use crate::combat::hit::launch::bpi_set_wall_bounce_vertical_min;
-use crate::combat::hits::{actor_hit_enemy, apply_projectile_hit, dealer, direct_hit, projectile_blocks};
+use crate::combat::hits::{
+    HitShape, actor_hit_enemy, apply_projectile_hit, dealer, direct_hit, hit_box_actor_hits, projectile_blocks,
+};
 use crate::combat::packet::{DataEnum, DataVec};
 use crate::combat::phases::{alive, give_vbuf, victim_pose};
+use crate::combat::spawned_hits::{actor_body_types, comp};
 use crate::consts as C;
 use crate::fighter::common::{actor_data, latent_frames, warn_text};
 use crate::fighter::control::{attack_dodged, dodge_over};
@@ -151,6 +154,9 @@ pub struct SpitHitBox {
     pub stun_end: Real,
     /// The fighters (ids) hit once.
     pub hit_set: IndexSet<i32>,
+    /// The actors that are no fighter the hit box overlaps, and those it has hit (`hit_box_actor_hits`).
+    pub over: IndexSet<ActorRef>,
+    pub once: IndexSet<ActorRef>,
     pub age: i32,
     pub blast_at: Real,
     pub blast_bounds: BlastBounds,
@@ -174,6 +180,8 @@ impl Default for SpitHitBox {
             kb_seq: 0,
             stun_end: 0.0,
             hit_set: IndexSet::new(),
+            over: IndexSet::new(),
+            once: IndexSet::new(),
             age: 0,
             blast_at: 0.1,
             blast_bounds: new_blast_bounds(),
@@ -642,6 +650,8 @@ fn spawn_hit_box(w: &mut World, o: FighterId, v: FighterId, initial_speed: Real,
         kb_seq: 0,
         stun_end: 0.0,
         hit_set: IndexSet::new(),
+        over: IndexSet::new(),
+        once: IndexSet::new(),
         age: 0,
         blast_at: 0.1,
         blast_bounds: new_blast_bounds(),
@@ -756,7 +766,10 @@ fn hit_box_shapes(w: &World, id: ActorId, out: &mut Vec<WorldSphere>) -> bool {
 /// (the parent excepted: IgnoreActor), once each (HitEachActorOnlyOnce). Its direction: IgnoreFacing, the packet's X a
 /// world UE Y (sim x = -X: `facing` -1, no velocity).
 fn hit_box_hits(w: &mut World, id: ActorId) {
-    let Some(sphere) = hit_box_sphere(w, id) else { return };
+    let Some(sphere) = hit_box_sphere(w, id) else {
+        hit_box_actor_hits_of(w, id, None);
+        return;
+    };
     let me = ActorRef::Actor(id);
     let Some(a) = w.actors.actors.get(id) else { return };
     let o = a.owner;
@@ -798,6 +811,23 @@ fn hit_box_hits(w: &mut World, id: ActorId) {
         if apply_projectile_hit(w, &d, vic, &hit, &[], V2 { x: sphere.x, y: sphere.y }, None, &[], charge_pct(w, me)) {
             actor_hit_enemy(w, &d, vic);
         }
+    }
+    hit_box_actor_hits_of(w, id, Some(HitShape::Sphere { x: sphere.x, y: sphere.y, r: sphere.r }));
+}
+
+/// The HItBox (Pawn, DamageDestructible, ProjectileDestructible, ItemDestructible and HurtBox at Overlap) on what is no
+/// fighter (a deployed Jerry, a projectile's HurtBox, an item): the shared pass of a hit box dealer; `None` while it is
+/// off.
+fn hit_box_actor_hits_of(w: &mut World, id: ActorId, shape: Option<HitShape>) {
+    let me = ActorRef::Actor(id);
+    let types = actor_body_types(comp(w, me, "HItBox"));
+    let Some(s) = hit_box_mut(w, id) else { return };
+    let hit = s.hit.clone();
+    let (mut over, mut once) = (std::mem::take(&mut s.over), std::mem::take(&mut s.once));
+    hit_box_actor_hits(w, me, &hit, &types, shape, &mut over, &mut once);
+    if let Some(s) = hit_box_mut(w, id) {
+        s.over = over;
+        s.once = once;
     }
 }
 

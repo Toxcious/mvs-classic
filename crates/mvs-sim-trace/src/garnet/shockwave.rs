@@ -13,7 +13,8 @@ macro_rules! box_keys {
         $mac!($($pre)*
             "age" = age, "attackId" = attack_id, "blastAt" = blast_at, "blastBounds" = blast_bounds, "ended" = ended,
             "facing" = facing, "hit" = hit, "hitOn" = hit_on, "hitSet" = hit_set, "hx" = hx, "hy" = hy,
-            "locations" = locations, "playing" = playing, "position" = position, "prevHx" = prev_hx,
+            "locations" = locations, "once" ~ once, "over" ~ over, "playing" = playing, "position" = position,
+            "prevHx" = prev_hx,
             "prevHy" = prev_hy, "releaseAge" = release_age, "startTime" = start_time,
             "totalDistance" = total_distance,
         )

@@ -26,8 +26,8 @@
 // in the port; the order of the two in the build is not read).
 // Deviation: the Sphere is tested against the fighters' hurt shapes as a sphere at depth 0, each frame while it is on
 // (a fighter that stops being invulnerable inside it is hit: the projectile test's model, not the begin of an
-// overlap). It is not tested against a projectile's HurtBox, an item or another actor, and NotifyAllyOfHit is not
-// called for an ally inside it.
+// overlap), and NotifyAllyOfHit is not called for an ally inside it. What is no fighter is the shared pass of a hit box
+// dealer behind the fighters (`shock_actor_hits`).
 //! ReceiveChargeValuesFromInstigator is true in the class data: the world's copy (neither montage charges, so the
 //! values are the defaults).
 //! The parent's BeginPlay blast-box loop at the spawn and CheckBlastBoxExit on its 0.1 s timer, against the bounds the
@@ -80,9 +80,11 @@ use crate::combat::boxes::WorldSphere;
 use crate::combat::buffs::spawn_buff;
 use crate::combat::elem::charge_pct;
 use crate::combat::hit::hurt_hit;
-use crate::combat::hits::{actor_hit_enemy, apply_projectile_hit, dealer, projectile_blocks};
+use crate::combat::hits::{
+    HitShape, actor_hit_enemy, apply_projectile_hit, dealer, hit_box_actor_hits, projectile_blocks,
+};
 use crate::combat::phases::{alive, give_vbuf, los_blocked, victim_pose};
-use crate::combat::spawned_hits::class_rows;
+use crate::combat::spawned_hits::{actor_body_types, class_rows, comp};
 use crate::consts::{DELTA_SECONDS, GRAVITY_Z};
 use crate::fighter::common::{actor_data, latent_frames, warn_text};
 use crate::fighter::control::{attack_dodged, dodge_over};
@@ -141,6 +143,9 @@ pub struct DisguiseShock {
     pub wait: i32,
     /// HitEachActorOnlyOnce, by fighter id.
     pub hit_set: IndexSet<i32>,
+    /// The actors that are no fighter the hit box overlaps, and those it has hit (`hit_box_actor_hits`).
+    pub over: IndexSet<ActorRef>,
+    pub once: IndexSet<ActorRef>,
 }
 
 impl Default for DisguiseShock {
@@ -161,6 +166,8 @@ impl Default for DisguiseShock {
             hit_on: false,
             wait: 0,
             hit_set: IndexSet::new(),
+            over: IndexSet::new(),
+            once: IndexSet::new(),
         }
     }
 }
@@ -288,7 +295,10 @@ fn shock_hit_shapes(w: &World, id: ActorId, out: &mut Vec<WorldSphere>) -> bool 
 fn shock_hits(w: &mut World, id: ActorId) {
     let me = ActorRef::Actor(id);
     let (Some(a), Some(s)) = (w.actors.actors.get(id), shock_of(w, id)) else { return };
-    let Some(sphere) = shock_sphere(s, a.dead, a.size_scale) else { return };
+    let Some(sphere) = shock_sphere(s, a.dead, a.size_scale) else {
+        shock_actor_hits(w, id, None);
+        return;
+    };
     let (f, attack_id, hit) = (a.owner, s.attack_id, s.hit.clone());
     let team = w.fighter(f).team.team;
     for vic in match_fighters(w) {
@@ -332,6 +342,23 @@ fn shock_hits(w: &mut World, id: ActorId) {
         {
             actor_hit_enemy(w, &d, vic);
         }
+    }
+    shock_actor_hits(w, id, Some(HitShape::Sphere { x: sphere.x, y: sphere.y, r: sphere.r }));
+}
+
+/// The Sphere (Pawn, DamageDestructible, ProjectileDestructible, ItemDestructible and HurtBox at Overlap) on what is no
+/// fighter (a deployed Jerry, a projectile's HurtBox, an item): the shared pass of a hit box dealer; `None` while it is
+/// off.
+fn shock_actor_hits(w: &mut World, id: ActorId, shape: Option<HitShape>) {
+    let me = ActorRef::Actor(id);
+    let types = actor_body_types(comp(w, me, "Sphere"));
+    let Some(s) = shock_mut(w, id) else { return };
+    let hit = s.hit.clone();
+    let (mut over, mut once) = (std::mem::take(&mut s.over), std::mem::take(&mut s.once));
+    hit_box_actor_hits(w, me, &hit, &types, shape, &mut over, &mut once);
+    if let Some(s) = shock_mut(w, id) {
+        s.over = over;
+        s.once = once;
     }
 }
 

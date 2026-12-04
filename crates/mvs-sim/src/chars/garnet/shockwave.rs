@@ -38,9 +38,11 @@ use crate::combat::HitPacket;
 use crate::combat::boxes::WorldSphere;
 use crate::combat::elem::charge_pct;
 use crate::combat::hit::hurt_hit;
-use crate::combat::hits::{actor_hit_enemy, apply_projectile_hit, dealer, projectile_blocks};
+use crate::combat::hits::{
+    HitShape, actor_hit_enemy, apply_projectile_hit, dealer, hit_box_actor_hits, projectile_blocks,
+};
 use crate::combat::phases::{alive, give_vbuf, los_blocked, victim_pose};
-use crate::combat::spawned_hits::class_rows;
+use crate::combat::spawned_hits::{actor_body_types, class_rows, comp};
 use crate::consts::{DELTA_SECONDS, HITPAUSE_DILATION};
 use crate::events::NotifyRef;
 use crate::fighter::common::{actor_data, latent_frames};
@@ -186,6 +188,9 @@ pub struct ShockwaveHitBox {
     pub hit_on: bool,
     /// HitEachActorOnlyOnce, by fighter id.
     pub hit_set: IndexSet<i32>,
+    /// The actors that are no fighter the HitBox overlaps, and those it has hit (`hit_box_actor_hits`).
+    pub over: IndexSet<ActorRef>,
+    pub once: IndexSet<ActorRef>,
     /// Locations: sim (x, y) pairs.
     pub locations: Vec<Real>,
     pub total_distance: Real,
@@ -217,6 +222,8 @@ impl Default for ShockwaveHitBox {
             prev_hy: 0.0,
             hit_on: false,
             hit_set: IndexSet::new(),
+            over: IndexSet::new(),
+            once: IndexSet::new(),
             locations: Vec::new(),
             total_distance: 0.0,
             playing: false,
@@ -395,8 +402,7 @@ fn sw_hit_shapes(w: &World, id: ActorId, out: &mut Vec<WorldSphere>) -> bool {
 }
 
 /// The HitBox against the enemies' hurt shapes: the handler's pfgDoDamage gates in the projectile test's order. The hit's
-/// place: the HitBox's.
-// Deviation: the HitBox against the other spawned actors' hurt shapes is not tested (as AirFlap).
+/// place: the HitBox's. Then the actors that are no fighter ([`sw_actor_hits`]).
 // The direction: all three trails' packets carry DirectKnockbackTowardsSocket, Root, (0, 1000) (the base trail's CDO;
 // Left and Right inherit it), so pfgDoDamage's socket step (@12526-13685, World.directSocketDir) overwrites the
 // IgnoreFacing vector of the Left / Right trails (@11068-11168) and the facing path: the victim goes towards a point
@@ -454,6 +460,27 @@ fn sw_hits(w: &mut World, id: ActorId) {
         if apply_projectile_hit(w, &d, vic, &hit, &rows, V2 { x: hx, y: hy }, None, &[], charge_pct(w, me)) {
             actor_hit_enemy(w, &d, vic);
         }
+    }
+    sw_actor_hits(w, id);
+}
+
+/// The HitBox (Pawn, DamageDestructible, ProjectileDestructible, ItemDestructible and HurtBox at Overlap) on what is no
+/// fighter: the shared pass of a hit box dealer, the capsule swept along this tick's move (a deployed Jerry's Capsule
+/// and ProjectileHurtBox, a projectile's HurtBox, an item).
+fn sw_actor_hits(w: &mut World, id: ActorId) {
+    let me = ActorRef::Actor(id);
+    let types = actor_body_types(comp(w, me, "HitBox"));
+    let shape = shapes_now(w, id).and_then(|sh| {
+        let (a, b) = (sh.first()?, sh.last()?);
+        Some(HitShape::Capsule { x0: a.x, y0: a.y, x: b.x, y: b.y, sx: 0.0, sy: 0.0, r: a.r })
+    });
+    let Some(s) = sw_mut(w, id) else { return };
+    let hit = s.hit.clone();
+    let (mut over, mut once) = (std::mem::take(&mut s.over), std::mem::take(&mut s.once));
+    hit_box_actor_hits(w, me, &hit, &types, shape, &mut over, &mut once);
+    if let Some(s) = sw_mut(w, id) {
+        s.over = over;
+        s.once = once;
     }
 }
 

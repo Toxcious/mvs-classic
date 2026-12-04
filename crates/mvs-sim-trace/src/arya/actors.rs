@@ -14,6 +14,7 @@ macro_rules! shock_keys {
         $mac!($($pre)*
             "activated" = activated, "age" = age, "attackId" = attack_id, "blastAt" = blast_at,
             "blastBounds" = blast_bounds, "facing" = facing, "hit" = hit, "hitOn" = hit_on, "hitSet" = hit_set,
+            "once" ~ once, "over" ~ over,
             "radius" = radius, "up" = up, "wait" = wait,
         )
     };

@@ -46,7 +46,9 @@ use crate::combat::HitPacket;
 use crate::combat::boxes::WorldSphere;
 use crate::combat::elem::{charge_pct, instigator_charge};
 use crate::combat::hit::hurt_hit;
-use crate::combat::hits::{actor_hit_enemy, apply_projectile_hit, dealer, projectile_blocks};
+use crate::combat::hits::{
+    HitShape, actor_hit_enemy, apply_projectile_hit, dealer, hit_box_actor_hits, projectile_blocks,
+};
 use crate::combat::packet::DataVec;
 use crate::combat::phases::{alive, give_vbuf, victim_pose};
 use crate::consts::DELTA_SECONDS;
@@ -147,6 +149,9 @@ pub struct AllySaw {
     /// At scale 1.
     pub radius: Real,
     pub hit_set: IndexSet<i32>,
+    /// The actors that are no fighter the hit box overlaps, and those it has hit (`hit_box_actor_hits`).
+    pub over: IndexSet<ActorRef>,
+    pub once: IndexSet<ActorRef>,
     /// The HitBox2D sphere as the last read wrote it.
     pub sphere_x: Real,
     pub sphere_y: Real,
@@ -169,6 +174,8 @@ impl Default for AllySaw {
             hit_done: false,
             radius: 0.0,
             hit_set: IndexSet::new(),
+            over: IndexSet::new(),
+            once: IndexSet::new(),
             sphere_x: 0.0,
             sphere_y: 0.0,
             sphere_r: 0.0,
@@ -1064,6 +1071,8 @@ fn spawn_ally_saw(w: &mut World, owner: FighterId, ally: FighterId) {
         hit_done: false,
         radius,
         hit_set: IndexSet::new(),
+        over: IndexSet::new(),
+        once: IndexSet::new(),
         sphere_x: 0.0,
         sphere_y: 0.0,
         sphere_r: 0.0,
@@ -1160,9 +1169,12 @@ fn ally_hit_shapes(w: &World, id: ActorId, out: &mut Vec<WorldSphere>) -> bool {
 }
 
 /// The HitBox2D circle against the enemies' hurt shapes, pfgDoDamage's gates in World.projectileTest's order; the
-/// first hit ends it (K2_DestroyActor in HitEnemyPlayer).
+/// first hit ends it (K2_DestroyActor in HitEnemyPlayer). Then what is no fighter ([`ally_actor_hits`]).
 fn ally_hits(w: &mut World, id: ActorId) {
-    let Some(sphere) = ally_sphere(w, id) else { return };
+    let Some(sphere) = ally_sphere(w, id) else {
+        ally_actor_hits(w, id, None);
+        return;
+    };
     let me = ActorRef::Actor(id);
     {
         let s = ally_mut(w, id).expect("checked");
@@ -1209,6 +1221,23 @@ fn ally_hits(w: &mut World, id: ActorId) {
             ally_hit_enemy(w, id);
             return;
         }
+    }
+    ally_actor_hits(w, id, Some(HitShape::Sphere { x: sphere.x, y: sphere.y, r: sphere.r }));
+}
+
+/// The HitBox2D (Pawn, DamageDestructible, ProjectileDestructible, ItemDestructible and HurtBox at Overlap) on what is
+/// no fighter (a deployed Jerry, a projectile's HurtBox, an item): the shared pass of a hit box dealer, no
+/// HitEnemyPlayer there; `None` once the hit has ended it.
+fn ally_actor_hits(w: &mut World, id: ActorId, shape: Option<HitShape>) {
+    let me = ActorRef::Actor(id);
+    let types = crate::combat::spawned_hits::actor_body_types(crate::combat::spawned_hits::comp(w, me, "HitBox2D"));
+    let Some(s) = ally_mut(w, id) else { return };
+    let hit = s.hit.clone();
+    let (mut over, mut once) = (std::mem::take(&mut s.over), std::mem::take(&mut s.once));
+    hit_box_actor_hits(w, me, &hit, &types, shape, &mut over, &mut once);
+    if let Some(s) = ally_mut(w, id) {
+        s.over = over;
+        s.once = once;
     }
 }
 

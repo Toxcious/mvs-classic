@@ -1365,7 +1365,7 @@ fn spawned_hit_non_player(w: &mut World, a: ActorRef, other_type: Real, victim: 
 
 /// `actorBodyOverlap`: a projectile's HitBox2D / HitBox or an item's ThrowHitBox over a World.actors actor: all
 /// its bodies when its entry says so (`ActorEntry::spawned_meet_bodies`, a pawn's too), else a pawn's root capsule
-/// (WorldActorHooks::pawn_body); the begin of the overlap is pfgDoDamage: the entry rows (`entry_rows`),
+/// (WorldActorHooks::pawn_body) and its `hurt_capsules` of an object type the hit body answers; the begin of the overlap is pfgDoDamage: the entry rows (`entry_rows`),
 /// TrackActorsHitByTag, then [`damage_world_actor`] (an IsProjectile victim takes damage only from a clank or a hit with
 /// DestroyProjectiles).
 // Unverified: over a root capsule, only a hit body of object type HitBox is taken.
@@ -1388,6 +1388,19 @@ fn actor_body_overlap(w: &mut World, a: ActorRef, b: crate::actors::ActorId, set
         let n = near(w, a, body.x, (body.y0 + body.y1) / 2.0);
         let s = WorldSphere { x: n.x, y: n.y, r: hit_radius(w, a), z: sphere_z(w, a), ..WorldSphere::default() };
         over = s.r > 0.0 && shape_over_capsule(&s, &body) && hit_body_type(w, a) == obj::HIT_BOX;
+        // The kind's other capsules (Jerry_SpawnedActor's ProjectileHurtBox) of an object type the hit body answers.
+        let capsules = world_hooks(w, cls).map_or(&[][..], |h| h.hurt_capsules);
+        if !over && !capsules.is_empty() && s.r > 0.0 && hit_body_type(w, a) == obj::HIT_BOX {
+            let types = hit_box_types(hit_body_comp(w, a).1);
+            over = capsules.iter().any(|c| {
+                let kind = body_info(comp(w, bref, c.comp), None).filter(|i| i.on).map(|i| crate::real(i.kind));
+                kind.is_some_and(|k| types.contains(&k))
+                    && (c.at)(w, b).is_some_and(|hurt| {
+                        let n = near(w, a, hurt.x, (hurt.y0 + hurt.y1) / 2.0);
+                        shape_over_capsule(&WorldSphere { x: n.x, y: n.y, ..s }, &hurt)
+                    })
+            });
+        }
     }
     if !over {
         set_delete(w, set, bref);

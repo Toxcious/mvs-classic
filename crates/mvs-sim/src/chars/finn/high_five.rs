@@ -53,7 +53,9 @@
 // (-1, 0.5), HitReaction 2, KnockBackMirror, HitEachActorOnlyOnce) mirrors X for a fighter on the actor's left: the
 // hit throws away from the middle of the pair.
 // - Its Shockwave sphere (radius 450, ComponentTags HitBox; HitBoxOn? true): on from the spawn, tested at once
-//   against the enemies as the cannon burst's.
+//   against the enemies as the cannon burst's, then on what is no fighter (Pawn, DamageDestructible,
+//   ProjectileDestructible, ItemDestructible and HurtBox at Overlap: a deployed Jerry, a projectile's HurtBox, an item)
+//   by the shared pass of a hit box dealer (`shockwave_actor_hits`).
 // - ReceiveBeginPlay @584 -> @266: the parent's, then @30 PF_Post_Event(sfx_cha_finn_highfive_shockwave) on Finn,
 //   Delay(0.2) @123 -> @178 Shockwave.K2_DestroyComponent (no more hits), Delay(1.0) @211 -> @15 K2_DestroyActor:
 //   dead 1.2 s after the spawn. ApplyHitPauseToOwner: Finn takes the hit pause.
@@ -85,9 +87,11 @@ use crate::combat::boxes::WorldSphere;
 use crate::combat::buffs::{buff_signal, spawn_buff};
 use crate::combat::elem::{charge_pct, instigator_charge};
 use crate::combat::hit::hurt_hit;
-use crate::combat::hits::{actor_hit_enemy, apply_projectile_hit, dealer, projectile_blocks};
+use crate::combat::hits::{
+    HitShape, actor_hit_enemy, apply_projectile_hit, dealer, hit_box_actor_hits, projectile_blocks,
+};
 use crate::combat::phases::{alive, give_vbuf, victim_pose};
-use crate::combat::spawned_hits::class_rows;
+use crate::combat::spawned_hits::{actor_body_types, class_rows, comp};
 use crate::events::{Event, NotifyRef, PopKind};
 use crate::fighter::anim::montages::{hit_boxes_off_tags, notify_data};
 use crate::fighter::common::{actor_data, latent_frames};
@@ -127,6 +131,9 @@ pub struct HighFiveShockwave {
     pub r: Real,
     /// HitEachActorOnlyOnce, by fighter id.
     pub hit_set: IndexSet<i32>,
+    /// The actors that are no fighter the hit box overlaps, and those it has hit (`hit_box_actor_hits`).
+    pub over: IndexSet<ActorRef>,
+    pub once: IndexSet<ActorRef>,
     pub hit_on: bool,
     /// Frames to the first Delay's resume.
     pub left: Real,
@@ -145,6 +152,8 @@ impl Default for HighFiveShockwave {
             attack_id: 0,
             r: 0.0,
             hit_set: IndexSet::new(),
+            over: IndexSet::new(),
+            once: IndexSet::new(),
             hit_on: true,
             left: 0.0,
             end: 0.0,
@@ -362,6 +371,7 @@ fn shockwave_hits(w: &mut World, id: ActorId) {
     let (f, scale) = (a.owner, a.size_scale.unwrap_or(1.0));
     let Some(s) = sw_of(w, id) else { return };
     if !s.hit_on {
+        shockwave_actor_hits(w, id, None);
         return;
     }
     let (attack_id, hit, sx, sy, r) = (s.attack_id, s.hit.clone(), s.x, s.y, s.r);
@@ -402,6 +412,21 @@ fn shockwave_hits(w: &mut World, id: ActorId) {
         if apply_projectile_hit(w, &d, vic, &hit, &rows, V2 { x: sx, y: sy }, None, &[], charge_pct(w, me)) {
             actor_hit_enemy(w, &d, vic);
         }
+    }
+    shockwave_actor_hits(w, id, Some(HitShape::Sphere { x: sx, y: sy, r: shapes[0].r }));
+}
+
+/// The Shockwave sphere on what is no fighter: the shared pass of a hit box dealer; `None` while it is off.
+fn shockwave_actor_hits(w: &mut World, id: ActorId, shape: Option<HitShape>) {
+    let me = ActorRef::Actor(id);
+    let types = actor_body_types(comp(w, me, "Shockwave"));
+    let Some(s) = sw_mut(w, id) else { return };
+    let hit = s.hit.clone();
+    let (mut over, mut once) = (std::mem::take(&mut s.over), std::mem::take(&mut s.once));
+    hit_box_actor_hits(w, me, &hit, &types, shape, &mut over, &mut once);
+    if let Some(s) = sw_mut(w, id) {
+        s.over = over;
+        s.once = once;
     }
 }
 

@@ -45,7 +45,8 @@ macro_rules! ally_keys {
     ($mac:ident $($pre:tt)*) => {
         $mac!($($pre)*
             "ally" = ally, "attackId" = attack_id, "dieAt" = die_at, "hit" = hit, "hitDone" = hit_done,
-            "hitSet" = hit_set, "lastFacing" = last_facing, "ox" = ox, "oy" = oy, "radius" = radius,
+            "hitSet" = hit_set, "lastFacing" = last_facing, "once" ~ once, "over" ~ over, "ox" = ox, "oy" = oy,
+            "radius" = radius,
         )
     };
 }
