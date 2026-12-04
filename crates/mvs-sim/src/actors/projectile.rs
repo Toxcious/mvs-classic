@@ -2795,6 +2795,10 @@ pub fn yaw_x(p: &Projectile) -> Real {
     if matches!(p.ext, ProjectileExt::MeeseeksSummon(_)) {
         return crate::chars::rick::meeseeks::yaw_x(p);
     }
+    // SelfActivate_Meeseeks_Run_C: Meeseeks_Run @3622-3685 turns the actor to yaw 90 facing left, -90 facing right
+    if let ProjectileExt::MeeseeksRun(s) = &p.ext {
+        return if s.facing_left { -1.0 } else { 1.0 };
+    }
     // C023A_PopCorn_C: -1 while hidden
     if matches!(p.ext, ProjectileExt::Popcorn(_)) {
         return crate::chars::gizmo::popcorn::yaw_x(p);
@@ -2809,7 +2813,12 @@ pub fn handler_facing_left(p: &Projectile) -> bool {
     if matches!(p.ext, ProjectileExt::MeeseeksSummon(_)) {
         return crate::chars::rick::meeseeks::handler_facing_left(p);
     }
-    matches!(&p.ext, ProjectileExt::BugsBunnySafe(s) if s.facing_left)
+    match &p.ext {
+        // Meeseeks_Base @1188 / @1207 copies the instigator's facing; Meeseeks_Run keeps it as FacingLeft.
+        ProjectileExt::MeeseeksRun(s) => s.facing_left,
+        ProjectileExt::BugsBunnySafe(s) => s.facing_left,
+        _ => false,
+    }
 }
 
 /// `stopSimulating`: StopSimulating: Velocity = 0 and no UpdatedComponent. OnProjectileStop has no listener in the

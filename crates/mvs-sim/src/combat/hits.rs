@@ -500,7 +500,11 @@ pub fn dealer(w: &World, a: ActorRef) -> Dealer {
                     p.facing // C017_Bomb_C overrides yawX
                 } else if matches!(p.ext, crate::actors::projectile::ProjectileExt::GunShot(_)) {
                     -1.0 // C023B_SpawnedGunShot_C overrides yawX
-                } else if matches!(p.ext, crate::actors::projectile::ProjectileExt::MeeseeksSummon(_)) {
+                } else if matches!(
+                    p.ext,
+                    crate::actors::projectile::ProjectileExt::MeeseeksSummon(_)
+                        | crate::actors::projectile::ProjectileExt::MeeseeksRun(_)
+                ) {
                     crate::actors::projectile::yaw_x(p)
                 } else if p.rot_x != 0.0 && !p.rot_x.is_nan() {
                     p.rot_x
