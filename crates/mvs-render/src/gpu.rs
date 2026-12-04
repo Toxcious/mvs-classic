@@ -1248,6 +1248,8 @@ pub struct GpuTimer {
     /// The frame being recorded, and the oldest one not read.
     at: usize,
     oldest: usize,
+    /// Marks dropped for want of room, over the timer's life.
+    dropped: u64,
 }
 
 impl GpuTimer {
@@ -1267,7 +1269,7 @@ impl GpuTimer {
                 pending: false,
             });
         }
-        Ok(GpuTimer { frames, at: 0, oldest: 0 })
+        Ok(GpuTimer { frames, at: 0, oldest: 0, dropped: 0 })
     }
 
     pub fn begin_frame(&mut self, gpu: &Gpu) {
@@ -1285,10 +1287,17 @@ impl GpuTimer {
         }
     }
 
-    /// Ends the span named `name`, begun at the frame's start or its last mark.
+    /// Ends the span named `name`, begun at the frame's start or its last mark. A mark past the timer's room is
+    /// dropped (its time goes to the next span read) and counted; the first one is reported on stderr.
     pub fn mark(&mut self, gpu: &Gpu, name: &'static str) {
         let f = &mut self.frames[self.at];
-        let Some(slot) = f.marks.get_mut(f.used) else { panic!("GPU timer: more than {} marks", f.marks.len()) };
+        let Some(slot) = f.marks.get_mut(f.used) else {
+            if self.dropped == 0 {
+                eprintln!("mvs: GPU timer: more than {} marks in a frame, from {name:?} on dropped", f.marks.len());
+            }
+            self.dropped += 1;
+            return;
+        };
         slot.0 = name;
         // SAFETY: a query of this device.
         unsafe { gpu.ctx.End(&slot.1) };
@@ -1301,6 +1310,11 @@ impl GpuTimer {
         unsafe { gpu.ctx.End(&f.disjoint) };
         f.pending = true;
         self.at = (self.at + 1) % TIMER_FRAMES;
+    }
+
+    /// The marks dropped for want of room, over the timer's life.
+    pub fn dropped(&self) -> u64 {
+        self.dropped
     }
 
     /// The oldest finished frame's spans, ms, in mark order; None while none has finished.

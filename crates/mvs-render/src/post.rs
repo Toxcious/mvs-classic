@@ -19,7 +19,7 @@ use mvs_data::stage::StageData;
 
 use crate::assets::Assets;
 use crate::draw::execute;
-use crate::gpu::{Gpu, Texture, dx};
+use crate::gpu::{Gpu, GpuTimer, Texture, dx};
 use crate::material::PassKind;
 use crate::renderer::Frame;
 use crate::stagedraw::StageDraw;
@@ -245,7 +245,14 @@ impl Post {
     /// The blendables, bloom, the tonemapper and FXAA from SceneColor to `out` (an RGBA8 target of the frame's
     /// size; none: the chain's own), through the upscale pass when the view is below the frame. `view` names whose
     /// settings apply (a menu level's: the defaults, no blendables).
-    pub(crate) fn draw(&mut self, fr: &mut Frame, out: Option<&Texture>, view: &PostView) -> Result<()> {
+    /// `timer` takes a mark after the outlines, the bloom and the tonemapper; the caller marks the rest.
+    pub(crate) fn draw(
+        &mut self,
+        fr: &mut Frame,
+        out: Option<&Texture>,
+        view: &PostView,
+        timer: &mut GpuTimer,
+    ) -> Result<()> {
         let gpu = fr.gpu;
         let out = out.unwrap_or(&self.own_out);
         if [out.desc.size[0], out.desc.size[1]] != self.full || out.desc.format != DXGI_FORMAT_R8G8B8A8_UNORM {
@@ -285,7 +292,9 @@ impl Post {
             }
             scene = dst;
         }
+        timer.mark(gpu, "post outline");
         let bloom = self.bloom.draw(gpu, fr.assets, &self.quad, &self.states, scene)?;
+        timer.mark(gpu, "post bloom");
         self.tonemap.set_overlay(gpu, &self.quad, &self.states, view.fade)?;
         let n = self.frame % 7;
         self.frame = self.frame.wrapping_add(1);
@@ -301,6 +310,7 @@ impl Post {
             view.vignette,
             &self.ldr,
         )?;
+        timer.mark(gpu, "post tonemap");
         // tonemap -> FXAA (none at level 0) -> upscale (a view below the frame): the last of them writes `out`
         // (AddPostProcessingPasses 141ba7290).
         let up = self.size != self.full;

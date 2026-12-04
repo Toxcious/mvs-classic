@@ -167,7 +167,7 @@ pub(crate) enum ViewOf {
 type OwnMesh = (LodBuffers, u32, u32, bool);
 
 /// Marks a frame's GPU timer takes.
-const TIMER_MARKS: u32 = 16;
+const TIMER_MARKS: u32 = 32;
 
 /// The Graphics screen's scalability settings (mvs_settings::GraphicsSettings' three).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1447,6 +1447,7 @@ impl Renderer {
         // as it takes what stands beside them, and under the weather and the translucent effects)
         if !menu {
             self.decor.draw(&fr, (f.time.real, f.time.game), false, self.scenery.as_ref().map(|s| &s.state))?;
+            self.timer.mark(gpu, "decorations");
         }
         if passes.fog {
             self.post.fog(&mut fr, &self.view)?;
@@ -1529,6 +1530,7 @@ impl Renderer {
         if !menu {
             // (the decorations' bulbs, over the weather so they shine at night)
             self.decor.draw(&fr, (f.time.real, f.time.game), true, self.scenery.as_ref().map(|s| &s.state))?;
+            self.timer.mark(gpu, "decoration bulbs");
             self.stage_look.draw(&fr, f.time.real)?;
         }
         if let (Some(at), Some(lava)) = (lava_at, &mut self.lava) {
@@ -1558,8 +1560,8 @@ impl Renderer {
         self.timer.mark(gpu, "looks");
         if passes.post {
             let view = if menu { self.menu.post_view() } else { crate::post::PostView::STAGE };
-            self.post.draw(&mut fr, out, &view)?;
-            self.timer.mark(gpu, "post");
+            self.post.draw(&mut fr, out, &view, &mut self.timer)?;
+            self.timer.mark(gpu, "post aa");
         }
         self.timer.end_frame(gpu);
         self.frame = self.frame.wrapping_add(1);
