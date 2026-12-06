@@ -475,6 +475,10 @@ fn hits_projectile(
         return;
     }
     let destroy = p.destroy_projectiles.unwrap_or(false);
+    // DamageAndLaunch @51: CanTakeDamage false ends the call (no HitBy either), only on a hit that reaches it.
+    if destroy && sh::cannot_take_damage(w, prr) {
+        return;
+    }
     let mut ally = team(w, att) == owner_team(w, prr);
     // DamageAndLaunch's CanBeHitBy (@659): DamageDisabled, FriendlyFire; false @718 -> @8047.
     if destroy {
@@ -679,6 +683,9 @@ fn hits_item(
             elem::actor_buff_signal(w, ir, ActorBuffSignal::HitByEnemy, Some(&arg));
         }
         return;
+    }
+    if sh::cannot_take_damage(w, ir) {
+        return; // DamageAndLaunch @51
     }
     let d = sh::can_be_hit_by_d(sh::comp(w, ir, "Comp_Actor_Destructible"));
     if !sa::can_be_hit_by(team(w, att), owner_t, d) {
@@ -978,6 +985,9 @@ fn melee_damage_box_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             let Some(met) = met else { continue };
             if !record_and_stops(w, att, h, key, &met) {
                 continue;
+            }
+            if sh::cannot_take_damage(w, prr) {
+                continue; // DamageAndLaunch @51
             }
             // CanBeHitBy @659: another team takes the damage; either team then gets DamageAndLaunch's HitByEnemy
             // @3723 / HitByAlly @8047 broadcast (a victim ApplyDamage destroyed gets none), the direction the

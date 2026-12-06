@@ -185,8 +185,9 @@ fn same_team(w: &World, a: FighterId, b: FighterId) -> bool {
 /// CanOverride, so SweepBuffState returns none and SlowBuff is none). Then the DoOnce @6194: InputPreTriggered +=
 /// JakeSpitEvent @6285, the visuals @6308, SetTimer(SpitTimeEnd, EatHoldTime) @6354, TimerActive @6438 (the Delay(0.1)
 /// BackupCheck: see the head).
-// Deviation: a second swallow's spawn meets the live Buff_JakEatSlow and spawns none; the first buff then outlives the
-// swallow, as the port's spawn_buff has it.
+// Deviation: a second swallow's spawn meets the live Buff_JakEatSlow and spawns none; the port keeps the live buff's
+// ref in `slow_buff`, so the last release ends it. The build overwrites SlowBuff with the none, and the first buff
+// outlives the swallow until Jake is knocked back.
 pub fn add_held_fighters(w: &mut World, f: FighterId, victim: FighterId) {
     if jake_of(w, f).is_none() {
         return;
@@ -202,7 +203,9 @@ pub fn add_held_fighters(w: &mut World, f: FighterId, victim: FighterId) {
         jake_w(w, f).eat.struggle_bound.push(victim);
     }
     let slow = spawn_buff(w, f, name!("Buff_JakEatSlow_C"), 0.0, Some(0), Some(f), false, Some(f));
-    jake_w(w, f).eat.slow_buff = slow;
+    if slow.is_some() {
+        jake_w(w, f).eat.slow_buff = slow;
+    }
     if jake(w, f).eat.closed {
         return;
     }

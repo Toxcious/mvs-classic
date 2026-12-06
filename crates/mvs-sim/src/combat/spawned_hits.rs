@@ -98,6 +98,12 @@ fn flag(w: &World, a: ActorRef, k: &str) -> bool {
     def(w, a).is_some_and(|d| hits::truthy(&d.p, k))
 }
 
+/// DamageAndLaunch @51: the victim's Comp_Pawn_DamageManager.CanTakeDamage is false, so Hit = false @6097 and the
+/// call ends before CanBeHitBy, ApplyDamage and every HitBy broadcast.
+pub(crate) fn cannot_take_damage(w: &World, b: ActorRef) -> bool {
+    comp(w, b, "Comp_Pawn_DamageManager").is_some_and(|c| c.get("CanTakeDamage") == Some(&Value::Bool(false)))
+}
+
 /// The class's component `k` (`actorDef(...)?.components?.<k>`).
 pub(crate) fn comp<'a>(w: &'a World, a: ActorRef, k: &str) -> Option<&'a Props> {
     def(w, a).and_then(|d| hits::obj(&d.components, k))
@@ -1241,7 +1247,7 @@ pub(crate) fn damage_spawned_actor_call(
         }
     }
     // DamageAndLaunch @51: without the victim's CanTakeDamage Hit = false @6097 and the end.
-    if comp(w, bref, "Comp_Pawn_DamageManager").is_some_and(|c| c.get("CanTakeDamage") == Some(&Value::Bool(false))) {
+    if cannot_take_damage(w, bref) {
         if clanked {
             clank_end(w, a);
         }
@@ -2193,7 +2199,8 @@ pub fn projectile_hits_projectile(w: &mut World, a: ProjectileId, b: ProjectileI
         return;
     }
     let a_type = attack_type(w, ar);
-    if !reflects && ((can_clank(w, ar) && can_clank(w, br) && enemy) || is_clank) {
+    let clanked = !reflects && ((can_clank(w, ar) && can_clank(w, br) && enemy) || is_clank);
+    if clanked {
         if !is_clank {
             set_clanking(w, ar, true);
             set_clanking(w, br, true);
@@ -2207,6 +2214,14 @@ pub fn projectile_hits_projectile(w: &mut World, a: ProjectileId, b: ProjectileI
         let d = hits::dealer(w, ar);
         let hd = hits::projectile_hit_dir(w, &d, &hit, Some(victim_x(w, br)));
         hits::hit_by(w, b, !enemy, hd.x, hd.y, hd.bkb, a_type, Some(ar));
+        return;
+    }
+    // DamageAndLaunch @51: without the victim's CanTakeDamage Hit = false @6097 and the end, so the dealer's
+    // HitNonPlayer is never reached (a fire wall lets a DestroyProjectiles shot fly on).
+    if cannot_take_damage(w, br) {
+        if clanked {
+            clank_end(w, ar);
+        }
         return;
     }
     // DamageAndLaunch: a hit only when the victim's CanBeHitBy passes; HitByEnemy after the damage, HitByAlly (@8047)
