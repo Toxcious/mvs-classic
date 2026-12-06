@@ -75,7 +75,9 @@ const ON_FACE: Real = 0.01;
 // up to the face and its slide keeps the move along the face (as `collide_platforms`' start-inside branch: the
 // capsule holds 0.125 off the face, inside PullBackHit's share of the move); a retry still inside the block (by
 // another face) goes out of its end place's least way, depth + 0.125; the resolve's overlap test at the new place
-// and its fallback sweeps are not modelled.
+// and its fallback sweeps are not modelled. Its callers run it only for a move that also ends inside the block: a
+// move that starts inside and ends outside is not resolved (the build resolves it, so its end is out by the depth
+// + 0.125 further).
 fn start_inside_out(w: &mut World, f: FighterId, gb: &Bounds, x0: Real, y0: Real) -> Option<(Real, Real, bool)> {
     let r = cap_radius(w, f);
     let hs = capsule_half(w, f) - r;
