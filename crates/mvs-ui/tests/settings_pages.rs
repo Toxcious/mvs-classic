@@ -458,3 +458,84 @@ fn a_rebound_key_slot_shows_its_new_key_and_takes_it_from_the_action_that_had_it
     assert_eq!(key(&c, attack), Some(name(&c, "SpaceBar")));
     assert_eq!(key(&c, jump), None);
 }
+
+/// The centre of the `nth` shown widget whose path holds `has` and ends in `end`, as the last frame drew it.
+fn centre_of(s: &MenuScreen, has: &str, end: &str, nth: usize) -> Option<[f64; 2]> {
+    let tape = s.tape_frame();
+    let w = tape
+        .roots
+        .iter()
+        .flat_map(|r| r.widgets.iter())
+        .filter(|w| w.vis != 1 && w.vis != 2 && w.path.contains(has) && w.path.ends_with(end))
+        .nth(nth)?;
+    let [a, b, c, d, e, f] = w.matrix;
+    let [x, y] = [w.size[0] / 2.0, w.size[1] / 2.0];
+    Some([a * x + c * y + e, b * x + d * y + f])
+}
+
+/// A mouse click on the Interface page's own colour row opens its grid, and a click on another swatch of the grid
+/// picks that colour: the settings keep the swatch's row.
+#[test]
+fn a_colour_swatch_takes_a_click() {
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    s.view.set_parts(
+        Box::new(mvs_ui::menu::scroll::ScrollBars::new(e.bundle.clone())),
+        Box::new(mvs_ui::menu::rich_text::RichTexts::new(e.bundle.clone())),
+    );
+    let panel = s.with_cx(&mut e.run(), |cx| {
+        let w = MenuView::create(cx, "UI_PreferencesPanelRework");
+        MenuView::add_to_viewport(cx, w, 0);
+        w
+    });
+    let mut t = 0.0;
+    let mut frames = |e: &mut Env, s: &mut MenuScreen, n: usize| {
+        for _ in 0..n {
+            t += 1.0 / 60.0;
+            s.frame(&mut e.run(), &[], t, &mut ElementList::default());
+        }
+    };
+    frames(&mut e, &mut s, 10);
+    s.with_cx(&mut e.run(), |cx| {
+        let bar = cx.view.tree().find_in(panel, "mainMenuSectionBar");
+        cx.visit::<SectionBar, _>(bar, |b, cx| b.button_clicked(cx, "interface", true));
+    });
+    frames(&mut e, &mut s, 30);
+    let click = |e: &mut Env, s: &mut MenuScreen, at: [f64; 2], t: &mut f64| {
+        let [x, y] = at;
+        for input in [
+            vec![MenuInput::MouseMove { x: x - 3.0, y }],
+            vec![MenuInput::MouseMove { x, y }],
+            vec![MenuInput::MouseButton { button: 0, down: true }],
+            vec![MenuInput::MouseButton { button: 0, down: false }],
+        ] {
+            for k in 0..2 {
+                *t += 1.0 / 60.0;
+                s.frame(&mut e.run(), if k == 0 { &input } else { &[] }, *t, &mut ElementList::default());
+            }
+        }
+        for _ in 0..20 {
+            *t += 1.0 / 60.0;
+            s.frame(&mut e.run(), &[], *t, &mut ElementList::default());
+        }
+    };
+    let mut t = 2.0;
+    // the colour rows are below the page's fold: the wheel over the page brings them up
+    for _ in 0..6 {
+        t += 1.0 / 60.0;
+        let input = [MenuInput::MouseMove { x: 833.0, y: 667.0 }, MenuInput::Wheel { notches: -1.0 }];
+        s.frame(&mut e.run(), &input, t, &mut ElementList::default());
+        for _ in 0..10 {
+            t += 1.0 / 60.0;
+            s.frame(&mut e.run(), &[], t, &mut ElementList::default());
+        }
+    }
+    let before = mvs_ui::menu::prefs::color_binding(&e.prefs.ui, 2).to_string();
+    let row = centre_of(&s, "UI_MeColorPicker", "mainInteractor/hitbox", 0).expect("the row shown");
+    click(&mut e, &mut s, row, &mut t);
+    // (the grid opens below the row; its fourth swatch is another colour than the default)
+    let swatch = centre_of(&s, "UI_MeColorPicker", "UI_Interactor/hitbox", 3).expect("the grid's swatches shown");
+    click(&mut e, &mut s, swatch, &mut t);
+    let after = mvs_ui::menu::prefs::color_binding(&e.prefs.ui, 2).to_string();
+    assert_ne!(before, after, "the swatch's click picks its colour");
+}

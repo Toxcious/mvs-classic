@@ -1224,11 +1224,19 @@ impl PMSkinSelector {
         Self::buttons(cx).into_iter().map(|b| InputLabelButton::interactor_of(cx, b)).collect()
     }
 
-    /// The interactors of the list's tiles.
-    fn tile_interactors(cx: &mut Cx<'_>) -> Vec<WidgetId> {
+    /// Whether `i` is an interactor of the list's tiles: under the list in the tree (read from the tree, as the list
+    /// may be the one setting the focus, its controller busy).
+    fn is_tile_interactor(cx: &Cx<'_>, i: WidgetId) -> bool {
         let list = Self::list(cx);
-        let items = cx.visit::<GridItemList, _>(list, |l, _| l.items()).unwrap_or_default();
-        items.into_iter().map(|t| cx.view.tree().find_in(t, "UI_Interactor")).collect()
+        let tree = cx.view.tree();
+        let mut w = i;
+        while let Some(p) = tree.widget(w).parent {
+            if p == list {
+                return true;
+            }
+            w = p;
+        }
+        false
     }
 
     /// GetSavedSelectedSkin @0-632: on a LocalPlaySetting instance with a skinSlug in the slot's LocalPlay settings,
@@ -1373,7 +1381,7 @@ impl PMSkinSelector {
         if p != Self::player_index(cx) {
             return;
         }
-        if Self::tile_interactors(cx).contains(&i) || Self::button_interactors(cx).contains(&i) {
+        if Self::is_tile_interactor(cx, i) || Self::button_interactors(cx).contains(&i) {
             return;
         }
         let same = self.focused_skin.as_ref().map(|s| &s.slug) == self.selected_skin.as_ref().map(|s| &s.slug);

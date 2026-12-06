@@ -116,6 +116,9 @@ pub struct ColorPicker {
     pub on_closed: Event<()>,
     open: bool,
     color_buttons: Vec<WidgetId>,
+    /// Each swatch's Palette Entry, beside `color_buttons`: a swatch's click reaches the picker while the swatch's own
+    /// controller dispatches it, so the picker cannot read the swatch then.
+    color_rows: Vec<String>,
     color_interactors: Vec<WidgetId>,
     /// Selected Palette Entry (a CentralPalette row name; '' = the class default, no row).
     pub selected: String,
@@ -193,7 +196,9 @@ impl ColorPicker {
 
     /// ButtonClicked @1855.
     fn button_clicked(&mut self, cx: &mut Cx<'_>, b: WidgetId) {
-        let Some(row) = cx.visit::<ColorButton, _>(b, |b, _| b.palette_entry.clone()) else { return };
+        let Some(row) = self.color_buttons.iter().position(|&x| x == b).map(|k| self.color_rows[k].clone()) else {
+            return;
+        };
         self.set_selected_palette_entry(cx, &row);
         let menu = find(cx, "menuContainer");
         wd(cx, menu).vis = Vis::Collapsed;
@@ -220,9 +225,8 @@ impl ColorPicker {
 
     /// FocusSelectedColor (@3003 -> @572): the swatch of the selected row takes the focus.
     fn focus_selected_color(&self, cx: &mut Cx<'_>) {
-        for &b in &self.color_buttons {
-            let row = cx.visit::<ColorButton, _>(b, |b, _| b.palette_entry.clone());
-            if row.as_deref() == Some(self.selected.as_str()) {
+        for (&b, row) in self.color_buttons.iter().zip(&self.color_rows) {
+            if *row == self.selected {
                 let i = ColorButton::interactor(cx, b);
                 set_focused(cx, i, false);
                 return;
@@ -236,6 +240,7 @@ impl ColorPicker {
         for b in std::mem::take(&mut self.color_buttons) {
             MenuView::discard(cx, b);
         }
+        self.color_rows.clear();
         self.color_interactors.clear();
         let me = cx.w;
         for (n, e) in entries.iter().enumerate() {
@@ -245,6 +250,7 @@ impl ColorPicker {
                 b.init(cx, e);
             });
             self.color_buttons.push(w);
+            self.color_rows.push(e.clone());
             let x = wd(cx, w);
             x.row = (n / 5) as i32;
             x.col = (n % 5) as i32;

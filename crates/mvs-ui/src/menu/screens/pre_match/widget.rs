@@ -1800,12 +1800,8 @@ impl PreMatch {
         }
         let Some(c) = ev.data.as_ref().and_then(TileData::roster).cloned() else { return };
         if ev.locked {
-            let item = ev.item;
-            cx.visit_dyn(item, |ctl, cx| {
-                if let Some(t) = ctl.as_grid_item() {
-                    GridItemState::deselect(t, cx);
-                }
-            });
+            // (run once the tile is free: its click is still on the stack here)
+            crate::menu::screens::lab_selectors::run_tile(cx, ev.item, |t, cx| GridItemState::deselect(t, cx));
             return;
         }
         if self.previewed.as_ref().map(|p| &p.slug) != Some(&c.slug) {
