@@ -8,8 +8,8 @@
 //! (PS_ShaggySandwichProjectile, bVisible false: the throw's trail) is the shared path's `item_trail`. The death blink
 //! hides the actor, the component with it.
 //! Unverified: Team is the owner's at the block's first sight (when SetTeamColor runs again after a pickup is not
-//! read); held, the block is drawn at the place the view hands over (the holder's mesh origin for a pawn without a
-//! hold socket rule), with the item's own rotation. An ownerless block (a random item, which reads its owner only
+//! read); held, the block is drawn on the holder's hold socket (Fx::hold_base; the holder's mesh origin for a pawn
+//! without a hold socket rule), with the socket's rotation. An ownerless block (a random item, which reads its owner only
 //! once picked up) has no owner's colour: its LocalColorIndex default is taken, as for the thrown trail.
 
 use indexmap::IndexMap;
@@ -54,7 +54,7 @@ impl Ice {
 
 impl CharFxHooks for Ice {
     /// Once per presentation tick: the cube of each block there, following the item tick by tick (in a hand, the
-    /// holder's mesh origin: actor_place), shown with the item, gone with it.
+    /// holder's hold socket), shown with the item, gone with it.
     fn actors(&mut self, fx: &mut Fx, w: &World) {
         self.tick += 1;
         for (id, it) in w.actors.items.iter() {

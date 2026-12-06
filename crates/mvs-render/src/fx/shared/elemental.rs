@@ -50,7 +50,7 @@ use mvs_sim::fighter::FighterId;
 use mvs_sim::fighter::common::actor_def;
 use mvs_vfx::math::{IDENTITY, Rows, V3, compose_rows, rotation_rows};
 use mvs_vfx::{Attachment, SystemId};
-use mvs_view::actors::actor_rot;
+use mvs_view::actors::{actor_place, actor_rot};
 
 use crate::fx::Fx;
 use crate::fx::attach::{rot_rows, xyz};
@@ -124,6 +124,8 @@ struct Root {
     y: f64,
     rows: Rows,
     scale: f64,
+    /// A held item's hold socket: its location (UE) in place of `x`, `y`, and its rows in place of `rows`.
+    held: Option<(V3, Rows)>,
 }
 
 /// A host's reference, sequence number, class, owner and root, `None` for one dead or without elemental buffs.
@@ -175,14 +177,20 @@ fn yaw_rows(pitch: f64, facing: f64) -> Rows {
 }
 
 /// The hosts of this tick, in visiting order (projectiles, items, World actors).
-fn hosts(w: &World) -> Vec<HostOf> {
+fn hosts(fx: &Fx, w: &World) -> Vec<HostOf> {
     let has = |e: &Option<mvs_sim::combat::ElemState>| e.as_ref().is_some_and(|e| !e.buffs.is_empty());
     let mut out = Vec::new();
     for (id, pr) in w.actors.projectiles.iter() {
         if pr.dead || !has(&pr.elem) {
             continue;
         }
-        let root = Root { x: f64::from(pr.x), y: f64::from(pr.y), rows: actor_rot(w, pr), scale: f64::from(pr.scale) };
+        let root = Root {
+            x: f64::from(pr.x),
+            y: f64::from(pr.y),
+            rows: actor_rot(w, pr),
+            scale: f64::from(pr.scale),
+            held: None,
+        };
         out.push(HostOf {
             a: ActorRef::Projectile(id),
             seq: pr.seq,
@@ -201,6 +209,7 @@ fn hosts(w: &World) -> Vec<HostOf> {
             y: f64::from(it.y),
             rows: yaw_rows(f64::from(it.pitch).to_radians(), f64::from(it.facing)),
             scale: f64::from(it.scale),
+            held: actor_place(w, ActorRef::Item(id)).and_then(|p| fx.hold_base(w, &p)),
         };
         let owner = it.owner.or(it.lookup_fighter);
         out.push(HostOf { a: ActorRef::Item(id), seq: it.seq, cls: it.cls, owner, team: it.owner, root });
@@ -214,7 +223,7 @@ fn hosts(w: &World) -> Vec<HostOf> {
         // Unverified: a World actor class with a
         // facing of its own is drawn at facing 1 here, and its root scale (the sim's size_scale is not that
         // scale) at 1.
-        let root = Root { x: f64::from(x), y: f64::from(y), rows: yaw_rows(0.0, 1.0), scale: 1.0 };
+        let root = Root { x: f64::from(x), y: f64::from(y), rows: yaw_rows(0.0, 1.0), scale: 1.0, held: None };
         out.push(HostOf {
             a: ActorRef::Actor(id),
             seq: a.seq,
@@ -239,10 +248,10 @@ impl Live {
     /// The emitter's place under its host's root: the Capsule's place, then the relative place through the Capsule's
     /// rotation and scale.
     fn at(&self, r: &Root) -> Attachment {
-        let rows = &r.rows;
+        let rows = r.held.as_ref().map_or(&r.rows, |h| &h.1);
         let rs = r.scale;
         let cs: V3 = if self.absolute { self.cap_scale } else { self.cap_scale.map(|v| v * rs) };
-        let mut c = [0.0, -r.x, r.y];
+        let mut c = r.held.as_ref().map_or([0.0, -r.x, r.y], |h| h.0);
         for (k, ck) in c.iter_mut().enumerate() {
             *ck += rs * (self.cap_loc[0] * rows[k] + self.cap_loc[1] * rows[3 + k] + self.cap_loc[2] * rows[6 + k]);
         }
@@ -330,7 +339,7 @@ impl Elemental {
 impl CharFxHooks for Elemental {
     fn place(&mut self, fx: &mut Fx, w: &World) {
         let mut seen = std::collections::HashSet::new();
-        for h in hosts(w) {
+        for h in hosts(fx, w) {
             let Some(bs) = mvs_sim::actors::world_actor::actor_elem(w, h.a).and_then(|e| e.as_ref()) else {
                 continue;
             };

@@ -10,8 +10,8 @@
 //! A projectile's are made ahead of the step's events and the particle tick (a
 //! new projectile's view is placed at once); an item's after the tick (items are left to the frame).
 //! Unverified: an item's are made at the first step that sees it shown, not at the actor's spawn tick.
-//! Deviation: a held item's components follow the holder's mesh place under the item's rotation, not the holder's hold
-//! socket as the item's meshes do.
+//! A held item's components follow the holder's hold socket as the item's meshes do (Fx::hold_base); the holder's mesh
+//! origin where it has no hold socket or no pose.
 //!
 //! The FFA cars' rules ([`RULES`]; the cars: mvs-sim items/car.rs, their meshes mvs_view
 //! items/car.rs), for Parent_Car_SpawnedActor_C, BatMobile_SpawnedActor_Child_C and MysteryMachine_SpawnedCar_C:

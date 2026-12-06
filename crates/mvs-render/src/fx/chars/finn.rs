@@ -33,14 +33,15 @@
 
 use indexmap::IndexMap;
 use mvs_sim::World;
-use mvs_sim::actors::ActorRef;
 use mvs_sim::actors::item::ItemExt;
 use mvs_sim::actors::projectile::attach_parent;
 use mvs_sim::actors::world_actor::WorldActorState;
+use mvs_sim::actors::{ActorRef, ItemId};
 use mvs_sim::chars::finn::state::finn_of;
 use mvs_sim::fighter::common::actor_def;
 use mvs_vfx::SystemId;
 use mvs_vfx::math::{Rows, V3, compose_rows, rotation_rows};
+use mvs_view::actors::actor_place;
 
 use super::{CharFx, CharFxHooks, ProjFxState, ProjRule};
 use crate::fx::attach::{att, num, rot_rows, text, xyz};
@@ -318,20 +319,20 @@ impl Finn {
     /// The gems' PS_Finn_CoinGlow00 (spawned with the item, hidden by the apple and the fade).
     fn place_gems(&mut self, fx: &mut Fx, w: &World) {
         let mut seen = Vec::new();
-        for (_, it) in w.actors.items.iter() {
+        for (id, it) in w.actors.items.iter() {
             let ItemExt::Gem(g) = &it.ext else { continue };
             if it.dead {
                 continue;
             }
             seen.push(it.seq);
-            let h = h_of(self, fx, w, it);
+            let h = h_of(self, fx, w, id, it);
             let Some(h) = h else { continue };
             let yaw = if it.facing > 0.0 { -std::f64::consts::FRAC_PI_2 } else { std::f64::consts::FRAC_PI_2 };
-            let at = att(
+            let (loc, rot) = held_base(fx, w, id).unwrap_or((
                 [0.0, f64::from(-it.x), f64::from(it.y)],
-                &rotation_rows(f64::from(it.pitch).to_radians(), yaw, 0.0),
-                Some([f64::from(it.scale); 3]),
-            );
+                rotation_rows(f64::from(it.pitch).to_radians(), yaw, 0.0),
+            ));
+            let at = att(loc, &rot, Some([f64::from(it.scale); 3]));
             fx.player.attach(h, &at);
             fx.player.set_visible(h, !g.weak_throw && !g.fade_hidden);
         }
@@ -344,7 +345,12 @@ impl Finn {
     }
 }
 
-fn h_of(s: &mut Finn, fx: &mut Fx, w: &World, it: &mvs_sim::actors::item::Item) -> Option<SystemId> {
+/// The hold socket a held gem hangs on (Fx::hold_base).
+fn held_base(fx: &Fx, w: &World, id: ItemId) -> Option<(V3, Rows)> {
+    fx.hold_base(w, &actor_place(w, ActorRef::Item(id))?)
+}
+
+fn h_of(s: &mut Finn, fx: &mut Fx, w: &World, id: ItemId, it: &mvs_sim::actors::item::Item) -> Option<SystemId> {
     if let Some(h) = s.sparkles.get(&it.seq) {
         return *h;
     }
@@ -355,11 +361,9 @@ fn h_of(s: &mut Finn, fx: &mut Fx, w: &World, it: &mvs_sim::actors::item::Item) 
         .is_some_and(|d| d.components.contains_key("PS_Finn_CoinSparkle"));
     let h = if sc && s.has(fx, SPARKLE) {
         let team = fx.team(w.fighter(owner).id);
-        let at = att(
-            [0.0, f64::from(-it.x), f64::from(it.y)],
-            &rotation_rows(0.0, 0.0, 0.0),
-            Some([f64::from(it.scale); 3]),
-        );
+        let (loc, rot) =
+            held_base(fx, w, id).unwrap_or(([0.0, f64::from(-it.x), f64::from(it.y)], rotation_rows(0.0, 0.0, 0.0)));
+        let at = att(loc, &rot, Some([f64::from(it.scale); 3]));
         fx.player.spawn_attached(SPARKLE, &at, 1.0, &[("Team", team)])
     } else {
         None

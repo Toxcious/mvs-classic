@@ -64,6 +64,7 @@ use mvs_sim::actors::{ActorRef, ProjectileId};
 use mvs_sim::chars::stripe::saw::Saw;
 use mvs_sim::chars::stripe::stripe_of;
 use mvs_sim::fighter::FighterId;
+use mvs_sim::fighter::match_side::hold_socket;
 use mvs_vfx::math::{V3, compose_rows, rotation_rows};
 
 use super::{CharRender, PoseHook, PoseOf, PreviewOf, PreviewStep};
@@ -768,8 +769,8 @@ fn bomb_mesh(host: &mut ActorHost<'_>, w: &World, a: ActorRef, cs: &ActorCompone
 impl ActorMesh for BombMesh {
     fn place(
         &mut self,
-        _host: &mut ActorHost<'_>,
-        _w: &World,
+        host: &mut ActorHost<'_>,
+        w: &World,
         at: &ActorPlace,
         alpha: f64,
         shown: bool,
@@ -779,11 +780,22 @@ impl ActorMesh for BombMesh {
         if !shown {
             return;
         }
-        let (x, y) = at.at(alpha);
-        let r = turned(self.rel, &at.rot, at.scale);
-        let loc = [r[0], -x + r[1], y + r[2]];
+        // (a bomb held by a team mate hangs on its holder's hold socket; with none, at the holder's place)
+        let hold = at.holder.and_then(|h| {
+            let socket = hold_socket(w, h);
+            if socket == "None" { None } else { host.hold_place(w, h, &socket) }
+        });
+        let (base, rot) = match &hold {
+            Some(s) => (s.loc, s.rot),
+            None => {
+                let (x, y) = at.at(alpha);
+                ([0.0, -x, y], at.rot)
+            }
+        };
+        let r = turned(self.rel, &rot, at.scale);
+        let loc = [base[0] + r[0], base[1] + r[1], base[2] + r[2]];
         let scale = std::array::from_fn(|k| at.scale * self.rs[k]);
-        self.view.set(&Xform { loc, rot: compose_rows(&self.rel_rot, &at.rot), scale });
+        self.view.set(&Xform { loc, rot: compose_rows(&self.rel_rot, &rot), scale });
         self.view.draw(out);
     }
 }

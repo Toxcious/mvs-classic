@@ -30,7 +30,7 @@ use mvs_vfx::math::{IDENTITY, Rows, V3, compose_rows, rotation_rows};
 use mvs_vfx::player::Player;
 use mvs_vfx::{Attachment, SystemId};
 use mvs_view::actor_view::Xform;
-use mvs_view::actors::{actor_place, actor_rot};
+use mvs_view::actors::{ActorPlace, actor_place, actor_rot};
 use mvs_view::ghost::Ghost;
 use mvs_view::mesh::MeshInfo;
 use mvs_view::skin_intro::IntroMute;
@@ -1191,9 +1191,11 @@ impl Fx {
             }
             Follow::Actor { a, rel, rel_rot, scale, turned } => {
                 let p = actor_place(w, *a)?;
-                let rot = if *turned { p.rot } else { IDENTITY };
+                // (a held item hangs on its holder's hold socket, not at its own place)
+                let (base, srot) = self.hold_base(w, &p).unwrap_or(([0.0, -p.x, p.y], p.rot));
+                let rot = if *turned { srot } else { IDENTITY };
                 let d = mul_row(*rel, &rot);
-                let loc = [p.scale * d[0], -p.x + p.scale * d[1], p.y + p.scale * d[2]];
+                let loc = [base[0] + p.scale * d[0], base[1] + p.scale * d[1], base[2] + p.scale * d[2]];
                 Some(att(loc, &compose_rows(rel_rot, &rot), Some(scale.map(|v| v * p.scale))))
             }
             Follow::Carry { a } => {
@@ -1252,6 +1254,23 @@ impl Fx {
             p.mesh_psc.push((ps.to_string(), socket.to_string(), h));
         }
         Some(h)
+    }
+
+    /// A held item's root: its holder's hold socket (the world location and rows, as the item's meshes hang on it:
+    /// mvs_view::items::class_view). None: not held, the holder has no hold socket or no pose (the item's own place,
+    /// the holder's mesh origin while held).
+    pub(crate) fn hold_base(&self, w: &World, p: &ActorPlace) -> Option<(V3, Rows)> {
+        let h = p.holder?;
+        let name = mvs_sim::fighter::match_side::hold_socket(w, h);
+        if name == "None" {
+            return None;
+        }
+        let id = w.fighter(h).id;
+        let skel = &w.char_data(h).fighter.skeleton;
+        let sf = SocketFollow::new(skel, &self.skel_name(id, &name), [0.0; 3], &IDENTITY, [1.0; 3]);
+        let (body, rig) = self.rig(id)?;
+        let (loc, rot, _) = sf.eval(body, rig)?;
+        Some((loc, rot))
     }
 
     /// `socketFollow`: a socket or bone (in any case) of fighter `id`, or its mesh component for None.

@@ -482,7 +482,8 @@ impl Stripe {
             seen.push(it.seq);
             let tc = comp(w, a, it.cls, TIMER);
             let ts = xyz(tc.and_then(|c| c.get("RelativeScale3D")), 1.0)[0];
-            let at = att([0.0, -p.x, p.y], &p.rot, Some([ts * p.scale; 3]));
+            let (loc, rot) = fx.hold_base(w, &p).unwrap_or(([0.0, -p.x, p.y], p.rot));
+            let at = att(loc, &rot, Some([ts * p.scale; 3]));
             let h = *self.bombs.entry(it.seq).or_insert_with(|| {
                 // (made with the bomb's mesh: no mesh, no TimerEffect)
                 let drawn = mvs_view::stripe::bomb_from(w, it)
