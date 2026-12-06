@@ -129,6 +129,12 @@ fn skin_meshes(m: &MeshCtx<'_, '_>, pkg: &str, with_paths: bool) -> Result<Props
     let mut body: Vec<Props> = Vec::new();
     for (key, v) in &subs {
         let Some(mp) = text(at(v, "Mesh")) else { continue };
+        // (a mod's sub-mesh that does not load is left out, as the fighter draws leave it out)
+        if cx.left_out().is_some()
+            && crate::kinds::fighter::draws::sub_mesh_info(cx, mp, pkg)?.is_none_or(|m| !m.skeletal)
+        {
+            continue;
+        }
         let mesh = cx.object(mp)?;
         if mesh.class() != SKELETAL_MESH {
             continue;

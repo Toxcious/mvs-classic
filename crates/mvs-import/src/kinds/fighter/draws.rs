@@ -212,9 +212,23 @@ fn drawn(cx: &Cx<'_>, path: &str) -> Result<bool, KindError> {
     })
 }
 
-/// A slot's DrawRef, or null where the slot is left empty (not drawn): `<material>?ctx=<ctx>` (`drawRef`).
-fn slot_ref(cx: &Cx<'_>, path: &str, ctx: &str) -> Result<Option<String>, KindError> {
-    if !drawn(cx, path)? {
+/// A slot's DrawRef, or null where the slot is left empty (not drawn): `<material>?ctx=<ctx>` (`drawRef`). `from`
+/// names the object that names the material (a mesh, a SkinData; empty where not known), for the mod report's line.
+fn slot_ref(cx: &Cx<'_>, path: &str, ctx: &str, from: &str) -> Result<Option<String>, KindError> {
+    let shown = match drawn(cx, path) {
+        Ok(d) => d,
+        Err(e) => {
+            // A mod's slot material that does not load (Charlie's WatermelonSteven_SkelMesh names
+            // StevenWatermelon_SkelMeshDummyMat2, in neither the mod nor the beta) is bound as a null slot, as a
+            // mesh's own null slot is (WORLD_GRID), and the mod's report says so; the beta's import fails the entry.
+            // Unverified: what the beta's loader gives for an import that does not resolve (a null object, then
+            // the default material, is assumed: not decoded).
+            let Some(l) = cx.left_out().filter(|_| path != WORLD_GRID) else { return Err(e) };
+            l.add(path, from, format!("a material that does not load, drawn with the default material: {e}"));
+            return slot_ref(cx, WORLD_GRID, ctx, from);
+        }
+    };
+    if !shown {
         return Ok(None);
     }
     if !path.starts_with('/') || !path.contains('.') || path.contains('?') {
@@ -224,7 +238,42 @@ fn slot_ref(cx: &Cx<'_>, path: &str, ctx: &str) -> Result<Option<String>, KindEr
 }
 
 pub(crate) fn slot_refs(cx: &Cx<'_>, l: &[String], ctx: &str) -> Result<Slots, KindError> {
-    l.iter().map(|p| slot_ref(cx, p, ctx)).collect()
+    slot_refs_from(cx, l, ctx, "")
+}
+
+/// `slot_refs` of the slots of `from` (a mesh, for the mod report's line of a material that does not load).
+fn slot_refs_from(cx: &Cx<'_>, l: &[String], ctx: &str, from: &str) -> Result<Slots, KindError> {
+    l.iter().map(|p| slot_ref(cx, p, ctx, from)).collect()
+}
+
+/// A skin's sub-mesh's mesh, None where a mod's does not load (Doof's TomAndJerry_TomLids_SkelMesh package holds
+/// only a Skeleton): left out, not drawn, and the mod's report says so; the beta's import fails the entry.
+// Unverified: what the beta's loader gives for an import that does not resolve (a null Mesh, which
+// ApplySubMeshes clears the component for, is assumed: not decoded).
+pub(crate) fn sub_mesh_info(cx: &Cx<'_>, path: &str, skin: &str) -> Result<Option<MeshInfo>, KindError> {
+    part_mesh_info(cx, path, skin, "a sub-mesh")
+}
+
+/// A drawn part's mesh (`what`: a sub-mesh, an actor, an item), None where a mod's does not load: left out, not
+/// drawn, with a line of the mod's report (`from`, what names it); the beta's import fails the entry. Every view
+/// reads an actor or a part as optional (`FighterDraws::actor`), so one left out is not drawn.
+pub(crate) fn part_mesh_info(cx: &Cx<'_>, path: &str, from: &str, what: &str) -> Result<Option<MeshInfo>, KindError> {
+    match mesh_info(cx, path) {
+        Ok(m) => Ok(Some(m)),
+        Err(e) => {
+            let Some(l) = cx.left_out() else { return Err(e) };
+            l.add(path, from, format!("{what} that does not load, not drawn: {e}"));
+            Ok(None)
+        }
+    }
+}
+
+/// A part whose mesh is skeletal where the build's row wants static or the other way (a mod's mesh at the path of
+/// another kind of mesh): the mod import leaves it out with a line, the beta's fails the entry.
+fn wrong_mesh_kind(cx: &Cx<'_>, path: &str, from: &str, why: String) -> Result<(), KindError> {
+    let Some(l) = cx.left_out() else { return failed(why) };
+    l.add(path, from, format!("a mesh of the wrong kind, not drawn: {why}"));
+    Ok(())
 }
 
 /// A mesh's object path by its export name.
@@ -339,7 +388,7 @@ pub fn bind_fighter_draws(
                     *slot = mat;
                 }
             }
-            let refs = slot_refs(cx, &set, "skin")?;
+            let refs = slot_refs_from(cx, &set, "skin", path)?;
             match variant {
                 "red" => out.red = refs,
                 "blue" => out.blue = refs,
@@ -365,7 +414,7 @@ pub fn bind_fighter_draws(
         out.insert(String::new(), skin_mesh(&main, &structs(field(&sp, "Materials")))?);
         for (k, v) in sub_meshes(cx, field(&sp, "SubMeshes")) {
             let Some(mp) = str_of(cx, field(&v, "Mesh")) else { continue };
-            if !mesh_info(cx, &mp)?.skeletal {
+            if !sub_mesh_info(cx, &mp, pkg)?.is_some_and(|m| m.skeletal) {
                 continue;
             }
             out.insert(k, skin_mesh(&mp, &structs(field(&v, "Materials")))?);
@@ -380,7 +429,7 @@ pub fn bind_fighter_draws(
         let mut out = Vec::new();
         for (k, v) in sub_meshes(cx, field(&sp, "SubMeshes")) {
             let Some(mp) = str_of(cx, field(&v, "Mesh")) else { continue };
-            let m = mesh_info(cx, &mp)?;
+            let Some(m) = sub_mesh_info(cx, &mp, skin)? else { continue };
             if m.skeletal {
                 continue;
             }
@@ -460,7 +509,7 @@ pub fn bind_fighter_draws(
             if have(&rows, &t.name) {
                 continue;
             }
-            let m = mesh_info(cx, &t.mesh)?;
+            let Some(m) = part_mesh_info(cx, &t.mesh, "", "a part")? else { continue };
             // (a slot with no material: nothing of it is drawn)
             if m.slots.iter().any(Option::is_none) {
                 continue;
@@ -515,14 +564,12 @@ pub fn bind_fighter_draws(
 
     let mut actors: IndexMap<String, Actor> = IndexMap::new();
     for r in &rows {
-        let m = mesh_info(cx, &r.mesh)?;
+        let from = r.skin.as_deref().unwrap_or("");
+        let Some(m) = part_mesh_info(cx, &r.mesh, from, "an actor's mesh")? else { continue };
         if m.skeletal == r.is_static {
-            return failed(format!(
-                "fighter draws {key}: {}: {} is {}",
-                r.cls,
-                r.mesh,
-                if m.skeletal { "skeletal" } else { "static" }
-            ));
+            let what = if m.skeletal { "skeletal" } else { "static" };
+            wrong_mesh_kind(cx, &r.mesh, from, format!("fighter draws {key}: {}: {} is {what}", r.cls, r.mesh))?;
+            continue;
         }
         // A mod's mesh with another slot count than the row's (Sonic's BMO 4 vs 1, its coin 2 vs 1): the mesh's own
         // slots with its own materials, no team variants. The beta's meshes all match their rows.
@@ -678,3 +725,6 @@ fn data_truthy(v: &Data) -> bool {
         Data::Arr(_) | Data::Obj(_) | Data::F32s(_) => true,
     }
 }
+
+#[cfg(test)]
+mod tests;

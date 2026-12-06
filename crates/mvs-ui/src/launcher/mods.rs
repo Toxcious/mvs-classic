@@ -2,7 +2,7 @@
 //! import made of it (`mvs_pak::mods::ModReport`), as the page draws them. The app keeps the list and the folder
 //! watch; `rows` words what the report says.
 
-use mvs_pak::mods::{ModFailure, ModList, ModReport, display_name};
+use mvs_pak::mods::{ModFailure, ModLeftOut, ModList, ModReport, display_name};
 
 use super::{Note, words as w};
 
@@ -41,6 +41,8 @@ pub struct ModRow {
     pub looks: bool,
     /// Its files whose build failed, and why.
     pub failures: Vec<ModFailure>,
+    /// Its parts that do not load, left out of what it changes, and why.
+    pub left_out: Vec<ModLeftOut>,
     /// Its clashes with other mods, worded: the one that wins named first.
     pub clashes: Vec<String>,
     /// Its files and what each is (`path`, `part`), for the opened mod.
@@ -50,7 +52,11 @@ pub struct ModRow {
 impl ModRow {
     /// Whether the row carries a problem mark.
     pub fn marked(&self) -> bool {
-        self.refused.is_some() || !self.gameplay.is_empty() || !self.failures.is_empty() || !self.clashes.is_empty()
+        self.refused.is_some()
+            || !self.gameplay.is_empty()
+            || !self.failures.is_empty()
+            || !self.left_out.is_empty()
+            || !self.clashes.is_empty()
     }
 }
 
@@ -116,6 +122,7 @@ pub fn rows(list: &ModList, files: &[ModFile], report: Option<&ModReport>) -> Ve
             row.gameplay = m.gameplay.clone();
             row.looks = m.looks.iter().any(|(_, fields)| !fields.is_empty());
             row.failures = m.failures.clone();
+            row.left_out = m.left_out.clone();
             row.files = m.files.clone();
             // (its losses to mods below it: by winner, the parts of the paths it loses)
             let mut losses: Vec<(String, Vec<String>)> = Vec::new();

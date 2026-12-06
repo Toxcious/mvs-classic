@@ -28,7 +28,7 @@ use indexmap::IndexMap;
 use mvs_data::{Props, Value};
 use serde::Serialize;
 
-use super::fighter::draws::{Slots, WORLD_GRID, mesh_info, slot_refs};
+use super::fighter::draws::{Slots, WORLD_GRID, part_mesh_info, slot_refs};
 use super::gamedata::items::reach_items;
 use crate::game::{self, STAGE_BIND_VERSION, STAGE_KIND_VERSION};
 use crate::kind::{Cx, Item, Kind, KindError};
@@ -154,7 +154,7 @@ fn item_draws(cx: &Cx<'_>) -> Result<IndexMap<String, ItemDraw>, KindError> {
         for (name, v) in &comps {
             let skeletal = str_of(v.get("SkeletalMesh")).is_some();
             let Some(mesh) = str_of(v.get("SkeletalMesh")).or_else(|| str_of(v.get("StaticMesh"))) else { continue };
-            let m = mesh_info(cx, mesh)?;
+            let Some(m) = part_mesh_info(cx, mesh, "", "an item's mesh")? else { continue };
             if m.skeletal != skeletal {
                 return Err(KindError::Failed(format!(
                     "item draws {cls}.{name}: {mesh} is {}",
@@ -202,7 +202,7 @@ fn item_draws(cx: &Cx<'_>) -> Result<IndexMap<String, ItemDraw>, KindError> {
     }
     for (buff, raw) in &reach.polymorphs {
         let Some(mesh) = str_of(raw.get("Polymorph Mesh")) else { continue };
-        let m = mesh_info(cx, mesh)?;
+        let Some(m) = part_mesh_info(cx, mesh, "", "a polymorph's mesh")? else { continue };
         if !m.skeletal {
             return Err(KindError::Failed(format!("item draws {buff}.Polymorph: {mesh} is static")));
         }

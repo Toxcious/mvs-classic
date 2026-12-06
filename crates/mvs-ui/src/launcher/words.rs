@@ -741,6 +741,14 @@ pub fn applying(names: &[String]) -> String {
 pub fn files_failed(n: usize) -> String {
     format!("{} could not be read: {OPEN_FOR_WHY}", plural(n, "file"))
 }
+/// A mod's parts that do not load, left out (a material drawn with the default one, a sub-mesh not drawn).
+pub fn parts_left_out(n: usize) -> String {
+    format!(
+        "{} could not be read and {} left out: {OPEN_FOR_WHY}",
+        plural(n, "part"),
+        if n == 1 { "is" } else { "are" }
+    )
+}
 pub fn gameplay_ignored(n: usize) -> String {
     format!("{} of gameplay ignored", plural(n, "file"))
 }

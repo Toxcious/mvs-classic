@@ -46,4 +46,6 @@ problem comes from one.
 ## When a file of a mod does not work
 
 A file the game cannot read keeps the beta's own in its place, so a mod may show partly (its model with the beta's
-texture, say). The page marks the mod, and opening it shows which file failed and why.
+texture, say). A part a mod names but does not hold, or holds empty, is left out and the rest of the mod still
+shows: a material draws as the engine's grey grid, a texture as plain white, a sub-mesh, a prop or a picture is not
+drawn. The page marks the mod, and opening it shows each file that failed or was left out, and why.

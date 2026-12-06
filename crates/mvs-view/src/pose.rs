@@ -2423,7 +2423,11 @@ pub(crate) fn build_rec(m: RecMake<'_>, clips: &mut Clips, blend: &BlendSpaces, 
     let RecMake { fid, id, key, cd, skin, colour, body_info, part_infos, render, minion, second, slaved } = m;
     let variant = colour.variant;
     let mats = |l: Vec<Option<String>>| l.iter().map(|m| m.as_deref().map(material)).collect::<Vec<_>>();
-    let body_mats = mats(draws.set(&skin.name, "", variant)?);
+    let own_slots = |info: &MeshInfo, mut l: Vec<Option<String>>| {
+        draws.pad_own(&mut l, info);
+        l
+    };
+    let body_mats = mats(own_slots(&body_info, draws.set(&skin.name, "", variant)?));
     let body_bones = body_info.bones().to_vec();
     let mut parts = Vec::new();
     let mut part_bones = Vec::new();
@@ -2431,7 +2435,7 @@ pub(crate) fn build_rec(m: RecMake<'_>, clips: &mut Clips, blend: &BlendSpaces, 
         let l = if p.own {
             draws.actor(&p.mesh, None).map(|a| a.1).unwrap_or_default()
         } else {
-            draws.set(&skin.name, &p.key, variant)?
+            own_slots(&part_infos[k], draws.set(&skin.name, &p.key, variant)?)
         };
         let info = part_infos[k].clone();
         // Deviation: a part's bones are matched to the main mesh's by name in any case, and one the main mesh lacks

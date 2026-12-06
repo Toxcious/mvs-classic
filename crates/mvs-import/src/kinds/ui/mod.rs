@@ -117,6 +117,20 @@ pub struct Refs {
     class_of: IndexMap<String, Option<String>>,
 }
 
+/// The class of the object at `path` (its package is in the paks). A mod's package that holds no such export
+/// (a portrait or icon left hollow) is None, as an object the build does not hold, with a line of the mod's report;
+/// the beta's import fails the kind.
+fn loaded_class(cx: &Cx<'_>, path: &str) -> Result<Option<String>, KindError> {
+    match cx.object(path) {
+        Ok(o) => Ok(Some(o.class().to_owned())),
+        Err(e) => {
+            let Some(l) = cx.left_out() else { return Err(e) };
+            l.add(path, "", format!("a picture or material that does not load, not shown: {e}"));
+            Ok(None)
+        }
+    }
+}
+
 impl Refs {
     /// The class of an object the build holds; `None` for one it does not (an object inside a package, a widget's or
     /// an animation's, is no material or texture: `None` too).
@@ -124,7 +138,7 @@ impl Refs {
         if let Some(c) = self.class_of.get(path) {
             return Ok(c.clone());
         }
-        let c = if path.contains(':') || !cx.exists(path) { None } else { Some(cx.object(path)?.class().to_owned()) };
+        let c = if path.contains(':') || !cx.exists(path) { None } else { loaded_class(cx, path)? };
         self.class_of.insert(path.to_owned(), c.clone());
         Ok(c)
     }
@@ -370,7 +384,7 @@ fn sampled_textures(cx: &Cx<'_>, path: &str) -> Result<Vec<String>, KindError> {
     let mut out: Vec<String> = Vec::new();
     for k in 0..layout.textures.len() {
         let Some(r) = parameter_texture(cx, &m, &layout, k)? else { continue };
-        if !cx.exists(&r) || cx.object(&r)?.class() != TEXTURE || out.contains(&r) {
+        if !cx.exists(&r) || loaded_class(cx, &r)?.as_deref() != Some(TEXTURE) || out.contains(&r) {
             continue;
         }
         out.push(r);

@@ -760,8 +760,9 @@ fn bomb_mesh(host: &mut ActorHost<'_>, w: &World, a: ActorRef, cs: &ActorCompone
     let info = host.mesh(part.path.as_deref()?)?;
     let variant = host.colour(w, owner).variant;
     let d = host.draws_of(w, from)?;
-    let keys =
+    let mut keys =
         if part.own { d.actor(&part.mesh, None).map(|a| a.1)? } else { d.set(&skin.name, &part.key, variant).ok()? };
+    d.pad_own(&mut keys, &info);
     let r = rel_rot(w, a, "SkeletalMesh");
     Some(Box::new(BombMesh { view: SkinnedActor::new(info, &keys), rel: c.loc, rel_rot: rows_of(r), rs: c.scale }))
 }

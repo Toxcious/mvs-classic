@@ -471,9 +471,10 @@ fn flag_view(host: &mut ActorHost<'_>, w: &World, a: ActorRef, cs: &ActorCompone
         draws.set(&skin.name, &part.key, v).ok()
     }?;
     // SetMaterial(0, the pick of C018_Props_MIC); the other slots the sub-mesh's own
-    let keys: Vec<Option<String>> =
+    let mut keys: Vec<Option<String>> =
         set.into_iter().enumerate().map(|(n, m)| if n == 0 { Some(props.clone()) } else { m }).collect();
     let info = part.path.as_deref().and_then(|m| host.mesh(m))?;
+    draws.pad_own(&mut keys, &info);
     Some(Box::new(FlagView { id, view: SkinnedActor::new(info, &keys), rot: c.rot }))
 }
 

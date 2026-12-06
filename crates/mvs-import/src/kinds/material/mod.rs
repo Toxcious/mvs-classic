@@ -142,7 +142,16 @@ fn texture_bind(cx: &Cx<'_>, groups: &TextureLodGroups, r: Option<&str>) -> Resu
     if !cx.exists(r) {
         return Ok(Bind::White { missing: Some(r.to_owned()) });
     }
-    let t = cx.object(r)?;
+    let t = match cx.object(r) {
+        Ok(t) => t,
+        // A mod's texture package that holds no such export: the white texture, as for one not in the paks, and a
+        // line of the mod's report; the beta's import fails the entry.
+        Err(e) => {
+            let Some(l) = cx.left_out() else { return Err(e) };
+            l.add(r, "", format!("a texture that does not load, drawn white: {e}"));
+            return Ok(Bind::White { missing: Some(r.to_owned()) });
+        }
+    };
     if t.class() == "/Script/Engine.TextureRenderTarget2D" {
         let format = match t.prop("RenderTargetFormat") {
             Some(Value::Str(f)) => Some(f.clone()),
@@ -169,7 +178,17 @@ fn texture_bind(cx: &Cx<'_>, groups: &TextureLodGroups, r: Option<&str>) -> Resu
 /// The material's entry.
 fn bind_material(cx: &Cx<'_>, path: &str) -> Result<Vec<u8>, KindError> {
     let groups = load_texture_lod_groups(cx)?;
-    let m: ResolvedMaterial<'_> = resolve_material(cx, path)?;
+    let m: ResolvedMaterial<'_> = match resolve_material(cx, path) {
+        Ok(m) => m,
+        // A mod's material whose own object or a parent does not load: the default material, as a slot naming it
+        // binds (fighter draws `slot_ref`), and a line of the mod's report; the beta's import fails the entry.
+        Err(e) if path != DEFAULT_MATERIAL => {
+            let Some(l) = cx.left_out() else { return Err(e) };
+            l.add(path, "", format!("a material that does not load, drawn with the default material: {e}"));
+            return bind_material(cx, DEFAULT_MATERIAL);
+        }
+        Err(e) => return Err(e),
+    };
     let (blend, _) =
         overridden(cx, &m, BaseOverride::BlendMode, "BLEND_Opaque".to_owned(), "BLEND_Opaque".to_owned(), conv_string)?;
     let (shading, override_model) = overridden(

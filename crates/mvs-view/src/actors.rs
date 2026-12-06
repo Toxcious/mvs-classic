@@ -950,10 +950,13 @@ impl ActorViews {
                 d.set(&skin.name, &part.key, Variant::Local).ok()
             }
         });
-        let (Some(info), Some(keys)) = (info, keys) else {
+        let (Some(info), Some(mut keys)) = (info, keys) else {
             warn_once(&mut self.undrawn, format!("{name}: actor mesh {mesh} not loaded"));
             return View::Shared;
         };
+        if let Some(d) = host.draws_of(w, from) {
+            d.pad_own(&mut keys, &info);
+        }
         let scale = pr.scale;
         View::Skeletal(Box::new(SkeletalComp {
             view: SkinnedActor::new(info, &keys),

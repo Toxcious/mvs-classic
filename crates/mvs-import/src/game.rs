@@ -288,8 +288,9 @@ pub fn ui_entry_path(entry: &str) -> String {
 
 /// The fighter bind's own version (12, plus one: the entry's `blendSpaces`,
 /// plus one: the SM_JetBoot actor row; plus one: the TLM_Surface* slots named, the bubble and C017 podium rows;
-/// plus one: the sub-mesh notifies' actor rows, the skins' `looks`).
-pub const FIGHTER_BIND_VERSION: u64 = 16;
+/// plus one: the sub-mesh notifies' actor rows, the skins' `looks`; plus one: the reads recorded per fighter, not
+/// every CharacterData through PGI_GlobalData).
+pub const FIGHTER_BIND_VERSION: u64 = 17;
 /// The `fighter` kind's version: the bind's and those of the mesh, text and object kinds.
 pub const FIGHTER_KIND_VERSION: u64 =
     FIGHTER_BIND_VERSION * 1_000_000_000 + MESH_KIND_VERSION * 1_000_000 + TEXT_KIND_VERSION * 1000 + OBJECT;
@@ -535,7 +536,7 @@ mod tests {
         assert_eq!(SCENERY_KIND_VERSION, 8_015_013_011);
         assert_eq!(PARTICLES_KIND_VERSION, 11_015_002_001_002_011);
         assert_eq!(UI_KIND_VERSION, 33_011);
-        assert_eq!(FIGHTER_KIND_VERSION, 16_002_001_011);
+        assert_eq!(FIGHTER_KIND_VERSION, 17_002_001_011);
         assert_eq!(MENUSCENE.1, 7_015_002_001_011);
         assert_eq!(menuscene_dir(), "/MenuScene/b7d15s2h1o11");
         assert_eq!(banner_kind_version(), BANNER.1);
@@ -548,7 +549,7 @@ mod tests {
         assert_eq!(system_name("/Game/A/P_X.P_X:Sub"), "P_X");
         assert_eq!(package_of("/Game/A/P_X"), "/Game/A/P_X");
         assert_eq!(exported(&ui_entry_path("menu")), "/Ui/b33o11t1i1/menu.menu");
-        assert_eq!(exported(&fighter_entry_path("arya")), "/Fighter/b16m2o11t1/en/arya.arya");
+        assert_eq!(exported(&fighter_entry_path("arya")), "/Fighter/b17m2o11t1/en/arya.arya");
         assert_eq!(banner_index_path(), "/Banner/b1d15s2h1p11o11m2/Index.Banners");
         assert_eq!(sky_levels(["A/a", "B/b", "A/a"]), ["A/a", "B/b", PODIUM_SKY_LEVEL]);
         assert_eq!(sky_levels([PODIUM_SKY_LEVEL, "A/a"]), [PODIUM_SKY_LEVEL, "A/a"]);

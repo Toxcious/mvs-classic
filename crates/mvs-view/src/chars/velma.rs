@@ -576,11 +576,13 @@ fn book_mesh(host: &mut ActorHost<'_>, w: &World, a: ActorRef, cs: &ActorCompone
     let part = skin.parts.iter().find(|p| sub_mesh.as_ref().is_some_and(|k| p.key.eq_ignore_ascii_case(k)))?;
     let info = host.mesh(part.path.as_deref()?)?;
     let keys = host.draws_of(w, from).and_then(|d| {
-        if part.own {
+        let mut l = if part.own {
             d.actor(&part.mesh, None).map(|a| a.1)
         } else {
             d.set(&skin.name, &part.key, Variant::Local).ok()
-        }
+        }?;
+        d.pad_own(&mut l, &info);
+        Some(l)
     })?;
     let anim = anim.as_deref().unwrap_or("None");
     let clip = host.clips_of(w, from).and_then(|cl| cl.get(anim));

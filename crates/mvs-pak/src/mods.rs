@@ -187,6 +187,10 @@ pub struct ModInfo {
     pub looks: Vec<(String, Vec<String>)>,
     /// Files whose build failed: the beta's entry stays for them.
     pub failures: Vec<ModFailure>,
+    /// What an entry built over the mod left out instead of failing: a material that does not load (drawn with the
+    /// default material), a sub-mesh that does not load (not drawn).
+    #[serde(default)]
+    pub left_out: Vec<ModLeftOut>,
     /// Paths another mod later in the list also replaces: `(path, the winning mod's file)`.
     pub overridden: Vec<(String, String)>,
     /// Refused whole (a mod for the 2024 game, a pak that does not read): why. Nothing of it is in the layer.
@@ -208,6 +212,15 @@ pub struct ModTarget {
 pub struct ModFailure {
     pub path: String,
     pub kind: String,
+    pub reason: String,
+}
+
+/// A part of a mod that does not load, left out of the entries built over it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModLeftOut {
+    /// The object that does not load.
+    pub path: String,
+    /// What was done instead, and why it does not load.
     pub reason: String,
 }
 

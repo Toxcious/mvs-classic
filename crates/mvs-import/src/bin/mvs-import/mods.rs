@@ -84,6 +84,9 @@ pub fn cmd_mods(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
         for f in &m.failures {
             println!("  FAIL {} {}: {}", f.kind, f.path, f.reason);
         }
+        for l in &m.left_out {
+            println!("  left out {}: {}", l.path, l.reason);
+        }
     }
     let layer = layer_dir(&opts.store);
     if let Ok(Some(l)) = read_layer(&layer) {

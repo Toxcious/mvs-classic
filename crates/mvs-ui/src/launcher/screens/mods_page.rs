@@ -33,6 +33,9 @@ fn marks(r: &ModRow) -> Vec<(Tone, String)> {
     if !r.failures.is_empty() {
         out.push((Tone::Bad, w::files_failed(r.failures.len())));
     }
+    if !r.left_out.is_empty() {
+        out.push((Tone::Warn, w::parts_left_out(r.left_out.len())));
+    }
     for c in &r.clashes {
         out.push((Tone::Warn, c.clone()));
     }
@@ -410,6 +413,15 @@ fn opened(
             y += mono;
             let why = format!("{}: {}", f.kind, f.reason);
             y += c.para(Face::Body, 13.5, 13.5 * 1.45, x + 12.0, y, wd - 12.0, &why, BAD) + 6.0;
+        }
+    }
+    if !row.left_out.is_empty() {
+        y += 4.0;
+        for l in &row.left_out {
+            c.dot([x + 3.0, y + mono * 0.5], 3.0, WARN);
+            c.text_cut(Face::Mono, 12.0, x + 12.0, y, mono, &l.path, hex_text(), wd - 12.0);
+            y += mono;
+            y += c.para(Face::Body, 13.5, 13.5 * 1.45, x + 12.0, y, wd - 12.0, &l.reason, WARN) + 6.0;
         }
     }
     for clash in &row.clashes {

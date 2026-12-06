@@ -29,7 +29,7 @@ use std::time::UNIX_EPOCH;
 
 use indexmap::{IndexMap, IndexSet};
 use mvs_pak::deps::Reads;
-use mvs_pak::mods::{ModFailure, ModInfo, ModReport, ModTarget};
+use mvs_pak::mods::{ModFailure, ModInfo, ModLeftOut, ModReport, ModTarget};
 use mvs_pak::{BuildPaths, PakSet, setup};
 use mvs_store::layer::{LAYER_FORMAT, LayerManifest, LayerMod, read_layer, write_layer};
 use mvs_store::manage::{Asked, clean_store, read_manifest, staleness, write_synced};
@@ -37,7 +37,7 @@ use mvs_store::{Manifest, Pack};
 
 use crate::catalog::{CATALOG_VERSION, overlay};
 use crate::deps::Deps;
-use crate::kind::{Cx, Failure, Item, Kind, Phase, Progress, Shared, Side};
+use crate::kind::{Cx, Failure, Item, Kind, LeftOut, LeftOutLine, Phase, Progress, Shared, Side};
 use crate::kinds::KINDS;
 use crate::reads::StoreReads;
 use crate::run::memory::{Budget, Gate};
@@ -138,6 +138,8 @@ pub fn apply_mods(
     let switch = Switch::gathering(&layer, &reads, empty);
     let cache = view.cache(&paths, budget.cache);
     let shared = Shared::default();
+    // (a part of a mod that does not load is left out of its entry, not the entry's failure)
+    shared.put(LeftOut::default());
     let cx = Cx { paks: &view.paks, paths: &paths, cache: &cache, catalog: &catalog, shared: &shared, store: &reads };
     let gate = Gate::new(budget.entries);
     let failures = Mutex::new(catalog_failed);
@@ -180,8 +182,10 @@ pub fn apply_mods(
     let mut report = ModReport { mods: view.infos.clone() };
     let failures = failures.into_inner().unwrap_or_else(|e| e.into_inner());
     let failed_reads = failed_reads.into_inner().unwrap_or_else(|e| e.into_inner());
+    let left_out = shared.get::<LeftOut>().map(|l| l.lines()).unwrap_or_default();
     let built = Built { dir, base: &base, layer: &layer, next: &next, summaries: &summaries };
     fill_report(&mut report, &view, &built, &failures, &failed_reads);
+    fill_left_out(&mut report, &view, &left_out);
 
     let manifest = LayerManifest {
         format: LAYER_FORMAT,
@@ -392,6 +396,26 @@ fn fill_report(
                 name,
                 parts: parts.into_iter().map(str::to_string).collect(),
             });
+        }
+    }
+}
+
+/// Each line of what the run left out goes to the mod that gives the object naming it, else the object itself, else
+/// to every mod applied (a line too many rather than one lost).
+fn fill_left_out(report: &mut ModReport, view: &view::View, lines: &[LeftOutLine]) {
+    for l in lines {
+        let owner = [&l.from, &l.path]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .find_map(|p| view.paths_base(p).and_then(|b| view.owner.get(&b).copied()));
+        for (m, info) in report.mods.iter_mut().enumerate() {
+            if info.refused.is_some() || owner.is_some_and(|o| o != m) {
+                continue;
+            }
+            let line = ModLeftOut { path: l.path.clone(), reason: l.reason.clone() };
+            if !info.left_out.contains(&line) {
+                info.left_out.push(line);
+            }
         }
     }
 }

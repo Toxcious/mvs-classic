@@ -227,11 +227,12 @@ fn skel_view(
         && let Some(p) = skin.parts.iter().find(|p| p.key.eq_ignore_ascii_case(key))
     {
         let info = p.path.as_deref().and_then(|x| host.mesh(x))?;
-        let keys = if p.own {
+        let mut keys = if p.own {
             d.actor(&p.mesh, None).map(|a| a.1)
         } else {
             d.set(&skin.name, &p.key, selected(host, w, owner)).ok()
         }?;
+        d.pad_own(&mut keys, &info);
         return Some(SkinnedActor::new(info, &keys));
     }
     let (path, own) = d.actor(asset_name(mesh), None)?;

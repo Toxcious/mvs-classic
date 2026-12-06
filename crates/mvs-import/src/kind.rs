@@ -131,6 +131,54 @@ impl Shared {
         deps::add(reads);
         v.clone().downcast::<T>().unwrap_or_else(|_| unreachable!("a slot holds its own type"))
     }
+
+    /// Puts `v` in as the run's value of type `T` before any ask (a value its maker reads nothing for); a value
+    /// already made stays.
+    pub fn put<T: Any + Send + Sync>(&self, v: T) {
+        let _ = self.get_or_init(|| v);
+    }
+
+    /// The run's value of type `T` when one is made (`put`, or an earlier `get_or_init`), without making it.
+    pub fn get<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
+        let slot = self.slots.lock().unwrap_or_else(|e| e.into_inner()).get(&TypeId::of::<T>())?.clone();
+        let (v, reads) = slot.get()?;
+        deps::add(reads);
+        Some(v.clone().downcast::<T>().unwrap_or_else(|_| unreachable!("a slot holds its own type")))
+    }
+}
+
+/// What a mod import's look kinds left out of an entry instead of failing it (`crate::mods` puts one in the run's
+/// [`Shared`]; a plain import of the beta has none, and fails the entry): a slot material that does not load, bound
+/// as a null slot, and a skin's sub-mesh whose mesh does not load, not drawn.
+#[derive(Default)]
+pub struct LeftOut(Mutex<IndexMap<(String, String), LeftOutLine>>);
+
+/// One line of [`LeftOut`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOutLine {
+    /// The object that did not load.
+    pub path: String,
+    /// The object that names it (a mesh, a SkinData), or empty when not known.
+    pub from: String,
+    /// What was done instead, and the read's error.
+    pub reason: String,
+}
+
+impl LeftOut {
+    /// Adds a line (once per object and what names it).
+    pub fn add(&self, path: &str, from: &str, reason: String) {
+        let mut l = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        l.entry((path.to_owned(), from.to_owned())).or_insert_with(|| LeftOutLine {
+            path: path.to_owned(),
+            from: from.to_owned(),
+            reason,
+        });
+    }
+
+    /// Its lines, in the order they were added.
+    pub fn lines(&self) -> Vec<LeftOutLine> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect()
+    }
 }
 
 /// One value per key made once in a run, a failure kept as the value (the per-path memos of the helpers several
@@ -174,6 +222,12 @@ pub struct Cx<'a> {
 }
 
 impl Cx<'_> {
+    /// The mod import's list of what it leaves out of an entry instead of failing it; None in a plain import, which
+    /// fails the entry.
+    pub fn left_out(&self) -> Option<Arc<LeftOut>> {
+        self.shared.get::<LeftOut>()
+    }
+
     /// The package and the top-level export a path names: `<package>.<export>`
     /// that export, a bare package path the export named as the package (UE's asset object: `/Game/A/B` is
     /// `/Game/A/B.B`).

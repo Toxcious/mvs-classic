@@ -406,6 +406,8 @@ fn glove_mesh(host: &mut ActorHost<'_>, w: &World, a: ActorRef, cs: &ActorCompon
             k
         };
         let Some(info) = p.path.as_deref().and_then(|m| host.mesh(m)) else { continue };
+        let mut keys = keys;
+        d.pad_own(&mut keys, &info);
         let par = &c.parent;
         let pr_rot: Rows = std::array::from_fn(|k| par.rot[k]).map(f64::from);
         let ps = par.scale;

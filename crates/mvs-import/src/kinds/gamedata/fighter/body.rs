@@ -277,7 +277,12 @@ pub fn pawn_class_of(cx: &Cx<'_>, port: &FighterPort, character_data: Option<&st
         return Ok(p.to_owned());
     }
     let Some(cd) = character_data else { return fail("no CharacterData and no pawn in the port table") };
-    let pgi = defaults_or_properties(&cx.object(PGI_GLOBAL_DATA)?)?;
+    // (the map's references are resolved through every CharacterData package it imports, which the hit's path
+    // compare does not read: an entry built from it reads PGI_GlobalData alone, so a mod's CharacterData reaches
+    // its own fighter's entry, not every fighter's)
+    let (pgi, _) = mvs_pak::deps::record(|| cx.object(PGI_GLOBAL_DATA).and_then(|o| defaults_or_properties(&o)));
+    let pgi = pgi?;
+    cx.read(PGI_GLOBAL_DATA)?;
     let hits: Vec<&str> = arr_of(pgi.get("CharacterDataByFighter"))
         .iter()
         .filter_map(|e| {

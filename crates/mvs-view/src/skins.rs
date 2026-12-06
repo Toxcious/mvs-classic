@@ -640,6 +640,19 @@ impl FighterDraws {
         }
     }
 
+    /// `l`, a skin mesh's slot materials, padded to the mesh's slots with the slot's own material where the list is
+    /// shorter (`own`, the mesh's slots; a material the material kind lacks stays None, not drawn): a skin's list
+    /// for the beta's mesh bound to a mod's mesh at that path with more slots, where the mod's entry failed and the
+    /// beta's stands. ApplySubMeshes keeps the mesh's own material in a slot past its Materials array
+    /// (UE 4.26 ApplySubMeshes). The beta's lists are as long as their meshes' slots.
+    /// Every view that binds a skin's set to its mesh pads it here (the body and parts, `pose::build_rec`, and each
+    /// fighter's own sub-mesh actors).
+    pub fn pad_own(&self, l: &mut Vec<Option<String>>, mesh: &crate::mesh::MeshInfo) {
+        for s in mesh.slots.iter().skip(l.len()) {
+            l.push(s.material.as_deref().filter(|p| self.materials.has(p)).map(str::to_owned));
+        }
+    }
+
     /// `skinned`: the main mesh slots the skin overrides (the hit flash's instances).
     pub fn skinned(&self, skin: &str) -> Vec<bool> {
         self.skin_slots
