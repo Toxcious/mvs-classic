@@ -58,8 +58,9 @@ impl LobbyStyle {
 
 /// The most players a lobby holds, bots included: the sim's `MAX_PLAYERS` and the wire's `MAX_SLOTS`.
 pub const MAX_LOBBY_PLAYERS: usize = crate::match_wire::MAX_SLOTS;
-/// The fewest players of a Free For All (the build's lobby: exactly this many).
-pub const FFA_MIN_PLAYERS: usize = 4;
+/// The fewest players of a Free For All.
+/// Deviation: the build's lobby takes exactly 4; the port's custom games start from 3.
+pub const FFA_MIN_PLAYERS: usize = 3;
 /// The most players of a match the build has (a lobby of more is a big match: only the maps that hold it).
 pub const BUILD_MAX_PLAYERS: usize = 4;
 
@@ -922,8 +923,9 @@ impl LobbyRules {
     /// Deviation: a spectator is not waited for (the port's own): only the humans in a team have to be
     /// ready, and a lobby with no player in a team still fails the player counts. The build waits for team 4 too.
     /// Deviation: Versus (the port's own style) takes any split of up to 4 a team: NotEnoughPlayers while a team is
-    /// empty, TooManyPlayers for a team over 4, no UnbalancedTeams. Free For All keeps the build's NotEnoughPlayers
-    /// under 4 and takes up to 8 (the port's own big matches; the build's TooManyPlayers is over 4).
+    /// empty, TooManyPlayers for a team over 4, no UnbalancedTeams. Free For All's NotEnoughPlayers is under
+    /// `FFA_MIN_PLAYERS` (3; the build's is under 4) and it takes up to 8 (the port's own big matches; the build's
+    /// TooManyPlayers is over 4).
     pub fn get_start_match_blockers(&self) -> Vec<&'static str> {
         let mut out = Vec::new();
         let n = self.player_count();
@@ -1178,16 +1180,19 @@ mod tests {
     }
 
     #[test]
-    fn ffa_keeps_the_builds_rules() {
-        let mut r = versus(2, 1);
+    fn ffa_starts_from_three() {
+        let mut r = versus(2, 0);
         r.set_team_style(LobbyStyle::FreeForAll);
         assert_eq!(r.get_start_match_blockers(), vec![BLOCKER_NOT_ENOUGH]);
+        r.add_bot(0, "finn", "", 3);
+        assert!(r.can_start_match(), "3: {:?}", r.get_start_match_blockers());
+        assert_eq!(r.match_setup().setup.team_style, FREE_FOR_ALL);
         r.add_bot(0, "batman", "", 3);
         assert!(r.can_start_match());
         let m = r.match_setup();
         assert_eq!(m.setup.team_style, FREE_FOR_ALL);
         // the lobby's order
-        assert_eq!(m.ids, vec!["local", "bot-1", "bot-3", "bot-2"]);
+        assert_eq!(m.ids, vec!["local", "bot-1", "bot-2", "bot-3"]);
     }
 
     #[test]
