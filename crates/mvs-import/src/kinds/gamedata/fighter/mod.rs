@@ -17,6 +17,7 @@ pub mod montages;
 pub mod paths;
 pub mod skin;
 pub mod sub_mesh;
+pub mod use_2d;
 
 /// What a part binds through and the keys the parts have written so far.
 pub struct Bind<'c, 'a> {

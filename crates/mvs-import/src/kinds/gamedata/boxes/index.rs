@@ -13,6 +13,7 @@ use mvs_data::fighter::{ActorDef, Map, Socket};
 use mvs_data::{FighterData, Props, Value};
 
 use super::super::fighter::body::body_sources;
+use super::super::fighter::use_2d::use_2d_hitboxes;
 use super::super::profiles::collision_table;
 use super::super::reach::GRAPH_MONTAGES;
 use super::super::shape::{cdo_path, defaults_or_properties, fail, properties, short_name};
@@ -630,12 +631,12 @@ pub fn bind_box_input(cx: &Cx<'_>, key: &str, fd: &FighterData) -> Result<BoxBin
     let bones = mesh_bones(cx, &mesh)?;
     let scs = scs_of(cx, &src.pawn)?;
     let sockets = &fd.skeleton.sockets;
-    // The component tags a notify's HitBoxTags reaches (with the pawn's Use 2D Hitboxes a tag other than FullBody
+    // The component tags a notify's HitBoxTags reaches (with the pawn's BPI_Use2DHitboxes a tag other than FullBody
     // finds tag + "2D"): a detector is written only when one does. With the flag, the bare tags too (copy_reach): a
     // wearer of the pawn's copy without it (Arya's Disguise) finds the bare tag on the clones.
     // Unverified: that no detector is reached by a wearer's own notifies' tags alone (they reach the clones too); such
     // a detector is not written.
-    let use2d = truthy(nn(fd.pawn.get("Use 2D Hitboxes")).or_else(|| fd.base.get("Use 2D Hitboxes")));
+    let use2d = use_2d_hitboxes(cx, key, fd)?;
     let mut hit_reach: Vec<String> = Vec::new();
     let mut copy_reach: Vec<String> = Vec::new();
     let notifies = fd

@@ -21,6 +21,8 @@ pub const EFFECT_SYSTEMS: &[(&str, &[&str])] = &[
             "PS_HeavyProjectile_ArmorBreak",
             "PS_DustUp",
             "PS_Dust_DoubleJump",
+            // Reindog's double jump: Creature_Jump_2 (a sample of Creature_Jump_02_BlendSpace), its PlayParticleEffect
+            "PS_DoubleJump",
             "PS_JumpLand",
             "PS_FastFall",
             "PS_WallTrail",
@@ -1049,6 +1051,7 @@ pub const EFFECT_SYSTEMS: &[(&str, &[&str])] = &[
             "PS_C023A_Campfire",
             "PS_C023A_CanonBall_AIR",
             "PS_C023A_CarExplosion01",
+            "PS_C023A_CarOverheat",
             "PS_C023A_Combo1",
             "PS_C023A_Combo2",
             "PS_C023A_combo3",

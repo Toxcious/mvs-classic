@@ -183,7 +183,10 @@ pub fn script_literal(script: &[u8], at: usize) -> Result<Literal, String> {
 
 /// A function's serialized script: the bytes as cooked, where the object kind's UStruct
 /// reader noted them (`ScriptAt`, `ScriptSize`).
-fn script_bytes<'p>(pkg: &'p mvs_uasset::Package, obj: &mvs_uasset::objects::UObj) -> Result<&'p [u8], KindError> {
+pub(crate) fn script_bytes<'p>(
+    pkg: &'p mvs_uasset::Package,
+    obj: &mvs_uasset::objects::UObj,
+) -> Result<&'p [u8], KindError> {
     let (Some(Value::Int(at)), Some(Value::Int(size))) = (obj.data.get("ScriptAt"), obj.data.get("ScriptSize")) else {
         return Err(KindError::Failed("literals: no script (not a UStruct)".into()));
     };

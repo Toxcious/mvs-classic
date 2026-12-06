@@ -5,6 +5,7 @@ use mvs_data::{BoxIndex, CharData, FighterData, Value};
 use super::boxes::bind_boxes;
 use super::def::char_def;
 use super::fighter::fighter_data;
+use super::fighter::use_2d::use_2d_hitboxes;
 use super::perks::char_perks;
 use super::skin_audio::skin_audio;
 use crate::fighter_port::CHARACTERS;
@@ -38,6 +39,7 @@ pub fn char_entry(cx: &Cx<'_>, key: &str) -> Result<CharData, KindError> {
     lay_bone_boxes(&mut fighter, &mut boxes)?;
     let own = CHARACTERS.contains(&key);
     let (perks, skin_audio) = if own { (Some(char_perks(cx, key)?), Some(skin_audio(cx, key)?)) } else { (None, None) };
-    let (def, def_extra) = char_def(&mut fighter, key)?;
+    let use_2d = use_2d_hitboxes(cx, key, &fighter)?;
+    let (def, def_extra) = char_def(&mut fighter, key, use_2d)?;
     Ok(CharData { key: key.to_owned(), fighter, boxes, box_data, def, def_extra, perks, skin_audio })
 }

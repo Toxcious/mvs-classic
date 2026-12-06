@@ -359,7 +359,7 @@ const SUB: &str = "AnimNotify_SetSubmeshVisibility_C";
 /// The key's definition from its fighter data, with charDef's writes into the data: the EvilMorty slot's notifies moved
 /// off its montages' `notifies` into their `skin_slot_notifies` (C019_AnimBP plays that slot for the skin C019_S02
 /// alone), a SetSubmeshVisibility notify's `p.key`, the montages' `keepsNav` and `holdsSource`.
-pub fn char_def(d: &mut FighterData, name: &str) -> Result<(CharDef, DefExtra), KindError> {
+pub fn char_def(d: &mut FighterData, name: &str, use_2d: bool) -> Result<(CharDef, DefExtra), KindError> {
     // A slot track's sequence notifies are dispatched only while its slot node is relevant
     // (IsSlotNodeRelevantForNotifies). C019_AnimBP plays the EvilMorty slot for the skin C019_S02 only
     // (IsEvilMortySkin, set in OnSkinApplied), so with the default skin that track's notifies never fire.
@@ -625,7 +625,7 @@ pub fn char_def(d: &mut FighterData, name: &str) -> Result<(CharDef, DefExtra), 
         throw_speed: num_or(comp("Comp_ItemManager_GEN_VARIABLE", "ThrowSpeed"), 2000.0),
         taunts: d.taunts.clone(),
         rock: d.components.pawn.contains_key("SM_DebrisBallProjectile_GEN_VARIABLE"),
-        use_2d: truthy(d.pawn.get("Use 2D Hitboxes")),
+        use_2d,
         crouch_evade_recharge: find(PAWN_GRAPH_CROUCH_EVADE_RECHARGE, name),
         sub_meshes: subs.iter().map(|m| m.0.clone()).collect(),
         sub_hidden: subs.iter().filter(|m| !m.1).map(|m| m.0.clone()).collect(),
