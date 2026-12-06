@@ -1,13 +1,16 @@
 //! UI_Finn_DashTarget: the dash targets
-//! on the two actors that carry it, in the widget components' screen layer: Finn's FinnDashThrownTarget (the gem, its
-//! AimWidget) and LeBron's BasketBallProjectile (its UIVisuals widget component).
+//! on the three actors that carry it, in the widget components' screen layer: Finn's FinnDashThrownTarget (the gem, its
+//! AimWidget), Finn's side special aimer Finn_Dash_AimerExperiment (its AimWidget, the lock-on reticle) and LeBron's
+//! BasketBallProjectile (its UIVisuals widget component).
 
 use indexmap::IndexMap;
 use mvs_sim::World;
-use mvs_sim::actors::ActorRef;
 use mvs_sim::actors::item::ItemExt;
 use mvs_sim::actors::projectile::{ProjectileExt, instigator};
+use mvs_sim::actors::world_actor::actor_place;
+use mvs_sim::actors::{ActorRef, WorldActorState};
 use mvs_sim::chars::finn::gem::fade_hidden;
+use mvs_sim::chars::finn::state::finn_of;
 
 use super::HudSetup;
 use super::attached::draw_box;
@@ -27,13 +30,14 @@ const DRAW_SIZE: f64 = 500.0;
 /// One actor's component as observed after a World step: at its UE location (the gem's: the interpolated item place
 /// in draw when the HUD has it).
 /// slot: the component's visible flag and its actor not hidden in game: while off the slot leaves the layer and the
-/// widget is neither painted nor ticked (its animations stand still). inner: the two Handle calls.
+/// widget is neither painted nor ticked (its animations stand still). inner: the two Handle calls, None for none
+/// (the tree as authored: the reticle shown, the inputs collapsed).
 struct Source {
     at: [f64; 3],
     /// The gem's item id (draw's interpolated item places), -1 for none.
     item: i32,
     slot: bool,
-    inner: bool,
+    inner: Option<bool>,
 }
 
 /// The class's tree and animations, made once.
@@ -186,7 +190,7 @@ impl DashTargets {
                                 at: [0.0, f64::from(-it.x), f64::from(it.y)],
                                 item: it.seq,
                                 slot: mine && !g.weak_throw && !fade_hidden(g),
-                                inner: !(inst.is_some() && holder),
+                                inner: Some(!(inst.is_some() && holder)),
                             },
                         ));
                     }
@@ -211,19 +215,42 @@ impl DashTargets {
                                 at: [0.0, f64::from(-p.x), f64::from(p.y)],
                                 item: -1,
                                 slot: true,
-                                inner: ip.is_some_and(|b| b.is_local && !b.is_bot) && lebron,
+                                inner: Some(ip.is_some_and(|b| b.is_local && !b.is_bot) && lebron),
                             },
                         ));
                     }
                     _ => {}
                 }
             }
+            // Finn_Dash_AimerExperiment: TargetLockVisuals(true) @11108 shows the AimWidget to the locally controlled
+            // Finn only (@11128-11174); each tick puts its Arrow on the locked actor's location (@9340-9574), 100
+            // toward the camera by the facing (@11434 / @11556: UE X +100 either way). No Handle call: the tree as
+            // authored. The 2 -> 1 scale timeline (@11608) and the rotation (@11371) do nothing on a screen space
+            // widget (a screen space WidgetComponent has no transform of its own).
+            let Some(ActorRef::Actor(id)) = finn_of(w, f).and_then(|s| s.aimer) else { continue };
+            let Some(a) = w.actors.actors.get(id) else { continue };
+            let WorldActorState::FinnAimer(s) = &a.state else { continue };
+            if !s.widget || !broker(f).is_some_and(|b| b.is_local && !b.is_bot) {
+                continue;
+            }
+            let at = match s.target {
+                Some(ActorRef::Fighter(t)) => Some((w.fighter(t).body.x, mvs_sim::fighter::actor_y(w, t))),
+                Some(t) => actor_place(w, t).and_then(|(x, y, dead)| (!dead).then_some((x, y))),
+                None => None,
+            };
+            let Some((x, y)) = at else { continue };
+            seen.push((
+                i32::MIN + 1 + i32::try_from(f.index).unwrap_or(0),
+                Source { at: [100.0, f64::from(-x), f64::from(y)], item: -1, slot: true, inner: None },
+            ));
         }
         let Some(proto) = &self.proto else { return };
         self.targets.retain(|id, _| seen.iter().any(|s| s.0 == *id));
         for (id, s) in seen {
             let t = self.targets.entry(id).or_insert_with(|| Target::new(proto));
-            t.set_inner(s.inner);
+            if let Some(on) = s.inner {
+                t.set_inner(on);
+            }
             if t.slot && !s.slot {
                 // The slot left the layer: the next tick takes the time from where it stood.
                 t.last_real = -1.0;
@@ -254,7 +281,7 @@ impl DashTargets {
             }
             t.tick(proto, real, false, labels);
             // nothing of the tree is visible
-            if t.inner != Some(true) {
+            if t.inner == Some(false) {
                 continue;
             }
             let at = if t.item >= 0 { items.iter().find(|i| i.0 == t.item).map_or(t.at, |i| i.1) } else { t.at };
