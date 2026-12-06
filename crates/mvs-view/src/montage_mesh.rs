@@ -217,7 +217,10 @@ impl SocketSkin {
             None => return,
             Some(MeshClip::Montage(m)) => mesh_montage_at(m, time, looped),
             Some(MeshClip::Clip(c)) => {
-                let len = clips.clips[*c].anim.length;
+                // (the sequence's RateScale advances its time, as TickAssetPlayer does: the air fishing pole's
+                // 0.6667 s idle at 0.8 lasts the montage's 0.8333 s loop)
+                let a = &clips.clips[*c].anim;
+                let (len, time) = (a.length, time * a.rate_scale);
                 (*c, if looped && len > 0.0 { time % len } else { time })
             }
         };
