@@ -13,7 +13,7 @@
 
 use indexmap::{IndexMap, IndexSet};
 use mvs_material::menuscene::{
-    AudioSection, Background, BannerInstance, BlobShadow, BoolChannel, BoolKey, Curve, CurveKey, CustomDepth,
+    AudioSection, Background, BannerInstance, BaseClip, BlobShadow, BoolChannel, BoolKey, Curve, CurveKey, CustomDepth,
     CutSection, FadeSection, LevelEmitter, MapPicture, MaterialSection, Mover, ParticleKey, PieceAsset, Placement,
     Point, PreMatchPreview, PreMatchScene, PreviewEntry, Range, SceneEvent, SceneMaterial, SeqChannel, SeqKey,
     SeqTrack, Sequence, ShadowPlace, ShakeSection, SlantPlane, Slants, Timeline, V3, VisibilitySection,
@@ -34,6 +34,7 @@ use super::util::{
 use crate::fighter_port::CHARACTERS;
 use crate::json::Json;
 use crate::kind::KindError;
+use crate::kinds::gamedata::fighter::anim_graph::{AnimBp, base_sequence};
 
 const PM: &str = "/Game/Panda_Main/PreMatch/";
 /// BP_CharacterPreview's BlobShadowCenter template (SCS_Node_9, under DefaultSceneRoot).
@@ -933,7 +934,9 @@ pub fn preview_list(scope: &Scope<'_, '_>) -> Result<Vec<PreviewJob>, KindError>
 /// own space (origin 0, unmirrored: the reader places them at the preview actor and mirrors the lights under Lights
 /// by `mirror_when`). A skin with no PreviewIdle (Batman C004_S05): None, nothing plays (BP_CharacterPreview @5999 /
 /// @6237 / @6327); a default skin must have one. HomescreenIdle, the montage @5999 picks in the main menu, the same:
-/// the build has no fallback to PreviewIdle there.
+/// the build has no fallback to PreviewIdle there. A skin missing either gets its base clip: the sequence its
+/// AnimClass's graph plays with no montage and no pawn (the preview mesh runs the skin's AnimClass, Comp_Pawn_SkinManager
+/// DetermineAnimInstance @145; `base_sequence`), and fails on a graph of another shape.
 pub fn bind_preview(
     scope: &Scope<'_, '_>,
     key: &str,
@@ -966,14 +969,40 @@ pub fn bind_preview(
         }
     }
     let with_blend = MontageOpts { with_blend: true, ..MontageOpts::default() };
+    let base_clip = if idle.is_none() || home.is_none() { Some(base_clip(scope, key, &skin)?) } else { None };
     let rig = str_of(skin.get("CharacterLighting")).ok_or_else(|| fail(format!("prematch: {key} has no rig")))?;
     Ok(PreviewEntry {
         skin: asset_name(skin_path).to_owned(),
         placements,
         preview_idle: idle.map(|i| montage(scope, i, with_blend)).transpose()?,
         homescreen_idle: home.map(|i| montage(scope, i, with_blend)).transpose()?,
+        base_clip,
         rig: class_name(rig),
         mirror_when: rig_mirror_when(scope, rig)?,
         lights: rig_lights(scope, rig)?,
+    })
+}
+
+/// The sequence the skin's AnimClass plays with no montage and no pawn (`base_sequence`), its length and its rate
+/// (the player's times the sequence's RateScale: UAnimSequenceBase::TickAssetPlayer 142878830).
+fn base_clip(scope: &Scope<'_, '_>, key: &str, skin: &AObj) -> Result<BaseClip, KindError> {
+    let sn = asset_name(skin.path());
+    let cls = str_of(skin.get("AnimClass")).ok_or_else(|| fail(format!("prematch: {key} {sn} has no AnimClass")))?;
+    let bp = AnimBp::load(scope.cx, cls)?;
+    let b = base_sequence(&bp).map_err(|e| fail(format!("prematch: {key} {sn}: {e}")))?;
+    let seq = scope.load(&b.sequence)?;
+    if seq.class() != "/Script/Engine.AnimSequence" {
+        return Err(fail(format!("prematch: {key} {sn}: {} is a {}", b.sequence, seq.class())));
+    }
+    let length = num_or(seq.get("SequenceLength"), 0.0);
+    if length <= 0.0 {
+        return Err(fail(format!("prematch: {key} {sn}: {} has no length", b.sequence)));
+    }
+    Ok(BaseClip {
+        clip: asset_name(&b.sequence).to_owned(),
+        length,
+        rate: b.rate * num_or(seq.get("RateScale"), 1.0),
+        start: b.start,
+        looping: b.looping,
     })
 }

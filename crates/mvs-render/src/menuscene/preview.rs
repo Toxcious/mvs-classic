@@ -20,8 +20,8 @@ use mvs_vfx::{Attachment, Player, SystemId};
 use mvs_view::{FighterPose, M4, MeshPose, PreviewAt, PreviewView};
 
 use super::format::{
-    self, BlobShadow, Glow, LevelName, MirrorWhen, MontageNotify, MontageSegment, Placement, Point, PreMatchPreview,
-    PreviewEntry, SceneData, SceneMontage, ShadowPlace, SpotLight, material_ref,
+    self, BaseClip, BlobShadow, Glow, LevelName, MirrorWhen, MontageNotify, MontageSegment, Placement, Point,
+    PreMatchPreview, PreviewEntry, SceneData, SceneMontage, ShadowPlace, SpotLight, material_ref,
 };
 use super::main_menu::GlowShell;
 use super::montage_meshes::{MESH_NOTIFIES, MontageMeshes};
@@ -169,6 +169,8 @@ struct Slot {
     /// The Reverse Dissolve plays.
     clearing: bool,
     montage: Option<SceneMontage>,
+    /// With no montage: the skin's base clip, `pos` its time.
+    base: Option<BaseClip>,
     pos: f64,
     section: usize,
     /// The notify states begun, in the order they began.
@@ -948,10 +950,9 @@ impl PreviewSet {
         }
         // @5999: BPI_IsInMainMenu (in_main_menu) ? the skin's HomescreenIdle : its PreviewIdle. (a skin with none,
         // Batman C004_S05's PreviewIdle: @5999 casts None, and @6237 CreateProxyObjectForPlayMontage is given nothing
-        // to play, so the mesh shows no montage)
-        // Unverified: the pose the preview's AnimBP gives with no montage and no pawn is not read; the view holds the
-        // pose it was made in.
+        // to play, so the mesh shows its AnimBP's pose with no montage and no pawn: the entry's base clip)
         let montage = if self.in_main_menu() { asset.homescreen_idle.clone() } else { asset.preview_idle.clone() };
+        let base = if montage.is_none() { asset.base_clip.clone() } else { None };
         let s = &mut self.slots[slot];
         s.clearing = false;
         // SpawnLighting: the skin's rig at the actor
@@ -959,9 +960,10 @@ impl PreviewSet {
             lights: asset.lights.iter().take(RIG_SPOTS).cloned().collect(),
             flip: s.facing_left == (asset.mirror_when == MirrorWhen::Left),
         });
-        s.pos = 0.0;
+        s.pos = base.as_ref().map_or(0.0, |b| b.start);
         s.section = montage.as_ref().map_or(0, |m| section_at(m, 0.0));
         s.montage = montage;
+        s.base = base;
         s.active.clear();
         s.fighter = Some(r);
         s.fit_k = 1.0;
@@ -989,6 +991,7 @@ impl PreviewSet {
         }
         s.clearing = false;
         s.montage = None;
+        s.base = None;
         s.active.clear();
     }
 
@@ -1070,9 +1073,13 @@ impl PreviewSet {
 
     /// Montage_Advance: the position moves by dt; at a section's end it continues at
     /// the next section's start. The montage meshes' animations advance, the notifies over this tick's steps (as the
-    /// podium's), then the view posed at the segment's time (no montage: the view keeps the pose it was made in), the
-    /// montage meshes posed on it, then the notifies' effects placed on its pose.
+    /// podium's), then the view posed at the segment's time (no montage: `pose_base`), the montage meshes posed on it,
+    /// then the notifies' effects placed on its pose.
     fn pose_fighter(&mut self, slot: usize, store: &mvs_store::Store, dt: f64, mut vfx: Option<&mut Player>) {
+        if self.slots[slot].montage.is_none() {
+            self.pose_base(slot, dt, vfx);
+            return;
+        }
         let world = self.mesh_world(slot);
         let s = &mut self.slots[slot];
         let (Some(m), Some(f)) = (&s.montage, &mut s.fighter) else { return };
@@ -1113,6 +1120,28 @@ impl PreviewSet {
             f.fx.follow(&mut f.view, &world, s.facing_left, p);
         }
     }
+
+    /// No montage: the view posed at the skin's base clip (the sequence player its AnimBP's graph runs with no pawn:
+    /// FAnimNode_SequencePlayer from StartPosition, by its rate, looping or held at an end); a view with no base clip
+    /// keeps the pose it was made in.
+    fn pose_base(&mut self, slot: usize, dt: f64, vfx: Option<&mut Player>) {
+        let world = self.mesh_world(slot);
+        let s = &mut self.slots[slot];
+        let (Some(b), Some(f)) = (&s.base, &mut s.fighter) else { return };
+        s.pos = base_time(b, s.pos + dt * b.rate);
+        f.meshes.advance(dt);
+        let at = PreviewAt { clip: &b.clip, time: s.pos, facing_left: s.facing_left, montage: &b.clip, blend_in: 0.0 };
+        f.view.step(&at, dt);
+        f.meshes.pose(&mut f.view);
+        if let Some(p) = vfx {
+            f.fx.follow(&mut f.view, &world, s.facing_left, p);
+        }
+    }
+}
+
+/// A sequence player's time past an end: wrapped into the clip when it loops, else held at the end.
+fn base_time(b: &BaseClip, t: f64) -> f64 {
+    if b.looping { t.rem_euclid(b.length) } else { t.clamp(0.0, b.length) }
 }
 
 impl Slot {
@@ -1131,6 +1160,7 @@ impl Slot {
             fighter: None,
             clearing: false,
             montage: None,
+            base: None,
             pos: 0.0,
             section: 0,
             active: Vec::new(),
@@ -1587,6 +1617,7 @@ mod tests {
             .collect(),
             preview_idle: None,
             homescreen_idle: None,
+            base_clip: None,
             rig: "BP_CharLights_Test".into(),
             mirror_when: MirrorWhen::Left,
             lights: Vec::new(),
@@ -1782,6 +1813,27 @@ mod tests {
         let mut v: Vec<String> = view.pose(&world).meshes.iter().map(|m| m.mesh.to_string()).collect();
         v.sort();
         v
+    }
+
+    /// Batman C004_S05 has neither PreviewIdle nor HomescreenIdle: its entry's base clip is the sequence
+    /// Batman_AnimBP's graph plays with no pawn (Batman_CharacterSelect_Enter, looping, rate 1, 1.1 s), and the view
+    /// posed on it leaves the pose it was made in. A skin with both montages has none.
+    #[test]
+    fn a_skin_with_no_preview_idle_loops_its_base_clip() {
+        let Some(store) = dev_store() else { return };
+        assert!(preview_asset(&store, "batman", "").unwrap().base_clip.is_none());
+        let entry = format::load_preview(&store, "batman", "C004_S05").unwrap();
+        assert!(entry.preview_idle.is_none() && entry.homescreen_idle.is_none());
+        let b = entry.base_clip.expect("C004_S05's base clip");
+        assert_eq!(b.clip, "Batman_CharacterSelect_Enter");
+        assert!(b.looping && b.rate == 1.0 && b.start == 0.0 && (b.length - 1.1).abs() < 1e-6, "{b:?}");
+        assert!((base_time(&b, 1.5) - 0.4).abs() < 1e-6);
+        let mut view = PreviewView::new(&store, "batman", "C004_S05").unwrap();
+        let world = mesh_world([0.0; 3], [1.0; 3], false);
+        let made = view.pose(&world).meshes[0].bones.clone();
+        let at = PreviewAt { clip: &b.clip, time: 0.5, facing_left: false, montage: &b.clip, blend_in: 0.0 };
+        view.step(&at, 1.0 / 60.0);
+        assert_ne!(view.pose(&world).meshes[0].bones, made);
     }
 
     /// Batman's PreviewIdle: AnimNotify_Equip shows CapeFullA and hides the other capes at its start, then swaps

@@ -159,6 +159,7 @@ mod tests {
                 placements,
                 preview_idle: None,
                 homescreen_idle: None,
+                base_clip: None,
                 rig: "BP_Rig".into(),
                 mirror_when: MirrorWhen::Left,
                 lights: Vec::new(),
@@ -171,7 +172,7 @@ mod tests {
         assert_eq!(entry_bytes(&back).unwrap(), b);
         assert_eq!(
             menuscene_dir() + &preview_suffix("arya", ""),
-            "/MenuScene/b7d15s2h1o11/Preview/arya/Default.Default"
+            "/MenuScene/b8d15s2h1o11/Preview/arya/Default.Default"
         );
     }
 }

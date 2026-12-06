@@ -975,3 +975,184 @@ pub fn anim_nodes(bp: &AnimBp) -> Result<Value, KindError> {
     }
     Ok(Value::Obj(out))
 }
+
+/// The sequence an AnimBP's graph plays with no montage and no pawn (`base_sequence`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BaseSequence {
+    /// The AnimSequence's object path.
+    pub sequence: String,
+    /// The player's PlayRate.
+    pub rate: f64,
+    pub start: f64,
+    pub looping: bool,
+}
+
+/// How deep the walk goes before it takes the graph for a loop.
+const BASE_WALK_DEPTH: usize = 256;
+
+/// The pose the graph gives a mesh with no pawn and no montage (a menu preview of a skin with no preview montage:
+/// BP_CharacterPreview plays none, @5999 / @6237 / @6327), when it is one sequence player's. From the Root named
+/// AnimGraph down its pose links: a Slot passes its Source (no montage plays); a BlendListByBool takes BlendPose[0]
+/// when bActiveValue holds, else BlendPose[1], bActiveValue being its bound variable's class default (no pawn calls
+/// the BPI setters: Batman_AnimBP's IsGliding is written by BPI_SetIsGliding alone); a LinkedAnimLayer with no
+/// InstanceClass runs the class's own graph of that layer (nothing links a layer class on the preview's mesh: no
+/// LinkAnimClassLayers in BP_CharacterPreview), whose LinkedInputPose is the layer node's input of that name; every
+/// other node gives the one pose all its inputs agree on (the space conversions, cached poses, the mirror, and blends
+/// of one pose). Any other shape fails: a leaf that is not a sequence player (a state machine, a blend space),
+/// inputs that differ, a bound pin on the player, a play rate basis or scale / bias / clamp, a variable of no known
+/// default.
+// Deviation: the skeletal controls on the way (spring bones, trails, AnimDynamics, leg IK, constraints) are passed
+// through: the preview's view runs none of them under a montage either.
+pub fn base_sequence(bp: &AnimBp) -> Result<BaseSequence, KindError> {
+    let nodes = anim_node_props(&bp.native);
+    let w = BaseWalk {
+        bp,
+        names: nodes.iter().map(|c| prop_name(c)).collect(),
+        kinds: nodes.iter().map(|c| struct_of(c)).collect(),
+        vals: nodes.iter().map(|c| bp.own(prop_name(c))).collect(),
+        bind: bindings(bp)?,
+    };
+    let roots = w.roots("AnimGraph");
+    let [root] = roots[..] else {
+        return fail(format!("basePose: {} has {} Root nodes named AnimGraph, 1 expected", bp.name(), roots.len()));
+    };
+    w.walk(root, &mut Vec::new(), 0)
+}
+
+struct BaseWalk<'b> {
+    bp: &'b AnimBp,
+    names: Vec<&'b str>,
+    kinds: Vec<&'b str>,
+    vals: Vec<Value>,
+    bind: Bindings,
+}
+
+impl BaseWalk<'_> {
+    fn roots(&self, name: &str) -> Vec<usize> {
+        (0..self.kinds.len())
+            .filter(|&i| self.kinds[i] == "AnimNode_Root" && s_or(at(&self.vals[i], "Name"), "AnimGraph") == name)
+            .collect()
+    }
+
+    fn fail<T>(&self, n: usize, why: &str) -> Result<T, KindError> {
+        fail(format!("basePose: {}.{} ({}): {why}", self.bp.name(), self.names[n], self.kinds[n]))
+    }
+
+    /// The node a pose link names (a LinkID is the index among the anim node properties).
+    fn link(&self, n: usize, x: Option<&Value>) -> Result<usize, KindError> {
+        let l = x.filter(|x| is_link(x)).map_or(f64::NAN, link_id);
+        if l >= 0.0 && (l as usize) < self.kinds.len() {
+            Ok(l as usize)
+        } else {
+            self.fail(n, "a pose link to no node")
+        }
+    }
+
+    /// A bool variable's class default: the class default object's value, else false where the class declares it.
+    fn default_bool(&self, n: usize, var: &str) -> Result<bool, KindError> {
+        match self.bp.cdo.get(var) {
+            Some(Value::Bool(b)) => Ok(*b),
+            Some(_) => self.fail(n, &format!("{var} is not a bool")),
+            None if child_props(&self.bp.native)
+                .iter()
+                .any(|c| prop_name(c) == var && str_of(c.get("Type")) == Some("BoolProperty")) =>
+            {
+                Ok(false)
+            }
+            None => self.fail(n, &format!("{var} is not a bool the class declares")),
+        }
+    }
+
+    /// `layers`: the LinkedAnimLayer nodes whose layer graphs the walk is in, innermost last.
+    fn walk(&self, n: usize, layers: &mut Vec<usize>, depth: usize) -> Result<BaseSequence, KindError> {
+        if depth > BASE_WALK_DEPTH {
+            return self.fail(n, "the pose links loop");
+        }
+        let v = &self.vals[n];
+        let name = self.names[n];
+        let bound: Vec<&str> =
+            self.bind.iter().filter_map(|(k, src)| (k.split_once('\0')?.0 == name).then_some(src.as_str())).collect();
+        match self.kinds[n] {
+            "AnimNode_SequencePlayer" => {
+                let prc = or(at(v, "PlayRateScaleBiasClamp"), Value::Obj(Props::new()));
+                let plain = !b_or(at(&prc, "bMapRange"), false)
+                    && !b_or(at(&prc, "bClampResult"), false)
+                    && !b_or(at(&prc, "bInterpResult"), false)
+                    && n_or(at(&prc, "Scale"), 1.0) == 1.0
+                    && n_or(at(&prc, "Bias"), 0.0) == 0.0;
+                if !bound.is_empty() || !plain {
+                    return self.fail(n, "a bound pin or a play rate scale / bias / clamp");
+                }
+                let Some(seq) = str_of(at(v, "Sequence")).filter(|q| !q.is_empty()) else {
+                    return self.fail(n, "no sequence");
+                };
+                // (a basis other than 1 is not read: the walk does not take it)
+                if n_or(at(v, "PlayRateBasis"), 1.0) != 1.0 {
+                    return self.fail(n, "a play rate basis");
+                }
+                Ok(BaseSequence {
+                    sequence: seq.to_owned(),
+                    rate: n_or(at(v, "PlayRate"), 1.0),
+                    start: n_or(at(v, "StartPosition"), 0.0),
+                    looping: b_or(at(v, "bLoopAnimation"), true),
+                })
+            }
+            "AnimNode_Slot" => self.walk(self.link(n, at(v, "Source"))?, layers, depth + 1),
+            "AnimNode_BlendListByBool" => {
+                let active = match self.bind.get(&bkey(name, Some("bActiveValue"))) {
+                    Some(var) if !var.contains('.') && !self.bind.contains_key(&bkey(name, None)) => {
+                        self.default_bool(n, var)?
+                    }
+                    Some(_) => return self.fail(n, "bActiveValue is bound to a path or a function"),
+                    None => b_or(at(v, "bActiveValue"), false),
+                };
+                let poses = arr_of(at(v, "BlendPose"));
+                let pick = poses.get(usize::from(!active));
+                self.walk(self.link(n, pick)?, layers, depth + 1)
+            }
+            "AnimNode_LinkedAnimLayer" => {
+                if some(at(v, "InstanceClass")).is_some() {
+                    return self.fail(n, "a layer of another class");
+                }
+                let layer = s_or(at(v, "Layer"), "");
+                let roots = self.roots(layer);
+                let [root] = roots[..] else { return self.fail(n, &format!("{} Roots of layer {layer}", roots.len())) };
+                layers.push(n);
+                let out = self.walk(root, layers, depth + 1);
+                layers.pop();
+                out
+            }
+            "AnimNode_LinkedInputPose" => {
+                let Some(l) = layers.pop() else { return self.fail(n, "an input pose of no layer node") };
+                let input = s_or(at(v, "Name"), "");
+                let lv = &self.vals[l];
+                let k = arr_of(at(lv, "InputPoseNames")).iter().position(|x| x.as_str() == Some(input));
+                let out = match k {
+                    Some(k) => {
+                        self.link(l, arr_of(at(lv, "InputPoses")).get(k)).and_then(|i| self.walk(i, layers, depth + 1))
+                    }
+                    None => self.fail(l, &format!("no input pose {input}")),
+                };
+                layers.push(l);
+                out
+            }
+            _ => {
+                let mut ins = Vec::new();
+                links(v, &mut ins);
+                let mut seen: Option<BaseSequence> = None;
+                for i in ins {
+                    if i >= self.kinds.len() {
+                        return self.fail(n, "a pose link to no node");
+                    }
+                    let b = self.walk(i, layers, depth + 1)?;
+                    match &seen {
+                        Some(a) if *a != b => return self.fail(n, "inputs of different poses"),
+                        Some(_) => {}
+                        None => seen = Some(b),
+                    }
+                }
+                seen.map_or_else(|| self.fail(n, "a pose of no sequence player"), Ok)
+            }
+        }
+    }
+}
