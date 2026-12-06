@@ -59,6 +59,53 @@ fn pull_back(dist: Real) -> Real {
     min(max(0.1, 0.1 / dist), 1.0 / dist) + 0.001
 }
 
+/// The start overlap under which a capsule counts as on the block's face: the float32 noise of the port's own
+/// placements at a face (the side push to `left - r`, the corner's round), up to 0.0042 in the trace matches.
+// Unverified: the build's capsule never rests at a face (its sweeps stop PullBackHit short of it), so it has no such
+// noise; where PhysX's sweep starts reporting an initial overlap is not read.
+const ON_FACE: Real = 0.01;
+
+/// A move that starts inside the stage block `gb` (its start place, centre (x0, y0), overlaps it by more than
+/// [`ON_FACE`]): SafeMoveUpdatedComponent's start-penetrating resolve (142977610). The start place goes out along
+/// its MTD by depth + 0.125 (GetPenetrationAdjustment 1429309a0, at most MaxDepenetrationWithGeometry), with no Hit
+/// event and bJustTeleported set (the velocity is kept), and the move's delta is swept again from there: a retry
+/// that goes back into the face it came out of stops on it and slides along it, the retry's hit. The face's normal
+/// and whether the retry hit it; `None` for a move that started outside (the capsule is left as it is).
+// Deviation: the MTD is the 2D capsule's least way out (as `depenetrate`), not PhysX's; the retry is taken as free
+// up to the face and its slide keeps the move along the face (as `collide_platforms`' start-inside branch: the
+// capsule holds 0.125 off the face, inside PullBackHit's share of the move); a retry still inside the block (by
+// another face) goes out of its end place's least way, depth + 0.125; the resolve's overlap test at the new place
+// and its fallback sweeps are not modelled.
+fn start_inside_out(w: &mut World, f: FighterId, gb: &Bounds, x0: Real, y0: Real) -> Option<(Real, Real, bool)> {
+    let r = cap_radius(w, f);
+    let hs = capsule_half(w, f) - r;
+    let drop = cap_half(w, f) - capsule_half(w, f); // the crouch's: the actor's centre under the standing one
+    let (d0, nx, ny) = cap_out(gb.left, gb.right, gb.bottom, gb.top, x0, y0 - drop, r, hs);
+    if d0 <= ON_FACE {
+        return None;
+    }
+    let k = min(d0 + 0.125, MAX_DEPENETRATION);
+    let fx = w.fighter(f);
+    let (dx, dy) = (fx.body.x - x0, fx.body.y - y0);
+    let (mut x, mut y) = (x0 + nx * k + dx, y0 + ny * k + dy);
+    let into = dx * nx + dy * ny;
+    let hit = into < 0.0 && cap_out(gb.left, gb.right, gb.bottom, gb.top, x, y - drop, r, hs).0 > 0.0;
+    if hit {
+        x -= nx * into;
+        y -= ny * into;
+    }
+    let (d, mx, my) = cap_out(gb.left, gb.right, gb.bottom, gb.top, x, y - drop, r, hs);
+    if d > 0.0 {
+        let k = min(d + 0.125, MAX_DEPENETRATION);
+        x += mx * k;
+        y += my * k;
+    }
+    let fx = w.fighter_mut(f);
+    fx.body.x = x;
+    fx.body.y = y;
+    Some((nx, ny, hit))
+}
+
 /// `rootWalkDelta`: a PhysWalking substep under root motion: the move by the velocity as it is, in float32 like
 /// `walk_delta`.
 fn root_walk_delta(w: &World, f: FighterId, x: Real, h: Real) -> Real {
@@ -424,7 +471,8 @@ fn fly_slide(w: &mut World, f: FighterId, g: &Ground, sy: Real, x0: Real, y0: Re
         if !root {
             fx.body.vy = (fx.body.y - y0) * (1.0 / dt);
         }
-    } else {
+    } else if start_inside_out(w, f, &gb, x0, y0).is_none() {
+        // a move from beside the block: its swept stop at the face nearer its centre
         let lw = x < (gb.left + gb.right) / 2.0;
         let wall = if lw { gb.left - r } else { gb.right + r };
         let out = if lw { x0 <= wall } else { x0 >= wall }; // started outside the face
@@ -1735,7 +1783,7 @@ pub fn collide(w: &mut World, f: FighterId, hitstun: bool, kb_slide: Option<Real
         return false;
     }
     let fi = w.fighter(f);
-    let (x, y, prev_y) = (fi.body.x, fi.body.y, fi.body.prev_y);
+    let (x, y, prev_x, prev_y) = (fi.body.x, fi.body.y, fi.body.prev_x, fi.body.prev_y);
     if swept == 0.0 && fi.body.vy <= 0.0 && y <= sy - rg && prev_y >= sy - 1.0 && x >= gb.left && x <= gb.right {
         w.fighter_mut(f).body.y = sy;
         if hitstun && try_bounce(w, f, 0.0, 1.0, true, 1.0) {
@@ -1780,8 +1828,40 @@ pub fn collide(w: &mut World, f: FighterId, hitstun: bool, kb_slide: Option<Real
             if fx.body.vy > 0.0 {
                 fx.body.vy = 0.0;
             }
+        } else if let Some((nx, ny, hit)) = start_inside_out(w, f, &gb, prev_x, prev_y) {
+            // The retry's hit on the face it was resolved out of: the top's a landing (on the block, at the walking
+            // hover), the bottom's and a side's as the branches beside this one.
+            let x = w.fighter(f).body.x;
+            if hit && ny > 0.0 && x >= gb.left && x <= gb.right {
+                w.fighter_mut(f).body.y = sy;
+                if hitstun && try_bounce(w, f, 0.0, 1.0, true, 1.0) {
+                    return false;
+                }
+                if !hitstun && !(bounce_free(w, f) && try_bounce(w, f, 0.0, 1.0, true, 1.0)) {
+                    land(w, f);
+                }
+                return true;
+            }
+            if hit && ny < 0.0 {
+                if (hitstun || bounce_free(w, f)) && try_bounce(w, f, 0.0, -1.0, true, 1.0) {
+                    return false;
+                }
+                let fx = w.fighter_mut(f);
+                if fx.body.vy > 0.0 {
+                    fx.body.vy = 0.0;
+                }
+            } else if hit && nx != 0.0 {
+                let side = sign(nx);
+                if (hitstun || bounce_free(w, f)) && try_bounce(w, f, side, 0.0, true, 1.0) {
+                    return false;
+                }
+                let fx = w.fighter_mut(f);
+                if sign(fx.body.vx) == -side {
+                    fx.body.vx = 0.0;
+                }
+            }
         } else {
-            // the side of the block the capsule is on
+            // a move from beside the block: the side of the block the capsule is on
             let side = if x < (gb.left + gb.right) / 2.0 { -1.0 } else { 1.0 };
             w.fighter_mut(f).body.x = if side < 0.0 { gb.left - r } else { gb.right + r };
             if (hitstun || bounce_free(w, f)) && try_bounce(w, f, side, 0.0, true, 1.0) {
