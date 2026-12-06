@@ -55,7 +55,7 @@ use crate::ActorPose;
 use crate::actor_anim::{
     ActorMachine, BlendOption, BoolListDef, MachineDef, MachineQuery, PoseDef, SeqDef, StateDef, TransitionDef,
 };
-use crate::actor_view::{Comp, SkinnedActor, StaticView, Xform, place_under, rel_rows, xyz};
+use crate::actor_view::{Comp, SkinnedActor, StaticView, Xform, place_at, place_under, rel_rows, xyz};
 use crate::actors::{ActorComponents, ActorHost, ActorMesh, ActorPlace, MeshRule, Rows};
 use crate::anim::{Clips, Pose};
 use crate::curves::CurveTable;
@@ -65,6 +65,7 @@ use mvs_sim::actors::world_actor::{WorldActor, WorldActorState};
 use mvs_sim::actors::{ActorRef, ItemExt, ProjectileExt};
 use mvs_sim::chars::finn::bmo::BmoActor;
 use mvs_sim::fighter::common::{actor_def, actor_def_owner};
+use mvs_sim::fighter::match_side::hold_socket;
 use mvs_vfx::math::rotation_rows;
 
 pub(crate) const RENDER: CharRender =
@@ -615,8 +616,8 @@ impl ActorMesh for CoinView {
 // The fade's SetActorHiddenInGame(Blink < 0.5) @5527 is the sim's (the view's `shown`).
 // Deviation: the apple's first 0.1 s keeps the gem's material on the Apple mesh in the build; drawn with the apple's
 // materials from the swap.
-// Deviation: held (Comp_ItemManager), the gem is drawn at the place the shared path hands over (the holder's mesh
-// origin), not on the hold socket.
+// Held, the gem is on the holder's hold socket (Comp_ItemManager pickup: @1300 FindMirrorSocket(HoldSlotName,
+// facing), @1482 K2_AttachToComponent SnapToTarget location and rotation, KeepRelative scale; no offset for Finn's gem).
 // Its PS_Finn_CoinSparkle (on the Capsule) is the effects' (mvs-render fx/chars/finn.rs).
 
 const DASH_TARGET: &str = "FinnDashThrownTarget_C";
@@ -676,8 +677,18 @@ impl ActorMesh for GemView {
             return;
         }
         v.dress(host, variant);
-        let (x, y) = at.at(alpha);
-        v.set(&place_under(&self.comp, &at.rot, at.scale, x, y));
+        let hold = at.holder.and_then(|h| {
+            let socket = hold_socket(w, h);
+            (socket != "None").then(|| host.hold_place(w, h, &socket)).flatten()
+        });
+        let xf = match &hold {
+            Some(s) => place_at(&self.comp, &self.comp.rot, self.comp.rs, &s.rot, at.scale, s.loc),
+            None => {
+                let (x, y) = at.at(alpha);
+                place_under(&self.comp, &at.rot, at.scale, x, y)
+            }
+        };
+        v.set(&xf);
         v.draw(out);
     }
 }
