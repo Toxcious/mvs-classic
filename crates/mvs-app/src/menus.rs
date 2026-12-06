@@ -155,8 +155,11 @@ struct PartnerAsk<'a> {
     partner: Option<&'a PartyMember>,
     /// The fighter the partner's own main menu shows (None: its game sent none).
     look: Option<&'a MenuFighter>,
-    /// Player3 follows the partner (the main menu's), else the nameplate alone (the pre-match's).
+    /// The main menu's placement (the nameplate on Player3 as drawn there), else the pre-match's.
     fighter: bool,
+    /// Player3 is loaded with the partner's fighter: the main menu, and the queue's pre-match until its players are
+    /// found (the face-off fills the slot from then on).
+    load: bool,
     /// BP_Banner_PM_Player2's Enable Social Menu: the click target on for the partner's account.
     click: bool,
 }
@@ -174,7 +177,7 @@ impl PartyPartner {
     // (an unanswered invitee is in the build's InvitedMembers, not JoinedMembers: the partner shows from the accept,
     // as the port's party has joined members only)
     fn frame(&mut self, screen: &mut MenuScreen, run: &mut MenuRun<'_>, r: &mut Renderer, ask: PartnerAsk<'_>) {
-        let PartnerAsk { up, partner, look, fighter, click } = ask;
+        let PartnerAsk { up, partner, look, fighter, load, click } = ask;
         // BannerMover2 at PartnerNameplate_MM until CharSelect's MoveMMToCharSelect (@19194 -> @36462) takes it to
         // PartnerNameplate_PM; the port's pre-match level runs SetupCharSelect as it opens.
         // Deviation: the click target takes the pre-match's end place at once, not MMToCharSelect's lerp to it.
@@ -195,7 +198,7 @@ impl PartyPartner {
             return;
         }
         let look = partner.and(look);
-        if fighter && (self.shown.as_ref().map(|m| &m.id) != partner.map(|m| &m.id) || self.look.as_ref() != look) {
+        if load && (self.shown.as_ref().map(|m| &m.id) != partner.map(|m| &m.id) || self.look.as_ref() != look) {
             Self::fighter(screen, r, partner.map(|_| look));
         }
         self.look = look.cloned();
@@ -809,15 +812,16 @@ impl MenuHost {
                     h.borrow_mut().set_menu_fighter(self.partner.own.clone());
                 }
                 let look = online.as_ref().and_then(|h| h.borrow().party_partner_fighter().cloned());
-                let (up, partner, fighter, click) = match &mut self.level {
+                let (up, partner, fighter, load, click) = match &mut self.level {
                     Level::Menu => {
                         let partner = online.as_ref().and_then(|h| h.borrow().party_partner().cloned());
                         let on = partner.is_some();
-                        (!self.scene_failed && at == MenuLevel::MainMenu, partner, true, on)
+                        (!self.scene_failed && at == MenuLevel::MainMenu, partner, true, true, on)
                     }
-                    // Deviation: the build's queue pre-match is the main menu's PreMatch level going on (Player3's
-                    // HarleyWithJacket stays); the port opens the level again and shows the nameplate and the click
-                    // target alone on it (Player3 is the screen's own preview slot).
+                    // Deviation: the build's queue pre-match is the main menu's PreMatch level going on (Player3 stays
+                    // and MMToCharSelect slides it to its fighter select place, PreMatch @26889); the port opens the
+                    // level again, which lets the previews go, and loads Player3 with the partner again until the
+                    // players are found (its light beam and sound play again; PreviewIdle, not HomescreenIdle).
                     Level::PreMatch(p) if at == MenuLevel::PreMatch => {
                         let party = self.screen.view.session.online.party.clone();
                         // (the level's PlayTransition of the frame, before the party's change of it)
@@ -827,11 +831,12 @@ impl MenuHost {
                             }
                         }
                         let partner = p.screen.partner(&mut self.screen, party.as_ref());
-                        (true, partner, false, p.screen.partner_click_on())
+                        let load = p.screen.queue_before_found(&mut self.screen);
+                        (true, partner, false, load, p.screen.partner_click_on())
                     }
-                    _ => (false, None, false, false),
+                    _ => (false, None, false, false, false),
                 };
-                let ask = PartnerAsk { up, partner: partner.as_ref(), look: look.as_ref(), fighter, click };
+                let ask = PartnerAsk { up, partner: partner.as_ref(), look: look.as_ref(), fighter, load, click };
                 self.partner.frame(&mut self.screen, &mut run, r, ask);
             }
             perf.section("menu", ms_since(t_screen));

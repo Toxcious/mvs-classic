@@ -337,6 +337,12 @@ impl PreMatchScreen {
         self.partner.transition(name, party);
     }
 
+    /// A queue's pre-match whose players are not found yet (Player3 shows the party partner until then).
+    pub fn queue_before_found(&self, screen: &mut MenuScreen) -> bool {
+        let queue = self.setup.net.as_ref().is_some_and(|n| n.queue.is_some());
+        queue && !screen.view.controller::<widget::PreMatch>(self.widget).is_some_and(|w| w.players_found_sent())
+    }
+
     /// The partner click target is on (BP_Banner_PM_Player2's Enable Social Menu as last called).
     pub fn partner_click_on(&self) -> bool {
         self.partner.click
