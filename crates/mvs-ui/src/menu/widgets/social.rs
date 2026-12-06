@@ -943,6 +943,10 @@ impl SocialPanel {
             cx.visit::<SocialList, _>(l, |l, cx| l.populate(cx, players));
             if name == "socialListOnline" {
                 cx.visit::<SocialList, _>(l, |l, cx| l.set_empty_text(cx, (!why.is_empty()).then_some(why.as_str())));
+                // (the port's own) the header counts the players listed; no count when the list could not be asked
+                let header = crate::menu::custom_text::ONLINE_LIST_HEADER;
+                let header = if why.is_empty() { format!("{header} ({})", listed.len()) } else { header.to_owned() };
+                cx.visit::<SocialList, _>(l, |l, cx| l.set_header_text(cx, &header));
             }
         }
         // Deviation: OnPlatformPopulated ends in SetMode(Mode, false, true) (@16385 / @21364), dropping Quick Invite
