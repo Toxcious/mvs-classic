@@ -17,8 +17,8 @@ use super::keep::{Keep, Kept};
 use crate::replay::file::ReplayFile;
 use crate::replay::play::{Playback, Played};
 
-/// The lead-in at 1x, ticks (1.5 s).
-pub const LEAD: u32 = 90;
+/// The lead-in at 1x, ticks (3.5 s), long enough to show the hits before the last.
+pub const LEAD: u32 = 210;
 /// The slow part's start before the ring-out, ticks (0.4 s).
 pub const SLOW_BEFORE: u32 = 24;
 /// The slow part's end after the ring-out, ticks (1.2 s).

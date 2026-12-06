@@ -23,10 +23,10 @@ use super::show::PLAY_LEAD;
 pub const EVERY: u32 = 60;
 /// The saves kept (the last six seconds).
 pub const SLOTS: usize = 6;
-/// The ticks of the game camera's view kept: the ring's span, a save's lateness online (a hook's tick) and the play
-/// of the match's lead-in, so a pin taken from the ring's oldest state has the views from its tick on (and past the
-/// KO cam's lead-in and end).
-const VIEWS: usize = SLOTS * EVERY as usize + EVERY as usize + PLAY_LEAD as usize;
+/// The ticks of the game camera's view kept: the ring's span, a save's lateness online (a hook's tick), the play
+/// of the match's lead-in and two seconds to spare, so a pin taken from the ring's oldest state has the views from
+/// its tick on (and past the KO cam's lead-in and end).
+const VIEWS: usize = SLOTS * EVERY as usize + EVERY as usize + PLAY_LEAD as usize + 2 * EVERY as usize;
 
 /// A match's state after a tick: the ticks stepped, the World, its bots.
 #[derive(Clone, Debug)]

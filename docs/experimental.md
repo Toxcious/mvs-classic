@@ -176,7 +176,7 @@ The ring-out that wins the match is shown again in slow motion from a closer cam
 - The match keeps a copy of its World and bots once a second (the last six), and its inputs in the replay
   recorder. At the end the last kept state before the ring-out is run again headless on those inputs; the World
   it reaches at the winning tick has to hash the same as the match's, or there is no KO cam (logged only).
-- The re-run plays 1.5 s at full speed, then a quarter speed from 0.4 s before the ring-out to 1.2 s after it,
+- The re-run plays 3.5 s at full speed, then a quarter speed from 0.4 s before the ring-out to 1.2 s after it,
   then fades to the results. Any key, mouse button or newly pressed pad button skips it.
 - The camera starts on the hitter and the victim, closes on the victim, holds at the blast point, then pulls back
   to the hitter. It stays inside the game camera's own frame, with a small turn toward the flight.
