@@ -4,7 +4,9 @@
 //! The path's points are UE cm on the stage, its ticks the match's. The director aims at the hitter and the
 //! victim, then the victim, and zooms in; its frame is kept inside the game camera's frame of the same tick as the
 //! match drew it (a little past its edge at most), so the ring-out's burst, which the build draws at the edge of the
-//! game's view, stays in sight and the lens never looks into the sky past the blast line.
+//! game's view, stays in sight and the lens never looks into the sky past the blast line. Up to the burst the victim
+//! comes first: the game camera lags a fighter launched hard, so where the victim leaves the game's frame the
+//! director's moves past it to keep the victim in.
 //!
 //! The play of the match's moment (`Director::moment`) takes a gentler path over the same keys: its `ko_tick` is
 //! the moment's last hit, which may lead to no ring-out; the aim stays on the pair, the zoom comes in less, the lens
@@ -52,6 +54,8 @@ pub struct DirectorPath {
 const END_ZOOM: f64 = 0.5;
 /// How far the director's frame may reach past the game's frame, as a part of its own half size.
 const MARGIN: f64 = 0.3;
+/// The part of the director's half frame the victim is kept within, up to the burst.
+const KEEP: f64 = 0.8;
 /// The most the lens turns toward the flight, degrees.
 const MAX_YAW: f64 = 18.0;
 /// The most the lens tilts with the flight's rise, degrees.
@@ -192,7 +196,10 @@ impl Director {
         let zoom = 1.0 + (END_ZOOM - 1.0) * lead;
         let zoom = zoom + (PULL_ZOOM - zoom) * pull;
         let dist = view.map_or(p.game_dist, |v| v.dist);
-        let pivot = self.within(aim, view, zoom);
+        // (the victim in the frame up to the burst, whatever the game's frame; let go with the pull back)
+        let held = self.within(aim, view, zoom);
+        let kept = self.keep_in(held, self.sample(tick.min(ko)).victim, dist, zoom);
+        let pivot = lerp(kept, held, pull);
         let back = 1.0 - smooth((tick - ko) / YAW_BACK);
         let strength = lead * back;
         FreeCam::held_at(pivot, dist, self.yaw * strength, self.pitch * strength, zoom)
@@ -217,6 +224,23 @@ impl Director {
             }
             _ => aim,
         }
+    }
+
+    /// `pivot` moved, where it has to be, so `victim` is inside KEEP of a frame of `zoom` at `dist` about it; as it
+    /// is when the lens is not known.
+    // Unverified: the frame is taken as square to the stage's plane (the yaw and pitch, at most MAX_YAW / MAX_PITCH,
+    // shift it a little).
+    fn keep_in(&self, pivot: [f64; 3], victim: [f64; 3], dist: f64, zoom: f64) -> [f64; 3] {
+        let tan = self.path.tan_half;
+        if tan[0] <= 0.0 || tan[1] <= 0.0 {
+            return pivot;
+        }
+        let mut q = pivot;
+        for (k, t) in [(1, tan[0]), (2, tan[1])] {
+            let r = dist * zoom * t * KEEP;
+            q[k] = q[k].clamp(victim[k] - r, victim[k] + r);
+        }
+        q
     }
 
     /// `frame` on the moment's path (`Director::moment`).
@@ -285,9 +309,9 @@ mod tests {
     }
 
     #[test]
-    fn the_frame_stays_within_the_game_frame() {
+    fn the_frame_stays_within_the_game_frame_once_the_burst_is_over() {
         let d = Director::new(path(true, true));
-        let mut t = -20.0;
+        let mut t = 400.0 + PULL_AFTER + PULL;
         while t < 600.0 {
             let c = d.frame(t);
             let v = d.sample(t).view.unwrap();
@@ -297,8 +321,27 @@ mod tests {
             assert!((p[2] - v.pivot[2]).abs() <= v.dist * TAN[1] * reach + 1e-6, "out of the frame at {t}");
             t += 0.5;
         }
-        // (the victim flies far out: past the ring-out the pivot is held by the frame, never at the blast point)
-        assert!(gap(pivot(&d.frame(450.0)), d.path().blast) > 1000.0);
+    }
+
+    /// The test path's game view lags the victim (it drifts at a fifth of the victim's speed): the victim is still in
+    /// the director's frame every tick up to the end of the burst.
+    #[test]
+    fn the_victim_stays_in_the_frame_when_the_game_camera_lags() {
+        let d = Director::new(path(true, true));
+        let mut t = -20.0;
+        while t <= 400.0 + PULL_AFTER {
+            let c = d.frame(t);
+            let v = d.sample(t.min(400.0)).victim;
+            let p = pivot(&c);
+            let dist = d.sample(t).view.unwrap().dist;
+            for (k, tan) in [(1, TAN[0]), (2, TAN[1])] {
+                assert!((v[k] - p[k]).abs() <= dist * c.zoom * tan * KEEP + 1e-6, "victim out of the frame at {t}");
+            }
+            t += 0.5;
+        }
+        // (the game's view at the ring-out is far behind: without the keep the victim would be out)
+        let g = d.sample(400.0).view.unwrap();
+        assert!((d.sample(400.0).victim[1] - g.pivot[1]).abs() > g.dist * TAN[0]);
     }
 
     #[test]

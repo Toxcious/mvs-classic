@@ -179,7 +179,8 @@ The ring-out that wins the match is shown again in slow motion from a closer cam
 - The re-run plays 3.5 s at full speed, then a quarter speed from 0.4 s before the ring-out to 1.2 s after it,
   then fades to the results. Any key, mouse button or newly pressed pad button skips it.
 - The camera starts on the hitter and the victim, closes on the victim, holds at the blast point, then pulls back
-  to the hitter. It stays inside the game camera's own frame, with a small turn toward the flight.
+  to the hitter. It stays inside the game camera's own frame, with a small turn toward the flight; up to the burst
+  it goes past that frame where the game camera lags a fighter launched hard, so the victim stays in view.
 - The re-run has no HUD (a KO CAM tag and a skip hint instead) and no sound; the music goes on.
 - Only a match won by a ring-out shows one: not a time up, a leave or a forfeit; not a replay played back, not
   Local Play.
