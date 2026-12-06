@@ -108,8 +108,9 @@ pub fn stage_items_path() -> String {
 
 /// The material entry's layout, the one mvs-material reads.
 pub const MATERIAL_FORMAT_VERSION: u64 = mvs_material::MATERIAL_FORMAT_VERSION as u64;
-/// The material bind's own version (4: the menuscene kind names DrawRefs).
-pub const MATERIAL_BIND_VERSION: u64 = 4;
+/// The material bind's own version (4: the menuscene kind names DrawRefs; 5: a material with no valid shader map
+/// binds the default material).
+pub const MATERIAL_BIND_VERSION: u64 = 5;
 /// The `material` kind's version: its layout's, its bind's and those of what it reads.
 pub const MATERIAL_KIND_VERSION: u64 = MATERIAL_FORMAT_VERSION * 1_000_000_000_000
     + MATERIAL_BIND_VERSION * 1_000_000_000
@@ -521,7 +522,7 @@ mod tests {
     #[test]
     fn versions_and_paths() {
         // the earlier store's versions and paths
-        assert_eq!(MATERIAL_KIND_VERSION, 1_004_002_001_011);
+        assert_eq!(MATERIAL_KIND_VERSION, 1_005_002_001_011);
         assert_eq!(SKY_KIND_VERSION, 3_013_001_004_011);
         assert_eq!(STAGELIGHT_KIND_VERSION, 1_013_001_011);
         assert_eq!(ATMOSPHERE_KIND_VERSION, 2_002_001_011);

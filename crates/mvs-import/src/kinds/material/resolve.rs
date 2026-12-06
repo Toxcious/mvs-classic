@@ -228,6 +228,19 @@ const MATERIAL_QUALITY_LEVEL: i32 = 1;
 /// EMaterialQualityLevel::Num: the resource a material draws when it has none of the level.
 const QUALITY_NUM: i32 = 4;
 
+/// Whether the material serializes a resource `material_shader_map` takes: one of exactly MATERIAL_QUALITY_LEVEL or
+/// the Num one, with a valid map (false: LaserTrail_MAT, C023A_MissileCoreBall_MAT, one resource and no valid map).
+/// A material that serializes no inline map at all counts as having one, so `material_shader_map` refuses it.
+pub fn has_draw_map(cx: &Cx<'_>, path: &str) -> Result<bool, KindError> {
+    with_material_maps(cx, path, |maps| {
+        Ok(maps.is_empty()
+            || maps
+                .iter()
+                .flatten()
+                .any(|m| m.id.quality_level == MATERIAL_QUALITY_LEVEL || m.id.quality_level == QUALITY_NUM))
+    })
+}
+
 /// The shader map record a material draws (UMaterial::GetMaterialResource 142b6ff40, FindMaterialResource
 /// 142b6e870): the resource of exactly MATERIAL_QUALITY_LEVEL, else the Num one, with its preshader program. A
 /// material with neither (LaserTrail_MAT, whose one resource has no valid map) is refused with that reason.

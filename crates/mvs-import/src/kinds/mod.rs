@@ -118,7 +118,7 @@ mod tests {
                 ("stagelight", 1_013_001_011),
                 ("atmosphere", 2_002_001_011),
                 ("stagedraw", 1),
-                ("material", 1_004_002_001_011),
+                ("material", 1_005_002_001_011),
             ]
         );
         let unstored: Vec<&str> = KINDS.iter().filter(|k| !k.stored()).map(|k| k.id()).collect();
