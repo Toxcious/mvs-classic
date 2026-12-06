@@ -98,6 +98,16 @@ pub struct SpamDelayed {
 pub struct Controls {
     pub prev: InputState,
     pub inp: InputState,
+    /// The device's stick and buttons of the last tick the pawn took no input (the match's `match_input_open`, or
+    /// InputDisabledCounter above 0: `moves::input_enabled`), for a player's device; taken as `prev` by the first
+    /// tick that takes input again. The build gates only the pawn:
+    /// PFGPlayerController writes RawAnalogXMove / YMove every frame of the intro (@159826 / @159933, @160639 /
+    /// @160746), which a press handler of the opening frame reads (BaseFighter @17131, @38559), and a key held through
+    /// the intro fired its press there, refused (NormalAttackPressed @117582, SpecialAttackPressed @118100
+    /// GetInputEnabled), so it is no press on the opening frame.
+    /// Not in the trace's record: a World loaded at a closed frame has none, and its opening tick reads a neutral
+    /// `prev` as the oracle does.
+    pub held_closed: Option<InputState>,
     /// The player's input preferences: the set-up's, not state.
     #[state(skip)]
     pub prefs: InputPrefs,

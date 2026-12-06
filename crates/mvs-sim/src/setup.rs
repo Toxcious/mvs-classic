@@ -287,7 +287,10 @@ pub fn end_phase_ticks(phase: crate::events::EndPhase) -> i32 {
 /// (@161718), opened by EndIntro's HardEnableInput; nothing in GameEnd, MatchEndImpl, the game state's MatchEnded or
 /// the controller's BPI_MatchEnded closes it again, until CleanupBeforeSwitchMaps (PandaGameMode @15).
 /// `ticks_since_over`: game ticks since HandleWinLoss, negative while the match runs.
-/// Unverified: a native gate (APlayerController / AFighter input) is not checked.
+/// The gate holds the pawn only: the player controller keeps reading the device, which the opening tick's press
+/// handlers read (`Controls::held_closed`).
+/// Unverified: that nothing native (APlayerController / AFighter input) stops the controller's axis events during
+/// the intro is not checked.
 pub fn match_input_open(intro_ticks: i32, ticks_since_over: i32) -> bool {
     i64::from(intro_ticks) >= i64::from(INPUT_OPEN_TICKS)
         && ticks_since_over < end_phase_ticks(crate::events::EndPhase::Cleanup)

@@ -105,18 +105,35 @@ pub fn platforms_of_frame(w: &mut World, f: FighterId) {
 /// place in `fs`. `fs` starts with the players in their order, so a player's place in `fs` is its place in
 /// `players`; every other pawn takes its controller's input.
 pub fn begin_frame(w: &mut World, f: FighterId) {
-    let inp = match w.players.iter().position(|&x| x == f) {
-        // (the port's own Chaos Wheel's Body Swap drives a player with its opponent's input)
-        Some(i) => w.scratch.inputs.get(crate::world::wheel_events::input_slot(w, i)).copied().unwrap_or(NO_INPUT),
+    let closed = w.scratch.closed;
+    let inp = match device_input(w, f) {
+        // (input closed: the pawn takes none; `begin_frame_input` keeps the device's for the opening tick)
+        Some(_) if closed => NO_INPUT,
+        Some(d) => d,
         None => {
             // (the inputs taken out for the call: a demo controller's input writes the World)
             let inputs = std::mem::take(&mut w.scratch.inputs);
-            let i = pawns::pawn_input(w, f, w.scratch.closed, &inputs);
+            let i = pawns::pawn_input(w, f, closed, &inputs);
             w.scratch.inputs = inputs;
             i
         }
     };
     begin_frame_input(w, f, inp);
+}
+
+/// The device's input of the step for `f`, a player's or a player-controlled pawn's; `None` for a fighter no device
+/// drives (a bot, a demo controller).
+fn device_input(w: &World, f: FighterId) -> Option<InputState> {
+    match w.players.iter().position(|&x| x == f) {
+        // (the port's own Chaos Wheel's Body Swap drives a player with its opponent's input)
+        Some(i) => {
+            Some(w.scratch.inputs.get(crate::world::wheel_events::input_slot(w, i)).copied().unwrap_or(NO_INPUT))
+        }
+        None if matches!(w.pawn_ctl.ctl.get(&f), Some(pawns::PawnCtl::Player)) => {
+            Some(w.scratch.inputs.first().copied().unwrap_or(NO_INPUT))
+        }
+        None => None,
+    }
 }
 
 /// `World.step`: `f.onTurn = () => Overlap.overlaps(w, f, false)` ahead of the controller ticks. A facing change is
@@ -223,14 +240,28 @@ pub fn begin_frame_input(w: &mut World, f: FighterId, inp: InputState) {
     }
     anim::seq_frame_start(w, f);
     let enabled = moves::input_enabled(w, f);
+    // Input held from the pawn: the match's intro or end (`closed`), or InputDisabledCounter above 0 (`enabled`).
+    let gated = w.scratch.closed || !enabled;
+    let device = if gated { device_input(w, f) } else { None };
     let (prev_x, prev_y) = {
         let fm = w.fighter_mut(f);
         fm.clock.prev_time = fm.clock.time;
         fm.clock.time += C::DELTA_SECONDS;
         fm.body.prev_x = fm.body.x;
         fm.body.prev_y = fm.body.y;
-        fm.controls.prev = fm.controls.inp;
-        (fm.controls.prev.x, fm.controls.prev.y)
+        // While the pawn takes no input the device's stick and buttons are kept (`Controls::held_closed`); the first
+        // tick that takes input again has them as `prev`: its press handlers read the stick of the tick before, and
+        // a button held through the gate is no press.
+        if device.is_some() {
+            fm.controls.held_closed = device;
+        }
+        let held = if gated { None } else { fm.controls.held_closed.take() };
+        let last = fm.controls.inp;
+        fm.controls.prev = held.unwrap_or(last);
+        // Unverified: the MoveX / MoveY events of the opening tick are taken against the pawn's last (blank) pair,
+        // as before the device's pair was kept: whether a key held through the intro calls MoveX again is not
+        // decoded.
+        (last.x, last.y)
     };
     // MoveXAxisValue / MoveYAxisValue: the frame's input, or the input override where one is on
     //. InputDisabledCounter above 0: no input (`disableInput`).

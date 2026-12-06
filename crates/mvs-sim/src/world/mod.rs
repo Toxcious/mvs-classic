@@ -46,7 +46,7 @@ use crate::combat::{BoxSampler, phases};
 use crate::events::Event;
 use crate::fighter::{Fighter, FighterId, Hooks, StagePlatform, tick};
 use crate::ids::Arena;
-use crate::input::{InputState, NO_INPUT, canon_input};
+use crate::input::{InputState, canon_input};
 use crate::names::{Name, Names};
 use crate::registry::{BindError, Registry, registry};
 use crate::rng::Rng;
@@ -492,10 +492,8 @@ impl World {
         w.scratch.frame_actor_seq = w.actors.actor_seq;
         crate::fighter::anim::take_struck_poses(w);
         spawning::morty_lists(w);
+        // While closed the fighters take no input (`tick::begin_frame`, `pawns::pawn_input`).
         w.scratch.closed = flow::intro_tick(w);
-        if w.scratch.closed {
-            w.scratch.inputs.fill(NO_INPUT);
-        }
         w.flow.tick += 1;
         w.time_seconds += crate::consts::DELTA_SECONDS;
         depth3d::tick(w); // the port's own 3D feel test, when on
