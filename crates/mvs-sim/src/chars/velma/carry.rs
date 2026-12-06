@@ -481,6 +481,7 @@ fn run_spawn(w: &mut World, f: FighterId, r: &SpawnRequest) -> (WorldActorState,
     let p = &ad.p;
     let base = HitPacket::from_props(&w.names, obj(p, "HitBoxDamage").unwrap_or(&mvs_data::value::Props::new()), None);
     let fi = w.fighter(f);
+    let at = crate::world::spawning::owner_at_spawn(w, f);
     let s = VelmaCarryRun {
         hit: base.clone(),
         base,
@@ -491,9 +492,9 @@ fn run_spawn(w: &mut World, f: FighterId, r: &SpawnRequest) -> (WorldActorState,
         pct: num_or(p, "Percent Charged", 0.0),
         team: fi.team.team,
         base_max_accel: max_accel(w, f),
-        kb_seq: fi.attackers.knocked_back_count,
-        stun_was: fi.buffs.buff_stunned,
-        stun_age: fi.buffs.buff_stun_age,
+        kb_seq: at.knocked_back_count,
+        stun_was: at.buff_stunned,
+        stun_age: at.buff_stun_age,
         ..VelmaCarryRun::default()
     };
     is_carrying(w, f, false); // @1876

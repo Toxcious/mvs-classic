@@ -137,7 +137,7 @@ fn spawner_begin(w: &mut World, f: FighterId, n: NotifyRef, _idx: i32) {
             r.copy = Some(copy_spawn_point(w, f, p));
         }
     }
-    w.fighter_mut(f).requests.spawn_requests.push(r);
+    crate::world::spawning::request_spawn(w, f, r);
 }
 
 fn spawner_end(w: &mut World, f: FighterId, n: NotifyRef, _idx: i32) {

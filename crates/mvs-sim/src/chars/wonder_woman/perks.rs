@@ -388,7 +388,7 @@ fn block_on(w: &mut World, f: FighterId, b: BuffRef, s: BuffSignal, a: &BuffSign
             instigator: None,
             origin: None,
         };
-        w.fighter_mut(f).requests.spawn_requests.push(r);
+        crate::world::spawning::request_spawn(w, f, r);
     }
     false
 }

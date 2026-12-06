@@ -102,7 +102,7 @@ fn reset_spawner_begin(w: &mut World, f: FighterId, n: NotifyRef, idx: i32) {
         instigator: None,
         origin: None,
     };
-    w.fighter_mut(f).requests.spawn_requests.push(r);
+    crate::world::spawning::request_spawn(w, f, r);
 }
 
 /// Received_NotifyEnd: the parent's (the Conditions again, then the Spawner's end), then for a BPI_C015 owner

@@ -207,7 +207,7 @@ fn construct(w: &World, p: &mut Projectile) {
         active_charging: charging,
         hit_off_at: -1.0,
         pulse_at: -1.0,
-        kb_seq: w.fighter(owner).attackers.knocked_back_count,
+        kb_seq: crate::world::spawning::owner_at_spawn(w, owner).knocked_back_count,
         ..C018Flag::default()
     });
 }

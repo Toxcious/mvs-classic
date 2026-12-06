@@ -366,7 +366,12 @@ fn make(_w: &World, _f: FighterId, _r: &SpawnRequest) -> ProjectileExt {
 pub(super) fn begin(w: &mut World, pr: ProjectileId) {
     let f = owner(w, pr);
     let fi = w.fighter(f);
-    let (id, kb, ev, jp) = (fi.id, fi.attackers.knocked_back_count, fi.evade.last_evade_time, fi.jump.last_jump_time);
+    let (id, kb, ev, jp) = (
+        fi.id,
+        crate::world::spawning::owner_at_spawn(w, f).knocked_back_count,
+        fi.evade.last_evade_time,
+        fi.jump.last_jump_time,
+    );
     // posted on the owner
     let e = Event::Sound {
         fighter: id,

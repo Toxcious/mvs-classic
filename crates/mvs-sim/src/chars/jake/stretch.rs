@@ -1150,7 +1150,7 @@ fn spawn(w: &mut World, f: FighterId, r: &SpawnRequest) -> (WorldActorState, boo
     }
     a.spline = new_spline_curve(tpl, at.x, at.y, owner_facing);
     a.jake = jake_of(w, f).is_some();
-    a.kb_seq = w.fighter(f).attackers.knocked_back_count;
+    a.kb_seq = crate::world::spawning::owner_at_spawn(w, f).knocked_back_count;
     // ReceiveBeginPlay @21400
     if a.jake {
         a.mesh_scale = w.fighter(f).scaled.mesh_scale;

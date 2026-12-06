@@ -206,6 +206,11 @@ pub struct Scratch {
     /// The point of the fighters' mesh ticks a spawn served behind them stands for (`spawning::serve_requests`);
     /// `None`: the fighters are as they stand.
     pub spawn_moment: Option<crate::combat::melee_actors::SpawnMoment>,
+    /// The owner as each spawn request of the step found it (`spawning::request_spawn`): the fighter, the request's
+    /// place in its list and the sample. Emptied at the step's start.
+    pub spawn_samples: Vec<(FighterId, usize, spawning::OwnerAt)>,
+    /// The sample of the request `serve_requests` is serving, with its fighter (`spawning::owner_at_spawn`).
+    pub serving_sample: Option<(FighterId, spawning::OwnerAt)>,
     /// `actorSeq` at the start of the owners' request pass.
     pub requests_seq: i32,
     /// No input this frame (`closed`: `matchInputOpen`).
@@ -490,6 +495,7 @@ impl World {
         w.scratch.inputs.clear();
         w.scratch.inputs.extend(inputs.iter().map(canon_input));
         w.scratch.frame_actor_seq = w.actors.actor_seq;
+        w.scratch.spawn_samples.clear();
         crate::fighter::anim::take_struck_poses(w);
         spawning::morty_lists(w);
         // While closed the fighters take no input (`tick::begin_frame`, `pawns::pawn_input`).

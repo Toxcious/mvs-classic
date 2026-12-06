@@ -255,9 +255,13 @@ pub fn serve_requests(w: &mut World, f: FighterId) {
         // (an aimer's shot comes from its activation, a literal request from no notify)
         let n = Some(r.n).filter(|n| r.aim.is_none() && n.montage != Name::NONE);
         w.scratch.spawn_moment = Some(SpawnMoment { f, moved: false, n });
+        let sample = w.scratch.spawn_samples.iter().find(|s| s.0 == f && s.1 == i - 1).map(|s| (f, s.2));
+        w.scratch.serving_sample = sample;
         serve_spawn(w, f, &r);
+        w.scratch.serving_sample = None;
     }
     w.fighter_mut(f).requests.spawn_requests.clear();
+    w.scratch.spawn_samples.retain(|s| s.0 != f);
     w.scratch.spawn_moment = Some(SpawnMoment { f, moved: false, n: None });
     serve_activates(w, f);
     serve_despawns(w, f);
@@ -274,6 +278,54 @@ pub fn serve_requests(w: &mut World, f: FighterId) {
     }
     crate::combat::holds::consume_requests(w);
     crate::fighter::match_side::aimer_tick(w, f);
+}
+
+/// What a spawned actor's BeginPlay keeps of its owner where it binds the owner's KnockedBack (DamageManager),
+/// HitStunStart / HitStunEnded (HitstunHandler) and the main mesh's OnMontageEnded: the port reads those broadcasts
+/// as counts and states the actor's step compares with these.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OwnerAt {
+    pub knocked_back_count: i32,
+    pub buff_stunned: bool,
+    pub buff_stun_age: Real,
+    pub hitstun_end_time: Real,
+    /// Tom and Jerry's count of the main mesh's OnMontageEnded (`TomAndJerryFishingState::montage_ends`; 0 for
+    /// another fighter).
+    pub fishing_montage_ends: i32,
+}
+
+impl OwnerAt {
+    /// The fighter `f` as it stands.
+    pub fn of(w: &World, f: FighterId) -> Self {
+        let fi = w.fighter(f);
+        OwnerAt {
+            knocked_back_count: fi.attackers.knocked_back_count,
+            buff_stunned: fi.buffs.buff_stunned,
+            buff_stun_age: fi.buffs.buff_stun_age,
+            hitstun_end_time: fi.hit.hitstun_end_time,
+            fishing_montage_ends: crate::chars::tom_and_jerry::state::tj_of(w, f).map_or(0, |s| s.fishing.montage_ends),
+        }
+    }
+}
+
+/// `spawnRequests.push`: a Comp_Spawner spawn of fighter `f`, served behind every fighter's tick
+/// (`serve_requests`), with the fighter as it stands now. In the build the spawn and the actor's BeginPlay run at
+/// the call (a notify's inside the owner's mesh tick, engine facts "Comp_Spawner's spawn against the fighters'
+/// meshes"), ahead of what the later fighters' ticks do to the owner in the frame (a hit, its montage stop).
+pub fn request_spawn(w: &mut World, f: FighterId, r: SpawnRequest) {
+    let at = OwnerAt::of(w, f);
+    let i = w.fighter(f).requests.spawn_requests.len();
+    w.scratch.spawn_samples.push((f, i, at));
+    w.fighter_mut(f).requests.spawn_requests.push(r);
+}
+
+/// The owner `f` as a spawned actor's BeginPlay reads it to bind its KnockedBack, hitstun and montage end: as the
+/// request being served found it ([`request_spawn`]), else as it stands (a spawn made where it is called).
+pub fn owner_at_spawn(w: &World, f: FighterId) -> OwnerAt {
+    match w.scratch.serving_sample {
+        Some((g, at)) if g == f => at,
+        _ => OwnerAt::of(w, f),
+    }
 }
 
 /// The registry entry of a spawned actor class.

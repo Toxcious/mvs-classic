@@ -805,7 +805,7 @@ fn throw_ball(w: &mut World, f: FighterId, b: BuffRef) -> bool {
         instigator: from,
         origin: None,
     };
-    w.fighter_mut(f).requests.spawn_requests.push(r);
+    crate::world::spawning::request_spawn(w, f, r);
     inst_view(w, b).get("DestroyAfterSpawn?").is_some_and(crate::registry::props::truthy)
 }
 

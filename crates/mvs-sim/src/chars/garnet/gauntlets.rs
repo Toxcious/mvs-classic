@@ -218,7 +218,7 @@ fn construct(_w: &World, p: &mut Projectile) {
 /// ReceiveBeginPlay @1064 (authority): the bind @1316, then AutoActivate @1357.
 fn begin(w: &mut World, id: ProjectileId) {
     let f = owner(w, id);
-    let kb = w.fighter(f).attackers.knocked_back_count;
+    let kb = crate::world::spawning::owner_at_spawn(w, f).knocked_back_count;
     let g = gl_w(w, id);
     g.kb_bound = Some(f);
     g.kb_at = kb;

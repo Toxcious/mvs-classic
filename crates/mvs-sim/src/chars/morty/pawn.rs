@@ -204,7 +204,7 @@ fn ship_spawner_begin(w: &mut World, f: FighterId, n: NotifyRef, _key: i32) {
         instigator: None,
         origin: None,
     };
-    w.fighter_mut(f).requests.spawn_requests.push(r);
+    crate::world::spawning::request_spawn(w, f, r);
 }
 
 /// This file's registry entries (the ten conditions, the two notifies).

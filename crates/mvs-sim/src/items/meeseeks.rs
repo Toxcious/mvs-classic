@@ -427,7 +427,7 @@ fn construct(w: &World, p: &mut Projectile) {
         running: false,
         anim: ActorAnim::new(name!("Meeseeks_SkelMesh")),
         kb_bound: true,
-        kb_at: fm.attackers.knocked_back_count,
+        kb_at: crate::world::spawning::owner_at_spawn(w, f).knocked_back_count,
         inst: fm.id,
         activate_at,
         collision_at: -1.0,

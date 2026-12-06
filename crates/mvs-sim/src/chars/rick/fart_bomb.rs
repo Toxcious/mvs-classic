@@ -269,7 +269,7 @@ fn begin(w: &mut World, id: ProjectileId) {
     let age = pr(w, id).age;
     let owner = pr(w, id).owner;
     let on = flag(crate::actors::projectile::class_p(w, pr(w, id)), "DestroyOnInstigatorHit");
-    let kb = owner.map(|f| w.fighter(f).attackers.knocked_back_count);
+    let kb = owner.map(|f| crate::world::spawning::owner_at_spawn(w, f).knocked_back_count);
     let b = bomb_mut(w, id);
     b.det_at = age + to_int32(latent_frames(0.4));
     if on && let Some(kb) = kb {

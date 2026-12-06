@@ -14,7 +14,9 @@
 // Deviation (fishing a): the owner's KnockedBack, HitStunStart and OnMontageEnded are sampled in the kind's step
 // (`attackers.knocked_back_count`; a buff stun that began since the last step, a knockback's stun coming with its
 // KnockedBack; `TomAndJerryFishingState::montage_ends`), not inside the broadcasts: the lure dies in the projectile pass
-// of the frame, not in the hit or the montage's end.
+// of the frame, not in the hit or the montage's end. BeginPlay's samples are Tom as the spawn's request found him
+// (`spawning::owner_at_spawn`), so a hit later in the frame, ahead of the request pass, is met as the build's binding
+// inside the notify meets it.
 // Unverified (fishing b): the bait bounce's JumpToSectionServer(Reel, null, AllowNonLocalPlayer false) @4868 reaches the
 // multicast @1154, which jumps only for a pawn not locally controlled or with AllowNonLocalPlayer: every pawn of an
 // offline match is locally controlled, so the jump is not made (the HitEnemy jump @3897 passes true and is made).
@@ -66,7 +68,7 @@ use crate::registry::spawner_notifies::cond_list;
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
 use crate::world::pawns::is_match_fighter;
-use crate::world::spawning::destroy_projectile;
+use crate::world::spawning::{destroy_projectile, owner_at_spawn};
 use crate::world::stage::ComponentMove;
 use mvs_data::value::Value;
 
@@ -470,10 +472,10 @@ fn begin(w: &mut World, id: ProjectileId) {
     }
     // @5436: the Capsule's Platform channel to Overlap.
     set_platform_response(pm(w, id), CollisionResponse::Overlap);
-    // @5766-6374: the bindings' samples.
-    let kb = w.fighter(f).attackers.knocked_back_count;
-    let (stunned, stun_age) = (w.fighter(f).buffs.buff_stunned, w.fighter(f).buffs.buff_stun_age);
-    let montage = tj_of(w, f).map_or(0, |s| s.fishing.montage_ends);
+    // @5766-6374: the bindings' samples, Tom as the spawn's request found him.
+    let at = owner_at_spawn(w, f);
+    let (kb, stunned, stun_age, montage) =
+        (at.knocked_back_count, at.buff_stunned, at.buff_stun_age, at.fishing_montage_ends);
     let bait = buff_of(w, f, name!("Buff_TomAndJerry_Bait_C")).is_some();
     let age = crate::real(pr(w, id).age);
     let l = lx(w, id);

@@ -279,10 +279,8 @@ fn sub() -> ItemExt {
 /// ReceiveBeginPlay @1211: the binds on the Instigator, and the attach.
 fn begin(w: &mut World, it: ItemId) -> bool {
     let s = spawner(w, it);
-    let (kb, stunned, age) = {
-        let fi = w.fighter(s);
-        (fi.attackers.knocked_back_count, fi.buffs.buff_stunned, fi.buffs.buff_stun_age)
-    };
+    let at = crate::world::spawning::owner_at_spawn(w, s);
+    let (kb, stunned, age) = (at.knocked_back_count, at.buff_stunned, at.buff_stun_age);
     let x = fb_w(w, it);
     x.kb_seq = kb;
     x.stun_was = stunned;

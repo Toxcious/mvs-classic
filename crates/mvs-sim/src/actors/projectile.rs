@@ -1193,7 +1193,7 @@ pub fn make_projectile(
         pr.can_control = truthy(p.get("CanControl"));
         pr.initial_speed = launch;
         pr.snap_tick = lf(t.travel);
-        pr.kb_seq = w.fighter(owner.expect("a tether has an owner")).attackers.knocked_back_count;
+        pr.kb_seq = crate::world::spawning::owner_at_spawn(w, owner.expect("a tether has an owner")).knocked_back_count;
     }
     pr.hit_on = truthy(p.get("HitBoxOn?"));
     pr.hit_var = pr.hit_on;

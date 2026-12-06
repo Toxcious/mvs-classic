@@ -73,7 +73,7 @@ pub fn begin_play(w: &mut World, f: FighterId) {
         instigator: None,
         origin: None,
     };
-    w.fighter_mut(f).requests.spawn_requests.push(r);
+    crate::world::spawning::request_spawn(w, f, r);
 }
 
 // ---------------------------------------------------------------- the glide
