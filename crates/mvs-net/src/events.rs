@@ -256,6 +256,17 @@ impl EventKey {
         }
         EventKey { tag: std::mem::discriminant(e), parts: p.0 }
     }
+
+    /// The fighter the key names (its `fighter` field, a spawned sound's `instigator`), if any.
+    pub fn fighter(&self) -> Option<Fid> {
+        self.parts
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .find(|[tag, _]| *tag == F::Fighter as u64)
+            .and_then(|[_, v]| u32::try_from(*v).ok())
+            .map(u32::cast_signed)
+    }
 }
 
 /// What a tick queued for the first time (`fresh`) and what was shown for that tick before but did not come again
@@ -407,6 +418,94 @@ pub fn hits_waiting(events: &[Event], remote: impl Fn(Fid) -> bool, any: bool) -
     waits.contains(&true).then_some(waits)
 }
 
+/// Events of a predicted tick that wait for its confirmation whatever the tick holds: what a guess can get wrong and
+/// nothing takes back. The match's end (`MatchOver`, `MatchEnd`) and the losers it abducts (`Abduct`: a time-up's
+/// winners come from the scores, which a guess can move); every score the HUD keeps until the next (`TeamScore`: a
+/// ring-out's point in each team style, a Free For All bonus, its leader moved by a hit's damage; `Stocks`;
+/// `MatchPoint`). The port's own: the beta's servers ruled the scores.
+pub fn confirmed_only(e: &Event) -> bool {
+    matches!(
+        e,
+        Event::MatchOver { .. }
+            | Event::MatchEnd { .. }
+            | Event::Abduct { .. }
+            | Event::TeamScore { .. }
+            | Event::Stocks { .. }
+            | Event::MatchPoint { .. }
+    )
+}
+
+/// Which of a predicted tick's events wait for its confirmation as a ring-out's (by index; `None`: no ring-out in the
+/// tick, or `any` false: no fighter's input is a guess). Every way a fighter leaves the match by the blast box runs
+/// `blast.rs` `ring_out` (a hit, a stage hazard, a self-destruct, any team style, the stock rule, a mode's round end)
+/// and posts `Ko` and a player's `KoVfx`, or a minion's `BlastBoxSound`. A tick with one holds those, its camera
+/// shake, its pop texts (the Free For All's ring-out, assist and spree points), its plain sounds of any fighter (the
+/// reactions to the ring-out: an ally's rage, a perk's refresh, a stage's own) and every event of a loser that nothing
+/// takes back ([`undo`]: its death voice, its `mix_stop_all_character_sfx`, its sound stops); the scores wait in any
+/// tick ([`confirmed_only`]). A guess the ruled run turns into a recovery would otherwise have shown the blast and
+/// given the point to a fighter that comes back. Switches that `undo` takes back are left to it, and so are a keyed
+/// sound and another fighter's ends (holding a start, or an end ahead of a new start of the same thing, would let the
+/// tick that does not wait come first). They play the frame the tick is confirmed, a round trip late at the most, and
+/// never when the ruled run has no ring-out there. The port's own: the beta's servers ruled the ring-outs.
+pub fn ring_out_waiting(events: &[Event], any: bool) -> Option<Vec<bool>> {
+    if !any {
+        return None;
+    }
+    let losers: Vec<Fid> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Ko { fighter } | Event::KoVfx { fighter, .. } | Event::BlastBoxSound { fighter, .. } => {
+                Some(*fighter)
+            }
+            _ => None,
+        })
+        .collect();
+    if losers.is_empty() {
+        return None;
+    }
+    let waits = events
+        .iter()
+        .map(|e| match e {
+            Event::Ko { .. }
+            | Event::KoVfx { .. }
+            | Event::BlastBoxSound { .. }
+            | Event::CameraShake { .. }
+            | Event::PopText { .. }
+            | Event::Sound { key: None, .. }
+            | Event::SpawnedSound { .. } => true,
+            _ => undo(e).is_none() && EventKey::of(e).fighter().is_some_and(|f| losers.contains(&f)),
+        })
+        .collect();
+    Some(waits)
+}
+
+/// A frame's events to show, in the order they go out: the take-backs ([`undo`]) of every tick it showed again, then
+/// every tick's fresh events. A frame that goes back can move a switch to an earlier tick: the new tick's start comes
+/// in the frame ahead of the old tick's take-back, and a take-back handed out after it (a keyed sound's stop naming
+/// the key the new start uses) would end what just started. Taking the old line back whole before the new one is shown
+/// keeps every kind of switch right (an end moved earlier is not undone into a begin after it either), where dropping
+/// an undo whose key a fresh event of the frame names would have to know each kind's key.
+#[derive(Debug, Default)]
+pub struct Shown {
+    undos: Vec<Event>,
+    fresh: Vec<Event>,
+}
+
+impl Shown {
+    /// A tick's `take`, added to the frame's.
+    pub fn add(&mut self, taken: Taken) {
+        self.undos.extend(taken.gone.iter().filter_map(undo));
+        self.fresh.extend(taken.fresh);
+    }
+
+    /// The frame's events in their order.
+    pub fn into_events(self) -> Vec<Event> {
+        let mut out = self.undos;
+        out.extend(self.fresh);
+        out
+    }
+}
+
 /// `undo`: the event that takes back one that was shown from a wrong prediction, where one exists: what was switched
 /// on goes off and the other way round. Single shots (a sound, a burst of particles) are left to play out.
 pub fn undo(e: &Event) -> Option<Event> {
@@ -528,10 +627,14 @@ mod tests {
     }
 
     /// A tick shown as the session shows it: on a predicted tick (`fin` false) the hit one-shots of slot 1 (the remote
-    /// player; 0 is this peer's, 2 a bot) wait.
+    /// player; 0 is this peer's, 2 a bot), a ring-out's events and the `confirmed_only` ones wait.
     fn show(log: &mut EventLog, tick: u32, events: &[Event], fin: bool) -> Vec<Event> {
         let waits = if fin { None } else { hits_waiting(events, |f| f == 1, true) };
-        let taken = log.take(tick, events, |i| waits.as_ref().is_some_and(|w| w[i]));
+        let rings = if fin { None } else { ring_out_waiting(events, true) };
+        let only = |i: usize| !fin && confirmed_only(&events[i]);
+        let taken = log.take(tick, events, |i| {
+            only(i) || waits.as_ref().is_some_and(|w| w[i]) || rings.as_ref().is_some_and(|r| r[i])
+        });
         let mut out: Vec<Event> = taken.gone.iter().filter_map(undo).collect();
         out.extend(taken.fresh);
         out
@@ -644,6 +747,92 @@ mod tests {
         assert_eq!(show(&mut log, 10, &both, false), vec![]);
         let out = show(&mut log, 10, &both, true);
         assert_eq!(out, hit_of(1, 0));
+    }
+
+    /// Fighter `loser`'s ring-out by fighter `by` as blast.rs and flow.rs post it in one tick (a Free For All's).
+    fn ring_out_of(loser: Fid, by: Fid) -> Vec<Event> {
+        let p = [0.0, 0.0];
+        vec![
+            Event::KoVfx { fighter: loser, asset: Name(20), hold: 1.0, p, tl: p, tr: p, bl: p, center: p },
+            sound(loser, 21),
+            sound(loser, 22),
+            Event::SoundStop { fighter: loser, key: key(23), fade: None, ev: None, curve: None, cut: false },
+            Event::PopText { fighter: by, kind: PopKind::FfaRingout, stacks: 1.0, gain: None, params: None },
+            Event::TeamScore { team: by, score: 1.0, is_leader: true, tied: false },
+            Event::Stocks { fighter: loser, stocks: 2 },
+            Event::MatchPoint { team: by },
+            Event::Ko { fighter: loser },
+            Event::CameraShake { cls: Name(24) },
+        ]
+    }
+
+    fn key(n: i32) -> SoundKey {
+        SoundKey { tag: Name(30), n }
+    }
+
+    #[test]
+    fn a_ring_out_the_ruled_run_takes_back_shows_none_of_its_events() {
+        let mut log = EventLog::new();
+        // this peer's (0) walk, the remote's (1) ring-out on a guess, and a switch of the loser's
+        let start = Event::SoundStart { fighter: 1, ev: Name(25), key: key(26) };
+        let mut guess = vec![sound(0, 2), start.clone()];
+        guess.extend(ring_out_of(1, 0));
+        // (the tick's plain sounds wait with it, this peer's walk too; the loser's switch is left to `undo`)
+        assert_eq!(show(&mut log, 20, &guess, false), vec![start.clone()]);
+        assert_eq!(show(&mut log, 20, &guess, false), vec![]);
+        // ruled: the remote jumped back
+        let ruled = vec![sound(0, 2), sound(1, 27)];
+        let out = show(&mut log, 20, &ruled, true);
+        assert_eq!(out, vec![undo(&start).expect("a stop"), sound(0, 2), sound(1, 27)]);
+    }
+
+    #[test]
+    fn a_confirmed_ring_out_shows_each_of_its_events_once() {
+        let mut log = EventLog::new();
+        let mut guess = vec![sound(0, 2)];
+        guess.extend(ring_out_of(1, 0));
+        assert_eq!(show(&mut log, 20, &guess, false), vec![]);
+        assert_eq!(show(&mut log, 20, &guess, true), guess);
+        // run again from a snapshot behind it: shown already
+        assert_eq!(show(&mut log, 20, &guess, true), vec![]);
+        // a minion's ring-out waits alike, but for a keyed start; a match with no guessed fighter waits for none
+        let start = Event::SoundStart { fighter: 0, ev: Name(25), key: key(26) };
+        let minion = vec![Event::BlastBoxSound { fighter: 5, p: [0.0, 0.0] }, sound(5, 28), start];
+        assert_eq!(ring_out_waiting(&minion, true), Some(vec![true, true, false]));
+        assert_eq!(ring_out_waiting(&guess, false), None);
+        assert_eq!(ring_out_waiting(&[sound(1, 21)], true), None);
+    }
+
+    #[test]
+    fn a_score_and_an_abduction_wait_in_any_tick() {
+        let mut log = EventLog::new();
+        // a Free For All leader moved by a hit's damage, a time-up's losers
+        let tick =
+            vec![Event::TeamScore { team: 2, score: 1.0, is_leader: true, tied: true }, Event::Abduct { fighter: 1 }];
+        assert_eq!(show(&mut log, 30, &tick, false), vec![]);
+        assert_eq!(show(&mut log, 30, &tick, true), tick);
+    }
+
+    #[test]
+    fn a_keyed_sound_a_rollback_moves_earlier_keeps_playing() {
+        let start = Event::SoundStart { fighter: 0, ev: Name(40), key: key(41) };
+        let mut log = EventLog::new();
+        let mut frame = Shown::default();
+        frame.add(log.take(10, std::slice::from_ref(&start), |_| false));
+        assert_eq!(frame.into_events(), vec![start.clone()]);
+        // the frame that goes back starts it at tick 9 instead: tick 10's start is taken back before the new one
+        let mut frame = Shown::default();
+        frame.add(log.take(9, std::slice::from_ref(&start), |_| false));
+        frame.add(log.take(10, &[], |_| false));
+        let out = frame.into_events();
+        assert_eq!(out, vec![undo(&start).expect("a stop"), start]);
+        // an end moved earlier likewise: the old end's take-back (a begin) never comes after the new end
+        let trail = |on| Event::SmokeTrail { fighter: 0, on };
+        log.take(20, &[trail(false)], |_| false);
+        let mut frame = Shown::default();
+        frame.add(log.take(18, &[trail(false)], |_| false));
+        frame.add(log.take(20, &[], |_| false));
+        assert_eq!(frame.into_events(), vec![trail(true), trail(false)]);
     }
 
     #[test]

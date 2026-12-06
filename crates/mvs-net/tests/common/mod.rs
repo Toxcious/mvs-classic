@@ -188,6 +188,9 @@ struct Peer {
     /// When it stopped as the match ended (a gone slot).
     ended: Option<f64>,
     intro: BTreeMap<(bool, i32), u32>,
+    /// A ring-out's events (`ring_out_kind`) by kind and fighter (or team): shown, and in its confirmed run's ticks.
+    ring_shown: BTreeMap<(&'static str, i32), u32>,
+    ring_ruled: Rc<RefCell<BTreeMap<(&'static str, i32), u32>>>,
     /// Per frame: the wall time of its advance (ms), the ticks it confirmed and the World steps it ran.
     frames: Vec<(f64, u32, u64)>,
 }
@@ -262,6 +265,13 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
             let mut s = Session::new(&w, cfg, ms(now)).expect("a session");
             let got = Rc::new(RefCell::new(BTreeMap::new()));
             let g = got.clone();
+            let ring_ruled = Rc::new(RefCell::new(BTreeMap::new()));
+            let r = ring_ruled.clone();
+            s.on_confirmed_events(Box::new(move |_, events| {
+                for k in events.iter().filter_map(ring_out_kind) {
+                    *r.borrow_mut().entry(k).or_default() += 1;
+                }
+            }));
             s.on_checksum(Box::new(move |t, v, _| {
                 g.borrow_mut().insert(t, v);
             }));
@@ -294,6 +304,8 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
                 keep,
                 ended: None,
                 intro: BTreeMap::new(),
+                ring_shown: BTreeMap::new(),
+                ring_ruled,
                 frames: Vec::new(),
             }
         })
@@ -513,6 +525,9 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
                         Event::IntroReveal { fighter } => *p.intro.entry((true, *fighter)).or_default() += 1,
                         _ => {}
                     }
+                    if let Some(k) = ring_out_kind(e) {
+                        *p.ring_shown.entry(k).or_default() += 1;
+                    }
                 }
                 // (a jump to the clock: the frame owes no more ticks, the loop's accumulator starts again)
                 if res.caught {
@@ -639,6 +654,19 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
             }
         }
     }
+    // a ring-out's events, each shown once its tick is confirmed and never one of a guess the ruled run took back
+    // (`events::ring_out_waiting`): what each peer showed is what its confirmed ticks have
+    let mut ring_outs = Vec::new();
+    for (i, p) in peers.iter().enumerate() {
+        let ruled = p.ring_ruled.borrow();
+        if p.ring_shown != *ruled {
+            fail(
+                &mut bad,
+                format!("peer {i} showed the ring-out events {:?}, its confirmed run has {ruled:?}", p.ring_shown),
+            );
+        }
+        ring_outs.push(ruled.iter().filter(|(k, _)| k.0 == "ko").map(|(_, n)| n).sum::<u32>());
+    }
     // the intro's events, once per fighter on every peer (a wait or a jump over tick 150 included)
     for (i, p) in peers.iter().enumerate() {
         if p.stopped && p.s.confirmed() < 200 {
@@ -659,7 +687,7 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
         let hi = (to.min(tickf).min(f64::from(end_of(slot)))) as usize;
         (lo..hi).filter(|&t| ruled[slot].get(t) == Some(&Some(None))).count()
     };
-    let mut notes: Vec<String> = vec![bytes_note];
+    let mut notes: Vec<String> = vec![bytes_note, format!("ring-outs confirmed {ring_outs:?}")];
     if let Some(from) = net.whole {
         let subs: Vec<usize> = humans.iter().map(|&h| count(h, from, tickf)).collect();
         if subs.iter().any(|&n| n > 0) {
@@ -874,6 +902,20 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
         notes.join("; ")
     );
     Some(if bad.is_empty() { Ok(summary) } else { Err(bad) })
+}
+
+/// A ring-out's or a score's event a guess must not show before its tick is confirmed (`mvs_net::events`
+/// `ring_out_waiting`, `confirmed_only`): its kind and its fighter (a score's team).
+fn ring_out_kind(e: &Event) -> Option<(&'static str, i32)> {
+    match e {
+        Event::Ko { fighter }
+        | Event::KoVfx { fighter, .. }
+        | Event::BlastBoxSound { fighter, .. }
+        | Event::Stocks { fighter, .. }
+        | Event::Abduct { fighter } => Some((e.type_name(), *fighter)),
+        Event::TeamScore { team, .. } | Event::MatchPoint { team } => Some((e.type_name(), *team)),
+        _ => None,
+    }
 }
 
 /// Wall times' mean / p99 / max, in ms.
