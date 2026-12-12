@@ -3,6 +3,16 @@
 FreeType built from source for the UI's text: the build's font cache links FreeType 2.10, and its TrueType hinter
 and smooth rasteriser decide the glyphs' pixels, so the port uses the same library rather than another rasteriser.
 
+`mvs-ui` is its one user: `text.rs` for the game's faces (the store's `font` kind) and the system's colour emoji
+face (`text/emoji.rs`), and `launcher/fonts.rs` for the launcher's bundled fonts. `src/lib.rs` is the whole Rust
+side: `Library` opens faces from memory and answers sizes, advances, kerning and glyph bitmaps. Building it needs a
+C compiler (on Windows the C++ build tools; `cargo dev doctor` checks).
+
+To call a FreeType function the crate does not use yet, add a flat function to `shim/mvs_ft.c`, declare it in the
+`extern "C"` block of `src/lib.rs` and wrap it in a method of `Library`; no FreeType struct is mirrored in Rust. A
+source file of FreeType not yet compiled goes in `build.rs`'s list, and its folder under `freetype/src` is copied
+in from the same release.
+
 ## The vendored source
 
 `freetype/` is FreeType 2.10.0, unmodified, from the FreeType project's release

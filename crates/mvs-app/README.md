@@ -1,0 +1,151 @@
+# mvs-app
+
+The game's program: the two binaries a player runs, `mvs` (the game) and `mvs-launcher` (setup, the import, Home
+with its Play, the updater), and the library they share. It owns the window, the input devices, the frame loop and
+which screen runs: the title, the menus, a match's load, the match, the results. Everything else is called from
+here: the sim (`mvs-sim`) steps the World, `mvs-view` and `mvs-render` draw it, `mvs-ui` draws the menus, HUD and
+launcher screens, `mvs-audio` plays the sound, `mvs-net` runs online play, `mvs-import` builds the store (in a
+child process). Nothing depends on this crate.
+
+The source is one flat folder of modules plus a few subfolders. The map below groups them by job.
+
+## Where to start reading
+1. `src/bin/mvs.rs`: the game's `main`, its flags (`parse`, `USAGE`) and `run`, which picks the first screen.
+2. `src/app.rs`: `Shell` (what every screen shares: window, GPU, store, renderer, sound, UI, settings), `Go` (where
+   to go next), `State` (the screen running), `App::run` (the frame loop), `MatchStart` and `MatchKind`.
+3. `src/menus.rs`: `MenuHost`, the title and menu screens; `MenuHost::go_of` turns a menu's exit into a `Go`.
+4. `src/loading.rs` and `src/prepare.rs`: the loading screen, and the match's load built on the loader's threads.
+5. `src/run.rs`: `MatchLoop`, the match: `new`, `frame`, `tick` / `step`, `draw`, `over`.
+6. `src/results.rs`: `ResultsHost`, the results over the podium.
+7. `src/apply.rs`: `Shell::apply_settings`, which turns a settings change into its effect each frame.
+8. `src/platform.rs` (Windows) or `src/platform_sdl.rs` (Linux): the window and its message pump.
+9. `src/launcher.rs` and `src/launcher/host.rs`: the launcher program.
+
+## How it flows
+From `mvs --play --store <dir>` to a running match:
+1. `main` (`src/bin/mvs.rs`) handles the one-shot jobs first (`--import-worker`, `--map-pictures`, `--update-now`,
+   `--finish-update`, `--version`, `--compat-id`, `--self-test`, `--net-test`), then `parse` makes `Args`.
+2. `run` builds the `Shell` (`Shell::new`: window, GPU, `Shell::open_store`), starts online play for a player's run
+   (`online::glue::start`) and picks the first `Go`: `Go::Title` with `--play`, else the command line's match as
+   `Go::Match(MatchStart)`.
+3. `App::new` opens that screen (`enter`), and `App::run` loops: pump the window, `State::frame`, the sound,
+   `Shell::apply_settings`, then switch screens when the frame answered anything but `Go::Stay`.
+4. In the menus, `MenuHost::frame` runs the `mvs-ui` screens. A screen that starts a match exits with
+   `MenuExit::Match` or `MenuExit::OpenLevel { level, .. }`; `MenuHost::go_of` (with `start_of`) makes the
+   `MatchStart` and its `MatchKind`, and answers `Go::Load`.
+5. `Loading::new` starts `prepare::PrepareJob` on the loader (`mvs-load`); `Loading::frame` draws the loading screen
+   until it is ready, then answers `Go::Match`.
+6. `MatchLoop::new` installs what was prepared. Each `MatchLoop::frame` runs the 60 Hz ticks due (`tick`: `step`
+   reads the devices or a replay's inputs, the bots think, the World steps; `present_tick` places views, effects,
+   HUD and camera), the mode's own frame (Lab, tutorial, Waves, Gauntlet, pause), then `draw`.
+7. At the match's end `over` returns a `MatchEnd`; `go_of` (in `app.rs`) turns it into the next `Go`: the results,
+   the menus, the custom lobby or a Lab restart.
+
+The launcher: `src/bin/mvs-launcher.rs` `main` -> `launcher::host::run` -> the screens' logic in `launcher.rs` ->
+`import::Worker` runs each import job as a child `mvs-launcher --import-worker <op>` -> Play is
+`launcher::game::Game::start`, which runs the game with `--play --store <store>`.
+
+## The modules by job
+All under `src/`.
+- **Window and platform**: `platform.rs` / `platform_sdl.rs` (the window), `platform_common.rs` (window sizes),
+  `console.rs` (output to the terminal that started the program), `rumble.rs`.
+- **Input**: `input.rs` (each player's device read into the sim's `InputState`), and `input/`: `keys`, `keyboards`,
+  `stick`, `pad` / `pad_sdl`, `sony`.
+- **The app's states**: `app.rs`, `menus.rs`, `loading.rs`, `prepare.rs`, `results.rs`; beside them `apply.rs`
+  (settings), `perf.rs` and `fps.rs` (readouts).
+- **The match loop**: `run.rs`, with `pause.rs`, `spectator.rs`, `shapes.rs` (hit shapes drawn), `weather.rs`,
+  `rave_tier.rs`, and the match's sound in `audio.rs` and `audio/`.
+- **Modes on a match**: the Lab (`lab_host.rs`, `match_lab.rs`, `lab_setup.rs`, `lab_tools.rs`, `lab_backdrop.rs`),
+  `tutorial.rs`, `waves.rs`, `gauntlet.rs`, `wheel.rs` (Chaos Wheel), `highlight.rs` and `highlight/` (the KO cam
+  and the play of the match).
+- **The menus' flow**: `menus.rs`, `menu_audio.rs`, `pre_match_voice.rs`, `backdrop.rs` (the stage select's live
+  stage), `map_pictures.rs`. The screens themselves are `mvs-ui`'s.
+- **Online glue**: `online.rs` and `online/`: `glue` (the online parts made and fed), `hub` (`OnlineHub`: what the
+  menus see and ask), `client`, `port`, `net_match`, `queue`, `queue_end`, `pre_match`, `gate`, `link` (join
+  links), `profile`, `recent`, `tables`, `dev` (`--relay` runs), `fake_queue`, `fake_lobbies`; and `match_chat.rs`.
+- **Replays**: `replay.rs` and `replay/`: `record`, `file` (the `.mvsreplay` format), `play`, `list`, `controls`.
+- **Launcher, import worker, updater**: `launcher.rs` and `launcher/` (`host`, `game`, `online`, `mods`, `notes`,
+  `link`, `net_test`, `setup_os`); `import/` (the import as a child process); `update/`.
+- **Checks and dev runs**: `script.rs` (`--input-script`), `tape.rs`, `selftest.rs` (`--self-test`),
+  `self_check.rs` (the start-up hash check before online play), `load_bench.rs`, `match_sweep.rs`, `swim_test.rs`.
+
+## Windows and Linux
+Each platform-specific part is a pair of files with the same public items and signatures, one picked at build time:
+- `platform.rs` (Win32) and `platform_sdl.rs` (SDL3), both seen as `platform` (`lib.rs`, `#[path]`);
+- `input/pad.rs` (XInput, Sony pads over HID by `sony.rs`) and `input/pad_sdl.rs`, both `input::pad` (`input.rs`);
+- in `mvs-audio`, `out/wasapi.rs` and `out/sdl.rs`.
+
+`console.rs`, `launcher/setup_os.rs` and `update/http.rs` keep both platforms in one file under `#[cfg(windows)]`.
+A change to one side of a pair is made to the other too. Check the Linux side from Windows with
+`tools/linux-build.sh cargo clippy --profile trace -p mvs-app` (podman or docker; `docs/development.md` "Build on
+Linux").
+
+## The data folder
+`mvs_settings::data_dir`: `--data <dir>` when given; else, for a program built in the workspace's `target/`, the
+repo's `.dev/` (ignored by git); else `data/` at the top of the release folder. It holds `settings.json`, `stats.mvs`,
+`crash.log` (panics, a lost graphics device and a run that ends on an error), `replays/`, `desyncs/`, `mods/` and
+`mods.json`, `patch-notes.json` and the EOS cache. The game prints its other messages to stderr as `mvs: ...`, which
+only a terminal start shows (`console.rs`).
+
+## How to add a command-line flag
+1. In `src/bin/mvs.rs`: a field in `Args` (or in `ShellOptions`, `RunOptions` or `MatchOptions` when that part reads
+   it), its default in `parse`'s `Args { .. }`, and a `match` arm in `parse`'s loop.
+2. A flag for test or scripted runs goes in `TEST_FLAGS` too: such a run is muted and its window opens in the
+   background unless `--sound` / `--foreground` is given.
+3. A flag that needs or excludes another: a check after the loop, with the others there.
+4. Hand it on in `run` (as `shell.weather = a.weather`) or where its options struct is read.
+5. Add it to `USAGE` and to the file's header comment: two lists, written by hand.
+6. Check: `cargo dev run --help`, then a run with the flag. `mvs-launcher` passes arguments it does not know on to
+   the game, so `cargo dev play --play --your-flag` works too.
+
+## How to add an app state or a match kind
+A new screen (a state):
+1. A host type with `new(shell: &mut Shell, ..) -> Result<Self>` and `frame(&mut self, shell, &Frame) -> Result<Go>`
+   (`Loading` in `loading.rs` is the shortest example).
+2. In `app.rs`: a `Go` variant, a `State` variant, their arms in `State::frame`, `State::leave` and `enter`.
+3. Answer the new `Go` from the screen that leads to it.
+
+A new kind of match:
+1. A `MatchKind` variant in `app.rs` (what the match keeps for its end).
+2. Where it starts: a menu's exit in `MenuHost::go_of` / `start_of` (`menus.rs`), or the command line in `run`.
+3. `MatchLoop::over` (`run.rs`) matches every kind: say where its end goes (a `MatchEnd`).
+4. The other places test kinds with `matches!` and do not fail to compile: search `MatchKind::` (`run.rs`,
+   `weather.rs` `pick_of`, `replay/record.rs` `kind_of`, `pause.rs`, `wheel.rs`, `menus.rs`, `prepare.rs`) and
+   decide each.
+5. A mode with its own frame adds it to `MatchLoop::frame` beside `waves_frame` and `gauntlet_frame`.
+
+## How to add a setting end to end
+`Settings.graphics.decorations` (the Christmas decorations switch) is the model.
+1. `mvs-settings` `src/lib.rs`: the field with its doc comment in its section's struct, its default in that struct's
+   `Default`, and a `take(...)` line in `Settings::from_value`.
+2. The control: for the port's own switches, `mvs-ui` `menu/widgets/preferences_classic.rs` (an `OwnRow` variant, its
+   `OWN_ROWS` entry, its arm in `own_field`); the label and tooltip in `mvs-ui` `menu/custom_text.rs`.
+3. The effect: `Shell::apply_settings` in `src/apply.rs` diffs the settings once a frame and gives each target its
+   new value; the save follows by itself.
+4. Check: change it in the game's Settings, see the effect, restart and see it kept (`settings.json` in `.dev/`).
+
+## How to run a match and take a picture
+```
+cargo dev run --bots 1 --fighters <key>[,<key>] --stage <stage key> --shot 300 --out .shots
+```
+A run without `--play` plays one match on the dev store (two Shaggys on `trainingroomsmall` unless told) and ends
+after its last shot: `.shots/shot-300.png`, the frame at tick 300 (5 s). `--out` must name an existing folder.
+`--seed <n>` changes the World's seed, `--size 1920x1080` the window, `--shot-results <s>` takes the results screen,
+`--replay <match>` plays a recorded trace match. `cargo dev run --help` lists all.
+
+## Traps
+- A setting with no `take(...)` line in `from_value` is never kept: every save reads the settings back through it.
+- `src/audio/posted.rs` is generated. A new sound event posted by a string literal fails the `posted` test; rewrite
+  the file with `MVS_WRITE_POSTED=1` set while running `cargo test --profile trace -p mvs-app --test posted`.
+- Comments that name a `.ts` file, "the oracle" or "the TS" refer to an earlier TypeScript version of the game that
+  this code was checked against; it is not in the repo. `script.rs` and `tape.rs` read files in its format.
+- Dev-only environment variables: `MVS_TRACES` (where `--replay` finds a trace), `MVS_GAUNTLET_FROM=wave,level,gold`
+  and `MVS_GAUNTLET_DRAFT` (`gauntlet.rs`, `run.rs`), `MVS_DEV_SESSION_ON` and `MVS_EOS_FRESH_DEVICE`
+  (`online/glue.rs`), `MVS_EOS_DLL` and `MVS_EOS_CREDENTIALS` (Epic's SDK and credentials when not beside the exe).
+
+## Check your change
+- `cargo dev check -p mvs-app`, then `cargo dev check -p mvs-app --tests`. Tests that need a store or a GPU print a
+  note and pass when there is none.
+- A change that reaches the sim's inputs or the match's set-up: `cargo dev trace`.
+- A change you can see: a picture as above, or `cargo dev play`.
+- A platform file: the Linux check above.

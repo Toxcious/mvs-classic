@@ -69,8 +69,9 @@ cargo dev import
 ```
 
 A player's launcher does this once; a developer builds the dev store in `content/.store`. The first import reads
-the whole beta and takes a while; a later run rebuilds only the kinds whose code changed (`--kind <id>` builds one,
-`--force` all). The tools and tests find the dev store by themselves.
+the whole beta and takes a while; a later run rebuilds only the kinds whose version number changed (`--kind <id>`
+builds one, `--force` all). Editing a kind's code does not by itself rebuild it: bump its version, as
+`crates/mvs-import/README.md` shows. The tools and tests find the dev store by themselves.
 
 `cargo dev store` lists what the store holds, `cargo dev store ls <kind>` a kind's entries, and
 `cargo dev store cat <kind> <path>` prints one.
@@ -115,9 +116,10 @@ After it:
 cargo dev trace
 ```
 
-Each match is stepped again with the recorded inputs and compared field by field, every tick. A change not meant
-to change how a match plays leaves every match `same`. A match that differs names the tick, the field and both
-values, and prints the command that shows the recorded frame.
+Each match is stepped again with the recorded inputs and compared field by field, every tick, over the fields the
+trace records (`crates/mvs-sim-trace/README.md` says how a new field gets recorded). A change not meant to change
+how a match plays leaves every match `same`. A match that differs names the tick, the field and both values, and
+prints the command that shows the recorded frame.
 
 - `cargo dev trace` runs a kept set of matches; `--all` runs every one, `--match <name>` one.
 - `cargo dev trace --help` lists the other modes.
@@ -236,7 +238,7 @@ when the code changes, and the Linux check on GitHub fails until they are.
 
   ```
   $env:MVS_WRITE_DXBC = 'C:\temp\dxbc-render'
-  cargo test -p mvs-render the_committed_dxbc_is_what_d3dcompile_makes
+  cargo test --profile trace -p mvs-render the_committed_dxbc_is_what_d3dcompile_makes
   Remove-Item Env:MVS_WRITE_DXBC
   ```
 

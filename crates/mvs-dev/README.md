@@ -1,0 +1,26 @@
+# mvs-dev
+
+`cargo dev`, the developer's one command. The alias in `.cargo/config.toml` runs this crate's binary in the `trace`
+profile. Each command runs the cargo command a developer would otherwise type, with the profile, package and
+folders it needs, and prints that command first. `cargo dev` alone lists the commands; `docs/development.md` is the
+guide that uses them.
+
+## Where to start reading
+- `src/main.rs`: `USAGE` (the list `cargo dev` prints), `dispatch` (one arm per command) and a small function per
+  command (`setup`, `import`, `play`, `check`, `trace`, `baseline`). `cargo` runs and prints a command;
+  `with_args` puts the developer's arguments after `--`.
+- `src/doctor.rs`: `cargo dev doctor`, one line per thing the machine needs and the next command to run.
+
+## How to add a command
+1. A function in `src/main.rs` that builds the cargo arguments and calls `cargo(...)`.
+2. Its arm in `dispatch` and its lines in `USAGE`, in the right group.
+3. Where the guide tells developers to type the plain cargo command, point it at the new one.
+
+## Traps
+- The repo's root is fixed when the tool is built (`root`, from `CARGO_MANIFEST_DIR`): commands run there whatever
+  the current folder is.
+- The baseline folder is `MVS_RUST_TRACES`, else `.scratch/baseline` of the main worktree (`baseline_dir`), so all
+  worktrees of a clone share one baseline.
+- Keep this crate small and its dependencies few: every `cargo dev` call compiles it first.
+
+Check: `cargo dev check -p mvs-dev`, then run the command you changed.
