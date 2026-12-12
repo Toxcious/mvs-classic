@@ -742,10 +742,10 @@ fn the_map_tile_opens_the_stage_select_screen_and_its_pick_goes_to_the_config() 
     s.remove(&mut e.run(&mut lab));
 }
 
-/// The CHAOS WHEEL button under EXPERIMENTAL opens the wheel's page.
+/// EXPERIMENTAL opens the page with the Chaos Wheel's rows on it.
 #[test]
 fn the_labs_chaos_wheel_button_opens_the_wheels_page() {
-    use mvs_ui::menu::screens::lab::LAB_WHEEL_MODAL;
+    use mvs_ui::menu::screens::lab::LAB_EXPERIMENTAL_MODAL;
     use mvs_ui::menu::widgets::controls::buttons::ButtonSecondary;
     use mvs_ui::menu::widgets::controls::interactor::{set_focused, submit};
 
@@ -764,7 +764,7 @@ fn the_labs_chaos_wheel_button_opens_the_wheels_page() {
     }
     let b = s.with_cx(&mut e.run(&mut lab), |cx| {
         let lp = cx.view.tree().find_in(menu, "UI_LAB_Panel");
-        let b = cx.view.tree().find_in(lp, "Btn_ChaosWheel");
+        let b = cx.view.tree().find_in(lp, "Btn_Experimental");
         ButtonSecondary::interactor(cx, b)
     });
     tick(&mut s, &mut e, &mut lab, 3.0);
@@ -774,7 +774,9 @@ fn the_labs_chaos_wheel_button_opens_the_wheels_page() {
         submit(cx, b, 0);
     });
     tick(&mut s, &mut e, &mut lab, 4.0);
-    assert!(s.view.manager.get_modal(LAB_WHEEL_MODAL).is_some(), "the wheel's page is up");
+    let m = s.view.manager.get_modal(LAB_EXPERIMENTAL_MODAL).expect("the page is up");
+    assert_ne!(s.view.tree().find_in(m, "Option_Wheel"), m, "the Chaos Wheel's row is on it");
+    assert_ne!(s.view.tree().find_in(m, "Header_ChaosWheel"), m, "under its header");
     s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));
     s.remove(&mut e.run(&mut lab));
 }

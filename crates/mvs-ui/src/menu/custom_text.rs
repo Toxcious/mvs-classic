@@ -46,8 +46,10 @@ pub const KO_CAM: &str = "KO Cam";
 pub const PLAY_OF_THE_MATCH: &str = "Play of the Match";
 pub const PARRY: &str = "Parry";
 pub const CHAOS_WHEEL: &str = "Chaos Wheel";
-/// The button of the Chaos Wheel's page (a custom lobby's, the Lab's), and the page's rows.
-pub const WHEEL_BUTTON: &str = "CHAOS WHEEL";
+/// The Experimental page's sections (custom_settings `Section`; Mutators is `MUTATOR`).
+pub const SECTION_DEFENSE: &str = "Defense";
+pub const SECTION_MATCH: &str = "Match";
+/// The Chaos Wheel page's rows.
 pub const WHEEL_TIME: &str = "Time per Change";
 pub const WHEEL_WARNING: &str = "Warning";
 pub const WHEEL_EVENTS: &str = "Chaos Events";

@@ -6,11 +6,11 @@ EXPERIMENTAL button (in the place of the beta's Reset To Defaults) opens them. E
 (online the host core keeps it). A lobby kept across its matches keeps its options. The page's rows are
 `experimental_page` in `mvs-ui` `menu/widgets/custom_settings.rs`; their words are in `menu/custom_text.rs`.
 
-The page's rows: Parry, Mutators, Stock Mode, KO Cam, Play of the Match. The Lab has the same page with the
-Parry and Mutators rows alone: its EXPERIMENTAL button under Move List in the pause menu
-(`lab_experimental_page`, `mvs-ui` `menu/screens/lab.rs`), with a CHAOS WHEEL button under it for the wheel's
-page, as a custom lobby has. The Lab's config holds them (`LabConfig::parry`, `mutators`, `wheel`); a change
-restarts the match at the unpause, as another roster does.
+The page is one list that scrolls, its rows under the headers of their groups: Defense (Parry), Match (Stock
+Mode, KO Cam, Play of the Match), Mutators (the checklist) and Chaos Wheel (its rows; all but its On / Off are
+hidden while it is off). The Lab has the same page without Match: its EXPERIMENTAL button under Move List in the
+pause menu (`lab_experimental_page`, `mvs-ui` `menu/screens/lab.rs`). The Lab's config holds them
+(`LabConfig::parry`, `mutators`, `wheel`); a change restarts the match at the unpause, as another roster does.
 
 None of them changes a fighter's moves or feel (`AGENTS.md` "What the game is").
 
@@ -166,11 +166,10 @@ builds the rule itself, as it builds a queue match's tables).
 - A cooldown multiplier's end (Ability Frenzy, Big Head) multiplies each cooldown's length by new / old, as the
   build's buffs end: some lengths come back one float step off (14 seconds as 14.000001).
 - The rule's saved state is by player slot: a mode with more pawns than players (Waves) does not take it.
-- Settings: the lobby's CHAOS WHEEL button (beside EXPERIMENTAL) opens the wheel's page
-  (`custom_settings::wheel_page`): Chaos Wheel Off / On; Time per Change 10, 15, 20, 30, 45 or 60 seconds;
+- Settings: the Chaos Wheel group of the Experimental page (`custom_settings::wheel_rows`): Chaos Wheel Off / On; Time per Change 10, 15, 20, 30, 45 or 60 seconds;
   Warning 3 or 5 seconds; Chaos Events Off / Rare / Normal / Often; Two at Once; and
   Pool, a checklist of every mutator with its tier and three quick picks (All, Mild Only, No Chaos). The Lab's
-  pause menu has the same page behind its own CHAOS WHEEL button; a change restarts the Lab's match at the unpause. The option's
+  Experimental page has the same rows; a change restarts the Lab's match at the unpause. The option's
   value is `lobby_rules::WheelOptions` (`on`, `seconds`, `warn`, `chaos` 0-3, `two`, `off`: a bit per
   mutator left out of the pool); the host refuses a value off the lists or an empty pool, and the default is
   left off the wire (PROTOCOL 30). Offline the menus fill the set-up from the lobby's options; online the host

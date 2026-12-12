@@ -1,11 +1,13 @@
 //! (the port's own) A custom lobby's settings: a page of lobby options
 //! (mvs_protocol::lobby_rules `OptionKey`), a row each, drawn on UI_QuickMatchSettings' tree (the art, the panel, a
 //! drop menu per row, Done and the close button; its own three menus and the hazards toggle stay collapsed). Two
-//! pages: the room's (modal id `customGameSettings`, the lobby screen's ROOM SETTINGS button, an online lobby's),
-//! the experimental rules (`customGameExperimental`, the button in Reset To Defaults' place) and the Chaos Wheel's
-//! (`customGameWheel`, the CHAOS WHEEL button beside it: `wheel_page`, the rows of `WheelOptions`). The leader's rows ask
-//! the lobby for the change at once (`on_option`); the others' show the values, greyed. The lobby screen hands the
-//! modal its lobby's state and page (`bind`) and calls `refresh` at each change of the options or the leader.
+//! pages: the room's (modal id `customGameSettings`, the lobby screen's ROOM SETTINGS button, an online lobby's) and
+//! the experimental rules (`customGameExperimental`, the button in Reset To Defaults' place; the Lab's
+//! `labExperimental`): one list in a scroll box, its rows under the headers of their groups (Defense, Match,
+//! Mutators, Chaos Wheel), a row whose group is off collapsed (the wheel's own rows while it is off). The leader's
+//! rows ask the lobby for the change at once (`on_option`); the others' show the values, greyed. The lobby screen
+//! hands the modal its lobby's state and page (`bind`) and calls `refresh` at each change of the options or the
+//! leader.
 //!
 //! Deviation: the modal holds no Lobby; the lobby is the lobby screen's, which is busy while it calls this
 //! modal, so the modal takes a `LobbyView` copy at `bind` / `refresh` and asks for a change through `on_option`.
@@ -21,9 +23,10 @@ use super::common::{ModalBase, fill_page};
 use super::controls::bar_buttons::{P_ID, P_LABEL};
 use super::controls::buttons::{ButtonMain, IconButton};
 use super::controls::drop_menu::DropMenu;
-use super::controls::interactor::{self, batch_set_context};
+use super::controls::interactor::{self, batch_set_context, batch_set_scroll_box};
 use super::controls::{find, wd};
 use super::input_binding_modal::CapturePlayersFocus;
+use super::lobby_chat::plain;
 use super::quick_match_settings::{MODE_BG, MODE_FG};
 use crate::menu::controller::{Controller, Cx, Event, Handler};
 use crate::menu::custom_text as text;
@@ -70,12 +73,16 @@ pub struct Row {
     /// A checklist (the mutators, the wheel's pool): the values are sets of one, ticked or not; the empty set (the
     /// quick picks) sets the whole list.
     pub multi: bool,
+    /// Shown only while this holds of the options (None: always).
+    pub when: Option<fn(&LobbyOptions) -> bool>,
 }
 
 #[derive(Clone, Debug)]
 pub struct SettingsPage {
     pub title: Words,
     pub rows: Vec<Row>,
+    /// A header over the rows from each index on (a page with headers scrolls).
+    pub headers: Vec<(usize, &'static str)>,
     /// The art on the left: the lobby's mode art (None), or a texture of its own.
     pub art: Option<&'static str>,
 }
@@ -91,15 +98,17 @@ fn own(s: impl Into<String>) -> Words {
     Words::Own(s.into())
 }
 
-/// The Chaos Wheel's page: on or off, the window, the warning, the Chaos events' rate, two at once, and the pool (a
-/// checklist of `mvs_mutators::ALL` under its quick picks, each named with its tier).
-pub fn wheel_page() -> SettingsPage {
+/// The Chaos Wheel's rows: on or off, then (while it is on) the window, the warning, the Chaos events' rate, two at
+/// once, and the pool (a checklist of `mvs_mutators::ALL` under its quick picks, each named with its tier).
+pub fn wheel_rows() -> Vec<Row> {
     let w = |p: WheelPick, s: Words| (Pick::Wheel(p), s);
+    let wheel_on: fn(&LobbyOptions) -> bool = |o| o.wheel.on;
     let row = |label: &str, values: Vec<(Pick, Words)>, multi: bool| Row {
         key: OptionKey::Wheel,
         label: own(label),
         values,
         multi,
+        when: Some(wheel_on),
     };
     let mut pool = vec![
         w(WheelPick::All, own(text::POOL_ALL)),
@@ -109,38 +118,37 @@ pub fn wheel_page() -> SettingsPage {
     for (i, m) in mvs_mutators::ALL.iter().enumerate() {
         pool.push(w(WheelPick::Mutator(i), own(format!("{} ({})", text::wheel_name(m.key), text::tier_name(m.tier)))));
     }
-    SettingsPage {
-        title: own(text::CHAOS_WHEEL),
-        rows: vec![
-            row(
+    vec![
+        Row {
+            when: None,
+            ..row(
                 text::CHAOS_WHEEL,
                 vec![w(WheelPick::On(false), own(text::OFF)), w(WheelPick::On(true), own(text::ON))],
                 false,
-            ),
-            row(
-                text::WHEEL_TIME,
-                WHEEL_SECONDS_CHOICES.iter().map(|&s| w(WheelPick::Seconds(s), own(text::seconds(s)))).collect(),
-                false,
-            ),
-            row(
-                text::WHEEL_WARNING,
-                WHEEL_WARN_CHOICES.iter().map(|&s| w(WheelPick::Warn(s), own(text::seconds(s)))).collect(),
-                false,
-            ),
-            row(
-                text::WHEEL_EVENTS,
-                (0u8..4).map(|r| w(WheelPick::Chaos(r), own(text::WHEEL_RATES[usize::from(r)]))).collect(),
-                false,
-            ),
-            row(
-                text::WHEEL_TWO,
-                vec![w(WheelPick::Two(false), own(text::OFF)), w(WheelPick::Two(true), own(text::ON))],
-                false,
-            ),
-            row(text::WHEEL_POOL, pool, true),
-        ],
-        art: Some("GameMode_AXHard_BG"),
-    }
+            )
+        },
+        row(
+            text::WHEEL_TIME,
+            WHEEL_SECONDS_CHOICES.iter().map(|&s| w(WheelPick::Seconds(s), own(text::seconds(s)))).collect(),
+            false,
+        ),
+        row(
+            text::WHEEL_WARNING,
+            WHEEL_WARN_CHOICES.iter().map(|&s| w(WheelPick::Warn(s), own(text::seconds(s)))).collect(),
+            false,
+        ),
+        row(
+            text::WHEEL_EVENTS,
+            (0u8..4).map(|r| w(WheelPick::Chaos(r), own(text::WHEEL_RATES[usize::from(r)]))).collect(),
+            false,
+        ),
+        row(
+            text::WHEEL_TWO,
+            vec![w(WheelPick::Two(false), own(text::OFF)), w(WheelPick::Two(true), own(text::ON))],
+            false,
+        ),
+        row(text::WHEEL_POOL, pool, true),
+    ]
 }
 
 /// The pool's left-out bits of every mutator whose tier `keep` refuses.
@@ -229,6 +237,7 @@ pub fn room_page() -> SettingsPage {
                     (Pick::Value(OptionValue::Bool(true)), Words::Game("37F7D5A94886770D20288BA8D91BCB3D")),  // Public
                 ],
                 multi: false,
+                when: None,
             },
             // (the port's own) only the players a member invited may join (invitedOnly)
             Row {
@@ -236,8 +245,10 @@ pub fn room_page() -> SettingsPage {
                 label: Words::Own(text::INVITED_ONLY.into()),
                 values: on_off(),
                 multi: false,
+                when: None,
             },
         ],
+        headers: Vec::new(),
         art: None,
     }
 }
@@ -253,40 +264,43 @@ fn mutators_row() -> Row {
             .map(|(i, t)| (Pick::Value(OptionValue::Set(MutatorSet::default().with(i, true))), Words::Own((*t).into())))
             .collect(),
         multi: true,
+        when: None,
     }
 }
 
-/// The Parry rule's row.
-fn parry_row() -> Row {
-    Row { key: OptionKey::Parry, label: Words::Own(text::PARRY.into()), values: on_off(), multi: false }
+fn on_off_row(key: OptionKey, label: &str) -> Row {
+    Row { key, label: own(label), values: on_off(), multi: false, when: None }
 }
 
-/// The experimental rules, the port's own (not in the beta); the art is the arcade's hard card background. The
-/// Chaos Wheel has a page of its own (`wheel_page`).
+/// The experimental rules, the port's own (not in the beta), under the headers of their groups; the art is the
+/// arcade's hard card background.
 pub fn experimental_page() -> SettingsPage {
+    let mut rows = vec![
+        on_off_row(OptionKey::Parry, text::PARRY),
+        on_off_row(OptionKey::Stocks, text::STOCK_MODE),
+        // (the match's last KO played again, and its highlight)
+        on_off_row(OptionKey::KoCam, text::KO_CAM),
+        on_off_row(OptionKey::PlayOfMatch, text::PLAY_OF_THE_MATCH),
+        mutators_row(),
+    ];
+    rows.extend(wheel_rows());
     SettingsPage {
-        title: Words::Own(text::EXPERIMENTAL_TITLE.into()),
-        rows: vec![
-            parry_row(),
-            mutators_row(),
-            Row { key: OptionKey::Stocks, label: Words::Own(text::STOCK_MODE.into()), values: on_off(), multi: false },
-            // (the match's last KO played again, and its highlight; both off by default)
-            Row { key: OptionKey::KoCam, label: Words::Own(text::KO_CAM.into()), values: on_off(), multi: false },
-            Row {
-                key: OptionKey::PlayOfMatch,
-                label: Words::Own(text::PLAY_OF_THE_MATCH.into()),
-                values: on_off(),
-                multi: false,
-            },
-        ],
+        title: own(text::EXPERIMENTAL_TITLE),
+        rows,
+        headers: vec![(0, text::SECTION_DEFENSE), (1, text::SECTION_MATCH), (4, text::MUTATOR), (5, text::CHAOS_WHEEL)],
         art: Some("GameMode_AXHard_BG"),
     }
 }
 
-/// The Lab's experimental rules: Parry and the mutators (the Lab has no stocks, KO cam or play of the match; the
-/// Chaos Wheel has a page of its own, as in a custom lobby).
+/// The Lab's experimental rules: as a custom lobby's but Match (the Lab has no stocks, KO cam or play of the match).
 pub fn lab_experimental_page() -> SettingsPage {
-    SettingsPage { rows: vec![parry_row(), mutators_row()], ..experimental_page() }
+    let mut rows = vec![on_off_row(OptionKey::Parry, text::PARRY), mutators_row()];
+    rows.extend(wheel_rows());
+    SettingsPage {
+        rows,
+        headers: vec![(0, text::SECTION_DEFENSE), (1, text::MUTATOR), (2, text::CHAOS_WHEEL)],
+        ..experimental_page()
+    }
 }
 
 /// The set after a click on a checklist row's `value`: Off clears it, a mutator is ticked or unticked.
@@ -324,6 +338,10 @@ pub struct LobbyView {
 pub type OptionRequest = (OptionKey, OptionValue);
 
 const LONG_LIST: usize = 8;
+/// The scroll box's height (the page's units): the room the beta's page has for its rows above Done.
+const SCROLL_H: f64 = 620.0;
+/// A group header's colour: the drop menu rows' border (CHECK_BOX).
+const HEADER: crate::bundle::Rgba = super::controls::buttons::CHECK_BOX;
 const BUILD_ROWS: [&str; 4] = ["UI_DropMenu_TeamStyle", "UI_DropMenu_Ringouts", "UI_DropMenu_Time", "Toggle_Hazards"];
 
 const H_DONE: u32 = 1;
@@ -338,6 +356,7 @@ struct MenuRow {
     menu: WidgetId,
     values: Vec<Pick>,
     multi: bool,
+    when: Option<fn(&LobbyOptions) -> bool>,
 }
 
 #[derive(Debug)]
@@ -346,6 +365,8 @@ pub struct CustomGameSettings {
     view: Option<LobbyView>,
     page: SettingsPage,
     menus: Vec<MenuRow>,
+    /// The rows' scroll box, on a page with headers.
+    scroll: Option<WidgetId>,
     /// (the port's own) the leader's change of an option, for the lobby screen.
     pub on_option: Event<OptionRequest>,
 }
@@ -366,6 +387,7 @@ impl CustomGameSettings {
             view: None,
             page: room_page(),
             menus: Vec::new(),
+            scroll: None,
             on_option: Event::default(),
         })
     }
@@ -402,11 +424,36 @@ impl CustomGameSettings {
                 t.props(like).clone(),
             )
         };
-        let (Some(parent), Some(user)) = (parent, user) else { return };
+        let (Some(mut parent), Some(user)) = (parent, user) else { return };
         let done = find(cx, "buttonDone");
         let mut at = cx.view.tree().widget(parent).children.iter().position(|c| *c == done);
         let ctx = self.base.context.clone();
-        for r in self.page.rows.clone() {
+        if !self.page.headers.is_empty() {
+            // the rows in a scroll box of a fixed height, the panel's room above Done
+            let size = plain(cx, "SizeBox", "SettingsScrollSize", json!({}), json!({}), "VerticalBoxSlot");
+            wd(cx, size).h_override = SCROLL_H;
+            let scroll = plain(cx, "ScrollBox", "SettingsScroll", json!({}), json!({}), "SizeBoxSlot");
+            cx.view.tree_mut().add(size, scroll);
+            let list = plain(
+                cx,
+                "VerticalBox",
+                "SettingsRows",
+                json!({}),
+                json!({ "Padding": { "Right": 24 } }),
+                "ScrollBoxSlot",
+            );
+            cx.view.tree_mut().add(scroll, list);
+            cx.view.tree_mut().insert(parent, size, at);
+            cx.view.manager.register_scrollbox(scroll);
+            self.scroll = Some(scroll);
+            parent = list;
+            at = None;
+        }
+        let headers = self.page.headers.clone();
+        for (i, r) in self.page.rows.clone().into_iter().enumerate() {
+            if let Some(&(_, h)) = headers.iter().find(|(at_row, _)| *at_row == i) {
+                Self::add_header(cx, parent, h, i == 0, &mut at);
+            }
             let w = crate::menu::view::MenuView::create(cx, &user);
             let items: Vec<Value> = r
                 .values
@@ -447,9 +494,39 @@ impl CustomGameSettings {
                 menu: w,
                 values: r.values.iter().map(|(v, _)| *v).collect(),
                 multi: r.multi,
+                when: r.when,
             });
             cx.visit_dyn(w, |_, cx| DropMenu::update_context(cx, &ctx, Some(0)));
         }
+        if let Some(sb) = self.scroll {
+            // (a row the pad's focus reaches is scrolled into view)
+            let list: Vec<WidgetId> =
+                self.menus.iter().map(|m| cx.view.tree().find_in(m.menu, "mainInteractor")).collect();
+            batch_set_scroll_box(cx, &list, sb);
+        }
+    }
+
+    /// A group's header over its rows: the title's face, smaller.
+    fn add_header(cx: &mut Cx<'_>, parent: WidgetId, label: &str, first: bool, at: &mut Option<usize>) {
+        let top = if first { 0.0 } else { 28.0 };
+        let h = plain(
+            cx,
+            "TextBlock",
+            &format!("Header_{}", label.replace(' ', "")),
+            json!({
+                "Text": { "CultureInvariantString": label },
+                "Font": { "FontObject": "PFG", "TypefaceFontName": "NormsCond-ExtraBoldItalic", "Size": 26 },
+            }),
+            json!({ "Padding": { "Left": 20, "Top": top, "Bottom": 6 } }),
+            "VerticalBoxSlot",
+        );
+        {
+            let w = wd(cx, h);
+            w.upper = true;
+            w.color = HEADER;
+        }
+        cx.view.tree_mut().insert(parent, h, *at);
+        *at = at.map(|a| a + 1);
     }
 
     /// The lobby whose settings these are, and the page of them shown.
@@ -476,6 +553,8 @@ impl CustomGameSettings {
         }
         let Some(v) = self.view else { return };
         for m in &self.menus {
+            let shown = m.when.is_none_or(|f| f(&v.options));
+            wd(cx, m.menu).vis = if shown { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
             let value = v.options.get(m.key);
             let main = cx.view.tree().find_in(m.menu, "mainInteractor");
             match (value, m.values.first()) {
@@ -588,6 +667,9 @@ impl Controller for CustomGameSettings {
     }
 
     fn destruct(&mut self, cx: &mut Cx<'_>) {
+        if let Some(sb) = self.scroll {
+            cx.view.manager.unregister_scrollbox(sb);
+        }
         if self.page.art.is_some() {
             cx.view.release_pictures(&self.base.modal_id);
         }
@@ -641,11 +723,19 @@ mod tests {
     #[test]
     fn the_experimental_page_lists_every_mutator() {
         let p = experimental_page();
-        assert_eq!(p.rows[1].values.len(), mvs_protocol::lobby_rules::MUTATOR_CHOICES);
+        assert_eq!(p.rows[4].values.len(), mvs_protocol::lobby_rules::MUTATOR_CHOICES);
         assert_eq!(
-            p.rows.iter().map(|r| r.key).collect::<Vec<_>>(),
-            [OptionKey::Parry, OptionKey::Mutators, OptionKey::Stocks, OptionKey::KoCam, OptionKey::PlayOfMatch]
+            p.rows.iter().map(|r| r.key).take(5).collect::<Vec<_>>(),
+            [OptionKey::Parry, OptionKey::Stocks, OptionKey::KoCam, OptionKey::PlayOfMatch, OptionKey::Mutators]
         );
+        assert_eq!(p.rows.len(), 5 + 6, "the Chaos Wheel's rows on the page");
+        assert!(p.headers.iter().all(|&(i, _)| i < p.rows.len()));
+        // the wheel's own rows only while it is on
+        let mut o = LobbyOptions::default();
+        assert!(p.rows[5].when.is_none());
+        assert!(p.rows[6..].iter().all(|r| r.when.is_some_and(|f| !f(&o))));
+        o.wheel.on = true;
+        assert!(p.rows[6..].iter().all(|r| r.when.is_some_and(|f| f(&o))));
         // (the KO cam on and the play of the match off by default, and a value round-trips through the options)
         let mut o = mvs_protocol::lobby_rules::LobbyOptions::default();
         assert_eq!(o.get(OptionKey::KoCam), OptionValue::Bool(true));
@@ -658,16 +748,19 @@ mod tests {
         assert_eq!(p.art, Some("GameMode_AXHard_BG"));
         assert_eq!(room_page().rows.len(), 2);
         let lab = lab_experimental_page();
-        assert_eq!(lab.rows.iter().map(|r| r.key).collect::<Vec<_>>(), [OptionKey::Parry, OptionKey::Mutators]);
+        assert_eq!(
+            lab.rows.iter().map(|r| r.key).take(3).collect::<Vec<_>>(),
+            [OptionKey::Parry, OptionKey::Mutators, OptionKey::Wheel]
+        );
         assert!(lab.rows[1].multi);
     }
 
     #[test]
     fn the_wheel_page_sets_each_choice_and_keeps_a_pool() {
-        let p = wheel_page();
-        assert_eq!(p.rows.len(), 6);
-        assert!(p.rows.iter().all(|r| r.key == OptionKey::Wheel));
-        assert_eq!(p.rows[5].values.len(), 3 + mvs_mutators::ALL.len());
+        let rows = wheel_rows();
+        assert_eq!(rows.len(), 6);
+        assert!(rows.iter().all(|r| r.key == OptionKey::Wheel));
+        assert_eq!(rows[5].values.len(), 3 + mvs_mutators::ALL.len());
         let o = WheelOptions::default();
         let o = wheel_after(o, WheelPick::On(true)).expect("on");
         let o = wheel_after(o, WheelPick::Seconds(45)).expect("a window");

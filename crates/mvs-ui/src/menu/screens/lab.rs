@@ -32,7 +32,7 @@ use crate::menu::widgets::controls::interactor::{FocusedCommon, batch_set_contex
 use crate::menu::widgets::controls::tooltip::close_all_tooltips;
 use crate::menu::widgets::controls::{bind, find, prop, prop_f64, quad_color, wd};
 use crate::menu::widgets::custom_settings::{
-    CustomGameSettings, LobbyView, OptionRequest, SettingsPage, lab_experimental_page, wheel_page,
+    CustomGameSettings, LobbyView, OptionRequest, SettingsPage, lab_experimental_page,
 };
 use crate::menu::widgets::nav::GlobalNav;
 use crate::menu::widgets::perks::{
@@ -1124,12 +1124,9 @@ const LP_PERKS_SAVED: u32 = 16;
 const LP_PERKS_EXITED: u32 = 17;
 const LP_EXPERIMENTAL: u32 = 18;
 const LP_MUTATORS: u32 = 19;
-const LP_WHEEL: u32 = 20;
 
-/// (the port's own) The Lab's Experimental Settings page: Parry and the mutators (`lab_experimental_page`).
+/// (the port's own) The Lab's Experimental Settings page: its sections Defense and Mutators (`lab_experimental_page`).
 pub const LAB_EXPERIMENTAL_MODAL: &str = "labExperimental";
-/// (the port's own) The Lab's Chaos Wheel page (`wheel_page`).
-pub const LAB_WHEEL_MODAL: &str = "labWheel";
 
 /// Deviation: Move List and the online session button are not wired; Show Hitstun Combo, Show Juggle Combo, Instant
 /// Cooldowns and Hazards Enabled keep their state but the port has no such feature yet.
@@ -1215,12 +1212,10 @@ impl LabPanel {
         });
         Self::set_toggle(cx, "toggleNoCooldowns", c.instant_cooldowns);
         Self::set_toggle(cx, "toggleSameAttack", c.same_attack_penalty);
-        // (the port's own) the Experimental Settings and Chaos Wheel pages, while one is up
-        for modal in [LAB_EXPERIMENTAL_MODAL, LAB_WHEEL_MODAL] {
-            if let Some(m) = cx.view.manager.get_modal(modal) {
-                let view = Self::experimental_view(c, leader);
-                cx.visit::<CustomGameSettings, _>(m, |s, cx| s.refresh(cx, Some(view)));
-            }
+        // (the port's own) the Experimental Settings page and its section pages, while up
+        if let Some(m) = cx.view.manager.get_modal(LAB_EXPERIMENTAL_MODAL) {
+            let view = Self::experimental_view(c, leader);
+            cx.visit::<CustomGameSettings, _>(m, |s, cx| s.refresh(cx, Some(view)));
         }
         // @12543-12640: the active match config's AllowHazards
         if let Some(h) = cx.lab.as_mut().map(|s| s.toggles().hazards) {
@@ -1310,7 +1305,6 @@ impl LabPanel {
         l.extend(toggles.iter().map(|n| inter(cx, n)));
         l.push(inter(cx, "Btn_MovesList"));
         l.push(inter(cx, "Btn_Experimental"));
-        l.push(inter(cx, "Btn_ChaosWheel"));
         batch_set_context(cx, &l, ctx);
         for p in Self::panels(cx) {
             let c = ctx.to_string();
@@ -1468,11 +1462,7 @@ impl Controller for LabPanel {
         on_click_of::<ButtonSecondary>(cx, "Btn_MovesList", |b| &mut b.on_click, LP_MOVES);
         // (the port's own) Experimental Settings and the Chaos Wheel, buttons of Btn_MovesList's kind under it
         let moves = find(cx, "Btn_MovesList");
-        if let Some(b) =
-            Self::button_under(cx, moves, "Btn_Experimental", custom_text::EXPERIMENTAL_BUTTON, LP_EXPERIMENTAL)
-        {
-            Self::button_under(cx, b, "Btn_ChaosWheel", custom_text::WHEEL_BUTTON, LP_WHEEL);
-        }
+        Self::button_under(cx, moves, "Btn_Experimental", custom_text::EXPERIMENTAL_BUTTON, LP_EXPERIMENTAL);
         // PlayerRemovedEvent -> OnPlayerRemoved @10040; EditPerksEvent -> OnEditPerks (@5347 / @5429)
         for p in Self::panels(cx) {
             cx.visit::<LabPlayerPanel, _>(p, |p, _| {
@@ -1573,7 +1563,6 @@ impl Controller for LabPanel {
             LP_RESUME => self.resume(cx),
             LP_MOVES => toggle_movelist(cx),
             LP_EXPERIMENTAL => Self::show_page(cx, LAB_EXPERIMENTAL_MODAL, lab_experimental_page()),
-            LP_WHEEL => Self::show_page(cx, LAB_WHEEL_MODAL, wheel_page()),
             LP_MUTATORS => {
                 if let Some(&(key, value)) = arg.downcast_ref::<OptionRequest>()
                     && let Some(s) = cx.lab.as_mut()
