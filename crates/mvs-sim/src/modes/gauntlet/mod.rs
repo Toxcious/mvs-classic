@@ -1,4 +1,4 @@
-//! The port's own Gauntlet mode (`docs/gauntlet-plan.md`): a run of waves on Sky Arena where, between waves, the
+//! The port's own Gauntlet mode: a run of waves on Sky Arena where, between waves, the
 //! player picks one of three cards that layer stats, rules and effects over the moves its fighter has. Not in the
 //! build: no line here ports a Blueprint. (Superman's ally ice gauntlet buff is `combat/gauntlet.rs`, unrelated.)
 //!
@@ -20,9 +20,9 @@
 //! [`XP_JUGGLE`] more after a juggle of [`JUGGLE_AT`] hits or more) and gold ([`GOLD_RING_OUT`] times its tier's);
 //! each level ([`xp_next`]) banks a pick. The score is `score`'s; the cards' effects are `apply`'s.
 //!
-//! The G2 shapes (`docs/gauntlet-plan.md` "G2 shapes"): the flow's files (this one, `director`, `shop`, `chest`,
-//! `score`, `events`) and the cards' (`catalogue`, `classes`, `apply`, `draft`, `kinds`, `relics`) meet at the seams
-//! named there; `seams` is the cards' per-fighter answers to `world::own_rules`.
+//! The flow's files (this one, `director`, `shop`, `chest`, `score`, `events`) and the cards' (`catalogue`,
+//! `classes`, `apply`, `draft`, `kinds`, `relics`) meet at the functions `apply` and `director` mark as seams;
+//! `seams` is the cards' per-fighter answers to `world::own_rules`.
 //!
 //! A choice is applied at once inside [`choose`], between two ticks: the app calls it while the World is held
 //! (after the step of tick t - 1, before the step of tick t). A choice's draws (a reroll's, the next draft's) come
@@ -314,7 +314,7 @@ pub struct GauntletRun {
     pub next_spawn: i32,
     /// The places the enemies arrive at (`crowd::points`, sim plane).
     pub points: Vec<(Real, Real)>,
-    // ---- G2 (`docs/gauntlet-plan.md` "G2 shapes": each field's writer and readers)
+    // ---- the tiers, the shop, the chests, the relics and the score
     /// The enemies of a tier other than Plain (an elite, a boss), by fighter; an enemy not listed is Plain
     /// (`director::tier_of`).
     pub tiers: Vec<(FighterId, EnemyTier)>,
@@ -438,7 +438,6 @@ pub struct GauntletStatus {
     pub ticks: u32,
     /// The score as shown and recorded (`score::total`).
     pub score: u32,
-    // ---- G2
     /// The open shop, or None.
     pub shop: Option<ShopView>,
     /// The chests taken, their drafts still to come.

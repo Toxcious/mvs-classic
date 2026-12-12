@@ -1,4 +1,4 @@
-//! (the port's own) Wind's picture: the approved look of `tools/looks/wind` (`look/wind.hlsl`), a pass over the
+//! (the port's own) Wind's picture: the look of `look/wind.hlsl`, a pass over the
 //! scene drawn while the sim's gust (`mvs_sim::world::own_rules::gust_at`) warns or blows.
 
 use std::path::Path;

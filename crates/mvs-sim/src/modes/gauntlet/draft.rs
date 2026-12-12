@@ -1,4 +1,4 @@
-//! The Gauntlet's draft (`docs/gauntlet-plan.md` "The draft"): three cards drawn from the World's rng, each place
+//! The Gauntlet's draft: three cards drawn from the World's rng, each place
 //! by its rarity first (Common 60, Rare 28, Epic 10, Legendary 2 in 100, Lucky moving weight up: [`weights`]), then
 //! a card of that rarity among the eligible ones (in the pool, the player of its kind, not banished, below its max
 //! level, a relic not held), a card sharing a tag with the build weighing x1.5. A rarity with no eligible card falls

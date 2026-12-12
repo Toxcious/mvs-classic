@@ -1,4 +1,4 @@
-//! (the port's own) Rising Lava's picture: the approved look of `tools/looks/rising-lava` (`look/lava.hlsl`) drawn
+//! (the port's own) Rising Lava's picture: the look of `look/lava.hlsl` drawn
 //! at the sim's lava surface (`mvs_sim::world::own_rules::lava_level`). The lava sea, two sheets of embers over it,
 //! the heat's shimmer and glow over the scene, and four orange lights just over the surface that light the fighters.
 

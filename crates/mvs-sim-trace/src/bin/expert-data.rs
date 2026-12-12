@@ -1,4 +1,4 @@
-//! `expert-data`: the Expert network's training data (`docs/expert-bot-plan.md`, "X5"). Plays bot games headless on
+//! `expert-data`: the Expert network's training data. Plays bot games headless on
 //! the dev store, an Expert bot in each against Hard or another Expert, and at every `--every`-th decision of each
 //! Expert takes a teacher's sample (`mvs_sim::ai::expert::Expert::teach`): the network's input and the look-ahead's
 //! score of every action of the list, with no budget.

@@ -1,4 +1,4 @@
-//! The Gauntlet's wave events (`docs/gauntlet-plan.md` "The run": from wave 4, one per wave by chance): the run's
+//! The Gauntlet's wave events (from wave 4, one per wave by chance): the run's
 //! event is the third source of the port's own rules (`world::own_rules::on` and its clock, beside the set-up's
 //! mutators and the wheel's window), on from its wave's start ([`begin`]) until a close after the wave's clear
 //! ([`end`]). An event that is no rule of `own_rules` is the run's own to play: Item Rain through the run's item

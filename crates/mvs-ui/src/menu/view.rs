@@ -6,9 +6,8 @@
 //! function taking the context (`MenuView::create(cx, cls)`); the rest is a method.
 //!
 //! The scroll bars (scroll.rs) and the rich texts (rich_text.rs) are parts of their own the view drives through
-//! `ViewBars` and `ViewRich`; the view starts with neither (`NoBars`, `NoRich`) until their track installs them.
-//! Deviation: the background blur (blur.rs) is not driven yet: a BackgroundBlur paints nothing behind it, and the
-//! animations' BlurStrength tracks are not applied.
+//! `ViewBars` and `ViewRich`; a new view has neither (`NoBars`, `NoRich`) until
+//! `set_parts` gives it them, which the game does and most tests do not.
 
 use std::collections::VecDeque;
 use std::sync::Arc;

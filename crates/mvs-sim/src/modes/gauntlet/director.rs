@@ -1,5 +1,5 @@
 //! The Gauntlet's director: the curve of the waves (one row per wave), the enemies' spawns and the run's beats
-//! (`docs/gauntlet-plan.md` "The run", "The curve"). The port's own: no line ports a Blueprint.
+//!. The port's own: no line ports a Blueprint.
 //!
 //! A wave spawns its quota of enemies, never more than its alive cap at once, one at most every [`SPAWN_GAP`] ticks,
 //! at the stage start furthest from the player (`crowd::spawn_point`), with the respawn's spawn invulnerability. An
@@ -396,7 +396,7 @@ pub fn pct(w: &mut World) -> i32 {
     i32::try_from(crowd::pick(w, 100)).expect("under 100")
 }
 
-// ---- G2 (`docs/gauntlet-plan.md` "G2 shapes"); owner: sim-a
+// ---- tiers, bosses and the run's economy
 
 /// A boss's ring-out floor: under this damage it takes [`BOSS_KNOCKBACK`] of its knockback ([`taken_knockback`]).
 // Unverified: the plan's pick, not yet tuned by play.

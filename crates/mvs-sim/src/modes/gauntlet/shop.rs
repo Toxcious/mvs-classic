@@ -1,4 +1,4 @@
-//! The Gauntlet's shop (`docs/gauntlet-plan.md` "The economy"): after waves [`SHOP_AFTER`], five slots bought with
+//! The Gauntlet's shop: after waves [`SHOP_AFTER`], five slots bought with
 //! the run's gold through `Choice::Buy`, left through `Choice::Continue`: more rerolls (two free a run, then a price
 //! that rises), a heal, a relic (`relics`), a card of a rarity floor (`draft::draw_card`) and Second Wind (the one
 //! extra life, once a run). The port's own: no line ports a Blueprint.

@@ -1,5 +1,4 @@
-//! The Expert bot's look-ahead: the port's own level above the beta's Hard (`docs/expert-bot-plan.md`, "X3: the
-//! look-ahead, as built"). Not in the build: no level of the beta plans ahead.
+//! The Expert bot's look-ahead: the port's own level above the beta's Hard. Not in the build: no level of the beta plans ahead.
 //!
 //! An Expert bot is the Hard bot ([`BtBot`] at level 3) carrying an [`Expert`]. The tree thinks every tick, so its
 //! blackboard stays current and its input is the floor. When the bot can act and nothing is queued past the reaction

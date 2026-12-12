@@ -1,6 +1,6 @@
 //! UE 4.26 cooked packages of the beta (.uasset + .uexp): the summary, names, imports resolved through the packages
 //! they name, exports, and each export's tagged properties and the native classes' data, as the object kind writes
-//! them (`content/README.md` "The object kind").
+//! them.
 //!
 //! A port of CUE4Parse 1.2.2
 //! (Apache-2.0, `LICENSE-CUE4Parse` beside this crate): its package, property, struct and native-class readers,

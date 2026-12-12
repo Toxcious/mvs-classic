@@ -4,7 +4,8 @@
 //! (`LocalLobby::take_events`) and turns into its own calls, as listeners would: a request changes the lobby's
 //! rules at once and its echo reaches the widget on the next drain, with the rules' values of that moment.
 //!
-//! Not ported: NetLobby and the online parts of the lobby (the wire, the code, the chat, the invitations): R4.
+//! This file is the offline lobby (`LocalLobby`). The online one, with the same requests sent to the host, is
+//! `net.rs` (`NetLobby`); `any.rs` (`Lobby`) is what the screens hold: either of the two.
 
 pub mod any;
 pub mod loadout;

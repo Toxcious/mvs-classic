@@ -752,7 +752,7 @@ mod tests {
     use crate::stage::stage_key;
     use crate::stagedraw::StageDraw;
 
-    /// The stage-m009 match drives the speakers (main .scratch/r6/index.md): speaker 0's stage 1 (mesh 1, the hit
+    /// The stage-m009 match drives the speakers: speaker 0's stage 1 (mesh 1, the hit
     /// montage, its notify's effect, the sparks), stage 2 (mesh 2, PS_SpeakerDamage2), then its destruction
     /// (thrusters hidden, the destroy montage, the mesh hidden once it ends); speaker 1's stage 1.
     #[test]

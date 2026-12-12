@@ -35,8 +35,8 @@ const BAR_GROUND: Rgba = [0.0, 0.0, 0.0, 0.45];
 /// Giant's crank), at each name the reel passes (a menu hover's tick), at the landing (the crank's end and a blast
 /// box's burst over it) and at the change (of the match's base scope). The others are no shared sounds of a match:
 /// a match with the wheel loads them in a scope of its own (`SCOPE_SOUNDS`).
-// Unverified: the beta has no such rule and so no sound for it; the user picked the crank's two and the burst by
-// ear, the click is picked by its name and length.
+// Unverified: the beta has no such rule and so no sound for it; the crank's two and the burst were picked by
+// ear, the click by its name and length.
 pub const ROLL_SOUND: &str = "sfx_cha_c017_spin_crank";
 pub const CLICK_SOUND: &str = "ui_menu_collection_character_hover";
 pub const LAND_SOUNDS: [&str; 2] = ["sfx_cha_c017_spin_crank_end", "sfx_blastbox_risingstars_ally"];

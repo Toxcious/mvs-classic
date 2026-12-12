@@ -1,5 +1,4 @@
-//! The fighters' kinds a card may ask for (`catalogue::Fighters`, `docs/gauntlet-plan.md` "The catalogue", the G0
-//! answers): Ammo from the data (an ability row with MaxCount over 1 that spends a count, Superman's chill meter
+//! The fighters' kinds a card may ask for (`catalogue::Fighters`): Ammo from the data (an ability row with MaxCount over 1 that spends a count, Superman's chill meter
 //! and Iron Giant's Bolt row out), Rage Shaggy's Comp_Pawn_Rage, Projectile, Grab and Summon a hand table per
 //! character, tested against the fighters' data where the data allows (`tests_cards.rs`). The port's own: no line
 //! ports a Blueprint.

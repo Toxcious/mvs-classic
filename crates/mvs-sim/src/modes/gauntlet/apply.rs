@@ -1,4 +1,4 @@
-//! What the Gauntlet's cards do (`docs/gauntlet-plan.md` "The catalogue"), for the cards of the run's pool
+//! What the Gauntlet's cards do, for the cards of the run's pool
 //! ([`POOL`]). A card is a stack of a buff class a level (the build's perk or mutator class or the run's own,
 //! `classes`), or a mode rule over the run's state that the run reads where it happens (a ring-out, a wave's start,
 //! an enemy's spawn, a minion's, gold, XP, heals, the player's seams). No card adds or changes an attack.
@@ -244,7 +244,7 @@ pub fn wave_start(w: &mut World) {
     }
 }
 
-// ---- G2 seams the flow calls (`docs/gauntlet-plan.md` "G2 shapes")
+// ---- seams the flow calls
 
 /// An enemy `enemy` of `tier` rung out in a Fight (its quota, XP and gold counted): Ability Frenzy's and Momentum's
 /// timed classes, a Giant Growth step every [`classes::GROWTH_EVERY`] of the player's ring-outs.

@@ -1,6 +1,6 @@
 //! (the port's own) A custom stage's own scene look: the shapes its layout places (`Layout.looks`, each an entry of
 //! `mvs_stage::LOOK_ENTRIES`: the Christmas look's string lights, a pine's baubles and tiny lights and its star,
-//! `look/xmas.hlsl`, approved in `tools/looks/christmas`), the lights it adds to its base's (`Layout.lights`), and
+//! `look/xmas.hlsl`), the lights it adds to its base's (`Layout.lights`), and
 //! snow on its tops (`Layout.snowy`, `look/snow_cap.hlsl`). One look serves every layout: a pixel shader per entry
 //! whatever the layout places, so its source never changes and its blobs are committed (`shaders.rs`). It is drawn
 //! every frame of a match and of the stage select: the snow after the lighting and the fog, before the translucency;

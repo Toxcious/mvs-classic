@@ -1,5 +1,5 @@
 //! `bot-arena`: bot against bot, many matches, headless on the dev store: who wins, and what a tick costs. The
-//! yardstick of the Expert bot (`docs/expert-bot-plan.md`): every layer has to beat the one before it here, and the
+//! yardstick of the Expert bot: every layer has to beat the one before it here, and the
 //! look-ahead's budget is sized from the costs it prints.
 //!
 //!   bot-arena --a <fighter|all> --b <fighter|all> [--level-a <0..4>] [--level-b <0..4>] [--stage <key>]
@@ -70,7 +70,7 @@ struct Game {
 /// The ticks after an attack's press within which a hit of the fighter's counts as the press's.
 const WHIFF_WINDOW: usize = 40;
 
-/// What a side did that a player can exploit (`docs/expert-bot-plan.md` "X7"): attacks and specials pressed in the
+/// What a side did that a player can exploit: attacks and specials pressed in the
 /// air, those of them that dealt no damage within `WHIFF_WINDOW` and the attacks among them pressed with the
 /// target out of reach (`mvs_sim::ai::expert::air_out_of_reach`); stretches off the stage out of hitstun (a
 /// recovery), the air dodges made in them and the hits taken in them.

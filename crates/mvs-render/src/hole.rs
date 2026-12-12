@@ -1,4 +1,4 @@
-//! (the port's own) Black Hole's picture: the approved look of `tools/looks/black-hole` (`look/hole.hlsl`), a pass
+//! (the port's own) Black Hole's picture: the look of `look/hole.hlsl`, a pass
 //! over the scene at the sim's hole (`mvs_sim::world::own_rules::hole_at`): its core, swirling disc and wisps, the
 //! picture bent around it.
 

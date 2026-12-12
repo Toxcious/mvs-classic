@@ -1,4 +1,4 @@
-//! The Gauntlet's relics and the run's item pool (`docs/gauntlet-plan.md` "The economy"): a relic is the run's
+//! The Gauntlet's relics and the run's item pool: a relic is the run's
 //! unlock, from a card (the catalogue's relic rows) or the shop; each adds items to the run's pool, which starts
 //! empty, and the run's spawner drops from it through the item area (`world::items::spawn_area_item`) every
 //! [`EVERY`] seconds (faster with Supply Drop). An event that drives the spawner (`events::items`) takes its place

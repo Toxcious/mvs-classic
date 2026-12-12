@@ -347,8 +347,8 @@ fn dynamic_params(m: &Value) -> Vec<DynamicParam> {
         .collect()
 }
 
-/// A module's properties, read as its spawn and update cases read them. A type the build plays and the port has not
-/// taken over panics.
+/// A module's properties, read as its spawn and update cases read them. A type the port has not taken
+/// over reads as `Module::None`.
 fn module_of(m: &Value) -> Module {
     let ty = str_or(m, "type", "");
     match ty.as_str() {

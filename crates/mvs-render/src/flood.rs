@@ -1,5 +1,5 @@
-//! (the port's own) Flood's and Storm Flood's pictures: the approved looks of `tools/looks/flood-tropical`
-//! (`look/flood_tropical.hlsl`) and `tools/looks/flood-storm` (`look/flood_storm.hlsl`), screen passes over the scene
+//! (the port's own) Flood's and Storm Flood's pictures: the looks of `look/flood_tropical.hlsl`
+//! and `look/flood_storm.hlsl`, screen passes over the scene
 //! drawn at the sim's water (`mvs_sim::world::own_rules::water_at`): the water itself, refracted and hazed below its
 //! surface, its front face just before the fighters; the storm's sky, rain and lightning. Where a fighter crosses the
 //! surface the water splashes. A stage's own sea (`StageData.sea`) is the same water, always risen, its level the

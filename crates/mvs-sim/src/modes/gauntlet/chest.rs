@@ -1,4 +1,4 @@
-//! The Gauntlet's chests (`docs/gauntlet-plan.md` "The economy"): an elite's or a boss's ring-out always drops a
+//! The Gauntlet's chests: an elite's or a boss's ring-out always drops a
 //! gold box, a plain enemy's by chance ([`PLAIN_CHANCE`], Lucky's [`LUCK_CHANCE`] a level more), at its drop point:
 //! where it left the blast box, brought back over the stage (the box of the enemies' starts). The player's touch in
 //! a Fight takes it, and each chest taken opens a draft of a rarity floor ([`FLOOR`], `draft::draw_floor`) in the

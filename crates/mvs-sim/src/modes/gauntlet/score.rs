@@ -1,4 +1,4 @@
-//! The Gauntlet's score and the run's end stats (`docs/gauntlet-plan.md` "The score"): a ring-out's points by its
+//! The Gauntlet's score and the run's end stats: a ring-out's points by its
 //! enemy's tier and the wave, a wave clear's and a no-hit wave's, a combo's, a victory's and its time bonus, the
 //! whole times 1.1 per cursed card; and what the end page shows (`RunStats`). The port's own: no line ports a
 //! Blueprint.

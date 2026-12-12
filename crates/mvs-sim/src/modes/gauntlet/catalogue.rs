@@ -1,4 +1,4 @@
-//! The Gauntlet's cards as data (`docs/gauntlet-plan.md` "The catalogue"): the contract the sim (the draft, the
+//! The Gauntlet's cards as data: the contract the sim (the draft, the
 //! cards' effects) and the UI (names and effect text by [`key`], in `mvs-ui` `custom_text.rs`) both read. The port's
 //! own: no card is in the build.
 //!
