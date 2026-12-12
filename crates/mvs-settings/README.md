@@ -26,6 +26,7 @@ in `Settings::from_value`. The rest of the path (the control and the effect) is 
 
 ## Traps
 - A field with no `take(...)` line is never kept: `save_changes` reads the merged file back through `from_value`.
+  The test `every_saved_field_is_read_back` fails for such a field.
 - `Settings.lab` is `#[serde(skip)]`: it lives for one Lab visit and is never saved.
 
 ## Check your change

@@ -525,6 +525,36 @@ mod tests {
         assert!(g.resolution_scale_normalized(360.0).is_nan());
     }
 
+    /// A field added to a section's struct is written by serde at once, and read back only once `from_value` has
+    /// its `take` line: without it the player's choice is lost at the next start, with nothing said.
+    #[test]
+    fn every_saved_field_is_read_back() {
+        let defaults = serde_json::to_value(Settings::default()).unwrap();
+        let mut lost = Vec::new();
+        for section in ["launcher", "window", "graphics", "audio", "ui", "profile"] {
+            for (key, was) in defaults[section].as_object().expect("a section") {
+                // (values a field may take: one of them must differ from the default and pass the field's check)
+                let tries: Vec<Value> = match was {
+                    Value::Bool(b) => vec![json!(!b)],
+                    Value::Number(n) => {
+                        let n = n.as_f64().unwrap();
+                        vec![json!(n + 1.0), json!(n - 1.0), json!(n / 2.0), json!(1), json!(2), json!(30), json!(60)]
+                    }
+                    _ => vec![json!("x"), json!("windowed_fullscreen"), json!("windowed"), json!(1), json!(true)],
+                };
+                let kept = tries.iter().any(|t| {
+                    let mut v = defaults.clone();
+                    v[section][key] = t.clone();
+                    serde_json::to_value(Settings::from_value(&v)).unwrap()[section][key] != *was
+                });
+                if !kept {
+                    lost.push(format!("{section}.{key}"));
+                }
+            }
+        }
+        assert!(lost.is_empty(), "written to settings.json but not read back by from_value: {lost:?}");
+    }
+
     #[test]
     fn nothing_saved_is_the_defaults() {
         let d = scratch("none");
