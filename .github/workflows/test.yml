@@ -1,4 +1,4 @@
-# Checks every push to every branch. Two jobs:
+# Checks every push to every branch, and every pull request from a fork. Two jobs:
 #   - test:  the format check, Clippy and the tests, built for Linux inside the Steam Runtime "sniper" container
 #            (tools/linux-build.sh), plus two checks of the source itself;
 #   - offer: once the tests passed, the Linux build that build.yml made of the same commit, under one plain name for
@@ -7,14 +7,22 @@
 # Apart from build.yml, which makes what a release is packed from: release.yml waits for that one only. Whoever tags a
 # release waits for both (docs/releasing.md "Make a release").
 #
-# Pull requests are not run, and the caches are kept, as build.yml's header says. The jobs of both workflows share the
-# DXVK cache; the test job's own build has a key of its own.
+# A pull request from a fork runs the test job, so its author and the maintainer see the checks before a merge. That
+# run is the fork's code on this repo's runner, so it gets nothing worth taking: the token only reads the repo (the
+# permissions below), there are no secrets in this workflow, and it restores caches but never saves one (a save needs
+# the default branch), so it cannot leave anything for a later run. GitHub holds a first-time contributor's run until
+# the maintainer approves it (the repo's Actions settings). A pull request from a branch of this repo is not run
+# twice: its push already was. Nothing is built or offered from a pull request: build.yml does not run for one.
+#
+# The caches are kept as build.yml's header says. The jobs of both workflows share the DXVK cache; the test job's own
+# build has a key of its own.
 name: test
 
 on:
   push:
     # Branches only: a tag's commit was pushed to a branch, and tested there.
     branches: ['**']
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -33,6 +41,8 @@ env:
 
 jobs:
   test:
+    # (a pull request from a fork only: one from a branch of this repo was checked by its push)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
@@ -184,6 +194,8 @@ jobs:
   # programs marked executable; unpack it with: tar -xzf MVS-Classic-<version>-linux-<commit>.tar.gz
   offer:
     needs: test
+    # (never from a pull request: build.yml made no build of it)
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-26.04
     # Up to 45 minutes waiting for the build, which is mostly done before the tests are.
     timeout-minutes: 60

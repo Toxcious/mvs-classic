@@ -14,8 +14,8 @@
 # changed only a document still gets its programs built), and no cancel-in-progress (a build cancelled by the next
 # push would leave its commit with nothing to release).
 #
-# Pull requests are not built: running code from someone else's fork on this repo's runners, and what that code may
-# then read or leave in the caches, is for the maintainer to weigh and decide later.
+# Pull requests are not built: nothing a fork wrote becomes a download of this repo. test.yml checks them, and its
+# header says what such a run can and cannot reach.
 #
 # The caches. A cold build of the workspace takes most of an hour on a runner, so each job keeps its target dir
 # between runs and Cargo rebuilds only what a push changed. Every run restores the newest cache its job has; only
