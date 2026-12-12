@@ -1001,7 +1001,9 @@ fn deal(
         }
         let bkb = h.p.base_knock_back.unwrap_or(0.0);
         let tick = w.flow.tick;
-        if attack_dodged(w, ActorRef::Fighter(att), vic, h.id, bkb, tick, Some(att), false) {
+        if attack_dodged(w, ActorRef::Fighter(att), vic, h.id, bkb, tick, Some(att), false)
+            && crate::combat::parry::dodged(w, vic, ActorRef::Fighter(att))
+        {
             // the port's own Parry: the attacker's stun, with the update's hits
             pending.push(PendingHit::Parry { att, vic, damage: h.p.damage.unwrap_or(0.0) });
         }

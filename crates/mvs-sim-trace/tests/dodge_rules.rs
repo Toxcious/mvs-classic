@@ -107,3 +107,14 @@ fn recharge_on_hits_gives_both_fighters_half_a_dodge() {
     let Some((taker, dealer)) = run(true) else { return };
     assert!((taker - 45.85).abs() < 0.01 && (dealer - 45.85).abs() < 0.01, "half a dodge each: {taker}, {dealer}");
 }
+
+#[test]
+fn a_steady_meter_holds_exactly_its_count() {
+    for count in [4, 6, 12] {
+        let Some(mut h) = landed(DodgeRules { steady: true, ..rules(count, 0) }) else { return };
+        let whole = (0..count).map(|_| dodge(&mut h).1).collect::<Vec<_>>();
+        assert!(whole.iter().all(|&t| t > 0.0 && t == whole[0]), "{count}: every dodge of the meter whole: {whole:?}");
+        let past = dodge(&mut h).1;
+        assert_eq!(past, 0.0, "{count}: the dodge past a full meter has none");
+    }
+}

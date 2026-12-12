@@ -6,10 +6,10 @@
 //! A hit the neutral dodge's invulnerability dodges inside `WINDOW` is parried (`dodged`): the parrier freezes for
 //! `FREEZE`, gets `METER_BACK` of its dodge meter back, stays invulnerable `INVULN_AFTER` past the freeze and is
 //! free to act `FREE_AFTER` past it (`tick`: its dodge ends). A fighter's own hit box parried also stuns the
-//! attacker (`punish`): the same freeze, then (`tick`, the relaunch's OnHitpauseEnd) a stun as long as the
+//! attacker (`punish`, its melee box only: `phases`): the same freeze, then (`tick`, the relaunch's OnHitpauseEnd) a stun as long as the
 //! relaunch's and a small pop the way the parrier faces. A hit an enemy lands on the attacker during the freeze
 //! calls the stun and the pop off (`hit_received`, the relaunch's OnAttackReceived). A projectile or an item parried
-//! stuns no one, as in the relaunch.
+//! stuns no one, as in the relaunch. A minion neither parries nor is parried (`tick` walks the match's fighters).
 //!
 //! Deviation: the relaunch's parrier plays a parry montage and spark (PS_EvadeParry01) and its own parry sound; the
 //! beta has none of them: the parrier keeps its dodge pose through the freeze and shows the port's own PARRIED and the
@@ -83,14 +83,16 @@ pub fn evade_started(w: &mut World, f: FighterId, neutral: bool) {
 }
 
 /// `vic` dodged a hit of `host` (`attackDodged`, once a hit): a parry when its neutral dodge is in `WINDOW` and the
-/// hit is a fighter's own or a projectile's (or item's) the beta lets a fighter reflect (BPI_CanBeReflected, as a
-/// reflect attack would): that one is sent back (`tick`). Any other dealer (a beam, an explosion, a buff's box) is
-/// a plain dodge. True when it parried; the caller stuns a fighter that dealt it (`punish`).
+/// hit is a fighter's melee box (`phases`, the one caller with a fighter host) or a projectile's (or item's) the
+/// beta lets a fighter reflect (BPI_CanBeReflected, as a reflect attack would): that one is sent back (`tick`). Any
+/// other dealer (a beam, an explosion, a buff's box, a fighter's hit of another kind) is a plain dodge, and so is
+/// any hit on or of a minion. True when it parried; the caller stuns the fighter that dealt it (`punish`).
 pub fn dodged(w: &mut World, vic: FighterId, host: ActorRef) -> bool {
-    if !w.setup.parry {
+    if !w.setup.parry || w.fighter(vic).life.is_minion {
         return false;
     }
     let reflect = match host {
+        ActorRef::Fighter(a) if w.fighter(a).life.is_minion => return false,
         ActorRef::Fighter(_) => None,
         ActorRef::Projectile(_) | ActorRef::Item(_)
             if !crate::actors::world_actor::actor_dead(w, host)
@@ -245,7 +247,8 @@ pub fn tick(w: &mut World) {
     if !w.setup.parry {
         return;
     }
-    for f in crate::world::pawns::match_fighters(w) {
+    let all = crate::world::pawns::match_fighters_list(w);
+    for &f in &all {
         if let Some(t) = w.fighter_mut(f).evade.parry.reflect.take() {
             reflect(w, f, t);
         }
@@ -277,4 +280,5 @@ pub fn tick(w: &mut World) {
             pop(w, f, by, stun);
         }
     }
+    crate::world::pawns::put_fighters(w, all);
 }

@@ -389,9 +389,14 @@ pub fn setup_of(v: &serde_json::Value) -> Result<MatchSetup, String> {
     Ok(s)
 }
 
-/// A set-up's `dodge` (mvs_protocol `DodgeOptions`): its fields, each the beta's where absent.
+/// A set-up's `dodge` (mvs_protocol `DodgeOptions`): its fields, each the beta's where absent; the beta's all when
+/// its `on` is false, and a count or refill off the lists refused.
 fn dodge_of(v: &serde_json::Value) -> Result<mvs_sim::setup::DodgeRules, String> {
+    use mvs_protocol::lobby_rules::{DODGE_COUNT_CHOICES, DODGE_RECHARGE_CHOICES};
     let mut d = mvs_sim::setup::DodgeRules::default();
+    if v.get("on").is_some_and(|b| b.as_bool() == Some(false)) {
+        return Ok(d);
+    }
     let small = |k: &str| v.get(k).map(|n| n.as_u64().and_then(|n| u8::try_from(n).ok()).ok_or(format!("dodge {k}")));
     if let Some(n) = small("count") {
         d.count = n?;
@@ -404,6 +409,9 @@ fn dodge_of(v: &serde_json::Value) -> Result<mvs_sim::setup::DodgeRules, String>
     }
     if let Some(b) = v.get("steady") {
         d.steady = b.as_bool().ok_or("dodge steady")?;
+    }
+    if !DODGE_COUNT_CHOICES.contains(&d.count) || d.recharge >= DODGE_RECHARGE_CHOICES {
+        return Err(format!("dodge count {} or recharge {} off the lists", d.count, d.recharge));
     }
     Ok(d)
 }

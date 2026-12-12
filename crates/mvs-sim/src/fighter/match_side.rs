@@ -985,6 +985,8 @@ pub fn reset_for_respawn(w: &mut World, f: FighterId) {
     moves::fast_fall_end(w, f);
     // ResetFighterLogic @447.
     control::reset_abilities(w, f);
+    // (the port's own Parry: a KO ends a parry, its invulnerability with the count's 0 below)
+    w.fighter_mut(f).evade.parry = crate::combat::parry::Parry::default();
     // SetInvulnerableCount(0) at the KO, then SpawnInvulnerability (@845).
     spawn_invulnerability(w, f);
     // @859 Comp_Pawn_PerkManager.ResetFighter -> Add: the perk buffs again, after SpawnInvulnerability and before the

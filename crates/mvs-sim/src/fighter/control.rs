@@ -2694,6 +2694,7 @@ pub fn update_evade_values(w: &mut World, f: FighterId) {
     let spends = crate::world::own_rules::evade_spends(w, f);
     let cost = crate::world::own_rules::dodge_cost(w);
     let e = &mut w.fighter_mut(f).evade;
+    let before = e.evade_count;
     if !spends {
         e.last_evade_spent_meter = true;
     } else if e.evade_count < MAX_EVADE_COUNT {
@@ -2707,8 +2708,10 @@ pub fn update_evade_values(w: &mut World, f: FighterId) {
     let r = w.fighter(f).evade.evade_count / MAX_EVADE_COUNT;
     let base = evade_base_invuln(w, f);
     let time = if crate::world::own_rules::dodge_steady(w) {
-        // (the port's own Steady: whole while the dodge spent the meter, none once it is empty)
-        if w.fighter(f).evade.last_evade_spent_meter { base } else { 0.0 }
+        // (the port's own Steady: whole while the meter had half a dodge or more left, none past it: the beta's
+        // extra dodge a meter short of full by a rounding takes is not a whole one)
+        let room = !spends || before + cost * 0.5 <= MAX_EVADE_COUNT;
+        if w.fighter(f).evade.last_evade_spent_meter && room { base } else { 0.0 }
     } else {
         base * (1.0 - r * r)
     };
@@ -2839,7 +2842,8 @@ fn uses_delayed_dodge_text(w: &World, host: ActorRef) -> bool {
 
 /// `attackDodged`: `host`'s hit box with `attack_id` is over the invulnerable enemy fighter
 /// `vic` in this update. tick: the world's frame count. attacker: the handler's owner when it is a fighter. can_mark:
-/// the owner's BPI_CanMarkFighter. True when the dodge was the port's own parry (`combat::parry::dodged`).
+/// the owner's BPI_CanMarkFighter. True when the dodge counted; a projectile's or an item's may then be the port's
+/// own parry (`combat::parry::dodged`), a fighter's melee box's only at its caller (`phases`).
 #[allow(clippy::too_many_arguments, reason = "the call's parameters")]
 pub fn attack_dodged(
     w: &mut World,
@@ -2879,7 +2883,10 @@ pub fn attack_dodged(
     // pfgDoDamage @8332
     dodge_quest(w, host, vic, tick);
     // the port's own Parry
-    crate::combat::parry::dodged(w, vic, host)
+    if !matches!(host, ActorRef::Fighter(_)) {
+        crate::combat::parry::dodged(w, vic, host);
+    }
+    true
 }
 
 /// `attackDodged` with a dealer no list holds as the host (the perks'

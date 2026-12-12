@@ -427,6 +427,8 @@ pub fn new_pawn(w: &mut World, f: FighterId, x: Real, y: Real, facing: Real) {
         // pawn's montage ends nothing on the new one. The
         // count goes below 0 at such an end and `reset_match_state` puts it back to 0.
         fr.charge.attack_is_active = 0;
+        // (the port's own Parry: a new pawn is in none, and no freeze's pop waits on it)
+        fr.evade.parry = crate::combat::parry::Parry::default();
     }
     match_side::spawn(w, f, x, y, facing);
     moves::move_commands_reset(w, f); // a new pawn's Comp_Actor_MoveCommandManager

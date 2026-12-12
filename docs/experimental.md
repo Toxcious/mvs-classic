@@ -6,8 +6,8 @@ EXPERIMENTAL button (in the place of the beta's Reset To Defaults) opens them. E
 (online the host core keeps it). A lobby kept across its matches keeps its options. The page's rows are
 `experimental_page` in `mvs-ui` `menu/widgets/custom_settings.rs`; their words are in `menu/custom_text.rs`.
 
-The page is one list that scrolls, its rows under the headers of their groups: Defense (Parry and the dodge rows), Match (Stock
-Mode, KO Cam, Play of the Match), Mutators (the checklist) and Chaos Wheel (its rows; all but its On / Off are
+The page is one list that scrolls, its rows under the headers of their groups: Match (Stock Mode, KO Cam, Play of the Match),
+Defense (Parry and the dodge rows), Mutators (the checklist) and Chaos Wheel (its rows; all but its On / Off are
 hidden while it is off). The Lab has the same page without Match: its EXPERIMENTAL button under Move List in the
 pause menu (`lab_experimental_page`, `mvs-ui` `menu/screens/lab.rs`). The Lab's config holds them
 (`LabConfig::parry`, `dodge`, `mutators`, `wheel`); a change restarts the match at the unpause, as another roster does.
@@ -78,10 +78,12 @@ on all match. The match set-up carries it as `parry: true` (left out when off; P
 - A hit dodged in ticks 3 to 8 of that dodge (the relaunch's ParryFrameWindow) is parried: the parrier freezes
   0.2 s, gets two dodges of meter back, stays invulnerable 10 ticks past the freeze and is free to act 6 ticks
   past it.
-- A fighter's own hit parried freezes the attacker too, then stuns it 0.55 to 1.7 s (longer for a harder hit and
-  for a more damaged attacker, the relaunch's numbers) and, once its freeze is over, pops it up the way the
-  parrier faces by a hit of no damage. An enemy's hit on the attacker during the freeze calls the stun and the pop
-  off. Where the port and the relaunch differ is in the fidelity ledger's "Parry" rows.
+- A fighter's own melee hit parried freezes the attacker too, then stuns it 0.55 to 1.7 s (longer for a harder
+  hit and for a more damaged attacker, the relaunch's numbers) and, once its freeze is over, pops it up the way
+  the parrier faces by a hit of no damage. An enemy's hit on the attacker during the freeze calls the stun and the
+  pop off. A fighter's hit of another kind (a damage over time, Gizmo's car, a burst or a bomb it sets off) and any
+  hit on or of a minion are plain dodges. A KO or a Lab reset ends a parry. Where the port and the relaunch
+  differ is in the fidelity ledger's "Parry" rows.
 - A projectile or an item parried is sent back toward its thrower's side by the beta's own reflect (the one a
   reflect attack uses: the parrier's now, with its speed, aim and the class's own reflect), when the beta lets a
   fighter reflect it; it stuns no one. One the beta does not let a fighter reflect (Garnet's gauntlets, a lasso, a
@@ -107,7 +109,8 @@ set-up carries the rules in play as `dodge: { on, count, recharge, onHits, stead
 - **Recharge on Hits**: each hit gives the fighter hit and the one that dealt it half a dodge back (the 2024
   relaunch's rule), on top of the beta's own refund to a fighter hit while it dodges.
 - **Invulnerability**: Fades (the beta's: a dodge's invulnerability shrinks as the meter empties) or Steady
-  (whole for every dodge that spends the meter, none once it is empty).
+  (whole for every dodge the meter has room for, at least half a dodge; none past it, so a full meter holds
+  exactly its count).
 
 Parry's refund of two dodges is two of the set count's. Dodge Frenzy, a Chaos Wheel rule, still spends no meter
 while it is on.

@@ -261,3 +261,33 @@ fn a_projectile_no_reflect_takes_is_only_dodged() {
     assert!(all.iter().any(|r| r.dodged), "some dodge dodges the gauntlets");
     assert!(all.iter().all(|r| !r.parried && r.back.is_none()), "none parries them");
 }
+
+#[test]
+fn a_reset_in_the_freeze_leaves_no_pop_and_no_parry() {
+    let Some(mut h) = facing(true, 110.0) else { return };
+    let (a, b) = (h.fighter(0), h.fighter(1));
+    // the first lead that parries the jab, then a reset (the Lab's) in the freeze
+    let lead = (0..20).find(|&l| exchange(true, l).is_some_and(|e| e.parried)).expect("a lead that parries");
+    let mut frozen = false;
+    for t in 0..40 {
+        let mut i = [InputState::default(); 2];
+        i[1].attack = t == 0;
+        i[0].dodge = t == lead;
+        h.step(&i);
+        if h.w.fighter(b).evade.parry.pop.is_some() {
+            frozen = true;
+            break;
+        }
+    }
+    assert!(frozen && h.w.fighter(a).evade.parry.free_tick.is_some(), "a parry, the attacker in its freeze");
+    mvs_sim::world::reset::reset(&mut h.w);
+    for t in 0..120 {
+        idle(&mut h, 1);
+        for k in 0..2 {
+            let f = h.fighter(k);
+            let p = &h.w.fighter(f).evade.parry;
+            assert!(p.pop.is_none() && p.free_tick.is_none() && p.invuln_tick.is_none(), "fighter {k}, tick {t}");
+            assert!(!in_hitstun(&h.w, f), "no pop after the reset: fighter {k}, tick {t}");
+        }
+    }
+}
