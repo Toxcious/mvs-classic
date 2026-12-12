@@ -110,8 +110,8 @@ A lobby option is shared state, so most of it lives outside this crate:
 1. `mvs-protocol` `lobby_rules.rs`: an `OptionKey` variant and its place in `OptionKey::ALL`, the `LobbyOptions`
    field with its `get` / `set` arms, and the `LobbySetup` field `match_setup` fills. Raise `PROTOCOL` in
    `mvs-protocol` `version.rs`.
-2. Its wire name, in both places that spell it: `menu/lobby/net.rs` `NetLobby::set_option` and `mvs-host`
-   `lobby.rs` `option_value`.
+2. Its wire name, in `mvs-protocol` `OptionKey::wire_name` (the game and the host both read it there), and the key
+   in `OptionKey::ALL`.
 3. `menu/lobby/mod.rs` `LocalLobby::match_setup`: copy the new `LobbySetup` field into the `MatchSetup`.
 4. The row: `widgets/custom_settings.rs` `experimental_page` (and `lab_experimental_page` if the Lab offers it),
    for an on/off rule `on_off_row(OptionKey::X, text::X)`, with a section header if it starts a group.
@@ -160,9 +160,8 @@ All of these need the dev store (`cargo dev import`) and, except `--tree`, Direc
   (`controller.rs` header).
 - `Manager::show_modal` returns `None` when a modal with that id is already up.
 - `TREE_OF` and `OWN_TREES` are fixed-length arrays: change the length in the type when you add a line.
-- A lobby option's wire name is typed twice (step 2 above). The host's side drops a name it does not know without
-  an error, and `LocalLobby::match_setup` ends in `..MatchSetup::default()`, so a missed step compiles and the rule
-  stays off.
+- The host's side drops an option name it does not know without an error. `LocalLobby::match_setup` names every
+  field of `LobbySetup`, so a rule added there does not build until the offline match takes it.
 - The menu blur and the launcher's painter are HLSL of our own, compiled to DXBC blobs committed in `shaders/` with
   their keys in `shaders/keys.txt` (`src/shaders.rs`). After editing `menu/blur.hlsl` or the launcher's shader,
   run the crate's tests with `MVS_WRITE_DXBC=<dir>`, copy the written blobs and `keys.txt` into `shaders/`, and run

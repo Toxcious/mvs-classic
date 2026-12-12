@@ -86,14 +86,16 @@ Every place, in order. Missing the last ones fails quietly, so go through all of
 3. `setup.rs`: a field in `MatchSetupWire`, left off the wire at its default.
 4. `messages.rs`: only for a new value shape: a variant in `OptionWire`.
 5. `version.rs`: bump `PROTOCOL` and add the history line.
-6. `mvs-host` `lobby.rs`: the key's text in `option_value` (and its value's parse for a new shape), and the field
-   copied in `setup_wire`. A key missing in `option_value` makes the host drop the message (`_ => return None`).
+6. `mvs-host` `lobby.rs`: its value's parse in `option_value` for a new shape of value, and the field copied in
+   `setup_wire`. The key's name on the wire is `OptionKey::wire_name` in this crate, spelled there once for both
+   sides; a test fails when a key is missing from `OptionKey::ALL`.
 7. `mvs-sim` `setup.rs`: the field of `MatchSetup` the sim reads.
 8. `mvs-sim-trace` `lib.rs`: an arm in `setup_of`. This is the online game's set-up reader too (through `mvs-app`
    `online/glue.rs` `setup_of_wire`). An unknown key is an error there, not a silent skip.
-9. `mvs-ui` `menu/lobby/net.rs`: the key's text in `NetLobby::set_option` (the leader's request over the net).
-10. `mvs-ui` `menu/lobby/mod.rs`: copy the field in `LocalLobby::match_setup`. It builds `MatchSetup` with
-    `..MatchSetup::default()`, so a forgotten field silently plays off in an offline lobby.
+9. `mvs-ui` `menu/lobby/net.rs`: `NetLobby::set_option`, for a new shape of value only (the key's name comes from
+   `OptionKey::wire_name`).
+10. `mvs-ui` `menu/lobby/mod.rs`: copy the field in `LocalLobby::match_setup`. It names every field of `LobbySetup`,
+    so the build fails until the new one is taken.
 11. `mvs-ui` `menu/widgets/custom_settings.rs`: a row, and its words in `menu/custom_text.rs`.
 12. If the option also belongs to the Lab or must survive a saved replay: `mvs-ui` `menu/training_config.rs` and
     `menu/screens/lab.rs`; `mvs-app` `lab_setup.rs` (`lab_setup`, `first_config`, and the restart key

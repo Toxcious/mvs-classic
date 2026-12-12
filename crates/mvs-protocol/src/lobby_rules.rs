@@ -143,6 +143,55 @@ impl OptionKey {
         OptionKey::Parry,
         OptionKey::Dodge,
     ];
+
+    /// The key's name in a `lobbySetOption` message: the one place it is spelled, for the client that sends it
+    /// and the host that reads it.
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            OptionKey::Public => "public",
+            OptionKey::Stocks => "stocks",
+            OptionKey::InvitedOnly => "invitedOnly",
+            OptionKey::Mutators => "mutators",
+            OptionKey::Wheel => "wheel",
+            OptionKey::KoCam => "koCam",
+            OptionKey::PlayOfMatch => "playOfMatch",
+            OptionKey::Parry => "parry",
+            OptionKey::Dodge => "dodge",
+        }
+    }
+
+    /// The key a message names (`None`: no such setting).
+    pub fn of_wire_name(name: &str) -> Option<OptionKey> {
+        OptionKey::ALL.into_iter().find(|k| k.wire_name() == name)
+    }
+}
+
+#[cfg(test)]
+mod option_key_tests {
+    use super::OptionKey;
+
+    /// A key added to the enum and its `wire_name` but not to `ALL` would be sent and never read.
+    #[test]
+    fn every_key_is_listed_once_and_read_back_by_its_name() {
+        for (i, key) in OptionKey::ALL.into_iter().enumerate() {
+            assert_eq!(OptionKey::of_wire_name(key.wire_name()), Some(key));
+            assert!(!OptionKey::ALL[..i].contains(&key), "{key:?} is listed twice");
+            // (the match has no wildcard arm: a new key does not compile until it is given its place here)
+            let place = match key {
+                OptionKey::Public => 0,
+                OptionKey::Stocks => 1,
+                OptionKey::InvitedOnly => 2,
+                OptionKey::Mutators => 3,
+                OptionKey::Wheel => 4,
+                OptionKey::KoCam => 5,
+                OptionKey::PlayOfMatch => 6,
+                OptionKey::Parry => 7,
+                OptionKey::Dodge => 8,
+            };
+            assert_eq!(place, i, "ALL lists the keys in the enum's order");
+        }
+        assert_eq!(OptionKey::of_wire_name("noSuchSetting"), None);
+    }
 }
 
 /// One setting's value: a bool row's true or false, a set row's set, the Chaos Wheel's choices.

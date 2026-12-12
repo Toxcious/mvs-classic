@@ -22,18 +22,7 @@ use crate::link::ConnKey;
 
 /// A setting's value as a member sends it: the key's value when the row takes it (optionValue).
 fn option_value(key: Option<&Value>, value: Option<&Value>) -> Option<(OptionKey, OptionValue)> {
-    let key = match key?.as_str()? {
-        "public" => OptionKey::Public,
-        "stocks" => OptionKey::Stocks,
-        "invitedOnly" => OptionKey::InvitedOnly,
-        "mutators" => OptionKey::Mutators,
-        "wheel" => OptionKey::Wheel,
-        "koCam" => OptionKey::KoCam,
-        "playOfMatch" => OptionKey::PlayOfMatch,
-        "parry" => OptionKey::Parry,
-        "dodge" => OptionKey::Dodge,
-        _ => return None,
-    };
+    let key = OptionKey::of_wire_name(key?.as_str()?)?;
     match key {
         OptionKey::Mutators => {
             // (a set of listed mutators' bits)

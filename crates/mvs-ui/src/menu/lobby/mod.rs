@@ -17,7 +17,7 @@ use std::cell::RefCell;
 
 use indexmap::IndexMap;
 use mvs_protocol::lobby_rules::{
-    LobbyOptions, LobbyPlayer, LobbyRules, LobbyStyle, OptionKey, OptionValue, StartedMatch,
+    LobbyOptions, LobbyPlayer, LobbyRules, LobbySetup, LobbyStyle, OptionKey, OptionValue, StartedMatch,
 };
 use mvs_settings::HydraSettings;
 use mvs_sim::MatchSetup;
@@ -402,18 +402,20 @@ impl LocalLobby {
     /// yet: one is drawn). The lobby itself goes with the match (`LobbyMatch::lobby`) when the caller moves it in.
     pub fn match_setup(&mut self, src: &SetupSource<'_>, random: &mut dyn FnMut() -> f64) -> LobbyMatch {
         let StartedMatch { setup, usernames, ids } = self.rules.match_setup();
+        // (every field named, none skipped with `..`: a rule added to the lobby's set-up does not compile until
+        // this match takes it, where it would otherwise play as off in an offline lobby alone)
+        let LobbySetup { team_style, players, rules, flow, allow_hazards, mutators, wheel, parry, dodge } = &setup;
         let map = match &self.starting {
             Some(s) => s.map.clone(),
             None => pick_map(&self.rules.enabled_maps, random),
         };
         let mut ms = MatchSetup {
-            team_style: match setup.team_style {
+            team_style: match *team_style {
                 0 => TeamStyle::OneVsOne,
                 1 => TeamStyle::TwoVsTwo,
                 _ => TeamStyle::FreeForAll,
             },
-            players: setup
-                .players
+            players: players
                 .iter()
                 .enumerate()
                 .map(|(slot, p)| MatchPlayer {
@@ -421,22 +423,22 @@ impl LocalLobby {
                     difficulty: p.bot.then_some(mvs_sim::math::narrow(f64::from(p.difficulty))),
                     character: p.character.clone(),
                     team: p
-                        .wire_team(slot, setup.team_style, setup.players.len())
+                        .wire_team(slot, *team_style, players.len())
                         .map(|t| u8::try_from(t).expect("a lobby's team")),
                     ..MatchPlayer::default()
                 })
                 .collect(),
             rules: Some(Rules {
-                knockouts_to_win: mvs_sim::math::narrow(f64::from(setup.rules.knockouts_to_win)),
-                duration: mvs_sim::math::narrow(f64::from(setup.rules.duration)),
-                stocks: setup.rules.stocks,
+                knockouts_to_win: mvs_sim::math::narrow(f64::from(rules.knockouts_to_win)),
+                duration: mvs_sim::math::narrow(f64::from(rules.duration)),
+                stocks: rules.stocks,
             }),
-            flow: setup.flow,
-            allow_hazards: setup.allow_hazards,
-            mutators: setup.mutators.clone(),
-            wheel: setup.wheel.as_ref().map(sim_wheel),
-            parry: setup.parry,
-            dodge: sim_dodge(setup.dodge),
+            flow: *flow,
+            allow_hazards: *allow_hazards,
+            mutators: mutators.clone(),
+            wheel: wheel.as_ref().map(sim_wheel),
+            parry: *parry,
+            dodge: sim_dodge(*dodge),
             ..MatchSetup::default()
         };
         // the perks each player locked on the pre-match screen, and their pick's fighter and skin

@@ -583,17 +583,7 @@ impl NetLobby {
         self.send(ClientMessage::LobbySetName { name: name.to_owned() });
     }
     pub fn set_option(&mut self, key: OptionKey, value: OptionValue) {
-        let key = match key {
-            OptionKey::Public => "public",
-            OptionKey::Stocks => "stocks",
-            OptionKey::InvitedOnly => "invitedOnly",
-            OptionKey::Mutators => "mutators",
-            OptionKey::Wheel => "wheel",
-            OptionKey::KoCam => "koCam",
-            OptionKey::PlayOfMatch => "playOfMatch",
-            OptionKey::Parry => "parry",
-            OptionKey::Dodge => "dodge",
-        };
+        let key = key.wire_name();
         let value = match value {
             OptionValue::Bool(b) => OptionWire::Bool(b),
             OptionValue::Set(m) => OptionWire::Number(m.0),
