@@ -3,7 +3,7 @@
 //! drop menu per row, Done and the close button; its own three menus and the hazards toggle stay collapsed). Two
 //! pages: the room's (modal id `customGameSettings`, the lobby screen's ROOM SETTINGS button, an online lobby's) and
 //! the experimental rules (`customGameExperimental`, the button in Reset To Defaults' place; the Lab's
-//! `labExperimental`): one list in a scroll box, its rows under the headers of their groups (Defense (Parry and the dodge meter), Match,
+//! `labExperimental`): one list in a scroll box, its rows under the headers of their groups (Match, Defense (Parry and the dodge meter),
 //! Mutators, Chaos Wheel), a row whose group is off collapsed (the wheel's own rows while it is off). The leader's
 //! rows ask the lobby for the change at once (`on_option`); the others' show the values, greyed. The lobby screen
 //! hands the modal its lobby's state and page (`bind`) and calls `refresh` at each change of the options or the
@@ -368,24 +368,24 @@ fn on_off_row(key: OptionKey, label: &str) -> Row {
 /// The experimental rules, the port's own (not in the beta), under the headers of their groups; the art is the
 /// arcade's hard card background.
 pub fn experimental_page() -> SettingsPage {
-    let mut rows = vec![on_off_row(OptionKey::Parry, text::PARRY)];
-    rows.extend(dodge_rows());
-    let defense = rows.len();
-    rows.extend([
+    let mut rows = vec![
         on_off_row(OptionKey::Stocks, text::STOCK_MODE),
         // (the match's last KO played again, and its highlight)
         on_off_row(OptionKey::KoCam, text::KO_CAM),
         on_off_row(OptionKey::PlayOfMatch, text::PLAY_OF_THE_MATCH),
-        mutators_row(),
-    ]);
+    ];
+    let defense = rows.len();
+    rows.push(on_off_row(OptionKey::Parry, text::PARRY));
+    rows.extend(dodge_rows());
+    rows.push(mutators_row());
     let wheel = rows.len();
     rows.extend(wheel_rows());
     SettingsPage {
         title: own(text::EXPERIMENTAL_TITLE),
         rows,
         headers: vec![
-            (0, text::SECTION_DEFENSE),
-            (defense, text::SECTION_MATCH),
+            (0, text::SECTION_MATCH),
+            (defense, text::SECTION_DEFENSE),
             (wheel - 1, text::MUTATOR),
             (wheel, text::CHAOS_WHEEL),
         ],
@@ -870,31 +870,31 @@ mod tests {
         assert_eq!(
             p.rows.iter().map(|r| r.key).take(10).collect::<Vec<_>>(),
             [
+                OptionKey::Stocks,
+                OptionKey::KoCam,
+                OptionKey::PlayOfMatch,
                 OptionKey::Parry,
                 OptionKey::Dodge,
                 OptionKey::Dodge,
                 OptionKey::Dodge,
                 OptionKey::Dodge,
                 OptionKey::Dodge,
-                OptionKey::Stocks,
-                OptionKey::KoCam,
-                OptionKey::PlayOfMatch,
                 OptionKey::Mutators
             ]
         );
         assert_eq!(p.rows.len(), 10 + 6, "the Chaos Wheel's rows on the page");
         assert_eq!(
             p.headers,
-            [(0, text::SECTION_DEFENSE), (6, text::SECTION_MATCH), (9, text::MUTATOR), (10, text::CHAOS_WHEEL)]
+            [(0, text::SECTION_MATCH), (3, text::SECTION_DEFENSE), (9, text::MUTATOR), (10, text::CHAOS_WHEEL)]
         );
         // the wheel's and the dodge meter's own rows only while their switch is on
         let mut o = LobbyOptions::default();
-        assert!(p.rows[1].when.is_none() && p.rows[10].when.is_none());
+        assert!(p.rows[4].when.is_none() && p.rows[10].when.is_none());
         let shown = |o: &LobbyOptions, r: &Row| r.when.is_some_and(|f| f(o));
-        assert!(p.rows[2..6].iter().chain(&p.rows[11..]).all(|r| r.when.is_some() && !shown(&o, r)));
+        assert!(p.rows[5..9].iter().chain(&p.rows[11..]).all(|r| r.when.is_some() && !shown(&o, r)));
         o.wheel.on = true;
         o.dodge.on = true;
-        assert!(p.rows[2..6].iter().chain(&p.rows[11..]).all(|r| shown(&o, r)));
+        assert!(p.rows[5..9].iter().chain(&p.rows[11..]).all(|r| shown(&o, r)));
         // (the KO cam on and the play of the match off by default, and a value round-trips through the options)
         let mut o = mvs_protocol::lobby_rules::LobbyOptions::default();
         assert_eq!(o.get(OptionKey::KoCam), OptionValue::Bool(true));
