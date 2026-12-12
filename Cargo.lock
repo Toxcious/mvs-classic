@@ -739,6 +739,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mvs-dev"
+version = "0.0.0"
+dependencies = [
+ "mvs-store",
+ "serde_json",
+]
+
+[[package]]
 name = "mvs-dist"
 version = "0.0.0"
 dependencies = [

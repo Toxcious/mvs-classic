@@ -1,0 +1,7 @@
+# `cargo dev <command>`: the developer's one command (crates/mvs-dev). It builds in the profile the game and the
+# tests use, so it shares their build.
+[alias]
+dev = "run --quiet --profile trace -p mvs-dev --"
+
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"

@@ -17,6 +17,7 @@ that compare against them skip and say so.
 | `mvs-release` | what a release is: the update feed, the files a release folder holds |
 | `mvs-version` | the release's version; only what must know it depends on this, since each release changes it |
 | `mvs-dist` | the release tool: builds and packs a release, guards its zips, serves a local feed for the update check |
+| `mvs-dev` | the developer's one command, `cargo dev`: checks the machine and runs the import, the game, the checks and the trace runs |
 | **The import** | |
 | `mvs-pak` | the beta's paks: index, AES, zlib, mounts, and the check of the player's copy |
 | `mvs-uasset` | UE 4.26 cooked packages: summary, imports, tagged properties, the native classes the import reads |

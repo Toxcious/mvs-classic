@@ -1,0 +1,15 @@
+[package]
+name = "mvs-dev"
+description = "The developer's one command, `cargo dev`: checks the machine, points the tools at the beta, and runs the import, the game, the checks and the trace runs with the arguments each needs."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mvs-dev"
+path = "src/main.rs"
+
+[dependencies]
+mvs-store.workspace = true
+serde_json.workspace = true
