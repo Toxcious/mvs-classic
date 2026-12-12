@@ -15,6 +15,7 @@ use std::task::Poll;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mvs_protocol::relay_wire::{RELAY_PORT, RELAY_WIRE_VERSION};
+use mvs_protocol::version::PROTOCOL;
 use mvs_relay::limits::{CUSTOM_LOBBY_MEMBERS, DEFAULT_LIMITS, MIN_PACKET_BYTES, RelayLimits};
 use mvs_relay::server::{Options, start_relay};
 use serde_json::{Value, json};
@@ -203,7 +204,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let version = mvs_version::VERSION;
     if args.iter().any(|a| a == "--version") {
-        println!("mvs-relay {version} (wire {RELAY_WIRE_VERSION})");
+        println!("mvs-relay {version} (wire {RELAY_WIRE_VERSION}, game protocol {PROTOCOL})");
         return;
     }
     let here = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default();
@@ -258,7 +259,7 @@ fn main() {
             Err(e) => fail(&format!("could not listen on port {}: {e}", config.port)),
         };
         say(&format!(
-            "mvs-relay {version} (wire {RELAY_WIRE_VERSION}), relay id {}, port {} (TCP and UDP)",
+            "mvs-relay {version} (wire {RELAY_WIRE_VERSION}, game protocol {PROTOCOL}), relay id {}, port {} (TCP and UDP)",
             relay.id, relay.port
         ));
         say(&format!("config {}", config_file.display()));
