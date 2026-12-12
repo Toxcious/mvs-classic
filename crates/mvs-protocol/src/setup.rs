@@ -162,6 +162,9 @@ pub struct MatchSetupWire {
     /// (the port's own) The experimental Parry rule (absent: off).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub parry: bool,
+    /// (the port's own) The dodge meter's rules (absent: the beta's).
+    #[serde(default, skip_serializing_if = "crate::lobby_rules::DodgeOptions::is_default")]
+    pub dodge: crate::lobby_rules::DodgeOptions,
     /// The match's spectators, in watcher-index order (none: absent). A spectator has no slot of the match.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spectators: Vec<SpectatorWire>,

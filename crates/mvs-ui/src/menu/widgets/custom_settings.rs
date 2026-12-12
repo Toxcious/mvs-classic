@@ -3,7 +3,7 @@
 //! drop menu per row, Done and the close button; its own three menus and the hazards toggle stay collapsed). Two
 //! pages: the room's (modal id `customGameSettings`, the lobby screen's ROOM SETTINGS button, an online lobby's) and
 //! the experimental rules (`customGameExperimental`, the button in Reset To Defaults' place; the Lab's
-//! `labExperimental`): one list in a scroll box, its rows under the headers of their groups (Defense, Match,
+//! `labExperimental`): one list in a scroll box, its rows under the headers of their groups (Defense (Parry and the dodge meter), Match,
 //! Mutators, Chaos Wheel), a row whose group is off collapsed (the wheel's own rows while it is off). The leader's
 //! rows ask the lobby for the change at once (`on_option`); the others' show the values, greyed. The lobby screen
 //! hands the modal its lobby's state and page (`bind`) and calls `refresh` at each change of the options or the
@@ -15,7 +15,8 @@
 use std::any::Any;
 
 use mvs_protocol::lobby_rules::{
-    LobbyOptions, MutatorSet, OptionKey, OptionValue, WHEEL_SECONDS_CHOICES, WHEEL_WARN_CHOICES, WheelOptions,
+    BETA_DODGES, DODGE_COUNT_CHOICES, DODGE_RECHARGE_CHOICES, DodgeOptions, LobbyOptions, MutatorSet, OptionKey,
+    OptionValue, WHEEL_SECONDS_CHOICES, WHEEL_WARN_CHOICES, WheelOptions,
 };
 use serde_json::{Value, json};
 
@@ -57,11 +58,22 @@ pub enum WheelPick {
     Mutator(usize),
 }
 
-/// A drop menu entry: a lobby option's value, or a Chaos Wheel choice.
+/// One of the dodge meter's choices, a part of `DodgeOptions` (`dodge_rows`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DodgePick {
+    On(bool),
+    Count(u8),
+    Recharge(u8),
+    OnHits(bool),
+    Steady(bool),
+}
+
+/// A drop menu entry: a lobby option's value, a Chaos Wheel choice or a dodge meter choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pick {
     Value(OptionValue),
     Wheel(WheelPick),
+    Dodge(DodgePick),
 }
 
 #[derive(Clone, Debug)]
@@ -152,6 +164,86 @@ pub fn wheel_rows() -> Vec<Row> {
 }
 
 /// The pool's left-out bits of every mutator whose tier `keep` refuses.
+/// The dodge meter's rows: the dodges a full meter holds, its refill over time, half a dodge back for each hit
+/// dealt or taken, and whether a dodge's invulnerability fades as the meter empties (the beta's) or stays.
+pub fn dodge_rows() -> Vec<Row> {
+    let d = |p: DodgePick, s: Words| (Pick::Dodge(p), s);
+    let custom: fn(&LobbyOptions) -> bool = |o| o.dodge.on;
+    let row = |label: &str, values: Vec<(Pick, Words)>| Row {
+        key: OptionKey::Dodge,
+        label: own(label),
+        values,
+        multi: false,
+        when: Some(custom),
+    };
+    vec![
+        Row {
+            when: None,
+            ..row(
+                text::DODGE_METER,
+                vec![d(DodgePick::On(false), own(text::DODGE_BETA)), d(DodgePick::On(true), own(text::DODGE_CUSTOM))],
+            )
+        },
+        row(
+            text::DODGES,
+            DODGE_COUNT_CHOICES
+                .iter()
+                .map(|&n| d(DodgePick::Count(n), own(text::dodge_count(n, BETA_DODGES))))
+                .collect(),
+        ),
+        row(
+            text::DODGE_RECHARGE,
+            (0..DODGE_RECHARGE_CHOICES)
+                .map(|r| d(DodgePick::Recharge(r), own(text::DODGE_RATES[usize::from(r)])))
+                .collect(),
+        ),
+        row(
+            text::DODGE_ON_HITS,
+            vec![d(DodgePick::OnHits(false), own(text::OFF)), d(DodgePick::OnHits(true), own(text::ON))],
+        ),
+        row(
+            text::DODGE_INVULNERABILITY,
+            vec![
+                d(DodgePick::Steady(false), own(text::DODGE_FADES)),
+                d(DodgePick::Steady(true), own(text::DODGE_STEADY)),
+            ],
+        ),
+    ]
+}
+
+/// The dodge options after the choice `p`.
+pub fn dodge_after(o: DodgeOptions, p: DodgePick) -> DodgeOptions {
+    match p {
+        DodgePick::On(on) => DodgeOptions { on, ..o },
+        DodgePick::Count(count) => DodgeOptions { count, ..o },
+        DodgePick::Recharge(recharge) => DodgeOptions { recharge, ..o },
+        DodgePick::OnHits(on_hits) => DodgeOptions { on_hits, ..o },
+        DodgePick::Steady(steady) => DodgeOptions { steady, ..o },
+    }
+}
+
+/// A dodge choice's id in its drop menu.
+fn dodge_id(p: DodgePick) -> String {
+    match p {
+        DodgePick::On(b) => format!("on{}", u8::from(b)),
+        DodgePick::Count(n) => format!("n{n}"),
+        DodgePick::Recharge(r) => format!("r{r}"),
+        DodgePick::OnHits(b) => format!("h{}", u8::from(b)),
+        DodgePick::Steady(b) => format!("i{}", u8::from(b)),
+    }
+}
+
+/// The choice a dodge row shows for `o`, by the row's kind (its first entry).
+fn dodge_now(kind: DodgePick, o: DodgeOptions) -> DodgePick {
+    match kind {
+        DodgePick::On(_) => DodgePick::On(o.on),
+        DodgePick::Count(_) => DodgePick::Count(o.count),
+        DodgePick::Recharge(_) => DodgePick::Recharge(o.recharge),
+        DodgePick::OnHits(_) => DodgePick::OnHits(o.on_hits),
+        DodgePick::Steady(_) => DodgePick::Steady(o.steady),
+    }
+}
+
 fn off_where(keep: impl Fn(mvs_mutators::Tier) -> bool) -> u64 {
     mvs_mutators::ALL.iter().enumerate().filter(|(_, m)| !keep(m.tier)).fold(0, |o, (i, _)| o | (1 << i))
 }
@@ -192,6 +284,7 @@ fn pick_id(p: Pick) -> String {
     match p {
         Pick::Value(v) => option_text(v),
         Pick::Wheel(w) => wheel_id(w),
+        Pick::Dodge(d) => dodge_id(d),
     }
 }
 
@@ -275,30 +368,41 @@ fn on_off_row(key: OptionKey, label: &str) -> Row {
 /// The experimental rules, the port's own (not in the beta), under the headers of their groups; the art is the
 /// arcade's hard card background.
 pub fn experimental_page() -> SettingsPage {
-    let mut rows = vec![
-        on_off_row(OptionKey::Parry, text::PARRY),
+    let mut rows = vec![on_off_row(OptionKey::Parry, text::PARRY)];
+    rows.extend(dodge_rows());
+    let defense = rows.len();
+    rows.extend([
         on_off_row(OptionKey::Stocks, text::STOCK_MODE),
         // (the match's last KO played again, and its highlight)
         on_off_row(OptionKey::KoCam, text::KO_CAM),
         on_off_row(OptionKey::PlayOfMatch, text::PLAY_OF_THE_MATCH),
         mutators_row(),
-    ];
+    ]);
+    let wheel = rows.len();
     rows.extend(wheel_rows());
     SettingsPage {
         title: own(text::EXPERIMENTAL_TITLE),
         rows,
-        headers: vec![(0, text::SECTION_DEFENSE), (1, text::SECTION_MATCH), (4, text::MUTATOR), (5, text::CHAOS_WHEEL)],
+        headers: vec![
+            (0, text::SECTION_DEFENSE),
+            (defense, text::SECTION_MATCH),
+            (wheel - 1, text::MUTATOR),
+            (wheel, text::CHAOS_WHEEL),
+        ],
         art: Some("GameMode_AXHard_BG"),
     }
 }
 
 /// The Lab's experimental rules: as a custom lobby's but Match (the Lab has no stocks, KO cam or play of the match).
 pub fn lab_experimental_page() -> SettingsPage {
-    let mut rows = vec![on_off_row(OptionKey::Parry, text::PARRY), mutators_row()];
+    let mut rows = vec![on_off_row(OptionKey::Parry, text::PARRY)];
+    rows.extend(dodge_rows());
+    rows.push(mutators_row());
+    let wheel = rows.len();
     rows.extend(wheel_rows());
     SettingsPage {
         rows,
-        headers: vec![(0, text::SECTION_DEFENSE), (1, text::MUTATOR), (2, text::CHAOS_WHEEL)],
+        headers: vec![(0, text::SECTION_DEFENSE), (wheel - 1, text::MUTATOR), (wheel, text::CHAOS_WHEEL)],
         ..experimental_page()
     }
 }
@@ -375,8 +479,8 @@ fn option_text(v: OptionValue) -> String {
     match v {
         OptionValue::Bool(b) => b.to_string(),
         OptionValue::Set(m) => m.0.to_string(),
-        // (a wheel row's entries are `Pick::Wheel`, each with its own id)
-        OptionValue::Wheel(_) => String::new(),
+        // (a wheel or dodge row's entries are `Pick::Wheel` / `Pick::Dodge`, each with its own id)
+        OptionValue::Wheel(_) | OptionValue::Dodge(_) => String::new(),
     }
 }
 
@@ -566,6 +670,10 @@ impl CustomGameSettings {
                     let key = wheel_id(wheel_now(kind, o));
                     cx.visit::<DropMenu, _>(m.menu, |d, cx| d.set_active_by_id(cx, &key));
                 }
+                (OptionValue::Dodge(o), Some(&Pick::Dodge(kind))) => {
+                    let key = dodge_id(dodge_now(kind, o));
+                    cx.visit::<DropMenu, _>(m.menu, |d, cx| d.set_active_by_id(cx, &key));
+                }
                 (OptionValue::Set(set), _) if m.multi => {
                     let (ticked, label) = (ticked_ids(set), mutators_label(set));
                     cx.visit::<DropMenu, _>(m.menu, |d, cx| d.set_checked(cx, ticked, &label));
@@ -696,14 +804,17 @@ impl Controller for CustomGameSettings {
                             let Some(o) = wheel_after(now, p) else { return };
                             OptionValue::Wheel(o)
                         }
+                        (Pick::Dodge(p), Some(OptionValue::Dodge(now))) => OptionValue::Dodge(dodge_after(now, p)),
                         (Pick::Value(v), _) => v,
-                        (Pick::Wheel(_), _) => return,
+                        (Pick::Wheel(_) | Pick::Dodge(_), _) => return,
                     };
                     // (the page's copy takes the change at once: a second click before the lobby's answer toggles
                     // from it)
                     if let Some(v) = &mut self.view {
                         v.options.set(key, value);
                     }
+                    // (a switch shows or hides its rows at once)
+                    self.refresh(cx, None);
                     cx.emit(self, |c| &c.on_option, &(key, value));
                 }
             }
@@ -723,19 +834,35 @@ mod tests {
     #[test]
     fn the_experimental_page_lists_every_mutator() {
         let p = experimental_page();
-        assert_eq!(p.rows[4].values.len(), mvs_protocol::lobby_rules::MUTATOR_CHOICES);
+        assert_eq!(p.rows[9].values.len(), mvs_protocol::lobby_rules::MUTATOR_CHOICES);
         assert_eq!(
-            p.rows.iter().map(|r| r.key).take(5).collect::<Vec<_>>(),
-            [OptionKey::Parry, OptionKey::Stocks, OptionKey::KoCam, OptionKey::PlayOfMatch, OptionKey::Mutators]
+            p.rows.iter().map(|r| r.key).take(10).collect::<Vec<_>>(),
+            [
+                OptionKey::Parry,
+                OptionKey::Dodge,
+                OptionKey::Dodge,
+                OptionKey::Dodge,
+                OptionKey::Dodge,
+                OptionKey::Dodge,
+                OptionKey::Stocks,
+                OptionKey::KoCam,
+                OptionKey::PlayOfMatch,
+                OptionKey::Mutators
+            ]
         );
-        assert_eq!(p.rows.len(), 5 + 6, "the Chaos Wheel's rows on the page");
-        assert!(p.headers.iter().all(|&(i, _)| i < p.rows.len()));
-        // the wheel's own rows only while it is on
+        assert_eq!(p.rows.len(), 10 + 6, "the Chaos Wheel's rows on the page");
+        assert_eq!(
+            p.headers,
+            [(0, text::SECTION_DEFENSE), (6, text::SECTION_MATCH), (9, text::MUTATOR), (10, text::CHAOS_WHEEL)]
+        );
+        // the wheel's and the dodge meter's own rows only while their switch is on
         let mut o = LobbyOptions::default();
-        assert!(p.rows[5].when.is_none());
-        assert!(p.rows[6..].iter().all(|r| r.when.is_some_and(|f| !f(&o))));
+        assert!(p.rows[1].when.is_none() && p.rows[10].when.is_none());
+        let shown = |o: &LobbyOptions, r: &Row| r.when.is_some_and(|f| f(o));
+        assert!(p.rows[2..6].iter().chain(&p.rows[11..]).all(|r| r.when.is_some() && !shown(&o, r)));
         o.wheel.on = true;
-        assert!(p.rows[6..].iter().all(|r| r.when.is_some_and(|f| f(&o))));
+        o.dodge.on = true;
+        assert!(p.rows[2..6].iter().chain(&p.rows[11..]).all(|r| shown(&o, r)));
         // (the KO cam on and the play of the match off by default, and a value round-trips through the options)
         let mut o = mvs_protocol::lobby_rules::LobbyOptions::default();
         assert_eq!(o.get(OptionKey::KoCam), OptionValue::Bool(true));
@@ -749,10 +876,40 @@ mod tests {
         assert_eq!(room_page().rows.len(), 2);
         let lab = lab_experimental_page();
         assert_eq!(
-            lab.rows.iter().map(|r| r.key).take(3).collect::<Vec<_>>(),
-            [OptionKey::Parry, OptionKey::Mutators, OptionKey::Wheel]
+            lab.rows.iter().map(|r| r.key).take(8).collect::<Vec<_>>(),
+            [
+                OptionKey::Parry,
+                OptionKey::Dodge,
+                OptionKey::Dodge,
+                OptionKey::Dodge,
+                OptionKey::Dodge,
+                OptionKey::Dodge,
+                OptionKey::Mutators,
+                OptionKey::Wheel
+            ]
         );
-        assert!(lab.rows[1].multi);
+        assert!(lab.rows[6].multi);
+        assert_eq!(lab.headers, [(0, text::SECTION_DEFENSE), (6, text::MUTATOR), (7, text::CHAOS_WHEEL)]);
+    }
+
+    #[test]
+    fn the_dodge_rows_set_each_choice_and_offer_only_valid_ones() {
+        let rows = dodge_rows();
+        let mut o = DodgeOptions::default();
+        for r in &rows {
+            for (pick, _) in &r.values {
+                let Pick::Dodge(d) = *pick else { panic!("a dodge row's entries are dodge picks") };
+                let n = dodge_after(o, d);
+                assert!(n.valid(), "{d:?} gives valid options");
+                assert_eq!(dodge_id(dodge_now(d, n)), dodge_id(d), "the row shows the choice made");
+            }
+        }
+        o = dodge_after(o, DodgePick::On(true));
+        o = dodge_after(o, DodgePick::Count(0));
+        o = dodge_after(o, DodgePick::Steady(true));
+        assert_eq!(o, DodgeOptions { on: true, count: 0, steady: true, ..DodgeOptions::default() });
+        assert_eq!(text::dodge_count(12, BETA_DODGES), "12 (Beta)");
+        assert_eq!(text::dodge_count(0, BETA_DODGES), "Unlimited");
     }
 
     #[test]

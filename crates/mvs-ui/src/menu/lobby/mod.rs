@@ -532,6 +532,23 @@ pub fn sim_wheel(w: &mvs_protocol::setup::WheelWire) -> mvs_sim::setup::Wheel {
     }
 }
 
+/// The sim's dodge rules of a lobby's dodge options (the beta's while its switch is off).
+pub fn sim_dodge(d: mvs_protocol::lobby_rules::DodgeOptions) -> mvs_sim::setup::DodgeRules {
+    let d = d.in_play();
+    mvs_sim::setup::DodgeRules { count: d.count, recharge: d.recharge, on_hits: d.on_hits, steady: d.steady }
+}
+
+/// The lobby's dodge options of the sim's dodge rules (a replay's set-up, the Lab's config).
+pub fn wire_dodge(d: mvs_sim::setup::DodgeRules) -> mvs_protocol::lobby_rules::DodgeOptions {
+    mvs_protocol::lobby_rules::DodgeOptions {
+        on: d != mvs_sim::setup::DodgeRules::default(),
+        count: d.count,
+        recharge: d.recharge,
+        on_hits: d.on_hits,
+        steady: d.steady,
+    }
+}
+
 /// `f` on the menus' carry.
 pub fn with_carry<R>(f: impl FnOnce(&mut MenuCarry) -> R) -> R {
     CARRY.with(|c| f(&mut c.borrow_mut()))

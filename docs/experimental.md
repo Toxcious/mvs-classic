@@ -6,11 +6,11 @@ EXPERIMENTAL button (in the place of the beta's Reset To Defaults) opens them. E
 (online the host core keeps it). A lobby kept across its matches keeps its options. The page's rows are
 `experimental_page` in `mvs-ui` `menu/widgets/custom_settings.rs`; their words are in `menu/custom_text.rs`.
 
-The page is one list that scrolls, its rows under the headers of their groups: Defense (Parry), Match (Stock
+The page is one list that scrolls, its rows under the headers of their groups: Defense (Parry and the dodge rows), Match (Stock
 Mode, KO Cam, Play of the Match), Mutators (the checklist) and Chaos Wheel (its rows; all but its On / Off are
 hidden while it is off). The Lab has the same page without Match: its EXPERIMENTAL button under Move List in the
 pause menu (`lab_experimental_page`, `mvs-ui` `menu/screens/lab.rs`). The Lab's config holds them
-(`LabConfig::parry`, `mutators`, `wheel`); a change restarts the match at the unpause, as another roster does.
+(`LabConfig::parry`, `dodge`, `mutators`, `wheel`); a change restarts the match at the unpause, as another roster does.
 
 None of them changes a fighter's moves or feel (`AGENTS.md` "What the game is").
 
@@ -89,6 +89,28 @@ on all match. The match set-up carries it as `parry: true` (left out when off; P
 - The beta has no parry animation, spark or sound: the parrier keeps its dodge pose and shows PARRIED! where DODGED!
   would be, with the beta's reflect spark (PS_Reflect) and reflect sound; the attacker takes the beta's hit effects
   and the beta's stun bar (UI_IGv3_Struggle, no input prompt) over its stun. Bots do not parry on purpose.
+
+## Dodges (`dodge`)
+
+Dodge Meter: Beta (the beta's meter) or Custom, which shows four rows of its own; one lobby option
+(`lobby_rules::DodgeOptions`). Set back to Beta, the lobby keeps the rows' choices for the next time. The match
+set-up carries the rules in play as `dodge: { on, count, recharge, onHits, steady }`, left out at the beta's
+(PROTOCOL 38); the sim's part is
+`mvs-sim` `world/own_rules.rs` (`dodge_cost` and its neighbours) and the evade meter in `fighter/control.rs`.
+
+- **Dodges**: the dodges a full meter holds: 4, 6, 8, 12 (the beta's, 8.3 of the meter's 100 a dodge), 16, 24 or
+  Unlimited. Another count changes the share a dodge spends and a refill gives back; as in the beta, the dodge
+  that empties the meter is followed by one more with almost no invulnerability. Unlimited spends none, every
+  dodge with its whole invulnerability; the air dodges between landings stay the beta's two.
+- **Recharge Speed**: the wait between refills over time, a dodge each: None, Slow (1.5 times the fighter's own
+  wait), Normal (the beta's: 9 s for most fighters, quicker while crouching), Fast (half) or Very Fast (a quarter).
+- **Recharge on Hits**: each hit gives the fighter hit and the one that dealt it half a dodge back (the 2024
+  relaunch's rule), on top of the beta's own refund to a fighter hit while it dodges.
+- **Invulnerability**: Fades (the beta's: a dodge's invulnerability shrinks as the meter empties) or Steady
+  (whole for every dodge that spends the meter, none once it is empty).
+
+Parry's refund of two dodges is two of the set count's. Dodge Frenzy, a Chaos Wheel rule, still spends no meter
+while it is on.
 
 ## Chaos Wheel (`wheel`)
 

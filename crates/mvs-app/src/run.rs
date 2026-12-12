@@ -2672,6 +2672,7 @@ impl MatchLoop {
                     || c.selected_map != n.config.selected_map
                     || c.mutators != n.config.mutators
                     || c.parry != n.config.parry
+                    || c.dodge != n.config.dodge
             })
         };
         if self.lab_next.as_ref().is_some_and(|n| n.asked && left(n)) {

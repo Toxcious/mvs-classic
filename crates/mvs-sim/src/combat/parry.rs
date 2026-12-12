@@ -19,7 +19,7 @@
 use crate::actors::ActorRef;
 use crate::combat::HitPacket;
 use crate::combat::hit::knockback::{hitpause_scale, timer_count};
-use crate::consts::{EVADE_METER_COST, HITSTUN_CONV, HITSTUN_EXP};
+use crate::consts::{HITSTUN_CONV, HITSTUN_EXP};
 use crate::events::PopKind;
 use crate::fighter::FighterId;
 use crate::fighter::moves::V2;
@@ -56,8 +56,8 @@ pub const FREEZE: Real = 0.2;
 /// runs frames 0 to 10, from the freeze's end.
 pub const FREE_AFTER: i32 = 6;
 pub const INVULN_AFTER: i32 = 10;
-/// RegenerateEvadeMeter(2) of the relaunch's six: two dodges back.
-pub const METER_BACK: Real = 2.0 * EVADE_METER_COST;
+/// RegenerateEvadeMeter(2) of the relaunch's six: two dodges back (`own_rules::dodge_cost` each).
+pub const METER_BACK: Real = 2.0;
 /// OnAttackParried: the attacker's stun past the freeze is the freeze's 12 frames plus Lerp(0, 60) of the parried
 /// hit's damage over 5 to 25 and Lerp(0, 60) of the attacker's own damage over 40 to 150, the sum held to 21..90.
 const ATTACK_DAMAGE: (Real, Real) = (5.0, 25.0);
@@ -109,7 +109,8 @@ pub fn dodged(w: &mut World, vic: FighterId, host: ActorRef) -> bool {
     let tick = me.clock.tick;
     let frames = timer_count(FREEZE);
     crate::combat::hit::set_hit_pause(w, vic, crate::real(frames), FREEZE);
-    crate::fighter::control::replenish_evade(w, vic, METER_BACK);
+    let back = METER_BACK * crate::world::own_rules::dodge_cost(w);
+    crate::fighter::control::replenish_evade(w, vic, back);
     // one count of invulnerability for the parry, kept once (a second parry before it ends moves its end)
     if w.fighter(vic).evade.parry.invuln_tick.is_none() {
         crate::fighter::control::enable_invulnerability(w, vic, true, false);

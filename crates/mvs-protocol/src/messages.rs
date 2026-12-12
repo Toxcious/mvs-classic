@@ -23,6 +23,7 @@ pub enum OptionWire {
     Bool(bool),
     Number(u32),
     Wheel(crate::lobby_rules::WheelOptions),
+    Dodge(crate::lobby_rules::DodgeOptions),
 }
 
 /// What a game sends the host core.

@@ -276,6 +276,7 @@ pub fn taken_knockback(w: &World, f: FighterId) -> Real {
 /// on the player, `modes::gauntlet::lifesteal`).
 pub fn damage_dealt(w: &mut World, f: FighterId, damage: Real, dealer: Option<FighterId>) {
     crate::world::wheel_events::potato_dealt(w, f, damage, dealer);
+    dodge_hit_refund(w, f, damage, dealer);
     if crate::modes::gauntlet::on(w) {
         crate::modes::gauntlet::score::on_damage(w, f, damage, dealer); // (a run's no-hit wave, its damage dealt)
     }
@@ -297,9 +298,48 @@ pub fn air_evade_max(w: &World, f: FighterId) -> Real {
     if dodge_frenzy(w, f) { Real::MAX } else { crate::consts::AIR_EVADE_MAX }
 }
 
-/// Whether a dodge of `f` spends the dodge meter (not under Dodge Frenzy).
+/// Whether a dodge of `f` spends the dodge meter (not under Dodge Frenzy, nor with no dodge limit).
 pub fn evade_spends(w: &World, f: FighterId) -> bool {
-    !dodge_frenzy(w, f)
+    !dodge_frenzy(w, f) && w.setup.dodge.count != 0
+}
+
+/// The meter a dodge spends and a refill gives back: the beta's EVADE_METER_COST (12 to a full meter), or the share
+/// that makes the set-up's count; the meter stays MAX_EVADE_COUNT.
+pub fn dodge_cost(w: &World) -> Real {
+    let n = w.setup.dodge.count;
+    if n == crate::setup::BETA_DODGES || n == 0 {
+        crate::consts::EVADE_METER_COST
+    } else {
+        crate::consts::EVADE_METER_COST * Real::from(crate::setup::BETA_DODGES) / Real::from(n)
+    }
+}
+
+/// The share of EvadeInvulnerabilityRechargeTime the meter's refill waits, or None for no refill over time.
+pub fn dodge_recharge_scale(w: &World) -> Option<Real> {
+    match w.setup.dodge.recharge {
+        0 => None,
+        1 => Some(1.5),
+        3 => Some(0.5),
+        4 => Some(0.25),
+        _ => Some(1.0),
+    }
+}
+
+/// Whether a dodge that spent the meter keeps its whole invulnerability (the Invulnerability row's Steady).
+pub fn dodge_steady(w: &World) -> bool {
+    w.setup.dodge.steady
+}
+
+/// Recharge on Hits: half a dodge back to the fighter that took `damage` from another and to its dealer.
+// Deviation: the relaunch (MeterRegeneratedOnDealtHit / OnReceivedHit 0.5) gives it once per hit; the port gives it
+// per damage record, so a hit of several records (a multi-hit's each, a burn's ticks) gives it each time.
+fn dodge_hit_refund(w: &mut World, f: FighterId, damage: Real, dealer: Option<FighterId>) {
+    let Some(d) = dealer.filter(|&d| d != f && damage > 0.0 && w.setup.dodge.on_hits) else { return };
+    let back = dodge_cost(w) * 0.5;
+    crate::fighter::control::replenish_evade(w, f, back);
+    if !w.fighter(d).life.is_minion {
+        crate::fighter::control::replenish_evade(w, d, back);
+    }
 }
 
 /// Whether `f` jumps under Moon Jump: the rule, or a Gauntlet card on the run's player.

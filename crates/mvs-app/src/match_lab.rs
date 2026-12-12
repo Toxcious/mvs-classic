@@ -193,6 +193,7 @@ pub struct LabControl {
     mutators_at_pause: MutatorSet,
     wheel_at_pause: mvs_protocol::lobby_rules::WheelOptions,
     parry_at_pause: bool,
+    dodge_at_pause: mvs_protocol::lobby_rules::DodgeOptions,
     /// Ticks of HandleAllPlayerDataAcked's Delay(1.0); 0 = no spawn pending.
     spawn_left: u32,
     /// What the match runs with (rosterOf at its start).
@@ -216,6 +217,7 @@ impl LabControl {
             mutators_at_pause: MutatorSet::default(),
             wheel_at_pause: mvs_protocol::lobby_rules::WheelOptions::default(),
             parry_at_pause: false,
+            dodge_at_pause: mvs_protocol::lobby_rules::DodgeOptions::default(),
             map_at_pause: String::new(),
             spawn_left: 0,
             roster,
@@ -291,6 +293,7 @@ impl LabControl {
             self.mutators_at_pause = st.config.mutators;
             self.wheel_at_pause = st.config.wheel;
             self.parry_at_pause = st.config.parry;
+            self.dodge_at_pause = st.config.dodge;
             self.map_at_pause = st.config.selected_map.clone();
             self.map_roll = None;
             out.push(LabEffect::Paused(true));
@@ -317,7 +320,8 @@ impl LabControl {
             .any(|(n, p)| self.config_at_pause.get(n).is_none_or(|old| !lab_players_equal(p, old)))
             || st.config.mutators != self.mutators_at_pause
             || st.config.wheel != self.wheel_at_pause
-            || st.config.parry != self.parry_at_pause;
+            || st.config.parry != self.parry_at_pause
+            || st.config.dodge != self.dodge_at_pause;
         if changed {
             self.respawn(st, i, &mut out);
         }

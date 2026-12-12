@@ -583,6 +583,27 @@ fn draw_the_experimental_pages() {
     draw(&mut l, &format!("{dir}/scrolled.png"));
     scroll_to_end(&mut l);
     draw(&mut l, &format!("{dir}/end.png"));
+    // the dodge meter's switch on Custom shows its rows
+    let row = l.find("customGameExperimental", "Option_Dodge");
+    let (x, y) = l.centre(l.find("customGameExperimental", "SettingsScroll"));
+    l.frames(3, &[MenuInput::MouseMove { x, y }]);
+    for _ in 0..20 {
+        l.frames(2, &[MenuInput::Wheel { notches: 3.0 }]);
+    }
+    l.frames(20, &[]);
+    let open = l.screen.view.tree().find_in(row, "mainInteractor");
+    l.click(open);
+    l.frames(30, &[]);
+    let custom = {
+        let t = l.screen.view.tree();
+        t.ids()
+            .filter(|&w| t.user_class(w) == Some("UI_ContextButton") && t.widget(w).parent.is_some())
+            .find(|&w| t.widget(t.find_in(w, "label")).text.ends_with(mvs_ui::menu::custom_text::DODGE_CUSTOM))
+            .expect("the Custom row")
+    };
+    l.click(custom);
+    l.frames(30, &[]);
+    draw(&mut l, &format!("{dir}/custom.png"));
 }
 
 impl Lobby {

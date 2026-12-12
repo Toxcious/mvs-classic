@@ -711,10 +711,19 @@ mod tests {
             mutators: Some(vec!["Mutator".into()]),
             wheel: Some(WheelWire { pool: vec!["Mutator".into()], seconds: 20, warn: 5, chaos: None, two: true }),
             parry: true,
+            dodge: mvs_protocol::lobby_rules::DodgeOptions {
+                on: true,
+                count: 24,
+                recharge: 4,
+                on_hits: true,
+                steady: false,
+            },
             spectators: vec![SpectatorWire { account_id: "s".into(), username: "Ann".into() }],
         };
         let setup = setup_of_wire(&wire).expect("the set-up reads");
         assert!(setup.players.len() == 2 && setup.parry);
+        let d = setup.dodge;
+        assert!(d.count == 24 && d.recharge == 4 && d.on_hits && !d.steady, "the dodge rules read: {d:?}");
         let none = MatchSetupWire { spectators: Vec::new(), ..wire };
         assert_eq!(setup, setup_of_wire(&none).expect("the set-up reads"), "spectators change nothing in the match");
     }

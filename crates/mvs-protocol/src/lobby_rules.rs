@@ -127,10 +127,12 @@ pub enum OptionKey {
     PlayOfMatch,
     /// (the port's own) An experimental rule: a neutral dodge parries a hit early in it (`MatchSetupWire::parry`).
     Parry,
+    /// (the port's own) The dodge meter's rules (`DodgeOptions`, `MatchSetupWire::dodge`).
+    Dodge,
 }
 
 impl OptionKey {
-    pub const ALL: [OptionKey; 8] = [
+    pub const ALL: [OptionKey; 9] = [
         OptionKey::Public,
         OptionKey::Stocks,
         OptionKey::InvitedOnly,
@@ -139,6 +141,7 @@ impl OptionKey {
         OptionKey::KoCam,
         OptionKey::PlayOfMatch,
         OptionKey::Parry,
+        OptionKey::Dodge,
     ];
 }
 
@@ -148,12 +151,66 @@ pub enum OptionValue {
     Bool(bool),
     Set(MutatorSet),
     Wheel(WheelOptions),
+    Dodge(DodgeOptions),
 }
 
 /// The Chaos Wheel's window lengths the lobby offers, seconds.
 pub const WHEEL_SECONDS_CHOICES: [u32; 6] = [10, 15, 20, 30, 45, 60];
 /// The Chaos Wheel's warnings the lobby offers, seconds ahead of a change.
 pub const WHEEL_WARN_CHOICES: [u32; 2] = [3, 5];
+
+/// (the port's own) The dodge counts a full meter holds that the lobby offers; 0 is no limit (a dodge spends
+/// none of the meter).
+pub const DODGE_COUNT_CHOICES: [u8; 7] = [4, 6, 8, BETA_DODGES, 16, 24, 0];
+/// The beta's count: its meter (MAX_EVADE_COUNT 100) less EVADE_METER_COST 8.3 a dodge.
+pub const BETA_DODGES: u8 = 12;
+/// The meter's refill over time: 0 none, 1 slow, 2 the beta's, 3 fast, 4 very fast.
+pub const DODGE_RECHARGE_CHOICES: u8 = 5;
+/// The beta's refill.
+pub const BETA_RECHARGE: u8 = 2;
+
+/// (the port's own) The dodge meter's rules a lobby holds (the Experimental page's Defense rows); on the wire an
+/// object, left off at the beta's. Its choices count only while `on` (the Dodge Meter row's Custom); off, the
+/// lobby keeps them for the next time it is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DodgeOptions {
+    /// The custom rules in play (Custom), or the beta's (Beta).
+    #[serde(default)]
+    pub on: bool,
+    /// The dodges a full meter holds, one of `DODGE_COUNT_CHOICES`.
+    pub count: u8,
+    /// The refill over time, below `DODGE_RECHARGE_CHOICES`.
+    pub recharge: u8,
+    /// Half a dodge back for each hit dealt and each hit taken (the 2024 relaunch's MeterRegeneratedOnDealtHit and
+    /// OnReceivedHit, 0.5 of its meter's 6).
+    pub on_hits: bool,
+    /// Every dodge with the full invulnerability, where the beta's shrinks as the meter empties.
+    pub steady: bool,
+}
+
+impl Default for DodgeOptions {
+    fn default() -> DodgeOptions {
+        DodgeOptions { on: false, count: BETA_DODGES, recharge: BETA_RECHARGE, on_hits: false, steady: false }
+    }
+}
+
+impl DodgeOptions {
+    /// The beta's rules (left off the wire).
+    pub fn is_default(&self) -> bool {
+        *self == DodgeOptions::default()
+    }
+
+    /// The rules a match plays: these while on, else the beta's.
+    pub fn in_play(self) -> DodgeOptions {
+        if self.on { self } else { DodgeOptions::default() }
+    }
+
+    /// Choices a member may send: a listed count and refill.
+    pub fn valid(self) -> bool {
+        DODGE_COUNT_CHOICES.contains(&self.count) && self.recharge < DODGE_RECHARGE_CHOICES
+    }
+}
 
 /// The Chaos Wheel's choices a lobby holds (the CHAOS WHEEL screen); on the wire an object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,6 +346,8 @@ pub struct LobbyOptions {
     pub play_of_match: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub parry: bool,
+    #[serde(default, skip_serializing_if = "DodgeOptions::is_default")]
+    pub dodge: DodgeOptions,
 }
 
 impl Default for LobbyOptions {
@@ -302,6 +361,7 @@ impl Default for LobbyOptions {
             ko_cam: true,
             play_of_match: false,
             parry: false,
+            dodge: DodgeOptions::default(),
         }
     }
 }
@@ -330,6 +390,7 @@ impl LobbyOptions {
             OptionKey::KoCam => OptionValue::Bool(self.ko_cam),
             OptionKey::PlayOfMatch => OptionValue::Bool(self.play_of_match),
             OptionKey::Parry => OptionValue::Bool(self.parry),
+            OptionKey::Dodge => OptionValue::Dodge(self.dodge),
         }
     }
 
@@ -345,6 +406,7 @@ impl LobbyOptions {
             (OptionKey::Parry, OptionValue::Bool(b)) => self.parry = b,
             (OptionKey::Mutators, OptionValue::Set(m)) if MutatorSet::of(m.0).is_some() => self.mutators = m,
             (OptionKey::Wheel, OptionValue::Wheel(o)) if o.valid() => self.wheel = o,
+            (OptionKey::Dodge, OptionValue::Dodge(o)) if o.valid() => self.dodge = o,
             _ => return false,
         }
         true
@@ -492,6 +554,8 @@ pub struct LobbySetup {
     pub wheel: Option<WheelWire>,
     /// The Parry rule (MatchSetupWire parry).
     pub parry: bool,
+    /// The dodge rules (MatchSetupWire dodge).
+    pub dodge: DodgeOptions,
 }
 
 /// What a map has to hold for the match a lobby starts now (`LobbyRules::match_shape`).
@@ -1060,6 +1124,7 @@ impl LobbyRules {
                 mutators: self.options.mutators.names(),
                 wheel: wheel_rule(self.options.wheel),
                 parry: self.options.parry,
+                dodge: self.options.dodge.in_play(),
             },
             usernames: order.iter().map(|(p, _)| p.username.clone()).collect(),
             ids: order.iter().map(|(p, _)| p.account_id.clone()).collect(),
@@ -1388,6 +1453,33 @@ mod tests {
         r.set_team_style(LobbyStyle::FreeForAll);
         assert_eq!(r.match_shape().team_style, FREE_FOR_ALL);
         assert_eq!(r.match_setup().setup.team_style, FREE_FOR_ALL);
+    }
+
+    #[test]
+    fn the_dodge_options_reach_the_set_up_and_leave_the_beta_off_the_wire() {
+        let mut r = lobby();
+        let wire = |d: DodgeOptions| {
+            let w = crate::setup::MatchSetupWire { dodge: d, ..Default::default() };
+            serde_json::to_value(&w).expect("the set-up writes")
+        };
+        assert!(wire(r.match_setup().setup.dodge).get("dodge").is_none(), "the beta's rules are left off");
+        // (the choices made while the switch is off play the beta's, and are kept)
+        let off = DodgeOptions { count: 6, recharge: 0, on_hits: true, steady: true, on: false };
+        assert!(r.set_option(OptionKey::Dodge, OptionValue::Dodge(off)));
+        assert_eq!(r.match_setup().setup.dodge, DodgeOptions::default());
+        assert_eq!(r.options.dodge, off);
+        let d = DodgeOptions { on: true, ..off };
+        assert!(r.set_option(OptionKey::Dodge, OptionValue::Dodge(d)));
+        assert_eq!(r.match_setup().setup.dodge, d);
+        assert_eq!(
+            wire(d)["dodge"],
+            serde_json::json!({ "on": true, "count": 6, "recharge": 0, "onHits": true, "steady": true })
+        );
+        // refused: an unlisted count, a refill past the list, a value of another kind
+        assert!(!r.set_option(OptionKey::Dodge, OptionValue::Dodge(DodgeOptions { count: 7, ..d })));
+        assert!(!r.set_option(OptionKey::Dodge, OptionValue::Dodge(DodgeOptions { recharge: 5, ..d })));
+        assert!(!r.set_option(OptionKey::Dodge, OptionValue::Bool(true)));
+        assert_eq!(r.match_setup().setup.dodge, d);
     }
 
     #[test]

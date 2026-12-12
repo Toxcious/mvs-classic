@@ -3,8 +3,8 @@
 //! to all members as "lobby.state" { id, ev, data }: the whole lobby and the event it stands for.
 
 use mvs_protocol::lobby_rules::{
-    BOT_DIFFICULTY_EXPERT, BOT_DIFFICULTY_MIN, LobbyPlayer, LobbyRules, LobbyStyle, MatchShape, MutatorSet, OptionKey,
-    OptionValue, WheelOptions, bot_name,
+    BOT_DIFFICULTY_EXPERT, BOT_DIFFICULTY_MIN, DodgeOptions, LobbyPlayer, LobbyRules, LobbyStyle, MatchShape,
+    MutatorSet, OptionKey, OptionValue, WheelOptions, bot_name,
 };
 use mvs_protocol::messages::{HostWhy, LobbyErrorWhy, LobbyRefusedWhy, RefusedWhy, ServerMessage};
 use mvs_protocol::names::clean_name;
@@ -31,6 +31,7 @@ fn option_value(key: Option<&Value>, value: Option<&Value>) -> Option<(OptionKey
         "koCam" => OptionKey::KoCam,
         "playOfMatch" => OptionKey::PlayOfMatch,
         "parry" => OptionKey::Parry,
+        "dodge" => OptionKey::Dodge,
         _ => return None,
     };
     match key {
@@ -42,6 +43,10 @@ fn option_value(key: Option<&Value>, value: Option<&Value>) -> Option<(OptionKey
         OptionKey::Wheel => {
             let o: WheelOptions = serde_json::from_value(value?.clone()).ok()?;
             Some((key, OptionValue::Wheel(o)))
+        }
+        OptionKey::Dodge => {
+            let o: DodgeOptions = serde_json::from_value(value?.clone()).ok()?;
+            Some((key, OptionValue::Dodge(o)))
         }
         _ => value?.as_bool().map(|b| (key, OptionValue::Bool(b))),
     }
@@ -106,6 +111,7 @@ fn setup_wire(r: &LobbyRules, spectators: &[String]) -> (MatchSetupWire, Vec<Str
         mutators: (!s.mutators.is_empty()).then_some(s.mutators),
         wheel: s.wheel,
         parry: s.parry,
+        dodge: s.dodge,
         spectators: spectators
             .iter()
             .filter_map(|id| r.find(id))

@@ -1226,7 +1226,13 @@ impl LabPanel {
     /// (the port's own) What the Experimental Settings and Chaos Wheel pages read of the Lab: its Parry, mutators and
     /// wheel, the leader's to change.
     fn experimental_view(c: &LabConfig, leader: bool) -> LobbyView {
-        let options = LobbyOptions { mutators: c.mutators, wheel: c.wheel, parry: c.parry, ..LobbyOptions::default() };
+        let options = LobbyOptions {
+            mutators: c.mutators,
+            wheel: c.wheel,
+            parry: c.parry,
+            dodge: c.dodge,
+            ..LobbyOptions::default()
+        };
         LobbyView { leader, team_style: 0, options }
     }
 
@@ -1571,6 +1577,7 @@ impl Controller for LabPanel {
                     match (key, value) {
                         (_, OptionValue::Set(m)) => c.mutators = m,
                         (_, OptionValue::Wheel(o)) => c.wheel = o,
+                        (_, OptionValue::Dodge(o)) => c.dodge = o,
                         (OptionKey::Parry, OptionValue::Bool(b)) => c.parry = b,
                         (_, OptionValue::Bool(_)) => return,
                     }

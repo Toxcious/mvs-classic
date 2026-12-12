@@ -592,11 +592,13 @@ impl NetLobby {
             OptionKey::KoCam => "koCam",
             OptionKey::PlayOfMatch => "playOfMatch",
             OptionKey::Parry => "parry",
+            OptionKey::Dodge => "dodge",
         };
         let value = match value {
             OptionValue::Bool(b) => OptionWire::Bool(b),
             OptionValue::Set(m) => OptionWire::Number(m.0),
             OptionValue::Wheel(o) => OptionWire::Wheel(o),
+            OptionValue::Dodge(o) => OptionWire::Dodge(o),
         };
         self.send(ClientMessage::LobbySetOption { key: key.to_string(), value });
     }

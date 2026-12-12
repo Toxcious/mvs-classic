@@ -14,7 +14,7 @@ use crate::consts::AIR_SPECIAL_MAX;
 use crate::consts::DELTA_SECONDS;
 use crate::consts::DT;
 use crate::consts::{ATTACK_SPAM_WINDOW, RECENT_ATTACK_QUEUE};
-use crate::consts::{EVADE_BLINK_FRESNEL, EVADE_METER_COST, EVADE_RECHARGE_AMOUNT, MAX_EVADE_COUNT};
+use crate::consts::{EVADE_BLINK_FRESNEL, MAX_EVADE_COUNT};
 use crate::events::Event;
 use crate::events::Fid;
 use crate::events::NotifyRef;
@@ -2690,13 +2690,15 @@ pub fn clear_invuln(w: &mut World, f: FighterId) {
 
 /// `updateEvadeValues`: UpdateEvadeValues (also IncrementEvadeCount).
 pub fn update_evade_values(w: &mut World, f: FighterId) {
-    let spends = crate::world::own_rules::evade_spends(w, f); // the port's own Dodge Frenzy spends none
+    // the port's own Dodge Frenzy and dodge rules: no limit spends none, another count another cost
+    let spends = crate::world::own_rules::evade_spends(w, f);
+    let cost = crate::world::own_rules::dodge_cost(w);
     let e = &mut w.fighter_mut(f).evade;
     if !spends {
         e.last_evade_spent_meter = true;
     } else if e.evade_count < MAX_EVADE_COUNT {
         e.last_evade_spent_meter = true;
-        e.evade_count = js::min(e.evade_count + EVADE_METER_COST, MAX_EVADE_COUNT);
+        e.evade_count = js::min(e.evade_count + cost, MAX_EVADE_COUNT);
     } else {
         e.last_evade_spent_meter = false;
         // @612
@@ -2704,7 +2706,13 @@ pub fn update_evade_values(w: &mut World, f: FighterId) {
     }
     let r = w.fighter(f).evade.evade_count / MAX_EVADE_COUNT;
     let base = evade_base_invuln(w, f);
-    w.fighter_mut(f).evade.evade_invuln_time = base * (1.0 - r * r);
+    let time = if crate::world::own_rules::dodge_steady(w) {
+        // (the port's own Steady: whole while the dodge spent the meter, none once it is empty)
+        if w.fighter(f).evade.last_evade_spent_meter { base } else { 0.0 }
+    } else {
+        base * (1.0 - r * r)
+    };
+    w.fighter_mut(f).evade.evade_invuln_time = time;
 }
 
 /// `replenishEvade`: ReplenishDodgeMeter (BPI_DecrementEvadeCount, DecrementEvadeCount).
@@ -2725,6 +2733,8 @@ pub fn replenish_evade(w: &mut World, f: FighterId, amount: Real) {
 /// (never reset) restarts the looping timer that calls DecrementEvadeCount every EvadeInvulnerabilityRechargeTime.
 /// World timers keep running through hitpause and while dead.
 pub fn tick_evade_regen(w: &mut World, f: FighterId) {
+    // the port's own Recharge Speed: None gives no refill over time
+    let Some(scale) = crate::world::own_rules::dodge_recharge_scale(w) else { return };
     let me = w.fighter_mut(f);
     let tick = crate::real(me.clock.tick);
     // The DoOnce's K2_SetTimerDelegate (68693) replaces a timer ResetEvadeRegenTimer started before it.
@@ -2738,11 +2748,13 @@ pub fn tick_evade_regen(w: &mut World, f: FighterId) {
     }
     let start = me.evade.evade_regen_start;
     // EvadeInvulnerabilityRechargeTime
-    let t = evade_recharge(w, f);
+    let t = evade_recharge(w, f) * scale;
     let period = js::round(t * 60.0);
     let n = tick - start;
     if n > 0.0 && n % period == 0.0 {
-        replenish_evade(w, f, EVADE_RECHARGE_AMOUNT);
+        // EVADE_RECHARGE_AMOUNT, the cost of a dodge (the port's own dodge count scales both)
+        let amount = crate::world::own_rules::dodge_cost(w);
+        replenish_evade(w, f, amount);
     }
 }
 

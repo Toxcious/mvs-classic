@@ -163,6 +163,32 @@ pub struct MatchSetup {
     /// (the port's own) The experimental Parry rule, on all match (`combat::parry`): a custom game's or the Lab's
     /// Parry row.
     pub parry: bool,
+    /// (the port's own) The dodge meter's rules (`world::own_rules` `dodge_cost` and its neighbours): a custom
+    /// game's or the Lab's Defense rows; the beta's by default.
+    pub dodge: DodgeRules,
+}
+
+/// (the port's own) The dodge meter's rules of a custom game or the Lab (mvs_protocol `DodgeOptions`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DodgeRules {
+    /// The dodges a full meter holds (the beta's 12: EVADE_METER_COST 8.3 of MAX_EVADE_COUNT 100); 0 is no limit.
+    pub count: u8,
+    /// The refill over time: 0 none, 1 slow, 2 the beta's, 3 fast, 4 very fast.
+    pub recharge: u8,
+    /// Half a dodge back to both fighters of each hit.
+    pub on_hits: bool,
+    /// A dodge that spends the meter has the whole invulnerability, not the beta's share that shrinks as it empties.
+    pub steady: bool,
+}
+
+/// The beta's dodge count and refill.
+pub const BETA_DODGES: u8 = 12;
+pub const BETA_RECHARGE: u8 = 2;
+
+impl Default for DodgeRules {
+    fn default() -> DodgeRules {
+        DodgeRules { count: BETA_DODGES, recharge: BETA_RECHARGE, on_hits: false, steady: false }
+    }
 }
 
 /// `MATCH_START_TICKS`: BPI_SetMatchStarted, counted from the first game tick.

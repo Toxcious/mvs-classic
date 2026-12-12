@@ -382,10 +382,30 @@ pub fn setup_of(v: &serde_json::Value) -> Result<MatchSetup, String> {
             "mode" => s.mode = Some(mode_of(v)?.0),
             "wheel" => s.wheel = Some(wheel::setup_of(v)?),
             "parry" => s.parry = v.as_bool().ok_or("parry")?,
+            "dodge" => s.dodge = dodge_of(v)?,
             k => return Err(format!("the set-up's {k} (no rule to read it)")),
         }
     }
     Ok(s)
+}
+
+/// A set-up's `dodge` (mvs_protocol `DodgeOptions`): its fields, each the beta's where absent.
+fn dodge_of(v: &serde_json::Value) -> Result<mvs_sim::setup::DodgeRules, String> {
+    let mut d = mvs_sim::setup::DodgeRules::default();
+    let small = |k: &str| v.get(k).map(|n| n.as_u64().and_then(|n| u8::try_from(n).ok()).ok_or(format!("dodge {k}")));
+    if let Some(n) = small("count") {
+        d.count = n?;
+    }
+    if let Some(n) = small("recharge") {
+        d.recharge = n?;
+    }
+    if let Some(b) = v.get("onHits") {
+        d.on_hits = b.as_bool().ok_or("dodge onHits")?;
+    }
+    if let Some(b) = v.get("steady") {
+        d.steady = b.as_bool().ok_or("dodge steady")?;
+    }
+    Ok(d)
 }
 
 /// A set-up's `mode` (`record::TutorialMode`, `record::WavesMode`, `record::GauntletMode`): the sim's, and the

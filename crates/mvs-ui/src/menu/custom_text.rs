@@ -45,6 +45,26 @@ pub const STOCK_MODE: &str = "Stock Mode";
 pub const KO_CAM: &str = "KO Cam";
 pub const PLAY_OF_THE_MATCH: &str = "Play of the Match";
 pub const PARRY: &str = "Parry";
+/// The dodge meter's rows (custom_settings `dodge_rows`): the switch and its choices.
+pub const DODGE_METER: &str = "Dodge Meter";
+pub const DODGE_BETA: &str = "Beta";
+pub const DODGE_CUSTOM: &str = "Custom";
+pub const DODGES: &str = "Dodges";
+pub const DODGE_RECHARGE: &str = "Recharge Speed";
+pub const DODGE_ON_HITS: &str = "Recharge on Hits";
+pub const DODGE_INVULNERABILITY: &str = "Invulnerability";
+pub const DODGE_FADES: &str = "Fades";
+pub const DODGE_STEADY: &str = "Steady";
+/// The refill rates, in `DodgeOptions::recharge`'s order.
+pub const DODGE_RATES: [&str; 5] = ["None", "Slow", "Normal", "Fast", "Very Fast"];
+/// A dodge count's name: Unlimited for 0, the beta's marked.
+pub fn dodge_count(n: u8, beta: u8) -> String {
+    match n {
+        0 => "Unlimited".into(),
+        n if n == beta => format!("{n} (Beta)"),
+        n => n.to_string(),
+    }
+}
 pub const CHAOS_WHEEL: &str = "Chaos Wheel";
 /// The Experimental page's sections (custom_settings `Section`; Mutators is `MUTATOR`).
 pub const SECTION_DEFENSE: &str = "Defense";
