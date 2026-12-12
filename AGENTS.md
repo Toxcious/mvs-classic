@@ -19,6 +19,8 @@ These rules hold for anyone changing the code, by hand or with an agent.
   section: look a rule up there before you derive it again, and add a row for a new one.
 - The beta's own behaviour is read from your copy of it: `tools/analysis/README.md` is how a package becomes
   readable pseudo-code.
+- For a coding agent that takes agent definitions (`.claude/agents/`): `decode` reads the build, `port` makes one
+  change and proves it, `review` reads a diff. Each is these rules cut to one job.
 - A file too long to read whole (a few are over 2,000 lines) is cut along its parts: `foo.rs` beside a `foo/`
   folder holds the shared types, and each part's first line says what it is.
 
