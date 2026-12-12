@@ -3,6 +3,7 @@
 //! prints that command first. `cargo dev` alone lists them; `cargo dev doctor` says what a machine still lacks.
 
 mod doctor;
+mod dump;
 mod test_run;
 
 use std::path::{Path, PathBuf};
@@ -31,6 +32,9 @@ While you work
                          records the baseline the trace run compares with; --replace records over one
   store [ls <kind> [prefix] | cat <kind> <path>]
                          what the dev store holds
+  dump <command> <regex> [outdir]
+                         reads packages out of your paks with tools/cue4dump (list, json, tex, mesh,
+                         anim: its header lists them); needs the .NET 10 SDK
   bindings [--check]     writes the Direct3D bindings again from their name list (--check: only compares)
   tool <program> [arguments]
                          any other program of the workspace by its name (trace-show, render-frame, ...)
@@ -206,6 +210,7 @@ fn dispatch(command: &str, rest: &[String]) -> Res<()> {
             cargo(&v)
         }
         "bindings" => cargo(&with_args(&["run", "--locked", "--manifest-path", "tools/d3d-bindings/Cargo.toml"], rest)),
+        "dump" => dump::run(&root(), rest),
         "tool" => {
             let Some((program, args)) = rest.split_first() else {
                 return Err("tool <program> [arguments]: a program of the workspace, such as trace-show".into());

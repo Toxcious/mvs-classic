@@ -76,6 +76,9 @@ builds one, `--force` all). Editing a kind's code does not by itself rebuild it:
 `cargo dev store` lists what the store holds, `cargo dev store ls <kind>` a kind's entries, and
 `cargo dev store cat <kind> <path>` prints one.
 
+To read the beta itself rather than the store (a package as JSON, a Blueprint as pseudo-code), `cargo dev dump` runs
+the dumper on your paks: `tools/analysis/README.md` is the recipe.
+
 ### Run it
 ```powershell
 cargo dev play
