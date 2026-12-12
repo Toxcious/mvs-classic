@@ -559,6 +559,9 @@ pub struct MatchLoop {
     lab_effect: Option<LabEffect>,
     /// TrainGameMode Destroy All Players, run at the next tick (its events are the tick's).
     abduct_pending: bool,
+    /// A Lab reset asked between ticks (the hotkey, the Lab Tools' Reset): run after the next tick's step, where the
+    /// spawn's reset runs, so its events (the item labels' exits) reach that tick's present and are not cleared.
+    lab_reset_pending: Option<Vec<f64>>,
     /// The Lab's next match loading on the loader: ahead of its restart, or asked for and waited on.
     lab_next: Option<LabNext>,
     /// The level goes on into a Lab restart: its ambience stays.
@@ -1483,6 +1486,7 @@ impl MatchLoop {
             lab,
             lab_backdrop: None,
             lab_effect: None,
+            lab_reset_pending: None,
             abduct_pending: false,
             lab_next: None,
             keep_level: false,
@@ -1808,6 +1812,9 @@ impl MatchLoop {
         }
         if let Some(t) = self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()) {
             t.apply_pins(&mut self.world, tools_on);
+        }
+        if let Some(d) = self.lab_reset_pending.take() {
+            self.lab_reset(sh, &d);
         }
         if let Some(e) = self.lab.as_mut().and_then(|l| l.tick(sh)) {
             match e {
@@ -2575,7 +2582,7 @@ impl MatchLoop {
                     self.abduct_pending = true;
                     self.lab_ahead(sh);
                 }
-                LabEffect::Reset { starting_damage } => self.lab_reset(sh, &starting_damage),
+                LabEffect::Reset { starting_damage } => self.lab_reset_pending = Some(starting_damage),
                 LabEffect::MapLoad(roll) => {
                     // OnMapLoadRequested: the cover is up (LabHost); Destroy All Players at the next tick, the music
                     // and ambience out under the cover (the port's own)
