@@ -342,36 +342,17 @@ pub struct PreviewEntry {
     /// The ScaleOverrides placements by key (MainMenu_You ... FaceOff_Friend): the actor's relative location (Y
     /// negated by the reader when FacingLeft) and the mesh's scale per axis.
     pub placements: IndexMap<String, Placement>,
-    /// None: the skin has none (BP_CharacterPreview @5999-6327): nothing plays.
+    /// The skin's, else (a further skin with none) its default skin's. None: an entry the import did not write
+    /// (nothing plays).
     pub preview_idle: Option<SceneMontage>,
     /// The montage the main menu plays (BP_CharacterPreview @5999: BPI_IsInMainMenu picks HomescreenIdle over
-    /// PreviewIdle). None: the skin has none: nothing plays.
+    /// PreviewIdle): the skin's, else its default skin's. None: as `preview_idle`.
     pub homescreen_idle: Option<SceneMontage>,
-    /// The sequence the skin's AnimBP plays with no montage and no pawn, where PreviewIdle or HomescreenIdle is None
-    /// (BP_CharacterPreview plays nothing then: the mesh shows its anim graph's pose).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_clip: Option<BaseClip>,
     /// The rig's class name.
     pub rig: String,
     pub mirror_when: MirrorWhen,
     /// In the rig's space (origin 0, unmirrored), each with `mirror`.
     pub lights: Vec<SpotLight>,
-}
-
-/// A sequence player's clip as the anim graph plays it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BaseClip {
-    /// The AnimSequence's name.
-    pub clip: String,
-    /// Its SequenceLength.
-    pub length: f64,
-    /// The player's PlayRate times the sequence's RateScale.
-    pub rate: f64,
-    /// The player's StartPosition.
-    pub start: f64,
-    /// bLoopAnimation.
-    pub looping: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

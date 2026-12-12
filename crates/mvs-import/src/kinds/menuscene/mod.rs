@@ -73,7 +73,8 @@ fn bind(cx: &Cx<'_>, job: &Job) -> Result<MenuSceneEntry, KindError> {
         ),
         Job::Preview(p) => {
             let n = if p.skin.is_empty() { "Default" } else { &p.skin };
-            let d = prematch::bind_preview(&scope, &p.key, &p.path, p.skin.is_empty())?;
+            let default = Some(p.default.as_str()).filter(|d| !d.is_empty());
+            let d = prematch::bind_preview(&scope, &p.key, &p.path, default)?;
             (format!("Preview/{}/{n}", p.key), SceneData::Preview(Box::new(d)))
         }
     };
@@ -159,7 +160,6 @@ mod tests {
                 placements,
                 preview_idle: None,
                 homescreen_idle: None,
-                base_clip: None,
                 rig: "BP_Rig".into(),
                 mirror_when: MirrorWhen::Left,
                 lights: Vec::new(),
@@ -172,7 +172,7 @@ mod tests {
         assert_eq!(entry_bytes(&back).unwrap(), b);
         assert_eq!(
             menuscene_dir() + &preview_suffix("arya", ""),
-            "/MenuScene/b8d15s2h1o11/Preview/arya/Default.Default"
+            "/MenuScene/b9d15s2h1o11/Preview/arya/Default.Default"
         );
     }
 }

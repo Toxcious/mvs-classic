@@ -13,7 +13,7 @@
 
 use indexmap::{IndexMap, IndexSet};
 use mvs_material::menuscene::{
-    AudioSection, Background, BannerInstance, BaseClip, BlobShadow, BoolChannel, BoolKey, Curve, CurveKey, CustomDepth,
+    AudioSection, Background, BannerInstance, BlobShadow, BoolChannel, BoolKey, Curve, CurveKey, CustomDepth,
     CutSection, FadeSection, LevelEmitter, MapPicture, MaterialSection, Mover, ParticleKey, PieceAsset, Placement,
     Point, PreMatchPreview, PreMatchScene, PreviewEntry, Range, SceneEvent, SceneMaterial, SeqChannel, SeqKey,
     SeqTrack, Sequence, ShadowPlace, ShakeSection, SlantPlane, Slants, Timeline, V3, VisibilitySection,
@@ -34,7 +34,6 @@ use super::util::{
 use crate::fighter_port::CHARACTERS;
 use crate::json::Json;
 use crate::kind::KindError;
-use crate::kinds::gamedata::fighter::anim_graph::{AnimBp, base_sequence};
 
 const PM: &str = "/Game/Panda_Main/PreMatch/";
 /// BP_CharacterPreview's BlobShadowCenter template (SCS_Node_9, under DefaultSceneRoot).
@@ -913,6 +912,8 @@ pub struct PreviewJob {
     pub key: String,
     pub skin: String,
     pub path: String,
+    /// The character's default skin's object path, for a further skin ("" for the default skin itself).
+    pub default: String,
 }
 
 /// Every preview the kind writes: per roster key (CHARACTERS) its default skin and each further skin the character's
@@ -921,9 +922,15 @@ pub fn preview_list(scope: &Scope<'_, '_>) -> Result<Vec<PreviewJob>, KindError>
     let mut out = Vec::new();
     for key in CHARACTERS {
         let c = character_skins(scope, key)?;
-        out.push(PreviewJob { key: (*key).to_owned(), skin: String::new(), path: c.skin });
+        out.push(PreviewJob {
+            key: (*key).to_owned(),
+            skin: String::new(),
+            path: c.skin.clone(),
+            default: String::new(),
+        });
         for s in c.further {
-            out.push(PreviewJob { key: (*key).to_owned(), skin: asset_name(&s).to_owned(), path: s });
+            let skin = asset_name(&s).to_owned();
+            out.push(PreviewJob { key: (*key).to_owned(), skin, path: s, default: c.skin.clone() });
         }
     }
     Ok(out)
@@ -932,16 +939,16 @@ pub fn preview_list(scope: &Scope<'_, '_>) -> Result<Vec<PreviewJob>, KindError>
 /// A skin's preview: placements (each the actor's relative location, Y negated by the reader when FacingLeft, and
 /// the mesh's scale per axis: Wonder Woman's are (-s, s, s)), its PreviewIdle and its rig's spot lights in the rig's
 /// own space (origin 0, unmirrored: the reader places them at the preview actor and mirrors the lights under Lights
-/// by `mirror_when`). A skin with no PreviewIdle (Batman C004_S05): None, nothing plays (BP_CharacterPreview @5999 /
-/// @6237 / @6327); a default skin must have one. HomescreenIdle, the montage @5999 picks in the main menu, the same:
-/// the build has no fallback to PreviewIdle there. A skin missing either gets its base clip: the sequence its
-/// AnimClass's graph plays with no montage and no pawn (the preview mesh runs the skin's AnimClass, Comp_Pawn_SkinManager
-/// DetermineAnimInstance @145; `base_sequence`), and fails on a graph of another shape.
+/// by `mirror_when`). HomescreenIdle is the montage @5999 picks in the main menu (the build has no fallback to
+/// PreviewIdle there). A default skin must have both; `default` is the default skin's path for a further skin.
+// Deviation: a further skin with no PreviewIdle or HomescreenIdle (Batman C004_S05 has neither) takes its default
+// skin's. The build plays no montage then (BP_CharacterPreview @5999 / @6237 / @6327) and the mesh runs its AnimClass's
+// graph with no pawn: Batman_AnimBP loops Batman_CharacterSelect_Enter, an entrance 1.1 s long, over and over.
 pub fn bind_preview(
     scope: &Scope<'_, '_>,
     key: &str,
     skin_path: &str,
-    is_default: bool,
+    default: Option<&str>,
 ) -> Result<PreviewEntry, KindError> {
     let skin = scope.load(skin_path)?;
     let mut placements = IndexMap::new();
@@ -961,48 +968,23 @@ pub fn bind_preview(
             },
         );
     }
-    let idle = str_of(skin.get("PreviewIdle")).filter(|s| !s.is_empty());
-    let home = str_of(skin.get("HomescreenIdle")).filter(|s| !s.is_empty());
-    for (what, m) in [("PreviewIdle", idle), ("HomescreenIdle", home)] {
-        if m.is_none() && is_default {
-            return Err(fail(format!("prematch: {key}'s default skin has no {what}")));
-        }
-    }
+    let fallback = default.map(|d| scope.load(d)).transpose()?;
+    let pick = |what: &str| -> Result<String, KindError> {
+        let own = |o: &AObj| str_of(o.get(what)).filter(|s| !s.is_empty()).map(str::to_owned);
+        own(&skin)
+            .or_else(|| fallback.as_ref().and_then(|f| own(f)))
+            .ok_or_else(|| fail(format!("prematch: {key}'s default skin has no {what}")))
+    };
+    let (idle, home) = (pick("PreviewIdle")?, pick("HomescreenIdle")?);
     let with_blend = MontageOpts { with_blend: true, ..MontageOpts::default() };
-    let base_clip = if idle.is_none() || home.is_none() { Some(base_clip(scope, key, &skin)?) } else { None };
     let rig = str_of(skin.get("CharacterLighting")).ok_or_else(|| fail(format!("prematch: {key} has no rig")))?;
     Ok(PreviewEntry {
         skin: asset_name(skin_path).to_owned(),
         placements,
-        preview_idle: idle.map(|i| montage(scope, i, with_blend)).transpose()?,
-        homescreen_idle: home.map(|i| montage(scope, i, with_blend)).transpose()?,
-        base_clip,
+        preview_idle: Some(montage(scope, &idle, with_blend)?),
+        homescreen_idle: Some(montage(scope, &home, with_blend)?),
         rig: class_name(rig),
         mirror_when: rig_mirror_when(scope, rig)?,
         lights: rig_lights(scope, rig)?,
-    })
-}
-
-/// The sequence the skin's AnimClass plays with no montage and no pawn (`base_sequence`), its length and its rate
-/// (the player's times the sequence's RateScale: UAnimSequenceBase::TickAssetPlayer 142878830).
-fn base_clip(scope: &Scope<'_, '_>, key: &str, skin: &AObj) -> Result<BaseClip, KindError> {
-    let sn = asset_name(skin.path());
-    let cls = str_of(skin.get("AnimClass")).ok_or_else(|| fail(format!("prematch: {key} {sn} has no AnimClass")))?;
-    let bp = AnimBp::load(scope.cx, cls)?;
-    let b = base_sequence(&bp).map_err(|e| fail(format!("prematch: {key} {sn}: {e}")))?;
-    let seq = scope.load(&b.sequence)?;
-    if seq.class() != "/Script/Engine.AnimSequence" {
-        return Err(fail(format!("prematch: {key} {sn}: {} is a {}", b.sequence, seq.class())));
-    }
-    let length = num_or(seq.get("SequenceLength"), 0.0);
-    if length <= 0.0 {
-        return Err(fail(format!("prematch: {key} {sn}: {} has no length", b.sequence)));
-    }
-    Ok(BaseClip {
-        clip: asset_name(&b.sequence).to_owned(),
-        length,
-        rate: b.rate * num_or(seq.get("RateScale"), 1.0),
-        start: b.start,
-        looping: b.looping,
     })
 }

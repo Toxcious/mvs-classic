@@ -397,8 +397,9 @@ pub const LITERALS_KIND_VERSION: u64 = 1;
 /// from the gamedata kind; 4: a preview entry holds its skin's HomescreenIdle, the MainMenu entry no character; 5: the
 /// MainMenu entry holds MainMenuBackground's Event Lookup Table; 6: the PreMatch entry holds the previews'
 /// BlobShadowCenter, the podium's lights their LightGuid; 7: the Podium entry holds the previews' BlobShadowCenter; 8: a
-/// preview entry with no PreviewIdle or HomescreenIdle holds its AnimClass's base clip).
-pub const MENUSCENE_BIND_VERSION: u64 = 8;
+/// preview entry with no PreviewIdle or HomescreenIdle holds its AnimClass's base clip; 9: a further skin with none
+/// takes its default skin's, and no entry holds a base clip).
+pub const MENUSCENE_BIND_VERSION: u64 = 9;
 
 /// The menuscene kind's versioned folder; its entries' names below it are
 /// `mvs_material::menuscene` level_suffix and preview_suffix.
@@ -541,8 +542,8 @@ mod tests {
         assert_eq!(PARTICLES_KIND_VERSION, 13_015_002_001_002_011);
         assert_eq!(UI_KIND_VERSION, 33_011);
         assert_eq!(FIGHTER_KIND_VERSION, 17_002_001_011);
-        assert_eq!(MENUSCENE.1, 8_015_002_001_011);
-        assert_eq!(menuscene_dir(), "/MenuScene/b8d15s2h1o11");
+        assert_eq!(MENUSCENE.1, 9_015_002_001_011);
+        assert_eq!(menuscene_dir(), "/MenuScene/b9d15s2h1o11");
         assert_eq!(banner_kind_version(), BANNER.1);
         assert_eq!(banner_dir(), "/Banner/b1d15s2h1p13o11m2");
         let sys = "/Game/Panda_Main/VFX/P_Hit.P_Hit";
