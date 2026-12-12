@@ -276,10 +276,16 @@ impl Shell {
         let store = Store::open(dir)?;
         let assets = Assets::open(store.clone(), gpu)?;
         let audio = if self.want_audio {
-            Some(
-                Audio::new(Arc::new(store), self.audio_backend)
-                    .map_err(|e| Error::Match(format!("audio: {e} (--no-audio runs without sound)")))?,
-            )
+            match Audio::new(Arc::new(store), self.audio_backend) {
+                Ok(a) => Some(a),
+                // (the port's own) A PC with no sound device, or one that will not open, plays without sound, as
+                // `--no-audio` does; what the store's sound data lacks still stops the start.
+                Err(e @ mvs_audio::AudioError::Output(_)) => {
+                    eprintln!("mvs: {e}; playing without sound");
+                    None
+                }
+                Err(e) => return Err(Error::Match(format!("audio: {e} (--no-audio runs without sound)"))),
+            }
         } else {
             None
         };
