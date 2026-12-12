@@ -2579,8 +2579,12 @@ fn evade_server(w: &mut World, f: FighterId, dir: Real) {
     evade_triggered(w, f, dir);
 }
 
-/// `evadeTriggered`.
+/// `evadeTriggered`: the multicast's broadcast EvadeTriggered(Direction, Duration) and EvadeTimeFX(Duration) (BaseFighter
+/// @149437-149474; EvadeFromAttack's @170285-170315), Duration the evade's invulnerable time.
 pub fn evade_triggered(w: &mut World, f: FighterId, dir: Real) {
+    let me = w.fighter_mut(f);
+    let (fighter, time) = (me.id, me.evade.evade_invuln_time);
+    me.events.push(Event::EvadeTimeFx { fighter, time });
     let me = w.fighter(f);
     if me.buffs.buffs.is_empty() {
         return;

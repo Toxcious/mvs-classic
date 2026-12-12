@@ -235,6 +235,7 @@ impl EventKey {
             | Event::KoVfx { fighter, .. }
             | Event::BlastBoxSound { fighter, .. }
             | Event::EvadeFx { fighter }
+            | Event::EvadeTimeFx { fighter, .. }
             | Event::RageResidual { fighter, .. }
             | Event::SizeScale { fighter, .. }
             | Event::EnlargeFx { fighter, .. }

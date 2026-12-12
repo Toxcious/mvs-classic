@@ -221,8 +221,8 @@ pub fn scenery_entry_path(key: &str) -> String {
 /// Meeseeks' PS_MeeseeksDestroyed and PS_JetPackFlame_Looping; plus one: B2's effects (Stripe's saw and boombox
 /// decals, Comp_State_Manager's PS_Buff_Haste_Speed, Knockout Bounce's PS_BatmanBombExplosion, the arcade
 /// bosses' PS_RageEyes, Morty's scrub shield's three Plumbus systems; plus one: Gizmo's car overheat explosion
-/// PS_C023A_CarOverheat and Reindog's double jump PS_DoubleJump).
-pub const PARTICLES_BIND_VERSION: u64 = 12;
+/// PS_C023A_CarOverheat and Reindog's double jump PS_DoubleJump; plus one: every evade's PS_Evade).
+pub const PARTICLES_BIND_VERSION: u64 = 13;
 /// The `particles` kind's version: the bind's, those its banner probe's verdicts (`bannersprite` / `bannerlocal`)
 /// rest on (DRAWMAT_BIND_VERSION, the banner kind's `d`; the shadermap kind's maps and the shader kind's code whose
 /// custom stencil reads it decodes, as the menuscene kind's), and the mesh and object kinds'. Its change from
@@ -538,23 +538,23 @@ mod tests {
         );
         assert_eq!(exported(&scenery_entry_path("M011")), "/Scenery/b8d15s13o11l1m2/M011.M011");
         assert_eq!(SCENERY_KIND_VERSION, 8_015_013_011);
-        assert_eq!(PARTICLES_KIND_VERSION, 12_015_002_001_002_011);
+        assert_eq!(PARTICLES_KIND_VERSION, 13_015_002_001_002_011);
         assert_eq!(UI_KIND_VERSION, 33_011);
         assert_eq!(FIGHTER_KIND_VERSION, 17_002_001_011);
         assert_eq!(MENUSCENE.1, 8_015_002_001_011);
         assert_eq!(menuscene_dir(), "/MenuScene/b8d15s2h1o11");
         assert_eq!(banner_kind_version(), BANNER.1);
-        assert_eq!(banner_dir(), "/Banner/b1d15s2h1p12o11m2");
+        assert_eq!(banner_dir(), "/Banner/b1d15s2h1p13o11m2");
         let sys = "/Game/Panda_Main/VFX/P_Hit.P_Hit";
-        assert_eq!(particles_path(sys), "/Particles/b12o11m2/Game/Panda_Main/VFX/P_Hit.P_Hit");
+        assert_eq!(particles_path(sys), "/Particles/b13o11m2/Game/Panda_Main/VFX/P_Hit.P_Hit");
         assert_eq!(particles_system(&particles_path(sys)), Some(sys));
         assert_eq!(particles_system(&particles_index_path()), None);
-        assert_eq!(particles_index_path(), "/Particles/b12o11m2/Index.Owners");
+        assert_eq!(particles_index_path(), "/Particles/b13o11m2/Index.Owners");
         assert_eq!(system_name("/Game/A/P_X.P_X:Sub"), "P_X");
         assert_eq!(package_of("/Game/A/P_X"), "/Game/A/P_X");
         assert_eq!(exported(&ui_entry_path("menu")), "/Ui/b33o11t1i1/menu.menu");
         assert_eq!(exported(&fighter_entry_path("arya")), "/Fighter/b17m2o11t1/en/arya.arya");
-        assert_eq!(banner_index_path(), "/Banner/b1d15s2h1p12o11m2/Index.Banners");
+        assert_eq!(banner_index_path(), "/Banner/b1d15s2h1p13o11m2/Index.Banners");
         assert_eq!(sky_levels(["A/a", "B/b", "A/a"]), ["A/a", "B/b", PODIUM_SKY_LEVEL]);
         assert_eq!(sky_levels([PODIUM_SKY_LEVEL, "A/a"]), [PODIUM_SKY_LEVEL, "A/a"]);
     }

@@ -114,7 +114,7 @@ mod tests {
                 // (a hash of the folder's versions, game.rs `banner_kind_version`: the other pins here move it)
                 crate::game::BANNER,
                 ("menuscene", 8_015_002_001_011),
-                ("particles", 12_015_002_001_002_011),
+                ("particles", 13_015_002_001_002_011),
                 ("stagelight", 1_013_001_011),
                 ("atmosphere", 2_002_001_011),
                 ("stagedraw", 1),

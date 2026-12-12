@@ -29,6 +29,7 @@ pub const BASE_SYSTEMS: &[&str] = &[
     "PS_WallTrail",
     "PS_DustWallGrab",
     "PS_RunTrail",
+    "PS_Evade",
     "PS_EvadeConfirm",
     "PS_Reflect",
     "PS_PlayerRibbon_DI",

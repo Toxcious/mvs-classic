@@ -455,6 +455,7 @@ events! {
     }
     "matScalar" MatScalar { "fighter" = fighter, "name" = name, "value" = value }
     "evadeFx" EvadeFx { "fighter" = fighter }
+    "evadeTimeFx" EvadeTimeFx { "fighter" = fighter, "time" = time }
     "reflectFx" ReflectFx { "actor" = actor, "item" = item, "owner" = owner }
     "popText" PopText { "fighter" = fighter, "kind" = kind, "stacks" = stacks, "gain" ~ gain, "params" ~ params }
     "itemUiCreate" ItemUiCreate {

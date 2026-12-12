@@ -424,6 +424,11 @@ pub enum Event {
     EvadeFx {
         fighter: Fid,
     },
+    /// BaseFighter EvadeTimeFX: PS_Evade on the capsule for the evade's invulnerable time `time` (s).
+    EvadeTimeFx {
+        fighter: Fid,
+        time: Real,
+    },
     ReflectFx {
         actor: i32,
         item: bool,
@@ -696,6 +701,7 @@ impl Event {
             Event::AryaKnife { .. } => "aryaKnife",
             Event::MatScalar { .. } => "matScalar",
             Event::EvadeFx { .. } => "evadeFx",
+            Event::EvadeTimeFx { .. } => "evadeTimeFx",
             Event::ReflectFx { .. } => "reflectFx",
             Event::PopText { .. } => "popText",
             Event::ItemUiCreate { .. } => "itemUiCreate",

@@ -948,6 +948,7 @@ impl Fx {
             | Event::SwordGlow { fighter, .. }
             | Event::SpawnFx { fighter, .. }
             | Event::EvadeFx { fighter }
+            | Event::EvadeTimeFx { fighter, .. }
             | Event::EnlargeFx { fighter, .. }
             | Event::GrowFx { fighter }
             | Event::ElectricFx { fighter, .. } => Some(fighter),
@@ -1511,6 +1512,15 @@ impl Fx {
                     let b = &w.fighter(fid).body;
                     self.snow_puff(w, f64::from(b.x), f64::from(b.y - cap_half(w, fid)));
                 }
+            }
+            Event::EvadeTimeFx { fighter, time } => {
+                // EvadeTimeFX: SpawnEmitterAttached(PS_Evade, CapsuleComponent, location 0, rotation 0, scale
+                // GetActiveMeshVFXScale (1 in the port) x Invulnerable Time x 5, SnapToTarget, auto destroy), then
+                // SetFloatParameter(Lifetime, FMax(Invulnerable Time, 0.01)). SnapToTarget keeps the world scale: the
+                // scale is the system's own, not times the actor's.
+                let s = f64::from(time) * 5.0;
+                let f = Follow::Root { id: fighter, rel: IDENTITY, up: 0.0, scale: Some([s; 3]) };
+                self.spawn_follow(w, "PS_Evade", f, 1.0, &[("Lifetime", f64::from(time).max(0.01))]);
             }
             Event::ProjectileDeath { cls, fighter, vfx, x, y, ox, rot, scale, .. } => {
                 // (an emitter of the class's own graph that its rule draws)
@@ -2523,6 +2533,7 @@ pub(super) fn event_ids(e: &Event) -> [Option<i32>; 4] {
         | Event::SwordGlow { fighter, .. }
         | Event::MatScalar { fighter, .. }
         | Event::EvadeFx { fighter, .. }
+        | Event::EvadeTimeFx { fighter, .. }
         | Event::PopText { fighter, .. }
         | Event::ItemUiCreate { fighter, .. }
         | Event::ItemUi { fighter, .. }

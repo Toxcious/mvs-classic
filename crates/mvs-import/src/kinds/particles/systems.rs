@@ -28,6 +28,8 @@ pub const EFFECT_SYSTEMS: &[(&str, &[&str])] = &[
             "PS_WallTrail",
             "PS_DustWallGrab",
             "PS_RunTrail",
+            // BaseFighter EvadeTimeFX: every evade's, for its invulnerable time
+            "PS_Evade",
             "PS_AttackChargeUP",
             "PS_ArmorBreak",
             "PS_Blaster_Impact",
