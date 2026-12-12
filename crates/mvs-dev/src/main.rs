@@ -3,6 +3,7 @@
 //! prints that command first. `cargo dev` alone lists them; `cargo dev doctor` says what a machine still lacks.
 
 mod doctor;
+mod test_run;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -21,6 +22,9 @@ While you work
   run [arguments]        the game alone, with its own arguments (cargo dev run --help lists them)
   check [-p <crate>]... [--tests]
                          the format check and Clippy as CI runs them; --tests: the tests too
+  test [-p <crate>]... [cargo test arguments]
+                         the tests, then how many passed without checking anything (for lack of the
+                         dev store, a recording or a device) instead of a plain count of passes
   trace [arguments]      compares the sim with the recorded baseline (sim-trace; --all: every match,
                          --match <name>: one, --help: the rest)
   baseline [--replace] [arguments]
@@ -148,9 +152,7 @@ fn check(args: &[String]) -> Res<()> {
     clippy.extend(["--", "-D", "warnings"]);
     cargo(&clippy)?;
     if tests {
-        let mut t = vec!["test", "--profile", "trace", "--no-fail-fast"];
-        t.extend(&scope);
-        cargo(&t)?;
+        test_run::run(&scope, &[])?;
     } else {
         println!("format and Clippy pass; the tests were not run (--tests runs them)");
     }
@@ -191,6 +193,11 @@ fn dispatch(command: &str, rest: &[String]) -> Res<()> {
         "play" => play(rest),
         "run" => cargo(&with_args(&["run", "--profile", "trace", "-p", "mvs-app", "--bin", "mvs"], rest)),
         "check" => check(rest),
+        "test" => {
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+            let scoped = rest.iter().any(|a| *a == "-p" || *a == "--workspace" || *a == "--package");
+            test_run::run(if scoped { &[] } else { &["--workspace"] }, &rest)
+        }
         "trace" => trace(rest),
         "baseline" => baseline(rest),
         "store" => {

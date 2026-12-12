@@ -96,8 +96,13 @@ cargo dev check
 ```
 
 runs the format check and Clippy over the workspace, as the checks on GitHub do: any warning fails.
-`cargo dev check -p <crate>` checks one crate, which is much faster, and `--tests` runs the tests too. Tests that
-read the store use the dev store; without one most of them skip and pass.
+`cargo dev check -p <crate>` checks one crate, which is much faster, and `--tests` runs the tests too.
+
+`cargo dev test -p <crate>` runs a crate's tests alone. Many tests need the dev store, a recording or a graphics
+device, and pass with a note when it is missing; plain `cargo test` hides that note. `cargo dev test` reads the
+notes and ends with how many of the passes checked nothing, and for lack of what. Some recordings were made with
+the unpublished TypeScript version and are not in the repo, so those tests always pass unchecked outside the
+maintainer's tree.
 
 ### A change to the match code
 The match code (`mvs-sim` and the crates it uses) is also checked with traces. The recordings hold the build's
@@ -138,7 +143,7 @@ prints the command that shows the recorded frame.
   `settings.json`. Without a sound device, `--no-audio` runs without sound.
 - **`cargo dev trace` says the header names another store.** The store was imported again since the baseline was
   recorded: record it again.
-- **Tests pass although you have no store.** They skipped: a test that needs the store prints that it skipped.
+- **Tests pass although you have no store.** They checked nothing: `cargo dev test` counts those passes.
 
 ## Folders and variables the tools read
 | Name | What |
