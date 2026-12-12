@@ -6,9 +6,11 @@ EXPERIMENTAL button (in the place of the beta's Reset To Defaults) opens them. E
 (online the host core keeps it). A lobby kept across its matches keeps its options. The page's rows are
 `experimental_page` in `mvs-ui` `menu/widgets/custom_settings.rs`; their words are in `menu/custom_text.rs`.
 
-The Lab has the same page with the Mutators row alone: its EXPERIMENTAL button under Move List in the
-pause menu (`lab_experimental_page`, `mvs-ui` `menu/screens/lab.rs`). The Lab's config holds the set
-(`LabConfig::mutators`); a change restarts the match at the unpause, as another roster does.
+The page's rows: Parry, Mutators, Stock Mode, KO Cam, Play of the Match. The Lab has the same page with the
+Parry and Mutators rows alone: its EXPERIMENTAL button under Move List in the pause menu
+(`lab_experimental_page`, `mvs-ui` `menu/screens/lab.rs`), with a CHAOS WHEEL button under it for the wheel's
+page, as a custom lobby has. The Lab's config holds them (`LabConfig::parry`, `mutators`, `wheel`); a change
+restarts the match at the unpause, as another roster does.
 
 None of them changes a fighter's moves or feel (`AGENTS.md` "What the game is").
 
@@ -66,6 +68,21 @@ team style and with Stock Mode.
   a full charge), Freeze Touch (Ice Gauntlets: every third hit a fighter lands freezes; the build's gave Superman's
   ally gauntlet, whose first hit of a life froze) and Air Show (Extra Air Special: air specials never run out in
   the air; the build's gave one more).
+
+## Parry (`parry`)
+
+The 2024 relaunch's parry on the beta's neutral dodge (a dodge with no direction, on the ground or in the air),
+on all match. The match set-up carries it as `parry: true` (left out when off; PROTOCOL 37); the sim's part is
+`mvs-sim` `combat/parry.rs`.
+
+- A hit dodged in ticks 3 to 8 of that dodge (the relaunch's ParryFrameWindow) is parried: the parrier freezes
+  0.2 s, gets two dodges of meter back, stays invulnerable 10 ticks past the freeze and is free to act 6 ticks
+  past it.
+- A fighter's own hit parried freezes the attacker too, then stuns it 0.55 to 1.7 s (longer for a harder hit and
+  for a more damaged attacker, the relaunch's numbers) and pops it up and away by a hit of no damage. A projectile
+  or an item parried stuns no one.
+- The beta has no parry animation, spark or sound: the parrier keeps its dodge pose, the attacker takes the beta's
+  hit effects and the beta's reflect sound plays. Bots do not parry on purpose.
 
 ## Chaos Wheel (`wheel`)
 
@@ -145,9 +162,9 @@ builds the rule itself, as it builds a queue match's tables).
 - The rule's saved state is by player slot: a mode with more pawns than players (Waves) does not take it.
 - Settings: the lobby's CHAOS WHEEL button (beside EXPERIMENTAL) opens the wheel's page
   (`custom_settings::wheel_page`): Chaos Wheel Off / On; Time per Change 10, 15, 20, 30, 45 or 60 seconds;
-  Warning 3 or 5 seconds; Chaos Events Off / Rare / Normal / Often; Two at Once; and Mutators, a checklist of
-  every mutator with its tier and three quick picks (All, Mild Only, No Chaos). The Lab's Experimental Settings
-  page has the same rows under its Mutators row; a change restarts the Lab's match at the unpause. The option's
+  Warning 3 or 5 seconds; Chaos Events Off / Rare / Normal / Often; Two at Once; and
+  Pool, a checklist of every mutator with its tier and three quick picks (All, Mild Only, No Chaos). The Lab's
+  pause menu has the same page behind its own CHAOS WHEEL button; a change restarts the Lab's match at the unpause. The option's
   value is `lobby_rules::WheelOptions` (`on`, `seconds`, `warn`, `chaos` 0-3, `two`, `off`: a bit per
   mutator left out of the pool); the host refuses a value off the lists or an empty pool, and the default is
   left off the wire (PROTOCOL 30). Offline the menus fill the set-up from the lobby's options; online the host

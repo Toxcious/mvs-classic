@@ -591,6 +591,7 @@ impl NetLobby {
             OptionKey::Wheel => "wheel",
             OptionKey::KoCam => "koCam",
             OptionKey::PlayOfMatch => "playOfMatch",
+            OptionKey::Parry => "parry",
         };
         let value = match value {
             OptionValue::Bool(b) => OptionWire::Bool(b),

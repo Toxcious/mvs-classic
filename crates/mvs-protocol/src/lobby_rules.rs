@@ -125,10 +125,12 @@ pub enum OptionKey {
     KoCam,
     /// (the port's own) The play of the match: the match's best combo shown again before the results.
     PlayOfMatch,
+    /// (the port's own) An experimental rule: a neutral dodge parries a hit early in it (`MatchSetupWire::parry`).
+    Parry,
 }
 
 impl OptionKey {
-    pub const ALL: [OptionKey; 7] = [
+    pub const ALL: [OptionKey; 8] = [
         OptionKey::Public,
         OptionKey::Stocks,
         OptionKey::InvitedOnly,
@@ -136,6 +138,7 @@ impl OptionKey {
         OptionKey::Wheel,
         OptionKey::KoCam,
         OptionKey::PlayOfMatch,
+        OptionKey::Parry,
     ];
 }
 
@@ -284,6 +287,8 @@ pub struct LobbyOptions {
     pub ko_cam: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub play_of_match: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub parry: bool,
 }
 
 impl Default for LobbyOptions {
@@ -296,6 +301,7 @@ impl Default for LobbyOptions {
             wheel: WheelOptions::default(),
             ko_cam: true,
             play_of_match: false,
+            parry: false,
         }
     }
 }
@@ -323,6 +329,7 @@ impl LobbyOptions {
             OptionKey::Wheel => OptionValue::Wheel(self.wheel),
             OptionKey::KoCam => OptionValue::Bool(self.ko_cam),
             OptionKey::PlayOfMatch => OptionValue::Bool(self.play_of_match),
+            OptionKey::Parry => OptionValue::Bool(self.parry),
         }
     }
 
@@ -335,6 +342,7 @@ impl LobbyOptions {
             (OptionKey::InvitedOnly, OptionValue::Bool(b)) => self.invited_only = b,
             (OptionKey::KoCam, OptionValue::Bool(b)) => self.ko_cam = b,
             (OptionKey::PlayOfMatch, OptionValue::Bool(b)) => self.play_of_match = b,
+            (OptionKey::Parry, OptionValue::Bool(b)) => self.parry = b,
             (OptionKey::Mutators, OptionValue::Set(m)) if MutatorSet::of(m.0).is_some() => self.mutators = m,
             (OptionKey::Wheel, OptionValue::Wheel(o)) if o.valid() => self.wheel = o,
             _ => return false,
@@ -482,6 +490,8 @@ pub struct LobbySetup {
     pub mutators: Vec<String>,
     /// The Chaos Wheel rule (MatchSetupWire wheel), when the option is on.
     pub wheel: Option<WheelWire>,
+    /// The Parry rule (MatchSetupWire parry).
+    pub parry: bool,
 }
 
 /// What a map has to hold for the match a lobby starts now (`LobbyRules::match_shape`).
@@ -1049,6 +1059,7 @@ impl LobbyRules {
                 allow_hazards: self.allow_hazards,
                 mutators: self.options.mutators.names(),
                 wheel: wheel_rule(self.options.wheel),
+                parry: self.options.parry,
             },
             usernames: order.iter().map(|(p, _)| p.username.clone()).collect(),
             ids: order.iter().map(|(p, _)| p.account_id.clone()).collect(),

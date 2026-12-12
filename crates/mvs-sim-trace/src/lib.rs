@@ -381,6 +381,7 @@ pub fn setup_of(v: &serde_json::Value) -> Result<MatchSetup, String> {
             }
             "mode" => s.mode = Some(mode_of(v)?.0),
             "wheel" => s.wheel = Some(wheel::setup_of(v)?),
+            "parry" => s.parry = v.as_bool().ok_or("parry")?,
             k => return Err(format!("the set-up's {k} (no rule to read it)")),
         }
     }

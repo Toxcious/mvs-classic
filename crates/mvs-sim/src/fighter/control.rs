@@ -288,6 +288,8 @@ pub struct Evade {
     pub dodge: Option<DodgeState>,
     pub no_ground_evade: bool,
     pub block_evade_montage: bool,
+    /// (the port's own Parry) The parry's state (`combat::parry`).
+    pub parry: crate::combat::parry::Parry,
     /// The UI_Broker ShowArmorUnavailableForPlayer calls of BPI_ArmorDodgeCooldown (BaseFighter @108184, an
     /// AnimNotify_Armor refused on a full meter), counted: the HUD's player marker plays DodgeMeterEmpty
     /// (UI_IGv3_PlayerMarker OnArmorUnavailable @3602) when it goes up. Not in the record (nothing reads it): a
@@ -2565,6 +2567,7 @@ fn evade_tutorial(w: &mut World, f: FighterId, kind: EvadeKind, neutral: bool) {
 /// Deviation: Evade Server's refusal (@148604: hitstun, dead, a failed branch validation) is not modelled here or in
 /// tryDodge.
 fn evade_server(w: &mut World, f: FighterId, dir: Real) {
+    crate::combat::parry::evade_started(w, f, dir == crate::real(dir_num(Dir::Neutral))); // the port's own Parry
     enable_invulnerability(w, f, true, false);
     if w.fighter(f).evade.evade_invuln > 0.0 {
         w.fighter_mut(f).evade.evade_invuln = 0.0;
@@ -2824,7 +2827,7 @@ fn uses_delayed_dodge_text(w: &World, host: ActorRef) -> bool {
 
 /// `attackDodged`: `host`'s hit box with `attack_id` is over the invulnerable enemy fighter
 /// `vic` in this update. tick: the world's frame count. attacker: the handler's owner when it is a fighter. can_mark:
-/// the owner's BPI_CanMarkFighter.
+/// the owner's BPI_CanMarkFighter. True when the dodge was the port's own parry (`combat::parry::dodged`).
 #[allow(clippy::too_many_arguments, reason = "the call's parameters")]
 pub fn attack_dodged(
     w: &mut World,
@@ -2835,11 +2838,11 @@ pub fn attack_dodged(
     tick: i32,
     attacker: Option<FighterId>,
     can_mark: bool,
-) {
+) -> bool {
     // @7452-7528: CanBeHitBy(the owner's team) pops ahead of DodgingFighters @7868 and DodgeQuest_Update @8332 (no
     // dodge, no entry, so no DODGED text): DamageDisabled (HandleWinLoss) here, the team test at every caller.
     if w.fighter(vic).invuln.damage_disabled {
-        return;
+        return false;
     }
     // The port's own spare switch: an opponent spared the hit has nothing to dodge (an item the stage dropped is
     // not spared: the host's own dealing fighter, before the attacker the caller names).
@@ -2850,12 +2853,12 @@ pub fn attack_dodged(
             || crate::combat::phases::spared_from(w, host, vic)
     };
     if spared {
-        return;
+        return false;
     }
     let vid = w.fighter(vic).id;
-    let Some(d) = dodge_slot(w, host) else { return };
+    let Some(d) = dodge_slot(w, host) else { return false };
     if !dodge_entry(d, vid, attack_id, tick, can_mark || base_knock_back > 0.0) {
-        return;
+        return false;
     }
     dodge_tail(w, vic, attacker.map_or(host, ActorRef::Fighter), attacker);
     spawn_dodge_effect(w, host, vic, tick);
@@ -2863,6 +2866,8 @@ pub fn attack_dodged(
     tutorial_event_of(w, vic, TutorialEvent::DodgeSuccess);
     // pfgDoDamage @8332
     dodge_quest(w, host, vic, tick);
+    // the port's own Parry
+    crate::combat::parry::dodged(w, vic)
 }
 
 /// `attackDodged` with a dealer no list holds as the host (the perks'

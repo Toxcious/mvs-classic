@@ -741,3 +741,40 @@ fn the_map_tile_opens_the_stage_select_screen_and_its_pick_goes_to_the_config() 
     s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));
     s.remove(&mut e.run(&mut lab));
 }
+
+/// The CHAOS WHEEL button under EXPERIMENTAL opens the wheel's page.
+#[test]
+fn the_labs_chaos_wheel_button_opens_the_wheels_page() {
+    use mvs_ui::menu::screens::lab::LAB_WHEEL_MODAL;
+    use mvs_ui::menu::widgets::controls::buttons::ButtonSecondary;
+    use mvs_ui::menu::widgets::controls::interactor::{set_focused, submit};
+
+    let Some(mut e) = env() else { return };
+    let mut lab = fake();
+    let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1600, 900]);
+    let mut s = MenuScreen::new(view, &mut e.run(&mut lab));
+    let menu = s.with_cx(&mut e.run(&mut lab), |cx| {
+        let w = MenuView::create(cx, "UI_LAB_PauseMenu");
+        MenuView::add_to_viewport(cx, w, 0);
+        cx.visit::<LabPauseMenu, _>(w, |m, cx| m.shown(cx));
+        w
+    });
+    for i in 0..4 {
+        tick(&mut s, &mut e, &mut lab, 1.0 + i as f64 * 0.02);
+    }
+    let b = s.with_cx(&mut e.run(&mut lab), |cx| {
+        let lp = cx.view.tree().find_in(menu, "UI_LAB_Panel");
+        let b = cx.view.tree().find_in(lp, "Btn_ChaosWheel");
+        ButtonSecondary::interactor(cx, b)
+    });
+    tick(&mut s, &mut e, &mut lab, 3.0);
+    s.with_cx(&mut e.run(&mut lab), |cx| {
+        set_focused(cx, b, false);
+        cx.view.manager.interactor_mut(b).unwrap().is_focused = true;
+        submit(cx, b, 0);
+    });
+    tick(&mut s, &mut e, &mut lab, 4.0);
+    assert!(s.view.manager.get_modal(LAB_WHEEL_MODAL).is_some(), "the wheel's page is up");
+    s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));
+    s.remove(&mut e.run(&mut lab));
+}

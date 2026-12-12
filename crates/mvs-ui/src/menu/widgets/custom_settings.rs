@@ -256,14 +256,20 @@ fn mutators_row() -> Row {
     }
 }
 
+/// The Parry rule's row.
+fn parry_row() -> Row {
+    Row { key: OptionKey::Parry, label: Words::Own(text::PARRY.into()), values: on_off(), multi: false }
+}
+
 /// The experimental rules, the port's own (not in the beta); the art is the arcade's hard card background. The
 /// Chaos Wheel has a page of its own (`wheel_page`).
 pub fn experimental_page() -> SettingsPage {
     SettingsPage {
         title: Words::Own(text::EXPERIMENTAL_TITLE.into()),
         rows: vec![
-            Row { key: OptionKey::Stocks, label: Words::Own(text::STOCK_MODE.into()), values: on_off(), multi: false },
+            parry_row(),
             mutators_row(),
+            Row { key: OptionKey::Stocks, label: Words::Own(text::STOCK_MODE.into()), values: on_off(), multi: false },
             // (the match's last KO played again, and its highlight; both off by default)
             Row { key: OptionKey::KoCam, label: Words::Own(text::KO_CAM.into()), values: on_off(), multi: false },
             Row {
@@ -277,11 +283,10 @@ pub fn experimental_page() -> SettingsPage {
     }
 }
 
-/// The Lab's experimental rules: the mutators and the Chaos Wheel's rows (the Lab has no stocks).
+/// The Lab's experimental rules: Parry and the mutators (the Lab has no stocks, KO cam or play of the match; the
+/// Chaos Wheel has a page of its own, as in a custom lobby).
 pub fn lab_experimental_page() -> SettingsPage {
-    let mut rows = vec![mutators_row()];
-    rows.extend(wheel_page().rows);
-    SettingsPage { rows, ..experimental_page() }
+    SettingsPage { rows: vec![parry_row(), mutators_row()], ..experimental_page() }
 }
 
 /// The set after a click on a checklist row's `value`: Off clears it, a mutator is ticked or unticked.
@@ -639,13 +644,13 @@ mod tests {
         assert_eq!(p.rows[1].values.len(), mvs_protocol::lobby_rules::MUTATOR_CHOICES);
         assert_eq!(
             p.rows.iter().map(|r| r.key).collect::<Vec<_>>(),
-            [OptionKey::Stocks, OptionKey::Mutators, OptionKey::KoCam, OptionKey::PlayOfMatch]
+            [OptionKey::Parry, OptionKey::Mutators, OptionKey::Stocks, OptionKey::KoCam, OptionKey::PlayOfMatch]
         );
         // (the KO cam on and the play of the match off by default, and a value round-trips through the options)
         let mut o = mvs_protocol::lobby_rules::LobbyOptions::default();
         assert_eq!(o.get(OptionKey::KoCam), OptionValue::Bool(true));
         assert!(o.set(OptionKey::KoCam, OptionValue::Bool(false)));
-        for k in [OptionKey::KoCam, OptionKey::PlayOfMatch] {
+        for k in [OptionKey::KoCam, OptionKey::PlayOfMatch, OptionKey::Parry] {
             assert_eq!(o.get(k), OptionValue::Bool(false));
             assert!(o.set(k, OptionValue::Bool(true)));
             assert_eq!(o.get(k), OptionValue::Bool(true));
@@ -653,8 +658,8 @@ mod tests {
         assert_eq!(p.art, Some("GameMode_AXHard_BG"));
         assert_eq!(room_page().rows.len(), 2);
         let lab = lab_experimental_page();
-        assert_eq!(lab.rows.len(), 1 + wheel_page().rows.len());
-        assert!(lab.rows[0].multi && lab.rows[0].key == OptionKey::Mutators);
+        assert_eq!(lab.rows.iter().map(|r| r.key).collect::<Vec<_>>(), [OptionKey::Parry, OptionKey::Mutators]);
+        assert!(lab.rows[1].multi);
     }
 
     #[test]

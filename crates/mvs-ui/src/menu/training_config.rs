@@ -38,6 +38,8 @@ pub struct LabConfig {
     /// (the port's own) The Chaos Wheel's choices (the Lab's Experimental Settings): a change restarts the match at
     /// the unpause.
     pub wheel: mvs_protocol::lobby_rules::WheelOptions,
+    /// (the port's own) The Parry rule (the Lab's Experimental Settings): a change restarts the match at the unpause.
+    pub parry: bool,
 }
 
 /// The Lab's toggles a restart carries (LabSession's hitstunCombo, juggleCombo, hazards).

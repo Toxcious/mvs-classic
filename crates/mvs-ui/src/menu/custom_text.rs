@@ -44,14 +44,15 @@ pub const EXPERIMENTAL_TITLE: &str = "Experimental";
 pub const STOCK_MODE: &str = "Stock Mode";
 pub const KO_CAM: &str = "KO Cam";
 pub const PLAY_OF_THE_MATCH: &str = "Play of the Match";
+pub const PARRY: &str = "Parry";
 pub const CHAOS_WHEEL: &str = "Chaos Wheel";
-/// The custom lobby's button of the Chaos Wheel's page, and the page's rows.
+/// The button of the Chaos Wheel's page (a custom lobby's, the Lab's), and the page's rows.
 pub const WHEEL_BUTTON: &str = "CHAOS WHEEL";
 pub const WHEEL_TIME: &str = "Time per Change";
 pub const WHEEL_WARNING: &str = "Warning";
 pub const WHEEL_EVENTS: &str = "Chaos Events";
 pub const WHEEL_TWO: &str = "Two at Once";
-pub const WHEEL_POOL: &str = "Mutators";
+pub const WHEEL_POOL: &str = "Pool";
 /// The pool's quick picks.
 pub const POOL_ALL: &str = "All";
 pub const POOL_MILD: &str = "Mild Only";

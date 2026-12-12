@@ -443,6 +443,7 @@ pub fn wire_of(s: &MatchSetup) -> Option<MatchSetupWire> {
         local_play: Some(s.local_play),
         mutators: list(&s.mutators),
         wheel,
+        parry: s.parry,
         spectators: Vec::new(),
     })
 }
@@ -573,6 +574,7 @@ mod tests {
             mode: None,
             wheel: Some(Wheel::of(vec!["Mutator_Giant".into()])),
             spare_opponents: true,
+            parry: true,
         };
         let setup = wire_of(&s).expect("a replay holds it");
         let h = Header { setup, spare_opponents: true, ..header() };

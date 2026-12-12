@@ -159,6 +159,9 @@ pub struct MatchSetupWire {
     pub mutators: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wheel: Option<WheelWire>,
+    /// (the port's own) The experimental Parry rule (absent: off).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub parry: bool,
     /// The match's spectators, in watcher-index order (none: absent). A spectator has no slot of the match.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spectators: Vec<SpectatorWire>,

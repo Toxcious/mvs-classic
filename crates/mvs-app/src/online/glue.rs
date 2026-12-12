@@ -710,10 +710,11 @@ mod tests {
             local_play: Some(false),
             mutators: Some(vec!["Mutator".into()]),
             wheel: Some(WheelWire { pool: vec!["Mutator".into()], seconds: 20, warn: 5, chaos: None, two: true }),
+            parry: true,
             spectators: vec![SpectatorWire { account_id: "s".into(), username: "Ann".into() }],
         };
         let setup = setup_of_wire(&wire).expect("the set-up reads");
-        assert_eq!(setup.players.len(), 2);
+        assert!(setup.players.len() == 2 && setup.parry);
         let none = MatchSetupWire { spectators: Vec::new(), ..wire };
         assert_eq!(setup, setup_of_wire(&none).expect("the set-up reads"), "spectators change nothing in the match");
     }

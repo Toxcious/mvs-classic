@@ -243,6 +243,8 @@ pub enum PendingHit {
     /// A projectile's hit box over an invulnerable enemy (`projectileBoxTest`'s attackDodged), queued with the hits
     /// so a dealer an earlier hit of the pass destroyed makes no dodge.
     ProjectileDodge { pr: ProjectileId, vic: FighterId, attack_id: i32, bkb: Real, tick: i32, mark: bool },
+    /// (the port's own Parry) `vic` parried `att`'s hit of `damage` (`combat::parry::punish`).
+    Parry { att: FighterId, vic: FighterId, damage: Real },
 }
 
 /// The most buffers a pool of the World's scratch keeps.
@@ -301,6 +303,7 @@ fn run_one(w: &mut World, h: PendingHit) {
                 attack_dodged(w, ActorRef::Projectile(pr), vic, attack_id, bkb, tick, None, mark);
             }
         }
+        PendingHit::Parry { att, vic, damage } => crate::combat::parry::punish(w, att, vic, damage),
     }
 }
 
@@ -998,7 +1001,10 @@ fn deal(
         }
         let bkb = h.p.base_knock_back.unwrap_or(0.0);
         let tick = w.flow.tick;
-        attack_dodged(w, ActorRef::Fighter(att), vic, h.id, bkb, tick, Some(att), false);
+        if attack_dodged(w, ActorRef::Fighter(att), vic, h.id, bkb, tick, Some(att), false) {
+            // the port's own Parry: the attacker's stun, with the update's hits
+            pending.push(PendingHit::Parry { att, vic, damage: h.p.damage.unwrap_or(0.0) });
+        }
         return;
     }
     dodge_over(w, ActorRef::Fighter(att), vic); // @782

@@ -160,6 +160,9 @@ pub struct MatchSetup {
     /// what its moves spawn do nothing to them, while the stage's hazards and an item the stage dropped hit as ever
     /// (`combat::phases::spares`). No menu sets it: the seam a custom rule switches on.
     pub spare_opponents: bool,
+    /// (the port's own) The experimental Parry rule, on all match (`combat::parry`): a custom game's or the Lab's
+    /// Parry row.
+    pub parry: bool,
 }
 
 /// `MATCH_START_TICKS`: BPI_SetMatchStarted, counted from the first game tick.

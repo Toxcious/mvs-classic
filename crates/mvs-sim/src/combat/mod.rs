@@ -23,6 +23,7 @@ pub mod holds;
 pub mod move_to_actor_2;
 pub mod mutator_buffs;
 pub mod packet;
+pub mod parry;
 pub mod perks;
 pub mod phases;
 pub mod polymorph;

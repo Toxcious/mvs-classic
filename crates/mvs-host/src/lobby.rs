@@ -30,6 +30,7 @@ fn option_value(key: Option<&Value>, value: Option<&Value>) -> Option<(OptionKey
         "wheel" => OptionKey::Wheel,
         "koCam" => OptionKey::KoCam,
         "playOfMatch" => OptionKey::PlayOfMatch,
+        "parry" => OptionKey::Parry,
         _ => return None,
     };
     match key {
@@ -104,6 +105,7 @@ fn setup_wire(r: &LobbyRules, spectators: &[String]) -> (MatchSetupWire, Vec<Str
         local_play: None,
         mutators: (!s.mutators.is_empty()).then_some(s.mutators),
         wheel: s.wheel,
+        parry: s.parry,
         spectators: spectators
             .iter()
             .filter_map(|id| r.find(id))
