@@ -265,11 +265,21 @@ impl Shell {
             return Err(Error::Match("a store is open already".into()));
         };
         eprintln!("mvs: {} on {}", dir.display(), gpu.adapter);
+        if !dir.join("store.json").is_file() {
+            return Err(Error::Match(format!(
+                "no store at {}: the launcher builds a player's; from the source, build the dev store with `cargo run \
+                 --release -p mvs-import -- import --store content/.store` (docs/development.md)",
+                dir.display()
+            )));
+        }
         // (one store for every part: its packs and its cache shared)
         let store = Store::open(dir)?;
         let assets = Assets::open(store.clone(), gpu)?;
         let audio = if self.want_audio {
-            Some(Audio::new(Arc::new(store), self.audio_backend).map_err(|e| Error::Match(format!("audio: {e}")))?)
+            Some(
+                Audio::new(Arc::new(store), self.audio_backend)
+                    .map_err(|e| Error::Match(format!("audio: {e} (--no-audio runs without sound)")))?,
+            )
         } else {
             None
         };

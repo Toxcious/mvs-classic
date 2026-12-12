@@ -1022,8 +1022,10 @@ fn main() -> ExitCode {
             mvs_app::platform::device_lost(&e);
             ExitCode::from(mvs_app::EXIT_DEVICE_LOST)
         }
+        // (a game the launcher started has no console: the reason is kept in crash.log too)
         Err(e) => {
             eprintln!("mvs: {e}");
+            log_crash(&data, &format!("the game stopped: {e}\n"));
             ExitCode::FAILURE
         }
     }
