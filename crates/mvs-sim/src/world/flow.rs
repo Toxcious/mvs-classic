@@ -380,6 +380,9 @@ pub fn broadcast_bound(w: &mut World, at: DelegateList, call: &DelegateCall<'_>)
 /// TakeDamage again, so a 0 broadcasts nothing; else OnTakeAnyDamage with the causer (ReceiveAnyDamage, first in the
 /// build, is the actor's own: the port's damage path runs it).
 pub fn broadcast_take_any_damage(w: &mut World, a: ActorRef, damage: Real, causer: Option<ActorRef>) {
+    if let ActorRef::Fighter(f) = a {
+        crate::combat::parry::hit_received(w, f, damage, causer); // the port's own Parry
+    }
     if damage == 0.0 {
         return;
     }

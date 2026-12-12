@@ -6,8 +6,10 @@
 //! A hit the neutral dodge's invulnerability dodges inside `WINDOW` is parried (`dodged`): the parrier freezes for
 //! `FREEZE`, gets `METER_BACK` of its dodge meter back, stays invulnerable `INVULN_AFTER` past the freeze and is
 //! free to act `FREE_AFTER` past it (`tick`: its dodge ends). A fighter's own hit box parried also stuns the
-//! attacker (`punish`): the same freeze, then a stun as long as the relaunch's and a small pop away from the
-//! parrier. A projectile or an item parried stuns no one, as in the relaunch.
+//! attacker (`punish`): the same freeze, then (`tick`, the relaunch's OnHitpauseEnd) a stun as long as the
+//! relaunch's and a small pop the way the parrier faces. A hit an enemy lands on the attacker during the freeze
+//! calls the stun and the pop off (`hit_received`, the relaunch's OnAttackReceived). A projectile or an item parried
+//! stuns no one, as in the relaunch.
 //!
 //! Deviation: the relaunch's parrier plays a parry montage and spark (PS_EvadeParry01) and its own parry sound; the
 //! beta has none of them: the parrier keeps its dodge pose through the freeze, the attacker takes the beta's hit
@@ -31,11 +33,16 @@ pub struct Parry {
     /// After a parry: the tick its dodge ends (once the freeze is over) and the tick its extra invulnerability ends.
     pub free_tick: Option<i32>,
     pub invuln_tick: Option<i32>,
+    /// On a parried attacker, through its freeze: the parrier, and the stun its pop gives, seconds.
+    pub pop: Option<FighterId>,
+    pub pop_stun: Real,
 }
 
 /// MvsEvadeComponent ParryFrameWindow (its constructor, exe 0x142959970): the frames of a neutral evade, from its
-/// start, a hit is parried in. Its invulnerability (InvulnerabilityFrameWindow) is frames 3 to 18.
-// Unverified: the relaunch's frame count is taken as the ticks since the press, inclusive at both ends.
+/// start, a hit is parried in, both ends in (GetIsParryWindow, exe 0x14295aaa0). Its invulnerability
+/// (InvulnerabilityFrameWindow, 3 to 18) holds frames 3 to 17 (the evade notify's tick, 0x1424cc630).
+// Unverified: the relaunch's frames are taken as the ticks since the press; whether its notify's first tick is
+// frame 0 or 1 is not decoded.
 pub const WINDOW: (i32, i32) = (3, 8);
 /// Base Parry Hitpause Frames (12), both fighters' freeze, seconds.
 pub const FREEZE: Real = 0.2;
@@ -51,10 +58,14 @@ const ATTACK_DAMAGE: (Real, Real) = (5.0, 25.0);
 const OWN_DAMAGE: (Real, Real) = (40.0, 150.0);
 const STUN_PART: Real = 60.0;
 const STUN_RANGE: (Real, Real) = (21.0, 90.0);
-/// OnHitpauseEnd's direct hit: no damage, BaseKnockback 800 along (0.25, 1), away from the parrier.
-// Unverified: the relaunch's 800 is in its own units; taken as the beta's (a pop about a light jab's).
+/// OnHitpauseEnd's direct hit: no damage, BaseKnockback 800 along (0.25, 1) the way the parrier faces (IgnoreFacing
+/// false), DefenderHitpauseFrames 1.
+// Unverified: the relaunch's knockback (exe 0x14295f590) is the beta's with kbGlobalScale 2.15 for 1.45 and fighters
+// about 1.49 times the beta's size, so 800 gives about the same pop in body lengths; its travel integrator is not
+// decoded.
 const POP_KNOCK_BACK: Real = 800.0;
 const POP_DIR: (Real, Real) = (0.25, 1.0);
+const POP_PAUSE: Real = 1.0 / 60.0;
 
 /// An evade starts (`evadeServer`): a neutral one (Direction 4) may parry from now.
 pub fn evade_started(w: &mut World, f: FighterId, neutral: bool) {
@@ -106,19 +117,45 @@ pub fn dodged(w: &mut World, vic: FighterId) -> bool {
     true
 }
 
-/// The attacker `att` whose hit `vic` parried, `damage` the hit's: frozen for `FREEZE`, then stunned and popped
-/// away from `vic` by a hit of no damage `vic` deals.
+/// The attacker `att` whose hit `vic` parried, `damage` the hit's (OnAttackParried): frozen for `FREEZE`; its
+/// stun and pop wait for the freeze's end (`tick`).
 pub fn punish(w: &mut World, att: FighterId, vic: FighterId, damage: Real) {
     let own = w.fighter(att).stats.damage;
     let part = |v: Real, (lo, hi): (Real, Real)| min(max((v - lo) / (hi - lo), 0.0), 1.0) * STUN_PART;
     let extra = min(max(part(damage, ATTACK_DAMAGE) + part(own, OWN_DAMAGE), STUN_RANGE.0), STUN_RANGE.1);
-    let stun = (12.0 + extra) / 60.0;
+    crate::combat::hit::set_hit_pause(w, att, crate::real(timer_count(FREEZE)), FREEZE);
+    let p = &mut w.fighter_mut(att).evade.parry;
+    p.pop = Some(vic);
+    p.pop_stun = (12.0 + extra) / 60.0;
+}
+
+/// Fighter `f` took `damage` from `causer` (OnAttackReceived, here at TakeAnyDamage's broadcast): an enemy's hit, or
+/// its projectile's or spawn's, calls its pending parry stun and pop off. A hit of no fighter's (the stage's) does not.
+// Deviation: the relaunch calls it off for any hit not dodged, parried or ignored; here only for one that deals
+// damage (the beta's TakeAnyDamage is not broadcast for 0).
+pub fn hit_received(w: &mut World, f: FighterId, damage: Real, causer: Option<ActorRef>) {
+    if !w.setup.parry || damage == 0.0 || w.fighter(f).evade.parry.pop.is_none() {
+        return;
+    }
+    let att = causer.and_then(|c| match c {
+        ActorRef::Fighter(x) => Some(x),
+        c => crate::actors::world_actor::actor_owner(w, c),
+    });
+    if att.is_some_and(|a| w.fighter(a).team.team != w.fighter(f).team.team) {
+        w.fighter_mut(f).evade.parry.pop = None;
+    }
+}
+
+/// The parried attacker `att`'s freeze is over (OnHitpauseEnd): stunned `stun` seconds and popped the way `by`, the
+/// parrier, faces, by a hit of no damage `by` deals.
+fn pop(w: &mut World, att: FighterId, by: FighterId, stun: Real) {
+    let own = w.fighter(att).stats.damage;
     // The beta's stun is the launch's (ConvertKnockBackToHitstun: KB^FallOffExp x Conv x Mult, no scaling here, so
     // KB = BaseKnockBack x 200 / (Weight + 100)): the hit's HitStunMult makes it the relaunch's.
     let dist = POP_KNOCK_BACK * 200.0 / (crate::fighter::weight(w, att) + 100.0);
     let mult = stun / (ue::powf(dist, HITSTUN_EXP) * HITSTUN_CONV);
-    // the pause is scaled by the victim's damage after the hit (`compute_knock`): undone so the freeze is the same
-    let pause = FREEZE / hitpause_scale(own);
+    // the pause is scaled by the victim's damage after the hit (`compute_knock`): undone so it is one frame
+    let pause = POP_PAUSE / hitpause_scale(own);
     let p = HitPacket {
         damage: Some(0.0),
         base_knock_back: Some(POP_KNOCK_BACK),
@@ -126,7 +163,7 @@ pub fn punish(w: &mut World, att: FighterId, vic: FighterId, damage: Real) {
         hit_reaction: Some(crate::combat::packet::DataEnum::Value(2)),
         hit_pause_time: Some(pause),
         hit_stun_mult: Some(mult),
-        ignore_facing: Some(true),
+        ignore_facing: Some(true), // (the direction below is the parrier's facing already)
         attack_id: Some(0),
         play_on_hit_effects: Some(true),
         additive_kb_mode: Some(crate::combat::packet::DataEnum::Value(0)),
@@ -135,16 +172,16 @@ pub fn punish(w: &mut World, att: FighterId, vic: FighterId, damage: Real) {
         kbi_multiplier: Some(1.0),
         ..HitPacket::default()
     };
-    let (a, v) = (&w.fighter(att).body, &w.fighter(vic).body);
-    let side = if a.x < v.x { -1.0 } else { 1.0 };
+    let side = if w.fighter(by).body.facing_dir < 0.0 { -1.0 } else { 1.0 };
     let n = (POP_DIR.0 * POP_DIR.0 + POP_DIR.1 * POP_DIR.1).sqrt();
     let dir = V2 { x: side * POP_DIR.0 / n, y: POP_DIR.1 / n };
+    let a = &w.fighter(att).body;
     let at = V2 { x: a.x, y: a.y };
-    crate::combat::hits::apply_level_hit(w, ActorRef::Fighter(vic), crate::name!("Parry"), att, &p, at, dir, &[]);
+    crate::combat::hits::apply_level_hit(w, ActorRef::Fighter(by), crate::name!("Parry"), att, &p, at, dir, &[]);
 }
 
-/// The rule's tick (the world's latent pass, after the own rules'): a parrier's dodge ends `FREE_AFTER` past its freeze, its parry's
-/// invulnerability `INVULN_AFTER` past it.
+/// The rule's tick (the world's latent pass, after the own rules'): a parrier's dodge ends `FREE_AFTER` past its
+/// freeze, its parry's invulnerability `INVULN_AFTER` past it; a parried attacker's freeze over, its pop (`pop`).
 pub fn tick(w: &mut World) {
     if !w.setup.parry {
         return;
@@ -163,6 +200,14 @@ pub fn tick(w: &mut World) {
         if invuln {
             w.fighter_mut(f).evade.parry.invuln_tick = None;
             crate::fighter::control::enable_invulnerability(w, f, false, false);
+        }
+        let me = w.fighter(f);
+        if let Some(by) = me.evade.parry.pop
+            && me.hit.hitpause <= 0.0
+        {
+            let stun = me.evade.parry.pop_stun;
+            w.fighter_mut(f).evade.parry.pop = None; // (before the pop's own hit, which an enemy deals)
+            pop(w, f, by, stun);
         }
     }
 }

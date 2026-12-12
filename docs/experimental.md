@@ -79,8 +79,10 @@ on all match. The match set-up carries it as `parry: true` (left out when off; P
   0.2 s, gets two dodges of meter back, stays invulnerable 10 ticks past the freeze and is free to act 6 ticks
   past it.
 - A fighter's own hit parried freezes the attacker too, then stuns it 0.55 to 1.7 s (longer for a harder hit and
-  for a more damaged attacker, the relaunch's numbers) and pops it up and away by a hit of no damage. A projectile
-  or an item parried stuns no one.
+  for a more damaged attacker, the relaunch's numbers) and, once its freeze is over, pops it up the way the
+  parrier faces by a hit of no damage. An enemy's hit on the attacker during the freeze calls the stun and the pop
+  off. A projectile or an item parried stuns no one. Where the port and the relaunch differ is in the fidelity
+  ledger's "Parry" rows.
 - The beta has no parry animation, spark or sound: the parrier keeps its dodge pose, the attacker takes the beta's
   hit effects and the beta's reflect sound plays. Bots do not parry on purpose.
 

@@ -85,3 +85,65 @@ fn a_neutral_dodge_early_in_its_window_parries_a_jab_and_stuns_the_attacker() {
         assert!(e.dodged && !e.parried && !e.stunned, "rule off, lead {lead}: a plain dodge");
     }
 }
+
+/// A jab parried at the dodge `lead`, the parrier turned to `facing` through the attacker's freeze and, with `hit`,
+/// an enemy's hit of no knockback landed on the attacker in the freeze: the attacker's first speed along x after the
+/// freeze and its ticks in hitstun.
+fn popped(lead: usize, facing: Real, hit: bool) -> Option<(Real, usize)> {
+    use mvs_sim::actors::ActorRef;
+    use mvs_sim::combat::HitPacket;
+    use mvs_sim::fighter::moves::V2;
+    let mut h = facing_pair()?;
+    let (a, b): (FighterId, FighterId) = (h.fighter(0), h.fighter(1));
+    let (mut vx, mut stun, mut hit_done) = (0.0, 0, false);
+    for t in 0..120 {
+        let mut i = [InputState::default(); 2];
+        i[1].attack = t == 0;
+        i[0].dodge = t == lead;
+        h.step(&i);
+        if h.w.fighter(b).evade.parry.pop.is_some() {
+            h.w.fighter_mut(a).body.facing_dir = facing;
+            if hit && !hit_done {
+                hit_done = true;
+                let p = HitPacket { damage: Some(1.0), base_knock_back: Some(0.0), ..HitPacket::default() };
+                let at = V2 { x: h.w.fighter(b).body.x, y: h.w.fighter(b).body.y };
+                let dir = V2 { x: 1.0, y: 0.0 };
+                mvs_sim::combat::hits::apply_level_hit(
+                    &mut h.w,
+                    ActorRef::Fighter(a),
+                    mvs_sim::name!("Parry"),
+                    b,
+                    &p,
+                    at,
+                    dir,
+                    &[],
+                );
+                assert!(h.w.fighter(b).evade.parry.pop.is_none(), "an enemy's hit in the freeze calls the pop off");
+            }
+        } else if vx == 0.0 && h.w.fighter(b).hit.hitpause <= 0.0 {
+            vx = h.w.fighter(b).body.vx;
+        }
+        if in_hitstun(&h.w, b) {
+            stun += 1;
+        }
+    }
+    Some((vx, stun))
+}
+
+fn facing_pair() -> Option<Harness> {
+    facing(true, 110.0)
+}
+
+#[test]
+fn the_pop_goes_the_way_the_parrier_faces_and_an_enemys_hit_in_the_freeze_calls_it_off() {
+    if facing_pair().is_none() {
+        return;
+    }
+    let lead = (0..20).find(|&l| exchange(true, l).is_some_and(|e| e.parried)).expect("a lead that parries");
+    let (ahead, stun) = popped(lead, 1.0, false).expect("a match");
+    assert!(ahead > 0.0 && stun >= 33, "facing the attacker: popped away ({ahead}), stunned {stun} ticks");
+    let (behind, _) = popped(lead, -1.0, false).expect("a match");
+    assert!(behind < 0.0, "turned away: popped the way the parrier faces ({behind})");
+    let (_, stun) = popped(lead, 1.0, true).expect("a match");
+    assert!(stun < 33, "the parry's stun called off ({stun} ticks)");
+}
