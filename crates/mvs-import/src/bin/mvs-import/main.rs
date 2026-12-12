@@ -29,6 +29,15 @@ use mvs_uasset::package::FileSource;
 use rayon::prelude::*;
 
 const USAGE: &str = "mvs-import [--paks <dir>] <command>
+The beta's paks: --paks <dir>, else MVS_PAKS, else \"paks\" of content/local.json. A store: --store <dir>, else
+CONTENT_STORE, else \"store\" of content/local.json, else content/.store (the dev store).
+  help                               this text
+  store [--store <dir>]              what a store holds: each kind's version, entries, size and state
+  store ls <kind> [prefix] [--store <dir>]
+                                     the kind's entries in the store: size, content type, path
+  store cat <kind> <path> [-o <file>] [--store <dir>]
+                                     one entry as the store holds it (its JSON, or a container's header; -o: its
+                                     bytes); `entry` below builds one from the paks instead
   setup <paks dir>                   what the folder is, the setup check (hash pass on all cores), the key's indexes
   ls [prefix]                        the paks' paths (with a prefix: those under it, without regard to case)
   cat <pak path> [-o <file>]         one file of the paks, to stdout or a file
@@ -59,7 +68,8 @@ const USAGE: &str = "mvs-import [--paks <dir>] <command>
   same-entries --store <dir> --other <dir> [--kind <id>]...
                                      the kinds both stores hold, entry for entry (paths, content types, bytes)
   entry <kind> <path> [--source <object path>] [-o <file>] [--store <dir>]
-                                     one entry of a kind (its JSON, or a container's header, to stdout; -o: its bytes;
+                                     one entry of a kind built from the paks by this code, not read from the
+                                     store (its JSON, or a container's header, to stdout; -o: its bytes;
                                      --source: the item's source, a shader code's material; --store: as kind)
   compare <ours.pack> --kind <id> [--store <oracle store dir>] [--report <file>] [--deep]
                                      a kind's pack against the oracle store's (--deep: decode equal entries too)";
@@ -71,6 +81,11 @@ fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let paks = take_opt(&mut args, "--paks").map(PathBuf::from);
     let r = match args.first().map(String::as_str) {
+        Some("help" | "--help" | "-h") => {
+            println!("{USAGE}");
+            return;
+        }
+        Some("store") => cmd_store(&mut args[1..].to_vec()),
         Some("setup") => cmd_setup(&args[1..]),
         Some("ls") => cmd_ls(paks, &args[1..]),
         Some("cat") => cmd_cat(paks, &mut args[1..].to_vec()),
@@ -112,7 +127,11 @@ fn paks_dir(given: Option<PathBuf>) -> Res<PathBuf> {
         return Ok(d);
     }
     let local = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/local.json");
-    let text = std::fs::read_to_string(&local).map_err(|_| format!("no --paks, MVS_PAKS or {}", local.display()))?;
+    let text = std::fs::read_to_string(&local).map_err(|_| {
+        "where are the beta's paks? Give --paks <dir>, set MVS_PAKS, or write content/local.json at the repo's \
+         root: { \"paks\": \"<your depot_1818751>/MultiVersus/Content/Paks\" }"
+            .to_owned()
+    })?;
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", local.display()))?;
     v.get("paks")
         .and_then(|p| p.as_str())
@@ -123,6 +142,17 @@ fn paks_dir(given: Option<PathBuf>) -> Res<PathBuf> {
 /// The paks of the folder, opened with the key from the exe beside them.
 fn open_paks(given: Option<PathBuf>) -> Res<Arc<PakSet>> {
     let dir = paks_dir(given)?;
+    // (by names and sizes, no hashing: a wrong or partial copy is named before its entries fail one by one)
+    if let Ok(build) = setup::build_list() {
+        let src = setup::source_check(&dir, &build);
+        if src.kind != setup::SourceKind::Beta {
+            eprintln!(
+                "warning: {} is not the whole open beta this importer expects ({}); `mvs-import setup <dir>` checks it",
+                dir.display(),
+                src.note
+            );
+        }
+    }
     let key = setup::key_from_exe(&setup::exe_beside_paks(&dir)).map_err(|e| e.to_string())?;
     let files = pak_files_in(&dir).map_err(|e| e.to_string())?;
     let t = Instant::now();
@@ -579,6 +609,69 @@ fn cmd_entry(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
         eprintln!("{} bytes, {ty}", b.len());
         return std::fs::write(&f, &b).map_err(|e| format!("{f}: {e}"));
     }
+    show_entry(id, &b, ty);
+    Ok(())
+}
+
+/// What a store holds (`store`), a kind's entries in it (`store ls`) or one entry as stored (`store cat`).
+fn cmd_store(args: &mut Vec<String>) -> Res<()> {
+    let out = take_opt(args, "-o");
+    let dir = take_opt(args, "--store").map_or_else(mvs_store::dev_store_dir, PathBuf::from);
+    if !dir.join("store.json").is_file() {
+        return Err(format!("no store at {}: build one with `mvs-import import --store <dir>`", dir.display()));
+    }
+    let store = mvs_store::Store::open(&dir).map_err(|e| e.to_string())?;
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match &words[..] {
+        [] => {
+            let m = store.manifest();
+            println!("{}: build {}, format {}", dir.display(), m.build_id, m.format);
+            for (id, k) in &m.kinds {
+                let mut state = String::new();
+                if k.failed > 0 {
+                    state += &format!(", {} failed", k.failed);
+                }
+                if k.partial {
+                    state += ", partial";
+                }
+                if !k.reads.is_empty() {
+                    state += &format!(", reads {}", k.reads.keys().map(String::as_str).collect::<Vec<_>>().join(" "));
+                }
+                println!("{id:<12} v{:<20} {:>7} entries {:>10}{state}", k.version, k.entries, mb(k.bytes));
+            }
+            Ok(())
+        }
+        ["ls", kind] | ["ls", kind, _] => {
+            let pack = store.kind(kind).map_err(|e| e.to_string())?;
+            let prefix = words.get(2).map(|p| p.to_ascii_lowercase());
+            let mut paths: Vec<&str> = pack.paths().collect();
+            paths.sort_unstable();
+            for p in paths {
+                if prefix.as_ref().is_some_and(|x| !p.to_ascii_lowercase().starts_with(x)) {
+                    continue;
+                }
+                let size = pack.record(p).map_or(0, |r| r.size);
+                println!("{size:>10} {:<24} {p}", pack.content_type(p).unwrap_or("?"));
+            }
+            Ok(())
+        }
+        ["cat", kind, path] => {
+            let pack = store.kind(kind).map_err(|e| e.to_string())?;
+            let b = pack.bytes(path).map_err(|e| e.to_string())?;
+            let ty = pack.content_type(path).unwrap_or("?").to_owned();
+            if let Some(f) = out {
+                eprintln!("{} bytes, {ty}", b.len());
+                return std::fs::write(&f, &b).map_err(|e| format!("{f}: {e}"));
+            }
+            show_entry(kind, &b, &ty);
+            Ok(())
+        }
+        _ => Err("store [--store <dir>] | store ls <kind> [prefix] | store cat <kind> <path> [-o <file>]".into()),
+    }
+}
+
+/// An entry on the terminal: its JSON, a container's JSON header, or for bytes that are no text their size.
+fn show_entry(id: &str, b: &[u8], ty: &str) {
     match compare::format_of(id) {
         Some(Format::JsonBin(magic)) if b.len() >= 8 && &b[..4] == magic => {
             let len = u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
@@ -590,10 +683,9 @@ fn cmd_entry(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
             println!("{}", String::from_utf8_lossy(&b[8..(8 + len).min(b.len())]));
             eprintln!("(a gamedata entry: its JSON above, a body of {} bytes)", b.len() - ((8 + len + 15) & !15));
         }
-        Some(Format::Raw) => eprintln!("{} bytes, {ty} (-o <file> to write them)", b.len()),
-        _ => println!("{}", String::from_utf8_lossy(&b)),
+        Some(Format::Json) | None if std::str::from_utf8(b).is_ok() => println!("{}", String::from_utf8_lossy(b)),
+        _ => eprintln!("{} bytes, {ty} (-o <file> to write them)", b.len()),
     }
-    Ok(())
 }
 
 fn cmd_compare(args: &mut Vec<String>) -> Res<()> {

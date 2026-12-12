@@ -462,7 +462,8 @@ pub fn dev_store_dir() -> PathBuf {
     if let Some(s) = std::env::var_os("CONTENT_STORE") {
         return PathBuf::from(s);
     }
-    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent();
+    let content = crates.and_then(Path::parent).unwrap_or(Path::new(".")).join("content");
     let local = std::fs::read_to_string(content.join("local.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
