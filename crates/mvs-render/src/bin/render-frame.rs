@@ -1066,6 +1066,10 @@ fn grow_run(args: &Args, name: &str, until: u32) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    if std::env::args().skip(1).any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     // (DXVK-native's settings, before any thread: the device reads them)
     mvs_d3d::set_linux_wsi();
     let go = |a: Args| match &a.source {

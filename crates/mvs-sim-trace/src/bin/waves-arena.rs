@@ -162,6 +162,10 @@ fn play(store: &mvs_store::Store, a: &Args, stage: &str, seed: i32) -> Result<Ou
 }
 
 fn main() -> ExitCode {
+    if std::env::args().skip(1).any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     let a = match args() {
         Ok(a) => a,
         Err(e) => {

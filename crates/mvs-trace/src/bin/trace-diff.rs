@@ -12,6 +12,14 @@ use std::process::ExitCode;
 
 use mvs_trace::{Field, Header, Outcome, Trace, compare_kept, stable};
 
+const USAGE: &str = "usage: trace-diff <expected> <actual> [--all] [--around <n>] [--ignore-header] [--stage-b]
+Two trace files, or two folders (each *.trace of the first against its namesake in the second).
+  --all            every differing field of the first differing tick (default: the first)
+  --around <n>     the field over this many ticks before and after (default 3)
+  --ignore-header  compare the frames although the headers name different runs or stores
+  --stage-b        only the fields the float32 sim must not move
+Exit 0: the same; 1: a match differs; 2: a bad call or an unreadable file.";
+
 struct Args {
     expected: PathBuf,
     actual: PathBuf,
@@ -36,7 +44,7 @@ fn args() -> Result<Args, String> {
         }
     }
     if pos.len() != 2 {
-        return Err("usage: trace-diff <expected> <actual> [--all] [--around <n>] [--ignore-header] [--stage-b]".into());
+        return Err(USAGE.into());
     }
     let actual = pos.pop().expect("two");
     let expected = pos.pop().expect("two");
@@ -159,6 +167,10 @@ fn one(name: &str, e: &Path, a: &Path, args: &Args) -> Result<bool, String> {
 }
 
 fn main() -> ExitCode {
+    if std::env::args().skip(1).any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     let args = match args() {
         Ok(a) => a,
         Err(e) => {

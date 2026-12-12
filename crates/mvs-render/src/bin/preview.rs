@@ -432,6 +432,10 @@ fn clip(out: &Path, fps: u32, frames: u32) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    if std::env::args().skip(1).any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     match parse(std::env::args().skip(1)).and_then(|a| run(&a)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(x) => {

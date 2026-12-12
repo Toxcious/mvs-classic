@@ -36,6 +36,10 @@ struct Args {
 }
 
 fn main() -> ExitCode {
+    if std::env::args().skip(1).any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     match main_() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
