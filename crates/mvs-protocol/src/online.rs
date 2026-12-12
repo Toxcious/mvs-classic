@@ -297,8 +297,8 @@ pub struct MatchStartMsg<S> {
     /// watch acknowledgements carry (`crate::match_wire::MSG_WATCH_ACK`). Absent: a player's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watcher: Option<u32>,
-    /// (the port's own) A lobby match's highlights shown before the results (the lobby's KO cam and play of the
-    /// match options). Absent: none (a queue's, an older core's).
+    /// (the port's own) The highlights shown before the results: a lobby match's KO cam and play of the match options,
+    /// a queue match's KO cam. Absent: none (an older core's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub highlights: Option<Highlights>,
     /// (the port's own) A lobby match's end holds a rematch vote as a queue set's game does (match.vote,

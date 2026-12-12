@@ -1686,7 +1686,7 @@ impl OnlineHub {
     // A queue match's start: the program's match, and its set's end session.
     fn queue_started(&mut self) {
         let Some(m) = self.queue.as_mut().and_then(|q| q.started.take()) else { return };
-        let QueueMatch { setup, perks, me, usernames, map, mode, seed, local } = m;
+        let QueueMatch { setup, perks, me, usernames, map, mode, seed, local, highlights } = m;
         self.queue = None;
         self.queue_end = Some(NetQueueEnd::new(mode, &mut self.hub));
         self.start(NetMatchStart {
@@ -1700,7 +1700,7 @@ impl OnlineHub {
                 perks,
                 weather: mvs_protocol::weather::Weather::DEFAULT,
                 watcher: None,
-                highlights: mvs_protocol::online::Highlights::default(),
+                highlights,
                 vote: false,
             },
             queue: Some(mode),

@@ -193,7 +193,8 @@ builds the rule itself, as it builds a queue match's tables).
 
 The ring-out that wins the match is shown again in slow motion from a closer camera before the results.
 `MatchStart.highlights.ko_cam` carries it (offline the menus fill it from the lobby's options; online the host core's
-`match.start` carries the lobby's `highlights` to every player and spectator, a queue match's none); the code is
+`match.start` carries the lobby's `highlights` to every player and spectator, and a queue match's KO cam, on
+every game of its set); the code is
 `mvs-app` `highlight/` (`keep.rs`, `show.rs`, `net.rs`), the camera `mvs-view` `director.rs`.
 
 - The match keeps a copy of its World and bots once a second (the last six), and its inputs in the replay

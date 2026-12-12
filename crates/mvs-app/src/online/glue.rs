@@ -527,7 +527,7 @@ pub fn match_start_of(
     start.map = (!s.map.is_empty()).then(|| s.map.clone());
     // (the port's own) the leader's weather pick for the map; absent (a queue's) none
     start.weather = s.weather;
-    // (the port's own) the lobby's highlights; a queue's none
+    // (the port's own) the highlights match.start carries: a lobby's options, a queue's KO cam
     start.highlights = s.highlights;
     Some(start)
 }

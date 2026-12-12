@@ -42,6 +42,9 @@ pub struct QueueMatch {
     pub mode: QueueMode,
     pub seed: u32,
     pub local: bool,
+    /// (the port's own) The highlights the host core's match.start sends (a queue's KO cam; absent from an older core:
+    /// none).
+    pub highlights: mvs_protocol::online::Highlights,
 }
 
 /// What the queue asks of its owner, in order.
@@ -258,6 +261,7 @@ impl QueueSession {
                     mode: f.mode,
                     seed: s.seed,
                     local: s.local == Some(true),
+                    highlights: s.highlights.unwrap_or_default(),
                 };
                 self.q_match = true;
                 self.listening = false;
@@ -725,12 +729,15 @@ mod tests {
         // (another match's start is not this one's)
         let start = |id: &str| {
             msg(json!({ "t": "match.start", "match": id, "seed": 9, "setup": { "teamStyle": 0, "players": [] },
-                "slot": 0, "usernames": ["Me", "Two"], "map": "", "perks": [["a"], ["b"]] }))
+                "slot": 0, "usernames": ["Me", "Two"], "map": "", "perks": [["a"], ["b"]],
+                "highlights": { "koCam": true, "play": false } }))
         };
         q.take(&start("m0"), &t, ("me", "Me"), 8.0, &mut out);
         assert!(q.started.is_none());
         q.take(&start("m1"), &t, ("me", "Me"), 8.0, &mut out);
         assert!(q.started.as_ref().is_some_and(|m| m.seed == 9 && m.mode == QueueMode::OneVOne));
+        // (the port's own) the host core's KO cam reaches the set's first game
+        assert!(q.started.as_ref().is_some_and(|m| m.highlights.ko_cam && !m.highlights.play));
         assert!(matches!(&out[0], QOut::Screen(PreMatchEvent::AllLockedPerks { .. })));
     }
 

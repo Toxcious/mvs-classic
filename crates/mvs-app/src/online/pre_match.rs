@@ -133,7 +133,7 @@ pub struct PreMatchStarted {
     /// The watcher's index among the match's watchers (match.start's `watcher`): a spectator's start, no slot of its
     /// own.
     pub watcher: Option<u32>,
-    /// (the port's own) A lobby match's highlights (match.start's `highlights`): a queue's none.
+    /// (the port's own) The match's highlights (match.start's `highlights`): a lobby's options, a queue's KO cam.
     pub highlights: mvs_protocol::online::Highlights,
     /// (the port's own) A lobby match's end holds a rematch vote (match.start's `vote`): never a queue's, whose set
     /// always has one, nor a spectator's.
