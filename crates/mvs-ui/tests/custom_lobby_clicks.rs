@@ -1382,3 +1382,33 @@ fn a_match_draws_only_the_maps_of_its_rotation() {
     r.set_maps(&["map_m011_small".into(), "map_m011_largenoplat".into()]);
     assert_eq!(r.match_maps(&|m, s| map_plays(b, m, s)), ["map_m011_largenoplat"]);
 }
+
+/// A pad on the Experimental page: its first press focuses the top row with the list at its top, the right stick
+/// scrolls the list.
+#[test]
+fn a_pad_starts_at_the_top_and_its_right_stick_scrolls() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let b = l.find("customGame", "ResetToDefaultsButton");
+    l.click(b);
+    let sb = l.find("customGameExperimental", "SettingsScroll");
+    let offset = |l: &mut Lobby| mvs_ui::menu::scroll::scroll_offset(l.screen.view.tree_mut(), sb);
+    let press = |l: &mut Lobby, key: &'static str| {
+        l.frames(2, &[MenuInput::Key { key, down: true, repeat: false, player: 0, keyboard: 0 }]);
+        l.frames(20, &[MenuInput::Key { key, down: false, repeat: false, player: 0, keyboard: 0 }]);
+    };
+    press(&mut l, "Gamepad_DPad_Down");
+    let first = {
+        let t = l.screen.view.tree();
+        let rows = l.find("customGameExperimental", "SettingsRows");
+        let row = t.widget(rows).children.iter().copied().find(|&c| t.user_class(c) == Some("UI_DropMenuRework"));
+        row.map(|r| t.find_in(r, "mainInteractor"))
+    };
+    assert_eq!(l.screen.view.manager.get_currently_focused(0), first, "the first press focuses the top row");
+    assert_eq!(offset(&mut l), 0.0, "the list stays at its top");
+    for _ in 0..30 {
+        l.frames(1, &[MenuInput::Analog { key: "Gamepad_RightY", value: -1.0, player: 0 }]);
+    }
+    l.frames(1, &[MenuInput::Analog { key: "Gamepad_RightY", value: 0.0, player: 0 }]);
+    l.frames(30, &[]);
+    assert!(offset(&mut l) > 100.0, "the right stick scrolls the list down: {}", offset(&mut l));
+}

@@ -450,6 +450,10 @@ const BUILD_ROWS: [&str; 4] = ["UI_DropMenu_TeamStyle", "UI_DropMenu_Ringouts", 
 
 const H_DONE: u32 = 1;
 const H_CLOSE: u32 = 2;
+/// The right stick (the manager's on_scroll) on a page that scrolls.
+const H_SCROLL: u32 = 3;
+/// The pad's first focus (the manager's navigation_start).
+const H_NAV: u32 = 4;
 /// Row `i`'s drop menu click is `H_ROW + i`.
 const H_ROW: u32 = 16;
 
@@ -550,6 +554,9 @@ impl CustomGameSettings {
             cx.view.tree_mut().insert(parent, size, at);
             cx.view.manager.register_scrollbox(scroll);
             self.scroll = Some(scroll);
+            // (the port's own) the right stick scrolls the page, as it does the Move List and the replays
+            let me = cx.w;
+            cx.view.manager.on_scroll.add(Handler { owner: me, id: H_SCROLL });
             parent = list;
             at = None;
         }
@@ -709,6 +716,10 @@ impl CustomGameSettings {
         }
         let cap = find(cx, "UI_CapturePlayersFocus");
         cx.visit::<CapturePlayersFocus, _>(cap, |c, cx| c.update_context(cx, ctx));
+        // (the port's own) the pad's first press focuses the top row (the manager's default is the newest
+        // interactor, the last row, which scrolls a long page to its end)
+        let me = cx.w;
+        cx.view.manager.navigation_start.insert(ctx.to_string(), Handler { owner: me, id: H_NAV });
     }
 }
 
@@ -775,17 +786,38 @@ impl Controller for CustomGameSettings {
     }
 
     fn destruct(&mut self, cx: &mut Cx<'_>) {
+        let me = cx.w;
         if let Some(sb) = self.scroll {
             cx.view.manager.unregister_scrollbox(sb);
+            cx.view.manager.on_scroll.remove(Handler { owner: me, id: H_SCROLL });
+        }
+        let m = &mut cx.view.manager;
+        if m.navigation_start.get(&self.base.context).is_some_and(|h| h.owner == me) {
+            m.navigation_start.remove(&self.base.context);
         }
         if self.page.art.is_some() {
             cx.view.release_pictures(&self.base.modal_id);
         }
     }
 
+    fn navigation_start(&mut self, cx: &mut Cx<'_>, _id: u32) -> Option<WidgetId> {
+        let v = self.view?;
+        let first = self.menus.iter().find(|m| m.when.is_none_or(|f| f(&v.options)))?;
+        Some(cx.view.tree().find_in(first.menu, "mainInteractor"))
+    }
+
     fn handle(&mut self, cx: &mut Cx<'_>, id: u32, arg: &dyn Any) {
         match id {
             H_DONE | H_CLOSE => self.request_dismiss(cx, "", false),
+            H_SCROLL => {
+                let Some((p, _, amount)) = arg.downcast_ref::<(i32, i32, f64)>() else { return };
+                if cx.view.manager.get_current_context(*p) != self.base.context {
+                    return;
+                }
+                if let Some(sb) = self.scroll {
+                    crate::menu::scroll::scroll_list(cx.view.tree_mut(), sb, *amount);
+                }
+            }
             id if id >= H_ROW => {
                 let Some(row) = self.menus.get((id - H_ROW) as usize) else { return };
                 let Some((i, _)) = arg.downcast_ref::<(i32, String)>() else { return };
