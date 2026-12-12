@@ -62,6 +62,31 @@ fn is_until(until: &serde_json::Value, e: &mvs_trace::EventRecord) -> bool {
 }
 
 /// The header of a match recorded from `store`: its definition, set-up and seed, and the store's kinds.
+/// Who wrote a recorded trace: the runner, the commit it was built from and whether `crates/` had changes not
+/// committed (no commit when git does not answer). A later run names it when a match differs.
+fn recorded_by() -> serde_json::Value {
+    static BY: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    BY.get_or_init(|| {
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        };
+        match git(&["rev-parse", "--short=12", "HEAD"]) {
+            Some(commit) => {
+                let dirty = git(&["status", "--porcelain", "--", ".."]).is_some_and(|s| !s.is_empty());
+                serde_json::json!({ "writer": "sim-trace --record", "commit": commit, "dirty": dirty })
+            }
+            None => serde_json::json!({ "writer": "sim-trace --record" }),
+        }
+    })
+    .clone()
+}
+
 fn header_of(spec: &serde_json::Value, store: &mvs_store::Store) -> Result<Header, String> {
     if spec.get("flow").is_some() {
         return Err("\"flow\" goes inside \"setup\": beside it nothing reads it".to_owned());
@@ -80,7 +105,7 @@ fn header_of(spec: &serde_json::Value, store: &mvs_store::Store) -> Result<Heade
         world_seed: spec["worldSeed"].as_f64().ok_or("worldSeed: not a number")?,
         stage: spec["stage"].as_str().map(str::to_owned),
         store: serde_json::json!({ "buildId": m.build_id, "kinds": kinds }),
-        source: serde_json::json!({ "writer": "sim-trace --record" }),
+        source: recorded_by(),
         ticks: 0,
         stop: String::new(),
         hashes: Vec::new(),

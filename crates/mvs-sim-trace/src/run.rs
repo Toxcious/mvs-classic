@@ -65,9 +65,12 @@ pub fn is_gap_miss(m: &str) -> bool {
 /// A difference's path with its list indexes left out (`fighters[].x`), the key its count is kept under.
 pub use mvs_trace::field::general_path as general;
 
+/// What a run that found no traces tells the developer to do.
+pub const RECORD_HINT: &str = "record a baseline first: sim-trace --record .scratch/baseline";
+
 /// The traces of a directory, by match name (`<name>.trace`), in name order; `only` keeps the named ones.
 pub fn traces(dir: &Path, only: &[String]) -> Result<Vec<(String, PathBuf)>, String> {
-    let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e} ({RECORD_HINT})", dir.display()))?;
     let mut out: Vec<(String, PathBuf)> = Vec::new();
     for e in rd.flatten() {
         let p = e.path();
@@ -95,6 +98,29 @@ pub fn default_traces() -> PathBuf {
         return PathBuf::from(d);
     }
     main_scratch().join("traces")
+}
+
+/// The recorded match `name` a tool plays or draws (`mvs --replay`, `render-frame --match`, `preview --match`):
+/// in `MVS_TRACES` when it is set, else in `.scratch/traces` when that folder exists, else in the baseline
+/// `sim-trace --record` writes ([`RUST_BASELINE`]). An error names the folder searched and how to record the match.
+pub fn shown_trace(name: &str) -> Result<PathBuf, String> {
+    let dir = match std::env::var_os("MVS_TRACES") {
+        Some(d) => PathBuf::from(d),
+        None => {
+            let traces = main_scratch().join("traces");
+            if traces.is_dir() { traces } else { main_scratch().join(RUST_BASELINE) }
+        }
+    };
+    let path = dir.join(format!("{name}.trace"));
+    if path.is_file() {
+        return Ok(path);
+    }
+    Err(format!(
+        "no recorded match {name} in {} (the names are those of crates/mvs-sim-trace/matches.json; record them with \
+         `cargo run --profile trace -p mvs-sim-trace --bin sim-trace -- --record .scratch/baseline`, or set \
+         MVS_TRACES to a folder of traces)",
+        dir.display()
+    ))
 }
 
 /// The Rust baseline's folder under the main tree's `.scratch`: the traces `sim-trace --record` wrote before the
@@ -529,9 +555,10 @@ fn check(
     c.tick(Tick { tick: i, misses, unmapped, diffs, panic: None }, keep);
 }
 
-/// A difference as the runner prints it: the field, both values and the field's owner in that frame.
+/// A difference as the runner prints it: the field, its value in the recorded trace and in this run, and the
+/// field's owner in that frame.
 pub fn describe(d: &Difference, frame: &Frame) -> String {
-    format!("{}: oracle {} | Rust {} ({})", d.path, d.expected, d.actual, owner_in(&d.path, frame))
+    format!("{}: recorded {} | now {} ({})", d.path, d.expected, d.actual, owner_in(&d.path, frame))
 }
 
 #[cfg(test)]

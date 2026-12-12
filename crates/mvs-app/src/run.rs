@@ -928,7 +928,7 @@ fn load_world(
     let store = sh.store().ok_or_else(|| Error::Match(NO_STORE.into()))?;
     match kind {
         MatchKind::Replay { name } => {
-            let path = mvs_sim_trace::run::default_traces().join(format!("{name}.trace"));
+            let path = mvs_sim_trace::run::shown_trace(name).map_err(Error::Match)?;
             let mut trace = Trace::read(&path).map_err(|e| Error::Match(format!("{}: {e}", path.display())))?;
             mvs_sim_trace::drawn_with_cast(&mut trace.header.setup);
             // (the trace's own stage: world_for loads the header's, so the picture draws it too)

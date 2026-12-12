@@ -17,7 +17,8 @@
 //! traces the map does not know.
 //!
 //! Options: `--until <tick>`, `--out <dir>` (the Rust traces written there),
-//! `--traces <dir>` (default: `MVS_TRACES`, else the main tree's `.scratch/traces`), `--fields <n>` (differences
+//! `--traces <dir>` (default: `MVS_RUST_TRACES`, else the main tree's `.scratch/baseline`; `--seeded` and
+//! `--stage-b`: `MVS_TRACES`, else `.scratch/traces`), `--fields <n>` (differences
 //! printed per mismatch), `--owner <module prefix or source file>` (repeatable: only the differences those modules own;
 //! a prefix no owner has or a file that does not exist is refused, and so is `--owner` with `--round-trip`, which
 //! compares whole frames; a seeded run counts a step that panicked outside the module as blocked), `--not <path
@@ -95,9 +96,9 @@ options:
   --from <tick>       (seeded) start there
   --show <n>          (seeded) print the first n mismatching ticks (3)
   --out <dir>         write the Rust traces there (run mode)
-  --traces <dir>      the traces compared with (default: a plain run and a round trip the Rust baseline,
-                      MVS_RUST_TRACES else the main tree's .scratch/traces-<batch>; --seeded and --stage-b the
-                      oracle's, MVS_TRACES else the main tree's .scratch/traces)
+  --traces <dir>      the traces compared with (default: a plain run and a round trip the baseline --record
+                      wrote, MVS_RUST_TRACES else .scratch/baseline; --seeded and --stage-b MVS_TRACES else
+                      .scratch/traces, the unpublished TypeScript game's: give them --traces .scratch/baseline)
   --fields <n>        differences or paths printed (3)
   --owner <m>         only the differences of the fields module m owns (a prefix, as fighter::body), or of a
                       source file under crates/mvs-sim/src (chars/creature/tether.rs; mod.rs is its folder's
@@ -368,7 +369,7 @@ fn record_all(a: &Args, out: &Path, store: &mvs_store::Store, started: std::time
 /// The traces the run checks (`--match`, `--changed`, `--all` or the default set), or `None` when `--changed`
 /// picked none. What `--changed` and the default set chose is printed on stderr.
 fn chosen(a: &Args) -> Result<Option<Vec<(String, PathBuf)>>, String> {
-    let empty = || format!("no traces in {} (the oracle's trace run writes them)", a.traces.display());
+    let empty = || format!("no traces in {} ({})", a.traces.display(), run::RECORD_HINT);
     if !a.matches.is_empty() || a.all {
         let list = run::traces(&a.traces, &a.matches)?;
         return if list.is_empty() { Err(empty()) } else { Ok(Some(list)) };
@@ -431,6 +432,7 @@ fn one(name: &str, path: &Path, a: &Args, store: &mvs_store::Store) -> Result<(S
         for h in &header {
             let _ = writeln!(o, "    {h}");
         }
+        let _ = writeln!(o, "    (after an import, record the baseline again: sim-trace --record <dir>)");
         if !a.ignore_header {
             return Ok((o, false));
         }
@@ -450,6 +452,13 @@ fn one(name: &str, path: &Path, a: &Args, store: &mvs_store::Store) -> Result<(S
                 Some(tk) => {
                     let _ = writeln!(o, "{name}: differs at tick {}{}", tk.tick + 1, scope(&a.filter));
                     print_tick(&mut o, &t, tk, a.fields)?;
+                    let _ = writeln!(
+                        o,
+                        "    the recorded frame: trace-show {} --tick {} (it counts frames from 0){}",
+                        path.display(),
+                        tk.tick,
+                        recorded_at(&t.header.source)
+                    );
                 }
             }
         }
@@ -522,6 +531,17 @@ fn print_checked(o: &mut String, t: &Trace, c: &Checked, fields: usize) -> Resul
         let _ = writeln!(o, "    blocked by {place}: {n} ticks");
     }
     Ok(())
+}
+
+/// Where a recorded trace says it came from (`--record` writes the commit), for the line under a difference.
+fn recorded_at(source: &serde_json::Value) -> String {
+    match source["commit"].as_str() {
+        Some(c) if source["dirty"].as_bool() == Some(true) => {
+            format!("; recorded at commit {c} with changes not committed")
+        }
+        Some(c) => format!("; recorded at commit {c}"),
+        None => String::new(),
+    }
 }
 
 /// A tick that did not match: the panic, then what the load could not set (a bad load, not the step), what the

@@ -61,7 +61,7 @@ pub fn at_baseline_where(name: &str, from: usize, holds: impl Fn(&World) -> bool
 fn load_at(dir: &std::path::Path, stable: bool, name: &str, frame: usize) -> Option<Harness> {
     let path = dir.join(format!("{name}.trace"));
     let Ok(trace) = Trace::read(&path) else {
-        eprintln!("note: no trace {} (the oracle's trace run writes it); nothing checked", path.display());
+        eprintln!("note: no trace {}; nothing checked", path.display());
         return None;
     };
     let store = store()?;
