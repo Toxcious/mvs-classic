@@ -15,8 +15,38 @@ const LIST: &str = include_str!("../matches.json");
 /// Every match of the list, in its order: each one's definition as `matches.json` holds it.
 pub fn all() -> Result<Vec<serde_json::Value>, String> {
     let v: serde_json::Value = serde_json::from_str(LIST).map_err(|e| format!("matches.json: {e}"))?;
-    v["matches"].as_array().cloned().ok_or_else(|| "matches.json: no `matches` list".to_owned())
+    let list = v["matches"].as_array().cloned().ok_or_else(|| "matches.json: no `matches` list".to_owned())?;
+    for m in &list {
+        let name = m["name"].as_str().unwrap_or("(no name)");
+        let keys = m.as_object().ok_or_else(|| format!("matches.json: {name} is not an object"))?;
+        if let Some(k) = keys.keys().find(|k| !KEYS.contains(&k.as_str())) {
+            return Err(format!(
+                "matches.json: {name} has the key {k:?}, which nothing reads (a match's keys: {KEYS:?})"
+            ));
+        }
+    }
+    Ok(list)
 }
+
+/// The keys of a match's definition. One that is not here is a mistake (a misspelt `until` would run the match to
+/// its last tick without a word), so [`all`] refuses it.
+const KEYS: [&str; 15] = [
+    "name",
+    "note",
+    "worldSeed",
+    "setup",
+    "stage",
+    "layout",
+    "ticks",
+    "until",
+    "masher",
+    "combat",
+    "listed",
+    "calls",
+    "labBots",
+    "botTrees",
+    "gauntletFrom",
+];
 
 /// A player's source of input.
 enum Source {

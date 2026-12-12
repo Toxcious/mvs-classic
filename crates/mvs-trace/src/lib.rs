@@ -26,7 +26,10 @@ pub enum TraceError {
     Header(serde_json::Error),
     #[error("trace format {0}, this reader reads {fmt}", fmt = file::FORMAT)]
     Format(u32),
-    #[error("the trace's schema differs from this reader's at leaf {at}: the file has {file:?}, the reader {ours:?}")]
+    #[error(
+        "the trace's schema differs from this reader's at leaf {at}: the file has {file:?}, the reader {ours:?} (what a \
+             frame holds changed after the file was recorded: record your baseline again, `sim-trace --record <dir>`)"
+    )]
     Schema { at: usize, file: String, ours: String },
     #[error("the header names {header} ticks, the file holds {frames}")]
     Ticks { header: u32, frames: usize },
