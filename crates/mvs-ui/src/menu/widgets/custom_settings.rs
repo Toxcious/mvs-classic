@@ -163,7 +163,6 @@ pub fn wheel_rows() -> Vec<Row> {
     ]
 }
 
-/// The pool's left-out bits of every mutator whose tier `keep` refuses.
 /// The dodge meter's rows: the dodges a full meter holds, its refill over time, half a dodge back for each hit
 /// dealt or taken, and whether a dodge's invulnerability fades as the meter empties (the beta's) or stays.
 pub fn dodge_rows() -> Vec<Row> {
@@ -244,6 +243,7 @@ fn dodge_now(kind: DodgePick, o: DodgeOptions) -> DodgePick {
     }
 }
 
+/// The pool's left-out bits of every mutator whose tier `keep` refuses.
 fn off_where(keep: impl Fn(mvs_mutators::Tier) -> bool) -> u64 {
     mvs_mutators::ALL.iter().enumerate().filter(|(_, m)| !keep(m.tier)).fold(0, |o, (i, _)| o | (1 << i))
 }

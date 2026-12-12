@@ -435,6 +435,8 @@ impl LocalLobby {
             allow_hazards: setup.allow_hazards,
             mutators: setup.mutators.clone(),
             wheel: setup.wheel.as_ref().map(sim_wheel),
+            parry: setup.parry,
+            dodge: sim_dodge(setup.dodge),
             ..MatchSetup::default()
         };
         // the perks each player locked on the pre-match screen, and their pick's fighter and skin
@@ -694,6 +696,29 @@ mod tests {
         assert_eq!(m.setup.players.len(), 3);
         assert_eq!(m.me, 1);
         assert_eq!(m.usernames, vec!["Finn", "Me", "Batman"]);
+    }
+
+    #[test]
+    fn a_local_lobby_takes_its_parry_and_dodge_rules_into_the_match() {
+        use mvs_protocol::lobby_rules::DodgeOptions;
+        let (h, p) = (HydraSettings::default(), BotPool::default());
+        let drawable = |_: &str| true;
+        let mut l = LocalLobby::new("Me");
+        l.add_bot(1, "finn", "", 4);
+        let m = l.match_setup(&src(&drawable, &h, &p), &mut zero());
+        assert!(!m.setup.parry);
+        assert_eq!(m.setup.dodge, mvs_sim::setup::DodgeRules::default(), "the beta's by default");
+        let custom = DodgeOptions { on: true, count: 6, recharge: 2, on_hits: true, steady: true };
+        l.set_option(OptionKey::Parry, OptionValue::Bool(true));
+        l.set_option(OptionKey::Dodge, OptionValue::Dodge(custom));
+        let m = l.match_setup(&src(&drawable, &h, &p), &mut zero());
+        assert!(m.setup.parry);
+        assert_eq!(m.setup.dodge, sim_dodge(custom));
+        assert_ne!(m.setup.dodge, mvs_sim::setup::DodgeRules::default());
+        // the switch back on Beta plays the beta's, whatever its rows hold
+        l.set_option(OptionKey::Dodge, OptionValue::Dodge(DodgeOptions { on: false, ..custom }));
+        let m = l.match_setup(&src(&drawable, &h, &p), &mut zero());
+        assert_eq!(m.setup.dodge, mvs_sim::setup::DodgeRules::default());
     }
 
     #[test]
