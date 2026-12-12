@@ -42,7 +42,7 @@ printed and never stored.
 | `bp_class.py <Asset>` | one Blueprint: its parent, components, defaults, binds and latent links |
 | `kismet_flow.py <bp.json> <function> <offset>` | the statements reachable from one entry of an ubergraph |
 | `uber_follow.js <pseudo.txt> <function> <offset>...` | the statements from an offset, through plain gotos |
-| `latent_links.js <file or class>` | each latent call (a Delay and its like) and where it resumes |
+| `latent_links.js <bytecode json or class>` | each latent call (a Delay and its like) and where it resumes |
 | `notify_uses.py <notify class> [folder ...]` | the montages that use a notify, with times and properties |
 | `abp_sm.js`, `abp_node.js`, `abp_handlers.js` | an Animation Blueprint's state machines, nodes and handlers |
 | `bt_tree.js`, `bt_inject.js` | a Behavior Tree as an indented tree; its dynamic subtrees |

@@ -21,6 +21,8 @@ const KINDS = new Set([
   'dxbc',
   // the Expert bot's trained network (our own weights) and the scripts that train it
   'net', 'py',
+  // the dumper that reads a developer's own paks (tools/cue4dump)
+  'cs', 'csproj',
 ]);
 // Files with no extension the repo holds, by name.
 const NAMES = new Set(['LICENSE', 'NOTICE', 'README', 'Jamfile', 'commit-msg', '.gitignore', '.gitattributes']);
