@@ -175,7 +175,7 @@ Everything is one Cargo workspace in [`crates/`](crates/README.md): the game, th
 renderer, the UI, audio, the online code and the relay. Where to read first:
 
 - [docs/development.md](docs/development.md): building, importing your beta into a dev store, running and checking
-  a change
+  a change, starting with a four-command quick start
 - [crates/README.md](crates/README.md): what each crate does and the rules the match code follows
 - [AGENTS.md](AGENTS.md): the rules for any change, by hand or with an AI agent
 - [docs/code-style.md](docs/code-style.md): how code and comments are written
@@ -183,7 +183,8 @@ renderer, the UI, audio, the online code and the relay. Where to read first:
 
 ### Build from source
 
-You need Rust (stable) and the Visual Studio C++ build tools.
+You need Rust through [rustup](https://rustup.rs) (the repo pins its compiler) and the Visual Studio C++ build
+tools. `cargo dev doctor` checks the machine and names the next step.
 
 ```
 cargo build --release -p mvs-app
@@ -191,7 +192,7 @@ cargo build --release -p mvs-app
 
 This builds `target\release\mvs-launcher.exe`, the launcher that builds the game from your copy of the beta, and
 `target\release\mvs.exe`, the game. A release names them `MVSC Launcher.exe` and `game\MVS Classic.exe`.
-For day-to-day work, `play.bat` builds both and opens the launcher on your dev store.
+For day-to-day work, `cargo dev play` (or `play.bat`) builds both and opens the launcher on your dev store.
 
 ### Check a release's programs
 
@@ -222,12 +223,12 @@ release workflow was added have no attestations.
 
 ### Check a change
 
-- `cargo fmt --check` and `cargo clippy --release --all-targets` with no new warning, and the tests of the crates
-  you touched.
+- `cargo dev check` runs the format check and Clippy as the checks on GitHub do; add the tests of the crates you
+  touched.
 - The match is deterministic: the same inputs give the same match on every machine, which rollback relies on. Match
   code does its math through `mvs-math`, with no platform float routines, no std `HashMap` and no `unsafe`.
-- A change to the match code is checked with `sim-trace`, which records matches from your own store and replays them
-  tick by tick. A change not meant to change how a match plays leaves every match `same`.
+- A change to the match code is checked with `cargo dev baseline` before it and `cargo dev trace` after it: matches
+  recorded from your own store are replayed tick by tick. A change not meant to change how a match plays leaves every match `same`.
 
 ### Make your own fork
 

@@ -35,7 +35,7 @@ Put the program in a folder of its own and start it:
   builds it for the PC it runs on.
 
 A fault in one player's connection closes that connection only. A fault outside them (a bug) logs
-`uncaught exception` and stops the program with exit code 1, so a relay meant to stay up runs under something that
+`uncaught panic; stopping` and stops the program with exit code 1, so a relay meant to stay up runs under something that
 starts it again: a systemd service with `Restart=on-failure`, or a Windows scheduled task.
 
 On its first start it writes two files beside itself:

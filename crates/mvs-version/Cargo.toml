@@ -2,7 +2,7 @@
 name = "mvs-version"
 description = "The release's version: the programs' own, what a release is tagged and its zips are named by."
 edition.workspace = true
-# The release's version, set here alone (docs/development.md "Make a release"). Every other crate stays at the
+# The release's version, set here alone (docs/releasing.md "Make a release"). Every other crate stays at the
 # workspace's fixed version, so a new release's version compiles again only what reads it.
 version = "0.2.2"
 license.workspace = true

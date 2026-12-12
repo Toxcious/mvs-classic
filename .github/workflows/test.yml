@@ -5,7 +5,7 @@
 #            testers to find.
 #
 # Apart from build.yml, which makes what a release is packed from: release.yml waits for that one only. Whoever tags a
-# release waits for both (docs/development.md "Make a release").
+# release waits for both (docs/releasing.md "Make a release").
 #
 # Pull requests are not run, and the caches are kept, as build.yml's header says. The jobs of both workflows share the
 # DXVK cache; the test job's own build has a key of its own.

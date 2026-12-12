@@ -1,50 +1,159 @@
 # Developing MVS Classic
 
-How to build the game from source, build its content from your copy of the beta, run it and check a change. The
-crates are listed in `crates/README.md`; the rules for a change are in `AGENTS.md`.
+How to build the game from source, build its content from your own copy of the beta, run it and check a change.
+`crates/README.md` says what each crate does, `AGENTS.md` holds the rules for a change, and making a release is in
+`docs/releasing.md`.
+
+## Quick start
+On Windows, with the tools under "What you need" installed and the beta downloaded:
+
+```powershell
+cargo dev doctor
+```
+
+```powershell
+cargo dev setup "C:\Program Files (x86)\Steam\steamapps\content\app_1818750\depot_1818751\MultiVersus\Content\Paks"
+```
+
+```powershell
+cargo dev import
+```
+
+```powershell
+cargo dev play
+```
+
+`doctor` lists what the machine has and what is missing, and names the next command. `setup` takes the `Paks`
+folder of your own download. `import` builds the game's content from it, once. `play` builds the game and opens it.
+
+`cargo dev` is the one command for everyday jobs. It prints the plain cargo command it runs, so you can always see
+what happened and run that yourself. `cargo dev` alone lists every command.
 
 ## What you need
-- Windows 10 or 11, 64-bit, with a Direct3D 11 graphics card.
-- Rust (stable) and the Visual Studio C++ build tools.
-- On Linux instead: podman or docker; the build runs in a container (below). Packing a release on Linux needs more,
-  listed under "Pack a release on Linux".
+- Windows 10 or 11, 64-bit, with a Direct3D 11 graphics card. Linux builds in a container: see "Build on Linux".
+- Rust, installed through [rustup](https://rustup.rs). The repo pins its compiler in `rust-toolchain.toml`, and
+  rustup installs that version by itself the first time you build.
+- The Visual Studio Build Tools with "Desktop development with C++" (two crates compile C code).
+- git.
 - The 2023 open beta, downloaded through the Steam console as the README's "Install" shows. The tools read its paks
   where Steam put them and never change them.
+- Disk space: about 5 GB for the dev store and half a GB for a trace baseline. The build folder (`target/`) is the
+  large one: it grows to tens of GB as you build more of the workspace, and `cargo clean` empties it.
 
-## Point the tools at your beta
-Create `content/local.json` (the `content/` folder is ignored by git):
+## The words used here
+- **The beta, the paks**: your download of the 2023 open beta, and the `.pak` files in it that hold its content.
+- **The store**: the game's content as the port reads it, built from the paks by the import. The game never reads
+  the paks while it runs. A developer's store is the **dev store**, in `content/.store`.
+- **A kind**: one sort of content in the store (meshes, textures, fighters, text, ...), one pack file each.
+- **The sim**: the match code, `mvs-sim`. It is deterministic: the same inputs give the same match everywhere.
+- **A trace**: a recording of one match, every field of the sim at every tick. The **baseline** is the set of
+  traces you record before a change, to compare with after it.
+- **The oracle, the TS**: an earlier TypeScript version of the game that the Rust sim was checked against. It is
+  not published; code comments that mention it describe where a rule was first checked.
+
+## First time
+
+### Point the tools at your beta
+`cargo dev setup <paks dir>` writes the folder into `content/local.json` (`content/` is ignored by git) and checks
+that it holds the build the port expects. You can write the file by hand instead:
 
 ```json
 { "paks": "C:/Program Files (x86)/Steam/steamapps/content/app_1818750/depot_1818751/MultiVersus/Content/Paks" }
 ```
 
-with the path of your own `depot_1818751`. The importer reads the paks' key from the beta's exe beside them; it is
-never typed in or printed. The release tool's guard reads the key the same way, or from `MVS_PAK_KEY`.
-`mvs-import setup <paks dir>` checks that a folder holds the build the port expects.
+The importer reads the paks' key from the beta's exe beside them; it is never typed in or printed.
 
-## Build the store
-The game never reads the paks while it runs: the import builds everything it uses into a store, one pack per kind.
-A player's launcher does this once; a developer builds the dev store in `content/.store`:
-
-```
-cargo run --release -p mvs-import -- import --store content/.store
+### Build the store
+```powershell
+cargo dev import
 ```
 
-A later run rebuilds only the kinds whose code or source changed (`--kind <id>` builds one, `--force` all). The tools
-and tests find the dev store by themselves; `CONTENT_STORE=<dir>` points them at another one.
+A player's launcher does this once; a developer builds the dev store in `content/.store`. The first import reads
+the whole beta and takes a while; a later run rebuilds only the kinds whose code changed (`--kind <id>` builds one,
+`--force` all). The tools and tests find the dev store by themselves.
 
-Mods (`docs/mods.md`) lay a layer over the store in `<store>/mods/`: only the look kinds' entries the mods touch,
-rebuilt over the beta's paks with the mods on top. `mvs-import mods --store content/.store --mods <dir>` builds it
-from a folder's paks (one level of subfolders, in name order; `--data <dir>`: that data folder's `mods.json` gives
-the order and switches, as the launcher's) and
-prints what each mod changes; an empty folder deletes the layer. `mvs-import layer-check` compares the layered store
-with a whole import over beta and mods, and `mvs-import same-entries --store <a> --other <b>` compares two stores
-entry by entry (packs are not byte-stable: entries land in the order the threads finish them).
+`cargo dev store` lists what the store holds, `cargo dev store ls <kind>` a kind's entries, and
+`cargo dev store cat <kind> <path>` prints one.
 
-## Run it
-- `play.bat` builds the launcher and the game and opens the launcher on the dev store, at its Home: PLAY starts the
-  game. `play.bat --play` goes straight into the game. Arguments the launcher does not know go on to the game, for
-  example `play.bat --size 1920x1080 --no-audio`.
+### Run it
+```powershell
+cargo dev play
+```
+
+builds the launcher and the game and opens the launcher on the dev store, at its Home: PLAY starts the game.
+`cargo dev play --play` goes straight into the game. Arguments the launcher does not know go on to the game, for
+example `cargo dev play --play --size 1920x1080 --no-audio`. `play.bat` does the same from Explorer.
+
+`cargo dev run <arguments>` starts the game alone with its own arguments; `cargo dev run --help` lists them.
+
+Builds use the `trace` profile: release code built incrementally, so a rebuild after a small change takes seconds,
+not minutes. `--release` is for timings and what ships.
+
+## Check a change
+```powershell
+cargo dev check
+```
+
+runs the format check and Clippy over the workspace, as the checks on GitHub do: any warning fails.
+`cargo dev check -p <crate>` checks one crate, which is much faster, and `--tests` runs the tests too. Tests that
+read the store use the dev store; without one most of them skip and pass.
+
+### A change to the match code
+The match code (`mvs-sim` and the crates it uses) is also checked with traces. The recordings hold the build's
+numbers, so they are not in the repo: you record your own from your store. The matches are defined in
+`crates/mvs-sim-trace/matches.json` (set-ups, seeds and the rules that make each player's inputs).
+
+Before the change, on a clean checkout:
+
+```powershell
+cargo dev baseline
+```
+
+After it:
+
+```powershell
+cargo dev trace
+```
+
+Each match is stepped again with the recorded inputs and compared field by field, every tick. A change not meant
+to change how a match plays leaves every match `same`. A match that differs names the tick, the field and both
+values, and prints the command that shows the recorded frame.
+
+- `cargo dev trace` runs a kept set of matches; `--all` runs every one, `--match <name>` one.
+- `cargo dev trace --help` lists the other modes.
+- Record the baseline again (`cargo dev baseline --replace`) after you import the store again, and after a change
+  that is meant to change a match, once you have read what it moved.
+- `cargo dev tool trace-show <file> --tick <n>` prints a frame, `cargo dev tool trace-diff <a> <b>` compares two
+  traces or two folders of them.
+
+## When something goes wrong
+- **`cargo dev` is not a command.** Run it inside the repo: the alias is in `.cargo/config.toml`.
+- **The build fails in `mvs-freetype` or `zstd-sys`.** The C++ build tools are missing; `cargo dev doctor` says so.
+- **"no store at ..."**: run `cargo dev import`.
+- **The importer warns that the folder is not the whole beta.** `cargo dev setup <paks dir>` says what is missing
+  or different. Only the 2023 open beta's depot works, not the 2024 relaunch.
+- **The game does not start and shows nothing.** The reason is in `crash.log` in the game's data folder, beside
+  `settings.json`. Without a sound device, `--no-audio` runs without sound.
+- **`cargo dev trace` says the header names another store.** The store was imported again since the baseline was
+  recorded: record it again.
+- **Tests pass although you have no store.** They skipped: a test that needs the store prints that it skipped.
+
+## Folders and variables the tools read
+| Name | What |
+|---|---|
+| `content/local.json` | `"paks"`: your beta's `Paks` folder; `"store"`: another dev store folder, relative to `content/` |
+| `MVS_PAKS` | the `Paks` folder, over `local.json` |
+| `CONTENT_STORE` | the store the tools and tests read, over `local.json` |
+| `MVS_RUST_TRACES` | the baseline's folder, instead of `.scratch/baseline` |
+| `MVS_TRACES` | a folder of recorded matches for `mvs --replay`, `render-frame --match` and `preview --match` |
+| `MVS_UPDATE_FEED` | set when building: the update feed the build checks (none when unset) |
+| `MVS_NOTES_FEED` | set when running: the list of releases the launcher's patch notes read |
+
+`.scratch/` (ignored by git) is where the tools put what they record. `target/` is cargo's build folder.
+
+## Development flags and the patch notes
+The `mvs` flags below are the game's own, for `cargo dev run` or after `cargo dev play --play`.
+
 - The launcher's Home shows the latest releases' patch notes: the text of each release on GitHub, read from the
   list of releases beside the update feed and kept in the data folder (`patch-notes.json`). A dev build has no
   update feed and shows none; set `MVS_NOTES_FEED` to a list's address
@@ -59,7 +168,7 @@ entry by entry (packs are not byte-stable: entries land in the order the threads
   `0,0,1`, the default, is the game's own). Mouse: right-drag orbits, middle-drag or Shift + right-drag pans, the wheel
   zooms. F8 turns the keys on and off; while on, the keyboard drives the camera and no fighter: WASD or the arrows
   orbit and tilt, Q / E zoom, R back to the game's view, F follows the fighters or holds the pivot where it is.
-- `mvs --test-3d` (dev, a local match: the Lab, Local Play, the command line's match; `play.bat --play --test-3d`
+- `mvs --test-3d` (dev, a local match: the Lab, Local Play, the command line's match; `cargo dev play --play --test-3d`
   passes it through the launcher) is a feel test of 3D movement (`mvs_sim::world::depth3d`). The 2D fight runs in a
   vertical plane through the stage's middle that turns toward the line through the first two fighters (at most 240
   degrees a second), and the camera turns with it. Each fighter steps off the plane: E toward the camera, Q away
@@ -68,9 +177,20 @@ entry by entry (packs are not byte-stable: entries land in the order the threads
   sidestep dodges. The bot does not strafe; the stage's edges and blast box stay the 2D plane's, the depth is held
   within 700 cm of the middle. Effects placed from the sim's x (not on a fighter's bones) stay on the 2D plane.
 
-It builds the `trace` profile: release code built incrementally, so a rebuild after a small change takes seconds,
-not minutes. `--release` is for timings and what ships.
+## The mod layer
+Mods (`docs/mods.md`) lay a layer over the store in `<store>/mods/`: only the look kinds' entries the mods touch,
+rebuilt over the beta's paks with the mods on top. The importer's own commands build and check it
+(`cargo run --release -p mvs-import -- help` lists them all):
 
+- `mvs-import mods --store content/.store --mods <dir>` builds the layer from a folder's paks (one level of
+  subfolders, in name order; `--data <dir>`: that data folder's `mods.json` gives the order and switches, as the
+  launcher's) and prints what each mod changes. An empty folder deletes the layer.
+- `mvs-import layer-check --store <dir> --whole <dir>` compares the layered store with a whole import over beta
+  and mods.
+- `mvs-import same-entries --store <a> --other <b>` compares two stores entry by entry (packs are not
+  byte-stable: entries land in the order the threads finish them).
+
+## Many builds at once
 `tools/cargo-slot.ps1` runs cargo when one of a few build slots is free, at low priority, so several builds at
 once (worktrees, agents) queue instead of taking the whole machine. Plain `cargo` works too.
 
@@ -91,82 +211,9 @@ DXVK-native, which turns Direct3D 11 into Vulkan.
   fails if anything in the folder needs a glibc newer than 2.31. `MVS_VERSION` sets the programs' version
   and `MVS_UPDATE_FEED` the update feed they check (none when it is not set).
 
-### Pack a release on Linux
-On Linux, `cargo run --release -p mvs-dist -- build --version <x.y.z>` makes the whole release: the Windows and
-Linux game zips and the relay's zip. It builds the Linux game and relay in the container (`--game-linux` and
-`--relay-linux` take ones built elsewhere) and the Windows programs on the host through `tools/windows-cross.sh`,
-which needs:
+Packing a release on Linux needs more: `docs/releasing.md`.
 
-- Rust through rustup on the host (`mvs-dist` runs there too), with the Windows target for the pinned compiler:
-  `rustup target add x86_64-pc-windows-msvc --toolchain <the rust-toolchain.toml channel>`;
-- LLVM's `clang-cl`, `llvm-lib` and `lld-link`;
-- a splat of Microsoft's CRT and Windows SDK at `~/.cache/xwin/splat` (or `XWIN_SPLAT`), made with
-  `xwin --accept-license splat`. Running that accepts Microsoft's license terms for those files, which is yours to
-  do: the script never runs it.
-
-The self check runs the Windows game under Wine, so Wine is needed too, in a prefix of its own beside the output
-folder that is removed at the end; your own Wine prefix is not touched. `--eos` takes the EOS SDK's libraries from
-the repo's `third_party/eos` (`MVS_EOS_DLL` and `MVS_EOS_SO` name other copies of the Windows DLL and the Linux
-library) and the credentials from `MVS_EOS_CREDENTIALS`. The guard reads the paks' key as shown under "Point the
-tools at your beta". `release-check` tests the Windows updater and needs Windows.
-
-The releases on the repo's Releases page are packed on GitHub instead, as "Make a release" shows. Every push to a
-branch also makes a Linux test build (no EOS files, not a release): when its tests have passed, open the push's
-"test" run on the repo's Actions tab and download `mvs-classic-linux` under "Artifacts".
-
-### Make a release
-A release is packed on GitHub from the programs GitHub already built for the commit you tag; nothing is built again
-for it. On every push to every branch, [`build.yml`](../.github/workflows/build.yml) builds the programs and
-[`test.yml`](../.github/workflows/test.yml) runs the format check, Clippy and the tests.
-[`release.yml`](../.github/workflows/release.yml) packs the release when a version tag is pushed. It waits for the
-commit's build, not for its tests: you wait for both before you tag. The release's version is the version of the
-small crate `mvs-version`, and every other crate stays at `0.0.0`, so setting it compiles again only what reads it
-(the game and launcher, and the relay's program). The workflows' header comments say what each step does and why.
-
-1. Commit the release's code. Then set the version in `crates/mvs-version/Cargo.toml` (`0.2.0` say) and commit it
-   with `Cargo.lock` and nothing else (`cargo check -p mvs-version` writes the lock).
-2. On that clean tree, make the self check's reference for that code, `self-check.json`:
-   - on Windows, `powershell -NoProfile -File tools/self-check.ps1 -Version 0.2.0`;
-   - on Linux, `pwsh -NoProfile -File tools/self-check.ps1 -Version 0.2.0`, with PowerShell (`pwsh`) installed and
-     `tools/linux-build.sh deps` run first.
-
-   The script refuses to run while the code has uncommitted changes, because the release checks that the code has
-   not changed since the commit that holds `self-check.json`, and not in that commit either: commit the code first,
-   then `self-check.json` on its own. Push the code and both commits together.
-3. Once both `test.yml` and `build.yml` have passed on the last commit, tag it and push the tag:
-   `git tag v0.2.0 && git push origin v0.2.0`. `release.yml` also waits for the commit's build if it is still
-   running, but a version tag cannot be moved or deleted on this repo, so a tag on a commit whose build then fails
-   costs its version number. A suffix (`v0.2.0-test1`) makes a prerelease: a test tag. For one,
-   `mvs-version`'s version must be `0.2.0-test1` exactly (step 1 and `self-check.json` are made for it), and the zips
-   are named by it. The updater never offers it.
-   A tag that already has a release, a draft included, is refused before anything runs: delete that release (and
-   the tag, if it is to move) first.
-4. When `release.yml` has run, the release is a draft on the repo's Releases page: three zips (the Windows game, the
-   Linux game, the relay for both), a `.sha256` beside each and `SHA256SUMS`. Check it, then publish it there
-   (Edit, then "Publish release") or with `gh release edit v0.2.0 --draft=false`. The launcher's patch notes show
-   the release's text with a picture its version chooses; a line `<!-- picture: festiversus -->` in the text picks
-   one by name instead (the names are `NAMED` in `mvs-ui` `launcher/notes.rs`; GitHub's page does not show the line).
-
-The game's updater offers only the newest published release that is not a prerelease, so players never see a draft
-or a prerelease.
-
-The release needs two secrets, set in the repo's Settings, then "Secrets and variables", then "Actions". Either one
-missing stops the release, by name.
-
-- `EOS_CREDENTIALS`: the text of `eos.json`, as it is. The game reads it to sign in to Epic's online services, and
-  it goes into both game zips. Its client id and secret are hidden in the run's logs.
-- `MVS_PAK_KEY`: the paks' key, 64 hex digits. It is never packed: the guard searches every zip for it and refuses a
-  zip that holds it.
-
-An attestation is GitHub's signed record of where a file was made and from which commit; the README's "Check a
-release's programs" shows how anyone checks one (pinning the signing workflow and the ref, as
-`gh attestation verify <file> --repo <owner>/<repo> --signer-workflow <owner>/<repo>/.github/workflows/release.yml
---source-ref refs/tags/v0.2.0`; for a program, `build.yml` and `refs/heads/<default branch>`). A tag on a commit
-that was pushed only to another branch (a testing branch, say) still makes a release. Its zips are attested, but its
-programs are not: `build.yml` attests the programs only when it builds them for a push to the default branch. The
-release's notes say which.
-
-### When you change Direct3D code or HLSL
+## When you change Direct3D code or HLSL
 The Linux build needs two things that Windows makes for itself. Both are files in the repo, made again by a command
 when the code changes, and the Linux check on GitHub fails until they are.
 
@@ -178,6 +225,7 @@ when the code changes, and the Linux check on GitHub fails until they are.
   cargo run --manifest-path tools/d3d-bindings/Cargo.toml
   ```
 
+  (`cargo dev bindings` runs it; `cargo dev bindings --check` only compares).
   It rewrites `crates/mvs-d3d/src/linux/bindings.rs`, on Windows or Linux alike. Commit both files. Until then the
   Linux build cannot find the item and names it. `-- --check` after the same command only compares, which is what
   the Linux check runs.
@@ -197,28 +245,12 @@ when the code changes, and the Linux check on GitHub fails until they are.
   and run the same `cargo test` again: it passes when the committed blobs are what `D3DCompile` makes. Until then
   that test fails on Windows, and `every_listed_shader_has_its_blob` fails on Linux and in the Linux check.
 
-## Check a change
-- `cargo fmt --check` and `cargo clippy --release --all-targets`: no new warning.
-- `cargo test --profile trace --no-fail-fast -p <crate>` for each crate you touched. Tests that read the store use
-  the dev store.
-- The match code (`mvs-sim` and the crates it uses) is also checked with per-tick traces: `sim-trace` (in
-  `mvs-sim-trace`) replays recorded matches from their inputs and compares the whole World, field by field, every
-  tick. The recordings hold the build's numbers, so they are not in the repo; you record your own from your store.
-  The matches are defined in `crates/mvs-sim-trace/matches.json` (setups, seeds and the rules that make each
-  player's inputs). Before the change, on a clean checkout:
-
-  ```
-  cargo run --profile trace -p mvs-sim-trace --bin sim-trace -- --record .scratch/baseline
-  ```
-
-  After it, the same with `-- --all`: each match is stepped again with the recorded inputs and every field the
-  change moved is named, with the tick and both values. A change not meant to change how a match plays leaves every
-  match `same`. `.scratch/baseline` is where a plain run and the trace tests of `mvs-net` look by default; record
-  it again after the store is imported again. `sim-trace --help` lists the other modes.
-
 ## Where things are
 - `crates/`: the program, one crate per part (`crates/README.md`).
+- `AGENTS.md`: the rules for a change, by hand or with an agent.
 - `docs/code-style.md`: how code and comments are written.
 - `docs/experimental.md`: the custom lobby's opt-in rules.
+- `docs/mods.md`: what a player's mods may change.
 - `docs/relay.md`: running a relay.
+- `docs/releasing.md`: making a release.
 - `online.json`: the default relay the game connects to.
