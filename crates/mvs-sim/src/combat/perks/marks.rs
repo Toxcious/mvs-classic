@@ -15,7 +15,7 @@ use super::{PerkExt, Vals, def, enter, ext, ext_mut, kind, num, peer_by_id, set_
 use crate::Real;
 use crate::actors::ActorRef;
 use crate::actors::world_actor::{actor_owner, actor_place};
-use crate::combat::buffs::{Def, buff_collision_off, buff_of};
+use crate::combat::buffs::{Def, buff_collision_off, buff_of, set_buff_values};
 use crate::combat::{BuffClass, BuffRef, HitPacket};
 use crate::events::PopKind;
 use crate::fighter::FighterId;
@@ -27,23 +27,41 @@ use crate::registry::entries::{ActorBuffHooks, BuffHooks};
 use crate::registry::signals::{BuffSignal, BuffSignalArg};
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
+use mvs_data::value::{Props, Value};
 
 // ---------------------------------------------------------------- Buff_CullTheWeak (Snowball Effect)
 // DealtDamageModCondition @0-1440: the Victim's Comp_Actor_Damage valid @56, LocalMaxDamage = its CurrentDamage @146;
 // over GetAllPlayers @241-1435, each player whose PlayerState PawnPrivate is valid @670 and not the Victim @926: its
 // pawn's CurrentDamage >= LocalMaxDamage @1264 -> false @1334. The loop's end: true @1350. Owner and allies are not
 // left out: the Victim alone of every pawn must have the most damage, a tie refuses.
-// Its DealtDamageMods keep the parent's type DoNothing (data: the base struct's DamageModType DoNothing; the per-stack
-// .1 is added to its number, the type stays): the getter's answer changes no field (dealt_mods_over reads the base
-// type), so the buff never changes a hit, as in the build.
+// Deviation: the build's DealtDamageMods keep the parent's DamageMod 0, type DoNothing (the per-stack .1 is added to
+// its number, the type stays), so the buff never changes a hit and the perk is inert in the beta. The port gives it the
+// base its sibling Buff_PaintedTarget has (DamageMod 1, Multiply), so the per-stack .1 makes the 10% (20% stacked) its
+// Description (Perk_General_CullTheWeak) promises: on the fighter when the buff begins, on an actor through its values.
 // Unverified: every fighter of the match counts as a valid pawn, one out of play waiting for its respawn too, with the
-// damage it had (the defeat tail keeps the pawn). Inert either way.
+// damage it had (the defeat tail keeps the pawn): such a fighter can keep the bonus off the most damaged one in play.
 // A minion is in `peers` but has no PlayerState: not in GetAllPlayers, left out.
 // A HitActor that is no fighter: its Comp_Actor_Damage invalid @5-85 -> pop_flow, false.
 fn victim_most_damaged(w: &World, victim: ActorRef) -> bool {
     let ActorRef::Fighter(v) = victim else { return false };
     let top = w.fighter(v).stats.damage;
     !peers(w).iter().any(|&o| o != v && !w.fighter(o).life.is_minion && w.fighter(o).stats.damage >= top)
+}
+
+/// The DealtDamageMods the port gives Buff_CullTheWeak (see above): Buff_PaintedTarget's base.
+fn cull_mods() -> Props {
+    let mut m = Props::default();
+    m.insert("DamageMod".to_owned(), Value::Num(1.0));
+    m.insert("DamageModType".to_owned(), Value::Str("BuffModType::NewEnumerator2".to_owned()));
+    Props::from_iter([("DealtDamageMods".to_owned(), Value::Obj(m))])
+}
+
+fn cull_begin(w: &mut World, _f: FighterId, b: BuffRef, _i: Option<FighterId>, _d: Option<Real>) {
+    set_buff_values(w, b, &cull_mods());
+}
+
+fn cull_values(_w: &World, _a: ActorRef, _i: u32) -> Option<Props> {
+    Some(cull_mods())
 }
 
 fn cull(w: &mut World, v: ActorRef, _o: FighterId, _dl: FighterId, _h: &HitPacket, _b: BuffRef, _hb: bool) -> bool {
@@ -272,7 +290,11 @@ pub(super) fn register(r: &mut Registry) -> Result<(), RegistryError> {
                 BuffHooks { dealt_cond: Some(inevitable_cond), ..NO_HOOKS },
                 actor(inevitable_actor),
             ),
-            kind(C::BuffCullTheWeak, BuffHooks { dealt_cond: Some(cull), ..NO_HOOKS }, actor(cull_actor)),
+            kind(
+                C::BuffCullTheWeak,
+                BuffHooks { begin: Some(cull_begin), dealt_cond: Some(cull), ..NO_HOOKS },
+                Some(ActorBuffHooks { dealt_cond: Some(cull_actor), values: Some(cull_values), ..NO_ACTOR }),
+            ),
             kind(C::BuffPaintedTarget, BuffHooks { dealt_cond: Some(painted), ..NO_HOOKS }, actor(painted_actor)),
             kind(C::BuffSniper, BuffHooks { dealt_cond: Some(never), ..NO_HOOKS }, actor(sniper_actor)),
             kind(
