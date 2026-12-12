@@ -1,4 +1,6 @@
-//! `compare --kind soundbank`: the kind's pack against the oracle store's. The oracle's entries are
+//! `compare --kind soundbank`: the kind's pack against the oracle store's. Oracle only: it reads the JSON the
+//! unpublished TypeScript importer wrote, so it is of no use against a store this importer built.
+//! The oracle's entries are
 //! JSON; each is converted to the typed records ([`mvs_data::sound`]) and
 //! compared with ours by `==`. What the records do not hold is dropped in the conversion (a layer container's layers,
 //! a switch container's other raw fields, an effect's raw tree beyond its parameters). The InitBank's `aux` flag has

@@ -71,8 +71,10 @@ CONTENT_STORE, else \"store\" of content/local.json, else content/.store (the de
                                      one entry of a kind built from the paks by this code, not read from the
                                      store (its JSON, or a container's header, to stdout; -o: its bytes;
                                      --source: the item's source, a shader code's material; --store: as kind)
-  compare <ours.pack> --kind <id> [--store <oracle store dir>] [--report <file>] [--deep]
-                                     a kind's pack against the oracle store's (--deep: decode equal entries too)";
+  compare <ours.pack> --kind <id> [--store <reference store dir>] [--report <file>] [--deep]
+                                     a kind's pack against a reference store's, your own unless --store names
+                                     another (--deep: decode equal entries too; soundbank and menuscene read
+                                     the unpublished TS importer's store only)";
 
 type Res<T> = Result<T, String>;
 

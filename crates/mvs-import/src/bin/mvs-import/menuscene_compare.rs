@@ -1,4 +1,6 @@
-//! `compare --kind menuscene`: the kind's pack against the oracle store's. The oracle's entries are the format-1
+//! `compare --kind menuscene`: the kind's pack against the oracle store's. Oracle only: it reads the format the
+//! unpublished TypeScript importer wrote, so it is of no use against a store this importer built.
+//! The oracle's entries are the format-1
 //! header, ours the format-4 one (mvs_material::menuscene); an entry is matched by its
 //! name below the kinds' versioned folders. Both headers are read in their members' order and brought to one shape
 //! before they are compared:

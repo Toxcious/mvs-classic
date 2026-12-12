@@ -1,5 +1,5 @@
 //! The mod layer: the look kinds' entries rebuilt over the player's mod paks, in `<store>/mods/`, beside the base
-//! store that stays the beta's alone (`docs/mods-plan.md`).
+//! store that stays the beta's alone.
 //!
 //! A mod import (`apply_mods`):
 //! - opens each mod (one that does not read, or a 2024 game's, is refused), sorts its files by the classes of their
@@ -53,7 +53,7 @@ pub fn layer_dir(store: &Path) -> PathBuf {
 }
 
 /// The look kinds rebuilt whole when the mods reach any of their reads: each is built from one scan every entry
-/// reads (`docs/mods-plan.md` "M0 answers").
+/// reads.
 pub const WHOLE_KINDS: &[&str] = &["menuscene", "ui", "atmosphere", "banner"];
 
 /// The report's file in the layer's folder.

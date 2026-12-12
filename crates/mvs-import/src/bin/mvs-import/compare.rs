@@ -1,6 +1,11 @@
 //! `compare`: one kind's pack against the oracle store's, entry by entry, the differences grouped so a reader sees
 //! what kind of thing differs and where.
 //!
+//! The store it compares with is any reference store, and `--store` names it (your own store when left out). That
+//! makes it the before and after check of a change to a kind: `kind <id> --out new.pack`, then
+//! `compare new.pack --kind <id>` against the store you built before the change. The names here say "oracle" because
+//! the first reference was the store the unpublished TypeScript importer wrote.
+//!
 //! How a kind's entry is read is [`format_of`]: JSON, the json-bin container (the kind's magic, u32 header length,
 //! the JSON header, padding to 16, the body: the header compared as JSON, the body by its bytes; an object entry
 //! without a body is plain JSON), or raw bytes. JSON is compared by value: object key order ignored; numbers equal as
