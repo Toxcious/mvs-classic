@@ -948,6 +948,7 @@ impl Fx {
             | Event::SwordGlow { fighter, .. }
             | Event::SpawnFx { fighter, .. }
             | Event::EvadeFx { fighter }
+            | Event::ParryFx { fighter }
             | Event::EvadeTimeFx { fighter, .. }
             | Event::EnlargeFx { fighter, .. }
             | Event::GrowFx { fighter }
@@ -1512,6 +1513,13 @@ impl Fx {
                     let b = &w.fighter(fid).body;
                     self.snow_puff(w, f64::from(b.x), f64::from(b.y - cap_half(w, fid)));
                 }
+            }
+            Event::ParryFx { fighter } => {
+                // (the port's own Parry) The beta's PS_Reflect at the parrier's middle, in its team's colour.
+                let Some(fid) = w.by_id(fighter) else { return };
+                let team = self.team(fighter);
+                let f = Follow::Root { id: fighter, rel: IDENTITY, up: f64::from(cap_half(w, fid)) * 0.5, scale: None };
+                self.spawn_follow(w, "PS_Reflect", f, 1.0, &[("Team", team)]);
             }
             Event::EvadeTimeFx { fighter, time } => {
                 // EvadeTimeFX: SpawnEmitterAttached(PS_Evade, CapsuleComponent, location 0, rotation 0, scale
@@ -2534,6 +2542,7 @@ pub(super) fn event_ids(e: &Event) -> [Option<i32>; 4] {
         | Event::MatScalar { fighter, .. }
         | Event::EvadeFx { fighter, .. }
         | Event::EvadeTimeFx { fighter, .. }
+        | Event::ParryFx { fighter }
         | Event::PopText { fighter, .. }
         | Event::ItemUiCreate { fighter, .. }
         | Event::ItemUi { fighter, .. }

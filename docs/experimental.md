@@ -81,10 +81,14 @@ on all match. The match set-up carries it as `parry: true` (left out when off; P
 - A fighter's own hit parried freezes the attacker too, then stuns it 0.55 to 1.7 s (longer for a harder hit and
   for a more damaged attacker, the relaunch's numbers) and, once its freeze is over, pops it up the way the
   parrier faces by a hit of no damage. An enemy's hit on the attacker during the freeze calls the stun and the pop
-  off. A projectile or an item parried stuns no one. Where the port and the relaunch differ is in the fidelity
-  ledger's "Parry" rows.
-- The beta has no parry animation, spark or sound: the parrier keeps its dodge pose, the attacker takes the beta's
-  hit effects and the beta's reflect sound plays. Bots do not parry on purpose.
+  off. Where the port and the relaunch differ is in the fidelity ledger's "Parry" rows.
+- A projectile or an item parried is sent back toward its thrower's side by the beta's own reflect (the one a
+  reflect attack uses: the parrier's now, with its speed, aim and the class's own reflect), when the beta lets a
+  fighter reflect it; it stuns no one. One the beta does not let a fighter reflect (Garnet's gauntlets, a lasso, a
+  beam, an explosion, a buff's box) is a plain dodge, DODGED and no parry.
+- The beta has no parry animation, spark or sound: the parrier keeps its dodge pose and shows PARRIED! where DODGED!
+  would be, with the beta's reflect spark (PS_Reflect) and reflect sound; the attacker takes the beta's hit effects
+  and the beta's stun bar (UI_IGv3_Struggle, no input prompt) over its stun. Bots do not parry on purpose.
 
 ## Chaos Wheel (`wheel`)
 

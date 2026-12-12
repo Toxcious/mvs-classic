@@ -235,6 +235,7 @@ impl EventKey {
             | Event::KoVfx { fighter, .. }
             | Event::BlastBoxSound { fighter, .. }
             | Event::EvadeFx { fighter }
+            | Event::ParryFx { fighter }
             | Event::EvadeTimeFx { fighter, .. }
             | Event::RageResidual { fighter, .. }
             | Event::SizeScale { fighter, .. }
@@ -366,8 +367,11 @@ pub fn hit_one_shot(e: &Event) -> Option<HitSides> {
         Event::ArmorHit { fighter, .. }
         | Event::ArmorBreak { fighter }
         | Event::EvadeFx { fighter }
-        // (the DODGED word and its removal wait alike, so the removal never comes first)
-        | Event::PopText { fighter, kind: PopKind::Dodged | PopKind::DodgedOff, .. } => sides(None, Some(*fighter)),
+        | Event::ParryFx { fighter }
+        // (the DODGED word and its removal wait alike, so the removal never comes first; PARRIED in its place too)
+        | Event::PopText { fighter, kind: PopKind::Dodged | PopKind::DodgedOff | PopKind::Parried, .. } => {
+            sides(None, Some(*fighter))
+        }
         Event::CameraShake { .. } => sides(None, None),
         _ => None,
     }

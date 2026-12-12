@@ -44,6 +44,8 @@ pub const WHEEL_FIRST: &str = "GET READY";
 pub const WHEEL_NEXT: &str = "NEXT";
 /// (Chaos Wheel) Hot Potato's pop text over the bomb's holder.
 pub const HOT_POTATO: &str = "HOT POTATO!";
+/// (Parry) The pop text over a parrier, in DODGED's place.
+pub const PARRIED: &str = "PARRIED!";
 
 /// (online) The plate over the scoreboard portrait of a player whose link dropped (the referee's away).
 pub const AWAY: &str = "Away";

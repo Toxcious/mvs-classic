@@ -65,6 +65,8 @@ pub enum PopKind {
     Transferred,
     /// (the port's own) The Chaos Wheel's Hot Potato over its holder (`world::wheel_events`).
     HotPotato,
+    /// (the port's own) PARRIED over a parrier, in its DODGED's place (`combat::parry`).
+    Parried,
 }
 
 /// `popText`'s `params`: a notify's own, or the few a caller builds.
@@ -434,6 +436,10 @@ pub enum Event {
         item: bool,
         owner: Fid,
     },
+    /// (the port's own) A parry's flash on the parrier (`combat::parry`).
+    ParryFx {
+        fighter: Fid,
+    },
     PopText {
         fighter: Fid,
         kind: PopKind,
@@ -703,6 +709,7 @@ impl Event {
             Event::EvadeFx { .. } => "evadeFx",
             Event::EvadeTimeFx { .. } => "evadeTimeFx",
             Event::ReflectFx { .. } => "reflectFx",
+            Event::ParryFx { .. } => "parryFx",
             Event::PopText { .. } => "popText",
             Event::ItemUiCreate { .. } => "itemUiCreate",
             Event::ItemUi { .. } => "itemUi",

@@ -23,6 +23,7 @@ named_enum!(PopKind, "pop text kind", [
     PopKind::NotifyText => "notifyText", PopKind::TjCheese => "tjCheese",
     PopKind::GizmoForceDance => "gizmoForceDance", PopKind::GizmoAttach => "gizmoAttach",
     PopKind::Transferred => "transferred", PopKind::HotPotato => "hotPotato",
+    PopKind::Parried => "parried",
 ]);
 named_enum!(KnifeKind, "knife kind", [KnifeKind::Stick => "stick", KnifeKind::Ground => "ground", KnifeKind::Dash => "dash"]);
 named_enum!(ElectricKind, "electric kind", [

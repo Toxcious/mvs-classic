@@ -12,13 +12,15 @@
 //! stuns no one, as in the relaunch.
 //!
 //! Deviation: the relaunch's parrier plays a parry montage and spark (PS_EvadeParry01) and its own parry sound; the
-//! beta has none of them: the parrier keeps its dodge pose through the freeze, the attacker takes the beta's hit
-//! effects and the beta's reflect sound plays.
+//! beta has none of them: the parrier keeps its dodge pose through the freeze and shows the port's own PARRIED and the
+//! beta's PS_Reflect (`Event::ParryFx`), the attacker takes the beta's hit effects and the stun bar over the stun, and
+//! the beta's reflect sound plays.
 
 use crate::actors::ActorRef;
 use crate::combat::HitPacket;
 use crate::combat::hit::knockback::{hitpause_scale, timer_count};
 use crate::consts::{EVADE_METER_COST, HITSTUN_CONV, HITSTUN_EXP};
+use crate::events::PopKind;
 use crate::fighter::FighterId;
 use crate::fighter::moves::V2;
 use crate::math::{max, min, ue};
@@ -36,6 +38,10 @@ pub struct Parry {
     /// On a parried attacker, through its freeze: the parrier, and the stun its pop gives, seconds.
     pub pop: Option<FighterId>,
     pub pop_stun: Real,
+    /// On a popped attacker: the tick its stun bar hides (the bar does not hide itself once drained).
+    pub bar_tick: Option<i32>,
+    /// On a parrier: the projectile or item it parried, reflected at its next `tick`.
+    pub reflect: Option<ActorRef>,
 }
 
 /// MvsEvadeComponent ParryFrameWindow (its constructor, exe 0x142959970): the frames of a neutral evade, from its
@@ -76,12 +82,24 @@ pub fn evade_started(w: &mut World, f: FighterId, neutral: bool) {
     me.evade.parry.neutral_tick = neutral.then_some(me.clock.tick);
 }
 
-/// `vic` dodged a hit (`attackDodged`, once a hit): a parry when its neutral dodge is in `WINDOW`. True when it
-/// parried; the caller stuns a fighter that dealt it (`punish`).
-pub fn dodged(w: &mut World, vic: FighterId) -> bool {
+/// `vic` dodged a hit of `host` (`attackDodged`, once a hit): a parry when its neutral dodge is in `WINDOW` and the
+/// hit is a fighter's own or a projectile's (or item's) the beta lets a fighter reflect (BPI_CanBeReflected, as a
+/// reflect attack would): that one is sent back (`tick`). Any other dealer (a beam, an explosion, a buff's box) is
+/// a plain dodge. True when it parried; the caller stuns a fighter that dealt it (`punish`).
+pub fn dodged(w: &mut World, vic: FighterId, host: ActorRef) -> bool {
     if !w.setup.parry {
         return false;
     }
+    let reflect = match host {
+        ActorRef::Fighter(_) => None,
+        ActorRef::Projectile(_) | ActorRef::Item(_)
+            if !crate::actors::world_actor::actor_dead(w, host)
+                && crate::combat::reflect::can_be_reflected(w, host) =>
+        {
+            Some(host)
+        }
+        _ => return false,
+    };
     let me = w.fighter(vic);
     let Some(start) = me.evade.parry.neutral_tick else { return false };
     let since = me.clock.tick - start;
@@ -100,9 +118,15 @@ pub fn dodged(w: &mut World, vic: FighterId) -> bool {
     let me = w.fighter_mut(vic);
     let p = &mut me.evade.parry;
     p.neutral_tick = None;
+    p.reflect = reflect;
     p.free_tick = Some(tick + frames + FREE_AFTER);
     p.invuln_tick = Some(tick + frames + INVULN_AFTER);
     let (fighter, x, y) = (me.id, me.body.x, me.body.y);
+    // PARRIED in the place of the DODGED this dodge raised (a delayed one is not raised: `control::dodge_tick`), and the
+    // flash.
+    me.events.retain(|e| !matches!(e, crate::Event::PopText { kind: PopKind::Dodged, .. }));
+    me.events.push(crate::Event::PopText { fighter, kind: PopKind::Parried, stacks: 0.0, gain: None, params: None });
+    me.events.push(crate::Event::ParryFx { fighter });
     // The parry's sound, on the parrier.
     // Unverified: the beta has no parry sound (the relaunch's sfx_shared_combat_parry); the beta's reflect stands in.
     w.events.push(crate::Event::Sound {
@@ -178,6 +202,40 @@ fn pop(w: &mut World, att: FighterId, by: FighterId, stun: Real) {
     let a = &w.fighter(att).body;
     let at = V2 { x: a.x, y: a.y };
     crate::combat::hits::apply_level_hit(w, ActorRef::Fighter(by), crate::name!("Parry"), att, &p, at, dir, &[]);
+    // The stun's mark: the HUD's stun bar (UI_IGv3_Struggle, as a buff stun shows it) over the attacker, no input
+    // prompt, draining over the stun.
+    let x = w.fighter_mut(att);
+    let fighter = x.id;
+    x.events.push(crate::Event::StruggleUi { fighter, time_left: stun, total: stun, hide_input: true });
+    x.evade.parry.bar_tick = Some(x.clock.tick + timer_count(stun) + 1);
+}
+
+/// The projectile (or item) `t` parrier `f` parried, sent back toward its thrower's side of `f` now (the way `f`
+/// faces when it has no thrower, or one level with it) by the beta's shared reflect (Comp_ReflectProjectile
+/// ReflectProjectile, as a reflect attack facing that way: its owner, speed, aim and the class's own Reflected). The
+/// thrower is not stunned.
+fn reflect(w: &mut World, f: FighterId, t: ActorRef) {
+    let me = &w.fighter(f).body;
+    let facing = if me.facing_dir < 0.0 { -1.0 } else { 1.0 };
+    let dx = crate::actors::world_actor::actor_owner(w, t).map_or(0.0, |o| w.fighter(o).body.x - me.x);
+    let side = if dx < 0.0 {
+        -1.0
+    } else if dx > 0.0 {
+        1.0
+    } else {
+        facing
+    };
+    // (the reflect takes a hit's knockback direction reversed, as a melee box's)
+    crate::combat::reflect::reflect_projectile(w, f, t, V2 { x: -side, y: 0.0 }, None);
+}
+
+/// The fighters in a parry now (its freeze, or the ticks to its release), by id.
+pub fn parrying(w: &World) -> Vec<crate::events::Fid> {
+    crate::world::pawns::match_fighters(w)
+        .into_iter()
+        .filter(|&f| w.fighter(f).evade.parry.free_tick.is_some())
+        .map(|f| w.fighter(f).id)
+        .collect()
 }
 
 /// The rule's tick (the world's latent pass, after the own rules'): a parrier's dodge ends `FREE_AFTER` past its
@@ -187,6 +245,9 @@ pub fn tick(w: &mut World) {
         return;
     }
     for f in crate::world::pawns::match_fighters(w) {
+        if let Some(t) = w.fighter_mut(f).evade.parry.reflect.take() {
+            reflect(w, f, t);
+        }
         let me = w.fighter(f);
         let (now, p) = (me.clock.tick, &me.evade.parry);
         let free = p.free_tick.is_some_and(|t| now >= t) && me.hit.hitpause <= 0.0;
@@ -200,6 +261,11 @@ pub fn tick(w: &mut World) {
         if invuln {
             w.fighter_mut(f).evade.parry.invuln_tick = None;
             crate::fighter::control::enable_invulnerability(w, f, false, false);
+        }
+        let me = w.fighter(f);
+        if me.evade.parry.bar_tick.is_some_and(|t| now >= t) {
+            w.fighter_mut(f).evade.parry.bar_tick = None;
+            crate::combat::holds::struggle_ui(w, f, 0.0, false);
         }
         let me = w.fighter(f);
         if let Some(by) = me.evade.parry.pop

@@ -2867,7 +2867,7 @@ pub fn attack_dodged(
     // pfgDoDamage @8332
     dodge_quest(w, host, vic, tick);
     // the port's own Parry
-    crate::combat::parry::dodged(w, vic)
+    crate::combat::parry::dodged(w, vic, host)
 }
 
 /// `attackDodged` with a dealer no list holds as the host (the perks'
@@ -3132,6 +3132,8 @@ pub fn dodge_tick(w: &mut World, host: ActorRef, tick: i32, events: &mut Vec<Eve
         return;
     }
     let text = uses_delayed_dodge_text(w, host);
+    // (the port's own Parry: a parrier's PARRIED stands in its DODGED's place)
+    let parried: Vec<Fid> = if w.setup.parry { crate::combat::parry::parrying(w) } else { Vec::new() };
     let Some(Some(h)) = dodge_slot(w, host) else { return };
     let t = crate::real(tick);
     for (&vic, e) in &mut h.fighters {
@@ -3147,7 +3149,9 @@ pub fn dodge_tick(w: &mut World, host: ActorRef, tick: i32, events: &mut Vec<Eve
         }
         h.gate = t + gate;
         // SpawnDodgePopText U@5553
-        events.push(dodged_text(vic));
+        if !parried.contains(&vic) {
+            events.push(dodged_text(vic));
+        }
     }
 }
 
