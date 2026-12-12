@@ -231,7 +231,7 @@ fn fmod_shapes() -> Vec<(&'static str, Shape)> {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let slow_too = args.iter().any(|a| a == "--slow");
-    let n = args.iter().position(|a| a == "--pairs").map_or(1 << 26, |i| args[i + 1].parse().expect("--pairs <n>"));
+    let n = value_of(&args, "--pairs").map_or(1 << 26, |v| count_of("--pairs", &v));
     let names: Vec<&str> = args
         .iter()
         .enumerate()
@@ -286,4 +286,22 @@ fn main() {
     if !ok {
         std::process::exit(1);
     }
+}
+
+/// The value after `flag`, or the run ends with a line saying it has none.
+fn value_of(args: &[String], flag: &str) -> Option<String> {
+    let i = args.iter().position(|a| a == flag)?;
+    let Some(v) = args.get(i + 1) else {
+        eprintln!("{flag}: no value");
+        std::process::exit(2);
+    };
+    Some(v.clone())
+}
+
+/// `v` as a count, or the run ends with a line saying it is not one.
+fn count_of(flag: &str, v: &str) -> u64 {
+    v.parse().unwrap_or_else(|_| {
+        eprintln!("{flag}: {v} is not a count");
+        std::process::exit(2)
+    })
 }

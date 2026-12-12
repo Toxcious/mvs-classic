@@ -403,11 +403,29 @@ mod imp {
         }
     }
 
+    /// The value after `flag`, or the run ends with a line saying it has none.
+    fn value_of(args: &[String], flag: &str) -> Option<String> {
+        let i = args.iter().position(|a| a == flag)?;
+        let Some(v) = args.get(i + 1) else {
+            eprintln!("{flag}: no value");
+            std::process::exit(2);
+        };
+        Some(v.clone())
+    }
+
+    /// `v` as a count, or the run ends with a line saying it is not one.
+    fn count_of(flag: &str, v: &str) -> u64 {
+        v.parse().unwrap_or_else(|_| {
+            eprintln!("{flag}: {v} is not a count");
+            std::process::exit(2)
+        })
+    }
+
     pub fn main() {
         let args: Vec<String> = std::env::args().skip(1).collect();
-        let value = |flag: &str| args.iter().position(|a| a == flag).map(|i| args[i + 1].clone());
+        let value = |flag: &str| value_of(&args, flag);
         let path = value("--exe").unwrap_or_else(|| EXE.to_string());
-        let samples = value("--samples").map_or(1 << 26, |n| n.parse().expect("--samples <n>"));
+        let samples = value("--samples").map_or(1 << 26, |n| count_of("--samples", &n));
         let names: Vec<&str> = args
             .iter()
             .enumerate()
