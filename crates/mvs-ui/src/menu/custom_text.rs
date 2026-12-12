@@ -8,6 +8,16 @@ pub const BLOCKER_NO_BIG_MAP: &str = "Too many players for selected maps";
 /// The custom lobby's start blocker while every human is a spectator: a match of bots alone has nobody to play it.
 pub const BLOCKER_NO_PLAYER: &str = "At least one player must be in the match";
 
+/// The welcome screen's announcement (`widgets::welcome`), in the place of the build's own: its title and its
+/// paragraphs.
+pub const ANNOUNCEMENT_TITLE: &str = "MultiVersus Has Returned in All Its Glory!";
+pub const ANNOUNCEMENT_BODY: [&str; 4] = [
+    "The MultiVersus experience you know and love is finally back! After everything the game has been through, MVS Classic brings back the version that started it all: the original Open Beta, restored so you can play MultiVersus the way it was meant to be played.",
+    "MVS Classic goes back to June 25, 2023. It is built around the final Open Beta patch, from before the original game was taken offline and relaunched in 2024 with significant changes. From the original gameplay mechanics and character movesets to the overall feel of combat, everything that made the Open Beta so special is being brought back.",
+    "MVS Classic is an unofficial fan project, built by a single fan for the community. I made it out of passion for the game, to preserve what made the Open Beta special and to give players another chance to enjoy the MultiVersus they know and love. This project is not affiliated with, endorsed by, or associated with Warner Bros. Games or Player First Games in any way.",
+    "The wait is over. Welcome back to the MultiVerse!",
+];
+
 /// The home screen's news (`widgets::promo::local_promotions`), each drawn on one of the beta's own news pages
 /// (`promo::NewsPage`): a card's title, then its page's words. The holidays' note names the Classic page's Christmas
 /// Decorations row; it is rich text, `<callout>` the beta's yellow callout style.

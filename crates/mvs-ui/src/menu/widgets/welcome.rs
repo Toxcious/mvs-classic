@@ -3,6 +3,7 @@
 //! the whole viewport (Deviation), the content stays as the build lays it out.
 
 use crate::menu::controller::{Controller, Cx, Handler};
+use crate::menu::custom_text;
 use crate::menu::view::MenuView;
 use crate::menu::widgets::controls::interactor::FocusedCommon;
 use crate::slate::{Vis, WidgetId};
@@ -14,13 +15,7 @@ const WELCOME_BG: f64 = 2570.0;
 
 // Deviation: the announcement is the port's own, not the build's ("MultiVersus Will Return Early 2024!" and its three
 // paragraphs). The tag, the fonts and the button's text are the tree's.
-const ANNOUNCEMENT_TITLE: &str = "MultiVersus Has Returned in All Its Glory!";
-const ANNOUNCEMENT_BODY: [&str; 4] = [
-    "The MultiVersus experience you know and love is finally back! After everything the game has been through, MVS Classic brings back the version that started it all: the original Open Beta, restored so you can play MultiVersus the way it was meant to be played.",
-    "MVS Classic goes back to June 25, 2023. It is built around the final Open Beta patch, from before the original game was taken offline and relaunched in 2024 with significant changes. From the original gameplay mechanics and character movesets to the overall feel of combat, everything that made the Open Beta so special is being brought back.",
-    "MVS Classic is an unofficial fan project, built by a single fan for the community. I made it out of passion for the game, to preserve what made the Open Beta special and to give players another chance to enjoy the MultiVersus they know and love. This project is not affiliated with, endorsed by, or associated with Warner Bros. Games or Player First Games in any way.",
-    "The wait is over. Welcome back to the MultiVerse!",
-];
+// Its words are `custom_text::ANNOUNCEMENT_TITLE` and `ANNOUNCEMENT_BODY`.
 
 const DELAY_FOCUS: u32 = 1;
 const STEP_IN: u32 = 2;
@@ -137,8 +132,8 @@ impl Controller for WelcomeScreen {
             tree.find_in(cx.w, "PressAnyBtn"),
             tree.find_in(cx.w, "HorizontalBox_0"),
         );
-        tree.widget_mut(title).text = ANNOUNCEMENT_TITLE.to_string();
-        tree.widget_mut(body).text = ANNOUNCEMENT_BODY.join("\r\n\r\n");
+        tree.widget_mut(title).text = custom_text::ANNOUNCEMENT_TITLE.to_string();
+        tree.widget_mut(body).text = custom_text::ANNOUNCEMENT_BODY.join("\r\n\r\n");
         tree.widget_mut(press).vis = Vis::Hidden;
         tree.widget_mut(row).vis = Vis::Hidden;
     }
