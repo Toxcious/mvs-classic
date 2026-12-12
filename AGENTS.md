@@ -15,6 +15,8 @@ These rules hold for anyone changing the code, by hand or with an agent.
 - Every crate has a README with a map of its files, the path a change takes through them ("To add a ...") and its
   traps. Read the one of the crate you change before you search its code.
 - Every program answers `--help`.
+- What is already decoded of the engine and of the game's native code is in `docs/engine-facts/`, one file a
+  section: look a rule up there before you derive it again, and add a row for a new one.
 - The beta's own behaviour is read from your copy of it: `tools/analysis/README.md` is how a package becomes
   readable pseudo-code.
 - A file too long to read whole (a few are over 2,000 lines) is cut along its parts: `foo.rs` beside a `foo/`

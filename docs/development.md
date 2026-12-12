@@ -78,6 +78,7 @@ builds one, `--force` all). Editing a kind's code does not by itself rebuild it:
 
 To read the beta itself rather than the store (a package as JSON, a Blueprint as pseudo-code), `cargo dev dump` runs
 the dumper on your paks: `tools/analysis/README.md` is the recipe.
+What others already decoded of the engine and the native code is in `docs/engine-facts/`.
 
 ### Run it
 ```powershell
