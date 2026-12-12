@@ -111,17 +111,16 @@
 
 use crate::Real;
 use crate::State;
+use crate::actors::block_overlap::{self, Blocker, OBJ_HIT_BOX, Region};
 use crate::actors::projectile::{hit_collision, hit_near, truthy};
-use crate::actors::world_actor::{
-    WorldActorState, actor_dead, actor_entry, actor_p, actor_place, world_actor_place_of,
-};
+use crate::actors::world_actor::{WorldActorState, actor_dead, actor_entry, actor_p, actor_place};
 use crate::actors::{AcceleratorId, ActorClass, ActorId, ActorRef, ItemId, ProjectileId, WorldActorClass};
-use crate::combat::boxes::{WorldSphere, seg_box_dist2};
+use crate::combat::boxes::WorldSphere;
 use crate::combat::buffs::buff_of;
 use crate::events::Event;
-use crate::fighter::common::{actor_data, actor_def, first_check, owner_team, warn_text};
+use crate::fighter::common::{actor_data, actor_def, owner_team, warn_text};
 use crate::fighter::match_side::SpawnRequest;
-use crate::fighter::traces::{BodyInfo, OBJ_PROJECTILE_DESTRUCTIBLE, TraceBody, body_info, response_to};
+use crate::fighter::traces::{OBJ_PROJECTILE_DESTRUCTIBLE, TraceBody, body_info, response_to};
 use crate::fighter::{FighterId, actor_y, facing};
 use crate::name;
 use crate::registry::entries::{ActorEntry, ActorHooks, SizeHooks, WorldActorHooks};
@@ -129,9 +128,6 @@ use crate::registry::props::{flag, num, num_in, obj, text};
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
 use crate::world::blast::{BlastBounds, blast_box_loop, blast_timer_exit, new_blast_bounds, spawn_box};
-
-/// `OBJ.HitBox`: the object type index.
-const OBJ_HIT_BOX: i32 = 7;
 
 /// `ProjectileBarrier`: the actor's state. (The actor's own Comp_State_Manager buffs, charge values, lifetime pause
 /// and root scale are the World actor's.)
@@ -230,16 +226,14 @@ fn follow(w: &mut World, id: ActorId) {
 }
 
 /// StopProjectiles' sphere: its centre and radius now.
-struct Ball {
-    x: Real,
-    y: Real,
-    r: Real,
+fn ball(w: &World, id: ActorId) -> Option<Region> {
+    let b = bar(w, id)?;
+    Some(Region::Ball { x: b.x, y: b.y, r: scaled_radius(w, id) })
 }
 
-fn ball(w: &World, id: ActorId) -> Option<Ball> {
-    let b = bar(w, id)?;
-    Some(Ball { x: b.x, y: b.y, r: scaled_radius(w, id) })
-}
+/// StopProjectiles, for the warning of a class it cannot meet.
+const STOP_PROJECTILES: Blocker =
+    Blocker { check: "ProjectileBarrier unmet", class: "ProjectileBarrier", comp: "StopProjectiles" };
 
 // ------------------------------------------------------------------ the predicate
 
@@ -259,151 +253,31 @@ pub fn barrier_blocks(w: &World, a: ActorId, o: ActorRef) -> bool {
 
 // ------------------------------------------------------------------ the shapes
 
-fn circle_in(b: &Ball, x: Real, y: Real, r: Real) -> bool {
-    let (dx, dy, rr) = (x - b.x, y - b.y, b.r + r);
-    dx * dx + dy * dy <= rr * rr
-}
-
-/// One of an actor's HitBox-type shapes against the sphere in the play plane: a sphere as its circle (its depth not
-/// read), a box at the depth of its centre.
-fn shapes_in(b: &Ball, shapes: &[WorldSphere]) -> bool {
-    for s in shapes {
-        if s.bx.is_none() {
-            if circle_in(b, s.x, s.y, s.r) {
-                return true;
-            }
-            continue;
-        }
-        let z = s.z.unwrap_or(0.0);
-        if seg_box_dist2(s, b.x, b.y, z, b.x, b.y, z) <= b.r * b.r {
-            return true;
-        }
-    }
-    false
-}
-
 fn touches(w: &World, a: ActorId, pr: ProjectileId) -> bool {
     let Some(p) = w.actors.projectiles.get(pr) else { return false };
     if p.dead || !hit_collision(p) {
         return false;
     }
     let Some(b) = ball(w, a) else { return false };
-    let near = hit_near(w, p, b.x, b.y);
-    circle_in(&b, near.x, near.y, p.hit_radius)
+    let Region::Ball { x, y, .. } = b else { return false };
+    let near = hit_near(w, p, x, y);
+    b.circle_in(near.x, near.y, p.hit_radius)
 }
 
-/// A thrown item's ThrowHitBox (object type HitBox) while it is on and out of a hand, at the item (the circle its hits
-/// test).
+/// A thrown item's ThrowHitBox (`block_overlap::item_touches`).
 fn item_touches(w: &World, a: ActorId, it: ItemId) -> bool {
-    let Some(i) = w.actors.items.get(it) else { return false };
-    if i.dead || i.owner.is_none() || !i.box_on() || i.holder >= 0 {
-        return false;
-    }
-    let Some(b) = ball(w, a) else { return false };
-    circle_in(&b, i.x, i.y, crate::actors::item::item_hit_radius(w, it))
+    ball(w, a).is_some_and(|b| block_overlap::item_touches(w, it, &b))
 }
 
-/// The portal's Box, of the HitBox object type and overlapping
-/// ProjectileDestructible, on from the spawn. Its depth extent is the box's Y.
-fn portal_shape(w: &World, ac: AcceleratorId) -> Option<WorldSphere> {
-    let c = w.actors.accelerators.get(ac)?;
-    let d = actor_def(w, ActorRef::Fighter(c.owner), c.cls);
-    let b = d.and_then(|d| obj(&d.components, "Box"));
-    let e = b.and_then(|b| obj(b, "BoxExtent"));
-    let l = b.and_then(|b| obj(b, "RelativeLocation"));
-    let g = |p: Option<&mvs_data::value::Props>, k: &str| p.and_then(|p| num(p, k)).unwrap_or(0.0);
-    Some(WorldSphere {
-        x: c.x + g(l, "X") * c.facing,
-        y: c.y + g(l, "Z"),
-        z: Some(0.0),
-        r: 0.0,
-        bx: Some([g(e, "X"), 0.0, 0.0, 0.0, g(e, "Z"), 0.0, 0.0, 0.0, g(e, "Y")]),
-        ..WorldSphere::default()
-    })
-}
-
-/// A Morty portal of the World by its Box.
+/// A Morty portal of the World by its Box (`block_overlap::portal_touches`).
 fn portal_touches(w: &World, a: ActorId, ac: AcceleratorId) -> bool {
-    let Some(p) = w.actors.accelerators.get(ac) else { return false };
-    if p.dead {
-        return false;
-    }
-    let (Some(b), Some(s)) = (ball(w, a), portal_shape(w, ac)) else { return false };
-    shapes_in(&b, &[s])
+    ball(w, a).is_some_and(|b| block_overlap::portal_touches(w, ac, &b))
 }
 
-/// `then` of a world actor's `hitShapes`: `None` for a class without the hook, `Some(None)` for a null.
-fn with_shapes<R>(w: &World, o: ActorId, then: impl FnOnce(Option<Option<&[WorldSphere]>>) -> R) -> R {
-    let Some(f) = actor_entry(w, ActorRef::Actor(o)).and_then(|e| match e.hooks {
-        ActorHooks::World(h) => h.hit_shapes,
-        _ => None,
-    }) else {
-        return then(None);
-    };
-    // The World's buffer, taken out for the call (a nested call finds it empty and uses its own).
-    let mut v = std::mem::take(&mut *w.scratch.actor_shapes.borrow_mut());
-    v.clear();
-    let r = then(Some(if f(w, o, &mut v) { Some(&v) } else { None }));
-    *w.scratch.actor_shapes.borrow_mut() = v;
-    r
-}
-
-/// An actor of the World's actors by its HitBox-type components that overlap ProjectileDestructible.
+/// An actor of the World's actors by its HitBox-type components that overlap ProjectileDestructible
+/// (`block_overlap::actor_touches`).
 fn actor_touches(w: &World, a: ActorId, o: ActorId) -> bool {
-    let Some(x) = w.actors.actors.get(o) else { return false };
-    if x.dead || o == a {
-        return false;
-    }
-    with_shapes(w, o, |s| match s {
-        None => {
-            unmet_check(w, o);
-            false
-        }
-        Some(None) => false,
-        Some(Some(v)) => ball(w, a).is_some_and(|b| shapes_in(&b, v)),
-    })
-}
-
-/// A world actor class with no `hit_shapes` whose data has a component that would meet StopProjectiles (of the HitBox
-/// object type, overlapping ProjectileDestructible) and DestroyOnBlocked: warned once, the barrier passes it. A class
-/// without DestroyOnBlocked is refused by the predicate whatever it overlaps. Run once per class (`UNMET_CHECKED`).
-fn unmet_check(w: &World, o: ActorId) {
-    let r = ActorRef::Actor(o);
-    let Some(x) = w.actors.actors.get(o) else { return };
-    if !first_check(w, "ProjectileBarrier unmet", x.cls) {
-        return;
-    }
-    if !truthy(actor_p(w, r).get("DestroyOnBlocked")) || actor_entry(w, r).is_some_and(|e| e.hazard.is_some()) {
-        return; // (BPI_EnvironmentalHazard: the predicate refuses it)
-    }
-    let Some(d) = actor_def(w, ActorRef::Fighter(x.owner), x.cls) else { return };
-    for (n, c) in &d.components {
-        let comp = c.as_obj();
-        let hit = body_info(comp, None).is_some_and(|i: BodyInfo| i.kind == OBJ_HIT_BOX)
-            && response_to(comp, crate::real(OBJ_PROJECTILE_DESTRUCTIBLE)) != name!("ECR_Ignore");
-        if hit {
-            let cls = w.names.str(x.cls);
-            warn_text(
-                w,
-                &format!(
-                    "ProjectileBarrier: {cls}'s {n} would meet StopProjectiles; its kind gives no hitShapes, so it passes"
-                ),
-            );
-            return;
-        }
-    }
-}
-
-/// An actor of the World's actors with no place of its own: its first hit shape's centre.
-fn actor_at(w: &World, o: ActorId) -> (Real, Real) {
-    // (`typeof o.x === 'number'`: a class with a place of its own)
-    if let Some((px, py, _)) = world_actor_place_of(w, o) {
-        return (px, py);
-    }
-    with_shapes(w, o, |s| match s {
-        Some(Some(v)) if !v.is_empty() => (v[0].x, v[0].y),
-        _ => (0.0, 0.0),
-    })
+    ball(w, a).is_some_and(|b| block_overlap::actor_touches(w, a, o, &b, &STOP_PROJECTILES))
 }
 
 // ------------------------------------------------------------------ the begin overlap
@@ -424,7 +298,7 @@ fn barrier_begin(w: &mut World, a: ActorId, o: ActorRef, hooks: &BarrierHooks) {
     }
     crate::combat::hits::blocked(w, o, ActorRef::Fighter(f));
     let (x, y) = match o {
-        ActorRef::Actor(oid) => actor_at(w, oid),
+        ActorRef::Actor(oid) => block_overlap::actor_at(w, oid),
         o => actor_place(w, o).map_or((0.0, 0.0), |(x, y, _)| (x, y)),
     };
     let fid = w.fighter(f).id;
@@ -631,7 +505,7 @@ fn barrier_box_on(w: &mut World, a: ActorId, pr: ProjectileId, comp: crate::name
         return;
     }
     follow(w, a);
-    if !ball(w, a).is_some_and(|b| shapes_in(&b, std::slice::from_ref(bx))) {
+    if !ball(w, a).is_some_and(|b| b.shapes_in(std::slice::from_ref(bx))) {
         return;
     }
     if let Some(b) = bar_mut(w, a) {

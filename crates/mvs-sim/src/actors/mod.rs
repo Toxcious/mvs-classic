@@ -6,6 +6,7 @@
 
 pub mod actor_montage;
 pub mod barrier;
+pub mod block_overlap;
 pub mod carry_run;
 pub mod classes;
 pub mod firewall;

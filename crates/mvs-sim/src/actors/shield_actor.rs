@@ -22,8 +22,9 @@ use std::sync::Arc;
 
 use crate::Real;
 use crate::State;
-use crate::actors::projectile::{class_p, hit_collision, truthy};
-use crate::actors::world_actor::{WorldActor, WorldActorState};
+use crate::actors::block_overlap::{self, Blocker, OBJ_HIT_BOX, Region};
+use crate::actors::projectile::{hit_collision, truthy};
+use crate::actors::world_actor::{WorldActor, WorldActorState, actor_p, actor_place};
 use crate::actors::{ActorClass, ActorId, ActorRef, ProjectileId, WorldActorClass};
 use crate::combat::boxes::{BoxSampler, BoxTables, WorldSphere};
 use crate::events::Event;
@@ -41,9 +42,6 @@ use crate::world::World;
 use crate::world::blast::{BlastBounds, blast_box_loop, blast_timer_exit, new_blast_bounds, spawn_box};
 use crate::world::spawned_platform::{SpawnedPlatform, plat_mut, platform_end, platform_step};
 use mvs_data::value::Props;
-
-/// `OBJ.HitBox`: the object type index.
-const OBJ_HIT_BOX: i32 = 7;
 
 /// A box of the actor in the play plane: its centre from an origin on the owner (forward, up) and its half extents.
 #[derive(State, Copy, Debug, Default, PartialEq)]
@@ -83,8 +81,12 @@ pub struct ShieldActor {
     pub projectile_blocked: bool,
     /// The age OnProjectileBlocked's do-once reopens at (Delay(0.2) @456).
     pub gate_age: Real,
-    /// The numbers of the projectiles that overlap BlockCollision.
+    /// The numbers of the projectiles, world actors and portals that overlap BlockCollision, in the order the overlaps
+    /// began (one count: the World's actor number).
     pub inside: Vec<i32>,
+    /// The same for the thrown items (their numbers are the items' own count). The port's own record key
+    /// (`insideItems`), written only while it holds one.
+    pub inside_items: Vec<i32>,
     /// StartTime (ReceiveBeginPlay @2845-2874: GetGameTimeInSeconds at the spawn), read by
     /// BPI_IgnoreWallbounceCollision.
     pub start_time: Real,
@@ -110,10 +112,23 @@ pub struct ShieldHooks {
     pub meets_comp: fn(&World, ProjectileId, Name) -> bool,
     /// `blockVisuals(x, y)`: Block Projectile Hit Visuals(Location).
     pub block_visuals: fn(&mut World, ActorId, Real, Real),
+    /// Whether BlockCollision meets the thrown items, the world actors and the portals by their HitBox-type
+    /// components (`actors/block_overlap.rs`): the profile ProjectileDestructible's; false for a class whose box has
+    /// another profile (WW_EvadeProjectileBlock's OverlapAllDynamic).
+    pub others: bool,
 }
 
 /// The shield's own (WW_ShieldActor's) [`ShieldHooks`].
-pub const SHIELD: ShieldHooks = ShieldHooks { meets, meets_comp, block_visuals };
+pub const SHIELD: ShieldHooks = ShieldHooks { meets, meets_comp, block_visuals, others: true };
+
+/// BlockCollision, for the warning of a world actor class it cannot meet.
+const BLOCK_COLLISION: Blocker =
+    Blocker { check: "WW_ShieldActor unmet", class: "WW_ShieldActor", comp: "BlockCollision" };
+
+/// BlockCollision (the box b, at the actor) as a blocking volume.
+fn region(s: &ShieldActor, b: &Placed) -> Region {
+    Region::Box { x: s.x, y: s.y, hx: b.hx, hy: b.hy }
+}
 
 /// The [`ShieldHooks`] of the actor's class: a child's own (by its state), else the shield's.
 fn hooks_of(a: &WorldActor) -> ShieldHooks {
@@ -632,20 +647,30 @@ pub fn block_visuals(w: &mut World, id: ActorId, x: Real, y: Real) {
 
 /// `shieldStep`: the actor's tick: the parent's, the boxes placed, CheckBlastBoxTimer, then BlockCollision's overlaps.
 ///
-/// BlockCollision's begin overlap (WW_ShieldActor @2157): the other actor a SpawnedActorParent; nothing for one of the
-/// shield's team (Comp_Actor_Destructible.TeamIndex @2232-2350), for an environmental hazard without
-/// BlockEnvironmentalHazards @2351-2410 (none ported), or for a Heavy one (BPI_GetProjectileAttackType 1) without
-/// BlockHeavyProjectiles @2420-2510 (set on both classes). Then BlockHitLocation = the projectile's location @2570 and
-/// the projectile's Blocked(the shield's owner) @2617 (`combat::hits::blocked`: SpawnedActorParent's event, or the
-/// class's own); without the projectile's DestroyOnBlocked the rest is skipped @2662; else the owner's
-/// BPI_BlockedProjectile @2793 (the meter) and OnProjectileBlocked @1857.
+/// BlockCollision's begin overlap (WW_ShieldActor @2157): the other actor a SpawnedActorParent (a projectile, a thrown
+/// item: ItemActorParent is a child, a world actor, a portal); nothing for one of the shield's team
+/// (Comp_Actor_Destructible.TeamIndex @2232-2350), for an environmental hazard (BPI_IsEnvironmentalHazard @2351: its
+/// 'Is Environmental Hazard') without BlockEnvironmentalHazards @2410 (set on no class), or for a Heavy one
+/// (BPI_GetProjectileAttackType 1: its ProjectileAttackType) without BlockHeavyProjectiles @2420-2510 (set on both
+/// classes). Then BlockHitLocation = the other's actor location @2570 and the other's Blocked(the shield's owner)
+/// @2617 (`combat::hits::blocked`: SpawnedActorParent's event, or the class's own); without the other's DestroyOnBlocked
+/// the rest is skipped @2662 (a portal: PortalParent's is false); else the owner's BPI_BlockedProjectile @2793 (the
+/// meter) and OnProjectileBlocked(BlockHitLocation) @1857.
 /// OnProjectileBlocked @523, a do-once that Delay(0.2) reopens: sfx_cha_wonderwoman_bracerblock and
 /// PS_HitImpact_Directional (scale 1.5) at the location @116, ProjectileBlocked = true @139 and, with
 /// MontageSectionJumpOnHit (false on both classes), a section jump.
+/// What overlaps BlockCollision: components of the HitBox object type that overlap ProjectileDestructible (the
+/// profile's one Overlap): a projectile's hit box, a thrown item's ThrowHitBox, a world actor's HitBox-type
+/// components (its kind's `hit_shapes`), a portal's Box (`actors/block_overlap.rs`).
 // Unverified: the overlap is taken as the projectile's hit circle (its hitbox on) against the box in the play plane,
 // begun when it was not inside the tick before; the profile's responses to a projectile's other components (HurtBox,
 // root) are not read (`meets`; WW_EvadeProjectileBlock's OverlapAllDynamic box meets the root instead:
-// chars/wonder_woman/perks.rs). The projectiles of the World's projectile list only (no item, no other actor).
+// chars/wonder_woman/perks.rs). An item's, a world actor's or a portal's shapes are met as `block_overlap` takes them
+// in the play plane (a sphere or capsule as the circle at its place, a box by its bounds), by the same begun rule.
+// Unverified: the projectiles, then the thrown items, then the world actors, then the portals; the order of one
+// update's begin overlaps across kinds is not read. A thrown item or a world actor is met again behind its own move
+// (`shield_moved`), the item's ahead of its hits, against the box where this frame's step placed it (the World's actors
+// tick ahead of the items; a world actor ahead of the shield in the list meets it at the frame before's place).
 pub fn shield_step(w: &mut World, id: ActorId) {
     let Some(s) = sh_mut(w, id) else { return };
     s.age += 1;
@@ -663,15 +688,26 @@ pub fn shield_step(w: &mut World, id: ActorId) {
         return;
     }
     let Some(b) = s.box_.filter(|_| live(s)) else { return };
+    let r = region(s, &b);
     let mut inside = std::mem::take(&mut s.inside);
-    let projectiles = &w.actors.projectiles;
+    let mut items = std::mem::take(&mut s.inside_items);
     for i in (0..inside.len()).rev() {
-        if !projectiles.iter().any(|(_, p)| p.seq == inside[i] && !p.dead) {
+        let seq = inside[i];
+        let kept = w.actors.projectiles.iter().any(|(_, p)| p.seq == seq && !p.dead)
+            || hooks.others && still_inside(w, id, seq, &r);
+        if !kept {
             inside.remove(i);
+        }
+    }
+    for i in (0..items.len()).rev() {
+        let seq = items[i];
+        if !w.actors.items.iter().any(|(it, x)| x.seq == seq && block_overlap::item_touches(w, it, &r)) {
+            items.remove(i);
         }
     }
     if let Some(s) = sh_mut(w, id) {
         s.inside = inside;
+        s.inside_items = items;
     }
     // (a begin overlap can end other projectiles and list new ones: the list is read as it stands)
     let mut k = 0;
@@ -696,35 +732,158 @@ pub fn shield_step(w: &mut World, id: ActorId) {
         if let Some(s) = sh_mut(w, id) {
             s.inside.push(seq);
         }
-        shield_begin(w, id, pr);
+        shield_begin(w, id, ActorRef::Projectile(pr));
+    }
+    if hooks.others {
+        other_overlaps(w, id, &r);
     }
 }
 
-/// BlockCollision's begin overlap @2157 for a SpawnedActorParent: the team test @2232 (the hazard test @2351 is not
-/// taken here), the heavy test @2420, Blocked(GetOwner()) @2617, then with DestroyOnBlocked the owner's
-/// BPI_BlockedProjectile @2793 and OnProjectileBlocked(the other's actor location @2520) @1857.
-fn shield_begin(w: &mut World, id: ActorId, pr: ProjectileId) {
+/// Is the world actor or portal numbered `seq` still inside BlockCollision.
+fn still_inside(w: &World, id: ActorId, seq: i32, r: &Region) -> bool {
+    w.actors.actors.iter().any(|(o, x)| x.seq == seq && block_overlap::actor_touches(w, id, o, r, &BLOCK_COLLISION))
+        || w.actors.accelerators.iter().any(|(ac, x)| x.seq == seq && block_overlap::portal_touches(w, ac, r))
+}
+
+/// The thrown items', the world actors' and the portals' overlaps with BlockCollision (the box r) that begin now.
+fn other_overlaps(w: &mut World, id: ActorId, r: &Region) {
+    let mut k = 0;
+    while let Some(it) = w.actors.items.nth(k) {
+        k += 1;
+        if !block_overlap::item_touches(w, it, r) {
+            continue;
+        }
+        let seq = w.actors.items.get(it).map_or(-1, |i| i.seq);
+        let Some(s) = sh_mut(w, id) else { return };
+        if s.inside_items.contains(&seq) {
+            continue;
+        }
+        s.inside_items.push(seq);
+        shield_begin(w, id, ActorRef::Item(it));
+    }
+    let mut k = 0;
+    while let Some(o) = w.actors.actors.nth(k) {
+        k += 1;
+        if !block_overlap::actor_touches(w, id, o, r, &BLOCK_COLLISION) {
+            continue;
+        }
+        let seq = w.actors.actors.get(o).map_or(-1, |x| x.seq);
+        let Some(s) = sh_mut(w, id) else { return };
+        if s.inside.contains(&seq) {
+            continue;
+        }
+        s.inside.push(seq);
+        shield_begin(w, id, ActorRef::Actor(o));
+    }
+    let mut k = 0;
+    while let Some(ac) = w.actors.accelerators.nth(k) {
+        k += 1;
+        if !block_overlap::portal_touches(w, ac, r) {
+            continue;
+        }
+        let seq = w.actors.accelerators.get(ac).map_or(-1, |x| x.seq);
+        let Some(s) = sh_mut(w, id) else { return };
+        if s.inside.contains(&seq) {
+            continue;
+        }
+        s.inside.push(seq);
+        shield_begin(w, id, ActorRef::Accelerator(ac));
+    }
+}
+
+/// `ActorKind.spawnedMoved`: the one world actor or thrown item that moved, against BlockCollision where the shield's step
+/// of the frame placed it (the note at `shield_step`).
+fn shield_moved(w: &mut World, id: ActorId, o: ActorRef) {
+    let Some(a) = w.actors.actors.get(id) else { return };
+    let hooks = hooks_of(a);
+    let Some(s) = shield_of(a) else { return };
+    if a.dead || !hooks.others {
+        return;
+    }
+    let Some(b) = s.box_.filter(|_| live(s)) else { return };
+    let r = region(s, &b);
+    match o {
+        ActorRef::Item(it) => {
+            let Some(seq) = w.actors.items.get(it).map(|i| i.seq) else { return };
+            let at = s.inside_items.iter().position(|&x| x == seq);
+            if !block_overlap::item_touches(w, it, &r) {
+                if let (Some(i), Some(s)) = (at, sh_mut(w, id)) {
+                    s.inside_items.remove(i);
+                }
+                return;
+            }
+            if at.is_some() {
+                return;
+            }
+            if let Some(s) = sh_mut(w, id) {
+                s.inside_items.push(seq);
+            }
+            shield_begin(w, id, o);
+        }
+        ActorRef::Actor(oid) => {
+            let Some(seq) = w.actors.actors.get(oid).map(|x| x.seq) else { return };
+            let at = s.inside.iter().position(|&x| x == seq);
+            if !block_overlap::actor_touches(w, id, oid, &r, &BLOCK_COLLISION) {
+                if let (Some(i), Some(s)) = (at, sh_mut(w, id)) {
+                    s.inside.remove(i);
+                }
+                return;
+            }
+            if at.is_some() {
+                return;
+            }
+            if let Some(s) = sh_mut(w, id) {
+                s.inside.push(seq);
+            }
+            shield_begin(w, id, o);
+        }
+        _ => {}
+    }
+}
+
+/// BlockCollision's begin overlap @2157 for a SpawnedActorParent `o`: the team test @2232, the hazard test @2351, the heavy
+/// test @2420, Blocked(GetOwner()) @2617, then with DestroyOnBlocked the owner's BPI_BlockedProjectile @2793 and
+/// OnProjectileBlocked(BlockHitLocation: the other's actor location @2520) @1857.
+fn shield_begin(w: &mut World, id: ActorId, o: ActorRef) {
     let Some(a) = w.actors.actors.get(id) else { return };
     let (f, cls) = (a.owner, a.cls);
-    let Some(p) = w.actors.projectiles.get(pr) else { return };
-    if owner_team(w, ActorRef::Projectile(pr)) == w.fighter(f).team.team {
+    let attack_type = match o {
+        ActorRef::Projectile(pr) => {
+            let Some(p) = w.actors.projectiles.get(pr) else { return };
+            crate::real(p.attack_type)
+        }
+        o => num(actor_p(w, o), "ProjectileAttackType").unwrap_or(0.0),
+    };
+    if owner_team(w, o) == w.fighter(f).team.team {
         return;
     }
-    let heavy_ok = actor_def(w, ActorRef::Fighter(f), cls).is_some_and(|d| flag(&d.p, "BlockHeavyProjectiles"));
-    if p.attack_type == 1 && !heavy_ok {
+    let def = actor_def(w, ActorRef::Fighter(f), cls);
+    let hazards_ok = def.is_some_and(|d| flag(&d.p, "BlockEnvironmentalHazards"));
+    if truthy(actor_p(w, o).get("Is Environmental Hazard")) && !hazards_ok {
         return;
     }
-    let destroy = truthy(class_p(w, p).get("DestroyOnBlocked"));
-    let (x0, y0) = (p.x, p.y);
-    crate::combat::hits::blocked(w, ActorRef::Projectile(pr), ActorRef::Fighter(f));
+    let heavy_ok = def.is_some_and(|d| flag(&d.p, "BlockHeavyProjectiles"));
+    if attack_type == 1.0 && !heavy_ok {
+        return;
+    }
+    let destroy = truthy(actor_p(w, o).get("DestroyOnBlocked"));
+    let (x0, y0) = match o {
+        ActorRef::Actor(oid) => block_overlap::actor_at(w, oid),
+        o => actor_place(w, o).map_or((0.0, 0.0), |(x, y, _)| (x, y)),
+    };
+    crate::combat::hits::blocked(w, o, ActorRef::Fighter(f));
     if !destroy {
         return;
     }
     if let Some(h) = w.fighter(f).hooks.char.blocked_projectile {
         h(w, f);
     }
-    // (the projectile's place after Blocked, or its place before it when Blocked removed the projectile)
-    let (x, y) = w.actors.projectiles.get(pr).map_or((x0, y0), |p| (p.x, p.y));
+    // (a projectile's place after Blocked, or its place before it when Blocked removed the projectile; the others'
+    // BlockHitLocation, read before Blocked)
+    let (x, y) = match o {
+        ActorRef::Projectile(pr) => w.actors.projectiles.get(pr).map_or((x0, y0), |p| (p.x, p.y)),
+        _ => (x0, y0),
+    };
     on_projectile_blocked(w, id, x, y);
 }
 
@@ -738,7 +897,9 @@ fn shield_box_on(w: &mut World, id: ActorId, pr: ProjectileId, comp: Name, s: &W
     let hooks = hooks_of(a);
     let Some(sa) = shield_of(a) else { return };
     let Some(p) = w.actors.projectiles.get(pr) else { return };
-    let Some(v) = s.bx else { return };
+    if s.bx.is_none() {
+        return;
+    }
     if sa.box_.is_none() || a.dead || p.dead || sa.inside.contains(&p.seq) || !(hooks.meets_comp)(w, pr, comp) {
         return;
     }
@@ -746,15 +907,13 @@ fn shield_box_on(w: &mut World, id: ActorId, pr: ProjectileId, comp: Name, s: &W
     follow(w, id);
     let Some(sa) = sh(w, id) else { return };
     let Some(b) = sa.box_.filter(|_| live(sa)) else { return };
-    let hx = v[0].abs() + v[3].abs() + v[6].abs();
-    let hy = v[1].abs() + v[4].abs() + v[7].abs();
-    if (s.x - sa.x).abs() > b.hx + hx || (s.y - sa.y).abs() > b.hy + hy {
+    if !region(sa, &b).shapes_in(std::slice::from_ref(s)) {
         return;
     }
     if let Some(sa) = sh_mut(w, id) {
         sa.inside.push(seq);
     }
-    shield_begin(w, id, pr);
+    shield_begin(w, id, ActorRef::Projectile(pr));
 }
 
 /// `onProjectileBlocked(Location)` @523: a do-once that Delay(0.2) reopens; the block visuals at the location,
@@ -879,6 +1038,7 @@ pub fn hooks() -> WorldActorHooks {
         ignore_platform_collision: Some(crate::world::spawned_platform::ignore_platform_collision),
         ignore_wallbounce_collision: Some(shield_ignore_wallbounce),
         hit_box_on: Some(shield_box_on),
+        spawned_moved: Some(shield_moved),
         activate: Some(shield_activate),
         ..WorldActorHooks::default()
     }

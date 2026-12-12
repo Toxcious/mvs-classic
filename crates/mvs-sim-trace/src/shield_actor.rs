@@ -21,7 +21,8 @@ macro_rules! shield_keys {
     ($mac:ident $($pre:tt)*) => {
         $mac!($($pre)*
             "activated" = activated, "age" = age, "blastAt" = blast_at, "blastBounds" = blast_bounds, "box" = box_,
-            "collision" = collision, "gateAge" = gate_age, "inside" = inside, "projectileBlocked" = projectile_blocked,
+            "collision" = collision, "gateAge" = gate_age, "inside" = inside, "insideItems" ~ inside_items,
+            "projectileBlocked" = projectile_blocked,
             "startTime" = start_time, "wall" = wall,
         )
     };
