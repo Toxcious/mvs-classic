@@ -253,6 +253,7 @@ const FIGHTER_ROWS: &[(&str, &str)] = &[
     ("on_camera", "fighter::anim"),
     ("on_floor", "fighter::body"),
     ("outline_count", "fighter::match_side"),
+    ("parry", "combat::parry"),
     ("pawn_vy", "fighter::body"),
     ("pending_ends", "fighter::anim"),
     ("pickup_request", "fighter::match_side"),

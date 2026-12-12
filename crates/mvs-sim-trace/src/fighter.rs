@@ -1331,6 +1331,29 @@ fn char_load(f: &mut Fighter, r: &CharRecord, l: &mut Lx) {
 // ------------------------------------------------------------------ rest
 
 plain_struct!(ComboReset { "fighter" = fighter, "left" = left, "pending" = pending });
+// `parry` (the port's own rule, which the oracle has no state for): absent while no parry is under way, so a match
+// without the rule records as it did before the key.
+plain_struct!(mvs_sim::combat::parry::Parry {
+    "neutralTick" = neutral_tick, "freeTick" = free_tick, "invulnTick" = invuln_tick, "pop" = pop,
+    "popStun" = pop_stun, "barTick" = bar_tick, "reflect" = reflect
+});
+impl crate::conv::Unset for mvs_sim::combat::parry::Parry {
+    fn unset(&self) -> bool {
+        // (every field named: a field added to the state does not compile until it is recorded above too)
+        let mvs_sim::combat::parry::Parry { neutral_tick, free_tick, invuln_tick, pop, pop_stun, bar_tick, reflect } =
+            self;
+        neutral_tick.is_none()
+            && free_tick.is_none()
+            && invuln_tick.is_none()
+            && pop.is_none()
+            && *pop_stun == 0.0
+            && bar_tick.is_none()
+            && reflect.is_none()
+    }
+    fn clear(&mut self) {
+        *self = Default::default();
+    }
+}
 // `lateAuto`: the montage's name and the windows still filed.
 plain_struct!(mvs_sim::fighter::anim::LateAuto { "cur" = cur, "ws" = ws } make |v, l| {
     let mut a = mvs_sim::fighter::anim::LateAuto { ws: Vec::new(), cur: Name::NONE };
@@ -1743,6 +1766,7 @@ fn rest_put(f: &Fighter, x: &Wx) -> Value {
         "blockEvadeMontage" ~ evade.block_evade_montage,
         "moveNone" ~ moves.move_none,
         "noGroundEvade" ~ evade.no_ground_evade,
+        "parry" ~ evade.parry,
         "invisMore" ~ vis.invis_more,
         "alwaysVisible" ~ vis.always_visible,
         "invisShown" ~ vis.invis_shown,
@@ -1911,6 +1935,7 @@ fn rest_load(f: &mut Fighter, v: &Value, l: &mut Lx) {
         "blockEvadeMontage" ~ evade.block_evade_montage,
         "moveNone" ~ moves.move_none,
         "noGroundEvade" ~ evade.no_ground_evade,
+        "parry" ~ evade.parry,
         "invisMore" ~ vis.invis_more,
         "alwaysVisible" ~ vis.always_visible,
         "invisShown" ~ vis.invis_shown,
@@ -2101,6 +2126,7 @@ fn rest_load(f: &mut Fighter, v: &Value, l: &mut Lx) {
         "blockEvadeMontage" ~ evade.block_evade_montage,
         "moveNone" ~ moves.move_none,
         "noGroundEvade" ~ evade.no_ground_evade,
+        "parry" ~ evade.parry,
         "invisMore" ~ vis.invis_more,
         "alwaysVisible" ~ vis.always_visible,
         "invisShown" ~ vis.invis_shown,

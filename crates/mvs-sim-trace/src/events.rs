@@ -458,6 +458,7 @@ events! {
     "evadeFx" EvadeFx { "fighter" = fighter }
     "evadeTimeFx" EvadeTimeFx { "fighter" = fighter, "time" = time }
     "reflectFx" ReflectFx { "actor" = actor, "item" = item, "owner" = owner }
+    "parryFx" ParryFx { "fighter" = fighter }
     "popText" PopText { "fighter" = fighter, "kind" = kind, "stacks" = stacks, "gain" ~ gain, "params" ~ params }
     "itemUiCreate" ItemUiCreate {
         "item" = item, "fighter" = fighter, "action" = action, "onGround" = on_ground, "actor" ~ actor,
