@@ -611,12 +611,15 @@ pub fn pawn_move_input(w: &mut World, own: FighterId) {
     let ground_ctl =
         !attacking || flags_any(w, f, &flags, "AllowGroundControl") || buff_thru_atk(w, f, BuffThruAtkK::Ground);
     let air_ctl = !attacking || flags_any(w, f, &flags, "AllowAirControl") || buff_thru_atk(w, f, BuffThruAtkK::Air);
-    // While attacking the turn also waits out RotationLockedFromRightStick (a forced press's 0.25 s window).
+    // The turn waits out RotationLockedFromRightStick (a forced press's 0.25 s window) attacking or not: not attacking
+    // the handler goes straight to the turn (@115323 -> 5986), whose own test ANDs the lock (@6230-6297); attacking it
+    // gets there only through AllowRotationChangeThruATKFlag && !lock (@5909-5976). So an attack whose BeginAttack the
+    // stopped evade's proxy clears (`proxy_clear`) is not turned back to MoveX before its attacking flag begins.
     let rot_thru = flags_any(w, f, &flags, "AllowRotationChange")
         || buff_thru_atk(w, f, BuffThruAtkK::Rotation)
         || w.fighter(f).controls.rot_thru_atk_count.unwrap_or(0) > 0;
-    let can_turn =
-        !attacking || (rot_thru && crate::real(w.fighter(f).clock.tick) >= w.fighter(f).controls.rot_lock_until);
+    let unlocked = crate::real(w.fighter(f).clock.tick) >= w.fighter(f).controls.rot_lock_until;
+    let can_turn = unlocked && (!attacking || rot_thru);
     // MoveX handler @114813-114909 / @115390: GetIsInAir, not IsFalling.
     let air = crate::fighter::in_air(w, f);
     let ctl = if air { air_ctl } else { ground_ctl };
