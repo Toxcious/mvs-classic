@@ -12,6 +12,7 @@ mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter
   [--wheel [--wheel-seconds <n>] [--wheel-pool <key>[,..]]]   (with `--play` too: the Chaos Wheel rule in the command line's match, a Lab and Local Play;
   with `--relay`, on both players' lines)
   [--free-cam [<yaw>,<pitch>,<zoom>]]   (dev: the free camera, see docs/development.md)
+  [--film <file> [--out <dir>]]   (dev: the match filmed along a camera path, see docs/development.md)
   [--hazards]   (dev: the command line's match with stage hazards on: a custom map's tide)
   [--spectate-test]   (dev: the command line's match of bots, watched by this game: a spectator's leave label
                        and view)

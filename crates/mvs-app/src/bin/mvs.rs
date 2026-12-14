@@ -131,7 +131,8 @@ struct Args {
 
 /// The flags of a test or scripted run: one of them mutes the device unless `--sound` is given, so a run the agents
 /// make does not play over the user's own work.
-const TEST_FLAGS: [&str; 16] = [
+const TEST_FLAGS: [&str; 17] = [
+    "--film",
     "--ko-cam-shot",
     "--play-shot",
     "--input-script",
@@ -419,6 +420,10 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                         <[f64; 3]>::try_from(n).map_err(|_| format!("--free-cam: {v} is not <yaw>,<pitch>,<zoom>"))?
                     }
                 });
+            }
+            "--film" => {
+                let v = PathBuf::from(it.next().ok_or("--film: no value")?);
+                o.film = Some(mvs_app::film::Film::read(&v).map_err(|e| format!("--film: {e}"))?);
             }
             "--shot" => {
                 for t in it.next().ok_or("--shot: no value")?.split(',') {

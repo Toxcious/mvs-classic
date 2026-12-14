@@ -15,7 +15,18 @@ impl MatchLoop {
         }
         let t0 = Instant::now();
         self.label_types(&sh.devices);
-        let alpha = if self.fixed() { 1.0 } else { (self.acc / STEP) as f32 };
+        // (a filmed frame between two ticks is drawn that far before the latest)
+        let alpha = if self.fixed() { (1.0 + self.film_back / STEP) as f32 } else { (self.acc / STEP) as f32 };
+        // (the port's own, dev) a film's frame: its camera over the rig, its HUD shown or not
+        let filmed = match &mut self.film {
+            Some(m) if self.started => {
+                m.frame(self.world.flow.tick).map(|n| (m.camera(n, &self.cam.game_pov), m.shot(n).hud))
+            }
+            _ => None,
+        };
+        if let (Some((_, hud)), Some(c)) = (&filmed, &mut self.controls) {
+            c.hidden = !hud;
+        }
         let camera = match &self.highlight {
             // (the port's own) the KO cam's director over the rig, as the free camera is (the dev one set aside)
             Some(h) => {
@@ -25,7 +36,15 @@ impl MatchLoop {
                 self.cam.free = free;
                 camera
             }
-            None => self.cam.camera(alpha),
+            None => match filmed {
+                Some((free, _)) => {
+                    let free = self.cam.free.replace(free);
+                    let camera = self.cam.camera(alpha);
+                    self.cam.free = free;
+                    camera
+                }
+                None => self.cam.camera(alpha),
+            },
         };
         if self.recorder.is_some() && (self.keep.is_some() || matches!(self.ticks, Ticks::Online(_))) {
             // (the game's view as drawn, the director's frame limit; its lens's fields from the projection's scale)
@@ -92,7 +111,7 @@ impl MatchLoop {
         perf.section("views", ms(t0, t1));
         let (game, real) = if self.fixed() {
             let t = f64::from(self.world.flow.tick) * STEP;
-            (self.fx.player.game_time(), t)
+            (self.fx.player.game_time() + self.film_back, t + self.film_back)
         } else {
             // The materials' time is the particle player's clock (a step per tick) plus the frame's part of a step, so
             // it moves smoothly between ticks.

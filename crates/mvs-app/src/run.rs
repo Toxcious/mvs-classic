@@ -96,6 +96,9 @@ pub struct MatchOptions {
     /// `--shot-results`: the results screen's frame this many seconds after it opens written as
     /// `<out>/results.png`, then the match left.
     pub results_shot: Option<f64>,
+    /// (the port's own, dev) `--film <file>`: the match filmed along a camera path (`crate::film`), its pictures
+    /// written to `out`.
+    pub film: Option<crate::film::Film>,
     /// (the port's own, dev) `--swim-test`: the players' inputs scripted (`crate::swim_test`).
     pub swim_test: bool,
     /// (the port's own, dev) `--ko-cam-shot <n>`: the KO cam's frame at its re-run's tick n after the ring-out's
@@ -115,6 +118,7 @@ impl Default for MatchOptions {
             real_pace: false,
             throttle: 1.0,
             results_shot: None,
+            film: None,
             swim_test: false,
             ko_cam_shot: None,
             play_shot: None,
@@ -310,6 +314,10 @@ pub struct MatchLoop {
     throttle: f64,
     results_shot: Option<f64>,
     shots: Vec<u32>,
+    /// (the port's own, dev) `--film`'s path and how far the run is along it.
+    film: Option<crate::film::Film>,
+    /// The time the drawn frame is before the match's latest tick, s (0 or less): a filmed frame between two ticks.
+    film_back: f64,
     out: PathBuf,
     /// The local player.
     me: usize,
@@ -1217,7 +1225,7 @@ impl MatchLoop {
             s.sort_unstable();
             s
         };
-        if !shots.is_empty() || replay.is_some() || o.results_shot.is_some() {
+        if !shots.is_empty() || replay.is_some() || o.results_shot.is_some() || o.film.is_some() {
             std::fs::create_dir_all(&o.out).map_err(|e| Error::Match(format!("{}: {e}", o.out.display())))?;
         }
         laps.lap("rest");
@@ -1242,7 +1250,13 @@ impl MatchLoop {
             highlight: None,
             ko_cam_shot: o.ko_cam_shot,
             play_shot: o.play_shot,
-            controls: (playback.is_some() && sh.ui.is_some()).then(crate::replay::controls::Controls::default),
+            controls: (playback.is_some() && sh.ui.is_some()).then(|| {
+                let mut c = crate::replay::controls::Controls::default();
+                if o.film.is_some() {
+                    c.no_bar_at_start();
+                }
+                c
+            }),
             ticks: match (replay, online, playback) {
                 (Some(r), _, _) => Ticks::Replay(Box::new(r)),
                 (None, Some(o), _) => Ticks::Online(o),
@@ -1257,6 +1271,8 @@ impl MatchLoop {
             throttle: o.throttle.max(1.0),
             results_shot: o.results_shot,
             shots,
+            film: o.film.clone(),
+            film_back: 0.0,
             out: o.out.clone(),
             me,
             bindings_seen,
@@ -1459,7 +1475,10 @@ impl MatchLoop {
 
     /// The clock is held at one step a frame (`--shot`, `--replay`, each without `--real-pace`).
     fn fixed(&self) -> bool {
-        self.scripted || (self.replaying() && !self.real_pace) || (!self.shots.is_empty() && !self.real_pace)
+        self.scripted
+            || self.film.is_some()
+            || (self.replaying() && !self.real_pace)
+            || (!self.shots.is_empty() && !self.real_pace)
     }
 
     /// A trace drives the match.
@@ -1998,7 +2017,16 @@ impl MatchLoop {
         if let Some(size) = f.resized {
             self.cam.rig.resize(f64::from(size[0]) / f64::from(size[1]));
         }
-        let dt = if self.fixed() { STEP } else { f.dt.clamp(0.0, MAX_DT) };
+        // (the port's own, dev) a film's frame from its second on: the match time it shows and the ticks it moves by
+        let filmed = match &mut self.film {
+            Some(m) if self.started && m.frame(self.world.flow.tick).is_some_and(|n| n > 0) => Some(m.advance()),
+            _ => None,
+        };
+        let dt = match filmed {
+            Some((_, rate)) => STEP * rate,
+            None if self.fixed() => STEP,
+            None => f.dt.clamp(0.0, MAX_DT),
+        };
         if self.started {
             self.real += dt;
         }
@@ -2010,6 +2038,14 @@ impl MatchLoop {
             || self.seeking().is_some();
         if self.phase == Phase::Playing && self.started && !paused && matches!(self.ticks, Ticks::Online(_)) {
             self.online_ticks(sh, dt)?;
+        } else if let Some((time, _)) = filmed {
+            // (the match stepped to the tick at or past the frame's time; the frame is drawn that far before it)
+            let to = time.ceil();
+            while f64::from(self.world.flow.tick) < to && self.phase == Phase::Playing && !paused {
+                self.tick(sh)?;
+                self.waves_frame(sh);
+            }
+            self.film_back = (time - to) * STEP;
         } else if self.phase == Phase::Playing && self.started && !paused {
             // (the Lab Tools' clock, slower or faster)
             let scale = self.lab_tools().map_or(1.0, |t| t.time_scale(sh.settings.lab.tools_on))
@@ -2093,6 +2129,7 @@ impl MatchLoop {
         if shot {
             self.shot(sh)?;
         }
+        let film_over = self.film_shot(sh)?;
         sh.script_frame(self.started)?;
         if self.throttle > 1.0 {
             // The frame's CPU work so far taken (throttle - 1) more times, spun on this thread.
@@ -2124,6 +2161,9 @@ impl MatchLoop {
         // A replay that writes a trace or a sound tape runs to its end; one taken for pictures ends at its last.
         let writes = TapeWriter::open_now() || matches!(&self.ticks, Ticks::Replay(r) if r.out.is_some());
         if shot && self.shots.is_empty() && !(self.replaying() && writes) {
+            return self.over(sh);
+        }
+        if film_over {
             return self.over(sh);
         }
         Ok(None)
@@ -2515,6 +2555,25 @@ impl MatchLoop {
             shot: self.results_shot,
             out: self.out.clone(),
         }))))
+    }
+
+    /// (the port's own, dev) A film's frame just drawn written as `<out>/film-<frame>.png`. True: it was the last.
+    fn film_shot(&mut self, sh: &mut Shell) -> Result<bool> {
+        let tick = self.world.flow.tick;
+        let Some(film) = self.film.as_mut().filter(|m| self.started && m.frame(tick).is_some()) else {
+            return Ok(false);
+        };
+        let n = film.wrote();
+        let done = film.done();
+        let px = sh.renderer.as_ref().expect(NO_STORE).read_back(sh.swap.back_buffer())?;
+        let [w, h] = sh.swap.size;
+        let path = self.out.join(format!("film-{n:05}.png"));
+        mvs_render::image::write_png(&path, w, h, &px).map_err(Error::Match)?;
+        if done {
+            self.film_back = 0.0;
+            eprintln!("mvs: film: {} frames in {}", n + 1, self.out.display());
+        }
+        Ok(done)
     }
 
     /// The back buffer of the shot's tick written as `<out>/shot-<tick>.png`.

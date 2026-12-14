@@ -42,6 +42,8 @@ pub struct FreeCam {
     /// The pivot tracks the game's view; false: it stays where `follow(false)` found it.
     following: bool,
     held: Option<([f64; 3], f64)>,
+    /// How far the pivot is from the game's (0) to the held one (1).
+    toward: f64,
     start: [f64; 3],
 }
 
@@ -55,6 +57,7 @@ impl FreeCam {
             pan: [0.0; 3],
             following: true,
             held: None,
+            toward: 1.0,
             start: [yaw, pitch, zoom],
         }
     }
@@ -65,6 +68,24 @@ impl FreeCam {
         c.following = false;
         c.held = Some((pivot, dist.max(1.0)));
         c
+    }
+
+    /// An orbit about a pivot `toward` of the way from the game's view's (0) to the fixed world `pivot` at `dist`
+    /// (1), each frame: a hold let go of, or taken, over some frames.
+    pub fn held_toward(pivot: [f64; 3], dist: f64, toward: f64, yaw: f64, pitch: f64, zoom: f64) -> FreeCam {
+        let mut c = FreeCam::held_at(pivot, dist, yaw, pitch, zoom);
+        c.toward = toward.clamp(0.0, 1.0);
+        c
+    }
+
+    /// The pivot and its distance of the game's `pov`: the held one, the game's, or the point between them.
+    fn pivot(&self, pov: &Pov) -> ([f64; 3], f64) {
+        let Some((held, d)) = self.held else { return pivot_of(pov) };
+        if self.toward >= 1.0 {
+            return (held, d);
+        }
+        let (game, gd) = pivot_of(pov);
+        ([0, 1, 2].map(|k| game[k] + (held[k] - game[k]) * self.toward), gd + (d - gd) * self.toward)
     }
 
     /// The held pivot and its distance, where the orbit holds one.
@@ -117,13 +138,12 @@ impl FreeCam {
     }
 
     fn dist(&self, pov: &Pov) -> f64 {
-        let d = self.held.map_or_else(|| pivot_of(pov).1, |h| h.1);
-        (d * self.zoom).min(MAX_DIST)
+        (self.pivot(pov).1 * self.zoom).min(MAX_DIST)
     }
 
     /// The free view of the game's `pov`.
     pub fn view(&self, pov: &Pov) -> Pov {
-        let (pivot, d0) = self.held.unwrap_or_else(|| pivot_of(pov));
+        let (pivot, d0) = self.pivot(pov);
         let pivot = [0, 1, 2].map(|k| pivot[k] + self.pan[k]);
         let d = (d0 * self.zoom).min(MAX_DIST);
         let f = pov.front;
@@ -195,6 +215,18 @@ mod tests {
         assert!((d2 - d).abs() < 1e-6);
         let seen = [0, 1, 2].map(|k| p.pos[k] + p.front[k] * d);
         near(seen, pivot);
+    }
+
+    #[test]
+    fn a_pivot_held_half_way_moves_half_as_far_as_the_games() {
+        let g = game_pov();
+        let (pivot, d) = pivot_of(&g);
+        let c = FreeCam::held_toward(pivot, d, 0.5, 0.0, 0.0, 1.0);
+        let mut moved = g;
+        moved.pos[1] += 500.0;
+        let mut half = g.pos;
+        half[1] += 250.0;
+        near(c.view(&moved).pos, half);
     }
 
     #[test]

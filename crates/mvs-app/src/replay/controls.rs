@@ -93,6 +93,11 @@ impl Controls {
         SPEEDS[self.speed]
     }
 
+    /// (dev) A filmed replay's: the bar does not show at its start.
+    pub fn no_bar_at_start(&mut self) {
+        self.shown_until = 0.0;
+    }
+
     /// The bar is drawn.
     pub fn bar_shown(&self) -> bool {
         !self.hidden && (self.paused || self.ended || self.held.is_some() || self.clock < self.shown_until)

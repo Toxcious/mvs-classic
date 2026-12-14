@@ -67,7 +67,8 @@ All under `src/`.
 - **Launcher, import worker, updater**: `launcher.rs` and `launcher/` (`host`, `game`, `online`, `mods`, `notes`,
   `link`, `net_test`, `setup_os`); `import/` (the import as a child process); `update/`.
 - **Checks and dev runs**: `script.rs` (`--input-script`), `tape.rs`, `selftest.rs` (`--self-test`),
-  `self_check.rs` (the start-up hash check before online play), `load_bench.rs`, `match_sweep.rs`, `swim_test.rs`.
+  `self_check.rs` (the start-up hash check before online play), `load_bench.rs`, `match_sweep.rs`, `swim_test.rs`,
+  `film.rs` (`--film`: a match filmed along a camera path).
 
 ## Windows and Linux
 Each platform-specific part is a pair of files with the same public items and signatures, one picked at build time:

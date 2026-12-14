@@ -179,6 +179,10 @@ The `mvs` flags below are the game's own, for `cargo dev run` or after `cargo de
   `0,0,1`, the default, is the game's own). Mouse: right-drag orbits, middle-drag or Shift + right-drag pans, the wheel
   zooms. F8 turns the keys on and off; while on, the keyboard drives the camera and no fighter: WASD or the arrows
   orbit and tilt, Q / E zoom, R back to the game's view, F follows the fighters or holds the pivot where it is.
+- `mvs --film <file> --out <dir>` (dev, any match; a replay with `--play-replay`) films the match along a camera path:
+  the run steps to the file's `start` tick, writes `frames` pictures (`film-<n>.png`, 60 a second) and ends. The
+  file (JSON) keys the free camera's orbit, its pivot's move and hold, the HUD, and the match's ticks a frame (slow
+  motion drawn between ticks, or the match held while the camera moves): `crates/mvs-app/src/film.rs` has the format.
 - `mvs --test-3d` (dev, a local match: the Lab, Local Play, the command line's match; `cargo dev play --play --test-3d`
   passes it through the launcher) is a feel test of 3D movement (`mvs_sim::world::depth3d`). The 2D fight runs in a
   vertical plane through the stage's middle that turns toward the line through the first two fighters (at most 240
