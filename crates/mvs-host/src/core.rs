@@ -92,6 +92,8 @@ pub(crate) enum Due {
     Pm(PmId, PmDue),
     /// A measured path's wait for its reports (path.rs).
     PathWait(PmId),
+    /// (the port's own) The end of Winner Stays On's lobby stop (`HostTimes::rotation_ms`).
+    RotationStop,
 }
 
 /// A pre-match record's deadlines.
@@ -345,6 +347,15 @@ pub(crate) struct PreMatch {
     pub gone: IndexSet<i32>,
     /// its path on a core that measures (path.rs), from queue.found or pm.begin
     pub path: Option<crate::path::PathState>,
+    /// (the port's own) a lobby match of a Winner Stays On rotation: its end waits for its result as a set's, with no
+    /// vote, and rotates the lobby's seats (lobby.rs `rotation_over`)
+    pub rotation: bool,
+    /// (the port's own) the slots of humans who left the match while it was played, with no result of theirs (a
+    /// match.leave, a lost link, the lobby or the pre-match left): a rotation's losers. Not a game back on the lobby
+    /// screen after its match (`gone_on`).
+    pub quit: IndexSet<i32>,
+    /// (the port's own) a desync was reported in its match: no agreed result, a rotation keeps both seats
+    pub desync: bool,
 }
 
 /// The custom game lobby: the rules' state and its human members by id.
@@ -358,8 +369,15 @@ pub(crate) struct Lobby {
     /// its start's pre-match (pm.begin to match.start)
     pub pm: Option<PmId>,
     /// (the port's own) its match's record from match.start to the end of the rematch vote and the wait for the
-    /// rematch (a match.start with `vote`): the lobby takes no change and no start meanwhile
+    /// rematch (a match.start with `vote`), or to a Winner Stays On match's result: the lobby takes no change and no
+    /// start meanwhile
     pub set: Option<PmId>,
+    /// (the port's own) the maps its last start held to the match's shape: a Winner Stays On rotation's next games
+    /// draw from them
+    pub start_maps: Vec<String>,
+    /// (the port's own) Winner Stays On's stop: its timer (the lobby's `rules.stop` while it runs) and when it ends
+    pub stop_timer: Option<TimerId>,
+    pub stop_at: f64,
 }
 
 /// One session's rules.
@@ -749,6 +767,7 @@ impl Core {
             Due::PartyLate(t) => self.party_late(t),
             Due::ProfileAnswer { asked, asker } => self.profile_timeout(&asked, &asker),
             Due::PathWait(pm) => self.path_wait(pm, id),
+            Due::RotationStop => self.rotation_stop_over(),
             Due::Pm(pm, due) => {
                 let alive = self.pms.get_mut(&pm).is_some_and(|p| {
                     p.timers.shift_remove(&id);
@@ -806,7 +825,8 @@ impl Core {
             return None;
         }
         let r = &l.rules;
-        let players = r.players();
+        // (the port's own) under Winner Stays On, the rotation's places: a joiner waits in its line
+        let (players, slots, humans) = r.listed_places();
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         Some(listing_text(&LobbyListing {
             v: LISTING_V,
@@ -818,9 +838,9 @@ impl Core {
             style: r.team_style,
             maps: r.enabled_maps.clone(),
             map_count: count(r.enabled_maps.len()),
-            players: count(players.len()),
-            humans: count(players.iter().filter(|p| !p.is_bot).count()),
-            slots: count(players.len() + r.get_available_player_slot_count()),
+            players: count(players),
+            humans: count(humans),
+            slots: count(slots),
             state: if l.match_id.is_some() || l.pm.is_some() || l.set.is_some() {
                 ListingState::Match
             } else {
@@ -1038,6 +1058,7 @@ impl Core {
             "lobby.joinTeam" => self.on_lobby_join_team(k, m),
             "lobby.joinSpectators" => self.on_lobby_join_spectators(k),
             "lobby.joinPlayers" => self.on_lobby_join_players(k),
+            "lobby.sitOut" => self.on_lobby_sit_out(k, m),
             "lobby.startMatch" => self.on_lobby_start(k, m),
             "queue.join" => self.on_queue_join(k, m),
             "queue.cancel" => self.on_queue_cancel(k),
@@ -1062,7 +1083,7 @@ impl Core {
 }
 
 /// The message types the core answers (the handlers).
-const HANDLERS: [&str; 42] = [
+const HANDLERS: [&str; 43] = [
     "hello",
     "ping",
     "profile.icon",
@@ -1087,6 +1108,7 @@ const HANDLERS: [&str; 42] = [
     "lobby.joinTeam",
     "lobby.joinSpectators",
     "lobby.joinPlayers",
+    "lobby.sitOut",
     "lobby.startMatch",
     "queue.join",
     "queue.cancel",

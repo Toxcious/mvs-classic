@@ -91,7 +91,7 @@ impl Lobby {
     pub fn leader_id(&self) -> &str {
         &self.rules().leader_id
     }
-    pub fn teams(&self) -> &[Vec<LobbyPlayer>; 2] {
+    pub fn teams(&self) -> &[Vec<LobbyPlayer>] {
         &self.rules().teams
     }
     pub fn players(&self) -> Vec<&LobbyPlayer> {
@@ -238,6 +238,13 @@ impl Lobby {
         match self {
             Lobby::Local(l) => l.promote_new_leader(id),
             Lobby::Net(l) => l.promote_new_leader(id),
+        }
+    }
+    /// (the port's own) Winner Stays On: the local member steps out of the line (`on`) or back in; an online
+    /// lobby's alone (a local lobby never has the rule: it has one human).
+    pub fn sit_out(&mut self, on: bool) {
+        if let Lobby::Net(l) = self {
+            l.sit_out(on);
         }
     }
     /// `spectator`: the invite is to the spectators (InvitePlayerToCurrentCustomGameLobby's IsSpectator).

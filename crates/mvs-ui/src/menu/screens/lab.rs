@@ -1233,7 +1233,7 @@ impl LabPanel {
             dodge: c.dodge,
             ..LobbyOptions::default()
         };
-        LobbyView { leader, team_style: 0, options }
+        LobbyView { leader, team_style: 0, options, online: false }
     }
 
     /// (the port's own) Experimental Settings or the Chaos Wheel: a page over the menu; a change goes to the config
@@ -1579,7 +1579,7 @@ impl Controller for LabPanel {
                         (_, OptionValue::Wheel(o)) => c.wheel = o,
                         (_, OptionValue::Dodge(o)) => c.dodge = o,
                         (OptionKey::Parry, OptionValue::Bool(b)) => c.parry = b,
-                        (_, OptionValue::Bool(_)) => return,
+                        (_, OptionValue::Bool(_) | OptionValue::Count(_)) => return,
                     }
                     s.request_config_update(c);
                 }

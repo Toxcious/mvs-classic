@@ -238,7 +238,7 @@ impl LocalLobby {
     pub fn leader_id(&self) -> &str {
         &self.rules.leader_id
     }
-    pub fn teams(&self) -> &[Vec<LobbyPlayer>; 2] {
+    pub fn teams(&self) -> &[Vec<LobbyPlayer>] {
         &self.rules.teams
     }
     pub fn players(&self) -> Vec<&LobbyPlayer> {
@@ -361,6 +361,38 @@ impl LocalLobby {
         self.defer(Echo::Teams);
     }
 
+    /// (the port's own) A picture's lobby of `n` teams: the count set as the leader's row sets it, then a bot of
+    /// `fighters` in turn on the smallest team, `bots` in all.
+    pub fn script_teams(&mut self, n: u8, bots: usize, fighters: &[String]) {
+        self.set_option(OptionKey::Teams, OptionValue::Count(n));
+        for i in 0..bots {
+            let Some(t) = self.rules.get_available_team_index() else { break };
+            let f = fighters.get(i % fighters.len().max(1)).map_or("", String::as_str);
+            self.add_bot(t, f, "", 4);
+        }
+    }
+
+    /// (the port's own) A picture of Winner Stays On's stop, which a local lobby (one human) never reaches: the
+    /// local player seated against `names`' first, the rest in the line, the stop at its start naming the pair.
+    pub fn script_rotation(&mut self, names: &[String]) {
+        let r = &mut self.rules;
+        let Some(me) = r.players().into_iter().find(|p| !p.is_bot).cloned() else { return };
+        let row =
+            |i: usize, n: &String| LobbyPlayer { account_id: format!("line{i}"), username: n.clone(), ..me.clone() };
+        let (Some(first), rest) = (names.first(), names.get(1..).unwrap_or_default()) else { return };
+        r.team_style = LobbyStyle::Versus;
+        r.options.teams = 2;
+        r.teams = vec![vec![me.clone()], vec![row(0, first)]];
+        r.spectators = rest.iter().enumerate().map(|(i, n)| row(i + 1, n)).collect();
+        r.options.rotation = true;
+        r.stop = Some(mvs_protocol::lobby_rules::RotationStop {
+            pair: vec![me.account_id.clone(), "line0".into()],
+            ms: mvs_protocol::lobby_rules::ROTATION_STOP_MS as u32,
+        });
+        self.defer(Echo::Teams);
+        self.defer(Echo::Options);
+    }
+
     /// JoinPlayers (WBP_CustomGame @27911): a spectator takes a player's place.
     pub fn join_players(&mut self, account_id: &str) {
         self.rules.join_players(account_id);
@@ -436,7 +468,7 @@ impl LocalLobby {
                     difficulty: p.bot.then_some(mvs_sim::math::narrow(f64::from(p.difficulty))),
                     character: p.character.clone(),
                     team: p
-                        .wire_team(slot, *team_style, players.len())
+                        .wire_team(slot, *team_style, players.len(), *teams)
                         .map(|t| u8::try_from(t).expect("a lobby's team")),
                     ..MatchPlayer::default()
                 })

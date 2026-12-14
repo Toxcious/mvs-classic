@@ -3,21 +3,21 @@
 //! to all members as "lobby.state" { id, ev, data }: the whole lobby and the event it stands for.
 
 use mvs_protocol::lobby_rules::{
-    BOT_DIFFICULTY_EXPERT, BOT_DIFFICULTY_MIN, DodgeOptions, LobbyPlayer, LobbyRules, LobbyStyle, MatchShape,
-    MutatorSet, OptionKey, OptionValue, WheelOptions, bot_name,
+    BLOCKER_NOT_READY, BOT_DIFFICULTY_EXPERT, BOT_DIFFICULTY_MIN, DodgeOptions, LobbyPlayer, LobbyRules, LobbyStyle,
+    MatchShape, MutatorSet, OptionKey, OptionValue, RotationStop, WheelOptions, bot_name,
 };
 use mvs_protocol::messages::{HostWhy, LobbyErrorWhy, LobbyRefusedWhy, RefusedWhy, ServerMessage};
 use mvs_protocol::names::clean_name;
 use mvs_protocol::online::{PmKind, QueuePlayer, SEED_MAX, app_of, compat_note, compat_of};
 use mvs_protocol::queue_rules::pick_bots;
 use mvs_protocol::roster::CHARACTERS;
-use mvs_protocol::setup::{MatchPlayerWire, MatchRulesWire, MatchSetupWire, SpectatorWire, team_count};
+use mvs_protocol::setup::{MatchPlayerWire, MatchRulesWire, MatchSetupWire, SpectatorWire};
 use mvs_protocol::version::PROTOCOL;
 use mvs_protocol::weather::Weather;
 use serde_json::{Map, Value};
 
 use crate::HostEvent;
-use crate::core::{Core, INVITED_MAX, Lobby, PmId, PmPhase, RENAME_MS, asset_name, int, map_name, text};
+use crate::core::{Core, Due, INVITED_MAX, Lobby, PmId, PmPhase, RENAME_MS, asset_name, int, map_name, text};
 use crate::link::ConnKey;
 
 /// A setting's value as a member sends it: the key's value when the row takes it (optionValue).
@@ -37,6 +37,8 @@ fn option_value(key: Option<&Value>, value: Option<&Value>) -> Option<(OptionKey
             let o: DodgeOptions = serde_json::from_value(value?.clone()).ok()?;
             Some((key, OptionValue::Dodge(o)))
         }
+        // (a count the rules hold to `TEAM_COUNTS`)
+        OptionKey::Teams => u8::try_from(value?.as_u64()?).ok().map(|n| (key, OptionValue::Count(n))),
         _ => value?.as_bool().map(|b| (key, OptionValue::Bool(b))),
     }
 }
@@ -81,7 +83,7 @@ fn setup_wire(r: &LobbyRules, spectators: &[String]) -> (MatchSetupWire, Vec<Str
             bot: p.bot,
             difficulty: p.bot.then_some(p.difficulty),
             character: p.character.clone(),
-            team: p.wire_team(slot, s.team_style, s.players.len()),
+            team: p.wire_team(slot, s.team_style, s.players.len(), s.teams),
             perks: Some(Vec::new()),
             ..MatchPlayerWire::default()
         })
@@ -182,6 +184,19 @@ impl Core {
     /// (the port's own) The leader is ready while their lobby screen is up, whoever the leader is by now; the others
     /// are by their READY button alone (lobby.setReady). `only`: to that member alone.
     pub(crate) fn lobby_state(&mut self, ev: &str, who: Option<LobbyPlayer>, only: Option<ConnKey>) {
+        let ended = self.rotation_upkeep();
+        self.send_lobby_state(ev, who, only);
+        // (Winner Stays On ended by this change: every member's settings show it off)
+        if ended && (ev != "options" || only.is_some()) {
+            self.send_lobby_state("options", None, None);
+        }
+        // (the port's own) a change past Winner Stays On's stop (a seat filled again, a screen up): its next game
+        if self.lobby.as_ref().is_some_and(|l| l.rules.stop.is_some() && l.stop_timer.is_none()) {
+            self.rotation_try();
+        }
+    }
+
+    fn send_lobby_state(&mut self, ev: &str, who: Option<LobbyPlayer>, only: Option<ConnKey>) {
         let l = self.lobby_mut();
         let leader = l.rules.leader_id.clone();
         if l.up.contains(&leader) && !l.rules.ready.contains(&leader) {
@@ -238,10 +253,16 @@ impl Core {
         l.up.shift_remove(&id);
         l.rules.remove_player(&id);
         if l.members.is_empty() {
+            // (the port's own) Winner Stays On ends with its lobby: no stop left to run out
+            l.rules.end_rotation();
+            if let Some(t) = l.stop_timer.take() {
+                self.cancel(t);
+            }
             return;
         }
         // OnPlayerLeftCustomGameLobby (and OnNewLeader when the leader went: the members see the new leaderId)
         self.lobby_state("left", None, None);
+        self.rotation_try();
     }
 
     /// A joiner invited as a spectator lands in the spectators, anyone else on a team.
@@ -271,6 +292,8 @@ impl Core {
         }
         // (the port's own) a spectator whose screen is up while the lobby's match runs watches it
         self.watch_late(k);
+        // (the port's own) Winner Stays On's next game waits past its stop for the pair's lobby screens
+        self.rotation_try();
     }
 
     /// A leader's request on a lobby that is not in a match, its pre-match or (the port's own) its rematch vote.
@@ -413,6 +436,9 @@ impl Core {
                 match_id: None,
                 pm: None,
                 set: None,
+                start_maps: Vec::new(),
+                stop_timer: None,
+                stop_at: 0.0,
             });
             self.join_lobby(k);
         }
@@ -449,11 +475,7 @@ impl Core {
             return self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::NoLobby, name: None });
         }
         let r = &self.lobby_ref().rules;
-        let room = if self.spectator_invites.contains(&id) {
-            r.has_spectator_room()
-        } else {
-            r.get_available_player_slot_count() > 0
-        };
+        let room = if self.spectator_invites.contains(&id) { r.has_spectator_room() } else { r.has_room_for_joiner() };
         if !room {
             return self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::LobbyFull, name: None });
         }
@@ -587,7 +609,8 @@ impl Core {
         }
         let character = asset_name(m.get("character"));
         let skin = asset_name(m.get("skin"));
-        let team = usize::try_from(int(m.get("team"), 0, 1, 0)).expect("clamped");
+        let last = i64::try_from(self.lobby_ref().rules.team_count()).expect("a team count") - 1;
+        let team = usize::try_from(int(m.get("team"), 0, last, 0)).expect("clamped");
         let difficulty = bot_difficulty(m);
         self.lobby_change(k, "teams", |r| {
             if let (Some(c), Some(s)) = (character, skin) {
@@ -695,7 +718,8 @@ impl Core {
             return;
         }
         let id = c.id.clone();
-        let team = usize::try_from(int(m.get("team"), 0, 1, 0)).expect("clamped");
+        let last = i64::try_from(l.rules.team_count()).expect("a team count") - 1;
+        let team = usize::try_from(int(m.get("team"), 0, last, 0)).expect("clamped");
         self.own_change(k, "teams", |r| r.join_team(&id, team));
     }
 
@@ -750,6 +774,7 @@ impl Core {
     /// in nothing else watch the match, in the lobby's order (their watcher index); the others are left out of it.
     /// None picks in the pre-match or is waited for there.
     /// Unverified: the build's spectators are the backend's; who of them watches is the port's rule.
+    /// (the port's own) Refused in Winner Stays On's stop: the rotation starts its next game itself.
     pub(crate) fn on_lobby_start(&mut self, k: ConnKey, m: &Map<String, Value>) {
         // (the referee has no room for one more match: the relay's limit)
         if !self.leader_of(k) || !self.room() {
@@ -757,7 +782,10 @@ impl Core {
         }
         let l = self.lobby_ref();
         let r = &l.rules;
-        if !r.can_start_match() || l.members.keys().any(|id| !r.is_spectator(id) && !r.ready.contains(id)) {
+        if r.stop.is_some()
+            || !r.can_start_match()
+            || l.members.keys().any(|id| !r.is_spectator(id) && !r.ready.contains(id))
+        {
             return self.send(k, &ServerMessage::LobbyStartFailed);
         }
         // (a shape sent that does not read is as good as a different one)
@@ -773,17 +801,23 @@ impl Core {
             _ if r.is_big() => Vec::new(),
             _ => r.enabled_maps.clone(),
         };
-        if maps.is_empty() {
-            return self.send(k, &ServerMessage::LobbyStartFailed);
+        if maps.is_empty() || !self.lobby_go(maps) {
+            self.send(k, &ServerMessage::LobbyStartFailed);
         }
+    }
+
+    /// The lobby's match goes to its pre-match on `maps` (on_lobby_start's, from its watchers on); false: refused,
+    /// nothing changed (no human player, or one busy).
+    fn lobby_go(&mut self, maps: Vec<String>) -> bool {
         let watching = self.lobby_watching();
+        let r = &self.lobby_ref().rules;
         let (setup, usernames, ids) = setup_wire(r, &watching);
         // (the sim's team count: a player's team is its slot modulo it, where the set-up names none)
-        let teams = team_count(setup.team_style, ids.len());
+        let teams = setup.team_count();
         let rows: Vec<Option<LobbyPlayer>> = ids.iter().map(|id| r.find(id).cloned()).collect();
         // (a lobby whose humans are all spectators has no match to play)
         if rows.iter().all(|r| r.as_ref().is_none_or(|r| r.is_bot)) {
-            return self.send(k, &ServerMessage::LobbyStartFailed);
+            return false;
         }
         let mut taken: Vec<String> = Vec::new();
         let mut players: Vec<QueuePlayer> = Vec::new();
@@ -837,7 +871,7 @@ impl Core {
                 .is_some_and(|c| c.pm.is_some() || c.match_id.is_some() || c.watch_pm.is_some() || c.watching.is_some())
         });
         if busy {
-            return self.send(k, &ServerMessage::LobbyStartFailed);
+            return false;
         }
         let mut peers: Vec<ConnKey> = Vec::new();
         for (slot, id) in ids.iter().enumerate() {
@@ -861,6 +895,7 @@ impl Core {
             watching.iter().filter_map(|id| self.lobby_ref().members.get(id).copied()).collect();
         let pm = self.new_pre_match(PmKind::Lobby, None, true, team_style, Some(&maps), players, base, &peers, None);
         // (the port's own) the maps a rematch draws from: those the start held to the match's shape
+        self.lobby_mut().start_maps.clone_from(&maps);
         let p = self.pm_mut(pm);
         p.maps_played = vec![p.map.clone()];
         p.maps = maps;
@@ -873,6 +908,7 @@ impl Core {
             self.cm(p).pm = Some(pm);
         }
         self.begin_pre_match(pm);
+        true
     }
 
     /// The lobby's spectators who watch its next match: those whose lobby screen is up and who are in nothing else,
@@ -946,6 +982,142 @@ impl Core {
         l.up.retain(|id| !gone.contains(id));
         l.set = None;
         l.pm = Some(pm);
+    }
+
+    // ---------- (the port's own) Winner Stays On (lobby_rules `LobbyRules::rotate`) ----------
+    // A rotation's match runs as a set (its record waits for the result) with no vote. Its result rotates the seats
+    // (`rotation_over`): a leaver of the match is its loser (both, when both left); else the seated player whose team
+    // did not win; a draw, or a match with no agreed result, keeps both. Then the lobby's stop (`HostTimes::
+    // rotation_ms`, its `rules.stop` naming the next pair): the leader may end the rule, a member step out of the line
+    // or back in, and no start is the leader's. At its end the next game goes to its pre-match by itself, with no
+    // ready, on the maps of the rotation's last start, once both seated players' lobby screens are up (it waits past
+    // the stop for one still on its results). The rule ends (a plain lobby) when the rotation falls under three, or
+    // when the next game cannot start.
+    // Deviation: the port's own rule; the build's custom games have no rotation.
+
+    /// Between games: an empty seat takes the next of the line, the rule ends under three (and its stop); the stop's
+    /// pair and time left as they are now. True: the rule ended now.
+    fn rotation_upkeep(&mut self) -> bool {
+        let now = self.now;
+        let l = self.lobby_mut();
+        if l.match_id.is_none() && l.pm.is_none() && l.set.is_none() {
+            l.rules.fill_seats();
+        }
+        let ended = l.rules.keep_rotation();
+        if !l.rules.options.rotation {
+            l.rules.stop = None;
+            if let Some(t) = l.stop_timer.take() {
+                self.cancel(t);
+            }
+            return ended;
+        }
+        let seats = l.rules.seats();
+        let at = l.stop_at;
+        if let Some(stop) = l.rules.stop.as_mut() {
+            stop.pair = seats;
+            // (whole ms left, 0 past the end)
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let ms = (at - now).max(0.0).ceil() as u32;
+            stop.ms = ms;
+        }
+        ended
+    }
+
+    /// A rotation's game is over (its pre-match record, `team` the agreed winner, None: no result): the seats
+    /// rotate and the stop begins, or the rule ends.
+    pub(crate) fn rotation_over(&mut self, pm: PmId, team: Option<i32>) {
+        let p = self.pm(pm);
+        let id_of = |slot: &i32| usize::try_from(*slot).ok().and_then(|s| p.players.get(s)).filter(|x| !x.bot);
+        // (a leave while the match was played; not a game back on the lobby screen before the result settled, nor
+        // any leave of a match that went out of sync)
+        let quit: Vec<String> = p.quit.iter().filter_map(id_of).map(|x| x.id.clone()).collect();
+        let losers: Vec<String> = match team {
+            _ if p.desync => Vec::new(),
+            _ if !quit.is_empty() => quit,
+            Some(t) if t >= 0 => {
+                p.players.iter().filter(|x| !x.bot && i64::from(x.team) != i64::from(t)).map(|x| x.id.clone()).collect()
+            }
+            _ => Vec::new(),
+        };
+        let line = format!("rotation over: {}", if losers.is_empty() { "a draw".into() } else { losers.join(" / ") });
+        self.log(&line);
+        self.drop_pre_match(pm);
+        let (ms, now) = (self.times.rotation_ms, self.now);
+        let l = self.lobby_mut();
+        l.rules.rotate(&losers);
+        l.rules.fill_seats();
+        if l.rules.options.rotation && l.rules.rotation_holds() {
+            l.rules.stop = Some(RotationStop::default());
+            l.stop_at = now + ms;
+            let t = self.later(ms, Due::RotationStop, false);
+            self.lobby_mut().stop_timer = Some(t);
+        }
+        self.lobby_state("rotation", None, None);
+    }
+
+    /// The stop's time is over: the next game, or (a seated player's lobby screen not up yet) the wait for it.
+    pub(crate) fn rotation_stop_over(&mut self) {
+        let Some(l) = self.lobby.as_mut() else { return };
+        l.stop_timer = None;
+        if !self.rotation_try() && self.lobby.as_ref().is_some_and(|l| l.rules.stop.is_some()) {
+            self.lobby_state("rotation", None, None);
+        }
+    }
+
+    /// The stop is over and both seats' players are on the lobby screen and in nothing else: their game goes to its
+    /// pre-match (none can: the rule ends). True: it went, or the rule ended.
+    pub(crate) fn rotation_try(&mut self) -> bool {
+        let Some(l) = self.lobby.as_ref() else { return false };
+        if l.rules.stop.is_none() || l.stop_timer.is_some() {
+            return false;
+        }
+        if self.rotation_upkeep() {
+            self.send_lobby_state("options", None, None);
+            return true;
+        }
+        let l = self.lobby_ref();
+        let seats = l.rules.seats();
+        let free = |id: &String| {
+            l.up.contains(id)
+                && l.members.get(id).and_then(|p| self.clients.get(p)).is_some_and(|c| {
+                    c.pm.is_none() && c.match_id.is_none() && c.watch_pm.is_none() && c.watching.is_none()
+                })
+        };
+        if seats.len() < 2 || !seats.iter().all(free) {
+            return false;
+        }
+        let r = &l.rules;
+        let maps: Vec<String> = l.start_maps.iter().filter(|m| r.enabled_maps.contains(m)).cloned().collect();
+        let blocked = r.get_start_match_blockers().iter().any(|b| *b != BLOCKER_NOT_READY);
+        self.lobby_mut().rules.stop = None;
+        // (the port's own) a start that cannot go (a blocker, no map, no room for a match on this core's referee, a
+        // refused pre-match) ends the rule: no stop again and again on a lobby that cannot play
+        if blocked || maps.is_empty() || !self.room() || !self.lobby_go(maps) {
+            self.lobby_mut().rules.end_rotation();
+            self.lobby_state("options", None, None);
+        } else {
+            // (the stop is over for every member)
+            self.lobby_state("rotation", None, None);
+        }
+        true
+    }
+
+    /// (the port's own) lobby.sitOut { on }: a member of a Winner Stays On lobby steps out of its line (it only
+    /// watches) or back in; a seated player only between games (it goes to the line's back). The next game's pair
+    /// follows.
+    pub(crate) fn on_lobby_sit_out(&mut self, k: ConnKey, m: &Map<String, Value>) {
+        let c = self.c(k);
+        let Some(l) = self.lobby.as_ref().filter(|_| c.in_lobby) else { return };
+        let Some(on) = m.get("on").and_then(Value::as_bool) else { return };
+        let busy = l.match_id.is_some() || l.pm.is_some() || l.set.is_some();
+        if !l.rules.options.rotation || (busy && l.rules.find_player(&c.id).is_some()) {
+            return;
+        }
+        let id = c.id.clone();
+        self.own_change(k, "teams", |r| {
+            r.sit_out(&id, on);
+        });
+        self.rotation_try();
     }
 
     /// A seed or a pick: a queue match's from its generator, else the host's own (drawSeed).

@@ -55,6 +55,23 @@ pub const STOCK_MODE: &str = "Stock Mode";
 pub const KO_CAM: &str = "KO Cam";
 pub const PLAY_OF_THE_MATCH: &str = "Play of the Match";
 pub const PARRY: &str = "Parry";
+/// The Experimental page's Match rows of more teams, Winner Stays On and Friendly Fire.
+pub const TEAMS: &str = "Teams";
+pub const WINNER_STAYS_ON: &str = "Winner Stays On";
+pub const FRIENDLY_FIRE: &str = "Friendly Fire";
+/// Winner Stays On on the lobby screen: the button that steps out of the line or back in, the next pair, and the
+/// stop's count on the Start button.
+pub const SIT_OUT: &str = "SIT OUT";
+pub const JOIN_LINE: &str = "JOIN THE LINE";
+pub fn next_pair(a: &str, b: &str) -> String {
+    format!("Next: {a} vs {b}")
+}
+pub fn next_game_in(seconds: u32) -> String {
+    format!("Next Game in {seconds}")
+}
+pub const NEXT_GAME: &str = "Next Game";
+/// Why Winner Stays On did not turn on.
+pub const ROTATION_NEEDS: &str = "Needs a 1 vs 1 of two players with at least one spectator waiting.";
 /// The dodge meter's rows (custom_settings `dodge_rows`): the switch and its choices.
 pub const DODGE_METER: &str = "Dodge Meter";
 pub const DODGE_BETA: &str = "Beta";

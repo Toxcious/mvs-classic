@@ -89,6 +89,7 @@ fn player(id: &str, name: &str, bot: bool, character: &str, difficulty: i32) -> 
         skin: String::new(),
         difficulty,
         icon: String::new(),
+        sits_out: false,
     }
 }
 

@@ -16,7 +16,7 @@ use std::any::Any;
 
 use mvs_protocol::lobby_rules::{
     BETA_DODGES, DODGE_COUNT_CHOICES, DODGE_RECHARGE_CHOICES, DodgeOptions, LobbyOptions, MutatorSet, OptionKey,
-    OptionValue, WHEEL_SECONDS_CHOICES, WHEEL_WARN_CHOICES, WheelOptions,
+    OptionValue, TEAM_COUNTS, WHEEL_SECONDS_CHOICES, WHEEL_WARN_CHOICES, WheelOptions,
 };
 use serde_json::{Value, json};
 
@@ -365,14 +365,28 @@ fn on_off_row(key: OptionKey, label: &str) -> Row {
     Row { key, label: own(label), values: on_off(), multi: false, when: None }
 }
 
+/// (the port's own) A Versus lobby's team count, 2 to 4 (`TEAM_COUNTS`).
+fn teams_row() -> Row {
+    Row {
+        key: OptionKey::Teams,
+        label: own(text::TEAMS),
+        values: TEAM_COUNTS.iter().map(|&n| (Pick::Value(OptionValue::Count(n)), own(n.to_string()))).collect(),
+        multi: false,
+        when: None,
+    }
+}
+
 /// The experimental rules, the port's own (not in the beta), under the headers of their groups; the art is the
 /// arcade's hard card background.
 pub fn experimental_page() -> SettingsPage {
     let mut rows = vec![
+        teams_row(),
+        on_off_row(OptionKey::Rotation, text::WINNER_STAYS_ON),
         on_off_row(OptionKey::Stocks, text::STOCK_MODE),
         // (the match's last KO played again, and its highlight)
         on_off_row(OptionKey::KoCam, text::KO_CAM),
         on_off_row(OptionKey::PlayOfMatch, text::PLAY_OF_THE_MATCH),
+        on_off_row(OptionKey::FriendlyFire, text::FRIENDLY_FIRE),
     ];
     let defense = rows.len();
     rows.push(on_off_row(OptionKey::Parry, text::PARRY));
@@ -433,6 +447,8 @@ fn ticked_ids(set: MutatorSet) -> Vec<String> {
 #[derive(Clone, Copy, Debug)]
 pub struct LobbyView {
     pub leader: bool,
+    /// (the port's own) An online lobby: Winner Stays On's row is offered (a local lobby has one human).
+    pub online: bool,
     /// The mode art's ETeamStyle (0 1v1, 1 Teams, 2 Free For All).
     pub team_style: u8,
     pub options: LobbyOptions,
@@ -483,6 +499,7 @@ fn option_text(v: OptionValue) -> String {
     match v {
         OptionValue::Bool(b) => b.to_string(),
         OptionValue::Set(m) => m.0.to_string(),
+        OptionValue::Count(n) => n.to_string(),
         // (a wheel or dodge row's entries are `Pick::Wheel` / `Pick::Dodge`, each with its own id)
         OptionValue::Wheel(_) | OptionValue::Dodge(_) => String::new(),
     }
@@ -664,7 +681,7 @@ impl CustomGameSettings {
         }
         let Some(v) = self.view else { return };
         for m in &self.menus {
-            let shown = m.when.is_none_or(|f| f(&v.options));
+            let shown = m.when.is_none_or(|f| f(&v.options)) && (m.key != OptionKey::Rotation || v.online);
             wd(cx, m.menu).vis = if shown { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
             let value = v.options.get(m.key);
             let main = cx.view.tree().find_in(m.menu, "mainInteractor");
@@ -866,13 +883,16 @@ mod tests {
     #[test]
     fn the_experimental_page_lists_every_mutator() {
         let p = experimental_page();
-        assert_eq!(p.rows[9].values.len(), mvs_protocol::lobby_rules::MUTATOR_CHOICES);
+        assert_eq!(p.rows[12].values.len(), mvs_protocol::lobby_rules::MUTATOR_CHOICES);
         assert_eq!(
-            p.rows.iter().map(|r| r.key).take(10).collect::<Vec<_>>(),
+            p.rows.iter().map(|r| r.key).take(13).collect::<Vec<_>>(),
             [
+                OptionKey::Teams,
+                OptionKey::Rotation,
                 OptionKey::Stocks,
                 OptionKey::KoCam,
                 OptionKey::PlayOfMatch,
+                OptionKey::FriendlyFire,
                 OptionKey::Parry,
                 OptionKey::Dodge,
                 OptionKey::Dodge,
@@ -882,19 +902,21 @@ mod tests {
                 OptionKey::Mutators
             ]
         );
-        assert_eq!(p.rows.len(), 10 + 6, "the Chaos Wheel's rows on the page");
+        assert_eq!(p.rows.len(), 13 + 6, "the Chaos Wheel's rows on the page");
         assert_eq!(
             p.headers,
-            [(0, text::SECTION_MATCH), (3, text::SECTION_DEFENSE), (9, text::MUTATOR), (10, text::CHAOS_WHEEL)]
+            [(0, text::SECTION_MATCH), (6, text::SECTION_DEFENSE), (12, text::MUTATOR), (13, text::CHAOS_WHEEL)]
         );
+        let counts: Vec<Pick> = p.rows[0].values.iter().map(|v| v.0).collect();
+        assert_eq!(counts, [2, 3, 4].map(|n| Pick::Value(OptionValue::Count(n))));
         // the wheel's and the dodge meter's own rows only while their switch is on
         let mut o = LobbyOptions::default();
-        assert!(p.rows[4].when.is_none() && p.rows[10].when.is_none());
+        assert!(p.rows[7].when.is_none() && p.rows[13].when.is_none());
         let shown = |o: &LobbyOptions, r: &Row| r.when.is_some_and(|f| f(o));
-        assert!(p.rows[5..9].iter().chain(&p.rows[11..]).all(|r| r.when.is_some() && !shown(&o, r)));
+        assert!(p.rows[8..12].iter().chain(&p.rows[14..]).all(|r| r.when.is_some() && !shown(&o, r)));
         o.wheel.on = true;
         o.dodge.on = true;
-        assert!(p.rows[5..9].iter().chain(&p.rows[11..]).all(|r| shown(&o, r)));
+        assert!(p.rows[8..12].iter().chain(&p.rows[14..]).all(|r| shown(&o, r)));
         // (the KO cam on and the play of the match off by default, and a value round-trips through the options)
         let mut o = mvs_protocol::lobby_rules::LobbyOptions::default();
         assert_eq!(o.get(OptionKey::KoCam), OptionValue::Bool(true));

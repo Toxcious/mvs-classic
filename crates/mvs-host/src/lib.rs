@@ -20,6 +20,7 @@ pub use crate::core::Core;
 pub use crate::link::{ConnKey, Connection, MatchReferee, RefereeHuman, RefereeStart, STEADY_CATCH_UP};
 pub use crate::rand::{HostRand, SystemRand};
 
+use mvs_protocol::lobby_rules::ROTATION_STOP_MS;
 use mvs_protocol::match_wire::MAX_MATCH_TICKS;
 pub use mvs_protocol::messages::HostWhy;
 use mvs_protocol::queue_rules::{PM_PERKS_MS, PM_PICK_MS, PREMATCH_MS, REMATCH_MS, RESULT_MS, VOTE_MS};
@@ -50,6 +51,8 @@ pub struct HostTimes {
     pub result_ms: f64,
     pub vote_ms: f64,
     pub rematch_ms: f64,
+    /// (the port's own) Winner Stays On's lobby stop between two games (`ROTATION_STOP_MS`).
+    pub rotation_ms: f64,
 }
 
 pub const HOST_TIMES: HostTimes = HostTimes {
@@ -61,6 +64,7 @@ pub const HOST_TIMES: HostTimes = HostTimes {
     result_ms: RESULT_MS,
     vote_ms: VOTE_MS,
     rematch_ms: REMATCH_MS,
+    rotation_ms: ROTATION_STOP_MS,
 };
 
 impl Default for HostTimes {

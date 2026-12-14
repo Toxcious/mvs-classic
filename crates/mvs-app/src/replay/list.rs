@@ -112,7 +112,7 @@ fn unread_row(path: &Path, date: String) -> ReplayRow {
 /// (`mvs_sim::setup::player_team`).
 fn teams_of(h: &Header) -> Vec<u32> {
     let players = &h.setup.players;
-    let count = mvs_protocol::setup::team_count(h.setup.team_style, players.len()).max(1);
+    let count = h.setup.team_count().max(1);
     players.iter().enumerate().map(|(i, p)| p.team.unwrap_or(u32::try_from(i).unwrap_or(0) % count)).collect()
 }
 

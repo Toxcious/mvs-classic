@@ -97,6 +97,7 @@ fn me() -> LobbyPlayer {
         skin: String::new(),
         difficulty: 0,
         icon: String::new(),
+        sits_out: false,
     }
 }
 

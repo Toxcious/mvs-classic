@@ -102,6 +102,7 @@ impl Core {
             (None, None) => u32::try_from(self.rand.int(1, u64::from(SEED_MAX) + 1)).expect("below SEED_MAX + 1"),
         };
         let n = players.len();
+        let teams = usize::try_from(setup.team_count()).expect("a team count");
         let pm = PreMatch {
             id,
             kind,
@@ -129,18 +130,15 @@ impl Core {
             result_due: false,
             game: 1,
             // (a lobby's by its team style: a Free For All's teams are its players)
-            wins: vec![
-                0;
-                mode.map_or_else(
-                    || usize::try_from(mvs_protocol::setup::team_count(team_style, n)).expect("a team count"),
-                    queue_teams
-                )
-            ],
+            wins: vec![0; mode.map_or_else(|| teams, queue_teams)],
             results: Default::default(),
             early: Default::default(),
             votes: Vec::new(),
             gone: IndexSet::new(),
             path: None,
+            rotation: false,
+            quit: IndexSet::new(),
+            desync: false,
         };
         let key = self.new_pm_id();
         self.pms.insert(key, pm);
@@ -160,7 +158,7 @@ impl Core {
     }
 
     /// The record is over: no timer, no player and no lobby holds it.
-    fn drop_pre_match(&mut self, pm: PmId) {
+    pub(crate) fn drop_pre_match(&mut self, pm: PmId) {
         self.pm_mut(pm).alive = false;
         self.clear_timers(pm);
         for k in self.pm(pm).humans.clone() {
@@ -271,12 +269,19 @@ impl Core {
             return;
         }
         let slot = self.c(k).slot;
+        // (still in the record's match: a leave while it is played)
+        let in_play = self.c(k).match_id.and_then(|m| self.matches.get(&m)).is_some_and(|m| m.pm == Some(pm));
         match self.pm(pm).phase {
             PmPhase::Match => {
                 let p = self.pm_mut(pm);
                 p.gone.insert(slot);
+                if in_play && !p.results.contains_key(&slot) {
+                    p.quit.insert(slot);
+                }
                 p.early.shift_remove(&slot);
-                if p.humans.is_empty() {
+                if p.humans.is_empty() && p.rotation {
+                    self.rotation_over(pm, None);
+                } else if p.humans.is_empty() {
                     self.drop_pre_match(pm);
                 } else {
                     self.settle_result(pm, false);
@@ -581,8 +586,13 @@ impl Core {
         let watchers = p.watchers.clone();
         // (the port's own) a lobby match whose every human's game takes the rematch vote (its hello's `rematch`) is a
         // set's game as a queue's: match.start's `vote`, its end waits for its result and holds the vote
-        let vote = p.kind == PmKind::Lobby && peers.iter().all(|&k| self.c(k).rematch);
-        let set = (p.kind == PmKind::Queue || vote).then_some(pm);
+        // (the port's own) a lobby match of Winner Stays On waits for its result too, with no vote (lobby.rs
+        // rotation_over)
+        let rotation = p.kind == PmKind::Lobby && self.lobby.as_ref().is_some_and(|l| l.rules.options.rotation);
+        let vote = p.kind == PmKind::Lobby && !rotation && peers.iter().all(|&k| self.c(k).rematch);
+        let set = (p.kind == PmKind::Queue || vote || rotation).then_some(pm);
+        self.pm_mut(pm).rotation = rotation;
+        let p = self.pm(pm);
         let usernames: Vec<String> = p.players.iter().map(|x| x.name.clone()).collect();
         let (lobby, map, id) = (p.lobby, p.map.clone(), p.id.clone());
         let map_pick = (p.kind == PmKind::Queue).then_some(p.map_pick);
@@ -640,7 +650,7 @@ impl Core {
             p.early.clear();
             p.gone.clear();
             p.result_due = false;
-            if vote {
+            if vote || rotation {
                 for k in std::mem::take(&mut self.pm_mut(pm).watchers).into_iter().flatten() {
                     if let Some(c) = self.clients.get_mut(&k)
                         && c.watch_pm == Some(pm)
@@ -710,7 +720,7 @@ impl Core {
         self.rand.bytes(&mut id);
         let rules = ReportRules {
             slot_teams: players.iter().map(|x| x.team).collect(),
-            teams: mvs_protocol::setup::team_count(team_style, players.len()),
+            teams: setup.team_count(),
             knockouts_to_win: match &setup.rules {
                 Some(r) if r.stocks == Some(true) => 0,
                 Some(r) => r.knockouts_to_win,
@@ -850,6 +860,9 @@ impl Core {
             return;
         }
         if self.pm(pm).humans.is_empty() {
+            if self.pm(pm).rotation {
+                return self.rotation_over(pm, None);
+            }
             return self.drop_pre_match(pm);
         }
         self.wait_result(pm);
@@ -905,6 +918,10 @@ impl Core {
             {
                 m.pm = None;
             }
+        }
+        // (the port's own) Winner Stays On: the seats rotate, no vote
+        if self.pm(pm).rotation {
+            return self.rotation_over(pm, Some(team));
         }
         let p = self.pm(pm);
         // (a queue's set is decided by its mode; a lobby's never)
@@ -967,6 +984,11 @@ impl Core {
         let Some(p) = self.pms.get(&pm) else { return };
         if !p.alive || (p.phase != PmPhase::Match && p.phase != PmPhase::Vote) {
             return;
+        }
+        // (the port's own) a Winner Stays On match with no agreed result: a draw
+        if p.rotation {
+            self.clear_timers(pm);
+            return self.rotation_over(pm, None);
         }
         self.clear_timers(pm);
         let p = self.pm(pm);

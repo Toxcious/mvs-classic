@@ -262,6 +262,7 @@ fn seat_player(cx: &Cx<'_>, prefs: &LocalPlaySettings, i: usize) -> LobbyPlayer 
         skin,
         difficulty: i32::from(s.bot_difficulty),
         icon: String::new(),
+        sits_out: false,
     }
 }
 

@@ -22,7 +22,8 @@ use crate::weather::Weather;
 /// The lobby's style, its Game Mode drop: on the wire its number (`teamStyle`, `lobby.setTeamStyle`, a listing's
 /// `style`). The match it starts has the ETeamStyle `match_setup` derives from its teams.
 /// Deviation: the build's lobby offers ETeamStyle's 1 vs 1, Teams (2 vs 2) and Free For All; the port's offers
-/// Versus (two teams of up to 4, any split with a player on each side) and Free For All (4 to 8 players).
+/// Versus (two to four teams of up to 4, any split of up to 8 with a player on each team) and Free For All (4 to 8
+/// players).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
 pub enum LobbyStyle {
@@ -63,6 +64,14 @@ pub const MAX_LOBBY_PLAYERS: usize = crate::match_wire::MAX_SLOTS;
 pub const FFA_MIN_PLAYERS: usize = 3;
 /// The most players of a match the build has (a lobby of more is a big match: only the maps that hold it).
 pub const BUILD_MAX_PLAYERS: usize = 4;
+/// (the port's own) The team counts a Versus lobby offers (its Teams row): the build's two, or three or four.
+pub const TEAM_COUNTS: [u8; 3] = [2, 3, 4];
+/// The most teams of a Versus lobby.
+pub const MAX_TEAMS: usize = 4;
+/// (the port's own) The fewest members in a Winner Stays On rotation (its two seats and the line): fewer ends it.
+pub const ROTATION_MIN: usize = 3;
+/// (the port's own) The lobby's stop between two games of a Winner Stays On rotation, ms: it names the next pair.
+pub const ROTATION_STOP_MS: f64 = 10_000.0;
 
 impl TryFrom<u8> for LobbyStyle {
     type Error = String;
@@ -105,6 +114,10 @@ pub struct LobbyPlayer {
     /// Every empty icon is left out, which a reader (`icon ?? ''`) takes the same.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub icon: String,
+    /// (the port's own) A spectator of a Winner Stays On rotation who stepped out of its line: it only watches, and
+    /// the line skips it (absent: in the line).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sits_out: bool,
 }
 
 /// The lobby's own settings beyond the build's (LOBBY_OPTIONS), by key.
@@ -129,10 +142,17 @@ pub enum OptionKey {
     Parry,
     /// (the port's own) The dodge meter's rules (`DodgeOptions`, `MatchSetupWire::dodge`).
     Dodge,
+    /// (the port's own) A Versus lobby's team count, one of `TEAM_COUNTS` (`OptionValue::Count`).
+    Teams,
+    /// (the port's own) Winner Stays On: a 1 vs 1 of two humans whose loser goes to the back of a line of the
+    /// lobby's spectators (`LobbyRules::rotate`).
+    Rotation,
+    /// (the port's own) An experimental rule: a fighter's attacks hit its teammates (`MatchSetupWire::friendly_fire`).
+    FriendlyFire,
 }
 
 impl OptionKey {
-    pub const ALL: [OptionKey; 9] = [
+    pub const ALL: [OptionKey; 12] = [
         OptionKey::Public,
         OptionKey::Stocks,
         OptionKey::InvitedOnly,
@@ -142,6 +162,9 @@ impl OptionKey {
         OptionKey::PlayOfMatch,
         OptionKey::Parry,
         OptionKey::Dodge,
+        OptionKey::Teams,
+        OptionKey::Rotation,
+        OptionKey::FriendlyFire,
     ];
 
     /// The key's name in a `lobbySetOption` message: the one place it is spelled, for the client that sends it
@@ -157,6 +180,9 @@ impl OptionKey {
             OptionKey::PlayOfMatch => "playOfMatch",
             OptionKey::Parry => "parry",
             OptionKey::Dodge => "dodge",
+            OptionKey::Teams => "teams",
+            OptionKey::Rotation => "rotation",
+            OptionKey::FriendlyFire => "friendlyFire",
         }
     }
 
@@ -187,6 +213,9 @@ mod option_key_tests {
                 OptionKey::PlayOfMatch => 6,
                 OptionKey::Parry => 7,
                 OptionKey::Dodge => 8,
+                OptionKey::Teams => 9,
+                OptionKey::Rotation => 10,
+                OptionKey::FriendlyFire => 11,
             };
             assert_eq!(place, i, "ALL lists the keys in the enum's order");
         }
@@ -194,13 +223,15 @@ mod option_key_tests {
     }
 }
 
-/// One setting's value: a bool row's true or false, a set row's set, the Chaos Wheel's choices.
+/// One setting's value: a bool row's true or false, a set row's set, the Chaos Wheel's choices, a count (the
+/// team count).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptionValue {
     Bool(bool),
     Set(MutatorSet),
     Wheel(WheelOptions),
     Dodge(DodgeOptions),
+    Count(u8),
 }
 
 /// The Chaos Wheel's window lengths the lobby offers, seconds.
@@ -397,6 +428,24 @@ pub struct LobbyOptions {
     pub parry: bool,
     #[serde(default, skip_serializing_if = "DodgeOptions::is_default")]
     pub dodge: DodgeOptions,
+    /// (the port's own) A Versus lobby's team count, one of `TEAM_COUNTS` (left off the wire at 2). The lobby has as
+    /// many team lists (`LobbyRules::teams`), whatever its style.
+    #[serde(default = "two_teams", skip_serializing_if = "is_two_teams")]
+    pub teams: u8,
+    /// (the port's own) Winner Stays On (`LobbyRules::rotate`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rotation: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub friendly_fire: bool,
+}
+
+fn two_teams() -> u8 {
+    2
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // (serde's skip_serializing_if takes a reference)
+fn is_two_teams(n: &u8) -> bool {
+    *n == 2
 }
 
 impl Default for LobbyOptions {
@@ -411,6 +460,9 @@ impl Default for LobbyOptions {
             play_of_match: false,
             parry: false,
             dodge: DodgeOptions::default(),
+            teams: 2,
+            rotation: false,
+            friendly_fire: false,
         }
     }
 }
@@ -440,11 +492,15 @@ impl LobbyOptions {
             OptionKey::PlayOfMatch => OptionValue::Bool(self.play_of_match),
             OptionKey::Parry => OptionValue::Bool(self.parry),
             OptionKey::Dodge => OptionValue::Dodge(self.dodge),
+            OptionKey::Teams => OptionValue::Count(self.teams),
+            OptionKey::Rotation => OptionValue::Bool(self.rotation),
+            OptionKey::FriendlyFire => OptionValue::Bool(self.friendly_fire),
         }
     }
 
     /// `set` as the lobby takes a member's request (optionValue): a bool row takes a bool, the mutators a set of
-    /// listed ones, the wheel valid choices (`WheelOptions::valid`); anything else is refused (false).
+    /// listed ones, the wheel valid choices (`WheelOptions::valid`), the team count one of `TEAM_COUNTS`; anything
+    /// else is refused (false). The value alone: what the lobby's players allow is `LobbyRules::set_option`'s.
     pub fn set(&mut self, key: OptionKey, value: OptionValue) -> bool {
         match (key, value) {
             (OptionKey::Public, OptionValue::Bool(b)) => self.public = b,
@@ -453,6 +509,9 @@ impl LobbyOptions {
             (OptionKey::KoCam, OptionValue::Bool(b)) => self.ko_cam = b,
             (OptionKey::PlayOfMatch, OptionValue::Bool(b)) => self.play_of_match = b,
             (OptionKey::Parry, OptionValue::Bool(b)) => self.parry = b,
+            (OptionKey::Rotation, OptionValue::Bool(b)) => self.rotation = b,
+            (OptionKey::FriendlyFire, OptionValue::Bool(b)) => self.friendly_fire = b,
+            (OptionKey::Teams, OptionValue::Count(n)) if TEAM_COUNTS.contains(&n) => self.teams = n,
             (OptionKey::Mutators, OptionValue::Set(m)) if MutatorSet::of(m.0).is_some() => self.mutators = m,
             (OptionKey::Wheel, OptionValue::Wheel(o)) if o.valid() => self.wheel = o,
             (OptionKey::Dodge, OptionValue::Dodge(o)) if o.valid() => self.dodge = o,
@@ -556,6 +615,7 @@ fn human_row(account_id: &str, username: &str, icon: &str) -> LobbyPlayer {
         skin: String::new(),
         difficulty: 0,
         icon: icon.to_string(),
+        sits_out: false,
     }
 }
 
@@ -567,14 +627,18 @@ pub struct SetupPlayer {
     /// EBotDifficulty - 2 (level 0..3, 4 Expert) of a bot; 0 of a human.
     pub difficulty: i32,
     pub character: Option<String>,
-    /// The match's team: the lobby's column in Versus (the larger column's 0), the player index in Free For All.
+    /// The match's team: the lobby's column in Versus (of two, the larger column's 0), the player index in Free For
+    /// All.
     pub team: u32,
 }
 
 impl SetupPlayer {
     /// The team the wire names: None where it is the slot's own (slot % the match's team count, which a lobby of the
-    /// build's sizes always gives), so those set-ups stay as they were.
-    pub fn wire_team(&self, slot: usize, team_style: u8, players: usize) -> Option<u32> {
+    /// build's sizes always gives), so those set-ups stay as they were; always named in a match of `teams` (3 or 4).
+    pub fn wire_team(&self, slot: usize, team_style: u8, players: usize, teams: Option<u32>) -> Option<u32> {
+        if teams.is_some() {
+            return Some(self.team);
+        }
         let own = u32::try_from(slot).unwrap_or(u32::MAX) % crate::setup::team_count(team_style, players);
         (self.team != own).then_some(self.team)
     }
@@ -648,9 +712,10 @@ pub struct LobbyRules {
     /// (the port's own) The leader's name of the game, shown as the lobby's title and in the custom games list;
     /// '' (none): the lobby shows what it does without one. Set through `set_name`.
     pub name: String,
-    pub teams: [Vec<LobbyPlayer>; 2],
+    /// The team lists, `options.teams` of them (2 to `MAX_TEAMS`). Free For All plays them as one.
+    pub teams: Vec<Vec<LobbyPlayer>>,
     /// The lobby's spectators (the build's TeamIndex 4; the port's `SPECTATOR_TEAM`), humans only, at most
-    /// [`MAX_SPECTATORS`].
+    /// [`MAX_SPECTATORS`]. (the port's own) With Winner Stays On, the rotation's line, in its order.
     pub spectators: Vec<LobbyPlayer>,
     /// The ready humans (CachedReadyPlayers).
     /// Deviation: the port's own READY button; the build's lobby (WBP_CustomGame) has no ready button and no call
@@ -658,7 +723,21 @@ pub struct LobbyRules {
     /// local lobby's one human is its leader); anyone else by `set_ready`. A match start empties it.
     pub ready: Vec<String>,
     pub options: LobbyOptions,
+    /// (the port's own) Winner Stays On's stop between two games (the host core's; None in any other lobby).
+    pub stop: Option<RotationStop>,
     bots: u32,
+}
+
+/// (the port's own) A Winner Stays On rotation's stop between two games (`LobbyRules::stop`): the next pair, and
+/// what is left of the stop.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RotationStop {
+    /// The next pair's account ids, the seats' in team order (one while a seat waits for the line).
+    pub pair: Vec<String>,
+    /// Ms left of the stop as the lobby's state went out; 0: over, the next game waits for the pair's lobby
+    /// screens.
+    pub ms: u32,
 }
 
 impl Default for LobbyRules {
@@ -672,10 +751,11 @@ impl Default for LobbyRules {
             map_weathers: vec![Weather::DEFAULT],
             leader_id: String::new(),
             name: String::new(),
-            teams: [Vec::new(), Vec::new()],
+            teams: vec![Vec::new(), Vec::new()],
             spectators: Vec::new(),
             ready: Vec::new(),
             options: LobbyOptions::default(),
+            stop: None,
             bots: 0,
         }
     }
@@ -704,6 +784,9 @@ pub struct LobbyData {
     pub spectators: Vec<LobbyPlayer>,
     pub ready: Vec<String>,
     pub options: LobbyOptions,
+    /// (the port's own) Winner Stays On's stop (none: absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<RotationStop>,
 }
 
 fn all_default(w: &[Weather]) -> bool {
@@ -726,10 +809,11 @@ impl LobbyRules {
             map_weathers: self.map_weathers.clone(),
             leader_id: self.leader_id.clone(),
             name: self.name.clone(),
-            teams: self.teams.to_vec(),
+            teams: self.teams.clone(),
             spectators: self.spectators.clone(),
             ready: self.ready.clone(),
             options: self.options,
+            stop: self.stop.clone(),
         }
     }
 
@@ -744,11 +828,12 @@ impl LobbyRules {
         self.map_weathers.resize(self.enabled_maps.len(), Weather::DEFAULT);
         self.leader_id = d.leader_id.clone();
         self.name = d.name.clone();
-        let mut teams = d.teams.iter().cloned();
-        self.teams = [teams.next().unwrap_or_default(), teams.next().unwrap_or_default()];
+        self.teams.clone_from(&d.teams);
+        self.teams.resize(usize::from(d.options.teams).clamp(2, MAX_TEAMS), Vec::new());
         self.spectators = d.spectators.clone();
         self.ready = d.ready.clone();
         self.options = d.options;
+        self.stop.clone_from(&d.stop);
     }
 
     /// (the port's own) The game's name as asked: cleaned as a name is ([`clean_lobby_name`]); '' clears it. A name
@@ -760,13 +845,29 @@ impl LobbyRules {
         }
     }
 
-    /// Both teams' players in order.
+    /// Every team's players in order.
     pub fn players(&self) -> Vec<&LobbyPlayer> {
-        self.teams[0].iter().chain(self.teams[1].iter()).collect()
+        self.teams.iter().flatten().collect()
     }
 
     pub fn player_count(&self) -> usize {
-        self.teams[0].len() + self.teams[1].len()
+        self.teams.iter().map(Vec::len).sum()
+    }
+
+    /// The lobby's team lists (`options.teams`).
+    pub fn team_count(&self) -> usize {
+        self.teams.len()
+    }
+
+    /// The smallest team (the first of a tie).
+    fn smallest_team(&self, room: impl Fn(usize, &[LobbyPlayer]) -> bool) -> Option<usize> {
+        let mut best: Option<usize> = None;
+        for (t, team) in self.teams.iter().enumerate() {
+            if room(t, team) && best.is_none_or(|b| team.len() < self.teams[b].len()) {
+                best = Some(t);
+            }
+        }
+        best
     }
 
     /// A member's row: a player's or a spectator's.
@@ -797,24 +898,46 @@ impl LobbyRules {
         self.team_style.cap()
     }
 
+    /// The places left: 8 in all (Versus: at most 4 a team, which three or four teams never reach first).
     pub fn get_available_player_slot_count(&self) -> usize {
         let total = match self.team_style {
-            LobbyStyle::Versus => self.cap() * 2,
+            LobbyStyle::Versus => (self.cap() * self.team_count()).min(MAX_LOBBY_PLAYERS),
             LobbyStyle::FreeForAll => self.cap(),
         };
         total.saturating_sub(self.player_count())
     }
 
-    /// GetAvailableTeamIndex: the smaller team; None when the lobby is full.
+    /// GetAvailableTeamIndex: the smallest team (the first of a tie); None when the lobby is full.
     pub fn get_available_team_index(&self) -> Option<usize> {
         if self.get_available_player_slot_count() == 0 {
             return None;
         }
-        Some(usize::from(self.teams[1].len() < self.teams[0].len()))
+        self.smallest_team(|_, _| true)
     }
 
+    /// The places a listing shows (taken, all, humans among the taken): the players and their places; (the port's
+    /// own) with Winner Stays On the rotation's, its two seats and its line, which is all a joiner can take (a place
+    /// in the line).
+    /// Deviation: the build's listing counts the players; the port's rotation lists the line as places.
+    pub fn listed_places(&self) -> (usize, usize, usize) {
+        let players = self.players();
+        let humans = players.iter().filter(|p| !p.is_bot).count();
+        if self.options.rotation {
+            let line = self.spectators.len();
+            return (players.len() + line, players.len() + MAX_SPECTATORS, humans + line);
+        }
+        (players.len(), players.len() + self.get_available_player_slot_count(), humans)
+    }
+
+    /// (the port's own) A lobby that a newcomer may join: a free place, or with Winner Stays On a place in its line
+    /// (a joiner waits there).
+    pub fn has_room_for_joiner(&self) -> bool {
+        if self.options.rotation { self.has_spectator_room() } else { self.get_available_player_slot_count() > 0 }
+    }
+
+    /// The style; (the port's own) refused while Winner Stays On is on (its 1 vs 1 is a Versus).
     pub fn set_team_style(&mut self, style: LobbyStyle) {
-        if style == self.team_style {
+        if style == self.team_style || self.options.rotation {
             return;
         }
         self.team_style = style;
@@ -823,33 +946,68 @@ impl LobbyRules {
         }
     }
 
-    /// A team over its size hands players to the other team while that has room, its last bots first; the bots
-    /// left over go. A human with no place stays (the lobby then has too many players to start). The size: the
-    /// build's 2 a team, or half the lobby (rounded up) past four players, so the sides come out even.
+    /// A team over its size hands players to the other teams while one has room (the smallest first), its last bots
+    /// first; the bots left over go. A human with no place stays (the lobby then has too many players to start). The
+    /// size: of two teams the build's 2 a team, or half the lobby (rounded up) past four players, so the sides come
+    /// out even; (the port's own) of three or four, the lobby's share a team (rounded up).
     fn rebalance(&mut self) {
-        let half = self.player_count().div_ceil(2);
-        let cap = half.clamp(BUILD_MAX_PLAYERS / 2, self.cap());
-        for t in 0..2 {
+        let n = self.team_count();
+        let share = self.player_count().div_ceil(n);
+        let cap = if n == 2 { share.clamp(BUILD_MAX_PLAYERS / 2, self.cap()) } else { share.clamp(1, self.cap()) };
+        for t in 0..n {
             let mut team = std::mem::take(&mut self.teams[t]);
-            let other = &mut self.teams[1 - t];
             while team.len() > cap {
                 let at = team.iter().rposition(|p| p.is_bot);
-                if at.is_none() && other.len() >= cap {
+                let other = self.smallest_team(|o, team| o != t && team.len() < cap);
+                if at.is_none() && other.is_none() {
                     break;
                 }
                 let p = team.remove(at.unwrap_or(team.len() - 1));
-                if other.len() < cap {
-                    other.push(p);
+                if let Some(o) = other {
+                    self.teams[o].push(p);
                 }
             }
             self.teams[t] = team;
         }
     }
 
-    /// A bot joins team `team` (0 or 1): nothing when the lobby is full, or in Versus when that team is.
+    /// (the port's own) The Teams row: `n` team lists, one of `TEAM_COUNTS`. More: empty teams after the others.
+    /// Fewer: each member of a team that goes joins the smallest team left with room, in order (Versus: a team takes
+    /// 4), else a human the spectators while they have room (else it stays on the smallest team, which then has too
+    /// many to start) and a bot goes. False, nothing changed: not a listed count, or Winner Stays On is on.
+    /// Deviation: the build's custom lobby has two teams; the port's Versus takes up to four.
+    pub fn set_team_count(&mut self, n: u8) -> bool {
+        if !TEAM_COUNTS.contains(&n) || self.options.rotation {
+            return false;
+        }
+        let n = usize::from(n);
+        self.options.teams = u8::try_from(n).expect("a listed count");
+        if n >= self.team_count() {
+            self.teams.resize(n, Vec::new());
+            return true;
+        }
+        let gone: Vec<LobbyPlayer> = self.teams.split_off(n).into_iter().flatten().collect();
+        let versus = self.team_style == LobbyStyle::Versus;
+        let cap = self.cap();
+        for p in gone {
+            if let Some(t) = self.smallest_team(|_, t| !versus || t.len() < cap) {
+                self.teams[t].push(p);
+            } else if !p.is_bot && self.has_spectator_room() {
+                self.spectators.push(p);
+            } else if !p.is_bot {
+                let t = self.smallest_team(|_, _| true).expect("two teams at least");
+                self.teams[t].push(p);
+            }
+        }
+        true
+    }
+
+    /// A bot joins team `team`: nothing when the lobby is full, or in Versus when that team is; (the port's own)
+    /// nothing while Winner Stays On is on (its seats are humans').
     pub fn add_bot(&mut self, team: usize, character: &str, skin: &str, difficulty: i32) {
         if self.get_available_player_slot_count() == 0
-            || team > 1
+            || team >= self.team_count()
+            || self.options.rotation
             || (self.team_style == LobbyStyle::Versus && self.teams[team].len() >= self.cap())
         {
             return;
@@ -863,14 +1021,19 @@ impl LobbyRules {
             skin: skin.to_string(),
             difficulty,
             icon: String::new(),
+            sits_out: false,
         });
     }
 
     /// A human joins: false when the lobby is full. `icon`: their profile icon's asset name ('' none). A member
-    /// already in it (a player or a spectator) stays where they are.
+    /// already in it (a player or a spectator) stays where they are. (the port's own) With Winner Stays On a joiner
+    /// goes to the back of the line (the spectators), false when that is full.
     pub fn add_player(&mut self, account_id: &str, username: &str, icon: &str) -> bool {
         if self.find(account_id).is_some() {
             return true;
+        }
+        if self.options.rotation {
+            return self.add_spectator(account_id, username, icon);
         }
         let Some(team) = self.get_available_team_index() else { return false };
         self.teams[team].push(human_row(account_id, username, icon));
@@ -915,8 +1078,12 @@ impl LobbyRules {
     }
 
     /// JoinPlayers: a spectator takes a player's place, on the team a joiner would (GetAvailableTeamIndex). False,
-    /// nothing moved: not a spectator, or no team has room.
+    /// nothing moved: not a spectator, or no team has room, or (the port's own) Winner Stays On is on (its line
+    /// takes the seats).
     pub fn join_players(&mut self, account_id: &str) -> bool {
+        if self.options.rotation {
+            return false;
+        }
         let Some(at) = self.spectators.iter().position(|p| p.account_id == account_id) else { return false };
         let Some(team) = self.get_available_team_index() else { return false };
         if self.team_style == LobbyStyle::Versus && self.teams[team].len() >= self.cap() {
@@ -958,10 +1125,20 @@ impl LobbyRules {
         gone
     }
 
+    /// JoinTeam: a player goes to team `team` (in Versus while it has room). (the port's own) Nothing while Winner
+    /// Stays On is on.
     pub fn join_team(&mut self, account_id: &str, team: usize) {
-        let Some(at) = self.teams[1 - team].iter().position(|p| p.account_id == account_id) else { return };
+        if team >= self.team_count() || self.options.rotation {
+            return;
+        }
+        let from = self
+            .teams
+            .iter()
+            .enumerate()
+            .find_map(|(t, x)| x.iter().position(|p| p.account_id == account_id).map(|at| (t, at)));
+        let Some((from, at)) = from.filter(|&(t, _)| t != team) else { return };
         if self.team_style == LobbyStyle::FreeForAll || self.teams[team].len() < self.cap() {
-            let p = self.teams[1 - team].remove(at);
+            let p = self.teams[from].remove(at);
             self.teams[team].push(p);
         }
     }
@@ -1029,8 +1206,131 @@ impl LobbyRules {
         }
     }
 
+    /// A setting, as `LobbyOptions::set` takes its value. (the port's own) The team count also makes the team lists
+    /// (`set_team_count`); Winner Stays On turns on only where it can run (`can_rotate`), and off it lets the line go.
     pub fn set_option(&mut self, key: OptionKey, value: OptionValue) -> bool {
-        self.options.set(key, value)
+        match (key, value) {
+            (OptionKey::Teams, OptionValue::Count(n)) => self.set_team_count(n),
+            (OptionKey::Rotation, OptionValue::Bool(true)) => self.can_rotate() && self.options.set(key, value),
+            (OptionKey::Rotation, OptionValue::Bool(false)) => {
+                self.end_rotation();
+                true
+            }
+            _ => self.options.set(key, value),
+        }
+    }
+
+    // ---------- (the port's own) Winner Stays On ----------
+    // Two humans fight a 1 vs 1 in the lobby's two seats (each team's one player); the rest of the rotation waits in
+    // the spectators, in order: its line. A spectator who `sits_out` only watches and is skipped. After a game the
+    // loser goes to the back of the line and the first in it takes the seat (`rotate`). The rule turns on only for a
+    // Versus of two teams with a human alone on each and at least `ROTATION_MIN` in the rotation; while it is on the
+    // lobby takes no bot, no other style or team count, no team switch, and a joiner waits in the line. It ends by
+    // itself (`keep_rotation`) when the rotation falls under `ROTATION_MIN`.
+
+    /// The members in the rotation: the seated humans and the line (the spectators who do not sit out).
+    pub fn in_rotation(&self) -> usize {
+        let seated = self.players().iter().filter(|p| !p.is_bot).count();
+        seated + self.spectators.iter().filter(|p| !p.sits_out).count()
+    }
+
+    /// The rotation's shape holds (a seat may wait for the line): a Versus of two teams, no bot, no more than one on
+    /// a team, `ROTATION_MIN` in the rotation.
+    pub fn rotation_holds(&self) -> bool {
+        self.team_style == LobbyStyle::Versus
+            && self.team_count() == 2
+            && self.teams.iter().all(|t| t.len() <= 1 && t.iter().all(|p| !p.is_bot))
+            && self.in_rotation() >= ROTATION_MIN
+    }
+
+    /// Winner Stays On may turn on: its shape holds and both seats are taken (a 1 vs 1 of two humans).
+    pub fn can_rotate(&self) -> bool {
+        self.rotation_holds() && self.teams.iter().all(|t| t.len() == 1)
+    }
+
+    /// The rule off: no stop, nobody sits out.
+    pub fn end_rotation(&mut self) {
+        self.options.rotation = false;
+        self.stop = None;
+        for p in &mut self.spectators {
+            p.sits_out = false;
+        }
+    }
+
+    /// The rule ends when its shape no longer holds: true when it ended now.
+    pub fn keep_rotation(&mut self) -> bool {
+        if !self.options.rotation || self.rotation_holds() {
+            return false;
+        }
+        self.end_rotation();
+        true
+    }
+
+    /// An empty seat takes the first of the line (it keeps its ready): true when one moved.
+    pub fn fill_seats(&mut self) -> bool {
+        let mut moved = false;
+        if !self.options.rotation {
+            return moved;
+        }
+        for t in 0..self.team_count().min(2) {
+            if !self.teams[t].is_empty() {
+                continue;
+            }
+            let Some(at) = self.spectators.iter().position(|p| !p.sits_out) else { break };
+            let p = self.spectators.remove(at);
+            self.teams[t].push(p);
+            moved = true;
+        }
+        moved
+    }
+
+    /// The seated pair's ids, in team order (one while a seat waits, none outside the rule).
+    pub fn seats(&self) -> Vec<String> {
+        if !self.options.rotation {
+            return Vec::new();
+        }
+        self.teams.iter().take(2).filter_map(|t| t.first()).map(|p| p.account_id.clone()).collect()
+    }
+
+    /// After a game: each of `losers` still seated gives its seat to the first of the line and goes to the line's
+    /// back (a loser with nobody in the line to take over stays); then an empty seat (a leaver's) takes the next.
+    pub fn rotate(&mut self, losers: &[String]) {
+        if !self.options.rotation {
+            return;
+        }
+        for id in losers {
+            let seat = self.teams.iter().take(2).position(|t| t.iter().any(|p| &p.account_id == id));
+            let next = self.spectators.iter().position(|p| !p.sits_out);
+            let (Some(t), Some(next)) = (seat, next) else { continue };
+            let p = self.spectators.remove(next);
+            let loser = std::mem::replace(&mut self.teams[t], vec![p]);
+            self.spectators.extend(loser);
+        }
+        self.fill_seats();
+    }
+
+    /// A member steps out of the line (`on`: it only watches) or back in. A seated player who steps out goes to the
+    /// back of the line, sitting out (its seat is the next one's). False, nothing changed: the rule is off, the member
+    /// is not in the lobby, or no spectator place is free for a seated one.
+    pub fn sit_out(&mut self, account_id: &str, on: bool) -> bool {
+        if !self.options.rotation {
+            return false;
+        }
+        if let Some(p) = self.spectators.iter_mut().find(|p| p.account_id == account_id) {
+            p.sits_out = on;
+            return true;
+        }
+        if !on || !self.has_spectator_room() {
+            return false;
+        }
+        let Some(t) = self.teams.iter().position(|t| t.iter().any(|p| p.account_id == account_id)) else {
+            return false;
+        };
+        let at = self.teams[t].iter().position(|p| p.account_id == account_id).expect("found above");
+        let mut p = self.teams[t].remove(at);
+        p.sits_out = true;
+        self.spectators.push(p);
+        true
     }
 
     /// The native blocker list (exe 1410c5c20, behind CanStartMatch 1410b5063, GetStartMatchBlockers 1410c654e and
@@ -1100,7 +1400,7 @@ impl LobbyRules {
     pub fn match_shape(&self) -> MatchShape {
         let team_style = match self.team_style {
             LobbyStyle::FreeForAll => FREE_FOR_ALL,
-            LobbyStyle::Versus if self.teams[0].len() == 1 && self.teams[1].len() == 1 => ONE_VS_ONE,
+            LobbyStyle::Versus if self.team_count() == 2 && self.teams.iter().all(|t| t.len() == 1) => ONE_VS_ONE,
             LobbyStyle::Versus => TWO_VS_TWO,
         };
         MatchShape { team_style, big: self.is_big() }
@@ -1136,14 +1436,26 @@ impl LobbyRules {
     /// level 4. AllowHazards goes into the set-up (MatchSetup.allowHazards: the stage's create hook reads it). A bot
     /// takes its lobby character; its skin goes to the pre-match screen with its row and from that screen's lock
     /// into the match (MatchPlayer.skin).
+    /// (the port's own) A Versus of three or four teams is a 2v2 of `teams` that many (`LobbySetup::teams`): the
+    /// columns' players in turn (the first of each column, then the second of each), each column's team its index.
     pub fn match_setup(&self) -> StartedMatch {
         let ffa = self.team_style == LobbyStyle::FreeForAll;
         let stocks = self.options.stocks;
         let mut order: Vec<(&LobbyPlayer, u32)> = Vec::new();
         let sizes = [self.teams[0].len(), self.teams[1].len()];
         let team_style = self.match_shape().team_style;
+        let many = !ffa && self.team_count() > 2;
         if ffa {
             order.extend(self.players().into_iter().zip(0..));
+        } else if many {
+            let most = self.teams.iter().map(Vec::len).max().unwrap_or(0);
+            for k in 0..most {
+                for (team, t) in self.teams.iter().zip(0u32..) {
+                    if let Some(p) = team.get(k) {
+                        order.push((p, t));
+                    }
+                }
+            }
         } else {
             let first = usize::from(sizes[1] > sizes[0]);
             for k in 0..sizes[0].max(sizes[1]) {
@@ -1177,8 +1489,8 @@ impl LobbyRules {
                 mutators: self.options.mutators.names(),
                 wheel: wheel_rule(self.options.wheel),
                 parry: self.options.parry,
-                teams: None,
-                friendly_fire: false,
+                teams: many.then(|| u32::try_from(self.team_count()).expect("a listed count")),
+                friendly_fire: self.options.friendly_fire,
                 dodge: self.options.dodge.in_play(),
             },
             usernames: order.iter().map(|(p, _)| p.username.clone()).collect(),
@@ -1422,7 +1734,7 @@ mod tests {
         let own = |slot: usize| u32::try_from(slot).unwrap() % crate::setup::team_count(m.setup.team_style, n);
         // (the wire names a team only where it is not the slot's own)
         for (slot, p) in m.setup.players.iter().enumerate() {
-            assert_eq!(p.wire_team(slot, m.setup.team_style, n), (p.team != own(slot)).then_some(p.team));
+            assert_eq!(p.wire_team(slot, m.setup.team_style, n, None), (p.team != own(slot)).then_some(p.team));
         }
     }
 
@@ -1437,7 +1749,7 @@ mod tests {
         assert_columns(&r);
         let m = r.match_setup();
         assert_eq!(m.setup.players.iter().map(|p| p.team).collect::<Vec<_>>(), [0, 1, 0, 0]);
-        assert_eq!(m.setup.players[3].wire_team(3, m.setup.team_style, 4), Some(0), "slot 3 would be team 1");
+        assert_eq!(m.setup.players[3].wire_team(3, m.setup.team_style, 4, None), Some(0), "slot 3 would be team 1");
         // 4v2
         let r = versus(4, 2);
         assert_columns(&r);
@@ -1808,5 +2120,215 @@ mod tests {
         r.set_maps_with(&["a".into()], &[time(TimePick::Sunset)]);
         let v = serde_json::to_value(r.data()).unwrap();
         assert_eq!(v["mapWeathers"], serde_json::json!([{"time": "sunset", "sky": "default"}]));
+    }
+
+    fn ids(t: &[LobbyPlayer]) -> Vec<&str> {
+        t.iter().map(|p| p.account_id.as_str()).collect()
+    }
+
+    #[test]
+    fn three_or_four_teams_play_a_2v2_of_that_many_teams_each_named() {
+        let mut r = lobby();
+        assert!(r.set_option(OptionKey::Teams, OptionValue::Count(3)));
+        assert_eq!((r.team_count(), r.options.teams), (3, 3));
+        r.add_bot(1, "finn", "", 3);
+        assert_eq!(r.get_start_match_blockers(), vec![BLOCKER_NOT_ENOUGH], "an empty team blocks");
+        r.add_bot(2, "batman", "", 3);
+        r.add_bot(2, "shaggy", "", 3);
+        assert!(r.can_start_match(), "{:?}", r.get_start_match_blockers());
+        assert_eq!(r.match_shape(), MatchShape { team_style: TWO_VS_TWO, big: false });
+        let m = r.match_setup();
+        assert_eq!((m.setup.team_style, m.setup.teams), (TWO_VS_TWO, Some(3)));
+        // the columns in turn, each its own team, every team named on the wire
+        assert_eq!(m.ids, ["local", "bot-1", "bot-2", "bot-3"]);
+        assert_eq!(m.setup.players.iter().map(|p| p.team).collect::<Vec<_>>(), [0, 1, 2, 2]);
+        for (slot, p) in m.setup.players.iter().enumerate() {
+            assert_eq!(p.wire_team(slot, m.setup.team_style, 4, m.setup.teams), Some(p.team));
+        }
+        // four teams of two: a big match of eight
+        let mut r = lobby();
+        assert!(r.set_option(OptionKey::Teams, OptionValue::Count(4)));
+        for t in [0, 1, 1, 2, 2, 3, 3] {
+            r.add_bot(t, "finn", "", 3);
+        }
+        assert_eq!(r.player_count(), 8);
+        assert!(!r.add_player("ninth", "Ninth", ""), "eight in all");
+        assert!(r.can_start_match(), "{:?}", r.get_start_match_blockers());
+        assert_eq!(r.match_shape(), MatchShape { team_style: TWO_VS_TWO, big: true });
+        let m = r.match_setup();
+        assert_eq!(m.setup.teams, Some(4));
+        assert_eq!(m.setup.players.iter().map(|p| p.team).collect::<Vec<_>>(), [0, 1, 2, 3, 0, 1, 2, 3]);
+        // two teams stay as they were: no count on the wire
+        assert_eq!(versus(2, 1).match_setup().setup.teams, None);
+    }
+
+    #[test]
+    fn a_team_takes_four_and_a_joiner_the_smallest_team() {
+        let mut r = lobby();
+        assert!(r.set_option(OptionKey::Teams, OptionValue::Count(3)));
+        for _ in 0..4 {
+            r.add_bot(0, "finn", "", 3);
+        }
+        assert_eq!(r.teams[0].len(), 4, "a fifth on a full team is refused");
+        assert!(r.add_player("b", "B", ""));
+        assert!(r.add_player("c", "C", ""));
+        assert!(r.add_player("d", "D", ""));
+        assert_eq!([r.teams[1].len(), r.teams[2].len()], [2, 1], "the smallest team, the first of a tie");
+        // a switch to any team with room
+        r.join_team("d", 1);
+        assert_eq!(ids(&r.teams[1]), ["b", "d"], "a full first team takes nobody");
+        r.join_team("d", 0);
+        assert_eq!(r.teams[0].len(), 4);
+        r.join_team("b", 9);
+        assert_eq!(ids(&r.teams[1]), ["b", "d"], "a team past the count");
+    }
+
+    #[test]
+    fn fewer_teams_hand_their_players_to_the_teams_left() {
+        let mut r = lobby();
+        assert!(r.set_option(OptionKey::Teams, OptionValue::Count(4)));
+        for t in [1, 2, 2, 3, 3, 0, 1] {
+            r.add_bot(t, "finn", "", 3);
+        }
+        assert_eq!(r.teams.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 2, 2]);
+        assert!(r.set_option(OptionKey::Teams, OptionValue::Count(3)));
+        // the fourth team's two to the smallest teams, the first of a tie first
+        assert_eq!(r.teams.iter().map(Vec::len).collect::<Vec<_>>(), [3, 3, 2]);
+        assert_eq!(ids(&r.teams[0]), ["local", "bot-6", "bot-4"]);
+        assert!(r.set_option(OptionKey::Teams, OptionValue::Count(2)));
+        assert_eq!(r.teams.iter().map(Vec::len).collect::<Vec<_>>(), [4, 4]);
+        assert_eq!(r.player_count(), 8, "nobody goes");
+        // more: empty teams after
+        assert!(r.set_option(OptionKey::Teams, OptionValue::Count(4)));
+        assert_eq!(r.teams.iter().map(Vec::len).collect::<Vec<_>>(), [4, 4, 0, 0]);
+        // refused: a count off the list, a value of another kind
+        for v in [OptionValue::Count(1), OptionValue::Count(5), OptionValue::Bool(true)] {
+            assert!(!r.set_option(OptionKey::Teams, v), "{v:?}");
+        }
+        assert_eq!((r.team_count(), r.options.teams), (4, 4));
+    }
+
+    #[test]
+    fn a_team_count_travels_and_is_left_off_at_two() {
+        let mut r = lobby();
+        assert!(serde_json::to_value(r.data()).unwrap()["options"].get("teams").is_none());
+        assert!(r.set_option(OptionKey::Teams, OptionValue::Count(3)));
+        r.add_bot(2, "finn", "", 3);
+        let text = serde_json::to_string(&r.data()).unwrap();
+        assert!(text.contains(r#""teams":3"#));
+        let mut back = LobbyRules::new();
+        back.load(&serde_json::from_str(&text).unwrap());
+        assert_eq!((back.team_count(), ids(&back.teams[2])), (3, vec!["bot-1"]));
+        // a Free For All and back: the share of three teams
+        let mut r = lobby();
+        assert!(r.set_option(OptionKey::Teams, OptionValue::Count(3)));
+        r.set_team_style(LobbyStyle::FreeForAll);
+        for _ in 0..5 {
+            r.add_bot(0, "finn", "", 3);
+        }
+        assert_eq!(r.teams[0].len(), 6);
+        r.set_team_style(LobbyStyle::Versus);
+        assert_eq!(r.teams.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 2]);
+    }
+
+    #[test]
+    fn friendly_fire_reaches_the_set_up() {
+        let mut r = lobby();
+        assert!(!r.match_setup().setup.friendly_fire);
+        assert!(r.set_option(OptionKey::FriendlyFire, OptionValue::Bool(true)));
+        assert!(r.match_setup().setup.friendly_fire);
+        assert!(serde_json::to_string(&r.data()).unwrap().contains(r#""friendlyFire":true"#));
+    }
+
+    /// A 1 vs 1 of the leader and h0, and `line` spectators s0.., every one ready.
+    fn rotation(line: usize) -> LobbyRules {
+        let mut r = humans(1);
+        for i in 0..line {
+            let id = format!("s{i}");
+            assert!(r.add_spectator(&id, &id, ""));
+        }
+        r
+    }
+
+    #[test]
+    fn winner_stays_on_turns_on_for_a_1v1_of_humans_with_a_line() {
+        let on = OptionValue::Bool(true);
+        assert!(!rotation(0).set_option(OptionKey::Rotation, on), "two: no line");
+        let mut r = rotation(1);
+        r.add_bot(1, "finn", "", 3);
+        assert!(!r.set_option(OptionKey::Rotation, on), "a 1v2");
+        let mut r = versus(1, 1);
+        r.add_spectator("s", "S", "");
+        r.add_spectator("t", "T", "");
+        assert!(!r.set_option(OptionKey::Rotation, on), "a bot in a seat");
+        let mut r = rotation(1);
+        assert!(r.set_option(OptionKey::Teams, OptionValue::Count(3)));
+        assert!(!r.set_option(OptionKey::Rotation, on), "three teams");
+        let mut r = rotation(1);
+        r.set_team_style(LobbyStyle::FreeForAll);
+        assert!(!r.set_option(OptionKey::Rotation, on), "a Free For All");
+        let mut r = rotation(1);
+        assert!(r.set_option(OptionKey::Rotation, on));
+        // while it is on: no bot, no style, no team count, no switch; a joiner waits in the line
+        r.add_bot(1, "finn", "", 3);
+        r.set_team_style(LobbyStyle::FreeForAll);
+        assert!(!r.set_option(OptionKey::Teams, OptionValue::Count(3)));
+        r.join_team("h0", 0);
+        assert!(!r.join_players("s0"));
+        assert_eq!((r.player_count(), r.team_style, r.team_count()), (2, LobbyStyle::Versus, 2));
+        assert!(r.add_player("late", "Late", ""));
+        assert_eq!(ids(&r.spectators), ["s0", "late"]);
+        assert!(r.has_room_for_joiner());
+    }
+
+    #[test]
+    fn the_loser_goes_to_the_back_of_the_line() {
+        let mut r = rotation(2);
+        assert!(r.set_option(OptionKey::Rotation, OptionValue::Bool(true)));
+        assert_eq!(r.seats(), ["local", "h0"]);
+        r.rotate(&["h0".into()]);
+        assert_eq!((r.seats(), ids(&r.spectators)), (vec!["local".into(), "s0".into()], vec!["s1", "h0"]));
+        // a draw: both stay
+        r.rotate(&[]);
+        assert_eq!(r.seats(), ["local", "s0"]);
+        // one who sits out is skipped, and back in waits for its turn
+        assert!(r.sit_out("s1", true));
+        r.rotate(&["local".into()]);
+        assert_eq!((r.seats(), ids(&r.spectators)), (vec!["h0".into(), "s0".into()], vec!["s1", "local"]));
+        assert!(r.sit_out("s1", false));
+        // a seated one who steps out gives the seat to the line
+        assert!(r.sit_out("s0", true));
+        assert_eq!(ids(&r.spectators), ["s1", "local", "s0"]);
+        assert!(r.fill_seats());
+        assert_eq!(r.seats(), ["h0", "s1"]);
+        // the line travels
+        let mut back = LobbyRules::new();
+        back.load(&serde_json::from_str(&serde_json::to_string(&r.data()).unwrap()).unwrap());
+        assert!(back.spectators.iter().any(|p| p.account_id == "s0" && p.sits_out));
+    }
+
+    #[test]
+    fn under_three_in_the_rotation_ends_it() {
+        let mut r = rotation(1);
+        assert!(r.set_option(OptionKey::Rotation, OptionValue::Bool(true)));
+        assert!(!r.keep_rotation());
+        assert!(r.sit_out("s0", true));
+        assert!(r.keep_rotation(), "two left in it");
+        assert!(!r.options.rotation);
+        assert!(r.spectators.iter().all(|p| !p.sits_out), "off, nobody sits out");
+        // a leaver: the seat waits for the line, which is empty
+        let mut r = rotation(1);
+        assert!(r.set_option(OptionKey::Rotation, OptionValue::Bool(true)));
+        r.remove_player("h0");
+        r.fill_seats();
+        assert_eq!(r.seats(), ["local", "s0"]);
+        assert!(r.keep_rotation());
+        // off by the leader: a plain lobby again
+        let mut r = rotation(2);
+        assert!(r.set_option(OptionKey::Rotation, OptionValue::Bool(true)));
+        assert!(r.sit_out("s1", true));
+        assert!(r.set_option(OptionKey::Rotation, OptionValue::Bool(false)));
+        assert!(!r.sit_out("s0", true), "no rule, no line");
+        assert!(r.spectators.iter().all(|p| !p.sits_out));
     }
 }

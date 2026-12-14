@@ -589,6 +589,7 @@ impl NetLobby {
             OptionValue::Set(m) => OptionWire::Number(m.0),
             OptionValue::Wheel(o) => OptionWire::Wheel(o),
             OptionValue::Dodge(o) => OptionWire::Dodge(o),
+            OptionValue::Count(n) => OptionWire::Number(u32::from(n)),
         };
         self.send(ClientMessage::LobbySetOption { key: key.to_string(), value });
     }
@@ -641,6 +642,10 @@ impl NetLobby {
     }
     pub fn set_ready(&mut self, on: bool) {
         self.send(ClientMessage::LobbySetReady { on });
+    }
+    /// (the port's own) Winner Stays On: the host core takes the sender out of the line (`on`) or back in.
+    pub fn sit_out(&mut self, on: bool) {
+        self.send(ClientMessage::LobbySitOut { on });
     }
     /// The session ends with it: the host's leaving ends it for every member.
     pub fn leave(&mut self) {

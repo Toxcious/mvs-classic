@@ -6,7 +6,8 @@ EXPERIMENTAL button (in the place of the beta's Reset To Defaults) opens them. E
 (online the host core keeps it). A lobby kept across its matches keeps its options. The page's rows are
 `experimental_page` in `mvs-ui` `menu/widgets/custom_settings.rs`; their words are in `menu/custom_text.rs`.
 
-The page is one list that scrolls, its rows under the headers of their groups: Match (Stock Mode, KO Cam, Play of the Match),
+The page is one list that scrolls, its rows under the headers of their groups: Match (Teams, Winner Stays On, Stock Mode, KO Cam,
+Play of the Match, Friendly Fire),
 Defense (Parry and the dodge rows), Mutators (the checklist) and Chaos Wheel (its rows; all but its On / Off are
 hidden while it is off). The Lab has the same page without Match: its EXPERIMENTAL button under Move List in the
 pause menu (`lab_experimental_page`, `mvs-ui` `menu/screens/lab.rs`). The Lab's config holds them
@@ -260,3 +261,52 @@ kept as the KO cam is (`highlights.play`); the pick is `mvs-app` `highlight/pick
 
 A kept match's Expert bots keep each decision as sent to a worker (`BtBot::set_keepable`), so a copy never waits
 for one.
+
+## Teams (`teams`)
+
+A Versus lobby of 2, 3 or 4 teams (`LobbyOptions::teams`, `TEAM_COUNTS`; the lobby's lists, `LobbyRules::teams`,
+number that many). The code is `mvs-protocol` `lobby_rules.rs` (`set_team_count`, `match_setup`) and `mvs-ui`
+`menu/widgets/custom_game.rs` (`add_team_columns`: the third and fourth columns, made like the second's).
+
+- Up to 4 players a team and 8 in all, any split; every team needs one player to start. A joiner goes to the
+  smallest team; a row's switch moves it to the next team with room (the last's to the first). At four teams the
+  rows' portraits are narrower, so the names stay readable.
+- Fewer teams: each member of a removed team goes to the smallest team with room, else a human to the spectators,
+  else a bot is dropped. More teams: the new ones start empty.
+- A match of 3 or 4 teams goes out as a 2v2 (team style 2) with `teams: 3` or `4` in the set-up and every
+  player's team named, its order round the columns (the first of each team, then the second). A 2-team lobby's
+  set-up is as before.
+- Maps: a 3 or 4 team lobby picks from the maps of the Teams rotation (the 2v2 shape's), and with more than four
+  players only from stages that hold a big match, as a big 2v2 does.
+- Free For All keeps its own column; the count only shapes a Versus lobby.
+- Off while Winner Stays On is on (the rule needs 2 teams).
+
+## Winner Stays On (`rotation`)
+
+A 1v1 of humans with a line behind it: the winner stays, the loser goes to the back of the line, the first in line
+takes the seat. The host core runs it (`mvs-host` `lobby.rs` `rotation_over`, `rotation_try`); the lobby's
+part is `mvs-protocol` `lobby_rules.rs` (`rotate`, `sit_out`). Online only: a local lobby has one human.
+
+- On only with 2 teams of one human each, no bot, and at least one more member in the line (3 in all). The line
+  is the spectators, in order (up to 4). While on, a joiner goes to the line and the leader cannot add bots or
+  change the team style or count.
+- After each match: the loser to the back, the first in line to the seat, then a stop of 10 s (`HostTimes::rotation_ms`)
+  naming the next pair over the Start button with its count. Then the next pre-match opens by itself on the last
+  start's maps, with no vote and no ready-up, once both seated players are back on the lobby screen.
+- A draw, or a match with no agreed result (a desync included), keeps both seats. A player who leaves while the
+  match is played (a leave, a lost link) loses it (both, when both leave); a game back on the lobby screen after
+  its match is not a leaver.
+- A seat that changes in the stop (a kick, a leave, a step out) takes the next in line and the stop names the new
+  pair; one that changes past the stop starts the next game at once.
+- The row is offered online only. Turned on where it does not hold, it stays off and a notice says what it needs.
+- A public lobby under the rule lists the rotation's places (two seats and the line of 4): a joiner takes a place
+  in the line.
+- Any member in the line can step out (SIT OUT) and back in (JOIN THE LINE); one sitting out is skipped. A seated
+  player may step out between games only, going to the line's end.
+- The rule ends when fewer than 3 are in it, when the leader turns it off (also during the stop), or when the
+  next start fails (no map, a blocker, no room for a match on the core). The rematch vote is off while it is on.
+
+## Friendly Fire (`friendlyFire`)
+
+The switch sets `friendly_fire` in the match set-up (`mvs-protocol` `setup.rs`). The sim does nothing with it
+yet: team-mates cannot hit each other, as in the beta.
