@@ -33,6 +33,11 @@
 //! A value a key leaves out is the key's before it (the game's view at the first). The run steps one tick a frame
 //! to `start`, films, and ends.
 //!
+//! `--film-preview <file>` (a replay's run, `--play-replay`; `--foreground --sound` to see and hear it) plays the
+//! film in the window at 60 frames a second instead of writing it, over and over: at its end the file is read again
+//! and the replay goes back to its start, so a change saved to the file shows on the next pass. A preview draws no
+//! blur and no depth of field (one picture a frame).
+//!
 //! `blur` is motion blur: each picture is the average of that many drawn a part of a frame apart (8 is smooth, 16
 //! for a fast move; the film takes that many times as long to shoot), over the `shutter`'s share of the frame (0.5
 //! without it: a film camera's half-open shutter; 1 smears most). The match and the camera both move between them,
@@ -384,6 +389,13 @@ pub struct Film {
     frames: u32,
     rate: Vec<[f64; 2]>,
     keys: Vec<Key>,
+    /// The file it was read from, and whether it is played in the window in a loop instead of written.
+    path: PathBuf,
+    pub preview: bool,
+    /// A preview gone back to its start: the tick the replay is sought to, until the match is seen there.
+    rewound: Option<u32>,
+    /// When a preview's last frame was shown.
+    paced: Option<std::time::Instant>,
     /// The output frame drawn next.
     frame: u32,
     /// The pictures an output frame is the average of, the share of a frame they are spread over, the one drawn
@@ -419,7 +431,47 @@ impl Film {
         for c in &mut film.cards {
             c.image = dir.join(&c.image);
         }
+        film.path = path.to_path_buf();
         Ok(film)
+    }
+
+    /// The film of the file at `path` as a preview: played in the window, a picture a frame.
+    pub fn read_preview(path: &Path) -> Result<Film, String> {
+        let mut film = Film::read(path)?;
+        film.preview = true;
+        film.blur = 1;
+        Ok(film)
+    }
+
+    /// A preview at its end: the file read again (the film as it was where the file no longer reads), and the tick
+    /// the replay is to go back to. The film begins anew once the match is seen there.
+    pub fn again(&mut self) -> u32 {
+        let loaded = std::mem::take(&mut self.loaded);
+        let cards = self.cards.iter().map(|c| c.image.clone()).collect::<Vec<_>>();
+        match Film::read_preview(&self.path) {
+            Ok(f) => *self = f,
+            Err(e) => {
+                eprintln!("mvs: film: {e}");
+                (self.frame, self.sub, self.time) = (0, 0, f64::from(self.start));
+                (self.held, self.trailed) = (None, None);
+            }
+        }
+        // (the cards' pictures stay loaded while the file lists the same ones)
+        if self.cards.iter().map(|c| &c.image).eq(cards.iter()) {
+            self.loaded = loaded;
+        }
+        let to = self.start.saturating_sub(2);
+        self.rewound = Some(to);
+        to
+    }
+
+    /// A preview's frame is shown: waits out what is left of a sixtieth of a second since the last.
+    pub fn pace(&mut self) {
+        let frame = std::time::Duration::from_secs_f64(1.0 / 60.0);
+        if let Some(left) = self.paced.and_then(|t| frame.checked_sub(t.elapsed())) {
+            std::thread::sleep(left);
+        }
+        self.paced = Some(std::time::Instant::now());
     }
 
     fn parse(text: &str) -> Result<Film, String> {
@@ -483,6 +535,10 @@ impl Film {
             frames: file.frames,
             rate,
             keys,
+            path: PathBuf::new(),
+            preview: false,
+            rewound: None,
+            paced: None,
             frame: 0,
             blur: file.blur.unwrap_or(1),
             shutter: file.shutter.unwrap_or(0.5),
@@ -502,7 +558,12 @@ impl Film {
     /// The output frame the run draws now, where `tick` (the match's) has reached the film and it is not over.
     pub fn frame(&self, tick: i32) -> Option<u32> {
         let reached = !self.first() || i64::from(tick) >= i64::from(self.start);
-        (reached && self.frame < self.frames).then_some(self.frame)
+        (reached && self.frame < self.frames && self.rewound.is_none()).then_some(self.frame)
+    }
+
+    /// How many frames the film has.
+    pub fn frames(&self) -> u32 {
+        self.frames
     }
 
     /// Every frame is written.
@@ -569,6 +630,10 @@ impl Film {
     /// The players' feet at the match's `tick` (UE cm), given every frame: a followed fighter is drawn where it is
     /// between the last two ticks.
     pub fn players_at(&mut self, tick: i32, feet: &[[f64; 3]]) {
+        // (the match is back before the film's start: a frame after the seek lands it has stepped a tick on)
+        if self.rewound.is_some_and(|to| i64::from(tick) < i64::from(self.start).max(i64::from(to) + 2)) {
+            self.rewound = None;
+        }
         if tick != self.feet.2 {
             let before = if self.feet.2 == i32::MIN { feet.to_vec() } else { std::mem::take(&mut self.feet.1) };
             self.feet = (before, feet.to_vec(), tick);
@@ -855,6 +920,20 @@ mod tests {
             f.drawn(vec![0; 4]);
         }
         assert!(lenses[0] != lenses[1] && lenses[1] != lenses[2]);
+    }
+
+    #[test]
+    fn a_preview_gone_back_waits_for_the_match_at_its_start() {
+        let mut f = Film::parse(r#"{"start": 100, "frames": 2}"#).unwrap();
+        f.preview = true;
+        f.drawn(Vec::new());
+        f.drawn(Vec::new());
+        assert!(f.done());
+        // (its file is gone: the film as it was, from its start)
+        assert_eq!(f.again(), 98);
+        assert!(!f.done() && f.frame(101).is_none());
+        f.players_at(99, &[]);
+        assert_eq!((f.frame(99), f.frame(100)), (None, Some(0)));
     }
 
     #[test]

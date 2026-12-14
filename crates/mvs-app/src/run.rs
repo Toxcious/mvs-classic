@@ -2564,6 +2564,17 @@ impl MatchLoop {
         let Some(film) = self.film.as_mut().filter(|m| self.started && m.frame(tick).is_some()) else {
             return Ok(false);
         };
+        if film.preview {
+            // (shown, not written; at its end the file is read again and the replay goes back to its start)
+            film.drawn(Vec::new());
+            film.pace();
+            if film.done() {
+                let to = film.again();
+                eprintln!("mvs: film: again from tick {to}, {} frames", film.frames());
+                self.seek(sh, to)?;
+            }
+            return Ok(false);
+        }
         let px = sh.renderer.as_ref().expect(NO_STORE).read_back(sh.swap.back_buffer())?;
         let Some((n, px)) = film.drawn(px) else { return Ok(false) };
         let done = film.done();

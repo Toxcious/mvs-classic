@@ -425,6 +425,10 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                 let v = PathBuf::from(it.next().ok_or("--film: no value")?);
                 o.film = Some(mvs_app::film::Film::read(&v).map_err(|e| format!("--film: {e}"))?);
             }
+            "--film-preview" => {
+                let v = PathBuf::from(it.next().ok_or("--film-preview: no value")?);
+                o.film = Some(mvs_app::film::Film::read_preview(&v).map_err(|e| format!("--film-preview: {e}"))?);
+            }
             "--shot" => {
                 for t in it.next().ok_or("--shot: no value")?.split(',') {
                     o.shots.push(num(Some(t.to_string()), "--shot")?);

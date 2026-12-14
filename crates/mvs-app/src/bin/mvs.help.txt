@@ -13,6 +13,8 @@ mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter
   with `--relay`, on both players' lines)
   [--free-cam [<yaw>,<pitch>,<zoom>]]   (dev: the free camera, see docs/development.md)
   [--film <file> [--out <dir>]]   (dev: the match filmed along a camera path, see docs/development.md)
+  [--film-preview <file>]   (dev, with `--play-replay`: the film played in the window in a loop, its file read
+                             again each pass; `--foreground --sound` to see and hear it)
   [--hazards]   (dev: the command line's match with stage hazards on: a custom map's tide)
   [--spectate-test]   (dev: the command line's match of bots, watched by this game: a spectator's leave label
                        and view)
