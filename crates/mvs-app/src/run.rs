@@ -2332,7 +2332,7 @@ impl MatchLoop {
     }
 
     /// An input script's `win` (its Win gate): from the match's first frame 120 ticks on, HandleWinLoss for team 0
-    /// (the dev harness's podium(0)); the gate is released when the match ends (`over`). Not in the Lab, which has no
+    /// (the dev harness's podium(0); the port's own: the gate's team); the gate is released when the match ends (`over`). Not in the Lab, which has no
     /// end.
     /// Dev only: in an online match the win is this game's own, not the session's (the referee and the other games
     /// do not hear it; the two-exe runs give each exe the same script, so each ends on the same tick).
@@ -2343,10 +2343,11 @@ impl MatchLoop {
         }
         let tick = self.world.flow.tick;
         let at = *self.win_at.get_or_insert(tick + 120);
+        let team = sh.script.as_ref().map_or(0, |s| s.player.win_team());
         if tick >= at && !self.world.flow.match_over {
-            mvs_sim::world::flow::handle_win_loss(&mut self.world, 0);
+            mvs_sim::world::flow::handle_win_loss(&mut self.world, team);
             if let Some(r) = &mut self.recorder {
-                r.event(crate::replay::file::TickEvent::WinLoss { team: 0 });
+                r.event(crate::replay::file::TickEvent::WinLoss { team });
             }
         }
     }

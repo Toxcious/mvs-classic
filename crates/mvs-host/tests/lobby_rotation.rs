@@ -228,6 +228,26 @@ fn a_member_who_steps_out_is_skipped_and_a_seated_one_gives_up_the_seat() {
     assert_eq!(l.seats(), ["p0", "p3"]);
 }
 
+/// The stop goes to every member with the match's result, while each game is still on its results screen (none back
+/// on its lobby screen): the results screen names the next pair and the line from it (`mvs-ui` `results_next`).
+#[test]
+fn every_member_hears_the_next_pair_at_the_match_s_result() {
+    let mut l = rotation(5);
+    let seats = l.pick();
+    for &s in &seats {
+        l.say(s, json!({ "t": "match.result", "team": 1 }));
+        l.say(s, json!({ "t": "match.leave" }));
+    }
+    for (i, p) in l.p.iter().enumerate() {
+        let last = p.of("lobby.state").last().expect("a lobby state").clone();
+        let d = &last["data"];
+        assert_eq!(d["stop"]["pair"], json!(["p2", "p1"]), "p{i}: p0 lost, p2 takes its seat");
+        let line: Vec<&str> =
+            d["spectators"].as_array().expect("a line").iter().filter_map(|r| r["accountId"].as_str()).collect();
+        assert_eq!(line, ["p3", "p4", "p0"], "p{i}: the loser at the back");
+    }
+}
+
 #[test]
 fn the_leader_ends_the_rotation_in_the_stop() {
     let mut l = rotation(3);

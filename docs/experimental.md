@@ -301,6 +301,10 @@ part is `mvs-protocol` `lobby_rules.rs` (`rotate`, `sit_out`). Online only: a lo
 - After each match: the loser to the back, the first in line to the seat, then a stop of 10 s (`HostTimes::rotation_ms`)
   naming the next pair over the Start button with its count. Then the next pre-match opens by itself on the last
   start's maps, with no vote and no ready-up, once both seated players are back on the lobby screen.
+- The results screen of a rotation's match names the next game for every player and watcher once the stat sheets
+  show: the pair on their teams' bars with the beta's VS between them, under "Next Game", and the line behind them
+  (`mvs-ui` `menu/screens/results_next.rs`, from the lobby's stop). It follows a change in the stop and goes away
+  when the rotation ends.
 - A draw, or a match with no agreed result (a desync included), keeps both seats. A player who leaves while the
   match is played (a leave, a lost link) loses it (both, when both leave); a game back on the lobby screen after
   its match is not a leaver.

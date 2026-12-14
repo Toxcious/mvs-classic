@@ -544,6 +544,12 @@ impl OnlineHub {
         spectators.iter().find(|p| p.account_id == id).map(|p| p.username.clone())
     }
 
+    /// (the port's own) The lobby's last state (None: in no lobby): the results screen reads Winner Stays On's next
+    /// pair from it.
+    pub fn lobby_data(&self) -> Option<&mvs_protocol::lobby_rules::LobbyData> {
+        self.lobby.as_ref()
+    }
+
     /// The session is the queue's (online.ts queued).
     pub fn queued(&self) -> bool {
         self.queue_session && self.client.as_ref().is_some_and(|c| c.open)

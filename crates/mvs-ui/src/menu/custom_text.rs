@@ -70,6 +70,8 @@ pub fn next_game_in(seconds: u32) -> String {
     format!("Next Game in {seconds}")
 }
 pub const NEXT_GAME: &str = "Next Game";
+/// The results screen of a Winner Stays On match: the label of the line behind the next pair (`results_next`).
+pub const IN_LINE: &str = "In line:";
 /// Why Winner Stays On did not turn on.
 pub const ROTATION_NEEDS: &str = "Needs a 1 vs 1 of two players with at least one spectator waiting.";
 /// The dodge meter's rows (custom_settings `dodge_rows`): the switch and its choices.

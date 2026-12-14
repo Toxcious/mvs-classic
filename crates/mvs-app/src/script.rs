@@ -43,8 +43,11 @@
 //!
 //! A `do` line is one of the oracle runner's actions, kept by name in the oracle's resolved script: the menus run
 //! those they have (menus.rs `run_do`) and log the rest. `win` is a gate of its own (the oracle waits on the match
-//! and its podium): the match is won for team 0 120 ticks after its first frame and the script goes on once it has
-//! ended (`Gate::Win`, run.rs), the frames between not on the tape. A line `{"query": "?test&stay&queue=fake&.."}` is the
+//! and its podium): the match is won for team 0 (the port's own: args [team], that team) 120 ticks after its first
+//! frame and the script goes on once it has ended (`Gate::Win`, run.rs), the frames between not on the tape. On the
+//! results screen, the port's own `nextUp` (args [names, me]) shows Winner Stays On's next pair (the first two
+//! names) and its line (the rest), `me` the index of the local player's name, a name `$<n>` the match's player n's
+//! (results.rs `script_next_up`): a local match never reaches the rotation. A line `{"query": "?test&stay&queue=fake&.."}` is the
 //! oracle's page query: the exe reads the fake queue's options from it (`Script::query`).
 //!
 //! A gate waits on what loads in real time (a level, a match): from its frame the script's clock stops and the
@@ -437,11 +440,22 @@ pub struct Player {
     waited: u32,
     /// The `do` actions fed and not taken yet (`take_dos`).
     dos: Vec<(String, serde_json::Value)>,
+    /// The team the last `win` wins for.
+    win_team: i32,
 }
 
 impl Player {
     pub fn new(script: Script) -> Player {
-        Player { script, next: 0, frame: 0, held: BTreeSet::new(), waiting: None, waited: 0, dos: Vec::new() }
+        Player {
+            script,
+            next: 0,
+            frame: 0,
+            held: BTreeSet::new(),
+            waiting: None,
+            waited: 0,
+            dos: Vec::new(),
+            win_team: 0,
+        }
     }
 
     pub fn script(&self) -> &Script {
@@ -461,6 +475,11 @@ impl Player {
     /// then `GATE_SETTLE` more, then `release`.
     pub fn waiting(&self) -> Option<Gate> {
         self.waiting
+    }
+
+    /// The team the `win` gate wins the match for (its args [team]; 0 without).
+    pub fn win_team(&self) -> i32 {
+        self.win_team
     }
 
     pub fn release(&mut self) {
@@ -502,6 +521,11 @@ impl Player {
             self.next += 1;
             if let Event::Do { what, args } = e {
                 if what == "win" {
+                    self.win_team = args
+                        .get(0)
+                        .and_then(serde_json::Value::as_i64)
+                        .and_then(|t| i32::try_from(t).ok())
+                        .unwrap_or(0);
                     self.waiting = Some(Gate::Win);
                     return out;
                 }

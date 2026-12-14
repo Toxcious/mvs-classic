@@ -11,6 +11,7 @@ pub mod move_list;
 pub mod pre_match;
 pub mod results;
 pub mod results_list;
+pub mod results_next;
 pub mod spectator_hotkeys;
 pub mod stage_select;
 pub mod tutorial;

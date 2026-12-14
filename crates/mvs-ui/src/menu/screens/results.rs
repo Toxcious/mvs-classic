@@ -21,6 +21,7 @@ use crate::menu::manager::{Manager, TransitionParams};
 use crate::menu::scene::SceneCmd;
 use crate::menu::screen::MenuScreen;
 use crate::menu::screens::results_list::{is_big, podium_lists, show_row};
+use crate::menu::screens::results_next::{NextLine, NextNews};
 use crate::menu::view::MenuView;
 use crate::menu::widgets::controls::wd;
 use crate::menu::widgets::end_of_game::{CanvasProgressionContainer, EOGNametag, EOGStatSheet, QueueEnd, StepList};
@@ -79,6 +80,8 @@ pub struct ResultsScreen {
     sheets: Vec<(WidgetId, usize, bool)>,
     /// "ShowStats" has shown the stat sheets.
     stats_shown: bool,
+    /// (the port's own) Winner Stays On's next pair, shown with the stat sheets (`results_next`).
+    next: NextLine,
 }
 
 /// Shows the results: the podium's level asked through the scene commands, the end-of-game widgets
@@ -187,6 +190,7 @@ impl ResultsScreen {
             winner_text,
             sheets: Vec::new(),
             stats_shown: false,
+            next: NextLine::default(),
         }
     }
 }
@@ -255,6 +259,14 @@ fn winner_text(cx: &mut Cx<'_>, eog: &EndOfGame, winners: &[usize]) -> WidgetId 
     w
 }
 
+/// (the port's own) The lobby's news of Winner Stays On's next game (`results_next::news`), each frame: the line
+/// follows it once the stat sheets show.
+pub fn next_up(screen: &mut MenuScreen, run: &mut MenuRun<'_>, state: &mut ResultsScreen, news: NextNews) {
+    if state.next.hear(news) && state.stats_shown {
+        screen.with_cx(run, |cx| state.next.draw(cx, state.widget));
+    }
+}
+
 /// A podium event of the level's sequence director (`MenuEvent::Podium { call, args }`).
 pub fn podium_event(
     screen: &mut MenuScreen,
@@ -285,6 +297,7 @@ pub fn podium_event(
                     show_row(cx, root, &eog, &state.rest);
                 }
                 state.stats_shown = true;
+                state.next.draw(cx, root);
             }
         }
         "ShowNametag" => {
