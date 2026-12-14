@@ -647,7 +647,9 @@ fn run_timer(w: &mut World, cmd: TimerCmd) {
                 }
             }
             // (the stock rule: a fighter out of lives leaves the camera whatever the count)
-            let out = w.flow.stocks.as_ref().is_some_and(|s| s.get(fi(w, fighter)) == Some(&0));
+            // (the port's own team pools: a fighter of a team that is out the same)
+            let out = w.flow.stocks.as_ref().is_some_and(|s| s.get(fi(w, fighter)) == Some(&0))
+                || pool_out(w, w.fighter(fighter).team.team);
             if n > 2 || out {
                 let fr = w.fighter_mut(fighter);
                 fr.vis.on_camera = false;
@@ -819,6 +821,19 @@ fn stock_ring_out(w: &mut World, loser: FighterId, att: Option<FighterId>, assis
     if w.flow.match_over || w.flow.stocks.as_ref().is_some_and(|s| s[li] <= 0) {
         return;
     }
+    count_ring_out(w, loser, att, assist);
+    let stocks = w.flow.stocks.as_mut().expect("the stock rule");
+    stocks[li] -= 1;
+    let left = stocks[li];
+    let t = ti(w.fighter(loser).team.team);
+    w.flow.team_knockouts[t] -= 1.0;
+    let id = w.fighter(loser).id;
+    w.events.push(Event::Stocks { fighter: id, stocks: left });
+}
+
+/// The counts of a ring-out that takes a life (the stock rule's, the team pools'): the attacker's and the assist's as
+/// in `score_ring_out`, then the loser's fall.
+fn count_ring_out(w: &mut World, loser: FighterId, att: Option<FighterId>, assist: Option<FighterId>) {
     if let Some(a) = att {
         let off = w.fighter(loser).attackers.last_attacker_off_ledge;
         let af = w.fighter_mut(a);
@@ -832,31 +847,147 @@ fn stock_ring_out(w: &mut World, loser: FighterId, att: Option<FighterId>, assis
         track_ring_out(w, a, loser);
     }
     w.fighter_mut(loser).stats.kos += 1;
-    let stocks = w.flow.stocks.as_mut().expect("the stock rule");
-    stocks[li] -= 1;
-    let left = stocks[li];
-    let t = ti(w.fighter(loser).team.team);
-    w.flow.team_knockouts[t] -= 1.0;
-    let id = w.fighter(loser).id;
-    w.events.push(Event::Stocks { fighter: id, stocks: left });
 }
 
-/// The teams with a fighter that has lives left, in first-seen fighter order (`[...new Set(...)]`).
+/// The teams with a fighter that has lives left (the stock rule's own, or its team's pool: `pool_out`), in
+/// first-seen fighter order (`[...new Set(...)]`).
 fn teams_alive(w: &World) -> Vec<i32> {
-    let stocks = w.flow.stocks.as_ref().expect("the stock rule");
     let mut out = Vec::new();
     for &f in &w.players {
         let fr = w.fighter(f);
-        if stocks[usize::try_from(fr.id).expect("a player id")] > 0 && !out.contains(&fr.team.team) {
+        let alive = match &w.flow.stocks {
+            Some(stocks) => stocks[usize::try_from(fr.id).expect("a player id")] > 0,
+            None => !pool_out(w, fr.team.team),
+        };
+        if alive && !out.contains(&fr.team.team) {
             out.push(fr.team.team);
         }
     }
     out
 }
 
+/// `startPools` (the port's own): a match of more than two teams (`S::team_pools`) gives each team with a player
+/// a pool of shared lives, the rules' ring-outs to win, held in its TeamKnockouts, so what reads the score as a lead
+/// (the time-up winner `winners`, a bot's score-based difficulty, the catch-up buff, the mystery box) reads lives
+/// the same way, as under the stock rule. A member's ring-out takes one from its team's pool, whoever caused it
+/// (`pool_ring_out`); a team whose pool is empty is out (`pool_kill`). With no ring-out win (0) the pool starts at
+/// 0 and never empties: each ring-out takes one all the same, below 0, and the clock decides.
+// Deviation: the port's own rule for its custom games of 3 or 4 teams; the build's two-team styles score points.
+pub fn start_pools(w: &mut World) {
+    if !S::team_pools(&w.setup) {
+        return;
+    }
+    let n = math::max(w.setup.rules.map_or(0.0, |r| r.knockouts_to_win), 0.0);
+    for f in w.players.clone() {
+        let t = ti(w.fighter(f).team.team);
+        w.flow.team_knockouts[t] = n;
+    }
+}
+
+/// Whether team `team` is out of a match of team pools (`start_pools`): its pool empty, never in a match without a
+/// ring-out win.
+pub fn pool_out(w: &World, team: i32) -> bool {
+    S::team_pools(&w.setup)
+        && w.setup.rules.is_some_and(|r| r.knockouts_to_win > 0.0)
+        && usize::try_from(team).ok().and_then(|t| w.flow.team_knockouts.get(t)).is_some_and(|&k| k <= 0.0)
+}
+
+/// Whether team `team` is out of the match while it goes on: its pool empty (`pool_out`), or under the stock rule
+/// every member out of lives. The HUD's read of a team out of a match of more than two teams.
+pub fn team_out(w: &World, team: i32) -> bool {
+    if let Some(stocks) = &w.flow.stocks {
+        let mut members = w.players.iter().map(|&f| w.fighter(f)).filter(|f| f.team.team == team).peekable();
+        return members.peek().is_some() && members.all(|f| stocks[usize::try_from(f.id).expect("a player id")] <= 0);
+    }
+    pool_out(w, team)
+}
+
+/// `poolRingOut` (the port's own): a ring-out under the team pools: the counts as under the stock rule
+/// (`count_ring_out`) and a life off the loser's team's pool (the `teamScore` event: the lives left). A team out
+/// already (a member rung out inside its abduction's second) loses nothing more.
+// Deviation: one life a ring-out whatever KOPointMultiplier; the port's own rule.
+fn pool_ring_out(w: &mut World, loser: FighterId, att: Option<FighterId>, assist: Option<FighterId>) {
+    let team = w.fighter(loser).team.team;
+    if w.flow.match_over || pool_out(w, team) {
+        return;
+    }
+    count_ring_out(w, loser, att, assist);
+    update_team_score(w, team, -1.0);
+}
+
+/// Whether fighter `f` is in its abduction's second (`abduct`'s tail still due).
+fn abducting(w: &World, f: FighterId) -> bool {
+    w.flow.timers.iter().any(|t| t.cmd == TimerCmd::AbductTail { fighter: f })
+}
+
+/// `poolKill` (the port's own): KillPlayerFighter's win check under the team pools: one team left with lives ends
+/// the match, that team the winner. A team whose pool emptied leaves play (`team_leaves`) and its players watch. A
+/// match point as `many_teams_match_point` gives it. Returns whether the fighter respawns: not on a team that is
+/// out.
+// Deviation: the port's own rule for its custom games of 3 or 4 teams.
+fn pool_kill(w: &mut World, loser: FighterId) -> bool {
+    if abducting(w, loser) {
+        return false;
+    }
+    let alive = teams_alive(w);
+    if alive.len() <= 1 {
+        let winner = alive.first().copied().or_else(|| winners(w).first().copied()).unwrap_or(NO_WINNER);
+        handle_win_loss(w, winner);
+        result_vo(w, winner);
+        return false;
+    }
+    let t = w.fighter(loser).team.team;
+    let out = pool_out(w, t);
+    if out {
+        team_leaves(w, t, loser);
+    }
+    many_teams_match_point(w, t, &alive);
+    mutators::world_mutators_stock_life_lost(w);
+    !out
+}
+
+/// (the port's own) A team whose pool emptied leaves play as a fighter out of lives does under the stock rule: a
+/// member waiting to respawn stays out (its respawn never comes due), and one still in play is abducted as the losers
+/// are at the match's end (`abduct`: the effect and the sound, a second, then the defeat tail).
+// Deviation: the port's own rule; the build abducts the losers at HandleWinLoss only.
+fn team_leaves(w: &mut World, team: i32, loser: FighterId) {
+    for f in w.players.clone() {
+        let fr = w.fighter(f);
+        if f == loser || fr.team.team != team {
+            continue;
+        }
+        if fr.life.dead != 0.0 {
+            w.fighter_mut(f).life.dead = Real::INFINITY;
+        } else if !fr.life.abducted && !abducting(w, f) {
+            abduct(w, f);
+        }
+    }
+}
+
+/// (the port's own) The match point of a match of more than two teams (the team pools or the stock rule), at a life
+/// lost: with two teams left (`alive`) and one of them on its last life, the other is on match point. The loser's
+/// team down to its last puts the other team left on it; a loser's team gone out that leaves two puts on it each of
+/// the two whose rival is on its last (both, when both are).
+// Deviation: the build's match point is its two-team switch (`stock_kill`, `kill_player_fighter`).
+fn many_teams_match_point(w: &mut World, loser_team: i32, alive: &[i32]) {
+    let &[a, b] = alive else { return };
+    let last = |w: &World, t: i32| w.flow.team_knockouts[ti(t)] == 1.0;
+    if alive.contains(&loser_team) {
+        if last(w, loser_team) {
+            match_point(w, if loser_team == a { b } else { a });
+        }
+        return;
+    }
+    for (t, rival) in [(a, b), (b, a)] {
+        if last(w, rival) {
+            match_point(w, t);
+        }
+    }
+}
+
 /// `stockKill`: KillPlayerFighter's win check under the stock rule: one team left with lives (or none) ends the
-/// match; a team down to its last life puts the other on match point (two-team styles). Returns whether the
-/// fighter respawns.
+/// match; a team down to its last life puts the other on match point (two-team styles; more than two teams:
+/// `many_teams_match_point`). Returns whether the fighter respawns.
 fn stock_kill(w: &mut World, loser: FighterId) -> bool {
     let alive = teams_alive(w);
     if alive.len() <= 1 {
@@ -866,19 +997,21 @@ fn stock_kill(w: &mut World, loser: FighterId) -> bool {
         return false;
     }
     let t = w.fighter(loser).team.team;
-    if w.setup.team_style != TeamStyle::FreeForAll && w.flow.team_knockouts[ti(t)] == 1.0 {
+    if S::many_teams(&w.setup) {
+        many_teams_match_point(w, t, &alive);
+    } else if w.setup.team_style != TeamStyle::FreeForAll && w.flow.team_knockouts[ti(t)] == 1.0 {
         match_point(w, S::other_team(t));
     }
     mutators::world_mutators_stock_life_lost(w);
     w.flow.stocks.as_ref().expect("the stock rule")[fi(w, loser)] > 0
 }
 
-/// `stockMatchPoint`: the match one ring-out from its end under the stock rule: two teams left with lives, one of
-/// them on its last (in the two-team styles `stock_kill`'s match point; in FreeForAll the last two fighters). Read
-/// by Mutator_ShrinkBlastBoxLastPoint at each life lost that the match goes on from, in place of its
-/// KnockoutsToWin - 1 test, which reads the score.
-pub fn stock_match_point(w: &World) -> bool {
-    if w.flow.stocks.is_none() {
+/// `stockMatchPoint`: the match one ring-out from its end under the stock rule or the team pools (`start_pools`):
+/// two teams left with lives, one of them on its last (in the two-team styles `stock_kill`'s match point; in
+/// FreeForAll the last two fighters). Read by Mutator_ShrinkBlastBoxLastPoint at each life lost that the match goes
+/// on from, in place of its KnockoutsToWin - 1 test, which reads the score, and by the Chaos Wheel's late test.
+pub fn lives_match_point(w: &World) -> bool {
+    if w.flow.stocks.is_none() && !S::team_pools(&w.setup) {
         return false;
     }
     let alive = teams_alive(w);
@@ -896,6 +1029,10 @@ pub fn score_ring_out(w: &mut World, loser: FighterId) {
     let assist = player_attacker(w, most_recent_assist_attacker(w, loser));
     if w.flow.stocks.is_some() {
         stock_ring_out(w, loser, att, assist);
+        return;
+    }
+    if S::team_pools(&w.setup) {
+        pool_ring_out(w, loser, att, assist);
         return;
     }
     if w.flow.match_over {
@@ -960,6 +1097,9 @@ pub fn kill_player_fighter(w: &mut World, loser: FighterId) -> bool {
     let ffa = w.setup.team_style == TeamStyle::FreeForAll;
     if w.flow.stocks.is_some() {
         return stock_kill(w, loser);
+    }
+    if S::team_pools(&w.setup) {
+        return pool_kill(w, loser);
     }
     let att = player_attacker(w, w.fighter(loser).attackers.most_recent_attacker); // @613 (team -1 without one)
     // The win check is not gated by MatchOver, and the winner comes from the two-team switch on the loser's team.
@@ -1090,9 +1230,12 @@ pub fn winners(w: &World) -> Vec<i32> {
     let damage: Vec<Real> = (0..n).map(|t| sum(t, &|f| f.stats.damage)).collect();
     let falls: Vec<Real> = (0..n).map(|t| sum(t, &|f| crate::real(f.stats.kos))).collect();
     let k = &w.flow.team_knockouts;
-    let mut b = 0;
+    // Deviation: (the port's own team pools) a team with no player is no candidate: its slot's 0 is no pool.
+    let pools = S::team_pools(&w.setup);
+    let present = |t: usize| !pools || w.players.iter().any(|&f| ti(w.fighter(f).team.team) == t);
+    let mut b = (0..n).find(|&t| present(t)).unwrap_or(0);
     let mut best: Vec<i32> = Vec::new();
-    for t in 0..n {
+    for t in (0..n).filter(|&t| present(t)) {
         let mut c = k[t] - k[b]; // above 0: better than the best
         if c == 0.0 {
             if ffa {

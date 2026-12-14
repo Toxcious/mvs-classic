@@ -295,7 +295,11 @@ fn blast(w: &mut World, f: FighterId, by: Option<FighterId>) {
 fn swap_map(w: &World) -> Option<Vec<i32>> {
     let n = w.players.len();
     let team = |s: usize| w.fighter(w.players[s]).team.team;
-    let out = |s: usize| w.flow.stocks.as_ref().is_some_and(|l| l.get(life(w, w.players[s])).is_none_or(|&x| x <= 0));
+    // (the port's own team pools: a player of a team that is out the same)
+    let out = |s: usize| {
+        w.flow.stocks.as_ref().is_some_and(|l| l.get(life(w, w.players[s])).is_none_or(|&x| x <= 0))
+            || crate::world::flow::pool_out(w, team(s))
+    };
     let mut groups: Vec<(i32, Vec<usize>)> = Vec::new();
     for s in (0..n).filter(|&s| !out(s)) {
         match groups.iter_mut().find(|g| g.0 == team(s)) {
@@ -353,7 +357,8 @@ fn body_swap(w: &mut World) {
 }
 
 /// Body Swap's end at its window's: control, teams and lives back, unless a player ran out of lives while swapped,
-/// when the swap stays to the match's end (its fighter is out, and the one it left goes on with its driver).
+/// when the swap stays to the match's end (its fighter is out, and the one it left goes on with its driver). Under the
+/// team pools the same when a swapped player's team went out (its fighters, the ones its players drove, left play).
 fn end_swap(w: &mut World) {
     let Some(st) = w.wheel.as_ref().filter(|s| !s.swap.is_empty() && !s.swap_kept) else { return };
     let out = w.flow.stocks.as_ref().is_some_and(|l| {
@@ -362,7 +367,10 @@ fn end_swap(w: &mut World) {
             .enumerate()
             .any(|(s, &t)| usize::try_from(t).is_ok_and(|t| t != s && l[life(w, w.players[t])] <= 0))
     });
-    if out {
+    let team_out = st.swap.iter().enumerate().any(|(s, &t)| {
+        usize::try_from(t).is_ok_and(|t| t != s) && crate::world::flow::pool_out(w, w.fighter(w.players[s]).team.team)
+    });
+    if out || team_out {
         w.wheel.as_mut().expect("the wheel's state").swap_kept = true;
     } else {
         swap_back(w);

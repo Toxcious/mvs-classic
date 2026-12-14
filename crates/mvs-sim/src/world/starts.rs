@@ -28,8 +28,9 @@ pub enum StartKind {
 // Deviation: a match of more than four players (the port's own big matches) has no row in the build's switch (its
 // default is 0): there a team's k-th player takes start 2k + team, the switch's own pattern for two teams of two
 // (0, 2 for the first team, 1, 3 for the second).
+/// A match of more than two teams takes Free For All's starts (`S::start_style`) by its rule.
 pub fn sorted_index(setup: &MatchSetup, teams: &[i32], i: usize) -> usize {
-    if setup.team_style != TeamStyle::TwoVsTwo {
+    if S::start_style(setup) != TeamStyle::TwoVsTwo {
         return setup.players[i].start.map_or(i, usize::from);
     }
     let t = teams[i];

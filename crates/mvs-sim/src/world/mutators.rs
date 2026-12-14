@@ -353,7 +353,7 @@ pub fn world_mutators_respawned(w: &mut World, _f: FighterId) {
             set_mutator(w, i, m);
             continue;
         }
-        if w.flow.stocks.is_some() {
+        if w.flow.stocks.is_some() || crate::setup::team_pools(&w.setup) {
             continue;
         }
         for &k in &w.flow.team_knockouts {
@@ -369,16 +369,16 @@ pub fn world_mutators_respawned(w: &mut World, _f: FighterId) {
     }
 }
 
-/// `worldMutatorsStockLifeLost`: the port's stock rule (no event of the build's, whose mutator hears
-/// PlayerRespawned only).
+/// `worldMutatorsStockLifeLost`: the port's stock rule and its team pools (no event of the build's, whose mutator
+/// hears PlayerRespawned only).
 /// Deviation: at each life lost that the match goes on from, a respawn or not, HandleBlastBoxShrink when the match
-/// is one ring-out from its end (`flow::stock_match_point`), so a last life lost with no respawn reaches it too.
+/// is one ring-out from its end (`flow::lives_match_point`), so a last life lost with no respawn reaches it too.
 pub fn world_mutators_stock_life_lost(w: &mut World) {
     let mut i = 0;
     while let Some(mut m) = mutator_at(w, i) {
         i += 1;
         let i = i - 1;
-        if class_of(w, m.cls) == Some(Class::Shrink) && m.bound && flow::stock_match_point(w) && m.delay_at < 0 {
+        if class_of(w, m.cls) == Some(Class::Shrink) && m.bound && flow::lives_match_point(w) && m.delay_at < 0 {
             m.delay_at = shrink_delay_at(w);
             set_mutator(w, i, m);
         }

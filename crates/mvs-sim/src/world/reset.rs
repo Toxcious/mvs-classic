@@ -68,7 +68,7 @@ pub fn construct(w: &mut World) {
     w.stage.blast_outer = blast::outer_of(b);
     // ParentGameMode.GetPlayerStart: the first PlayerStart whose PlayerStartTag is "Player<n>" / "Respawn<n>"
     // (n = team-sorted index + 1) and that has the team style's actor tag (`starts`).
-    let tag = S::START_TAGS[setup.team_style as usize];
+    let tag = S::START_TAGS[S::start_style(&setup) as usize];
     let starts_of = |kind: StartKind, ns: &[usize]| -> Vec<SpawnPoint> {
         starts::match_starts(st, kind, tag, ns)
             .unwrap_or_else(|| panic!("the stage {} has no {kind:?} starts {ns:?} for {tag}", st.name))
@@ -585,6 +585,7 @@ pub fn reset(w: &mut World) {
     w.flow.team_damage = vec![0.0; n];
     w.flow.tied_ffa_teams.clear();
     flow::start_stocks(w);
+    flow::start_pools(w);
     w.flow.match_started = false;
     w.flow.match_over = false;
     w.flow.timers.clear();

@@ -355,15 +355,15 @@ fn draw(w: &mut World, other: i32) -> i32 {
 pub const LATE_SECONDS: Real = 60.0;
 
 /// Whether the match is late for two at once: its last `LATE_SECONDS` (a timed match), or one ring-out from its end
-/// (under stocks two teams left and one on its last life, `flow::stock_match_point`; on points a team one short
-/// of the win).
+/// (under stocks or the team pools two teams left and one on its last life, `flow::lives_match_point`; on points
+/// a team one short of the win).
 fn late(w: &World) -> bool {
     let Some(r) = w.setup.rules else { return false };
     if r.duration > 0.0 && w.flow.match_started && w.round_time_remaining() <= LATE_SECONDS {
         return true;
     }
-    if r.stocks {
-        return flow::stock_match_point(w);
+    if r.stocks || crate::setup::team_pools(&w.setup) {
+        return flow::lives_match_point(w);
     }
     r.knockouts_to_win > 0.0 && w.flow.team_knockouts.contains(&(r.knockouts_to_win - 1.0))
 }
