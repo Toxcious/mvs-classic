@@ -111,6 +111,11 @@ impl MatchLoop {
             renderer.floor_decals = self.fx.decals().to_vec();
             renderer.set_component_meshes(&self.fx.components);
         }
+        // (the port's own, dev) a film shot in the studio has no stage from its first frame on
+        if let Some(m) = &self.film {
+            renderer.studio = m.studio.filter(|_| self.started && m.frame(self.world.flow.tick).is_some());
+            self.fx.player.hide_level = renderer.studio.is_some();
+        }
         // (the port's own, dev) a film's pictures in the stage: loaded at its first frame, placed each frame
         if let Some(m) = self.film.as_mut().filter(|m| !m.cards.is_empty()) {
             let n = m.frame(self.world.flow.tick).filter(|_| self.started);

@@ -92,6 +92,8 @@ pub struct Player {
     params: Vec<DrawParams>,
     /// The buffers of the last draws (their vertices and material scalars) and the sprite sort's, kept for the next.
     spare: Vec<(Vec<u8>, Scalars)>,
+    /// (the port's own, dev) The level's own systems are not drawn (a film shot without its stage); they tick on.
+    pub hide_level: bool,
     sprite_sort: SpriteSort,
     /// What every system's Collision modules meet (VfxPlayer.setSurfaces), whoever spawned the system.
     surfaces: Option<Arc<[Surface]>>,
@@ -150,6 +152,7 @@ impl Player {
             cam_up: [0.0, 0.0, 1.0],
             params: Vec::new(),
             spare: Vec::new(),
+            hide_level: false,
             sprite_sort: SpriteSort::default(),
             surfaces: None,
             collision_loc: None,
@@ -748,10 +751,11 @@ impl Player {
         self.collision_loc = Some(view_origin);
         self.spare.extend(out.drain(..).map(|d| (d.vertices, d.material_scalars)));
         self.params.clear();
+        let hide_level = self.hide_level;
         for &i in &self.live {
             let slot = &mut self.slots[i as usize];
             let s = slot.sys.as_mut().unwrap();
-            if s.hidden || s.ghost {
+            if s.hidden || s.ghost || (hide_level && s.level) {
                 continue;
             }
             let z = view_z(s.bounds.o, &view);

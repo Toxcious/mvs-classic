@@ -27,6 +27,11 @@
 //! A value a key leaves out is the key's before it (the game's view at the first). The run steps one tick a frame
 //! to `start`, films, and ends.
 //!
+//! `studio` (red, green and blue, 0 to 1) films the fighters without the stage: the stage, its fog and its weather
+//! are not drawn and that colour stands in their place (the scene's own colour, before the tone curve and the bloom,
+//! so the picture's is near it, not it; `[0, 0.6, 0]` for a green screen, `[0, 0, 0]` for black). The match is the
+//! same one: its floor and platforms are there, unseen, and the stage's lights still light the fighters.
+//!
 //! `cards` are pictures standing in the stage (`mvs_render::card`: a title behind the fighters). Each has an
 //! `image` (a PNG, its path from the film file's folder), its centre `at` (world cm: x toward the camera, y to the
 //! picture's left, z up) and its `width` (cm; its height follows the picture's), a `gain` (its brightness, 1 the
@@ -114,6 +119,7 @@ struct FilmFile {
     cam: Vec<KeyFile>,
     #[serde(default)]
     cards: Vec<CardFile>,
+    studio: Option<[f32; 3]>,
 }
 
 fn one() -> f32 {
@@ -270,6 +276,8 @@ pub struct Film {
     feet: (Vec<[f64; 3]>, Vec<[f64; 3]>, i32),
     /// Where the followed pivot was at the last output frame (the smoothing's state) and that frame.
     trailed: Option<([f64; 3], u32)>,
+    /// The studio's backdrop (linear red, green, blue), where the film is shot without the stage.
+    pub studio: Option<[f32; 3]>,
     /// The pictures standing in the stage, their images' paths whole.
     pub cards: Vec<CardFile>,
     /// Each card's picture in the renderer and its size, once loaded.
@@ -346,6 +354,7 @@ impl Film {
             held: None,
             feet: (Vec::new(), Vec::new(), i32::MIN),
             trailed: None,
+            studio: file.studio,
             cards: file.cards,
             loaded: Vec::new(),
         })

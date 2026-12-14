@@ -184,7 +184,8 @@ The `mvs` flags below are the game's own, for `cargo dev run` or after `cargo de
   file (JSON) keys the free camera's orbit, lens, roll and shake, its pivot (moved, held, or on a fighter), the HUD,
   and the match's ticks a frame (slow
   motion drawn between ticks, or the match held while the camera moves) and may stand pictures in the stage (`cards`:
-  a title behind the fighters): `crates/mvs-app/src/film.rs` has the format. A test run's window is hidden, so
+  a title behind the fighters) or leave the stage out for a plain backdrop (`studio`: a green screen, a shot from an
+  angle the stage has no scenery for): `crates/mvs-app/src/film.rs` has the format. A test run's window is hidden, so
   `--size` may be larger than the screen (`--size 3840x2160`); `--audio-tape <file>` beside it records the sound for
   `tape-wav` (mvs-audio). `film-match <script.json> <out.mvsreplay>` (mvs-app, dev) plays the match such a film
   shows with no window: bots, or fighters that press the keys the script lists by tick, so a clip shows the move it

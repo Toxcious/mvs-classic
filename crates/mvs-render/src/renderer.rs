@@ -270,6 +270,10 @@ pub struct Renderer {
     /// (the port's own) The weathers' looks (`load_weather`) and the weather this frame (None: not drawn).
     weather: crate::weather::Weather,
     pub weather_at: Option<crate::weather::WeatherAt>,
+    /// (the port's own, dev) A filmed clip's studio: the stage, its fog and its looks are not drawn, and what they
+    /// leave empty is this colour (SceneColor's, linear, before the post chain). The fighters, their effects and the
+    /// stage's lights stay.
+    pub studio: Option<[f32; 3]>,
     /// The stage in the stage slot (`set_stage_prepared`): its key and data.
     pub(crate) stage_shown: Option<(String, Arc<mvs_data::stage::StageData>)>,
     /// The stage's radial lights before the lava's were added to them (the next frame takes them back off).
@@ -528,6 +532,7 @@ impl Renderer {
             winter_at: None,
             weather: crate::weather::Weather::default(),
             weather_at: None,
+            studio: None,
             stage_shown: None,
             lava_base: None,
             captures,
@@ -1268,8 +1273,9 @@ impl Renderer {
         }
         // (the decorations' presents after the fighters: add_statics_under_fighters)
         let presents = self.decor.statics.clone();
+        let stage = self.studio.is_none();
         let r = (|| {
-            for (i, s) in statics.iter().enumerate().filter(|(i, _)| !presents.contains(i)) {
+            for (i, s) in statics.iter().enumerate().filter(|(i, _)| stage && !presents.contains(i)) {
                 self.add_static(i, s)?;
             }
             Ok::<(), Error>(())
@@ -1279,7 +1285,7 @@ impl Renderer {
         // The blast box's edge: its translucent sections take the part's TranslucencySortPriority.
         if let Some(border) = self.blast_border.take() {
             let r = (|| {
-                for (k, (pose, sort)) in border.parts.iter().enumerate().filter(|_| border.placed()) {
+                for (k, (pose, sort)) in border.parts.iter().enumerate().filter(|_| stage && border.placed()) {
                     let from = self.list.translucent.len();
                     self.add_pose(Owner::BlastBorder(k as u32), pose, None, 1, true, None)?;
                     for it in &mut self.list.translucent[from..] {
@@ -1291,12 +1297,14 @@ impl Renderer {
             self.blast_border = Some(border);
             r?;
         }
-        if let Some(l) = &mut self.landscape {
+        if let Some(l) = self.landscape.as_mut().filter(|_| stage) {
             l.add_items(&self.gpu, f.camera, &mut self.list, &mut self.primitives, &mut self.lightmaps)?;
         }
         self.add_fighters(f)?;
         self.add_components()?;
-        self.add_statics_under_fighters()?;
+        if stage {
+            self.add_statics_under_fighters()?;
+        }
         let poses = std::mem::take(&mut self.custom_depth_only);
         let r = (|| {
             for (i, p) in poses.iter().enumerate() {
@@ -1375,7 +1383,9 @@ impl Renderer {
         self.timer.begin_frame(gpu);
         // FogStruct's rows of the stage's height fog for this camera (the translucent passes' and the particles'); the
         // menus' levels have no fog actor.
-        let fog = if menu { None } else { self.post.fog_rows(f.camera.origin[2]) };
+        let studio = self.studio.filter(|_| !menu);
+        let stage = !menu && studio.is_none();
+        let fog = if stage { self.post.fog_rows(f.camera.origin[2]) } else { None };
         // (Rising Lava's lights, this frame's alone)
         if let Some(n) = self.lava_base.take() {
             self.lights.radial.truncate(n);
@@ -1407,7 +1417,11 @@ impl Renderer {
             [&t.scene_color, &g[0], &g[1], &g[2], &g[3], &g[4]].map(|x| x.rtv.clone());
         // SceneColor's clear colour (the stage fog's inscatter colour where it would cover an empty pixel); the
         // G-buffers' black.
-        let clear = if menu { [0.0; 4] } else { self.post.clear_colour() };
+        let clear = match studio {
+            Some([r, g, b]) => [r, g, b, 0.0],
+            None if menu => [0.0; 4],
+            None => self.post.clear_colour(),
+        };
         // SAFETY: views of this device's targets; the clear colours are four floats.
         unsafe {
             for (k, r) in rtvs.iter().enumerate() {
@@ -1448,11 +1462,11 @@ impl Renderer {
         }
         // (the port's own: the Christmas decorations lit by the scene, under the fog so the stage's haze takes them
         // as it takes what stands beside them, and under the weather and the translucent effects)
-        if !menu {
+        if stage {
             self.decor.draw(&fr, (f.time.real, f.time.game), false, self.scenery.as_ref().map(|s| &s.state))?;
             self.timer.mark(gpu, "decorations");
         }
-        if passes.fog {
+        if passes.fog && studio.is_none() {
             self.post.fog(&mut fr, &self.view)?;
             self.timer.mark(gpu, "fog");
         }
@@ -1462,7 +1476,7 @@ impl Renderer {
             self.cards.draw(&fr)?;
         }
         // (the port's own: a custom stage's snow on its tops, under the translucent effects)
-        if !menu {
+        if stage {
             self.stage_look.draw_snow(&fr, f.time.real)?;
         }
         // (the port's own: the main menu's Festiversus picture, under the slants and the preview's effects)
@@ -1486,11 +1500,11 @@ impl Renderer {
             let stage_quads;
             let quads: &[crate::scenery::WidgetQuad] = match &self.scenery {
                 _ if menu => &self.menu.quads,
-                Some(s) => {
+                Some(s) if stage => {
                     stage_quads = crate::scenery::widget::scenery_quads(&s.state.widgets);
                     &stage_quads
                 }
-                None => &[],
+                _ => &[],
             };
             let cam = f.camera;
             let z = |p: [f64; 3]| crate::translucency::view_z(&cam.translated_world_to_view, cam.origin, p);
@@ -1524,19 +1538,19 @@ impl Renderer {
         if passes.translucency {
             self.timer.mark(gpu, "translucency composite");
         }
-        if !menu && let Some(look) = &mut self.look {
+        if stage && let Some(look) = &mut self.look {
             look.draw(&fr)?;
         }
         // (Storm Flood's own sky and rain take the weather's place while they are up)
         let storm = self.flood_at.as_ref().map_or(0.0, crate::flood::storm_fade);
         // (a stage's blizzard drives the snow weather's flakes)
         self.weather.blizzard = self.winter_at.as_ref().map_or([0.0; 4], |w| self.winter.prepare(w));
-        if let (false, Some(at), Some((key, data))) = (menu, self.weather_at, &self.stage_shown)
+        if let (true, Some(at), Some((key, data))) = (stage, self.weather_at, &self.stage_shown)
             && self.weather.draw(&fr, &at, key, data, storm)?
         {
             self.timer.mark(gpu, "weather");
         }
-        if !menu {
+        if stage {
             // (the decorations' bulbs, over the weather so they shine at night)
             self.decor.draw(&fr, (f.time.real, f.time.game), true, self.scenery.as_ref().map(|s| &s.state))?;
             self.timer.mark(gpu, "decoration bulbs");
