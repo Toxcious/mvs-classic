@@ -87,6 +87,7 @@ pub fn hud_setup(world: &World, me: usize, usernames: &[String], ui: &mvs_settin
         ui: ui.clone(),
         // (a Waves run has no wheel: `wheel::switched`)
         wheel: None,
+        teams: 2,
     }
 }
 

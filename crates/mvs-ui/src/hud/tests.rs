@@ -817,3 +817,72 @@ fn the_lab_combo_texts_follow_their_toggles() {
     assert_eq!(texts(&hud)[1], ("Hitstun Combo x4|Combo Damage: 1,007".to_owned(), [0.3, 0.2, 0.0]));
     assert!(hud.pops.pops().iter().all(|t| t.p.place == Place::Viewport && t.p.lifetime == 1.5));
 }
+
+/// A custom Versus lobby's match of 3 or 4 teams (the team pools, two lives a team): a slot per player, no pips, each
+/// member's badge with the team's lives, a team out faded, the countdown's counts of every team and the pools' win
+/// line, the match point naming the team, and the teams' colours (my team the ally's, the others the opponent
+/// palettes in team order; needs the dev store).
+#[test]
+fn more_teams_scoreboard_and_countdown() {
+    use mvs_sim::setup::{MatchPlayer, MatchSetup, Rules, TeamStyle};
+    let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else { return };
+    let bundle = Bundle::load(&store, "hud").expect("the hud bundle");
+    let text = GameText::load(&store).expect("the game text");
+    let player = |t: u8| MatchPlayer { character: Some("shaggy".to_owned()), team: Some(t), ..MatchPlayer::default() };
+    let numbers = |hud: &Hud| {
+        let c = hud.countdown.as_ref().expect("the countdown");
+        ["VS_Number_Left", "VS_Number_Right"].map(|n| {
+            let w = c.t.find_in(c.t.find(n), "MainText");
+            c.t.widget(w).text.clone()
+        })
+    };
+    for (count, teams) in [(3u8, &[0, 1, 2, 0, 1, 2][..]), (4, &[0, 1, 2, 3, 0, 1, 2, 3])] {
+        let ms = MatchSetup {
+            players: teams.iter().map(|&t| player(t)).collect(),
+            team_style: TeamStyle::TwoVsTwo,
+            teams: Some(count),
+            rules: Some(Rules { knockouts_to_win: 2.0, duration: 0.0, stocks: false }),
+            ..MatchSetup::default()
+        };
+        let Some(h) = mvs_sim_trace::harness::fresh(&ms, 1) else { return };
+        let bots: Vec<bool> = (0..teams.len()).map(|i| i > 0).collect();
+        let mut s = setup(2, teams, &bots);
+        s.teams = count;
+        let mut hud = Hud::new(&bundle, &text, &h.w, &s).expect("the HUD");
+        let sb = &hud.scoreboard;
+        assert!((0..teams.len()).all(|i| sb.slot_parts(i).is_some()), "a slot per player");
+        assert!(!sb.pips_shown(), "no pip rows");
+        assert!((0..teams.len()).all(|i| sb.slot_badge(i) == Some(("2".to_owned(), true, 1.0))), "two lives each");
+        assert_eq!(numbers(&hud), ["", ""].map(str::to_owned));
+        let c = hud.countdown.as_ref().expect("the countdown");
+        let want = if count == 3 { "2 VS 2 VS 2" } else { "2 VS 2 VS 2 VS 2" };
+        assert_eq!(c.t.widget(c.t.find("VS_Text")).text.to_uppercase(), want);
+        let win = &c.t.widget(c.t.find("WinCondition")).text;
+        assert!(win.starts_with("EACH TEAM HAS 2 LIVES"), "{win}");
+        // Team 1 loses a life; team 2's pool empties: out, its members faded.
+        let ev = [Event::TeamScore { team: 1, score: 1.0, is_leader: false, tied: false }];
+        hud.observe(&h.w, &ev, 1.0, 1.0);
+        let ev = [Event::TeamScore { team: 2, score: 0.0, is_leader: false, tied: false }];
+        hud.observe(&h.w, &ev, 1.1, 1.1);
+        for (i, &t) in teams.iter().enumerate() {
+            let (lives, opacity) = match t {
+                1 => ("1", 1.0),
+                2 => ("0", fixed::OUT_OPACITY),
+                _ => ("2", 1.0),
+            };
+            assert_eq!(hud.scoreboard.slot_badge(i), Some((lives.to_owned(), true, opacity)), "player {i}");
+        }
+        // The colours: four distinct, team 0 (mine) the ally's.
+        assert_eq!(
+            (0..count).map(|t| team_palette(&s, t)).collect::<Vec<_>>(),
+            (0..usize::from(count)).collect::<Vec<_>>()
+        );
+        s.me = 2;
+        assert_eq!(team_palette(&s, 2), 0, "my team the ally colour");
+        assert_eq!(team_palette(&s, 0), 1);
+        assert_eq!(team_palette(&s, 1), 2);
+    }
+    // Two teams keep their pips, and the two-team colours.
+    let s = setup(2, &[0, 1, 0, 1], &[false, true, true, true]);
+    assert_eq!(team_palette(&s, 1), 1);
+}

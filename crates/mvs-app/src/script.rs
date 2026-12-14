@@ -27,7 +27,8 @@
 //! shown, its move, press and release one a frame; `widgets` (args [text]) logs every shown widget whose path holds
 //! the text, with its centre and a TextBlock's text; `joinCode` (args [code]) is the join box's GO with that code;
 //! `lobby` logs the custom game's lobby as its Start button sees it (leader, teams, ready list, blockers);
-//! `lobbyTeams` (args [teams, bots]) sets an offline lobby's team count and adds that many bots; `rotationStop`
+//! `lobbyTeams` (args [teams, bots, ring-outs]) sets an offline lobby's team count, adds that many bots and, with a
+//! third argument, sets the ring-outs to win; `rotationStop`
 //! (args [names]) shows an offline lobby in Winner Stays On's stop against the first name, the rest in the line;
 //! `stageSelect` (args ["multi"] for a rotation, ["start"] or ["confirm"] for one with that button) opens the stage select
 //! screen on the offline maps. Online, each exe's `--data` needs a player name (settings.json profile.name: without

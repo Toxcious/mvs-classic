@@ -363,8 +363,11 @@ impl LocalLobby {
 
     /// (the port's own) A picture's lobby of `n` teams: the count set as the leader's row sets it, then a bot of
     /// `fighters` in turn on the smallest team, `bots` in all.
-    pub fn script_teams(&mut self, n: u8, bots: usize, fighters: &[String]) {
+    pub fn script_teams(&mut self, n: u8, bots: usize, fighters: &[String], ring_outs: Option<u32>) {
         self.set_option(OptionKey::Teams, OptionValue::Count(n));
+        if let Some(r) = ring_outs {
+            self.set_num_ringouts_for_win(r);
+        }
         for i in 0..bots {
             let Some(t) = self.rules.get_available_team_index() else { break };
             let f = fighters.get(i % fighters.len().max(1)).map_or("", String::as_str);

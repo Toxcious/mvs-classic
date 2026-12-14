@@ -13,7 +13,7 @@ use super::common::{Anim, BrokerPlayer, LOCATION_FIXED, PlayerNumbers, Prefs, vi
 use super::{Res, crowd};
 
 /// (the stock rule) the opacity of a slot whose player is out of lives
-const OUT_OPACITY: f64 = 0.4;
+pub(crate) const OUT_OPACITY: f64 = 0.4;
 const LIGHT: Rgba = [0.89627, 0.973446, 0.871367, 1.0];
 
 /// UI_Orientation: 0 centre, 1 left, 2 right.
@@ -595,21 +595,41 @@ pub struct ScoreboardSetup {
     pub stage_label: Option<String>,
     /// Each player's team, by player index.
     pub teams: Vec<u8>,
+    /// (the port's own) The Versus team count: 3 or 4 in a match of more teams (`mvs_sim::setup::many_teams`), whose
+    /// members' score badges show their team's lives; 2 otherwise.
+    pub team_count: u8,
 }
 
-/// (the port's own) Whether a match takes the big matches' scoreboard (`big_sides`): more than four players, or a
-/// Versus match whose teams are not the build's alternation (team = player index % 2: an uneven 3v1).
-fn big_layout(mode: u8, teams: &[u8]) -> bool {
+/// (the port's own) Whether a match takes the big matches' scoreboard (`big_sides`): more than four players, a
+/// Versus match whose teams are not the build's alternation (team = player index % 2: an uneven 3v1), or one of more
+/// than two teams (`many`).
+fn big_layout(mode: u8, teams: &[u8], many: bool) -> bool {
     (mode == 2 || mode == 3)
-        && (teams.len() > 4 || (mode == 2 && teams.iter().enumerate().any(|(i, &t)| usize::from(t) != i % 2)))
+        && (many || teams.len() > 4 || (mode == 2 && teams.iter().enumerate().any(|(i, &t)| usize::from(t) != i % 2)))
 }
 
 /// (the port's own) The big matches' scoreboard sides, player indexes left to right: Versus team 0 on the left and
 /// team 1 on the right, Free For All the even indexes on the left and the odd on the right (the build's 2v2 and Free
-/// For All put players 0 and 2 left, 1 and 3 right).
-fn big_sides(mode: u8, teams: &[u8]) -> [Vec<usize>; 2] {
-    let side = |i: usize| if mode == 3 { i % 2 } else { usize::from(teams[i] != 0) };
-    [0, 1].map(|k| (0..teams.len()).filter(|&i| side(i) == k).collect())
+/// For All put players 0 and 2 left, 1 and 3 right). A match of more than two teams (`many`) has teams 0 and 2 on
+/// the left and 1 and 3 on the right, alternating as the build's sides do, each team's players together in team
+/// order.
+fn big_sides(mode: u8, teams: &[u8], many: bool) -> [Vec<usize>; 2] {
+    let side = |i: usize| {
+        if many {
+            usize::from(teams[i] % 2)
+        } else if mode == 3 {
+            i % 2
+        } else {
+            usize::from(teams[i] != 0)
+        }
+    };
+    [0, 1].map(|k| {
+        let mut list: Vec<usize> = (0..teams.len()).filter(|&i| side(i) == k).collect();
+        if many {
+            list.sort_by_key(|&i| (teams[i], i));
+        }
+        list
+    })
 }
 
 /// (the port's own) The scale of every big-match slot: a side of `per_side` slots as wide as the build's side of two.
@@ -632,6 +652,9 @@ pub struct Scoreboard {
     anim_start: f64,
     exit_start: f64,
     pips: [ScorePips; 2],
+    /// (the port's own) Each player's team, by player index, and whether the match has more than two teams.
+    teams: Vec<u8>,
+    many: bool,
     clock: Clock,
     /// UI_IGv3_MatchInfo's modeLabel.
     mode_label: WidgetId,
@@ -717,10 +740,14 @@ impl Scoreboard {
         // side of three or four is as wide as the build's side of two. Free For All keeps the build's gap of 40
         // between a side's slots (FixedA's and FixedD's padding), scaled. A slot that shows no percentage and no
         // cooldowns there collapses its infoContainer (the build keeps its width empty), so the portraits stay large.
-        let big = big_layout(mode, &setup.teams);
+        // (the port's own) A match of more than two teams: the big layout, each team's lives on its members' score
+        // badges (the stock rule's), no pips.
+        let many = setup.team_count > 2;
+        let pools = many && !setup.stocks;
+        let big = big_layout(mode, &setup.teams, many);
         let mut big_place = Vec::new();
         if big {
-            let sides = big_sides(mode, &setup.teams);
+            let sides = big_sides(mode, &setup.teams, many);
             let portrait_only = !ui.hud_show_percentage && !ui.hud_show_cooldowns;
             let k = big_scale(sides[0].len().max(sides[1].len()), portrait_only);
             for (side, list) in sides.iter().enumerate() {
@@ -747,9 +774,11 @@ impl Scoreboard {
                     // container)
                     w.v_align = VAlign::Center;
                     let gap = 40.0 * k;
-                    if mode == 3 && side == 0 && j + 1 < list.len() {
+                    // (Free For All between every slot, more teams between two teams' slots)
+                    let apart = |a: usize, b: usize| mode == 3 || (many && setup.teams[a] != setup.teams[b]);
+                    if side == 0 && j + 1 < list.len() && apart(i, list[j + 1]) {
                         w.pad.r = gap;
-                    } else if mode == 3 && side == 1 && j > 0 {
+                    } else if side == 1 && j > 0 && apart(list[j - 1], i) {
                         w.pad.l = gap;
                     }
                     big_place.push((fixed, i, o));
@@ -792,7 +821,7 @@ impl Scoreboard {
             t_.widget_mut(fa).pad = Margin { l: 0.0, t: 0.0, r: 40.0, b: 0.0 };
             t_.widget_mut(fd).pad = Margin { l: 40.0, t: 0.0, r: 0.0, b: 0.0 };
         }
-        if mode >= 3 {
+        if mode >= 3 || many {
             t_.widget_mut(pips_l).vis = Vis::Hidden;
             t_.widget_mut(pips_r).vis = Vis::Hidden;
         }
@@ -813,8 +842,9 @@ impl Scoreboard {
             // (Scoreboard @57-285) and no widget of the slot tests IsActive or the player count.
             let p = players.get(i).cloned().unwrap_or_else(|| no_player(i));
             let f = Fixed::new(t_, w, &p, o, mode, ui, abilities.get(i).map_or(&[][..], Vec::as_slice), &setup.names);
-            // (the port's own) the stock rule: the Free For All score badge in every mode, with the player's lives
-            if setup.stocks && i < players.len() {
+            // (the port's own) the stock rule: the Free For All score badge in every mode, with the player's lives;
+            // the team pools of more than two teams: the team's lives, as many as the rule's ring-outs at the start
+            if (setup.stocks || pools) && i < players.len() {
                 f.show_lives(t_, i64::from(setup.max_score));
             }
             slots[i] = Some(f);
@@ -827,12 +857,12 @@ impl Scoreboard {
             ScorePips::new(t_, pips_r, setup.team_colors[1], ui),
         ];
         for p in &mut pips {
-            p.set_max(t_, b, if mode == 4 || setup.stocks { 0 } else { setup.max_score.max(0) });
+            p.set_max(t_, b, if mode == 4 || setup.stocks || many { 0 } else { setup.max_score.max(0) });
             if mode != 4 {
                 p.set_score(t_, 0, 0.0);
             }
         }
-        if mode == 4 || setup.stocks {
+        if mode == 4 || setup.stocks || many {
             for p in [pips_l, pips_r] {
                 let wi = t_.find_in(p, "warningIndicator");
                 t_.widget_mut(wi).vis = Vis::Hidden;
@@ -895,6 +925,8 @@ impl Scoreboard {
             anim_start: -1.0,
             exit_start: -1.0,
             pips,
+            teams: setup.teams.clone(),
+            many,
             clock,
             mode_label: label,
             slots,
@@ -928,6 +960,21 @@ impl Scoreboard {
     #[cfg(test)]
     pub(crate) fn slot_parts(&self, player: usize) -> Option<(WidgetId, usize)> {
         self.slots.get(player)?.as_ref().map(|s| (s.w, s.cooldowns.len()))
+    }
+
+    /// A player's score badge: its text, whether it is shown, and the slot's opacity.
+    #[cfg(test)]
+    pub(crate) fn slot_badge(&self, player: usize) -> Option<(String, bool, f64)> {
+        let s = self.slots.get(player)?.as_ref()?;
+        let l = self.t.find_in(s.score.w, "scoreLabel");
+        let shown = self.t.widget(s.score.w).vis != Vis::Hidden && self.t.widget(s.score.w).vis != Vis::Collapsed;
+        Some((self.t.widget(l).text.clone(), shown, self.t.widget(s.w).opacity))
+    }
+
+    /// Whether the two pip rows are shown.
+    #[cfg(test)]
+    pub(crate) fn pips_shown(&self) -> bool {
+        self.pips.iter().any(|p| self.t.widget(p.w).vis != Vis::Hidden)
     }
 
     /// (the port's own) A player's scoreboard portrait as last painted, in device pixels of the HUD canvas: x, y, w, h
@@ -979,6 +1026,22 @@ impl Scoreboard {
         let Some(s) = self.slots.get_mut(player).and_then(Option::as_mut) else { return };
         let cw = self.t.find_in(s.w, "UI_IGv3_Cooldowns");
         s.cooldowns = Cooldowns::new(&mut self.t, cw, b, abilities, LOCATION_FIXED, ui, mode == 5);
+    }
+
+    /// (the port's own) Whether the match has more than two teams: its TeamScore is a team's lives (`team_lives`).
+    pub fn many_teams(&self) -> bool {
+        self.many
+    }
+
+    /// (the port's own) A team's lives under the team pools of more than two teams, on each member's score badge; a
+    /// team that is out (`mvs_sim::world::flow::team_out`) has its members' slots faded, as a player out of lives
+    /// under the stock rule.
+    pub fn team_lives(&mut self, team: u8, lives: i64, out: bool) {
+        for i in (0..self.teams.len()).filter(|&i| self.teams[i] == team) {
+            let Some(s) = self.slots.get(i).and_then(Option::as_ref) else { continue };
+            s.score.score(&mut self.t, lives, false, false);
+            self.t.widget_mut(s.w).opacity = if out { OUT_OPACITY } else { 1.0 };
+        }
     }
 
     /// The stock rule's lives of a player (its index); a player out of them is faded.
@@ -1112,20 +1175,30 @@ mod tests {
     use super::{big_layout, big_scale, big_sides, clock_text};
 
     #[test]
+    fn more_teams_scoreboard_sides() {
+        // three teams (1v1v1, 2v2v2) and four of two: teams 0 and 2 left, 1 and 3 right, each team together
+        assert!(big_layout(2, &[0, 1, 2], true));
+        assert_eq!(big_sides(2, &[0, 1, 2], true), [vec![0, 2], vec![1]]);
+        assert_eq!(big_sides(2, &[0, 1, 2, 0, 1, 2], true), [vec![0, 3, 2, 5], vec![1, 4]]);
+        let four = [0, 1, 2, 3, 0, 1, 2, 3];
+        assert_eq!(big_sides(2, &four, true), [vec![0, 4, 2, 6], vec![1, 5, 3, 7]]);
+    }
+
+    #[test]
     fn big_scoreboard_sides() {
         // the build's shapes keep its layout: a 1v1, a 2v2, the port's 2v1, a Free For All of four
-        assert!(!big_layout(1, &[0, 1]));
-        assert!(!big_layout(2, &[0, 1, 0, 1]));
-        assert!(!big_layout(2, &[0, 1, 0]));
-        assert!(!big_layout(3, &[0, 1, 2, 3]));
+        assert!(!big_layout(1, &[0, 1], false));
+        assert!(!big_layout(2, &[0, 1, 0, 1], false));
+        assert!(!big_layout(2, &[0, 1, 0], false));
+        assert!(!big_layout(3, &[0, 1, 2, 3], false));
         // the lobby's 3v1, 4v2, 4v3 (the larger team 0, the sides alternating while both have players)
-        assert!(big_layout(2, &[0, 1, 0, 0]));
-        assert_eq!(big_sides(2, &[0, 1, 0, 0]), [vec![0, 2, 3], vec![1]]);
-        assert_eq!(big_sides(2, &[0, 1, 0, 1, 0, 0]), [vec![0, 2, 4, 5], vec![1, 3]]);
-        assert_eq!(big_sides(2, &[0, 1, 0, 1, 0, 1, 0]), [vec![0, 2, 4, 6], vec![1, 3, 5]]);
-        assert!(big_layout(3, &[0, 1, 2, 3, 4]));
-        assert_eq!(big_sides(3, &[0, 1, 2, 3, 4]), [vec![0, 2, 4], vec![1, 3]]);
-        assert_eq!(big_sides(3, &[0, 1, 2, 3, 4, 5, 6, 7]), [vec![0, 2, 4, 6], vec![1, 3, 5, 7]]);
+        assert!(big_layout(2, &[0, 1, 0, 0], false));
+        assert_eq!(big_sides(2, &[0, 1, 0, 0], false), [vec![0, 2, 3], vec![1]]);
+        assert_eq!(big_sides(2, &[0, 1, 0, 1, 0, 0], false), [vec![0, 2, 4, 5], vec![1, 3]]);
+        assert_eq!(big_sides(2, &[0, 1, 0, 1, 0, 1, 0], false), [vec![0, 2, 4, 6], vec![1, 3, 5]]);
+        assert!(big_layout(3, &[0, 1, 2, 3, 4], false));
+        assert_eq!(big_sides(3, &[0, 1, 2, 3, 4], false), [vec![0, 2, 4], vec![1, 3]]);
+        assert_eq!(big_sides(3, &[0, 1, 2, 3, 4, 5, 6, 7], false), [vec![0, 2, 4, 6], vec![1, 3, 5, 7]]);
         assert_eq!([1, 2, 3, 4].map(|n| big_scale(n, false)), [1.0, 1.0, 2.0 / 3.0, 0.5]);
         assert_eq!([1, 4, 5].map(|n| big_scale(n, true)), [1.0, 1.0, 0.8]);
     }

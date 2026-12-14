@@ -1057,9 +1057,9 @@ impl CustomGame {
     }
 
     /// (the port's own) A script's picture of a local lobby of `n` teams with `bots` bots (`LocalLobby::script_teams`).
-    pub fn script_teams(&mut self, n: u8, bots: usize, fighters: &[String]) {
+    pub fn script_teams(&mut self, n: u8, bots: usize, fighters: &[String], ring_outs: Option<u32>) {
         if let Some(Lobby::Local(l)) = self.lobby.as_mut() {
-            l.script_teams(n, bots, fighters);
+            l.script_teams(n, bots, fighters, ring_outs);
         }
     }
 

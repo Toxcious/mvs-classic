@@ -240,6 +240,10 @@ pub fn fighter_colours(setup: &MatchSetup, me: usize, playing_online: bool, team
     let lab = setup.rules.is_none();
     let online = lab || playing_online;
     let ffa = setup.team_style == TeamStyle::FreeForAll;
+    // Deviation: (the port's own) a Versus match of more than two teams takes Free For All's team colours: my team
+    // the ally's, the others the opponent palettes in team order (Enemy, Team3, Team4), so outlines, percentages and
+    // the scoreboard tell the teams apart (mvs-ui hud.rs `team_palette`). The build has two Versus teams.
+    let many = mvs_sim::setup::many_teams(setup);
     // A spectator (`me` past the players: no fighter, the team past every player's): GetColorIndex gives team 0
     // colour 1 and the others 0, SelectMaterialColor forces the team skins on outside Free For All, Color for Team is
     // the team index's palette (UI specs 55_spectator 4.4, 4.6).
@@ -273,7 +277,7 @@ pub fn fighter_colours(setup: &MatchSetup, me: usize, playing_online: bool, team
                 team_index_palette(team)
             } else if team == mine {
                 0
-            } else if ffa {
+            } else if ffa || many {
                 ffa_team_palette(team, mine)
             } else {
                 1
@@ -283,7 +287,7 @@ pub fn fighter_colours(setup: &MatchSetup, me: usize, playing_online: bool, team
             let team_palette = |t: u8| {
                 if lab || spectator {
                     team_index_palette(t)
-                } else if ffa {
+                } else if ffa || many {
                     ffa_team_palette(t, mine)
                 } else {
                     usize::from(t != mine)

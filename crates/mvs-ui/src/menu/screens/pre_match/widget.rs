@@ -26,7 +26,7 @@ use super::child_widgets::{
 };
 use super::child_widgets::{ROW_DEFAULT, ROW_REMATCH};
 use super::setup::{AnnouncerLine, Exit, PreMatchCall, spec_of};
-use super::setup::{PreMatchPlayer, PreMatchSetup, SPECTATOR_TEAM, is_big};
+use super::setup::{PreMatchPlayer, PreMatchSetup, SPECTATOR_TEAM, is_big, many_teams};
 use crate::bundle::{RosterEntry, SkinInfo};
 use crate::menu::arcade::BOT_ID;
 use crate::menu::controller::{Controller, Cx, Handler};
@@ -2674,6 +2674,51 @@ mod tests {
         assert!(!is_big(&s));
         let l = Layout::of(2, &build_sels(&s, &[entry("a", Some("a"))], &mut || 0.5));
         assert!(!l.big);
+    }
+
+    /// A custom Versus lobby's match of 3 or 4 teams (the port's own), of 3 to 8 players: the row of cards whatever
+    /// the count (the scene's line-up has two sides), only the local player with a Player Info, the cards grouped by
+    /// team in team order with the wider gap between two teams. Free For All of four and two teams of four keep
+    /// theirs.
+    #[test]
+    fn more_teams_take_the_row_of_cards_grouped_by_team() {
+        let of = |teams: &[u8]| {
+            let players = teams.iter().enumerate().map(|(i, &t)| player(&format!("p{i}"), t, i != 0, None)).collect();
+            setup(1, players)
+        };
+        for teams in [&[0, 1, 2][..], &[0, 1, 2, 3], &[0, 1, 2, 0], &[0, 1, 2, 0, 1, 2], &[0, 1, 2, 3, 0, 1, 2, 3]] {
+            let s = of(teams);
+            assert!(many_teams(&s) && is_big(&s), "{teams:?}");
+            let sels = build_sels(&s, &[entry("a", Some("a"))], &mut || 0.5);
+            let widgets: Vec<i32> = sels.iter().map(|s| s.widget).collect();
+            assert_eq!(widgets[0], 0);
+            assert!(widgets[1..].iter().all(|&w| w == -1), "{teams:?}: {widgets:?}");
+            let order = face_off::card_order(&s, &sels);
+            assert_eq!(order.len(), teams.len(), "a card per player");
+            let by_team: Vec<u8> = order.iter().map(|&(a, _)| teams[a]).collect();
+            assert!(by_team.windows(2).all(|w| w[0] <= w[1]), "{teams:?}: grouped {by_team:?}");
+            let ends: Vec<bool> = order.iter().map(|&(_, e)| e).collect();
+            let want: Vec<bool> =
+                (0..by_team.len()).map(|i| by_team.get(i + 1).is_some_and(|&n| n != by_team[i])).collect();
+            assert_eq!(ends, want);
+        }
+        assert_eq!(
+            face_off::card_order(&of(&[0, 1, 2, 0, 1, 2]), &build_sels(&of(&[0, 1, 2, 0, 1, 2]), &[], &mut || 0.5))
+                .iter()
+                .map(|&(a, _)| a)
+                .collect::<Vec<_>>(),
+            vec![0, 3, 1, 4, 2, 5]
+        );
+        // Two teams and Free For All are not more teams; two teams of four keep their player order.
+        assert!(!many_teams(&of(&[0, 1, 0, 1])) && !is_big(&of(&[0, 1, 0, 1])));
+        let ffa = setup(2, (0..4).map(|i| player(&format!("p{i}"), i, i != 0, None)).collect());
+        assert!(!many_teams(&ffa) && !is_big(&ffa));
+        let big = of(&[0, 1, 0, 1, 0, 1, 0, 1]);
+        let order = face_off::card_order(&big, &build_sels(&big, &[], &mut || 0.5));
+        assert_eq!(
+            order.iter().map(|&(a, e)| (a, e)).collect::<Vec<_>>(),
+            (0..8).map(|a| (a, false)).collect::<Vec<_>>()
+        );
     }
 
     /// A custom Versus lobby's 2v1: three players, team = slot % 2.

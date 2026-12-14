@@ -1350,7 +1350,7 @@ fn run_do(
             cx.visit::<mvs_ui::menu::widgets::custom_game::CustomGame, _>(m, |g, _| g.script_spectators(&names));
         }),
         "spectatePreMatch" => screen.with_cx(run, |cx| script_spectate_pre_match(cx, frame)),
-        // `lobbyTeams` (args [teams, bots]) and `rotationStop` (args [names]) are the port's own: pictures of a
+        // `lobbyTeams` (args [teams, bots, ring-outs to win]) and `rotationStop` (args [names]) are the port's own: pictures of a
         // local lobby of three or four teams, and of Winner Stays On's stop, which a local lobby never reaches
         "lobbyTeams" | "rotationStop" => screen.with_cx(run, |cx| {
             let Some(m) = cx.view.manager.get_modal("customGame") else {
@@ -1364,7 +1364,13 @@ fn run_do(
                 .map_or_else(Vec::new, |a| a.iter().filter_map(|n| n.as_str().map(str::to_owned)).collect());
             cx.visit::<mvs_ui::menu::widgets::custom_game::CustomGame, _>(m, |g, _| {
                 if what == "lobbyTeams" {
-                    g.script_teams(u8::try_from(n(0)).unwrap_or(2), usize::try_from(n(1)).unwrap_or(0), &fighters);
+                    let ring_outs = args.get(2).and_then(serde_json::Value::as_u64).and_then(|r| u32::try_from(r).ok());
+                    g.script_teams(
+                        u8::try_from(n(0)).unwrap_or(2),
+                        usize::try_from(n(1)).unwrap_or(0),
+                        &fighters,
+                        ring_outs,
+                    );
                 } else {
                     g.script_rotation(&names);
                 }

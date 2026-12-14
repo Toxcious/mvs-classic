@@ -169,7 +169,8 @@ impl Controller for EOGMatchResults {
             0 => game_text(cx, MR_NAME_RESULT).replace("{Name}", &name).replace("{Result}", &result),
             2 => game_text(cx, MR_NAME_VICTORIOUS).replace("{Name}", &name),
             _ => {
-                let team = if d.spectator {
+                // (the port's own more teams: an enemy winner's team by its number, as a spectator's)
+                let team = if d.spectator || (d.many_teams() && !you_won) {
                     game_text(cx, MR_TEAM_N)
                         .replace("{id}", &winner.map_or(0, |i| d.players[i].team_index + 1).to_string())
                 } else {
@@ -180,7 +181,7 @@ impl Controller for EOGMatchResults {
         };
         set_text(cx, "roundLabel", "");
         let team = find(cx, "teamLabel");
-        let index = match winner.filter(|_| d.spectator) {
+        let index = match winner.filter(|_| d.spectator || d.many_teams()) {
             Some(i) => d.team_colour(i),
             None => i32::from(!you_won),
         };
@@ -217,7 +218,7 @@ impl Controller for EOGMatchResults {
         // Deviation: a Teams match whose sides differ in size (a custom Versus lobby's 2v1) is named "Versus", the
         // lobby's own name for it; the build has no such match.
         let side = |t: i32| d.players.iter().filter(|p| p.team_index == t).count();
-        if d.team_style == 1 && side(0) != side(1) {
+        if d.team_style == 1 && (side(0) != side(1) || d.many_teams()) {
             q = crate::menu::custom_text::VERSUS;
         }
         set_text(cx, "QueueLabel", q);
@@ -281,6 +282,9 @@ impl EOGNametag {
         let colour = if data(cx).is_some_and(|d| d.spectator) {
             let t = u8::try_from(p.entry.team_index).unwrap_or(u8::MAX);
             color_for_index(cx, i32::try_from(mvs_view::skins::team_index_palette(t)).unwrap_or(0))
+        } else if let Some(i) = data(cx).filter(|d| d.many_teams()).map(|d| d.team_colour(p.index)) {
+            // (the port's own more teams: the team's colour, as the HUD has it)
+            color_for_index(cx, i)
         } else {
             palette_entry(cx, if your_team { 0 } else { 1 })
         };

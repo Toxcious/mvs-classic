@@ -28,8 +28,9 @@ const SIDE: f64 = 80.0;
 const TOP: f64 = 250.0;
 /// The row's left side while the perk page (UI_Perks_Equipper_P0, 620 pixels of 1920) is up.
 const LEFT_BESIDE_PAGE: f64 = 860.0;
-/// The space between two cards.
+/// The space between two cards, and between two teams' cards in a match of more than two teams.
 const GAP: f64 = 24.0;
+const TEAM_GAP: f64 = 72.0;
 /// The portrait's height at most, and its height for its width (the character select's tiles).
 const PORTRAIT_H: f64 = 360.0;
 const PORTRAIT_ASPECT: f64 = 1.29;
@@ -53,6 +54,8 @@ struct Card {
     /// The perk card's box.
     perks: WidgetId,
     loadout: WidgetId,
+    /// The space after the card.
+    gap: f64,
 }
 
 /// The row over the screen's canvas.
@@ -70,6 +73,8 @@ pub struct CardPlayer<'a> {
     pub name: &'a str,
     pub character: Option<&'a RosterEntry>,
     pub color: Rgba,
+    /// (more teams) The next card is another team's: the wider gap after this one.
+    pub team_end: bool,
 }
 
 impl CardRow {
@@ -111,8 +116,14 @@ impl CardRow {
         let like = Like::of(cx, under);
         let mut cards = Vec::new();
         for (i, p) in players.iter().enumerate() {
-            let last = i + 1 == players.len();
-            cards.push(card(cx, row, p, &font, &like, last));
+            let gap = if i + 1 == players.len() {
+                0.0
+            } else if p.team_end {
+                TEAM_GAP
+            } else {
+                GAP
+            };
+            cards.push(card(cx, row, p, &font, &like, gap));
         }
         let mut r = CardRow { root, row, cards, left: SIDE };
         r.fit(cx);
@@ -144,7 +155,8 @@ impl CardRow {
     /// The cards and their portraits sized to the row's share of the canvas' width.
     fn fit(&mut self, cx: &mut Cx<'_>) {
         let n = self.cards.len().max(1) as f64;
-        let width = ((CANVAS_W - self.left - SIDE - GAP * (n - 1.0)) / n).max(1.0);
+        let gaps: f64 = self.cards.iter().map(|c| c.gap).sum();
+        let width = ((CANVAS_W - self.left - SIDE - gaps) / n).max(1.0);
         let height = (width * PORTRAIT_ASPECT).min(PORTRAIT_H);
         for c in &self.cards {
             wd(cx, c.cell).w_override = width;
@@ -155,15 +167,9 @@ impl CardRow {
 }
 
 /// A player's card in the row: its column, the portrait, the name, the perk card.
-fn card(cx: &mut Cx<'_>, row: WidgetId, p: &CardPlayer<'_>, font: &Value, like: &Like, last: bool) -> Card {
-    let cell = plain(
-        cx,
-        "SizeBox",
-        "BigMatchCard",
-        json!({}),
-        json!({ "Padding": { "Right": if last { 0.0 } else { GAP } } }),
-        "HorizontalBoxSlot",
-    );
+fn card(cx: &mut Cx<'_>, row: WidgetId, p: &CardPlayer<'_>, font: &Value, like: &Like, gap: f64) -> Card {
+    let cell =
+        plain(cx, "SizeBox", "BigMatchCard", json!({}), json!({ "Padding": { "Right": gap } }), "HorizontalBoxSlot");
     let col = plain(cx, "VerticalBox", "BigMatchCardColumn", json!({}), json!({}), "SizeBoxSlot");
     cx.view.tree_mut().add(cell, col);
     MenuView::add_child(cx, row, cell, None);
@@ -240,7 +246,7 @@ fn card(cx: &mut Cx<'_>, row: WidgetId, p: &CardPlayer<'_>, font: &Value, like: 
     let loadout = MenuView::create(cx, "UI_Perks_Loadout");
     like.apply(cx, loadout);
     MenuView::add_child(cx, scale, loadout, None);
-    Card { sel: p.sel, cell, tile, perks: boxed, loadout }
+    Card { sel: p.sel, cell, tile, perks: boxed, loadout, gap }
 }
 
 /// A scene card's settings, which a row's card takes: the instance's properties (read at its Construct) and what
@@ -288,9 +294,10 @@ fn name_font(cx: &Cx<'_>) -> Value {
 
 /// The name bar's colour of a player on `team` seen from the local player's `mine` (UI_Functions "Color for Team":
 /// the own team's colour, the other side's in teams; in free for all the others by their place among the teams, past
-/// the build's four the opponent palettes in turn: mvs-view skins.rs `ffa_team_palette`).
-pub fn card_color(cx: &Cx<'_>, team_style: u8, mine: u8, team: u8) -> Rgba {
-    if team_style != 2 {
+/// the build's four the opponent palettes in turn: mvs-view skins.rs `ffa_team_palette`). `by_place`: free for all,
+/// or (the port's own) a match of more than two teams, which takes free for all's rule as the match's HUD does.
+pub fn card_color(cx: &Cx<'_>, by_place: bool, mine: u8, team: u8) -> Rgba {
+    if !by_place {
         return color_for_index(cx, i32::from(team != mine));
     }
     color_for_index(cx, ffa_team_palette(team, mine) as i32)

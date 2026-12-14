@@ -16,6 +16,8 @@ use super::game_text;
 
 /// PandaGameInstance: the Delay chain from BPI_ReportStartedCountdown to HideCountdown (2.5 + 3.65 + 0.5 s).
 const HIDE_AT: f64 = 6.65;
+/// (the port's own) VS_Text's font size on the card of three teams and of four (`Countdown::set_teams`).
+const MANY_TEAMS_VS_SIZE: [f64; 2] = [200.0, 160.0];
 
 /// The win condition line's FText by TeamStyle 0 (1v1), 1 (2v2), 2 (Free For All): UI_Countdown's ubergraph
 /// EX_TextConst @2885, @3201, @2586.
@@ -183,6 +185,31 @@ impl Countdown {
             let w = self.t.find(n);
             setup_detailed_text(&mut self.t, w, &vs);
         }
+    }
+
+    /// (the port's own) The card of a match of more than two teams, laid out as Free For All's: no side numbers, and
+    /// in VS_Text every team's count joined by the VS word (`custom_text::vs_numbers`: "2 VS 2 VS 2"), at a size that
+    /// keeps it on the card.
+    // Deviation: the build's card has two sides; its Teams match has two teams.
+    pub fn set_teams(&mut self, sizes: &[usize]) {
+        let w = self.t.find("VS_Text");
+        let vs = self.t.widget(w).text.clone();
+        let vs = if vs.trim().is_empty() { super::custom_text::VS.to_owned() } else { vs };
+        let x = self.t.widget_mut(w);
+        x.text = super::custom_text::vs_numbers(sizes, &vs);
+        x.font_size = if sizes.len() > 3 { MANY_TEAMS_VS_SIZE[1] } else { MANY_TEAMS_VS_SIZE[0] };
+        for n in ["VS_Number_Left", "VS_Number_Right"] {
+            let w = self.t.find(n);
+            setup_detailed_text(&mut self.t, w, "");
+        }
+    }
+
+    /// (the port's own) The win condition line written again (a rule the build's lines do not name), with the
+    /// Chaos Wheel's line under it as `new` puts it.
+    pub fn set_win_line(&mut self, line: &str, wheel: bool) {
+        let line = if wheel { format!("{line}\n{WHEEL_RULE}") } else { line.to_owned() };
+        let win = self.t.find("WinCondition");
+        self.t.widget_mut(win).text = line.to_uppercase();
     }
 
     /// StartCountdown's moment: where the match's ticks begin.

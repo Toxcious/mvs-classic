@@ -621,6 +621,23 @@ impl DropMenu {
         });
     }
 
+    /// (the port's own) The list's labels, in its order, and the selection's.
+    pub fn labels(&self) -> (Vec<String>, Option<String>) {
+        let all: Vec<String> = self.items.iter().map(|p| text(p.get(P_LABEL))).collect();
+        let i = usize::try_from(index_of_id(&self.items, &self.current_selected_id)).ok();
+        let selected = i.and_then(|i| all.get(i).cloned());
+        (all, selected)
+    }
+
+    /// (the port's own) The selection's label written over (the list keeps its own), where `set_active_by_id`
+    /// writes it.
+    pub fn set_selection_label(cx: &mut Cx<'_>, menu: WidgetId, label: &str) {
+        for n in ["WrapSelectionLabel", "AutoWrapSelectionLabel"] {
+            let l = cx.view.tree().find_in(menu, n);
+            wd(cx, l).text = label.to_string();
+        }
+    }
+
     /// The row's interactors: the main one, then the bar's.
     pub fn interactors(cx: &mut Cx<'_>) -> Vec<WidgetId> {
         let bar = Self::bar(cx);

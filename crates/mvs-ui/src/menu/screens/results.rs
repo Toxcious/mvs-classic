@@ -138,17 +138,7 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
         // is 1 on your team and 2 on another (Animate EOG Banner Entrance @104).
         let record = |i: usize| {
             let info = eog.info(i);
-            PodiumRecord {
-                key: info.character,
-                skin: info.skin,
-                // (a spectator's: ColorType = TeamIndex + 1, Animate EOG Banner Entrance)
-                color: if eog.spectator {
-                    u8::try_from(eog.players[i].team_index + 1).unwrap_or(1)
-                } else {
-                    u8::from(!eog.your_team(i))
-                },
-                banner: info.banner,
-            }
+            PodiumRecord { key: info.character, skin: info.skin, color: eog.banner_colour(i), banner: info.banner }
         };
         // The level plays its sequences from its first frame; BPI_PodiumEvent goes to the UI steps.
         cx.scene(SceneCmd::Level(MenuLevel::Podium));

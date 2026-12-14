@@ -114,6 +114,16 @@ pub struct HudSetup {
     /// (the port's own) The Chaos Wheel's pool, by index in `mvs_protocol::lobby_rules::LOBBY_MUTATORS`; None: the
     /// match has no wheel.
     pub wheel: Option<Vec<usize>>,
+    /// (the port's own) The team count of a Versus match of more than two teams (3 or 4,
+    /// `mvs_sim::setup::many_teams`); 0 or 2 otherwise.
+    pub teams: u8,
+}
+
+impl HudSetup {
+    /// (the port's own) A Versus match of more than two teams.
+    pub fn many_teams(&self) -> bool {
+        self.teams > 2
+    }
 }
 
 /// (the port's own) The HUD context mode of a Waves run: the player's portrait alone, the run's counter and clock.
@@ -348,6 +358,8 @@ pub(crate) struct Texts {
     match_point: String,
     blue_advantage: String,
     red_advantage: String,
+    /// MatchResults "TEAM {id}" (MR_TEAM_N): the match point's team of a match of more than two teams.
+    team_n: String,
     /// Comp_Pawn_HitBoxHandler SpawnDodgePopText @214.
     dodged: String,
     /// BaseFighter WallFatigueFX @184.
@@ -429,6 +441,7 @@ impl Texts {
             match_point: t("97DF85FE4DFD44F6D49E27B494C2B076"),
             blue_advantage: t("299C84CF4B1C3DCA9AFF6AB2929B6241"),
             red_advantage: t("4F91679A419902F724AB81A816E9D7C1"),
+            team_n: t("C76E93AE41A1CA22466E3398BA12A52C"),
             dodged: t("971319344D2CEB27CF5231B4A56DA76C"),
             wall_fatigue: t("6C0DABC944F75B535798D7ACC3BB496F"),
             attack_decay: t("05C117C846251BB38B67D1AF9E0B5EC7"),
@@ -627,12 +640,16 @@ enum Part {
 /// UI_Functions Color for Team, as a palette index: the Lab uses the team index; Free For All gives my team 0 and the
 /// others 1 + their place among the other team indexes; two teams give my team 0, the other 1. A team past the
 /// build's four takes the opponent palettes in turn (mvs-view skins.rs `other_team_palette`).
+// Deviation: (the port's own) a Versus match of more than two teams takes Free For All's rule (mvs-view skins.rs
+// `fighter_colours` does the same): my team the ally colour, the others the opponent colours in team order. The build
+// has two Versus teams.
 fn team_palette(setup: &HudSetup, team: u8) -> usize {
     // (a spectator, `me` past the players, sees the team index's palette: Color for Team)
     let Some(mine) = setup.players.get(setup.me).map(|p| p.team) else { return team_index_palette(team) };
     match setup.mode {
         4 => team_index_palette(team),
         3 => ffa_team_palette(team, mine),
+        _ if setup.many_teams() => ffa_team_palette(team, mine),
         _ => usize::from(team != mine),
     }
 }
@@ -819,6 +836,7 @@ impl Hud {
                 .map_or_else(String::new, |k| game_text(text, k)),
             stage_label: setup.arcade.map(|a| arcade_stage(text, MI_ARCADE_STAGE, "{Number}", a)),
             teams: setup.players.iter().map(|p| p.team).collect(),
+            team_count: setup.teams.max(2),
         };
         let scoreboard = Scoreboard::new(b, &players, 0.0, &sb, &ui, &abilities);
         let wheel_card = setup.wheel.clone().map(|pool| {
@@ -834,7 +852,15 @@ impl Hud {
             // Deviation: a Teams match with sides of different sizes (2v1) or of more than two (the port's big
             // matches) shows each side's own count.
             let sizes = [0, 1].map(|t| setup.players.iter().filter(|p| p.team == t).count());
-            if style == 1 && (sizes[0] != sizes[1] || sizes[0] > 2) {
+            if setup.many_teams() {
+                // (the port's own) more than two teams: every team's count, and under the team pools their lives
+                let all: Vec<usize> =
+                    (0..setup.teams).map(|t| setup.players.iter().filter(|p| p.team == t).count()).collect();
+                c.set_teams(&all);
+                if !setup.stocks {
+                    c.set_win_line(&custom_text::pool_win_condition(setup.max_score), setup.wheel.is_some());
+                }
+            } else if style == 1 && (sizes[0] != sizes[1] || sizes[0] > 2) {
                 c.set_sides(text, sizes);
             }
             c
@@ -1695,7 +1721,15 @@ impl Hud {
                 // (the stock rule has no score to show: the lives are the Stocks event's)
                 // Unverified: Free For All's leader texts (BPI_SetIsLeadingFFA, the New Leader warning) are not
                 // ported.
-                if !self.setup.stocks {
+                if self.setup.stocks {
+                } else if self.scoreboard.many_teams() {
+                    // (the port's own) the team pools of more than two teams: the score is the team's lives left,
+                    // and a team with none is out (read from the score shown, not the World, which online may run
+                    // ahead of it)
+                    if let Ok(t) = u8::try_from(*team) {
+                        self.scoreboard.team_lives(t, *score as i64, *score <= 0.0);
+                    }
+                } else {
                     let team = usize::try_from(*team).unwrap_or(usize::MAX);
                     self.scoreboard.score(team, *score as i32, *is_leader, *tied, real);
                 }
@@ -1708,7 +1742,16 @@ impl Hud {
             // PandaGameState DisplayMatchPointClient (@6611-7255): ShowMatchWarning(MATCH POINT!, the advantage
             // text, Color for Team(the scoring team), (0, 0, 0, 0)): offline the team's name.
             Event::MatchPointShow { team } => {
-                let adv = if *team == 0 { &self.texts.blue_advantage } else { &self.texts.red_advantage };
+                // (the port's own) more than two teams: "TEAM {id}" (MR_TEAM_N, the results' name of a team), the
+                // build's lines naming blue (team 0) and red (team 1) alone.
+                let named = self.setup.many_teams().then(|| self.texts.team_n.replace("{id}", &(team + 1).to_string()));
+                let adv = if let Some(n) = &named {
+                    n
+                } else if *team == 0 {
+                    &self.texts.blue_advantage
+                } else {
+                    &self.texts.red_advantage
+                };
                 let color = usize::try_from(*team).ok().and_then(|t| self.team_colors.get(t)).copied();
                 let color = color.unwrap_or(self.team_colors[0]);
                 for p in warning_pops(&self.texts.match_point, adv, color, [0.0; 4], None) {

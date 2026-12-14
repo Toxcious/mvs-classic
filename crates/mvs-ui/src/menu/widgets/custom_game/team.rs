@@ -63,13 +63,16 @@ impl CustomGameTeam {
         }
     }
 
-    /// A row's portrait (the IconButton's SizeBox) at the column's width: the tree's, or a narrow one.
+    /// A row's portrait (the IconButton's SizeBox) at the column's width: the tree's, or a narrow one; and its bot
+    /// difficulty drop fitted to it (`CustomGamePlayer::set_narrow`).
     fn fit_portrait(&mut self, cx: &mut Cx<'_>, row: WidgetId) {
         let t = cx.view.tree();
         let Some(icon) = t.find_opt(row, "IconButton") else { return };
         let sb = t.find_in(icon, "SizeBox_0");
         let own = *self.portrait_w.get_or_insert(t.widget(sb).w_override);
         wd(cx, sb).w_override = if self.narrow { PORTRAIT_NARROW } else { own };
+        let narrow = self.narrow;
+        cx.visit::<CustomGamePlayer, _>(row, |c, cx| c.set_narrow(cx, narrow));
     }
 
     pub(super) fn team_index(cx: &Cx<'_>) -> i32 {

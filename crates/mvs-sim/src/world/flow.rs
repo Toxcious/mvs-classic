@@ -631,6 +631,12 @@ fn run_timer(w: &mut World, cmd: TimerCmd) {
                 return;
             }
             w.events.push(Event::MatchPointShow { team });
+            // Deviation: (the port's own) a match of more than two teams has no line for its teams: the build's
+            // announcer names blue (team 0) and red (team 1), colours a team of such a match need not have on the
+            // screen, so the warning plays without a line. The packs' matchpoint_generic line is not imported.
+            if S::many_teams(&w.setup) {
+                return;
+            }
             announce(w, if team == 0 { "announcer_matchpoint_blue" } else { "announcer_matchpoint_red" });
         }
         TimerCmd::RemoveCameraFocus { fighter } => {

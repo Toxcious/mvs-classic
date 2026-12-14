@@ -29,9 +29,11 @@ const NAME_H: f64 = 48.0;
 const NAME_TEXT: f64 = 30.0;
 const STATS_H: f64 = 90.0;
 
-/// Whether a match's results take the big layout: more players than the podium has places.
+/// Whether a match's results take the big layout: more players than the podium has places, or (the port's own) a
+/// match of more than two teams, whose podium sequence has places for two sides: the winners stand on the podium,
+/// every other team in the row.
 pub fn is_big(eog: &EndOfGame) -> bool {
-    eog.players.len() > PODIUM_PLACES
+    eog.players.len() > PODIUM_PLACES || eog.many_teams()
 }
 
 /// The podium's two lists of a big match from the winners (your own first): the sequence's winner places (two, one in

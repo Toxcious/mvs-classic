@@ -176,10 +176,11 @@ impl PreMatch {
     /// fighter the character select put up leaves the scene (no fighter or banner under the row), and the screen
     /// goes on as the sequence's ShowVS would: the mode label, then the perks after its Delay(2.0) PM@87518.
     pub(super) fn big_face_off(&mut self, cx: &mut Cx<'_>) {
-        let style = self.setup.team_style;
+        let by_place = self.setup.team_style == 2 || many_teams(&self.setup);
         let mine = self.team_of(self.me());
-        let shown: Vec<usize> =
-            (0..self.sels.len()).filter(|&a| self.setup.players[self.sels[a].player].team != SPECTATOR_TEAM).collect();
+        let team = |a: usize| self.setup.players[self.sels[a].player].team;
+        let order = card_order(&self.setup, &self.sels);
+        let shown: Vec<usize> = order.iter().map(|&(a, _)| a).collect();
         let names: Vec<String> = shown
             .iter()
             .map(|&a| {
@@ -187,8 +188,7 @@ impl PreMatch {
                 if p.username.is_empty() { cx.view.game_text(TEXT_BOT_NAME).to_string() } else { p.username.clone() }
             })
             .collect();
-        let colors: Vec<_> =
-            shown.iter().map(|&a| card_color(cx, style, mine, self.setup.players[self.sels[a].player].team)).collect();
+        let colors: Vec<_> = shown.iter().map(|&a| card_color(cx, by_place, mine, team(a))).collect();
         let players: Vec<CardPlayer<'_>> = shown
             .iter()
             .enumerate()
@@ -197,6 +197,7 @@ impl PreMatch {
                 name: &names[i],
                 character: self.sels[a].character.as_ref(),
                 color: colors[i],
+                team_end: order[i].1,
             })
             .collect();
         let under = find(cx, LOADOUTS[1]);
@@ -403,4 +404,17 @@ impl PreMatch {
         }
         self.apply_perk_locations(cx);
     }
+}
+
+/// (the port's own big matches) The row's cards: the selections of every player but a spectator, in player order; in
+/// a match of more than two teams (`many_teams`) each team's together in team order, with whether the next card is
+/// another team's (the row's wider gap).
+pub(super) fn card_order(setup: &PreMatchSetup, sels: &[Sel]) -> Vec<(usize, bool)> {
+    let team = |a: usize| setup.players[sels[a].player].team;
+    let many = many_teams(setup);
+    let mut shown: Vec<usize> = (0..sels.len()).filter(|&a| team(a) != SPECTATOR_TEAM).collect();
+    if many {
+        shown.sort_by_key(|&a| (team(a), a));
+    }
+    (0..shown.len()).map(|i| (shown[i], many && shown.get(i + 1).is_some_and(|&b| team(b) != team(shown[i])))).collect()
 }

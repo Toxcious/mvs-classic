@@ -502,6 +502,7 @@ pub(crate) fn hud_setup(inputs: &HudInputs, world: &World, me: usize, online: bo
             arcade,
             ui: inputs.ui.clone(),
             wheel: crate::wheel::hud_pool(setup),
+            teams: 2,
         };
     }
     let players = world
@@ -544,6 +545,7 @@ pub(crate) fn hud_setup(inputs: &HudInputs, world: &World, me: usize, online: bo
         arcade,
         ui: inputs.ui.clone(),
         wheel: crate::wheel::hud_pool(setup),
+        teams: if mvs_sim::setup::many_teams(setup) { mvs_sim::setup::team_count(setup) } else { 2 },
     }
 }
 
@@ -660,6 +662,7 @@ fn end_of_game(w: &World, me: usize, usernames: &[String], peers: &[String]) -> 
         info,
         arcade: None,
         players,
+        teams: if mvs_sim::setup::many_teams(&w.setup) { mvs_sim::setup::team_count(&w.setup) } else { 2 },
     }
 }
 

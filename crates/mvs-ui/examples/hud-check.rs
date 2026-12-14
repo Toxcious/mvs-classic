@@ -113,6 +113,7 @@ fn hud_setup(w: &mvs_sim::World, header: &mvs_ui::tape::TapeHeader) -> HudSetup 
         arcade: None,
         ui: mvs_settings::UiSettings::default(),
         wheel: setup.wheel.as_ref().map(|w| w.pool.iter().filter_map(|k| mvs_mutators::find(k)).collect()),
+        teams: 2,
     }
 }
 

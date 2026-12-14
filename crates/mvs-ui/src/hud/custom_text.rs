@@ -11,6 +11,20 @@ pub fn stock_win_condition(style: usize, stocks: i32) -> String {
     }
 }
 
+/// (More teams) The countdown card's win condition line under the team pools: each team's shared lives.
+pub fn pool_win_condition(lives: i32) -> String {
+    format!("Each team has {lives} {}, last team standing wins", if lives == 1 { "life" } else { "lives" })
+}
+
+/// (More teams) The word between two teams' counts on the countdown card, where its VS_Text has none.
+pub const VS: &str = "VS";
+
+/// (More teams) One side of the countdown card in a match of more than two teams: its teams' player counts joined by
+/// the card's VS word ("2 VS 2").
+pub fn vs_numbers(sizes: &[usize], vs: &str) -> String {
+    sizes.iter().map(ToString::to_string).collect::<Vec<_>>().join(&format!(" {vs} "))
+}
+
 /// (Big matches) The countdown card's VS number of a side of more than two, which the build's TeamStyle numbers ("1",
 /// "2") do not hold: its player count.
 pub fn vs_number(players: usize) -> String {
