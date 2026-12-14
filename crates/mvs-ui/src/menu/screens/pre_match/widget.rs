@@ -408,6 +408,9 @@ const D_START_PERKS: u32 = 121;
 const D_REFRESH_STACKS: u32 = 122;
 /// The timer's expiry, run on the tick after `H_TIME_EXPIRED`.
 const D_TIME_EXPIRED: u32 = 123;
+/// (the port's own big matches) The cards' entrance has darkened the fighter select: the scene's cut
+/// (`big_face_off_cut`).
+const D_CARDS_CUT: u32 = 124;
 /// A delay of a player: the id plus its index in `sels`.
 const D_BOT_LOCK_A: u32 = 0x200;
 const D_BOT_LOCK_B: u32 = 0x300;
@@ -671,6 +674,10 @@ pub struct PreMatch {
     map_reveal_bound: bool,
     /// (the port's own big matches) The row of cards past four players, made at the face-off.
     cards: Option<CardRow>,
+    /// (the port's own big matches) The map's reveal under the cards (MatchReady): its start time.
+    reveal_start: f64,
+    /// (the port's own big matches) The cards' entrance (`CardRow::enter`): its start time.
+    enter_start: f64,
 }
 
 impl PreMatch {
@@ -706,6 +713,8 @@ impl PreMatch {
             perks_dirty: false,
             all_perks_selected: false,
             header_fade_start: -1.0,
+            reveal_start: -1.0,
+            enter_start: -1.0,
             equipper_bound: false,
             loadout_built: [false; 5],
             backstop_pending: false,
@@ -2321,6 +2330,18 @@ impl Controller for PreMatch {
     }
 
     fn timers(&mut self, cx: &mut Cx<'_>, _dt: f64) {
+        if self.enter_start >= 0.0 {
+            let t = cx.now() - self.enter_start;
+            if !self.cards.as_ref().is_some_and(|r| r.enter(cx, t)) {
+                self.enter_start = -1.0;
+            }
+        }
+        if self.reveal_start >= 0.0 {
+            let t = cx.now() - self.reveal_start;
+            if !self.cards.as_ref().is_some_and(|r| r.reveal(cx, t)) {
+                self.reveal_start = -1.0;
+            }
+        }
         if self.header_fade_start >= 0.0 {
             // ShowPerksNow's fade PM@1925-2484: Lerp(0, 1, clamp(elapsed / 0.5)), then the rest of it
             let a = ((cx.now() - self.header_fade_start) / 0.5).clamp(0.0, 1.0);
@@ -2533,6 +2554,7 @@ impl Controller for PreMatch {
             }
             D_PLAYERS_FOUND => self.opponents_revealed(cx),
             D_FACE_OFF_DONE => self.transition_complete(cx, "FaceOff"),
+            D_CARDS_CUT => self.big_face_off_cut(cx),
             D_TO_PERKS => {
                 // (from the face-off's states alone: 4 a local game's, 10 its timed-out pick's)
                 let s = self.state;

@@ -72,6 +72,12 @@ pub struct PreviewSpec {
 pub enum SeqCmd {
     /// BPI_PreMatchTransition(name) to the PreMatch level.
     Transition(String),
+    /// (the port's own big matches) "MatchReady" for a screen with no line-up: the clash sequence's map parts alone
+    /// (`PreMatchLevel::map_reveal`).
+    MapReveal,
+    /// (the port's own big matches) The cards come up in place of the line-up: the slants go and the map runs edge to
+    /// edge behind them (`PreMatchLevel::card_view`).
+    CardView,
     /// The found match's map, whose picture the level fetches for NastyMapBGChange.
     PreloadMap(String),
     /// The game state's SkinDataReceived.

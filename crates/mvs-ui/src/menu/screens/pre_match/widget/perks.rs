@@ -356,10 +356,21 @@ impl PreMatch {
             cx.visit::<PerksLoadout, _>(lo, |l, cx| l.exit(cx));
         }
         let me = cx.w;
-        cx.view.play(me, "FadeOut", false, 1.0);
+        // Deviation (the port's own big matches): the build's FadeOut takes the whole page off the line-up of four;
+        // a big match has no line-up, so its cards stay over the map while the rest of the page fades
+        // (`CardRow::reveal`), and the level plays the clash with the map's parts alone (`SeqCmd::MapReveal`).
+        let big = self.cards.is_some();
+        if let Some(r) = &mut self.cards {
+            r.begin_reveal(cx);
+            self.reveal_start = cx.now();
+        } else {
+            cx.view.play(me, "FadeOut", false, 1.0);
+        }
         // PM@8496: PM_NewSlants plays Seq_Clash (free for all: Seq_Clash_FFA_New), 3.0667 s. No scene: the sounds of
         // its master audio track at their section starts.
-        if self.level {
+        if self.level && big {
+            cx.scene(SceneCmd::Sequence(SeqCmd::MapReveal));
+        } else if self.level {
             self.transition_hook(cx, "MatchReady");
         } else {
             cx.post("ui_prematch_clash_leadin");

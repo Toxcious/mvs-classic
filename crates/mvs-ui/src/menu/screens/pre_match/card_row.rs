@@ -36,6 +36,24 @@ const NAME_TEXT: f64 = 30.0;
 const NAME_PAD: f64 = 14.0;
 /// The scene behind the cards: black at this opacity.
 const DIM: f64 = 0.7;
+/// The entrance (`CardRow::enter`): the fighter select darkens to `DIP` over `CardRow::CUT_S`, the scene cuts under
+/// it, the dark settles to `DIM` over `SETTLE_S`, and each card fades in rising `RISE` canvas units over `CARD_IN_S`,
+/// one `STAGGER_S` after the one before.
+const DIP: f64 = 0.92;
+const SETTLE_S: f64 = 0.4;
+const CARD_IN_S: f64 = 0.3;
+const STAGGER_S: f64 = 0.04;
+const RISE: f64 = 50.0;
+/// The map behind the cards once it is revealed: black at this opacity, evenly over it.
+const REVEAL_DIM: f64 = 0.35;
+/// UI_PreMatch FadeOut's length (ScaleBox_0 RenderOpacity 1 -> 0).
+const REVEAL_FADE_S: f64 = 1.0;
+/// Seq_Clash's (and Seq_Clash_FFA_New's) times, from the clash's start: the banners' BannerMask 0 -> 1 (2.1 to
+/// 2.25 s), the slants' OffsetX to their white end (2.1 to 2.5 s), the Fade track to black (2.5 to 2.6167 s: ticks
+/// 60000 and 62800 of 24000).
+const BANNERS_OUT_S: [f64; 2] = [2.1, 2.25];
+const WHITE_S: [f64; 2] = [2.1, 2.5];
+const BLACK_S: [f64; 2] = [2.5, 62800.0 / 24000.0];
 
 /// A player's card.
 #[derive(Debug)]
@@ -56,6 +74,12 @@ struct Card {
 #[derive(Debug)]
 pub struct CardRow {
     root: WidgetId,
+    dim: WidgetId,
+    /// The clash's white over the map, between the dim and the cards.
+    white: WidgetId,
+    board: WidgetId,
+    /// The page's other widgets and their opacity when the map's reveal started (`begin_reveal`).
+    page: Vec<(WidgetId, f64)>,
     cards: Vec<Card>,
     /// A band per team block (none in free for all).
     bands: Vec<WidgetId>,
@@ -100,7 +124,7 @@ impl CardRow {
             cx,
             "Border",
             "BigMatchCardsDim",
-            json!({ "Background": {}, "BrushColor": linear([0.0, 0.0, 0.0, DIM]) }),
+            json!({ "Background": {}, "BrushColor": linear([0.0, 0.0, 0.0, 1.0]) }),
             json!({}),
             "OverlaySlot",
         );
@@ -108,8 +132,24 @@ impl CardRow {
             let w = wd(cx, dim);
             w.h_align = HAlign::Fill;
             w.v_align = VAlign::Fill;
+            w.opacity = DIM;
         }
         cx.view.tree_mut().add(root, dim);
+        let white = plain(
+            cx,
+            "Border",
+            "BigMatchCardsWhite",
+            json!({ "Background": {}, "BrushColor": linear([1.0, 1.0, 1.0, 1.0]) }),
+            json!({}),
+            "OverlaySlot",
+        );
+        {
+            let w = wd(cx, white);
+            w.h_align = HAlign::Fill;
+            w.v_align = VAlign::Fill;
+            w.opacity = 0.0;
+        }
+        cx.view.tree_mut().add(root, white);
         let board = plain(cx, "CanvasPanel", "BigMatchCardBoard", json!({}), json!({}), "OverlaySlot");
         {
             let w = wd(cx, board);
@@ -133,7 +173,8 @@ impl CardRow {
         let font = name_font(cx);
         let like = Like::of(cx, under);
         let cards = players.iter().map(|p| card(cx, board, p, &font, &like)).collect();
-        let mut r = CardRow { root, cards, bands, grouping, teams, vs, left: SIDE };
+        let mut r =
+            CardRow { root, dim, white, board, page: Vec::new(), cards, bands, grouping, teams, vs, left: SIDE };
         r.place(cx);
         r
     }
@@ -143,10 +184,76 @@ impl CardRow {
         wd(cx, self.root).vis = if shown { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
     }
 
+    /// The entrance's dark over the fighter select is full this long after its start: the scene cuts here.
+    pub const CUT_S: f64 = 0.2;
+
+    /// The entrance `t` seconds in: the dark rises over the fighter select to `DIP` (ease out) until `CUT_S`, then
+    /// settles to `DIM` (ease in and out) while the cards, in order, fade in and rise into place (ease out); a team's
+    /// band comes in with its first card. False once it is over.
+    pub fn enter(&self, cx: &mut Cx<'_>, t: f64) -> bool {
+        let out = |k: f64| 1.0 - (1.0 - k).powi(3);
+        let dim = if t < Self::CUT_S {
+            DIP * out(t / Self::CUT_S)
+        } else {
+            let k = ((t - Self::CUT_S) / SETTLE_S).clamp(0.0, 1.0);
+            DIP + (DIM - DIP) * k * k * (3.0 - 2.0 * k)
+        };
+        wd(cx, self.dim).opacity = dim;
+        let card_at = |i: usize| out(((t - Self::CUT_S - i as f64 * STAGGER_S) / CARD_IN_S).clamp(0.0, 1.0));
+        for (i, c) in self.cards.iter().enumerate() {
+            let e = card_at(i);
+            let w = wd(cx, c.cell);
+            w.opacity = e;
+            w.transform.translation = [0.0, RISE * (1.0 - e)];
+        }
+        let mut first = 0;
+        for (b, &n) in self.bands.iter().zip(&self.teams) {
+            wd(cx, *b).opacity = card_at(first);
+            first += n;
+        }
+        let last = self.cards.len().saturating_sub(1) as f64 * STAGGER_S + CARD_IN_S;
+        t < Self::CUT_S + SETTLE_S.max(last)
+    }
+
     /// The cards beside the perk page while it is up, over the whole width when it is not.
     pub fn beside_page(&mut self, cx: &mut Cx<'_>, page: bool) {
         self.left = if page { LEFT_BESIDE_PAGE } else { SIDE };
         self.place(cx);
+    }
+
+    /// The map's reveal starts: the page's other widgets (the header, the labels, the backdrop) are noted to fade
+    /// out while the cards stay, and every card's perk tooltip goes, as a scene card's Exit dismisses its own
+    /// (UI_Perks_Loadout Exit @11295), with no fly-out: the perks stay on the cards.
+    pub fn begin_reveal(&mut self, cx: &mut Cx<'_>) {
+        let canvas = cx.view.tree().widget(self.root).parent.expect("the cards sit in the screen's canvas");
+        let others: Vec<WidgetId> =
+            cx.view.tree().widget(canvas).children.iter().copied().filter(|&w| w != self.root).collect();
+        self.page = others.into_iter().map(|w| (w, cx.view.tree().widget(w).opacity)).collect();
+        for c in &self.cards {
+            cx.visit::<PerksLoadout, _>(c.loadout, |l, cx| {
+                l.dismiss_tooltips(cx);
+                l.allow_tooltips(cx, false);
+            });
+        }
+    }
+
+    /// The reveal `t` seconds into the clash: over the page's FadeOut (1.0 s) the page's other widgets fade out and
+    /// the dim behind the cards goes from `DIM` down to `REVEAL_DIM`; then the clash's hand-off as the line-up has
+    /// it: the cards go as the banners do (`BANNERS_OUT_S`), the screen turns white as the slants do (`WHITE_S`), and
+    /// the white goes to black with the Fade track (`BLACK_S`; the scene under it fades on the post chain, the dim
+    /// back up over it). False once it is over.
+    pub fn reveal(&self, cx: &mut Cx<'_>, t: f64) -> bool {
+        let at = |span: [f64; 2]| ((t - span[0]) / (span[1] - span[0])).clamp(0.0, 1.0);
+        let a = (t / REVEAL_FADE_S).clamp(0.0, 1.0);
+        for &(w, o) in &self.page {
+            wd(cx, w).opacity = o * (1.0 - a);
+        }
+        let black = at(BLACK_S);
+        let dim = DIM + (REVEAL_DIM - DIM) * a;
+        wd(cx, self.dim).opacity = dim + (DIM - dim) * black;
+        wd(cx, self.board).opacity = 1.0 - at(BANNERS_OUT_S);
+        wd(cx, self.white).opacity = at(WHITE_S) * (1.0 - black);
+        black < 1.0
     }
 
     /// The perk card of the player at `sel`.

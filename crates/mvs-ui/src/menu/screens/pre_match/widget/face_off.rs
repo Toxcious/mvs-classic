@@ -217,28 +217,49 @@ impl PreMatch {
         for (a, lo) in row.loadouts() {
             self.fill_loadout(cx, lo, a, false);
             cx.visit::<PerksLoadout, _>(lo, |l, cx| {
-                l.update_character_info(cx);
+                // at once, not after Update Character Info's 0.2 s: the cards come up whole (they showed the
+                // widget's placeholder text until then)
+                l.show_character_info(cx);
                 l.toggle_perks_display(cx, false);
             });
         }
         self.hold_perk_pictures(cx, &shown);
+        // the entrance: the fighter select darkens, the scene cuts under the dark (`big_face_off_cut`), the cards
+        // rise in
+        row.enter(cx, 0.0);
         self.cards = Some(row);
+        self.enter_start = cx.now();
         // the local plate goes with the scene's line-up
         let p0 = Self::player_info_w(cx, 0);
         wd(cx, p0).vis = Vis::Collapsed;
         self.diamond_once = true;
-        // the mode label: two teams' VS between the sides (`CardRow` places it), not free for all's or more teams'
-        // over the cards; the local fighter goes with the line-up
+        self.transition_complete(cx, "FaceOff");
+        let me = cx.w;
+        cx.view.delay(CardRow::CUT_S, Handler { owner: me, id: D_CARDS_CUT });
+    }
+
+    /// (the port's own big matches) The cards' entrance has darkened the fighter select: the local fighter leaves
+    /// the scene, the level drops the slants (`SeqCmd::CardView`), the mode label comes in (two teams' VS between
+    /// the sides, `CardRow` places it; not free for all's or more teams' over the cards), and the perks follow
+    /// after ShowVS's Delay(2.0) PM@87518.
+    pub(super) fn big_face_off_cut(&mut self, cx: &mut Cx<'_>) {
+        if self.cards.is_none() {
+            return;
+        }
+        let versus = self.setup.team_style != 2 && !many_teams(&self.setup);
+        let ml = Self::mode_label_w(cx);
         cx.visit::<PMModeLabel, _>(ml, |m, cx| {
             m.enter(cx);
-            if grouping == Grouping::Versus {
+            if versus {
                 set_vis(cx, "FFAText", Vis::Collapsed);
             } else {
                 set_vis_all(cx, &["UI_DetailedText_VS_PM", "FFAText"], Vis::Collapsed);
             }
         });
         cx.scene(SceneCmd::Preview { slot: 0, spec: None });
-        self.transition_complete(cx, "FaceOff");
+        if self.level {
+            cx.scene(SceneCmd::Sequence(SeqCmd::CardView));
+        }
         let me = cx.w;
         cx.view.delay(2.0, Handler { owner: me, id: D_TO_PERKS });
     }

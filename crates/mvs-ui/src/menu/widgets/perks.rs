@@ -1840,9 +1840,15 @@ impl Controller for PerksLoadout {
             }
             return;
         }
-        if id != R_CHARACTER_INFO {
-            return;
+        if id == R_CHARACTER_INFO {
+            self.show_character_info(cx);
         }
+    }
+}
+
+impl PerksLoadout {
+    /// Update Character Info's body after its delay: the selection's name, skin and level tag.
+    pub fn show_character_info(&mut self, cx: &mut Cx<'_>) {
         let Some(s) = self.selection.clone() else { return };
         let set = |cx: &mut Cx<'_>, n: &str, t: &str| {
             let w = find(cx, n);

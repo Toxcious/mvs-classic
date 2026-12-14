@@ -285,6 +285,8 @@ pub struct PreMatchLevel {
     /// TimelineMapChange's seconds played; negative when not playing.
     map_pan: f64,
     sequence: Option<ActiveSeq>,
+    /// (the port's own big matches) The sequences play their map parts alone (`map_reveal`).
+    map_only: bool,
     emitters: LevelEmitters,
     banners: Vec<LevelBanner>,
     /// The banner elements' meshes of the last tick (their places follow the tick's).
@@ -482,6 +484,7 @@ impl PreMatchLevel {
             map_load: None,
             map_pan: -1.0,
             sequence: None,
+            map_only: false,
             emitters: LevelEmitters::new(&data.emitters),
             banners,
             element_meshes: Vec::new(),
@@ -568,6 +571,14 @@ impl PreMatchLevel {
         self.start(&mut p)?;
         match cmd {
             SeqCmd::Transition(name) => self.transition(&mut p, &name),
+            SeqCmd::MapReveal => {
+                self.map_reveal();
+                Ok(())
+            }
+            SeqCmd::CardView => {
+                self.card_view();
+                Ok(())
+            }
             SeqCmd::PreloadMap(level) => {
                 self.preload_map(&p, &level);
                 Ok(())
@@ -615,6 +626,37 @@ impl PreMatchLevel {
             self.nasty_map_bg_change(p, name);
         }
         Ok(())
+    }
+
+    /// (the port's own big matches) MatchReady under a screen of cards, with no fighters and no banners: the map
+    /// full screen behind the cards, then the clash's hand-off. The slants stay hidden (`card_view`, again here for a
+    /// reveal that came without it), and the clash sequence plays with only what is not the line-up's: its Fade track
+    /// (to black), its three sounds and its camera shake. Left out: the slants' material tracks (the edges that slide
+    /// in and out, then turn the screen white: the screen draws that white over the map itself), the GlowOrb burst
+    /// and the lens flare's scale (particle and transform tracks), the slants' visibility tracks.
+    // Deviation: the build's MatchReady is the full Seq_Clash / Seq_Clash_FFA_New over the four fighters; the build
+    // has no screen past four players.
+    fn map_reveal(&mut self) {
+        self.card_view();
+        self.map_only = true;
+        self.play_sequence(if self.ffa() { "Seq_Clash_FFA_New" } else { "Seq_Clash" }, SeqEnd::None);
+    }
+
+    /// (the port's own big matches) The cards come up where the build's PlayersFound starts the line-up: the
+    /// character select's slants (UI_Plane_BlueTeam, _RedTeam, _FFA) go at once, and the camera stands at
+    /// CameraTarget_Faceoff, where PlayersFound lerps it: from the character select's CameraTarget_CharSelect the
+    /// background plane stops short of the frame's left edge (the slants cover that strip). The cut is under the
+    /// cards, which come up on the same frame.
+    // Deviation: the build's PlayersFound slides the slants aside over the four fighters (Timeline_0); the build
+    // has no screen past four players.
+    fn card_view(&mut self) {
+        for s in [&mut self.blue, &mut self.red, &mut self.ffa_slant] {
+            s.visible = false;
+        }
+        let a = &self.data.anchors["CameraTarget_Faceoff"];
+        (self.cam_loc, self.cam_rot) = (a.loc, a.rot);
+        self.cam_delay = false;
+        self.cam_lerp.playing = false;
     }
 
     /// SetupCharSelect @29969: AnimateInvite (a party's, not ported), StartCameraLerp(0,
@@ -996,6 +1038,11 @@ impl PreMatchLevel {
                         }
                     }
                 }
+                SeqTrack::Particle { .. } | SeqTrack::Transform { .. } | SeqTrack::Visibility { .. }
+                    if self.map_only => {}
+                SeqTrack::ComponentMaterial { binding, .. }
+                    if self.map_only
+                        && binding.as_ref().and_then(|b| b.first()).and_then(|b| slant_of(b)).is_some() => {}
                 SeqTrack::Particle { binding, keys, .. } => {
                     for k in keys.iter().filter(|k| span.crossed(k.t)) {
                         for b in binding.iter().flatten() {
