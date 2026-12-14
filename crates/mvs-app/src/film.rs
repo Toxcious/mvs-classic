@@ -20,6 +20,9 @@
 //!   fighter's place is its feet: `up` raises the pivot to its chest;
 //! - `shake` is the degrees the view wanders by and `shake_hz` how often (a hand-held 0.3 at 1.2; a hit's 1 at 14,
 //!   keyed down to 0 over a few frames);
+//! - `aperture` is the depth of field: the degrees the lens swings about the pivot between a blurred frame's
+//!   pictures (`blur` below; nothing without it), so what is at the pivot's depth stays sharp and the rest softens
+//!   with its distance from it (0.15 a soft background, 0.5 a strong one; `blur` 16 or more keeps it smooth);
 //! - `vignette` is how far the picture darkens to its corners (the game's 0.4; 0 not at all), `bloom` the glow of
 //!   bright things as a factor of the stage's, `exposure` the scene's brightness before the tone curve (2 a stop
 //!   brighter: a flash keyed up and down over a few frames) and `fade` the fade to black (0 none, 1 black);
@@ -119,6 +122,7 @@ struct KeyFile {
     bloom: Option<f64>,
     exposure: Option<f64>,
     fade: Option<f64>,
+    aperture: Option<f64>,
     hud: Option<bool>,
     ease: Option<Ease>,
 }
@@ -189,8 +193,8 @@ impl CardFile {
 
 /// The values a move takes between keys: the yaw, the pitch, the logarithms of the zoom and the lens, the distance
 /// (0: the game's), the roll, the pivot's right and up, the hold, the track, the smoothing, the shake and its rate,
-/// then the grade: the vignette, the bloom, the exposure and the fade.
-const MOVED: usize = 17;
+/// then the grade: the vignette, the bloom, the exposure and the fade; then the aperture.
+const MOVED: usize = 18;
 const ZOOM: usize = 2;
 const LENS: usize = 3;
 const TRACK: usize = 9;
@@ -202,7 +206,7 @@ fn game_view() -> [f64; MOVED] {
     v[TRACK] = 1.0;
     v[SHAKE_HZ] = 1.2;
     let g = mvs_render::Grade::default();
-    v[13..].copy_from_slice(&[g.vignette, g.bloom, g.exposure, g.fade].map(f64::from));
+    v[13..17].copy_from_slice(&[g.vignette, g.bloom, g.exposure, g.fade].map(f64::from));
     v
 }
 
@@ -237,6 +241,7 @@ pub struct Shot {
     pub shake: f64,
     pub shake_hz: f64,
     pub grade: mvs_render::Grade,
+    pub aperture: f64,
     pub hud: bool,
 }
 
@@ -263,6 +268,7 @@ fn shot_of(v: &[f64; MOVED], follow: Follow, hud: bool) -> Shot {
             exposure: v[15].max(0.0) as f32,
             fade: v[16].clamp(0.0, 1.0) as f32,
         },
+        aperture: v[17].max(0.0),
         hud,
     }
 }
@@ -384,6 +390,7 @@ impl Film {
                 k.bloom.unwrap_or(l[14]),
                 k.exposure.unwrap_or(l[15]),
                 k.fade.unwrap_or(l[16]),
+                k.aperture.unwrap_or(l[17]),
             ];
             last = Key { at: k.at, v, follow, hud: k.hud.unwrap_or(last.hud), ease: k.ease.unwrap_or_default() };
             keys.push(last);
@@ -533,6 +540,15 @@ impl Film {
         cam.lens = s.lens;
         cam.roll = s.roll;
         cam.pan = [0, 1, 2].map(|k| pov.right[k] * s.right + if k == 2 { s.up } else { 0.0 });
+        if s.aperture > 0.0 && self.blur > 1 {
+            // (the lens at a point of its disc, the points an even spiral over a frame's pictures: an orbit about
+            // the pivot leaves the pivot's depth where it is on the picture)
+            let k = f64::from(self.sub);
+            let r = ((k + 0.5) / f64::from(self.blur)).sqrt() * s.aperture;
+            let turn = k * 2.399_963_229_728_653;
+            cam.yaw += r * turn.cos();
+            cam.pitch += r * turn.sin();
+        }
         if s.shake > 0.0 {
             let t = n / 60.0 * s.shake_hz;
             cam.yaw += noise(t, 1) * s.shake;
@@ -712,6 +728,25 @@ mod tests {
         assert!((times[1] - 10.125).abs() < 1e-9 && (times[3] - 10.375).abs() < 1e-9 && (times[4] - 11.0).abs() < 1e-9);
         // (a quarter of white's light is sRGB 137)
         assert_eq!(out, vec![(0, vec![137, 137, 137, 255]), (1, vec![137, 137, 137, 255])]);
+    }
+
+    #[test]
+    fn an_open_aperture_moves_the_lens_about_the_pivot_between_a_frames_pictures() {
+        let text = r#"{"start": 0, "frames": 1, "blur": 4, "cam": [{"at": 0, "aperture": 1}]}"#;
+        let mut f = Film::parse(text).unwrap();
+        let (pivot, dist) = pivot_of(&pov());
+        let mut lenses = Vec::new();
+        for _ in 0..4 {
+            let p = f.camera(&pov(), 1.0).view(&pov());
+            // (the lens is as far from the pivot as the game's, and looks at it)
+            let to = [0, 1, 2].map(|k| pivot[k] - p.pos[k]);
+            let far = to.iter().map(|x| x * x).sum::<f64>().sqrt();
+            assert!((far - dist).abs() < 1e-6);
+            assert!((0..3).all(|k| (to[k] / far - p.front[k]).abs() < 1e-9));
+            lenses.push(p.pos);
+            f.drawn(vec![0; 4]);
+        }
+        assert!(lenses[0] != lenses[1] && lenses[1] != lenses[2]);
     }
 
     #[test]
