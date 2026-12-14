@@ -27,8 +27,8 @@
 //! shown, its move, press and release one a frame; `widgets` (args [text]) logs every shown widget whose path holds
 //! the text, with its centre and a TextBlock's text; `joinCode` (args [code]) is the join box's GO with that code;
 //! `lobby` logs the custom game's lobby as its Start button sees it (leader, teams, ready list, blockers);
-//! `lobbyOption` (args [key, value]: "teams" with a count, "rotation" or "friendlyFire" with a bool) sets one option
-//! of the lobby, an online leader's included;
+//! `lobbyOption` (args [key, value]: "teams" with a count, "rotation" or "friendlyFire" with a bool, "duration" with
+//! the match's seconds) sets one option of the lobby, an online leader's included;
 //! `lobbyTeams` (args [teams, bots, ring-outs]) sets an offline lobby's team count (0: Free For All), adds that
 //! many bots and, with a third argument, sets the ring-outs to win; `rotationStop`
 //! (args [names]) shows an offline lobby in Winner Stays On's stop against the first name, the rest in the line;
@@ -46,17 +46,20 @@
 //! A `do` line is one of the oracle runner's actions, kept by name in the oracle's resolved script: the menus run
 //! those they have (menus.rs `run_do`) and log the rest. `win` is a gate of its own (the oracle waits on the match
 //! and its podium): the match is won for team 0 (the port's own: args [team], that team) 120 ticks after its first
-//! frame and the script goes on once it has ended (`Gate::Win`, run.rs), the frames between not on the tape. On the
+//! frame and the script goes on once it has ended (`Gate::Win`, run.rs), the frames between not on the tape; an
+//! online match is not won (that would put the games out of sync): the gate waits for its own end. On the
 //! results screen, the port's own `nextUp` (args [names, me]) shows Winner Stays On's next pair (the first two
 //! names) and its line (the rest), `me` the index of the local player's name, a name `$<n>` the match's player n's
-//! (results.rs `script_next_up`): a local match never reaches the rotation. A line `{"query": "?test&stay&queue=fake&.."}` is the
+//! (results.rs `script_next_up`): a local match never reaches the rotation;
+//! `toast` (args [record]) presses that record's toast button once it shows. A line `{"query": "?test&stay&queue=fake&.."}` is the
 //! oracle's page query: the exe reads the fake queue's options from it (`Script::query`).
 //!
 //! A gate waits on what loads in real time (a level, a match): from its frame the script's clock stops and the
 //! program runs its own frames until the thing is up (`lab`: the Lab's match is loaded and in play; `menu`: the main
 //! menu is up again after a level or a match), then `GATE_SETTLE` more, and the script goes on with the same frame
 //! counter: the frames of the wait are not on the tape. Both sides stop at the same frame, so the tapes line up.
-//! A gate still waiting after `GATE_TIMEOUT` program frames ends the run with an error naming it.
+//! A gate still waiting after `GATE_TIMEOUT` program frames ends the run with an error naming it; a `win` gate does
+//! not count the frames of an online pre-match (its own timers, about two minutes) before its match.
 //!
 //! A line `{"shots": [f, ..]}` lists the frames a picture is taken of (and `--shot-frames`'s). The frames count on
 //! through the screens the script does not drive (the loading screen, a match, the results: `ScriptRun::passive`),

@@ -2336,11 +2336,12 @@ impl MatchLoop {
     /// An input script's `win` (its Win gate): from the match's first frame 120 ticks on, HandleWinLoss for team 0
     /// (the dev harness's podium(0); the port's own: the gate's team); the gate is released when the match ends (`over`). Not in the Lab, which has no
     /// end.
-    /// Dev only: in an online match the win is this game's own, not the session's (the referee and the other games
-    /// do not hear it; the two-exe runs give each exe the same script, so each ends on the same tick).
+    /// An online match is not won: a write to the World outside the session's line puts the games out of sync (a
+    /// rollback replays the ticks without it), so there the gate only waits for the match's own end (a short
+    /// `lobbyOption ["duration", s]`).
     fn script_win(&mut self, sh: &Shell) {
         let wanted = sh.script.as_ref().is_some_and(|s| s.player.waiting() == Some(Gate::Win));
-        if !wanted || !self.started || self.lab.is_some() {
+        if !wanted || !self.started || self.lab.is_some() || matches!(self.ticks, Ticks::Online(_)) {
             return;
         }
         let tick = self.world.flow.tick;

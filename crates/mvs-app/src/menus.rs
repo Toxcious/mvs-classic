@@ -332,6 +332,11 @@ pub fn menu_run<'a>(
 }
 
 impl MenuHost {
+    /// Whether the PreMatch level runs (a script's `win` gate does not count its frames: `ScriptPlayer::frame_passed`).
+    pub fn in_pre_match(&self) -> bool {
+        matches!(self.level, Level::PreMatch(_))
+    }
+
     /// The title screen (UI_Welcome's level).
     pub fn title(shell: &mut Shell) -> Result<MenuHost> {
         let view = menu_view(shell)?;
@@ -1350,8 +1355,8 @@ fn run_do(
             cx.visit::<mvs_ui::menu::widgets::custom_game::CustomGame, _>(m, |g, _| g.script_spectators(&names));
         }),
         "spectatePreMatch" => screen.with_cx(run, |cx| script_spectate_pre_match(cx, frame)),
-        // `lobbyOption` (args [key, value]: "teams" with a count, "rotation" or "friendlyFire" with a bool) is the
-        // port's own: a test run's change of a lobby option, online ones included
+        // `lobbyOption` (args [key, value]: "teams" with a count, "rotation" or "friendlyFire" with a bool, "duration"
+        // with the match's seconds) is the port's own: a test run's change of a lobby option, online ones included
         "lobbyOption" => screen.with_cx(run, |cx| {
             use mvs_protocol::lobby_rules::{OptionKey, OptionValue};
             let Some(m) = cx.view.manager.get_modal("customGame") else {
@@ -1359,6 +1364,11 @@ fn run_do(
                 return;
             };
             let value = args.get(1);
+            if args.get(0).and_then(serde_json::Value::as_str) == Some("duration") {
+                let sec = value.and_then(serde_json::Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(60);
+                cx.visit::<mvs_ui::menu::widgets::custom_game::CustomGame, _>(m, |g, _| g.script_duration(sec));
+                return;
+            }
             let set = match args.get(0).and_then(serde_json::Value::as_str) {
                 Some("teams") => value
                     .and_then(serde_json::Value::as_u64)

@@ -473,6 +473,12 @@ impl ResultsHost {
                             let eog = self.screen.view.session.eog.data.as_ref();
                             self.next_script = Some(script_next_up(&args, eog));
                         }
+                        // (the port's own) args [record]: that record's toast button pressed once it shows (a
+                        // two-exe run's toast to another player)
+                        "toast" => match args.get(0).and_then(serde_json::Value::as_u64) {
+                            Some(i) => self.toast.push(usize::try_from(i).unwrap_or(usize::MAX)),
+                            None => eprintln!("mvs: script: frame {n}: do toast {args}: no record"),
+                        },
                         _ => eprintln!("mvs: script: frame {n}: do {what} {args}: not run on the results screen"),
                     }
                 }

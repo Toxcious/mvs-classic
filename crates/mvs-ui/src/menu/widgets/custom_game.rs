@@ -1076,6 +1076,14 @@ impl CustomGame {
         }
     }
 
+    /// (the port's own) A script's match length, in seconds (any the host core takes: a short one ends an online test
+    /// match on its own, in step on every game).
+    pub fn script_duration(&mut self, sec: u32) {
+        if let Some(l) = self.lobby.as_mut() {
+            l.set_match_duration(sec);
+        }
+    }
+
     /// (the port's own) A script's picture of Winner Stays On's stop (`LocalLobby::script_rotation`).
     pub fn script_rotation(&mut self, names: &[String]) {
         if let Some(Lobby::Local(l)) = self.lobby.as_mut() {
