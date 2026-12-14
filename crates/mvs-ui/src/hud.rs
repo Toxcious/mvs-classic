@@ -640,16 +640,16 @@ enum Part {
 /// UI_Functions Color for Team, as a palette index: the Lab uses the team index; Free For All gives my team 0 and the
 /// others 1 + their place among the other team indexes; two teams give my team 0, the other 1. A team past the
 /// build's four takes the opponent palettes in turn (mvs-view skins.rs `other_team_palette`).
-// Deviation: (the port's own) a Versus match of more than two teams takes Free For All's rule (mvs-view skins.rs
-// `fighter_colours` does the same): my team the ally colour, the others the opponent colours in team order. The build
-// has two Versus teams.
+// Deviation: (the port's own) a Versus match of more than two teams gives each team the colour of its lobby column
+// whoever looks (the team index's palette; mvs-view skins.rs `fighter_colours` does the same), so every player and
+// every screen names a team by one colour. The build has two Versus teams.
 fn team_palette(setup: &HudSetup, team: u8) -> usize {
     // (a spectator, `me` past the players, sees the team index's palette: Color for Team)
     let Some(mine) = setup.players.get(setup.me).map(|p| p.team) else { return team_index_palette(team) };
     match setup.mode {
         4 => team_index_palette(team),
         3 => ffa_team_palette(team, mine),
-        _ if setup.many_teams() => ffa_team_palette(team, mine),
+        _ if setup.many_teams() => team_index_palette(team),
         _ => usize::from(team != mine),
     }
 }
@@ -664,7 +664,14 @@ fn player_palette(setup: &HudSetup, player: usize) -> usize {
     }
     if setup.online && setup.me < setup.players.len() {
         let mine = setup.players[setup.me].team;
-        return if player == setup.me { 4 } else { usize::from(setup.players[player].team != mine) };
+        // (the port's own: of more than two teams the others take their team's own colour, `team_palette`)
+        return if player == setup.me {
+            4
+        } else if setup.many_teams() {
+            team_index_palette(setup.players[player].team)
+        } else {
+            usize::from(setup.players[player].team != mine)
+        };
     }
     let one_human = setup.mode == 4 || setup.players.iter().filter(|p| !p.bot).count() == 1;
     if one_human && player == setup.me { 4 } else { team_index_palette(setup.players[player].team) }

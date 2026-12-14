@@ -7,7 +7,7 @@
 
 use serde_json::{Value, json};
 
-use mvs_view::skins::ffa_team_palette;
+use mvs_view::skins::{ffa_team_palette, team_index_palette};
 
 use crate::bundle::{Rgba, RosterEntry};
 use crate::menu::controller::Cx;
@@ -335,9 +335,13 @@ fn name_font(cx: &Cx<'_>) -> Value {
 
 /// The name bar's colour of a player on `team` seen from the local player's `mine` (UI_Functions "Color for Team":
 /// the own team's colour, the other side's in teams; in free for all the others by their place among the teams, past
-/// the build's four the opponent palettes in turn: mvs-view skins.rs `ffa_team_palette`). `by_place`: free for all,
-/// or (the port's own) a match of more than two teams, which takes free for all's rule as the match's HUD does.
-pub fn card_color(cx: &Cx<'_>, by_place: bool, mine: u8, team: u8) -> Rgba {
+/// the build's four the opponent palettes in turn: mvs-view skins.rs `ffa_team_palette`). `by_place`: free for all.
+/// `by_team` (the port's own): a match of more than two teams, each team its lobby column's colour whoever looks,
+/// as the match's HUD has it.
+pub fn card_color(cx: &Cx<'_>, by_place: bool, by_team: bool, mine: u8, team: u8) -> Rgba {
+    if by_team {
+        return color_for_index(cx, team_index_palette(team) as i32);
+    }
     if !by_place {
         return color_for_index(cx, i32::from(team != mine));
     }

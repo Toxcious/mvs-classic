@@ -240,9 +240,10 @@ pub fn fighter_colours(setup: &MatchSetup, me: usize, playing_online: bool, team
     let lab = setup.rules.is_none();
     let online = lab || playing_online;
     let ffa = setup.team_style == TeamStyle::FreeForAll;
-    // Deviation: (the port's own) a Versus match of more than two teams takes Free For All's team colours: my team
-    // the ally's, the others the opponent palettes in team order (Enemy, Team3, Team4), so outlines, percentages and
-    // the scoreboard tell the teams apart (mvs-ui hud.rs `team_palette`). The build has two Versus teams.
+    // Deviation: (the port's own) a Versus match of more than two teams gives each team its lobby column's colour
+    // whoever looks (the team index's palette: Ally, Enemy, Team3, Team4), so outlines, percentages and the
+    // scoreboard name a team by one colour on every screen (mvs-ui hud.rs `team_palette`); the local player's own
+    // fighter keeps the Me outline online. The build has two Versus teams.
     let many = mvs_sim::setup::many_teams(setup);
     // A spectator (`me` past the players: no fighter, the team past every player's): GetColorIndex gives team 0
     // colour 1 and the others 0, SelectMaterialColor forces the team skins on outside Free For All, Color for Team is
@@ -273,11 +274,11 @@ pub fn fighter_colours(setup: &MatchSetup, me: usize, playing_online: bool, team
             } else {
                 Variant::Red
             };
-            let palette = if lab || setup.local_play || spectator {
+            let palette = if lab || setup.local_play || spectator || many {
                 team_index_palette(team)
             } else if team == mine {
                 0
-            } else if ffa || many {
+            } else if ffa {
                 ffa_team_palette(team, mine)
             } else {
                 1
@@ -285,9 +286,9 @@ pub fn fighter_colours(setup: &MatchSetup, me: usize, playing_online: bool, team
             // UI_Functions Color for Team: the Lab the team index, Free For All my team 0 and the others 1 + their
             // place among the other team indexes, two teams mine 0 and the other 1 (mvs-ui hud.rs team_palette)
             let team_palette = |t: u8| {
-                if lab || spectator {
+                if lab || spectator || many {
                     team_index_palette(t)
-                } else if ffa || many {
+                } else if ffa {
                     ffa_team_palette(t, mine)
                 } else {
                     usize::from(t != mine)
@@ -302,13 +303,27 @@ pub fn fighter_colours(setup: &MatchSetup, me: usize, playing_online: bool, team
                 // (UI_Functions @77-@1533; MatchPlayerData @292).
                 1
             } else if playing_online {
-                if i == me { 4 } else { usize::from(team != mine) }
+                if i == me {
+                    4
+                } else if many {
+                    team_index_palette(team)
+                } else {
+                    usize::from(team != mine)
+                }
             } else if (lab || one_human) && i == me {
                 4
             } else {
                 team_index_palette(team)
             };
-            let stencil = if palette == 0 { if local_online { 4 } else { 2 } } else { [3, 5, 6][palette - 1] };
+            // (the local player's own online: Me, whatever its team's palette; of two teams and in Free For All
+            // that is palette 0's)
+            let stencil = if local_online {
+                4
+            } else if palette == 0 {
+                2
+            } else {
+                [3, 5, 6][palette - 1]
+            };
             FighterColour {
                 color_index,
                 variant,

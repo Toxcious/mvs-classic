@@ -177,7 +177,8 @@ impl PreMatch {
     /// fighter or banner under the cards), and the screen goes on as the sequence's ShowVS would: the mode label,
     /// then the perks after its Delay(2.0) PM@87518.
     pub(super) fn big_face_off(&mut self, cx: &mut Cx<'_>) {
-        let by_place = self.setup.team_style == 2 || many_teams(&self.setup);
+        let by_place = self.setup.team_style == 2;
+        let by_team = !by_place && many_teams(&self.setup);
         let mine = self.team_of(self.me());
         let team = |a: usize| self.setup.players[self.sels[a].player].team;
         let order = card_order(&self.setup, &self.sels);
@@ -189,7 +190,7 @@ impl PreMatch {
                 if p.username.is_empty() { cx.view.game_text(TEXT_BOT_NAME).to_string() } else { p.username.clone() }
             })
             .collect();
-        let colors: Vec<_> = shown.iter().map(|&a| card_color(cx, by_place, mine, team(a))).collect();
+        let colors: Vec<_> = shown.iter().map(|&a| card_color(cx, by_place, by_team, mine, team(a))).collect();
         let players: Vec<CardPlayer<'_>> = shown
             .iter()
             .enumerate()

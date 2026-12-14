@@ -879,15 +879,17 @@ fn more_teams_scoreboard_and_countdown() {
             };
             assert_eq!(hud.scoreboard.slot_badge(i), Some((lives.to_owned(), true, opacity)), "player {i}");
         }
-        // The colours: four distinct, team 0 (mine) the ally's.
+        // The colours: one a team, the team index's.
         assert_eq!(
             (0..count).map(|t| team_palette(&s, t)).collect::<Vec<_>>(),
             (0..usize::from(count)).collect::<Vec<_>>()
         );
         s.me = 2;
-        assert_eq!(team_palette(&s, 2), 0, "my team the ally colour");
-        assert_eq!(team_palette(&s, 0), 1);
-        assert_eq!(team_palette(&s, 1), 2);
+        // (whoever looks: a team keeps its lobby column's colour)
+        assert_eq!(
+            (0..count).map(|t| team_palette(&s, t)).collect::<Vec<_>>(),
+            (0..usize::from(count)).collect::<Vec<_>>()
+        );
     }
     // Two teams keep their pips, and the two-team colours.
     let s = setup(2, &[0, 1, 0, 1], &[false, true, true, true]);

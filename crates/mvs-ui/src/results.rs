@@ -84,16 +84,12 @@ impl EndOfGame {
 
     /// The ColorForIndex index of record `i`'s team colour: IsYourTeam ? 0 : 1, a spectator's `Color for Team`
     /// (the team index's palette).
-    // Deviation: (the port's own) a match of more than two teams takes Free For All's rule, as its HUD does (mvs-ui
-    // hud.rs `team_palette`): your team 0, the others the opponent palettes in team order.
+    // Deviation: (the port's own) a match of more than two teams gives each team its lobby column's colour whoever
+    // looks, as its HUD does (mvs-ui hud.rs `team_palette`): the team index's palette.
     pub fn team_colour(&self, i: usize) -> i32 {
         let t = u8::try_from(self.players[i].team_index).unwrap_or(u8::MAX);
-        if self.spectator {
+        if self.spectator || self.many_teams() {
             i32::try_from(mvs_view::skins::team_index_palette(t)).unwrap_or(0)
-        } else if self.many_teams()
-            && let Some(mine) = self.players.get(self.me).and_then(|p| u8::try_from(p.team_index).ok())
-        {
-            i32::try_from(mvs_view::skins::ffa_team_palette(t, mine)).unwrap_or(1)
         } else {
             i32::from(!self.your_team(i))
         }
@@ -101,8 +97,8 @@ impl EndOfGame {
 
     /// Record `i`'s podium banner ColorType - 1 (`PodiumRecord.color`; Animate EOG Banner Entrance: ColorType =
     /// Spectator View ? TeamIndex + 1 : (Your Team ? 1 : 2)).
-    // Deviation: (the port's own) a match of more than two teams takes the HUD's colour (`team_colour`): your team
-    // 1, the other teams 2, 3 and 4 in team order.
+    // Deviation: (the port's own) a match of more than two teams takes the HUD's colour (`team_colour`): the team
+    // index, as a spectator's.
     pub fn banner_colour(&self, i: usize) -> u8 {
         if self.spectator {
             u8::try_from(self.players[i].team_index).unwrap_or(0)
@@ -430,23 +426,23 @@ mod tests {
         assert_eq!(podium_order(&eog), vec![2, 6, 3, 7, 4, 0, 1, 5]);
         assert_eq!((0..4).map(|i| eog.team_colour(i)).collect::<Vec<_>>(), vec![0, 1, 2, 3]);
         let eog = EndOfGame { me: 1, ..eog };
-        assert_eq!((0..4).map(|i| eog.team_colour(i)).collect::<Vec<_>>(), vec![1, 0, 2, 3]);
+        assert_eq!((0..4).map(|i| eog.team_colour(i)).collect::<Vec<_>>(), vec![0, 1, 2, 3]);
         let two = EndOfGame { teams: 2, ..eog };
         assert_eq!((0..4).map(|i| two.team_colour(i)).collect::<Vec<_>>(), vec![1, 0, 1, 1]);
     }
 
-    /// A banner's ColorType - 1: your team 0 and the others 1 (and 2, 3 of more teams); a spectator's the team index.
+    /// A banner's ColorType - 1: your team 0 and the others 1; of more than two teams and a spectator's the team index.
     #[test]
     fn podium_banner_colours() {
         let players: Vec<PodiumEntry> = (0..8).map(|i| entry(i, i % 4, 0, 0.0, false)).collect();
         let four = EndOfGame { team_style: 1, me: 1, teams: 4, players, ..EndOfGame::default() };
-        assert_eq!((0..4).map(|i| four.banner_colour(i)).collect::<Vec<_>>(), vec![1, 0, 2, 3]);
+        assert_eq!((0..4).map(|i| four.banner_colour(i)).collect::<Vec<_>>(), vec![0, 1, 2, 3]);
         let three = EndOfGame {
             players: four.players[..6].iter().map(|p| PodiumEntry { team_index: p.team_index % 3, ..*p }).collect(),
             teams: 3,
             ..four.clone()
         };
-        assert_eq!((0..3).map(|i| three.banner_colour(i)).collect::<Vec<_>>(), vec![1, 0, 2]);
+        assert_eq!((0..3).map(|i| three.banner_colour(i)).collect::<Vec<_>>(), vec![0, 1, 2]);
         let two = EndOfGame {
             players: four.players.iter().map(|p| PodiumEntry { team_index: p.team_index % 2, ..*p }).collect(),
             teams: 2,
