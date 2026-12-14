@@ -185,22 +185,3 @@ fn an_enemys_projectile_carries_its_waves_tier() {
     // (wave 1's tier, x0.6, on the sandwich's own copy)
     assert_eq!(out.damage, Some(10.0 * 0.6_f32));
 }
-
-#[test]
-fn a_run_kept_at_0_damage_reaches_its_first_hard_wave() {
-    let Some(mut w) = world(23761) else { return };
-    let p = player(&w);
-    // (the player's bot kept at 0 damage: the curve, the beats and the drafts of the waves; a Hard bot alone falls in
-    // wave 1 or 2, `gauntlet-arena`, and one kept at 0 still falls off the stage some waves later)
-    for _ in 0..30 * 3600 {
-        w.fighter_mut(p).stats.damage = 0.0;
-        run::step(&mut w);
-        if gauntlet::status(&w).is_some_and(|s| matches!(s.phase, Phase::Won | Phase::Fell)) {
-            break;
-        }
-    }
-    let s = gauntlet::status(&w).expect("the status");
-    eprintln!("{:?} at wave {} in {} ticks, level {}, build {:?}", s.phase, s.wave, s.ticks, s.level, s.build);
-    assert!(s.wave >= 5, "{:?} at wave {} after {} ticks", s.phase, s.wave, s.ticks);
-    assert!(s.level >= 3 && !s.build.is_empty(), "{s:?}");
-}

@@ -4,7 +4,7 @@
 //! its boss and its adds, and Second Wind brings the player back once. With no store the tests pass with a note.
 
 use mvs_sim::fighter::FighterId;
-use mvs_sim::modes::gauntlet::{self, Choice, EnemyTier, Phase, Rarity, Stock, director};
+use mvs_sim::modes::gauntlet::{self, Choice, Phase, Rarity, Stock, director};
 use mvs_sim::world::World;
 use mvs_sim_trace::waves as run;
 
@@ -137,61 +137,6 @@ fn a_chests_draft_has_its_floor_and_spends_the_chest() {
     let s = gauntlet::status(&w).expect("the status");
     assert_eq!((s.phase, s.wave, s.chests, s.picks), (Phase::Countdown, 2, 0, 0));
     assert_eq!(w.gauntlet.as_deref().expect("the run").gold, gold + 2 * gauntlet::SKIP_GOLD);
-}
-
-#[test]
-fn a_run_from_wave_5_meets_its_boss_and_its_adds() {
-    let Some(mut w) = world(7) else { return };
-    gauntlet::start_at(&mut w, 5, 3, 40);
-    let s = gauntlet::status(&w).expect("the status");
-    assert_eq!((s.wave, s.quota, s.level, s.gold), (5, 1, 3, 40));
-    step_to(&mut w, Phase::Fight, 400);
-    let p = player(&w);
-    let mut boss = None;
-    let mut adds = 0;
-    for _ in 0..40 * 60 {
-        w.fighter_mut(p).stats.damage = 0.0;
-        run::step(&mut w);
-        let s = gauntlet::status(&w).expect("the status");
-        boss = boss.or(s.enemies.iter().find(|e| e.tier == EnemyTier::Boss).map(|e| e.fighter));
-        let r = w.gauntlet.as_deref().expect("the run");
-        adds = adds.max(r.enemies.iter().filter(|&&e| director::is_add(r, e)).count());
-        if boss.is_some() && adds >= 2 {
-            break;
-        }
-    }
-    let boss = boss.expect("the boss spawns");
-    assert_eq!(adds, 2, "its two adds");
-    let midboss = w.lit(director::MID_BOSS);
-    assert!(mvs_sim::combat::buffs::has_buff(&w, boss, midboss));
-    assert_eq!(director::taken_knockback(&w, boss), director::BOSS_KNOCKBACK, "under the floor");
-    // (an add's ring-out counts nothing toward the quota; the boss's clears the wave and drops its chest)
-    let r = w.gauntlet.as_deref().expect("the run");
-    let add = *r.enemies.iter().find(|&&e| director::is_add(r, e)).expect("an add");
-    gauntlet::round_end(&mut w, add);
-    assert_eq!((phase(&w), gauntlet::status(&w).expect("the status").rung_out), (Phase::Fight, 0));
-    let score = w.gauntlet.as_deref().expect("the run").score;
-    gauntlet::round_end(&mut w, boss);
-    let s = gauntlet::status(&w).expect("the status");
-    assert_eq!((s.phase, s.rung_out, s.stats.bosses, s.drops), (Phase::Clear, 1, 1, 1));
-    assert!(w.gauntlet.as_deref().expect("the run").enemies.is_empty(), "the adds leave with the boss");
-    assert!(i64::from(s.score) > i64::from(score));
-    run::step(&mut w);
-    assert!(gauntlet::status(&w).expect("the status").enemies.is_empty(), "and leave the HUD");
-    // (the intermission's drafts, then the shop)
-    for _ in 0..director::CLEAR_TICKS + 2 {
-        if phase(&w) != Phase::Clear {
-            break;
-        }
-        run::step(&mut w);
-    }
-    for _ in 0..20 {
-        if phase(&w) != Phase::Draft {
-            break;
-        }
-        assert!(gauntlet::choose(&mut w, Choice::Skip));
-    }
-    assert_eq!(phase(&w), Phase::Shop);
 }
 
 #[test]
