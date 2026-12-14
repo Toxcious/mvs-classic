@@ -137,23 +137,22 @@ impl MatchLoop {
                     .map(|c| renderer.load_card(&c.image))
                     .collect::<std::result::Result<_, mvs_render::Error>>()?;
             }
+            let lens = crate::film::Lens {
+                origin: camera.origin,
+                right: [0, 1, 2].map(|i| camera.translated_world_to_view[i][0]),
+                up: [0, 1, 2].map(|i| camera.translated_world_to_view[i][1]),
+                front: [0, 1, 2].map(|i| camera.translated_world_to_view[i][2]),
+                tan: [1.0 / camera.view_to_clip[0][0], 1.0 / camera.view_to_clip[1][1]],
+            };
             let cards: Vec<mvs_render::card::Card> = match n {
-                Some(n) => m
+                Some(_) => m
                     .cards
                     .iter()
                     .zip(&m.loaded)
                     .map(|(c, &(image, [w, h]))| {
-                        let (alpha, wipe) = c.at_frame(n);
-                        let half = c.width * 0.5;
-                        mvs_render::card::Card {
-                            image,
-                            center: c.at,
-                            u: [0.0, -half, 0.0],
-                            v: [0.0, 0.0, half * f64::from(h) / f64::from(w.max(1))],
-                            alpha,
-                            gain: c.gain,
-                            wipe: [wipe, c.soft],
-                        }
+                        let (alpha, wipe) = c.at_frame(m.at());
+                        let (center, u, v) = c.placed(m.at(), f64::from(h) / f64::from(w.max(1)), &lens);
+                        mvs_render::card::Card { image, center, u, v, alpha, gain: c.gain, wipe: [wipe, c.soft] }
                     })
                     .collect(),
                 None => Vec::new(),

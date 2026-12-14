@@ -51,7 +51,13 @@
 //! picture's left, z up) and its `width` (cm; its height follows the picture's), a `gain` (its brightness, 1 the
 //! picture's own; over 1 it blooms) and two lists of `[frame, value]` keys with straight lines between them:
 //! `show` is how much of it shows (0..1; 0 before the first key's frame) and `wipe` how far it is uncovered from
-//! its left edge (0..1; 1 with no keys), `soft` the wipe's edge as a share of the width.
+//! its left edge (0..1; 1 with no keys), `soft` the wipe's edge as a share of the width. A card moves by more keys of
+//! that kind: `scale` (a factor of its size: a title that grows a little as it stands), `slide` (`[frame, x, y, z]`,
+//! cm added to `at`), `turn` and `tilt` (degrees about its upright and about its width: a title that swings in).
+//! `face` true keeps it square to the lens however the camera stands. `screen` true fixes it to the picture
+//! instead of the stage, under the same bloom, grade and blur as the match: `at` is then its centre on the picture
+//! (`[x, y]`, 0 the middle, -1 and 1 the left and right or bottom and top edges), `width` its share of the picture's
+//! width and `slide` in those units.
 
 use mvs_view::camera::Pov;
 use mvs_view::free_cam::{FreeCam, pivot_of};
@@ -164,6 +170,40 @@ pub struct CardFile {
     pub wipe: Vec<[f64; 2]>,
     #[serde(default)]
     pub soft: f32,
+    #[serde(default)]
+    pub scale: Vec<[f64; 2]>,
+    #[serde(default)]
+    pub slide: Vec<[f64; 4]>,
+    #[serde(default)]
+    pub turn: Vec<[f64; 2]>,
+    #[serde(default)]
+    pub tilt: Vec<[f64; 2]>,
+    #[serde(default)]
+    pub face: bool,
+    #[serde(default)]
+    pub screen: bool,
+}
+
+/// The lens a card is placed for: where it is, its axes (UE world) and the tangents of half its field, across and
+/// up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lens {
+    pub origin: [f64; 3],
+    pub right: [f64; 3],
+    pub up: [f64; 3],
+    pub front: [f64; 3],
+    pub tan: [f64; 2],
+}
+
+/// How far in front of the lens a card fixed to the picture stands, cm.
+const SCREEN_AT: f64 = 200.0;
+
+/// `a` turned about the unit axis `k` by `deg` degrees.
+fn turned(a: [f64; 3], k: [f64; 3], deg: f64) -> [f64; 3] {
+    let (s, c) = deg.to_radians().sin_cos();
+    let cross = [k[1] * a[2] - k[2] * a[1], k[2] * a[0] - k[0] * a[2], k[0] * a[1] - k[1] * a[0]];
+    let dot = k[0] * a[0] + k[1] * a[1] + k[2] * a[2];
+    [0, 1, 2].map(|i| a[i] * c + cross[i] * s + k[i] * dot * (1.0 - c))
 }
 
 /// The value of the `[frame, value]` keys at output frame `n`, straight lines between them; `none` with no keys.
@@ -182,9 +222,52 @@ fn keyed(keys: &[[f64; 2]], n: f64, none: f64) -> f64 {
 }
 
 impl CardFile {
+    /// The card at output frame `n` for `lens`: its centre, and from it the vectors to the middle of its right
+    /// edge and of its top edge. `aspect` is its picture's height over its width.
+    pub fn placed(&self, n: f64, aspect: f64, lens: &Lens) -> ([f64; 3], [f64; 3], [f64; 3]) {
+        let slide = match (self.slide.first(), self.slide.last()) {
+            (Some(first), Some(last)) => {
+                let w = self.slide.windows(2).find(|w| n >= w[0][0] && n <= w[1][0]);
+                let k = if n <= first[0] { *first } else { *last };
+                match w {
+                    Some(w) => {
+                        let t = (n - w[0][0]) / (w[1][0] - w[0][0]).max(1e-9);
+                        [1, 2, 3].map(|i| w[0][i] + (w[1][i] - w[0][i]) * t)
+                    }
+                    None => [k[1], k[2], k[3]],
+                }
+            }
+            _ => [0.0; 3],
+        };
+        let at = [0, 1, 2].map(|i| self.at[i] + slide[i]);
+        let half = self.width * 0.5 * keyed(&self.scale, n, 1.0);
+        // (its width's and its height's directions and where it stands)
+        let (mut u, mut v, center, half) = if self.screen {
+            let d = SCREEN_AT;
+            let c = [0, 1, 2].map(|i| {
+                lens.origin[i]
+                    + lens.front[i] * d
+                    + lens.right[i] * at[0] * lens.tan[0] * d
+                    + lens.up[i] * at[1] * lens.tan[1] * d
+            });
+            (lens.right, lens.up, c, half * 2.0 * lens.tan[0] * d)
+        } else if self.face {
+            (lens.right, lens.up, at, half)
+        } else {
+            ([0.0, -1.0, 0.0], [0.0, 0.0, 1.0], at, half)
+        };
+        let (turn, tilt) = (keyed(&self.turn, n, 0.0), keyed(&self.tilt, n, 0.0));
+        if turn != 0.0 {
+            u = turned(u, v, turn);
+        }
+        if tilt != 0.0 {
+            v = turned(v, u, tilt);
+        }
+        (center, u.map(|x| x * half), v.map(|x| x * half * aspect))
+    }
+
     /// How much of the card shows at output frame `n` and how far its wipe has come.
-    pub fn at_frame(&self, n: u32) -> (f32, f32) {
-        let n = f64::from(n);
+    pub fn at_frame(&self, n: f64) -> (f32, f32) {
         let before = self.show.first().is_some_and(|k| n < k[0]);
         let show = if before { 0.0 } else { keyed(&self.show, n, 1.0) };
         (show.clamp(0.0, 1.0) as f32, keyed(&self.wipe, n, 1.0).clamp(0.0, 1.0) as f32)
@@ -631,10 +714,35 @@ mod tests {
         ]}"#;
         let f = Film::parse(text).unwrap();
         let c = &f.cards[0];
-        assert_eq!(c.at_frame(1), (0.0, 0.1));
-        assert_eq!(c.at_frame(3), (0.5, 0.3));
-        assert_eq!(c.at_frame(9).0, 1.0);
+        assert_eq!(c.at_frame(1.0), (0.0, 0.1));
+        assert_eq!(c.at_frame(3.0), (0.5, 0.3));
+        assert_eq!(c.at_frame(9.0).0, 1.0);
         assert_eq!(c.gain, 1.0);
+    }
+
+    #[test]
+    fn a_card_stands_in_the_stage_or_on_the_picture_and_moves_by_its_keys() {
+        let text = r#"{"start": 0, "frames": 10, "cards": [
+            {"image": "a.png", "at": [-500, 0, 700], "width": 1000, "scale": [[0, 1], [10, 2]],
+             "slide": [[0, 0, 0, 0], [10, 0, 0, 100]], "turn": [[0, 90], [10, 90]]},
+            {"image": "b.png", "at": [0.5, 0, 0], "width": 0.5, "screen": true}
+        ]}"#;
+        let f = Film::parse(text).unwrap();
+        let lens = Lens {
+            origin: [3000.0, 0.0, 500.0],
+            right: [0.0, -1.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            front: [-1.0, 0.0, 0.0],
+            tan: [0.5, 0.25],
+        };
+        let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-9);
+        // (half way: half as large again, 50 cm up, its width turned a quarter about its upright)
+        let (c, u, v) = f.cards[0].placed(5.0, 0.25, &lens);
+        assert!(near(c, [-500.0, 0.0, 750.0]) && near(v, [0.0, 0.0, 187.5]), "{c:?} {v:?}");
+        assert!(near(u, [-750.0, 0.0, 0.0]) || near(u, [750.0, 0.0, 0.0]), "{u:?}");
+        // (on the picture: half the picture wide, its centre half way to the right edge, 200 cm before the lens)
+        let (c, u, v) = f.cards[1].placed(0.0, 0.5, &lens);
+        assert!(near(c, [2800.0, -50.0, 500.0]) && near(u, [0.0, -50.0, 0.0]) && near(v, [0.0, 0.0, 25.0]));
     }
 
     #[test]
