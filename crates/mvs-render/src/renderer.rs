@@ -276,6 +276,8 @@ pub struct Renderer {
     pub studio: Option<[f32; 3]>,
     /// (the port's own, dev) A filmed clip's lights (None: the stage's), and the stage's as it has them this frame.
     pub rig: Option<crate::scene::Rig>,
+    /// (the port's own, dev) A film's cards are drawn after the translucent scenery instead of before it.
+    pub cards_over: bool,
     rigged: LightSet,
     /// (the port's own, dev) A filmed frame's grade (None: the build's post settings).
     pub grade: Option<crate::Grade>,
@@ -539,6 +541,7 @@ impl Renderer {
             weather_at: None,
             studio: None,
             rig: None,
+            cards_over: false,
             rigged: LightSet::default(),
             grade: None,
             stage_shown: None,
@@ -1488,7 +1491,7 @@ impl Renderer {
         }
         // (the port's own, dev: a filmed clip's pictures in the stage, over the fog, which would haze them by the depth
         // of what stands behind them, and under the translucent effects)
-        if !menu {
+        if !menu && !self.cards_over {
             self.cards.draw(&fr)?;
         }
         // (the port's own: a custom stage's snow on its tops, under the translucent effects)
@@ -1528,6 +1531,7 @@ impl Renderer {
             self.translucency.draw(&mut fr, fog.as_deref())?;
             self.timer.mark(gpu, "translucency");
         }
+
         if passes.particles {
             // (without the separate translucency composite, its items go straight into SceneColor; the
             // TranslucentBasePass they bind is the translucent passes', filled here when those do not run)
@@ -1542,6 +1546,7 @@ impl Renderer {
         if passes.translucency {
             self.translucency.draw_late(&mut fr)?;
         }
+
         if passes.particles {
             self.particles.distortion(&mut fr)?;
             self.timer.mark(gpu, "particles");
@@ -1553,6 +1558,11 @@ impl Renderer {
         }
         if passes.translucency {
             self.timer.mark(gpu, "translucency composite");
+        }
+        // (the port's own, dev: a film's pictures over the stage's translucent scenery, a sky's clouds, which is
+        // drawn apart and laid over the scene here whatever its distance)
+        if !menu && self.cards_over {
+            self.cards.draw(&fr)?;
         }
         if stage && let Some(look) = &mut self.look {
             look.draw(&fr)?;

@@ -83,6 +83,9 @@ this is what each is for.
   fighter alone, its move still landing on someone.
   A card laid flat (`tilt` 90) is the studio's floor, and a small dark one that follows a fighter (`follow`, held at
   the floor's height by `level`) is its shadow; `film-match` prints where each fighter stands at the start.
+- **A title the stage crosses.** A card is hidden by what stands in front of it. Two things cross it whatever their
+  distance: the stage's own effects (mist, leaves), which `"stage_fx": false` leaves out, and its translucent
+  scenery (a sky's painted clouds), which `"cards_over": true` draws the cards over.
 - **Lights.** `lights` relights a clip: `stage` and `sky` dim the stage's own lights and its sky light (0 is off),
   and `add` lists lamps of the film's own, each placed from the camera (`yaw` to its right, `pitch` up, 180 behind
   the subject) with a `color` and a `power`. A stage's light is often flat on a fighter shot close: a soft sky, one

@@ -124,8 +124,8 @@ impl MatchLoop {
         // (the port's own, dev) a film shot in the studio has no stage from its first frame on
         if let Some(m) = &self.film {
             renderer.studio = m.studio.filter(|_| self.started && m.frame(self.world.flow.tick).is_some());
-            self.fx.player.hide_level = renderer.studio.is_some();
             let n = m.frame(self.world.flow.tick).filter(|_| self.started);
+            self.fx.player.hide_level = renderer.studio.is_some() || (n.is_some() && !m.stage_fx);
             renderer.grade = n.map(|_| m.shot(m.at()).grade);
             let lens = crate::film::Lens {
                 origin: camera.origin,
@@ -135,6 +135,7 @@ impl MatchLoop {
                 tan: [1.0 / camera.view_to_clip[0][0], 1.0 / camera.view_to_clip[1][1]],
             };
             renderer.rig = n.and(m.lights.as_ref()).map(|l| l.rig(&lens));
+            renderer.cards_over = m.cards_over;
         }
         // (the port's own, dev) a film's pictures in the stage: loaded at its first frame, placed each frame
         if let Some(m) = self.film.as_mut().filter(|m| !m.cards.is_empty()) {

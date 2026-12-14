@@ -4,7 +4,9 @@
 //! A card is a look's shape (`look/card.hlsl`) drawn after the lighting and the fog (which would haze it by the depth of
 //! what stands behind it) and before the weather, the translucent effects and the post chain, which take it as they
 //! take the stage.
-//! It is hidden where the stage stands in front of it and where a fighter is drawn (`Look::under_fighters`). It is
+//! It is hidden where the scene stands in front of it, a fighter or a platform, by the scene's depth
+//! (`Renderer::cards_over` draws it after the translucent scenery instead, which is laid over the scene whatever
+//! its distance). It is
 //! not lit: its colour is the picture's, times its `gain` (over 1 it blooms).
 
 use std::path::Path;
@@ -66,7 +68,6 @@ impl Cards {
         let texture = crate::assets::png_texture(gpu, &bytes, &name)?;
         let size = [texture.desc.size[0], texture.desc.size[1]];
         let mut look = Look::build(gpu, assets, look_file(), Some(("card.hlsl", SHADER)), Path::new("card"))?;
-        look.under_fighters = true;
         look.reads_copy = vec![false];
         look.set_texture(0, Arc::new(texture));
         self.looks.push(look);

@@ -55,6 +55,12 @@
 //! the lamp at the lens, 90 from the right, 180 from behind the subject: a rim light) and `pitch` degrees up, its
 //! `color` (red, green, blue, 0 to 1; white without it) and its `power` (1 without it; a stage's sun is 3 to 10).
 //!
+//! `stage_fx` false leaves out the stage's own effects (its mist, leaves and the like) where the stage is drawn: a
+//! title standing in the stage is drawn under them, and a drift of mist would cross it.
+//!
+//! `cards_over` true draws the cards over the stage's translucent scenery (a sky's painted clouds, glass), which
+//! otherwise crosses them whatever its distance; the effects are still drawn over the cards.
+//!
 //! `hide` lists the players not drawn (their numbers, 0 the first): a fighter alone in its shot, its opponent still
 //! there to be hit. A hidden fighter's effects are drawn.
 //!
@@ -160,6 +166,9 @@ struct FilmFile {
     cards: Vec<CardFile>,
     studio: Option<[f32; 3]>,
     lights: Option<LightsFile>,
+    stage_fx: Option<bool>,
+    #[serde(default)]
+    cards_over: bool,
     #[serde(default)]
     hide: Vec<usize>,
     blur: Option<u32>,
@@ -476,6 +485,10 @@ pub struct Film {
     pub studio: Option<[f32; 3]>,
     /// Its lights, where it does not take the stage's as they are.
     pub lights: Option<LightsFile>,
+    /// Whether the stage's own effects are drawn.
+    pub stage_fx: bool,
+    /// Whether the cards are drawn over the stage's translucent scenery.
+    pub cards_over: bool,
     /// The players not drawn, by their place among the match's players.
     pub hide: Vec<usize>,
     /// The size of the picture drawn, pixels (the run's, given before `camera`).
@@ -614,6 +627,8 @@ impl Film {
             trailed: None,
             studio: file.studio,
             lights: file.lights,
+            stage_fx: file.stage_fx.unwrap_or(true),
+            cards_over: file.cards_over,
             hide: file.hide,
             picture: [0; 2],
             cards: file.cards,
