@@ -32,6 +32,9 @@
 //! so the picture's is near it, not it; `[0, 0.6, 0]` for a green screen, `[0, 0, 0]` for black). The match is the
 //! same one: its floor and platforms are there, unseen, and the stage's lights still light the fighters.
 //!
+//! `hide` lists the players not drawn (their numbers, 0 the first): a fighter alone in its shot, its opponent still
+//! there to be hit. A hidden fighter's effects are drawn.
+//!
 //! `cards` are pictures standing in the stage (`mvs_render::card`: a title behind the fighters). Each has an
 //! `image` (a PNG, its path from the film file's folder), its centre `at` (world cm: x toward the camera, y to the
 //! picture's left, z up) and its `width` (cm; its height follows the picture's), a `gain` (its brightness, 1 the
@@ -120,6 +123,8 @@ struct FilmFile {
     #[serde(default)]
     cards: Vec<CardFile>,
     studio: Option<[f32; 3]>,
+    #[serde(default)]
+    hide: Vec<usize>,
 }
 
 fn one() -> f32 {
@@ -278,6 +283,8 @@ pub struct Film {
     trailed: Option<([f64; 3], u32)>,
     /// The studio's backdrop (linear red, green, blue), where the film is shot without the stage.
     pub studio: Option<[f32; 3]>,
+    /// The players not drawn, by their place among the match's players.
+    pub hide: Vec<usize>,
     /// The pictures standing in the stage, their images' paths whole.
     pub cards: Vec<CardFile>,
     /// Each card's picture in the renderer and its size, once loaded.
@@ -355,6 +362,7 @@ impl Film {
             feet: (Vec::new(), Vec::new(), i32::MIN),
             trailed: None,
             studio: file.studio,
+            hide: file.hide,
             cards: file.cards,
             loaded: Vec::new(),
         })

@@ -72,6 +72,15 @@ impl MatchLoop {
         }
         self.poser.set_camera(self.cam.rig.root, self.cam.rig.pov.up);
         self.poser.present(&self.world, alpha, &mut self.fighters, &mut self.actors);
+        // (the port's own, dev) a film's hidden players: posed, not drawn
+        if let Some(m) = self.film.as_ref().filter(|m| self.started && m.frame(self.world.flow.tick).is_some()) {
+            for &f in m.hide.iter().filter_map(|&p| self.world.players.get(p)) {
+                let id = self.world.fighter(f).id;
+                for p in self.fighters.iter_mut().filter(|p| i64::from(p.fighter) == i64::from(id)) {
+                    p.hidden = true;
+                }
+            }
+        }
         let Shell { swap, renderer, perf, audio, ui, settings, .. } = sh;
         let renderer = renderer.as_mut().expect(NO_STORE);
         // (after the camera: what follows its centre as drawn)
