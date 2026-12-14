@@ -59,6 +59,8 @@ The port's own rules post the beta's events by name; `mvs-app` `src/audio/wind.r
   holds. The id is the event name's ShortID: `mvs_data::sound::short_id(name)`. The fix is to add the event to the
   scope of the match or screen that posts it (`src/audio/scopes.rs` in `mvs-app`).
 - `cargo dev store ls soundbank [prefix]` lists the events the store has, by name.
+- `tape-wav <tape> <from tick>-<to tick>=<out.wav>` (`src/bin/tape-wav.rs`, `--help`) mixes a tape offline into WAV
+  files: the sound of a filmed clip (`mvs --film`), whole or as stems (`--only vo_`: the voices; `--drop <event>`).
 - `cargo dev run --audio-tape <file>` writes every call the game hands the sound engine, one JSON line each, with its
   tick: what was posted, on which game object, with which key.
 - The game's lines go to the terminal it was started from (`cargo dev run`); started another way, they go nowhere.
