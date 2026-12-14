@@ -1048,6 +1048,15 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
         }
         WM_KILLFOCUS => push(Msg::Blur),
         WM_DEVICECHANGE if wparam.0 == DBT_DEVICEARRIVAL as usize => push(Msg::DeviceArrived),
+        // (a test run's window, which nobody sees, may be larger than the screen: a film's 4K pictures)
+        WM_GETMINMAXINFO if BACKGROUND.load(Ordering::Relaxed) => {
+            // SAFETY: the message's lparam points at the MINMAXINFO the system fills and reads back.
+            unsafe {
+                let info = lparam.0 as *mut MINMAXINFO;
+                (*info).ptMaxTrackSize = POINT { x: 16384, y: 16384 };
+            }
+            return LRESULT(0);
+        }
         WM_SIZE => {
             let w = (lparam.0 & 0xffff) as u32;
             let h = ((lparam.0 >> 16) & 0xffff) as u32;
