@@ -19,6 +19,11 @@ path = "src/bin/mvs-launcher.rs"
 name = "film-match"
 path = "src/bin/film-match.rs"
 
+# (dev) a film shot on a dark and a light backdrop made into pictures with an alpha channel
+[[bin]]
+name = "film-matte"
+path = "src/bin/film-matte.rs"
+
 [dependencies]
 mvs-mutators.workspace = true
 mvs-audio.workspace = true

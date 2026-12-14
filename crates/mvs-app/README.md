@@ -69,7 +69,8 @@ All under `src/`.
 - **Checks and dev runs**: `script.rs` (`--input-script`), `tape.rs`, `selftest.rs` (`--self-test`),
   `self_check.rs` (the start-up hash check before online play), `load_bench.rs`, `match_sweep.rs`, `swim_test.rs`,
   `film.rs` (`--film`: a match filmed along a camera path), `bin/film-match.rs` (the match a film shows, played
-  from a script of keys with no window).
+  from a script of keys with no window), `bin/film-matte.rs` (a studio film's two takes made into pictures with an
+  alpha channel).
 
 ## Windows and Linux
 Each platform-specific part is a pair of files with the same public items and signatures, one picked at build time:

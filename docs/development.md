@@ -189,7 +189,8 @@ The `mvs` flags below are the game's own, for `cargo dev run` or after `cargo de
   `--size` may be larger than the screen (`--size 3840x2160`); `--audio-tape <file>` beside it records the sound for
   `tape-wav` (mvs-audio). `film-match <script.json> <out.mvsreplay>` (mvs-app, dev) plays the match such a film
   shows with no window: bots, or fighters that press the keys the script lists by tick, so a clip shows the move it
-  was planned for (`film-match --help` has the script's format).
+  was planned for (`film-match --help` has the script's format). `film-matte <dark dir> <light dir> <out dir>` makes
+  pictures with an alpha channel of a film shot twice in the studio, on black and on a light backdrop.
 - `mvs --test-3d` (dev, a local match: the Lab, Local Play, the command line's match; `cargo dev play --play --test-3d`
   passes it through the launcher) is a feel test of 3D movement (`mvs_sim::world::depth3d`). The 2D fight runs in a
   vertical plane through the stage's middle that turns toward the line through the first two fighters (at most 240
