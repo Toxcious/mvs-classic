@@ -954,8 +954,14 @@ fn pool_kill(w: &mut World, loser: FighterId) -> bool {
 
 /// (the port's own) A team whose pool emptied leaves play as a fighter out of lives does under the stock rule: a
 /// member waiting to respawn stays out (its respawn never comes due), and one still in play is abducted as the losers
-/// are at the match's end (`abduct`: the effect and the sound, a second, then the defeat tail).
-// Deviation: the port's own rule; the build abducts the losers at HandleWinLoss only.
+/// are at the match's end (`abduct`: the effect and the sound, a second, then the defeat tail, which releases what a
+/// ring-out does: `abduct_tail`). From the moment its team is out it is damage-disabled, as HandleWinLoss makes
+/// every fighter, and takes no input (BPI_DisableInput, which the defeat tail calls @19141 a second later): the
+/// match goes on around it, and its second gives it no hit to take or deal.
+// Deviation: the port's own rule; the build abducts the losers at HandleWinLoss only, with every fighter
+// damage-disabled, and its losers act through the second.
+// Unverified: an attack already out when the team goes out (a hit box of its montage, a projectile in flight) still
+// hits in that second: nothing of the build's match end says what such a leaving does with them.
 fn team_leaves(w: &mut World, team: i32, loser: FighterId) {
     for f in w.players.clone() {
         let fr = w.fighter(f);
@@ -965,6 +971,8 @@ fn team_leaves(w: &mut World, team: i32, loser: FighterId) {
         if fr.life.dead != 0.0 {
             w.fighter_mut(f).life.dead = Real::INFINITY;
         } else if !fr.life.abducted && !abducting(w, f) {
+            w.fighter_mut(f).invuln.damage_disabled = true;
+            crate::fighter::moves::disable_input(w, f);
             abduct(w, f);
         }
     }
@@ -1328,7 +1336,8 @@ pub fn handle_win_loss(w: &mut World, team: i32) {
         fr.invuln.damage_disabled = true;
         if fr.life.dead != 0.0 {
             fr.life.dead = Real::INFINITY;
-        } else if fr.team.team != team {
+        } else if fr.team.team != team && !abducting(w, f) {
+            // (a fighter of a team out under the team pools is in its abduction's second already: `team_leaves`)
             abduct(w, f);
         }
     }
@@ -1375,12 +1384,24 @@ pub fn abduct(w: &mut World, f: FighterId) {
     later(w, 1.0, TimerCmd::AbductTail { fighter: f }, None);
 }
 
-/// `abduct`'s Delay(1.0) tail.
+/// `abduct`'s Delay(1.0) tail. Under the team pools (a team leaving: `team_leaves`, and the match's end, every loser's
+/// team being out there) a fighter still in play leaves as a rung-out one does (`blast::ring_out`): its
+/// OnExitedArena's handlers ahead of the defeat tail (holds, rescues, the run-time binders: a passenger, a target
+/// tracker), and behind the tail's StopAnimMontage the pawn's death and the held and let-go items
+/// (`blast::defeat_releases`).
+// Deviation: the build's defeat tail broadcasts OnBFDefeated @19264 for an abduction too, which drops a held item
+// (Comp_ItemManager.OnOwnerDefeated); the match-end abduction of a match of two teams keeps the port's tail without
+// the drop or the pawn's death, as its traces do. The OnExitedArena handlers under the team pools are the port's
+// own: the build's abduction is no arena exit.
 fn abduct_tail(w: &mut World, f: FighterId) {
     if let Ok(i) = usize::try_from(w.fighter(f).id)
         && let Some(tr) = w.flow.bonus_trackers.get_mut(i)
     {
         tr.alive = false;
+    }
+    let leaving = w.fighter(f).life.dead == 0.0 && pool_out(w, w.fighter(f).team.team);
+    if leaving {
+        blast::exited_arena(w, f);
     }
     buffs::defeat_buffs(w, f);
     // A ring-out inside the second (KillBaseFighter @159028 reaches the same tail at 18358): the Delay still resumes
@@ -1391,6 +1412,9 @@ fn abduct_tail(w: &mut World, f: FighterId) {
         return;
     }
     anim::stop_anim_montage(w, f); // the defeat tail's StopAnimMontage(null), BaseFighter @19155
+    if leaving {
+        blast::defeat_releases(w, f);
+    }
     buffs::buff_signal(w, f, BuffSignal::BfDefeated, Default::default()); // OnBFDefeated @19264
     let fr = w.fighter_mut(f);
     fr.body.vx = 0.0;

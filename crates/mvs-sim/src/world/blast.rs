@@ -352,50 +352,7 @@ pub fn check_blast(w: &mut World, f: FighterId) {
 /// HandlePlayerKnockout past its gates (`checkBlast`'s `out`).
 fn ring_out(w: &mut World, f: FighterId) {
     w.fighter_mut(f).life.blast_listed = false;
-    // HandlePlayerKnockout @493: the fighter's OnExitedArena is broadcast first, its bound handlers in bind order
-    // over a copy (ProcessMulticastDelegate 14079aa20), with the loser alive and its buffs on: the team's
-    // Comp_C017_Hover_Rage OnAllyDeathRage (@1049, bound at its BeginPlay + 2 s), Buff_OnExitedArenaTeleportToAlly's
-    // InstigatorDeath on the others, the fighter's own buffs that bound it (Buff_DelayKnockUp @1237-1260 -> @5295;
-    // BuffSignal ExitedArena). Two more bound handlers are run elsewhere: Buff_HeldByEnemy's "Ringed Out" @7586 on
-    // the holds the fighter instigated (at the respawn) and Arya's knife @13155 on its target (it reads the target's
-    // `dead` in its next step).
-    // Unverified: the handlers here are taken in that order (the rage binds ahead of any buff spawned after the
-    // first 2 s of the Giant's life; the buffs among themselves by spawn order is not kept): they touch no common
-    // state, only the order of their sound events in the frame would differ.
-    // (each loop reads the list again, as `w.all` is: a handler may change it)
-    let all = pawns::all_list(w);
-    for &o in &all {
-        if o != f
-            && w.fighter(o).team.team == w.fighter(f).team.team
-            && let Some(h) = w.fighter(o).hooks.char.ally_exited_arena
-        {
-            h(w, o, f);
-        }
-    }
-    pawns::put_fighters(w, all);
-    // The handlers a pawn's component bound on the fighter at run time (Comp_C023B_TargetTracker's
-    // OnTargetExitArena @557), after the ones bound at BeginPlay.
-    let all = pawns::all_list(w);
-    for &o in &all {
-        if o != f
-            && let Some(h) = w.fighter(o).hooks.char.fighter_exited_arena
-        {
-            h(w, o, f);
-        }
-    }
-    pawns::put_fighters(w, all);
-    let id = w.fighter(f).id;
-    let all = pawns::all_list(w);
-    for &o in &all {
-        if o != f {
-            holds::end_rescue_by(w, o, id);
-        }
-    }
-    pawns::put_fighters(w, all);
-    holds::hold_exited_arena(w, f); // the holds whose child bound it in its BeginPlay (Buff_JakEat's JakeDeath)
-    buffs::buff_signal(w, f, BuffSignal::ExitedArena, BuffSignalArg::default());
-    fighter::signal_bound(w, f, FighterSignal::ExitedArena, false, 0.0, crate::names::Name::NONE, None);
-    flow::broadcast_pawn(w, f, flow::PawnDelegate::ExitedArena); // a run-time binder's (a tutorial minigame's)
+    exited_arena(w, f);
     // A mode World (`setup.mode`): its game mode's RoundEnd (TutorialGameMode RoundEnd @3502 overrides
     // PandaGameMode's for every loser) in place of the score and defeat path, then @704 as below.
     if let Some(mode) = w.mode {
@@ -440,11 +397,7 @@ fn ring_out(w: &mut World, f: FighterId) {
     // @19155 StopAnimMontage(null): the current active montage alone, a grouped instance or a plain (dash, wall
     // jump) one included.
     anim::stop_anim_montage(w, f);
-    match_side::pawn_death(w, f);
-    // KillBaseFighter broadcasts OnBFDefeated -> Comp_ItemManager.OnOwnerDefeated: a held item is dropped where it
-    // is (ThrowItem with a zero direction). Its blast-box timer runs again.
-    match_side::throw_item(w, f, 0.0, 0.0, None);
-    items::release_items(w, f);
+    defeat_releases(w, f);
     // ... and to the buffs that bound it in their BeginPlay (BuffSignal BfDefeated), behind the item manager's:
     // the ones the defeat tail destroyed above are gone.
     buffs::buff_signal(w, f, BuffSignal::BfDefeated, BuffSignalArg::default());
@@ -470,6 +423,65 @@ fn ring_out(w: &mut World, f: FighterId) {
     // BlastBoxPlayerExit HandlePlayerKnockout @704 CheckForBlastBoxBounce(loser): after the whole ring-out, ahead of
     // PlayerKnockoutDispatcher @727.
     perks::check_for_blast_box_bounce(w, f);
+}
+
+/// The defeat's releases behind the defeat tail's StopAnimMontage (`ring_out`, `minion_ring_out`, a team's leaving
+/// under the team pools: `flow::abduct`'s tail): the pawn's own part of the death (`pawnDeath`), then OnBFDefeated's
+/// Comp_ItemManager.OnOwnerDefeated (ub @4204 -> @3026: a valid HeldItem is thrown with a zero direction, dropped
+/// where it is, its blast-box timer running again) and the release of every item the fighter let go.
+pub(crate) fn defeat_releases(w: &mut World, f: FighterId) {
+    match_side::pawn_death(w, f);
+    match_side::throw_item(w, f, 0.0, 0.0, None);
+    items::release_items(w, f);
+}
+
+/// HandlePlayerKnockout @493's broadcast of the fighter's OnExitedArena (`ring_out`; a team's leaving under the team
+/// pools, `flow::abduct`'s tail).
+pub(crate) fn exited_arena(w: &mut World, f: FighterId) {
+    // HandlePlayerKnockout @493: the fighter's OnExitedArena is broadcast first, its bound handlers in bind order
+    // over a copy (ProcessMulticastDelegate 14079aa20), with the loser alive and its buffs on: the team's
+    // Comp_C017_Hover_Rage OnAllyDeathRage (@1049, bound at its BeginPlay + 2 s), Buff_OnExitedArenaTeleportToAlly's
+    // InstigatorDeath on the others, the fighter's own buffs that bound it (Buff_DelayKnockUp @1237-1260 -> @5295;
+    // BuffSignal ExitedArena). Two more bound handlers are run elsewhere: Buff_HeldByEnemy's "Ringed Out" @7586 on
+    // the holds the fighter instigated (at the respawn) and Arya's knife @13155 on its target (it reads the target's
+    // `dead` in its next step).
+    // Unverified: the handlers here are taken in that order (the rage binds ahead of any buff spawned after the
+    // first 2 s of the Giant's life; the buffs among themselves by spawn order is not kept): they touch no common
+    // state, only the order of their sound events in the frame would differ.
+    // (each loop reads the list again, as `w.all` is: a handler may change it)
+    let all = pawns::all_list(w);
+    for &o in &all {
+        if o != f
+            && w.fighter(o).team.team == w.fighter(f).team.team
+            && let Some(h) = w.fighter(o).hooks.char.ally_exited_arena
+        {
+            h(w, o, f);
+        }
+    }
+    pawns::put_fighters(w, all);
+    // The handlers a pawn's component bound on the fighter at run time (Comp_C023B_TargetTracker's
+    // OnTargetExitArena @557), after the ones bound at BeginPlay.
+    let all = pawns::all_list(w);
+    for &o in &all {
+        if o != f
+            && let Some(h) = w.fighter(o).hooks.char.fighter_exited_arena
+        {
+            h(w, o, f);
+        }
+    }
+    pawns::put_fighters(w, all);
+    let id = w.fighter(f).id;
+    let all = pawns::all_list(w);
+    for &o in &all {
+        if o != f {
+            holds::end_rescue_by(w, o, id);
+        }
+    }
+    pawns::put_fighters(w, all);
+    holds::hold_exited_arena(w, f); // the holds whose child bound it in its BeginPlay (Buff_JakEat's JakeDeath)
+    buffs::buff_signal(w, f, BuffSignal::ExitedArena, BuffSignalArg::default());
+    fighter::signal_bound(w, f, FighterSignal::ExitedArena, false, 0.0, crate::names::Name::NONE, None);
+    flow::broadcast_pawn(w, f, flow::PawnDelegate::ExitedArena); // a run-time binder's (a tutorial minigame's)
 }
 
 /// The HitstunTimer at the ring-out: the ticks left, one more for a timer still to start and one for a paused
@@ -561,11 +573,9 @@ fn minion_ring_out(w: &mut World, f: FighterId) {
     death_sounds(w, f);
     buffs::defeat_buffs(w, f);
     anim::stop_anim_montage(w, f);
-    match_side::pawn_death(w, f);
     // OnBFDefeated: Comp_ItemManager.OnOwnerDefeated (bound at the spawn), the creator's handler (bound in the
     // set-up), then the buffs that bound it in their BeginPlay (all behind the set-up).
-    match_side::throw_item(w, f, 0.0, 0.0, None);
-    items::release_items(w, f);
+    defeat_releases(w, f);
     if let Some(by) = w.fighter(f).life.minion_creator
         && let Some(h) = w.fighter(by).hooks.char.minion_defeated
     {

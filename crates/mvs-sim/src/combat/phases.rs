@@ -809,8 +809,12 @@ pub fn overlaps(w: &mut World, f: FighterId, mesh: bool) {
                 }
                 continue;
             }
-            // The update visits the hurtboxes before the fighter's own hitboxes (attach order).
-            melee_test(w, o, f, false, true, &mut pending, false);
+            // The update visits the hurtboxes before the fighter's own hitboxes (attach order). A mover whose damage
+            // is off (DamageDisabled: CanBeHitBy @29-105 refuses every dealer) takes no hit from its own update
+            // either; the pair's test above reads the other fighter's alone.
+            if !w.fighter(f).invuln.damage_disabled {
+                melee_test(w, o, f, false, true, &mut pending, false);
+            }
             melee_test(w, f, o, mesh, false, &mut pending, false);
         }
         // A fighter moving into a projectile's HitBox2D (the projectile itself moves after both fighters).

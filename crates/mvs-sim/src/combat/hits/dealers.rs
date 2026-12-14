@@ -172,8 +172,12 @@ pub fn ally_hit(w: &mut World, pr: &Dealer, vic: FighterId, p: &HitPacket) {
     notify_ally_of_hit(w, pr, vic, p, false, true);
 }
 
-/// [`ally_hit`] of a thrown item's handler, whose HitAlly @886 also reaches ItemActorParent's HitAlly ->
-/// ItemThrowHit(true, false) @7501 (bound in the item's BeginPlay, after the elemental's: behind it here).
+/// [`ally_hit`] of an item's handler, whose HitAlly @886 also reaches ItemActorParent's HitAlly ->
+/// ItemThrowHit(true, false) @7501 while that is bound: SpawnedActorParent's UpdateHitbox binds it to the item's
+/// Comp_Pawn_HitBoxHandler.HitAlly with HitBoxOn? (@8122-8303, after the elemental's: behind it here) and unbinds it
+/// without (@15111-15292), so an item whose hit box is off (`Item::hit_on`: Item_Dynamite's blast, behind the
+/// HitBoxOn? = false + UpdateHitbox of every path into its ItemThrowHit, @4890 / @7314 / @8470 / @9329; an armed
+/// Item_ProximityMine's) has no HitAlly of its own.
 pub fn item_ally_hit(w: &mut World, pr: &Dealer, vic: FighterId, p: &HitPacket) {
     notify_ally_of_hit(w, pr, vic, p, true, true);
 }
@@ -239,6 +243,7 @@ pub(super) fn notify_ally_of_hit(
     if item_hit_ally
         && let Some(ActorRef::Item(it)) = pr.a
         && !pr.is_dead(w)
+        && w.actors.items.get(it).is_some_and(|i| i.hit_on)
     {
         crate::actors::item::item_throw_hit(w, it, true, false);
     }
@@ -713,6 +718,7 @@ pub(super) fn spawned_hit(
     }
     // (the port's own Friendly Fire) NotifyAllyOfHit @21344 (its team test @183 is raw) for the team mate the hit
     // damaged, behind the body and ahead of BFHitPlayer @22038; the handler's HitEnemyPlayer is the caller's, after.
+    // An item's HitAlly reaches its ItemThrowHit only with its hit box on (`item_ally_hit`).
     if ff {
         let item = matches!(pr.a, Some(ActorRef::Item(_)));
         notify_ally_of_hit(w, pr, vic, &p, item, false);

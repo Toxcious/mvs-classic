@@ -197,8 +197,9 @@ fn hit_fighter(w: &mut World, it: ItemId, vic: FighterId, team: i32, attack_id: 
     // rule's; the item's holder or thrower is the dealing fighter)
     let by = w.actors.items.get(it).and_then(|i| i.owner.or(i.spawner));
     if !crate::combat::phases::can_be_hit_by(w, team, by, vic) {
+        // (the item's own HitAlly is unbound here: its hit box went off ahead of the ItemThrowHit that set it off)
         if !fighter::invulnerable(w, vic) {
-            hits::ally_hit(w, &d, vic, hit);
+            hits::item_ally_hit(w, &d, vic, hit);
         }
         return;
     }
