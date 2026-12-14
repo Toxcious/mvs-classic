@@ -30,6 +30,11 @@
 //! A value a key leaves out is the key's before it (the game's view at the first). The run steps one tick a frame
 //! to `start`, films, and ends.
 //!
+//! `blur` is motion blur: each picture is the average of that many drawn a part of a frame apart (8 is smooth, 16
+//! for a fast move; the film takes that many times as long to shoot), over the `shutter`'s share of the frame (0.5
+//! without it: a film camera's half-open shutter; 1 smears most). The match and the camera both move between them,
+//! so a fast fighter and a fast pan both blur, and slow motion blurs less, as it would.
+//!
 //! `studio` (red, green and blue, 0 to 1) films the fighters without the stage: the stage, its fog and its weather
 //! are not drawn and that colour stands in their place (the scene's own colour, before the tone curve and the bloom,
 //! so the picture's is near it, not it; `[0, 0.6, 0]` for a green screen, `[0, 0, 0]` for black). The match is the
@@ -132,6 +137,8 @@ struct FilmFile {
     studio: Option<[f32; 3]>,
     #[serde(default)]
     hide: Vec<usize>,
+    blur: Option<u32>,
+    shutter: Option<f64>,
 }
 
 fn one() -> f32 {
@@ -290,14 +297,20 @@ pub struct Film {
     keys: Vec<Key>,
     /// The output frame drawn next.
     frame: u32,
+    /// The pictures an output frame is the average of, the share of a frame they are spread over, the one drawn
+    /// next and the sum of those drawn (linear light, red, green and blue a pixel).
+    blur: u32,
+    shutter: f64,
+    sub: u32,
+    sum: Vec<f32>,
     /// The match time the last output frame showed, ticks.
     time: f64,
     /// The pivot and distance the game's view had at the first frame that asked for a hold.
     held: Option<([f64; 3], f64)>,
     /// The players' feet (UE cm) at the tick before the latest, at the latest, and that tick.
     feet: (Vec<[f64; 3]>, Vec<[f64; 3]>, i32),
-    /// Where the followed pivot was at the last output frame (the smoothing's state) and that frame.
-    trailed: Option<([f64; 3], u32)>,
+    /// Where the followed pivot was at the last picture drawn (the smoothing's state) and that picture's time.
+    trailed: Option<([f64; 3], f64)>,
     /// The studio's backdrop (linear red, green, blue), where the film is shot without the stage.
     pub studio: Option<[f32; 3]>,
     /// The players not drawn, by their place among the match's players.
@@ -324,6 +337,9 @@ impl Film {
         let file: FilmFile = serde_json::from_str(text).map_err(|e| e.to_string())?;
         if file.frames == 0 {
             return Err("frames is 0".to_owned());
+        }
+        if file.blur == Some(0) || file.shutter.is_some_and(|s| !(0.0..=1.0).contains(&s)) {
+            return Err("blur 0, or a shutter outside 0 to 1".to_owned());
         }
         if file.rate.iter().any(|r| r[1] < 0.0) {
             return Err("a rate under 0".to_owned());
@@ -378,6 +394,10 @@ impl Film {
             rate,
             keys,
             frame: 0,
+            blur: file.blur.unwrap_or(1),
+            shutter: file.shutter.unwrap_or(0.5),
+            sub: 0,
+            sum: Vec::new(),
             time: f64::from(file.start),
             held: None,
             feet: (Vec::new(), Vec::new(), i32::MIN),
@@ -391,7 +411,7 @@ impl Film {
 
     /// The output frame the run draws now, where `tick` (the match's) has reached the film and it is not over.
     pub fn frame(&self, tick: i32) -> Option<u32> {
-        let reached = self.frame > 0 || i64::from(tick) >= i64::from(self.start);
+        let reached = !self.first() || i64::from(tick) >= i64::from(self.start);
         (reached && self.frame < self.frames).then_some(self.frame)
     }
 
@@ -400,17 +420,31 @@ impl Film {
         self.frame >= self.frames
     }
 
-    /// The match time the next output frame shows (ticks) and the ticks it moves on by: called once a frame from
-    /// the second output frame on (the first shows `start`).
-    pub fn advance(&mut self) -> (f64, f64) {
-        let rate = keyed(&self.rate, f64::from(self.frame), 1.0);
-        self.time += rate;
-        (self.time, rate)
+    /// No picture of the film is drawn yet.
+    pub fn first(&self) -> bool {
+        self.frame == 0 && self.sub == 0
     }
 
-    /// The camera of output frame `n`.
-    pub fn shot(&self, n: u32) -> Shot {
-        let n = f64::from(n);
+    /// The time of the picture drawn next, in output frames: its frame, and under a blur how far into the frame's
+    /// open shutter it is.
+    pub fn at(&self) -> f64 {
+        f64::from(self.frame) + self.shutter * f64::from(self.sub) / f64::from(self.blur)
+    }
+
+    /// The match time the next picture shows (ticks) and the ticks it moves on by: called once a drawn frame from
+    /// the film's second picture on (the first shows `start`).
+    pub fn advance(&mut self) -> (f64, f64) {
+        let rate = keyed(&self.rate, f64::from(self.frame), 1.0);
+        // (a blur's pictures are the shutter's share of a frame apart; the first of a frame is the rest of the last
+        // frame on from its last)
+        let part = self.shutter / f64::from(self.blur);
+        let step = rate * if self.sub == 0 { 1.0 - part * f64::from(self.blur - 1) } else { part };
+        self.time += step;
+        (self.time, step)
+    }
+
+    /// The camera of output frame `n` (a blur's pictures fall between two).
+    pub fn shot(&self, n: f64) -> Shot {
         let Some(first) = self.keys.first() else { return shot_of(&game_view(), Follow::Game, true) };
         if n <= first.at {
             return shot_of(&first.v, first.follow, first.hud);
@@ -468,9 +502,10 @@ impl Film {
         }
     }
 
-    /// The free camera of output frame `n` over the game's `pov` (the rig's of the last frame), the match drawn at
-    /// `alpha` between its last two ticks.
-    pub fn camera(&mut self, n: u32, pov: &Pov, alpha: f64) -> FreeCam {
+    /// The free camera of the picture drawn next over the game's `pov` (the rig's of the last frame), the match
+    /// drawn at `alpha` between its last two ticks.
+    pub fn camera(&mut self, pov: &Pov, alpha: f64) -> FreeCam {
+        let n = self.at();
         let s = self.shot(n);
         if s.hold > 0.0 && self.held.is_none() {
             self.held = Some(pivot_of(pov));
@@ -478,8 +513,8 @@ impl Film {
         let target = self.followed(s.follow, alpha).map(|t| {
             // (the pivot trails its fighter: it closes the share of the gap a frame of the smoothing's time closes)
             let trailed = match self.trailed {
-                Some((p, frame)) if s.smooth > 0.0 && frame + 1 == n => {
-                    let share = 1.0 - (-1.0 / (60.0 * s.smooth)).exp();
+                Some((p, was)) if s.smooth > 0.0 && n > was && n - was < 1.5 => {
+                    let share = 1.0 - (-(n - was) / (60.0 * s.smooth)).exp();
                     [0, 1, 2].map(|k| p[k] + (t[k] - p[k]) * share)
                 }
                 _ => t,
@@ -499,7 +534,7 @@ impl Film {
         cam.roll = s.roll;
         cam.pan = [0, 1, 2].map(|k| pov.right[k] * s.right + if k == 2 { s.up } else { 0.0 });
         if s.shake > 0.0 {
-            let t = f64::from(n) / 60.0 * s.shake_hz;
+            let t = n / 60.0 * s.shake_hz;
             cam.yaw += noise(t, 1) * s.shake;
             cam.pitch += noise(t, 2) * s.shake;
             cam.roll += noise(t, 3) * s.shake * 0.5;
@@ -507,10 +542,43 @@ impl Film {
         cam
     }
 
-    /// The picture of the frame just drawn is written: the next output frame is the film's.
-    pub fn wrote(&mut self) -> u32 {
+    /// The picture just drawn (`px`: RGBA8, sRGB): the output frame it ends and that frame's picture, or None
+    /// under a blur while the frame has pictures to come.
+    pub fn drawn(&mut self, px: Vec<u8>) -> Option<(u32, Vec<u8>)> {
+        if self.blur == 1 {
+            self.frame += 1;
+            return Some((self.frame - 1, px));
+        }
+        // (the average is of the light, not of the stored values: a bright streak stays bright)
+        let lut: [f32; 256] = std::array::from_fn(|v| {
+            let c = v as f32 / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        });
+        if self.sub == 0 {
+            self.sum.clear();
+            self.sum.resize(px.len() / 4 * 3, 0.0);
+        }
+        for (sum, p) in self.sum.as_chunks_mut::<3>().0.iter_mut().zip(px.as_chunks::<4>().0) {
+            for k in 0..3 {
+                sum[k] += lut[usize::from(p[k])];
+            }
+        }
+        self.sub += 1;
+        if self.sub < self.blur {
+            return None;
+        }
+        self.sub = 0;
         self.frame += 1;
-        self.frame - 1
+        let share = 1.0 / self.blur as f32;
+        let mut out = px;
+        for (sum, p) in self.sum.as_chunks::<3>().0.iter().zip(out.as_chunks_mut::<4>().0) {
+            for k in 0..3 {
+                let c = sum[k] * share;
+                let s = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+                p[k] = (s * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            }
+        }
+        Some((self.frame - 1, out))
     }
 }
 
@@ -534,7 +602,7 @@ mod tests {
         assert_eq!(f.frame(99), None);
         assert_eq!(f.frame(100), Some(0));
         for n in 0..40 {
-            assert_eq!(f.wrote(), n);
+            assert_eq!(f.drawn(vec![0; 4]).map(|d| d.0), Some(n));
         }
         assert!(f.done());
         assert_eq!(f.frame(200), None);
@@ -556,7 +624,7 @@ mod tests {
     #[test]
     fn slow_motion_moves_the_match_by_its_rate() {
         let mut f = Film::parse(FILM).unwrap();
-        f.wrote();
+        f.drawn(vec![0; 4]);
         let (time, rate) = f.advance();
         assert!((rate - 0.25).abs() < 1e-12 && (time - 100.25).abs() < 1e-12);
     }
@@ -564,10 +632,10 @@ mod tests {
     #[test]
     fn zoom_moves_by_its_ratio_and_a_left_out_value_is_the_last_keys() {
         let f = Film::parse(FILM).unwrap();
-        let s = f.shot(10);
+        let s = f.shot(10.0);
         assert!((s.zoom - 0.1f64.sqrt()).abs() < 1e-9, "{}", s.zoom);
-        assert!(!s.hud && !f.shot(39).hud);
-        assert!((f.shot(39).zoom - 1.0).abs() < 1e-12);
+        assert!(!s.hud && !f.shot(39.0).hud);
+        assert!((f.shot(39.0).zoom - 1.0).abs() < 1e-12);
         assert_eq!((s.lens, s.dist, s.roll), (1.0, None, 0.0));
         assert_eq!(s.grade, mvs_render::Grade::default());
     }
@@ -579,8 +647,8 @@ mod tests {
         ]}"#;
         let f = Film::parse(text).unwrap();
         // (it moves as fast just before the middle key as just after it)
-        let step = |n: u32| f.shot(n + 1).yaw - f.shot(n).yaw;
-        assert!((f.shot(10).yaw - 10.0).abs() < 1e-9);
+        let step = |n: u32| f.shot(f64::from(n + 1)).yaw - f.shot(f64::from(n)).yaw;
+        assert!((f.shot(10.0).yaw - 10.0).abs() < 1e-9);
         assert!((step(9) - step(10)).abs() < 0.2, "{} {}", step(9), step(10));
         assert!(step(9) > 0.8);
     }
@@ -591,7 +659,7 @@ mod tests {
         let mut f = Film::parse(text).unwrap();
         f.players_at(5, &[[0.0, 0.0, 0.0], [0.0, 100.0, 50.0]]);
         f.players_at(6, &[[0.0, 0.0, 0.0], [0.0, 300.0, 50.0]]);
-        let p = f.camera(0, &pov(), 0.5).view(&pov());
+        let p = f.camera(&pov(), 0.5).view(&pov());
         // (2000 cm out from the fighter's place half way between the ticks, along the game's heading)
         assert!((p.pos[0] - 2000.0).abs() < 1e-6 && (p.pos[1] - 200.0).abs() < 1e-6 && (p.pos[2] - 50.0).abs() < 1e-6);
     }
@@ -603,10 +671,15 @@ mod tests {
         ]}"#;
         let mut f = Film::parse(text).unwrap();
         // (the game's lens is 9000 from its pivot)
-        let d = |f: &mut Film, n| 9000.0 - (9000.0 - f.camera(n, &pov(), 1.0).view(&pov()).pos[0]);
-        assert!((d(&mut f, 0) - 1000.0).abs() < 1e-6);
-        assert!((d(&mut f, 5) - 5000.0).abs() < 1e-6);
-        assert!((d(&mut f, 10) - 9000.0).abs() < 1e-6);
+        let mut d = |n: u32| {
+            while f.frame < n {
+                f.drawn(vec![0; 4]);
+            }
+            f.camera(&pov(), 1.0).view(&pov()).pos[0]
+        };
+        assert!((d(0) - 1000.0).abs() < 1e-6);
+        assert!((d(5) - 5000.0).abs() < 1e-6);
+        assert!((d(10) - 9000.0).abs() < 1e-6);
     }
 
     #[test]
@@ -614,14 +687,36 @@ mod tests {
         let text = r#"{"start": 0, "frames": 10, "cam": [{"at": 0, "follow": 0, "smooth": 0.5}]}"#;
         let mut f = Film::parse(text).unwrap();
         f.players_at(1, &[[0.0, 0.0, 0.0]]);
-        let at = f.camera(0, &pov(), 1.0).view(&pov()).pos[1];
+        let at = f.camera(&pov(), 1.0).view(&pov()).pos[1];
+        f.drawn(vec![0; 4]);
         f.players_at(2, &[[0.0, 600.0, 0.0]]);
-        let next = f.camera(1, &pov(), 1.0).view(&pov()).pos[1];
+        let next = f.camera(&pov(), 1.0).view(&pov()).pos[1];
         assert!(at.abs() < 1e-6 && next > 1.0 && next < 100.0, "{at} {next}");
     }
 
     #[test]
+    fn a_blurred_frame_is_the_average_of_its_pictures_light_over_the_open_shutter() {
+        let mut f = Film::parse(r#"{"start": 10, "frames": 2, "blur": 4, "shutter": 0.5}"#).unwrap();
+        let mut times = vec![10.0];
+        let mut out = Vec::new();
+        for k in 0..8 {
+            if k > 0 {
+                times.push(f.advance().0);
+            }
+            // (one white picture among a frame's four)
+            let v = if k % 4 == 0 { 255 } else { 0 };
+            out.extend(f.drawn(vec![v, v, v, 255]));
+        }
+        assert!(f.done());
+        // (four pictures an eighth of a tick apart, then the next frame a whole tick after the first)
+        assert!((times[1] - 10.125).abs() < 1e-9 && (times[3] - 10.375).abs() < 1e-9 && (times[4] - 11.0).abs() < 1e-9);
+        // (a quarter of white's light is sRGB 137)
+        assert_eq!(out, vec![(0, vec![137, 137, 137, 255]), (1, vec![137, 137, 137, 255])]);
+    }
+
+    #[test]
     fn a_wrong_file_is_refused() {
+        assert!(Film::parse(r#"{"start": 0, "frames": 5, "blur": 0}"#).is_err());
         assert!(Film::parse(r#"{"start": 0, "frames": 0}"#).is_err());
         assert!(Film::parse(r#"{"start": 0, "frames": 5, "cam": [{"at": 0, "zoom": 0}]}"#).is_err());
         assert!(Film::parse(r#"{"start": 0, "frames": 5, "cam": [{"at": 0, "follow": "nobody"}]}"#).is_err());

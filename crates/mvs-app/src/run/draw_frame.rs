@@ -28,7 +28,7 @@ impl MatchLoop {
                     .map(|&f| [0.0, -f64::from(w.fighter(f).body.x), f64::from(w.fighter(f).body.y)])
                     .collect();
                 m.players_at(w.flow.tick, &feet);
-                m.frame(w.flow.tick).map(|n| (m.camera(n, &self.cam.game_pov, f64::from(alpha)), m.shot(n).hud))
+                m.frame(w.flow.tick).map(|_| (m.camera(&self.cam.game_pov, f64::from(alpha)), m.shot(m.at()).hud))
             }
             _ => None,
         };
@@ -125,7 +125,7 @@ impl MatchLoop {
             renderer.studio = m.studio.filter(|_| self.started && m.frame(self.world.flow.tick).is_some());
             self.fx.player.hide_level = renderer.studio.is_some();
             let n = m.frame(self.world.flow.tick).filter(|_| self.started);
-            renderer.grade = n.map(|n| m.shot(n).grade);
+            renderer.grade = n.map(|_| m.shot(m.at()).grade);
         }
         // (the port's own, dev) a film's pictures in the stage: loaded at its first frame, placed each frame
         if let Some(m) = self.film.as_mut().filter(|m| !m.cards.is_empty()) {

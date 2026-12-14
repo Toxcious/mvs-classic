@@ -2019,7 +2019,7 @@ impl MatchLoop {
         }
         // (the port's own, dev) a film's frame from its second on: the match time it shows and the ticks it moves by
         let filmed = match &mut self.film {
-            Some(m) if self.started && m.frame(self.world.flow.tick).is_some_and(|n| n > 0) => Some(m.advance()),
+            Some(m) if self.started && m.frame(self.world.flow.tick).is_some() && !m.first() => Some(m.advance()),
             _ => None,
         };
         let dt = match filmed {
@@ -2557,15 +2557,16 @@ impl MatchLoop {
         }))))
     }
 
-    /// (the port's own, dev) A film's frame just drawn written as `<out>/film-<frame>.png`. True: it was the last.
+    /// (the port's own, dev) A film's frame just drawn written as `<out>/film-<frame>.png` (under a blur, once the
+    /// frame's last picture is drawn). True: it was the last.
     fn film_shot(&mut self, sh: &mut Shell) -> Result<bool> {
         let tick = self.world.flow.tick;
         let Some(film) = self.film.as_mut().filter(|m| self.started && m.frame(tick).is_some()) else {
             return Ok(false);
         };
-        let n = film.wrote();
-        let done = film.done();
         let px = sh.renderer.as_ref().expect(NO_STORE).read_back(sh.swap.back_buffer())?;
+        let Some((n, px)) = film.drawn(px) else { return Ok(false) };
+        let done = film.done();
         let [w, h] = sh.swap.size;
         let path = self.out.join(format!("film-{n:05}.png"));
         mvs_render::image::write_png(&path, w, h, &px).map_err(Error::Match)?;
