@@ -1196,6 +1196,18 @@ pub fn gauntlet_level_effect(text: &str, level: u8) -> String {
     out.join(" ")
 }
 
+/// (big matches) A place in the results' standings: "3rd".
+pub fn place(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
 #[cfg(test)]
 mod gauntlet_words_tests {
     use super::gauntlet_level_effect as at;

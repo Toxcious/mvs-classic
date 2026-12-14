@@ -50,6 +50,9 @@ pub struct EndOfGame {
     /// (the port's own) The team count of a Versus match of more than two teams (3 or 4,
     /// `mvs_sim::setup::many_teams`); 0 or 2 otherwise.
     pub teams: u8,
+    /// (the port's own) By team of such a match: the tick it went out, -1 still in at the end
+    /// (`mvs_sim::world::flow::MatchState::teams_out`); empty otherwise.
+    pub teams_out: Vec<i32>,
 }
 
 /// A podium record: the PodiumData of one player with the name the widgets read from
@@ -211,8 +214,11 @@ pub fn stat_rows(eog: &EndOfGame, i: usize) -> [StatRow; 2] {
 
 /// The players in the podium's order (SortPodiumDataResults): the winners, then the others, each list with your
 /// own record first and the rest in MatchData order.
-// Deviation: (the port's own) in a match of more than two teams the others go by team: the teams by their lives left
-// (the podium's Score, the most first: the time-up order), then by index, your own record first in its team.
+// Deviation: (the port's own) in a match of more than two teams the others go by team (`team_rank`): the team out
+// latest first (one still in at the end ahead of all), then by their lives left (the podium's Score, the most
+// first: the time-up order), then by index, your own record first in its team. In free
+// for all of more than four the others go by their place (`ffa_rank`: the most Score, then the most damage), your
+// own record first among equals: the podium stands the best of them.
 pub fn podium_order(eog: &EndOfGame) -> Vec<usize> {
     let mut out = Vec::with_capacity(eog.players.len());
     for winners in [true, false] {
@@ -221,14 +227,93 @@ pub fn podium_order(eog: &EndOfGame) -> Vec<usize> {
         let mut list: Vec<usize> = mine.into_iter().chain(rest).collect();
         if eog.many_teams() && !winners {
             let team = |i: usize| eog.players[i].team_index;
-            let lives = |t: i32| {
-                eog.players.iter().filter(|p| p.team_index == t).map(|p| f64::from(p.score)).fold(f64::MIN, f64::max)
-            };
-            list.sort_by(|&a, &b| lives(team(b)).total_cmp(&lives(team(a))).then(team(a).cmp(&team(b))));
+            list.sort_by(|&a, &b| {
+                team_rank(eog, team(b)).total_cmp_pair(&team_rank(eog, team(a))).then(team(a).cmp(&team(b)))
+            });
+        }
+        if big_ffa(eog) && !winners {
+            list.sort_by(|&a, &b| ffa_rank(eog, b).total_cmp_pair(&ffa_rank(eog, a)));
         }
         out.extend(list);
     }
     out
+}
+
+/// (the port's own) The podium's places: more players than it has.
+pub const PODIUM_PLACES: usize = 4;
+
+/// (the port's own) Free for all of more than four players.
+fn big_ffa(eog: &EndOfGame) -> bool {
+    eog.team_style == 2 && eog.players.len() > PODIUM_PLACES
+}
+
+/// (the port's own) What a free-for-all player is ranked by: the first stat of its sheet (Score, or KOs with stocks),
+/// then its damage.
+fn ffa_rank(eog: &EndOfGame, i: usize) -> (f64, f64) {
+    let p = &eog.players[i];
+    let first = if eog.stocks { f64::from(p.ring_outs) } else { f64::from(p.score) };
+    (first, f64::from(p.damage_dealt))
+}
+
+/// (the port's own) What a losing team of a match of more than two teams is ranked by: when it went out (`teams_out`;
+/// still in at the end above every tick), then its lives left (the podium's Score).
+fn team_rank(eog: &EndOfGame, t: i32) -> (f64, f64) {
+    let out = usize::try_from(t).ok().and_then(|t| eog.teams_out.get(t)).copied().unwrap_or(-1);
+    let out = if out < 0 { f64::INFINITY } else { f64::from(out) };
+    let lives = eog.players.iter().filter(|p| p.team_index == t).map(|p| f64::from(p.score)).fold(f64::MIN, f64::max);
+    (out, lives)
+}
+
+/// A total order on a pair of floats, the first deciding.
+trait PairOrd {
+    fn total_cmp_pair(&self, o: &Self) -> std::cmp::Ordering;
+}
+
+impl PairOrd for (f64, f64) {
+    fn total_cmp_pair(&self, o: &Self) -> std::cmp::Ordering {
+        self.0.total_cmp(&o.0).then(self.1.total_cmp(&o.1))
+    }
+}
+
+/// (the port's own) The place of each record of `order` (`podium_order`), 1 the winners': a match of more than two
+/// teams ranks the teams (the losing ones by `team_rank`, equal ranks sharing a place: teams out on one tick), free
+/// for all of more than four its players (`ffa_rank`, equal ranks sharing a place); None in other matches, whose
+/// others all share the losing side.
+pub fn places(eog: &EndOfGame, order: &[usize]) -> Vec<Option<usize>> {
+    let won = |i: usize| eog.players[i].is_winner;
+    if eog.many_teams() {
+        let mut teams: Vec<i32> = Vec::new();
+        for &i in order.iter().filter(|&&i| !won(i)) {
+            let t = eog.players[i].team_index;
+            if !teams.contains(&t) {
+                teams.push(t);
+            }
+        }
+        return order
+            .iter()
+            .map(|&i| {
+                if won(i) {
+                    return Some(1);
+                }
+                let mine = team_rank(eog, eog.players[i].team_index);
+                Some(2 + teams.iter().filter(|&&t| team_rank(eog, t).total_cmp_pair(&mine).is_gt()).count())
+            })
+            .collect();
+    }
+    if big_ffa(eog) {
+        return order
+            .iter()
+            .map(|&i| {
+                if won(i) {
+                    return Some(1);
+                }
+                let mine = ffa_rank(eog, i);
+                let above = order.iter().filter(|&&o| !won(o) && ffa_rank(eog, o).total_cmp_pair(&mine).is_gt());
+                Some(2 + above.count())
+            })
+            .collect();
+    }
+    vec![None; order.len()]
 }
 
 #[cfg(test)]

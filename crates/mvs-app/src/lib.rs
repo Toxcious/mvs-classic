@@ -39,6 +39,7 @@ pub mod prepare;
 pub mod rave_tier;
 pub mod replay;
 pub mod results;
+pub mod results_test;
 pub mod rumble;
 pub mod run;
 pub mod script;

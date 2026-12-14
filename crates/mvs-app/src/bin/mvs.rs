@@ -123,6 +123,9 @@ struct Args {
     /// (dev) `--skins <SkinData name>[,..]`: the command line's match's skins, player by player as `--fighters` ("-"
     /// the default skin): a picture of a skin's podium, say.
     skins: Option<Vec<String>>,
+    /// (the port's own, dev) `--results-test <spec>`: the results screen at once on a made-up match's end
+    /// (`mvs_app::results_test`).
+    results_test: Option<mvs_app::results_test::ResultsTest>,
     /// (the port's own, dev) `--weather <pick>`: every match of the run takes this weather pick.
     weather: Option<mvs_protocol::weather::Weather>,
     /// (the port's own, dev) `--rave-tier high|low`: a Rave match keeps this tier.
@@ -131,7 +134,8 @@ struct Args {
 
 /// The flags of a test or scripted run: one of them mutes the device unless `--sound` is given, so a run the agents
 /// make does not play over the user's own work.
-const TEST_FLAGS: [&str; 17] = [
+const TEST_FLAGS: [&str; 18] = [
+    "--results-test",
     "--film",
     "--ko-cam-shot",
     "--play-shot",
@@ -260,6 +264,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         swim_test: None,
         fighters: None,
         skins: None,
+        results_test: None,
         weather: None,
         rave_tier: None,
     };
@@ -355,6 +360,10 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                     return Err(format!("--fighters: {k} is not a roster key"));
                 }
                 a.fighters = Some(keys);
+            }
+            "--results-test" => {
+                let v = it.next().ok_or("--results-test: no value")?;
+                a.results_test = Some(mvs_app::results_test::ResultsTest::parse(&v)?);
             }
             "--skins" => {
                 a.skins = Some(it.next().ok_or("--skins: no value")?.split(',').map(str::to_owned).collect());
@@ -763,6 +772,15 @@ fn run(a: Args) -> mvs_app::Result<()> {
     // (a replay file plays at once under a script too: its frames drive the replay's controls)
     let first = if a.run.script.active() && a.play_replay.is_none() {
         Go::Title
+    } else if let Some(t) = a.results_test {
+        let fighters = a.fighters.clone().unwrap_or_else(|| vec!["shaggy".to_owned()]);
+        Go::Results(Box::new(mvs_app::results::ResultsStart {
+            eog: t.end_of_game(&fighters),
+            then: mvs_app::app::MatchEnd::Home,
+            shot: a.run.first.results_shot,
+            out: a.run.first.out.clone(),
+            toast: t.toast,
+        }))
     } else if let Some(start) = online {
         Go::Match(Box::new(start))
     } else if a.play {

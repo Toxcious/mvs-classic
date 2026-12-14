@@ -303,7 +303,7 @@ plain_struct!(mvs_sim::world::items::ItemArea {
 plain_struct!(mvs_sim::world::mutators::WorldMutator { "bound" = bound, "chosen" = chosen, "cls" = cls, "delayAt" = delay_at });
 plain_struct!(mvs_sim::world::flow::WorldMutatorHandler { "buffs" = buffs });
 
-const REST_KEYS: [&str; 27] = [
+const REST_KEYS: [&str; 28] = [
     "blast",
     "blastOuter",
     "blastShrinkBy",
@@ -326,6 +326,7 @@ const REST_KEYS: [&str; 27] = [
     "spawns",
     "stagePlatforms",
     "stageRun",
+    "teamsOut",
     "tiedFFATeams",
     "tutorial",
     "waves",
@@ -368,6 +369,10 @@ fn rest_put(w: &World, x: &Wx) -> Value {
     }
     if let Some(v) = &w.world_mutators {
         o.push(("worldMutators", v.to_value(x)));
+    }
+    // (the port's own matches of more than two teams: the tick each team went out; no oracle match has it)
+    if let Some(v) = &f.teams_out {
+        o.push(("teamsOut", v.to_value(x)));
     }
     // A mode's keys: the tutorial's, its run-time solids and the pawns' controllers.
     crate::tutorial::rest_put(w, x, &mut o);
@@ -450,6 +455,7 @@ fn rest_load(w: &mut World, v: &Value, l: &mut Lx) {
     w.world_mutators = ob
         .get("worldMutators")
         .and_then(|v| l.at("worldMutators", |l| mvs_sim::world::flow::WorldMutatorHandler::from_value(v, l)));
+    w.flow.teams_out = ob.get("teamsOut").and_then(|v| l.at("teamsOut", |l| <Vec<i32>>::from_value(v, l)));
     w.pawn_seq = ob.get("pawnSeq").and_then(|v| l.at("pawnSeq", |l| i32::from_value(v, l)));
     crate::tutorial::rest_load(w, ob, l);
     crate::waves::rest_load(w, ob, l);

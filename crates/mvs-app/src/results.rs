@@ -59,6 +59,8 @@ pub struct ResultsStart {
     pub shot: Option<f64>,
     /// Where the shot goes.
     pub out: PathBuf,
+    /// (dev, `--results-test`'s `!`) The records whose toast buttons are pressed once the toast step has shown them.
+    pub toast: Vec<usize>,
 }
 
 /// The results screen running over the podium.
@@ -92,6 +94,8 @@ pub struct ResultsHost {
     /// The set's votes handed to the bar, and whether the set's outcome was.
     votes_seen: usize,
     set_seen: bool,
+    /// (dev) `ResultsStart::toast`, until pressed.
+    toast: Vec<usize>,
     /// The rematch's PreMatch level opens at this screen time (the rematch began; Delay(1.0)).
     rematch_at: Option<f64>,
     /// The PreMatch level was opened on the rematch.
@@ -174,6 +178,7 @@ impl ResultsHost {
             press: shell.results_press,
             release: false,
             out: start.out,
+            toast: start.toast,
             fx: None,
             targets: Vec::new(),
             target_list: ElementList::default(),
@@ -534,6 +539,8 @@ impl ResultsHost {
                 }
             }
             results::place_widgets(&mut self.screen, &mut self.state, &Points(renderer.as_ref()));
+            let (screen, state) = (&mut self.screen, &self.state);
+            self.toast.retain(|&i| !results::press_toast(screen, &mut run, state, i));
 
             // the frame's toasts of other players for the toast service (On Toast Received: the build's UI_Global
             // shows the notification over the podium); the menus' other events wait for the menus, and none of an

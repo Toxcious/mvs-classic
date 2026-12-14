@@ -663,6 +663,8 @@ fn end_of_game(w: &World, me: usize, usernames: &[String], peers: &[String]) -> 
         arcade: None,
         players,
         teams: if mvs_sim::setup::many_teams(&w.setup) { mvs_sim::setup::team_count(&w.setup) } else { 2 },
+        // (the sim's own record, the same on every machine and in a replay)
+        teams_out: w.flow.teams_out.clone().unwrap_or_default(),
     }
 }
 
@@ -2561,6 +2563,7 @@ impl MatchLoop {
             then,
             shot: self.results_shot,
             out: self.out.clone(),
+            toast: Vec::new(),
         }))))
     }
 

@@ -132,6 +132,45 @@ fn four_teams_put_the_last_two_on_match_point_together() {
     assert_eq!(h.w.flow.winning_team, 2);
 }
 
+/// The tick each team went out (`teams_out`), for the results' places: three teams out one after another, the last
+/// team left the winner and never out.
+#[test]
+fn the_teams_go_out_in_order() {
+    let s = setup(Some(4), &[0, 1, 2, 3], 1.0, 0.0, false);
+    let Some(mut h) = landed(&s) else { return };
+    assert_eq!(h.w.flow.teams_out, Some(vec![-1; 4]), "every team in");
+    let mut ticks = Vec::new();
+    for n in [2, 0, 1] {
+        let _ = ring_out(&mut h, n);
+        ticks.push(h.w.flow.tick);
+        idle(&mut h, 20);
+    }
+    assert!(h.w.flow.match_over && h.w.flow.winning_team == 3);
+    let out = h.w.flow.teams_out.clone().expect("the record");
+    assert_eq!(out, vec![ticks[1], ticks[2], ticks[0], -1]);
+    assert!(out[2] < out[0] && out[0] < out[1], "team 2 out first, then 0, then 1");
+}
+
+/// Two teams rung out on one step go out on one tick: a tie.
+#[test]
+fn two_teams_out_on_one_tick_tie() {
+    let s = setup(Some(4), &[0, 1, 2, 3], 1.0, 0.0, false);
+    let Some(mut h) = landed(&s) else { return };
+    for n in [0, 1] {
+        let f = h.fighter(n);
+        let (x, y) = (h.w.fighter(f).body.x, mvs_sim::fighter::actor_y(&h.w, f));
+        mvs_sim::fighter::moves::recall_move(&mut h.w, f, x + 30000.0, y);
+    }
+    idle(&mut h, 1);
+    let both = h.w.flow.tick;
+    assert!(!h.w.flow.match_over, "two teams left");
+    idle(&mut h, 20);
+    let _ = ring_out(&mut h, 2);
+    let last = h.w.flow.tick;
+    assert!(h.w.flow.match_over && h.w.flow.winning_team == 3);
+    assert_eq!(h.w.flow.teams_out, Some(vec![both, both, last, -1]));
+}
+
 #[test]
 fn the_clock_gives_the_most_lives_left_then_the_least_damage() {
     let run = |hurt: [Real; 3]| -> Option<i32> {
@@ -169,8 +208,11 @@ fn stock_mode_with_three_teams_keeps_each_players_lives() {
     let ev = ring_out_and_back(&mut h, 1);
     assert_eq!(match_points(&ev), vec![2], "team 1 on its last life: team 2 on match point");
     let _ = ring_out(&mut h, 1);
+    let last = h.w.flow.tick;
     assert!(h.w.flow.match_over);
     assert_eq!(h.w.flow.winning_team, 2);
+    let out = h.w.flow.teams_out.clone().expect("the record");
+    assert!(out[0] > 0 && out[0] < last && out[1] == last && out[2] == -1, "a team out with its last member");
 }
 
 #[test]
@@ -194,6 +236,7 @@ fn a_set_up_without_teams_plays_two_teams_on_points() {
     assert!(S::team_count(&two) == 2 && !S::many_teams(&two));
     let Some(mut h) = landed(&s) else { return };
     assert_eq!(lives(&h), vec![0.0, 0.0], "points from 0");
+    assert_eq!(h.w.flow.teams_out, None, "no out record");
     // A ring-out with no attacker scores for the other team.
     let ev = ring_out_and_back(&mut h, 0);
     assert!(ev.iter().any(|e| matches!(e, Event::TeamScore { team: 1, score, .. } if *score == 1.0)));

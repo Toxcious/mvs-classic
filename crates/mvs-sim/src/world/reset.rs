@@ -583,6 +583,7 @@ pub fn reset(w: &mut World) {
     let n = S::team_slots(&w.setup);
     w.flow.team_knockouts = vec![0.0; n];
     w.flow.team_damage = vec![0.0; n];
+    w.flow.teams_out = S::many_teams(&w.setup).then(|| vec![-1; n]);
     w.flow.tied_ffa_teams.clear();
     flow::start_stocks(w);
     flow::start_pools(w);

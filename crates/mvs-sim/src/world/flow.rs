@@ -94,6 +94,10 @@ pub struct MatchState {
     pub tied_ffa_teams: Vec<i32>,
     /// The experimental stock rule's lives left, by fighter id.
     pub stocks: Option<Vec<i32>>,
+    /// (the port's own) By team of a match of more than two teams (`many_teams`): the tick it went out (`team_out`:
+    /// its pool empty, or under the stock rule its last member out of lives), -1 while it is in; teams out on one
+    /// tick tie. None in every other match. The results rank the losing teams by it (`note_teams_out`).
+    pub teams_out: Option<Vec<i32>>,
     /// MatchStarted?: the MatchTimer runs.
     pub match_started: bool,
     pub match_over: bool,
@@ -908,6 +912,21 @@ pub fn team_out(w: &World, team: i32) -> bool {
     pool_out(w, team)
 }
 
+/// (the port's own) At a life lost in a match of more than two teams (`teams_out`): each team with members that
+/// is out from this tick and was not before gets the tick.
+// Deviation: the port's own record for its custom games of 3 or 4 teams; the build's results have two teams.
+fn note_teams_out(w: &mut World) {
+    let Some(n) = w.flow.teams_out.as_ref().map(Vec::len) else { return };
+    for t in 0..n {
+        let team = i32::try_from(t).expect("a team index");
+        let has = w.players.iter().any(|&f| w.fighter(f).team.team == team);
+        if w.flow.teams_out.as_ref().is_some_and(|o| o[t] < 0) && has && team_out(w, team) {
+            let tick = w.flow.tick;
+            w.flow.teams_out.as_mut().expect("checked")[t] = tick;
+        }
+    }
+}
+
 /// `poolRingOut` (the port's own): a ring-out under the team pools: the counts as under the stock rule
 /// (`count_ring_out`) and a life off the loser's team's pool (the `teamScore` event: the lives left). A team out
 /// already (a member rung out inside its abduction's second) loses nothing more.
@@ -932,6 +951,7 @@ fn abducting(w: &World, f: FighterId) -> bool {
 /// out.
 // Deviation: the port's own rule for its custom games of 3 or 4 teams.
 fn pool_kill(w: &mut World, loser: FighterId) -> bool {
+    note_teams_out(w);
     if abducting(w, loser) {
         return false;
     }
@@ -1003,6 +1023,7 @@ fn many_teams_match_point(w: &mut World, loser_team: i32, alive: &[i32]) {
 /// match; a team down to its last life puts the other on match point (two-team styles; more than two teams:
 /// `many_teams_match_point`). Returns whether the fighter respawns.
 fn stock_kill(w: &mut World, loser: FighterId) -> bool {
+    note_teams_out(w);
     let alive = teams_alive(w);
     if alive.len() <= 1 {
         let winner = alive.first().copied().or_else(|| winners(w).first().copied()).unwrap_or(NO_WINNER);

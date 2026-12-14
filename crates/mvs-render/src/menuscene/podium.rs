@@ -47,6 +47,13 @@ const BANNER_SOUND: &str = "ui_postmatch_banner_show";
 const SHOW_DELAY: f64 = 0.2;
 /// BPI_ShowFighter's first call arms the victory VO after this Delay (level Blueprint @6904).
 const VICTORY_VO_DELAY: f64 = 3.0;
+/// (the port's own big matches) With the standings over the podium (`PodiumStart::standings`) the zoom's end stands
+/// this far back along the view and this far up, UE units: the podium a fifth smaller and lower in the frame, the top
+/// of the frame clear for the standings.
+// Deviation: the build's camera has one zoom target (CameraTarget_Zoom); its results never have more than four
+// players.
+pub const STANDINGS_BACK: f64 = 900.0;
+pub const STANDINGS_UP: f64 = 90.0;
 
 /// DeterminePreviewActor (level Blueprint @598): the preview actors per result index, by team style.
 fn slots_of(team_style: u8) -> Option<([usize; 2], usize, [usize; 3], usize)> {
@@ -198,8 +205,10 @@ struct Started {
     winners: Vec<PodiumRecord>,
     losers: Vec<PodiumRecord>,
     events: Vec<SceneEvent>,
-    /// `PodiumStart::big`.
+    /// `PodiumStart::big`, `extra_winners` and `standings`.
     big: bool,
+    extra_winners: usize,
+    standings: bool,
 }
 
 impl Started {
@@ -211,6 +220,16 @@ impl Started {
         }
         let count = if winner { self.winners.len() } else { self.losers.len() };
         actor_in(self.team_style, count, index, winner)
+    }
+
+    /// A record of the losers' list that is a winner (`PodiumStart::extra_winners`).
+    fn extra_winner(&self, index: usize, winner: bool) -> bool {
+        self.big && !winner && index < self.extra_winners
+    }
+
+    /// The preview actor stands a winner of the losers' list.
+    fn extra_winner_at(&self, pa: usize) -> bool {
+        (0..self.extra_winners.min(self.losers.len())).any(|i| self.actor(i, false) == Some(pa)) && self.big
     }
 }
 
@@ -320,7 +339,7 @@ impl PodiumLevel {
             warn_once("podium: a pre-match command".into());
             return Ok(());
         };
-        let PodiumStart { team_style, winners, losers, you_won, big } = *start;
+        let PodiumStart { team_style, winners, losers, you_won, big, extra_winners, standings } = *start;
         let events = self
             .data
             .sequence
@@ -329,7 +348,7 @@ impl PodiumLevel {
             .cloned()
             .ok_or_else(|| format_error("podium", "no event sequence for the team style".into()))?;
         self.you_won = you_won;
-        self.started = Some(Started { team_style, winners, losers, events, big });
+        self.started = Some(Started { team_style, winners, losers, events, big, extra_winners, standings });
         self.time = -1.0;
         self.next_event = 0;
         self.next_sound = 0;
@@ -450,7 +469,8 @@ impl PodiumLevel {
                 let end = last.t;
                 self.lerp = (self.lerp + dt * end / c.zoom_length).min(end);
                 let a = eval_weighted(&c.zoom_curve, self.lerp);
-                self.cam_loc = std::array::from_fn(|k| self.lerp_from[k] + (c.zoom.loc[k] - self.lerp_from[k]) * a);
+                let to = self.zoom_end();
+                self.cam_loc = std::array::from_fn(|k| self.lerp_from[k] + (to[k] - self.lerp_from[k]) * a);
                 if self.lerp >= end {
                     self.lerp = -1.0;
                 }
@@ -465,6 +485,19 @@ impl PodiumLevel {
             self.tick_fighters(cx, dt);
         }
         Ok(())
+    }
+
+    /// CameraTarget_Zoom's location; (the port's own) with the standings, back along the view and up
+    /// (`STANDINGS_BACK`, `STANDINGS_UP`).
+    fn zoom_end(&self) -> [f64; 3] {
+        let c = &self.data.camera;
+        if !self.started.as_ref().is_some_and(|s| s.standings) {
+            return c.zoom.loc;
+        }
+        let (p, y) = (c.zoom.rot[0].to_radians(), c.zoom.rot[1].to_radians());
+        let front = [p.cos() * y.cos(), p.cos() * y.sin(), p.sin()];
+        let up = [0.0, 0.0, STANDINGS_UP];
+        std::array::from_fn(|k| c.zoom.loc[k] - front[k] * STANDINGS_BACK + up[k])
     }
 
     /// The camera of the moment for an output of `size`: the shake's offset
@@ -671,9 +704,9 @@ impl PodiumLevel {
         if self.fighters.iter().any(|f| f.pa == pa) {
             return;
         }
-        // (a big match's second list are winners too)
-        let big = self.started.as_ref().is_some_and(|s| s.big);
-        match self.make_fighter(cx, pa, winner || big) {
+        // (a big match's winners on the losers' places)
+        let extra = self.started.as_ref().is_some_and(|s| s.extra_winner(index, winner));
+        match self.make_fighter(cx, pa, winner || extra) {
             Ok(f) => {
                 let at = f.loc;
                 if let Some(v) = cx.vfx.as_deref_mut() {
@@ -707,8 +740,9 @@ impl PodiumLevel {
         let ov = if winner_slot { &data.winner } else { &data.loser };
         // Deviation: a big match's winners on the losers' places play the victory montage (the build has no winner
         // there).
-        let victory =
-            slot.tag == "Player2" || (slot.tag == "Player3" && ts != 2) || self.started.as_ref().is_some_and(|s| s.big);
+        let victory = slot.tag == "Player2"
+            || (slot.tag == "Player3" && ts != 2)
+            || self.started.as_ref().is_some_and(|s| s.extra_winner_at(pa));
         let montage = if victory { &data.victory } else { &data.defeat };
         let store = cx.assets.store();
         let view = match PreviewView::new(store, &rec.key, skin) {
@@ -1144,6 +1178,8 @@ mod tests {
             losers: vec![PodiumRecord::default(); losers],
             events: Vec::new(),
             big: false,
+            extra_winners: 0,
+            standings: false,
         }
     }
 
@@ -1160,6 +1196,19 @@ mod tests {
         let mut s = started(2, 1, 3);
         s.big = true;
         assert_eq!([s.actor(0, true), s.actor(0, false), s.actor(2, false)], [Some(1), Some(0), Some(3)]);
+    }
+
+    /// A big match's losers' list: its first `extra_winners` stand as winners (3v3: the third winner on actor 0,
+    /// the first loser on actor 3).
+    #[test]
+    fn a_big_match_s_extra_winners() {
+        let mut s = started(1, 2, 2);
+        s.big = true;
+        s.extra_winners = 1;
+        assert!(s.extra_winner(0, false) && !s.extra_winner(1, false) && !s.extra_winner(0, true));
+        assert!(s.extra_winner_at(0) && !s.extra_winner_at(3) && !s.extra_winner_at(1));
+        s.big = false;
+        assert!(!s.extra_winner_at(0));
     }
 
     /// A 2v2 match of three: the pair takes the 2v2's places, the one the 1v1's (its actor and offset), no empty

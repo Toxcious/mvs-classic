@@ -11,7 +11,7 @@ use crate::bundle::Rgba;
 use crate::menu::controller::{Controller, Cx, Event, Handler};
 use crate::menu::toasts::Toasts;
 use crate::results::{PodiumPlayer, int_text};
-use crate::slate::{Vis, WidgetId};
+use crate::slate::{Margin, Vis, WidgetId};
 
 /// UWidget::IsVisible: Visible, HitTestInvisible or SelfHitTestInvisible.
 fn is_visible(v: Vis) -> bool {
@@ -96,6 +96,11 @@ impl ButtonToast {
         let i = Self::interactor(cx);
         cx.emit(self, |c| &c.on_click_with_source, &i);
         self.pressed_look(cx);
+    }
+
+    /// (dev) A click from the program (`--results-test`'s `!`), as the interactor's.
+    pub fn press(&mut self, cx: &mut Cx<'_>) {
+        self.click(cx);
     }
 
     /// ClickFeedback: the pressed look without the broadcasts (the DoOnce stays open).
@@ -201,6 +206,60 @@ impl Controller for ButtonToast {
         }
     }
 }
+
+/// (the port's own) UI_EOG_ToastButton `w` drawn as a small square (`results_list::pocket_toast`): the give look is
+/// the toast icon alone on the teal face (no "GIVE TOAST" or "+1"), the same padding all round; the pressed look
+/// (TOASTED) the toast icon lit gold on the dimmed face. Focus, hover and the click are the button's own.
+// Deviation: the build's button is a wide "GIVE TOAST +1" one, "TOASTED" once given.
+pub fn square_look(cx: &mut Cx<'_>, w: WidgetId) {
+    let tree = cx.view.tree();
+    let b = tree.find_in(w, "UI_ButtonToast_C_0");
+    let [label, plus, toasted, mine, mine_n, icon, give, given, me] = [
+        "label",
+        "label_1",
+        "label_5",
+        "label_2",
+        "label_3",
+        "Image_138",
+        "HorizontalBox_Give",
+        "HorizontalBox_Disabled",
+        "HorizontalBox_Me",
+    ]
+    .map(|n| tree.find_in(b, n));
+    // (the hidden rows keep their room: their words go too)
+    for t in [label, plus, toasted, mine, mine_n] {
+        wd(cx, t).vis = Vis::Collapsed;
+    }
+    wd(cx, icon).pad = Margin::default();
+    for r in [give, given, me] {
+        wd(cx, r).pad = Margin { l: SQUARE_PAD, t: SQUARE_PAD, r: SQUARE_PAD, b: SQUARE_PAD };
+    }
+    let (tex, bw, bh) = {
+        let i = wd(cx, icon);
+        (i.tex.clone(), i.brush_w, i.brush_h)
+    };
+    if let Some(t) = &tex {
+        cx.view.load_texture(t);
+    }
+    let lit = crate::menu::widgets::lobby_chat::plain(
+        cx,
+        "Image",
+        "ToastGiven",
+        serde_json::json!({}),
+        serde_json::json!({}),
+        "HorizontalBoxSlot",
+    );
+    let i = wd(cx, lit);
+    i.tex = tex;
+    i.brush_w = bw;
+    i.brush_h = bh;
+    i.brush_tint = GOLD;
+    cx.view.tree_mut().add(given, lit);
+}
+
+/// The square's padding round the toast icon, and the given icon's gold.
+const SQUARE_PAD: f64 = 6.0;
+const GOLD: Rgba = [1.0, 0.72, 0.12, 1.0];
 
 /// UI_EOG_ToastButton: one podium banner's button. Populate (BP_Banner_PM BPI_ShowNametag) gives it the banner's
 /// record; BPI_ShowToastButton (the EOG step "toast") puts it in the canvas's context. Its click gives a toast

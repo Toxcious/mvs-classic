@@ -20,13 +20,13 @@ use crate::menu::controller::{Cx, MenuRun};
 use crate::menu::manager::{Manager, TransitionParams};
 use crate::menu::scene::SceneCmd;
 use crate::menu::screen::MenuScreen;
-use crate::menu::screens::results_list::{is_big, podium_lists, show_row};
+use crate::menu::screens::results_list::{is_big, plate_place, podium_lists, show_standings};
 use crate::menu::screens::results_next::{NextLine, NextNews};
 use crate::menu::view::MenuView;
 use crate::menu::widgets::controls::wd;
 use crate::menu::widgets::end_of_game::{CanvasProgressionContainer, EOGNametag, EOGStatSheet, QueueEnd, StepList};
-use crate::menu::widgets::toast_button::{EOGToastButton, add_podium_toast_banner, reset_podium_toasts};
-use crate::results::{EndOfGame, podium_order};
+use crate::menu::widgets::toast_button::{ButtonToast, EOGToastButton, add_podium_toast_banner, reset_podium_toasts};
+use crate::results::{EndOfGame, places, podium_order};
 use crate::slate::WidgetId;
 
 /// WBP_3dTeam's Small Text keys.
@@ -50,6 +50,16 @@ pub trait PodiumPoints {
     fn screen_place(&self, at: [f64; 3]) -> Option<([f64; 2], f64)>;
 }
 
+/// (the port's own big matches) A standings card's toast button: hidden in place until the toast step shows it.
+#[derive(Debug)]
+struct CardToast {
+    record: usize,
+    widget: WidgetId,
+    /// The visibility the toast step gives back.
+    vis: crate::slate::Vis,
+    shown: bool,
+}
+
 /// A screen-space widget of a banner, at its projected place.
 #[derive(Debug)]
 struct Tag {
@@ -59,20 +69,39 @@ struct Tag {
     shown: bool,
     /// The toast button's widget (its tag shows once the toast step has turned it on).
     toast: Option<WidgetId>,
+    /// The record the banner shows.
+    record: usize,
+    /// Slate units from the projected point to the widget's centre (`podium_toast`).
+    offset: [f64; 2],
 }
+
+/// (the port's own big matches) With the standings the podium's camera stands back and the banners' tops, where the
+/// build's toast buttons sit (the banner's ToastButton component), come under the strip's cards: the build's button
+/// stands under its banner's name plate instead, as wide as the plate's colour band and lined up with its left edge
+/// (`podium_toast`). The plate's units: UI_EOG_Nametag is 500 wide, a winner's band 50 shorter (its diamond); the
+/// button's box this high, its centre this far below the plate's point.
+// Deviation: the build's ToastButton component is at the banner's top.
+const PLATE_W: f64 = 500.0;
+const WINNER_BAND_CUT: f64 = 50.0;
+const UNDER_PLATE_H: f64 = 116.0;
+const UNDER_PLATE_DROP: f64 = 96.0;
 
 /// The results screen.
 #[derive(Debug)]
 pub struct ResultsScreen {
     /// UI_CanvasProgressionContainer.
     pub widget: WidgetId,
-    /// The record indices by the podium's list, your own record first (SortPodiumDataResults); a big match's are
-    /// both winners (`podium_lists`).
+    /// The record indices by the podium's list, your own record first (SortPodiumDataResults); a big match's losers'
+    /// list starts with the winners past the winner places (`podium_lists`).
     winners: Vec<usize>,
     losers: Vec<usize>,
-    /// (the port's own big matches) The records the podium has no place for, in its order: the row
+    /// (the port's own big matches) The records the podium has no place for, in its order: the standings
     /// (`results_list`).
     rest: Vec<usize>,
+    /// (the port's own big matches) Each record's place (`places`), by record index.
+    places: Vec<Option<usize>>,
+    /// (the port's own big matches) The standings cards' toast buttons (`results_list::pocket_toast`).
+    card_toasts: Vec<CardToast>,
     tags: Vec<Tag>,
     /// WBP_3dTeam's target widget.
     winner_text: Option<WidgetId>,
@@ -124,18 +153,25 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
 
         // SortPodiumDataResults: your own record first in its list, the others in MatchData order.
         let order = podium_order(eog);
-        let (winners, losers): (Vec<usize>, Vec<usize>) = order.into_iter().partition(|&i| eog.players[i].is_winner);
-        // Deviation: past four players (the port's own big matches) the podium stands the winners alone, the
-        // sequence's losers' places taking those past its winner places; the others go to a row (`results_list`).
+        let all_places = places(eog, &order);
+        let (winners, losers): (Vec<usize>, Vec<usize>) =
+            order.iter().copied().partition(|&i| eog.players[i].is_winner);
+        // Deviation: past four players and in a match of more than two teams (the port's own big matches) the podium
+        // stands the first four of its order, the winners first: the sequence's winner places take the first
+        // winners, its losers' places the next records, winners or not; the others go to the standings
+        // (`results_list`).
         let big = is_big(eog);
-        let (on_w, on_l, rest) = if big {
-            let (a, b, more) = podium_lists(eog.team_style, &winners);
-            (a, b, more.into_iter().chain(losers.iter().copied()).collect())
+        let (on_w, on_l, rest, extra_winners) = if big {
+            podium_lists(eog.team_style, &order, winners.len())
         } else {
-            (winners.clone(), losers, Vec::new())
+            (winners.clone(), losers, Vec::new(), 0)
         };
+        let mut by_record = vec![None; eog.players.len()];
+        for (&i, &p) in order.iter().zip(&all_places) {
+            by_record[i] = p;
+        }
         if eog.players.get(eog.me).is_none() && !eog.spectator {
-            return ResultsScreen::new(root, on_w, on_l, rest, None);
+            return ResultsScreen::new(root, on_w, on_l, rest, by_record, None);
         }
         // A custom game's MatchFlowID is not LocalPlay and the local player is no spectator, so a banner's ColorType
         // is 1 on your team and 2 on another (Animate EOG Banner Entrance @104).
@@ -158,6 +194,8 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
                 eog.players[eog.me].is_winner
             },
             big,
+            extra_winners,
+            standings: !rest.is_empty(),
         }))));
         let text = winner_text(cx, eog, &winners);
         // PodiumGameMode BeginPlay: PlayPodiumVictoryMusic = BPI_SetMusicMapState(5), the global switch
@@ -169,7 +207,7 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
             cx,
             TransitionParams { next_level: String::new(), kind: 1, delay: 0.0, force: true, ..Default::default() },
         );
-        ResultsScreen::new(root, on_w, on_l, rest, Some(text))
+        ResultsScreen::new(root, on_w, on_l, rest, by_record, Some(text))
     })
 }
 
@@ -179,6 +217,7 @@ impl ResultsScreen {
         winners: Vec<usize>,
         losers: Vec<usize>,
         rest: Vec<usize>,
+        places: Vec<Option<usize>>,
         winner_text: Option<WidgetId>,
     ) -> ResultsScreen {
         ResultsScreen {
@@ -186,6 +225,8 @@ impl ResultsScreen {
             winners,
             losers,
             rest,
+            places,
+            card_toasts: Vec::new(),
             tags: Vec::new(),
             winner_text,
             sheets: Vec::new(),
@@ -290,11 +331,16 @@ pub fn podium_event(
                 for &(sheet, ..) in &state.sheets {
                     cx.visit::<EOGStatSheet, _>(sheet, |s, cx| s.populate_stats(cx));
                 }
-                // (a big match: the row of the others with them)
+                // (a big match: the standings of the others with them)
                 if !state.stats_shown
                     && let Some(eog) = cx.view.session.eog.data.clone()
                 {
-                    show_row(cx, root, &eog, &state.rest);
+                    let rest_places: Vec<Option<usize>> = state.rest.iter().map(|&i| state.places[i]).collect();
+                    for (record, widget) in show_standings(cx, root, &eog, &state.rest, &rest_places) {
+                        let vis = std::mem::replace(&mut wd(cx, widget).vis, crate::slate::Vis::Hidden);
+                        state.card_toasts.push(CardToast { record, widget, vis, shown: false });
+                        add_podium_toast_banner(cx, widget);
+                    }
                 }
                 state.stats_shown = true;
                 state.next.draw(cx, root);
@@ -331,16 +377,24 @@ fn show_nametag(cx: &mut Cx<'_>, state: &mut ResultsScreen, points: &dyn PodiumP
     let is_me = !eog.spectator && i == eog.me;
     let w = MenuView::create(cx, NAMETAG);
     let world = MenuView::add_world_widget(cx, w);
-    state.tags.push(Tag { loc, world, shown: true, toast: None });
+    state.tags.push(Tag { loc, world, shown: true, toast: None, record: i, offset: [0.0; 2] });
     cx.visit::<EOGNametag, _>(w, |c, cx| c.populate(cx, &p, your_team, is_me));
+    // (the port's own big matches: a loser on the podium shows its place over its plate, as the standings do)
+    if !p.entry.is_winner
+        && let Some(n) = state.places.get(i).copied().flatten()
+    {
+        plate_place(cx, w, n);
+    }
     // Deviation (the user's rule): a bot's banner has no toast button (the build's has one; a bot's toast reaches no
     // one and spends a toast)
+    let under = !state.rest.is_empty();
     if !p.info.bot
-        && let Some(tloc) = points.point(ScenePoint::ToastButton { index, winner })
+        && let Some(tloc) = if under { Some(loc) } else { points.point(ScenePoint::ToastButton { index, winner }) }
     {
         let tw = MenuView::create(cx, TOAST_BUTTON);
-        let world = MenuView::add_world_widget(cx, tw);
-        state.tags.push(Tag { loc: tloc, world, shown: false, toast: Some(tw) });
+        let (root, offset) = if under { podium_toast(cx, w, tw, p.entry.is_winner) } else { (tw, [0.0; 2]) };
+        let world = MenuView::add_world_widget(cx, root);
+        state.tags.push(Tag { loc: tloc, world, shown: false, toast: Some(tw), record: i, offset });
         cx.visit::<EOGToastButton, _>(tw, |c, cx| c.populate(cx, p.clone(), your_team, is_me));
         add_podium_toast_banner(cx, tw);
     }
@@ -348,6 +402,39 @@ fn show_nametag(cx: &mut Cx<'_>, state: &mut ResultsScreen, points: &dyn PodiumP
     MenuView::add_target_widget(cx, sw);
     cx.visit::<EOGStatSheet, _>(sw, |c, _| c.populate(i));
     state.sheets.push((sw, index, winner));
+}
+
+/// (the port's own big matches) The build's toast button `tw` under name plate `plate` (`UNDER_PLATE_DROP`): a box as
+/// wide as the plate's colour band, the button scaled to fit it, at the plate's own render scale; the world widget's
+/// root and its offset from the plate's point.
+fn podium_toast(cx: &mut Cx<'_>, plate: WidgetId, tw: WidgetId, winner: bool) -> (WidgetId, [f64; 2]) {
+    let band = if winner { PLATE_W - WINNER_BAND_CUT } else { PLATE_W };
+    let size = crate::menu::widgets::lobby_chat::plain(
+        cx,
+        "SizeBox",
+        "PodiumToastSize",
+        serde_json::json!({
+            "WidthOverride": band, "bOverride_WidthOverride": true,
+            "HeightOverride": UNDER_PLATE_H, "bOverride_HeightOverride": true,
+        }),
+        serde_json::json!({}),
+        "CanvasPanelSlot",
+    );
+    let scale = crate::menu::widgets::lobby_chat::plain(
+        cx,
+        "ScaleBox",
+        "PodiumToastScale",
+        serde_json::json!({ "Stretch": "EStretch::ScaleToFit" }),
+        serde_json::json!({ "HorizontalAlignment": "HAlign_Fill", "VerticalAlignment": "VAlign_Fill" }),
+        "SizeBoxSlot",
+    );
+    cx.view.tree_mut().add(size, scale);
+    cx.view.tree_mut().add(scale, tw);
+    let s = wd(cx, plate).transform.scale;
+    wd(cx, size).transform.scale = s;
+    // (the band's left edge is the plate's: its centre left of the plate's by the winner's cut)
+    let offset = [-(PLATE_W - band) / 2.0 * s[0], UNDER_PLATE_DROP * s[1]];
+    (size, offset)
 }
 
 /// The frame's part: the nametags and toast buttons at their banners' projected places (rounded
@@ -360,11 +447,43 @@ pub fn place_widgets(screen: &mut MenuScreen, state: &mut ResultsScreen, points:
                 t.shown = true;
             }
         }
+        // (a standings card's button: shown in place)
+        if let Some(c) = state.card_toasts.iter_mut().find(|c| c.widget == w) {
+            c.shown = true;
+            view.tree_mut().widget_mut(w).vis = c.vis;
+        }
     }
+    let dpi = view.dpi;
     for t in &state.tags {
         let at = if t.shown { points.screen_place(t.loc) } else { None };
+        let at = at.map(|(p, d)| ([p[0] + t.offset[0] * dpi, p[1] + t.offset[1] * dpi], d));
         view.place_world_widget(t.world, at);
     }
+}
+
+/// (dev, `--results-test`'s `!`) Presses the toast button of record `record` once the toast step has shown it, as a
+/// click does. True: pressed.
+pub fn press_toast(screen: &mut MenuScreen, run: &mut MenuRun<'_>, state: &ResultsScreen, record: usize) -> bool {
+    let podium = state.tags.iter().filter(|t| t.shown && t.record == record).find_map(|t| t.toast);
+    let card = state.card_toasts.iter().find(|c| c.shown && c.record == record).map(|c| c.widget);
+    let Some(tw) = podium.or(card) else {
+        return false;
+    };
+    screen.with_cx(run, |cx| {
+        let b = cx.view.tree().find_in(tw, "UI_ButtonToast_C_0");
+        cx.visit::<ButtonToast, _>(b, |c, cx| c.press(cx));
+    });
+    true
+}
+
+/// The record whose toast button (a podium banner's or a standings card's) holds player 0's focus.
+pub fn focused_toast(screen: &MenuScreen, state: &ResultsScreen) -> Option<usize> {
+    let f = screen.view.manager.get_currently_focused(0)?;
+    let tree = screen.view.tree();
+    let podium = state.tags.iter().filter_map(|t| Some((t.record, t.toast?)));
+    let cards = state.card_toasts.iter().map(|c| (c.record, c.widget));
+    let interactor = |w| tree.find_in(tree.find_in(w, "UI_ButtonToast_C_0"), "UI_Interactor");
+    podium.chain(cards).find(|&(_, w)| interactor(w) == f).map(|(r, _)| r)
 }
 
 /// The screen's removal: the widgets leave the toast service, the end-of-game state is

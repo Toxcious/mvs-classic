@@ -28,6 +28,10 @@ mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter
                        last hit to `<out>/play.png` and leaves)
   [--swim-test <key>[,<key>]]   (dev: a Flood match of these fighters with scripted inputs, to picture the swim pose)
   [--fighters <key>[,..]]   (dev: the command line's match's fighters, player by player, the last for the rest)
+  [--results-test ffa:<players>|teams:<players>[/<teams>][@<out>][#<humans>][!<i>]]   (dev: the results screen
+  at once on a made-up match's end, the local player's team the winner, the fighters `--fighters`'; `<out>` the
+  order the other teams went out, `3,1+2`: team 3, then 1 and 2 on one tick; `#all` or `#2,5` the other
+  players that are humans (toast buttons); `!<i>[,<j>]` presses those players' toast buttons; `--shot-results` takes it)
   [--skins <SkinData name>[,..]]   (dev: the command line's match's skins, as --fighters; "-" the default)
   [--weather <pick>]   (dev: with `--play` too: every match, a replay's too, takes this weather pick:
   <time>+<sky> (time default, day, sunset, night or random; sky default, clear, rain, thunder, snow or random),

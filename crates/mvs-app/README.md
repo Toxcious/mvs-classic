@@ -135,6 +135,10 @@ A run without `--play` plays one match on the dev store (two Shaggys on `trainin
 after its last shot: `.shots/shot-300.png`, the frame at tick 300 (5 s). `--out` must name an existing folder.
 `--seed <n>` changes the World's seed, `--size 1920x1080` the window, `--shot-results <s>` takes the results screen,
 `--replay <match>` plays a recorded trace match. `cargo dev run --help` lists all.
+The results screen of any player count without playing the match: `--results-test teams:8/4` (or `ffa:6`,
+`teams:6`; `teams:8/4@3,2,1` gives the order the other teams went out, `#all` makes the others humans with toast
+buttons, `!5` presses player 5's) opens it at once on a made-up end, the fighters `--fighters`', with
+`--shot-results 9` to picture it.
 
 ## Traps
 - A setting with no `take(...)` line in `from_value` is never kept: every save reads the settings back through it.
