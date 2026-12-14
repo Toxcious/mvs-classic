@@ -438,7 +438,7 @@ fn tick(v: &mut Poly, w: &World, f: FighterId, clips: &mut Clips) {
         AnimKey::Montage(n) => ViewKey::Anim(n),
         AnimKey::Gen(g) => ViewKey::Gen(g),
     };
-    let locos = Loco { dur: f64::from(fi.anim.loco_blend.0), hermite: fi.anim.loco_blend.1, key };
+    let locos = Loco::machines(&fi.anim, key, None);
     let rules = pose.as_deref_mut().map(|p| p as &mut (dyn PoseRules + 'static));
     match (m, md, mp) {
         (Some(m), Some(md), Some((si, gi, t))) => {

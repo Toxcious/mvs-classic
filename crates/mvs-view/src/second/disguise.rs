@@ -217,7 +217,7 @@ fn tick(v: &mut CopyView, w: &World, f: FighterId, clips: &mut Clips) {
         }
         // (pose() with no `loco`: the clip's own key, the 0.1 s crossfade)
         let idle_key = ViewKey::Clip(v.idle.unwrap_or(usize::MAX), Name::NONE);
-        let loco = Loco { dur: 0.1, hermite: false, key: idle_key };
+        let loco = Loco { dur: 0.1, hermite: false, key: idle_key, live: None, via: [None; 2] };
         let rules = pose.as_deref_mut().map(|p| p as &mut (dyn PoseRules + 'static));
         match (c, md, mp) {
             (Some(m), Some(md), Some((anim, t))) => {

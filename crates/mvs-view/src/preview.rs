@@ -183,7 +183,7 @@ impl PreviewView {
             crate::skin_intro::warn_once(format!("preview: clip not loaded: {} ({})", at.clip, self.key));
         }
         let montage = self.names.intern(at.montage);
-        let loco = Loco { dur: 0.0, hermite: false, key: ViewKey::Empty };
+        let loco = Loco { dur: 0.0, hermite: false, key: ViewKey::Empty, live: None, via: [None; 2] };
         let rules = pose.as_deref_mut().map(|p| p as &mut dyn PoseRules);
         view.pose(&mut self.clips, clip, at.time, Some(montage), at.blend_in, 0.0, dt, false, &loco, None, &[], rules);
         view.present(1.0);
@@ -200,7 +200,7 @@ impl PreviewView {
         let key = ViewKey::Anim(self.names.intern(idle));
         let view = &mut self.rec.view;
         view.place(0.0, 0.0, if facing_left { -1.0 } else { 1.0 });
-        let loco = Loco { dur: 0.0, hermite: false, key };
+        let loco = Loco { dur: 0.0, hermite: false, key, live: None, via: [None; 2] };
         view.pose(&mut self.clips, Some(clip), time, None, 0.0, 0.0, dt, false, &loco, None, &[], None);
         view.present(1.0);
         true

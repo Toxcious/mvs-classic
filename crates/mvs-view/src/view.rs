@@ -51,6 +51,111 @@ pub struct Loco {
     pub dur: f64,
     pub hermite: bool,
     pub key: ViewKey,
+    /// The state's sequence player (the sim's `loco_rate`, `loco_loop`) when the clip shown is that player's at its
+    /// time: once the machines leave the state, the view plays it on through the transition's crossfade. None: the
+    /// state's pose is held as it was last shown (a composite's segment, a carried clip, a rule's own clip).
+    pub live: Option<(f64, bool)>,
+    /// The machines' states entered and left in the update that made this switch (the sim's `loco_via`), oldest
+    /// first: each goes on the outgoing list with the crossfade that entered it.
+    pub via: [Option<Via>; 2],
+}
+
+/// A machines' state passed through inside one update (the sim's `LocoVia`): its player (clip None: not loaded, its
+/// pose held) and the crossfade that entered it.
+#[derive(Clone, Copy, Debug)]
+pub struct Via {
+    pub clip: Option<usize>,
+    pub time: f64,
+    pub rate: f64,
+    pub looping: bool,
+    pub dur: f64,
+    pub hermite: bool,
+}
+
+impl Loco {
+    /// The fighter's state machines' crossfade (its `loco_blend`) under `key`; `shown`: the anim the view shows with no
+    /// montage, whose player the view follows where it is the sim's locomotion player at its time.
+    pub fn machines(a: &mvs_sim::fighter::anim::Anim, key: ViewKey, shown: Option<Name>) -> Loco {
+        let live = (shown == Some(a.loco_anim) && a.carried.is_none()).then(|| (f64::from(a.loco_rate), a.loco_loop));
+        Loco { dur: f64::from(a.loco_blend.0), hermite: a.loco_blend.1, key, live, via: [None; 2] }
+    }
+
+    /// With the states fighter `f`'s machines passed through in the update of the tick presented (`via`), where the
+    /// state shown is the locomotion player's.
+    pub fn with_via(mut self, w: &mvs_sim::World, f: mvs_sim::fighter::FighterId, clips: &Clips) -> Loco {
+        let a = &w.fighter(f).anim;
+        if self.live.is_some() && a.loco_tick == Some(w.flow.tick) {
+            self.via = a.loco_via.map(|v| {
+                v.map(|v| Via {
+                    clip: clips.get(w.names.str(v.anim)),
+                    time: f64::from(v.time),
+                    rate: f64::from(v.rate),
+                    looping: v.looping,
+                    dur: f64::from(v.blend.0),
+                    hermite: v.blend.1,
+                })
+            });
+        }
+        self
+    }
+}
+
+/// The most outgoing states of the machines' crossfade the view plays at once; past it the two oldest are held as
+/// one pose.
+const MAX_OUTGOING: usize = 4;
+
+/// A state the machines left whose transition is still blending (FAnimNode_StateMachine's active transitions): its
+/// sequence player, played on by the view, or its pose held; and the transition that left it, into the next entry
+/// (the newest's is the view's `blend_*`).
+#[derive(Debug)]
+struct Outgoing {
+    /// (clip, time, rate, looping); None: `pose` is held.
+    src: Option<(usize, f64, f64, bool)>,
+    pose: Pose,
+    t: f64,
+    dur: f64,
+    hermite: bool,
+}
+
+impl Outgoing {
+    /// The weight of the next state in the transition that left this one.
+    fn alpha(&self) -> f64 {
+        let t = self.t;
+        if self.hermite { t * t * (3.0 - 2.0 * t) } else { t }
+    }
+}
+
+/// A live outgoing state's pose at its time: the clip, the tick's slot mix (each part's clip sampled as it is), the
+/// hit turn and the additive, as the target has them.
+#[allow(clippy::too_many_arguments)]
+fn outgoing_pose(
+    clips: &mut Clips,
+    rig: &Rig,
+    rest: &Pose,
+    root_index: i32,
+    (clip, time): (usize, f64),
+    mix: &[MixArg],
+    turn: (Option<usize>, &[usize], Option<f64>),
+    add: Option<(usize, f64)>,
+    out: &mut Pose,
+    (mix_pose, mix_out, add_a): (&mut Pose, &mut Pose, &mut Pose),
+) {
+    sample_clip(clips, clip, rig, rest, time, out, root_index);
+    for m in mix {
+        let Some(mc) = m.clip else { continue };
+        if m.w <= 0.0 {
+            continue;
+        }
+        sample_clip(clips, mc, rig, rest, m.time, mix_pose, root_index);
+        blend_pose(out, mix_pose, m.w, mix_out);
+        out.copy(mix_out);
+    }
+    if let Some(p) = turn.2 {
+        turn_hit(out, turn.0, turn.1, p);
+    }
+    if let Some((c, t)) = add {
+        apply_additive(clips, c, rig, rest, t, out, add_a);
+    }
 }
 
 /// A slot mix entry (pose()'s `mix`): a clip of the view's clips (None: not loaded), its time and weight.
@@ -258,6 +363,11 @@ pub struct CharView {
     blend_t: f64,
     blend_dur: f64,
     blend_hermite: bool,
+    /// The machines' outgoing states under the running crossfade, oldest first (empty: `from` is a held pose).
+    outs: Vec<Outgoing>,
+    spare: Vec<Pose>,
+    /// The last pose()'s state player, as an outgoing state takes it (None: held).
+    last_src: Option<(usize, f64, f64, bool)>,
     fade_weight: f64,
     fade_count: u32,
     last_key: ViewKey,
@@ -296,6 +406,9 @@ pub struct CharView {
     pub swim: crate::swim::Swim,
     /// `fadeFromShown` (PoseCx::fade_from_shown).
     pub fade_from_shown: bool,
+    /// The machines' crossfades fade from the pose held at the switch, the outgoing states not played on (the
+    /// oracle's way, for the pose tape's check).
+    pub held_fades: bool,
     /// Per part (skin sub-mesh) whether it shows (`partOn`, setPartVisible).
     pub part_on: Vec<bool>,
     /// `partsOnlyOn`: the parts alone are drawn (setPartsOnly).
@@ -347,6 +460,9 @@ impl CharView {
             blend_t: 1.0,
             blend_dur: 0.0,
             blend_hermite: false,
+            outs: Vec::new(),
+            spare: Vec::new(),
+            last_src: None,
             fade_weight: 1.0,
             fade_count: 0,
             last_key: ViewKey::Empty,
@@ -380,6 +496,7 @@ impl CharView {
             depth_turn: None,
             swim: crate::swim::Swim::default(),
             fade_from_shown: false,
+            held_fades: false,
             part_on: Vec::new(),
             parts_only: false,
             part_bone_scale: Vec::new(),
@@ -531,9 +648,106 @@ impl CharView {
         self.gone_dur = -1.0;
         self.src_on = false;
         self.blend_t = 1.0;
+        self.outs_clear();
+        self.last_src = None;
         self.fade_weight = 1.0;
         self.layer_w = 0.0;
         self.posed = false;
+    }
+
+    fn outs_clear(&mut self) {
+        self.spare.extend(self.outs.drain(..).map(|o| o.pose));
+    }
+
+    // The machines leave the state the last pose() showed (a crossfade between two of their states starts): it goes
+    // on the outgoing list, under the crossfade already running, if one is. FAnimNode_StateMachine keeps each active
+    // transition's previous state evaluating and blends the transitions oldest first.
+    // Unverified: the stacking is stock UE 4.26's (ActiveTransitionArray, EvaluateTransitionStandardBlend), not read
+    // in the exe. A state re-entered while it still blends out is a second entry here, with its own player (the
+    // build's state keeps its one player; the sim shortens the transition by GetStateWeight: sm_transition).
+    fn push_outgoing(&mut self) {
+        let n = self.rest.n;
+        if self.blend_t < 1.0 {
+            if self.outs.is_empty() {
+                // the running crossfade's source is a held pose (a montage's blend-out, the source track's)
+                let mut p = self.spare.pop().unwrap_or_else(|| Pose::new(n));
+                p.copy(&self.from);
+                self.outs.push(Outgoing { src: None, pose: p, t: 0.0, dur: 0.0, hermite: false });
+            }
+            let last = self.outs.last_mut().expect("an outgoing state");
+            (last.t, last.dur, last.hermite) = (self.blend_t, self.blend_dur, self.blend_hermite);
+        } else {
+            self.outs_clear();
+        }
+        // the state's own pose of the last tick: its player's start, or the held pose
+        let mut p = self.spare.pop().unwrap_or_else(|| Pose::new(n));
+        p.copy(&self.target);
+        self.outs.push(Outgoing { src: self.last_src, pose: p, t: 0.0, dur: 0.0, hermite: false });
+        self.cap_outs();
+    }
+
+    // A state the machines entered and left in the same update (Loco::via) goes on the outgoing list over the newest,
+    // entered by its own crossfade: Run -> RunStop (0.05 s) -> Idle (0.3 s) in one update plays RunStop through the
+    // Idle fade.
+    fn push_via(&mut self, v: &Via) {
+        let last = self.outs.last_mut().expect("an outgoing state");
+        (last.t, last.dur, last.hermite) = (0.0, v.dur, v.hermite);
+        let mut p = self.spare.pop().unwrap_or_else(|| Pose::new(self.rest.n));
+        p.copy(&self.target);
+        let src = v.clip.map(|c| (c, v.time, v.rate, v.looping));
+        self.outs.push(Outgoing { src, pose: p, t: 0.0, dur: 0.0, hermite: false });
+        self.cap_outs();
+    }
+
+    fn cap_outs(&mut self) {
+        if self.outs.len() > MAX_OUTGOING {
+            // Deviation: the build keeps every active transition; the view holds its two oldest as one pose.
+            let a = self.outs[0].alpha();
+            blend_pose(&self.outs[0].pose, &self.outs[1].pose, a, &mut self.out);
+            let first = self.outs.remove(0);
+            self.spare.push(first.pose);
+            self.outs[0].pose.copy(&self.out);
+            self.outs[0].src = None;
+        }
+    }
+
+    // One tick of the outgoing states: their transitions and players step, the ended ones drop, and `from` becomes
+    // their blend (the pose the newest transition fades from).
+    fn outgoing_step(&mut self, clips: &mut Clips, dt: f64, mix: &[MixArg], add: Option<(usize, f64)>) {
+        let last = self.outs.len() - 1;
+        for o in &mut self.outs[..last] {
+            o.t = (o.t + dt / o.dur).min(1.0);
+        }
+        // a finished transition leaves its source and every older one at weight 0
+        if let Some(k) = (0..last).rev().find(|&k| self.outs[k].t >= 1.0) {
+            self.spare.extend(self.outs.drain(..=k).map(|o| o.pose));
+        }
+        let turn = (self.turn_index, &self.turn_above[..], self.hit_pitch);
+        for o in &mut self.outs {
+            let Some((c, time, rate, looping)) = &mut o.src else { continue };
+            // the sequence player's AdvanceTime: the wrap past the end looping, else held at the ends
+            let len = clips.clips[*c].anim.length;
+            let t = *time + dt * *rate;
+            *time = if *looping { if len > 0.0 { t.rem_euclid(len) } else { 0.0 } } else { t.clamp(0.0, len.max(0.0)) };
+            let scratch = (&mut self.mix_pose, &mut self.mix_out, &mut self.add_a);
+            outgoing_pose(
+                clips,
+                &self.rig,
+                &self.rest,
+                self.root_index,
+                (*c, *time),
+                mix,
+                turn,
+                add,
+                &mut o.pose,
+                scratch,
+            );
+        }
+        self.from.copy(&self.outs[0].pose);
+        for k in 1..self.outs.len() {
+            blend_pose(&self.from, &self.outs[k].pose, self.outs[k - 1].alpha(), &mut self.out);
+            self.from.copy(&self.out);
+        }
     }
 
     /// The cut of the next present: it starts from the latest pose.
@@ -601,6 +815,10 @@ impl CharView {
         self.last_key = self.src_key;
         self.last_montage = None;
         self.cur.copy(&self.src_cur);
+        // the source state's own pose, held, should the machines leave it now
+        self.outs_clear();
+        self.last_src = None;
+        self.target.copy(&self.under_pose);
         if self.src_t < 1.0 {
             self.from.copy(&self.src_from);
             self.blend_t = self.src_t;
@@ -658,7 +876,8 @@ impl CharView {
         }
         if key != self.last_key {
             let mut dur = loco.dur;
-            self.blend_hermite = montage.is_none() && self.last_montage.is_none() && loco.hermite;
+            // a crossfade between two of the machines' states (no montage either side)
+            let machines = montage.is_none() && self.last_montage.is_none();
             if montage.is_some() && montage != self.last_montage {
                 dur = blend_in;
             } else if montage.is_none() && self.last_montage.is_some() {
@@ -667,17 +886,29 @@ impl CharView {
                 dur = 0.0; // section / segment change inside a montage
             }
             if self.last_key != ViewKey::Empty && dur > 0.0 {
-                if montage.is_some() && self.fade_from_shown && self.posed {
-                    self.from.copy(&self.shown);
+                if machines && self.posed && !self.held_fades {
+                    self.push_outgoing();
+                    for v in loco.via.iter().flatten() {
+                        self.push_via(v);
+                    }
                 } else {
-                    self.from.copy(&self.cur);
+                    // Unverified: a montage's crossfades fade from the pose as it was shown, held (the build's slot
+                    // blends its source pose, which plays on; the source track does that for a drawn blend-out).
+                    self.outs_clear();
+                    if montage.is_some() && self.fade_from_shown && self.posed {
+                        self.from.copy(&self.shown);
+                    } else {
+                        self.from.copy(&self.cur);
+                    }
                 }
                 self.blend_t = 0.0;
                 self.blend_dur = dur;
                 self.fade_count = self.fade_count.wrapping_add(1);
             } else {
                 self.blend_t = 1.0;
+                self.outs_clear();
             }
+            self.blend_hermite = machines && loco.hermite;
             self.last_key = key;
             self.last_montage = montage;
             if montage.is_some() {
@@ -724,8 +955,8 @@ impl CharView {
             self.target.copy(&self.mix_out);
         }
         // Deviation: Base_AnimBP's ModifyBone_5 sits under the state's own crossfades (the intro to the loop, 0.1 s);
-        // here the sampled clip is turned before the view's one crossfade, so a pose fading out keeps the pitch of
-        // its last tick.
+        // here the sampled clip is turned before the view's crossfades, so a held pose fading out keeps the pitch of
+        // its last tick (a machines' state played on takes the tick's).
         if let Some(p) = self.hit_pitch
             && !layered
         {
@@ -738,12 +969,22 @@ impl CharView {
             self.blend_t = (self.blend_t + dt / self.blend_dur).min(1.0);
             let t = self.blend_t;
             self.fade_weight = if self.blend_hermite { t * t * (3.0 - 2.0 * t) } else { t };
+            if !self.outs.is_empty() {
+                self.outgoing_step(clips, dt, mix, add);
+            }
             blend_pose(&self.from, &self.target, self.fade_weight, &mut self.out);
             self.cur.copy(&self.out);
         } else {
             self.fade_weight = 1.0;
             self.cur.copy(&self.target);
+            self.outs_clear();
         }
+        // the state's player, followed once the machines leave it, where the target is that player's clip: drawn as
+        // it is, or under a rule that takes the layer (sample_layer: the clip, the slot mix, the hit turn)
+        self.last_src = match loco.live {
+            Some((rate, looping)) if montage.is_none() && (!ruled || layered) => Some((clip, time, rate, looping)),
+            _ => None,
+        };
         // (the last shown pose becomes before: the two buffers swap)
         if self.posed {
             std::mem::swap(&mut self.before, &mut self.shown);

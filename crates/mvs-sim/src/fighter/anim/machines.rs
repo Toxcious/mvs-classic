@@ -1083,6 +1083,7 @@ pub fn hit_pose(w: &mut World, f: FighterId) {
 pub fn air_machine(w: &mut World, f: FighterId) {
     let fi = w.fighter_mut(f);
     let (s, gen0, blend0) = (fi.sm.gs, fi.anim.loco_gen, fi.anim.loco_blend);
+    let (tick0, via0) = (fi.anim.loco_tick, fi.anim.loco_via);
     let quiet = is_air(s) && !fi.sm.sm_active.contains_key(&name!("Air"));
     fi.sm.gs_kept = false;
     air_rules(w, f);
@@ -1090,6 +1091,7 @@ pub fn air_machine(w: &mut World, f: FighterId) {
     if quiet && fi.sm.gs_kept && fi.sm.gs == s {
         fi.anim.loco_gen = gen0;
         fi.anim.loco_blend = blend0;
+        (fi.anim.loco_tick, fi.anim.loco_via) = (tick0, via0);
     }
 }
 

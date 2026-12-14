@@ -306,6 +306,18 @@ pub enum SinkKind {
     Grouped,
 }
 
+/// A machines' state the loco player passed through inside one update (`Anim::loco_via`): its player and the
+/// crossfade that entered it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocoVia {
+    pub anim: Name,
+    pub time: Real,
+    pub rate: Real,
+    pub looping: bool,
+    /// The entering transition's dur, hermite.
+    pub blend: (Real, bool),
+}
+
 /// The sequence players, the loco anim and the hit-react anim.
 #[derive(State, Debug, Default)]
 pub struct Anim {
@@ -342,6 +354,14 @@ pub struct Anim {
     pub pose_at: Option<i32>,
     #[state(skip)]
     pub layer_at: Option<i32>,
+    /// The World tick of the last `set_loco` that changed the loco player (None: none yet). With `loco_via`, for the
+    /// view only: off the state, read by the view at the tick it presents.
+    #[state(skip)]
+    pub loco_tick: Option<i32>,
+    /// The machines' states entered and left inside `loco_tick` (Run -> RunStop -> Idle in one update), oldest first:
+    /// the view plays each through its transition's crossfade, as the build's machine does.
+    #[state(skip)]
+    pub loco_via: [Option<LocoVia>; 2],
     /// `SEQ_LISTED`: the keys of the states listed by this frame's update, emptied at each use.
     #[state(skip)]
     pub seq_listed: Vec<i32>,

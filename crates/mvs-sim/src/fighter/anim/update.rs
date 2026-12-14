@@ -316,8 +316,30 @@ pub fn set_loco(w: &mut World, f: FighterId, a: Name, rate: Real, blend: Option<
         (o.looping.unwrap_or_else(|| looping(&w.names, p.an, a)), nmo(&w.names, &p.an.idle))
     };
     let a = if a == idle { idle_anim(w, f) } else { a };
+    let tick = w.flow.tick;
     let an = &mut w.fighter_mut(f).anim;
     if an.loco_anim != a || o.restart {
+        // (for the view) a state left in the update that entered it is kept, with the crossfade that entered it
+        if an.loco_tick == Some(tick) {
+            let via = LocoVia {
+                anim: an.loco_anim,
+                time: an.loco_time,
+                rate: an.loco_rate,
+                looping: an.loco_loop,
+                blend: an.loco_blend,
+            };
+            if an.loco_via[1].is_some() {
+                an.loco_via[0] = an.loco_via[1];
+                an.loco_via[1] = Some(via);
+            } else if an.loco_via[0].is_some() {
+                an.loco_via[1] = Some(via);
+            } else {
+                an.loco_via[0] = Some(via);
+            }
+        } else {
+            an.loco_via = [None; 2];
+        }
+        an.loco_tick = Some(tick);
         an.loco_anim = a;
         an.loco_time = o.time.unwrap_or(0.0);
         an.loco_loop = loop_;

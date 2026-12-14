@@ -335,6 +335,9 @@ fn the_posing_matches_the_pose_tape() {
     };
     let (mut w, book) = mvs_sim_trace::world_for(&trace.header, &store).expect("the trace's World");
     let mut poser = ViewPoser::new(&store, &w).expect("the views");
+    // the oracle faded the machines' crossfades from the pose held at the switch; the view plays the outgoing states
+    // on (the build's way), which the tape cannot check
+    poser.set_held_fades(true);
     let (mut fighters, mut actors) = (Vec::<FighterPose>::new(), Vec::new());
     let mut cache: HashMap<String, (Vec<String>, Vec<usize>)> = HashMap::new();
     let mut names = |path: &str| {

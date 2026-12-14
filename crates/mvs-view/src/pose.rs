@@ -644,6 +644,8 @@ pub struct ViewPoser {
     heads: Heads,
     /// The views whose meshes are the stage scenery's, as the last `present` placed them (`scenery_places`).
     scenery_places: Vec<crate::frame::SceneryPlace>,
+    /// `held_fades` (CharView::held_fades) of every view.
+    held_fades: bool,
 }
 
 impl ViewPoser {
@@ -698,6 +700,7 @@ impl ViewPoser {
             items: None,
             heads: Heads::default(),
             scenery_places: Vec::new(),
+            held_fades: false,
         };
         // (the items part's assets, for a match with random items)
         if mvs_sim::world::flow::items_data_of(world).is_some() {
@@ -1114,6 +1117,12 @@ impl ViewPoser {
             view(&mut rec, clips, draws, meshes);
         }
         Ok(rec)
+    }
+
+    /// The machines' crossfades of every view fade from the pose held at the switch, as the oracle (the TS game) drew
+    /// them: for the pose tape's check (CharView::held_fades).
+    pub fn set_held_fades(&mut self, on: bool) {
+        self.held_fades = on;
     }
 
     /// The camera before `present` (an actor that follows the camera's centre reads it: Velma's Jenkins pin): the
@@ -1549,9 +1558,10 @@ impl ViewPoser {
     // ---- placing and presenting the views -------------------------------------------------------------------
 
     fn place_views(&mut self, w: &World) {
-        let ViewPoser { clips, recs, colours, me, online, .. } = self;
+        let ViewPoser { clips, recs, colours, me, online, held_fades, .. } = self;
         for r in recs.iter_mut() {
             let clips = clips.get_mut(&r.key).expect("the view's clips");
+            r.view.held_fades = *held_fades;
             if r.minion.is_some() {
                 place_minion(r, clips, w);
             } else {
@@ -1867,7 +1877,7 @@ fn place_view(r: &mut Rec, clips: &mut Clips, w: &World, ghost: Ghost) {
         }
         let loco_key = ViewKey::Gen(fi.anim.loco_gen);
         if si.w <= 0.0 {
-            let loco = Loco { dur: f64::from(fi.anim.loco_blend.0), hermite: fi.anim.loco_blend.1, key: loco_key };
+            let loco = Loco::machines(&fi.anim, loco_key, Some(la)).with_via(w, f, clips);
             let rules = r.pose.as_deref_mut().map(|p| p as &mut dyn crate::view::PoseRules);
             v.pose(clips, src, f64::from(lt), None, 0.0, 0.0, STEP, hold, &loco, add, &[], rules);
         } else {
@@ -1890,7 +1900,7 @@ fn place_view(r: &mut Rec, clips: &mut Clips, w: &World, ghost: Ghost) {
                     MixArg { clip: clips.get(a), time: f64::from(t), w: f64::from(wt) }
                 }
             }));
-            let loco = Loco { dur: f64::from(fi.anim.loco_blend.0), hermite: fi.anim.loco_blend.1, key };
+            let loco = Loco::machines(&fi.anim, key, None);
             let rules = r.pose.as_deref_mut().map(|p| p as &mut dyn crate::view::PoseRules);
             v.pose(clips, clip, si.time, s.def_name(), si.blend_in, si.blend_out, STEP, hold, &loco, add, mix, rules);
         }
@@ -1925,9 +1935,10 @@ fn place_view(r: &mut Rec, clips: &mut Clips, w: &World, ghost: Ghost) {
                 }
             }
         }
+        let anim = r.pose.as_ref().and_then(|p| p.anim(w, f)).unwrap_or(fi.anim.anim);
         let mut loco = match nav {
-            Some(_) => Loco { dur: 0.0, hermite: false, key: NAV_KEY },
-            None => Loco { dur: f64::from(fi.anim.loco_blend.0), hermite: fi.anim.loco_blend.1, key },
+            Some(_) => Loco { dur: 0.0, hermite: false, key: NAV_KEY, live: None, via: [None; 2] },
+            None => Loco::machines(&fi.anim, key, sm.is_none().then_some(anim)).with_via(w, f, clips),
         };
         let mix = &mut r.mix;
         mix.clear();
@@ -1940,7 +1951,6 @@ fn place_view(r: &mut Rec, clips: &mut Clips, w: &World, ghost: Ghost) {
             Some((st, m)) => (Some(st.montage.name), m.map_or(0.0, |m| m.blend_in), m.map_or(0.0, |m| m.blend_out)),
             None => (None, 0.0, 0.0),
         };
-        let anim = r.pose.as_ref().and_then(|p| p.anim(w, f)).unwrap_or(fi.anim.anim);
         let (mut clip, mut time) = match nav {
             Some(n) if sm.is_none() => (clips.get(n), 0.0),
             _ => (clips.get(w.names.str(anim)), f64::from(fi.anim.anim_time)),
@@ -1951,7 +1961,13 @@ fn place_view(r: &mut Rec, clips: &mut Clips, w: &World, ghost: Ghost) {
             && let Some((c, t, n)) = v.swim.idle(w, f, clips)
         {
             (clip, time) = (Some(c), t);
-            loco = Loco { dur: crate::swim::IDLE_BLEND, hermite: false, key: ViewKey::Anim(n) };
+            loco = Loco {
+                dur: crate::swim::IDLE_BLEND,
+                hermite: false,
+                key: ViewKey::Anim(n),
+                live: None,
+                via: [None; 2],
+            };
             mix.clear();
         }
         // A montage whose track is an additive slot's (Iron Giant's MissileLaunchMode in FullBodyAdditive) has no
