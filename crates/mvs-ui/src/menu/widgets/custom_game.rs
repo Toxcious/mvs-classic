@@ -17,7 +17,7 @@
 use std::any::Any;
 
 use mvs_protocol::lobby_rules::{
-    BOT_DIFFICULTY_EXPERT, LobbyPlayer, LobbyRules, LobbyStyle, MatchShape, OptionKey, OptionValue,
+    BOT_DIFFICULTY_EXPERT, LobbyPlayer, LobbyRules, LobbyStyle, MatchShape, OptionKey, OptionValue, versus_cap,
 };
 use mvs_protocol::weather::{SkyPick, TimePick, Weather};
 use serde_json::{Value, json};
@@ -1097,13 +1097,13 @@ impl CustomGame {
         if t < 2 { t } else { t + 1 }
     }
 
-    /// (the port's own) A row's switch: the next team after `from` with room (a Versus team takes 4), round the
+    /// (the port's own) A row's switch: the next team after `from` with room (a Versus team takes its share of the lobby's 8), round the
     /// columns; none has room: the next (the lobby refuses it and the row comes back).
     pub fn switch_to(teams: &[Vec<LobbyPlayer>], from: usize) -> usize {
         let n = teams.len().max(2);
         (1..n)
             .map(|i| (from + i) % n)
-            .find(|&t| teams.get(t).is_none_or(|t| t.len() < LobbyStyle::Versus.cap()))
+            .find(|&t| teams.get(t).is_none_or(|t| t.len() < versus_cap(n)))
             .unwrap_or((from + 1) % n)
     }
 
@@ -1288,7 +1288,7 @@ impl CustomGame {
                 self.update_ringouts(cx, Some(style == LobbyStyle::FreeForAll));
                 let d = Self::drop_menu(cx, "UI_DropGameMode");
                 cx.visit::<DropMenu, _>(d, |d, cx| d.set_active_by_id(cx, style.id()));
-                Self::apply_team_caps(cx);
+                self.apply_team_caps(cx);
                 self.update_teams(cx);
                 self.update_start_match_enabled(cx);
                 let ctx = self.base.context.clone();
@@ -1313,7 +1313,7 @@ impl CustomGame {
                 self.update_ringouts(cx, None);
                 // (the port's own team count and Winner Stays On change the columns and the Start button)
                 self.take_stop(cx);
-                Self::apply_team_caps(cx);
+                self.apply_team_caps(cx);
                 self.update_teams(cx);
                 self.update_start_match_enabled(cx);
                 self.update_is_leader(cx);
@@ -1564,20 +1564,22 @@ impl CustomGame {
             self.lobby_mut().set_team_style(style);
         }
         self.update_ringouts(cx, Some(style == LobbyStyle::FreeForAll));
-        Self::apply_team_caps(cx);
+        self.apply_team_caps(cx);
     }
 
     /// The columns' MaxPlayers and every column's empty slots: on the drop's click and on every style the lobby
     /// applies (a member's lobby follows the leader's pick).
     /// Deviation: the port's big matches; the build's team columns take 2 (its 1 vs 1 had 1) and its free-for-all
-    /// column 4. Each column shows every place the lobby has, empty ones included.
-    fn apply_team_caps(cx: &mut Cx<'_>) {
+    /// column 4. Each column shows every place its team can take, empty ones included: 4 a team of two, 2 a team
+    /// of three or four (`versus_cap`).
+    fn apply_team_caps(&self, cx: &mut Cx<'_>) {
+        let cap = versus_cap(self.lobby().teams().len());
         // (the third and fourth teams' columns are named after the row's own: `add_team_columns`)
         let more: Vec<WidgetId> =
             (2..4).filter_map(|t| cx.view.tree().find_opt(cx.w, &format!("WBP_CustomGameTeam_{t}"))).collect();
         let all: Vec<(WidgetId, usize)> = (0..3)
-            .map(|i| (Self::team(cx, i), if i < 2 { LobbyStyle::Versus.cap() } else { LobbyStyle::FreeForAll.cap() }))
-            .chain(more.into_iter().map(|w| (w, LobbyStyle::Versus.cap())))
+            .map(|i| (Self::team(cx, i), if i < 2 { cap } else { LobbyStyle::FreeForAll.cap() }))
+            .chain(more.into_iter().map(|w| (w, cap)))
             .collect();
         for &(t, cap) in &all {
             cx.view.tree_mut().set_prop(t, "MaxPlayers", json!(cap));

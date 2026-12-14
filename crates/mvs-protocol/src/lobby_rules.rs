@@ -57,6 +57,12 @@ impl LobbyStyle {
     }
 }
 
+/// (the port's own) Players a team of a Versus lobby of `teams` teams takes: the lobby's 8 shared evenly (4 a team
+/// of two, 2 a team of three or four).
+pub fn versus_cap(teams: usize) -> usize {
+    MAX_LOBBY_PLAYERS / teams.clamp(2, MAX_TEAMS)
+}
+
 /// The most players a lobby holds, bots included: the sim's `MAX_PLAYERS` and the wire's `MAX_SLOTS`.
 pub const MAX_LOBBY_PLAYERS: usize = crate::match_wire::MAX_SLOTS;
 /// The fewest players of a Free For All.
@@ -893,12 +899,16 @@ impl LobbyRules {
         self.spectators.len() < MAX_SPECTATORS
     }
 
-    /// Players a team takes; ffa: the lobby's total.
+    /// Players a team takes; ffa: the lobby's total. (the port's own) Three or four teams share the lobby's 8
+    /// evenly: 2 a team.
     pub fn cap(&self) -> usize {
-        self.team_style.cap()
+        match self.team_style {
+            LobbyStyle::Versus => versus_cap(self.team_count()),
+            LobbyStyle::FreeForAll => self.team_style.cap(),
+        }
     }
 
-    /// The places left: 8 in all (Versus: at most 4 a team, which three or four teams never reach first).
+    /// The places left: 8 in all (Versus: 4 a team of two, 2 a team of three or four).
     pub fn get_available_player_slot_count(&self) -> usize {
         let total = match self.team_style {
             LobbyStyle::Versus => (self.cap() * self.team_count()).min(MAX_LOBBY_PLAYERS),
@@ -971,9 +981,9 @@ impl LobbyRules {
         }
     }
 
-    /// (the port's own) The Teams row: `n` team lists, one of `TEAM_COUNTS`. More: empty teams after the others.
-    /// Fewer: each member of a team that goes joins the smallest team left with room, in order (Versus: a team takes
-    /// 4), else a human the spectators while they have room (else it stays on the smallest team, which then has too
+    /// (the port's own) The Teams row: `n` team lists, one of `TEAM_COUNTS`. More: empty teams after the others, and
+    /// a team over the new size hands players on (`rebalance`). Fewer: each member of a team that goes joins the
+    /// smallest team left with room, in order (Versus: a team takes `cap`), else a human the spectators while they have room (else it stays on the smallest team, which then has too
     /// many to start) and a bot goes. False, nothing changed: not a listed count, or Winner Stays On is on.
     /// Deviation: the build's custom lobby has two teams; the port's Versus takes up to four.
     pub fn set_team_count(&mut self, n: u8) -> bool {
@@ -984,6 +994,10 @@ impl LobbyRules {
         self.options.teams = u8::try_from(n).expect("a listed count");
         if n >= self.team_count() {
             self.teams.resize(n, Vec::new());
+            // (a team of three or four takes fewer than a team of two: the teams over their size hand on)
+            if self.team_style == LobbyStyle::Versus {
+                self.rebalance();
+            }
             return true;
         }
         let gone: Vec<LobbyPlayer> = self.teams.split_off(n).into_iter().flatten().collect();
@@ -1349,7 +1363,7 @@ impl LobbyRules {
     ///
     /// Deviation: a spectator is not waited for (the port's own): only the humans in a team have to be
     /// ready, and a lobby with no player in a team still fails the player counts. The build waits for team 4 too.
-    /// Deviation: Versus (the port's own style) takes any split of up to 4 a team: NotEnoughPlayers while a team is
+    /// Deviation: Versus (the port's own style) takes any split of up to its share a team (`cap`): NotEnoughPlayers while a team is
     /// empty, TooManyPlayers for a team over 4, no UnbalancedTeams. Free For All's NotEnoughPlayers is under
     /// `FFA_MIN_PLAYERS` (3; the build's is under 4) and it takes up to 8 (the port's own big matches; the build's
     /// TooManyPlayers is over 4).
@@ -2163,13 +2177,13 @@ mod tests {
     }
 
     #[test]
-    fn a_team_takes_four_and_a_joiner_the_smallest_team() {
+    fn a_team_of_three_takes_two_and_a_joiner_the_smallest_team() {
         let mut r = lobby();
         assert!(r.set_option(OptionKey::Teams, OptionValue::Count(3)));
         for _ in 0..4 {
             r.add_bot(0, "finn", "", 3);
         }
-        assert_eq!(r.teams[0].len(), 4, "a fifth on a full team is refused");
+        assert_eq!(r.teams[0].len(), 2, "a third on a full team is refused");
         assert!(r.add_player("b", "B", ""));
         assert!(r.add_player("c", "C", ""));
         assert!(r.add_player("d", "D", ""));
@@ -2178,7 +2192,7 @@ mod tests {
         r.join_team("d", 1);
         assert_eq!(ids(&r.teams[1]), ["b", "d"], "a full first team takes nobody");
         r.join_team("d", 0);
-        assert_eq!(r.teams[0].len(), 4);
+        assert_eq!(r.teams[0].len(), 2);
         r.join_team("b", 9);
         assert_eq!(ids(&r.teams[1]), ["b", "d"], "a team past the count");
     }
@@ -2192,15 +2206,20 @@ mod tests {
         }
         assert_eq!(r.teams.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 2, 2]);
         assert!(r.set_option(OptionKey::Teams, OptionValue::Count(3)));
-        // the fourth team's two to the smallest teams, the first of a tie first
-        assert_eq!(r.teams.iter().map(Vec::len).collect::<Vec<_>>(), [3, 3, 2]);
-        assert_eq!(ids(&r.teams[0]), ["local", "bot-6", "bot-4"]);
+        // three teams take 2 each: the fourth team's two bots have no place and go
+        assert_eq!(r.teams.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 2]);
+        assert_eq!(ids(&r.teams[0]), ["local", "bot-6"]);
+        // two teams take 4 each: the third team's two join them, the first of a tie first
         assert!(r.set_option(OptionKey::Teams, OptionValue::Count(2)));
+        assert_eq!(r.teams.iter().map(Vec::len).collect::<Vec<_>>(), [3, 3]);
+        assert_eq!(r.player_count(), 6, "nobody goes");
+        r.add_bot(0, "finn", "", 3);
+        r.add_bot(1, "finn", "", 3);
         assert_eq!(r.teams.iter().map(Vec::len).collect::<Vec<_>>(), [4, 4]);
-        assert_eq!(r.player_count(), 8, "nobody goes");
-        // more: empty teams after
+        // more: the teams of 4 hand their last bots to the new teams, 2 a team
         assert!(r.set_option(OptionKey::Teams, OptionValue::Count(4)));
-        assert_eq!(r.teams.iter().map(Vec::len).collect::<Vec<_>>(), [4, 4, 0, 0]);
+        assert_eq!(r.teams.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 2, 2]);
+        assert_eq!(r.player_count(), 8, "nobody goes");
         // refused: a count off the list, a value of another kind
         for v in [OptionValue::Count(1), OptionValue::Count(5), OptionValue::Bool(true)] {
             assert!(!r.set_option(OptionKey::Teams, v), "{v:?}");
