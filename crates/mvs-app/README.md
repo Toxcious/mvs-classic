@@ -68,7 +68,8 @@ All under `src/`.
   `link`, `net_test`, `setup_os`); `import/` (the import as a child process); `update/`.
 - **Checks and dev runs**: `script.rs` (`--input-script`), `tape.rs`, `selftest.rs` (`--self-test`),
   `self_check.rs` (the start-up hash check before online play), `load_bench.rs`, `match_sweep.rs`, `swim_test.rs`,
-  `film.rs` (`--film`: a match filmed along a camera path).
+  `film.rs` (`--film`: a match filmed along a camera path), `bin/film-match.rs` (the match a film shows, played
+  from a script of keys with no window).
 
 ## Windows and Linux
 Each platform-specific part is a pair of files with the same public items and signatures, one picked at build time:
