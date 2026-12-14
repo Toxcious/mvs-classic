@@ -268,8 +268,30 @@ fn message(text: &str, tape: bool, answers: &HashMap<String, String>) -> Value {
         {
             o.insert("referee".to_string(), json!(a));
         }
+        // (the port's own) a queue match's start carries the KO cam and a new lobby's options have it on, which the
+        // TS core never sent (as mvs-host's host_tape.rs takes them out)
+        if o.get("t").and_then(Value::as_str) == Some("match.start") {
+            o.remove("highlights");
+        }
+    }
+    if !tape {
+        drop_ko_cam(&mut v);
     }
     norm(&v)
+}
+
+/// Every lobby options' `koCam` taken out (the port's own option).
+fn drop_ko_cam(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            if let Some(Value::Object(opts)) = o.get_mut("options") {
+                opts.remove("koCam");
+            }
+            o.values_mut().for_each(drop_ko_cam);
+        }
+        Value::Array(a) => a.iter_mut().for_each(drop_ko_cam),
+        _ => {}
+    }
 }
 
 fn output(e: &Value, tape: bool, answers: &HashMap<String, String>) -> Value {
