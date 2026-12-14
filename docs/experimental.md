@@ -308,5 +308,9 @@ part is `mvs-protocol` `lobby_rules.rs` (`rotate`, `sit_out`). Online only: a lo
 
 ## Friendly Fire (`friendlyFire`)
 
-The switch sets `friendly_fire` in the match set-up (`mvs-protocol` `setup.rs`). The sim does nothing with it
-yet: team-mates cannot hit each other, as in the beta.
+The switch sets `friendly_fire` in the match set-up (`mvs-protocol` `setup.rs`), and the sim runs the build's own
+unused switch, `PandaGameMode.FriendlyFire`, as it would behave on every fighter (`mvs-sim` `combat/phases.rs`
+`can_be_hit_by`): a team-mate's melee, projectile or spawned hit deals damage and knockback as an opponent's
+would. Ally buffs still apply; the hitter is no recorded attacker, so it gets no ring-out or assist credit, and
+there is no clank. A fighter's own projectiles and spawned boxes never hit him. Off, team-mates cannot hit each
+other, as in the beta.

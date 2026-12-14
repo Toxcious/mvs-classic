@@ -2266,7 +2266,8 @@ pub fn projectile_hits_projectile(w: &mut World, a: ProjectileId, b: ProjectileI
 
 /// Comp_Actor_Destructible.IsVulnerableTo(TeamIndex): not invulnerable, damage not disabled, another team (as
 /// `chars/tom_and_jerry/kicked.rs` reads it). A class without the component is passed over (@531).
-// Unverified: IsVulnerableTo @0-233's FriendlyFire and a non-fighter's IsInvulnerable? are not read here.
+// Unverified: a non-fighter's IsInvulnerable? and its class's own FriendlyFire are not read here; a fighter's
+// FriendlyFire is the set-up's rule (`phases::friendly`).
 /// `by`: the fighter that deals (the Friendly Fire rule spares him, `phases::friendly`).
 pub(crate) fn is_vulnerable_to(w: &World, o: ActorRef, team: i32, by: Option<FighterId>) -> bool {
     match o {
