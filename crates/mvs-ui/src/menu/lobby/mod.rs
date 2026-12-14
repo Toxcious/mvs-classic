@@ -405,7 +405,19 @@ impl LocalLobby {
         let StartedMatch { setup, usernames, ids } = self.rules.match_setup();
         // (every field named, none skipped with `..`: a rule added to the lobby's set-up does not compile until
         // this match takes it, where it would otherwise play as off in an offline lobby alone)
-        let LobbySetup { team_style, players, rules, flow, allow_hazards, mutators, wheel, parry, dodge } = &setup;
+        let LobbySetup {
+            team_style,
+            players,
+            rules,
+            flow,
+            allow_hazards,
+            mutators,
+            wheel,
+            parry,
+            dodge,
+            teams,
+            friendly_fire,
+        } = &setup;
         let map = match &self.starting {
             Some(s) => s.map.clone(),
             None => pick_map(&self.rules.enabled_maps, random),
@@ -440,6 +452,8 @@ impl LocalLobby {
             wheel: wheel.as_ref().map(sim_wheel),
             parry: *parry,
             dodge: sim_dodge(*dodge),
+            teams: teams.map(|t| u8::try_from(t).expect("a lobby's team count")),
+            friendly_fire: *friendly_fire,
             ..MatchSetup::default()
         };
         // the perks each player locked on the pre-match screen, and their pick's fighter and skin

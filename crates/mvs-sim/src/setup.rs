@@ -163,6 +163,12 @@ pub struct MatchSetup {
     /// (the port's own) The experimental Parry rule, on all match (`combat::parry`): a custom game's or the Lab's
     /// Parry row.
     pub parry: bool,
+    /// (the port's own) The match's team count where it is not the style's (`team_count`): 3 or 4 teams of a custom
+    /// game, each player's team named. None: the style's.
+    pub teams: Option<u8>,
+    /// (the port's own) The experimental Friendly Fire rule: the build's PandaGameMode.FriendlyFire, which it never
+    /// sets, on every fighter. A custom game's row.
+    pub friendly_fire: bool,
     /// (the port's own) The dodge meter's rules (`world::own_rules` `dodge_cost` and its neighbours): a custom
     /// game's or the Lab's Defense rows; the beta's by default.
     pub dodge: DodgeRules,

@@ -711,6 +711,8 @@ mod tests {
             mutators: Some(vec!["Mutator".into()]),
             wheel: Some(WheelWire { pool: vec!["Mutator".into()], seconds: 20, warn: 5, chaos: None, two: true }),
             parry: true,
+            teams: None,
+            friendly_fire: true,
             dodge: mvs_protocol::lobby_rules::DodgeOptions {
                 on: true,
                 count: 24,

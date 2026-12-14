@@ -444,6 +444,8 @@ pub fn wire_of(s: &MatchSetup) -> Option<MatchSetupWire> {
         mutators: list(&s.mutators),
         wheel,
         parry: s.parry,
+        teams: s.teams.map(u32::from),
+        friendly_fire: s.friendly_fire,
         dodge: mvs_ui::menu::lobby::wire_dodge(s.dodge),
         spectators: Vec::new(),
     })
@@ -576,6 +578,8 @@ mod tests {
             wheel: Some(Wheel::of(vec!["Mutator_Giant".into()])),
             spare_opponents: true,
             parry: true,
+            teams: None,
+            friendly_fire: true,
             dodge: mvs_sim::setup::DodgeRules { count: 6, recharge: 0, on_hits: true, steady: true },
         };
         let setup = wire_of(&s).expect("a replay holds it");

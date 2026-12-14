@@ -603,6 +603,10 @@ pub struct LobbySetup {
     pub wheel: Option<WheelWire>,
     /// The Parry rule (MatchSetupWire parry).
     pub parry: bool,
+    /// The team count where it is not the style's (MatchSetupWire teams).
+    pub teams: Option<u32>,
+    /// The Friendly Fire rule (MatchSetupWire friendly_fire).
+    pub friendly_fire: bool,
     /// The dodge rules (MatchSetupWire dodge).
     pub dodge: DodgeOptions,
 }
@@ -1173,6 +1177,8 @@ impl LobbyRules {
                 mutators: self.options.mutators.names(),
                 wheel: wheel_rule(self.options.wheel),
                 parry: self.options.parry,
+                teams: None,
+                friendly_fire: false,
                 dodge: self.options.dodge.in_play(),
             },
             usernames: order.iter().map(|(p, _)| p.username.clone()).collect(),

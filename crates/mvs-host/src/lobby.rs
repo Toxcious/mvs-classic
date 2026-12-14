@@ -100,6 +100,8 @@ fn setup_wire(r: &LobbyRules, spectators: &[String]) -> (MatchSetupWire, Vec<Str
         mutators: (!s.mutators.is_empty()).then_some(s.mutators),
         wheel: s.wheel,
         parry: s.parry,
+        teams: s.teams,
+        friendly_fire: s.friendly_fire,
         dodge: s.dodge,
         spectators: spectators
             .iter()

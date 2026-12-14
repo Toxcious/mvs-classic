@@ -162,6 +162,13 @@ pub struct MatchSetupWire {
     /// (the port's own) The experimental Parry rule (absent: off).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub parry: bool,
+    /// (the port's own) The match's team count where it is not the style's (absent: the style's): 3 or 4 teams of
+    /// a custom game, each player's `team` named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teams: Option<u32>,
+    /// (the port's own) The experimental Friendly Fire rule (absent: off): the build's FriendlyFire on every fighter.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub friendly_fire: bool,
     /// (the port's own) The dodge meter's rules (absent: the beta's).
     #[serde(default, skip_serializing_if = "crate::lobby_rules::DodgeOptions::is_default")]
     pub dodge: crate::lobby_rules::DodgeOptions,
