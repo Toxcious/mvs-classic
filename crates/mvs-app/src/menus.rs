@@ -1350,6 +1350,34 @@ fn run_do(
             cx.visit::<mvs_ui::menu::widgets::custom_game::CustomGame, _>(m, |g, _| g.script_spectators(&names));
         }),
         "spectatePreMatch" => screen.with_cx(run, |cx| script_spectate_pre_match(cx, frame)),
+        // `lobbyOption` (args [key, value]: "teams" with a count, "rotation" or "friendlyFire" with a bool) is the
+        // port's own: a test run's change of a lobby option, online ones included
+        "lobbyOption" => screen.with_cx(run, |cx| {
+            use mvs_protocol::lobby_rules::{OptionKey, OptionValue};
+            let Some(m) = cx.view.manager.get_modal("customGame") else {
+                eprintln!("mvs: script: frame {frame}: do {what} -> no customGame");
+                return;
+            };
+            let value = args.get(1);
+            let set = match args.get(0).and_then(serde_json::Value::as_str) {
+                Some("teams") => value
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|n| u8::try_from(n).ok())
+                    .map(|n| (OptionKey::Teams, OptionValue::Count(n))),
+                Some("rotation") => {
+                    value.and_then(serde_json::Value::as_bool).map(|b| (OptionKey::Rotation, OptionValue::Bool(b)))
+                }
+                Some("friendlyFire") => {
+                    value.and_then(serde_json::Value::as_bool).map(|b| (OptionKey::FriendlyFire, OptionValue::Bool(b)))
+                }
+                _ => None,
+            };
+            let Some((key, value)) = set else {
+                eprintln!("mvs: script: frame {frame}: do {what} -> not an option this action sets: {args}");
+                return;
+            };
+            cx.visit::<mvs_ui::menu::widgets::custom_game::CustomGame, _>(m, |g, _| g.script_option(key, value));
+        }),
         // `lobbyTeams` (args [teams, bots, ring-outs to win]) and `rotationStop` (args [names]) are the port's own: pictures of a
         // local lobby of three or four teams, and of Winner Stays On's stop, which a local lobby never reaches
         "lobbyTeams" | "rotationStop" => screen.with_cx(run, |cx| {
