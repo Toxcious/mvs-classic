@@ -599,7 +599,9 @@ fn hits(w: &mut World, id: ActorId) {
     };
     for vic in all_fighters(w) {
         let vid = w.fighter(vic).id;
-        if w.fighter(vic).team.team == team
+        // (the HitBox's own overlap has no team test: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire
+        // rule's; the class's raw test @4079 is the TriggerVolume's)
+        if !crate::combat::phases::can_be_hit_by(w, team, Some(own), vic)
             || !alive(w, vic)
             || crate::combat::phases::no_hit_by_team(w, team, vic)
             || state(w, id).hit_set.contains(&vid)

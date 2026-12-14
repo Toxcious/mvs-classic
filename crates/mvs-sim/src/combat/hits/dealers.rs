@@ -169,16 +169,26 @@ pub fn projectile_mirror(w: &World, pr: &Dealer, p: &HitPacket, vic: Option<Real
 /// Not here: ElementalBuffHitAlly @472; a fighter dealer; a victim that is no fighter; ItemActorParent's HitAlly
 /// (`item_ally_hit`).
 pub fn ally_hit(w: &mut World, pr: &Dealer, vic: FighterId, p: &HitPacket) {
-    notify_ally_of_hit(w, pr, vic, p, false);
+    notify_ally_of_hit(w, pr, vic, p, false, true);
 }
 
 /// [`ally_hit`] of a thrown item's handler, whose HitAlly @886 also reaches ItemActorParent's HitAlly ->
 /// ItemThrowHit(true, false) @7501 (bound in the item's BeginPlay, after the elemental's: behind it here).
 pub fn item_ally_hit(w: &mut World, pr: &Dealer, vic: FighterId, p: &HitPacket) {
-    notify_ally_of_hit(w, pr, vic, p, true);
+    notify_ally_of_hit(w, pr, vic, p, true, true);
 }
 
-pub(super) fn notify_ally_of_hit(w: &mut World, pr: &Dealer, vic: FighterId, p: &HitPacket, item_hit_ally: bool) {
+/// NotifyAllyOfHit for a spawned actor's handler. `refused`: DamageAndLaunch refused the team mate (CanBeHitBy @718),
+/// so its DamageManager's HitByAlly @8047 comes with the handler's @584; false for a team mate the Friendly Fire rule
+/// let it hit (DamageAndLaunch broadcast HitByEnemy @3723 instead).
+pub(super) fn notify_ally_of_hit(
+    w: &mut World,
+    pr: &Dealer,
+    vic: FighterId,
+    p: &HitPacket,
+    item_hit_ally: bool,
+    refused: bool,
+) {
     let Some(att) = pr.owner else { return };
     if vic == att || w.fighter(vic).team.team != w.fighter(att).team.team {
         return;
@@ -200,10 +210,12 @@ pub(super) fn notify_ally_of_hit(w: &mut World, pr: &Dealer, vic: FighterId, p: 
         }
         // Unverified: LocalHitInformation is taken as the packet after the direction step; CalculateArmor @7560 and
         // the ForceKnockback launch @8093 are not made for a spawned actor's hit on a team mate.
-        let a = pr.a.expect("a dealer of a list: a PerkDealer deals no hit on a team mate");
-        let by = crate::fighter::common::actor_by(w, a, None);
-        let arg = BuffSignalArg { hit: Some(Box::new(hit.clone())), by: Some(by), ..Default::default() };
-        buff::buff_signal(w, vic, BuffSignal::DamageHitByAlly, arg);
+        if refused {
+            let a = pr.a.expect("a dealer of a list: a PerkDealer's hit on a team mate is refused nowhere");
+            let by = crate::fighter::common::actor_by(w, a, None);
+            let arg = BuffSignalArg { hit: Some(Box::new(hit.clone())), by: Some(by), ..Default::default() };
+            buff::buff_signal(w, vic, BuffSignal::DamageHitByAlly, arg);
+        }
         let arg = BuffSignalArg { hit: Some(Box::new(hit)), dealer: Some(att), ..Default::default() };
         buff::buff_signal(w, vic, BuffSignal::HitByAlly, arg);
     }
@@ -321,7 +333,8 @@ pub fn actor_hit_enemy(w: &mut World, pr: &Dealer, vic: FighterId) {
     let team = pr.owner.map_or(-1, |o| w.fighter(o).team.team);
     // (a dealer no list holds has no buff list)
     let Some(a) = pr.a.filter(|_| pr.has_elem_now(w)) else { return };
-    if w.fighter(vic).team.team == team {
+    // HitEnemyPlayer is behind LocalHasHit (@21522), not a team test: the port's fold of DamageAndLaunch's CanBeHitBy.
+    if !crate::combat::phases::can_be_hit_by(w, team, pr.owner, vic) {
         return;
     }
     elem::elem_hit_enemy(w, a, vic);
@@ -453,6 +466,16 @@ pub(super) fn spawned_hit(
         Some(a) if pr.has_elem_now(w) => elem::actor_dealt_damage_mods_hit(w, a, ActorRef::Fighter(vic), p, true),
         _ => p.clone(),
     };
+    // (the port's own Friendly Fire) A team mate hit as an enemy: pfgDoDamage's rows for a hit ally (@5931-6835, the
+    // raw TeamIndex test @6352) still apply, behind the dealt mods and ahead of DamageAndLaunch.
+    let ff = crate::combat::phases::friendly_by(w, att, vic);
+    if ff {
+        let held = match (pr.a, lit) {
+            (Some(a), _) => elem::charge_vals(w, a),
+            (None, l) => l.and_then(|l| l.charge),
+        };
+        hit_buffs_ally(w, att, vic, buffs, held.map_or(1.0, |c| c.buff));
+    }
     let no_armor = elementals.contains(&crate::name!("Buff_Elemental_NoArmorDamage_C"));
     let shielded = projectile_shielded(w, pr, lit, vic, elementals);
     let failed = armor_fails(w, pr, lit, vic, elementals);
@@ -485,7 +508,9 @@ pub(super) fn spawned_hit(
     let phs = p.hit_stun_mult.unwrap_or(1.0);
     let ar = if shielded || failed {
         crate::combat::defense::CalculateArmorOut { damage: 0.0, kb: 0.0, hs: 0.0 }
-    } else if no_armor {
+    } else if no_armor || ff {
+        // (and a team mate's hit under the Friendly Fire rule: CalculateArmor @237-428 passes through for the
+        // DamageDealer's TeamIndex, the actor's, its owner's team)
         crate::combat::defense::CalculateArmorOut { damage: charged, kb: hd.bkb, hs: phs }
     } else {
         crate::combat::defense::calculate_armor(
@@ -685,6 +710,12 @@ pub(super) fn spawned_hit(
     push_hit_event(w, w.fighter(att).id, vic, &fr, &p, &k, light, vx, vy);
     if p.hit_only_one_fighter.unwrap_or(false) {
         pr.set_has_hit_a_fighter(w); // @16069-16144
+    }
+    // (the port's own Friendly Fire) NotifyAllyOfHit @21344 (its team test @183 is raw) for the team mate the hit
+    // damaged, behind the body and ahead of BFHitPlayer @22038; the handler's HitEnemyPlayer is the caller's, after.
+    if ff {
+        let item = matches!(pr.a, Some(ActorRef::Item(_)));
+        notify_ally_of_hit(w, pr, vic, &p, item, false);
     }
     // pfgDoDamage @22407-22653: BFHitPlayer on the handler's owner's owner, ahead of HitAnything: for a buff actor its
     // wearer (SpawnBuffActor @5 LocalBuffOwner = Owner, @710), else the fighter that owns the actor.

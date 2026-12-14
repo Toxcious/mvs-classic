@@ -184,7 +184,8 @@ fn explode(w: &mut World, id: ProjectileId) {
         if done.contains(&vic) || w.fighter(vic).life.dead > 0.0 || crate::combat::phases::no_hit_by(w, f, vic) {
             continue;
         }
-        if w.fighter(vic).team.team == w.fighter(f).team.team {
+        // (no team test of the class's: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire rule's)
+        if !crate::combat::phases::can_be_hit_by_fighter(w, f, vic) {
             let d = dealer(w, me);
             ally_hit(w, &d, vic, &hit);
             done.push(vic);

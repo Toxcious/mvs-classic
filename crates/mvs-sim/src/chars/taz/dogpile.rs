@@ -462,7 +462,8 @@ fn test_box(w: &mut World, id: ActorId) {
         {
             continue;
         }
-        let ally = w.fighter(vic).team.team == team;
+        // (C015Dogpile has no team test: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire rule's)
+        let ally = !crate::combat::phases::can_be_hit_by(w, team, Some(owner), vic);
         let Some(vp) = victim_pose(w, vic) else { continue };
         if shapes.is_none() {
             shapes = hit_sphere(w, id);

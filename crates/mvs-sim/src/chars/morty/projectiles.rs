@@ -833,9 +833,15 @@ pub fn whip_tipper(w: &mut World, id: ProjectileId) {
     let hit = HitPacket::from_props(&w.names, &lasso, None);
     for vic in match_fighters(w) {
         let v = w.fighter(vic);
-        if v.team.team == team || v.life.dead > 0.0 || crate::combat::phases::no_hit_by_team(w, team, vic) {
+        // (C019_WhipProjectile has no team test ahead of @9873: DamageAndLaunch's CanBeHitBy, folded here, the
+        // Friendly Fire rule's)
+        if !crate::combat::phases::can_be_hit_by(w, team, Some(owner), vic)
+            || v.life.dead > 0.0
+            || crate::combat::phases::no_hit_by_team(w, team, vic)
+        {
             continue;
         }
+        let v = w.fighter(vic);
         let (vx, vy) = (v.body.x, actor_y(w, vic));
         let h = capsule_half(w, vic) - cap_radius(w, vic);
         let dx = px - vx;

@@ -404,6 +404,13 @@ pub fn apply_hit_behind_entry(
     }
     // pfgDoDamage @5617-5904: the dealer's State Manager rewrites the hit (ApplyBuffDamageMods, DamageTaken false).
     let mut p = buff::apply_dealt_damage_mods(w, att, ActorRef::Fighter(vic), p, hit_box);
+    // (the port's own Friendly Fire) A team mate hit as an enemy: pfgDoDamage's rows for a hit ally (@5931-6835, the
+    // raw TeamIndex test @6352) still apply, behind the dealt mods and ahead of DamageAndLaunch.
+    let ff = crate::combat::phases::friendly_by(w, att, vic);
+    if ff {
+        let mult = w.fighter(att).charge.charge_buff_mult;
+        hit_buffs_ally(w, att, vic, &p.on_hit_buffs, mult);
+    }
     // pfgDoDamage ahead of DamageAndLaunch: the legacy vacuum rewrites the packet's knockback.
     let lv =
         if p.vacuum_knockback.unwrap_or(false) { Some(legacy_vacuum(w, att, body_at(w, vic), &p, open)) } else { None };
@@ -566,6 +573,9 @@ pub fn apply_hit_behind_entry(
     if !p.on_hit_buffs.is_empty() {
         hit_buffs_hit(w, att, vic, &p.on_hit_buffs, charge_buff_mult, false);
     }
+    if ff {
+        friendly_notify_ally(w, att, vic, &p);
+    }
     // The dealer's handler's HitEnemyPlayer(HitActor, owner) @22770: the attacker's Comp_Actor_VO, then the
     // attacker's buffs that answer it.
     crate::fighter::match_side::set_attack_vo_tags(w, att, vic);
@@ -612,6 +622,25 @@ pub fn apply_hit_behind_entry(
     push_hit_event(w, aid, vic, &fr, &p, &k, light, vx, vy);
     crate::world::catch_up::hit_player(w, att); // pfgDoDamage @22038: BFHitPlayer on the handler's owner
     fighter_hit_anything(w, att, ActorRef::Fighter(vic), &p, hit_box); // @22208
+}
+
+/// (the port's own Friendly Fire) NotifyAllyOfHit (@0-923) of a fighter's handler on a team mate it hit as an enemy
+/// (pfgDoDamage @8400 -> @21344, behind the body and its enemy rows @18293, ahead of HitEnemyPlayer @22770): the team
+/// test @183 is the raw TeamIndex one, so it runs for the damaged team mate as for a refused one (`run_ally_melee`):
+/// MostRecentHitActor @433, the ally's HitByAlly @584 with the hit (`p`: the dealt mods and the legacy vacuum on it),
+/// the HitAlly broadcast @886 (the VO's help tags, the character's `hit_ally`). The DamageManager's HitByAlly @8047 is
+/// not made: CanBeHitBy passed, so DamageAndLaunch broadcast HitByEnemy @3723 instead.
+/// Not here, as for a refused ally: ElementalBuffHitAlly @472 (a Hitframe hands no elemental buffs).
+pub fn friendly_notify_ally(w: &mut World, att: FighterId, vic: FighterId, p: &HitPacket) {
+    w.fighter_mut(att).decay.recent_hit_actor = Some(ActorRef::Fighter(vic));
+    if buff::hit_by_ally_bound(w, vic) {
+        let arg = BuffSignalArg { hit: Some(Box::new(p.clone())), dealer: Some(att), ..Default::default() };
+        buff::buff_signal(w, vic, BuffSignal::HitByAlly, arg);
+    }
+    crate::fighter::match_side::set_help_vo_tags(w, att, vic);
+    if let Some(h) = w.fighter(att).hooks.char.hit_ally {
+        h(w, att, vic);
+    }
 }
 
 /// `fighterHitAnything`: the dealer fighter's handler broadcasts HitAnything(HitBoxInfo,

@@ -1773,7 +1773,8 @@ fn rocket_hits(w: &mut World, id: ActorId) {
     for vic in match_fighters(w) {
         let vid = w.fighter(vic).id;
         let Some(s) = rocket_of(w, id) else { return };
-        if w.fighter(vic).team.team == team
+        // (C018RocketExplosion has no team test: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire rule's)
+        if !crate::combat::phases::can_be_hit_by(w, team, Some(f), vic)
             || !alive(w, vic)
             || crate::combat::phases::no_hit_by_team(w, team, vic)
             || s.hit_set.contains(&vid)

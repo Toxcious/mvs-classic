@@ -424,7 +424,9 @@ fn begin_hit(w: &mut World, id: ActorId, vic: FighterId) {
     if let Some(s) = ff_mut(w, id) {
         s.hit_set.push(vid);
     }
-    if w.fighter(vic).team.team != w.fighter(inst).team.team {
+    // (pfgDoDamage @2937 on any fighter of the trace: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire
+    // rule's)
+    if crate::combat::phases::can_be_hit_by_fighter(w, inst, vic) {
         if !crate::combat::phases::no_hit_by(w, inst, vic) && !projectile_blocks(w, &dealer(w, me), vic) {
             if invulnerable(w, vic) {
                 let tick = w.flow.tick;

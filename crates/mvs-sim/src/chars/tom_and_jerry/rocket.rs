@@ -451,8 +451,12 @@ fn area_loop(w: &mut World, id: ProjectileId) {
         let packet = pr(w, id).hit.clone();
         match o {
             ActorRef::Fighter(vic) => {
-                // IsVulnerableTo: !IsInvulnerable?, !DamageDisabled, another team (FriendlyFire false)
-                if invulnerable(w, vic) || w.fighter(vic).invuln.damage_disabled || w.fighter(vic).team.team == team {
+                // IsVulnerableTo: !IsInvulnerable?, !DamageDisabled, another team or FriendlyFire (the Friendly Fire
+                // rule's)
+                if invulnerable(w, vic)
+                    || w.fighter(vic).invuln.damage_disabled
+                    || !crate::combat::phases::can_be_hit_by(w, team, Some(f), vic)
+                {
                     continue;
                 }
                 if w.fighter(vic).life.dead > 0.0 || crate::combat::phases::no_hit_by(w, f, vic) {

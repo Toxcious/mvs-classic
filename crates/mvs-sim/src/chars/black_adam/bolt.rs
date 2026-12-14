@@ -375,7 +375,9 @@ fn bolt_activate(w: &mut World, id: ActorId) {
         let dir = V2 { x: -ky, y: kz };
         let rows = bolt_buffs();
         let (vx, vy) = (w.fighter(vic).body.x, actor_y(w, vic));
-        if !same_team {
+        // pfgDoDamage @5832 runs on any fighter: DamageAndLaunch's CanBeHitBy, folded here (the Friendly Fire rule's
+        // team mate is hit; the ally buff above is the class's own raw test @3790 and stays).
+        if crate::combat::phases::can_be_hit_by_fighter(w, inst, vic) {
             if !crate::combat::phases::no_hit_by(w, inst, vic) && !projectile_blocks(w, &dealer(w, me), vic) {
                 if invulnerable(w, vic) {
                     let tick = w.flow.tick;

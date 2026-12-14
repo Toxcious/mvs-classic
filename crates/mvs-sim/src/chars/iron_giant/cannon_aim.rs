@@ -817,7 +817,8 @@ fn burst_hits(w: &mut World, id: ActorId) {
     for vic in all_fighters(w) {
         let vid = w.fighter(vic).id;
         let (dead, hidden) = (w.fighter(vic).life.dead != 0.0, crate::combat::phases::no_hit_by(w, f, vic));
-        if w.fighter(vic).team.team == team {
+        // (no team test of the class's: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire rule's)
+        if w.fighter(vic).team.team == team && !crate::combat::phases::friendly(w, team, Some(f), vic) {
             if vic == f {
                 continue;
             }

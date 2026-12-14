@@ -491,7 +491,8 @@ fn pop_damage(w: &mut World, id: ProjectileId) {
         }
         match o {
             ActorRef::Fighter(vic) => {
-                if w.fighter(vic).team.team == team || w.fighter(vic).life.dead > 0.0 {
+                // IsVulnerableTo(the owner's TeamIndex) @650: another team or FriendlyFire (the Friendly Fire rule's).
+                if !crate::combat::phases::can_be_hit_by(w, team, Some(own), vic) || w.fighter(vic).life.dead > 0.0 {
                     continue;
                 }
                 let packet = if last { last_pop_packet(&base, w.fighter(vic).body.x, px) } else { base.clone() };

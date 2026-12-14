@@ -448,7 +448,9 @@ fn do_damage(w: &mut World, id: ActorId, a: ActorRef, packet: &HitPacket, rows: 
     let inst = owner_of(w, id);
     match a {
         ActorRef::Fighter(vic) => {
-            if w.fighter(vic).team.team != w.fighter(inst).team.team {
+            // (the call's ally route is DamageAndLaunch's CanBeHitBy, folded here: the Friendly Fire rule's. The beam's
+            // own raw team tests in DoCast @1645-4727 choose its target and are kept.)
+            if crate::combat::phases::can_be_hit_by_fighter(w, inst, vic) {
                 if crate::combat::phases::no_hit_by(w, inst, vic) || projectile_blocks(w, &dealer(w, me), vic) {
                     return false;
                 }

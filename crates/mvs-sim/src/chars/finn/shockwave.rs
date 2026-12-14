@@ -326,7 +326,9 @@ fn hit_overlaps(w: &mut World, id: ActorId, n: usize, x: Real, y: Real, r: Real)
         if projectile_blocks(w, &dealer(w, me), vic) {
             continue;
         }
-        if w.fighter(vic).team.team == w.fighter(f).team.team {
+        // (FinnShockwaveActor has no team test ahead of shockwave_hit's pfgDoDamage @1678: DamageAndLaunch's
+        // CanBeHitBy, folded here, the Friendly Fire rule's)
+        if !crate::combat::phases::can_be_hit_by_fighter(w, f, vic) {
             if !invulnerable(w, vic) {
                 ally_hit(w, &dealer(w, me), vic, &hit);
             }

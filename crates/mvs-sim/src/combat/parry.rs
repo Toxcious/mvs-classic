@@ -156,7 +156,8 @@ pub fn punish(w: &mut World, att: FighterId, vic: FighterId, damage: Real) {
     p.pop_stun = (12.0 + extra) / 60.0;
 }
 
-/// Fighter `f` took `damage` from `causer` (OnAttackReceived, here at TakeAnyDamage's broadcast): an enemy's hit, or
+/// Fighter `f` took `damage` from `causer` (OnAttackReceived, here at TakeAnyDamage's broadcast): an enemy's hit (or
+/// a team mate's under the Friendly Fire rule), or
 /// its projectile's or spawn's, calls its pending parry stun and pop off. A hit of no fighter's (the stage's) does not.
 // Deviation: the relaunch calls it off for any hit not dodged, parried or ignored; here only for one that deals
 // damage (the beta's TakeAnyDamage is not broadcast for 0).
@@ -168,7 +169,8 @@ pub fn hit_received(w: &mut World, f: FighterId, damage: Real, causer: Option<Ac
         ActorRef::Fighter(x) => Some(x),
         c => crate::actors::world_actor::actor_owner(w, c),
     });
-    if att.is_some_and(|a| w.fighter(a).team.team != w.fighter(f).team.team) {
+    // (a team mate's damaging hit under the Friendly Fire rule calls it off as an enemy's does)
+    if att.is_some_and(|a| crate::combat::phases::can_be_hit_by_fighter(w, a, f)) {
         w.fighter_mut(f).evade.parry.pop = None;
     }
 }

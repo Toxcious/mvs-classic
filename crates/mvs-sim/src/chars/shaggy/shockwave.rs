@@ -516,7 +516,9 @@ pub fn shock_hits(w: &mut World, id: ActorId, fired: &[Fired]) {
                 hit_buffs_call(w, f, &rows); // the entry rows run ahead of the pop (@0-1265)
                 continue;
             }
-            if w.fighter(vic).team.team == w.fighter(f).team.team {
+            // (no team test of the class's ahead of shockwave_hit's pfgDoDamage @1235: DamageAndLaunch's CanBeHitBy,
+            // folded here, the Friendly Fire rule's)
+            if !crate::combat::phases::can_be_hit_by_fighter(w, f, vic) {
                 hit_buffs_call(w, f, &rows);
                 // read after the entry rows, as the getter is: a row may change the count
                 if crate::fighter::invulnerable(w, vic) {

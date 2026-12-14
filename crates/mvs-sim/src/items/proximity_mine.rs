@@ -216,7 +216,7 @@ fn detonate(w: &mut World, it: ItemId) -> bool {
         }
         done.push(o);
         if !matches!(o, ActorRef::Fighter(_) | ActorRef::Projectile(_) | ActorRef::Item(_) | ActorRef::Actor(_))
-            || !is_vulnerable_to(w, o, team)
+            || !is_vulnerable_to(w, o, team, w.actors.items.get(it).and_then(|i| i.owner.or(i.spawner)))
         {
             continue;
         }

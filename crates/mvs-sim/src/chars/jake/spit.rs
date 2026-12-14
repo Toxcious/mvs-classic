@@ -779,8 +779,10 @@ fn hit_box_hits(w: &mut World, id: ActorId) {
     for vic in match_fighters(w) {
         let vid = w.fighter(vic).id;
         let Some(s) = hit_box_of(w, id) else { return };
+        // (JakeSpitCharacterHitBox has no team test: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire
+        // rule's)
         if vic == parent
-            || w.fighter(vic).team.team == team
+            || !crate::combat::phases::can_be_hit_by(w, team, Some(o), vic)
             || !alive(w, vic)
             || crate::combat::phases::no_hit_by_team(w, team, vic)
             || s.hit_set.contains(&vid)

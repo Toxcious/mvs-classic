@@ -526,7 +526,9 @@ fn overlap_pass(w: &mut World, id: ActorId, hit: bool, all: bool) {
         if !hit || (!all && was.is_some()) {
             continue;
         }
-        if w.fighter(vic).team.team == w.fighter(o).team.team || crate::combat::phases::no_hit_by(w, o, vic) {
+        // (JakeHorse_Actor3 has no team test ahead of its pfgDoDamage: DamageAndLaunch's CanBeHitBy, folded here, the
+        // Friendly Fire rule's)
+        if !crate::combat::phases::can_be_hit_by_fighter(w, o, vic) || crate::combat::phases::no_hit_by(w, o, vic) {
             continue;
         }
         try_hit(w, id, vic, &spheres[2]);

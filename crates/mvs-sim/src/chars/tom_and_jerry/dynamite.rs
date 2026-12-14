@@ -199,14 +199,14 @@ fn detonate(w: &mut World, id: ProjectileId) -> bool {
         let ActorRef::Fighter(vic) = o else {
             // pfgDoDamage(null, actor, ExplosionHit, null, {[]}, {[]}) @1799 on every other actor the IsVulnerableTo
             // test (@906 / 982) passes.
-            if is_vulnerable_to(w, o, team) {
+            if is_vulnerable_to(w, o, team, Some(f)) {
                 let ctx = DamageCall { hit_box: false, comp: None, clank: false, rows: Some(&[]) };
                 do_damage(w, me, o, &hit, &ctx);
             }
             continue;
         };
-        // IsVulnerableTo(the owner's TeamIndex): another team.
-        if w.fighter(vic).team.team == team
+        // IsVulnerableTo(the owner's TeamIndex): another team or FriendlyFire (the Friendly Fire rule's).
+        if !crate::combat::phases::can_be_hit_by(w, team, Some(f), vic)
             || w.fighter(vic).life.dead > 0.0
             || crate::combat::phases::no_hit_by_team(w, team, vic)
         {

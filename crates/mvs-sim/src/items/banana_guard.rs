@@ -1192,7 +1192,8 @@ fn hits(w: &mut World, id: ActorId) {
         if !alive(w, vic) || crate::combat::phases::no_hit_by(w, o, vic) || g.hit_set.contains(&vid) {
             continue;
         }
-        let ally = w.fighter(vic).team.team == g.team;
+        // (the guard has no team test of its own: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire rule's)
+        let ally = !crate::combat::phases::can_be_hit_by(w, g.team, Some(o), vic);
         if ally && vic == o {
             continue; // NotifyAllyOfHit needs Victim != Instigator; DamageAndLaunch fails
         }

@@ -132,8 +132,9 @@ fn after_grapple_travel(w: &mut World, pr: ProjectileId) {
             continue;
         }
         if fighter::invulnerable(w, vic) {
-            // @7452 CanBeHitBy pops a team mate (the owner too) with nothing tracked.
-            if w.fighter(vic).team.team != team {
+            // @7452 CanBeHitBy pops a team mate (the owner too) with nothing tracked (not one the Friendly Fire rule
+            // lets it hit).
+            if phases::can_be_hit_by(w, team, Some(f), vic) {
                 let stuck = pg(w, pr).g.stuck;
                 let tick = w.flow.tick;
                 let bkb = num_or(&p, "BaseKnockBack", 0.0);
@@ -144,7 +145,10 @@ fn after_grapple_travel(w: &mut World, pr: ProjectileId) {
         if once {
             pg_mut(w, pr).boom_hit.push(vid); // TrackActorsHitByTag @5290 (NotifyAllyOfHit's @392 for a team mate)
         }
-        if w.fighter(vic).team.team == team {
+        // The class has no team test of its own: DamageAndLaunch's CanBeHitBy, folded here. A team mate the Friendly
+        // Fire rule lets it hit takes the hit, then NotifyAllyOfHit's HitAlly @4186 queues him all the same.
+        let ff = phases::friendly(w, team, Some(f), vic);
+        if w.fighter(vic).team.team == team && !ff {
             hits::ally_hit(w, &d, vic, &hp);
             // NotifyAllyOfHit -> the hook's own HitAlly @4186: IsValidGrappleActor -> QueuedAttachFighter = it,
             // QueuedAttachAlly = true, for ReceiveTick @755 (the kind's step) to take. Not the Instigator. An
@@ -160,7 +164,15 @@ fn after_grapple_travel(w: &mut World, pr: ProjectileId) {
         // HitLocation: the victim's capsule (a null HitBox).
         let at = V2 { x: w.fighter(vic).body.x, y: fighter::actor_y(w, vic) };
         let pct = elem::charge_pct(w, ActorRef::Projectile(pr));
-        if hits::apply_projectile_hit(w, &d, vic, &hp, &[], at, None, &[], pct) {
+        let hit = hits::apply_projectile_hit(w, &d, vic, &hp, &[], at, None, &[], pct);
+        // Unverified: the queue is made behind the hit's HitAnything, where the build's NotifyAllyOfHit comes ahead of
+        // BFHitPlayer (it only queues: nothing between reads it).
+        if ff && valid_target(w, pr, vic) {
+            let g = g_mut(w, pr);
+            g.queued = Some(vic);
+            g.queued_ally = true;
+        }
+        if hit {
             hits::actor_hit_enemy(w, &d, vic);
         }
     }

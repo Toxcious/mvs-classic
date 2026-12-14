@@ -196,11 +196,15 @@ pub fn marker_tick(w: &mut World, m: MarkerId) {
         // once). The hit's own loop (5931): ApplyBuffHit? && ApplyBuffAlly? to a hit actor of the instigator's team
         // that is not the instigator, with Round(StackCount x the charge multiplier). `apply_projectile_hit` below
         // runs the first for its call.
-        let hits = team(w, vic) != team(w, f) && !crate::combat::phases::no_hit_by(w, f, vic) && !invulnerable(w, vic);
+        // (pfgDoDamage @3151 runs on every fighter: DamageAndLaunch's CanBeHitBy, folded here; a team mate the
+        // Friendly Fire rule lets it hit takes the enemy's way, his ally rows and NotifyAllyOfHit in the hit's own call)
+        let ff = crate::combat::phases::friendly_by(w, f, vic);
+        let enemy = team(w, vic) != team(w, f) || ff;
+        let hits = enemy && !crate::combat::phases::no_hit_by(w, f, vic) && !invulnerable(w, vic);
         if !hits {
             hit_buffs_call(w, f, &buffs);
         }
-        if !invulnerable(w, vic) {
+        if !invulnerable(w, vic) && !ff {
             let mult = charge_buff(w, me); // the marker's BuffStackMultiplier
             hit_buffs_ally(w, f, vic, &buffs, mult);
             // NotifyAllyOfHit at the call's end (@21344): a team mate, not Morty himself (DamageAndLaunch between
@@ -212,7 +216,7 @@ pub fn marker_tick(w: &mut World, m: MarkerId) {
                 ally_hit(w, &d, vic, &hit);
             }
         }
-        if team(w, vic) == team(w, f) || crate::combat::phases::no_hit_by(w, f, vic) {
+        if !enemy || crate::combat::phases::no_hit_by(w, f, vic) {
             continue;
         }
         if projectile_blocks(w, &dealer(w, me), vic) {
@@ -234,7 +238,8 @@ pub fn marker_tick(w: &mut World, m: MarkerId) {
             None => (1.0, 0.0),
         };
         let mut forced = hit.clone();
-        forced.force_knockback = Some(true);
+        // ForceKnockback = the raw team test @2982-3064: not for the Friendly Fire rule's team mate
+        forced.force_knockback = Some(!ff);
         let d = dealer(w, me);
         let (vx, vby) = (w.fighter(vic).body.x, w.fighter(vic).body.y);
         let mx = projectile_mirror(w, &d, &hit, Some(vx), dx * mfacing);
@@ -444,7 +449,8 @@ pub fn seismic_boom(w: &mut World, mo: MortarId) {
             continue;
         }
         let (vx, vay) = (w.fighter(vic).body.x, actor_y(w, vic));
-        if team(w, vic) == team(w, f) {
+        // (C019_MortarAim has no team test: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire rule's)
+        if !crate::combat::phases::can_be_hit_by_fighter(w, f, vic) {
             if !invulnerable(w, vic) {
                 let mf = w.actors.mortars.get(mo).expect("a live mortar").facing;
                 let d = dealer(w, me);

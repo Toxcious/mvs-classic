@@ -239,7 +239,9 @@ fn deal(w: &mut World, id: ProjectileId, vic: FighterId, pk: &HitPacket, rows: &
     if projectile_blocks(w, &d, vic) {
         return false;
     }
-    let ally = w.fighter(vic).team.team == w.fighter(f).team.team;
+    // (no team test of the class's ahead of the tipper's pfgDoDamage: DamageAndLaunch's CanBeHitBy, folded here, the
+    // Friendly Fire rule's)
+    let ally = !crate::combat::phases::can_be_hit_by_fighter(w, f, vic);
     if invulnerable(w, vic) {
         if !ally {
             let tick = w.flow.tick;

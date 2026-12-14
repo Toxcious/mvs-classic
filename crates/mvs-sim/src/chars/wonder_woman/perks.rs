@@ -207,8 +207,10 @@ fn slam_hits(w: &mut World, f: FighterId, b: BuffRef) {
     for o in match_fighters(w) {
         let oid = w.fighter(o).id;
         let listed = slam(w, b).is_some_and(|e| e.hits.contains(&oid));
+        // (the slam's buff actor has no team test: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire
+        // rule's)
         if o == f
-            || w.fighter(o).team.team == team
+            || !crate::combat::phases::can_be_hit_by(w, team, Some(f), o)
             || !alive(w, o)
             || crate::combat::phases::no_hit_by(w, f, o)
             || listed

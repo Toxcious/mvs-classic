@@ -193,7 +193,10 @@ fn hit_fighter(w: &mut World, it: ItemId, vic: FighterId, team: i32, attack_id: 
     if hits::projectile_blocks(w, &d, vic) {
         return;
     }
-    if w.fighter(vic).team.team == team {
+    // (Item_Dynamite has no team test ahead of @1393: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire
+    // rule's; the item's holder or thrower is the dealing fighter)
+    let by = w.actors.items.get(it).and_then(|i| i.owner.or(i.spawner));
+    if !crate::combat::phases::can_be_hit_by(w, team, by, vic) {
         if !fighter::invulnerable(w, vic) {
             hits::ally_hit(w, &d, vic, hit);
         }

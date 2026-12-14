@@ -506,8 +506,11 @@ fn deal(w: &mut World, id: ProjectileId, f: FighterId, vic: FighterId, p: &mvs_d
     if hits::projectile_blocks(w, &d, vic) {
         return;
     }
+    // (the raw team tests @3316 / @9803 / @11387 set ForceKnockback alone; pfgDoDamage runs on every fighter:
+    // DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire rule's)
+    let enemy = crate::combat::phases::can_be_hit_by_fighter(w, f, vic);
     if invulnerable(w, vic) {
-        if team(w, vic) != team(w, f) {
+        if enemy {
             let aid = pr(w, id).attack_id;
             let tick = w.flow.tick;
             let bkb = num_or(p, "BaseKnockBack", 0.0);
@@ -519,7 +522,7 @@ fn deal(w: &mut World, id: ProjectileId, f: FighterId, vic: FighterId, p: &mvs_d
         t_mut(w, id).knocked.push(vid);
     }
     let hp = HitPacket::from_props(&w.names, p, None);
-    if team(w, vic) == team(w, f) {
+    if !enemy {
         hits::ally_hit(w, &d, vic, &hp);
         return;
     }
@@ -568,7 +571,8 @@ fn burst(w: &mut World, id: ProjectileId) {
     // The sphere at the Instigator's Gem: enemies that are not IsInvulnerable? alone.
     let (gx, gy) = gem_of(w, f, STEVEN_TETHER);
     for v in knock_sphere(w, gx, gy) {
-        if team(w, v) == team(w, f) || invulnerable(w, v) {
+        // IsVulnerableTo @7960: another team or FriendlyFire (the Friendly Fire rule's)
+        if !crate::combat::phases::can_be_hit_by_fighter(w, f, v) || invulnerable(w, v) {
             continue;
         }
         knock(w, id, v, false);

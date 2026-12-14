@@ -265,7 +265,11 @@ fn explode(w: &mut World, id: ProjectileId, found: &[Option<ActorRef>], packet: 
         done.push(o);
         match o {
             ActorRef::Fighter(vic) => {
-                if invulnerable(w, vic) || w.fighter(vic).invuln.damage_disabled || w.fighter(vic).team.team == team {
+                // IsVulnerableTo: another team or FriendlyFire (the Friendly Fire rule's)
+                if invulnerable(w, vic)
+                    || w.fighter(vic).invuln.damage_disabled
+                    || !crate::combat::phases::can_be_hit_by(w, team, Some(owner(w, id)), vic)
+                {
                     continue;
                 }
                 if w.fighter(vic).life.dead > 0.0 || crate::combat::phases::no_hit_by_team(w, team, vic) {

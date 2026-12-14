@@ -1188,7 +1188,8 @@ fn ally_hits(w: &mut World, id: ActorId) {
     };
     for vic in match_fighters(w) {
         let vid = w.fighter(vic).id;
-        if w.fighter(vic).team.team == team
+        // (C023B_AllySaw has no team test: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire rule's)
+        if !crate::combat::phases::can_be_hit_by(w, team, Some(o), vic)
             || !alive(w, vic)
             || crate::combat::phases::no_hit_by_team(w, team, vic)
             || ally_of(w, id).expect("checked").hit_set.contains(&vid)

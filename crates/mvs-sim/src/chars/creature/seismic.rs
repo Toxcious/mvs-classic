@@ -535,7 +535,8 @@ fn seismic_boom(w: &mut World, id: ProjectileId) {
         let p = boom_hit(ky, nz);
         let rows = boom_buffs();
         let attack_id = pr(w, id).attack_id;
-        if w.fighter(vic).team.team != w.fighter(inst).team.team {
+        // (pfgDoDamage @6654 on any fighter: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire rule's)
+        if crate::combat::phases::can_be_hit_by_fighter(w, inst, vic) {
             if !crate::combat::phases::no_hit_by(w, inst, vic) && !projectile_blocks(w, &dealer(w, me), vic) {
                 if invulnerable(w, vic) {
                     let tick = w.flow.tick;

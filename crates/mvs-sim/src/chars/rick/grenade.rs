@@ -354,8 +354,14 @@ fn blast(w: &mut World, id: ActorId) {
         if !alive(w, o) {
             continue;
         }
-        if w.fighter(o).team.team != team {
+        // pfgDoDamage @539 runs on every fighter: DamageAndLaunch's CanBeHitBy, folded here (the Friendly Fire rule's
+        // team mate is hit, then enlarged by the raw test @728 as any team mate).
+        if crate::combat::phases::can_be_hit_by(w, team, Some(f), o) {
+            let mate = w.fighter(o).team.team == team;
             if crate::combat::phases::no_hit_by(w, f, o) || projectile_blocks(w, &dealer(w, me), o) {
+                if mate {
+                    spawn_buff(w, o, ENLARGE, 3.75, Some(1), Some(f), true, None); // @728-949
+                }
                 continue;
             }
             if invulnerable(w, o) {
@@ -374,6 +380,9 @@ fn blast(w: &mut World, id: ActorId) {
                 if apply_projectile_hit(w, &dl, o, &hit, &rows, V2 { x: gx, y: gy }, Some(dir), &[], charge) {
                     actor_hit_enemy(w, &dl, o);
                 }
+            }
+            if mate {
+                spawn_buff(w, o, ENLARGE, 3.75, Some(1), Some(f), true, None); // @728-949
             }
             continue;
         }

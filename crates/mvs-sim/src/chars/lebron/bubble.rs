@@ -231,7 +231,8 @@ pub fn box_hits(w: &mut World, pr: ProjectileId, b: Rect) {
         if projectile_blocks(w, &dealer(w, me), o) {
             continue;
         }
-        let ally = w.fighter(o).team.team == w.fighter(f).team.team;
+        // (C016_SassBubble has no team test: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire rule's)
+        let ally = !crate::combat::phases::can_be_hit_by_fighter(w, f, o);
         if invulnerable(w, o) {
             if !ally {
                 let tick = w.flow.tick;

@@ -523,6 +523,39 @@ pub(crate) fn spares(w: &World, owner: FighterId, vic: FighterId) -> bool {
     w.setup.spare_opponents && w.fighter(vic).team.team != w.fighter(owner).team.team
 }
 
+/// The team half of the fighter `vic`'s Comp_Actor_Destructible.CanBeHitBy (@29-105) and IsVulnerableTo (@119-195)
+/// for a dealer of `team`: `FriendlyFire OR the dealer's TeamIndex != its own` (DamageDisabled and IsInvulnerable? are
+/// the caller's [`no_hit`] and invulnerable tests). The fighter's FriendlyFire is the one PandaGameMode SpawnCharacter
+/// @2254 copies from the game mode, false in the beta (nothing sets it); the experimental Friendly Fire rule
+/// (`MatchSetup::friendly_fire`) sets it on every fighter ([`friendly`]). Off, it is the plain team compare.
+/// `owner`: the fighter that deals (a fighter itself, or the owner of what deals), [`friendly`]'s exception.
+/// Every place where the port decides ahead of the hit that a fighter victim is an ally the build's CanBeHitBy /
+/// IsVulnerableTo would refuse asks this one; a class's own TeamIndex compare (an ally effect, its own filter) does
+/// not, as the build's flag does not reach it.
+pub(crate) fn can_be_hit_by(w: &World, team: i32, owner: Option<FighterId>, vic: FighterId) -> bool {
+    w.fighter(vic).team.team != team || friendly(w, team, owner, vic)
+}
+
+/// [`can_be_hit_by`] of what the fighter `att` deals.
+pub(crate) fn can_be_hit_by_fighter(w: &World, att: FighterId, vic: FighterId) -> bool {
+    can_be_hit_by(w, w.fighter(att).team.team, Some(att), vic)
+}
+
+/// (the port's own Friendly Fire) `vic` is a team mate of a dealer of `team` that the rule lets the hit reach as an
+/// enemy's: the rule is on, `vic` is on `team` and is not `owner`, the fighter that deals.
+// Unverified: the build's flag would also pass CanBeHitBy for the dealing fighter itself (the victim's own flag, its
+// own TeamIndex); whether an attack of his reaches him then is the call's IgnoreActor (pfgDoDamage @2826: the owner
+// for a Hitframe, none for most spawned actors' HitBoxDamage) and each class's own overlap, not read per class. The
+// rule spares the dealing fighter what he deals, as without it.
+pub(crate) fn friendly(w: &World, team: i32, owner: Option<FighterId>, vic: FighterId) -> bool {
+    w.setup.friendly_fire && owner != Some(vic) && w.fighter(vic).team.team == team
+}
+
+/// [`friendly`] of what the fighter `att` deals.
+pub(crate) fn friendly_by(w: &World, att: FighterId, vic: FighterId) -> bool {
+    friendly(w, w.fighter(att).team.team, Some(att), vic)
+}
+
 /// The fighter whose move deals through `a`, for the port's own spare switch: a fighter itself, the owner of what
 /// it spawned (a projectile, a world actor, a mortar aim, a buff actor that deals), the holder or thrower of an item a
 /// fighter's move made. None for what no fighter's move made: an item the stage dropped (`Item::spawner` none, whoever
@@ -761,7 +794,9 @@ pub fn overlaps(w: &mut World, f: FighterId, mesh: bool) {
             if !alive(w, o) || no_hit_by(w, f, o) {
                 continue;
             }
-            if w.fighter(o).team.team == w.fighter(f).team.team {
+            // DamageAndLaunch's CanBeHitBy (@659) and the dodge branch's (@7452), folded ahead of the test: under the
+            // Friendly Fire rule a team mate is hit as an enemy (`run_melee`'s hit then runs the ally tail too).
+            if !can_be_hit_by_fighter(w, f, o) {
                 // An ally under a hit box: no hit (CanBeHitBy: another team), but pfgDoDamage runs for it and its
                 // OnHitBuffs rows for an ally apply, and NotifyAllyOfHit broadcasts the ally's HitByAlly.
                 if o != f {
@@ -1303,7 +1338,9 @@ fn projectile_box_test(
     let p = w.actors.projectiles.get(pr).expect("a live projectile");
     let (dead, owner) = (p.dead, p.owner);
     let in_set = box_has_hit(w, pr, bx, vid);
-    let same = w.fighter(vic).team.team == team;
+    // DamageAndLaunch's CanBeHitBy (@659) on the fighter, folded ahead of the test (a team mate under the Friendly
+    // Fire rule is hit as an enemy).
+    let same = !can_be_hit_by(w, team, owner, vic);
     if !hitbox_active(w, pr) || dead || same || !alive(w, vic) || no_hit_by_team(w, team, vic) || in_set {
         if same && owner != Some(vic) {
             projectile_ally_test(w, pr, vic, pending, bx);

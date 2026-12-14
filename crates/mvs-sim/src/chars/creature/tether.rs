@@ -460,9 +460,12 @@ fn cylinder_tick(w: &mut World, id: ProjectileId, dt: Real) {
         if !rect_hits(w, sx, sy, ux, uy, len, CYL_HALF_WIDTH, v) {
             continue;
         }
-        // IsVulnerableTo(the owner's TeamIndex): !IsInvulnerable?, !DamageDisabled, another team (FriendlyFire
-        // false).
-        if invulnerable(w, v) || w.fighter(v).invuln.damage_disabled || team(w, v) == team(w, f) {
+        // IsVulnerableTo(the owner's TeamIndex): !IsInvulnerable?, !DamageDisabled, another team or FriendlyFire (the
+        // Friendly Fire rule's).
+        if invulnerable(w, v)
+            || w.fighter(v).invuln.damage_disabled
+            || !crate::combat::phases::can_be_hit_by_fighter(w, f, v)
+        {
             continue;
         }
         // Deviation: the port's spare switch spares an opponent the cylinder's damage.

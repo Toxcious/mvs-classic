@@ -763,7 +763,9 @@ pub fn item_hits(w: &mut World, it: ItemId) {
         }
         let vid = w.fighter(vic).id;
         let p = own_hit(w, ActorRef::Item(it));
-        if w.fighter(vic).team.team == w.fighter(own).team.team {
+        // DamageAndLaunch's CanBeHitBy (@659) on the fighter, folded ahead of the hit: the Friendly Fire rule's team
+        // mate goes the enemy's way.
+        if !phases::can_be_hit_by_fighter(w, own, vic) {
             // (an invulnerable ally: pfgDoDamage's dodge branch @7381 pops ahead of NotifyAllyOfHit)
             if hits::invulnerable(w.fighter(vic)) {
                 continue;
@@ -2265,12 +2267,14 @@ pub fn projectile_hits_projectile(w: &mut World, a: ProjectileId, b: ProjectileI
 /// Comp_Actor_Destructible.IsVulnerableTo(TeamIndex): not invulnerable, damage not disabled, another team (as
 /// `chars/tom_and_jerry/kicked.rs` reads it). A class without the component is passed over (@531).
 // Unverified: IsVulnerableTo @0-233's FriendlyFire and a non-fighter's IsInvulnerable? are not read here.
-pub(crate) fn is_vulnerable_to(w: &World, o: ActorRef, team: i32) -> bool {
+/// `by`: the fighter that deals (the Friendly Fire rule spares him, `phases::friendly`).
+pub(crate) fn is_vulnerable_to(w: &World, o: ActorRef, team: i32, by: Option<FighterId>) -> bool {
     match o {
+        // The fighter's FriendlyFire is the Friendly Fire rule's (`phases::can_be_hit_by`, `by` its exception).
         ActorRef::Fighter(f) => {
             !crate::fighter::invulnerable(w, f)
                 && !w.fighter(f).invuln.damage_disabled
-                && w.fighter(f).team.team != team
+                && phases::can_be_hit_by(w, team, by, f)
         }
         ActorRef::Projectile(b) => {
             let Some(bp) = w.actors.projectiles.get(b) else { return false };

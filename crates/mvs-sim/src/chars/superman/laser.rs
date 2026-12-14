@@ -722,7 +722,9 @@ fn damage_overlaps(w: &mut World, id: ActorId) {
         {
             continue;
         }
-        let ally = w.fighter(vic).team.team == team;
+        // (SupermanGroundLazerDamage has no team test: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire
+        // rule's)
+        let ally = !crate::combat::phases::can_be_hit_by(w, team, Some(owner), vic);
         let Some(vp) = victim_pose(w, vic) else { continue };
         let met = crate::combat::hit::hurt::box_hurt_hit(w, vic, x, y, hx, hy, &vp);
         give_vbuf(w, vp);

@@ -585,7 +585,9 @@ fn hitbox_overlap(w: &mut World, id: ProjectileId, vic: FighterId) {
     let inst = p.owner; // (none: team -1, every fighter an enemy)
     let (at, attack_id) = (V2 { x: p.x, y: p.y }, p.attack_id);
     let bkb = p.hit.base_knock_back.unwrap_or(0.0);
-    if w.fighter(vic).team.team != owner_team(w, a) {
+    // (no team test of the class's ahead of @4362: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire
+    // rule's)
+    if crate::combat::phases::can_be_hit_by(w, owner_team(w, a), inst, vic) {
         let (d, packet) = dealt(w, id);
         if crate::combat::phases::no_hit_from(w, a, vic) || projectile_blocks(w, &d, vic) {
             return;
@@ -1402,7 +1404,8 @@ fn overlap_drop(w: &mut World, id: ProjectileId, vic: FighterId) {
     }
     let inst = p.owner.expect("a safe drop has an owner");
     let (at, attack_id, bkb) = (V2 { x: p.x, y: p.y }, p.attack_id, p.hit.base_knock_back.unwrap_or(0.0));
-    if w.fighter(vic).team.team != w.fighter(inst).team.team {
+    // (BugsBunny_SafeDrop has no team test: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire rule's)
+    if crate::combat::phases::can_be_hit_by_fighter(w, inst, vic) {
         let (dl, packet) = dealt(w, id);
         if crate::combat::phases::no_hit_by(w, inst, vic) || projectile_blocks(w, &dl, vic) {
             return;

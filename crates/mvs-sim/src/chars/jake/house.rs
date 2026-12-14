@@ -800,7 +800,9 @@ fn hits(w: &mut World, id: ActorId) {
     let mut shapes: Option<Vec<WorldSphere>> = None;
     for vic in match_fighters(w) {
         let vid = w.fighter(vic).id;
-        if w.fighter(vic).team.team == team
+        // (the fart hit box has no team test, the class's raw ones @7441-9001 being the bounce's: DamageAndLaunch's
+        // CanBeHitBy, folded here, the Friendly Fire rule's)
+        if !crate::combat::phases::can_be_hit_by(w, team, Some(own), vic)
             || !alive(w, vic)
             || crate::combat::phases::no_hit_by_team(w, team, vic)
             || state(w, id).hit_set.contains(&vid)

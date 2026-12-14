@@ -467,13 +467,16 @@ fn explode(w: &mut World, id: ActorId) {
     let packet = HitPacket::from_props(&w.names, base, None);
     let attack_id = zs(w, id).attack_id;
     let team = zone_team(w, id);
+    let owner = Some(zone_owner(w, id));
     for vic in overlap_fighters(w, id) {
         if w.fighter(vic).life.dead > 0.0 {
             continue;
         }
         let enemy = w.fighter(vic).team.team != team;
         let pkt = HitPacket { force_knockback: Some(enemy), ..packet.clone() }; // @824-906
-        if enemy {
+        // The raw test above sets ForceKnockback alone; pfgDoDamage @1054 runs on every fighter: DamageAndLaunch's
+        // CanBeHitBy, folded here, the Friendly Fire rule's (its team mate is hit without ForceKnockback).
+        if crate::combat::phases::can_be_hit_by(w, team, owner, vic) {
             if crate::combat::phases::no_hit_by_team(w, team, vic) || projectile_blocks(w, &dealer(w, me), vic) {
                 continue;
             }
