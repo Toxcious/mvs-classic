@@ -54,8 +54,15 @@ fn lut_settings(overlay: f32) -> Rows {
 }
 
 /// The tonemapper's $Globals (68 rows, FTonemapVS's and FTonemapPS's): `size` the output's, `bloom` the bloom
-/// level's size, `grain` GrainRandomFull, `vignette` VignetteIntensity.
-fn tonemap_globals(size: [u32; 2], bloom: [u32; 2], bloom_intensity: f32, grain: [f32; 2], vignette: f32) -> Rows {
+/// level's size, `grain` GrainRandomFull, `vignette` VignetteIntensity, `exposure` the scene colour's scale (1).
+fn tonemap_globals(
+    size: [u32; 2],
+    bloom: [u32; 2],
+    bloom_intensity: f32,
+    grain: [f32; 2],
+    vignette: f32,
+    exposure: f32,
+) -> Rows {
     let mut b = Rows::new(68);
     let [w, h] = size.map(|x| x as f32);
     let r = bilinear_range(bloom);
@@ -68,7 +75,7 @@ fn tonemap_globals(size: [u32; 2], bloom: [u32; 2], bloom_intensity: f32, grain:
     b.f(55, [1.0 / w, 1.0 / h, 0.0, 0.0]); // and its inverse
     b.f(58, [0.0, 0.0, 1.0, 1.0]); // the scene UV to bloom UV scale (.zw)
     b.f(59, [0.0; 4]); // and bias
-    b.f(60, [1.0, 1.0, 1.0, 0.0]); // ColorScale0
+    b.f(60, [exposure, exposure, exposure, 0.0]); // ColorScale0
     b.f(61, [bloom_intensity; 4]); // ColorScale1 (BloomIntensity)
     b.f(62, [vignette, 0.0, 0.0, 0.0]);
     b.f(63, [grain[0], grain[1], 0.0, 0.0]); // GrainRandomFull
@@ -178,7 +185,7 @@ impl Tonemap {
     }
 
     /// The tonemapper from `scene` (HDR) and `bloom` into `ldr` (sRGB, its luma in alpha for FXAA), with the view's
-    /// VignetteIntensity `vignette`.
+    /// VignetteIntensity `vignette` and the scene colour scaled by `exposure` (1: the build's).
     #[allow(clippy::too_many_arguments)]
     pub fn tonemap(
         &self,
@@ -191,11 +198,13 @@ impl Tonemap {
         bloom_intensity: f32,
         grain: [f32; 2],
         vignette: f32,
+        exposure: f32,
         ldr: &Texture,
     ) -> Result<()> {
         let size = [ldr.desc.size[0], ldr.desc.size[1]];
         let bloom_size = bloom.map_or(size, |b| [b.desc.size[0], b.desc.size[1]]);
-        let g = tonemap_globals(size, bloom_size, if bloom.is_some() { bloom_intensity } else { 0.0 }, grain, vignette);
+        let bloom_intensity = if bloom.is_some() { bloom_intensity } else { 0.0 };
+        let g = tonemap_globals(size, bloom_size, bloom_intensity, grain, vignette, exposure);
         write(gpu, &self.ps_globals, &g);
         write(gpu, &self.rect, &draw_rect(size, size));
         gpu.set_shaders(self.tone_vs.id, Some(self.tone_ps.id));

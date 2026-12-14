@@ -124,6 +124,8 @@ impl MatchLoop {
         if let Some(m) = &self.film {
             renderer.studio = m.studio.filter(|_| self.started && m.frame(self.world.flow.tick).is_some());
             self.fx.player.hide_level = renderer.studio.is_some();
+            let n = m.frame(self.world.flow.tick).filter(|_| self.started);
+            renderer.grade = n.map(|n| m.shot(n).grade);
         }
         // (the port's own, dev) a film's pictures in the stage: loaded at its first frame, placed each frame
         if let Some(m) = self.film.as_mut().filter(|m| !m.cards.is_empty()) {

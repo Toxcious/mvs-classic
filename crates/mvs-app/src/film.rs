@@ -20,6 +20,9 @@
 //!   fighter's place is its feet: `up` raises the pivot to its chest;
 //! - `shake` is the degrees the view wanders by and `shake_hz` how often (a hand-held 0.3 at 1.2; a hit's 1 at 14,
 //!   keyed down to 0 over a few frames);
+//! - `vignette` is how far the picture darkens to its corners (the game's 0.4; 0 not at all), `bloom` the glow of
+//!   bright things as a factor of the stage's, `exposure` the scene's brightness before the tone curve (2 a stop
+//!   brighter: a flash keyed up and down over a few frames) and `fade` the fade to black (0 none, 1 black);
 //! - `hud` shows or hides the HUD from that key on (a run with the UI loaded);
 //! - `ease` is how the move reaches this key: `linear`, `in`, `out`, `inout` (the default) or `smooth` (one curve
 //!   through this key and its neighbours, with no stop at the key).
@@ -107,6 +110,10 @@ struct KeyFile {
     smooth: Option<f64>,
     shake: Option<f64>,
     shake_hz: Option<f64>,
+    vignette: Option<f64>,
+    bloom: Option<f64>,
+    exposure: Option<f64>,
+    fade: Option<f64>,
     hud: Option<bool>,
     ease: Option<Ease>,
 }
@@ -174,8 +181,9 @@ impl CardFile {
 }
 
 /// The values a move takes between keys: the yaw, the pitch, the logarithms of the zoom and the lens, the distance
-/// (0: the game's), the roll, the pivot's right and up, the hold, the track, the smoothing, the shake and its rate.
-const MOVED: usize = 13;
+/// (0: the game's), the roll, the pivot's right and up, the hold, the track, the smoothing, the shake and its rate,
+/// then the grade: the vignette, the bloom, the exposure and the fade.
+const MOVED: usize = 17;
 const ZOOM: usize = 2;
 const LENS: usize = 3;
 const TRACK: usize = 9;
@@ -186,6 +194,8 @@ fn game_view() -> [f64; MOVED] {
     let mut v = [0.0; MOVED];
     v[TRACK] = 1.0;
     v[SHAKE_HZ] = 1.2;
+    let g = mvs_render::Grade::default();
+    v[13..].copy_from_slice(&[g.vignette, g.bloom, g.exposure, g.fade].map(f64::from));
     v
 }
 
@@ -219,6 +229,7 @@ pub struct Shot {
     pub smooth: f64,
     pub shake: f64,
     pub shake_hz: f64,
+    pub grade: mvs_render::Grade,
     pub hud: bool,
 }
 
@@ -239,6 +250,12 @@ fn shot_of(v: &[f64; MOVED], follow: Follow, hud: bool) -> Shot {
         smooth: v[10].max(0.0),
         shake: v[11].max(0.0),
         shake_hz: v[SHAKE_HZ].max(0.0),
+        grade: mvs_render::Grade {
+            vignette: v[13].max(0.0) as f32,
+            bloom: v[14].max(0.0) as f32,
+            exposure: v[15].max(0.0) as f32,
+            fade: v[16].clamp(0.0, 1.0) as f32,
+        },
         hud,
     }
 }
@@ -347,6 +364,10 @@ impl Film {
                 k.smooth.unwrap_or(l[10]),
                 k.shake.unwrap_or(l[11]),
                 k.shake_hz.unwrap_or(l[SHAKE_HZ]),
+                k.vignette.unwrap_or(l[13]),
+                k.bloom.unwrap_or(l[14]),
+                k.exposure.unwrap_or(l[15]),
+                k.fade.unwrap_or(l[16]),
             ];
             last = Key { at: k.at, v, follow, hud: k.hud.unwrap_or(last.hud), ease: k.ease.unwrap_or_default() };
             keys.push(last);
@@ -548,6 +569,7 @@ mod tests {
         assert!(!s.hud && !f.shot(39).hud);
         assert!((f.shot(39).zoom - 1.0).abs() < 1e-12);
         assert_eq!((s.lens, s.dist, s.roll), (1.0, None, 0.0));
+        assert_eq!(s.grade, mvs_render::Grade::default());
     }
 
     #[test]

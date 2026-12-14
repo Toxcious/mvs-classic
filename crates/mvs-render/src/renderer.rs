@@ -274,6 +274,8 @@ pub struct Renderer {
     /// leave empty is this colour (SceneColor's, linear, before the post chain). The fighters, their effects and the
     /// stage's lights stay.
     pub studio: Option<[f32; 3]>,
+    /// (the port's own, dev) A filmed frame's grade (None: the build's post settings).
+    pub grade: Option<crate::Grade>,
     /// The stage in the stage slot (`set_stage_prepared`): its key and data.
     pub(crate) stage_shown: Option<(String, Arc<mvs_data::stage::StageData>)>,
     /// The stage's radial lights before the lava's were added to them (the next frame takes them back off).
@@ -533,6 +535,7 @@ impl Renderer {
             weather: crate::weather::Weather::default(),
             weather_at: None,
             studio: None,
+            grade: None,
             stage_shown: None,
             lava_base: None,
             captures,
@@ -1582,7 +1585,11 @@ impl Renderer {
         }
         self.timer.mark(gpu, "looks");
         if passes.post {
-            let view = if menu { self.menu.post_view() } else { crate::post::PostView::STAGE };
+            let view = match &self.grade {
+                _ if menu => self.menu.post_view(),
+                Some(g) => crate::post::PostView::graded(g),
+                None => crate::post::PostView::STAGE,
+            };
             self.post.draw(&mut fr, out, &view, &mut self.timer)?;
             self.timer.mark(gpu, "post aa");
         }

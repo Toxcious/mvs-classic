@@ -31,6 +31,25 @@ use fog::{AtmospherePass, FogPass, HeightFog, fog_view};
 use outline::Blendable;
 use pass::{Quad, States, halton, target};
 
+/// (the port's own, dev) A filmed frame's grade: what a film keys of the post chain. The default is the build's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grade {
+    /// VignetteIntensity (the build's 0.4; 0 none).
+    pub vignette: f32,
+    /// The bloom's intensity as a factor of the stage's.
+    pub bloom: f32,
+    /// The scene colour's scale before the tone curve (2: a stop brighter).
+    pub exposure: f32,
+    /// The fade to black (0 none, 1 black).
+    pub fade: f32,
+}
+
+impl Default for Grade {
+    fn default() -> Self {
+        Grade { vignette: tonemap::VIGNETTE_INTENSITY, bloom: 1.0, exposure: 1.0, fade: 0.0 }
+    }
+}
+
 /// Whose settings a frame's post chain takes: the stage's (its fog, bloom and blendables), or a menu level's (the
 /// defaults: no fog actor, no PostProcessVolume) with its camera's fade and VignetteIntensity.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,15 +58,36 @@ pub(crate) struct PostView {
     /// The view's camera fade to black (0 none, 1 black).
     pub fade: f32,
     pub vignette: f32,
+    /// (the port's own, dev: a film's grade) The bloom's intensity and the scene colour's scale, as factors.
+    pub bloom: f32,
+    pub exposure: f32,
 }
 
 impl PostView {
     /// A match's frame.
-    pub const STAGE: PostView = PostView { stage: true, fade: 0.0, vignette: tonemap::VIGNETTE_INTENSITY };
+    pub const STAGE: PostView =
+        PostView { stage: true, fade: 0.0, vignette: tonemap::VIGNETTE_INTENSITY, bloom: 1.0, exposure: 1.0 };
+
+    /// A filmed match's frame under `grade`.
+    pub fn graded(grade: &crate::Grade) -> PostView {
+        PostView {
+            stage: true,
+            fade: grade.fade,
+            vignette: grade.vignette,
+            bloom: grade.bloom,
+            exposure: grade.exposure,
+        }
+    }
 
     /// A menu level's frame.
     pub fn menu(fade: f32, vignette: Option<f32>) -> PostView {
-        PostView { stage: false, fade, vignette: vignette.unwrap_or(tonemap::VIGNETTE_INTENSITY) }
+        PostView {
+            stage: false,
+            fade,
+            vignette: vignette.unwrap_or(tonemap::VIGNETTE_INTENSITY),
+            bloom: 1.0,
+            exposure: 1.0,
+        }
     }
 }
 
@@ -305,9 +345,10 @@ impl Post {
             &fr.scene.view,
             scene,
             Some(bloom),
-            settings.bloom_intensity,
+            settings.bloom_intensity * view.bloom * view.exposure,
             [halton(n, 2), halton(n, 3)],
             view.vignette,
+            view.exposure,
             &self.ldr,
         )?;
         timer.mark(gpu, "post tonemap");
