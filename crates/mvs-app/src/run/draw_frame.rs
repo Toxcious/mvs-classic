@@ -127,6 +127,14 @@ impl MatchLoop {
             self.fx.player.hide_level = renderer.studio.is_some();
             let n = m.frame(self.world.flow.tick).filter(|_| self.started);
             renderer.grade = n.map(|_| m.shot(m.at()).grade);
+            let lens = crate::film::Lens {
+                origin: camera.origin,
+                right: [0, 1, 2].map(|i| camera.translated_world_to_view[i][0]),
+                up: [0, 1, 2].map(|i| camera.translated_world_to_view[i][1]),
+                front: [0, 1, 2].map(|i| camera.translated_world_to_view[i][2]),
+                tan: [1.0 / camera.view_to_clip[0][0], 1.0 / camera.view_to_clip[1][1]],
+            };
+            renderer.rig = n.and(m.lights.as_ref()).map(|l| l.rig(&lens));
         }
         // (the port's own, dev) a film's pictures in the stage: loaded at its first frame, placed each frame
         if let Some(m) = self.film.as_mut().filter(|m| !m.cards.is_empty()) {

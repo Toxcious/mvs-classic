@@ -49,6 +49,12 @@
 //! so the picture's is near it, not it; `[0, 0.6, 0]` for a green screen, `[0, 0, 0]` for black). The match is the
 //! same one: its floor and platforms are there, unseen, and the stage's lights still light the fighters.
 //!
+//! `lights` relights the clip: `stage` and `sky` are factors of the stage's own lights and of its sky light (1
+//! without them; 0 turns them off), and `add` lists lamps of the film's own, each a light from far away with no
+//! shadow, placed from the camera so it keeps its side as the camera moves: `yaw` degrees to the camera's right (0
+//! the lamp at the lens, 90 from the right, 180 from behind the subject: a rim light) and `pitch` degrees up, its
+//! `color` (red, green, blue, 0 to 1; white without it) and its `power` (1 without it; a stage's sun is 3 to 10).
+//!
 //! `hide` lists the players not drawn (their numbers, 0 the first): a fighter alone in its shot, its opponent still
 //! there to be hit. A hidden fighter's effects are drawn.
 //!
@@ -153,6 +159,7 @@ struct FilmFile {
     #[serde(default)]
     cards: Vec<CardFile>,
     studio: Option<[f32; 3]>,
+    lights: Option<LightsFile>,
     #[serde(default)]
     hide: Vec<usize>,
     blur: Option<u32>,
@@ -161,6 +168,50 @@ struct FilmFile {
 
 fn one() -> f32 {
     1.0
+}
+
+/// A film's lights.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LightsFile {
+    #[serde(default = "one")]
+    stage: f32,
+    #[serde(default = "one")]
+    sky: f32,
+    #[serde(default)]
+    add: Vec<LampFile>,
+}
+
+/// A lamp of a film's own.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct LampFile {
+    #[serde(default)]
+    yaw: f64,
+    #[serde(default)]
+    pitch: f64,
+    color: Option<[f32; 3]>,
+    #[serde(default = "one")]
+    power: f32,
+}
+
+impl LightsFile {
+    /// The lights as the renderer takes them, the lamps placed from `lens`.
+    pub fn rig(&self, lens: &Lens) -> mvs_render::scene::Rig {
+        let lamps = self
+            .add
+            .iter()
+            .map(|l| {
+                let (y, p) = (l.yaw.to_radians(), l.pitch.to_radians());
+                let toward = [0, 1, 2].map(|i| {
+                    (-lens.front[i] * p.cos() * y.cos() + lens.right[i] * p.cos() * y.sin() + lens.up[i] * p.sin())
+                        as f32
+                });
+                (toward, l.color.unwrap_or([1.0; 3]).map(|c| c * l.power))
+            })
+            .collect();
+        mvs_render::scene::Rig { stage: self.stage, sky: self.sky, lamps }
+    }
 }
 
 /// A picture standing in the stage.
@@ -423,6 +474,8 @@ pub struct Film {
     trailed: Option<([f64; 3], f64)>,
     /// The studio's backdrop (linear red, green, blue), where the film is shot without the stage.
     pub studio: Option<[f32; 3]>,
+    /// Its lights, where it does not take the stage's as they are.
+    pub lights: Option<LightsFile>,
     /// The players not drawn, by their place among the match's players.
     pub hide: Vec<usize>,
     /// The size of the picture drawn, pixels (the run's, given before `camera`).
@@ -560,6 +613,7 @@ impl Film {
             feet: (Vec::new(), Vec::new(), i32::MIN),
             trailed: None,
             studio: file.studio,
+            lights: file.lights,
             hide: file.hide,
             picture: [0; 2],
             cards: file.cards,

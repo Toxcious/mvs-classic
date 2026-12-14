@@ -83,6 +83,11 @@ this is what each is for.
   fighter alone, its move still landing on someone.
   A card laid flat (`tilt` 90) is the studio's floor, and a small dark one that follows a fighter (`follow`, held at
   the floor's height by `level`) is its shadow; `film-match` prints where each fighter stands at the start.
+- **Lights.** `lights` relights a clip: `stage` and `sky` dim the stage's own lights and its sky light (0 is off),
+  and `add` lists lamps of the film's own, each placed from the camera (`yaw` to its right, `pitch` up, 180 behind
+  the subject) with a `color` and a `power`. A stage's light is often flat on a fighter shot close: a soft sky, one
+  lamp from high in front and a blue one from below is `{"stage": 0, "sky": 0.8, "add": [{"yaw": -20, "pitch": 55,
+  "power": 5}, {"yaw": 100, "pitch": -20, "color": [0.3, 0.55, 1], "power": 5}]}`. A lamp casts no shadow.
 
 ## Looking before shooting
 

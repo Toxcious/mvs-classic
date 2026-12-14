@@ -72,6 +72,50 @@ pub struct ReflectionCapture {
     pub cube: Arc<Texture>,
 }
 
+/// (the port's own, dev) A filmed clip's lights: the stage's own dimmed and lamps of the film's added.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rig {
+    /// The factors of the stage's lights and of its sky light (1: as the stage has them, 0: off).
+    pub stage: f32,
+    pub sky: f32,
+    /// Each lamp: the unit direction toward it (world) and its linear colour times its power. A lamp is a
+    /// directional light on every lighting channel, with no shadow.
+    pub lamps: Vec<([f32; 3], [f32; 3])>,
+}
+
+impl LightSet {
+    /// These lights as `rig` has them.
+    pub fn rigged(&self, rig: &Rig) -> LightSet {
+        let mut set = self.clone();
+        for l in set.directional.iter_mut().chain(&mut set.radial) {
+            l.color = l.color.map(|c| c * rig.stage);
+        }
+        if let Some(sky) = &mut set.sky {
+            sky.color = sky.color.map(|c| c * rig.sky);
+        }
+        set.directional.extend(rig.lamps.iter().enumerate().map(|(n, &(toward, color))| Light {
+            name: format!("film lamp {n}"),
+            kind: LightKind::Directional,
+            position: [0.0; 3],
+            direction: toward.map(|x| -x),
+            tangent: toward,
+            color,
+            inv_radius: 0.0,
+            falloff_exponent: 0.0,
+            spot_angles: [0.0; 2],
+            source_radius: 0.0,
+            soft_source_radius: 0.0,
+            source_length: 0.0,
+            specular_scale: 1.0,
+            channels: 0b111,
+            shadow_channel: -1,
+            cast_shadows: false,
+            translucent: true,
+        }));
+        set
+    }
+}
+
 /// What the stage gives the lighting pass.
 #[derive(Clone, Debug, Default)]
 pub struct LightSet {

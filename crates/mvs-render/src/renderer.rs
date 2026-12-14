@@ -274,6 +274,9 @@ pub struct Renderer {
     /// leave empty is this colour (SceneColor's, linear, before the post chain). The fighters, their effects and the
     /// stage's lights stay.
     pub studio: Option<[f32; 3]>,
+    /// (the port's own, dev) A filmed clip's lights (None: the stage's), and the stage's as it has them this frame.
+    pub rig: Option<crate::scene::Rig>,
+    rigged: LightSet,
     /// (the port's own, dev) A filmed frame's grade (None: the build's post settings).
     pub grade: Option<crate::Grade>,
     /// The stage in the stage slot (`set_stage_prepared`): its key and data.
@@ -535,6 +538,8 @@ impl Renderer {
             weather: crate::weather::Weather::default(),
             weather_at: None,
             studio: None,
+            rig: None,
+            rigged: LightSet::default(),
             grade: None,
             stage_shown: None,
             lava_base: None,
@@ -1398,7 +1403,15 @@ impl Renderer {
             self.lava_base = Some(self.lights.radial.len());
             self.lights.radial.extend(crate::lava::Lava::lights(at));
         }
-        let lights = if menu { &self.menu.lights } else { &self.lights };
+        let rig = self.rig.as_ref().filter(|_| !menu);
+        if let Some(r) = rig {
+            self.rigged = self.lights.rigged(r);
+        }
+        let lights = match rig {
+            _ if menu => &self.menu.lights,
+            Some(_) => &self.rigged,
+            None => &self.lights,
+        };
         let mut fr = Frame {
             gpu,
             assets: &self.assets,
