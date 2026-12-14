@@ -1,9 +1,9 @@
-//! (the port's own big matches) The pre-match's row of cards. The build's scene has four fighter points; past four
-//! players (`setup::is_big`) the screen shows no line-up and lays the players out as a flat row of cards in player
-//! order instead, over a dimmed scene: each card the fighter's portrait (the character select's tile,
-//! UI_PM_CharacterItem), the player's name on its team's colour and its perk card (UI_Perks_Loadout, the scene's
-//! cards' class), whose perks show from its lock or the reveal on. The row makes room for the perk page while it is
-//! up.
+//! (the port's own big matches) The pre-match's cards. The build's scene has four fighter points; past four players
+//! (`setup::is_big`) the screen shows no line-up and lays the players out as cards over a dimmed scene, grouped as
+//! `card_plan` places them: each card the player's name on its team's colour over the fighter's portrait (the
+//! character select's tile, UI_PM_CharacterItem) and its perk card beside it (UI_Perks_Loadout, the scene's cards'
+//! class), whose perks show from its lock or the reveal on; each team's cards under a band of its colour; between
+//! two teams the mode label's VS. The cards make room for the perk page while it is up.
 
 use serde_json::{Value, json};
 
@@ -20,27 +20,21 @@ use crate::menu::widgets::lobby_chat::plain;
 use crate::menu::widgets::perks::PerksLoadout;
 use crate::slate::{HAlign, Margin, VAlign, Vis, WidgetId};
 
+use super::card_plan::{self, Grouping, Rect};
 use super::child_widgets::PMCharacterItem;
 
-/// The row's box in the screen's 2560 x 1440 canvas: its sides, its top under the state header and the map's name.
-const CANVAS_W: f64 = 2560.0;
+/// The screen's canvas, and the cards' room in it: its sides, its top under the state header and the map's name,
+/// its bottom over the input labels.
+const CANVAS: [f64; 2] = [2560.0, 1440.0];
 const SIDE: f64 = 80.0;
 const TOP: f64 = 250.0;
-/// The row's left side while the perk page (UI_Perks_Equipper_P0, 620 pixels of 1920) is up.
+const BOTTOM: f64 = 1290.0;
+/// The room's left side while the perk page (UI_Perks_Equipper_P0, 620 pixels of 1920) is up.
 const LEFT_BESIDE_PAGE: f64 = 860.0;
-/// The space between two cards, and between two teams' cards in a match of more than two teams.
-const GAP: f64 = 24.0;
-const TEAM_GAP: f64 = 72.0;
-/// The portrait's height at most, and its height for its width (the character select's tiles).
-const PORTRAIT_H: f64 = 360.0;
-const PORTRAIT_ASPECT: f64 = 1.29;
-/// The name's bar and its text, and the perk card's box (the card scaled to fit it).
-const NAME_H: f64 = 52.0;
+/// The name's text at full size, and the space at its ends.
 const NAME_TEXT: f64 = 30.0;
-const LOADOUT_H: f64 = 440.0;
-/// The perk card's box for its width, so narrow cards' perks keep apart.
-const LOADOUT_ASPECT: f64 = 1.2;
-/// The scene behind the row: black at this opacity.
+const NAME_PAD: f64 = 14.0;
+/// The scene behind the cards: black at this opacity.
 const DIM: f64 = 0.7;
 
 /// A player's card.
@@ -48,22 +42,28 @@ const DIM: f64 = 0.7;
 struct Card {
     /// The player's index in the screen's selections.
     sel: usize,
-    /// The card's box, as wide as the row's share.
+    /// The card's box on the canvas.
     cell: WidgetId,
+    name: WidgetId,
+    label: WidgetId,
     tile: WidgetId,
     /// The perk card's box.
     perks: WidgetId,
     loadout: WidgetId,
-    /// The space after the card.
-    gap: f64,
 }
 
-/// The row over the screen's canvas.
+/// The cards over the screen's canvas.
 #[derive(Debug)]
 pub struct CardRow {
     root: WidgetId,
-    row: WidgetId,
     cards: Vec<Card>,
+    /// A band per team block (none in free for all).
+    bands: Vec<WidgetId>,
+    grouping: Grouping,
+    /// Each team's card count, in the cards' order.
+    teams: Vec<usize>,
+    /// The mode label, whose VS stands between two teams.
+    vs: Option<WidgetId>,
     left: f64,
 }
 
@@ -73,14 +73,21 @@ pub struct CardPlayer<'a> {
     pub name: &'a str,
     pub character: Option<&'a RosterEntry>,
     pub color: Rgba,
-    /// (more teams) The next card is another team's: the wider gap after this one.
+    /// The next card is another team's.
     pub team_end: bool,
 }
 
 impl CardRow {
-    /// The row under every other widget of the canvas that holds the scene's cards (`under`: one of them), a card
-    /// per player, hidden until `show`.
-    pub fn new(cx: &mut Cx<'_>, under: WidgetId, players: &[CardPlayer<'_>]) -> CardRow {
+    /// The cards under every other widget of the canvas that holds the scene's cards (`under`: one of them), a card
+    /// per player in `players`' order (a team's together), hidden until `show`. `vs`: the mode label, placed between
+    /// the two sides of a Versus match.
+    pub fn new(
+        cx: &mut Cx<'_>,
+        under: WidgetId,
+        grouping: Grouping,
+        players: &[CardPlayer<'_>],
+        vs: Option<WidgetId>,
+    ) -> CardRow {
         let canvas = cx.view.tree().widget(under).parent.expect("the scene's cards sit in the screen's canvas");
         let root = plain(cx, "Overlay", "BigMatchCards", json!({}), json!({}), "CanvasPanelSlot");
         {
@@ -103,43 +110,43 @@ impl CardRow {
             w.v_align = VAlign::Fill;
         }
         cx.view.tree_mut().add(root, dim);
-        let row = plain(cx, "HorizontalBox", "BigMatchCardRow", json!({}), json!({}), "OverlaySlot");
+        let board = plain(cx, "CanvasPanel", "BigMatchCardBoard", json!({}), json!({}), "OverlaySlot");
         {
-            let w = wd(cx, row);
-            w.pad = Margin { l: SIDE, t: TOP, r: SIDE, b: 0.0 };
-            w.v_align = VAlign::Top;
+            let w = wd(cx, board);
             w.h_align = HAlign::Fill;
+            w.v_align = VAlign::Fill;
         }
-        cx.view.tree_mut().add(root, row);
+        cx.view.tree_mut().add(root, board);
         MenuView::add_child(cx, canvas, root, Some(0));
+        // the teams: their card counts, a band each in the first card's colour
+        let mut teams = vec![0];
+        let mut colors = vec![players.first().map_or([0.0; 4], |p| p.color)];
+        for (i, p) in players.iter().enumerate() {
+            *teams.last_mut().expect("a team") += 1;
+            if p.team_end && grouping != Grouping::FreeForAll && i + 1 < players.len() {
+                teams.push(0);
+                colors.push(players[i + 1].color);
+            }
+        }
+        let bands =
+            if grouping == Grouping::Teams { colors.iter().map(|&c| band(cx, board, c)).collect() } else { Vec::new() };
         let font = name_font(cx);
         let like = Like::of(cx, under);
-        let mut cards = Vec::new();
-        for (i, p) in players.iter().enumerate() {
-            let gap = if i + 1 == players.len() {
-                0.0
-            } else if p.team_end {
-                TEAM_GAP
-            } else {
-                GAP
-            };
-            cards.push(card(cx, row, p, &font, &like, gap));
-        }
-        let mut r = CardRow { root, row, cards, left: SIDE };
-        r.fit(cx);
+        let cards = players.iter().map(|p| card(cx, board, p, &font, &like)).collect();
+        let mut r = CardRow { root, cards, bands, grouping, teams, vs, left: SIDE };
+        r.place(cx);
         r
     }
 
-    /// The row shown or hidden.
+    /// The cards shown or hidden.
     pub fn show(&self, cx: &mut Cx<'_>, shown: bool) {
         wd(cx, self.root).vis = if shown { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
     }
 
-    /// The row beside the perk page while it is up, over the whole width when it is not.
+    /// The cards beside the perk page while it is up, over the whole width when it is not.
     pub fn beside_page(&mut self, cx: &mut Cx<'_>, page: bool) {
         self.left = if page { LEFT_BESIDE_PAGE } else { SIDE };
-        wd(cx, self.row).pad.l = self.left;
-        self.fit(cx);
+        self.place(cx);
     }
 
     /// The perk card of the player at `sel`.
@@ -152,54 +159,82 @@ impl CardRow {
         self.cards.iter().map(|c| (c.sel, c.loadout)).collect()
     }
 
-    /// The cards and their portraits sized to the row's share of the canvas' width.
-    fn fit(&mut self, cx: &mut Cx<'_>) {
-        let n = self.cards.len().max(1) as f64;
-        let gaps: f64 = self.cards.iter().map(|c| c.gap).sum();
-        let width = ((CANVAS_W - self.left - SIDE - gaps) / n).max(1.0);
-        let height = (width * PORTRAIT_ASPECT).min(PORTRAIT_H);
-        for c in &self.cards {
-            wd(cx, c.cell).w_override = width;
-            wd(cx, c.perks).h_override = (width * LOADOUT_ASPECT).min(LOADOUT_H);
-            cx.visit::<PMCharacterItem, _>(c.tile, |t, cx| t.set_size(cx, width, height));
+    /// The room's plan.
+    fn plan(&self) -> card_plan::Plan {
+        let area: Rect = [self.left, TOP, CANVAS[0] - SIDE - self.left, BOTTOM - TOP];
+        card_plan::plan(self.grouping, &self.teams, area)
+    }
+
+    /// Every card, band and the VS at the plan's places and scale.
+    fn place(&mut self, cx: &mut Cx<'_>) {
+        let p = self.plan();
+        let s = p.scale;
+        for (c, r) in self.cards.iter().zip(&p.cards) {
+            at(cx, c.cell, *r);
+            wd(cx, c.name).h_override = card_plan::NAME_H * s;
+            wd(cx, c.label).font_size = NAME_TEXT * s;
+            wd(cx, c.perks).w_override = card_plan::PERKS_W * s;
+            wd(cx, c.perks).h_override = card_plan::PORTRAIT_H * s;
+            let body = cx.view.tree().widget(c.perks).parent.expect("the perk box sits in the card's body");
+            wd(cx, body).pad = Margin { l: 0.0, t: card_plan::NAME_GAP * s, r: 0.0, b: 0.0 };
+            wd(cx, c.perks).pad = Margin { l: card_plan::PERKS_GAP * s, t: 0.0, r: 0.0, b: 0.0 };
+            let (w, h) = (card_plan::PORTRAIT_W * s, card_plan::PORTRAIT_H * s);
+            cx.visit::<PMCharacterItem, _>(c.tile, |t, cx| t.set_size(cx, w, h));
+        }
+        for (b, r) in self.bands.iter().zip(&p.bands) {
+            at(cx, *b, *r);
+        }
+        // the VS between the sides: the label's slot is at the canvas' centre (anchors and alignment 0.5)
+        if let (Some(ml), Some([x, y])) = (self.vs, p.vs) {
+            let o = &mut wd(cx, ml).offsets;
+            o.l = x - CANVAS[0] / 2.0;
+            o.t = y - CANVAS[1] / 2.0;
         }
     }
 }
 
-/// A player's card in the row: its column, the portrait, the name, the perk card.
-fn card(cx: &mut Cx<'_>, row: WidgetId, p: &CardPlayer<'_>, font: &Value, like: &Like, gap: f64) -> Card {
-    let cell =
-        plain(cx, "SizeBox", "BigMatchCard", json!({}), json!({ "Padding": { "Right": gap } }), "HorizontalBoxSlot");
+/// A widget of the board at `r`.
+fn at(cx: &mut Cx<'_>, w: WidgetId, r: Rect) {
+    let x = wd(cx, w);
+    x.anchors = [0.0; 4];
+    x.align = [0.0; 2];
+    x.offsets = Margin { l: r[0], t: r[1], r: r[2], b: r[3] };
+}
+
+/// A team's band over its cards.
+fn band(cx: &mut Cx<'_>, board: WidgetId, color: Rgba) -> WidgetId {
+    let b = plain(
+        cx,
+        "Border",
+        "BigMatchTeamBand",
+        json!({ "Background": {}, "BrushColor": linear(color) }),
+        json!({}),
+        "CanvasPanelSlot",
+    );
+    MenuView::add_child(cx, board, b, None);
+    b
+}
+
+/// A player's card on the board: the name over the portrait and the perk card.
+fn card(cx: &mut Cx<'_>, board: WidgetId, p: &CardPlayer<'_>, font: &Value, like: &Like) -> Card {
+    let cell = plain(cx, "SizeBox", "BigMatchCard", json!({}), json!({}), "CanvasPanelSlot");
     let col = plain(cx, "VerticalBox", "BigMatchCardColumn", json!({}), json!({}), "SizeBoxSlot");
     cx.view.tree_mut().add(cell, col);
-    MenuView::add_child(cx, row, cell, None);
-    // the portrait
-    let tile = MenuView::create(cx, "UI_PM_CharacterItem");
-    wd(cx, tile).h_align = HAlign::Center;
-    MenuView::add_child(cx, col, tile, None);
-    let data = p.character.cloned().map(TileData::Roster);
-    cx.visit::<PMCharacterItem, _>(tile, |t, cx| t.set_data(cx, data));
+    MenuView::add_child(cx, board, cell, None);
     // the name on the team's colour
-    let size = plain(
-        cx,
-        "SizeBox",
-        "BigMatchCardNameSize",
-        json!({ "HeightOverride": NAME_H, "bOverride_HeightOverride": true }),
-        json!({}),
-        "VerticalBoxSlot",
-    );
+    let name = plain(cx, "SizeBox", "BigMatchCardNameSize", json!({}), json!({}), "VerticalBoxSlot");
     let bar = plain(
         cx,
         "Border",
         "BigMatchCardName",
-        json!({ "Background": {}, "BrushColor": linear(p.color), "Padding": { "Left": 12, "Right": 12 } }),
+        json!({ "Background": {}, "BrushColor": linear(p.color), "Padding": { "Left": NAME_PAD, "Right": NAME_PAD } }),
         json!({}),
         "SizeBoxSlot",
     );
     wd(cx, bar).v_align = VAlign::Fill;
     let mut f = font.clone();
     f["Size"] = json!(NAME_TEXT);
-    let text = plain(
+    let label = plain(
         cx,
         "TextBlock",
         "BigMatchCardNameLabel",
@@ -220,19 +255,25 @@ fn card(cx: &mut Cx<'_>, row: WidgetId, p: &CardPlayer<'_>, font: &Value, like: 
         json!({ "VerticalAlignment": "VAlign_Center", "HorizontalAlignment": "HAlign_Center" }),
         "BorderSlot",
     );
-    cx.view.tree_mut().add(fit, text);
+    cx.view.tree_mut().add(fit, label);
     cx.view.tree_mut().add(bar, fit);
-    cx.view.tree_mut().add(size, bar);
-    MenuView::add_child(cx, col, size, None);
+    cx.view.tree_mut().add(name, bar);
+    MenuView::add_child(cx, col, name, None);
+    // the portrait and the perk card side by side
+    let body = plain(cx, "HorizontalBox", "BigMatchCardBody", json!({}), json!({}), "VerticalBoxSlot");
+    MenuView::add_child(cx, col, body, None);
+    let tile = MenuView::create(cx, "UI_PM_CharacterItem");
+    {
+        let w = wd(cx, tile);
+        w.v_align = VAlign::Top;
+        w.h_align = HAlign::Left;
+    }
+    MenuView::add_child(cx, body, tile, None);
+    let data = p.character.cloned().map(TileData::Roster);
+    cx.visit::<PMCharacterItem, _>(tile, |t, cx| t.set_data(cx, data));
     // the perk card, scaled into its box
-    let boxed = plain(
-        cx,
-        "SizeBox",
-        "BigMatchCardPerksSize",
-        json!({ "HeightOverride": LOADOUT_H, "bOverride_HeightOverride": true }),
-        json!({ "Padding": { "Top": 12 } }),
-        "VerticalBoxSlot",
-    );
+    let perks = plain(cx, "SizeBox", "BigMatchCardPerksSize", json!({}), json!({}), "HorizontalBoxSlot");
+    wd(cx, perks).v_align = VAlign::Top;
     let scale = plain(
         cx,
         "ScaleBox",
@@ -241,12 +282,12 @@ fn card(cx: &mut Cx<'_>, row: WidgetId, p: &CardPlayer<'_>, font: &Value, like: 
         json!({ "HorizontalAlignment": "HAlign_Center", "VerticalAlignment": "VAlign_Top" }),
         "SizeBoxSlot",
     );
-    cx.view.tree_mut().add(boxed, scale);
-    MenuView::add_child(cx, col, boxed, None);
+    cx.view.tree_mut().add(perks, scale);
+    MenuView::add_child(cx, body, perks, None);
     let loadout = MenuView::create(cx, "UI_Perks_Loadout");
     like.apply(cx, loadout);
     MenuView::add_child(cx, scale, loadout, None);
-    Card { sel: p.sel, cell, tile, perks: boxed, loadout, gap }
+    Card { sel: p.sel, cell, name, label, tile, perks, loadout }
 }
 
 /// A scene card's settings, which a row's card takes: the instance's properties (read at its Construct) and what

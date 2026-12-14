@@ -109,8 +109,10 @@ impl BotSeats {
             let row = MenuView::create(cx, "WBP_CustomGamePlayer");
             self.column(cx, &prefs, i, row, false);
             let facts = Facts { am_leader: true, ..Facts::default() };
+            // (a quarter of the row: the narrow row's difficulty drop, whose label reads at this width)
             cx.visit::<CustomGamePlayer, _>(row, |c, cx| {
                 c.update_data(cx, p, "", true, false, facts);
+                c.set_narrow(cx, true);
                 c.update_context(cx, ctx);
             });
             let me = cx.w;

@@ -253,8 +253,8 @@ pub const SPECTATE_CLASS: &str = "UI_SpectatorPreMatch";
 const G_EYE: u32 = 17;
 /// The chat input's events (lobby_chat::H_*) arrive under these ids.
 const G_CHAT: u32 = 0x200;
-/// (the port's own) From this many team columns on, the rows are narrow (`CustomGameTeam::set_narrow`).
-const NARROW_TEAMS: usize = 4;
+/// (the port's own) The space over the row of the third and fourth teams' columns.
+const MORE_TEAMS_GAP: f64 = 40.0;
 /// A team's events: `G_TEAM + team * 16 + kind`.
 const G_TEAM: u32 = 0x100;
 const K_KICK: u32 = 0;
@@ -351,8 +351,11 @@ pub struct CustomGame {
     start_wait: Option<f64>,
     /// (the port's own) The maps and weather picks this page last sent (`sync_weathers` sends a list once).
     weathers_sent: Vec<(String, mvs_protocol::weather::Weather)>,
-    /// (the port's own) The third and fourth teams' columns (`add_team_columns`).
+    /// (the port's own) The third and fourth teams' columns (`add_team_columns`), the row under the first two
+    /// that holds them, and the space that keeps a third team's column at half the row.
     more_teams: Vec<WidgetId>,
+    more_row: Option<WidgetId>,
+    more_rest: Option<WidgetId>,
     /// (the port's own) Winner Stays On's SIT OUT button, and the menu time its stop ends (the lobby's `stop` as
     /// it came, None: no stop) with the stop's words last shown.
     sit_button: Option<WidgetId>,
@@ -406,6 +409,8 @@ impl CustomGame {
             start_wait: None,
             weathers_sent: Vec::new(),
             more_teams: Vec::new(),
+            more_row: None,
+            more_rest: None,
             sit_button: None,
             stop_ends: None,
             stop_shown: None,
@@ -1111,18 +1116,34 @@ impl CustomGame {
     }
 
     /// (the port's own) The third and fourth teams' columns, made like the second's (its instance's props, its
-    /// slot, the spacer before it as its left padding) with TeamIndex 2 and 3, after it in the row; collapsed until
-    /// the lobby has that many teams.
+    /// slot) with TeamIndex 2 and 3, in a row of their own under the first two (the first two's row's slot, the
+    /// first column's padding and the spacer between the two as the fourth's): every column keeps the width of
+    /// the build's two and its rows their size; the scroll box the rows are in scrolls when they pass its height.
+    /// Collapsed until the lobby has that many teams.
     /// Deviation: the build's lobby has two team columns; the port's Versus takes up to four teams.
     fn add_team_columns(&mut self, cx: &mut Cx<'_>) {
-        let second = Self::team(cx, 1);
+        let (first, second) = (Self::team(cx, 0), Self::team(cx, 1));
         let Some(row) = cx.view.tree().widget(second).parent else { return };
+        let Some(scroll) = cx.view.tree().widget(row).parent else { return };
         let props = cx.view.tree().props(second).clone();
         let gap = cx.view.tree().find_opt(row, "Spacer_103").map_or(0.0, |s| cx.view.tree().widget(s).brush_w);
         let (fill, pad, h, v) = {
             let x = cx.view.tree().widget(second);
             (x.fill, x.pad, x.h_align, x.v_align)
         };
+        let first_pad = cx.view.tree().widget(first).pad;
+        let more = lobby_chat::plain(cx, "HorizontalBox", "MoreTeamsRow", json!({}), json!({}), "ScrollBoxSlot");
+        {
+            let (rpad, rh, rv) = {
+                let r = cx.view.tree().widget(row);
+                (r.pad, r.h_align, r.v_align)
+            };
+            let x = wd(cx, more);
+            x.pad = Margin { t: rpad.t + MORE_TEAMS_GAP, ..rpad };
+            (x.h_align, x.v_align) = (rh, rv);
+            x.vis = Vis::Collapsed;
+        }
+        MenuView::add_child(cx, scroll, more, None);
         let me = cx.w;
         for t in 2..mvs_protocol::lobby_rules::MAX_TEAMS {
             let w = MenuView::create(cx, "WBP_CustomGameTeam");
@@ -1136,10 +1157,10 @@ impl CustomGame {
                 let x = wd(cx, w);
                 x.name = format!("WBP_CustomGameTeam_{t}");
                 (x.fill, x.h_align, x.v_align) = (fill, h, v);
-                x.pad = Margin { l: pad.l + gap, ..pad };
+                x.pad = if t == 2 { first_pad } else { Margin { l: pad.l + gap, ..pad } };
                 x.vis = Vis::Collapsed;
             }
-            MenuView::add_child(cx, row, w, None);
+            MenuView::add_child(cx, more, w, None);
             let e = Self::event_index(t);
             cx.visit::<CustomGameTeam, _>(w, |c, _| {
                 c.on_kick_player_clicked.add(Handler { owner: me, id: team_h(e, K_KICK) });
@@ -1155,6 +1176,16 @@ impl CustomGame {
             }
             self.more_teams.push(w);
         }
+        // (three teams: the fourth's place kept empty)
+        let rest = lobby_chat::plain(cx, "Spacer", "MoreTeamsRest", json!({}), json!({}), "HorizontalBoxSlot");
+        {
+            let x = wd(cx, rest);
+            x.fill = fill;
+            x.pad = Margin { l: pad.l + gap, ..pad };
+            x.vis = Vis::Collapsed;
+        }
+        MenuView::add_child(cx, more, rest, None);
+        (self.more_row, self.more_rest) = (Some(more), Some(rest));
     }
 
     /// (the port's own) Winner Stays On's button in the top row: SIT OUT while the member is in the rotation, JOIN
@@ -1625,14 +1656,17 @@ impl CustomGame {
         };
         let tf = Self::team(cx, 2);
         wd(cx, tf).vis = if ffa { Vis::Visible } else { Vis::Collapsed };
-        // (a column a team: the port's own third and fourth teams' after the build's two; at four, narrow rows)
-        let narrow = !ffa && teams.len() >= NARROW_TEAMS;
+        // (a column a team: the port's own third and fourth teams' in the row under the build's two)
+        let more = !ffa && teams.len() > 2;
+        if let (Some(row), Some(rest)) = (self.more_row, self.more_rest) {
+            wd(cx, row).vis = if more { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
+            wd(cx, rest).vis = if more && teams.len() == 3 { Vis::Visible } else { Vis::Collapsed };
+        }
         for t in 0..2 + self.more_teams.len() {
             let c = self.column(cx, t);
             let shown = !ffa && t < teams.len();
             wd(cx, c).vis = if shown { Vis::Visible } else { Vis::Collapsed };
             if shown {
-                cx.visit::<CustomGameTeam, _>(c, |c, cx| c.set_narrow(cx, narrow));
                 let (team, i) = (&teams[t], i32::try_from(t).expect("a team"));
                 cx.visit::<CustomGameTeam, _>(c, |c, cx| c.populate(cx, leader, &leader_id, team, i, slots, &facts));
             }

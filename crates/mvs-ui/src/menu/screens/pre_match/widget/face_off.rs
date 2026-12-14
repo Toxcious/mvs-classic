@@ -170,11 +170,12 @@ impl PreMatch {
         cx.view.delay(0.0, Handler { owner: me, id: D_TO_PERKS });
     }
 
-    /// (the port's own big matches) The face-off past four players: the row of cards (`card_row`), every player's
-    /// portrait, name and card, in place of the level's line-up. Deviation: the build's screen has four places and
-    /// sends the level PlayersFound, whose sequence shows the four fighters and their banners; here the local
-    /// fighter the character select put up leaves the scene (no fighter or banner under the row), and the screen
-    /// goes on as the sequence's ShowVS would: the mode label, then the perks after its Delay(2.0) PM@87518.
+    /// (the port's own big matches) The face-off past four players: the cards (`card_row`), every player's
+    /// portrait, name and card grouped by team, in place of the level's line-up; two teams' VS between them.
+    /// Deviation: the build's screen has four places and sends the level PlayersFound, whose sequence shows the
+    /// four fighters and their banners; here the local fighter the character select put up leaves the scene (no
+    /// fighter or banner under the cards), and the screen goes on as the sequence's ShowVS would: the mode label,
+    /// then the perks after its Delay(2.0) PM@87518.
     pub(super) fn big_face_off(&mut self, cx: &mut Cx<'_>) {
         let by_place = self.setup.team_style == 2 || many_teams(&self.setup);
         let mine = self.team_of(self.me());
@@ -200,8 +201,17 @@ impl PreMatch {
                 team_end: order[i].1,
             })
             .collect();
+        let grouping = if self.setup.team_style == 2 {
+            Grouping::FreeForAll
+        } else if many_teams(&self.setup) {
+            Grouping::Teams
+        } else {
+            Grouping::Versus
+        };
         let under = find(cx, LOADOUTS[1]);
-        let row = CardRow::new(cx, under, &players);
+        let ml = Self::mode_label_w(cx);
+        let vs = (grouping == Grouping::Versus).then_some(ml);
+        let row = CardRow::new(cx, under, grouping, &players, vs);
         row.show(cx, true);
         for (a, lo) in row.loadouts() {
             self.fill_loadout(cx, lo, a, false);
@@ -216,11 +226,15 @@ impl PreMatch {
         let p0 = Self::player_info_w(cx, 0);
         wd(cx, p0).vis = Vis::Collapsed;
         self.diamond_once = true;
-        // the mode label's line, not its VS / FFA over the row; the local fighter goes with the line-up
-        let ml = Self::mode_label_w(cx);
+        // the mode label: two teams' VS between the sides (`CardRow` places it), not free for all's or more teams'
+        // over the cards; the local fighter goes with the line-up
         cx.visit::<PMModeLabel, _>(ml, |m, cx| {
             m.enter(cx);
-            set_vis_all(cx, &["UI_DetailedText_VS_PM", "FFAText"], Vis::Collapsed);
+            if grouping == Grouping::Versus {
+                set_vis(cx, "FFAText", Vis::Collapsed);
+            } else {
+                set_vis_all(cx, &["UI_DetailedText_VS_PM", "FFAText"], Vis::Collapsed);
+            }
         });
         cx.scene(SceneCmd::Preview { slot: 0, spec: None });
         self.transition_complete(cx, "FaceOff");
@@ -406,15 +420,18 @@ impl PreMatch {
     }
 }
 
-/// (the port's own big matches) The row's cards: the selections of every player but a spectator, in player order; in
-/// a match of more than two teams (`many_teams`) each team's together in team order, with whether the next card is
-/// another team's (the row's wider gap).
+/// (the port's own big matches) The cards: the selections of every player but a spectator; in free for all in player
+/// order, else each team's together, the local player's team first (the build's 2v2 puts it on the left), then
+/// the others in team order, with whether the next card is another team's.
 pub(super) fn card_order(setup: &PreMatchSetup, sels: &[Sel]) -> Vec<(usize, bool)> {
     let team = |a: usize| setup.players[sels[a].player].team;
-    let many = many_teams(setup);
+    let teams = setup.team_style != 2;
+    let mine = setup.players.get(setup.me).map(|p| p.team);
     let mut shown: Vec<usize> = (0..sels.len()).filter(|&a| team(a) != SPECTATOR_TEAM).collect();
-    if many {
-        shown.sort_by_key(|&a| (team(a), a));
+    if teams {
+        shown.sort_by_key(|&a| (Some(team(a)) != mine, team(a), a));
     }
-    (0..shown.len()).map(|i| (shown[i], many && shown.get(i + 1).is_some_and(|&b| team(b) != team(shown[i])))).collect()
+    (0..shown.len())
+        .map(|i| (shown[i], teams && shown.get(i + 1).is_some_and(|&b| team(b) != team(shown[i]))))
+        .collect()
 }

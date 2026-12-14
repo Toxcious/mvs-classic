@@ -26,8 +26,9 @@ pub(super) const P_SKIN_CANCELED: u32 = 18;
 pub(super) const R_SHOW_CHARACTER: u32 = 1;
 pub(super) const R_SHOW_SKIN: u32 = 2;
 
-/// (the port's own) A narrow row's paddings of its bot difficulty drop's label box (the tree's 30 and 20), its
-/// arrow (20) and the name and drop's column (20 and 30): the room goes to the label.
+/// (the port's own) A narrow row's (a Local Play bot seat, four across) paddings of its bot difficulty drop's
+/// label box (the tree's 30 and 20), its arrow (20) and the name and drop's column (20 and 30): the room goes to
+/// the label.
 const NARROW_DROP_PADS: [Margin; 3] = [
     Margin { l: 8.0, t: 0.0, r: 6.0, b: 0.0 },
     Margin { l: 4.0, t: 0.0, r: 0.0, b: 0.0 },
@@ -66,7 +67,7 @@ pub struct CustomGamePlayer {
     pending_skin_of: String,
     /// (the port's own) The ready tag under the player's name, made at its first show.
     ready_tag: Option<WidgetId>,
-    /// (the port's own) The row is narrow (four team columns): `set_narrow`.
+    /// (the port's own) The row is narrow (a Local Play bot seat): `set_narrow`.
     narrow: bool,
     /// The tree's paddings of `NARROW_DROP_PADS`' widgets, kept at the first fit.
     drop_pads: Option<[Margin; 3]>,
@@ -77,8 +78,8 @@ impl CustomGamePlayer {
         Box::new(CustomGamePlayer::default())
     }
 
-    /// (the port's own) A narrow row (four team columns) or not: `fit_difficulty`.
-    pub(super) fn set_narrow(&mut self, cx: &mut Cx<'_>, on: bool) {
+    /// (the port's own) A narrow row (a Local Play bot seat, four across) or not: `fit_difficulty`.
+    pub fn set_narrow(&mut self, cx: &mut Cx<'_>, on: bool) {
         self.narrow = on;
         if self.player.as_ref().is_some_and(|p| p.is_bot) {
             self.fit_difficulty(cx);
@@ -88,7 +89,7 @@ impl CustomGamePlayer {
     /// The bot difficulty drop's selection: SetActiveByID of the bot's level. In a narrow row, where the label
     /// shrinks past reading, the drop's paddings are cut (`NARROW_DROP_PADS`) and its label leaves out the words
     /// every line of the list has ("Difficulty"): "Medium".
-    /// Deviation: the build's lobby has two columns, its drop always the tree's.
+    /// Deviation: the build has no bot seats in Local Play; a lobby's row keeps the tree's drop.
     fn fit_difficulty(&mut self, cx: &mut Cx<'_>) {
         let Some(p) = self.player.as_ref() else { return };
         let id = bot_difficulty_id(p.difficulty);

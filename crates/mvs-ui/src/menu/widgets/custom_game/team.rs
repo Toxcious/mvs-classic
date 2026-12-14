@@ -40,39 +40,11 @@ pub struct CustomGameTeam {
     players: Vec<(String, WidgetId)>,
     context: String,
     grid: Option<WidgetId>,
-    /// (the port's own) The rows are narrow (four team columns): a smaller portrait, `fit_portrait`.
-    narrow: bool,
-    /// The portrait's width in the tree, kept from the first row.
-    portrait_w: Option<f64>,
 }
-
-/// (the port's own) A narrow row's portrait width (the tree's is 180): the room goes to the name.
-const PORTRAIT_NARROW: f64 = 92.0;
 
 impl CustomGameTeam {
     pub fn make(_cx: &mut Cx<'_>) -> Box<dyn Controller> {
         Box::new(CustomGameTeam::default())
-    }
-
-    /// (the port's own) Narrow rows or not, for the rows shown and those made later.
-    /// Deviation: the build's lobby has two columns, its rows never narrow.
-    pub fn set_narrow(&mut self, cx: &mut Cx<'_>, on: bool) {
-        self.narrow = on;
-        for w in self.players.iter().map(|p| p.1).collect::<Vec<_>>() {
-            self.fit_portrait(cx, w);
-        }
-    }
-
-    /// A row's portrait (the IconButton's SizeBox) at the column's width: the tree's, or a narrow one; and its bot
-    /// difficulty drop fitted to it (`CustomGamePlayer::set_narrow`).
-    fn fit_portrait(&mut self, cx: &mut Cx<'_>, row: WidgetId) {
-        let t = cx.view.tree();
-        let Some(icon) = t.find_opt(row, "IconButton") else { return };
-        let sb = t.find_in(icon, "SizeBox_0");
-        let own = *self.portrait_w.get_or_insert(t.widget(sb).w_override);
-        wd(cx, sb).w_override = if self.narrow { PORTRAIT_NARROW } else { own };
-        let narrow = self.narrow;
-        cx.visit::<CustomGamePlayer, _>(row, |c, cx| c.set_narrow(cx, narrow));
     }
 
     pub(super) fn team_index(cx: &Cx<'_>) -> i32 {
@@ -131,7 +103,6 @@ impl CustomGameTeam {
                 fit_cell(cx, w);
                 cx.view.tree_mut().add(bx, w);
             }
-            self.fit_portrait(cx, w);
             let (p2, l2, f2) = (p.clone(), leader_id.to_string(), facts.as_row());
             cx.visit::<CustomGamePlayer, _>(w, |c, cx| c.update_data(cx, p2, &l2, ready, swap, f2));
             return;
@@ -150,7 +121,6 @@ impl CustomGameTeam {
         let ctx = self.context.clone();
         cx.visit::<CustomGamePlayer, _>(w, |c, cx| c.update_context(cx, &ctx));
         fit_cell(cx, w);
-        self.fit_portrait(cx, w);
         MenuView::add_child(cx, bx, w, None);
         let me = cx.w;
         cx.visit::<CustomGamePlayer, _>(w, |c, _| {

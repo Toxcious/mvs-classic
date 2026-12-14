@@ -20,6 +20,7 @@ use mvs_render::menuscene::{PreMatchSkinData, SeqCmd};
 use mvs_settings::Settings;
 use serde_json::json;
 
+use super::card_plan::Grouping;
 use super::card_row::{CardPlayer, CardRow, card_color};
 use super::child_widgets::{
     InputLabelSet, PMConfirm, PMEditEmotes, PMGameplayTips, PMModeLabel, PMPlayerInfo, PMSkinSelector, PMStateInfo,
@@ -2678,8 +2679,8 @@ mod tests {
 
     /// A custom Versus lobby's match of 3 or 4 teams (the port's own), of 3 to 8 players: the row of cards whatever
     /// the count (the scene's line-up has two sides), only the local player with a Player Info, the cards grouped by
-    /// team in team order with the wider gap between two teams. Free For All of four and two teams of four keep
-    /// theirs.
+    /// team in team order (the local player's first) with the end of each team marked. Free For All of four and two
+    /// teams of four keep theirs; two teams of four a side are grouped the same way.
     #[test]
     fn more_teams_take_the_row_of_cards_grouped_by_team() {
         let of = |teams: &[u8]| {
@@ -2709,7 +2710,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![0, 3, 1, 4, 2, 5]
         );
-        // Two teams and Free For All are not more teams; two teams of four keep their player order.
+        // Two teams and Free For All are not more teams; two teams of four are grouped by side, the local one first.
         assert!(!many_teams(&of(&[0, 1, 0, 1])) && !is_big(&of(&[0, 1, 0, 1])));
         let ffa = setup(2, (0..4).map(|i| player(&format!("p{i}"), i, i != 0, None)).collect());
         assert!(!many_teams(&ffa) && !is_big(&ffa));
@@ -2717,8 +2718,16 @@ mod tests {
         let order = face_off::card_order(&big, &build_sels(&big, &[], &mut || 0.5));
         assert_eq!(
             order.iter().map(|&(a, e)| (a, e)).collect::<Vec<_>>(),
-            (0..8).map(|a| (a, false)).collect::<Vec<_>>()
+            [0, 2, 4, 6, 1, 3, 5, 7].iter().enumerate().map(|(i, &a)| (a, i == 3)).collect::<Vec<_>>()
         );
+        let mut theirs = of(&[0, 1, 0, 1, 0, 1]);
+        theirs.me = 1;
+        let order = face_off::card_order(&theirs, &build_sels(&theirs, &[], &mut || 0.5));
+        assert_eq!(order.iter().map(|&(a, _)| a).collect::<Vec<_>>(), vec![1, 3, 5, 0, 2, 4]);
+        // Free for all of eight: player order, no team's end
+        let ffa = setup(2, (0..8).map(|i| player(&format!("p{i}"), i, i != 0, None)).collect());
+        let order = face_off::card_order(&ffa, &build_sels(&ffa, &[], &mut || 0.5));
+        assert_eq!(order, (0..8).map(|a| (a, false)).collect::<Vec<_>>());
     }
 
     /// A custom Versus lobby's 2v1: three players, team = slot % 2.

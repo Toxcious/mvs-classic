@@ -362,9 +362,13 @@ impl LocalLobby {
     }
 
     /// (the port's own) A picture's lobby of `n` teams: the count set as the leader's row sets it, then a bot of
-    /// `fighters` in turn on the smallest team, `bots` in all.
+    /// `fighters` in turn on the smallest team, `bots` in all; `n` 0: a Free For All lobby.
     pub fn script_teams(&mut self, n: u8, bots: usize, fighters: &[String], ring_outs: Option<u32>) {
-        self.set_option(OptionKey::Teams, OptionValue::Count(n));
+        if n == 0 {
+            self.set_team_style(LobbyStyle::FreeForAll);
+        } else {
+            self.set_option(OptionKey::Teams, OptionValue::Count(n));
+        }
         if let Some(r) = ring_outs {
             self.set_num_ringouts_for_win(r);
         }
