@@ -179,7 +179,8 @@ The `mvs` flags below are the game's own, for `cargo dev run` or after `cargo de
   `0,0,1`, the default, is the game's own). Mouse: right-drag orbits, middle-drag or Shift + right-drag pans, the wheel
   zooms. F8 turns the keys on and off; while on, the keyboard drives the camera and no fighter: WASD or the arrows
   orbit and tilt, Q / E zoom, R back to the game's view, F follows the fighters or holds the pivot where it is.
-- `mvs --film <file> --out <dir>` (dev, any match; a replay with `--play-replay`) films the match along a camera path:
+- `mvs --film <file> --out <dir>` (dev, any match; a replay with `--play-replay`) films the match along a camera path
+  (`docs/filming.md` is the guide to it and to the tools around it):
   the run steps to the file's `start` tick, writes `frames` pictures (`film-<n>.png`, 60 a second) and ends. The
   file (JSON) keys the free camera's orbit, lens, roll and shake, its pivot (moved, held, or on a fighter), the HUD,
   and the match's ticks a frame (slow
