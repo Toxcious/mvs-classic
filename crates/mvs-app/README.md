@@ -133,6 +133,7 @@ cargo dev run --bots 1 --fighters <key>[,<key>] --stage <stage key> --shot 300 -
 ```
 A run without `--play` plays one match on the dev store (two Shaggys on `trainingroomsmall` unless told) and ends
 after its last shot: `.shots/shot-300.png`, the frame at tick 300 (5 s). `--out` must name an existing folder.
+`--shape ffa8` (or `4v4`, `2v2v2`) makes it a match of that many players and teams (a big match's HUD),
 `--seed <n>` changes the World's seed, `--size 1920x1080` the window, `--shot-results <s>` takes the results screen,
 `--replay <match>` plays a recorded trace match. `cargo dev run --help` lists all.
 The results screen of any player count without playing the match: `--results-test teams:8/4` (or `ffa:6`,

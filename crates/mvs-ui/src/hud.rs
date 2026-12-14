@@ -856,7 +856,9 @@ impl Hud {
                 // (the port's own) more than two teams: every team's count, and under the team pools their lives
                 let all: Vec<usize> =
                     (0..setup.teams).map(|t| setup.players.iter().filter(|p| p.team == t).count()).collect();
-                c.set_teams(&all);
+                // (past four players, each count on a plate of its team's colour)
+                let colors = (n > 4).then_some(&team_colors[..]);
+                c.set_teams(b, &all, colors);
                 if !setup.stocks {
                     c.set_win_line(&custom_text::pool_win_condition(setup.max_score), setup.wheel.is_some());
                 }

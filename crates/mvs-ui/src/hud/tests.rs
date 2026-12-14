@@ -859,6 +859,13 @@ fn more_teams_scoreboard_and_countdown() {
         assert_eq!(c.t.widget(c.t.find("VS_Text")).text.to_uppercase(), want);
         let win = &c.t.widget(c.t.find("WinCondition")).text;
         assert!(win.starts_with("EACH TEAM HAS 2 LIVES"), "{win}");
+        // Past four players the counts stand on plates of the teams' colours, VS_Text hidden.
+        assert_eq!(c.t.widget(c.t.find("VS_Text")).vis, crate::slate::Vis::Hidden);
+        for k in 0..usize::from(count) {
+            let back = c.t.find(&format!("TeamPlateBack{k}"));
+            assert_eq!(c.t.widget(back).color, hud.team_colors[k], "team {k}'s plate");
+            assert_eq!(c.t.widget(c.t.find(&format!("TeamPlateCount{k}"))).text, "2");
+        }
         // Team 1 loses a life; team 2's pool empties: out, its members faded.
         let ev = [Event::TeamScore { team: 1, score: 1.0, is_leader: false, tied: false }];
         hud.observe(&h.w, &ev, 1.0, 1.0);

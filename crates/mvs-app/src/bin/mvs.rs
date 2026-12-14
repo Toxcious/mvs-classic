@@ -21,6 +21,55 @@ use mvs_net::link::relay::NetFaults;
 /// `--net-cut` starts this long after the online match's go unless `--net-cut-at` says (s).
 const NET_CUT_AT_S: f64 = 10.0;
 
+/// (the port's own, dev) `--shape`'s match: a Free For All of n, or the team sizes of a Versus.
+#[derive(Clone, Debug)]
+enum Shape {
+    FreeForAll(usize),
+    Teams(Vec<usize>),
+}
+
+impl Shape {
+    fn parse(v: &str) -> Option<Shape> {
+        let ok = |n: usize| (1..=mvs_protocol::lobby_rules::MAX_LOBBY_PLAYERS).contains(&n);
+        if let Some(n) = v.strip_prefix("ffa") {
+            return n.parse().ok().filter(|&n| ok(n) && n >= 2).map(Shape::FreeForAll);
+        }
+        let sizes: Vec<usize> = v.split('v').map(str::parse).collect::<Result<_, _>>().ok()?;
+        let fits = (2..=4).contains(&sizes.len()) && sizes.iter().all(|&n| (1..=4).contains(&n));
+        (fits && ok(sizes.iter().sum())).then_some(Shape::Teams(sizes))
+    }
+
+    /// The match's players and teams: the sizes' players dealt round the teams, as a lobby's alternate.
+    fn apply(&self, s: &mut mvs_sim::setup::MatchSetup) {
+        use mvs_sim::setup::TeamStyle;
+        let p = s.players.first().cloned().unwrap_or_default();
+        match self {
+            Shape::FreeForAll(n) => {
+                s.team_style = TeamStyle::FreeForAll;
+                s.players = vec![p; *n];
+            }
+            Shape::Teams(sizes) => {
+                s.team_style = if sizes.iter().all(|&n| n == 1) && sizes.len() == 2 {
+                    TeamStyle::OneVsOne
+                } else {
+                    TeamStyle::TwoVsTwo
+                };
+                let mut left = sizes.clone();
+                s.players.clear();
+                while left.iter().any(|&n| n > 0) {
+                    for (t, n) in left.iter_mut().enumerate() {
+                        if *n > 0 {
+                            *n -= 1;
+                            s.players.push(mvs_sim::setup::MatchPlayer { team: u8::try_from(t).ok(), ..p.clone() });
+                        }
+                    }
+                }
+                s.teams = (sizes.len() > 2).then(|| u8::try_from(sizes.len()).unwrap_or(4));
+            }
+        }
+    }
+}
+
 /// What `--help` prints: every flag, one copy for the program and this file's header (`flags_are_in_the_help`
 /// fails when a flag the parser takes is missing from it).
 const USAGE: &str = include_str!("mvs.help.txt");
@@ -120,6 +169,10 @@ struct Args {
     /// (dev) `--fighters <key>[,..]`: the command line's match's fighters, player by player (the last one for the
     /// players past the list): a picture of any fighter, a mod's say.
     fighters: Option<Vec<String>>,
+    /// (the port's own, dev) `--shape ffa<n> | <n>v<n>[v<n>..]`: the command line's match a Free For All of n, or a
+    /// Versus of those team sizes (two teams a Teams match, three or four a match of that many teams): pictures of a
+    /// big match's HUD without a lobby.
+    shape: Option<Shape>,
     /// (dev) `--skins <SkinData name>[,..]`: the command line's match's skins, player by player as `--fighters` ("-"
     /// the default skin): a picture of a skin's podium, say.
     skins: Option<Vec<String>>,
@@ -263,6 +316,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         backdrops: Vec::new(),
         swim_test: None,
         fighters: None,
+        shape: None,
         skins: None,
         results_test: None,
         weather: None,
@@ -360,6 +414,10 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                     return Err(format!("--fighters: {k} is not a roster key"));
                 }
                 a.fighters = Some(keys);
+            }
+            "--shape" => {
+                let v = it.next().ok_or("--shape: no value")?;
+                a.shape = Some(Shape::parse(&v).ok_or(format!("--shape: {v} is not ffa<n> or <n>v<n>[v<n>..]"))?);
             }
             "--results-test" => {
                 let v = it.next().ok_or("--results-test: no value")?;
@@ -831,6 +889,9 @@ fn run(a: Args) -> mvs_app::Result<()> {
                         if !a.wheel {
                             start.setup.mutators = vec!["Chaos_Flood".to_owned()];
                         }
+                    }
+                    if let Some(shape) = &a.shape {
+                        shape.apply(&mut start.setup);
                     }
                     if let Some(keys) = &a.fighters {
                         for (k, p) in start.setup.players.iter_mut().enumerate() {

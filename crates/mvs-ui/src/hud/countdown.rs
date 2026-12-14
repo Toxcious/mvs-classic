@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::bundle::{Bundle, Rgba};
 use crate::element::ElementList;
-use crate::slate::{Geometry, Tree, Vis, WidgetId, instantiate, layout, paint};
+use crate::slate::{Geometry, HAlign, Margin, Tree, VAlign, Vis, Widget, WidgetId, instantiate, layout, paint};
 use crate::text::{Fonts, GameText};
 
 use super::common::Anim;
@@ -18,6 +18,10 @@ use super::game_text;
 const HIDE_AT: f64 = 6.65;
 /// (the port's own) VS_Text's font size on the card of three teams and of four (`Countdown::set_teams`).
 const MANY_TEAMS_VS_SIZE: [f64; 2] = [200.0, 160.0];
+/// (the port's own) A team plate's count size past four players, three teams and four (`Countdown::team_plates`).
+const TEAM_PLATE_SIZE: [f64; 2] = [200.0, 170.0];
+/// (the port's own) A team plate's drop shadow: VS_Number's outer outline colour (5921243E) at 0.5.
+const PLATE_SHADOW: Rgba = [0.015209, 0.017642, 0.048172, 0.5];
 
 /// The win condition line's FText by TeamStyle 0 (1v1), 1 (2v2), 2 (Free For All): UI_Countdown's ubergraph
 /// EX_TextConst @2885, @3201, @2586.
@@ -189,9 +193,10 @@ impl Countdown {
 
     /// (the port's own) The card of a match of more than two teams, laid out as Free For All's: no side numbers, and
     /// in VS_Text every team's count joined by the VS word (`custom_text::vs_numbers`: "2 VS 2 VS 2"), at a size that
-    /// keeps it on the card.
+    /// keeps it on the card. With the teams' colours (`colors`, by team), a match past four players shows the counts
+    /// as one row instead: each team's count on a plate of its colour, the VS word between (`team_plates`).
     // Deviation: the build's card has two sides; its Teams match has two teams.
-    pub fn set_teams(&mut self, sizes: &[usize]) {
+    pub fn set_teams(&mut self, b: &Bundle, sizes: &[usize], colors: Option<&[Rgba]>) {
         let w = self.t.find("VS_Text");
         let vs = self.t.widget(w).text.clone();
         let vs = if vs.trim().is_empty() { super::custom_text::VS.to_owned() } else { vs };
@@ -201,6 +206,66 @@ impl Countdown {
         for n in ["VS_Number_Left", "VS_Number_Right"] {
             let w = self.t.find(n);
             setup_detailed_text(&mut self.t, w, "");
+        }
+        if let Some(colors) = colors {
+            self.team_plates(b, w, sizes, colors, &vs);
+        }
+    }
+
+    /// (the port's own) The row of team plates of a card past four players: VS_Text's place, VS_Text hidden; each
+    /// team's count in VS_Text's face on a plate of the team's colour sheared as the card's rematch score backing is
+    /// (ScoreBacking, shear -12, its label padded 40 / 45), the VS word between at half the size.
+    // Deviation: the build's card has two sides and no plates for its teams' counts (the port's own).
+    fn team_plates(&mut self, b: &Bundle, vs_text: WidgetId, sizes: &[usize], colors: &[Rgba], vs: &str) {
+        let t = &mut self.t;
+        // (beside the VS numbers' row, in the overlay the card's animation scales)
+        let parent = t.find("Overlay_VsNumbers");
+        let style = t.widget(vs_text).clone();
+        t.widget_mut(vs_text).vis = Vis::Hidden;
+        let row = t.create_plain(b, "HorizontalBox", "TeamPlates");
+        t.add(parent, row);
+        let w = t.widget_mut(row);
+        (w.h_align, w.v_align) = (HAlign::Center, VAlign::Center);
+        let size = if sizes.len() > 3 { TEAM_PLATE_SIZE[1] } else { TEAM_PLATE_SIZE[0] };
+        let text = |t: &mut Tree, parent: WidgetId, name: &str, s: String, size: f64| {
+            let l = t.create_plain(b, "TextBlock", name);
+            t.add(parent, l);
+            let x = t.widget_mut(l);
+            let keep = (x.name.clone(), x.parent);
+            *x = Widget { children: Vec::new(), ..style.clone() };
+            (x.name, x.parent) = keep;
+            x.text = s;
+            x.font_size = size;
+            x.vis = Vis::HitTestInvisible;
+            x.transform = Default::default();
+            x.pad = Margin::default();
+            (x.h_align, x.v_align) = (HAlign::Center, VAlign::Center);
+            l
+        };
+        for (k, n) in sizes.iter().enumerate() {
+            if k > 0 {
+                let v = text(t, row, &format!("TeamPlateVs{k}"), vs.to_owned(), size * 0.5);
+                t.widget_mut(v).pad = Margin { l: 24.0, t: 0.0, r: 24.0, b: 0.0 };
+            }
+            let plate = t.create_plain(b, "Overlay", &format!("TeamPlate{k}"));
+            t.add(row, plate);
+            let w = t.widget_mut(plate);
+            (w.h_align, w.v_align) = (HAlign::Center, VAlign::Center);
+            w.transform.shear[0] = -12.0;
+            // (a drop shadow as the card's texts have, offset 10: the plate stands off a background of its colour)
+            let shadow = t.create_plain(b, "Image", &format!("TeamPlateShadow{k}"));
+            t.add(plate, shadow);
+            let x = t.widget_mut(shadow);
+            x.color = PLATE_SHADOW;
+            x.transform.translation = [10.0, 10.0];
+            let back = t.create_plain(b, "Image", &format!("TeamPlateBack{k}"));
+            t.add(plate, back);
+            t.widget_mut(back).color = colors.get(k).copied().unwrap_or([1.0; 4]);
+            let l = text(t, plate, &format!("TeamPlateCount{k}"), n.to_string(), size);
+            let x = t.widget_mut(l);
+            x.pad = Margin { l: 40.0, t: 5.0, r: 45.0, b: 0.0 };
+            // (unsheared, as the backing's label stands upright on it)
+            x.transform.shear[0] = 12.0;
         }
     }
 
