@@ -263,6 +263,8 @@ pub struct Renderer {
     pub(crate) stage_look: crate::stage_look::StageLook,
     /// (the port's own) The Christmas decorations of a beta stage (`decor.rs`), set with the stage.
     pub(crate) decor: crate::decor::Decor,
+    /// (the port's own, dev) The pictures a filmed clip stands in the stage (`card.rs`).
+    cards: crate::card::Cards,
     /// The main menu's Festiversus picture's look.
     holiday: crate::menuscene::holiday::Holiday,
     /// (the port's own) The weathers' looks (`load_weather`) and the weather this frame (None: not drawn).
@@ -519,6 +521,7 @@ impl Renderer {
             flood: crate::flood::Flood::default(),
             stage_look: crate::stage_look::StageLook::default(),
             decor: crate::decor::Decor::default(),
+            cards: crate::card::Cards::default(),
             holiday: crate::menuscene::holiday::Holiday::default(),
             flood_at: None,
             winter: crate::winter::Winter::default(),
@@ -1453,6 +1456,11 @@ impl Renderer {
             self.post.fog(&mut fr, &self.view)?;
             self.timer.mark(gpu, "fog");
         }
+        // (the port's own, dev: a filmed clip's pictures in the stage, over the fog, which would haze them by the depth
+        // of what stands behind them, and under the translucent effects)
+        if !menu {
+            self.cards.draw(&fr)?;
+        }
         // (the port's own: a custom stage's snow on its tops, under the translucent effects)
         if !menu {
             self.stage_look.draw_snow(&fr, f.time.real)?;
@@ -1603,6 +1611,16 @@ impl Renderer {
     /// screen's); a pair of a time and a fall loads each of its two.
     pub fn load_weather(&mut self, kind: crate::weather::WeatherKind, stage_key: &str) -> Result<()> {
         self.weather.load(&self.gpu, &self.assets, kind, stage_key)
+    }
+
+    /// (the port's own, dev) Loads the PNG at `path` as a picture a card shows: its index and its size.
+    pub fn load_card(&mut self, path: &std::path::Path) -> Result<(usize, [u32; 2])> {
+        self.cards.load(&self.gpu, &self.assets, path)
+    }
+
+    /// (the port's own, dev) The cards drawn from the next frame on (`card.rs`).
+    pub fn set_cards(&mut self, cards: &[crate::card::Card]) {
+        self.cards.set(cards);
     }
 
     /// (the port's own) The player's switch of the Christmas decorations (`decor.rs`): off, a stage draws none.

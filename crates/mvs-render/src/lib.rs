@@ -13,6 +13,7 @@ macro_rules! stub {
 
 pub mod assets;
 pub mod capture;
+pub mod card;
 pub mod cmesh;
 pub mod decal;
 pub mod decor;

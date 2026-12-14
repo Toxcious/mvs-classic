@@ -182,7 +182,8 @@ The `mvs` flags below are the game's own, for `cargo dev run` or after `cargo de
 - `mvs --film <file> --out <dir>` (dev, any match; a replay with `--play-replay`) films the match along a camera path:
   the run steps to the file's `start` tick, writes `frames` pictures (`film-<n>.png`, 60 a second) and ends. The
   file (JSON) keys the free camera's orbit, its pivot's move and hold, the HUD, and the match's ticks a frame (slow
-  motion drawn between ticks, or the match held while the camera moves): `crates/mvs-app/src/film.rs` has the format.
+  motion drawn between ticks, or the match held while the camera moves) and may stand pictures in the stage (`cards`:
+  a title behind the fighters): `crates/mvs-app/src/film.rs` has the format.
 - `mvs --test-3d` (dev, a local match: the Lab, Local Play, the command line's match; `cargo dev play --play --test-3d`
   passes it through the launcher) is a feel test of 3D movement (`mvs_sim::world::depth3d`). The 2D fight runs in a
   vertical plane through the stage's middle that turns toward the line through the first two fighters (at most 240

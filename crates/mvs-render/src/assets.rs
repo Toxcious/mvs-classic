@@ -431,7 +431,7 @@ fn map_picture_texture(gpu: &Gpu, file: &std::path::Path, name: &str) -> Result<
 }
 
 /// A PNG as an sRGB RGBA8 texture with its mips (a custom map's picture, one of the port's own pictures).
-fn png_texture(gpu: &Gpu, bytes: &[u8], name: &str) -> Result<Texture> {
+pub(crate) fn png_texture(gpu: &Gpu, bytes: &[u8], name: &str) -> Result<Texture> {
     let (w, h, rgba) = png_rgba(bytes, name)?;
     let below = crate::map_pictures::mips(&rgba, w, h);
     let desc = TexDesc {

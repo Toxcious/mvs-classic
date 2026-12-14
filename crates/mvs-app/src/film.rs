@@ -15,11 +15,18 @@
 //!
 //! A value a key leaves out is the key's before it (the game's view at the first). The run steps one tick a frame
 //! to `start`, films, and ends.
+//!
+//! `cards` are pictures standing in the stage (`mvs_render::card`: a title behind the fighters). Each has an
+//! `image` (a PNG, its path from the film file's folder), its centre `at` (world cm: x toward the camera, y to the
+//! picture's left, z up) and its `width` (cm; its height follows the picture's), a `gain` (its brightness, 1 the
+//! picture's own; over 1 it blooms) and two lists of `[frame, value]` keys with straight lines between them:
+//! `show` is how much of it shows (0..1; 0 before the first key's frame) and `wipe` how far it is uncovered from
+//! its left edge (0..1; 1 with no keys), `soft` the wipe's edge as a share of the width.
 
 use mvs_view::camera::Pov;
 use mvs_view::free_cam::{FreeCam, pivot_of};
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// How a move reaches its key.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
@@ -66,6 +73,54 @@ struct FilmFile {
     rate: Vec<[f64; 2]>,
     #[serde(default)]
     cam: Vec<KeyFile>,
+    #[serde(default)]
+    cards: Vec<CardFile>,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+/// A picture standing in the stage.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CardFile {
+    pub image: PathBuf,
+    pub at: [f64; 3],
+    pub width: f64,
+    #[serde(default = "one")]
+    pub gain: f32,
+    #[serde(default)]
+    pub show: Vec<[f64; 2]>,
+    #[serde(default)]
+    pub wipe: Vec<[f64; 2]>,
+    #[serde(default)]
+    pub soft: f32,
+}
+
+/// The value of the `[frame, value]` keys at output frame `n`, straight lines between them; `none` with no keys.
+fn keyed(keys: &[[f64; 2]], n: f64, none: f64) -> f64 {
+    let (Some(first), Some(last)) = (keys.first(), keys.last()) else { return none };
+    if n <= first[0] {
+        return first[1];
+    }
+    for w in keys.windows(2) {
+        if n <= w[1][0] {
+            let t = (n - w[0][0]) / (w[1][0] - w[0][0]).max(1e-9);
+            return w[0][1] + (w[1][1] - w[0][1]) * t;
+        }
+    }
+    last[1]
+}
+
+impl CardFile {
+    /// How much of the card shows at output frame `n` and how far its wipe has come.
+    pub fn at_frame(&self, n: u32) -> (f32, f32) {
+        let n = f64::from(n);
+        let before = self.show.first().is_some_and(|k| n < k[0]);
+        let show = if before { 0.0 } else { keyed(&self.show, n, 1.0) };
+        (show.clamp(0.0, 1.0) as f32, keyed(&self.wipe, n, 1.0).clamp(0.0, 1.0) as f32)
+    }
 }
 
 /// A camera key with every value set.
@@ -107,13 +162,22 @@ pub struct Film {
     time: f64,
     /// The pivot and distance the game's view had at the first frame that asked for a hold.
     held: Option<([f64; 3], f64)>,
+    /// The pictures standing in the stage, their images' paths whole.
+    pub cards: Vec<CardFile>,
+    /// Each card's picture in the renderer and its size, once loaded.
+    pub loaded: Vec<(usize, [u32; 2])>,
 }
 
 impl Film {
     /// The film of the file at `path`.
     pub fn read(path: &Path) -> Result<Film, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Film::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+        let mut film = Film::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let dir = path.parent().unwrap_or(Path::new("."));
+        for c in &mut film.cards {
+            c.image = dir.join(&c.image);
+        }
+        Ok(film)
     }
 
     fn parse(text: &str) -> Result<Film, String> {
@@ -166,6 +230,8 @@ impl Film {
             frame: 0,
             time: f64::from(file.start),
             held: None,
+            cards: file.cards,
+            loaded: Vec::new(),
         })
     }
 
@@ -281,6 +347,19 @@ mod tests {
         }
         assert!(f.done());
         assert_eq!(f.frame(200), None);
+    }
+
+    #[test]
+    fn a_card_is_hidden_before_its_first_key_and_moves_between_keys() {
+        let text = r#"{"start": 0, "frames": 10, "cards": [
+            {"image": "a.png", "at": [0, 0, 0], "width": 100, "show": [[2, 0], [4, 1]], "wipe": [[0, 0], [10, 1]]}
+        ]}"#;
+        let f = Film::parse(text).unwrap();
+        let c = &f.cards[0];
+        assert_eq!(c.at_frame(1), (0.0, 0.1));
+        assert_eq!(c.at_frame(3), (0.5, 0.3));
+        assert_eq!(c.at_frame(9).0, 1.0);
+        assert_eq!(c.gain, 1.0);
     }
 
     #[test]

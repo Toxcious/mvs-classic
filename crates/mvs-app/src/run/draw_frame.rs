@@ -103,6 +103,39 @@ impl MatchLoop {
             renderer.floor_decals = self.fx.decals().to_vec();
             renderer.set_component_meshes(&self.fx.components);
         }
+        // (the port's own, dev) a film's pictures in the stage: loaded at its first frame, placed each frame
+        if let Some(m) = self.film.as_mut().filter(|m| !m.cards.is_empty()) {
+            let n = m.frame(self.world.flow.tick).filter(|_| self.started);
+            if n.is_some() && m.loaded.is_empty() {
+                m.loaded = m
+                    .cards
+                    .iter()
+                    .map(|c| renderer.load_card(&c.image))
+                    .collect::<std::result::Result<_, mvs_render::Error>>()?;
+            }
+            let cards: Vec<mvs_render::card::Card> = match n {
+                Some(n) => m
+                    .cards
+                    .iter()
+                    .zip(&m.loaded)
+                    .map(|(c, &(image, [w, h]))| {
+                        let (alpha, wipe) = c.at_frame(n);
+                        let half = c.width * 0.5;
+                        mvs_render::card::Card {
+                            image,
+                            center: c.at,
+                            u: [0.0, -half, 0.0],
+                            v: [0.0, 0.0, half * f64::from(h) / f64::from(w.max(1))],
+                            alpha,
+                            gain: c.gain,
+                            wipe: [wipe, c.soft],
+                        }
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
+            renderer.set_cards(&cards);
+        }
         // (the FreeForAll shrink, and a reset world's box)
         renderer.set_blast_box(&self.world.stage.blast);
         let forward = [0, 1, 2].map(|i| camera.translated_world_to_view[i][2]);

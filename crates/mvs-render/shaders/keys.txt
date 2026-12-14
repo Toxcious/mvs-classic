@@ -41,6 +41,9 @@ flood.STORM.Rain.ps_5_0 f6b16b38c5c0d995
 flood.ICE.ShapeVS.vs_5_0 1e1e92f779bbe005
 flood.ICE.ScreenVS.vs_5_0 f46a1797c6c22144
 flood.ICE.Ice.ps_5_0 e8813a6ee3aa0560
+card.SOURCE.ShapeVS.vs_5_0 5a7886d9b4bd0ad9
+card.SOURCE.ScreenVS.vs_5_0 2375c8768d56ab10
+card.SOURCE.LookShape0.ps_5_0 9e43d6db1f5e46c7
 decor.SOURCE.ShapeVS.vs_5_0 33c03ded26f8396a
 decor.SOURCE.ScreenVS.vs_5_0 b5a27ef366067b01
 decor.SOURCE.LookShape0.ps_5_0 703bc0613766f55a
