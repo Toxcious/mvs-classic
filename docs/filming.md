@@ -35,7 +35,7 @@ bot or holds the keys the script lists by tick, so a clip shows the move it was 
 
 The ticks of `keys` count from the countdown's end; the program prints the match tick that falls on, which a film's
 `start` counts from. Beside the replay it writes `<out>.moments.txt`: the tick of every ring-out and of every hit
-that is not a light one, the places a clip is cut to. `film-match --help` has every field.
+that is not a light one, the places a clip is cut to. `film-match --help` has every field. It and the other programs here run through `cargo dev tool <program>`.
 
 A match of bots is the same script with a `bot` level for every player and no `ticks`: it runs to its end, and a
 different `seed` gives a different match.
@@ -80,6 +80,8 @@ this is what each is for.
   in their place. The match is the same, with its floor and its lights, so the fighters are lit as on the stage and
   can be filmed from any side, where a stage would show its edges. `hide` leaves players out of the picture: one
   fighter alone, its move still landing on someone.
+  A card laid flat (`tilt` 90) is the studio's floor, and a small dark one that follows a fighter (`follow`, held at
+  the floor's height by `level`) is its shadow; `film-match` prints where each fighter stands at the start.
 
 ## Looking before shooting
 

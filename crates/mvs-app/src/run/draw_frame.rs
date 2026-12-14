@@ -152,7 +152,8 @@ impl MatchLoop {
                     .zip(&m.loaded)
                     .map(|(c, &(image, [w, h]))| {
                         let (alpha, wipe) = c.at_frame(m.at());
-                        let (center, u, v) = c.placed(m.at(), f64::from(h) / f64::from(w.max(1)), &lens);
+                        let feet = m.card_feet(c, f64::from(alpha));
+                        let (center, u, v) = c.placed(m.at(), f64::from(h) / f64::from(w.max(1)), &lens, feet);
                         mvs_render::card::Card { image, center, u, v, alpha, gain: c.gain, wipe: [wipe, c.soft] }
                     })
                     .collect(),

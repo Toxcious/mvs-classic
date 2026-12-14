@@ -60,7 +60,9 @@
 //! its left edge (0..1; 1 with no keys), `soft` the wipe's edge as a share of the width. A card moves by more keys of
 //! that kind: `scale` (a factor of its size: a title that grows a little as it stands), `slide` (`[frame, x, y, z]`,
 //! cm added to `at`), `turn` and `tilt` (degrees about its upright and about its width: a title that swings in).
-//! `face` true keeps it square to the lens however the camera stands. `screen` true fixes it to the picture
+//! `face` true keeps it square to the lens however the camera stands. `follow` (a player's number) makes `at` a
+//! place from that fighter's feet, so the card travels with it, and `level` then holds it at one height (cm) while
+//! the fighter jumps: with `tilt` 90 a soft dark disc is its shadow on a studio's floor, a wide pale one the floor. `screen` true fixes it to the picture
 //! instead of the stage, under the same bloom, grade and blur as the match: `at` is then its centre on the picture
 //! (`[x, y]`, 0 the middle, -1 and 1 the left and right or bottom and top edges), `width` its share of the picture's
 //! width and `slide` in those units.
@@ -188,6 +190,8 @@ pub struct CardFile {
     pub face: bool,
     #[serde(default)]
     pub screen: bool,
+    pub follow: Option<usize>,
+    pub level: Option<f64>,
 }
 
 /// The lens a card is placed for: where it is, its axes (UE world) and the tangents of half its field, across and
@@ -229,8 +233,9 @@ fn keyed(keys: &[[f64; 2]], n: f64, none: f64) -> f64 {
 
 impl CardFile {
     /// The card at output frame `n` for `lens`: its centre, and from it the vectors to the middle of its right
-    /// edge and of its top edge. `aspect` is its picture's height over its width.
-    pub fn placed(&self, n: f64, aspect: f64, lens: &Lens) -> ([f64; 3], [f64; 3], [f64; 3]) {
+    /// edge and of its top edge. `aspect` is its picture's height over its width, `feet` where the fighter it
+    /// follows stands.
+    pub fn placed(&self, n: f64, aspect: f64, lens: &Lens, feet: Option<[f64; 3]>) -> ([f64; 3], [f64; 3], [f64; 3]) {
         let slide = match (self.slide.first(), self.slide.last()) {
             (Some(first), Some(last)) => {
                 let w = self.slide.windows(2).find(|w| n >= w[0][0] && n <= w[1][0]);
@@ -245,7 +250,10 @@ impl CardFile {
             }
             _ => [0.0; 3],
         };
-        let at = [0, 1, 2].map(|i| self.at[i] + slide[i]);
+        let mut at = [0, 1, 2].map(|i| self.at[i] + slide[i]);
+        if let Some(feet) = feet.filter(|_| !self.screen) {
+            at = [at[0] + feet[0], at[1] + feet[1], at[2] + self.level.unwrap_or(feet[2])];
+        }
         let half = self.width * 0.5 * keyed(&self.scale, n, 1.0);
         // (its width's and its height's directions and where it stands)
         let (mut u, mut v, center, half) = if self.screen {
@@ -644,6 +652,12 @@ impl Film {
         }
     }
 
+    /// Where the fighter `card` follows stands at `alpha` between the last two ticks; None for a card that follows
+    /// none.
+    pub fn card_feet(&self, card: &CardFile, alpha: f64) -> Option<[f64; 3]> {
+        self.followed(Follow::Player(card.follow?), alpha)
+    }
+
     /// The place `follow` names at `alpha` between the last two ticks.
     fn followed(&self, follow: Follow, alpha: f64) -> Option<[f64; 3]> {
         let (before, now, _) = &self.feet;
@@ -824,12 +838,27 @@ mod tests {
         };
         let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-9);
         // (half way: half as large again, 50 cm up, its width turned a quarter about its upright)
-        let (c, u, v) = f.cards[0].placed(5.0, 0.25, &lens);
+        let (c, u, v) = f.cards[0].placed(5.0, 0.25, &lens, None);
         assert!(near(c, [-500.0, 0.0, 750.0]) && near(v, [0.0, 0.0, 187.5]), "{c:?} {v:?}");
         assert!(near(u, [-750.0, 0.0, 0.0]) || near(u, [750.0, 0.0, 0.0]), "{u:?}");
         // (on the picture: half the picture wide, its centre half way to the right edge, 200 cm before the lens)
-        let (c, u, v) = f.cards[1].placed(0.0, 0.5, &lens);
+        let (c, u, v) = f.cards[1].placed(0.0, 0.5, &lens, None);
         assert!(near(c, [2800.0, -50.0, 500.0]) && near(u, [0.0, -50.0, 0.0]) && near(v, [0.0, 0.0, 25.0]));
+    }
+
+    #[test]
+    fn a_card_that_follows_a_fighter_stands_from_its_feet_at_its_level() {
+        let text = r#"{"start": 0, "frames": 1, "cards": [
+            {"image": "s.png", "at": [0, 0, 2], "width": 200, "follow": 1, "level": 300, "tilt": [[0, 90]]}
+        ]}"#;
+        let mut f = Film::parse(text).unwrap();
+        f.players_at(1, &[[0.0; 3], [0.0, -400.0, 650.0]]);
+        let lens = Lens { origin: [0.0; 3], right: [0.0; 3], up: [0.0; 3], front: [0.0; 3], tan: [1.0; 2] };
+        let feet = f.card_feet(&f.cards[0], 1.0);
+        let (c, u, v) = f.cards[0].placed(0.0, 1.0, &lens, feet);
+        // (under the fighter, on the floor's height, lying flat)
+        assert!((c[1] + 400.0).abs() < 1e-9 && (c[2] - 302.0).abs() < 1e-9 && v[2].abs() < 1e-9, "{c:?} {v:?}");
+        assert!((u[1] + 100.0).abs() < 1e-9 && (v[0].abs() - 100.0).abs() < 1e-9, "{u:?} {v:?}");
     }
 
     #[test]

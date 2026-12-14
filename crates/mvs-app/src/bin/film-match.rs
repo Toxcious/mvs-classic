@@ -18,7 +18,8 @@ const HELP: &str = "\
 film-match <script.json> <out.mvsreplay>
 
 Plays the script's match with no window and writes it as a replay the game plays (mvs --play-replay), with
-<out>.moments.txt beside it: a line per ring-out and per hit that is not a light one, by the match's tick.
+<out>.moments.txt beside it: where each fighter stands at GO! (world cm, as a film places its camera and cards) and
+a line per ring-out and per hit that is not a light one, by the match's tick.
 
 The script (JSON):
   stage       the stage's key (trophyroom_largeplatform, batcave, m011, ...)
@@ -214,6 +215,11 @@ fn main() -> Result<(), String> {
         think(&mut world, &mut bots, &mut inputs, false);
         if go.is_none() && world.flow.match_started {
             go = Some((rec.ticks(), world.flow.tick));
+            // (where each fighter stands as the match starts, as a film's camera and cards are placed: world cm)
+            for (slot, &f) in world.players.iter().enumerate() {
+                let b = &world.fighter(f).body;
+                let _ = writeln!(moments, "# slot {slot} starts at y={:?} z={:?}", -b.x, b.y);
+            }
         }
         let step = go.map_or(0, |g| rec.ticks() - g.0);
         for (slot, list) in keys.iter().enumerate() {
