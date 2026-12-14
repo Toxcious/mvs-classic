@@ -1068,6 +1068,14 @@ impl CustomGame {
         }
     }
 
+    /// (the port's own) A script's change of one of the lobby's options, as the settings page makes it (a local
+    /// lobby or the leader's online one): a test run's way to the Teams, Winner Stays On and Friendly Fire rows.
+    pub fn script_option(&mut self, key: OptionKey, value: OptionValue) {
+        if let Some(l) = self.lobby.as_mut() {
+            l.set_option(key, value);
+        }
+    }
+
     /// (the port's own) A script's picture of Winner Stays On's stop (`LocalLobby::script_rotation`).
     pub fn script_rotation(&mut self, names: &[String]) {
         if let Some(Lobby::Local(l)) = self.lobby.as_mut() {
@@ -1517,8 +1525,8 @@ impl CustomGame {
         for other in live(cx, "WBP_GlobalNav").into_iter().filter(|&o| o != nav) {
             cx.visit::<GlobalNav, _>(other, |n, _| n.refresh_context_paused = true);
         }
-        for i in 0..3 {
-            let t = Self::team(cx, i);
+        // (the third and fourth teams' columns too: a pad reaches only the interactors of the page's context)
+        for t in self.columns(cx) {
             cx.visit::<CustomGameTeam, _>(t, |t, cx| t.update_context(cx, ctx));
         }
         for w in self.spectator_slots.clone() {
