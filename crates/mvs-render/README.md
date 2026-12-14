@@ -46,7 +46,7 @@ The game's frame loop is `mvs-app` `src/run.rs`. For one frame:
    the particles' draws collected from the player, the priority captures, the base pass into the G-buffer (with the
    opaque particles), custom depth, the deferred decals, the deferred lighting, the decorations, the fog, the
    translucency volume, the translucent meshes, the translucent particles, the late translucent meshes, the
-   distortion, the separate translucency composite, the port's own looks (weather, lava, flood, winter, hole, wind),
+   distortion, the separate translucency composite, the port's own looks (weather, lava, flood, winter, hole, wind, then Blackout over them all),
    then the post chain into the output texture.
 7. Each pass sets a `GpuTimer` mark; `draw` returns `FrameTimes` (CPU ms, GPU ms per pass a few frames late).
 

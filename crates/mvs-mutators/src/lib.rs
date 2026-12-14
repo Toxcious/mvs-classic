@@ -74,6 +74,8 @@ pub const ALL: &[Mutator] = &[
     wheel_only("Chaos_Underdog", Tier::Chaos),
     wheel_only("Chaos_HotPotato", Tier::Chaos),
     wheel_only("Chaos_BodySwap", Tier::Chaos),
+    // (a picture of the port's own, for a window: a whole match in the dark is no match to watch)
+    wheel_only("Chaos_Blackout", Tier::Wild),
 ];
 
 /// The list's index of `key`.

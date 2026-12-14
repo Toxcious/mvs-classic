@@ -28,7 +28,8 @@
 /// 37: a lobby's Parry option (`parry`) and its match set-up's `parry`.
 /// 38: a lobby's dodge rules (`dodge`) and its match set-up's `dodge`.
 /// 39: a match set-up's `teams` (3 or 4 teams of a custom game) and `friendlyFire`, and the lobby options that set
-/// them; the lobby's Winner Stays On rule (`rotation`, a row's `sitsOut`, the lobby's `stop`, `lobby.sitOut`).
+/// them; the lobby's Winner Stays On rule (`rotation`, a row's `sitsOut`, the lobby's `stop`, `lobby.sitOut`); the
+/// wheel's Blackout (`Chaos_Blackout`, a new last bit of a wheel's left-out set).
 /// Not bumped by a custom game's name (the lobby's optional `name`, the message `lobby.setName`, a listing's optional
 /// `title`): an older core drops the message and an older game ignores the fields, so both still list and read each
 /// other's lobbies.

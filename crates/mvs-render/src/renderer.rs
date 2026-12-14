@@ -253,6 +253,10 @@ pub struct Renderer {
     pub wind_at: Option<crate::wind::WindAt>,
     hole: Option<crate::hole::Hole>,
     pub hole_at: Option<crate::hole::HoleAt>,
+    /// (the port's own) Blackout's look (`load_blackout`: a match whose rules may turn it on) and its dark and pools
+    /// this frame (None: not drawn).
+    blackout: Option<crate::blackout::Blackout>,
+    pub blackout_at: Option<mvs_view::blackout::Blackout>,
     /// Flood's and Storm Flood's looks (`load_flood`) and the water this frame (None: not drawn).
     flood: crate::flood::Flood,
     pub flood_at: Option<crate::flood::FloodAt>,
@@ -529,6 +533,8 @@ impl Renderer {
             wind_at: None,
             hole: None,
             hole_at: None,
+            blackout: None,
+            blackout_at: None,
             flood: crate::flood::Flood::default(),
             stage_look: crate::stage_look::StageLook::default(),
             decor: crate::decor::Decor::default(),
@@ -1607,6 +1613,12 @@ impl Renderer {
             wind.look.draw(&fr)?;
         }
         self.timer.mark(gpu, "looks");
+        // (last of the looks: everything drawn so far is dark outside the pools)
+        if let (false, Some(at), Some(b)) = (menu, &self.blackout_at, &mut self.blackout) {
+            b.place(at);
+            b.look.draw(&fr)?;
+            self.timer.mark(gpu, "blackout");
+        }
         if passes.post {
             let view = match &self.grade {
                 _ if menu => self.menu.post_view(),
@@ -1713,6 +1725,14 @@ impl Renderer {
     pub fn load_hole(&mut self) -> Result<()> {
         if self.hole.is_none() {
             self.hole = Some(crate::hole::Hole::load(&self.gpu, &self.assets)?);
+        }
+        Ok(())
+    }
+
+    /// Compiles Blackout's look for a match whose rules may turn it on.
+    pub fn load_blackout(&mut self) -> Result<()> {
+        if self.blackout.is_none() {
+            self.blackout = Some(crate::blackout::Blackout::load(&self.gpu, &self.assets)?);
         }
         Ok(())
     }

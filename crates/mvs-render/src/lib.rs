@@ -12,6 +12,7 @@ macro_rules! stub {
 }
 
 pub mod assets;
+pub mod blackout;
 pub mod capture;
 pub mod card;
 pub mod cmesh;

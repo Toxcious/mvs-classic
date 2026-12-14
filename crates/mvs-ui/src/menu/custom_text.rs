@@ -204,6 +204,7 @@ pub fn wheel_name(key: &str) -> &'static str {
         "Chaos_Underdog" => "Underdog",
         "Chaos_HotPotato" => "Hot Potato",
         "Chaos_BodySwap" => "Body Swap",
+        "Chaos_Blackout" => "Blackout",
         _ => "",
     }
 }

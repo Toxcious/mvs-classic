@@ -30,6 +30,9 @@ holiday.SOURCE.HolidayMenu.ps_5_0 36d165f0e25df507
 hole.SOURCE.ShapeVS.vs_5_0 202aa2f146621c30
 hole.SOURCE.ScreenVS.vs_5_0 27dc592b2b63f9af
 hole.SOURCE.Lens.ps_5_0 cbc882d2bfaee72c
+blackout.SOURCE.ShapeVS.vs_5_0 840d6341b2f6b08d
+blackout.SOURCE.ScreenVS.vs_5_0 bff0a4749741db5c
+blackout.SOURCE.Blackout.ps_5_0 b2e6b5e98f9efe00
 flood.TROPICAL.ShapeVS.vs_5_0 1332a1a96c4b604d
 flood.TROPICAL.ScreenVS.vs_5_0 839dda4d6259771c
 flood.TROPICAL.Water.ps_5_0 6e833a7bc233e324

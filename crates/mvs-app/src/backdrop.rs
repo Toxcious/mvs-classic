@@ -600,6 +600,7 @@ impl BackdropHost {
         r.lava_at = None;
         r.wind_at = None;
         r.hole_at = None;
+        r.blackout_at = None;
         r.floor_decals.clear();
         r.set_component_meshes(&mvs_render::cmesh::ComponentMeshes::default());
         // (the court's ball is a sim item's: hidden)

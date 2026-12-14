@@ -1009,8 +1009,8 @@ impl MatchLoop {
         // The warm-up (the characters' mesh and actor warm-up, one empty draw): what the match may draw made
         // before its first frame, so no first spawn makes it in play.
         laps.lap("stage");
-        // (the port's own Rising Lava, Wind, Black Hole and floods: their looks compiled before the match, not as they
-        // start)
+        // (the port's own Rising Lava, Wind, Black Hole, Blackout and floods: their looks compiled before the match, not
+        // as they start)
         {
             use mvs_sim::world::own_rules::Rule;
             if may_have(&world, Rule::LavaFloor) {
@@ -1021,6 +1021,9 @@ impl MatchLoop {
             }
             if may_have(&world, Rule::BlackHole) {
                 renderer.load_hole()?;
+            }
+            if may_have(&world, Rule::Blackout) {
+                renderer.load_blackout()?;
             }
             if may_have(&world, Rule::Flood) {
                 renderer.load_flood(mvs_render::flood::FloodStyle::Tropical)?;

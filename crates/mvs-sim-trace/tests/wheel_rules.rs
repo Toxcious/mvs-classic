@@ -10,7 +10,7 @@ use mvs_sim::{Event, InputState, Real, World};
 use mvs_sim_trace::harness::{self, Harness};
 
 /// The wheel's own rules and the pool's joins, in `mvs_mutators::ALL`'s order.
-const POOL: [&str; 14] = [
+const POOL: [&str; 15] = [
     "Mutator_GrowWithDamage",
     "Mutator_InstantKill",
     "Mutator_ShrinkBlastBoxLastPoint",
@@ -25,6 +25,7 @@ const POOL: [&str; 14] = [
     "Chaos_Ghosts",
     "Chaos_Flood",
     "Chaos_StormFlood",
+    "Chaos_Blackout",
 ];
 
 fn at(key: &str) -> usize {
@@ -258,4 +259,64 @@ fn flood_and_storm_flood_raise_their_water_and_drain_it_with_the_window() {
         assert_eq!(own_rules::water_at(&h.w, 0.0), None, "{key}: gone with its window");
         assert_eq!(own_rules::water_speed(&h.w, f), 1.0, "{key}");
     }
+}
+
+#[test]
+fn blackout_fades_in_and_changes_nothing_a_fighter_does() {
+    use own_rules::blackout_at;
+    let Some(mut plain) = landed() else { return };
+    let Some(mut dark) = landed() else { return };
+    assert_eq!(blackout_at(&dark.w, 0.0), None);
+    change_to(&mut dark.w, Some(at("Chaos_Blackout")));
+    // (both jump and walk the same, one in the dark)
+    let mut fades = Vec::new();
+    for k in 0..90 {
+        let mut i = vec![InputState::default(); plain.w.players.len()];
+        i[0].jump = k < 20;
+        i[1].x = if k < 45 { 1.0 } else { -1.0 };
+        plain.step(&i);
+        dark.step(&i);
+        fades.push(blackout_at(&dark.w, 0.0).expect("on"));
+    }
+    // (`change_to` keeps the window's clock: the fall is the next test's)
+    assert!(fades.iter().all(|&f| f == 1.0));
+    let diffs: Vec<_> = mvs_trace::diff_frames(&plain.record(), &dark.record())
+        .into_iter()
+        .filter(|d| !d.path.contains("wheel"))
+        .map(|d| format!("{}: {} | {}", d.path, d.expected, d.actual))
+        .collect();
+    assert!(diffs.is_empty(), "the fighters move the same: {diffs:?}");
+    change_to(&mut dark.w, None);
+    assert_eq!(blackout_at(&dark.w, 0.0), None, "gone with its window");
+}
+
+#[test]
+fn blackout_lifts_over_its_windows_last_ticks() {
+    use own_rules::{BLACKOUT_FADE, blackout_at};
+    let s = MatchSetup {
+        team_style: TeamStyle::OneVsOne,
+        players: vec![player("superman"), player("shaggy")],
+        rules: Some(Rules { knockouts_to_win: 99.0, duration: 420.0, stocks: false }),
+        wheel: Some(Wheel { seconds: 3.0, warn: 1.0, ..Wheel::of(vec!["Chaos_Blackout".to_owned()]) }),
+        ..MatchSetup::default()
+    };
+    let Some(mut h) = harness::fresh(&s, 11) else { return };
+    let mut fades = Vec::new();
+    for _ in 0..240 {
+        h.step_recorded();
+        fades.push(blackout_at(&h.w, 0.0));
+    }
+    let fade = usize::try_from(BLACKOUT_FADE).expect("ticks");
+    let first = fades.iter().position(Option::is_some).expect("on");
+    let on: Vec<Real> = fades[first..].iter().map_while(|f| *f).collect();
+    assert_eq!(on.len(), fades.len() - first, "on to the end of the run");
+    assert!(on[0] > 0.0 && on[0] < 0.1, "falls from the window's start: {}", on[0]);
+    assert!(on.windows(2).take(fade - 1).all(|p| p[1] > p[0]), "falls steadily");
+    assert_eq!(on[fade - 1], 1.0, "dark after {fade} ticks");
+    // (the window's end read ahead off the clock: 3 s, of which `on.len()` ticks are gone)
+    let left = Real::from(u16::try_from(180 - on.len()).expect("ticks"));
+    let half = blackout_at(&h.w, left - 12.0).expect("still on");
+    assert!((half - 0.5).abs() < 1e-6, "half lifted 12 ticks before the end: {half}");
+    assert!(blackout_at(&h.w, left - 1.0).is_some_and(|f| f < 0.1), "lifted by the end");
+    assert_eq!(blackout_at(&h.w, left), None, "gone at the end");
 }

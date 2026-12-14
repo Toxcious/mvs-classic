@@ -18,6 +18,7 @@ pub mod actor_view;
 pub mod actors;
 pub mod anim;
 pub mod anim_nodes;
+pub mod blackout;
 pub mod blend;
 pub mod camera;
 mod chars;

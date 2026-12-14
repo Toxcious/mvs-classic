@@ -134,7 +134,7 @@ builds the rule itself, as it builds a queue match's tables).
 - The pool (`mvs-mutators`, each with its tier): Mild (sky blue): Giant, Miniature, Low Gravity, Air Show,
   Shields Up, Moon Jump, Heavyweight, Vampire, Black Hole; Wild (violet): Big Head, Unlimited Jumps, Ability Frenzy, Heavy
   Hitters, Double Damage, Ice Charge, Freeze Touch, Random Items, Grow, Featherweight, Dodge Frenzy, Projectile
-  Party, Rising Lava, Ghosts, Ice Rink, Wind; Chaos (hot orange): Sudden Death (Instant Kill), Shrinking Arena (Final Point
+  Party, Rising Lava, Ghosts, Ice Rink, Wind, Blackout; Chaos (hot orange): Sudden Death (Instant Kill), Shrinking Arena (Final Point
   Shrink), Bomb Rain, and the events Damage Swap, Shuffle, Fresh Start, Underdog, Hot Potato, Body Swap. The reel and the card show a mutator in its tier's colour. Not on the wheel: Silly (a
   whole-match rule).
 - On the wheel, two of the build's mutators end with their window: Sudden Death's 200 damage is taken back off a
@@ -167,7 +167,15 @@ builds the rule itself, as it builds a queue match's tables).
   storm sea with rain, lightning and a waterfall's roar, drawn by the looks approved in `tools/looks/flood-tropical`
   and `tools/looks/flood-storm`; ticked in the Mutators row it is up 20 seconds of every 30). Bomb Rain (dynamite and mines) and Projectile Party (thrown items) run the
   item spawner as Random Items' window does, with that share of its list and one item every 2 seconds; they are
-  the wheel's only, and never on at once with Random Items or each other.
+  the wheel's only, and never on at once with Random Items or each other. Blackout (the wheel's only, a picture
+  alone: no fighter plays differently) darkens the whole picture to black over 0.4 seconds at its window's start,
+  but for a soft-edged pool of light about 190 units round each fighter in play (larger on a taller one, a Giant
+  or the Iron Giant), and lifts over the window's last 0.4 seconds; the decorations, their bulbs, the weather,
+  effects, items and projectiles are seen only inside a pool, and the HUD, the name tags and the wheel's card stay.
+  A rung-out fighter, one Ghosts hides from the screen, and the minions and spawned actors (Jerry, Bugs' safe, the
+  Meeseeks) have no pool of their own; a fighter off the screen keeps its pool where it stands. Drawn by the look
+  in `tools/looks/blackout`, off the match's ticks, so the KO cam, the play of the match, replays and
+  spectators show it as the players saw it.
 - The wheel's events (`mvs-sim` `world/wheel_events.rs`, the wheel's only) act at a window's start, some also at
   its end: Damage Swap (the live player with the most damage and the one with the least trade it), Shuffle (every
   live player moved to another's place, its motion stopped), Fresh Start (every damage halved), Underdog (the

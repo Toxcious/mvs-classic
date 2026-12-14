@@ -187,6 +187,7 @@ impl MatchLoop {
         renderer.lava_at = lava_at(&self.world, alpha, game as f32);
         renderer.wind_at = wind_at(&self.world, alpha, game as f32);
         renderer.hole_at = hole_at(&self.world, alpha, game as f32);
+        renderer.blackout_at = mvs_view::blackout::blackout(&self.world, &self.poser, alpha);
         renderer.flood_at = flood_at(&self.world, alpha, game as f32);
         renderer.winter_at = winter_at(&self.world, alpha, game as f32);
         // (the port's own weather, on the ticks' clock; the player's switch read each frame: a look switched on mid
