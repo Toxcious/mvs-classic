@@ -20,7 +20,15 @@ impl MatchLoop {
         // (the port's own, dev) a film's frame: its camera over the rig, its HUD shown or not
         let filmed = match &mut self.film {
             Some(m) if self.started => {
-                m.frame(self.world.flow.tick).map(|n| (m.camera(n, &self.cam.game_pov), m.shot(n).hud))
+                // (the players' feet, UE cm: the sim's x is UE -Y, its y UE Z)
+                let w = &self.world;
+                let feet: Vec<[f64; 3]> = w
+                    .players
+                    .iter()
+                    .map(|&f| [0.0, -f64::from(w.fighter(f).body.x), f64::from(w.fighter(f).body.y)])
+                    .collect();
+                m.players_at(w.flow.tick, &feet);
+                m.frame(w.flow.tick).map(|n| (m.camera(n, &self.cam.game_pov, f64::from(alpha)), m.shot(n).hud))
             }
             _ => None,
         };

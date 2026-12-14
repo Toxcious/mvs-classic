@@ -39,6 +39,12 @@ pub struct FreeCam {
     pub zoom: f64,
     /// The pivot's move from the game's, UE cm.
     pub pan: [f64; 3],
+    /// Degrees the view is turned about its own forward axis (positive: the horizon's right end rises).
+    pub roll: f64,
+    /// The lens's length as a factor of the game's: 2 shows half as wide a field.
+    pub lens: f64,
+    /// The distance from the pivot before `zoom`, cm, in place of the game's.
+    pub dist: Option<f64>,
     /// The pivot tracks the game's view; false: it stays where `follow(false)` found it.
     following: bool,
     held: Option<([f64; 3], f64)>,
@@ -55,6 +61,9 @@ impl FreeCam {
             pitch,
             zoom: zoom.clamp(0.02, 40.0),
             pan: [0.0; 3],
+            roll: 0.0,
+            lens: 1.0,
+            dist: None,
             following: true,
             held: None,
             toward: 1.0,
@@ -138,20 +147,23 @@ impl FreeCam {
     }
 
     fn dist(&self, pov: &Pov) -> f64 {
-        (self.pivot(pov).1 * self.zoom).min(MAX_DIST)
+        (self.dist.unwrap_or(self.pivot(pov).1) * self.zoom).min(MAX_DIST)
     }
 
     /// The free view of the game's `pov`.
     pub fn view(&self, pov: &Pov) -> Pov {
         let (pivot, d0) = self.pivot(pov);
         let pivot = [0, 1, 2].map(|k| pivot[k] + self.pan[k]);
-        let d = (d0 * self.zoom).min(MAX_DIST);
+        let d = (self.dist.unwrap_or(d0) * self.zoom).min(MAX_DIST);
         let f = pov.front;
         let heading = f[1].atan2(f[0]) + rad(self.yaw);
         let elevation = (f[2].clamp(-1.0, 1.0).asin() - rad(self.pitch)).clamp(rad(-MAX_ELEVATION), rad(MAX_ELEVATION));
         let front = [elevation.cos() * heading.cos(), elevation.cos() * heading.sin(), elevation.sin()];
-        let right = norm(cross([0.0, 0.0, 1.0], front));
-        let up = cross(front, right);
+        let level = norm(cross([0.0, 0.0, 1.0], front));
+        let level_up = cross(front, level);
+        let (s, c) = rad(self.roll).sin_cos();
+        let right = [0, 1, 2].map(|k| level[k] * c + level_up[k] * s);
+        let up = [0, 1, 2].map(|k| level_up[k] * c - level[k] * s);
         let pos = [0, 1, 2].map(|k| pivot[k] - front[k] * d);
         Pov { pos, right, up, front }
     }
@@ -160,9 +172,20 @@ impl FreeCam {
     pub fn camera(&self, pov: &Pov, game: &Camera) -> (Camera, Pov) {
         let p = self.view(pov);
         let target = [0, 1, 2].map(|k| p.pos[k] + p.front[k] * 1000.0);
-        let cam =
-            Camera { origin: p.pos, translated_world_to_view: look_at(p.pos, target), view_to_clip: game.view_to_clip };
-        (cam, p)
+        let mut view = look_at(p.pos, target);
+        if self.roll != 0.0 {
+            // (look_at's columns are the level view's right, up and forward: the rolled view's own in their place)
+            for (k, row) in view.iter_mut().enumerate().take(3) {
+                row[0] = p.right[k];
+                row[1] = p.up[k];
+            }
+        }
+        let mut view_to_clip = game.view_to_clip;
+        if self.lens != 1.0 {
+            view_to_clip[0][0] *= self.lens;
+            view_to_clip[1][1] *= self.lens;
+        }
+        (Camera { origin: p.pos, translated_world_to_view: view, view_to_clip }, p)
     }
 }
 
@@ -215,6 +238,38 @@ mod tests {
         assert!((d2 - d).abs() < 1e-6);
         let seen = [0, 1, 2].map(|k| p.pos[k] + p.front[k] * d);
         near(seen, pivot);
+    }
+
+    #[test]
+    fn a_rolled_view_keeps_its_forward_and_its_level_view_is_look_ats() {
+        let g = game_pov();
+        let game = Camera { origin: g.pos, translated_world_to_view: [[0.0; 4]; 4], view_to_clip: [[1.0; 4]; 4] };
+        let mut c = FreeCam::new(20.0, 3.0, 1.0);
+        let (level, p0) = c.camera(&g, &game);
+        // (the level view's matrix columns are the pov's right, up and forward)
+        for k in 0..3 {
+            assert!((level.translated_world_to_view[k][0] - p0.right[k]).abs() < 1e-9);
+            assert!((level.translated_world_to_view[k][1] - p0.up[k]).abs() < 1e-9);
+            assert!((level.translated_world_to_view[k][2] - p0.front[k]).abs() < 1e-9);
+        }
+        c.roll = 90.0;
+        c.lens = 2.0;
+        let (rolled, p) = c.camera(&g, &game);
+        near(p.front, p0.front);
+        near(p.right, p0.up);
+        assert_eq!(rolled.view_to_clip[0][0], 2.0);
+        assert_eq!(rolled.view_to_clip[2][2], 1.0);
+    }
+
+    #[test]
+    fn a_fixed_distance_takes_the_games_place() {
+        let g = game_pov();
+        let (pivot, _) = pivot_of(&g);
+        let mut c = FreeCam::new(0.0, 0.0, 0.5);
+        c.dist = Some(2000.0);
+        let p = c.view(&g);
+        let d = (0..3).map(|k| (p.pos[k] - pivot[k]).powi(2)).sum::<f64>().sqrt();
+        assert!((d - 1000.0).abs() < 1e-6);
     }
 
     #[test]
