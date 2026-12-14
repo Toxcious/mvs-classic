@@ -28,6 +28,7 @@ impl MatchLoop {
                     .map(|&f| [0.0, -f64::from(w.fighter(f).body.x), f64::from(w.fighter(f).body.y)])
                     .collect();
                 m.players_at(w.flow.tick, &feet);
+                m.picture = sh.swap.size;
                 m.frame(w.flow.tick).map(|_| (m.camera(&self.cam.game_pov, f64::from(alpha)), m.shot(m.at()).hud))
             }
             _ => None,

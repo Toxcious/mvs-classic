@@ -41,7 +41,8 @@
 //! `blur` is motion blur: each picture is the average of that many drawn a part of a frame apart (8 is smooth, 16
 //! for a fast move; the film takes that many times as long to shoot), over the `shutter`'s share of the frame (0.5
 //! without it: a film camera's half-open shutter; 1 smears most). The match and the camera both move between them,
-//! so a fast fighter and a fast pan both blur, and slow motion blurs less, as it would.
+//! so a fast fighter and a fast pan both blur, and slow motion blurs less, as it would. Each of the pictures also
+//! sits a part of a pixel off the others, so their average has smooth edges where nothing moves.
 //!
 //! `studio` (red, green and blue, 0 to 1) films the fighters without the stage: the stage, its fog and its weather
 //! are not drawn and that colour stands in their place (the scene's own colour, before the tone curve and the bloom,
@@ -416,6 +417,8 @@ pub struct Film {
     pub studio: Option<[f32; 3]>,
     /// The players not drawn, by their place among the match's players.
     pub hide: Vec<usize>,
+    /// The size of the picture drawn, pixels (the run's, given before `camera`).
+    pub picture: [u32; 2],
     /// The pictures standing in the stage, their images' paths whole.
     pub cards: Vec<CardFile>,
     /// Each card's picture in the renderer and its size, once loaded.
@@ -550,6 +553,7 @@ impl Film {
             trailed: None,
             studio: file.studio,
             hide: file.hide,
+            picture: [0; 2],
             cards: file.cards,
             loaded: Vec::new(),
         })
@@ -688,6 +692,24 @@ impl Film {
         cam.lens = s.lens;
         cam.roll = s.roll;
         cam.pan = [0, 1, 2].map(|k| pov.right[k] * s.right + if k == 2 { s.up } else { 0.0 });
+        if self.blur > 1 && self.picture[0] > 0 && self.picture[1] > 0 {
+            // (a blurred frame's pictures each sit a part of a pixel off, spread evenly over the pixel: their
+            // average has smooth edges)
+            let k = self.sub + 1;
+            let radical = |mut i: u32, base: u32| {
+                let (mut f, mut r) = (1.0, 0.0);
+                while i > 0 {
+                    f /= f64::from(base);
+                    r += f * f64::from(i % base);
+                    i /= base;
+                }
+                r
+            };
+            cam.shift = [
+                (radical(k, 2) - 0.5) * 2.0 / f64::from(self.picture[0]),
+                (radical(k, 3) - 0.5) * 2.0 / f64::from(self.picture[1]),
+            ];
+        }
         if s.aperture > 0.0 && self.blur > 1 {
             // (the lens at a point of its disc, the points an even spiral over a frame's pictures: an orbit about
             // the pivot leaves the pivot's depth where it is on the picture)

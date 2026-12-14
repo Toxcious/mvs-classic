@@ -45,6 +45,9 @@ pub struct FreeCam {
     pub lens: f64,
     /// The distance from the pivot before `zoom`, cm, in place of the game's.
     pub dist: Option<f64>,
+    /// The picture moved on the screen, in clip units across and up (2 the picture's width or height): a part of a
+    /// pixel, for pictures averaged into one with smooth edges.
+    pub shift: [f64; 2],
     /// The pivot tracks the game's view; false: it stays where `follow(false)` found it.
     following: bool,
     held: Option<([f64; 3], f64)>,
@@ -64,6 +67,7 @@ impl FreeCam {
             roll: 0.0,
             lens: 1.0,
             dist: None,
+            shift: [0.0; 2],
             following: true,
             held: None,
             toward: 1.0,
@@ -185,6 +189,9 @@ impl FreeCam {
             view_to_clip[0][0] *= self.lens;
             view_to_clip[1][1] *= self.lens;
         }
+        // (clip x and y each take the view depth times its term of the third row, and w is the view depth)
+        view_to_clip[2][0] += self.shift[0];
+        view_to_clip[2][1] += self.shift[1];
         (Camera { origin: p.pos, translated_world_to_view: view, view_to_clip }, p)
     }
 }
