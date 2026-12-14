@@ -35,7 +35,8 @@ bot or holds the keys the script lists by tick, so a clip shows the move it was 
 
 The ticks of `keys` count from the countdown's end; the program prints the match tick that falls on, which a film's
 `start` counts from. Beside the replay it writes `<out>.moments.txt`: the tick of every ring-out and of every hit
-that is not a light one, the places a clip is cut to. `film-match --help` has every field. It and the other programs here run through `cargo dev tool <program>`.
+that is not a light one, the places a clip is cut to. `film-match --help` has every field. It and the other
+programs here run through `cargo dev tool <program>`.
 
 A match of bots is the same script with a `bot` level for every player and no `ticks`: it runs to its end, and a
 different `seed` gives a different match.
