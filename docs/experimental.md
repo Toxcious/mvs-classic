@@ -312,5 +312,6 @@ The switch sets `friendly_fire` in the match set-up (`mvs-protocol` `setup.rs`),
 unused switch, `PandaGameMode.FriendlyFire`, as it would behave on every fighter (`mvs-sim` `combat/phases.rs`
 `can_be_hit_by`): a team-mate's melee, projectile or spawned hit deals damage and knockback as an opponent's
 would. Ally buffs still apply; the hitter is no recorded attacker, so it gets no ring-out or assist credit, and
-there is no clank. A fighter's own projectiles and spawned boxes never hit him. Off, team-mates cannot hit each
+there is no clank. What answers a hit on an enemy answers a team-mate's too, as the build's order has it: fire and
+ice attacks burn and freeze him, perks that act on a hit act, and Superman's and Black Adam's grabs take him. A fighter's own projectiles and spawned boxes never hit him. Off, team-mates cannot hit each
 other, as in the beta.
