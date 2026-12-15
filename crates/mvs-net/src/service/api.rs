@@ -458,6 +458,9 @@ pub enum NetEvent {
     /// The way to the relay changed: `slow` while it is signed in and reached by TCP alone (its UDP link off), which
     /// plays slower; told on each change, and at a page's open while slow.
     Way { slow: bool },
+    /// (the port's own) The queue opened on Epic because the signed-in relay runs another game protocol (`proto`):
+    /// a party's search there can miss its other member, whose game may queue on a relay. Told before its `Opened`.
+    QueueOffRelay { proto: u32 },
 }
 
 /// Direct play's state: this PC's addresses a code would name (best first; none: on no

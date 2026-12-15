@@ -414,6 +414,9 @@ pub enum KickNote {
     PartySearchEnded,
     /// CUSTOM_TEXT.partyLeft with '{username}' the other member: they left the party's search.
     PartyLeft(String),
+    /// (the port's own) PARTY_RELAY_VERSION: a party's search failed while this game queued on Epic because its relay
+    /// runs another game version (`theirs`).
+    PartyRelayVersion { theirs: u32 },
 }
 
 /// What the online pre-match tells the screen (the TS's preMatchSession.live calls), in order; account ids are the

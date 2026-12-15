@@ -1597,5 +1597,6 @@ pub fn ts_event(e: &NetEvent) -> Value {
         NetEvent::Link { peer, relayed } => json!({ "t": "link", "peer": peer, "relayed": relayed }),
         // (the port's own: no oracle tape holds one, and the tapes' memory backend has no UDP link)
         NetEvent::Way { slow } => json!({ "t": "way", "slow": slow }),
+        NetEvent::QueueOffRelay { proto } => json!({ "t": "queueOffRelay", "proto": proto }),
     }
 }

@@ -323,6 +323,9 @@ pub fn kick_text(n: &super::online::KickNote) -> String {
         KickNote::PartyRefused => t::PARTY_REFUSED.to_string(),
         KickNote::PartySearchEnded => t::PARTY_SEARCH_ENDED.to_string(),
         KickNote::PartyLeft(name) => t::PARTY_LEFT.replace("{username}", name),
+        KickNote::PartyRelayVersion { theirs } => t::PARTY_RELAY_VERSION
+            .replace("{theirs}", &theirs.to_string())
+            .replace("{ours}", &mvs_protocol::version::PROTOCOL.to_string()),
     }
 }
 

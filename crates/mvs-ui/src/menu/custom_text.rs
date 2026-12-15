@@ -332,6 +332,8 @@ pub const PARTY_LEFT: &str = "{username} left the queue.";
 pub const PARTY_LEADER_QUEUES: &str = "The Party Leader Picks the Mode";
 pub const PARTY_REFUSED: &str = "Your party could not join this queue. Please matchmake again.";
 pub const PARTY_SEARCH_ENDED: &str = "Your party's search ended. Please matchmake again.";
+/// A party's failed search while the relay server runs another game version ({theirs}, this game {ours}).
+pub const PARTY_RELAY_VERSION: &str = "Your party could not queue: your relay server runs another game version ({theirs}, this game {ours}). Use the default server, or wait for its update.";
 /// The match chat's channel on the input and the log's tags.
 pub const CHAT_TO_TEAM: &str = "To (TEAM):";
 pub const CHAT_TO_ALL: &str = "To (ALL):";
@@ -614,18 +616,33 @@ pub const PATH_FAR: &str = "You are far from the other players: this match may l
 /// The online list's line under a player's name: what they are doing (their presence's status). The build's
 /// Game.locres has rich-presence lines ("Lobby", "Matchmaking", "in an online match"), but none in this form.
 pub const STATUS_MENUS: &str = "In Menus";
-pub const STATUS_LOBBY: &str = "In Lobby";
+pub const STATUS_LOBBY: &str = "In a Custom Game Lobby";
 pub const STATUS_QUEUE: &str = "In Queue";
 // The queues a searching player's line names after STATUS_QUEUE ("In Queue: 1v1, FFA").
 pub const STATUS_QUEUE_1V1: &str = "1v1";
 pub const STATUS_QUEUE_2V2: &str = "2v2";
 pub const STATUS_QUEUE_FFA: &str = "FFA";
 pub const STATUS_QUEUE_CHAOS: &str = "Chaos";
+// A queue match's line, by its mode (the player's modes name it).
 pub const STATUS_1V1: &str = "In a 1v1 Match";
 pub const STATUS_2V2: &str = "In a 2v2 Match";
 pub const STATUS_FFA: &str = "In a Free-for-all Match";
-pub const STATUS_MATCH: &str = "In a Match";
-pub const STATUS_SPECTATING: &str = "Spectating a Match";
+pub const STATUS_CHAOS: &str = "In a Chaos Match";
+// A custom lobby's match (no queue mode), by its shape; another shape (two against one) is a custom game alone.
+pub const STATUS_CUSTOM_1V1: &str = "In a 1v1 Custom Game";
+pub const STATUS_CUSTOM_2V2: &str = "In a 2v2 Custom Game";
+pub const STATUS_CUSTOM_FFA: &str = "In a Free-for-all Custom Game";
+pub const STATUS_CUSTOM: &str = "In a Custom Game";
+pub const STATUS_SPECTATING: &str = "Watching a Custom Game";
+
+/// The social panel's Activity fold (above the online list): matchmaking's players searching and matches, counted
+/// from the online list. Its header; the folded line ("1 searching, 2 matches", a zero part left out, NO_ONE when
+/// both are); each queue's row ("2v2", "1 searching", "0 matches").
+pub const ACTIVITY_HEADER: &str = "Activity";
+pub const ACTIVITY_SEARCHING: &str = "searching";
+pub const ACTIVITY_MATCH: &str = "match";
+pub const ACTIVITY_MATCHES: &str = "matches";
+pub const ACTIVITY_NO_ONE: &str = "No one in matchmaking";
 
 // The stage select screen (the port's own; menu/screens/stage_select). A stage's name is its MapData's display name
 // from the player's text; these are the screen's own words.

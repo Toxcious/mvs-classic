@@ -734,6 +734,9 @@ impl NetService {
             match self.set_epic_mode(&e, RelayMode::Force) {
                 Err(why) => self.post(page, NetEvent::Closed(ClosedWhy::NotRelayed { text: why })),
                 Ok(()) => {
+                    if let Some(proto) = other.as_deref().and_then(|p| p.parse().ok()) {
+                        self.post(page, NetEvent::QueueOffRelay { proto });
+                    }
                     let s = QueueSession::open(self, page, BackendKind::Epic, now);
                     self.place(page, Session::Queue(s), now);
                 }

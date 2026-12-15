@@ -90,6 +90,9 @@ pub struct QueueSession {
     /// (the port's) the search ended while no screen was up: the main menu's note.
     pub ended: Option<KickNote>,
     pub party: Option<PartyQueue>,
+    /// (the port's own) The queue went to Epic because the signed-in relay runs this other game protocol
+    /// (NetEvent::QueueOffRelay): a party's search that ends says so.
+    pub relay_other: Option<u32>,
     /// This game's loadout for a character, sent with the join.
     pub loadout: Option<NetLoadout>,
     /// This game's compatibility id, sent with each join.
@@ -145,6 +148,7 @@ impl QueueSession {
             left: KickNote::Left,
             ended: None,
             party,
+            relay_other: None,
             loadout: None,
             compat,
             cancelling: false,
@@ -373,7 +377,7 @@ impl QueueSession {
         let ended = match why {
             Some(QueueWhy::Left) => self.left.clone(),
             Some(QueueWhy::Compat) => KickNote::CompatMissing,
-            _ if refused => KickNote::PartyRefused,
+            _ if refused => self.party_note(KickNote::PartyRefused),
             _ => KickNote::Error,
         };
         // (the port's) an end while no screen is up is kept for the return (a cancel cannot come from there)
@@ -558,12 +562,24 @@ impl QueueSession {
         if self.party.is_none() || self.found.is_some() {
             return;
         }
+        let note = self.party_note(note);
         if self.live {
             out.push(QOut::Screen(PreMatchEvent::Kick(note)));
             return;
         }
         self.ended = Some(note);
         self.searching = false;
+    }
+
+    /// (the port's own) A party's failed search while the queue is on Epic for the relay's version: the note names
+    /// the relay, since a party's two games meet only on the same queue server.
+    fn party_note(&self, note: KickNote) -> KickNote {
+        match (self.relay_other, &note) {
+            (Some(theirs), KickNote::PartyRefused | KickNote::PartySearchEnded | KickNote::PartyLeft(_)) => {
+                KickNote::PartyRelayVersion { theirs }
+            }
+            _ => note,
+        }
     }
 
     /// (the port's own) The other member's say to the party's search (partyQueueSay): true when the search took it.
@@ -805,6 +821,22 @@ mod tests {
         out.clear();
         q.pump(JOIN_ANSWER_MS * 2.0, &mut out);
         assert!(out.is_empty() && q.searching && q.next_due().is_none());
+    }
+
+    #[test]
+    fn a_partys_end_names_the_relays_version_when_the_queue_is_off_the_relay() {
+        let party = PartyQueue { leader: true, list: QueueParty { members: vec!["me".into(), "p2".into()] } };
+        let mut q = QueueSession::new(vec![QueueMode::TwoVTwo], Some(party), "c1".into());
+        q.live = true;
+        let mut out = Vec::new();
+        q.party_ended(KickNote::PartyLeft("Two".into()), &mut out);
+        assert_eq!(out, [QOut::Screen(PreMatchEvent::Kick(KickNote::PartyLeft("Two".into())))]);
+        out.clear();
+        q.relay_other = Some(36);
+        q.party_ended(KickNote::PartyLeft("Two".into()), &mut out);
+        q.party_ended(KickNote::PartySearchEnded, &mut out);
+        let note = QOut::Screen(PreMatchEvent::Kick(KickNote::PartyRelayVersion { theirs: 36 }));
+        assert_eq!(out, [note.clone(), note]);
     }
 
     #[test]
