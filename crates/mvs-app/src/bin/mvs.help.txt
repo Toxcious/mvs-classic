@@ -44,6 +44,7 @@ mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter
   [--online-desync-at <tick>] [--feed <trace match>]]
   [--queue-fake [--queue-bots <s>] [--queue-start <s>] [--queue-vote-no] [--queue-path <pm.path json>]]
   [--fake-lobbies] (dev: the custom games list shows ten made-up lobbies)
+  [--fake-online] (dev: the social panel shows as signed in, its online list made-up players in every status)
   [--fake-device-lost <frame>] (dev: with `--play` too: the graphics device taken as lost at the window's
   <frame>th present: the run ends as a driver crash would end it, with its crash.log line and exit code 3; the box
   shows with `--foreground` only, a test run being a background one)

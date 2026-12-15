@@ -115,6 +115,8 @@ struct Args {
     queue_fake: Option<mvs_app::online::fake_queue::FakeOptions>,
     /// (dev) `--fake-lobbies`: the custom games list shows this many made-up lobbies.
     fake_lobbies: Option<u32>,
+    /// (dev) `--fake-online`: the social panel shown signed in, its online list made-up players.
+    fake_online: bool,
     /// `--load-bench`: the loads timed (`mvs_app::load_bench`), then the program leaves.
     load_bench: bool,
     /// `--match-sweep`: every fighter and skin through a custom game's load and first ticks (`mvs_app::match_sweep`).
@@ -294,6 +296,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         online_feed: None,
         queue_fake: None,
         fake_lobbies: None,
+        fake_online: false,
         load_bench: false,
         sweep: None,
         muted: false,
@@ -553,6 +556,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                 a.queue_fake.get_or_insert_with(Default::default).find_s = secs(it.next(), "--queue-bots")?
             }
             "--fake-lobbies" => a.fake_lobbies = Some(10),
+            "--fake-online" => a.fake_online = true,
             "--fake-device-lost" => a.shell.fake_device_lost = Some(u64::from(num(it.next(), "--fake-device-lost")?)),
             "--queue-start" => {
                 a.queue_fake.get_or_insert_with(Default::default).start_s = secs(it.next(), "--queue-start")?
@@ -691,6 +695,9 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
     if a.fake_lobbies.is_some() && !a.play {
         return Err("--fake-lobbies: only with --play".to_owned());
     }
+    if a.fake_online && !a.play {
+        return Err("--fake-online: only with --play".to_owned());
+    }
     if a.queue_fake.is_some() && !a.play {
         return Err(
             "--queue-fake, --queue-bots (or the input script's {\"query\"} line with queue=fake / queueBots): only with --play"
@@ -826,6 +833,10 @@ fn run(a: Args) -> mvs_app::Result<()> {
         let hub = shell.online.get_or_insert_with(|| mvs_app::online::glue::start_offline(&shell.data)).clone();
         hub.borrow_mut().fake_lobbies =
             a.fake_lobbies.map(|count| mvs_app::online::fake_lobbies::FakeLobbies { count, icons: Vec::new() });
+    }
+    if a.fake_online {
+        let hub = shell.online.get_or_insert_with(|| mvs_app::online::glue::start_offline(&shell.data)).clone();
+        hub.borrow_mut().fake_online = true;
     }
     // (a replay file plays at once under a script too: its frames drive the replay's controls)
     let first = if a.run.script.active() && a.play_replay.is_none() {

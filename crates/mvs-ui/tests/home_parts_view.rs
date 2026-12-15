@@ -520,3 +520,58 @@ fn the_longest_queue_line_fits_the_row() {
     let right = c.transform[4] + c.transform[0] * c.size[0];
     assert!(p.transform[4] >= c.transform[4] && end <= right, "the line ends at {end}, the row at {right}");
 }
+
+/// The Activity fold over the online list (the Large panel): open by default with its rows, its line in their place
+/// once it folds, and gone in the Small strip.
+#[test]
+fn the_activity_fold_sums_matchmaking_and_folds() {
+    use mvs_protocol::online::QueueMode;
+    use mvs_ui::menu::online::{OnlinePlayer, PresenceStatus};
+    use mvs_ui::menu::widgets::social::{SocialList, SocialPanel};
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    s.view.session.online.connected = true;
+    let w = shown(&mut e, &mut s, "UI_SocialPanel");
+    frames(&mut e, &mut s, 1.0, 0.2);
+    s.with_cx(&mut e.run(), |cx| cx.visit::<SocialPanel, _>(w, |p, cx| p.set_mode(cx, 2, false, true)));
+    frames(&mut e, &mut s, 1.3, 0.1);
+    let p = |id: &str, status, modes: &[QueueMode]| OnlinePlayer {
+        id: id.into(),
+        name: id.into(),
+        present: true,
+        status: Some(status),
+        modes: modes.to_vec(),
+        ..Default::default()
+    };
+    s.view.session.online.listed = vec![
+        p("a", PresenceStatus::Queue, &[QueueMode::OneVOne, QueueMode::TwoVTwo]),
+        p("b", PresenceStatus::OneVOne, &[QueueMode::OneVOne]),
+        p("c", PresenceStatus::OneVOne, &[QueueMode::OneVOne]),
+        p("d", PresenceStatus::TwoVTwo, &[]),
+    ];
+    frames(&mut e, &mut s, 1.5, 0.5);
+    let l = s.view.tree().find_in(w, "socialListRecent");
+    let t = s.view.tree();
+    assert!(s.view.visible_in_hierarchy(l), "the fold shows in the Medium panel");
+    assert!(!s.view.visible_in_hierarchy(t.find_in(l, "ActivityLine")), "open: the rows, not the line");
+    let cell = |n: &str| t.widget(t.find_in(l, n)).text.clone();
+    assert_eq!(
+        [cell("ActivityMode0"), cell("ActivitySearching0"), cell("ActivityMatches0")],
+        ["1v1", "1 searching", "1 match"]
+    );
+    assert_eq!(
+        [cell("ActivityMode3"), cell("ActivitySearching3"), cell("ActivityMatches3")],
+        ["Chaos", "0 searching", "0 matches"]
+    );
+    assert!(t.painted(t.find_in(l, "ActivityMatches3")).is_some(), "the rows are painted");
+    s.with_cx(&mut e.run(), |cx| cx.visit::<SocialList, _>(l, |l, cx| l.set_collapsed(cx, true)));
+    frames(&mut e, &mut s, 2.1, 0.2);
+    let t = s.view.tree();
+    let line = t.find_in(l, "ActivityLine");
+    assert_eq!(t.widget(line).text, "1 searching, 1 match");
+    assert!(s.view.visible_in_hierarchy(line), "folded: the line");
+    assert!(!s.view.visible_in_hierarchy(t.find_in(l, "ActivitySearching1")), "folded: no rows");
+    s.with_cx(&mut e.run(), |cx| cx.visit::<SocialPanel, _>(w, |p, cx| p.set_mode(cx, 0, false, true)));
+    frames(&mut e, &mut s, 2.4, 0.2);
+    assert!(!s.view.visible_in_hierarchy(l), "the Small strip has no fold");
+}

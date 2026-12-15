@@ -28,7 +28,8 @@ pub struct OnlinePlayer {
     pub present: bool,
     /// (the port's own) What they are doing, as their presence says (None: not known, or a client of before it).
     pub status: Option<PresenceStatus>,
-    /// (the port's own) The queues they search in, as their presence says (empty: none, or not known).
+    /// (the port's own) The queues of their queue session, as their presence says: searched in, or a queue match's
+    /// one mode (empty: none, a custom game, or not known).
     pub modes: Vec<QueueMode>,
 }
 

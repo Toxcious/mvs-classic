@@ -56,7 +56,8 @@ pub struct SocialPlayerData {
     pub icon: String,
     /// (the port's own) What they are doing, from their presence (None: not known).
     pub status: Option<PresenceStatus>,
-    /// (the port's own) The queues they search in (empty: none, or not known).
+    /// (the port's own) The queues of their queue session: searched in, or a queue match's one mode (empty: none, a
+    /// custom game, or not known).
     pub modes: Vec<QueueMode>,
 }
 
@@ -70,27 +71,111 @@ pub fn status_words(s: PresenceStatus) -> &'static str {
         PresenceStatus::OneVOne => t::STATUS_1V1,
         PresenceStatus::TwoVTwo => t::STATUS_2V2,
         PresenceStatus::Ffa => t::STATUS_FFA,
-        PresenceStatus::Match => t::STATUS_MATCH,
+        PresenceStatus::Match => t::STATUS_CUSTOM,
         PresenceStatus::Spectating => t::STATUS_SPECTATING,
     }
 }
 
-/// (the port's own) The line under a row's name: the status' words, a searching player's queues named after them.
+/// (the port's own) A queue mode's short name ("1v1", "Chaos").
+fn mode_name(m: QueueMode) -> &'static str {
+    use crate::menu::custom_text as t;
+    match m {
+        QueueMode::OneVOne => t::STATUS_QUEUE_1V1,
+        QueueMode::TwoVTwo => t::STATUS_QUEUE_2V2,
+        QueueMode::Ffa => t::STATUS_QUEUE_FFA,
+        QueueMode::Chaos => t::STATUS_QUEUE_CHAOS,
+    }
+}
+
+/// Whether a status is a match a player plays in (not watched).
+fn in_match(s: PresenceStatus) -> bool {
+    matches!(s, PresenceStatus::OneVOne | PresenceStatus::TwoVTwo | PresenceStatus::Ffa | PresenceStatus::Match)
+}
+
+/// (the port's own) The line under a row's name: the status' words, a searching player's queues named after them; a
+/// match by its queue mode when the player names one, else a custom game's by its shape. A client of before the
+/// modes in a match sends none: its queue match reads as a custom game's (the update gate ends such a client's
+/// online play once a newer release is out).
 fn status_line_text(s: PresenceStatus, modes: &[QueueMode]) -> String {
     use crate::menu::custom_text as t;
-    if s != PresenceStatus::Queue || modes.is_empty() {
+    if s == PresenceStatus::Queue && !modes.is_empty() {
+        let names: Vec<&str> = modes.iter().map(|&m| mode_name(m)).collect();
+        return format!("{}: {}", t::STATUS_QUEUE, names.join(", "));
+    }
+    if !in_match(s) {
         return status_words(s).to_owned();
     }
-    let names: Vec<&str> = modes
-        .iter()
-        .map(|m| match m {
-            QueueMode::OneVOne => t::STATUS_QUEUE_1V1,
-            QueueMode::TwoVTwo => t::STATUS_QUEUE_2V2,
-            QueueMode::Ffa => t::STATUS_QUEUE_FFA,
-            QueueMode::Chaos => t::STATUS_QUEUE_CHAOS,
-        })
-        .collect();
-    format!("{}: {}", t::STATUS_QUEUE, names.join(", "))
+    match (modes.first(), s) {
+        (Some(QueueMode::Chaos), _) => t::STATUS_CHAOS,
+        (Some(_), s) => status_words(s),
+        (None, PresenceStatus::OneVOne) => t::STATUS_CUSTOM_1V1,
+        (None, PresenceStatus::TwoVTwo) => t::STATUS_CUSTOM_2V2,
+        (None, PresenceStatus::Ffa) => t::STATUS_CUSTOM_FFA,
+        (None, _) => t::STATUS_CUSTOM,
+    }
+    .to_owned()
+}
+
+/// (the port's own) The Activity fold's counts: matchmaking only, from the online list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Activity {
+    /// Players searching, each once however many queues they search in.
+    pub searching: usize,
+    /// Each queue in QUEUE_MODES' order: its mode, players searching it, its matches.
+    pub queues: Vec<(QueueMode, usize, usize)>,
+}
+
+impl Activity {
+    /// Counted from the online list's players. A queue's matches are its players in a match of it, by the queue's
+    /// players a match, rounded up.
+    /// Unverified: only listed players are on the list, so matches with unlisted players count short (two 2v2
+    /// matches with one listed player each count as one).
+    pub fn of(players: &[SocialPlayerData]) -> Activity {
+        use mvs_protocol::queue_rules::{QUEUE_MODES, queue_size};
+        let on = |p: &&SocialPlayerData| p.present;
+        let searching_in = |p: &SocialPlayerData| p.status == Some(PresenceStatus::Queue) && !p.modes.is_empty();
+        let queues = QUEUE_MODES
+            .iter()
+            .map(|&m| {
+                let searching = players.iter().filter(on).filter(|p| searching_in(p) && p.modes.contains(&m)).count();
+                let playing = players
+                    .iter()
+                    .filter(on)
+                    .filter(|p| p.status.is_some_and(in_match) && p.modes.first() == Some(&m))
+                    .count();
+                (m, searching, playing.div_ceil(queue_size(m)))
+            })
+            .collect();
+        let searching = players.iter().filter(on).filter(|p| searching_in(p)).count();
+        Activity { searching, queues }
+    }
+
+    /// The matches of every queue.
+    pub fn matches(&self) -> usize {
+        self.queues.iter().map(|q| q.2).sum()
+    }
+
+    /// The folded line: "1 searching, 2 matches", a part that is zero left out.
+    pub fn line(&self) -> String {
+        use crate::menu::custom_text as t;
+        let mut parts = Vec::new();
+        if self.searching > 0 {
+            parts.push(searching_words(self.searching));
+        }
+        if self.matches() > 0 {
+            parts.push(match_words(self.matches()));
+        }
+        if parts.is_empty() { t::ACTIVITY_NO_ONE.to_owned() } else { parts.join(", ") }
+    }
+}
+
+fn searching_words(n: usize) -> String {
+    format!("{n} {}", crate::menu::custom_text::ACTIVITY_SEARCHING)
+}
+
+fn match_words(n: usize) -> String {
+    use crate::menu::custom_text as t;
+    format!("{n} {}", if n == 1 { t::ACTIVITY_MATCH } else { t::ACTIVITY_MATCHES })
 }
 
 /// Whether a row's player is shown busy (the dot orange): by their status when they sent one (anything but the
@@ -159,7 +244,7 @@ const INVITE_MARGIN: f64 = 12.0;
 /// (the port's own) The status line under the name: its widget's name, the build's body face and its size.
 const STATUS_LINE: &str = "PresenceStatusLine";
 const STATUS_FACE: &str = "NormsCond-Medium";
-const STATUS_SIZE: f64 = 14.0;
+const STATUS_SIZE: f64 = 18.0;
 
 const SP_FOCUS: u32 = 1;
 const SP_UNFOCUS: u32 = 2;
@@ -734,10 +819,37 @@ const SOCIAL_MODE_WIDGETS: [&[&str]; 3] = [
     &["headerLarge", "contentRight", "blurBox", "buttonBGDismissLarge", "SizeBox_Hack", "Offline", "socialListBlocked"],
 ];
 /// Deviation: the panel lists the relay's online list (socialListOnline: everyone listed, there are no friends) under
-/// the header ONLINE_LIST_HEADER. The recently played, platform and offline lists and the Large mode's right column
-/// (search, the request lists, Refresh) stay collapsed, and Large is 500 wide (the build: 1250, with the right
-/// column's 754; the oracle's width, the user's choice).
-const SOCIAL_UNUSED: [&str; 4] = ["RecentlyPlayed", "PlatformOnline", "Offline", "contentRight"];
+/// the header ONLINE_LIST_HEADER, and the recently played list's place holds the port's Activity fold
+/// (init_activity). The platform and offline lists and the Large mode's right column (search, the request lists,
+/// Refresh) stay collapsed, and Large is 500 wide (the build: 1250, with the right column's 754; the oracle's width,
+/// the user's choice).
+const SOCIAL_UNUSED: [&str; 3] = ["PlatformOnline", "Offline", "contentRight"];
+/// (the port's own) The Activity fold: the list it is made in, its fold's save slot, its widgets' names, the parts of
+/// a queue's row with their fill weights, and its texts' padding.
+const ACTIVITY_LIST: &str = "socialListRecent";
+const ACTIVITY_SLOT: &str = "social_activity";
+const ACTIVITY_LINE: &str = "ActivityLine";
+const ACTIVITY_ROWS: &str = "ActivityRows";
+const ACTIVITY_COLUMNS: [(&str, f64); 3] =
+    [("ActivityMode", 0.6), ("ActivitySearching", 1.0), ("ActivityMatches", 1.0)];
+const ACTIVITY_PAD: Margin = Margin { l: 26.0, t: 4.0, r: 16.0, b: 12.0 };
+
+/// (the port's own) The Activity fold's text size: larger than the status line's, read at a glance.
+const ACTIVITY_SIZE: f64 = 20.0;
+
+/// (the port's own) A text of the Activity fold, in the status line's face.
+fn activity_text(cx: &mut Cx<'_>, name: &str, color: Rgba) -> WidgetId {
+    let bundle = cx.view.bundle.clone();
+    let t = cx.view.tree_mut();
+    let w = t.create_plain(&bundle, "TextBlock", name);
+    let x = t.widget_mut(w);
+    x.typeface = Some(STATUS_FACE.to_owned());
+    x.font_size = ACTIVITY_SIZE;
+    x.color = color;
+    x.h_align = HAlign::Left;
+    x.v_align = VAlign::Center;
+    w
+}
 /// (the port's own) The online list is asked for again every LISTED_EVERY_S while the panel is open (Medium or
 /// Large), and as it opens. The build's lists follow the backend's friend events (OnFriendOnline, the
 /// PopulateTimerHandle delays); a list of everyone has none.
@@ -934,8 +1046,12 @@ impl SocialPanel {
         let o = &cx.view.session.online;
         let listed: Vec<SocialPlayerData> = o.listed.iter().map(SocialPlayerData::from).collect();
         let why = o.listed_why_text();
+        Self::show_activity(cx, &Activity::of(&listed));
         for l in Self::lists(cx) {
             let name = Self::list_name(cx, l);
+            if name == ACTIVITY_LIST {
+                continue;
+            }
             let players: &[SocialPlayerData] = match name.as_str() {
                 "socialListOnline" => &listed,
                 _ => &[],
@@ -1097,6 +1213,65 @@ impl SocialPanel {
         for n in SOCIAL_UNUSED {
             let w = find(cx, n);
             wd(cx, w).vis = Vis::Collapsed;
+        }
+    }
+
+    /// (the port's own) The Activity fold, made once into the recently played list (socialListRecent: its header,
+    /// fold arrow and kept fold state, under its own SaveSlot, open by default like the online list): the folded line under the header,
+    /// and in the list's container one row per queue (its name, players searching, matches), which fold with it.
+    fn init_activity(cx: &mut Cx<'_>) {
+        use crate::menu::custom_text as t;
+        let l = find(cx, ACTIVITY_LIST);
+        cx.view.tree_mut().set_prop(l, "SaveSlot", serde_json::json!(ACTIVITY_SLOT));
+        cx.visit::<SocialList, _>(l, |l, cx| {
+            l.set_header_text(cx, t::ACTIVITY_HEADER);
+            l.set_empty_default(cx, "");
+        });
+        let folded = collapse_data().lock().map(|d| d.get(ACTIVITY_SLOT).copied().unwrap_or(false)).unwrap_or(false);
+        cx.visit::<SocialList, _>(l, |l, cx| l.set_collapsed(cx, folded));
+        let (body, container) = {
+            let t = cx.view.tree();
+            (t.find_in(l, "VerticalBox_1"), t.find_in(l, "container"))
+        };
+        let line = activity_text(cx, ACTIVITY_LINE, LIST_LABEL_FOCUS);
+        wd(cx, line).pad = ACTIVITY_PAD;
+        MenuView::add_child(cx, body, line, Some(1));
+        let bundle = cx.view.bundle.clone();
+        let rows = cx.view.tree_mut().create_plain(&bundle, "VerticalBox", ACTIVITY_ROWS);
+        let x = wd(cx, rows);
+        (x.h_align, x.v_align, x.row, x.pad) = (HAlign::Fill, VAlign::Top, 0, ACTIVITY_PAD);
+        MenuView::add_child(cx, container, rows, None);
+        for i in 0..mvs_protocol::queue_rules::QUEUE_MODES.len() {
+            let row = cx.view.tree_mut().create_plain(&bundle, "HorizontalBox", &format!("ActivityRow{i}"));
+            let x = wd(cx, row);
+            (x.h_align, x.pad) = (HAlign::Fill, Margin { l: 0.0, t: 0.0, r: 0.0, b: 8.0 });
+            MenuView::add_child(cx, rows, row, None);
+            for (part, fill) in ACTIVITY_COLUMNS {
+                let w = activity_text(cx, &format!("{part}{i}"), LIST_LABEL_FOCUS);
+                wd(cx, w).fill = fill;
+                MenuView::add_child(cx, row, w, None);
+            }
+        }
+    }
+
+    /// (the port's own) The Activity fold's words from the online list's counts; the folded line shows while folded.
+    fn show_activity(cx: &mut Cx<'_>, a: &Activity) {
+        let l = find(cx, ACTIVITY_LIST);
+        let Some(line) = cx.view.tree().find_opt(l, ACTIVITY_LINE) else { return };
+        wd(cx, line).text = a.line();
+        let folded = cx.visit::<SocialList, _>(l, |l, _| l.is_collapsed).unwrap_or(true);
+        wd(cx, line).vis = if folded { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
+        for (i, &(m, searching, matches)) in a.queues.iter().enumerate() {
+            let cells = [
+                (mode_name(m).to_owned(), LIST_LABEL_FOCUS),
+                (searching_words(searching), if searching > 0 { STATUS_ONLINE } else { LIST_LABEL }),
+                (match_words(matches), if matches > 0 { STATUS_BUSY } else { LIST_LABEL }),
+            ];
+            for ((part, _), (text, color)) in ACTIVITY_COLUMNS.iter().zip(cells) {
+                let w = cx.view.tree().find_in(l, &format!("{part}{i}"));
+                let x = wd(cx, w);
+                (x.text, x.color) = (text, color);
+            }
         }
     }
 
@@ -1284,6 +1459,7 @@ impl Controller for SocialPanel {
             l.set_header_text(cx, crate::menu::custom_text::ONLINE_LIST_HEADER);
             l.set_empty_default(cx, crate::menu::custom_text::NO_PLAYERS_ONLINE);
         });
+        Self::init_activity(cx);
         Self::init_quick_invite(cx);
         // the tab bar's horizontal buttons are not in the bundle: the requests tab stays
         let lb = find(cx, "listBar");
@@ -1373,6 +1549,23 @@ impl Controller for SocialPanel {
         }
         if !self.seen.same(&cx.view.session.online) {
             self.populate(cx);
+        }
+        // (the port's own) the Activity fold shows in Medium and Large, not while inviting (each frame: the mode
+        // transitions' animations key the recently played box's visibility); its line while it is folded (its
+        // header's click folds it)
+        let shown = if self.mode != 0 && !self.quick_invite_mode { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
+        let l = find(cx, ACTIVITY_LIST);
+        for w in [find(cx, "RecentlyPlayed"), l] {
+            if cx.view.tree().widget(w).vis != shown {
+                wd(cx, w).vis = shown;
+            }
+        }
+        if let Some(line) = cx.view.tree().find_opt(l, ACTIVITY_LINE) {
+            let folded = cx.visit::<SocialList, _>(l, |l, _| l.is_collapsed).unwrap_or(true);
+            let vis = if folded { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
+            if cx.view.tree().widget(line).vis != vis {
+                wd(cx, line).vis = vis;
+            }
         }
         if self.mode != 0 && cx.view.now() - self.listed_at >= LISTED_EVERY_S {
             self.ask_listed(cx);
@@ -1843,6 +2036,51 @@ mod tests {
         assert_eq!(status_line_text(Queue, &[OneVOne]), "In Queue: 1v1");
         assert_eq!(status_line_text(Queue, &[OneVOne, TwoVTwo, Ffa, Chaos]), "In Queue: 1v1, 2v2, FFA, Chaos");
         assert_eq!(status_line_text(Menus, &[OneVOne]), "In Menus");
+    }
+
+    #[test]
+    fn a_match_line_says_queue_or_custom_game() {
+        use PresenceStatus::*;
+        use QueueMode as Q;
+        assert_eq!(status_line_text(TwoVTwo, &[Q::TwoVTwo]), "In a 2v2 Match");
+        assert_eq!(status_line_text(TwoVTwo, &[Q::Chaos]), "In a Chaos Match");
+        assert_eq!(status_line_text(Ffa, &[Q::Ffa]), "In a Free-for-all Match");
+        assert_eq!(status_line_text(OneVOne, &[]), "In a 1v1 Custom Game");
+        assert_eq!(status_line_text(TwoVTwo, &[]), "In a 2v2 Custom Game");
+        assert_eq!(status_line_text(Ffa, &[]), "In a Free-for-all Custom Game");
+        assert_eq!(status_line_text(Match, &[]), "In a Custom Game");
+        assert_eq!(status_line_text(Lobby, &[]), "In a Custom Game Lobby");
+        assert_eq!(status_line_text(Spectating, &[]), "Watching a Custom Game");
+    }
+
+    #[test]
+    fn activity_counts_matchmaking_only() {
+        use PresenceStatus::*;
+        use QueueMode as Q;
+        let p = |status, modes: &[Q]| SocialPlayerData {
+            present: true,
+            status: Some(status),
+            modes: modes.to_vec(),
+            ..Default::default()
+        };
+        let none = Activity::of(&[p(Menus, &[]), p(TwoVTwo, &[]), p(Spectating, &[])]);
+        assert_eq!((none.searching, none.matches()), (0, 0));
+        assert_eq!(none.line(), "No one in matchmaking");
+        let mut list = vec![p(Queue, &[Q::OneVOne, Q::TwoVTwo]), p(Queue, &[]), p(TwoVTwo, &[])];
+        list.extend((0..4).map(|_| p(TwoVTwo, &[Q::Chaos])));
+        list.extend((0..3).map(|_| p(OneVOne, &[Q::OneVOne])));
+        let a = Activity::of(&list);
+        assert_eq!(a.searching, 1, "a player on the queue's screen who does not search yet is not counted");
+        assert_eq!(
+            a.queues,
+            vec![(Q::OneVOne, 1, 2), (Q::TwoVTwo, 1, 0), (Q::Ffa, 0, 0), (Q::Chaos, 0, 1)],
+            "three 1v1 players are two matches (one partner unlisted); custom games are left out"
+        );
+        assert_eq!(a.line(), "1 searching, 3 matches");
+        let one = Activity::of(&[p(OneVOne, &[Q::OneVOne]), p(OneVOne, &[Q::OneVOne])]);
+        assert_eq!(one.line(), "1 match");
+        let gone = SocialPlayerData { present: false, ..p(Queue, &[Q::Ffa]) };
+        assert_eq!(Activity::of(&[gone]).searching, 0, "a player not on the list now is not counted");
     }
 
     #[test]

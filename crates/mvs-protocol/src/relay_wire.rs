@@ -111,8 +111,10 @@ pub struct Listed {
 /// `RelayPresence` (wire 3): a player's presence. `busy` in a match, a queue or a pre-match; `listed` the online list
 /// shows them; `invites` false: an invite to them is answered as one to an id that is not online; `status` (the
 /// port's own, in wire 7 with no new version) what they are doing, for the online list's line under the name;
-/// `modes` (as `status`, the port's own) the queues they search in, empty when they do not search. The modes are a
-/// field of their own, not more statuses, so a client of before them still shows the queue's status.
+/// `modes` (as `status`, the port's own) the queues of their queue session: the ones they search in, or in a queue
+/// match its one mode (so a custom game's match, which has none, is told from it); empty otherwise. The modes are a
+/// field of their own, not more statuses, so a client of before them still shows the queue's status (and reads
+/// them on that status only).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Presence {
     pub name: String,

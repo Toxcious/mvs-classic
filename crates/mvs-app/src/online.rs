@@ -6,6 +6,7 @@ pub mod client;
 pub mod desync_report;
 pub mod dev;
 pub mod fake_lobbies;
+pub mod fake_online;
 pub mod fake_queue;
 pub mod gate;
 pub mod glue;
