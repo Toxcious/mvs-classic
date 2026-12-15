@@ -311,11 +311,13 @@ fn warn_keyed(w: &World, key: std::fmt::Arguments, msg: impl FnOnce() -> String)
 
 // ---- solids
 
-/// `kindFlag`: the stage data's bit of a `World.blockers` kind (dynamic: none).
+/// `kindFlag`: the stage data's bit of a `World.blockers` kind (dynamic: none; pawn: the PhysicsBody bit).
+// Unverified: a stage solid that blocks PhysicsBody is taken to block a swept Pawn capsule too (the data keeps no
+// Pawn bit for a sweep; FLOOR / WALL are the fighters' capsule rule).
 fn kind_flag(kind: BlockKind) -> i32 {
     match kind {
         BlockKind::Trace => SOLID_TRACE,
-        BlockKind::Nav => SOLID_NAV,
+        BlockKind::Nav | BlockKind::Pawn => SOLID_NAV,
         BlockKind::Item => SOLID_ITEM,
         BlockKind::Detect => SOLID_DETECT,
         BlockKind::Dynamic => 0,

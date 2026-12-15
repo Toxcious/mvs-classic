@@ -322,7 +322,9 @@ pub fn ship_boxes(w: &World, sh: ShipId, kind: BlockKind, out: &mut Vec<Ground>)
             BlockKind::Trace => pc.trace,
             BlockKind::Nav => pc.nav,
             BlockKind::Item => pc.item,
-            BlockKind::Detect | BlockKind::Dynamic => template(w, x, pc.name).is_some_and(|c| blocks(c, kind)),
+            BlockKind::Detect | BlockKind::Dynamic | BlockKind::Pawn => {
+                template(w, x, pc.name).is_some_and(|c| blocks(c, kind))
+            }
         };
         if !pc.on || !k {
             continue;

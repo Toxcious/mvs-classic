@@ -1588,7 +1588,8 @@ pub fn runtime_solids_moved(w: &mut World) {
 pub fn runtime_blockers(w: &World, kind: BlockKind, base: &[Ground], out: Option<Vec<Ground>>) -> Option<Vec<Ground>> {
     let bit = match kind {
         BlockKind::Trace => SOLID_TRACE,
-        BlockKind::Nav => SOLID_NAV,
+        // (pawn: the PhysicsBody bit, as `traces::solids` kindFlag takes it)
+        BlockKind::Nav | BlockKind::Pawn => SOLID_NAV,
         BlockKind::Item => SOLID_ITEM,
         BlockKind::Detect => SOLID_DETECT,
         BlockKind::Dynamic => 0,

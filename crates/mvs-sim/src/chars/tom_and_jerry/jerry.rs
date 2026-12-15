@@ -605,11 +605,12 @@ fn cap_of(w: &World, id: ActorId) -> Cap {
     }
 }
 
-/// The platforms the move meets: the world's, with IgnorePlatformsCheck (the Capsule's Platform response Ignore) the
-/// stage solids of WorldStatic that block as the stage does (`isStaticSolid` of each: `traces::statics_among`); the
-/// polygon solids after them.
+/// The platforms the move meets: the world's boxes that block the Capsule's object type, Pawn (a shield's
+/// WallbounceCollision among them: it ignores PhysicsBody, not Pawn, so Jerry stops on WW_ShieldActor and its
+/// users' shields), with IgnorePlatformsCheck (the Capsule's Platform response Ignore) the stage solids of WorldStatic
+/// that block as the stage does (`isStaticSolid` of each: `traces::statics_among`); the polygon solids after them.
 fn platforms_of(w: &mut World, ignore: bool) -> StageShapes {
-    let mut all = w.blocker_shapes(BlockKind::Nav);
+    let mut all = w.blocker_shapes(BlockKind::Pawn);
     if !ignore {
         return all;
     }

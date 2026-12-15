@@ -30,6 +30,8 @@ pub enum BlockKind {
     /// WorldStaticDetection.
     Detect,
     Dynamic,
+    /// Pawn: a capsule of object type Pawn that moves by a sweep (Jerry_SpawnedActor's Capsule).
+    Pawn,
 }
 
 /// What a box of [`crate::world::World::blockers_marked_into`] belongs to: the marks of a box
@@ -56,13 +58,14 @@ const fn block_channel(kind: BlockKind) -> &'static str {
         BlockKind::Item => "Item",
         BlockKind::Detect => "WorldStaticDetection",
         BlockKind::Dynamic => "WorldDynamic",
+        BlockKind::Pawn => "Pawn",
     }
 }
 
 /// A channel's response where a template's ResponseArray leaves it out (`CHANNEL_DEFAULT`: DefaultEngine.ini).
 fn channel_default(ch: &str) -> &'static str {
     match ch {
-        "PhysicsBody" | "WorldDynamic" => "ECR_Block",
+        "PhysicsBody" | "WorldDynamic" | "Pawn" => "ECR_Block",
         "Item" => "ECR_Overlap",
         _ => "ECR_Ignore",
     }
@@ -642,8 +645,8 @@ pub fn platform_blockers_marked(
                 BlockKind::Trace => s.trace,
                 BlockKind::Nav => s.nav,
                 BlockKind::Item => s.item,
-                // (`detect` / `dynamic`: from the box's template)
-                BlockKind::Detect | BlockKind::Dynamic => {
+                // (`detect` / `dynamic` / `pawn`: from the box's template)
+                BlockKind::Detect | BlockKind::Dynamic | BlockKind::Pawn => {
                     part_template(w, a.owner, a.cls, s.comp).is_some_and(|c| blocks(c, kind))
                 }
             };
@@ -675,8 +678,8 @@ pub fn platform_blockers_marked(
                 BlockKind::Nav => s.nav,
                 BlockKind::Item => s.item,
                 BlockKind::Detect => s.det,
-                // (`dynamic`: from the box's template)
-                BlockKind::Dynamic => box_template(w, pr, s).is_some_and(|c| blocks(c, kind)),
+                // (`dynamic` / `pawn`: from the box's template)
+                BlockKind::Dynamic | BlockKind::Pawn => box_template(w, pr, s).is_some_and(|c| blocks(c, kind)),
             };
             if !k {
                 continue;
