@@ -141,6 +141,8 @@ const MINION_STENCIL: [u8; 2] = [3, 2];
 /// events' clocks).
 #[derive(Debug)]
 pub(crate) struct Rec {
+    /// The fighter drawn. A hidden minion view keeps its last minion's, which a rollback may have taken out of the
+    /// World: a pass that reads the World by it for every view asks `follows_fighter` first.
     pub(crate) fid: FighterId,
     pub(crate) id: i32,
     pub(crate) key: String,
@@ -483,6 +485,12 @@ impl Rec {
             let root = sk.root();
             sk.pose_locked(clips, c.time, c.looped, root);
         }
+    }
+
+    /// Whether the view follows a fighter of the World: every view but a minion view while no minion of its own lives
+    /// (`fid` is then a fighter it showed before, perhaps gone from a World a rollback restored).
+    pub(crate) fn follows_fighter(&self) -> bool {
+        self.minion.as_ref().is_none_or(|m| m.live.is_some())
     }
 
     /// Whether the sim shows the sub-mesh `tag` (lower case): the character's mesh list has it and SetSubMeshVisibility
@@ -1580,7 +1588,7 @@ impl ViewPoser {
 
     fn place_montage_meshes(&mut self, w: &World) {
         let ViewPoser { recs, draws, meshes, clips, .. } = self;
-        for r in recs.iter_mut() {
+        for r in recs.iter_mut().filter(|r| r.follows_fighter()) {
             let clips = clips.get_mut(&r.key).expect("the view's clips");
             place_montage_meshes(r, w, &draws[&r.key], meshes, clips);
         }
@@ -1589,7 +1597,7 @@ impl ViewPoser {
     /// The characters' pawn components (CharRender.components' place, after the montage
     /// meshes).
     fn place_components(&mut self, w: &World) {
-        for r in &mut self.recs {
+        for r in self.recs.iter_mut().filter(|r| r.follows_fighter()) {
             if let Some(c) = render_of(&r.key).components {
                 (c.place)(r, w);
             }
