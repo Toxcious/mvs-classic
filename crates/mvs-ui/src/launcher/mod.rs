@@ -460,6 +460,8 @@ struct PageState {
     mods_scroll: f32,
     drag: Option<Drag>,
     was_down: bool,
+    /// The scroll bar held by the pointer (any pane's).
+    bar: Option<draw::Bar>,
 }
 
 /// A mod's row held by the pointer: its file, its place when it was taken, the pointer's y then (page pixels), and
@@ -687,11 +689,24 @@ impl LauncherUi {
         } else if self.page.note_pictures_at.is_none() && m.screen == Screen::Home {
             self.page.note_pictures_at = Some(t);
         }
-        let mut c =
-            Canvas { gpu, p: &mut self.painter, fonts: &mut self.fonts, s, size, pointer, t, blocked: false, xf: None };
+        let mut c = Canvas {
+            gpu,
+            p: &mut self.painter,
+            fonts: &mut self.fonts,
+            s,
+            size,
+            pointer,
+            t,
+            blocked: false,
+            xf: None,
+            pressed: pointer.down && !self.page.was_down,
+            bar: self.page.bar.take(),
+        };
         let mut out = Vec::new();
         self.page.type_into(m, keys, typed, t, &mut out);
         screens::page(&mut c, m, &mut self.page, &self.stars, &mut out);
+        // (a bar let go of is dropped)
+        self.page.bar = c.bar.filter(|_| pointer.down);
         self.page.was_down = pointer.down;
         self.painter.draw(gpu, target)?;
         Ok(out)

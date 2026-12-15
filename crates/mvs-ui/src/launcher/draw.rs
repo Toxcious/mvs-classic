@@ -55,6 +55,19 @@ pub struct Canvas<'a> {
     pub blocked: bool,
     /// The transform the shapes that follow take (a 2x2 about an origin, page pixels).
     pub xf: Option<([f32; 4], [f32; 2])>,
+    /// The left button went down this frame.
+    pub pressed: bool,
+    /// The scroll bar the pointer holds, kept by the page between frames.
+    pub bar: Option<Bar>,
+}
+
+/// A scroll bar held by the pointer: its track's top right (which pane's), the pointer's y and the pane's scroll
+/// when it was taken.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Bar {
+    pub track: [f32; 2],
+    pub y0: f32,
+    pub scroll0: f32,
 }
 
 /// The page's size and scale for a window of `w` x `h` pixels.

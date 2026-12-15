@@ -663,7 +663,8 @@ fn online_switches(
 }
 
 /// The step's body between `top` and its actions, scrolled (`slot` the scroll kept): `draw` lays it out from a y and
-/// answers its height.
+/// answers its height. Its bar at the right scrolls it too: its thumb dragged, or a press on its track, which moves
+/// the thumb under the pointer and holds it.
 fn body(c: &mut Canvas, r: [f32; 4], scroll: &mut f32, draw: impl FnOnce(&mut Canvas, f32) -> f32) {
     let pc = c.p.clip;
     c.clip(Some([r[0] - 4.0, r[1], r[2] + 16.0, r[3]]));
@@ -673,11 +674,26 @@ fn body(c: &mut Canvas, r: [f32; 4], scroll: &mut f32, draw: impl FnOnce(&mut Ca
     if c.hover([r[0], r[1], r[2] + 12.0, r[3]]) && c.pointer.wheel != 0.0 {
         *scroll -= c.pointer.wheel * WHEEL_PX;
     }
+    let th = if max > 0.0 { (r[3] * r[3] / h).max(24.0) } else { r[3] };
+    let track = [r[0] + r[2], r[1]];
+    let held = c.bar.filter(|b| b.track == track && max > 0.0);
+    let py = c.pointer.at.map_or(0.0, |p| p[1]);
+    if let Some(b) = held {
+        *scroll = b.scroll0 + (py - b.y0) * max / (r[3] - th);
+    } else if max > 0.0 && c.pressed && c.hover([r[0] + r[2] + 1.0, r[1], 14.0, r[3]]) {
+        let ty = r[1] + (r[3] - th) * (scroll.clamp(0.0, max) / max);
+        if py < ty || py >= ty + th {
+            // (a press on the track off the thumb: the thumb's middle comes to the pointer)
+            *scroll = (py - th * 0.5 - r[1]) * max / (r[3] - th);
+        }
+        c.bar = Some(Bar { track, y0: py, scroll0: scroll.clamp(0.0, max) });
+    }
     *scroll = scroll.clamp(0.0, max);
     if max > 0.0 {
-        let th = (r[3] * r[3] / h).max(24.0);
         let ty = r[1] + (r[3] - th) * (*scroll / max);
-        c.solid([r[0] + r[2] + 6.0, ty + 3.0, 4.0, th - 6.0], rgba(169, 198, 255, 0.22), 2.0);
+        let lit = c.bar.is_some_and(|b| b.track == track) || c.hover([r[0] + r[2] + 1.0, ty, 14.0, th]);
+        let col = if lit { rgba(169, 198, 255, 0.45) } else { rgba(169, 198, 255, 0.22) };
+        c.solid([r[0] + r[2] + 6.0, ty + 3.0, 4.0, th - 6.0], col, 2.0);
     }
 }
 
