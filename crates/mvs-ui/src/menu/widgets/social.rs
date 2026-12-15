@@ -538,8 +538,9 @@ const SL_FOCUS: u32 = 2;
 const SL_UNFOCUS: u32 = 3;
 
 /// UI_SocialList.
-/// Deviation: every entry shows (Players Per Page and the list's paging through its pips are not ported), and
-/// entries keep the caller's order (the build puts an entry that has a Hydra user in front).
+/// Deviation: every entry shows (Players Per Page and the list's paging through its pips are not ported, and the
+/// pips' container stays collapsed: its padding left an empty band under the header, more space above the rows than
+/// below them), and entries keep the caller's order (the build puts an entry that has a Hydra user in front).
 #[derive(Debug)]
 pub struct SocialList {
     pub players: Vec<SocialPlayerData>,
@@ -704,7 +705,7 @@ impl SocialList {
             return;
         }
         let v = if collapsed { Vis::Collapsed } else { Vis::SelfHitTestInvisible };
-        for n in ["container", "labelEmpty", "bottomSpacer", "paginationContainer"] {
+        for n in ["container", "labelEmpty", "bottomSpacer"] {
             let w = find(cx, n);
             wd(cx, w).vis = v;
         }
@@ -738,8 +739,10 @@ impl SocialList {
 
 impl Controller for SocialList {
     fn on_initialized(&mut self, cx: &mut Cx<'_>) {
-        let p = find(cx, "UI_PaginationPips");
-        wd(cx, p).vis = Vis::Collapsed;
+        for n in ["UI_PaginationPips", "paginationContainer"] {
+            let p = find(cx, n);
+            wd(cx, p).vis = Vis::Collapsed;
+        }
         self.update_labels(cx);
         // SetInitialCollapseStatus
         let slot = super::controls::prop_str(cx, "SaveSlot");
@@ -832,7 +835,13 @@ const ACTIVITY_LINE: &str = "ActivityLine";
 const ACTIVITY_ROWS: &str = "ActivityRows";
 const ACTIVITY_COLUMNS: [(&str, f64); 3] =
     [("ActivityMode", 0.6), ("ActivitySearching", 1.0), ("ActivityMatches", 1.0)];
-const ACTIVITY_PAD: Margin = Margin { l: 26.0, t: 4.0, r: 16.0, b: 12.0 };
+/// The space above and below the content is even: the rows' last one keeps its own ACTIVITY_ROW_GAP below it, and the
+/// list's header has HEADER_GAP below it already.
+const ACTIVITY_PAD: Margin = Margin { l: 26.0, t: 22.0, r: 16.0, b: 22.0 };
+const ACTIVITY_ROW_GAP: f64 = 8.0;
+const HEADER_GAP: f64 = 20.0;
+/// The folded line's padding, set by eye so its text sits midway between the two headers.
+const ACTIVITY_LINE_PAD: Margin = Margin { l: 26.0, t: 5.0, r: 16.0, b: 19.0 };
 
 /// (the port's own) The Activity fold's text size: larger than the status line's, read at a glance.
 const ACTIVITY_SIZE: f64 = 20.0;
@@ -1234,17 +1243,18 @@ impl SocialPanel {
             (t.find_in(l, "VerticalBox_1"), t.find_in(l, "container"))
         };
         let line = activity_text(cx, ACTIVITY_LINE, LIST_LABEL_FOCUS);
-        wd(cx, line).pad = ACTIVITY_PAD;
+        wd(cx, line).pad = ACTIVITY_LINE_PAD;
         MenuView::add_child(cx, body, line, Some(1));
         let bundle = cx.view.bundle.clone();
         let rows = cx.view.tree_mut().create_plain(&bundle, "VerticalBox", ACTIVITY_ROWS);
         let x = wd(cx, rows);
-        (x.h_align, x.v_align, x.row, x.pad) = (HAlign::Fill, VAlign::Top, 0, ACTIVITY_PAD);
+        let pad = Margin { t: ACTIVITY_PAD.t - HEADER_GAP, b: ACTIVITY_PAD.b - ACTIVITY_ROW_GAP, ..ACTIVITY_PAD };
+        (x.h_align, x.v_align, x.row, x.pad) = (HAlign::Fill, VAlign::Top, 0, pad);
         MenuView::add_child(cx, container, rows, None);
         for i in 0..mvs_protocol::queue_rules::QUEUE_MODES.len() {
             let row = cx.view.tree_mut().create_plain(&bundle, "HorizontalBox", &format!("ActivityRow{i}"));
             let x = wd(cx, row);
-            (x.h_align, x.pad) = (HAlign::Fill, Margin { l: 0.0, t: 0.0, r: 0.0, b: 8.0 });
+            (x.h_align, x.pad) = (HAlign::Fill, Margin { l: 0.0, t: 0.0, r: 0.0, b: ACTIVITY_ROW_GAP });
             MenuView::add_child(cx, rows, row, None);
             for (part, fill) in ACTIVITY_COLUMNS {
                 let w = activity_text(cx, &format!("{part}{i}"), LIST_LABEL_FOCUS);
