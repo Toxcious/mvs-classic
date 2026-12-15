@@ -377,6 +377,9 @@ pub struct Fx {
     projectiles: IndexMap<i32, ProjFxState>,
     /// Every character's and shared class's module (taken out while its hooks run).
     chars: Vec<CharFx>,
+    /// Events the shared path met while the modules were taken out (a minion module hands its minion's events on from
+    /// its hook) and that need a module's state: drawn once the modules are back.
+    held: Vec<Event>,
     /// The decals placed by the last frame.
     decals: Vec<FloorDecal>,
     /// The level's Emitter actors' systems (begin_level).
@@ -471,6 +474,7 @@ impl Fx {
             di_ended: Vec::new(),
             projectiles: IndexMap::new(),
             chars: CharFx::all(),
+            held: Vec::new(),
             decals: Vec::new(),
             level: Vec::new(),
             item_fx: IndexMap::new(),
@@ -1339,6 +1343,9 @@ impl Fx {
         // it is dropped; one only a module's graphs raise goes to that module; the rest are the shared path's below)
         if self.names_minion(w, e) {
             self.char_takes(|c, fx| c.minion_event(fx, w, e));
+            for e in std::mem::take(&mut self.held) {
+                self.shared_event(w, &e);
+            }
             return;
         }
         if self.char_takes(|c, fx| c.event(fx, w, e)) {
@@ -1533,6 +1540,11 @@ impl Fx {
             Event::ProjectileDeath { cls, fighter, vfx, x, y, ox, rot, scale, .. } => {
                 // (an emitter of the class's own graph that its rule draws)
                 if let Some((k, chars::ProjRule { own_emitter: Some(own), .. })) = chars::proj_rule(w.names.str(cls)) {
+                    if self.chars.is_empty() {
+                        // (handed on from a minion module's hook, the modules taken out: drawn once they are back)
+                        self.held.push(e.clone());
+                        return;
+                    }
                     let mut chars = std::mem::take(&mut self.chars);
                     let taken = own(&mut chars[k], self, w, e);
                     self.chars = chars;

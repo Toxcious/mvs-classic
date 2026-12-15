@@ -111,3 +111,36 @@ fn educated_bursts_at_its_end() {
     }
     assert_eq!(seen, 1, "one burst at its end");
 }
+
+/// Batman's bomb stuck to Steven's Watermelon: its attach and explosion effects are the bomb class's own, which
+/// the Watermelon's module hands on to the shared path from inside its hook: they are drawn once the modules are back.
+#[test]
+fn a_bomb_stuck_to_a_watermelon_keeps_the_effects_running() {
+    use mvs_anim::montage::PROXY_NONE;
+    use mvs_sim::fighter::anim::montages::start_montage;
+    let Some(store) = store() else { return };
+    let data =
+        Arc::new(GameData::load(&store, &["steven", "batman"], "trainingroomsmall").expect("the gamedata kind loads"));
+    let player = |c: &str| MatchPlayer { character: Some(c.into()), ..MatchPlayer::default() };
+    let setup = MatchSetup { players: vec![player("steven"), player("batman")], ..MatchSetup::default() };
+    let mut w = World::new(data, 1, &setup).expect("binds");
+    let mut poser = ViewPoser::new(&store, &w).expect("the views");
+    let mut fx = Fx::new(&store, 1).expect("the player");
+    run(&mut w, &mut poser, &mut fx, 60);
+    let (steven, batman) = (w.players[0], w.players[1]);
+    let m = w.lit("Steven_Special_SpitHeal_Montage");
+    start_montage(&mut w, steven, m, &PROXY_NONE, None);
+    let mut melon = None;
+    for _ in 0..600 {
+        run(&mut w, &mut poser, &mut fx, 1);
+        melon = w.pawns.as_ref().and_then(|p| p.iter().copied().find(|&f| f != steven && f != batman));
+        if melon.is_some() {
+            break;
+        }
+    }
+    let melon = melon.expect("a Watermelon comes out");
+    run(&mut w, &mut poser, &mut fx, 5);
+    let bomb = w.lit("Buff_DelayKnockUp_C");
+    spawn_buff(&mut w, melon, bomb, 0.0, Some(1), Some(batman), true, None).expect("the bomb");
+    run(&mut w, &mut poser, &mut fx, 240);
+}
