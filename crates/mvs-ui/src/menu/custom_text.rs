@@ -705,11 +705,6 @@ pub const LAYOUT_NO_ROOF: &str = "No Roof";
 pub const LAYOUT_THREE_PLATFORMS: &str = "3 Platforms";
 pub const LAYOUT_THREE_PLATFORMS_1V1: &str = "3 Platforms 1 vs 1";
 
-/// The players a layout takes: "2-4 players", "4 players".
-pub fn players_line(min: f64, max: f64) -> String {
-    if min == max { format!("{min} players") } else { format!("{min}-{max} players") }
-}
-
 /// The card's number in the strip: "Stage 04" and its " / 10".
 pub fn stage_number(at: usize, of: usize) -> (String, String) {
     (format!("{STAGE_WORD} {at:02}"), format!("/ {of:02}"))

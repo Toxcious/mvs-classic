@@ -81,12 +81,6 @@ impl Place {
     pub fn stages(&self) -> impl Iterator<Item = &str> {
         self.variants.iter().map(|v| v.stage.as_str())
     }
-
-    /// The players a layout takes, as its meta line shows them.
-    pub fn players(&self) -> (f64, f64) {
-        let d = &self.variant().map.data;
-        (d.min, d.max)
-    }
 }
 
 /// The places of `maps` in the table's order (a stage the table does not name and each custom map, a place of its own,

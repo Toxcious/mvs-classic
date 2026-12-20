@@ -607,7 +607,7 @@ pub fn build(
     add(cx, banner, lines);
     add(cx, root, banner);
 
-    // the stage's block: its number, name, players and layouts
+    // the stage's block: its number, name and layouts
     let info = panel(cx, "VerticalBox", "StageInfo");
     on_canvas(cx, info, [0.0, 1.0], [0.0, 1.0], [3.0 * EM, -11.2 * EM]);
     cx.view.tree_mut().widget_mut(info).transform.pivot = [0.0, 1.0];
@@ -644,10 +644,18 @@ pub fn build(
         x.line_height = 0.95;
     }
     add(cx, info, name);
+    // the Random card's line and a place's layout tiles share one slot, the tiles' row holding its height while
+    // hidden, so the name above stays put from card to card
+    let below = panel(cx, "Overlay", "StageBelow");
     let meta = text(cx, "StageMeta", "", FACE, 1.05 * EM, 0.12, alpha(col(WHITE), 0.85));
-    add(cx, info, meta);
+    cx.view.tree_mut().widget_mut(meta).v_align = VAlign::Top;
+    add(cx, below, meta);
     let tabs_row = panel(cx, "HorizontalBox", "Layouts");
-    cx.view.tree_mut().widget_mut(tabs_row).pad = Margin { t: 0.6 * EM, ..Margin::default() };
+    {
+        let x = cx.view.tree_mut().widget_mut(tabs_row);
+        x.pad = Margin { t: 0.6 * EM, ..Margin::default() };
+        x.v_align = VAlign::Top;
+    }
     let layout_key = glyph(cx, "Tab", "Gamepad_FaceButton_Top", EM);
     let layout_hint = layout_key.root;
     {
@@ -700,7 +708,8 @@ pub fn build(
         add(cx, tabs_row, column);
         tab_list.push(Tab { root: column, text: t, frame, picture: p, tick, interactor: i });
     }
-    add(cx, info, tabs_row);
+    add(cx, below, tabs_row);
+    add(cx, info, below);
     add(cx, root, info);
 
     // the strip: each card's outline, its slanted cut of the picture, its pick badge and its bar

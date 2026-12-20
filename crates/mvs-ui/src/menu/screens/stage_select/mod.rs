@@ -1,5 +1,5 @@
 //! (the port's own) The stage select screen: the stages offered as a strip of cards over the focused stage drawn live
-//! behind the screen (the night until a stage is drawn), its name, players and layout tiles, and a time of day and
+//! behind the screen (the night until a stage is drawn), its name and layout tiles, and a time of day and
 //! weather pick per stage. It stands in for the beta's map picker (UI_LAB_MapSelector) wherever a map is picked: the Lab, a custom
 //! game's rotation, Local Play's rotation and a Waves run.
 //!
@@ -483,8 +483,7 @@ impl StageSelect {
                 let x = t.widget_mut(ui.name);
                 x.text = p.name.clone();
                 x.font_size = tree::pt(if long { tree::NAME_LONG } else { tree::NAME });
-                let (lo, hi) = if self.spec.big && p.variant().open { (5.0, 8.0) } else { p.players() };
-                t.widget_mut(ui.meta).text = words::players_line(lo, hi);
+                t.widget_mut(ui.meta).vis = Vis::Collapsed;
                 let custom = p.variant().map.data.custom;
                 t.widget_mut(ui.custom_mark).vis = if custom { Vis::HitTestInvisible } else { Vis::Collapsed };
             }
@@ -495,7 +494,9 @@ impl StageSelect {
                 x.text = words::RANDOM_WORD.to_string();
                 x.font_size = tree::pt(tree::NAME);
                 let meta = if b.multi { words::RANDOM_META_MULTI } else { words::RANDOM_META };
-                t.widget_mut(ui.meta).text = meta.to_string();
+                let x = t.widget_mut(ui.meta);
+                x.text = meta.to_string();
+                x.vis = Vis::HitTestInvisible;
                 t.widget_mut(ui.custom_mark).vis = Vis::Collapsed;
             }
         }
@@ -503,11 +504,16 @@ impl StageSelect {
         // show framed in orange and checked (a rotation: each picked one checked)
         let variants = place.as_ref().map_or(&[][..], |p| &p.variants[..]);
         let many = variants.len() > 1;
-        t.widget_mut(ui.tabs_row).vis = if many { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
+        // (hidden, not collapsed, with its first tile kept: the row holds its height so the name stays put)
+        t.widget_mut(ui.tabs_row).vis = if many { Vis::SelfHitTestInvisible } else { Vis::Hidden };
         let mut tab_open = Vec::new();
         for (j, tab) in ui.tabs.iter().enumerate() {
-            let Some(v) = variants.get(j) else {
-                t.widget_mut(tab.root).vis = Vis::Collapsed;
+            let Some(v) = variants.get(j).filter(|_| many) else {
+                t.widget_mut(tab.root).vis = if j == 0 { Vis::Hidden } else { Vis::Collapsed };
+                if j == 0 {
+                    // (a word, so the name line under the tile is measured)
+                    t.widget_mut(tab.text).text = words::LAYOUT_STANDARD.to_string();
+                }
                 tab_open.push((tab.interactor, false));
                 continue;
             };
