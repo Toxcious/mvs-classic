@@ -9,7 +9,17 @@ use crate::{
 pub enum Overlay {
     Ready,
     Recording,
-    Saved { hits: usize, damage: f64, frames: u32, key: Option<&'static str>, pad: bool, compact: bool },
+    Saved {
+        hits: usize,
+        damage: f64,
+        frames: u32,
+        key: Option<&'static str>,
+        /// L3 is free for the replay and a pad is in.
+        pad_free: bool,
+        /// Player 1's last input came from a pad.
+        using_pad: bool,
+        compact: bool,
+    },
     Empty,
     Review(Timeline),
 }
@@ -119,8 +129,8 @@ pub fn draw(overlay: Overlay, size: [u32; 2], fonts: &mut Fonts, list: &mut Elem
     }
     let x = p.width * 0.5;
     match overlay {
-        Overlay::Saved { hits, damage, frames, key, pad, compact } => {
-            let hint = words::replay_hint(key, pad);
+        Overlay::Saved { hits, damage, frames, key, pad_free, using_pad, compact } => {
+            let hint = words::replay_hint(key, pad_free, using_pad);
             let count = words::attempt_saved(hits);
             if compact {
                 p.strip(x - 144., 43., 294., 42., INK);

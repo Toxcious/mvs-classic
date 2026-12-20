@@ -67,7 +67,6 @@ struct Review {
     previous: u32,
     repeat: f64,
     seeks: Vec<(Kept, MatchCamera)>,
-    pad: bool,
     slow: bool,
     failed: bool,
 }
@@ -202,7 +201,7 @@ impl Attempts {
         let damage = (a.first..=a.last).map(|t| c.at(t).damage).sum();
         self.notice = Some((a.hits, damage, a.last - a.first + 1));
     }
-    fn select(&mut self, at: usize, aspect: f64, pad: bool) {
+    fn select(&mut self, at: usize, aspect: f64) {
         let c = &self.clips[at];
         let mut r = Box::new(Review {
             at,
@@ -213,7 +212,6 @@ impl Attempts {
             previous: u32::MAX,
             repeat: 0.,
             seeks: Vec::new(),
-            pad,
             slow: false,
             failed: false,
         });
@@ -228,11 +226,6 @@ impl Attempts {
         r.previous = buttons;
         let key =
             |s: &str| input.menu.iter().any(|e| matches!(e,MenuInput::Key{key,down:true,repeat:false,..} if *key==s));
-        if edge != 0 {
-            r.pad = true
-        } else if input.menu.iter().any(|e| matches!(e, MenuInput::Key { down: true, .. })) {
-            r.pad = false
-        }
         let down = |s: &str, n: u32| key(s) || edge & (1 << n) != 0;
         if escape || down("Escape", 1) {
             return Action::Close;
@@ -241,8 +234,7 @@ impl Attempts {
         if down("Up", 4) || down("Down", 5) {
             let j =
                 if down("Up", 4) { (i + 1) % self.clips.len() } else { (i + self.clips.len() - 1) % self.clips.len() };
-            let pad = r.pad;
-            self.select(j, aspect, pad);
+            self.select(j, aspect);
             return Action::Reset;
         }
         if r.failed {
@@ -318,7 +310,7 @@ enum Action {
 }
 
 impl MatchLoop {
-    pub(super) fn open_review(&mut self, sh: &mut Shell, pad: bool) {
+    pub(super) fn open_review(&mut self, sh: &mut Shell) {
         let Some(a) = self.attempts.as_deref_mut() else { return };
         if a.clips.is_empty() {
             a.save();
@@ -328,7 +320,7 @@ impl MatchLoop {
             return;
         }
         let [x, y] = sh.swap.size;
-        a.select(0, f64::from(x) / f64::from(y), pad);
+        a.select(0, f64::from(x) / f64::from(y));
         self.rumble.stop_all(&mut sh.devices);
         self.menu_list.clear();
         self.fx.clear();
@@ -406,7 +398,8 @@ impl Attempts {
         menu: bool,
         world: &World,
         key: Option<&'static str>,
-        pad: bool,
+        pad_free: bool,
+        using_pad: bool,
     ) -> Option<mvs_ui::hud::lab_review::Overlay> {
         use mvs_ui::hud::lab_review::{Overlay, Timeline};
         if let Some(r) = &self.review {
@@ -425,7 +418,7 @@ impl Attempts {
                 last: c.last(),
                 cursor: r.cursor(),
                 ticks,
-                pad: r.pad,
+                pad: using_pad,
                 slow: r.slow,
                 playing: r.playing,
                 failed: r.failed,
@@ -439,7 +432,7 @@ impl Attempts {
             return Some(Overlay::Empty);
         }
         Some(match self.notice {
-            Some((hits, damage, frames)) => Overlay::Saved { hits, damage, frames, key, pad, compact },
+            Some((hits, damage, frames)) => Overlay::Saved { hits, damage, frames, key, pad_free, using_pad, compact },
             None if compact => Overlay::Recording,
             None => Overlay::Ready,
         })
@@ -484,9 +477,9 @@ mod tests {
         root.fighter_mut(b).body.x = 85.;
         use mvs_ui::hud::lab_review::Overlay;
         let mut a = Attempts::default();
-        let hud = |a: &Attempts| a.overlay(0., false, &root, Some("F6"), false);
+        let hud = |a: &Attempts| a.overlay(0., false, &root, Some("F6"), false, false);
         assert!(matches!(hud(&a), Some(Overlay::Ready)));
-        assert!(a.overlay(0., true, &root, None, false).is_none());
+        assert!(a.overlay(0., true, &root, None, false, false).is_none());
         let mut saw_recording = false;
         let aspect = 16. / 9.;
         for i in 0..6 {
@@ -522,7 +515,7 @@ mod tests {
         }
         let hash = hash_of(&root);
         for i in 0..5 {
-            a.select(i, aspect, false);
+            a.select(i, aspect);
             let c = &a.clips[i];
             let r = a.review.as_mut().unwrap();
             assert_eq!(c.hits(), 3);

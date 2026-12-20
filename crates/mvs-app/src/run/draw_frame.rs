@@ -516,6 +516,7 @@ impl MatchLoop {
                 &self.world,
                 lab.review_key,
                 lab.review_pad,
+                sh.devices.label_device(0, self.me, false).is_some_and(|d| d.last_interaction == 0),
             )
         {
             if self.menu_list.elements.is_empty() {

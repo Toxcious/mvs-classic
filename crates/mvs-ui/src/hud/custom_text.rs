@@ -8,12 +8,12 @@ pub const PAD_REVIEW: [&str; 2] = [
     "A   Play / pause        X   Full replay        Y   First hit        L3   Speed        LB / RB   Attempts        B   Back",
     "D-pad   Step        LT   Set start        RT   Set end        R3   Reset range        Yellow marks show hits",
 ];
-pub fn replay_hint(key: Option<&str>, pad: bool) -> String {
-    match (key, pad) {
-        (Some(k), true) => format!("{k}   /   L3     REPLAY"),
-        (Some(k), false) => format!("{k}     REPLAY"),
-        (None, true) => "L3     REPLAY".into(),
-        (None, false) => "REPLAY KEYS IN USE".into(),
+/// The replay's button on the device last used, else the other device's.
+pub fn replay_hint(key: Option<&str>, pad_free: bool, using_pad: bool) -> String {
+    match key {
+        _ if pad_free && (using_pad || key.is_none()) => "L3     REPLAY".into(),
+        Some(k) => format!("{k}     REPLAY"),
+        None => "REPLAY KEYS IN USE".into(),
     }
 }
 pub fn attempt_damage(d: f64) -> String {

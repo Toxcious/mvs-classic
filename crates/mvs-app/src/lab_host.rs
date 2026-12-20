@@ -96,8 +96,8 @@ pub struct Taken {
 /// What one frame of the Lab's menu leaves for the loop.
 #[derive(Debug, Default)]
 pub struct LabOut {
-    /// Some(true) for a controller request, Some(false) for a keyboard request.
-    pub review: Option<bool>,
+    /// Analysis Mode's review was asked for (its pad button or its key).
+    pub review: bool,
     pub effects: Vec<LabEffect>,
     /// UI_LAB_Panel's quit: the transition's end opened the main menu.
     pub leave: bool,
@@ -512,14 +512,14 @@ impl LabHost {
             let (key, pad_free) = review_bindings(&ui.bindings);
             self.review_key = key;
             self.review_pad = pad_free && input.pad.is_some();
-            if click && self.review_pad {
-                out.review = Some(true);
-            } else if key.is_some_and(|k| {
-                sh.window.pressed(k)
-                    || input.menu.iter().any(|e| matches!(e,MenuInput::Key{key,down:true,repeat:false,..} if *key==k))
-            }) {
-                out.review = Some(false);
-            }
+            out.review = (click && self.review_pad)
+                || key.is_some_and(|k| {
+                    sh.window.pressed(k)
+                        || input
+                            .menu
+                            .iter()
+                            .any(|e| matches!(e,MenuInput::Key{key,down:true,repeat:false,..} if *key==k))
+                });
         }
         // The Move List's modal went (its close button, Cancel): the screen goes with it.
         if self.list_up && !Manager::is_modal_active(&self.menu.screen.view) && !self.control.paused {

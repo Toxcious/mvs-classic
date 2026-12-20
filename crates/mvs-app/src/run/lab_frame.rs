@@ -51,11 +51,8 @@ impl MatchLoop {
                 LabEffect::Leave => return Ok(LabStep::Leave),
             }
         }
-        if let Some(pad) = requested
-            && !out.leave
-            && self.lab_next.is_none()
-        {
-            self.open_review(sh, pad);
+        if requested && !out.leave && self.lab_next.is_none() {
+            self.open_review(sh);
         }
         self.lab_map_ahead(sh);
         Ok(if out.leave { LabStep::Leave } else { LabStep::Stay })
