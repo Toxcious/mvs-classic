@@ -1626,7 +1626,8 @@ impl LocalPlay {
         }
     }
 
-    /// (the port's own) Three or four teams (`LocalPlaySettings::many_teams`): the seats on each team, the pads from
+    /// (the port's own) Teams (three or four teams' cap, `LocalPlaySettings::many_teams`, and the stage select
+    /// screen's line): the seats on each team, the pads from
     /// the character step on (`joined` counted as there, `but` left out) and the bot seats the match takes
     /// (`seat_cap`).
     fn team_counts(&self, cx: &Cx<'_>, joined: Option<usize>, but: Option<usize>) -> [usize; 4] {
@@ -1642,6 +1643,14 @@ impl LocalPlay {
             count[usize::from(l.seat_team(i)).min(3)] += 1;
         }
         count
+    }
+
+    /// (the port's own) The stage select screen's line in Teams: each team's seats, "2 vs 2 vs 2", as a custom lobby's
+    /// (`team_counts`: the pads that joined and the bot seats the match takes).
+    fn teams_line(&self, cx: &Cx<'_>) -> String {
+        let n = cx.prefs.local_play.team_count().min(4);
+        let count = self.team_counts(cx, None, None);
+        count[..n].iter().map(|c| c.max(&1).to_string()).collect::<Vec<_>>().join(" vs ")
     }
 
     /// (the port's own) Three or four teams hold two seats each, as a custom lobby's: a pad's team step onto a full
@@ -1757,7 +1766,11 @@ impl LocalPlay {
             multi: true,
             accept: Some(custom_text::START_WORD),
             stay_open: true,
-            rules: [custom_text::RULES_1V1, custom_text::RULES_2V2, custom_text::RULES_FFA, ""][style].to_string(),
+            rules: if style == 1 {
+                self.teams_line(cx)
+            } else {
+                [custom_text::RULES_1V1, custom_text::RULES_2V2, custom_text::RULES_FFA, ""][style].to_string()
+            },
             backdrop: true,
             weather: true,
         };
