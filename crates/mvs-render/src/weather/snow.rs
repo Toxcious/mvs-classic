@@ -50,6 +50,9 @@ struct Treatment {
     indoor_from: f32,
     /// On a night stage, how much paler the snow in shade stays than the ground it lies on (0..1).
     night: f32,
+    /// A stage that paints its own sky over its far scenery: the plane past which it does (UE X, cm; 0 none), all
+    /// of it taken as sky.
+    painted_past: f32,
 }
 
 /// The treatment as previewed on Sky Arena.
@@ -59,6 +62,7 @@ const OUTDOOR: Treatment = Treatment {
     fog: [16000.0, 60000.0, -300.0],
     indoor_from: 0.0,
     night: 0.0,
+    painted_past: 0.0,
 };
 
 /// Under a roof, as previewed in the Batcave and the mansion.
@@ -88,6 +92,10 @@ fn treatment(stage_key: &str) -> Option<Treatment> {
         }
         // Under a roof: the Batcave, the mansion and the throne room show the flakes past their back walls.
         "batcave" | "scoobydoo" | "m008" => INDOOR,
+        // (the port's own) Moonbridge: its look paints its night sky over Sky Arena's far scenery past the plane its
+        // `Dusk` pass takes (`look/moonbridge.hlsl`), so all of it is sky, not the open sky above it alone (a pale
+        // band across the stage select's top otherwise); its castle and hills keep more of their own.
+        "moonbridge" => Treatment { sky: [9000.0, 3000.0, 0.35], night: 1.0, painted_past: -15100.0, ..OUTDOOR },
         // The training rooms: a closed grid box with nothing past its walls, so no flake would show and the grade
         // alone does not read as snow.
         "trainingroomsmall" | "trainingroomlarge" => return None,
@@ -164,7 +172,7 @@ pub(super) fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32
     rows[2] = [GRADE, t.fog[0], t.fog[1], t.fog[2]];
     rows[3] = SUN;
     rows[4] = [t.sky[0], t.sky[1], t.indoor_from, t.sky[2]];
-    rows[5] = [t.night, 0.0, 0.0, 0.0];
+    rows[5] = [t.night, t.painted_past, 0.0, 0.0];
     if let Some(time) = at.time {
         let k = time as usize;
         let light = super::sun::light_uv(time, stage_key);

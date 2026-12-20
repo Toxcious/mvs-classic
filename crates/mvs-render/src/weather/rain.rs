@@ -70,7 +70,8 @@ fn place(stage_key: &str, indoor: bool) -> Place {
     let base = if indoor { INDOORS } else { OUTDOORS };
     let bolt = |bolt| Place { bolt, ..base };
     match stage_key {
-        "m011" | "m011_small" | "m011_largenoplat" | "m011_smallnoplat" => bolt(25_500.0),
+        // (Moonbridge: Sky Arena under its own sky)
+        "m011" | "m011_small" | "m011_largenoplat" | "m011_smallnoplat" | "moonbridge" => bolt(25_500.0),
         "treehouse" | "treehousesmall" | "treehouse_1plat_large" | "m010" => bolt(18_500.0),
         "scoobydoo_noroof" => bolt(16_500.0),
         "trophyroom_largeplatform" | "trophyroom_2platforms" | "trophyroom_tutorial" => bolt(50_000.0),

@@ -14,7 +14,8 @@
 // Params[4]: where the sky (what wrote no G-buffer) starts (cm from the camera), its blend length (cm), indoors the
 //            depth the flakes start at (cm from the camera: past the back wall, seen through its openings), and how
 //            much of the sky turns to the pale overcast (0..1; a painted backdrop keeps more of its own).
-// Params[5]: the night's lift (0..1: on a dark stage the snow in shade stays paler than the ground it lies on).
+// Params[5]: the night's lift (0..1: on a dark stage the snow in shade stays paler than the ground it lies on), and
+//            where a stage paints its own sky over its far scenery (UE X, cm: all past it is sky; 0 none).
 // Params[6]: (the port's own) a stage's blizzard (`winter.rs`): the flakes' drift offset across (UE Y, cm), their
 //            slant (0..1: streaked along their path), how much thicker they fall (0..1), the way it blows (UE Y,
 //            +1 / -1); all 0 without one.
@@ -240,12 +241,20 @@ float4 Cold(ScreenIn i) : SV_Target {
     float a = Params[2].x;
     float3 C = CameraOrigin.xyz;
     float3 P = SceneWorld(i.pos.xy, i.uv);
+    float bare = length(SceneNormalTex.Load(int3(i.pos.xy, 0)).rgb) < 0.05 ? 1 : 0;
+    // A stage that paints its own sky over its far scenery: all of it sky, a picture on that plane, whether open sky
+    // or hidden scenery stands behind it (the fog and the mist the same depth across it, no band where one ends).
+    float painted = Params[5].y;
+    if (painted < 0 && (bare > 0 || P.x < painted)) {
+        float3 ray = normalize(P - C);
+        P = C + ray * ((painted - C.x) / min(ray.x, -1e-4));
+        bare = 1;
+    }
     float dist = length(P - C);
     float lum = Lum(col);
     // Cooler and a little drained; shadows lean blue, highlights stay near white. The backdrop (past where the sky
     // starts, a painted sky or hills whether or not they wrote the G-buffer) keeps more of its own colours: half the
     // cooling.
-    float bare = length(SceneNormalTex.Load(int3(i.pos.xy, 0)).rgb) < 0.05 ? 1 : 0;
     float back = saturate((dist - Params[4].x) / max(Params[4].y, 1)) * Params[0].z;
     float cool = 1 - 0.5 * back;
     float3 g = lerp(col, lum * float3(0.88, 0.95, 1.06), 0.2 * cool);

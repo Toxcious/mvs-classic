@@ -134,6 +134,9 @@ const OUTDOOR: Place = Place {
     off: [false; 3],
 };
 
+/// A light's place off the picture: no glow drawn.
+const OFF_PICTURE: [f32; 2] = [-10.0, -10.0];
+
 /// The day a stage already at night takes under Sunny and Sunset.
 const NIGHT_STAGE_DAY: [f32; 2] = [0.85, 1.8];
 
@@ -152,6 +155,9 @@ const PLACES: &[(&[&str], Place)] = &[
     (&["m010", "scoobydoo_noroof", "treehouse_1plat_large"], Place { day: NIGHT_STAGE_DAY, ..OUTDOOR }),
     // (the faces and the disco ball over the concert are painted on its sky: they stay under the looks)
     (&["m009", "m009_small"], Place { backdrop: 0.6, ..OUTDOOR }),
+    // (the port's own: Moonbridge paints its moon at every time of day, so the looks' sun or moon glow would be a
+    // second disc in its sky: off the picture)
+    (&["moonbridge"], Place { sun: OFF_PICTURE, sunset: OFF_PICTURE, moon: OFF_PICTURE, ..OUTDOOR }),
     // (indoors the light comes from either side, by the seed)
     (&["scoobydoo"], Place { beams: 0.6, ..INDOORS }),
     (&["batcave", "m008", "trainingroomsmall", "trainingroomlarge"], INDOORS),

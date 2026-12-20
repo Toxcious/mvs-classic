@@ -1619,8 +1619,9 @@ impl Renderer {
         let storm = self.flood_at.as_ref().map_or(0.0, crate::flood::storm_fade);
         // (a stage's blizzard drives the snow weather's flakes)
         self.weather.blizzard = self.winter_at.as_ref().map_or([0.0; 4], |w| self.winter.prepare(w));
+        // (Moonbridge's own sky and moon over Sky Arena take the weathers' rows of its layout's key)
         if let (true, Some(at), Some((key, data))) = (stage, self.weather_at, &self.stage_shown)
-            && self.weather.draw(&fr, &at, key, data, storm)?
+            && self.weather.draw(&fr, &at, if self.show_surfaces { "moonbridge" } else { key }, data, storm)?
         {
             self.timer.mark(gpu, "weather");
         }

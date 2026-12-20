@@ -89,10 +89,10 @@ weather.RAIN.RainSky.ps_5_0 dafd046e2c78e644
 weather.RAIN.RainFall.ps_5_0 c50289e97bb979de
 weather.RAIN.ThunderSky.ps_5_0 993cd2912ec5b52a
 weather.RAIN.ThunderRain.ps_5_0 cc8a8ffc79631265
-weather_snow.SOURCE.ShapeVS.vs_5_0 fabfda56935f1067
-weather_snow.SOURCE.ScreenVS.vs_5_0 4779353a2f630486
-weather_snow.SOURCE.Cold.ps_5_0 5f2df1c16eb4231f
-weather_snow.SOURCE.Flakes.ps_5_0 a31fda4e4d5ffdd3
+weather_snow.SOURCE.ShapeVS.vs_5_0 9ec140bed5318a7f
+weather_snow.SOURCE.ScreenVS.vs_5_0 65a6b4209f20ad4e
+weather_snow.SOURCE.Cold.ps_5_0 46c1f45f2e06e077
+weather_snow.SOURCE.Flakes.ps_5_0 3e7aad9fc75f588b
 weather.SUN.ShapeVS.vs_5_0 e8bff957c60e73e7
 weather.SUN.ScreenVS.vs_5_0 611164434f691706
 weather.SUN.Sunny.ps_5_0 e87e37223cf837da
