@@ -139,6 +139,8 @@ fn civil(b: &mut impl std::fmt::Write, t: &SYSTEMTIME, sep: char) {
 /// The unhandled-exception filter: a report written as far as it can be, then the exception left to end the process.
 unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
     if !BUSY.swap(true, Ordering::SeqCst) {
+        // (the last lines, a stack overflow's included, reach the log before the process ends)
+        super::stderr::drain();
         // SAFETY: the pointers the system hands a filter, live for its call.
         if let Some(rec) = unsafe { info.as_ref().and_then(|i| i.ExceptionRecord.as_ref()) } {
             write_report(rec);

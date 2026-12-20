@@ -4,8 +4,10 @@
 //!
 //! Each start hands the game a fresh run log as its stderr (`crate::crash::game_log`, the last run's renamed to
 //! `game_log_prev`): a file, not a pipe, since the game outlives the launcher and a write to a pipe nobody reads
-//! fails. A launcher with a stderr of its own (a terminal it was started from) follows the file there. How the game
-//! ended (`end`) decides whether its crash report is completed, written, or there is none.
+//! fails. The game puts a pipe of its own in front of the file (`crate::crash::stderr`), so a write the file does not
+//! take (a full drive) drops the line instead of closing the game. A launcher with a stderr of its own (a terminal it
+//! was started from) follows the file there. How the game ended (`end`) decides whether its crash report is
+//! completed, written, or there is none.
 
 use std::ffi::OsString;
 use std::fs::File;

@@ -96,7 +96,10 @@ repo's `.dev/` (ignored by git); else `data/` at the top of the release folder. 
 on an error; `mvs_app::crash`), `logs/` (`game.log`, the game's stderr when the launcher started it, and the run
 before it), `replays/`, `desyncs/`, `mods/` and `mods.json`, `patch-notes.json` and the EOS cache. The game prints
 its other messages to stderr as `mvs: ...`, which a terminal start shows and the launcher keeps in `logs/`
-(`console.rs`).
+(`console.rs`). A stderr that is a file (the launcher's log, a `2> file`) is put behind a pipe at the game's start
+(`crash/stderr.rs`): a thread copies the pipe to the file and drops what the file does not take (a full or pulled
+drive), so an `eprintln!` never fails and closes the game; the panic hook, the exception filter and the end of
+`main` wait for it to drain, and an abort can lose the last line or two.
 
 ## How to add a command-line flag
 1. In `src/bin/mvs.rs`: a field in `Args` (or in `ShellOptions`, `RunOptions` or `MatchOptions` when that part reads

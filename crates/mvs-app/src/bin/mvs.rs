@@ -1042,7 +1042,7 @@ fn main() -> ExitCode {
     mvs_audio::out::wasapi::set_muted(a.muted);
     mvs_app::platform::set_background(a.background);
     let data = a.shell.data.clone();
-    match run(a) {
+    let code = match run(a) {
         // (a clean exit: a panic the game went on after is marked, not told as a crash)
         Ok(()) => {
             crash::went_on();
@@ -1061,7 +1061,10 @@ fn main() -> ExitCode {
             crash::write_run_error(&data, &e);
             ExitCode::FAILURE
         }
-    }
+    };
+    // (the run's last lines reach its log before the process ends)
+    crash::stderr::drain();
+    code
 }
 
 #[cfg(test)]

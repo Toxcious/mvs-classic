@@ -6,6 +6,7 @@
 pub mod context;
 pub mod reason;
 pub mod report;
+pub mod stderr;
 pub mod test;
 #[cfg(windows)]
 mod windows;
@@ -118,6 +119,7 @@ fn context_mut() -> MutexGuard<'static, Context> {
 pub fn install(data: &Path, program: Program) {
     context_mut().program = program;
     if program == Program::Game {
+        stderr::take_over();
         eprintln!("mvs: {}", program.version());
         #[cfg(windows)]
         windows::install(data);
@@ -130,6 +132,8 @@ pub fn install(data: &Path, program: Program) {
     let printed = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         printed(info);
+        // (the lines up to the panic's own reach the log before the process may end)
+        stderr::drain();
         let thread = std::thread::current().name().unwrap_or("?").to_owned();
         let trace = std::backtrace::Backtrace::force_capture();
         let mut r = report_of(Kind::Panic, format!("thread {thread}: {info}"));
