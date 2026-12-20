@@ -27,7 +27,7 @@ It doesn't include any of the game's files.
   - [Build from source](#build-from-source)
   - [Check a release's programs](#check-a-releases-programs)
   - [Check a change](#check-a-change)
-  - [Make your own fork](#make-your-own-fork)
+  - [Release your own version](#release-your-own-version)
 - [Disclaimer](#disclaimer)
 - [Licence](#licence)
 
@@ -223,6 +223,8 @@ release workflow was added have no attestations.
 
 ### Check a change
 
+- **Never commit the game's files.** Assets, data tables, decoded dumps, text and keys from the beta stay out of the
+  repo; players bring their own copy and the importer reads it. `content/` is ignored by git for this reason.
 - `cargo dev check` runs the format check and Clippy as the checks on GitHub do; add the tests of the crates you
   touched.
 - The match is deterministic: the same inputs give the same match on every machine, which rollback relies on. Match
@@ -230,10 +232,10 @@ release workflow was added have no attestations.
 - A change to the match code is checked with `cargo dev baseline` before it and `cargo dev trace` after it: matches
   recorded from your own store are replayed tick by tick. A change not meant to change how a match plays leaves every match `same`.
 
-### Make your own fork
+### Release your own version
 
-- **Never commit the game's files.** Assets, data tables, decoded dumps, text and keys from the beta stay out of the
-  repo; players bring their own copy and the importer reads it. `content/` is ignored by git for this reason.
+A fork that hands out builds of its own to players changes two things:
+
 - **Updates.** A build checks for updates only when `MVS_UPDATE_FEED` is set at build time, to the GitHub API
   address of a repository's latest release (`https://api.github.com/repos/<owner>/<repo>/releases/latest`). Point
   it at your fork's releases, or leave it unset and the build never checks. The launcher's patch notes are the
