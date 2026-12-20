@@ -1,9 +1,10 @@
-//! `src/audio/posted.rs` against the Rust sources: the sound events the posting crates (mvs-app, mvs-audio,
-//! mvs-render, mvs-sim, mvs-ui) name by a string literal holding an event name alone, each with the areas whose code
-//! names it. An area is `menu` for the menus' code (mvs-ui menu/, mvs-app menus / menu_audio / online menus /
-//! launcher, mvs-render menuscene), else the crate's name without `mvs-`. Comment lines, `#[cfg(test)]` modules to the
-//! end of the file and posted.rs itself are skipped. The event names are the store's InitBank's (the dev store,
-//! `CONTENT_STORE`); with no store it says so and passes. Fails when posted.rs is stale; `MVS_WRITE_POSTED=1` writes it.
+//! `src/audio/posted.rs` against the Rust sources: the sound events the posting crates (mvs-app, mvs-audio, mvs-render,
+//! mvs-sim, mvs-ui) name by a string literal holding an event name alone, each with the areas whose code names it (a
+//! dev tool and KO Zoom's own render left out: `not_posted`). An area is `menu` for the menus' code (mvs-ui menu/,
+//! mvs-app menus / menu_audio / online menus / launcher, mvs-render menuscene), else the crate's name without `mvs-`.
+//! Comment lines, `#[cfg(test)]` modules to the end of the file and posted.rs itself are skipped. The event names are
+//! the store's InitBank's (the dev store, `CONTENT_STORE`); with no store it says so and passes. Fails when posted.rs
+//! is stale; `MVS_WRITE_POSTED=1` writes it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -12,6 +13,12 @@ use std::sync::Arc;
 use mvs_audio::{Audio, Backend};
 
 const CRATES: [&str; 5] = ["mvs-app", "mvs-audio", "mvs-render", "mvs-sim", "mvs-ui"];
+
+/// Sources that name an event for no match's scope, skipped: a dev tool (a crate's `bin/`), and KO Zoom's sound,
+/// rendered once in an `Audio` of its own (`mvs-audio` mix/ko_zoom.rs).
+fn not_posted(krate: &str, rel: &str) -> bool {
+    rel.starts_with("bin/") || (krate == "mvs-audio" && rel == "mix/ko_zoom.rs")
+}
 
 /// The `.rs` files under `dir`, recursively.
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -105,7 +112,7 @@ fn posted_is_current() {
         rs_files(&src, &mut files);
         for file in files {
             let rel = file.strip_prefix(&src).expect("under src").to_string_lossy().replace('\\', "/");
-            if rel == "audio/posted.rs" {
+            if rel == "audio/posted.rs" || not_posted(krate, &rel) {
                 continue;
             }
             let area = area_of(krate, &rel);
