@@ -208,6 +208,7 @@ impl MatchLoop {
         let (Some(lab), Some(trees)) = (&self.lab, self.world.bot_trees.clone()) else { return };
         let config = lab.config();
         let slots = crate::lab_setup::lab_slots(config);
+        let mut changed = false;
         for (i, bot) in self.bots.iter_mut().enumerate() {
             let (Some(old), Some(&slot)) = (bot.as_mut(), slots.get(i)) else { continue };
             let want = config.players[slot].bot_difficulty;
@@ -215,7 +216,7 @@ impl MatchLoop {
                 continue;
             }
             let mut new = Self::lab_bot_of(&trees, want);
-            with_workers(&mut new);
+            changed |= new.expert.is_some() || old.expert.is_some();
             new.idle = old.idle;
             new.ticks = old.ticks;
             new.now = old.now;
@@ -223,6 +224,9 @@ impl MatchLoop {
             if let Some(b) = self.lab_bot_behaviors.get_mut(i) {
                 *b = want;
             }
+        }
+        if changed {
+            with_workers(&mut self.bots);
         }
     }
 

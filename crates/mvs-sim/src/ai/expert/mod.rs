@@ -15,7 +15,8 @@
 //!
 //! The decision is a function of the world's copy and the Expert's own state alone (its random stream, its queue,
 //! its stand-ins and scratch worlds): the real World is read once per tick by a copy and never written, and its
-//! random stream is never drawn. The cost is a fixed count of simulated ticks ([`BUDGET`]), the same on every PC.
+//! random stream is never drawn. Each decision steps at most [`BUDGET`] ticks. Only the scores decide which guesses
+//! can be skipped.
 //! The scratch steps' events are dropped and the bot log is held off while the scratch trees think.
 
 mod actions;

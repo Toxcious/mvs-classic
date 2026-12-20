@@ -570,13 +570,13 @@ pub(crate) fn view_prefs(u: &mvs_settings::UiSettings) -> mvs_view::skins::ViewP
     }
 }
 
-/// An Expert bot's decisions put on the program's Expert workers: made at the first Expert bot, sized to the PC
-/// (`Workers::for_this_pc`; none on one core, where they run inline) and kept for the program's life. The bot gives
-/// the same inputs either way; the frame's thread only waits where a decision is due and its worker is not done.
-fn with_workers(bot: &mut BtBot) {
-    static WORKERS: std::sync::OnceLock<Option<Arc<Workers>>> = std::sync::OnceLock::new();
-    if bot.expert.is_some() {
-        bot.set_workers(WORKERS.get_or_init(|| Workers::for_this_pc().map(Arc::new)).as_ref());
+/// Share one pool across this roster. Count the controllers after Lab
+/// behaviour overrides, since only Experts submit decisions.
+fn with_workers(bots: &mut [Option<BtBot>]) {
+    let count = bots.iter().flatten().filter(|b| b.expert.is_some()).count();
+    let workers = Workers::for_experts(count).map(Arc::new);
+    for bot in bots.iter_mut().flatten() {
+        bot.set_workers(workers.as_ref());
     }
 }
 
@@ -1419,7 +1419,7 @@ impl MatchLoop {
         }
         let mut behaviors = vec![0; n];
         let lab_slots = carry.map(|c| crate::lab_setup::lab_slots(&c.config));
-        let bots = world
+        let mut bots: Vec<_> = world
             .setup
             .players
             .iter()
@@ -1445,10 +1445,10 @@ impl MatchLoop {
                     }
                 };
                 bot.idle = carry.is_some_and(|c| c.bot_idle);
-                with_workers(&mut bot);
                 Some(bot)
             })
             .collect();
+        with_workers(&mut bots);
         (bots, behaviors)
     }
 

@@ -40,11 +40,19 @@ impl Workers {
         Workers { send: Mutex::new(Some(send)), threads }
     }
 
-    /// The pool this PC affords, `None` where it runs inline: one core leaves none to spare; else every core but
-    /// two (the frame's thread and the renderer's or the sound's), at least one and at most `MAX_THREADS`.
+    /// The largest pool this PC affords, or inline on a single logical processor.
     pub fn for_this_pc() -> Option<Workers> {
+        Self::for_experts(MAX_THREADS)
+    }
+
+    /// One shared pool for the roster. A bot can have only one decision in flight.
+    pub fn for_experts(experts: usize) -> Option<Workers> {
+        if experts == 0 {
+            return None;
+        }
         let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-        (cores >= 2).then(|| Workers::new(cores.saturating_sub(2).clamp(1, MAX_THREADS)))
+        let count = worker_count(cores, experts);
+        (count != 0).then(|| Workers::new(count))
     }
 
     /// The pool's thread count.
@@ -57,8 +65,32 @@ impl Workers {
     }
 }
 
-/// The most threads a pool takes: one per Expert bot of a four-player match.
-pub const MAX_THREADS: usize = 4;
+/// One worker per seat in the largest custom match.
+pub const MAX_THREADS: usize = 8;
+
+fn worker_count(cores: usize, experts: usize) -> usize {
+    if cores < 2 {
+        return 0;
+    }
+    // On smaller CPUs keep the old ceiling. Only grow beyond four
+    // when at least half the logical processors remain for other work.
+    let ceiling = (cores / 2).clamp(4, MAX_THREADS);
+    cores.saturating_sub(2).clamp(1, ceiling).min(experts)
+}
+
+#[test]
+fn the_pool_fits_the_roster_and_leaves_cpu_time_for_the_frame() {
+    assert_eq!(worker_count(16, 0), 0);
+    assert_eq!(worker_count(1, 8), 0);
+    assert_eq!(worker_count(2, 8), 1);
+    assert_eq!(worker_count(4, 8), 2);
+    assert_eq!(worker_count(6, 8), 4);
+    assert_eq!(worker_count(8, 8), 4);
+    assert_eq!(worker_count(12, 8), 6);
+    assert_eq!(worker_count(16, 2), 2);
+    assert_eq!(worker_count(16, 8), 8);
+    assert_eq!(worker_count(32, 12), 8);
+}
 
 impl Drop for Workers {
     fn drop(&mut self) {

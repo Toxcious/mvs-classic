@@ -30,6 +30,24 @@ const WORSE: Real = 1.0;
 const ATTACK_GUESS_X: Real = 700.0;
 const ATTACK_GUESS_Y: Real = 500.0;
 
+/// The worse guess counts in full, so the first score plus the exact
+/// tie noise is an upper bound. Ties keep the earlier plan. The teacher
+/// needs the actual scores even for plans that cannot win.
+fn can_skip_attacker(first: Real, noise: Real, best: Option<(Real, Plan)>, all_scores: bool) -> bool {
+    WORSE == 1.0 && !all_scores && best.is_some_and(|(score, _)| first + noise <= score)
+}
+
+#[test]
+fn the_bound_includes_the_tie_draw_and_preserves_teacher_scores() {
+    let best = Some((10., Plan::Tree { len: 1 }));
+    assert!(!can_skip_attacker(8., 1., None, false));
+    assert!(can_skip_attacker(8., 1., best, false));
+    assert!(can_skip_attacker(9., 1., best, false));
+    assert!(!can_skip_attacker(9., 1.25, best, false));
+    assert!(!can_skip_attacker(8., 1., best, true));
+    assert!(!can_skip_attacker(Real::NAN, 1., best, false));
+}
+
 /// Where a job is.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Phase {
@@ -75,7 +93,7 @@ pub struct Job {
     lead: Lead,
     /// The simulated ticks a think advances the job by.
     limit: i32,
-    /// Each candidate's score, without the tie noise, as they are scored.
+    /// The teacher's exact candidate scores, without tie noise.
     pub scores: Vec<Real>,
     /// Set: at the base, the job is copied into `taught` for the teacher (`Expert::teach`).
     teach: bool,
@@ -204,7 +222,7 @@ impl Job {
     /// Advanced to its end with no budget.
     pub fn run(&mut self) {
         self.limit = i32::MAX;
-        self.advance();
+        self.advance_inner(true);
     }
 
     pub fn done(&self) -> bool {
@@ -219,6 +237,10 @@ impl Job {
     /// One think's share: at most [`STEPS_PER_THINK`] simulated ticks. The steps that cost no tick (the base kept, a
     /// candidate scored) are taken past the share, so a whole budget ends within `REACTION` thinks.
     pub fn advance(&mut self) {
+        self.advance_inner(false);
+    }
+
+    fn advance_inner(&mut self, all_scores: bool) {
         assert!(!self.boom, "a test's look-ahead failure");
         let mut steps = 0;
         loop {
@@ -249,7 +271,12 @@ impl Job {
                     if k >= HORIZON || w.flow.match_over {
                         let raw = score::score(w, &self.before, self.me.expect("started"), self.far);
                         self.far = false;
-                        let next = if g + 1 < self.guesses {
+                        // Peek without advancing the stream until this candidate
+                        // finishes. Each plan consumes exactly one draw either way.
+                        let off = self.view.is_some_and(|v| v.situation == plan::Situation::OffStage);
+                        let mut rng = self.rng.clone();
+                        let noise = rng.next() * if off { RECOVER_NOISE } else { TIE_NOISE };
+                        let next = if g + 1 < self.guesses && !can_skip_attacker(raw, noise, self.best, all_scores) {
                             self.first_score = raw;
                             Phase::Candidate { c, g: g + 1, k: 0 }
                         } else {
@@ -259,9 +286,11 @@ impl Job {
                                 let (lo, hi) = (math::min(self.first_score, raw), math::max(self.first_score, raw));
                                 WORSE * lo + (1.0 - WORSE) * hi
                             };
-                            self.scores.push(s);
-                            let off = self.view.is_some_and(|v| v.situation == plan::Situation::OffStage);
-                            let s = s + self.rng.next() * if off { RECOVER_NOISE } else { TIE_NOISE };
+                            if all_scores {
+                                self.scores.push(s);
+                            }
+                            self.rng = rng;
+                            let s = s + noise;
                             if self.best.is_none_or(|(b, _)| s > b) {
                                 self.best = Some((s, self.cands[c]));
                             }
@@ -353,4 +382,48 @@ pub fn net_shortlist(scores: &[Real], t: Real, s: Real, max: usize, out: &mut Ve
             out.push(p);
         }
     }
+}
+
+/// Force both guesses on the same position, including candidates the first
+/// guess rules out. The teacher also needs a score for every losing plan.
+#[test]
+fn skipping_losing_guesses_preserves_the_plan_and_random_stream() {
+    use crate::setup::{MatchPlayer, MatchSetup, TeamStyle};
+    use std::sync::Arc;
+    let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+        eprintln!("no developer store: skipped");
+        return;
+    };
+    let data = Arc::new(mvs_data::GameData::load(&store, &["shaggy"], "treehouse").unwrap());
+    let trees = Arc::new(data.bot_trees.clone());
+    let players = (0..2)
+        .map(|team| MatchPlayer { character: Some("shaggy".into()), team: Some(team), ..Default::default() })
+        .collect();
+    let setup = MatchSetup { team_style: TeamStyle::OneVsOne, players, ..Default::default() };
+    let mut world = World::new(data, 77, &setup).unwrap();
+    world.bot_trees = Some(trees.clone());
+    let bot = BtBot::match_bot(5, &trees, 3);
+    let others = [None, Some(BtBot::match_bot(6, &trees, 3))];
+    let mut job = Job::new();
+    job.start(0, 0, &world, &[InputState::default(); 2], &bot, &others, &[], &Rng::new(1), &Lead::Shortlist, false);
+    job.at_base();
+    job.guesses = 2;
+    let mut saved = false;
+    for seed in 1..=4 {
+        let mut fast = job.clone();
+        fast.rng = Rng::new(seed);
+        let mut full = fast.clone();
+        full.run();
+        assert_eq!(full.scores.len(), full.cands.len());
+        let mut shares = 0;
+        while !fast.done() {
+            fast.advance();
+            shares += 1;
+            assert!(shares <= REACTION);
+        }
+        assert_eq!(fast.plan(), full.plan());
+        assert_eq!(fast.rng, full.rng);
+        saved |= shares * STEPS_PER_THINK < 2 * HORIZON * i32::try_from(full.cands.len()).unwrap();
+    }
+    assert!(saved);
 }
