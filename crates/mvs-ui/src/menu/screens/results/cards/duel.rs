@@ -126,7 +126,7 @@ pub(super) fn comparison(
     root: WidgetId,
     d: &EndOfGame,
     order: &[usize],
-    pages: &mut Vec<[WidgetId; 2]>,
+    page: WidgetId,
     entrance: &mut Entrance,
     awards: &[Option<crate::results::awards::Award>],
 ) -> Option<WidgetId> {
@@ -179,26 +179,14 @@ pub(super) fn comparison(
         words::EXTRA_STATS[1].into(),
     ];
     let head = panel(cx, "CanvasPanel", "DuelSummary");
-    place(cx, root, head, [688., 171., 544., 73.]);
+    place(cx, page, head, [688., 171., 544., 73.]);
     entrance.reveal(cx, head, 0.49);
     for (j, color) in colors.into_iter().enumerate() {
         image(cx, head, [j as f64 * 275., 68., 269., 5.], None, color);
     }
-    let headings = [words::DUEL_STATS, words::DUEL_MORE].map(|s| {
-        let row = panel(cx, "CanvasPanel", "ComparisonTitle");
-        place(cx, head, row, [0., 0., 544., 64.]);
-        label(cx, row, [0., 0., 544., 64.], s, 35., WHITE);
-        row
-    });
-    wd(cx, headings[1]).vis = Vis::Hidden;
-    pages.push(headings);
+    label(cx, head, [0., 0., 544., 64.], words::DUEL_STATS, 35., WHITE);
     let summary = panel(cx, "CanvasPanel", "DuelTotals");
-    let details = panel(cx, "CanvasPanel", "DuelDetails");
-    for page in [summary, details] {
-        place(cx, root, page, [688., 244., 544., 645.]);
-    }
-    wd(cx, details).vis = Vis::Hidden;
-    pages.push([summary, details]);
+    place(cx, page, summary, [688., 244., 544., 645.]);
     for (k, title) in titles.iter().enumerate() {
         let row = panel(cx, "CanvasPanel", "ComparisonRow");
         place(cx, summary, row, [0., k as f64 * 101., 544., 100.]);
@@ -220,22 +208,6 @@ pub(super) fn comparison(
         image(cx, a, [0., 0., 265., 103.], None, col(0x111d39));
         image(cx, a, [0., 0., 265., 4.], None, colors[j]);
         highlights::draw(cx, a, award, true);
-    }
-    let rows = ids.map(|i| detail_values(d, i));
-    for (k, title) in words::DETAIL_ROWS.iter().enumerate() {
-        let row = panel(cx, "CanvasPanel", "DetailRow");
-        let y = k as f64 * 70. + if k >= 5 { 10. } else { 0. };
-        place(cx, details, row, [0., y, 544., 69.]);
-        image(cx, row, [0., 0., 544., 69.], None, col(if k % 2 == 0 { 0x0e1831 } else { 0x192644 }));
-        label(cx, row, [120., 0., 304., 69.], title, 27., WHITE);
-        let pair = rows.map(|v| v[k]);
-        let missing = missing(d, k);
-        let best = if missing || k >= 6 { None } else { better(pair, k == 5) };
-        for (j, value) in pair.into_iter().enumerate() {
-            let x = 5. + j as f64 * 424.;
-            let text = if missing { "–".to_owned() } else { value.to_string() };
-            label(cx, row, [x, 0., 110., 69.], &text, 39., if best == Some(j) { GOLD } else { WHITE });
-        }
     }
     headline
 }

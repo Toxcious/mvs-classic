@@ -54,6 +54,14 @@ fn art(a: Award) -> Art {
 // Layer positions are percentages of the original 42 (team) or 50 (duel) square.
 pub(super) fn draw(cx: &mut Cx<'_>, parent: WidgetId, award: Award, duel: bool) {
     let (x, y, size, left, width) = if duel { (11., 27., 50., 65., 188.) } else { (72., 6., 42., 115., 210.) };
+    icon(cx, parent, award, x, y, size);
+    let (title, value) = words::highlight(award);
+    let mid = y + size / 2.;
+    label(cx, parent, [left, mid - 26., width, 29.], title, 25., WHITE);
+    label(cx, parent, [left, mid + 2., width, 23.], &value, 19., col(0x78dfed));
+}
+
+pub(super) fn icon(cx: &mut Cx<'_>, parent: WidgetId, award: Award, x: f64, y: f64, size: f64) {
     let mut layer = |key: &str, l: f64, t: f64, w: f64| {
         let Some(tex) = cx.view.bundle.result_art.get(key).cloned() else { return };
         let side = size * w / 100.;
@@ -91,8 +99,4 @@ pub(super) fn draw(cx: &mut Cx<'_>, parent: WidgetId, award: Award, duel: bool) 
             layer(COMBO, 31., 31., 70.);
         }
     }
-    let (title, value) = words::highlight(award);
-    let mid = y + size / 2.;
-    label(cx, parent, [left, mid - 26., width, 29.], title, 25., WHITE);
-    label(cx, parent, [left, mid + 2., width, 23.], &value, 19., col(0x78dfed));
 }

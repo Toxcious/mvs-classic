@@ -901,10 +901,12 @@ impl Bundle {
                 for path in pack.paths() {
                     if let Some((_, name)) = path.rsplit_once('.')
                         && ((name.starts_with("UI_Banner_") && name.ends_with("_Full"))
+                            || name.starts_with("FullPortrait_")
                             || (name.starts_with("UI_Stat_") && name.ends_with("_Icon"))
                             || matches!(
                                 name,
-                                "ui_icons_trophy_victory"
+                                "ui_icons_fighters"
+                                    | "ui_icons_trophy_victory"
                                     | "UI_Garnet_DefenseBuff"
                                     | "UI_Garnet_AttackBuff"
                                     | "UI_Stat_TierStar_Badge"

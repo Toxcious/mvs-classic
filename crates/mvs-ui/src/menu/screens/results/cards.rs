@@ -2,6 +2,7 @@
 //! world widget. The nameplates and stats stay in screen space above the actors.
 mod duel;
 mod highlights;
+mod sheet;
 use super::*;
 use crate::bundle::Rgba;
 use crate::menu::screens::{
@@ -13,6 +14,7 @@ use crate::menu::{custom_text as words, hydra};
 use crate::results::{TEXT_DAMAGE, TEXT_KOS, stat_rows};
 use crate::slate::{HAlign, Margin, StretchDir, VAlign};
 pub(super) use duel::Entrance;
+pub(super) use sheet::Sheet;
 
 const WHITE: Rgba = [1.; 4];
 const GOLD: Rgba = [1., 0.59, 0., 1.];
@@ -238,49 +240,6 @@ fn missing(d: &EndOfGame, k: usize) -> bool {
     if k == 4 { d.seconds == 0 } else { d.player_stats.len() != d.players.len() }
 }
 
-// Keep the interactive nameplate and team-specific numbers on both layouts.
-fn team_details(cx: &mut Cx<'_>, page: WidgetId, d: &EndOfGame, i: usize, height: f64) {
-    let edge = team(cx, d, i);
-    let compact = d.compact_cards();
-    image(cx, page, [0., 0., WIDTH, height], None, col(0x101932));
-    let values = detail_values(d, i);
-    let step = (height - 8.) / if compact { 5. } else { 9. };
-    for (k, title) in words::DETAIL_ROWS.iter().enumerate() {
-        let w = if compact { WIDTH / 2. } else { WIDTH };
-        let x = if compact && k >= 5 { w } else { 0. };
-        let j = if compact { k % 5 } else { k };
-        let y = 4. + j as f64 * step;
-        image(cx, page, [x + 2., y, w - 4., step - 1.], None, col(if j % 2 == 0 { 0x1b2b4d } else { 0x111d39 }));
-        let v = values[k];
-        let absent = missing(d, k);
-        let best = !absent
-            && k < 6
-            && d.players.iter().enumerate().all(|(p, _)| {
-                let other = detail_values(d, p)[k];
-                if k == 5 { v <= other } else { v >= other }
-            })
-            && (0..d.players.len()).any(|p| detail_values(d, p)[k] != v);
-        let value = if absent { "–".to_owned() } else { v.to_string() };
-        let room = if compact { 58. } else { 118. };
-        label(cx, page, [x + 5., y, w - room - 8., step], title, if compact { 21. } else { 27. }, WHITE);
-        label(
-            cx,
-            page,
-            [x + w - room, y, room - 4., step],
-            &value,
-            if compact { 25. } else { 37. },
-            if best { GOLD } else { WHITE },
-        );
-    }
-    if compact {
-        let y = 4. + 4. * step;
-        image(cx, page, [202., y, 196., step - 1.], None, col(0x1b2b4d));
-        label(cx, page, [205., y, 130., step], words::EXTRA_STATS[0], 21., WHITE);
-        label(cx, page, [337., y, 58., step], &d.players[i].dodges.to_string(), 25., WHITE);
-    }
-    image(cx, page, [0., 0., WIDTH, 4.], None, edge);
-}
-
 /// Reuse the inventory label so the normal toast events update it.
 pub(crate) fn toast_stock(cx: &mut Cx<'_>, row: WidgetId, count: WidgetId, icon: &str) {
     for old in wd(cx, row).children.clone() {
@@ -313,6 +272,7 @@ pub(super) fn show(
     cx: &mut Cx<'_>,
     root: WidgetId,
     d: &EndOfGame,
+    sheet: &mut Option<Sheet>,
     pages: &mut Vec<[WidgetId; 2]>,
     entrance: &mut Entrance,
 ) -> Vec<(usize, WidgetId)> {
@@ -324,17 +284,8 @@ pub(super) fn show(
     cx.view.tree_mut().add(scale, size);
     let order = podium_order(d);
     let order = order.as_slice();
-    if !d.duel() {
-        // Cover wide animated poses in the gutters between the stat panels.
-        let summary = panel(cx, "CanvasPanel", "TeamSummary");
-        let cover = panel(cx, "CanvasPanel", "DetailsBacking");
-        for w in [summary, cover] {
-            place(cx, canvas_root, w, [0., 0., 1920., 1080.]);
-        }
-        image(cx, cover, [0., TOP - 15., 1920., if d.compact_cards() { 840. } else { 809. }], None, col(0x0b152d));
-        wd(cx, cover).vis = crate::slate::Vis::Hidden;
-        pages.push([summary, cover]);
-    }
+    let summary = panel(cx, "CanvasPanel", "MatchSummary");
+    place(cx, canvas_root, summary, [0., 0., 1920., 1080.]);
     let mut buttons = Vec::new();
     let mut records = Vec::new();
     let awards = crate::results::awards::select(d);
@@ -380,7 +331,7 @@ pub(super) fn show(
             }
         }
         if d.duel() {
-            if let Some(toast) = duel::plate(cx, canvas_root, d, i, j, entrance) {
+            if let Some(toast) = duel::plate(cx, summary, d, i, j, entrance) {
                 buttons.push((i, toast));
                 records.push(player);
             }
@@ -398,7 +349,7 @@ pub(super) fn show(
         } else {
             entrance.rise(cx, c, [center, dy], compact);
         }
-        place(cx, canvas_root, c, [center - WIDTH / 2., TOP + dy, WIDTH, height]);
+        place(cx, summary, c, [center - WIDTH / 2., TOP + dy, WIDTH, height]);
         image(cx, c, [-3., y, 406., height - y + 3.], None, edge);
         image(cx, c, [0., y + 57., WIDTH, height - y - 57.], None, col(0x11182e));
         let me = !d.spectator && i == d.me;
@@ -457,28 +408,13 @@ pub(super) fn show(
             rows[1].highlight.is_some(),
         ];
         let basic = panel(cx, "CanvasPanel", "CoreStats");
-        let extra = panel(cx, "CanvasPanel", "MatchDetails");
-        for page in [basic, extra] {
-            place(cx, c, page, [0., 0., WIDTH, height]);
-        }
+        place(cx, c, basic, [0., 0., WIDTH, height]);
         entrance.reveal(cx, basic, 0.56 + (center - 960.).abs() * 0.00014 + dy * 0.0002);
-        wd(cx, extra).vis = crate::slate::Vis::Hidden;
-        pages.push([basic, extra]);
         if let Some(rank) = ffa_places.as_ref().and_then(|places| places[j]) {
             placement_badge(cx, basic, rank);
         }
-        team_details(cx, extra, d, i, y);
-        let more = [p.dodges, p.off_platform_ring_outs, p.doubles, p.assisted];
         for k in 0..4 {
             let x = k as f64 * 98. + 4.;
-            let start = usize::from(compact);
-            let end = if ffa { 3 } else { 4 };
-            if (start..end).contains(&k) {
-                let w = 392. / (end - start) as f64;
-                let left = 4. + (k - start) as f64 * w;
-                label(cx, extra, [left, y + 69., w, 49.], &more[k].to_string(), 43., WHITE);
-                label(cx, extra, [left + 6., y + 115., w - 12., 32.], words::EXTRA_STATS[k], 22., WHITE);
-            }
             label(cx, basic, [x, y + 69., 98., 49.], &values[k], 43., if hot[k] { GOLD } else { WHITE });
             label(cx, basic, [x, y + 115., 98., 32.], &titles[k], 23., WHITE);
         }
@@ -495,7 +431,7 @@ pub(super) fn show(
     // Personal duel text is already on the 1920-wide canvas. The build's
     // header uses viewport units, including for a local winner's name.
     let mut headline = if d.duel() {
-        duel::comparison(cx, canvas_root, d, order, pages, entrance, &awards).map(|id| (id, 1.))
+        duel::comparison(cx, canvas_root, d, order, summary, entrance, &awards).map(|id| (id, 1.))
     } else {
         None
     };
@@ -520,6 +456,11 @@ pub(super) fn show(
             }
         }
     }
+    let details = panel(cx, "CanvasPanel", "MatchDetails");
+    place(cx, canvas_root, details, [0., 0., 1920., 1080.]);
+    wd(cx, details).vis = crate::slate::Vis::Hidden;
+    pages.push([summary, details]);
+    *sheet = Some(sheet::draw(cx, details, d, order, &awards));
     let hints = words::DETAILS_HINT;
     let width = 265.;
     let hints = hints.map(|s| {

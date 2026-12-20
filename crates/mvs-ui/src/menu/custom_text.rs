@@ -1234,7 +1234,12 @@ pub fn place(n: usize) -> String {
 
 /// Comparison in the middle of the duel results screen.
 pub const DUEL_STATS: &str = "MATCH STATS";
-pub const DUEL_MORE: &str = "MORE STATS";
+pub const HIGHLIGHTS: &str = "HIGHLIGHTS";
+pub fn inspection(player: &str, stat: &str, value: &str) -> String {
+    format!("{player}  •  {stat}  •  {value}")
+}
+pub const MATCH_BEST: &str = "MATCH BEST";
+pub const ATTACKS_DODGED: &str = "Attacks dodged";
 pub const DETAIL_ROWS: [&str; 9] = [
     "Hits landed",
     "Biggest hit",

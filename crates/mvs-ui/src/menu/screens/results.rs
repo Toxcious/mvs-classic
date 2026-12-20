@@ -122,6 +122,7 @@ pub struct ResultsScreen {
     /// "ShowStats" has shown the stat sheets.
     stats_shown: bool,
     entrance: cards::Entrance,
+    sheet: Option<cards::Sheet>,
     pages: Vec<[WidgetId; 2]>,
     details: bool,
     view_down: bool,
@@ -245,10 +246,9 @@ impl ResultsScreen {
         moving
     }
 
-    /// Team details cover the portraits only after the fade. A duel's
-    /// comparison stays between the two fighters on either page.
-    pub fn portraits_covered(&self, screen: &MenuScreen) -> bool {
-        self.details && self.page_time >= 0.2 && screen.view.session.eog.data.as_ref().is_some_and(|d| !d.duel())
+    /// The comparison covers the actors once the fade finishes.
+    pub fn portraits_covered(&self, _screen: &MenuScreen) -> bool {
+        self.details && self.page_time >= 0.2
     }
 
     fn page_motion(&self, screen: &mut MenuScreen) {
@@ -297,6 +297,11 @@ impl ResultsScreen {
         }
         toggle |= held && !self.view_down;
         self.view_down = held;
+        if self.details
+            && let Some(sheet) = &mut self.sheet
+        {
+            sheet.input(screen, input, toggle);
+        }
         if !toggle {
             return;
         }
@@ -305,8 +310,13 @@ impl ResultsScreen {
         self.page_motion(screen);
         for pair in &self.pages {
             for (i, &w) in pair.iter().enumerate() {
-                screen.view.tree_mut().widget_mut(w).vis =
-                    if i == usize::from(self.details) { Vis::HitTestInvisible } else { Vis::Hidden };
+                screen.view.tree_mut().widget_mut(w).vis = if i != usize::from(self.details) {
+                    Vis::Hidden
+                } else if self.details {
+                    Vis::HitTestInvisible
+                } else {
+                    Vis::SelfHitTestInvisible
+                };
             }
         }
     }
@@ -332,6 +342,7 @@ impl ResultsScreen {
             sheets: Vec::new(),
             stats_shown: false,
             entrance: cards::Entrance::default(),
+            sheet: None,
             pages: Vec::new(),
             details: false,
             view_down: false,
@@ -453,7 +464,8 @@ pub fn podium_event(
                 for tag in &mut state.tags {
                     tag.shown = false;
                 }
-                let buttons = cards::show(cx, state.widget, &d, &mut state.pages, &mut state.entrance);
+                let buttons =
+                    cards::show(cx, state.widget, &d, &mut state.sheet, &mut state.pages, &mut state.entrance);
                 register_buttons(cx, state, buttons);
             }
         }
@@ -477,7 +489,7 @@ pub fn podium_event(
                 {
                     let rest_places: Vec<Option<usize>> = state.rest.iter().map(|&i| state.places[i]).collect();
                     let buttons = if eog.result_cards() {
-                        cards::show(cx, root, &eog, &mut state.pages, &mut state.entrance)
+                        cards::show(cx, root, &eog, &mut state.sheet, &mut state.pages, &mut state.entrance)
                     } else {
                         show_standings(cx, root, &eog, &state.rest, &rest_places)
                     };

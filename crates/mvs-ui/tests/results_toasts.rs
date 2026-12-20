@@ -163,7 +163,7 @@ fn the_pad_reaches_every_toast_button_row_by_row() {
     r.frames(30, &[]);
     r.event("PodiumEvent", &[EventArg::Str("ShowStats".into())]);
     r.frames(600, &[]);
-    let summary = r.s.view.tree().find_in(r.st.widget, "CoreStats");
+    let summary = r.s.view.tree().find_in(r.st.widget, "MatchSummary");
     assert!(r.s.view.tree().find_opt(summary, "PlacementBadge").is_some());
     // From Next, move to the bottom row and then the top right.
     assert_eq!(r.key("Gamepad_DPad_Up"), Some(7));
@@ -214,6 +214,13 @@ fn the_two_pairs_keep_their_toasts_on_both_stat_pages() {
     r.st.card_input(&mut r.s, &[tab]);
     r.frames(2, &[]);
     assert_eq!(r.s.view.tree().widget(page).vis, mvs_ui::slate::Vis::HitTestInvisible);
+    let row = r.s.view.tree().find_in(page, "Inspection");
+    let down = MenuInput::Key { key: "Down", down: true, repeat: false, player: 0, keyboard: 0 };
+    r.st.card_input(&mut r.s, &[down]);
+    let first = r.s.view.tree().widget(row).offsets.t;
+    assert!(first > 0.);
+    r.st.card_input(&mut r.s, &[down]);
+    assert!(r.s.view.tree().widget(row).offsets.t > first);
     for i in [1, 3, 0, 2] {
         assert_eq!(results::press_toast(&mut r.s, &mut r.e.run(), &r.st, i), i % 2 == 0);
     }
@@ -266,7 +273,7 @@ fn check_eight_cards(teams: u8) {
     r.frames(600, &[]);
     let page = r.s.view.tree().find_in(r.st.widget, "MatchDetails");
     let tab = MenuInput::Key { key: "Tab", down: true, repeat: false, player: 0, keyboard: 0 };
-    let summary = r.s.view.tree().find_in(r.st.widget, "CoreStats");
+    let summary = r.s.view.tree().find_in(r.st.widget, "MatchSummary");
     assert!(r.s.view.tree().find_opt(summary, "PlacementBadge").is_none());
     assert!(r.s.view.tree().find_opt(page, "PlacementBadge").is_none());
     r.st.card_input(&mut r.s, std::slice::from_ref(&tab));
@@ -276,7 +283,7 @@ fn check_eight_cards(teams: u8) {
         assert_eq!(results::press_toast(&mut r.s, &mut r.e.run(), &r.st, i), i != d.me, "player {i}");
     }
     r.st.card_input(&mut r.s, &[tab]);
-    assert_eq!(r.s.view.tree().widget(summary).vis, mvs_ui::slate::Vis::HitTestInvisible);
+    assert_eq!(r.s.view.tree().widget(summary).vis, mvs_ui::slate::Vis::SelfHitTestInvisible);
     d.players[0].is_winner = false;
     assert!(!d.result_cards());
     d.players[0].is_winner = true;
@@ -353,8 +360,8 @@ fn duel_banners_stop_and_toast_focus_survives_the_comparison() {
     let mut r = Run { e, s, st, t: 1. };
     r.event("ShowFighter", &[]);
     let note = r.s.view.tree().find_in(r.st.widget, "DuelTiebreak");
-    let details = r.s.view.tree().find_in(r.st.widget, "DuelDetails");
-    let summary = r.s.view.tree().find_in(r.st.widget, "DuelTotals");
+    let details = r.s.view.tree().find_in(r.st.widget, "MatchDetails");
+    let summary = r.s.view.tree().find_in(r.st.widget, "MatchSummary");
     assert_eq!(r.s.view.tree().widget(details).vis, mvs_ui::slate::Vis::Hidden);
     let card = r.s.view.tree().find_in(r.st.widget, "DuelCard");
     let row = r.s.view.tree().find_in(r.st.widget, "ComparisonRow");
@@ -376,7 +383,7 @@ fn duel_banners_stop_and_toast_focus_survives_the_comparison() {
     assert_eq!(r.s.view.tree().widget(summary).vis, mvs_ui::slate::Vis::Hidden);
     r.st.card_input(&mut r.s, &[tab]);
     assert_eq!(r.s.view.tree().widget(details).vis, mvs_ui::slate::Vis::Hidden);
-    assert_eq!(r.s.view.tree().widget(summary).vis, mvs_ui::slate::Vis::HitTestInvisible);
+    assert_eq!(r.s.view.tree().widget(summary).vis, mvs_ui::slate::Vis::SelfHitTestInvisible);
     assert!(!results::press_toast(&mut r.s, &mut r.e.run(), &r.st, 1));
     assert!(results::press_toast(&mut r.s, &mut r.e.run(), &r.st, 0));
     d.players[0].is_winner = false;

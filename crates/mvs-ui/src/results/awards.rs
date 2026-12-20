@@ -131,9 +131,6 @@ fn candidates(d: &EndOfGame, i: usize) -> [Vec<Award>; 3] {
 /// Give the least flexible players first choice within a tier. Break ties in
 /// match order, independent of the local player's banner order or spectator view.
 pub(crate) fn select(d: &EndOfGame) -> Vec<Option<Award>> {
-    if d.compact_cards() {
-        return Vec::new();
-    }
     let choices: Vec<_> = (0..d.players.len()).map(|i| candidates(d, i)).collect();
     let mut picks = vec![None; choices.len()];
     for tier in 0..3 {
@@ -152,12 +149,12 @@ pub(crate) fn select(d: &EndOfGame) -> Vec<Option<Award>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::results::PlayerStats;
     use mvs_sim::world::flow::PodiumEntry;
 
-    fn game(count: usize) -> EndOfGame {
+    pub(crate) fn game(count: usize) -> EndOfGame {
         let players = (0..count)
             .map(|i| PodiumEntry {
                 player_index: i as i32,
@@ -227,8 +224,14 @@ mod tests {
             d.players[0].damage_dealt = 150.;
             assert_eq!(select(&d)[0], Some(MostDamage(150.)));
         }
-        assert!(select(&game(8)).is_empty());
         assert_eq!(select(&game(2)), [None, None]);
+    }
+
+    #[test]
+    fn last_player_on_a_full_podium_can_earn_a_highlight() {
+        let mut many = game(8);
+        many.players[7].damage_dealt = 150.;
+        assert_eq!(select(&many)[7], Some(DamageDealer(100.)));
     }
 
     #[test]
