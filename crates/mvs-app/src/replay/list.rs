@@ -159,13 +159,13 @@ fn date_of_name(path: &Path) -> String {
 
 /// A date and time of day.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Civil {
-    year: u16,
-    month: u16,
-    day: u16,
-    hour: u16,
-    minute: u16,
-    second: u16,
+pub(crate) struct Civil {
+    pub year: u16,
+    pub month: u16,
+    pub day: u16,
+    pub hour: u16,
+    pub minute: u16,
+    pub second: u16,
 }
 
 /// The header's UTC date (`2026-11-27T10:00:00.000Z`) read.
@@ -183,6 +183,12 @@ fn parse_iso(s: &str) -> Option<Civil> {
     ok.then_some(c)
 }
 
+/// A UTC date (`2026-11-27T10:00:00.000Z`) in this machine's local time; the UTC time when the zone cannot be read.
+pub(crate) fn local_civil(iso: &str) -> Option<Civil> {
+    let utc = parse_iso(iso)?;
+    Some(to_local(utc).unwrap_or(utc))
+}
+
 /// A date as the list shows it.
 fn date_text(c: Civil) -> String {
     format!("{:04}-{:02}-{:02} {:02}:{:02}", c.year, c.month, c.day, c.hour, c.minute)
@@ -191,10 +197,7 @@ fn date_text(c: Civil) -> String {
 /// The header's UTC date in this machine's local time, as the list shows it; the UTC time when the zone cannot be
 /// read, the text as it is when it does not read.
 fn local_date(iso: &str) -> String {
-    match parse_iso(iso) {
-        Some(utc) => date_text(to_local(utc).unwrap_or(utc)),
-        None => iso.to_owned(),
-    }
+    local_civil(iso).map_or_else(|| iso.to_owned(), date_text)
 }
 
 /// Windows: the zone's time of a UTC time, by the rules of that date (SystemTimeToTzSpecificLocalTime).

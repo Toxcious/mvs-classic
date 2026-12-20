@@ -594,6 +594,19 @@ pub fn no_vulkan(e: &str) -> String {
 /// laptop's switch of graphics card): the program closes after it.
 pub const DEVICE_LOST: &str = "The graphics card stopped responding (a driver update or crash), so MVS Classic has to close. Start it again to play.";
 
+/// (the port's own) Crash reports: the report's first words, each reason's sentence, Home's notice and its buttons.
+pub const CRASH_HEAD: &str = "MVS Classic closed unexpectedly.";
+pub const CRASH_TITLE: &str = "The game closed unexpectedly";
+pub const CRASH_DRIVER: &str = "Your graphics driver crashed. Updating it may fix this.";
+pub const CRASH_MEMORY: &str = "Your PC ran out of memory. Close other programs and try again.";
+pub const CRASH_FILES: &str =
+    "Some of the game's files are damaged. Rebuild them from the Open Beta in Settings, Game files.";
+pub const CRASH_MODS: &str = "This happened with mods on. Try again with mods off.";
+pub const CRASH_BUG: &str = "MVS Classic hit a bug and had to close.";
+pub const COPY_REPORT: &str = "Copy report";
+pub const OPEN_CRASH_FOLDER: &str = "Open folder";
+pub const OPEN_CRASH_REPORTS: &str = "Open crash reports";
+
 // Updates (the launcher's lines, and why a check or a download did not finish).
 pub const PLAY_OPTIONS: &str = "LAUNCHER OPTIONS";
 pub const MANAGE_FILES: &str = "Manage game files";

@@ -6,6 +6,7 @@ pub mod apply;
 pub mod audio;
 pub mod backdrop;
 pub mod console;
+pub mod crash;
 pub mod film;
 pub mod fps;
 pub mod gauntlet;
