@@ -1,4 +1,4 @@
-//! Bugs Bunny's effects: his
+//! Bugs Bunny's effects: the safe's direction and ribbon, his
 //! rockets' particle components, the tunnel's hole and dirt, Buff_Charm's head emitter. Offsets are each class's
 //! ubergraph's. His pawn's props and his classes' meshes are mvs-view's (chars/bugs.rs).
 //!
@@ -10,11 +10,12 @@ use std::collections::HashMap;
 use mvs_data::value::{Props, Value};
 use mvs_sim::World;
 use mvs_sim::actors::ActorRef;
-use mvs_sim::actors::projectile::{AttachParentOut, Projectile, attach_parent};
+use mvs_sim::actors::projectile::{AttachParentOut, Projectile, ProjectileExt, attach_parent};
 use mvs_sim::actors::world_actor::WorldActorState;
 use mvs_sim::chars::bugs::charm::charmed;
 use mvs_sim::chars::bugs::perks::SHOCKWAVE;
 use mvs_sim::chars::bugs::rockets::{ROCKET_F, ROCKET_UP, at_smoke};
+use mvs_sim::chars::bugs::safe::safe_velocity;
 use mvs_sim::chars::bugs::tunnel::{TUNNEL, Tunnel};
 use mvs_sim::events::Event;
 use mvs_sim::fighter::common::{actor_def, latent_frames};
@@ -30,6 +31,7 @@ use crate::fx::attach::{mul_row, rot_rows, xyz};
 /// What Bugs Bunny's effects keep between steps.
 #[derive(Debug, Default)]
 pub(crate) struct Bugs {
+    flights: HashMap<i32, SafeFlight>,
     /// RocketUp's smoke by the rocket's sequence number (None: not drawn).
     smoke: HashMap<i32, Option<Smoke>>,
     /// The tunnels' holes by the actor's sequence number.
@@ -71,12 +73,16 @@ impl Bugs {
         for s in self.smoke.drain().filter_map(|(_, s)| s) {
             fx.player.kill(s.h);
         }
+        for (_, flight) in self.flights.drain() {
+            flight.stop(fx);
+        }
         self.pending.clear();
     }
 }
 
 impl CharFxHooks for Bugs {
     fn actors(&mut self, fx: &mut Fx, w: &World) {
+        self.safe_actors(fx, w);
         self.tunnel_actors(fx, w);
     }
 
@@ -119,6 +125,91 @@ fn shockwave_burst(_c: &mut CharFx, fx: &mut Fx, w: &World, e: &Event) -> bool {
     let team = if fx.team(fighter) == 0.6 { 0.6 } else { f64::from(fx.color_index(fighter)) };
     fx.player.spawn(w.names.str(v), [0.0, f64::from(-x), f64::from(y)], [0.0; 3], [1.0; 3], &[("Team", team)]);
     true
+}
+
+// ---- the safe ----
+// BugsBunnySafe SetHitVisualsActive @7838 destroys both components, then attaches the ribbon at the root
+// @5256 and DirectionVFX 150 cm towards the camera @4695. A new knock calls SetHitbox(true) even in flight.
+// Track the neutral safe too: it has no owner for place_projectiles until the first knock.
+const RIBBON: &str = "PS_BugsBunnySafeRibbon";
+const CAP: &str = "PS_Safe_HeavyProjectile";
+
+#[derive(Debug)]
+struct SafeFlight {
+    last_hit: mvs_sim::Real,
+    ribbon: Option<SystemId>,
+    cap: Option<SystemId>,
+    pitch: f64,
+    yaw: f64,
+    seen: bool,
+}
+
+impl SafeFlight {
+    fn stop(&self, fx: &mut Fx) {
+        for h in self.ribbon.into_iter().chain(self.cap) {
+            fx.player.kill(h);
+        }
+    }
+
+    // ReceiveTick @5948-6303: FindLookAtRotation(0, GetVelocity), RLerp with shortest path off.
+    fn turn(&mut self, vx: f64, vy: f64) -> [[f64; 3]; 3] {
+        let alpha = crate::fx::STEP * 7.5;
+        let yaw = if vx == 0.0 { 0.0 } else { (-vx).atan2(0.0) };
+        self.yaw += (yaw - self.yaw) * alpha;
+        self.pitch += (vy.atan2(vx.abs()) - self.pitch) * alpha;
+        let r = rotation_rows(self.pitch, self.yaw, 0.0);
+        std::array::from_fn(|i| std::array::from_fn(|j| r[3 * i + j]))
+    }
+}
+
+impl Bugs {
+    fn safe_actors(&mut self, fx: &mut Fx, w: &World) {
+        for (id, p) in w.actors.projectiles.iter() {
+            let ProjectileExt::BugsBunnySafe(s) = &p.ext else { continue };
+            if p.dead || !s.box_on {
+                continue;
+            }
+            let scale = f64::from(p.scale);
+            let root = Attachment {
+                loc: [0.0, -f64::from(p.x), f64::from(p.y)],
+                rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                scale: Some([scale; 3]),
+            };
+            let mut at = root;
+            at.loc[0] = 150.0 * scale;
+            if self.flights.get(&p.seq).is_none_or(|f| f.last_hit != s.last_hit) {
+                if let Some(old) = self.flights.remove(&p.seq) {
+                    old.stop(fx);
+                }
+                // GetInstigator @4810 stays the spawner's even after a team-mate knocks the safe.
+                let team = (s.orig_inst >= 0).then(|| ("Team", fx.team(s.orig_inst)));
+                let ribbon = fx.player.spawn_attached(RIBBON, &root, scale, team.as_slice());
+                let cap = fx.player.spawn_attached(CAP, &at, scale, team.as_slice());
+                self.flights
+                    .insert(p.seq, SafeFlight { last_hit: s.last_hit, ribbon, cap, pitch: 0.0, yaw: 0.0, seen: false });
+            }
+            let flight = self.flights.get_mut(&p.seq).expect("the active safe");
+            flight.seen = true;
+            let shown = !mvs_sim::actors::tunnel_carry::carry_hidden(w, ActorRef::Projectile(id));
+            if let Some(h) = flight.ribbon {
+                fx.player.attach(h, &root);
+                fx.player.set_visible(h, shown);
+            }
+            if let Some(h) = flight.cap {
+                let (vx, vy) = safe_velocity(p);
+                at.rot = flight.turn(f64::from(vx), f64::from(vy));
+                fx.player.attach(h, &at);
+                fx.player.set_visible(h, shown);
+            }
+        }
+        self.flights.retain(|_, flight| {
+            if std::mem::take(&mut flight.seen) {
+                return true;
+            }
+            flight.stop(fx);
+            false
+        });
+    }
 }
 
 // ---- the rockets ----
@@ -429,6 +520,77 @@ impl Bugs {
                 None
             };
             self.charm.insert(id, h);
+        }
+    }
+}
+
+#[test]
+fn safe_flights_draw_and_restart() {
+    use mvs_sim::setup::{MatchPlayer, MatchSetup};
+    use mvs_sim::world::spawning::comp_spawn_projectile;
+
+    let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+        eprintln!("no dev store: skipped");
+        return;
+    };
+    let data = mvs_data::GameData::load(&store, &["bugs"], "trainingroomsmall").expect("Lab data");
+    let player = MatchPlayer { character: Some("bugs".into()), ..MatchPlayer::default() };
+    let setup = MatchSetup { players: vec![player.clone(), player], rules: None, ..MatchSetup::default() };
+    let mut w = World::new(data.into(), 1, &setup).expect("Lab");
+    let mut fx = Fx::new(&store, 1).expect("particles");
+    let mut bugs = Bugs::default();
+    let owner = w.by_id(0).expect("Bugs");
+    let cls = w.lit("BugsBunnySafe_C");
+    let id = comp_spawn_projectile(
+        &mut w,
+        owner,
+        cls,
+        0.0,
+        1500.0,
+        [Some(0.0), Some(0.0), Some(-1.0)],
+        5000.0,
+        5000.0,
+        None,
+    )
+    .expect("safe");
+    let mut draws = Vec::new();
+    for (i, (vx, vy)) in [(0.0, -4000.0), (3000.0, 0.0), (-3000.0, 0.0)].into_iter().enumerate() {
+        let (mut arc, mut trail) = (false, false);
+        for tick in 0..15 {
+            let p = w.actors.projectiles.get_mut(id).unwrap();
+            let ProjectileExt::BugsBunnySafe(s) = &mut p.ext else { panic!("safe") };
+            s.box_on = true;
+            s.last_hit = i as mvs_sim::Real;
+            s.sim = i != 0;
+            (s.bvx, s.bvy) = (vx, vy);
+            p.x += vx / 60.0;
+            p.y += vy / 60.0;
+            let seq = p.seq;
+            bugs.safe_actors(&mut fx, &w);
+            fx.player.tick(crate::fx::STEP);
+            let f = &bugs.flights[&seq];
+            if tick == 0 {
+                assert!(f.pitch.abs() + f.yaw.abs() < 0.2, "fresh rotation");
+            }
+            fx.player.draws([4000.0, 0.0, 500.0], 1.0, &mut draws);
+            for (d, params) in draws.iter().zip(fx.player.draw_params()) {
+                arc |= params.source == Some(f.cap.expect("direction")) && d.count > 0;
+                trail |= params.source == Some(f.ribbon.expect("trail"))
+                    && d.kind == mvs_vfx::EmitterKind::Ribbon
+                    && d.count > 0;
+            }
+        }
+        let f = bugs.flights.values().next().unwrap();
+        assert!(arc && trail, "flight {i}: direction {arc}, ribbon {trail}");
+        assert!(if i == 0 { f.pitch < -1.0 } else { f.yaw * f64::from(vx.signum()) < -1.0 });
+        if i != 1 {
+            let p = w.actors.projectiles.get_mut(id).unwrap();
+            let ProjectileExt::BugsBunnySafe(s) = &mut p.ext else { unreachable!() };
+            s.box_on = false;
+            bugs.safe_actors(&mut fx, &w);
+            fx.player.tick(crate::fx::STEP);
+            fx.player.draws([4000.0, 0.0, 500.0], 1.0, &mut draws);
+            assert!(bugs.flights.is_empty() && draws.is_empty());
         }
     }
 }
