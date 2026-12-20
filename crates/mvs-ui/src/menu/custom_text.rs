@@ -45,6 +45,7 @@ pub fn keyboard(n: usize) -> String {
 pub fn custom_map_name(key: &str) -> &str {
     match key {
         "rising" => "Rising Arena",
+        "moonbridge" => "Moonbridge",
         _ => key,
     }
 }

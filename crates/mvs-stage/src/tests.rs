@@ -350,3 +350,38 @@ fn solids_are_numbered_by_their_place() {
     let ids: Vec<i32> = c.data.solids.iter().flatten().map(|s| s.id).collect();
     assert_eq!(ids, (0..5).collect::<Vec<i32>>());
 }
+
+#[test]
+fn moonbridge_registers_the_deck_outline_only_for_a_real_floor() {
+    let mut l = read(layout());
+    let edges = |l: &Layout| compose_stage(&base(), &[], l, &bounds).unwrap().data.edges.unwrap();
+    l.key = "moonbridge".into();
+    assert_eq!(edges(&l).len(), 1);
+    l.floor.parked = false;
+    l.floor.center = Some([0.0, 100.0, -900.0]);
+    l.floor.half_extent = Some([410.0, 2450.0, 900.0]);
+    let e = edges(&l);
+    assert_eq!(e.len(), 2);
+    assert_eq!(e[0].platform, Some(0));
+    assert_eq!(e[1].floor, Some(true));
+    assert_eq!(e[1].platform, None);
+    assert_eq!(e[1].loc, [0.0, 100.0, -900.0]);
+    assert_eq!(e[1].points, [[2450.0, 900.0], [-2450.0, 900.0], [-2450.0, -900.0], [2450.0, -900.0]]);
+    l.key = "test".into();
+    assert_eq!(edges(&l).len(), 1);
+}
+
+#[test]
+fn the_shipped_moonbridge_has_one_continuous_deck() {
+    let l = layout_of_map("map_custom_moonbridge").expect("Moonbridge");
+    assert_eq!(l.base, "m011");
+    let d = compose_stage(&base(), &[], &l, &|_| None).expect("explicit deck bounds").data;
+    assert_eq!(d.floor.top, 0.0);
+    assert_eq!(d.floor.half_extent[1], 2500.0);
+    assert!(d.platforms.is_none());
+    let edges = d.edges.expect("deck");
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].floor, Some(true));
+    assert_eq!(edges[0].loc, d.floor.center);
+    assert_eq!(d.spawns.len(), 8);
+}

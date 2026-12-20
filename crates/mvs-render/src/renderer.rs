@@ -1,9 +1,12 @@
 //! The renderer: one frame from a FrameInput, offscreen into the scene targets and out to a texture, with its CPU
 //! and GPU times.
 
+mod surfaces;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
+pub(crate) use surfaces::SurfacePrep;
+mod moonbridge_geometry;
 
 use mvs_d3d::Direct3D11::*;
 use mvs_d3d::Dxgi::Common::*;
@@ -145,6 +148,7 @@ pub(crate) enum Owner {
     BlastBorder(u32),
     /// An effect's component mesh, by its slot (crate::cmesh).
     Component(u32),
+    Surface(u32),
     /// A mesh drawn into custom depth alone, by its place in `Renderer::custom_depth_only`.
     CustomDepth(u32),
     /// A mesh of the menus' level (its planes, banner pieces and glow shells), by its place in the frame.
@@ -235,6 +239,9 @@ pub struct Renderer {
     pub floor_decals: Vec<FloorDecal>,
     /// The effects' shown component meshes of the frame (`set_component_meshes`).
     components: Vec<(u32, u32, ComponentMesh)>,
+    // Keep Moonbridge's static geometry across menu selections.
+    surfaces: Option<Box<surfaces::Surfaces>>,
+    show_surfaces: bool,
     /// Per component mesh slot: the generation drawn last and the GPU mesh of an own geometry with its vertex and
     /// index room.
     component_gpu: HashMap<u32, (u32, Option<OwnMesh>)>,
@@ -585,6 +592,8 @@ impl Renderer {
             scenery: None,
             floor_decals: Vec::new(),
             components: Vec::new(),
+            surfaces: None,
+            show_surfaces: false,
             component_gpu: HashMap::new(),
             list: DrawList::default(),
             primitives: PrimitiveRows::default(),
@@ -1157,7 +1166,8 @@ impl Renderer {
                         if g.indices.is_empty() || g.positions.is_empty() {
                             continue;
                         }
-                        let mesh = self.own_mesh(*slot, &m.material, g)?;
+                        let kept = &mut self.component_gpu.get_mut(slot).expect("the slot's record").1;
+                        let mesh = Self::own_mesh(&self.gpu, &mut self.bytes, kept, Some(*slot), &m.material, g)?;
                         p.to_world = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
                         component_materials(&mut p.materials, 1, m);
                         self.add_mesh_pose(owner, mesh, &p, None, 1, false, None)?;
@@ -1181,14 +1191,19 @@ impl Renderer {
     /// stream is zeros; without colours every vertex reads the one white colour (ColorIndexMask 0).
     // Unverified: zero tangents and the one white colour for a cable and a spline mesh of no colour stream (the
     // geometry is position, uv, colour 1 only); the build's cable component builds its own.
-    fn own_mesh(&mut self, slot: u32, material: &Arc<str>, g: &OwnGeometry) -> Result<Arc<Mesh>> {
+    fn own_mesh(
+        gpu: &Gpu,
+        v: &mut Vec<u8>,
+        kept: &mut Option<OwnMesh>,
+        slot: Option<u32>,
+        material: &Arc<str>,
+        g: &OwnGeometry,
+    ) -> Result<Arc<Mesh>> {
         let (positions, uvs, indices) = (&g.positions, &g.uvs, &g.indices);
         let (nv, ni) = (positions.len() as u32, indices.len() as u32);
         let colored = g.colors.len() == positions.len();
-        let kept = &mut self.component_gpu.get_mut(&slot).expect("the slot's record").1;
         if !matches!(kept, Some((_, v, i, c)) if *v >= nv && *i >= ni && *c == colored) {
             let (vcap, icap) = (nv.next_power_of_two().max(64), ni.next_power_of_two().max(192));
-            let gpu = &self.gpu;
             let dynamic = |kind: BufKind, size: u32| gpu.buffer(&BufDesc { kind, size, dynamic: true }, None);
             let color = if colored {
                 dynamic(BufKind::Typed { format: DXGI_FORMAT_R8G8B8A8_UNORM }, vcap * 4)?
@@ -1218,7 +1233,6 @@ impl Renderer {
         let b = &kept.as_ref().expect("made above").0;
         // VertexFetch_PackedTangentsBuffer: TangentX, TangentZ per vertex (FPackedNormal: x 127, rounded)
         let snorm = |v: f32| ((v.clamp(-1.0, 1.0) * 127.0).round() as i8).cast_unsigned();
-        let v = &mut self.bytes;
         v.clear();
         v.resize(positions.len() * 8, 0);
         if g.tangent_x.len() == positions.len() && g.tangent_z.len() == positions.len() {
@@ -1227,9 +1241,9 @@ impl Renderer {
                 *t = [x[0], x[1], x[2], 0.0, z[0], z[1], z[2], z[3]].map(snorm);
             }
         }
-        self.gpu.write(b.tangents.as_ref().expect("made above"), v);
+        gpu.write(b.tangents.as_ref().expect("made above"), v);
         if colored {
-            self.gpu.write(b.color.as_ref().expect("made above"), g.colors.as_flattened());
+            gpu.write(b.color.as_ref().expect("made above"), g.colors.as_flattened());
         }
         let mut lo = [f32::INFINITY; 3];
         let mut hi = [f32::NEG_INFINITY; 3];
@@ -1241,20 +1255,20 @@ impl Renderer {
         }
         v.clear();
         v.extend(positions.iter().flatten().flat_map(|f| f.to_le_bytes()));
-        self.gpu.write(&b.position, v);
+        gpu.write(&b.position, v);
         v.clear();
         for k in 0..positions.len() {
             let t = uvs.get(k).copied().unwrap_or([0.0; 2]);
             v.extend_from_slice(&t[0].to_le_bytes());
             v.extend_from_slice(&t[1].to_le_bytes());
         }
-        self.gpu.write(b.tex_coords.as_ref().expect("made above"), v);
+        gpu.write(b.tex_coords.as_ref().expect("made above"), v);
         v.clear();
         v.extend(indices.iter().flat_map(|i| i.to_le_bytes()));
-        self.gpu.write(&b.index, v);
+        gpu.write(&b.index, v);
         let sections = vec![MeshSection { material: 0, first_index: 0, triangles: ni / 3, cast_shadow: true }];
         Ok(Arc::new(Mesh {
-            path: format!("<component mesh {slot}>"),
+            path: slot.map_or_else(|| format!("<surface {material}>"), |i| format!("<component mesh {i}>")),
             lods: vec![MeshLod { sections, vertices: nv, buffers: b.clone() }],
             materials: vec![material.clone()],
             bones: 0,
@@ -1321,6 +1335,16 @@ impl Renderer {
         }
         if let Some(l) = self.landscape.as_mut().filter(|_| stage) {
             l.add_items(&self.gpu, f.camera, &mut self.list, &mut self.primitives, &mut self.lightmaps)?;
+        }
+        if stage
+            && self.show_surfaces
+            && let Some(surfaces) = self.surfaces.take()
+        {
+            let result = surfaces.meshes.iter().enumerate().try_for_each(|(i, (mesh, pose))| {
+                self.add_mesh_pose(Owner::Surface(i as u32), mesh.clone(), pose, None, 1, false, None)
+            });
+            self.surfaces = Some(surfaces);
+            result?;
         }
         self.add_fighters(f)?;
         self.add_components()?;
@@ -1508,6 +1532,15 @@ impl Renderer {
         // (the port's own: a custom stage's snow on its tops, under the translucent effects)
         if stage {
             self.stage_look.draw_snow(&fr, f.time.real)?;
+        }
+        // Moonbridge replaces the sky from opaque depth. Draw it before translucent fighters' effects and ringouts.
+        if stage
+            && self.show_surfaces
+            && let Some(surfaces) = &mut self.surfaces
+        {
+            let look = &mut surfaces.look;
+            look.time = f.time.real;
+            look.draw(&fr)?;
         }
         // (the port's own: the main menu's Festiversus picture, under the slants and the preview's effects)
         if menu {

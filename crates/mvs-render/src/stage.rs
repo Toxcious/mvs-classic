@@ -22,7 +22,7 @@ use crate::draw::LightmapTextures;
 use crate::gpu::{BufDesc, BufKind, Gpu, Recorded, Subresource, TexDesc, TexKind, TexViews, Texture};
 use crate::landscape::Landscape;
 use crate::material::LightMapScene;
-use crate::renderer::{Renderer, StaticLightmap, StaticMesh};
+use crate::renderer::{Renderer, StaticLightmap, StaticMesh, SurfacePrep};
 use crate::scene::{Light, LightKind, LightSet, ReflectionCapture, SkyLight};
 use crate::stagedraw::StageDraw;
 use crate::view::{LightmapParams, ViewMembers};
@@ -54,6 +54,7 @@ pub struct StagePrep {
     own: crate::stage_look::OwnLook,
     /// A beta stage (no custom layout over it): it takes its Christmas decorations.
     beta: bool,
+    surfaces: SurfacePrep,
     /// A loader's recorded copies and writes (None: made on the frame thread's context).
     recorded: Option<Recorded>,
     /// Its time, ms.
@@ -91,6 +92,7 @@ impl StagePrep {
             let materials = s.pose.materials.iter().map(|m| Some(m.path.clone()).filter(|p| !p.is_empty())).collect();
             (warm(&s.pose.mesh, materials), s.lightmap.is_some())
         }));
+        self.surfaces.warm_materials(&mut out);
         out
     }
 }
@@ -108,13 +110,14 @@ pub struct StageJob {
     assets: Arc<crate::Assets>,
     map: String,
     layout: Option<Arc<mvs_stage::Layout>>,
+    surfaces_cached: bool,
 }
 
 impl StageJob {
     /// The stage's prep on this thread, with a deferred context of its own.
     pub fn run(self) -> Result<StagePrep> {
         let gpu = self.gpu.deferred()?;
-        let mut p = prepare_stage(&gpu, &self.assets, &self.map, self.layout.as_deref())?;
+        let mut p = prepare_stage(&gpu, &self.assets, &self.map, self.layout.as_deref(), self.surfaces_cached)?;
         p.recorded = Some(gpu.recorded()?);
         Ok(p)
     }
@@ -127,6 +130,7 @@ fn prepare_stage(
     assets: &crate::Assets,
     map: &str,
     layout: Option<&mvs_stage::Layout>,
+    surfaces_cached: bool,
 ) -> Result<StagePrep> {
     let t0 = std::time::Instant::now();
     let key = stage_key(map);
@@ -166,8 +170,23 @@ fn prepare_stage(
     for p in sc.meshes.values() {
         let _ = assets.mesh(p);
     }
+    let surfaces = SurfacePrep::prepare(gpu, assets, layout, surfaces_cached)?;
     let ms = t0.elapsed().as_secs_f64() * 1e3;
-    Ok(StagePrep { key, draw, data, shadows, vlm, view, sky, sc, own, beta: layout.is_none(), recorded: None, ms })
+    Ok(StagePrep {
+        key,
+        draw,
+        data,
+        shadows,
+        vlm,
+        view,
+        sky,
+        sc,
+        own,
+        beta: layout.is_none(),
+        surfaces,
+        recorded: None,
+        ms,
+    })
 }
 
 impl Renderer {
@@ -179,7 +198,7 @@ impl Renderer {
 
     /// [`Renderer::set_stage`] with a custom stage's layout over the stage `map` (its base).
     pub fn set_stage_with(&mut self, map: &str, layout: Option<&mvs_stage::Layout>) -> Result<()> {
-        let p = prepare_stage(self.gpu(), self.assets(), map, layout)?;
+        let p = prepare_stage(self.gpu(), self.assets(), map, layout, self.surfaces_cached())?;
         self.set_stage_prepared(p)
     }
 
@@ -190,7 +209,13 @@ impl Renderer {
 
     /// [`Renderer::stage_job`] with a custom stage's layout over the stage `map`.
     pub fn stage_job_with(&self, map: &str, layout: Option<Arc<mvs_stage::Layout>>) -> StageJob {
-        StageJob { gpu: self.gpu().share(), assets: self.assets.clone(), map: map.to_owned(), layout }
+        StageJob {
+            gpu: self.gpu().share(),
+            assets: self.assets.clone(),
+            map: map.to_owned(),
+            layout,
+            surfaces_cached: self.surfaces_cached(),
+        }
     }
 
     /// [`Renderer::set_stage`] on a stage's prep.
@@ -198,6 +223,7 @@ impl Renderer {
         if let Some(r) = &p.recorded {
             self.gpu().run_recorded(r);
         }
+        self.set_surfaces(p.surfaces);
         let StagePrep { key, draw, data, shadows, vlm, view, sky, mut sc, own: own_look, beta, .. } = p;
         let store = self.assets().store();
         let (mut statics, key_channel) = stage_meshes(self, &draw, &data)?;

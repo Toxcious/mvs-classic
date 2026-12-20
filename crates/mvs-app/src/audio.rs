@@ -13,6 +13,7 @@
 mod hole;
 mod jake;
 mod lava;
+mod moonbridge;
 pub mod posted;
 pub(crate) mod scopes;
 mod sea;
@@ -255,6 +256,7 @@ pub struct MatchAudio {
     skin_loaded: HashSet<String>,
     skin_load_frames: f64,
     music: Music,
+    valley: Option<moonbridge::Valley>,
     /// The default announcer pack's event (lower case) to its alias (lower case).
     aliases: HashMap<String, String>,
     /// This machine's announcer pack, read at the match's start (PandaGameState ReceiveBeginPlay's
@@ -412,7 +414,9 @@ impl MatchAudio {
     pub fn with_opts(world: &World, known: Index, out: &mut Vec<Line>, opts: BeginOpts) -> MatchAudio {
         let BeginOpts { kept, music_skin, net_me, scenery_events, me, announcer, podium, weather } = opts;
         let lab = !world.setup.flow;
-        let skin = music_skin.unwrap_or_else(|| Self::draw_music_skin(world));
+        let bridge = moonbridge::selected(world);
+        let skin = music_skin.unwrap_or_else(|| if bridge { "mus_base".into() } else { Self::draw_music_skin(world) });
+        let own = if bridge { moonbridge::BEDS.map(String::from).to_vec() } else { Self::stage_own_events(world) };
         let mut m = MatchAudio {
             kept: kept.is_some(),
             scene: SceneQueue::default(),
@@ -438,7 +442,8 @@ impl MatchAudio {
             water: water::Flood::default(),
             sea: sea::Sea::default(),
             winter: winter::Winter::default(),
-            weather: weather::WeatherSound::new(weather::Level::Match, Self::stage_own_events(world)),
+            valley: bridge.then(|| moonbridge::Valley::new(kept.is_some())),
+            weather: weather::WeatherSound::new(weather::Level::Match, own),
             weather_frame: weather::Frame::default(),
             weather_scoped: weather,
             step_of: None,
@@ -513,7 +518,7 @@ impl MatchAudio {
                 .unwrap_or_default(),
         });
         // The music: the level's map and skin and the states its flow takes.
-        let map = audio.map_or("mus_map_lionwatch", |a| a.music.map.as_str()).to_owned();
+        let map = self.music_map(world).to_owned();
         let mut values = vec![map, self.music.skin.clone()];
         values.extend(["mus_intro", "mus_main_a", "mus_main_b", "mus_nocombat"].map(String::from));
         // TutorialGameMode Start Tutorial (5065)'s switch: mus to mus_tutorial (modes/tutorial/run.rs start).
@@ -546,7 +551,8 @@ impl MatchAudio {
         c.scope("items", self.item_events(world), Vec::new());
         // The Env_Audio_Emit actors post their events on their own AkComponents at BeginPlay unless IsManualStart.
         c.push(Call::StopKey { key: STAGE_AMBIENCE.into(), fade: 0.0, curve: None });
-        for e in audio.into_iter().flat_map(|a| &a.emitters) {
+        // Moonbridge starts its own emitters once the listener has a position.
+        for e in audio.filter(|_| self.valley.is_none()).into_iter().flat_map(|a| &a.emitters) {
             // (an emitter whose event the build does not ship, Throne Room's eleven (ledger "Throne Room audio"), posts
             // a null event: nothing, and no warning)
             if let Some(ev) =
@@ -565,7 +571,14 @@ impl MatchAudio {
 
     /// The scopes a match's fighters and the stage bring (the level's music and ambience are `begin_calls`').
     fn begin_match_calls(&mut self, world: &World, c: &mut Calls) {
-        let stage = self.stage_lists(world);
+        let mut stage = self.stage_lists(world);
+        if self.valley.is_some() {
+            for ev in moonbridge::EVENTS {
+                if self.known.has(ev) && !stage.keep.iter().chain(&stage.lazy).any(|s| s == ev) {
+                    stage.keep.push(ev.into());
+                }
+            }
+        }
         c.scope("stage", stage.keep, stage.lazy);
         let (m, podium) = self.match_lists(world);
         c.scope("match", m.keep, m.lazy);
@@ -1392,6 +1405,14 @@ impl MatchAudio {
 
     // ---- the music
 
+    fn music_map<'a>(&self, world: &'a World) -> &'a str {
+        if self.valley.is_some() {
+            moonbridge::MUSIC
+        } else {
+            world.data.stage.audio.as_ref().map_or("mus_map_lionwatch", |a| a.music.map.as_str())
+        }
+    }
+
     fn music_state(&mut self, s: &str, c: &mut Calls) {
         self.music.state = s.to_owned();
         let value = if s == "none" { "z_mus_map_state_none".to_owned() } else { format!("mus_{s}") };
@@ -1418,7 +1439,7 @@ impl MatchAudio {
         let at = |t: f64| was < t && now >= t;
         if at(0.1) {
             c.state("state_gameflow", "state_gameflow_map");
-            let map = world.data.stage.audio.as_ref().map_or("mus_map_lionwatch", |a| a.music.map.as_str());
+            let map = self.music_map(world);
             c.switch("mus", map, -1);
             let skin = self.music.skin.clone();
             c.switch("mus_skin", &skin, -1);
@@ -1488,6 +1509,10 @@ impl MatchAudio {
         self.water.place(pov.pos, &mut c);
         self.sea.place(pov.pos, &mut c);
         self.winter.place(pov.pos, &mut c);
+        if let Some(valley) = &mut self.valley {
+            let quiet = !self.music.match_point && self.music.state != "outro" && self.music.timer <= 23.5;
+            valley.frame(pov, &self.known, quiet, &mut c);
+        }
         let mut calls = Vec::new();
         let known = &self.known;
         self.weather.frame(self.weather_frame, pov.pos, pov.right, pov.front, &|e| known.has(e), &mut calls);

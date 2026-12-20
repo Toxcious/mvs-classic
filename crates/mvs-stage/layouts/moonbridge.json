@@ -1,0 +1,7086 @@
+{
+  "key": "moonbridge",
+  "base": "m011",
+  "hide": [
+    "M011_MainStage_BackPillars_01_5",
+    "M011_MainStage_CornerPillars_01_6",
+    "M011_MainStage_FrontPillars_01_2",
+    "M011_MainStage_Top_01_12",
+    "M011_MainStage_Transparent_01_15",
+    "M011_MainStage_Underside_01_18",
+    "M011_MainStage_UndersideWalls_01_21",
+    "M011_Platform_A_01_2",
+    "M011_Platform_A_02_5",
+    "M011_Platform_A_03_2",
+    "M011_PlatformShadow_A_01_11",
+    "M011_PlatformShadow_A_2",
+    "M011_PlatformShadow_A_3",
+    "M011_GemGlow_A_01_8",
+    "M011_GemGlow_A_02_13",
+    "M011_GemGlow_A_2",
+    "M011_GemGlow_A_3",
+    "M011_GemGlow_A_4",
+    "M011_GemGlow_A_5",
+    "M011_GemGlow_A_6",
+    "M011_GemGlow_A_7",
+    "M011_GemGlow_A_8",
+    "M011_GemGlow_A_9",
+    "M011_BurgerBackpack_01_2",
+    "M011_DonutBox_A_01_5",
+    "M011_DonutCrumbs_01_2",
+    "M011_DonutCrumbs_11",
+    "M011_DonutCrumbs_3",
+    "M011_DonutCrumbs_4",
+    "M011_Drinks_A_01_2",
+    "M011_FishPizza_A_2",
+    "M011_FoodBag_A_01_2",
+    "M011_Plate_A_2",
+    "M011_Sticker_A_01_2",
+    "M011_Sticker_A_03_2",
+    "M011_Whip_A_01_2",
+    "M011_Donut2",
+    "M011_Donut_3",
+    "M011_Pillar_A_01_2",
+    "M011_Pillar_A_2",
+    "M011_StatueStageL_01_2",
+    "M011_StatueStageR_01_5",
+    "M011_Arm_2",
+    "M011_Arm_2.Donut",
+    "M011_Arm_2.DonutBitten",
+    "PS_M011_HotDonuts_8",
+    "M011_ArenaEdgeTrim_01_20",
+    "M011_ArenaStairs_center_01_17",
+    "M011_ArenaStairs_left_01_14",
+    "M011_ArenaStairs_right_01_11",
+    "M011_ArenaTopHole_01_5",
+    "M011_ArenaTopSlant_01_8",
+    "M011_ArenaTopTrim_01_2",
+    "M011_ArenaWalkways_01_2",
+    "M011_Pillar_B_01_5",
+    "M011_Pillar_B_2",
+    "M011_Pillar_C_01_2",
+    "M011_Pillar_D_01_5",
+    "M011_Pillar_D_02_4",
+    "M011_Pillar_D_03_7",
+    "M011_Pillar_D_04_10",
+    "M011_Pillar_D_5",
+    "M011_Pillar_D_6",
+    "M011_PillarShadow_A_01_5",
+    "M011_PillarShadow_A_2",
+    "M011_PillarShadow_A_3",
+    "M011_PillarShadow_B_01_13",
+    "M011_StatueBroken_01_5",
+    "M011_StatueMace_01_2",
+    "M011_StatueStageL_2",
+    "M011_StatueStageR_2",
+    "M011_ArenaFloor_01_2",
+    "M011_ArenaCliff_01_9",
+    "M011_ArenaCatacombs_01_6",
+    "M011_chalkboard_A_01_2",
+    "M011_ChalkboardShadow_A_01_16",
+    "M011_Drinks_A_3",
+    "M011_Drinks_A_8",
+    "M011_Drinks_B_01_5",
+    "M011_Drinks_B_2",
+    "M011_JesterHat_A_2",
+    "M011_RoseSword_A_01_5",
+    "M011_Scabbard_A_2",
+    "M011_Sword_A_01_8",
+    "M011_Sword_A_2",
+    "M011_Sword_A_3",
+    "M011_Sword_A_4",
+    "M011_Sticker_A_11",
+    "M011_Sticker_A_5",
+    "M011_Sticker_A_6",
+    "M011_Gems_SkelMesh_10",
+    "PS_M011_GemGlow_2",
+    "M011_HandShip_SkelMesh_2",
+    "CloudHand_Wrist",
+    "M011_Rubble_A_01_2",
+    "M011_Rubble_A_02_5",
+    "M011_Rubble_A_03_8",
+    "M011_Rubble_A_3",
+    "M011_Rubble_A_4",
+    "M011_Rubble_A_5",
+    "M011_Rubble_A_6",
+    "M011_Rubble_B_0",
+    "M011_Rubble_B_01_11",
+    "M011_Rubble_B_02_16",
+    "M011_Rubble_B_03_20",
+    "M011_Rubble_B_04_29",
+    "M011_Rubble_B_05_26",
+    "M011_Rubble_B_10",
+    "M011_Rubble_B_11",
+    "M011_Rubble_B_12",
+    "M011_Rubble_B_13",
+    "M011_Rubble_B_14",
+    "M011_Rubble_B_15",
+    "M011_Rubble_B_16",
+    "M011_Rubble_B_17",
+    "M011_Rubble_B_18",
+    "M011_Rubble_B_19",
+    "M011_Rubble_B_2",
+    "M011_Rubble_B_22",
+    "M011_Rubble_B_23",
+    "M011_Rubble_B_24",
+    "M011_Rubble_B_25",
+    "M011_Rubble_B_26",
+    "M011_Rubble_B_27",
+    "M011_Rubble_B_28",
+    "M011_Rubble_B_29",
+    "M011_Rubble_B_3",
+    "M011_Rubble_B_30",
+    "M011_Rubble_B_31",
+    "M011_Rubble_B_32",
+    "M011_Rubble_B_33",
+    "M011_Rubble_B_34",
+    "M011_Rubble_B_35",
+    "M011_Rubble_B_36",
+    "M011_Rubble_B_37",
+    "M011_Rubble_B_38",
+    "M011_Rubble_B_39",
+    "M011_Rubble_B_4",
+    "M011_Rubble_B_40",
+    "M011_Rubble_B_41",
+    "M011_Rubble_B_42",
+    "M011_Rubble_B_43",
+    "M011_Rubble_B_45",
+    "M011_Rubble_B_46",
+    "M011_Rubble_B_47",
+    "M011_Rubble_B_48",
+    "M011_Rubble_B_49",
+    "M011_Rubble_B_5",
+    "M011_Rubble_B_50",
+    "M011_Rubble_B_51",
+    "M011_Rubble_B_52",
+    "M011_Rubble_B_53",
+    "M011_Rubble_B_54",
+    "M011_Rubble_B_55",
+    "M011_Rubble_B_56",
+    "M011_Rubble_B_57",
+    "M011_Rubble_B_58",
+    "M011_Rubble_B_59",
+    "M011_Rubble_B_6",
+    "M011_Rubble_B_60",
+    "M011_Rubble_B_61",
+    "M011_Rubble_B_63",
+    "M011_Rubble_B_64",
+    "M011_Rubble_B_65",
+    "M011_Rubble_B_7",
+    "M011_Rubble_B_8",
+    "M011_Rubble_B_9",
+    "M011_Rubble_C_01_2",
+    "M011_Ship_2.Mesh",
+    "M011_CloudGodrays_01_2",
+    "M011_CloudGodrays_2",
+    "M011_CloudGodrays_3",
+    "M011_CloudGodrays_4",
+    "M011_CloudGodrays_5",
+    "M011_CloudGodrays_6",
+    "M011_CloudGodrays_7",
+    "M011_CloudGodrays_8",
+    "M011_CloudGodrays_9",
+    "M011_CloudGodrays_10",
+    "M011_CloudGodrays_11",
+    "M011_CloudGodrays_12",
+    "M011_CloudGodrays_13",
+    "M011_CloudGodrays_14",
+    "M011_CloudGodrays_15",
+    "M011_CloudGodrays_16",
+    "M011_CloudGodrays_17",
+    "M011_CloudGodrays_19",
+    "M011_CloudGodrays_20",
+    "M011_CloudGodrays_21",
+    "M011_CloudGodrays_22",
+    "M011_CloudGodrays_23",
+    "M011_Cloud_A_01",
+    "M011_Cloud_B_01",
+    "M011_Cloud_C_01",
+    "M011_Cloud_D_01",
+    "M011_Cloud_E_01",
+    "M011_Cloud_F_01",
+    "M011_Clouds_Tube_01",
+    "M011_CloudsBGLeft_01",
+    "M011_CloudsBGLeft_02",
+    "M011_CloudsBGRight_01",
+    "M011_CloudsBGRight_02",
+    "M011_CloudsBGRight_03",
+    "M011_CloudsCenter_01",
+    "M011_CloudsCenter_02",
+    "M011_CloudsCenter_03",
+    "M011_CloudsLeft_01",
+    "M011_CloudsLeft_02",
+    "M011_CloudsLeft_03",
+    "M011_CloudsLeft_04",
+    "M011_CloudsRight_01",
+    "M011_CloudsRight_02",
+    "M011_CloudsRight_03",
+    "PS_M011_CloudForeground_2",
+    "PS_M011_CloudGround_2",
+    "PS_M011_Wind_2"
+  ],
+  "pieces": [
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop0",
+      "loc": [
+        -1186.2884105476523,
+        -1890,
+        -4608.179617350014
+      ],
+      "rot": [
+        0,
+        21.568645598085844,
+        0
+      ],
+      "scale": [
+        2.1,
+        1.4,
+        10.081133431349093
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_B_01.M010_Rock_Med_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop1",
+      "loc": [
+        -894.548746395202,
+        -1950,
+        -1901.9761770060882
+      ],
+      "scale": [
+        2.4,
+        1.34,
+        3.98
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop2",
+      "loc": [
+        -3470,
+        -1150,
+        -2728
+      ],
+      "rot": [
+        0,
+        -14.14621186357787,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop3",
+      "loc": [
+        -3318,
+        -1277,
+        -2612
+      ],
+      "rot": [
+        0,
+        22.954984232580465,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop4",
+      "loc": [
+        -3166,
+        -1404,
+        -2496
+      ],
+      "rot": [
+        0,
+        14.611672689525662,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop5",
+      "loc": [
+        -3014,
+        -1531,
+        -2380
+      ],
+      "rot": [
+        0,
+        1.7585571440847367,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop6",
+      "loc": [
+        -2862,
+        -1658,
+        -2264
+      ],
+      "rot": [
+        0,
+        8.39076499680607,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop7",
+      "loc": [
+        -2710,
+        -1785,
+        -2148
+      ],
+      "rot": [
+        0,
+        6.802052410896135,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop8",
+      "loc": [
+        -2558,
+        -1912,
+        -2032
+      ],
+      "rot": [
+        0,
+        10.829142791100036,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop9",
+      "loc": [
+        -2406,
+        -2039,
+        -1916
+      ],
+      "rot": [
+        0,
+        -5.150954516048044,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop10",
+      "loc": [
+        -1575.625401362833,
+        1890,
+        -4634.225403629059
+      ],
+      "rot": [
+        0,
+        22.30939011541188,
+        0
+      ],
+      "scale": [
+        2.1,
+        1.4,
+        10.931143883833466
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_B_01.M010_Rock_Med_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop11",
+      "loc": [
+        -768.0885490231828,
+        1950,
+        -2473.0617588459327
+      ],
+      "scale": [
+        2.4,
+        1.34,
+        3.98
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop12",
+      "loc": [
+        -3470,
+        1150,
+        -2728
+      ],
+      "rot": [
+        0,
+        -9.218135526163366,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop13",
+      "loc": [
+        -3318,
+        1277,
+        -2612
+      ],
+      "rot": [
+        0,
+        0.5256443382189531,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop14",
+      "loc": [
+        -3166,
+        1404,
+        -2496
+      ],
+      "rot": [
+        0,
+        -9.395708101833833,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop15",
+      "loc": [
+        -3014,
+        1531,
+        -2380
+      ],
+      "rot": [
+        0,
+        12.905952845475149,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop16",
+      "loc": [
+        -2862,
+        1658,
+        -2264
+      ],
+      "rot": [
+        0,
+        1.3849966415602069,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop17",
+      "loc": [
+        -2710,
+        1785,
+        -2148
+      ],
+      "rot": [
+        0,
+        -10.833022280950127,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop18",
+      "loc": [
+        -2558,
+        1912,
+        -2032
+      ],
+      "rot": [
+        0,
+        -14.250365708531843,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop19",
+      "loc": [
+        -2406,
+        2039,
+        -1916
+      ],
+      "rot": [
+        0,
+        0.7061092080136184,
+        0
+      ],
+      "scale": [
+        2,
+        1.42,
+        3.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop20",
+      "loc": [
+        -5440,
+        -1630,
+        -3325
+      ],
+      "rot": [
+        0,
+        -25.486761833689705,
+        0
+      ],
+      "scale": [
+        1.44,
+        1.43,
+        6.7
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop21",
+      "loc": [
+        -5440,
+        -610,
+        -4195
+      ],
+      "rot": [
+        0,
+        -19.57411759799276,
+        0
+      ],
+      "scale": [
+        1.44,
+        1.43,
+        6.7
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop22",
+      "loc": [
+        -5440,
+        410,
+        -4495
+      ],
+      "rot": [
+        0,
+        12.075902508377794,
+        0
+      ],
+      "scale": [
+        1.44,
+        1.43,
+        6.7
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop23",
+      "loc": [
+        -5440,
+        1430,
+        -3735
+      ],
+      "rot": [
+        0,
+        -14.128982391465271,
+        0
+      ],
+      "scale": [
+        1.44,
+        1.43,
+        6.7
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/TrophyRoom/Meshes/TROPHY_Stage_PlatformBanner_A_02.TROPHY_Stage_PlatformBanner_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/TrophyRoom/Materials/TROPHY_Banners_A_01_Mat.TROPHY_Banners_A_01_Mat"
+        ]
+      },
+      "name": "Prop25",
+      "loc": [
+        456,
+        -2156,
+        -290
+      ],
+      "scale": [
+        0.85,
+        0.85,
+        0.85
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/TrophyRoom/Meshes/TROPHY_Stage_PlatformBanner_A_02.TROPHY_Stage_PlatformBanner_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/TrophyRoom/Materials/TROPHY_Banners_A_01_Mat.TROPHY_Banners_A_01_Mat"
+        ]
+      },
+      "name": "Prop26",
+      "loc": [
+        456,
+        2156,
+        -290
+      ],
+      "scale": [
+        0.85,
+        0.85,
+        0.85
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop27",
+      "loc": [
+        -10170,
+        -3928.3999999999996,
+        -205
+      ],
+      "rot": [
+        0,
+        -1.870546439170198,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.9904761904761905,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop28",
+      "loc": [
+        -10170,
+        -2909.2,
+        -205
+      ],
+      "rot": [
+        0,
+        7.066896495396421,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.9904761904761905,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop29",
+      "loc": [
+        -10170,
+        -1890,
+        -205
+      ],
+      "rot": [
+        0,
+        -11.476572815771767,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.9904761904761905,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop30",
+      "loc": [
+        -10170,
+        -1540,
+        -205
+      ],
+      "rot": [
+        0,
+        18.999833063358665,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.9904761904761905,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop31",
+      "loc": [
+        -11110,
+        -2804.4,
+        430
+      ],
+      "rot": [
+        0,
+        -12.564717444354358,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.6095238095238096,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop32",
+      "loc": [
+        -11110,
+        -2177.2,
+        430
+      ],
+      "rot": [
+        0,
+        -4.741832081941638,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.6095238095238096,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop33",
+      "loc": [
+        -11110,
+        -1550,
+        430
+      ],
+      "rot": [
+        0,
+        -17.136075281314483,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.6095238095238096,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop34",
+      "loc": [
+        -11110,
+        -1220,
+        430
+      ],
+      "rot": [
+        0,
+        5.978220492900547,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.6095238095238096,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop35",
+      "loc": [
+        -11930,
+        -2638.6,
+        825
+      ],
+      "rot": [
+        0,
+        7.79163844340928,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.3904761904761905,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop36",
+      "loc": [
+        -11930,
+        -2236.8,
+        825
+      ],
+      "rot": [
+        0,
+        -16.731421994149485,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.3904761904761905,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop37",
+      "loc": [
+        -11930,
+        -1835,
+        825
+      ],
+      "rot": [
+        0,
+        -13.308559284143486,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.3904761904761905,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop38",
+      "loc": [
+        -11930,
+        -1433.2,
+        825
+      ],
+      "rot": [
+        0,
+        -4.019757090645019,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.3904761904761905,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop53",
+      "loc": [
+        -9780,
+        4530,
+        -72
+      ],
+      "rot": [
+        0,
+        -13.973799555505035,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.33904761904761904,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop54",
+      "loc": [
+        -9780,
+        4710,
+        -72
+      ],
+      "rot": [
+        0,
+        -10.09212893419576,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.33904761904761904,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop55",
+      "loc": [
+        -9780,
+        4628,
+        -72
+      ],
+      "rot": [
+        0,
+        -1.214875163216771,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.33904761904761904,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop56",
+      "loc": [
+        -9780,
+        4976.88,
+        -72
+      ],
+      "rot": [
+        0,
+        17.76126116495974,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.33904761904761904,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Prop57",
+      "loc": [
+        -10036,
+        4510,
+        443
+      ],
+      "rot": [
+        0,
+        337.96610789896937,
+        0.4316322684107794
+      ],
+      "scale": [
+        1.145773657621999,
+        1.145773657621999,
+        1.145773657621999
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_A_01.M010_Tree_Pine_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Prop58",
+      "loc": [
+        -9821,
+        4595,
+        443
+      ],
+      "rot": [
+        0,
+        263.4000505674629,
+        0.874538942904679
+      ],
+      "scale": [
+        0.45330125355231266,
+        0.45330125355231266,
+        0.45330125355231266
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop59",
+      "loc": [
+        -11420,
+        -5317.5,
+        -995
+      ],
+      "rot": [
+        0,
+        11.99092959738007,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.35714285714285715,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop60",
+      "loc": [
+        -11420,
+        -4950,
+        -995
+      ],
+      "rot": [
+        0,
+        -2.5835680472882743,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.35714285714285715,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop61",
+      "loc": [
+        -11420,
+        -4582.5,
+        -995
+      ],
+      "rot": [
+        0,
+        15.471410613115204,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.35714285714285715,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_LG_A_01.M010_Rock_LG_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop62",
+      "loc": [
+        -11420,
+        -4215,
+        -995
+      ],
+      "rot": [
+        0,
+        -18.16668082051262,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.35714285714285715,
+        1.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_B_01.M010_Rock_Med_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop68",
+      "loc": [
+        -2632,
+        3580,
+        -1046.4795918367347
+      ],
+      "rot": [
+        0,
+        16.003197936509025,
+        0
+      ],
+      "scale": [
+        0.7198,
+        0.61,
+        0.6953999999999999
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop69",
+      "loc": [
+        -2615.5,
+        3670,
+        -857.2642857142857
+      ],
+      "rot": [
+        0,
+        70,
+        0
+      ],
+      "scale": [
+        0.6953999999999999,
+        0.4758,
+        0.5246
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_B_01.M010_Rock_Med_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop75",
+      "loc": [
+        -2504.75,
+        3820,
+        -843.6545918367347
+      ],
+      "rot": [
+        0,
+        -10.422477586289851,
+        0
+      ],
+      "scale": [
+        1.298,
+        1.1,
+        1.254
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop76",
+      "loc": [
+        -2474.190476190476,
+        3910,
+        -711.5428571428572
+      ],
+      "rot": [
+        0,
+        70,
+        0
+      ],
+      "scale": [
+        1.254,
+        0.8580000000000001,
+        0.9460000000000001
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_B_01.M010_Rock_Med_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop88",
+      "loc": [
+        -2468.1794871794873,
+        4180,
+        -645.1295918367347
+      ],
+      "rot": [
+        0,
+        -8.94361902738703,
+        0
+      ],
+      "scale": [
+        0.8613999999999999,
+        0.73,
+        0.8321999999999999
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop89",
+      "loc": [
+        -2538.25641025641,
+        4270,
+        -567.3142857142857
+      ],
+      "rot": [
+        0,
+        70,
+        0
+      ],
+      "scale": [
+        0.8321999999999999,
+        0.5694,
+        0.6278
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_B_01.M010_Rock_Med_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop95",
+      "loc": [
+        -2482.7391304347825,
+        4920,
+        -191.17089618456077
+      ],
+      "rot": [
+        0,
+        21.056140732935802,
+        0
+      ],
+      "scale": [
+        1.416,
+        1.2,
+        1.3679999999999999
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop96",
+      "loc": [
+        -2448.8695652173915,
+        5010,
+        -87.30993788819875
+      ],
+      "rot": [
+        0,
+        70,
+        0
+      ],
+      "scale": [
+        1.3679999999999999,
+        0.9359999999999999,
+        1.032
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_B_01.M010_Rock_Med_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop108",
+      "loc": [
+        -2649.4745762711864,
+        5540,
+        -70.55501556554825
+      ],
+      "rot": [
+        0,
+        8.017746728306967,
+        0
+      ],
+      "scale": [
+        0.885,
+        0.75,
+        0.855
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop109",
+      "loc": [
+        -2721.3898305084745,
+        5630,
+        -35.72445520581114
+      ],
+      "rot": [
+        0,
+        70,
+        0
+      ],
+      "scale": [
+        0.855,
+        0.585,
+        0.645
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_B_01.M010_Rock_Med_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop120",
+      "loc": [
+        -2878.5,
+        -3640,
+        -1100.165306122449
+      ],
+      "rot": [
+        0,
+        21.952949833608372,
+        0
+      ],
+      "scale": [
+        1.0384,
+        0.88,
+        1.0031999999999999
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop121",
+      "loc": [
+        -2828,
+        -3730,
+        -1041.7428571428572
+      ],
+      "rot": [
+        0,
+        70,
+        0
+      ],
+      "scale": [
+        1.0031999999999999,
+        0.6864,
+        0.7568
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_B_01.M010_Rock_Med_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop127",
+      "loc": [
+        -2722.0714285714284,
+        -3840,
+        -984.6510204081632
+      ],
+      "rot": [
+        0,
+        5.87036479267725,
+        0
+      ],
+      "scale": [
+        0.7552,
+        0.64,
+        0.7295999999999999
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop128",
+      "loc": [
+        -2652.285714285714,
+        -3930,
+        -789.0000000000001
+      ],
+      "rot": [
+        0,
+        70,
+        0
+      ],
+      "scale": [
+        0.7295999999999999,
+        0.49920000000000003,
+        0.5504
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_B_01.M010_Rock_Med_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop134",
+      "loc": [
+        -2511,
+        -4370,
+        -508.7295918367347
+      ],
+      "rot": [
+        0,
+        1.630343595035285,
+        0
+      ],
+      "scale": [
+        1.4278,
+        1.21,
+        1.3793999999999997
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop135",
+      "loc": [
+        -2603,
+        -4460,
+        -376.76428571428573
+      ],
+      "rot": [
+        0,
+        70,
+        0
+      ],
+      "scale": [
+        1.3793999999999997,
+        0.9438,
+        1.0406
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_B_01.M010_Rock_Med_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop141",
+      "loc": [
+        -2476,
+        -4850,
+        -305.07959183673466
+      ],
+      "rot": [
+        0,
+        -19.835662872910746,
+        0
+      ],
+      "scale": [
+        1.0148,
+        0.86,
+        0.9803999999999999
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop142",
+      "loc": [
+        -2505.777777777778,
+        -4940,
+        -260.6253968253968
+      ],
+      "rot": [
+        0,
+        70,
+        0
+      ],
+      "scale": [
+        0.9803999999999999,
+        0.6708000000000001,
+        0.7395999999999999
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_B_01.M010_Rock_Med_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop154",
+      "loc": [
+        -2828.1428571428573,
+        -5650,
+        -201.8367346938776
+      ],
+      "rot": [
+        0,
+        14.863976709679775,
+        0
+      ],
+      "scale": [
+        1.2508,
+        1.06,
+        1.2084
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Prop155",
+      "loc": [
+        -2742.285714285714,
+        -5740,
+        -48.97857142857144
+      ],
+      "rot": [
+        0,
+        70,
+        0
+      ],
+      "scale": [
+        1.2084,
+        0.8268000000000001,
+        0.9116000000000001
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_A_01.M010_Tree_Pine_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Prop161",
+      "loc": [
+        -5464.863636363636,
+        2650,
+        -1208.3890700902152
+      ],
+      "rot": [
+        0,
+        328.4436093695097,
+        2
+      ],
+      "scale": [
+        0.8107118573147131,
+        0.8107118573147131,
+        0.8107118573147131
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_A_01.M010_Tree_Pine_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Prop162",
+      "loc": [
+        -5855.615384615385,
+        3040,
+        -945.4916030534351
+      ],
+      "rot": [
+        0,
+        32,
+        -3
+      ],
+      "scale": [
+        1.1219108224730856,
+        1.1219108224730856,
+        1.0199189295209867
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_B_01.M010_Tree_Pine_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Prop163",
+      "loc": [
+        -5348.307692307692,
+        3370,
+        -942.4152671755726
+      ],
+      "rot": [
+        0,
+        203.68852362233292,
+        1
+      ],
+      "scale": [
+        0.586551340751311,
+        0.586551340751311,
+        0.586551340751311
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_A_01.M010_Tree_Pine_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Prop164",
+      "loc": [
+        -5858,
+        4260,
+        -623.2929909784872
+      ],
+      "rot": [
+        0,
+        127.18616424447555,
+        5
+      ],
+      "scale": [
+        1.080949143086284,
+        1.080949143086284,
+        1.080949143086284
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_B_01.M010_Tree_Pine_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Prop165",
+      "loc": [
+        -5405.418604651163,
+        4890,
+        -526.42148056098
+      ],
+      "rot": [
+        0,
+        40.90193892308421,
+        -4
+      ],
+      "scale": [
+        0.9805037337932363,
+        0.9805037337932363,
+        0.9805037337932363
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_A_01.M010_Tree_Pine_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Prop166",
+      "loc": [
+        -5556.181818181818,
+        -2840,
+        -1051.9321304649548
+      ],
+      "rot": [
+        0,
+        173.24878826639102,
+        2
+      ],
+      "scale": [
+        0.5927785623376396,
+        0.5927785623376396,
+        0.5927785623376396
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_B_01.M010_Tree_Pine_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Prop167",
+      "loc": [
+        -5497.938775510204,
+        -3660,
+        -866.1787817417043
+      ],
+      "rot": [
+        0,
+        239.79152060097755,
+        -2
+      ],
+      "scale": [
+        0.927976748054313,
+        0.927976748054313,
+        0.927976748054313
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_A_01.M010_Tree_Pine_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Prop168",
+      "loc": [
+        -5930.448979591837,
+        -3890,
+        -741.2548372020564
+      ],
+      "rot": [
+        0,
+        86,
+        4
+      ],
+      "scale": [
+        1.1604410931438782,
+        1.1604410931438782,
+        1.1158087434075752
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_B_01.M010_Tree_Pine_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Prop169",
+      "loc": [
+        -5446.883720930233,
+        -5010,
+        -509.32032664654713
+      ],
+      "rot": [
+        0,
+        251.7995527937296,
+        -1
+      ],
+      "scale": [
+        1.5583005769213933,
+        1.5583005769213933,
+        1.5583005769213933
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_C_01.M010_Tree_Pine_C_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove0",
+      "loc": [
+        -2743,
+        3610,
+        -884.5984732824428
+      ],
+      "rot": [
+        0,
+        1.0003206573779266,
+        -7
+      ],
+      "scale": [
+        0.445758213599341,
+        0.445758213599341,
+        0.543607577560172
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_A_01.M010_Tree_Pine_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove1",
+      "loc": [
+        -2973.5,
+        3750,
+        -684.3408396946566
+      ],
+      "rot": [
+        0,
+        68.13245416817577,
+        1
+      ],
+      "scale": [
+        0.6183149544523383,
+        0.6183149544523383,
+        0.7540426273809004
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_B_01.M010_Tree_Pine_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove2",
+      "loc": [
+        -3208.6190476190477,
+        4060,
+        -526.9985823336968
+      ],
+      "rot": [
+        0,
+        67.81762697120388,
+        5
+      ],
+      "scale": [
+        1.630962907193571,
+        1.630962907193571,
+        1.7727857686886639
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_C_01.M010_Tree_Pine_C_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove3",
+      "loc": [
+        -2720.846153846154,
+        4310,
+        -460.63969465648853
+      ],
+      "rot": [
+        0,
+        68.68737329807819,
+        -6
+      ],
+      "scale": [
+        0.3893291845886337,
+        0.3893291845886337,
+        0.43744852200970075
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_B_01.M010_Tree_Pine_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove4",
+      "loc": [
+        -2982.1304347826085,
+        4730,
+        -25.84132492532359
+      ],
+      "rot": [
+        0,
+        121.19538831652126,
+        -4
+      ],
+      "scale": [
+        0.7056650354119428,
+        0.7056650354119428,
+        0.8605671163560279
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_A_01.M010_Tree_Pine_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove5",
+      "loc": [
+        -2718.6101694915255,
+        5160,
+        88.17917712511321
+      ],
+      "rot": [
+        0,
+        96.27815209633812,
+        6
+      ],
+      "scale": [
+        1.642854029551497,
+        1.642854029551497,
+        1.5211611384736083
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_B_01.M010_Tree_Pine_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove6",
+      "loc": [
+        -3367.8813559322034,
+        5580,
+        94.35036356579118
+      ],
+      "rot": [
+        0,
+        207.30021505204476,
+        0
+      ],
+      "scale": [
+        1.21564953995115,
+        1.21564953995115,
+        1.1468391886331604
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_B_01.M010_Tree_Pine_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove7",
+      "loc": [
+        -3367.6530612244896,
+        6220,
+        171.79984732824425
+      ],
+      "rot": [
+        0,
+        297.75134280218344,
+        -3
+      ],
+      "scale": [
+        1.8443975592460626,
+        1.8443975592460626,
+        2.004779955702242
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove8",
+      "loc": [
+        -2517.937886181851,
+        3511.521558037448,
+        -1094.563895430991
+      ],
+      "rot": [
+        0,
+        100.05160359037401,
+        0
+      ],
+      "scale": [
+        1.048925884594401,
+        1.048925884594401,
+        1.048925884594401
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove9",
+      "loc": [
+        -2519.710569050118,
+        3561.515827789809,
+        -992.4868966757977
+      ],
+      "rot": [
+        0,
+        204.3256005721694,
+        0
+      ],
+      "scale": [
+        0.849156381774267,
+        0.849156381774267,
+        0.849156381774267
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove10",
+      "loc": [
+        -2598.8833288481146,
+        3581.091781196217,
+        -952.3671408515177
+      ],
+      "rot": [
+        0,
+        136.546151983941,
+        0
+      ],
+      "scale": [
+        1.1298681306618592,
+        1.1298681306618592,
+        1.1298681306618592
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove11",
+      "loc": [
+        -2599.7303395108434,
+        3657.3930321362323,
+        -808.0305365102671
+      ],
+      "rot": [
+        0,
+        136.3375715583966,
+        0
+      ],
+      "scale": [
+        1.034066951592699,
+        1.034066951592699,
+        1.034066951592699
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove12",
+      "loc": [
+        -2778.6306089375944,
+        3615.7754593582395,
+        -871.7788348359857
+      ],
+      "rot": [
+        0,
+        87.32198817157928,
+        0
+      ],
+      "scale": [
+        1.314601050316581,
+        1.314601050316581,
+        1.314601050316581
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove13",
+      "loc": [
+        -2711.564131781986,
+        3647.8094746851925,
+        -813.9897645593888
+      ],
+      "rot": [
+        0,
+        248.8790712929131,
+        0
+      ],
+      "scale": [
+        1.256919060921067,
+        1.256919060921067,
+        1.256919060921067
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove14",
+      "loc": [
+        -2629.00343411808,
+        3746.416889272903,
+        -719.3108965051066
+      ],
+      "rot": [
+        0,
+        231.92058503539775,
+        0
+      ],
+      "scale": [
+        1.2770462564029084,
+        1.2770462564029084,
+        1.2770462564029084
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove15",
+      "loc": [
+        -2651.619103316581,
+        3779.3404904379745,
+        -691.0576016083858
+      ],
+      "rot": [
+        0,
+        153.78573739257178,
+        0
+      ],
+      "scale": [
+        1.62277900870385,
+        1.62277900870385,
+        1.62277900870385
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove16",
+      "loc": [
+        -2532.149178835877,
+        3862.8885721177917,
+        -608.9337673939742
+      ],
+      "rot": [
+        0,
+        233.29349655640905,
+        0
+      ],
+      "scale": [
+        1.2556789694612995,
+        1.2556789694612995,
+        1.2556789694612995
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove17",
+      "loc": [
+        -2536.5410572421547,
+        3929.4962686967715,
+        -581.4248457894645
+      ],
+      "rot": [
+        0,
+        321.5727128205253,
+        0
+      ],
+      "scale": [
+        1.5539909196064432,
+        1.5539909196064432,
+        1.5539909196064432
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove18",
+      "loc": [
+        -2478.9184343283637,
+        3850.75274106628,
+        -634.2849618393345
+      ],
+      "rot": [
+        0,
+        123.02015042459946,
+        0
+      ],
+      "scale": [
+        1.6229650035382062,
+        1.6229650035382062,
+        1.6229650035382062
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove19",
+      "loc": [
+        -2432.433924326349,
+        3908.803278334498,
+        -601.489191138228
+      ],
+      "rot": [
+        0,
+        322.7539888702179,
+        0
+      ],
+      "scale": [
+        1.8895096451019977,
+        1.8895096451019977,
+        1.8895096451019977
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove20",
+      "loc": [
+        -2436.395223630857,
+        3951.5601057208014,
+        -586.4523430875194
+      ],
+      "rot": [
+        0,
+        175.08632847955195,
+        0
+      ],
+      "scale": [
+        1.4917143595607965,
+        1.4917143595607965,
+        1.4917143595607965
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove21",
+      "loc": [
+        -2428.600171566916,
+        4010.1995499248133,
+        -586.7616104231962
+      ],
+      "rot": [
+        0,
+        159.73737940923215,
+        0
+      ],
+      "scale": [
+        1.8811988631136656,
+        1.8811988631136656,
+        1.8811988631136656
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove22",
+      "loc": [
+        -2289.582914064137,
+        4092.9453001060447,
+        -576.6295135522528
+      ],
+      "rot": [
+        0,
+        269.6306044688269,
+        0
+      ],
+      "scale": [
+        1.3303688346984541,
+        1.3303688346984541,
+        1.3303688346984541
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove23",
+      "loc": [
+        -2426.4131934546267,
+        4141.424659111198,
+        -555.2492904861588
+      ],
+      "rot": [
+        0,
+        248.28495896857774,
+        0
+      ],
+      "scale": [
+        1.6750808849138785,
+        1.6750808849138785,
+        1.6750808849138785
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove24",
+      "loc": [
+        -2398.421947916361,
+        4198.031691449877,
+        -530.9122137667441
+      ],
+      "rot": [
+        0,
+        111.43822677047963,
+        0
+      ],
+      "scale": [
+        1.3081048408066196,
+        1.3081048408066196,
+        1.3081048408066196
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove25",
+      "loc": [
+        -2345.55441850935,
+        4139.8897359833345,
+        -544.5187470025897
+      ],
+      "rot": [
+        0,
+        5.881412347314812,
+        0
+      ],
+      "scale": [
+        1.8129593264538622,
+        1.8129593264538622,
+        1.8129593264538622
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove26",
+      "loc": [
+        -2337.1518773752073,
+        4013.2700441275315,
+        -571.7625646989875
+      ],
+      "rot": [
+        0,
+        261.51619958503807,
+        0
+      ],
+      "scale": [
+        1.5422477136767447,
+        1.5422477136767447,
+        1.5422477136767447
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove27",
+      "loc": [
+        -2365.5745096319374,
+        4073.764877282118,
+        -560.0716331592419
+      ],
+      "rot": [
+        0,
+        264.5948700786259,
+        0
+      ],
+      "scale": [
+        1.4876075910135838,
+        1.4876075910135838,
+        1.4876075910135838
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove28",
+      "loc": [
+        -2376.218201415822,
+        4004.7904990719717,
+        -569.1841056247633
+      ],
+      "rot": [
+        0,
+        287.443058343397,
+        0
+      ],
+      "scale": [
+        1.4099115397284565,
+        1.4099115397284565,
+        1.4099115397284565
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove29",
+      "loc": [
+        -2972.1772955157785,
+        4006.9396792865805,
+        -537.2461901371479
+      ],
+      "rot": [
+        0,
+        19.76381282629029,
+        0
+      ],
+      "scale": [
+        1.8235139418998851,
+        1.8235139418998851,
+        1.8235139418998851
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove30",
+      "loc": [
+        -2957.029499947889,
+        4121.081378403309,
+        -509.89624290760236
+      ],
+      "rot": [
+        0,
+        286.5887464540645,
+        0
+      ],
+      "scale": [
+        1.450889130650528,
+        1.450889130650528,
+        1.450889130650528
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove31",
+      "loc": [
+        -3150.5095589518364,
+        4208.329208053718,
+        -471.4148410792814
+      ],
+      "rot": [
+        0,
+        54.445335376587906,
+        0
+      ],
+      "scale": [
+        1.8791794537529944,
+        1.8791794537529944,
+        1.8791794537529944
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove32",
+      "loc": [
+        -3059.713080733059,
+        4243.979444185746,
+        -461.9779552103428
+      ],
+      "rot": [
+        0,
+        228.4684015204204,
+        0
+      ],
+      "scale": [
+        1.637346301321761,
+        1.637346301321761,
+        1.637346301321761
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove33",
+      "loc": [
+        -2489.5043188916165,
+        4407.361887657753,
+        -438.32563442912056
+      ],
+      "rot": [
+        0,
+        6.405240735777986,
+        0
+      ],
+      "scale": [
+        0.7354705942720192,
+        0.7354705942720192,
+        0.7354705942720192
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove34",
+      "loc": [
+        -2524.762707747418,
+        4452.727776904956,
+        -420.932391598878
+      ],
+      "rot": [
+        0,
+        216.19496415944724,
+        0
+      ],
+      "scale": [
+        0.8110025997760769,
+        0.8110025997760769,
+        0.8110025997760769
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove35",
+      "loc": [
+        -2572.4161207695347,
+        4503.646016852953,
+        -373.17486040067394
+      ],
+      "rot": [
+        0,
+        155.36938574445145,
+        0
+      ],
+      "scale": [
+        0.7093889269745417,
+        0.7093889269745417,
+        0.7093889269745417
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove36",
+      "loc": [
+        -2733.0895677820176,
+        4709.39925647022,
+        -59.458147717893794
+      ],
+      "rot": [
+        0,
+        113.73697319434254,
+        0
+      ],
+      "scale": [
+        1.4177240317632316,
+        1.4177240317632316,
+        1.4177240317632316
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove37",
+      "loc": [
+        -2682.932055157457,
+        4736.293355547107,
+        -53.86887638602034
+      ],
+      "rot": [
+        0,
+        196.73836315289455,
+        0
+      ],
+      "scale": [
+        1.5192216027025702,
+        1.5192216027025702,
+        1.5192216027025702
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove38",
+      "loc": [
+        -2634.342933361783,
+        4798.47714353681,
+        -24.079254179004035
+      ],
+      "rot": [
+        0,
+        238.07503657821755,
+        0
+      ],
+      "scale": [
+        1.2348793227497272,
+        1.2348793227497272,
+        1.2348793227497272
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove39",
+      "loc": [
+        -2652.602715765877,
+        4856.399455040927,
+        -1.1476869288911367
+      ],
+      "rot": [
+        0,
+        28.924222124257586,
+        0
+      ],
+      "scale": [
+        1.4672208169219092,
+        1.4672208169219092,
+        1.4672208169219092
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove40",
+      "loc": [
+        -2581.363941613527,
+        4911.630732005269,
+        12.97048307017618
+      ],
+      "rot": [
+        0,
+        291.4652354176871,
+        0
+      ],
+      "scale": [
+        1.6839139605491709,
+        1.6839139605491709,
+        1.6839139605491709
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove41",
+      "loc": [
+        -2414.2390222723097,
+        4892.142208174985,
+        -14.484204554134834
+      ],
+      "rot": [
+        0,
+        287.5136266153838,
+        0
+      ],
+      "scale": [
+        1.8027133239026523,
+        1.8027133239026523,
+        1.8027133239026523
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove42",
+      "loc": [
+        -2306.318911137329,
+        4982.532842900673,
+        15.297083497970895
+      ],
+      "rot": [
+        0,
+        336.2280200881253,
+        0
+      ],
+      "scale": [
+        1.8505452794642328,
+        1.8505452794642328,
+        1.8505452794642328
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove43",
+      "loc": [
+        -2338.910849803018,
+        5024.760857524027,
+        43.25241712524092
+      ],
+      "rot": [
+        0,
+        80.13638796827492,
+        0
+      ],
+      "scale": [
+        1.591423496867851,
+        1.591423496867851,
+        1.591423496867851
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove44",
+      "loc": [
+        -2342.3322275263517,
+        5110.076332200153,
+        83.35673923863703
+      ],
+      "rot": [
+        0,
+        97.73729653498366,
+        0
+      ],
+      "scale": [
+        1.2651601854688121,
+        1.2651601854688121,
+        1.2651601854688121
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove45",
+      "loc": [
+        -2349.5514083029693,
+        5175.522775628802,
+        61.35756351547651
+      ],
+      "rot": [
+        0,
+        257.5620621689547,
+        0
+      ],
+      "scale": [
+        1.8801805644562166,
+        1.8801805644562166,
+        1.8801805644562166
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove46",
+      "loc": [
+        -2334.6233940250027,
+        5227.254613816668,
+        58.74566940060479
+      ],
+      "rot": [
+        0,
+        352.75547504387976,
+        0
+      ],
+      "scale": [
+        1.5663882076563274,
+        1.5663882076563274,
+        1.5663882076563274
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove47",
+      "loc": [
+        -2306.335320040117,
+        5142.2665026931445,
+        85.58315469407682
+      ],
+      "rot": [
+        0,
+        206.5599966802919,
+        0
+      ],
+      "scale": [
+        1.486518725058298,
+        1.486518725058298,
+        1.486518725058298
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove48",
+      "loc": [
+        -2292.3550476713863,
+        5152.518962541018,
+        82.67986793550553
+      ],
+      "rot": [
+        0,
+        195.82317670076344,
+        0
+      ],
+      "scale": [
+        1.7944107354699759,
+        1.7944107354699759,
+        1.7944107354699759
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove49",
+      "loc": [
+        -2284.7470313430567,
+        5170.793955888242,
+        79.20061340528852
+      ],
+      "rot": [
+        0,
+        255.67146502213902,
+        0
+      ],
+      "scale": [
+        1.586320957975538,
+        1.586320957975538,
+        1.586320957975538
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove50",
+      "loc": [
+        -2437.8742621237707,
+        5349.955571803342,
+        64.59340290671457
+      ],
+      "rot": [
+        0,
+        126.55535458144776,
+        0
+      ],
+      "scale": [
+        0.895450221956398,
+        0.895450221956398,
+        0.895450221956398
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove51",
+      "loc": [
+        -2555.4333482471334,
+        5424.714252007689,
+        59.97838558535936
+      ],
+      "rot": [
+        0,
+        72.00707044708355,
+        0
+      ],
+      "scale": [
+        1.1310190493154273,
+        1.1310190493154273,
+        1.1310190493154273
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove52",
+      "loc": [
+        -2598.171114056464,
+        5538.872572206785,
+        45.303389042564746
+      ],
+      "rot": [
+        0,
+        329.71475701466653,
+        0
+      ],
+      "scale": [
+        1.2159340860684458,
+        1.2159340860684458,
+        1.2159340860684458
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove53",
+      "loc": [
+        -2686.6660184360453,
+        5584.5885148535435,
+        49.31462152481509
+      ],
+      "rot": [
+        0,
+        16.214545438049193,
+        0
+      ],
+      "scale": [
+        1.1120507472894543,
+        1.1120507472894543,
+        1.1120507472894543
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_A_01.M010_Tree_Pine_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove54",
+      "loc": [
+        -3206,
+        -3650,
+        -923.4174482006543
+      ],
+      "rot": [
+        0,
+        234.28660392553303,
+        3
+      ],
+      "scale": [
+        0.7153031425707187,
+        0.7153031425707187,
+        0.6877914832410756
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_C_01.M010_Tree_Pine_C_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove55",
+      "loc": [
+        -3343.8214285714284,
+        -3945,
+        -636.024482006543
+      ],
+      "rot": [
+        0,
+        270.36309010561655,
+        -8
+      ],
+      "scale": [
+        0.39503065800311155,
+        0.39503065800311155,
+        0.4438546719136085
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_A_01.M010_Tree_Pine_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove56",
+      "loc": [
+        -2996.6666666666665,
+        -4300,
+        -310.5967684478371
+      ],
+      "rot": [
+        0,
+        177.2995610874255,
+        -6
+      ],
+      "scale": [
+        1.1075273503900973,
+        1.1075273503900973,
+        1.0547879527524735
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_B_01.M010_Tree_Pine_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove57",
+      "loc": [
+        -3098.25,
+        -4732,
+        -162.50274809160305
+      ],
+      "rot": [
+        0,
+        97.21977340625001,
+        1
+      ],
+      "scale": [
+        1.7922645259001813,
+        1.7922645259001813,
+        1.8865942377896645
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_A_01.M010_Tree_Pine_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove58",
+      "loc": [
+        -2592.6666666666665,
+        -4965,
+        -164.42162849872773
+      ],
+      "rot": [
+        0,
+        30.977215861150974,
+        7
+      ],
+      "scale": [
+        0.49191474523819895,
+        0.49191474523819895,
+        0.5465719391535544
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_C_01.M010_Tree_Pine_C_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove59",
+      "loc": [
+        -3218.2758620689656,
+        -5440,
+        -137.47284232692814
+      ],
+      "rot": [
+        0,
+        127.31021943818465,
+        -3
+      ],
+      "scale": [
+        0.748750800768738,
+        0.748750800768738,
+        0.8913700009151643
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_A_01.M010_Tree_Pine_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove60",
+      "loc": [
+        -3398.206896551724,
+        -5930,
+        298.5161042379574
+      ],
+      "rot": [
+        0,
+        117.57578693176555,
+        6
+      ],
+      "scale": [
+        1.371398683694373,
+        1.371398683694373,
+        1.4906507431460576
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_B_01.M010_Tree_Pine_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Grove61",
+      "loc": [
+        -2843.9310344827586,
+        -6290,
+        156.4496446433272
+      ],
+      "rot": [
+        0,
+        211.6197978161206,
+        -5
+      ],
+      "scale": [
+        1.8310031778826374,
+        1.8310031778826374,
+        2.0573069414411655
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove62",
+      "loc": [
+        -2943.8537128149815,
+        -3485.369339860391,
+        -1054.886877777811
+      ],
+      "rot": [
+        0,
+        317.83390620992094,
+        0
+      ],
+      "scale": [
+        0.8442883167599645,
+        0.8442883167599645,
+        0.8442883167599645
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove63",
+      "loc": [
+        -2909.957354455916,
+        -3536.7533151314005,
+        -963.3609109335008
+      ],
+      "rot": [
+        0,
+        313.9079632422708,
+        0
+      ],
+      "scale": [
+        0.9859275563176426,
+        0.9859275563176426,
+        0.9859275563176426
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove64",
+      "loc": [
+        -2933.33273107768,
+        -3556.072676418248,
+        -957.892626050024
+      ],
+      "rot": [
+        0,
+        341.9701099717913,
+        0
+      ],
+      "scale": [
+        0.9875880451241589,
+        0.9875880451241589,
+        0.9875880451241589
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove65",
+      "loc": [
+        -2941.0490197683816,
+        -3613.3094970838115,
+        -944.5793214144564
+      ],
+      "rot": [
+        0,
+        332.2170672419018,
+        0
+      ],
+      "scale": [
+        0.8429489265594385,
+        0.8429489265594385,
+        0.8429489265594385
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove66",
+      "loc": [
+        -2958.9280231119988,
+        -3571.1221260783304,
+        -952.1478411627016
+      ],
+      "rot": [
+        0,
+        301.9593414032545,
+        0
+      ],
+      "scale": [
+        0.9526181296874331,
+        0.9526181296874331,
+        0.9526181296874331
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove67",
+      "loc": [
+        -2877.8226520169687,
+        -3624.586894535892,
+        -955.6471373031551
+      ],
+      "rot": [
+        0,
+        53.04500581278704,
+        0
+      ],
+      "scale": [
+        1.1643747794009396,
+        1.1643747794009396,
+        1.1643747794009396
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove68",
+      "loc": [
+        -2965.985065652022,
+        -3675.673444772242,
+        -942.981376458432
+      ],
+      "rot": [
+        0,
+        191.62145614617043,
+        0
+      ],
+      "scale": [
+        1.3523662124065217,
+        1.3523662124065217,
+        1.3523662124065217
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove69",
+      "loc": [
+        -2984.7476222235055,
+        -3718.304907332237,
+        -930.8829635680253
+      ],
+      "rot": [
+        0,
+        175.3726334819564,
+        0
+      ],
+      "scale": [
+        1.178694305047562,
+        1.178694305047562,
+        1.178694305047562
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove70",
+      "loc": [
+        -2891.6314945347285,
+        -3764.860528679585,
+        -934.3233034527996
+      ],
+      "rot": [
+        0,
+        67.45650646135681,
+        0
+      ],
+      "scale": [
+        1.3029717420205922,
+        1.3029717420205922,
+        1.3029717420205922
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove71",
+      "loc": [
+        -2788.9885154399017,
+        -3804.959775760747,
+        -931.4390151212212
+      ],
+      "rot": [
+        0,
+        264.8877245560751,
+        0
+      ],
+      "scale": [
+        1.0258297254630302,
+        1.0258297254630302,
+        1.0258297254630302
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove72",
+      "loc": [
+        -2875.582526214969,
+        -3716.576376677035,
+        -932.1144164132717
+      ],
+      "rot": [
+        0,
+        69.17561737261313,
+        0
+      ],
+      "scale": [
+        1.4117584318260765,
+        1.4117584318260765,
+        1.4117584318260765
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove73",
+      "loc": [
+        -2825.3692722082374,
+        -3737.9188549631244,
+        -933.4834454173673
+      ],
+      "rot": [
+        0,
+        146.99299126444023,
+        0
+      ],
+      "scale": [
+        1.8393888262672267,
+        1.8393888262672267,
+        1.8393888262672267
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove74",
+      "loc": [
+        -2929.273304997694,
+        -3609.3512798618594,
+        -944.6892899007534
+      ],
+      "rot": [
+        0,
+        348.0939949106531,
+        0
+      ],
+      "scale": [
+        1.6030556389166182,
+        1.6030556389166182,
+        1.6030556389166182
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove75",
+      "loc": [
+        -2857.285766374156,
+        -4103.40026614954,
+        -412.93144237969983
+      ],
+      "rot": [
+        0,
+        56.87045563260247,
+        0
+      ],
+      "scale": [
+        1.6026171337316857,
+        1.6026171337316857,
+        1.6026171337316857
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove76",
+      "loc": [
+        -2756.220926643697,
+        -4163.802946069362,
+        -398.2663832685942
+      ],
+      "rot": [
+        0,
+        279.47518651214693,
+        0
+      ],
+      "scale": [
+        1.6861522342080915,
+        1.6861522342080915,
+        1.6861522342080915
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove77",
+      "loc": [
+        -2834.328348569445,
+        -4213.977974051517,
+        -368.681453421971
+      ],
+      "rot": [
+        0,
+        249.2123644399788,
+        0
+      ],
+      "scale": [
+        1.6101753549729771,
+        1.6101753549729771,
+        1.6101753549729771
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove78",
+      "loc": [
+        -2788.828010817908,
+        -4257.03804792733,
+        -347.7950715184705
+      ],
+      "rot": [
+        0,
+        271.18784233962236,
+        0
+      ],
+      "scale": [
+        1.3568146231794476,
+        1.3568146231794476,
+        1.3568146231794476
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove79",
+      "loc": [
+        -2711.904068197533,
+        -4311.293370386177,
+        -319.8800016410695
+      ],
+      "rot": [
+        0,
+        325.1066132049732,
+        0
+      ],
+      "scale": [
+        1.342558640284431,
+        1.342558640284431,
+        1.342558640284431
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove80",
+      "loc": [
+        -2436.660305771216,
+        -4208.823678561735,
+        -398.26174543418233
+      ],
+      "rot": [
+        0,
+        238.1030034319544,
+        0
+      ],
+      "scale": [
+        1.2158401983360712,
+        1.2158401983360712,
+        1.2158401983360712
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove81",
+      "loc": [
+        -2282.2304287048864,
+        -4240.370623812184,
+        -405.98095362032944
+      ],
+      "rot": [
+        0,
+        73.8334435073295,
+        0
+      ],
+      "scale": [
+        1.5001577369062666,
+        1.5001577369062666,
+        1.5001577369062666
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove82",
+      "loc": [
+        -2449.7079818522243,
+        -4311.9225090085065,
+        -344.3226804034333
+      ],
+      "rot": [
+        0,
+        310.3654645834054,
+        0
+      ],
+      "scale": [
+        1.3877033043036573,
+        1.3877033043036573,
+        1.3877033043036573
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove83",
+      "loc": [
+        -2505.375616594929,
+        -4370.704860550117,
+        -299.4780511021096
+      ],
+      "rot": [
+        0,
+        156.83264806920155,
+        0
+      ],
+      "scale": [
+        1.2661540878382247,
+        1.2661540878382247,
+        1.2661540878382247
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove84",
+      "loc": [
+        -2492.27176856073,
+        -4422.86880829949,
+        -270.05532231486234
+      ],
+      "rot": [
+        0,
+        144.10341850053996,
+        0
+      ],
+      "scale": [
+        1.3606688733883503,
+        1.3606688733883503,
+        1.3606688733883503
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove85",
+      "loc": [
+        -2583.649142367345,
+        -4498.473534673613,
+        -217.04877336966044
+      ],
+      "rot": [
+        0,
+        225.23488136159293,
+        0
+      ],
+      "scale": [
+        1.3374991144315922,
+        1.3374991144315922,
+        1.3374991144315922
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove86",
+      "loc": [
+        -3021.1144876926764,
+        -4570.64309457354,
+        -174.6976992313789
+      ],
+      "rot": [
+        0,
+        245.27774255420147,
+        0
+      ],
+      "scale": [
+        1.7979347409739395,
+        1.7979347409739395,
+        1.7979347409739395
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove87",
+      "loc": [
+        -2811.675473680697,
+        -4680.797002634187,
+        -174.90793945198325
+      ],
+      "rot": [
+        0,
+        280.96406432072473,
+        0
+      ],
+      "scale": [
+        1.8333549809798626,
+        1.8333549809798626,
+        1.8333549809798626
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove88",
+      "loc": [
+        -2866.3312378792066,
+        -4753.726401247297,
+        -152.11005338405602
+      ],
+      "rot": [
+        0,
+        214.63945745080198,
+        0
+      ],
+      "scale": [
+        1.5797206096006204,
+        1.5797206096006204,
+        1.5797206096006204
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove89",
+      "loc": [
+        -2796.5041801140223,
+        -4825.340806563545,
+        -137.71121249684185
+      ],
+      "rot": [
+        0,
+        67.59241853510329,
+        0
+      ],
+      "scale": [
+        1.190294521023547,
+        1.190294521023547,
+        1.190294521023547
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove90",
+      "loc": [
+        -2744.372626410011,
+        -4880.145027104615,
+        -144.98296514538038
+      ],
+      "rot": [
+        0,
+        333.91643216062397,
+        0
+      ],
+      "scale": [
+        1.7687682898599308,
+        1.7687682898599308,
+        1.7687682898599308
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove91",
+      "loc": [
+        -2444.568848358338,
+        -4661.879125542862,
+        -209.50001009627533
+      ],
+      "rot": [
+        0,
+        332.14532019310315,
+        0
+      ],
+      "scale": [
+        1.704474435411761,
+        1.704474435411761,
+        1.704474435411761
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove92",
+      "loc": [
+        -2441.8606832789337,
+        -4711.4707745045125,
+        -197.2591494056629
+      ],
+      "rot": [
+        0,
+        210.00735030800303,
+        0
+      ],
+      "scale": [
+        1.5263037005106346,
+        1.5263037005106346,
+        1.5263037005106346
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove93",
+      "loc": [
+        -2428.2584624144447,
+        -4771.0993591454435,
+        -190.86811701276747
+      ],
+      "rot": [
+        0,
+        106.83591924857132,
+        0
+      ],
+      "scale": [
+        1.6603486913648997,
+        1.6603486913648997,
+        1.6603486913648997
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove94",
+      "loc": [
+        -2435.8883965398672,
+        -4838.049409658361,
+        -176.54776571951402
+      ],
+      "rot": [
+        0,
+        93.17722374643904,
+        0
+      ],
+      "scale": [
+        1.5774661917288157,
+        1.5774661917288157,
+        1.5774661917288157
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove95",
+      "loc": [
+        -2351.9939330134407,
+        -4890.042576445159,
+        -182.44638003311232
+      ],
+      "rot": [
+        0,
+        112.51406149565214,
+        0
+      ],
+      "scale": [
+        1.9037007557196908,
+        1.9037007557196908,
+        1.9037007557196908
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove96",
+      "loc": [
+        -2441.50481290213,
+        -4947.83819396741,
+        -177.07068291968488
+      ],
+      "rot": [
+        0,
+        202.3345096099097,
+        0
+      ],
+      "scale": [
+        1.3589301686342283,
+        1.3589301686342283,
+        1.3589301686342283
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove97",
+      "loc": [
+        -2521.1457791948637,
+        -4966.027695382922,
+        -171.7665301681596
+      ],
+      "rot": [
+        0,
+        303.52522879331735,
+        0
+      ],
+      "scale": [
+        1.2555580284998855,
+        1.2555580284998855,
+        1.2555580284998855
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove98",
+      "loc": [
+        -2499.77286806611,
+        -5015.758421016766,
+        -187.05960111398946
+      ],
+      "rot": [
+        0,
+        147.31819113244453,
+        0
+      ],
+      "scale": [
+        1.2763345104251915,
+        1.2763345104251915,
+        1.2763345104251915
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove99",
+      "loc": [
+        -2425.994166719943,
+        -4969.7951667192365,
+        -171.6876847323846
+      ],
+      "rot": [
+        0,
+        221.2857651369521,
+        0
+      ],
+      "scale": [
+        1.659251064399241,
+        1.659251064399241,
+        1.659251064399241
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove100",
+      "loc": [
+        -2401.9098871851716,
+        -4769.262304459297,
+        -174.90655071211557
+      ],
+      "rot": [
+        0,
+        224.55907710712455,
+        0
+      ],
+      "scale": [
+        1.4827756173311266,
+        1.4827756173311266,
+        1.4827756173311266
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove101",
+      "loc": [
+        -2383.951702800824,
+        -4905.762619181084,
+        -159.3725616279354
+      ],
+      "rot": [
+        0,
+        74.45077737267069,
+        0
+      ],
+      "scale": [
+        1.6964305642861754,
+        1.6964305642861754,
+        1.6964305642861754
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove102",
+      "loc": [
+        -2379.3794379404662,
+        -4939.993657610187,
+        -168.6056472773081
+      ],
+      "rot": [
+        0,
+        52.564998660466955,
+        0
+      ],
+      "scale": [
+        1.4849150344822246,
+        1.4849150344822246,
+        1.4849150344822246
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Flower_A_02.M010_Flower_A_02",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove103",
+      "loc": [
+        -2399.0158677586164,
+        -4973.7528364290665,
+        -175.34616902464745
+      ],
+      "rot": [
+        0,
+        233.07981656506303,
+        0
+      ],
+      "scale": [
+        1.7644278839022407,
+        1.7644278839022407,
+        1.7644278839022407
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove104",
+      "loc": [
+        -2760.7257234523145,
+        -5402.623954383818,
+        -195.70167391429152
+      ],
+      "rot": [
+        0,
+        262.61308969337904,
+        0
+      ],
+      "scale": [
+        0.9301044379774364,
+        0.9301044379774364,
+        0.9301044379774364
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove105",
+      "loc": [
+        -2735.2765804826213,
+        -5480.666577870722,
+        -144.9743297100328
+      ],
+      "rot": [
+        0,
+        250.16907702260698,
+        0
+      ],
+      "scale": [
+        0.8727367857142283,
+        0.8727367857142283,
+        0.8727367857142283
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove106",
+      "loc": [
+        -2849.844970768242,
+        -5563.713093890597,
+        -76.99711457052939
+      ],
+      "rot": [
+        0,
+        123.28731982991863,
+        0
+      ],
+      "scale": [
+        0.8059043249035084,
+        0.8059043249035084,
+        0.8059043249035084
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove107",
+      "loc": [
+        -2848.572132029342,
+        -5625.6959429768285,
+        -50.539777744398684
+      ],
+      "rot": [
+        0,
+        10.753275816453577,
+        0
+      ],
+      "scale": [
+        1.5073185398153282,
+        1.5073185398153282,
+        1.5073185398153282
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove108",
+      "loc": [
+        -2708.503769090775,
+        -5696.056541049251,
+        22.94574053916398
+      ],
+      "rot": [
+        0,
+        223.38594515169407,
+        0
+      ],
+      "scale": [
+        1.0900424486698694,
+        1.0900424486698694,
+        1.0900424486698694
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove109",
+      "loc": [
+        -2751.5373012778964,
+        -5744.1793260188715,
+        74.71326305169785
+      ],
+      "rot": [
+        0,
+        265.7243880173275,
+        0
+      ],
+      "scale": [
+        1.4474283089213669,
+        1.4474283089213669,
+        1.4474283089213669
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove110",
+      "loc": [
+        -2670.9889074691264,
+        -5817.106933809404,
+        148.39332977673365
+      ],
+      "rot": [
+        0,
+        221.44694028302393,
+        0
+      ],
+      "scale": [
+        1.5362701204634652,
+        1.5362701204634652,
+        1.5362701204634652
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Fern_A_03.M010_Fern_A_03",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Grove111",
+      "loc": [
+        -2510.313540484161,
+        -5866.13693240489,
+        189.91665837117466
+      ],
+      "rot": [
+        0,
+        203.3008814466773,
+        0
+      ],
+      "scale": [
+        1.4806548435296267,
+        1.4806548435296267,
+        1.4806548435296267
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "BenchFir0",
+      "loc": [
+        -5832.272727272727,
+        2580,
+        -1251.5180430256767
+      ],
+      "rot": [
+        0,
+        0,
+        -3
+      ],
+      "scale": [
+        0.4322916666666667,
+        0.4322916666666667,
+        0.4322916666666667
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "BenchFir1",
+      "loc": [
+        -5935.5,
+        2810,
+        -1062.7706106870228
+      ],
+      "rot": [
+        0,
+        131,
+        -2
+      ],
+      "scale": [
+        0.7395833333333334,
+        0.7395833333333334,
+        0.7395833333333334
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "BenchFir2",
+      "loc": [
+        -6076.307692307692,
+        3240,
+        -917.8595419847329
+      ],
+      "rot": [
+        0,
+        262,
+        -1
+      ],
+      "scale": [
+        0.78125,
+        0.78125,
+        0.78125
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "BenchFir3",
+      "loc": [
+        -5639.846153846154,
+        3410,
+        -931.781679389313
+      ],
+      "rot": [
+        0,
+        33,
+        0
+      ],
+      "scale": [
+        0.53125,
+        0.53125,
+        0.53125
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "BenchFir4",
+      "loc": [
+        -5937.897959183673,
+        3720,
+        -825.6226515033494
+      ],
+      "rot": [
+        0,
+        164,
+        1
+      ],
+      "scale": [
+        0.6479166666666667,
+        0.6479166666666667,
+        0.6479166666666667
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "BenchFir5",
+      "loc": [
+        -6230,
+        4230,
+        -620.4049965301874
+      ],
+      "rot": [
+        0,
+        295,
+        2
+      ],
+      "scale": [
+        1.03125,
+        1.03125,
+        1.03125
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "BenchFir6",
+      "loc": [
+        -5564,
+        4530,
+        -588.8544066620402
+      ],
+      "rot": [
+        0,
+        66,
+        3
+      ],
+      "scale": [
+        0.6354166666666666,
+        0.6354166666666666,
+        0.6354166666666666
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "BenchFir7",
+      "loc": [
+        -6035.727272727273,
+        -2600,
+        -1217.8842470506595
+      ],
+      "rot": [
+        0,
+        197,
+        -3
+      ],
+      "scale": [
+        0.7614583333333333,
+        0.7614583333333333,
+        0.7614583333333333
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "BenchFir8",
+      "loc": [
+        -6084.307692307692,
+        -3110,
+        -936.0595419847328
+      ],
+      "rot": [
+        0,
+        328,
+        -2
+      ],
+      "scale": [
+        1.2291666666666667,
+        1.2291666666666667,
+        1.2291666666666667
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "BenchFir9",
+      "loc": [
+        -5641.076923076923,
+        -3390,
+        -934.581679389313
+      ],
+      "rot": [
+        0,
+        99,
+        -1
+      ],
+      "scale": [
+        0.671875,
+        0.671875,
+        0.671875
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "BenchFir10",
+      "loc": [
+        -5988.510204081633,
+        -3800,
+        -791.0104066053902
+      ],
+      "rot": [
+        0,
+        230,
+        0
+      ],
+      "scale": [
+        0.7916666666666666,
+        0.7916666666666666,
+        0.7916666666666666
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "BenchFir11",
+      "loc": [
+        -6054,
+        -4450,
+        -569.6049965301875
+      ],
+      "rot": [
+        0,
+        1,
+        1
+      ],
+      "scale": [
+        0.984375,
+        0.984375,
+        0.984375
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "BenchFir12",
+      "loc": [
+        -5558.604651162791,
+        -4680,
+        -557.3584235753594
+      ],
+      "rot": [
+        0,
+        132,
+        2
+      ],
+      "scale": [
+        0.6010416666666667,
+        0.6010416666666667,
+        0.6010416666666667
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "GorgePine0",
+      "loc": [
+        -6010,
+        -2030,
+        -1070
+      ],
+      "rot": [
+        0,
+        18,
+        -2
+      ],
+      "scale": [
+        1.0833333333333333,
+        1.0833333333333333,
+        1.0833333333333333
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "GorgePine1",
+      "loc": [
+        -6118,
+        -1710,
+        -1115
+      ],
+      "rot": [
+        0,
+        75,
+        -1
+      ],
+      "scale": [
+        0.7354166666666667,
+        0.7354166666666667,
+        0.7354166666666667
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "GorgePine2",
+      "loc": [
+        -6226,
+        -1490,
+        -1160
+      ],
+      "rot": [
+        0,
+        132,
+        0
+      ],
+      "scale": [
+        0.6458333333333334,
+        0.6458333333333334,
+        0.6458333333333334
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "GorgePine3",
+      "loc": [
+        -6010,
+        -1210,
+        -1070
+      ],
+      "rot": [
+        0,
+        189,
+        1
+      ],
+      "scale": [
+        0.7447916666666666,
+        0.7447916666666666,
+        0.7447916666666666
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "GorgePine4",
+      "loc": [
+        -6118,
+        1220,
+        -1115
+      ],
+      "rot": [
+        0,
+        246,
+        -2
+      ],
+      "scale": [
+        0.609375,
+        0.609375,
+        0.609375
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "GorgePine5",
+      "loc": [
+        -6226,
+        1340,
+        -1160
+      ],
+      "rot": [
+        0,
+        303,
+        -1
+      ],
+      "scale": [
+        0.71875,
+        0.71875,
+        0.71875
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "GorgePine6",
+      "loc": [
+        -6010,
+        1620,
+        -1070
+      ],
+      "scale": [
+        0.7552083333333334,
+        0.7552083333333334,
+        0.7552083333333334
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "GorgePine7",
+      "loc": [
+        -6118,
+        1850,
+        -1115
+      ],
+      "rot": [
+        0,
+        57,
+        1
+      ],
+      "scale": [
+        0.996875,
+        0.996875,
+        0.996875
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "GorgePine8",
+      "loc": [
+        -6226,
+        2110,
+        -1160
+      ],
+      "rot": [
+        0,
+        114,
+        -2
+      ],
+      "scale": [
+        0.9010416666666666,
+        0.9010416666666666,
+        0.9010416666666666
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice0",
+      "loc": [
+        -5514.818181818182,
+        -2560,
+        -1280.4864954892437
+      ],
+      "scale": [
+        1.26,
+        1.26,
+        1.26
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice1",
+      "loc": [
+        -5296.681818181818,
+        -2730,
+        -1178.3296113809854
+      ],
+      "rot": [
+        0,
+        137,
+        0
+      ],
+      "scale": [
+        1.73,
+        1.73,
+        1.73
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice2",
+      "loc": [
+        -5185.795454545455,
+        -2845,
+        -1084.6556864564006
+      ],
+      "rot": [
+        0,
+        274,
+        0
+      ],
+      "scale": [
+        1.14,
+        1.14,
+        1.14
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice3",
+      "loc": [
+        -5517.076923076923,
+        -3130,
+        -974.8586259541984
+      ],
+      "rot": [
+        0,
+        51,
+        0
+      ],
+      "scale": [
+        1.52,
+        1.52,
+        1.52
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice4",
+      "loc": [
+        -5368.846153846154,
+        -3280,
+        -958.7270229007634
+      ],
+      "rot": [
+        0,
+        188,
+        0
+      ],
+      "scale": [
+        1.21,
+        1.21,
+        1.21
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice5",
+      "loc": [
+        -5170.7959183673465,
+        -3625,
+        -930.6351020408164
+      ],
+      "rot": [
+        0,
+        325,
+        0
+      ],
+      "scale": [
+        1.92,
+        1.92,
+        1.92
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice6",
+      "loc": [
+        -5432.836734693878,
+        -3810,
+        -823.1287614893284
+      ],
+      "rot": [
+        0,
+        102,
+        0
+      ],
+      "scale": [
+        1.32,
+        1.32,
+        1.32
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice7",
+      "loc": [
+        -5501,
+        -4060,
+        -725.0949618320611
+      ],
+      "rot": [
+        0,
+        239,
+        0
+      ],
+      "scale": [
+        1.41,
+        1.41,
+        1.41
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice8",
+      "loc": [
+        -5586,
+        -4360,
+        -643.6036086051353
+      ],
+      "rot": [
+        0,
+        16,
+        0
+      ],
+      "scale": [
+        2.1,
+        2.1,
+        2.1
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice9",
+      "loc": [
+        -5497.954545454545,
+        2610,
+        -1247.014829979181
+      ],
+      "rot": [
+        0,
+        153,
+        0
+      ],
+      "scale": [
+        1.43,
+        1.43,
+        1.43
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice10",
+      "loc": [
+        -5276.227272727273,
+        2710,
+        -1178.9446567717998
+      ],
+      "rot": [
+        0,
+        290,
+        0
+      ],
+      "scale": [
+        1.02,
+        1.02,
+        1.02
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice11",
+      "loc": [
+        -5373.846153846154,
+        3020,
+        -1011.46106870229
+      ],
+      "rot": [
+        0,
+        67,
+        0
+      ],
+      "scale": [
+        1.85,
+        1.85,
+        1.85
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice12",
+      "loc": [
+        -5192.153846153846,
+        3210,
+        -985.9945038167939
+      ],
+      "rot": [
+        0,
+        204,
+        0
+      ],
+      "scale": [
+        1.27,
+        1.27,
+        1.27
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice13",
+      "loc": [
+        -5268.9795918367345,
+        3600,
+        -922.7309425144102
+      ],
+      "rot": [
+        0,
+        341,
+        0
+      ],
+      "scale": [
+        1.57,
+        1.57,
+        1.57
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice14",
+      "loc": [
+        -5614.448979591837,
+        3890,
+        -787.4765165913693
+      ],
+      "rot": [
+        0,
+        118,
+        0
+      ],
+      "scale": [
+        1.76,
+        1.76,
+        1.76
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice15",
+      "loc": [
+        -5505.714285714285,
+        3990,
+        -748.8817448200655
+      ],
+      "rot": [
+        0,
+        255,
+        0
+      ],
+      "scale": [
+        1.32,
+        1.32,
+        1.32
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Coppice16",
+      "loc": [
+        -5266,
+        4340,
+        -672.2144621790424
+      ],
+      "rot": [
+        0,
+        32,
+        0
+      ],
+      "scale": [
+        1.86,
+        1.86,
+        1.86
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_B_01.M010_Tree_Pine_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Hillside228",
+      "loc": [
+        -8630,
+        -3430,
+        551.1
+      ],
+      "rot": [
+        0,
+        327,
+        -6
+      ],
+      "scale": [
+        0.5761821366024519,
+        0.5761821366024519,
+        0.5761821366024519
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_E_01.M010_Tree_Pine_E_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Hillside229",
+      "loc": [
+        -8470,
+        -3110,
+        466.37
+      ],
+      "rot": [
+        0,
+        104,
+        5
+      ],
+      "scale": [
+        0.3885416666666667,
+        0.3885416666666667,
+        0.3885416666666667
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_C_01.M010_Tree_Pine_C_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Hillside230",
+      "loc": [
+        -9020,
+        -3960,
+        237.83
+      ],
+      "rot": [
+        0,
+        241,
+        -4
+      ],
+      "scale": [
+        0.3604757548032937,
+        0.3604757548032937,
+        0.3604757548032937
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_C_01.M010_Tree_Pine_C_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Hillside231",
+      "loc": [
+        -8510,
+        -1450,
+        144.59
+      ],
+      "rot": [
+        0,
+        18,
+        3
+      ],
+      "scale": [
+        0.45288197621225984,
+        0.45288197621225984,
+        0.45288197621225984
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_B_01.M010_Tree_Pine_B_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Hillside232",
+      "loc": [
+        -8710,
+        -1030,
+        72.47
+      ],
+      "rot": [
+        0,
+        155,
+        -4
+      ],
+      "scale": [
+        0.648861646234676,
+        0.648861646234676,
+        0.648861646234676
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_A_01.M010_Tree_Pine_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Hillside233",
+      "loc": [
+        -7730,
+        -2940,
+        -256.9
+      ],
+      "rot": [
+        0,
+        292,
+        6
+      ],
+      "scale": [
+        0.46817785527462946,
+        0.46817785527462946,
+        0.46817785527462946
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Tree_Pine_C_01.M010_Tree_Pine_C_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeCanopy_A_01_M.M010_TreeCanopy_A_01_M",
+          "/Game/Panda_Main/Maps/M010/Materials/M010_TreeBarkTile_A_01_M.M010_TreeBarkTile_A_01_M"
+        ]
+      },
+      "name": "Hillside234",
+      "loc": [
+        -7790,
+        -1440,
+        -349.36
+      ],
+      "rot": [
+        0,
+        69,
+        -5
+      ],
+      "scale": [
+        0.35224153705397987,
+        0.35224153705397987,
+        0.35224153705397987
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Hillside235",
+      "loc": [
+        -8620,
+        -2730,
+        311.52
+      ],
+      "rot": [
+        0,
+        206,
+        0
+      ],
+      "scale": [
+        1.07,
+        1.07,
+        1.07
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Hillside236",
+      "loc": [
+        -7790,
+        -3380,
+        -153.11
+      ],
+      "rot": [
+        0,
+        343,
+        0
+      ],
+      "scale": [
+        1.11,
+        1.11,
+        1.11
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Hillside237",
+      "loc": [
+        -8480,
+        -2220,
+        82.96
+      ],
+      "rot": [
+        0,
+        120,
+        0
+      ],
+      "scale": [
+        0.72,
+        0.72,
+        0.72
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Hillside238",
+      "loc": [
+        -8680,
+        -1250,
+        137
+      ],
+      "rot": [
+        0,
+        257,
+        0
+      ],
+      "scale": [
+        1.33,
+        1.33,
+        1.33
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Hillside239",
+      "loc": [
+        -8660,
+        -1550,
+        151.43
+      ],
+      "rot": [
+        0,
+        34,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Hillside240",
+      "loc": [
+        -8680,
+        -2140,
+        199.73
+      ],
+      "rot": [
+        0,
+        171,
+        0
+      ],
+      "scale": [
+        0.96,
+        0.96,
+        0.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Hillside241",
+      "loc": [
+        -8270,
+        -2770,
+        190.76
+      ],
+      "rot": [
+        0,
+        308,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.86,
+        0.86
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Hillside242",
+      "loc": [
+        -8580,
+        -3000,
+        363.27
+      ],
+      "rot": [
+        0,
+        85,
+        0
+      ],
+      "scale": [
+        1.11,
+        1.11,
+        1.11
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Hillside243",
+      "loc": [
+        -8270,
+        -3240,
+        470.75
+      ],
+      "rot": [
+        0,
+        222,
+        0
+      ],
+      "scale": [
+        0.96,
+        0.96,
+        0.96
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Hillside244",
+      "loc": [
+        -8620,
+        -3610,
+        402.25
+      ],
+      "rot": [
+        0,
+        359,
+        0
+      ],
+      "scale": [
+        1.1,
+        1.1,
+        1.1
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Hillside245",
+      "loc": [
+        -8930,
+        -3920,
+        221.06
+      ],
+      "rot": [
+        0,
+        136,
+        0
+      ],
+      "scale": [
+        1.39,
+        1.39,
+        1.39
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Hillside246",
+      "loc": [
+        -9250,
+        -4660,
+        -38.08
+      ],
+      "rot": [
+        0,
+        273,
+        0
+      ],
+      "scale": [
+        1.27,
+        1.27,
+        1.27
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Hillside247",
+      "loc": [
+        -8850,
+        -3990,
+        198.71
+      ],
+      "rot": [
+        0,
+        50,
+        0
+      ],
+      "scale": [
+        0.88,
+        0.88,
+        0.88
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Foliage/M010_Bush_A_01.M010_Bush_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Foliage_A_01_M.M010_Foliage_A_01_M"
+        ]
+      },
+      "name": "Hillside248",
+      "loc": [
+        -7860,
+        -3270,
+        -238.46
+      ],
+      "rot": [
+        0,
+        187,
+        0
+      ],
+      "scale": [
+        0.78,
+        0.78,
+        0.78
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Spur0",
+      "loc": [
+        -8600,
+        -1990,
+        154.26
+      ],
+      "scale": [
+        0.86,
+        0.86,
+        0.61
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Spur1",
+      "loc": [
+        -8170,
+        -2730,
+        83.52
+      ],
+      "rot": [
+        0,
+        37,
+        0
+      ],
+      "scale": [
+        0.79,
+        0.79,
+        1.08
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Spur2",
+      "loc": [
+        -7960,
+        -2810,
+        -249.93
+      ],
+      "rot": [
+        0,
+        74,
+        0
+      ],
+      "scale": [
+        0.6,
+        0.6,
+        0.72
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Spur3",
+      "loc": [
+        -8500,
+        -1640,
+        30.63
+      ],
+      "rot": [
+        0,
+        111,
+        0
+      ],
+      "scale": [
+        0.54,
+        0.54,
+        0.79
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Spur4",
+      "loc": [
+        -8270,
+        -1380,
+        17.05
+      ],
+      "rot": [
+        0,
+        28,
+        0
+      ],
+      "scale": [
+        0.71,
+        0.71,
+        0.64
+      ],
+      "light": "movable"
+    },
+    {
+      "mesh": {
+        "path": "/Game/Panda_Main/Maps/M010/Meshes/Rocks/M010_Rock_Med_A_01.M010_Rock_Med_A_01",
+        "materials": [
+          "/Game/Panda_Main/Maps/M010/Materials/M010_Rocks_A_01_M.M010_Rocks_A_01_M"
+        ]
+      },
+      "name": "Spur5",
+      "loc": [
+        -8640,
+        -3560,
+        412.48
+      ],
+      "rot": [
+        0,
+        65,
+        0
+      ],
+      "scale": [
+        0.53,
+        0.53,
+        0.66
+      ],
+      "light": "movable"
+    }
+  ],
+  "floor": {
+    "parked": false,
+    "center": [
+      0,
+      0,
+      -1030
+    ],
+    "halfExtent": [
+      410,
+      2500,
+      1030
+    ]
+  },
+  "blast": {
+    "BlastBoxJumpOutArea": {
+      "center": [
+        -255,
+        0,
+        750
+      ],
+      "halfExtent": [
+        1000,
+        4950,
+        2440
+      ],
+      "y": [
+        -4950,
+        4950
+      ],
+      "z": [
+        -1690,
+        3190
+      ]
+    },
+    "CollisionComp": {
+      "center": [
+        -255,
+        0,
+        750
+      ],
+      "halfExtent": [
+        1000,
+        4950,
+        2440
+      ],
+      "y": [
+        -4950,
+        4950
+      ],
+      "z": [
+        -1690,
+        3190
+      ]
+    },
+    "CollisionCompProjectileStopBox": {
+      "center": [
+        -255,
+        0,
+        750
+      ],
+      "halfExtent": [
+        1000,
+        4650,
+        2140
+      ],
+      "y": [
+        -4650,
+        4650
+      ],
+      "z": [
+        -1390,
+        2890
+      ]
+    },
+    "CollisionCompWarningBox": {
+      "center": [
+        -255,
+        0,
+        750
+      ],
+      "halfExtent": [
+        1000,
+        4150,
+        1640
+      ],
+      "y": [
+        -4150,
+        4150
+      ],
+      "z": [
+        -890,
+        2390
+      ]
+    }
+  },
+  "blastBoxCorners": {
+    "topLeft": [
+      4950,
+      3190
+    ],
+    "bottomRight": [
+      -4950,
+      -1690
+    ]
+  },
+  "spawns": [
+    {
+      "tag": "Player1",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        850,
+        200
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player2",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -850,
+        200
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player3",
+      "tags": [
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        1730,
+        200
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player4",
+      "tags": [
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -1730,
+        200
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player5",
+      "tags": [
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        390,
+        200
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player6",
+      "tags": [
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -390,
+        200
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player7",
+      "tags": [
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        1290,
+        200
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player8",
+      "tags": [
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -1290,
+        200
+      ],
+      "yaw": 90
+    }
+  ],
+  "respawns": [
+    {
+      "tag": "Respawn1",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        850,
+        670
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Respawn2",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -850,
+        670
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Respawn3",
+      "tags": [
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        1730,
+        670
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Respawn4",
+      "tags": [
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -1730,
+        670
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Respawn5",
+      "tags": [
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        390,
+        670
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Respawn6",
+      "tags": [
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -390,
+        670
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Respawn7",
+      "tags": [
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        1290,
+        670
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Respawn8",
+      "tags": [
+        "2v2",
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -1290,
+        670
+      ],
+      "yaw": 90
+    }
+  ],
+  "waypoints": [
+    {
+      "name": "Mid",
+      "loc": [
+        0,
+        0,
+        140
+      ],
+      "position": 0,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "Left",
+      "loc": [
+        0,
+        1940,
+        140
+      ],
+      "position": 1,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "Right",
+      "loc": [
+        0,
+        -1940,
+        140
+      ],
+      "position": 1,
+      "edge": false,
+      "recovery": 0
+    }
+  ],
+  "items": [
+    {
+      "origin": [
+        0,
+        0,
+        710
+      ],
+      "extent": [
+        200,
+        2110,
+        630
+      ],
+      "bigObjectX": [
+        0
+      ]
+    }
+  ],
+  "lights": [
+    {
+      "at": [
+        692,
+        0,
+        -350
+      ],
+      "color": [
+        4,
+        51,
+        78
+      ],
+      "radius": 830
+    },
+    {
+      "at": [
+        481.64,
+        -2371,
+        -426.4
+      ],
+      "color": [
+        70.49000000000001,
+        21.200000000000003,
+        2.12
+      ],
+      "radius": 390.08000000000004
+    },
+    {
+      "at": [
+        481.64,
+        -1941,
+        -426.4
+      ],
+      "color": [
+        70.49000000000001,
+        21.200000000000003,
+        2.12
+      ],
+      "radius": 390.08000000000004
+    },
+    {
+      "at": [
+        690,
+        -2156,
+        -270
+      ],
+      "color": [
+        9,
+        4,
+        1
+      ],
+      "radius": 896
+    },
+    {
+      "at": [
+        481.64,
+        1941,
+        -426.4
+      ],
+      "color": [
+        70.49000000000001,
+        21.200000000000003,
+        2.12
+      ],
+      "radius": 390.08000000000004
+    },
+    {
+      "at": [
+        481.64,
+        2371,
+        -426.4
+      ],
+      "color": [
+        70.49000000000001,
+        21.200000000000003,
+        2.12
+      ],
+      "radius": 390.08000000000004
+    },
+    {
+      "at": [
+        690,
+        2156,
+        -270
+      ],
+      "color": [
+        9,
+        4,
+        1
+      ],
+      "radius": 896
+    }
+  ]
+}

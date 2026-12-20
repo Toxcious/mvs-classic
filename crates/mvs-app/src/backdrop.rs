@@ -587,7 +587,9 @@ impl BackdropHost {
             s.fit = Fit::of(&mut s.rig, data, &s.cam);
             s.aspect = aspect;
         }
+        let moonbridge = self.switch.drawn() == Some("map_custom_moonbridge");
         let (camera, center) = match still {
+            _ if moonbridge => moonbridge_camera(aspect, s.time, still.is_some()),
             None => drift_camera(&mut s.rig, &s.cam, &s.fit, s.time),
             Some(zoom) => {
                 // (no drift: the view only kept inside the blast box, nearer than `zoom` where it has to be)
@@ -618,7 +620,16 @@ impl BackdropHost {
         let input =
             FrameInput { tick: 0, alpha: alpha as f32, time, camera: &camera, fighters: &[], actors: &[], events: &[] };
         let t0 = std::time::Instant::now();
-        let times = r.draw(&input, Some(&mut s.fx.player), Some(out))?;
+        let times = if moonbridge {
+            // The menu has no ringouts. The match border otherwise cuts through
+            // the square picture and the sides of panoramic previews.
+            let border = r.blast_border.take();
+            let result = r.draw(&input, Some(&mut s.fx.player), Some(out));
+            r.blast_border = border;
+            result?
+        } else {
+            r.draw(&input, Some(&mut s.fx.player), Some(out))?
+        };
         // (what the first draw still makes on the frame thread: the stage's warm-up is the load's)
         if std::mem::take(&mut s.first) {
             eprintln!(
@@ -741,6 +752,33 @@ impl Fit {
     }
 }
 
+/// Moonbridge's name sits over the left bank. Keep the jewel above the
+/// carousel and leave the right skyline clear. The square picture is also
+/// used in narrow tiles, so frame the moon and the keep closer together.
+fn moonbridge_camera(aspect: f64, time: f64, picture: bool) -> (Camera, [f64; 3]) {
+    use mvs_view::camera::{FAR, NEAR, perspective, rotation_axes, view_of_axes};
+
+    let (x, y, z, fov) = if picture {
+        (7970.0, 0.0, 467.0, 28.0)
+    } else {
+        let phase = time * std::f64::consts::TAU;
+        // Fit both ledges on a narrow panel. On a panoramic display keep
+        // the unfinished outer ends of the wooded ridge outside the frame.
+        let narrow = ((16.0 / 9.0 - aspect) * 2.25).clamp(0.0, 1.0);
+        let wide = ((aspect - 2.45) / 1.1).clamp(0.0, 1.0);
+        let x = 8140.0 + 2250.0 * narrow - 1960.0 * wide + 145.0 * (phase / 24.0).sin();
+        let y = (485.0 + 560.0 * narrow + 75.0 * (phase / 32.0).sin()) * (1.0 - narrow) * (1.0 - wide);
+        let z = 310.0 - 520.0 * narrow - 42.0 * wide + 24.0 * (phase / 19.0).sin();
+        (x, y, z, 26.5 + 1.5 * narrow - 0.65 * wide)
+    };
+    let camera = Camera {
+        origin: [x, y, z],
+        translated_world_to_view: view_of_axes(rotation_axes([0.0, 180.0, 0.0])),
+        view_to_clip: perspective(fov, aspect, NEAR, FAR),
+    };
+    (camera, [0.0, y, z])
+}
+
 /// The rig's view widened by the fit's zoom and its lens moved by the fit and by the drift at `t` (s): two slow sines
 /// of unrelated periods on each axis, so the move never reads as a loop. The camera and the centre it shows.
 fn drift_camera(rig: &mut CameraRig, cam: &PreviewCam, fit: &Fit, t: f64) -> (Camera, [f64; 3]) {
@@ -791,6 +829,23 @@ fn calm_sea(sea: &mvs_data::stage::StageSea, data: &mvs_data::stage::StageData) 
 mod tests {
     use super::*;
     use mvs_protocol::weather::Weather;
+
+    #[test]
+    fn moonbridge_picture_is_still_and_the_menu_keeps_both_ledges() {
+        let picture = moonbridge_camera(1.0, 0.0, true).0;
+        assert_eq!(picture.origin, moonbridge_camera(1.0, 9.0, true).0.origin);
+        for aspect in [4.0 / 3.0, 1.6, 16.0 / 9.0, 64.0 / 27.0, 32.0 / 9.0] {
+            for second in 0..96 {
+                let (camera, center) = moonbridge_camera(aspect, f64::from(second), false);
+                let depth = camera.origin[0] - 425.0;
+                let half_width = depth / camera.view_to_clip[0][0];
+                assert!(half_width > 2500.0 + center[1].abs());
+                // Leave the jewel above the lower fifth occupied by the carousel.
+                let jewel = (center[2] + 361.0) * camera.view_to_clip[1][1] / depth;
+                assert!(jewel < 0.6);
+            }
+        }
+    }
 
     fn b(map: &str) -> Option<Backdrop> {
         Some(Backdrop { map: map.into(), weather: Weather::DEFAULT })

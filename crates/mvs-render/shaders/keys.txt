@@ -60,6 +60,15 @@ decor.SOURCE.LookShape4.ps_5_0 1b41dc98881b0dba
 decor.SOURCE.LookShape5.ps_5_0 193c6a190948e2f7
 decor.SOURCE.LookShape6.ps_5_0 ca3acae3f2a0a970
 decor.SOURCE.LookShape7.ps_5_0 1d2e64f016b0c48d
+moonbridge.SOURCE.ShapeVS.vs_5_0 fa06c1cf768ad2ea
+moonbridge.SOURCE.ScreenVS.vs_5_0 320e18809c214f81
+moonbridge.SOURCE.LookShape0.ps_5_0 27e4fb2e55207dda
+moonbridge.SOURCE.LookShape1.ps_5_0 beecea47a7cd4817
+moonbridge.SOURCE.LookShape2.ps_5_0 2aa46da74ff54c10
+moonbridge.SOURCE.LookShape3.ps_5_0 d51336596a4de3ad
+moonbridge.SOURCE.LookShape4.ps_5_0 0d9cc40d28e5a7d6
+moonbridge.SOURCE.LookShape5.ps_5_0 dbb426bcd9ddec63
+moonbridge.SOURCE.Dusk.ps_5_0 b9d66929c96a7709
 stage_look.SOURCE.ShapeVS.vs_5_0 a08a66650fa2bce8
 stage_look.SOURCE.ScreenVS.vs_5_0 3d2b8b50aee35b37
 stage_look.SOURCE.LookShape0.ps_5_0 d88547383970a5c4

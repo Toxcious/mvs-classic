@@ -315,7 +315,12 @@ fn a_rotation_toggles_selects_all_and_backs_out() {
     };
     open(&mut m);
     // one card per custom map, one Lab card
-    let (rising, labs) = m.board(|b| {
+    use mvs_sim::setup::TeamStyle;
+    for style in [TeamStyle::OneVsOne, TeamStyle::TwoVsTwo, TeamStyle::FreeForAll] {
+        assert!(m.env.bundle.map_fits("map_custom_moonbridge", style));
+        assert!(!m.env.bundle.map_holds_big("map_custom_moonbridge", style));
+    }
+    let (custom, labs) = m.board(|b| {
         let own =
             |n: &str| b.places.iter().any(|p| p.name == n && p.variants.len() == 1 && p.variant().map.data.custom);
         let labs = b
@@ -323,9 +328,9 @@ fn a_rotation_toggles_selects_all_and_backs_out() {
             .iter()
             .filter(|p| p.stages().any(|s| s.starts_with("trainingroom") || s.starts_with("classic3platform")))
             .count();
-        (own("Rising Arena"), labs)
+        (own("Rising Arena") && own("Moonbridge"), labs)
     });
-    assert!(rising, "each custom map a card of its own");
+    assert!(custom, "each custom map a card of its own");
     assert_eq!(labs, 1, "one Lab card");
     // Space toggles the focused card
     assert!(m.board(|b| b.picks().is_empty()));

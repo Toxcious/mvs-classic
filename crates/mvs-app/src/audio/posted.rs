@@ -12,6 +12,7 @@ pub const POSTED: &[(&str, &[&str])] = &[
     ("amb_map_shared_bed_wind_cliff", &["app"]),
     ("amb_map_shared_emit_water_flow_small", &["app"]),
     ("amb_map_treehouse_bed_main", &["app"]),
+    ("amb_map_treehouse_emit_treehouse_flag", &["app"]),
     ("amb_map_trophyroom_bed_main", &["app"]),
     ("amb_map_trophyroom_emit_waterfall", &["app"]),
     ("mix_pause_off", &["app"]),

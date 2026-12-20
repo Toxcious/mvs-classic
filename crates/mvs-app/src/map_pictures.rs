@@ -88,8 +88,13 @@ pub fn store_key(store: &mvs_store::Store, parts: &[&str]) -> String {
 
 /// The key of a layout's picture made from `store`: what the shot is drawn from and how.
 pub fn key(store: &mvs_store::Store, layout: &mvs_stage::Layout) -> String {
+    let mut shot = format!("{SHOT_VERSION} {SIZE} {FRAMES} {DRAWN} {ZOOM} {SEED}");
+    // Moonbridge also draws its own surfaces and look. Bump this revision
+    // when changing either or its fixed picture lens outside the layout.
+    if layout.key == "moonbridge" {
+        shot.push_str(" moonbridge-1");
+    }
     let layout = serde_json::to_string(layout).unwrap_or_default();
-    let shot = format!("{SHOT_VERSION} {SIZE} {FRAMES} {DRAWN} {ZOOM} {SEED}");
     store_key(store, &[&layout, &shot])
 }
 

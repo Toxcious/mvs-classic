@@ -14,7 +14,8 @@ picture to a texture the caller gives (the swap chain's back buffer); the UI (`m
 The Direct3D names come through `mvs-d3d`, the material data through `mvs-material`.
 
 A comment marked "(the port's own)" is a feature of this port that the beta does not have (the weather, the
-Christmas decorations, the looks of the custom rules). Everything else mirrors the build.
+Christmas decorations, the looks of the custom rules, Moonbridge's own stonework and look). Everything else
+mirrors the build.
 
 ## Where to start reading
 1. `src/renderer.rs`: `Renderer`, `Passes`, `Frame` (what every pass after the base pass gets), `Renderer::draw`

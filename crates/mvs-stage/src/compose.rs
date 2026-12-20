@@ -212,8 +212,7 @@ pub fn compose_stage(
             mesh: None,
         });
         // (BasePlatformBP_Visual's polygon for the EdgeTraceGenerator, as the build's platforms register theirs)
-        // Unverified: the polygon is the platform box's section, as the base's platforms' are; a floor box (not
-        // parked) gets no edge polygon of its own, where a stage's floor mesh registers one.
+        // Unverified: the polygon is the platform box's section, as the base's platforms' are.
         edges.push(Edge {
             owner: p.name.clone(),
             cls: "BasePlatformBP_Visual_C".to_owned(),
@@ -227,6 +226,25 @@ pub fn compose_stage(
         });
     }
     d.platforms = (!platforms.is_empty()).then_some(platforms);
+    // Moonbridge's solid deck has no imported floor mesh to register its outline.
+    // Give edge riders (Stripe's saw) the local YZ section of the actual collision box.
+    if layout.key == "moonbridge" && !layout.floor.parked {
+        let hy = d.floor.half_extent[1];
+        let hz = d.floor.half_extent[2];
+        edges.push(Edge {
+            // The stage owns the floor directly. Avoid adding actor names to the
+            // match string table, which would renumber unrelated replay state.
+            owner: d.name.clone(),
+            cls: String::new(),
+            loc: d.floor.center.clone(),
+            every: false,
+            tag: "None".to_owned(),
+            points: vec![vec![hy, hz], vec![-hy, hz], vec![-hy, -hz], vec![hy, -hz]],
+            solid: None,
+            floor: Some(true),
+            platform: None,
+        });
+    }
     d.edges = Some(edges);
     d.edge_box = None;
     // (the sim reads a solid's run boxes by its id: each is renumbered to its place, as the editor leaves gaps)
