@@ -1304,7 +1304,8 @@ fn run_do(
                 _ => None,
             };
             let multi = accept.is_some() || s(0) == "multi";
-            stage_select::open(cx, StageSpec { maps, multi, accept, backdrop: true, ..StageSpec::default() });
+            let weather = s(1) == "weather";
+            stage_select::open(cx, StageSpec { maps, multi, accept, backdrop: true, weather, ..StageSpec::default() });
         }),
         "dismissModal" => {
             let id = args.as_str().unwrap_or_default().to_owned();

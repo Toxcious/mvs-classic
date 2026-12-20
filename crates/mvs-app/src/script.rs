@@ -32,8 +32,8 @@
 //! `lobbyTeams` (args [teams, bots, ring-outs]) sets an offline lobby's team count (0: Free For All), adds that
 //! many bots and, with a third argument, sets the ring-outs to win; `rotationStop`
 //! (args [names]) shows an offline lobby in Winner Stays On's stop against the first name, the rest in the line;
-//! `stageSelect` (args ["multi"] for a rotation, ["start"] or ["confirm"] for one with that button) opens the stage select
-//! screen on the offline maps. Online, each exe's `--data` needs a player name (settings.json profile.name: without
+//! `stageSelect` (args ["multi"] for a rotation, ["start"] or ["confirm"] for one with that button, then
+//! "weather" for its time and weather picks) opens the stage select screen on the offline maps. Online, each exe's `--data` needs a player name (settings.json profile.name: without
 //! one the session sends no hello and the host core takes no lobby request), and the lobby opens as Versus, which
 //! starts two humans as a 1v1. A dev config's run logs the net service's own lines (`mvs: net:`). A scripted run
 //! with `--online-config` runs in real time, at most 60 frames a second, on the wall clock (app.rs).
