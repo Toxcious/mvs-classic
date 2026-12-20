@@ -42,6 +42,20 @@ const ENTRIES: [(&str, Blend, bool, bool); 8] = [
     ("HolidayTrim", Blend::Alpha, false, true),
 ];
 
+/// Maximum distance in pixels sampled outside a quad by decor.hlsl. SceneLight's outer ring
+/// is twice its radius. The projected diagonal bounds the screen width used by PxPerCm.
+fn light_radius(s: &Placed, diagonal: f64) -> f64 {
+    match ENTRIES[s.shape].0 {
+        "RecolorBox" => 0.0,
+        "HolidayTrim" => (0.18 * diagonal).max(16.0),
+        "Lights" | "Garland" => {
+            let half = s.u.iter().map(|x| x * x).sum::<f64>().sqrt();
+            (1.5 * f64::from(s.params[0][2]) * diagonal / half.max(0.5)).max(6.0)
+        }
+        _ => f64::INFINITY,
+    }
+}
+
 /// The stage meshes' lighting channel (channel 1: the stage's key light and its lights), which lights the presents.
 const STAGE_CHANNEL: u8 = 0b010;
 
@@ -210,14 +224,25 @@ fn fit_span(p: &mut Placed, left: &[[f64; 4]; 4], right: &[[f64; 4]; 4], margin:
     p.u = u.map(|x| x * (1.0 + margin / length.max(0.001)));
 }
 
-/// A shape, whether it is drawn over the weather, and the part it rides (its name, then the part once the scenery
-/// is read).
-#[derive(Clone, Debug)]
+/// Keep the parameter rows allocated once per shape. Only the transform changes as its support moves.
+#[derive(Debug)]
 struct Piece {
+    rest: &'static ShapeData,
     placed: Placed,
     over: bool,
-    ride: Option<String>,
     part: Option<Part>,
+    shown: bool,
+}
+
+impl Piece {
+    fn update(&mut self, scenery: Option<&SceneryState>) {
+        if self.rest.ride.is_none() {
+            return;
+        }
+        let p = &mut self.placed;
+        (p.center, p.u, p.v) = (self.rest.center, self.rest.u, self.rest.v);
+        self.shown = self.part.zip(scenery).is_some_and(|(part, s)| part.place(s, p));
+    }
 }
 
 /// The point (`w` 1) or direction (`w` 0) `p` under the row-vector transform `m`.
@@ -237,8 +262,6 @@ pub struct Decor {
     pub(crate) statics: Range<usize>,
     /// The player turned them off.
     pub(crate) off: bool,
-    /// The shapes of one pass, kept between frames.
-    scratch: Vec<Placed>,
 }
 
 impl Decor {
@@ -260,7 +283,8 @@ impl Decor {
                     Piece {
                         placed: Placed { shape: k, center: s.center, u: s.u, v: s.v, params: s.params.clone() },
                         over: s.over || ENTRIES[k].2,
-                        ride: s.ride.clone(),
+                        rest: s,
+                        shown: true,
                         part: None,
                     }
                 })
@@ -271,6 +295,7 @@ impl Decor {
         if !self.pieces.is_empty() && self.look.is_none() {
             let mut look = Look::build(gpu, assets, look_file(), Some(("decor.hlsl", SHADER)), Path::new("decor"))?;
             look.under_fighters = true;
+            look.copy_padding = Some(light_radius);
             look.reads_copy = ENTRIES.iter().map(|e| e.3).collect();
             self.look = Some(look);
         }
@@ -287,20 +312,16 @@ impl Decor {
         if let (false, Some(s)) = (self.found, scenery) {
             self.found = true;
             for p in &mut self.pieces {
-                p.part = p.ride.as_deref().and_then(|n| Part::find(s, n));
-                debug_assert!(p.ride.is_none() || p.part.is_some(), "decor: no part {:?}", p.ride);
+                p.part = p.rest.ride.as_deref().and_then(|n| Part::find(s, n));
+                debug_assert!(p.rest.ride.is_none() || p.part.is_some(), "decor: no part {:?}", p.rest.ride);
             }
         }
-        self.scratch.clear();
-        for p in self.pieces.iter().filter(|p| p.over == over) {
-            let mut placed = p.placed.clone();
-            if p.ride.is_some() && !p.part.zip(scenery).is_some_and(|(part, s)| part.place(s, &mut placed)) {
-                continue;
-            }
-            self.scratch.push(placed);
+        for p in self.pieces.iter_mut().filter(|p| p.over == over) {
+            p.update(scenery);
         }
         look.time = time;
-        look.draw_placed(fr, &self.scratch, false)
+        let visible = self.pieces.iter().filter(|p| p.over == over && p.shown).map(|p| &p.placed);
+        look.draw_placed(fr, visible, false)
     }
 }
 
@@ -355,8 +376,19 @@ mod tests {
             for shape in &layout.shapes {
                 let Some(name) = &shape.ride else { continue };
                 let part = Part::find(&s, name).unwrap_or_else(|| panic!("{key}: {name}"));
-                let mut p =
-                    Placed { shape: 0, center: shape.center, u: shape.u, v: shape.v, params: shape.params.clone() };
+                let mut piece = Piece {
+                    rest: shape,
+                    placed: Placed {
+                        shape: 0,
+                        center: shape.center,
+                        u: shape.u,
+                        v: shape.v,
+                        params: shape.params.clone(),
+                    },
+                    over: false,
+                    part: Some(part),
+                    shown: true,
+                };
                 let (instance, placed, mut world) = match part {
                     Part::Instance(i) => (true, i, s.instance_rest_world(i)),
                     Part::Skeletal(k) | Part::Bone(k, _) | Part::Span(k, _, _) => (false, k, s.skeletal_rest_world(k)),
@@ -369,14 +401,19 @@ mod tests {
                     s.skeletal_placed[placed] = Some(world);
                     s.skeletal_shown[placed] = true;
                 }
-                assert!(part.place(&s, &mut p));
-                assert!((p.center[2] - shape.center[2] + 170.).abs() < 0.1, "{key}: {name} {:?}", p.center);
+                // Reusing a placement must not accumulate the support's displacement.
+                for _ in 0..2 {
+                    piece.update(Some(&s));
+                    assert!(piece.shown);
+                    assert!((piece.placed.center[2] - shape.center[2] + 170.).abs() < 0.1, "{key}: {name}");
+                }
                 if instance {
                     s.shown[placed] = false;
                 } else {
                     s.skeletal_shown[placed] = false;
                 }
-                assert!(!part.place(&s, &mut p), "{key}: {name}");
+                piece.update(Some(&s));
+                assert!(!piece.shown, "{key}: {name}");
             }
         }
     }

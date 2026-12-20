@@ -78,7 +78,7 @@ void Swag(float ztop, float s, float w, float span, float sagBase, float seed, f
 // the garland the string is wound into (x 1, y its thickness, z its bow size, w its sag; x 0 for a string alone): the
 // string then follows the garland's swags, its sockets come out of the garland's underside, its wire is hidden in it,
 // and its bulbs hang in the open middle of each swag, clear of the bows at the anchors.
-float4 LightsBase(ShapeIn i, out float3 spill, out float kind) {
+float4 LightsBase(ShapeIn i, float reach, out float3 spill, out float kind) {
     spill = 0;
     kind = 0;
     float span = Params[0].x, sagBase = Params[0].y, R = Params[0].z, seed = Params[0].w;
@@ -93,6 +93,11 @@ float4 LightsBase(ShapeIn i, out float3 spill, out float kind) {
     float drop = tied ? 4 + gth : 3;
     float k, a0, a1, zw, slope, n, sg;
     Swag(ztop, s, w, span, tied ? Params[4].w : sagBase, seed, drop, k, a0, a1, zw, slope, n, sg);
+    // Reject empty rows before evaluating three lamps. The sockets, halo and spill have
+    // different reaches. All bulb anchors lie between the top and the sag of this swag.
+    float hang = tied ? gth * 0.45 : 0;
+    float below = ztop - drop - hang - z;
+    [branch] if (below < -reach * R || below > sg + reach * R) return 0;
     float L = a1 - a0;
     float t = (s - a0) / L;
     float d = abs(z - zw) / sqrt(1 + slope * slope);
@@ -101,7 +106,6 @@ float4 LightsBase(ShapeIn i, out float3 spill, out float kind) {
     float Lin = L - 2 * clr;
     float nb = max(1, round(Lin / (R * spacing)));
     float bi = floor((s - a0 - clr) / Lin * nb);
-    float hang = tied ? gth * 0.45 : 0;
     float4 col = 0, glass = 0;
     float halo = 0;
     float3 haloCol = 0;
@@ -314,7 +318,7 @@ float Near(ShapeIn i, float reach) {
 float4 Lights(ShapeIn i) {
     float3 spill;
     float kind;
-    float4 c = LightsBase(i, spill, kind);
+    float4 c = LightsBase(i, 1, spill, kind);
     if (kind != 1) return 0;
     float ppc = PxPerCm(i);
     float3 L = SceneLight(i.pos.xy, max(Params[0].z * ppc * 1.5, 3)) * LitGain();
@@ -325,7 +329,7 @@ float4 Lights(ShapeIn i) {
 float4 LightsGlow(ShapeIn i) {
     float3 spill;
     float kind;
-    float4 c = LightsBase(i, spill, kind);
+    float4 c = LightsBase(i, 7, spill, kind);
     if (kind == 2) return c;
     if (kind == 1) return 0;
     return float4(c.rgb, c.a * 0.3);
@@ -335,7 +339,7 @@ float4 LightsGlow(ShapeIn i) {
 float4 LightsSpill(ShapeIn i) {
     float3 spill;
     float kind;
-    LightsBase(i, spill, kind);
+    LightsBase(i, 11, spill, kind);
     float3 base = BaseColorTex.Load(int3(i.pos.xy, 0)).rgb;
     float sp = Params[3].y > 0 ? Params[3].y : 1.2;
     return float4(spill * base * sp * 0.9 * Near(i, Params[0].z * 4), 1);
@@ -472,12 +476,12 @@ float4 HolidayTrim(ShapeIn i) {
             return float4(0.018, 0.058, 0.043, 0.88);
         return float4(lamp * 2, 0.16 * exp(-r * 5.8) * tw);
     }
-    float3 lit = clamp(SceneLight(i.pos.xy, 8), 0.38, 1.32);
     if (style == 2) {
         if (Bow(p - float2(0, 0.2), 0.83, velvet, float2(0.49, -0.95), bow))
-            return float4(bow.rgb * lit, bow.a);
+            return float4(bow.rgb * clamp(SceneLight(i.pos.xy, 8), 0.38, 1.32), bow.a);
         return 0;
     }
+    float3 lit = clamp(SceneLight(i.pos.xy, 8), 0.38, 1.32);
     if (style == 1) {
         float d = p.y + 0.98 - 0.36 * abs(p.x);
         if (d < 0) return 0;
@@ -508,11 +512,21 @@ float4 HolidayTrim(ShapeIn i) {
     return float4(pine * lit + BulbColor(round(a)) * 0.7 * exp(-r * 14), 1);
 }
 
+// Coverage of a stripe over a pixel. Integrate both edges together so a distant stripe
+// narrower than a pixel fades instead of snapping from full brightness to nothing.
+float Stripe(float distance, float halfWidth, float pixel) {
+    return saturate((halfWidth - distance) / pixel + 0.5) - saturate((-halfWidth - distance) / pixel + 0.5);
+}
+
 // The box's surface in its own axes. Row 0 is its foot and yaw, row 1 its half extents, height and paper.
 float4 RecolorBox(ShapeIn i) {
     float3 p = SceneWorld(i.pos.xy, i.pos.xy * Screen.zw) - Params[0].xyz;
     float2 xy = Rot(p.xy, -radians(Params[0].w));
     float3 dim = Params[1].xyz;
+    // Take derivatives before rejecting the background. At depth discontinuities the other
+    // pixel can be on another prop or the sky, so bound the footprint by the box projection.
+    float unit = rcp(max(PxPerCm(i) * dim.z, 1));
+    float3 pixel = clamp(fwidth(float3(xy, p.z) / dim.z), unit * 0.85, unit * 3);
     if (any(abs(xy) > dim.yx) || p.z < -2 || p.z > dim.z) return 0;
     float2 uv = xy / dim.yx;
     float h = p.z / dim.z;
@@ -524,14 +538,28 @@ float4 RecolorBox(ShapeIn i) {
     float3 gold = float3(1, 0.58, 0.12);
     float3 silk = k == 2 ? float3(0.7, 0.018, 0.035) : gold;
     float2 cell = abs(frac(st * 3.5 + 0.5) - 0.5);
-    float motif = k == 1 ? step(min(cell.x, cell.y), 0.065)
-                         : step(cell.x + cell.y, 0.21);
+    float across = abs(uv.x) > abs(uv.y) ? pixel.y : pixel.x;
+    float2 footprint = float2(across, pixel.z) * 3.5;
+    float motif;
+    if (k == 1) {
+        float x = Stripe(cell.x, 0.065, footprint.x);
+        float y = Stripe(cell.y, 0.065, footprint.y);
+        motif = x + y - x * y;
+    } else {
+        motif = saturate((0.21 - cell.x - cell.y) / (footprint.x + footprint.y) + 0.5);
+    }
+    // Fade to the average ink coverage when a repeat is only a few pixels wide.
+    motif = lerp(motif, k == 1 ? 0.2431 : 0.0882, smoothstep(0.18, 0.5, max(footprint.x, footprint.y)));
     paper = lerp(paper, gold, motif * 0.14);
-    float d = min(abs(xy.x), abs(xy.y)) / dim.z;
-    if (h < 0.84) d = min(d, abs(h - 0.56));
-    float3 col = d < 0.068 ? silk * (0.72 + 0.55 * smoothstep(0.01, 0.08, d)) : paper;
-    if (abs(h - 0.77) < 0.022) col *= 0.44;
-    if (abs(h - 0.81) < 0.016) col = silk;
+    float2 side = abs(xy) / dim.z;
+    float d = min(side.x, side.y);
+    float band = Stripe(d, 0.068, side.x < side.y ? pixel.x : pixel.y);
+    float belt = abs(h - 0.56);
+    band = max(band, Stripe(belt, 0.068, pixel.z));
+    d = min(d, belt);
+    float3 col = lerp(paper, silk * (0.72 + 0.55 * smoothstep(0.01, 0.08, d)), band);
+    col *= 1 - 0.56 * Stripe(abs(h - 0.77), 0.022, pixel.z);
+    col = lerp(col, silk, Stripe(abs(h - 0.81), 0.016, pixel.z));
     float3 base = BaseColorTex.Load(int3(i.pos.xy, 0)).rgb;
     float3 sc = SceneColorTex.Load(int3(i.pos.xy, 0)).rgb;
     float3 weights = float3(0.3, 0.59, 0.11);

@@ -293,6 +293,9 @@ pub struct Look {
     /// Which of the file's shapes read SceneColor's copy (SceneColorTex), by shape; empty: every one does. A draw
     /// whose shapes read none takes no copy.
     pub(crate) reads_copy: Vec<bool>,
+    /// For local reads only: extra pixels sampled beyond each shape, given its projected diagonal.
+    /// Without this bound, a shader may read anywhere on the screen.
+    pub(crate) copy_padding: Option<fn(&Placed, f64) -> f64>,
     scene_stencil: Option<(usize, ID3D11ShaderResourceView)>,
     /// The scene depth's read-only depth-stencil view (under_fighters), by its resource.
     depth_view: Option<(usize, ID3D11DepthStencilView)>,
@@ -416,6 +419,7 @@ impl Look {
             clamp: sampler(D3D11_TEXTURE_ADDRESS_CLAMP),
             under_fighters: false,
             reads_copy: Vec::new(),
+            copy_padding: None,
             depth_view: None,
             scene_stencil: None,
             file,
@@ -446,28 +450,42 @@ impl Look {
             v: s.v,
             params: s.params.clone(),
         }));
-        let done = self.draw_parts(fr, &placed, true, false);
+        let done = self.draw_parts(fr, placed.iter(), true, false);
         self.placed = placed;
         done
     }
 
     /// The screen passes (when `screens`), then the shapes `placed`, into SceneColor: the shapes a caller places each
     /// frame over a look compiled once.
-    pub(crate) fn draw_placed(&mut self, fr: &Frame, placed: &[Placed], screens: bool) -> Result<()> {
-        self.draw_parts(fr, placed, screens, true)
+    pub(crate) fn draw_placed<'a>(
+        &mut self,
+        fr: &Frame,
+        placed: impl IntoIterator<Item = &'a Placed, IntoIter: Clone>,
+        screens: bool,
+    ) -> Result<()> {
+        self.draw_parts(fr, placed.into_iter(), screens, true)
     }
 
     /// The shapes `placed`, then (when `screens`) the screen passes, into SceneColor: a look whose screen pass draws
     /// over its shapes.
     pub(crate) fn draw_shapes_then_screens(&mut self, fr: &Frame, placed: &[Placed], screens: bool) -> Result<()> {
-        self.draw_parts(fr, placed, screens, false)
+        self.draw_parts(fr, placed.iter(), screens, false)
     }
 
     /// The shapes `placed` and, when `screens`, the screen passes: after the shapes, or before them when
     /// `screens_first`. A shape wholly off the picture is not drawn.
-    fn draw_parts(&mut self, fr: &Frame, placed: &[Placed], screens: bool, screens_first: bool) -> Result<()> {
+    fn draw_parts<'a>(
+        &mut self,
+        fr: &Frame,
+        placed: impl Iterator<Item = &'a Placed> + Clone,
+        screens: bool,
+        screens_first: bool,
+    ) -> Result<()> {
         let screen_count = if screens { self.screens.len() } else { 0 };
-        if placed.is_empty() && screen_count == 0 {
+        let cam = fr.input.camera;
+        let m = crate::lighting::translated_world_to_clip(cam);
+        let mut placed = placed.peekable();
+        if screen_count == 0 && placed.peek().is_none() {
             return Ok(());
         }
         let gpu = fr.gpu;
@@ -486,9 +504,7 @@ impl Look {
             )?);
         }
         let copy = self.copy.as_ref().expect("made above");
-        let cam = fr.input.camera;
         let mut rows = [[0f32; 4]; ROWS];
-        let m = crate::lighting::translated_world_to_clip(cam);
         for (i, row) in m.iter().enumerate() {
             rows[i] = row.map(|v| v as f32);
         }
@@ -534,13 +550,34 @@ impl Look {
         gpu.set_geometry_shader(None);
         // (the shapes' copy; a screen pass takes its own: none here when the screens draw first or no shape reads it)
         let reads = |s: &Placed| self.reads_copy.get(s.shape).copied().unwrap_or(true);
-        let copy_now = placed.iter().any(reads) && !(screens_first && screen_count > 0);
+        let mut readers = placed.clone().filter(|s| reads(s));
+        let full = D3D11_BOX { left: 0, top: 0, right: w as u32, bottom: h as u32, front: 0, back: 1 };
+        let region = if screens_first && screen_count > 0 {
+            None
+        } else if let Some(padding) = self.copy_padding {
+            copy_region(&m, cam.origin, full, readers, padding)
+        } else {
+            readers.next().is_some().then_some(full)
+        };
         // SAFETY: SceneColor's copy (made with SceneColor's size and format) is taken before any draw reads it; the
         // targets, views, shaders and buffers are this device's, and the views are unbound after.
         unsafe {
             let ctx = &gpu.ctx;
-            if copy_now {
-                ctx.CopyResource(&copy.res, &t.scene_color.res);
+            if let Some(bounds) = region {
+                if bounds.right == full.right && bounds.bottom == full.bottom && bounds.left == 0 && bounds.top == 0 {
+                    ctx.CopyResource(&copy.res, &t.scene_color.res);
+                } else {
+                    ctx.CopySubresourceRegion(
+                        &copy.res,
+                        0,
+                        bounds.left,
+                        bounds.top,
+                        0,
+                        &t.scene_color.res,
+                        0,
+                        Some(&bounds),
+                    );
+                }
             }
             ctx.OMSetRenderTargets(Some(std::slice::from_ref(&t.scene_color.rtv)), dsv.as_ref());
             ctx.IASetInputLayout(None);
@@ -569,9 +606,22 @@ impl Look {
         if screens_first {
             draw_screens(&rows);
         }
+        // Every quad uses the same vertex shader and dynamic constant buffer, even as the
+        // buffer contents change with WRITE_DISCARD. Bind them once after any screen passes.
+        if placed.peek().is_some() {
+            // SAFETY: the shaders and buffer belong to this context's device.
+            unsafe {
+                let ctx = &gpu.ctx;
+                ctx.VSSetShader(&self.shape_vs, None);
+                let buffer = [Some(self.constants.buf.clone())];
+                ctx.VSSetConstantBuffers(0, Some(&buffer));
+                ctx.PSSetConstantBuffers(0, Some(&buffer));
+            }
+        }
+        let mut previous = None;
         for s in placed {
             let Some(draw) = self.shapes.get(s.shape) else { continue };
-            if off_picture(&m, s, cam.origin) {
+            if corners(&m, s, cam.origin).is_none() {
                 continue;
             }
             let at = [0, 1, 2].map(|i| (s.center[i] - cam.origin[i]) as f32);
@@ -583,15 +633,15 @@ impl Look {
                 rows[10 + k] = *r;
             }
             gpu.write_rows(&self.constants, &rows.map(|r| r.map(f32::to_bits)));
-            gpu.set_states(draw.blend, self.raster, shape_depth, 0);
+            if previous != Some(s.shape) {
+                gpu.set_states(draw.blend, self.raster, shape_depth, 0);
+                // SAFETY: the shape shader belongs to this device.
+                unsafe { gpu.ctx.PSSetShader(&draw.ps, None) };
+                previous = Some(s.shape);
+            }
             // SAFETY: as above.
             unsafe {
-                let ctx = &gpu.ctx;
-                ctx.VSSetShader(&self.shape_vs, None);
-                ctx.PSSetShader(&draw.ps, None);
-                ctx.VSSetConstantBuffers(0, Some(&[Some(self.constants.buf.clone())]));
-                ctx.PSSetConstantBuffers(0, Some(&[Some(self.constants.buf.clone())]));
-                ctx.Draw(4, 0);
+                gpu.ctx.Draw(4, 0);
             }
         }
         if !screens_first {
@@ -618,18 +668,58 @@ pub(crate) struct Placed {
     pub params: Vec<[f32; 4]>,
 }
 
-/// Whether the shape `s` lies wholly off the picture of the translated-world-to-clip `m` (camera at `origin`): every
-/// corner past one side of the frustum. A shape with a corner behind the camera is kept.
-fn off_picture(m: &[[f64; 4]; 4], s: &Placed, origin: [f64; 3]) -> bool {
+/// Clip-space corners unless the entire quad lies beyond one side of the picture.
+fn corners(m: &[[f64; 4]; 4], s: &Placed, origin: [f64; 3]) -> Option<[[f64; 4]; 4]> {
     let corners = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(a, b)| {
         let p: [f64; 3] = [0, 1, 2].map(|i| s.center[i] - origin[i] + s.u[i] * a + s.v[i] * b);
         [0, 1, 2, 3].map(|j| p[0] * m[0][j] + p[1] * m[1][j] + p[2] * m[2][j] + m[3][j])
     });
-    if corners.iter().any(|c| c[3] <= 0.0) {
-        return false;
+    if corners.iter().all(|c| c[3] > 0.0) {
+        let all = |f: &dyn Fn(&[f64; 4]) -> bool| corners.iter().all(f);
+        if all(&|c| c[0] < -c[3]) || all(&|c| c[0] > c[3]) || all(&|c| c[1] < -c[3]) || all(&|c| c[1] > c[3]) {
+            return None;
+        }
     }
-    let all = |f: &dyn Fn(&[f64; 4]) -> bool| corners.iter().all(f);
-    all(&|c| c[0] < -c[3]) || all(&|c| c[0] > c[3]) || all(&|c| c[1] < -c[3]) || all(&|c| c[1] > c[3])
+    Some(corners)
+}
+
+/// One copy covering all visible local reads. Round outwards and allow an extra pixel for
+/// rasterisation. A quad crossing the eye plane has no finite projected bound.
+fn copy_region<'a>(
+    m: &[[f64; 4]; 4],
+    origin: [f64; 3],
+    full: D3D11_BOX,
+    readers: impl Iterator<Item = &'a Placed>,
+    padding: fn(&Placed, f64) -> f64,
+) -> Option<D3D11_BOX> {
+    let (w, h) = (f64::from(full.right), f64::from(full.bottom));
+    let (mut left, mut top, mut right, mut bottom) = (w, h, 0.0_f64, 0.0_f64);
+    for s in readers {
+        let Some(quad) = corners(m, s, origin) else { continue };
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for [x, y, _, z] in quad {
+            if z <= 0.0 {
+                return Some(full);
+            }
+            let (x, y) = ((1.0 + x / z) * 0.5 * w, (1.0 - y / z) * 0.5 * h);
+            x0 = x0.min(x);
+            x1 = x1.max(x);
+            y0 = y0.min(y);
+            y1 = y1.max(y);
+        }
+        let pad = 1.0 + padding(s, (x1 - x0).hypot(y1 - y0));
+        left = left.min(x0 - pad);
+        right = right.max(x1 + pad);
+        top = top.min(y0 - pad);
+        bottom = bottom.max(y1 + pad);
+    }
+    (right > left && bottom > top).then_some(D3D11_BOX {
+        left: left.max(0.0) as u32,
+        top: top.max(0.0) as u32,
+        right: right.ceil().min(w) as u32,
+        bottom: bottom.ceil().min(h) as u32,
+        ..full
+    })
 }
 
 /// The Look buffer's rows (prelude.hlsl): WorldToClip 4, CameraOrigin, Screen, TimeDepth, Center, AxisU, AxisV,
@@ -639,6 +729,26 @@ const ROWS: usize = 22;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_copy_covers_visible_readers_and_their_sample_rings() {
+        let mut m = [[0.; 4]; 4];
+        for (i, row) in m.iter_mut().enumerate() {
+            row[i] = 1.;
+        }
+        let full = D3D11_BOX { left: 0, top: 0, right: 128, bottom: 64, front: 0, back: 1 };
+        let quad =
+            |x| Placed { shape: 0, center: [x, 0., 0.], u: [0.125, 0., 0.], v: [0., 0.25, 0.], params: Vec::new() };
+        let shapes = [quad(-0.5), quad(2.), quad(0.5)];
+        let area = copy_region(&m, [0.; 3], full, shapes.iter(), |_, _| 3.).unwrap();
+        assert_eq!((area.left, area.top, area.right, area.bottom), (20, 20, 108, 44));
+        assert!(copy_region(&m, [0.; 3], full, shapes[1..2].iter(), |_, _| 3.).is_none());
+        let edge = copy_region(&m, [0.; 3], full, [quad(1.)].iter(), |_, _| 3.).unwrap();
+        assert_eq!((edge.left, edge.right), (116, 128));
+        m[0][3] = 2.;
+        let crossing = copy_region(&m, [0.; 3], full, shapes[..1].iter(), |_, _| 0.).unwrap();
+        assert_eq!((crossing.left, crossing.top, crossing.right, crossing.bottom), (0, 0, 128, 64));
+    }
 
     #[test]
     fn a_look_file_reads_with_its_defaults() {
