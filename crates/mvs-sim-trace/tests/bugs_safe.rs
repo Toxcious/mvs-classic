@@ -987,7 +987,7 @@ fn the_target_goes_with_a_throne_room_side() {
 #[test]
 fn the_target_goes_with_a_rising_platform() {
     let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else { return };
-    let layout = mvs_stage::shipped().into_iter().find(|l| l.key == "rising").expect("Rising Arena");
+    let layout = mvs_stage::Layout::read(include_str!("../../mvs-stage/fixtures/rising.json")).expect("rising");
     let setup = MatchSetup { players: vec![player("bugs", false), player("shaggy", false)], ..MatchSetup::default() };
     let mut data = mvs_data::GameData::load(&store, &["bugs", "shaggy"], &layout.base).expect("the data");
     // (a piece's size does not matter here, only its move)

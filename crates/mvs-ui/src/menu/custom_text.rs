@@ -44,7 +44,6 @@ pub fn keyboard(n: usize) -> String {
 /// A shipped layout's map name by its key; the key itself for one with no name here.
 pub fn custom_map_name(key: &str) -> &str {
     match key {
-        "rising" => "Rising Arena",
         "moonbridge" => "Moonbridge",
         _ => key,
     }

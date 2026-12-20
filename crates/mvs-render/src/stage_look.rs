@@ -143,7 +143,7 @@ mod tests {
 
     #[test]
     fn a_layouts_shapes_take_their_entrys_shader_and_their_own_rows() {
-        let mut l = mvs_stage::shipped().into_iter().find(|l| l.key == "rising").expect("Rising Arena's layout");
+        let mut l = mvs_stage::Layout::read(include_str!("../../mvs-stage/fixtures/rising.json")).expect("rising");
         assert!(!OwnLook::of(&l).draws());
         l.looks.push(mvs_stage::LookShape {
             entry: "Star".to_owned(),

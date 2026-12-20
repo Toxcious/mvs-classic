@@ -197,12 +197,13 @@ fn the_prefix_is_the_sims() {
     assert_eq!(CUSTOM_PREFIX, mvs_sim::stages::statics::CUSTOM_PREFIX);
 }
 
-/// The layout that ships reads and passes the checks.
+/// The platform tests' layout stays out of the game.
 #[test]
-fn the_shipped_layout_checks() {
-    let l = Layout::read(include_str!("../layouts/rising.json")).expect("rising");
+fn rising_is_a_fixture_only() {
+    let l = Layout::read(include_str!("../fixtures/rising.json")).expect("rising");
     check(&l).expect("rising");
     assert_eq!(l.key, "rising");
+    assert!(layout_of_map("map_custom_rising").is_none());
 }
 
 /// A new map over a base takes its blast box, starts, waypoints and item area, parks the floor and composes.
@@ -268,7 +269,7 @@ fn the_shipped_layouts_read_and_pass() {
         assert_eq!(all.iter().filter(|x| x.key == l.key).count(), 1, "{}: two layouts", l.key);
     }
     assert!(layout_of_map("map_m011").is_none());
-    assert!(!fingerprint().is_empty());
+    assert_eq!(fingerprint().is_empty(), all.is_empty());
 }
 
 /// Coral Cove's boxes are all given by hand (it composes with no mesh bounds, as the sim's tests compose it), its sea

@@ -186,12 +186,12 @@ fn store() -> Option<mvs_store::Store> {
     }
 }
 
-/// The developer's store: the shipped layout over its base applies, and its pieces' mesh bounds read. Prints which
+/// The developer's store: the rising layout over its base applies, and its pieces' mesh bounds read. Prints which
 /// static mesh materials of every scenery lack the movable base pass (a piece made movable with one does not draw).
 #[test]
-fn shipped_layout_over_the_store() {
+fn rising_layout_over_the_store() {
     let Some(store) = store() else { return };
-    let l = Layout::read(include_str!("../../../../mvs-stage/layouts/rising.json")).expect("rising");
+    let l = Layout::read(include_str!("../../../../mvs-stage/fixtures/rising.json")).expect("rising");
     let mut s = read_scenery(&store, &l.base).expect("the base's scenery");
     apply_from_store(&mut s, &l, &store).expect("applied");
     assert_eq!(s.instances.iter().filter(|i| i.platform.is_some()).count(), l.platforms.len());
@@ -245,7 +245,7 @@ fn shipped_layout_over_the_store() {
     );
 }
 
-/// The developer's store: a Shaggy 1v1 on six_slabs.json (the shipped map's first form). Both fighters land on the
+/// The developer's store: a Shaggy 1v1 on six_slabs.json (Rising Arena's first form). Both fighters land on the
 /// ground slab and stand there; the lift's box rises 600 over its first move (after BasePlatformBP's 2 s delay) and
 /// comes back; no stage warning.
 #[test]

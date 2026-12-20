@@ -328,7 +328,8 @@ fn a_rotation_toggles_selects_all_and_backs_out() {
             .iter()
             .filter(|p| p.stages().any(|s| s.starts_with("trainingroom") || s.starts_with("classic3platform")))
             .count();
-        (own("Rising Arena") && own("Moonbridge"), labs)
+        assert!(!b.places.iter().flat_map(|p| &p.variants).any(|v| v.map.name == "map_custom_rising"));
+        (own("Moonbridge"), labs)
     });
     assert!(custom, "each custom map a card of its own");
     assert_eq!(labs, 1, "one Lab card");
