@@ -91,6 +91,8 @@ pub struct Job {
     first_score: Real,
     /// The rollout's bot pressed an attack in the air with its target out of reach.
     far: bool,
+    /// A test's seam (`Expert::fail_decisions`): the job panics at its next advance.
+    pub boom: bool,
 }
 
 impl std::fmt::Debug for Job {
@@ -130,6 +132,7 @@ impl Job {
             guesses: 1,
             first_score: 0.0,
             far: false,
+            boom: false,
         }
     }
 
@@ -216,6 +219,7 @@ impl Job {
     /// One think's share: at most [`STEPS_PER_THINK`] simulated ticks. The steps that cost no tick (the base kept, a
     /// candidate scored) are taken past the share, so a whole budget ends within `REACTION` thinks.
     pub fn advance(&mut self) {
+        assert!(!self.boom, "a test's look-ahead failure");
         let mut steps = 0;
         loop {
             match self.phase {

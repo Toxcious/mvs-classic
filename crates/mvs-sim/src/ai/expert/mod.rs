@@ -126,6 +126,14 @@ pub struct Expert {
     /// `job` is the decision under way as it was sent (a clone's): it is run to its end at the due think, the same
     /// steps from the same start as on the worker.
     behind: bool,
+    /// The decision under way panicked (inline, or on its worker: its job is lost): it ends at its due think with no
+    /// plan queued, and the bot goes on with its tree's input.
+    failed: bool,
+    /// A look-ahead panicked this match: no decision is started again, and the bot plays on with its tree's input
+    /// (a look-ahead that fails once would fail again, each time with a report).
+    broken: bool,
+    /// A test's: every job started panics at its first advance (`fail_decisions`).
+    boom: bool,
     workers: Option<Arc<Workers>>,
     lead: Lead,
     /// Every this many decisions (0: never) a teacher's sample is taken (`teach`), and the decisions so far.
@@ -148,9 +156,16 @@ impl Clone for Expert {
     fn clone(&self) -> Expert {
         // (a job on a worker comes home in the clone, finished or given up; a keepable one's copy as sent, run in
         // the clone at its due think)
+        let mut failed = self.failed;
         let (job, behind) = match (&self.away, &self.sent) {
             (Some(_), Some(sent)) => (Some(sent.clone()), true),
-            (Some(away), None) => (Some(away.copy()), false),
+            (Some(away), None) => match away.copy() {
+                worker::Outcome::Back(job) => (Some(job), false),
+                worker::Outcome::Panicked => {
+                    failed = true;
+                    (None, false)
+                }
+            },
             (None, _) => (self.job.clone(), self.behind),
         };
         Expert {
@@ -169,6 +184,9 @@ impl Clone for Expert {
             keepable: self.keepable,
             sent: None,
             behind,
+            failed,
+            broken: self.broken,
+            boom: self.boom,
             workers: self.workers.clone(),
             lead: self.lead.clone(),
             teach_every: self.teach_every,
@@ -335,6 +353,9 @@ impl Expert {
             keepable: false,
             sent: None,
             behind: false,
+            failed: false,
+            broken: false,
+            boom: false,
             workers: None,
             lead: Lead::Net(net::built_in()),
             teach_every: 0,
@@ -359,6 +380,13 @@ impl Expert {
     /// keep); the bot gives the same inputs either way, and so does its clone.
     pub fn set_keepable(&mut self, on: bool) {
         self.keepable = on;
+    }
+
+    /// A test's seam, never reached in a match: from the next decision on, its look-ahead panics at its first advance
+    /// (on a worker or inline), as a bug in it would.
+    #[doc(hidden)]
+    pub fn fail_decisions(&mut self, on: bool) {
+        self.boom = on;
     }
 
     /// Who picks the candidates from the next decision on.
@@ -436,16 +464,21 @@ impl Expert {
         }
         // a new decision when none is under way and nothing is queued past the delay
         let last_end = self.queue.last().map_or(0, Queued::end);
-        if can && !self.running && last_end <= t + REACTION {
+        if can && !self.running && !self.broken && last_end <= t + REACTION {
             if let Some(away) = self.away.take() {
-                self.job = Some(away.take());
+                self.job = match away.take() {
+                    worker::Outcome::Back(job) => Some(job),
+                    worker::Outcome::Panicked => None,
+                };
                 self.sent = None;
             }
             self.behind = false;
+            self.failed = false;
             let job = self.job.get_or_insert_with(|| Box::new(Job::new()));
             let teach = self.teach_every != 0 && self.decisions.is_multiple_of(self.teach_every);
             self.decisions = self.decisions.wrapping_add(1);
             job.start(t, slot, warm, &self.inputs, bot, &self.stand_ins, &self.queue, &self.rng, &self.lead, teach);
+            job.boom = self.boom;
             self.running = true;
             self.started = t;
             // (a teacher's decision stays inline: its sample is taken at the think its base is reached)
@@ -463,49 +496,80 @@ impl Expert {
 
     /// The decision under way at the think of tick `t`: its share advanced inline (none on a worker, none for a job
     /// behind); taken at the think of `started + REACTION - 1`, the last before its plan starts, which waits for a
-    /// worker not done by then, or runs a job behind to its end as the worker does.
+    /// worker not done by then, or runs a job behind to its end as the worker does. A look-ahead that panics (on a
+    /// worker or here) is remembered and ends at that same think with no plan queued: the game goes on, the bot with
+    /// its tree's input.
     fn advance(&mut self, t: i32) {
         let due = t == self.started + REACTION - 1;
-        match self.away.take() {
-            Some(away) if due => {
-                self.job = Some(away.take());
-                self.sent = None;
-            }
-            Some(away) => {
-                self.away = Some(away);
-                return;
-            }
-            None if self.behind => {
-                if !due {
+        if !self.failed {
+            match self.away.take() {
+                Some(away) if due => match away.take() {
+                    worker::Outcome::Back(job) => {
+                        self.job = Some(job);
+                        self.sent = None;
+                    }
+                    worker::Outcome::Panicked => {
+                        self.failed = true;
+                        self.sent = None;
+                    }
+                },
+                Some(away) => {
+                    self.away = Some(away);
                     return;
                 }
-                // (`worker::Ticket::send`'s loop: a job is a function of its start)
-                let job = self.job.as_mut().expect("a decision under way");
-                while !job.done() {
-                    job.advance();
+                None if self.behind => {
+                    if !due {
+                        return;
+                    }
+                    // (`worker::Ticket::send`'s loop: a job is a function of its start)
+                    let job = self.job.as_mut().expect("a decision under way");
+                    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        while !job.done() {
+                            job.advance();
+                        }
+                    }));
+                    self.failed = run.is_err();
+                    self.behind = false;
                 }
-                self.behind = false;
-            }
-            None => {
-                let job = self.job.as_mut().expect("a decision under way");
-                job.advance();
-                if let Some(taught) = job.taught.take() {
-                    self.samples.push(teacher(*taught));
+                None => {
+                    let job = self.job.as_mut().expect("a decision under way");
+                    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        job.advance();
+                        job.taught.take().map(|taught| teacher(*taught))
+                    }));
+                    match run {
+                        Ok(Some(sample)) => self.samples.push(sample),
+                        Ok(None) => {}
+                        Err(_) => self.failed = true,
+                    }
                 }
             }
         }
-        if due {
-            let job = self.job.as_ref().expect("a decision under way");
-            assert!(job.done(), "a decision ends by the think of t + REACTION - 1");
-            self.rng = Rng::new(job.rng.s);
-            self.queue.push(Queued { start: job.t + REACTION, plan: job.plan() });
+        if !due {
+            return;
+        }
+        if self.failed {
+            eprintln!("mvs: the Expert's look-ahead failed; the bot plays on without it for the rest of the match");
+            // (the job is dropped, its rng not taken: the next decision starts from a new one)
+            self.job = None;
+            self.failed = false;
+            self.broken = true;
             self.running = false;
+            return;
         }
+        let job = self.job.as_ref().expect("a decision under way");
+        assert!(job.done(), "a decision ends by the think of t + REACTION - 1");
+        self.rng = Rng::new(job.rng.s);
+        self.queue.push(Queued { start: job.t + REACTION, plan: job.plan() });
+        self.running = false;
     }
 
     /// The decision under way given up (one on a worker is told to stop, and comes back at the next start).
     fn give_up(&mut self) {
         self.running = false;
+        if std::mem::take(&mut self.failed) {
+            self.job = None;
+        }
         if let Some(away) = &self.away {
             away.drop_job();
         }

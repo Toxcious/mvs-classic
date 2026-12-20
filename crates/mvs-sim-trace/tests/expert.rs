@@ -169,6 +169,46 @@ fn the_workers_give_the_inline_match() {
     }
 }
 
+/// A look-ahead that panics keeps the game running: the decision ends at its due think with no plan, the bot goes on
+/// with its tree's input (a Hard bot's of the same seed), and the match is the same inline, on one worker, on two, and
+/// in a clone taken with a decision on its worker (which meets the worker's panic) or after it.
+#[test]
+fn a_look_ahead_that_panics_leaves_the_tree_to_play() {
+    use mvs_sim::ai::expert::Workers;
+    let Some((w0, trees)) = world([4.0, 4.0]) else {
+        eprintln!("note: no dev store; nothing checked");
+        return;
+    };
+    let failing = |workers: Option<&Arc<Workers>>| {
+        let mut b = vec![BtBot::match_bot(5, &trees, 4), BtBot::match_bot(6, &trees, 4)];
+        for bot in &mut b {
+            bot.expert.as_mut().expect("an Expert").fail_decisions(true);
+            bot.set_workers(workers);
+        }
+        b
+    };
+    let one = Arc::new(Workers::new(1));
+    let two = Arc::new(Workers::new(2));
+    let (mut wi, mut w1, mut w2, mut wc, mut wh) = (w0.clone(), w0.clone(), w0.clone(), w0.clone(), w0);
+    let (mut bi, mut b1, mut b2) = (failing(None), failing(Some(&one)), failing(Some(&two)));
+    let mut bh = vec![BtBot::match_bot(5, &trees, 3), BtBot::match_bot(6, &trees, 3)];
+    let mut cloned: Option<Vec<BtBot>> = None;
+    for t in 0..1200 {
+        let a = tick(&mut wi, &mut bi);
+        assert_eq!(a, tick(&mut w1, &mut b1), "tick {t}: one worker's inputs");
+        assert_eq!(a, tick(&mut w2, &mut b2), "tick {t}: two workers' inputs");
+        assert_eq!(a, tick(&mut wh, &mut bh), "tick {t}: the Hard tree's inputs");
+        assert_eq!(hash_of(&wi), hash_of(&w1), "tick {t}: the World on one worker");
+        if let Some(bc) = &mut cloned {
+            assert_eq!(a, tick(&mut wc, bc), "tick {t}: the clone's inputs");
+        } else if b1.iter().any(BtBot::job_away) {
+            wc = w1.clone();
+            cloned = Some(b1.clone());
+        }
+    }
+    assert!(cloned.is_some(), "no clone was taken with a decision away");
+}
+
 /// A keepable Expert bot (`BtBot::set_keepable`) cloned at every tick while its decisions are on a worker, each clone
 /// played on beside the original on a copy of the same World, gives the original's inputs: the clone takes the job as
 /// it was sent, without waiting, and runs it at its due think. Each clone plays the decision's plan and the next few.

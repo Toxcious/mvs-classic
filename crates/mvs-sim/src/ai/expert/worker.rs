@@ -101,6 +101,13 @@ struct Shared {
     moved: Condvar,
 }
 
+/// What a worker made of its job.
+pub(super) enum Outcome {
+    Back(Box<Job>),
+    /// The job panicked on the worker (the panic hook has reported it): it is lost.
+    Panicked,
+}
+
 /// A job sent to a worker.
 pub(super) struct Ticket(Arc<Shared>);
 
@@ -111,8 +118,9 @@ impl Ticket {
         let shared = Arc::new(Shared::default());
         let s = shared.clone();
         workers.spawn(Box::new(move || {
-            let _quiet = crate::ai::log::quiet();
+            // (nothing the task runs is outside the catch: the waiting think always gets `back` or `panic`)
             let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _quiet = crate::ai::log::quiet();
                 while !job.done() && !lock(&s.progress).dropped {
                     job.advance();
                 }
@@ -136,14 +144,21 @@ impl Ticket {
         Ticket(shared)
     }
 
-    /// The job, back: waits for the worker to finish it, or to stop it if given up.
-    pub(super) fn take(&self) -> Box<Job> {
-        self.wait().back.take().expect("back")
+    /// The job, back: waits for the worker to finish it, or to stop it if given up; or that it panicked.
+    pub(super) fn take(&self) -> Outcome {
+        let mut p = self.wait();
+        match p.back.take() {
+            Some(job) => Outcome::Back(job),
+            None => Outcome::Panicked,
+        }
     }
 
-    /// A copy of the job once back (left for [`Ticket::take`]).
-    pub(super) fn copy(&self) -> Box<Job> {
-        self.wait().back.clone().expect("back")
+    /// A copy of the job once back (left for [`Ticket::take`]), or that it panicked.
+    pub(super) fn copy(&self) -> Outcome {
+        match self.wait().back.clone() {
+            Some(job) => Outcome::Back(job),
+            None => Outcome::Panicked,
+        }
     }
 
     /// The decision is given up: the worker stops at its next advance.
@@ -154,10 +169,7 @@ impl Ticket {
     fn wait(&self) -> MutexGuard<'_, Progress> {
         let mut p = lock(&self.0.progress);
         loop {
-            if let Some(e) = &p.panic {
-                panic!("the Expert's look-ahead panicked on its worker: {e}");
-            }
-            if p.back.is_some() {
+            if p.back.is_some() || p.panic.is_some() {
                 return p;
             }
             p = self.0.moved.wait(p).unwrap_or_else(PoisonError::into_inner);
