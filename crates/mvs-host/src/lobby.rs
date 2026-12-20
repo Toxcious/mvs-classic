@@ -104,6 +104,7 @@ fn setup_wire(r: &LobbyRules, spectators: &[String]) -> (MatchSetupWire, Vec<Str
         parry: s.parry,
         teams: s.teams,
         friendly_fire: s.friendly_fire,
+        ko_zoom: s.ko_zoom,
         dodge: s.dodge,
         spectators: spectators
             .iter()

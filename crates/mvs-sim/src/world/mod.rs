@@ -15,6 +15,8 @@ pub mod catch_up;
 pub mod depth3d;
 pub mod flow;
 pub mod items;
+pub(crate) mod ko_zoom;
+pub use ko_zoom::{KoZoom, ZoomState};
 pub mod mutators;
 pub mod own_rules;
 pub mod pawns;
@@ -331,6 +333,7 @@ pub struct World {
     pub stage: Arena2d,
     pub actors: Actors,
     pub flow: MatchState,
+    pub zoom: ZoomState,
     /// `comboReset`: the one pending combo-counter reset every fighter shares.
     pub combo_reset: ComboReset,
     /// `frameHits`: the attacker / victim pairs that connected this frame (`hitKey`).
@@ -446,6 +449,7 @@ impl World {
             data,
             names: Arc::new(names),
             setup: Arc::new(setup.clone()),
+            zoom: ZoomState::default(),
             registry,
             fixed: Arc::new(Fixed { samplers, skels, ..Fixed::default() }),
             fighters,
@@ -492,8 +496,14 @@ impl World {
     /// One tick, in the order of the step.
     pub fn step(&mut self, inputs: &[InputState]) {
         let w = self;
+        if w.zoom.ko_zoom.is_some() && ko_zoom::hold(w, inputs) {
+            return;
+        }
         w.scratch.inputs.clear();
         w.scratch.inputs.extend(inputs.iter().map(canon_input));
+        for (next, held) in w.scratch.inputs.iter_mut().zip(w.zoom.inputs.drain(..)) {
+            ko_zoom::latch(next, held);
+        }
         w.scratch.frame_actor_seq = w.actors.actor_seq;
         w.scratch.spawn_samples.clear();
         crate::fighter::anim::take_struck_poses(w);

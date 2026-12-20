@@ -30,6 +30,9 @@ holiday.SOURCE.HolidayMenu.ps_5_0 36d165f0e25df507
 hole.SOURCE.ShapeVS.vs_5_0 202aa2f146621c30
 hole.SOURCE.ScreenVS.vs_5_0 27dc592b2b63f9af
 hole.SOURCE.Lens.ps_5_0 cbc882d2bfaee72c
+ko_zoom.SOURCE.ShapeVS.vs_5_0 39bd45947e1ca700
+ko_zoom.SOURCE.ScreenVS.vs_5_0 a865b220c220c09f
+ko_zoom.SOURCE.Impact.ps_5_0 5532bdd92f9e40fe
 blackout.SOURCE.ShapeVS.vs_5_0 840d6341b2f6b08d
 blackout.SOURCE.ScreenVS.vs_5_0 bff0a4749741db5c
 blackout.SOURCE.Blackout.ps_5_0 b2e6b5e98f9efe00

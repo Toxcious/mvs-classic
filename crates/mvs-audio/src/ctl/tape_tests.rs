@@ -161,6 +161,7 @@ fn run(calls: &[post::Line], rng: Rng, store: &Arc<mvs_store::Store>, init: &Arc
         next_post: 0,
         lazy,
         music_banks: Vec::new(),
+        zoom_ready: false,
         scope_stats: Vec::new(),
         media,
         offered: crate::Offers::default(),

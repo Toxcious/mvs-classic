@@ -75,6 +75,8 @@ fn the_ko_cam_reaches_every_start_and_the_next_waits_for_every_member() {
     // a member's option is refused (a new lobby's KO cam is on); the leader's taken
     say(&mut core, &b, json!({ "t": "lobby.setOption", "key": "koCam", "value": false }), 0.0);
     say(&mut core, &a, json!({ "t": "lobby.setOption", "key": "playOfMatch", "value": false }), 0.0);
+    say(&mut core, &a, json!({ "t": "lobby.setOption", "key": "koZoom", "value": true }), 0.0);
+    say(&mut core, &b, json!({ "t": "lobby.setOption", "key": "koZoom", "value": false }), 0.0);
     for p in [&a, &b, &s] {
         say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }), 0.0);
     }
@@ -86,6 +88,7 @@ fn the_ko_cam_reaches_every_start_and_the_next_waits_for_every_member() {
         let start = p.of("match.start");
         assert_eq!(start.len(), 1, "a match.start");
         assert_eq!(start[0]["highlights"], want, "{}", start[0]);
+        assert_eq!(start[0]["setup"]["koZoom"], true);
     }
 
     // the match's end: the leader is back in the lobby and ready at once, the member still shows its KO cam
@@ -114,6 +117,7 @@ fn the_ko_cam_reaches_every_start_and_the_next_waits_for_every_member() {
         let start = p.of("match.start");
         assert_eq!(start.len(), 2, "a second match.start");
         assert_eq!(start[1]["highlights"], want, "{}", start[1]);
+        assert_eq!(start[1]["setup"]["koZoom"], true);
     }
 }
 
@@ -139,5 +143,6 @@ fn a_lobby_with_neither_option_sends_no_highlights() {
     say(&mut core, &a, json!({ "t": "pm.perks", "perks": [] }), later);
     let start = a.of("match.start");
     assert_eq!(start.len(), 1, "a match.start");
+    assert!(start[0]["setup"].get("koZoom").is_none());
     assert!(start[0].get("highlights").is_none(), "{}", start[0]);
 }

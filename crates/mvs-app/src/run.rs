@@ -55,6 +55,7 @@ use mvs_ui::menu::training_config::{LAB_EXPERT, LabConfig};
 use unicode_segmentation::UnicodeSegmentation;
 
 mod highlights;
+mod ko_zoom;
 mod own_rules;
 mod replay_frame;
 pub use highlights::*;
@@ -425,6 +426,8 @@ pub struct MatchLoop {
     travelled: bool,
     /// (the port's own) The KO cam or the play of the match under way (`Phase::Highlight`).
     highlight: Option<Box<Highlight>>,
+    zoom_ducked: bool,
+    zoom_contact: Option<ko_zoom::Contact>,
     /// (the port's own, dev) `--ko-cam-shot`: the re-run's tick (from the ring-out's) whose frame is written as
     /// `<out>/ko-cam.png`, the run then left; `--play-shot` the play of the match's (from its last hit's), as
     /// `<out>/play.png`.
@@ -1024,6 +1027,9 @@ impl MatchLoop {
             if may_have(&world, Rule::BlackHole) {
                 renderer.load_hole()?;
             }
+            if world.setup.ko_zoom {
+                renderer.load_ko_zoom()?;
+            }
             if may_have(&world, Rule::Blackout) {
                 renderer.load_blackout()?;
             }
@@ -1131,6 +1137,11 @@ impl MatchLoop {
         play(&mut sh.audio, &mut calls);
         laps.lap("scopes");
         if let Some(a) = &mut sh.audio {
+            if world.setup.ko_zoom
+                && let Err(e) = a.prepare_ko_zoom()
+            {
+                eprintln!("KO Zoom sound unavailable: {e}");
+            }
             laps.notes.extend(a.scope_stats.drain(..).map(|s| s.line()));
             let left = a.take_offers();
             if !left.is_empty() {
@@ -1256,6 +1267,8 @@ impl MatchLoop {
             next_highlight: None,
             travelled: false,
             highlight: None,
+            zoom_ducked: false,
+            zoom_contact: None,
             ko_cam_shot: o.ko_cam_shot,
             play_shot: o.play_shot,
             controls: (playback.is_some() && sh.ui.is_some()).then(|| {
@@ -1512,6 +1525,7 @@ impl MatchLoop {
     /// One 60 Hz tick: [`MatchLoop::step`], then [`MatchLoop::present_tick`].
     fn tick(&mut self, sh: &mut Shell) -> Result<()> {
         let t0 = Instant::now();
+        let held = self.world.holding();
         let Some(recorded) = self.step(sh)? else { return Ok(()) };
         let t1 = Instant::now();
         sh.perf.section("sim:step", ms(t0, t1));
@@ -1523,7 +1537,9 @@ impl MatchLoop {
             ours.frame.inputs = rec;
             out.push(&ours.frame);
         }
-        self.present_tick(sh)?;
+        if !held {
+            self.present_tick(sh)?;
+        }
         sh.perf.section("sim:show", ms(t1, Instant::now()));
         Ok(())
     }
@@ -1685,6 +1701,11 @@ impl MatchLoop {
         self.fx.show_di = sh.settings.ui.world_show_di;
         self.fx.camera = Some(mvs_render::fx::CameraRoot::of(&self.cam.rig));
         self.fx.step(&self.world, &self.fighters, &self.actors)?;
+        match self.world.ko_zoom() {
+            Some(z) if z.age == 0 => self.zoom_contact = ko_zoom::Contact::find(&self.world, z, &self.fx),
+            None => self.zoom_contact = None,
+            _ => {}
+        }
         for a in self.fx.ko_anchors.drain(..) {
             self.cam.ko_anchor(a.y, a.z, a.hold);
         }
@@ -2390,7 +2411,9 @@ impl MatchLoop {
             }
             if let Some(events) = r.events {
                 self.world.events = events;
-                self.present_tick(sh)?;
+                if self.world.flow.tick != before || !self.world.events.is_empty() || !self.world.setup.ko_zoom {
+                    self.present_tick(sh)?;
+                }
                 sh.perf.section("sim:show", ms(t1, Instant::now()));
             }
             self.acc -= STEP;
@@ -2495,6 +2518,10 @@ impl MatchLoop {
 
     /// The match and its results over: left, and where it goes.
     fn over(&mut self, sh: &mut Shell) -> Result<Option<MatchEnd>> {
+        if std::mem::take(&mut self.zoom_ducked) {
+            MatchAudio::zoom_music(self.world.flow.tick, sh.settings.audio.music, false, &mut self.calls);
+            play(&mut sh.audio, &mut self.calls);
+        }
         // (the port's own) a Waves run left from the pause menu once the sim had settled it, during its end beat:
         // its result is kept
         if let Some(e) = &mut self.waves_end

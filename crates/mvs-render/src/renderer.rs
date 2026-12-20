@@ -257,6 +257,9 @@ pub struct Renderer {
     /// this frame (None: not drawn).
     blackout: Option<crate::blackout::Blackout>,
     pub blackout_at: Option<mvs_view::blackout::Blackout>,
+    /// KO Zoom's live contact point (UE Y and Z in cm) and age in frames, then launch angle.
+    pub ko_zoom: Option<[f32; 4]>,
+    ko_zoom_look: Option<crate::look::Look>,
     /// Flood's and Storm Flood's looks (`load_flood`) and the water this frame (None: not drawn).
     flood: crate::flood::Flood,
     pub flood_at: Option<crate::flood::FloodAt>,
@@ -535,6 +538,8 @@ impl Renderer {
             hole_at: None,
             blackout: None,
             blackout_at: None,
+            ko_zoom: None,
+            ko_zoom_look: None,
             flood: crate::flood::Flood::default(),
             stage_look: crate::stage_look::StageLook::default(),
             decor: crate::decor::Decor::default(),
@@ -1613,6 +1618,12 @@ impl Renderer {
             wind.look.draw(&fr)?;
         }
         self.timer.mark(gpu, "looks");
+        // The impact pass precedes Blackout so it cannot reveal a fighter outside a light pool.
+        if let (false, Some(impact), Some(look)) = (menu, self.ko_zoom, &mut self.ko_zoom_look) {
+            look.file.params[0] = impact;
+            look.bind_scene_stencil(gpu, &self.targets)?;
+            look.draw(&fr)?;
+        }
         // (last of the looks: everything drawn so far is dark outside the pools)
         if let (false, Some(at), Some(b)) = (menu, &self.blackout_at, &mut self.blackout) {
             b.place(at);
@@ -1720,6 +1731,14 @@ impl Renderer {
     pub fn load_hole(&mut self) -> Result<()> {
         if self.hole.is_none() {
             self.hole = Some(crate::hole::Hole::load(&self.gpu, &self.assets)?);
+        }
+        Ok(())
+    }
+
+    /// Prepare the full-screen impact pass when a match has KO Zoom enabled.
+    pub fn load_ko_zoom(&mut self) -> Result<()> {
+        if self.ko_zoom_look.is_none() {
+            self.ko_zoom_look = Some(crate::ko_zoom::load(&self.gpu, &self.assets)?);
         }
         Ok(())
     }

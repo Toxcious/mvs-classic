@@ -1355,7 +1355,7 @@ fn run_do(
             cx.visit::<mvs_ui::menu::widgets::custom_game::CustomGame, _>(m, |g, _| g.script_spectators(&names));
         }),
         "spectatePreMatch" => screen.with_cx(run, |cx| script_spectate_pre_match(cx, frame)),
-        // `lobbyOption` (args [key, value]: "teams" with a count, "rotation" or "friendlyFire" with a bool, "duration"
+        // `lobbyOption` (args [key, value]: "teams" with a count, "rotation", "koZoom" or "friendlyFire" (bool), "duration"
         // with the match's seconds) is the port's own: a test run's change of a lobby option, online ones included
         "lobbyOption" => screen.with_cx(run, |cx| {
             use mvs_protocol::lobby_rules::{OptionKey, OptionValue};
@@ -1376,6 +1376,9 @@ fn run_do(
                     .map(|n| (OptionKey::Teams, OptionValue::Count(n))),
                 Some("rotation") => {
                     value.and_then(serde_json::Value::as_bool).map(|b| (OptionKey::Rotation, OptionValue::Bool(b)))
+                }
+                Some("koZoom") => {
+                    value.and_then(serde_json::Value::as_bool).map(|b| (OptionKey::KoZoom, OptionValue::Bool(b)))
                 }
                 Some("friendlyFire") => {
                     value.and_then(serde_json::Value::as_bool).map(|b| (OptionKey::FriendlyFire, OptionValue::Bool(b)))

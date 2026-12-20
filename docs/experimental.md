@@ -7,7 +7,7 @@ EXPERIMENTAL button (in the place of the beta's Reset To Defaults) opens them. E
 `experimental_page` in `mvs-ui` `menu/widgets/custom_settings.rs`; their words are in `menu/custom_text.rs`.
 
 The page is one list that scrolls, its rows under the headers of their groups: Match (Teams, Winner Stays On, Stock Mode, KO Cam,
-Play of the Match, Friendly Fire),
+KO Zoom, Play of the Match, Friendly Fire),
 Defense (Parry and the dodge rows), Mutators (the checklist) and Chaos Wheel (its rows; all but its On / Off are
 hidden while it is off). The Lab has the same page without Match: its EXPERIMENTAL button under Move List in the
 pause menu (`lab_experimental_page`, `mvs-ui` `menu/screens/lab.rs`). The Lab's config holds them
@@ -221,6 +221,23 @@ builds the rule itself, as it builds a queue match's tables).
 - Sounds: one of the build's UI events at the draw and one at the change (`ROLL_SOUND`, `CHANGE_SOUND`), both
   from the banks every match keeps loaded. The beta has no sound for the rule; the two are picked by name.
 - A window of Random Items needs the items' sounds, so a match with the rule loads them with the match's own.
+
+## KO Zoom (`koZoom`)
+
+Custom games start with KO Zoom off. Choose Final KO to zoom in at the hit that looks likely to win the
+match. The music drops, the hit fills the screen for 50 frames including its normal hit pause, then the first
+two launch ticks play at quarter speed. The camera punches in, recoils and creeps closer during the hold.
+The burst follows the hit effect and the struck player shakes along the launch direction. The HUD returns
+on launch and the camera pulls back over eight frames. KO Cam can still replay the finish after the match.
+
+The prediction checks the neutral launch and both turns from directional influence. A solid obstacle or
+a surviving direction cancels the forecast. Later hits and moving platforms can still change the outcome.
+The accent uses a single sweetspot hit from the imported soundbank, prepared at match load.
+The other players are hidden during the burst. The zoom holds the game clock for everyone. Button taps
+carry to the next advancing tick and the directional influence window keeps its original real-time length.
+A bot does not think on a held step and gives no input there (`BtBot::think`), so a bot struck by the
+final hit reads as a neutral stick for the held part of its influence window.
+Replays and spectators follow the same schedule. KO Cam and Play of the Match skip the holds.
 
 ## KO Cam (`koCam`)
 

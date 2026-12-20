@@ -186,7 +186,7 @@ pub fn rescue_tick(w: &mut World, f: FighterId) {
 }
 
 /// The capsule against a box: its segment and radius in the play plane.
-fn capsule_over(b: &BlastBounds, x: Real, y: Real, r: Real, s: Real) -> bool {
+pub(super) fn capsule_over(b: &BlastBounds, x: Real, y: Real, r: Real, s: Real) -> bool {
     math::ue::size2d([max3(b.left - x, 0.0, x - b.right), max3(b.bottom - (y + s), 0.0, y - s - b.top)]) <= r
 }
 

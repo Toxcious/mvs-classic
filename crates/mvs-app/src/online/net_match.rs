@@ -752,7 +752,9 @@ impl NetMatch {
     /// (the port's own) The game camera's view as drawn after `ticks` shown ticks, into the keep (`Keep::note_view`).
     pub fn note_view(&mut self, ticks: u32, view: mvs_view::director::GameView, tan_half: [f64; 2]) {
         if let Some(k) = &self.keep {
-            k.borrow_mut().note_view(ticks, view, tan_half);
+            // The session advances through a KO Zoom even when the game clock holds.
+            let steps = self.session.as_ref().map_or(ticks, Session::frame);
+            k.borrow_mut().note_view(steps, view, tan_half);
         }
     }
 

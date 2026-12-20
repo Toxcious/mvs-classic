@@ -881,6 +881,9 @@ pub fn receive_hit(w: &mut World, f: FighterId, o: &ReceiveHitO) {
     // HitstunTimer runs, though the hit's computed hitstun is above 0 (KnockBackDistance 0 and HitPauseTime 0 with a
     // HitStunMult: ConvertKnockBackToHitstun's floor).
     x.hit.free_launch = free || (zero && x.hit.hitstun <= 0.0);
+    if w.setup.ko_zoom && !zero && !free {
+        crate::world::ko_zoom::consider(w, f, o.vx, o.vy);
+    }
     hit_camera_shake(w, f, o.vx, o.vy);
     if !free && !zero {
         // HitStunStart (@1398 / @3703, not on a kept timer): AirControlGate and DashFallGate off; the start without a

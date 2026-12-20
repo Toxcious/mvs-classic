@@ -17,6 +17,9 @@ impl MatchLoop {
         self.label_types(&sh.devices);
         // (a filmed frame between two ticks is drawn that far before the latest)
         let alpha = if self.fixed() { (1.0 + self.film_back / STEP) as f32 } else { (self.acc / STEP) as f32 };
+        let zoom = self.world.ko_zoom().filter(|_| self.highlight.is_none() && self.film.is_none());
+        let age = zoom.map_or(0.0, |z| (z.age as f32 + alpha.clamp(0.0, 1.0)) / 60.0);
+        let alpha = zoom.map_or(alpha, |z| z.alpha(alpha));
         // (the port's own, dev) a film's frame: its camera over the rig, its HUD shown or not
         let filmed = match &mut self.film {
             Some(m) if self.started => {
@@ -71,8 +74,22 @@ impl MatchLoop {
                 _ => {}
             }
         }
+        let (camera, burst) = match zoom {
+            Some(z) => ko_zoom::frame(
+                &self.world,
+                z,
+                age,
+                &mut self.cam,
+                camera,
+                self.zoom_contact.filter(|hit| hit.for_hit(z)),
+            ),
+            None => (camera, None),
+        };
         self.poser.set_camera(self.cam.rig.root, self.cam.rig.pov.up);
         self.poser.present(&self.world, alpha, &mut self.fighters, &mut self.actors);
+        if let (Some(z), Some([_, _, _, angle])) = (zoom, burst) {
+            ko_zoom::pose(&self.world, z, age, angle, &mut self.fighters, &mut self.actors);
+        }
         // (the port's own, dev) a film's hidden players: posed, not drawn
         if let Some(m) = self.film.as_ref().filter(|m| self.started && m.frame(self.world.flow.tick).is_some()) {
             for &f in m.hide.iter().filter_map(|&p| self.world.players.get(p)) {
@@ -84,6 +101,7 @@ impl MatchLoop {
         }
         let Shell { swap, renderer, perf, audio, ui, settings, .. } = sh;
         let renderer = renderer.as_mut().expect(NO_STORE);
+        renderer.ko_zoom = burst;
         // (after the camera: what follows its centre as drawn)
         // (the platforms between the same two ticks as the fighters; the views that are the scenery's meshes)
         if self.world.data.stage_key == self.stage_key {
@@ -100,6 +118,16 @@ impl MatchLoop {
         renderer.scenery_frame(f64::from(alpha), Some(self.cam.rig.center), Some(&mut self.fx.player));
         if let (Some(u), Some(s)) = (&mut self.ui, ui.as_mut()) {
             u.widgets.paint(renderer, &mut s.ui, &mut u.hud_fonts)?;
+        }
+        let duck = burst.is_some() && age * 60.0 < mvs_sim::world::KoZoom::RELEASE as f32 && self.match_audio.is_some();
+        if self.zoom_ducked != duck {
+            self.zoom_ducked = duck;
+            if duck && let Some(a) = audio {
+                let gain = settings.audio.master * settings.audio.sfx;
+                a.send(self.world.flow.tick as u32, mvs_audio::Cmd::KoZoom(gain as f32));
+            }
+            MatchAudio::zoom_music(self.world.flow.tick, settings.audio.music, duck, &mut self.calls);
+            play(audio, &mut self.calls);
         }
         self.fx.frame(&self.world, f64::from(alpha));
         // (the modules' frame posts, the scenery's, then the listener at the camera as drawn; none in the KO cam's
@@ -176,7 +204,9 @@ impl MatchLoop {
         self.fx.player.set_view(camera.origin, forward);
         let t1 = Instant::now();
         perf.section("views", ms(t0, t1));
-        let (game, real) = if self.fixed() {
+        let (game, real) = if zoom.is_some() {
+            (self.fx.player.game_time() + f64::from(alpha) * STEP, self.real)
+        } else if self.fixed() {
             let t = f64::from(self.world.flow.tick) * STEP;
             (self.fx.player.game_time() + self.film_back, t + self.film_back)
         } else {
@@ -369,6 +399,9 @@ impl MatchLoop {
             }
             &mut u.hud_fonts
         };
+        if zoom.is_some_and(|z| z.age < mvs_sim::world::KoZoom::CONTACT) {
+            s.list.clear();
+        }
         // The Lab Tools: the HUD hidden, the sim's shapes over the match.
         if self.lab.is_some() && settings.lab.tools_on {
             if self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()).is_some_and(|t| t.hide_hud) {
@@ -500,6 +533,7 @@ impl MatchLoop {
         }
         let Shell { swap, renderer, perf, ui, settings, .. } = sh;
         let renderer = renderer.as_mut().expect(NO_STORE);
+        renderer.ko_zoom = None;
         let back = swap.back_buffer();
         let [w, h] = swap.size;
         // (`stat fps`'s line over the Lab's menu as over the match; not on a shot's picture)

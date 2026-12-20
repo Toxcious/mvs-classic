@@ -432,7 +432,7 @@ fn stencil_of(
 }
 
 /// A depth-stencil texture's stencil as a uint texture (its .g).
-fn stencil_view(gpu: &Gpu, t: &Texture) -> Result<ID3D11ShaderResourceView> {
+pub(crate) fn stencil_view(gpu: &Gpu, t: &Texture) -> Result<ID3D11ShaderResourceView> {
     if t.desc.format != DXGI_FORMAT_R32G8X24_TYPELESS {
         return Err(Error::Format { what: "custom depth".into(), why: format!("format {}", t.desc.format.0) });
     }

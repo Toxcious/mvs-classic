@@ -293,11 +293,21 @@ pub struct Look {
     /// Which of the file's shapes read SceneColor's copy (SceneColorTex), by shape; empty: every one does. A draw
     /// whose shapes read none takes no copy.
     pub(crate) reads_copy: Vec<bool>,
+    scene_stencil: Option<(usize, ID3D11ShaderResourceView)>,
     /// The scene depth's read-only depth-stencil view (under_fighters), by its resource.
     depth_view: Option<(usize, ID3D11DepthStencilView)>,
 }
 
 impl Look {
+    /// Bind the base pass stencil at t13 for the impact pass. Resize replaces the depth resource.
+    pub(crate) fn bind_scene_stencil(&mut self, gpu: &Gpu, targets: &crate::targets::SceneTargets) -> Result<()> {
+        let key = targets.depth.res.as_raw() as usize;
+        if self.scene_stencil.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.scene_stencil = Some((key, crate::post::stencil_view(gpu, &targets.depth)?));
+        }
+        Ok(())
+    }
+
     /// The look in `dir`: `look.json` read, its shader file compiled against the prelude, its textures loaded.
     pub fn load(gpu: &Gpu, assets: &crate::assets::Assets, dir: &Path) -> Result<Look> {
         let file = LookFile::read(&dir.join("look.json"))?;
@@ -407,6 +417,7 @@ impl Look {
             under_fighters: false,
             reads_copy: Vec::new(),
             depth_view: None,
+            scene_stencil: None,
             file,
         })
     }
@@ -500,6 +511,9 @@ impl Look {
         srvs.push(t.gbuffer[0].srv.clone());
         srvs.push(t.custom_depth.srv.clone());
         srvs.push(t.gbuffer[2].srv.clone());
+        if let Some((_, view)) = &self.scene_stencil {
+            srvs.push(Some(view.clone()));
+        }
         let samplers = [Some(gpu.sampler(self.wrap)), Some(gpu.sampler(self.clamp))];
         let dsv = match self.under_fighters {
             true => {

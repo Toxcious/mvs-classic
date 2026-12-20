@@ -53,6 +53,8 @@ pub const EXPERIMENTAL_BUTTON: &str = "EXPERIMENTAL";
 pub const EXPERIMENTAL_TITLE: &str = "Experimental";
 pub const STOCK_MODE: &str = "Stock Mode";
 pub const KO_CAM: &str = "KO Cam";
+pub const KO_ZOOM: &str = "KO Zoom";
+pub const FINAL_KO: &str = "Final KO";
 pub const PLAY_OF_THE_MATCH: &str = "Play of the Match";
 pub const PARRY: &str = "Parry";
 /// The Experimental page's Match rows of more teams, Winner Stays On and Friendly Fire.

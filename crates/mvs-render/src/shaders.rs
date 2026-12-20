@@ -8,7 +8,8 @@ use crate::menuscene::holiday;
 use crate::post::skip::src;
 use crate::weather::WeatherKind;
 use crate::{
-    blackout, capture, card, decor, hole, lava, lighting, post, scenery, stage_look, translucency, wind, winter,
+    blackout, capture, card, decor, hole, ko_zoom, lava, lighting, post, scenery, stage_look, translucency, wind,
+    winter,
 };
 
 /// One compiled shader: its blob's name (`<module>.<const>.<entry>.<target>`), the source, entry and target it is
@@ -99,6 +100,9 @@ pub(crate) fn shaders() -> Vec<Shader> {
         shader!(hole, SOURCE, "ShapeVS", "vs_5_0", hole::look_source()),
         shader!(hole, SOURCE, "ScreenVS", "vs_5_0", hole::look_source()),
         shader!(hole, SOURCE, "Lens", "ps_5_0", hole::look_source()),
+        shader!(ko_zoom, SOURCE, "ShapeVS", "vs_5_0", ko_zoom::look_source()),
+        shader!(ko_zoom, SOURCE, "ScreenVS", "vs_5_0", ko_zoom::look_source()),
+        shader!(ko_zoom, SOURCE, "Impact", "ps_5_0", ko_zoom::look_source()),
         shader!(blackout, SOURCE, "ShapeVS", "vs_5_0", blackout::look_source()),
         shader!(blackout, SOURCE, "ScreenVS", "vs_5_0", blackout::look_source()),
         shader!(blackout, SOURCE, "Blackout", "ps_5_0", blackout::look_source()),
@@ -182,12 +186,13 @@ mod look_tests {
     #[test]
     fn every_look_entry_is_listed() {
         let snow = |indoor| crate::weather::form(crate::weather::WeatherKind::Snow, indoor).expect("written");
-        let looks: [(LookFile, String); 14] = [
+        let looks: [(LookFile, String); 15] = [
             (crate::lava::look_file(), crate::lava::look_source()),
             (crate::wind::look_file(), crate::wind::look_source()),
             (crate::menuscene::holiday::look_file(), crate::menuscene::holiday::look_source()),
             (crate::hole::look_file(), crate::hole::look_source()),
             (crate::card::look_file(), crate::card::look_source()),
+            (crate::ko_zoom::look_file(), crate::ko_zoom::look_source()),
             (crate::blackout::look_file(), crate::blackout::look_source()),
             (crate::flood::look_file(FloodStyle::Tropical), crate::flood::look_source(FloodStyle::Tropical)),
             (crate::flood::look_file(FloodStyle::Storm), crate::flood::look_source(FloodStyle::Storm)),

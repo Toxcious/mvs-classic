@@ -199,7 +199,7 @@ impl Ctl {
                 let _ = out.notes.push(Note::Free(crate::Garbage::MediaList(media)));
             }
             Cmd::Music(m) => music::cmd(m, out),
-            Cmd::SetVolume(_) => unreachable!("the mixer takes the master volume itself"),
+            Cmd::SetVolume(_) | Cmd::KoZoom(_) | Cmd::PrepareKoZoom(_) => unreachable!("handled directly by the mixer"),
             Cmd::Resume => {}
         }
     }

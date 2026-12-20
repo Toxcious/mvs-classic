@@ -573,6 +573,48 @@ mod tests {
         assert!(w.events.is_empty(), "the headless ticks' events are dropped");
     }
 
+    #[test]
+    fn seek_across_a_ko_hold_keeps_the_match_clock() {
+        let mut setup = crate::run::default_setup();
+        setup.ko_zoom = true;
+        setup.rules.as_mut().unwrap().knockouts_to_win = 1.0;
+        setup.players[0].character = Some("batman".to_owned());
+        setup.players[0].starting_damage = Some(320.0);
+        setup.players[1].starting_damage = Some(320.0);
+        setup.players[1].bot = true;
+        setup.players[1].difficulty = Some(8.0);
+        let Some(data) = data_for(&setup) else { return };
+        let mut world = World::new(data.clone(), 1, &setup).unwrap();
+        let mut bots = crate::run::match_bots(&mut world);
+        let mut rec = Recorder::new(begin(ReplayKind::Versus, &setup, 1, 0), &world).unwrap();
+        let mut held = None;
+        for k in 1..=800 {
+            world.events.clear();
+            let mut input = [NO_INPUT; 2];
+            think(&mut world, &mut bots, &mut input, false);
+            world.step(&input);
+            rec.push(&input, &world);
+            if world.holding() && held.is_none() {
+                held = Some((k, mvs_sim::state::hash_of(&world)));
+            }
+            if world.flow.match_over {
+                break;
+            }
+        }
+        let (step, hash) = held.expect("a winning hit");
+        let file = rec.finish(&world, None).unwrap();
+        let (mut p, mut w, mut bots) = playback(&data, &file);
+        seek(&mut p, &mut w, &mut bots, step + 3);
+        assert!(w.holding());
+        let tick = w.flow.tick;
+        seek(&mut p, &mut w, &mut bots, step);
+        assert_eq!(mvs_sim::state::hash_of(&w), hash);
+        assert_eq!(w.flow.tick, tick);
+        seek(&mut p, &mut w, &mut bots, step + 71);
+        assert!(w.ko_zoom().is_none());
+        assert!(w.flow.tick > tick);
+    }
+
     /// A seek back (to a kept World and on from it) and forward (from where it is, or from a kept World nearer its
     /// spot) lands on the World of straight play at that tick, its bots thinking on as they did: the state hashes
     /// agree there and at every recorded hash after it.

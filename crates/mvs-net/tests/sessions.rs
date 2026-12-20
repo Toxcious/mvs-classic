@@ -28,6 +28,15 @@ fn to_a_win() -> serde_json::Value {
 }
 
 #[test]
+fn match_point_zoom_on_a_lossy_line() {
+    let mut game = setup(&versus(4, Some(HARD)));
+    game.rules.as_mut().expect("versus").knockouts_to_win = 1.0;
+    game.ko_zoom = true;
+    let n = Net { expect_zoom: true, loss: 0.02, twin: Some(0), ..net(&[2.0, 3.0], 0.5) };
+    check("KO Zoom with two bots", &game, 9000, &n);
+}
+
+#[test]
 fn two_peers_at_20_ms() {
     let n = Net { fine: vec![0, 1], twin: Some(0), ..net(&[1.2, 1.2], 0.5) };
     check("session, 2 peers at 20 + 20 ms", &setup(&versus(2, None)), 3600, &n);

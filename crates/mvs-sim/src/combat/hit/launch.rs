@@ -44,7 +44,7 @@ use mvs_data::value::{Props, Value};
 /// ApplyKnockback's keep rule for one axis (LocalFinalVelY @2425-2826 / 5989-6162, LocalFinalVelZ @2897-3298 /
 /// 6238-6411): with the same sign, or either value 0 (SignOfFloat), the launch replaces the fighter's velocity only
 /// when its magnitude is larger; with opposite signs only when 0.75 x the launch is larger than it.
-fn keep_knockback_axis(launch: Real, vel: Real) -> Real {
+pub(crate) fn keep_knockback_axis(launch: Real, vel: Real) -> Real {
     let (a, b) = (sign(launch), sign(vel));
     let k = if a == 0.0 || b == 0.0 || a == b { launch } else { launch * 0.75 };
     if k.abs() > vel.abs() { launch } else { vel }
@@ -124,18 +124,10 @@ pub fn apply_knockback(w: &mut World, f: FighterId, l: &mut ApplyKnockbackL, pen
     // @689 KnockbackVelBeforeKBI: the launch after the vertical mod, before CalculateDI.
     let (mut no_di_x, mut no_di_y) = (l.vx, l.vy);
     let dm = di_mult(w, f);
+    let stick = w.zoom.ko_zoom.as_mut().filter(|z| z.victim == f).and_then(|z| z.di.take());
     let x = w.fighter(f);
-    (l.vx, l.vy) = calculate_di(
-        l.vx,
-        l.vy,
-        x.controls.inp.x,
-        x.controls.inp.y,
-        x.body.on_floor,
-        l.wall,
-        l.kbi,
-        x.attackers.di_combo,
-        dm,
-    );
+    let (sx, sy) = stick.unwrap_or((x.controls.inp.x, x.controls.inp.y));
+    (l.vx, l.vy) = calculate_di(l.vx, l.vy, sx, sy, x.body.on_floor, l.wall, l.kbi, x.attackers.di_combo, dm);
     // @1057-1193 and @2335-3298: LocalFighterVel is 0 with ZeroOutVelocityForKnockback, else GetVelocity(); with
     // HitStunnedBeforeHit and (HitByMultipleAttackers or ForceAdditiveKnockback) each axis of the launch after DI
     // goes through the keep rule against it, otherwise the launch replaces the velocity. @4383-4405 then clear the
@@ -459,6 +451,38 @@ pub fn set_true_hitstun(w: &mut World, f: FighterId, frames: Real, sec: Real, le
     h.true_hitstun_tick_at = -1;
 }
 
+/// The velocity update shared with the KO Zoom forecast.
+pub(crate) struct Flight {
+    g: Real,
+    fr: Real,
+    fr_down: Real,
+    pub h: Real,
+    pub brake: Real,
+}
+
+impl Flight {
+    pub fn new(dt: Real, gravity_scale: Real) -> Self {
+        let g = GRAVITY_Z * gravity_scale;
+        let fr = 1.0 - min(dt * KB_FRICTION, 1.0);
+        let fr_down = 1.0 - min(dt * KB_FRICTION * DOWNSPIKE_FRICTION, 1.0);
+        let h = dt / SUBSTEPS;
+        let brake = max(1.0 - KB_FRICTION * BRAKING_FRICTION_FACTOR * h, 0.0);
+        Self { g, fr, fr_down, h, brake }
+    }
+
+    pub fn finish(&self, mut vx: Real, mut vy: Real, water: Real) -> (Real, Real) {
+        let Self { g, fr, fr_down, h, .. } = *self;
+        vx *= fr;
+        vy *= if vy > 0.0 { fr } else { fr_down };
+        if water < 1.0 {
+            vx *= water;
+            vy *= water;
+        }
+        vy -= g * h;
+        (vx, vy)
+    }
+}
+
 /// PhysKnockback (native FUN_1410d8100), 2 substeps of 1/120 s (MaxSimulationTimeStep 0.0166). Each substep:
 /// CalcVelocity with Friction = KnockbackFriction and BrakingDecelerationFlying 0, which with no acceleration
 /// brakes the whole velocity by KnockbackFriction x BrakingFrictionFactor; then the knockback friction using the
@@ -472,11 +496,8 @@ pub fn set_true_hitstun(w: &mut World, f: FighterId, frames: Real, sec: Real, le
 /// `kb_slide`).
 pub fn phys_knockback(w: &mut World, f: FighterId, dt: Real, ax: Real, hitstun: bool) -> Real {
     let x = w.fighter(f);
-    let g = GRAVITY_Z * x.moves.gravity_scale;
-    let fr = 1.0 - min(dt * KB_FRICTION, 1.0);
-    let fr_down = 1.0 - min(dt * KB_FRICTION * DOWNSPIKE_FRICTION, 1.0);
-    let h = dt / SUBSTEPS;
-    let brake = max(1.0 - KB_FRICTION * BRAKING_FRICTION_FACTOR * h, 0.0);
+    let drag = Flight::new(dt, x.moves.gravity_scale);
+    let (h, brake) = (drag.h, drag.brake);
     let a = ax * max_accel(w, f);
     let maxv = crate::math::narrow(def_of(w, x.ch).max_custom_speed) * min(ax.abs(), 1.0);
     let exceeds = |x: Real, y: Real| ue::is_exceeding_max_speed([x, y, 0.0], maxv);
@@ -507,13 +528,7 @@ pub fn phys_knockback(w: &mut World, f: FighterId, dt: Real, ax: Real, hitstun: 
             vx += a * h;
             [vx, vy, _] = ue::clamped_to_max_size([vx, vy, 0.0], lim);
         }
-        vx *= fr;
-        vy *= if vy > 0.0 { fr } else { fr_down };
-        if water < 1.0 {
-            vx *= water;
-            vy *= water;
-        }
-        vy -= g * h;
+        (vx, vy) = drag.finish(vx, vy, water);
         let x = w.fighter_mut(f);
         x.body.vx = vx;
         x.body.vy = vy;

@@ -26,6 +26,7 @@ pub mod gpu;
 pub mod hole;
 pub mod image;
 pub mod ism;
+mod ko_zoom;
 pub mod landscape;
 pub mod lava;
 pub mod lighting;

@@ -554,6 +554,7 @@ pub fn new_pawn(w: &mut World, f: FighterId, x: Real, y: Real, facing: Real) {
 
 /// `reset`.
 pub fn reset(w: &mut World) {
+    w.zoom = super::ZoomState::default();
     destroy_all_spawned(w);
     crate::actors::item::clear_item_queues(w); // the old items' ItemThrowHit / ActivateItem calls go with them
     pawns::drop_pawns(w);

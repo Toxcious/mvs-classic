@@ -385,6 +385,7 @@ pub fn setup_of(v: &serde_json::Value) -> Result<MatchSetup, String> {
             "teams" => {
                 s.teams = Some(v.as_u64().and_then(|n| u8::try_from(n).ok()).ok_or("teams")?);
             }
+            "koZoom" => s.ko_zoom = v.as_bool().ok_or("koZoom")?,
             "friendlyFire" => s.friendly_fire = v.as_bool().ok_or("friendlyFire")?,
             "dodge" => s.dodge = dodge_of(v)?,
             k => return Err(format!("the set-up's {k} (no rule to read it)")),

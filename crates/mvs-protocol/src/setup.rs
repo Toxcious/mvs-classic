@@ -175,6 +175,9 @@ pub struct MatchSetupWire {
     /// (the port's own) The experimental Friendly Fire rule (absent: off): the build's FriendlyFire on every fighter.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub friendly_fire: bool,
+    /// (the port's own) Zoom on the predicted winning hit in a custom match.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ko_zoom: bool,
     /// (the port's own) The dodge meter's rules (absent: the beta's).
     #[serde(default, skip_serializing_if = "crate::lobby_rules::DodgeOptions::is_default")]
     pub dodge: crate::lobby_rules::DodgeOptions,

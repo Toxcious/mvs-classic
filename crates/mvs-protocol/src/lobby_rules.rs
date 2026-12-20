@@ -155,10 +155,12 @@ pub enum OptionKey {
     Rotation,
     /// (the port's own) An experimental rule: a fighter's attacks hit its teammates (`MatchSetupWire::friendly_fire`).
     FriendlyFire,
+    /// (the port's own) Slow and zoom in on a hit that looks set to win a custom match.
+    KoZoom,
 }
 
 impl OptionKey {
-    pub const ALL: [OptionKey; 12] = [
+    pub const ALL: [OptionKey; 13] = [
         OptionKey::Public,
         OptionKey::Stocks,
         OptionKey::InvitedOnly,
@@ -171,6 +173,7 @@ impl OptionKey {
         OptionKey::Teams,
         OptionKey::Rotation,
         OptionKey::FriendlyFire,
+        OptionKey::KoZoom,
     ];
 
     /// The key's name in a `lobbySetOption` message: the one place it is spelled, for the client that sends it
@@ -189,6 +192,7 @@ impl OptionKey {
             OptionKey::Teams => "teams",
             OptionKey::Rotation => "rotation",
             OptionKey::FriendlyFire => "friendlyFire",
+            OptionKey::KoZoom => "koZoom",
         }
     }
 
@@ -222,6 +226,7 @@ mod option_key_tests {
                 OptionKey::Teams => 9,
                 OptionKey::Rotation => 10,
                 OptionKey::FriendlyFire => 11,
+                OptionKey::KoZoom => 12,
             };
             assert_eq!(place, i, "ALL lists the keys in the enum's order");
         }
@@ -443,6 +448,8 @@ pub struct LobbyOptions {
     pub rotation: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub friendly_fire: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ko_zoom: bool,
 }
 
 fn two_teams() -> u8 {
@@ -469,6 +476,7 @@ impl Default for LobbyOptions {
             teams: 2,
             rotation: false,
             friendly_fire: false,
+            ko_zoom: false,
         }
     }
 }
@@ -501,6 +509,7 @@ impl LobbyOptions {
             OptionKey::Teams => OptionValue::Count(self.teams),
             OptionKey::Rotation => OptionValue::Bool(self.rotation),
             OptionKey::FriendlyFire => OptionValue::Bool(self.friendly_fire),
+            OptionKey::KoZoom => OptionValue::Bool(self.ko_zoom),
         }
     }
 
@@ -517,6 +526,7 @@ impl LobbyOptions {
             (OptionKey::Parry, OptionValue::Bool(b)) => self.parry = b,
             (OptionKey::Rotation, OptionValue::Bool(b)) => self.rotation = b,
             (OptionKey::FriendlyFire, OptionValue::Bool(b)) => self.friendly_fire = b,
+            (OptionKey::KoZoom, OptionValue::Bool(b)) => self.ko_zoom = b,
             (OptionKey::Teams, OptionValue::Count(n)) if TEAM_COUNTS.contains(&n) => self.teams = n,
             (OptionKey::Mutators, OptionValue::Set(m)) if MutatorSet::of(m.0).is_some() => self.mutators = m,
             (OptionKey::Wheel, OptionValue::Wheel(o)) if o.valid() => self.wheel = o,
@@ -677,6 +687,8 @@ pub struct LobbySetup {
     pub teams: Option<u32>,
     /// The Friendly Fire rule (MatchSetupWire friendly_fire).
     pub friendly_fire: bool,
+    /// The live final-hit zoom, separate from the KO Cam replay.
+    pub ko_zoom: bool,
     /// The dodge rules (MatchSetupWire dodge).
     pub dodge: DodgeOptions,
 }
@@ -1505,6 +1517,7 @@ impl LobbyRules {
                 parry: self.options.parry,
                 teams: many.then(|| u32::try_from(self.team_count()).expect("a listed count")),
                 friendly_fire: self.options.friendly_fire,
+                ko_zoom: self.options.ko_zoom,
                 dodge: self.options.dodge.in_play(),
             },
             usernames: order.iter().map(|(p, _)| p.username.clone()).collect(),
@@ -2248,6 +2261,20 @@ mod tests {
         assert_eq!(r.teams[0].len(), 6);
         r.set_team_style(LobbyStyle::Versus);
         assert_eq!(r.teams.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 2]);
+    }
+
+    #[test]
+    fn ko_zoom_is_opt_in_and_independent_of_the_ko_cam() {
+        let mut r = lobby();
+        assert!(!r.match_setup().setup.ko_zoom);
+        assert!(!serde_json::to_string(&r.data()).unwrap().contains("koZoom"));
+        assert!(r.set_option(OptionKey::KoCam, OptionValue::Bool(false)));
+        assert!(r.set_option(OptionKey::KoZoom, OptionValue::Bool(true)));
+        assert!(r.match_setup().setup.ko_zoom);
+        assert!(r.options.highlights().is_none());
+        assert!(serde_json::to_string(&r.data()).unwrap().contains(r#""koZoom":true"#));
+        assert!(r.set_option(OptionKey::KoZoom, OptionValue::Bool(false)));
+        assert!(!r.match_setup().setup.ko_zoom);
     }
 
     #[test]

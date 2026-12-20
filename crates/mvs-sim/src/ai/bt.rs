@@ -352,8 +352,12 @@ impl BtBot {
     /// calls it for a player bot before the frame's step; a minion's runs in the step (`world::pawns`). An Expert
     /// bot's tree thinks as Hard's and its look-ahead may give another input (`ai::expert`). On a stage with a sea
     /// the input keeps out of deep water (`ai::sea`, the port's own), and on a stage with winter hazards off the
-    /// cracked ice and from under a falling icicle (`ai::winter`, the port's own).
+    /// cracked ice and from under a falling icicle (`ai::winter`, the port's own). A step a KO Zoom holds (the
+    /// port's own) runs no game time, so the controller does not tick and gives no input, whoever drives it.
     pub fn think(&mut self, w: &mut World, me: FighterId) -> InputState {
+        if w.holding() {
+            return crate::input::NO_INPUT;
+        }
         let mut i = match self.expert.take() {
             None => self.think_tree(w, me),
             Some(mut e) => {

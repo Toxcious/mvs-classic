@@ -270,7 +270,17 @@ impl MatchLoop {
     // its end set it (the music's PreTravel transition goes on; no listener or ambience update).
     pub(super) fn highlight_tick(&mut self, sh: &mut Shell) -> Result<()> {
         let Some(h) = &mut self.highlight else { return Ok(()) };
-        h.playback.tick(&mut self.world, &mut self.bots, &mut self.inputs);
+        // Consume recorded inputs during a KO Zoom without slowing a highlight twice.
+        loop {
+            let held = self.world.holding();
+            h.playback.tick(&mut self.world, &mut self.bots, &mut self.inputs);
+            if !held {
+                break;
+            }
+            if h.playback.ticks() >= h.end {
+                return Ok(());
+            }
+        }
         self.poser.place(&self.world);
         let mut intro_sounds = Vec::new();
         self.poser.intro_sounds(&mut intro_sounds);

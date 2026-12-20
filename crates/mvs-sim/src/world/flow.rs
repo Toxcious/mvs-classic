@@ -1053,6 +1053,23 @@ pub fn lives_match_point(w: &World) -> bool {
     alive.len() == 2 && alive.iter().any(|&t| w.flow.team_knockouts[ti(t)] == 1.0)
 }
 
+/// (The port's own KO Zoom.) Read the same score and win checks as score_ring_out and kill_player_fighter.
+pub(super) fn final_life(w: &World, loser: FighterId) -> bool {
+    let Some(rules) = w.setup.rules else { return false };
+    let team = w.fighter(loser).team.team;
+    if w.flow.stocks.is_some() || S::team_pools(&w.setup) {
+        return w.flow.team_knockouts[ti(team)] == 1.0 && lives_match_point(w);
+    }
+    let style = w.setup.team_style;
+    if style == TeamStyle::FreeForAll || rules.knockouts_to_win <= 0.0 {
+        return false;
+    }
+    let att = player_attacker(w, w.fighter(loser).attackers.most_recent_attacker);
+    let (scoring, points) =
+        att.map_or_else(|| (S::other_team(team), 1.0), |a| (w.fighter(a).team.team, S::KO_POINTS[style as usize]));
+    w.flow.team_knockouts[ti(scoring)] + points * w.flow.ko_point_multiplier >= rules.knockouts_to_win
+}
+
 /// `scoreRingOut`: PandaGameMode OnPlayerRingoutImpl: TryUpdateTeamScore @513 and TryUpdateIndividualScore @537,
 /// ahead of KillPlayerFighter @561 (`kill_player_fighter`: KillBaseFighter, then the win check).
 pub fn score_ring_out(w: &mut World, loser: FighterId) {

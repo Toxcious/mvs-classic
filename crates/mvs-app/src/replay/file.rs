@@ -446,6 +446,7 @@ pub fn wire_of(s: &MatchSetup) -> Option<MatchSetupWire> {
         parry: s.parry,
         teams: s.teams.map(u32::from),
         friendly_fire: s.friendly_fire,
+        ko_zoom: s.ko_zoom,
         dodge: mvs_ui::menu::lobby::wire_dodge(s.dodge),
         spectators: Vec::new(),
     })
@@ -580,6 +581,7 @@ mod tests {
             parry: true,
             teams: None,
             friendly_fire: true,
+            ko_zoom: true,
             dodge: mvs_sim::setup::DodgeRules { count: 6, recharge: 0, on_hits: true, steady: true },
         };
         let setup = wire_of(&s).expect("a replay holds it");

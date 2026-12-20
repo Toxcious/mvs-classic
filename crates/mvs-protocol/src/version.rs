@@ -33,7 +33,8 @@
 /// Not bumped by a custom game's name (the lobby's optional `name`, the message `lobby.setName`, a listing's optional
 /// `title`): an older core drops the message and an older game ignores the fields, so both still list and read each
 /// other's lobbies.
-pub const PROTOCOL: u32 = 39;
+/// 40: the custom lobby and its match set-up carry KO Zoom (koZoom), which changes the match clock.
+pub const PROTOCOL: u32 = 40;
 
 /// The origin of the app's game window (`mvs://game/`): the raw `Origin` header the server lets in by default.
 pub const APP_ORIGIN: &str = "mvs://game";

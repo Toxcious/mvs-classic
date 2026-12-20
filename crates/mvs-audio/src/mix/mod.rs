@@ -10,6 +10,7 @@
 
 pub(crate) mod auto;
 pub(crate) mod bus;
+mod ko_zoom;
 pub(crate) mod media;
 pub(crate) mod stream;
 pub(crate) mod voice;
@@ -93,6 +94,7 @@ pub struct Dsp {
     loose: Block,
     /// The port's output volume (linear), after the top buses.
     master: Auto,
+    zoom: ko_zoom::Cue,
     gain: [f32; QUANTUM],
     bus_meters: Vec<(Id, f64)>,
     /// Since the last quantum: voices that ran out (and when), meters' values (game parameter, value, when).
@@ -121,6 +123,7 @@ impl Dsp {
             out: Block::new(BUS_CHANNELS),
             loose: Block::new(BUS_CHANNELS),
             master: Auto::new(1.0),
+            zoom: ko_zoom::Cue::default(),
             gain: [0.0; QUANTUM],
             bus_meters: Vec::with_capacity(256),
             ended: Vec::with_capacity(MAX_ENDED),
@@ -256,6 +259,7 @@ impl Dsp {
             }
         }
         bus::add(&mut self.out, &self.loose);
+        self.zoom.mix(&mut self.out.ch);
         let fixed = self.master.fill(
             now,
             &[],
@@ -335,7 +339,8 @@ impl Dsp {
         let fresh = Dsp::with(init, self.now, streamer);
         let media = std::mem::replace(&mut self.media, Media::new());
         let master = std::mem::replace(&mut self.master, Auto::new(1.0));
-        *self = Dsp { media, master, ..fresh };
+        let zoom = ko_zoom::Cue { samples: std::mem::take(&mut self.zoom.samples), ..Default::default() };
+        *self = Dsp { media, master, zoom, ..fresh };
     }
 }
 
@@ -429,8 +434,16 @@ impl Mixer {
     /// Takes a command: the media a scope, the music or a lazy event's post carries are held for the voices before
     /// the interpreter has it; the output volume is the mixer's own.
     fn take(&mut self, cmd: Cmd) {
+        if let Cmd::PrepareKoZoom(samples) = cmd {
+            self.dsp.zoom.samples = samples;
+            return;
+        }
         let now = self.now;
         match &cmd {
+            Cmd::KoZoom(gain) => {
+                self.dsp.zoom.start(*gain);
+                return;
+            }
             Cmd::SetVolume(v) => {
                 self.dsp.set_volume(*v);
                 return;

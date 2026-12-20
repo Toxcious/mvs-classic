@@ -253,6 +253,9 @@ pub enum Cmd {
     Music(MusicCmd),
     /// The master volume, linear.
     SetVolume(f64),
+    /// The port's final-hit sound, at the player's master times effects gain.
+    KoZoom(f32),
+    PrepareKoZoom(Box<[[f32; 2]]>),
     /// The output resumed (after a device change or a suspend).
     Resume,
 }
@@ -377,6 +380,7 @@ pub struct Audio {
     pub(crate) music_banks: Vec<(Id, mvs_data::sound::EventBank)>,
     /// The scopes loaded since the caller last took them, for the load readout.
     pub scope_stats: Vec<ScopeStat>,
+    zoom_ready: bool,
     /// The decoded media and setup headers, kept across scopes and matches.
     pub(crate) media: Arc<decode::cache::MediaCache>,
     /// Scopes and music prepared off this thread for the calls to come (`Audio::offer_scopes`): a call of the same
@@ -526,6 +530,7 @@ impl Audio {
             lazy,
             music_banks: Vec::new(),
             scope_stats: Vec::new(),
+            zoom_ready: false,
             media,
             offered: Offers::default(),
         })
@@ -915,6 +920,7 @@ mod tests {
                 lazy,
                 music_banks: Vec::new(),
                 scope_stats: Vec::new(),
+                zoom_ready: false,
                 media,
                 offered: Offers::default(),
             },

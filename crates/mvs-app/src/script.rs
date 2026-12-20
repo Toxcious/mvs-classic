@@ -27,7 +27,7 @@
 //! shown, its move, press and release one a frame; `widgets` (args [text]) logs every shown widget whose path holds
 //! the text, with its centre and a TextBlock's text; `joinCode` (args [code]) is the join box's GO with that code;
 //! `lobby` logs the custom game's lobby as its Start button sees it (leader, teams, ready list, blockers);
-//! `lobbyOption` (args [key, value]: "teams" with a count, "rotation" or "friendlyFire" with a bool, "duration" with
+//! `lobbyOption` (args [key, value]: "teams" with a count, "rotation", "koZoom" or "friendlyFire" (bool), "duration" with
 //! the match's seconds) sets one option of the lobby, an online leader's included;
 //! `lobbyTeams` (args [teams, bots, ring-outs]) sets an offline lobby's team count (0: Free For All), adds that
 //! many bots and, with a third argument, sets the ring-outs to win; `rotationStop`

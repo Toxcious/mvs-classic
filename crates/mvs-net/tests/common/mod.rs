@@ -158,6 +158,8 @@ pub struct Net {
     pub whole: Option<f64>,
     /// Every peer's input delay at the end.
     pub delay: Option<u32>,
+    /// Require a real zoom in the ruled reference run.
+    pub expect_zoom: bool,
 }
 
 struct Peer {
@@ -232,6 +234,17 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
             *bad = m;
         }
     };
+    let initial = || {
+        let mut w = world(&data, setup);
+        if net.expect_zoom {
+            // An ordinary early hit should be able to end this match before an unassisted fall does.
+            for slot in 0..w.players.len() {
+                let f = w.players[slot];
+                w.fighter_mut(f).stats.damage = 320.0;
+            }
+        }
+        w
+    };
     let slots_of = |slot: usize| -> Vec<SlotKind> {
         (0..slots)
             .map(|i| {
@@ -248,7 +261,7 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
     let mut now = -net.go;
     // the twin: its World, bots and session going back every frame
     let mut twin: Option<(Session, World, Vec<Option<BtBot>>)> = net.twin.map(|p| {
-        let w = world(&data, setup);
+        let w = initial();
         let cfg = SessionConfig { keep_behind: 0, ..SessionConfig::new(slots_of(humans[p])) };
         let s = Session::new(&w, cfg, ms(now)).expect("a session");
         let b = bots_on_workers(&w);
@@ -259,7 +272,7 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
         .iter()
         .enumerate()
         .map(|(p, &slot)| {
-            let w = world(&data, setup);
+            let w = initial();
             let cfg = SessionConfig::new(slots_of(slot));
             let (limit, keep) = (cfg.max_prediction, cfg.keep_behind);
             let mut s = Session::new(&w, cfg, ms(now)).expect("a session");
@@ -612,9 +625,13 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
         fail(&mut bad, format!("the referee ruled only {} ticks of slot {}", stream[k].len(), humans[k]));
     }
     if bad.is_empty() {
-        let mut w = world(&data, setup);
+        let mut w = initial();
         let mut b = bots(&w);
+        let mut zoom_steps = 0;
         for t in 0..ticks {
+            if w.holding() {
+                zoom_steps += 1;
+            }
             let ins: Vec<InputState> = (0..setup.players.len())
                 .map(|i| match b[i].as_mut() {
                     Some(bot) => {
@@ -633,6 +650,9 @@ pub fn session_test(setup: &MatchSetup, ticks: u32, net: &Net) -> Option<Outcome
             if (t + 1) % CHECKSUM_EVERY == 0 {
                 want.insert(t + 1, wire_hash(mvs_sim::state::hash_of(&w)));
             }
+        }
+        if net.expect_zoom && zoom_steps < 12 {
+            fail(&mut bad, format!("only {zoom_steps} held steps in the ruled run"));
         }
     }
     let mut sums = 0;

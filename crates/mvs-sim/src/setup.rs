@@ -169,6 +169,8 @@ pub struct MatchSetup {
     /// (the port's own) The experimental Friendly Fire rule: the build's PandaGameMode.FriendlyFire, which it never
     /// sets, on every fighter. A custom game's row.
     pub friendly_fire: bool,
+    /// (the port's own) Stretch a predicted match-winning launch in a custom game.
+    pub ko_zoom: bool,
     /// (the port's own) The dodge meter's rules (`world::own_rules` `dodge_cost` and its neighbours): a custom
     /// game's or the Lab's Defense rows; the beta's by default.
     pub dodge: DodgeRules,

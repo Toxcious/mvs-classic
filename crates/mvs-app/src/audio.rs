@@ -601,6 +601,12 @@ impl MatchAudio {
         }
     }
 
+    /// Lower the music bus under impact. Restore the player's setting on release or rollback.
+    pub fn zoom_music(tick: i32, volume: f64, duck: bool, out: &mut Vec<Line>) {
+        let mut c = Calls { tick: u32::try_from(tick).unwrap_or(0), out };
+        c.rtpc(MUSIC_SLIDER, if duck { volume * 0.45 } else { volume }, -1, if duck { 45.0 } else { 270.0 });
+    }
+
     /// The music flow, for a Lab restart that keeps the level.
     pub fn music_flow(&self) -> LabMusic {
         let m = &self.music;
