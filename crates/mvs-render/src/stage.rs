@@ -215,7 +215,7 @@ impl Renderer {
         statics.append(&mut sc.statics);
         statics.extend(own);
         statics.extend(crate::ism::foliage_statics(self, &mut sc)?);
-        // (the port's own: a beta stage's Christmas presents and tree, last)
+        // (the port's own: a beta stage's Christmas presents, last)
         let presents = if beta { crate::decor::statics(&key) } else { Vec::new() };
         let decor_statics = statics.len()..statics.len() + presents.len();
         statics.extend(presents);
@@ -234,11 +234,7 @@ impl Renderer {
         // (a custom stage's own lights, then its shapes and snow)
         radial.extend(own_look.lights());
         self.stage_look.set(&self.gpu, &self.assets, own_look)?;
-        // (the port's own: the Christmas tree's lights, after the stage's)
-        let tree = if beta { crate::decor::lights(&key) } else { Vec::new() };
-        let decor_lights = (radial.len()..radial.len() + tree.len(), tree.iter().map(|l| l.color).collect());
-        radial.extend(tree);
-        self.decor.set(&self.gpu, &self.assets, beta.then_some(key.as_str()), decor_statics, decor_lights)?;
+        self.decor.set(&self.gpu, &self.assets, beta.then_some(key.as_str()), decor_statics)?;
         eprintln!(
             "stage {key}: {} static meshes ({} lightmapped), {} directional and {} radial lights, volumetric \
              lightmap {}, atmospheric fog {}",

@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use crate::Result;
 use crate::gpu::Gpu;
-use crate::look::{Blend, Look, LookFile, LookLight, LookMesh, Placed, Shape};
+use crate::look::{Blend, Look, LookFile, Placed, Shape};
 use crate::renderer::{Frame, StaticMesh};
 use crate::scenery::host::SceneryState;
 use crate::view::{inverse, mul};
@@ -31,7 +31,7 @@ const PRESENT_MATERIAL: &str = "/Game/Panda_Main/Characters/C023A/SubMeshes/M_Gi
 
 /// The look's entries in its file's order: each one's blend, whether it is drawn over the weather and whether it reads
 /// SceneColor (SceneColorTex: SceneLight and the like), which costs a draw a copy of the picture.
-const ENTRIES: [(&str, Blend, bool, bool); 14] = [
+const ENTRIES: [(&str, Blend, bool, bool); 8] = [
     ("Blob", Blend::Alpha, false, false),
     ("BoxShadow", Blend::Alpha, false, false),
     ("RecolorBox", Blend::Alpha, false, true),
@@ -39,14 +39,11 @@ const ENTRIES: [(&str, Blend, bool, bool); 14] = [
     ("Lights", Blend::Alpha, false, true),
     ("LightsSpill", Blend::Add, true, false),
     ("LightsGlow", Blend::Alpha, true, false),
-    ("Fir", Blend::Alpha, true, true),
-    ("TreeBase", Blend::Alpha, false, true),
-    ("TreeBauble", Blend::Alpha, true, true),
-    ("TreeBulb", Blend::Add, true, true),
-    ("Star", Blend::Alpha, true, false),
     ("HolidayTrim", Blend::Alpha, false, true),
-    ("TreeTint", Blend::Alpha, false, true),
 ];
+
+/// The stage meshes' lighting channel (channel 1: the stage's key light and its lights), which lights the presents.
+const STAGE_CHANNEL: u8 = 0b010;
 
 /// A layout's decorations.
 #[derive(Debug, Deserialize)]
@@ -54,11 +51,6 @@ const ENTRIES: [(&str, Blend, bool, bool); 14] = [
 struct LayoutData {
     presents: Vec<PresentData>,
     shapes: Vec<ShapeData>,
-    #[serde(default)]
-    pines: Vec<LookMesh>,
-    /// The tree's lights.
-    #[serde(default)]
-    lights: Vec<LookLight>,
 }
 
 /// A present: its foot (cm), its yaw (degrees) and its scale.
@@ -84,9 +76,6 @@ struct ShapeData {
     over: bool,
     #[serde(default)]
     ride: Option<String>,
-    /// Index of the pine whose canopy carries this ornament.
-    #[serde(default)]
-    pine: Option<usize>,
 }
 
 /// Every layout's decorations by stage key.
@@ -122,68 +111,27 @@ pub fn decorated(key: &str) -> bool {
     layouts().contains_key(key)
 }
 
-/// The presents and pines of the stage `key` as stage statics (none for a stage without decorations).
+/// The presents of the stage `key` as stage statics (none for a stage without decorations).
 pub(crate) fn statics(key: &str) -> Vec<StaticMesh> {
     let Some(l) = layouts().get(key) else { return Vec::new() };
-    let present = |p: &PresentData| LookMesh {
-        mesh: PRESENT.into(),
-        materials: vec![PRESENT_MATERIAL.into()],
-        at: p.at,
-        rotation: [0.0, p.yaw, 0.0],
-        scale: p.scale,
-    };
-    l.presents.iter().map(|p| static_of(&present(p), 0b010)).chain(l.pines.iter().map(|p| static_of(p, 1))).collect()
+    l.presents.iter().map(present).collect()
 }
 
-/// A mesh placed by a layout as a stage static, lit by the lights of `channels`.
-fn static_of(m: &LookMesh, channels: u8) -> StaticMesh {
+/// A present placed by a layout as a stage static, lit as the stage is.
+fn present(p: &PresentData) -> StaticMesh {
     StaticMesh {
         pose: mvs_view::MeshPose {
-            mesh: m.mesh.as_str().into(),
-            to_world: crate::stage::to_world(&crate::stage::transform(m.at, m.rotation, m.scale)),
+            mesh: PRESENT.into(),
+            to_world: crate::stage::to_world(&crate::stage::transform(p.at, [0.0, p.yaw, 0.0], p.scale)),
             shown: vec![true; 64],
-            materials: m
-                .materials
-                .iter()
-                .map(|p| mvs_view::MaterialRef { path: p.as_str().into(), ..Default::default() })
-                .collect(),
+            materials: vec![mvs_view::MaterialRef { path: PRESENT_MATERIAL.into(), ..Default::default() }],
             ..Default::default()
         },
         lightmap: None,
-        channels,
+        channels: STAGE_CHANNEL,
         instances: None,
         receives_decals: false,
         sort: 0.0,
-    }
-}
-
-/// The tree's lights of the stage `key` as the lighting pass takes them (none for a stage without a tree).
-pub(crate) fn lights(key: &str) -> Vec<crate::scene::Light> {
-    layouts().get(key).map_or_else(Vec::new, |l| l.lights.iter().enumerate().map(|(k, l)| l.light(k, 0.0)).collect())
-}
-
-/// Follow Pine B's material wind about its pivot. The layout gives the placements at rest.
-/// Unverified: this follows the main bend, not the small flutter of individual needles.
-#[derive(Clone, Copy, Debug)]
-struct PineSway {
-    pivot: [f64; 3],
-    height: f64,
-}
-
-impl PineSway {
-    fn new(pine: &LookMesh) -> Self {
-        Self { pivot: pine.at, height: 1074.87 * pine.scale[2] }
-    }
-
-    fn bend(self, p: [f64; 3], game: f32) -> [f64; 3] {
-        let [x, y, z] = [0, 1, 2].map(|i| p[i] - self.pivot[i]);
-        let phase = (self.pivot[1] * 0.25 + f64::from(game)) * std::f64::consts::FRAC_PI_2;
-        let angle = (phase.sin() + 4.0) * 0.8 * 1.5_f64.to_radians() * (z / self.height).clamp(0.0, 1.0);
-        // Rotate around (-1, 1, 0). Hanging ornaments stay upright.
-        let (sin, cos) = angle.sin_cos();
-        let k = sin * std::f64::consts::FRAC_1_SQRT_2;
-        let shift = z * k + (x + y) * (cos - 1.0) * 0.5;
-        [p[0] + shift, p[1] + shift, self.pivot[2] + z * cos - (x + y) * k]
     }
 }
 
@@ -270,7 +218,6 @@ struct Piece {
     over: bool,
     ride: Option<String>,
     part: Option<Part>,
-    sway: Option<PineSway>,
 }
 
 /// The point (`w` 1) or direction (`w` 0) `p` under the row-vector transform `m`.
@@ -279,18 +226,15 @@ fn apply(m: &[[f64; 4]; 4], p: [f64; 3], w: f64) -> [f64; 3] {
 }
 
 /// The decorations of the stage drawn: the look (compiled once a decorated stage is set), the stage's shapes, the
-/// range of its statics that are its presents and pines, and the player's switch.
+/// range of its statics that are its presents, and the player's switch.
 #[derive(Debug, Default)]
 pub struct Decor {
     look: Option<Look>,
     pieces: Vec<Piece>,
     /// The rides' parts are found (in the first frame drawn with the stage's scenery).
     found: bool,
-    /// The presents' and pines' places in the renderer's statics.
+    /// The presents' places in the renderer's statics.
     pub(crate) statics: Range<usize>,
-    /// The tree's lights' places in the renderer's radial lights and their colours.
-    pub(crate) lights: Range<usize>,
-    pub(crate) light_colors: Vec<[f32; 3]>,
     /// The player turned them off.
     pub(crate) off: bool,
     /// The shapes of one pass, kept between frames.
@@ -299,15 +243,13 @@ pub struct Decor {
 
 impl Decor {
     /// The decorations of the stage `key` (None: a stage that has none, as a custom stage), its presents at
-    /// `statics` of the renderer's statics, its tree's lights (`colors`) at `lights` of its radial lights; the look
-    /// compiled when they draw and it is not yet.
+    /// `statics` of the renderer's statics; the look compiled when they draw and it is not yet.
     pub(crate) fn set(
         &mut self,
         gpu: &Gpu,
         assets: &crate::assets::Assets,
         key: Option<&str>,
         statics: Range<usize>,
-        (lights, colors): (Range<usize>, Vec<[f32; 3]>),
     ) -> Result<()> {
         let layout = key.and_then(|k| layouts().get(k));
         self.pieces = layout.map_or_else(Vec::new, |l| {
@@ -320,14 +262,11 @@ impl Decor {
                         over: s.over || ENTRIES[k].2,
                         ride: s.ride.clone(),
                         part: None,
-                        sway: s.pine.map(|i| PineSway::new(&l.pines[i])),
                     }
                 })
                 .collect()
         });
         self.statics = statics;
-        self.lights = lights;
-        self.light_colors = colors;
         self.found = false;
         if !self.pieces.is_empty() && self.look.is_none() {
             let mut look = Look::build(gpu, assets, look_file(), Some(("decor.hlsl", SHADER)), Path::new("decor"))?;
@@ -340,13 +279,7 @@ impl Decor {
 
     /// The pieces of one pass (`over`: over the weather, else under it) into SceneColor, the look's clock at
     /// the given time (s), the rides where the stage scenery has their parts.
-    pub(crate) fn draw(
-        &mut self,
-        fr: &Frame,
-        (time, game): (f32, f32),
-        over: bool,
-        scenery: Option<&SceneryState>,
-    ) -> Result<()> {
+    pub(crate) fn draw(&mut self, fr: &Frame, time: f32, over: bool, scenery: Option<&SceneryState>) -> Result<()> {
         let Some(look) = &mut self.look else { return Ok(()) };
         if self.off || self.pieces.is_empty() {
             return Ok(());
@@ -363,9 +296,6 @@ impl Decor {
             let mut placed = p.placed.clone();
             if p.ride.is_some() && !p.part.zip(scenery).is_some_and(|(part, s)| part.place(s, &mut placed)) {
                 continue;
-            }
-            if let Some(pine) = p.sway {
-                placed.center = pine.bend(placed.center, game);
             }
             self.scratch.push(placed);
         }
@@ -468,16 +398,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn christmas_layouts_have_no_trees_or_tree_lights() {
-        for (key, stage) in layouts() {
-            assert!(stage.pines.is_empty() && stage.lights.is_empty(), "{key}");
-            for shape in &stage.shapes {
-                assert!(!matches!(shape.entry.as_str(), "Fir" | "Star") && !shape.entry.starts_with("Tree"), "{key}");
-            }
-        }
-    }
-
     /// Every layout reads, names entries of the look and gives each shape at most the look's rows.
     #[test]
     fn layouts_read() {
@@ -486,7 +406,6 @@ mod tests {
         for (key, d) in l {
             for s in &d.shapes {
                 assert!(ENTRIES.iter().any(|e| e.0 == s.entry), "{key}: {}", s.entry);
-                assert!(s.pine.is_none_or(|i| i < d.pines.len()), "{key}: missing pine");
                 assert!(s.params.len() <= 8, "{key}: {} rows", s.params.len());
             }
             assert!(d.presents.iter().all(|p| p.scale.iter().all(|&x| x > 0.0)), "{key}");

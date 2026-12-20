@@ -1488,7 +1488,7 @@ impl Renderer {
         // (the port's own: the Christmas decorations lit by the scene, under the fog so the stage's haze takes them
         // as it takes what stands beside them, and under the weather and the translucent effects)
         if stage {
-            self.decor.draw(&fr, (f.time.real, f.time.game), false, self.scenery.as_ref().map(|s| &s.state))?;
+            self.decor.draw(&fr, f.time.real, false, self.scenery.as_ref().map(|s| &s.state))?;
             self.timer.mark(gpu, "decorations");
         }
         if passes.fog && studio.is_none() {
@@ -1584,7 +1584,7 @@ impl Renderer {
         }
         if stage {
             // (the decorations' bulbs, over the weather so they shine at night)
-            self.decor.draw(&fr, (f.time.real, f.time.game), true, self.scenery.as_ref().map(|s| &s.state))?;
+            self.decor.draw(&fr, f.time.real, true, self.scenery.as_ref().map(|s| &s.state))?;
             self.timer.mark(gpu, "decoration bulbs");
             self.stage_look.draw(&fr, f.time.real)?;
         }
@@ -1688,17 +1688,12 @@ impl Renderer {
         self.show_presents();
     }
 
-    /// The decorations' presents and tree shown or hidden by the switch, the tree's lights lit or dark.
+    /// The decorations' presents shown or hidden by the switch.
     pub(crate) fn show_presents(&mut self) {
         let on = !self.decor.off;
         if let Some(s) = self.statics.get_mut(self.decor.statics.clone()) {
             for m in s {
                 m.pose.shown.fill(on);
-            }
-        }
-        if let Some(l) = self.lights.radial.get_mut(self.decor.lights.clone()) {
-            for (l, c) in l.iter_mut().zip(&self.decor.light_colors) {
-                l.color = if on { *c } else { [0.0; 3] };
             }
         }
     }
