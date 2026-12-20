@@ -16,6 +16,12 @@ pub mod import_view;
 pub mod mods;
 pub mod notes;
 pub mod paint;
+/// Index of the lowest measured latency, preferring the release server on a tie.
+pub fn fastest_region(ms: [Option<u64>; 2]) -> Option<usize> {
+    ms.into_iter().enumerate().filter_map(|(i, m)| m.map(|n| (n, i))).min().map(|(_, i)| i)
+}
+
+mod edit;
 mod screens;
 mod sky;
 pub mod words;
@@ -83,6 +89,7 @@ pub struct InstallStep {
     /// What is wrong with the place.
     pub problem: Option<Note>,
     pub can_continue: bool,
+    pub rejected_path: Option<Note>,
     /// "Back to the default" shows (a chosen root other than the default).
     pub can_default: bool,
     /// Setup was done before: Cancel goes back to Home.
@@ -107,6 +114,9 @@ pub struct BetaStep {
     pub why: Option<String>,
     /// The folders found (None while they are looked for).
     pub sources: Option<Vec<Source>>,
+    pub checking_folder: bool,
+    pub depot_copied: Option<bool>,
+    pub steam_open_failed: bool,
     pub chosen: Option<PathBuf>,
     /// (the port's own) Why the folder typed or picked was not taken, under the folder box.
     pub problem: Option<Note>,
@@ -131,6 +141,8 @@ pub struct Phase {
 /// A run's progress as the screens draw it (launcher.ts drawRun).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Build {
+    /// Import is done, waiting for the store check before returning to Home.
+    pub verifying: bool,
     /// The run stopped with this message (setup's step shows it; Home goes back to its state).
     pub stopped: Option<String>,
     /// 0..1.
@@ -183,6 +195,11 @@ pub struct HomeView {
     /// The status line: its dot, its bold words, the rest.
     pub status: (Tone, String, String),
     pub problem: String,
+    pub update_problem: Option<String>,
+    /// Release offered by the feed, independent of the cached patch notes.
+    pub offered_version: Option<String>,
+    pub checking_update: bool,
+    pub check_failed: bool,
     pub can_rebuild: bool,
     /// Updating: the download's line and its percent.
     pub progress_label: String,
@@ -236,12 +253,17 @@ pub struct OnlineSettingsView {
     /// (the port's own) Where custom games and matchmaking go, and a change the running game holds until its lobby
     /// or queue closes.
     pub summary: OnlineSummary,
+    pub live: bool,
+    pub tested_routes: Option<OnlineSummary>,
     pub held: bool,
     /// The relay's address ('' none), kept while its switch is off; the switch.
     pub relay: String,
     pub relay_on: bool,
     /// (the port's own) online.json's relay ('' none: no hint, no "Use default") and where it is hosted ('' not said).
     pub relay_default: String,
+    pub relay_na: String,
+    pub region_ms: [Option<u64>; 2],
+    pub checking_regions: bool,
     pub relay_region: String,
     /// (the port's own) What the default relay's region means for a far player, under the relay's switch while its
     /// address is the default ('' hidden).
@@ -281,6 +303,10 @@ pub struct OnlineSettingsView {
 /// The settings overlay's facts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SettingsView {
+    pub version: String,
+    pub shortcut_error: bool,
+    pub prebuilt: bool,
+    pub copied: Option<bool>,
     pub online: Box<OnlineSettingsView>,
     pub root: String,
     pub beta: Option<String>,
@@ -354,6 +380,7 @@ pub enum Action {
     PlayNow,
     /// The more menu's "Check for updates".
     CheckUpdates,
+    DismissUpdateProblem,
     OpenRoot,
     /// The settings opened: the app refreshes its facts.
     SettingsOpened,
@@ -380,6 +407,7 @@ pub enum Action {
     TestConnection,
     CopyTest,
     ToggleAdvanced,
+    RestoreOnline,
     /// (the port's own) "Trust new key": the relay in the box or the test's, known with another key than it proved
     /// now, kept with the new one.
     TrustRelay,
@@ -395,6 +423,7 @@ pub enum Action {
     ToggleMod(String),
     MoveMod(String, usize),
     OpenModsFolder,
+    BrowseMods,
     /// The file picker for a .pak or .zip.
     AddMod,
     ApplyMods,
@@ -425,7 +454,11 @@ const TYPE_PAUSE: f64 = 0.6;
 /// The overlays and the parts the page keeps between frames.
 #[derive(Clone, Debug, Default)]
 struct PageState {
+    featured: usize,
+    sweep: Option<screens::Sweep>,
     guide: bool,
+    steam_page: usize,
+    copying_depot: bool,
     settings: bool,
     tab: usize,
     menu: bool,
@@ -434,22 +467,36 @@ struct PageState {
     scroll: [f32; 3],
     /// (the port's own) The Online tab's scroll (its Advanced fold and test lines open).
     online_scroll: f32,
+    connections: bool,
+    test_details: bool,
+    edit_server: bool,
+    reset_network: bool,
+    applying_server: bool,
+    reveal_advanced: bool,
+    confirm_rebuild: bool,
+    feedback_at: Option<f64>,
     copied_at: Option<f64>,
     /// The picture's fade in started.
     picture_at: Option<f64>,
+    from_setup: Option<f64>,
+    reveal_at: Option<f64>,
     /// (the port's own) The patch notes over Home: the release shown (its place in the model's notes), its text's
     /// scroll, and when the cards' pictures' fade in started.
     note: Option<usize>,
     note_scroll: f32,
+    issue_scroll: f32,
     note_pictures_at: Option<f64>,
     screen: Screen,
     /// The Online tab's boxes: the focus, their text, and the page clock of the last key in each.
     focus: Focus,
+    editor: edit::Editor,
     relay_box: String,
     port_box: String,
     typed_at: [Option<f64>; 2],
     /// (the port's own) The setup steps' folder boxes: the install location, the beta's folder.
     root_box: String,
+    root_origin: String,
+    rejected_root: Option<String>,
     beta_box: String,
     /// The beta step's problem line was scrolled into view (once each time one appears).
     beta_problem_shown: bool,
@@ -458,6 +505,7 @@ struct PageState {
     mods: bool,
     mod_open: Option<String>,
     mods_scroll: f32,
+    library_scroll: f32,
     drag: Option<Drag>,
     was_down: bool,
     /// The scroll bar held by the pointer (any pane's).
@@ -475,20 +523,60 @@ struct Drag {
 }
 
 impl PageState {
-    /// The keys typed into the focused box: its text, the pause that looks at it, Enter. The relay box holds 255
-    /// characters (maxlength), the port box 5, a folder box PATH_MAX. (the port's own) Ctrl+C copies the box's text,
-    /// Ctrl+X copies and empties it, Ctrl+Backspace empties it; a Ctrl+V comes as the clipboard's characters (the
-    /// app's).
+    /// Cancel the topmost interaction first.
+    fn escape(&mut self, classic: bool) {
+        if classic {
+            self.bar = None;
+            if self.guide {
+                self.guide = false;
+                self.copying_depot = false;
+                return;
+            }
+            if self.settings {
+                if std::mem::take(&mut self.confirm_rebuild) || std::mem::take(&mut self.reset_network) {
+                    return;
+                }
+                if std::mem::take(&mut self.edit_server) {
+                    self.applying_server = false;
+                    self.focus = Focus::None;
+                    return;
+                }
+            }
+            if self.mods && self.drag.take().is_some() {
+                return;
+            }
+            if self.details && self.screen == Screen::Build {
+                self.details = false;
+                self.scroll[2] = 0.;
+                return;
+            }
+        }
+        self.settings = false;
+        self.guide = false;
+        self.menu = false;
+        self.note = None;
+        if self.mod_open.take().is_none() {
+            self.mods = false;
+        } else if classic {
+            self.mods_scroll = self.library_scroll;
+        }
+        self.drag = None;
+    }
+
+    /// Apply edits, then submit folder paths or schedule connection checks.
     fn type_into(&mut self, m: &Model, keys: &[&str], typed: &[char], t: f64, out: &mut Vec<Action>) {
-        let online = self.settings && self.tab == screens::ONLINE_TAB;
-        let open = match self.focus {
-            Focus::None => false,
-            Focus::Relay | Focus::Port => online,
-            Focus::Root => !self.settings && m.screen == Screen::Install,
-            Focus::Beta => !self.settings && m.screen == Screen::Beta,
-        };
+        self.editor.shift = keys.contains(&"LeftShift") || keys.contains(&"RightShift");
+        let online = self.settings && self.tab == screens::ONLINE_TAB && (!tree_fort_enabled() || self.connections);
+        let open = !self.guide
+            && match self.focus {
+                Focus::None => false,
+                Focus::Relay | Focus::Port => online,
+                Focus::Root => !self.settings && m.screen == Screen::Install,
+                Focus::Beta => !self.settings && m.screen == Screen::Beta,
+            };
         if !open {
             self.focus = Focus::None;
+            self.editor.bind(Focus::None, "");
             return;
         }
         let (k, max) = match self.focus {
@@ -502,37 +590,27 @@ impl PageState {
             Focus::Root => &mut self.root_box,
             _ => &mut self.beta_box,
         };
-        let mut edited = false;
-        for ch in typed {
-            match *ch {
-                // Ctrl+C, Ctrl+X
-                '\u{3}' | '\u{18}' if !text.is_empty() => {
-                    out.push(Action::CopyText(text.clone()));
-                    if *ch == '\u{18}' {
-                        text.clear();
-                        edited = true;
-                    }
-                }
-                // Ctrl+Backspace (Windows' WM_CHAR 0x7F)
-                '\u{7f}' if !text.is_empty() => {
-                    text.clear();
-                    edited = true;
-                }
-                c if !c.is_control() && text.chars().count() < max => {
-                    text.push(c);
-                    edited = true;
-                }
-                _ => {}
-            }
-        }
-        if keys.contains(&"BackSpace") && !typed.contains(&'\u{7f}') && text.pop().is_some() {
-            edited = true;
-        }
+        self.editor.bind(self.focus, text);
+        let edited = self.editor.edit(text, max, keys, typed, out);
         let text = text.clone();
+        if k == 0 && tree_fort_enabled() {
+            if keys.contains(&"Enter") && !text.trim().is_empty() {
+                self.applying_server = true;
+                out.push(Action::RelayEnter(text));
+            }
+            return;
+        }
         if k == 2 {
             // (a folder box acts on Enter only, then lets the keyboard go: the box shows the folder the launcher took)
             if keys.contains(&"Enter") {
                 self.focus = Focus::None;
+                if tree_fort_enabled() {
+                    if m.screen == Screen::Beta {
+                        self.beta_box.clear();
+                    } else {
+                        self.rejected_root = Some(text.clone());
+                    }
+                }
                 out.push(if m.screen == Screen::Install { Action::RootTyped(text) } else { Action::BetaTyped(text) });
             }
             return;
@@ -553,7 +631,19 @@ impl PageState {
 /// The two fixed pictures precede the variable-length list of patch note pictures.
 const HOME_PICTURE: u32 = 0;
 const WORDMARK: u32 = 1;
-const NOTE_PICTURES: u32 = 2;
+/// Tree Fort is the default. Set MVS_TREE_FORT_HOME=0 to compare with the previous launcher.
+pub fn tree_fort_enabled() -> bool {
+    static ENABLED: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var("MVS_TREE_FORT_HOME").as_deref() != Ok("0"));
+    *ENABLED
+}
+const FORT: u32 = 2;
+const FORT_ART: u32 = 3;
+const FINN: u32 = 4;
+const JAKE: u32 = 5;
+const VELMA: u32 = 6;
+const RICK: u32 = 7;
+const NOTE_PICTURES: u32 = 8;
 
 /// The launcher's page on the GPU.
 pub struct LauncherUi {
@@ -574,6 +664,27 @@ impl LauncherUi {
         let mut painter = Painter::new(gpu)?;
         painter.set_picture(WORDMARK, Some(sky::wordmark_texture(gpu)?.into()));
         Ok(LauncherUi { painter, fonts: Fonts::new()?, stars: sky::stars(), page: PageState::default() })
+    }
+
+    /// Background and full portraits from the imported store.
+    pub fn set_tree_fort(&mut self, shot: Option<[std::sync::Arc<Texture>; 3]>) {
+        let [scene, finn, jake] = shot.map_or([None, None, None], |textures| textures.map(Some));
+        if scene.is_none() {
+            self.set_rail_art([None, None]);
+        }
+        self.painter.set_picture(FORT, scene);
+        self.painter.set_picture(FINN, finn);
+        self.painter.set_picture(JAKE, jake);
+    }
+    /// Settings and Mods can each load without the other portrait.
+    pub fn set_rail_art(&mut self, [velma, rick]: [Option<std::sync::Arc<Texture>>; 2]) {
+        self.painter.set_picture(VELMA, velma);
+        self.painter.set_picture(RICK, rick);
+    }
+
+    /// The imported portrait on the preview's news card.
+    pub fn set_feature_art(&mut self, art: Option<std::sync::Arc<Texture>>) {
+        self.painter.set_picture(FORT_ART, art);
     }
 
     /// Home's picture (the night Treehouse), or none.
@@ -619,6 +730,10 @@ impl LauncherUi {
         self.page.mods
     }
 
+    pub fn connections_open(&self) -> bool {
+        self.page.settings && self.page.tab == screens::ONLINE_TAB && self.page.connections
+    }
+
     /// The Online tab scrolled `px` down as the wheel would (a tool's pictures; its draw clamps it to the foot).
     pub fn scroll_online(&mut self, px: f32) {
         self.page.online_scroll = px;
@@ -650,20 +765,23 @@ impl LauncherUi {
         let (size, s) = fit([target.desc.size[0], target.desc.size[1]]);
         let pointer = Pointer { at: pointer.at.map(|p| [p[0] / s, p[1] / s]), ..pointer };
         if keys.contains(&"Escape") {
-            self.page.settings = false;
-            self.page.guide = false;
-            self.page.menu = false;
-            self.page.note = None;
-            // (the Mods page: an opened mod goes back to the list first)
-            if self.page.mod_open.take().is_none() {
-                self.page.mods = false;
-            }
-            self.page.drag = None;
+            self.page.escape(tree_fort_enabled());
         }
         if self.page.note.is_some_and(|k| k >= m.notes.len()) {
             self.page.note = None;
         }
         if m.screen != self.page.screen {
+            if tree_fort_enabled() {
+                self.page.from_setup = (self.page.screen == Screen::Build
+                    && m.screen == Screen::Home
+                    && m.build.verifying
+                    && matches!(m.home.state, HomeState::Ready | HomeState::Update))
+                .then_some(t);
+                self.page.reveal_at = None;
+                self.page.root_origin.clear();
+                self.page.rejected_root = None;
+                self.page.beta_box.clear();
+            }
             if m.screen != Screen::Home {
                 self.page.settings = false;
                 self.page.menu = false;
@@ -705,6 +823,10 @@ impl LauncherUi {
         screens::page(&mut c, m, &mut self.page, &self.stars, &mut out);
         // (a bar let go of is dropped)
         self.page.bar = c.bar.filter(|_| pointer.down);
+        if !pointer.down {
+            self.page.editor.pressed = false;
+            self.page.editor.dragging = false;
+        }
         self.page.was_down = pointer.down;
         self.painter.draw(gpu, target)?;
         Ok(out)
@@ -751,6 +873,35 @@ fn local_seconds() -> u64 {
     }
 }
 
+#[cfg(test)]
+mod navigation_tests {
+    use super::{Focus, PageState};
+
+    #[test]
+    fn escape_cancels_the_prompt_before_leaving_settings() {
+        let mut st = PageState { settings: true, confirm_rebuild: true, ..Default::default() };
+        st.escape(true);
+        assert!(st.settings && !st.confirm_rebuild);
+        st.edit_server = true;
+        st.focus = Focus::Relay;
+        st.escape(true);
+        assert!(st.settings && !st.edit_server && st.focus == Focus::None);
+        st.escape(true);
+        assert!(!st.settings);
+    }
+
+    #[test]
+    fn escape_returns_to_the_previous_mod_row() {
+        let mut st =
+            PageState { mods: true, library_scroll: 275., mod_open: Some("example".into()), ..Default::default() };
+        st.escape(true);
+        assert!(st.mods && st.mod_open.is_none());
+        assert_eq!(st.mods_scroll, 275.);
+        st.escape(true);
+        assert!(!st.mods);
+    }
+}
+
 #[cfg(all(test, not(windows)))]
 mod tests {
     use super::{Action, Focus, Model, PageState, Screen, local_seconds};
@@ -765,7 +916,7 @@ mod tests {
         let typed: Vec<char> = "D:\\Games".chars().collect();
         st.type_into(&m, &[], &typed, 0.0, &mut out);
         assert_eq!((st.root_box.as_str(), out.len()), ("D:\\Games", 0));
-        st.type_into(&m, &[], &['\u{3}'], 0.0, &mut out);
+        st.type_into(&m, &[], &['\u{1}', '\u{3}'], 0.0, &mut out);
         assert_eq!(out.pop(), Some(Action::CopyText("D:\\Games".into())));
         assert_eq!(st.root_box, "D:\\Games");
         st.type_into(&m, &[], &['\u{18}'], 0.0, &mut out);

@@ -15,12 +15,27 @@ pub fn content_size(asked: [u32; 2], display: [u32; 2], work: [u32; 2], frame: [
 }
 
 /// The launcher window's client size, pixels (window.ts openLauncher's zoom, the page's size times it): the page at
-/// the monitor's `scale` (its DPI over 96), smaller to fit the work area of `work` pixels, no smaller than `least`.
+/// the monitor's `scale` (its DPI over 96), with a preferred minimum scale of `least`.
+/// The work area takes priority so all buttons stay reachable even at high DPI on a small display.
 // Deviation: a fixed size (window.ts let the player drag it at the page's aspect ratio and kept the zoom in the
 // settings: Settings.launcherZoom); its first zoom is the saved one's default, 1.
 pub fn launcher_size(page: [u32; 2], scale: f32, work: [u32; 2], least: f32) -> [u32; 2] {
-    let [pw, ph] = [page[0] as f32 * scale, page[1] as f32 * scale];
+    let [pw, ph] = page.map(|v| v as f32);
     let fits = (work[0] as f32 / pw).min(work[1] as f32 / ph);
-    let zoom = fits.min(1.0).max(least);
-    [(pw * zoom).round() as u32, (ph * zoom).round() as u32]
+    let zoom = scale.max(least).min(fits);
+    [pw, ph].map(|v| (v * zoom).round().max(1.0) as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launcher_fits_high_dpi_work_area() {
+        let page = [1100, 660];
+        assert_eq!(launcher_size(page, 2.0, [1280, 680], 0.6), [1133, 680]);
+        assert_eq!(launcher_size(page, 2.5, [1024, 720], 0.6), [1024, 614]);
+        assert_eq!(launcher_size(page, 1.25, [1920, 1040], 0.6), [1375, 825]);
+        assert_eq!(launcher_size(page, 0.5, [1920, 1040], 0.6), [660, 396]);
+    }
 }

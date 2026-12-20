@@ -208,6 +208,7 @@ fn model(notes: Vec<PatchNote>) -> Model {
     m.beta.chosen = Some(PathBuf::from("C:/beta/Paks"));
     let phase = |name: &str, state, n: &str| Phase { name: name.into(), state, n: n.into() };
     m.build = Build {
+        verifying: false,
         stopped: None,
         frac: 0.43,
         now: "Models and textures".into(),
@@ -625,6 +626,8 @@ fn main() -> Result<(), String> {
         ui.frame(&gpu, &target, &m, pointer, &[], &[], 0.0).map_err(|e| e.to_string())?;
         ui.open(false, None, false, false);
         ui.open_mods(open);
+        // Start the workspace transition before capturing the settled page.
+        ui.frame(&gpu, &target, &m, pointer, &[], &[], 0.0).map_err(|e| e.to_string())?;
         ui.frame(&gpu, &target, &m, pointer, &[], &[], a.time).map_err(|e| e.to_string())?;
         ui.frame(&gpu, &target, &m, pointer, &[], &[], a.time).map_err(|e| e.to_string())?;
         let px = gpu.read_texture(&target).map_err(|e| e.to_string())?;

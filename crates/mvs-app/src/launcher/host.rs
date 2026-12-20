@@ -17,7 +17,7 @@ use crate::Result;
 use crate::input::Devices;
 use crate::platform::Window;
 
-/// The smallest the window is made to fit a small screen, of the page's size (window.ts LAUNCHER_MIN_ZOOM).
+/// Preferred minimum scale when the work area allows it (window.ts LAUNCHER_MIN_ZOOM).
 const LEAST_ZOOM: f32 = 0.6;
 /// A minimised launcher's poll of its workers, the game and the updater, instead of a frame.
 const MINIMISED_POLL: Duration = Duration::from_millis(50);
@@ -77,7 +77,10 @@ impl Host {
         let page = PAGE.map(|v| v as u32);
         let window = Window::launcher("MVSC Launcher", page, LEAST_ZOOM)?;
         let (_, s) = fit(window.size);
-        window.set_drag_band((TITLE_BAR * s).round() as u32, (TITLE_BAR_KEEP * s).round() as u32);
+        window.set_drag_band(
+            (TITLE_BAR * s).round() as u32,
+            ((if super::fort::enabled() { 315. } else { TITLE_BAR_KEEP }) * s).round() as u32,
+        );
         let gpu = Gpu::new(o.adapter.as_deref(), false);
         // (Linux: no Vulkan driver DXVK can use is said in a box; the error then ends the program)
         #[cfg(not(windows))]

@@ -39,7 +39,7 @@ use mvs_ui::menu::online_text::{host_start_why_text, off_why_text};
 use mvs_protocol::relay_wire::{KnownRelay, RELAY_PORT, parse_address};
 use mvs_protocol::version::PROTOCOL;
 use mvs_settings::online::{
-    LAN_DISCOVERY_PORT, OnlineConfig, OnlineSetting, effective_online, read_online_config, relay_address, same_address,
+    LAN_DISCOVERY_PORT, OnlineConfig, OnlineSetting, effective_online, read_online_presets, relay_address, same_address,
 };
 use mvs_ui::launcher::{Note, OnlineSettingsView, OnlineSummary, Tone, Way, words as w};
 
@@ -65,6 +65,7 @@ static TESTS: AtomicU32 = AtomicU32::new(0);
 /// whether it tested the relay alone (a game ran) with what started it (a full test again if the game quit).
 #[derive(Debug)]
 struct Testing {
+    obsolete: bool,
     child: Arc<Mutex<Child>>,
     answer: Receiver<Result<TestResult, String>>,
     relay_only: bool,
@@ -73,10 +74,22 @@ struct Testing {
     out: PathBuf,
 }
 
+/// A pair of independent probes. Only the initial comparison or an explicit reset can select a server.
+#[derive(Debug, Default)]
+struct Regions {
+    started: Option<Instant>,
+    pending: Option<Receiver<(usize, Look)>>,
+    ping: [Option<u64>; 2],
+    ids: [Option<String>; 2],
+    choose: bool,
+}
+
 #[derive(Debug)]
 pub struct OnlineTab {
     /// online.json's values.
     file: OnlineConfig,
+    relay_na: Option<String>,
+    regions: Regions,
     probe: Option<(u32, String, Receiver<Look>)>,
     seq: u32,
     status: Note,
@@ -141,8 +154,11 @@ fn port_of(text: &str) -> Option<u16> {
 
 impl OnlineTab {
     pub fn new(file: &Path) -> OnlineTab {
+        let (file, relay_na) = read_online_presets(file, &mut |_| {});
         OnlineTab {
-            file: read_online_config(file, &mut |_| {}),
+            file,
+            relay_na,
+            regions: Regions::default(),
             probe: None,
             seq: 0,
             status: Note::default(),
@@ -235,6 +251,14 @@ impl OnlineTab {
         effective_online(&self.file, s)
     }
 
+    // A check already running must still reap its child, but describes the old settings.
+    pub(super) fn settings_changed(&mut self) {
+        self.tested = None;
+        if let Some(t) = &mut self.test {
+            t.obsolete = true;
+        }
+    }
+
     /// What the tab draws from the player's setting.
     pub fn view(&self, s: &OnlineSetting) -> OnlineSettingsView {
         let c = self.effective(s);
@@ -270,12 +294,17 @@ impl OnlineTab {
         let epic_now = self.backend_line(BackendKind::Epic, w::EPIC_SIGNED_IN, epic_off.clone()).unwrap_or(epic_off);
         let (line, line_detail) = self.line(&c);
         OnlineSettingsView {
+            live: self.net.is_some(),
+            tested_routes: self.tested.as_ref().and_then(|r| r.as_ref().ok()).map(summary_of_test),
             summary: self.net.as_ref().map_or_else(|| summary_of_config(&c, self.relay_other(&c)), summary_of_state),
             held: self.net.as_ref().is_some_and(|n| n.held),
             relay: address,
             relay_on: c.relay.is_some(),
             relay_far: if far { w::relay_region(&region) } else { String::new() },
             relay_default: default,
+            region_ms: self.regions.ping,
+            checking_regions: self.regions.pending.is_some(),
+            relay_na: self.relay_na.clone().unwrap_or_default(),
             relay_region: region,
             eos: c.eos,
             lan: c.lan,
@@ -378,7 +407,7 @@ impl OnlineTab {
         std::thread::spawn(move || {
             let _ = tx.send(run_child(&waited, stdout, &read));
         });
-        self.test = Some(Testing { child, answer: rx, relay_only, game: game.clone(), out });
+        self.test = Some(Testing { obsolete: false, child, answer: rx, relay_only, game: game.clone(), out });
     }
 
     /// A Test connection runs (PLAY waits for it: its Epic sign-in would take the game's place).
@@ -398,6 +427,9 @@ impl OnlineTab {
             Err(mpsc::TryRecvError::Disconnected) => Err(w::TEST_STOPPED.to_owned()),
         };
         let Some(t) = self.test.take() else { return false };
+        if t.obsolete {
+            return true;
+        }
         if let Ok(r) = &got {
             self.relay_seen = r.relay_address.clone().filter(|_| r.relay.is_ok()).map(|a| (a, r.relay_proto));
         }
@@ -451,6 +483,73 @@ impl OnlineTab {
         changed.then(|| w::relay_key_trusted(&address))
     }
 
+    pub(super) fn check_regions(&mut self, choose: bool) {
+        let (Some(eu), Some(na)) = (&self.file.relay, &self.relay_na) else { return };
+        if !choose && self.regions.started.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        for (i, address) in [eu.clone(), na.clone()].into_iter().enumerate() {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send((i, look(&address)));
+            });
+        }
+        self.regions = Regions { started: Some(Instant::now()), pending: Some(rx), choose, ..Regions::default() };
+    }
+
+    pub(super) fn poll_regions(&mut self, s: &mut OnlineSetting) -> Option<String> {
+        let rx = self.regions.pending.as_ref()?;
+        let mut done = false;
+        loop {
+            match rx.try_recv() {
+                Ok((i, answer)) => {
+                    let address = if i == 0 { self.file.relay.as_deref()? } else { self.relay_na.as_deref()? };
+                    if let RelayProbe::Found { relay, ms, proto, .. } = answer
+                        && proto.is_none_or(|p| p == PROTOCOL)
+                        && mvs_protocol::relay_wire::is_key_id(&relay)
+                        && self.expected(s, address).is_none_or(|(expected, _)| expected == relay)
+                    {
+                        self.regions.ping[i] = Some(ms);
+                        self.regions.ids[i] = Some(relay);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    done = true;
+                    break;
+                }
+            }
+        }
+        if !done && self.regions.started?.elapsed() < Duration::from_secs(12) {
+            return None;
+        }
+        self.regions.pending = None;
+        if !self.regions.choose || s.relay.is_some() || s.relay_on == Some(false) {
+            return None;
+        }
+        let i = mvs_ui::launcher::fastest_region(self.regions.ping)?;
+        let address = if i == 0 { self.file.relay.clone()? } else { self.relay_na.clone()? };
+        let id = self.regions.ids[i].take()?;
+        if self.expected(s, &address).is_some_and(|(expected, _)| expected != id) {
+            return None;
+        }
+        self.relay_text.clone_from(&address);
+        self.typed(&address);
+        self.found = Some(KnownRelay { address: address.clone(), id: Some(id) });
+        self.set_relay(s, &address)
+    }
+
+    pub fn restore(&mut self, s: &mut OnlineSetting) {
+        let known_relays = std::mem::take(&mut s.known_relays);
+        *s = OnlineSetting { known_relays, ..OnlineSetting::default() };
+        self.relay_text = relay_address(&self.file, s).unwrap_or_default();
+        self.typed("");
+        self.port_bad = false;
+        self.lan_line = Note::default();
+        self.relay_seen = None;
+    }
+
     pub fn toggle_advanced(&mut self) {
         self.advanced = !self.advanced;
     }
@@ -467,7 +566,8 @@ impl OnlineTab {
         } else {
             return None;
         };
-        let next = (self.file.relay != value).then_some(value);
+        // EU is also the file default. Keep an explicit choice so a future comparison cannot move the player.
+        let next = (self.relay_na.is_some() || self.file.relay != value).then_some(value);
         let mut changed = s.relay != next;
         s.relay = next;
         // (only while the look's bad line stands for this very text: any typing drops it, `typed`)
@@ -701,6 +801,24 @@ fn status_of(n: &NetState) -> NetStatus {
         n.backends.iter().filter_map(|b| b.why.clone().map(|why| BackendOff { kind: b.kind, why })).collect();
     let why = if backends.is_empty() { StatusWhy::SigningIn } else { StatusWhy::Off { backends } };
     NetStatus { online: false, me: String::new(), why }
+}
+
+fn summary_of_test(r: &TestResult) -> OnlineSummary {
+    let custom = match r.uses {
+        TestUses::Relay | TestUses::RelaySlower => Way::Relay,
+        TestUses::Epic => Way::Epic,
+        TestUses::Lan => Way::Lan,
+        TestUses::Nothing => Way::Local,
+    };
+    let queue = match custom {
+        Way::Relay | Way::Epic => custom,
+        _ if r.relay_other_version().is_some() => Way::RelayVersion,
+        _ if r.relay_address.is_none() && matches!(r.epic, Err(OffWhy::NotOn | OffWhy::TurnedOff | OffWhy::Off)) => {
+            Way::Off
+        }
+        _ => Way::SignedOut,
+    };
+    OnlineSummary { custom, queue }
 }
 
 /// The line a test's result gives: what online uses, else why not.
@@ -1234,5 +1352,77 @@ mod tests {
     fn with_no_stdout_and_no_file_the_test_stopped() {
         assert_eq!(result_of(None, ""), Err(w::TEST_STOPPED.to_owned()));
         assert_eq!(result_of(None, "\n  \n"), Err(w::TEST_STOPPED.to_owned()));
+    }
+
+    #[test]
+    fn online_preview_tracks_the_test_until_settings_change() {
+        let mut tab = OnlineTab::new(Path::new("no such online.json"));
+        let mut r =
+            TestResult { uses: TestUses::Lan, relay_address: Some("example.org".into()), ..TestResult::default() };
+        assert_eq!(summary_of_test(&r), OnlineSummary { custom: Way::Lan, queue: Way::SignedOut });
+        r.uses = TestUses::Epic;
+        tab.tested = Some(Ok(r));
+        assert_eq!(
+            tab.view(&OnlineSetting::default()).tested_routes,
+            Some(OnlineSummary { custom: Way::Epic, queue: Way::Epic })
+        );
+        tab.settings_changed();
+        assert!(tab.view(&OnlineSetting::default()).test.is_empty());
+    }
+
+    #[test]
+    fn restoring_connections_keeps_server_trust_and_discards_drafts() {
+        let mut tab = OnlineTab::new(Path::new("no such online.json"));
+        let known = KnownRelay { address: "example.org".into(), id: None };
+        let mut s = OnlineSetting {
+            known_relays: vec![known.clone()],
+            relay_on: Some(false),
+            lan: Some(Some(7500)),
+            eos: Some(false),
+            direct: Some(true),
+            ..Default::default()
+        };
+        tab.set_port(&mut s, "abc");
+        tab.typed("bad address");
+        tab.restore(&mut s);
+        assert_eq!(s, OnlineSetting { known_relays: vec![known], ..Default::default() });
+        assert!(!tab.port_bad && !tab.relay_bad);
+    }
+
+    fn compare(tab: &mut OnlineTab, eu: Look, na: Look) {
+        let (tx, rx) = mpsc::channel();
+        tx.send((1, na)).unwrap();
+        tx.send((0, eu)).unwrap();
+        tab.regions = Regions { pending: Some(rx), started: Some(Instant::now()), choose: true, ..Regions::default() };
+    }
+
+    #[test]
+    fn fastest_region_only_until_the_player_chooses() {
+        let mut tab = OnlineTab::new(Path::new("no such online.json"));
+        tab.file.relay = Some("eu.example".into());
+        tab.file.relay_id = Some(ID_A.into());
+        tab.relay_na = Some("na.example".into());
+        let mut s = OnlineSetting::default();
+        let mut fast = found(ID_B);
+        if let RelayProbe::Found { ms, .. } = &mut fast {
+            *ms = 5;
+        }
+        compare(&mut tab, found(ID_A), fast.clone());
+        assert!(tab.poll_regions(&mut s).is_some());
+        assert_eq!(tab.effective(&s).relay.as_deref(), Some("na.example"));
+        assert_eq!(tab.regions.ping, [Some(20), Some(5)]);
+        tab.restore(&mut s);
+        compare(&mut tab, found(ID_A), fast.clone());
+        tab.set_relay(&mut s, "eu.example");
+        let mut saved = mvs_settings::online::online_setting_of(&serde_json::to_value(&s).unwrap(), &tab.file);
+        assert!(tab.poll_regions(&mut saved).is_none());
+        assert_eq!(saved.relay, Some(Some("eu.example".into())));
+        tab.restore(&mut s);
+        compare(&mut tab, found(ID_B), RelayProbe::Failed(String::new()));
+        assert!(tab.poll_regions(&mut s).is_none());
+        assert_eq!(tab.regions.ping, [None, None]);
+        compare(&mut tab, RelayProbe::Failed(String::new()), fast);
+        assert!(tab.poll_regions(&mut s).is_some());
+        assert_eq!(tab.effective(&s).relay.as_deref(), Some("na.example"));
     }
 }

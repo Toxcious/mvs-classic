@@ -134,7 +134,7 @@ enum Placement {
     Windowed([u32; 2]),
     /// Borderless over the primary display.
     FullScreen,
-    /// The launcher's: `page` at the display's scale, made smaller to fit its work area down to `least` of that,
+    /// The launcher's: `page` at the display's scale, made smaller to fit its work area even below `least` if needed,
     /// centered there; frameless and of a fixed size.
     Launcher { page: [u32; 2], least: f32 },
 }
@@ -209,7 +209,7 @@ impl Window {
     }
 
     /// The launcher's window (window.ts openLauncher): frameless and of a fixed size, `page` at the display's scale
-    /// or smaller to fit, down to `least` of it; centered on the work area of the display under the pointer.
+    /// or smaller to fit even below the preferred minimum; centered on the work area of the display under the pointer.
     pub fn launcher(title: &str, page: [u32; 2], least: f32) -> Result<Window> {
         Self::open(title, Placement::Launcher { page, least })
     }

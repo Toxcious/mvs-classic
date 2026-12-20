@@ -128,6 +128,12 @@ fn default_text(k: &str) -> String {
 /// online.json read whole: a missing or unreadable file is ONLINE_DEFAULTS, a missing or bad field that field's
 /// default; each one `log`ged (it is read once a run).
 pub fn read_online_config(file: &Path, log: &mut dyn FnMut(String)) -> OnlineConfig {
+    read_online_presets(file, log).0
+}
+
+/// The same defaults plus the launcher's optional North American server shortcut.
+/// A selected alternate address uses the player's usual saved relay and trust settings.
+pub fn read_online_presets(file: &Path, log: &mut dyn FnMut(String)) -> (OnlineConfig, Option<String>) {
     let raw = match std::fs::read(file)
         .map_err(|e| e.to_string())
         .and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string()))
@@ -135,7 +141,7 @@ pub fn read_online_config(file: &Path, log: &mut dyn FnMut(String)) -> OnlineCon
         Ok(v) => v,
         Err(e) => {
             log(format!("online config: {} not read ({e}): the defaults are used", file.display()));
-            return ONLINE_DEFAULTS;
+            return (ONLINE_DEFAULTS, None);
         }
     };
     let empty = Map::new();
@@ -156,7 +162,9 @@ pub fn read_online_config(file: &Path, log: &mut dyn FnMut(String)) -> OnlineCon
             }
         }
     }
-    out
+    let na =
+        o.get("relayNA").and_then(address_of).filter(|a| out.relay.as_ref().is_some_and(|eu| !same_address(a, eu)));
+    (out, na)
 }
 
 impl OnlineConfig {
@@ -392,6 +400,12 @@ mod tests {
         assert!(lines[2].starts_with("online config: direct is missing"));
         let missing = read_online_config(&dir.join("none.json"), &mut |l| lines.push(l));
         assert_eq!(missing, ONLINE_DEFAULTS);
+        for (addr, expected) in [("na.example", Some("na.example")), ("bad address", None), ("eu.example", None)] {
+            std::fs::write(&file, json!({"relay":"eu.example","relayNA":addr}).to_string()).unwrap();
+            let (default, na) = read_online_presets(&file, &mut |_| {});
+            assert_eq!(default.relay.as_deref(), Some("eu.example"));
+            assert_eq!(na.as_deref(), expected);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

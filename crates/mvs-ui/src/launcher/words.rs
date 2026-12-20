@@ -43,7 +43,7 @@ pub fn folder_unusable(why: &str) -> String {
 }
 pub const NOT_WRITABLE: &str = "MVS Classic does not have permission to write to this folder. Folders such as Program Files require administrator rights, so choose a different folder.";
 pub const ONEDRIVE: &str = "This folder is synced by OneDrive, which would upload the entire game (about 8 GB). Choose a folder outside OneDrive.";
-pub const TEMP_FOLDER: &str = "This is a temporary folder that Windows may clear. Choose a permanent folder instead.";
+pub const TEMP_FOLDER: &str = "Files in this folder may be cleared automatically. Choose a permanent folder instead.";
 pub const APP_IN_TEMP: &str = "MVS Classic is running from inside a zip file or a temporary folder. Close it, extract the entire zip to a folder of your choice (right-click the zip and choose Extract All), and start it from there.";
 pub const APP_NOT_WRITABLE: &str = "MVS Classic cannot write to its own folder, so it cannot save its settings or install updates. Move the MVS Classic folder to a location outside Program Files.";
 
@@ -595,6 +595,23 @@ pub fn no_vulkan(e: &str) -> String {
 pub const DEVICE_LOST: &str = "The graphics card stopped responding (a driver update or crash), so MVS Classic has to close. Start it again to play.";
 
 // Updates (the launcher's lines, and why a check or a download did not finish).
+pub const PLAY_OPTIONS: &str = "LAUNCHER OPTIONS";
+pub const MANAGE_FILES: &str = "Manage game files";
+pub fn release_title(version: &str) -> String {
+    format!("MVS CLASSIC {version}")
+}
+pub const UPDATE_OFFER: &str = "UPDATE AVAILABLE";
+pub const UPDATE_RESTART: &str = "The launcher will restart automatically after installation.";
+pub const UPDATE_BROWSER: &str = "Open the release page to download the new version.";
+pub const UPDATE_FETCH: &str = "DOWNLOADING";
+pub const UPDATE_UNPACK: &str = "PREPARING UPDATE";
+pub const UPDATE_READY: &str = "Download complete. Preparing files for installation.";
+pub const UPDATE_RETRY: &str = "TRY AGAIN";
+pub const UPDATE_CHECK_RETRY: &str = "Check again";
+pub const UPDATE_FAILED_TITLE: &str = "UPDATE INTERRUPTED";
+pub const CHECK_FAILED_TITLE: &str = "CAN'T CHECK FOR UPDATES";
+pub const UPDATE_LINK: &str = "GET UPDATE";
+pub const UPDATE_NOTES: &str = "Read patch notes";
 pub const CHECKING_UPDATES: &str = "Checking for updates";
 pub const CHECK_UPDATES: &str = "Check for updates";
 pub const PLAY_NOW: &str = "Play without updating";
@@ -804,4 +821,217 @@ pub fn mod_not_added(file: &str, why: &str) -> String {
 }
 pub fn mods_not_saved(why: &str) -> String {
     format!("The mods list could not be saved: {why}")
+}
+
+pub const FORT_NEWS: &str = "WHAT'S NEW";
+pub const FORT_READ: &str = "Read patch notes";
+pub const FORT_INFO: &str = "GAME INFO";
+
+pub const BROWSE_MODS: &str = "Browse GameBanana";
+pub const MOD_MASTER: &str = "Use mods";
+pub const MOD_PAUSED: &str = "Mods are off. Your selections are saved.";
+pub const MOD_NEXT: &str = "Changes apply the next time you press Play.";
+pub const MOD_PRIORITY: &str = "Drag to reorder. If two mods replace the same file, the lower one wins.";
+pub const MOD_DISABLED: &str = "Disabled";
+pub const MOD_CONTENTS: &str = "Mod files";
+pub const MOD_PENDING_FILES: &str = "Enable this mod and press Play or Apply now to see which files it changes.";
+pub const MOD_ENABLED: &str = "Enabled";
+pub const RETRY_COPY: &str = "Retry copy";
+pub const MOD_START: &str = "Add your first mod";
+pub const MOD_SOURCE: &str =
+    "Choose a mod made for the 2022–2023 Open Beta. Mods for the 2024 release are incompatible.";
+pub const MOD_ADD: &str = "Drop the .pak or .zip here, or click to choose a file";
+pub const MOD_FIRST_PLAY: &str =
+    "Press Play to apply your mods. Only you see and hear the changes. Matches play the same for everyone.";
+pub const MOD_GUIDE: [&str; 2] = ["Find an Open Beta mod", "Play with your changes"];
+pub fn mod_count(on: usize, total: usize) -> String {
+    format!("{on} of {total} enabled")
+}
+pub const MOD_LIBRARY: &str = "Mod library";
+pub const MOD_INFO: &str = "Mod details";
+pub const LOCATE_FILES: &str = "LOCATE FILES";
+pub const CHECK_BETA: &str = "Check your Open Beta";
+pub const CHECK_MODS: &str = "Check your mods";
+pub const CHECK_FOLDER: &str = "Launcher folder";
+pub const MODS_STOPPED: &str = "Mods not applied";
+pub const FIND_BETA: &str = "Where to look";
+pub const FIND_HINT: &str =
+    "Choose the folder containing your original Open Beta files. If you moved them, select their new location.";
+pub const SETUP_STEPS: [(&str, &str); 3] = [
+    ("Choose a folder", "Where Classic will go"),
+    ("Find your Open Beta", "The original game files"),
+    ("Build Classic", "Prepare the game for play"),
+];
+pub const SETUP_TITLE: &str = "Install MVS Classic";
+pub const SETUP_LEAD: &str = "Use the suggested folder or choose another drive for Classic.";
+pub const NEED_FILES: &str = "Original game files required";
+pub const NEED_BETA: &str = "MVS Classic uses the original MultiVersus Open Beta files.";
+pub const NEED_HELP: &str = "We'll help you locate or download them in the next step.";
+pub const TARGET: &str = "Classic install folder";
+pub const VERIFY_FOLDER: &str = "Check folder";
+pub const UNDO_PATH: &str = "Undo edit";
+pub const FIND_FILES: &str = "Find Open Beta files";
+pub const FIND_LEAD: &str =
+    "Choose the folder with the original 2023 game files. Classic reads them without changing them.";
+pub const FOUND_FILES: &str = "Open Beta found";
+pub const FOUND_LEAD: &str = "Check both folders before building Classic. Your original files stay untouched.";
+pub const NO_FILES: &str = "We couldn't find the Open Beta automatically.";
+pub const PASTE_FOLDER: &str = "Paste an Open Beta folder path";
+pub const BROWSE_BETA: &str = "Choose Open Beta folder";
+pub const BUILD_NOW: &str = "Build Classic";
+pub const STEAM_HELP: &str = "Need the original files?";
+pub const STEAM_HINT: &str = "Get the Open Beta through Steam.";
+pub const FILES_FROM: &str = "Open Beta folder";
+pub const VERIFYING: &str = "Checking your folder…";
+pub fn setup_space(free: &str, need: &str) -> String {
+    format!("{need} needed  ·  {free} available")
+}
+pub const STEAM_WALKTHROUGH: &str = "Steam download guide";
+pub const STEAM_TABS: [&str; 3] = ["Copy command", "Start download", "Find files"];
+pub const STEAM_TITLES: [&str; 3] = ["Get the Open Beta", "Start the download", "Find your download"];
+pub const STEAM_LEADS: [&str; 3] = [
+    "Sign in to Steam with the account that has MultiVersus in its library. The Open Beta download needs about 8 GB of free space.",
+    "Open the Steam console using the button below. Click the input at the bottom of the console, paste the command and press Enter.",
+    "Steam may show no progress bar. Wait until the console shows the message below, then return here to find the files.",
+];
+pub const DEPOT_LABEL: &str = "Steam console command";
+pub const DEPOT_HINT: &str = "Copying this command won't start the download.";
+pub const DEPOT_ERROR: &str = "Couldn't copy the command. Try again or type it in Steam.";
+pub const DEPOT_COPY: &str = "Copy command";
+pub const PASTE_KEYS: &str = "Ctrl + V";
+pub const RETURN_KEY: &str = "Enter";
+pub const PASTE_HINT: &str = "Paste the command";
+pub const SEND_HINT: &str = "Start the download";
+pub const STEAM_FALLBACK: &str = "If Steam doesn't open, enter steam://open/console in your browser.";
+pub const STEAM_FAILED: &str = "Couldn't open Steam. Try steam://open/console in your browser.";
+pub const STEAM_STARTED: &str = "I started the download";
+pub const STEAM_EXAMPLE: &str = "Look for this message in Steam";
+pub const STEAM_DONE: &str = "Depot download complete";
+pub const STEAM_PATH: &str = "If you choose the folder manually, select depot_1818751 in the path Steam shows.";
+pub const STEAM_LOCATE: &str = "Find downloaded files";
+pub const STEAM_ALREADY: &str = "Already downloaded?";
+pub const IMPORT_TITLE: &str = "Building MVS Classic";
+pub const IMPORT_LAST_CHECK: &str = "Checking the installation";
+pub const IMPORT_WAIT: &str = "Keep the launcher open until setup finishes.";
+pub fn installed_version(version: &str) -> String {
+    if version.is_empty() { "MVS CLASSIC".into() } else { format!("MVS CLASSIC   /   v{version}") }
+}
+pub const LINK_DESKTOP: &str = "Desktop";
+pub const LINK_START: &str = if cfg!(windows) { "Start menu" } else { "Applications menu" };
+pub const ADD_LINK: &str = "Add shortcut";
+pub const LINK_EXISTS: &str = "Added";
+pub const EPIC_HELP: &str =
+    "Use Epic for invites and custom games. It can also find matches if the game server is unavailable.";
+pub const LAN_HELP: &str = if cfg!(windows) {
+    "Play with people on the same Wi-Fi or wired network. Windows may ask for firewall access."
+} else {
+    "Play with people on the same Wi-Fi or wired network."
+};
+pub const LINK_ERROR: &str = "Couldn't create the shortcut. Check your folder permissions and try again.";
+pub const LINK_DEV: &str = "Shortcuts are available in the release build.";
+pub const LINK_HINT: &str = "Choose where to add a shortcut to the launcher.";
+pub const FILES_TARGET: &str = "Classic install folder";
+pub const FILES_ORIGIN: &str = "Original Open Beta files";
+pub const PICK_LOCATION: &str = "Change location";
+pub const PICK_ORIGIN: &str = "Change folder";
+pub const COPY_PATH: &str = "Copy path";
+pub const FILES_BUSY: &str = "Close the game and wait for any active builds to finish before changing files.";
+pub const FILES_HELP: &str = "Rebuild the game";
+pub const REBUILD_HINT: &str = "If game files are missing or damaged, recreate them from your Open Beta.";
+pub const REBUILD_OFF: &str = "Rebuilding is unavailable when using a prebuilt store.";
+pub const REBUILD_MISSING: &str = "Locate your Open Beta files above to enable rebuilding.";
+pub const REBUILD_CONFIRM: &str = "Rebuild all game files now?";
+pub const REBUILD_TIME: &str = "This can take several minutes. You won't be able to play until it finishes.";
+pub const REBUILD_GAME: &str = "Rebuild";
+pub const START_REBUILD: &str = "Start rebuild";
+pub const CONNECTIONS: &str = "Connection settings";
+pub const CONNECTION_STATUS: &str = "Overview";
+pub const CHECK_PLAY: &str = "Check your connection";
+pub const CONNECTION_HINT: &str = "Check if you can join friends and find matches online.";
+pub const PLAY_SERVER: &str = "Game server";
+pub const PLAY_SERVER_HELP: &str = "Use your selected server for custom games, invites and matchmaking.";
+pub const CHANGE_SERVER: &str = "Change server";
+pub const SERVER_ENTER: &str = "Paste the server address your friend gave you. Only use a server you trust.";
+pub const DETAILS_OPEN: &str = "Show test details";
+pub const DETAILS_CLOSE: &str = "Hide test details";
+pub const CONFIGURED: &str = "Your setup";
+pub const IN_GAME_NOW: &str = "In your game";
+pub const CHECK_RESULT: &str = "Test results";
+pub const TEST_ERROR: &str = "The test couldn't finish";
+pub const LAN_ONLY: &str = "Local network only";
+pub const LAN_ONLY_HELP: &str = "You can play custom games on the same network. For matchmaking, check the game server or Epic under Connection settings.";
+pub const NO_SERVICES: &str = "Online play is off";
+pub const NO_SERVICES_HELP: &str = "Turn on the game server or Epic under Connection settings to play online.";
+pub const VERSION_HELP: &str =
+    "The server runs a different game version. Check for updates or choose another server under Connection settings.";
+pub const VERSION_TITLE: &str = "Game versions don't match";
+pub const TEST_OK: &str = "Online play is available";
+pub const RETEST: &str = "Test again";
+pub const TEST_WAIT: &str = "Checking your connection…";
+pub const TEST_WAIT_HELP: &str = "Checking which games you can join with your current settings.";
+pub fn play_scope(route: Way, queue: bool) -> &'static str {
+    match route {
+        Way::Relay | Way::Epic if queue => "Find matches online",
+        Way::Relay | Way::Epic => "Play with friends online",
+        Way::Lan => "Same network only",
+        Way::Local => "This PC only",
+        Way::SigningIn => "Signing in…",
+        Way::SignedOut | Way::RelayVersion | Way::Off => "Unavailable",
+    }
+}
+pub const COPY_ERROR: &str = "Couldn't copy to the clipboard";
+pub const RELEASE_LABEL: &str = "Installed version";
+pub const COPY_VERSION: &str = "Copy version";
+pub const ABOUT_BODY: &str = "MVS Classic is a free fan project that brings back the 2023 MultiVersus Open Beta. The launcher builds the game on your PC using files from your own copy.";
+pub fn play_success(route: Way) -> &'static str {
+    if route == Way::Epic {
+        "Epic is available for custom games and matchmaking."
+    } else {
+        "The game server is available for custom games and matchmaking."
+    }
+}
+pub const CHECK_FAILED: &str = "Couldn't connect online";
+pub const CHECK_FAILED_HELP: &str = "Check your internet connection and try again. If it still fails, check the server address under Connection settings.";
+pub fn route_detail(route: Way) -> &'static str {
+    match route {
+        Way::Lan => "Local network (LAN)",
+        Way::Local => "Local players and bots",
+        Way::SigningIn => "",
+        Way::Off => "Game server and Epic are off",
+        Way::SignedOut => "No online connection",
+        Way::RelayVersion => "Different game version",
+        Way::Relay | Way::Epic => way(route).0,
+    }
+}
+pub const COMMUNITY: &str = "MVS Classic community server";
+pub const CUSTOM_SERVER: &str = "Custom server";
+pub const SERVER_DISABLED: &str = "Game server off";
+pub const SERVER_INTRO: &str = "Play with the community, invite friends and find matches.";
+pub const SERVER_PRIVATE: &str = "Use the same server as your friends to find each other.";
+pub const SERVER_ENABLE: &str = "Turn on the game server in Advanced to use this address.";
+pub const SERVER_MISSING: &str = "No server selected";
+pub const SERVER_ADD: &str = "Choose a server if you have an address from a friend or community.";
+pub const APPLY_SERVER: &str = "Use server";
+pub const LAN_PLAY: &str = "Play over LAN";
+pub const RESET_NETWORK: &str = "Restore recommended settings";
+pub const ONLINE_RESTORED: &str = "Restored recommended connection settings";
+pub const RESET_HELP: &str = "Reset the server and all connection options?";
+pub const RESET_YES: &str = "Restore";
+pub const ADVANCED_HELP: &str = "Server, Epic Online Services and direct connections";
+
+pub const SAVE_SERVER: &str = "Save address";
+
+pub const EU: &str = "EU";
+pub const NA: &str = "NA";
+pub const NORTH_AMERICA: &str = "North America";
+pub const REGIONS_HELP: &str = "EU and NA have separate matchmaking pools. Choose the same region as your friends.";
+
+pub const CHECKING_PING: &str = "Checking ping…";
+pub const NO_PING: &str = "Ping unavailable";
+pub fn region_ping(ms: Option<u64>, checking: bool) -> String {
+    match ms {
+        Some(n) => format!("{n} ms"),
+        None if checking => "…".into(),
+        None => "—".into(),
+    }
 }

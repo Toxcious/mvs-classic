@@ -100,6 +100,8 @@ pub struct Shape {
     /// The 2x2 transform's rows and its origin.
     pub xform: [f32; 4],
     pub origin: [f32; 2],
+    /// Right edge of a slanted reveal, in target pixels at the top of the window.
+    reveal: f32,
     /// A segment's ends; a ring's gap (start angle, length, radians; clockwise from +x).
     pub p: [f32; 4],
     /// The picture's fade: its left side from u p0 (clear) to p1 (whole), its bottom from v p2 (whole) to p3 (clear).
@@ -123,6 +125,7 @@ impl Shape {
             clip: [-1e6, -1e6, 1e6, 1e6],
             xform: [1.0, 0.0, 0.0, 1.0],
             origin: [0.0; 2],
+            reveal: 1e6,
             p: [0.0; 4],
             fade: [0.0; 4],
             picture: 0,
@@ -157,7 +160,7 @@ fn row_of(s: &Shape, atlas_scale: f32) -> Row {
         uv,
         s.clip,
         s.xform,
-        [s.origin[0], s.origin[1], s.opacity, 0.0],
+        [s.origin[0], s.origin[1], s.opacity, s.reveal],
         s.p,
         s.fade,
     ];
@@ -229,7 +232,7 @@ float4 fill_color(Shape s, float2 p) {
 
 float4 MainPS(V v) : SV_Target {
     Shape s = shapes[v.id];
-    if (v.pos.x < s.clip.x || v.pos.y < s.clip.y || v.pos.x >= s.clip.z || v.pos.y >= s.clip.w) discard;
+    if (v.pos.x < s.clip.x || v.pos.y < s.clip.y || v.pos.x >= s.clip.z || v.pos.y >= s.clip.w || v.pos.x + 0.18 * v.pos.y >= s.origin.w) discard;
     float2 p = v.local;
     float soft = max(s.misc.z, 1e-3);
     float4 c;
@@ -503,6 +506,23 @@ impl Painter {
             return;
         }
         self.list.push(s);
+    }
+
+    pub(super) fn mark(&self) -> usize {
+        self.list.len()
+    }
+
+    pub(super) fn fade_since(&mut self, mark: usize, opacity: f32) {
+        for s in &mut self.list[mark..] {
+            s.opacity *= opacity;
+        }
+    }
+
+    /// The diagonal follows the same -0.18 skew as the edge drawn over it.
+    pub(super) fn reveal_since(&mut self, mark: usize, edge: f32) {
+        for s in &mut self.list[mark..] {
+            s.reveal = edge;
+        }
     }
 
     /// Glyph coverage written into the atlas at `at` (`w` x `h` bytes).

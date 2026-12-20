@@ -11,8 +11,80 @@ use super::{
     Action, HOME_PICTURE, HomeState, Model, PageState, PhaseState, Screen, TITLE_BAR, Tone, WINDOW_BUTTON, words as w,
 };
 
+use super::tree_fort_enabled as classic;
+
+mod first_run;
+mod installation;
+mod preferences;
+mod steam_guide;
+
+fn studio(c: &mut Canvas, split: bool) {
+    let [w, h] = c.size;
+    let full = [0., 0., w, h];
+    let f = c.linear(
+        &[(0., hex(0x344caa, 1.)), (0.52, hex(0x1e327c, 1.)), (1., hex(0x101d46, 1.))],
+        [0., 0.],
+        [w * 0.65, h],
+    );
+    c.rect(full, f, 0.);
+    c.xf = Some(([1., -0.18, 0., 1.], [0., 0.]));
+    for i in 0..3 {
+        c.solid([w * 0.25 + 124. * i as f32, 0., 106., h], rgba(136, 169, 255, 0.045), 0.);
+    }
+    if split {
+        let edge = w - 640.;
+        c.solid([edge, 0., w, h], hex(0x687aff, 1.), 0.);
+        c.solid([edge + 7., 0., w, h], hex(0x101e4c, 1.), 0.);
+    }
+    c.xf = None;
+    for row in 0..16 {
+        for col in 0..36 {
+            let k = 1. - row as f32 / 16. - col as f32 / 36.;
+            if k > 0. {
+                c.dot([col as f32 * 10. + (row % 2) as f32 * 5., row as f32 * 10.], 2.7 * k, hex(0x071842, 0.5));
+            }
+        }
+    }
+}
+
+fn sidebar(c: &mut Canvas, r: [f32; 4]) {
+    let rail = [r[0] + 1., r[1] + 1., 219., r[3] - 2.];
+    if classic() {
+        let f = c.down(&[(0., hex(0x304698, 1.)), (1., hex(0x182862, 1.))], rail);
+        c.rect(rail, f, 0.);
+        sky::wordmark(c, r[0] + 27., r[1] + r[3] - 111., 84.);
+    } else {
+        c.solid(rail, rgba(0, 0, 0, 0.25), 0.);
+    }
+    c.solid([r[0] + 220., r[1] + 1., 1., r[3] - 2.], LINE, 0.);
+}
+
+fn tab_background(c: &mut Canvas, br: [f32; 4], on: bool, hv: bool) {
+    if classic() {
+        if on || hv {
+            c.xf = Some(([1., -0.15, 0., 1.], [br[0], br[1] + br[3] * 0.5]));
+            c.solid(br, if on { hex(0x126ad1, 1.) } else { rgba(255, 255, 255, 0.09) }, 0.);
+            if on {
+                c.solid([br[0], br[1], 4., br[3]], hex(0xffd735, 1.), 0.);
+            }
+            c.xf = None;
+        }
+    } else if on {
+        c.solid(br, rgba(233, 168, 74, 0.14), 9.);
+        let pc = c.p.clip;
+        c.clip(Some([br[0], br[1], 3., br[3]]));
+        c.solid(br, ORANGE, 9.);
+        c.p.clip = pc;
+    } else if hv {
+        c.solid(br, rgba(255, 255, 255, 0.04), 9.);
+    }
+}
+
+mod fort;
+pub(super) use fort::Sweep;
 mod mods_page;
 mod patch_notes;
+mod play_options;
 
 fn tone(t: Tone, plain: Rgba) -> Rgba {
     match t {
@@ -26,14 +98,21 @@ fn tone(t: Tone, plain: Rgba) -> Rgba {
 /// The page: its screen, then the overlays over it.
 pub(super) fn page(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Vec<Star>; 3], out: &mut Vec<Action>) {
     c.blocked = st.guide || st.settings || st.mods || st.note.is_some();
+    let full = classic() && m.screen == Screen::Home;
+    if !full {
+        st.sweep = None;
+    }
     let shut = (!st.guide, !st.settings, st.note.is_none(), !st.mods);
     match m.screen {
         Screen::Splash => splash(c, m, &stars[0]),
         Screen::Install | Screen::Beta | Screen::Build => setup(c, m, st, &stars[1], out),
+        Screen::Home if full => fort::navigate(c, m, st, &stars[2], out),
         Screen::Home => home(c, m, st, &stars[2], out),
     }
     // (the title bar over the screens, under the overlays: styles.css .titlebar's z-index 20, .overlay's 25)
-    title_bar(c, out);
+    if !full {
+        title_bar(c, out);
+    }
     c.blocked = false;
     // The click that opened an overlay is the opener's: the overlay, drawn this same frame, would take it for a
     // click outside its box and close at once.
@@ -41,21 +120,34 @@ pub(super) fn page(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Vec<S
         c.pointer.click = false;
     }
     if st.guide {
-        guide(c, st, out);
+        if classic() {
+            if shut.0 {
+                st.steam_page = 0;
+                st.copied_at = None;
+                st.copying_depot = false;
+            }
+            steam_guide::draw(c, m, st, out);
+        } else {
+            guide(c, st, out);
+        }
     }
-    if st.settings && m.screen == Screen::Home {
+    if !full && st.settings && m.screen == Screen::Home {
         settings(c, m, st, out);
     }
-    if m.screen == Screen::Home {
+    if !full && m.screen == Screen::Home && st.mods {
         mods_page::window(c, m, st, out);
-    } else {
+    } else if m.screen != Screen::Home {
         st.mods = false;
     }
-    if m.screen == Screen::Home {
+    if !full && m.screen == Screen::Home {
         patch_notes::window(c, m, st);
     }
     if let Some(p) = &m.app_problem {
-        banner(c, 52.0, 760.0, p, None, rgba(60, 8, 24, 0.92));
+        if !classic() {
+            banner(c, 52.0, 760.0, p, None, rgba(60, 8, 24, 0.92));
+        } else if m.screen != Screen::Home && !st.guide {
+            notice(c, 24., 8., c.size[0] - 152., p, Tone::Warn);
+        }
     }
 }
 
@@ -118,7 +210,11 @@ fn panel(c: &mut Canvas, r: [f32; 4], bg: Rgba, border: Rgba) {
 }
 
 fn splash(c: &mut Canvas, m: &Model, stars: &[Star]) {
-    sky::simple(c, stars);
+    if classic() {
+        studio(c, false);
+    } else {
+        sky::simple(c, stars);
+    }
     let wm_line = 156.0;
     let h = wm_line + 56.0 + 4.0 + 12.0 + 18.0;
     let y = (c.size[1] - h) * 0.5;
@@ -126,10 +222,44 @@ fn splash(c: &mut Canvas, m: &Model, stars: &[Star]) {
     sky::wordmark(c, (c.size[0] - ww) * 0.5, y, wm_line);
     let bx = (c.size[0] - 220.0) * 0.5;
     let by = y + wm_line + 56.0;
-    indeterminate(c, [bx, by, 220.0, 4.0]);
+    if classic() {
+        progress(c, [bx, by, 220., 7.], None, false);
+    } else {
+        indeterminate(c, [bx, by, 220.0, 4.0]);
+    }
     let text = if m.checking { w::CHECKING_UPDATES } else { w::STARTING };
     let tw = c.width(Face::Body, 14.0, 0.0, text);
-    c.text(Face::Body, 14.0, (c.size[0] - tw) * 0.5, by + 4.0 + 12.0, 18.0, text, FAINT);
+    c.text(Face::Body, 14.0, (c.size[0] - tw) * 0.5, by + 4.0 + 12.0, 18.0, text, if classic() { DIM } else { FAINT });
+}
+
+/// The same track for setup, rebuilds and updates. Only active work moves.
+fn progress(c: &mut Canvas, r: [f32; 4], fraction: Option<f32>, stopped: bool) {
+    let [x, y, w, h] = r;
+    c.solid(r, hex(0x304679, 1.), h * 0.5);
+    let (left, width) = if let Some(v) = fraction {
+        (x, w * v.clamp(0., 1.))
+    } else {
+        let phase = (c.t / 1.6).fract() as f32;
+        (x + w * 0.33 * (1. - (phase * 2. * PI).cos()), w * 0.34)
+    };
+    if width > 0. {
+        let fill = [left, y, width, h];
+        if stopped {
+            c.solid(fill, hex(0xff7986, 1.), h * 0.5);
+        } else {
+            let grad = c.linear(&[(0., hex(0x268bff, 1.)), (1., hex(0x59e8ff, 1.))], [left, y], [left + width, y]);
+            c.rect(fill, grad, h * 0.5);
+            if fraction.is_some() {
+                let at = x + (w + 140.) * (c.t / 1.7).fract() as f32 - 70.;
+                let shine = c.linear(
+                    &[(0., hex(0xffffff, 0.)), (0.5, hex(0xffffff, 0.44)), (1., hex(0xffffff, 0.))],
+                    [at - 66., y],
+                    [at + 66., y],
+                );
+                c.rect(fill, shine, h * 0.5);
+            }
+        }
+    }
 }
 
 /// The amber bar's fill (.bar > i: its gradient flowing).
@@ -180,17 +310,27 @@ fn indeterminate(c: &mut Canvas, r: [f32; 4]) {
 const CARD_W: f32 = 610.0;
 
 fn setup(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Star], out: &mut Vec<Action>) {
-    sky::simple(c, stars);
+    if classic() {
+        studio(c, true);
+    } else {
+        sky::simple(c, stars);
+    }
     let step = match m.screen {
         Screen::Install => 1,
         Screen::Beta => 2,
         _ => 3,
     };
-    brand(c, step);
+    brand(c, step, true);
     let card = [c.size[0] - 48.0 - CARD_W, 70.0, CARD_W, c.size[1] - 110.0];
-    panel(c, card, PANEL, LINE);
+    if classic() {
+        c.solid([card[0] + 32., card[1] + 12., 45., 4.], hex(0xffd335, 1.), 0.);
+    } else {
+        panel(c, card, PANEL, LINE);
+    }
     let inner = [card[0] + 34.0, card[1] + 30.0, CARD_W - 68.0, card[3] - 60.0];
     match m.screen {
+        Screen::Install if classic() => first_run::destination(c, m, st, inner, out),
+        Screen::Beta if classic() => first_run::source(c, m, st, inner, out),
         Screen::Install => install(c, m, st, inner, out),
         Screen::Beta => beta(c, m, st, inner, out),
         _ => build(c, m, st, inner, out),
@@ -198,7 +338,7 @@ fn setup(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Star], out: &mu
 }
 
 /// The brand column: the wordmark, the line, the steps, the foot.
-fn brand(c: &mut Canvas, step: u32) {
+fn brand(c: &mut Canvas, step: u32, logo: bool) -> f32 {
     let (x, top, bottom) = (64.0, 70.0, c.size[1] - 40.0);
     let wm = 138.0;
     let lead = c.lines(Face::Body, 16.5, 320.0, w::TAGLINE);
@@ -206,14 +346,17 @@ fn brand(c: &mut Canvas, step: u32) {
     let li = 3.0 + 15.5 * 1.45 + 1.0 + 14.0 * 1.45;
     let h = wm + 30.0 + lead.len() as f32 * lh + 44.0 + (li + 20.0) * 2.0 + li;
     let mut y = top + ((bottom - top - 40.0) - h) * 0.5;
-    sky::wordmark(c, x - 4.0, y, wm);
+    let logo_y = y;
+    if logo {
+        sky::wordmark(c, x - 4.0, y, wm);
+    }
     y += wm + 30.0;
     for l in &lead {
         c.text(Face::Body, 16.5, x, y, lh, l, DIM);
         y += lh;
     }
     y += 44.0;
-    for (k, (title, small)) in w::STEPS.iter().enumerate() {
+    for (k, (title, small)) in (if classic() { w::SETUP_STEPS } else { w::STEPS }).iter().enumerate() {
         let n = k as u32 + 1;
         let (done, cur) = (n < step, n == step);
         let centre = [x + 14.0, y + 14.0];
@@ -221,7 +364,9 @@ fn brand(c: &mut Canvas, step: u32) {
             let col = if done { rgba(99, 214, 160, 0.45) } else { rgba(255, 255, 255, 0.1) };
             c.solid([x + 13.0, y + 32.0, 2.0, li + 20.0 - 36.0], col, 1.0);
         }
-        if cur {
+        if cur && classic() {
+            c.dot(centre, 15., hex(0xffcf33, 1.));
+        } else if cur {
             c.shadow([x, y + 4.0, 28.0, 28.0], rgba(233, 168, 74, 0.3), 14.0, 14.0);
             c.dot(centre, 18.0, rgba(233, 168, 74, 0.16));
             let f = c.down(&[(0.0, hex(0xf0ad4c, 1.0)), (1.0, hex(0xd9862c, 1.0))], [x, y, 28.0, 28.0]);
@@ -236,23 +381,38 @@ fn brand(c: &mut Canvas, step: u32) {
         } else {
             let num = n.to_string();
             let nw = c.width(Face::Display, 15.0, 0.0, &num);
-            if cur {
+            if cur && !classic() {
                 c.text(Face::Display, 15.0, centre[0] - nw * 0.5, y + 1.0, 28.0, &num, rgba(100, 52, 12, 0.8));
             }
-            c.text(Face::Display, 15.0, centre[0] - nw * 0.5, y, 28.0, &num, if cur { WHITE } else { FAINT });
+            c.text(
+                Face::Display,
+                15.0,
+                centre[0] - nw * 0.5,
+                y,
+                28.0,
+                &num,
+                if cur && classic() {
+                    hex(0x102255, 1.)
+                } else if cur {
+                    WHITE
+                } else {
+                    FAINT
+                },
+            );
         }
         let tx = x + 28.0 + 14.0;
         c.text(Face::Semi, 15.5, tx, y + 3.0, 15.5 * 1.45, title, if done || cur { WHITE } else { FAINT });
         c.text(Face::Body, 14.0, tx, y + 3.0 + 15.5 * 1.45 + 1.0, 14.0 * 1.45, small, if cur { DIM } else { FAINT });
         y += li + 20.0;
     }
-    let foot = c.lines(Face::Body, 13.5, 320.0, w::FOOT);
+    let foot = c.lines(Face::Body, 13.5, if classic() { 255. } else { 320. }, w::FOOT);
     let flh = 13.5 * 1.45;
     let mut fy = bottom - foot.len() as f32 * flh;
     for l in &foot {
         c.text(Face::Body, 13.5, x, fy, flh, l, FAINT);
         fy += flh;
     }
+    logo_y
 }
 
 /// A check mark (the steps' and the phases' done: a rotated L) centred at `at`.
@@ -281,8 +441,31 @@ fn head(c: &mut Canvas, r: [f32; 4], eyebrow: &str, extra: Option<&str>, title: 
     y
 }
 
+/// Keep the reason beside the failing control, with an icon as well as a colour cue.
+fn notice(c: &mut Canvas, x: f32, y: f32, wd: f32, text: &str, t: Tone) -> f32 {
+    let col = if t == Tone::Bad { hex(0xff7986, 1.) } else { hex(0xffd25a, 1.) };
+    let lines = c.lines(Face::Medium, 14., wd - 61., text);
+    let h = lines.len() as f32 * 20. + 22.;
+    let r = [x, y, wd, h];
+    let bg = c.linear(
+        &[(0., if t == Tone::Bad { hex(0x432440, 1.) } else { hex(0x39314a, 1.) }), (1., hex(0x1e2b51, 1.))],
+        [x, y],
+        [x + wd, y],
+    );
+    c.rect(r, bg, 6.);
+    c.solid([x, y, 4., h], col, 2.);
+    mark(c, [x + 24., y + 21.], t, false);
+    for (i, line) in lines.iter().enumerate() {
+        c.text_cut(Face::Medium, 14., x + 44., y + 11. + i as f32 * 20., 20., line, WHITE, wd - 58.);
+    }
+    h
+}
+
 /// A note (.note: 13px, its tone) wrapped to `wd` at `y`; its height with its 10px margin.
 fn note(c: &mut Canvas, x: f32, y: f32, wd: f32, n: &str, t: Tone) -> f32 {
+    if classic() && matches!(t, Tone::Warn | Tone::Bad) {
+        return 12. + notice(c, x, y + 12., wd, n, t);
+    }
     10.0 + c.para(Face::Body, 14.5, 14.5 * 1.45, x, y + 10.0, wd, n, tone(t, DIM))
 }
 
@@ -309,6 +492,9 @@ fn path_box(c: &mut Canvas, r: [f32; 3], text: &str, pad: [f32; 2]) -> f32 {
 fn note_line(c: &mut Canvas, n: &super::Note, x: f32, y: f32, wd: f32) -> f32 {
     if n.text.is_empty() {
         return y;
+    }
+    if classic() && matches!(n.tone, Tone::Bad | Tone::Warn) {
+        return y + note(c, x, y, wd, &n.text, n.tone);
     }
     let col = match n.tone {
         Tone::Ok => GOOD,
@@ -337,7 +523,24 @@ fn trust_link(c: &mut Canvas, x: f32, y: f32, out: &mut Vec<Action>) -> f32 {
 /// focus; whether it was clicked.
 #[allow(clippy::too_many_arguments)]
 /// `dim`: its text dim (the relay's box while its switch is off).
-fn field(c: &mut Canvas, r: [f32; 4], text: &str, placeholder: &str, focused: bool, bad: bool, dim: bool) -> bool {
+fn field(
+    c: &mut Canvas,
+    r: [f32; 4],
+    text: &str,
+    placeholder: &str,
+    focused: bool,
+    bad: bool,
+    dim: bool,
+    editor: &mut super::edit::Editor,
+    id: super::Focus,
+) -> bool {
+    let old = c.p.clip;
+    let hit = c.hover(r);
+    let pressed = hit && (c.pressed || (c.pointer.click && !editor.pressed));
+    let focused = focused || pressed;
+    if focused {
+        editor.bind(id, text);
+    }
     let border = if bad {
         BAD
     } else if focused {
@@ -347,6 +550,74 @@ fn field(c: &mut Canvas, r: [f32; 4], text: &str, placeholder: &str, focused: bo
     };
     c.framed(r, Fill::Solid(rgba(0, 0, 0, 0.3)), 1.0, border, 8.0);
     let pad = 12.0;
+    if focused {
+        let left = r[0] + pad;
+        let width = r[2] - pad * 2.;
+        let ty = r[1] + (r[3] - 20.) * 0.5;
+        let measure = |c: &mut Canvas, i: usize| c.width(Face::Body, 15., 0., &text[..i]);
+        if (pressed || (editor.dragging && c.pointer.down))
+            && let Some([px, _]) = c.pointer.at
+        {
+            let target = px - left + editor.scroll;
+            let mut last = 0.;
+            let mut at = text.len();
+            for (i, ch) in text.char_indices() {
+                let next = last + c.width(Face::Body, 15., 0., &text[i..i + ch.len_utf8()]);
+                if target < (last + next) * 0.5 {
+                    at = i;
+                    break;
+                }
+                last = next;
+            }
+            if pressed {
+                editor.pressed = c.pointer.down;
+                editor.dragging = c.pointer.down;
+                if !editor.shift {
+                    editor.anchor = at;
+                }
+                if editor.last_press.is_some_and(|(t, x)| c.t - t < 0.35 && (px - x).abs() < 4.) {
+                    editor.select_all(text);
+                    editor.dragging = false;
+                    editor.last_press = None;
+                } else {
+                    editor.caret = at;
+                    editor.last_press = Some((c.t, px));
+                }
+            } else {
+                editor.caret = at;
+            }
+        }
+        if !c.pointer.down {
+            editor.dragging = false;
+        }
+        let caret = measure(c, editor.caret);
+        editor.scroll =
+            editor.scroll.min(caret).max(caret - width + 2.).min((measure(c, text.len()) - width + 2.).max(0.));
+        let tx = left - editor.scroll;
+        c.p.clip[0] = old[0].max(left * c.s);
+        c.p.clip[2] = old[2].min((left + width) * c.s);
+        if editor.anchor != editor.caret {
+            let a = measure(c, editor.anchor);
+            c.solid([tx + a.min(caret), ty - 1., (caret - a).abs(), 22.], hex(0x196fc6, 1.), 0.);
+        }
+        if text.is_empty() {
+            c.text_cut(Face::Body, 15., left, ty, 20., placeholder, FAINT, width);
+        } else {
+            c.text(Face::Body, 15., tx, ty, 20., text, WHITE);
+        }
+        if editor.anchor == editor.caret && (c.t * 2.).floor() % 2. == 0. {
+            c.solid([tx + caret, ty, 1.5, 20.], WHITE, 0.);
+        }
+        c.p.clip = old;
+        return pressed || hit && c.pointer.click;
+    }
+    let shortened;
+    let text = if classic() && c.width(Face::Body, 15., 0., text) > r[2] - 2. * pad {
+        shortened = first_run::path_end(c, text, (r[2] - 2. * pad - 5.) * 14. / 15.);
+        &shortened
+    } else {
+        text
+    };
     let lh = 20.0;
     let ty = r[1] + (r[3] - lh) * 0.5;
     if text.is_empty() {
@@ -354,11 +625,17 @@ fn field(c: &mut Canvas, r: [f32; 4], text: &str, placeholder: &str, focused: bo
     } else {
         c.text_cut(Face::Body, 15.0, r[0] + pad, ty, lh, text, if dim { DIM } else { WHITE }, r[2] - 2.0 * pad);
     }
-    if focused && (c.t * 2.0).floor() % 2.0 == 0.0 {
-        let tw = c.width(Face::Body, 15.0, 0.0, text).min(r[2] - 2.0 * pad);
-        c.solid([r[0] + pad + tw + 1.0, ty + 1.0, 1.5, lh - 2.0], WHITE, 0.0);
+    false
+}
+
+fn switch_track(on: bool, hover: bool) -> Rgba {
+    if !on {
+        rgba(255, 255, 255, if hover { 0.22 } else { 0.16 })
+    } else if classic() {
+        if hover { hex(0x29b5ff, 1.) } else { hex(0x1898ef, 1.) }
+    } else {
+        ORANGE
     }
-    c.clicked(r)
 }
 
 /// A switch with its label and words (styles.css .toggle.switch); whether it was clicked; the y after it.
@@ -367,7 +644,7 @@ fn switch(c: &mut Canvas, x: f32, y: f32, wd: f32, label: &str, text: &str, on: 
     c.text(Face::Bold, 15.0, x, y, 20.0, label, WHITE);
     let h = c.para(Face::Body, 14.0, 14.0 * 1.45, x, y + 22.0, wd - 64.0, text, DIM);
     let hover = c.hover(sw);
-    c.solid(sw, if on { ORANGE } else { rgba(255, 255, 255, if hover { 0.22 } else { 0.16 }) }, 12.0);
+    c.solid(sw, switch_track(on, hover), 12.0);
     let kx = if on { sw[0] + 22.0 } else { sw[0] + 2.0 };
     c.solid([kx, sw[1] + 2.0, 20.0, 20.0], WHITE, 10.0);
     (c.clicked([x, y, wd, 22.0 + h]), y + 22.0 + h)
@@ -421,7 +698,10 @@ fn online_lines(
     y: f32,
     out: &mut Vec<Action>,
 ) -> f32 {
-    let mut y = online_summary(c, o, x, y + 16.0) + 14.0;
+    if classic() {
+        return preferences::status(c, o, st, x, y, wd, out);
+    }
+    let mut y = online_summary(c, o, x, y + 16.) + 14.;
     // (the port's own) The status card: the one line of online play behind its glowing dot, Test connection and
     // Copy result at its right, or under it when the line would wrap beside them.
     let pad = 16.0;
@@ -469,9 +749,23 @@ fn online_lines(
         out.push(Action::TestConnection);
     }
     if copy && c.button(bx + tw + 8.0, by, w::COPY_TEST, true, Btn::Ghost, false).0 {
+        st.feedback_at = Some(c.t);
         out.push(Action::CopyTest);
     }
     y += ch;
+    y = diagnostics(c, o, x, wd, y, out);
+    y += 16.0;
+    c.hline(x, y, wd, LINE);
+    online_switches(c, o, st, x, wd, y + 17.0, out) + 16.0
+}
+fn diagnostics(
+    c: &mut Canvas,
+    o: &super::OnlineSettingsView,
+    x: f32,
+    wd: f32,
+    mut y: f32,
+    out: &mut Vec<Action>,
+) -> f32 {
     // The test's lines: one row each, a mark of its tone at the left; before a test, what it checks, dim.
     let testing = [super::Note::new(w::TESTING, Tone::Plain)];
     let hint = [super::Note::new(w::TEST_HINT, Tone::Plain)];
@@ -505,9 +799,7 @@ fn online_lines(
     if o.test_trust && !o.testing {
         y = trust_link(c, x, y + 8.0, out);
     }
-    y += 16.0;
-    c.hline(x, y, wd, LINE);
-    online_switches(c, o, st, x, wd, y + 17.0, out) + 16.0
+    y
 }
 
 /// (the port's own) The summary at the tab's top: where custom games and matchmaking go, one row each, and the line
@@ -549,63 +841,93 @@ fn online_switches(
 ) -> f32 {
     use super::Focus;
     let mut y = y;
-    if st.focus != Focus::Relay {
+    if st.focus != Focus::Relay && !st.edit_server {
         st.relay_box.clone_from(&o.relay);
     }
     if st.focus != Focus::Port {
         st.port_box.clone_from(&o.lan_port);
     }
-    let (hit, ny) = switch(c, x, y, wd, w::RELAY, w::RELAY_DESC, o.relay_on);
-    if hit {
-        out.push(Action::ToggleRelay);
-    }
-    y = ny;
-    if !o.relay_far.is_empty() {
-        y += 4.0 + c.para(Face::Body, 13.5, 13.5 * 1.45, x, y + 4.0, wd, &o.relay_far, FAINT);
-    }
-    y += 10.0;
-    let rb = [x, y, wd, 38.0];
-    let relay_text = st.relay_box.clone();
-    let hit = field(c, rb, &relay_text, w::RELAY_PLACEHOLDER, st.focus == Focus::Relay, o.relay_bad, !o.relay_on);
-    let mut inside = hit || c.hover(rb);
-    if hit {
-        st.focus = Focus::Relay;
-    }
-    y += 38.0;
-    // (the default relay under the box, and "Use default" at its right while the box holds another address or none)
-    if !o.relay_default.is_empty() {
-        y += 6.0;
-        let lh = 13.5 * 1.45;
-        let hint = w::relay_default(&o.relay_default, &o.relay_region);
-        c.text_cut(Face::Body, 13.5, x, y, lh, &hint, FAINT, wd - 120.0);
-        if st.relay_box.trim() != o.relay_default {
-            let uw = c.width(Face::Semi, 13.5, 0.0, w::USE_DEFAULT);
-            let ur = [x + wd - uw, y, uw, lh];
-            let hover = c.hover(ur);
-            c.text(Face::Semi, 13.5, ur[0], y, lh, w::USE_DEFAULT, if hover { WHITE } else { ORANGE });
-            if c.clicked(ur) {
-                out.push(Action::RelayEnter(o.relay_default.clone()));
-            }
+    let mut inside;
+    if classic() {
+        y = preferences::server(c, o, st, x, y, wd, out);
+        inside = st.focus == Focus::Relay && st.edit_server && c.hover([x, y - 181., wd, 181.]);
+    } else {
+        let (hit, ny) = switch(c, x, y, wd, w::RELAY, w::RELAY_DESC, o.relay_on);
+        if hit {
+            out.push(Action::ToggleRelay);
         }
-        y += lh;
+        y = ny;
+        if !o.relay_far.is_empty() {
+            y += 4. + c.para(Face::Body, 13.5, 13.5 * 1.45, x, y + 4., wd, &o.relay_far, FAINT);
+        }
+        y += 10.;
+        let rb = [x, y, wd, 38.0];
+        let relay_text = st.relay_box.clone();
+        let hit = field(
+            c,
+            rb,
+            &relay_text,
+            w::RELAY_PLACEHOLDER,
+            st.focus == Focus::Relay,
+            o.relay_bad,
+            !o.relay_on,
+            &mut st.editor,
+            super::Focus::Relay,
+        );
+        inside = hit || c.hover(rb);
+        if hit {
+            st.focus = Focus::Relay;
+        }
+        y += 38.0;
+        // (the default relay under the box, and "Use default" at its right while the box holds another address or none)
+        if !o.relay_default.is_empty() {
+            y += 6.0;
+            let lh = 13.5 * 1.45;
+            let hint = w::relay_default(&o.relay_default, &o.relay_region);
+            c.text_cut(Face::Body, 13.5, x, y, lh, &hint, FAINT, wd - 120.0);
+            if st.relay_box.trim() != o.relay_default {
+                let uw = c.width(Face::Semi, 13.5, 0.0, w::USE_DEFAULT);
+                let ur = [x + wd - uw, y, uw, lh];
+                let hover = c.hover(ur);
+                c.text(Face::Semi, 13.5, ur[0], y, lh, w::USE_DEFAULT, if hover { WHITE } else { ORANGE });
+                if c.clicked(ur) {
+                    out.push(Action::RelayEnter(o.relay_default.clone()));
+                }
+            }
+            y += lh;
+        }
     }
-    y = note_line(c, &o.relay_status, x, y, wd);
+    if !classic() || !o.relay_bad || st.edit_server {
+        y = note_line(c, &o.relay_status, x, y, wd);
+    }
     if o.relay_trust {
         y = trust_link(c, x, y + 6.0, out);
     }
-    y = note_line(c, &o.relay_now, x, y, wd);
-    y += 16.0;
-    c.hline(x, y, wd, LINE);
-    y += 17.0;
-    let (hit, ny) = switch(c, x, y, wd, w::EOS_LABEL, w::EOS_DESC, o.eos);
-    if hit {
-        out.push(Action::ToggleEos);
+    if !classic() {
+        y = note_line(c, &o.relay_now, x, y, wd);
     }
-    y = note_line(c, &o.epic_now, x, ny, wd);
     y += 16.0;
     c.hline(x, y, wd, LINE);
     y += 17.0;
-    let (hit, ny) = switch(c, x, y, wd, w::LAN_LABEL, w::LAN_DESC, o.lan.is_some());
+    if !classic() {
+        let (hit, ny) = switch(c, x, y, wd, w::EOS_LABEL, w::EOS_DESC, o.eos);
+        if hit {
+            out.push(Action::ToggleEos);
+        }
+        y = note_line(c, &o.epic_now, x, ny, wd);
+        y += 16.0;
+        c.hline(x, y, wd, LINE);
+        y += 17.0;
+    }
+    let (hit, ny) = switch(
+        c,
+        x,
+        y,
+        wd,
+        if classic() { w::LAN_PLAY } else { w::LAN_LABEL },
+        if classic() { w::LAN_HELP } else { w::LAN_DESC },
+        o.lan.is_some(),
+    );
     if hit {
         out.push(Action::ToggleLan);
     }
@@ -614,7 +936,10 @@ fn online_switches(
     c.hline(x, y, wd, LINE);
     y += 12.0;
     // the fold: its label and a chevron, LAN's port and the direct links under it while open
-    let fold = [x, y, wd, 24.0];
+    let fold = [x, y, wd, if classic() { 49. } else { 24. }];
+    if classic() {
+        c.text(Face::Body, 14., x, y + 23., 21., w::ADVANCED_HELP, DIM);
+    }
     let hover = c.hover(fold);
     c.text(Face::Bold, 15.0, x, y + 2.0, 20.0, w::ADVANCED, if hover { WHITE } else { DIM });
     let (cx, cy) = (x + wd - 10.0, y + 12.0);
@@ -626,10 +951,28 @@ fn online_switches(
     };
     c.path(&path, 1.8, if hover { WHITE } else { DIM });
     if c.clicked(fold) {
+        if classic() && !o.advanced {
+            st.reveal_advanced = true;
+        }
         out.push(Action::ToggleAdvanced);
     }
-    y += 24.0;
+    y += fold[3];
     if o.advanced {
+        if classic() {
+            y += 16.;
+            for (name, help, on, action, note) in [
+                (w::PLAY_SERVER, w::PLAY_SERVER_HELP, o.relay_on, Action::ToggleRelay, &o.relay_now),
+                (w::EOS_LABEL, w::EPIC_HELP, o.eos, Action::ToggleEos, &o.epic_now),
+            ] {
+                let (hit, ny) = switch(c, x, y, wd, name, help, on);
+                if hit {
+                    out.push(action);
+                }
+                y = note_line(c, note, x, ny, wd) + 14.;
+                c.hline(x, y, wd, LINE);
+                y += 14.;
+            }
+        }
         y += 12.0;
         // (LAN's port while LAN is on: a port typed with LAN off would turn it on)
         if o.lan.is_some() {
@@ -637,7 +980,17 @@ fn online_switches(
             let lw = c.width(Face::Bold, 15.0, 0.0, w::LAN_PORT);
             let pb = [x + lw + 16.0, y, 90.0, 38.0];
             let port_text = st.port_box.clone();
-            let hit = field(c, pb, &port_text, "", st.focus == Focus::Port, o.port_bad, false);
+            let hit = field(
+                c,
+                pb,
+                &port_text,
+                "",
+                st.focus == Focus::Port,
+                o.port_bad,
+                false,
+                &mut st.editor,
+                super::Focus::Port,
+            );
             inside |= hit || c.hover(pb);
             if hit {
                 st.focus = Focus::Port;
@@ -655,6 +1008,9 @@ fn online_switches(
         // (a box folded away lets the keyboard go)
         st.focus = Focus::None;
     }
+    if classic() {
+        y = preferences::restore(c, st, x, y + 14., wd, out);
+    }
     // a click outside both boxes lets the keyboard go
     if c.pointer.click && !inside {
         st.focus = Focus::None;
@@ -671,16 +1027,18 @@ fn body(c: &mut Canvas, r: [f32; 4], scroll: &mut f32, draw: impl FnOnce(&mut Ca
     let h = draw(c, r[1] - *scroll);
     c.p.clip = pc;
     let max = (h - r[3]).max(0.0);
-    if c.hover([r[0], r[1], r[2] + 12.0, r[3]]) && c.pointer.wheel != 0.0 {
+    let gap = if classic() { 18. } else { 6. };
+    let bar_x = r[0] + r[2] + gap;
+    if c.hover([r[0], r[1], r[2] + gap + 9., r[3]]) && c.pointer.wheel != 0.0 {
         *scroll -= c.pointer.wheel * WHEEL_PX;
     }
     let th = if max > 0.0 { (r[3] * r[3] / h).max(24.0) } else { r[3] };
-    let track = [r[0] + r[2], r[1]];
+    let track = [bar_x, r[1]];
     let held = c.bar.filter(|b| b.track == track && max > 0.0);
     let py = c.pointer.at.map_or(0.0, |p| p[1]);
     if let Some(b) = held {
         *scroll = b.scroll0 + (py - b.y0) * max / (r[3] - th);
-    } else if max > 0.0 && c.pressed && c.hover([r[0] + r[2] + 1.0, r[1], 14.0, r[3]]) {
+    } else if max > 0.0 && c.pressed && c.hover([bar_x - 5., r[1], 14.0, r[3]]) {
         let ty = r[1] + (r[3] - th) * (scroll.clamp(0.0, max) / max);
         if py < ty || py >= ty + th {
             // (a press on the track off the thumb: the thumb's middle comes to the pointer)
@@ -691,9 +1049,9 @@ fn body(c: &mut Canvas, r: [f32; 4], scroll: &mut f32, draw: impl FnOnce(&mut Ca
     *scroll = scroll.clamp(0.0, max);
     if max > 0.0 {
         let ty = r[1] + (r[3] - th) * (*scroll / max);
-        let lit = c.bar.is_some_and(|b| b.track == track) || c.hover([r[0] + r[2] + 1.0, ty, 14.0, th]);
+        let lit = c.bar.is_some_and(|b| b.track == track) || c.hover([bar_x - 5., ty, 14.0, th]);
         let col = if lit { rgba(169, 198, 255, 0.45) } else { rgba(169, 198, 255, 0.22) };
-        c.solid([r[0] + r[2] + 6.0, ty + 3.0, 4.0, th - 6.0], col, 2.0);
+        c.solid([bar_x, ty + 3.0, 4.0, th - 6.0], col, 2.0);
     }
 }
 
@@ -712,7 +1070,17 @@ fn install(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut
         }
         let rb = [r[0], y, r[2], 38.0];
         let text = st.root_box.clone();
-        if field(c, rb, &text, w::ROOT_PLACEHOLDER, st.focus == super::Focus::Root, false, false) {
+        if field(
+            c,
+            rb,
+            &text,
+            w::ROOT_PLACEHOLDER,
+            st.focus == super::Focus::Root,
+            false,
+            false,
+            &mut st.editor,
+            super::Focus::Root,
+        ) {
             st.focus = super::Focus::Root;
         } else if c.pointer.click && !c.hover(rb) && st.focus == super::Focus::Root {
             st.focus = super::Focus::None;
@@ -808,7 +1176,8 @@ fn beta(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Ve
     // (a new problem line under the folder box, at the body's end: scrolled into view once)
     if b.problem.is_some() != st.beta_problem_shown {
         st.beta_problem_shown = b.problem.is_some();
-        if st.beta_problem_shown {
+        if st.beta_problem_shown && (!classic() || b.sources.as_ref().is_some_and(|s| !s.is_empty()) || b.why.is_some())
+        {
             // (far past the end, clamped by `body`; f32::MAX would lose the body's height to rounding)
             st.scroll[1] = 1.0e5;
         }
@@ -872,7 +1241,17 @@ fn beta(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Ve
         y += 19.6 + 6.0;
         let fb = [r[0], y, r[2], 38.0];
         let text = st.beta_box.clone();
-        if field(c, fb, &text, w::BETA_PATH_PLACEHOLDER, st.focus == super::Focus::Beta, false, false) {
+        if field(
+            c,
+            fb,
+            &text,
+            w::BETA_PATH_PLACEHOLDER,
+            st.focus == super::Focus::Beta,
+            false,
+            false,
+            &mut st.editor,
+            super::Focus::Beta,
+        ) {
             st.focus = super::Focus::Beta;
         } else if c.pointer.click && !c.hover(fb) && st.focus == super::Focus::Beta {
             st.focus = super::Focus::None;
@@ -881,7 +1260,7 @@ fn beta(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Ve
         if let Some(n) = &b.problem {
             y += note(c, r[0], y, r[2], &n.text, n.tone);
         }
-        y += 22.0;
+        y += if classic() && b.problem.is_some() { 10. } else { 22. };
         // The help row.
         let sw = c.btn_width(w::SHOW_ME, true, Btn::Plain);
         let tw = r[2] - 32.0 - 20.0 - 28.0 - sw;
@@ -916,8 +1295,7 @@ fn beta(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Ve
     }
 }
 
-fn build(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Vec<Action>) {
-    let b = &m.build;
+fn legacy_header(c: &mut Canvas, b: &super::Build, r: [f32; 4]) -> f32 {
     let stopped = b.stopped.is_some();
     let title = if stopped { w::BUILD_STOPPED } else { w::BUILDING };
     let mut y = head(c, r, &w::step_of(3), (!stopped).then_some(w::ONLY_ONCE), title, None);
@@ -975,19 +1353,35 @@ fn build(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut V
         (0.75, rgba(169, 198, 255, 0.7)),
         (1.0, rgba(169, 198, 255, 0.45)),
     ];
-    bar(c, [r[0], y, r[2], 8.0], f, &blue, true);
+    let track = [r[0], y, r[2], 8.];
+    bar(c, track, f, &blue, true);
     y += 8.0 + 10.0;
     c.text_cut(Face::Body, 13.5, r[0], y, 19.6, &b.place, FAINT, r[2]);
     y += 19.6 + 18.0;
     c.hline(r[0], y, r[2], LINE);
     y += 1.0;
-    if let Some(msg) = &b.stopped {
+    y
+}
+
+fn build(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Vec<Action>) {
+    let b = &m.build;
+    let stopped = b.stopped.is_some();
+    let mut y = if classic() { installation::progress_header(c, b, r) } else { legacy_header(c, b, r) };
+    if !classic()
+        && let Some(msg) = &b.stopped
+    {
         y += note(c, r[0], y, r[2], msg, Tone::Bad);
     }
     let actions = r[1] + r[3] - 38.0;
     let br = [r[0], y + 12.0, r[2], actions - 14.0 - (y + 12.0)];
     let details = st.details;
-    body(c, br, &mut st.scroll[2], |c, y| {
+    body(c, br, &mut st.scroll[2], |c, top| {
+        let mut y = top;
+        if classic()
+            && let Some(msg) = &b.stopped
+        {
+            y += notice(c, r[0], top, r[2], msg, Tone::Bad) + 10.;
+        }
         if details {
             let lh = 13.5 * 1.6;
             let mut ly = y;
@@ -999,7 +1393,7 @@ fn build(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut V
                     ly += lh;
                 }
             }
-            ly - y
+            ly - top
         } else {
             // two columns of four rows, filled down
             let col_w = (r[2] - 28.0) * 0.5;
@@ -1011,11 +1405,15 @@ fn build(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut V
                     c.hline(cx, py + rh, col_w, LINE);
                 }
                 let centre = [cx + 9.0, py + rh * 0.5];
+                if classic() && p.state == PhaseState::Now && !stopped {
+                    c.solid([cx - 3., py + 1., col_w + 3., rh - 2.], hex(0x224178, 1.), 5.);
+                }
                 match p.state {
                     PhaseState::Done => {
                         c.dot(centre, 9.0, GOOD);
                         check(c, centre, 0.75, hex(0x06301a, 1.0), 2.0);
                     }
+                    PhaseState::Now if classic() && stopped => mark(c, centre, Tone::Bad, false),
                     PhaseState::Now => {
                         c.ring(centre, 9.0, 2.0, rgba(255, 255, 255, 0.2), None);
                         let a = (c.t / 0.9).fract() as f32 * 2.0 * PI;
@@ -1034,7 +1432,7 @@ fn build(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut V
                     c.text(Face::Body, 14.0, cx + col_w - nw, py + 8.0, 19.6, &p.n, FAINT);
                 }
             }
-            4.0 * (rh + 1.0)
+            y - top + 4.0 * (rh + 1.0)
         }
     });
     let label = if st.details { w::HIDE_DETAILS } else { w::SHOW_DETAILS };
@@ -1052,7 +1450,7 @@ fn build(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut V
         if c.button(x, actions, w::BACK_TO_SETUP, false, Btn::Ghost, false).0 {
             out.push(Action::BackToSetup);
         }
-    } else {
+    } else if !b.verifying {
         x -= c.btn_width(w::CANCEL, false, Btn::Plain);
         if c.button(x, actions, w::CANCEL, false, Btn::Plain, false).0 {
             out.push(Action::CancelBuild);
@@ -1066,10 +1464,16 @@ fn build(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut V
 /// A centred dialog's box (.dialog: translate(-50%, -48%)) with its scrim.
 fn dialog(c: &mut Canvas, wd: f32, h: f32) -> [f32; 4] {
     let full = [0.0, 0.0, c.size[0], c.size[1]];
-    c.solid(full, rgba(3, 8, 28, 0.6), 0.0);
+    c.solid(full, rgba(3, 8, 28, if classic() { 0.83 } else { 0.6 }), 0.0);
     let r = [(c.size[0] - wd) * 0.5, c.size[1] * 0.5 - 0.48 * h, wd, h];
     c.shadow([r[0], r[1] + 30.0, r[2], r[3]], rgba(0, 0, 0, 0.6), 14.0, 80.0);
-    panel(c, r, PANEL_SOLID, rgba(255, 255, 255, 0.14));
+    if classic() {
+        c.solid(r, hex(0x0f1e4c, 1.), 0.);
+        c.solid([r[0], r[1] - 5., wd, 5.], hex(0x637bff, 1.), 0.);
+        c.solid([r[0], r[1] - 5., wd * 0.19, 5.], hex(0xffcf33, 1.), 0.);
+    } else {
+        panel(c, r, PANEL_SOLID, rgba(255, 255, 255, 0.14));
+    }
     r
 }
 
@@ -1216,8 +1620,13 @@ fn guide(c: &mut Canvas, st: &mut PageState, out: &mut Vec<Action>) {
 
 fn home(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Star], out: &mut Vec<Action>) {
     let on = st.picture_at.map_or(0.0, |t0| ((c.t - t0) / 0.6).clamp(0.0, 1.0) as f32);
-    sky::art(c, stars, HOME_PICTURE, on);
-    moon_and_logo(c);
+    if classic() {
+        fort::page(c, m, st, out);
+        return;
+    } else {
+        sky::art(c, stars, HOME_PICTURE, on);
+        moon_and_logo(c);
+    }
     let h = &m.home;
     if h.state == HomeState::Problem && banner(c, 52.0, 640.0, &h.problem, Some(w::LOCATE_IT), rgba(60, 8, 24, 0.9)) {
         out.push(Action::Locate);
@@ -1542,6 +1951,12 @@ fn play_zone(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action
             WHITE,
         );
     }
+    more_menu(c, m, st, out, mr, top);
+}
+
+fn more_menu(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action>, mr: [f32; 4], top: f32) {
+    let h = &m.home;
+    let [more_x, _, more_w, _] = mr;
     let more_clicked = !c.blocked && c.clicked(mr);
     // The more menu.
     if st.menu {
@@ -1601,42 +2016,127 @@ const TABS: [&str; 4] = [w::TAB_GENERAL, w::TAB_FILES, w::TAB_ONLINE, w::TAB_ABO
 /// The Online tab's index in TABS.
 pub(super) const ONLINE_TAB: usize = 2;
 
+/// Full launcher pages share a diagonal rail and a fixed Back target.
+fn workspace(c: &mut Canvas, title: &str, portrait: u32, sweep: Option<Sweep>) -> bool {
+    let height = c.size[1];
+    let rise = sweep.map_or(0., |s| s.portrait_offset(c.t));
+    let bottom = height - 275. + rise;
+    let light = c.radial(&[(0., hex(0x398bef, 0.84)), (1., hex(0x1548b7, 0.))], [122., height - 34.], [179., 238.]);
+    c.rect([0., bottom - 20., 311., 295.], light, 0.);
+    if portrait == super::VELMA {
+        c.picture(portrait, [-109., bottom + 10., 496., 496.], 0., 1., 1., None);
+    } else {
+        c.picture(portrait, [-99., bottom - 58., 420., 420.], 0., 1., 1., None);
+    }
+    rail_title(c, title)
+}
+
+fn rail_title(c: &mut Canvas, title: &str) -> bool {
+    let back = [32., 55., 96., 32.];
+    let ink = if c.hover(back) { WHITE } else { hex(0xa6e6ff, 1.) };
+    c.path(&[[47., 64.], [40., 71.], [47., 78.]], 2.5, ink);
+    c.text(Face::Bold, 14., 57., 55., 32., &w::BACK.to_uppercase(), ink);
+    c.text(Face::Display, 50., 37., 94., 56., &title.to_uppercase(), WHITE);
+    c.clicked(back)
+}
+
+fn page_title(c: &mut Canvas, x: f32, title: &str) {
+    c.solid([x, 65., 40., 4.], hex(0xffcf33, 1.), 0.);
+    c.text(Face::Display, 37., x, 78., 44., &title.to_uppercase(), WHITE);
+}
+
+fn overview(c: &mut Canvas, m: &Model, x: f32, y: f32, wd: f32, out: &mut Vec<Action>) -> f32 {
+    let r = [x, y, wd, 161.];
+    c.solid(r, hex(0x244584, 1.), 0.);
+    c.picture(super::FORT, [x + 1., y + 1., wd - 2., 159.], 0., 1., 1., None);
+    let shade = c.linear(
+        &[(0., hex(0x2343a2, 1.)), (0.52, hex(0x173889, 0.97)), (1., hex(0x2350a0, 0.14))],
+        [x, y],
+        [x + wd, y],
+    );
+    c.rect(r, shade, 0.);
+    sky::wordmark(c, x + wd - 229., y + 26., 106.);
+    let (kind, status, _) = &m.home.status;
+    c.text_with(
+        Face::Bold,
+        13.,
+        1.6,
+        x + 24.,
+        y + 25.,
+        18.,
+        &w::installed_version(&m.settings.version),
+        Fill::Solid(CYAN),
+        None,
+        1.,
+    );
+    c.dot([x + 30., y + 72.], 5., tone(*kind, GOOD));
+    c.text_cut(
+        Face::Bold,
+        21.,
+        x + 46.,
+        y + 54.,
+        36.,
+        if status.is_empty() { w::READY_TO_PLAY } else { status },
+        WHITE,
+        wd - 300.,
+    );
+    c.text_cut(Face::Body, 15., x + 24., y + 101., 26., &m.settings.root, DIM, wd - 278.);
+    let bw = (wd - 14.) * 0.5;
+    for (i, (label, action)) in
+        [(w::OPEN_INSTALL_FOLDER, Action::OpenRoot), (w::OPEN_MODS_FOLDER, Action::OpenModsFolder)]
+            .into_iter()
+            .enumerate()
+    {
+        let a = x + i as f32 * (bw + 14.);
+        let b = [a, y + 171., bw, 56.];
+        c.solid(b, hex(if c.hover(b) { 0x3054a1 } else { 0x203871 }, 1.), 3.);
+        icon(c, a + 18., y + 187., 24., 2., CYAN, ICON_FOLDER);
+        c.text(Face::Semi, 15., a + 55., b[1], b[3], label, WHITE);
+        c.path(&[[a + bw - 30., y + 193.], [a + bw - 24., y + 199.], [a + bw - 30., y + 205.]], 2., CYAN);
+        if c.clicked(b) {
+            out.push(action);
+        }
+    }
+    y + 248.
+}
+
 fn settings(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action>) {
     let s = &m.settings;
-    let r = dialog(c, 900.0, 560.0);
-    // The tabs' column.
-    c.rect([r[0] + 1.0, r[1] + 1.0, 219.0, r[3] - 2.0], Fill::Solid(rgba(0, 0, 0, 0.25)), 0.0);
-    c.solid([r[0] + 220.0, r[1] + 1.0, 1.0, r[3] - 2.0], LINE, 0.0);
-    let (tx, mut ty) = (r[0] + 12.0, r[1] + 22.0);
-    let tl = c.fonts.normal(Face::Display, 24.0 * c.s) / c.s;
-    c.text_with(
-        Face::Display,
-        24.0,
-        0.24,
-        tx + 12.0,
-        ty,
-        tl,
-        &w::SETTINGS.to_uppercase(),
-        Fill::Solid(WHITE),
-        None,
-        1.0,
-    );
-    ty += tl + 18.0;
+    let full = classic();
+    let r = if full {
+        if workspace(c, w::SETTINGS, super::VELMA, st.sweep) {
+            st.settings = false;
+        }
+        [0., 0., c.size[0], c.size[1]]
+    } else {
+        dialog(c, 900., 560.)
+    };
+    let tl = c.fonts.normal(Face::Display, 24. * c.s) / c.s;
+    let (tx, mut ty) = if full {
+        (36., 175.)
+    } else {
+        sidebar(c, r);
+        c.text_with(
+            Face::Display,
+            24.,
+            0.24,
+            r[0] + 24.,
+            r[1] + 22.,
+            tl,
+            &w::SETTINGS.to_uppercase(),
+            Fill::Solid(WHITE),
+            None,
+            1.,
+        );
+        (r[0] + 12., r[1] + 40. + tl)
+    };
     for (k, name) in TABS.iter().enumerate() {
-        let br = [tx, ty, 220.0 - 24.0, 40.0];
+        let br = [tx, ty, if full { 246. } else { 196. }, if full { 46. } else { 40. }];
         let on = st.tab == k;
         let hv = c.hover(br);
-        if on {
-            c.solid(br, rgba(233, 168, 74, 0.14), 9.0);
-            let pc = c.p.clip;
-            c.clip(Some([br[0], br[1], 3.0, br[3]]));
-            c.solid(br, ORANGE, 9.0);
-            c.p.clip = pc;
-        } else if hv {
-            c.solid(br, rgba(255, 255, 255, 0.04), 9.0);
-        }
+        tab_background(c, br, on, hv);
         let col = if on || hv { WHITE } else { DIM };
-        let ic = [br[0] + 12.0, br[1] + 11.5];
+        let ic = [br[0] + 12., br[1] + br[3] * 0.5 - 8.5];
         match k {
             0 => gear(c, [ic[0] + 8.5, ic[1] + 8.5], col),
             1 => icon(c, ic[0], ic[1], 17.0, 2.0, col, ICON_FOLDER),
@@ -1649,20 +2149,47 @@ fn settings(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action>
                 icon(c, ic[0], ic[1], 17.0, 2.0, col, &[&[[12.0, 11.0], [12.0, 17.0]], &[[12.0, 7.75]]]);
             }
         }
-        c.text(Face::Medium, 15.0, br[0] + 12.0 + 17.0 + 10.0, br[1], 40.0, name, col);
+        c.text(Face::Semi, if full { 17. } else { 15. }, br[0] + 39., br[1], br[3], name, col);
         if hv && c.pointer.click {
+            if full && st.tab != k {
+                preferences::reset(st);
+            }
             st.tab = k;
         }
-        ty += 42.0;
+        ty += if full { 51. } else { 42. };
     }
-    // The pane.
-    let (x, wd) = (r[0] + 221.0 + 30.0, r[2] - 221.0 - 60.0);
-    let mut y = r[1] + 24.0;
-    if close_button(c, r[0] + r[2] - 16.0 - 38.0, r[1] + 16.0) {
-        st.settings = false;
+    let rise = st.sweep.as_mut().map_or(0., |s| s.section_offset(c.t, st.tab));
+    let mark = c.p.mark();
+    let (x, wd, mut y) = if full {
+        let x = fort::content_x(c, st);
+        page_title(c, x, TABS[st.tab]);
+        (x, r[2] - 419., 142. + rise)
+    } else {
+        let x = r[0] + 251.;
+        if close_button(c, r[0] + r[2] - 54., r[1] + 16.) {
+            st.settings = false;
+        }
+        c.text_with(
+            Face::Display,
+            24.,
+            0.24,
+            x,
+            r[1] + 24.,
+            tl,
+            &TABS[st.tab].to_uppercase(),
+            Fill::Solid(WHITE),
+            None,
+            1.,
+        );
+        (x, r[2] - 281., r[1] + 24. + tl)
+    };
+    if full {
+        preferences::draw(c, m, st, [x, y, wd, r[3] - y - 34.], out);
+        if rise > 0. {
+            c.p.fade_since(mark, 1. - rise / 16.);
+        }
+        return;
     }
-    c.text_with(Face::Display, 24.0, 0.24, x, y, tl, &TABS[st.tab].to_uppercase(), Fill::Solid(WHITE), None, 1.0);
-    y += tl;
     let h3 = |c: &mut Canvas, y: &mut f32, t: &str| {
         *y += 16.0;
         c.text(Face::Bold, 15.0, x, *y, 15.0 * 1.45, t, WHITE);
@@ -1679,7 +2206,7 @@ fn settings(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action>
         }
     };
     match st.tab {
-        // Deviation: General holds the shortcuts alone: the page's two switches (keep the launcher open, close it
+        // Deviation: The original General tab holds the shortcuts alone: the page's two switches (keep the launcher open, close it
         // when the game starts) were never wired in the TS, and this launcher has no window of its own to keep.
         0 => {
             h3(c, &mut y, w::SHORTCUTS);
@@ -1760,7 +2287,10 @@ fn settings(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action>
             desc(c, &mut y, w::DISCLAIMER_DESC);
         }
     }
-    if c.pointer.click && !c.hover(r) {
+    if rise > 0. {
+        c.p.fade_since(mark, 1. - rise / 16.);
+    }
+    if !full && c.pointer.click && !c.hover(r) {
         st.settings = false;
     }
 }

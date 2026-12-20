@@ -1,9 +1,9 @@
 //! (the port's own) The patch notes on Home: a card for each of the two latest releases under the tagline (its
-//! picture, its version), and a release's notes in a window over Home, the releases listed at its left.
+//! picture, its version), and the release reader with the version list on the left.
 
 use super::super::notes::{Block, NoteAge, PatchNote, Run, words};
 use super::super::{Model, NOTE_PICTURES, PageState, words as w};
-use super::{body, close_button, dialog};
+use super::{body, close_button, dialog, sidebar, tab_background};
 use crate::launcher::draw::*;
 use crate::launcher::fonts::Face;
 use crate::launcher::paint::{CLEAR, Fill, Kind, Rgba, Shape, hex, rgba};
@@ -113,7 +113,7 @@ fn flow(c: &mut Canvas, runs: &[Run], px: f32, lh: f32, x: f32, y: f32, wd: f32,
 /// A release's notes from `top` down in the column `x`, `wd`; their height. Only the parts between `see`'s top and
 /// bottom are drawn.
 fn blocks(c: &mut Canvas, n: &PatchNote, x: f32, top: f32, wd: f32, see: [f32; 2]) -> f32 {
-    let (px, lh) = (14.5, 14.5 * 1.5);
+    let (px, lh) = if super::classic() { (16., 24.) } else { (14.5, 14.5 * 1.5) };
     let text = rgba(232, 240, 255, 0.86);
     let mut y = top;
     if n.blocks.is_empty() {
@@ -126,8 +126,19 @@ fn blocks(c: &mut Canvas, n: &PatchNote, x: f32, top: f32, wd: f32, see: [f32; 2
                 if k > 0 {
                     y += 12.0;
                 }
-                eyebrow(c, x, y, h, CYAN);
-                y += 15.95 + 8.0;
+                if super::classic() {
+                    if k > 0 {
+                        y += 6.;
+                    }
+                    for line in c.lines(Face::Display, 24., wd, &h.to_uppercase()) {
+                        c.text_cut(Face::Display, 24., x, y, 28., &line, hex(0x84e1ff, 1.), wd);
+                        y += 28.;
+                    }
+                    y += 7.;
+                } else {
+                    eyebrow(c, x, y, h, CYAN);
+                    y += 15.95 + 8.;
+                }
             }
             Block::Item { depth, runs } => {
                 let dx = 16.0 + f32::from(*depth) * 18.0;
@@ -166,8 +177,7 @@ pub(super) fn window(c: &mut Canvas, m: &Model, st: &mut PageState) {
     let Some(n) = st.note.and_then(|k| m.notes.get(k)) else { return };
     let r = dialog(c, 900.0, 560.0);
     // The releases' column.
-    c.rect([r[0] + 1.0, r[1] + 1.0, 219.0, r[3] - 2.0], Fill::Solid(rgba(0, 0, 0, 0.25)), 0.0);
-    c.solid([r[0] + 220.0, r[1] + 1.0, 1.0, r[3] - 2.0], LINE, 0.0);
+    sidebar(c, r);
     let (tx, mut ty) = (r[0] + 12.0, r[1] + 22.0);
     let tl = c.fonts.normal(Face::Display, 24.0 * c.s) / c.s;
     let title = w::PATCH_NOTES.to_uppercase();
@@ -177,15 +187,7 @@ pub(super) fn window(c: &mut Canvas, m: &Model, st: &mut PageState) {
         let br = [tx, ty, 220.0 - 24.0, 40.0];
         let on = st.note == Some(k);
         let hv = c.hover(br);
-        if on {
-            c.solid(br, rgba(233, 168, 74, 0.14), 9.0);
-            let pc = c.p.clip;
-            c.clip(Some([br[0], br[1], 3.0, br[3]]));
-            c.solid(br, ORANGE, 9.0);
-            c.p.clip = pc;
-        } else if hv {
-            c.solid(br, rgba(255, 255, 255, 0.04), 9.0);
-        }
+        tab_background(c, br, on, hv);
         c.text(Face::Medium, 15.0, br[0] + 14.0, br[1], 40.0, &other.version, if on || hv { WHITE } else { DIM });
         let (tag, col) = match other.age {
             NoteAge::New => (w::NOTE_NEW, ORANGE),
@@ -243,4 +245,128 @@ pub(super) fn window(c: &mut Canvas, m: &Model, st: &mut PageState) {
     if c.pointer.click && !c.hover(r) {
         st.note = None;
     }
+}
+
+/// The full-page reader keeps the release list and illustration in place while the article scrolls.
+pub(super) fn reader(c: &mut Canvas, m: &Model, st: &mut PageState, mut index: usize) {
+    if super::rail_title(c, w::PATCH_NOTES) {
+        st.note = None;
+    }
+    let [width, height] = c.size;
+    let roomy = m.notes.len() <= 6;
+    let step = if roomy { 72. } else { 45. };
+    for (k, n) in m.notes.iter().take(LISTED).enumerate() {
+        let y = 175. + k as f32 * step;
+        let wd = 274. - (y + step) * 0.13;
+        let r = [36., y, wd, step - 5.];
+        let hover = c.hover(r);
+        if hover && c.pointer.click && index != k {
+            index = k;
+            st.note = Some(k);
+            st.featured = k;
+            st.note_scroll = 0.;
+        }
+        let on = k == index;
+        super::tab_background(c, r, on, hover);
+        let col = if on || hover { WHITE } else { DIM };
+        let line = if roomy { 34. } else { r[3] };
+        let top = y + if roomy { 3. } else { 0. };
+        let (tag, ink) = match n.age {
+            NoteAge::New => (w::NOTE_NEW, hex(0xffdf64, 1.)),
+            NoteAge::Current => (w::NOTE_INSTALLED, hex(0x91ffdd, 1.)),
+            NoteAge::Old => ("", DIM),
+        };
+        let tw = c.width(Face::Semi, 13., 0., tag);
+        c.text_cut(Face::Bold, 17., 52., top, line, &n.version, col, wd - 36. - tw);
+        c.text(Face::Semi, 13., 36. + wd - 15. - tw, top, line, tag, ink);
+        if roomy {
+            c.text_cut(
+                Face::Medium,
+                14.,
+                52.,
+                y + 33.,
+                23.,
+                if n.title.is_empty() || n.title == n.version { &n.date } else { &n.title },
+                if on { WHITE } else { DIM },
+                wd - 32.,
+            );
+        }
+    }
+    let Some(n) = m.notes.get(index) else { return };
+    let rise = st.sweep.as_mut().map_or(0., |s| s.section_offset(c.t, index));
+    let mark = c.p.mark();
+    let x = super::fort::content_x(c, st);
+    let wd = width - 419.;
+    release_header(c, n, st.note_pictures_at, x, 66. + rise, wd);
+    let y = 248. + rise;
+    let pane = [x, y, wd, height - y - 26.];
+    let see = [y, height - 26.];
+    body(c, pane, &mut st.note_scroll, |c, top| blocks(c, n, x, top + 2., wd, see) + 18.);
+    if rise > 0. {
+        c.p.fade_since(mark, 1. - rise / 16.);
+    }
+}
+
+/// Both views use the release's named or version-selected store texture.
+pub(super) fn banner(c: &mut Canvas, n: &PatchNote, r: [f32; 4], loaded: Option<f64>) -> bool {
+    let [x, y, w, h] = r;
+    let art = slot(n);
+    if !c.p.has_picture(art) {
+        return false;
+    }
+    let opacity = loaded.map_or(1., |t| ((c.t - t) / FADE_IN).clamp(0., 1.) as f32);
+    let pw = if w < 400. { w * 0.59 } else { h * 1.95 };
+    let at = x + w - pw;
+    c.picture(art, [at, y, pw, h], 0., 1., opacity, None);
+    let edge = (w - pw) / w;
+    let fade = c.linear(
+        &[
+            (0., hex(0x263581, 1.)),
+            (edge + 0.01, hex(0x204597, 1.)),
+            (edge + 0.075, hex(0x204597, 0.89)),
+            (edge + 0.46 * pw / w, hex(0x204597, 0.)),
+        ],
+        [x, y],
+        [x + w, y],
+    );
+    c.rect(r, fade, 0.);
+    true
+}
+
+pub(super) fn title_lines(c: &mut Canvas, px: f32, limit: f32, title: &str) -> Vec<String> {
+    let mut lines = c.lines(Face::Display, px, limit, title);
+    if lines.len() > 2 {
+        let rest = lines[1..].join(" ");
+        lines.truncate(2);
+        lines[1] = rest;
+    }
+    lines
+}
+
+fn release_header(c: &mut Canvas, n: &PatchNote, loaded: Option<f64>, x: f32, y: f32, wd: f32) {
+    let r = [x, y, wd, 154.];
+    let fill =
+        c.linear(&[(0., hex(0x233d93, 1.)), (0.55, hex(0x213d93, 1.)), (1., hex(0x50cfff, 1.))], [x, y], [x + wd, y]);
+    c.rect(r, fill, 0.);
+    let art = super::super::FORT_ART;
+    if !banner(c, n, r, loaded) {
+        c.xf = Some(([1., -0.18, 0., 1.], [x, y]));
+        for dx in [0., 51.] {
+            c.solid([x + wd - 165. + dx, y, 36., 154.], rgba(255, 255, 255, 0.08), 0.);
+        }
+        c.xf = None;
+        c.picture(art, [x + wd - 211., y - 36., 190., 190.], 0., 1., 1., None);
+    }
+    c.solid([x, y, 48., 4.], hex(0xffd335, 1.), 0.);
+    let x = x + 24.;
+    eyebrow(c, x, y + 19., &n.version, hex(0x9feaff, 1.));
+    let title = if n.title.is_empty() { &n.version } else { &n.title }.to_uppercase();
+    let limit = wd - 310.;
+    let px = if c.width(Face::Display, 42., 0., &title) > limit { 33. } else { 42. };
+    let lines = title_lines(c, px, limit, &title);
+    let step = if lines.len() > 1 { 34. } else { 64. };
+    for (i, line) in lines.iter().take(2).enumerate() {
+        c.text_cut(Face::Display, px, x - 2., y + 41. + i as f32 * step, step, line, WHITE, limit);
+    }
+    c.text(Face::Medium, 14., x, y + 115., 22., &n.date, WHITE);
 }

@@ -169,7 +169,7 @@ enum Placement {
     /// Borderless over the primary monitor.
     FullScreen,
     /// The launcher's: `page` (its layout's size, in the monitor's 96-DPI units) at the monitor's scale, made smaller
-    /// to fit its work area down to `least` of that, centred there; frameless and of a fixed size.
+    /// to fit its work area even below `least` if needed, centred there; frameless and of a fixed size.
     Launcher { page: [u32; 2], least: f32 },
 }
 
@@ -216,7 +216,7 @@ impl Window {
     }
 
     /// The launcher's window (window.ts openLauncher): frameless and of a fixed size, `page` at the monitor's scale
-    /// or smaller to fit, down to `least` of it; centred on the work area of the monitor under the pointer.
+    /// or smaller to fit even below the preferred minimum; centred on the work area of the monitor under the pointer.
     pub fn launcher(title: &str, page: [u32; 2], least: f32) -> Result<Window> {
         Self::open(title, Placement::Launcher { page, least })
     }
@@ -1151,10 +1151,10 @@ mod tests {
 
     #[test]
     fn the_launcher_fits_its_work_area() {
-        // (the page at the monitor's scale when it fits; smaller to fit; never below the least zoom)
+        // (the page at the monitor's scale when it fits; smaller to fit even below the preferred minimum)
         assert_eq!(launcher_size([1200, 720], 1.0, [1920, 1040], 0.6), [1200, 720]);
         assert_eq!(launcher_size([1200, 720], 1.5, [3840, 2100], 0.6), [1800, 1080]);
         assert_eq!(launcher_size([1200, 720], 1.5, [1920, 1040], 0.6), [1733, 1040]);
-        assert_eq!(launcher_size([1200, 720], 1.0, [600, 400], 0.6), [720, 432]);
+        assert_eq!(launcher_size([1200, 720], 1.0, [600, 400], 0.6), [600, 360]);
     }
 }
