@@ -835,7 +835,7 @@ fn run(a: Args) -> mvs_app::Result<()> {
     let online_on = shell.online.is_some() || a.run.online.is_some();
     crash::set_line("online", (if online_on { "on" } else { "off" }).to_owned());
     // (a replay file plays at once under a script too: its frames drive the replay's controls)
-    let first = if a.run.script.active() && a.play_replay.is_none() {
+    let first = if a.run.script.active() && a.play_replay.is_none() && a.results_test.is_none() {
         Go::Title
     } else if let Some(t) = a.results_test {
         let fighters = a.fighters.clone().unwrap_or_else(|| vec!["shaggy".to_owned()]);
@@ -844,6 +844,7 @@ fn run(a: Args) -> mvs_app::Result<()> {
             then: mvs_app::app::MatchEnd::Home,
             shot: a.run.first.results_shot,
             out: a.run.first.out.clone(),
+            preview_rematch: t.rematch,
             toast: t.toast,
         }))
     } else if let Some(start) = online {

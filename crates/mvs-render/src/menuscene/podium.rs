@@ -55,6 +55,108 @@ const VICTORY_VO_DELAY: f64 = 3.0;
 pub const STANDINGS_BACK: f64 = 900.0;
 pub const STANDINGS_UP: f64 = 90.0;
 
+/// Center X and row offset shared by the fighters, banner art and stat panels.
+/// Keep teams intact when they fit. In free-for-all, fill rows in placement order.
+pub fn card_position(total: usize, winners: usize, ffa: bool, j: usize) -> [f64; 2] {
+    let split = if total <= 4 {
+        total
+    } else if !ffa && winners <= 4 && total - winners <= 4 {
+        winners
+    } else {
+        total.div_ceil(2)
+    };
+    let (n, i, y) = if j < split { (split, j, 0.) } else { (total - split, j - split, 420.) };
+    [960. + (i as f64 - (n as f64 - 1.) * 0.5) * 440., y]
+}
+
+/// Team colours in finish order, with teammates adjacent. Give each pair its
+/// own column. With larger teams, prefer a row break between teams.
+pub fn team_card_position(teams: impl Iterator<Item = u8>, j: usize) -> [f64; 2] {
+    let mut sizes = [0usize; 4];
+    let mut previous = None;
+    let (mut count, mut total, mut column, mut row) = (0, 0, 0, 0);
+    for team in teams {
+        if previous != Some(team) {
+            count += 1;
+            previous = Some(team);
+        }
+        if total == j {
+            column = count - 1;
+            row = sizes[column];
+        }
+        sizes[count - 1] += 1;
+        total += 1;
+    }
+    if total > 4 && sizes.iter().all(|&n| n <= 2) {
+        let y = if sizes[column] == 1 { 210. } else { row as f64 * 420. };
+        return [960. + (column as f64 - (count as f64 - 1.) * 0.5) * 440., y];
+    }
+    let mut end = 0;
+    let split = sizes[..count]
+        .iter()
+        .filter_map(|&size| {
+            end += size;
+            (end <= 4 && total - end <= 4).then_some(end)
+        })
+        .min_by_key(|&n| n.abs_diff(total.div_ceil(2)))
+        .unwrap_or(total.div_ceil(2));
+    card_position(total, split, false, j)
+}
+
+// Deviation: keep the original two lighting slots but extend the winner
+// lineup across the trophy backdrop. Positive Y is screen left.
+fn winner_lane(index: usize, count: usize) -> f64 {
+    (0.5 * (count - 1) as f64 - index as f64) * if count == 3 { 420. } else { 350. }
+}
+
+/// Shared horizontal travel for the duel actor, banner and nameplate, in 1080p units.
+pub fn duel_slide(age: f64, winner: bool) -> f64 {
+    let t = ((age - 0.12) / 0.64).clamp(0., 1.);
+    let remaining = (1. - t).powi(3) * (1. + 3. * t);
+    if winner { -730. * remaining } else { 730. * remaining }
+}
+
+/// Shared by the banner, plate and fighter. Centre cards lead, with each row
+/// entering from its nearer edge in the camera's 1080-unit frame.
+pub fn card_rise(age: f64, [x, row]: [f64; 2], compact: bool) -> f64 {
+    let delay = 0.17 + (x - 960.).abs() / 440. * 0.065 + if row > 0. { 0.055 } else { 0. };
+    let t = ((age - delay) / 0.60).clamp(0., 1.);
+    let start = if !compact {
+        1040.
+    } else if row == 0. {
+        -630.
+    } else {
+        1080. - row
+    };
+    start * (1. - t).powi(3) * (1. + 3. * t)
+}
+
+/// The art above the nameplate. Inset the sides to stay inside the tilted
+/// edges even at the narrow corners. Winners move freely until their cards
+/// catch up, then the window closes around them over the end of the move.
+fn card_window(age: f64, [x, row]: [f64; 2], winner: bool, duel: bool, compact: bool) -> [f64; 4] {
+    let (center, top, half, height) = if duel {
+        let center = if winner { 352. } else { 1568. };
+        (center + duel_slide(age, winner), 138., 274., 711.)
+    } else {
+        let top = 138. + row + card_rise(age, [x, row], compact);
+        (x, top, if compact { 194. } else { 188. }, if compact { 236. } else { 564. })
+    };
+    let pad = if winner { 1080. * ((0.79 - age) / 0.39).clamp(0., 1.).powi(2) } else { 0. };
+    [center - half - pad, top - pad, center + half + pad, top + height + pad]
+}
+
+/// Same aspect fit as the card camera, including reduced 3D resolution.
+pub(super) fn window_pixels(rect: [f64; 4], output: [u32; 2], target: [u32; 2]) -> [i32; 4] {
+    let [w, h] = output.map(|v| f64::from(v.max(1)));
+    let fit = (w / 1920.).min(h / 1080.);
+    std::array::from_fn(|i| {
+        let axis = i % 2;
+        let p = 0.5 + (rect[i] - [960., 540.][axis]) * fit / [w, h][axis];
+        (p.clamp(0., 1.) * f64::from(target[axis])).round() as i32
+    })
+}
+
 /// DeterminePreviewActor (level Blueprint @598): the preview actors per result index, by team style.
 fn slots_of(team_style: u8) -> Option<([usize; 2], usize, [usize; 3], usize)> {
     // (winners, winner count, losers, loser count)
@@ -134,6 +236,14 @@ fn channel_of(tag: &str, team_style: u8) -> u8 {
     }
 }
 
+// Deviation: the card reveal uncovers the title during the original one-second
+// hold. Start its keyed descent under the wipe and settle as the fighters appear.
+// Only retime height, so the sideways sweep stays on the planes' clock.
+fn title_height_time(t: f64) -> f64 {
+    let descent = ((t - 0.15) / (1.6 - 0.15)).clamp(0., 1.);
+    t.max(1. + 0.8 * descent)
+}
+
 /// How far a keyed Y value is along the channel's last key, the one that parks the piece left of the frame (place):
 /// 0 up to the key before it (sequence time `t`), 1 at it.
 fn leaving(c: Option<&Channel>, t: f64, y: f64) -> f64 {
@@ -154,6 +264,10 @@ fn format_error(what: &str, why: String) -> Error {
 struct Fighter {
     /// The preview actor's index.
     pa: usize,
+    card: [f64; 2],
+    card_loc: [f64; 3],
+    card_scale: f64,
+    intro: ([f64; 3], f64),
     view: PreviewView,
     loc: [f64; 3],
     /// The mesh scale.
@@ -212,9 +326,46 @@ struct Started {
 }
 
 impl Started {
+    // Deviation: card rows with more fighters than native slots reuse the
+    // slot's facing, lighting and montage settings, never its actor identity.
+    fn extended(&self) -> bool {
+        !self.big
+            && match self.team_style {
+                1 => self.winners.len() > 2 || self.losers.len() > 2,
+                2 => self.losers.len() > 3,
+                _ => false,
+            }
+    }
+
+    fn template(&self, pa: usize) -> usize {
+        if !self.extended() {
+            return pa;
+        }
+        let winner = pa < self.winners.len();
+        let i = if winner { pa } else { pa - self.winners.len() };
+        if self.team_style == 2 {
+            if winner { 1 } else { [0, 2, 3][i % 3] }
+        } else if winner && self.winners.len() == 1 {
+            2
+        } else if !winner && self.losers.len() == 1 {
+            3
+        } else if winner {
+            [1, 2][i % 2]
+        } else {
+            [0, 3][i % 2]
+        }
+    }
+
     /// The preview actor of the `index`th winner or loser (`actor_in` by the list's length; a big match's second
     /// list takes the team style's losers' places as they are).
     fn actor(&self, index: usize, winner: bool) -> Option<usize> {
+        if self.extended() {
+            return if winner {
+                (index < self.winners.len()).then_some(index)
+            } else {
+                (index < self.losers.len()).then_some(self.winners.len() + index)
+            };
+        }
         if self.big && !winner {
             return actor_of(self.team_style, index, false);
         }
@@ -252,6 +403,16 @@ fn share(t: &Texture) -> Texture {
     }
 }
 
+// Express a point in the original podium camera's 1920x1080 frame on a
+// plane of the card camera. Preserve its apparent scale at that depth.
+fn project_intro(camera: &Camera, at: [f64; 3], back: f64) -> ([f64; 3], f64) {
+    let pixel = |p| super::main_menu::project_pixels(camera, p, [1920, 1080]).unwrap_or([960., 540.]);
+    let [x, y] = pixel(at);
+    let scale = (pixel([at[0], at[1] + 1., at[2]])[0] - x).abs();
+    let ratio = 1. + back / PodiumLevel::card_camera([1920, 1080]).origin[0];
+    ([-back, (960. - x) * ratio, (540. - y) * ratio], scale * ratio)
+}
+
 /// The podium.
 #[derive(Debug)]
 pub struct PodiumLevel {
@@ -260,6 +421,9 @@ pub struct PodiumLevel {
     glow: Option<Glow>,
     plane: Arc<str>,
     started: Option<Started>,
+    cards: bool,
+    card_previews: usize,
+    card_age: f64,
     /// The planes' material set: the local result (DetermineWinningTeam).
     you_won: bool,
     /// Sequence time; -1 until the first tick (the sequences start one frame after the level's BeginPlay).
@@ -275,6 +439,8 @@ pub struct PodiumLevel {
     lerp_from: [f64; 3],
     shaker: mvs_view::camera::CameraShaker,
     fighters: Vec<Fighter>,
+    /// Keyed by preview actor, including repeated picks of the same fighter.
+    loading: Vec<(usize, mvs_load::Ticket<Option<PreviewView>>)>,
     banners: Vec<PodiumBanner>,
     widgets: Vec<WidgetView>,
     /// UI_Cursor's MousePosNormalized, the banners' parallax.
@@ -312,6 +478,9 @@ impl PodiumLevel {
             glow,
             plane: PLANE.into(),
             started: None,
+            cards: false,
+            card_previews: 0,
+            card_age: 0.,
             you_won: false,
             time: -1.0,
             vo_armed: false,
@@ -323,6 +492,7 @@ impl PodiumLevel {
             lerp_from: cam_loc,
             shaker: mvs_view::camera::CameraShaker::default(),
             fighters: Vec::new(),
+            loading: Vec::new(),
             banners: Vec::new(),
             widgets: Vec::new(),
             cursor: [0.5, 0.5],
@@ -333,13 +503,14 @@ impl PodiumLevel {
     /// The constructor's result lists, materials and sequence start (SeqCmd::Podium); the
     /// sequences begin at the next tick.
     // Deviation: the fighters', glow shells' and banners' programs are not warmed under the fade before the sequence
-    // starts; the sequence starts at once and the views are made when ShowFighter calls them.
+    // starts. Card views load on the workers while the title plays.
     pub fn command(&mut self, cmd: SeqCmd) -> Result<()> {
         let SeqCmd::Podium(start) = cmd else {
             warn_once("podium: a pre-match command".into());
             return Ok(());
         };
-        let PodiumStart { team_style, winners, losers, you_won, big, extra_winners, standings } = *start;
+        let PodiumStart { cards, team_style, winners, losers, you_won, big, extra_winners, standings } = *start;
+        self.cards = cards && !big && !winners.is_empty() && !losers.is_empty() && winners.len() + losers.len() <= 8;
         let events = self
             .data
             .sequence
@@ -350,6 +521,9 @@ impl PodiumLevel {
         self.you_won = you_won;
         self.started = Some(Started { team_style, winners, losers, events, big, extra_winners, standings });
         self.time = -1.0;
+        self.loading.clear();
+        self.card_previews = 0;
+        self.card_age = 0.;
         self.next_event = 0;
         self.next_sound = 0;
         self.fade = 1.0;
@@ -384,8 +558,15 @@ impl PodiumLevel {
             ScenePoint::Nametag { index, winner } => {
                 let pa = self.preview_of(index, winner)?;
                 let n = self.data.banner.nametag.loc;
-                let tag = &self.data.previews[pa].tag;
-                Some(self.banner_point(pa, [n[0], n[1] + nametag_offset(tag), n[2]])?.0)
+                let tag = &self.data.previews[self.slot(pa)].tag;
+                let mut loc = self.banner_point(pa, [n[0], n[1] + nametag_offset(tag), n[2]])?.0;
+                if self.cards && winner {
+                    let count = self.started.as_ref()?.winners.len();
+                    if count > 2 {
+                        loc[1] = winner_lane(index, count);
+                    }
+                }
+                Some(loc)
             }
             ScenePoint::ToastButton { index, winner } => {
                 let pa = self.preview_of(index, winner)?;
@@ -398,7 +579,8 @@ impl PodiumLevel {
     /// of a banner with a preview.
     pub fn shows(&self, w: SceneWidget) -> bool {
         match w {
-            SceneWidget::WinnerText => true,
+            SceneWidget::WinnerText => !self.cards || self.time < 5.1,
+            SceneWidget::CardBackdrop => self.cards && self.card_age > 0.,
             SceneWidget::StatSheet { index, winner } => self.preview_of(index, winner).is_some(),
             SceneWidget::Nametag(_) => false,
         }
@@ -436,6 +618,33 @@ impl PodiumLevel {
             return Ok(());
         }
         let length = self.data.sequence.length;
+        if self.cards && self.time < 0. {
+            self.load_views(cx.assets.store());
+        }
+        // Deviation: preload the losing side during the celebration. Their
+        // defeat montages start only when their banners enter.
+        if self.cards
+            && self.time > 2.
+            && let Some(s) = &self.started
+            && self.card_previews < s.losers.len()
+        {
+            self.show_fighter(cx, self.card_previews, false);
+            self.card_previews += 1;
+        }
+        // The build's TeamColorBG and TrophyBG sweep off at 4.5 seconds.
+        if self.cards && self.time >= 4.5 && dt > 0. {
+            if self.card_age == 0. {
+                let camera = self.intro_camera();
+                for f in &mut self.fighters {
+                    let (at, k) = project_intro(&camera, f.loc, 0.);
+                    f.intro = (at, k * f.scale);
+                }
+                cx.events.push(MenuEvent::Podium { call: "ShowFighter".into(), args: Vec::new() });
+            }
+            self.card_age += dt;
+            // Keep the actors' attached effects on the moving roots as well.
+            self.move_to_cards();
+        }
         let prev = self.time;
         self.time = if prev < 0.0 { 0.0 } else { (prev + dt).min(length) };
         // the Delay's latent action: its time left drops by each frame's delta, done at <= 0
@@ -460,7 +669,13 @@ impl PodiumLevel {
                 self.fire(cx, &e)?;
             }
             if let Some(keys) = self.data.sequence.fade.as_deref().filter(|k| !k.is_empty()) {
-                self.fade = eval_channel(keys, time) as f32;
+                self.fade = if self.cards {
+                    // The match already faded out. Bring up the stage behind
+                    // the incoming banners while the previews warm.
+                    (1.0 - time / 0.52).clamp(0., 1.) as f32
+                } else {
+                    eval_channel(keys, time) as f32
+                };
             }
         }
         if self.lerp >= 0.0 && dt > 0.0 {
@@ -503,6 +718,9 @@ impl PodiumLevel {
     /// The camera of the moment for an output of `size`: the shake's offset
     /// in the camera's space, x along the view direction, z along its up.
     pub fn camera(&self, size: [u32; 2]) -> Camera {
+        if self.card_age > 0. {
+            return Self::card_camera(size);
+        }
         let rot = self.data.camera.start.rot;
         let (p, y) = (rot[0].to_radians(), rot[1].to_radians());
         let front = [p.cos() * y.cos(), p.cos() * y.sin(), p.sin()];
@@ -512,12 +730,82 @@ impl PodiumLevel {
         menu_camera(at, rot, c.fov, c.aspect, size)
     }
 
+    // Deviation: on cards, keep the podium montages and lights but frame
+    // the actors together against the menu's pre-painted banner sheet.
+    fn card_camera(size: [u32; 2]) -> Camera {
+        let distance = 960.0 / 5.0_f64.to_radians().tan();
+        menu_camera([distance, 0.0, 0.0], [0.0, 180.0, 0.0], 10.0, 16.0 / 9.0, size)
+    }
+
+    fn duel(&self) -> bool {
+        self.cards && self.started.as_ref().is_some_and(|s| s.team_style == 0)
+    }
+
+    fn intro_camera(&self) -> Camera {
+        let c = &self.data.camera;
+        menu_camera(self.cam_loc, c.start.rot, c.fov, c.aspect, [1920, 1080])
+    }
+
+    fn move_to_cards(&mut self) {
+        let duel = self.duel();
+        let compact = self.started.as_ref().is_some_and(|s| s.winners.len() + s.losers.len() > 4);
+        let age = self.card_age;
+        let t = (age / 0.79).min(1.);
+        let blend = t * t * t * (10. - 15. * t + 6. * t * t);
+
+        for f in &mut self.fighters {
+            let mut loc = f.card_loc;
+            let mut scale = f.card_scale;
+            if f.color_index == 1 {
+                // Keep the winner in the same part of the frame as the camera
+                // changes. The montage and its notify state never restart.
+                if blend < 1. {
+                    let (from, start_scale) = f.intro;
+                    loc = std::array::from_fn(|i| from[i] + (loc[i] - from[i]) * blend);
+                    scale = start_scale * (1. - blend) + scale * blend;
+                }
+            } else if duel {
+                loc[1] -= duel_slide(age, false);
+            } else {
+                loc[2] -= card_rise(age, f.card, compact);
+            }
+            f.loc = loc;
+            f.scale = scale;
+        }
+    }
+
+    fn card_frame(&mut self, out: &mut MenuFrame, covered: bool) {
+        let camera = Self::card_camera(out.size);
+        if let Some(picture) =
+            self.widgets.iter().find(|v| v.w == SceneWidget::CardBackdrop).and_then(|v| v.picture.clone())
+        {
+            let back = 500.0;
+            let ratio = 1.0 + back / camera.origin[0];
+            let place = transform([-back, 0.0, 0.0], [0.0; 3], [1.0, 1920.0 * ratio, 1080.0 * ratio]);
+            out.widgets.push(crate::scenery::WidgetQuad { place, picture, first: true });
+        }
+        if covered {
+            return;
+        }
+        let duel = self.duel();
+        let compact = self.started.as_ref().is_some_and(|s| s.winners.len() + s.losers.len() > 4);
+        for f in self.fighters.iter_mut().filter(|f| f.shown) {
+            out.portrait_effects.extend(f.fx.systems().map(|id| (id, f.pa)));
+            out.windows[f.pa] = Some(card_window(self.card_age, f.card, f.color_index == 1, duel, compact));
+            let mut pose = f.view.pose(&mesh_world(f.loc, [f.scale; 3], f.left));
+            pose.fighter = f.pa as u32;
+            out.fighters.push((pose, f.channel));
+        }
+    }
+
     /// The camera, planes, lights, fighters and banners into the frame.
-    pub fn frame(&mut self, out: &mut MenuFrame) {
+    pub fn frame(&mut self, out: &mut MenuFrame, covered: bool) {
         let t = self.time.max(0.0);
         out.camera = Some(self.camera(out.size));
-        self.place_planes(t, out);
-        self.place_widgets(t, out);
+        if !self.cards || t < 5.1 {
+            self.place_planes(t, out);
+            self.place_widgets(t, out);
+        }
         for (key, lights) in &self.data.lights {
             let Ok(channel) = key.parse::<u8>() else {
                 warn_once(format!("podium: light channel {key}"));
@@ -527,6 +815,9 @@ impl PodiumLevel {
         }
         if self.started.is_none() {
             return;
+        }
+        if self.card_age > 0. {
+            return self.card_frame(out, covered);
         }
         for f in self.fighters.iter_mut().filter(|f| f.shown) {
             let world: M4 = mesh_world(f.loc, [f.scale; 3], f.left);
@@ -539,12 +830,19 @@ impl PodiumLevel {
             // BlobShadowCenter, shown with the mesh (SetVisibility(true) @8844 past the Podium's Delay 0.2): under
             // the actor's root, which has the level's uniform scale and no rotation (the mesh carries the
             // placement's scale and the yaw)
-            let slot = &self.data.previews[f.pa];
+            let slot = &self.data.previews[self.started.as_ref().map_or(f.pa, |s| s.template(f.pa))];
             if !slot.shadow.hidden {
                 let s = slot.scale;
+                let shrink = if self.cards { ((4.5 - t) / 0.22).clamp(0., 1.) } else { 1. };
+                if shrink == 0. {
+                    continue;
+                }
                 let p = &slot.shadow;
-                let m =
-                    transform(std::array::from_fn(|k| f.loc[k] + s * f.shadow_loc[k]), p.rot, p.scale.map(|v| v * s));
+                let m = transform(
+                    std::array::from_fn(|k| f.loc[k] + s * f.shadow_loc[k]),
+                    p.rot,
+                    p.scale.map(|v| v * s * shrink),
+                );
                 let b = &self.data.blob_shadow;
                 out.meshes.push((
                     MeshPose {
@@ -570,13 +868,17 @@ impl PodiumLevel {
 
     /// The preview actor of a sequence call (DeterminePreviewActor); None: no actor for it (a 1v1 match's index-1
     /// calls).
+    fn slot(&self, pa: usize) -> usize {
+        self.started.as_ref().map_or(pa, |s| s.template(pa))
+    }
+
     fn preview_of(&self, index: usize, winner: bool) -> Option<usize> {
         let s = self.started.as_ref()?;
         if index >= if winner { s.winners.len() } else { s.losers.len() } {
             return None;
         }
         let pa = s.actor(index, winner)?;
-        (pa < self.data.previews.len()).then_some(pa)
+        (s.template(pa) < self.data.previews.len()).then_some(pa)
     }
 
     /// The record of a preview actor: its character, skin and banner slug.
@@ -621,7 +923,7 @@ impl PodiumLevel {
     }
 
     fn facing_left(&self, pa: usize) -> bool {
-        let slot = &self.data.previews[pa];
+        let slot = &self.data.previews[self.slot(pa)];
         let ts = self.style_of(pa);
         slot.facing_left && !(ts == 0 && slot.tag == "Player3")
     }
@@ -629,7 +931,7 @@ impl PodiumLevel {
     /// A preview root's location: its target point, the game mode's offset (a 2v2 list of one: the 1v1's,
     /// `side_style`) and the skin's EOG entry.
     fn root_loc(&self, pa: usize) -> Result<[f64; 3]> {
-        let slot = &self.data.previews[pa];
+        let slot = &self.data.previews[self.slot(pa)];
         let (f, _) = self.fighter_of(pa)?;
         let ts = self.style_of(pa);
         let ov = if slot.tag == "Player2" || slot.tag == "Player3" { &f.winner } else { &f.loser };
@@ -641,7 +943,7 @@ impl PodiumLevel {
     /// A point of a preview's banner, given relative to its Banner Placement, and the banner actor's scale: the spawn
     /// point under the preview's root (root scale = the level's), then Banner Placement.
     fn banner_point(&self, pa: usize, rel: [f64; 3]) -> Option<([f64; 3], f64)> {
-        let slot = &self.data.previews[pa];
+        let slot = &self.data.previews[self.slot(pa)];
         let ts = self.started.as_ref()?.team_style;
         let ffa = if ts == 2 { banner_ffa(&slot.tag) } else { None };
         let root = self.root_loc(pa).ok()?;
@@ -667,7 +969,16 @@ impl PodiumLevel {
                 self.lerp_from = self.cam_loc;
             }
             "ShowFighter" => {
-                self.show_fighter(cx, index(), winner());
+                if self.cards {
+                    if !self.vo_armed {
+                        let n = self.started.as_ref().map_or(0, |s| s.winners.len());
+                        for i in 0..n {
+                            self.show_fighter(cx, i, true);
+                        }
+                    }
+                } else {
+                    self.show_fighter(cx, index(), winner());
+                }
                 // level Blueprint @6904: DoOnce on the first call (with or without an actor), Delay 3.0, the victory
                 // VO loop
                 if !self.vo_armed {
@@ -675,10 +986,12 @@ impl PodiumLevel {
                     self.vo_delay = VICTORY_VO_DELAY;
                 }
             }
-            "AnimBannerIn" => self.animate_banner_in(cx, index(), winner()),
+            "AnimBannerIn" if !self.cards => self.animate_banner_in(cx, index(), winner()),
             _ => {}
         }
-        cx.events.push(MenuEvent::Podium { call: e.call.clone(), args: e.args.clone() });
+        if !self.cards || e.call != "ShowFighter" {
+            cx.events.push(MenuEvent::Podium { call: e.call.clone(), args: e.args.clone() });
+        }
         Ok(())
     }
 
@@ -707,10 +1020,117 @@ impl PodiumLevel {
         // (a big match's winners on the losers' places)
         let extra = self.started.as_ref().is_some_and(|s| s.extra_winner(index, winner));
         match self.make_fighter(cx, pa, winner || extra) {
-            Ok(f) => {
+            Ok(mut f) => {
+                if self.cards {
+                    // Anchor the feet just behind the nameplate. Each pose has a
+                    // different reach, especially Jake's stretch and Finn's fist.
+                    let key = self.record_of(pa).map_or("", |r| r.key.as_str());
+                    let (scale, dx) = match key {
+                        "batman" => (1.10, -32.0),
+                        "finn" => (1.00, 0.0),
+                        "bugs" => (1.02, 0.0),
+                        "jake" => (0.90, 0.0),
+                        "taz" => (0.86, 0.0),
+                        "harley" => (1.24, -20.0),
+                        "shaggy" => (1.21, 12.0),
+                        "superman" => (1.12, 0.0),
+                        "irongiant" if !winner => (0.53, 0.0),
+                        "irongiant" => (0.65, 0.0),
+                        "gizmo" if winner => (0.72, 0.0),
+                        "gizmo" => (0.95, 0.0),
+                        // The bike travels both ways across the root during its loop.
+                        "stripe" if winner => (0.68, -28.0),
+                        "lebron" => (0.99, 0.0),
+                        "morty" => (1.22, 0.0),
+                        "tomandjerry" | "creature" => (1.18, 0.0),
+                        _ => (1.08, 0.0),
+                    };
+                    let Some(s) = &self.started else { return };
+                    let n = s.winners.len() + s.losers.len();
+                    let j = if winner { index } else { s.winners.len() + index };
+                    let [x, row] = if s.team_style == 1 && n > 4 {
+                        team_card_position(s.winners.iter().chain(&s.losers).map(|p| p.color), j)
+                    } else {
+                        card_position(n, s.winners.len(), s.team_style == 2, j)
+                    };
+                    f.card = [x, row];
+                    // Match the cards' nameplate at y=702 in the 1080-unit frame.
+                    // Give wide poses less of the extra height so they clear their neighbours.
+                    let zoom = match key {
+                        "irongiant" | "gizmo" | "stripe" | "steven" => 1.04,
+                        "finn" | "batman" | "bugs" | "jake" | "blackadam" | "marvin" | "harley" => 1.12,
+                        _ => 1.2,
+                    };
+                    if n > 4 {
+                        // Frame the upper body above the nameplate in either row.
+                        let y = match (key, winner) {
+                            ("taz", true) => 370.,
+                            // Leave room for the jump in Taz's defeat loop and
+                            // the crouch in Bugs' without moving the camera.
+                            ("taz", false) => 378.,
+                            ("bugs", false) => 404.,
+                            ("finn", false) => 356.,
+                            ("jake", false) => 389.,
+                            // Keep seated and prone defeats above the nameplate.
+                            ("arya", false) => 324.,
+                            ("irongiant", false) => 348.,
+                            ("morty", false) => 413.,
+                            ("creature", false) => 395.,
+                            ("tomandjerry", false) => 390.,
+                            ("blackadam", false) => 370.,
+                            ("steven", false) => 335.,
+                            ("steven", true) => 375.,
+                            ("marvin", true) => 417.,
+                            ("lebron", false) => 418.,
+                            ("irongiant", true) => 430.,
+                            ("wonderwoman", false) => 368.,
+                            ("jake", true) => 482.,
+                            _ => 466.,
+                        };
+                        f.card_loc = [0., 960. - x - dx * 0.6, 540. - y - row];
+                        f.card_scale = scale
+                            * match (key, winner) {
+                                // Steven rises with his shield or sits inside a full bubble.
+                                ("steven", true) => 0.40,
+                                ("steven", false) => 0.42,
+                                ("arya" | "blackadam" | "morty", false) => 0.55,
+                                ("jake", true) => 0.63,
+                                ("marvin", true) => 0.58,
+                                ("taz", false) => 0.54,
+                                ("bugs", false) => 0.53,
+                                ("taz", true) => 0.93,
+                                ("finn", false) => 0.92,
+                                ("jake", false) => 0.86,
+                                ("superman", true) => 0.655,
+                                ("batman", _) => 0.74,
+                                ("shaggy", false) => 0.76,
+                                ("superman", _) => 0.71,
+                                ("finn" | "harley", _) | ("bugs", true) => 0.63,
+                                _ => 0.67,
+                            };
+                    } else if self.duel() {
+                        // Banners centred at 352/1568, feet behind the plate at y=846.
+
+                        let centre = if winner { 608. } else { -608. };
+                        let offset = if key == "batman" && winner { 74. } else { 0. };
+                        f.card_loc = [0., centre - dx + offset, -314.];
+                        f.card_scale =
+                            scale * zoom * if matches!(key, "bugs" | "lebron" | "rick") { 1.19 } else { 1.26 };
+                    } else {
+                        f.card_loc = [0.0, 960. - x - dx, -170.0];
+                        f.card_scale = scale * zoom;
+                    }
+                    if !winner {
+                        self.fighters.push(f);
+                        return;
+                    }
+                    if s.winners.len() > 2 {
+                        f.loc[1] = winner_lane(index, s.winners.len());
+                        f.scale *= 0.85;
+                    }
+                }
                 let at = f.loc;
                 if let Some(v) = cx.vfx.as_deref_mut() {
-                    let mut f = f;
                     f.beam = v.spawn_attached(BEAM, &attachment(at, 0.0), 1.0, &[]);
                     let yaw = (std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -729,9 +1149,33 @@ impl PodiumLevel {
         }
     }
 
+    /// Read clips and bind skins while the title plays. Keep the actual
+    /// spawn, montage and notifies on their sequence cues. Queue winners
+    /// first so a small loader pool can meet their earlier deadline.
+    fn load_views(&mut self, store: &mvs_store::Store) {
+        let Some(s) = &self.started else { return };
+        for (winner, n) in [(true, s.winners.len()), (false, s.losers.len())] {
+            for i in 0..n {
+                let Some(pa) = self.preview_of(i, winner) else { continue };
+                let Some(record) = self.record_of(pa) else { continue };
+                let Ok((_, skin)) = self.fighter_of(pa) else { continue };
+                let (store, key, skin) = (store.clone(), record.key.clone(), skin.to_owned());
+                let job = mvs_load::spawn(move || PreviewView::new(&store, &key, &skin).ok());
+                self.loading.push((pa, job));
+            }
+        }
+    }
+
     /// The fighter of a preview actor (preview and ShowFighter).
-    fn make_fighter(&self, cx: &LevelCx<'_>, pa: usize, is_winner: bool) -> Result<Fighter> {
-        let slot = &self.data.previews[pa];
+    fn make_fighter(&mut self, cx: &LevelCx<'_>, pa: usize, is_winner: bool) -> Result<Fighter> {
+        // Scripted frames can reach the cue before the loader does. Wait
+        // there rather than shifting the animation by a machine-dependent delay.
+        let loaded = self
+            .loading
+            .iter()
+            .position(|(id, _)| *id == pa)
+            .and_then(|i| self.loading.swap_remove(i).1.wait().ok().flatten());
+        let slot = &self.data.previews[self.slot(pa)];
         let ts = self.style_of(pa);
         let rec = self.record_of(pa).ok_or_else(|| format_error("podium", format!("no record for actor {pa}")))?;
         let (data, skin) = self.fighter_of(pa)?;
@@ -745,7 +1189,7 @@ impl PodiumLevel {
             || self.started.as_ref().is_some_and(|s| s.extra_winner_at(pa));
         let montage = if victory { &data.victory } else { &data.defeat };
         let store = cx.assets.store();
-        let view = match PreviewView::new(store, &rec.key, skin) {
+        let view = match loaded.map_or_else(|| PreviewView::new(store, &rec.key, skin), Ok) {
             Ok(v) => v,
             Err(e) if !skin.is_empty() => {
                 warn_once(format!("podium: {} in skin {skin}: {e}: the default skin", rec.key));
@@ -765,6 +1209,10 @@ impl PodiumLevel {
         }
         Ok(Fighter {
             pa,
+            card: [0.; 2],
+            card_loc: [0.; 3],
+            card_scale: 1.,
+            intro: ([0.; 3], 1.),
             view,
             loc: self.root_loc(pa)?,
             scale: slot.scale * ov.scale,
@@ -900,6 +1348,9 @@ impl PodiumLevel {
     fn tick_fighters(&mut self, cx: &mut LevelCx<'_>, dt: f64) {
         let glow = self.glow.clone();
         for f in &mut self.fighters {
+            if self.cards && f.color_index == 0 && self.card_age == 0. {
+                continue;
+            }
             let before = f.age;
             f.age += dt;
             if f.age >= BEAM_LIFE
@@ -991,7 +1442,8 @@ impl PodiumLevel {
                     let ch = self.data.sequence.transforms.get("TeamNameText");
                     let at = |k: usize| ch.and_then(|c| c.get(k)).and_then(Option::as_ref);
                     let mut loc: [f64; 3] = std::array::from_fn(|k| {
-                        at(k).and_then(|c| eval_podium_channel(c, t)).unwrap_or(text.actor[k])
+                        let time = if self.cards && k == 2 { title_height_time(t) } else { t };
+                        at(k).and_then(|c| eval_podium_channel(c, time)).unwrap_or(text.actor[k])
                             + text.child[k]
                             + text.component[k]
                     });
@@ -999,7 +1451,12 @@ impl PodiumLevel {
                         let y = loc[1] - text.child[1] - text.component[1];
                         loc[1] += (self.cam_loc[0] - loc[0]).abs() * tan_h * gain * leaving(at(1), t, y);
                     }
-                    transform(loc, [0.0; 3], [1.0, pw, ph])
+                    if self.card_age > 0. {
+                        let (p, k) = project_intro(&self.intro_camera(), loc, 250.);
+                        transform(p, [0.; 3], [1., pw * k, ph * k])
+                    } else {
+                        transform(loc, [0.0; 3], [1.0, pw, ph])
+                    }
                 }
                 SceneWidget::StatSheet { index, winner } => {
                     let Some(pa) = self.preview_of(index, winner) else { continue };
@@ -1008,7 +1465,7 @@ impl PodiumLevel {
                     let s = c.scale[0] * s;
                     transform(loc, c.rot, [s, s * pw, s * ph])
                 }
-                SceneWidget::Nametag(_) => continue,
+                SceneWidget::Nametag(_) | SceneWidget::CardBackdrop => continue,
             };
             out.widgets.push(crate::scenery::WidgetQuad { place, picture: picture.clone(), first: false });
         }
@@ -1033,6 +1490,9 @@ impl PodiumLevel {
         let tan_h = (cam.fov * std::f64::consts::PI / 360.0).tan();
         let materials = if self.you_won { "Blue" } else { "Red" };
         for p in &self.data.planes {
+            if self.card_age > 0. && !WIDE_PLANES.contains(&p.name.as_str()) {
+                continue;
+            }
             let channels = self.data.sequence.transforms.get(&p.name);
             let at = |k: usize| channels.and_then(|c| c.get(k)).and_then(Option::as_ref);
             let mut loc: [f64; 3] =
@@ -1049,7 +1509,16 @@ impl PodiumLevel {
             out.meshes.push((
                 MeshPose {
                     mesh: self.plane.clone(),
-                    to_world: to_world(&transform(loc, p.rot, p.scale)),
+                    to_world: to_world(&if self.card_age > 0. {
+                        let (at, k) = project_intro(
+                            &self.intro_camera(),
+                            loc,
+                            if p.name == WIDE_PLANES[0] { 420. } else { 360. },
+                        );
+                        transform(at, p.rot, p.scale.map(|x| x * k))
+                    } else {
+                        transform(loc, p.rot, p.scale)
+                    }),
                     materials: vec![material_ref(m, None)],
                     ..MeshPose::default()
                 },
@@ -1180,6 +1649,86 @@ mod tests {
             big: false,
             extra_winners: 0,
             standings: false,
+        }
+    }
+
+    #[test]
+    fn portrait_windows_follow_the_card_camera() {
+        let rect = card_window(2., [300., 420.], false, false, true);
+        assert_eq!(rect, [106., 558., 494., 794.]);
+        assert_eq!(window_pixels(rect, [2560, 1080], [1280, 540]), [213, 279, 407, 397]);
+        assert_eq!(window_pixels(rect, [1920, 1440], [1920, 1440]), [106, 738, 494, 974]);
+        let open = card_window(0., [300., 0.], true, false, true);
+        assert_eq!(window_pixels(open, [1920, 1080], [960, 540])[..2], [0, 0]);
+    }
+
+    #[test]
+    fn changing_cameras_keeps_the_winner_and_title_in_place() {
+        let size = [1920, 1080];
+        let intro = menu_camera([1700., 0., 0.], [0., 180., 0.], 50., 16. / 9., size);
+        let cards = PodiumLevel::card_camera(size);
+        for n in [3, 4] {
+            for i in 0..n {
+                let root = [0., winner_lane(i, n), -200.];
+                let pixel = |c: &Camera, p| super::super::main_menu::project_pixels(c, p, size).unwrap();
+                let [x, y] = pixel(&intro, root);
+                assert!((0. ..1920.).contains(&x));
+                for back in [0., 250., 420.] {
+                    let (p, scale) = project_intro(&intro, root, back);
+                    let [a, b] = pixel(&cards, p);
+                    assert!((a - x).abs() < 0.01 && (b - y).abs() < 0.01);
+                    assert!(scale > 0.);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn card_rows_keep_each_actor_and_position_distinct() {
+        for total in 2..=8 {
+            for style in [1, 2] {
+                for wins in 1..if style == 2 { 2 } else { total } {
+                    let s = started(style, wins, total - wins);
+                    let mut actors = Vec::new();
+                    let mut positions = Vec::new();
+                    for j in 0..total {
+                        let pa = if j < wins { s.actor(j, true) } else { s.actor(j - wins, false) }.unwrap();
+                        let pos = card_position(total, wins, style == 2, j);
+                        assert!(s.template(pa) < 4 && !actors.contains(&pa));
+                        if style == 1 && (if j < wins { wins } else { total - wins }) == 1 {
+                            assert_eq!(s.template(pa), if j < wins { 2 } else { 3 });
+                        }
+                        assert!((300. ..=1620.).contains(&pos[0]) && !positions.contains(&pos));
+                        actors.push(pa);
+                        positions.push(pos);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn team_cards_keep_pairs_in_columns_and_larger_sides_together() {
+        let pairs = [2, 2, 0, 0, 1, 1];
+        for (i, x) in [520., 960., 1400.].into_iter().enumerate() {
+            assert_eq!(team_card_position(pairs.into_iter(), 2 * i), [x, 0.]);
+            assert_eq!(team_card_position(pairs.into_iter(), 2 * i + 1), [x, 420.]);
+        }
+        assert_eq!(team_card_position([0, 0, 2, 1, 1].into_iter(), 2), [960., 210.]);
+        let mixed = [1, 1, 1, 2, 2, 0, 0];
+        for j in 0..7 {
+            assert_eq!(team_card_position(mixed.into_iter(), j)[1], if j < 3 { 0. } else { 420. });
+        }
+    }
+
+    #[test]
+    fn four_per_team_use_eight_distinct_actors() {
+        let s = started(1, 4, 4);
+        for (i, (win, loss)) in [(1, 0), (2, 3), (1, 0), (2, 3)].into_iter().enumerate() {
+            assert_eq!(s.actor(i, true), Some(i));
+            assert_eq!(s.actor(i, false), Some(4 + i));
+            assert_eq!(s.template(i), win);
+            assert_eq!(s.template(4 + i), loss);
         }
     }
 

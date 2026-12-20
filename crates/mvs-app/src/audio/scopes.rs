@@ -256,6 +256,8 @@ fn is_match_ui(e: &str) -> bool {
     e.starts_with("ui_match_complete")
         || e.starts_with("ui_postmatch_")
         || e.starts_with("ui_characterselect_lightbeam")
+        // A match launched directly has no menu scope when results close.
+        || e == "ui_menu_global_back_escape"
 }
 
 /// codeBase's test: some area other than the menus' names the event in the code.
@@ -267,16 +269,7 @@ fn code_posted(e: &str) -> bool {
 
 /// The events of the match's UI that a match with a podium holds.
 pub fn match_ui(known: &Index) -> Vec<String> {
-    known
-        .all()
-        .iter()
-        .filter(|e| {
-            e.starts_with("ui_match_complete")
-                || e.starts_with("ui_postmatch_")
-                || e.starts_with("ui_characterselect_lightbeam")
-        })
-        .cloned()
-        .collect()
+    known.all().iter().filter(|e| is_match_ui(e)).cloned().collect()
 }
 
 /// The sound effects the sim's item modules post by a literal that no class default of the items part names.
@@ -321,6 +314,14 @@ pub fn announcer_aliases(rows: &[mvs_data::tables::AnnouncerRow]) -> HashMap<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn results_can_close_without_the_main_menu() {
+        let back = "ui_menu_global_back_escape";
+        let known = Index::new([back.to_owned(), "ui_menu_welcome_play".to_owned()]);
+        assert_eq!(match_ui(&known), [back]);
+        assert!(!is_shared(back));
+    }
 
     #[test]
     fn strings_skip_keys() {

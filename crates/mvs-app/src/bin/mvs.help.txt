@@ -30,7 +30,7 @@ mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter
   [--fighters <key>[,..]]   (dev: the command line's match's fighters, player by player, the last for the rest)
   [--shape ffa<n>|<n>v<n>[v<n>..]]   (dev: the command line's match a Free For All of n or a Versus of those teams)
   [--results-test ffa:<players>|teams:<players>[/<teams>][@<out>][#<humans>][!<i>]]   (dev: the results screen
-  at once on a made-up match's end, the local player's team the winner, the fighters `--fighters`'; `<out>` the
+  at once on a made-up match's end (prefix with rematch: to try the vote, --input-script starts here), the local player's team the winner, the fighters `--fighters`'; `<out>` the
   order the other teams went out, `3,1+2`: team 3, then 1 and 2 on one tick; `#all` or `#2,5` the other
   players that are humans (toast buttons); `!<i>[,<j>]` presses those players' toast buttons; `--shot-results` takes it)
   [--skins <SkinData name>[,..]]   (dev: the command line's match's skins, as --fighters; "-" the default)

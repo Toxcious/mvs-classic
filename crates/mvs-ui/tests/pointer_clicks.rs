@@ -99,6 +99,12 @@ fn click_input(n: u32, from: u32, at: [f64; 2]) -> Vec<MenuInput> {
 /// opens the main menu.
 #[test]
 fn the_podium_next_button_takes_a_click() {
+    for cards in [false, true] {
+        click_next(cards);
+    }
+}
+
+fn click_next(cards: bool) {
     use mvs_ui::menu::screens::results;
     use mvs_ui::results::EndOfGame;
     let Some(mut e) = env() else { return };
@@ -139,17 +145,26 @@ fn the_podium_next_button_takes_a_click() {
     let mut t = 1.0;
     let mut end = None;
     let mut at = None;
+    let click = if cards { 110 } else { 500 };
     for n in 0..700u32 {
-        if n == 60 {
+        if cards {
+            if n == 10 {
+                results::podium_event(&mut s, &mut e.run(), &mut st, &NoPoints, "ShowFighter", &[]);
+            }
+            st.animate_cards(&mut s, 1. / 60.);
+            if n == 40 {
+                assert!(centre_of(&s, n - 1, "buttonNext", 0).is_none());
+            }
+        } else if n == 60 {
             let arg = mvs_render::menuscene::format::EventArg::Str("ShowUI".into());
             results::podium_event(&mut s, &mut e.run(), &mut st, &NoPoints, "PodiumEvent", &[arg]);
         }
-        if n == 500 {
+        if n == click {
             at = Some(centre_of(&s, n - 1, "buttonNext", 0).expect("NEXT shown"));
         }
-        let input = at.map_or_else(Vec::new, |a| click_input(n, 500, a));
+        let input = at.map_or_else(Vec::new, |a| click_input(n, click, a));
         if let Some(x) = s.frame(&mut e.run(), &input, t, &mut ElementList::default()) {
-            assert!(n > 500, "nothing ends the screen before the click");
+            assert!(n > click, "nothing ends the screen before the click");
             end = Some(x);
             break;
         }

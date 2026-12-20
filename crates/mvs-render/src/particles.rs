@@ -512,6 +512,7 @@ struct Item {
     dynamic: u32,
     count: u32,
     params: DrawParams,
+    clip: Option<[i32; 4]>,
     local_to_world: Option<[f32; 12]>,
     scalars: Vec<(Arc<str>, f32)>,
 }
@@ -1033,6 +1034,13 @@ impl Particles {
         self.params.extend_from_slice(params);
     }
 
+    /// Keep a preview's effects (for example Steven's bubble) in the same window as the mesh.
+    pub(crate) fn clip_previews(&mut self, windows: &[(mvs_vfx::SystemId, [i32; 4])]) {
+        for item in &mut self.items {
+            item.clip = windows.iter().find(|(id, _)| Some(*id) == item.params.source).map(|(_, rect)| *rect);
+        }
+    }
+
     /// The frame's emitter draws uploaded and made into items, before the View is written. `set_params` gives each
     /// draw's DrawParams first.
     pub fn prepare(&mut self, gpu: &Gpu, assets: &Assets, emitters: &[EmitterDraw]) -> Result<()> {
@@ -1111,6 +1119,7 @@ impl Particles {
                 dynamic,
                 count: e.count,
                 params: p.clone(),
+                clip: None,
                 local_to_world: e.local_to_world,
                 scalars,
             });
@@ -1244,6 +1253,7 @@ impl Particles {
         let two_sided = mat.inst.material.state.two_sided;
         let rs = gpu.state(StateKey::Raster(raster(cull_of(&item.kind, two_sided, &item.params))));
         gpu.set_shaders(vs, ps);
+        let rs = item.clip.map_or(rs, |rect| gpu.clipped_raster(rs, rect));
         gpu.set_states(blend, rs, depth_state, 0);
         let vb = &self.vertices.as_ref().expect("prepared").buf;
         let mut s = Streams::default();
@@ -1487,6 +1497,7 @@ mod tests {
             mirrored: false,
             view_z: 0.0,
             mesh_id: 0,
+            source: None,
         }
     }
 

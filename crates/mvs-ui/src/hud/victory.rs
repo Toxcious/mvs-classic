@@ -22,6 +22,33 @@ fn ease(now: f64, start: f64, seconds: f64) -> f64 {
     1.0 - (1.0 - clamp01((now - start) / seconds)).powi(30)
 }
 
+/// Close along the slope of the victory ribbons, then open from the
+/// same seam on the results screen. Both passes end on an opaque frame
+/// at the scene change, regardless of how long loading takes.
+pub fn podium_sweep(out: &mut ElementList, size: [u32; 2], amount: f64) {
+    use crate::element::{BoxEl, DrawEffects, Element, PaintGeometry};
+    if amount <= 0. {
+        return;
+    }
+    let [w, h] = size.map(f64::from);
+    let t = amount.min(1.);
+    let gap = (1. - t * t * (3. - 2. * t)) * 0.70 * h;
+    let slope = -0.18 * h / w.max(1.);
+    let seam = h * 0.59;
+    let mut band = |y, height, tint| {
+        let geometry = PaintGeometry { size: [w, height], transform: [1., slope, 0., 1., 0., y] };
+        let el = BoxEl { geometry, tint, uv: [0., 0., 1., 1.], ..BoxEl::default() };
+        out.push(1 << 20, None, DrawEffects::NONE, Element::Box(el));
+    };
+    let top = seam - gap;
+    let bottom = seam + gap;
+    let edge = h * (0.008 + 0.04 * (1. - t));
+    band(top - h, h + edge, [0.006, 0.34, 0.96, 1.]);
+    band(bottom - edge, h + edge, [0.006, 0.34, 0.96, 1.]);
+    band(top - h, h, [0.009, 0.025, 0.087, 1.]);
+    band(bottom, h, [0.004, 0.011, 0.044, 1.]);
+}
+
 /// UI_VictoryText.
 #[derive(Debug)]
 pub struct VictoryText {
@@ -39,6 +66,7 @@ pub struct VictoryText {
     text_in: Anim,
     fade_out: Anim,
     pub done: bool,
+    pub(super) sweep: Option<f64>,
 }
 
 impl VictoryText {
@@ -98,6 +126,7 @@ impl VictoryText {
             text_in: Anim::of(b, "UI_VictoryText", "TextAnimIn"),
             fade_out: Anim::of(b, "UI_VictoryText", "FadeOut"),
             done: false,
+            sweep: None,
         }
     }
 
@@ -132,6 +161,15 @@ impl VictoryText {
         }
         t.widget_mut(self.winner).opacity = c;
         let r = t.root();
+        // Deviation: for a direct handoff the diagonal panels replace FadeOut.
+        // Leave the victory pose underneath until the panels meet.
+        if let Some(start) = self.sweep {
+            if self.fade_real < 0. && now >= start + 0.62 {
+                sounds.push("ui_match_complete_transition".to_string());
+                self.fade_real = real;
+            }
+            return;
+        }
         if self.fade_real < 0.0 {
             // TextAnimIn (the Text overlay starts at opacity 0).
             let sec = (real - self.real_start).min(self.text_in.end());

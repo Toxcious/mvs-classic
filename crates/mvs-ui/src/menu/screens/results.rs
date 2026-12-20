@@ -12,6 +12,17 @@
 //! session (its votes, the set, the rematch's pm.begin, the set ending in the rematch's wait) is the program's: it
 //! hands the widgets what comes (`EOGRematchStatus`) and opens the level.
 
+mod cards;
+pub(crate) use cards::toast_stock;
+
+pub(crate) fn result_map(d: &EndOfGame, view: &MenuView) -> Option<(String, String)> {
+    let b = &view.bundle;
+    let map = b.menu.as_ref()?.maps.values().find(|m| {
+        m.levels.first().and_then(|l| b.stage_of_level(l)).is_some_and(|s| mvs_render::stage::stage_key(s) == d.stage)
+    })?;
+    Some((map.display_name.clone(), map.texture.clone()))
+}
+
 use mvs_render::menuscene::format::EventArg;
 use mvs_render::menuscene::{MenuLevel, PodiumRecord, PodiumStart, ScenePoint, SceneWidget, SeqCmd};
 
@@ -105,10 +116,16 @@ pub struct ResultsScreen {
     tags: Vec<Tag>,
     /// WBP_3dTeam's target widget.
     winner_text: Option<WidgetId>,
+    backdrop: Option<WidgetId>,
     /// The stat sheets' target widgets by banner (the sequence call's index and list).
     sheets: Vec<(WidgetId, usize, bool)>,
     /// "ShowStats" has shown the stat sheets.
     stats_shown: bool,
+    entrance: cards::Entrance,
+    pages: Vec<[WidgetId; 2]>,
+    details: bool,
+    view_down: bool,
+    page_time: f64,
     /// (the port's own) Winner Stays On's next pair, shown with the stat sheets (`results_next`).
     next: NextLine,
 }
@@ -160,7 +177,7 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
         // stands the first four of its order, the winners first: the sequence's winner places take the first
         // winners, its losers' places the next records, winners or not; the others go to the standings
         // (`results_list`).
-        let big = is_big(eog);
+        let big = is_big(eog) && !eog.result_cards();
         let (on_w, on_l, rest, extra_winners) = if big {
             podium_lists(eog.team_style, &order, winners.len())
         } else {
@@ -182,6 +199,7 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
         // The level plays its sequences from its first frame; BPI_PodiumEvent goes to the UI steps.
         cx.scene(SceneCmd::Level(MenuLevel::Podium));
         cx.scene(SceneCmd::Sequence(SeqCmd::Podium(Box::new(PodiumStart {
+            cards: eog.result_cards(),
             team_style: eog.team_style,
             winners: on_w.iter().map(|&i| record(i)).collect(),
             losers: on_l.iter().map(|&i| record(i)).collect(),
@@ -197,7 +215,9 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
             extra_winners,
             standings: !rest.is_empty(),
         }))));
+        let mut entrance = cards::Entrance::default();
         let text = winner_text(cx, eog, &winners);
+        let backdrop = eog.result_cards().then(|| cards::backdrop(cx, eog, &order, &mut entrance));
         // PodiumGameMode BeginPlay: PlayPodiumVictoryMusic = BPI_SetMusicMapState(5), the global switch
         // mus_map_state-mus_victory, and the state state_gameflow_victorypodium.
         cx.sink.set_switch("mus_map_state", "mus_victory");
@@ -207,11 +227,90 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
             cx,
             TransitionParams { next_level: String::new(), kind: 1, delay: 0.0, force: true, ..Default::default() },
         );
-        ResultsScreen::new(root, on_w, on_l, rest, by_record, Some(text))
+        let mut state = ResultsScreen::new(root, on_w, on_l, rest, by_record, Some(text));
+        state.backdrop = backdrop;
+        state.entrance = entrance;
+        state
     })
 }
 
 impl ResultsScreen {
+    /// Only repaint the stage and banner target while its art is moving.
+    pub fn animate_cards(&mut self, screen: &mut MenuScreen, dt: f64) -> bool {
+        let moving = self.entrance.advance(screen, dt);
+        if self.page_time < 0.2 {
+            self.page_time = (self.page_time + dt).min(0.2);
+            self.page_motion(screen);
+        }
+        moving
+    }
+
+    /// Team details cover the portraits only after the fade. A duel's
+    /// comparison stays between the two fighters on either page.
+    pub fn portraits_covered(&self, screen: &MenuScreen) -> bool {
+        self.details && self.page_time >= 0.2 && screen.view.session.eog.data.as_ref().is_some_and(|d| !d.duel())
+    }
+
+    fn page_motion(&self, screen: &mut MenuScreen) {
+        let t = (1. - self.page_time / 0.2).powi(3);
+        for pair in &self.pages {
+            let w = screen.view.tree_mut().widget_mut(pair[usize::from(self.details)]);
+            w.opacity = 1. - 0.65 * t;
+            w.transform.translation[1] = if self.details { 12. * t } else { -12. * t };
+        }
+    }
+
+    /// Keep toast focus when switching the comparison or the team stat lines.
+    pub fn card_input(&mut self, screen: &mut MenuScreen, input: &[crate::menu::input::MenuInput]) {
+        use crate::menu::input::MenuInput;
+        use crate::slate::Vis;
+        // A new podium has no interaction history. Track the device even during
+        // the celebration, without letting a connected idle pad hide Tab.
+        for event in input {
+            match event {
+                MenuInput::Key { key, down: true, .. } => self.entrance.pad_hint = key.starts_with("Gamepad_"),
+                MenuInput::Pad { state, .. } if state.buttons != 0 || state.axes.iter().any(|a| a.abs() > 0.5) => {
+                    self.entrance.pad_hint = true;
+                }
+                MenuInput::MouseMove { .. } | MenuInput::MouseButton { .. } | MenuInput::Wheel { .. } => {
+                    self.entrance.pad_hint = false;
+                }
+                _ => {}
+            }
+        }
+        if self.pages.is_empty() {
+            return;
+        }
+        let mut held = false;
+        let mut toggle = false;
+        for event in input {
+            match event {
+                MenuInput::Key { key: "Tab" | "Gamepad_Special_Left", down: true, repeat: false, .. } => toggle = true,
+                MenuInput::Pad { state, .. } => {
+                    held |= crate::bindings::PAD_BUTTONS
+                        .iter()
+                        .enumerate()
+                        .any(|(i, &s)| s == "Gamepad_Special_Left" && state.buttons & (1 << i) != 0)
+                }
+                _ => {}
+            }
+        }
+        toggle |= held && !self.view_down;
+        self.view_down = held;
+        if !toggle {
+            return;
+        }
+        self.details = !self.details;
+        self.page_time = 0.;
+        self.page_motion(screen);
+        for pair in &self.pages {
+            for (i, &w) in pair.iter().enumerate() {
+                screen.view.tree_mut().widget_mut(w).vis =
+                    if i == usize::from(self.details) { Vis::HitTestInvisible } else { Vis::Hidden };
+            }
+        }
+    }
+
     fn new(
         widget: WidgetId,
         winners: Vec<usize>,
@@ -229,8 +328,14 @@ impl ResultsScreen {
             card_toasts: Vec::new(),
             tags: Vec::new(),
             winner_text,
+            backdrop: None,
             sheets: Vec::new(),
             stats_shown: false,
+            entrance: cards::Entrance::default(),
+            pages: Vec::new(),
+            details: false,
+            view_down: false,
+            page_time: 0.2,
             next: NextLine::default(),
         }
     }
@@ -242,10 +347,22 @@ impl ResultsScreen {
 pub fn scene_widgets(state: &ResultsScreen) -> Vec<(SceneWidget, WidgetId)> {
     let mut out: Vec<(SceneWidget, WidgetId)> =
         state.winner_text.map(|w| (SceneWidget::WinnerText, w)).into_iter().collect();
+    out.extend(state.backdrop.map(|w| (SceneWidget::CardBackdrop, w)));
     if state.stats_shown {
         out.extend(state.sheets.iter().map(|&(w, index, winner)| (SceneWidget::StatSheet { index, winner }, w)));
     }
     out
+}
+
+// A bot in a played match may have no account name. Match the cards'
+// fallback so its trophy plate and the solo winner title still identify it.
+fn celebration_name(cx: &Cx<'_>, d: &EndOfGame, i: usize) -> String {
+    let info = d.info(i);
+    let name = info.local_name.as_deref().filter(|s| !s.is_empty()).unwrap_or_else(|| d.name(i));
+    if !name.is_empty() {
+        return name.to_owned();
+    }
+    crate::menu::widgets::profile::character_of(cx.view, &info.character).map_or(info.character, |r| r.display_name)
 }
 
 /// WBP_3dTeam (level Blueprint @3069, @3766; the widget's Small Text binding): the big text is the first winner's
@@ -289,8 +406,11 @@ fn winner_text(cx: &mut Cx<'_>, eog: &EndOfGame, winners: &[usize]) -> WidgetId 
         t(cx, TEAM_WINNER)
     };
     // Unverified: "WINNER" is the port's own literal; the build's team name text is not read.
-    let big =
-        if team { "WINNER".to_string() } else { winners.first().map_or(String::new(), |&i| eog.name(i).to_string()) };
+    let big = if team {
+        "WINNER".to_string()
+    } else {
+        winners.first().map_or(String::new(), |&i| celebration_name(cx, eog, i))
+    };
     let w = MenuView::create(cx, WINNER_TEXT);
     let b = cx.view.tree().find_in(w, "bigText");
     wd(cx, b).text = big;
@@ -308,6 +428,14 @@ pub fn next_up(screen: &mut MenuScreen, run: &mut MenuRun<'_>, state: &mut Resul
     }
 }
 
+fn register_buttons(cx: &mut Cx<'_>, state: &mut ResultsScreen, buttons: Vec<(usize, WidgetId)>) {
+    for (record, widget) in buttons {
+        let vis = std::mem::replace(&mut wd(cx, widget).vis, crate::slate::Vis::Hidden);
+        state.card_toasts.push(CardToast { record, widget, vis, shown: false });
+        add_podium_toast_banner(cx, widget);
+    }
+}
+
 /// A podium event of the level's sequence director (`MenuEvent::Podium { call, args }`).
 pub fn podium_event(
     screen: &mut MenuScreen,
@@ -318,6 +446,17 @@ pub fn podium_event(
     args: &[EventArg],
 ) {
     screen.with_cx(run, |cx| match call {
+        // Deviation: the plates enter with the actors. The regular
+        // sequence still decides when to open a rematch vote.
+        "ShowFighter" if state.pages.is_empty() => {
+            if let Some(d) = cx.view.session.eog.data.clone().filter(|d| d.result_cards()) {
+                for tag in &mut state.tags {
+                    tag.shown = false;
+                }
+                let buttons = cards::show(cx, state.widget, &d, &mut state.pages, &mut state.entrance);
+                register_buttons(cx, state, buttons);
+            }
+        }
         "PodiumEvent" => {
             let name = match args.first() {
                 Some(EventArg::Str(s)) => s.clone(),
@@ -333,14 +472,16 @@ pub fn podium_event(
                 }
                 // (a big match: the standings of the others with them)
                 if !state.stats_shown
+                    && state.pages.is_empty()
                     && let Some(eog) = cx.view.session.eog.data.clone()
                 {
                     let rest_places: Vec<Option<usize>> = state.rest.iter().map(|&i| state.places[i]).collect();
-                    for (record, widget) in show_standings(cx, root, &eog, &state.rest, &rest_places) {
-                        let vis = std::mem::replace(&mut wd(cx, widget).vis, crate::slate::Vis::Hidden);
-                        state.card_toasts.push(CardToast { record, widget, vis, shown: false });
-                        add_podium_toast_banner(cx, widget);
-                    }
+                    let buttons = if eog.result_cards() {
+                        cards::show(cx, root, &eog, &mut state.pages, &mut state.entrance)
+                    } else {
+                        show_standings(cx, root, &eog, &state.rest, &rest_places)
+                    };
+                    register_buttons(cx, state, buttons);
                 }
                 state.stats_shown = true;
                 state.next.draw(cx, root);
@@ -349,6 +490,12 @@ pub fn podium_event(
         "ShowNametag" => {
             let (Some(EventArg::Num(i)), Some(EventArg::Bool(w))) = (args.first(), args.get(1)) else { return };
             show_nametag(cx, state, points, *i as usize, *w);
+            if *w && *i == 1. && state.backdrop.is_some() {
+                // The original sequence only calls two winner nameplates.
+                for extra in 2..state.winners.len() {
+                    show_nametag(cx, state, points, extra, true);
+                }
+            }
         }
         // Not ported: VictoryVO, the winners' victory line.
         _ => {}
@@ -366,19 +513,29 @@ pub fn podium_event(
 /// rounded to a pixel (`place_widgets`). The stat sheet is in world space: the scene shows its picture on the banner.
 fn show_nametag(cx: &mut Cx<'_>, state: &mut ResultsScreen, points: &dyn PodiumPoints, index: usize, winner: bool) {
     let Some(eog) = cx.view.session.eog.data.clone() else { return };
+    if eog.result_cards() && (!winner || !state.pages.is_empty()) {
+        return;
+    }
     let Some(loc) = points.point(ScenePoint::Nametag { index, winner }) else { return };
     let list = if winner { &state.winners } else { &state.losers };
     let Some(&i) = list.get(index) else { return };
     if state.tags.iter().any(|t| t.loc == loc) {
         return;
     }
-    let p = eog.player(i);
+    let mut p = eog.player(i);
+    if eog.result_cards() {
+        p.username = celebration_name(cx, &eog, i);
+        p.info.local_name = None;
+    }
     let your_team = eog.your_team(i);
     let is_me = !eog.spectator && i == eog.me;
     let w = MenuView::create(cx, NAMETAG);
     let world = MenuView::add_world_widget(cx, w);
     state.tags.push(Tag { loc, world, shown: true, toast: None, record: i, offset: [0.0; 2] });
     cx.visit::<EOGNametag, _>(w, |c, cx| c.populate(cx, &p, your_team, is_me));
+    if eog.result_cards() {
+        return;
+    }
     // (the port's own big matches: a loser on the podium shows its place over its plate, as the standings do)
     if !p.entry.is_winner
         && let Some(n) = state.places.get(i).copied().flatten()

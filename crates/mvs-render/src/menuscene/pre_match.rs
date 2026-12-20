@@ -1512,7 +1512,7 @@ impl PreMatchLevel {
         let _ = texture;
         match w {
             SceneWidget::Nametag(_) => {}
-            SceneWidget::WinnerText | SceneWidget::StatSheet { .. } => {
+            SceneWidget::WinnerText | SceneWidget::CardBackdrop | SceneWidget::StatSheet { .. } => {
                 warn_once("pre-match level: a podium widget".into());
             }
         }

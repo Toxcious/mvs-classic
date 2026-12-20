@@ -1233,6 +1233,42 @@ pub fn place(n: usize) -> String {
     format!("{n}{suffix}")
 }
 
+/// Comparison in the middle of the duel results screen.
+pub const DUEL_STATS: &str = "MATCH STATS";
+pub const DUEL_MORE: &str = "MORE STATS";
+pub const DETAIL_ROWS: [&str; 9] = [
+    "Hits landed",
+    "Biggest hit",
+    "Longest combo",
+    "Longest juggle",
+    "Damage per minute",
+    "Hits taken",
+    "Hits armored",
+    "Ground jumps",
+    "Air jumps",
+];
+pub const DUEL_WON: &str = "YOU WIN!";
+pub const DUEL_LOST: &str = "YOU LOSE";
+pub const DUEL_DAMAGE: &str = "TIEBREAKER  •  LOWER DAMAGE AT TIME UP";
+pub const DUEL_ORDER: &str = "EXACT TIE  •  FIRST TEAM WINS";
+
+/// The port's extra results columns and individual highlights.
+pub const ASSISTS: &str = "Assists";
+pub const FALLS: &str = "Falls";
+pub const MOST_DAMAGE: &str = "Most damage";
+pub const MOST_KOS: &str = "Most KOs";
+pub const MOST_ASSISTS: &str = "Most assists";
+pub const CLEAN_GAME: &str = "No falls";
+pub const OFFSTAGE_KO: &str = "Offstage KO";
+pub const DOUBLE_KO: &str = "Double KO";
+pub const TEAM_FINISH: &str = "Assisted finish";
+pub fn attacks_dodged(n: i32) -> String {
+    if n == 1 { "1 attack dodged".into() } else { format!("{n} attacks dodged") }
+}
+
+pub const DETAILS_KEY: &str = "TAB";
+pub const DETAILS_HINT: [&str; 2] = ["MORE STATS", "MATCH SUMMARY"];
+pub const EXTRA_STATS: [&str; 4] = ["Dodges", "Offstage KOs", "Double KOs", "Team finishes"];
 #[cfg(test)]
 mod gauntlet_words_tests {
     use super::gauntlet_level_effect as at;

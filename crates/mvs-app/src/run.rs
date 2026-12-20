@@ -28,7 +28,7 @@ use mvs_ui::element::{BoxEl, DrawEffects, Element, ElementList, PaintGeometry};
 use mvs_ui::hud::away::AwayOverlay;
 use mvs_ui::hud::world_widget::WorldWidgets;
 use mvs_ui::hud::{Anchor, Hud, HudArcade, HudFrame, HudPlayer, HudSetup, LABEL_ACTIONS, LabelInput, Slots};
-use mvs_ui::results::{EndOfGame, EogPlayer};
+use mvs_ui::results::{DuelTiebreak, EndOfGame, EogPlayer};
 use mvs_ui::text::Fonts;
 use mvs_view::{ActorPose, Camera, FighterPose, FrameInput, FrameTime, HudPoint, MatchCamera, ViewPoser};
 
@@ -56,6 +56,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 mod highlights;
 mod ko_zoom;
+pub(crate) mod match_stats;
 mod own_rules;
 mod replay_frame;
 pub use highlights::*;
@@ -360,6 +361,8 @@ pub struct MatchLoop {
     /// The match is a spectator's, and its GameEnd came (the leave label goes).
     spectating: bool,
     spectator_over: bool,
+    duel_tiebreak: Option<DuelTiebreak>,
+    player_stats: Option<match_stats::Counters>,
     /// The Lab's menu and control (a Lab match).
     lab: Option<LabHost>,
     attempts: Option<Box<lab_review::Attempts>>,
@@ -653,6 +656,11 @@ fn end_of_game(w: &World, me: usize, usernames: &[String], peers: &[String]) -> 
         })
         .collect();
     EndOfGame {
+        stage: w.data.stage_key.to_string(),
+        seconds: u32::try_from(w.flow.match_over_tick.saturating_sub(w.flow.match_start_tick)).unwrap_or(0) / 60,
+        duel_tiebreak: None,
+        player_stats: Vec::new(),
+        scores: w.flow.team_knockouts.iter().map(|n| format!("{n:.0}")).collect(),
         team_style: w.setup.team_style as u8,
         local_play: w.setup.local_play,
         stocks: w.setup.rules.is_some_and(|r| r.stocks),
@@ -1259,7 +1267,12 @@ impl MatchLoop {
         laps.lap("rest");
         laps.notes.push(sh.trim_unused());
         eprintln!("mvs: load {}", laps.line());
+        let player_stats = match online.as_deref() {
+            None if lab.is_none() => match_stats::Counters::new(&world),
+            _ => None,
+        };
         Ok(MatchLoop {
+            player_stats,
             stage_key: mvs_render::stage::stage_key(&stage),
             world,
             poser,
@@ -1328,6 +1341,7 @@ impl MatchLoop {
             spectator,
             spectating,
             spectator_over: false,
+            duel_tiebreak: None,
             lab,
             attempts: None,
             lab_backdrop: None,
@@ -1663,6 +1677,9 @@ impl MatchLoop {
             }
         }
         self.world.step(&self.inputs);
+        if let Some(stats) = &mut self.player_stats {
+            stats.note(&self.world.events);
+        }
         if let Some(r) = &mut self.recorder {
             r.push(&self.inputs, &self.world);
             // (the port's own) the KO cam's keep, at the recorder's tick count
@@ -1970,9 +1987,29 @@ impl MatchLoop {
     /// The app's part of a step's events: the end's phases and the rumble.
     fn event(&mut self, e: &Event, devices: &mut Devices) {
         match *e {
+            // Read the same meters as TimeUp before any post-match animation or healing.
+            Event::TimeUp => {
+                let w = &self.world;
+                self.duel_tiebreak = match w.flow.team_knockouts.as_slice() {
+                    [a, b] if w.setup.team_style == TeamStyle::OneVsOne && a == b => {
+                        Some(if mvs_sim::world::flow::winners(w).len() == 1 {
+                            DuelTiebreak::LowerDamage
+                        } else {
+                            DuelTiebreak::TeamOrder
+                        })
+                    }
+                    _ => None,
+                };
+            }
             // GameEnd: UI_Game's MatchEnded (the victory card) comes through the HUD's observe.
             Event::MatchEnd { phase: EndPhase::GameEnd, .. } => self.spectator_over = self.spectating,
-            Event::MatchEnd { phase: EndPhase::PreTravel, .. } => self.fade_start = Some(self.real),
+            Event::MatchEnd { phase: EndPhase::PreTravel, .. } => {
+                // Highlights and replays still cut through black.
+                let direct = !self.shown.ko_cam && !self.shown.play && !self.driven();
+                if !(direct && self.ui.as_mut().is_some_and(|u| u.hud.begin_podium_sweep(self.hud_time))) {
+                    self.fade_start = Some(self.real);
+                }
+            }
             // (the port's own) a replay with its controls holds at its match's end, to be seeked back or left
             Event::MatchEnd { phase: EndPhase::Travel, .. } if self.controls.is_some() => {
                 if let Some(c) = &mut self.controls {
@@ -2610,6 +2647,8 @@ impl MatchLoop {
         }
         // (the results screen follows, and the end after it)
         let mut eog = end_of_game(&self.world, self.me, &self.usernames, &peers);
+        eog.duel_tiebreak = self.duel_tiebreak;
+        eog.player_stats = self.player_stats.take().map(|s| s.rows).unwrap_or_default();
         // An arcade round's end advances the run; the end of game reads the
         // round as it was played.
         if arcade {
@@ -2621,6 +2660,7 @@ impl MatchLoop {
         Ok(Some(MatchEnd::Results(Box::new(crate::results::ResultsStart {
             eog,
             then,
+            preview_rematch: false,
             shot: self.results_shot,
             out: self.out.clone(),
             toast: Vec::new(),
@@ -2708,6 +2748,9 @@ impl MatchLoop {
         self.write_replay();
         let ticks = std::mem::replace(&mut self.ticks, Ticks::Local);
         if let Ticks::Online(o) = ticks {
+            if let crate::online::Online::Net(net) = &*o {
+                self.player_stats = net.player_stats.as_ref().map(|s| s.take());
+            }
             o.finish();
             return Ok(());
         }

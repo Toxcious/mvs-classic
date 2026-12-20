@@ -1,6 +1,7 @@
 //! (the port's own, dev) `--results-test <spec>`: the results screen opened at once on a made-up match's end, to
 //! picture the podium and the end-of-game widgets of any player count without playing the match.
 //!
+//! Prefix a two-team spec with `loss:` for a loss by the local team.
 //! The spec is `ffa:<players>` or `teams:<players>[/<teams>][@<out>]` (two teams unless given): player `i` is on
 //! team `i % teams`, the local player is player 0 and its team (in free for all, the player itself) wins. `<out>`,
 //! with more than two teams, is the order the losing teams went out, first out first, `,` between ticks and `+`
@@ -17,6 +18,10 @@ use mvs_ui::results::{EndOfGame, EogPlayer};
 /// The set-up a spec names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResultsTest {
+    /// Include the lobby rematch step without connecting to a server.
+    pub rematch: bool,
+    /// A loss from the local seat in the two-team test.
+    pub loss: bool,
     pub ffa: bool,
     pub players: usize,
     pub teams: usize,
@@ -39,6 +44,10 @@ impl ResultsTest {
         let bad = || {
             format!("--results-test: {v} is not ffa:<players> or teams:<players>[/<teams>][@<out>][#<humans>][!<i>]")
         };
+        let rematch = v.starts_with("rematch:");
+        let v = v.strip_prefix("rematch:").unwrap_or(v);
+        let loss = v.starts_with("loss:");
+        let v = v.strip_prefix("loss:").unwrap_or(v);
         let (v, toast) = v.split_once('!').map_or((v, None), |(s, t)| (s, Some(t)));
         let (v, humans) = v.split_once('#').map_or((v, None), |(s, h)| (s, Some(h)));
         let (v_set, out) = v.split_once('@').map_or((v, None), |(s, o)| (s, Some(o)));
@@ -78,35 +87,63 @@ impl ResultsTest {
         if humans.iter().any(|&i| i == 0 || i >= players) || toast.iter().any(|t| !humans.contains(t)) {
             return Err(bad());
         }
-        Ok(ResultsTest { ffa, players, teams, out, humans, toast })
+        if loss && (ffa || teams != 2) {
+            return Err(bad());
+        }
+        Ok(ResultsTest { rematch, loss, ffa, players, teams, out, humans, toast })
     }
 
     /// The made-up match's end.
     pub fn end_of_game(&self, fighters: &[String]) -> EndOfGame {
         let fighter = |i: usize| fighters.get(i.min(fighters.len().saturating_sub(1))).cloned().unwrap_or_default();
+        let duel = self.players == 2 && !self.ffa;
         let players: Vec<PodiumEntry> = (0..self.players)
             .map(|i| {
                 let team = i % self.teams;
-                let winner = team == 0;
+                let winner = team == usize::from(self.loss);
                 let k = i32::try_from(i).unwrap_or(0);
-                let ring_outs = if winner { 2 + (k * 3) % 4 } else { (k * 5 + 1) % 3 };
+                let ring_outs = if duel {
+                    if winner { 2 } else { 1 }
+                } else if winner {
+                    2 + (k * 3) % 4
+                } else {
+                    (k * 5 + 1) % 3
+                };
                 let damage = 35.0 + f64::from((k * 53 + 17) % 160) + if winner { 60.0 } else { 0.0 };
                 // (lives left: the winners one or two, the other teams 0 or 1, so the many-team order shows)
                 let gone = self.out.iter().flatten().any(|&t| t == team);
-                let score = if winner { 1 + k % 2 } else { i32::from(team % 2 == 1 && self.teams > 2 && !gone) };
+                let score = if self.ffa {
+                    if winner { 12 } else { 10 - k }
+                } else if winner {
+                    1 + k % 2
+                } else {
+                    i32::from(team % 2 == 1 && self.teams > 2 && !gone)
+                };
                 PodiumEntry {
                     player_index: k,
                     team_index: i32::try_from(team).unwrap_or(0),
                     ring_outs,
                     damage_dealt: mvs_sim::math::narrow(damage + 0.4),
-                    falls: 0,
+                    falls: if duel {
+                        if winner { 1 } else { 2 }
+                    } else if !self.ffa && !duel {
+                        1 + k % 2
+                    } else {
+                        0
+                    },
                     score: mvs_sim::math::narrow(f64::from(score)),
                     is_winner: winner,
-                    assists: 0,
-                    off_platform_ring_outs: 0,
+                    assists: if !self.ffa && !duel { k % 3 } else { 0 },
+                    off_platform_ring_outs: i32::from(duel && winner),
                     assisted: 0,
                     doubles: 0,
-                    dodges: 0,
+                    dodges: if duel {
+                        10 + 3 * k
+                    } else if !self.ffa && !duel {
+                        7 + k
+                    } else {
+                        0
+                    },
                 }
             })
             .collect();
@@ -127,7 +164,42 @@ impl ResultsTest {
             })
             .collect();
         EndOfGame {
-            team_style: if self.ffa { 2 } else { 1 },
+            stage: "treehouse".into(),
+            seconds: 138,
+            duel_tiebreak: None,
+            player_stats: (0..self.players)
+                .map(|i| {
+                    let k = i as u32;
+                    mvs_ui::results::PlayerStats {
+                        hits: 17 + k * 4,
+                        taken: 17 + (k ^ 1) * 4,
+                        biggest_hit: 16.4 - f64::from(k % 3) * 2.1,
+                        combo: 4 - (k % 3) as i32,
+                        juggle: 6 + (k % 2) as i32,
+                        armored: 1 - k % 2,
+                        jumps: 36 - k,
+                        air_jumps: 14 + k,
+                    }
+                })
+                .collect(),
+            scores: (0..self.teams)
+                .map(|i| {
+                    players
+                        .iter()
+                        .skip(i)
+                        .step_by(self.teams)
+                        .map(|p: &PodiumEntry| p.ring_outs)
+                        .sum::<i32>()
+                        .to_string()
+                })
+                .collect(),
+            team_style: if self.ffa {
+                2
+            } else if duel {
+                0
+            } else {
+                1
+            },
             local_play: false,
             stocks: false,
             me: 0,
@@ -155,6 +227,8 @@ mod tests {
     #[test]
     fn specs_read() {
         let set = |ffa, players, teams| ResultsTest {
+            rematch: false,
+            loss: false,
             ffa,
             players,
             teams,
@@ -163,6 +237,7 @@ mod tests {
             toast: Vec::new(),
         };
         assert_eq!(ResultsTest::parse("ffa:8"), Ok(set(true, 8, 8)));
+        assert!(ResultsTest::parse("rematch:loss:teams:4#all").unwrap().rematch);
         assert_eq!(ResultsTest::parse("teams:6"), Ok(set(false, 6, 2)));
         assert_eq!(ResultsTest::parse("teams:8/4"), Ok(set(false, 8, 4)));
         assert_eq!(

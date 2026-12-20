@@ -16,7 +16,7 @@ pub type SharedKeep = Rc<RefCell<Keep>>;
 
 /// The keep of `session`'s confirmed line, its hooks set (before its first advance); `play` the play of the
 /// match's too (`Keep::play`).
-pub fn feed(session: &mut Session, play: bool) -> SharedKeep {
+pub fn feed(session: &mut Session, play: bool, mut extra: Option<mvs_net::session::EventsHook>) -> SharedKeep {
     // (the default keep: `Keep::with_least` is `--play-shot`'s, offline only)
     let keep = SharedKeep::default();
     keep.borrow_mut().play = play;
@@ -34,7 +34,13 @@ pub fn feed(session: &mut Session, play: bool) -> SharedKeep {
         }),
     );
     let k = keep.clone();
-    session.on_confirmed_events(Box::new(move |tick, events| k.borrow_mut().note_events(tick + 1, events)));
+    // The session has one confirmed event sink. Share it with the duel report.
+    session.on_confirmed_events(Box::new(move |tick, events| {
+        k.borrow_mut().note_events(tick + 1, events);
+        if let Some(note) = &mut extra {
+            note(tick, events);
+        }
+    }));
     keep
 }
 

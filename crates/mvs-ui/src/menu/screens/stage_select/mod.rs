@@ -10,7 +10,7 @@
 
 mod motion;
 pub mod places;
-mod tree;
+pub(super) mod tree;
 
 use std::any::Any;
 

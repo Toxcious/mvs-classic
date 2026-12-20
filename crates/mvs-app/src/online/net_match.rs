@@ -107,6 +107,7 @@ pub struct NetMatch {
     /// (the port's own) The KO cam's keep is wanted (`keep_on`), and the one the session's confirmed line feeds
     /// from its go (`crate::highlight::net`).
     keep_wanted: bool,
+    pub(crate) player_stats: Option<Rc<RefCell<crate::run::match_stats::Counters>>>,
     /// The play of the match's too (`Keep::play`).
     keep_play: bool,
     keep: Option<crate::highlight::net::SharedKeep>,
@@ -338,6 +339,7 @@ impl NetMatch {
             watch_over: None,
             watch_line: None,
             wire_slot: start.start.slot,
+            player_stats: None,
             keep_wanted: false,
             keep_play: false,
             keep: None,
@@ -560,8 +562,15 @@ impl NetMatch {
         let line = crate::replay::record::record_line(&mut session, self.slots.len());
         self.ruled = line.ruled;
         self.hashes = line.hashes;
+        self.player_stats = crate::run::match_stats::Counters::new(world).map(|s| Rc::new(RefCell::new(s)));
+        let extra = self.player_stats.clone().map(|stats| {
+            let hook: mvs_net::session::EventsHook = Box::new(move |_, events| stats.borrow_mut().note(events));
+            hook
+        });
         if self.keep_wanted {
-            self.keep = Some(crate::highlight::net::feed(&mut session, self.keep_play));
+            self.keep = Some(crate::highlight::net::feed(&mut session, self.keep_play, extra));
+        } else if let Some(hook) = extra {
+            session.on_confirmed_events(hook);
         }
         if self.late {
             session.join_late();

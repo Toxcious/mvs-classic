@@ -105,7 +105,16 @@ fn every_game_of_an_online_match_has_the_same_ko_cam() {
             cfg.watcher = 0;
             let mut s = Session::new(&w, cfg, 0.0).expect("a session");
             let line = record_line(&mut s, 4);
-            let keep = feed(&mut s, true);
+            // The results counter shares this hook. A rollback must never send a tick twice.
+            let mut next = 0;
+            let keep = feed(
+                &mut s,
+                true,
+                Some(Box::new(move |tick, _| {
+                    assert_eq!(tick, next);
+                    next += 1;
+                })),
+            );
             // (Hard bots' combos are short: in a match this short the pick takes moments of 4 damage)
             *keep.borrow_mut() = Keep::with_least(4.0);
             let kind = if watcher { ReplayKind::Watch } else { ReplayKind::Online };

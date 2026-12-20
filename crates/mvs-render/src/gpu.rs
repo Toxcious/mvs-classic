@@ -63,7 +63,7 @@ struct Shader {
 #[derive(Debug)]
 enum State {
     Blend(ID3D11BlendState),
-    Raster(ID3D11RasterizerState),
+    Raster(ID3D11RasterizerState, RasterKey),
     Depth(ID3D11DepthStencilState),
     Sampler(ID3D11SamplerState),
 }
@@ -276,6 +276,7 @@ impl SamplerKey {
 pub enum StateKey {
     Blend(BlendKey),
     Raster(RasterKey),
+    Clipped(RasterKey),
     Depth(DepthKey),
     Sampler(SamplerKey),
 }
@@ -827,9 +828,7 @@ impl Gpu {
                     self.dev.CreateBlendState(&d, Some(&mut s)).map_err(dx("CreateBlendState"))?;
                     State::Blend(s.expect("CreateBlendState"))
                 }
-                StateKey::Raster(r) => {
-                    // FD3D11DynamicRHI's rasterizer state: DepthClipEnable true. Scissor off: no pass of the
-                    // renderer's sets a scissor rect (the viewport bounds every draw).
+                StateKey::Raster(r) | StateKey::Clipped(r) => {
                     let d = D3D11_RASTERIZER_DESC {
                         FillMode: D3D11_FILL_MODE(r.fill as i32),
                         CullMode: D3D11_CULL_MODE(r.cull as i32),
@@ -838,13 +837,13 @@ impl Gpu {
                         DepthBiasClamp: 0.0,
                         SlopeScaledDepthBias: f32::from_bits(r.slope_scaled_depth_bias),
                         DepthClipEnable: bool32(true),
-                        ScissorEnable: bool32(false),
+                        ScissorEnable: bool32(matches!(key, StateKey::Clipped(_))),
                         MultisampleEnable: bool32(false),
                         AntialiasedLineEnable: bool32(false),
                     };
                     let mut s = None;
                     self.dev.CreateRasterizerState(&d, Some(&mut s)).map_err(dx("CreateRasterizerState"))?;
-                    State::Raster(s.expect("CreateRasterizerState"))
+                    State::Raster(s.expect("CreateRasterizerState"), *r)
                 }
                 StateKey::Depth(k) => {
                     let face = |f: &StencilFace| D3D11_DEPTH_STENCILOP_DESC {
@@ -945,6 +944,19 @@ impl Gpu {
         }
     }
 
+    /// Keep the material's culling and winding. The rect only affects the
+    /// clipped state, so a normal draw after this needs no rect reset.
+    pub(crate) fn clipped_raster(&self, raster: StateId, [left, top, right, bottom]: [i32; 4]) -> StateId {
+        let key = match &self.cache().states[raster.0 as usize] {
+            State::Raster(_, key) => *key,
+            s => panic!("{raster:?} is not a rasterizer state: {s:?}"),
+        };
+        let rect = mvs_d3d::Foundation::RECT { left, top, right, bottom };
+        // SAFETY: the immediate context copies the single rect during this call.
+        unsafe { self.ctx.RSSetScissorRects(Some(&[rect])) };
+        self.state(StateKey::Clipped(key))
+    }
+
     /// Sets the blend, rasterizer and depth-stencil states and the stencil reference.
     pub fn set_states(&self, blend: StateId, raster: StateId, depth: StateId, stencil_ref: u32) {
         let c = self.cache();
@@ -955,7 +967,7 @@ impl Gpu {
                 s => panic!("{blend:?} is not a blend state: {s:?}"),
             }
             match &c.states[raster.0 as usize] {
-                State::Raster(r) => self.ctx.RSSetState(r),
+                State::Raster(r, _) => self.ctx.RSSetState(r),
                 s => panic!("{raster:?} is not a rasterizer state: {s:?}"),
             }
             match &c.states[depth.0 as usize] {

@@ -103,6 +103,8 @@ pub const FIGHTER_BIT: u8 = 0x02;
 
 #[derive(Clone, Debug)]
 pub struct DrawItem {
+    /// Results portraits only, in scene target pixels.
+    pub clip: Option<[i32; 4]>,
     /// None: the vertex factory's own geometry (sprite quads, beam and trail strips).
     pub mesh: Option<MeshSlice>,
     pub vf: crate::material::VertexFactory,
@@ -209,9 +211,11 @@ pub fn execute(
                 }
             }
         };
-        let states = (bp.blend, if item.mirrored { bp.raster_mirrored } else { bp.raster }, depth, stencil as u32);
+        let raster = if item.mirrored { bp.raster_mirrored } else { bp.raster };
+        let states = (bp.blend, raster, depth, stencil, item.clip);
         if last_states != Some(states) {
-            gpu.set_states(states.0, states.1, states.2, states.3);
+            let raster = item.clip.map_or(raster, |rect| gpu.clipped_raster(raster, rect));
+            gpu.set_states(bp.blend, raster, depth, stencil as u32);
             last_states = Some(states);
         }
         set_streams(gpu, scene, item, slice, bp.vs)?;

@@ -118,6 +118,7 @@ struct Run {
 impl Run {
     fn frames(&mut self, n: usize, input: &[MenuInput]) {
         for _ in 0..n {
+            self.st.animate_cards(&mut self.s, 1. / 60.);
             results::place_widgets(&mut self.s, &mut self.st, &Points);
             self.s.frame(&mut self.e.run(), input, self.t, &mut ElementList::default());
             self.t += 1.0 / 60.0;
@@ -135,15 +136,13 @@ impl Run {
     }
 }
 
-/// Free for all of eight humans, you the winner: the podium's three others have their buttons under their name plates
-/// and the four in the standings theirs on their cards; your own none. The pad's focus goes along the cards' row and
-/// along the podium's row, each left to right, and between the rows.
+/// Eight humans, local winner. The top left card has no toast button.
 #[test]
 fn the_pad_reaches_every_toast_button_row_by_row() {
     let Some(mut e) = env() else { return };
     let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1920, 1080]);
     let mut s = MenuScreen::new(view, &mut e.run());
-    // scores 7 down to 1: the podium's others are players 1, 2, 3, the standings 4 to 7 in that order
+    // scores 7 down to 1: the top row has players 0 to 3, the bottom row 4 to 7
     let players: Vec<PodiumEntry> = (0..8).map(|i| entry(i, if i == 0 { 9.0 } else { 8.0 - i as f32 })).collect();
     let eog = EndOfGame {
         team_style: 2,
@@ -164,31 +163,228 @@ fn the_pad_reaches_every_toast_button_row_by_row() {
     r.frames(30, &[]);
     r.event("PodiumEvent", &[EventArg::Str("ShowStats".into())]);
     r.frames(600, &[]);
-    // the cards' row: up, then all the way left, then right along it
-    for _ in 0..3 {
-        r.key("Gamepad_DPad_Up");
+    // From Next, move to the bottom row and then the top right.
+    assert_eq!(r.key("Gamepad_DPad_Up"), Some(7));
+    assert_eq!(r.key("Gamepad_DPad_Up"), Some(3));
+    for i in [2, 1] {
+        assert_eq!(r.key("Gamepad_DPad_Left"), Some(i));
     }
-    for _ in 0..5 {
-        r.key("Gamepad_DPad_Left");
+    for i in [2, 3] {
+        assert_eq!(r.key("Gamepad_DPad_Right"), Some(i));
     }
-    let mut cards = vec![r.key("Gamepad_DPad_Left")];
+    assert_eq!(r.key("Gamepad_DPad_Down"), Some(7));
+    for i in [6, 5, 4] {
+        assert_eq!(r.key("Gamepad_DPad_Left"), Some(i));
+    }
+    for i in [5, 6, 7] {
+        assert_eq!(r.key("Gamepad_DPad_Right"), Some(i));
+    }
+    assert_eq!(r.key("Gamepad_DPad_Up"), Some(3));
+}
+
+#[test]
+fn the_two_pairs_keep_their_toasts_on_both_stat_pages() {
+    let Some(mut e) = env() else { return };
+    let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1280, 720]);
+    let mut s = MenuScreen::new(view, &mut e.run());
+    let mut eog = EndOfGame {
+        team_style: 1,
+        me: 1,
+        names: (0..4).map(|i| format!("Player {i}")).collect(),
+        info: (0..4).map(|_| EogPlayer { character: "shaggy".into(), ..EogPlayer::default() }).collect(),
+        players: (0..4).map(|i| PodiumEntry { team_index: i % 2, is_winner: i % 2 == 0, ..entry(i, 0.) }).collect(),
+        ..EndOfGame::default()
+    };
+    assert!(eog.result_cards());
+    eog.info[3].bot = true;
+    let st = results::show(&mut s, &mut e.run(), &eog, None);
+    let mut r = Run { e, s, st, t: 1. };
+    r.frames(30, &[]);
     for _ in 0..4 {
-        cards.push(r.key("Gamepad_DPad_Right"));
+        r.event("ShowFighter", &[]);
     }
-    cards.dedup();
-    assert_eq!(cards, [Some(4), Some(5), Some(6), Some(7)], "the cards left to right");
-    // the podium's row: down, all the way left, then right along it (your own banner has no button; past the
-    // last, NEXT)
-    r.key("Gamepad_DPad_Down");
-    for _ in 0..4 {
-        r.key("Gamepad_DPad_Left");
+    r.event("PodiumEvent", &[EventArg::Str("ShowUI".into())]);
+    r.event("PodiumEvent", &[EventArg::Str("ShowStats".into())]);
+    r.frames(600, &[]);
+    let page = r.s.view.tree().find_in(r.st.widget, "MatchDetails");
+    assert_eq!(r.s.view.tree().widget(page).vis, mvs_ui::slate::Vis::Hidden);
+    let tab = MenuInput::Key { key: "Tab", down: true, repeat: false, player: 0, keyboard: 0 };
+    r.st.card_input(&mut r.s, &[tab]);
+    r.frames(2, &[]);
+    assert_eq!(r.s.view.tree().widget(page).vis, mvs_ui::slate::Vis::HitTestInvisible);
+    for i in [1, 3, 0, 2] {
+        assert_eq!(results::press_toast(&mut r.s, &mut r.e.run(), &r.st, i), i % 2 == 0);
     }
-    let mut podium = vec![r.key("Gamepad_DPad_Left")];
-    for _ in 0..2 {
-        podium.push(r.key("Gamepad_DPad_Right"));
+    r.st.card_input(&mut r.s, &[tab]);
+    assert_eq!(r.s.view.tree().widget(page).vis, mvs_ui::slate::Vis::Hidden);
+    eog.team_style = 2;
+    assert!(!eog.result_cards());
+    eog.team_style = 1;
+    eog.players.pop();
+    assert!(eog.result_cards());
+}
+
+#[test]
+fn four_per_side_have_eight_cards_and_seven_toasts() {
+    check_eight_cards(2);
+}
+
+#[test]
+fn four_pairs_have_eight_cards_and_seven_toasts() {
+    check_eight_cards(4);
+}
+
+fn check_eight_cards(teams: u8) {
+    let Some(mut e) = env() else { return };
+    let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1280, 720]);
+    let mut s = MenuScreen::new(view, &mut e.run());
+    let mut d = EndOfGame {
+        team_style: 1,
+        me: 1,
+        names: (0..8).map(|i| format!("Player {i}")).collect(),
+        info: (0..8).map(|_| EogPlayer { character: "shaggy".into(), ..Default::default() }).collect(),
+        teams,
+        players: (0..8)
+            .map(|i| PodiumEntry {
+                team_index: i % i32::from(teams),
+                is_winner: i % i32::from(teams) == 0,
+                ..entry(i, 0.)
+            })
+            .collect(),
+        player_stats: vec![Default::default(); 8],
+        ..Default::default()
+    };
+    assert!(d.result_cards());
+    let st = results::show(&mut s, &mut e.run(), &d, None);
+    let mut r = Run { e, s, st, t: 1. };
+    r.event("ShowFighter", &[]);
+    for name in ["ShowUI", "ShowStats"] {
+        r.event("PodiumEvent", &[EventArg::Str(name.into())]);
     }
-    podium.dedup();
-    assert_eq!(podium, [Some(1), Some(2), Some(3)], "the podium's buttons left to right");
-    // and back up to the cards
-    assert!(matches!(r.key("Gamepad_DPad_Up"), Some(4..=7)), "up from the podium to a card");
+    r.frames(600, &[]);
+    let page = r.s.view.tree().find_in(r.st.widget, "MatchDetails");
+    let tab = MenuInput::Key { key: "Tab", down: true, repeat: false, player: 0, keyboard: 0 };
+    r.st.card_input(&mut r.s, &[tab]);
+    assert_eq!(r.s.view.tree().widget(page).vis, mvs_ui::slate::Vis::HitTestInvisible);
+    for i in 0..8 {
+        assert_eq!(results::press_toast(&mut r.s, &mut r.e.run(), &r.st, i), i != d.me, "player {i}");
+    }
+    d.players[0].is_winner = false;
+    assert!(!d.result_cards());
+    d.players[0].is_winner = true;
+    d.teams = 3;
+    assert!(!d.result_cards());
+}
+
+#[test]
+fn duel_banners_stop_and_toast_focus_survives_the_comparison() {
+    let Some(mut e) = env() else { return };
+    let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1280, 720]);
+    let mut s = MenuScreen::new(view, &mut e.run());
+    let mut d = EndOfGame {
+        me: 1,
+        seconds: 120,
+        names: vec!["One".into(), "Two".into()],
+        info: ["batman", "harley"].map(|key| EogPlayer { character: key.into(), ..Default::default() }).to_vec(),
+        players: vec![entry(0, 1.), entry(1, 1.)],
+        duel_tiebreak: Some(mvs_ui::results::DuelTiebreak::LowerDamage),
+        player_stats: vec![Default::default(); 2],
+        ..EndOfGame::default()
+    };
+    assert!(d.duel());
+    let st = results::show(&mut s, &mut e.run(), &d, None);
+    let mut r = Run { e, s, st, t: 1. };
+    r.event("ShowFighter", &[]);
+    let note = r.s.view.tree().find_in(r.st.widget, "DuelTiebreak");
+    let details = r.s.view.tree().find_in(r.st.widget, "DuelDetails");
+    let summary = r.s.view.tree().find_in(r.st.widget, "DuelTotals");
+    assert_eq!(r.s.view.tree().widget(details).vis, mvs_ui::slate::Vis::Hidden);
+    let card = r.s.view.tree().find_in(r.st.widget, "DuelCard");
+    let row = r.s.view.tree().find_in(r.st.widget, "ComparisonRow");
+    assert!(r.st.animate_cards(&mut r.s, 0.2));
+    assert!(r.s.view.tree().widget(card).transform.translation[0] < 0.);
+    assert_eq!(r.s.view.tree().widget(row).opacity, 0.);
+    assert!(r.st.animate_cards(&mut r.s, 0.7));
+    assert_eq!(r.s.view.tree().widget(card).transform.translation[0], 0.);
+    assert!(!r.st.animate_cards(&mut r.s, 1.));
+    assert_eq!(r.s.view.tree().widget(row).opacity, 1.);
+    assert_eq!(r.s.view.tree().widget(note).opacity, 1.);
+    r.event("PodiumEvent", &[EventArg::Str("ShowUI".into())]);
+    r.event("PodiumEvent", &[EventArg::Str("ShowStats".into())]);
+    r.frames(600, &[]);
+    let tab = MenuInput::Key { key: "Tab", down: true, repeat: false, player: 0, keyboard: 0 };
+    r.st.card_input(&mut r.s, std::slice::from_ref(&tab));
+    r.frames(2, &[]);
+    assert_eq!(r.s.view.tree().widget(details).vis, mvs_ui::slate::Vis::HitTestInvisible);
+    assert_eq!(r.s.view.tree().widget(summary).vis, mvs_ui::slate::Vis::Hidden);
+    r.st.card_input(&mut r.s, &[tab]);
+    assert_eq!(r.s.view.tree().widget(details).vis, mvs_ui::slate::Vis::Hidden);
+    assert_eq!(r.s.view.tree().widget(summary).vis, mvs_ui::slate::Vis::HitTestInvisible);
+    assert!(!results::press_toast(&mut r.s, &mut r.e.run(), &r.st, 1));
+    assert!(results::press_toast(&mut r.s, &mut r.e.run(), &r.st, 0));
+    d.players[0].is_winner = false;
+    assert!(!d.result_cards());
+    d.players[1].is_winner = true;
+    d.team_style = 2;
+    assert!(!d.duel());
+    assert!(d.result_cards());
+}
+
+fn rematch(lobby: bool) -> Option<Run> {
+    use mvs_ui::menu::widgets::end_of_game::QueueEnd;
+    let mut e = env()?;
+    let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1280, 720]);
+    let mut s = MenuScreen::new(view, &mut e.run());
+    let d = EndOfGame {
+        me: 0,
+        names: vec!["One".into(), "Two".into()],
+        info: ["batman", "shaggy"].map(|key| EogPlayer { character: key.into(), ..Default::default() }).to_vec(),
+        players: vec![entry(0, 2.), entry(1, 1.)],
+        ..Default::default()
+    };
+    s.view.session.eog.cache.push(true);
+    let st = results::show(&mut s, &mut e.run(), &d, Some(QueueEnd { set_wins: 2, team_style: 0, lobby }));
+    let mut r = Run { e, s, st, t: 1. };
+    r.event("ShowFighter", &[]);
+    r.frames(90, &[]);
+    r.event("PodiumEvent", &[EventArg::Str("ShowUI".into())]);
+    r.frames(120, &[]);
+    Some(r)
+}
+
+#[test]
+fn rematch_clicks_vote_once_and_declining_releases_next() {
+    for yes in [true, false] {
+        let Some(mut r) = rematch(true) else { return };
+        let tape = r.s.view.tape_frame(210);
+        let suffix = if yes { "/buttonYes" } else { "/buttonNo" };
+        let button = tape.roots.iter().flat_map(|r| &r.widgets).find(|w| w.path.ends_with(suffix)).unwrap();
+        let [a, b, c, d, e, f] = button.matrix;
+        let [x, y] = button.size.map(|v| v / 2.);
+        let (x, y) = (a * x + c * y + e, b * x + d * y + f);
+        assert!(x > 0. && x < 1280. && y > 640. && y < 720., "{x} {y}");
+        r.frames(1, &[MenuInput::MouseMove { x: x - 3., y }]);
+        r.frames(2, &[MenuInput::MouseMove { x, y }]);
+        for down in [true, false] {
+            r.frames(1, &[MenuInput::MouseButton { button: 0, down }]);
+        }
+        assert_eq!(r.s.view.session.eog.rematch_vote.take(), Some(yes));
+        r.key("Gamepad_FaceButton_Left");
+        assert_eq!(r.s.view.session.eog.rematch_vote, None);
+        r.frames(140, &[]);
+        assert_eq!(results::press_toast(&mut r.s, &mut r.e.run(), &r.st, 1), !yes);
+    }
+}
+
+#[test]
+fn queue_rematch_shortcut_and_timeout() {
+    let Some(mut r) = rematch(false) else { return };
+    r.key("Gamepad_FaceButton_Left");
+    assert_eq!(r.s.view.session.eog.rematch_vote.take(), Some(true));
+    r.key("Gamepad_FaceButton_Left");
+    assert_eq!(r.s.view.session.eog.rematch_vote, None);
+    let Some(mut r) = rematch(false) else { return };
+    r.frames(740, &[]);
+    assert_eq!(r.s.view.session.eog.rematch_vote, None);
+    assert!(results::press_toast(&mut r.s, &mut r.e.run(), &r.st, 1));
 }

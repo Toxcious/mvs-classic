@@ -17,6 +17,8 @@ pub use mvs_view::skins::{CENTRAL_PALETTE, CENTRAL_PALETTE_VECTORS};
 /// A UI bundle.
 #[derive(Debug, Default)]
 pub struct Bundle {
+    /// Full-size post-match banners and stat icons, by object name.
+    pub result_art: IndexMap<String, String>,
     /// The widget classes by name.
     pub widgets: IndexMap<String, ClassData>,
     /// PFG's typefaces: typeface name -> its font face's build path (the font kind's entry).
@@ -878,6 +880,17 @@ impl Bundle {
                 .map_err(|e| Error::Format { what: "gamedata stages".into(), why: e.to_string() })?;
             b.big_stages = big_stages(store, &b.stages)?;
             b.add_custom_maps(&mvs_stage::shipped());
+            if let Ok(pack) = store.kind("texture") {
+                for path in pack.paths() {
+                    if let Some((_, name)) = path.rsplit_once('.')
+                        && ((name.starts_with("UI_Banner_") && name.ends_with("_Full"))
+                            || (name.starts_with("UI_Stat_") && name.ends_with("_Icon"))
+                            || name == "ui_icons_trophy_victory")
+                    {
+                        b.result_art.insert(name.into(), path.into());
+                    }
+                }
+            }
         }
         Ok(b)
     }
@@ -1027,6 +1040,7 @@ impl Bundle {
             None => None,
         };
         let mut bundle = Bundle {
+            result_art: IndexMap::new(),
             widgets: r.widgets,
             typefaces: r.typefaces,
             faces: r.faces,

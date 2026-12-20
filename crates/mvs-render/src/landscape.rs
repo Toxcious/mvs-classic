@@ -462,6 +462,7 @@ impl Landscape {
                 let row = lightmaps.push(&c.lightmap);
                 let primitive = primitives.push(&PrimitiveParams { lightmap_index: row, ..c.primitive.clone() });
                 list.opaque.push(DrawItem {
+                    clip: None,
                     mesh: Some(MeshSlice { mesh: grid.clone(), lod: batch as u8, section: 0 }),
                     vf: VertexFactory::Landscape,
                     vf_input: VfInput::Landscape(c.binds.clone()),

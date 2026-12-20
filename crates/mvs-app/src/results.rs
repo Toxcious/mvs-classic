@@ -61,6 +61,8 @@ pub struct ResultsStart {
     pub out: PathBuf,
     /// (dev, `--results-test`'s `!`) The records whose toast buttons are pressed once the toast step has shown them.
     pub toast: Vec<usize>,
+    /// Include the lobby vote in a synthetic results preview.
+    pub preview_rematch: bool,
 }
 
 /// The results screen running over the podium.
@@ -143,7 +145,11 @@ impl ResultsHost {
     /// The results screen shown; its scene commands (the podium level) go to the renderer on
     /// the first frame.
     pub fn new(shell: &mut Shell, start: ResultsStart) -> Result<ResultsHost> {
-        let set = shell.online.as_ref().and_then(|h| h.borrow().eog_queue());
+        let set = shell
+            .online
+            .as_ref()
+            .and_then(|h| h.borrow().eog_queue())
+            .or_else(|| start.preview_rematch.then_some((None, start.eog.team_style)));
         let mut view = menu_view(shell)?;
         view.resize(shell.swap.size);
         // A queue match's end: the set's games (the build's EOGDataCache: a set's first game starts it, a match out of
@@ -332,10 +338,19 @@ impl ResultsHost {
     /// The widgets' targets: each world space widget the scene shows laid out at its desired
     /// size, painted into its render target (cleared to transparent, made again when the size changes) and handed
     /// to the level.
-    fn paint_widgets(&mut self, r: &mut Renderer, ui: &mut Ui, fonts: &mut Fonts) -> mvs_render::Result<()> {
+    fn paint_widgets(
+        &mut self,
+        r: &mut Renderer,
+        ui: &mut Ui,
+        fonts: &mut Fonts,
+        moving: bool,
+    ) -> mvs_render::Result<()> {
         for (sw, w) in results::scene_widgets(&self.state) {
-            // a banner with no preview has no stat sheet; the winner text is painted once
-            if !r.menu_shows(sw) || (sw == SceneWidget::WinnerText && self.targets.iter().any(|(x, _)| *x == sw)) {
+            // The winner text and stationary card art are painted once.
+            if !r.menu_shows(sw)
+                || ((sw == SceneWidget::WinnerText || (!moving && sw == SceneWidget::CardBackdrop))
+                    && self.targets.iter().any(|(x, _)| *x == sw))
+            {
                 continue;
             }
             self.target_list.clear();
@@ -367,7 +382,14 @@ impl ResultsHost {
             let rtv = target.rtv.as_ref().expect("a render target view");
             // SAFETY: a render target view of this device's texture; the clear colour is four floats.
             unsafe { r.gpu().ctx.ClearRenderTargetView(rtv, &[0.0; 4]) };
-            ui.draw(r.gpu(), r.assets(), fonts, &self.target_list, target).map_err(|e| mvs_render::Error::Format {
+            // The one-shot podium backdrop must include its pictures on its first draw.
+            let stream = ui.stream_pictures;
+            if matches!(sw, SceneWidget::WinnerText | SceneWidget::CardBackdrop) {
+                ui.stream_pictures = false;
+            }
+            let result = ui.draw(r.gpu(), r.assets(), fonts, &self.target_list, target);
+            ui.stream_pictures = stream;
+            result.map_err(|e| mvs_render::Error::Format {
                 what: "results: a world widget".into(),
                 why: e.to_string(),
             })?;
@@ -450,7 +472,10 @@ impl ResultsHost {
         if let Some(size) = f.resized {
             self.screen.view.resize(size);
         }
-        self.clock += f.dt;
+        // Offline script frames use the menu tape's 60 Hz clock, even when
+        // capturing every frame slows down presentation.
+        let dt = if shell.script.is_some() && shell.net.is_none() { 1. / 60. } else { f.dt };
+        self.clock += dt;
         // (a scripted run's frame: the script's events and clicks, the window's dropped)
         let mut input = match shell.script.as_mut() {
             Some(s) => {
@@ -515,7 +540,7 @@ impl ResultsHost {
                 && let Some(r) = renderer.as_mut()
                 && r.menu_level() != MenuLevel::None
             {
-                match guarded(|| r.menu_tick(f.dt, self.fx.as_mut().map(|f| &mut f.player))) {
+                match guarded(|| r.menu_tick(dt, self.fx.as_mut().map(|f| &mut f.player))) {
                     Some(Ok(())) => {}
                     Some(Err(e)) => eprintln!("mvs: results: podium tick: {e}"),
                     None => self.no_podium = true,
@@ -544,6 +569,8 @@ impl ResultsHost {
                     | MenuEvent::TransitionComplete(_) => {}
                 }
             }
+            let moving = self.state.animate_cards(&mut self.screen, dt);
+            self.state.card_input(&mut self.screen, &input);
             results::place_widgets(&mut self.screen, &mut self.state, &Points(renderer.as_ref()));
             let (screen, state) = (&mut self.screen, &self.state);
             self.toast.retain(|&i| !results::press_toast(screen, &mut run, state, i));
@@ -591,7 +618,7 @@ impl ResultsHost {
                 && exit.is_none()
                 && let Some(r) = renderer.as_mut()
                 && r.menu_level() != MenuLevel::None
-                && let Err(e) = self.paint_widgets(r, &mut ui.ui, &mut ui.menu_fonts)
+                && let Err(e) = self.paint_widgets(r, &mut ui.ui, &mut ui.menu_fonts, moving)
             {
                 eprintln!("mvs: results: the world widgets: {e}");
             }
@@ -604,11 +631,15 @@ impl ResultsHost {
                 unsafe { renderer.gpu().ctx.ClearRenderTargetView(rtv, &[0.0, 0.0, 0.0, 1.0]) };
             }
             if !self.no_podium && renderer.menu_level() != MenuLevel::None {
-                match guarded(|| renderer.menu_draw(self.fx.as_mut().map(|f| &mut f.player), Some(back))) {
+                let covered = !moving && self.state.portraits_covered(&self.screen);
+                match guarded(|| renderer.menu_draw_podium(self.fx.as_mut().map(|f| &mut f.player), back, covered)) {
                     Some(Ok(_)) => {}
                     Some(Err(e)) => eprintln!("mvs: results: podium draw: {e}"),
                     None => self.no_podium = true,
                 }
+            }
+            if self.clock < 0.68 && self.screen.view.session.eog.data.as_ref().is_some_and(EndOfGame::result_cards) {
+                mvs_ui::hud::podium_sweep(&mut list, swap.size, (0.68 - self.clock) / 0.48);
             }
             let fps = crate::fps::line(settings.graphics.show_fps, perf.readout.as_ref());
             let ping = crate::fps::ping_line(online.as_ref().and_then(|h| h.borrow().ping_ms()));

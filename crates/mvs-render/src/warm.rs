@@ -351,6 +351,7 @@ fn warm_mesh(
             match (&mesh, section) {
                 (Some(m), Some(k)) => {
                     let item = DrawItem {
+                        clip: None,
                         mesh: Some(MeshSlice { mesh: m.clone(), lod: 0, section: k }),
                         vf,
                         vf_input: VfInput::None,

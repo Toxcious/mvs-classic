@@ -104,6 +104,8 @@ pub struct PreMatchSkinData {
 /// What the podium is made with (the scene's constructor arguments).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PodiumStart {
+    /// Two duel banners or a single line of four team cards.
+    pub cards: bool,
     /// The lobby's team style: 2 plays Seq_WinnerIntro_FFA, the others Seq_WinnerIntro_2v2.
     pub team_style: u8,
     /// The result lists (SortPodiumDataResults).
@@ -167,6 +169,8 @@ pub enum ScenePoint {
 pub enum SceneWidget {
     /// The podium's WBP_3dTeam.
     WinnerText,
+    /// The results banner sheet behind the fighters.
+    CardBackdrop,
     /// A podium banner's Stat Sheet.
     StatSheet { index: usize, winner: bool },
     /// A pre-match banner's NametagWidget, by preview slot.
@@ -181,6 +185,9 @@ pub struct MenuFrame {
     pub camera: Option<Camera>,
     /// Each preview's view with its lighting channel (0 none of the level's lights, 1, 2).
     pub fighters: Vec<(FighterPose, u8)>,
+    /// Podium windows by preview actor, in the card camera's 1920 by 1080 frame.
+    pub windows: [Option<[f64; 4]>; 8],
+    pub portrait_effects: Vec<(mvs_vfx::SystemId, usize)>,
     /// The planes, banner pieces and glow shells, each with its TranslucencySortPriority.
     pub meshes: Vec<(MeshPose, i32)>,
     /// Meshes drawn into custom depth and stencil only (the banners' masks, their stencil the banner's index), before
@@ -243,6 +250,7 @@ pub struct MenuScenes {
     pub(crate) camera: Option<Camera>,
     /// The last drawn frame's world-space widget quads (`MenuFrame::widgets`).
     pub(crate) quads: Vec<crate::scenery::WidgetQuad>,
+    pub(crate) effect_windows: Vec<(mvs_vfx::SystemId, [i32; 4])>,
     /// The levels' clock, seconds (the materials' and the View's time).
     pub(crate) time: f64,
     pub(crate) last_dt: f64,
@@ -662,6 +670,17 @@ impl Renderer {
         if self.menu.scene.is_none() {
             return Ok(None);
         }
-        main_menu::draw(self, vfx, out).map(Some)
+        main_menu::draw(self, vfx, out, false).map(Some)
+    }
+
+    /// The podium still ticks its poses and effects behind the opaque stats
+    /// page so returning to the summary picks up at the correct frame.
+    pub fn menu_draw_podium(
+        &mut self,
+        vfx: Option<&mut mvs_vfx::Player>,
+        out: &Texture,
+        covered: bool,
+    ) -> Result<FrameTimes> {
+        main_menu::draw(self, if covered { None } else { vfx }, Some(out), covered)
     }
 }

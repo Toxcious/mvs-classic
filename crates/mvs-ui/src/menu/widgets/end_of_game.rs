@@ -122,7 +122,7 @@ const MR_VICTORIOUS: &str = "135311634495EF34599536835723DF79";
 const MR_WINS: &str = "F2A2554A4DD9EDDB676084961C99CC21";
 const MR_YOUR_TEAM: &str = "59FC3B91409A546CF3D10A90A331295F";
 /// "TEAM {id}": a spectator's name of the winning team (Get Team Label, id the team index + 1).
-const MR_TEAM_N: &str = "C76E93AE41A1CA22466E3398BA12A52C";
+pub(crate) const MR_TEAM_N: &str = "C76E93AE41A1CA22466E3398BA12A52C";
 const MR_ENEMY_TEAM: &str = "7141B64344BFFEDA6B8FE1824639532B";
 const MR_NAME_VICTORIOUS: &str = "EA8C5FCE460AC663CA742C89CE041DA2";
 const MR_NAME_RESULT: &str = "5400E24F4F535368DBF7039656503AFD";
@@ -187,12 +187,20 @@ impl Controller for EOGMatchResults {
         };
         let colour = color_for_index(cx, index);
         let t = wd(cx, team);
-        t.text = label;
+        // In duels the personal result enters with the banners before ShowUI; Local Play keeps the build's
+        // "{Name} WINS", its players sharing one PC.
+        t.text = if d.duel() && !d.spectator && !d.local_play { String::new() } else { label };
         t.color = colour;
+        if d.result_cards() {
+            t.color = [1.; 4];
+            t.transform.scale = [1.85; 2];
+            t.transform.translation[1] += 16.;
+        }
         set_vis(cx, "resultContainer", Vis::SelfHitTestInvisible);
         // Conditional Visibility(SetScoreVert, round 1 || free for all || arcade || local play, Collapsed,
         // SelfHitTestInvisible)
-        let hide = round == 1 || d.team_style == 2 || d.local_play;
+        // The card header draws the set scores directly above the teams.
+        let hide = round == 1 || d.team_style == 2 || d.local_play || d.result_cards();
         set_vis(cx, "SetScoreVert", if hide { Vis::Collapsed } else { Vis::SelfHitTestInvisible });
         // UpdateSetScore (@3426): Get Scores over the set's games (a custom game's one game), yours in palette 0's UI
         // colour, theirs in 1's
@@ -221,7 +229,20 @@ impl Controller for EOGMatchResults {
         if d.team_style == 1 && (side(0) != side(1) || d.many_teams()) {
             q = crate::menu::custom_text::VERSUS;
         }
-        set_text(cx, "QueueLabel", q);
+        // Keep the match metadata together in the native top-left block.
+        if d.result_cards() && d.seconds != 0 {
+            let stage =
+                crate::menu::screens::results::result_map(&d, cx.view).map(|(name, _)| name).filter(|s| !s.is_empty());
+            let time = format!("{:02}:{:02}", d.seconds / 60, d.seconds % 60);
+            if let Some(stage) = stage {
+                set_text(cx, "ModeLabel_1", &format!("{mode}  /  {q}"));
+                set_text(cx, "QueueLabel", &format!("{stage}  /  {time}"));
+            } else {
+                set_text(cx, "QueueLabel", &format!("{q}  /  {time}"));
+            }
+        } else {
+            set_text(cx, "QueueLabel", q);
+        }
     }
 }
 
@@ -639,6 +660,14 @@ impl EOGRematchStatus {
             self.counting = true;
             let f = find(cx, "timerFIll");
             wd(cx, f).opacity = 1.0;
+            // Keep the fill below both hit targets so the timer never crosses the label.
+            if cx.view.session.eog.data.as_ref().is_some_and(EndOfGame::result_cards) {
+                let fill = wd(cx, f);
+                fill.transform.pivot = [0., 1.];
+                fill.transform.scale[1] = 0.095;
+                let label = find(cx, "StatusLabel");
+                wd(cx, label).color = [1.; 4];
+            }
             set_vis(cx, "actionsContainer", Vis::Visible);
             cx.post("ui_rematch_enter");
             cx.post("vo_announcer_rematch");
@@ -664,7 +693,7 @@ impl EOGRematchStatus {
 
     /// ButtonClicked (@7587): once.
     fn button_clicked(&mut self, cx: &mut Cx<'_>, yes: bool) {
-        if self.voted {
+        if self.voted || self.is_done || self.exited || Manager::is_modal_active(cx.view) {
             return;
         }
         self.voted = true;
@@ -781,6 +810,8 @@ impl EOGRematchStatus {
             return;
         }
         self.exited = true;
+        self.counting = false;
+        Self::toggle_interactors(cx, false);
         self.unbind_submit(cx);
         if !self.played_enter {
             return;
@@ -810,6 +841,12 @@ impl Controller for EOGRematchStatus {
     }
 
     fn tick(&mut self, cx: &mut Cx<'_>, dt: f64) {
+        // Keep the vote inside the cards' footer even as fill_page widens on resize.
+        if cx.view.session.eog.data.as_ref().is_some_and(EndOfGame::result_cards) {
+            let [w, h] = cx.view.viewport_size();
+            let inset = (720. * w / h.max(1.)).max(1280.) - 550.;
+            wd(cx, cx.w).pad = Margin { l: inset, r: inset, t: 0., b: 38. };
+        }
         if !self.counting {
             return;
         }
@@ -839,7 +876,10 @@ impl Controller for EOGRematchStatus {
         match id {
             RS_YES => self.button_clicked(cx, true),
             RS_NO => self.button_clicked(cx, false),
-            RS_SUBMIT3 => self.make_choice(cx, true),
+            // Deviation: the build's OnSubmit3 runs MakeChoice(true) alone (no Voted? set, no sound); the port
+            // takes it through ButtonClicked, so it votes once, is refused once the status is done, exited or under a
+            // modal, and posts ui_rematch_accept.
+            RS_SUBMIT3 => self.button_clicked(cx, true),
             _ => {}
         }
     }
@@ -848,14 +888,14 @@ impl Controller for EOGRematchStatus {
         let me = cx.w;
         match id {
             RS_ENABLE => {
-                if self.is_done {
+                if self.is_done || self.exited {
                     return;
                 }
                 Self::toggle_interactors(cx, true);
                 cx.view.delay(0.25, Handler { owner: me, id: RS_BIND_SUBMIT });
             }
             RS_BIND_SUBMIT => {
-                if self.is_done {
+                if self.is_done || self.exited {
                     return;
                 }
                 let yes = find(cx, "buttonYes");
@@ -1220,7 +1260,13 @@ impl CollectionToasts {
         cx.view.session.eog.toast_owners.push(me);
         cx.emit(self, |c| &c.on_complete, &());
         let b = find(cx, "HorizontalBox_0");
-        wd(cx, b).pad = Margin { l: 0.0, t: 60.0, r: 60.0, b: 0.0 };
+        // Deviation: the card header pairs the live count with the toast icon in one compact plate.
+        if cx.view.session.eog.data.as_ref().is_some_and(|d| d.result_cards()) {
+            let count = find(cx, "amountLabel");
+            crate::menu::screens::results::toast_stock(cx, b, count, TOAST_ICON);
+        } else {
+            wd(cx, b).pad = Margin { l: 0.0, t: 60.0, r: 60.0, b: 0.0 };
+        }
         let ctx = self.context.clone();
         super::toast_button::show_podium_toast_buttons(cx, &ctx);
     }
@@ -1302,6 +1348,7 @@ enum Kind {
     AutoParty,
     /// UI_EOG_ReturnHome.
     ReturnHome,
+
     /// The cut "eog" container's PLAY AGAIN and UI_EOG_PullToPreMatch.
     PlayAgain,
 }
@@ -1424,6 +1471,8 @@ pub struct CanvasProgressionContainer {
     active: Option<WidgetId>,
     context: String,
     waiting: bool,
+    header: Option<WidgetId>,
+    card_age: f64,
     list: StepList,
 }
 
@@ -1435,6 +1484,8 @@ impl CanvasProgressionContainer {
             active: None,
             context: String::new(),
             waiting: false,
+            header: None,
+            card_age: 0.,
             list: StepList::Custom,
         })
     }
@@ -1464,6 +1515,17 @@ impl CanvasProgressionContainer {
         }
     }
 
+    // Deviation: present the native result at the fighters' entrance, but leave
+    // the rematch deadline on the sequence's original ShowUI cue.
+    pub(crate) fn card_header(&mut self, cx: &mut Cx<'_>) -> Option<WidgetId> {
+        if !self.waiting {
+            return None;
+        }
+        let w = Self::add_step(cx, RESULTS_STEP.cls);
+        self.header = Some(w);
+        Some(w)
+    }
+
     fn begin_next_step(&mut self, cx: &mut Cx<'_>) {
         let steps = self.list.steps();
         let done = usize::try_from(self.current).ok().and_then(|i| steps.get(i));
@@ -1485,16 +1547,8 @@ impl CanvasProgressionContainer {
             return;
         }
         let me = cx.w;
-        let w = MenuView::create(cx, step.cls);
+        let w = self.header.take().unwrap_or_else(|| Self::add_step(cx, step.cls));
         self.active = Some(w);
-        {
-            let x = wd(cx, w);
-            x.h_align = HAlign::Fill;
-            x.v_align = VAlign::Fill;
-            x.vis = Vis::SelfHitTestInvisible;
-        }
-        let overlay = find(cx, "MainOverlay");
-        MenuView::add_child(cx, overlay, w, None);
         let ctx = self.context.clone();
         let h = Handler { owner: me, id: CV_DONE + u32::try_from(self.current).unwrap_or(0) };
         match step.cls {
@@ -1511,6 +1565,17 @@ impl CanvasProgressionContainer {
             "UI_CollectionToasts" => start_step!(cx, w, CollectionToasts, &ctx, h),
             other => panic!("menu: no progression step {other}"),
         }
+    }
+
+    fn add_step(cx: &mut Cx<'_>, class: &str) -> WidgetId {
+        let w = MenuView::create(cx, class);
+        let x = wd(cx, w);
+        x.h_align = HAlign::Fill;
+        x.v_align = VAlign::Fill;
+        x.vis = Vis::SelfHitTestInvisible;
+        let overlay = find(cx, "MainOverlay");
+        MenuView::add_child(cx, overlay, w, None);
+        w
     }
 
     /// The cut "eog" container's two children (AddToContainer false: no widget on a panel): PLAY AGAIN's step, and on
@@ -1550,9 +1615,17 @@ impl Controller for CanvasProgressionContainer {
         fill_page(cx, b);
     }
 
-    fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
+    fn tick(&mut self, cx: &mut Cx<'_>, dt: f64) {
         let b = find(cx, "SizeBox_0");
         fill_page(cx, b);
+        // Deviation: without a vote, the new cards finish before the old
+        // camera's ShowUI cue. Release input and NEXT together at rest.
+        if self.header.is_some() && self.waiting && matches!(self.list, StepList::Local | StepList::Custom) {
+            self.card_age += dt;
+            if self.card_age >= 1.14 {
+                self.podium_event(cx, "ShowUI");
+            }
+        }
     }
 
     fn handle(&mut self, cx: &mut Cx<'_>, id: u32, _arg: &dyn Any) {

@@ -55,6 +55,10 @@ impl NotifyVfx {
         NotifyVfx { rig, skel, live: Vec::new(), bones: Vec::new(), body: Body::default() }
     }
 
+    pub(super) fn systems(&self) -> impl Iterator<Item = SystemId> + '_ {
+        self.live.iter().map(|l| l.id)
+    }
+
     /// The components playing (spawned and not let go).
     #[cfg(test)]
     pub fn len(&self) -> usize {

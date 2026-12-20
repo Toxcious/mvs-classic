@@ -284,13 +284,18 @@ pub(crate) fn project_pixels(camera: &Camera, at: [f64; 3], output: [u32; 2]) ->
 /// previews are on lighting channel 0, each preview on its rig's channel as well; the custom depth meshes draw into
 /// custom depth alone.
 // Not ported: the CineCamera's depth of field.
-pub(crate) fn draw(r: &mut Renderer, vfx: Option<&mut mvs_vfx::Player>, out: Option<&Texture>) -> Result<FrameTimes> {
+pub(crate) fn draw(
+    r: &mut Renderer,
+    vfx: Option<&mut mvs_vfx::Player>,
+    out: Option<&Texture>,
+    covered: bool,
+) -> Result<FrameTimes> {
     let start = Instant::now();
     let mut frame = MenuFrame { size: r.output, ..MenuFrame::default() };
     match r.menu.scene.as_mut() {
         Some(LevelScene::MainMenu(l)) => l.frame(&mut frame),
         Some(LevelScene::PreMatch(l)) => l.frame(&mut frame),
-        Some(LevelScene::Podium(l)) => l.frame(&mut frame),
+        Some(LevelScene::Podium(l)) => l.frame(&mut frame, covered),
         None => return Err(Error::Format { what: "menu frame".into(), why: "no level shown".into() }),
     }
     r.menu.previews.frame(&mut frame);
@@ -300,6 +305,12 @@ pub(crate) fn draw(r: &mut Renderer, vfx: Option<&mut mvs_vfx::Player>, out: Opt
     r.menu.camera = Some(camera.clone());
     r.menu.quads = std::mem::take(&mut frame.widgets);
     r.menu.set_lights(&frame);
+    r.menu.effect_windows.clear();
+    for (id, actor) in frame.portrait_effects.drain(..) {
+        if let Some(window) = frame.windows[actor] {
+            r.menu.effect_windows.push((id, super::podium::window_pixels(window, frame.size, r.targets.size)));
+        }
+    }
     r.clear_items();
     // (the menus' levels have a volumetric lightmap whatever the stage's)
     let stage_scene = std::mem::replace(&mut r.lightmap_scene, LightMapScene::STAGE);
@@ -326,8 +337,20 @@ fn add_items(r: &mut Renderer, frame: &MenuFrame) -> Result<()> {
     }
     for (fp, channel) in frame.fighters.iter().filter(|(fp, _)| !fp.hidden) {
         let from = r.list.opaque.len();
+        let trans = r.list.translucent.len();
+        let custom = r.list.custom_depth.len();
         for (k, p) in fp.meshes.iter().enumerate() {
             r.add_pose(Owner::MenuFighter(fp.fighter, k as u32), p, None, CHANNEL_0 | (1 << channel), false, None)?;
+        }
+        if let Some(&Some(window)) = frame.windows.get(fp.fighter as usize) {
+            let rect = super::podium::window_pixels(window, frame.size, r.targets.size);
+            for item in r.list.opaque[from..]
+                .iter_mut()
+                .chain(&mut r.list.translucent[trans..])
+                .chain(&mut r.list.custom_depth[custom..])
+            {
+                item.clip = Some(rect);
+            }
         }
         r.cast_shadows_from(from);
     }

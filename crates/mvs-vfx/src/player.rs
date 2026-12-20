@@ -794,6 +794,7 @@ impl Player {
                 }
                 material_scalars.clone_from(&s.material_scalars);
                 let mut p = draw_params(&t, &s.sys, slot.sections[ei]);
+                p.source = Some(SystemId { index: i, generation: slot.generation });
                 p.view_z = z as f32;
                 p.mesh_id = id;
                 id += 1;

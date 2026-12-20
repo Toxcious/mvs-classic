@@ -1041,6 +1041,7 @@ impl Renderer {
                 passes = passes.with(PassKind::CustomDepth);
             }
             let item = DrawItem {
+                clip: None,
                 mesh: Some(MeshSlice { mesh: mesh.clone(), lod: lod as u8, section: k as u16 }),
                 vf,
                 vf_input: vf_input.clone(),
@@ -1398,6 +1399,9 @@ impl Renderer {
                 self.particles.set_params(&[]);
             }
             self.particles.prepare(&self.gpu, &self.assets, &self.emitter_draws)?;
+            if menu && !self.menu.effect_windows.is_empty() {
+                self.particles.clip_previews(&self.menu.effect_windows);
+            }
         }
         if self.lightmaps.0.is_empty() {
             self.lightmaps.push(&LightmapParams::default());

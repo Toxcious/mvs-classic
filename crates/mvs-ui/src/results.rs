@@ -25,9 +25,35 @@ pub struct EogPlayer {
     pub local_name: Option<String>,
 }
 
+/// What decided a level 1v1 score when the clock expired.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DuelTiebreak {
+    LowerDamage,
+    TeamOrder,
+}
+
+/// Counts from one match, in player order. Kept outside simulation and profile data.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlayerStats {
+    pub hits: u32,
+    pub taken: u32,
+    pub biggest_hit: f64,
+    pub combo: i32,
+    pub juggle: i32,
+    pub armored: u32,
+    pub jumps: u32,
+    pub air_jumps: u32,
+}
+
 /// EndOfGameData: the match's PodiumData with what the widgets read besides.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EndOfGame {
+    /// Stage key, elapsed seconds and the scoreboard in team index order.
+    pub stage: String,
+    pub seconds: u32,
+    pub scores: Vec<String>,
+    pub duel_tiebreak: Option<DuelTiebreak>,
+    pub player_stats: Vec<PlayerStats>,
     /// The match config's team style (EGameMode as the widgets read it: 0 solo, 1 team, 2 free for all).
     pub team_style: u8,
     /// BPI_GetIsLocalPlay.
@@ -67,6 +93,54 @@ pub struct PodiumPlayer {
 }
 
 impl EndOfGame {
+    /// A decided, non-Arcade duel. Free-for-all has its own score and placement labels.
+    pub fn duel(&self) -> bool {
+        self.team_style == 0
+            && self.players.len() == 2
+            && self.arcade.is_none()
+            && self.players[0].is_winner != self.players[1].is_winner
+    }
+
+    pub fn result_cards(&self) -> bool {
+        let n = self.players.len();
+        if self.arcade.is_some() || !(2..=8).contains(&n) {
+            return false;
+        }
+        let winners = self.players.iter().filter(|p| p.is_winner).count();
+        match self.team_style {
+            0 => self.duel(),
+            1 => {
+                let Some(winner) = self.players.iter().find(|p| p.is_winner) else { return false };
+                let mut teams = [false; 4];
+                for p in &self.players {
+                    if !(0..4).contains(&p.team_index) || (p.team_index == winner.team_index) != p.is_winner {
+                        return false;
+                    }
+                    teams[p.team_index as usize] = true;
+                }
+                winners < n && teams.into_iter().filter(|&t| t).count() == usize::from(self.teams.max(2))
+            }
+            2 => winners == 1,
+            _ => false,
+        }
+    }
+
+    pub fn compact_cards(&self) -> bool {
+        self.players.len() > 4
+    }
+
+    pub fn card_position(&self, order: &[usize], j: usize) -> [f64; 2] {
+        if self.team_style == 1 && self.compact_cards() {
+            return mvs_render::menuscene::podium::team_card_position(order.iter().map(|&i| self.banner_colour(i)), j);
+        }
+        mvs_render::menuscene::podium::card_position(
+            self.players.len(),
+            self.players.iter().filter(|p| p.is_winner).count(),
+            self.team_style == 2,
+            j,
+        )
+    }
+
     /// Player `i`'s podium record.
     pub fn player(&self, i: usize) -> PodiumPlayer {
         PodiumPlayer { index: i, entry: self.players[i], username: self.name(i).to_string(), info: self.info(i) }
@@ -213,7 +287,7 @@ pub fn stat_rows(eog: &EndOfGame, i: usize) -> [StatRow; 2] {
 // Deviation: (the port's own) in a match of more than two teams the others go by team (`team_rank`): the team out
 // latest first (one still in at the end ahead of all), then by their lives left (the podium's Score, the most
 // first: the time-up order), then by index, your own record first in its team. In free
-// for all of more than four the others go by their place (`ffa_rank`: the most Score, then the most damage), your
+// for all the others go by their place (`ffa_rank`: the most Score, then the most damage), your
 // own record first among equals: the podium stands the best of them.
 pub fn podium_order(eog: &EndOfGame) -> Vec<usize> {
     let mut out = Vec::with_capacity(eog.players.len());
@@ -227,7 +301,7 @@ pub fn podium_order(eog: &EndOfGame) -> Vec<usize> {
                 team_rank(eog, team(b)).total_cmp_pair(&team_rank(eog, team(a))).then(team(a).cmp(&team(b)))
             });
         }
-        if big_ffa(eog) && !winners {
+        if eog.team_style == 2 && !winners {
             list.sort_by(|&a, &b| ffa_rank(eog, b).total_cmp_pair(&ffa_rank(eog, a)));
         }
         out.extend(list);
@@ -237,11 +311,6 @@ pub fn podium_order(eog: &EndOfGame) -> Vec<usize> {
 
 /// (the port's own) The podium's places: more players than it has.
 pub const PODIUM_PLACES: usize = 4;
-
-/// (the port's own) Free for all of more than four players.
-fn big_ffa(eog: &EndOfGame) -> bool {
-    eog.team_style == 2 && eog.players.len() > PODIUM_PLACES
-}
 
 /// (the port's own) What a free-for-all player is ranked by: the first stat of its sheet (Score, or KOs with stocks),
 /// then its damage.
@@ -273,7 +342,7 @@ impl PairOrd for (f64, f64) {
 
 /// (the port's own) The place of each record of `order` (`podium_order`), 1 the winners': a match of more than two
 /// teams ranks the teams (the losing ones by `team_rank`, equal ranks sharing a place: teams out on one tick), free
-/// for all of more than four its players (`ffa_rank`, equal ranks sharing a place); None in other matches, whose
+/// for all its players (`ffa_rank`, equal ranks sharing a place); None in other matches, whose
 /// others all share the losing side.
 pub fn places(eog: &EndOfGame, order: &[usize]) -> Vec<Option<usize>> {
     let won = |i: usize| eog.players[i].is_winner;
@@ -296,7 +365,7 @@ pub fn places(eog: &EndOfGame, order: &[usize]) -> Vec<Option<usize>> {
             })
             .collect();
     }
-    if big_ffa(eog) {
+    if eog.team_style == 2 {
         return order
             .iter()
             .map(|&i| {
@@ -409,6 +478,24 @@ mod tests {
         assert_eq!(podium_order(&eog), vec![1, 2, 0, 3]);
     }
 
+    #[test]
+    fn small_free_for_all_shares_places_and_uses_stocks() {
+        let players = vec![
+            entry(0, 0, 3, 200., true),
+            entry(1, 1, 1, 50., false),
+            entry(2, 2, 2, 70., false),
+            entry(3, 3, 2, 70., false),
+        ];
+        let mut d = EndOfGame { team_style: 2, players, me: 0, ..EndOfGame::default() };
+        d.players[1].score = 4.;
+        assert!(d.result_cards());
+        assert_eq!(podium_order(&d), [0, 1, 2, 3]);
+        assert_eq!(places(&d, &podium_order(&d)), [Some(1), Some(2), Some(3), Some(3)]);
+        d.stocks = true;
+        assert_eq!(podium_order(&d), [0, 2, 3, 1]);
+        assert_eq!(places(&d, &podium_order(&d)), [Some(1), Some(2), Some(2), Some(4)]);
+    }
+
     /// (the port's own) Four teams of two: the winners first, then each losing team together by its lives left (the
     /// most first), then by index, your own record first in yours; the colours your team's and the opponent palettes
     /// in team order, the two-team rule's otherwise.
@@ -423,7 +510,15 @@ mod tests {
             players[i].score = 0.0;
         }
         let eog = EndOfGame { team_style: 1, me: 4, teams: 4, players, ..EndOfGame::default() };
-        assert_eq!(podium_order(&eog), vec![2, 6, 3, 7, 4, 0, 1, 5]);
+        assert!(eog.result_cards());
+        let order = podium_order(&eog);
+        assert_eq!(order, vec![2, 6, 3, 7, 4, 0, 1, 5]);
+        assert_eq!(places(&eog, &order), [1, 1, 2, 2, 3, 3, 3, 3].map(Some));
+        for j in (0..8).step_by(2) {
+            let [x, y] = eog.card_position(&order, j);
+            assert_eq!(y, 0.);
+            assert_eq!(eog.card_position(&order, j + 1), [x, 420.]);
+        }
         assert_eq!((0..4).map(|i| eog.team_colour(i)).collect::<Vec<_>>(), vec![0, 1, 2, 3]);
         let eog = EndOfGame { me: 1, ..eog };
         assert_eq!((0..4).map(|i| eog.team_colour(i)).collect::<Vec<_>>(), vec![0, 1, 2, 3]);

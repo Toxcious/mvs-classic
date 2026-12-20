@@ -54,6 +54,8 @@ pub struct EmitterDraw {
 /// FMeshParticleUniformParameters), aligned with the draws `Player::draws` hands out.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DrawParams {
+    /// The spawning component, retained across sorting for per-preview clipping.
+    pub source: Option<crate::SystemId>,
     /// AxisLockUp / AxisLockRight (OrientationAxisLock through LocalToWorld.GetUnitAxis), zero without a lock; a
     /// rotate lock leaves Up zero.
     pub lock_up: [f32; 3],
