@@ -196,9 +196,7 @@ pub fn lobby_map_fits(bundle: &crate::Bundle, map: &str, style: LobbyStyle) -> b
     }
 }
 
-/// Whether the MapData `map` holds the lobby's match of `shape` (`LobbyRules::match_maps`): its rotation holds the
-/// match's team style (`Bundle::map_fits`) and, for a big match, its stage has a start for each player
-/// (`Bundle::map_holds_big`).
+/// The lobby checks rotation for up to four players and stage capacity for larger matches.
 pub fn map_plays(bundle: &crate::Bundle, map: &str, shape: MatchShape) -> bool {
     use mvs_sim::setup::TeamStyle;
     let style = match shape.team_style {
@@ -206,7 +204,7 @@ pub fn map_plays(bundle: &crate::Bundle, map: &str, shape: MatchShape) -> bool {
         mvs_protocol::setup::TWO_VS_TWO => TeamStyle::TwoVsTwo,
         _ => TeamStyle::FreeForAll,
     };
-    bundle.map_fits(map, style) && (!shape.big || bundle.map_holds_big(map, style))
+    bundle.match_map_fits(map, style, shape.big)
 }
 /// How far a lobby scroll box's clip reaches past its sides: room for a hover outline.
 const CLIP_BLEED: f64 = 16.0;
@@ -1805,10 +1803,7 @@ impl CustomGame {
         }
     }
 
-    /// The enabled maps the lobby's match may draw from: those in the custom rotation of the match's team style
-    /// (`Bundle::map_fits`: a Versus lobby's split decides it, so a pick for 1 vs 1 can stop fitting as players
-    /// join), and (the port's own) for a big match (more than four players) whose stage holds it
-    /// (`Bundle::map_holds_big`).
+    /// Recheck the enabled maps when starting: the split or player count may have changed since selection.
     fn start_maps(&self, cx: &Cx<'_>) -> Vec<String> {
         let bundle = &cx.view.bundle;
         self.lobby().rules().match_maps(&|m, s| map_plays(bundle, m, s))
@@ -1825,7 +1820,12 @@ impl CustomGame {
         let style = l.team_style();
         let bundle = &cx.view.bundle;
         let enabled = l.enabled_maps();
-        let mut kept: Vec<String> = enabled.iter().filter(|m| lobby_map_fits(bundle, m, style)).cloned().collect();
+        let shape = l.rules().match_shape();
+        let mut kept: Vec<String> = enabled
+            .iter()
+            .filter(|m| lobby_map_fits(bundle, m, style) || (shape.big && map_plays(bundle, m, shape)))
+            .cloned()
+            .collect();
         if kept.len() == enabled.len() {
             return;
         }
@@ -1941,8 +1941,7 @@ impl CustomGame {
             }
         }
         names.extend(cx.view.roster().iter().map(|r| r.portrait.clone()));
-        let maps = cx.view.soft_maps(&LOBBY_MAP_ROTATIONS);
-        for m in &maps {
+        for m in cx.view.offline_maps() {
             if let Some(i) = cx.view.map(m) {
                 names.push(i.data.texture);
             }
@@ -1987,17 +1986,18 @@ impl CustomGame {
     /// (the port's own big matches) A lobby of more than four players closes the maps whose stage has no start for
     /// each (`map_plays`), the maps its start would pass over; the start still checks the lobby it has then.
     fn select_maps(&mut self, cx: &mut Cx<'_>) {
-        let maps = cx.view.soft_maps(&LOBBY_MAP_ROTATIONS);
         let style = self.lobby().team_style();
         let shape = self.lobby().rules().match_shape();
+        let maps = if shape.big { cx.view.offline_maps().to_vec() } else { cx.view.soft_maps(&LOBBY_MAP_ROTATIONS) };
         let fits = |m: &String| {
-            lobby_map_fits(&cx.view.bundle, m, style) && (!shape.big || map_plays(&cx.view.bundle, m, shape))
+            if shape.big { map_plays(&cx.view.bundle, m, shape) } else { lobby_map_fits(&cx.view.bundle, m, style) }
         };
         let closed = maps.iter().filter(|m| !fits(m)).cloned().collect();
         let spec = StageSpec {
             maps,
             closed,
             picked: self.cached_selected_maps.clone(),
+            big: shape.big,
             multi: true,
             rules: self.rules_line(),
             accept: Some(custom_text::CONFIRM_WORD),

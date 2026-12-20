@@ -1754,8 +1754,9 @@ impl LocalPlay {
     /// its Start button is the build's Accept and its Back the build's cancel.
     fn show_map_selector(&mut self, cx: &mut Cx<'_>) {
         let style = usize::from(style_of(cx)).min(3);
-        let soft: Vec<String> = cx.view.offline_maps_local().to_vec();
         let prefs = &cx.prefs.local_play;
+        let big = crate::menu::local_play_match::match_seats(prefs) > mvs_settings::LOCAL_PLAY_PADS;
+        let soft = if big { cx.view.offline_maps() } else { cx.view.offline_maps_local() }.to_vec();
         let plays = |n: &&String| crate::menu::local_play_match::local_map_plays(&cx.view.bundle, prefs, n);
         let closed = soft.iter().filter(|n| !plays(n)).cloned().collect();
         // MapSlugsToData: the soft maps whose slug was saved
@@ -1764,6 +1765,7 @@ impl LocalPlay {
             soft.iter().filter(|n| cx.view.map(n).is_some_and(|m| saved.contains(&m.data.slug))).cloned().collect();
         let spec = StageSpec {
             maps: soft,
+            big,
             closed,
             picked: selected,
             multi: true,

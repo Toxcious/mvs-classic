@@ -42,7 +42,40 @@ pub fn sorted_index(setup: &MatchSetup, teams: &[i32], i: usize) -> usize {
     [0, 2, 1, 3][local]
 }
 
-/// The starts of team-sorted indexes `ns` for the team style `tag`, one per entry of `ns`: below four the stage's
+/// Deviation: for five to eight fighters on the build's maps, use mirrored pairs on permanent ground.
+/// Keep the middle two pairs first, then fill in toward the centre and the edges. This leaves room
+/// on both sides even when only one team has four players. Custom layouts supply their own positions.
+fn big_deck(st: &StageData, kind: StartKind, tag: &str, ns: &[usize]) -> Option<Vec<SpawnPoint>> {
+    let first = stage_start(st, kind, tag, 0)?;
+    let y = match kind {
+        StartKind::Spawn => st.floor.top + 180.0,
+        StartKind::Respawn => first.loc[2],
+    };
+    let distances = match st.name.as_str() {
+        // The middle island and the two strips between the trapdoors and the walls.
+        "Map_ScoobyDoo" | "Map_ScoobyDoo_NoRoof" => [345.0, 1740.0, 115.0, 2060.0],
+        // Two separate floors. Leave the gap and both outside edges clear.
+        "Map_TrophyRoom_2platforms" => [1120.0, 1540.0, 700.0, 1960.0],
+        _ => {
+            // Stay inside the speakers, cars, pillars and lifts. The Court's ground extends past its walls.
+            let step = mvs_math::js::min((st.floor.half_extent[1] - 250.0) / 4.0, 435.0);
+            [2.0 * step, 3.0 * step, step, 4.0 * step]
+        }
+    };
+    ns.iter()
+        .map(|&n| {
+            let facing = if n % 2 == 0 { 1.0 } else { -1.0 };
+            let x = -facing * distances.get(n / 2)?;
+            Some(SpawnPoint {
+                x: crate::math::narrow(x),
+                y: crate::math::narrow(y),
+                facing: crate::math::narrow(facing),
+            })
+        })
+        .collect()
+}
+
+/// Big matches on the build's maps use [`big_deck`]. Otherwise, for each index below four take the stage's
 /// `Player<n + 1>` / `Respawn<n + 1>`, the first one with the style's actor tag (ParentGameMode.GetPlayerStart).
 /// From four on (the port's own big matches), taken in index order: the stage's own point of that index when it stands
 /// [`MIN_START_GAP`] or more from every start taken before it and over a floor ([`grounded`]), else the port's own
@@ -52,6 +85,9 @@ pub fn sorted_index(setup: &MatchSetup, teams: &[i32], i: usize) -> usize {
 // TreeHouse's Player7 on Player3, TreeHouseSmall's Player7 / 8 on Player5 / 6, M009 small's Player5 80 from
 // Player1): one is used only clear of the others.
 pub fn match_starts(st: &StageData, kind: StartKind, tag: &str, ns: &[usize]) -> Option<Vec<SpawnPoint>> {
+    if ns.len() > STAGE_STARTS && st.name.starts_with("Map_") {
+        return big_deck(st, kind, tag, ns);
+    }
     let mut order: Vec<usize> = (0..ns.len()).collect();
     order.sort_by_key(|&i| ns[i]);
     let mut out = vec![SpawnPoint::default(); ns.len()];
@@ -178,12 +214,15 @@ fn floor_top(st: &StageData, x: f64, y: f64) -> Option<f64> {
 }
 
 /// Whether stage `st` has a start and a respawn for every player of every big match of team style `style` a lobby
-/// can make ([`match_starts`]): the stage's four with the style's tag, and a place clear of the others for each extra
-/// one. A lobby leaves a stage without them out of its big matches.
+/// can make ([`match_starts`]). Check the entire set, including the first four: some maps reuse a respawn.
 pub fn big_match_starts_ok(st: &StageData, style: TeamStyle) -> bool {
     let tag = S::START_TAGS[style as usize];
     big_match_indexes(style).iter().all(|ns| {
-        match_starts(st, StartKind::Spawn, tag, ns).is_some() && match_starts(st, StartKind::Respawn, tag, ns).is_some()
+        [StartKind::Spawn, StartKind::Respawn].into_iter().all(|kind| {
+            match_starts(st, kind, tag, ns).is_some_and(|points| {
+                points.iter().enumerate().all(|(i, &p)| grounded(st, p) && clear(&points[..i], p))
+            })
+        })
     })
 }
 

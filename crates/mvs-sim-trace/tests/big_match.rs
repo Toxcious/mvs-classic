@@ -193,6 +193,74 @@ fn a_perk_counts_twice_at_most_from_a_team() {
     assert_eq!(two, three, "a third copy on the team gives nothing more");
 }
 
+/// Exercise the actual character capsules on all decks, including a simultaneous respawn.
+/// No directional inputs: each fighter should land without help.
+#[test]
+fn eight_fighters_land_after_the_start_and_a_simultaneous_respawn() {
+    let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+        eprintln!("note: no dev store; nothing checked");
+        return;
+    };
+    let stages = mvs_data::stage_levels(&store).unwrap();
+    let mut keys: Vec<_> = stages.into_iter().map(|(_, key)| key).filter(|k| k != "trophyroom_tutorial").collect();
+    keys.push("map_custom_moonbridge".to_owned());
+    for key in keys {
+        let layout = mvs_stage::layout_of_map(&key);
+        let base = layout.as_ref().map_or(key.as_str(), |l| l.base.as_str());
+        let mut data = mvs_data::GameData::load(&store, &CAST, base).unwrap();
+        if let Some(l) = layout {
+            mvs_stage::apply(&mut data, &l, &|_| None).unwrap();
+        }
+        let data = Arc::new(data);
+        for (style, teams, count) in [
+            (TeamStyle::TwoVsTwo, None, 8),
+            (TeamStyle::FreeForAll, None, 8),
+            (TeamStyle::TwoVsTwo, Some(3), 6),
+            (TeamStyle::TwoVsTwo, Some(4), 8),
+        ] {
+            let setup = MatchSetup {
+                team_style: style,
+                teams,
+                allow_hazards: true,
+                players: CAST[..count]
+                    .iter()
+                    .map(|c| MatchPlayer { character: Some((*c).to_owned()), ..Default::default() })
+                    .collect(),
+                ..Default::default()
+            };
+            let mut w = World::new(data.clone(), 57, &setup).unwrap();
+            let idle = vec![mvs_sim::InputState::default(); count];
+            for respawn in [false, true] {
+                if respawn {
+                    for f in w.players.clone() {
+                        mvs_sim::world::flow::respawn(&mut w, f);
+                    }
+                }
+                for _ in 0..120 {
+                    w.step(&idle);
+                    w.events.clear();
+                }
+                for (i, &f) in w.players.iter().enumerate() {
+                    let b = &w.fighter(f).body;
+                    assert!(
+                        w.players[..i].iter().all(|&other| {
+                            let o = &w.fighter(other).body;
+                            (o.x - b.x).abs() >= 100.0 || (o.y - b.y).abs() >= 200.0
+                        }),
+                        "{key} {style:?} {teams:?} respawn {respawn} player {i} landed on another fighter"
+                    );
+                    assert!(
+                        mvs_sim::fighter::grounded(&w, f),
+                        "{key} {style:?} {teams:?} respawn {respawn} player {i} at {}, {}",
+                        b.x,
+                        b.y
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Every stage of the store holds every big match a lobby can make in both styles (`big_match_starts_ok` is the
 /// lobby's filter: a safety net that leaves no stage out today): Free For All of 5 to 8, every 2v2 split of up to four
 /// a team (3v2, 4v1, 3v3, 4v2, 4v3, 4v4). A stage that fails is named with the set and the first start that finds no
@@ -224,7 +292,11 @@ fn every_stage_holds_a_big_match() {
             for ns in big_match_indexes(style) {
                 for kind in [StartKind::Spawn, StartKind::Respawn] {
                     if let Some(ps) = match_starts(&st.data, kind, tag, &ns) {
-                        for (n, p) in ns.iter().zip(&ps).filter(|(n, _)| **n >= 4) {
+                        for (i, (n, p)) in ns.iter().zip(&ps).enumerate() {
+                            assert!(
+                                ps[..i].iter().all(|q| f64::from((q.x - p.x).abs()) >= MIN_START_GAP),
+                                "{key} {style:?} {ns:?} {kind:?}: crowded index {n}"
+                            );
                             assert!(grounded(&st.data, *p), "{key} {style:?} {ns:?} {kind:?}: index {n} has no floor");
                         }
                         continue;

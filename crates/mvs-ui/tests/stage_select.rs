@@ -318,7 +318,7 @@ fn a_rotation_toggles_selects_all_and_backs_out() {
     use mvs_sim::setup::TeamStyle;
     for style in [TeamStyle::OneVsOne, TeamStyle::TwoVsTwo, TeamStyle::FreeForAll] {
         assert!(m.env.bundle.map_fits("map_custom_moonbridge", style));
-        assert!(!m.env.bundle.map_holds_big("map_custom_moonbridge", style));
+        assert_eq!(m.env.bundle.map_holds_big("map_custom_moonbridge", style), style != TeamStyle::OneVsOne);
     }
     let (custom, labs) = m.board(|b| {
         let own =

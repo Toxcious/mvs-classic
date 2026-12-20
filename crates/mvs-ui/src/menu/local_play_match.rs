@@ -289,13 +289,11 @@ pub fn match_seats(prefs: &mvs_settings::LocalPlaySettings) -> usize {
     if matches!(prefs.team_style, 1 | 2) { seats } else { 2 }
 }
 
-/// Whether the Local Play match of the preferences plays on the MapData `name`: the map's rotation holds the style
-/// (`Bundle::map_fits`) and, for a match of more seats than the pads' four (the port's own big matches), its stage has
-/// a start for each seat (`Bundle::map_holds_big`).
+/// Local Play follows the same rotation and capacity rules as the custom lobby.
 pub fn local_map_plays(bundle: &crate::Bundle, prefs: &mvs_settings::LocalPlaySettings, name: &str) -> bool {
     let style = match_team_style(prefs.team_style);
     let big = match_seats(prefs) > mvs_settings::LOCAL_PLAY_PADS;
-    bundle.map_fits(name, style) && (!big || bundle.map_holds_big(name, style))
+    bundle.match_map_fits(name, style, big)
 }
 
 /// D8 TranslateTeamStyleToGameModeAlias (exec 14087d9a0): Free For All "FreeForAll", every other style "Versus".
@@ -410,8 +408,8 @@ pub fn begin_local_play_match(
     }
     // Maps: GetMapsFromSlugs(prefs Maps), Array_Random, LoadAsset -> OnLoad (@1723), of the selection the maps in
     // the style's rotation (the map step ticks no other: `Bundle::map_fits`)
-    // (the port's own big matches: of the selection, the maps whose stage holds one; a selection with none, custom
-    // maps alone, plays on any of Local Play's maps that holds one, so the match the screen faded out for starts)
+    // (the port's own big matches: of the selection, the maps whose stage holds one; a selection with none
+    // plays on any of Local Play's maps that holds one, so the match the screen faded out for starts)
     let team_style = match_team_style(style);
     let big = count > pads;
     let plays = |n: &&String| local_map_plays(&view.bundle, prefs, n);
@@ -423,7 +421,7 @@ pub fn begin_local_play_match(
         .filter(plays)
         .collect();
     if names.is_empty() && big {
-        names = view.offline_maps_local().iter().filter(plays).collect();
+        names = view.offline_maps().iter().filter(plays).collect();
     }
     if names.is_empty() {
         return None;
@@ -493,6 +491,7 @@ mod tests {
             maps: [("map_big".to_owned(), map("s_big", "L_big")), ("map_small".to_owned(), map("s_small", "L_small"))]
                 .into_iter()
                 .collect(),
+            offline_maps: vec!["map_big".to_owned(), "map_small".to_owned()],
             offline_maps_local: vec!["map_big".to_owned(), "map_small".to_owned()],
             ..MenuData::default()
         };

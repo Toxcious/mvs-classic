@@ -1384,6 +1384,55 @@ fn a_match_draws_only_the_maps_of_its_rotation() {
     assert_eq!(r.match_maps(&|m, s| map_plays(b, m, s)), ["map_m011_largenoplat"]);
 }
 
+#[test]
+fn random_in_a_full_lobby_picks_every_layout() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let teams = vec![vec![me(), bot(1), bot(2), bot(3)], vec![bot(4), bot(5), bot(6), bot(7)]];
+    l.screen.view.session.online.events = vec![lobby_with(teams, LobbyStyle::Versus)];
+    l.frames(30, &[]);
+    let button = l.find("customGame", "SelectMapsButton");
+    l.click(button);
+    l.frames(30, &[]);
+    l.click_card(0);
+    let picks = l.ticked();
+    for map in l.screen.view.offline_maps() {
+        assert!(picks.contains(map), "Random missed {map}");
+    }
+}
+
+#[test]
+fn every_playable_map_can_be_the_only_map_of_a_big_match() {
+    use mvs_ui::menu::local_play_match::local_map_plays;
+    use mvs_ui::menu::widgets::custom_game::map_plays;
+    let Some(e) = env() else { return };
+    let b = &e.bundle;
+    let maps = &b.menu.as_ref().unwrap().offline_maps;
+    assert!(maps.iter().any(|m| m == "map_custom_moonbridge"));
+    assert!(maps.len() >= 21);
+    for style in [LobbyStyle::Versus, LobbyStyle::FreeForAll] {
+        let mut r = LobbyRules::new();
+        r.add_player("local", "Tester", "");
+        r.set_team_style(style);
+        let mut lp = mvs_settings::LocalPlaySettings {
+            team_style: if style == LobbyStyle::Versus { 1 } else { 2 },
+            ..Default::default()
+        };
+        for i in 1..8 {
+            r.add_bot(if style == LobbyStyle::Versus { i % 2 } else { 0 }, "finn", "", 3);
+            if i < 4 {
+                continue;
+            }
+            assert!(r.is_big());
+            lp.players = (0..=i).map(mvs_settings::LocalPlayPlayer::seat).collect();
+            for map in maps {
+                r.set_maps(std::slice::from_ref(map));
+                assert_eq!(r.match_maps(&|m, s| map_plays(b, m, s)), std::slice::from_ref(map));
+                assert!(local_map_plays(b, &lp, map), "{map} {style:?} {i}");
+            }
+        }
+    }
+}
+
 /// A pad on the Experimental page: its first press focuses the top row with the list at its top, the right stick
 /// scrolls the list.
 #[test]

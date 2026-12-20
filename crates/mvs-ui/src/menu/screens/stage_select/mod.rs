@@ -61,6 +61,8 @@ pub struct StageSpec {
     pub closed: Vec<String>,
     /// Several maps are picked (a rotation), given back when the screen closes.
     pub multi: bool,
+    /// The five-to-eight-player rotation replaces the build's player limits on the cards.
+    pub big: bool,
     /// A rotation's accept button, by its word (Start, Confirm): it gives the picks back and Back cancels, picks
     /// or none. None: Back gives the ticked maps back.
     pub accept: Option<&'static str>,
@@ -481,7 +483,7 @@ impl StageSelect {
                 let x = t.widget_mut(ui.name);
                 x.text = p.name.clone();
                 x.font_size = tree::pt(if long { tree::NAME_LONG } else { tree::NAME });
-                let (lo, hi) = p.players();
+                let (lo, hi) = if self.spec.big && p.variant().open { (5.0, 8.0) } else { p.players() };
                 t.widget_mut(ui.meta).text = words::players_line(lo, hi);
                 let custom = p.variant().map.data.custom;
                 t.widget_mut(ui.custom_mark).vis = if custom { Vis::HitTestInvisible } else { Vis::Collapsed };
