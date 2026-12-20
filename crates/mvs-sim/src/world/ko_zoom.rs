@@ -1,5 +1,6 @@
-//! (The port's own.) A predicted final hit stretches time between ticks. Only the step counter in the
-//! zoom and the buffered controls change on a hold. Both travel with a rollback snapshot.
+//! (The port's own.) A predicted final hit (in the Lab, any predicted ring-out) stretches time between
+//! ticks. Only the step counter in the zoom and the buffered controls change on a hold. Both travel with
+//! a rollback snapshot.
 
 use super::{World, blast, flow, own_rules, spawned_platform::BlockKind};
 use crate::combat::{
@@ -12,6 +13,7 @@ use crate::combat::{
 use crate::consts::DT;
 use crate::fighter::FighterId;
 use crate::input::InputState;
+use crate::setup::KoZoomRule;
 use crate::{Real, State, fighter, math};
 
 #[derive(State, Copy, Debug)]
@@ -138,8 +140,13 @@ pub(super) fn hold(w: &mut World, inputs: &[InputState]) -> bool {
 }
 
 pub(crate) fn consider(w: &mut World, victim: FighterId, vx: Real, mut vy: Real) {
-    if w.zoom.ko_zoom.is_some() || w.flow.match_over || !w.players.contains(&victim) || !flow::final_life(w, victim) {
+    if w.zoom.ko_zoom.is_some() || w.flow.match_over || !w.players.contains(&victim) {
         return;
+    }
+    match w.setup.ko_zoom {
+        KoZoomRule::Off => return,
+        KoZoomRule::FinalKo if !flow::final_life(w, victim) => return,
+        KoZoomRule::FinalKo | KoZoomRule::EveryKo => {}
     }
     let f = w.fighter(victim);
     if f.life.cant_die
@@ -265,7 +272,7 @@ mod tests {
         let setup = MatchSetup {
             players: vec![player.clone(), player],
             rules: Some(Rules { knockouts_to_win: 2.0, duration: 420.0, stocks: false }),
-            ko_zoom: true,
+            ko_zoom: KoZoomRule::FinalKo,
             ..MatchSetup::default()
         };
         let mut w = World::new(data, 7, &setup).expect("bind");
@@ -307,6 +314,39 @@ mod tests {
         assert!(!w.holding());
         assert_eq!(w.ko_zoom().expect("active").di, Some((0.0, 0.0)));
         assert!(w.zoom.inputs[0].attack);
+    }
+
+    #[test]
+    fn the_labs_rule_takes_any_ring_out() {
+        use crate::setup::{MatchPlayer, MatchSetup};
+        use std::sync::Arc;
+        let dir = mvs_store::dev_store_dir();
+        let Ok(store) = mvs_store::Store::open(&dir) else {
+            eprintln!("no store at {}: skipped", dir.display());
+            return;
+        };
+        let data = Arc::new(mvs_data::GameData::load(&store, &["shaggy"], "trainingroomsmall").expect("data"));
+        let player = MatchPlayer { character: Some("shaggy".into()), ..MatchPlayer::default() };
+        // (a Lab's set-up: no rules, so no ring-out wins a match)
+        for (rule, zooms) in [(KoZoomRule::Off, false), (KoZoomRule::FinalKo, false), (KoZoomRule::EveryKo, true)] {
+            let setup =
+                MatchSetup { players: vec![player.clone(), player.clone()], ko_zoom: rule, ..MatchSetup::default() };
+            let mut w = World::new(data.clone(), 7, &setup).expect("bind");
+            let victim = w.players[0];
+            let right = w.stage.blast.right;
+            let f = w.fighter_mut(victim);
+            f.body.x = right - 100.0;
+            f.body.y = 700.0;
+            f.hit.hitstun = 12.0;
+            f.hit.hitpause = 4.0;
+            consider(&mut w, victim, 9000.0, 0.0);
+            assert_eq!(w.holding(), zooms, "{rule:?}");
+            if zooms {
+                let other = w.players[1];
+                consider(&mut w, other, 9000.0, 0.0);
+                assert_eq!(w.ko_zoom().expect("held").victim, victim, "one zoom at a time");
+            }
+        }
     }
 
     #[test]

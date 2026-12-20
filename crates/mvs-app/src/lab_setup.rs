@@ -353,6 +353,7 @@ pub fn lab_setup(i: &mut LabInputs<'_>, c: &LabConfig, rolled: &LabRoll) -> Matc
         mutators: c.mutators.names(),
         wheel,
         parry: c.parry,
+        ko_zoom: if c.ko_zoom { mvs_sim::setup::KoZoomRule::EveryKo } else { mvs_sim::setup::KoZoomRule::Off },
         dodge: mvs_ui::menu::lobby::sim_dodge(c.dodge),
         ..MatchSetup::default()
     }
@@ -423,6 +424,9 @@ pub fn lab_roster_skins(i: &LabInputs<'_>, c: &LabConfig, rolled: &LabRoll) -> S
     }
     if c.parry {
         s.push('p');
+    }
+    if c.ko_zoom {
+        s.push('z');
     }
     if c.dodge.on {
         let d = c.dodge;
@@ -591,6 +595,7 @@ pub fn first_config(
         mutators: setup_mutators(setup),
         wheel: mvs_protocol::lobby_rules::WheelOptions::default(),
         parry: setup.parry,
+        ko_zoom: setup.ko_zoom.on(),
         dodge: mvs_ui::menu::lobby::wire_dodge(setup.dodge),
     }
 }

@@ -1,5 +1,5 @@
 //! An attack with both sides at match point. Compare every advancing step with the plain match.
-use mvs_sim::{input::NO_INPUT, state::hash_of};
+use mvs_sim::{input::NO_INPUT, setup::KoZoomRule, state::hash_of};
 use mvs_sim_trace::harness;
 use std::sync::Arc;
 
@@ -21,7 +21,7 @@ fn ko_zoom_winning_hit_adds_only_holds() {
         players: vec![player("batman", false), player("shaggy", true)],
         rules: Some(Rules { knockouts_to_win: 1.0, duration: 60.0, stocks: false }),
         flow: true,
-        ko_zoom: true,
+        ko_zoom: KoZoomRule::FinalKo,
         ..Default::default()
     };
     let Some(mut h) = harness::fresh_on(&setup, 1, "trainingroomsmall") else { return };
@@ -30,7 +30,7 @@ fn ko_zoom_winning_hit_adds_only_holds() {
     let mut bot = BtBot::match_bot(12346, &trees, 8);
     let me = h.w.players[1];
     let mut plain = h.w.clone();
-    Arc::make_mut(&mut plain.setup).ko_zoom = false;
+    Arc::make_mut(&mut plain.setup).ko_zoom = KoZoomRule::Off;
     let mut other_bot = BtBot::match_bot(12346, &trees, 8);
     for _ in 0..800 {
         h.w.events.clear();
@@ -80,7 +80,7 @@ fn spike_needs_a_clear_path() {
     let Some(mut h) = harness::at_baseline("finn-combat", 6600) else { return };
     let setup = Arc::make_mut(&mut h.w.setup);
     setup.rules.as_mut().unwrap().knockouts_to_win = 1.0;
-    setup.ko_zoom = true;
+    setup.ko_zoom = KoZoomRule::FinalKo;
     let victim = h.fighter(0);
     let attacker = h.fighter(1);
     let hit = ReceiveHitO {

@@ -193,6 +193,7 @@ pub struct LabControl {
     mutators_at_pause: MutatorSet,
     wheel_at_pause: mvs_protocol::lobby_rules::WheelOptions,
     parry_at_pause: bool,
+    ko_zoom_at_pause: bool,
     dodge_at_pause: mvs_protocol::lobby_rules::DodgeOptions,
     /// Ticks of HandleAllPlayerDataAcked's Delay(1.0); 0 = no spawn pending.
     spawn_left: u32,
@@ -217,6 +218,7 @@ impl LabControl {
             mutators_at_pause: MutatorSet::default(),
             wheel_at_pause: mvs_protocol::lobby_rules::WheelOptions::default(),
             parry_at_pause: false,
+            ko_zoom_at_pause: false,
             dodge_at_pause: mvs_protocol::lobby_rules::DodgeOptions::default(),
             map_at_pause: String::new(),
             spawn_left: 0,
@@ -293,6 +295,7 @@ impl LabControl {
             self.mutators_at_pause = st.config.mutators;
             self.wheel_at_pause = st.config.wheel;
             self.parry_at_pause = st.config.parry;
+            self.ko_zoom_at_pause = st.config.ko_zoom;
             self.dodge_at_pause = st.config.dodge;
             self.map_at_pause = st.config.selected_map.clone();
             self.map_roll = None;
@@ -321,6 +324,7 @@ impl LabControl {
             || st.config.mutators != self.mutators_at_pause
             || st.config.wheel != self.wheel_at_pause
             || st.config.parry != self.parry_at_pause
+            || st.config.ko_zoom != self.ko_zoom_at_pause
             || st.config.dodge != self.dodge_at_pause;
         if changed {
             self.respawn(st, i, &mut out);
@@ -488,6 +492,22 @@ mod tests {
             let setup = crate::lab_setup::lab_setup(i, &st.config, &roll);
             assert_eq!(setup.mutators, st.config.mutators.names());
             assert_eq!(setup.mutators.len(), 2);
+        });
+    }
+
+    #[test]
+    fn ko_zoom_switched_on_restarts_on_every_ring_out() {
+        with_inputs(|i| {
+            let mut st = LabState::new(config(), None);
+            let mut c = LabControl::new(lab_roster_skins(i, &st.config, &LabRoll::default()), LabRoll::default());
+            c.set_pause(&st, true, i);
+            st.request_config_update(LabConfig { ko_zoom: true, ..st.config.clone() });
+            let e = c.set_pause(&st, false, i);
+            assert!(e.contains(&LabEffect::AbductAll));
+            let spawn = (0..100).find_map(|_| c.tick(&st, i));
+            let Some(LabEffect::Restart(roll)) = spawn else { panic!("a restart: {spawn:?}") };
+            let setup = crate::lab_setup::lab_setup(i, &st.config, &roll);
+            assert_eq!(setup.ko_zoom, mvs_sim::setup::KoZoomRule::EveryKo);
         });
     }
 

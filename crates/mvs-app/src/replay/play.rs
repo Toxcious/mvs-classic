@@ -576,7 +576,7 @@ mod tests {
     #[test]
     fn seek_across_a_ko_hold_keeps_the_match_clock() {
         let mut setup = crate::run::default_setup();
-        setup.ko_zoom = true;
+        setup.ko_zoom = mvs_sim::setup::KoZoomRule::FinalKo;
         setup.rules.as_mut().unwrap().knockouts_to_win = 1.0;
         setup.players[0].character = Some("batman".to_owned());
         setup.players[0].starting_damage = Some(320.0);

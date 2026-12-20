@@ -385,7 +385,15 @@ pub fn setup_of(v: &serde_json::Value) -> Result<MatchSetup, String> {
             "teams" => {
                 s.teams = Some(v.as_u64().and_then(|n| u8::try_from(n).ok()).ok_or("teams")?);
             }
-            "koZoom" => s.ko_zoom = v.as_bool().ok_or("koZoom")?,
+            // (true: a custom game's Final KO; "every": the Lab's rule, which no replay holds)
+            "koZoom" => {
+                s.ko_zoom = match (v.as_bool(), v.as_str()) {
+                    (Some(true), _) => mvs_sim::setup::KoZoomRule::FinalKo,
+                    (Some(false), _) => mvs_sim::setup::KoZoomRule::Off,
+                    (_, Some("every")) => mvs_sim::setup::KoZoomRule::EveryKo,
+                    _ => return Err("koZoom".into()),
+                }
+            }
             "friendlyFire" => s.friendly_fire = v.as_bool().ok_or("friendlyFire")?,
             "dodge" => s.dodge = dodge_of(v)?,
             k => return Err(format!("the set-up's {k} (no rule to read it)")),

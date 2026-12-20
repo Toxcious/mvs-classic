@@ -1223,13 +1223,14 @@ impl LabPanel {
         }
     }
 
-    /// (the port's own) What the Experimental Settings and Chaos Wheel pages read of the Lab: its Parry, mutators and
-    /// wheel, the leader's to change.
+    /// (the port's own) What the Experimental Settings and Chaos Wheel pages read of the Lab: its KO Zoom, Parry,
+    /// mutators and wheel, the leader's to change.
     fn experimental_view(c: &LabConfig, leader: bool) -> LobbyView {
         let options = LobbyOptions {
             mutators: c.mutators,
             wheel: c.wheel,
             parry: c.parry,
+            ko_zoom: c.ko_zoom,
             dodge: c.dodge,
             ..LobbyOptions::default()
         };
@@ -1579,6 +1580,7 @@ impl Controller for LabPanel {
                         (_, OptionValue::Wheel(o)) => c.wheel = o,
                         (_, OptionValue::Dodge(o)) => c.dodge = o,
                         (OptionKey::Parry, OptionValue::Bool(b)) => c.parry = b,
+                        (OptionKey::KoZoom, OptionValue::Bool(b)) => c.ko_zoom = b,
                         (_, OptionValue::Bool(_) | OptionValue::Count(_)) => return,
                     }
                     s.request_config_update(c);

@@ -724,7 +724,7 @@ mod tests {
             spectators: vec![SpectatorWire { account_id: "s".into(), username: "Ann".into() }],
         };
         let setup = setup_of_wire(&wire).expect("the set-up reads");
-        assert!(setup.players.len() == 2 && setup.parry && setup.ko_zoom);
+        assert!(setup.players.len() == 2 && setup.parry && setup.ko_zoom == mvs_sim::setup::KoZoomRule::FinalKo);
         let d = setup.dodge;
         assert!(d.count == 24 && d.recharge == 4 && d.on_hits && !d.steady, "the dodge rules read: {d:?}");
         let none = MatchSetupWire { spectators: Vec::new(), ..wire };

@@ -40,6 +40,9 @@ pub struct LabConfig {
     pub wheel: mvs_protocol::lobby_rules::WheelOptions,
     /// (the port's own) The Parry rule (the Lab's Experimental Settings): a change restarts the match at the unpause.
     pub parry: bool,
+    /// (the port's own) KO Zoom on every predicted ring-out (the Lab's Experimental Settings): a change restarts
+    /// the match at the unpause.
+    pub ko_zoom: bool,
     /// (the port's own) The dodge meter's rules (the Lab's Experimental Settings): a change restarts the match at
     /// the unpause.
     pub dodge: mvs_protocol::lobby_rules::DodgeOptions,

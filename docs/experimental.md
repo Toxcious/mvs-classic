@@ -9,9 +9,10 @@ EXPERIMENTAL button (in the place of the beta's Reset To Defaults) opens them. E
 The page is one list that scrolls, its rows under the headers of their groups: Match (Teams, Winner Stays On, Stock Mode, KO Cam,
 KO Zoom, Play of the Match, Friendly Fire),
 Defense (Parry and the dodge rows), Mutators (the checklist) and Chaos Wheel (its rows; all but its On / Off are
-hidden while it is off). The Lab has the same page without Match: its EXPERIMENTAL button under Move List in the
-pause menu (`lab_experimental_page`, `mvs-ui` `menu/screens/lab.rs`). The Lab's config holds them
-(`LabConfig::parry`, `dodge`, `mutators`, `wheel`); a change restarts the match at the unpause, as another roster does.
+hidden while it is off). The Lab has the same page with KO Zoom alone under Match: its EXPERIMENTAL button under Move List
+in the pause menu (`lab_experimental_page`, `mvs-ui` `menu/screens/lab.rs`). The Lab's config holds them
+(`LabConfig::ko_zoom`, `parry`, `dodge`, `mutators`, `wheel`); a change restarts the match at the unpause, as another
+roster does.
 
 None of them changes a fighter's moves or feel (`AGENTS.md` "What the game is").
 
@@ -238,6 +239,10 @@ carry to the next advancing tick and the directional influence window keeps its 
 A bot does not think on a held step and gives no input there (`BtBot::think`), so a bot struck by the
 final hit reads as a neutral stick for the held part of its influence window.
 Replays and spectators follow the same schedule. KO Cam and Play of the Match skip the holds.
+
+The Lab has the row too, Off or On, off by default. A Lab match has no end, so On zooms on every hit predicted to
+ring a fighter out (`KoZoomRule::EveryKo`), with the same prediction, look and sound. A fighter the Lab Tools hold in
+place drops its zoom, as it never flies.
 
 ## KO Cam (`koCam`)
 

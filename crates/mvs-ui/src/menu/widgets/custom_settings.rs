@@ -416,16 +416,24 @@ pub fn experimental_page() -> SettingsPage {
     }
 }
 
-/// The Lab's experimental rules: as a custom lobby's but Match (the Lab has no stocks, KO cam or play of the match).
+/// The Lab's experimental rules: as a custom lobby's, its Match group KO Zoom alone (the Lab has no stocks, KO cam
+/// or play of the match), On there zooming on every predicted ring-out (the Lab has no match end).
 pub fn lab_experimental_page() -> SettingsPage {
-    let mut rows = vec![on_off_row(OptionKey::Parry, text::PARRY)];
+    let mut rows = vec![on_off_row(OptionKey::KoZoom, text::KO_ZOOM)];
+    let defense = rows.len();
+    rows.push(on_off_row(OptionKey::Parry, text::PARRY));
     rows.extend(dodge_rows());
     rows.push(mutators_row());
     let wheel = rows.len();
     rows.extend(wheel_rows());
     SettingsPage {
         rows,
-        headers: vec![(0, text::SECTION_DEFENSE), (wheel - 1, text::MUTATOR), (wheel, text::CHAOS_WHEEL)],
+        headers: vec![
+            (0, text::SECTION_MATCH),
+            (defense, text::SECTION_DEFENSE),
+            (wheel - 1, text::MUTATOR),
+            (wheel, text::CHAOS_WHEEL),
+        ],
         ..experimental_page()
     }
 }
@@ -940,8 +948,9 @@ mod tests {
         assert_eq!(room_page().rows.len(), 2);
         let lab = lab_experimental_page();
         assert_eq!(
-            lab.rows.iter().map(|r| r.key).take(8).collect::<Vec<_>>(),
+            lab.rows.iter().map(|r| r.key).take(9).collect::<Vec<_>>(),
             [
+                OptionKey::KoZoom,
                 OptionKey::Parry,
                 OptionKey::Dodge,
                 OptionKey::Dodge,
@@ -952,8 +961,12 @@ mod tests {
                 OptionKey::Wheel
             ]
         );
-        assert!(lab.rows[6].multi);
-        assert_eq!(lab.headers, [(0, text::SECTION_DEFENSE), (6, text::MUTATOR), (7, text::CHAOS_WHEEL)]);
+        assert!(lab.rows[7].multi);
+        assert_eq!(lab.rows[0].values.len(), 2, "the Lab's KO Zoom is Off / On");
+        assert_eq!(
+            lab.headers,
+            [(0, text::SECTION_MATCH), (1, text::SECTION_DEFENSE), (7, text::MUTATOR), (8, text::CHAOS_WHEEL)]
+        );
     }
 
     #[test]

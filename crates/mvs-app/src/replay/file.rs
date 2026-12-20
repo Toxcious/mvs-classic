@@ -387,7 +387,8 @@ fn prefs_wire(p: &InputPrefs) -> Option<InputPrefsWire> {
 /// run or an arcade round, which are not recorded; a float the wire's integers cannot say): `setup_of` must give
 /// it back whole, which the recorder checks.
 pub fn wire_of(s: &MatchSetup) -> Option<MatchSetupWire> {
-    if s.mode.is_some() || s.arcade.is_some() {
+    // (the Lab's every-KO zoom is not a custom game's: no recorded match has it)
+    if s.mode.is_some() || s.arcade.is_some() || s.ko_zoom == mvs_sim::setup::KoZoomRule::EveryKo {
         return None;
     }
     let list = |v: &[String]| (!v.is_empty()).then(|| v.to_vec());
@@ -446,7 +447,7 @@ pub fn wire_of(s: &MatchSetup) -> Option<MatchSetupWire> {
         parry: s.parry,
         teams: s.teams.map(u32::from),
         friendly_fire: s.friendly_fire,
-        ko_zoom: s.ko_zoom,
+        ko_zoom: s.ko_zoom == mvs_sim::setup::KoZoomRule::FinalKo,
         dodge: mvs_ui::menu::lobby::wire_dodge(s.dodge),
         spectators: Vec::new(),
     })
@@ -581,7 +582,7 @@ mod tests {
             parry: true,
             teams: None,
             friendly_fire: true,
-            ko_zoom: true,
+            ko_zoom: mvs_sim::setup::KoZoomRule::FinalKo,
             dodge: mvs_sim::setup::DodgeRules { count: 6, recharge: 0, on_hits: true, steady: true },
         };
         let setup = wire_of(&s).expect("a replay holds it");

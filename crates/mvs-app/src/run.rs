@@ -1027,7 +1027,7 @@ impl MatchLoop {
             if may_have(&world, Rule::BlackHole) {
                 renderer.load_hole()?;
             }
-            if world.setup.ko_zoom {
+            if world.setup.ko_zoom.on() {
                 renderer.load_ko_zoom()?;
             }
             if may_have(&world, Rule::Blackout) {
@@ -1137,7 +1137,7 @@ impl MatchLoop {
         play(&mut sh.audio, &mut calls);
         laps.lap("scopes");
         if let Some(a) = &mut sh.audio {
-            if world.setup.ko_zoom
+            if world.setup.ko_zoom.on()
                 && let Err(e) = a.prepare_ko_zoom()
             {
                 eprintln!("KO Zoom sound unavailable: {e}");
@@ -2411,7 +2411,7 @@ impl MatchLoop {
             }
             if let Some(events) = r.events {
                 self.world.events = events;
-                if self.world.flow.tick != before || !self.world.events.is_empty() || !self.world.setup.ko_zoom {
+                if self.world.flow.tick != before || !self.world.events.is_empty() || !self.world.setup.ko_zoom.on() {
                     self.present_tick(sh)?;
                 }
                 sh.perf.section("sim:show", ms(t1, Instant::now()));

@@ -324,6 +324,9 @@ impl LabTools {
                 fm.air.air_specials = 0;
             }
             if let Some((x, y)) = p.hold {
+                // (a fighter the tools hold in place never flies: a KO Zoom predicted for it is dropped)
+                w.zoom.ko_zoom.take_if(|z| z.victim == f);
+                let fm = w.fighter_mut(f);
                 fm.body.x = mvs_sim::math::narrow(x);
                 fm.body.prev_x = mvs_sim::math::narrow(x);
                 fm.body.y = mvs_sim::math::narrow(y);

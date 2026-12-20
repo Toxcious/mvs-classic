@@ -119,6 +119,7 @@ impl MatchLoop {
                     || c.selected_map != n.config.selected_map
                     || c.mutators != n.config.mutators
                     || c.parry != n.config.parry
+                    || c.ko_zoom != n.config.ko_zoom
                     || c.dodge != n.config.dodge
             })
         };

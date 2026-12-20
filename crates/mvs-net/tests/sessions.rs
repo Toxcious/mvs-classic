@@ -31,7 +31,7 @@ fn to_a_win() -> serde_json::Value {
 fn match_point_zoom_on_a_lossy_line() {
     let mut game = setup(&versus(4, Some(HARD)));
     game.rules.as_mut().expect("versus").knockouts_to_win = 1.0;
-    game.ko_zoom = true;
+    game.ko_zoom = mvs_sim::setup::KoZoomRule::FinalKo;
     let n = Net { expect_zoom: true, loss: 0.02, twin: Some(0), ..net(&[2.0, 3.0], 0.5) };
     check("KO Zoom with two bots", &game, 9000, &n);
 }
