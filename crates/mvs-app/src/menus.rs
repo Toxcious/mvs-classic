@@ -1287,6 +1287,12 @@ fn run_do(
             let instructions = s(2);
             screen.with_cx(run, |cx| Manager::show_modal(cx, &cls, &id, &instructions, ""));
         }
+        // (the port's own, dev) `localPlay` (args [a settings.json "local_play" section]): a test run's Local Play
+        // preferences, read as the file's are (what the section leaves out takes its default), before the screen opens
+        "localPlay" => {
+            let root = serde_json::json!({ "local_play": args.get(0).cloned().unwrap_or_default() });
+            run.prefs.local_play = mvs_settings::Settings::from_value(&root).local_play;
+        }
         // (the port's own, dev) the stage select screen over the menus on the offline maps, its live backdrop drawn;
         // args ["multi"]: a rotation's toggles; ["start"] / ["confirm"]: a rotation with that accept button
         "stageSelect" => screen.with_cx(run, |cx| {
