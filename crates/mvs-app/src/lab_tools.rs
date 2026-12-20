@@ -65,7 +65,7 @@ const B_TURN: u32 = 52;
 
 /// A fighter's tools, written between ticks.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Pins {
+pub(crate) struct Pins {
     lock_damage: Option<f64>,
     invuln: bool,
     air_moves: bool,
@@ -91,7 +91,8 @@ pub struct LabTools {
     pad_held: bool,
     /// The main pad's buttons down at the last frame.
     pad_prev: u32,
-    pins: Vec<Option<Pins>>,
+    pub(crate) pins: Vec<Option<Pins>>,
+    pub(crate) revision: u64,
     speed_at: usize,
     /// The Display screen's switches: the shapes drawn, the HUD and the effects hidden (read while the switch is on).
     pub show: LabShow,
@@ -270,6 +271,7 @@ impl LabTools {
             pad_held: false,
             pad_prev: 0,
             pins: Vec::new(),
+            revision: 0,
             speed_at: SPEED_ONE,
             show: LabShow::default(),
             hide_hud: false,
@@ -298,6 +300,11 @@ impl LabTools {
         self.open || self.pad_held
     }
 
+    /// A replay button still held when returning to the Lab is not a new panel shortcut.
+    pub(crate) fn resume_after_review(&mut self, buttons: u32) {
+        self.pad_prev = buttons;
+    }
+
     /// The match's tick rate against the clock's.
     pub fn time_scale(&self, on: bool) -> f64 {
         if on { SPEEDS[self.speed_at] } else { 1.0 }
@@ -308,7 +315,10 @@ impl LabTools {
         if !on {
             return;
         }
-        for (i, p) in self.pins.iter().enumerate() {
+        Self::apply_saved(w, &self.pins);
+    }
+    pub(crate) fn apply_saved(w: &mut World, pins: &[Option<Pins>]) {
+        for (i, p) in pins.iter().enumerate() {
             let (Some(p), Some(&f)) = (p, w.players.get(i)) else { continue };
             let fm = w.fighter_mut(f);
             if let Some(d) = p.lock_damage {
@@ -661,6 +671,9 @@ impl LabTools {
         with_run(sh, |run, _| {
             let was = self.open;
             for c in cmds {
+                if session.analysis {
+                    self.revision += 1;
+                }
                 out.reset |= self.apply(run, c, session, world);
             }
             // (a click's change shows at once)

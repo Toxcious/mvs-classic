@@ -62,6 +62,7 @@ pub use highlights::*;
 
 mod draw_frame;
 mod lab_frame;
+mod lab_review;
 pub(crate) use own_rules::*;
 
 /// The sim's step, s.
@@ -361,6 +362,7 @@ pub struct MatchLoop {
     spectator_over: bool,
     /// The Lab's menu and control (a Lab match).
     lab: Option<LabHost>,
+    attempts: Option<Box<lab_review::Attempts>>,
     /// (the port's own) The stage select's live backdrop over the Lab's paused menu (made at its first frame).
     lab_backdrop: Option<crate::lab_backdrop::LabBackdrop>,
     /// A spawn the control ended that changes the roster or the map: the match ends with it.
@@ -1327,6 +1329,7 @@ impl MatchLoop {
             spectating,
             spectator_over: false,
             lab,
+            attempts: None,
             lab_backdrop: None,
             lab_effect: None,
             lab_reset_pending: None,
@@ -1638,12 +1641,19 @@ impl MatchLoop {
             self.world.events.extend(t.take_carried());
         }
         if std::mem::take(&mut self.abduct_pending) {
+            if let Some(a) = &mut self.attempts {
+                a.cut();
+            }
             mvs_sim::world::flow::abduct_all(&mut self.world);
         }
         // (the Lab Tools' writes, between ticks)
         let tools_on = sh.settings.lab.tools_on;
         if let Some(t) = self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()) {
             t.apply_pins(&mut self.world, tools_on);
+        }
+        if let Some(a) = &mut self.attempts {
+            let tools = self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()).filter(|_| tools_on);
+            a.before(&self.world, &self.bots, tools);
         }
         // (a bot's slot is the controller's; it thinks before the step, on the fighter the slot's input drives)
         crate::replay::play::think(&mut self.world, &mut self.bots, &mut self.inputs, false);
@@ -1662,6 +1672,9 @@ impl MatchLoop {
         }
         if let Some(t) = self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()) {
             t.apply_pins(&mut self.world, tools_on);
+        }
+        if let Some(a) = &mut self.attempts {
+            a.after(&self.world, [self.inputs[0], self.inputs[1]]);
         }
         if let Some(d) = self.lab_reset_pending.take() {
             self.lab_reset(sh, &d);
@@ -2036,7 +2049,11 @@ impl MatchLoop {
         if self.spectator.is_some() && self.spectator_frame(sh) {
             return self.over(sh);
         }
-        if self.lab.is_some() {
+        let was_review = self.attempts.as_ref().is_some_and(|a| a.reviewing());
+        if was_review {
+            let dt = if self.fixed() { STEP } else { f.dt.clamp(0., MAX_DT) };
+            self.review_frame(sh, dt)?;
+        } else if self.lab.is_some() {
             match self.lab_frame(sh)? {
                 LabStep::Stay => {}
                 LabStep::Leave => return self.over(sh),
@@ -2068,7 +2085,10 @@ impl MatchLoop {
             self.real += dt;
         }
         self.events.clear();
-        let paused = self.pause.as_ref().is_some_and(|p| p.pause.paused)
+        let reviewing = self.attempts.as_ref().is_some_and(|a| a.reviewing());
+        let paused = was_review
+            || reviewing
+            || self.pause.as_ref().is_some_and(|p| p.pause.paused)
             || self.gauntlet_screen != crate::gauntlet::Screen::None
             || self.lab.as_ref().is_some_and(|l| l.control.paused)
             || self.controls.as_ref().is_some_and(|c| c.paused || c.ended)
@@ -2159,7 +2179,11 @@ impl MatchLoop {
             return self.over(sh);
         }
         self.tutorial_frame(sh);
-        self.draw(sh, dt)?;
+        if reviewing {
+            self.draw_with_review(sh, dt)?;
+        } else {
+            self.draw(sh, dt)?;
+        }
         // (a Gauntlet screen up holds the clock: its picture is taken while it is drawn, as the tick is not reached)
         let held = self.gauntlet_screen != crate::gauntlet::Screen::None;
         let shot = self.shots.first().is_some_and(|&t| held || i64::from(self.world.flow.tick) >= i64::from(t));

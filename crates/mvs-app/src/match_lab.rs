@@ -44,6 +44,7 @@ pub struct LabState {
     pub matchmaking: bool,
     /// The quit dialog's OK while matchmaking (TrainGameMode Back To Matchmaking), taken by the host.
     back_request: bool,
+    pub analysis: bool,
 }
 
 impl LabState {
@@ -59,6 +60,7 @@ impl LabState {
             config_changed: true,
             matchmaking: false,
             back_request: false,
+            analysis: false,
         }
     }
 
@@ -124,6 +126,12 @@ impl LabSession for LabState {
         self.broadcast();
     }
 
+    fn analysis_on(&self) -> bool {
+        self.analysis
+    }
+    fn set_analysis(&mut self, on: bool) {
+        self.analysis = on;
+    }
     fn pause(&mut self, on: bool) {
         self.pause_request = Some(on);
     }

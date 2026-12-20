@@ -16,7 +16,14 @@ impl MatchLoop {
         let t0 = Instant::now();
         self.label_types(&sh.devices);
         // (a filmed frame between two ticks is drawn that far before the latest)
-        let alpha = if self.fixed() { (1.0 + self.film_back / STEP) as f32 } else { (self.acc / STEP) as f32 };
+        let reviewing = self.attempts.as_ref().is_some_and(|a| a.reviewing());
+        let alpha = if reviewing {
+            1.
+        } else if self.fixed() {
+            (1.0 + self.film_back / STEP) as f32
+        } else {
+            (self.acc / STEP) as f32
+        };
         let zoom = self.world.ko_zoom().filter(|_| self.highlight.is_none() && self.film.is_none());
         let age = zoom.map_or(0.0, |z| (z.age as f32 + alpha.clamp(0.0, 1.0)) / 60.0);
         let alpha = zoom.map_or(alpha, |z| z.alpha(alpha));
@@ -119,7 +126,10 @@ impl MatchLoop {
         if let (Some(u), Some(s)) = (&mut self.ui, ui.as_mut()) {
             u.widgets.paint(renderer, &mut s.ui, &mut u.hud_fonts)?;
         }
-        let duck = burst.is_some() && age * 60.0 < mvs_sim::world::KoZoom::RELEASE as f32 && self.match_audio.is_some();
+        let duck = !reviewing
+            && burst.is_some()
+            && age * 60.0 < mvs_sim::world::KoZoom::RELEASE as f32
+            && self.match_audio.is_some();
         if self.zoom_ducked != duck {
             self.zoom_ducked = duck;
             if duck && let Some(a) = audio {
@@ -134,6 +144,7 @@ impl MatchLoop {
         // re-run, which is muted)
         if let Some(m) = &mut self.match_audio
             && self.highlight.is_none()
+            && !reviewing
         {
             m.frame(self.world.flow.tick, &self.cam.rig.pov, &mut self.fx, &mut self.calls);
             play(audio, &mut self.calls);
@@ -358,6 +369,7 @@ impl MatchLoop {
                             &mut s.list,
                         );
                     }
+                    None if reviewing => {}
                     None => u.hud.draw(&frame, &mut u.hud_fonts, &mut s.list),
                 },
             }
@@ -487,6 +499,24 @@ impl MatchLoop {
         } else {
             let at = crate::fps::LAYER;
             crate::fps::draw(&mut self.menu_list, &mut s.menu_fonts, size, at, fps.as_ref(), ping.as_ref());
+        }
+        if let Some(a) = &self.attempts
+            && let Some(lab) = &self.lab
+            && let Some(overlay) = a.overlay(
+                self.real,
+                lab.active()
+                    || (settings.lab.tools_on
+                        && lab.menu.tools.as_ref().is_some_and(|t| t.pad_claimed() || t.hide_hud)),
+                &self.world,
+                lab.review_key,
+                lab.review_pad,
+            )
+        {
+            if self.menu_list.elements.is_empty() {
+                mvs_ui::hud::lab_review::draw(overlay, size, fonts, &mut s.list);
+            } else {
+                mvs_ui::hud::lab_review::draw(overlay, size, &mut s.menu_fonts, &mut self.menu_list);
+            }
         }
         let t3 = Instant::now();
         perf.section("hud", ms(t2, t3));

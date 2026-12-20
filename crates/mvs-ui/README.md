@@ -42,6 +42,7 @@ through `MenuScreen`, `Hud`, `element::Ui` and the launcher's `Model` / `Action`
    dialogs, notifications, timers and level transitions.
 9. `menu/screen.rs`: `MenuScreen`, a view plus its input and pads; `frame` is the menus' frame.
 10. `hud.rs`: `Hud`, the match HUD. Its parts are in `hud/`.
+    `hud/lab_review.rs` draws the Analysis Mode prompts, results and replay timeline for the Lab.
 11. `launcher/mod.rs`: the launcher's `Model` (what to show), `Action` (what the player chose), `LauncherUi`.
 
 The menu folders: `menu/widgets/` holds the controllers of widget classes used across screens (the home screen,

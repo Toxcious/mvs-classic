@@ -96,6 +96,8 @@ pub struct Taken {
 /// What one frame of the Lab's menu leaves for the loop.
 #[derive(Debug, Default)]
 pub struct LabOut {
+    /// Some(true) for a controller request, Some(false) for a keyboard request.
+    pub review: Option<bool>,
     pub effects: Vec<LabEffect>,
     /// UI_LAB_Panel's quit: the transition's end opened the main menu.
     pub leave: bool,
@@ -129,6 +131,9 @@ pub struct LabHost {
     start_prev: bool,
     /// The main pad's Back (Gamepad_Special_Left, UIReset) at the last frame.
     back_prev: bool,
+    review_prev: bool,
+    pub(crate) review_key: Option<&'static str>,
+    pub(crate) review_pad: bool,
     /// A scripted run's pad state, from its last pad event on.
     script_pad: Option<MenuPad>,
     /// The level's first frame has been through the queue's step (the timer is added at the Lab's open).
@@ -218,6 +223,9 @@ impl LabHost {
             list_up: false,
             start_prev: false,
             back_prev: false,
+            review_prev: true,
+            review_key: None,
+            review_pad: false,
             script_pad: None,
             queue_opened: false,
             hotkeys_due: !restarted_menu,
@@ -356,7 +364,7 @@ impl LabHost {
     /// The frame's input: the window's and the main pad's, or a scripted run's events (the window's dropped); and
     /// whether Escape and Tab went down.
     /// The frame's input, and whether Escape, Tab and Home were pressed.
-    fn frame_input(&mut self, sh: &mut Shell) -> (FrameIn, bool, bool, bool) {
+    pub(crate) fn frame_input(&mut self, sh: &mut Shell) -> (FrameIn, bool, bool, bool) {
         let window = sh.window.take_menu_input();
         let Some(s) = &mut sh.script else {
             sh.devices.poll();
@@ -388,6 +396,14 @@ impl LabHost {
         (FrameIn { menu, pad: self.script_pad }, escape, tab, home)
     }
 
+    pub(crate) fn can_analyze(&self, world: &World) -> bool {
+        self.menu.session.analysis
+            && !self.menu.session.matchmaking
+            && !self.map_load_active
+            && world.players.len() == 2
+            && world.depth3d.is_none()
+    }
+
     pub fn frame(&mut self, sh: &mut Shell, world: &mut World, world_tick: u32, now: f64) -> LabOut {
         // (the kept menu's clock, never set back by a restart: `now` is the match's)
         // Deviation: the clock does not run through the next match's load, where a wall clock does
@@ -406,6 +422,15 @@ impl LabHost {
         self.pause.begin_frame();
         let (input, escape, tab, home) = self.frame_input(sh);
         let was_active = self.active();
+        let analyze = self.can_analyze(world);
+        let click = analyze && {
+            let stick = input.pad.is_some_and(|p| p.buttons & (1 << 10) != 0);
+            let edge = stick && !self.review_prev;
+            self.review_prev = stick;
+            edge
+        };
+        let claimed = |host: &Self| host.menu.tools.as_ref().is_some_and(|t| t.pad_claimed());
+        let tools_busy = analyze && sh.settings.lab.tools_on && claimed(self);
         // The Lab's pause is instant (AllowInstantPause: mode type Training, PC @110-241): on the press of the first
         // pad's Special Right.
         let start = input.pad.is_some_and(|p| p.buttons & (1 << crate::pause::SPECIAL_RIGHT) != 0);
@@ -466,6 +491,35 @@ impl LabHost {
             let starting_damage =
                 world.players.iter().map(|&f| f64::from(world.fighter(f).stats.starting_damage)).collect();
             effects.push(LabEffect::Reset { starting_damage });
+        }
+        // Never take a shortcut from gameplay, an open panel, or the frame that opened or closed it.
+        if analyze
+            && !self.menu.session.matchmaking
+            && !was_active
+            && !self.active()
+            && !self.control.paused
+            && !self.map_load_active
+            && !pressed
+            && !back_pressed
+            && !escape
+            && !home
+            && !tab
+            && effects.is_empty()
+            && !tools_busy
+            && !(sh.settings.lab.tools_on && claimed(self))
+            && let Some(ui) = sh.ui.as_ref()
+        {
+            let (key, pad_free) = review_bindings(&ui.bindings);
+            self.review_key = key;
+            self.review_pad = pad_free && input.pad.is_some();
+            if click && self.review_pad {
+                out.review = Some(true);
+            } else if key.is_some_and(|k| {
+                sh.window.pressed(k)
+                    || input.menu.iter().any(|e| matches!(e,MenuInput::Key{key,down:true,repeat:false,..} if *key==k))
+            }) {
+                out.review = Some(false);
+            }
         }
         // The Move List's modal went (its close button, Cancel): the screen goes with it.
         if self.list_up && !Manager::is_modal_active(&self.menu.screen.view) && !self.control.paused {
@@ -753,12 +807,41 @@ impl LabHost {
         Some(f(&mut menu.screen, &mut run))
     }
 
+    /// Consume every held button at the boundary, including remapped Lab Tools.
+    pub(crate) fn resume_after_review(&mut self, buttons: u32) {
+        self.review_prev = buttons & (1 << 10) != 0;
+        self.back_prev = buttons & (1 << crate::pause::SPECIAL_LEFT) != 0;
+        self.start_prev = buttons & (1 << crate::pause::SPECIAL_RIGHT) != 0;
+        if let Some(t) = self.menu.tools.as_mut() {
+            t.resume_after_review(buttons);
+        }
+    }
+
     /// The Lab's session as the menu's widgets see it.
     pub fn session(&mut self) -> &mut dyn LabSession {
         &mut self.menu.session
     }
 }
 
+/// Reserve only unbound inputs for offline 2D training.
+fn review_bindings(b: &mvs_ui::bindings::Bindings) -> (Option<&'static str>, bool) {
+    let key = ["F6", "F7", "F5"].into_iter().find(|k| b.actions_of(k, 0).is_empty());
+    let free = (0..4).all(|set| b.actions_of(mvs_ui::bindings::PAD_BUTTONS[10], set).is_empty());
+    (key, free)
+}
+
+#[cfg(test)]
+#[test]
+fn review_yields_to_remaps() {
+    let mut b = mvs_ui::bindings::Bindings::new(&Default::default());
+    assert_eq!(review_bindings(&b), (Some("F6"), true));
+    b.add_action_mapping("Lab Tools-P0", "Gamepad_LeftThumbstick");
+    b.add_action_mapping("Attack-P0", "F6");
+    assert_eq!(review_bindings(&b), (Some("F7"), false));
+    b.add_action_mapping("Jump-P0", "F7");
+    b.add_action_mapping("Special-P0", "F5");
+    assert_eq!(review_bindings(&b), (None, false));
+}
 /// latentFrames(s) as a whole count of ticks.
 fn latent_ticks(s: f64) -> u32 {
     // (latentFrames counts whole ticks: its value is an integer)

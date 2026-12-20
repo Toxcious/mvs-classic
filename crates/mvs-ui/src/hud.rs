@@ -23,6 +23,7 @@ pub mod gauntlet;
 pub mod highlight;
 mod indicator;
 mod input_label;
+pub mod lab_review;
 pub mod ping;
 mod pop;
 pub mod replay_bar;

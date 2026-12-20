@@ -1122,6 +1122,7 @@ const LP_QUIT_CONFIRM: u32 = 14;
 const LP_HIDE_PERKS: u32 = 15;
 const LP_PERKS_SAVED: u32 = 16;
 const LP_PERKS_EXITED: u32 = 17;
+const LP_ANALYSIS: u32 = 20;
 const LP_EXPERIMENTAL: u32 = 18;
 const LP_MUTATORS: u32 = 19;
 
@@ -1177,6 +1178,8 @@ impl LabPanel {
         // (the port's own) the Lab Tools switch as its store holds it
         let on = cx.prefs.lab.tools_on;
         Self::set_toggle(cx, "toggleLabTools", on);
+        let analysis = cx.lab.as_ref().is_some_and(|s| s.analysis_on());
+        Self::set_toggle(cx, "toggleAnalysis", analysis);
         self.poll_config(cx);
     }
 
@@ -1307,6 +1310,7 @@ impl LabPanel {
             "toggleHitboxes",
             "toggleHurtboxes",
             "toggleLabTools",
+            "toggleAnalysis",
         ];
         let mut l = vec![inter(cx, "buttonResume")];
         l.extend(toggles.iter().map(|n| inter(cx, n)));
@@ -1486,37 +1490,41 @@ impl Controller for LabPanel {
             e.perks_saved_event.add(Handler { owner: me, id: LP_PERKS_SAVED });
             e.exited_event.add(Handler { owner: me, id: LP_PERKS_EXITED });
         });
-        // (the port's own) The Lab Tools switch, last under the Settings in the layout of toggleHazardsEnabled; its
-        // label is typed. The panel's state, not the config's: it is the local player's alone.
+        // Both switches use the layout of Hazards Enabled. Analysis belongs to the current Lab session.
         let hazards = find(cx, "toggleHazardsEnabled");
-        let tw = MenuView::create(cx, "UI_ToggleSwitchRework");
-        {
-            let props = cx.view.tree().props(hazards).clone();
-            let t = cx.view.tree_mut();
-            t.widget_mut(tw).name = "toggleLabTools".into();
-            if let Some(o) = props.as_object() {
-                for (k, v) in o {
-                    t.set_prop(tw, k, v.clone());
+        let analysis = cx.lab.as_ref().is_some_and(|s| s.analysis_on());
+        for (name, label, on, id) in [
+            ("toggleLabTools", custom_text::LAB_TOOLS_LABEL, cx.prefs.lab.tools_on, LP_TOOLS),
+            ("toggleAnalysis", custom_text::ANALYSIS_MODE, analysis, LP_ANALYSIS),
+        ] {
+            let tw = MenuView::create(cx, "UI_ToggleSwitchRework");
+            {
+                let props = cx.view.tree().props(hazards).clone();
+                let t = cx.view.tree_mut();
+                t.widget_mut(tw).name = name.into();
+                if let Some(o) = props.as_object() {
+                    for (k, v) in o {
+                        t.set_prop(tw, k, v.clone());
+                    }
+                }
+                t.set_prop(tw, "LabelText", json!({ "CultureInvariantString": label }));
+                t.set_prop(tw, "Tooltip", serde_json::Value::Null);
+                let h = t.widget(hazards);
+                let (pad, ha, va, fill, parent) = (h.pad, h.h_align, h.v_align, h.fill, h.parent);
+                let w = t.widget_mut(tw);
+                w.pad = pad;
+                w.h_align = ha;
+                w.v_align = va;
+                w.fill = fill;
+                if let Some(p) = parent {
+                    MenuView::add_child(cx, p, tw, None);
                 }
             }
-            t.set_prop(tw, "LabelText", json!({ "CultureInvariantString": "Lab Tools" }));
-            t.set_prop(tw, "Tooltip", serde_json::Value::Null);
-            let h = t.widget(hazards);
-            let (pad, ha, va, fill, parent) = (h.pad, h.h_align, h.v_align, h.fill, h.parent);
-            let w = t.widget_mut(tw);
-            w.pad = pad;
-            w.h_align = ha;
-            w.v_align = va;
-            w.fill = fill;
-            if let Some(p) = parent {
-                MenuView::add_child(cx, p, tw, None);
-            }
+            cx.visit::<ToggleSwitch, _>(tw, |t, cx| {
+                t.set_on(cx, on);
+                t.on_toggle_changed.add(Handler { owner: me, id });
+            });
         }
-        let on = cx.prefs.lab.tools_on;
-        cx.visit::<ToggleSwitch, _>(tw, |t, cx| {
-            t.set_on(cx, on);
-            t.on_toggle_changed.add(Handler { owner: me, id: LP_TOOLS });
-        });
         // (the port's own) the other settings but Hazards Enabled are on the Lab Tools panel's Settings page:
         // collapsed here
         for n in ["toggleHitstunCombo", "toggleJuggleCombo", "toggleNoCooldowns", "toggleSameAttack"] {
@@ -1569,6 +1577,11 @@ impl Controller for LabPanel {
             }
             LP_RESUME => self.resume(cx),
             LP_MOVES => toggle_movelist(cx),
+            LP_ANALYSIS => {
+                if let (Some(s), Some(&on)) = (cx.lab.as_mut(), arg.downcast_ref::<bool>()) {
+                    s.set_analysis(on);
+                }
+            }
             LP_EXPERIMENTAL => Self::show_page(cx, LAB_EXPERIMENTAL_MODAL, lab_experimental_page()),
             LP_MUTATORS => {
                 if let Some(&(key, value)) = arg.downcast_ref::<OptionRequest>()

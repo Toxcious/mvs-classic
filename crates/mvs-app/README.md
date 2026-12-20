@@ -55,6 +55,9 @@ All under `src/`.
   (settings), `perf.rs` and `fps.rs` (readouts).
 - **The match loop**: `run.rs`, with `pause.rs`, `spectator.rs`, `shapes.rs` (hit shapes drawn), `weather.rs`,
   `rave_tier.rs`, and the match's sound in `audio.rs` and `audio/`.
+- **Analysis Mode** in the offline 1v1 Lab. `run/lab_review/detection.rs` groups hits into attempts.
+  `run/lab_review.rs` keeps snapshots and inputs only when enabled, replays a copy and checks its state each tick.
+  `lab_host.rs` checks free shortcuts against the player's bindings. The switch is separate from Lab Tools.
 - **Modes on a match**: the Lab (`lab_host.rs`, `match_lab.rs`, `lab_setup.rs`, `lab_tools.rs`, `lab_backdrop.rs`),
   `tutorial.rs`, `waves.rs`, `gauntlet.rs`, `wheel.rs` (Chaos Wheel), `highlight.rs` and `highlight/` (the KO cam
   and the play of the match).

@@ -1,5 +1,59 @@
 //! The words of the port's own HUD features, which the beta has no line for.
 
+pub const KEY_REVIEW: [&str; 2] = [
+    "SPACE   Play / pause        R   Full replay        F   First hit        S   Speed        Up / Down   Attempts        Esc   Back",
+    "Left / Right   Step        I   Set start        O   Set end        U   Reset range        Yellow marks show hits",
+];
+pub const PAD_REVIEW: [&str; 2] = [
+    "A   Play / pause        X   Full replay        Y   First hit        L3   Speed        LB / RB   Attempts        B   Back",
+    "D-pad   Step        LT   Set start        RT   Set end        R3   Reset range        Yellow marks show hits",
+];
+pub fn replay_hint(key: Option<&str>, pad: bool) -> String {
+    match (key, pad) {
+        (Some(k), true) => format!("{k}   /   L3     REPLAY"),
+        (Some(k), false) => format!("{k}     REPLAY"),
+        (None, true) => "L3     REPLAY".into(),
+        (None, false) => "REPLAY KEYS IN USE".into(),
+    }
+}
+pub fn attempt_damage(d: f64) -> String {
+    format!("{d:.1} DMG")
+}
+pub fn attempt_frames(n: u32) -> String {
+    if n == 1 { "1 FRAME".into() } else { format!("{n} FRAMES") }
+}
+pub const ANALYSIS_READY: &str = "ANALYSIS MODE";
+pub const START_ATTEMPT: &str = "Land a hit to start recording automatically.";
+pub const RECORDING: &str = "RECORDING";
+pub const NO_ATTEMPT: &str = "NO ATTEMPTS YET";
+pub const LAND_HIT: &str = "Land a hit to record an attempt.";
+fn hits(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "HIT" } else { "HITS" })
+}
+pub fn attempt_saved(n: usize) -> String {
+    hits(n)
+}
+pub fn review_damage(damage: f32) -> String {
+    format!("BOT   {damage:.1}%")
+}
+pub fn review_title(n: usize, count: usize) -> String {
+    format!("LAB ANALYSIS     /     {n} OF {count}")
+}
+pub fn review_status(t: &super::lab_review::Timeline) -> String {
+    if t.failed {
+        return "Replay diverged. Choose another attempt or go back.".into();
+    }
+    let state = if t.playing { "PLAYING" } else { "PAUSED" };
+    let speed = if t.slow { "0.25x" } else { "1x" };
+    format!(
+        "{state}   {speed}      /      {}      /      FRAME {}      /      RANGE {} - {}",
+        hits(t.hits),
+        t.cursor - t.first,
+        t.lo - t.first,
+        t.hi - t.first
+    )
+}
+
 /// The countdown card's win condition line under the experimental stock rule. style: the TeamStyle (0 1v1, 1 2v2,
 /// 2 Free For All).
 pub fn stock_win_condition(style: usize, stocks: i32) -> String {

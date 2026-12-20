@@ -17,7 +17,12 @@ impl MatchLoop {
         if let Some(u) = sh.ui.as_mut() {
             self.menu_list.elements = std::mem::take(&mut u.list.elements);
         }
+        lab_review::Attempts::set_enabled(&mut self.attempts, lab.can_analyze(&self.world) && self.inputs.len() == 2);
+        let requested = out.review;
         if out.config_changed {
+            if let Some(a) = &mut self.attempts {
+                a.cut();
+            }
             self.sync_lab_config();
         }
         let mut effects = out.effects;
@@ -45,6 +50,12 @@ impl MatchLoop {
                 // (the queue's pre-match screen follows on the return path: OnlineHub::lab_return)
                 LabEffect::Leave => return Ok(LabStep::Leave),
             }
+        }
+        if let Some(pad) = requested
+            && !out.leave
+            && self.lab_next.is_none()
+        {
+            self.open_review(sh, pad);
         }
         self.lab_map_ahead(sh);
         Ok(if out.leave { LabStep::Leave } else { LabStep::Stay })
@@ -165,6 +176,9 @@ impl MatchLoop {
     /// labReset: Spawn All Players on the roster as it is: every fighter takes its slot's starting damage and the World
     /// resets (new pawns), the effects and the sounds but the level's cleared.
     pub(super) fn lab_reset(&mut self, sh: &mut Shell, starting_damage: &[f64]) {
+        if let Some(a) = &mut self.attempts {
+            a.cut();
+        }
         self.update_lab_bots();
         for (&f, &d) in self.world.players.clone().iter().zip(starting_damage) {
             self.world.fighter_mut(f).stats.starting_damage = mvs_sim::math::narrow(d);
