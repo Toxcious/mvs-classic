@@ -14,8 +14,8 @@ use super::banner::{
     BannerElement, BannerInit, BannerParts, BannerView, PIECE_BACKGROUND, PIECE_FILTER, PIECE_TRIM, PLANE,
 };
 use super::format::{
-    Channel, Glow, LevelName, MenuSceneEntry, PodiumFighter, PodiumScene, SceneData, SceneEvent, SceneMontage,
-    material_ref,
+    Channel, DirLight, Glow, LevelName, MenuSceneEntry, PodiumFighter, PodiumScene, SceneData, SceneEvent,
+    SceneMontage, material_ref,
 };
 use super::main_menu::{GlowShell, menu_camera};
 use super::montage_meshes::{MESH_NOTIFIES, MontageMeshes, truthy};
@@ -131,6 +131,97 @@ pub fn card_rise(age: f64, [x, row]: [f64; 2], compact: bool) -> f64 {
     start * (1. - t).powi(3) * (1. + 3. * t)
 }
 
+// Deviation: fit the full pose to the results card instead of the podium.
+// Keep one scale throughout each montage, allowing for raised arms, props
+// and the Iron Giant standing up. Offsets follow the mirrored preview.
+fn full_portrait(key: &str, winner: bool, left: bool, duel: bool) -> (f64, f64) {
+    let (scale, shift) = match (key, winner) {
+        ("batman", true) => (1.37, -22.),
+        ("batman", false) => (1.37, -18.),
+        ("shaggy", true) => (1.34, 8.),
+        ("shaggy", false) => (1.45, 12.),
+        ("superman", true) => (1.24, 0.),
+        ("superman", false) => (1.36, 0.),
+        ("arya", true) => (1.39, 0.),
+        ("blackadam", false) => (1.28, 0.),
+        ("harley", true) => (1.32, 0.),
+        ("harley", false) => (1.39, -20.),
+        ("lebron", true) => (1.16, 16.),
+        ("lebron", false) => (1.19, 0.),
+        ("velma", _) => (1.42, 0.),
+        ("morty", true) => (1.60, 0.),
+        ("morty", false) => (1.46, 0.),
+        ("finn", _) => (1.12, 0.),
+        ("bugs", true) => (1.12, 0.),
+        ("bugs", false) => (0.99, 0.),
+        ("jake", true) => (0.96, 0.),
+        ("jake", false) => (1.01, 0.),
+        ("taz", true) => (1.03, 0.),
+        ("taz", false) => (0.96, 0.),
+        ("irongiant", true) => (0.53, -12.),
+        ("irongiant", false) => (0.55, 0.),
+        ("gizmo", true) => (0.75, 0.),
+        ("gizmo", false) => (0.99, 0.),
+        ("stripe", true) => (0.71, -28.),
+        ("stripe", false) => (0.92, 48.),
+        ("steven", true) => (0.98, 0.),
+        ("steven", false) => (1.12, 0.),
+        ("creature", true) => (1.40, -42.),
+        ("creature", false) => (1.27, -72.),
+        ("tomandjerry", _) => (1.40, 0.),
+        ("marvin", _) => (1.21, 0.),
+        _ => (1.296, 0.),
+    };
+    let zoom = if duel { 1.25 } else { 1. };
+    let dx = if left { -shift } else { shift };
+    (scale * zoom, dx * zoom)
+}
+
+// Two rows leave 236 units for an upper-body portrait. The second value
+// anchors the root in the row, higher for seated and prone poses.
+fn compact_portrait(key: &str, winner: bool) -> (f64, f64) {
+    match (key, winner) {
+        ("batman", _) => (0.81, 480.),
+        ("shaggy", true) => (0.79, 476.),
+        ("shaggy", false) => (0.84, 480.),
+        ("superman", true) => (0.72, 476.),
+        ("superman", false) => (0.79, 466.),
+        ("lebron", false) => (0.66, 456.),
+        ("lebron", true) => (0.66, 466.),
+        ("harley", _) => (0.78, 476.),
+        ("velma", _) => (0.81, 460.),
+        ("garnet", false) => (0.56, 390.),
+        ("arya", false) => (0.92, 370.),
+        ("blackadam", false) => (0.59, 404.),
+        ("blackadam", true) => (0.82, 388.),
+        ("wonderwoman", false) => (0.76, 368.),
+        ("morty", true) => (0.94, 444.),
+        ("morty", false) => (0.67, 413.),
+        ("taz", true) => (0.76, 376.),
+        ("taz", false) => (0.46, 378.),
+        ("bugs", false) => (0.42, 380.),
+        ("bugs", true) => (0.64, 466.),
+        ("finn", false) => (0.86, 368.),
+        ("finn", true) => (0.65, 466.),
+        ("jake", false) => (0.77, 389.),
+        ("jake", true) => (0.57, 482.),
+        ("irongiant", false) => (0.36, 348.),
+        ("irongiant", true) => (0.23, 392.),
+        ("creature", false) => (0.79, 395.),
+        ("creature", true) => (0.85, 412.),
+        ("tomandjerry", false) => (0.79, 390.),
+        ("tomandjerry", true) => (0.79, 404.),
+        ("steven", false) => (0.45, 335.),
+        ("steven", true) => (0.39, 382.),
+        ("marvin", true) => (0.61, 425.),
+        ("stripe", true) => (0.53, 374.),
+        ("stripe", false) => (0.43, 346.),
+        ("gizmo", true) => (0.52, 460.),
+        ("gizmo", false) => (0.67, 418.),
+        _ => (0.72, 466.),
+    }
+}
+
 /// The art above the nameplate. Inset the sides to stay inside the tilted
 /// edges even at the narrow corners. Winners move freely until their cards
 /// catch up, then the window closes around them over the end of the move.
@@ -213,6 +304,27 @@ fn nametag_offset(tag: &str) -> f64 {
         "Player4" => 63.0,
         _ => 0.0,
     }
+}
+
+// Deviation: as the podium turns into cards, reuse its lights for portraits.
+// A warm key and cool fill reach the face even in bowed poses. Keep the
+// back lights on the silhouette without washing out hair and metal.
+fn light_card(light: &mut DirLight, blend: f64) {
+    let (dir, color, specular) = match light.name.as_str() {
+        "DirectionalLight_W_Key" | "DirectionalLight_L_Key2" => ([0.8, -0.36, 0.48], [4.6, 4.12, 3.78], 0.75),
+        "DirectionalLight_W_Fill_0" | "DirectionalLight_W_Fill6" => ([0.72, 0.6, -0.35], [1.38, 1.62, 2.1], 0.2),
+        "DirectionalLight_L_Fill" => ([0.4, -0.3, -0.86], [0.46, 0.38, 0.45], 0.1),
+        "DirectionalLight_W_Rim_Back" | "DirectionalLight_L_Rim_BackLeft" => (light.dir, [7., 8.5, 11.], 0.65),
+        "DirectionalLight_W_Rim_Back2" | "DirectionalLight_L_Rim_BackRight" => (light.dir, [5., 4.3, 3.8], 0.55),
+        "DirectionalLight_L_Rim_LeftSide_2" => (light.dir, [1.2, 1.65, 2.4], 0.4),
+        _ => return,
+    };
+    let mix = |a: f64, b: f64| a + (b - a) * blend;
+    let v: [f64; 3] = std::array::from_fn(|i| mix(light.dir[i], dir[i]));
+    let length = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    light.dir = v.map(|x| x / length);
+    light.color = std::array::from_fn(|i| mix(light.color[i], color[i]));
+    light.src[2] = mix(light.src[2], specular);
 }
 
 /// BP_CharacterPreview GetLightingChannels on a podium level: Channel1 / Channel2 by tag and team style.
@@ -746,12 +858,16 @@ impl PodiumLevel {
         menu_camera(self.cam_loc, c.start.rot, c.fov, c.aspect, [1920, 1080])
     }
 
+    pub(super) fn card_blend(&self) -> f64 {
+        let t = (self.card_age / 0.79).clamp(0., 1.);
+        t * t * t * (10. - 15. * t + 6. * t * t)
+    }
+
     fn move_to_cards(&mut self) {
         let duel = self.duel();
         let compact = self.started.as_ref().is_some_and(|s| s.winners.len() + s.losers.len() > 4);
         let age = self.card_age;
-        let t = (age / 0.79).min(1.);
-        let blend = t * t * t * (10. - 15. * t + 6. * t * t);
+        let blend = self.card_blend();
 
         for f in &mut self.fighters {
             let mut loc = f.card_loc;
@@ -806,12 +922,18 @@ impl PodiumLevel {
             self.place_planes(t, out);
             self.place_widgets(t, out);
         }
+        let blend = self.card_blend();
         for (key, lights) in &self.data.lights {
             let Ok(channel) = key.parse::<u8>() else {
                 warn_once(format!("podium: light channel {key}"));
                 continue;
             };
-            out.directional.extend(lights.iter().map(|l| (channel, l.clone())));
+            out.directional.extend(lights.iter().cloned().map(|mut light| {
+                if blend > 0. {
+                    light_card(&mut light, blend);
+                }
+                (channel, light)
+            }));
         }
         if self.started.is_none() {
             return;
@@ -1022,29 +1144,7 @@ impl PodiumLevel {
         match self.make_fighter(cx, pa, winner || extra) {
             Ok(mut f) => {
                 if self.cards {
-                    // Anchor the feet just behind the nameplate. Each pose has a
-                    // different reach, especially Jake's stretch and Finn's fist.
                     let key = self.record_of(pa).map_or("", |r| r.key.as_str());
-                    let (scale, dx) = match key {
-                        "batman" => (1.10, -32.0),
-                        "finn" => (1.00, 0.0),
-                        "bugs" => (1.02, 0.0),
-                        "jake" => (0.90, 0.0),
-                        "taz" => (0.86, 0.0),
-                        "harley" => (1.24, -20.0),
-                        "shaggy" => (1.21, 12.0),
-                        "superman" => (1.12, 0.0),
-                        "irongiant" if !winner => (0.53, 0.0),
-                        "irongiant" => (0.65, 0.0),
-                        "gizmo" if winner => (0.72, 0.0),
-                        "gizmo" => (0.95, 0.0),
-                        // The bike travels both ways across the root during its loop.
-                        "stripe" if winner => (0.68, -28.0),
-                        "lebron" => (0.99, 0.0),
-                        "morty" => (1.22, 0.0),
-                        "tomandjerry" | "creature" => (1.18, 0.0),
-                        _ => (1.08, 0.0),
-                    };
                     let Some(s) = &self.started else { return };
                     let n = s.winners.len() + s.losers.len();
                     let j = if winner { index } else { s.winners.len() + index };
@@ -1054,72 +1154,22 @@ impl PodiumLevel {
                         card_position(n, s.winners.len(), s.team_style == 2, j)
                     };
                     f.card = [x, row];
-                    // Match the cards' nameplate at y=702 in the 1080-unit frame.
-                    // Give wide poses less of the extra height so they clear their neighbours.
-                    let zoom = match key {
-                        "irongiant" | "gizmo" | "stripe" | "steven" => 1.04,
-                        "finn" | "batman" | "bugs" | "jake" | "blackadam" | "marvin" | "harley" => 1.12,
-                        _ => 1.2,
-                    };
-                    if n > 4 {
-                        // Frame the upper body above the nameplate in either row.
-                        let y = match (key, winner) {
-                            ("taz", true) => 370.,
-                            // Leave room for the jump in Taz's defeat loop and
-                            // the crouch in Bugs' without moving the camera.
-                            ("taz", false) => 378.,
-                            ("bugs", false) => 404.,
-                            ("finn", false) => 356.,
-                            ("jake", false) => 389.,
-                            // Keep seated and prone defeats above the nameplate.
-                            ("arya", false) => 324.,
-                            ("irongiant", false) => 348.,
-                            ("morty", false) => 413.,
-                            ("creature", false) => 395.,
-                            ("tomandjerry", false) => 390.,
-                            ("blackadam", false) => 370.,
-                            ("steven", false) => 335.,
-                            ("steven", true) => 375.,
-                            ("marvin", true) => 417.,
-                            ("lebron", false) => 418.,
-                            ("irongiant", true) => 430.,
-                            ("wonderwoman", false) => 368.,
-                            ("jake", true) => 482.,
-                            _ => 466.,
-                        };
-                        f.card_loc = [0., 960. - x - dx * 0.6, 540. - y - row];
-                        f.card_scale = scale
-                            * match (key, winner) {
-                                // Steven rises with his shield or sits inside a full bubble.
-                                ("steven", true) => 0.40,
-                                ("steven", false) => 0.42,
-                                ("arya" | "blackadam" | "morty", false) => 0.55,
-                                ("jake", true) => 0.63,
-                                ("marvin", true) => 0.58,
-                                ("taz", false) => 0.54,
-                                ("bugs", false) => 0.53,
-                                ("taz", true) => 0.93,
-                                ("finn", false) => 0.92,
-                                ("jake", false) => 0.86,
-                                ("superman", true) => 0.655,
-                                ("batman", _) => 0.74,
-                                ("shaggy", false) => 0.76,
-                                ("superman", _) => 0.71,
-                                ("finn" | "harley", _) | ("bugs", true) => 0.63,
-                                _ => 0.67,
-                            };
-                    } else if self.duel() {
-                        // Banners centred at 352/1568, feet behind the plate at y=846.
-
-                        let centre = if winner { 608. } else { -608. };
-                        let offset = if key == "batman" && winner { 74. } else { 0. };
-                        f.card_loc = [0., centre - dx + offset, -314.];
-                        f.card_scale =
-                            scale * zoom * if matches!(key, "bugs" | "lebron" | "rick") { 1.19 } else { 1.26 };
+                    let duel = self.duel();
+                    let (scale, dx) = full_portrait(key, winner, f.left, duel);
+                    // Stripe falls flat after the skateboard breaks. Leave space
+                    // below his root so he stays visible above the nameplate.
+                    let lift = if key == "stripe" && !winner { 62. } else { 0. };
+                    let (scale, x, y) = if n > 4 {
+                        let (small, y) = compact_portrait(key, winner);
+                        (small, x + dx * 0.6, y + row)
+                    } else if duel {
+                        let centre = if winner { 352. } else { 1568. };
+                        (scale, centre + dx, 854. - lift * 1.25)
                     } else {
-                        f.card_loc = [0.0, 960. - x - dx, -170.0];
-                        f.card_scale = scale * zoom;
-                    }
+                        (scale, x + dx, 710. - lift)
+                    };
+                    f.card_loc = [0., 960. - x, 540. - y];
+                    f.card_scale = scale;
                     if !winner {
                         self.fighters.push(f);
                         return;
@@ -1649,6 +1699,17 @@ mod tests {
             big: false,
             extra_winners: 0,
             standings: false,
+        }
+    }
+
+    #[test]
+    fn portrait_framing_mirrors_the_offset_and_keeps_the_scale() {
+        for key in ["batman", "creature", "stripe", "irongiant"] {
+            for winner in [false, true] {
+                let (scale, dx) = full_portrait(key, winner, false, false);
+                assert_eq!(full_portrait(key, winner, true, false), (scale, -dx));
+                assert_eq!(full_portrait(key, winner, false, true), (scale * 1.25, dx * 1.25));
+            }
         }
     }
 

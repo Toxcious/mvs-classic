@@ -296,7 +296,12 @@ impl MenuScenes {
 
     /// The post settings of a menu level's frame: the defaults with the fade and the camera's vignette.
     pub(crate) fn post_view(&self) -> crate::post::PostView {
-        crate::post::PostView::menu(self.fade, self.vignette)
+        let mut view = crate::post::PostView::menu(self.fade, self.vignette);
+        if let Some(LevelScene::Podium(level)) = &self.scene {
+            // Keep bright cosmetics from blooming across neighbouring details.
+            view.bloom *= 1. - 0.55 * level.card_blend() as f32;
+        }
+        view
     }
 
     /// The frame's lights: each rig's spots and each directional light on its lighting channel.

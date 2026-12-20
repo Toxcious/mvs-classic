@@ -128,15 +128,15 @@ pub(super) fn comparison(
     order: &[usize],
     pages: &mut Vec<[WidgetId; 2]>,
     entrance: &mut Entrance,
-) {
+) -> Option<WidgetId> {
     let ids = [order[0], order[1]];
     let colors = ids.map(|i| team(cx, d, i));
     // Deviation: a duel's headline is the port's "YOU WIN!" / "YOU LOSE" in place of the build's MR_NAME_RESULT
     // "{Name} WINS" (Local Play and spectators keep the build's line).
-    if !d.spectator && !d.local_play {
+    let headline = if !d.spectator && !d.local_play {
         let title = panel(cx, "CanvasPanel", "DuelResult");
         place(cx, root, title, [595., 10., 730., 96.]);
-        label(
+        let id = label(
             cx,
             title,
             [0., 0., 730., 96.],
@@ -145,7 +145,10 @@ pub(super) fn comparison(
             WHITE,
         );
         entrance.reveal(cx, title, 0.22);
-    }
+        Some(id)
+    } else {
+        None
+    };
     if let Some(reason) = d.duel_tiebreak {
         use crate::results::DuelTiebreak;
         let message = match reason {
@@ -239,6 +242,7 @@ pub(super) fn comparison(
             label(cx, row, [x, 0., 110., 69.], &text, 39., if best == Some(j) { GOLD } else { WHITE });
         }
     }
+    headline
 }
 
 #[cfg(test)]

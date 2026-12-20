@@ -163,6 +163,8 @@ fn the_pad_reaches_every_toast_button_row_by_row() {
     r.frames(30, &[]);
     r.event("PodiumEvent", &[EventArg::Str("ShowStats".into())]);
     r.frames(600, &[]);
+    let summary = r.s.view.tree().find_in(r.st.widget, "CoreStats");
+    assert!(r.s.view.tree().find_opt(summary, "PlacementBadge").is_some());
     // From Next, move to the bottom row and then the top right.
     assert_eq!(r.key("Gamepad_DPad_Up"), Some(7));
     assert_eq!(r.key("Gamepad_DPad_Up"), Some(3));
@@ -264,16 +266,71 @@ fn check_eight_cards(teams: u8) {
     r.frames(600, &[]);
     let page = r.s.view.tree().find_in(r.st.widget, "MatchDetails");
     let tab = MenuInput::Key { key: "Tab", down: true, repeat: false, player: 0, keyboard: 0 };
-    r.st.card_input(&mut r.s, &[tab]);
+    let summary = r.s.view.tree().find_in(r.st.widget, "CoreStats");
+    assert!(r.s.view.tree().find_opt(summary, "PlacementBadge").is_none());
+    assert!(r.s.view.tree().find_opt(page, "PlacementBadge").is_none());
+    r.st.card_input(&mut r.s, std::slice::from_ref(&tab));
+    assert_eq!(r.s.view.tree().widget(summary).vis, mvs_ui::slate::Vis::Hidden);
     assert_eq!(r.s.view.tree().widget(page).vis, mvs_ui::slate::Vis::HitTestInvisible);
     for i in 0..8 {
         assert_eq!(results::press_toast(&mut r.s, &mut r.e.run(), &r.st, i), i != d.me, "player {i}");
     }
+    r.st.card_input(&mut r.s, &[tab]);
+    assert_eq!(r.s.view.tree().widget(summary).vis, mvs_ui::slate::Vis::HitTestInvisible);
     d.players[0].is_winner = false;
     assert!(!d.result_cards());
     d.players[0].is_winner = true;
     d.teams = 3;
     assert!(!d.result_cards());
+}
+
+#[test]
+fn local_duel_spaces_scores_from_the_fitted_winner_name() {
+    for name in ["Jo", "VeryLongPlayerName"] {
+        let Some(mut e) = env() else { return };
+        let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1920, 1080]);
+        let mut s = MenuScreen::new(view, &mut e.run());
+        let d = EndOfGame {
+            local_play: true,
+            names: vec![name.into(), "Two".into()],
+            scores: vec!["3".into(), "1".into()],
+            info: ["batman", "harley"].map(|key| EogPlayer { character: key.into(), ..Default::default() }).to_vec(),
+            players: vec![entry(0, 3.), entry(1, 1.)],
+            player_stats: vec![Default::default(); 2],
+            ..Default::default()
+        };
+        let st = results::show(&mut s, &mut e.run(), &d, None);
+        let mut r = Run { e, s, st, t: 1. };
+        r.event("ShowFighter", &[]);
+        r.event("PodiumEvent", &[EventArg::Str("ShowUI".into())]);
+        r.frames(60, &[]);
+        let tree = r.s.view.tree();
+        let mut pending = vec![r.st.widget];
+        let mut scores = Vec::new();
+        let mut title = None;
+        while let Some(id) = pending.pop() {
+            let w = tree.widget(id);
+            match w.name.as_str() {
+                "TeamScore" => scores.push(w.offsets.l + w.offsets.r / 2.),
+                "teamLabel" => title = Some(id),
+                _ => {}
+            }
+            pending.extend_from_slice(&w.children);
+        }
+        scores.sort_by(f64::total_cmp);
+
+        let title = title.expect("winner title");
+        let scale = tree.widget(title).transform.scale[0];
+        assert!(scale > 0. && scale <= 1.);
+        let width = r.s.view.desired_size(&mut r.e.fonts, title)[0];
+        let displayed = width * scale * 1920. / r.s.view.viewport_size()[0];
+        assert!(displayed <= 561.);
+        assert_eq!(scale < 1., name == "VeryLongPlayerName");
+        let offset = displayed / 2. + 38. + 48.;
+        assert_eq!(scores.len(), 2);
+        assert!((scores[0] - (967. - offset)).abs() < 1., "{scores:?}, {displayed}");
+        assert!((scores[1] - (967. + offset)).abs() < 1., "{scores:?}, {displayed}");
+    }
 }
 
 #[test]

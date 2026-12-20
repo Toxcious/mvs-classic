@@ -18,6 +18,11 @@ const GOLD: Rgba = [1., 0.59, 0., 1.];
 const WIDTH: f64 = 400.;
 // Leave one header row for the result and the two scores.
 const TOP: f64 = 138.;
+const SCORE_WIDTH: f64 = 96.;
+const SCORE_GAP: f64 = 38.;
+// The italic face's visible letters sit slightly right of the centred advance.
+const SCORE_CENTER: f64 = 960. + 7.;
+const HEADLINE_WIDTH: f64 = 560.;
 const PLATE: f64 = 702.;
 const HEIGHT: f64 = PLATE - TOP + 215.;
 const ROW_ART: f64 = 236.;
@@ -70,7 +75,7 @@ fn image(cx: &mut Cx<'_>, c: WidgetId, rect: Rect, tex: Option<&str>, color: Rgb
     place(cx, c, w, rect);
 }
 
-fn label(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect, s: &str, size: f64, color: Rgba) {
+fn label(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect, s: &str, size: f64, color: Rgba) -> WidgetId {
     let room = panel(cx, "ScaleBox", "ResultLabelSize");
     wd(cx, room).stretch_dir = StretchDir::DownOnly;
     place(cx, parent, room, rect);
@@ -80,6 +85,27 @@ fn label(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect, s: &str, size: f64, colo
     w.h_align = HAlign::Center;
     w.v_align = VAlign::Center;
     cx.view.tree_mut().add(room, id);
+    id
+}
+
+// Slant the medal backing separately so the italic number keeps its own angle.
+fn placement_badge(cx: &mut Cx<'_>, summary: WidgetId, rank: usize) {
+    let navy = col(0x101833);
+    let (face, ink) = match rank {
+        1 => (GOLD, navy),
+        2 => (col(0xd5e6f8), navy),
+        3 => (col(0xff9d60), navy),
+        _ => (navy, WHITE),
+    };
+    let badge = panel(cx, "CanvasPanel", "PlacementBadge");
+    place(cx, summary, badge, [WIDTH - 76., 10., 62., 44.]);
+    let plate = panel(cx, "CanvasPanel", "PlacementPlate");
+    wd(cx, plate).transform.shear = [-10., 0.];
+    place(cx, badge, plate, [0., 0., 62., 44.]);
+    image(cx, plate, [0., 3., 62., 41.], None, col(0x060c20));
+    image(cx, plate, [0., 0., 62., 41.], None, face);
+    image(cx, plate, [0., 0., 62., 2.], None, alpha(WHITE, 0.45));
+    label(cx, badge, [0., 0., 62., 41.], &format!("#{rank}"), 31., ink);
 }
 
 fn banner(view: &MenuView, d: &EndOfGame, i: usize) -> Option<String> {
@@ -286,7 +312,7 @@ pub(crate) fn toast_stock(cx: &mut Cx<'_>, row: WidgetId, count: WidgetId, icon:
         wd(cx, old).vis = crate::slate::Vis::Collapsed;
     }
     let r = wd(cx, row);
-    r.pad = Margin { l: 0., t: 26., r: 38., b: 0. };
+    r.pad = Margin { l: 0., t: 36., r: 38., b: 0. };
     r.vis = crate::slate::Vis::HitTestInvisible;
     let (size, plate) = canvas(cx, 142., 60.);
     wd(cx, plate).transform.shear = [-9., 0.];
@@ -338,7 +364,7 @@ pub(super) fn show(
     let mut records = Vec::new();
     let ffa = d.team_style == 2;
     let winners = d.players.iter().filter(|p| p.is_winner).count();
-    let places = crate::results::places(d, order);
+    let ffa_places = ffa.then(|| crate::results::places(d, order));
     let titles = [
         cx.view.game_text(if ffa && !d.stocks { crate::results::TEXT_SCORE } else { TEXT_KOS }).to_owned(),
         if !ffa {
@@ -351,15 +377,13 @@ pub(super) fn show(
         words::FALLS.into(),
         cx.view.game_text(TEXT_DAMAGE).to_owned(),
     ];
+    let mut scores = [None; 2];
     let queue = cx.view.session.eog.queue_set();
     for (j, &i) in order.iter().enumerate() {
         let [center, dy] = d.card_position(order, j);
         let player = d.player(i);
         let edge = team(cx, d, i);
         if !ffa && !d.many_teams() && (j == 0 || j == winners) {
-            // Keep the team scores beside the headline, independent of the card columns.
-            let offset = if d.duel() { 440. } else { 344. };
-            let x = 960. - 48. + if j == 0 { -offset } else { offset };
             let score = if queue {
                 // In a set the score counts games, following the original round visibility.
                 let set = &cx.view.session.eog;
@@ -373,8 +397,9 @@ pub(super) fn show(
                 let b = panel(cx, "CanvasPanel", "TeamScore");
                 wd(cx, b).transform.shear = [-9., 0.];
                 entrance.reveal(cx, b, if d.compact_cards() { 0.76 } else { 0.38 });
-                place(cx, canvas_root, b, [x, 28., 96., 62.]);
-                image(cx, b, [0., 0., 96., 62.], None, edge);
+                scores[usize::from(j != 0)] = Some(b);
+                place(cx, canvas_root, b, [0., 28., SCORE_WIDTH, 62.]);
+                image(cx, b, [0., 0., SCORE_WIDTH, 62.], None, edge);
                 label(cx, b, [5., 0., 86., 62.], &s, 49., WHITE);
             }
         }
@@ -415,29 +440,18 @@ pub(super) fn show(
         }
         let trophy =
             cx.view.bundle.result_art.get("ui_icons_trophy_victory").filter(|_| player.entry.is_winner).cloned();
-        let room = if ffa || d.many_teams() || trophy.is_some() { 222. } else { 266. };
+        let room = if ffa || d.many_teams() {
+            260.
+        } else if trophy.is_some() {
+            222.
+        } else {
+            266.
+        };
         label(cx, c, [63., y, room, 57.], name, 34., if me { GOLD } else { WHITE });
-        if d.many_teams() {
-            let team_name = cx
-                .view
-                .game_text(crate::menu::widgets::end_of_game::MR_TEAM_N)
-                .replace("{id}", &(player.entry.team_index + 1).to_string());
-            image(cx, c, [0., 0., 103., 38.], None, col(0x101833));
-            label(cx, c, [5., 0., 93., 38.], &team_name, 24., WHITE);
-        }
-        if (ffa || d.many_teams())
-            && let Some(place) = places[j]
+        if !ffa
+            && !d.many_teams()
+            && let Some(t) = trophy
         {
-            image(cx, c, [275., y + 6., 55., 45.], None, if place == 1 { GOLD } else { col(0x101833) });
-            label(
-                cx,
-                c,
-                [275., y + 6., 55., 45.],
-                &format!("#{place}"),
-                28.,
-                if place == 1 { col(0x101833) } else { WHITE },
-            );
-        } else if let Some(t) = trophy {
             image(cx, c, [288., y + 11., 35., 35.], Some(&t), col(0x10254f));
         }
         if card_toast(d, i) {
@@ -474,6 +488,9 @@ pub(super) fn show(
         entrance.reveal(cx, basic, 0.56 + (center - 960.).abs() * 0.00014 + dy * 0.0002);
         wd(cx, extra).vis = crate::slate::Vis::Hidden;
         pages.push([basic, extra]);
+        if let Some(rank) = ffa_places.as_ref().and_then(|places| places[j]) {
+            placement_badge(cx, basic, rank);
+        }
         team_details(cx, extra, d, i, y);
         let more = [p.dodges, p.off_platform_ring_outs, p.doubles, p.assisted];
         for k in 0..4 {
@@ -502,14 +519,31 @@ pub(super) fn show(
             label(cx, c, [115., y + 158., 210., 53.], &award, 25., WHITE);
         }
     }
-    if d.duel() {
-        duel::comparison(cx, canvas_root, d, order, pages, entrance);
-    }
+    // Personal duel text is already on the 1920-wide canvas. The build's
+    // header uses viewport units, including for a local winner's name.
+    let mut headline =
+        if d.duel() { duel::comparison(cx, canvas_root, d, order, pages, entrance).map(|id| (id, 1.)) } else { None };
     cx.visit::<CanvasProgressionContainer, _>(root, |controller, cx| {
         if let Some(header) = controller.card_header(cx) {
+            if headline.is_none() && !ffa && !d.many_teams() {
+                let [w, h] = cx.view.viewport_size();
+                headline = Some((cx.view.tree().find_in(header, "teamLabel"), (w / 1920.).min(h / 1080.)));
+            }
             entrance.reveal(cx, header, if d.compact_cards() { 0.67 } else { 0.21 });
         }
     });
+    if let Some((title, scale)) = headline {
+        let width = cx.view.desired_size(cx.fonts, title)[0] / scale.max(f64::EPSILON);
+        if width > HEADLINE_WIDTH {
+            wd(cx, title).transform.scale = [HEADLINE_WIDTH / width; 2];
+        }
+        let offset = width.min(HEADLINE_WIDTH) / 2. + SCORE_GAP;
+        for (score, x) in scores.into_iter().zip([SCORE_CENTER - offset - SCORE_WIDTH, SCORE_CENTER + offset]) {
+            if let Some(score) = score {
+                wd(cx, score).offsets.l = x;
+            }
+        }
+    }
     let hints = words::DETAILS_HINT;
     let width = 265.;
     let hints = hints.map(|s| {

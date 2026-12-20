@@ -193,8 +193,12 @@ impl Controller for EOGMatchResults {
         t.color = colour;
         if d.result_cards() {
             t.color = [1.; 4];
-            t.transform.scale = [1.85; 2];
-            t.transform.translation[1] += 16.;
+            // Rasterize the card title at its displayed size. A render transform
+            // would magnify the smaller glyphs after the atlas was sampled.
+            t.font_size *= 1.85;
+            t.shadow_offset = [0., 2.];
+            t.shadow_color = [0., 0.008, 0.04, 0.72];
+            t.transform.translation[1] -= 10.;
         }
         set_vis(cx, "resultContainer", Vis::SelfHitTestInvisible);
         // Conditional Visibility(SetScoreVert, round 1 || free for all || arcade || local play, Collapsed,
