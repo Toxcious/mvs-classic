@@ -2099,9 +2099,10 @@ impl LocalPlay {
                             if a == b {
                                 continue;
                             }
+                            // (b's slot found from the screen: inside a's call `find` searches a's own tree)
+                            let wb = Self::slot_w(cx, b);
                             Self::slot_do(cx, a, move |pa, cx| {
                                 let perks = pa.get_perks(cx);
-                                let wb = Self::slot_w(cx, b);
                                 run_on::<MatchSetupPlayer>(cx, wb, move |pb, cx| pb.set_ally_equipped_perks(cx, perks));
                             });
                         }
