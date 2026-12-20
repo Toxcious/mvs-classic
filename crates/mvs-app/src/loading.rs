@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use mvs_ui::menu::screens::loading::LoadingScreen;
 
-use crate::app::{Frame, Go, MatchKind, MatchStart, Shell};
+use crate::app::{Frame, Go, MatchKind, MatchStart, MenuReturn, Shell};
 use crate::lab_host::LabAhead;
 use crate::prepare::{Pending, PrepareJob};
 use crate::{Error, Result};
@@ -71,7 +71,7 @@ impl Loading {
             }
         }
         let ready = if self.pending.is_none() {
-            Some(None)
+            Some(Ok(None))
         } else if shell.waits_loads() {
             self.pending.take().map(Pending::wait)
         } else {
@@ -82,6 +82,13 @@ impl Loading {
             return Ok(Go::Stay);
         };
         let mut start = self.start.take().ok_or_else(|| Error::Match("the loading screen ran twice".into()))?;
+        // (a load that panicked is not loaded again on the frame thread, where it would meet the same panic)
+        let prepared = match prepared {
+            Ok(p) => p,
+            // (a scripted run fails on it: its frames would not be the run's)
+            Err(p) if shell.waits_loads() => return Err(Error::Match(format!("the match's load: {p}"))),
+            Err(_) => return Ok(given_up(shell, start)),
+        };
         start.prepared = prepared;
         start.lab_ahead = self.lab_ahead.take();
         Ok(Go::Match(Box::new(start)))
@@ -120,5 +127,25 @@ impl Loading {
         shell.script_frame(false)?;
         shell.swap.present(true)?;
         Ok(())
+    }
+}
+
+/// A match whose load panicked, given up: back to the menu it was started from. A custom lobby's return shows no note
+/// (its screen has none); the rest go as a match left with no results (`app::left_with_no_results`): its online
+/// match left, the main menu's note, or the queue's pre-match screen for a Lab's queue that goes on.
+fn given_up(shell: &mut Shell, start: MatchStart) -> Go {
+    match start.kind {
+        MatchKind::Custom { lobby } => Go::Menu(MenuReturn { lobby: Some(lobby) }),
+        kind => {
+            let net = match kind {
+                MatchKind::Online { net } => net,
+                _ => None,
+            };
+            let note = Some(mvs_ui::menu::custom_text::MATCH_NOT_LOADED);
+            match crate::app::left_with_no_results(shell, net, note) {
+                Some(pre_match) => Go::PreMatch(pre_match),
+                None => Go::Menu(MenuReturn::default()),
+            }
+        }
     }
 }

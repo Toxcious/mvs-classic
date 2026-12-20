@@ -71,6 +71,8 @@ pub struct PreMatchVoice {
     /// Its cancel flag: a read still queued when the preview moves on does not start (a sweep across the grid
     /// leaves no reads ahead of the last hover's).
     reading: Option<(String, mvs_load::Ticket<Option<GameData>>, Arc<AtomicBool>)>,
+    /// The characters whose read panicked on the loader: never read again (it would meet the same panic).
+    given_up: Vec<String>,
     actors: HashMap<usize, Actor>,
     announcer_until: f64,
     speakers: Vec<f64>,
@@ -128,6 +130,7 @@ impl PreMatchVoice {
             held_skin: String::new(),
             held_data: None,
             reading: None,
+            given_up: Vec::new(),
             actors: HashMap::new(),
             announcer_until: -1.0,
             speakers: Vec::new(),
@@ -248,7 +251,11 @@ impl PreMatchVoice {
         self.held_skin = skin;
         self.held_data = None;
         self.cancel_reading();
-        if let Some(key) = self.held.clone().filter(|k| !self.cache.iter().any(|d| d.chars.contains_key(k))) {
+        if let Some(key) = self
+            .held
+            .clone()
+            .filter(|k| !self.cache.iter().any(|d| d.chars.contains_key(k)) && !self.given_up.contains(k))
+        {
             let (store, stage, k) = (store.clone(), self.stage.clone(), key.clone());
             let cancel = Arc::new(AtomicBool::new(false));
             let flag = cancel.clone();
@@ -289,9 +296,19 @@ impl PreMatchVoice {
         if let Some(d) = self.cache.iter().find(|d| d.chars.contains_key(key)) {
             return Some(d.clone());
         }
+        if self.given_up.iter().any(|k| k == key) {
+            return None;
+        }
         if self.reading.as_ref().is_some_and(|(k, ..)| k == key) {
             let (_, read, _) = self.reading.take().expect("matched above");
-            let d = Arc::new(read.wait()?);
+            let d = match read.wait() {
+                Ok(d) => Arc::new(d?),
+                Err(p) => {
+                    eprintln!("mvs: pre-match voice: {key}'s data given up: {p}");
+                    self.given_up.push(key.to_owned());
+                    return None;
+                }
+            };
             self.cache.push(d.clone());
             return Some(d);
         }

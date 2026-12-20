@@ -787,32 +787,22 @@ impl App {
                 bench_line(&self.shell);
                 return Ok(());
             }
-            // (a local online match's end: its result and match.leave, OnlineHub::local_over)
-            if let (State::Match(_), StateOut::End(end), Some(h)) = (&self.state, &out, &self.shell.online) {
-                let podium = match end {
-                    MatchEnd::Results(s) => Some(&s.eog.players[..]),
-                    _ => None,
-                };
-                h.borrow_mut().local_over(podium);
-            }
-            // (the return path: a match left with no results and the queue it ran beside; the Lab's way back to
-            // the queue's pre-match screen)
-            let back = match (&self.state, &out, &self.shell.online) {
-                (State::Match(_), StateOut::End(MatchEnd::Home | MatchEnd::Quit), Some(h)) => {
-                    let mut h = h.borrow_mut();
-                    // (a match left with no results: its set's end session closed)
-                    h.close_queue_end();
-                    let now = h.clock();
-                    match h.lab_return(now) {
-                        crate::online::hub::LabReturn::PreMatch { modes, resume } => {
-                            Some(Box::new(crate::menus::queue_pre_match(&h, &self.shell.settings, modes, Some(resume))))
-                        }
-                        crate::online::hub::LabReturn::Note(n) => {
-                            self.shell.session.main_menu.note = mvs_ui::menu::online_text::kick_text(&n);
-                            None
-                        }
-                        crate::online::hub::LabReturn::None => None,
+            // (a local online match's end: its result and match.leave, OnlineHub::local_over; the return path of a
+            // match left with no results, `left_with_no_results`)
+            let back = match (&self.state, &out) {
+                (State::Match(m), StateOut::End(MatchEnd::Home | MatchEnd::Quit)) => {
+                    let note = m.load_given_up().then_some(mvs_ui::menu::custom_text::MATCH_NOT_LOADED);
+                    left_with_no_results(&mut self.shell, None, note)
+                }
+                (State::Match(_), StateOut::End(end)) => {
+                    if let Some(h) = &self.shell.online {
+                        let podium = match end {
+                            MatchEnd::Results(s) => Some(&s.eog.players[..]),
+                            _ => None,
+                        };
+                        h.borrow_mut().local_over(podium);
                     }
+                    None
                 }
                 _ => None,
             };
@@ -884,6 +874,39 @@ impl App {
             }
         }
     }
+}
+
+/// A match left for the menus with no results (Leave Match, the Lab's quit, a load given up): its online ticks
+/// finished (`net`: a match whose load was given up; a played match's end finishes its own), then the session's
+/// steps (`OnlineHub::left_with_no_results`). Gives the queue's pre-match screen when a Lab's queue goes on (no note
+/// then); else the main menu's note is `note`, or the queue's own.
+pub(crate) fn left_with_no_results(
+    shell: &mut Shell,
+    net: Option<Box<crate::online::Online>>,
+    note: Option<&str>,
+) -> Option<Box<mvs_ui::menu::screens::pre_match::setup::PreMatchStart>> {
+    if let Some(o) = net {
+        o.finish();
+    }
+    let mut back = None;
+    let mut kick = None;
+    if let Some(h) = &shell.online {
+        let mut h = h.borrow_mut();
+        let now = h.clock();
+        match h.left_with_no_results(now) {
+            crate::online::hub::LabReturn::PreMatch { modes, resume } => {
+                back = Some(Box::new(crate::menus::queue_pre_match(&h, &shell.settings, modes, Some(resume))));
+            }
+            crate::online::hub::LabReturn::Note(n) => kick = Some(mvs_ui::menu::online_text::kick_text(&n)),
+            crate::online::hub::LabReturn::None => {}
+        }
+    }
+    if back.is_none()
+        && let Some(text) = note.map(str::to_owned).or(kick)
+    {
+        shell.session.main_menu.note = text;
+    }
+    back
 }
 
 /// The screen a match's end goes to.

@@ -200,7 +200,7 @@ fn one(sh: &mut Shell, setup: MatchSetup, map: Option<String>, ticks: u32) -> Re
     start.prepared = match &mut pending {
         Some(p) => loop {
             if let Some(r) = p.take() {
-                break r;
+                break r.map_err(|e| Error::Match(e.to_string()))?;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         },

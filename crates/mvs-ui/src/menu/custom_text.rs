@@ -608,6 +608,9 @@ pub const OPEN_FOLDER: &str = "OPEN FOLDER";
 /// A started online match whose set-up this game could not read: back at the main menu.
 pub const MATCH_NOT_STARTED: &str = "The match could not start on your PC.";
 
+/// A match or a Lab whose load failed on the loader (a panic, reported): back at the menus.
+pub const MATCH_NOT_LOADED: &str = "The match could not load.";
+
 // A join link (mvsclassic://join/<code>) that came while online play is held (the gate): it waits, then joins.
 pub const LINK_HELD: &str = "The join link waits until online play is on.";
 

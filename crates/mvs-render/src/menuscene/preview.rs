@@ -1001,6 +1001,11 @@ impl PreviewSet {
         // (the loader's view, in since the last tick: shown at this one)
         if let Some(made) = self.slots[slot].loading.as_mut().and_then(|l| l.ticket.try_take()) {
             let l = self.slots[slot].loading.take().expect("polled above");
+            // (a view that panicked goes as a failed one: the slot shows none)
+            let made = made.unwrap_or_else(|p| {
+                eprintln!("mvs: pre-match preview: {}'s view given up: {p}", l.key);
+                None
+            });
             if let Some(made) = made {
                 self.loaded(slot, l.key.clone(), made, Some(events));
             }

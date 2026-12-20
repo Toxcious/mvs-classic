@@ -61,7 +61,7 @@ pub fn run(sh: &mut Shell) -> Result<()> {
                 start.prepared = match &mut pending {
                     Some(p) => loop {
                         if let Some(r) = p.take() {
-                            break r;
+                            break r.map_err(|e| Error::Match(e.to_string()))?;
                         }
                         std::thread::sleep(std::time::Duration::from_millis(2));
                     },
@@ -106,11 +106,11 @@ pub fn run(sh: &mut Shell) -> Result<()> {
                 let started = t0.elapsed().as_secs_f64() * 1e3;
                 let (made, preview) = loop {
                     if let Some(v) = view.try_take() {
-                        break v;
+                        break v.map_err(|e| Error::Match(e.to_string()))?;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(2));
                 };
-                let (_, data) = data.wait();
+                let (_, data) = data.wait().map_err(|e| Error::Match(e.to_string()))?;
                 let ready = t0.elapsed().as_secs_f64() * 1e3;
                 let i0 = Instant::now();
                 let (v, recorded) = made.map_err(Error::Match)?;

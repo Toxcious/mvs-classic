@@ -381,6 +381,8 @@ impl BackdropHost {
             }
         };
         let Some((map, since, loaded)) = done else { return };
+        // (a load that panicked goes as a failed one: its stage is not drawn, and not asked for again here)
+        let loaded = loaded.map_err(|p| p.to_string()).and_then(|l| l);
         let (ended, first) = self.switch.ended(&map, loaded.is_ok());
         match loaded {
             Err(e) => {

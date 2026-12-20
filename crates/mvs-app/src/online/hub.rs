@@ -1964,6 +1964,14 @@ impl OnlineHub {
         self.queue.as_mut().filter(|q| !q.live)
     }
 
+    /// A match left with no results (its end with none, or its load given up), on the session: a local online
+    /// match's match.leave (`local_over`), its set's end session closed, then the queue it ran beside (`lab_return`).
+    pub fn left_with_no_results(&mut self, now: f64) -> LabReturn {
+        self.local_over(None);
+        self.close_queue_end();
+        self.lab_return(now)
+    }
+
     /// A match left with no results (main.ts's return path): the Lab left for the PreMatch level while queued (its
     /// find chain or Back To Matchmaking) reopens the queue's screen on the search's start and lock (app/queue.ts
     /// runQueue's resume: its modes and the count-up's start, s before `now`); a queue left another way (the search
@@ -2725,6 +2733,20 @@ mod tests {
         // (a second end sends nothing)
         h.local_over(None);
         assert_eq!(h.fake.as_ref().expect("the fake core").sent.len(), 2);
+    }
+
+    #[test]
+    fn a_match_left_with_no_results_leaves_its_match_and_its_set() {
+        let mut h = fake_queue();
+        for k in 1..=40 {
+            h.poll(f64::from(k) * 250.0);
+        }
+        assert!(h.queue_end.is_some() && h.started.is_some());
+        h.local = Some(LocalMatch { queue: true, map: String::new() });
+        assert_eq!(h.left_with_no_results(10_000.0), LabReturn::None);
+        assert_eq!(h.fake.as_ref().expect("the fake core").sent, ["match.leave"]);
+        assert!(h.local.is_none() && h.queue.is_none());
+        assert!(h.queue_end.as_ref().is_some_and(NetQueueEnd::closed));
     }
 
     #[test]

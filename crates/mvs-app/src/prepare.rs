@@ -13,6 +13,7 @@ use std::time::Instant;
 use mvs_audio::tape::post::{Call, Line};
 use mvs_audio::{MusicFlow, PreparedMusic, PreparedScope, ScopeSource};
 use mvs_data::GameData;
+use mvs_load::Panicked;
 use mvs_render::fx::Fx;
 use mvs_render::fx::surfaces::level_surfaces;
 use mvs_render::scenery::level_emitters;
@@ -343,34 +344,56 @@ impl Pending {
         Pending { key, ticket: mvs_load::spawn(move || job.run()), started: Instant::now() }
     }
 
-    /// The job has ended.
+    /// The job has ended (its parts, its failure or its panic).
     pub fn is_ready(&mut self) -> bool {
         self.ticket.is_ready()
     }
 
-    /// Its parts once it has ended (None: not yet). A job that failed gives Some(None) and says why: the start
-    /// then loads on the frame thread, which meets the failure itself.
-    pub fn take(&mut self) -> Option<Option<Box<Prepared>>> {
+    /// Its parts once it has ended (None: not yet). A job that failed gives Some(Ok(None)) and says why: the start
+    /// then loads on the frame thread, which meets the failure itself. A job that panicked gives Some(Err): the start
+    /// is given up, never loaded again on the frame thread, where it would meet the same panic.
+    pub fn take(&mut self) -> Option<Result<Option<Box<Prepared>>, Panicked>> {
         let r = self.ticket.try_take()?;
-        Some(ended(r, self.started))
+        Some(ended(r, self.started, &self.key.stage))
     }
 
-    /// Waits for its parts (a scripted run, whose frames must not depend on the load's time).
-    pub fn wait(self) -> Option<Box<Prepared>> {
-        ended(self.ticket.wait(), self.started)
+    /// Waits for its parts (a scripted run, whose frames must not depend on the load's time); as [`Pending::take`].
+    pub fn wait(self) -> Result<Option<Box<Prepared>>, Panicked> {
+        ended(self.ticket.wait(), self.started, &self.key.stage)
     }
 }
 
-/// A job's result, its whole time noted.
-fn ended(r: Result<Prepared, String>, started: Instant) -> Option<Box<Prepared>> {
+/// A job's result, its whole time noted; a failure and a panic each say why (the match on `stage`).
+fn ended(
+    r: Result<Result<Prepared, String>, Panicked>,
+    started: Instant,
+    stage: &str,
+) -> Result<Option<Box<Prepared>>, Panicked> {
     match r {
-        Ok(mut p) => {
+        Ok(Ok(mut p)) => {
             p.laps.push(("prepared", started.elapsed().as_secs_f64() * 1e3));
-            Some(Box::new(p))
+            Ok(Some(Box::new(p)))
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             eprintln!("mvs: the match's load off the frame thread: {e}");
-            None
+            Ok(None)
         }
+        Err(p) => {
+            eprintln!("mvs: the match's load on {stage} given up: {p}");
+            Err(p)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_load_loads_again_and_a_panicked_one_is_given_up() {
+        let at = Instant::now();
+        assert!(matches!(ended(Ok(Err("no stage".into())), at, "s"), Ok(None)));
+        let p = Panicked("boom".into());
+        assert_eq!(ended(Err(p.clone()), at, "s").err(), Some(p));
     }
 }

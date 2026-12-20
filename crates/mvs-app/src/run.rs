@@ -372,6 +372,8 @@ pub struct MatchLoop {
     lab_reset_pending: Option<Vec<f64>>,
     /// The Lab's next match loading on the loader: ahead of its restart, or asked for and waited on.
     lab_next: Option<LabNext>,
+    /// The Lab was left because its next match's load panicked (the menus say so).
+    load_given_up: bool,
     /// The level goes on into a Lab restart: its ambience stays.
     keep_level: bool,
     /// The pause menu's elements of the frame, drawn over the match's UI with the menus' fonts.
@@ -809,6 +811,11 @@ fn load_world(
 }
 
 impl MatchLoop {
+    /// The match was left because the Lab's next match's load panicked.
+    pub fn load_given_up(&self) -> bool {
+        self.load_given_up
+    }
+
     /// The match loaded on the shell: its World, the stage on the renderer, the views, the camera, the effects, the
     /// match's sound, the humans' devices, the HUD.
     pub fn new(sh: &mut Shell, start: MatchStart, o: &MatchOptions) -> Result<MatchLoop> {
@@ -1325,6 +1332,7 @@ impl MatchLoop {
             lab_reset_pending: None,
             abduct_pending: false,
             lab_next: None,
+            load_given_up: false,
             keep_level: false,
             menu_list: ElementList::default(),
             chat: None,
