@@ -29,7 +29,7 @@ use mvs_protocol::match_wire::{
 };
 use mvs_sim::ai::bt::BtBot;
 use mvs_sim::events::EndPhase;
-use mvs_sim::input::{NO_INPUT, canon_input, held};
+use mvs_sim::input::{NO_INPUT, Order, canon_input, held};
 use mvs_sim::math::dbl::{round, to_uint32};
 use mvs_sim::snapshot::SnapshotRing;
 use mvs_sim::{Event, InputState, World};
@@ -44,6 +44,9 @@ pub const MAX_PREDICTION: u32 = 16;
 /// input held for HOLD_TICKS ticks, an empty input after (a player who is away stops instead of walking off the stage).
 /// Deviation: the port's own rule.
 pub const HOLD_TICKS: u32 = 8;
+/// The most frames a device input that sent no tick is carried into the next one sent (`carry_frame`): a tap made in
+/// a short wait is pressed when it ends, one from a longer wait (a hitch, a cut) is dropped. The port's own.
+pub const CARRY_FRAMES: u32 = 8;
 /// Ticks behind the referee's clock from which the peer jumps to it in one frame. Up to it a faster pace (17 ticks in
 /// 16 frames) closes the gap, and a peer more than a tick ahead runs 15 in 16.
 pub const CATCHUP: u32 = 4;
@@ -314,6 +317,9 @@ pub struct Session {
     stream_from: u32,
     /// The input sent for tick `sent` (None: none yet). A gap after it takes it held, ruled already or not.
     last_sent: Option<InputState>,
+    /// The device input of the frames since the last one that sent a tick (a stall, a pace skip, the frame the
+    /// delay came down), carried into the next one sent (`carry_frame`).
+    unsent: Option<Unsent>,
     /// The frame of the last miss, raise or lowering: LOWER_AFTER frames on, the delay goes down.
     quiet: u32,
     /// Misses of ticks before this one are not counted (NEVER: until the next tick is sent).
@@ -454,6 +460,7 @@ impl Session {
             seq: 0,
             stream_from: INPUT_DELAY,
             last_sent: None,
+            unsent: None,
             quiet: 0,
             miss_from: 0,
             pace: 0.0,
@@ -757,6 +764,9 @@ impl Session {
         if self.watch {
             return self.advance_watch(w, bots, now);
         }
+        let (device, keep) = carry_frame(self.unsent.take(), &device, &self.last_sent.unwrap_or(NO_INPUT));
+        // (a frame that sends no tick keeps its device input for the next one that does)
+        let mut device_sent = false;
         let me = self.local;
         let mut out = Shown::default();
         // the referee has ruled every human slot up to here
@@ -851,10 +861,14 @@ impl Session {
                 self.mine.insert(tick, input);
                 self.last_sent = Some(input);
                 self.sent = tick;
+                device_sent = true;
                 if self.miss_from == NEVER {
                     self.miss_from = tick;
                 }
             }
+        }
+        if !device_sent {
+            self.unsent = Some(keep);
         }
         let target = tick_of(target);
         let confirmable = all.min(target);
@@ -1377,4 +1391,69 @@ impl Session {
     pub fn slot_kinds(&self) -> &[SlotKind] {
         &self.cfg.slots
     }
+}
+
+/// The device input of the frames since the last one that sent a tick, carried (`Session::unsent`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Unsent {
+    /// Their inputs folded into one (`carry_unsent`).
+    pub input: InputState,
+    /// How many frames it holds, 1 to CARRY_FRAMES.
+    pub frames: u32,
+}
+
+/// A frame's device input (`device`) with what the frames before it that sent nothing carried in (`unsent`): the input
+/// to send, and what to keep if this frame sends nothing either. What is kept holds this frame and at most
+/// CARRY_FRAMES - 1 before it: past that it starts again from this frame alone, the older presses dropped (a button
+/// still held is in this frame's input anyway). `before`: the input sent last.
+pub fn carry_frame(unsent: Option<Unsent>, device: &InputState, before: &InputState) -> (InputState, Unsent) {
+    match unsent {
+        Some(u) => {
+            let input = carry_unsent(&u.input, device, before);
+            let keep = if u.frames < CARRY_FRAMES {
+                Unsent { input, frames: u.frames + 1 }
+            } else {
+                Unsent { input: *device, frames: 1 }
+            };
+            (input, keep)
+        }
+        None => (*device, Unsent { input: *device, frames: 1 }),
+    }
+}
+
+/// The device input of the frames that sent no tick (`unsent`) folded into the next frame's (`next`), the one that
+/// goes out: `next` with the presses `unsent` saw on top, so a tap made while the session waited is pressed on the
+/// next tick sent instead of lost. A button `unsent` held that `before` (the input sent last) did not is held on
+/// that tick, its release, if any, a tick later. The one-tick parts (the forced press with its direction, a release,
+/// a neutral evade, a taunt) are `next`'s, or `unsent`'s where `next` has none; the key order is `unsent`'s presses,
+/// then `next`'s. The sticks and every other part are `next`'s.
+pub fn carry_unsent(unsent: &InputState, next: &InputState, before: &InputState) -> InputState {
+    let pressed = |u: bool, b: bool, n: bool| n || (u && !b);
+    let mut i = *next;
+    i.attack = pressed(unsent.attack, before.attack, next.attack);
+    i.special = pressed(unsent.special, before.special, next.special);
+    i.jump = pressed(unsent.jump, before.jump, next.jump);
+    i.dodge = pressed(unsent.dodge, before.dodge, next.dodge);
+    i.item = pressed(unsent.item, before.item, next.item);
+    i.taunt_held = pressed(unsent.taunt_held, before.taunt_held, next.taunt_held);
+    if next.force_dir.is_none() && next.force_press.is_none() {
+        (i.force_dir, i.force_press, i.force) = (unsent.force_dir, unsent.force_press, unsent.force);
+    }
+    i.force_release = next.force_release.or(unsent.force_release);
+    i.neutral_evade = next.neutral_evade || unsent.neutral_evade;
+    i.taunt = next.taunt.or(unsent.taunt);
+    i.order = match (unsent.order, next.order) {
+        (Some(u), Some(n)) => {
+            let mut o = Order::default();
+            for b in u.iter().chain(n.iter()) {
+                if !o.iter().any(|x| x == b) && (o.len as usize) < o.btns.len() {
+                    o.btns[o.len as usize] = Some(b);
+                    o.len += 1;
+                }
+            }
+            Some(o)
+        }
+        (u, n) => n.or(u),
+    };
+    i
 }
