@@ -51,17 +51,43 @@ fn art(a: Award) -> Art {
     }
 }
 
-// Layer positions are percentages of the original 42 (team) or 50 (duel) square.
-pub(super) fn draw(cx: &mut Cx<'_>, parent: WidgetId, award: Award, duel: bool) {
-    let (x, y, size, left, width) = if duel { (11., 27., 50., 65., 188.) } else { (72., 6., 42., 115., 210.) };
-    icon(cx, parent, award, x, y, size);
+// Centre both lines under the player. The icon follows the wider line and
+// can shrink to 32 pixels before either line needs to scale down.
+pub(super) fn draw(cx: &mut Cx<'_>, parent: WidgetId, award: Award, [x, y, w, h]: Rect) {
     let (title, value) = words::highlight(award);
-    let mid = y + size / 2.;
-    label(cx, parent, [left, mid - 26., width, 29.], title, 25., WHITE);
-    label(cx, parent, [left, mid + 2., width, 23.], &value, 19., col(0x78dfed));
+    if w < 260. {
+        icon(cx, parent, award, x + (w - 32.) / 2., y + 4., 32.);
+        label(cx, parent, [x + 4., y + 35., w - 8., 29.], title, 23., WHITE);
+        label(cx, parent, [x + 4., y + 63., w - 8., 23.], &value, 20., col(0x84e6f4));
+        return;
+    }
+
+    let (side, gap, title_px, value_px) = if w >= 420. && h >= 100. {
+        (68., 18., 34., 25.)
+    } else if h <= 54. {
+        (42., 10., 25., 19.)
+    } else if w < 280. {
+        (48., 8., 25., 19.)
+    } else {
+        (50., 12., 28., 21.)
+    };
+    let mid = y + h / 2.;
+    let room = w - 2. * (8. + 32. + gap);
+    let lines = panel(cx, "CanvasPanel", "HighlightText");
+    let title_h = title_px + 4.;
+    let value_h = value_px + 4.;
+    let line = label(cx, lines, [0., 0., room, title_h], title, title_px, WHITE);
+    let count = label(cx, lines, [0., title_h, room, value_h], &value, value_px, col(0x84e6f4));
+    let width = cx.view.desired_size(cx.fonts, line)[0].max(cx.view.desired_size(cx.fonts, count)[0]).min(room);
+    let space = (w - width) / 2. - gap;
+    let side = (space - 8.).min(side);
+    let height = title_h + value_h;
+    place(cx, parent, lines, [x + (w - room) / 2., mid - height / 2., room, height]);
+    icon(cx, parent, award, x + space - side, mid - side / 2., side);
 }
 
-pub(super) fn icon(cx: &mut Cx<'_>, parent: WidgetId, award: Award, x: f64, y: f64, size: f64) {
+// Layer positions are percentages of the icon square.
+fn icon(cx: &mut Cx<'_>, parent: WidgetId, award: Award, x: f64, y: f64, size: f64) {
     let mut layer = |key: &str, l: f64, t: f64, w: f64| {
         let Some(tex) = cx.view.bundle.result_art.get(key).cloned() else { return };
         let side = size * w / 100.;

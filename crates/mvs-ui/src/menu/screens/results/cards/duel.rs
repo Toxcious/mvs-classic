@@ -87,26 +87,15 @@ pub(super) fn plate(
     entrance.banner(cx, c, j);
     let me = !d.spectator && i == d.me;
     image(cx, c, [-3., ART, WIDTH + 6., 71.], None, team(cx, d, i));
-    if me {
-        image(cx, c, [-3., HEIGHT - 2., WIDTH + 6., 5.], None, GOLD);
-    }
     let player = d.player(i);
     let fighter = character_of(cx.view, &player.info.character);
-    if let Some(t) = profile(cx.view, d, i).or_else(|| fighter.as_ref().map(|r| r.portrait.clone())) {
-        image(cx, c, [0., ART, 68., 68.], Some(&t), WHITE);
-    }
     let character = fighter.as_ref().map_or(&player.info.character, |f| &f.display_name);
     let name = player.info.local_name.as_deref().unwrap_or(&player.username);
     let toast = card_toast(d, i);
-    let mut end = if toast { 500. } else { 560. };
-    if j == 0
-        && let Some(t) = cx.view.bundle.result_art.get("ui_icons_trophy_victory").cloned()
-    {
-        end -= 48.;
-        image(cx, c, [end, ART + 14., 40., 40.], Some(&t), col(0x10254f));
-    }
+
+    profile_icon(cx, c, d, i, ART, 68.);
     let display = if name.is_empty() || player.info.bot { character } else { name };
-    label(cx, c, [78., ART, end - 86., 68.], display, 37., if me { GOLD } else { WHITE });
+    label(cx, c, [76., ART, WIDTH - 152., 68.], display, 37., if me { GOLD } else { WHITE });
     if !toast {
         return None;
     }
@@ -179,35 +168,32 @@ pub(super) fn comparison(
         words::EXTRA_STATS[1].into(),
     ];
     let head = panel(cx, "CanvasPanel", "DuelSummary");
-    place(cx, page, head, [688., 171., 544., 73.]);
+    place(cx, page, head, [660., 147., 600., 64.]);
     entrance.reveal(cx, head, 0.49);
-    for (j, color) in colors.into_iter().enumerate() {
-        image(cx, head, [j as f64 * 275., 68., 269., 5.], None, color);
-    }
-    label(cx, head, [0., 0., 544., 64.], words::DUEL_STATS, 35., WHITE);
+    label(cx, head, [0., 0., 600., 64.], words::DUEL_STATS, 34., WHITE);
     let summary = panel(cx, "CanvasPanel", "DuelTotals");
-    place(cx, page, summary, [688., 244., 544., 645.]);
+    place(cx, page, summary, [660., 228., 600., 660.]);
     for (k, title) in titles.iter().enumerate() {
         let row = panel(cx, "CanvasPanel", "ComparisonRow");
-        place(cx, summary, row, [0., k as f64 * 101., 544., 100.]);
+        place(cx, summary, row, [0., k as f64 * 105., 600., 100.]);
         entrance.reveal(cx, row, 0.59 + 0.078 * k as f64);
-        image(cx, row, [0., 0., 544., 100.], None, col(if k % 2 == 0 { 0x0e1831 } else { 0x192644 }));
-        label(cx, row, [146., 0., 252., 100.], title, 27., WHITE);
+        surface(cx, row, [0., 0., 600., 100.], 0x213a61, 0x122341);
+        label(cx, row, [174., 0., 252., 100.], title, 27., WHITE);
         let values = data.map(|v| v[k]);
         let best = better(values, k == 1);
         for (j, v) in values.iter().enumerate() {
-            let x = 9. + j as f64 * 402.;
+            let x = 14. + j as f64 * 448.;
             label(cx, row, [x, 0., 124., 100.], &v.to_string(), 51., if best == Some(j) { GOLD } else { WHITE });
         }
     }
     for (j, i) in ids.into_iter().enumerate() {
         let Some(award) = awards[i] else { continue };
         let a = panel(cx, "CanvasPanel", "DuelHighlight");
-        place(cx, summary, a, [j as f64 * 279., 527., 265., 103.]);
+        place(cx, summary, a, [j as f64 * 306., 548., 294., 112.]);
         entrance.reveal(cx, a, 1.08);
-        image(cx, a, [0., 0., 265., 103.], None, col(0x111d39));
-        image(cx, a, [0., 0., 265., 4.], None, colors[j]);
-        highlights::draw(cx, a, award, true);
+        award_surface(cx, a, [0., 0., 294., 112.]);
+        image(cx, a, [0., 0., 294., 4.], None, colors[j]);
+        highlights::draw(cx, a, award, [0., 0., 294., 112.]);
     }
     headline
 }

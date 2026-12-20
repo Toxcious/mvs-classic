@@ -26,15 +26,15 @@ const SCORE_GAP: f64 = 38.;
 // The italic face's visible letters sit slightly right of the centred advance.
 const SCORE_CENTER: f64 = 960. + 7.;
 const HEADLINE_WIDTH: f64 = 560.;
-const PLATE: f64 = 702.;
-const HEIGHT: f64 = PLATE - TOP + 215.;
+const PLATE: f64 = 678.;
+const HEIGHT: f64 = PLATE - TOP + 247.;
 const ROW_ART: f64 = 236.;
 const ROW_HEIGHT: f64 = ROW_ART + 152.;
 type Rect = [f64; 4];
 
 // Keep the lower inside corners apart as the banners grow taller.
 fn lean(center: f64) -> [f64; 2] {
-    [if center == 960. { 0. } else { (960. - center).signum() * 1.65 }, 0.]
+    [if center == 960. { 0. } else { (960. - center).signum() * 0.97 }, 0.]
 }
 
 fn team(cx: &Cx<'_>, d: &EndOfGame, i: usize) -> Rgba {
@@ -162,14 +162,64 @@ fn profile(view: &MenuView, d: &EndOfGame, i: usize) -> Option<String> {
     native?.icon.as_deref().and_then(hydra::picture_name)
 }
 
+fn profile_icon(cx: &mut Cx<'_>, parent: WidgetId, d: &EndOfGame, i: usize, y: f64, size: f64) {
+    if let Some(t) = profile(cx.view, d, i).or_else(|| character_of(cx.view, &d.info(i).character).map(|r| r.portrait))
+    {
+        image(cx, parent, [0., y, size, size], Some(&t), WHITE);
+    }
+}
+
+fn ramp(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect, tint: Rgba) {
+    image(cx, parent, rect, Some(crate::menu::weather::RAMP), tint);
+}
+
+fn surface(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect, top: u32, bottom: u32) {
+    image(cx, parent, rect, None, col(top));
+    ramp(cx, parent, rect, col(bottom));
+}
+
+fn shadow(cx: &mut Cx<'_>, parent: WidgetId, [x, y, w, h]: Rect, strength: f64) {
+    // A soft edge outside the card, strongest just below it.
+    for i in 1..=8 {
+        let pad = (2. + strength) * f64::from(i);
+        image(
+            cx,
+            parent,
+            [x - pad, y + 10. * strength - pad, w + 2. * pad, h + 2. * pad],
+            None,
+            alpha(col(0x020416), strength * 0.025 * f64::from(9 - i)),
+        );
+    }
+}
+
+// Both pages use the same lighting. The sheet covers the live podium below the headline.
+fn stage(cx: &mut Cx<'_>, parent: WidgetId, top: f64) {
+    let bg = panel(cx, "CanvasPanel", "ResultsStage");
+    wd(cx, bg).clip = true;
+    place(cx, parent, bg, [0., top, 1920., 963. - top]);
+    let full = [0., -top, 1920., 1080.];
+    // The podium texture is composited in the scene. The sheet draws directly to the screen.
+    let (blue, purple) = if top == 0. { (0x18487b, 0x413354) } else { (0x0b356e, 0x302049) };
+    image(cx, bg, full, None, col(blue));
+    let wash = picture(cx, "StageLight", Some(crate::menu::weather::RAMP), [1080., 1920.], col(purple));
+    wd(cx, wash).transform.angle = -90.;
+    place(cx, bg, wash, [420., -420. - top, 1080., 1920.]);
+    ramp(cx, bg, full, col(0x060e20));
+    for i in 0..=4 {
+        let stripe = picture(cx, "StageStripe", None, [225., 1080.], alpha(col(0x529bff), 0.032));
+        wd(cx, stripe).transform.shear = [-17., 0.];
+        place(cx, bg, stripe, [i as f64 * 480. - 170., -top, 225., 1080.]);
+    }
+}
+
+fn award_surface(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect) {
+    surface(cx, parent, rect, 0x192e50, 0x0e1e3a);
+    image(cx, parent, [rect[0], rect[1], rect[2], 2.], None, alpha(WHITE, 0.09));
+}
+
 pub(super) fn backdrop(cx: &mut Cx<'_>, d: &EndOfGame, order: &[usize], entrance: &mut Entrance) -> WidgetId {
     let (size, bg) = canvas(cx, 1920., 1080.);
-    let full = [0., 0., 1920., 1080.];
-    image(cx, bg, full, None, col(0x151f3b));
-    if let Some((_, t)) = result_map(d, cx.view).filter(|(_, t)| !t.is_empty()) {
-        image(cx, bg, full, Some(&t), alpha(WHITE, 0.22));
-    }
-    image(cx, bg, full, Some(crate::menu::weather::RAMP), col(0x090f22));
+    stage(cx, bg, 0.);
     for (j, &i) in order.iter().enumerate() {
         let [center, dy] = d.card_position(order, j);
         let (x, width, height) = if d.duel() {
@@ -187,7 +237,8 @@ pub(super) fn backdrop(cx: &mut Cx<'_>, d: &EndOfGame, order: &[usize], entrance
             lean(center)
         };
         place(cx, bg, row, [x, TOP + dy, width, height]);
-        image(cx, row, [-3., -3., width + 6., height + 6.], None, edge);
+        shadow(cx, row, [0., 0., width, height], 1.);
+        image(cx, row, [-3., -3., width + 6., height + 6.], None, if d.duel() { edge } else { col(0x050f24) });
         image(cx, row, [0., 0., width, height], None, col(0x11182e));
         let clip = panel(cx, "CanvasPanel", "BannerWindow");
         wd(cx, clip).clip = true;
@@ -215,7 +266,8 @@ pub(super) fn backdrop(cx: &mut Cx<'_>, d: &EndOfGame, order: &[usize], entrance
         } else if let Some(r) = character_of(cx.view, &d.info(i).character) {
             image(cx, clip, [-120., -50., 640., 640.], Some(&r.portrait), alpha(WHITE, 0.33));
         }
-        image(cx, clip, fill, Some(crate::menu::weather::RAMP), alpha(col(0x101833), 0.83));
+        ramp(cx, clip, fill, alpha(col(0x071537), 0.78));
+        image(cx, clip, [0., 0., width, 3.], None, if d.duel() { alpha(WHITE, 0.25) } else { edge });
     }
     MenuView::add_target_widget(cx, size);
     size
@@ -284,6 +336,7 @@ pub(super) fn show(
     cx.view.tree_mut().add(scale, size);
     let order = podium_order(d);
     let order = order.as_slice();
+    image(cx, canvas_root, [0., 963., 1920., 117.], None, col(0x020616));
     let summary = panel(cx, "CanvasPanel", "MatchSummary");
     place(cx, canvas_root, summary, [0., 0., 1920., 1080.]);
     let mut buttons = Vec::new();
@@ -350,40 +403,21 @@ pub(super) fn show(
             entrance.rise(cx, c, [center, dy], compact);
         }
         place(cx, summary, c, [center - WIDTH / 2., TOP + dy, WIDTH, height]);
-        image(cx, c, [-3., y, 406., height - y + 3.], None, edge);
-        image(cx, c, [0., y + 57., WIDTH, height - y - 57.], None, col(0x11182e));
+        let bar = if compact { 57. } else { 62. };
+        let metrics = if compact { 95. } else { 108. };
+        image(cx, c, [0., y, WIDTH, bar], None, edge);
+        surface(cx, c, [0., y + bar, WIDTH, metrics], 0x162b4c, 0x0b1730);
         let me = !d.spectator && i == d.me;
-        if me {
-            image(cx, c, [0., y + 57., WIDTH, 4.], None, GOLD);
-        }
-        let icon = profile(cx.view, d, i).or_else(|| character_of(cx.view, &player.info.character).map(|r| r.portrait));
-        if let Some(t) = icon {
-            image(cx, c, [0., y, 57., 57.], Some(&t), WHITE);
-        }
         let fallback = character_of(cx.view, &player.info.character);
         let mut name = player.info.local_name.as_deref().unwrap_or(&player.username);
         if name.is_empty() {
             name = fallback.as_ref().map_or(&player.info.character, |c| &c.display_name);
         }
-        let trophy =
-            cx.view.bundle.result_art.get("ui_icons_trophy_victory").filter(|_| player.entry.is_winner).cloned();
-        let room = if ffa || d.many_teams() {
-            260.
-        } else if trophy.is_some() {
-            222.
-        } else {
-            266.
-        };
-        label(cx, c, [63., y, room, 57.], name, 34., if me { GOLD } else { WHITE });
-        if !ffa
-            && !d.many_teams()
-            && let Some(t) = trophy
-        {
-            image(cx, c, [288., y + 11., 35., 35.], Some(&t), col(0x10254f));
-        }
+        profile_icon(cx, c, d, i, y, bar);
+        label(cx, c, [66., y, WIDTH - 132., bar], name, 34., if me { GOLD } else { WHITE });
         if card_toast(d, i) {
             let box_id = panel(cx, "ScaleBox", "ResultToastFit");
-            place(cx, c, box_id, [330., y - 6., 68., 68.]);
+            place(cx, c, box_id, [340., y + (bar - 56.) / 2., 56., 56.]);
             let toast = MenuView::create(cx, TOAST_BUTTON);
             cx.view.tree_mut().add(box_id, toast);
             buttons.push((i, toast));
@@ -404,7 +438,7 @@ pub(super) fn show(
         let hot = [
             rows[0].highlight.is_some(),
             second(&p) > 0 && d.players.iter().all(|q| second(q) <= second(&p)),
-            false,
+            d.players.iter().all(|q| q.falls >= p.falls) && d.players.iter().any(|q| q.falls > p.falls),
             rows[1].highlight.is_some(),
         ];
         let basic = panel(cx, "CanvasPanel", "CoreStats");
@@ -414,19 +448,29 @@ pub(super) fn show(
             placement_badge(cx, basic, rank);
         }
         for k in 0..4 {
-            let x = k as f64 * 98. + 4.;
-            label(cx, basic, [x, y + 69., 98., 49.], &values[k], 43., if hot[k] { GOLD } else { WHITE });
-            label(cx, basic, [x, y + 115., 98., 32.], &titles[k], 23., WHITE);
+            let x = k as f64 * WIDTH / 4.;
+            let top = y + bar;
+            if k > 0 {
+                image(cx, basic, [x, top + 17., 1.5, metrics - 34.], None, alpha(col(0xa5cbff), 0.14));
+            }
+            label(
+                cx,
+                basic,
+                [x + 2., top + metrics * 0.36 - 24., 96., 48.],
+                &values[k],
+                if compact { 37. } else { 41. },
+                if hot[k] { GOLD } else { WHITE },
+            );
+            label(cx, basic, [x + 2., top + metrics * 0.76 - 16., 96., 32.], &titles[k], 22., col(0xd7eaff));
         }
-        if compact {
-            continue;
-        }
-        if let Some(award) = awards[i] {
-            image(cx, c, [25., y + 156., 350., 2.], None, alpha(WHITE, 0.18));
+        if !compact && let Some(award) = awards[i] {
             let slot = panel(cx, "CanvasPanel", "CardHighlight");
-            place(cx, c, slot, [0., y + 158., WIDTH, 54.]);
-            highlights::draw(cx, slot, award, false);
+            place(cx, c, slot, [0., y + bar + metrics, WIDTH, 77.]);
+            let rect = [0., 0., WIDTH, 77.];
+            award_surface(cx, slot, rect);
+            highlights::draw(cx, slot, award, rect);
         }
+        image(cx, c, [0., height - 2., WIDTH, 2.], None, edge);
     }
     // Personal duel text is already on the 1920-wide canvas. The build's
     // header uses viewport units, including for a local winner's name.

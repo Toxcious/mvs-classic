@@ -214,13 +214,28 @@ fn the_two_pairs_keep_their_toasts_on_both_stat_pages() {
     r.st.card_input(&mut r.s, &[tab]);
     r.frames(2, &[]);
     assert_eq!(r.s.view.tree().widget(page).vis, mvs_ui::slate::Vis::HitTestInvisible);
+    assert!(r.st.portraits_covered(&r.s));
+    assert_eq!(r.s.view.tree().widget(page).opacity, 1.);
+    assert!(r.s.view.tree().find_opt(page, "StatsInset").is_some());
     let row = r.s.view.tree().find_in(page, "Inspection");
+    let mouse = MenuInput::MouseMove { x: 665., y: 548. };
+    r.st.card_input(&mut r.s, &[mouse]);
+    assert_eq!(r.s.view.tree().widget(row).vis, mvs_ui::slate::Vis::Hidden);
     let down = MenuInput::Key { key: "Down", down: true, repeat: false, player: 0, keyboard: 0 };
+    let tree = r.s.view.tree();
+    let labels: Vec<_> = tree.post_order(page).into_iter().map(|id| (id, tree.widget(id).text.clone())).collect();
     r.st.card_input(&mut r.s, &[down]);
-    let first = r.s.view.tree().widget(row).offsets.t;
+    let tree = r.s.view.tree();
+    // Navigation moves the focus without adding a readout to the footer.
+    for (id, before) in labels {
+        assert_eq!(tree.widget(id).text, before);
+    }
+    let first = tree.widget(row).offsets.t;
     assert!(first > 0.);
     r.st.card_input(&mut r.s, &[down]);
     assert!(r.s.view.tree().widget(row).offsets.t > first);
+    r.st.card_input(&mut r.s, &[mouse]);
+    assert_eq!(r.s.view.tree().widget(row).vis, mvs_ui::slate::Vis::Hidden);
     for i in [1, 3, 0, 2] {
         assert_eq!(results::press_toast(&mut r.s, &mut r.e.run(), &r.st, i), i % 2 == 0);
     }
@@ -363,6 +378,14 @@ fn duel_banners_stop_and_toast_focus_survives_the_comparison() {
     let details = r.s.view.tree().find_in(r.st.widget, "MatchDetails");
     let summary = r.s.view.tree().find_in(r.st.widget, "MatchSummary");
     assert_eq!(r.s.view.tree().widget(details).vis, mvs_ui::slate::Vis::Hidden);
+    // The full-size side panels identify both columns without a second header.
+    let tree = r.s.view.tree();
+    assert!(tree.find_opt(details, "StatsInset").is_none());
+    let widgets = tree.post_order(details);
+    for name in &d.names {
+        assert_eq!(widgets.iter().filter(|&&id| tree.widget(id).text == *name).count(), 1);
+    }
+    assert!(widgets.iter().all(|&id| tree.widget(id).text != mvs_ui::menu::custom_text::DUEL_STATS));
     let card = r.s.view.tree().find_in(r.st.widget, "DuelCard");
     let row = r.s.view.tree().find_in(r.st.widget, "ComparisonRow");
     assert!(r.st.animate_cards(&mut r.s, 0.2));

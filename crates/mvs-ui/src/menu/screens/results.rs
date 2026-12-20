@@ -126,7 +126,6 @@ pub struct ResultsScreen {
     pages: Vec<[WidgetId; 2]>,
     details: bool,
     view_down: bool,
-    page_time: f64,
     /// (the port's own) Winner Stays On's next pair, shown with the stat sheets (`results_next`).
     next: NextLine,
 }
@@ -238,29 +237,15 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
 impl ResultsScreen {
     /// Only repaint the stage and banner target while its art is moving.
     pub fn animate_cards(&mut self, screen: &mut MenuScreen, dt: f64) -> bool {
-        let moving = self.entrance.advance(screen, dt);
-        if self.page_time < 0.2 {
-            self.page_time = (self.page_time + dt).min(0.2);
-            self.page_motion(screen);
-        }
-        moving
+        self.entrance.advance(screen, dt)
     }
 
-    /// The comparison covers the actors once the fade finishes.
+    /// The comparison covers the podium from its first frame.
     pub fn portraits_covered(&self, _screen: &MenuScreen) -> bool {
-        self.details && self.page_time >= 0.2
+        self.details
     }
 
-    fn page_motion(&self, screen: &mut MenuScreen) {
-        let t = (1. - self.page_time / 0.2).powi(3);
-        for pair in &self.pages {
-            let w = screen.view.tree_mut().widget_mut(pair[usize::from(self.details)]);
-            w.opacity = 1. - 0.65 * t;
-            w.transform.translation[1] = if self.details { 12. * t } else { -12. * t };
-        }
-    }
-
-    /// Keep toast focus when switching the comparison or the team stat lines.
+    /// Keep toast focus when switching pages.
     pub fn card_input(&mut self, screen: &mut MenuScreen, input: &[crate::menu::input::MenuInput]) {
         use crate::menu::input::MenuInput;
         use crate::slate::Vis;
@@ -306,8 +291,6 @@ impl ResultsScreen {
             return;
         }
         self.details = !self.details;
-        self.page_time = 0.;
-        self.page_motion(screen);
         for pair in &self.pages {
             for (i, &w) in pair.iter().enumerate() {
                 screen.view.tree_mut().widget_mut(w).vis = if i != usize::from(self.details) {
@@ -346,7 +329,6 @@ impl ResultsScreen {
             pages: Vec::new(),
             details: false,
             view_down: false,
-            page_time: 0.2,
             next: NextLine::default(),
         }
     }
