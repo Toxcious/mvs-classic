@@ -1030,7 +1030,7 @@ mod tests {
         eprintln!("{seen} Tree Fort entries with treefortActors");
     }
 
-    /// The block over the stage-treehouse match: the right tree's damage meshes shown by stage, the planks' wiggle
+    /// The block over the stage-treehouse match: the trees' damage meshes shown by stage, the planks' wiggle
     /// records and the small platforms' hit animation from the fighters; then (no match kills a tree) a tree set
     /// dying by hand takes the death material and hides its parts, a rollback puts both back, and a dead one draws
     /// nothing.
@@ -1039,7 +1039,11 @@ mod tests {
         use crate::stage::stage_key;
         use crate::stagedraw::StageDraw;
 
-        let Some(mut h) = mvs_sim_trace::harness::at("stage-treehouse", 0) else { return };
+        let Some(mut h) = mvs_sim_trace::harness::at("stage-treehouse", 0)
+            .or_else(|| mvs_sim_trace::harness::at_baseline("stage-treehouse", 0))
+        else {
+            return;
+        };
         let store = mvs_store::Store::open(mvs_store::dev_store_dir()).unwrap();
         let entry = StageDraw::load(&store, &stage_key(&h.w.data.stage_key)).unwrap().scenery.entry;
         let bytes = store.kind("scenery").unwrap().bytes(&entry).unwrap();
@@ -1063,14 +1067,19 @@ mod tests {
             let mut host = SceneryHost { state: &mut run.state, vfx: None, sound: &mut sound, world: None };
             run.blocks[b].begin(&mut host);
         }
+        let deck =
+            |state: &_| crate::decor::check_trim(state, "treehouse", "TreehouseUpperPlatform_2.SkeletalMesh", true);
+        let mut motion = 0.0_f64;
         let (mut wiggled, mut stage2) = (false, false);
         for _ in 0..2440 {
             h.step_recorded();
             step(&mut run, &h.w, &mut sound);
             let super::super::super::SceneryBlock::TreefortActors(t) = &run.blocks[b] else { unreachable!() };
-            wiggled |= t.planks.iter().any(|p| !p.records.is_empty());
-            let tree = &t.trees[1];
-            if tree.stage == 2 {
+            if t.planks.iter().any(|p| !p.records.is_empty()) {
+                wiggled = true;
+                motion = motion.max(deck(&run.state));
+            }
+            for tree in t.trees.iter().filter(|tree| tree.stage == 2) {
                 let Some(id) = tree.sets[2] else { unreachable!() };
                 assert!(run.state.own[id.0 as usize].shown, "the stage 2 mesh shown");
                 assert!(
@@ -1081,25 +1090,35 @@ mod tests {
         }
         assert!(wiggled, "a fighter's capsule began an overlap with a plank box");
 
-        // (no fighter of the match lands on a small platform: one is put on the first by hand) TreeFortPlatformHit,
-        // then the idle animation 0.8 s on
-        let (small, hit, idle) = {
+        // The match misses the bucket ledge. Put a fighter on it and follow its trim through
+        // TreeFortPlatformHit and the return to idle 0.8 s later.
+        let (small, hit, idle, index) = {
             let super::super::super::SceneryBlock::TreefortActors(t) = &run.blocks[b] else { unreachable!() };
-            (t.smalls[0].skeletal.clone(), t.smalls[0].hit.clone(), t.smalls[0].idle.clone())
+            let sm = t
+                .smalls
+                .iter()
+                .find(|sm| sm.skeletal == "TreehouseSmallPlatform_Child_2.TreeFortSmallPlatformSkelMesh")
+                .unwrap();
+            (sm.skeletal.clone(), sm.hit.clone(), sm.idle.clone(), sm.index.flatten().unwrap())
         };
-        let j = h.w.stage.stage_platforms.iter().position(|p| p.stage_index == 1).unwrap();
+        let j = h.w.stage.stage_platforms.iter().position(|p| p.stage_index == index as i32).unwrap();
         let f = h.w.fighters.ids().next().unwrap();
         h.w.fighter_mut(f).platforms.base = Some(PlatformRef::Stage(j as u32));
         let ks = run.state.skeletal.iter().position(|x| x.name == small).unwrap();
         step(&mut run, &h.w, &mut sound);
         assert_eq!(run.state.anims[ks].clip.as_deref(), Some(&*hit));
         assert!(!run.state.anims[ks].looping);
+        let mut ledge = 0.0_f64;
         for _ in 0..48 {
             step(&mut run, &h.w, &mut sound);
+            ledge = ledge.max(crate::decor::check_trim(&run.state, "treehouse", &small, true));
         }
+        assert!(ledge > 0.1, "bucket garland moved {ledge} cm");
+        eprintln!("garland motion: deck {motion} cm, bucket {ledge} cm");
         assert_eq!(run.state.anims[ks].clip.as_deref(), Some(&*idle), "the idle animation after the Delay");
         assert!(run.state.anims[ks].looping);
-        assert!(stage2, "the right tree reached damage stage 2");
+        assert!(stage2, "a tree reached damage stage 2");
+        assert!(motion > 0.1, "upper garland moved {motion} cm");
 
         // DeathVisuals: the tree set dying now
         let set_pillar = |w: &mut World, actor: &str, f: &dyn Fn(&mut mvs_sim::world::stage_actors::StageActor)| {
@@ -1149,5 +1168,6 @@ mod tests {
         let super::super::super::SceneryBlock::TreefortActors(t) = &run.blocks[b] else { unreachable!() };
         assert_eq!(t.trees[0].stage, -1);
         assert!(!run.state.skeletal_shown[k]);
+        deck(&run.state);
     }
 }

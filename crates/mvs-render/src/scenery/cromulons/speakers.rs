@@ -752,12 +752,15 @@ mod tests {
     use crate::stage::stage_key;
     use crate::stagedraw::StageDraw;
 
-    /// The stage-m009 match drives the speakers: speaker 0's stage 1 (mesh 1, the hit
-    /// montage, its notify's effect, the sparks), stage 2 (mesh 2, PS_SpeakerDamage2), then its destruction
-    /// (thrusters hidden, the destroy montage, the mesh hidden once it ends); speaker 1's stage 1.
+    /// The recorded fighters can break either side first. Check each speaker at its own mesh
+    /// changes, including the first damage that takes the top trim with the intact mesh.
     #[test]
     fn speakers_follow_the_world() {
-        let Some(mut h) = mvs_sim_trace::harness::at("stage-m009", 0) else { return };
+        let Some(mut h) = mvs_sim_trace::harness::at("stage-m009", 0)
+            .or_else(|| mvs_sim_trace::harness::at_baseline("stage-m009", 0))
+        else {
+            return;
+        };
         let store = mvs_store::Store::open(mvs_store::dev_store_dir()).unwrap();
         let entry = StageDraw::load(&store, &stage_key(&h.w.data.stage_key)).unwrap().scenery.entry;
         let bytes = store.kind("scenery").unwrap().bytes(&entry).unwrap();
@@ -774,17 +777,8 @@ mod tests {
                 b.begin(&mut host);
             }
         }
-        let speakers = |run: &SceneryRun| {
-            let SceneryBlock::Cromulons(c) = &run.blocks[k] else { unreachable!() };
-            let s = c.speakers.as_ref().expect("speakers");
-            s.sps
-                .iter()
-                .map(|sp| {
-                    (sp.mesh, sp.brk, sp.hit_fx.is_some(), sp.stage_fx.is_some(), sp.sparks.is_some(), sp.thrusters)
-                })
-                .collect::<Vec<_>>()
-        };
-        let mut seen = Vec::new();
+        let mut stages = [Vec::new(), Vec::new()];
+        let mut stopped = [false; 2];
         let rest = run.state.skins
             [run.state.skeletal.iter().position(|x| x.name == "Schwifty_DestructiblePlatformBP").unwrap()]
         .pose
@@ -802,26 +796,31 @@ mod tests {
             }
             run.state.tick_skeletal(1.0 / 60.0);
             vfx.tick(1.0 / 60.0);
-            let now = speakers(&run);
-            hit_fx |= now[0].2;
+            let SceneryBlock::Cromulons(c) = &run.blocks[k] else { unreachable!() };
+            for (i, sp) in c.speakers.as_ref().unwrap().sps.iter().enumerate() {
+                hit_fx |= i == 0 && sp.hit_fx.is_some();
+                stopped[i] |= !sp.thrusters && sp.mesh == 2;
+                if stages[i].last() == Some(&sp.mesh) {
+                    continue;
+                }
+                eprintln!("frame {frame}: speaker {i} mesh {}", sp.mesh);
+                stages[i].push(sp.mesh);
+                crate::decor::check_trim(&run.state, "m009", &sp.d.skeletal, sp.mesh == 0);
+                match sp.mesh {
+                    1 => assert!(sp.brk == 1 && sp.sparks.is_some()),
+                    2 => assert!(sp.brk == 3 && sp.stage_fx.is_some()),
+                    -1 => assert!(stopped[i] && !sp.thrusters),
+                    _ => {}
+                }
+            }
             if frame == 30 {
                 let k0 = run.state.skeletal.iter().position(|x| x.name == "Schwifty_DestructiblePlatformBP").unwrap();
                 posed = run.state.skins[k0].pose != rest;
             }
-            if [1590, 2580, 4590, 13720, 13900].contains(&frame) {
-                eprintln!("frame {frame}: {now:?}");
-                seen.push(now);
-            }
         }
         assert!(posed, "the AnimBP poses the speaker");
         assert!(hit_fx, "a hit montage's PS_SpeakerDamage_Hit");
-        // (mesh, brk, hit fx, stage fx, sparks, thrusters)
-        assert_eq!((seen[0][0].0, seen[0][0].1, seen[0][0].4), (1, 1, true), "speaker 0 at stage 1");
-        assert_eq!(seen[1][1].0, 1, "speaker 1 at stage 1");
-        // (the match's fighters break the speakers earlier than they did: speaker 0 is at stage 2 by the second frame)
-        assert_eq!((seen[1][0].0, seen[1][0].1, seen[1][0].3), (2, 3, true), "speaker 0 at stage 2");
-        assert_eq!(seen[2][1].0, 2, "speaker 1 at stage 2");
-        assert!(!seen[3][0].5, "speaker 0's thrusters off");
-        assert_eq!(seen[4][0].0, -1, "speaker 0 hidden once its destroy montage ends");
+        assert_eq!(stages[0], [0, 1, 2, -1]);
+        assert!(stages[1].starts_with(&[0, 1, 2]));
     }
 }

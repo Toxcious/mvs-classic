@@ -131,6 +131,8 @@ pub(crate) fn shaders() -> Vec<Shader> {
         shader!(decor, SOURCE, "LookShape9", "ps_5_0", decor::look_source()),
         shader!(decor, SOURCE, "LookShape10", "ps_5_0", decor::look_source()),
         shader!(decor, SOURCE, "LookShape11", "ps_5_0", decor::look_source()),
+        shader!(decor, SOURCE, "LookShape12", "ps_5_0", decor::look_source()),
+        shader!(decor, SOURCE, "LookShape13", "ps_5_0", decor::look_source()),
         shader!(stage_look, SOURCE, "ShapeVS", "vs_5_0", stage_look::look_source()),
         shader!(stage_look, SOURCE, "ScreenVS", "vs_5_0", stage_look::look_source()),
         shader!(stage_look, SOURCE, "LookShape0", "ps_5_0", stage_look::look_source()),
