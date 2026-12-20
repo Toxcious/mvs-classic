@@ -233,7 +233,7 @@ pub(super) fn page(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<
     let dy = if st.menu { 4. } else { -4. };
     let arrow = &[[left + 279., y + 37. + dy], [left + 287., y + 37. - dy], [left + 295., y + 37. + dy]];
     c.path(arrow, 3., if busy { WHITE } else { ink });
-    if !busy && !st.menu && hover && c.pointer.click && !c.hover(more) {
+    if !busy && !st.menu && !c.hover(more) && c.clicked(r) {
         out.push(Action::Play);
     }
     if !st.menu && offer {

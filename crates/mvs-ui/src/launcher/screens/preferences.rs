@@ -176,7 +176,7 @@ fn network(c: &mut Canvas, o: &OnlineSettingsView, st: &mut PageState, [x, y, wd
         }
         let tw = c.width(Face::Semi, 16., 0., label);
         c.text(Face::Semi, 16., r[0] + (bw - tw) * 0.5, y, 43., label, if selected { WHITE } else { DIM });
-        if c.clicked(r) && !selected {
+        if !selected && c.clicked(r) {
             st.connections = i == 1;
             st.reset_network = false;
             st.edit_server = false;

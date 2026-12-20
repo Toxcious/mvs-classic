@@ -53,6 +53,7 @@ pub struct Canvas<'a> {
     pub t: f64,
     /// A part over the page takes the pointer: the page under it sees none.
     pub blocked: bool,
+    pub hand: bool,
     /// The transform the shapes that follow take (a 2x2 about an origin, page pixels).
     pub xf: Option<([f32; 4], [f32; 2])>,
     /// The left button went down this frame.
@@ -321,9 +322,16 @@ impl Canvas<'_> {
             })
     }
 
+    /// Only a live control asks for the hand. Plain hover tests also cover text and whole panels.
+    pub fn clickable(&mut self, r: [f32; 4]) -> bool {
+        let over = self.hover(r);
+        self.hand |= over;
+        over
+    }
+
     /// `r` was clicked this frame.
-    pub fn clicked(&self, r: [f32; 4]) -> bool {
-        self.pointer.click && self.hover(r)
+    pub fn clicked(&mut self, r: [f32; 4]) -> bool {
+        self.clickable(r) && self.pointer.click
     }
 }
 
@@ -348,7 +356,7 @@ impl Canvas<'_> {
         let w = self.btn_width(label, small, look);
         let h = if small { 30.0 } else { 38.0 };
         let r = [x, y, w, h];
-        let hover = !disabled && self.hover(r);
+        let hover = !disabled && self.clickable(r);
         let op = if disabled { 0.45 } else { 1.0 };
         let (face, px) = (if look == Btn::Primary { Face::Bold } else { Face::Semi }, if small { 14.0 } else { 14.5 });
         let lift = if look == Btn::Primary && hover {

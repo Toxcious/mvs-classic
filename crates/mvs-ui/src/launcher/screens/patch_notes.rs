@@ -45,7 +45,7 @@ pub(super) fn cards(c: &mut Canvas, m: &Model, st: &mut PageState) {
     let on = st.note_pictures_at.map_or(0.0, |t0| ((c.t - t0) / FADE_IN).clamp(0.0, 1.0) as f32);
     for (k, n) in m.notes.iter().take(CARDS).enumerate() {
         let at = [x0 + k as f32 * (CARD[0] + CARD_GAP), y0];
-        let hover = c.hover([at[0], at[1], CARD[0], CARD[1]]);
+        let hover = c.clickable([at[0], at[1], CARD[0], CARD[1]]);
         // (a card under the pointer rises a little and its picture comes closer)
         let r = [at[0], at[1] - if hover { 2.0 } else { 0.0 }, CARD[0], CARD[1]];
         c.shadow([r[0], r[1] + 10.0, r[2], r[3]], rgba(2, 6, 24, 0.55), 12.0, 26.0);
@@ -196,7 +196,7 @@ pub(super) fn window(c: &mut Canvas, m: &Model, st: &mut PageState) {
         };
         let tw = c.width(Face::Body, 12.5, 0.0, tag);
         c.text(Face::Body, 12.5, br[0] + br[2] - 12.0 - tw, br[1], 40.0, tag, col);
-        if hv && c.pointer.click && !on {
+        if !on && c.clicked(br) {
             st.note = Some(k);
             st.note_scroll = 0.0;
         }
@@ -260,7 +260,7 @@ pub(super) fn reader(c: &mut Canvas, m: &Model, st: &mut PageState, mut index: u
         let wd = 274. - (y + step) * 0.13;
         let r = [36., y, wd, step - 5.];
         let hover = c.hover(r);
-        if hover && c.pointer.click && index != k {
+        if index != k && c.clicked(r) {
             index = k;
             st.note = Some(k);
             st.featured = k;

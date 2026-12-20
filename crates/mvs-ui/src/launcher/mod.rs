@@ -683,6 +683,7 @@ pub struct LauncherUi {
     painter: Painter,
     fonts: Fonts,
     stars: [Vec<sky::Star>; 3],
+    hand: bool,
     page: PageState,
 }
 
@@ -693,10 +694,15 @@ impl std::fmt::Debug for LauncherUi {
 }
 
 impl LauncherUi {
+    /// Whether the pointer is over a clickable control in the last frame.
+    pub fn hand_cursor(&self) -> bool {
+        self.hand
+    }
+
     pub fn new(gpu: &Gpu) -> Result<LauncherUi> {
         let mut painter = Painter::new(gpu)?;
         painter.set_picture(WORDMARK, Some(sky::wordmark_texture(gpu)?.into()));
-        Ok(LauncherUi { painter, fonts: Fonts::new()?, stars: sky::stars(), page: PageState::default() })
+        Ok(LauncherUi { hand: false, painter, fonts: Fonts::new()?, stars: sky::stars(), page: PageState::default() })
     }
 
     /// Background and full portraits from the imported store.
@@ -847,6 +853,7 @@ impl LauncherUi {
             pointer,
             t,
             blocked: false,
+            hand: false,
             xf: None,
             pressed: pointer.down && !self.page.was_down,
             bar: self.page.bar.take(),
@@ -854,6 +861,7 @@ impl LauncherUi {
         let mut out = Vec::new();
         self.page.type_into(m, keys, typed, t, &mut out);
         screens::page(&mut c, m, &mut self.page, &self.stars, &mut out);
+        self.hand = c.hand;
         // (a bar let go of is dropped)
         self.page.bar = c.bar.filter(|_| pointer.down);
         if !pointer.down {
@@ -909,6 +917,47 @@ fn local_seconds() -> u64 {
 #[cfg(test)]
 mod navigation_tests {
     use super::{Focus, PageState};
+
+    #[test]
+    fn play_hand_follows_the_live_part_of_the_split_button() {
+        use super::{Gpu, HomeState, LauncherUi, Model, Pointer, Screen, tree_fort_enabled};
+        use mvs_d3d::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
+        use mvs_render::gpu::{TexDesc, TexKind, TexViews};
+
+        if !tree_fort_enabled() {
+            return;
+        }
+        let Ok(gpu) = Gpu::new(None, false) else {
+            eprintln!("No GPU for the launcher cursor check");
+            return;
+        };
+        let target = gpu
+            .texture(
+                &TexDesc {
+                    kind: TexKind::D2,
+                    size: [1100, 660, 1],
+                    mips: 1,
+                    format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    views: TexViews { rtv: true, srv: true, ..Default::default() },
+                },
+                &[],
+            )
+            .unwrap();
+        let mut ui = LauncherUi::new(&gpu).unwrap();
+        let mut m = Model { screen: Screen::Home, ..Model::default() };
+        for (state, x, hand) in [
+            (HomeState::Ready, 150., true),
+            (HomeState::Rebuild, 150., false),
+            (HomeState::Rebuild, 340., true),
+            (HomeState::Ready, 600., false),
+        ] {
+            m.home.state = state;
+            let pointer = Pointer { at: Some([x, 560.]), down: false, click: false, wheel: 0. };
+            let actions = ui.frame(&gpu, &target, &m, pointer, &[], &[], 1.).unwrap();
+            assert!(actions.is_empty());
+            assert_eq!(ui.hand_cursor(), hand, "{state:?} at {x}");
+        }
+    }
 
     #[test]
     fn escape_cancels_the_prompt_before_leaving_settings() {

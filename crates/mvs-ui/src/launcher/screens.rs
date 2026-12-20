@@ -157,7 +157,7 @@ fn title_bar(c: &mut Canvas, out: &mut Vec<Action>) {
     let x = c.size[0] - 2.0 * WINDOW_BUTTON;
     for (k, action) in [Action::Minimize, Action::Close].into_iter().enumerate() {
         let r = [x + k as f32 * WINDOW_BUTTON, 0.0, WINDOW_BUTTON, TITLE_BAR];
-        let hover = c.hover(r);
+        let hover = c.clickable(r);
         let close = action == Action::Close;
         if hover {
             c.solid(r, if close { hex(0xe81123, 1.0) } else { rgba(255, 255, 255, 0.08) }, 0.0);
@@ -1038,7 +1038,7 @@ fn body(c: &mut Canvas, r: [f32; 4], scroll: &mut f32, draw: impl FnOnce(&mut Ca
     let py = c.pointer.at.map_or(0.0, |p| p[1]);
     if let Some(b) = held {
         *scroll = b.scroll0 + (py - b.y0) * max / (r[3] - th);
-    } else if max > 0.0 && c.pressed && c.hover([bar_x - 5., r[1], 14.0, r[3]]) {
+    } else if max > 0.0 && c.clickable([bar_x - 5., r[1], 14.0, r[3]]) && c.pressed {
         let ty = r[1] + (r[3] - th) * (scroll.clamp(0.0, max) / max);
         if py < ty || py >= ty + th {
             // (a press on the track off the thumb: the thumb's middle comes to the pointer)
@@ -1198,7 +1198,7 @@ fn beta(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Ve
                     let lh = c.fonts.normal(Face::Mono, 15.0 * c.s) / c.s;
                     let h = 12.0 + (15.0 * 1.45 + 6.0 + lh + 12.0).max(38.0) + 12.0;
                     let row = [r[0], y, r[2], h];
-                    let hover = s.usable && c.hover(row);
+                    let hover = s.usable && c.clickable(row);
                     let (bg, border) = if chosen {
                         (rgba(63, 224, 138, 0.08), rgba(63, 224, 138, 0.35))
                     } else if hover {
@@ -1480,7 +1480,7 @@ fn dialog(c: &mut Canvas, wd: f32, h: f32) -> [f32; 4] {
 /// The round close button (.iconbtn.close); its click.
 fn close_button(c: &mut Canvas, x: f32, y: f32) -> bool {
     let r = [x, y, 38.0, 38.0];
-    let hover = c.hover(r);
+    let hover = c.clickable(r);
     c.framed(r, Fill::Solid(if hover { rgba(255, 255, 255, 0.1) } else { rgba(8, 22, 60, 0.5) }), 1.0, LINE, 19.0);
     icon(c, x + 10.0, y + 10.0, 18.0, 2.0, if hover { WHITE } else { DIM }, ICON_X);
     hover && c.pointer.click
@@ -1641,7 +1641,7 @@ fn home(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Star], out: &mut
     patch_notes::cards(c, m, st);
     // (the port's own) The Mods button, left of the settings button: the Mods page.
     let mr = [c.size[0] - 2.0 * WINDOW_BUTTON - 12.0 - 34.0 - 38.0, 7.0, 34.0, 34.0];
-    let mhover = !c.blocked && c.hover(mr);
+    let mhover = c.clickable(mr);
     if mhover {
         c.solid(mr, rgba(255, 255, 255, 0.08), 17.0);
     }
@@ -1654,7 +1654,7 @@ fn home(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Star], out: &mut
     }
     // The settings button, top right: left of the window buttons, 12 px from them (.topright).
     let r = [c.size[0] - 2.0 * WINDOW_BUTTON - 12.0 - 34.0, 7.0, 34.0, 34.0];
-    let hover = c.hover(r);
+    let hover = c.clickable(r);
     if hover {
         c.solid(r, rgba(255, 255, 255, 0.08), 17.0);
     }
@@ -1934,11 +1934,8 @@ fn play_zone(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action
         c.text_with(Face::Display, px, spacing, tx + 3.0, ty + 3.0, tl, text, Fill::Solid(sc), None, 1.0);
     }
     c.text_with(Face::Display, px, spacing, tx, ty, tl, text, Fill::Solid(col), None, 1.0);
-    if hover && c.pointer.click {
-        match play {
-            HomeState::Ready | HomeState::Update | HomeState::Problem | HomeState::Running => out.push(Action::Play),
-            HomeState::Rebuild | HomeState::Updating => {}
-        }
+    if !matches!(play, HomeState::Rebuild | HomeState::Updating) && c.clicked(pr) {
+        out.push(Action::Play);
     }
     let mr = [more_x, row_y, more_w, btn_h];
     c.xf = Some((skew, [mr[0] + mr[2] * 0.5, mr[1] + mr[3] * 0.5]));
@@ -1985,7 +1982,7 @@ fn more_menu(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action
                 iy += 11.0;
             }
             let ir = [r[0] + 6.0, iy, r[2] - 12.0, ih];
-            let hv = enabled && c.hover(ir);
+            let hv = enabled && c.clickable(ir);
             if hv {
                 c.solid(ir, rgba(255, 255, 255, 0.08), 8.0);
             }
@@ -2133,7 +2130,7 @@ fn settings(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action>
     for (k, name) in TABS.iter().enumerate() {
         let br = [tx, ty, if full { 246. } else { 196. }, if full { 46. } else { 40. }];
         let on = st.tab == k;
-        let hv = c.hover(br);
+        let hv = c.clickable(br);
         tab_background(c, br, on, hv);
         let col = if on || hv { WHITE } else { DIM };
         let ic = [br[0] + 12., br[1] + br[3] * 0.5 - 8.5];

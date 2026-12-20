@@ -255,7 +255,7 @@ fn hints(c: &mut Canvas, x: f32, wd: f32, mut y: f32) -> f32 {
 /// A small square button with a chevron up or down; its click (never when `disabled`).
 fn arrow(c: &mut Canvas, x: f32, y: f32, up: bool, disabled: bool) -> bool {
     let r = [x, y, ARROW, ARROW];
-    let hover = !disabled && c.hover(r);
+    let hover = !disabled && c.clickable(r);
     let op = if disabled { 0.3 } else { 1.0 };
     c.framed(r, Fill::Solid(rgba(255, 255, 255, if hover { 0.13 } else { 0.06 })), 1.0, LINE, 8.0);
     let (cx, cy, k) = (x + ARROW * 0.5, y + ARROW * 0.5, 4.5);
@@ -274,7 +274,7 @@ fn arrow(c: &mut Canvas, x: f32, y: f32, up: bool, disabled: bool) -> bool {
 fn toggle(c: &mut Canvas, x: f32, y: f32, on: bool, disabled: bool) -> bool {
     let sw = [x, y, TOGGLE[0], TOGGLE[1]];
     let on = on && !disabled;
-    let hover = !disabled && c.hover(sw);
+    let hover = !disabled && c.clickable(sw);
     let track = super::switch_track(on, hover);
     let mut knob = WHITE;
     if disabled {
@@ -363,7 +363,7 @@ fn list(
         if pressed && c.hover(rect) && !over_ctl {
             st.drag = Some(Drag { file: row.file.clone(), from: k, y0: at.map_or(0.0, |p| p[1]), moved: false });
         }
-        if c.clicked(rect) && !over_ctl && !released_drag && held.as_ref().is_none_or(|d| !d.moved) {
+        if !over_ctl && !released_drag && held.as_ref().is_none_or(|d| !d.moved) && c.clicked(rect) {
             st.library_scroll = st.mods_scroll;
             st.mod_open = Some(row.file.clone());
             st.mods_scroll = 0.0;

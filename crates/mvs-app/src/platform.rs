@@ -49,6 +49,8 @@ const RI_KEY_BREAK: u16 = 1;
 const RI_KEY_E0: u16 = 2;
 /// The OS cursor is not shown over the window (WM_SETCURSOR).
 static CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
+/// Keep the launcher's hand across WM_SETCURSOR messages between frames.
+static CURSOR_HAND: AtomicBool = AtomicBool::new(false);
 
 /// MONITORINFO.dwFlags: the primary monitor.
 const MONITORINFOF_PRIMARY: u32 = 1;
@@ -544,6 +546,19 @@ impl Window {
     /// `key` is held now, on any keyboard.
     pub fn held(&self, key: &str) -> bool {
         self.keys.held.iter().any(|&(_, k)| k == key)
+    }
+
+    /// Refresh the launcher cursor even if a control changed under a still pointer.
+    pub fn set_hand_cursor(&mut self, hand: bool) {
+        if CURSOR_HAND.swap(hand, Ordering::Relaxed) == hand || self.pointer_in_client().is_none() {
+            return;
+        }
+        // SAFETY: shared system cursors on the window thread.
+        unsafe {
+            if let Ok(cursor) = LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }) {
+                SetCursor(Some(cursor));
+            }
+        }
     }
 
     /// Hide the OS cursor over the window, or show it again. Windows asks for the cursor (WM_SETCURSOR) only when the
@@ -1071,6 +1086,15 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             // SAFETY: no cursor: the window's own.
             unsafe { SetCursor(None) };
             return LRESULT(1);
+        }
+        WM_SETCURSOR if CURSOR_HAND.load(Ordering::Relaxed) && (lparam.0 & 0xffff) as u32 == HTCLIENT => {
+            // SAFETY: Windows owns the shared hand cursor.
+            unsafe {
+                if let Ok(cursor) = LoadCursorW(None, IDC_HAND) {
+                    SetCursor(Some(cursor));
+                    return LRESULT(1);
+                }
+            }
         }
         // The launcher's title bar drags its frameless window (Window::set_drag_band).
         WM_NCHITTEST if DRAG_BAND.load(Ordering::Relaxed) > 0 => {

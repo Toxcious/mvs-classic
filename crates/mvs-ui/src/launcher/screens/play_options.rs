@@ -38,7 +38,7 @@ pub(super) fn menu(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, top: f
     for (i, (title, ic, enabled, action)) in items.into_iter().enumerate() {
         let ry = y + 8. + i as f32 * 46.;
         let row = [x + 7., ry, 301., 46.];
-        let hover = enabled && c.hover(row);
+        let hover = enabled && c.clickable(row);
         if i > 0 {
             c.hline(x + 19., ry, 277., LINE);
         }

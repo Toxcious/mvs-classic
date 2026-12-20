@@ -139,7 +139,7 @@ pub(super) fn source(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4],
                 let on = b.chosen.as_ref() == Some(&item.paks);
                 let h = if c.width(Face::Body, 14., 0., &item.path) > width - 96. { 92. } else { 72. };
                 let row = [x, y, width, h];
-                let hover = item.usable && c.hover(row);
+                let hover = item.usable && c.clickable(row);
                 let col = if on {
                     GOOD
                 } else if hover {

@@ -1710,6 +1710,7 @@ impl Launcher {
             self.ui.set_feature_art(None);
         }
         let actions = self.ui.frame(&host.gpu, host.swap.back_buffer(), &self.m, pointer, &keys, &typed, t)?;
+        host.window.set_hand_cursor(self.ui.hand_cursor());
         let mut next = Next::Stay;
         for a in actions {
             if self.act(host, a) == Next::Quit {
