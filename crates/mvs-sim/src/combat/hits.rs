@@ -511,6 +511,7 @@ pub fn dealer(w: &World, a: ActorRef) -> Dealer {
                     p.ext,
                     crate::actors::projectile::ProjectileExt::MeeseeksSummon(_)
                         | crate::actors::projectile::ProjectileExt::MeeseeksRun(_)
+                        | crate::actors::projectile::ProjectileExt::Popcorn(_) // -1 while hidden
                 ) {
                     crate::actors::projectile::yaw_x(p)
                 } else if p.rot_x != 0.0 && !p.rot_x.is_nan() {
