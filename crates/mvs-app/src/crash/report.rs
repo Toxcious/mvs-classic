@@ -401,21 +401,49 @@ fn keep(dir: &Path) {
 /// `text` with the player's user folder written as `%USERPROFILE%` and IP addresses masked.
 pub fn mask(text: &str) -> String {
     let profile = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).ok();
-    mask_with(text, profile.as_deref())
+    let short = profile.as_deref().and_then(short_path);
+    let profiles: Vec<&str> = profile.iter().chain(short.iter()).map(String::as_str).collect();
+    mask_with(text, &profiles)
 }
 
-/// [`mask`] with the user folder `profile`: the folder in any case of its letters and with either slash; an IPv4
-/// address other than 127.0.0.1 as `x.x.x.x`; a bracketed IPv6 address other than `[::1]` as `[x]`.
-fn mask_with(text: &str, profile: Option<&str>) -> String {
+/// The 8.3 short form of the folder `path` (`C:\Users\SAMUEL~1`), which Windows hands some programs in place of the
+/// long one, when it differs from it.
+#[cfg(windows)]
+fn short_path(path: &str) -> Option<String> {
+    use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+    let long: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    let mut buf = vec![0u16; 1024];
+    // SAFETY: `long` is NUL-terminated and outlives the call; the buffer's length is passed with it.
+    let n = unsafe { GetShortPathNameW(windows::core::PCWSTR(long.as_ptr()), Some(&mut buf)) } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    let short = String::from_utf16(&buf[..n]).ok()?;
+    (!short.eq_ignore_ascii_case(path)).then_some(short)
+}
+
+/// No short names off Windows.
+#[cfg(not(windows))]
+fn short_path(_: &str) -> Option<String> {
+    None
+}
+
+/// [`mask`] with the user folder in each of its forms `profiles`: the folder in any case of its letters and with
+/// either slash; an IPv4 address other than 127.0.0.1 as `x.x.x.x`; a bracketed IPv6 address other than `[::1]` as
+/// `[x]`, and one written bare as `x::x`.
+fn mask_with(text: &str, profiles: &[&str]) -> String {
     // (a folder too short to be a user's, `/` for root's HOME, is left alone)
-    let profile: Vec<char> = profile.map(|p| p.trim_end_matches(['/', '\\']).chars().collect()).unwrap_or_default();
-    let profile = if profile.len() >= 3 { profile } else { Vec::new() };
+    let profiles: Vec<Vec<char>> = profiles
+        .iter()
+        .map(|p| p.trim_end_matches(['/', '\\']).chars().collect::<Vec<char>>())
+        .filter(|p| p.len() >= 3)
+        .collect();
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < chars.len() {
         let rest = &chars[i..];
-        if let Some(n) = profile_at(rest, &profile) {
+        if let Some(n) = profiles.iter().find_map(|p| profile_at(rest, p)) {
             out += "%USERPROFILE%";
             i += n;
         } else if let Some(n) = ipv4_at(&chars, i) {
@@ -423,6 +451,9 @@ fn mask_with(text: &str, profile: Option<&str>) -> String {
             i += n;
         } else if let Some(n) = ipv6_at(rest) {
             out += "[x]";
+            i += n;
+        } else if let Some(n) = bare_ipv6_at(&chars, i) {
+            out += "x::x";
             i += n;
         } else {
             out.push(chars[i]);
@@ -497,17 +528,70 @@ fn ipv4_at(chars: &[char], i: usize) -> Option<usize> {
     (text != "127.0.0.1").then_some(end - i)
 }
 
-/// A bracketed IPv6 address (other than `[::1]`) at the start of `s`: its length.
+/// A bracketed IPv6 address (other than `[::1]`), its zone id (`%eth0`) included, at the start of `s`: its length.
 fn ipv6_at(s: &[char]) -> Option<usize> {
     if s.first() != Some(&'[') {
         return None;
     }
     let close = s.iter().take(64).position(|&c| c == ']')?;
     let inner = &s[1..close];
-    let fits = inner.iter().all(|&c| c.is_ascii_hexdigit() || c == ':' || c == '.' || c == '%');
-    let colons = inner.iter().filter(|&&c| c == ':').count();
-    let loopback = inner.iter().collect::<String>() == "::1";
+    let (addr, zone) = match inner.iter().position(|&c| c == '%') {
+        Some(p) => (&inner[..p], &inner[p + 1..]),
+        None => (inner, &[][..]),
+    };
+    let fits = addr.iter().all(|&c| v6_part(c)) && zone.iter().all(|&c| c.is_ascii_alphanumeric());
+    let colons = addr.iter().filter(|&&c| c == ':').count();
+    let loopback = addr.iter().collect::<String>() == "::1";
     (fits && colons >= 2 && !loopback).then_some(close + 1)
+}
+
+/// A character an IPv6 address is written with (hex digits, colons, the dots of an IPv4 tail).
+fn v6_part(c: char) -> bool {
+    c.is_ascii_hexdigit() || c == ':' || c == '.'
+}
+
+/// An IPv6 address written without brackets (other than `::1`), its zone id included, starting at `chars[i]`: its
+/// length. Only a whole word that has `::` or all eight groups, each part at most four hex digits or a dotted IPv4
+/// tail: a time (`13:03:22`), a MAC address and a Rust path (`mvs_app::crash`) are left alone.
+fn bare_ipv6_at(chars: &[char], i: usize) -> Option<usize> {
+    // (`>` too: a backtrace's `<T as Add>::add` is a path)
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '%' | '>');
+    if !v6_part(chars[i]) || (i > 0 && word(chars[i - 1])) {
+        return None;
+    }
+    let mut end = i;
+    while end < chars.len() && v6_part(chars[end]) {
+        end += 1;
+    }
+    let addr: String = chars[i..end].iter().collect();
+    let addr = addr.trim_end_matches('.');
+    end = i + addr.chars().count();
+    let colons = addr.matches(':').count();
+    let parts: Vec<&str> = addr.split(':').collect();
+    let last = parts.len() - 1;
+    let part_fits = |(k, p): (usize, &&str)| {
+        (p.len() <= 4 && p.chars().all(|c| c.is_ascii_hexdigit()))
+            || (k == last
+                && p.split('.').count() == 4
+                && p.split('.').all(|d| !d.is_empty() && d.len() <= 3 && d.chars().all(|c| c.is_ascii_digit())))
+    };
+    let fits = colons >= 2
+        && ((addr.matches("::").count() == 1 && !addr.contains(":::")) || colons == 7)
+        && addr.chars().any(|c| c.is_ascii_hexdigit())
+        && parts.iter().enumerate().all(part_fits)
+        && addr != "::1";
+    if !fits {
+        return None;
+    }
+    // (a zone id: `%` and a name or number)
+    if chars.get(end) == Some(&'%') {
+        let zone = chars[end + 1..].iter().take_while(|c| c.is_ascii_alphanumeric()).count();
+        if zone > 0 {
+            end += 1 + zone;
+        }
+    }
+    let ends = chars.get(end).is_none_or(|&c| !(c.is_alphanumeric() || c == '_'));
+    ends.then_some(end - i)
 }
 
 #[cfg(test)]
@@ -563,7 +647,7 @@ mod tests {
 
     #[test]
     fn the_user_folder_is_masked_in_any_case_and_with_either_slash() {
-        let p = Some(r"C:\Users\Sam");
+        let p = &[r"C:\Users\Sam"][..];
         let t = r"at c:\users\SAM\mvs\data and C:/Users/Sam/x.txt, C:\Users\Sam. C:\Users\Samuel\y";
         assert_eq!(
             mask_with(t, p),
@@ -572,19 +656,43 @@ mod tests {
         // (a path printed with `{:?}` has its backslashes doubled)
         assert_eq!(mask_with(r"at C:\\Users\\Sam\\x and C:\\users\\sam", p), r"at %USERPROFILE%\\x and %USERPROFILE%");
         assert_eq!(mask_with(r"C:\\Users\\Samuel\\y", p), r"C:\\Users\\Samuel\\y");
-        assert_eq!(mask_with("/home/al/.local", Some("/home/al/")), "%USERPROFILE%/.local");
-        assert_eq!(mask_with("/home", Some("/")), "/home");
+        assert_eq!(mask_with("/home/al/.local", &["/home/al/"]), "%USERPROFILE%/.local");
+        assert_eq!(mask_with("/home", &["/"]), "/home");
+        // (the folder's 8.3 short name, as Windows hands it to some programs)
+        let both = &[r"C:\Users\Samuel Jones", r"C:\Users\SAMUEL~1"][..];
+        assert_eq!(
+            mask_with(r"temp C:\Users\SAMUEL~1\AppData\Local\Temp, home C:\Users\Samuel Jones\mvs", both),
+            r"temp %USERPROFILE%\AppData\Local\Temp, home %USERPROFILE%\mvs"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_short_name_of_a_folder_is_found() {
+        let Ok(profile) = std::env::var("USERPROFILE") else { return };
+        // (a short name exists only on a volume that makes them, and differs only for a long or spaced name)
+        if let Some(short) = short_path(&profile) {
+            assert!(short.contains('~'), "{short}");
+        }
+        assert_eq!(short_path(r"C:\no such folder of mvs"), None);
     }
 
     #[test]
     fn addresses_are_masked_but_the_loopback() {
         let t = "relay 51.83.1.20:7777, lan 192.168.0.12, local 127.0.0.1:9000, driver 32.0.15.6094, v 1.2.3.4.5";
         assert_eq!(
-            mask_with(t, None),
+            mask_with(t, &[]),
             "relay x.x.x.x:7777, lan x.x.x.x, local 127.0.0.1:9000, driver 32.0.15.6094, v 1.2.3.4.5"
         );
-        let t = "peer [2a01:4f8:c0c:1::1]:7777, me [::1]:80, list [1, 2], [fe80::1%12]";
-        assert_eq!(mask_with(t, None), "peer [x]:7777, me [::1]:80, list [1, 2], [x]");
+        let t = "peer [2a01:4f8:c0c:1::1]:7777, me [::1]:80, list [1, 2], [fe80::1%12], [fe80::1%eth0]";
+        assert_eq!(mask_with(t, &[]), "peer [x]:7777, me [::1]:80, list [1, 2], [x], [x]");
+        let t = "peer 2a01:4f8:c0c:1::1, fe80::1%eth0 up, me ::1, mapped ::ffff:10.0.0.1. \
+                 full 2001:db8:0:0:1:0:0:1; at 13:03:22.000Z, mac aa:bb:cc:dd:ee:ff, in mvs_app::crash::report, <T>::add";
+        assert_eq!(
+            mask_with(t, &[]),
+            "peer x::x, x::x up, me ::1, mapped x::x. \
+             full x::x; at 13:03:22.000Z, mac aa:bb:cc:dd:ee:ff, in mvs_app::crash::report, <T>::add"
+        );
     }
 
     #[test]
