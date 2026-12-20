@@ -691,7 +691,12 @@ pub fn has_attack_inst(w: &World, f: FighterId) -> bool {
 /// jump's PendingLaunch, a pending launch with Z > 0, or move commands whose summed MoveDelta points up.
 pub fn in_air(w: &World, f: FighterId) -> bool {
     let fm = w.fighter(f);
-    if !fm.body.on_floor
+    // Off the floor stands for IsFalling @441, IsFlying @525 and MovementMode 6 / Custom 2 @335-487 (BaseFighter
+    // GetIsInAir), none of which MOVE_None is: a fighter under DisableMovement (Gizmo's attach, a hold's
+    // InitiateGrapple, Iron Giant's plasma and turret, an unpossessed pawn) reads the ground. A knockback mode set
+    // under the grapple is ApplyKnockback's SetMovementMode(6, 2), which ends None ahead of `held_mode_tick`.
+    // The TS oracle's `inAir` (fighter/index.ts) reads the floor flag alone, so a held fighter is in the air there.
+    if (!fm.body.on_floor && (!fm.moves.move_none || fm.hit.kb_mode))
         || fm.moves.cmd_jumped
         || fm.moves.ground_jump.is_some()
         || (fm.hit.launch.is_some() && !fm.hit.free_launch)

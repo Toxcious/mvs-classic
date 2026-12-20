@@ -1,14 +1,17 @@
-//! Gizmo's music, bow slow and arrow, the paths no match runs (`chars/gizmo/music.rs`, `bow.rs`): the Music buffs'
-//! stack, evade and knock-back handlers, the pickup's gate and its pick-up by an ally, the piano note's bubble, the
-//! debuff's Silenced. The expected values are read off the oracle's source, not an oracle probe.
+//! Gizmo's music, bow slow and arrow, and his attacks on an ally's back, the paths no match runs
+//! (`chars/gizmo/music.rs`, `bow.rs`, `fighter::in_air`): the Music buffs' stack, evade and knock-back handlers,
+//! the pickup's gate and its pick-up by an ally, the piano note's bubble, the debuff's Silenced, the attached
+//! Gizmo's ground tables. The expected values are read off the oracle's source (the last, off the build's decode).
 //! Without a store the tests check nothing and say so.
 
 use mvs_sim::actors::ActorRef;
 use mvs_sim::actors::projectile::ProjectileExt;
+use mvs_sim::chars::gizmo::attach::ally_attach;
 use mvs_sim::combat::buffs::{buff, buff_of, buff_signal, spawn_buff};
 use mvs_sim::events::UiStateOp;
-use mvs_sim::fighter::FighterId;
-use mvs_sim::input::{InputState, NO_INPUT};
+use mvs_sim::fighter::control::pick_attack;
+use mvs_sim::fighter::{FighterId, active_montage_name, in_air};
+use mvs_sim::input::{Btn, Dir, InputState, NO_INPUT, Order};
 use mvs_sim::name;
 use mvs_sim::registry::signals::{BuffSignal, BuffSignalArg};
 use mvs_sim::setup::{MatchPlayer, MatchSetup};
@@ -189,4 +192,39 @@ fn the_dance_perk_swaps_the_notes_first_hit_buff_for_dance_count() {
         .and_then(|r| r.get("AppliedBuffs"))
         .and_then(|v| v.as_str().map(str::to_owned));
     assert_eq!(applied.as_deref(), Some("C023A_DanceCount_Debuff_C"));
+}
+
+/// Gizmo on his ally's back (Attach to Actor's DisableMovement @2534, MOVE_None) reads the ground (BaseFighter
+/// GetIsInAir @0-875), so the press picks the ground tables: down special the attached umbrella, down attack the
+/// attached piano, never the air FlipBounce (ExecuteUbergraph @115692-116010, @118523-118887).
+#[test]
+fn an_attached_gizmo_takes_his_ground_attacks() {
+    let Some((mut h, g, s)) = pair() else { return };
+    let attach = ally_attach(&h.w, g).expect("Gizmo's attach");
+    (attach.attach_to_actor)(&mut h.w, g, Some(s), true);
+    assert!(ally_attach(&h.w, g).is_some_and(|a| a.is_attached), "attached");
+    assert!(!in_air(&h.w, g), "MOVE_None is not in the air");
+    let pick = |h: &mut Harness, b: Btn| {
+        let p = pick_attack(&mut h.w, g, b, Dir::Down, Dir::Down, None).expect("a row");
+        h.w.names.str(p.montage).to_owned()
+    };
+    assert_eq!(pick(&mut h, Btn::Special), "C023A_Special_Attached_Umbrella_Montage");
+    let piano = pick(&mut h, Btn::Attack);
+    assert!(piano.contains("Piano_Attached"), "{piano}");
+    // The press itself plays it.
+    let mut btns = [None; 5];
+    btns[0] = Some(Btn::Special);
+    let press = InputState {
+        y: -1.0,
+        special: true,
+        order: Some(Order { len: 1, btns }),
+        atk_dir: Some(Dir::Down),
+        ..NO_INPUT
+    };
+    h.step(&[press, NO_INPUT]);
+    for _ in 0..3 {
+        h.step(&NONE);
+    }
+    let playing = active_montage_name(&h.w, g).map(|m| h.w.names.str(m).to_owned());
+    assert_eq!(playing.as_deref(), Some("C023A_Special_Attached_Umbrella_Montage"));
 }
