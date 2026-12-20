@@ -6,11 +6,11 @@ use super::{World, blast, flow, own_rules, spawned_platform::BlockKind};
 use crate::combat::{
     buffs,
     hit::{
-        knockback::{cumulative_di, di_angle, vertical_launch_mod},
+        knockback::{cumulative_di, di_angle, fixed_spike, ground_di_range, vertical_launch_mod},
         launch::{Flight, keep_knockback_axis},
     },
 };
-use crate::consts::DT;
+use crate::consts::{DT, HITPAUSE_DILATION};
 use crate::fighter::FighterId;
 use crate::input::InputState;
 use crate::setup::KoZoomRule;
@@ -171,11 +171,29 @@ pub(crate) fn consider(w: &mut World, victim: FighterId, vx: Real, mut vy: Real)
         return;
     }
     // CalculateDI either keeps the launch or turns it by a fixed angle to one side.
-    // Check both turns even when the current floor would restrict one of them.
     let kbi = f.hit.launch.as_ref().map_or(1.0, |l| l.kbi);
-    let angle = cumulative_di(di_angle(vx, vy), a.di_combo, fighter::moves::di_mult(w, victim)) * kbi;
+    let kb = di_angle(vx, vy);
+    let angle = cumulative_di(kb, a.di_combo, fighter::moves::di_mult(w, victim)) * kbi;
     if angle != 0.0 {
-        for turn in [-angle, angle] {
+        // DI uses the floor at pause end. Keep both turns near a ledge or on a temporary base.
+        let ground = w.stage.ground;
+        let margin = fighter::cap_radius(w, victim) + f.body.vx.abs() * DT * HITPAUSE_DILATION * f.hit.hitpause;
+        let on_ground = f.body.on_floor
+            && f.platforms.base.is_none()
+            && x > math::narrow(ground.left) + margin
+            && x < math::narrow(ground.right) - margin
+            && (y - fighter::capsule_half(w, victim) - math::narrow(ground.top)).abs()
+                <= fighter::body::rest_gap(w, victim) + 0.1;
+        let spike = !f.body.on_floor
+            && fixed_spike(kb, f.hit.launch.as_ref().is_some_and(|l| l.wall))
+            && (x < math::narrow(ground.left) - margin || x > math::narrow(ground.right) + margin);
+        for sign in [-1.0, 1.0] {
+            // For an upward ground launch inside the range, only sticks above it can turn it.
+            // Their shortest turn is negative for a rightward hit, positive for a leftward hit.
+            if spike || (on_ground && vy > 0.0 && ground_di_range(kb) && sign * vx > 0.0) {
+                continue;
+            }
+            let turn = sign * angle;
             let [_, u, v] = math::ue::rotate_angle_axis([0.0, -vx, vy], turn, [1.0, 0.0, 0.0]);
             if !lethal(-u, v) {
                 return;
@@ -233,6 +251,60 @@ fn predicts_exit(w: &World, id: FighterId, mut x: Real, mut y: Real, mut vx: Rea
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_discard_turns_that_cannot_happen_at_launch() {
+        use crate::combat::hit::Launch;
+        use crate::fighter::body::PlatformRef;
+        use crate::setup::{MatchPlayer, MatchSetup};
+        use std::sync::Arc;
+        let dir = mvs_store::dev_store_dir();
+        let Ok(store) = mvs_store::Store::open(&dir) else {
+            eprintln!("no store at {}: skipped", dir.display());
+            return;
+        };
+        let data = Arc::new(mvs_data::GameData::load(&store, &["shaggy"], "trainingroomsmall").expect("data"));
+        let player = MatchPlayer { character: Some("shaggy".into()), ..MatchPlayer::default() };
+        let setup =
+            MatchSetup { players: vec![player.clone(), player], ko_zoom: KoZoomRule::EveryKo, ..MatchSetup::default() };
+        let w = World::new(data, 7, &setup).expect("bind");
+        let id = w.players[0];
+        let floor = math::narrow(w.stage.ground.top) + fighter::capsule_half(&w, id);
+        for side in [-1.0, 1.0] {
+            // An impossible downward turn would hit the floor. Keep it if the support can change.
+            for (x, grounded, base, expected) in [
+                (1800.0, true, None, true),
+                (1800.0, false, None, false),
+                (1800.0, true, Some(PlatformRef::Stage(0)), false),
+                (1980.0, true, None, false),
+            ] {
+                let mut t = w.clone();
+                let f = t.fighter_mut(id);
+                f.body.x = side * x;
+                // Start flush so the downward turn meets the floor before it clears the edge.
+                f.body.y = floor;
+                f.body.on_floor = grounded;
+                f.platforms.base = base;
+                f.hit.hitstun = 42.0;
+                f.hit.hitpause = 8.0;
+                consider(&mut t, id, side * 10200.0, 835.0);
+                assert_eq!(t.ko_zoom().is_some(), expected, "{side} {x} {grounded} {base:?}");
+            }
+            // One turn would clip the stage, but only a wall bounce allows DI on this spike.
+            for wall in [false, true] {
+                let mut t = w.clone();
+                let f = t.fighter_mut(id);
+                f.body.x = side * 2100.0;
+                f.body.y = floor + 350.0;
+                f.body.on_floor = false;
+                f.hit.hitstun = 36.0;
+                f.hit.hitpause = 8.0;
+                f.hit.launch = Some(Launch { vx: 0.0, vy: -9000.0, di: false, wall, kbi: 1.0 });
+                consider(&mut t, id, 0.0, -9000.0);
+                assert_eq!(t.ko_zoom().is_some(), !wall);
+            }
+        }
+    }
+
     #[test]
     fn two_launch_ticks_over_eight_frames() {
         let ticks: Vec<_> = (0..KoZoom::RELEASE).filter(|&age| !holds(age, 0)).map(|age| age + 1).collect();

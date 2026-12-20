@@ -171,8 +171,16 @@ pub fn cumulative_di(kb: Real, combo: Real, mult: Real) -> Real {
     base + if steps != 0.0 && !steps.is_nan() { ue::powf(ue::powf(max_a, 1.0 / 4.0), steps) } else { 0.0 }
 }
 
+pub(crate) fn ground_di_range(angle: Real) -> bool {
+    (75.0..=295.0).contains(&angle)
+}
+
+pub(crate) fn fixed_spike(angle: Real, wall_bounce: bool) -> bool {
+    (165.0..=195.0).contains(&angle) && !wall_bounce
+}
+
 /// DamageManager CalculateDI: the launch turns by a fixed DI angle (x KBI) toward the stick; speed is unchanged.
-/// `grounded` = IsWalking at the end of hitpause. Grounded hits only steer when both the launch and the stick are
+/// `grounded` = IsWalking at the end of hitpause. Grounded hits suppress steering when both the launch and stick are
 /// in [75, 295] (not up); airborne hits keep a near-straight-down launch unless it is a wall bounce.
 #[allow(clippy::too_many_arguments, reason = "the call keeps the build function's parameters")]
 pub fn calculate_di(
@@ -191,9 +199,8 @@ pub fn calculate_di(
     }
     let kb = di_angle(vx, vy);
     let stick = di_angle(sx, sy);
-    let in_r = |a: Real| (75.0..=295.0).contains(&a);
-    let sel0 = if in_r(kb) && in_r(stick) { kb } else { stick };
-    let sel1 = if (165.0..=195.0).contains(&kb) && !wall_bounce { kb } else { stick };
+    let sel0 = if ground_di_range(kb) && ground_di_range(stick) { kb } else { stick };
+    let sel1 = if fixed_spike(kb, wall_bounce) { kb } else { stick };
     let target = if grounded { sel0 } else { sel1 };
     let d = kb - target;
     let p1 = if d.abs() < (d - 360.0).abs() { d } else { d - 360.0 };
