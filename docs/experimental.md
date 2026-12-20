@@ -242,7 +242,9 @@ Replays and spectators follow the same schedule. KO Cam and Play of the Match sk
 
 The Lab has the row too, Off or On, off by default. A Lab match has no end, so On zooms on every hit predicted to
 ring a fighter out (`KoZoomRule::EveryKo`), with the same prediction, look and sound. A fighter the Lab Tools hold in
-place drops its zoom, as it never flies.
+place drops its zoom, as it never flies. The forecast ends with the hitstun, so a launch that only crosses the blast
+line after it (most ring-outs at normal damage) does not zoom; in a bot-against-bot Lab test it caught 7 of 12
+ring-outs at natural damage and 86 of 99 at 300%.
 
 ## KO Cam (`koCam`)
 
