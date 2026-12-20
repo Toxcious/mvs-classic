@@ -1254,17 +1254,38 @@ pub const DUEL_ORDER: &str = "EXACT TIE  •  FIRST TEAM WINS";
 /// The port's extra results columns and individual highlights.
 pub const ASSISTS: &str = "Assists";
 pub const FALLS: &str = "Falls";
-pub const MOST_DAMAGE: &str = "Most damage";
-pub const MOST_KOS: &str = "Most KOs";
-pub const MOST_ASSISTS: &str = "Most assists";
-pub const CLEAN_GAME: &str = "No falls";
-pub const OFFSTAGE_KO: &str = "Offstage KO";
-pub const DOUBLE_KO: &str = "Double KO";
-pub const TEAM_FINISH: &str = "Assisted finish";
-pub fn attacks_dodged(n: i32) -> String {
-    if n == 1 { "1 attack dodged".into() } else { format!("{n} attacks dodged") }
+pub(crate) fn highlight(award: crate::results::awards::Award) -> (&'static str, String) {
+    use crate::results::awards::Award::*;
+    let hits = |n: i32| format!("{n} hits");
+    let damage = |n: f64| format!("{} damage", (n * 10.).round() / 10.);
+    match award {
+        DoubleKo(1) => ("Double KO", "2 KOs in under 6s".into()),
+        DoubleKo(n) => ("Double KO", format!("{n} double KOs")),
+        Flawless => ("Flawless win", "0 falls".into()),
+        HatTrick(n) => ("Hat trick", format!("{n} KOs")),
+        ComboMachine(n) => ("Combo machine", hits(n)),
+        HeavyHitter(n) => ("Heavy hitter", damage(n)),
+        IronDefense(n) => ("Iron defense", format!("{n} hits armored")),
+        TeamPlayer(n) => ("Team player", format!("Involved in all {n} KOs")),
+        MostDamage(n) => ("Most damage", format!("{n:.0} damage")),
+        MostKos(n) => ("Most KOs", if n == 1 { "1 KO".into() } else { format!("{n} KOs") }),
+        MostAssists(n) => ("Most assists", if n == 1 { "1 assist".into() } else { format!("{n} assists") }),
+        MostHits(n) => ("Most hits", format!("{n} landed")),
+        LongestCombo(n) => ("Longest combo", hits(n)),
+        LongestJuggle(n) => ("Longest juggle", hits(n)),
+        HardestHitter(n) => ("Hardest hitter", damage(n)),
+        MostDodges(n) => ("Most dodges", format!("{n} dodged")),
+        Untouchable(n) => ("Untouchable", format!("Fewest hits taken ({n})")),
+        Offstage(n) => ("Offstage KO", if n == 1 { "1 offstage KO".into() } else { format!("{n} offstage KOs") }),
+        Assisted(n) => ("Assisted finish", if n == 1 { "1 team finish".into() } else { format!("{n} team finishes") }),
+        HelpingHand(n) => ("Helping hand", format!("{n} assists")),
+        DamageDealer(n) => ("Damage dealer", format!("{n:.0}% of team damage")),
+        BestCombo(n) => ("Best combo", hits(n)),
+        BiggestHit(n) => ("Biggest hit", damage(n)),
+        Armored(n) => ("Hits armored", if n == 1 { "1 hit".into() } else { format!("{n} hits") }),
+        Dodged(n) => ("Attacks dodged", if n == 1 { "1 attack".into() } else { format!("{n} attacks") }),
+    }
 }
-
 pub const DETAILS_KEY: &str = "TAB";
 pub const DETAILS_HINT: [&str; 2] = ["MORE STATS", "MATCH SUMMARY"];
 pub const EXTRA_STATS: [&str; 4] = ["Dodges", "Offstage KOs", "Double KOs", "Team finishes"];

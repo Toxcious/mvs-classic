@@ -1,6 +1,7 @@
 //! The port's duel and team cards. The backdrop is cached in the podium's
 //! world widget. The nameplates and stats stay in screen space above the actors.
 mod duel;
+mod highlights;
 use super::*;
 use crate::bundle::Rgba;
 use crate::menu::screens::{
@@ -280,32 +281,6 @@ fn team_details(cx: &mut Cx<'_>, page: WidgetId, d: &EndOfGame, i: usize, height
     image(cx, page, [0., 0., WIDTH, 4.], None, edge);
 }
 
-fn highlight(d: &EndOfGame, i: usize) -> (String, &'static str) {
-    let p = &d.players[i];
-    let best = |v: fn(&mvs_sim::world::flow::PodiumEntry) -> f32| {
-        v(p) > 0. && d.players.iter().filter(|q| v(q) >= v(p)).count() == 1
-    };
-    if p.doubles > 0 {
-        (words::DOUBLE_KO.into(), "UI_Stat_DoubleRingouts_Icon")
-    } else if best(|q| q.damage_dealt) {
-        (words::MOST_DAMAGE.into(), "UI_Stat_MaxDamage_Icon")
-    } else if d.team_style != 2 && best(|q| q.assists as f32) {
-        (words::MOST_ASSISTS.into(), "UI_Stat_Assists_Icon")
-    } else if best(|q| q.ring_outs as f32) {
-        (words::MOST_KOS.into(), "UI_Stat_RingoutLeader_Icon")
-    } else if p.off_platform_ring_outs > 0 {
-        (words::OFFSTAGE_KO.into(), "UI_Stat_Ringouts_Icon")
-    } else if d.team_style != 2 && p.assisted > 0 {
-        (words::TEAM_FINISH.into(), "UI_Stat_Assists_Icon")
-    } else if p.dodges > 0 {
-        (words::attacks_dodged(p.dodges), "UI_Stat_Dodged_Icon")
-    } else if p.falls == 0 {
-        (words::CLEAN_GAME.into(), "UI_Stat_Dodged_Icon")
-    } else {
-        (String::new(), "")
-    }
-}
-
 /// Reuse the inventory label so the normal toast events update it.
 pub(crate) fn toast_stock(cx: &mut Cx<'_>, row: WidgetId, count: WidgetId, icon: &str) {
     for old in wd(cx, row).children.clone() {
@@ -362,6 +337,7 @@ pub(super) fn show(
     }
     let mut buttons = Vec::new();
     let mut records = Vec::new();
+    let awards = crate::results::awards::select(d);
     let ffa = d.team_style == 2;
     let winners = d.players.iter().filter(|p| p.is_winner).count();
     let ffa_places = ffa.then(|| crate::results::places(d, order));
@@ -509,20 +485,20 @@ pub(super) fn show(
         if compact {
             continue;
         }
-        let (award, badge) = highlight(d, i);
-        if !award.is_empty() {
+        if let Some(award) = awards[i] {
             image(cx, c, [25., y + 156., 350., 2.], None, alpha(WHITE, 0.18));
-            let icon = cx.view.bundle.result_art.get(badge).cloned();
-            if let Some(t) = icon {
-                image(cx, c, [72., y + 164., 42., 42.], Some(&t), WHITE);
-            }
-            label(cx, c, [115., y + 158., 210., 53.], &award, 25., WHITE);
+            let slot = panel(cx, "CanvasPanel", "CardHighlight");
+            place(cx, c, slot, [0., y + 158., WIDTH, 54.]);
+            highlights::draw(cx, slot, award, false);
         }
     }
     // Personal duel text is already on the 1920-wide canvas. The build's
     // header uses viewport units, including for a local winner's name.
-    let mut headline =
-        if d.duel() { duel::comparison(cx, canvas_root, d, order, pages, entrance).map(|id| (id, 1.)) } else { None };
+    let mut headline = if d.duel() {
+        duel::comparison(cx, canvas_root, d, order, pages, entrance, &awards).map(|id| (id, 1.))
+    } else {
+        None
+    };
     cx.visit::<CanvasProgressionContainer, _>(root, |controller, cx| {
         if let Some(header) = controller.card_header(cx) {
             if headline.is_none() && !ffa && !d.many_teams() {

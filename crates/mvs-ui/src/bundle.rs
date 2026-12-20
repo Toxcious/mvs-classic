@@ -902,7 +902,14 @@ impl Bundle {
                     if let Some((_, name)) = path.rsplit_once('.')
                         && ((name.starts_with("UI_Banner_") && name.ends_with("_Full"))
                             || (name.starts_with("UI_Stat_") && name.ends_with("_Icon"))
-                            || name == "ui_icons_trophy_victory")
+                            || matches!(
+                                name,
+                                "ui_icons_trophy_victory"
+                                    | "UI_Garnet_DefenseBuff"
+                                    | "UI_Garnet_AttackBuff"
+                                    | "UI_Stat_TierStar_Badge"
+                                    | "ui_roleicon_bruiser2"
+                            ))
                     {
                         b.result_art.insert(name.into(), path.into());
                     }

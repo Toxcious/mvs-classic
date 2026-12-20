@@ -128,6 +128,7 @@ pub(super) fn comparison(
     order: &[usize],
     pages: &mut Vec<[WidgetId; 2]>,
     entrance: &mut Entrance,
+    awards: &[Option<crate::results::awards::Award>],
 ) -> Option<WidgetId> {
     let ids = [order[0], order[1]];
     let colors = ids.map(|i| team(cx, d, i));
@@ -212,19 +213,13 @@ pub(super) fn comparison(
         }
     }
     for (j, i) in ids.into_iter().enumerate() {
-        let (award, badge) = highlight(d, i);
-        if award.is_empty() {
-            continue;
-        }
+        let Some(award) = awards[i] else { continue };
         let a = panel(cx, "CanvasPanel", "DuelHighlight");
         place(cx, summary, a, [j as f64 * 279., 527., 265., 103.]);
         entrance.reveal(cx, a, 1.08);
         image(cx, a, [0., 0., 265., 103.], None, col(0x111d39));
         image(cx, a, [0., 0., 265., 4.], None, colors[j]);
-        if let Some(t) = cx.view.bundle.result_art.get(badge).cloned() {
-            image(cx, a, [11., 27., 50., 50.], Some(&t), WHITE);
-        }
-        label(cx, a, [65., 4., 188., 98.], &award, 25., WHITE);
+        highlights::draw(cx, a, award, true);
     }
     let rows = ids.map(|i| detail_values(d, i));
     for (k, title) in words::DETAIL_ROWS.iter().enumerate() {

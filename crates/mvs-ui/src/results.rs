@@ -2,6 +2,8 @@
 //! screen, and the functions the end-of-game widgets compute from it (the stat sheets' rows and highlights, the
 //! podium's order). The widgets themselves are `menu::widgets::end_of_game`, the screen `menu::screens::results`.
 
+pub(crate) mod awards;
+
 use mvs_sim::world::flow::PodiumEntry;
 
 use crate::menu::arcade::ArcadeRun;
