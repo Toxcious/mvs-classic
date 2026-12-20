@@ -1984,10 +1984,16 @@ impl CustomGame {
     /// OnMapGridPopulated @5119). Accept -> SetMaps; the echo redraws the grid.
     /// Deviation: the port's stage select screen stands in for UI_LAB_MapSelector, the picked stage drawn behind it;
     /// its Confirm button is the build's Accept and its Back the build's cancel.
+    /// (the port's own big matches) A lobby of more than four players closes the maps whose stage has no start for
+    /// each (`map_plays`), the maps its start would pass over; the start still checks the lobby it has then.
     fn select_maps(&mut self, cx: &mut Cx<'_>) {
         let maps = cx.view.soft_maps(&LOBBY_MAP_ROTATIONS);
         let style = self.lobby().team_style();
-        let closed = maps.iter().filter(|m| !lobby_map_fits(&cx.view.bundle, m, style)).cloned().collect();
+        let shape = self.lobby().rules().match_shape();
+        let fits = |m: &String| {
+            lobby_map_fits(&cx.view.bundle, m, style) && (!shape.big || map_plays(&cx.view.bundle, m, shape))
+        };
+        let closed = maps.iter().filter(|m| !fits(m)).cloned().collect();
         let spec = StageSpec {
             maps,
             closed,

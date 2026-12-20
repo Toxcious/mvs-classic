@@ -282,6 +282,22 @@ pub fn match_team_style(style: u8) -> TeamStyle {
     }
 }
 
+/// The seats of the Local Play match the preferences start: two in 1 vs 1; in Teams and Free For All every seat of
+/// the preferences, the pads' four at the least and `seat_cap` at the most.
+pub fn match_seats(prefs: &mvs_settings::LocalPlaySettings) -> usize {
+    let seats = prefs.players.len().clamp(mvs_settings::LOCAL_PLAY_PADS, prefs.seat_cap());
+    if matches!(prefs.team_style, 1 | 2) { seats } else { 2 }
+}
+
+/// Whether the Local Play match of the preferences plays on the MapData `name`: the map's rotation holds the style
+/// (`Bundle::map_fits`) and, for a match of more seats than the pads' four (the port's own big matches), its stage has
+/// a start for each seat (`Bundle::map_holds_big`).
+pub fn local_map_plays(bundle: &crate::Bundle, prefs: &mvs_settings::LocalPlaySettings, name: &str) -> bool {
+    let style = match_team_style(prefs.team_style);
+    let big = match_seats(prefs) > mvs_settings::LOCAL_PLAY_PADS;
+    bundle.map_fits(name, style) && (!big || bundle.map_holds_big(name, style))
+}
+
 /// D8 TranslateTeamStyleToGameModeAlias (exec 14087d9a0): Free For All "FreeForAll", every other style "Versus".
 pub fn team_style_alias(style: u8) -> &'static str {
     if style == 2 { "FreeForAll" } else { "Versus" }
@@ -326,8 +342,7 @@ pub fn begin_local_play_match(
     // seats a team at the most (`seat_cap`) and name the count in the set-up (`MatchSetup::teams`), as a custom
     // lobby's; the build's Teams has two teams.
     let pads = mvs_settings::LOCAL_PLAY_PADS;
-    let seats = prefs.players.len().clamp(pads, prefs.seat_cap());
-    let count = [2, seats, seats, 2][usize::from(style)];
+    let count = match_seats(prefs);
     let no_seat = mvs_settings::LocalPlayPlayer::default();
     let mut players = Vec::new();
     let mut usernames = Vec::new();
@@ -399,7 +414,7 @@ pub fn begin_local_play_match(
     // maps alone, plays on any of Local Play's maps that holds one, so the match the screen faded out for starts)
     let team_style = match_team_style(style);
     let big = count > pads;
-    let plays = |n: &&String| view.bundle.map_fits(n, team_style) && (!big || view.bundle.map_holds_big(n, team_style));
+    let plays = |n: &&String| local_map_plays(&view.bundle, prefs, n);
     let maps = &view.bundle.menu.as_ref()?.maps;
     let mut names: Vec<&String> = prefs
         .maps
@@ -562,6 +577,24 @@ mod tests {
         settings.local_play.players.truncate(4);
         let start = begin_local_play_match(&view, &settings, &devices, &mut || 0.0).expect("a start");
         assert_eq!(start.map, "map_small");
+    }
+
+    #[test]
+    fn the_stage_select_closes_the_maps_a_big_match_passes_over() {
+        let view = eight_seat_view();
+        let mut lp = mvs_settings::LocalPlaySettings { team_style: 1, teams: 3, ..Default::default() };
+        lp.players = (0..6).map(mvs_settings::LocalPlayPlayer::seat).collect();
+        let plays = |lp: &mvs_settings::LocalPlaySettings| {
+            ["map_big", "map_small"].map(|m| local_map_plays(&view.bundle, lp, m))
+        };
+        assert_eq!(match_seats(&lp), 6);
+        assert_eq!(plays(&lp), [true, false], "six seats: only the stage that holds a big 2v2");
+        lp.players.truncate(4);
+        assert_eq!(plays(&lp), [true, true], "the pads' four fit every map of the style");
+        lp.team_style = 0;
+        lp.players = (0..8).map(mvs_settings::LocalPlayPlayer::seat).collect();
+        assert_eq!(match_seats(&lp), 2, "1 vs 1 takes two seats whatever is saved");
+        assert_eq!(plays(&lp), [true, true], "a 1 vs 1 is never big (its CustomDuos maps fit)");
     }
 
     #[test]

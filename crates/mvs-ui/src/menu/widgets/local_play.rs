@@ -1746,6 +1746,8 @@ impl LocalPlay {
     /// player count label, multi select, no dismiss at Accept (LabMapSelector.init); then MultiSelectedEvent ->
     /// OnMapsSelected @865, CanceledEvent -> OnMapSelectionCanceled @929. The maps outside the style's rotation are
     /// closed and a saved pick of them not ticked (IsMapAvailable?, `Bundle::map_fits`), as on the connected path.
+    /// (the port's own big matches) A match of more than four seats closes the maps whose stage has no start for each
+    /// (`local_map_plays`), the maps its start would pass over.
     /// Deviation: forced offline the build makes every map available, and a Free For All on a 1 vs 1 map loses
     /// players 3 and 4 off its edges.
     /// Deviation: the port's stage select screen stands in for UI_LAB_MapSelector, the picked stage drawn behind it;
@@ -1753,8 +1755,9 @@ impl LocalPlay {
     fn show_map_selector(&mut self, cx: &mut Cx<'_>) {
         let style = usize::from(style_of(cx)).min(3);
         let soft: Vec<String> = cx.view.offline_maps_local().to_vec();
-        let fits = crate::menu::local_play_match::match_team_style(style_of(cx));
-        let closed = soft.iter().filter(|n| !cx.view.bundle.map_fits(n, fits)).cloned().collect();
+        let prefs = &cx.prefs.local_play;
+        let plays = |n: &&String| crate::menu::local_play_match::local_map_plays(&cx.view.bundle, prefs, n);
+        let closed = soft.iter().filter(|n| !plays(n)).cloned().collect();
         // MapSlugsToData: the soft maps whose slug was saved
         let saved = cx.prefs.local_play.maps.clone();
         let selected: Vec<String> =
