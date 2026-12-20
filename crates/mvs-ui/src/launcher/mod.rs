@@ -550,9 +550,10 @@ impl PageState {
     }
 }
 
-/// The painter's slot of Home's picture, and of the first note picture (the others follow it).
+/// The two fixed pictures precede the variable-length list of patch note pictures.
 const HOME_PICTURE: u32 = 0;
-const NOTE_PICTURES: u32 = 1;
+const WORDMARK: u32 = 1;
+const NOTE_PICTURES: u32 = 2;
 
 /// The launcher's page on the GPU.
 pub struct LauncherUi {
@@ -570,12 +571,9 @@ impl std::fmt::Debug for LauncherUi {
 
 impl LauncherUi {
     pub fn new(gpu: &Gpu) -> Result<LauncherUi> {
-        Ok(LauncherUi {
-            painter: Painter::new(gpu)?,
-            fonts: Fonts::new()?,
-            stars: sky::stars(),
-            page: PageState::default(),
-        })
+        let mut painter = Painter::new(gpu)?;
+        painter.set_picture(WORDMARK, Some(sky::wordmark_texture(gpu)?.into()));
+        Ok(LauncherUi { painter, fonts: Fonts::new()?, stars: sky::stars(), page: PageState::default() })
     }
 
     /// Home's picture (the night Treehouse), or none.

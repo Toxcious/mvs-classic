@@ -1,9 +1,8 @@
 //! The launcher's backgrounds and wordmark: the night
 //! sky of the splash and setup with its drifting glows, Home's sky under the night Treehouse picture and the picture's
-//! lit windows, smoke, twinkles and fireflies, the stars of a fixed seed, the wordmark drawn in type.
+//! lit windows, smoke, twinkles and fireflies, the stars of a fixed seed, the Classic wordmark.
 
 use super::draw::Canvas;
-use super::fonts::Face;
 use super::paint::{CLEAR, Fill, Kind, Rgba, Shape, hex, rgba};
 
 /// A wandering glow: size, colour, centre (%), opacity, its keys, its period (s), alternating.
@@ -333,72 +332,24 @@ fn alive(c: &mut Canvas, r: [f32; 4], op: f32) {
     }
 }
 
-/// The wordmark: MVS in Barlow 900 italic at `size` with its gradient and ledge, the CLASSIC tag over its lower right;
-/// `x`, `y` its box's top left. Its box's width and height.
-pub fn wordmark(c: &mut Canvas, x: f32, y: f32, size: f32) -> [f32; 2] {
-    let spacing = -0.02 * size;
-    let line = c.fonts.normal(Face::Wordmark, size * c.s) / c.s;
-    let tw = c.width(Face::Wordmark, size, spacing, "MVS") + 10.0;
-    // (the span's font shorthand sets its line-height to normal: the box is that line's)
-    let bh = line;
-    let ty = y;
-    let (asc, desc) = c.fonts.ascent(Face::Wordmark, size * c.s);
-    let base = ty + c.fonts.baseline(Face::Wordmark, size * c.s, line * c.s) / c.s;
-    let (top, bottom) = (base - asc / c.s, base + desc / c.s);
-    // drop-shadow(0 12px 26px rgba(3,10,40,.52)), drop-shadow(0 3px 0 #964716)
-    c.text_with(
-        Face::Wordmark,
-        size,
-        spacing,
-        x,
-        ty + 12.0,
-        line,
-        "MVS",
-        Fill::Solid(rgba(3, 10, 40, 0.22)),
-        None,
-        1.0,
-    );
-    c.text_with(Face::Wordmark, size, spacing, x, ty + 3.0, line, "MVS", Fill::Solid(hex(0x964716, 1.0)), None, 1.0);
-    let fill = c.linear(
-        &[
-            (0.06, hex(0xffeca8, 1.0)),
-            (0.40, hex(0xf9c850, 1.0)),
-            (0.70, hex(0xf0a030, 1.0)),
-            (0.96, hex(0xe27f2c, 1.0)),
-        ],
-        [x, top],
-        [x, bottom],
-    );
-    c.text_with(Face::Wordmark, size, spacing, x, ty, line, "MVS", fill, None, 1.0);
-    // The tag: right -16, bottom -6, skew(-12deg) rotate(-4deg).
-    let px = 28.0;
-    let tag_spacing = 0.14 * px;
-    let tline = c.fonts.normal(Face::Display, px * c.s) / c.s;
-    let tw2 = c.width(Face::Display, px, tag_spacing, "CLASSIC") + 30.0;
-    let th = tline + 1.0;
-    let r = [x + tw + 16.0 - tw2, y + bh + 6.0 - th, tw2, th];
-    let (sk, rot) = ((-12.0f32).to_radians().tan(), (-4.0f32).to_radians());
-    let (cs, sn) = (rot.cos(), rot.sin());
-    // skew * rotate (CSS applies the rightmost first)
-    let m = [cs + sk * sn, -sn + sk * cs, sn, cs];
-    c.xf = Some((m, [r[0] + r[2] * 0.5, r[1] + r[3] * 0.5]));
-    c.shadow([r[0], r[1] + 10.0, r[2], r[3]], rgba(3, 10, 40, 0.45), 3.0, 20.0);
-    c.solid([r[0], r[1] + 3.0, r[2], r[3]], hex(0x6c0f1c, 1.0), 3.0);
-    let f = c.down(&[(0.0, hex(0xe64f5b, 1.0)), (0.55, hex(0xc92a3b, 1.0)), (1.0, hex(0xa91e31, 1.0))], r);
-    c.rect(r, f, 3.0);
-    c.solid([r[0] + 2.0, r[1], r[2] - 4.0, 1.0], rgba(255, 255, 255, 0.4), 0.0);
-    c.text_with(
-        Face::Display,
-        px,
-        tag_spacing,
-        r[0] + 16.0,
-        r[1] + 1.0,
-        tline,
-        "CLASSIC",
-        Fill::Solid([1.0; 4]),
-        None,
-        1.0,
-    );
-    c.xf = None;
-    [tw, bh]
+/// The same artwork as the app icons, rasterised once by tools/dev/launcher-icon.js.
+pub fn wordmark_texture(gpu: &mvs_render::gpu::Gpu) -> crate::Result<mvs_render::gpu::Texture> {
+    let png = include_bytes!("../../launcher/wordmark.png");
+    let invalid = |e: png::DecodingError| crate::Error::Format { what: "launcher wordmark".into(), why: e.to_string() };
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().map_err(invalid)?;
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap_or_default()];
+    let info = reader.next_frame(&mut pixels).map_err(invalid)?;
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return Err(crate::Error::Format { what: "launcher wordmark".into(), why: "expected RGBA8".into() });
+    }
+    super::paint::picture_texture(gpu, info.width, info.height, &pixels)
+}
+
+/// Preserve the artwork's aspect ratio in the space reserved by each page.
+pub fn wordmark_width(height: f32) -> f32 {
+    height * (618.0 / 339.0)
+}
+
+pub fn wordmark(c: &mut Canvas, x: f32, y: f32, height: f32) {
+    c.picture(super::WORDMARK, [x, y, wordmark_width(height), height], 0.0, 1.0, 1.0, None);
 }

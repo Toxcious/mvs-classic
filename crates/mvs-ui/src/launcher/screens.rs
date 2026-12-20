@@ -119,11 +119,11 @@ fn panel(c: &mut Canvas, r: [f32; 4], bg: Rgba, border: Rgba) {
 
 fn splash(c: &mut Canvas, m: &Model, stars: &[Star]) {
     sky::simple(c, stars);
-    let wm_line = c.fonts.normal(Face::Wordmark, 128.0 * c.s) / c.s;
+    let wm_line = 156.0;
     let h = wm_line + 56.0 + 4.0 + 12.0 + 18.0;
     let y = (c.size[1] - h) * 0.5;
-    let ww = c.width(Face::Wordmark, 128.0, -2.56, "MVS") + 10.0;
-    sky::wordmark(c, (c.size[0] - ww) * 0.5, y, 128.0);
+    let ww = sky::wordmark_width(wm_line);
+    sky::wordmark(c, (c.size[0] - ww) * 0.5, y, wm_line);
     let bx = (c.size[0] - 220.0) * 0.5;
     let by = y + wm_line + 56.0;
     indeterminate(c, [bx, by, 220.0, 4.0]);
@@ -200,13 +200,13 @@ fn setup(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Star], out: &mu
 /// The brand column: the wordmark, the line, the steps, the foot.
 fn brand(c: &mut Canvas, step: u32) {
     let (x, top, bottom) = (64.0, 70.0, c.size[1] - 40.0);
-    let wm = c.fonts.normal(Face::Wordmark, 112.0 * c.s) / c.s;
+    let wm = 138.0;
     let lead = c.lines(Face::Body, 16.5, 320.0, w::TAGLINE);
     let lh = 16.5 * 1.45;
     let li = 3.0 + 15.5 * 1.45 + 1.0 + 14.0 * 1.45;
     let h = wm + 30.0 + lead.len() as f32 * lh + 44.0 + (li + 20.0) * 2.0 + li;
     let mut y = top + ((bottom - top - 40.0) - h) * 0.5;
-    sky::wordmark(c, x - 4.0, y, 112.0);
+    sky::wordmark(c, x - 4.0, y, wm);
     y += wm + 30.0;
     for l in &lead {
         c.text(Face::Body, 16.5, x, y, lh, l, DIM);
@@ -1324,7 +1324,8 @@ fn moon_and_logo(c: &mut Canvas) {
     // The wordmark, its moonlight, the rule and the tagline.
     let (x, y) = (64.0, 36.0);
     soft(c, [x + 120.0, y + 40.0], [230.0, 120.0], rgba(150, 180, 255, 0.07), breathe);
-    let [_, wh] = sky::wordmark(c, x - 4.0, y, 104.0);
+    let wh = 128.0;
+    sky::wordmark(c, x - 4.0, y, wh);
     let ry = y + wh + 26.0;
     let f = c.linear(&[(0.0, hex(0xf9c850, 0.9)), (1.0, hex(0xe27f2c, 0.0))], [x, ry], [x + 120.0, ry]);
     c.rect([x, ry, 120.0, 2.0], f, 1.0);

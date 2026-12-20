@@ -1,4 +1,4 @@
-//! The launcher's type (app/launcher/styles.css's faces): the bundled Barlow, Barlow Condensed and Rubik, the
+//! The launcher's type (app/launcher/styles.css's faces): the bundled Barlow Condensed and Rubik, the
 //! system's Segoe UI for body text and its monospace face for paths and logs; glyphs rasterised by FreeType at the size the window shows them,
 //! packed in the painter's atlas; a line's width, its glyphs placed, paragraphs wrapped at word boundaries.
 
@@ -24,13 +24,11 @@ pub enum Face {
     Bold,
     /// Barlow Condensed 800 italic (`--display`, the headings).
     Display,
-    /// Barlow 900 italic (the wordmark's MVS).
-    Wordmark,
     /// Cascadia Mono, else Consolas, else Rubik (`--mono`).
     Mono,
 }
 
-const FACES: [Face; 7] = [Face::Body, Face::Medium, Face::Semi, Face::Bold, Face::Display, Face::Wordmark, Face::Mono];
+const FACES: [Face; 6] = [Face::Body, Face::Medium, Face::Semi, Face::Bold, Face::Display, Face::Mono];
 
 fn bundled(f: Face) -> &'static [u8] {
     match f {
@@ -39,7 +37,6 @@ fn bundled(f: Face) -> &'static [u8] {
         Face::Semi => include_bytes!("../../launcher/fonts/Rubik-SemiBold.ttf"),
         Face::Bold => include_bytes!("../../launcher/fonts/Rubik-Bold.ttf"),
         Face::Display => include_bytes!("../../launcher/fonts/BarlowCondensed-ExtraBoldItalic.ttf"),
-        Face::Wordmark => include_bytes!("../../launcher/fonts/Barlow-BlackItalic.ttf"),
     }
 }
 
