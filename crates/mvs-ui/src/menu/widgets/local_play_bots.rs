@@ -99,7 +99,9 @@ impl BotSeats {
         }
         self.rows.clear();
         let prefs = cx.prefs.local_play.clone();
-        let seats = prefs.players.len().clamp(LOCAL_PLAY_PADS, LOCAL_PLAY_MAX);
+        // (three or four teams: the seats the match takes, two a team; `seat_cap`)
+        let cap = prefs.seat_cap();
+        let seats = prefs.players.len().clamp(LOCAL_PLAY_PADS, cap);
         let mut icons = Vec::new();
         for i in LOCAL_PLAY_PADS..seats {
             let p = seat_player(cx, &prefs, i);
@@ -121,7 +123,7 @@ impl BotSeats {
                 c.kick_player_clicked.add(Handler { owner: me, id: B_REMOVE });
             });
         }
-        if seats < LOCAL_PLAY_MAX {
+        if seats < cap {
             let slot = MenuView::create(cx, "WBP_CustomGamePlayer");
             cx.visit::<CustomGamePlayer, _>(slot, |c, _| c.slot_is_empty = true);
             let invite = cx.view.tree().find_in(slot, "btn_InvitePlayer");

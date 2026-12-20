@@ -195,6 +195,9 @@ pub struct LocalPlaySettings {
     pub hazards: bool,
     /// The map selector's slugs (Set-LocalPlay-Maps).
     pub maps: Vec<String>,
+    /// (the port's own) The Teams style's team count, one of `TEAM_COUNTS` (2 to 4): the settings' Teams row. The
+    /// build's Teams has two.
+    pub teams: u8,
     /// By slot (Player Index): the four of the pads, then (the port's own big matches) up to four bots'
     /// (`LOCAL_PLAY_MAX`). Never fewer than `LOCAL_PLAY_PADS`.
     pub players: Vec<LocalPlayPlayer>,
@@ -211,6 +214,7 @@ impl Default for LocalPlaySettings {
             time: 420,
             hazards: true,
             maps: Vec::new(),
+            teams: 2,
             players: vec![LocalPlayPlayer::default(); LOCAL_PLAY_PADS],
         }
     }
@@ -218,22 +222,45 @@ impl Default for LocalPlaySettings {
 
 impl LocalPlaySettings {
     /// The match's team count for the style and the seats (`mvs-sim` `setup::team_count`): Free For All one per
-    /// seat, at least four; every other style two.
+    /// seat, at least four; Teams the Teams row's (`teams`); 1 vs 1 two.
     pub fn team_count(&self) -> usize {
-        if self.team_style == 2 { self.players.len().clamp(LOCAL_PLAY_PADS, LOCAL_PLAY_MAX) } else { 2 }
+        match self.team_style {
+            2 => self.players.len().clamp(LOCAL_PLAY_PADS, LOCAL_PLAY_MAX),
+            1 => usize::from(self.teams),
+            _ => 2,
+        }
     }
 
-    /// (the port's own big matches) The team of seat `i`: a bot seat's own index in Free For All; else its saved
-    /// `team_index` where it is below the style's team count, or the alternating default `i % 2` (so the bots past the
-    /// pads split evenly in Teams).
+    /// (the port's own) Teams of three or four teams (`teams`): each team two seats at the most, as a custom
+    /// lobby's.
+    pub fn many_teams(&self) -> bool {
+        self.team_style == 1 && self.teams > 2
+    }
+
+    /// (the port's own) The most seats the match takes: two a team with three or four teams (`many_teams`), else
+    /// `LOCAL_PLAY_MAX`. The seats past it are kept for another style and sit this one out.
+    pub fn seat_cap(&self) -> usize {
+        if self.many_teams() { 2 * usize::from(self.teams) } else { LOCAL_PLAY_MAX }
+    }
+
+    /// (the port's own big matches) The team of seat `i`: a bot seat's own index in Free For All, its turn `i %
+    /// teams` with three or four teams (a bot seat has no team step: the turn spreads the bots over the teams);
+    /// else its saved `team_index` where it is below the style's team count, or the default turn `i % 2` (`i %
+    /// teams` with three or four), so the bots past the pads split evenly in Teams.
     pub fn seat_team(&self, i: usize) -> u8 {
         let own = u8::try_from(i).unwrap_or(u8::MAX);
-        if self.team_style == 2 && i >= LOCAL_PLAY_PADS {
-            return own;
+        let turn = own % if self.many_teams() { self.teams } else { 2 };
+        if i >= LOCAL_PLAY_PADS {
+            if self.team_style == 2 {
+                return own;
+            }
+            if self.many_teams() {
+                return turn;
+            }
         }
         match self.players.get(i) {
             Some(p) if usize::from(p.team_index) < self.team_count() => p.team_index,
-            _ => own % 2,
+            _ => turn,
         }
     }
 
@@ -357,6 +384,7 @@ pub(crate) fn local_play_from(root: &Map<String, Value>, empty: &Map<String, Val
         time: take(s, "time", d.time, any),
         hazards: take(s, "hazards", d.hazards, any),
         maps: take(s, "maps", d.maps, any),
+        teams: take(s, "teams", d.teams, |v| mvs_protocol::lobby_rules::TEAM_COUNTS.contains(v)),
         players: d.players,
     };
     if let Some(a) = s.get("players").and_then(Value::as_array) {
@@ -470,8 +498,17 @@ mod tests {
         assert_eq!(teams, [1, 1, 0, 0, 0, 1]);
         assert_eq!(lp.players[5].bot_difficulty, 6);
         assert_eq!((0..6).map(|i| lp.seat_team(i)).collect::<Vec<_>>(), [1, 1, 0, 0, 0, 1]);
+        let three = LocalPlaySettings { teams: 3, ..lp.clone() };
+        assert_eq!((three.team_count(), three.seat_cap()), (3, 6));
+        // (three teams: the pads keep a saved team below three; the bots take their turn i % 3)
+        assert_eq!((0..6).map(|i| three.seat_team(i)).collect::<Vec<_>>(), [1, 1, 0, 0, 1, 2]);
+        let back = Settings::from_value(&json!({ "local_play": { "team_style": 1, "teams": 4 } })).local_play;
+        assert_eq!((back.teams, back.team_count(), back.seat_cap()), (4, 4, LOCAL_PLAY_MAX));
+        let odd = Settings::from_value(&json!({ "local_play": { "teams": 5 } })).local_play;
+        assert_eq!(odd.teams, 2, "a count past TEAM_COUNTS reads as two");
         let ffa = LocalPlaySettings { team_style: 2, ..lp };
         assert_eq!((ffa.team_count(), ffa.seat_team(1), ffa.seat_team(5)), (6, 1, 5));
+        assert!(!LocalPlaySettings { teams: 3, ..ffa }.many_teams(), "a team count in Free For All is not read");
         // (an older file's Lab Tools keys are not read)
         let old = Settings::from_value(&json!({ "lab": { "tools_on": true, "page": 2, "show": { "hit": true } } }));
         assert_eq!(old.lab, LabSettings::default());

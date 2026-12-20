@@ -1,6 +1,7 @@
 //! Local Play's match settings modal (modal id "localPlayMatchSettings", UI_LocalPlay Show Match Settings @25330):
 //! UI_QuickMatchSettings, three drop menus (Game Mode, Ringouts, Time),
-//! the hazards toggle and Done / the close button.
+//! the hazards toggle and Done / the close button. (the port's own) A Teams row under Game Mode, shown in Teams: the
+//! team count, 2 to 4 (`LocalPlaySettings::teams`), as a custom lobby's Teams row.
 //!
 //! The settings are the LocalPlay preferences (mvs-settings `LocalPlaySettings`), read at PostShow (Load) and written
 //! at PreDismiss (Save), whichever way the modal closes. UI_LocalPlay's OnModalDismissed (@26059) then runs its Handle
@@ -14,13 +15,16 @@ use super::common::ModalBase;
 use super::common::fill_page;
 use super::controls::bar_buttons::P_ID;
 use super::controls::buttons::{ButtonMain, IconButton, ToggleSwitch};
-use super::controls::drop_menu::DropMenu;
+use super::controls::drop_menu::{DropMenu, own_item};
 use super::controls::interactor::{self, batch_set_context};
 use super::controls::{find, wd};
+use super::custom_settings::drop_menu_like;
 use super::input_binding_modal::CapturePlayersFocus;
 use crate::menu::controller::{Controller, Cx, Handler};
+use crate::menu::custom_text as text;
 use crate::menu::manager::{Manager, Modal};
-use crate::slate::WidgetId;
+use crate::slate::{Vis, WidgetId};
+use mvs_protocol::lobby_rules::TEAM_COUNTS;
 
 /// ETeamStyleMC (native: the name table in mvs.exe @0x3b00ca8 lists Solos, Duos, FFA, Other, COUNT; the graph's
 /// switches take 0..3 in that order): 0 1v1, 1 Teams, 2 FFA, 3 Other, the class default of CurrentTeamStyle.
@@ -55,6 +59,8 @@ pub struct QuickMatchSettings {
     current_team_style: usize,
     config_changed: bool,
     default_time_selections: Vec<Value>,
+    /// (the port's own) The Teams row, under Game Mode (`make_teams_row`), and the visibility it shows with.
+    teams: Option<(WidgetId, Vis)>,
 }
 
 impl QuickMatchSettings {
@@ -64,7 +70,21 @@ impl QuickMatchSettings {
             current_team_style: OTHER,
             config_changed: false,
             default_time_selections: Vec::new(),
+            teams: None,
         })
+    }
+
+    /// (the port's own) The Teams row: a drop menu like Game Mode's, right under it, of the counts of `TEAM_COUNTS`.
+    fn make_teams_row(&mut self, cx: &mut Cx<'_>) {
+        let like = Self::menu(cx, MENUS[0]);
+        let Some(parent) = cx.view.tree().widget(like).parent else { return };
+        let at = cx.view.tree().widget(parent).children.iter().position(|c| *c == like).map(|i| i + 1);
+        let items = TEAM_COUNTS.iter().map(|n| own_item(&n.to_string(), &n.to_string())).collect();
+        let Some(w) = drop_menu_like(cx, like, "UI_DropMenu_Teams", text::TEAMS, items) else { return };
+        crate::menu::view::MenuView::add_child(cx, parent, w, at);
+        cx.visit::<DropMenu, _>(w, |m, cx| m.initialize(cx));
+        let shown = cx.view.tree().widget(like).vis;
+        self.teams = Some((w, shown));
     }
 
     fn menu(cx: &Cx<'_>, name: &str) -> WidgetId {
@@ -88,8 +108,9 @@ impl QuickMatchSettings {
         self.base.context = ctx.to_string();
         let list = Self::interactors(cx);
         batch_set_context(cx, &list, ctx);
-        for n in MENUS {
-            let m = Self::menu(cx, n);
+        let teams = self.teams.map(|(w, _)| w);
+        let menus: Vec<WidgetId> = MENUS.iter().map(|n| Self::menu(cx, n)).chain(teams).collect();
+        for m in menus {
             cx.visit_dyn(m, |_, cx| DropMenu::update_context(cx, ctx, Some(0)));
         }
         let cap = find(cx, "UI_CapturePlayersFocus");
@@ -113,6 +134,9 @@ impl QuickMatchSettings {
         let s = cx.prefs.local_play.clone();
         let slug = ["1v1", "2v2", "ffa", "2v2"].get(usize::from(s.team_style)).copied().unwrap_or("");
         Self::set_active(cx, MENUS[0], slug);
+        if let Some((w, _)) = self.teams {
+            cx.visit::<DropMenu, _>(w, |d, cx| d.set_active_by_id(cx, &s.teams.to_string()));
+        }
         self.validate(cx);
         if [0, 1, 3].contains(&s.team_style) {
             Self::set_active(cx, MENUS[1], &s.ringouts.to_string());
@@ -133,7 +157,11 @@ impl QuickMatchSettings {
             let t = find(cx, "Toggle_Hazards");
             cx.visit::<ToggleSwitch, _>(t, |t, _| t.is_on).unwrap_or(false)
         };
+        let teams = self.teams.and_then(|(w, _)| cx.visit::<DropMenu, _>(w, |d, _| d.current_selected_id.clone()));
         let l = &mut cx.prefs.local_play;
+        if let Some(n) = teams.and_then(|id| id.parse::<u8>().ok()).filter(|n| TEAM_COUNTS.contains(n)) {
+            l.teams = n;
+        }
         l.team_style = team as u8;
         l.ringouts = ringouts;
         l.time = time;
@@ -154,6 +182,10 @@ impl QuickMatchSettings {
         self.current_team_style = style;
         let main = cx.view.tree().find_in(ringouts, "mainInteractor");
         interactor::set_interactable(cx, main, slug == "1v1" || slug == "2v2");
+        // (the port's own) the Teams row in Teams alone
+        if let Some((w, shown)) = self.teams {
+            wd(cx, w).vis = if style == 1 { shown } else { Vis::Collapsed };
+        }
         if self.config_changed {
             let items = self.time_selections_for_team_style(style);
             cx.view.tree_mut().set_prop(time, "Items", Value::Array(items));
@@ -219,6 +251,9 @@ impl Modal for QuickMatchSettings {
     /// PreShow(Modal ID) @40: Default Time Selections = the Time menu's Items, SetupManualNavigation.
     fn pre_show(&mut self, cx: &mut Cx<'_>, id: &str) {
         self.base.pre_show(cx, id);
+        if self.teams.is_none() {
+            self.make_teams_row(cx);
+        }
         let time = Self::menu(cx, MENUS[2]);
         self.default_time_selections =
             cx.view.tree().props(time).get("Items").and_then(Value::as_array).cloned().unwrap_or_default();

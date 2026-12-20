@@ -112,6 +112,21 @@ fn default_state_for_player(player: i32, style: u8) -> i32 {
 /// Increment Team's WrapInt maximum per team style (UI_MatchSetup_Player @15373-15583: 1v1 1, Teams 1, FFA 3, none 0)
 const TEAM_MAX: [i32; 4] = [1, 1, 3, 0];
 
+/// Increment Team's WrapInt maximum: `TEAM_MAX` of the style.
+/// Deviation: (the port's own) Teams wraps at the Teams row's count (`LocalPlaySettings::teams`, 2 to 4); the
+/// build's Teams has two teams.
+fn team_max(cx: &Cx<'_>) -> i32 {
+    let l = &cx.prefs.local_play;
+    if l.team_style == 1 { i32::from(l.teams.max(2)) - 1 } else { TEAM_MAX[usize::from(l.team_style).min(3)] }
+}
+
+/// (the port's own) The team count of the style's config, as `handle_match_settings` compares it: the Teams row's in
+/// Teams, else 2.
+fn config_teams(cx: &Cx<'_>) -> u8 {
+    let l = &cx.prefs.local_play;
+    if l.team_style == 1 { l.teams } else { 2 }
+}
+
 fn handler(cx: &Cx<'_>, id: u32) -> Handler {
     Handler { owner: cx.w, id }
 }
@@ -773,9 +788,9 @@ impl MatchSetupPlayer {
     }
 
     /// Increment Team @15373: WrapInt(Team Index, Increment, 0, TEAM_MAX[style]) (UI_Functions WrapInt: below 0 -> the
-    /// maximum, above it -> 0)
+    /// maximum, above it -> 0; `team_max`)
     fn increment_team(&mut self, cx: &mut Cx<'_>, dir: i32) {
-        let max = TEAM_MAX[usize::from(style_of(cx)).min(3)];
+        let max = team_max(cx);
         let t = self.team_index + dir;
         self.set_team_index(
             cx,
@@ -1223,6 +1238,8 @@ pub struct LocalPlay {
     /// UI_LP_SetupState: 0 Characters, 1 Customization, 2 Maps; the class default UI_LP_MAX
     setup_state: i32,
     config_style: Option<u8>,
+    /// (the port's own) The config's team count (`config_teams`): another count is a new config too.
+    config_teams: u8,
     /// Toggle Characters Mode's timeline (@21235 -> @17088 -> @1685, 0.45 s real time), < 0 = idle
     toggle_at: f64,
     character_mode: bool,
@@ -1247,6 +1264,7 @@ impl LocalPlay {
             base: ModalBase::default(),
             setup_state: 3,
             config_style: None,
+            config_teams: 2,
             toggle_at: -1.0,
             character_mode: false,
             shadow: Default::default(),
@@ -1313,7 +1331,7 @@ impl LocalPlay {
             B_ADD => {
                 let Some((character, skin)) = arg.downcast_ref::<(String, String)>() else { return };
                 let i = seats.len().max(mvs_settings::LOCAL_PLAY_PADS);
-                if i >= mvs_settings::LOCAL_PLAY_MAX {
+                if i >= cx.prefs.local_play.seat_cap() {
                     return;
                 }
                 let mut seat = mvs_settings::LocalPlayPlayer::seat(i);
@@ -1405,18 +1423,21 @@ impl LocalPlay {
     /// Handle Match Settings @26142: a new config (none yet, or another team style) resets the slots to the style's
     /// defaults (@6334: Set State(DefaultStateForPlayer, true), Set Team Index(DefaultTeamIndexForPlayer), the grid
     /// column DefaultColumnForMode) and the screen to the character step (@27004); each slot's focus (@12765); the
-    /// title and the settings line (@26219)
+    /// title and the settings line (@26219). (the port's own) Another team count of the Teams row is a new config,
+    /// and Teams' default teams take turns over its count (`i % teams`: the build's 0, 1, 0, 1 with two).
     fn handle_match_settings(&mut self, cx: &mut Cx<'_>) {
         let style = style_of(cx);
-        let changed = self.config_style != Some(style);
+        let teams = config_teams(cx);
+        let changed = self.config_style != Some(style) || self.config_teams != teams;
         self.config_style = Some(style);
+        self.config_teams = teams;
         for i in 0..4usize {
             Self::slot_do(cx, i, |p, cx| p.handle_match_settings(cx));
             if !changed {
                 continue;
             }
             let pi = i as i32;
-            let team = if style == 1 { [0, 1, 0, 1][i] } else { pi };
+            let team = if style == 1 { pi % i32::from(teams) } else { pi };
             let col = if style == 1 {
                 [0, 2, 1, 3][i]
             } else if style == 3 {
@@ -1458,6 +1479,10 @@ impl LocalPlay {
         let t = if l.time > 0 { format!("{} MIN", l.time / 60) } else { "NO TIME LIMIT".to_string() };
         let h = if l.hazards { "HAZARDS ON" } else { "HAZARDS OFF" };
         match l.team_style {
+            // (the port's own) three or four teams: their count first
+            1 if l.many_teams() => {
+                format!("{} {}, {} RINGOUTS, {t}, {h}", l.teams, custom_text::TEAMS.to_uppercase(), l.ringouts)
+            }
             0 | 1 => format!("{} RINGOUTS, {t}, {h}", l.ringouts),
             2 => format!("HIGHEST SCORE WINS, {t}, {h}"),
             _ => format!("{t}, {h}"),
@@ -1506,7 +1531,8 @@ impl LocalPlay {
             if !(i == 0 || (assigned && !saved.character_slug.is_empty())) {
                 continue;
             }
-            let team = i32::from(saved.team_index);
+            // (the port's own) a saved team past the Teams row's count takes its turn (`seat_team`)
+            let team = i32::from(cx.prefs.local_play.seat_team(i));
             Self::slot_do(cx, i, move |p, cx| {
                 p.set_state(cx, CHARACTER, true);
                 if teams {
@@ -1574,6 +1600,17 @@ impl LocalPlay {
         if style_of(cx) != 1 {
             return;
         }
+        if cx.prefs.local_play.many_teams() {
+            let count = self.team_counts(cx, Some(joined), None);
+            let team = usize::try_from(self.shadow[joined].team).unwrap_or(0).min(3);
+            if count[team] > 2 {
+                let n = usize::from(cx.prefs.local_play.teams).min(4);
+                let fewest = (0..n).min_by_key(|&k| count[k]).unwrap_or(0);
+                let t = i32::try_from(fewest).unwrap_or(0);
+                Self::slot_do(cx, joined, move |p, cx| p.set_team_index(cx, t));
+            }
+            return;
+        }
         let mut count = [0; 4];
         for (i, s) in self.shadow.iter().enumerate() {
             // (a slot just sent to the character step by its join is counted as it will be)
@@ -1587,6 +1624,47 @@ impl LocalPlay {
             let t = if team == 0 { 1 } else { 0 };
             Self::slot_do(cx, joined, move |p, cx| p.set_team_index(cx, t));
         }
+    }
+
+    /// (the port's own) Three or four teams (`LocalPlaySettings::many_teams`): the seats on each team, the pads from
+    /// the character step on (`joined` counted as there, `but` left out) and the bot seats the match takes
+    /// (`seat_cap`).
+    fn team_counts(&self, cx: &Cx<'_>, joined: Option<usize>, but: Option<usize>) -> [usize; 4] {
+        let mut count = [0; 4];
+        for (i, s) in self.shadow.iter().enumerate() {
+            let st = if Some(i) == joined && s.state == VACANT { CHARACTER } else { s.state };
+            if st >= CHARACTER && Some(i) != but {
+                count[usize::try_from(s.team).unwrap_or(0).min(3)] += 1;
+            }
+        }
+        let l = &cx.prefs.local_play;
+        for i in mvs_settings::LOCAL_PLAY_PADS..l.players.len().min(l.seat_cap()) {
+            count[usize::from(l.seat_team(i)).min(3)] += 1;
+        }
+        count
+    }
+
+    /// (the port's own) Three or four teams hold two seats each, as a custom lobby's: a pad's team step onto a full
+    /// team goes on in its direction to the next team with room (back to its own when there is none).
+    fn keep_teams_of_two(&mut self, cx: &mut Cx<'_>, p: usize, old: i32, t: i32) {
+        if !cx.prefs.local_play.many_teams() || old == t || self.shadow[p].state < CHARACTER {
+            return;
+        }
+        let count = self.team_counts(cx, None, Some(p));
+        let n = i32::from(cx.prefs.local_play.teams);
+        if count[usize::try_from(t).unwrap_or(0).min(3)] < 2 {
+            return;
+        }
+        let dir = if (old + 1).rem_euclid(n) == t { 1 } else { -1 };
+        let mut to = old;
+        for k in 1..n {
+            let c = (t + dir * k).rem_euclid(n);
+            if c == old || count[usize::try_from(c).unwrap_or(0).min(3)] < 2 {
+                to = c;
+                break;
+            }
+        }
+        Self::slot_do(cx, p, move |s, cx| s.set_team_index(cx, to));
     }
 
     /// OnControllerConnectionChanged @29923 (FighterGameInstance's OnControllerConnectionChange, heard before the id
@@ -1851,7 +1929,7 @@ impl LocalPlay {
         } else if s == SKIN {
             self.set_state(cx, 0, false);
         } else if s == SOFT_LOCKED {
-            if all(self, SOFT_LOCKED) && self.are_teams_valid(style) {
+            if all(self, SOFT_LOCKED) && self.are_teams_valid(cx, style) {
                 self.set_state(cx, 1, false);
             }
         } else if s == READY && all(self, READY) {
@@ -1915,8 +1993,14 @@ impl LocalPlay {
         (count, count == REQUIRED[usize::from(style).min(3)])
     }
 
-    /// AreTeamsValid? @1061: the joined slots per team against the style's team size and team count
-    fn are_teams_valid(&self, style: u8) -> bool {
+    /// AreTeamsValid? @1061: the joined slots per team against the style's team size and team count. (the port's own)
+    /// Three or four teams: every team of the count holds one seat or two, the pads' and the bots' (`team_counts`).
+    fn are_teams_valid(&self, cx: &Cx<'_>, style: u8) -> bool {
+        if style == 1 && cx.prefs.local_play.many_teams() {
+            let n = usize::from(cx.prefs.local_play.teams).min(4);
+            let count = self.team_counts(cx, None, None);
+            return count[..n].iter().all(|c| (1..=2).contains(c)) && count[n..].iter().all(|c| *c == 0);
+        }
         let mut counts = [0usize; 4];
         for p in &self.shadow {
             if ![UNAVAILABLE, VACANT, INVITE].contains(&p.state) {
@@ -1935,7 +2019,7 @@ impl LocalPlay {
         let soft = self.players_with_state(SOFT_LOCKED, style);
         let vacant = self.players_with_state(VACANT, style);
         let (mut title, mut description, mut show) = ("", "", false);
-        if soft.1 && !self.are_teams_valid(style) {
+        if soft.1 && !self.are_teams_valid(cx, style) {
             (title, description, show) =
                 ("TEAM MISMATCH", "Please ensure all players are on correct teams for the game mode.", true);
         } else if soft.0 > 0 && soft.0 + vacant.0 == REQUIRED[usize::from(style).min(3)] && !soft.1 {
@@ -2222,7 +2306,9 @@ impl Controller for LocalPlay {
                 if let Some(&(p, t)) = arg.downcast_ref::<(i32, i32)>()
                     && let Some(p) = slot(p)
                 {
+                    let old = self.shadow[p].team;
                     self.shadow[p].team = t;
+                    self.keep_teams_of_two(cx, p, old, t);
                 }
             }
             L_SKIN => {

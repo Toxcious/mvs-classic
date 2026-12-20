@@ -512,6 +512,39 @@ pub struct CustomGameSettings {
     pub on_option: Event<OptionRequest>,
 }
 
+/// (the port's own) A drop menu made like the drop menu `like` (its class, its props and its slot's layout), named
+/// `name`, with `label` over `items` (`P_LABEL` / `P_ID` entries) and no tooltip. None when `like` has no class.
+/// The caller adds it to a parent and initializes it (`DropMenu::initialize`).
+pub(crate) fn drop_menu_like(
+    cx: &mut Cx<'_>,
+    like: WidgetId,
+    name: &str,
+    label: &str,
+    items: Vec<Value>,
+) -> Option<WidgetId> {
+    let (user, pad, h_align, v_align, fill, mut props) = {
+        let t = cx.view.tree();
+        let l = t.widget(like);
+        (t.user_class(like).map(str::to_string)?, l.pad, l.h_align, l.v_align, l.fill, t.props(like).clone())
+    };
+    let w = crate::menu::view::MenuView::create(cx, &user);
+    if let Value::Object(o) = &mut props {
+        o.insert("LabelText".into(), json!({ "CultureInvariantString": label }));
+        o.insert("TopTooltipText".into(), Value::Null);
+        o.insert("Items".into(), Value::Array(items));
+        for (k, v) in o.clone() {
+            cx.view.tree_mut().set_prop(w, &k, v);
+        }
+    }
+    let x = wd(cx, w);
+    x.name = name.to_string();
+    x.pad = pad;
+    x.h_align = h_align;
+    x.v_align = v_align;
+    x.fill = fill;
+    Some(w)
+}
+
 fn option_text(v: OptionValue) -> String {
     match v {
         OptionValue::Bool(b) => b.to_string(),
@@ -553,20 +586,7 @@ impl CustomGameSettings {
     /// The page's rows, made once (`bind`).
     fn make_rows(&mut self, cx: &mut Cx<'_>) {
         let like = find(cx, "UI_DropMenu_TeamStyle");
-        let (parent, user, pad, h_align, v_align, fill, like_props) = {
-            let t = cx.view.tree();
-            let l = t.widget(like);
-            (
-                l.parent,
-                t.user_class(like).map(str::to_string),
-                l.pad,
-                l.h_align,
-                l.v_align,
-                l.fill,
-                t.props(like).clone(),
-            )
-        };
-        let (Some(mut parent), Some(user)) = (parent, user) else { return };
+        let Some(mut parent) = cx.view.tree().widget(like).parent else { return };
         let done = find(cx, "buttonDone");
         let mut at = cx.view.tree().widget(parent).children.iter().position(|c| *c == done);
         let ctx = self.base.context.clone();
@@ -599,34 +619,18 @@ impl CustomGameSettings {
             if let Some(&(_, h)) = headers.iter().find(|(at_row, _)| *at_row == i) {
                 Self::add_header(cx, parent, h, i == 0, &mut at);
             }
-            let w = crate::menu::view::MenuView::create(cx, &user);
             let items: Vec<Value> = r
                 .values
                 .iter()
                 .map(|(v, t)| json!({ P_LABEL: { "CultureInvariantString": Self::words(cx, t) }, P_ID: pick_id(*v) }))
                 .collect();
             let n = items.len();
-            let mut props = like_props.clone();
-            if let Value::Object(o) = &mut props {
-                o.insert("LabelText".into(), json!({ "CultureInvariantString": Self::words(cx, &r.label) }));
-                o.insert("TopTooltipText".into(), Value::Null);
-                o.insert("Items".into(), Value::Array(items));
-                // a long list (the mutators) scrolls past LONG_LIST rows, by the drop menu's own scroll bar properties
-                if n > LONG_LIST {
-                    o.insert("EnableScrollBar".into(), Value::Bool(true));
-                    o.insert("ShowScrollBarAfterCount".into(), json!(LONG_LIST));
-                }
-                for (k, v) in o.clone() {
-                    cx.view.tree_mut().set_prop(w, &k, v);
-                }
-            }
-            {
-                let x = wd(cx, w);
-                x.name = format!("Option_{:?}", r.key);
-                x.pad = pad;
-                x.h_align = h_align;
-                x.v_align = v_align;
-                x.fill = fill;
+            let label = Self::words(cx, &r.label);
+            let Some(w) = drop_menu_like(cx, like, &format!("Option_{:?}", r.key), &label, items) else { return };
+            // a long list (the mutators) scrolls past LONG_LIST rows, by the drop menu's own scroll bar properties
+            if n > LONG_LIST {
+                cx.view.tree_mut().set_prop(w, "EnableScrollBar", Value::Bool(true));
+                cx.view.tree_mut().set_prop(w, "ShowScrollBarAfterCount", json!(LONG_LIST));
             }
             crate::menu::view::MenuView::add_child(cx, parent, w, at);
             at = at.map(|a| a + 1);

@@ -322,8 +322,11 @@ pub fn begin_local_play_match(
     // @18330; N4: the player index is the local player's)
     // Deviation: the port's own big matches: Teams and Free For All take every seat of the preferences, up to eight;
     // the seats past the pads' four are bots (the build's Local Play has four seats and no bot).
+    // Deviation: (the port's own) Teams of three or four teams (the Teams row, `LocalPlaySettings::teams`) take two
+    // seats a team at the most (`seat_cap`) and name the count in the set-up (`MatchSetup::teams`), as a custom
+    // lobby's; the build's Teams has two teams.
     let pads = mvs_settings::LOCAL_PLAY_PADS;
-    let seats = prefs.players.len().clamp(pads, mvs_settings::LOCAL_PLAY_MAX);
+    let seats = prefs.players.len().clamp(pads, prefs.seat_cap());
     let count = [2, seats, seats, 2][usize::from(style)];
     let no_seat = mvs_settings::LocalPlayPlayer::default();
     let mut players = Vec::new();
@@ -425,6 +428,7 @@ pub fn begin_local_play_match(
         flow: true,
         allow_hazards: prefs.hazards,
         local_play: true,
+        teams: prefs.many_teams().then_some(prefs.teams),
         ..MatchSetup::default()
     };
     let drawable = |c: &str| view.fighters().contains_key(c);
@@ -531,6 +535,25 @@ mod tests {
         let got: Vec<Option<u8>> = start.lobby.setup.players.iter().map(|p| p.team).collect();
         assert_eq!(got, [0, 1, 0, 1, 0, 1, 0, 1].map(Some));
         assert_eq!(start.lobby.setup.team_style, TeamStyle::TwoVsTwo);
+        // three teams: six seats, two a team, the pads on their saved teams and the bots in turn; the count in the
+        // set-up
+        let mut three = teams.clone();
+        three.local_play.teams = 3;
+        for (p, t) in three.local_play.players.iter_mut().zip([0, 1, 2, 0]) {
+            p.team_index = t;
+        }
+        let start = begin_local_play_match(&view, &three, &devices, &mut || 0.0).expect("a start");
+        let setup = &start.lobby.setup;
+        let got: Vec<Option<u8>> = setup.players.iter().map(|p| p.team).collect();
+        assert_eq!(got, [0, 1, 2, 0, 1, 2].map(Some), "the seats past six sit out");
+        assert_eq!((setup.teams, mvs_sim::setup::team_count(setup)), (Some(3), 3));
+        assert!(mvs_sim::setup::many_teams(setup));
+        assert_eq!(start.map, "map_big", "six seats: a stage that holds a big 2v2");
+        // two teams name no count
+        assert_eq!(
+            begin_local_play_match(&view, &teams, &devices, &mut || 0.0).expect("a start").lobby.setup.teams,
+            None
+        );
         // no selected map holds eight: the match plays on one of Local Play's maps that does
         settings.local_play.maps = vec!["s_small".to_owned()];
         let start = begin_local_play_match(&view, &settings, &devices, &mut || 0.0).expect("a start");
