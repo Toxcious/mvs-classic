@@ -440,7 +440,7 @@ impl ResultsHost {
                 // (the pre-match's)
                 SceneCmd::TeamStyle(_) => Ok(()),
                 // (the stage select screen's: never open over the results)
-                SceneCmd::Backdrop(_) => Ok(()),
+                SceneCmd::Backdrop(_) | SceneCmd::BackdropClosed => Ok(()),
             });
             match done {
                 Some(Ok(())) => {}

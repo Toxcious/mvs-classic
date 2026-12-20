@@ -192,7 +192,7 @@ fn a_waves_card_opens_the_stage_select_screen_and_its_keys_pick() {
     m.frames(30, &[]);
     assert!(m.screen.view.manager.get_modal("mapSelector").is_none(), "a pick closes the screen");
     assert_eq!(m.screen.view.session.waves.stage.as_deref(), Some(map.as_str()), "the run takes the pick");
-    assert!(m.scene.iter().any(|c| matches!(c, SceneCmd::Backdrop(None))), "the backdrop let go at the close");
+    assert!(m.scene.iter().any(|c| matches!(c, SceneCmd::BackdropClosed)), "the backdrop let go at the close");
 }
 
 #[test]

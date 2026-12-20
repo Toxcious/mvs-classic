@@ -38,16 +38,20 @@ impl LabBackdrop {
         let mut out = LabBackdropOut::default();
         // (the Lab's screen sends no other scene call: the match draws its own level)
         for cmd in view.take_scene_cmds() {
-            let SceneCmd::Backdrop(b) = cmd else { continue };
-            if b.is_none() && self.taken {
+            match cmd {
                 // (the last stage stays drawn under the map load's cover)
-                if !self.closed {
-                    self.closed = true;
-                    out.resume = true;
+                SceneCmd::BackdropClosed if self.taken => {
+                    if !self.closed {
+                        self.closed = true;
+                        out.resume = true;
+                    }
                 }
-                continue;
+                SceneCmd::BackdropClosed => self.host.want(None, now),
+                // (the Random card once the level is taken: the last stage stays drawn, the match's is gone)
+                SceneCmd::Backdrop(None) if self.taken => {}
+                SceneCmd::Backdrop(b) => self.host.want(b, now),
+                _ => {}
             }
-            self.host.want(b, now);
         }
         let waits = sh.waits_loads();
         let effects = sh.settings.weather.effects;

@@ -52,7 +52,9 @@ pub enum SceneCmd {
     /// style changes.
     TeamStyle(Option<u8>),
     /// (the port's own) The stage select screen's backdrop: the stage to draw behind the menus in the level's
-    /// place, None back to the level. The program loads it off the frame thread and answers through
-    /// `BackdropState`; the newest command wins.
+    /// place, None back to the level (the Random card). The program loads it off the frame thread and answers
+    /// through `BackdropState`; the newest command wins.
     Backdrop(Option<Backdrop>),
+    /// (the port's own) The stage select screen that asked for backdrops closed: none is wanted from now on.
+    BackdropClosed,
 }

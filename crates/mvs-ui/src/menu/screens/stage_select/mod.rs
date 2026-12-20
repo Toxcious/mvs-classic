@@ -735,8 +735,9 @@ impl Controller for StageSelect {
         }
         cx.view.release_pictures(PICTURES);
         cx.view.set_covering(me, false);
-        if self.spec.backdrop && self.asked.is_some() {
-            cx.scene(SceneCmd::Backdrop(None));
+        // (a close of its own, apart from the Random card's None: the Lab resumes on it)
+        if self.spec.backdrop {
+            cx.scene(SceneCmd::BackdropClosed);
             self.asked = None;
         }
     }

@@ -467,10 +467,17 @@ impl MenuHost {
     fn apply_scene(&mut self, r: &mut Renderer, sink: &mut MenuAudio<'_>, cmds: Vec<SceneCmd>) -> Result<()> {
         for cmd in cmds {
             // (the stage select screen's backdrop is no part of the level: it draws without one)
-            if let SceneCmd::Backdrop(b) = cmd {
-                self.backdrop.want(b, self.clock);
-                continue;
-            }
+            let cmd = match cmd {
+                SceneCmd::Backdrop(b) => {
+                    self.backdrop.want(b, self.clock);
+                    continue;
+                }
+                SceneCmd::BackdropClosed => {
+                    self.backdrop.want(None, self.clock);
+                    continue;
+                }
+                other => other,
+            };
             if self.scene_failed {
                 return Ok(());
             }
@@ -513,7 +520,7 @@ impl MenuHost {
             // (the main menu's click voice, taken by apply_scene)
             SceneCmd::ClickVo => {}
             // (the stage select screen's backdrop, taken by apply_scene; the pre-match's level has none)
-            SceneCmd::Backdrop(_) => {}
+            SceneCmd::Backdrop(_) | SceneCmd::BackdropClosed => {}
         }
         Ok(())
     }
