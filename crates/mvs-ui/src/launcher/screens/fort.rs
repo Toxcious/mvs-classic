@@ -155,13 +155,13 @@ pub(super) fn page(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<
         HomeState::Rebuild => Some((m.build.frac.clamp(0., 1.) * 100., m.build.now.as_str())),
         _ => None,
     };
-    let info = if h.state == HomeState::Problem || (h.state == HomeState::Update && h.update_problem.is_some()) {
-        ""
-    } else if h.state == HomeState::Running && detail.is_empty() {
-        w::PLAY_HINT
-    } else {
-        detail
-    };
+    let running = h.state == HomeState::Running;
+    let info =
+        if running || h.state == HomeState::Problem || (h.state == HomeState::Update && h.update_problem.is_some()) {
+            ""
+        } else {
+            detail
+        };
     let sy = top
         - if work.is_some() {
             72.
@@ -177,6 +177,11 @@ pub(super) fn page(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<
     if !st.menu && !offer {
         c.dot([left + 5., sy], 4.5, tone(*kind, hex(0x69ffd3, 1.)));
         c.text_cut(Face::Semi, 15., left + 21., sy - 13., 26., status, WHITE, 220.);
+        // (the game's time beside "Playing", one line)
+        if running && !detail.is_empty() {
+            let tx = left + 21. + c.width(Face::Semi, 15., 0., status) + 10.;
+            c.text_cut(Face::Medium, 14., tx, sy - 13., 26., detail, DIM, 100.);
+        }
         if let Some((pct, task)) = work {
             c.text(Face::Bold, 14., left + 266., sy - 13., 26., &format!("{}%", pct.floor()), aqua);
             progress(c, [left, sy + 19., 315., 7.], Some((pct / 100.) as f32), false);

@@ -396,6 +396,15 @@ fn main() -> Result<(), String> {
             none,
         ),
         ("home-ready", |m| m.screen = Screen::Home, none),
+        (
+            "home-playing",
+            |m| {
+                m.screen = Screen::Home;
+                m.home.state = HomeState::Running;
+                m.home.status = (Tone::Plain, w::PLAYING.into(), w::elapsed(252));
+            },
+            none,
+        ),
         ("home-menu", |m| m.screen = Screen::Home, (false, None, true, false)),
         (
             "home-rebuild",
