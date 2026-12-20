@@ -1,4 +1,5 @@
-// Home. Render Tree Fort once, then release the scene and its device.
+// Home. Render Tree Fort once per store, keep the picture beside the custom maps' pictures, release the scene and
+// its device; later Homes read the picture.
 use mvs_render::gpu::{TexDesc, TexKind, TexViews};
 use mvs_render::{Assets, Gpu, Passes, Renderer};
 use mvs_ui::launcher::{LauncherUi, paint::picture_texture};
@@ -11,6 +12,10 @@ const W: u32 = 900;
 const H: u32 = 840;
 type Error = Box<dyn std::error::Error>;
 type Portrait = (String, Vec<u8>);
+/// The picture's name in the store's picture folder (`map_pictures::FOLDER`).
+const PICTURE: &str = "launcher_home";
+/// The shot's own version: a change to its camera, size or stage makes the picture again.
+const SHOT_VERSION: u32 = 1;
 
 struct Shot {
     pixels: Vec<u8>,
@@ -44,6 +49,32 @@ fn render(dir: &Path) -> Result<Shot, Error> {
     let jake = portrait(".FullPortrait_C005_S00")?;
     let rail = [portrait(".FullPortrait_Velma").ok(), portrait(".FullPortrait_C020").ok()];
     let news = portrait(".FullPortrait_TomAndJerry").ok();
+    // (the mods' packs too: the store opens with its mod layer over it)
+    let layer: Vec<String> =
+        store.mods_layer().into_iter().flat_map(|l| l.kinds.iter().map(|(k, r)| format!("{k}={}", r.file))).collect();
+    let shot = format!("{SHOT_VERSION} {W} {H}");
+    let file = crate::map_pictures::file(
+        store.dir(),
+        PICTURE,
+        &crate::map_pictures::store_key(&store, &[PICTURE, &shot, &layer.join(",")]),
+    );
+    let cached = mvs_render::image::read_png(&file).ok().filter(|(w, h, _)| [*w, *h] == [W, H]);
+    let pixels = match cached {
+        Some((_, _, pixels)) => pixels,
+        None => {
+            let pixels = draw(&store)?;
+            // (a store that cannot be written to draws the scene at each Home)
+            if let Err(e) = crate::map_pictures::save(&pixels, [W, H], &file, true) {
+                eprintln!("Tree Fort Home: {e}");
+            }
+            pixels
+        }
+    };
+    Ok(Shot { pixels, finn, jake, news, rail })
+}
+
+/// The scene drawn on a device of its own, opaque RGBA8.
+fn draw(store: &mvs_store::Store) -> Result<Vec<u8>, Error> {
     let gpu = Gpu::new(None, false)?;
     let assets = Assets::open(store.clone(), &gpu)?;
     let mut r = Renderer::new(gpu, assets, [W, H])?;
@@ -84,7 +115,7 @@ fn render(dir: &Path) -> Result<Shot, Error> {
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel[3] = 255;
     }
-    Ok(Shot { pixels, finn, jake, news, rail })
+    Ok(pixels)
 }
 
 pub(super) struct Worker(Option<Receiver<Shot>>);

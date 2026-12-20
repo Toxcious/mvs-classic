@@ -15,7 +15,8 @@
 //! it, so its frames are the same each run.
 //!
 //! The holidays' news page's picture is made the same way (`NEWS`): a beta stage (`map_pictures::NEWS_STAGE`) with
-//! its Christmas decorations, at night in the snow, at the news page's shape.
+//! its Christmas decorations, at night in the snow, at the news page's shape. The launcher's Home picture
+//! (`launcher/fort.rs`) is kept in the same folder, by the same key ([`store_key`]) and [`save`].
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -76,20 +77,27 @@ fn fnv(parts: &[&str]) -> u64 {
     h
 }
 
+/// The key of a picture made from `store`: its packs, `parts` (what else the shot is drawn from and how) and the
+/// program's version.
+pub fn store_key(store: &mvs_store::Store, parts: &[&str]) -> String {
+    let packs: Vec<String> = store.manifest().kinds.iter().map(|(k, r)| format!("{k}={}", r.file)).collect();
+    let packs = packs.join(",");
+    let all: Vec<&str> = std::iter::once(packs.as_str()).chain(parts.iter().copied()).collect();
+    format!("{:016x}", fnv(&[all.as_slice(), &[mvs_version::VERSION]].concat()))
+}
+
 /// The key of a layout's picture made from `store`: what the shot is drawn from and how.
 pub fn key(store: &mvs_store::Store, layout: &mvs_stage::Layout) -> String {
-    let packs: Vec<String> = store.manifest().kinds.iter().map(|(k, r)| format!("{k}={}", r.file)).collect();
     let layout = serde_json::to_string(layout).unwrap_or_default();
     let shot = format!("{SHOT_VERSION} {SIZE} {FRAMES} {DRAWN} {ZOOM} {SEED}");
-    format!("{:016x}", fnv(&[&packs.join(","), &layout, &shot, mvs_version::VERSION]))
+    store_key(store, &[&layout, &shot])
 }
 
 /// The key of the holidays' news picture made from `store`.
 fn news_key(store: &mvs_store::Store) -> String {
-    let packs: Vec<String> = store.manifest().kinds.iter().map(|(k, r)| format!("{k}={}", r.file)).collect();
     let shot =
         format!("{SHOT_VERSION} {NEWS_SIZE:?} {FRAMES} {DRAWN} {NEWS_ZOOM} {SEED} {NEWS_STAGE} {NEWS_WEATHER:?}");
-    format!("{:016x}", fnv(&[&packs.join(","), NEWS, &shot, mvs_version::VERSION]))
+    store_key(store, &[NEWS, &shot])
 }
 
 /// The file of map `map`'s picture of key `key` in the store at `store_dir`.
@@ -512,7 +520,7 @@ fn news_shot(r: &mut Renderer, target: &mut Option<mvs_render::gpu::Texture>) ->
 /// The picture written to `to` whole (its PNG written and flushed to a temp file of this process's, renamed into
 /// place); `prune`: the map's pictures of other keys in the folder removed (made from an older store or layout),
 /// and the temp files a maker left mid-write.
-fn save(px: &[u8], [w, h]: [u32; 2], to: &Path, prune: bool) -> Result<()> {
+pub fn save(px: &[u8], [w, h]: [u32; 2], to: &Path, prune: bool) -> Result<()> {
     let dir = to.parent().ok_or_else(|| Error::Match(format!("{}: no folder", to.display())))?;
     std::fs::create_dir_all(dir).map_err(|e| Error::Match(format!("{}: {e}", dir.display())))?;
     // (the shot's alpha is the scene's: the picture is opaque)
