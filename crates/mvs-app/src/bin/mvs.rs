@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use mvs_app::app::{App, Go, MatchStart, RunOptions, Shell, ShellOptions};
+use mvs_app::crash::{self, test::CrashTest};
 use mvs_app::online::OnlineOptions;
 use mvs_app::run::MatchOptions;
 use mvs_app::script::ScriptOptions;
@@ -185,11 +186,13 @@ struct Args {
     weather: Option<mvs_protocol::weather::Weather>,
     /// (the port's own, dev) `--rave-tier high|low`: a Rave match keeps this tier.
     rave_tier: Option<mvs_render::weather::RaveTier>,
+    /// (dev) `--crash-test <kind>`: the game crashes that way once the title has drawn (`mvs_app::crash::test`).
+    crash_test: Option<CrashTest>,
 }
 
 /// The flags of a test or scripted run: one of them mutes the device unless `--sound` is given, so a run the agents
 /// make does not play over the user's own work.
-const TEST_FLAGS: [&str; 18] = [
+const TEST_FLAGS: [&str; 19] = [
     "--results-test",
     "--film",
     "--ko-cam-shot",
@@ -208,6 +211,7 @@ const TEST_FLAGS: [&str; 18] = [
     "--queue-fake",
     "--online-config",
     "--fake-device-lost",
+    "--crash-test",
 ];
 
 /// `--online-open`'s value as the menus' command.
@@ -324,6 +328,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         results_test: None,
         weather: None,
         rave_tier: None,
+        crash_test: None,
     };
     let (mut mute, mut sound, mut test, mut back, mut front) = (false, false, false, false, false);
     let (mut audio_tape, mut results_press) = (None, None);
@@ -474,6 +479,14 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
                 let v = it.next().ok_or("--weather: no value")?;
                 let pick = mvs_protocol::weather::Weather::of_name(&v);
                 a.weather = Some(pick.ok_or_else(|| format!("--weather: {v} is no weather pick"))?);
+            }
+            "--crash-test" => {
+                let v = it.next().ok_or("--crash-test: no value")?;
+                let t = CrashTest::parse(&v);
+                a.crash_test =
+                    Some(t.ok_or_else(|| {
+                        format!("--crash-test: {v} is not panic, worker, native, abort, stack or oom")
+                    })?);
             }
             "--rave-tier" => {
                 let v = it.next().ok_or("--rave-tier: no value")?;
@@ -726,31 +739,11 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
     Ok(a)
 }
 
-/// A panic's time (UTC), message, place and backtrace appended to `crash.log` in the data folder (beside settings.json), as well as
-/// printed: a run started from Explorer closes its console with the message.
-fn log_panics(data: &std::path::Path) {
-    let dir = data.to_path_buf();
-    let printed = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        printed(info);
-        let thread = std::thread::current().name().unwrap_or("?").to_owned();
-        let trace = std::backtrace::Backtrace::force_capture();
-        log_crash(&dir, &format!("thread {thread}: {info}\n{trace}"));
-    }));
-}
-
-/// `what` appended to `crash.log` in the data folder under the version and the time (UTC).
-fn log_crash(dir: &std::path::Path, what: &str) {
-    let at = mvs_app::import::serve::iso_utc(std::time::SystemTime::now());
-    let line = format!("{} at {at}\n{what}\n", mvs_version::version_line());
-    let _ = std::fs::create_dir_all(dir);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.log")) {
-        let _ = std::io::Write::write_all(&mut f, line.as_bytes());
-    }
-}
-
 fn run(a: Args) -> mvs_app::Result<()> {
-    log_panics(&a.shell.data);
+    crash::install(&a.shell.data, crash::Program::Game);
+    if let Some(t) = a.crash_test {
+        crash::test::arm(t);
+    }
     // a player's run: online for the app's life on the release's online.json (below), the data folder's game for
     // join links from its first moment (a link's launcher looks for it while the window opens)
     let player_run = a.online_config.is_none() && a.play && !a.run.script.active() && a.queue_fake.is_none();
@@ -783,6 +776,7 @@ fn run(a: Args) -> mvs_app::Result<()> {
     if a.play && !a.window_given {
         shell.place_window()?;
     }
+    crash::context::set_window(shell.window.size, shell.window.mode());
     if let Some(file) = &a.online_config {
         let (net, hub) = mvs_app::online::glue::start(
             file,
@@ -838,6 +832,8 @@ fn run(a: Args) -> mvs_app::Result<()> {
         let hub = shell.online.get_or_insert_with(|| mvs_app::online::glue::start_offline(&shell.data)).clone();
         hub.borrow_mut().fake_online = true;
     }
+    let online_on = shell.online.is_some() || a.run.online.is_some();
+    crash::set_line("online", (if online_on { "on" } else { "off" }).to_owned());
     // (a replay file plays at once under a script too: its frames drive the replay's controls)
     let first = if a.run.script.active() && a.play_replay.is_none() {
         Go::Title
@@ -1046,17 +1042,22 @@ fn main() -> ExitCode {
     mvs_app::platform::set_background(a.background);
     let data = a.shell.data.clone();
     match run(a) {
-        Ok(()) => ExitCode::SUCCESS,
-        // (a driver update or crash: the player is told, the reason kept in crash.log)
+        // (a clean exit: a panic the game went on after is marked, not told as a crash)
+        Ok(()) => {
+            crash::went_on();
+            ExitCode::SUCCESS
+        }
+        // (a driver update or crash: the player is told, the reason kept in a crash report)
         Err(e) if e.is_device_lost() => {
-            log_crash(&data, &format!("the graphics device was lost: {e}\n"));
+            eprintln!("mvs: {e}");
+            crash::write_run_error(&data, &e);
             mvs_app::platform::device_lost(&e);
             ExitCode::from(mvs_app::EXIT_DEVICE_LOST)
         }
-        // (a game the launcher started has no console: the reason is kept in crash.log too)
+        // (a game the launcher started shows no console: the reason is kept in a crash report too)
         Err(e) => {
             eprintln!("mvs: {e}");
-            log_crash(&data, &format!("the game stopped: {e}\n"));
+            crash::write_run_error(&data, &e);
             ExitCode::FAILURE
         }
     }

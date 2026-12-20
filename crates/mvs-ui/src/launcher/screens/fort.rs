@@ -1,5 +1,5 @@
 //! Tree Fort Home. The scene and card art come from the player's store.
-use super::super::{FINN, FORT, FORT_ART, JAKE};
+use super::super::{CrashButton, FINN, FORT, FORT_ART, JAKE};
 use super::*;
 
 pub(super) fn page(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action>) {
@@ -485,24 +485,39 @@ fn issues(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, sy: f32, out: &
     let repair = m.home.state == HomeState::Problem;
     let failed = if let Applied::Failed(why) = &m.mods.applied { Some(why) } else { None };
     let update = m.home.update_problem.as_deref();
-    if !repair && failed.is_none() && m.app_problem.is_none() && update.is_none() {
+    let crash = m.home.crash.as_ref();
+    if !repair && failed.is_none() && m.app_problem.is_none() && update.is_none() && crash.is_none() {
         st.issue_scroll = 0.;
         return false;
     }
     let y = 223.;
     let wd = 317.;
+    // (a crash with another problem in the panel comes after it, under its own title in the pane: the other
+    // problem's title and buttons stay together)
+    let crash_titled = crash.is_some() && !repair && failed.is_none() && update.is_none() && m.app_problem.is_none();
     let title = if repair {
         w::CHECK_BETA
     } else if failed.is_some() {
         w::CHECK_MODS
+    } else if crash_titled {
+        w::CRASH_TITLE
     } else if update.is_some() {
         if m.home.check_failed { w::CHECK_FAILED_TITLE } else { w::UPDATE_FAILED_TITLE }
     } else {
         w::CHECK_FOLDER
     };
-    c.text(Face::Display, 28., x, y, 36., &title.to_uppercase(), WHITE);
-    if update.is_some() && !repair && failed.is_none() && close_button(c, x + wd - 38., y - 3.) {
-        out.push(Action::DismissUpdateProblem);
+    let closes = crash_titled || (update.is_some() && !repair && failed.is_none());
+    // (the crash's long title made smaller to stay on one line beside the close)
+    let title = title.to_uppercase();
+    let room = if crash_titled { wd - 46. } else { f32::INFINITY };
+    let px = (28. * room / c.width(Face::Display, 28., 0., &title)).clamp(20., 28.);
+    c.text(Face::Display, px, x, y + (28. - px) * 0.6, 36., &title, WHITE);
+    if closes && close_button(c, x + wd - 38., y - 3.) {
+        if let Some(n) = crash.filter(|_| crash_titled) {
+            out.extend(n.action(CrashButton::Close));
+        } else {
+            out.push(Action::DismissUpdateProblem);
+        }
     }
     let action = failed.is_some() && !repair;
     let retry = update.is_some() && !repair && !action;
@@ -520,7 +535,29 @@ fn issues(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, sy: f32, out: &
             py += notice(c, x, py, wd, msg, Tone::Warn) + 8.;
         }
         if let Some(msg) = &m.app_problem {
-            py += notice(c, x, py, wd, msg, Tone::Warn);
+            py += notice(c, x, py, wd, msg, Tone::Warn) + 8.;
+        }
+        if let Some(n) = crash {
+            if !crash_titled {
+                py += 10.;
+                c.text(Face::Display, 21., x, py + 8., 27., &w::CRASH_TITLE.to_uppercase(), WHITE);
+                if close_button(c, x + wd - 38., py) {
+                    out.extend(n.action(CrashButton::Close));
+                }
+                py += 46.;
+            }
+            py += notice(c, x, py, wd, &n.text, Tone::Bad) + 8.;
+            let copied = st.copied_at.is_some_and(|t| c.t - t < 2.);
+            let label = if copied { w::COPIED } else { w::COPY_REPORT };
+            let (copy, bw) = c.button(x, py, label, true, Btn::Plain, false);
+            if copy && let Some(a) = n.action(CrashButton::Copy) {
+                st.copied_at = Some(c.t);
+                out.push(a);
+            }
+            if c.button(x + bw + 10., py, w::OPEN_CRASH_FOLDER, true, Btn::Plain, false).0 {
+                out.extend(n.action(CrashButton::Folder));
+            }
+            py += 30. + 8.;
         }
         py - top
     });

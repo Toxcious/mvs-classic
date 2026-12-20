@@ -78,7 +78,10 @@ Each platform-specific part is a pair of files with the same public items and si
 - `input/pad.rs` (XInput, Sony pads over HID by `sony.rs`) and `input/pad_sdl.rs`, both `input::pad` (`input.rs`);
 - in `mvs-audio`, `out/wasapi.rs` and `out/sdl.rs`.
 
-`console.rs`, `launcher/setup_os.rs` and `update/http.rs` keep both platforms in one file under `#[cfg(windows)]`.
+`console.rs`, `launcher/setup_os.rs` and `update/http.rs` keep both platforms in one file under `#[cfg(windows)]`, as do
+`crash/context.rs` and `launcher/game.rs` (each a few `#[cfg]` pairs of one function). `crash/windows.rs` is Windows only
+(the unhandled-exception filter that writes the report of an access violation); on Linux a crash outside a panic is
+known from the exit's signal only, which the launcher reports.
 A change to one side of a pair is made to the other too. Check the Linux side from Windows with
 `tools/linux-build.sh cargo clippy --profile trace -p mvs-app` (podman or docker; `docs/development.md` "Build on
 Linux").
@@ -86,9 +89,11 @@ Linux").
 ## The data folder
 `mvs_settings::data_dir`: `--data <dir>` when given; else, for a program built in the workspace's `target/`, the
 repo's `.dev/` (ignored by git); else `data/` at the top of the release folder. It holds `settings.json`, `stats.mvs`,
-`crash.log` (panics, a lost graphics device and a run that ends on an error), `replays/`, `desyncs/`, `mods/` and
-`mods.json`, `patch-notes.json` and the EOS cache. The game prints its other messages to stderr as `mvs: ...`, which
-only a terminal start shows (`console.rs`).
+`crashes/` (one report per crash, the newest ten: a panic, an exception, a lost graphics device, a run that ends
+on an error; `mvs_app::crash`), `logs/` (`game.log`, the game's stderr when the launcher started it, and the run
+before it), `replays/`, `desyncs/`, `mods/` and `mods.json`, `patch-notes.json` and the EOS cache. The game prints
+its other messages to stderr as `mvs: ...`, which a terminal start shows and the launcher keeps in `logs/`
+(`console.rs`).
 
 ## How to add a command-line flag
 1. In `src/bin/mvs.rs`: a field in `Args` (or in `ShellOptions`, `RunOptions` or `MatchOptions` when that part reads

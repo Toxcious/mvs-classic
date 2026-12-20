@@ -523,7 +523,7 @@ impl Mixer {
     }
 
     /// A live output's render: [`Mixer::render`], and on a panic in it silence, then the mixer started again in a
-    /// clean state ([`Mixer::recover`]) for the next call; the panic's text is the panic hook's (crash.log). Past
+    /// clean state ([`Mixer::recover`]) for the next call; the panic's text is the panic hook's (a crash report). Past
     /// [`MAX_PANICS`] panics within [`PANIC_WINDOW`] it gives up: silence from then on, the commands taken and
     /// dropped. (The offline output and the tests call `render`, so that a panic there fails them.)
     pub fn render_guarded(&mut self, out: &mut [f32]) {

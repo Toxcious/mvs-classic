@@ -9,6 +9,8 @@
 //!
 //! `--only <prefix>` draws the screens whose name starts with it alone.
 //!
+//! (the port's own) Home with a crash notice, alone and under a repair problem.
+//!
 //! (the port's own) The Mods page: empty, its list, a mod opened, the mods applied with a clash, an apply that failed,
 //! and Home with the mods on, applying and failed. `--mods <dir>` lists the `.pak` files of a folder and of the
 //! folders in it, read in place (names and sizes only); `--mods-report <file>` a mod layer's report (`report.json`,
@@ -29,8 +31,8 @@ use mvs_ui::launcher::draw::Pointer;
 use mvs_ui::launcher::mods::{Applied, ModFile, ModsView, on_count, rows};
 use mvs_ui::launcher::notes::{self, NoteAge, PatchNote};
 use mvs_ui::launcher::{
-    Build, HomeState, LauncherUi, LogLine, Model, Note, OnlineSettingsView, OnlineSummary, Phase, PhaseState, Screen,
-    Shortcuts, Source, Tone, Way, words as w,
+    Build, CrashNotice, HomeState, LauncherUi, LogLine, Model, Note, OnlineSettingsView, OnlineSummary, Phase,
+    PhaseState, Screen, Shortcuts, Source, Tone, Way, words as w,
 };
 
 const PICTURE: &str = "/Game/Panda_Main/PreMatch/Maps/MapBG_TreeFort2v2SinglePlatform.MapBG_TreeFort2v2SinglePlatform";
@@ -414,6 +416,25 @@ fn main() -> Result<(), String> {
             none,
         ),
         (
+            "home-crash",
+            |m| {
+                m.screen = Screen::Home;
+                m.home.crash = Some(crash_notice(w::CRASH_DRIVER));
+            },
+            none,
+        ),
+        (
+            "home-crash-problem",
+            |m| {
+                m.screen = Screen::Home;
+                m.home.state = HomeState::Problem;
+                m.home.status = (Tone::Bad, w::CANT_PLAY.into(), w::UNREADABLE.into());
+                m.home.problem = w::unreadable("pakchunk3-WindowsNoEditor.pak");
+                m.home.crash = Some(crash_notice(w::CRASH_FILES));
+            },
+            none,
+        ),
+        (
             "home-update",
             |m| {
                 m.screen = Screen::Home;
@@ -647,6 +668,8 @@ fn main() -> Result<(), String> {
         ui.open_note(note);
         // (Advanced open: the tab scrolled to its foot)
         ui.scroll_online(if name.ends_with("advanced") { 10_000.0 } else { 0.0 });
+        // (Tree Fort's sweep to a page starts on the frame after it is opened: settled by `a.time`)
+        ui.frame(&gpu, &target, &m, pointer, &[], &[], 0.0).map_err(|e| e.to_string())?;
         ui.frame(&gpu, &target, &m, pointer, &[], &[], a.time).map_err(|e| e.to_string())?;
         // (once more: the first draw at the scroll asked clamps it to the tab's foot)
         ui.frame(&gpu, &target, &m, pointer, &[], &[], a.time).map_err(|e| e.to_string())?;
@@ -656,6 +679,11 @@ fn main() -> Result<(), String> {
         println!("{}", file.display());
     }
     Ok(())
+}
+
+/// (the port's own) A crash notice of reason `text`, its report a made-up path.
+fn crash_notice(text: &str) -> CrashNotice {
+    CrashNotice { text: text.into(), report: PathBuf::from("data/crashes/2026-12-19 14-03-22.txt") }
 }
 
 /// The Online tab as the launcher shows it before a test, the release's relay in use: its address the default.

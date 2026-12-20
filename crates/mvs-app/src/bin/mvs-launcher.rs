@@ -98,7 +98,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         };
         return match parse(std::iter::empty()) {
-            Ok(o) => ExitCode::from(mvs_app::launcher::link::forward(url, &o)),
+            Ok(o) => {
+                mvs_app::crash::install(&o.data, mvs_app::crash::Program::Launcher);
+                ExitCode::from(mvs_app::launcher::link::forward(url, &o))
+            }
             Err(e) => {
                 eprintln!("mvs-launcher: {e}\nusage: {USAGE}");
                 ExitCode::from(2)
@@ -112,6 +115,8 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // (its run's panics leave a report: the data folder is known once the arguments are read)
+    mvs_app::crash::install(&o.data, mvs_app::crash::Program::Launcher);
     match run(&o) {
         Ok(()) => ExitCode::SUCCESS,
         // (a driver update or crash: the player is told)

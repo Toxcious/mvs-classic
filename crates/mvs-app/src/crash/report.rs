@@ -25,6 +25,8 @@ pub struct Report {
     pub mods_on: bool,
     /// How the process ended; the launcher fills it in (None while the game writes).
     pub ended: Option<Ended>,
+    /// The game went on after this report (a panic it survived, the process then ended cleanly): no crash to tell.
+    pub went_on: bool,
     /// The last lines of the run's log ([`super::LOG_TAIL`] at most); the launcher fills them in.
     pub log_tail: Vec<String>,
 }
@@ -74,6 +76,8 @@ impl Ended {
     /// or a crash signal. Code 1 is a run error (which writes its own report) or a kill (Task Manager).
     pub fn is_crash(self) -> bool {
         match self {
+            // (a kill through Process.Kill, Ctrl+C or the console closed: not crashes)
+            Ended::Code(KILLED | CONSOLE_CLOSED) => false,
             Ended::Code(c) => c >= 0xC000_0000 || c == 0x8000_0003 || c == 0xE06D_7363 || c == 101 || c == 3,
             Ended::Signal(s) => matches!(s, 4 | 6 | 7 | 8 | 11),
         }
@@ -113,6 +117,11 @@ impl Ended {
     }
 }
 
+/// The exit code of a process ended through `Process.Kill` (and by Task Manager on some systems).
+const KILLED: u32 = 0xFFFF_FFFF;
+/// STATUS_CONTROL_C_EXIT: Ctrl+C, or the console the process ran in closed.
+const CONSOLE_CLOSED: u32 = 0xC000_013A;
+
 /// The plain name of an exit code or an NTSTATUS the game can end with.
 pub fn code_name(c: u32) -> Option<&'static str> {
     Some(match c {
@@ -125,11 +134,13 @@ pub fn code_name(c: u32) -> Option<&'static str> {
         0xC000_0094 => "integer divide by zero",
         0xC000_00FD => "stack overflow",
         0xC000_012D => "out of virtual memory",
+        0xC000_013A => "closed from its console",
         0xC000_0135 => "a DLL was not found",
         0xC000_0142 => "a DLL failed to start",
         0xC000_0374 => "heap corruption",
         0xC000_0409 => "stopped at once (an abort)",
         0xE06D_7363 => "a C++ exception",
+        0xFFFF_FFFF => "killed",
         _ => return None,
     })
 }
@@ -207,6 +218,9 @@ impl Report {
         if let Some(e) = self.ended {
             t += &format!("ended: {}\n", e.text());
         }
+        if self.went_on {
+            t += "went on: yes\n";
+        }
         t += &format!("mods: {}\n", if self.mods_on { "on" } else { "off" });
         let lines = |t: &mut String, name: &str, body: &str| {
             if !body.is_empty() {
@@ -232,6 +246,7 @@ impl Report {
             context: Vec::new(),
             mods_on: false,
             ended: None,
+            went_on: false,
             log_tail: Vec::new(),
         };
         let mut lines = text.lines().skip_while(|l| !l.is_empty()).skip(1).peekable();
@@ -250,6 +265,7 @@ impl Report {
                     kind = true;
                 }
                 "ended" => r.ended = Some(Ended::parse(value)?),
+                "went on" => r.went_on = value == "yes",
                 "mods" => r.mods_on = value == "on",
                 _ => {}
             }
@@ -305,20 +321,36 @@ pub fn write(data: &Path, r: &Report) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(&dir)?;
     let name = file_name(&r.at);
     let stem = name.trim_end_matches(".txt");
+    let text = mask(&r.to_text());
     let mut path = dir.join(&name);
     let mut n = 2;
-    while path.exists() {
-        path = dir.join(format!("{stem} ({n}).txt"));
-        n += 1;
+    loop {
+        // (created only when the name is free: another writer cannot take it between a look and the write)
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                use std::io::Write;
+                f.write_all(text.as_bytes())?;
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                path = dir.join(format!("{stem} ({n}).txt"));
+                n += 1;
+            }
+            Err(e) => return Err(e),
+        }
     }
-    save(&path, r)?;
-    keep(data);
+    keep(&dir);
     Ok(path)
 }
 
-/// `r` written over the report at `path` (the launcher's additions to the game's report).
+/// `r` written over the report at `path` (the launcher's additions to the game's report), and the reports past
+/// [`KEPT`] deleted (a report the game's filter wrote counts from here).
 pub fn save(path: &Path, r: &Report) -> std::io::Result<()> {
-    std::fs::write(path, mask(&r.to_text()))
+    std::fs::write(path, mask(&r.to_text()))?;
+    if let Some(dir) = path.parent() {
+        keep(dir);
+    }
+    Ok(())
 }
 
 /// The report at `path` read; None when it cannot be read or does not read as a report.
@@ -328,7 +360,12 @@ pub fn read(path: &Path) -> Option<Report> {
 
 /// The reports in data folder `data`, the newest first (by the time each file was last written).
 pub fn list(data: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(folder(data)) else { return Vec::new() };
+    list_in(&folder(data))
+}
+
+/// The reports in the reports' folder `dir`, the newest first.
+fn list_in(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut all: Vec<(SystemTime, PathBuf)> = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
@@ -339,24 +376,138 @@ pub fn list(data: &Path) -> Vec<PathBuf> {
     all.into_iter().map(|(_, p)| p).collect()
 }
 
-/// The newest report written at `since` or later.
+/// The newest game report written at `since` or later that the game did not go on after (a launcher's report, or a
+/// panic the game survived, is not it).
 pub fn newest_since(data: &Path, since: SystemTime) -> Option<PathBuf> {
-    let p = list(data).into_iter().next()?;
-    let at = std::fs::metadata(&p).and_then(|m| m.modified()).ok()?;
-    (at >= since).then_some(p)
+    for p in list(data) {
+        let at = std::fs::metadata(&p).and_then(|m| m.modified()).ok()?;
+        if at < since {
+            return None;
+        }
+        if read(&p).is_some_and(|r| r.program == Program::Game && !r.went_on) {
+            return Some(p);
+        }
+    }
+    None
 }
 
-/// The reports past the newest [`KEPT`] deleted.
-fn keep(data: &Path) {
-    for old in list(data).into_iter().skip(KEPT) {
+/// The reports past the newest [`KEPT`] in folder `dir` deleted.
+fn keep(dir: &Path) {
+    for old in list_in(dir).into_iter().skip(KEPT) {
         let _ = std::fs::remove_file(old);
     }
 }
 
 /// `text` with the player's user folder written as `%USERPROFILE%` and IP addresses masked.
 pub fn mask(text: &str) -> String {
-    // Not filled in yet: the text as it is.
-    text.to_owned()
+    let profile = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).ok();
+    mask_with(text, profile.as_deref())
+}
+
+/// [`mask`] with the user folder `profile`: the folder in any case of its letters and with either slash; an IPv4
+/// address other than 127.0.0.1 as `x.x.x.x`; a bracketed IPv6 address other than `[::1]` as `[x]`.
+fn mask_with(text: &str, profile: Option<&str>) -> String {
+    // (a folder too short to be a user's, `/` for root's HOME, is left alone)
+    let profile: Vec<char> = profile.map(|p| p.trim_end_matches(['/', '\\']).chars().collect()).unwrap_or_default();
+    let profile = if profile.len() >= 3 { profile } else { Vec::new() };
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let rest = &chars[i..];
+        if let Some(n) = profile_at(rest, &profile) {
+            out += "%USERPROFILE%";
+            i += n;
+        } else if let Some(n) = ipv4_at(&chars, i) {
+            out += "x.x.x.x";
+            i += n;
+        } else if let Some(n) = ipv6_at(rest) {
+            out += "[x]";
+            i += n;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The user folder `profile` at the start of `s`, ended there (not the start of a longer name): its length.
+fn profile_at(s: &[char], profile: &[char]) -> Option<usize> {
+    if profile.is_empty() {
+        return None;
+    }
+    let slash = |c: char| c == '/' || c == '\\';
+    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    let mut at = 0;
+    for &b in profile {
+        let a = *s.get(at)?;
+        if slash(b) {
+            if !slash(a) {
+                return None;
+            }
+            at += 1;
+            // (a path printed with `{:?}` doubles its backslashes)
+            if a == '\\' && s.get(at) == Some(&'\\') {
+                at += 1;
+            }
+        } else if same(a, b) {
+            at += 1;
+        } else {
+            return None;
+        }
+    }
+    let ends = s.get(at).is_none_or(|&c| !(c.is_alphanumeric() || c == '_' || c == '-'));
+    ends.then_some(at)
+}
+
+/// An IPv4 address (other than 127.0.0.1) starting at `chars[i]`, not inside a longer run of digits and dots: its
+/// length.
+fn ipv4_at(chars: &[char], i: usize) -> Option<usize> {
+    let part = |c: char| c.is_ascii_digit() || c == '.';
+    if i > 0 && (part(chars[i - 1]) || chars[i - 1].is_alphanumeric()) {
+        return None;
+    }
+    let mut end = i;
+    let mut groups = 0;
+    loop {
+        let start = end;
+        while end < chars.len() && chars[end].is_ascii_digit() && end - start < 4 {
+            end += 1;
+        }
+        let digits: String = chars[start..end].iter().collect();
+        if digits.is_empty() || digits.len() > 3 || digits.parse::<u32>().ok()? > 255 {
+            return None;
+        }
+        groups += 1;
+        if groups == 4 {
+            break;
+        }
+        if chars.get(end) != Some(&'.') {
+            return None;
+        }
+        end += 1;
+    }
+    // (a fifth group or more digits: a version or a longer number, not an address)
+    let next_digit = |k: usize| chars.get(k).is_some_and(char::is_ascii_digit);
+    if next_digit(end) || (chars.get(end) == Some(&'.') && next_digit(end + 1)) {
+        return None;
+    }
+    let text: String = chars[i..end].iter().collect();
+    (text != "127.0.0.1").then_some(end - i)
+}
+
+/// A bracketed IPv6 address (other than `[::1]`) at the start of `s`: its length.
+fn ipv6_at(s: &[char]) -> Option<usize> {
+    if s.first() != Some(&'[') {
+        return None;
+    }
+    let close = s.iter().take(64).position(|&c| c == ']')?;
+    let inner = &s[1..close];
+    let fits = inner.iter().all(|&c| c.is_ascii_hexdigit() || c == ':' || c == '.' || c == '%');
+    let colons = inner.iter().filter(|&&c| c == ':').count();
+    let loopback = inner.iter().collect::<String>() == "::1";
+    (fits && colons >= 2 && !loopback).then_some(close + 1)
 }
 
 #[cfg(test)]
@@ -374,6 +525,7 @@ mod tests {
             context: vec!["windows: 10.0.26300".into(), "screen: match".into()],
             mods_on: true,
             ended: Some(Ended::Code(0xC000_0005)),
+            went_on: false,
             log_tail: vec!["mvs: one".into(), String::new(), "mvs: two".into()],
         }
     }
@@ -382,6 +534,9 @@ mod tests {
     fn a_report_reads_back_as_it_was_written() {
         let r = sample();
         assert_eq!(Report::parse(&r.to_text()), Some(r.clone()));
+        let on = Report { went_on: true, ..r.clone() };
+        assert!(on.to_text().contains("\nwent on: yes\n"));
+        assert_eq!(Report::parse(&on.to_text()), Some(on));
         let bare = Report { ended: None, context: Vec::new(), log_tail: Vec::new(), kind: Kind::Panic, ..r };
         assert_eq!(Report::parse(&bare.to_text()), Some(bare));
     }
@@ -397,6 +552,39 @@ mod tests {
         assert!(Ended::Code(101).is_crash());
         assert!(!Ended::Code(1).is_crash());
         assert!(!Ended::Signal(9).is_crash());
+        // a kill and a Ctrl+C or a closed console are not crashes, and read back by name
+        for c in [0xFFFF_FFFF, 0xC000_013A] {
+            assert!(!Ended::Code(c).is_crash());
+            assert_eq!(Ended::parse(&Ended::Code(c).text()), Some(Ended::Code(c)));
+        }
+        assert_eq!(Ended::Code(0xFFFF_FFFF).text(), "0xFFFFFFFF (killed)");
+        assert_eq!(Ended::Code(0xC000_013A).text(), "0xC000013A (closed from its console)");
+    }
+
+    #[test]
+    fn the_user_folder_is_masked_in_any_case_and_with_either_slash() {
+        let p = Some(r"C:\Users\Sam");
+        let t = r"at c:\users\SAM\mvs\data and C:/Users/Sam/x.txt, C:\Users\Sam. C:\Users\Samuel\y";
+        assert_eq!(
+            mask_with(t, p),
+            r"at %USERPROFILE%\mvs\data and %USERPROFILE%/x.txt, %USERPROFILE%. C:\Users\Samuel\y"
+        );
+        // (a path printed with `{:?}` has its backslashes doubled)
+        assert_eq!(mask_with(r"at C:\\Users\\Sam\\x and C:\\users\\sam", p), r"at %USERPROFILE%\\x and %USERPROFILE%");
+        assert_eq!(mask_with(r"C:\\Users\\Samuel\\y", p), r"C:\\Users\\Samuel\\y");
+        assert_eq!(mask_with("/home/al/.local", Some("/home/al/")), "%USERPROFILE%/.local");
+        assert_eq!(mask_with("/home", Some("/")), "/home");
+    }
+
+    #[test]
+    fn addresses_are_masked_but_the_loopback() {
+        let t = "relay 51.83.1.20:7777, lan 192.168.0.12, local 127.0.0.1:9000, driver 32.0.15.6094, v 1.2.3.4.5";
+        assert_eq!(
+            mask_with(t, None),
+            "relay x.x.x.x:7777, lan x.x.x.x, local 127.0.0.1:9000, driver 32.0.15.6094, v 1.2.3.4.5"
+        );
+        let t = "peer [2a01:4f8:c0c:1::1]:7777, me [::1]:80, list [1, 2], [fe80::1%12]";
+        assert_eq!(mask_with(t, None), "peer [x]:7777, me [::1]:80, list [1, 2], [x]");
     }
 
     #[test]

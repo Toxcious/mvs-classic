@@ -208,6 +208,35 @@ pub struct HomeView {
     pub check_updates: Option<bool>,
     /// (the port's own) A Test connection runs: PLAY waits for it.
     pub testing: bool,
+    /// (the port's own) The game's last crash, until the player closes its notice.
+    pub crash: Option<CrashNotice>,
+}
+
+/// (the port's own) A crash of the game as Home tells it: its reason's sentence and its report's file.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CrashNotice {
+    pub text: String,
+    pub report: PathBuf,
+}
+
+/// The crash notice's buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CrashButton {
+    Close,
+    Copy,
+    Folder,
+}
+
+impl CrashNotice {
+    /// Button `b`'s action: Copy report hands on the report's text as it is on disk when pressed (None when it
+    /// cannot be read).
+    pub fn action(&self, b: CrashButton) -> Option<Action> {
+        match b {
+            CrashButton::Close => Some(Action::DismissCrash),
+            CrashButton::Copy => std::fs::read_to_string(&self.report).ok().map(Action::CopyText),
+            CrashButton::Folder => Some(Action::OpenCrashFolder),
+        }
+    }
 }
 
 /// The desktop and Start menu shortcuts (bridge.ts ShortcutState).
@@ -381,6 +410,10 @@ pub enum Action {
     /// The more menu's "Check for updates".
     CheckUpdates,
     DismissUpdateProblem,
+    /// (the port's own) The crash notice's close.
+    DismissCrash,
+    /// (the port's own) The crash notice's Open folder and the settings' Open crash reports: the reports' folder.
+    OpenCrashFolder,
     OpenRoot,
     /// The settings opened: the app refreshes its facts.
     SettingsOpened,
@@ -899,6 +932,33 @@ mod navigation_tests {
         assert_eq!(st.mods_scroll, 275.);
         st.escape(true);
         assert!(!st.mods);
+    }
+}
+
+#[cfg(test)]
+mod crash_tests {
+    use super::{Action, CrashButton, CrashNotice};
+
+    /// The crash notice's buttons: its close, Open folder, and Copy report with the report's text read when pressed
+    /// (nothing when the file is gone).
+    #[test]
+    fn the_crash_notices_buttons_ask_their_actions() {
+        let dir = std::env::temp_dir().join(format!("mvs-ui-crash-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let report = dir.join("2026-12-19 14-03-22.txt");
+        let n = CrashNotice { text: "MVS Classic hit a bug and had to close.".into(), report: report.clone() };
+        assert_eq!(n.action(CrashButton::Close), Some(Action::DismissCrash));
+        assert_eq!(n.action(CrashButton::Folder), Some(Action::OpenCrashFolder));
+        assert_eq!(n.action(CrashButton::Copy), None);
+        std::fs::write(&report, "MVS Classic closed unexpectedly.\n\nprogram: game\n").unwrap();
+        assert_eq!(
+            n.action(CrashButton::Copy),
+            Some(Action::CopyText("MVS Classic closed unexpectedly.\n\nprogram: game\n".into()))
+        );
+        // (written over by the launcher after the notice was made: the text as it is now)
+        std::fs::write(&report, "ended: exit code 101 (a panic)\n").unwrap();
+        assert_eq!(n.action(CrashButton::Copy), Some(Action::CopyText("ended: exit code 101 (a panic)\n".into())));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

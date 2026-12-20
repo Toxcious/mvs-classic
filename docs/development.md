@@ -143,8 +143,9 @@ prints the command that shows the recorded frame.
 - **"no store at ..."**: run `cargo dev import`.
 - **The importer warns that the folder is not the whole beta.** `cargo dev setup <paks dir>` says what is missing
   or different. Only the 2023 open beta's depot works, not the 2024 relaunch.
-- **The game does not start and shows nothing.** The reason is in `crash.log` in the game's data folder, beside
-  `settings.json`. Without a sound device, `--no-audio` runs without sound.
+- **The game does not start and shows nothing.** The reason is in `crashes/` in the game's data folder, beside
+  `settings.json` (one report per crash), and the run's own lines in `logs/game.log` when the launcher started
+  it. Without a sound device, `--no-audio` runs without sound.
 - **`cargo dev trace` says the header names another store.** The store was imported again since the baseline was
   recorded: record it again.
 - **Tests pass although you have no store.** They checked nothing: `cargo dev test` counts those passes.

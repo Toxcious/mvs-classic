@@ -62,13 +62,16 @@ pub struct Settings {
     pub online: online::OnlineSetting,
 }
 
-/// The launcher's folders.
+/// The launcher's folders, and what it last told the player.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct LauncherSettings {
     /// The folder of the store and setup.json; None: the data folder itself.
     pub data_root: Option<PathBuf>,
     /// The beta's folder the player picked last (setup's step 1); None before setup.
     pub beta_dir: Option<PathBuf>,
+    /// (the port's own) When the newest crash report Home has shown was last written, ms since 1970; 0: none. A
+    /// newer one is shown once at the launcher's start.
+    pub crash_shown: u64,
 }
 
 /// The window's modes (the build's EWindowMode less its exclusive full screen).
@@ -319,6 +322,7 @@ impl Settings {
         let launcher = LauncherSettings {
             data_root: take(s, "data_root", d.launcher.data_root, any),
             beta_dir: take(s, "beta_dir", d.launcher.beta_dir, any),
+            crash_shown: take(s, "crash_shown", d.launcher.crash_shown, any),
         };
         let s = section(root, "window", &empty);
         let window = WindowSettings {
@@ -565,6 +569,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// A settings file from before the launcher kept the crash it showed: its folders read, no crash shown yet.
+    #[test]
+    fn an_old_launcher_section_has_shown_no_crash() {
+        let s = Settings::from_value(&json!({
+            "launcher": { "data_root": "D:/MVS Classic", "beta_dir": "E:/beta" }
+        }));
+        assert_eq!(s.launcher.data_root, Some(PathBuf::from("D:/MVS Classic")));
+        assert_eq!(s.launcher.beta_dir, Some(PathBuf::from("E:/beta")));
+        assert_eq!(s.launcher.crash_shown, 0);
+        let s = Settings::from_value(&json!({ "launcher": { "crash_shown": 1_766_149_402_123_u64 } }));
+        assert_eq!(s.launcher.crash_shown, 1_766_149_402_123);
+    }
+
     #[test]
     fn a_bad_field_takes_its_default_and_the_rest_stays() {
         let s = Settings::from_value(&json!({
@@ -618,6 +635,7 @@ mod tests {
         let mut s = Settings::default();
         s.launcher.data_root = Some(PathBuf::from("D:/MVS Classic"));
         s.launcher.beta_dir = Some(PathBuf::from("E:/beta"));
+        s.launcher.crash_shown = 1_766_149_402_123;
         s.window = WindowSettings {
             mode: WindowMode::WindowedFullscreen,
             width: 1600,

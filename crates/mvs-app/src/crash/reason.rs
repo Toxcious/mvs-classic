@@ -42,8 +42,9 @@ const DRIVERS: [&str; 13] = [
 
 /// The module `module` (a file name) is a graphics driver's.
 pub fn is_driver(module: &str) -> bool {
-    let m = module.to_ascii_lowercase();
-    DRIVERS.iter().any(|d| m.starts_with(d))
+    // (no allocation: the exception filter calls it)
+    let m = module.as_bytes();
+    DRIVERS.iter().any(|d| m.get(..d.len()).is_some_and(|p| p.eq_ignore_ascii_case(d.as_bytes())))
 }
 
 /// `r`'s reason.
@@ -84,6 +85,7 @@ mod tests {
             context: Vec::new(),
             mods_on: false,
             ended: None,
+            went_on: false,
             log_tail: Vec::new(),
         }
     }
@@ -103,5 +105,11 @@ mod tests {
         mods.mods_on = true;
         assert_eq!(pick(&mods), Reason::Mods);
         assert_eq!(pick(&report(Kind::Panic)), Reason::Bug);
+    }
+
+    #[test]
+    fn a_driver_module_is_known_in_any_case() {
+        assert!(is_driver("NVWGF2UMX.dll") && is_driver("igd10iumd64.dll") && is_driver("atidxx64.dll"));
+        assert!(!is_driver("nv") && !is_driver("MVS Classic.exe") && !is_driver(""));
     }
 }

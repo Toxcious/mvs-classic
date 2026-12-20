@@ -46,8 +46,12 @@ mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter
   [--fake-lobbies] (dev: the custom games list shows ten made-up lobbies)
   [--fake-online] (dev: the social panel shows as signed in, its online list made-up players in every status)
   [--fake-device-lost <frame>] (dev: with `--play` too: the graphics device taken as lost at the window's
-  <frame>th present: the run ends as a driver crash would end it, with its crash.log line and exit code 3; the box
+  <frame>th present: the run ends as a driver crash would end it, with its crash report and exit code 3; the box
   shows with `--foreground` only, a test run being a background one)
+  [--crash-test panic|worker|native|abort|stack|oom] (dev, with `--play` too: once the title has drawn, the game
+  crashes that way: a panic, a panic on a thread of its own (the game goes on), a write through a null pointer, an
+  abort, a stack overflow, an allocation that fails; each but an abort and a failed allocation leaves a report in
+  `crashes/`)
   [--backdrop <map>[,<weather>][@<frame>]].. (dev: the stage select screen's backdrop asked for on the main menu
   at that frame, a script's frame on a scripted run; `none` for none; a stage key in place of a map)
   [--net-cut <s> [--net-cut-at <s>]] [--net-loss <share>] [--net-delay <ms>] [--net-jitter <ms>]

@@ -312,11 +312,18 @@ fn about(c: &mut Canvas, m: &Model, st: &mut PageState, [x, y, wd, _]: [f32; 4],
         st.feedback_at = Some(c.t);
         out.push(Action::CopyText(v.clone()));
     }
-    if let Some(on) = m.home.check_updates
-        && c.button(tx + bw + 10., y + 90., w::CHECK_UPDATES, true, Btn::Plain, !on).0
-    {
-        st.settings = false;
-        out.push(Action::CheckUpdates);
+    let mut bx = tx + bw + 10.;
+    if let Some(on) = m.home.check_updates {
+        let (check, cw) = c.button(bx, y + 90., w::CHECK_UPDATES, true, Btn::Plain, !on);
+        if check {
+            st.settings = false;
+            out.push(Action::CheckUpdates);
+        }
+        bx += cw + 10.;
+    }
+    // (the port's own) the crash reports' folder
+    if c.button(bx, y + 90., w::OPEN_CRASH_REPORTS, true, Btn::Plain, false).0 {
+        out.push(Action::OpenCrashFolder);
     }
     let mut y = y + 166.;
     for (title, t) in [(w::PROJECT, w::ABOUT_BODY), (w::DISCLAIMER, w::DISCLAIMER_DESC)] {

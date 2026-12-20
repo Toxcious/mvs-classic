@@ -183,6 +183,7 @@ impl Shell {
         #[cfg(not(windows))]
         let gpu = gpu.inspect_err(|e| crate::platform::no_device(&window, e));
         let gpu = gpu?;
+        crate::crash::context::set_gpu(&gpu);
         let mut swap = SwapChain::new(&gpu, window.hwnd, window.size)?;
         if let Some(frame) = o.fake_device_lost {
             swap.fake_device_lost_at(frame);
@@ -274,6 +275,7 @@ impl Shell {
         }
         // (one store for every part: its packs and its cache shared)
         let store = Store::open(dir)?;
+        crate::crash::context::set_store(&store);
         let assets = Assets::open(store.clone(), gpu)?;
         let audio = if self.want_audio {
             match Audio::new(Arc::new(store), self.audio_backend) {
@@ -732,6 +734,10 @@ impl App {
             }
             frames += 1;
             let out = self.state.frame(&mut self.shell, &Frame { dt: now - last, resized, cpu_start })?;
+            // (`--crash-test`: its crash once the title has drawn)
+            if matches!(self.state, State::Title(_)) {
+                crate::crash::test::title_drawn();
+            }
             match &mut trim_in {
                 Some(0) => {
                     trim_in = None;
@@ -914,6 +920,7 @@ pub fn script_frame(
 
 /// The screen `go` opens (None: Stay and Quit open none).
 fn enter(shell: &mut Shell, go: Go) -> Result<Option<State>> {
+    crate::crash::context::set_screen_of(&go);
     Ok(Some(match go {
         Go::Stay | Go::Quit => return Ok(None),
         Go::Title => State::Title(Box::new(MenuHost::title(shell)?)),
