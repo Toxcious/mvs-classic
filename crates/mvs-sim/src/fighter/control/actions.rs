@@ -77,11 +77,16 @@ pub fn swapped_dir(w: &World, f: FighterId, b: Option<Btn>, d: Dir, air: bool) -
 /// tick is not carried, the press reads the tick's last value as before. With the flag set in this very tick (the
 /// stick left its dead zone) the handler read AxisMoveX2 / Y2, the keys' ints, which for a player not using both
 /// devices is the pair of the tick before as well.
+/// Deviation: the pair of the tick before only when this tick's stick is back at neutral (both axes 0: let go on the
+/// press frame, the direction held is pressed, as the build); a stick that points anywhere on the press tick is read
+/// as it is. In the build a stick turned on the press frame gave the direction it left: forward turned up or down
+/// with a Special gave the side special (Batman's grapple for his up or down special), and online a stalled
+/// frame's stick move lands on the tick of the next press, so a poor connection made it happen more often.
 /// Returns the real pair for `press_stick_end`, or `None` when nothing was swapped.
 pub(super) fn press_stick_begin(w: &mut World, f: FighterId) -> Option<(Real, Real)> {
     let c = &mut w.fighter_mut(f).controls;
     let (i, p) = (&c.inp, &c.prev);
-    if !i.axis || (i.x == p.x && i.y == p.y) {
+    if !i.axis || i.x != 0.0 || i.y != 0.0 || (p.x == 0.0 && p.y == 0.0) {
         return None;
     }
     let real = (i.x, i.y);
@@ -110,7 +115,8 @@ pub fn forced_press(w: &World, f: FighterId) -> Option<ForcedPress> {
 /// ButtonPress of a locally controlled pawn (BaseFighter ubergraph 131186 broadcasts InputTriggered before the press's
 /// own handling; the air special over its limit still gets here, @4975 -> @3032): InputAxisX / InputAxisY =
 /// BPI_GetMoveAxisValues, the pawn's MoveXAxisValue / MoveYAxisValue as the press handler finds them
-/// (`press_stick_begin`: on a gamepad the pair of the frame before), and RightStickInputX = BPI_GetStickAttackX.
+/// (`press_stick_begin`: on a gamepad let go on the press frame, the pair of the frame before), and RightStickInputX =
+/// BPI_GetStickAttackX.
 /// Before the windows are written, so whether or not a window is on. The port calls it where its press loops hand a
 /// press to the manager (after the gates the build tests before ButtonPress); on the frames those loops do not run,
 /// `save_presses_only`.
