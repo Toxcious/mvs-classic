@@ -56,6 +56,12 @@ in_container() {
         echo "Building for Linux needs podman or docker." >&2
         exit 1
     fi
+    if ! "$engine" info > /dev/null 2>&1; then
+        echo "$engine does not answer: start it (Docker Desktop on Windows) and run this again." >&2
+        exit 1
+    fi
+    # (Git Bash on Windows would turn the container's paths, -w /src, into Windows paths)
+    export MSYS_NO_PATHCONV=1
     local tty=()
     if [ -t 0 ] && [ -t 1 ]; then
         tty=(-it)
