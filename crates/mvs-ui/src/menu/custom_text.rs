@@ -533,12 +533,34 @@ pub const CUSTOM_FIGHTERS: &str = "Custom Fighters";
 pub const MODDED_MODE: &str = "Modded";
 pub const FIGHTER_FAILED: &str = "The match stopped because a custom fighter could not run.";
 pub const FIGHTER_QUEUE_ERROR: &str =
-    "Check custom fighters in the launcher. Everyone in the party needs the same fighters and versions enabled.";
-pub const FIGHTER_JOIN_ERROR: &str = "To join, enable the same custom fighters and versions as the lobby.";
+    "To play together, enable the same custom fighters with matching gameplay files. Check Mods in the launcher.";
+pub const FIGHTER_JOIN_ERROR: &str = "To join, enable the same custom fighters with matching gameplay files.";
+pub const FIGHTERS_CHECKING: &str = "Checking fighters...";
+pub const FIGHTERS_INVALID: &str = "Check fighter files";
+pub const ORIGINAL_POOL: &str = "Original roster";
+pub const ORIGINAL_SEARCH: &str = "You can match with players who have no custom fighters enabled.";
+pub const CUSTOM_SEARCH: &str = "You can match only with players who have this same set and matching gameplay files.";
+pub const RESTORE_ORIGINAL: &str = "To use the original roster, turn off Use custom fighters in Mods and restart.";
+pub fn fighter_problem(why: &str) -> String {
+    format!("Check Mods in the launcher. {why}")
+}
+pub fn fighter_missing(id: &str) -> String {
+    format!("Missing fighter {id}. Reinstall it or turn it off.")
+}
+pub fn fighter_limit(limit: usize) -> String {
+    format!("Turn on at most {limit} fighters to play online.")
+}
+pub fn fighter_pool(count: usize) -> String {
+    match count {
+        0 => ORIGINAL_POOL.into(),
+        1 => "1 custom fighter".into(),
+        _ => format!("{count} custom fighters"),
+    }
+}
 pub const FIGHTER_CHANGES: &str = "To join, change these fighters in the launcher";
 pub const FIGHTER_ENABLE: &str = "Install or turn on";
 pub const FIGHTER_DISABLE: &str = "Turn off";
-pub const FIGHTER_UPDATE: &str = "Get the lobby's version";
+pub const FIGHTER_UPDATE: &str = "Match the lobby's gameplay files";
 pub fn fighters_button(count: usize) -> String {
     format!("FIGHTERS {count}")
 }
@@ -705,7 +727,7 @@ pub const STATUS_SPECTATING: &str = "Watching a Custom Game";
 /// The social panel's Activity fold (above the online list): matchmaking's players searching and matches, counted
 /// from the online list. Its header; the folded line ("1 searching, 2 matches", a zero part left out, NO_ONE when
 /// both are); each queue's row ("2v2", "1 searching", "0 matches").
-pub const ACTIVITY_HEADER: &str = "Activity";
+pub const ACTIVITY_HEADER: &str = "Global activity";
 pub const ACTIVITY_SEARCHING: &str = "searching";
 pub const ACTIVITY_MATCH: &str = "match";
 pub const ACTIVITY_MATCHES: &str = "matches";

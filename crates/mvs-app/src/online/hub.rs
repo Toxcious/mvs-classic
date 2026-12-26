@@ -721,7 +721,7 @@ impl OnlineHub {
             })
         });
         OnlineView {
-            enabled_fighters: self.admission.enabled.clone(),
+            fighter_pool: self.admission.pool.clone(),
             now: self.clock(),
             connected: self.port.status.online || self.fake_online,
             line,
@@ -1692,10 +1692,13 @@ impl OnlineHub {
         let other = self.party_other();
         let mut out = Vec::new();
         let took = self.queue.as_mut().is_some_and(|q| q.party_say(say, &other, now, &mut out));
+        if took && matches!(say, PartySay::Home) {
+            self.cancel_admission();
+        }
         self.q_out(out);
         if !took && self.party.as_ref().is_some_and(|p| p.leader != p.me && p.leader == from) {
             match say {
-                PartySay::Open { modes } if self.queue.is_none() => {
+                PartySay::Open { modes } if self.queue.is_none() || !self.queue_session => {
                     self.held_open = Some((modes.clone(), now + OPEN_HOLD_MS));
                 }
                 // (the leader left its queue before this member came to it)
@@ -1861,6 +1864,9 @@ impl OnlineHub {
     }
 
     fn queue_cmd(&mut self, c: PreMatchCmd, loadout: &dyn Fn(&str) -> Option<NetLoadout>, now: f64) {
+        if self.admission.waiting_ready && matches!(c, PreMatchCmd::LocalUnlocked | PreMatchCmd::CancelMatchmaking) {
+            self.cancel_admission();
+        }
         let mut out = Vec::new();
         let Some(q) = &mut self.queue else { return };
         match c {
@@ -1870,6 +1876,9 @@ impl OnlineHub {
                 q.local_locked(p);
             }
             PreMatchCmd::LocalUnlocked => q.local_unlocked(&mut out),
+            PreMatchCmd::StartMatchmaking if q.mine.is_some() && q.party.as_ref().is_some_and(|p| !p.leader) => {
+                return self.member_ready(now);
+            }
             PreMatchCmd::StartMatchmaking => q.start_matchmaking(now, &mut out),
             PreMatchCmd::CancelMatchmaking => q.cancel_matchmaking(&mut out),
             PreMatchCmd::PerksLocked(perks) => QueueSession::perks_locked(&perks, &mut out),

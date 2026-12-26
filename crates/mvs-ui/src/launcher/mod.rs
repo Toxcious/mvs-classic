@@ -1154,12 +1154,14 @@ mod navigation_tests {
             version: 1,
             on: true,
         });
+        // At this width the online and recording notice takes two lines.
+        let row = 330.;
         m.fighters.on = false;
-        assert!(click(&m, 1030., 310.).is_empty());
+        assert!(click(&m, 1030., row).is_empty());
         m.fighters.on = true;
-        assert_eq!(click(&m, 1030., 310.), [Fighters(A::Toggle(id.clone()))]);
-        assert!(click(&m, 945., 310.).is_empty());
-        assert_eq!(click(&m, 410., 391.), [Fighters(A::Remove(id))]);
+        assert_eq!(click(&m, 1030., row), [Fighters(A::Toggle(id.clone()))]);
+        assert!(click(&m, 945., row).is_empty());
+        assert_eq!(click(&m, 410., row + 81.), [Fighters(A::Remove(id))]);
     }
 
     #[cfg(feature = "custom-fighters")]

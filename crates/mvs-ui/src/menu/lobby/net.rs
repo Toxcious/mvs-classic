@@ -274,6 +274,9 @@ impl NetLobby {
             match e {
                 OnlineEvent::Opened => self.opened(view),
                 OnlineEvent::Server(m) if self.session.is_some() => self.message(m, now),
+                OnlineEvent::FighterFiles(why) if self.session.is_some() => {
+                    self.emit(LobbyEvent::Error(LobbyNote::FighterFiles(why.clone())));
+                }
                 // Unverified: listeners are taken to belong to the session opened; a Closed here carries no session,
                 // so while opening, the page's own close (`join`'s Close) and an open's replace (`Replaced`) are taken
                 // as the previous session's and the open goes on. A later open by another screen that replaces this
@@ -722,6 +725,7 @@ pub fn lobby_error_text(why: LobbyErrorWhy, name: Option<&str>) -> String {
 pub fn note_text(n: &LobbyNote) -> String {
     match n {
         LobbyNote::Fighters(_) => custom_text::FIGHTER_JOIN_ERROR.to_string(),
+        LobbyNote::FighterFiles(why) => custom_text::fighter_problem(why),
         LobbyNote::InvitedOnlyRefused => custom_text::INVITED_ONLY_REFUSED.to_string(),
         LobbyNote::Lobby { why, name } => lobby_error_text(*why, name.as_deref()),
         LobbyNote::Closed(why) => closed_text(why),
@@ -745,6 +749,17 @@ mod tests {
 
     fn sent(n: &mut NetLobby) -> Vec<ClientMessage> {
         n.take_cmds().into_iter().filter_map(|c| if let OnlineCmd::Send(m) = c { Some(*m) } else { None }).collect()
+    }
+
+    #[test]
+    fn a_local_error_names_the_problem_without_asking_for_another_roster() {
+        let mut n = lobby();
+        let problem = custom_text::fighter_missing("mod.demo.one");
+        let view = OnlineView { events: vec![OnlineEvent::FighterFiles(problem.clone())], ..OnlineView::default() };
+        n.feed(&view);
+        let note = LobbyNote::FighterFiles(problem);
+        assert!(note_text(&note).contains("mod.demo.one"));
+        assert_eq!(n.take_events(), [LobbyEvent::Error(note)]);
     }
 
     #[test]

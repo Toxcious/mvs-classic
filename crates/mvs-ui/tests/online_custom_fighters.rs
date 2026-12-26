@@ -183,6 +183,14 @@ fn the_grid_offers_what_every_member_has() {
     let mut l = Select::new(l.env, queue, &[EMBER]);
     assert!(l.modded());
     assert_eq!(l.grid(), (vec![EMBER.to_owned()], beta + 1), "same set for matchmaking");
+    let ember = mvs_protocol::fighters::FighterRow { id: EMBER.into(), ..Default::default() };
+    l.s.view.session.online.fighter_pool = mvs_ui::menu::online::FighterPool::Ready(vec![ember]);
+    l.frames(2);
+    let tree = l.s.view.tree();
+    let info = tree.find_in(l.pm, "UI_PM_StateInfo");
+    let b = tree.find_in(info, "Button_ChangeQueue");
+    assert!(l.s.view.visible_in_hierarchy(b));
+    assert_eq!(tree.widget(tree.find_in(b, "label")).text, mvs_ui::menu::custom_text::fighter_pool(1));
 }
 
 #[test]

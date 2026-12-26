@@ -211,15 +211,26 @@ pub(super) fn online_catalog(data: &Path) -> Result<Arc<Catalog>, String> {
     let expected = settings.enabled.len();
     let limit = mvs_protocol::fighters::MAX_FIGHTERS;
     if expected > limit {
-        return Err(format!("Turn on at most {limit} fighters to play online."));
+        return Err(mvs_ui::menu::custom_text::fighter_limit(limit));
     }
     let root = data.join(crate::launcher::folders::FIGHTERS);
-    let catalog = kept(root, Some(settings.enabled))?;
-    // Catalog::headers omits disabled, duplicate and invalid entries.
+    let catalog = if root.try_exists().map_err(|e| format!("{}: {e}", root.display()))? {
+        kept(root, Some(settings.enabled.clone()))?
+    } else {
+        Arc::default()
+    };
     if catalog.rows.len() != expected {
-        return Err(catalog.warnings.first().cloned().unwrap_or_else(|| {
-            format!("Found {} of {expected} enabled fighters. Check the launcher.", catalog.rows.len())
-        }));
+        let mut problems = Vec::new();
+        for id in &settings.enabled {
+            if catalog.rows.iter().any(|r| &r.id == id) {
+                continue;
+            }
+            problems.push(match catalog.rejected.get(id) {
+                Some(&i) => format!("{id}: {}", catalog.warnings[i]),
+                None => mvs_ui::menu::custom_text::fighter_missing(id),
+            });
+        }
+        return Err(problems.join("\n"));
     }
     Ok(catalog)
 }
@@ -283,12 +294,12 @@ mod tests {
         };
         assert!(online_catalog(&data).unwrap().rows.is_empty());
         save(&["mod.test.here", "mod.test.missing"]);
-        assert!(online_catalog(&data).is_err());
+        assert!(online_catalog(&data).unwrap_err().contains("mod.test.here"));
         fighter(&root, "here", "mod.test.here", "");
-        assert!(online_catalog(&data).is_err());
+        assert!(online_catalog(&data).unwrap_err().contains("mod.test.missing"));
         fighter(&root, "copy", "mod.test.here", "");
         save(&["mod.test.here"]);
-        assert!(online_catalog(&data).is_err());
+        assert!(online_catalog(&data).unwrap_err().contains("duplicate id mod.test.here"));
         fighter(&root, "copy", "mod.test.more", "moves=true");
         save(&["mod.test.here", "mod.test.more"]);
         let both = online_catalog(&data).unwrap();
@@ -310,6 +321,28 @@ mod tests {
         assert!(online_catalog(&data).unwrap_err().contains(&format!("at most {limit}")));
         fs::write(data.join("fighters.json"), b"broken").unwrap();
         assert!(online_catalog(&data).is_err());
+        assert!(online_catalog(&data).unwrap().rows.is_empty());
+        assert!(super::super::install::take_recovery(&data));
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn a_missing_fighter_is_not_hidden_by_another_fighters_warnings() {
+        let data = std::env::temp_dir().join(format!("mvs-fighter-missing-{}", std::process::id()));
+        let root = data.join(crate::launcher::folders::FIGHTERS);
+        fighter(&root, "here", "mod.test.here", "");
+        fs::write(root.join("here/fighter.portrait.png"), b"broken optional art").unwrap();
+        let mut enabled = BTreeSet::from(["mod.test.here".into(), "mod.test.missing".into()]);
+        Settings { on: true, enabled: enabled.clone() }.save(&data).unwrap();
+        assert_eq!(online_catalog(&data).unwrap_err(), mvs_ui::menu::custom_text::fighter_missing("mod.test.missing"));
+
+        // A second fighter has a header error in a manually named folder. Both problems should be visible.
+        fighter(&root, "manual", "mod.test.bad", "nonsense=1\n");
+        enabled.insert("mod.test.bad".into());
+        Settings { on: true, enabled }.save(&data).unwrap();
+        let why = online_catalog(&data).unwrap_err();
+        assert!(why.contains("mod.test.bad") && why.contains("fighter.toml"));
+        assert!(why.contains("mod.test.missing") && !why.contains("portrait"));
         fs::remove_dir_all(data).unwrap();
     }
 

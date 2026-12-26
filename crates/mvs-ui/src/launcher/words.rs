@@ -883,7 +883,8 @@ pub mod fighters {
     }
     pub const REPLACE: &str = "Replace";
     pub const CANCEL: &str = "Cancel";
-    pub const WHERE: &str = "Online players need the same custom fighters enabled.";
+    pub const WHERE: &str = "Online players need the same custom fighters enabled with matching gameplay files. \
+        With any enabled, you get no career credit, replays, KO Cam or Play of the Match, even with an original pick.";
     pub const WRONG_ZIP: &str = "Drop one fighter ZIP at a time onto the launcher.";
     pub const DELETE: &str = "Delete files";
     pub const REMOVE_HINT: &str = "This deletes the installed copy, including local edits.";

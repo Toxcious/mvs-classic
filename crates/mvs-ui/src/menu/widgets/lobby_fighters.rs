@@ -1,4 +1,4 @@
-//! The fighters an online lobby requires and, on a refused join, exactly what to change in the launcher.
+//! The fighters enabled for Quick Play, a lobby's roster and the changes needed to join.
 //! Names and creator pages come from other players. Show plain text, never rich text or automatic links.
 
 use std::any::Any;
@@ -7,7 +7,7 @@ use mvs_protocol::fighters::{FighterRow, LobbyFighter};
 use serde_json::json;
 
 use super::common::{ModalBase, fill_page};
-use super::controls::buttons::{ButtonMain, IconButton};
+use super::controls::buttons::{ButtonMain, ButtonSecondary, IconButton};
 use super::controls::interactor::{self, batch_set_context};
 use super::controls::{find, wd};
 use super::input_binding_modal::CapturePlayersFocus;
@@ -17,12 +17,43 @@ use crate::bundle::Rgba;
 use crate::menu::controller::{Controller, Cx, Handler};
 use crate::menu::custom_text as text;
 use crate::menu::list_look::{BODY_FACE, CREAM, CREAM_DIM, TITLE_FACE};
-use crate::menu::manager::{MenuKey, Modal, menu_key};
+use crate::menu::manager::{Manager, MenuKey, Modal, menu_key};
+use crate::menu::online::FighterPool;
 use crate::menu::view::MenuView;
 use crate::slate::{Vis, WidgetId};
 
 pub const CLASS: &str = "LobbyFighters";
 pub const MODAL: &str = "lobbyFighters";
+
+fn pool_label(pool: &FighterPool) -> String {
+    match pool {
+        FighterPool::Checking => text::FIGHTERS_CHECKING.into(),
+        FighterPool::Invalid(_) => text::FIGHTERS_INVALID.into(),
+        FighterPool::Ready(rows) => text::fighter_pool(rows.len()),
+    }
+}
+
+/// Both Quick Play and its fighter pick show the same check, including a party member who skipped mode select.
+pub fn update_pool_button(cx: &mut Cx<'_>, button: WidgetId) {
+    let label = pool_label(&cx.view.session.online.fighter_pool);
+    let tree = cx.view.tree();
+    if tree.widget(tree.find_in(button, "label")).text != label {
+        cx.visit::<ButtonSecondary, _>(button, |b, cx| {
+            b.init(cx, &label);
+            b.set_label(cx, &label);
+            b.set_icon(cx, None);
+        });
+    }
+}
+
+pub fn show_pool(cx: &mut Cx<'_>) {
+    let Some(w) = Manager::show_modal(cx, CLASS, MODAL, "", "") else { return };
+    cx.visit::<LobbyFighters, _>(w, |m, cx| {
+        let pool = cx.view.session.online.fighter_pool.clone();
+        m.bind(cx, FightersView::pool(&pool), 0);
+        m.pool = Some(pool);
+    });
+}
 
 /// The scroll box's height (the page's units): the settings page's room, less the count's line.
 const SCROLL_H: f64 = 560.0;
@@ -48,11 +79,27 @@ enum Action {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FightersView {
     rows: Vec<(FighterRow, Action)>,
+    pool_info: Option<(String, String)>,
 }
 
 impl FightersView {
+    fn pool(pool: &FighterPool) -> Self {
+        let (rows, hint) = match pool {
+            FighterPool::Checking => (Vec::new(), String::new()),
+            FighterPool::Invalid(why) => {
+                (Vec::new(), format!("{} {}", text::fighter_problem(why), text::RESTORE_ORIGINAL))
+            }
+            FighterPool::Ready(list) if list.is_empty() => (Vec::new(), text::ORIGINAL_SEARCH.into()),
+            FighterPool::Ready(list) => (
+                list.iter().map(|r| (r.clone(), Action::Ready)).collect(),
+                format!("{} {}", text::CUSTOM_SEARCH, text::RESTORE_ORIGINAL),
+            ),
+        };
+        Self { rows, pool_info: Some((pool_label(pool), hint)) }
+    }
+
     pub fn ready(list: &[LobbyFighter]) -> Self {
-        Self { rows: list.iter().map(|r| (r.fighter.clone(), Action::Ready)).collect() }
+        Self { rows: list.iter().map(|r| (r.fighter.clone(), Action::Ready)).collect(), pool_info: None }
     }
 
     pub fn changes(list: &[LobbyFighter], enabled: &[FighterRow]) -> Option<Self> {
@@ -71,7 +118,7 @@ impl FightersView {
                 rows.push((f.clone(), Action::Disable));
             }
         }
-        (!rows.is_empty()).then_some(Self { rows })
+        (!rows.is_empty()).then_some(Self { rows, pool_info: None })
     }
 
     pub fn matches(&self, list: &[LobbyFighter]) -> bool {
@@ -85,6 +132,7 @@ pub struct LobbyFighters {
     count: Option<WidgetId>,
     scroll: Option<WidgetId>,
     list: Option<WidgetId>,
+    pool: Option<FighterPool>,
 }
 
 impl LobbyFighters {
@@ -104,14 +152,21 @@ impl LobbyFighters {
 
     pub fn set_view(&mut self, cx: &mut Cx<'_>, view: FightersView) {
         let Some((count, list)) = self.count.zip(self.list) else { return };
-        wd(cx, count).text = if view.rows.iter().any(|(_, action)| *action != Action::Ready) {
+        for c in cx.view.tree().widget(list).children.clone() {
+            MenuView::discard(cx, c);
+        }
+        let title = if let Some((title, hint)) = view.pool_info {
+            if !hint.is_empty() {
+                let w = Self::line(cx, "FighterPoolHint", &hint, BODY_FACE, 22.0, CREAM, [2.0, 22.0]);
+                cx.view.tree_mut().add(list, w);
+            }
+            title
+        } else if view.rows.iter().any(|(_, action)| *action != Action::Ready) {
             text::FIGHTER_CHANGES.to_owned()
         } else {
             text::fighters_ready(view.rows.len())
         };
-        for c in cx.view.tree().widget(list).children.clone() {
-            MenuView::discard(cx, c);
-        }
+        wd(cx, count).text = title;
         for (row, action) in view.rows {
             Self::add_row(cx, list, row, action);
         }
@@ -252,6 +307,11 @@ impl Controller for LobbyFighters {
     fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
         let b = find(cx, "SizeBox_0");
         fill_page(cx, b);
+        if self.pool.as_ref().is_some_and(|p| p != &cx.view.session.online.fighter_pool) {
+            let pool = cx.view.session.online.fighter_pool.clone();
+            self.set_view(cx, FightersView::pool(&pool));
+            self.pool = Some(pool);
+        }
     }
 
     fn on_initialized(&mut self, cx: &mut Cx<'_>) {
@@ -312,6 +372,21 @@ impl Controller for LobbyFighters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_checked_empty_pool_shows_the_original_roster() {
+        let checking = FighterPool::Checking;
+        let invalid = FighterPool::Invalid("Missing demo".into());
+        let original = FighterPool::Ready(Vec::new());
+        assert_eq!(pool_label(&checking), text::FIGHTERS_CHECKING);
+        assert_eq!(pool_label(&invalid), text::FIGHTERS_INVALID);
+        assert!(FightersView::pool(&invalid).pool_info.unwrap().1.contains("Missing demo"));
+        assert_eq!(pool_label(&original), text::ORIGINAL_POOL);
+        let demo = FighterRow { id: "demo".into(), name: "One".into(), ..Default::default() };
+        let pool = FighterPool::Ready(vec![demo.clone()]);
+        assert_eq!(pool_label(&pool), text::fighter_pool(1));
+        assert_eq!(FightersView::pool(&pool).rows, [(demo, Action::Ready)]);
+    }
 
     #[test]
     fn only_gameplay_differences_need_a_change() {

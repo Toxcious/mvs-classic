@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use super::common::{ModalBase, fill_page, palette_entry, text};
 use super::controls::bar_buttons::{BarButton, P_ICON, P_ID, P_LABEL, P_TOOLTIP};
-use super::controls::buttons::{ButtonMain, DARK, IconButton, WHITE};
+use super::controls::buttons::{ButtonMain, ButtonSecondary, DARK, IconButton, WHITE};
 use super::controls::drop_menu::DropMenu;
 use super::controls::interactor::{
     FocusedCommon, InteractorState, batch_set_context, batch_set_scroll_box, set_focused, set_interactable,
@@ -30,6 +30,7 @@ use super::controls::interactor::{
 use super::controls::parallax_items::{ParallaxItem, ParallaxItems};
 use super::controls::{bind, find, ist, prop, quad_color, quad_wobble, wd};
 use super::home::Homescreen;
+use super::lobby_fighters;
 use super::modals::show_modal_generic;
 use super::section_bar::SectionBar;
 use crate::bundle::MapInfo;
@@ -1003,6 +1004,7 @@ const M_FOCUS_FIRST: u32 = 12;
 const M_AFTER_DIALOGS: u32 = 13;
 const M_SERVER_CHOSEN: u32 = 14;
 const M_WAVES_MAP: u32 = 15;
+const M_POOL: u32 = 16;
 /// A stagger's delays: M_STAGGER + list slot x 0x100 + the list's generation (its low byte).
 const M_STAGGER: u32 = 0x1000;
 
@@ -1127,6 +1129,26 @@ impl MatchOptions {
             let x = (i as f64 - 1.5) * ARCADE_GAP;
             wd(cx, w).offsets.l = x;
         }
+    }
+
+    /// The online tab's roster button, left of the mode confirm.
+    fn add_pool_button(cx: &mut Cx<'_>) {
+        let w = MenuView::create(cx, "UI_ButtonSecondary");
+        let tree = cx.view.tree_mut();
+        tree.set_prop(w, "FontSize", json!(24));
+        tree.set_prop(w, "LabelPadding", json!({ "Left": 20, "Right": 20 }));
+        let x = wd(cx, w);
+        x.name = "QueueFightersButton".into();
+        x.anchors = [0.0, 1.0, 0.0, 1.0];
+        x.align = [0.0, 1.0];
+        x.offsets.l = 60.0;
+        x.offsets.t = -56.0;
+        x.auto_size = true;
+        x.vis = Vis::Collapsed;
+        let panel = find(cx, "CanvasPanel_0");
+        MenuView::add_child(cx, panel, w, None);
+        let me = cx.w;
+        cx.visit::<ButtonSecondary, _>(w, |b, _| b.on_click.add(Handler { owner: me, id: M_POOL }));
     }
 
     /// (the port's own) The Waves cards: each a new WBP_GameModeCard at the end of the Arcade cards' row with its
@@ -1358,7 +1380,7 @@ impl MatchOptions {
             })
             .collect();
         list.push(find(cx, "focusContext"));
-        for n in ["Button_Confirm", "UI_IconButton", "buttonRankedHelp"] {
+        for n in ["Button_Confirm", "UI_IconButton", "buttonRankedHelp", "QueueFightersButton"] {
             let w = find(cx, n);
             list.push(interactor_in(cx, w));
         }
@@ -1417,6 +1439,7 @@ impl MatchOptions {
     /// takes input runs Deselect and restarts its 0.033 s throttle, which swallows the ManualFocus below in the same
     /// frame (the captures' Practice and Arcade tabs show no card focused).
     fn change_type(&mut self, cx: &mut Cx<'_>, t: usize) {
+        set_vis(cx, "QueueFightersButton", if t == 0 { Vis::SelfHitTestInvisible } else { Vis::Collapsed });
         for n in ALL_CARDS {
             let w = Self::card(cx, n);
             let i = interactor_in(cx, w);
@@ -1876,6 +1899,9 @@ impl MatchOptions {
     /// pre-match widget) is not ported; the level opens as the arcade's pre-match does.
     fn on_confirm(&mut self, cx: &mut Cx<'_>) {
         let o = &cx.view.session.online;
+        if matches!(o.fighter_pool, crate::menu::online::FighterPool::Invalid(_)) {
+            return lobby_fighters::show_pool(cx);
+        }
         if o.party_full() && !o.party_leading() {
             return;
         }
@@ -1916,6 +1942,7 @@ impl MatchOptions {
             let full = cx.view.session.online.party_full();
             let was_full = self.seen_full.replace(full);
             if full && was_full == Some(false) {
+                Manager::dismiss_modal(cx, lobby_fighters::MODAL);
                 return self.request_dismiss_self(cx);
             }
             let style = self.current_style(cx);
@@ -1925,7 +1952,7 @@ impl MatchOptions {
 
     /// QuickSubmit: the confirm while it shows and takes input.
     fn quick_submit(&mut self, cx: &mut Cx<'_>, player: i32) {
-        if player != 0 {
+        if player != 0 || cx.view.manager.get_modal(lobby_fighters::MODAL).is_some() {
             return;
         }
         let b = Self::confirm(cx);
@@ -2024,6 +2051,7 @@ impl Controller for MatchOptions {
         let me = cx.w;
         Self::add_expert_card(cx);
         Self::add_waves_cards(cx);
+        Self::add_pool_button(cx);
         Self::check_ranked_option(cx);
         let sb = Self::scroll_box(cx);
         let list: Vec<WidgetId> = ONLINE_CARDS
@@ -2069,6 +2097,10 @@ impl Controller for MatchOptions {
         let sb = find(cx, "SizeBox_0");
         fill_page(cx, sb);
         self.follow_online(cx);
+        let b = find(cx, "QueueFightersButton");
+        if cx.view.tree().widget(b).shown() {
+            lobby_fighters::update_pool_button(cx, b);
+        }
     }
 
     fn handle(&mut self, cx: &mut Cx<'_>, id: u32, arg: &dyn Any) {
@@ -2088,6 +2120,7 @@ impl Controller for MatchOptions {
             M_SCROLL => {
                 if let Some(&(player, _, amount)) = arg.downcast_ref::<(i32, i32, f64)>()
                     && player == 0
+                    && cx.view.manager.get_modal(lobby_fighters::MODAL).is_none()
                 {
                     let sb = Self::scroll_box(cx);
                     scroll_list(cx.view.tree_mut(), sb, amount * -2.0);
@@ -2115,6 +2148,7 @@ impl Controller for MatchOptions {
                 show_modal_generic(cx, false, "UI_RankedExplanationModal", "rankedExplanation", "");
             }
             M_CONFIRM => self.on_confirm(cx),
+            M_POOL => lobby_fighters::show_pool(cx),
             M_WAVES_MAP => {
                 if let Some(p) = arg.downcast_ref::<StagePick>() {
                     self.waves_map(cx, &p.map);

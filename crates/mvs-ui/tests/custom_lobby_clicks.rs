@@ -696,7 +696,8 @@ fn refused_join_lists_the_fighters_to_install_update_and_disable() {
     let extra = required.remove(0).fighter;
     let mut changed = required[1].fighter.clone();
     changed.play = "b".repeat(64);
-    l.screen.view.session.online.enabled_fighters = vec![extra, changed, required[0].fighter.clone()];
+    l.screen.view.session.online.fighter_pool =
+        mvs_ui::menu::online::FighterPool::Ready(vec![extra, changed, required[0].fighter.clone()]);
     l.screen.view.session.online.events =
         vec![OnlineEvent::Server(Box::new(ServerMessage::LobbyFighterList { fighters: required }))];
     l.frames(2, &[]);
@@ -708,7 +709,8 @@ fn refused_join_lists_the_fighters_to_install_update_and_disable() {
     assert!(!l.up("customGame"));
     assert!(l.up("lobbyFighters"));
     let lines = fighter_lines(&l);
-    assert_eq!(lines[..4], ["Nova v2", "Get the lobby's version", "mod.example.nova", "https://example.com/nova"]);
+    let update = mvs_ui::menu::custom_text::FIGHTER_UPDATE;
+    assert_eq!(lines[..4], ["Nova v2", update, "mod.example.nova", "https://example.com/nova"]);
     assert_eq!(lines[4..8], ["Quill v2", "Install or turn on", "mod.example.quill", "https://example.com/quill"]);
     assert_eq!(lines[8..], ["Ember v2", "Turn off", "mod.example.ember"]);
     l.key("Escape");

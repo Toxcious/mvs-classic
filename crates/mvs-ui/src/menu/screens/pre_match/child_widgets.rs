@@ -786,7 +786,7 @@ fn clock_text(t: u64) -> String {
 
 impl Controller for PMStateInfo {
     // @11931 (bIsCustomGame); not custom and not the arcade @13492: QueueLabel and Switcher_ChangeQueue Visible. Port:
-    // Change Mode is not ported, its switcher stays Collapsed; the queue is not ported, QueueLabel Collapsed.
+    // Change Mode is not ported. PreMatch shows the roster in its place for Quick Play.
     // The arcade @13168-13491: QueueLabel (and the switcher) Collapsed when ArcadeRound > 1, else Visible (ArcadeRound
     // is still its default 0 here: UpdateMatchInfo has not run), then the event ends: no tick timer (the clock never
     // runs in arcade, so OnTimeExpired never fires), no multiqueue bind and no UpdateMatchInfo (the root's SetState

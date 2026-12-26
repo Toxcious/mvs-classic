@@ -130,9 +130,14 @@ The port also has a few features of its own. None of them change the characters 
 Online matches use rollback netcode. Each player's game runs the whole match locally and exchanges inputs
 with the other players. When an input arrives late, the game rewinds to that moment and replays the match with it.
 
-Quick play and custom lobbies match players with the same enabled custom fighters and the same gameplay for each.
-Matches with custom fighters enabled stay out of career statistics. Cosmetic mods can differ.
-See [playing online with mods](docs/mods.md#playing-online).
+Quick play and custom lobbies require the same set of enabled custom fighters and matching gameplay files.
+Select the roster button in Quick play to check yours. **Global activity** includes players with other rosters.
+To play with people using the original roster, turn off **Use custom fighters** in the launcher's **Mods** tab
+and restart the game. Cosmetic mods can differ.
+
+With any custom fighters enabled, even a match between original fighters gives no career credit and has no
+replay, KO Cam or Play of the Match. See [playing online with mods](docs/mods.md#playing-online) for recorded
+modes and help with missing or mismatched fighters.
 
 Players find each other through a relay server. It hosts custom lobbies, parties, invites and the quick play queue,
 and passes a match's inputs between the players. It runs no game rules and holds no game files, and players never

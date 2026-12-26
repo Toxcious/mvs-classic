@@ -47,17 +47,34 @@ To create one, see [Making a fighter](making-fighters.md).
 
 ## Playing online
 
-Quick play pairs people who enabled **exactly the same set of custom fighters**. The same check applies
-when you join a custom lobby. It compares each fighter's ID and gameplay data. The version number alone
-doesn't guarantee a match. Everyone needs the same set even if nobody picks a custom fighter.
-A match with custom fighters enabled stays out of career statistics.
+Quick play and custom lobbies require **exactly the same set of enabled custom fighters**. Everyone needs
+the same set even if nobody picks one. The game compares each fighter's ID and gameplay data. A matching
+version number alone doesn't guarantee a match. Cosmetic paks can differ.
 
-For example, if you have Palm and Spark enabled and your friend only has Palm, turn off Spark or
-have your friend install and enable it. If Palm differs, get the same package from the creator.
-The game never transfers fighters between players. Make changes in the launcher and restart the game.
+In Quick play, select the roster button when choosing modes or a fighter to see your list. It shows
+**Original roster** when you have no custom fighters enabled. **Global activity** includes players with
+other rosters. To return to the original roster, turn off **Use custom fighters** in **Mods** and restart
+the game. This keeps your fighter selections and cosmetics.
 
-You can enable up to 64 fighters online. Cosmetic paks can differ. Disable **Use custom fighters** to play
-with people who have no custom fighters enabled. You can keep your cosmetic mods.
+### If you can't join
+
+- **Checking fighters...** means the game is still reading your files. The list updates when it finishes.
+- **Check fighter files** opens the local error. In **Mods**, reinstall or turn off a missing or invalid
+  fighter, remove any duplicate copies and enable at most 64 fighters. Restart the game after changes.
+- If the game resets damaged fighter settings, it keeps the old list as `fighters.bad.json` or a numbered
+  backup beside it. Your installed fighters stay in place. Turn your selections back on in **Mods**.
+- If a lobby needs a different set, the game lists the fighters to install, turn on, update or turn off.
+  If you enabled Palm and Spark and your friend only enabled Palm, turn off Spark or have your friend
+  enable it. If Palm's gameplay differs, get the same package from its creator. The game never transfers
+  fighters between players.
+
+### Career, replays and highlights
+
+With any custom fighters enabled, even a match between original fighters gives no career credit and has no
+replay, KO Cam or Play of the Match. Both highlights need the match recording. KO Zoom works separately.
+
+With the original roster, the game records Versus, Local Play, Custom Games and online matches, including
+matches you watch. Custom stage layouts, the Lab, tutorials, Arcade, Waves and Gauntlet are excluded.
 
 ## Cosmetic mods
 

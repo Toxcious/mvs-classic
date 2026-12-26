@@ -45,6 +45,8 @@ struct Gameplay {
 pub(super) struct Catalog {
     pub(super) rows: Vec<Header>,
     pub(super) warnings: Vec<String>,
+    /// Index in warnings for a header that kept this ID out of the roster. Art warnings never block admission.
+    pub(super) rejected: BTreeMap<String, usize>,
     pub(super) portraits: Arc<BTreeMap<String, Arc<mvs_ui::element::LabAtlas>>>,
 }
 
@@ -541,7 +543,11 @@ impl Catalog {
                 Err(e) => {
                     // (the launcher names a fighter's folder by its id)
                     let folder = file.parent().and_then(Path::file_name).and_then(|n| n.to_str());
-                    if folder.is_some_and(wanted) || named_id(&file).is_some_and(|id| wanted(&id)) {
+                    let id = named_id(&file)
+                        .filter(|id| wanted(id))
+                        .or_else(|| folder.filter(|id| wanted(id)).map(str::to_owned));
+                    if let Some(id) = id {
+                        result.rejected.insert(id, result.warnings.len());
                         result.warnings.push(format!("{}: {e}", file.display()).chars().take(1024).collect());
                     }
                 }
@@ -549,6 +555,7 @@ impl Catalog {
                 Ok(row) => {
                     let id = row.id.clone();
                     if let Some(previous) = pending.insert(id.clone(), row) {
+                        result.rejected.insert(id.clone(), result.warnings.len());
                         result.warnings.push(format!(
                             "{} and {}: duplicate id {id}",
                             previous.file.display(),

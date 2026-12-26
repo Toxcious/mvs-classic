@@ -1460,7 +1460,8 @@ impl CustomGame {
             LobbyEvent::Error(n) => {
                 if !self.loaded
                     && let lobby::LobbyNote::Fighters(required) = &n
-                    && let Some(view) = FightersView::changes(required, &cx.view.session.online.enabled_fighters)
+                    && let crate::menu::online::FighterPool::Ready(enabled) = &cx.view.session.online.fighter_pool
+                    && let Some(view) = FightersView::changes(required, enabled)
                 {
                     self.rejected_fighters = Some(view);
                     Manager::dismiss_modal(cx, &self.base.modal_id);
