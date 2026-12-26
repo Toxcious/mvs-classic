@@ -462,6 +462,26 @@ fn the_party_member_slot_shows_a_member_who_joins_later() {
     assert_eq!(s.view.tree().widget(slot).vis, Vis::SelfHitTestInvisible, "the member shows");
 }
 
+/// The closed panel asks for the online list once the game is signed in, without being opened, and again at the
+/// closed panel's slower rate; not before.
+#[test]
+fn the_closed_social_panel_asks_for_the_online_list() {
+    use mvs_ui::menu::online::OnlineCmd;
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    shown(&mut e, &mut s, "UI_SocialPanel");
+    let asks = |s: &mut MenuScreen| s.view.take_online_cmds().iter().filter(|c| **c == OnlineCmd::Who).count();
+    frames(&mut e, &mut s, 1.0, 0.5);
+    assert_eq!(asks(&mut s), 0, "not signed in: nothing to ask");
+    s.view.session.online.connected = true;
+    frames(&mut e, &mut s, 1.5, 0.5);
+    assert_eq!(asks(&mut s), 1, "asked as the game signs in");
+    frames(&mut e, &mut s, 2.0, 25.0);
+    assert_eq!(asks(&mut s), 0, "not at the open panel's rate");
+    frames(&mut e, &mut s, 27.0, 10.0);
+    assert_eq!(asks(&mut s), 1, "asked again while closed");
+}
+
 /// The online list that answers the panel's own ask arrives after the quick invite's click; its populate
 /// keeps Quick Invite Mode, so the online rows keep their "+" (style 2).
 #[test]

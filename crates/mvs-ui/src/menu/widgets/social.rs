@@ -859,10 +859,13 @@ fn activity_text(cx: &mut Cx<'_>, name: &str, color: Rgba) -> WidgetId {
     x.v_align = VAlign::Center;
     w
 }
-/// (the port's own) The online list is asked for again every LISTED_EVERY_S while the panel is open (Medium or
-/// Large), and as it opens. The build's lists follow the backend's friend events (OnFriendOnline, the
-/// PopulateTimerHandle delays); a list of everyone has none.
+/// (the port's own) The online list is asked for as the panel first shows online, as it opens, and again every
+/// LISTED_EVERY_S while it is open (Medium or Large) or the last ask failed, else every LISTED_CLOSED_EVERY_S. The
+/// build's lists follow the backend's friend events (OnFriendOnline, the PopulateTimerHandle delays); a list of
+/// everyone has none.
 const LISTED_EVERY_S: f64 = 10.0;
+/// (the port's own) The closed panel's strip counts the players online too, at a rate the relay does not feel.
+const LISTED_CLOSED_EVERY_S: f64 = 30.0;
 const LARGE_WIDTH: f64 = crate::bundle::SOCIAL_LARGE_WIDTH;
 const SOCIAL_ANIMS: [&str; 5] = [
     "AnimTransitionSmallToHidden",
@@ -918,7 +921,7 @@ pub struct SocialPanel {
     rest_vis: Vis,
     /// Populate Hid the panel (no connection).
     hidden_offline: bool,
-    /// The last ask of the online list while open (view seconds).
+    /// The last ask of the online list (view seconds).
     listed_at: f64,
     /// The online lists and the party as the rows were last drawn from (online.onChanged, party.onChange).
     seen: OnlineSeen,
@@ -1076,7 +1079,7 @@ impl SocialPanel {
         }
         // Deviation: OnPlatformPopulated ends in SetMode(Mode, false, true) (@16385 / @21364), dropping Quick Invite
         // Mode, but the build populates on platform events only; the port repopulates on every change of the online
-        // list it asks for as the panel opens and while it is open, which would take the rows' "+" away a frame
+        // list it asks for (as it opens, and while open or closed), which would take the rows' "+" away a frame
         // after the quick invite's click. The mode is kept.
         let (m, q) = (self.mode, self.quick_invite_mode);
         self.set_mode(cx, m, q, true);
@@ -1548,6 +1551,14 @@ impl Controller for SocialPanel {
         fill_page(cx, b);
     }
 
+    /// (the port's own) A panel hidden while offline comes back once online play is on: its tick does not run while
+    /// it is hidden.
+    fn timers(&mut self, cx: &mut Cx<'_>, _dt: f64) {
+        if self.hidden_offline && online_connected(cx) {
+            self.populate(cx);
+        }
+    }
+
     /// Deviation: the panel's own 16:9 box follows the page like the main menu's, so it stays on the right edge.
     fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
         let b = find(cx, "SizeBox_4");
@@ -1578,7 +1589,9 @@ impl Controller for SocialPanel {
                 wd(cx, line).vis = vis;
             }
         }
-        if self.mode != 0 && cx.view.now() - self.listed_at >= LISTED_EVERY_S {
+        let o = &cx.view.session.online;
+        let every = if self.mode != 0 || !o.listed_known() { LISTED_EVERY_S } else { LISTED_CLOSED_EVERY_S };
+        if o.connected && cx.view.now() - self.listed_at >= every {
             self.ask_listed(cx);
         }
     }
