@@ -89,6 +89,7 @@ fn row(path: &str, playable: bool) -> ReplayRow {
         winners: vec![0],
         teams: Vec::new(),
         playable,
+        map_gone: false,
         version: "0.1.12".to_owned(),
     }
 }
@@ -114,28 +115,31 @@ fn the_list_is_asked_for_and_drawn() {
     assert_eq!(showing(&s, w, custom_text::REPLAYS_EMPTY), 1, "an empty folder: the empty line");
     // (b's file does not read; c was made on another version: it plays, untagged)
     let c = ReplayRow { version: "0.0.1".to_owned(), ..row("c", true) };
-    s.view.session.replays.set_rows(vec![row("a", true), row("b", false), c]);
+    let d = ReplayRow { map: Some("map_custom_rising".to_owned()), map_gone: true, ..row("d", false) };
+    s.view.session.replays.set_rows(vec![row("a", true), row("b", false), c, d]);
     for f in 0..4 {
         s.frame(&mut e.run(), &[], 1.1 + f64::from(f) / 60.0, &mut out);
     }
     let (rows, selected) =
         s.with_cx(&mut e.run(), |cx| cx.visit::<ReplaysBrowser, _>(w, |b, _| (b.rows(), b.selected()))).unwrap();
     let paths: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
-    assert_eq!(paths, ["a", "b", "c"]);
+    assert_eq!(paths, ["a", "b", "c", "d"]);
     // (the first row, or the row under the test's cursor: the hover focuses it)
     assert!(selected.is_some(), "a row is selected");
     assert_eq!(showing(&s, w, custom_text::REPLAYS_EMPTY), 0);
-    assert_eq!(showing(&s, w, &custom_text::replays_count(3)), 1, "the header's count");
+    assert_eq!(showing(&s, w, &custom_text::replays_count(4)), 1, "the header's count");
     let t = s.view.tree();
     let entries: Vec<WidgetId> =
         t.post_order(w).into_iter().filter(|&n| t.user_class(n) == Some("UI_MatchHistoryEntry")).collect();
-    assert_eq!(entries.len(), 3);
+    assert_eq!(entries.len(), 4);
     let tags = |text| entries.iter().map(|&n| showing(&s, n, text)).collect::<Vec<_>>();
-    assert_eq!(tags(custom_text::REPLAY_OTHER_VERSION), [0, 1, 0]);
+    assert_eq!(tags(custom_text::REPLAY_OTHER_VERSION), [0, 1, 0, 0]);
+    assert_eq!(tags(custom_text::REPLAY_MAP_GONE), [0, 0, 0, 1]);
+    assert_eq!(tags("Rising"), [0, 0, 0, 1], "a gone map by its key");
     let versions = ["0.1.12", "0.0.1"].map(|v| showing(&s, w, &custom_text::replay_version(v)));
     assert_eq!(versions.iter().sum::<usize>(), 1, "the panel's version line, the picked replay's");
     let faded: Vec<bool> = entries.iter().map(|&n| t.widget(n).opacity < 1.0).collect();
-    assert_eq!(faded, [false, true, false], "an unread file's row alone is greyed");
+    assert_eq!(faded, [false, true, false, true], "the rows that do not play are greyed");
 }
 
 /// The pointer over a row picks none: a click picks it, more clicks on it play nothing, and WATCH plays it (the menus

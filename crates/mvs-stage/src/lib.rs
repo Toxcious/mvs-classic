@@ -15,7 +15,9 @@ pub use layout::{
     BoxSpec, FloorSpec, ItemArea, LOOK_ENTRIES, Layout, Light, LookShape, OwnLight, Piece, PieceMesh, PlatformSpec,
     Variant,
 };
-pub use shipped::{FILES as SHIPPED_FILES, MAP_PREFIX, fingerprint, is_custom_map, layout_of_map, map_name, shipped};
+pub use shipped::{
+    FILES as SHIPPED_FILES, MAP_PREFIX, fingerprint, is_custom_map, is_gone_map, layout_of_map, map_name, shipped,
+};
 
 /// The sim's name of every custom stage starts so (`Custom_<key>`): the sim enters each with an empty stage entry.
 pub const CUSTOM_PREFIX: &str = "Custom_";

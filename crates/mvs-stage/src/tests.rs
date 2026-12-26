@@ -204,6 +204,8 @@ fn rising_is_a_fixture_only() {
     check(&l).expect("rising");
     assert_eq!(l.key, "rising");
     assert!(layout_of_map("map_custom_rising").is_none());
+    assert!(crate::is_gone_map("map_custom_rising"));
+    assert!(!crate::is_gone_map("map_custom_moonbridge") && !crate::is_gone_map("map_m009"));
 }
 
 /// A new map over a base takes its blast box, starts, waypoints and item area, parks the floor and composes.

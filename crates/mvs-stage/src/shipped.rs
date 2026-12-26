@@ -37,6 +37,13 @@ pub fn layout_of_map(map: &str) -> Option<Layout> {
     shipped().into_iter().find(|l| l.key == key)
 }
 
+/// Whether the menus' map `map` is a layout's that the game no longer ships (an old replay's).
+pub fn is_gone_map(map: &str) -> bool {
+    static KEYS: std::sync::LazyLock<Vec<String>> =
+        std::sync::LazyLock::new(|| shipped().into_iter().map(|l| l.key).collect());
+    map.strip_prefix(MAP_PREFIX).is_some_and(|key| !KEYS.iter().any(|k| k == key))
+}
+
 /// The shipped layouts as one text, each in its written form: what two games must share to play a custom map
 /// together (online's compatibility id holds its hash).
 pub fn fingerprint() -> String {

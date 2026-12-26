@@ -302,7 +302,7 @@ pub fn play_through(file: ReplayFile, world: &mut World, bots: &mut [Option<BtBo
 }
 
 /// The match a replay file plays (`--play-replay`): its set-up, seed, stage and players, driven by the file. Err: the
-/// file does not read, or its set-up does not. One made with other match code or data (`content` the open store's
+/// file does not read, its set-up does not, or the game no longer ships its map. One made with other match code or data (`content` the open store's
 /// `online::glue::replay_id`) plays, said.
 pub fn start_of(path: &std::path::Path, content: &str) -> Result<crate::app::MatchStart, String> {
     let what = |e: String| format!("{}: {e}", path.display());
@@ -311,6 +311,9 @@ pub fn start_of(path: &std::path::Path, content: &str) -> Result<crate::app::Mat
         eprintln!("mvs: replay: {}", what(e));
     }
     let h = &file.header;
+    if let Some(map) = h.map.as_deref().filter(|m| mvs_stage::is_gone_map(m)) {
+        return Err(what(format!("its map {map} is no longer in the game")));
+    }
     let setup = super::file::setup_of(h).map_err(what)?;
     let mut start = crate::app::MatchStart::new(setup, crate::app::MatchKind::Playback { file: None }, h.seed);
     start.stage.clone_from(&h.stage);
@@ -764,12 +767,13 @@ mod tests {
         }
     }
 
-    /// A file of another version or other match code starts; one cut short does not.
+    /// A file of another version or other match code starts; one cut short, or on a map the game no longer ships, does
+    /// not.
     #[test]
     fn a_replay_of_another_build_starts() {
         let setup = crate::run::default_setup();
         let wire = super::super::file::wire_of(&setup).unwrap();
-        let file = ReplayFile {
+        let mut file = ReplayFile {
             header: super::super::file::Header {
                 format: super::super::file::FORMAT,
                 protocol: mvs_protocol::version::PROTOCOL,
@@ -803,6 +807,14 @@ mod tests {
         assert!(start_of(&path, "other").is_ok(), "other match code");
         std::fs::write(&path, &file.to_bytes()[..10]).unwrap();
         assert!(start_of(&path, "test").unwrap_err().contains(&ReplayError::Cut.to_string()));
+        file.header.map = Some("map_custom_rising".into());
+        std::fs::write(&path, file.to_bytes()).unwrap();
+        assert!(start_of(&path, "test").unwrap_err().contains("map_custom_rising"));
+        let row = super::super::list::row_of(&path, &file.header);
+        assert!(row.map_gone && !row.playable);
+        file.header.map = Some("map_custom_moonbridge".into());
+        let row = super::super::list::row_of(&path, &file.header);
+        assert!(!row.map_gone && row.playable);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

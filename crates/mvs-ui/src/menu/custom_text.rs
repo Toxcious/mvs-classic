@@ -792,6 +792,8 @@ pub const REPLAY_DELETE_TITLE: &str = "DELETE REPLAY?";
 pub const REPLAY_DELETE_BODY: &str = "The replay goes to the Recycle Bin.";
 /// A row's tag: a file this version does not read (not watchable).
 pub const REPLAY_OTHER_VERSION: &str = "Made on another version";
+/// The tag of a replay whose map the game no longer has.
+pub const REPLAY_MAP_GONE: &str = "Map no longer in the game";
 /// A row's modes.
 pub const REPLAY_VERSUS: &str = "Versus";
 pub const REPLAY_CUSTOM: &str = "Custom Game";

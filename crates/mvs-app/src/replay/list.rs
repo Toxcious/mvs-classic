@@ -74,6 +74,7 @@ pub fn entries(folder: &Path) -> Vec<ReplayRow> {
 
 /// A header's row.
 pub fn row_of(path: &Path, h: &Header) -> ReplayRow {
+    let map_gone = h.map.as_deref().is_some_and(mvs_stage::is_gone_map);
     ReplayRow {
         path: path.to_string_lossy().into_owned(),
         date: local_date(&h.date),
@@ -85,7 +86,8 @@ pub fn row_of(path: &Path, h: &Header) -> ReplayRow {
         result: result_of(h),
         winners: if h.ended { h.winners.clone() } else { Vec::new() },
         teams: teams_of(h),
-        playable: true,
+        playable: !map_gone,
+        map_gone,
         version: h.version.clone(),
     }
 }
@@ -104,6 +106,7 @@ fn unread_row(path: &Path, date: String) -> ReplayRow {
         winners: Vec::new(),
         teams: Vec::new(),
         playable: false,
+        map_gone: false,
         version: String::new(),
     }
 }
