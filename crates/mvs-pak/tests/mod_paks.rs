@@ -337,7 +337,7 @@ fn a_mod_wins_over_the_base_by_path_without_case() {
         build(Layout { version: 4, names: 0, encrypt_index: false }, "../../../Game/", &modp, Opts::default()),
     )
     .unwrap();
-    let mod2 = vec![Spec { path: "Content/Chars/Body.uasset", data: text(7, 40), zlib: false, encrypt: false }];
+    let mod2 = vec![Spec { path: "Content/chars/body.uasset", data: text(7, 40), zlib: false, encrypt: false }];
     std::fs::write(
         &c,
         build(Layout { version: 8, names: 4, encrypt_index: false }, "../../../Game/", &mod2, Opts::default()),
@@ -353,7 +353,9 @@ fn a_mod_wins_over_the_base_by_path_without_case() {
     // a later mod wins over an earlier one
     let set = PakSet::open(&[a.clone(), b.clone(), c.clone()], &key()).unwrap();
     assert_eq!(set.read("Game/Content/Chars/Body.uasset").unwrap(), mod2[0].data);
-    assert_eq!(set.entry("Game/Content/Chars/Body.uasset").unwrap().pak, 2);
+    let body = set.entry("Game/Content/Chars/Body.uasset").unwrap();
+    // (the file keeps the lowest pak's spelling)
+    assert_eq!((body.pak, body.path.as_str()), (2, "Game/Content/Chars/Body.uasset"));
     // opened like the set (its key), a mod's path left out: the lower pak's stays, a new path is gone
     let base_only = PakSet::open(std::slice::from_ref(&a), &key()).unwrap();
     let skip = |p: usize, path: &str| p >= 1 && path.to_lowercase().contains("body");

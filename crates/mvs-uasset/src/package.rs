@@ -852,13 +852,22 @@ impl PackageCache {
             let Some(ro) = self.try_resolve(pkg, imp.outer)? else { return Ok(unresolved) };
             outer_path = Some(ro.path_name(self, true));
         }
-        for (j, e) in other.exports.iter().enumerate() {
-            if e.object_name != imp.object_name {
-                continue;
-            }
-            let op = self.try_resolve(&other, e.outer)?.map(|o| o.path_name(self, true));
-            if op == outer_path {
-                return Ok(Some(Resolved::Export { pkg: other.clone(), index: j }));
+        // the export of the name as written, else without regard to case (names are, in the engine: a mod's package may
+        // spell an object it names in another case than the object's own package)
+        for exact in [true, false] {
+            let same = |a: &str, b: &str| if exact { a == b } else { a.to_lowercase() == b.to_lowercase() };
+            for (j, e) in other.exports.iter().enumerate() {
+                if !same(&e.object_name, &imp.object_name) {
+                    continue;
+                }
+                let op = self.try_resolve(&other, e.outer)?.map(|o| o.path_name(self, true));
+                let same_outer = match (&op, &outer_path) {
+                    (Some(a), Some(b)) => same(a, b),
+                    (a, b) => a.is_none() && b.is_none(),
+                };
+                if same_outer {
+                    return Ok(Some(Resolved::Export { pkg: other.clone(), index: j }));
+                }
             }
         }
         Ok(unresolved)
@@ -1010,3 +1019,74 @@ pub trait ObjectOverlay: Send + Sync {
 
 /// A string table's entries: key -> source string.
 pub type StringTable = indexmap::IndexMap<String, String>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoFiles;
+    impl FileSource for NoFiles {
+        fn read_file(&self, _: &str) -> Result<Option<Vec<u8>>> {
+            Ok(None)
+        }
+    }
+
+    fn import(class_name: &str, outer: i32, name: &str) -> Import {
+        let class_package = "/Script/Engine".to_owned();
+        Import { class_package, class_name: class_name.into(), outer, object_name: name.into() }
+    }
+
+    /// `/Game/<name>` in `cache`, its top-level exports of the class import 0 names.
+    fn put(cache: &PackageCache, name: &str, imports: Vec<Import>, exports: &[&str]) -> Arc<Package> {
+        let exports = exports
+            .iter()
+            .map(|n| Export {
+                class_index: -1,
+                super_index: 0,
+                template_index: 0,
+                outer: 0,
+                object_name: (*n).to_owned(),
+                object_flags: 0,
+                serial_offset: 0,
+                serial_size: 0,
+            })
+            .collect();
+        let path = format!("MultiVersus/Content/{name}");
+        let pkg = Arc::new(Package {
+            path: path.clone(),
+            object_path: format!("/Game/{name}"),
+            summary: Summary::default(),
+            names: Vec::new(),
+            imports,
+            exports,
+            preload: Vec::new(),
+            uasset_len: 0,
+            files: Arc::new(NoFiles),
+            uexp: OnceLock::new(),
+            own_data: None,
+            held: RwLock::new(Weak::new()),
+        });
+        assert!(cache.slot(path.to_lowercase()).cell.set(Ok(Some(Held::new(pkg.clone())))).is_ok());
+        pkg
+    }
+
+    fn cache() -> PackageCache {
+        PackageCache::new(Arc::new(NoFiles), Arc::new(BuildPaths::new("MultiVersus", &[]).unwrap()), 1 << 20)
+    }
+
+    /// The object path of `user`'s import 1, an object `name` of class `class` in `/Game/<pkg>`.
+    fn resolved(cache: &PackageCache, user: &str, pkg: &str, class: &str, name: &str) -> String {
+        let imports = vec![import("Package", 0, &format!("/Game/{pkg}")), import(class, -1, name)];
+        let p = put(cache, user, imports, &[]);
+        cache.resolve(&p, -2).unwrap().object_path(cache)
+    }
+
+    #[test]
+    fn an_import_finds_its_export_without_regard_to_case_an_exact_one_first() {
+        let c = cache();
+        put(&c, "Props/Sandwich", vec![import("Class", 0, "StaticMesh")], &["Sandwich"]);
+        put(&c, "Two", vec![import("Class", 0, "StaticMesh")], &["two", "Two"]);
+        assert_eq!(resolved(&c, "A", "Props/sandwich", "StaticMesh", "sandwich"), "/Game/Props/Sandwich.Sandwich");
+        assert_eq!(resolved(&c, "B", "Two", "StaticMesh", "Two"), "/Game/Two.Two");
+    }
+}

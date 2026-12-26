@@ -241,8 +241,9 @@ impl PakSet {
             raws.push(raw);
         }
 
-        // lower-cased path -> entry, through an open-addressed table on its hash; a later pak's entry (and its path
-        // as written) replaces an earlier one's
+        // lower-cased path -> entry, through an open-addressed table on its hash; a later pak's entry
+        // replaces an earlier one's and keeps the earlier path as written, the beta's own: a mod may spell a file it
+        // replaces in another case (Props/sandwich), and the names made from the path are looked up as the beta's
         let total: u64 = raws.iter().map(|r| u64::from(r.entry_count)).sum();
         let mut n_slots = 1usize;
         while (n_slots as u64) < 2 * total.max(1) {
@@ -286,7 +287,7 @@ impl PakSet {
                     }
                     let m = &mut merged[e as usize];
                     if m.hash == hash && same_lower(&m.path, &path) {
-                        *m = Merged { path, hash, pak: p, loc };
+                        (m.pak, m.loc) = (p, loc);
                         break;
                     }
                     s = (s + 1) & mask;

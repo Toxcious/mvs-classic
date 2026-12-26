@@ -336,7 +336,10 @@ impl Rec {
         at: &PropAttach<'_>,
     ) {
         let (mesh, mats) = drawn.unwrap_or_else(|| (SANDWICH.to_owned(), Vec::new()));
-        let info = meshes.get(&mesh).cloned().unwrap_or_else(|| panic!("prop mesh {mesh} not loaded"));
+        let Some(info) = meshes.get(&mesh).cloned() else {
+            warn_once(format!("the prop {tag} is not drawn (its mesh {mesh} is not loaded)"));
+            return;
+        };
         let mats = prop_materials(&info, mats);
         // (the view's props and these are drawn side by side: none of either for a bone the mesh lacks)
         if self.view.add_prop(tag, at) {
