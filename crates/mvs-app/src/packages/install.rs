@@ -18,8 +18,9 @@ use std::{
 const LIMIT: u64 = 1 << 30;
 const FILE_LIMIT: u64 = super::rig::GLB_BYTES as u64;
 const COUNT: u64 = zip::Package::RECORDS;
-/// Our own folder in the data folder: a fighter being checked (`pending-*`), one being replaced (`old-<id>`).
-const SCRATCH: &str = "fighter-install";
+/// Keep pending packages and replacement backups on the fighters' volume, even through a linked mods folder.
+const SCRATCH: &str = if cfg!(windows) { r"mods\.fighter-install" } else { "mods/.fighter-install" };
+const OLD_SCRATCH: &str = "fighter-install";
 fn io(e: std::io::Error) -> String {
     e.to_string()
 }
@@ -76,19 +77,27 @@ impl Settings {
     }
 }
 
-fn lock_file(data: &Path, name: &str) -> Result<fs::File, String> {
-    let dir = data.join(SCRATCH);
-    fs::create_dir_all(&dir).map_err(io)?;
-    if !folder(&dir) {
+fn lock_file(dir: &Path, name: &str) -> Result<fs::File, String> {
+    fs::create_dir_all(dir).map_err(io)?;
+    if !folder(dir) {
         return Err(format!("{} is not a folder", dir.display()));
     }
     fs::File::options().create(true).truncate(false).read(true).write(true).open(dir.join(name)).map_err(io)
 }
 
-/// Staging can run in parallel. Serialize the short publication and
-/// settings read-modify-write steps independently of the recovery lock.
+/// Settings remain editable with the mods drive disconnected.
 fn writer(data: &Path) -> Result<fs::File, String> {
-    let file = lock_file(data, "writer")?;
+    lock_writer(&data.join(OLD_SCRATCH))
+}
+
+/// Profiles can share a mods folder. Mutations there also take its writer,
+/// always after the profile's. Staging uses a separate shared lock.
+fn library_writer(data: &Path) -> Result<fs::File, String> {
+    lock_writer(&data.join(SCRATCH))
+}
+
+fn lock_writer(dir: &Path) -> Result<fs::File, String> {
+    let file = lock_file(dir, "writer")?;
     file.try_lock().map_err(|e| match e {
         std::fs::TryLockError::WouldBlock => "Another launcher is changing fighters. Please try again.".to_string(),
         std::fs::TryLockError::Error(e) => io(e),
@@ -96,27 +105,77 @@ fn writer(data: &Path) -> Result<fs::File, String> {
     Ok(file)
 }
 
-/// What a launcher that was closed or crashed left: a fighter taken out by a replace that did not finish is put back,
-/// every other leftover deleted. Only names of ours in our own folder; a link there is left alone.
-fn recover(data: &Path) {
-    let scratch = data.join(SCRATCH);
+/// An old copy from another operation may contain the player's only edits. Give it
+/// a fresh directory on the same volume, outside the roster and future recovery scans.
+fn keep_backup(path: &Path, id: &str) -> std::io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+        Ok(m) if !m.is_dir() || link(&m) => return Err(std::io::ErrorKind::AlreadyExists.into()),
+        Ok(_) => {}
+    }
+    for i in 1..=10_000 {
+        let slot = path.with_file_name(format!("recovered-{i}"));
+        match fs::create_dir(&slot) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+            Ok(()) => {}
+        }
+        let backup = slot.join(id);
+        if let Err(e) = fs::rename(path, &backup) {
+            let _ = fs::remove_dir(&slot);
+            return Err(e);
+        }
+        eprintln!("Custom fighters: kept a backup at {}", backup.display());
+        return Ok(());
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
+}
+
+/// Restore only the expected fighter and leave manually named copies alone.
+fn restore(
+    data: &Path,
+    path: &Path,
+    id: &str,
+    rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let library = data.join(crate::launcher::folders::FIGHTERS);
-    if !folder(&scratch) || (library.exists() && !folder(&library)) {
+    let dest = library.join(id);
+    let vacant = || match fs::symlink_metadata(&dest) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(matches!(check_destination(data, id), Ok(None))),
+        Err(e) => Err(e),
+        Ok(_) => Ok(false),
+    };
+    if !vacant()? || managed(path, id).is_err() {
+        return keep_backup(path, id);
+    }
+    fs::create_dir_all(&library)?;
+    match rename(path, &dest) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            // A legacy backup can be on a different drive. Copy and validate exactly as
+            // for a new install before publishing, then keep the original out of the roster.
+            let p = stage(data, path).map_err(std::io::Error::other)?;
+            if p.id == id && vacant()? {
+                fs::rename(&p.package, &dest)?;
+            }
+            keep_backup(path, id)
+        }
+        result => result,
+    }
+}
+
+/// Only unfinished staging folders can be discarded.
+fn recover(data: &Path, scratch: &Path) {
+    let library = data.join(crate::launcher::folders::FIGHTERS);
+    if !folder(scratch) || (library.exists() && !folder(&library)) {
         return;
     }
-    for entry in fs::read_dir(&scratch).into_iter().flatten().flatten() {
+    let entries: Vec<_> = fs::read_dir(scratch).into_iter().flatten().flatten().collect();
+    for entry in entries {
         let (path, name) = (entry.path(), entry.file_name());
         let Some(name) = name.to_str().filter(|_| folder(&path)) else { continue };
         let done = if let Some(id) = name.strip_prefix("old-").filter(|id| mvs_data::is_package_key(id)) {
-            let dest = data.join(crate::launcher::folders::FIGHTERS).join(id);
-            match fs::symlink_metadata(&dest) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    fs::create_dir_all(data.join(crate::launcher::folders::FIGHTERS))
-                        .and_then(|()| fs::rename(&path, &dest))
-                }
-                Err(e) => Err(e),
-                Ok(_) => fs::remove_dir_all(&path),
-            }
+            restore(data, &path, id, |from, to| fs::rename(from, to))
         } else if name.starts_with("pending-") {
             fs::remove_dir_all(&path)
         } else {
@@ -390,12 +449,23 @@ impl Library {
     /// The launcher's start: what an earlier one left is cleared, unless another runs.
     pub fn open(data: &Path) -> Self {
         let mut library = Self::default();
-        if folder(&data.join(SCRATCH))
-            && let Ok(f) = lock_file(data, "lock")
+        let scratch = data.join(SCRATCH);
+        let old = data.join(OLD_SCRATCH);
+        if (folder(&scratch) || folder(&old))
+            && let Ok(f) = lock_file(&scratch, "lock")
         {
             if f.try_lock().is_ok() {
-                if let Ok(_writer) = writer(data) {
-                    recover(data);
+                if let Ok(_writer) = writer(data)
+                    && let Ok(_library) = library_writer(data)
+                {
+                    recover(data, &scratch);
+                    // An earlier launcher may have stopped halfway through a replacement.
+                    if folder(&old)
+                        && let Ok(legacy) = lock_file(&old, "lock")
+                        && legacy.try_lock().is_ok()
+                    {
+                        recover(data, &old);
+                    }
                 }
                 let _ = f.unlock();
             }
@@ -474,7 +544,7 @@ impl Library {
             return;
         }
         if self.lock.is_none() {
-            match lock_file(data, "lock").and_then(|f| f.lock_shared().map(|()| f).map_err(io)) {
+            match lock_file(&data.join(SCRATCH), "lock").and_then(|f| f.lock_shared().map(|()| f).map_err(io)) {
                 Ok(f) => self.lock = Some(f),
                 Err(e) => {
                     self.view.note = e;
@@ -572,6 +642,8 @@ impl Library {
             return Ok(String::new());
         }
         let _writer = writer(data)?;
+        let _library =
+            matches!(a, FighterAction::Confirm | FighterAction::Remove(_)).then(|| library_writer(data)).transpose()?;
         let folder = data.join(crate::launcher::folders::FIGHTERS);
         let (mut s, note) = Settings::open(data)?;
         match a {
@@ -602,20 +674,22 @@ impl Library {
                 if !self::folder(&folder) || !self::folder(&data.join(SCRATCH)) || current != confirmed {
                     return Err("The fighters folder changed. Please try again.".into());
                 }
+                keep_backup(&old, &p.id).map_err(io)?;
                 if replacing {
-                    if self::folder(&old) {
-                        fs::remove_dir_all(&old).map_err(io)?;
-                    }
                     fs::rename(&dest, &old).map_err(io)?;
                 }
                 if let Err(e) = fs::rename(&p.package, &dest) {
                     if replacing {
-                        fs::rename(&old, &dest).map_err(io)?;
+                        if fs::symlink_metadata(&dest).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                            fs::rename(&old, &dest).map_err(io)?;
+                        } else {
+                            keep_backup(&old, &p.id).map_err(io)?;
+                        }
                     }
                     return Err(io(e));
                 }
                 if replacing {
-                    // (what stays is cleared at the launcher's next start)
+                    // Only the copy the player just confirmed replacing.
                     let _ = fs::remove_dir_all(old);
                 } else {
                     s.enabled.insert(p.id.clone());
@@ -644,6 +718,12 @@ mod tests {
             let path = self.0.join(format!("{creator}.zip"));
             fs::write(&path, zip::write(&[entry]).unwrap()).unwrap();
             path
+        }
+        fn package(&self, name: &str, id: &str, creator: &str) -> PathBuf {
+            let dir = self.put(name);
+            let text = format!("format=2\nid='{id}'\nversion=1\nname='Test'\ncreator='{creator}'\nspeed=1400\n");
+            fs::write(dir.join("fighter.toml"), text).unwrap();
+            dir
         }
         fn put(&self, name: &str) -> PathBuf {
             let dir = self.0.join(name);
@@ -989,8 +1069,9 @@ mod tests {
         let mut lib = Library::open(data);
         lib.add(data, d.zip("Alex"));
         wait(&mut lib, data);
-        // (an old one a crash left is no obstacle)
-        d.put(&format!("{SCRATCH}/old-{ID}"));
+        // A crash left an older backup and the first recovery slot is in use.
+        d.package(&format!("{SCRATCH}/old-{ID}"), ID, "Saved");
+        d.package(&format!("{SCRATCH}/recovered-1/{ID}"), ID, "Earlier");
         lib.add(data, d.zip("Sam"));
         wait(&mut lib, data);
         let swap = lib.view.replace.clone().unwrap();
@@ -1000,6 +1081,143 @@ mod tests {
         wait(&mut lib, data);
         assert_eq!(lib.view.rows[0].creator, "Sam");
         assert!(!data.join(SCRATCH).join(format!("old-{ID}")).exists());
+        for (i, creator) in [(1, "Earlier"), (2, "Saved")] {
+            let backup = data.join(SCRATCH).join(format!("recovered-{i}")).join(ID);
+            assert_eq!(managed(&backup, ID).unwrap().creator, creator);
+        }
+    }
+
+    #[test]
+    fn linked_mods_keep_staging_replacements_and_recovery_on_the_install_volume() {
+        let d = Data::new("linked-mods");
+        let data = &d.0;
+        let peer = Data::new("shared-library");
+        let away = peer.put("mods");
+        let link = data.join("mods");
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .args([&link, &away])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        #[cfg(not(windows))]
+        std::os::unix::fs::symlink(&away, &link).unwrap();
+
+        let mut lib = Library::open(data);
+        lib.add(data, d.zip("Alex"));
+        wait(&mut lib, data);
+        let installed = away.join("fighters").join(ID);
+        assert_eq!(managed(&installed, ID).unwrap().creator, "Alex");
+        lib.add(data, d.zip("Sam"));
+        wait(&mut lib, data);
+        let stage = lib.pending.as_ref().unwrap().stage.canonicalize().unwrap();
+        assert_eq!(stage.parent().and_then(Path::parent), Some(away.canonicalize().unwrap().as_path()));
+        // The second profile must leave the pending install alone. Its own settings
+        // stay writable while the first profile holds the library writer.
+        let mut other = Library::open(&peer.0);
+        assert!(stage.exists());
+        let profile = writer(data).unwrap();
+        let shared = library_writer(data).unwrap();
+        other.apply(&peer.0, FighterAction::Master).unwrap();
+        assert!(Settings::load(&peer.0).unwrap().on);
+        assert!(!Settings::load(data).unwrap().on);
+        assert!(other.apply(&peer.0, FighterAction::Remove(ID.into())).is_err());
+        assert_eq!(managed(&installed, ID).unwrap().creator, "Alex");
+        drop((profile, shared, other));
+        lib.change(data, FighterAction::Confirm);
+        wait(&mut lib, data);
+        assert_eq!(managed(&installed, ID).unwrap().creator, "Sam");
+        drop(lib);
+
+        let backup = away.join(".fighter-install").join(format!("old-{ID}"));
+        fs::rename(&installed, &backup).unwrap();
+        let shared = library_writer(&peer.0).unwrap();
+        drop(Library::open(data));
+        assert!(backup.exists() && !installed.exists());
+        drop(shared);
+        drop(Library::open(data));
+        assert_eq!(managed(&installed, ID).unwrap().creator, "Sam");
+        assert!(!backup.exists());
+        fs::remove_dir(&link).or_else(|_| fs::remove_file(&link)).unwrap();
+    }
+
+    #[test]
+    fn legacy_recovery_across_volumes_validates_the_copy_before_publication() {
+        let d = Data::new("legacy-cross-volume");
+        let data = &d.0;
+        let old = d.package(&format!("{OLD_SCRATCH}/old-{ID}"), ID, "Saved");
+        let dest = data.join(crate::launcher::folders::FIGHTERS).join(ID);
+        let retry = || restore(data, &old, ID, |_, _| Err(std::io::ErrorKind::CrossesDevices.into()));
+        let manifest = old.join("fighter.toml");
+        let valid = fs::read_to_string(&manifest).unwrap();
+        // The manifest reads, but a required moves file is missing.
+        fs::write(&manifest, format!("{valid}moves=true\n")).unwrap();
+        assert!(managed(&old, ID).is_ok());
+        assert!(retry().is_err());
+        assert!(old.is_dir() && !dest.exists());
+        fs::write(&manifest, valid).unwrap();
+        retry().unwrap();
+        let saved = data.join(OLD_SCRATCH).join("recovered-1").join(ID);
+        assert!(!old.exists());
+        for path in [dest, saved] {
+            assert_eq!(managed(&path, ID).unwrap().creator, "Saved");
+            assert!(path.join("kept.txt").is_file());
+        }
+        assert!(fs::read_dir(data.join(SCRATCH)).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn recovery_keeps_both_generations_of_the_same_fighter() {
+        let d = Data::new("recover-both");
+        d.package(&format!("{SCRATCH}/old-{ID}"), ID, "Recent");
+        d.package(&format!("{OLD_SCRATCH}/old-{ID}"), ID, "Earlier");
+        let library = d.0.join(crate::launcher::folders::FIGHTERS);
+        let earlier = d.0.join(OLD_SCRATCH).join("recovered-1").join(ID);
+        for _ in 0..2 {
+            drop(Library::open(&d.0));
+            assert_eq!(managed(&library.join(ID), ID).unwrap().creator, "Recent");
+            assert_eq!(managed(&earlier, ID).unwrap().creator, "Earlier");
+            assert_eq!(list(&library).unwrap().0.len(), 1);
+        }
+    }
+
+    #[test]
+    fn recovery_preserves_a_backup_beside_an_unrelated_destination_or_manual_copy() {
+        for kind in ["file", "wrong-id", "manual"] {
+            let d = Data::new(&format!("recover-{kind}"));
+            d.package(&format!("{SCRATCH}/old-{ID}"), ID, "Saved");
+            let library = d.0.join(crate::launcher::folders::FIGHTERS);
+            fs::create_dir_all(&library).unwrap();
+            let dest = library.join(ID);
+            let other = "mod.test.other";
+            match kind {
+                "file" => fs::write(&dest, b"keep").unwrap(),
+                "wrong-id" => {
+                    d.package(&format!("mods/fighters/{ID}"), other, "Other");
+                }
+                _ => {
+                    d.package("mods/fighters/custom", ID, "Manual");
+                }
+            }
+            let backup = d.0.join(SCRATCH).join("recovered-1").join(ID);
+            for _ in 0..2 {
+                drop(Library::open(&d.0));
+                assert_eq!(managed(&backup, ID).unwrap().creator, "Saved");
+                match kind {
+                    "file" => assert_eq!(fs::read(&dest).unwrap(), b"keep"),
+                    "wrong-id" => assert_eq!(managed(&dest, other).unwrap().creator, "Other"),
+                    _ => {
+                        assert!(!dest.exists());
+                        assert_eq!(managed(&library.join("custom"), ID).unwrap().creator, "Manual");
+                        assert_eq!(list(&library).unwrap().0.len(), 1);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -1008,11 +1226,12 @@ mod tests {
         let data = d.0.as_path();
         let scratch = data.join(SCRATCH);
         let (lost, kept) = ("mod.test.lost", "mod.test.kept");
+        d.package(&format!("{OLD_SCRATCH}/old-mod.test.legacy"), "mod.test.legacy", "Legacy");
         let outside = d.put("outside");
         let leave = || {
             d.put(&format!("{SCRATCH}/pending-1"));
-            d.put(&format!("{SCRATCH}/old-{lost}"));
-            d.put(&format!("{SCRATCH}/old-{kept}"));
+            d.package(&format!("{SCRATCH}/old-{lost}"), lost, "Lost");
+            d.package(&format!("{SCRATCH}/old-{kept}"), kept, "Saved");
         };
         leave();
         d.put(&format!("mods/fighters/{kept}"));
@@ -1031,6 +1250,7 @@ mod tests {
         assert!(linked);
 
         let first = Library::open(data);
+        assert!(data.join(crate::launcher::folders::FIGHTERS).join("mod.test.legacy/kept.txt").is_file());
         assert_eq!(
             fs::read_to_string(data.join(crate::launcher::folders::FIGHTERS).join(lost).join("kept.txt")).unwrap(),
             format!("{SCRATCH}/old-{lost}")
@@ -1042,6 +1262,7 @@ mod tests {
         for gone in ["pending-1".to_owned(), format!("old-{lost}"), format!("old-{kept}")] {
             assert!(!scratch.join(gone).exists());
         }
+        assert_eq!(managed(&scratch.join("recovered-1").join(kept), kept).unwrap().creator, "Saved");
         assert!(scratch.join("notes").exists() && scratch.join("old-shaggy").exists());
         assert!(outside.join("kept.txt").exists() && fs::symlink_metadata(&link).is_ok());
 
