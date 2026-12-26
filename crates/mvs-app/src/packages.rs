@@ -39,7 +39,6 @@ struct Dependency {
 struct Entry {
     id: String,
     name: String,
-    file: std::path::PathBuf,
     definition: Definition,
     digest: [u8; 32],
 }
@@ -123,13 +122,7 @@ impl Plan {
                     return Err(at(format!("invalid or repeated requirement {}", dep.id)));
                 }
             }
-            let entry = Entry {
-                file: path.clone(),
-                id: m.id.clone(),
-                name: m.name,
-                definition,
-                digest: hash.finalize().into(),
-            };
+            let entry = Entry { id: m.id.clone(), name: m.name, definition, digest: hash.finalize().into() };
             if pending.insert(m.id.clone(), (entry, m.version, m.requires)).is_some() {
                 return Err(at(format!("duplicate id {}", m.id)));
             }
@@ -192,19 +185,11 @@ impl Plan {
     pub fn contains(&self, k: &str) -> bool {
         self.0.iter().any(|e| e.id == k)
     }
-    pub fn definitions(&self, setup: &MatchSetup, store: &mvs_store::Store) -> Result<Vec<Definition>, String> {
+    pub fn definitions(&self, setup: &MatchSetup) -> Vec<Definition> {
         if !setup.players.iter().any(|p| p.character.as_deref().is_some_and(|k| self.contains(k))) {
-            return Ok(Vec::new());
+            return Vec::new();
         }
-        self.0
-            .iter()
-            .map(|e| {
-                e.definition
-                    .clone()
-                    .resolve(|k| mvs_data::char_data(&store.base(), k).map_err(|why| why.to_string()))
-                    .map_err(|why| format!("{} {} guards.class: {why}", e.id, e.file.display()))
-            })
-            .collect()
+        self.0.iter().map(|e| e.definition.clone()).collect()
     }
     pub fn roster(&self) -> Vec<mvs_ui::bundle::RosterEntry> {
         self.0

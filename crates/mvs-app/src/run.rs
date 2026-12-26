@@ -827,7 +827,7 @@ fn load_world(
                         mvs_stage::apply(&mut data, l, &|p| b.get(l, p)).map_err(|e| what(e.to_string()))?;
                     }
                     laps.lap("data");
-                    let w = key.bind(data, store).map_err(Error::Match)?;
+                    let w = key.bind(data).map_err(Error::Match)?;
                     Ok(Loaded {
                         #[cfg(feature = "custom-fighters")]
                         packages: key.packages,

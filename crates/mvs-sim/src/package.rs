@@ -29,23 +29,6 @@ impl Definition {
         Ok(Self(Arc::new(body(id, profile))))
     }
 
-    /// Resolve the allowed class from one fixed store entry, even in a mirror.
-    /// No moves, hooks, identity or other classes come from the source pawn.
-    pub fn resolve(mut self, load: impl FnOnce(&str) -> Result<Arc<CharData>, String>) -> Result<Self, String> {
-        if guards::needs_buff(&self.0) {
-            let class = "Buff_SlowDown_C";
-            let source = load("shaggy")?;
-            let props = source
-                .fighter
-                .buffs
-                .as_ref()
-                .and_then(|m| m.get(class))
-                .ok_or_else(|| format!("missing defaults for {class}"))?;
-            Arc::make_mut(&mut self.0).fighter.buffs = Some([(class.to_string(), props.clone())].into());
-        }
-        Ok(self)
-    }
-
     pub fn with_guards(mut self, guards: Vec<Guard>) -> Result<Self, String> {
         guards::compile(Arc::make_mut(&mut self.0), guards)?;
         Ok(self)
@@ -55,9 +38,6 @@ impl Definition {
 pub fn lab_world(mut data: GameData, seed: i32, setup: &MatchSetup, defs: &[Definition]) -> Result<World, String> {
     let mut ids = Vec::new();
     for Definition(d) in defs {
-        if guards::needs_buff(d) && d.fighter.buffs.is_none() {
-            return Err(format!("{}: guards.class unresolved", d.key));
-        }
         if data.chars.insert(d.key.clone(), d.clone()).is_some() {
             return Err(format!("duplicate character {}", d.key));
         }

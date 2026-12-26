@@ -45,8 +45,10 @@ pub(super) fn compile(data: &mut CharData, guards: Vec<Guard>) -> Result<(), Str
                 ));
             }
         }
-        if kind != EQUIPPED && arg != "Buff_SlowDown_C" {
-            return Err(format!("{}: guards[{i}].class unknown shared buff {arg}", data.key));
+        // A buff's defaults live in each beta fighter's own data; a package has no source of its
+        // own for them until buff defaults are shared, so a buff check waits rather than borrow one.
+        if kind != EQUIPPED {
+            return Err(format!("{}: guards[{i}].kind has_buff is not supported yet", data.key));
         }
         let key = format!("{PREFIX}{name}");
         let rule = Value::Obj([(kind.into(), Value::Str(arg))].into_iter().collect());
@@ -55,12 +57,6 @@ pub(super) fn compile(data: &mut CharData, guards: Vec<Guard>) -> Result<(), Str
         }
     }
     Ok(())
-}
-
-pub(super) fn needs_buff(data: &CharData) -> bool {
-    data.fighter.pawn.iter().any(|(key, value)| {
-        key.starts_with(PREFIX) && value.as_obj().is_some_and(|p| p.contains_key(BUFF) || p.contains_key(EXACT))
-    })
 }
 
 /// Only for translating native references during package compilation.
