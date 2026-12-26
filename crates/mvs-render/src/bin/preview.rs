@@ -3,19 +3,19 @@
 //!
 //! preview [--store <dir>] --match <trace match> --tick <n> [--stage <stage>] (--look <dir> | --time <time> |
 //!   --precip <fall>) [--seed <n>] [--clock <s>] [--rave-tier high|low] [--zoom <z>] [--clip <seconds>] [--fps 30]
-//!   [--size 1920x1080] [--bench <frames>] [--depth] [--no-decor] --out <dir>
+//!   [--size 1920x1080] [--bench <frames>] [--adapter <text>] [--depth] [--no-decor] --out <dir>
 //!
 //! The trace match `<MVS_TRACES>/<name>.trace` is stepped to `--tick` (on `--stage` when given: its level, emitters
 //! and surfaces, the World the trace's), then the look is added: its lights, meshes and particle systems, its camera
 //! roll and zoom, its shapes and screen passes. A still writes `<out>/still.png`; `--clip` steps on for that many
-//! seconds and writes `<out>/clip.mp4` through ffmpeg (on PATH). The look's clock starts at 0 at `--tick`. It prints
-//! the camera, the blast box and the fighters' places (UE cm), what a look file is written against.
+//! seconds and writes `<out>/clip.mp4` through ffmpeg (on PATH). The look's clock starts at `--clock` at `--tick`. It
+//! prints the camera, the blast box and the fighters' places (UE cm), what a look file is written against.
 //! `--time` (day, sunset, night, rave) and `--precip` (rain, thunder, snow), either or both, draw a built weather
 //! (`mvs_render::weather`) as a match does, with `--seed` its seed and `--clock` its clock's start (s: a weather that
 //! builds up seen settled), in place of or over a look; `--rave-tier` sets Rave's tier (high by default); `--zoom`
 //! sets the camera's zoom (under 1 widens). `--bench` draws the first frame that many times more back to back (the GPU
-//! kept busy, as a match keeps it) and prints the weather pass's median GPU time. `--depth` writes the first frame's
-//! scene depth (`<out>/depth.bin`: per pixel, rows top first, the device Z as a little-endian f32, reversed: 0 far)
+//! kept busy, as a match keeps it) and prints the look's and the weather's median GPU time; `--adapter` picks the
+//! graphics card by a part of its name. `--depth` writes the first frame's scene depth (`<out>/depth.bin`: per pixel, rows top first, the device Z as a little-endian f32, reversed: 0 far)
 //! and its camera (`<out>/camera.json`: origin, TranslatedWorldToView and ViewToClip, UE row vectors), so a point
 //! of the picture maps back to the world. `--no-decor` leaves the game's Christmas decorations off.
 //!
@@ -38,7 +38,7 @@ use mvs_view::{FrameInput, FrameTime, MatchCamera, MaterialRef, MeshPose, ViewPo
 
 const USAGE: &str = "usage: preview [--store <dir>] --match <trace match> --tick <n> [--stage <stage>] (--look <dir> | --time <time> | \
                      --precip <fall>) [--seed <n>] [--clock <s>] [--rave-tier high|low] [--zoom <z>] [--clip <seconds>] [--fps 30] \
-                     [--size 1920x1080] [--bench <frames>] [--depth] [--no-decor] --out <dir>";
+                     [--size 1920x1080] [--bench <frames>] [--adapter <text>] [--depth] [--no-decor] --out <dir>";
 
 struct Args {
     store: PathBuf,
@@ -51,11 +51,13 @@ struct Args {
     time: Option<mvs_render::weather::TimeOfDay>,
     precip: Option<mvs_render::weather::Precip>,
     seed: u32,
-    /// The weather's clock at `--tick` (s).
+    /// The look's and the weather's clock at `--tick` (s).
     clock: f64,
     rave_tier: mvs_render::weather::RaveTier,
     /// The first frame drawn this many times more, the weather pass timed.
     bench: u32,
+    /// Part of the graphics card's name (none: the system's first).
+    adapter: Option<String>,
     /// The still's scene depth and camera written beside it (`depth.bin`, `camera.json`).
     depth: bool,
     /// The game's Christmas decorations left off (a look's picture of the stage as the build has it).
@@ -74,6 +76,7 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let (mut time, mut precip, mut seed, mut clock, mut zoom) = (None, None, 1, 0.0, None);
     let mut rave_tier = mvs_render::weather::RaveTier::High;
     let mut bench = 0;
+    let mut adapter = None;
     let mut depth = false;
     let mut no_decor = false;
     while let Some(a) = it.next() {
@@ -106,6 +109,7 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                 depth = true;
                 continue;
             }
+            "--adapter" => adapter = Some(val()?),
             "--bench" => bench = val()?.parse().map_err(|e| format!("--bench: {e}"))?,
             "--zoom" => zoom = Some(val()?.parse().map_err(|e| format!("--zoom: {e}"))?),
             "--clip" => clip = Some(val()?.parse().map_err(|e| format!("--clip: {e}"))?),
@@ -137,6 +141,7 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         clock,
         rave_tier,
         bench,
+        adapter,
         depth,
         no_decor,
         zoom,
@@ -179,7 +184,7 @@ fn run(a: &Args) -> Result<(), String> {
         file.camera.zoom = z;
     }
     let st = mvs_store::Store::open(&a.store).map_err(|x| e(&x))?;
-    let gpu = Gpu::new(None, false).map_err(|x| e(&x))?;
+    let gpu = Gpu::new(a.adapter.as_deref(), false).map_err(|x| e(&x))?;
     let assets = Assets::open(mvs_store::Store::open(&a.store).map_err(|x| e(&x))?, &gpu).map_err(|x| e(&x))?;
     let mut r = Renderer::new(gpu, assets, a.size).map_err(|x| e(&x))?;
     r.passes = Passes::ALL;
@@ -289,7 +294,7 @@ fn run(a: &Args) -> Result<(), String> {
                 let base = r.lights.radial.len();
                 r.lights.radial.extend(file.lights.iter().enumerate().map(|(k, l)| l.light(k, t)));
                 if let Some(l) = &mut look {
-                    l.time = t as f32;
+                    l.time = (a.clock + t) as f32;
                 }
                 r.look = look.take();
                 r.weather_at = (a.time.is_some() || a.precip.is_some())
@@ -308,13 +313,16 @@ fn run(a: &Args) -> Result<(), String> {
                     let mut times = Vec::new();
                     for _ in 0..a.bench {
                         let t = r.draw(&input, Some(&mut fx.player), Some(&out_tex)).map_err(|x| e(&x))?;
-                        times.extend(t.passes.iter().filter(|p| p.0 == "weather").map(|p| p.1));
+                        times.push(
+                            ["look", "weather"].map(|n| t.passes.iter().filter(|p| p.0 == n).map(|p| p.1).sum::<f64>()),
+                        );
                         // (waits for the frame, so its timer reads back)
                         r.read_back(&out_tex).map_err(|x| e(&x))?;
                     }
-                    times.sort_by(f64::total_cmp);
-                    if let Some(m) = times.get(times.len() / 2) {
-                        eprintln!("preview: bench weather GPU ms over {} frames: median {m:.3}", times.len());
+                    for (k, pass) in ["look", "weather"].into_iter().enumerate() {
+                        times.sort_by(|a, b| a[k].total_cmp(&b[k]));
+                        let median = times[times.len() / 2][k];
+                        eprintln!("preview: bench {pass} GPU ms over {} frames: median {median:.3}", times.len());
                     }
                 }
                 let drawn = r.draw(&input, Some(&mut fx.player), Some(&out_tex)).map(|t| {

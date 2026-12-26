@@ -6,7 +6,7 @@ use std::path::Path;
 
 use crate::Result;
 use crate::gpu::Gpu;
-use crate::look::{Blend, Look, LookFile, LookLight, Shape};
+use crate::look::{Blend, Look, LookBake, LookFile, LookLight, Shape};
 
 const SHADER: &str = include_str!("look/lava.hlsl");
 /// The look's shader file: its name and text.
@@ -24,7 +24,7 @@ pub(crate) fn look_source() -> String {
 
 /// The glow's colour and reach over the surface (cm): Params[1].
 const GLOW: [f32; 4] = [1.0, 0.36, 0.07, 300.0];
-/// The lava's half extents (cm): across the stage (UE Y) and in depth (UE X).
+/// The lava's half extents (cm): across the stage (UE Y) and in depth (UE X); the shader's SHEET is twice them.
 const HALF_ACROSS: f64 = 9000.0;
 const HALF_DEEP: f64 = 8000.0;
 /// The ember sheets: their depth (UE X), their middle over the surface and their half extents.
@@ -69,7 +69,7 @@ impl Lava {
             s.center[1] = at.middle;
             s.center[2] = at.level + over;
         }
-        f.params[0][0] = at.level as f32;
+        (f.params[0][0], f.params[0][2]) = (at.level as f32, at.middle as f32);
         self.look.time = at.time;
     }
 
@@ -112,9 +112,11 @@ fn file(at: LavaAt) -> LookFile {
     LookFile {
         shader: None,
         // (the surface's height, still: Params[0].y is the preview's rise a second)
-        params: vec![[at.level as f32, 0.0, 0.0, 0.0], GLOW],
+        params: vec![[at.level as f32, 0.0, at.middle as f32, 0.0], GLOW],
         shapes,
         screen: vec!["Heat".to_owned()],
+        // (a texel to 16 cm: the finest of its noises is 129 cm wide)
+        bakes: vec![LookBake { entry: "Churn".to_owned(), size: [1024, 1024], reads_scene: false }],
         ..LookFile::default()
     }
 }

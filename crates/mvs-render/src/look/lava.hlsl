@@ -1,6 +1,6 @@
 // Rising Lava: a cartoon lava sea under the stage. Raised crust plates drift on molten cracks, bubbles pop through,
 // the stage glows orange from below, heat shimmers over the surface and embers rise from it (all in the world).
-// Params[0]: surface Z at the start (cm), rise (cm/s). Params[1]: glow colour (rgb), glow reach (cm).
+// Params[0]: surface Z at the start (cm), rise (cm/s), the stage's middle (UE Y, cm). Params[1]: glow colour (rgb), glow reach (cm).
 
 static const float3 CRUST_DARK = float3(0.030, 0.008, 0.006);
 static const float3 CRUST_TOP = float3(0.16, 0.05, 0.035);
@@ -11,17 +11,53 @@ float Level() {
     return Params[0].x + Params[0].y * Time;
 }
 
-// The flow's warp: plates drift one way and churn slowly.
-float2 Flow(float2 p) {
-    float2 drift = float2(Time * 0.05, Time * 0.018);
+// The sheet's size (cm: across, UE Y, and in depth, UE X; lava.rs HALF_ACROSS and HALF_DEEP) and the pattern's scale.
+static const float2 SHEET = float2(18000, 16000);
+static const float SCALE = 380;
+
+// The sheet's slow noises, once a frame as a picture over the whole of it (Tex0): xy the flow's warp, z the heat.
+float4 Churn(ScreenIn i) : SV_Target {
+    float2 o = (i.uv - 0.5) * SHEET;
+    float2 p = float2(o.y, Params[0].z + o.x) / SCALE;
     float2 w = float2(Fbm(p * 0.45 + 3.1 + Time * 0.03, 3), Fbm(p * 0.45 + 9.7 - Time * 0.025, 3)) - 0.5;
-    return p + drift + w * 1.5;
+    return float4(w, Fbm(p * 0.35 - Time * 0.05, 4), 1);
 }
 
-// The crust's height at `p` (0 crack .. 1 plate top) and the crack's closeness (1 on its line).
-float2 Crust(float2 p) {
-    float2 c = Cells(Flow(p), Time * 0.25);
-    float edge = c.y - c.x;
+// The flow's warp at `p`, `uv` on the sheet: plates drift one way and churn slowly.
+float2 Flow(float2 p, float2 uv) {
+    float2 drift = float2(Time * 0.05, Time * 0.018);
+    return p + drift + Tex0.SampleLevel(Clamp, uv, 0).xy * 1.5;
+}
+
+// The two cell points nearest to `p` (xy, zw): prelude's Cells' own.
+float4 Points(float2 p, float t) {
+    float2 i = floor(p);
+    float2 d = 8;
+    float4 at = p.xyxy + 8;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            float2 g = i + float2(x, y);
+            g += 0.5 + 0.4 * sin(t + 6.2831 * Hash2(g));
+            float e = length(g - p);
+            if (e < d.x) {
+                d.y = d.x;
+                d.x = e;
+                at = float4(g, at.xy);
+            } else if (e < d.y) {
+                d.y = e;
+                at.zw = g;
+            }
+        }
+    }
+    return at;
+}
+
+// The crust's height at the flow's point `q` between the cell points `at` (0 crack .. 1 plate top) and the crack's
+// closeness (1 on its line).
+float2 Crust(float2 q, float4 at) {
+    float2 c = float2(length(at.xy - q), length(at.zw - q));
+    float edge = abs(c.y - c.x);
+    c.x = min(c.x, c.y);
     float plate = smoothstep(0.02, 0.22, edge);
     // Plates are domed, worn at their middle.
     float dome = plate * (0.75 + 0.25 * saturate(1 - c.x * 1.3));
@@ -29,15 +65,18 @@ float2 Crust(float2 p) {
 }
 
 float4 Lava(ShapeIn i) {
-    float2 p = i.world.xy / 380.0;
-    float2 cr = Crust(p);
+    float2 p = i.world.xy / SCALE;
+    float2 q = Flow(p, i.uv);
+    float4 cell2 = Points(q, Time * 0.25);
+    float2 cr = Crust(q, cell2);
     // The plate's slope by differences, for its shading.
     float e = 0.04;
-    float hx = Crust(p + float2(e, 0)).x - cr.x;
-    float hy = Crust(p + float2(0, e)).x - cr.x;
+    float2 step1 = e * SCALE / SHEET;
+    float hx = Crust(Flow(p + float2(e, 0), i.uv + float2(0, step1.y)), cell2).x - cr.x;
+    float hy = Crust(Flow(p + float2(0, e), i.uv + float2(step1.x, 0)), cell2).x - cr.x;
     float3 n = normalize(float3(-hx * 3.5, -hy * 3.5, e * 2));
     // Molten heat under the crust: patches that well up and sink.
-    float heat = Fbm(p * 0.35 - Time * 0.05, 4);
+    float heat = Tex0.SampleLevel(Clamp, i.uv, 0).z;
     heat = saturate((heat - 0.40) * 3.2);
     // The crust lit by the sky from above-behind, banded as the game's toon light is.
     float3 toSky = normalize(float3(-0.5, 0.2, 0.85));

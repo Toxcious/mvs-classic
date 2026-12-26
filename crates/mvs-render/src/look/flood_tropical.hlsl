@@ -150,6 +150,14 @@ float3 Streams(float2 b, float seed, float span, float dens, float4 k) {
         float drift = lerp(-8, 16, Hash(sid + 8.3));
         float burst = lerp(0.12, 0.45, Hash(sid + 9.2));
         float a = (-v + sqrt(v * v + 2 * push * max(dz, 0))) / push;
+        // (no bubble of the stream comes this far aside: its wobble, spread, size and puffs at their most, and its
+        // drift over the emissions drawn)
+        float most = a + 2 * gap;
+        float aside = wobA * 1.5 + k.z * 0.5 + r0 * 1.6 * (1 + grow * min(most, 14)) + k.w + 17 * (1 + most * 0.15)
+            + abs(drift) * 2 * gap;
+        if (abs(b.x - x0 - drift * a) > aside) {
+            continue;
+        }
         float k0 = floor((Time - a) / gap);
         [loop] for (int m = -1; m <= 1; m++) {
             float e = k0 + m;
@@ -211,14 +219,19 @@ static const float2 SENSE[16] = {
     float2(0.13, 0.61), float2(0.39, 0.66), float2(0.66, 0.58), float2(0.91, 0.69),
 };
 
-void SenseScene() {
+// The scene's light, once a frame (Tex0, one pixel).
+float4 Sense(ScreenIn i) : SV_Target {
     float3 sum = 0;
     [unroll] for (int k = 0; k < 16; k++) {
         float3 c = max(SceneColor(SENSE[k]), 0);
         sum += c / (1 + c);
     }
     float3 m = sum / 16;
-    EnvCol = m / max(1 - m, 0.05);
+    return float4(m / max(1 - m, 0.05), 1);
+}
+
+void SenseScene() {
+    EnvCol = Tex0.Load(int3(0, 0, 0)).rgb;
     float lum = dot(EnvCol, float3(0.3, 0.59, 0.11));
     Light = max(LIGHT_LEAST, pow(saturate(lum / LIGHT_FULL), 0.75));
     FoamC = FOAM * lerp(0.5, 1, Light);
@@ -548,17 +561,25 @@ float4 Water(ScreenIn i) : SV_Target {
 
         // Caustics: a drifting net of light, strongest on faces turned up, fading with depth.
         float3 caus = 0;
-        if (dot(n, n) > 0) {
+        // (as much of it as the depth and the footprint leave: past a five hundredth nothing is seen of it)
+        float left = exp(-depth / 450) * smoothstep(0, 15, depth) * Keep(float2(60, 60), fpS.xx);
+        if (dot(n, n) > 0 && left > 0.002) {
             float up = saturate(n.z);
-            float2 pf = P.xy / 120 + float2(Noise(P.xy / 300 + Time * 0.2), Noise(P.xy / 300 - Time * 0.17)) * 1.2;
-            float2 c1 = Cells(pf, Time * 1.3);
-            float2 c2 = Cells(pf * 1.7 + 4.3, -Time * 1.1);
-            float net = saturate(1 - (c1.y - c1.x) / 0.08) + 0.6 * saturate(1 - (c2.y - c2.x) / 0.07);
-            float2 ps = float2(P.y, P.z) / 95;
-            float2 c3 = Cells(ps + Noise(ps * 0.4 + Time * 0.3), Time * 1.5);
-            float side = saturate(1 - (c3.y - c3.x) / 0.10);
-            float k = (net * up + side * (1 - up) * 0.45) * exp(-depth / 450) * smoothstep(0, 15, depth)
-                * Keep(float2(60, 60), fpS.xx);
+            // (each net only on the faces that show it)
+            float net = 0;
+            [branch] if (up > 0.01) {
+                float2 pf = P.xy / 120 + float2(Noise(P.xy / 300 + Time * 0.2), Noise(P.xy / 300 - Time * 0.17)) * 1.2;
+                float2 c1 = Cells(pf, Time * 1.3);
+                float2 c2 = Cells(pf * 1.7 + 4.3, -Time * 1.1);
+                net = saturate(1 - (c1.y - c1.x) / 0.08) + 0.6 * saturate(1 - (c2.y - c2.x) / 0.07);
+            }
+            float side = 0;
+            [branch] if (up < 0.98) {
+                float2 ps = float2(P.y, P.z) / 95;
+                float2 c3 = Cells(ps + Noise(ps * 0.4 + Time * 0.3), Time * 1.5);
+                side = saturate(1 - (c3.y - c3.x) / 0.10);
+            }
+            float k = (net * up + side * (1 - up) * 0.45) * left;
             caus = CAUSTIC * k;
         }
         float3 tint = lerp(1, TRANSMIT, saturate(depth / 260 + path / 3000));

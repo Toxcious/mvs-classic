@@ -1614,6 +1614,7 @@ impl Renderer {
         }
         if stage && let Some(look) = &mut self.look {
             look.draw(&fr)?;
+            self.timer.mark(gpu, "look");
         }
         // (Storm Flood's own sky and rain take the weather's place while they are up)
         let storm = self.flood_at.as_ref().map_or(0.0, crate::flood::storm_fade);

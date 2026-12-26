@@ -29,7 +29,8 @@ mirrors the build.
 8. `src/fx.rs` and `src/fx/chars/mod.rs`: `Fx`, the effects the sim's events start, and `CharFx`, one module per
    character or shared class.
 9. `src/shaders.rs`: every shader of the port's own and its committed blob (see "Add a shader" below).
-10. `src/look.rs`: a look, a visual idea drawn into a real frame (the `preview` tool's).
+10. `src/look.rs`: a look, a visual idea drawn into a real frame (the `preview` tool's). What its pixels share
+    (waves, slow noise, a mean of the scene) goes in one of its `bakes`, a small picture made once a frame.
 
 ## How a frame flows
 The game's frame loop is `mvs-app` `src/run.rs`. For one frame:

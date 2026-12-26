@@ -84,13 +84,14 @@ float Rough(float2 p) {
     return lerp(0.42, 1.35, smoothstep(0.30, 0.72, n));
 }
 
-// The level, the waves' scale, each rogue kind's slot (its size, delay, speed and bend) and phase in it, and the
-// lightning: the same over the picture, worked out once a pass (Begin), not at every height looked up.
+// The level, the waves' scale, each rogue kind's set (its size and its middle along its way, cm) and the lightning: the
+// same over the picture, set once a pass (Begin).
 static float LevelNow;
 static float AmpNow;
-static float4 Slot[2];
-static float SlotPhase[2];
+static float2 SetNow[2];
 static float LightNow;
+// Each rogue kind's slot (its size, delay, speed and bend): the pass Sea's own.
+static float4 Slot[2];
 
 float Level() {
     return LevelNow;
@@ -129,17 +130,16 @@ float4 RogueSlot(float period, float shift, float speed, float seed, out float p
     return float4(amp, delay, v, bend);
 }
 
-// The set of rogue kind kind (its slot worked out by Begin).
-float RogueSet(float2 p, float2 dir, int kind, float start, float width, float len) {
-    float4 sl = Slot[kind];
+// The set of rogue kind kind (its slot worked out by BeginSea).
+float RogueSet(float2 p, float2 dir, int kind, float width, float len) {
     // (none far from the middle, where a slot's end could be seen to drop a set)
     float near = saturate((10000 - length(p)) / 4000);
-    return sl.x * near * Rogue(p, dir, (SlotPhase[kind] - sl.y) * sl.z - start, width, len, sl.w);
+    return SetNow[kind].x * near * Rogue(p, dir, SetNow[kind].y, width, len, Slot[kind].w);
 }
 
-// The waves' height (cm) at world `p`, before Amp: three swells of incommensurate lengths and turns, their phases
-// warped by slow noise, scaled by the sea's roughness; a little chop on top; rogue sets passing through.
-float Waves(float2 p) {
+// The waves' height (cm) at world `p`, worked out, before Amp: three swells of incommensurate lengths and turns, their
+// phases warped by slow noise, scaled by the sea's roughness; a little chop on top; rogue sets passing through.
+float WavesAt(float2 p) {
     float t = Time;
     float r = Rough(p);
     float2 warp = (float2(Noise(p / 1700 + 1.3), Noise(p / 1700 + 8.1)) - 0.5) * 2.4;
@@ -154,23 +154,87 @@ float Waves(float2 p) {
     // Two kinds of set moving across the arena, one at most every 23 s and 31 s (one passes the camera about 4 s
     // in).
     float2 m = p - float2(0, Middle());
-    h += 36 * RogueSet(m, float2(0.12, -0.993), 0, 5200, 1500, 1500);
-    h += 26 * RogueSet(m, float2(-0.30, 0.954), 1, 6100, 1200, 1250);
+    h += 36 * RogueSet(m, float2(0.12, -0.993), 0, 1500, 1500);
+    h += 26 * RogueSet(m, float2(-0.30, 0.954), 1, 1200, 1250);
     return h;
 }
 
 float LightningAt();
 
+// The rogue sets, from the clock.
+void BeginSea() {
+    float ph;
+    Slot[0] = RogueSlot(23.0, 13.0, 420, 1.3, ph);
+    SetNow[0] = float2(Slot[0].x, (ph - Slot[0].y) * Slot[0].z - 5200);
+    Slot[1] = RogueSlot(31.0, 4.0, 360, 7.9, ph);
+    SetNow[1] = float2(Slot[1].x, (ph - Slot[1].y) * Slot[1].z - 6100);
+}
+
+// What is the same over the picture, once a frame (Tex1, two pixels): the rogue sets (their middles rounded to 8 cm,
+// which the reach of the waves allows for), then the lightning.
+float4 Shared(ScreenIn i) : SV_Target {
+    BeginSea();
+    return i.pos.x < 1 ? float4(SetNow[0], SetNow[1]) : float4(LightningAt(), 0, 0, 0);
+}
+
 // The pass's shared values.
 void Begin() {
     LevelNow = LevelAt();
     AmpNow = AmpAt();
-    float ph;
-    Slot[0] = RogueSlot(23.0, 13.0, 420, 1.3, ph);
-    SlotPhase[0] = ph;
-    Slot[1] = RogueSlot(31.0, 4.0, 360, 7.9, ph);
-    SlotPhase[1] = ph;
-    LightNow = LightningAt();
+    float4 sets = Tex1.Load(int3(0, 0, 0));
+    SetNow[0] = sets.xy;
+    SetNow[1] = sets.zw;
+    LightNow = Tex1.Load(int3(1, 0, 0)).x;
+}
+
+// The sea made once a frame as a picture (Tex0, the pass Sea), which every look-up of the waves reads: fine about the
+// stage's front (8 cm a texel across, 16 in depth; the shortest wave is 219 cm), coarser the further out, the whole sea in it. SEA_REACH is how far
+// out (cm) a texel has grown to four times that, SEA_BEFORE how far before the front plane it starts.
+static const float SEA_REACH = 4000;
+static const float SEA_BEFORE = 600;
+// The step (cm) the waves' slopes are taken over.
+static const float SEA_STEP = 12;
+
+// World `p`'s place in the picture, and back.
+float2 SeaUV(float2 p) {
+    float y = p.y - Middle();
+    float x = max(Params[1].x + SEA_BEFORE - p.x, 0);
+    return float2(0.5 + 0.5 * y / (abs(y) + SEA_REACH), x / (x + SEA_REACH));
+}
+
+float2 SeaPlace(float2 uv) {
+    float s = uv.x * 2 - 1;
+    return float2(Params[1].x + SEA_BEFORE - SEA_REACH * uv.y / (1 - uv.y), Middle() + SEA_REACH * s / (1 - abs(s)));
+}
+
+// x the waves' height (cm, before Amp), y and z how much it grows over SEA_STEP in x and y, w how rough the sea is.
+float4 Sea(ScreenIn i) : SV_Target {
+    BeginSea();
+    float2 p = SeaPlace(i.uv);
+    float h = WavesAt(p);
+    return float4(h, WavesAt(p + float2(SEA_STEP, 0)) - h, WavesAt(p + float2(0, SEA_STEP)) - h, Rough(p));
+}
+
+float4 SeaAt(float2 p) {
+    return Tex0.SampleLevel(Clamp, SeaUV(p), 0);
+}
+
+// The light shafts' bands under the water, once a frame as a strip (Tex2): BANDS noise cells about the stage's middle.
+static const float BANDS = 128;
+static const float BAND_WIDE = 230;
+
+float BandMiddle() {
+    return floor(Middle() / BAND_WIDE);
+}
+
+float4 Bands(ScreenIn i) : SV_Target {
+    float band = Noise(float2((i.uv.x - 0.5) * BANDS + BandMiddle(), Time * 0.15));
+    return pow(saturate(band * 1.25 - 0.15), 4);
+}
+
+// The waves' height (cm) at world `p`, before Amp.
+float Waves(float2 p) {
+    return SeaAt(p).x;
 }
 
 // The most the waves reach over the level, before Amp (the swells, chop, noise and rogue sets at their most), for
@@ -179,22 +243,21 @@ static const float WAVE_TOP = 90;
 
 // The most a rogue kind's set lifts the waves anywhere from a to b (UE x, y), before its swell: its envelope at the
 // nearest of them to its middle line (its crests bend 130 cm at most either way).
-float RogueMost(float2 a, float2 b, float2 dir, int kind, float start, float width) {
-    float4 sl = Slot[kind];
-    float at = (SlotPhase[kind] - sl.y) * sl.z - start;
+float RogueMost(float2 a, float2 b, float2 dir, int kind, float width) {
+    float at = SetNow[kind].y;
     float2 mid = float2(0, Middle());
     float xa = dot(a - mid, dir) - at;
     float xb = dot(b - mid, dir) - at;
-    float x = max((xa > 0) == (xb > 0) ? min(abs(xa), abs(xb)) : 0, 130) - 130;
-    return sl.x * exp(-x * x / (width * width));
+    float x = max((xa > 0) == (xb > 0) ? min(abs(xa), abs(xb)) : 0, 138) - 138;
+    return SetNow[kind].x * exp(-x * x / (width * width));
 }
 
-// The waves' reach anywhere from a to b, before Amp: x over the level, y under it (the swells, chop and noise at
-// their most and the rogue sets as near as they come), each a centimetre wide of the most.
-float2 WaveReach(float2 a, float2 b) {
-    float r = 36 * RogueMost(a, b, float2(0.12, -0.993), 0, 5200, 1500)
-        + 26 * RogueMost(a, b, float2(-0.30, 0.954), 1, 6100, 1200);
-    return float2(26.8 + 6.65 + 3.5 + 0.64 * r, 15.07 + 2.46 + 3.5 + 0.36 * r) + 1;
+// How far over the level the waves reach anywhere from a to b, before Amp (the swells, chop and noise at their most and
+// the rogue sets as near as they come), a centimetre wide of the most.
+float WaveReach(float2 a, float2 b) {
+    float r = 36 * RogueMost(a, b, float2(0.12, -0.993), 0, 1500)
+        + 26 * RogueMost(a, b, float2(-0.30, 0.954), 1, 1200);
+    return 26.8 + 6.65 + 3.5 + 0.64 * r + 1;
 }
 
 float Height(float2 p) {
@@ -202,11 +265,8 @@ float Height(float2 p) {
 }
 
 float3 SurfaceNormal(float2 p) {
-    float e = 12;
-    float h = Waves(p);
-    float hx = Waves(p + float2(e, 0)) - h;
-    float hy = Waves(p + float2(0, e)) - h;
-    return normalize(float3(-hx * Amp() * 1.6, -hy * Amp() * 1.6, e));
+    float2 h = SeaAt(p).yz;
+    return normalize(float3(-h * Amp() * 1.6, SEA_STEP));
 }
 
 // Foam: patchy, streaked white where the crest rises over `on` (0..1).
@@ -263,8 +323,10 @@ float4 Storm(ScreenIn i) : SV_Target {
     float sky = max(far, 0.45 * top);
     col = lerp(col, STORM_SKY * (0.6 + 0.8 * lum) * lerp(1.0, 0.55, top), saturate(sky * 0.85));
     // Rolling clouds in the sky.
-    float cloud = Fbm(float2(i.uv.x * 3 + Time * 0.05, i.uv.y * 5), 4);
-    col *= lerp(1.0, 0.65 + 0.6 * cloud, far);
+    [branch] if (far > 0) {
+        float cloud = Fbm(float2(i.uv.x * 3 + Time * 0.05, i.uv.y * 5), 4);
+        col *= lerp(1.0, 0.65 + 0.6 * cloud, far);
+    }
     float flash = Lightning();
     col = col * (1 + 1.1 * flash) + float3(0.5, 0.6, 0.75) * flash * (0.15 + 0.6 * far);
     return float4(lerp(seen, col, StormOn()), 1);
@@ -384,7 +446,7 @@ float4 Flood(ScreenIn i) : SV_Target {
         float s1 = min(dist, (C.z - hmin) / -dn.z);
         // (the slab's top brought down to the most the waves reach on this stretch of the ray)
         if (s0 < s1) {
-            float top = min(level + amp * WaveReach((C + dn * s0).xy, (C + dn * s1).xy).x, hmax);
+            float top = min(level + amp * WaveReach((C + dn * s0).xy, (C + dn * s1).xy), hmax);
             s0 = max(s0, (C.z - top) / -dn.z);
         }
         if (s0 < s1) {
@@ -506,8 +568,8 @@ float4 Flood(ScreenIn i) : SV_Target {
     [loop] for (int k = 0; k < 6; k++) {
         float3 R = E + dn * (span * (k + 0.5) / 6);
         float dz = max(level - R.z, 0);
-        float band = Noise(float2((R.y + R.z * 0.45) / 230 + 0.4 * sin(Time * 0.35), Time * 0.15));
-        band = pow(saturate(band * 1.25 - 0.15), 4);
+        float at = (R.y + R.z * 0.45) / BAND_WIDE + 0.4 * sin(Time * 0.35) - BandMiddle();
+        float band = Tex2.SampleLevel(Clamp, float2(at / BANDS + 0.5, 0.5), 0).x;
         shafts += band * exp(-dz / 420) * saturate(dz / 25);
     }
     col += SHAFT * shafts / 6 * saturate(span / 400 + below / 200) * 0.9;
@@ -526,12 +588,9 @@ float4 Flood(ScreenIn i) : SV_Target {
             float2 at = 0.2 + 0.6 * Hash2(cell);
             float r = length((frac(q) - at) * size);
             float dot1 = saturate(1 - r / (3.5 + 3 * pick)) * step(0.82, pick);
-            // (its depth looked up only for a speck there, and only near the surface: 30 cm under the waves'
-            // lowest it is whole)
+            // (its depth looked up only for a speck there)
             if (dot1 > 0) {
-                bool deep = Q.z < level - amp * WaveReach(Q.xy, Q.xy).y - 30;
-                float dq = deep ? 30 : Height(Q.xy) - Q.z;
-                silt += dot1 * saturate(dq / 30) * exp(-(s - enter) / 1800);
+                silt += dot1 * saturate((Height(Q.xy) - Q.z) / 30) * exp(-(s - enter) / 1800);
             }
         }
     }
@@ -566,7 +625,7 @@ float4 Flood(ScreenIn i) : SV_Target {
         // troughs behind them, absent where the sea is calm.
         float2 wq = float2(E.y / 900 + Time * 0.12, E.x / 38);
         float streak = smoothstep(0.58, 0.78, Fbm(wq + float2(0, Noise(E.xy / 1200) * 3), 3));
-        float rough = smoothstep(0.7, 1.2, Rough(E.xy));
+        float rough = smoothstep(0.7, 1.2, SeaAt(E.xy).w);
         float f = max(crest * smoothstep(0.35, 0.6, Fbm(E.xy / float2(160, 45) + Time * 0.2, 3)), streak * rough * 0.45);
         col = lerp(col, FOAM * (0.55 + 0.5 * Lightning()), f * 0.9);
         // Rain rings on the surface (thicker far off, where they are packed into a fine shimmer).
@@ -577,7 +636,7 @@ float4 Flood(ScreenIn i) : SV_Target {
         }
         // Far off the rain hazes the sea into the far scene, and the last degree or so before the horizon goes over to
         // the scene just above it.
-        if (farS > 0) {
+        if (enter > 6000) {
             float hm;
             float3 far = HorizonMean(hm);
             col = lerp(col, far, hm * 0.75 * smoothstep(6000, 30000, enter));
@@ -631,13 +690,8 @@ float4 Rain(ScreenIn i) : SV_Target {
             continue;
         }
         float3 Q = C + dn * s;
-        // (the waves looked up only near the water: a drop over their top is over them by 45 cm at least, one under
-        // their bottom is under the water)
-        float2 reach = WaveReach(Q.xy, Q.xy) * amp;
-        if (Q.z < level - reach.y - 4) {
-            continue;
-        }
-        float above = Q.z > level + reach.x + 45 ? 100 : Q.z - (level + amp * Waves(Q.xy));
+        // (the waves looked up only near the water: a drop over their top is over them by 45 cm at least)
+        float above = Q.z > level + WAVE_TOP * amp + 45 ? 100 : Q.z - (level + amp * Waves(Q.xy));
         if (above < -4) {
             continue;
         }

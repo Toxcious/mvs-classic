@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use mvs_d3d::Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
 use mvs_d3d::Direct3D11::*;
+use mvs_d3d::Dxgi::Common::DXGI_FORMAT_R16G16B16A16_FLOAT;
 use mvs_d3d::core::Interface;
 use mvs_view::Camera;
 use serde::Deserialize;
@@ -50,6 +51,10 @@ pub struct LookFile {
     /// Pixel shaders run over the whole picture, in order; each one's output replaces the scene's colour.
     #[serde(default)]
     pub screen: Vec<String>,
+    /// Pictures made once a frame before the shapes and the screen passes and bound for them as the textures after
+    /// `textures`, in order: what they would otherwise work out again at every pixel. They do not read each other.
+    #[serde(default)]
+    pub bakes: Vec<LookBake>,
     #[serde(default)]
     pub lights: Vec<LookLight>,
     #[serde(default)]
@@ -58,6 +63,19 @@ pub struct LookFile {
     pub particles: Vec<LookParticles>,
     #[serde(default)]
     pub camera: LookCamera,
+}
+
+/// A picture made once a frame (`LookFile::bakes`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LookBake {
+    /// Its pixel shader, a screen pass's.
+    pub entry: String,
+    /// Width and height in pixels, each a half float RGBA.
+    pub size: [u32; 2],
+    /// It reads the scene's colour, as it is before the look.
+    #[serde(default)]
+    pub reads_scene: bool,
 }
 
 /// A rectangle in the world shaded by a pixel shader of the look's file.
@@ -253,7 +271,7 @@ pub(crate) fn source(file: &LookFile, shader: Option<(&str, &str)>) -> String {
 pub(crate) fn entries(file: &LookFile) -> Vec<(String, &'static str)> {
     let mut e = vec![("ShapeVS".to_owned(), "vs_5_0"), ("ScreenVS".to_owned(), "vs_5_0")];
     e.extend((0..file.shapes.len()).map(|k| (format!("LookShape{k}"), "ps_5_0")));
-    e.extend(file.screen.iter().map(|s| (s.clone(), "ps_5_0")));
+    e.extend(file.screen.iter().chain(file.bakes.iter().map(|b| &b.entry)).map(|s| (s.clone(), "ps_5_0")));
     e
 }
 
@@ -274,6 +292,8 @@ pub struct Look {
     screen_vs: ID3D11VertexShader,
     shapes: Vec<ShapeDraw>,
     screens: Vec<ID3D11PixelShader>,
+    /// The file's bakes: each one's shader and picture.
+    bakes: Vec<(ID3D11PixelShader, Texture)>,
     textures: Vec<Arc<Texture>>,
     constants: Buffer,
     /// SceneColor's copy the shaders read while SceneColor is drawn to.
@@ -285,6 +305,8 @@ pub struct Look {
     /// no_depth with the stencil's draw::FIGHTER_BIT tested clear (under_fighters).
     no_fighters: StateId,
     opaque: StateId,
+    /// opaque with the alpha written too: a bake's four values.
+    whole: StateId,
     wrap: StateId,
     clamp: StateId,
     /// (the port's own) The shapes draw only where no fighter's base pass pixels are (draw::Layer): a fighter stands
@@ -334,8 +356,9 @@ impl Look {
         dir: &Path,
     ) -> Result<Look> {
         let src = source(&file, shader);
-        if file.textures.len() > TEXTURES {
-            return Err(bad(dir, format!("{} textures, at most {TEXTURES}", file.textures.len())));
+        let textures = file.textures.len() + file.bakes.len();
+        if textures > TEXTURES {
+            return Err(bad(dir, format!("{textures} textures and bakes, at most {TEXTURES}")));
         }
         if file.params.len() > PARAMS {
             return Err(bad(dir, format!("{} params rows, at most {PARAMS}", file.params.len())));
@@ -375,6 +398,20 @@ impl Look {
             .map(|k| Ok(ShapeDraw { ps: ps(&format!("LookShape{k}"))?, blend: blend_of(file.shapes[k].blend) }))
             .collect::<Result<Vec<_>>>()?;
         let screens = file.screen.iter().map(|e| ps(e)).collect::<Result<Vec<_>>>()?;
+        let bakes = file
+            .bakes
+            .iter()
+            .map(|b| {
+                let desc = TexDesc {
+                    kind: TexKind::D2,
+                    size: [b.size[0], b.size[1], 1],
+                    mips: 1,
+                    format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+                    views: TexViews { srv: true, rtv: true, ..Default::default() },
+                };
+                Ok((ps(&b.entry)?, gpu.texture(&desc, &[])?))
+            })
+            .collect::<Result<Vec<_>>>()?;
         let textures = file.textures.iter().map(|p| assets.texture(p)).collect::<Result<Vec<_>>>()?;
         let sampler = |address| gpu.state(StateKey::Sampler(SamplerKey::of(D3D11_FILTER_MIN_MAG_MIP_LINEAR, address)));
         Ok(Look {
@@ -383,6 +420,7 @@ impl Look {
             screen_vs: vs("ScreenVS")?,
             shapes,
             screens,
+            bakes,
             textures,
             constants: gpu.buffer(&BufDesc { kind: BufKind::Constant, size: ROWS as u32 * 16, dynamic: true }, None)?,
             copy: None,
@@ -415,6 +453,7 @@ impl Look {
                 }))
             },
             opaque: blend_of(Blend::Opaque),
+            whole: gpu.state(StateKey::Blend(BlendKey::OPAQUE)),
             wrap: sampler(D3D11_TEXTURE_ADDRESS_WRAP),
             clamp: sampler(D3D11_TEXTURE_ADDRESS_CLAMP),
             under_fighters: false,
@@ -584,6 +623,36 @@ impl Look {
             ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             ctx.PSSetShaderResources(0, Some(&srvs));
             ctx.PSSetSamplers(0, Some(&samplers));
+        }
+        // The bakes: each draws to its own picture (bound to no slot meanwhile), which then follows the look's
+        // textures.
+        if !self.bakes.is_empty() {
+            let first = 2 + self.file.textures.len() as u32;
+            let reads_scene = self.file.bakes.iter().any(|b| b.reads_scene);
+            gpu.write_rows(&self.constants, &rows.map(|r| r.map(f32::to_bits)));
+            gpu.set_states(self.whole, self.raster, self.no_depth, 0);
+            // SAFETY: as above; a bake's picture is bound to be read only once it is no target.
+            unsafe {
+                let ctx = &gpu.ctx;
+                ctx.OMSetRenderTargets(None, None);
+                if reads_scene {
+                    ctx.CopyResource(&copy.res, &t.scene_color.res);
+                }
+                ctx.PSSetShaderResources(first, Some(&vec![None; self.bakes.len()]));
+                ctx.VSSetShader(&self.screen_vs, None);
+                ctx.VSSetConstantBuffers(0, Some(&[Some(self.constants.buf.clone())]));
+                ctx.PSSetConstantBuffers(0, Some(&[Some(self.constants.buf.clone())]));
+                for (ps, picture) in &self.bakes {
+                    gpu.viewport([0, 0, picture.desc.size[0], picture.desc.size[1]]);
+                    ctx.OMSetRenderTargets(Some(std::slice::from_ref(&picture.rtv)), None);
+                    ctx.PSSetShader(ps, None);
+                    ctx.Draw(3, 0);
+                }
+                let made: Vec<_> = self.bakes.iter().map(|b| b.1.srv.clone()).collect();
+                ctx.OMSetRenderTargets(Some(std::slice::from_ref(&t.scene_color.rtv)), dsv.as_ref());
+                ctx.PSSetShaderResources(first, Some(&made));
+            }
+            gpu.viewport([0, 0, size[0], size[1]]);
         }
         let draw_screens = |rows: &[[f32; 4]; ROWS]| {
             for ps in &self.screens[..screen_count] {

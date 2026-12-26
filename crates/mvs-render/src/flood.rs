@@ -14,7 +14,7 @@ use std::path::Path;
 
 use crate::Result;
 use crate::gpu::Gpu;
-use crate::look::{Look, LookFile};
+use crate::look::{Look, LookBake, LookFile};
 
 const TROPICAL: &str = include_str!("look/flood_tropical.hlsl");
 const STORM: &str = include_str!("look/flood_storm.hlsl");
@@ -27,6 +27,8 @@ const TROPICAL_WATER: [f32; 4] = [16.0, 1.0, 4500.0, 520.0];
 /// rise) and rain.
 const STORM_WAVES: f32 = 2.0;
 const STORM_SKY: [f32; 4] = [420.0, 3.6, 5.2, 1.0];
+/// The storm's waves' picture (`Sea` in the shader): across and in depth.
+const STORM_SEA: [u32; 2] = [1024, 256];
 /// (the port's own) The ice pond's faces (UE X, cm): its back and its front, the main floor's depth on Sky Arena's
 /// layouts and the tropical water's front face; and its depth under the surface (cm).
 pub const ICE_BACK: f32 = -500.0;
@@ -342,7 +344,15 @@ fn shader_file(style: FloodStyle) -> (&'static str, &'static str) {
 
 /// The style's look file as `Flood::load` compiles it.
 pub(crate) fn look_file(style: FloodStyle) -> LookFile {
-    LookFile { params: vec![[0.0; 4]; 8], screen: screens(style), ..LookFile::default() }
+    let bake = |entry: &str, size, reads_scene| LookBake { entry: entry.to_owned(), size, reads_scene };
+    let bakes = match style {
+        FloodStyle::Tropical => vec![bake("Sense", [1, 1], true)],
+        FloodStyle::Storm => {
+            vec![bake("Sea", STORM_SEA, false), bake("Shared", [2, 1], false), bake("Bands", [2048, 1], false)]
+        }
+        FloodStyle::Ice => Vec::new(),
+    };
+    LookFile { params: vec![[0.0; 4]; 8], screen: screens(style), bakes, ..LookFile::default() }
 }
 
 /// The HLSL `Flood::load` compiles for `style` (`shaders.rs` lists it for Linux).
