@@ -840,7 +840,9 @@ impl ReplaysBrowser {
                 x.justify = Justify::Center;
                 x.h_align = HAlign::Center;
                 x.v_align = VAlign::Center;
-                x.pad = Margin { t: STATUS_FONT * 2.6, ..Margin::default() };
+                // The hint is centred. Leave room for the second line about custom fighters.
+                let extra = if x.text.contains('\n') { HINT_FONT * 1.6 } else { 0.0 };
+                x.pad = Margin { t: STATUS_FONT * 2.6 + extra, ..Margin::default() };
             });
             add(cx, parent, h);
             self.hint = Some(h);

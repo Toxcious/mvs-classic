@@ -823,9 +823,13 @@ pub fn match_time(seconds: u32) -> String {
 /// buttons and the delete confirm.
 pub const REPLAYS_BUTTON: &str = "REPLAYS";
 pub const REPLAYS_TITLE: &str = "REPLAYS";
-pub const REPLAYS_EMPTY: &str = "No replays yet: play a match and it will appear here";
-/// The line under it.
-pub const REPLAYS_EMPTY_HINT: &str = "Every match is saved here; open the folder to clear old ones";
+pub const REPLAYS_EMPTY: &str = "No replays yet";
+/// The modes recorded and the effect of enabling custom fighters.
+pub const REPLAYS_EMPTY_HINT: &str = if cfg!(feature = "custom-fighters") {
+    "Versus, Local Play, Custom Games and online play are recorded.\nReplays are off while custom fighters are enabled."
+} else {
+    "Versus, Local Play, Custom Games and online play are recorded."
+};
 /// The header's count beside the title.
 pub fn replays_count(n: usize) -> String {
     format!("{n} {}", if n == 1 { "REPLAY" } else { "REPLAYS" })

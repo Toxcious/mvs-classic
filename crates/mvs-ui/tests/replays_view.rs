@@ -451,8 +451,14 @@ fn an_empty_list_says_so_and_its_buttons_take_no_hover() {
     }
     assert_eq!(showing(&s, w, custom_text::REPLAYS_EMPTY), 1, "the empty list's line");
     assert_eq!(showing(&s, w, custom_text::REPLAYS_EMPTY_HINT), 1, "and its hint");
-    // DELETE and WATCH: disabled, and the mouse over each, then away, leaves them so
     let t0 = s.view.tree();
+    let title = t0.painted(t0.find_in(w, "ErrorInfoText")).expect("the empty list title");
+    let hint = t0.find_in(w, "ReplaysEmptyHint");
+    let text = t0.painted(hint).expect("the recording rules");
+    let bottom = title.transform[5] + title.transform[3] * title.size[1];
+    assert!(text.transform[5] >= bottom, "the recording rules start below the title");
+    assert!(text.size[0] + 0.5 >= t0.desired_size(hint)[0], "the recording rules fit the list");
+    // DELETE and WATCH: disabled, and the mouse over each, then away, leaves them so
     let buttons = [t0.find_in(w, "buttonDelete"), t0.find_in(w, "Btn_StartMatch")];
     let parts: Vec<(WidgetId, WidgetId)> =
         buttons.iter().map(|&b| (t0.find_in(b, "UI_Interactor"), t0.find_in(b, "label"))).collect();

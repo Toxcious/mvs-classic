@@ -60,6 +60,8 @@ pub struct Controls {
     /// The controls' clock (the frames' real time, s) and the time the bar goes at.
     clock: f64,
     shown_until: f64,
+    /// Playback remembers its first mismatch through seeks. Show the warning just once.
+    drift_announced: bool,
     /// Each pad's buttons at the last frame.
     pads: Vec<u32>,
     /// A pad was the last used.
@@ -79,6 +81,7 @@ impl Default for Controls {
             ended: false,
             clock: 0.0,
             shown_until: SHOW_FOR,
+            drift_announced: false,
             pads: Vec::new(),
             pad: false,
             pointer: None,
@@ -114,6 +117,14 @@ impl Controls {
             held: self.held,
             pad: self.pad,
             drifted,
+        }
+    }
+
+    /// Give the first mismatch a full three seconds on the bar. Hiding the HUD still takes precedence.
+    pub fn show_drift(&mut self) {
+        if !self.drift_announced {
+            self.drift_announced = true;
+            self.used();
         }
     }
 
@@ -254,6 +265,29 @@ mod tests {
         assert_eq!(c.frame(&[pad(0), pad(PAD_B)], 0.1, SIZE), [Ask::Leave]);
         assert_eq!(c.frame(&[key("Escape")], 0.1, SIZE), [Ask::Leave]);
         assert!(!c.pad, "the keys' hints again");
+    }
+
+    #[test]
+    fn only_the_first_mismatch_shows_the_idle_bar_and_never_unhides_the_hud() {
+        let mut c = Controls::default();
+        c.frame(&[], 10.0, SIZE);
+        assert!(!c.bar_shown());
+        c.show_drift();
+        assert!(c.bar_shown() && c.bar(600, 1800, true).drifted);
+        c.frame(&[], SHOW_FOR / 2.0, SIZE);
+        c.show_drift();
+        assert!(c.bar_shown());
+        c.frame(&[], SHOW_FOR / 2.0, SIZE);
+        c.show_drift();
+        assert!(!c.bar_shown(), "the mismatch persists without keeping the bar open");
+
+        let mut c = Controls::default();
+        c.frame(&[key("H")], 0.1, SIZE);
+        c.frame(&[], 10.0, SIZE);
+        c.show_drift();
+        assert!(c.hidden && !c.bar_shown());
+        c.frame(&[key("H")], 0.1, SIZE);
+        assert!(c.bar_shown() && c.bar(600, 1800, true).drifted);
     }
 
     #[test]

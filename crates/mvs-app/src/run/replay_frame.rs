@@ -17,6 +17,9 @@ impl MatchLoop {
         let Some(c) = &mut self.controls else { return Ok(false) };
         let asks = c.frame(&input, dt, size);
         let Ticks::File(p) = &self.ticks else { return Ok(false) };
+        if p.drifted.is_some() {
+            c.show_drift();
+        }
         let (mut tick, length) = (p.seek.map_or(p.ticks(), |s| s.to), p.length());
         // (the frame's seeks come to one: each moves the tick the one seek goes to, from where the last left it)
         let mut ended = self.controls.as_ref().is_some_and(|c| c.ended);
