@@ -285,8 +285,7 @@ pub fn set_ammo_cooldown_on_authority(w: &mut World, f: FighterId, slot: i32, ma
 /// fighter's Cooldown Multiplier, BPI_SetCooldownMultiplier(new) and the manager's
 /// UpdateAbilityCooldownMultiplier(new / old), which runs HandleAbilityCooldownUpdate(slot, that, UpdateUI, the
 /// entry's StaticAbilityCooldown, StaticAmmoCooldown) for every container.
-/// No buff of the ported set has a multiplier other than 1 (the perks that do are not ported), so this has no caller
-/// with another value yet.
+/// The buffs with a multiplier: the AbilityCooldownReduction perks (0.9 with one copy of the small one, 0.85 with two).
 pub fn apply_ability_buffs(w: &mut World, f: FighterId, mult: Real) {
     let a = &mut w.fighter_mut(f).abilities;
     if a.cooldown_multiplier == mult {
