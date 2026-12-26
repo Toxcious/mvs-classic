@@ -18,8 +18,8 @@ use crate::bundle::{Rgba, RosterEntry, SkinInfo};
 use crate::menu::controller::{Controller, Cx, Event, Handler};
 use crate::menu::custom_text;
 use crate::menu::local_play_match::{
-    Device, InputSource, begin_local_lineup, keyboard_number, listen_pads, local_player_devices,
-    set_local_player_devices, take_pad_events, team_style_alias, toggle_multi_input,
+    Device, InputSource, begin_local_lineup, keyboard_number, listen_pads, local_player_devices, take_pad_events,
+    team_style_alias, toggle_multi_input,
 };
 use crate::menu::manager::{DialogParams, Manager, Modal, TransitionParams};
 use crate::menu::pictures::roster_pictures;

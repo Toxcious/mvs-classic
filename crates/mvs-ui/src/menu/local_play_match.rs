@@ -29,6 +29,10 @@ pub struct LocalPlayFlow {
     /// The pad events the listener has not heard yet: (pad, connected, the local player that held the pad before the
     /// table changed).
     pad_events: Vec<PadEvent>,
+    /// The organiser keeps their pad assignment even when the disconnect happens during a match or results.
+    missing_organiser_pad: Option<usize>,
+    /// The roster has a keyboard available for the organiser to take over with.
+    keyboard_free: bool,
     /// (the port's own) The keyboard that pressed first on the Local Play screen: the 'kbm' player's own, which takes
     /// no seat (`seat_keyboard`); None outside Local Play and until one presses there.
     kbm_keyboard: Option<usize>,
@@ -79,6 +83,8 @@ impl Default for LocalPlayFlow {
             last_menu: InputSource::Kbm,
             pad_listener: false,
             pad_events: Vec::new(),
+            missing_organiser_pad: None,
+            keyboard_free: false,
             kbm_keyboard: None,
         }
     }
@@ -130,6 +136,9 @@ fn holds(d: Device, s: InputSource, first: i64) -> bool {
 /// input, the last match winning; None: no player (ProcessInput then does nothing).
 pub fn local_player_of(s: InputSource, first: i64) -> Option<usize> {
     flow(|f| {
+        if s == InputSource::Kbm && f.missing_organiser_pad.is_some() && f.keyboard_free {
+            return Some(0);
+        }
         f.players.iter().enumerate().filter(|(_, d)| d.is_some_and(|d| holds(d, s, first))).map(|(i, _)| i).next_back()
     })
 }
@@ -150,6 +159,7 @@ pub fn toggle_multi_input(on: bool) {
         flow(|f| {
             f.players = vec![Some(Device::KbmPad0)];
             f.kbm_keyboard = None;
+            f.missing_organiser_pad = None;
         });
         return;
     }
@@ -228,6 +238,29 @@ pub fn keyboard_number(player: usize) -> Option<usize> {
     })
 }
 
+/// A guest can leave while the organiser's pad is away. Check the seats after joins and departures.
+pub(crate) fn offer_organiser_keyboard(joined: [bool; 4]) {
+    flow(|f| {
+        f.keyboard_free = f.pad_listener
+            && f.missing_organiser_pad.is_some()
+            && !f.players.iter().zip(joined).any(|(&d, active)| active && d == Some(Device::Kbm));
+    });
+}
+
+/// Commit the switch only on an action, so moving the mouse cannot cost a pad player their seat.
+pub(crate) fn claim_organiser_keyboard() {
+    flow(|f| {
+        if !f.keyboard_free {
+            return;
+        }
+        let Some(pad) = f.missing_organiser_pad.take() else { return };
+        if let Some(k) = f.players.iter().position(|&d| d == Some(Device::Kbm)) {
+            f.players[k] = Some(Device::Pad(pad));
+        }
+        f.players[0] = Some(Device::Kbm);
+    });
+}
+
 /// FighterGameInstance HandleControllerConnectionChange (1410c6e40): OnControllerConnectionChange is broadcast first
 /// (a live UI_LocalPlay hears it before any id moves: the event is queued for it with the player that held the pad,
 /// `take_pad_events`); then a disconnect takes the id from the local player holding it unless that is player 0, and
@@ -238,10 +271,20 @@ pub fn keyboard_number(player: usize) -> Option<usize> {
 pub fn pad_connection_changed(pad: usize, connected: bool, first: i64) {
     let s = InputSource::Pad(pad);
     if connected && player_id_for_device(s, first).is_some() {
+        flow(|f| {
+            // The pad may already be back before the lobby gets a frame to hear about it.
+            f.pad_events.retain(|e| e.pad != pad || e.connected || e.player != Some(0));
+            if f.missing_organiser_pad == Some(pad) {
+                f.missing_organiser_pad = None;
+            }
+        });
         return;
     }
     let player = player_id_for_device(s, -1);
     flow(|f| {
+        if !connected && player == Some(0) {
+            f.missing_organiser_pad = Some(pad);
+        }
         if f.pad_listener {
             f.pad_events.push(PadEvent { pad, connected, player });
         }
@@ -255,6 +298,7 @@ pub fn listen_pads(on: bool) {
         f.pad_listener = on;
         if !on {
             f.pad_events.clear();
+            f.keyboard_free = false;
         }
     });
 }

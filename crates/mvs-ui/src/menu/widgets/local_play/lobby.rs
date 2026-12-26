@@ -1,8 +1,9 @@
 //! The local lineup. Card positions, controller numbers and match indices are independent.
 //! A human owns their input settings even when a CPU is inserted ahead of them.
-use super::{Cx, Device, LocalPlay, Manager, SkinInfo, local_player_devices, show_modal_generic, style_of};
+use super::{Cx, LocalPlay, Manager, SkinInfo, local_player_devices, show_modal_generic, style_of};
 use crate::menu::custom_text::local_lobby as words;
 use crate::menu::lobby::loadout::simulate_perk_unlock;
+use crate::menu::local_play_match::{claim_organiser_keyboard, offer_organiser_keyboard};
 use mvs_settings::{LocalPlayPlayer, LocalPlaySettings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -423,17 +424,6 @@ impl LocalPlay {
                 self.board.leave(i);
             } else {
                 self.board.seats[i].locked = false;
-                // Keep a way back if the organiser loses their only pad.
-                let mut devices = local_player_devices();
-                if let Some(k) = devices.iter().position(|d| *d == Some(Device::Kbm))
-                    && !cx.view.local_joined[k]
-                {
-                    devices.swap(0, k);
-                    super::set_local_player_devices(devices);
-                } else if !devices.contains(&Some(Device::Kbm)) {
-                    devices[0] = Some(Device::Kbm);
-                    super::set_local_player_devices(devices);
-                }
             }
             if cx.view.manager.get_modal("mapSelector").is_some() {
                 Manager::dismiss_modal(cx, "mapSelector");
@@ -557,6 +547,9 @@ impl LocalPlay {
                     }
                 }
                 if let Some(a) = a {
+                    if id == 0 {
+                        claim_organiser_keyboard();
+                    }
                     let a = match a {
                         Action::OwnPerks => Action::Perks(i),
                         Action::OwnOptions => Action::Options(i),
@@ -585,6 +578,7 @@ impl LocalPlay {
         }
         self.board.validate(&cx.prefs.local_play);
         cx.view.local_joined = self.board.pointers.map(|v| v.is_some());
+        offer_organiser_keyboard(cx.view.local_joined);
         let visible = cx.view.manager.get_modal("mapSelector").is_none();
         self.paint.show(cx, visible);
         if visible {

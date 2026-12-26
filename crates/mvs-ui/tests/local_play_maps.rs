@@ -9,6 +9,9 @@ use mvs_ui::element::ElementList;
 use mvs_ui::menu::controller::MenuRun;
 use mvs_ui::menu::input::MenuPad;
 use mvs_ui::menu::input::Pointer;
+use mvs_ui::menu::local_play_match::{
+    Device, InputSource, local_player_devices, local_player_of, pad_connection_changed, set_last_menu_device,
+};
 use mvs_ui::menu::screens::stage_select::StageSelect;
 use mvs_ui::menu::widgets::modals::show_modal_generic;
 use mvs_ui::menu::{MenuInput, MenuScreen, MenuView, NoSound};
@@ -91,6 +94,14 @@ impl Menu {
         self.frames(10, &[MenuInput::Key { key, down: false, repeat: false, player: 0, keyboard: 0 }]);
     }
 
+    /// Follow the device table for both edges. Joining can change the pad's player number.
+    fn press_pad(&mut self, pad: usize, buttons: u32) {
+        for buttons in [buttons, 0] {
+            let player = local_player_of(InputSource::Pad(pad), 0).expect("pad has an owner");
+            self.frames(1, &[MenuInput::Pad { pad, player, state: MenuPad { buttons, ..Default::default() } }]);
+        }
+    }
+
     /// The stage select screen is up.
     fn up(&self) -> bool {
         self.screen.view.manager.get_modal("mapSelector").is_some()
@@ -143,9 +154,8 @@ fn local_play(env: Env) -> Menu {
     local_play_in(env, 1, 2)
 }
 
-/// Local Play up in its style `style`, its first `n` slots joined with a fighter each.
-fn local_play_in(env: Env, style: u8, n: usize) -> Menu {
-    let mut env = env;
+fn open_local_play(mut env: Env, style: u8, organiser: InputSource) -> Menu {
+    set_last_menu_device(organiser);
     env.prefs.local_play.team_style = style;
     let view = MenuView::new(env.bundle.clone(), env.text.clone(), [1920, 1080]);
     let mut screen = MenuScreen::new(view, &mut env.run());
@@ -154,6 +164,12 @@ fn local_play_in(env: Env, style: u8, n: usize) -> Menu {
         .expect("Local Play is shown");
     let mut m = Menu { env, screen, n: 0 };
     m.frames(60, &[]);
+    m
+}
+
+/// Local Play up in its style `style`, its first `n` slots joined with a fighter each.
+fn local_play_in(env: Env, style: u8, n: usize) -> Menu {
+    let mut m = open_local_play(env, style, InputSource::Kbm);
     m.at(130., 210.);
     let pads = |buttons| {
         (1..n)
@@ -174,6 +190,99 @@ fn ready(m: &mut Menu) {
     assert!(m.up(), "stage picker opens for a complete lineup");
     // (a key of the keys' navigation first: the pointer's hover had the focus on Back)
     m.key("S");
+}
+
+#[test]
+fn reconnecting_the_organisers_pad_keeps_player_one_and_can_start_again() {
+    let Some(env) = env() else { return };
+    let mut m = open_local_play(env, 1, InputSource::Pad(2));
+    // A reconnect before the next menu tick must not leave the keyboard offered to P1.
+    pad_connection_changed(2, false, 0);
+    pad_connection_changed(2, true, 0);
+    m.frames(2, &[]);
+    assert_ne!(local_player_of(InputSource::Kbm, 0), Some(0));
+    m.press_pad(2, 1);
+    m.press_pad(0, 1);
+    m.press_pad(0, 1);
+    let devices = local_player_devices();
+    assert_eq!(devices[..2], [Some(Device::Pad(2)), Some(Device::Pad(0))]);
+    m.press_pad(2, 1 << 9);
+    m.frames(30, &[]);
+    assert!(m.up());
+
+    pad_connection_changed(2, false, 0);
+    m.frames(35, &[]);
+    assert!(!m.up(), "losing the organiser closes stage select");
+    m.frames(2, &[MenuInput::MouseMove { x: 130., y: 210. }]);
+    pad_connection_changed(2, true, 0);
+    assert_eq!(local_player_devices(), devices);
+    assert_ne!(local_player_of(InputSource::Kbm, 0), Some(0));
+    m.press_pad(2, 1);
+    assert_eq!(m.screen.view.local_slots(), Some([true, true, false, false]));
+    m.press_pad(2, 1 << 9);
+    m.frames(30, &[]);
+    assert!(m.up(), "the reconnected pad still starts the match as P1");
+}
+
+#[test]
+fn a_free_keyboard_can_take_over_when_the_organisers_pad_is_gone() {
+    let Some(env) = env() else { return };
+    let mut m = open_local_play(env, 1, InputSource::Pad(0));
+    pad_connection_changed(0, false, -1);
+    m.frames(2, &[]);
+    assert_eq!(local_player_devices()[0], Some(Device::Pad(0)));
+    assert_eq!(local_player_of(InputSource::Kbm, -1), Some(0));
+    m.at(130., 210.);
+    pad_connection_changed(0, true, 0);
+    assert_eq!(local_player_devices()[0], Some(Device::Kbm), "the mouse click claimed P1");
+    assert_eq!(m.screen.view.local_slots(), Some([true, false, false, false]));
+    m.press_pad(0, 1);
+    m.press_pad(0, 1);
+    ready(&mut m);
+}
+
+#[test]
+fn the_organisers_disconnected_pad_does_not_take_a_guests_keyboard() {
+    let Some(env) = env() else { return };
+    let mut m = open_local_play(env, 1, InputSource::Pad(0));
+    m.at(130., 210.);
+    assert_eq!(m.screen.view.local_slots(), Some([true, true, false, false]));
+    pad_connection_changed(0, false, -1);
+    m.frames(2, &[]);
+    assert_eq!(local_player_of(InputSource::Kbm, -1), Some(1));
+    m.frames(2, &[MenuInput::MouseButton { button: 2, down: true }]);
+    m.frames(2, &[MenuInput::MouseButton { button: 2, down: false }]);
+    assert_eq!(m.screen.view.local_slots(), Some([true, false, false, false]));
+    assert_eq!(local_player_of(InputSource::Kbm, -1), Some(0), "the guest left the keyboard free");
+    pad_connection_changed(0, true, 0);
+    assert_eq!(local_player_devices()[..2], [Some(Device::Pad(0)), Some(Device::Kbm)]);
+    assert_eq!(local_player_of(InputSource::Kbm, 0), Some(1));
+}
+
+#[test]
+fn the_organiser_can_switch_to_keyboard_if_the_pad_went_away_during_a_match() {
+    let Some(env) = env() else { return };
+    let mut m = open_local_play(env, 1, InputSource::Pad(0));
+    m.press_pad(0, 1);
+    m.press_pad(1, 1);
+    m.press_pad(1, 1);
+    m.press_pad(0, 1 << 9);
+    m.frames(30, &[]);
+    assert!(m.up());
+    m.press_pad(0, 1);
+    assert_eq!(m.ticked(), 1);
+    m.press_pad(0, 1 << 9);
+    m.frames(120, &[]);
+    assert!(m.started());
+
+    // The results screen still polls controllers, but the lobby is no longer listening.
+    pad_connection_changed(0, false, 1);
+    assert_ne!(local_player_of(InputSource::Kbm, 1), Some(0));
+    let mut back = open_local_play(m.env, 1, InputSource::Pad(1));
+    assert_eq!(local_player_of(InputSource::Kbm, 1), Some(0));
+    assert_eq!(back.screen.view.local_slots(), Some([true, true, false, false]));
+    ready(&mut back);
+    assert_eq!(local_player_devices()[..2], [Some(Device::Kbm), Some(Device::Pad(1))]);
 }
 
 #[test]
