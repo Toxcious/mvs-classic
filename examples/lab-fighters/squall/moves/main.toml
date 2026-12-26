@@ -1,0 +1,57 @@
+[[moves]]
+name = "Sweep"
+script_only = true
+button = "attack"
+direction = "neutral"
+air = false
+slot = "FullBody"
+frames = 16
+windows = { strike = [4, 10] }
+
+[[moves.hits]]
+window = "strike"
+spheres = [[84, 0, 28]]
+scale_track = [100, 100, 100, 100, 100, 125, 150, 175, 200, 200, 175, 150, 125, 100, 100, 100]
+damage = 5
+base = 200
+scaling = 45
+launch = [2, 1]
+pause = 2
+
+[[moves]]
+name = "Gust"
+script_only = true
+button = "attack"
+direction = "neutral"
+air = false
+slot = "FullBody"
+frames = 24
+windows = {}
+
+[[moves.actors]]
+at = 3
+offset = [60, 0]
+frames = 75
+radius = 24
+reflectable = true
+motion = { kind = "shot", velocity = [1200, 0], gravity = 0, curve = [{ age = 10, speed_percent = 100, size_percent = 100 }, { age = 40, speed_percent = 20, size_percent = 250 }] }
+hit = { damage = 6, base = 320, scaling = 70, launch = [2, 1], pause = 2 }
+end = { wall = true, stock_loss = true }
+
+[[moves]]
+name = "Tuck"
+script_only = true
+button = "attack"
+direction = "neutral"
+air = true
+slot = "FullBody"
+frames = 12
+stop_on_solid_landing = true
+windows = { strike = [3, 8] }
+hurt_track = [
+  [0, 0, 32, 60], [0, 0, 32, 50], [0, 0, 32, 40],
+  [0, 0, 30, 30], [0, 0, 30, 30], [0, 0, 30, 30],
+  [0, 0, 30, 30], [0, 0, 30, 30], [0, 0, 30, 30],
+  [0, 0, 32, 40], [0, 0, 32, 50], [0, 0, 32, 60]
+]
+hits = [{ window = "strike", spheres = [[48, -32, 40]], damage = 4, base = 160, scaling = 30, launch = [3, -1], pause = 2 }]

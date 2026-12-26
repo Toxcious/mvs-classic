@@ -18,6 +18,7 @@ pub mod holiday_lights;
 pub mod home;
 pub mod input_binding_modal;
 pub mod lobby_chat;
+pub mod lobby_fighters;
 pub mod lobby_spectator;
 pub mod local_play;
 pub mod local_play_steps;

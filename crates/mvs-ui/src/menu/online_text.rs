@@ -319,6 +319,7 @@ pub fn kick_text(n: &super::online::KickNote) -> String {
         KickNote::Error => t::PM_ERROR.to_string(),
         KickNote::Left => t::PM_LEFT.to_string(),
         KickNote::LeftNamed(name) => t::PM_LEFT_NAMED.replace("{username}", name),
+        KickNote::Fighters => t::FIGHTER_QUEUE_ERROR.to_string(),
         KickNote::CompatMissing => t::COMPAT_MISSING.to_string(),
         KickNote::NoServer => t::QUEUE_NO_SERVER.to_string(),
         KickNote::PartyNoServer => t::PARTY_NO_SERVER.to_string(),

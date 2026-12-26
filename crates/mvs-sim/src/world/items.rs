@@ -121,6 +121,10 @@ pub fn resolve_def(w: &World, own: Option<FighterId>, cls: &str) -> Option<DefSr
 
 /// The class's registered item variant (`ACTORS.get(cls)?.item`), `None` for a class with no item entry.
 fn item_class(w: &World, cls: &str) -> Option<ItemClass> {
+    #[cfg(feature = "custom-fighters")]
+    if cls.starts_with("@actor.item.") {
+        return Some(ItemClass::Authored);
+    }
     match w.registry.actors.get(cls) {
         Some(e) => match (e.class, &e.hooks) {
             (ActorClass::Item(c), ActorHooks::Item(_)) => Some(c),
@@ -874,6 +878,9 @@ pub fn update_item_reach(w: &mut World, only: Option<FighterId>) {
                 && it.overlaps_fighter(d, fd.body.x, ay, half, rad)
                 && !(truthy(d.p, "RestrictedToTeam") && Some(fd.team.team) != team)
                 && !(flag(d.p, "CanBePickedUpByOwner") == Some(false) && Some(f) == it.spawner);
+            #[cfg(feature = "custom-fighters")]
+            let on =
+                on && (it.class != ItemClass::Authored || it.spawner == Some(f) || !d.p.contains_key("@consumable"));
             if on == it.reach.contains(&f) {
                 continue;
             }
@@ -963,7 +970,13 @@ fn equip_on_spawn(w: &mut World, f: FighterId, it: ItemId) {
     let used = truthy(p, "UseOnPickup");
     let shaggy = item(w, it).class == ItemClass::ItemSandwich
         && w.data.chars.get(&key).and_then(|c| text(&c.fighter.pawn, "HydraCharacterData")) == Some("character_shaggy");
-    if shaggy {
+    #[cfg(feature = "custom-fighters")]
+    let converted = crate::package::full::hooks::convert(w, f, item(w, it).class.name());
+    #[cfg(not(feature = "custom-fighters"))]
+    let converted = false;
+    if converted {
+        item_mut(w, it).pooled = true;
+    } else if shaggy {
         item_mut(w, it).pooled = true;
         if crate::chars::shaggy::state::shaggy_of(w, f).is_some() {
             // ShaggyState.rock = true: the name added when it is not there.
@@ -981,6 +994,10 @@ fn equip_on_spawn(w: &mut World, f: FighterId, it: ItemId) {
     // ItemActorParent PickUp (2699-2709): with UseOnPickup the class's ActivateOnPickup.
     if used {
         match h.and_then(|h| h.picked_up) {
+            #[cfg(feature = "custom-fighters")]
+            None if item(w, it).class == ItemClass::Authored && crate::package::full::items::consume(w, it, f) => {
+                destroy_item(w, it);
+            }
             None => warn_text(w, &format!("ActivateOnPickup not implemented ({})", item(w, it).class.name())),
             Some(pu) => {
                 if pu(w, it, f) {
@@ -1027,6 +1044,10 @@ pub fn spawn_item_at_death(w: &mut World, pr: ProjectileId, cls: Name, late: boo
     let sb = crate::world::blast::spawn_box(w);
     let mut it =
         Item::make(w, cls, class, Some(o), src, ItemDef::at(&data, src), px, py, pitch, facing, vx, vy, &sb, late);
+    #[cfg(feature = "custom-fighters")]
+    if crate::actors::classes::registered_role(&pcls) != pcls {
+        it.drop_source.0 = p.cls;
+    }
     if let Some(sub) = item_hooks(w.registry, class).and_then(|h| h.sub) {
         it.ext = sub();
     }
@@ -1639,6 +1660,21 @@ fn is_fastball(w: &World, it: ItemId) -> bool {
 mod tests {
     use super::*;
     use mvs_data::GameData;
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn drop_source_rewinds_without_changing_the_item_hash() {
+        let mut item = Item::new(Name::NONE, ItemClass::Authored, None, 0.0, 1.0, 0.0, 0.0, false);
+        let mut slot = item.clone();
+        let hash = crate::state::hash_of(&item);
+        item.drop_source.0 = Name(7);
+        slot.clone_from(&item);
+        assert_eq!(slot.drop_source.0, Name(7));
+        assert_eq!(crate::state::hash_of(&slot), hash);
+        item.drop_source.0 = Name::NONE;
+        slot.clone_from(&item);
+        assert!(slot.drop_source.0.is_none());
+    }
 
     // The oracle's sandwich (a probe of spawnItem at the fighter's place + (0, 100)): PickupArea radius 250, the
     // pickup sphere at the root.

@@ -1185,6 +1185,11 @@ fn end(w: &mut World, id: ActorId) {
 
 /// This file's registry entries (HarleyBomb_C's kind and carry hooks).
 pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
+    r.actors.enter(BOMB, entry(WorldActorClass::HarleyBomb))
+}
+
+/// Shared sticky explosive behavior. The actor keeps its own class and its owner's settings.
+pub(crate) fn entry(class: WorldActorClass) -> ActorEntry {
     let hooks = WorldActorHooks {
         spawn: Some(spawn),
         // The Capsule's sphere, the attach sphere and the HurtBox at the root's scale (the view reads it too).
@@ -1222,12 +1227,11 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         pause_life: carry_pause_life,
         tick: None,
     };
-    let entry = ActorEntry {
+    ActorEntry {
         carry: Some(carry),
         spawned_meet_bodies: true,
-        ..ActorEntry::new(ActorClass::World(WorldActorClass::HarleyBomb), ActorHooks::World(hooks))
-    };
-    r.actors.enter(BOMB, entry)
+        ..ActorEntry::new(ActorClass::World(class), ActorHooks::World(hooks))
+    }
 }
 
 #[cfg(test)]

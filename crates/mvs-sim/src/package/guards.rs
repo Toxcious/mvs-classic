@@ -7,6 +7,20 @@ use mvs_data::{CharData, Props, Value};
 #[derive(serde::Deserialize, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Guard {
+    Perk {
+        name: String,
+        perk: String,
+    },
+    Grounded {
+        name: String,
+    },
+    HoldingDown {
+        name: String,
+    },
+    ChargeAtLeast {
+        name: String,
+        percent: u8,
+    },
     Charged {
         name: String,
     },
@@ -45,6 +59,10 @@ const EQUIPPED: &str = "equipped";
 const BUFF: &str = "has_buff";
 const EXACT: &str = "exact_buff";
 
+pub(super) fn configured(data: &CharData) -> bool {
+    data.fighter.pawn.keys().any(|k| k.starts_with(PREFIX))
+}
+
 pub(super) fn identifier(s: &str) -> bool {
     (1..=96).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
@@ -62,6 +80,20 @@ pub(super) fn compile(data: &mut CharData, guards: Vec<Guard>) -> Result<(), Str
             Ok(Value::Arr(names.into_iter().map(|n| Value::Str(format!("{PREFIX}{n}"))).collect()))
         };
         let (name, kind, arg) = match g {
+            Guard::Perk { name, perk } => {
+                if !identifier(&perk) {
+                    return Err(format!("{path}.perk invalid"));
+                }
+                (name, "perk", Value::Obj([("id".into(), Value::Str(perk))].into()))
+            }
+            Guard::Grounded { name } => (name, "grounded", Value::Bool(true)),
+            Guard::HoldingDown { name } => (name, "holding_down", Value::Bool(true)),
+            Guard::ChargeAtLeast { name, percent } => {
+                if !(1..=100).contains(&percent) {
+                    return Err(format!("{path}.percent expected 1..100"));
+                }
+                (name, "charge_at_least", Value::Num(f64::from(percent)))
+            }
             Guard::Charged { name } => (name, "charged", Value::Bool(true)),
             Guard::Equipped { name, tag } => {
                 if !identifier(&tag) {
@@ -136,15 +168,35 @@ fn visit<'a>(pawn: &'a Props, key: &'a str, path: &mut Vec<&'a str>, visits: &mu
     Ok(())
 }
 
+pub(super) fn perk_name<'a>(owner: &str, name: &'a str) -> &'a str {
+    name.strip_prefix(owner).and_then(|id| id.strip_prefix('#')).unwrap_or(name)
+}
+
 pub(crate) fn test(w: &crate::World, f: crate::fighter::FighterId, id: crate::names::Name) -> bool {
     match w.names.str(id) {
         super::moves::air::AVAILABLE => return super::moves::air::available(w, f),
         super::moves::air::READY => return w.fighter(f).air.air_attack_available,
         _ => {}
     }
+    if let Some(hit) = super::full::predicates::test(w, f, id) {
+        return hit;
+    }
     let (kind, arg) = w.char_data(f).fighter.pawn[w.names.str(id)].as_obj().expect("guard").first().expect("rule");
-    if kind == "charged" {
-        return super::moves::sections::charged(w, f);
+    match kind.as_str() {
+        "perk" => {
+            let perk = arg.as_obj().expect("perk")["id"].as_str().expect("id");
+            return usize::try_from(w.fighter(f).id).ok().and_then(|i| w.fixed.perks.get(i)).is_some_and(|ids| {
+                ids.iter().any(|&v| perk_name(w.names.str(w.fighter(f).ch), w.names.str(v)) == perk)
+            });
+        }
+        "charged" => return super::moves::sections::charged(w, f),
+        "grounded" => return crate::fighter::grounded(w, f),
+        "holding_down" => return w.fighter(f).controls.inp.y <= -0.1,
+        "charge_at_least" => {
+            let percent = crate::math::narrow(arg.as_f64().expect("compiled percent"));
+            return super::moves::sections::charge::released_at(w, f, percent / 100.);
+        }
+        _ => {}
     }
     if let Some(children) = arg.as_arr() {
         let check = |child: &Value| {
@@ -186,6 +238,7 @@ pub(crate) fn bind(names: &mut Names, data: &CharData) {
     if !mvs_data::is_package_key(&data.key) {
         return;
     }
+    super::full::hooks::bind(names, data);
     let owner = names.intern(&data.key);
     for key in [super::moves::air::AVAILABLE, super::moves::air::READY] {
         if data.fighter.pawn.contains_key(key) {

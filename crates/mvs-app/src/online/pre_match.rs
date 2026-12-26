@@ -39,6 +39,9 @@ pub struct PreMatchBegin {
     /// A spectator's pre-match (its `me` is past every slot): the lobby page's spectator screen follows it, no
     /// PreMatch level is opened for it.
     pub watcher: bool,
+    /// (the port's own) The custom fighters every player can use, pinned for this pre-match and its
+    /// match.
+    pub fighters: Vec<mvs_protocol::fighters::FighterRow>,
 }
 
 /// pm.begin read (None: not one the game can run: no slot of its own).
@@ -73,6 +76,7 @@ pub fn read_begin(m: &PmBegin, tables: &Tables) -> Option<PreMatchBegin> {
         // (a queue set's next game, or (the port's own) a lobby set's rematch)
         rematch: m.rematch.clone(),
         watcher: m.watcher.is_some(),
+        fighters: m.fighters.clone(),
     })
 }
 
@@ -113,6 +117,7 @@ pub fn screen_setup(
         map: (!b.map.is_empty()).then(|| b.map.clone()),
         level: b.map.clone(),
         set_score,
+        fighters: b.fighters.iter().map(|r| r.id.clone()).collect(),
         net: Some(mvs_ui::menu::online::PreMatchNet { queue: None }),
         ..PreMatchSetup::default()
     }
@@ -593,6 +598,20 @@ mod tests {
         assert!(pm.delivered().is_empty());
         pm.attach();
         assert!(matches!(&pm.delivered()[..], [Kept::Start(s)] if s.slot == 0 && s.perks.len() == 4));
+    }
+
+    #[test]
+    fn both_online_pickers_keep_the_pinned_roster() {
+        let t = tables();
+        for kind in ["lobby", "queue"] {
+            let mut v = begin_json();
+            v["kind"] = json!(kind);
+            v["fighters"] =
+                json!([{"id":"mod.test.demo", "name":"Test", "version":1, "page":"", "play":"a".repeat(64)}]);
+            let ServerMessage::PmBegin(b) = msg(v) else { panic!() };
+            let begin = read_begin(&b, &t).unwrap();
+            assert_eq!(screen_setup(&begin, "Me", false, None).fighters, ["mod.test.demo"]);
+        }
     }
 
     #[test]

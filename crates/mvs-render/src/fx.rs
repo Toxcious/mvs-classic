@@ -7,6 +7,10 @@ pub(crate) mod attach;
 pub(crate) use attach::warn_once;
 pub mod chars;
 mod items;
+#[cfg(feature = "custom-fighters")]
+mod package;
+#[cfg(feature = "custom-fighters")]
+pub use package::PackageEffects;
 mod ring_out;
 mod second;
 mod shared;
@@ -282,6 +286,8 @@ struct PawnFx {
     colour: Option<FighterColour>,
     /// What of the default intro the skin's own intro does not present (skin_intro.rs); None: the default's is drawn.
     intro: Option<IntroMute>,
+    #[cfg(feature = "custom-fighters")]
+    intro_effects: Option<mvs_view::skin_intro::IntroEffects>,
 }
 
 /// A kept level's effects between two matches (`Fx::keep_level`, `Fx::resume_level`): the particle player with the
@@ -330,6 +336,8 @@ impl CameraRoot {
 /// The match's effects: the particle player and what the events started on it.
 pub struct Fx {
     pub player: Player,
+    #[cfg(feature = "custom-fighters")]
+    packages: package::Effects,
     /// Get-UI-WorldShowDI (the preference, false by default).
     pub show_di: bool,
     /// world-useTeamColoredSkins as the match's start read it (MatchHost.teamSkins: the views' material sets).
@@ -431,6 +439,8 @@ impl Fx {
     /// `begin_level`. The renderer has one particle player for its life.
     pub fn resume_level(store: &mvs_store::Store, seed: u32, kept: KeptLevel) -> Result<Fx> {
         let mut fx = Self::on_player(store, seed, kept.player)?;
+        #[cfg(feature = "custom-fighters")]
+        fx.player.clear_bursts();
         fx.level = kept.level;
         Ok(fx)
     }
@@ -447,6 +457,8 @@ impl Fx {
     fn on_player(store: &mvs_store::Store, seed: u32, player: Player) -> Result<Fx> {
         Ok(Fx {
             player,
+            #[cfg(feature = "custom-fighters")]
+            packages: package::Effects::default(),
             show_di: false,
             team_skins: true,
             ko_anchors: Vec::new(),
@@ -637,7 +649,10 @@ impl Fx {
             owners.extend(table.filter(|(_, e)| e.sticker.is_some()).map(|(n, _)| n.as_str()));
         }
         owners.extend(["base", "intro", "items", "ffa", "grow", "snack", "arcade"]);
+        #[cfg(not(feature = "custom-fighters"))]
         let emitters = self.player.warm(&owners);
+        #[cfg(feature = "custom-fighters")]
+        let emitters = self.player.warm_with_systems(&owners, &self.packages.warm());
         FxWarm { meshes, emitters, decals: floor_decals(w) }
     }
 
@@ -695,6 +710,8 @@ impl Fx {
     /// `fighters` and `actors` are the poses at the latest tick (alpha 1), for the sockets and bones the systems ride.
     pub fn step(&mut self, world: &World, fighters: &[FighterPose], actors: &[ActorPose]) -> Result<()> {
         if !self.started {
+            #[cfg(feature = "custom-fighters")]
+            self.check_packages(world)?;
             self.start(world);
         }
         self.add_pawns(world);
@@ -720,9 +737,16 @@ impl Fx {
         self.place_class_items(world, true);
         for e in &world.events {
             self.player.spawn_ghost = Self::ghost_subject(e).is_some_and(|id| self.ghost_hidden(world, id));
+            #[cfg(feature = "custom-fighters")]
+            {
+                self.player.spawn_package = self.packages.requested(world, e);
+            }
             self.event(world, e);
         }
+        #[cfg(feature = "custom-fighters")]
+        self.skin_intro_effects(world, fighters);
         self.player.spawn_ghost = false;
+        self.player.spawn_package = false;
         // (after the events: a despawned pawn's last events are read with its entry)
         self.drop_gone_pawns(world);
         self.place_smoke_trails(world);
@@ -739,6 +763,28 @@ impl Fx {
         self.place_items(world);
         self.place_class_items(world, false);
         Ok(())
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    fn skin_intro_effects(&mut self, w: &World, fighters: &[FighterPose]) {
+        let mut cues = Vec::new();
+        for (&id, pawn) in &mut self.pawns {
+            if pawn.intro.is_none() {
+                continue;
+            }
+            let current = fighters.iter().find(|p| p.fighter == id as u32).and_then(|p| p.intro_effects);
+            let previous = std::mem::replace(&mut pawn.intro_effects, current);
+            if previous != current
+                && let Some(f) = w.by_id(id)
+            {
+                mvs_view::skin_intro::IntroEffects::events(previous, current, w, f, &mut cues);
+            }
+        }
+        for e in &cues {
+            self.player.spawn_ghost = Self::ghost_subject(e).is_some_and(|id| self.ghost_hidden(w, id));
+            self.player.spawn_package = true;
+            self.event(w, e);
+        }
     }
 
     /// A Lab reset: every one-shot system ends; the kept components (the smoke trails)
@@ -1392,6 +1438,8 @@ impl Fx {
                     None if decayed => "PS_HitImpact_TEMPLATE_Grayscale",
                     None => "PS_HitImpact_TEMPLATE",
                 };
+                #[cfg(feature = "custom-fighters")]
+                let sys = sys.strip_prefix(mvs_sim::package::IMPORTED_HIT).unwrap_or(sys);
                 let (uy, uz) = (-vx, vy);
                 let speed = uy.hypot(uz);
                 let (pitch, yaw) = if speed > 0.0 { (uz.atan2(uy.abs()), uy.atan2(0.0)) } else { (0.0, 0.0) };
@@ -1538,6 +1586,23 @@ impl Fx {
                 self.spawn_follow(w, "PS_Evade", f, 1.0, &[("Lifetime", f64::from(time).max(0.01))]);
             }
             Event::ProjectileDeath { cls, fighter, vfx, x, y, ox, rot, scale, .. } => {
+                // A pickup's collection cue uses the colour of the system itself.
+                // Its timeout takes the normal owner Team parameter below.
+                #[cfg(feature = "custom-fighters")]
+                if w.names.str(cls).starts_with("@pickup#")
+                    && let (Some(v), Some(f)) = (vfx, w.by_id(fighter))
+                    && let Some(d) = actor_def(w, ActorRef::Fighter(f), cls)
+                    && text(&d.p, "@collect_fx") == Some(w.names.str(v))
+                {
+                    self.player.spawn(
+                        w.names.str(v),
+                        [f64::from(ox), f64::from(-x), f64::from(y)],
+                        [0.; 3],
+                        [f64::from(scale); 3],
+                        &[],
+                    );
+                    return;
+                }
                 // (an emitter of the class's own graph that its rule draws)
                 if let Some((k, chars::ProjRule { own_emitter: Some(own), .. })) = chars::proj_rule(w.names.str(cls)) {
                     if self.chars.is_empty() {
@@ -2260,6 +2325,8 @@ impl Fx {
         let comps = &w.char_data(fid).fighter.components;
         let key = "Comp_Pawn_Rage_GEN_VARIABLE";
         let rage_p = comps.pawn.get(key).or_else(|| comps.base.get(key)).and_then(|c| c.p.as_obj());
+        #[cfg(feature = "custom-fighters")]
+        let rage_p = self.packages.rage.get(w.names.str(w.fighter(fid).ch)).or(rage_p);
         let eyes = rage_p.and_then(|r| text(r, "RedEyes")).map(str::to_string);
         let aura = rage_p.and_then(|r| text(r, "RedAura")).map(str::to_string);
         let es = xyz(rage_p.and_then(|r| r.get("EyeVFXScale")), 1.0);
@@ -2365,13 +2432,22 @@ impl Fx {
                 None => {
                     let rule = chars::proj_rule(w.names.str(pr.cls));
                     let cs = actor_def(w, own, pr.cls).map(|d| &d.components);
+                    #[cfg(feature = "custom-fighters")]
+                    let visual = self.packages.actors.get(w.names.str(pr.cls)).cloned();
+                    #[cfg(feature = "custom-fighters")]
+                    let cs = visual.as_ref().map(|d| &d.components).or(cs);
                     let cn = match cs {
                         Some(cs) if cs.contains_key("ParticleSystem") => "ParticleSystem",
                         Some(cs) if cs.contains_key("PS_Explosion_SatchelAura") => "PS_Explosion_SatchelAura",
                         _ => "PS_TetherProjectile",
                     };
                     let r = rule.map(|r| r.1);
+                    #[cfg(feature = "custom-fighters")]
+                    {
+                        self.player.spawn_package = visual.is_some();
+                    }
                     let h = cs.and_then(|cs| self.projectile_component(w, pr, cs, cn, r));
+                    self.player.spawn_package = false;
                     let mut st = ProjFxState::new(pr.seq, pid, h, cn, f64::from(pr.x), f64::from(pr.y), rule);
                     if let (Some(r), Some(cs)) = (r, cs) {
                         st.more = r.more.iter().map(|n| self.projectile_component(w, pr, cs, n, Some(r))).collect();
@@ -2393,6 +2469,26 @@ impl Fx {
             st.y = f64::from(pr.y);
             if let Some((k, r)) = st.rule {
                 self.rule_hook(w, k, r.tick, &mut st);
+            }
+            #[cfg(feature = "custom-fighters")]
+            if pr.activated
+                && st.more.is_empty()
+                && w.names.str(pr.cls).starts_with("@burst#")
+                && let Some(d) = self.packages.actors.get(w.names.str(pr.cls)).cloned()
+                && let Some(template) = text(&d.p, "Activate")
+                && let Some(scale) = attach::num(&d.p, "ActivateScale")
+                && pr.scale > 0.
+            {
+                let f = Follow::Projectile {
+                    seq: pr.seq,
+                    rel: [0.; 3],
+                    rel_rot: IDENTITY,
+                    scale: [scale / f64::from(pr.scale); 3],
+                };
+                let team = self.team(pr.owner_id);
+                self.player.spawn_package = true;
+                st.more.push(self.spawn_follow(w, template, f, 1., &[("Team", team)]));
+                self.player.spawn_package = false;
             }
             self.buff_components(w, pr, &mut st);
             if let Some((k, r)) = st.rule {

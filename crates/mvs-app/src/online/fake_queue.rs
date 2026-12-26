@@ -117,6 +117,7 @@ pub struct FakeCore {
     found: Option<QueueFoundMsg>,
     matched: bool,
     join_loadout: Option<NetLoadout>,
+    fighters: Vec<mvs_protocol::fighters::FighterRow>,
     // FakeQueueEnd
     set: FakeSet,
     ballots: Vec<Option<bool>>,
@@ -141,6 +142,7 @@ impl FakeCore {
             found: None,
             matched: false,
             join_loadout: None,
+            fighters: Vec::new(),
             set: FakeSet { wins: vec![0, 0], game: 1, players: Vec::new(), mode: QueueMode::OneVOne, loadout: None },
             ballots: Vec::new(),
             open: false,
@@ -169,7 +171,8 @@ impl FakeCore {
     pub fn send(&mut self, m: &ClientMessage, now: f64) {
         self.now = now;
         match m {
-            ClientMessage::QueueJoin { modes, character, skin, loadout, .. } => {
+            ClientMessage::QueueJoin { modes, character, skin, loadout, fighters, .. } => {
+                self.fighters.clone_from(fighters);
                 // (FakeQueue.join: the last of the modes finds the match)
                 self.clear(Owner::Queue);
                 self.join_loadout.clone_from(loadout);
@@ -476,6 +479,7 @@ impl FakeCore {
             me: ME as u32,
             rematch: Some(PmRematch { game, wins: self.set.wins.clone() }),
             watcher: None,
+            fighters: self.fighters.clone(),
         };
         let picks = players
             .iter()
@@ -553,6 +557,7 @@ mod tests {
             character: "shaggy".into(),
             skin: String::new(),
             compat: "c1".into(),
+            fighters: Vec::new(),
             loadout: None,
             draw: None,
             party: None,

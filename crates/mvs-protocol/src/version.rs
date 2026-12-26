@@ -36,7 +36,11 @@
 /// 40: the custom lobby and its match set-up carry KO Zoom (koZoom), which changes the match clock.
 /// Not bumped by the matches on other servers (`crate::match_server`): the hello's `servers`, the srv.* messages and
 /// `pm.path`'s `server` are passed over by a side that does not know them, whose matches stay on its own server.
-pub const PROTOCOL: u32 = 40;
+/// 41: a custom lobby's Custom Fighters option (`customFighters`), `lobby.fighters`, `lobby.fighterList` and the
+/// pre-match's `fighters` (`crate::fighters`).
+/// 42: lobby.enter, lobby.join and queue.join carry the entire enabled fighter set. Replaces 41's switch and
+/// lobby.fighters message. A mismatch fails admission with the fighters code. match.record marks modded games.
+pub const PROTOCOL: u32 = 42;
 
 /// The version of what a server needs to know to referee another server's match (`crate::match_server`): a match's
 /// packets, the referee's rules and the match requests. Bumped by hand by a change to any of them, apart from

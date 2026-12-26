@@ -18,7 +18,7 @@ pub const FRAME_BYE: u8 = 3;
 pub const FRAME_PARTY: u8 = 0x50;
 
 /// The most bytes a joined message may have: a longer one is the sender's fault (the host core takes messages of
-/// 4096 bytes at the most, a profile.tell of about 33 KB; its own stay under this).
+/// 4096 bytes at the most, a profile.tell of about 33 KB, a lobby or queue join of 48 KB; its own stay under this).
 pub const MAX_JOINED: usize = 1 << 16;
 
 /// The most pieces a message may come in: MAX_JOINED in pieces of a full P2P packet (1169 bytes) is 57; a sender

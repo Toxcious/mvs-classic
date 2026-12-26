@@ -39,7 +39,14 @@ pub(super) struct Hold {
     damage: f64,
     #[serde(deserialize_with = "super::numbers::scalar")]
     knockback: f64,
+    /// Full-charge distance multiplier for MoveCommand, interpolated from one.
+    #[serde(default = "super::one", deserialize_with = "super::numbers::scalar")]
+    movement: f64,
     ticks: Option<u32>,
+    save: Option<String>,
+    aim: Option<String>,
+    /// [steps to either side, maximum angle in whole degrees].
+    steering: Option<[u16; 2]>,
 }
 
 fn button(key: &str) -> Result<u8, String> {
@@ -162,7 +169,7 @@ pub(super) fn install(m: &Move, d: &CharData, events: &mut Vec<Notify>) -> Resul
         }
     }
     if let Some(h) = &m.hold {
-        events.push(charge::install(m, h, &links)?);
+        events.push(charge::install(m, h, &links, d)?);
     }
     Ok(links)
 }

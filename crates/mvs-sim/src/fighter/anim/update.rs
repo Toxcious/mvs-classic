@@ -407,6 +407,34 @@ pub(crate) fn shown_uid(w: &World, f: FighterId) -> Option<u32> {
     s.as_ref().map(|s| s.montage.uid)
 }
 
+/// A looped additive advances while charged, including under a montage.
+/// Deviation: a slot montage's blend in / out hides the additive at once (the port
+/// crossfades the posed result instead of weighting the slot over the additive pose).
+pub(crate) fn charged_pose(charged: bool, covered: bool, rate: Real, length: Real, clock: &mut Real) -> Option<Real> {
+    if charged {
+        math::ue::advance_time(true, consts::DT * rate, clock, length);
+    }
+    (charged && !covered).then_some(*clock)
+}
+
+/// The alternate track of the shown ground/air slot pair, at the same montage position.
+pub(crate) fn split_pose(
+    w: &World,
+    f: FighterId,
+    shown: Option<u32>,
+    ground_weight: Real,
+) -> Option<(Name, Real, Real)> {
+    let s = w.fighter(f).montages.montage.as_ref()?;
+    let uid = s.montage.uid;
+    let weight = if s.walking { 1.0 - ground_weight } else { ground_weight };
+    if Some(uid) == shown && weight > 0.0 && s.kick_split(instance_data(&w.data, w, f, uid)?) {
+        let (anim, time) = inst_pose(&w.data, w, f, uid, Some(!s.walking))?;
+        Some((anim, time, weight))
+    } else {
+        None
+    }
+}
+
 /// `updatePose`.
 pub fn update_pose(w: &mut World, f: FighterId) {
     let (data, names) = (w.data.clone(), w.names.clone());
@@ -420,13 +448,7 @@ pub fn update_pose(w: &mut World, f: FighterId) {
         let fi = w.fighter_mut(f);
         let rage = fi.rage.rage_enabled;
         if let CharState::Shaggy(sh) = &mut fi.cs {
-            if rage {
-                // its looped sequence player: FAnimationRuntime::AdvanceTime
-                math::ue::advance_time(true, consts::DT * 0.75, &mut sh.rage_shirt_time, len);
-            }
-            // Deviation: a slot montage's blend in / out is taken as hiding the additive at once (the port
-            // crossfades the posed result instead of weighting the slot over the additive pose).
-            sh.rage_shirt = if rage && mp.is_none() { sh.rage_shirt_time } else { -1.0 };
+            sh.rage_shirt = charged_pose(rage, mp.is_some(), 0.75, len, &mut sh.rage_shirt_time).unwrap_or(-1.0);
         }
     }
     if let Some((a, t)) = mp {
@@ -450,27 +472,15 @@ pub fn update_pose(w: &mut World, f: FighterId) {
     if let Some(h) = hooks.pose_updated {
         h(w, f);
     }
-    if shaggy {
-        let mm = w.fighter(f).montages.montage.as_ref().map(|s| (s.montage.uid, s.walking));
-        let kick_w = match &w.fighter(f).cs {
-            CharState::Shaggy(sh) => sh.kick_w,
-            _ => 1.0,
-        };
-        let other_w = mm.map_or(0.0, |(_, walking)| if walking { 1.0 - kick_w } else { kick_w });
-        let op = match mm {
-            Some((u, walking))
-                if Some(u) == sm
-                    && other_w > 0.0
-                    && instance_data(&data, w, f, u)
-                        .is_some_and(|m| state_ref(w, f, u).is_some_and(|s| s.kick_split(m))) =>
-            {
-                inst_pose(&data, w, f, u, Some(!walking))
-            }
-            _ => None,
-        };
+    if let CharState::Shaggy(sh) = &w.fighter(f).cs {
+        let mix = split_pose(w, f, sm, sh.kick_w);
         if let CharState::Shaggy(sh) = &mut w.fighter_mut(f).cs {
-            sh.kick_mix = op.map(|(anim, time)| crate::chars::shaggy::state::KickMix { anim, time, w: other_w });
+            sh.kick_mix = mix.map(|(anim, time, w)| crate::chars::shaggy::state::KickMix { anim, time, w });
         }
+    }
+    #[cfg(feature = "custom-fighters")]
+    if matches!(w.fighter(f).cs, CharState::Package(_)) {
+        crate::package::full::layers::update(w, f, sm, mp.is_some());
     }
     {
         let s = &mut w.fighter_mut(f).sm;

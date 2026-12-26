@@ -7,6 +7,10 @@ use mvs_sim::World;
 use mvs_sim::actors::item::{DefSrc, ItemExt};
 use mvs_sim::actors::projectile::OwnerOverride;
 use mvs_sim::actors::projectile::ProjectileExt;
+use mvs_sim::actors::scripted::{
+    HazardState, LifeState, MotionState, PilotState, Rally, RelayState, ScriptedBody, ScriptedShot, StrikeState,
+    TetherState,
+};
 use mvs_sim::actors::smoke_bomb::{SmokeGrenade, SmokeZone};
 use mvs_sim::actors::{
     ActorRef, Item, ItemClass, Projectile, ProjectileClass, WorldActor, WorldActorClass, WorldActorState,
@@ -193,10 +197,93 @@ macro_rules! fire_wall_keys {
     };
 }
 
+macro_rules! origin_keys {
+    ($($pre:tt)*) => {
+        plain_keys!($($pre)* "originCreator" = creator, "originMove" = action, "originIndex" = index,
+            "originCast" = cast, "originGeneration" = generation,)
+    };
+}
+
+plain_struct!(mvs_sim::actors::projectile::Origin {
+    "creator" = creator, "action" = action, "index" = index, "cast" = cast, "generation" = generation,
+});
+plain_struct!(MotionState {
+    "speed" ~ speed, "sliding" = sliding, "prevNx" = prev_nx, "prevNy" = prev_ny, "prevHit" = prev_hit,
+    "platform" ~ platform, "anchor" = anchor,
+});
+plain_struct!(Box<LifeState> {
+    "hp" = hp, "invulnerable" = invulnerable, "reaction" = reaction, "elapsed" = elapsed, "flash" = flash,
+});
+plain_struct!(Box<StrikeState> {
+    "active" = active, "aiming" = aiming, "falling" = falling, "parentVelocity" = parent_velocity,
+    "sustainBounces" = sustain_bounces, "stopSpeed" = stop_speed, "bouncePending" = bounce_pending,
+    "landPending" = land_pending, "hitSet" = hit_set, "over" = over, "once" = once,
+});
+plain_struct!(Box<PilotState> {
+    "sphereAt" = sphere_at, "expiresAt" = expires_at, "ownerOver" = owner_over, "reflected" = reflected,
+    "hit" ~ hit, "blocker" ~ blocker, "packet" = packet,
+});
+plain_struct!(Box<RelayState> {
+    "expiry" = expiry, "pause" = pause, "reflectSound" = reflect_sound, "aimDown" = aim_down,
+    "handler" = handler, "charged" ~ charged, "over" = over, "hit" ~ hit, "missing" = missing,
+});
+plain_struct!(Box<Rally> {
+    "receiver" ~ receiver, "reflected" = reflected, "returning" = returning, "bounces" = bounces,
+    "hitScale" = hit_scale, "overlaps" = overlaps,
+});
+plain_struct!(Box<TetherState> {
+    "pull" = pull, "bounced" = bounced, "reelClosed" = reel_closed, "activated" = activated, "refresh" = refresh,
+    "cargo" ~ cargo, "hp" = hp, "gravityAt" = gravity_at, "arenaAt" = arena_at, "returnAt" = return_at,
+    "destroyAt" = destroy_at, "mv" ~ mv, "kbAt" = kb_at, "stunWas" = stun_was, "stunAge" = stun_age,
+    "montageAt" = montage_at,
+});
+plain_struct!(Box<HazardState> {
+    "attached" = attached, "floor" ~ floor, "noCollision" = no_collision, "audioOnce" = audio_once,
+    "sprung" = sprung, "aura" = aura, "baitVisible" = bait_visible, "blastAt" = blast_at,
+    "lifetimePaused" = lifetime_paused,
+    "armAt" = arm_at, "timeoutAt" = timeout_at, "gated" = gated, "baited" = baited, "active" = active,
+    "detonate" ~ detonate, "off" ~ off, "destroy" ~ destroy, "inside" = inside, "invulnerable" = invulnerable,
+    "hitSet" = hit_set, "over" = over, "once" = once, "hitRadius" = hit_radius, "hitTypes" = hit_types,
+});
+
+macro_rules! entity_keys {
+    ($($pre:tt)*) => {
+        plain_keys!($($pre)* "creator" = entity.creator, "role" = entity.role, "ageLocal" = entity.age,
+            "conditions" = entity.conditions, "words" = entity.words, "refs" = entity.refs,
+            "anim" = entity.anim, "damageLocal" = entity.damage, "endedLocal" = entity.ended,)
+    };
+}
+macro_rules! shot_keys {
+    ($($pre:tt)*) => {
+        plain_keys!($($pre)* "origin" ~ origin, "homeTarget" ~ home_target, "homeOffset" = home_offset,
+            "homeMag" = home_mag, "homeOn" = home_on, "child" = child, "spread" = spread,
+            "blasted" = blasted, "tetherState" ~ tether, "pilotState" ~ pilot, "relayState" ~ relay,
+            "volleyState" ~ volley, "contactProbe" ~ contact_probe, "bounceCue" = bounce_cue,)
+    };
+}
+macro_rules! body_keys {
+    ($($pre:tt)*) => {
+        plain_keys!($($pre)* "attackId" = attack_id, "facing" = facing, "lifetime" = lifetime,
+            "destroyOnExit" = destroy_on_exit, "blastAt" = blast_at, "blastBounds" = blast_bounds,
+            "motion" = motion, "grounded" = grounded, "bounces" = bounces, "tethered" = tethered, "hit" = hit,
+            "hazardState" ~ hazard, "lifeState" ~ life, "strikeState" ~ strike, "racket" = racket, "serve" = serve,
+            "carrier" ~ carrier, "followZ" = follow_z, "crouchHeight" = crouch_height,
+            "followDelay" = follow_delay, "followInside" = follow_inside, "followBounced" = follow_bounced,
+            "followReturn" = follow_return, "followRung" = follow_rung, "followHidden" = follow_hidden,)
+    };
+}
+
 /// The class's own keys of a projectile's `ext`.
 fn ext_put(p: &Projectile, x: &Wx, o: &mut Vec<(String, Value)>) {
     match &p.ext {
         ProjectileExt::Plain => {}
+        ProjectileExt::ScriptedShot(s) => {
+            entity_keys!(put s, x, o;);
+            shot_keys!(put s, x, o;);
+        }
+        ProjectileExt::Authored(s) => {
+            origin_keys!(put s, x, o;);
+        }
         ProjectileExt::Grapple(g) => {
             grapple_keys!(put g, x, o;);
         }
@@ -275,8 +362,21 @@ fn ext_put(p: &Projectile, x: &Wx, o: &mut Vec<(String, Value)>) {
 
 /// [`ext_put`]'s inverse; the keys it knows go into `known`.
 fn ext_load(p: &mut Projectile, ob: &mvs_trace::Obj, l: &mut Lx, known: &mut Vec<&'static str>) {
+    if matches!(p.ext, ProjectileExt::Plain) && ob.get("originCreator").is_some() {
+        p.ext = ProjectileExt::Authored(Default::default());
+    }
     match &mut p.ext {
         ProjectileExt::Plain => {}
+        ProjectileExt::ScriptedShot(s) => {
+            entity_keys!(load s, ob, l;);
+            shot_keys!(load s, ob, l;);
+            known.extend(entity_keys!(names));
+            known.extend(shot_keys!(names));
+        }
+        ProjectileExt::Authored(s) => {
+            origin_keys!(load s, ob, l;);
+            known.extend(origin_keys!(names));
+        }
         ProjectileExt::Grapple(g) => {
             grapple_keys!(load g, ob, l;);
             known.extend(grapple_keys!(names));
@@ -848,7 +948,9 @@ pub fn resolve_hold_buffs(w: &mut World, l: &mut Lx) {
 }
 
 fn projectile_make(r: &ProjectileRecord, l: &mut Lx) -> Option<Projectile> {
-    let Some(class) = ProjectileClass::ALL.iter().copied().find(|c| c.name() == r.class) else {
+    let Some(class) =
+        ProjectileClass::ALL.iter().copied().find(|c| c.name() == mvs_sim::actors::classes::registered_role(&r.class))
+    else {
         l.miss(format_args!("no projectile class {}", r.class));
         return None;
     };
@@ -862,6 +964,7 @@ fn projectile_make(r: &ProjectileRecord, l: &mut Lx) -> Option<Projectile> {
     p.seq = int(r.id, l)?;
     // The class's own state (its kind's `make`), filled by the load.
     p.ext = match class {
+        c if c.name() == "@shot" => ProjectileExt::ScriptedShot(Box::new(ScriptedShot::new(owner?, 0))),
         ProjectileClass::GrappleHookProjectileV2 => ProjectileExt::Grapple(Grapple::default()),
         ProjectileClass::GrappleHookProjectilePerk => ProjectileExt::PerkGrapple(PerkGrapple::default()),
         // (FireStormHazard_C enters the wall's parts: its entry is the wall's with its own class)
@@ -1370,6 +1473,14 @@ pub fn actor_put(a: &WorldActor, x: &Wx) -> ActorRecord {
         "charge" ~ charge, "elem" ~ elem, "lifetimePause" ~ lifetime_pause, "destroyFxBlocked" ~ destroy_fx_blocked, "destroySpawnBlocked" ~ destroy_spawn_blocked, "sizeScale" ~ size_scale, "dodge" ~ dodge, "doom" ~ doom, "mobility" ~ mobility, "stationaryCount" ~ stationary_count,
     );
     match &a.state {
+        WorldActorState::ScriptedBody(s) => {
+            r.x = Some(f64::from(s.x));
+            r.y = Some(f64::from(s.y));
+            r.vx = Some(f64::from(s.vx));
+            r.vy = Some(f64::from(s.vy));
+            entity_keys!(put s, x, o;);
+            body_keys!(put s, x, o;);
+        }
         WorldActorState::Shockwave(s) => {
             r.x = Some(f64::from(s.x));
             r.y = Some(f64::from(s.y));
@@ -1551,6 +1662,18 @@ pub fn actor_load(a: &mut WorldActor, r: &ActorRecord, l: &mut Lx) {
         "p",
     ];
     match &mut a.state {
+        WorldActorState::ScriptedBody(s) => {
+            opt_load(&mut s.x, r.x, "x", l);
+            opt_load(&mut s.y, r.y, "y", l);
+            opt_load(&mut s.vx, r.vx, "vx", l);
+            opt_load(&mut s.vy, r.vy, "vy", l);
+            l.at("rest", |l| {
+                entity_keys!(load s, ob, l;);
+                body_keys!(load s, ob, l;);
+            });
+            known.extend(entity_keys!(names));
+            known.extend(body_keys!(names));
+        }
         WorldActorState::Shockwave(s) => {
             opt_load(&mut s.x, r.x, "x", l);
             opt_load(&mut s.y, r.y, "y", l);
@@ -1675,11 +1798,16 @@ pub fn actor_load(a: &mut WorldActor, r: &ActorRecord, l: &mut Lx) {
 }
 
 pub(crate) fn actor_make(r: &ActorRecord, l: &mut Lx) -> Option<WorldActor> {
-    let Some(class) = WorldActorClass::ALL.iter().copied().find(|c| c.name() == r.class) else {
+    let Some(class) =
+        WorldActorClass::ALL.iter().copied().find(|c| c.name() == mvs_sim::actors::classes::registered_role(&r.class))
+    else {
         l.miss(format_args!("no world actor class {}", r.class));
         return None;
     };
     let state = match class {
+        c if c.name() == "@body" => WorldActorState::ScriptedBody(Box::new(ScriptedBody::new(l.fighter(r.owner)?, 0))),
+        c if c.name() == "@wave" => WorldActorState::Shockwave(Shockwave::default()),
+        c if c.name() == "@pickup" => WorldActorState::SnackBox(Default::default()),
         WorldActorClass::ShaggyShockwaveActor => WorldActorState::Shockwave(Shockwave::default()),
         WorldActorClass::SmokeGrenade => WorldActorState::SmokeGrenade(SmokeGrenade::default()),
         WorldActorClass::SmokeGrenadeOcclusionBP => WorldActorState::SmokeZone(SmokeZone::default()),

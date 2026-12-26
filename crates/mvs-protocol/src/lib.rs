@@ -4,6 +4,7 @@
 //! sim: the callers carry the bytes and pass the clock in.
 
 pub mod chat;
+pub mod fighters;
 pub mod loadout;
 pub mod lobby_listing;
 pub mod lobby_rules;

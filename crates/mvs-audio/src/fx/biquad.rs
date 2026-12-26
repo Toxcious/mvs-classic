@@ -154,8 +154,14 @@ impl Biquad {
 
     /// Filters channel `ch` of a quantum in place.
     pub fn run(&mut self, ch: usize, x: &mut [f32]) {
-        let c = self.c;
-        let [mut x1, mut x2, mut y1, mut y2] = self.z[ch];
+        self.c.process(&mut self.z[ch], x);
+    }
+}
+
+impl Coeffs {
+    pub(crate) fn process(self, state: &mut [f64; 4], x: &mut [f32]) {
+        let c = self;
+        let [mut x1, mut x2, mut y1, mut y2] = *state;
         for s in x.iter_mut() {
             let xi = f64::from(*s);
             let y = c.b0 * xi + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2;
@@ -165,7 +171,7 @@ impl Biquad {
             y1 = y;
             *s = y as f32;
         }
-        self.z[ch] = [x1, x2, y1, y2];
+        *state = [x1, x2, y1, y2];
     }
 }
 

@@ -31,6 +31,8 @@ pub mod fx;
 pub mod math;
 pub mod mix;
 pub mod out;
+#[cfg(feature = "custom-fighters")]
+pub mod package;
 mod send;
 pub mod spec;
 pub mod tape;
@@ -255,6 +257,21 @@ pub enum Cmd {
     SetVolume(f64),
     /// The port's final-hit sound, at the player's master times effects gain.
     KoZoom(f32),
+    #[cfg(feature = "custom-fighters")]
+    LabSample(package::Play),
+    #[cfg(feature = "custom-fighters")]
+    HoldLabSamples(bool),
+    #[cfg(feature = "custom-fighters")]
+    StopLabEvent {
+        owner: i32,
+        emitter: i32,
+        event: u64,
+        fade_ms: u16,
+    },
+    #[cfg(feature = "custom-fighters")]
+    StopLabSample {
+        owner: Option<i32>,
+    },
     PrepareKoZoom(Box<[[f32; 2]]>),
     /// The output resumed (after a device change or a suspend).
     Resume,
@@ -270,6 +287,8 @@ pub struct Stamped {
 /// What a command carried that the mixer is done with, to be dropped on the game thread.
 #[derive(Debug)]
 pub enum Garbage {
+    #[cfg(feature = "custom-fighters")]
+    LabSample(package::Pcm),
     Scope(Box<ctl::scope::ScopeLoad>),
     ReverbVolumes(Box<[ReverbVolume]>),
     MusicValues(Box<[Id]>),
@@ -364,6 +383,8 @@ pub enum AudioError {
 
 /// The game's side of the sound.
 pub struct Audio {
+    #[cfg(feature = "custom-fighters")]
+    packages: package::Bindings,
     pub(crate) store: Arc<mvs_store::Store>,
     pub(crate) init: Arc<InitBank>,
     /// The command ring with what waits for room on it, and the bank merge.
@@ -519,6 +540,8 @@ impl Audio {
         let media = Arc::new(decode::cache::MediaCache::new());
         let lazy = ctl::scope::Lazy::new(backend == Backend::Wasapi, media.clone());
         Ok(Audio {
+            #[cfg(feature = "custom-fighters")]
+            packages: Default::default(),
             store,
             init,
             send: send::Sender::new(tx, backend == Backend::Wasapi),
@@ -607,6 +630,10 @@ impl Audio {
     /// Makes a call by name (the glue's, a post tape's line): its names hashed, its keys and reverb volumes bound,
     /// a scope's or the music's media loaded.
     pub fn call(&mut self, line: &tape::post::Line) -> Result<(), AudioError> {
+        #[cfg(feature = "custom-fighters")]
+        if self.package_call(line) {
+            return Ok(());
+        }
         use mvs_data::sound::short_id;
         use tape::post::Call;
         let tick = line.tick;
@@ -892,7 +919,7 @@ mod tests {
     use crate::tape::post::Line;
 
     /// An Audio without a mixer, its command ring's reading end beside it.
-    fn bare(init: InitBank) -> (Audio, rtrb::Consumer<Stamped>) {
+    pub(super) fn bare(init: InitBank) -> (Audio, rtrb::Consumer<Stamped>) {
         let (tx, cmds) = rtrb::RingBuffer::new(16);
         let (_notes, rx) = rtrb::RingBuffer::new(16);
         let rtpc = Arc::new(RtpcMirror::new(&init));
@@ -909,6 +936,8 @@ mod tests {
         let lazy = ctl::scope::Lazy::new(false, media.clone());
         (
             Audio {
+                #[cfg(feature = "custom-fighters")]
+                packages: Default::default(),
                 store,
                 init: Arc::new(init),
                 send: crate::send::Sender::new(tx, false),

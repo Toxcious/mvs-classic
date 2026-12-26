@@ -221,7 +221,12 @@ impl Controller for EOGMatchResults {
         // PopulateMatchInfo: bIsCustomGame -> "Custom", else "Bots" for queue type 5, else "Normal".
         // Unverified: a queue match the server filled with bots is taken as the Normal queue's (queue type 5 is a
         // queue of its own).
-        let mode = game_text(cx, MR_MODE).replace("{mode}", &game_text(cx, if queue { MR_NORMAL } else { MR_CUSTOM }));
+        let label = if d.modded {
+            crate::menu::custom_text::MODDED_MODE.to_owned()
+        } else {
+            game_text(cx, if queue { MR_NORMAL } else { MR_CUSTOM })
+        };
+        let mode = game_text(cx, MR_MODE).replace("{mode}", &label);
         set_text(cx, "ModeLabel_1", &mode);
         // Deviation: the build's QueueLabel is the queue config's display name (ParseMatchData of "1v1" / "2v2" /
         // "ffa", GameModes spec 06); the port types its own three texts, which no Game.locres key holds as such.

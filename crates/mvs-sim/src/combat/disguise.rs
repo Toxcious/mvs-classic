@@ -1033,7 +1033,7 @@ pub fn clone_hit_spheres(
                 v[k * 3 + 1] = at(o + 4 + k * 3) * s;
                 v[k * 3 + 2] = at(o + 5 + k * 3) * s;
             }
-            out.push(WorldSphere {
+            let s = WorldSphere {
                 x: x + at(o) * facing,
                 y: y + at(o + 1),
                 z: Some(at(o + 2)),
@@ -1041,7 +1041,12 @@ pub fn clone_hit_spheres(
                 order,
                 bx: Some(v),
                 ..WorldSphere::default()
-            });
+            };
+            #[cfg(feature = "custom-fighters")]
+            if !boxes::usable_hit_box(&from_ch.key, &s) {
+                continue;
+            }
+            out.push(s);
         } else if sh.capsule {
             let (a, e, r) = crate::combat::phases::capsule_scaled(&pose[o..o + 7], sh.radius, sh.radius, hs, lim);
             out.push(WorldSphere {

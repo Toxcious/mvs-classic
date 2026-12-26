@@ -524,6 +524,26 @@ pub const NO_PLAYERS_ONLINE: &str = "No players are currently online";
 pub const NO_PLAYERS_AVAILABLE: &str = "NO PLAYERS AVAILABLE";
 pub const INVITE_HINT: &str = "Players can only be invited if they are online and not already in a party.";
 pub const ROOM_SETTINGS: &str = "ROOM SETTINGS";
+/// Online admission compares gameplay only. Cosmetic mods stay local.
+pub const CUSTOM_FIGHTERS: &str = "Custom Fighters";
+pub const MODDED_MODE: &str = "Modded";
+pub const FIGHTER_FAILED: &str = "The match stopped because a custom fighter could not run.";
+pub const FIGHTER_QUEUE_ERROR: &str =
+    "Check custom fighters in the launcher. Everyone in the party needs the same fighters and versions enabled.";
+pub const FIGHTER_JOIN_ERROR: &str = "To join, enable the same custom fighters and versions as the lobby.";
+pub const FIGHTER_CHANGES: &str = "To join, change these fighters in the launcher";
+pub const FIGHTER_ENABLE: &str = "Install or turn on";
+pub const FIGHTER_DISABLE: &str = "Turn off";
+pub const FIGHTER_UPDATE: &str = "Get the lobby's version";
+pub fn fighters_button(count: usize) -> String {
+    format!("FIGHTERS {count}")
+}
+pub fn fighters_ready(count: usize) -> String {
+    if count == 1 { "1 fighter enabled".into() } else { format!("{count} fighters enabled") }
+}
+pub fn fighter_version(name: &str, version: u32) -> String {
+    format!("{name} v{version}")
+}
 /// (the port's own) The tooltip of the leader's pencil for the game's name, and the title of the box it opens.
 pub const GAME_NAME: &str = "GAME NAME";
 pub const GAME_NAME_TITLE: &str = "Name your game";
@@ -1375,6 +1395,19 @@ pub mod local_lobby {
 
 #[cfg(feature = "custom-fighters")]
 pub mod inspector {
+    pub const SCRIPT: &str = "SCRIPT";
+    pub const WORDS: &str = "WORDS  /  FIRST INDEX ON LEFT";
+    pub const CALLS: &str = "calls";
+    pub const FUEL: &str = "fuel";
+    pub const STRIKES: &str = "overruns";
+    pub const DISABLED: &str = "Script off";
+    pub const RETRY: &str = "Script active";
+    pub const RELOAD: &str = "F9 reload";
+    pub const FAILED: &str = "Reload failed";
+    pub const KEPT: &str = "Reload failed. Still playing this revision";
+    pub const RESTORED: &str = "Fighter load failed. Restored the previous setup.";
+    pub const SKIPPED: &str = "Skipped custom fighters. Fix the files and reopen the Lab.";
+    pub const MORE_ERRORS: &str = "See the log for all errors.";
     pub const STATE: &str = "STATE        TYPE       VALUE     RANGE         RESET";
     pub const GUARDS: &str = "GUARD        PASS   EXPRESSION";
     pub const SECTION: &str = "SECTION";

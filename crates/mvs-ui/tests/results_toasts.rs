@@ -453,11 +453,18 @@ fn duel_banners_stop_and_toast_focus_survives_the_comparison() {
 }
 
 fn rematch(lobby: bool) -> Option<Run> {
+    rematch_with_roster(lobby, false)
+}
+
+fn rematch_with_roster(lobby: bool, modded: bool) -> Option<Run> {
     use mvs_ui::menu::widgets::end_of_game::QueueEnd;
     let mut e = env()?;
     let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1280, 720]);
     let mut s = MenuScreen::new(view, &mut e.run());
     let d = EndOfGame {
+        modded,
+        stage: "treehouse".into(),
+        seconds: 75,
         me: 0,
         names: vec!["One".into(), "Two".into()],
         info: ["batman", "shaggy"].map(|key| EogPlayer { character: key.into(), ..Default::default() }).to_vec(),
@@ -472,6 +479,19 @@ fn rematch(lobby: bool) -> Option<Run> {
     r.event("PodiumEvent", &[EventArg::Str("ShowUI".into())]);
     r.frames(120, &[]);
     Some(r)
+}
+
+#[test]
+fn results_label_the_admitted_roster_even_when_both_picks_are_built_in() {
+    for lobby in [false, true] {
+        for modded in [true, false] {
+            let Some(r) = rematch_with_roster(lobby, modded) else { return };
+            let tree = r.s.view.tree();
+            let id = tree.ids().find(|&id| tree.widget(id).name == "ModeLabel_1").unwrap();
+            let label = &tree.widget(id).text;
+            assert_eq!(label.contains("Modded"), modded, "lobby={lobby}, label={label:?}");
+        }
+    }
 }
 
 #[test]

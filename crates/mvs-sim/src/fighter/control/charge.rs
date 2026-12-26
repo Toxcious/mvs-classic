@@ -350,6 +350,29 @@ pub fn update_charge_values(w: &mut World, f: FighterId, n: NotifyRef) {
     c.charge_mult = crate::math::narrow(1.0 + (kb - 1.0) * f64::from(frac));
     c.charge_dmg_mult = crate::math::narrow(1.0 + (dmg - 1.0) * f64::from(frac));
     c.charge_buff_mult = crate::math::narrow(1.0 + (buff - 1.0) * f64::from(frac));
+    #[cfg(feature = "custom-fighters")]
+    if !c.charge_released
+        && let Some(slot) = nd
+            .filter(|n| !n.p.contains_key("@steps"))
+            .and_then(|n| n.p.get("@aim_slot"))
+            .and_then(mvs_data::Value::as_f64)
+        && let crate::chars::CharState::Package(values) = &mut me.cs
+        && let Ok(i) = usize::try_from(crate::math::dbl::to_int32(slot))
+    {
+        let x = me.controls.inp.x * me.body.facing_dir;
+        let y = me.controls.inp.y;
+        values[i] =
+            if x.abs() < 0.3 && y.abs() < 0.3 { 0 } else { crate::math::to_int32(crate::math::ue::deg_atan2(y, x)) };
+    }
+    #[cfg(feature = "custom-fighters")]
+    if let Some(p) = nd.map(|n| &n.p).filter(|p| p.contains_key("@hold") && p.contains_key("slot"))
+        && let crate::chars::CharState::Package(values) = &mut me.cs
+    {
+        values[crate::package::slots::index(p)] =
+            // The release and a dodge can occur on one tick. The author clears the saved
+            // percentage on the actual hit or projectile spawn, after the last cancel window.
+            crate::math::to_int32(frac * 100. + 0.5).clamp(0, 100);
+    }
 }
 
 /// The notify `n` of the fighter's data (or of a montage its second meshes play: a Disguise copy's ChargingAttack).

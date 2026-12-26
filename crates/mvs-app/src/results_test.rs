@@ -212,6 +212,7 @@ impl ResultsTest {
             names,
             info,
             arcade: None,
+            modded: false,
             cards_off: false,
             teams: if !self.ffa && self.teams > 2 { u8::try_from(self.teams).unwrap_or(2) } else { 2 },
             teams_out: if !self.ffa && self.teams > 2 {

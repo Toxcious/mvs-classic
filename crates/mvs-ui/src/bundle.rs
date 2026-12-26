@@ -34,6 +34,9 @@ pub struct Bundle {
     pub palette_defaults: IndexMap<String, [f32; 4]>,
     /// Each ported character's CharacterSelectPortraitMaterial by the port's character name (the hud bundle).
     pub portraits: IndexMap<String, String>,
+    /// The active packages' HUD bindings for the match, by fighter key.
+    #[cfg(feature = "custom-fighters")]
+    pub package_hud: IndexMap<String, crate::hud::PackageHud>,
     /// The Game target's strings the graphs set at run time, by key.
     pub texts: IndexMap<String, String>,
     /// The UI materials a brush or a graph names: the bundle's name -> the material's object path.
@@ -450,6 +453,10 @@ pub struct FighterInfo {
     /// The perk page's lists by EPerkCategory and the RecommendedPerkDatas, as perk ids.
     #[serde(default)]
     pub perks: Option<FighterPerks>,
+    /// Local package choices. Never loaded into the shared menu bundle.
+    #[cfg(feature = "custom-fighters")]
+    #[serde(skip)]
+    pub signatures: Vec<PerkInfo>,
     /// ArcadeProgressCharacterIconTexture (a soft texture of the bundle).
     #[serde(default)]
     pub arcade_icon: Option<String>,
@@ -1102,6 +1109,8 @@ impl Bundle {
                 .collect(),
             textures: r.textures,
             portraits: r.portraits,
+            #[cfg(feature = "custom-fighters")]
+            package_hud: IndexMap::new(),
             texts: r.texts,
             input_icons: r.input_icons,
             hud_soft_textures: if menu.is_none() { r.soft_textures } else { Vec::new() },

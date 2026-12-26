@@ -441,6 +441,33 @@ fn hooks(w: &World, c: BuffClass) -> Option<ActorBuffHooks> {
 
 /// `buffDef(lookupOwner(a), cls)`: the class's defaults (`None`: no fighter of the match has the class).
 pub(crate) fn bdef(w: &World, a: ActorRef, c: BuffClass) -> Option<&Props> {
+    // Launch passives use the actor class's own settings even after reflection.
+    #[cfg(feature = "custom-fighters")]
+    {
+        let local = match c {
+            BuffClass::BuffAlterProjectileSpeed => Some("@launch_speed"),
+            BuffClass::BuffSlow30PercentProjectile => Some("@start_speed"),
+            BuffClass::BuffC018ReverseProjectile => Some("@launch_reverse"),
+            _ => None,
+        };
+        if let Some(key) = local
+            && let Some(values) = class_def(w, a).and_then(|d| d.p.get(key)).and_then(Value::as_obj)
+        {
+            return Some(values);
+        }
+    }
+    // Reflection and rethrow change the owner. The size passive belongs to
+    // the package that declared the actor, even when another package owns it.
+    #[cfg(feature = "custom-fighters")]
+    if c == BuffClass::PackageSize {
+        let cls = w.names.str(crate::actors::world_actor::actor_cls(w, a)?);
+        let (_, source) = cls.split_once('#')?;
+        let fighter = &w.data.chars.get(source)?.fighter;
+        if !fighter.actors.as_ref()?.contains_key(cls) {
+            return None;
+        }
+        return fighter.buffs.as_ref()?.get(c.name(&w.names));
+    }
     let n = w.names.get(c.name(&w.names))?;
     crate::fighter::common::buff_def(w, ActorRef::Fighter(data_owner(w, a)), n)
 }

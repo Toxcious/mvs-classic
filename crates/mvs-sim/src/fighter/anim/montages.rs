@@ -280,8 +280,18 @@ pub fn any_notify(w: &World, f: FighterId, n: NotifyRef) -> Option<&Notify> {
     any_notify_in(&w.data, w, f, n)
 }
 
+// A pending end may outlive the disguise that created it. Only a built-in
+// character can supply a disguise (disguise::efighter). A package can
+// reuse that montage name locally without supplying a foreign notify.
+fn foreign_owners(w: &World) -> impl Iterator<Item = Name> + '_ {
+    let owners = w.fighters.iter().map(|(_, f)| f.ch);
+    #[cfg(feature = "custom-fighters")]
+    let owners = owners.filter(|&ch| !mvs_data::is_package_key(w.names.str(ch)));
+    owners
+}
+
 /// [`any_notify`] in `data` (a clone of the World's), so a caller can hold the notify across its writes. Last, the
-/// montages of every fighter of the match: an end held for the next dispatch (`pending_ends`) outlives the second
+/// montages of the built-in fighters of the match: an end held for the next dispatch (`pending_ends`) outlives the second
 /// mesh that played it (a Disguise copy dropped with its buff), and the `Notify` itself is held there. This
 /// rests on montage names being unique across the characters (none is shared among the ported ones): a name two
 /// characters share would resolve to the first fighter's.
@@ -289,16 +299,20 @@ pub fn any_notify_in<'a>(data: &'a mvs_data::GameData, w: &World, f: FighterId, 
     let of = |ch: Name| -> Option<&'a Notify> {
         owner_montage(data, &w.names, ch, w.names.str(n.montage))?.notifies.get(n.index as usize)
     };
+    #[cfg(feature = "custom-fighters")]
+    if let Some(ch) = crate::combat::polymorph::package_poly_source(w, f, n) {
+        return of(ch);
+    }
     let fi = w.fighter(f);
     of(fi.ch)
         .or_else(|| of(w.fighters.get(fi.shapes.disguise.as_ref()?.from)?.ch))
         .or_else(|| of(fi.shapes.polymorph.as_ref()?.from?))
         .or_else(|| seq_notify(data, w, f, n))
-        .or_else(|| w.fighters.iter().find_map(|(_, o)| of(o.ch)))
+        .or_else(|| foreign_owners(w).find_map(of))
 }
 
 /// The fighter data of the character whose montage holds `n`, in [`any_notify_in`]'s order (the fighter's own, its
-/// disguise victim's, its polymorph's, then every fighter's of the match); the fighter's own for a sequence notify,
+/// disguise victim's, its polymorph's, then the built-in fighters of the match); the fighter's own for a sequence notify,
 /// a polymorph's items montage and a montage nobody's data holds.
 pub fn notify_owner_data<'a>(
     data: &'a mvs_data::GameData,
@@ -310,11 +324,15 @@ pub fn notify_owner_data<'a>(
     let has = |ch: Name| char_data(data, &w.names, ch).filter(|c| c.fighter.montages.contains_key(m));
     let fi = w.fighter(f);
     let own = || char_data(data, &w.names, fi.ch).expect("the fighter's character data");
+    #[cfg(feature = "custom-fighters")]
+    if let Some(ch) = crate::combat::polymorph::package_poly_source(w, f, n) {
+        return &has(ch).unwrap_or_else(own).fighter;
+    }
     let cd = has(fi.ch)
         .or_else(|| has(w.fighters.get(fi.shapes.disguise.as_ref()?.from)?.ch))
         .or_else(|| has(fi.shapes.polymorph.as_ref()?.from?))
         .or_else(|| seq_notify(data, w, f, n).map(|_| own()))
-        .or_else(|| w.fighters.iter().find_map(|(_, o)| has(o.ch)))
+        .or_else(|| foreign_owners(w).find_map(has))
         .unwrap_or_else(own);
     &cd.fighter
 }
@@ -854,6 +872,8 @@ fn stop_dash(w: &mut World, f: FighterId, blend: f64, group: bool) {
 
 /// `montageEndedBuffs`.
 fn montage_ended_buffs(w: &mut World, f: FighterId, montage: Name, interrupted: bool) {
+    #[cfg(feature = "custom-fighters")]
+    crate::package::script::move_event(w, f, montage, true);
     if !w.fighter(f).buffs.buffs.is_empty() {
         let arg = BuffSignalArg { montage: Some(montage), interrupted: Some(interrupted), ..Default::default() };
         crate::combat::buffs::buff_signal(w, f, BuffSignal::MontageEnded, arg);
@@ -913,6 +933,8 @@ pub fn start_montage(
         let rest: Vec<i32> = wc.iter().copied().filter(|&k| k >= KEY_STRIDE).collect();
         fi.branching.win_cleared = if rest.is_empty() { None } else { Some(rest) };
     }
+    #[cfg(feature = "custom-fighters")]
+    crate::package::script::move_event(w, own, name, false);
     let dash = is_dash_or_turn(w, own, name);
     super::anim_montage_start(w, own, dash);
     if let Some(h) = w.fighter(own).hooks.char.montage_started {
@@ -1439,6 +1461,7 @@ pub fn clear_montage_state(w: &mut World, f: FighterId, proxy: MontageProxy) {
     #[cfg(feature = "custom-fighters")]
     if (0..KEY_STRIDE).contains(&w.fighter(f).charge.charge_notify)
         && mvs_data::is_package_key(w.names.str(w.fighter(f).ch))
+        && !crate::package::full::active(w.char_data(f))
     {
         crate::package::moves::sections::charge::clear(w, f);
     }

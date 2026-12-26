@@ -161,8 +161,25 @@ impl Perk {
 /// The PerkData `id` of the menu bundle (None: no id, or one the bundle lacks).
 pub fn perk_data(view: &MenuView, id: Option<&str>) -> Option<Perk> {
     let id = id?;
-    let info = view.bundle.menu.as_ref()?.perks.get(id)?;
+    let info = perk_info(view, id)?;
     Some(Perk { id: id.to_string(), info: info.clone() })
+}
+
+pub(crate) fn perk_info<'a>(view: &'a MenuView, id: &str) -> Option<&'a PerkInfo> {
+    #[cfg(feature = "custom-fighters")]
+    if id.contains('#') {
+        return crate::menu::custom_content::perk_by_slug(view, id);
+    }
+    view.bundle.menu.as_ref()?.perks.get(id)
+}
+
+pub(crate) fn perk_slug<'a>(view: &'a MenuView, slug: &str) -> Option<&'a PerkInfo> {
+    #[cfg(feature = "custom-fighters")]
+    {
+        crate::menu::custom_content::perk_by_slug(view, slug)
+    }
+    #[cfg(not(feature = "custom-fighters"))]
+    view.bundle.menu.as_ref()?.perks.values().find(|p| p.slug == slug)
 }
 
 fn perks_of(view: &MenuView, ids: &[Option<String>]) -> Vec<Option<Perk>> {

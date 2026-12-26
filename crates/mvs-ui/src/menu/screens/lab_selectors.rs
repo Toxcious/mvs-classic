@@ -316,10 +316,23 @@ impl Tile for CollectionCharacterItem {
         Self::bg_color(cx, "BackingColor");
         self.update_appearance(cx);
         #[cfg(feature = "custom-fighters")]
-        if let Some(d) = self.data.as_ref().filter(|d| mvs_data::is_package_key(&d.portrait)) {
-            let short: String = d.display_name.chars().take(8).collect();
-            set_text(cx, "MLevelLabel", &short);
+        // A package without a picture shares the dummy with other fighters.
+        // Only that fallback needs its name on the tile.
+        if let Some(d) =
+            self.data.as_ref().filter(|d| mvs_data::is_package_key(&d.portrait) && d.collections_portrait.is_none())
+        {
+            let label = find(cx, "MLevelLabel");
             set_vis(cx, "MLevelLabel", Vis::SelfHitTestInvisible);
+            wd(cx, label).transform.scale = [1.; 2];
+            // The label grows rightwards. Keep its left edge pinned as it shrinks.
+            wd(cx, label).transform.pivot[0] = 0.;
+            set_text(cx, "MLevelLabel", "0000000");
+            let room = cx.view.desired_size(cx.fonts, label)[0];
+            set_text(cx, "MLevelLabel", &d.display_name);
+            let width = cx.view.desired_size(cx.fonts, label)[0];
+            if room > 0. && width > room {
+                wd(cx, label).transform.scale = [room / width; 2];
+            }
         }
         // Unverified: the build runs UpdateBadge from OnProfileUpdated / OnAccountReloaded (@4638), which the port
         // has no events for: it runs at SetData, as the Profile screen's OnAccountReloaded work does
@@ -415,6 +428,7 @@ pub struct GridItemList {
     items: Vec<Rec>,
     guid: String,
     chose_random: [bool; 4],
+    tile_scale: f64,
 }
 
 impl GridItemList {
@@ -448,6 +462,27 @@ impl GridItemList {
         let panel = Self::panel(cx);
         for c in cx.view.tree().widget(panel).children.clone() {
             crate::menu::view::MenuView::discard(cx, c);
+        }
+        self.tile_scale = 1.;
+        let regular = cx.view.roster().len();
+        if regular > 0
+            && data.len() > regular
+            && data.iter().any(|d| d.roster().and_then(|r| r.fighter.as_deref()).is_some_and(mvs_data::is_package_key))
+        {
+            // Keep each selector within its native row and column budget.
+            let extra = usize::from(prop_bool(cx, "Include Random"));
+            let extent = |n: usize| {
+                let mut out = [1, 1];
+                for i in 0..n + extra {
+                    let [r, c] = Self::row_and_column(cx, i as i32);
+                    out[0] = out[0].max(r + 1);
+                    out[1] = out[1].max(c + 1);
+                }
+                out
+            };
+            let [r, c] = extent(regular);
+            let [rows, cols] = extent(data.len());
+            self.tile_scale = (f64::from(r) / f64::from(rows)).min(f64::from(c) / f64::from(cols));
         }
         for (i, d) in data.into_iter().enumerate() {
             self.add_item(cx, Some(d), i);
@@ -517,6 +552,7 @@ impl GridItemList {
         let guid = self.guid.clone();
         let me = cx.w;
         let d2 = data.clone();
+        let scale = self.tile_scale;
         let (interactors, locked) = cx
             .visit_dyn(w, |c, cx| {
                 let t = c.as_grid_item()?;
@@ -528,7 +564,7 @@ impl GridItemList {
                 t.state().index = index as i32;
                 let size = prop_size(cx, me);
                 if !own_size {
-                    t.set_size(cx, size[0], size[1]);
+                    t.set_size(cx, size[0] * scale, size[1] * scale);
                 }
                 Some((list, t.locked()))
             })
@@ -734,6 +770,13 @@ impl CharacterTypeInfo {
     }
 
     pub fn set_character(&mut self, cx: &mut Cx<'_>, c: &RosterEntry) {
+        // A package can omit its class. As for Random, hide the line but leave
+        // its measured contents in place so the grid stays put.
+        if c.fighter.as_deref().is_some_and(mvs_data::is_package_key) && cx.view.class_info(&c.class).is_none() {
+            let me = cx.w;
+            wd(cx, me).vis = Vis::Hidden;
+            return;
+        }
         set_text(cx, "propertyLabel", &c.property);
         set_text(cx, "typeLabel", &c.kind);
         let Some(info) = cx.view.class_info(&c.class).cloned() else { return };
@@ -774,15 +817,10 @@ impl PMCharacterInfo {
     pub fn set_character(&mut self, cx: &mut Cx<'_>, c: &RosterEntry) {
         self.has_set_character = true;
         let ty = find(cx, "UI_CharacterTypeInfo");
-        let c2 = c.clone();
-        cx.visit::<CharacterTypeInfo, _>(ty, |t, cx| t.set_character(cx, &c2));
+        wd(cx, ty).vis = Vis::Visible;
+        cx.visit::<CharacterTypeInfo, _>(ty, |t, cx| t.set_character(cx, c));
         set_vis(cx, "contentOverlay", if self.has_set_character { Vis::SelfHitTestInvisible } else { Vis::Hidden });
         set_text(cx, "nameLabel", &c.display_name.to_uppercase());
-        wd(cx, ty).vis = if cfg!(feature = "custom-fighters") && mvs_data::is_package_key(&c.portrait) {
-            Vis::Collapsed
-        } else {
-            Vis::Visible
-        };
         if c.difficulty == "Medium" {
             set_vis(cx, "Difficulty", Vis::Collapsed);
         } else {
@@ -944,7 +982,13 @@ impl Controller for LabCharacterSelector {
                         && let Some(lab) = cx.lab.as_ref()
                         && !lab.is_matchmaking()
                     {
-                        list.extend(lab.packages().iter().cloned().map(TileData::Roster));
+                        // Use the Lab's refreshed availability and the same presentation
+                        // data that drives the offline selectors.
+                        list.extend(lab.packages().iter().map(|r| {
+                            TileData::Roster(
+                                cx.view.local_roster().iter().find(|row| row.fighter == r.fighter).unwrap_or(r).clone(),
+                            )
+                        }));
                     }
                     list
                 };

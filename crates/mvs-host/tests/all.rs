@@ -6,6 +6,7 @@ mod common;
 mod draws_vectors;
 mod host_tape;
 mod lobby_defense;
+mod lobby_fighters;
 mod lobby_highlights;
 mod lobby_name;
 mod lobby_rematch;

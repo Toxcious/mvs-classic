@@ -11,16 +11,42 @@ use mvs_data::{CharData, F32s, GameData, Value};
 use std::sync::Arc;
 
 pub(crate) mod actors;
+pub(crate) mod full;
+pub use full::actions::live_actor_count;
+pub use full::active as has_simulation;
+pub use full::capture::{hidden, thrown};
+pub use full::check_package_json;
+pub use full::hooks::rage_fraction;
+pub use full::layers::{PoseLayers, charge_clip, pose_layers};
+pub use full::predicates::hud_condition;
+#[cfg(feature = "package-parity")]
+pub use full::{companion_guest, companion_header, companion_source, reference_source};
+
+/// Internal namespace for imported particle overrides on package hits.
+/// The hit event has only the victim, and native hits can use the same asset.
+pub const IMPORTED_HIT: &str = "@hit.";
+
+/// Combined budget for all selected fighters, including linked tracks.
+pub const MAX_TRACK_BYTES: usize = 128 << 20;
+fn check_tracks(defs: &[Definition]) -> Result<(), String> {
+    defs.iter()
+        .try_fold(MAX_TRACK_BYTES, |limit, d| limit.checked_sub(d.track_bytes()))
+        .map(|_| ())
+        .ok_or_else(|| "combined fighter tracks exceed 128 MiB".to_owned())
+}
 mod contact;
 pub(crate) mod effects;
+mod evade;
+pub use evade::dodge_clip;
 pub(crate) mod slots;
 pub(crate) use guards::test;
-pub use slots::{Literal, Reading, Slot, inspect};
+pub use slots::{Gauge, Literal, Reading, Slot, gauges, inspect};
 mod guards;
 pub use guards::ALIASES;
 pub use guards::Guard;
 pub(crate) use guards::bind;
 pub mod debug;
+pub mod script;
 /// Per owner. See the rollback probe in tests/package_state.rs.
 pub const LIVE_ACTORS: usize = 32;
 pub(crate) mod moves;
@@ -28,15 +54,35 @@ mod profile;
 pub use profile::Profile;
 
 #[derive(Clone, Debug)]
-pub struct Definition(Arc<CharData>);
+pub struct Definition(Arc<CharData>, Option<Arc<script::Binding>>, Option<Arc<moves::Library>>, Option<u8>);
 
 impl Definition {
+    /// Validated source data, before match-local actor binding.
+    pub fn data(&self) -> &Arc<CharData> {
+        &self.0
+    }
+
+    /// Menu and podium views check the same actor identities as a match.
+    /// Consume the unbound definition so this step neither scopes an existing
+    /// world twice nor copies a uniquely held sample buffer.
+    pub fn into_preview_data(mut self) -> Result<Arc<CharData>, String> {
+        if full::active(&self.0) {
+            full::objects::scope(Arc::make_mut(&mut self.0))?;
+        }
+        Ok(self.0)
+    }
+
     pub fn new(id: &str, profile: Profile) -> Result<Self, String> {
         if !mvs_data::is_package_key(id) {
             return Err(format!("invalid package id {id}"));
         }
         profile.validate().map_err(|why| format!("{id}: {why}"))?;
-        Ok(Self(Arc::new(body(id, profile))))
+        Ok(Self(Arc::new(body(id, profile)), None, None, profile.spot_dodge_frames))
+    }
+
+    /// The picker advertises local ids. Matches grant the owner's qualified perk.
+    pub fn has_perk(&self, id: &str) -> bool {
+        self.0.perks.as_ref().is_some_and(|table| table.perks.contains_key(&format!("{}#{id}", self.0.key)))
     }
 
     pub fn validate_buffs(&self, data: &GameData) -> Result<(), String> {
@@ -57,23 +103,45 @@ impl Definition {
     }
 
     pub fn with_guards(mut self, guards: Vec<Guard>) -> Result<Self, String> {
+        if full::active(&self.0) {
+            return Err("guards already installed with simulation".into());
+        }
         guards::compile(Arc::make_mut(&mut self.0), guards)?;
         Ok(self)
     }
 }
 
 pub fn lab_world(mut data: GameData, seed: i32, setup: &MatchSetup, defs: &[Definition]) -> Result<World, String> {
+    check_tracks(defs)?;
+    let mut linked = moves::link(defs, setup)?;
+    check_tracks(&linked)?;
+    // The desync hash holds name ids, which follow this order. Two peers may list their packages in any.
+    linked.sort_by(|a, b| a.0.key.cmp(&b.0.key));
+    let defs = linked.as_slice();
     let mut ids = Vec::new();
     for def in defs {
         let d = &def.0;
+        def.validate_script_inputs().map_err(|why| format!("{}: {why}", d.key))?;
         def.validate_buffs(&data).map_err(|why| format!("{}: {why}", d.key))?;
         def.validate_effects(&data).map_err(|why| format!("{}: {why}", d.key))?;
-        if data.chars.insert(d.key.clone(), d.clone()).is_some() {
+        // Bind navigation on a match-local copy after the authored moves
+        // and their guest indices have been finalized.
+        let mut bound = (**d).clone();
+        if full::active(d) {
+            full::objects::scope(&mut bound)?;
+            full::objects::bind_item(&mut bound, &data)?;
+            full::status::resolve(&mut bound, &data)?;
+        } else {
+            evade::install(&mut bound, data.default_char(), def.3).map_err(|why| format!("{}: {why}", d.key))?;
+        }
+        if data.chars.insert(d.key.clone(), Arc::new(bound)).is_some() {
             return Err(format!("duplicate character {}", d.key));
         }
         ids.push(d.key.as_str());
     }
-    World::bind_match(Arc::new(data), seed, setup, &ids).map_err(|e| e.to_string())
+    let mut world = World::bind_match(Arc::new(data), seed, setup, &ids).map_err(|e| e.to_string())?;
+    script::bind(&mut world, defs, seed);
+    Ok(world)
 }
 
 /// Base_AnimBP's own machines, the same on all 23 beta fighters. The restart after a hold (`relevancy_restart`) reads

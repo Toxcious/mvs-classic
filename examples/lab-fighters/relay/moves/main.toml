@@ -1,0 +1,82 @@
+[[moves]]
+script_only = true
+name = "Slide"
+button = "attack"
+direction = "forward"
+air = false
+slot = "FullBody"
+frames = 26
+windows = { drive = [1, 10], glide = [10, 17], safe = [0, 17], strike = [6, 11] }
+movement = [
+  { window = "drive", kind = "move", distance = [144, 0], finish = "keep" },
+  { window = "glide", kind = "friction", multiplier = 0 },
+  { window = "safe", kind = "edge" }
+]
+hits = [{ window = "strike", spheres = [[72, 8, 44]], damage = 6, base = 260, scaling = 60, launch = [2, 1], pause = 2 }]
+
+[[moves]]
+script_only = true
+name = "Rise"
+button = "special"
+direction = "up"
+air = true
+slot = "FullBody"
+frames = 32
+stop_on_solid_landing = true
+windows = { lift = [1, 2], lock = [1, 7], strike = [2, 9] }
+movement = [
+  { window = "lift", kind = "launch", velocity = [100, 1450] },
+  { window = "lock", kind = "control", value = 0 },
+  { window = "lock", kind = "gravity", scale = 0 }
+]
+hits = [{ window = "strike", spheres = [[25, 68, 46]], damage = 5, base = 240, scaling = 50, launch = [1, 3], pause = 2 }]
+
+[[moves]]
+script_only = true
+name = "Hammer"
+button = "attack"
+direction = "neutral"
+air = false
+slot = "FullBody"
+frames = 32
+sections = [
+  { name = "windup", at = 0 },
+  { name = "brace", at = 4, loop_ticks = 48 },
+  { name = "swing", at = 16 }
+]
+hold = { section = "brace", release = "swing", damage = "1.5", knockback = "1.25" }
+windows = { strike = [18, 22] }
+hits = [{ window = "strike", spheres = [[80, 14, 54]], damage = 8, base = 300, scaling = 80, launch = [2, 1], pause = 3 }]
+
+[[moves]]
+script_only = true
+name = "Needle"
+button = "special"
+direction = "neutral"
+air = false
+slot = "FullBody"
+frames = 24
+windows = {}
+
+[[moves.actors]]
+reflectable = true
+at = "83.125ms"
+socket = "hand"
+offset = [30, 0]
+frames = 60
+radius = 24
+motion = { kind = "shot", velocity = ["1250.5", 0], gravity = 0, aim = { degrees = [-30, 55], neutral = 0 } }
+hit = { damage = "4.25", base = "180.5", scaling = 40, launch = [2, 1], pause = 1 }
+end = { hit = true, ground = true, wall = true, stock_loss = true }
+
+# A short sweep covers either side when the attacker slides through the guard.
+[[moves]]
+script_only = true
+name = "Riposte"
+button = "attack"
+direction = "neutral"
+air = false
+slot = "FullBody"
+frames = 16
+windows = { strike = [2, 6] }
+hits = [{ window = "strike", spheres = [[65, 6, 65], [-65, 6, 65]], damage = 8, base = 320, scaling = 35, launch = [2, 1], pause = 2 }]

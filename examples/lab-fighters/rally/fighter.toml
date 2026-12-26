@@ -1,0 +1,11 @@
+format = 2
+id = "mod.example.rally"
+name = "Rally"
+version = 1
+
+[script]
+abi = 1
+words = ["plays", "meter", "ready", "volley_cast", "bonus", "cast", "volley_victim", "shot_cast", "shot_victim", "shot_sequence", "shot_creator", "shot_attacker"]
+reset = "stock"
+meter = { word = "meter", max = 3 }
+moves = ["Serve", "Volley", "Drive", "Lob"]

@@ -38,7 +38,7 @@ pub(crate) struct ActorVfx {
 }
 
 /// The spawned actor of sequence number `seq` (a projectile or a World actor: the ones whose montages play notifies).
-fn actor_of(w: &World, seq: i32) -> Option<ActorRef> {
+pub(in crate::fx) fn actor_of(w: &World, seq: i32) -> Option<ActorRef> {
     if let Some((id, _)) = w.actors.projectiles.iter().find(|(_, p)| p.seq == seq) {
         return Some(ActorRef::Projectile(id));
     }

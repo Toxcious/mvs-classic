@@ -712,21 +712,11 @@ impl GuestSession {
     /// form (direct_text), so the page's join of this code is told in that form. A core the relay hosts (or a LAN
     /// direct host) names its lobby by the relay's lobby id, which the code carries: the join is told that id.
     fn canonical_join(&self, text: &str) -> String {
-        if !text.contains("lobby.join") {
-            return text.to_string();
-        }
-        let Ok(Value::Object(mut m)) = serde_json::from_str::<Value>(text) else { return text.to_string() };
-        let ok = m.get("t").and_then(Value::as_str) == Some("lobby.join")
-            && m.get("lobby").and_then(Value::as_str).is_some_and(|l| direct_text(l) == self.base.code);
-        if !ok {
-            return text.to_string();
-        }
         let id = match &self.g {
-            Some(g) if is_host_id(&g.host) => g.lobby.clone(),
-            _ => self.base.code.clone(),
+            Some(g) if is_host_id(&g.host) => &g.lobby,
+            _ => &self.base.code,
         };
-        m.insert("lobby".into(), Value::String(id));
-        Value::Object(m).to_string()
+        join_for_host(text, &self.base.code, id)
     }
 
     pub fn message(&mut self, svc: &mut NetService, from: &str, bytes: &[u8], now: f64) {
@@ -845,5 +835,53 @@ impl GuestSession {
         if let Some(mut p) = self.path.take() {
             p.end(svc, &self.base, now);
         }
+    }
+}
+
+/// Keep the message tag first. The core only accepts large joins if it sees the type before
+/// reading the JSON, and serializing a Value after replacing the lobby can sort the tag last.
+fn join_for_host(text: &str, code: &str, id: &str) -> String {
+    if !text.contains("lobby.join") {
+        return text.to_string();
+    }
+    let Ok(mut m) = serde_json::from_str::<indexmap::IndexMap<String, Value>>(text) else {
+        return text.to_string();
+    };
+    let ok = m.get("t").and_then(Value::as_str) == Some("lobby.join")
+        && m.get("lobby").and_then(Value::as_str).is_some_and(|l| direct_text(l) == code);
+    if !ok {
+        return text.to_string();
+    }
+    m.shift_insert(0, "t".into(), Value::String("lobby.join".into()));
+    m.insert("lobby".into(), Value::String(id.into()));
+    serde_json::to_string(&m).expect("a parsed join")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mvs_protocol::fighters::{FighterRow, MAX_FIGHTERS};
+    use mvs_protocol::messages::ClientMessage;
+
+    #[test]
+    fn large_guest_joins_keep_the_tag_first_and_exchange_the_code_for_the_lobby_id() {
+        let fighters = (0..MAX_FIGHTERS)
+            .map(|n| FighterRow {
+                id: format!("mod.test.player{n}"),
+                name: "Player".into(),
+                version: 1,
+                page: String::new(),
+                play: "a".repeat(64),
+            })
+            .collect::<Vec<_>>();
+        let msg =
+            ClientMessage::LobbyJoin { lobby: "My CODE".into(), compat: "base".into(), fighters: fighters.clone() }
+                .text();
+        let sent = join_for_host(&msg, "mycode", "L999");
+        assert!(sent.len() > 4096 && sent.starts_with(r#"{"t":"lobby.join""#));
+        let m: Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(m["lobby"], "L999");
+        assert_eq!(m["fighters"], serde_json::json!(fighters));
+        assert_eq!(join_for_host(&msg, "wrong", "L999"), msg);
     }
 }

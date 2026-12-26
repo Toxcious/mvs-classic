@@ -12,6 +12,44 @@ use mvs_ui::menu::{MenuInput, MenuScreen, MenuView, NoSound};
 use mvs_ui::text::{Fonts, GameText};
 use std::sync::Arc;
 
+/// Follow the painted portraits with the pointer. The card should change
+/// below the grid while the tiles under the pointer keep their bounds.
+#[cfg(feature = "custom-fighters")]
+fn hover_custom_fighter(
+    screen: &mut MenuScreen,
+    board: mvs_ui::slate::WidgetId,
+    mut step: impl FnMut(&mut MenuScreen, &[MenuInput]) -> ElementList,
+) {
+    let portraits = |s: &MenuScreen| {
+        let tree = s.view.tree();
+        let keys = [&s.view.roster()[0].portrait, &s.view.local_roster().last().unwrap().portrait];
+        keys.map(|key| {
+            let tile = tree.widget(board).children.iter().copied().find(|&w| {
+                let widget = tree.widget(w);
+                widget.shown() && widget.tex.as_ref() == Some(key)
+            });
+            tree.painted(tile.expect("a portrait tile")).unwrap()
+        })
+    };
+    let original = portraits(screen);
+    for i in [0, 1, 0] {
+        let p = original[i];
+        let [a, b, c, d, left, top] = p.transform;
+        let [w, h] = p.size;
+        let x = left + (a * w + c * h) / 2.;
+        let y = top + (b * w + d * h) / 2.;
+        step(screen, &[MenuInput::MouseMove { x, y }]);
+        step(screen, &[]);
+        assert_eq!(portraits(screen), original);
+        let tree = screen.view.tree();
+        let preview = tree.widget(board).children.iter().filter(|&&w| {
+            let widget = tree.widget(w);
+            widget.shown() && widget.tex.as_deref() == Some("mod.test.card")
+        });
+        assert_eq!(preview.count() > 1, i == 1, "the preview should follow the pointer");
+    }
+}
+
 #[test]
 fn the_local_board_paints_to_the_corners_and_clicks_follow_it() {
     let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
@@ -36,6 +74,18 @@ fn the_local_board_paints_to_the_corners_and_clicks_follow_it() {
     };
     set_last_menu_device(InputSource::Kbm);
     let mut screen = MenuScreen::new(MenuView::new(bundle, text, [1920, 1080]), &mut run);
+    #[cfg(feature = "custom-fighters")]
+    {
+        let key = "mod.test.card";
+        let row = mvs_ui::bundle::RosterEntry {
+            slug: key.into(),
+            fighter: Some(key.into()),
+            portrait: key.into(),
+            display_name: "Test".into(),
+            ..Default::default()
+        };
+        screen.view.set_packages(vec![(row, Default::default())]);
+    }
     let modal = screen.with_cx(&mut run, |cx| show_modal_generic(cx, false, "UI_LocalPlay", "localPlay", "")).unwrap();
     let mut tick = 0;
     let mut step = |screen: &mut MenuScreen, input: &[MenuInput]| {
@@ -109,6 +159,8 @@ fn the_local_board_paints_to_the_corners_and_clicks_follow_it() {
         let x = l + a * painted.size[0] * 0.5;
         let y = t + d * painted.size[1] * 0.5;
         let transform = painted.transform;
+        #[cfg(feature = "custom-fighters")]
+        hover_custom_fighter(&mut screen, board, &mut step);
         for (u, v) in [(x, y), (x, y), (0., 0.), (x, y)] {
             step(&mut screen, &[MenuInput::MouseMove { x: u, y: v }]);
             assert_eq!(

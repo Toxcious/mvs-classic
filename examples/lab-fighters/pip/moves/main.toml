@@ -1,0 +1,106 @@
+# Draw a card, then throw it. The meter also refills while Pip is active.
+[effects]
+hit_given = [{ op = "add", target = "power", value = 20 }]
+hit_taken = [{ op = "add", target = "power", value = 5 }]
+
+[[moves]]
+name = "Draw"
+button = "attack"
+air = false
+direction = "neutral"
+slot = "FullBody"
+frames = 18
+guards = ["empty"]
+windows = {}
+actions.2 = [{ op = "pick", target = "card", choices = [{ value = 1, weight = 3 }, { value = 2, weight = 1 }] }]
+
+[[moves]]
+name = "Throw"
+button = "special"
+air = false
+direction = "neutral"
+slot = "FullBody"
+frames = 18
+guards = ["held"]
+windows = {}
+
+
+[[moves.actors]]
+at = 4
+when = "arc"
+socket = "hand"
+offset = [30, 0]
+frames = 75
+radius = 32
+motion = { kind = "shot", velocity = [750, 350], gravity = 100 }
+hit = { damage = 6, base = 200, scaling = 45, launch = [2, 1], pause = 2 }
+end = { hit = true, ground = true, wall = true }
+on_spawn = [{ op = "clear", target = "card" }]
+
+[[moves.actors]]
+at = 4
+when = "bolt"
+socket = "hand"
+offset = [30, 0]
+frames = 75
+radius = 32
+motion = { kind = "shot", velocity = [1400, 0], gravity = 0 }
+hit = { damage = 4, base = 200, scaling = 45, launch = [2, 1], pause = 2 }
+end = { hit = true, ground = true, wall = true }
+on_spawn = [{ op = "clear", target = "card" }]
+
+[[moves]]
+name = "Lower"
+button = "special"
+air = false
+direction = "down"
+slot = "FullBody"
+frames = 18
+guards = ["lower"]
+windows = {}
+actions.1 = [{ op = "set", target = "low", value = true }, { op = "start", target = "lock", ticks = 30 }]
+
+[[moves]]
+name = "Raise"
+button = "special"
+air = false
+direction = "down"
+slot = "FullBody"
+frames = 18
+guards = ["raise"]
+windows = {}
+actions.1 = [{ op = "set", target = "low", value = false }, { op = "start", target = "lock", ticks = 30 }]
+
+[[moves]]
+name = "Jab"
+button = "attack"
+air = false
+direction = "forward"
+slot = "FullBody"
+frames = 18
+guards = ["high"]
+windows = { strike = [4, 7] }
+hits = [{ window = "strike", spheres = [[80, 15, 50]], damage = 4, base = 300, scaling = 65, launch = [1, 2], pause = 2 }]
+
+[[moves]]
+name = "Sweep"
+button = "attack"
+air = false
+direction = "forward"
+slot = "FullBody"
+frames = 18
+guards = ["crouched"]
+windows = { strike = [4, 7] }
+hits = [{ window = "strike", spheres = [[80, -38, 50]], damage = 7, base = 300, scaling = 65, launch = [1, 2], pause = 2 }]
+
+[[moves]]
+name = "CashOut"
+button = "special"
+air = false
+direction = "up"
+slot = "FullBody"
+frames = 18
+guards = ["ready"]
+windows = { strike = [4, 7] }
+hits = [{ window = "strike", spheres = [[80, 30, 50]], damage = 13, base = 300, scaling = 65, launch = [1, 2], pause = 2 }]
+actions.0 = [{ op = "add", target = "power", value = -60 }]

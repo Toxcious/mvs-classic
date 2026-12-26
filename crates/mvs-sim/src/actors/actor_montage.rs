@@ -53,6 +53,11 @@ use mvs_anim::montage::{Host, Montage, Play};
 use mvs_data::GameData;
 use mvs_data::value::{Props, Value};
 
+#[cfg(feature = "custom-fighters")]
+mod scripted;
+#[cfg(feature = "custom-fighters")]
+pub(crate) use scripted::scripted_hooks;
+
 // ---- the host
 
 /// The PlayMontageCallbackProxy's OnBlendOut / OnCompleted /
@@ -88,14 +93,13 @@ impl ActorAnim {
     }
 }
 
-/// The [`ActorAnim`] of an actor whose class holds one (an `AnimHost`): Rick's Meeseeks (`MeeseeksSummon`), the item
-/// Meeseeks' runner (`MeeseeksRun`), Neptr (`Nepter`), Jake's house (`JakeHouse`); `None` for any other actor.
-/// Meeseeks' runner (`MeeseeksRun`), Neptr (`Nepter`), Jerry (`JerryActor`); `None` for any other actor.
-/// Meeseeks' runner (`MeeseeksRun`), Neptr (`Nepter`), Marvin's UFO (`Ufo`); `None` for any other actor.
+/// The [`ActorAnim`] of an actor whose class holds one (an `AnimHost`).
 pub fn anim_of(w: &World, a: ActorRef) -> Option<&ActorAnim> {
     use crate::actors::{ProjectileExt, WorldActorState};
     match a {
         ActorRef::Projectile(id) => match &w.actors.projectiles.get(id)?.ext {
+            #[cfg(feature = "custom-fighters")]
+            ProjectileExt::ScriptedShot(s) => Some(&s.entity.anim),
             ProjectileExt::MeeseeksSummon(s) => Some(&s.anim),
             ProjectileExt::MeeseeksRun(s) => Some(&s.anim),
             e @ (ProjectileExt::GizmoCar(_) | ProjectileExt::ItemCar(_) | ProjectileExt::BatMobileCar(_)) => {
@@ -104,6 +108,8 @@ pub fn anim_of(w: &World, a: ActorRef) -> Option<&ActorAnim> {
             _ => None,
         },
         ActorRef::Actor(id) => match &w.actors.actors.get(id)?.state {
+            #[cfg(feature = "custom-fighters")]
+            WorldActorState::ScriptedBody(s) => Some(&s.entity.anim),
             WorldActorState::Nepter(s) => Some(&s.anim),
             WorldActorState::JakeHouse(s) => Some(&s.anim),
             WorldActorState::JerryActor(s) => Some(&s.anim),
@@ -120,6 +126,8 @@ pub fn anim_of_mut(w: &mut World, a: ActorRef) -> Option<&mut ActorAnim> {
     use crate::actors::{ProjectileExt, WorldActorState};
     match a {
         ActorRef::Projectile(id) => match &mut w.actors.projectiles.get_mut(id)?.ext {
+            #[cfg(feature = "custom-fighters")]
+            ProjectileExt::ScriptedShot(s) => Some(&mut s.entity.anim),
             ProjectileExt::MeeseeksSummon(s) => Some(&mut s.anim),
             ProjectileExt::MeeseeksRun(s) => Some(&mut s.anim),
             e @ (ProjectileExt::GizmoCar(_) | ProjectileExt::ItemCar(_) | ProjectileExt::BatMobileCar(_)) => {
@@ -128,6 +136,8 @@ pub fn anim_of_mut(w: &mut World, a: ActorRef) -> Option<&mut ActorAnim> {
             _ => None,
         },
         ActorRef::Actor(id) => match &mut w.actors.actors.get_mut(id)?.state {
+            #[cfg(feature = "custom-fighters")]
+            WorldActorState::ScriptedBody(s) => Some(&mut s.entity.anim),
             WorldActorState::Nepter(s) => Some(&mut s.anim),
             WorldActorState::JakeHouse(s) => Some(&mut s.anim),
             WorldActorState::JerryActor(s) => Some(&mut s.anim),
@@ -147,6 +157,11 @@ pub fn has_anim(w: &World, a: ActorRef) -> bool {
 
 /// The actor's owner (`a.owner`): its owner, else the fighter its class is looked up through.
 fn owner(w: &World, a: ActorRef) -> FighterId {
+    // A reflected scripted shot still uses its creator's play sequence and notify bindings.
+    #[cfg(feature = "custom-fighters")]
+    if let Some(entity) = crate::package::full::entities::state(w, a) {
+        return entity.creator;
+    }
     lookup_owner(w, a)
 }
 
@@ -177,7 +192,23 @@ fn mesh_hooks(w: &World, a: ActorRef) -> Option<MeshHooks> {
 /// rule), else, in a match with items, the items part's (a random item's actor with no character of its class in
 /// the match: the Meeseek runner, Neptr; ItemsData.actorMontages).
 pub fn montage_of<'d>(d: &'d GameData, w: &World, a: ActorRef, name: &str) -> Option<&'d Montage> {
-    let of = |f: FighterId| d.chars.get(w.names.str(w.fighter(f).ch))?.fighter.actor_montages.as_ref()?.get(name);
+    // Local names never participate in peer or item fallback, in either direction.
+    #[cfg(feature = "custom-fighters")]
+    if let Some(entity) = crate::package::full::entities::state(w, a) {
+        let (_, role, key) = crate::actors::classes::scripted_class(w.names.str(cls(w, a)))?;
+        if entity.role != role || w.names.str(w.fighters.get(entity.creator)?.ch) != key {
+            return None;
+        }
+        return d.chars.get(key)?.fighter.actor_montages.as_ref()?.get(name);
+    }
+    let of = |f: FighterId| {
+        let key = w.names.str(w.fighter(f).ch);
+        #[cfg(feature = "custom-fighters")]
+        if mvs_data::is_package_key(key) {
+            return None;
+        }
+        d.chars.get(key)?.fighter.actor_montages.as_ref()?.get(name)
+    };
     if let Some(m) = of(owner(w, a)) {
         return Some(m);
     }
@@ -457,6 +488,11 @@ pub fn montage_play(w: &mut World, a: ActorRef, name: Name, rate: Real, start: R
     }
     let data = w.data.clone();
     let m = montage_of(&data, w, a, w.names.str(name));
+    // Reject an out-of-scope play before it can stop a local instance or post a foreign cue.
+    #[cfg(feature = "custom-fighters")]
+    if m.is_none() && crate::package::full::entities::state(w, a).is_some() {
+        return false;
+    }
     // the side instances of the new montage's group, last first (Montage_PlayInternal walks MontageInstances
     // backwards; they have no proxy, so their stop sends no event)
     if let Some(m) = m {

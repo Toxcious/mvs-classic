@@ -114,14 +114,14 @@ struct HudJob {
     assets: Option<Arc<mvs_render::assets::Assets>>,
 }
 
-/// The key `start` loads with on this shell (None: a replay, which loads its trace on the frame thread, or a custom
-/// stage's match).
-fn key_of(sh: &Shell, start: &MatchStart, level_kept: bool) -> Option<PrepKey> {
+/// The key for this start. Replays use their own trace.
+fn key_of(
+    sh: &Shell,
+    start: &MatchStart,
+    level_kept: bool,
+    #[cfg(feature = "custom-fighters")] pinned: Option<&crate::packages::Plan>,
+) -> Option<PrepKey> {
     if matches!(start.kind, MatchKind::Replay { .. } | MatchKind::Playback { .. }) {
-        return None;
-    }
-    // (a custom stage's match is loaded on the frame thread, its parts with the layout: `MatchLoop::new`)
-    if start.layout.is_some() || start.map.as_deref().is_some_and(mvs_stage::is_custom_map) {
         return None;
     }
     let stage = match &start.map {
@@ -130,7 +130,10 @@ fn key_of(sh: &Shell, start: &MatchStart, level_kept: bool) -> Option<PrepKey> {
     };
     Some(PrepKey {
         #[cfg(feature = "custom-fighters")]
-        packages: crate::packages::Plan::for_start(sh, &start.kind, &start.setup).ok()?,
+        packages: match pinned {
+            Some(plan) if matches!(start.kind, MatchKind::Lab { .. }) && crate::packages::offline(sh) => plan.clone(),
+            _ => crate::packages::Plan::for_start(sh, &start.kind, &start.setup, start.fighters.as_ref()).ok()?,
+        },
         setup: start.setup.clone(),
         seed: start.seed,
         stage,
@@ -139,6 +142,27 @@ fn key_of(sh: &Shell, start: &MatchStart, level_kept: bool) -> Option<PrepKey> {
         prefs: crate::run::view_prefs(&sh.settings.ui),
         level_kept,
     })
+}
+
+/// Custom stages have no background job. Check contacts and effects against
+/// the store before releasing the current Lab so bind errors are recoverable too.
+#[cfg(feature = "custom-fighters")]
+pub(crate) fn check_lab_pick(sh: &Shell, start: &MatchStart, plan: &crate::packages::Plan) -> Result<(), String> {
+    if !start.setup.players.iter().any(|p| p.character.as_deref().is_some_and(|id| plan.contains(id))) {
+        return Ok(());
+    }
+    // A restart reuses the custom stage. Validate the entire fighter, including its
+    // pose bindings and particle templates, before releasing the running match.
+    let key = key_of(sh, start, true, Some(plan)).ok_or("cannot check this Lab setup")?;
+    let store = sh.store().ok_or("missing Lab store")?;
+    let mut job = PrepareJob::headless(key, store.clone());
+    job.hud = sh.ui.as_ref().map(|u| HudJob {
+        text: u.text.clone(),
+        inputs: hud_inputs(sh, &start.kind),
+        usernames: start.usernames.clone(),
+        assets: None,
+    });
+    job.run().map(|_| ())
 }
 
 impl PrepKey {
@@ -155,9 +179,16 @@ impl PrepKey {
         let mut data = data;
         #[cfg(feature = "custom-fighters")]
         {
+            self.packages.validate(&self.setup)?;
             let defs = self.packages.definitions(&self.setup, _store, &mut data)?;
             if !defs.is_empty() {
-                return mvs_sim::package::lab_world(data, self.seed, &self.setup, &defs);
+                let mut world = mvs_sim::package::lab_world(data, self.seed, &self.setup, &defs)?;
+                if world.script_failed() {
+                    return Err(mvs_ui::menu::custom_text::FIGHTER_FAILED.to_owned());
+                }
+                self.packages.mount_presentation(_store, &mut world)?;
+                self.packages.validate_audio(&world)?;
+                return Ok(world);
             }
         }
         World::new(Arc::new(data), self.seed, &self.setup).map_err(|e| format!("the bind: {e:?}"))
@@ -165,7 +196,7 @@ impl PrepKey {
 }
 
 impl PrepareJob {
-    #[cfg(all(test, feature = "custom-fighters"))]
+    #[cfg(feature = "custom-fighters")]
     pub(crate) fn headless(key: PrepKey, store: mvs_store::Store) -> Self {
         Self { key, store, team_skins: true, stage: None, warm: None, audio: None, hud: None }
     }
@@ -173,7 +204,32 @@ impl PrepareJob {
     /// The job of `start` on the shell's store, renderer, sound and UI; `level_kept`: the level the match before
     /// leaves goes on (a Lab fighter change). None for a replay or without an open store.
     pub fn of(sh: &Shell, start: &MatchStart, level_kept: bool) -> Option<PrepareJob> {
-        let key = key_of(sh, start, level_kept)?;
+        Self::with_packages(
+            sh,
+            start,
+            level_kept,
+            #[cfg(feature = "custom-fighters")]
+            None,
+        )
+    }
+
+    pub(crate) fn with_packages(
+        sh: &Shell,
+        start: &MatchStart,
+        level_kept: bool,
+        #[cfg(feature = "custom-fighters")] pinned: Option<&crate::packages::Plan>,
+    ) -> Option<Self> {
+        // (a custom stage's match is loaded on the frame thread, its parts with the layout: `MatchLoop::new`)
+        if start.layout.is_some() || start.map.as_deref().is_some_and(mvs_stage::is_custom_map) {
+            return None;
+        }
+        let key = key_of(
+            sh,
+            start,
+            level_kept,
+            #[cfg(feature = "custom-fighters")]
+            pinned,
+        )?;
         // (what the job looks up is the new match's: the install's trim lets the rest go)
         sh.begin_load();
         let store = sh.store()?.clone();
@@ -211,6 +267,8 @@ impl PrepareJob {
     /// Builds the match's parts on this thread (a loader's).
     pub fn run(self) -> Result<Prepared, String> {
         let PrepareJob { key, store, team_skins, stage, warm, audio, hud } = self;
+        #[cfg(feature = "custom-fighters")]
+        let key = PrepKey { packages: key.packages.select(&key.setup)?, ..key };
         let mut laps = Vec::new();
         let mut t = Instant::now();
         let mut lap = |name: &'static str, laps: &mut Vec<(&'static str, f64)>| {
@@ -222,6 +280,11 @@ impl PrepareJob {
         lap("data", &mut laps);
         let world = key.bind(data, &store)?;
         lap("world", &mut laps);
+        #[cfg(feature = "custom-fighters")]
+        let poser =
+            ViewPoser::new_local_with_packages(&store, &world, key.me, key.online, &key.prefs, &key.packages.views())
+                .map_err(|e| e.to_string())?;
+        #[cfg(not(feature = "custom-fighters"))]
         let poser = ViewPoser::new_local(&store, &world, key.me, key.online, &key.prefs).map_err(|e| e.to_string())?;
         lap("poser", &mut laps);
         // The match's effects as `MatchLoop::new` makes them on a new level: the level's Emitter actors spawned
@@ -229,6 +292,8 @@ impl PrepareJob {
         // a player's of the job's own.
         #[allow(clippy::cast_sign_loss)]
         let mut fx = Fx::new(&store, key.seed as u32).map_err(|e| e.to_string())?;
+        #[cfg(feature = "custom-fighters")]
+        key.packages.configure_fx(&world, &mut fx)?;
         fx.set_local(key.me, key.online);
         fx.team_skins = team_skins;
         if !key.level_kept {
@@ -266,6 +331,8 @@ impl PrepareJob {
         let hud = match hud {
             Some(h) => {
                 let bundle = mvs_ui::bundle::Bundle::load(&store, "hud").map_err(|e| e.to_string())?;
+                #[cfg(feature = "custom-fighters")]
+                let bundle = key.packages.hud_bundle(bundle);
                 let setup = hud_setup(&h.inputs, &world, key.me, key.online, &h.usernames);
                 let hud = Hud::new(&bundle, &h.text, &world, &setup).map_err(|e| e.to_string())?;
                 lap("hud", &mut laps);
@@ -356,6 +423,8 @@ fn begin_audio(world: &World, key: &PrepKey, a: AudioJob) -> AudioBegun {
 
 /// A job running on the loader, for the match of its key.
 pub struct Pending {
+    #[cfg(feature = "custom-fighters")]
+    package_error: Option<String>,
     pub key: PrepKey,
     ticket: mvs_load::Ticket<Result<Prepared, String>>,
     started: Instant,
@@ -371,7 +440,13 @@ impl Pending {
     /// `job` started on the loader.
     pub fn start(job: PrepareJob) -> Pending {
         let key = job.key.clone();
-        Pending { key, ticket: mvs_load::spawn(move || job.run()), started: Instant::now() }
+        Pending {
+            #[cfg(feature = "custom-fighters")]
+            package_error: None,
+            key,
+            ticket: mvs_load::spawn(move || job.run()),
+            started: Instant::now(),
+        }
     }
 
     /// The job has ended (its parts, its failure or its panic).
@@ -384,7 +459,18 @@ impl Pending {
     /// is given up, never loaded again on the frame thread, where it would meet the same panic.
     pub fn take(&mut self) -> Option<Result<Option<Box<Prepared>>, Panicked>> {
         let r = self.ticket.try_take()?;
+        #[cfg(feature = "custom-fighters")]
+        if let Ok(Err(reason)) = &r
+            && self.key.setup.players.iter().any(|p| p.character.as_deref().is_some_and(mvs_data::is_package_key))
+        {
+            self.package_error = Some(reason.clone());
+        }
         Some(ended(r, self.started, &self.key.stage))
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) fn package_error(&self) -> Option<String> {
+        self.package_error.clone()
     }
 
     /// Waits for its parts (a scripted run, whose frames must not depend on the load's time); as [`Pending::take`].

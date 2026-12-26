@@ -201,6 +201,7 @@ impl QueueSession {
             character: m.character,
             skin: m.skin,
             compat: self.compat.clone(),
+            fighters: Vec::new(),
             loadout: self.loadout.clone(),
             // this game's share of the found match's random draws (the host core combines every human's)
             draw: Some(fresh_draw()),
@@ -377,6 +378,7 @@ impl QueueSession {
         let ended = match why {
             Some(QueueWhy::Left) => self.left.clone(),
             Some(QueueWhy::Compat) => KickNote::CompatMissing,
+            Some(QueueWhy::Fighters) => KickNote::Fighters,
             Some(QueueWhy::NoServer) if self.party.is_some() => KickNote::PartyNoServer,
             Some(QueueWhy::NoServer) => KickNote::NoServer,
             _ if refused => self.party_note(KickNote::PartyRefused),

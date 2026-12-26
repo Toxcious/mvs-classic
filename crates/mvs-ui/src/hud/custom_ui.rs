@@ -38,6 +38,8 @@ const FINN_NOT_FULL_HIGH: Rgba = [0.048172, 0.061246, 0.088656, 1.0];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Feed {
     None,
+    #[cfg(feature = "custom-fighters")]
+    PackageMeter,
     Ice,
     Eat,
     Finn,
@@ -70,6 +72,9 @@ const NO_UI: CustomUi = CustomUi {
     right_markers: false,
     feed: Feed::None,
 };
+
+#[cfg(feature = "custom-fighters")]
+pub(super) const PACKAGE_METER: CustomUi = CustomUi { bar_switch: Some(true), feed: Feed::PackageMeter, ..NO_UI };
 
 /// Characters whose pawn makes a custom UI for the broker (Set Custom UIFor Player), by the port's character name.
 ///
@@ -360,6 +365,23 @@ impl FinnCharge {
     pub fn observe(&mut self, t: &mut Tree, w: &World, f: FighterId, real: f64, res: &Res) {
         match self.feed {
             Feed::None => {}
+            #[cfg(feature = "custom-fighters")]
+            Feed::PackageMeter => {
+                let hud = res.packages.get(w.names.str(w.fighter(f).ch));
+                if let Some((fraction, icon, opacity)) =
+                    hud.and_then(|h| h.reading(|c| mvs_sim::package::hud_condition(w, f, c) == Some(true)))
+                {
+                    let left = t.find_in(self.root, "LeftSideIcon");
+                    let widget = t.widget_mut(left);
+                    if widget.tex.as_deref() != Some(icon) {
+                        widget.tex = Some(icon.to_owned());
+                    }
+                    widget.opacity = opacity;
+                    self.observe_value(t, fraction, real);
+                } else if let Some(value) = mvs_sim::package::rage_fraction(w, f) {
+                    self.observe_value(t, f64::from(value), real);
+                }
+            }
             Feed::Ice => self.ice(t, w, f, real),
             Feed::Eat => self.eat(t, w, f, real, res),
             Feed::Finn => self.finn(t, w, f, real),

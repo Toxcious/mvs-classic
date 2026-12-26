@@ -499,6 +499,9 @@ pub struct MatchStart {
     /// (the port's own) The highlights shown before the results (a lobby's KO cam and play of the match options): a
     /// picture only, never in `setup`. Default: none.
     pub highlights: mvs_protocol::online::Highlights,
+    /// The enabled custom fighters pinned for an online queue or lobby, including a match with only beta picks.
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) fighters: Option<crate::packages::online::Held>,
 }
 
 impl MatchStart {
@@ -518,6 +521,8 @@ impl MatchStart {
             layout: None,
             weather: mvs_protocol::weather::Weather::DEFAULT,
             highlights: mvs_protocol::online::Highlights::default(),
+            #[cfg(feature = "custom-fighters")]
+            fighters: None,
         }
     }
 
@@ -952,7 +957,47 @@ fn enter(shell: &mut Shell, go: Go) -> Result<Option<State>> {
         Go::Menu(ret) => State::Menu(Box::new(MenuHost::new(shell, ret)?)),
         Go::PreMatch(start) => State::Menu(Box::new(MenuHost::pre_match(shell, *start)?)),
         Go::Load(start) => State::Loading(Box::new(Loading::new(shell, *start)?)),
-        Go::Match(start) => State::Match(Box::new(MatchLoop::new(shell, *start, &MatchOptions::default())?)),
+        Go::Match(start) => {
+            // A package can change or disappear after selection. This is the
+            // common install point for loading jobs and custom stages.
+            #[cfg(feature = "custom-fighters")]
+            let mut online = None;
+            #[cfg(feature = "custom-fighters")]
+            let recover = if !shell.waits_loads()
+                && (start.fighters.is_some()
+                    || start.setup.players.iter().any(|p| p.character.as_deref().is_some_and(mvs_data::is_package_key)))
+            {
+                match &start.kind {
+                    MatchKind::Custom { lobby } => Some(MenuReturn { lobby: Some(lobby.clone()) }),
+                    MatchKind::LocalPlay | MatchKind::Lab { .. } => Some(MenuReturn::default()),
+                    // A joiner that cannot load its pinned set must also leave the match on the host.
+                    MatchKind::Online { .. } | MatchKind::Default if shell.online.is_some() => {
+                        online = shell.online.clone();
+                        Some(MenuReturn::default())
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            match MatchLoop::new(shell, *start, &MatchOptions::default()) {
+                Ok(game) => State::Match(Box::new(game)),
+                #[cfg(feature = "custom-fighters")]
+                Err(Error::Match(reason)) if recover.is_some() => {
+                    eprintln!("mvs: custom fighter match could not start: {reason}");
+                    let detail: String = reason.chars().take(240).collect();
+                    let note = format!("{} {detail}", mvs_ui::menu::custom_text::MATCH_NOT_LOADED);
+                    if let Some(h) = online {
+                        h.borrow_mut().match_not_loaded();
+                        let _ = left_with_no_results(shell, None, Some(&note));
+                    } else {
+                        shell.session.main_menu.note = note;
+                    }
+                    State::Menu(Box::new(MenuHost::new(shell, recover.expect("match return"))?))
+                }
+                Err(e) => return Err(e),
+            }
+        }
         Go::Results(start) => State::Results(Box::new(crate::results::ResultsHost::new(shell, *start)?)),
     }))
 }

@@ -122,6 +122,8 @@ impl Shaggy {
     fn place_snack(&mut self, fx: &mut Fx, w: &World) {
         // destroySnackFx (another class's, asked since the last place): the components go now, the list stays held
         for id in std::mem::take(&mut fx.snack_destroy) {
+            #[cfg(feature = "custom-fighters")]
+            fx.clear_grants(Some(id));
             if let Some(on) = self.snack.get_mut(&id) {
                 for h in on.drain(..).flatten() {
                     fx.player.kill(h);
@@ -130,6 +132,8 @@ impl Shaggy {
         }
         let ids: Vec<i32> = fx.pawns.keys().copied().collect();
         for id in ids {
+            #[cfg(feature = "custom-fighters")]
+            fx.place_grants(w, id);
             let has = has_snack(w, id);
             let had = self.snack.contains_key(&id);
             if has == had {
@@ -161,14 +165,20 @@ impl Shaggy {
         let mut seen = Vec::new();
         for (aid, a) in w.actors.actors.iter() {
             let WorldActorState::SnackBox(b) = &a.state else { continue };
-            if a.dead || w.names.str(a.cls) != SNACK_BOX {
+            #[cfg(feature = "custom-fighters")]
+            let visual = fx.packages.actors.get(w.names.str(a.cls));
+            #[cfg(not(feature = "custom-fighters"))]
+            let visual: Option<&std::sync::Arc<mvs_data::fighter::ActorDef>> = None;
+            if a.dead || (w.names.str(a.cls) != SNACK_BOX && visual.is_none()) {
                 continue;
             }
             seen.push(a.seq);
-            let cs = actor_def(w, ActorRef::Actor(aid), a.cls).map(|d| &d.components);
+            let cs = visual
+                .map(|d| &d.components)
+                .or_else(|| actor_def(w, ActorRef::Actor(aid), a.cls).map(|d| &d.components));
             let comp = |n: &str| cs.and_then(|c| c.get(n)).and_then(Value::as_obj);
-            let m = comp("ScoobySnackStaticMesh");
-            let g = comp("PS_ShaggyScoobySnack");
+            let m = comp(if visual.is_some() { "Parent" } else { "ScoobySnackStaticMesh" });
+            let g = comp(if visual.is_some() { "Glow" } else { "PS_ShaggyScoobySnack" });
             let rel_loc = xyz(m.and_then(|m| m.get("RelativeLocation")), 0.0);
             let rel_rot = rot_rows(m.and_then(|m| m.get("RelativeRotation")));
             let rel_scale = xyz(m.and_then(|m| m.get("RelativeScale3D")), 1.0);
@@ -191,9 +201,11 @@ impl Shaggy {
                 Some(None) => {}
                 None => {
                     let team = fx.team(a.owner_id);
+                    fx.player.spawn_package = visual.is_some();
                     let h = g
                         .and_then(|g| text(g, "Template"))
                         .and_then(|t| fx.player.spawn_attached(t, &at, 1.0, &[("Team", team)]));
+                    fx.player.spawn_package = false;
                     self.boxes.insert(a.seq, h);
                 }
             }
@@ -207,6 +219,8 @@ impl Shaggy {
     }
 
     fn clear(&mut self, fx: &mut Fx) {
+        #[cfg(feature = "custom-fighters")]
+        fx.clear_grants(None);
         for h in self.snack.values().flatten().flatten() {
             fx.player.kill(*h);
         }

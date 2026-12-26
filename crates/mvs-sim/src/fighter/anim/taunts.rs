@@ -39,6 +39,12 @@ fn manager_str<'d>(d: &'d FighterData, k: &str) -> Option<&'d str> {
 pub fn taunt_slot_names(w: &World, d: &FighterData, taunts: Option<&[&str]>) -> [String; 4] {
     let empty = Default::default();
     let table = d.taunt_table.as_ref().unwrap_or(&empty);
+    #[cfg(feature = "custom-fighters")]
+    if table.keys().next().is_some_and(|key| key.starts_with("@mod.")) {
+        return ["taunt", "taunt2", "taunt3", "taunt4"].map(|slot| {
+            table.iter().find(|(_, entry)| entry.slug == slot).map(|(key, _)| key.clone()).unwrap_or_default()
+        });
+    }
     let named = taunts.is_some_and(|t| t.iter().take(4).any(|n| !n.is_empty()));
     if !named && let Some(test) = manager_str(d, "TestTaunt") {
         if table.contains_key(test) {

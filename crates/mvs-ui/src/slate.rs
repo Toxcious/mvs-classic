@@ -193,6 +193,9 @@ pub struct Mid {
     pub vectors: Vec<(String, [f32; 4])>,
     /// (parameter, texture object path).
     pub textures: Vec<(String, String)>,
+    /// A roster portrait overrides Texture with decoded pixels, never a store path.
+    #[cfg(feature = "custom-fighters")]
+    pub lab_portrait: Option<Arc<crate::element::LabAtlas>>,
 }
 
 impl Mid {

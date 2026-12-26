@@ -71,8 +71,8 @@ fn paks_in(dir: &Path) -> Option<Found> {
 /// Brings `list` in line with the `*.pak` files of `mods_dir` and of the folders in it (a mod unzipped into a folder
 /// of its own, listed as `Folder/Name.pak`; deeper ones are not): a new file is appended, on; an entry whose file is
 /// gone is dropped; the rest keep their order. A folder that does not read (missing, locked) leaves the list as it
-/// is. True when the list changed.
-pub fn scan(mods_dir: &Path, list: &mut ModList) -> bool {
+/// is. An entry `waits` names is kept without its file. True when the list changed.
+pub fn scan(mods_dir: &Path, list: &mut ModList, waits: impl Fn(&str) -> bool) -> bool {
     let Some((mut found, folders)) = paks_in(mods_dir) else { return false };
     for (folder, path) in folders {
         // (a folder that does not read keeps its mods listed: its files are not known to be gone)
@@ -88,7 +88,7 @@ pub fn scan(mods_dir: &Path, list: &mut ModList) -> bool {
     }
     found.sort_by_key(|n| n.to_lowercase());
     let before = list.mods.len();
-    list.mods.retain(|m| found.iter().any(|f| f.eq_ignore_ascii_case(&m.file)));
+    list.mods.retain(|m| found.iter().any(|f| f.eq_ignore_ascii_case(&m.file)) || waits(&m.file));
     let mut changed = list.mods.len() != before;
     for name in found {
         if !list.mods.iter().any(|m| m.file.eq_ignore_ascii_case(&name)) {
@@ -279,17 +279,17 @@ mod tests {
             std::fs::write(d.join(n), b"x").unwrap();
         }
         let mut list = ModList::default();
-        assert!(scan(&d, &mut list));
+        assert!(scan(&d, &mut list, |_| false));
         let names: Vec<&str> = list.mods.iter().map(|m| m.file.as_str()).collect();
         assert_eq!(names, ["Luffy_P.pak", "MinecraftSteve.pak", "Sonic_Pv3.5.pak"]);
         assert!(list.mods.iter().all(|m| m.on));
-        assert!(!scan(&d, &mut list));
+        assert!(!scan(&d, &mut list, |_| false));
         // the player's order and switches stay; a gone file drops; a new one lands last
         list.mods.reverse();
         list.mods[0].on = false;
         std::fs::remove_file(d.join("Luffy_P.pak")).unwrap();
         std::fs::write(d.join("new.pak"), b"x").unwrap();
-        assert!(scan(&d, &mut list));
+        assert!(scan(&d, &mut list, |_| false));
         let names: Vec<(&str, bool)> = list.mods.iter().map(|m| (m.file.as_str(), m.on)).collect();
         assert_eq!(names, [("Sonic_Pv3.5.pak", false), ("MinecraftSteve.pak", true), ("new.pak", true)]);
         assert_eq!(mod_paks(&d, &list), vec![d.join("MinecraftSteve.pak"), d.join("new.pak")]);
@@ -325,12 +325,12 @@ mod tests {
         std::fs::write(d.join("shrek/inner/deep.pak"), b"x").unwrap();
         std::fs::write(d.join("Luffy_P.pak"), b"x").unwrap();
         let mut list = ModList::default();
-        assert!(scan(&d, &mut list));
+        assert!(scan(&d, &mut list, |_| false));
         let names: Vec<&str> = list.mods.iter().map(|m| m.file.as_str()).collect();
         assert_eq!(names, ["Luffy_P.pak", "shrek/ShrekV2_P.pak"]);
         assert_eq!(mod_paks(&d, &list)[1], d.join("shrek").join("ShrekV2_P.pak"));
         let before = list.clone();
-        assert!(!scan(&d.join("gone"), &mut list));
+        assert!(!scan(&d.join("gone"), &mut list, |_| false));
         assert_eq!(list, before);
         std::fs::remove_dir_all(&d).unwrap();
     }

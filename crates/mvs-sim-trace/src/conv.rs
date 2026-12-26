@@ -622,6 +622,21 @@ impl Plain for u8 {
     }
 }
 
+impl Plain for u16 {
+    fn to_value(&self, _: &Wx) -> Value {
+        Value::Num(f64::from(*self))
+    }
+    fn load_value(&mut self, v: &Value, l: &mut Lx) {
+        if let Some(n) = Self::from_value(v, l) {
+            *self = n;
+        }
+    }
+    fn from_value(v: &Value, l: &mut Lx) -> Option<Self> {
+        let n = int(num(v, l)?, l)?;
+        u16::try_from(n).map_err(|_| l.miss(format_args!("{n} is not a u16"))).ok()
+    }
+}
+
 impl Plain for bool {
     fn to_value(&self, _: &Wx) -> Value {
         Value::Bool(*self)

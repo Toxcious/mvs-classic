@@ -718,17 +718,25 @@ impl Gpu {
     }
 
     fn shader_keyed(&self, sha: mvs_material::Sha1, code: &mvs_material::ShaderCode) -> Result<ShaderId> {
+        if code.no_create {
+            return Err(Error::Format { what: "shader".into(), why: "a DXIL code (NoCreate)".into() });
+        }
+        self.cache_shader(sha, code.frequency, &code.dxbc)
+    }
+
+    /// The renderer's own shaders share input layouts with the particle streams.
+    pub(crate) fn host_shader(&self, frequency: mvs_material::Frequency, dxbc: &[u8]) -> Result<ShaderId> {
+        self.cache_shader(sha1_of(dxbc), frequency, dxbc)
+    }
+
+    fn cache_shader(&self, sha: mvs_material::Sha1, frequency: mvs_material::Frequency, b: &[u8]) -> Result<ShaderId> {
         if let Some(&id) = self.cache().shader_ids.get(&sha) {
             return Ok(id);
         }
         use mvs_material::Frequency as F;
-        if code.no_create {
-            return Err(Error::Format { what: "shader".into(), why: "a DXIL code (NoCreate)".into() });
-        }
-        let b = &code.dxbc[..];
-        // SAFETY: the DXBC as the build compiled it; D3D validates the container.
+        // SAFETY: D3D validates the compiled container.
         let stage = unsafe {
-            match code.frequency {
+            match frequency {
                 F::Vertex => {
                     let mut s = None;
                     self.dev.CreateVertexShader(b, None, Some(&mut s)).map_err(dx("CreateVertexShader"))?;
@@ -757,7 +765,7 @@ impl Gpu {
                 }
             }
         };
-        let dxbc = matches!(stage, Stage::Vertex(_)).then(|| Arc::from(&code.dxbc[..]));
+        let dxbc = matches!(stage, Stage::Vertex(_)).then(|| Arc::from(b));
         let mut c = self.cache();
         // (another thread made it meanwhile: its id, this one dropped)
         if let Some(&id) = c.shader_ids.get(&sha) {

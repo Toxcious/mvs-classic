@@ -489,7 +489,13 @@ impl DevOnline {
 
     /// One 60 Hz tick of the match: the referee's packets taken, the local input read, the
     /// session's frame, its packets sent. `device` is the devices' input of the local player.
-    pub fn tick(&mut self, w: &mut World, bots: &mut [Option<BtBot>], device: InputState) -> OnlineTick {
+    pub(crate) fn tick(
+        &mut self,
+        w: &mut World,
+        bots: &mut [Option<BtBot>],
+        device: InputState,
+        #[cfg(feature = "custom-fighters")] pulses: Option<&mut crate::packages::time::Pulses>,
+    ) -> OnlineTick {
         self.messages();
         let now = self.now();
         let (Some(session), Some(link)) = (&mut self.session, &mut self.link) else { return OnlineTick::default() };
@@ -507,6 +513,12 @@ impl DevOnline {
             }
             None => device,
         };
+        #[cfg(feature = "custom-fighters")]
+        let adv = match pulses {
+            Some(p) => p.advance(session, w, bots, input, now),
+            None => session.advance(w, bots, input, now),
+        };
+        #[cfg(not(feature = "custom-fighters"))]
         let adv = session.advance(w, bots, input, now);
         for p in session.packets() {
             link.send(&p, now);

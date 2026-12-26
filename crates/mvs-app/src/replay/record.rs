@@ -23,7 +23,12 @@ pub fn hash(w: &World) -> u32 {
 
 /// What kind of replay a match of `kind` makes, None for one never recorded: the solo modes (an arcade round, a
 /// Waves run, a Gauntlet run), the Lab, a tutorial, a trace's or a replay's playback.
-pub fn kind_of(kind: &MatchKind, spectating: bool) -> Option<ReplayKind> {
+pub fn kind_of(kind: &MatchKind, spectating: bool, modded: bool) -> Option<ReplayKind> {
+    // The enabled gameplay set makes this a modded match even if both players chose beta fighters.
+    // The replay format has no package manifest. Cosmetic changes alone never set this flag.
+    if modded {
+        return None;
+    }
     match kind {
         MatchKind::Default => Some(ReplayKind::Versus),
         MatchKind::Custom { .. } => Some(ReplayKind::Custom),
@@ -36,6 +41,19 @@ pub fn kind_of(kind: &MatchKind, spectating: bool) -> Option<ReplayKind> {
         | MatchKind::Lab { .. }
         | MatchKind::Tutorial
         | MatchKind::Playback { .. } => None,
+    }
+}
+
+#[test]
+fn enabled_gameplay_packages_disable_recording_even_with_beta_picks() {
+    for (kind, spectator, expected) in [
+        (MatchKind::Default, false, ReplayKind::Versus),
+        (MatchKind::LocalPlay, false, ReplayKind::LocalPlay),
+        (MatchKind::Online { net: None }, false, ReplayKind::Online),
+        (MatchKind::Online { net: None }, true, ReplayKind::Watch),
+    ] {
+        assert_eq!(kind_of(&kind, spectator, true), None);
+        assert_eq!(kind_of(&kind, spectator, false), Some(expected));
     }
 }
 

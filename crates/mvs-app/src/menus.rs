@@ -306,9 +306,27 @@ impl ClickVo {
 
 /// A menu view on the shell's UI parts at the window's size, the session handed in.
 pub fn menu_view(shell: &mut Shell) -> Result<MenuView> {
-    let ui = shell.ui.as_ref().ok_or_else(|| Error::Match(NO_UI.into()))?;
+    make_menu_view(
+        shell,
+        #[cfg(feature = "custom-fighters")]
+        None,
+    )
+}
+
+fn make_menu_view(
+    shell: &mut Shell,
+    #[cfg(feature = "custom-fighters")] voices: Option<&mut crate::packages::PreviewVoices>,
+) -> Result<MenuView> {
+    let ui = shell.ui.as_mut().ok_or_else(|| Error::Match(NO_UI.into()))?;
     let mut view = MenuView::new(ui.menu.clone(), ui.text.clone(), shell.swap.size);
     view.session = std::mem::take(&mut shell.session);
+    #[cfg(feature = "custom-fighters")]
+    {
+        let cache = crate::packages::menu_view(&shell.data, false, ui, &mut view);
+        if let Some(voices) = voices {
+            *voices = cache;
+        }
+    }
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     #[allow(clippy::cast_possible_truncation)] // (the clock's low bits)
     view.manager.reseed(nanos as u64);
@@ -565,13 +583,36 @@ impl MenuHost {
     /// The pre-match screen over the PreMatch level, opened by a custom lobby's Start:
     /// the pre-match voice, the preview hooks, the screen).
     pub fn pre_match(shell: &mut Shell, start: PreMatchStart) -> Result<MenuHost> {
-        let view = menu_view(shell)?;
+        #[cfg(feature = "custom-fighters")]
+        let mut voices = crate::packages::PreviewVoices::default();
+        let view = make_menu_view(
+            shell,
+            #[cfg(feature = "custom-fighters")]
+            Some(&mut voices),
+        )?;
+        #[cfg(feature = "custom-fighters")]
+        let start = {
+            let mut start = start;
+            // Only the initial queue picker has QueueSetup. Rematches already have pinned IDs.
+            if start.setup.net.as_ref().is_some_and(|net| net.queue.is_some()) {
+                start.setup.fighters = view
+                    .local_roster()
+                    .iter()
+                    .filter_map(|row| row.fighter.as_ref())
+                    .filter(|key| mvs_data::is_package_key(key))
+                    .cloned()
+                    .collect();
+            }
+            start
+        };
         let Shell { ui, settings, audio, music, window, renderer, .. } = shell;
         let ui = ui.as_mut().ok_or_else(|| Error::Match(NO_UI.into()))?;
         let store = renderer.as_ref().ok_or_else(|| Error::Match("no store is open".into()))?.assets().store();
         let keys: Vec<&str> = start.setup.players.iter().filter_map(|p| p.character.as_deref()).collect();
         let pack = &settings.hydra.announcer_pack.path;
         let voice = PreMatchVoice::new(store, audio, music.tick, &start.setup.level, &keys, pack);
+        #[cfg(feature = "custom-fighters")]
+        let voice = voice.with_packages(voices);
         let mut sink =
             MenuAudio { audio, tick: music.tick, window: Some(crate::apply::window_info(window)), equip: None };
         let mut run = menu_run(ui, settings, &mut sink);
@@ -1375,7 +1416,8 @@ fn run_do(
             cx.visit::<mvs_ui::menu::widgets::custom_game::CustomGame, _>(m, |g, _| g.script_spectators(&names));
         }),
         "spectatePreMatch" => screen.with_cx(run, |cx| script_spectate_pre_match(cx, frame)),
-        // `lobbyOption` (args [key, value]: "teams" with a count, "rotation", "koZoom" or "friendlyFire" (bool), "duration"
+        // `lobbyOption` (args [key, value]: "teams" with a count, "rotation", "koZoom" or "friendlyFire"
+        // with a boolean, "duration"
         // with the match's seconds) is the port's own: a test run's change of a lobby option, online ones included
         "lobbyOption" => screen.with_cx(run, |cx| {
             use mvs_protocol::lobby_rules::{OptionKey, OptionValue};

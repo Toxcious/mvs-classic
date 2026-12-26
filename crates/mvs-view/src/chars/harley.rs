@@ -687,8 +687,6 @@ fn bomb_view(host: &mut ActorHost<'_>, w: &World, a: ActorRef, cs: &ActorCompone
     set_scalar(&mut m, "Team", host.colour(w, x.owner).team);
     let mut view = SkinnedActor::new(info, &[]);
     view.mats = vec![Some(m)];
-    // (drawn between the sim's ticks; on the carrier's leg, between the leg's two tick places)
-    view.blend_ticks();
     let clips = host.clips_of(w, from)?;
     let tumble_name = anim.as_deref().unwrap_or("None");
     let (tumble, attach) = (clips.get(tumble_name), clips.get("BatBomb_Item_Attach"));
@@ -698,19 +696,33 @@ fn bomb_view(host: &mut ActorHost<'_>, w: &World, a: ActorRef, cs: &ActorCompone
     if attach.is_none() {
         eprintln!("warning: Harley: clip missing: BatBomb_Item_Attach");
     }
-    Some(Box::new(BombView {
+    Some(bomb_model(id, from, view, [tumble, attach], c.loc, c.scale))
+}
+
+/// The shared satchel motion and leg attachment, with its creator's model and clips.
+pub(crate) fn bomb_model(
+    id: mvs_sim::actors::ActorId,
+    from: FighterId,
+    mut view: SkinnedActor,
+    [tumble, attach]: [Option<usize>; 2],
+    rel: V3,
+    scale: V3,
+) -> Box<dyn ActorMesh> {
+    // Draw between ticks, including both places on the carrier's leg.
+    view.blend_ticks();
+    Box::new(BombView {
         id,
         view,
         from,
         tumble,
         attach,
-        rel: c.loc,
-        scale: c.scale,
-        at: Xform { loc: [0.0; 3], rot: mesh_yaw(), scale: c.scale },
+        rel,
+        scale,
+        at: Xform { loc: [0.0; 3], rot: mesh_yaw(), scale },
         attached_at: None,
         age: None,
         shown: true,
-    }))
+    })
 }
 
 /// K2_SetWorldRotation(yaw -180) @2528.

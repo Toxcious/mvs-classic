@@ -1,0 +1,11 @@
+format = 2
+id = "mod.example.spark"
+name = "Spark"
+version = 1
+
+[script]
+abi = 1
+words = ["gain0", "gain1", "gain2", "gain3", "gain4", "gain5", "gain6", "gain7", "gain8", "gain9", "gain10", "gain11", "gain12", "gain13", "gain14", "gain15", "head", "meter"]
+reset = "stock"
+meter = { word = "meter", max = 10000 }
+moves = ["Tap", "Burst"]

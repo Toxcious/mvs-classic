@@ -671,12 +671,18 @@ pub enum Event {
         override_vfx: Option<Name>,
         force_small: bool,
     },
+    AuthoredEnd {
+        fighter: Fid,
+        cls: Name,
+        hit: bool,
+    },
 }
 
 impl Event {
     /// The event's `type` tag.
     pub fn type_name(&self) -> &'static str {
         match self {
+            Event::AuthoredEnd { .. } => "authoredEnd",
             Event::ComboCounts { .. } => "comboCounts",
             Event::Sound { .. } => "sound",
             Event::SpawnedSound { .. } => "spawnedSound",

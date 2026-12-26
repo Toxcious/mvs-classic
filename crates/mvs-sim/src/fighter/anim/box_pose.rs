@@ -34,7 +34,12 @@ fn stride(w: &World, f: FighterId) -> usize {
 /// without the sequence.
 fn sample(w: &World, f: FighterId, anim: Name, time: Real, out: &mut Vec<f32>) -> bool {
     out.resize(stride(w, f), 0.0);
-    sample_of(w, w.fighter(f).ch, w.names.str(anim), time, out)
+    let sampled = sample_of(w, w.fighter(f).ch, w.names.str(anim), time, out);
+    #[cfg(feature = "custom-fighters")]
+    if sampled {
+        crate::package::moves::form_hurt(w, f, w.names.str(anim), out);
+    }
+    sampled
 }
 
 /// `poseBoxes`: a pose of the box tracks at the actor's scale, its shapes on the root capsule placed at the capsule

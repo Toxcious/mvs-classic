@@ -84,7 +84,7 @@ pub const HOVER_LIGHT: HoverLight =
     HoverLight { name: "MM_PointLightHover", parent: [0.0, 197.0, 0.0], loc: [140.0, -90.0, 320.0], radius: 350.0 };
 
 /// The largest rig's lights (BP_CharLights_WonderWoman's 7): a rig with more is a data error.
-const RIG_SPOTS: usize = 7;
+pub(super) const RIG_SPOTS: usize = 7;
 
 /// AnimNotify classes of the previews' PreviewIdle montages that draw nothing here: AnimNotify_C017_SetHurtBox (a
 /// fighter's hurt box; nothing on a preview).
@@ -150,6 +150,8 @@ struct Rig {
 
 #[derive(Debug)]
 struct Slot {
+    #[cfg(feature = "custom-fighters")]
+    package: Option<(super::package::Preview, f64)>,
     tag: String,
     anchor: [f64; 3],
     rel: [f64; 3],
@@ -518,6 +520,15 @@ impl PreviewSet {
         self.remove_fighter(slot);
         // (a roster entry with no fighter: its effect plays, nothing is shown)
         let Some(key) = self.slots[slot].key.clone() else { return Ok(()) };
+        #[cfg(feature = "custom-fighters")]
+        if mvs_data::is_package_key(&key) {
+            let s = &mut self.slots[slot];
+            s.rel = [0.; 3];
+            s.scale = [1.; 3];
+            s.rig = None;
+            s.package = Some((super::package::Preview::load(store, &key, &spec.skin), 0.));
+            return Ok(());
+        }
         let asset = match preview_asset(store, &key, &spec.skin) {
             Ok(a) => a,
             Err(e) => {
@@ -577,6 +588,10 @@ impl PreviewSet {
         s.skin = None;
         s.loading = None;
         s.ready = None;
+        #[cfg(feature = "custom-fighters")]
+        {
+            s.package = None;
+        }
         if s.fighter.is_some() {
             s.clearing = true;
             let started = match (s.fighter.as_mut().and_then(|f| f.shell.as_mut()), &self.glow) {
@@ -664,6 +679,15 @@ impl PreviewSet {
             None => self.kills.clear(),
         }
         for i in 0..self.slots.len() {
+            #[cfg(feature = "custom-fighters")]
+            if let Some((preview, t)) = &mut self.slots[i].package {
+                *t += dt;
+                if let Some(model) = preview.model(self.wait_loads) {
+                    self.slots[i].package = None;
+                    self.assets[i] = Some(model.entry);
+                    self.loaded(i, model.view.key.clone(), Ok((model.view, None)), Some(events));
+                }
+            }
             self.tick_slot(i, assets.store(), vfx.as_deref_mut(), events, dt);
         }
         // (the views make their buffers at the draw; their warm-ups' commands go before it)
@@ -697,6 +721,12 @@ impl PreviewSet {
                 if let (Some(sh), Some(g)) = (&f.shell, &self.glow) {
                     sh.meshes(g, &pose.meshes, &mut out.meshes);
                 }
+                out.fighters.push((pose, channel));
+            }
+            #[cfg(feature = "custom-fighters")]
+            if let Some((view, t)) = &mut s.package
+                && let Some(pose) = view.pose("idle", *t, &world, i as u32)
+            {
                 out.fighters.push((pose, channel));
             }
             let w = add(s.anchor, s.rel);
@@ -751,6 +781,10 @@ impl PreviewSet {
     fn placement(&self, slot: usize, state: PreviewState) -> Option<Placement> {
         let key = format!("{}{}", state.placement_name(), self.suffix(slot));
         let p = self.assets[slot].as_ref().and_then(|a| a.placements.get(&key)).cloned();
+        #[cfg(feature = "custom-fighters")]
+        if p.is_none() && self.slots[slot].key.as_deref().is_some_and(mvs_data::is_package_key) {
+            return Some(Placement { loc: [0.; 3], scale: [1.; 3] });
+        }
         if p.is_none() {
             warn_once(format!(
                 "pre-match preview: no ScaleOverrides {key} for {}",
@@ -808,8 +842,7 @@ impl PreviewSet {
                 let from = m.sections.last().map_or(0.0, |l| l.start);
                 for k in 0..FIT_SAMPLES {
                     let pos = from + (m.length - from) * k as f64 / FIT_SAMPLES as f64;
-                    let Some(seg) = segment_at(m, pos) else { continue };
-                    let time = (seg.from + (pos - seg.start) * seg.rate).min(seg.to);
+                    let Some((seg, time)) = sample(&f.view, m, pos) else { continue };
                     let at = PreviewAt { clip: &seg.clip, time, facing_left, montage: &m.name, blend_in: 0.0 };
                     f.view.step(&at, 0.0);
                     poses.push(f.view.pose(&world));
@@ -982,6 +1015,10 @@ impl PreviewSet {
     // to go with it; the ubergraph destroys VFXInstances only at a notify's end and in DestroyVFX (BlockSpawnEffect).
     fn remove_fighter(&mut self, slot: usize) {
         let s = &mut self.slots[slot];
+        #[cfg(feature = "custom-fighters")]
+        {
+            s.package = None;
+        }
         if let Some(mut f) = s.fighter.take() {
             self.kills.extend(f.fx.drain());
         }
@@ -1079,7 +1116,7 @@ impl PreviewSet {
         let world = self.mesh_world(slot);
         let s = &mut self.slots[slot];
         let (Some(m), Some(f)) = (&s.montage, &mut s.fighter) else { return };
-        let (pos, section, steps) = advance(m, s.pos, s.section, dt);
+        let (pos, section, steps) = advance(m, s.pos, s.section, montage_step(&f.view, m, dt));
         s.pos = pos;
         s.section = section;
         f.meshes.advance(dt);
@@ -1098,8 +1135,7 @@ impl PreviewSet {
                 }
             }
         }
-        let Some(seg) = segment_at(m, pos) else { return };
-        let t = (seg.from + (pos - seg.start) * seg.rate).min(seg.to);
+        let Some((seg, t)) = sample(&f.view, m, pos) else { return };
         // (the montage's BlendIn, as the montage players pass it: CreateProxyObjectForPlayMontage PRE@6237 plays it
         // with its own blend)
         // Deviation: a fresh view has no pose to blend from, so it shows the montage's at once.
@@ -1121,6 +1157,8 @@ impl PreviewSet {
 impl Slot {
     fn new(tag: &str, anchor: [f64; 3], facing_left: bool, shadow_place: ShadowPlace) -> Slot {
         Slot {
+            #[cfg(feature = "custom-fighters")]
+            package: None,
             tag: tag.to_owned(),
             anchor,
             rel: [0.0; 3],
@@ -1276,6 +1314,27 @@ pub(super) fn advance(m: &SceneMontage, mut pos: f64, mut section: usize, dt: f6
     }
     steps.push([from, pos]);
     (pos, section, steps)
+}
+
+/// Only animation time follows a montage's rate. Real-time effects and blend times keep ticking normally.
+pub(super) fn montage_step(_view: &PreviewView, _m: &SceneMontage, dt: f64) -> f64 {
+    #[cfg(feature = "custom-fighters")]
+    if _m.slot.is_some() && mvs_data::is_package_key(&_view.key) {
+        return dt * _view.package_rate(&_m.name);
+    }
+    dt
+}
+
+pub(super) fn sample<'a>(_view: &PreviewView, m: &'a SceneMontage, pos: f64) -> Option<(&'a MontageSegment, f64)> {
+    #[cfg(feature = "custom-fighters")]
+    if let Some(slot) = &m.slot
+        && mvs_data::is_package_key(&_view.key)
+        && let Some((i, time)) = _view.package_sample(&m.name, slot, pos)
+    {
+        return Some((m.segments.get(i)?, time));
+    }
+    let seg = segment_at(m, pos)?;
+    Some((seg, (seg.from + (pos - seg.start) * seg.rate).min(seg.to)))
 }
 
 /// The last segment starting at or before `pos` (the first when none does).

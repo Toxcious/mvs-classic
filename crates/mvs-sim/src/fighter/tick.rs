@@ -123,7 +123,7 @@ pub fn begin_frame(w: &mut World, f: FighterId) {
 
 /// The device's input of the step for `f`, a player's or a player-controlled pawn's; `None` for a fighter no device
 /// drives (a bot, a demo controller).
-fn device_input(w: &World, f: FighterId) -> Option<InputState> {
+pub(crate) fn device_input(w: &World, f: FighterId) -> Option<InputState> {
     match w.players.iter().position(|&x| x == f) {
         // (the port's own Chaos Wheel's Body Swap drives a player with its opponent's input)
         Some(i) => {
@@ -543,6 +543,12 @@ pub fn begin_frame_input(w: &mut World, f: FighterId, inp: InputState) {
 
 /// `Fighter.controllerTick`: the input's handling, the PlayerController's tick.
 pub fn controller_tick(w: &mut World, f: FighterId) {
+    #[cfg(feature = "custom-fighters")]
+    if w.fighter(f).buffs.grappled && crate::package::script::links::held(w, f) {
+        return;
+    }
+    #[cfg(feature = "custom-fighters")]
+    crate::package::script::before_control(w, f);
     let m = fighter::mode(w, f);
     holds::struggle_input(w, f);
     // InputPreTriggered of the presses the loops below do not reach: ahead of
@@ -1061,18 +1067,26 @@ fn mesh_tick_montages(w: &mut World, f: FighterId, m: FrameMode) {
     }
 }
 
+/// The weight of the ground track in a ground/air slot pair.
+pub(crate) fn ground_weight(weight: Real, grounded: bool, dt: Real, duration: Real) -> Real {
+    let step = if grounded { 1.0 } else { -1.0 };
+    math::min(math::max(weight + step * (dt / duration), 0.0), 1.0)
+}
+
 /// `animWeightsTick`: the AnimBPs' blend weights that the montage layers read, stepped with the anim update (on the
 /// dilated delta under a hit pause).
 fn anim_weights_tick(w: &mut World, f: FighterId, dilation: Real) {
     let dt = C::DT * dilation;
     let facing = fighter::facing(w, f);
+    #[cfg(feature = "custom-fighters")]
+    if matches!(w.fighter(f).cs, CharState::Package(_)) {
+        crate::package::full::layers::step_weight(w, f, dt);
+    }
     let fm = w.fighter_mut(f);
     let grounded = fm.body.on_floor;
     // Shaggy_AnimBP's KickGround / KickAir blend.
     if let CharState::Shaggy(sh) = &mut fm.cs {
-        let step = if grounded { 1.0 } else { -1.0 };
-        let dt = C::DT * dilation;
-        sh.kick_w = math::min(math::max(sh.kick_w + step * (dt / 0.05), 0.0), 1.0);
+        sh.kick_w = ground_weight(sh.kick_w, grounded, dt, 0.05);
     }
     // C019_AnimBP's IsMoving / IsMovingBackwards blend lists.
     let (vx, vy) = (fm.body.vx, fm.body.vy);

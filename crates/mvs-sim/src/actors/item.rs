@@ -222,6 +222,18 @@ pub struct ItemContact {
     pub solid: Option<i32>,
 }
 
+/// The class of the projectile that left a shared item. Unlike the item's
+/// spawner, it still identifies the original package after a reflection.
+#[cfg(feature = "custom-fighters")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DropSource(pub Name);
+
+// Copy it on rewind, but never let a presentation choice change a gameplay hash.
+#[cfg(feature = "custom-fighters")]
+impl crate::state::StateHash for DropSource {
+    fn hash_state(&self, _: &mut crate::state::StateHasher) {}
+}
+
 /// A spawned item. Its data (`p`, the actor CDO) is the class's.
 #[derive(State, Debug)]
 pub struct Item {
@@ -229,6 +241,8 @@ pub struct Item {
     pub class: ItemClass,
     /// The class data it was made with (`p` and the constructor's `actor`).
     pub src: DefSrc,
+    #[cfg(feature = "custom-fighters")]
+    pub drop_source: DropSource,
     /// `id`: the world's item count at the spawn (`World.itemSeq`).
     pub seq: i32,
     pub x: Real,
@@ -382,6 +396,8 @@ impl Item {
             cls,
             class,
             src: DefSrc::None,
+            #[cfg(feature = "custom-fighters")]
+            drop_source: DropSource::default(),
             seq: -1,
             x: 0.0,
             y: 0.0,

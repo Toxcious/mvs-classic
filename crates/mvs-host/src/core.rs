@@ -5,6 +5,7 @@
 
 use indexmap::{IndexMap, IndexSet};
 use mvs_protocol::chat::ChatGate;
+use mvs_protocol::fighters::{FIGHTERS_BYTES, FighterRow};
 use mvs_protocol::loadout::NetLoadout;
 use mvs_protocol::lobby_listing::{LISTING_V, ListingState, LobbyListing, listing_text};
 use mvs_protocol::lobby_rules::LobbyRules;
@@ -33,7 +34,7 @@ const TEXT_PER_SEC: f64 = 20.0;
 const TEXT_BURST: f64 = 40.0;
 // The queue: a link's queue.join has a budget of its own (a game sends one per search; a burst of 4, then one every
 // 2 s; past it the join is answered queue.state off, 'error'). The waiting groups are looked at for their bot fill
-// every QUEUE_BEAT_MS.
+// every QUEUE_BEAT_MS. In a custom session the same budget bounds fighter lists sent on rejected joins.
 const JOIN_PER_SEC: f64 = 0.5;
 const JOIN_BURST: f64 = 4.0;
 pub(crate) const QUEUE_BEAT_MS: f64 = 250.0;
@@ -63,6 +64,14 @@ pub(crate) const PROFILE_ANSWER_MS: f64 = 5000.0;
 /// longer than MAX_MESSAGE; the profile message the asker gets stays under a P2P message's MAX_JOINED.
 pub(crate) const PROFILE_MAX: usize = 32768;
 const TELL_MAX: usize = PROFILE_MAX + 1024;
+/// The most bytes of a message, by its type: what a long one's text begins with (a game's message names its type
+/// first) and its own cap; None: MAX_MESSAGE.
+const LONG: [(&str, &str, usize); 4] = [
+    ("profile.tell", r#"{"t":"profile.tell""#, TELL_MAX),
+    ("lobby.enter", r#"{"t":"lobby.enter""#, FIGHTERS_BYTES),
+    ("lobby.join", r#"{"t":"lobby.join""#, FIGHTERS_BYTES),
+    ("queue.join", r#"{"t":"queue.join""#, FIGHTERS_BYTES),
+];
 /// (the port's own) the most ids a lobby keeps as invited (lobby.invite): past it the oldest invite goes.
 pub(crate) const INVITED_MAX: usize = 256;
 
@@ -229,6 +238,8 @@ pub(crate) struct Match {
 /// whose result may still come and those that left before theirs, the results read.
 pub(crate) struct Played {
     pub facts: RecordFacts,
+    /// Suppress rewards and trackers for the entire modded set, even on beta picks.
+    pub modded: bool,
     /// the game of its queue set (a lobby's match: 1)
     pub game: u32,
     pub rules: ReportRules,
@@ -257,8 +268,9 @@ pub(crate) struct Queued {
 /// in (complete), else it is out PARTY_WAIT_MS after that first join. Until it is complete it is in no group and no
 /// bot fill, so a ticket whose members never come holds nobody up.
 pub(crate) struct Ticket {
-    /// its members' ids, in the list's order, joined by spaces
-    pub key: String,
+    /// Gameplay roster of the first join. Every other member must match it.
+    pub fighters: Vec<FighterRow>,
+    /// its members' ids, in the list's order
     pub members: Vec<String>,
     /// the members whose join is in, in the order they joined
     pub joined: Vec<ConnKey>,
@@ -362,6 +374,8 @@ pub(crate) struct PreMatch {
     pub quit: IndexSet<i32>,
     /// (the port's own) a desync was reported in its match: no agreed result, a rotation keeps both seats
     pub desync: bool,
+    /// The admitted gameplay roster for this set, including rematches.
+    pub fighters: Vec<FighterRow>,
 }
 
 /// The custom game lobby: the rules' state and its human members by id.
@@ -384,6 +398,8 @@ pub(crate) struct Lobby {
     /// (the port's own) Winner Stays On's stop: its timer (the lobby's `rules.stop` while it runs) and when it ends
     pub stop_timer: Option<TimerId>,
     pub stop_at: f64,
+    /// Frozen at creation, including for spectators and members joining a running match.
+    pub fighters: Vec<FighterRow>,
 }
 
 /// One session's rules.
@@ -411,7 +427,7 @@ pub struct Core {
     /// each queue's tickets in the order they joined (by QUEUE_MODES' order)
     pub(crate) waiting: [Vec<TicketId>; 4],
     /// every waiting ticket by its key
-    pub(crate) tickets: IndexMap<String, TicketId>,
+    pub(crate) tickets: IndexMap<Vec<String>, TicketId>,
     pub(crate) ticket_list: IndexMap<TicketId, Ticket>,
     pub(crate) ticket_ids: TicketId,
     pub(crate) timers: Timers<Due>,
@@ -526,6 +542,13 @@ pub(crate) fn asset_name(v: Option<&Value>) -> Option<String> {
     ok.then(|| s.to_string())
 }
 const ASSET_NAME_MAX: usize = 96;
+
+/// A package costume is a local identifier, never a property looked up on a
+/// JavaScript object. The empty string selects the default costume.
+pub(crate) fn package_skin(v: Option<&Value>) -> Option<String> {
+    let s = v.map_or(Some(""), Value::as_str)?;
+    (s.len() <= 80 && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))).then(|| s.to_owned())
+}
 
 /// A MapData name as a member sends it (mapName): never a level name of the game's own (net, TrainingContainer).
 pub(crate) fn map_name(v: &Value) -> Option<String> {
@@ -664,8 +687,9 @@ impl Core {
         if !c.listed || !c.open {
             return;
         }
-        // (a profile.tell may be longer, to TELL_MAX: a game's message names its type first)
-        if too_big(data, MAX_MESSAGE) && (!data.starts_with(r#"{"t":"profile.tell""#) || too_big(data, TELL_MAX)) {
+        // Profile reports and joins with a fighter list have their own caps.
+        let cap = LONG.iter().find(|(_, start, _)| data.starts_with(start)).map_or(MAX_MESSAGE, |x| x.2);
+        if too_big(data, cap) {
             return self.drop_link(key, HostWhy::MessageTooBig);
         }
         if !c.text.take(1.0, self.now) {
@@ -677,7 +701,7 @@ impl Core {
             return;
         }
         // (the text's start is not its type: JSON keeps the last of two keys of one name)
-        if t != "profile.tell" && too_big(data, MAX_MESSAGE) {
+        if too_big(data, LONG.iter().find(|x| x.0 == t).map_or(MAX_MESSAGE, |x| x.2)) {
             return self.drop_link(key, HostWhy::MessageTooBig);
         }
         let t = t.to_string();
@@ -818,7 +842,7 @@ impl Core {
             .retain(|_, m| !m.peers.is_empty() || m.played.is_some_and(|p| played.get(&p).is_some_and(|p| !p.done)));
         self.played.retain(|_, p| !p.done);
         let tickets = &self.tickets;
-        self.ticket_list.retain(|id, t| tickets.get(&t.key) == Some(id));
+        self.ticket_list.retain(|id, t| tickets.get(&t.members) == Some(id));
         if !self.ended {
             let t = self.listing();
             if t != self.listed {

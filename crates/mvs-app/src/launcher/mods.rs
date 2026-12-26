@@ -1,5 +1,5 @@
-//! (the port's own) The launcher's mods: the mods folder (`<data>/mods`) and its list (`<data>/mods.json`), kept in
-//! line with the folder by a look each second, the switches and the order the Mods page changes, and the files a
+//! (the port's own) The launcher's mods: the mods folder (`<data>/mods/cosmetics`) and its list (`<data>/mods.json`), kept in
+//! line with the folder by a periodic check, the switches and the order the Mods page changes, and the files a
 //! player adds (a `.pak`, or a `.zip` whose `.pak` and `.sig` files are taken out), copied on a thread of their own.
 //! The layer itself is the mod import's (`mvs_import::mods`, run by the worker's `mods` op): this module says which
 //! paks it gets.
@@ -16,7 +16,7 @@ use mvs_ui::launcher::mods::{Applied, ModFile, ModsView, on_count, rows};
 use mvs_ui::launcher::{Note, Tone, words as w};
 
 /// The folder is looked at this often, s.
-const SCAN_EVERY: f64 = 1.0;
+const SCAN_EVERY: f64 = 0.5;
 /// A `.pak` added (copied, or taken out of a zip) is at most this large, and a zip's mod files together at most
 /// `ZIP_MOST`. The bounds are this port's choice: the largest of the user's test mods is 6.4 MB, and a fighter's
 /// whole look with its sounds stays well under 1 GB.
@@ -66,6 +66,7 @@ pub struct Mods {
     answered: u64,
     /// The last apply failed: why.
     pub failed: Option<String>,
+    migration: Vec<Note>,
     last_scan: Option<Instant>,
     /// The add going on: its files' notes when it is done.
     adding: Option<Receiver<Vec<Note>>>,
@@ -112,13 +113,171 @@ fn file_name(p: &Path) -> String {
     p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
+/// Classify drops independently of the visible tab. Wait for the previous install or
+/// replacement prompt so a second archive cannot bypass the fighter checker.
+#[cfg(feature = "custom-fighters")]
+#[derive(Default)]
+pub(super) struct Drops {
+    queue: std::collections::VecDeque<PathBuf>,
+    worker: Option<Receiver<Picked>>,
+}
+
+#[cfg(feature = "custom-fighters")]
+impl Drops {
+    pub fn queue(&mut self, files: Vec<PathBuf>) {
+        self.queue.extend(files);
+    }
+
+    pub fn busy(&self) -> bool {
+        self.worker.is_some() || !self.queue.is_empty()
+    }
+
+    pub fn poll(
+        &mut self,
+        data: &Path,
+        ui: &mut mvs_ui::launcher::LauncherUi,
+        fighters: &mut crate::packages::install::Library,
+        mods: &mut Mods,
+    ) {
+        if mods.adding() || fighters.view.checking || fighters.view.replace.is_some() {
+            return;
+        }
+        if let Some(rx) = &self.worker {
+            let item = match rx.try_recv() {
+                Ok(item) => item,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    self.worker = None;
+                    return;
+                }
+            };
+            self.worker = None;
+            ui.set_cosmetic_tab(matches!(item, Picked::Cosmetic(_)));
+            if ui.mods_open() {
+                ui.open_mods(true);
+            }
+            match item {
+                Picked::Fighter(path) => fighters.add(data, path),
+                Picked::Cosmetic(file) => mods.add(&[file]),
+            }
+        } else if let Some(file) = self.queue.pop_front() {
+            let (tx, rx) = channel();
+            self.worker = Some(rx);
+            std::thread::spawn(move || {
+                let _ = tx.send(classify(file));
+            });
+        }
+    }
+}
+
+#[cfg(feature = "custom-fighters")]
+#[derive(Debug, PartialEq, Eq)]
+enum Picked {
+    Fighter(PathBuf),
+    Cosmetic(PathBuf),
+}
+
+/// Read only the ZIP directory on a worker. Installation still goes through the full package checks.
+#[cfg(feature = "custom-fighters")]
+fn classify(path: PathBuf) -> Picked {
+    if path.is_dir() && path.join("fighter.toml").is_file() {
+        return Picked::Fighter(path);
+    }
+    if path.file_name().is_some_and(|f| f == "fighter.toml")
+        && let Some(parent) = path.parent().filter(|p| p.file_name().is_some())
+    {
+        return Picked::Fighter(parent.to_owned());
+    }
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+        && zip::entries(&path)
+            .is_ok_and(|entries| entries.iter().any(|e| e.name.rsplit(['/', '\\']).next() == Some("fighter.toml")))
+    {
+        return Picked::Fighter(path);
+    }
+    Picked::Cosmetic(path)
+}
+
+/// Keep removed files outside the scanned folder. A fresh directory avoids replacing an earlier backup.
+fn retire(dir: &Path, file: &str) -> std::io::Result<()> {
+    use std::{fs, io};
+    let src = dir.join(file);
+    let data = dir.parent().and_then(Path::parent).ok_or(io::ErrorKind::InvalidInput)?.canonicalize()?;
+    let root = dir.canonicalize()?;
+    let mods = data.join("mods").canonicalize()?;
+    let name = src.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    if root.parent() != Some(&mods)
+        || !root.file_name().is_some_and(|n| n.eq_ignore_ascii_case("cosmetics"))
+        || !src.canonicalize()?.starts_with(&root)
+        || !src.symlink_metadata()?.is_file()
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let backup = data.join("removed-mods");
+    fs::create_dir_all(&backup)?;
+    if backup.canonicalize()? != backup {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    for i in 1..=10000 {
+        let dest = backup.join(i.to_string());
+        match fs::create_dir(&dest) {
+            Ok(()) => {
+                let to = dest.join(name);
+                return match fs::rename(&src, &to) {
+                    // (the mods folder may be a link to another drive)
+                    Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+                        fs::copy(&src, &to).and_then(|_| fs::remove_file(&src))
+                    }
+                    moved => moved,
+                };
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
 impl Mods {
+    pub fn adding(&self) -> bool {
+        self.adding.is_some()
+    }
+
+    pub fn remove(&mut self, file: &str) {
+        if self.adding() || !self.seen.iter().any(|e| e.file == file) {
+            return;
+        }
+        self.notes.clear();
+        if retire(&self.dir, file).is_err() {
+            self.notes.push(Note::new(w::REMOVE_FAILED, Tone::Bad));
+        }
+        self.rescan();
+    }
+
     /// The mods of the data folder `data`: its list read (none: every mod on), the folder looked at.
     pub fn new(data: &Path) -> Mods {
+        let migration = super::folders::migrate(data);
         let file = data.join("mods.json");
+        let dir = data.join(super::folders::COSMETICS);
+        let mut list = ModList::load(&file);
+        // A pak previously installed at mods/cosmetics/name.pak stays where it is.
+        // Its old key included the folder. Keep its order and switch on the first scan.
+        let mut renamed = false;
+        for i in 0..list.mods.len() {
+            let Some((folder, name)) = list.mods[i].file.split_once('/') else { continue };
+            if folder.eq_ignore_ascii_case("cosmetics")
+                && !name.contains(['/', '\\'])
+                && mvs_pak::mods::plain_name(name)
+                && dir.join(name).is_file()
+                && !dir.join(&list.mods[i].file).exists()
+                && !list.mods.iter().any(|m| m.file.eq_ignore_ascii_case(name))
+            {
+                list.mods[i].file = name.to_owned();
+                renamed = true;
+            }
+        }
         let mut m = Mods {
-            dir: data.join("mods"),
-            list: ModList::load(&file),
+            dir,
+            list,
             file,
             seen: Vec::new(),
             deep: Vec::new(),
@@ -127,9 +286,13 @@ impl Mods {
             changes: 0,
             answered: 0,
             failed: None,
+            migration,
             last_scan: None,
             adding: None,
         };
+        if renamed {
+            m.save();
+        }
         m.rescan();
         m.answered = m.changes;
         m
@@ -164,7 +327,10 @@ impl Mods {
         self.last_scan = Some(Instant::now());
         let (seen, deep) = look(&self.dir);
         let mut changed = false;
-        if scan(&self.dir, &mut self.list) {
+        // A mod the migration could not move yet keeps its place and switch for the next start.
+        let old = self.dir.parent().map(Path::to_path_buf).unwrap_or_default();
+        let waits = |file: &str| mvs_pak::mods::plain_name(file) && old.join(file).is_file();
+        if scan(&self.dir, &mut self.list, waits) {
             changed = true;
             self.save();
         }
@@ -179,7 +345,7 @@ impl Mods {
         changed
     }
 
-    /// The look of each second, and an add that ended; true when the list or a file changed.
+    /// The periodic check, and an add that ended; true when the list or a file changed.
     pub fn poll(&mut self) -> bool {
         let mut done = false;
         if let Some(rx) = &self.adding {
@@ -250,7 +416,7 @@ impl Mods {
 
     /// The paks the layer is built from now (lowest priority first), and their mods' names.
     pub fn paks(&self) -> (Vec<PathBuf>, Vec<String>) {
-        let paks = mod_paks(&self.dir, &self.list);
+        let paks: Vec<_> = mod_paks(&self.dir, &self.list).into_iter().filter(|p| p.is_file()).collect();
         let names = paks.iter().map(|p| display_name(&file_name(p))).collect();
         (paks, names)
     }
@@ -295,7 +461,8 @@ impl Mods {
         } else {
             Applied::Current
         };
-        let mut notes = self.notes.clone();
+        let mut notes = self.migration.clone();
+        notes.extend(self.notes.iter().cloned());
         for n in &self.deep {
             notes.push(Note::new(w::deep_pak(n), Tone::Warn));
         }
@@ -388,6 +555,11 @@ fn add_zip(dir: &Path, z: &Path) -> Vec<Note> {
         }
     }
     if !take.iter().any(|(_, l, _)| l.to_lowercase().ends_with(".pak")) {
+        // A dropped fighter archive needs an explicit install through the package checker.
+        #[cfg(feature = "custom-fighters")]
+        if left.iter().any(|name| Path::new(name).file_name().is_some_and(|f| f == "fighter.toml")) {
+            return vec![Note::new(w::fighters::WRONG_ZIP, Tone::Warn)];
+        }
         notes.push(Note::new(w::zip_no_pak(&zip_name), Tone::Warn));
         return notes;
     }
@@ -539,6 +711,238 @@ mod tests {
         m.rescan();
         assert_eq!(m.view(false, false).rows.len(), 2);
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn single_drop_routes_both_categories_without_extracting() {
+        let data = temp("pick");
+        let archive = data.join("mod.ZIP");
+        for name in ["fighter.toml", "example/fighter.toml", "example\\fighter.toml"] {
+            std::fs::write(&archive, zip_of(&[(name, b"unvalidated")])).unwrap();
+            assert_eq!(classify(archive.clone()), Picked::Fighter(archive.clone()));
+        }
+        std::fs::write(&archive, zip_of(&[("test.pak", b"cosmetic")])).unwrap();
+        for path in [archive, data.join("test.pak"), data.join("other.toml")] {
+            assert_eq!(classify(path.clone()), Picked::Cosmetic(path));
+        }
+        assert_eq!(classify(data.join("fighter.toml")), Picked::Fighter(data.clone()));
+        assert_eq!(std::fs::read_dir(&data).unwrap().count(), 1);
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn migration_preserves_legacy_subfolders_named_after_the_new_categories() {
+        use std::fs;
+        let data = temp("reserved");
+        for name in ["fighters", "cosmetics"] {
+            let dir = data.join("mods").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(format!("{name}.pak")), b"old").unwrap();
+        }
+        fs::write(
+            data.join("mods.json"),
+            br#"{"mods":[{"file":"cosmetics/cosmetics.pak","on":false},{"file":"fighters/fighters.pak","on":true}]}"#,
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let m = Mods::new(&data);
+            assert_eq!(m.list.mods.len(), 2);
+            assert!(!m.list.mods[0].on);
+            assert_eq!(m.list.mods[0].file, "cosmetics.pak");
+            assert_eq!(m.list.mods[1].file, "fighters/fighters.pak");
+        }
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn migration_preserves_load_order_settings_sidecars_and_conflicts() {
+        use std::fs;
+        let data = temp("migration");
+        let root = data.join("mods");
+        fs::create_dir_all(root.join("Skin")).unwrap();
+        fs::create_dir_all(root.join("cosmetics")).unwrap();
+        fs::write(root.join("Skin/look.pak"), b"skin").unwrap();
+        fs::write(root.join("Skin/readme.txt"), b"info").unwrap();
+        fs::write(root.join("voice.pak"), b"voice").unwrap();
+        fs::write(root.join("voice.sig"), b"sig").unwrap();
+        fs::write(root.join("keep.txt"), b"other").unwrap();
+        fs::write(root.join("same.pak"), b"old").unwrap();
+        fs::write(root.join("cosmetics/same.pak"), b"new").unwrap();
+        fs::write(
+            data.join("mods.json"),
+            br#"{"use_mods":false,"mods":[{"file":"voice.pak","on":false},{"file":"Skin/look.pak","on":true}]}"#,
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let m = Mods::new(&data);
+            assert!(!m.list.use_mods);
+            assert!(!m.list.mods[0].on);
+            assert_eq!(m.list.mods[0].file, "voice.pak");
+            assert_eq!(m.list.mods[1].file, "Skin/look.pak");
+            assert_eq!(m.list.mods.len(), 3);
+            assert!(m.dir().join("Skin/readme.txt").is_file() && m.dir().join("voice.sig").is_file());
+            assert!(root.join("keep.txt").is_file() && !root.join("voice.pak").exists());
+            assert_eq!(fs::read(m.dir().join("same.pak")).unwrap(), b"new");
+            assert_eq!(fs::read(root.join("same.pak")).unwrap(), b"old");
+            assert_eq!(m.migration.len(), 1);
+        }
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn a_mod_that_could_not_move_keeps_its_place_and_switch() {
+        use std::fs;
+        let data = temp("waiting");
+        let root = data.join("mods");
+        fs::create_dir_all(root.join("Skin")).unwrap();
+        fs::create_dir_all(root.join("cosmetics/Skin")).unwrap();
+        fs::write(root.join("Skin/look.pak"), b"skin").unwrap();
+        fs::write(root.join("voice.pak"), b"voice").unwrap();
+        let list = br#"{"mods":[{"file":"Skin/look.pak","on":false},{"file":"voice.pak","on":true}]}"#;
+        fs::write(data.join("mods.json"), list).unwrap();
+        let order = |m: &Mods| m.list.mods.iter().map(|m| (m.file.clone(), m.on)).collect::<Vec<_>>();
+        let want = [("Skin/look.pak".to_owned(), false), ("voice.pak".to_owned(), true)];
+        let mut m = Mods::new(&data);
+        assert_eq!(m.migration.len(), 1);
+        assert_eq!(order(&m), want);
+        // It is not in the folder yet, so turning it on does not name a missing pak.
+        m.toggle("Skin/look.pak");
+        assert_eq!(m.paks().0, [m.dir().join("voice.pak")]);
+        m.toggle("Skin/look.pak");
+        fs::remove_dir(root.join("cosmetics/Skin")).unwrap();
+        let m = Mods::new(&data);
+        assert!(m.migration.is_empty() && m.dir().join("Skin/look.pak").is_file());
+        assert_eq!(order(&m), want);
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_mods_folder_on_another_drive_keeps_its_mods() {
+        use std::fs;
+        let data = temp("junction");
+        let away = temp("junction-away");
+        fs::write(away.join("voice.pak"), b"voice").unwrap();
+        fs::write(data.join("mods.json"), br#"{"mods":[{"file":"voice.pak","on":false}]}"#).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([data.join("mods"), away.clone()])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let mut m = Mods::new(&data);
+        assert!(m.migration.is_empty(), "{:?}", m.migration);
+        assert!(!m.list.mods[0].on && away.join("cosmetics/voice.pak").is_file());
+        m.remove("voice.pak");
+        assert!(m.list.mods.is_empty() && data.join("removed-mods/1/voice.pak").is_file());
+        fs::remove_dir(data.join("mods")).unwrap();
+        fs::remove_dir_all(data).unwrap();
+        fs::remove_dir_all(away).unwrap();
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn both_tabs_install_both_zip_types_and_migrate_the_old_roster() {
+        use crate::packages::install::Library;
+        use mvs_render::gpu::Gpu;
+        use mvs_ui::launcher::LauncherUi;
+        use std::fs;
+        let Ok(gpu) = Gpu::new(None, false) else { return };
+        let mut ui = LauncherUi::new(&gpu).unwrap();
+        for initial in [false, true] {
+            let data = temp(if initial { "drop-cosmetic" } else { "drop-fighter" });
+            let old = data.join("fighters/mod.test.old");
+            fs::create_dir_all(&old).unwrap();
+            fs::write(old.join("fighter.toml"), b"format=2\nid='mod.test.old'\nversion=1\nname='Old'\nspeed=1400\n")
+                .unwrap();
+            fs::write(data.join("fighters.json"), br#"{"on":true,"enabled":["mod.test.old"]}"#).unwrap();
+            let mut mods = Mods::new(&data);
+            assert!(!old.exists() && data.join("mods/fighters/mod.test.old/fighter.toml").is_file());
+            let mut lib = Library::open(&data);
+            lib.refresh(&data);
+            let fighter = data.join("fighter.zip");
+            let cosmetic = data.join("cosmetic.zip");
+            fs::write(
+                &fighter,
+                zip_of(&[("test/fighter.toml", b"format=2\nid='mod.test.drop'\nversion=1\nname='Drop'\nspeed=1400\n")]),
+            )
+            .unwrap();
+            fs::write(&cosmetic, zip_of(&[("folder/skin.pak", b"skin")])).unwrap();
+            let mut drops = Drops::default();
+            for (file, is_cosmetic) in [(fighter, false), (cosmetic, true)] {
+                ui.open_mods(true);
+                ui.set_cosmetic_tab(initial);
+                drops.queue(vec![file]);
+                let start = Instant::now();
+                loop {
+                    drops.poll(&data, &mut ui, &mut lib, &mut mods);
+                    mods.poll();
+                    lib.poll(&data);
+                    if !drops.busy() && !lib.view.checking && !mods.adding() && lib.view.rows.len() == 2 {
+                        break;
+                    }
+                    assert!(start.elapsed().as_secs() < 10, "{}", lib.view.note);
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                assert_eq!(ui.cosmetic_tab(), is_cosmetic);
+                assert!(ui.mods_open());
+            }
+            assert!(lib.view.on && lib.view.rows.iter().all(|r| r.on && r.version == 1));
+            assert!(data.join("mods/fighters/mod.test.drop/fighter.toml").is_file());
+            assert_eq!(fs::read(data.join("mods/cosmetics/skin.pak")).unwrap(), b"skin");
+            drop(lib);
+            fs::remove_dir_all(data).unwrap();
+        }
+    }
+
+    #[test]
+    fn open_library_picks_up_external_paks_without_a_manual_rescan() {
+        let data = temp("watch");
+        let mut mods = Mods::new(&data);
+        std::fs::create_dir_all(mods.dir.join("skin")).unwrap();
+        let file = mods.dir.join("skin/look.pak");
+        std::fs::write(&file, b"test").unwrap();
+        mods.last_scan = None;
+        assert!(mods.poll());
+        assert_eq!(mods.view(false, false).rows[0].file, "skin/look.pak");
+        std::fs::remove_file(file).unwrap();
+        mods.last_scan = None;
+        assert!(mods.poll());
+        assert!(mods.view(false, false).rows.is_empty());
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn removal_only_moves_listed_paks_and_preserves_old_copies() {
+        let data = temp("remove");
+        let mut mods = Mods::new(&data);
+        std::fs::create_dir_all(mods.dir.join("skin")).unwrap();
+        let file = "skin/example.pak";
+        std::fs::write(data.join("outside.pak"), b"keep").unwrap();
+        for i in 1..=2u8 {
+            std::fs::write(mods.dir.join(file), [i]).unwrap();
+            mods.rescan();
+            mods.remove("../outside.pak");
+            mods.remove(file);
+            assert!(mods.view(false, false).rows.is_empty());
+            assert_eq!(std::fs::read(data.join(format!("removed-mods/{i}/example.pak"))).unwrap(), [i]);
+        }
+        assert_eq!(std::fs::read(data.join("removed-mods/1/example.pak")).unwrap(), [1]);
+        assert!(data.join("outside.pak").exists());
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn a_dropped_fighter_zip_points_to_the_checked_install() {
+        let data = temp("fighter");
+        let archive = data.join("fighter.zip");
+        std::fs::write(&archive, zip_of(&[("test/fighter.toml", b"unvalidated")])).unwrap();
+        let notes = add_zip(&data, &archive);
+        assert_eq!(notes[0].text, w::fighters::WRONG_ZIP);
+        assert_eq!(std::fs::read_dir(&data).unwrap().count(), 1);
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     /// A zip's .pak and .sig are taken out by their own names, the rest named as left; a damaged zip and a zip

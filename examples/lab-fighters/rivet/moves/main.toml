@@ -1,0 +1,19 @@
+[[moves]]
+name = "Piston"
+button = "attack"
+direction = "neutral"
+air = false
+slot = "FullBody"
+frames = 24
+windows = { strike = [5, 10] }
+
+[[moves.hits]]
+window = "strike"
+spheres = [[0, 0, 23]]
+# Glove head in forward and up cm, baked independently of the visible rig.
+track = [[41, 6], [36, 6], [27, 5], [25, 5], [51, 7], [96, 11], [123, 13], [126, 14], [118, 13], [105, 12], [91, 10], [77, 9], [65, 8], [55, 7], [47, 7], [43, 6], [41, 6], [41, 6], [41, 6], [41, 6], [41, 6], [41, 6], [41, 6], [41, 6]]
+damage = 7
+base = 280
+scaling = 40
+launch = [2, 1]
+pause = 2

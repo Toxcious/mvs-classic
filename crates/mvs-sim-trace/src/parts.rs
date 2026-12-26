@@ -1079,7 +1079,7 @@ impl Rec<MoveCmdRecord> for MoveCmd {
 
 pub(crate) fn buff_class(cls: &str, l: &mut Lx) -> Option<BuffClass> {
     // A class no module registers is the data's (BuffClass::Data), by its interned name.
-    let c = BuffClass::ALL.iter().copied().find(|c| c.registered_name() == Some(cls));
+    let c = BuffClass::registered(cls);
     Some(c.unwrap_or_else(|| BuffClass::Data(l.name(cls))))
 }
 
@@ -1091,6 +1091,9 @@ pub(crate) fn ext_put(e: &BuffExt, x: &Wx) -> Value {
         }
         // Unverified: the oracle ScoobySnack buff's extension keys; no trace holds one.
         BuffExt::ScoobySnack { by } => obj(vec![("by", by.map_or(Value::Null, |f| f.to_value(x)))]),
+        BuffExt::PackageHitCounter { delay, bound, sender } => {
+            obj(vec![("bound", Value::Bool(*bound)), ("delay", delay.to_value(x)), ("sender", sender.to_value(x))])
+        }
         BuffExt::Perk(p) => perk_put(p, x),
         // Unverified: the extension keys of the buff classes as the oracle's graphs set them; no trace holds one.
         BuffExt::JumpIncrease { life } => obj(vec![("life", life.to_value(x))]),
@@ -1339,6 +1342,12 @@ fn ext_load(e: &mut BuffExt, v: &Value, l: &mut Lx) {
             Some(v) => l.at("by", |l| by.load_value(v, l)),
             None => l.miss("key by absent"),
         },
+        (BuffExt::PackageHitCounter { delay, bound, sender }, Value::Obj(o)) => {
+            ext_key(o, "bound", bound, l);
+            ext_key(o, "delay", delay, l);
+            ext_key(o, "sender", sender, l);
+            check_keys(o, &["bound", "delay", "sender"], l);
+        }
         (BuffExt::Perk(p), Value::Obj(o)) => perk_load(p, o, l),
         (BuffExt::JumpIncrease { life }, Value::Obj(o)) => ext_key(o, "life", life, l),
         (BuffExt::MoveCompTo { mv }, Value::Obj(o)) => ext_key(o, "move", mv, l),
@@ -1549,8 +1558,9 @@ fn ext_for(class: BuffClass) -> BuffExt {
         return BuffExt::Perk(p);
     }
     match class.registered_name().unwrap_or_default() {
-        "Buff_Shaggy_DyingRage_C" => BuffExt::DyingRage { bound: false, activated: false },
-        "Buff_ScoobySnack_C" => BuffExt::ScoobySnack { by: None },
+        "Buff_Shaggy_DyingRage_C" | "@threshold" => BuffExt::DyingRage { bound: false, activated: false },
+        "Buff_ScoobySnack_C" | "@on_hit" => BuffExt::ScoobySnack { by: None },
+        "@follow_hit" => BuffExt::PackageHitCounter { delay: 0, bound: false, sender: None },
         "Buff_JumpIncrease_C" => BuffExt::JumpIncrease { life: 0.0 },
         "Buff_MoveCompTo_C" | "Buff_MoveCompTo_WithStun_C" => BuffExt::MoveCompTo { mv: None },
         "Buff_Thorns_C" => BuffExt::Thorns { per: 0.0 },

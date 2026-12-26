@@ -1103,7 +1103,7 @@ fn flood_on(w: &mut World, fs: &[FighterId]) {
         let fr = w.fighter(f);
         let kb = fr.hit.kb_mode;
         let dive = fr.controls.inp.y < WATER_DIVE;
-        let g = crate::consts::GRAVITY_Z * fr.moves.gravity_scale;
+        let g = crate::consts::GRAVITY_Z * crate::fighter::moves::gravity_scale(w, f);
         let mut vy = if kb { vy } else { vy * (1.0 - min(WATER_DRAG * d * dt, 1.0)) };
         if !dive && g > 0.0 {
             let up = g * WATER_LIFT * immersed(w, f, &wa) * dt;

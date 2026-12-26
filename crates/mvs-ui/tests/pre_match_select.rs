@@ -17,6 +17,9 @@ use mvs_ui::menu::{MenuScreen, MenuView, NoSound};
 use mvs_ui::slate::Vis;
 use mvs_ui::text::{Fonts, GameText};
 
+#[cfg(feature = "custom-fighters")]
+use crate::fighter_grid;
+
 /// The pre-match screen of a 1v1 against a bot (`arcade`: an arcade round's), run for 400 frames: the timer's
 /// visibility and each character tile's level parts' visibilities.
 fn select(arcade: bool) -> Option<(Vis, Vec<Vec<Vis>>)> {
@@ -25,6 +28,10 @@ fn select(arcade: bool) -> Option<(Vis, Vec<Vec<Vis>>)> {
 
 /// `select` after `frames` frames with nothing pressed, and the screen's state then.
 fn select_after(arcade: bool, frames: usize) -> Option<(Vis, Vec<Vec<Vis>>, Option<i32>)> {
+    run_select(arcade, frames, false)
+}
+
+fn run_select(arcade: bool, frames: usize, packages: bool) -> Option<(Vis, Vec<Vec<Vis>>, Option<i32>)> {
     let store = match mvs_store::Store::open(mvs_store::dev_store_dir()) {
         Ok(s) if s.version("font").is_some() && s.version("ui").is_some() => s,
         _ => {
@@ -48,6 +55,12 @@ fn select_after(arcade: bool, frames: usize) -> Option<(Vis, Vec<Vec<Vis>>, Opti
         tutorial: None,
     };
     let mut s = MenuScreen::new(MenuView::new(bundle, text, [1920, 1080]), &mut run);
+    #[cfg(feature = "custom-fighters")]
+    if packages {
+        fighter_grid::packages(&mut s.view);
+    }
+    #[cfg(not(feature = "custom-fighters"))]
+    let _ = packages;
     let player = |id: &str, team: u8, is_bot: bool| PreMatchPlayer {
         account_id: id.into(),
         username: id.into(),
@@ -70,6 +83,10 @@ fn select_after(arcade: bool, frames: usize) -> Option<(Vis, Vec<Vec<Vis>>, Opti
         t += 1.0 / 60.0;
     }
     let state = s.view.controller::<PreMatch>(pm.widget).map(|p| p.state);
+    #[cfg(feature = "custom-fighters")]
+    if packages {
+        fighter_grid::check_focus(&mut s, &mut run, pm.widget, "UI_PM_CharacterInfo_V2_P0", t);
+    }
     let grid = s.view.tree().find_in(pm.widget, "CharacterGrid");
     let items = s.view.controller::<GridItemList>(grid).map(|g| g.items()).expect("the character grid");
     let tree = s.view.tree();
@@ -78,6 +95,12 @@ fn select_after(arcade: bool, frames: usize) -> Option<(Vis, Vec<Vec<Vis>>, Opti
     let tiles =
         items.iter().map(|&w| LEVEL_PARTS.iter().map(|n| tree.widget(tree.find_in(w, n)).vis).collect()).collect();
     Some((timer, tiles, state))
+}
+
+#[cfg(feature = "custom-fighters")]
+#[test]
+fn focusing_custom_fighters_keeps_the_pre_match_grid_still() {
+    run_select(false, 400, true);
 }
 
 /// A player who picks nothing is locked to a fighter when the 45 s run out, and the screen moves on from the

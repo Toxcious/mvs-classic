@@ -11,6 +11,8 @@
 pub(crate) mod auto;
 pub(crate) mod bus;
 mod ko_zoom;
+#[cfg(feature = "custom-fighters")]
+mod lab;
 pub(crate) mod media;
 pub(crate) mod stream;
 pub(crate) mod voice;
@@ -95,6 +97,8 @@ pub struct Dsp {
     /// The port's output volume (linear), after the top buses.
     master: Auto,
     zoom: ko_zoom::Cue,
+    #[cfg(feature = "custom-fighters")]
+    lab: lab::Voices,
     gain: [f32; QUANTUM],
     bus_meters: Vec<(Id, f64)>,
     /// Since the last quantum: voices that ran out (and when), meters' values (game parameter, value, when).
@@ -124,6 +128,8 @@ impl Dsp {
             loose: Block::new(BUS_CHANNELS),
             master: Auto::new(1.0),
             zoom: ko_zoom::Cue::default(),
+            #[cfg(feature = "custom-fighters")]
+            lab: Default::default(),
             gain: [0.0; QUANTUM],
             bus_meters: Vec::with_capacity(256),
             ended: Vec::with_capacity(MAX_ENDED),
@@ -251,6 +257,8 @@ impl Dsp {
                 &mut self.meters,
             );
         }
+        #[cfg(feature = "custom-fighters")]
+        self.lab.mix(now, &mut self.buses, notes);
         self.bus_meters.clear();
         self.buses.run(now, &self.due, &mut self.out, &mut self.bus_meters);
         for &(gp, v) in &self.bus_meters {
@@ -434,6 +442,36 @@ impl Mixer {
     /// Takes a command: the media a scope, the music or a lazy event's post carries are held for the voices before
     /// the interpreter has it; the output volume is the mixer's own.
     fn take(&mut self, cmd: Cmd) {
+        #[cfg(feature = "custom-fighters")]
+        if let Cmd::LabSample(play) = cmd {
+            // A package can be the first user of this bus. Initialize its
+            // ancestor chain and the slider curves before the first sample.
+            let mut out = Out { controls: &mut self.controls, notes: &mut self.notes };
+            self.ctl.buses.touch(play.bus(), self.now, &self.ctl.syncs, &mut out);
+            if play.level.reverb_db.is_some() {
+                for volume in &self.ctl.reverb {
+                    self.ctl.buses.touch(volume.bus, self.now, &self.ctl.syncs, &mut out);
+                }
+            }
+            if let Some(bus) = play.aux() {
+                self.ctl.buses.touch(bus, self.now, &self.ctl.syncs, &mut out);
+                let sends = play.route_send(&self.ctl);
+                self.dsp.lab.start_routed(play, sends, &mut self.notes);
+            } else {
+                self.dsp.lab.start(play, &mut self.notes);
+            }
+            return;
+        } else if let Cmd::StopLabEvent { owner, emitter, event, fade_ms } = cmd {
+            self.dsp.lab.stop_event(owner, emitter, event, fade_ms);
+            return;
+        } else if let Cmd::StopLabSample { owner } = cmd {
+            self.dsp.lab.stop(owner, &mut self.notes);
+            return;
+        } else if let Cmd::StopKey { key, fade, curve } = &cmd {
+            self.dsp.lab.release(*key, *fade, *curve);
+        } else if let Cmd::StopAll { keep, fade } = &cmd {
+            self.dsp.lab.stop_all(*keep, *fade);
+        }
         if let Cmd::PrepareKoZoom(samples) = cmd {
             self.dsp.zoom.samples = samples;
             return;
@@ -610,8 +648,12 @@ impl Mixer {
                 self.take(s.cmd);
             }
             let mut o = Out { controls: &mut self.controls, notes: &mut self.notes };
+            #[cfg(feature = "custom-fighters")]
+            self.ctl.buses.package_peak(self.dsp.lab.peak(&self.ctl));
             self.ctl.quantum(self.now, &mut o);
             self.flush();
+            #[cfg(feature = "custom-fighters")]
+            self.dsp.lab.place(&self.ctl);
             self.dsp.render(q, ch, &mut self.notes);
             for k in 0..self.dsp.ended.len() {
                 let (v, at) = self.dsp.ended[k];

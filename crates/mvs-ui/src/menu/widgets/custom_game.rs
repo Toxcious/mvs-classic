@@ -36,6 +36,7 @@ use super::custom_settings::{CustomGameSettings, LobbyView, SettingsPage, experi
 use super::dialogs::SetUsername;
 use super::home::Homescreen;
 use super::lobby_chat::{self, ChatAction, LobbyChat};
+use super::lobby_fighters::{self, FightersView, LobbyFighters};
 use super::lobby_spectator::{LobbySpectator, MIN_SLOTS, SLOT_PADDING};
 use super::nav::{GlobalNav, live};
 use super::social::{SocialInviteModal, SocialPanel};
@@ -250,6 +251,8 @@ const G_GAME_NAME: u32 = 25;
 const G_NAME_ENTERED: u32 = 26;
 /// (the port's own) Winner Stays On's SIT OUT / JOIN THE LINE button.
 const G_SIT_OUT: u32 = 27;
+/// (the port's own) The FIGHTERS button.
+const G_FIGHTERS: u32 = 28;
 /// The Game target's keys of the two switch buttons' labels (spec 55 section 5).
 const KEY_JOIN_SPECTATORS: &str = "84F484F74EE15D116732858CAC064148";
 const KEY_JOIN_PLAYERS: &str = "1EA53EC9462B23A7BF042AAFCEA8B711";
@@ -366,6 +369,11 @@ pub struct CustomGame {
     /// (the port's own) Winner Stays On's SIT OUT button, and the menu time its stop ends (the lobby's `stop` as
     /// it came, None: no stop) with the stop's words last shown.
     sit_button: Option<WidgetId>,
+    /// (the port's own) The FIGHTERS button, and the custom fighters it shows (None: hidden, the lobby uses no custom fighters).
+    fighters_button: Option<WidgetId>,
+    fighters_shown: Option<FightersView>,
+    /// Show the mismatch after the unsuccessful lobby has closed and returned focus to the home screen.
+    rejected_fighters: Option<FightersView>,
     stop_ends: Option<f64>,
     stop_shown: Option<(String, String)>,
     /// (the port's own) ErrorInfoText's own style, kept while the stop's next pair takes the invites line's.
@@ -419,6 +427,9 @@ impl CustomGame {
             more_row: None,
             more_rest: None,
             sit_button: None,
+            fighters_button: None,
+            fighters_shown: None,
+            rejected_fighters: None,
             stop_ends: None,
             stop_shown: None,
             error_style: None,
@@ -1020,6 +1031,7 @@ impl CustomGame {
             return false;
         }
         Self::leave_full_party(cx);
+        self.loaded = false;
         self.toggle_loading(cx, true, true);
         Self::set_start_interactable(cx, false);
         if let Some(n) = self.lobby_mut().net_mut() {
@@ -1240,6 +1252,50 @@ impl CustomGame {
         self.sit_button = Some(b);
     }
 
+    fn add_fighters_button(&mut self, cx: &mut Cx<'_>) {
+        let label = custom_text::fighters_button(0);
+        let b = self.top_button(cx, "LobbyFightersButton", &label, SETTINGS_ICON, 4, TOP_GAP, G_FIGHTERS);
+        cx.visit::<ButtonSecondary, _>(b, |b, cx| b.set_icon(cx, None));
+        wd(cx, b).vis = Vis::Collapsed;
+        self.fighters_button = Some(b);
+    }
+
+    /// The list was fixed at admission. Hide the button in vanilla and offline games.
+    fn show_fighters(&mut self, cx: &mut Cx<'_>) {
+        let Some(b) = self.fighters_button else { return };
+        let list = cx.view.session.online.session.as_ref().map_or(&[][..], |s| &s.fighters);
+        if !self.loaded || !self.lobby().online() || self.local() || list.is_empty() {
+            if self.fighters_shown.take().is_some() {
+                wd(cx, b).vis = Vis::Collapsed;
+                Manager::dismiss_modal(cx, lobby_fighters::MODAL);
+            }
+            return;
+        }
+        if self.fighters_shown.as_ref().is_some_and(|view| view.matches(list)) {
+            return;
+        }
+        let view = FightersView::ready(list);
+        let label = custom_text::fighters_button(list.len());
+        wd(cx, b).vis = Vis::Visible;
+        cx.visit::<ButtonSecondary, _>(b, |b, cx| b.set_label(cx, &label));
+        if let Some(w) = cx.view.manager.get_modal(lobby_fighters::MODAL) {
+            let view = view.clone();
+            cx.visit::<LobbyFighters, _>(w, |m, cx| m.set_view(cx, view));
+        }
+        self.fighters_shown = Some(view);
+    }
+
+    fn open_fighters(&mut self, cx: &mut Cx<'_>) {
+        if let Some(view) = self.fighters_shown.clone() {
+            Self::fighter_list(cx, view, self.lobby_view().team_style);
+        }
+    }
+
+    fn fighter_list(cx: &mut Cx<'_>, view: FightersView, style: u8) {
+        let Some(w) = Manager::show_modal(cx, lobby_fighters::CLASS, lobby_fighters::MODAL, "", "") else { return };
+        cx.visit::<LobbyFighters, _>(w, |m, cx| m.bind(cx, view, style));
+    }
+
     /// (the port's own) A state's stop: its end on the menu's clock, from the milliseconds the host core counts down
     /// in each state (None: no stop).
     fn take_stop(&mut self, cx: &Cx<'_>) {
@@ -1400,6 +1456,14 @@ impl CustomGame {
             // OnCustomGameError: DisplayError(Text, true), a notification titled "Error!". An error before the
             // lobby's first answer (an invitation that no longer stands) leaves no lobby to show.
             LobbyEvent::Error(n) => {
+                if !self.loaded
+                    && let lobby::LobbyNote::Fighters(required) = &n
+                    && let Some(view) = FightersView::changes(required, &cx.view.session.online.enabled_fighters)
+                {
+                    self.rejected_fighters = Some(view);
+                    Manager::dismiss_modal(cx, &self.base.modal_id);
+                    return;
+                }
                 let title = cx.view.game_text(super::main_menu::NOTICE_TITLE).to_string();
                 Self::note(cx, &title, &note_text(&n));
                 if self.start_wait.is_some() {
@@ -1544,7 +1608,15 @@ impl CustomGame {
                 list.extend(v);
             }
         }
-        for b in [self.code_button, self.code_view, self.settings_button, self.name_button].into_iter().flatten() {
+        let own = [
+            self.code_button,
+            self.code_view,
+            self.settings_button,
+            self.sit_button,
+            self.fighters_button,
+            self.name_button,
+        ];
+        for b in own.into_iter().flatten() {
             list.push(cx.view.tree().find_in(b, "UI_Interactor"));
         }
         if let Some(c) = &self.chat {
@@ -2297,6 +2369,7 @@ impl Modal for CustomGame {
         self.add_code_view(cx);
         self.add_settings_button(cx);
         self.add_sit_button(cx);
+        self.add_fighters_button(cx);
         self.add_name_button(cx);
         self.add_link_line(cx);
         self.show_link(cx);
@@ -2320,6 +2393,9 @@ impl Modal for CustomGame {
 
     fn post_dismiss(&mut self, cx: &mut Cx<'_>) {
         self.base.post_dismiss(cx);
+        if let Some(view) = self.rejected_fighters.take() {
+            Self::fighter_list(cx, view, 0);
+        }
     }
 
     /// Not a cancel (the sidebar's back button, "globalnavstepback"): straight to the leave step (@19316); a cancel
@@ -2439,6 +2515,7 @@ impl Controller for CustomGame {
         self.fade_back_in(cx);
         self.show_link(cx);
         self.show_title(cx);
+        self.show_fighters(cx);
         if self.stop_ends.is_some() {
             self.show_rotation(cx);
         }
@@ -2457,6 +2534,7 @@ impl Controller for CustomGame {
         Manager::dismiss_modal(cx, SETTINGS_MODAL);
         Manager::dismiss_modal(cx, EXPERIMENTAL_MODAL);
         Manager::dismiss_modal(cx, NAME_MODAL);
+        Manager::dismiss_modal(cx, lobby_fighters::MODAL);
         let me = cx.w;
         cx.view.manager.on_key_input.remove(Handler { owner: me, id: G_KEY });
         if let Some(c) = self.chat.take() {
@@ -2618,6 +2696,7 @@ impl Controller for CustomGame {
                 let on = !self.sits_out();
                 self.lobby_mut().sit_out(on);
             }
+            G_FIGHTERS => self.open_fighters(cx),
             G_OPTION => {
                 if let Some((key, value)) = arg.downcast_ref::<super::custom_settings::OptionRequest>()
                     && let Some(l) = self.lobby.as_mut()

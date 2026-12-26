@@ -35,6 +35,10 @@ const THIN_AT: usize = 4096;
 
 /// A command waiting for room on the ring (a post with the time it was sent, live), or the place of a bank merge not
 /// done yet.
+#[cfg_attr(
+    feature = "custom-fighters",
+    expect(clippy::large_enum_variant, reason = "queue commands inline without allocating for every pending post")
+)]
 enum Queued {
     Cmd { s: Stamped, at: Option<Instant> },
     Banks { seq: u64, tick: u32 },
@@ -232,6 +236,15 @@ impl Sender {
             }
             at = self.live.then(Instant::now);
         }
+        #[cfg(feature = "custom-fighters")]
+        if matches!(cmd, Cmd::LabSample(_)) {
+            if self.backlog.len() >= BACKLOG {
+                self.dropped += 1;
+                self.warn();
+                return;
+            }
+            at = self.live.then(Instant::now);
+        }
         self.backlog.push_back(Queued::Cmd { s: Stamped { tick, cmd }, at });
         if self.backlog.len() >= self.thin_at {
             self.thin();
@@ -316,13 +329,14 @@ impl Sender {
                     }
                 }
                 Queued::Cmd { s, at } => {
-                    if let Cmd::Post(p) = &s.cmd
-                        && let Some(a) = at
+                    if let Some(a) = at
                         && now.get_or_insert_with(Instant::now).duration_since(*a) >= STALE
                     {
-                        let id = p.id;
+                        if let Cmd::Post(p) = &s.cmd {
+                            self.ends.push(p.id);
+                        }
+                        self.dropped += 1;
                         self.backlog.pop_front();
-                        self.drop_post(id);
                         continue;
                     }
                     if self.tx.is_full() {
@@ -357,10 +371,12 @@ impl Sender {
         let mut kept = VecDeque::with_capacity(self.backlog.len());
         while let Some(q) = self.backlog.pop_back() {
             if let Queued::Cmd { s, at } = &q {
-                if let Cmd::Post(p) = &s.cmd
-                    && at.is_some_and(|a| now.duration_since(a) >= STALE)
-                {
-                    stale.push(p.id);
+                if at.is_some_and(|a| now.duration_since(a) >= STALE) {
+                    if let Cmd::Post(p) = &s.cmd {
+                        stale.push(p.id);
+                    } else {
+                        self.dropped += 1;
+                    }
                     continue;
                 }
                 match value(&s.cmd) {
@@ -370,6 +386,8 @@ impl Sender {
                         }
                     }
                     None if matches!(s.cmd, Cmd::Post(_) | Cmd::Music(_)) => seen.clear(),
+                    #[cfg(feature = "custom-fighters")]
+                    None if matches!(s.cmd, Cmd::LabSample(_)) => seen.clear(),
                     None => {}
                 }
             }

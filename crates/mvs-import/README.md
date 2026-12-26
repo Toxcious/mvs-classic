@@ -30,8 +30,9 @@ is counted in the kind's `failed` and listed; it never ends the run.
   of `src/kinds/` starts with what that kind holds.
 - **Entry / item**: an item is one listed asset (a path, and for a few kinds the object `source` it is built from); an
   entry is what its build gave, kept under the same path.
-- **Look side / sim side** (`Kind::side`): `gamedata` is the sim side, the only data a match reads, and no mod
-  changes it. Every other kind is the look side (drawing, sound, names), and the mod layer may rebuild its entries.
+- **Look side / sim side** (`Kind::side`): `gamedata` holds the beta's simulation data. Cosmetic paks can rebuild
+  entries of other kinds (drawing, sound, names). The app loads [custom fighters](../../docs/mods.md#custom-fighters)
+  separately, without changing `gamedata`.
 - **Game kind**: a kind built from what other kinds wrote into the store (`reads`) and from the build's objects,
   into exactly what a game crate reads (`gamedata`, `fighter`, `stage`, `scenery`, `ui`, ...). Their versions are
   composed in `game.rs`.

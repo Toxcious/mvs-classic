@@ -5,9 +5,9 @@
 use super::WorldActorClass;
 use super::projectile::LifetimePause;
 use super::smoke_bomb::{SmokeGrenade, SmokeZone};
+use super::{ground_wave::Shockwave, healing_pickup::SnackBox};
 use crate::Real;
 use crate::State;
-use crate::chars::shaggy::{Shockwave, SnackBox};
 use crate::combat::{ChargeVals, ElemState};
 use crate::fighter::FighterId;
 use crate::names::Name;
@@ -228,6 +228,7 @@ pub enum WorldActorState {
     BouncePad(crate::items::bounce_pad::BouncePad),
     /// ItemHelper_Nepter_C.
     Nepter(crate::items::nepter::Nepter),
+    ScriptedBody(Box<super::scripted::ScriptedBody>),
 }
 
 /// DestroyVFXBlocked of a World.actors actor (`WorldActor::destroy_fx_blocked`): SpawnedActorParent's EndPlay skips
@@ -385,6 +386,7 @@ fn class_place(w: &crate::world::World, p: &WorldActor) -> Option<(Real, Real)> 
     use WorldActorState as S;
     let at = match &p.state {
         // the place in the class's state
+        S::ScriptedBody(s) => Some((s.x, s.y)),
         S::Shockwave(s) => Some((s.x, s.y)),
         S::LaserDamage(s) => Some((s.x, s.y)),
         S::SnackBox(s) => Some((s.x, s.y)),
@@ -505,6 +507,8 @@ pub const fn class_has_place(c: super::WorldActorClass) -> bool {
         // OnJumpPressed listener, `chars/bugs/tunnel.rs` Deviation (n)).
         C::C016AimPunchSlam | C::SpawnedPlatformParent | C::BuffTunnelingOnJumpPressed => false,
         // the rest: a place in its state, its module's or its owner's
+        #[cfg(feature = "custom-fighters")]
+        C::GroundWave | C::HealingPickup | C::ScriptedBody | C::Satchel => true,
         C::SmokeGrenade
         | C::SmokeGrenadeOcclusionBP
         | C::ItemHelperBananaGuard
@@ -623,7 +627,16 @@ pub fn actor_entry(
 ) -> Option<&'static crate::registry::entries::ActorEntry> {
     let cls = actor_cls(w, a)?;
     let r: &'static crate::registry::Registry = w.registry;
-    r.actors.get(w.names.str(cls))
+    let entry = r.actors.get(w.names.str(cls))?;
+    // A package can have several body roles in the same class. Only a
+    // placed body that opted into carry should be edible or teleportable.
+    #[cfg(feature = "custom-fighters")]
+    if let crate::actors::ActorRef::Actor(id) = a
+        && matches!(entry.class, crate::actors::ActorClass::World(crate::actors::WorldActorClass::ScriptedBody))
+    {
+        return Some(crate::package::full::hazard::carry_entry(w, id, entry));
+    }
+    Some(entry)
 }
 
 /// The `owner` of any spawned actor (`None`: a world-owned one, a fighter, a stage actor, one no longer in its
@@ -759,6 +772,7 @@ pub fn actor_attack_id(w: &crate::world::World, a: crate::actors::ActorRef) -> O
         ActorRef::Actor(id) => {
             let p = w.actors.get(id)?;
             match &p.state {
+                WorldActorState::ScriptedBody(s) => Some(s.attack_id),
                 WorldActorState::Shockwave(s) => Some(s.attack_id),
                 WorldActorState::FlightActor(s) => Some(s.attack_id),
                 WorldActorState::GrabHit(s) => Some(s.attack_id),
@@ -823,6 +837,7 @@ pub fn actor_hit(w: &crate::world::World, a: crate::actors::ActorRef) -> Option<
         ActorRef::Actor(id) => {
             let p = w.actors.get(id)?;
             match &p.state {
+                WorldActorState::ScriptedBody(s) => Some(&s.hit),
                 WorldActorState::Shockwave(s) => Some(&s.hit),
                 WorldActorState::LaserDamage(s) => Some(&s.hit),
                 WorldActorState::DisguiseShock(s) => Some(&s.hit),

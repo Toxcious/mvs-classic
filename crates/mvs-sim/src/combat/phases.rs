@@ -20,6 +20,8 @@ use crate::fighter::control::{attack_dodged, dodge_over};
 use crate::fighter::moves::V2;
 use crate::math::{max, min};
 use crate::names::Name;
+#[cfg(feature = "custom-fighters")]
+use crate::package::full::geometry::planar;
 use crate::registry::ActorHooks;
 use crate::registry::entries::ProjectileHooks;
 use crate::registry::signals::{ActorBuffArg, ActorBuffSignal};
@@ -103,8 +105,12 @@ pub fn dodge_ticks(w: &mut World) {
     let mut events = std::mem::take(&mut w.events);
     let mut i = 0;
     while let Some(&f) = w.scratch.ps.get(i) {
-        dodge_tick(w, ActorRef::Fighter(f), tick, &mut events);
         i += 1;
+        #[cfg(feature = "custom-fighters")]
+        if crate::package::script::clocks::held(w, f) {
+            continue;
+        }
+        dodge_tick(w, ActorRef::Fighter(f), tick, &mut events);
     }
     // Each live actor of a family, by place: a pass makes nothing, so none is added while it runs.
     macro_rules! family {
@@ -216,6 +222,8 @@ pub enum PendingHit {
         att: FighterId,
         vic: FighterId,
         p: Box<HitPacket>,
+        #[cfg(feature = "custom-fighters")]
+        cast: Option<i32>,
         charged: Real,
         id: i32,
         name: Name,
@@ -256,7 +264,30 @@ fn take_pending(w: &mut World) -> Vec<PendingHit> {
 }
 
 fn run_pending(w: &mut World, mut pending: Vec<PendingHit>) {
+    // A script can transfer the shot during a hit. Further overlaps from
+    // this pass were classified for its previous team, including ally heals.
+    #[cfg(feature = "custom-fighters")]
+    let mut transferred = Vec::new();
     for h in pending.drain(..) {
+        #[cfg(feature = "custom-fighters")]
+        if let PendingHit::Projectile { pr, .. }
+        | PendingHit::ProjectileAlly { pr, .. }
+        | PendingHit::ProjectileDodge { pr, .. } = h
+        {
+            if transferred.contains(&pr) {
+                continue;
+            }
+            if let PendingHit::Projectile { vic, .. } = h
+                && crate::package::script::scripted(w, vic)
+            {
+                let owner = w.actors.projectiles.get(pr).and_then(|p| p.owner);
+                run_one(w, h);
+                if w.actors.projectiles.get(pr).is_some_and(|p| p.owner != owner) {
+                    transferred.push(pr);
+                }
+                continue;
+            }
+        }
         run_one(w, h);
     }
     if w.scratch.pending_hits.len() < POOL {
@@ -284,8 +315,33 @@ fn recycle_packet(w: &mut World, p: Box<HitPacket>) {
 
 fn run_one(w: &mut World, h: PendingHit) {
     match h {
-        PendingHit::Melee { att, vic, p, charged, id, name, at, ignore_stun, open } => {
-            run_melee(w, att, vic, &p, charged, id, name, at, ignore_stun, open);
+        PendingHit::Melee {
+            att,
+            vic,
+            p,
+            #[cfg(feature = "custom-fighters")]
+            cast,
+            charged,
+            id,
+            name,
+            at,
+            ignore_stun,
+            open,
+        } => {
+            run_melee(
+                w,
+                att,
+                vic,
+                &p,
+                #[cfg(feature = "custom-fighters")]
+                cast,
+                charged,
+                id,
+                name,
+                at,
+                ignore_stun,
+                open,
+            );
             recycle_packet(w, p);
         }
         PendingHit::AllyMelee { att, vic, p, at, ignore_stun, open, bound } => {
@@ -313,6 +369,7 @@ fn run_melee(
     att: FighterId,
     vic: FighterId,
     p: &HitPacket,
+    #[cfg(feature = "custom-fighters")] cast: Option<i32>,
     charged: Real,
     id: i32,
     name: Name,
@@ -339,7 +396,20 @@ fn run_melee(
     }
     w.fighter_mut(att).frame.hit_this_frame = true;
     w.fighter_mut(vic).frame.hit_this_frame = true;
-    hits::apply_hit_behind_entry(w, att, vic, p, charged, id, name, at, true, open.as_ref());
+    hits::apply_hit_behind_entry(
+        w,
+        att,
+        vic,
+        p,
+        #[cfg(feature = "custom-fighters")]
+        cast,
+        charged,
+        id,
+        name,
+        at,
+        true,
+        open.as_ref(),
+    );
     if once {
         w.fighter_mut(att).decay.has_hit_a_fighter = true; // @16069-16144
     }
@@ -479,10 +549,17 @@ fn has_elem(w: &World, pr: ProjectileId) -> bool {
 
 /// The class's projectile hooks (`ACTORS.get(pr.cls)?.projectile`).
 pub(crate) fn projectile_hooks(w: &World, pr: ProjectileId) -> Option<&'static ProjectileHooks> {
-    let cls = w.actors.projectiles.get(pr)?.cls;
+    let p = w.actors.projectiles.get(pr)?;
+    let cls = p.cls;
     #[cfg(feature = "custom-fighters")]
-    if w.actors.projectiles.get(pr)?.class == crate::actors::ProjectileClass::Authored
-        && crate::actors::projectile::class_p(w, w.actors.projectiles.get(pr)?).contains_key("periodic")
+    if p.class == crate::actors::ProjectileClass::ScriptedShot
+        && let Some(hooks) = crate::package::full::entities::contact_hooks(crate::actors::projectile::class_p(w, p))
+    {
+        return Some(hooks);
+    }
+    #[cfg(feature = "custom-fighters")]
+    if p.class == crate::actors::ProjectileClass::Authored
+        && crate::actors::projectile::class_p(w, p).contains_key("periodic")
     {
         static PERIODIC: std::sync::LazyLock<ProjectileHooks> = std::sync::LazyLock::new(|| ProjectileHooks {
             overlap: Some(crate::package::actors::periodic),
@@ -679,6 +756,12 @@ impl std::ops::Deref for Actives {
 pub(crate) fn take_actives(w: &mut World, f: FighterId) -> Actives {
     let mut a = w.scratch.hit_actives.pop().unwrap_or_default();
     a.n = 0;
+    // The enemy can still strike a stopped fighter. Its own melee
+    // windows resume on its next local tick, including actor contacts.
+    #[cfg(feature = "custom-fighters")]
+    if crate::package::script::clocks::held(w, f) {
+        return a;
+    }
     for (&key, h) in &w.fighter(f).montages.active_hits {
         if a.n == a.v.len() {
             a.v.push(Active::default());
@@ -897,11 +980,31 @@ fn melee_test(
     if !crate::world::depth3d::reach(w, att, vic) {
         return;
     }
+    #[cfg(feature = "custom-fighters")]
+    if crate::package::full::capture::spares(w, att, vic) {
+        return;
+    }
     let Some(vp) = victim_pose(w, vic) else { return };
+    #[cfg(feature = "custom-fighters")]
+    let (vp, planar) = planar::prepare(w, att, vic, vp);
     let pose = sample(w, att);
     let hs = take_actives(w, att);
     let mut sp = take_spheres(w);
-    melee_test_poses(w, att, vic, activation, victim_update, pending, ally, &vp, pose.as_deref(), &hs, &mut sp);
+    melee_test_poses(
+        w,
+        att,
+        vic,
+        activation,
+        victim_update,
+        pending,
+        ally,
+        &vp,
+        pose.as_deref(),
+        &hs,
+        &mut sp,
+        #[cfg(feature = "custom-fighters")]
+        planar,
+    );
     give_spheres(w, sp);
     give_actives(w, hs);
     if let Some(p) = pose {
@@ -925,6 +1028,7 @@ fn melee_test_poses(
     pose: Option<&[f32]>,
     hs: &[Active],
     sp: &mut Vec<WorldSphere>,
+    #[cfg(feature = "custom-fighters")] planar: bool,
 ) {
     let vid = w.fighter(vic).id;
     let bound = ally && buff::hit_by_ally_bound(w, vic);
@@ -946,6 +1050,10 @@ fn melee_test_poses(
             sp.clear();
             if let Some(op) = op.as_ref() {
                 hit_spheres_into(w, att, &h.p, op, CH_HURT, 1.0, top, h.copy, sp);
+                #[cfg(feature = "custom-fighters")]
+                if planar {
+                    planar::hits(sp);
+                }
             }
             let hit = if sp.is_empty() { None } else { fh::hurt_hit(w, vic, sp, vp) };
             let hit = match hit {
@@ -971,6 +1079,10 @@ fn melee_test_poses(
         // The fighter's own shapes (points with its hitboxes off), then the clone hurt shapes of a Disguise.
         sp.clear();
         hit_spheres_into(w, att, &h.p, pose, CH_HURT, 0.0, Real::INFINITY, None, sp);
+        #[cfg(feature = "custom-fighters")]
+        if planar {
+            planar::hits(sp);
+        }
         for s in sp.iter() {
             let r = fh::hurt_rank(w, vic, s, vp);
             if r < 0.0 {
@@ -1074,6 +1186,8 @@ fn deal(
         att,
         vic,
         p,
+        #[cfg(feature = "custom-fighters")]
+        cast: h.p.from.and_then(|n| crate::package::script::attribution::direct(w, att, n, h.key)),
         charged: h.charged,
         id: h.id,
         name: h.name,
@@ -1666,6 +1780,23 @@ pub fn hit_spheres_into(
             s.ignore_stun = bx.shape_ignore_stun[i] != 0; // IgnoreHitStun (HitBoxHandler @4848)
         };
         let order = |i: usize| shapes[i].order.unwrap_or_else(|| i32::try_from(i).expect("a shape index"));
+        let capsule = |i: usize, hs: &DataVec, rad: f64, out: &mut Vec<WorldSphere>| {
+            // A capsule hit shape: its segment and radius at the tag's HitBoxScale (capsule_scaled).
+            let sh = &shapes[i];
+            let o = bx.offsets[i] as usize;
+            let (a, b, r) = capsule_scaled(&pose[o..o + 7], rad, sh.radius, hs, &lim);
+            let mut s = WorldSphere {
+                x: mwx + a[0] * facing,
+                y: mwy + a[1],
+                z: Some(a[2]),
+                r,
+                order: Some(order(i)),
+                seg: Some([mwx + b[0] * facing, mwy + b[1], b[2]]),
+                ..WorldSphere::default()
+            };
+            flags(i, &mut s);
+            out.push(s);
+        };
         // A BoxComponent (Pawn_C017 SpinHit on the spine, SpinHit2D): the oriented box of the pose, each half
         // extent vector x HitBoxScale's part on that axis (ActivateHitbox SetRelativeScale3D(HitBoxScale) @16855).
         // Deviation: the activation's first overlap update (SetCollisionEnabled @16817, before the scale is set) is
@@ -1694,6 +1825,10 @@ pub fn hit_spheres_into(
                 bx: Some(v),
                 ..WorldSphere::default()
             };
+            #[cfg(feature = "custom-fighters")]
+            if !crate::combat::boxes::usable_hit_box(&d.key, &s) {
+                return;
+            }
             flags(i, &mut s);
             out.push(s);
         };
@@ -1720,6 +1855,13 @@ pub fn hit_spheres_into(
                     }
                     if sh.is_box == Some(true) {
                         boxed(i, hs, out);
+                        continue;
+                    }
+                    // Authored capsules use the native segment layout even on a 2D
+                    // tag. Word three is the second endpoint, not a sphere scale.
+                    #[cfg(feature = "custom-fighters")]
+                    if sh.capsule && mvs_data::is_package_key(&d.key) {
+                        capsule(i, hs, sh.radius, out);
                         continue;
                     }
                     let o = bx.offsets[i] as usize;
@@ -1760,20 +1902,7 @@ pub fn hit_spheres_into(
                 }
                 let o = bx.offsets[i] as usize;
                 if sh.capsule {
-                    // A capsule hit shape: its segment and radius at the tag's HitBoxScale (capsule_scaled).
-                    let rad = if off { 0.1 } else { sh.radius };
-                    let (a, b, r) = capsule_scaled(&pose[o..o + 7], rad, sh.radius, hs, &lim);
-                    let mut s = WorldSphere {
-                        x: mwx + a[0] * facing,
-                        y: mwy + a[1],
-                        z: Some(a[2]),
-                        r,
-                        order: Some(order(i)),
-                        seg: Some([mwx + b[0] * facing, mwy + b[1], b[2]]),
-                        ..WorldSphere::default()
-                    };
-                    flags(i, &mut s);
-                    out.push(s);
+                    capsule(i, hs, if off { 0.1 } else { sh.radius }, out);
                     continue;
                 }
                 let mut s = WorldSphere {

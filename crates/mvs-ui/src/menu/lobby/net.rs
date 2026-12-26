@@ -115,6 +115,8 @@ pub struct NetLobby {
     by_code: bool,
     compat: String,
     session: Option<Taken>,
+    /// A rejected join's requirements can precede its error by a frame.
+    required: Option<Vec<mvs_protocol::fighters::LobbyFighter>>,
     opening: bool,
     /// Closed for good (left, kicked, lost).
     gone: bool,
@@ -153,6 +155,7 @@ impl NetLobby {
             join_code: join,
             compat: compat.to_string(),
             session: None,
+            required: None,
             opening: false,
             gone: false,
             attached: true,
@@ -304,8 +307,8 @@ impl NetLobby {
         self.session = Some(Taken::of(view));
         // the greeting of the open: lobby.join with the code, or lobby.enter (each carries the compatibility id)
         let m = match self.opening_join.take() {
-            Some(lobby) => ClientMessage::LobbyJoin { lobby, compat: self.compat.clone() },
-            None => ClientMessage::LobbyEnter { compat: self.compat.clone() },
+            Some(lobby) => ClientMessage::LobbyJoin { lobby, compat: self.compat.clone(), fighters: Vec::new() },
+            None => ClientMessage::LobbyEnter { compat: self.compat.clone(), fighters: Vec::new() },
         };
         self.send(m);
     }
@@ -328,8 +331,16 @@ impl NetLobby {
                 self.close();
                 self.emit(LobbyEvent::Kicked);
             }
+            ServerMessage::LobbyFighterList { fighters } => self.required = Some(fighters.clone()),
             ServerMessage::LobbyError { why, name } => {
-                self.emit(LobbyEvent::Error(LobbyNote::Lobby { why: *why, name: name.clone() }));
+                let note = if *why == LobbyErrorWhy::Fighters
+                    && let Some(rows) = self.required.take()
+                {
+                    LobbyNote::Fighters(rows)
+                } else {
+                    LobbyNote::Lobby { why: *why, name: name.clone() }
+                };
+                self.emit(LobbyEvent::Error(note));
             }
             // (the port's own) the lobby's invitedOnly option kept this player out; the connection closes after it
             ServerMessage::LobbyRefused { .. } => {
@@ -556,6 +567,7 @@ impl NetLobby {
     /// Opens the lobby's session and enters it: this player's net service makes the lobby, a guest's joins it by its
     /// code.
     fn open(&mut self, join: Option<String>) {
+        self.required = None;
         self.opening = true;
         self.opening_join = join.clone();
         self.out.push(OnlineCmd::Open(match join {
@@ -570,7 +582,7 @@ impl NetLobby {
         let join = self.join_code.take();
         if self.session.is_some() && join.is_none() {
             let compat = self.compat.clone();
-            self.send(ClientMessage::LobbyEnter { compat });
+            self.send(ClientMessage::LobbyEnter { compat, fighters: Vec::new() });
         } else if !self.opening {
             self.open(join);
         }
@@ -697,6 +709,7 @@ pub fn lobby_error_text(why: LobbyErrorWhy, name: Option<&str>) -> String {
     match why {
         LobbyErrorWhy::QueuedSelf => custom_text::LOBBY_QUEUED_SELF.to_string(),
         LobbyErrorWhy::NoLobby => custom_text::LOBBY_NO_LOBBY.to_string(),
+        LobbyErrorWhy::Fighters => custom_text::FIGHTER_JOIN_ERROR.to_string(),
         LobbyErrorWhy::LobbyFull => custom_text::LOBBY_FULL.to_string(),
         LobbyErrorWhy::CompatMissing => custom_text::COMPAT_MISSING.to_string(),
         LobbyErrorWhy::CompatDiffers => custom_text::COMPAT_DIFFERS.to_string(),
@@ -708,6 +721,7 @@ pub fn lobby_error_text(why: LobbyErrorWhy, name: Option<&str>) -> String {
 /// The words of a note the lobby shows as an error (OnCustomGameError's text).
 pub fn note_text(n: &LobbyNote) -> String {
     match n {
+        LobbyNote::Fighters(_) => custom_text::FIGHTER_JOIN_ERROR.to_string(),
         LobbyNote::InvitedOnlyRefused => custom_text::INVITED_ONLY_REFUSED.to_string(),
         LobbyNote::Lobby { why, name } => lobby_error_text(*why, name.as_deref()),
         LobbyNote::Closed(why) => closed_text(why),

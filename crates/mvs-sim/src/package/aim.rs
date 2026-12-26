@@ -34,6 +34,11 @@ pub(crate) fn live(p: &Props) -> bool {
 pub(crate) fn angle(w: &World, f: FighterId, p: &Props) -> Option<f32> {
     let lo = narrow(p.get("@aim.low")?.as_f64()?);
     let hi = narrow(p["@aim.high"].as_f64()?);
+    if !live(p)
+        && let Some(degrees) = super::sections::charge::saved_angle(w, f)
+    {
+        return Some(crate::math::min(crate::math::max(degrees, lo), hi));
+    }
     let fi = w.fighter(f);
     let x = fi.controls.inp.x * fi.body.facing_dir;
     let y = fi.controls.inp.y;

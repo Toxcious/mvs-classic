@@ -1,0 +1,52 @@
+# Wind up a spool, then spend it on a longer strike. A new stock starts with the sail and better air control.
+[effects]
+start = [{ op = "equip", target = "sail" }, { op = "perk", target = "breeze" }]
+stock_loss = [{ op = "remove", target = "breeze" }, { op = "consume", target = "spool" }, { op = "consume", target = "sail" }, { op = "consume", target = "cargo" }]
+respawn = [{ op = "equip", target = "sail" }, { op = "perk", target = "breeze" }]
+pickup = [{ op = "equip", target = "cargo" }]
+throw = [{ op = "consume", target = "cargo" }, { op = "equip", target = "spool" }]
+drop = [{ op = "consume", target = "cargo" }]
+
+[[moves]]
+name = "Wind"
+button = "attack"
+air = false
+direction = "neutral"
+slot = "FullBody"
+frames = 22
+windows = { strike = [4, 7] }
+hits = [{ window = "strike", spheres = [[65, 5, 30]], damage = 4, base = 340, scaling = 60, launch = [1, 1], pause = 2 }]
+actions.8 = [{ op = "equip", target = "spool", when = "sail" }]
+
+[[moves]]
+name = "Cast"
+button = "special"
+air = false
+direction = "neutral"
+slot = "FullBody"
+frames = 30
+guards = ["spool"]
+windows = { strike = [5, 10] }
+hits = [{ window = "strike", spheres = [[80, 5, 40], [145, 5, 35]], damage = 9, base = 530, scaling = 90, launch = [2, 1], pause = 4 }]
+actions.5 = [{ op = "consume", target = "spool" }]
+
+[[moves]]
+name = "Launch"
+button = "special"
+air = false
+direction = "up"
+slot = "FullBody"
+frames = 18
+guards = ["cargo"]
+windows = {}
+throw = 3
+
+[[moves]]
+name = "Catch"
+button = "item"
+air = false
+direction = "neutral"
+slot = "FullBody"
+frames = 12
+windows = {}
+pickup = 2

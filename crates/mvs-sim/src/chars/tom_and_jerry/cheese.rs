@@ -29,16 +29,15 @@
 
 use crate::Real;
 use crate::State;
-use crate::combat::buffs::{BuffExt, buff, buff_mut, buff_of, remove_buff, stack_buff};
+use crate::combat::buffs::{BuffExt, buff_mut, buff_of, hit_count, remove_buff, stack_buff};
 use crate::combat::{BuffClass, BuffRef};
-use crate::events::{Event, PopKind, UiStateOp, UiStateParams};
+use crate::events::{Event, PopKind};
 use crate::fighter::FighterId;
 use crate::fighter::common::latent_frames;
 use crate::math::to_int32;
 use crate::name;
 use crate::names::Name;
-use crate::registry::entries::{BuffEntry, BuffHooks};
-use crate::registry::signals::{BuffSignal, BuffSignalArg};
+use crate::registry::entries::BuffEntry;
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
 
@@ -56,47 +55,6 @@ pub struct CheeseExt {
     pub delay: i32,
     /// The Delay ran: the UI set and the hit binding live.
     pub bound: bool,
-}
-
-/// The buff's variables, none for a buff of another extension.
-fn ext(w: &mut World, b: BuffRef) -> Option<&mut CheeseExt> {
-    match &mut buff_mut(w, b)?.ext {
-        BuffExt::Cheese(e) => Some(e),
-        _ => None,
-    }
-}
-
-/// The buff is on the fighter and alive.
-fn live(w: &World, f: FighterId, b: BuffRef) -> bool {
-    buff(w, b).is_some_and(|x| x.frames > 0.0) && w.fighter(f).buffs.buffs.iter().any(|x| x.serial == b.serial)
-}
-
-/// SetUiServer -> SetUIMulticast -> @938 (the buff alive and its count >= 0: the state shown, else removed).
-fn set_ui(w: &mut World, f: FighterId, b: BuffRef) {
-    let shown = live(w, f, b) && buff(w, b).is_some_and(|x| x.stacks >= 0.0);
-    let ops = &mut w.fighter_mut(f).controls.ui_state_ops;
-    if shown {
-        ops.push(UiStateOp::Add(UiStateParams {
-            id: name!("CheeseStack"),
-            state_type: 2,
-            display_type: 0,
-            current_value: -1.0,
-            max_value: -1.0,
-            timer: -1.0,
-            icon_material: name!("MI_State_CheeseBuff"),
-            active: true,
-            pop_text: Name::NONE,
-            auto_remove_time: -1.0,
-            subicon: None,
-        }));
-    } else {
-        ops.push(UiStateOp::Remove(name!("CheeseStack")));
-    }
-}
-
-fn pop(w: &mut World, f: FighterId, stacks: Real) {
-    let fighter = w.fighter(f).id;
-    w.fighter_mut(f).events.push(Event::PopText { fighter, kind: PopKind::TjCheese, stacks, gain: None, params: None });
 }
 
 /// `addCheeseStack`: Buff_Cheese.AddStack(AddStackCount) on `f`'s Buff_Cheese (none: nothing). Caller: MouseTrap
@@ -120,65 +78,43 @@ pub fn remove_cheese(w: &mut World, f: FighterId) {
     remove_buff(w, f, Some(name!("Buff_Cheese_C")), None);
 }
 
-fn begin(w: &mut World, _f: FighterId, b: BuffRef, _by: Option<FighterId>, _secs: Option<Real>) {
-    if let Some(x) = buff_mut(w, b) {
-        x.ext = BuffExt::Cheese(CheeseExt { delay: to_int32(latent_frames(0.1)), bound: false });
-    }
-}
+struct Cheese;
 
-/// The Delay(0.1) @2191 -> @15.
-fn tick(w: &mut World, f: FighterId, b: BuffRef) -> bool {
-    let Some(e) = ext(w, b) else { return false };
-    if e.delay <= 0 {
-        return false;
+impl hit_count::Rules for Cheese {
+    fn begin(w: &mut World, _: FighterId, b: BuffRef, _: Option<FighterId>, _: Option<Real>) {
+        if let Some(x) = buff_mut(w, b) {
+            x.ext = BuffExt::Cheese(CheeseExt { delay: to_int32(latent_frames(0.1)), bound: false });
+        }
     }
-    e.delay -= 1;
-    if e.delay > 0 {
-        return false;
-    }
-    pop(w, f, 0.0); // "+ Damage" @643
-    set_ui(w, f, b); // @719
-    if let Some(e) = ext(w, b) {
-        e.bound = true; // @837
-    }
-    false
-}
 
-fn on(w: &mut World, f: FighterId, b: BuffRef, s: BuffSignal, _arg: &BuffSignalArg) -> bool {
-    if s != BuffSignal::HitEnemy || !ext(w, b).is_some_and(|e| e.bound) {
-        return false;
+    fn state(w: &mut World, b: BuffRef) -> Option<(&mut i32, &mut bool)> {
+        let BuffExt::Cheese(e) = &mut buff_mut(w, b)?.ext else { return None };
+        Some((&mut e.delay, &mut e.bound))
     }
-    // UpdateCheeseStacks @3479 -> AddStack(1) @2795 (the override below runs behind the parent's).
-    stack_buff(w, f, b, 1.0);
-    if live(w, f, b) {
-        pop(w, f, 2.0); // "+2" @3432
-    }
-    false
-}
 
-/// AddStack's override @2246-2363 (RemoveStack has none).
-fn stacks(w: &mut World, f: FighterId, b: BuffRef, added: bool) -> bool {
-    if !added {
-        return false;
+    fn limit(_: &World, _: BuffRef) -> Real {
+        4.0 // AddStack @2319-2363
     }
-    set_ui(w, f, b); // @2295
-    buff(w, b).is_some_and(|x| x.stacks >= 4.0) // @2319-2363
-}
 
-fn end(w: &mut World, f: FighterId, _b: BuffRef) {
-    w.fighter_mut(f).controls.ui_state_ops.push(UiStateOp::Remove(name!("CheeseStack"))); // @2132
+    fn icon(_: &World, _: BuffRef) -> Option<(Name, Name)> {
+        Some((name!("CheeseStack"), name!("MI_State_CheeseBuff")))
+    }
+
+    fn pop(w: &mut World, f: FighterId, _: BuffRef, hit: bool) {
+        let fighter = w.fighter(f).id;
+        let stacks = if hit { 2.0 } else { 0.0 };
+        w.fighter_mut(f).events.push(Event::PopText {
+            fighter,
+            kind: PopKind::TjCheese,
+            stacks,
+            gain: None,
+            params: None,
+        });
+    }
 }
 
 /// This file's registry entries (Buff_Cheese_C).
 pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
-    let hooks = BuffHooks {
-        begin: Some(begin),
-        tick: Some(tick),
-        on: Some(on),
-        stacks: Some(stacks),
-        end: Some(end),
-        ..BuffHooks::default()
-    };
-    r.buffs.enter(CHEESE, BuffEntry::new(BuffClass::BuffCheese, hooks))?;
+    r.buffs.enter(CHEESE, BuffEntry::new(BuffClass::BuffCheese, hit_count::hooks::<Cheese>()))?;
     Ok(())
 }

@@ -132,6 +132,7 @@ impl EmitterInstance {
         let nl = rate * dt + frac;
         let number = nl.floor();
         self.leftover = nl - number;
+        let number = self.batch_count(sys, number);
         let over = self.particles.len() as f64 - rb.max + number;
         if rb.max > 0.0 && over > 0.0 {
             self.kill_trail(0, over, sys);
@@ -210,7 +211,7 @@ impl EmitterInstance {
             let mut count = 0.0;
             if t.spu.is_some() {
                 let (c, r) = self.spawn_per_unit_amount(ti, dt, sys, rng);
-                count = c;
+                count = self.batch_count(sys, c);
                 ret = r;
             }
             if rb.max > 0.0 {

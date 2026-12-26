@@ -36,10 +36,24 @@ path = "src/bin/film-match.rs"
 name = "film-matte"
 path = "src/bin/film-matte.rs"
 
+[[bin]]
+name = "fighter-check"
+path = "src/bin/fighter-check.rs"
+required-features = ["custom-fighters"]
+
+[[bin]]
+name = "fighter-trial"
+path = "src/bin/fighter-trial.rs"
+required-features = ["custom-fighters"]
+
 [features]
-custom-fighters = ["mvs-sim/custom-fighters","mvs-view/custom-fighters","mvs-ui/custom-fighters"]
+package-parity = ["custom-fighters", "mvs-sim/package-parity", "mvs-view/package-parity", "mvs-render/package-parity"]
+# In every release; the player turns custom fighters on in the launcher (off until then).
+default = ["custom-fighters"]
+custom-fighters = ["dep:toml","mvs-render/custom-fighters","dep:mvs-fighter-format","mvs-sim/custom-fighters","mvs-view/custom-fighters","mvs-ui/custom-fighters","mvs-audio/custom-fighters"]
 
 [dependencies]
+toml = {optional=true,version="0.8",default-features=false,features=["parse","display"]}
 mvs-mutators.workspace = true
 mvs-audio.workspace = true
 mvs-d3d.workspace = true
@@ -57,7 +71,7 @@ mvs-release.workspace = true
 mvs-version.workspace = true
 mvs-settings.workspace = true
 mvs-sim = { path = "../mvs-sim" }
-mvs-sim-trace = { path = "../mvs-sim-trace" }
+mvs-sim-trace = { path = "../mvs-sim-trace", default-features = false }
 mvs-load.workspace = true
 mvs-store.workspace = true
 mvs-trace.workspace = true
@@ -66,6 +80,7 @@ mvs-view.workspace = true
 mvs-vfx.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+mvs-fighter-format = {path="../mvs-fighter-format",optional=true}
 unicode-segmentation.workspace = true
 thiserror.workspace = true
 indexmap.workspace = true
@@ -122,6 +137,7 @@ rustls-native-certs.workspace = true
 mvs-version.workspace = true
 
 [dev-dependencies]
+wat = "=1.264.0"
 # the updater test's hand-written zip (deflate, CRC-32)
 flate2.workspace = true
 

@@ -51,7 +51,7 @@ fn sampled_throw_sockets() {
     let cases = throws(d);
     assert_eq!(cases.len(), 4);
     for (i, (name, n)) in cases.iter().enumerate() {
-        shot(n).install(d, &format!("@actor.test.{i}"), name).unwrap();
+        shot(n).install(d, &format!("@actor.test.{i}"), name, None).unwrap();
     }
     let base = world(data);
     for (i, (name, n)) in cases.iter().enumerate() {
@@ -79,7 +79,7 @@ fn sampled_throw_sockets() {
 
 #[test]
 fn procedural_pose_refuses_unknown_socket() {
-    let src = include_str!("../../../../../examples/lab-fighters/flint.toml")
+    let src = include_str!("../../../../../examples/lab-fighters/flint/moves/main.toml")
         .replace("socket = \"hand\"", "pose_socket = \"Finger\"");
     let error =
         super::super::Definition::new("mod.test.socket", Default::default()).unwrap().with_moves(&src).unwrap_err();
@@ -131,6 +131,7 @@ fn compare_flight(targets: bool) {
             100
         };
         a.motion = Motion::Shot {
+            arm_on_move: false,
             velocity: [f64::from(i16::try_from(integer(num(n, "InitialSpeed"))).unwrap()), 0.],
             aim: None,
             max_speed: integer(num(n, "MaxSpeed")),
@@ -138,8 +139,9 @@ fn compare_flight(targets: bool) {
             gravity_delay_ms: integer(num(p, "DurationToGravity") * 1000.),
             size_percent: Some(size),
             capsule: None,
+            curve: None,
         };
-        a.install(d, &format!("@actor.test.{i}"), name).unwrap();
+        a.install(d, &format!("@actor.test.{i}"), name, None).unwrap();
     }
     let count = if targets { 3 } else { 1 };
     let base = world_n(data, count);
@@ -277,7 +279,7 @@ fn ground_pulses() {
         "radius":1,"hit":{"damage":0,"base":0,"launch":[1,1],"scaling":0,"pause":0},
         "motion":{"kind":"pulses","stages":stages,"interval":crate::chars::shaggy::shockwave::Delays::of_build().stage,"fallback":sphere("ShockwaveDefault")}
     })).unwrap();
-    spawn_spec.install(d, "@actor.test.wave", name).unwrap();
+    spawn_spec.install(d, "@actor.test.wave", name, None).unwrap();
     let base = world_n(data, 2);
     for face in [-1., 1.] {
         for surface in ["flat", "ledge", "platform"] {
@@ -445,7 +447,7 @@ fn attached_burst() {
         "contact":[{"class":row["AppliedBuffs"].as_str(),"stacks":int(num(row,"StackCount")),"duration_ms":0}]
     }))
     .unwrap();
-    a.install(d, "@actor.test.burst", name).unwrap();
+    a.install(d, "@actor.test.burst", name, None).unwrap();
     let base = world_n(data, 2);
     for face in [-1., 1.] {
         for air in [false, true] {

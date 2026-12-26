@@ -1,0 +1,44 @@
+[[moves]]
+script_only = true
+name = "Tap"
+air = false
+button = "attack"
+direction = "neutral"
+slot = "FullBody"
+frames = 18
+windows = { strike = [4, 7] }
+hits = [{ window = "strike", spheres = [[76, 8, 48]], damage = 10, base = 125, scaling = 30, launch = [2, 1], pause = 2 }]
+
+[[moves]]
+script_only = true
+name = "Dash"
+air = false
+button = "attack"
+direction = "neutral"
+slot = "FullBody"
+frames = 18
+windows = { drive = [1, 6], strike = [3, 6] }
+movement = [{ window = "drive", kind = "move", distance = [110, 0], finish = "keep" }]
+hits = [{ window = "strike", spheres = [[86, 0, 38]], damage = 6, base = 125, scaling = 30, launch = [2, 1], pause = 2 }]
+
+[[moves]]
+script_only = true
+name = "Lift"
+air = false
+button = "attack"
+direction = "neutral"
+slot = "FullBody"
+frames = 18
+windows = { strike = [5, 8] }
+hits = [{ window = "strike", spheres = [[36, 92, 63]], damage = 9, base = 125, scaling = 30, launch = [1, 4], pause = 2 }]
+
+[[moves]]
+script_only = true
+name = "Crush"
+air = false
+button = "attack"
+direction = "neutral"
+slot = "FullBody"
+frames = 18
+windows = { strike = [9, 12] }
+hits = [{ window = "strike", spheres = [[88, -16, 70]], damage = 16, base = 125, scaling = 30, launch = [2, 1], pause = 2 }]

@@ -366,15 +366,19 @@ impl Frame<'_, '_> {
     }
 
     fn roster(&mut self) {
-        let n = self.cx.view.roster().len();
-        let cols = (n + 1).div_ceil(2);
+        let n = self.cx.view.local_roster().len();
+        let rows = if n > self.cx.view.roster().len() { (n + 1).div_ceil(17).max(2) } else { 2 };
+        let cols = (n + 1).div_ceil(rows);
         let step = 1800. / cols as f64;
+        let height = 356. / rows as f64;
+        let scale = (height / 178.).min(step / 130.);
         for i in 0..=n {
             let x = 66. + (i % cols) as f64 * step;
-            let y = 120. + (i / cols) as f64 * 178.;
+            let y = 120. + (i / cols) as f64 * height;
             let w = step - 11.;
-            let r = [x, y, w, 165.];
-            let hot = self.target([x - 5., y - 6., step, 178.], Action::Fighter(i));
+            let r = [x, y, w, height - 13.];
+            let blocked = self.board.editing_bot.is_some() && i >= self.cx.view.roster().len() && i < n;
+            let hot = self.target([x - 5., y - 6., step, height], Action::Fighter(i));
             let mut selected = None;
             for seat in &self.board.seats {
                 if seat.locked && seat.fighter == Some(i) {
@@ -382,11 +386,11 @@ impl Frame<'_, '_> {
                     break;
                 }
             }
-            self.plate([x - 4., y - 4., w + 8., 173.], if hot { WHITE } else { selected.unwrap_or([0.; 4]) });
+            self.plate([x - 4., y - 4., w + 8., height - 5.], if hot { WHITE } else { selected.unwrap_or([0.; 4]) });
             let base = self
                 .cx
                 .view
-                .roster()
+                .local_roster()
                 .get(i)
                 .map(|e| crate::menu::widgets::common::rgba(&e.background_color))
                 .filter(|c| c[3] > 0. && c[..3].iter().sum::<f64>() > 0.04)
@@ -396,22 +400,26 @@ impl Frame<'_, '_> {
             let shade = self.image(r, Some(RAMP), alpha(col(0x0a163c), 0.85));
             wd(self.cx, shade).transform.shear = [-8., 0.];
             self.plate([x + 11., y, w, 2.], alpha(WHITE, 0.27));
-            if let Some(entry) = self.cx.view.roster().get(i) {
+            if let Some(entry) = self.cx.view.local_roster().get(i) {
                 let tex = entry.portrait.clone();
-                let c = if entry.fighter.is_some() { WHITE } else { [0.3, 0.3, 0.3, 1.] };
+                let c = if !blocked && entry.fighter.is_some() { WHITE } else { [0.3, 0.3, 0.3, 1.] };
                 let id = self.image(r, Some(&tex), c);
                 wd(self.cx, id).transform.shear = [-8., 0.];
             } else {
-                self.label(r, "?", 124., col(0xbed0f9));
+                self.label(r, "?", 124. * scale, col(0xbed0f9));
             }
             let mut k = 0;
             for seat in &self.board.seats {
                 if seat.locked && seat.fighter == Some(i) {
                     let (name, color) = tag(seat);
-                    let badge =
-                        [x + 7. + f64::from(k % 2) * 58. - f64::from(k / 2) * 4., y + f64::from(k / 2) * 33., 56., 32.];
+                    let badge = [
+                        x + (7. + f64::from(k % 2) * 58. - f64::from(k / 2) * 4.) * scale,
+                        y + f64::from(k / 2) * 33. * scale,
+                        56. * scale,
+                        32. * scale,
+                    ];
                     self.plate(badge, color);
-                    self.label(badge, &name, 22., col(NAVY));
+                    self.label(badge, &name, 22. * scale, col(NAVY));
                     k += 1;
                 }
             }
@@ -486,7 +494,7 @@ impl Frame<'_, '_> {
         } else {
             let hot = self.target(body, Action::Portrait(i));
             self.image(body, None, alpha(WHITE, if hot { 0.16 } else { 0. }));
-            let entry = seat.fighter.and_then(|k| self.cx.view.roster().get(k));
+            let entry = seat.fighter.and_then(|k| self.cx.view.local_roster().get(k));
             let title = entry.map_or_else(|| words::PICK.to_owned(), |c| c.display_name.clone());
             let picture = seat
                 .skin
@@ -575,13 +583,7 @@ impl Frame<'_, '_> {
             let icon = if slug.is_empty() {
                 None
             } else {
-                self.cx
-                    .view
-                    .bundle
-                    .menu
-                    .as_ref()
-                    .and_then(|m| m.perks.values().find(|p| &p.slug == slug))
-                    .and_then(|p| p.icon.clone())
+                crate::menu::widgets::perks::perk_slug(self.cx.view, slug).and_then(|p| p.icon.clone())
             };
             let center = x + w * 0.5 + (k as f64 - 1.5) * gap;
             let size = gap * 0.51;

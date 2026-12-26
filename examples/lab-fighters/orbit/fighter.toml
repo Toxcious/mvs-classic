@@ -1,0 +1,11 @@
+format = 2
+id = "mod.example.orbit"
+name = "Orbit"
+version = 1
+
+[script]
+abi = 1
+words = ["drone", "zone", "platform", "direction", "given", "taken", "accepted", "hits"]
+reset = "stock"
+moves = ["Palm"]
+helpers = ["Drone", "Zone", "Platform"]

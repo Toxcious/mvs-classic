@@ -244,14 +244,24 @@ pub fn queue_setup(mode: QueueMode, players: &[QueuePlayer], duration: u32) -> M
 /// digits and underscores, at most 64, no name every object has (cleanPerks; UI_PreMatch HandlePerkSelected @31031:
 /// each perk with its slot).
 pub fn clean_perks(v: &Value) -> Vec<String> {
+    clean_perks_to(v, 64, false)
+}
+
+/// (the port's own) [`clean_perks`] for a slot whose pick is a custom fighter: its own perks' ids have '-' too, up to
+/// 80 characters.
+pub fn clean_fighter_perks(v: &Value) -> Vec<String> {
+    clean_perks_to(v, 80, true)
+}
+
+fn clean_perks_to(v: &Value, max: usize, dash: bool) -> Vec<String> {
     let Some(list) = v.as_array() else { return Vec::new() };
     list.iter()
         .take(MAX_PERKS)
         .map(|p| match p.as_str() {
             Some(s)
                 if !s.is_empty()
-                    && s.len() <= 64
-                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && s.len() <= max
+                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || (dash && b == b'-'))
                     && !in_object(s) =>
             {
                 s.to_owned()

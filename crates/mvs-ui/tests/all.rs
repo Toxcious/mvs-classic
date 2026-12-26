@@ -1,6 +1,10 @@
 //! The crate's integration tests in one program: a program each would be linked each. A new file in `tests/` is
 //! listed here, or has a `[[test]]` of its own in `Cargo.toml` when it needs a process to itself.
 
+#[cfg(feature = "custom-fighters")]
+#[path = "common/fighter_grid.rs"]
+mod fighter_grid;
+
 mod collection_chooser;
 mod controls_view;
 mod custom_lobby;
@@ -18,6 +22,7 @@ mod menu_perks;
 mod menu_shop;
 mod menu_view;
 mod menu_widgets;
+mod online_custom_fighters;
 mod partner_nameplate;
 mod pointer_clicks;
 mod pre_match_ally_perks;

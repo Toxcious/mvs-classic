@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 #[derive(Debug, PartialEq, Eq)]
 enum Kind {
     Healing,
+    Element,
     /// Its stacks decay by themselves.
     Decaying,
     /// Lasts as long as the row says, for good at 0.
@@ -19,6 +20,10 @@ fn classify(data: &GameData, sources: &ContactSources, class: &str) -> Result<Ki
         r
     });
     let props = data.buff_defaults.as_ref().and_then(|b| b.get(class)).ok_or("missing class defaults")?;
+    // These have native handlers independent of the instigator's pawn type.
+    if matches!(class, "Buff_Fire_C" | "Buff_Ice_C" | "Buff_Damage_Electric_C" | "Buff_ApplyConfetti_C") {
+        return Ok(Kind::Element);
+    }
     let reg = crate::registry::registry();
     for k in std::iter::once(class).chain(data.buff_supers.get(class).into_iter().flatten().map(String::as_str)) {
         if sources.signature(k) || CHAR.buffs.contains(k) || CHAR.buff_graphs_ported.contains(k) {
@@ -72,6 +77,7 @@ pub(super) struct Contact {
     stacks: u8,
     duration_ms: u16,
     heal_interval_amount: Option<u8>,
+    speed_percent: Option<u16>,
 }
 
 /// The classes the rows name, each with the target (`ally`) and whether a row leaves its duration at 0 (`open`).
@@ -87,17 +93,38 @@ pub(super) fn compile(d: &mut CharData, rows: &[Contact], actor: bool, props: &m
             return Err(format!("contact[{i}].class invalid"));
         }
         let ally = c.heal_interval_amount.is_some();
+        let class = match c.class.as_str() {
+            "fire" => "Buff_Fire_C",
+            "ice" => "Buff_Ice_C",
+            "electric" => "Buff_Damage_Electric_C",
+            "confetti" => "Buff_ApplyConfetti_C",
+            key => key,
+        };
+        let class = if c.speed_percent.is_some() { format!("@status.{}.{}", d.key, class) } else { class.to_string() };
         let demands = d.fighter.pawn.entry(NEEDS.into()).or_insert_with(|| Value::Obj(Props::new()));
         let Value::Obj(demands) = demands else { unreachable!() };
-        let old = demands.get(&c.class).and_then(Value::as_obj);
+        let old = demands.get(&class).and_then(Value::as_obj);
         if old.is_some_and(|o| o["ally"] != Value::Bool(ally)) {
             return Err(format!("contact[{i}].class conflicting target"));
         }
         let open = c.duration_ms == 0 || old.is_some_and(|o| o["open"] == Value::Bool(true));
-        let demand = [("ally".into(), Value::Bool(ally)), ("open".into(), Value::Bool(open))].into();
-        demands.insert(c.class.clone(), Value::Obj(demand));
+        let mut demand: Props = [("ally".into(), Value::Bool(ally)), ("open".into(), Value::Bool(open))].into();
+        if let Some(percent) = c.speed_percent {
+            if ally
+                || open
+                || c.stacks != 1
+                || !(1..=200).contains(&percent)
+                || old.is_some_and(|o| o["speed"].as_f64() != Some(f64::from(percent)))
+            {
+                return Err(format!(
+                    "contact[{i}].speed_percent needs one stack, positive duration and consistent speed in 1..200"
+                ));
+            }
+            demand.insert("speed".into(), Value::Num(f64::from(percent)));
+        }
+        demands.insert(class.clone(), Value::Obj(demand));
         let mut row: Props = [
-            ("AppliedBuffs".into(), Value::Str(c.class.clone())),
+            ("AppliedBuffs".into(), Value::Str(class)),
             ("StackCount".into(), Value::Num(f64::from(c.stacks))),
             ("BuffDuration".into(), Value::Num(f64::from(c.duration_ms) / 1000.)),
             ("ApplyBuffHit?".into(), Value::Bool(true)),
@@ -137,8 +164,30 @@ impl Definition {
         let Some(rows) = self.0.fighter.pawn.get(NEEDS).and_then(Value::as_obj) else { return Ok(()) };
         let mut buffs = mvs_data::fighter::Map::new();
         for (k, v) in rows {
-            let kind = classify(data, sources, k).map_err(|why| format!("contact.class {k}: {why}"))?;
             let v = v.as_obj().expect("compiled demand");
+            if let Some(percent) = v.get("speed").and_then(Value::as_f64) {
+                buffs.insert(
+                    k.clone(),
+                    [
+                        ("SpeedMod".into(), Value::Num(percent / 100.)),
+                        ("CanRefresh".into(), Value::Bool(true)),
+                        ("IsDebuff".into(), Value::Bool(percent < 100.)),
+                    ]
+                    .into(),
+                );
+                continue;
+            }
+            let kind = classify(data, sources, k).map_err(|why| format!("contact.class {k}: {why}"))?;
+            if k == "Buff_ApplyConfetti_C" {
+                for sub in ["Buff_ConfettiCount_C", "Buff_Fire_C"] {
+                    let defaults = data
+                        .buff_defaults
+                        .as_ref()
+                        .and_then(|b| b.get(sub))
+                        .ok_or_else(|| format!("contact: missing {sub}"))?;
+                    buffs.insert(sub.into(), defaults.clone());
+                }
+            }
             if (kind == Kind::Healing) != (v["ally"] == Value::Bool(true)) {
                 return Err(format!("contact.class {k}: healing requires an ally row and debuffs require enemy hits"));
             }
@@ -156,7 +205,7 @@ pub(super) fn validate(data: &GameData, d: &CharData) -> Result<(), String> {
     if let Some(rows) = d.fighter.pawn.get(NEEDS).and_then(Value::as_obj) {
         for k in rows.keys() {
             if !d.fighter.buffs.as_ref().is_some_and(|b| b.contains_key(k))
-                || !data.buff_defaults.as_ref().is_some_and(|b| b.contains_key(k))
+                || (!k.starts_with("@status.") && !data.buff_defaults.as_ref().is_some_and(|b| b.contains_key(k)))
             {
                 return Err(format!("contact.class {k}: unresolved before binding"));
             }

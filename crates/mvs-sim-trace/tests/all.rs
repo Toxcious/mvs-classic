@@ -76,6 +76,8 @@ mod marvin_ray_paths;
 mod marvin_ufo_paths;
 mod montage_nav_state;
 mod mutator_paths;
+mod package_companion;
+mod package_parity;
 mod pad_press_stick_paths;
 mod parry_rule;
 mod perk_match_paths;

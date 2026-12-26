@@ -1229,7 +1229,7 @@ impl LocalPlay {
     fn open_editor(&mut self, cx: &mut Cx<'_>, id: usize, i: usize, step: i32) {
         let seat = &self.board.seats[i];
         let Some(fighter) = seat.fighter else { return };
-        let c = cx.view.roster()[fighter].clone();
+        let c = cx.view.local_roster()[fighter].clone();
         let skin = seat.skin.clone();
         let team = seat.team;
         let ally = self

@@ -57,6 +57,12 @@ struct Actor {
 /// The screen's voices.
 #[derive(Debug)]
 pub struct PreMatchVoice {
+    #[cfg(feature = "custom-fighters")]
+    packages: crate::packages::PreviewVoices,
+    #[cfg(feature = "custom-fighters")]
+    pending: Option<(f64, PreMatchCall)>,
+    #[cfg(feature = "custom-fighters")]
+    bound: Option<std::sync::Weak<mvs_audio::package::Bank>>,
     /// The stored announcer pack, once read.
     announcer: Option<AnnouncerPack>,
     /// The data read so far (the opening read, then a settle's): a character is read once.
@@ -106,7 +112,9 @@ impl PreMatchVoice {
             .ok()
             .and_then(|l| l.iter().find(|(lv, _)| lv == level).or(l.first()).map(|(_, k)| k.clone()))
             .unwrap_or_default();
-        let data = match GameData::load(store, keys, &stage) {
+        // A package has no store character. Keep the other players' rows on rematch.
+        let base: Vec<_> = keys.iter().copied().filter(|k| !mvs_data::is_package_key(k)).collect();
+        let data = match GameData::load(store, &base, &stage) {
             Ok(d) => Some(Arc::new(d)),
             Err(e) => {
                 eprintln!("mvs: pre-match voice: no data: {e:?}");
@@ -123,6 +131,12 @@ impl PreMatchVoice {
         let seed =
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
         let mut v = PreMatchVoice {
+            #[cfg(feature = "custom-fighters")]
+            packages: Default::default(),
+            #[cfg(feature = "custom-fighters")]
+            pending: None,
+            #[cfg(feature = "custom-fighters")]
+            bound: None,
             cache: data.into_iter().collect(),
             announcer,
             stage,
@@ -141,6 +155,12 @@ impl PreMatchVoice {
         };
         v.hold(audio);
         v
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) fn with_packages(mut self, packages: crate::packages::PreviewVoices) -> Self {
+        self.packages = packages;
+        self
     }
 
     fn random(&mut self, n: f64) -> f64 {
@@ -233,6 +253,15 @@ impl PreMatchVoice {
         spec: Option<&PreviewSpec>,
     ) {
         let a = self.actors.entry(preview).or_default();
+        #[cfg(feature = "custom-fighters")]
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|(_, call)| matches!(call, PreMatchCall::PlayVo { preview: slot, .. } if *slot == preview))
+            && a.key.as_deref() != spec.map(|s| s.key.as_str())
+        {
+            self.pending = None;
+        }
         a.key = spec.map(|s| s.key.clone());
         a.skin = spec.map(|s| s.skin.clone()).unwrap_or_default();
         if preview != LOCAL_PREVIEW {
@@ -254,6 +283,7 @@ impl PreMatchVoice {
         if let Some(key) = self
             .held
             .clone()
+            .filter(|k| !mvs_data::is_package_key(k))
             .filter(|k| !self.cache.iter().any(|d| d.chars.contains_key(k)) && !self.given_up.contains(k))
         {
             let (store, stage, k) = (store.clone(), self.stage.clone(), key.clone());
@@ -293,6 +323,9 @@ impl PreMatchVoice {
     }
 
     fn read(&mut self, store: &mvs_store::Store, key: &str) -> Option<Arc<GameData>> {
+        if mvs_data::is_package_key(key) {
+            return None;
+        }
         if let Some(d) = self.cache.iter().find(|d| d.chars.contains_key(key)) {
             return Some(d.clone());
         }
@@ -327,6 +360,17 @@ impl PreMatchVoice {
 
     /// What the widget left for the sound side: a preview's line, or the announcer's.
     pub fn calls(&mut self, store: &mvs_store::Store, audio: &mut Option<Audio>, now: f64, calls: Vec<PreMatchCall>) {
+        // Drop a delayed request if the model failed to load or has no
+        // presentation. Never play a late select line over the next screen.
+        #[cfg(feature = "custom-fighters")]
+        if let Some((due, PreMatchCall::PlayVo { preview, alias, tags, always })) = self.pending.take()
+            && now <= due
+        {
+            self.play_vo(store, audio, now, preview, &alias, &tags, always);
+            if let Some((expiry, _)) = &mut self.pending {
+                *expiry = due;
+            }
+        }
         for c in calls {
             match c {
                 PreMatchCall::PlayVo { preview, alias, tags, always } => {
@@ -353,6 +397,47 @@ impl PreMatchVoice {
         }
         let Some(a) = self.actors.get(&preview) else { return };
         let Some(key) = a.key.clone() else { return };
+        #[cfg(feature = "custom-fighters")]
+        if mvs_data::is_package_key(&key) {
+            if now < a.until || (!always && self.speakers.iter().any(|u| *u > now)) {
+                return;
+            }
+            // The preview already loaded and validated this revision. A fast
+            // lock can precede its model. Retry while the same actor is on screen.
+            let Some(voice) = self.packages.voice(&key) else {
+                if always || self.pending.is_none() {
+                    self.pending = Some((
+                        now + 2.0,
+                        PreMatchCall::PlayVo { preview, alias: alias.into(), tags: tags.into(), always },
+                    ));
+                }
+                return;
+            };
+            let Some(voice) = voice else { return };
+            let skin = a.skin.clone();
+            let recent = a.recent;
+            let rows = voice.data.fighter.vo.as_deref().unwrap_or_default();
+            let Some((pick, name)) = self.pick(rows, alias, tags, recent) else { return };
+            let Some((event, duration)) = voice.event(&skin, name) else { return };
+            if let Some(audio) = audio {
+                let bank = Arc::downgrade(&voice.bank);
+                if !self.bound.as_ref().is_some_and(|old| old.ptr_eq(&bank)) {
+                    audio.bind_packages(self.tick, std::iter::once((OWNER, &voice.bank)));
+                    self.bound = Some(bank);
+                }
+            }
+            call(
+                audio,
+                self.tick,
+                Call::Post { ev: event.to_owned(), owner: Some(OWNER), key: None, stop_key: None, at: None },
+            );
+            let actor = self.actors.entry(preview).or_default();
+            actor.recent = pick;
+            actor.until = now + duration;
+            self.speakers.retain(|u| *u > now);
+            self.speakers.push(actor.until);
+            return;
+        }
         // (a press before the settle takes the data as the settle would; any other preview's is read for the line)
         let data = if self.held.as_deref() == Some(&key) {
             if self.held_data.is_none() {
@@ -374,20 +459,27 @@ impl PreMatchVoice {
         let Some(c) = data.chars.get(&key) else { return };
         let skin = skin_vo_data(c, c, Some(skin.as_str()).filter(|s| !s.is_empty()));
         let rows = skin.rows.unwrap_or(&[]);
+        let Some((pick, ev)) = self.pick(rows, alias, tags, recent) else { return };
+        let a = self.actors.entry(preview).or_default();
+        a.recent = pick;
+        if let Some(u) = self.post(audio, now, ev) {
+            self.actors.entry(preview).or_default().until = u;
+        }
+    }
+
+    fn pick<'a>(
+        &mut self,
+        rows: &'a [mvs_data::fighter::VoRow],
+        alias: &str,
+        tags: &str,
+        recent: i32,
+    ) -> Option<(i32, &'a str)> {
         let tags: Vec<&str> = tags.split('|').filter(|t| !t.is_empty()).collect();
         let pick = select_vo(rows, alias, &tags, mvs_sim::math::narrow(f64::from(recent)), |n| {
             mvs_sim::math::narrow(self.random(f64::from(n)))
         });
-        let Some(ev) =
-            usize::try_from(pick).ok().and_then(|i| rows.get(i)).and_then(|r| r.3.clone()).filter(|e| !e.is_empty())
-        else {
-            return;
-        };
-        let a = self.actors.entry(preview).or_default();
-        a.recent = pick;
-        if let Some(u) = self.post(audio, now, &ev) {
-            self.actors.entry(preview).or_default().until = u;
-        }
+        let name = rows.get(usize::try_from(pick).ok()?)?.3.as_deref().filter(|e| !e.is_empty())?;
+        Some((pick, name))
     }
 
     fn announce(&mut self, audio: &mut Option<Audio>, now: f64, line: AnnouncerLine) {
@@ -413,6 +505,12 @@ impl PreMatchVoice {
     /// The screen's end: the lines let go.
     pub fn end(&mut self, audio: &mut Option<Audio>) {
         self.over = true;
+        #[cfg(feature = "custom-fighters")]
+        if self.bound.take().is_some()
+            && let Some(audio) = audio
+        {
+            audio.bind_packages(self.tick, std::iter::empty());
+        }
         self.held_data = None;
         self.hold(audio);
     }

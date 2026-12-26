@@ -116,7 +116,7 @@ fn skeleton(store: &mvs_store::Store, pack: &mvs_store::Pack, path: &str) -> Res
             e.check()?;
             Ok(e)
         },
-        |_| 0,
+        |_| if path.starts_with("/UserModel/") { pack.byte_size(path).unwrap_or(1) } else { 0 },
     )
 }
 
@@ -283,6 +283,30 @@ pub struct Clips {
 }
 
 impl Clips {
+    /// Bind an in-memory library of converted MVA3 clips to a single skeleton.
+    #[cfg(feature = "custom-fighters")]
+    pub fn embedded(skeleton: SkeletonEntry, library: Vec<(String, Vec<u8>)>) -> Result<Clips> {
+        skeleton.check()?;
+        let n = skeleton.bones.len();
+        let mut out = Clips::default();
+        for (name, data) in library {
+            let anim =
+                AnimClip::shared(Arc::new(data), &name).map_err(|why| Error::Format { what: name.clone(), why })?;
+            if anim.skeleton != skeleton.path || anim.bone_end > n || out.by_name.contains_key(&name) {
+                return Err(Error::Format { what: name, why: "duplicate clip or incompatible skeleton".into() });
+            }
+            let mut bones = vec![0; n];
+            for i in 0..anim.tracks {
+                bones[anim.track_bone(i) as usize] = TRACKED | if anim.track_has_scale(i) { 0 } else { NO_SCALE };
+            }
+            out.by_name.insert(name.clone(), out.clips.len());
+            let additive = anim.additive_type != 0.0;
+            out.clips.push(RenderClip { name, anim, skel: 0, additive, bones });
+        }
+        out.skeletons.push(ClipSkeleton::new(skeleton, n));
+        Ok(out)
+    }
+
     /// The clips `paths` names (clip name -> AnimSequence object path), with their Skeletons, from `store`.
     pub fn load<'p>(store: &mvs_store::Store, paths: impl IntoIterator<Item = (&'p str, &'p str)>) -> Result<Clips> {
         let anims = store.kind("animation")?;
@@ -684,9 +708,9 @@ fn normalize_all(r: &mut [f32]) {
 
 /// One ModifyBone node fed from HeadScale.
 #[derive(Clone, Copy, Debug)]
-pub struct HeadScaleNode {
+pub struct HeadScaleNode<B = &'static str> {
     pub node: &'static str,
-    pub bone: &'static str,
+    pub bone: B,
     pub factor: f64,
     pub gated: bool,
     pub moves: [f64; 3],
@@ -708,11 +732,11 @@ struct HeadResolved {
 pub struct HeadScaleStep(Vec<HeadResolved>);
 
 impl HeadScaleStep {
-    pub fn new(names: &[String], nodes: &[HeadScaleNode]) -> Option<HeadScaleStep> {
+    pub fn new<B: AsRef<str>>(names: &[String], nodes: &[HeadScaleNode<B>]) -> Option<HeadScaleStep> {
         let list: Vec<HeadResolved> = nodes
             .iter()
             .filter_map(|n| {
-                let i = names.iter().position(|b| b == n.bone)?;
+                let i = names.iter().position(|b| b == n.bone.as_ref())?;
                 let m = n.moves;
                 Some(HeadResolved {
                     i,

@@ -1,0 +1,14 @@
+format = 2
+id = "mod.example.squall"
+name = "Squall"
+version = 1
+rig = true
+
+[script]
+abi = 1
+words = ["charge"]
+reset = "stock"
+meter = { word = "charge", max = 3 }
+forms = [{ scale = 1.0, speed = 0.9, jump = 1.1, gravity = 0.6, air_control = 1.4, hurt = [0, 0, 32, 60], name = "Glide" }]
+moves = ["Sweep", "Gust", "Tuck"]
+form_order = ["Glide"]

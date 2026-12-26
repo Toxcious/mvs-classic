@@ -140,12 +140,38 @@ cargo dev tool gamedata-dump --out .scratch/dump /GameData/Char/taz
 This writes `.scratch/dump/GameData_Char_taz.txt`: the pawn's class defaults and components, the attack tables, every
 montage with its notifies. Without `--out` it only checks that every entry decodes.
 
-### Custom moves in the offline Lab
+### Custom fighter moves
 
 The optional `custom-fighters` feature compiles [TOML moves](src/package/moves.rs) before play.
 The resulting pawn tables, montages and sampled shapes use the normal attack, branch and contact paths.
 [Guard binding](src/package/guards.rs) adds per-character entries to the match's condition table.
-Keep all parsed data and asset lookup outside the tick. See [the format and checks](../../docs/custom-fighters-plan.md#writing-moves).
+For a [full simulation package](src/package/full.rs), validate the fields in its section, install them on the
+definition and resolve store references in `lab_world`. See [the two source forms](../../docs/fighter-format.md).
+Keep all parsed data and asset lookup outside the tick. See [how to check a package](../../docs/making-fighters.md#check-a-package).
+
+For [scripted packages](../../docs/fighter-format.md#script-bindings), call `with_script` after
+`with_simulation` or before `with_moves`. The [full binder](src/package/script/full.rs) resolves each
+guest index to one local attack row, keeping its conditions and air or ground requirement.
+The short move compiler fills the binding as it installs the moves. The app checks `mvs.names`
+against the manifest before either script runs.
+
+[Scripted actors](../../docs/fighter-format/actors.md) share registry hooks
+in [entities](src/package/full/entities.rs). Keep the creator separate
+from the current owner. Reflection transfers the hit and leaves the
+definition, script and authored cues with the creator. Add new movement
+or contact behavior as a validated [component](../../docs/fighter-format/components.md).
+[Decisions](src/package/full/decisions.rs) checks the selected response
+before running any operation. Keep mutable state in the rollback snapshot
+and describe it in [actor traces](../mvs-sim-trace/src/actors.rs).
+
+The offline [companion proof](../mvs-sim-trace/tests/package_companion.rs)
+builds a temporary package from the developer's import. It checks attack
+selection and recorded inputs with the original fighter absent from
+the package match. Keep the fixture and its guest behind `package-parity`.
+
+[Pose layers](src/package/full/layers.rs) advance with the fighter's animation clock.
+Their blend weights and times belong to the simulation snapshot. Meshes, materials and
+sample banks belong to the presentation and are never consulted for a hit or a move.
 
 ## Reading the build
 

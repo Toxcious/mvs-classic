@@ -169,7 +169,20 @@ fn born_pawn(
     let mut seq = w.pawn_seq.unwrap_or(0);
     // (the port's own crowd modes spawn without end while their player keeps the first id all run: their spawns
     // pass over the ids still in use, `modes::crowd`)
-    if crate::modes::crowd::on(w) {
+    // A long-lived summoned body may still occupy an id after the shared
+    // counter wraps. Never hand a native spawn its live id or vice versa.
+    #[cfg(feature = "custom-fighters")]
+    let reserved = in_use(w, MINION_ID_BASE + seq % MINION_IDS)
+        && (mvs_data::is_package_key(&key)
+            || w.pawns.as_ref().is_some_and(|ps| {
+                ps.iter().any(|&p| {
+                    w.fighter(p).id == MINION_ID_BASE + seq % MINION_IDS
+                        && mvs_data::is_package_key(w.names.str(w.fighter(p).ch))
+                })
+            }));
+    #[cfg(not(feature = "custom-fighters"))]
+    let reserved = false;
+    if reserved || crate::modes::crowd::on(w) {
         let mut tries = 0;
         while in_use(w, MINION_ID_BASE + seq % MINION_IDS) && tries < MINION_IDS {
             seq += 1;
@@ -181,7 +194,15 @@ fn born_pawn(
         panic!("{fn_name}: the id {id} is still in use");
     }
     w.pawn_seq = Some(seq + 1);
-    let hooks = Hooks::bind(w.registry, &key, fn_name).unwrap_or_else(|e| panic!("{fn_name}: {e:?}"));
+    let native = || Hooks::bind(w.registry, &key, fn_name).unwrap_or_else(|e| panic!("{fn_name}: {e:?}"));
+    #[cfg(feature = "custom-fighters")]
+    let hooks = if mvs_data::is_package_key(&key) {
+        Hooks { char: crate::package::full::hooks::for_data(&w.data.chars[&key]), pickup: None }
+    } else {
+        native()
+    };
+    #[cfg(not(feature = "custom-fighters"))]
+    let hooks = native();
     let seed = crate::math::dbl::to_int32(
         f64::from(id) * 104_729.0 + f64::from(seq) * 7919.0 + f64::from(w.flow.tick) * 31337.0,
     );
@@ -221,6 +242,18 @@ fn born_pawn(
         None => world_clock(w, m),
     }
     crate::world::reset::new_pawn(w, m, x, y, facing);
+    // A package copy must have its team and independent state before
+    // the first overlap. Only players receive a Wasm instance.
+    #[cfg(feature = "custom-fighters")]
+    if let Some(owner) = clock.filter(|_| mvs_data::is_package_key(&key)) {
+        let team = w.fighter(owner).team.team;
+        let fr = w.fighter_mut(m);
+        fr.team.team = team;
+        fr.life.not_player_character = true;
+        fr.life.is_minion = true;
+        fr.life.minion_creator = Some(owner);
+        crate::package::slots::reset(w, m, false);
+    }
     let blast_in = crate::world::blast::blast_overlaps(w, m);
     {
         let fr = w.fighter_mut(m);
@@ -588,10 +621,14 @@ pub fn prune_controllers(w: &mut World) {
 /// frame before), on the predicted line its held copy once a predicted step has made one; a demo controller's the
 /// calls its graph made on the pawn since its last frame; none without a controller.
 pub fn pawn_input(w: &mut World, f: FighterId, closed: bool, inputs: &[InputState]) -> InputState {
-    let Some(ctl) = w.pawn_ctl.ctl.get(&f) else { return NO_INPUT };
     if closed {
         return NO_INPUT;
     }
+    #[cfg(feature = "custom-fighters")]
+    if let Some(input) = crate::package::script::bodies::input(w, f) {
+        return canon_input(&input);
+    }
+    let Some(ctl) = w.pawn_ctl.ctl.get(&f) else { return NO_INPUT };
     match ctl {
         PawnCtl::Player => inputs.first().copied().unwrap_or(NO_INPUT),
         PawnCtl::Demo(d) => {
@@ -770,6 +807,10 @@ pub fn drop_pawns(w: &mut World) {
         w.fighter_mut(m).life.dead = Real::INFINITY;
     }
     // (`f.peers = w.fighters`: the port's fighters read the World's lists)
+    // On a full reset all spawned actors have already gone away. Retire
+    // package shells here so only a new arena generation can reuse them.
+    #[cfg(feature = "custom-fighters")]
+    w.fighters.retain(|_, f| !f.life.is_minion || !mvs_data::is_package_key(w.names.str(f.ch)));
     w.pawn_seq = None;
     w.pawn_ctl.ctl.clear();
     w.pawn_ctl.new_pawns.clear();

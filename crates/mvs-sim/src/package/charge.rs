@@ -6,7 +6,7 @@ use crate::{
     fighter::{anim, control},
 };
 
-pub(super) fn install(m: &Move, h: &Hold, links: &[Link]) -> Result<Notify, String> {
+pub(super) fn install(m: &Move, h: &Hold, links: &[Link], d: &mvs_data::CharData) -> Result<Notify, String> {
     let Some(i) = m.sections.iter().position(|s| s.name == h.section) else {
         return Err(format!("hold.section unknown {}", h.section));
     };
@@ -26,7 +26,7 @@ pub(super) fn install(m: &Move, h: &Hold, links: &[Link]) -> Result<Notify, Stri
             return Err(format!("hold.{k} {v} multiplier exceeds arithmetic range"));
         }
     }
-    let p: Props = [
+    let mut p: Props = [
         ("@hold".into(), Value::Str(h.section.clone())),
         ("@duration".into(), Value::Num(duration)),
         ("PressedButton".into(), row(&button(&m.button)?)),
@@ -35,6 +35,40 @@ pub(super) fn install(m: &Move, h: &Hold, links: &[Link]) -> Result<Notify, Stri
         ("MaxKnockBackMultiplier".into(), Value::Num(h.knockback)),
     ]
     .into();
+    // MoveCommand floors this scale at one. Reject a setting that would silently do nothing.
+    if !(1.0..=1_000_000.).contains(&h.movement) {
+        return Err(format!("hold.movement {} expected 1..1000000", h.movement));
+    }
+    if h.movement != 1. {
+        p.insert("MaxMovementMultiplier".into(), Value::Num(h.movement));
+    }
+    if let Some([steps, degrees]) = h.steering {
+        if h.aim.is_none() || steps == 0 || steps > degrees || degrees > 180 {
+            return Err("hold.steering needs aim and 1 <= steps <= degrees <= 180".into());
+        }
+        p.insert("@steps".into(), Value::Num(f64::from(steps)));
+        p.insert("@arc".into(), Value::Num(f64::from(degrees)));
+    }
+    if let Some(name) = &h.aim {
+        let field = crate::package::slots::find(d, name)?;
+        if field["kind"].as_str() != Some("counter")
+            || crate::package::slots::int(field, "min") > -180
+            || crate::package::slots::int(field, "max") < 180
+        {
+            return Err("hold.aim needs a counter spanning -180 to 180 degrees".into());
+        }
+        p.insert("@aim_slot".into(), field["slot"].clone());
+    }
+    if let Some(name) = &h.save {
+        let field = crate::package::slots::find(d, name)?;
+        if !matches!(field["kind"].as_str(), Some("counter" | "meter"))
+            || crate::package::slots::int(field, "min") != 0
+            || crate::package::slots::int(field, "max") != 100
+        {
+            return Err("hold.save requires a counter or meter with bounds 0..100".into());
+        }
+        p.insert("slot".into(), field["slot"].clone());
+    }
     Ok(timed("AnimNotify_ChargingAttack_C", [section.at.at(m.frames), end.at(m.frames)], p))
 }
 
@@ -50,6 +84,11 @@ pub(crate) fn begin(w: &mut World, f: FighterId, n: NotifyRef, idx: i32, p: &Pro
     };
     let fi = w.fighter_mut(f);
     fi.branching.charge_btn = Some(anim::ChargeBtn::Attack(button));
+    if p.contains_key("@steps")
+        && let crate::chars::CharState::Package(values) = &mut fi.cs
+    {
+        values[usize::try_from(crate::package::slots::int(p, "@aim_slot")).expect("aim slot")] = 0;
+    }
     let c = &mut fi.charge;
     c.charge_notify = idx;
     c.charge_released = false;
@@ -58,6 +97,12 @@ pub(crate) fn begin(w: &mut World, f: FighterId, n: NotifyRef, idx: i32, p: &Pro
         crate::math::narrow(p["@duration"].as_f64().expect("compiled duration"))
             * c.charge_attack_multiplier.unwrap_or(1.),
     );
+    if p.contains_key("slot")
+        && let crate::chars::CharState::Package(values) = &fi.cs
+    {
+        let saved = crate::real(values[crate::package::slots::index(p)]);
+        c.charge_start_time -= saved / 100. * c.charge_total_time.expect("hold duration");
+    }
     control::update_charge_values(w, f, n);
     if control::charge_held(w, f) == Some(false) {
         control::release_charge(w, f, None);
@@ -73,9 +118,23 @@ fn current(w: &World, f: FighterId) -> Option<NotifyRef> {
     Some(NotifyRef { montage, index })
 }
 
+/// A delayed shot uses the direction held during the cast, even if the player
+/// has let go of the stick during the release animation.
+pub(crate) fn saved_angle(w: &World, f: FighterId) -> Option<crate::Real> {
+    let n = current(w, f)?;
+    let p = &control::notify_def(&w.data, w, f, n)?.p;
+    let i = usize::try_from(crate::math::dbl::to_int32(p.get("@aim_slot")?.as_f64()?)).ok()?;
+    let crate::chars::CharState::Package(values) = &w.fighter(f).cs else { return None };
+    Some(crate::real(*values.get(i)?))
+}
+
 pub(crate) fn charged(w: &World, f: FighterId) -> bool {
+    released_at(w, f, 1.)
+}
+
+pub(crate) fn released_at(w: &World, f: FighterId, minimum: crate::Real) -> bool {
     let c = &w.fighter(f).charge;
-    c.charge_released && c.charge_pct >= 1. && current(w, f).is_some()
+    c.charge_released && c.charge_pct >= minimum && current(w, f).is_some()
 }
 
 /// Hits during the hold see only the amount earned on this fighter tick.
@@ -83,6 +142,30 @@ pub(crate) fn update(w: &mut World, f: FighterId) {
     if !w.fighter(f).charge.charge_released
         && let Some(n) = current(w, f)
     {
+        // The input advances one notch per montage tick. Release can update
+        // damage again on this tick and must not also move the aim.
+        if let Some(p) = control::notify_def(&w.data, w, f, n).map(|d| &d.p)
+            && p.contains_key("@steps")
+        {
+            let steps = crate::package::slots::int(p, "@steps");
+            let arc = crate::package::slots::int(p, "@arc");
+            let slot = usize::try_from(crate::package::slots::int(p, "@aim_slot")).expect("aim slot");
+            let me = w.fighter_mut(f);
+            let y = me.controls.inp.y;
+            if let crate::chars::CharState::Package(values) = &mut me.cs {
+                let angle = values[slot].clamp(-arc, arc);
+                let index = (angle.abs() * steps + arc / 2) / arc * angle.signum();
+                let delta = if y > 0.3 {
+                    1
+                } else if y < -0.3 {
+                    -1
+                } else {
+                    0
+                };
+                let next = (index + delta).clamp(-steps, steps);
+                values[slot] = next.signum() * ((next.abs() * arc + steps / 2) / steps);
+            }
+        }
         control::update_charge_values(w, f, n);
     }
 }

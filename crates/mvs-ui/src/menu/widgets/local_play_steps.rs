@@ -41,6 +41,10 @@ pub fn perk_data_from_slugs(view: &MenuView, slugs: &[String]) -> Vec<Option<Per
             if s.is_empty() {
                 return None;
             }
+            #[cfg(feature = "custom-fighters")]
+            if s.contains('#') {
+                return perk_data(view, Some(s));
+            }
             let id = menu.perks.iter().find(|(_, p)| p.slug == *s).map(|(id, _)| id.clone());
             perk_data(view, id.as_deref())
         })

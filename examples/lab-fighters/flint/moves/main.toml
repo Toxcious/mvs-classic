@@ -1,0 +1,42 @@
+# Skip a stone. On contact it hurts a rival or patches up a teammate.
+[[moves]]
+name = "Skip"
+button = "attack"
+air = false
+direction = "neutral"
+slot = "FullBody"
+frames = 22
+windows = {}
+
+[[moves.actors]]
+at = 2
+socket = "hand"
+offset = [35, 0]
+frames = 90
+radius = 28
+motion = { kind = "shot", velocity = [900, 0], gravity = 0 }
+hit = { damage = 7, base = 340, scaling = 60, launch = [1, 1], pause = 0 }
+end = { hit = true, ground = true, wall = true, stock_loss = true }
+clank = true
+heal_ally = 3
+
+# Four pulses follow the ground. Interrupt the cast to stop the wave.
+[[moves]]
+name = "Fault"
+button = "special"
+air = false
+direction = "neutral"
+slot = "FullBody"
+frames = 40
+windows = {}
+
+[[moves.actors]]
+at = 2
+socket = "feet"
+offset = [100, 25]
+frames = 32
+delay = 4
+radius = 45
+motion = { kind = "wave", interval = 9, stride = 90 }
+hit = { damage = 4, base = 300, scaling = 55, launch = [1, 2], pause = 0 }
+end = { interruption = true, stock_loss = true }

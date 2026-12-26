@@ -3,6 +3,10 @@
 For whoever maintains the repo or a fork of it: how a release is packed and published. Building and changing the
 game is `docs/development.md`; nothing here is needed for that.
 
+The game zips include support for [custom fighters](mods.md#custom-fighters), switched off by default.
+Players install fighters separately in the launcher. The [examples](../examples/lab-fighters/README.md)
+and [command line checks](making-fighters.md#check-a-package) are available from the source tree.
+
 ## Pack a release on Linux
 On Linux, `cargo run --release -p mvs-dist -- build --version <x.y.z>` makes the whole release: the Windows and
 Linux game zips and the relay's zip. It builds the Linux game and relay in the container (`--game-linux` and

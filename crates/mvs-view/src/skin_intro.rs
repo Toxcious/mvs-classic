@@ -168,6 +168,8 @@ pub struct SkinIntro {
     /// The default intro's AnimNotify_TurnOffOutline states, by index in its notifies.
     def_outline: Vec<usize>,
     own: Montage,
+    #[cfg(feature = "custom-fighters")]
+    effect_montage: Option<Name>,
     /// The skin's montage, positioned by the view for its pose.
     player: MontageState<()>,
     /// The sound notifies: time and AkEvent.
@@ -209,6 +211,17 @@ impl SkinIntro {
         }
         // the look's sub-meshes and their tags (a part the look does not list, a default part kept, has none)
         let subs: &[SubMesh] = draws.look(&skin.name).map_or(&d.skin.sub_meshes, |l| &l.sub_meshes);
+        // A full package keeps each skin montage in the validated timeline,
+        // so the normal effect handlers can resolve its notify references.
+        let effect_montage = if cfg!(feature = "custom-fighters")
+            && d.pawn.contains_key("@simulation")
+            && d.montages.contains_key(name)
+            && own.notifies.iter().any(|n| intro_effect(&n.cls))
+        {
+            w.names.get(name)
+        } else {
+            None
+        };
         let mut sounds = Vec::new();
         let mut parts = Vec::new();
         for n in &own.notifies {
@@ -239,7 +252,7 @@ impl SkinIntro {
                 } else {
                     parts.push(IntroPart { t: n.t, dur: n.dur, visible: flag(n, "Visible"), keys });
                 }
-            } else {
+            } else if effect_montage.is_none() || !intro_effect(&n.cls) {
                 warn_once(format!("skin intro {name}: notify {} not presented", n.cls));
             }
         }
@@ -262,6 +275,8 @@ impl SkinIntro {
             def_anims,
             def_outline,
             own: own.clone(),
+            #[cfg(feature = "custom-fighters")]
+            effect_montage,
             player: MontageState::new((), true),
             sounds,
             parts,
@@ -273,6 +288,11 @@ impl SkinIntro {
             on: false,
             heard: -1.0,
         })
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) fn effects(&self) -> Option<IntroEffects> {
+        self.on.then_some(IntroEffects { montage: self.effect_montage?, pos: self.pos + 1e-6 })
     }
 
     /// The sim's intro name.
@@ -390,5 +410,142 @@ impl SkinIntro {
             }
         }
         self.heard = self.pos + 1e-6;
+    }
+}
+
+/// The selected costume's introduction can outlast the simulation's
+/// default introduction. Use the same position as its clip and sound.
+#[cfg(feature = "custom-fighters")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IntroEffects {
+    montage: Name,
+    pos: f64,
+}
+
+#[cfg(feature = "custom-fighters")]
+impl IntroEffects {
+    /// Collect presentation-only events. Crossing an end, interruption and
+    /// replay all release the previous window before another can open.
+    pub fn events(previous: Option<Self>, current: Option<Self>, w: &World, f: FighterId, out: &mut Vec<Event>) {
+        if previous == current {
+            return;
+        }
+        let d = w.char_data(f);
+        if !mvs_sim::package::has_simulation(d) {
+            return;
+        }
+        let fighter = w.fighter(f).id;
+        let left = mvs_sim::fighter::facing(w, f) < 0.;
+        let mut emit = |montage, from, to| {
+            if let Some(m) = d.fighter.montages.get(w.names.str(montage)) {
+                Self::crossed(&m.notifies, montage, from, to, fighter, left, out);
+            }
+        };
+        if let (Some(a), Some(b)) = (previous, current)
+            && a.montage == b.montage
+            && a.pos <= b.pos
+        {
+            emit(b.montage, a.pos, Some(b.pos));
+            return;
+        }
+        if let Some(a) = previous {
+            emit(a.montage, a.pos, None);
+        }
+        if let Some(b) = current {
+            emit(b.montage, -1., Some(b.pos));
+        }
+    }
+
+    fn crossed(
+        notes: &[mvs_data::fighter::Notify],
+        montage: Name,
+        from: f64,
+        to: Option<f64>,
+        fighter: i32,
+        left: bool,
+        out: &mut Vec<Event>,
+    ) {
+        for (i, note) in notes.iter().enumerate() {
+            if !intro_effect(&note.cls) {
+                continue;
+            }
+            let n = mvs_sim::events::NotifyRef { montage, index: i as u32 };
+            let play = note.cls == "AnimNotify_PlayVFX_C";
+            let send = |on| {
+                if play {
+                    Event::NotifyVfx { fighter, n, on, left, copy: false, poly: false }
+                } else {
+                    Event::ParticleNotify { fighter, n, on, left, copy: false, poly: false }
+                }
+            };
+            let began = from < note.t && to.is_some_and(|p| p >= note.t);
+            if began {
+                out.push(send(true));
+            }
+            let timed = if play {
+                note.state && flag(note, "KillOnNotifyEnd")
+            } else {
+                matches!(note.cls.as_str(), "AnimNotifyState_PlayTimedVFX" | "AnimNotifyState_TimedParticleEffect")
+            };
+            let end = note.t + note.dur;
+            if timed && (began || (from >= note.t && from < end)) && to.is_none_or(|p| p >= end) {
+                out.push(send(false));
+            }
+        }
+    }
+}
+
+fn intro_effect(class: &str) -> bool {
+    matches!(
+        class,
+        "AnimNotify_PlayVFX_C"
+            | "AnimNotifyState_PlayTimedVFX"
+            | "AnimNotifyState_TimedParticleEffect"
+            | "AnimNotify_PlayParticleEffect"
+            | "AnimNotify_PlaySingleShotVFX"
+    )
+}
+
+#[cfg(all(test, feature = "custom-fighters"))]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn note(class: &str, kill: bool) -> mvs_data::fighter::Notify {
+        serde_json::from_value(json!({
+            "cls":class,"state":true,"t":0.25,"dur":0.5,"track":0,"tick":"Queued","p":{"KillOnNotifyEnd":kill}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn costume_cues_follow_the_view_clock_and_release_on_interruption() {
+        let notes = [
+            note("Ak_OneShot_C", false),
+            note("AnimNotify_PlayVFX_C", true),
+            note("AnimNotify_PlayVFX_C", false),
+            note("AnimNotifyState_TimedParticleEffect", false),
+            note("AnimNotify_PlaySingleShotVFX", false),
+        ];
+        let events = |from, to| {
+            let mut out = Vec::new();
+            IntroEffects::crossed(&notes, Name(7), from, to, 3, true, &mut out);
+            out.into_iter()
+                .map(|e| match e {
+                    Event::NotifyVfx { fighter: 3, left: true, n, on, .. } => (n.index, on, false),
+                    Event::ParticleNotify { fighter: 3, left: true, n, on, .. } => (n.index, on, true),
+                    _ => panic!("unexpected skin effect"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(events(-1., Some(0.2)).is_empty());
+        assert_eq!(events(0.2, Some(0.25)), [(1, true, false), (2, true, false), (3, true, true), (4, true, true)]);
+        assert!(events(0.25, Some(0.5)).is_empty());
+        let stop = [(1, false, false), (3, false, true)];
+        assert_eq!(events(0.5, Some(0.75)), stop);
+        assert_eq!(events(0.5, None), stop);
+        assert!(events(0.75, None).is_empty());
+        assert!(events(0.2, None).is_empty());
+        assert_eq!(events(-1., Some(0.9)).len(), 6);
     }
 }

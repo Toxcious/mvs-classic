@@ -122,7 +122,7 @@ impl EventKey {
             Event::ItemFx { cls, item, fighter, .. } => {
                 p.int(Fighter, *fighter).int(Item, *item).name(Cls, *cls);
             }
-            Event::ProjectileDeath { cls, fighter, .. } => {
+            Event::ProjectileDeath { cls, fighter, .. } | Event::AuthoredEnd { cls, fighter, .. } => {
                 p.int(Fighter, *fighter).name(Cls, *cls);
             }
             Event::ShockwaveVfx { fighter, cls, n, .. } => {

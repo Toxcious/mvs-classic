@@ -52,13 +52,20 @@ fn keep_gone_mortars(w: &mut World) {
     w.actors.gone_mortars = gone;
 }
 
-/// `Actors::gone_actors`, ahead of the removal of the dead world actors: the entries a projectile's or an item's
-/// `hit_actors` still names stay, and each dead world actor one names joins them.
+/// Keep removed world actors while hit sets, homing shots or aiming guides
+/// still name them. The trace writes the last state of each such target.
 fn keep_gone_actors(w: &mut World) {
     let named = |w: &World, id: ActorId| {
         let r = ActorRef::Actor(id);
-        w.actors.projectiles.iter().any(|(_, p)| p.hit_actors.contains(&r))
-            || w.actors.items.iter().any(|(_, i)| i.hit_actors.contains(&r))
+        w.actors.projectiles.iter().any(|(_, p)| {
+            #[cfg(feature = "custom-fighters")]
+            if let ProjectileExt::ScriptedShot(s) = &p.ext
+                && (s.home_target == Some(r) || s.volley.as_ref().is_some_and(|v| v.receiver == Some(r)))
+            {
+                return true;
+            }
+            p.hit_actors.contains(&r)
+        }) || w.actors.items.iter().any(|(_, i)| i.hit_actors.contains(&r))
             || crate::chars::tom_and_jerry::names_actor(w, id)
     };
     let mut gone = std::mem::take(&mut w.actors.gone_actors);
@@ -292,6 +299,8 @@ pub struct OwnerAt {
     /// Tom and Jerry's count of the main mesh's OnMontageEnded (`TomAndJerryFishingState::montage_ends`; 0 for
     /// another fighter).
     pub fishing_montage_ends: i32,
+    #[cfg(feature = "custom-fighters")]
+    pub tether_ends: i32,
 }
 
 impl OwnerAt {
@@ -303,6 +312,8 @@ impl OwnerAt {
             buff_stunned: fi.buffs.buff_stunned,
             buff_stun_age: fi.buffs.buff_stun_age,
             hitstun_end_time: fi.hit.hitstun_end_time,
+            #[cfg(feature = "custom-fighters")]
+            tether_ends: crate::package::full::tether::ends(w, f),
             fishing_montage_ends: crate::chars::tom_and_jerry::state::tj_of(w, f).map_or(0, |s| s.fishing.montage_ends),
         }
     }
@@ -313,6 +324,12 @@ impl OwnerAt {
 /// the call (a notify's inside the owner's mesh tick, engine facts "Comp_Spawner's spawn against the fighters'
 /// meshes"), ahead of what the later fighters' ticks do to the owner in the frame (a hit, its montage stop).
 pub fn request_spawn(w: &mut World, f: FighterId, r: SpawnRequest) {
+    #[cfg(feature = "custom-fighters")]
+    if crate::package::full::probes::refuse_request(w, f, &r) {
+        return;
+    }
+    #[cfg(feature = "custom-fighters")]
+    let r = crate::package::script::attribution::capture(w, f, r);
     let at = OwnerAt::of(w, f);
     let i = w.fighter(f).requests.spawn_requests.len();
     w.scratch.spawn_samples.push((f, i, at));
@@ -455,6 +472,10 @@ fn unlisted(r: &Option<ReflectState>) -> bool {
 
 /// One spawn request of the owner `f`.
 fn serve_spawn(w: &mut World, f: FighterId, r: &SpawnRequest) {
+    #[cfg(feature = "custom-fighters")]
+    if crate::package::full::actions::at_limit(w, f, r.cls) {
+        return;
+    }
     let ap = actor_def(w, ActorRef::Fighter(f), r.cls).map(|a| a.p.clone());
     let np = request_props(w, f, r);
     let ent = entry(w, r.cls);
@@ -620,6 +641,16 @@ fn serve_spawn(w: &mut World, f: FighterId, r: &SpawnRequest) {
     if let Some(construct) = hooks.and_then(|h| h.construct) {
         construct(w, &mut p);
     }
+    #[cfg(feature = "custom-fighters")]
+    if matches!(
+        class,
+        crate::actors::ProjectileClass::HealingThrow
+            | crate::actors::ProjectileClass::HeavyHealingThrow
+            | crate::actors::ProjectileClass::ChargeBurst
+            | crate::actors::ProjectileClass::ScriptedShot
+    ) {
+        crate::package::script::attribution::attach(&mut p.ext, fid, r);
+    }
     // PostActorConstruction's FindTeleportSpot, ahead of BeginPlay and of the list
     if !p.attached {
         let own = ActorRef::Fighter(p.owner.or(p.lookup_fighter).expect("a projectile its owner's spawner made"));
@@ -705,7 +736,17 @@ fn serve_activates(w: &mut World, f: FighterId) {
             let is_meeseeks =
                 w.actors.projectiles.get(pr).is_some_and(|p| matches!(p.ext, ProjectileExt::MeeseeksSummon(_)));
             let is_lure = w.actors.projectiles.get(pr).is_some_and(|p| matches!(p.ext, ProjectileExt::Lure(_)));
-            if is_lure {
+            #[cfg(feature = "custom-fighters")]
+            let scripted =
+                w.actors.projectiles.get(pr).is_some_and(|p| matches!(p.ext, ProjectileExt::ScriptedShot(_)));
+            #[cfg(not(feature = "custom-fighters"))]
+            let scripted = false;
+            if scripted {
+                #[cfg(feature = "custom-fighters")]
+                for &(n, v) in &c.conds {
+                    crate::package::full::entities::set_condition(w, ActorRef::Projectile(pr), n, v);
+                }
+            } else if is_lure {
                 for &(n, v) in &c.conds {
                     crate::chars::tom_and_jerry::fishing::set_condition(w, pr, n, v);
                 }
@@ -1128,9 +1169,9 @@ fn blocked_latent(w: &mut World, pr: ProjectileId) {
 /// SpawnedActorParent Blocked @18642's Delay(0.0) @18652 -> DestroySpawnedActor(false) on a
 /// projectile, for the parent's Blocked and every class's own that calls it. The Delay's first update ends it
 /// (0 - dt <= 0), in the projectile's own actor tick when it is made ahead of that tick's latent actions:
-/// the decoded timing, (a) the overlap begun in the projectile's own move, (b)
-/// in a fighter's tick (a notify's barrier, a shield attached to its fighter). Ahead of it in the frame
-/// (`blocked_destroy`): `blocked_latent` ends it there, behind the move and the ReceiveTick of that frame.
+/// (a) the overlap begun in the projectile's own move, (b) in a fighter's tick (a notify's barrier, a shield attached
+/// to its fighter). Ahead of it in the frame (`blocked_destroy`): `blocked_latent` ends it there, behind the move and
+/// the ReceiveTick of that frame.
 /// Deviation: a block the port meets after the projectile's tick of the frame ends behind the rest of the blocker's
 /// begin overlap (its visuals, the class's own Blocked after the parent's; `blocked_late`): right behind that actor's
 /// step for a shield's, a barrier's or a scrub's overlap, in the leftover pass (`blocked_leftover`) for one met
@@ -1331,6 +1372,8 @@ pub fn end_projectiles(w: &mut World) {
         i += 1;
         if pm_ref(w, pr).dead {
             projectile_end(w, pr);
+            #[cfg(feature = "custom-fighters")]
+            crate::package::actors::replace(w, pr);
         }
     }
     keep_gone_boxes(w);
@@ -1453,9 +1496,25 @@ pub fn death_vfx(w: &World, cls: Name, fighter: Fid, p: &Props, x: Real, y: Real
     }
 }
 
-/// `isA`: UKismetArrayLibrary::FilterArray's IsA on a spawned actor's class (the entry's registered parents).
+/// `isA`: UKismetArrayLibrary::FilterArray's IsA on a spawned actor's class.
 pub fn is_a(w: &World, cls: Name, of: Name) -> bool {
-    cls == of || entry(w, cls).is_some_and(|e| e.parents.contains(&w.names.str(of)))
+    if cls == of {
+        return true;
+    }
+    // Scripted classes share registry entries. Only the declaring package's
+    // validated local chain can identify another role as an ancestor.
+    #[cfg(feature = "custom-fighters")]
+    if let Some((kind, _, package)) = crate::actors::classes::scripted_class(w.names.str(cls)) {
+        let parent = w.names.str(of);
+        return matches!(crate::actors::classes::scripted_class(parent), Some((k, _, p)) if k == kind && p == package)
+            && w.data
+                .chars
+                .get(package)
+                .and_then(|d| d.fighter.actors.as_ref()?.get(w.names.str(cls)))
+                .and_then(|a| a.supers.as_deref())
+                .is_some_and(|chain| chain.split(' ').any(|name| name == parent));
+    }
+    entry(w, cls).is_some_and(|e| e.parents.contains(&w.names.str(of)))
 }
 
 /// `destroyWithInstigator`: Comp_Spawner DestroyActorsOnEndPlay: K2_DestroyActor on every actor of the fighter's
@@ -1564,17 +1623,31 @@ pub fn destroy_projectile(w: &mut World, pr: ProjectileId, in_timer_tick: bool) 
     if !p.destroy_fx_blocked.unwrap_or(false) {
         if let Some(ev) = actor_p(w, a).get("Ak Death Location").and_then(Value::as_str).filter(|s| !s.is_empty()) {
             let s = actor_sound_from(w, a);
+            // A local clip stays in the creator's bank after reflection.
+            #[cfg(feature = "custom-fighters")]
+            let s = if matches!(p.ext, crate::actors::ProjectileExt::ScriptedShot(_)) && ev.starts_with("pkg_") {
+                crate::package::full::pilot::sound_owner(p, ev)
+                    .and_then(|f| w.fighters.get(f))
+                    .map_or(s, |f| crate::fighter::common::ActorSoundFromOut { fighter: f.id, pooled: false })
+            } else {
+                s
+            };
             let ev = w.lit(ev);
             let pooled = s.pooled;
-            w.events.push(Event::Sound {
-                fighter: s.fighter,
-                ev,
-                x: Some(x),
-                y: Some(y),
-                hit: None,
-                pooled,
-                key: None,
+            let sound = Event::Sound { fighter: s.fighter, ev, x: Some(x), y: Some(y), hit: None, pooled, key: None };
+            // Some end sounds must follow the fighter's pending notify sounds.
+            #[cfg(feature = "custom-fighters")]
+            let queue = pm_ref(w, pr).owner.filter(|_| {
+                matches!(pm_ref(w, pr).ext, crate::actors::ProjectileExt::ScriptedShot(_))
+                    && truthy(actor_p(w, a), "QueueEndSound")
             });
+            #[cfg(not(feature = "custom-fighters"))]
+            let queue: Option<FighterId> = None;
+            if let Some(fighter) = queue.and_then(|f| w.fighters.get_mut(f)) {
+                fighter.events.push(sound);
+            } else {
+                w.events.push(sound);
+            }
         }
         // DeathVFX Team: GetInstigator's colour index (SpawnedActorParent @17642-17922; the sound above: GetOwner
         // @18051); -1: none (an actor the world spawned).
@@ -1657,8 +1730,17 @@ fn spawn_at_death(w: &mut World, pr: ProjectileId, in_timer_tick: bool) {
         return;
     }
     let owner = pm_ref(w, pr).owner.expect("an owned projectile");
+    #[cfg(feature = "custom-fighters")]
+    if crate::package::full::actions::at_limit(w, owner, pm_ref(w, pr).cls) {
+        return;
+    }
     let props = actor_p(w, ActorRef::Projectile(pr)).clone();
     let cls = w.lit(props.get("ActorClassSpawnedAtDeath").and_then(Value::as_str).unwrap_or_default());
+    #[cfg(feature = "custom-fighters")]
+    if matches!(pm_ref(w, pr).ext, crate::actors::ProjectileExt::ScriptedShot(_)) {
+        crate::package::full::payload::spawn(w, pr, cls, in_timer_tick);
+        return;
+    }
     let has = actor_def(w, ActorRef::Fighter(owner), cls).is_some();
     if has && cls == name!("C017_CannonExplotion_C") {
         // SpawnDeathActorWithThisActorsTransform: at the shot's place; C017_CannonExplotion ReceiveBeginPlay: the
@@ -2211,6 +2293,43 @@ pub fn comp_spawn_projectile(
     max: Real,
     attack_id: Option<i32>,
 ) -> Option<ProjectileId> {
+    comp_spawn_projectile_with(w, f, cls, x, y, dir, speed, max, attack_id, |_| {})
+}
+
+/// Initialize a child before it joins the active list. Overlap and reflection
+/// can run inside add_projectile before the next sibling is created.
+#[allow(clippy::too_many_arguments, reason = "same spawn parameters with an initialization callback")]
+pub(crate) fn comp_spawn_projectile_with(
+    w: &mut World,
+    f: FighterId,
+    cls: Name,
+    x: Real,
+    y: Real,
+    dir: [Option<Real>; 3],
+    speed: Real,
+    max: Real,
+    attack_id: Option<i32>,
+    initialize: impl FnOnce(&mut crate::actors::projectile::Projectile),
+) -> Option<ProjectileId> {
+    comp_spawn_projectile_from(w, f, f, cls, x, y, dir, speed, max, attack_id, initialize)
+}
+
+/// A scripted child may inherit a reflected projectile's new owner. Its
+/// creator's spawn settings cannot spend the reflector's ability charges.
+#[allow(clippy::too_many_arguments, reason = "same spawn parameters with an explicit creator")]
+pub(crate) fn comp_spawn_projectile_from(
+    w: &mut World,
+    f: FighterId,
+    creator: FighterId,
+    cls: Name,
+    x: Real,
+    y: Real,
+    dir: [Option<Real>; 3],
+    speed: Real,
+    max: Real,
+    attack_id: Option<i32>,
+    initialize: impl FnOnce(&mut crate::actors::projectile::Projectile),
+) -> Option<ProjectileId> {
     let attack_id = match attack_id {
         None | Some(0) => w.fighter(f).decay.attack_count,
         Some(a) => a,
@@ -2223,7 +2342,13 @@ pub fn comp_spawn_projectile(
         warn_text(w, &msg);
         return None;
     };
-    crate::fighter::control::actor_spawn_ability(w, f, &ap);
+    #[cfg(feature = "custom-fighters")]
+    if !crate::package::full::payload::allowed(w, f, creator, cls, &ap) {
+        return None;
+    }
+    if creator == f {
+        crate::fighter::control::actor_spawn_ability(w, f, &ap);
+    }
     let mut p = Props::new();
     let mut d = Props::new();
     for (k, v) in ["X", "Y", "Z"].into_iter().zip(dir) {
@@ -2265,6 +2390,7 @@ pub fn comp_spawn_projectile(
     if let Some(construct) = kind.construct {
         construct(w, &mut made);
     }
+    initialize(&mut made);
     let pr = w.actors.projectiles.insert(made);
     add_projectile(w, pr, kind.begin);
     Some(pr)

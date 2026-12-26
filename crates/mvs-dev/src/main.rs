@@ -4,6 +4,7 @@
 
 mod doctor;
 mod dump;
+mod fighters;
 mod test_run;
 
 use std::path::{Path, PathBuf};
@@ -26,6 +27,9 @@ While you work
   test [-p <crate>]... [cargo test arguments]
                          the tests, then how many passed without checking anything (for lack of the
                          dev store, a recording or a device) instead of a plain count of passes
+  fighters [--packages] [--source]
+                         scripted fighter tests with the dev store, or the wider package suite
+                         (--source also rebuilds Spark with wasm32v1-none)
   trace [arguments]      compares the sim with the recorded baseline (sim-trace; --all: every match,
                          --match <name>: one, --help: the rest)
   baseline [--replace] [arguments]
@@ -202,6 +206,7 @@ fn dispatch(command: &str, rest: &[String]) -> Res<()> {
             let scoped = rest.iter().any(|a| *a == "-p" || *a == "--workspace" || *a == "--package");
             test_run::run(if scoped { &[] } else { &["--workspace"] }, &rest)
         }
+        "fighters" => fighters::run(rest),
         "trace" => trace(rest),
         "baseline" => baseline(rest),
         "store" => {

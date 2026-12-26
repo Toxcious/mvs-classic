@@ -20,7 +20,7 @@ use super::{Res, open_paks, progress_line, take_num, take_opt};
 /// every pak of the folder in name order.
 pub fn list_of(mods_dir: &Path, data: Option<&Path>) -> Vec<PathBuf> {
     let mut list = data.map(|d| ModList::load(&d.join("mods.json"))).unwrap_or_default();
-    scan(mods_dir, &mut list);
+    scan(mods_dir, &mut list, |_| false);
     mod_paks(mods_dir, &list)
 }
 

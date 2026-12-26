@@ -8,13 +8,14 @@ use mvs_sim::{
     state::hash_of,
     world::{blast, flow, items, reset},
 };
-const MANIFEST: &str = include_str!("../../../examples/lab-fighters/kite.json");
-const KITE: &str = include_str!("../../../examples/lab-fighters/kite.toml");
+const MANIFEST: &str = include_str!("../../../examples/lab-fighters/kite/fighter.toml");
+const KITE: &str = include_str!("../../../examples/lab-fighters/kite/moves/main.toml");
 const ID: &str = "mod.example.kite";
 const FOES: [Option<&str>; 4] = [None, Some(ID), Some("shaggy"), Some("rick")];
 
 fn definition(script: &str) -> Result<Definition, String> {
-    let mut m: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+    let mut m: serde_json::Value =
+        serde_json::from_slice(&mvs_fighter_format::author::header_text(MANIFEST).unwrap()).unwrap();
     let mut guards: Vec<Guard> = serde_json::from_value(m["guards"].take()).unwrap();
     if script.contains("quick_charge") {
         guards.push(Guard::HasBuff {

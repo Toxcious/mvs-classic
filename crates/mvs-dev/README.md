@@ -9,6 +9,8 @@ guide that uses them.
 - `src/main.rs`: `USAGE` (the list `cargo dev` prints), `dispatch` (one arm per command) and a small function per
   command (`setup`, `import`, `play`, `check`, `trace`, `baseline`). `cargo` runs and prints a command;
   `with_args` puts the developer's arguments after `--`.
+- `src/fighters.rs` builds the custom fighter test targets together, then runs the binaries Cargo reported.
+  The focused checks use `test_run.rs` to reject passes that lacked their inputs.
 - `src/doctor.rs`: `cargo dev doctor`, one line per thing the machine needs and the next command to run.
 
 ## How to add a command

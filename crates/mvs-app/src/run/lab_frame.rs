@@ -18,6 +18,30 @@ impl MatchLoop {
             self.menu_list.elements = std::mem::take(&mut u.list.elements);
         }
         lab_review::Attempts::set_enabled(&mut self.attempts, lab.can_analyze(&self.world) && self.inputs.len() == 2);
+        #[cfg(feature = "custom-fighters")]
+        if out.reload && self.lab_next.is_none() && self.lab_effect.is_none() && crate::packages::offline(sh) {
+            let active = self.packages.playing(&self.world);
+            if !active.is_empty() {
+                let rolled = lab.control.rolled().clone();
+                let start = crate::lab_setup::start_of(sh, lab.config(), &rolled);
+                match crate::packages::prepare_reload(sh, &start) {
+                    Ok(reload) => {
+                        eprintln!("Lab fighters reloaded: {}", reload.packages.playing(&self.world));
+                        let mut carry = self.lab_restart(sh, rolled, false, reload.prepared)?;
+                        carry.packages = reload.packages;
+                        carry.catalog_reloaded = true;
+                        return Ok(LabStep::Restart(carry));
+                    }
+                    Err(reason) => {
+                        eprintln!("Lab reload failed: {reason}. Still playing {active}");
+                        if let Some(log) = &mut self.inspector {
+                            log.reload_failed(&reason);
+                        }
+                        self.reload_error = Some(format!("{active}\n{reason}"));
+                    }
+                }
+            }
+        }
         let requested = out.review;
         if out.config_changed {
             if let Some(a) = &mut self.attempts {
@@ -71,7 +95,7 @@ impl MatchLoop {
         match ahead {
             Some((config, rolled)) => {
                 if !self.lab_next.as_ref().is_some_and(|n| ours(n) && n.config == config && n.rolled == rolled) {
-                    self.lab_next = Self::lab_load(sh, config, rolled, true);
+                    self.lab_next = self.lab_load(sh, config, rolled, true);
                 }
             }
             None if self.lab_next.as_ref().is_some_and(ours) => self.lab_next = None,
@@ -84,14 +108,20 @@ impl MatchLoop {
         let Some(lab) = &mut self.lab else { return };
         let Some((config, rolled)) = lab.restart_ahead(sh) else { return };
         if !self.lab_next.as_ref().is_some_and(|n| n.config == config && n.rolled == rolled && !n.map_load) {
-            self.lab_next = Self::lab_load(sh, config, rolled, false);
+            self.lab_next = self.lab_load(sh, config, rolled, false);
         }
     }
 
     /// The match of `config` and `rolled` loading on the loader (None: nothing to load it with).
-    pub(super) fn lab_load(sh: &Shell, config: LabConfig, rolled: LabRoll, map_load: bool) -> Option<LabNext> {
+    pub(super) fn lab_load(&self, sh: &Shell, config: LabConfig, rolled: LabRoll, map_load: bool) -> Option<LabNext> {
         let start = crate::lab_setup::start_of(sh, &config, &rolled);
-        let job = PrepareJob::of(sh, &start, !map_load)?;
+        let job = PrepareJob::with_packages(
+            sh,
+            &start,
+            !map_load,
+            #[cfg(feature = "custom-fighters")]
+            Some(&self.packages),
+        )?;
         Some(LabNext { config, rolled, map_load, pending: Pending::start(job), asked: false })
     }
 
@@ -105,10 +135,10 @@ impl MatchLoop {
         let same =
             self.lab_next.as_ref().is_some_and(|n| n.config == config && n.rolled == rolled && n.map_load == map_load);
         if !same {
-            self.lab_next = Self::lab_load(sh, config, rolled.clone(), map_load);
+            self.lab_next = self.lab_load(sh, config, rolled.clone(), map_load);
         }
         let Some(n) = &mut self.lab_next else {
-            return self.lab_restart(sh, rolled, map_load, None).map(LabStep::Restart);
+            return self.lab_unprepared(sh, rolled, map_load);
         };
         n.asked = true;
         self.lab_swap_ready(sh)
@@ -150,9 +180,16 @@ impl MatchLoop {
                 return Ok(LabStep::Stay);
             };
             let n = self.lab_next.take().expect("checked above");
+            #[cfg(feature = "custom-fighters")]
+            if matches!(prepared, Ok(None))
+                && let Some(reason) = n.pending.package_error()
+            {
+                return self.lab_selection_failed(sh, n.map_load, reason);
+            }
             (n.rolled, n.map_load, prepared)
         };
         match prepared {
+            Ok(None) => self.lab_unprepared(sh, rolled, map_load),
             Ok(prepared) => self.lab_restart(sh, rolled, map_load, prepared).map(LabStep::Restart),
             // (a scripted run fails on it: its frames would not be the run's)
             Err(p) if sh.waits_loads() => Err(Error::Match(format!("the Lab's next match: {p}"))),
@@ -161,6 +198,43 @@ impl MatchLoop {
                 Ok(LabStep::Leave)
             }
         }
+    }
+
+    /// Custom stages load on the frame thread. Check the pick before giving up the playable revision.
+    fn lab_unprepared(&mut self, sh: &mut Shell, rolled: LabRoll, map_load: bool) -> Result<LabStep> {
+        #[cfg(feature = "custom-fighters")]
+        if let Some(lab) = &self.lab
+            && !lab.menu.session.packages.is_empty()
+            && crate::packages::offline(sh)
+        {
+            let start = crate::lab_setup::start_of(sh, lab.config(), &rolled);
+            let packages = match self.packages.select(&start.setup) {
+                Ok(plan) => plan,
+                Err(reason) => return self.lab_selection_failed(sh, map_load, reason),
+            };
+            if let Err(reason) = crate::prepare::check_lab_pick(sh, &start, &packages) {
+                return self.lab_selection_failed(sh, map_load, reason);
+            }
+            let mut carry = self.lab_restart(sh, rolled, map_load, None)?;
+            carry.packages = packages;
+            return Ok(LabStep::Restart(carry));
+        }
+        self.lab_restart(sh, rolled, map_load, None).map(LabStep::Restart)
+    }
+
+    /// The old pawns have already been abducted. Restart the last playable setup with its pinned packages.
+    #[cfg(feature = "custom-fighters")]
+    fn lab_selection_failed(&mut self, sh: &mut Shell, map_load: bool, reason: String) -> Result<LabStep> {
+        if sh.waits_loads() {
+            return Err(Error::Match(reason));
+        }
+        let Some(rolled) = self.lab.as_mut().and_then(LabHost::restore_selection) else {
+            return Err(Error::Match(reason));
+        };
+        eprintln!("Lab fighter selection failed: {reason}");
+        let mut carry = self.lab_restart(sh, rolled, map_load, None)?;
+        carry.selection_error = Some(reason);
+        Ok(LabStep::Restart(carry))
     }
 
     /// TrainGameMode Handle Training Config Updated: the World's same-attack penalty and instant cooldowns follow the
@@ -181,6 +255,14 @@ impl MatchLoop {
             self.world.fighter_mut(f).stats.starting_damage = mvs_sim::math::narrow(d);
         }
         mvs_sim::world::reset::reset(&mut self.world);
+        #[cfg(feature = "custom-fighters")]
+        {
+            self.samples = Default::default();
+            if let Some(a) = &mut sh.audio {
+                self.packages.bind_audio(&self.world, a);
+            }
+            self.pulses = Default::default();
+        }
         // (the port's own 3D feel test: back to the 2D plane)
         if self.world.depth3d.is_some() {
             mvs_sim::world::depth3d::enable(&mut self.world);
@@ -245,6 +327,22 @@ impl MatchLoop {
         let toggles = lab.menu.session.toggles;
         let config = lab.menu.session.config.clone();
         let menu = lab.menu;
-        Ok(Box::new(LabCarry { config, toggles, camera, music, bot_idle: false, rolled, menu, map_load, prepared }))
+        Ok(Box::new(LabCarry {
+            #[cfg(feature = "custom-fighters")]
+            packages: prepared.as_ref().map_or_else(|| self.packages.clone(), |p| p.key.packages.clone()),
+            #[cfg(feature = "custom-fighters")]
+            selection_error: None,
+            #[cfg(feature = "custom-fighters")]
+            catalog_reloaded: false,
+            config,
+            toggles,
+            camera,
+            music,
+            bot_idle: false,
+            rolled,
+            menu,
+            map_load,
+            prepared,
+        }))
     }
 }

@@ -13,11 +13,16 @@ checked by a recorded particle tape of its draws.
 ## Where to start reading
 1. `src/player.rs`: `Player`, its calls (`spawn`, `spawn_attached`, `kill`, `deactivate`, `set_param`, `tick`,
    `draws`) and `SystemId`.
+   `src/player/burst.rs` builds one sprite emitter per custom burst. Registration borrows a sprite material
+   from the local import and binds both the package event name and the full revision path for the match.
 2. `src/system.rs`: a spawned UParticleSystemComponent, its emitters, activation and completion.
 3. `src/template.rs`: an emitter's template; `module_of` reads each module of the store's entry into a `Module`.
 4. `src/emitter.rs`: FParticleEmitterInstance: `tick`, the modules' spawn (`spawn_module`) and update
    (`update_all`), beams and ribbons.
 5. `src/fill.rs` and `src/draw.rs`: the particles as vertex data, `EmitterDraw`.
+
+[Package sprite bursts](src/player/burst.rs) resolve local names before a match and
+use the usual particle player. A reused player clears these names between matches.
 
 ## How a tick flows
 1. `Player::spawn` (or `spawn_attached`) finds the system in the store and makes its emitters from their templates.

@@ -73,7 +73,19 @@ impl MatchLoop {
                     self.cam.free = free;
                     camera
                 }
-                None => self.cam.camera(alpha),
+                None => {
+                    #[cfg(feature = "custom-fighters")]
+                    if (self.lab.is_some() || self.packages.active()) && zoom.is_none() && self.cam.free.is_none() {
+                        self.cam.free = crate::packages::time::camera(&self.world, alpha);
+                        let camera = self.cam.camera(alpha);
+                        self.cam.free = None;
+                        camera
+                    } else {
+                        self.cam.camera(alpha)
+                    }
+                    #[cfg(not(feature = "custom-fighters"))]
+                    self.cam.camera(alpha)
+                }
             },
         };
         if self.recorder.is_some() && (self.keep.is_some() || matches!(self.ticks, Ticks::Online(_))) {
@@ -105,6 +117,8 @@ impl MatchLoop {
         };
         self.poser.set_camera(self.cam.rig.root, self.cam.rig.pov.up);
         self.poser.present(&self.world, alpha, &mut self.fighters, &mut self.actors);
+        #[cfg(feature = "custom-fighters")]
+        self.packages.present_models(&self.world, &self.poser, alpha, &mut self.fighters);
         if let (Some(z), Some([_, _, _, angle])) = (zoom, burst) {
             ko_zoom::pose(&self.world, z, age, angle, &mut self.fighters, &mut self.actors);
         }
@@ -430,7 +444,7 @@ impl MatchLoop {
             s.list.clear();
         }
         #[cfg(feature = "custom-fighters")]
-        if self.lab.is_some() {
+        if self.lab.is_some() || self.packages.active() {
             let mut canvas = mvs_ui::canvas::Canvas {
                 camera: &camera,
                 size,
@@ -438,9 +452,35 @@ impl MatchLoop {
                 fonts: &mut *fonts,
                 layer: TOP_LAYER - 2,
             };
-            crate::packages::draw(&self.world, &self.poser, &mut canvas, alpha);
+            // Stage dimming belongs behind both GPU bodies and the blended overlays.
+            let mut dim = mvs_ui::ElementList::default();
+            crate::packages::time::dim(
+                &self.world,
+                &mut mvs_ui::canvas::Canvas {
+                    camera: &camera,
+                    size,
+                    list: &mut dim,
+                    fonts: &mut *canvas.fonts,
+                    layer: canvas.layer,
+                },
+                alpha,
+            );
+            crate::packages::draw(&self.packages, &self.world, &self.poser, &mut canvas, alpha);
+            if !dim.elements.is_empty() {
+                s.ui.draw(gpu, assets, canvas.fonts, &dim, back)?;
+            }
+            self.pulses.flash(&self.world, &mut canvas, reviewing);
             if let Some(log) = &self.inspector {
                 log.draw(&mut canvas, &self.world, reviewing);
+            }
+            if !reviewing && let Some(lab) = &self.lab {
+                crate::packages::inspector::notices(
+                    &mut canvas,
+                    &self.world,
+                    self.reload_error.as_deref(),
+                    lab.selection_error.as_deref(),
+                    if lab.show_catalog_errors { self.packages.warnings() } else { &[] },
+                );
             }
         }
         if tools_on {

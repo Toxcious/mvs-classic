@@ -8,6 +8,8 @@ pub(crate) mod holiday;
 pub mod main_menu;
 mod montage_meshes;
 mod notify_vfx;
+#[cfg(feature = "custom-fighters")]
+pub mod package;
 pub mod podium;
 pub mod pre_match;
 pub mod preview;

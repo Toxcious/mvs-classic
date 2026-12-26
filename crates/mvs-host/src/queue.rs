@@ -1,6 +1,6 @@
 //! The queue ("the queue"). queue.join puts a player's ticket at the end of each of its modes' queues
 //! (the multiqueue: a ticket waits in all it asked for, and the first match found takes it out of every one). A queue
-//! makes a match as soon as its complete tickets of one compatibility id make a match's worth of humans (the oldest one
+//! makes a match once tickets with the same build and gameplay mods have enough players (the oldest one
 //! with those it meets best); a smaller group waits for more humans, never filled with bots. A found match
 //! runs its pre-match on the games from queue.found and starts when every human has sent pm.perks, or queueStartMs
 //! after queue.found.
@@ -14,6 +14,7 @@
 //! wait on.
 
 use indexmap::{IndexMap, IndexSet};
+use mvs_protocol::fighters::{admission, same_gameplay};
 use mvs_protocol::loadout::{cosmetics_of, read_loadout};
 use mvs_protocol::lobby_rules::LobbyRules;
 use mvs_protocol::messages::{QueueWhy, ServerMessage};
@@ -34,6 +35,10 @@ use crate::lobby::js_len;
 /// A mode's complete waiting tickets of one compatibility id, in the queue's order, each with what its members can
 /// play on.
 type Waiting = Vec<(TicketId, Vec<Reach>)>;
+
+/// The build and the complete gameplay roster. Admission sorted the rows by id.
+/// Names, release labels and creator links need not match.
+type Pool<'a> = (&'a str, Vec<(&'a str, &'a str)>);
 
 /// With this many tickets waiting in a mode, a join is matched at the next beat with all others, not at once: every
 /// look goes over all pairs of them.
@@ -106,9 +111,9 @@ impl Core {
         if let Some(late) = self.ticket_mut(t).late.take() {
             self.cancel(late);
         }
-        let key = self.ticket(t).key.clone();
-        if self.tickets.get(&key) == Some(&t) {
-            self.tickets.shift_remove(&key);
+        let members = &self.ticket_list[&t].members;
+        if self.tickets.get(members) == Some(&t) {
+            self.tickets.shift_remove(members);
         }
         for mode in self.ticket(t).modes.clone() {
             self.waiting[mode_index(mode)].retain(|&x| x != t);
@@ -188,14 +193,16 @@ impl Core {
         self.ticket(t).joined.iter().map(one).collect()
     }
 
-    /// A mode's complete tickets by their compatibility id: only those of one id may meet. A ticket still waiting for
+    /// A mode's complete tickets by build and roster. Each pool matches separately. A ticket still waiting for
     /// a member is in none.
     fn waiting_of(&self, mode: QueueMode) -> Vec<Waiting> {
         let mut ids = IndexSet::new();
-        let mut out: IndexMap<&str, Waiting> = IndexMap::new();
+        let mut out: IndexMap<Pool<'_>, Waiting> = IndexMap::new();
         for &t in self.waiting[mode_index(mode)].iter().filter(|&&t| self.complete(t)) {
-            let compat = self.c(self.ticket(t).joined[0]).compat.as_str();
-            out.entry(compat).or_default().push((t, self.reach_of(t, &mut ids)));
+            let ticket = self.ticket(t);
+            let compat = self.c(ticket.joined[0]).compat.as_str();
+            let roster = ticket.fighters.iter().map(|r| (r.id.as_str(), r.play.as_str())).collect();
+            out.entry((compat, roster)).or_default().push((t, self.reach_of(t, &mut ids)));
         }
         out.into_values().collect()
     }
@@ -370,6 +377,7 @@ impl Core {
         // (start_match)
         let draws: Vec<u32> = joined.iter().map(|&c| self.c(c).queued.as_ref().expect("queued").draw).collect();
         let rand = CombinedDraws::new(&draws);
+        let fighters = self.ticket(group[0]).fighters.clone();
         for &t in group {
             self.drop_ticket(t);
         }
@@ -390,6 +398,7 @@ impl Core {
             Some(rand),
         );
         let p = self.pms.get_mut(&pm).expect("the new pre-match");
+        p.fighters = fighters;
         p.phase = crate::core::PmPhase::Perks;
         p.picks = all.iter().map(|x| Some(PmPick { character: x.character.clone(), skin: x.skin.clone() })).collect();
         p.loadouts = loadouts;
@@ -421,18 +430,29 @@ impl Core {
 
     // ---------- the handlers ----------
 
-    /// queue.join { modes (or mode), character, skin, draw?, party? } (a botAfter or waited an old game sends is
+    /// queue.join { modes (or mode), character, skin, draw?, party?, fighters? } (a botAfter or waited an old game sends is
     /// ignored): answered queue.state { on: true } (searching), or off with 'error' when it is refused: not a queue
     /// session, no name yet, in a match,
-    /// no mode, a mode or a name that is not one, a character the port does not have (CHARACTERS; '' is the default
+    /// no mode, an invalid name, a character outside the admitted roster ('' is the default
     /// one, so that no bot plays the fighter the human plays), past the join budget, or a guest's with no mode left
     /// once cut to the host's (the host not queued among them). A party list that is not one, or one too large for a
     /// mode it names (1v1), is answered off Party; so is a member's join with no mode in common with its ticket's (the
-    /// ticket waits on). A player already in the queue gets its state again and nothing changes; one in a found match
-    /// is answered off, 'error', and the found match stands.
+    /// ticket waits on). A queued player gets its state again unless the build or roster changed, which cancels
+    /// the ticket. One in a found match is answered off, 'error', and the found match stands.
     pub(crate) fn on_queue_join(&mut self, k: ConnKey, m: &Map<String, Value>) {
-        if self.c(k).queued.is_some() {
-            return self.send(k, &ServerMessage::QueueState { on: true, why: None, name: None });
+        let compat = compat_of(m.get("compat").unwrap_or(&Value::Null));
+        if let Some(q) = &self.c(k).queued {
+            // An idempotent retry may not keep a stale ticket alive after a change.
+            let why = if compat != self.c(k).compat {
+                QueueWhy::Compat
+            } else if admission(m.get("fighters")).is_none_or(|r| !same_gameplay(&self.ticket(q.ticket).fighters, &r)) {
+                QueueWhy::Fighters
+            } else {
+                return self.send(k, &ServerMessage::QueueState { on: true, why: None, name: None });
+            };
+            self.leave_queue(k);
+            self.release_guests();
+            return self.queue_off(k, why);
         }
         self.gone_on(k);
         if self.c(k).pm.is_some() {
@@ -444,39 +464,58 @@ impl Core {
         };
         let mut modes: Vec<QueueMode> =
             QUEUE_MODES.into_iter().filter(|x| asks.iter().any(|a| a.as_str() == Some(x.id()))).collect();
-        let asked = asset_name(m.get("character"));
-        let skin = asset_name(m.get("skin"));
-        let character = match asked.as_deref() {
-            Some("") => Some(DEFAULT_CHARACTER.to_string()),
-            Some(a) => CHARACTERS.iter().find(|&&x| x == a).map(|x| (*x).to_string()),
-            None => None,
+        let now = self.now;
+        let c = self.c(k);
+        if self.custom || !c.named || c.in_lobby || c.match_id.is_some() || !self.cm(k).join.take(1.0, now) {
+            return self.queue_off(k, QueueWhy::Error);
+        }
+        let Some(fighters) = admission(m.get("fighters")) else {
+            return self.queue_off(k, QueueWhy::Fighters);
+        };
+        let asked = m.get("character").and_then(Value::as_str).unwrap_or_default();
+        let package = fighters.iter().any(|r| r.id == asked);
+        let skin = if package { crate::core::package_skin(m.get("skin")) } else { asset_name(m.get("skin")) };
+        let character = match asked {
+            "" => Some(DEFAULT_CHARACTER.to_string()),
+            a if package => Some(a.to_string()),
+            a => CHARACTERS.iter().find(|&&x| x == a).map(|x| (*x).to_string()),
         };
         // (the port's own) no compatibility id: the core cannot tell whom this game may meet, and says so
-        let compat = compat_of(m.get("compat").unwrap_or(&Value::Null));
         if compat.is_empty() {
             return self.queue_off(k, QueueWhy::Compat);
         }
-        self.cm(k).compat.clone_from(&compat);
-        let now = self.now;
-        let refused = self.custom || !self.cm(k).join.take(1.0, now) || {
-            let c = self.c(k);
-            !c.named
-                || modes.is_empty()
-                || modes.len() != asks.len()
-                || character.is_none()
-                || skin.is_none()
-                || c.in_lobby
-                || c.match_id.is_some()
-        };
-        if refused {
+        if modes.is_empty() || modes.len() != asks.len() {
             return self.queue_off(k, QueueWhy::Error);
         }
-        let (character, skin) = (character.expect("checked"), skin.expect("checked"));
+        let (Some(character), Some(skin)) = (character, skin) else {
+            return self.queue_off(k, QueueWhy::Error);
+        };
+        self.cm(k).compat.clone_from(&compat);
         let id = self.c(k).id.clone();
         let Some(members) = party_of(m.get("party"), &id).filter(|ms| modes.iter().all(|&x| ms.len() <= ticket_max(x)))
         else {
             return self.queue_off(k, QueueWhy::Party);
         };
+        // Never let one compatible party member stand in for incompatible peers.
+        // Fail the entire partial ticket immediately instead of waiting for a timeout.
+        if let Some(&held) = self.tickets.get(&members) {
+            let ticket = self.ticket(held);
+            let why = if self.c(ticket.joined[0]).compat != compat {
+                Some(QueueWhy::Compat)
+            } else if !same_gameplay(&ticket.fighters, &fighters) {
+                Some(QueueWhy::Fighters)
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                self.drop_ticket(held);
+                for member in self.ticket(held).joined.clone() {
+                    self.queue_off(member, why);
+                }
+                self.release_guests();
+                return self.queue_off(k, why);
+            }
+        }
         // a guest's modes are cut to the host's own join's; with none left (the host not queued, no mode in common, or
         // another compatibility id than the host's) it is refused, and its net process searches again
         if !self.open && id != self.host {
@@ -484,6 +523,9 @@ impl Core {
             let hq = host.and_then(|h| h.queued.as_ref().filter(|_| h.compat == compat).map(|q| q.ticket));
             modes = match hq {
                 Some(t) => {
+                    if !same_gameplay(&self.ticket(t).fighters, &fighters) {
+                        return self.queue_off(k, QueueWhy::Fighters);
+                    }
                     let hm = &self.ticket(t).modes;
                     modes.into_iter().filter(|x| hm.contains(x)).collect()
                 }
@@ -505,10 +547,9 @@ impl Core {
         if rtt.is_some() {
             self.cm(k).relay_rtt = rtt;
         }
-        let key = members.join(" ");
         // a later member's join: into its ticket, whose modes are cut to this join's; the ticket complete, it is
         // matched
-        if let Some(&held) = self.tickets.get(&key) {
+        if let Some(&held) = self.tickets.get(&members) {
             let keep: Vec<QueueMode> = self.ticket(held).modes.iter().copied().filter(|x| modes.contains(x)).collect();
             if keep.is_empty() {
                 return self.queue_off(k, QueueWhy::Party);
@@ -542,8 +583,8 @@ impl Core {
         self.ticket_ids += 1;
         let t = self.ticket_ids;
         let ticket = Ticket {
-            key: key.clone(),
-            members,
+            fighters,
+            members: members.clone(),
             joined: vec![k],
             modes: modes.clone(),
             since: now,
@@ -555,7 +596,7 @@ impl Core {
             let late = self.later(PARTY_WAIT_MS, Due::PartyLate(t), false);
             self.ticket_mut(t).late = Some(late);
         }
-        self.tickets.insert(key, t);
+        self.tickets.insert(members, t);
         self.cm(k).queued = Some(Queued { ticket: t, character, skin, loadout, draw });
         for &mode in &modes {
             self.waiting[mode_index(mode)].push(t);

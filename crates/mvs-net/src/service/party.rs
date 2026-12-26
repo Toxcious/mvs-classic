@@ -59,10 +59,11 @@ fn icon_ok(s: &str) -> bool {
     s.len() <= 96 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// A main-menu fighter as a page or another player sent it: its key a non-empty asset name, its skin an asset name
+/// A main-menu fighter as a page or another player sent it: its key an asset or package id, its skin an asset name
 /// or ''; None when it is not one.
 pub(crate) fn menu_fighter_of(f: &MenuFighter) -> Option<MenuFighter> {
-    (!f.key.is_empty() && icon_ok(&f.key) && icon_ok(&f.skin)).then(|| f.clone())
+    let key = (!f.key.is_empty() && icon_ok(&f.key)) || mvs_protocol::fighters::is_fighter_key(&f.key);
+    (key && icon_ok(&f.skin)).then(|| f.clone())
 }
 
 /// A card's main-menu fighter as another player sent it (`{ key, skin }`, the skin '' when missing); None when
@@ -164,7 +165,7 @@ pub struct PartyFollow {
 pub enum SessionNote {
     /// A member linked or left: a queue session's leader tells it where to follow again.
     Changed,
-    /// Its party's queue is over (QueueWhy Party, PartyLate).
+    /// Its party's queue is over (a rejected or incomplete ticket).
     Out(QueueWhy),
     /// (a member) The leader's queue lobby to follow.
     Follow(PartyFollow),
@@ -234,6 +235,18 @@ impl PartyWire {
     }
 }
 
+/// The host core's queue.state whys that take a party's ticket out: the party's search ends there (the other side's
+/// too, told over the party), it does not search on.
+pub(super) fn party_exit(why: &str) -> Option<QueueWhy> {
+    match why {
+        "party" => Some(QueueWhy::Party),
+        "partyLate" => Some(QueueWhy::PartyLate),
+        "compat" => Some(QueueWhy::Compat),
+        "fighters" => Some(QueueWhy::Fighters),
+        _ => None,
+    }
+}
+
 /// A party packet read (sessions.ts partyWireOf), its kind byte first; None when it is none (dropped).
 fn party_wire_of(bytes: &[u8]) -> Option<PartyWire> {
     let m: Value = serde_json::from_slice(bytes.get(1..)?).ok()?;
@@ -249,8 +262,8 @@ fn party_wire_of(bytes: &[u8]) -> Option<PartyWire> {
             .map(|lobby| PartyWire::Follow { lobby, modes: modes_of(m.get("modes").unwrap_or(&Value::Null)) }),
         "unfollowed" => id(m.get("lobby")).map(|lobby| PartyWire::Unfollowed { lobby }),
         "out" => {
-            let late = m.get("why").and_then(Value::as_str) == Some("partyLate");
-            Some(PartyWire::Out { why: if late { QueueWhy::PartyLate } else { QueueWhy::Party } })
+            let why = m.get("why").and_then(Value::as_str).and_then(party_exit).unwrap_or(QueueWhy::Party);
+            Some(PartyWire::Out { why })
         }
         // (another player's code: read as one, else its words cleaned as a chat line before they reach the page)
         "bye" => {
@@ -724,8 +737,7 @@ impl Party {
         }
     }
 
-    /// This side's queue session is out of the queue by a party why (QueueWhy Party, PartyLate): to the others, whose
-    /// sessions leave their search too.
+    /// Tell the others when the core rejects this side's party ticket so they leave their search too.
     fn queue_out(&mut self, cx: &mut dyn PartyCx, why: QueueWhy) {
         if self.ended {
             return;
@@ -1365,6 +1377,9 @@ mod tests {
     fn wire_reads_field_by_field() {
         let hi = party_wire_of(&raw(r#"{"k":"hi","name":"Bo","icon":"no such icon!"}"#));
         assert_eq!(hi, Some(PartyWire::Hi { name: "Bo".into(), icon: String::new(), fighter: None }));
+        let key = |k| fighter_of(Some(&serde_json::json!({"key": k})));
+        assert!(key("mod.test.hero").is_some());
+        assert!(key("mod..hero").is_none());
         let long = "x".repeat(ID_MAX + 1);
         assert_eq!(party_wire_of(&raw(&format!(r#"{{"k":"follow","lobby":"{long}"}}"#))), None);
         let f = party_wire_of(&raw(r#"{"k":"follow","lobby":"L","modes":["2v2","1v1","no"]}"#));
@@ -1376,6 +1391,12 @@ mod tests {
             party_wire_of(&raw(r#"{"k":"out","why":"partyLate"}"#)),
             Some(PartyWire::Out { why: QueueWhy::PartyLate })
         );
+        for why in [QueueWhy::Fighters, QueueWhy::Compat] {
+            let mismatch = PartyWire::Out { why };
+            assert_eq!(party_wire_of(&wire(&mismatch)), Some(mismatch));
+        }
+        assert_eq!(party_exit("cancel"), None);
+        assert_eq!(party_exit("left"), None);
         assert_eq!(party_wire_of(&raw(r#"{"k":"out"}"#)), Some(PartyWire::Out { why: QueueWhy::Party }));
         assert_eq!(party_wire_of(&raw(r#"{"k":"nope"}"#)), None);
         assert_eq!(party_wire_of(&raw("not json")), None);

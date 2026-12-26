@@ -29,6 +29,10 @@ pub mod menus;
 pub mod online;
 #[cfg(feature = "custom-fighters")]
 mod packages;
+#[cfg(feature = "custom-fighters")]
+pub use packages::preflight::report as fighter_report;
+#[cfg(feature = "custom-fighters")]
+pub use packages::trial::{report as fighter_trial, report_with_perk as fighter_trial_with_perk};
 pub mod pause;
 pub mod perf;
 #[cfg(windows)]

@@ -504,7 +504,8 @@ pub fn match_start_of(
     for (i, p) in setup.players.iter_mut().enumerate() {
         p.perks = mvs_sim::setup::perk_list(s.perks.get(i).map_or(&[][..], Vec::as_slice));
     }
-    ported_setup(&mut setup, drawable);
+    // (a custom fighter this game cannot play is never another in its place: the match does not load)
+    ported_setup(&mut setup, &|c| drawable(c) || mvs_protocol::fighters::is_fighter_key(c));
     let bots: Vec<bool> = setup.players.iter().map(|p| p.bot).collect();
     // (a local match, no other human: played on this game alone, its result and match.leave sent at its end,
     // OnlineHub::local_over)
@@ -530,6 +531,10 @@ pub fn match_start_of(
     start.weather = s.weather;
     // (the port's own) the highlights match.start carries: a lobby's options, a queue's KO cam
     start.highlights = s.highlights;
+    #[cfg(feature = "custom-fighters")]
+    {
+        start.fighters = hub.borrow().pin_match(&start.setup);
+    }
     Some(start)
 }
 

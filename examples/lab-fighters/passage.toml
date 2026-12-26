@@ -1,0 +1,14 @@
+[[helpers]]
+name = "Ferry"
+kind = "platform"
+offset = [0, 215]
+half_width = 140
+frames = 540
+
+[[helpers]]
+name = "Wall"
+kind = "solid"
+offset = [165, 55]
+half_width = 34
+half_height = 110
+frames = 360

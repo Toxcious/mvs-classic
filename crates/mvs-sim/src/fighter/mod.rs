@@ -616,6 +616,10 @@ pub fn max_walk(w: &World, f: FighterId) -> Real {
     let fm = w.fighter(f);
     let def = &common::data_of(w, f).def;
     let mut v = fm.moves.speed_override.unwrap_or(crate::math::narrow(def.max_walk * f64::from(fm.buffs.speed_mod)));
+    #[cfg(feature = "custom-fighters")]
+    if fm.moves.speed_override.is_none() {
+        v *= crate::package::script::speed(w, f);
+    }
     let mut gliding = false;
     if crate::chars::iron_giant::giant_of(w, f).is_some() {
         if crate::chars::iron_giant::giant_blocking(w, f) {
@@ -1082,10 +1086,18 @@ pub fn unequip_object(w: &mut World, f: FighterId, tag: Name) {
     holding_item(w, f);
 }
 
+/// The lower-case equipment tag that drives the hold pose.
+pub(crate) fn held_tag(_w: &World, _f: FighterId) -> Option<Name> {
+    #[cfg(feature = "custom-fighters")]
+    if crate::package::full::active(_w.char_data(_f)) {
+        return crate::package::full::hooks::equipment(_w, _f);
+    }
+    Some(crate::name!("rockmesh"))
+}
+
 fn holding_item(w: &mut World, f: FighterId) {
     if let Some(h) = w.fighter(f).hooks.char.holding_item {
-        let rock = crate::name!("rockmesh");
-        let on = has_equipped(w, f, rock);
+        let on = held_tag(w, f).is_some_and(|tag| has_equipped(w, f, tag));
         h(w, f, on);
     }
 }

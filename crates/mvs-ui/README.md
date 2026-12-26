@@ -52,6 +52,9 @@ their own widgets (the Lab, the pre-match screen, results, the stage select scre
 lobby's state. The rest of `menu/` is the services the controllers share (`session.rs` what the menus keep between
 screens, `scene.rs` and `online.rs` the commands they send the program, `prefs.rs` the settings pages' rules).
 
+[Package HUD settings](src/hud/package.rs) bind pictures and meters to a fighter's
+ability slots. The selected package's atlas stays with the match through a reload.
+
 ## How a menu frame flows
 1. At start the app loads `Bundle::load(store, "menu")`, `GameText::load` and `Fonts::new`, makes a `MenuView`,
    gives it its scroll bars and rich text (`MenuView::set_parts`; `mvs-app` `menus.rs` `give_parts`), and wraps it
@@ -163,8 +166,9 @@ All of these need the dev store (`cargo dev import`) and, except `--tree`, Direc
 - `TREE_OF` and `OWN_TREES` are fixed-length arrays: change the length in the type when you add a line.
 - The host's side drops an option name it does not know without an error. `LocalLobby::match_setup` names every
   field of `LobbySetup`, so a rule added there does not build until the offline match takes it.
-- The menu blur and the launcher's painter are HLSL of our own, compiled to DXBC blobs committed in `shaders/` with
-  their keys in `shaders/keys.txt` (`src/shaders.rs`). After editing `menu/blur.hlsl` or the launcher's shader,
+- Custom fighters use the same stage pass as the built-in roster. The UI draws their cues and pictures.
+- The menu blur and launcher painter shaders compile to DXBC blobs committed in `shaders/` with
+  their keys in `shaders/keys.txt` (`src/shaders.rs`). After editing any of these shaders,
   run the crate's tests with `MVS_WRITE_DXBC=<dir>`, copy the written blobs and `keys.txt` into `shaders/`, and run
   the tests again.
 - Tests that need the dev store print that they skipped and pass without one.

@@ -17,6 +17,7 @@ use std::{
     },
 };
 mod panel;
+pub(crate) use panel::notices;
 
 fn page() -> usize {
     std::env::var("MVS_LAB_INSPECTOR").ok().and_then(|p| p.parse().ok()).unwrap_or(0)
@@ -57,8 +58,22 @@ struct Cancel {
     window: String,
     blocked_by: Vec<String>,
 }
+#[derive(Serialize)]
+struct Script {
+    words: Vec<i32>,
+    disabled: bool,
+    strikes: u32,
+    fuel: u32,
+    calls: u32,
+    notice: Option<String>,
+    notice_tick: u32,
+}
+
 #[derive(Serialize, Default)]
 struct Frame {
+    revision: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    script: Option<Script>,
     tick: i32,
     player: usize,
     fighter: String,
@@ -86,6 +101,8 @@ struct Frame {
 #[derive(Serialize, Clone)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Event {
+    Script { phase: String, fuel: u32, issue: Option<String> },
+    ReloadFailed { reason: String },
     Move { name: String },
     Spawn { actor: String },
     Dropped { actor: String, limit: usize },
@@ -98,6 +115,15 @@ impl Frame {
         let f = w.players[player];
         let pawn = w.fighter(f);
         let mut r = Self {
+            script: mvs_sim::package::script::inspect(w, f).map(|s| Script {
+                words: s.words.to_vec(),
+                disabled: s.disabled,
+                strikes: s.strikes,
+                fuel: s.fuel,
+                calls: s.calls,
+                notice: s.notice.map(str::to_owned),
+                notice_tick: s.notice_tick,
+            }),
             player: player + 1,
             fighter: w.names.str(pawn.ch).into(),
             tick: w.flow.tick,
@@ -125,8 +151,7 @@ impl Frame {
             }
         }
         if let Some(m) = pawn.montages.montage.as_ref().filter(|m| !m.ended && !m.terminated)
-            && let Some(name) = w.names.str(m.montage.name).strip_prefix(&format!("@{}.", r.fighter))
-            && let Some(data) = moves.get(name)
+            && let Some((name, data)) = debug::move_details(w, f, w.names.str(m.montage.name), Some(moves))
         {
             r.uid = Some(m.montage.uid);
             r.movement = Some(name.into());
@@ -186,6 +211,7 @@ impl Frame {
                     self.aim.push(degrees);
                     continue;
                 }
+                debug::Event::Script { phase, fuel, issue } => Event::Script { phase, fuel, issue },
                 debug::Event::Spawn { actor } => Event::Spawn { actor },
                 debug::Event::Expired { slot } => Event::Expired { slot: self.slots[slot].name.clone() },
                 debug::Event::Write { slot, old, new, source, op } => {
@@ -202,6 +228,7 @@ pub(crate) struct Inspector {
     page: usize,
     out: Option<BufWriter<File>>,
     last: Frame,
+    reload_failure: Option<String>,
     history: VecDeque<(i32, Event)>,
 }
 impl Inspector {
@@ -221,8 +248,13 @@ impl Inspector {
             return None;
         }
         let moves = entry.debug_moves.clone().unwrap_or_default();
-        let last = Frame::read(w, player, &moves);
-        Some(Box::new(Self { player, moves, page: page(), last, out, history: VecDeque::new() }))
+        let mut last = Frame::read(w, player, &moves);
+        last.revision = entry.revision();
+        Some(Box::new(Self { player, moves, page: page(), last, out, reload_failure: None, history: VecDeque::new() }))
+    }
+
+    pub(crate) fn reload_failed(&mut self, reason: &str) {
+        self.reload_failure = Some(reason.to_owned());
     }
 
     pub(crate) fn step(&mut self, w: &mut World, inputs: &[InputState]) {
@@ -232,8 +264,16 @@ impl Inspector {
         if frame.tick < self.last.tick {
             self.history.clear();
         }
+        frame.revision = std::mem::take(&mut self.last.revision);
+        if let Some(reason) = self.reload_failure.take() {
+            frame.events.push(Event::ReloadFailed { reason });
+        }
         frame.trace(events, self.last.uid);
         for event in &frame.events {
+            // Trace every call. Routine input polls would otherwise push all useful history off the panel.
+            if matches!(event, Event::Script { issue: None, .. }) {
+                continue;
+            }
             if self.history.len() >= 64 {
                 self.history.pop_front();
             }
@@ -253,6 +293,33 @@ impl Inspector {
 }
 
 #[test]
+fn script_trace_keeps_faults_and_word_indices() {
+    let mut frame = Frame {
+        revision: "abc123".into(),
+        script: Some(Script {
+            words: (0..18).collect(),
+            disabled: true,
+            strikes: 3,
+            calls: 42,
+            fuel: 100,
+            notice: Some("overrun".into()),
+            notice_tick: 41,
+        }),
+        ..Default::default()
+    };
+    frame.trace(
+        vec![debug::Event::Script { phase: "before_control".into(), fuel: 100, issue: Some("overrun".into()) }],
+        None,
+    );
+    let row = serde_json::to_value(frame).unwrap();
+    assert_eq!(row["script"]["words"][17], 17);
+    assert_eq!(row["script"]["disabled"], true);
+    assert_eq!(row["events"][0]["type"], "script");
+    assert_eq!(row["events"][0]["issue"], "overrun");
+    assert_eq!(row["revision"], "abc123");
+}
+
+#[test]
 #[ignore = "needs MVS_STORE"]
 fn trace_matches_live_step() {
     let store = mvs_store::Store::open(std::env::var("MVS_STORE").unwrap()).unwrap();
@@ -263,12 +330,14 @@ fn trace_matches_live_step() {
         w.step(&[InputState::default(); 2]);
     }
     let mut control = w.clone();
-    let moves = Arc::new(debug::describe(include_str!("../../../../examples/lab-fighters/pip.toml")).unwrap());
+    let moves =
+        Arc::new(debug::describe(include_str!("../../../../examples/lab-fighters/pip/moves/main.toml")).unwrap());
     let dir = std::env::temp_dir().join(format!("mvs-lab-trace-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let mut log = Inspector {
         player: 0,
         last: Frame::read(&w, 0, &moves),
+        reload_failure: None,
         moves,
         page: 1,
         out: Some(output(&dir).unwrap()),

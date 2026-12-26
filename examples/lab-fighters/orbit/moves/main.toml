@@ -1,0 +1,40 @@
+[[helpers]]
+name="Drone"
+kind = "actor"
+[helpers.actor]
+at = 0
+offset = [64, 0]
+frames = 360
+radius = 26
+reflectable = true
+motion = { kind = "shot", velocity = [0, 0], gravity = 0 }
+hit = { damage = 1, base = 40, scaling = 5, launch = [2, 1], pause = 0 }
+end = { wall = true, stock_loss = true }
+
+[[helpers]]
+name="Zone"
+kind = "actor"
+[helpers.actor]
+at = 0
+offset = [0, 0]
+frames = 150
+radius = 105
+motion = { kind = "shot", velocity = [0, 0], gravity = 0 }
+hit = { damage = 2, base = 100, scaling = 20, launch = [1, 2], pause = 1 }
+
+[[helpers]]
+name="Platform"
+kind = "platform"
+offset = [0, 70]
+half_width = 150
+frames = 240
+
+[[moves]]
+name = "Palm"
+button = "attack"
+direction = "neutral"
+air = false
+slot = "FullBody"
+frames = 19
+windows = { strike = [4, 8] }
+hits = [{ window = "strike", spheres = [[72, 8, 44]], damage = 4, base = 260, scaling = 60, launch = [2, 1], pause = 2 }]

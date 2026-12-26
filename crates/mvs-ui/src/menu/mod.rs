@@ -10,6 +10,8 @@ pub mod blur;
 pub mod connection_line;
 pub mod controller;
 pub mod cursor;
+#[cfg(feature = "custom-fighters")]
+pub mod custom_content;
 pub mod custom_text;
 pub mod gauntlet;
 pub mod hydra;

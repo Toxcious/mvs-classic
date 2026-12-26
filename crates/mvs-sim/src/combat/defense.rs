@@ -493,16 +493,20 @@ pub fn calculate_armor(
     at: Option<V2>,
 ) -> CalculateArmorOut {
     if w.fighter(f).armor.armor_packs.is_empty() {
-        return CalculateArmorOut { damage, kb, hs };
+        return CalculateArmorOut::plain(damage, kb, hs);
     }
     // @237-428: the packs are used only when DamageDealerTeamIndex != own TeamIndex; else @1648 passes all through.
     if let Some(d) = dealer
         && w.fighter(d).team.team == w.fighter(f).team.team
     {
-        return CalculateArmorOut { damage, kb, hs };
+        return CalculateArmorOut::plain(damage, kb, hs);
     }
     let none = crate::name!("None");
     let (mut dmg_res, mut kb_res, mut hs_res): (Real, Real, Real) = (1.0, 1.0, 1.0);
+    #[cfg(feature = "custom-fighters")]
+    let mut armor_flags = 0;
+    #[cfg(feature = "custom-fighters")]
+    let mut suppress_pause = false;
     let mut updates: Vec<ArmorPack> = Vec::new();
     let mut i = 0;
     while i < w.fighter(f).armor.armor_packs.len() {
@@ -512,13 +516,30 @@ pub fn calculate_armor(
             if let Some(b) = buff_of(w, f, nb) {
                 end_buff(w, f, b);
             }
-        } else {
+        }
+        // Removing the nullifier can replace the current pack. Read its
+        // identity after that callback, just like the amount below.
+        #[cfg(feature = "custom-fighters")]
+        let (resists, silent) = w
+            .fighter(f)
+            .armor
+            .armor_packs
+            .get(i)
+            .map_or((false, false), |a| crate::package::full::empower::armor(w, f, a.kind));
+        #[cfg(not(feature = "custom-fighters"))]
+        let resists = false;
+        if !pierce || resists {
             let a = &w.fighter(f).armor.armor_packs[i];
             let hits_left = if hs == 0.0 { a.max_hits } else { a.max_hits - 1.0 };
             if (a.max_hits == 0.0 || hits_left > 0.0)
                 && a.amount - damage > 0.0
                 && (a.threshold > kb * chrg_kb_mult || a.threshold == 0.0)
             {
+                #[cfg(feature = "custom-fighters")]
+                {
+                    armor_flags |= mvs_script::resolution::ARMOR_APPLIED;
+                    suppress_pause |= silent;
+                }
                 dmg_res = js::min(dmg_res, a.dmg_res);
                 hs_res = js::min(hs_res, a.hs_res);
                 kb_res = js::min(kb_res, a.kb_res);
@@ -546,6 +567,10 @@ pub fn calculate_armor(
         }
         if !holds {
             // @1303 -> @1403: every break, a pierce (with or without Buff_NullifyNextHit, @1082) or a failed hold test.
+            #[cfg(feature = "custom-fighters")]
+            {
+                armor_flags |= mvs_script::resolution::ARMOR_BROKE;
+            }
             tutorial_event_of(w, f, TutorialEvent::ArmorBreak);
             let kind = w.fighter(f).armor.armor_packs.get(i).map_or(none, |p| p.kind);
             armor_break(w, f, kind, dealer, pierce);
@@ -570,7 +595,15 @@ pub fn calculate_armor(
     }
     let c = |v: Real| js::min(js::max(v, 0.0), 1.0);
     // Multiply_FloatFloat each: float32.
-    CalculateArmorOut { damage: (damage * c(dmg_res)), kb: (kb * c(kb_res)), hs: (hs * c(hs_res)) }
+    CalculateArmorOut {
+        damage: damage * c(dmg_res),
+        kb: kb * c(kb_res),
+        hs: hs * c(hs_res),
+        #[cfg(feature = "custom-fighters")]
+        armor_flags,
+        #[cfg(feature = "custom-fighters")]
+        suppress_pause,
+    }
 }
 
 // ---- BaseFighter ArmorShake (every fighter)
@@ -755,7 +788,10 @@ pub fn temp_health_visuals(w: &mut World, f: FighterId) {
 pub fn remove_temp_health_pack(w: &mut World, f: FighterId, kind: Name) {
     if let Some(i) = w.fighter(f).stats.temp_health.iter().position(|pk| pk.kind == kind) {
         buff_signal(w, f, BuffSignal::TempHealthPackRemoved, BuffSignalArg { pack: Some(kind), ..Default::default() });
-        w.fighter_mut(f).stats.temp_health.remove(i);
+        // An EndPlay callback may already have removed this pack.
+        if w.fighter(f).stats.temp_health.get(i).is_some_and(|p| p.kind == kind) {
+            w.fighter_mut(f).stats.temp_health.remove(i);
+        }
     }
     temp_health_visuals(w, f);
 }
@@ -818,6 +854,38 @@ pub struct CalculateArmorOut {
     pub damage: Real,
     pub kb: Real,
     pub hs: Real,
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) armor_flags: i32,
+    #[cfg(feature = "custom-fighters")]
+    suppress_pause: bool,
+}
+
+impl CalculateArmorOut {
+    pub(super) fn plain(damage: Real, kb: Real, hs: Real) -> Self {
+        Self {
+            damage,
+            kb,
+            hs,
+            #[cfg(feature = "custom-fighters")]
+            armor_flags: 0,
+            #[cfg(feature = "custom-fighters")]
+            suppress_pause: false,
+        }
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) fn suppresses_pause(&self, light: bool) -> bool {
+        light && self.suppress_pause
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    pub(super) fn with_pause(&self, light: bool, k: super::hit::KnockResult) -> super::hit::KnockResult {
+        if self.suppresses_pause(light) {
+            super::hit::KnockResult { hit_pause_time: 0., hitpause_frames: 0, hitpause_sec: 0., ..k }
+        } else {
+            k
+        }
+    }
 }
 
 #[cfg(test)]

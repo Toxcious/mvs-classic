@@ -24,6 +24,15 @@ ring. The mixer thread owns the rest and allocates nothing while it plays.
 8. `src/out/`: the device output (`wasapi.rs`; `sdl.rs` on Linux), and the offline output.
 9. `src/ctl/scope.rs` and `src/decode/`: which banks and media are loaded, and the Vorbis decode.
 
+[Package events](src/package.rs) select samples from the sender's bank. An ally grant can
+put the emitter on a different fighter. [The mixer](src/mix/lab.rs) owns playback,
+pause, fades and keyed stops. No package file is opened on the audio thread.
+The [presentation guide](../../docs/fighter-presentation.md) describes the
+named mix routes and per-recording levels. The game thread resolves the
+selected variant's trim before sending it. The mixer applies the listener,
+attenuation, filters, sends and per-emitter limits. Effects with a level
+envelope contribute to the same combat dynamics window as native voices.
+
 ## How a sound flows
 1. The sim raises an event (`Event::Sound`, `Event::SoundStart`, `Event::SoundStop` ...) in `world.events`.
 2. In `mvs-app`, `MatchAudio::tick_with` (`src/audio.rs`) places the fighters' game objects, reads the step's

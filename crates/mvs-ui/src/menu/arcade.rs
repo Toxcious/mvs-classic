@@ -346,6 +346,7 @@ impl ArcadeState {
             arcade: Some(run.clone()),
             net: None,
             solo: None,
+            fighters: Vec::new(),
         })
     }
 

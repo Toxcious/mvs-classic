@@ -32,6 +32,10 @@ use crate::renderer::{Frame, matrix_of};
 use crate::view::{PRIMITIVE_ROWS, PrimitiveParams, PrimitiveRows, SceneBuffers, VIEW_RESOURCES, identity};
 use crate::{Error, Result};
 
+mod surface;
+
+pub(crate) const SURFACE: &str = include_str!("particles/surface.hlsl");
+
 /// The constant buffer the loose $Globals of the sprite vertex factory reads (zeros: NumCutoutVerticesPerFrame 0, the
 /// corners come from the texcoord stream).
 const ZERO_ROWS: usize = 256;
@@ -48,6 +52,7 @@ enum Src {
     View(u16),
     Primitive,
     Material(u16),
+    Surface(u16),
     Collection(u16),
     /// The vertex factory's own buffer: SpriteVF, MeshParticleVF, BeamTrailVF.
     Factory,
@@ -253,6 +258,7 @@ impl mvs_material::PreshaderInputs for Inputs<'_> {
 /// its Material buffer was last written with, and its passes per vertex factory (None: no such shaders, a material
 /// without distortion).
 struct ParticleMaterial {
+    surface: Option<Box<surface::Instance>>,
     inst: MaterialInstance,
     blend: Blend,
     scalars: Vec<f64>,
@@ -277,13 +283,36 @@ impl ParticleMaterial {
         if path.is_empty() {
             return Err("a particle emitter without a material".into());
         }
-        let inst =
-            MaterialInstance::new(gpu, assets, path).map_err(|e| format!("the particle material {path}: {e}"))?;
+        let (source, overrides, surface) = if let Some((kind, keys, draw)) = mvs_vfx::player::surface_material(path) {
+            let surface = surface::Instance::new(gpu, assets, kind, keys)
+                .map_err(|e| format!("the particle surface {path}: {e}"))?;
+            (draw, None, Some(Box::new(surface)))
+        } else {
+            let (source, overrides) = mvs_vfx::player::particle_material(path);
+            (source, overrides, None)
+        };
+        let mut inst =
+            MaterialInstance::new(gpu, assets, source).map_err(|e| format!("the particle material {path}: {e}"))?;
+        if let Some(slots) = overrides {
+            if slots.split(',').count() != inst.material.uniforms.textures.len() {
+                return Err(format!("particle texture count differs for {path}"));
+            }
+            // Particle materials often have several unnamed slots. Bind by
+            // index so replacing a second mask leaves the first image intact.
+            for (i, texture) in slots.split(',').enumerate() {
+                if texture.is_empty() {
+                    continue;
+                }
+                let image = assets.texture(texture).map_err(|e| format!("the particle texture {texture}: {e}"))?;
+                inst.resources[2 * i] = MaterialResource::Texture(TextureSource::Asset(image));
+            }
+        }
         let m = &inst.material;
         let blend = Blend::of(&m.state.blend)
             .ok_or_else(|| format!("the particle material {path}'s blend mode {}", m.state.blend))?;
         Ok(ParticleMaterial {
-            blend,
+            blend: if surface.is_some() { Blend::Translucent } else { blend },
+            surface,
             scalars: m.uniforms.scalars.iter().map(|s| s.value).collect(),
             vectors: m.uniforms.vectors.iter().map(|v| v.value).collect(),
             written: None,
@@ -294,7 +323,11 @@ impl ParticleMaterial {
 
     /// The Material buffer's rows for the component's dynamic instance scalars, written when they differ from the
     /// last write.
-    fn refresh(&mut self, gpu: &Gpu, set: &[(Arc<str>, f32)]) -> Result<()> {
+    fn refresh(&mut self, gpu: &Gpu, assets: &Assets, set: &[(Arc<str>, f32)]) -> Result<()> {
+        if let Some(surface) = &mut self.surface {
+            surface.refresh(gpu, assets);
+            return Ok(());
+        }
         if self.written.as_deref() == Some(set) {
             return Ok(());
         }
@@ -356,6 +389,9 @@ impl ParticleMaterial {
     }
 
     fn make_pass(&self, gpu: &Gpu, assets: &Assets, vf: VertexFactory, distortion: bool) -> Result<Option<Pass>> {
+        if let Some(surface) = &self.surface {
+            return if distortion { Ok(None) } else { surface.pass(gpu, vf).map(Some) };
+        }
         let m = &self.inst.material;
         let what = || format!("{} {} distortion {distortion}", m.path, vf.type_name());
         let (types, pipeline): (Vec<String>, Option<String>) = if distortion {
@@ -769,6 +805,7 @@ impl Resolver<'_> {
         match s {
             Src::View(_) => Some(self.scene.view.buf.clone()),
             Src::Primitive => Some(self.primitive.buf.clone()),
+            Src::Surface(_) => Some(self.mat.surface.as_ref()?.params.buf.clone()),
             Src::Material(_) => self.mat.inst.buffer.as_ref().map(|b| b.buf.clone()),
             Src::Collection(n) => self.mat.inst.collections.get(n as usize).map(|b| b.buf.clone()),
             Src::Factory => self.factory.map(|b| b.buf.clone()),
@@ -789,6 +826,7 @@ impl Resolver<'_> {
                 }
                 None => None,
             },
+            Src::Surface(k) => self.mat.surface.as_ref()?.images.get(usize::from(k))?.srv.clone(),
             Src::Material(k) => match self.mat.inst.resources.get(k as usize) {
                 Some(MaterialResource::Texture(TextureSource::Asset(t))) => t.srv.clone(),
                 // (no particle material of the reach takes a frame target)
@@ -803,6 +841,7 @@ impl Resolver<'_> {
     fn sampler(&self, s: Src) -> Option<ID3D11SamplerState> {
         let key = match s {
             Src::View(k) => view_sampler(VIEW_RESOURCES.get(k as usize)?),
+            Src::Surface(_) => SamplerKey::of(D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_TEXTURE_ADDRESS_WRAP),
             Src::Material(k) => match self.mat.inst.resources.get(k as usize) {
                 Some(MaterialResource::Sampler(id)) => return Some(self.gpu.sampler(*id)),
                 _ => return None,
@@ -965,6 +1004,14 @@ impl Particles {
             }
         }
         out
+    }
+
+    pub(crate) fn palette_changed(&mut self) {
+        for material in &mut self.materials {
+            if let Some(surface) = &mut material.surface {
+                surface.dirty = true;
+            }
+        }
     }
 
     /// What this pass's warm-up made, taken out (a loader thread's own pass, for `Particles::adopt`).
@@ -1220,7 +1267,8 @@ impl Particles {
                 continue;
             }
             let separate = into == Into::ByMaterial
-                && self.materials[self.items[i].material].inst.material.state.separate_translucency
+                && (self.materials[self.items[i].material].surface.is_some()
+                    || self.materials[self.items[i].material].inst.material.state.separate_translucency)
                 && self.materials[self.items[i].material].blend != Blend::Modulate;
             if bound != Some(separate) {
                 let rtv = if separate { t.separate_translucency.rtv.clone() } else { t.scene_color.rtv.clone() };
@@ -1247,10 +1295,10 @@ impl Particles {
         let gpu = fr.gpu;
         let item = &self.items[i];
         let mat = &mut self.materials[item.material];
-        mat.refresh(gpu, &item.scalars)?;
+        mat.refresh(gpu, fr.assets, &item.scalars)?;
         let Some(pass) = mat.pass(gpu, fr.assets, item.vf, distortion)? else { return Ok(false) };
         let (vs, ps, blend, depth_state) = (pass.vs, pass.ps, pass.blend, pass.depth);
-        let two_sided = mat.inst.material.state.two_sided;
+        let two_sided = mat.surface.as_ref().map_or(mat.inst.material.state.two_sided, |surface| surface.two_sided());
         let rs = gpu.state(StateKey::Raster(raster(cull_of(&item.kind, two_sided, &item.params))));
         gpu.set_shaders(vs, ps);
         let rs = item.clip.map_or(rs, |rect| gpu.clipped_raster(rs, rect));

@@ -17,8 +17,11 @@ use crate::fill::{
 };
 use crate::math::{Rows, V3};
 use crate::random::{RandomSource, RandomStream};
-use crate::system::{Box3, CollisionView, Surface, SystemInstance, SystemTemplate};
+use crate::system::{Box3, CollisionView, Surface as CollisionSurface, SystemInstance, SystemTemplate};
 use crate::template::{EmitterTemplate, Kind, UNPORTED_MODULES};
+
+mod burst;
+pub use burst::{PackageParticles, PreviewSystems, SpriteBurst, Surface, particle_material, surface_material};
 
 /// A draw's material scalars (EmitterDraw::material_scalars).
 type Scalars = Vec<(Arc<str>, f32)>;
@@ -52,7 +55,7 @@ const INDEX_NAME: &str = "/Index.Owners";
 /// A system's first unported module (`Player::unported`), as the store's cache keeps it.
 struct Unported(Option<String>);
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Loaded {
     t: Arc<SystemTemplate>,
     sections: Vec<Option<u32>>,
@@ -79,6 +82,8 @@ pub struct Player {
     /// The material kind: an emitter whose material it holds is kept.
     materials: std::sync::Arc<Pack>,
     templates: IndexMap<String, Option<Loaded>>,
+    /// Each match-local burst by both its qualified path and its package's event name.
+    bursts: IndexMap<String, Arc<SystemTemplate>>,
     rng: Box<dyn RandomSource>,
     slots: Vec<Slot>,
     free: Vec<u32>,
@@ -96,13 +101,17 @@ pub struct Player {
     pub hide_level: bool,
     sprite_sort: SpriteSort,
     /// What every system's Collision modules meet (VfxPlayer.setSurfaces), whoever spawned the system.
-    surfaces: Option<Arc<[Surface]>>,
+    surfaces: Option<Arc<[CollisionSurface]>>,
     /// The Collision modules' view: the eye of the last draws (None before them) and the LOD distance factor.
     collision_loc: Option<V3>,
     lod: f64,
     /// (the port's own Ghosts) The systems spawned now start ghosted (`set_ghost`): their fighter is hidden from this
     /// screen.
     pub spawn_ghost: bool,
+    /// True while the caller dispatches a package cue, including a borrowed
+    /// template that a built-in fighter may also play in this match.
+    pub spawn_package: bool,
+    live_packages: usize,
 }
 
 impl fmt::Debug for Player {
@@ -143,6 +152,7 @@ impl Player {
             by_short,
             materials,
             templates: IndexMap::new(),
+            bursts: IndexMap::new(),
             rng: Box::new(RandomStream::new(seed)),
             slots: Vec::new(),
             free: Vec::new(),
@@ -158,6 +168,8 @@ impl Player {
             collision_loc: None,
             lod: 1.0,
             spawn_ghost: false,
+            spawn_package: false,
+            live_packages: 0,
         })
     }
 
@@ -171,6 +183,12 @@ impl Player {
     /// unported module left out, and each kept emitter's material (its DrawRef) and draw kind, once a pair, for the
     /// renderer's particle warm-up.
     pub fn warm(&mut self, owners: &[&str]) -> Vec<(Arc<str>, EmitterKind)> {
+        self.warm_with_systems(owners, &[])
+    }
+
+    /// Also warm local templates named explicitly by a match, without
+    /// registering its fighters as owners of another fighter's assets.
+    pub fn warm_with_systems(&mut self, owners: &[&str], systems: &[&str]) -> Vec<(Arc<str>, EmitterKind)> {
         let names: Vec<String> = self
             .index
             .systems
@@ -179,11 +197,11 @@ impl Player {
             .map(|(n, _)| n.clone())
             .collect();
         let mut out: IndexMap<(Arc<str>, String), EmitterKind> = IndexMap::new();
-        for n in names {
-            if self.unported(&n).is_some() {
+        for n in names.iter().map(String::as_str).chain(systems.iter().copied()) {
+            if self.unported(n).is_some() {
                 continue;
             }
-            let Some((t, _)) = self.template(&n) else { continue };
+            let Some((t, _)) = self.template(n) else { continue };
             for e in &t.emitters {
                 let kind = match (e.kind, &e.mesh) {
                     (Kind::Sprite, _) => EmitterKind::Sprite,
@@ -206,6 +224,9 @@ impl Player {
     /// The system's template by its short name (the index's key, as the game spawns it) or its object path; None
     /// when the index has no such system. An emitter whose material the material kind lacks is left out.
     fn template(&mut self, system: &str) -> Option<(Arc<SystemTemplate>, Vec<Option<u32>>)> {
+        if burst::local(system) {
+            return self.bursts.get(system).map(|t| (t.clone(), vec![None; t.emitters.len()]));
+        }
         if !self.templates.contains_key(system) {
             // (parsed once per store: a match's player and a loader's warm-up find the same templates; weighed by
             // the entry's size, so a trim lets go what no load asked for since)
@@ -253,6 +274,9 @@ impl Player {
     /// The first module type of `system` that has no port (template.rs UNPORTED_MODULES): building its template would
     /// panic. None when everything is ported or the system is not found.
     pub fn unported(&self, system: &str) -> Option<String> {
+        if burst::local(system) {
+            return None;
+        }
         // (read once per store)
         let size = self.entry_size(system);
         match self.store.cached(
@@ -332,6 +356,7 @@ impl Player {
 
     fn insert(&mut self, mut s: SystemInstance, sections: Vec<Option<u32>>) -> SystemId {
         s.ghost = self.spawn_ghost;
+        self.live_packages += usize::from(s.sys.package);
         let index = match self.free.pop() {
             Some(i) => {
                 let slot = &mut self.slots[i as usize];
@@ -397,7 +422,7 @@ impl Player {
         params: &[(&str, f64)],
         before_manager: bool,
     ) -> Option<SystemId> {
-        let (t, sections) = self.template(system)?;
+        let (t, sections) = self.spawn_template(system)?;
         let mut s = SystemInstance::new(t, loc, rotator, 1.0, Self::params_of(params), false, self.rng.as_mut());
         let rot = s.sys.rot;
         s.set_transform(loc, rot, Some(scale));
@@ -416,13 +441,24 @@ impl Player {
         scale: f64,
         params: &[(&str, f64)],
     ) -> Option<SystemId> {
-        let (t, sections) = self.template(system)?;
+        let (t, sections) = self.spawn_template(system)?;
+        Some(self.attach_template(t, sections, at, scale, params))
+    }
+
+    fn attach_template(
+        &mut self,
+        t: Arc<SystemTemplate>,
+        sections: Vec<Option<u32>>,
+        at: &Attachment,
+        scale: f64,
+        params: &[(&str, f64)],
+    ) -> SystemId {
         let mut s = SystemInstance::new(t, at.loc, [0.0; 3], scale, Self::params_of(params), false, self.rng.as_mut());
         s.set_transform(at.loc, rows(at), at.scale);
         s.follow = Some((at.loc, rows(at), at.scale));
         self.meet(&mut s);
         s.warm_up(self.game_time, self.view.map(|v| v.origin), self.rng.as_mut());
-        Some(self.insert(s, sections))
+        self.insert(s, sections)
     }
 
     /// The attached system's new world transform.
@@ -446,6 +482,11 @@ impl Player {
             && (!s.persistent || s.sys.active)
         {
             s.deactivate();
+            // A timed package notify can release an emitter whose particles
+            // never age. Deactivation alone cannot finish that component.
+            if s.sys.package && !s.persistent && s.t.emitters.iter().any(|e| !burst::finite_lifetime(e)) {
+                s.kill();
+            }
         }
     }
 
@@ -460,7 +501,7 @@ impl Player {
         scale: f64,
         params: &[(&str, f64)],
     ) -> Option<SystemId> {
-        let (t, sections) = self.template(system)?;
+        let (t, sections) = self.spawn_template(system)?;
         let mut s = SystemInstance::new(t, loc, rotator, scale, Self::params_of(params), true, self.rng.as_mut());
         s.sys.active = false;
         self.meet(&mut s);
@@ -487,6 +528,12 @@ impl Player {
             return;
         }
         if let Some(s) = slot.sys.as_mut() {
+            // Restart a package burst with at most one batch of live particles.
+            if !s.sys.active && burst::local(&s.t.name) {
+                for e in &mut s.emitters {
+                    e.clear_particles();
+                }
+            }
             s.sys.surfaces = surfaces;
             s.sys.collision_view = collision_view;
             s.activate(now, view, self.rng.as_mut());
@@ -522,7 +569,7 @@ impl Player {
         sort_priority: i32,
         on_spawn: bool,
     ) -> Option<SystemId> {
-        let (t, sections) = self.template(system)?;
+        let (t, sections) = self.spawn_template(system)?;
         let mut s = SystemInstance::new(t, at.loc, [0.0; 3], 1.0, Self::params_of(params), false, self.rng.as_mut());
         s.set_transform(at.loc, rows(at), at.scale);
         s.level = true;
@@ -543,6 +590,7 @@ impl Player {
     fn remove_live(&mut self, k: usize) {
         let i = self.live.remove(k);
         let slot = &mut self.slots[i as usize];
+        self.live_packages -= usize::from(slot.sys.as_ref().is_some_and(|s| s.sys.package));
         slot.sys = None;
         slot.generation = slot.generation.wrapping_add(1);
         self.free.push(i);
@@ -699,7 +747,7 @@ impl Player {
 
     /// What every system's Collision modules meet from now on (VfxPlayer.setSurfaces): the shown stage's
     /// horizontal surfaces, or None (no stage: the modules meet nothing).
-    pub fn set_surfaces(&mut self, surfaces: Option<Vec<Surface>>) {
+    pub fn set_surfaces(&mut self, surfaces: Option<Vec<CollisionSurface>>) {
         self.surfaces = surfaces.map(Arc::from);
     }
 
@@ -721,6 +769,7 @@ impl Player {
 
     /// A new system meets the stage through the view of the last drawn frame (VfxPlayer.meet).
     fn meet(&self, s: &mut SystemInstance) {
+        s.sys.package = self.spawn_package || burst::local(&s.t.name);
         s.sys.surfaces.clone_from(&self.surfaces);
         s.sys.collision_view = self.collision_view();
     }

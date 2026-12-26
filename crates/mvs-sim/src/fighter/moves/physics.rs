@@ -757,7 +757,7 @@ pub fn physics(w: &mut World, f: FighterId) {
 pub fn no_collision_move(w: &mut World, f: FighterId, dt: Real) {
     set_grounded(w, f, false);
     let fi = w.fighter(f);
-    let mut vy = fi.body.vy - GRAVITY_Z * fi.moves.gravity_scale * dt;
+    let mut vy = fi.body.vy - GRAVITY_Z * gravity_scale(w, f) * dt;
     vy = cap_fall(w, f, vy);
     let fx = w.fighter_mut(f);
     fx.body.x += fx.body.vx * dt;
@@ -900,7 +900,7 @@ pub fn phys_falling(w: &mut World, f: FighterId, h: Real, s0: Real, mx: Real) {
 
 fn phys_falling_rm(w: &mut World, f: FighterId, h: Real, s0: Real, mx: Real, rm: Rm) {
     let ax = falling_lateral_accel(w, f, mx);
-    let g = GRAVITY_Z * w.fighter(f).moves.gravity_scale;
+    let g = GRAVITY_Z * gravity_scale(w, f);
     let mut s = s0;
     while s < SUBSTEPS {
         let b = &w.fighter(f).body;
@@ -978,7 +978,7 @@ fn paused_mode_move(w: &mut World, f: FighterId, dt: Real, rm: Rm) {
         } else {
             let fi = w.fighter(f);
             let vy0 = fi.body.vy;
-            let mut vy1 = vy0 - GRAVITY_Z * fi.moves.gravity_scale * dt;
+            let mut vy1 = vy0 - GRAVITY_Z * gravity_scale(w, f) * dt;
             vy1 = cap_fall(w, f, vy1);
             let fx = w.fighter_mut(f);
             fx.body.vy = vy1;
@@ -1025,7 +1025,7 @@ fn paused_mode_move(w: &mut World, f: FighterId, dt: Real, rm: Rm) {
         let a = falling_lateral_accel(w, f, mi);
         falling_lateral(w, f, dt, a);
     }
-    let mut vy1 = vy0 - GRAVITY_Z * w.fighter(f).moves.gravity_scale * dt;
+    let mut vy1 = vy0 - GRAVITY_Z * gravity_scale(w, f) * dt;
     vy1 = cap_fall(w, f, vy1);
     let fx = w.fighter_mut(f);
     fx.body.vy = vy1;
@@ -1040,11 +1040,16 @@ fn paused_mode_move(w: &mut World, f: FighterId, dt: Real, rm: Rm) {
 /// below AirControlBoostVelocityThreshold, clamped to GetMaxAcceleration).
 pub fn falling_lateral_accel(w: &World, f: FighterId, x: Real) -> Real {
     let fi = w.fighter(f);
-    let mut ctl = fi.air.air_control;
+    let ctl = fi.air.air_control;
+    #[cfg(feature = "custom-fighters")]
+    let ctl = crate::package::script::air_control(w, f, ctl);
+    let mut ctl = ctl;
     if ctl != 0.0 && fi.body.vx.abs() < air_boost_threshold(w, f) {
         ctl = min(1.0, fi.air.air_boost_mult * ctl);
     }
     let a = max_accel_air(w, f); // FallingAccelerationMultiplier x BaseAirAcceleration
+    #[cfg(feature = "custom-fighters")]
+    let a = a * crate::package::full::travel::air_speed(w, f);
     max(-a, min(a, x * a * ctl))
 }
 
@@ -1055,6 +1060,8 @@ pub fn falling_lateral(w: &mut World, f: FighterId, h: Real, aa: Real) {
     let b = braking_decel_falling(w, f);
     let v = w.fighter(f).body.vx;
     let mx = crate::fighter::max_walk(w, f);
+    #[cfg(feature = "custom-fighters")]
+    let mx = mx * crate::package::full::travel::air_speed(w, f);
     let over = v * v > mx * mx * 1.01;
     let mut nv = v;
     if aa == 0.0 || over {
@@ -1526,7 +1533,7 @@ pub fn fall_for(w: &mut World, f: FighterId, rem: Real, iterations: Real) {
 fn fall_for_rm(w: &mut World, f: FighterId, mut rem: Real, iterations: Real, rm: Rm) {
     let mi = w.fighter(f).air.move_in;
     let ax = falling_lateral_accel(w, f, mi);
-    let g = GRAVITY_Z * w.fighter(f).moves.gravity_scale;
+    let g = GRAVITY_Z * gravity_scale(w, f);
     let mut it = iterations;
     while rem >= 1e-6 && it < 16.0 {
         it += 1.0;
@@ -1572,7 +1579,10 @@ pub fn walk_delta(w: &mut World, f: FighterId, x: Real, h: Real, stunned: bool) 
 pub fn walk_vel(w: &mut World, f: FighterId, dt: Real) {
     let fi = w.fighter(f);
     let mx = if fi.capsule.cmc_crouched {
-        body::def(w, f).max_walk_crouched
+        let speed = body::def(w, f).max_walk_crouched;
+        #[cfg(feature = "custom-fighters")]
+        let speed = speed * f64::from(crate::package::script::speed(w, f));
+        speed
     } else {
         f64::from(crate::fighter::max_walk(w, f))
     };

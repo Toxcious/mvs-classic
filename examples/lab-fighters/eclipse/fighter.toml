@@ -1,0 +1,12 @@
+format = 2
+id = "mod.example.eclipse"
+name = "Eclipse"
+version = 1
+
+[script]
+abi = 1
+words = ["charge", "casts"]
+reset = "stock"
+meter = { word = "charge", max = 24 }
+moves = ["Sundial"]
+timelines = ["Exchange", "Slow"]

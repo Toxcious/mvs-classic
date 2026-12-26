@@ -41,17 +41,27 @@ pub(super) fn inside([x, y, w, h]: Rect, [u, v]: [f64; 2]) -> bool {
 impl Picker {
     pub fn new(cx: &Cx<'_>, owner: usize, seats: &[Seat], i: usize) -> Option<Self> {
         let seat = &seats[i];
-        let key = cx.view.roster()[seat.fighter?].fighter.as_ref()?;
+        let key = cx.view.local_roster()[seat.fighter?].fighter.as_ref()?;
         let menu = cx.view.bundle.menu.as_ref()?;
         let data = cx.view.fighters().get(key)?.perks.as_ref()?;
-        let ids = simulate_perk_unlock(menu, key, 8);
-        let defaults = std::array::from_fn(|j| menu.perks.get(&ids[j]).map(|p| p.slug.clone()).unwrap_or_default());
+        let defaults = if mvs_data::is_package_key(key) {
+            std::array::from_fn(|j| {
+                data.recommended
+                    .get(j)
+                    .and_then(|id| crate::menu::widgets::perks::perk_info(cx.view, id))
+                    .map(|p| p.slug.clone())
+                    .unwrap_or_default()
+            })
+        } else {
+            let ids = simulate_perk_unlock(menu, key, 8);
+            std::array::from_fn(|j| menu.perks.get(&ids[j]).map(|p| p.slug.clone()).unwrap_or_default())
+        };
         let mut tiles = Vec::new();
         let mut rows = Vec::new();
         for cat in [3, 0, 1, 2] {
             let start = tiles.len();
             for id in data.lists.get(cat).into_iter().flatten() {
-                let Some(perk) = menu.perks.get(id) else { continue };
+                let Some(perk) = crate::menu::widgets::perks::perk_info(cx.view, id) else { continue };
                 let ally = cx.prefs.local_play.team_style == 1
                     && seats
                         .iter()

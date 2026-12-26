@@ -189,7 +189,7 @@ impl PreMatch {
             return;
         }
         let Some(pick) = pick else { return };
-        let Some(c) = Self::roster_of(cx, &pick.character) else { return };
+        let Some(c) = self.roster_of(cx, &pick.character) else { return };
         self.on_character_focused(cx, Some(&c));
         if !pick.skin.is_empty() && pick.skin != self.previewed_skin {
             self.previewed_skin = pick.skin.clone();

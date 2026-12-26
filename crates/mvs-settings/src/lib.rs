@@ -72,6 +72,8 @@ pub struct LauncherSettings {
     /// (the port's own) When the newest crash report Home has shown was last written, ms since 1970; 0: none. A
     /// newer one is shown once at the launcher's start.
     pub crash_shown: u64,
+    /// Reopen the Mod Library on cosmetics instead of custom fighters.
+    pub cosmetic_tab: bool,
 }
 
 /// The window's modes (the build's EWindowMode less its exclusive full screen).
@@ -329,6 +331,7 @@ impl Settings {
             data_root: take(s, "data_root", d.launcher.data_root, any),
             beta_dir: take(s, "beta_dir", d.launcher.beta_dir, any),
             crash_shown: take(s, "crash_shown", d.launcher.crash_shown, any),
+            cosmetic_tab: take(s, "cosmetic_tab", d.launcher.cosmetic_tab, any),
         };
         let s = section(root, "window", &empty);
         let window = WindowSettings {
@@ -644,6 +647,7 @@ mod tests {
         s.launcher.data_root = Some(PathBuf::from("D:/MVS Classic"));
         s.launcher.beta_dir = Some(PathBuf::from("E:/beta"));
         s.launcher.crash_shown = 1_766_149_402_123;
+        s.launcher.cosmetic_tab = true;
         s.window = WindowSettings {
             mode: WindowMode::WindowedFullscreen,
             width: 1600,

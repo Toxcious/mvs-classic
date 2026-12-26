@@ -5,6 +5,47 @@
 //! the module that registers each; a class's behaviour is a `match` arm in its module, its bind-time entry a row
 //! of the [`crate::registry::Registry`] table. Kept by hand from here on: a class the port adds is added here.
 
+/// A role mask crosses the shared property tree as f64. The low 53 bits
+/// survive exactly even when every one of them is set.
+#[cfg(feature = "custom-fighters")]
+pub(crate) const ROLE_COUNT: u8 = 53;
+
+/// One spelling for each local scripted actor slot, including zero.
+#[cfg(feature = "custom-fighters")]
+pub fn scripted_role(role: &str) -> Option<(&str, u8)> {
+    let (kind, digits) = role.split_once(':')?;
+    if !matches!(kind, "@shot" | "@body") || !matches!(digits.as_bytes(), [b'0'..=b'9'] | [b'1'..=b'9', b'0'..=b'9']) {
+        return None;
+    }
+    let index = digits.parse::<u8>().ok()?;
+    (index < ROLE_COUNT).then_some((kind, index))
+}
+
+/// Registry role, local slot and source package of a live scripted actor.
+#[cfg(feature = "custom-fighters")]
+pub fn scripted_class(class: &str) -> Option<(&str, u8, &str)> {
+    let (role, package) = class.split_once('#')?;
+    let (kind, index) = scripted_role(role)?;
+    mvs_data::is_package_key(package).then_some((kind, index, package))
+}
+
+/// Only registry lookups use the short role. Live actors keep their creator's
+/// qualified class through reflection, including when a peer defines the same role.
+pub fn registered_role(class: &str) -> &str {
+    #[cfg(feature = "custom-fighters")]
+    if let Some((role, package)) = class.split_once('#')
+        && mvs_data::is_package_key(package)
+    {
+        if matches!(role, "@throw" | "@heavy" | "@burst" | "@pickup" | "@wave" | "@satchel") {
+            return role;
+        }
+        if let Some((kind, _)) = scripted_role(role) {
+            return kind;
+        }
+    }
+    class
+}
+
 /// A projectile class (an `ACTORS` entry with `projectile`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(u16)]
@@ -154,11 +195,19 @@ pub enum ProjectileClass {
     /// Dynamic classes have package-local names and no native registry row.
     #[cfg(feature = "custom-fighters")]
     Authored,
+    #[cfg(feature = "custom-fighters")]
+    HealingThrow,
+    #[cfg(feature = "custom-fighters")]
+    HeavyHealingThrow,
+    #[cfg(feature = "custom-fighters")]
+    ChargeBurst,
+    #[cfg(feature = "custom-fighters")]
+    ScriptedShot,
 }
 
 impl ProjectileClass {
-    /// Every native class, in the order of the variants.
-    pub const ALL: [ProjectileClass; 117] = [
+    /// Every registered class, in the order of the variants.
+    pub const ALL: [ProjectileClass; 117 + 4 * cfg!(feature = "custom-fighters") as usize] = [
         ProjectileClass::FireWallHazard,
         ProjectileClass::SelfActivateMeeseeksRun,
         ProjectileClass::ProjectileNeptrPie,
@@ -276,6 +325,14 @@ impl ProjectileClass {
         ProjectileClass::C023AMusicProjectile,
         ProjectileClass::C023APianoNote,
         ProjectileClass::C023APopCorn,
+        #[cfg(feature = "custom-fighters")]
+        ProjectileClass::HealingThrow,
+        #[cfg(feature = "custom-fighters")]
+        ProjectileClass::HeavyHealingThrow,
+        #[cfg(feature = "custom-fighters")]
+        ProjectileClass::ChargeBurst,
+        #[cfg(feature = "custom-fighters")]
+        ProjectileClass::ScriptedShot,
     ];
 
     /// The Blueprint class name.
@@ -399,6 +456,14 @@ impl ProjectileClass {
             ProjectileClass::C023AMusicPickup => "C023A_MusicPickup_C",
             ProjectileClass::C023AMusicProjectile => "C023A_Music_Projectile_C",
             ProjectileClass::C023APianoNote => "C023A_PianoNote_C",
+            #[cfg(feature = "custom-fighters")]
+            ProjectileClass::HealingThrow => "@throw",
+            #[cfg(feature = "custom-fighters")]
+            ProjectileClass::HeavyHealingThrow => "@heavy",
+            #[cfg(feature = "custom-fighters")]
+            ProjectileClass::ChargeBurst => "@burst",
+            #[cfg(feature = "custom-fighters")]
+            ProjectileClass::ScriptedShot => "@shot",
             ProjectileClass::C023APopCorn => "C023A_PopCorn_C",
         }
     }
@@ -452,11 +517,13 @@ pub enum ItemClass {
     FinnDashThrownTarget,
     // chars/stripe
     C023BDroppedBomb,
+    #[cfg(feature = "custom-fighters")]
+    Authored,
 }
 
 impl ItemClass {
     /// Every class, in the order of the variants.
-    pub const ALL: [ItemClass; 28] = [
+    pub const ALL: [ItemClass; 28 + cfg!(feature = "custom-fighters") as usize] = [
         ItemClass::IceBlockItem,
         ItemClass::ItemSandwich,
         ItemClass::ItemDynamite,
@@ -485,6 +552,8 @@ impl ItemClass {
         ItemClass::C015Anvil,
         ItemClass::FinnDashThrownTarget,
         ItemClass::C023BDroppedBomb,
+        #[cfg(feature = "custom-fighters")]
+        ItemClass::Authored,
     ];
 
     /// The Blueprint class name.
@@ -517,6 +586,8 @@ impl ItemClass {
             ItemClass::Fastball => "Fastball_C",
             ItemClass::C015Anvil => "C015Anvil_C",
             ItemClass::FinnDashThrownTarget => "FinnDashThrownTarget_C",
+            #[cfg(feature = "custom-fighters")]
+            ItemClass::Authored => "@package.item",
             ItemClass::C023BDroppedBomb => "C023B_DroppedBomb_C",
         }
     }
@@ -661,11 +732,19 @@ pub enum WorldActorClass {
     // chars/gizmo
     ProjectileBarrier,
     C023AProjectileBarrier,
+    #[cfg(feature = "custom-fighters")]
+    GroundWave,
+    #[cfg(feature = "custom-fighters")]
+    HealingPickup,
+    #[cfg(feature = "custom-fighters")]
+    ScriptedBody,
+    #[cfg(feature = "custom-fighters")]
+    Satchel,
 }
 
 impl WorldActorClass {
     /// Every class, in the order of the variants.
-    pub const ALL: [WorldActorClass; 106] = [
+    pub const ALL: [WorldActorClass; 106 + 4 * cfg!(feature = "custom-fighters") as usize] = [
         WorldActorClass::SmokeGrenade,
         WorldActorClass::SmokeGrenadeOcclusionBP,
         WorldActorClass::ItemHelperBananaGuard,
@@ -772,6 +851,14 @@ impl WorldActorClass {
         WorldActorClass::C023BDashListener,
         WorldActorClass::ProjectileBarrier,
         WorldActorClass::C023AProjectileBarrier,
+        #[cfg(feature = "custom-fighters")]
+        WorldActorClass::GroundWave,
+        #[cfg(feature = "custom-fighters")]
+        WorldActorClass::HealingPickup,
+        #[cfg(feature = "custom-fighters")]
+        WorldActorClass::ScriptedBody,
+        #[cfg(feature = "custom-fighters")]
+        WorldActorClass::Satchel,
     ];
 
     /// The Blueprint class name.
@@ -882,6 +969,14 @@ impl WorldActorClass {
             WorldActorClass::C023BAllySaw => "C023B_AllySaw_C",
             WorldActorClass::C023BDashListener => "C023B_DashListener_C",
             WorldActorClass::ProjectileBarrier => "ProjectileBarrier_C",
+            #[cfg(feature = "custom-fighters")]
+            WorldActorClass::GroundWave => "@wave",
+            #[cfg(feature = "custom-fighters")]
+            WorldActorClass::HealingPickup => "@pickup",
+            #[cfg(feature = "custom-fighters")]
+            WorldActorClass::ScriptedBody => "@body",
+            #[cfg(feature = "custom-fighters")]
+            WorldActorClass::Satchel => "@satchel",
             WorldActorClass::C023AProjectileBarrier => "C023A_ProjectileBarrier_C",
         }
     }
@@ -964,5 +1059,67 @@ impl StageActorClass {
 impl crate::state::StateHash for StageActorClass {
     fn hash_state(&self, h: &mut crate::state::StateHasher) {
         h.write_u32(*self as u32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn scripted_actor_dispatch_keeps_the_slot_and_source_distinct() {
+        assert!(ProjectileClass::ALL.contains(&ProjectileClass::ScriptedShot));
+        assert!(WorldActorClass::ALL.contains(&WorldActorClass::ScriptedBody));
+        for kind in [ProjectileClass::ScriptedShot.name(), WorldActorClass::ScriptedBody.name()] {
+            for index in 0..ROLE_COUNT {
+                let local = format!("{kind}:{index}");
+                assert_eq!(scripted_role(&local), Some((kind, index)));
+                assert_eq!(registered_role(&local), local);
+                for package in ["mod.test.first", "mod.test.second"] {
+                    let class = format!("{local}#{package}");
+                    assert_eq!(scripted_class(&class), Some((kind, index, package)));
+                    assert_eq!(registered_role(&class), kind);
+                }
+            }
+        }
+        assert_eq!(registered_role("@heavy#mod.test.first"), "@heavy");
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn scripted_actor_slots_require_canonical_numbers_and_valid_package_ids() {
+        for bad in ["", "+1", "-0", "00", "01", " 1", "1 ", "1.0", "53", "99", "256", "1:2", "\u{660}"] {
+            for kind in ["@shot", "@body"] {
+                let role = format!("{kind}:{bad}");
+                let class = format!("{role}#mod.test.actor");
+                assert_eq!(scripted_role(&role), None);
+                assert_eq!(scripted_class(&class), None);
+                assert_eq!(registered_role(&class), class);
+            }
+        }
+        for class in [
+            "@shot#mod.test.actor",
+            "@shot:1",
+            "@shot:1#",
+            "@body:0#native",
+            "@body:31#mod.short",
+            "@body:1#mod.test.Actor",
+            "@shot:0#mod.a.b#mod.c.d",
+            "@heavy:0#mod.test.actor",
+            "JerryRocket_C#mod.test.actor",
+            "JerryRocket_C:1#mod.test.actor",
+        ] {
+            assert_eq!(scripted_class(class), None);
+            assert_eq!(registered_role(class), class);
+        }
+    }
+
+    #[cfg(not(feature = "custom-fighters"))]
+    #[test]
+    fn no_scripted_actor_dispatch_without_packages() {
+        for class in ["@shot:0#mod.test.actor", "@body:31#mod.test.actor"] {
+            assert_eq!(registered_role(class), class);
+        }
     }
 }

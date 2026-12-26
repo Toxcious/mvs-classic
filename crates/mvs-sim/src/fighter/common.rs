@@ -154,6 +154,11 @@ pub fn capsule_out(
 /// `latentFrames`: the frames a latent Delay(s) counts down (TimeRemaining, a float,
 /// less DeltaSeconds each frame, fired once <= 0, at least one frame).
 pub fn latent_frames(s: Real) -> Real {
+    // At very large positive delays a frame rounds away. Such a timer
+    // never fires. Smaller remaining times have at least as much precision.
+    if s > 0.0 && s - C::DELTA_SECONDS == s {
+        return Real::INFINITY;
+    }
     let mut tr = s;
     let mut n = 0.0;
     loop {
@@ -471,11 +476,18 @@ pub fn buff_def(w: &World, own: ActorRef, cls: Name) -> Option<&Props> {
 fn find_buff_def(w: &World, own: ActorRef, cls: Name) -> Option<&Props> {
     let key = w.names.str(cls);
     let f = own_fighter(w, own);
-    // A package can receive a class it never grants (an opponent's debuff).
-    // Only the shared class table supplies its defaults, even in a mixed match.
+    // Package-local statuses and grants resolve only from their owner.
+    // Shared names use the store table, including an opponent's debuffs.
     #[cfg(feature = "custom-fighters")]
-    if mvs_data::is_package_key(&data_of(w, f).key) {
-        return w.data.buff_defaults.as_ref()?.get(key);
+    if mvs_data::is_package_key(&data_of(w, f).key) && !key.starts_with("@status.") {
+        let d = data_of(w, f);
+        if matches!(key, "@fast_charge" | "@threshold") {
+            return d.perks.as_ref()?.buffs.get(key);
+        }
+        if key == "@size" {
+            return d.fighter.buffs.as_ref()?.get(key);
+        }
+        return w.data.buff_defaults.as_ref().and_then(|m| m.get(key)).or_else(|| d.fighter.buffs.as_ref()?.get(key));
     }
     if let Some(d) = data_of(w, f).fighter.buffs.as_ref().and_then(|m| m.get(key)) {
         return Some(d);
@@ -737,6 +749,13 @@ mod tests {
         assert_eq!(latent_frames(0.1), 6.0);
         assert_eq!(latent_frames(0.5), 30.0);
         assert_eq!(latent_frames(1.0), 60.0);
+    }
+
+    #[test]
+    fn latent_frames_recognizes_a_stalled_delay() {
+        assert_eq!(latent_frames(1_000_000.0), Real::INFINITY);
+        assert_eq!(latent_frames(Real::INFINITY), Real::INFINITY);
+        assert_eq!(latent_frames(-1_000_000.0), 1.0);
     }
 
     #[test]

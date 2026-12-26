@@ -170,7 +170,8 @@ pub(crate) fn character_of(view: &MenuView, key: &str) -> Option<RosterEntry> {
         return None;
     }
     let slug = view.fighters().get(key).map_or(key, |f| f.slug.as_str());
-    let roster = view.roster();
+    // (a custom fighter this game has shows as itself; one it does not have has no entry)
+    let roster = view.local_roster();
     roster
         .iter()
         .find(|r| r.slug == slug)

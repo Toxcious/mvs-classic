@@ -37,6 +37,12 @@ pub(super) enum Rule {
         window: String,
         #[serde(deserialize_with = "numbers::pair")]
         velocity: [f64; 2],
+        on_hit: Option<bool>,
+        grounded: Option<bool>,
+        #[serde(default)]
+        add_x: bool,
+        #[serde(default)]
+        add_y: bool,
     },
     Clamp {
         window: String,
@@ -44,6 +50,10 @@ pub(super) enum Rule {
         min: [f64; 2],
         #[serde(deserialize_with = "numbers::pair")]
         max: [f64; 2],
+        on_hit: Option<bool>,
+        grounded: Option<bool>,
+        #[serde(default)]
+        allow_fast_fall: bool,
     },
     Gravity {
         window: String,
@@ -63,6 +73,9 @@ pub(super) enum Rule {
     Fly {
         window: String,
     },
+    Recover {
+        window: String,
+    },
     Edge {
         window: String,
     },
@@ -79,12 +92,20 @@ impl Rule {
             Self::Friction { window, .. } => (window, "friction"),
             Self::Control { window, .. } => (window, "control"),
             Self::Fly { window } => (window, "flight"),
+            Self::Recover { window } => (window, "recover"),
             Self::Edge { window } => (window, "edge"),
         }
     }
 
+    fn gates(&self) -> (Option<bool>, Option<bool>) {
+        match self {
+            Self::Launch { on_hit, grounded, .. } | Self::Clamp { on_hit, grounded, .. } => (*on_hit, *grounded),
+            _ => (None, None),
+        }
+    }
+
     fn emit(&self, m: &Move, span: [f64; 2]) -> Result<Notify, String> {
-        let (class, params) = match self {
+        let (mut class, params) = match self {
             Self::Move { distance, finish, .. } | Self::Retain { distance, finish, .. } => {
                 let retain = matches!(self, Self::Retain { .. });
                 let stop = matches!(finish, Finish::Stop);
@@ -97,7 +118,7 @@ impl Rule {
                     ("AnimNotify_MoveCommand_C", p)
                 }
             }
-            Self::Launch { velocity, .. } => {
+            Self::Launch { velocity, add_x, add_y, .. } => {
                 let [y, z] = *velocity;
                 vector("velocity", *velocity)?;
                 // HandlePendingLaunch ignores exactly zero. Use the same
@@ -105,7 +126,7 @@ impl Rule {
                 let z = if y == 0. && z == 0. { 0.1 } else { z };
                 (
                     "AnimNotify_LaunchSelf_C",
-                    json!({"LaunchDirection":{"X":0,"Y":y,"Z":z},"XYOverride":true,"ZOverride":true}),
+                    json!({"LaunchDirection":{"X":0,"Y":y,"Z":z},"XYOverride":!*add_x,"ZOverride":!*add_y}),
                 )
             }
             Self::Clamp { min, max, .. } => {
@@ -130,11 +151,27 @@ impl Rule {
                 ("AnimNotify_SetAirControl_C", json!({"NewAirControl":checked("value",*value)?}))
             }
             Self::Fly { .. } => ("@package.fly", json!({})),
+            Self::Recover { .. } => ("AnimNotify_MovementStopAnim_C", json!({})),
             Self::Edge { .. } => ("AnimNotify_StopWalkOffEdge_C", json!({})),
         };
         let Value::Obj(mut p) = row(&params) else { unreachable!() };
         if let Self::Move { aim: Some(aim), .. } = self {
             aim.install(&mut p)?;
+        }
+        if let Self::Clamp { allow_fast_fall: true, .. } = self {
+            p.insert("CanFastFall".into(), Value::Bool(true));
+        }
+        let (on_hit, grounded) = self.gates();
+        let mut conditions = Vec::new();
+        if let Some(hit) = on_hit {
+            conditions.push(if hit { "CurrentAttackHitCondition_C" } else { "CurrentAttackNotHitCondition_C" });
+        }
+        if let Some(ground) = grounded {
+            conditions.push(if ground { "PlayerOnGroundCondition_C" } else { "PlayerInAirCondition_C" });
+        }
+        if !conditions.is_empty() {
+            class = "AnimNotify_ConditionalLaunchSelf_C";
+            p.insert("Conditions".into(), row(&conditions));
         }
         Ok(timed(class, span, p))
     }
@@ -164,22 +201,29 @@ pub(super) fn install(m: &Move, events: &mut Vec<Notify>) -> Result<(), String> 
             Some(v) => return Err(format!("{field} expected stop or continue, got {v}")),
         }
     }
-    let mut windows: BTreeMap<&str, BTreeMap<u64, (u64, usize)>> = BTreeMap::new();
+    // Disjoint hit and miss rules may share a span. An unconditional
+    // rule reserves both lanes so it still conflicts with either one.
+    let mut windows = [BTreeMap::new(), BTreeMap::new()];
     for (i, rule) in m.movement.iter().enumerate() {
         let (key, channel) = rule.source();
         let span = m.window(key).map_err(|why| format!("movement[{i}].window {why}"))?;
         let n = rule.emit(m, span).map_err(|why| format!("movement[{i}].{why}"))?;
         let span = span.map(f64::to_bits);
-        let map = windows.entry(channel).or_default();
-        if let Some((_, &(end, j))) = map.range(..span[1]).next_back()
-            && end > span[0]
-        {
-            return Err(format!(
-                "movement[{i}].window {key} conflicts with movement[{j}].window {} on {channel}",
-                m.movement[j].source().0
-            ));
+        for (hit, lane) in [false, true].into_iter().zip(&mut windows) {
+            if rule.gates().0.is_some_and(|required| hit != required) {
+                continue;
+            }
+            let map: &mut BTreeMap<u64, (u64, usize)> = lane.entry(channel).or_default();
+            if let Some((_, &(end, j))) = map.range(..span[1]).next_back()
+                && end > span[0]
+            {
+                return Err(format!(
+                    "movement[{i}].window {key} conflicts with movement[{j}].window {} on {channel}",
+                    m.movement[j].source().0
+                ));
+            }
+            map.insert(span[0], (span[1], i));
         }
-        map.insert(span[0], (span[1], i));
         events.push(n);
     }
     Ok(())
@@ -192,6 +236,7 @@ pub(crate) fn transition(w: &mut World, f: FighterId, was_ground: bool) {
     if grounded == was_ground || !mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) {
         return;
     }
+    crate::package::script::queue(w, f, if grounded { 3 } else { 4 }, 0);
     let Some(m) = w.fighter(f).montages.montage.as_ref() else { return };
     let field = if grounded { "on_land" } else { "on_leave" };
     if fighter::anim::montage_data(w, f, m.montage.name)
@@ -233,4 +278,36 @@ pub(crate) fn steer(w: &mut World, f: FighterId, i: usize) -> bool {
     cmd.vy = y;
     fighter::moves::net_impulse(w, f, x, y, true, true, 7., false, 0.);
     true
+}
+
+#[test]
+fn hit_and_miss_can_share_one_rebound_window() {
+    let source = r#"
+[[moves]]
+name = "Kick"
+air = true
+button = "attack"
+direction = "down"
+slot = "FullBody"
+frames = 20
+windows = { bounce = [8, 10] }
+movement = [
+    { window = "bounce", kind = "launch", velocity = [0, 900], on_hit = true, add_x = true },
+    { window = "bounce", kind = "clamp", min = [-500, 300], max = [500, 400], on_hit = false, grounded = true },
+]
+"#;
+    let compile = |s: &str| Definition::new("mod.test.kick", Default::default()).unwrap().with_moves(s);
+    let def = compile(source).unwrap();
+    let mut impulses = def.0.fighter.montages["@mod.test.kick.Kick"]
+        .notifies
+        .iter()
+        .filter(|n| n.cls == "AnimNotify_ConditionalLaunchSelf_C");
+    let hit = impulses.next().unwrap();
+    assert!(matches!(hit.p["XYOverride"], Value::Bool(false)));
+    let miss = impulses.next().unwrap();
+    assert_eq!(miss.p["Conditions"].as_arr().unwrap().len(), 2);
+    for replacement in ["", "on_hit = true,"] {
+        let why = compile(&source.replace("on_hit = false,", replacement)).unwrap_err();
+        assert!(why.contains("conflicts with movement"), "{why}");
+    }
 }

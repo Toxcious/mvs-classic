@@ -8,9 +8,13 @@ publish.workspace = true
 autotests = false
 
 [features]
-custom-fighters = ["mvs-data/custom-fighters","dep:toml","dep:serde_json"]
+package-parity = ["custom-fighters", "dep:wat"]
+custom-fighters = ["mvs-data/custom-fighters","dep:toml","dep:serde_json","dep:serde_path_to_error","dep:mvs-script"]
 
 [dependencies]
+wat = { version = "=1.264.0", optional = true }
+serde_path_to_error = { workspace = true, optional = true }
+mvs-script = { path = "../mvs-script", optional = true }
 toml = {version="0.8", optional=true, default-features=false, features=["parse"]}
 serde_json = {workspace=true,optional=true}
 mvs-mutators.workspace = true
@@ -24,6 +28,8 @@ serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+wat = "=1.264.0"
+mvs-fighter-format = {path="../mvs-fighter-format"}
 mvs-store.workspace = true
 serde_json.workspace = true
 

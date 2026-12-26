@@ -201,13 +201,41 @@ impl Painter<'_> {
         // SImage: ColorAndOpacity x the brush's TintColor
         let color: Rgba = std::array::from_fn(|i| x.color[i] * x.brush_tint[i]);
         #[cfg(feature = "custom-fighters")]
-        if let Some(key) = x.tex.as_deref().filter(|k| mvs_data::is_package_key(k)) {
-            self.push(clip, none, crate::lab_body::portrait(&geometry, key, a));
+        if let Some(key) =
+            x.tex.as_deref().filter(|k| mvs_data::is_package_key(k) || self.out.lab_portraits.contains_key(*k))
+        {
+            let picture = self.out.lab_portraits.get(key);
+            let template = t.refs.path("M_Shaggy_Base_CharSelectPortrait");
+            if let (Some(mid), Some(atlas)) = (&x.mid, picture)
+                && t.refs.materials.contains(template)
+                && let Some(material) = crate::lab_body::roster_material(template, mid, atlas)
+            {
+                let e = MaterialEl {
+                    geometry,
+                    material,
+                    tint: tint_of(color, a),
+                    margin: None,
+                    image: [x.brush_w, x.brush_h],
+                };
+                self.push(clip, none, Element::Material(e));
+                return;
+            }
+            // The costume picker's Icon sits over its own rectangular ItemBG and rarity stripe.
+            let icon = picture.is_some() && x.name == "Icon";
+            let mut portrait = crate::lab_body::portrait(&geometry, key, a, picture, icon);
+            if !icon && let Some(back) = crate::lab_body::tile_backing(&geometry, a) {
+                self.push(clip, none, back);
+            }
+            // The local picker dims unavailable fighters through the brush.
+            if let Element::Mesh(mesh) = &mut portrait {
+                mesh.tint = tint_of(color, a);
+            }
+            self.push(clip, none, portrait);
             return;
         }
         let brush = x.tex.as_deref().map(|p| t.refs.path(p));
         if let Some(quads) = &x.mesh {
-            let e = MeshEl { texture: None, tint: tint_of(color, a), quads: quads.clone() };
+            let e = MeshEl { tint: tint_of(color, a), quads: quads.clone(), ..Default::default() };
             self.push(clip, none, Element::Mesh(e));
             return;
         }

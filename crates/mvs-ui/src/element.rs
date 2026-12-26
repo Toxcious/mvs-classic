@@ -115,10 +115,42 @@ pub struct BlurEl {
     pub strength: f64,
 }
 
+/// A decoded player atlas. Its content key keeps an edited package from using
+/// an older upload, and can never name an image from the store.
+#[cfg(feature = "custom-fighters")]
+#[derive(Debug, PartialEq)]
+pub struct LabAtlas {
+    key: String,
+    pub(crate) size: [u32; 2],
+    pub(crate) pixels: Vec<u8>,
+}
+
+#[cfg(feature = "custom-fighters")]
+impl LabAtlas {
+    /// Decoded pixel storage held while this picture is in the menu.
+    pub fn byte_len(&self) -> usize {
+        self.pixels.len()
+    }
+
+    /// Allow the source image plus the sampler guard and a white row.
+    pub fn new(hash: [u8; 32], [width, height]: [u32; 2], pixels: Vec<u8>) -> Option<Self> {
+        if !(1..=2048).contains(&width)
+            || !(1..=2050).contains(&height)
+            || pixels.len() != (width * height * 4) as usize
+        {
+            return None;
+        }
+        Some(Self { key: format!("\0lab:{hash:02x?}"), size: [width, height], pixels })
+    }
+}
+
 /// (the port's own) Quads of the port's own shapes, in the paint's pixels: each corner its colour and, with a
 /// picture, its uv there.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MeshEl {
+    /// A player atlas takes precedence over the brush path.
+    #[cfg(feature = "custom-fighters")]
+    pub lab_atlas: Option<Arc<LabAtlas>>,
     /// The picture: an object path or a store texture; None: white.
     pub texture: Option<String>,
     pub tint: Rgba,
@@ -171,6 +203,8 @@ pub struct Placed {
 /// A frame's elements in paint order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ElementList {
+    #[cfg(feature = "custom-fighters")]
+    pub lab_portraits: Arc<std::collections::BTreeMap<String, Arc<LabAtlas>>>,
     pub elements: Vec<Placed>,
 }
 
@@ -881,8 +915,13 @@ impl Ui {
             (false, false) => Some(assets.image(path)?),
         };
         let Some(t) = t else { return Ok(None) };
-        let bytes = texture_bytes(&t);
-        self.pictures.insert(path.to_string(), Picture { tex: t.clone(), bytes, used: self.frame });
+        self.cache_picture(path, t.clone());
+        Ok(Some(t))
+    }
+
+    fn cache_picture(&mut self, path: &str, tex: Arc<Texture>) {
+        let bytes = texture_bytes(&tex);
+        self.pictures.insert(path.to_string(), Picture { tex, bytes, used: self.frame });
         self.pictures_bytes += bytes;
         let kept = PICTURES_KEPT;
         while self.pictures_bytes > kept {
@@ -894,7 +933,25 @@ impl Ui {
             let p = self.pictures.remove(&old).expect("a picture held");
             self.pictures_bytes -= p.bytes;
         }
-        Ok(Some(t))
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    fn upload_lab_picture(&mut self, gpu: &Gpu, atlas: &LabAtlas) -> Result<()> {
+        if let Some(p) = self.pictures.get_mut(&atlas.key) {
+            p.used = self.frame;
+        } else {
+            let [w, h] = atlas.size;
+            let desc = TexDesc {
+                kind: TexKind::D2,
+                size: [w, h, 1],
+                mips: 1,
+                format: DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+                views: TexViews { srv: true, ..Default::default() },
+            };
+            let sub = mvs_render::gpu::Subresource { data: &atlas.pixels, row_pitch: w * 4, slice_pitch: 0 };
+            self.cache_picture(&atlas.key, Arc::new(gpu.texture(&desc, &[sub])?));
+        }
+        Ok(())
     }
 
     /// The picture a brush naming `path` draws: a custom map's picture (`mvs_render::map_pictures`) its shot once
@@ -968,6 +1025,11 @@ impl Ui {
         let mut textures = Vec::with_capacity(mid.textures.len() + 1);
         for (n, p) in &mid.textures {
             textures.push((n.as_str(), assets.texture(p)?));
+        }
+        #[cfg(feature = "custom-fighters")]
+        if let Some(atlas) = &mid.lab_portrait {
+            self.upload_lab_picture(gpu, atlas)?;
+            textures.push(("Texture", self.pictures[&atlas.key].tex.clone()));
         }
         if let Some(t) = &mask {
             textures.push(("Mask", t.clone()));
@@ -1084,7 +1146,7 @@ impl Ui {
         let mut order = std::mem::take(&mut b.order);
         order.extend(0..list.elements.len());
         order.sort_by_key(|&k| list.elements[k].layer);
-        let built = order.iter().try_for_each(|&k| self.build(assets, fonts, &list.elements[k], size, b));
+        let built = order.iter().try_for_each(|&k| self.build(gpu, assets, fonts, &list.elements[k], size, b));
         b.order = order;
         built?;
         if b.batches.is_empty() && b.blurs.is_empty() {
@@ -1392,7 +1454,15 @@ impl Ui {
     }
 
     /// One element's vertices and batches.
-    fn build(&mut self, assets: &Assets, fonts: &Fonts, p: &Placed, size: [u32; 2], b: &mut Builder) -> Result<()> {
+    fn build(
+        &mut self,
+        _gpu: &Gpu,
+        assets: &Assets,
+        fonts: &Fonts,
+        p: &Placed,
+        size: [u32; 2],
+        b: &mut Builder,
+    ) -> Result<()> {
         let scissor = scissor_of(p.clip, size);
         if scissor.right <= scissor.left || scissor.bottom <= scissor.top {
             return Ok(());
@@ -1520,9 +1590,19 @@ impl Ui {
                 }
             }
             Element::Mesh(e) => {
-                let tex = match e.texture.as_deref() {
-                    None => Tex::White,
-                    Some(p) => {
+                #[cfg(feature = "custom-fighters")]
+                let atlas = if let Some(a) = &e.lab_atlas {
+                    self.upload_lab_picture(_gpu, a)?;
+                    Some(Tex::Path(a.key.clone()))
+                } else {
+                    None
+                };
+                #[cfg(not(feature = "custom-fighters"))]
+                let atlas: Option<Tex> = None;
+                let tex = match (atlas, e.texture.as_deref()) {
+                    (Some(tex), _) => tex,
+                    (None, None) => Tex::White,
+                    (None, Some(p)) => {
                         let path = self.map_picture(assets, p).into_owned();
                         if self.picture(assets, &path)?.is_none() {
                             self.waiting += 1;

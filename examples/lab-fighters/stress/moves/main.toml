@@ -1,0 +1,58 @@
+air_specials = "unlimited"
+
+# On the ground, press special. Once airborne press attack and hold it.
+[[moves]]
+name = "Liftoff"
+air = false
+button = "special"
+direction = "neutral"
+slot = "FullBody"
+frames = 36
+windows = { lift = [0, 1], chain = [4, 12] }
+movement = [{ kind = "launch", velocity = [0, 1600], window = "lift" }]
+cancels = [{ window = "chain", target = "Cloud" }]
+
+# Hover and fire until release. A new shot every three ticks fills the pool.
+[[moves]]
+name = "Cloud"
+air = true
+button = "attack"
+direction = "neutral"
+slot = "FullBody"
+frames = 14
+sections = [
+  { name = "start", at = 0 },
+  { name = "hover", at = 2, repeat = true },
+  { name = "drop", at = 5 }
+]
+windows = { fly = [0, 14], stop = [0, 1], release = [2, 5] }
+movement = [
+  { kind = "fly", window = "fly" },
+  { kind = "launch", velocity = [0, 0], window = "stop" }
+]
+jumps = [{ window = "release", to = "drop", released = "attack" }]
+
+[[moves.actors]]
+at = 3
+offset = [75, 0]
+frames = 160
+radius = 10
+motion = { kind = "shot", velocity = [120, 0], gravity = 0 }
+hit = { damage = 600, base = 8000, scaling = 1200, launch = [2, 1], pause = 0 }
+end = { hit = true, interruption = true, stock_loss = true }
+
+# Hold attack on the ground for up to a minute. One hit knocks out.
+[[moves]]
+name = "Minute"
+air = false
+button = "attack"
+direction = "neutral"
+slot = "FullBody"
+frames = 24
+sections = [
+  { name = "wait", at = 0, loop_ticks = 3600 },
+  { name = "finish", at = 12 }
+]
+windows = { release = [0, 12], strike = [14, 18] }
+jumps = [{ window = "release", to = "finish", released = "attack" }]
+hits = [{ window = "strike", spheres = [[160, 10, 160]], damage = 600, base = 8000, scaling = 1200, launch = [2, 1], pause = 0 }]

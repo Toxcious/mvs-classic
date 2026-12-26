@@ -43,7 +43,8 @@ Two layers of messages:
    than its core's: the ticket, its secret, the server's signed news; `version::MATCH_FORMAT` says which servers can.
 9. `queue_rules.rs`, `online.rs`, `lobby_listing.rs`, `record.rs`, `profile.rs`: queue rules, the compatibility id and
    hello shapes, the browser's listing, the match record, the career screen's data.
-10. `vectors.rs`: where tests find golden vectors (see "Check your change").
+10. `fighters.rs`: the enabled fighters a lobby or queue join carries and the exact gameplay check for admission.
+11. `vectors.rs`: where tests find golden vectors (see "Check your change").
 
 ## Versions and compatibility
 Four numbers decide who may talk, and each fails differently.

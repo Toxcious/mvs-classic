@@ -1,0 +1,21 @@
+# Quarry palm. Tap attack again in recovery to repeat.
+[[moves]]
+name = "Palm"
+air = false
+button = "attack"
+direction = "neutral"
+slot = "FullBody"
+frames = 26
+windows = { strike = [4, 8], link = [12, 21] }
+hits = [{ window = "strike", spheres = [[75, 5, 42]], damage = 7, base = 450, scaling = 80, launch = [1, 1], pause = 4 }]
+cancels = [{ window = "link", target = "Palm" }]
+
+[[moves]]
+name = "PalmAir"
+air = true
+button = "attack"
+direction = "neutral"
+slot = "FullBody"
+frames = 30
+windows = { strike = [5, 9] }
+hits = [{ window = "strike", spheres = [[69, -25, 46]], damage = 8, base = 550, scaling = 85, launch = [1, 1], pause = 4 }]

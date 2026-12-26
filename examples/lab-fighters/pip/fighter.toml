@@ -1,0 +1,25 @@
+format = 2
+id = "mod.example.pip"
+version = 1
+name = "Pip"
+
+state = [
+    { name = "card", kind = "counter", min = 0, max = 2, initial = 0, reset = "stock_loss" },
+    { name = "power", kind = "counter", min = 0, max = 100, initial = 0, reset = "match_start" },
+    { name = "low", kind = "flag", initial = false, reset = "match_start" },
+    { name = "lock", kind = "timer", initial = 0, max = 30, reset = "stock_loss" },
+    { name = "pulse", kind = "timer", initial = 60, max = 60, reset = "stock_loss", on_end = [{ op = "add", target = "power", value = 5 }, { op = "start", target = "pulse", ticks = 60 }] },
+]
+
+guards = [
+    { kind = "compare", name = "empty", slot = "card", op = "eq", value = 0 },
+    { kind = "compare", name = "arc", slot = "card", op = "eq", value = 1 },
+    { kind = "compare", name = "bolt", slot = "card", op = "eq", value = 2 },
+    { kind = "compare", name = "ready", slot = "power", op = "ge", value = 60 },
+    { kind = "compare", name = "crouched", slot = "low", op = "eq", value = true },
+    { kind = "compare", name = "free", slot = "lock", op = "eq", value = 0 },
+    { kind = "not", name = "high", guard = "crouched" },
+    { kind = "any", name = "held", guards = ["arc", "bolt"] },
+    { kind = "all", name = "lower", guards = ["high", "free"] },
+    { kind = "all", name = "raise", guards = ["crouched", "free"] },
+]

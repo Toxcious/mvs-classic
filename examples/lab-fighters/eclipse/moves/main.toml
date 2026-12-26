@@ -1,0 +1,27 @@
+# Tick offsets are relative to the first affected world tick.
+[[timelines]]
+name="Exchange"
+ticks = 6
+rate_q16 = 0
+exchange = { reach = 1600, pull_cm = 12, swap_at = 2 }
+zoom_percent = 15
+dim_percent = 48
+pulse = 2
+sound = true
+
+[[timelines]]
+name="Slow"
+ticks = 60
+rate_q16 = 32768
+zoom_percent = 12
+dim_percent = 24
+
+[[moves]]
+name = "Sundial"
+button = "attack"
+direction = "neutral"
+air = false
+slot = "FullBody"
+frames = 22
+windows = { strike = [5, 9] }
+hits = [{ window = "strike", spheres = [[82, 4, 45]], damage = 5, base = 260, scaling = 60, launch = [2, 1], pause = 2 }]

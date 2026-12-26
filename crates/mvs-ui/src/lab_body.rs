@@ -1,6 +1,7 @@
 //! One untextured training dummy for the Lab and its portrait slots.
 use crate::canvas::{Canvas, Hex};
-use crate::element::{DrawEffects, Element, MeshEl, MeshVertex, PaintGeometry};
+use crate::element::{DrawEffects, Element, LabAtlas, MeshEl, MeshVertex, PaintGeometry};
+use crate::slate::Mid;
 use std::sync::Arc;
 
 const INK: Hex = [17, 22, 55];
@@ -55,15 +56,76 @@ fn model(
     for eye in [-6., 20.] {
         oval(eye, -50., 5., if hit { 2. } else { 10. }, WHITE)
     }
-    Element::Mesh(MeshEl { texture: None, tint: [1., 1., 1., alpha], quads: Arc::new(quads) })
+    Element::Mesh(MeshEl { tint: [1., 1., 1., alpha], quads: Arc::new(quads), ..Default::default() })
 }
 
-pub(crate) fn portrait(g: &PaintGeometry, key: &str, alpha: f64) -> Element {
+/// Only the grid sets QuadColor. Keep its live hover colour and draw the background
+/// and picture through the same soft corner mask as the other tiles. The package
+/// already frames its square image, so clear the template fighter's crop.
+pub(crate) fn roster_material(template: &str, brush: &Mid, atlas: &Arc<LabAtlas>) -> Option<Mid> {
+    let (_, color) = brush.vectors.iter().find(|(name, _)| name == "QuadColor")?;
+    let mut m = Mid::of(template);
+    m.set_vector("QuadColor", *color);
+    m.set_scalar("Zoom", 1.);
+    m.set_scalar("XOffset", 0.);
+    m.set_scalar("YOffset", 0.);
+    m.lab_portrait = Some(atlas.clone());
+    Some(m)
+}
+
+/// Keep the angled backing for the default robot and pictures without a tile material.
+pub(crate) fn tile_backing(g: &PaintGeometry, alpha: f64) -> Option<Element> {
     let [w, h] = g.size;
+    if w >= h * 0.85 {
+        return None;
+    }
+    let [a, b, c, d, x, y] = g.transform;
+    let pt = |u: f64, v: f64, col| MeshVertex {
+        pos: [a * u + c * v + x, b * u + d * v + y],
+        color: Canvas::color(col, 1.),
+        ..Default::default()
+    };
+    let light = [73, 97, 145];
+    let quad = [pt(w * 0.12, 0., light), pt(w, 0., light), pt(0., h, INK), pt(w * 0.88, h, INK)];
+    Some(Element::Mesh(MeshEl { tint: [1., 1., 1., alpha], quads: Arc::new(vec![quad]), ..Default::default() }))
+}
+
+pub(crate) fn portrait(
+    g: &PaintGeometry,
+    key: &str,
+    alpha: f64,
+    portrait: Option<&Arc<crate::element::LabAtlas>>,
+    icon: bool,
+) -> Element {
+    let [w, h] = g.size;
+    if let Some(atlas) = portrait {
+        let [a, b, c, d, x, y] = g.transform;
+        // A roster tile is taller than the source. Fill it to the bottom
+        // edge, trimming equal amounts on either side of the centre.
+        // Square costume icons and wide cards keep the whole picture.
+        let tile = w < h * 0.85;
+        let side = if tile { h } else { w.min(h) };
+        let quad = [[0., 0.], [1., 0.], [0., 1.], [1., 1.]].map(|[qx, qy]| {
+            let v = (h - side) * 0.5 + qy * side;
+            let (u, s) = if tile {
+                let px = if icon { w * qx } else { w * (0.12 * (1. - qy) + 0.88 * qx) };
+                (px, 0.5 + (px - w * 0.5) / h)
+            } else {
+                ((w - side) * 0.5 + qx * side, qx)
+            };
+            MeshVertex { pos: [a * u + c * v + x, b * u + d * v + y], uv: [s, qy], color: [1.; 4] }
+        });
+        return Element::Mesh(MeshEl {
+            lab_atlas: Some(atlas.clone()),
+            tint: [1., 1., 1., alpha],
+            quads: Arc::new(vec![quad]),
+            ..Default::default()
+        });
+    }
     let tile = w < h * 0.85;
     let r = (w / 100.).min(h / if tile { 245. } else { 190. });
     let [a, b, c, d, x, y] = g.transform;
-    let mut image = model(
+    model(
         key,
         1.,
         0.,
@@ -73,18 +135,7 @@ pub(crate) fn portrait(g: &PaintGeometry, key: &str, alpha: f64) -> Element {
             [a * u + c * v + x, b * u + d * v + y]
         },
         alpha,
-    );
-    if tile && let Element::Mesh(mesh) = &mut image {
-        let pt = |u: f64, v: f64, col| MeshVertex {
-            pos: [a * u + c * v + x, b * u + d * v + y],
-            color: Canvas::color(col, 1.),
-            ..Default::default()
-        };
-        let light = [73, 97, 145];
-        Arc::make_mut(&mut mesh.quads)
-            .insert(0, [pt(w * 0.12, 0., light), pt(w, 0., light), pt(0., h, INK), pt(w * 0.88, h, INK)]);
-    }
-    image
+    )
 }
 
 /// A package's shot or wave until it has art of its own: a ball of its hit size, clear inside so that a large one hides
@@ -111,11 +162,46 @@ pub fn shot(c: &mut Canvas<'_>, key: &str, center: [f64; 2], radius: f64) {
     ring(0.72, 0.9, accent, 1.);
     ring(0.9, 1., INK, 1.);
     ring(0., 0.25, WHITE, 1.);
-    let element = Element::Mesh(MeshEl { texture: None, tint: [1.; 4], quads: Arc::new(quads) });
+    let element = Element::Mesh(MeshEl { tint: [1.; 4], quads: Arc::new(quads), ..Default::default() });
     c.list.push(c.layer, None, DrawEffects::NONE, element);
 }
 
 pub fn draw(c: &mut Canvas<'_>, key: &str, center: [f64; 2], scale: [f64; 2], face: f64, stride: f64, hit: bool) {
     let element = model(key, face, stride, hit, |u, v| [center[0] + u * scale[0], center[1] + v * scale[1]], 1.);
     c.list.push(c.layer, None, DrawEffects::NONE, element);
+}
+
+#[test]
+fn the_grid_keeps_focus_colour_and_switches_pictures_on_the_same_material() {
+    let first = Arc::new(LabAtlas::new([1; 32], [1; 2], vec![255; 4]).unwrap());
+    let second = Arc::new(LabAtlas::new([2; 32], [1; 2], vec![0; 4]).unwrap());
+    let mut brush = Mid::of("mod.test.fighter");
+    assert!(roster_material("tile", &brush, &first).is_none());
+    brush.set_vector("QuadColor", [0.2; 4]);
+    let idle = roster_material("tile", &brush, &first).unwrap();
+    brush.set_vector("QuadColor", [1.; 4]);
+    let focus = roster_material("tile", &brush, &first).unwrap();
+    assert_ne!(idle, focus);
+    assert_eq!(focus.vectors, brush.vectors);
+    assert_eq!(focus.path, "tile");
+    assert!(Arc::ptr_eq(focus.lab_portrait.as_ref().unwrap(), &first));
+    assert_ne!(focus, roster_material("tile", &brush, &second).unwrap());
+}
+
+#[test]
+fn a_picture_is_centered_in_a_tile_and_fills_a_square_skin_icon() {
+    let atlas = Arc::new(crate::element::LabAtlas::new([1; 32], [1; 2], vec![255; 4]).unwrap());
+    for (height, icon) in [(160., false), (100., true), (160., true)] {
+        let geometry = PaintGeometry { size: [100., height], transform: [1., 0., 0., 1., 0., 0.] };
+        let Element::Mesh(mesh) = portrait(&geometry, "mod.test.fighter", 0.5, Some(&atlas), icon) else { panic!() };
+        assert!(Arc::ptr_eq(mesh.lab_atlas.as_ref().unwrap(), &atlas));
+        assert_eq!(mesh.tint[3], 0.5);
+        let quad = &mesh.quads[0];
+        assert_eq!(quad[0].pos, [if icon { 0. } else { 12. }, 0.]);
+        assert_eq!(quad[2].pos, [0., height]);
+        for q in quad {
+            assert!((q.pos[0] - 50. - height * (q.uv[0] - 0.5)).abs() < 1e-10);
+            assert_eq!(q.pos[1], height * q.uv[1]);
+        }
+    }
 }

@@ -20,7 +20,7 @@ use super::format::{
 use super::main_menu::{GlowShell, menu_camera};
 use super::montage_meshes::{MESH_NOTIFIES, MontageMeshes, truthy};
 use super::notify_vfx::{NotifyVfx, set_tag_visible};
-use super::preview::{attachment, mesh_world, section_at, segment_at};
+use super::preview::{attachment, mesh_world, montage_step, sample, section_at};
 use super::sequence::{eval_channel, eval_podium_channel, eval_weighted};
 use super::{LevelCx, MenuEvent, MenuFrame, PodiumRecord, PodiumStart, ScenePoint, SceneWidget, SeqCmd};
 use crate::fx::warn_once;
@@ -379,38 +379,92 @@ fn format_error(what: &str, why: String) -> Error {
 struct Fighter {
     /// The preview actor's index.
     pa: usize,
+    actor: Actor,
     card: [f64; 2],
     card_loc: [f64; 3],
     card_scale: f64,
     intro: ([f64; 3], f64),
-    view: PreviewView,
     loc: [f64; 3],
     /// The mesh scale.
     scale: f64,
-    montage: SceneMontage,
     channel: u8,
     /// The preview's FacingLeft.
     left: bool,
     /// BlobShadowCenter's relative location under the actor's root (ShadowChanges' offset in).
     shadow_loc: [f64; 3],
-    /// The montage's notify states that have begun.
-    active: Vec<usize>,
     /// Seconds since ChangeFighter.
     age: f64,
     shown: bool,
     pos: f64,
-    section: usize,
     beam: Option<SystemId>,
     swirl: Option<SystemId>,
     /// GlowVFX's duplicates and their Dissolve timeline, from the tick the mesh shows.
     glow: Option<GlowShell>,
+    /// GetColorIndex: 1 for a winner, 0 for a loser.
+    color_index: u8,
+}
+
+/// Only a built-in actor has Blueprint montages or attached notify systems.
+#[derive(Debug)]
+struct MontageActor {
+    view: PreviewView,
+    montage: SceneMontage,
+    /// The montage's notify states that have begun.
+    active: Vec<usize>,
+    section: usize,
     /// The montage's notifies (the character's data), the montage meshes on the view and the PlayVFX components by
     /// notify.
     notifies: Vec<Notify>,
     meshes: MontageMeshes,
     fx: NotifyVfx,
-    /// GetColorIndex: 1 for a winner, 0 for a loser.
-    color_index: u8,
+}
+
+#[derive(Debug)]
+enum Actor {
+    Montage(Box<MontageActor>),
+    #[cfg(feature = "custom-fighters")]
+    Package(Box<super::package::Preview>),
+}
+
+impl Actor {
+    fn playing(view: PreviewView, montage: SceneMontage) -> Self {
+        let notifies = view.notifies(&montage.name);
+        let fx = NotifyVfx::new(&view);
+        let section = section_at(&montage, 0.);
+        Self::Montage(Box::new(MontageActor {
+            view,
+            montage,
+            active: Vec::new(),
+            section,
+            notifies,
+            meshes: MontageMeshes::default(),
+            fx,
+        }))
+    }
+
+    fn montage(&mut self) -> Option<&mut MontageActor> {
+        match self {
+            Self::Montage(m) => Some(m),
+            #[cfg(feature = "custom-fighters")]
+            Self::Package(_) => None,
+        }
+    }
+}
+
+impl Fighter {
+    fn pose(&mut self) -> Option<FighterPose> {
+        let world: M4 = mesh_world(self.loc, [self.scale; 3], self.left);
+        let mut pose = match &mut self.actor {
+            Actor::Montage(m) => m.view.pose(&world),
+            #[cfg(feature = "custom-fighters")]
+            Actor::Package(handle) => {
+                let clip = if self.color_index == 1 { "victory" } else { "defeat" };
+                handle.pose(clip, self.pos, &world, self.pa as u32)?
+            }
+        };
+        pose.fighter = self.pa as u32;
+        Some(pose)
+    }
 }
 
 /// A banner of a preview actor: its record's BannerData slug ("" none), and once Apply Banner Appearance ran, the
@@ -555,6 +609,10 @@ pub struct PodiumLevel {
     shaker: mvs_view::camera::CameraShaker,
     fighters: Vec<Fighter>,
     /// Keyed by preview actor, including repeated picks of the same fighter.
+    #[cfg(feature = "custom-fighters")]
+    packages: std::collections::BTreeMap<usize, Box<super::package::Preview>>,
+    #[cfg(feature = "custom-fighters")]
+    package_places: std::collections::BTreeMap<usize, [f64; 3]>,
     loading: Vec<(usize, mvs_load::Ticket<Option<PreviewView>>)>,
     banners: Vec<PodiumBanner>,
     widgets: Vec<WidgetView>,
@@ -607,6 +665,10 @@ impl PodiumLevel {
             lerp_from: cam_loc,
             shaker: mvs_view::camera::CameraShaker::default(),
             fighters: Vec::new(),
+            #[cfg(feature = "custom-fighters")]
+            packages: Default::default(),
+            #[cfg(feature = "custom-fighters")]
+            package_places: Default::default(),
             loading: Vec::new(),
             banners: Vec::new(),
             widgets: Vec::new(),
@@ -637,6 +699,10 @@ impl PodiumLevel {
         self.started = Some(Started { team_style, winners, losers, events, big, extra_winners, standings });
         self.time = -1.0;
         self.loading.clear();
+        #[cfg(feature = "custom-fighters")]
+        self.packages.clear();
+        #[cfg(feature = "custom-fighters")]
+        self.package_places.clear();
         self.card_previews = 0;
         self.card_age = 0.;
         self.next_event = 0;
@@ -903,10 +969,11 @@ impl PodiumLevel {
         let duel = self.duel();
         let compact = self.started.as_ref().is_some_and(|s| s.winners.len() + s.losers.len() > 4);
         for f in self.fighters.iter_mut().filter(|f| f.shown) {
-            out.portrait_effects.extend(f.fx.systems().map(|id| (id, f.pa)));
+            if let Some(m) = f.actor.montage() {
+                out.portrait_effects.extend(m.fx.systems().map(|id| (id, f.pa)));
+            }
             out.windows[f.pa] = Some(card_window(self.card_age, f.card, f.color_index == 1, duel, compact));
-            let mut pose = f.view.pose(&mesh_world(f.loc, [f.scale; 3], f.left));
-            pose.fighter = f.pa as u32;
+            let Some(pose) = f.pose() else { continue };
             out.fighters.push((pose, f.channel));
         }
     }
@@ -939,9 +1006,7 @@ impl PodiumLevel {
             return self.card_frame(out, covered);
         }
         for f in self.fighters.iter_mut().filter(|f| f.shown) {
-            let world: M4 = mesh_world(f.loc, [f.scale; 3], f.left);
-            let mut pose: FighterPose = f.view.pose(&world);
-            pose.fighter = f.pa as u32;
+            let Some(pose) = f.pose() else { continue };
             if let (Some(sh), Some(g)) = (&f.glow, &self.glow) {
                 sh.meshes(g, &pose.meshes, &mut out.meshes);
             }
@@ -1051,6 +1116,12 @@ impl PodiumLevel {
     /// `side_style`) and the skin's EOG entry.
     fn root_loc(&self, pa: usize) -> Result<[f64; 3]> {
         let slot = &self.data.previews[self.slot(pa)];
+        #[cfg(feature = "custom-fighters")]
+        if self.record_of(pa).is_some_and(|rec| mvs_data::is_package_key(&rec.key)) {
+            let off = offset_of(self.style_of(pa), &slot.point);
+            let loc = self.package_places.get(&pa).copied().unwrap_or_default();
+            return Ok(std::array::from_fn(|i| slot.loc[i] + off[i] + loc[i]));
+        }
         let (f, _) = self.fighter_of(pa)?;
         let ts = self.style_of(pa);
         let ov = if slot.tag == "Player2" || slot.tag == "Player3" { &f.winner } else { &f.loser };
@@ -1205,6 +1276,12 @@ impl PodiumLevel {
             for i in 0..n {
                 let Some(pa) = self.preview_of(i, winner) else { continue };
                 let Some(record) = self.record_of(pa) else { continue };
+                #[cfg(feature = "custom-fighters")]
+                if mvs_data::is_package_key(&record.key) {
+                    let preview = super::package::Preview::load(store, &record.key, &record.skin);
+                    self.packages.insert(pa, Box::new(preview));
+                    continue;
+                }
                 let Ok((_, skin)) = self.fighter_of(pa) else { continue };
                 let (store, key, skin) = (store.clone(), record.key.clone(), skin.to_owned());
                 let job = mvs_load::spawn(move || PreviewView::new(&store, &key, &skin).ok());
@@ -1215,6 +1292,26 @@ impl PodiumLevel {
 
     /// The fighter of a preview actor (preview and ShowFighter).
     fn make_fighter(&mut self, cx: &LevelCx<'_>, pa: usize, is_winner: bool) -> Result<Fighter> {
+        #[cfg(feature = "custom-fighters")]
+        if let Some(mut preview) = self.packages.remove(&pa).or_else(|| {
+            let rec = self.record_of(pa).filter(|r| mvs_data::is_package_key(&r.key))?;
+            Some(Box::new(super::package::Preview::load(cx.assets.store(), &rec.key, &rec.skin)))
+        }) {
+            let slot = &self.data.previews[self.slot(pa)];
+            // As for a roster view, the sequence cue waits for its loader.
+            if let Some(model) = preview.model(true) {
+                let placement = if slot.tag == "Player2" || slot.tag == "Player3" { model.winner } else { model.loser };
+                let mut loc = placement.loc;
+                if self.facing_left(pa) {
+                    loc[1] = -loc[1];
+                }
+                self.package_places.insert(pa, loc);
+                let montage = if is_winner { model.victory } else { model.defeat };
+                let actor = Actor::playing(model.view, montage);
+                return self.place_actor(pa, is_winner, actor, slot.scale * placement.scale, slot.shadow.loc);
+            }
+            return self.place_actor(pa, is_winner, Actor::Package(preview), slot.scale, slot.shadow.loc);
+        }
         // Scripted frames can reach the cue before the loader does. Wait
         // there rather than shifting the animation by a machine-dependent delay.
         let loaded = self
@@ -1244,8 +1341,6 @@ impl PodiumLevel {
             }
             Err(e) => return Err(e.into()),
         };
-        let view_notifies = view.notifies(&montage.name);
-        let fx = NotifyVfx::new(&view);
         // ShadowChanges (ChangeFighter @25325 on a Podium level -> @34598): a skin whose SkinData's name has "wonder"
         // (Contains, any case) on the Player1 / Player4 actor moves BlobShadowCenter by (-40, -20 or 20 when
         // FacingLeft, -25).
@@ -1254,30 +1349,39 @@ impl PodiumLevel {
             let add = [-40.0, if left { -20.0 } else { 20.0 }, -25.0];
             shadow_loc = std::array::from_fn(|k| shadow_loc[k] + add[k]);
         }
+        let actor = Actor::playing(view, montage.clone());
+        self.place_actor(pa, is_winner, actor, slot.scale * ov.scale, shadow_loc)
+    }
+
+    fn place_actor(
+        &self,
+        pa: usize,
+        is_winner: bool,
+        actor: Actor,
+        scale: f64,
+        shadow_loc: [f64; 3],
+    ) -> Result<Fighter> {
+        let slot = &self.data.previews[self.slot(pa)];
+        let ts = self.style_of(pa);
+        let left = self.facing_left(pa);
         Ok(Fighter {
             pa,
             card: [0.; 2],
             card_loc: [0.; 3],
             card_scale: 1.,
             intro: ([0.; 3], 1.),
-            view,
+            actor,
             loc: self.root_loc(pa)?,
-            scale: slot.scale * ov.scale,
-            montage: montage.clone(),
+            scale,
             channel: channel_of(&slot.tag, ts),
             left,
             shadow_loc,
-            active: Vec::new(),
             age: 0.0,
             shown: false,
             pos: 0.0,
-            section: section_at(montage, 0.0),
             beam: None,
             swirl: None,
             glow: None,
-            notifies: view_notifies,
-            meshes: MontageMeshes::default(),
-            fx,
             color_index: u8::from(is_winner),
         })
     }
@@ -1407,11 +1511,14 @@ impl PodiumLevel {
                 v.kill(id);
             }
             if f.age < SHOW_DELAY {
-                if f.montage.blend_in.is_some_and(|b| b > 0.0) {
-                    f.view.step_idle(f.age, f.left, dt);
+                if let Some(actor) = f.actor.montage()
+                    && actor.montage.blend_in.is_some_and(|b| b > 0.0)
+                {
+                    actor.view.step_idle(f.age, f.left, dt);
                 }
                 continue;
             }
+            let mut step = 0.;
             if !f.shown {
                 f.shown = true;
                 // @8790 GlowVFX(false): the timeline starts and, as the menu's, advances in the same tick
@@ -1421,23 +1528,26 @@ impl PodiumLevel {
                     s
                 });
             } else if before >= SHOW_DELAY {
-                f.pos += dt;
+                step = f.actor.montage().map_or(dt, |a| montage_step(&a.view, &a.montage, dt));
+                f.pos += step;
             }
             if let (Some(sh), Some(g)) = (&mut f.glow, &glow) {
                 sh.tick(g, dt);
             }
+            let Some(actor) = f.actor.montage() else { continue };
             // The meshes' ages advance before the notifies
-            f.meshes.advance(dt);
+            actor.meshes.advance(dt);
             // the steps of this frame's advance, for the notifies (previous, current)
-            let m = &f.montage;
+            let m = &actor.montage;
             let mut steps: Vec<[f64; 2]> = Vec::new();
-            let mut from = f.pos - if before >= SHOW_DELAY { dt } else { 0.0 };
+            let mut from = f.pos - step;
             for _ in 0..8 {
-                let end = if f.section + 1 < m.sections.len() { m.sections[f.section + 1].start } else { m.length };
+                let end =
+                    if actor.section + 1 < m.sections.len() { m.sections[actor.section + 1].start } else { m.length };
                 if f.pos < end {
                     break;
                 }
-                let link = &m.sections[f.section].next;
+                let link = &m.sections[actor.section].next;
                 let Some(next) = m.sections.iter().position(|s| s.name.eq_ignore_ascii_case(link)) else {
                     f.pos = end;
                     break;
@@ -1445,19 +1555,19 @@ impl PodiumLevel {
                 steps.push([from, end]);
                 from = m.sections[next].start;
                 f.pos = m.sections[next].start + (f.pos - end);
-                f.section = section_at(m, f.pos);
+                actor.section = section_at(m, f.pos);
             }
             steps.push([from, f.pos]);
             fighter_notifies(f, &steps, cx.assets.store(), cx.events, cx.vfx.as_deref_mut());
-            let Some(seg) = segment_at(&f.montage, f.pos) else { continue };
-            let time = (seg.from + (f.pos - seg.start) * seg.rate).min(seg.to);
-            let blend_in = f.montage.blend_in.unwrap_or(0.0);
-            let at = PreviewAt { clip: &seg.clip, time, facing_left: f.left, montage: &f.montage.name, blend_in };
-            f.view.step(&at, dt);
-            f.meshes.pose(&mut f.view);
+            let Some(actor) = f.actor.montage() else { continue };
+            let Some((seg, time)) = sample(&actor.view, &actor.montage, f.pos) else { continue };
+            let blend_in = actor.montage.blend_in.unwrap_or(0.0);
+            let at = PreviewAt { clip: &seg.clip, time, facing_left: f.left, montage: &actor.montage.name, blend_in };
+            actor.view.step(&at, dt);
+            actor.meshes.pose(&mut actor.view);
             if let Some(v) = cx.vfx.as_deref_mut() {
                 let world: M4 = mesh_world(f.loc, [f.scale; 3], f.left);
-                f.fx.follow(&mut f.view, &world, f.left, v);
+                actor.fx.follow(&mut actor.view, &world, f.left, v);
             }
         }
     }
@@ -1603,10 +1713,11 @@ fn fighter_notifies(
     events: &mut Vec<MenuEvent>,
     mut vfx: Option<&mut mvs_vfx::Player>,
 ) {
-    if f.notifies.is_empty() {
+    let Some(actor) = f.actor.montage() else { return };
+    if actor.notifies.is_empty() {
         return;
     }
-    for n in &f.notifies {
+    for n in &actor.notifies {
         let Some(ev) = n.p.get("AkEvent").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else { continue };
         if n.state || !SOUND_NOTIFIES.contains(&n.cls.trim_end_matches("_C")) {
             continue;
@@ -1616,44 +1727,63 @@ fn fighter_notifies(
         }
     }
     let mut now = Vec::new();
-    for (i, n) in f.notifies.iter().enumerate() {
+    for (i, n) in actor.notifies.iter().enumerate() {
         let end = f64::from((n.t + n.dur) as f32);
         if n.state && steps.iter().any(|[prev, cur]| n.t <= *cur && end > *prev) {
             now.push(i);
         }
     }
     let prop = |n: &Notify, k: &str| n.p.get(k).is_some_and(truthy);
-    let vis = |f: &mut Fighter, n: &Notify, on: bool| {
-        set_tag_visible(&mut f.view, n.p.get("SubmeshTag").and_then(|v| v.as_str()).unwrap_or("None"), on);
+    let vis = |view: &mut PreviewView, n: &Notify, on: bool| {
+        set_tag_visible(view, n.p.get("SubmeshTag").and_then(|v| v.as_str()).unwrap_or("None"), on);
     };
     let world: M4 = mesh_world(f.loc, [f.scale; 3], f.left);
-    let ended: Vec<usize> = f.active.iter().copied().filter(|i| !now.contains(i)).collect();
-    f.active.retain(|i| now.contains(i));
+    let ended: Vec<usize> = actor.active.iter().copied().filter(|i| !now.contains(i)).collect();
+    actor.active.retain(|i| now.contains(i));
     for i in ended {
-        let n = f.notifies[i].clone();
+        let n = actor.notifies[i].clone();
         match n.cls.trim_end_matches("_C") {
-            c if MESH_NOTIFIES.contains(&c) => f.meshes.notify(&mut f.view, store, c, &n.p, false, f.left, "podium"),
-            "AnimNotify_SetSubmeshVisibility" if prop(&n, "ReverseAtNotifyEnd") => vis(f, &n, !prop(&n, "Visible")),
+            c if MESH_NOTIFIES.contains(&c) => {
+                actor.meshes.notify(&mut actor.view, store, c, &n.p, false, f.left, "podium")
+            }
+            "AnimNotify_SetSubmeshVisibility" if prop(&n, "ReverseAtNotifyEnd") => {
+                vis(&mut actor.view, &n, !prop(&n, "Visible"))
+            }
+            #[cfg(feature = "custom-fighters")]
+            "AnimNotify_Equip"
+                if mvs_data::is_package_key(&actor.view.key)
+                    && (prop(&n, "UnequipAtEnd") || prop(&n, "EquipAtEnd")) =>
+            {
+                let tag = n.p.get("MeshTag").and_then(|v| v.as_str()).unwrap_or("None");
+                set_tag_visible(&mut actor.view, tag, !prop(&n, "UnequipAtEnd"));
+            }
             "AnimNotify_PlayVFX" if prop(&n, "KillOnNotifyEnd") => {
                 if let Some(v) = vfx.as_deref_mut() {
-                    f.fx.end(i, v);
+                    actor.fx.end(i, v);
                 }
             }
             _ => {}
         }
     }
     for i in now {
-        if f.active.contains(&i) {
+        if actor.active.contains(&i) {
             continue;
         }
-        f.active.push(i);
-        let n = f.notifies[i].clone();
+        actor.active.push(i);
+        let n = actor.notifies[i].clone();
         let p = &n.p;
         match n.cls.trim_end_matches("_C") {
-            c if MESH_NOTIFIES.contains(&c) => f.meshes.notify(&mut f.view, store, c, p, true, f.left, "podium"),
+            c if MESH_NOTIFIES.contains(&c) => {
+                actor.meshes.notify(&mut actor.view, store, c, p, true, f.left, "podium")
+            }
+            #[cfg(feature = "custom-fighters")]
+            "AnimNotify_Equip" if mvs_data::is_package_key(&actor.view.key) => {
+                let tag = p.get("MeshTag").and_then(|v| v.as_str()).unwrap_or("None");
+                set_tag_visible(&mut actor.view, tag, prop(&n, "EquipAtStart"));
+            }
             "AnimNotify_PlayVFX" => {
                 if let Some(v) = vfx.as_deref_mut() {
-                    f.fx.begin(&mut f.view, &world, i, p, f.left, f.color_index, v);
+                    actor.fx.begin(&mut actor.view, &world, i, p, f.left, f.color_index, v);
                 }
             }
             "AnimNotify_SetSubmeshVisibility" => {
@@ -1663,7 +1793,7 @@ fn fighter_notifies(
                 if prop(&n, "ReverseWhenAnimBlendsOut") {
                     warn_once("podium: SetSubmeshVisibility ReverseWhenAnimBlendsOut not ported".into());
                 }
-                vis(f, &n, prop(&n, "Visible"));
+                vis(&mut actor.view, &n, prop(&n, "Visible"));
             }
             _ => {}
         }

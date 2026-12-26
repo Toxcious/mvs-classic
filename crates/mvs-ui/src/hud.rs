@@ -23,6 +23,10 @@ pub mod gauntlet;
 pub mod highlight;
 mod indicator;
 mod input_label;
+#[cfg(feature = "custom-fighters")]
+mod package;
+#[cfg(feature = "custom-fighters")]
+pub use package::PackageHud;
 pub mod lab_review;
 pub mod ping;
 mod pop;
@@ -262,6 +266,8 @@ fn arcade_stage(text: &GameText, key: &str, round_arg: &str, a: HudArcade) -> St
 /// The widget animations and the bundle's lookups the widgets read after `Hud::new` (the bundle is not kept).
 #[derive(Debug, Default)]
 struct Res {
+    #[cfg(feature = "custom-fighters")]
+    packages: IndexMap<String, PackageHud>,
     /// The object paths of the bundle's UI materials and textures by the bundle's names (a brush resource a
     /// feeder names; a state's icon and subicon are shown only when the bundle has them).
     brushes: HashMap<String, String>,
@@ -308,11 +314,31 @@ impl Res {
         self.brushes.get(name).cloned()
     }
 
+    fn ability_icon(&self, _w: &World, _fid: FighterId, name: &str) -> Option<String> {
+        #[cfg(feature = "custom-fighters")]
+        if let Some(hud) = self.packages.get(_w.names.str(_w.fighter(_fid).ch))
+            && let Some(key) = hud.icons.get(name)
+        {
+            return Some(key.clone());
+        }
+        self.brush(name)
+    }
+
+    fn enraged(&self, class: &str) -> bool {
+        #[cfg(feature = "custom-fighters")]
+        if let Some(key) = class.strip_prefix("@status.").and_then(|s| s.strip_suffix(".#on_hit")) {
+            return self.packages.get(key).is_some_and(|hud| hud.enraged);
+        }
+        class == "Buff_ScoobySnack_C"
+    }
+
     fn new(b: &Bundle) -> Res {
         let a = |class: &str, name: &str| Anim::of(b, class, name);
         let pct = "UI_IGv3_Percentage";
         let portrait = "UI_IGv3_CharacterPortrait";
         Res {
+            #[cfg(feature = "custom-fighters")]
+            packages: b.package_hud.clone(),
             brushes: b
                 .materials
                 .keys()
@@ -735,11 +761,30 @@ fn has_record(w: &World, id: Fid) -> bool {
     w.by_id(id).is_some_and(|f| !w.fighter(f).life.is_minion)
 }
 
+fn portrait_for(b: &Bundle, key: &str, _skin: Option<&str>) -> Option<String> {
+    #[cfg(feature = "custom-fighters")]
+    if mvs_data::is_package_key(key) {
+        if let Some(hud) = b.package_hud.get(key) {
+            if let Some(id) = _skin.and_then(|s| hud.skin_portraits.get(s)).or(hud.portrait.as_ref()) {
+                return Some(id.clone());
+            }
+            if let Some(material) = &hud.portrait_material {
+                return brush_path(b, material);
+            }
+        }
+        return Some(key.to_owned());
+    }
+    b.portraits.get(key).and_then(|m| brush_path(b, m))
+}
+
 /// A fighter's Comp_Pawn_AbilityManager Abilities as the cooldown widgets read them (each slot's
 /// `abilityRow`, the template's or the one a graph wrote over it).
 fn abilities_of(w: &World, fid: FighterId, res: &Res) -> Vec<HudAbility> {
     let n = i32::try_from(w.char_data(fid).def.abilities.len()).unwrap_or(0);
-    (0..n).filter_map(|k| ability_row(w, fid, k)).map(|r| HudAbility::of(w, &r, |s| res.brush(s))).collect()
+    (0..n)
+        .filter_map(|k| ability_row(w, fid, k))
+        .map(|r| HudAbility::of(w, &r, |s| res.ability_icon(w, fid, s)))
+        .collect()
 }
 
 /// A HUD pawn's entry of a per-pawn list: the place `k` given again, or the next one.
@@ -764,6 +809,18 @@ fn bottom_for(
     names: &PlayerNumbers,
     res: &Res,
 ) -> AttachedBottom {
+    #[cfg(feature = "custom-fighters")]
+    if b.is_local
+        && !b.is_bot
+        && let Some((t, root)) = custom
+        && let Some(icon) = res.packages.get(character).and_then(|h| h.meter.as_ref())
+    {
+        let meter = (&custom_ui::PACKAGE_METER, *root);
+        let mut h = AttachedBottom::new(t, Some(meter), b, abilities, ui, ctx5, names, res);
+        let left = h.t.find_in(*root, "LeftSideIcon");
+        h.t.widget_mut(left).tex = Some(icon.clone());
+        return h;
+    }
     let c = custom_ui::custom_ui(character).filter(|_| b.is_local && !b.is_bot);
     match (c, custom) {
         (Some(c), Some((t, w))) => AttachedBottom::new(t, Some((c, *w)), b, abilities, ui, ctx5, names, res),
@@ -773,6 +830,8 @@ fn bottom_for(
 
 impl Hud {
     pub fn new(b: &Bundle, text: &GameText, w: &World, setup: &HudSetup) -> Result<Hud> {
+        #[cfg(feature = "custom-fighters")]
+        package::check(b, w)?;
         let n = setup.players.len();
         let bound = crate::menu::prefs::color_rows(&setup.ui);
         let pal = |i: usize| palette_ui(b, i, bound);
@@ -797,14 +856,11 @@ impl Hud {
                 focus: pal(if lp { team_palette(setup, p.team) } else { player_palette(setup, i) }),
                 username: if lp { names.local_play_username(i).username } else { p.username.clone() },
                 // BaseFighter @154343: Broker.SetCharacterForPlayer(PlayerIndex, HydraCharacterData)
-                portrait: {
-                    let key = p.character.as_deref().unwrap_or("shaggy");
-                    if cfg!(feature = "custom-fighters") && mvs_data::is_package_key(key) {
-                        Some(key.to_owned())
-                    } else {
-                        b.portraits.get(key).and_then(|m| brush_path(b, m))
-                    }
-                },
+                portrait: portrait_for(
+                    b,
+                    p.character.as_deref().unwrap_or("shaggy"),
+                    w.setup.players.get(i).and_then(|slot| slot.skin.as_deref()),
+                ),
                 index: i,
             })
             .collect();
@@ -1299,10 +1355,14 @@ impl Hud {
             }
             self.facing_left[k] = f.body.facing_dir < 0.0;
             for (slot_n, op) in self.ability_ops.get_mut(&id).map(std::mem::take).unwrap_or_default() {
+                #[cfg(feature = "custom-fighters")]
+                if self.res.packages.get(w.names.str(f.ch)).is_some_and(|hud| hud.internal(slot_n)) {
+                    continue;
+                }
                 let row = matches!(op, HudAbilityOp::Create { .. })
                     .then(|| ability_row(w, fid, slot_n))
                     .flatten()
-                    .map(|r| HudAbility::of(w, &r, |x| self.res.brush(x)));
+                    .map(|r| HudAbility::of(w, &r, |x| self.res.ability_icon(w, fid, x)));
                 let h = &mut self.huds[k];
                 h.ability_op(slot_n, &op, row.as_ref(), now, real, &mut self.sounds);
                 self.scoreboard.ability_op(slot, slot_n, &op, row.as_ref(), now, real, &mut self.sounds);
@@ -1441,11 +1501,10 @@ impl Hud {
     // Deviation: shown wherever the buff is applied (Arya's own on a kill), as the graph does, not only in a match that
     // holds the snack's particle systems (a fighter whose kit gives the buff has a team mate).
     fn snack_pops(&mut self, w: &World, now: f64) {
-        const SNACK: &str = "Buff_ScoobySnack_C";
         for k in 0..self.pawns.len() {
             let Some(id) = self.pawns[k] else { continue };
             let has = w.by_id(id).is_some_and(|fid| {
-                w.fighter(fid).buffs.buffs.iter().any(|b| b.frames > 0.0 && w.names.str(b.cls) == SNACK)
+                w.fighter(fid).buffs.buffs.iter().any(|b| b.frames > 0.0 && self.res.enraged(w.names.str(b.cls)))
             });
             let had = if has { !self.snacks.insert(id) } else { !self.snacks.remove(&id) };
             if has && !had {
@@ -1812,7 +1871,11 @@ impl Hud {
             }
             // Comp_Pawn_AbilityManager CreateAbilityUI (@10491-10657), in the order of the slot's other UI calls.
             Event::AbilityUiCreate { fighter, slot, icon, max_count } if has_record(w, *fighter) => {
-                let icon = if *icon == Name::NONE { None } else { self.res.brush(w.names.str(*icon)) };
+                let icon = if *icon == Name::NONE {
+                    None
+                } else {
+                    w.by_id(*fighter).and_then(|f| self.res.ability_icon(w, f, w.names.str(*icon)))
+                };
                 let op = HudAbilityOp::Create { icon: icon.unwrap_or_default(), max_count: *max_count };
                 self.ability_ops.entry(*fighter).or_default().push((*slot, op));
             }

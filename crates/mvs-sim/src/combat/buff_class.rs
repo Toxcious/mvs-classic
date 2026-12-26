@@ -341,11 +341,31 @@ pub enum BuffClass {
     GauntletBurningCombo,
     GauntletGrappler,
     GauntletOverclock,
+    #[cfg(feature = "custom-fighters")]
+    PackageSize,
+    #[cfg(feature = "custom-fighters")]
+    PackageTransfer,
+    #[cfg(feature = "custom-fighters")]
+    PackageMarker,
+    #[cfg(feature = "custom-fighters")]
+    PackageThreshold,
+    #[cfg(feature = "custom-fighters")]
+    PackageHitCounter,
+    #[cfg(feature = "custom-fighters")]
+    PackageRescue,
+    #[cfg(feature = "custom-fighters")]
+    PackageSaved,
+    #[cfg(feature = "custom-fighters")]
+    PackageGuard,
+    #[cfg(feature = "custom-fighters")]
+    PackageGuardAlly,
+    #[cfg(feature = "custom-fighters")]
+    PackageGuardAttack,
 }
 
 impl BuffClass {
     /// Every class, in the order of the variants.
-    pub const ALL: [BuffClass; 297] = [
+    pub const ALL: [BuffClass; if cfg!(feature = "custom-fighters") { 307 } else { 297 }] = [
         BuffClass::BuffInvisibility,
         BuffClass::BuffInvisibilityFog,
         BuffClass::BuffInvulnerable,
@@ -643,15 +663,51 @@ impl BuffClass {
         BuffClass::GauntletBurningCombo,
         BuffClass::GauntletGrappler,
         BuffClass::GauntletOverclock,
+        #[cfg(feature = "custom-fighters")]
+        BuffClass::PackageSize,
+        #[cfg(feature = "custom-fighters")]
+        BuffClass::PackageTransfer,
+        #[cfg(feature = "custom-fighters")]
+        BuffClass::PackageMarker,
+        #[cfg(feature = "custom-fighters")]
+        BuffClass::PackageThreshold,
+        #[cfg(feature = "custom-fighters")]
+        BuffClass::PackageHitCounter,
+        #[cfg(feature = "custom-fighters")]
+        BuffClass::PackageRescue,
+        #[cfg(feature = "custom-fighters")]
+        BuffClass::PackageSaved,
+        #[cfg(feature = "custom-fighters")]
+        BuffClass::PackageGuard,
+        #[cfg(feature = "custom-fighters")]
+        BuffClass::PackageGuardAlly,
+        #[cfg(feature = "custom-fighters")]
+        BuffClass::PackageGuardAttack,
     ];
+
+    /// The registry and trace reader share the same lookup. An ally grant
+    /// keeps its package-qualified name on the live entry.
+    pub fn registered(s: &str) -> Option<BuffClass> {
+        #[cfg(feature = "custom-fighters")]
+        if let Some((owner, role)) = s.strip_prefix("@status.").and_then(|k| k.rsplit_once(".#"))
+            && mvs_data::is_package_key(owner)
+        {
+            return match role {
+                "on_hit" => Some(Self::PackageTransfer),
+                "follow_hit" => Some(Self::PackageHitCounter),
+                "rescue" => Some(Self::PackageRescue),
+                "saved" => Some(Self::PackageSaved),
+                "guard_ally" => Some(Self::PackageGuardAlly),
+                _ => None,
+            };
+        }
+        Self::ALL.iter().copied().find(|c| c.registered_name() == Some(s))
+    }
 
     /// The class of a Blueprint class name: a registered one by its name, else the data's (`None`: the name is not
     /// interned).
     pub fn of(names: &crate::names::Names, s: &str) -> Option<BuffClass> {
-        match BuffClass::ALL.iter().find(|c| c.registered_name() == Some(s)) {
-            Some(c) => Some(*c),
-            None => names.get(s).map(BuffClass::Data),
-        }
+        Self::registered(s).or_else(|| names.get(s).map(BuffClass::Data))
     }
 
     /// The Blueprint class name.
@@ -965,6 +1021,26 @@ impl BuffClass {
             BuffClass::GauntletBurningCombo => "Buff_GauntletBurningCombo_C",
             BuffClass::GauntletGrappler => "Buff_GauntletGrappler_C",
             BuffClass::GauntletOverclock => "Buff_GauntletOverclock_C",
+            #[cfg(feature = "custom-fighters")]
+            BuffClass::PackageSize => "@size",
+            #[cfg(feature = "custom-fighters")]
+            BuffClass::PackageTransfer => "@on_hit",
+            #[cfg(feature = "custom-fighters")]
+            BuffClass::PackageMarker => "@fast_charge",
+            #[cfg(feature = "custom-fighters")]
+            BuffClass::PackageThreshold => "@threshold",
+            #[cfg(feature = "custom-fighters")]
+            BuffClass::PackageHitCounter => "@follow_hit",
+            #[cfg(feature = "custom-fighters")]
+            BuffClass::PackageRescue => "@rescue",
+            #[cfg(feature = "custom-fighters")]
+            BuffClass::PackageSaved => "@saved",
+            #[cfg(feature = "custom-fighters")]
+            BuffClass::PackageGuard => "@guard",
+            #[cfg(feature = "custom-fighters")]
+            BuffClass::PackageGuardAlly => "@guard_ally",
+            #[cfg(feature = "custom-fighters")]
+            BuffClass::PackageGuardAttack => "@guard_attack",
         })
     }
 }

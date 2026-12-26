@@ -349,6 +349,14 @@ pub(super) fn parent_loop_key(w: &World, f: FighterId, cls: Name) -> SoundKey {
     SoundKey { tag: cls, n: w.fighter(f).id }
 }
 
+fn parent_event(w: &World, _buff: &FighterBuff, d: Def<'_>, field: &str) -> Option<Name> {
+    #[cfg(feature = "custom-fighters")]
+    if _buff.class == BuffClass::PackageTransfer {
+        return crate::package::full::status::grant_event(w, _buff, d, field);
+    }
+    data_str(w, d, field)
+}
+
 /// BuffParentActor ReceiveBeginPlay @1593 StartLoopSoundMulticast -> StartLoopSound @5219: SFX_Loop_Start, when
 /// valid, on the buff actor (PF_Post_Event(SFX_Loop_Start, self, self) @5258), on the buff's key. `fire`: the class
 /// takes the Fire path.
@@ -358,7 +366,7 @@ pub(super) fn parent_loop_begin(w: &mut World, f: FighterId, b: BuffRef, fire: b
     if own_loop_sound(w, class, cls, fire) {
         return;
     }
-    let Some(ev) = data_str(w, inst_view(w, b), "SFX_Loop_Start") else { return };
+    let Some(ev) = parent_event(w, x, inst_view(w, b), "SFX_Loop_Start") else { return };
     let (fighter, key) = (w.fighter(f).id, parent_loop_key(w, f, cls));
     w.fighter_mut(f).events.push(Event::SoundStart { fighter, ev, key });
 }
@@ -376,8 +384,7 @@ pub(super) fn parent_loop_end(w: &mut World, f: FighterId, b: BuffRef, parent: b
         return;
     }
     let d = inst_view(w, b);
-    let (start, stop, end) =
-        (data_str(w, d, "SFX_Loop_Start"), data_str(w, d, "SFX_Loop_Stop"), data_str(w, d, "SFX_Loop_End"));
+    let [start, stop, end] = ["SFX_Loop_Start", "SFX_Loop_Stop", "SFX_Loop_End"].map(|k| parent_event(w, x, d, k));
     let (fighter, key) = (w.fighter(f).id, parent_loop_key(w, f, cls));
     let mut on_self = start.is_some();
     if parent {

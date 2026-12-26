@@ -617,42 +617,25 @@ pub fn not_under(from: &str, target: &str) -> String {
 
 // Mods (the port's own): the Mods page over Home, its list, its problems, and the apply before Play.
 pub const MODS: &str = "Mods";
-pub const ALL_MODS: &str = "All mods";
 pub const MODS_FOLDER: &str = "Mods folder";
+pub const MODDING_GUIDE: &str = "Modding guide";
+pub const BROWSE_MODS: &str = "Browse GameBanana";
 pub const OPEN_MODS_FOLDER: &str = "Open mods folder";
-pub const ADD_MOD: &str = "Add mod\u{2026}";
-pub const PICK_MOD: &str = "Select a mod (.pak or .zip)";
-pub const PICK_MOD_TYPES: &str = "Mods (.pak, .zip)";
-pub const MODS_WHAT: &str = "A mod is a .pak file made for the 2022-2023 Open Beta by its players. It changes how a fighter, a stage or a sound looks or sounds in your game.";
-pub const MODS_WORKS: &str = "Looks and sound work: models, textures, recolours, stages, voices and music. Moves, stats and stage collision always stay as the beta had them, so a match plays the same for everyone.";
-pub const MODS_HOW: &str = "Three ways to add one";
-pub const MODS_WAYS: [&str; 3] = [
-    "Open mods folder and put the mod's .pak file in it.",
-    "Add mod\u{2026} and choose a .pak, or a .zip as mod sites ship them.",
-    "Drag a .pak or .zip onto this window.",
-];
-pub const MODS_SIG: &str = "A .sig file that comes with a mod is not needed: MVS Classic does not read it.";
-pub const MODS_TEAM_COLOURS: &str = "Team colours cover a model mod's own colours: turn off \u{201c}Characters use team colors\u{201d} in the game's Interface settings to see them.";
-pub const MODS_ORDER: &str = "A mod lower in the list wins over the ones above it.";
-pub const NOT_APPLIED: &str = "Not applied yet";
-pub const MOVE_UP: &str = "Move up";
-pub const MOVE_DOWN: &str = "Move down";
-pub const BACK_TO_MODS: &str = "Back to the list";
-pub const MOD_FILES: &str = "Its files";
-pub const MOD_FILES_LATER: &str = "Its files are listed once it is applied.";
-pub const MOD_NO_FILES: &str = "It replaces no file of the beta's.";
+pub const MOD_LOCAL: &str = "Only you see and hear these changes.";
+pub const MOD_EMPTY: &str = "No cosmetic mods installed.";
+pub const MOD_TIP: &str = "TIP";
+pub const COSMETIC_TIP: &str =
+    "Copy the .pak file or its folder into mods/cosmetics/ or drag the ZIP onto the launcher.";
+pub fn move_failed(path: &str, why: &str) -> String {
+    format!("Couldn’t move {path}. {why}")
+}
+pub const REMOVE_MOD: &str = "Remove";
+pub const CANCEL_MOD: &str = "Cancel";
+pub const REMOVE_PAK: &str = "Move this .pak to the removed-mods folder?";
+pub const REMOVE_FAILED: &str = "Couldn’t move this mod. Check the mods folder and try again.";
 pub const MOD_2024: &str = "This mod is for the 2024 game, not the beta. It cannot be used.";
-pub const MOD_GAMEPLAY: &str =
-    "Parts of this mod change gameplay, which MVS Classic keeps as the beta had it. Its looks still work.";
-pub const MOD_IGNORED: &str = "Ignored (gameplay)";
-pub const MOD_LOOK_FIELDS: &str = "Only the looks of its fighter data are used.";
-pub const OPEN_FOR_WHY: &str = "open the mod to see why";
-pub const APPLY_NOW: &str = "Apply now";
-pub const PLAY_WITHOUT_MODS: &str = "Play without mods";
-pub const MODS_PENDING: &str = "Press Apply now to use your changes";
+pub const PLAY_WITHOUT_MODS: &str = "Play without cosmetics";
 pub const MODS_CURRENT: &str = "Applied";
-pub const MODS_NONE_ON: &str = "No mods on";
-pub const MODS_APPLYING: &str = "Applying the mods\u{2026}";
 pub fn mods_failed(why: &str) -> String {
     format!("The mods could not be applied: {why}")
 }
@@ -662,15 +645,11 @@ pub fn applying(names: &[String]) -> String {
     if names.is_empty() { "Taking the mods out of the game".into() } else { format!("Applying {}", names.join(", ")) }
 }
 pub fn files_failed(n: usize) -> String {
-    format!("{} could not be read: {OPEN_FOR_WHY}", plural(n, "file"))
+    format!("{} could not be read.", plural(n, "file"))
 }
 /// A mod's parts that do not load, left out (a material drawn with the default one, a sub-mesh not drawn).
 pub fn parts_left_out(n: usize) -> String {
-    format!(
-        "{} could not be read and {} left out: {OPEN_FOR_WHY}",
-        plural(n, "part"),
-        if n == 1 { "is" } else { "are" }
-    )
+    format!("{} could not be read and {} left out.", plural(n, "part"), if n == 1 { "is" } else { "are" })
 }
 pub fn gameplay_ignored(n: usize) -> String {
     format!("{} of gameplay ignored", plural(n, "file"))
@@ -733,33 +712,14 @@ pub const FORT_NEWS: &str = "WHAT'S NEW";
 pub const FORT_READ: &str = "Read patch notes";
 pub const FORT_INFO: &str = "GAME INFO";
 
-pub const BROWSE_MODS: &str = "Browse GameBanana";
-pub const MOD_MASTER: &str = "Use mods";
-pub const MOD_PAUSED: &str = "Mods are off. Your selections are saved.";
+pub const MOD_MASTER: &str = "Use cosmetic mods";
 pub const MOD_NEXT: &str = "Changes apply the next time you press Play.";
-pub const MOD_PRIORITY: &str = "Drag to reorder. If two mods replace the same file, the lower one wins.";
-pub const MOD_DISABLED: &str = "Disabled";
-pub const MOD_CONTENTS: &str = "Mod files";
-pub const MOD_PENDING_FILES: &str = "Enable this mod and press Play or Apply now to see which files it changes.";
-pub const MOD_ENABLED: &str = "Enabled";
 pub const RETRY_COPY: &str = "Retry copy";
-pub const MOD_START: &str = "Add your first mod";
-pub const MOD_SOURCE: &str =
-    "Choose a mod made for the 2022–2023 Open Beta. Mods for the 2024 release are incompatible.";
-pub const MOD_ADD: &str = "Drop the .pak or .zip here, or click to choose a file";
-pub const MOD_FIRST_PLAY: &str =
-    "Press Play to apply your mods. Only you see and hear the changes. Matches play the same for everyone.";
-pub const MOD_GUIDE: [&str; 2] = ["Find an Open Beta mod", "Play with your changes"];
-pub fn mod_count(on: usize, total: usize) -> String {
-    format!("{on} of {total} enabled")
-}
 pub const MOD_LIBRARY: &str = "Mod library";
-pub const MOD_INFO: &str = "Mod details";
 pub const LOCATE_FILES: &str = "LOCATE FILES";
 pub const CHECK_BETA: &str = "Check your Open Beta";
 pub const CHECK_MODS: &str = "Check your mods";
 pub const CHECK_FOLDER: &str = "Launcher folder";
-pub const MODS_STOPPED: &str = "Mods not applied";
 pub const FIND_BETA: &str = "Where to look";
 pub const FIND_HINT: &str =
     "Choose the folder containing your original Open Beta files. If you moved them, select their new location.";
@@ -907,3 +867,41 @@ pub const RESET_NETWORK: &str = "Restore default settings";
 pub const RESET_HELP: &str = "Restore the defaults? Servers you added are removed.";
 pub const RESET_YES: &str = "Restore";
 pub const ONLINE_RESTORED: &str = "Default online settings restored";
+
+#[cfg(feature = "custom-fighters")]
+pub const FIGHTER_CHECK: &str = "Checking the fighter files…";
+#[cfg(feature = "custom-fighters")]
+pub mod fighters {
+    pub const TITLE: &str = "Custom fighters";
+    pub const MASTER: &str = "Use custom fighters";
+    pub const DIRECTORY: &str = "Fighters folder";
+    pub const EMPTY: &str = "No custom fighters installed.";
+    pub const TIP: &str = "Copy the fighter’s folder into mods/fighters/ or drag the ZIP onto the launcher.";
+    pub const MISSING: &str = "Turn off this fighter or reinstall it to play online.";
+    pub fn version(v: u32) -> String {
+        format!("Version {v}")
+    }
+    pub const REPLACE: &str = "Replace";
+    pub const CANCEL: &str = "Cancel";
+    pub const WHERE: &str = "Online players need the same custom fighters enabled.";
+    pub const WRONG_ZIP: &str = "Drop one fighter ZIP at a time onto the launcher.";
+    pub const DELETE: &str = "Delete files";
+    pub const REMOVE_HINT: &str = "This deletes the installed copy, including local edits.";
+    pub const MODS: &str = "Cosmetic mods";
+    pub const UNAVAILABLE: &str = "Unavailable";
+    pub const INSTALLED: &str = "Installed";
+    pub const NEW: &str = "New";
+    pub const DAMAGED: &str =
+        "Your custom fighter settings were damaged and have been reset. Turn your fighters on again.";
+    /// `Installed: Rivet, version 2, by Alex`.
+    pub fn named(label: &str, f: &crate::launcher::FighterName) -> String {
+        let mut out = format!("{label}: {}", f.name);
+        if f.version > 0 {
+            out += &format!(", version {}", f.version);
+        }
+        if !f.creator.is_empty() {
+            out += &format!(", by {}", f.creator);
+        }
+        out
+    }
+}

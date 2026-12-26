@@ -62,10 +62,48 @@ impl SkeletonEntry {
         Ok(())
     }
 
-    /// `boneIndex`: the first bone of that name, the names compared without case (FName); None for none.
+    /// Imported FNames select the first match. In a package's own rig a
+    /// case-only fallback must be unique or the bone is left unbound.
     pub fn bone_index(&self, name: &str) -> Option<usize> {
+        #[cfg(feature = "custom-fighters")]
+        if self.path.starts_with("/UserModel/") {
+            return package_bone(&self.bones, name, &self.path).ok().flatten();
+        }
         self.bones.iter().position(|b| b.eq_ignore_ascii_case(name))
     }
+
+    /// Check the binding before building the main rig. Ordinary missing
+    /// bones keep the rest pose, ambiguous names require an exact spelling.
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) fn check_bone_names(&self, requested: &[String]) -> Result<()> {
+        if self.path.starts_with("/UserModel/") {
+            let mut seen = std::collections::BTreeSet::new();
+            if self.bones.iter().any(|b| !seen.insert(b.to_ascii_lowercase())) {
+                for n in requested {
+                    package_bone(&self.bones, n, &self.path)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "custom-fighters")]
+fn package_bone(names: &[String], name: &str, path: &str) -> Result<Option<usize>> {
+    let mut fallback = None;
+    let mut ambiguous = false;
+    for (i, candidate) in names.iter().enumerate() {
+        if candidate == name {
+            return Ok(Some(i));
+        }
+        if candidate.eq_ignore_ascii_case(name) && fallback.replace(i).is_some() {
+            ambiguous = true;
+        }
+    }
+    if ambiguous {
+        return Err(Error::Format { what: path.to_owned(), why: format!("ambiguous bone {name}, use exact case") });
+    }
+    Ok(fallback)
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -135,12 +173,19 @@ impl MeshInfo {
     /// The mesh kind's entry `path` of `store`.
     pub fn load(store: &mvs_store::Store, path: &str) -> Result<MeshInfo> {
         let bytes = store.kind("mesh")?.bytes(path)?;
-        MeshInfo::read(&bytes, path)
+        let mesh = MeshInfo::read(&bytes, path)?;
+        // A match-local alias shares the stored bytes. Keep its own identity when
+        // the view hands the posed mesh to the renderer.
+        #[cfg(feature = "custom-fighters")]
+        if path.starts_with("/UserModel/") {
+            return Ok(MeshInfo { path: path.to_owned(), ..mesh });
+        }
+        Ok(mesh)
     }
 
     /// [`MeshInfo::load`] once per store: the store's one copy, shared by every match and preview that draws it.
     pub fn shared(store: &mvs_store::Store, path: &str) -> Result<std::sync::Arc<MeshInfo>> {
-        let size = store.kind("mesh")?.record(path).map_or(0, |r| r.size as usize);
+        let size = store.kind("mesh")?.byte_size(path).unwrap_or_default();
         store.cached(&format!("meshinfo:{path}"), || MeshInfo::load(store, path), |_| size)
     }
 
@@ -183,6 +228,16 @@ impl MeshInfo {
 
     pub fn bones(&self) -> &[String] {
         self.skeleton.as_ref().map_or(&[], |s| &s.bones)
+    }
+
+    /// A part inherits its body mesh's pose. Missing bones follow the root.
+    pub(crate) fn part_map(&self, part: &[String]) -> Result<Vec<usize>> {
+        let body = self.bones();
+        #[cfg(feature = "custom-fighters")]
+        if self.path.starts_with("/UserModel/") {
+            return part.iter().map(|n| Ok(package_bone(body, n, &self.path)?.unwrap_or(0))).collect();
+        }
+        Ok(part.iter().map(|n| body.iter().position(|b| b.eq_ignore_ascii_case(n)).unwrap_or(0)).collect())
     }
 }
 
@@ -328,4 +383,51 @@ fn used_joints(lod: &MeshLod, body: &[u8]) -> std::result::Result<Vec<Vec<usize>
             seen.into_iter().collect()
         })
         .collect())
+}
+
+#[cfg(all(test, feature = "custom-fighters"))]
+mod tests {
+    use super::*;
+
+    fn body(path: &str) -> MeshInfo {
+        let skeleton = SkeletonEntry {
+            path: path.into(),
+            bones: ["Root", "tip", "Tip", "Grip"].map(String::from).to_vec(),
+            parents: vec![-1, 0, 0, 0],
+            pose: vec![0.; 40],
+            modes: Vec::new(),
+        };
+        MeshInfo {
+            path: path.into(),
+            slots: Vec::new(),
+            sections: Vec::new(),
+            skeleton: Some(skeleton),
+            inv_ref: Vec::new(),
+            rest: Pose::new(4),
+            used_joints: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn authored_rigs_preserve_case_variants_and_reject_ambiguous_fallbacks() {
+        let body = body("/UserModel/mod.example.hand/revision/hand");
+        let sk = body.skeleton.as_ref().unwrap();
+        let names = ["Tip", "tip", "grip", "absent"].map(String::from);
+        sk.check_bone_names(&names).unwrap();
+        assert_eq!(names.each_ref().map(|n| sk.bone_index(n)), [Some(2), Some(1), Some(3), None]);
+        assert_eq!(body.part_map(&names).unwrap(), [2, 1, 3, 0]);
+        assert_eq!(sk.bone_index("TIP"), None);
+        assert!(sk.check_bone_names(&["TIP".into()]).is_err());
+        assert!(body.part_map(&["TIP".into()]).is_err());
+    }
+
+    #[test]
+    fn imported_rigs_keep_first_fname_match() {
+        let body = body("/Game/Hand.Hand");
+        let sk = body.skeleton.as_ref().unwrap();
+        let names = ["Tip", "tip", "TIP", "GRIP"].map(String::from);
+        sk.check_bone_names(&names).unwrap();
+        assert_eq!(names.each_ref().map(|n| sk.bone_index(n)), [Some(1), Some(1), Some(1), Some(3)]);
+        assert_eq!(body.part_map(&names).unwrap(), [1, 1, 1, 3]);
+    }
 }

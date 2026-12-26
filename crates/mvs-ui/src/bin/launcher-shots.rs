@@ -611,25 +611,20 @@ fn main() -> Result<(), String> {
         let home: Shot = (name, |m| m.screen = Screen::Home, none);
         (home, k)
     }));
-    // (the Mods page and Home with mods: each its view, the page open or not and the mod opened)
+    // (the Mods page and Home with mods: each its view and whether the page is open)
     let facts = mods_facts(a.mods.as_deref(), a.mods_report.as_deref())?;
-    let nth = |k: usize| facts.list.mods.get(k).map(|e| e.file.clone());
-    let first = nth(0);
     let names: Vec<String> = facts.list.mods.iter().map(|e| mvs_pak::mods::display_name(&e.file)).collect();
     let empty = ModsView { use_mods: true, folder: facts.folder.clone(), ..ModsView::default() };
     let mut failed_view = mods_view(&facts, false);
     failed_view.applied = Applied::Failed("the mod layer is not built yet".into());
-    let mod_shots: Vec<(&str, ModsView, Option<Option<String>>)> = vec![
-        ("mods-empty", empty, Some(None)),
-        ("mods-list", mods_view(&facts, false), Some(None)),
-        ("mods-open", mods_view(&facts, true), Some(nth(1))),
-        ("mods-open-failed", mods_view(&facts, true), Some(nth(3))),
-        ("mods-open-not-applied", mods_view(&facts, false), Some(first)),
-        ("mods-clash", mods_view(&facts, true), Some(None)),
-        ("mods-failed", failed_view.clone(), Some(None)),
-        ("home-mods-on", mods_view(&facts, true), None),
-        ("home-mods-applying", mods_view(&facts, false), None),
-        ("home-mods-failed", failed_view, None),
+    let mod_shots: Vec<(&str, ModsView, bool)> = vec![
+        ("mods-empty", empty, true),
+        ("mods-list", mods_view(&facts, false), true),
+        ("mods-clash", mods_view(&facts, true), true),
+        ("mods-failed", failed_view.clone(), true),
+        ("home-mods-on", mods_view(&facts, true), false),
+        ("home-mods-applying", mods_view(&facts, false), false),
+        ("home-mods-failed", failed_view, false),
     ];
     for (name, view, open) in mod_shots {
         if !name.starts_with(a.only.as_str()) {
@@ -646,6 +641,8 @@ fn main() -> Result<(), String> {
         }
         ui.frame(&gpu, &target, &m, pointer, &[], &[], 0.0).map_err(|e| e.to_string())?;
         ui.open(false, None, false, false);
+        #[cfg(feature = "custom-fighters")]
+        ui.set_cosmetic_tab(true);
         ui.open_mods(open);
         // Start the workspace transition before capturing the settled page.
         ui.frame(&gpu, &target, &m, pointer, &[], &[], 0.0).map_err(|e| e.to_string())?;

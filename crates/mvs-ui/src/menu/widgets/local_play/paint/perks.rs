@@ -50,7 +50,7 @@ impl Frame<'_, '_> {
     pub(super) fn perk_picker(&mut self, p: &Picker) {
         let Some(i) = self.board.index(p.owner) else { return };
         let seat = &self.board.seats[i];
-        let Some(entry) = seat.fighter.map(|f| &self.cx.view.roster()[f]) else { return };
+        let Some(entry) = seat.fighter.map(|f| &self.cx.view.local_roster()[f]) else { return };
         let name = entry.display_name.clone();
         let portrait = seat.skin.as_ref().map(|s| &s.icon).filter(|s| !s.is_empty()).unwrap_or(&entry.portrait).clone();
         let pad = self.cx.view.manager.last_interaction_type[p.owner] == 0;

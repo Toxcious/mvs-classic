@@ -196,8 +196,12 @@ pub fn set_size_scale(w: &mut World, f: FighterId, k: i32) {
 /// `setSizeScale` with a scale that is no whole number (the size mods'): CurrentSizeScale = k (@15), then the
 /// actor's SetActorScale3D(k) (@566).
 pub fn set_size_scale_to(w: &mut World, f: FighterId, k: Real) {
-    w.fighter_mut(f).body.size_set = None;
-    set_actor_scale_to(w, f, k);
+    #[cfg(feature = "custom-fighters")]
+    let combined = k * crate::package::script::scale(w, f);
+    #[cfg(not(feature = "custom-fighters"))]
+    let combined = k;
+    w.fighter_mut(f).body.size_set = (combined != k).then_some(k);
+    set_actor_scale_to(w, f, combined);
 }
 
 /// SetActorScale3D(k) on a fighter outside its size manager (Buff_Steven_GreenThumbDamageBoost @1054): the actor's

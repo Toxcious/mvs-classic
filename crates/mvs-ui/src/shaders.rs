@@ -1,6 +1,6 @@
-//! The port's own HLSL in this crate, every (source, entry, target) the menu blur's and the launcher's `compile`
-//! are called with, and the DXBC `D3DCompile` makes of each, committed in `shaders/` (Linux has no `D3DCompile`),
-//! with `shaders/keys.txt` naming each blob's `mvs_d3d::dxbc_key`.
+//! Every source, entry and target compiled by this crate. Linux loads the matching DXBC from
+//! `shaders/` using the `mvs_d3d::dxbc_key` in `shaders/keys.txt`. Windows checks each blob
+//! against the output of `D3DCompile`.
 
 // On Windows only the test reads the list; elsewhere only the test reads each module's `compile`.
 #![cfg_attr(not(test), allow(dead_code))]

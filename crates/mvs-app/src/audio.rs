@@ -14,6 +14,8 @@ mod hole;
 mod jake;
 mod lava;
 mod moonbridge;
+#[cfg(feature = "custom-fighters")]
+pub(crate) mod package;
 pub mod posted;
 pub(crate) mod scopes;
 mod sea;
@@ -202,6 +204,14 @@ impl Calls<'_> {
     fn post(&mut self, ev: &str, owner: Option<i32>, key: Option<String>, stop_key: Option<String>, at: Option<V3>) {
         self.push(Call::Post { ev: ev.to_owned(), owner, key, stop_key, at });
     }
+    fn post_stop(&mut self, ev: &str, fighter: i32, key: String, cut: bool) {
+        // A package grant may already name another fighter's bank. Keep
+        // the actual recipient as the emitter for the stop and its tail.
+        #[cfg(feature = "custom-fighters")]
+        let ev = &package::detached(fighter, ev);
+        let emitter = (cfg!(feature = "custom-fighters") && ev.starts_with("pkg_")).then_some(fighter);
+        self.post(ev, emitter, cut.then(|| key.clone()), Some(key), None);
+    }
     /// post(ev, { owner })
     fn post_on(&mut self, ev: &str, owner: i32) {
         self.post(ev, Some(owner), None, None, None);
@@ -233,6 +243,20 @@ struct Music {
     skin: String,
 }
 
+#[cfg(feature = "custom-fighters")]
+#[derive(Default)]
+pub(crate) struct CostumeAudio(pub(crate) HashMap<i32, Arc<std::collections::BTreeMap<String, String>>>);
+
+#[cfg(feature = "custom-fighters")]
+impl CostumeAudio {
+    fn event(&self, fighter: i32, ev: &str, tick: i32, start: f64) -> Option<&str> {
+        if f64::from(tick) < start {
+            return None;
+        }
+        self.0.get(&fighter)?.get(ev).map(String::as_str)
+    }
+}
+
 /// The match's sound glue. Each method appends its calls to `out`; `tick` is the World's flow tick.
 pub struct MatchAudio {
     /// The scenery sink's queue.
@@ -255,6 +279,8 @@ pub struct MatchAudio {
     /// The events of the applied skins' override classes (loaded after Comp_Pawn_SkinManager's Delay(1.0)).
     skin_loaded: HashSet<String>,
     skin_load_frames: f64,
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) costume_audio: CostumeAudio,
     music: Music,
     valley: Option<moonbridge::Valley>,
     /// The default announcer pack's event (lower case) to its alias (lower case).
@@ -283,6 +309,10 @@ pub struct MatchAudio {
     /// `BeginOpts::weather`.
     weather_scoped: bool,
     step_of: Option<i32>,
+    /// Full packages use the match's posts. Like short-form samples, they
+    /// consume each live tick once even if the sim rolls back underneath.
+    #[cfg(feature = "custom-fighters")]
+    last_posted: Option<i32>,
     /// `BeginOpts::podium`.
     podium: Vec<(String, PodiumMontages)>,
 }
@@ -430,6 +460,8 @@ impl MatchAudio {
             swaps: Vec::new(),
             skin_loaded: HashSet::new(),
             skin_load_frames: f64::from(latent_frames(1.0)),
+            #[cfg(feature = "custom-fighters")]
+            costume_audio: CostumeAudio::default(),
             music: Music { t: -1.0, state: "none".into(), timer: -1.0, match_point: false, skin },
             aliases: scopes::announcer_aliases(&world.data.announcer.rows),
             announcer: announcer.unwrap_or_else(|| world.data.announcer.clone()),
@@ -447,6 +479,8 @@ impl MatchAudio {
             weather_frame: weather::Frame::default(),
             weather_scoped: weather,
             step_of: None,
+            #[cfg(feature = "custom-fighters")]
+            last_posted: world.players.iter().any(|&f| package::full(world.char_data(f))).then_some(i32::MIN),
             podium: podium.unwrap_or_default(),
         };
         if let Some(k) = kept {
@@ -655,6 +689,11 @@ impl MatchAudio {
         let mut c = Calls { tick: u32::try_from(tick).unwrap_or(0), out };
         c.push(Call::StopAll { fade: 0.1, keep: Some(STAGE_AMBIENCE.into()) });
         self.weather.forget();
+        #[cfg(feature = "custom-fighters")]
+        if let Some(last) = &mut self.last_posted {
+            *last = i32::MIN;
+            self.step_of = None;
+        }
     }
 
     /// The characters of the match: each player's key, or in a mode's match its cast alone
@@ -686,6 +725,11 @@ impl MatchAudio {
             if done.insert(*k)
                 && let Some(cd) = world.data.chars.get(*k)
             {
+                #[cfg(feature = "custom-fighters")]
+                if package::full(cd) {
+                    sets.push(package::scope(cd, &self.known));
+                    continue;
+                }
                 sets.push(scopes::char_events(
                     k,
                     &world.data.default_character,
@@ -766,8 +810,27 @@ impl MatchAudio {
             }
         };
         for (i, c) in chars.iter().enumerate() {
-            let Some((_, pm)) = self.podium.iter().find(|(k, _)| k == c) else { continue };
             let Some(cd) = world.data.chars.get(*c) else { continue };
+            #[cfg(feature = "custom-fighters")]
+            if package::full(cd)
+                && let Some(skins) = &cd.fighter.skins
+            {
+                let mut add = |name: &str, skin: Option<&str>| {
+                    if let Some(look) = skins.get(name) {
+                        for m in [&look.victory_montage, &look.defeat_montage].into_iter().flatten() {
+                            push(cd, skin, m, &mut out);
+                        }
+                    }
+                };
+                if seen.insert(*c) {
+                    add(&cd.fighter.skin.name, None);
+                }
+                if let Some(skin) = skin_of(i) {
+                    add(skin, Some(skin));
+                }
+                continue;
+            }
+            let Some((_, pm)) = self.podium.iter().find(|(k, _)| k == c) else { continue };
             if seen.insert(*c) {
                 for m in &pm.default {
                     push(cd, None, m, &mut out);
@@ -1024,6 +1087,17 @@ impl MatchAudio {
         views: &mut dyn Views,
         out: &mut Vec<Line>,
     ) {
+        #[cfg(feature = "custom-fighters")]
+        if let Some(last) = &mut self.last_posted {
+            if world.flow.tick <= *last {
+                // Discard the matching view queues too. Otherwise the next
+                // live tick would play the effects of the resimulation.
+                drop(views.take_sounds());
+                queue(&self.scene).clear();
+                return;
+            }
+            *last = world.flow.tick;
+        }
         let mut c = Calls { tick: u32::try_from(world.flow.tick).unwrap_or(0), out };
         // The fighters' Wwise game objects: actor location, forward (0, -1, 0) facing right (yaw -90).
         for f in world.all_ids() {
@@ -1081,6 +1155,10 @@ impl MatchAudio {
     /// Lib_Audio PF_Skin_Manager for a post whose actor is player fighter `i`: the event's name with the default
     /// skin's AudioName replaced by the applied skin's when that event is loaded, else the original.
     fn skin_event_name(&self, world: &World, fighter: i32, ev: &str) -> String {
+        #[cfg(feature = "custom-fighters")]
+        if let Some(swap) = self.costume_audio.event(fighter, ev, world.flow.tick, self.skin_load_frames) {
+            return swap.to_owned();
+        }
         let swap = usize::try_from(fighter).ok().and_then(|i| self.swaps.get(i)).and_then(Option::as_ref);
         let loaded = |low: &str| {
             f64::from(world.flow.tick) >= self.skin_load_frames && self.skin_loaded.contains(low) && self.known.has(low)
@@ -1177,6 +1255,8 @@ impl MatchAudio {
                 } else if *pooled {
                     let comp = self.next_pool();
                     c.rtpc("cha_locally_controlled", 1.0, comp, 0.0);
+                    #[cfg(feature = "custom-fighters")]
+                    let ev = &package::detached(*fighter, ev);
                     c.post(
                         ev,
                         Some(comp),
@@ -1215,7 +1295,10 @@ impl MatchAudio {
                 let comp = self.next_spawned();
                 c.rtpc(s(*rtpc), f64::from(*value), comp, 0.0);
                 c.rtpc("cha_locally_controlled", f64::from(u8::from(self.locally_controlled(*instigator))), comp, 0.0);
-                c.post(s(*ev), Some(comp), None, None, Some([0.0, f64::from(-x), f64::from(*y)]));
+                let ev = s(*ev);
+                #[cfg(feature = "custom-fighters")]
+                let ev = &package::detached(*instigator, ev);
+                c.post(ev, Some(comp), None, None, Some([0.0, f64::from(-x), f64::from(*y)]));
             }
             Event::SoundStart { fighter, ev, key } => {
                 let ev = self.skin_event_name(world, *fighter, s(*ev));
@@ -1226,7 +1309,7 @@ impl MatchAudio {
                 match ev {
                     Some(ev) => {
                         let ev = self.skin_event_name(world, *fighter, s(*ev));
-                        c.post(&ev, None, cut.then(|| k.clone()), Some(k), None);
+                        c.post_stop(&ev, *fighter, k, *cut);
                     }
                     None => c.push(Call::StopKey {
                         key: k,
@@ -1400,6 +1483,8 @@ impl MatchAudio {
             };
         c.rtpc("cha_locally_controlled", f64::from(u8::from(local)), comp, 0.0);
         let ev = self.skin_event_name(world, fighter, ev);
+        #[cfg(feature = "custom-fighters")]
+        let ev = package::detached(fighter, &ev);
         c.post(&ev, Some(comp), None, None, Some(at));
     }
 
@@ -1635,7 +1720,7 @@ impl TapeWriter {
 static TAPE: Mutex<Option<TapeWriter>> = Mutex::new(None);
 
 /// `lines` written to the program's tape, when it writes one.
-fn tape(lines: &[Line]) {
+pub(crate) fn tape(lines: &[Line]) {
     if let Some(t) = TAPE.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
         t.write(lines);
     }
@@ -1760,6 +1845,45 @@ pub fn drain_notes(audio: &mut Option<mvs_audio::Audio>, log: &mut NoteLog) -> b
 mod tests {
     use super::*;
     use mvs_sim_trace::harness;
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn costume_sounds_belong_to_one_slot_after_the_skin_load() {
+        let mut table = CostumeAudio::default();
+        table.0.insert(
+            1,
+            Arc::new(std::collections::BTreeMap::from([
+                ("pkg_jump".into(), "pkg_spring".into()),
+                ("pkg_spring".into(), "pkg_bell".into()),
+            ])),
+        );
+        assert_eq!(table.event(0, "pkg_jump", 61, 61.), None);
+        assert_eq!(table.event(1, "pkg_jump", 60, 61.), None);
+        assert_eq!(table.event(1, "pkg_jump", 61, 61.), Some("pkg_spring"));
+        assert_eq!(table.event(1, "pkg_land", 62, 61.), None);
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn keyed_stops_keep_the_grant_bank_and_recipient_emitter() {
+        let mut out = Vec::new();
+        let mut calls = Calls { tick: 1, out: &mut out };
+        for (ev, cut) in [("pkg_5#pkg_end", true), ("pkg_end", false), ("sfx_end", false)] {
+            calls.post_stop(ev, 9, "9:charge0".into(), cut);
+        }
+        for (line, (name, emitter, key)) in out.iter().zip([
+            ("pkg_5#pkg_end", Some(9), Some("9:charge0")),
+            ("pkg_9#pkg_end", Some(9), None),
+            ("sfx_end", None, None),
+        ]) {
+            let Call::Post { ev, owner, key: k, stop_key, .. } = &line.call else { panic!() };
+            assert_eq!(ev, name);
+            assert_eq!(*owner, emitter);
+            assert_eq!(k.as_deref(), key);
+            assert_eq!(stop_key.as_deref(), Some("9:charge0"));
+        }
+        assert_eq!(out.len(), 3);
+    }
 
     /// A trace match stepped from `frame` with its recorded inputs until `found` holds for a step's events (at most
     /// `steps`): the harness and those events. None without the baseline traces.

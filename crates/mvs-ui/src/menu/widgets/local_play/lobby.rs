@@ -63,7 +63,8 @@ impl Seat {
 
     fn from_player(cx: &Cx<'_>, id: usize) -> Self {
         let p = &cx.prefs.local_play.players[id];
-        let fighter = cx.view.roster().iter().position(|r| r.slug == p.character_slug && r.fighter.is_some());
+        let catalog = if id >= 4 { cx.view.roster() } else { cx.view.local_roster() };
+        let fighter = catalog.iter().position(|r| r.slug == p.character_slug && r.fighter.is_some());
         let mut seat = Self {
             human: (id < 4).then_some(id),
             cpu: id >= 4,
@@ -80,7 +81,7 @@ impl Seat {
     }
 
     fn preview(&mut self, cx: &Cx<'_>, i: usize, saved: Option<&LocalPlayPlayer>) {
-        let Some(key) = cx.view.roster().get(i).and_then(|r| r.fighter.as_deref()) else { return };
+        let Some(key) = cx.view.local_roster().get(i).and_then(|r| r.fighter.as_deref()) else { return };
         let Some(f) = cx.view.fighters().get(key) else { return };
         self.fighter = Some(i);
         self.skin = saved
@@ -99,8 +100,10 @@ impl Seat {
     }
 
     fn cycle(&mut self, cx: &Cx<'_>, dir: i32) {
-        let Some(f) =
-            self.fighter.and_then(|i| cx.view.roster()[i].fighter.as_ref()).and_then(|k| cx.view.fighters().get(k))
+        let Some(f) = self
+            .fighter
+            .and_then(|i| cx.view.local_roster()[i].fighter.as_ref())
+            .and_then(|k| cx.view.fighters().get(k))
         else {
             return;
         };
@@ -121,7 +124,7 @@ impl Seat {
             return;
         }
         let Some(i) = self.fighter else { return };
-        let slug = &cx.view.roster()[i].slug;
+        let slug = &cx.view.local_roster()[i].slug;
         if p.character_slug != *slug {
             p.taunts = Default::default();
         }
@@ -272,23 +275,23 @@ impl Board {
     }
 
     fn choose(&mut self, cx: &mut Cx<'_>, i: usize, mut fighter: usize) {
-        if fighter == cx.view.roster().len() {
+        let roster = if self.seats[i].cpu { cx.view.roster() } else { cx.view.local_roster() };
+        if fighter == cx.view.local_roster().len() {
             let choices: Vec<_> =
-                cx.view.roster().iter().enumerate().filter(|(_, r)| r.fighter.is_some()).map(|(i, _)| i).collect();
+                roster.iter().enumerate().filter(|(_, r)| r.fighter.is_some()).map(|(i, _)| i).collect();
             if choices.is_empty() {
                 return;
             }
             #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
             let k = (cx.view.manager.random() * choices.len() as f64) as usize;
             fighter = choices[k.min(choices.len() - 1)];
-        }
-        if !cx.view.roster().get(fighter).is_some_and(|r| r.fighter.is_some()) {
+        } else if !roster.get(fighter).is_some_and(|r| r.fighter.is_some()) {
             return;
         }
         let seat = &mut self.seats[i];
         if let Some(id) = seat.human {
             let p = &cx.prefs.local_play.players[id];
-            if let Some(old) = cx.view.roster().iter().position(|r| r.slug == p.character_slug) {
+            if let Some(old) = cx.view.local_roster().iter().position(|r| r.slug == p.character_slug) {
                 self.saved[id].insert(old, p.clone());
             }
             let saved = self.saved[id].get(&fighter);
@@ -312,7 +315,7 @@ impl LocalPlay {
     fn add_cpu(&mut self, cx: &mut Cx<'_>, i: usize) {
         let s = &self.board.seats[i];
         let team = if s.active() { s.team } else { self.board.free_team(&cx.prefs.local_play) };
-        let fighter = s.fighter.unwrap_or(cx.view.roster().len());
+        let fighter = s.fighter.filter(|&index| index < cx.view.roster().len()).unwrap_or(cx.view.local_roster().len());
         if let Some(p) = s.human {
             self.board.pointers[p] = None;
         }
@@ -517,12 +520,12 @@ impl LocalPlay {
                 }
                 let hit = self.paint.hit(*pos);
                 if let Some(Action::Fighter(f)) = hit
-                    && f < cx.view.roster().len()
+                    && f < cx.view.local_roster().len()
                     && !self.board.seats[i].locked
                     && self.board.seats[i].fighter != Some(f)
                 {
                     let p = &cx.prefs.local_play.players[id];
-                    let saved = if p.character_slug == cx.view.roster()[f].slug {
+                    let saved = if p.character_slug == cx.view.local_roster()[f].slug {
                         Some(p)
                     } else {
                         self.board.saved[id].get(&f)

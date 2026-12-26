@@ -9,6 +9,11 @@ use mvs_sim::setup::{MatchPlayer, MatchSetup, TeamStyle, player_team};
 
 use crate::{Error, Result};
 
+#[cfg(feature = "custom-fighters")]
+mod model;
+#[cfg(feature = "custom-fighters")]
+pub use model::Model;
+
 /// SkinVariant: the material set a fighter's body takes (SelectMaterialColor).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Variant {
@@ -584,6 +589,8 @@ pub struct FighterDraws {
     skin_slots: serde_json::Value,
     actors: serde_json::Value,
     materials: std::sync::Arc<mvs_store::Pack>,
+    #[cfg(feature = "custom-fighters")]
+    parameters: Map<crate::frame::MaterialRef>,
 }
 
 /// A DrawRef's material object path (the `?ctx=` context off).
@@ -608,6 +615,41 @@ impl FighterDraws {
         store.cached(&format!("fighterdraws:{key}"), || FighterDraws::load(store, key), |_| 0)
     }
 
+    /// Two revisions of a package can be alive together. Use the same digest as the meshes,
+    /// never a roster lookup by the name of the package.
+    fn package_path(d: &mvs_data::CharData) -> Result<Option<String>> {
+        if !mvs_data::is_package_key(&d.key) {
+            return Ok(None);
+        }
+        let Some(mesh) = d.fighter.paths.meshes.values().next() else { return Ok(None) };
+        mvs_store::Cosmetics::draws_path(&d.key, mesh).map(Some).ok_or_else(|| Error::Format {
+            what: d.key.clone(),
+            why: "model belongs to another package or has no content digest".into(),
+        })
+    }
+
+    pub fn shared_for(store: &mvs_store::Store, d: &mvs_data::CharData) -> Result<std::sync::Arc<FighterDraws>> {
+        let Some(path) = Self::package_path(d)? else { return Self::shared(store, &d.key) };
+        let pack = store.kind("fighter")?;
+        // Generated entries have no pack index row. Charge the bound JSON bytes so an
+        // unheld revision goes away with the match's other assets at the next trim.
+        let size = pack
+            .byte_size(&path)
+            .ok_or_else(|| Error::Format { what: path.clone(), why: "package draws are not bound".into() })?;
+        store.cached(&format!("fighterdraws:{path}"), || Self::entry(&pack, store.kind("material")?, &path), |_| size)
+    }
+
+    pub fn read_for(
+        pack: &mvs_store::Pack,
+        materials: std::sync::Arc<mvs_store::Pack>,
+        d: &mvs_data::CharData,
+    ) -> Result<FighterDraws> {
+        match Self::package_path(d)? {
+            Some(path) => Self::entry(pack, materials, &path),
+            None => Self::read(pack, materials, &d.key),
+        }
+    }
+
     /// `load` from the fighter kind's pack, `materials` the material kind's.
     pub fn read(pack: &mvs_store::Pack, materials: std::sync::Arc<mvs_store::Pack>, key: &str) -> Result<FighterDraws> {
         // Effects warm every key in the match. Procedural Lab bodies have no store meshes or actors.
@@ -616,16 +658,16 @@ impl FighterDraws {
             return Ok(Self::of_actors(serde_json::Value::Null, materials));
         }
         let tail = format!("/{key}.{key}").to_lowercase();
-        let path = pack
-            .paths()
-            .find(|p| p.to_lowercase().ends_with(&tail))
-            .ok_or_else(|| Error::Format {
-                what: format!("fighter {key}"),
-                why: "no entry in the fighter kind".into(),
-            })?
-            .to_owned();
-        let v: serde_json::Value = serde_json::from_slice(&pack.bytes(&path)?)
-            .map_err(|e| Error::Format { what: path.clone(), why: e.to_string() })?;
+        let path = pack.paths().find(|p| p.to_lowercase().ends_with(&tail)).ok_or_else(|| Error::Format {
+            what: format!("fighter {key}"),
+            why: "no entry in the fighter kind".into(),
+        })?;
+        Self::entry(pack, materials, path)
+    }
+
+    fn entry(pack: &mvs_store::Pack, materials: std::sync::Arc<mvs_store::Pack>, path: &str) -> Result<FighterDraws> {
+        let v: serde_json::Value = serde_json::from_slice(&pack.bytes(path)?)
+            .map_err(|e| Error::Format { what: path.to_owned(), why: e.to_string() })?;
         let looks = match v.get("looks") {
             Some(l) => serde_json::from_value(l.clone())
                 .map_err(|e| Error::Format { what: format!("{path} looks"), why: e.to_string() })?,
@@ -636,12 +678,35 @@ impl FighterDraws {
             skin_slots: v.get("skinSlots").cloned().unwrap_or_default(),
             actors: v.get("actors").cloned().unwrap_or_default(),
             materials,
+            #[cfg(feature = "custom-fighters")]
+            parameters: if path.starts_with("/UserModel/") {
+                model::parameters(&v).map_err(|why| Error::Format { what: path.into(), why })?
+            } else {
+                Map::new()
+            },
         })
     }
 
     /// An actors table alone (the items entry's draws: crate::items), no skin sets; `materials` the material kind's.
     pub(crate) fn of_actors(actors: serde_json::Value, materials: std::sync::Arc<mvs_store::Pack>) -> FighterDraws {
-        FighterDraws { looks: Map::new(), skin_slots: serde_json::Value::Null, actors, materials }
+        FighterDraws {
+            looks: Map::new(),
+            skin_slots: serde_json::Value::Null,
+            actors,
+            materials,
+            #[cfg(feature = "custom-fighters")]
+            parameters: Map::new(),
+        }
+    }
+
+    /// The initial material instance. The view can still update its team, flash and other
+    /// dynamic parameters independently on every mesh.
+    pub fn material(&self, path: &str) -> crate::frame::MaterialRef {
+        #[cfg(feature = "custom-fighters")]
+        if let Some(m) = self.parameters.get(path) {
+            return m.clone();
+        }
+        crate::pose::material(path)
     }
 
     /// The meshes of skin `name` (a SkinData asset name the picker offers).
@@ -710,6 +775,12 @@ impl FighterDraws {
         let a = self.actors.get(cls)?;
         let l = variant.and_then(|v| a.get("variants")?.get(v)).or_else(|| a.get("materials"))?;
         Some((a.get("mesh")?.as_str()?.to_owned(), self.drawn(l)))
+    }
+
+    /// A package attachment can change meshes and materials with its owner's skin.
+    #[cfg(feature = "custom-fighters")]
+    pub fn skin_actor(&self, skin: &str, cls: &str, variant: Option<&str>) -> Option<(String, Vec<Option<String>>)> {
+        self.actor(&format!("{skin}.{cls}"), variant).or_else(|| self.actor(cls, variant))
     }
 
     /// Every actor's and prop's mesh path (RenderChar.actorMeshes' keys' meshes).

@@ -47,6 +47,7 @@ use mvs_data::value::{Props, Value};
 mod classes;
 mod damage_mods;
 mod heal_fire;
+pub(crate) mod hit_count;
 mod mods;
 mod spawn;
 mod stacks;
@@ -251,6 +252,8 @@ pub enum BuffExt {
     Chaos(crate::combat::mutator_buffs::ChaosExt),
     /// `Mutator_GrowWithDamage_C`: `{ dealt }` (`combat::grow_with_damage`).
     GrowWithDamage(crate::combat::grow_with_damage::GrowExt),
+    /// An owner-scoped ally grant. The sender distinguishes two instances of one package.
+    PackageHitCounter { delay: i32, bound: bool, sender: Option<FighterId> },
 }
 
 impl BuffExt {
@@ -262,7 +265,7 @@ impl BuffExt {
             BuffExt::BasketballPass(e) => Some(&mut e.dodge),
             BuffExt::EarthSmashVictim(e) => Some(&mut e.dodge),
             BuffExt::FastFallSlam(e) => crate::chars::wonder_woman::perks::slam_dodge_mut(e),
-            BuffExt::ConfettiExplosion(e) => crate::chars::harley::actors::explosion_dodge_mut(e),
+            BuffExt::ConfettiExplosion(e) => crate::combat::confetti::explosion_dodge_mut(e),
             _ => None,
         }
     }
@@ -275,7 +278,7 @@ impl BuffExt {
             BuffExt::BasketballPass(e) => e.by,
             BuffExt::EarthSmashVictim(e) => e.by,
             BuffExt::FastFallSlam(e) => crate::chars::wonder_woman::perks::slam_owner(e),
-            BuffExt::ConfettiExplosion(e) => crate::chars::harley::actors::explosion_owner(e),
+            BuffExt::ConfettiExplosion(e) => crate::combat::confetti::explosion_owner(e),
             BuffExt::Arrested(e) => crate::chars::velma::police::arrested_owner(e),
             BuffExt::Electric(e) => e.by,
             _ => None,

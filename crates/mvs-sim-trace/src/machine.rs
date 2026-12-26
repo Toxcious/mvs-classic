@@ -7,16 +7,38 @@ pub const JOB_BYTES: u64 = 1 << 30;
 /// The process's own memory before its jobs (lab-picture, the smallest trace, peaks at 67 MB).
 pub const BASE_BYTES: u64 = 100 << 20;
 
-/// The default `--jobs`: half the machine's threads, or the build slot's share (`MVS_MAX_THREADS`, set by
-/// `tools/cargo-slot.ps1`) when that is fewer, and fewer still when the jobs' peak memory would pass a quarter of its
-/// physical memory. A run then leaves the desktop and the rest of the CPU to the user.
+fn slot_jobs() -> Option<usize> {
+    std::env::var("MVS_MAX_THREADS").ok()?.parse().ok().filter(|&n| n > 0)
+}
+
+/// A slot already has a share of the machine. Its CPU affinity may have narrowed
+/// available_parallelism to that share, so only halve the standalone default.
 pub fn default_jobs() -> usize {
-    let threads = std::thread::available_parallelism().map_or(2, std::num::NonZero::get);
-    let slot = std::env::var("MVS_MAX_THREADS").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(usize::MAX);
-    let threads = threads.min(slot.saturating_mul(2));
-    let by_memory = physical_memory()
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    jobs(threads, slot_jobs(), physical_memory())
+}
+
+fn jobs(threads: usize, slot: Option<usize>, memory: Option<u64>) -> usize {
+    let by_memory = memory
         .map_or(usize::MAX, |m| usize::try_from((m / 4).saturating_sub(BASE_BYTES) / JOB_BYTES).unwrap_or(usize::MAX));
-    (threads / 2).min(by_memory).max(1)
+    slot.unwrap_or(threads / 2).min(threads).min(by_memory).max(1)
+}
+
+/// An explicit standalone --jobs still overrides the default.
+pub fn requested_jobs(n: usize) -> usize {
+    if slot_jobs().is_some() { n.max(1).min(default_jobs()) } else { n.max(1) }
+}
+
+#[test]
+fn trace_workers_respect_affinity_and_memory() {
+    assert_eq!(jobs(16, None, None), 8);
+    assert_eq!(jobs(16, Some(12), None), 12);
+    assert_eq!(jobs(12, Some(12), None), 12);
+    assert_eq!(jobs(6, Some(12), None), 6);
+    assert_eq!(jobs(12, Some(3), None), 3);
+    assert_eq!(jobs(12, Some(12), Some(4 * (BASE_BYTES + 7 * JOB_BYTES))), 7);
+    assert_eq!(jobs(12, Some(1), Some(BASE_BYTES)), 1);
+    assert_eq!(jobs(1, None, None), 1);
 }
 
 /// The machine's physical memory.
@@ -41,14 +63,16 @@ pub fn physical_memory() -> Option<u64> {
     }
 }
 
-/// Lowers this process's priority to idle (its threads, the jobs, inherit it): the desktop and games stay smooth
-/// while a run takes the CPU.
+/// On Windows use the launcher's below-normal priority, or idle for standalone runs.
 pub fn lower_priority() {
     #[cfg(windows)]
     {
-        use windows::Win32::System::Threading::{GetCurrentProcess, IDLE_PRIORITY_CLASS, SetPriorityClass};
+        use windows::Win32::System::Threading::{
+            BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, IDLE_PRIORITY_CLASS, SetPriorityClass,
+        };
+        let priority = if slot_jobs().is_some() { BELOW_NORMAL_PRIORITY_CLASS } else { IDLE_PRIORITY_CLASS };
         // SAFETY: the current process's pseudo handle, which needs no closing.
-        let _ = unsafe { SetPriorityClass(GetCurrentProcess(), IDLE_PRIORITY_CLASS) };
+        let _ = unsafe { SetPriorityClass(GetCurrentProcess(), priority) };
     }
 }
 

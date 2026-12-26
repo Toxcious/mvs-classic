@@ -57,6 +57,13 @@ pub struct PreviewView {
     body_info: Arc<MeshInfo>,
     /// The skin's static SubMeshes on sockets (CharRender::socket_statics), component meshes of the view.
     statics: Vec<(&'static str, String)>,
+    /// Keep the catalog entry's mounted assets available after the worker
+    /// hands its view to the preview or podium actor.
+    #[cfg(feature = "custom-fighters")]
+    _mount: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    /// Compiled by the catalog worker for this mounted package revision.
+    #[cfg(feature = "custom-fighters")]
+    pub preview_systems: Option<Arc<mvs_vfx::player::PreviewSystems>>,
 }
 
 /// The id a preview's view carries where a fighter's has its arena id (no fighter).
@@ -86,8 +93,35 @@ impl PreviewView {
         if key.is_empty() {
             return Err(Error::Format { what: "preview".into(), why: "no roster key".into() });
         }
+        let cd = mvs_data::char_data(store, key)
+            .map_err(|e| Error::Format { what: format!("preview {key}"), why: e.to_string() })?;
+        Self::from_data(store, key, skin, cd)
+    }
+
+    /// The catalog already mounted this skin's assets. Use its own character
+    /// data without consulting the roster or creating a match.
+    #[cfg(feature = "custom-fighters")]
+    pub fn package(
+        store: &mvs_store::Store,
+        cd: Arc<CharData>,
+        skin: &str,
+        presentation: &Arc<crate::presentation::Presentation>,
+        mount: Arc<dyn std::any::Any + Send + Sync>,
+    ) -> Result<Self> {
+        let mut view = Self::from_data(store, &cd.key, skin, cd.clone())?;
+        for (_, draw) in presentation.prop_tags() {
+            if let Some((path, _)) = view.draws.skin_actor(&view.skin, draw, None) {
+                let info = MeshInfo::shared(store, &path)?;
+                view.meshes.insert(path, info);
+            }
+        }
+        view.rec.bind_package(presentation, &cd, &mut view.clips, &view.draws, &view.meshes)?;
+        view._mount = Some(mount);
+        Ok(view)
+    }
+
+    fn from_data(store: &mvs_store::Store, key: &str, skin: &str, cd: Arc<CharData>) -> Result<Self> {
         let fmt = |why: String| Error::Format { what: format!("preview {key}"), why };
-        let cd = mvs_data::char_data(store, key).map_err(|e| fmt(e.to_string()))?;
         let render = render_of(key);
         let blend = match render.blend_spaces {
             Some(t) => BlendSpaces::bind(store, key, t)?,
@@ -99,7 +133,7 @@ impl PreviewView {
             list.entry(k).or_insert(v);
         }
         let mut clips = Clips::load(store, list)?;
-        let draws = FighterDraws::shared(store, key)?;
+        let draws = FighterDraws::shared_for(store, &cd)?;
         let pick = (!skin.is_empty()).then_some(skin);
         let sk = skins::skin_of(&cd.fighter, &draws, pick)?;
         let body_info = MeshInfo::shared(store, &sk.mesh)?;
@@ -166,7 +200,18 @@ impl PreviewView {
             meshes,
             body_info: body_for_fx,
             statics: render.socket_statics.iter().map(|t| (*t, t.to_lowercase())).collect(),
+            #[cfg(feature = "custom-fighters")]
+            _mount: None,
+            #[cfg(feature = "custom-fighters")]
+            preview_systems: None,
         })
+    }
+
+    /// The rest clip and its duration for a menu with no authored montage.
+    #[cfg(feature = "custom-fighters")]
+    pub fn idle_clip(&self) -> Option<(&str, f64)> {
+        let name = self.cd.def.anim.idle.as_deref()?;
+        Some((name, self.clips.clips[self.clips.get(name)?].anim.length))
     }
 
     /// The preview hook's `previewStep`, then the view posed at `at` after `dt`
@@ -206,6 +251,18 @@ impl PreviewView {
         true
     }
 
+    /// Package menu montages keep the original segment loop counts and playback rate.
+    #[cfg(feature = "custom-fighters")]
+    pub fn package_rate(&self, name: &str) -> f64 {
+        self.cd.fighter.montages.get(name).map_or(1., |m| m.rate_scale)
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    pub fn package_sample(&self, name: &str, slot: &str, pos: f64) -> Option<(usize, f64)> {
+        let m = self.cd.fighter.montages.get(name)?;
+        sample(m, slot, pos)
+    }
+
     /// The notifies of one of the character's montages, or of the skin's own (its
     /// podium montages the character's lack: the gamedata's skin `montages`).
     // Deviation: the skin's own montages are looked up before the character's, so a skin's own victory or defeat
@@ -214,6 +271,14 @@ impl PreviewView {
         let d = &self.cd.fighter;
         let own = d.skins.as_ref().and_then(|m| m.get(&self.skin)).and_then(|l| l.montages.as_ref());
         own.and_then(|m| m.get(montage))
+            .or_else(|| {
+                // Loaded::modeled also lets a package inherit a podium
+                // montage that exists only on its default skin.
+                if !mvs_data::is_package_key(&self.key) {
+                    return None;
+                }
+                d.skins.as_ref()?.get(&d.skin.name)?.montages.as_ref()?.get(montage)
+            })
             .or_else(|| d.montages.get(montage))
             .map(|m| m.notifies.clone())
             .unwrap_or_default()
@@ -272,6 +337,13 @@ impl PreviewView {
             .collect()
     }
 
+    #[cfg(feature = "custom-fighters")]
+    pub fn set_prop(&mut self, tag: &str, on: bool) {
+        if mvs_data::is_package_key(&self.key) {
+            self.rec.view.set_prop(&tag.to_ascii_lowercase(), on);
+        }
+    }
+
     /// setPartVisible: part `k` shown or hidden (a notify's SetSubmeshVisibility).
     pub fn set_part_visible(&mut self, k: usize, on: bool) {
         if k < self.rec.view.part_on.len() {
@@ -307,7 +379,7 @@ impl PreviewView {
             }
             m.to_world = math::rows3x4(&math::mul(&w, &c));
         }
-        FighterPose { fighter: u32::MAX, meshes, priority: None, hidden: false, outline: false, heart: false }
+        FighterPose { fighter: u32::MAX, meshes, ..FighterPose::default() }
     }
 
     /// The body mesh as `pose` places it, without the meshes made: its skinning matrices into `bones` (the buffer
@@ -325,9 +397,35 @@ impl PreviewView {
     }
 }
 
+/// The menu scene tracks sections and notifies. Sample the source track with the
+/// same loop wrapping and reverse span calculation used in a fight.
+#[cfg(feature = "custom-fighters")]
+fn sample(m: &mvs_data::fighter::Montage, slot: &str, pos: f64) -> Option<(usize, f64)> {
+    let mut state = mvs_anim::montage::MontageState::new((), true);
+    state.pos = pos;
+    let (_, i, time) = state.pose_in(m, slot)?;
+    Some((i, time))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn menu_tracks_wrap_and_play_backwards() {
+        let m = serde_json::from_value(serde_json::json!({
+            "name":"selected","length":3.,"blendIn":0.1,"blendOut":0.2,"autoBlendOut":false,
+            "blendOutTriggerTime":-1.,"rateScale":2.,"sections":[],"notifies":[],
+            "slots":[{"slot":"body","segments":[
+                {"anim":"start","animType":"AnimSequence","start":0.,"a0":0.,"a1":1.,"rate":1.,"loops":2.},
+                {"anim":"end","animType":"AnimSequence","start":2.,"a0":1.,"a1":0.,"rate":1.,"loops":1.}
+            ]}]
+        }))
+        .unwrap();
+        assert_eq!(sample(&m, "body", 1.25), Some((0, 0.25)));
+        assert_eq!(sample(&m, "body", 2.25), Some((1, 0.75)));
+    }
 
     /// A preview's pose hook is made slaved: Arya's sword has no
     /// AryaSword_AnimBP, so none of its bones is scaled.

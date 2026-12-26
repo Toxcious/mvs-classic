@@ -13,6 +13,15 @@ alone = [
   "rollback_cost",
 ]
 
+[features]
+# The sim as the game ships it. The crates that use this one as a library take the sim they are built with.
+default = ["custom-fighters"]
+custom-fighters = ["mvs-sim/custom-fighters"]
+package-parity = ["mvs-sim/package-parity"]
+
+[dev-dependencies]
+mvs-fighter-format = { path = "../mvs-fighter-format" }
+
 [dependencies]
 mvs-mutators.workspace = true
 mvs-sim = { path = "../mvs-sim" }

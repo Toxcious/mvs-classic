@@ -349,7 +349,25 @@ pub fn give_perk_stack(w: &mut World, f: FighterId, cls: Name, stacks: i32) -> O
 
 /// `w.perks[id] ?? []`.
 fn perks_of(w: &World, id: i32) -> Vec<Name> {
-    usize::try_from(id).ok().and_then(|i| w.fixed.perks.get(i)).cloned().unwrap_or_default()
+    let names = usize::try_from(id).ok().and_then(|i| w.fixed.perks.get(i)).cloned().unwrap_or_default();
+    // Short-form signature choices are just names. Only the matching
+    // owner's checked perk table can turn a qualified choice into a grant.
+    #[cfg(feature = "custom-fighters")]
+    {
+        let mut names = names;
+        names.retain(|&name| {
+            let perk = w.names.str(name);
+            let Some((key, _)) = perk.split_once('#').filter(|(k, _)| mvs_data::is_package_key(k)) else {
+                return true;
+            };
+            let owner = usize::try_from(id).ok().and_then(|i| w.setup.players.get(i));
+            owner.and_then(|p| p.character.as_deref()) == Some(key)
+                && w.data.chars.get(key).and_then(|d| d.perks.as_ref()).is_some_and(|t| t.perks.contains_key(perk))
+        });
+        names
+    }
+    #[cfg(not(feature = "custom-fighters"))]
+    names
 }
 
 /// `givePerk`: the peers are the match's players (`w.fighters`).

@@ -131,6 +131,22 @@ impl Reader {
     }
 }
 
+/// A focused suite must run at least one test and cannot silently skip a fixture.
+pub(super) fn checked(output: &[u8], print: bool) -> bool {
+    let mut sums = Sums::default();
+    let mut reader = Reader { in_successes: false, block: None, print };
+    for line in String::from_utf8_lossy(output).lines() {
+        reader.line(line, &mut sums);
+    }
+    reader.end_block(&mut sums);
+    if print {
+        for (missing, count) in &sums.unchecked {
+            eprintln!("{count} lacked {}", missing.label());
+        }
+    }
+    sums.passed > 0 && sums.failed == 0 && sums.unchecked.is_empty()
+}
+
 /// The arguments of `cargo dev test`: what builds the tests, and what each test program is run with.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Args {

@@ -589,7 +589,13 @@ impl NetMatch {
     }
 
     /// One 60 Hz tick of the match.
-    pub fn tick(&mut self, w: &mut World, bots: &mut [Option<BtBot>], device: InputState) -> OnlineTick {
+    pub(crate) fn tick(
+        &mut self,
+        w: &mut World,
+        bots: &mut [Option<BtBot>],
+        device: InputState,
+        #[cfg(feature = "custom-fighters")] pulses: Option<&mut crate::packages::time::Pulses>,
+    ) -> OnlineTick {
         let now = self.hub.borrow().clock();
         let _ = self.inbox(now);
         let Some(session) = &mut self.session else { return OnlineTick::default() };
@@ -604,7 +610,22 @@ impl NetMatch {
             }
             None => device,
         };
+        #[cfg(feature = "custom-fighters")]
+        let adv = match pulses {
+            Some(p) => p.advance(session, w, bots, input, now),
+            None => session.advance(w, bots, input, now),
+        };
+        #[cfg(not(feature = "custom-fighters"))]
         let adv = session.advance(w, bots, input, now);
+        // A local runtime failure survives a rollback even if the failed tick was speculative.
+        // Leave before sending packets or a result from a line that another PC may never reproduce.
+        #[cfg(feature = "custom-fighters")]
+        if w.script_failed() {
+            let why = mvs_ui::menu::custom_text::FIGHTER_FAILED;
+            self.hub.borrow_mut().notice(OnlineNotice::Host(why.to_owned()));
+            self.stop_quiet(why.to_owned());
+            return OnlineTick { waited: true, ..Default::default() };
+        }
         let catching_up = adv.catching_up.then(|| session.catching_up()).flatten();
         let packets: Vec<Vec<u8>> = session.packets().collect();
         {

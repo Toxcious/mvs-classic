@@ -1506,6 +1506,39 @@ fn runtime_sync(w: &mut World, k: usize) {
     b.vy = vy;
 }
 
+// A helper can retire between physics passes. Repair the contacts then,
+// before reusing its slot or skipping movement on a slowed fighter tick.
+#[cfg(feature = "custom-fighters")]
+fn detach_helper(w: &mut World, old: crate::fighter::PlatformRef) {
+    use crate::fighter::{self, PlatformRef};
+    let ids: Vec<_> = w.fighters.ids().collect();
+    for f in ids {
+        if w.fighter(f).platforms.base == Some(old) {
+            fighter::set_grounded(w, f, false);
+        }
+        let p = &mut w.fighter_mut(f).platforms;
+        for contact in [&mut p.base, &mut p.walk_base, &mut p.swept_base] {
+            if *contact == Some(old) {
+                *contact = None;
+            } else if let (PlatformRef::Stage(i), Some(PlatformRef::Stage(j))) = (old, contact)
+                && *j > i
+            {
+                *j -= 1;
+            }
+        }
+        p.platforms.retain(|&b| b != old);
+        if let PlatformRef::Stage(i) = old {
+            for contact in &mut p.platforms {
+                if let PlatformRef::Stage(j) = contact
+                    && *j > i
+                {
+                    *j -= 1;
+                }
+            }
+        }
+    }
+}
+
 /// `removeRuntimeSolid`: K2_DestroyActor of the solid's actor: out of the world. A fighter based on it loses the base
 /// with no impart (a pending-kill base). A pass-through platform leaves `Arena2d::stage_platforms`, the ones behind it
 /// moving up one place.
@@ -1515,6 +1548,26 @@ pub fn remove_runtime_solid(w: &mut World, spec: i32) {
     let s = list.remove(k);
     if list.is_empty() {
         w.runtime_solids = None;
+    }
+    #[cfg(feature = "custom-fighters")]
+    crate::package::script::links::removed(
+        w,
+        spec,
+        match s.solid {
+            RuntimeBox::Platform(i) => Some(i),
+            RuntimeBox::Floor | RuntimeBox::None => None,
+        },
+    );
+    #[cfg(feature = "custom-fighters")]
+    if spec < 0 {
+        use crate::fighter::PlatformRef;
+        detach_helper(
+            w,
+            match s.solid {
+                RuntimeBox::Platform(i) => PlatformRef::Stage(i),
+                _ => PlatformRef::Runtime(spec),
+            },
+        );
     }
     let RuntimeBox::Platform(i) = s.solid else { return };
     let i = i as usize;
@@ -1526,6 +1579,12 @@ pub fn remove_runtime_solid(w: &mut World, spec: i32) {
     let own = u32::try_from(i).expect("a platform index");
     let ids: Vec<_> = w.fighters.ids().collect();
     for f in ids {
+        #[cfg(feature = "custom-fighters")]
+        if spec < 0 {
+            let bits = &mut w.fighter_mut(f).platforms.plat_ignored;
+            let low = (1u32 << own) - 1;
+            *bits = ((bits.cast_unsigned() & low) | ((bits.cast_unsigned() >> 1) & !low)).cast_signed();
+        }
         let l = &mut w.fighter_mut(f).platforms.stage_platforms;
         l.retain(|&j| j != own);
         for j in l.iter_mut().filter(|j| **j > own) {

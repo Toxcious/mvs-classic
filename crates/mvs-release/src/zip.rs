@@ -155,6 +155,7 @@ pub fn write(entries: &[Entry]) -> Result<Vec<u8>, String> {
 /// An entry of the central directory.
 #[derive(Debug)]
 struct Item {
+    attrs: u32,
     name: String,
     method: u16,
     crc: u32,
@@ -179,8 +180,16 @@ fn io(e: std::io::Error) -> String {
     format!("zip: {e}")
 }
 
+/// The most a central directory may hold, checked before it is read into memory.
+#[derive(Clone, Copy)]
+struct Most {
+    bytes: u64,
+    records: u64,
+}
+const ANY: Most = Most { bytes: u64::MAX, records: u64::MAX };
+
 /// The central directory's entries.
-fn directory<R: Read + Seek>(f: &mut R) -> Result<Vec<Item>, String> {
+fn directory<R: Read + Seek>(f: &mut R, most: Most) -> Result<Vec<Item>, String> {
     let len = f.seek(SeekFrom::End(0)).map_err(io)?;
     // (the end record is 22 bytes and a comment of at most 65535 after it; the Zip64 locator 20 before it)
     let tail_len = len.min(22 + 65_535 + 20);
@@ -207,6 +216,13 @@ fn directory<R: Read + Seek>(f: &mut R) -> Result<Vec<Item>, String> {
             cd_size = u64_at(&z, 40);
             cd_at = u64_at(&z, 48);
         }
+    }
+    if cd_size > most.bytes || count > most.records {
+        return Err(format!(
+            "zip: its list of files is over {} files and folders or {} MiB",
+            most.records,
+            most.bytes >> 20
+        ));
     }
     if cd_at.checked_add(cd_size).is_none_or(|end| end > len) {
         return Err("zip: its central directory lies past its end".to_owned());
@@ -256,7 +272,16 @@ fn directory<R: Read + Seek>(f: &mut R) -> Result<Vec<Item>, String> {
         if [size, packed, at].contains(&0xffff_ffff) {
             return Err(format!("zip: {name}: a Zip64 marker with no Zip64 field"));
         }
-        out.push(Item { name: name.to_owned(), method, crc, packed, size, at, executable: (attrs >> 16) & 0o111 != 0 });
+        out.push(Item {
+            attrs,
+            name: name.to_owned(),
+            method,
+            crc,
+            packed,
+            size,
+            at,
+            executable: (attrs >> 16) & 0o111 != 0,
+        });
         k = end;
     }
     Ok(out)
@@ -311,7 +336,7 @@ fn extract<R: Read + Seek>(f: &mut R, it: &Item, out: &mut dyn Write, cap: u64) 
 /// Every entry of a zip in memory (folders included, their names ending in `/`), unpacked and checked.
 pub fn read(zip: &[u8]) -> Result<Vec<Entry>, String> {
     let mut f = Cursor::new(zip);
-    let items = directory(&mut f)?;
+    let items = directory(&mut f, ANY)?;
     let mut out = Vec::with_capacity(items.len());
     for it in &items {
         let mut data = Vec::with_capacity(usize::try_from(it.size).unwrap_or(0).min(zip.len() * 8));
@@ -334,7 +359,7 @@ pub struct ZipEntry {
 /// their sizes before it unpacks one.
 pub fn entries(zip: &Path) -> Result<Vec<ZipEntry>, String> {
     let mut f = BufReader::new(File::open(zip).map_err(|e| format!("zip: {}: {e}", zip.display()))?);
-    let items = directory(&mut f)?;
+    let items = directory(&mut f, ANY)?;
     Ok(items
         .into_iter()
         .enumerate()
@@ -343,11 +368,48 @@ pub fn entries(zip: &Path) -> Result<Vec<ZipEntry>, String> {
         .collect())
 }
 
+/// A fighter's zip: its list of files bounded and read once, plain files and folders only.
+pub struct Package {
+    f: BufReader<File>,
+    items: Vec<Item>,
+}
+
+impl Package {
+    /// Folders count as records. The largest fighter so far has 150.
+    pub const RECORDS: u64 = 4096;
+    const DIRECTORY: u64 = 4 << 20;
+
+    /// Refuses Unix symbolic links, special files and Windows reparse points before anything is unpacked.
+    pub fn open(zip: &Path) -> Result<Self, String> {
+        let mut f = BufReader::new(File::open(zip).map_err(io)?);
+        let items = directory(&mut f, Most { bytes: Self::DIRECTORY, records: Self::RECORDS })?;
+        for it in &items {
+            parts(&it.name)?;
+            if !matches!((it.attrs >> 16) & 0o170000, 0 | 0o100000 | 0o040000) || it.attrs & 0x400 != 0 {
+                return Err(format!("zip: {} is a link or special file", it.name));
+            }
+        }
+        Ok(Self { f, items })
+    }
+
+    /// Its files, without the folders.
+    pub fn files(&self) -> Vec<ZipEntry> {
+        let files = self.items.iter().enumerate().filter(|(_, it)| !it.name.ends_with(['/', '\\']));
+        files.map(|(index, it)| ZipEntry { index, name: it.name.clone(), size: it.size }).collect()
+    }
+
+    /// As [`extract_entry`], without reading the list again.
+    pub fn extract(&mut self, index: usize, cap: u64, out: &mut dyn Write) -> Result<(), String> {
+        let it = self.items.get(index).ok_or_else(|| format!("zip: no entry {index} in it"))?;
+        extract(&mut self.f, it, out, cap)
+    }
+}
+
 /// Unpacks the entry `index` (`ZipEntry::index`) of the zip file `zip` to `out`, checked against its size and
 /// CRC-32, and stopped past `cap` bytes while it inflates; a zip without it is an error.
 pub fn extract_entry(zip: &Path, index: usize, cap: u64, out: &mut dyn Write) -> Result<(), String> {
     let mut f = BufReader::new(File::open(zip).map_err(|e| format!("zip: {}: {e}", zip.display()))?);
-    let items = directory(&mut f)?;
+    let items = directory(&mut f, ANY)?;
     let it = items.get(index).ok_or_else(|| format!("zip: no entry {index} in it"))?;
     extract(&mut f, it, out, cap)
 }
@@ -355,7 +417,7 @@ pub fn extract_entry(zip: &Path, index: usize, cap: u64, out: &mut dyn Write) ->
 /// Unpacks the zip file `zip` into the folder `into` (made when missing); a name that `parts` refuses stops it.
 pub fn unpack(zip: &Path, into: &Path) -> Result<(), String> {
     let mut f = BufReader::new(File::open(zip).map_err(|e| format!("zip: {}: {e}", zip.display()))?);
-    let items = directory(&mut f)?;
+    let items = directory(&mut f, ANY)?;
     std::fs::create_dir_all(into).map_err(io)?;
     for it in &items {
         let mut path = into.to_path_buf();
@@ -396,6 +458,41 @@ mod tests {
         let mut z64 = zip.clone();
         z64[cd + 20..cd + 24].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(read(&z64).err().unwrap(), "zip: mvs.exe: a Zip64 marker with no Zip64 field");
+    }
+
+    /// A fighter's zip is refused by what its end record says, before a list of its records is made; a link in it too.
+    #[test]
+    fn a_package_is_bounded() {
+        let file = std::env::temp_dir().join(format!("mvs-release-package-{}.zip", std::process::id()));
+        let files = [
+            Entry { name: "a/".into(), data: Vec::new(), executable: false },
+            Entry { name: "a/b".into(), data: b"text".to_vec(), executable: false },
+        ];
+        let zip = write(&files).unwrap();
+        let open = |bytes: &[u8]| {
+            std::fs::write(&file, bytes).unwrap();
+            Package::open(&file).map(|p| (p.files(), p))
+        };
+        let (listed, mut package) = open(&zip).unwrap();
+        assert_eq!(listed, [ZipEntry { index: 1, name: "a/b".into(), size: 4 }]);
+        let mut out = Vec::new();
+        package.extract(1, 4, &mut out).unwrap();
+        assert_eq!(out, b"text");
+        assert!(package.extract(1, 3, &mut Vec::new()).is_err());
+        assert!(package.extract(2, 4, &mut Vec::new()).is_err());
+        drop(package);
+        let end = zip.len() - 22;
+        let mut many = zip.clone();
+        many[end + 10..end + 12].copy_from_slice(&4097u16.to_le_bytes());
+        assert!(open(&many).err().unwrap().contains("over 4096 files and folders"));
+        let mut long = zip.clone();
+        long[end + 12..end + 16].copy_from_slice(&((4 << 20) + 1u32).to_le_bytes());
+        assert!(open(&long).err().unwrap().contains("4 MiB"));
+        let cd = zip.windows(4).position(|w| w == CENTRAL_SIG.to_le_bytes()).unwrap();
+        let mut link = zip.clone();
+        link[cd + 38..cd + 42].copy_from_slice(&(0o120_777u32 << 16).to_le_bytes());
+        assert!(open(&link).err().unwrap().contains("link"));
+        std::fs::remove_file(&file).unwrap();
     }
 
     /// A zip file's entries listed without unpacking, one of them unpacked; a damaged or truncated zip is an error,

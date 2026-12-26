@@ -49,6 +49,9 @@ use crate::mesh::MeshInfo;
 use crate::pose::MeshMap;
 use crate::skins::{FighterColour, FighterDraws, Variant};
 
+#[cfg(feature = "custom-fighters")]
+pub mod package;
+
 /// UE rotation rows (the rows are the world directions of the local X, Y and Z).
 pub type Rows = [f64; 9];
 
@@ -656,6 +659,11 @@ pub trait ActorMesh: std::fmt::Debug + Send {
     /// Once a World step, after the tick's views are made (a projectile effect rule's `tick`, which a mesh
     /// reads: Stripe's saw spin); none by default.
     fn tick(&mut self, _host: &mut ActorHost<'_>, _w: &World) {}
+    /// Keep a projectile's last visible mesh for this many ticks after removal.
+    #[cfg(feature = "custom-fighters")]
+    fn final_pose(&self) -> Option<(u8, MeshPose)> {
+        None
+    }
     /// The actor's end (what the view put outside `out` goes back).
     fn end(&mut self) {}
     /// A view whose meshes are the stage scenery's (The Court's ball): where it put them at the last `place`; none by
@@ -705,6 +713,10 @@ pub fn class_view_draws(w: &World, a: ActorRef) -> bool {
 
 /// A World actor's class has a view of its own (no shared drawing of a World actor).
 fn has_mesh_rule(w: &World, cls: Name) -> bool {
+    #[cfg(feature = "custom-fighters")]
+    if package::role(w.names.str(cls)).is_some() {
+        return true;
+    }
     mesh_rule(w.names.str(cls)).is_some_and(|r| r.mesh.is_some())
 }
 
@@ -750,7 +762,15 @@ impl Made {
     fn of(w: &World, a: ActorRef) -> Option<Made> {
         let (cls, seq, by) = match a {
             ActorRef::Projectile(id) => w.actors.projectiles.get(id).map(|p| (p.cls, p.seq, None))?,
-            ActorRef::Item(id) => w.actors.items.get(id).map(|it| (it.cls, it.seq, it.spawner))?,
+            ActorRef::Item(id) => {
+                let it = w.actors.items.get(id)?;
+                // A rewind can reuse an item id and sequence for a drop from
+                // a different package, even when both share a spawner.
+                let cls = it.cls;
+                #[cfg(feature = "custom-fighters")]
+                let cls = if it.drop_source.0.is_none() { cls } else { it.drop_source.0 };
+                (cls, it.seq, it.spawner)
+            }
             ActorRef::Actor(id) => {
                 w.actors.actors.get(id).filter(|x| !x.dead).map(|x| (x.cls, x.seq, Some(x.owner)))?
             }
@@ -764,6 +784,10 @@ impl Made {
 /// The actors' views: the static models by the name the class data gives them, and what is kept per view.
 #[derive(Debug, Default)]
 pub(crate) struct ActorViews {
+    #[cfg(feature = "custom-fighters")]
+    bindings: HashMap<String, package::Actors>,
+    #[cfg(feature = "custom-fighters")]
+    lingering: package::Lingering,
     pub(crate) models: HashMap<&'static str, StaticModel>,
     /// A projectile's root scale at its view's first draw.
     scales: HashMap<ProjectileId, f64>,
@@ -898,6 +922,10 @@ impl ActorViews {
     }
 
     fn make_view(&mut self, host: &mut ActorHost<'_>, w: &World, a: ActorRef, cls: Name) -> View {
+        #[cfg(feature = "custom-fighters")]
+        if let Some(view) = self.package_view(host, w, a, cls) {
+            return view;
+        }
         let name = w.names.str(cls);
         if let Some(make) = mesh_rule(name).and_then(|r| r.mesh) {
             let cs = self.comps(w, a, cls);
@@ -980,11 +1008,19 @@ impl ActorViews {
     /// (placeProjectiles' drop).
     fn drop_stale(&mut self, w: &World, gone: bool) {
         let scales = &mut self.scales;
+        #[cfg(feature = "custom-fighters")]
+        self.lingering.retain(w.flow.tick, &w.actors.gone_motion);
         self.views.retain(|a, (made, v)| {
             let keep = Made::of(w, *a).map_or(!gone, |now| now == *made);
             if !keep {
                 if let ActorRef::Projectile(id) = a {
                     scales.remove(id);
+                    #[cfg(feature = "custom-fighters")]
+                    if let View::Rule(m) = v
+                        && let Some((ticks, mesh)) = m.final_pose()
+                    {
+                        self.lingering.keep(w, *id, made.seq, ticks, mesh);
+                    }
                 }
                 if let View::Rule(m) = v {
                     m.end();
@@ -1141,6 +1177,8 @@ impl ActorViews {
             }
         }
         self.meeseeks.present(host, w, alpha, out);
+        #[cfg(feature = "custom-fighters")]
+        self.lingering.draw(out);
     }
 
     fn present_item(
@@ -1231,13 +1269,17 @@ fn actor_bones(m: &dyn ActorMesh) -> Vec<(Arc<str>, Xform)> {
 
 /// A static model under an actor root at sim (`x`, `y`) turned by `q` (the view's space), the model at relative
 /// height `z` cm and uniform scale `s`.
+fn static_matrix(x: f64, y: f64, q: [f64; 4], [dx, dy, dz]: [f64; 3], s: f64) -> Mat4 {
+    let root = math::compose([0.0, y / 100.0, -x / 100.0], q, [1.0; 3]);
+    let local = math::compose([dx / 100.0, dz / 100.0, dy / 100.0], [0.0, 0.0, 0.0, 1.0], [s; 3]);
+    math::to_ue(&math::mul(&root, &local))
+}
+
 fn static_pose(m: &StaticModel, x: f64, y: f64, q: [f64; 4], z: f64, s: f64) -> MeshPose {
-    let root: Mat4 = math::compose([0.0, y / 100.0, -x / 100.0], q, [1.0; 3]);
-    let local = math::compose([0.0, z / 100.0, 0.0], [0.0, 0.0, 0.0, 1.0], [s; 3]);
     MeshPose {
         mesh: Arc::from(m.info.path.as_str()),
         lod: 0,
-        to_world: math::rows3x4(&math::to_ue(&math::mul(&root, &local))),
+        to_world: math::rows3x4(&static_matrix(x, y, q, [0., 0., z], s)),
         bones: Vec::new(),
         shown: m.info.sections.iter().map(|s| !s.disabled).collect(),
         materials: m.mats.clone(),

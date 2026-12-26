@@ -191,6 +191,10 @@ pub struct Scratch {
     /// `fs`: the fighters of the physics passes, taken once per step ahead of them (`this.pawns.slice()`, else the
     /// players). Nothing writes it until the next step's, so a pawn spawned in a pass is in none of them.
     pub fs: Vec<FighterId>,
+    /// Sampled once before local passes. Never remove a stopped fighter
+    /// from the live lists used for hits, targeting or blast checks.
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) held_fighters: Vec<FighterId>,
     /// `ps` (`Pawns.live`): the fighters of the passes from the owners' requests on, taken once per step after the
     /// first ticks of the pawns spawned in the physics passes; a pawn still in `newPawns` is in none of them.
     pub ps: Vec<FighterId>,
@@ -401,6 +405,10 @@ pub struct World {
     /// diagnostic, not state; a cell because the readers that warn hold the World shared.
     #[state(skip)]
     pub warned: std::cell::RefCell<indexmap::IndexSet<Box<str>>>,
+    /// (the port's own) This PC failed to run a package's script on some tick ([`World::script_failed`]). Every copy
+    /// of the World shares it, so neither a rollback nor a candidate move that is dropped takes it back.
+    #[state(skip)]
+    pub(crate) script_failed: Arc<std::sync::atomic::AtomicBool>,
     /// The (check, class) pairs a once-per-class check has run for (`fighter::common::first_check`,
     /// such as the barrier's `UNMET_CHECKED`). A diagnostic, not state.
     #[state(skip)]
@@ -413,6 +421,13 @@ impl World {
     /// set-up, `reset`, the tutorial's start) is [`flow::construct`]'s.
     pub fn new(data: Arc<GameData>, seed: i32, setup: &MatchSetup) -> Result<World, BindError> {
         Self::bind_match(data, seed, setup, &[])
+    }
+
+    /// Whether this PC failed to run a package's script, so that the match may differ from another
+    /// PC's from here on. An online match ends when it is set. A script's own faults do not set it: they are the same
+    /// on every PC.
+    pub fn script_failed(&self) -> bool {
+        self.script_failed.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The Lab compiler is the only caller that supplies extra keys. Merely naming a key
@@ -434,7 +449,7 @@ impl World {
             }
             let hooks = if !p.bot && packages.contains(&key) {
                 #[cfg(feature = "custom-fighters")]
-                let char = &*crate::registry::rage::PACKAGE;
+                let char = crate::package::full::hooks::for_data(&data.chars[key]);
                 #[cfg(not(feature = "custom-fighters"))]
                 let char = &*crate::fighter::NO_HOOKS;
                 Hooks { char, pickup: None }
@@ -509,6 +524,7 @@ impl World {
             // (a frame's due timers are a few: the first one due takes no allocation)
             scratch: Scratch { timers_due: Vec::with_capacity(8), ..Scratch::default() },
             warned: std::cell::RefCell::default(),
+            script_failed: Arc::default(),
             checked: std::cell::RefCell::default(),
         };
         // The data part of the Fighter constructor, per player in player order.
@@ -546,6 +562,13 @@ impl World {
         blast::shrink_tick(w);
         items::destroy_pooled(w);
         spawning::ship_ticks(w);
+        #[cfg(feature = "custom-fighters")]
+        {
+            crate::package::script::helpers::advance(w);
+            crate::package::script::bodies::advance(w);
+            crate::package::script::portals::advance(w);
+            crate::package::script::advance_marks(w);
+        }
         spawning::platforms_of_frame(w);
 
         // The fighters' ticks (`fs`: the pawns, else the players).
@@ -555,61 +578,109 @@ impl World {
         each(w, Fs, tick::platforms_of_frame);
         each(w, Fs, flow::bind_ffa_damage);
         #[cfg(feature = "custom-fighters")]
-        each(w, Fs, crate::package::slots::tick);
-        each(w, Fs, tick::begin_frame);
-        phases::combo_reset_tick(w);
-        if w.scratch.platforms_built {
-            phases::wallbounce_tick(w);
+        let local = crate::package::script::time::boundary(w);
+        #[cfg(not(feature = "custom-fighters"))]
+        let local = true;
+        #[cfg(feature = "custom-fighters")]
+        {
+            crate::package::script::clocks::boundary(w, local);
+            if !local {
+                each(w, Fs, crate::package::script::time::hold);
+            } else {
+                for i in 0..w.scratch.held_fighters.len() {
+                    let f = w.scratch.held_fighters[i];
+                    crate::package::script::time::hold(w, f);
+                }
+            }
+        }
+        if local {
+            #[cfg(feature = "custom-fighters")]
+            each_local(w, Fs, crate::package::script::advance);
+            #[cfg(feature = "custom-fighters")]
+            each_local(w, Fs, crate::package::slots::tick);
+            each_local(w, Fs, tick::begin_frame);
+            phases::combo_reset_tick(w);
+            if w.scratch.platforms_built {
+                phases::wallbounce_tick(w);
+            }
         }
         phases::clear_frame_hits(w);
         stage::mesh_ticks(w);
-        each(w, Fs, tick::set_on_turn);
+        if local {
+            each_local(w, Fs, tick::set_on_turn);
+        }
         stage::pre_tick(w);
-        each(w, Fs, tick::controller_tick);
-        each(w, Fs, tick::cmc_tick);
+        if local {
+            #[cfg(feature = "custom-fighters")]
+            each_local(w, Players, crate::package::script::links::advance);
+            each_local(w, Fs, tick::controller_tick);
+            #[cfg(feature = "custom-fighters")]
+            each_local(w, Players, crate::package::script::links::drive);
+            each_local(w, Fs, tick::cmc_tick);
+            #[cfg(feature = "custom-fighters")]
+            crate::package::script::portals::traverse(w);
+        }
         stage::solids_moved(w);
-        each(w, Fs, tick::pawn_tick);
-        each(w, Fs, tick::clear_on_turn);
-        each(w, Fs, tick::mesh_tick);
-        tick::follow(w);
-        each(w, Fs, tick::during_physics_tick);
+        if local {
+            each_local(w, Fs, tick::pawn_tick);
+            each_local(w, Fs, tick::clear_on_turn);
+            each_local(w, Fs, tick::mesh_tick);
+            tick::follow(w);
+            #[cfg(feature = "custom-fighters")]
+            each_local(w, Players, crate::package::script::links::follow);
+            each_local(w, Fs, tick::during_physics_tick);
+        }
         w.scratch.step_at = 2;
 
         // The owners' requests (`ps`: the live pawns).
         pawns::first_ticks(w, pawns::FirstTicks::OwnerTick);
         take_ps(w);
-        each(w, Ps, char_world_tick);
+        if local {
+            each_local(w, Ps, char_world_tick);
+        }
         items::item_manager_tick(w);
-        each(w, Ps, pickup_tick);
-        each(w, Ps, items::pick_up_request);
-        each(w, Ps, items::release_items);
+        if local {
+            each_local(w, Ps, pickup_tick);
+            each_local(w, Ps, items::pick_up_request);
+            each_local(w, Ps, items::release_items);
+        }
         each(w, Players, flow::respawn_if_owed);
         w.scratch.requests_seq = w.actors.actor_seq;
-        each(w, Ps, spawning::serve_requests);
+        if local {
+            each_local(w, Ps, spawning::serve_requests);
+        }
 
         // The actors' passes.
         w.scratch.step_at = 3;
         spawning::projectiles_pass(w);
         spawning::lists_pass(w);
         phases::detect_projectile_hits(w);
-        each(w, Ps, phases::buff_move_tick);
-        each(w, Ps, items::release_items);
+        if local {
+            each_local(w, Ps, phases::buff_move_tick);
+            each_local(w, Ps, items::release_items);
+        }
         items::items_pass(w);
         phases::item_spawned_hits(w);
         phases::projectile_own_hits(w);
-        phases::dodge_ticks(w);
+        if local {
+            phases::dodge_ticks(w);
+        }
 
         // The leftover latent pass and the timers.
         spawning::blocked_leftover(w);
-        each(w, Ps, tick::fire_wall_tick);
-        each(w, Ps, tick::reset_aim_timer);
-        each(w, Ps, char_timer_tick);
-        each(w, Ps, tick::hold_charge_timer);
-        each(w, Ps, tick::charge_timer_tick);
-        each(w, Ps, tick::jump_hold_timer_tick);
-        each(w, Fs, crate::fighter::match_side::vo_tags_latent);
+        if local {
+            each_local(w, Ps, tick::fire_wall_tick);
+            each_local(w, Ps, tick::reset_aim_timer);
+            each_local(w, Ps, char_timer_tick);
+            each_local(w, Ps, tick::hold_charge_timer);
+            each_local(w, Ps, tick::charge_timer_tick);
+            each_local(w, Ps, tick::jump_hold_timer_tick);
+            each_local(w, Fs, crate::fighter::match_side::vo_tags_latent);
+        }
         flow::latent(w);
-        each(w, Players, catch_up::latent);
+        if local {
+            each_local(w, Players, catch_up::latent);
+        }
         items::class_timers(w);
         stage::timers(w);
         each(w, Ps, blast::rescue_tick);
@@ -625,6 +696,8 @@ impl World {
         spawning::end_projectiles(w);
         each(w, All, pawns::flush_events);
         crate::fighter::anim::drop_struck_poses(w);
+        #[cfg(feature = "custom-fighters")]
+        w.scratch.held_fighters.clear();
     }
 
     /// The fighter `id`. A stale id is a bug of the caller.
@@ -684,13 +757,34 @@ use List::{All, Fs, Players, Ps};
 /// `ps` are walked in place (nothing writes them in a step); a live list is copied into `order` first, as a pass
 /// may spawn or end a pawn.
 fn each(w: &mut World, list: List, f: fn(&mut World, FighterId)) {
+    pass::<false>(w, list, f);
+}
+
+/// Fighters with a skipped local tick still receive world events.
+fn each_local(w: &mut World, list: List, f: fn(&mut World, FighterId)) {
+    #[cfg(feature = "custom-fighters")]
+    if !w.scratch.held_fighters.is_empty() {
+        pass::<true>(w, list, f);
+        return;
+    }
+    each(w, list, f);
+}
+
+fn pass<const LOCAL: bool>(w: &mut World, list: List, f: fn(&mut World, FighterId)) {
+    let visit = |w: &mut World, id| {
+        #[cfg(feature = "custom-fighters")]
+        if LOCAL && crate::package::script::clocks::held(w, id) {
+            return;
+        }
+        f(w, id);
+    };
     match list {
         Fs | Ps => {
             let mut i = 0;
             loop {
                 let ids = if matches!(list, Fs) { &w.scratch.fs } else { &w.scratch.ps };
                 let Some(&id) = ids.get(i) else { break };
-                f(w, id);
+                visit(w, id);
                 i += 1;
             }
         }
@@ -703,7 +797,7 @@ fn each(w: &mut World, list: List, f: fn(&mut World, FighterId)) {
             };
             order.extend_from_slice(ids);
             for &id in &order {
-                f(w, id);
+                visit(w, id);
             }
             w.scratch.order = order;
         }

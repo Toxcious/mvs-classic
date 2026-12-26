@@ -30,7 +30,7 @@ pub mod system;
 pub mod template;
 
 pub use draw::{DrawParams, EmitterDraw, EmitterKind, SortMode};
-pub use player::{Attachment, Player, SystemId};
+pub use player::{Attachment, Player, SpriteBurst, SystemId};
 pub use random::{RandomSource, RandomStream};
 pub use system::{CollisionView, Surface};
 

@@ -1,0 +1,13 @@
+format = 2
+id = "mod.example.kite"
+version = 1
+name = "Kite"
+speed = 850
+jump = 1400
+
+guards = [
+    { kind = "has_buff", name = "breeze", class = "Buff_Perk_AirControl_Small_C", exact = true },
+    { kind = "equipped", name = "spool", tag = "Spool" },
+    { kind = "equipped", name = "sail", tag = "Sail" },
+    { kind = "equipped", name = "cargo", tag = "Cargo" },
+]

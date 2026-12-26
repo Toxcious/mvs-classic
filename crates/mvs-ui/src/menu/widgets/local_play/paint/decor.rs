@@ -65,7 +65,7 @@ impl Frame<'_, '_> {
     pub(super) fn card_art(&mut self, seat: &Seat, body: Rect, team: Rgba) {
         let [x, y, w, h] = body;
         self.image(body, None, team);
-        let art = seat.fighter.and_then(|i| self.cx.view.roster().get(i)?.fighter.as_deref()).and_then(|key| {
+        let art = seat.fighter.and_then(|i| self.cx.view.local_roster().get(i)?.fighter.as_deref()).and_then(|key| {
             let banner = seat
                 .human
                 .and_then(|p| self.cx.prefs.local_play.players.get(p))

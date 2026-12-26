@@ -239,6 +239,7 @@ pub fn make(class: &str) -> Option<Make> {
         "CustomGameBrowser" => Some(super::widgets::custom_browser::CustomGameBrowser::make as Make),
         super::replays::CLASS => Some(super::replays::ReplaysBrowser::make as Make),
         "CustomGameSettings" => Some(super::widgets::custom_settings::CustomGameSettings::make as Make),
+        super::widgets::lobby_fighters::CLASS => Some(super::widgets::lobby_fighters::LobbyFighters::make as Make),
         "UI_ProfileStats" => Some(super::widgets::profile::ProfileStats::make as Make),
         "UI_ProfileStat" => Some(super::widgets::profile::ProfileStat::make as Make),
         "RankedLeaderboard" => Some(super::widgets::profile::RankedLeaderboard::make as Make),

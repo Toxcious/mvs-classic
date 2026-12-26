@@ -360,6 +360,9 @@ pub struct Session {
     spoil_at: Option<u32>,
 }
 
+/// A frame-local observer of the simulation line. The tick is zero-based.
+pub type StepObserver<'a> = dyn FnMut(u32, &World) + 'a;
+
 /// `onChecksum`: called with each state hash of the confirmed line as it is made (its confirmed ticks, the hash
 /// sent), and the World at that state.
 pub type ChecksumHook = Box<dyn FnMut(u32, u32, &World)>;
@@ -761,8 +764,22 @@ impl Session {
     /// confirmed and predicted ticks) and is left at the shown line. The frame's input packet (and any checksum) waits
     /// in the outbox.
     pub fn advance(&mut self, w: &mut World, bots: &mut [Option<BtBot>], device: InputState, now: f64) -> Advance {
+        self.advance_observed(w, bots, device, now, None)
+    }
+
+    /// As advance, also visiting each simulated tick after it runs, including predictions and corrections.
+    /// A frame can step through a whole short-lived effect. Observers discard their speculative entries from
+    /// a repeated tick onward and publish only ticks below confirmed() after the advance returns.
+    pub fn advance_observed(
+        &mut self,
+        w: &mut World,
+        bots: &mut [Option<BtBot>],
+        device: InputState,
+        now: f64,
+        mut observe: Option<&mut StepObserver<'_>>,
+    ) -> Advance {
         if self.watch {
-            return self.advance_watch(w, bots, now);
+            return self.advance_watch(w, bots, now, observe);
         }
         let (device, keep) = carry_frame(self.unsent.take(), &device, &self.last_sent.unwrap_or(NO_INPUT));
         // (a frame that sends no tick keeps its device input for the next one that does)
@@ -933,6 +950,9 @@ impl Session {
                     }
                 }
                 w.step(&ins);
+                if let Some(step) = &mut observe {
+                    step(k, w);
+                }
                 // (a tick of the confirmed line stepped again from a snapshot behind it was given before)
                 if k >= self.confirmed
                     && let Some(hook) = &mut self.on_ruled
@@ -988,6 +1008,9 @@ impl Session {
                 })
                 .collect();
             w.step(&ins);
+            if let Some(step) = &mut observe {
+                step(k, w);
+            }
             let i = (k & self.ring_mask) as usize;
             self.stepped[i] = ins;
             self.stepped_at[i] = Some(k);
@@ -1026,7 +1049,13 @@ impl Session {
     /// A frame steps for CATCH_UP_BUDGET_MS at the most; one CATCH_UP_TICKS or more behind its goal is catching up
     /// (a watcher that joined a match under way runs it from tick 0 so).
     /// Deviation: the port's own spectating.
-    fn advance_watch(&mut self, w: &mut World, bots: &mut [Option<BtBot>], now: f64) -> Advance {
+    fn advance_watch(
+        &mut self,
+        w: &mut World,
+        bots: &mut [Option<BtBot>],
+        now: f64,
+        mut observe: Option<&mut StepObserver<'_>>,
+    ) -> Advance {
         let mut out = Shown::default();
         let all = (0..self.cfg.slots.len()).filter(|&s| self.human(s)).map(|s| self.avail(s)).min().unwrap_or(NEVER);
         let frame = i64::from(self.frame);
@@ -1099,6 +1128,9 @@ impl Session {
                 }
             }
             w.step(&ins);
+            if let Some(step) = &mut observe {
+                step(k, w);
+            }
             if let Some(hook) = &mut self.on_ruled {
                 hook(k, &ins);
             }

@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 use mvs_data::sound::{Att, Curve, Id, MeterParams, Node, Obj, PlayMode, RandomMode, Rtpc, TransitionMode};
 
 use super::curves::{
-    ContinuousPlaylist, FRAME_SECS, curve_value, db_to_gain, eval_cutoff, interp, next_frame_after, stop_ratios,
+    ContinuousPlaylist, FRAME_SECS, curve_value, db_to_gain, eval_cutoff, interp, next_frame_after, stop_transition,
 };
 use super::pan::{LFE_BIT, PAN_DIRS, RING_BITS, STEREO_MIX, VORBIS_ORDER, att_curve, att_lin, speaker_volumes};
 use super::sync::Syncs;
@@ -1351,19 +1351,6 @@ fn post_ended(ctl: &mut Ctl, post: PostId, out: &mut Out) {
 
 // ---- stops ------------------------------------------------------------------------------------------------------------
 
-/// The curve a stop fades along: the fade-out takes curve 8 - c (InvSCurve and SCurve kept).
-fn stop_curve(c: Curve) -> Curve {
-    match c {
-        Curve::Log3 => Curve::Exp3,
-        Curve::Exp3 => Curve::Log3,
-        Curve::Sine => Curve::SineRecip,
-        Curve::SineRecip => Curve::Sine,
-        Curve::Log1 => Curve::Exp1,
-        Curve::Exp1 => Curve::Log1,
-        x => x,
-    }
-}
-
 /// Stops one voice at once (a kick, a kill: no fade time).
 fn stop_seq(ctl: &mut Ctl, seq: u32, t: f64, out: &mut Out) {
     stop_where(ctl, &|w: &Who| w.seq == Some(seq), 0.0, 0.0, false, None, t, out);
@@ -1387,31 +1374,14 @@ pub(crate) fn stop_where(
         ctl.voices.triggers.retain(|x| !pred(&Who { key: x.key, owner: x.owner, chain: &x.chain, seq: None }));
     }
     let ts = t + delay;
-    let mut ratios = Vec::new();
-    // None: no curve; Some(false): at once
-    let curved = curve.map(|c| stop_ratios(c, (fade * 1000.0).round(), &mut ratios));
+    let (f, shape) = stop_transition(curve, fade);
+    let ramp = shape.map_or(Ramp::Linear(f), |curve| Ramp::Curve { secs: f, curve });
     let mut posts = Vec::new();
     for v in &ctl.voices.list {
         if !pred(&Who { key: v.key, owner: v.obj, chain: &v.plan.ids, seq: Some(v.seq) }) {
             continue;
         }
-        let f = match curved {
-            Some(true) => {
-                let f = (ratios.len() - 1) as f64 * FRAME_SECS;
-                let c = stop_curve(curve.expect("curved"));
-                change(out, ts, v.id, Param::Fade, 0.0, Ramp::Curve { secs: f, curve: c });
-                f
-            }
-            Some(false) => {
-                change(out, ts, v.id, Param::Fade, 0.0, Ramp::Linear(0.01));
-                0.01
-            }
-            None => {
-                let f = fade.max(0.01);
-                change(out, ts, v.id, Param::Fade, 0.0, Ramp::Linear(f));
-                f
-            }
-        };
+        change(out, ts, v.id, Param::Fade, 0.0, ramp);
         change(out, ts + f + 0.01, v.id, Param::Stop, 0.0, Ramp::Set);
         posts.push(v.seq);
     }
@@ -1482,7 +1452,7 @@ fn set_param(tr: &mut Track, val: f64, line: f64, now: bool, voice: VoiceId, t: 
     }
 }
 
-fn in_reverb(r: &crate::ReverbVolume, p: &V3) -> bool {
+pub(crate) fn in_reverb(r: &crate::ReverbVolume, p: &V3) -> bool {
     (0..3).all(|a| p[a] >= r.lo[a] && p[a] <= r.hi[a])
 }
 

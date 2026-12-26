@@ -5,10 +5,10 @@
 # PowerShell drops a bare `--` from a script's arguments: write `__` for it (`clippy -p mvs-sim __ -D warnings`).
 # Only the bare one: a flag such as `--profile trace` passes as it is written.
 # The user works on this machine while agents build: never the whole CPU. The slots and jobs are sized from the
-# logical processors: a run that starts alone gets half of them, one that starts beside another its slot's share of
-# that half (a second run that comes later can take the two past half for a while). Cargo with everything it starts
-# (rustc, the test binaries, sim-trace, the exe) runs at Idle priority, so the desktop always comes first.
-# MVS_CARGO_SLOTS sets the number of slots, MVS_CARGO_JOBS the jobs each build may use (and the test threads).
+# logical processors. Agent jobs share at most 75% of them, at BelowNormal priority. A lone build can take every free
+# slot. For two concurrent checks on 16 processors set MVS_CARGO_JOBS=6 for each. The queue skips a busy profile
+# so another profile or worktree can run. Use MVS_CARGO_SLOTS to change the slot count consistently.
+# MVS_TRACE_STORE=1 verifies the main store and baseline before a replay. It selects them only for this invocation.
 # MVS_CARGO_FOREGROUND=1 is the user's own build, which they wait on (play.bat): all the logical
 # processors at normal priority, still in a slot so it never runs beside two other builds.
 # The runs get their slots in the order they came, the user's own ahead of the rest. MVS_CARGO_LIMIT=<seconds> ends a
@@ -17,35 +17,82 @@
 # It says so when the tree's target/ is over 40 GB (measured at most once an hour): tools/disk.ps1 cleans it.
 $ErrorActionPreference = 'Stop'
 $limit = if ($env:MVS_CARGO_LIMIT) { [int]$env:MVS_CARGO_LIMIT } else { 0 }
+$timer = [Diagnostics.Stopwatch]::StartNew()
+$process = Get-Process -Id $PID
 $cpus = [Environment]::ProcessorCount
 $foreground = $env:MVS_CARGO_FOREGROUND -eq '1'
 $slots = if ($env:MVS_CARGO_SLOTS) { [int]$env:MVS_CARGO_SLOTS } else { 2 }
-$jobs = if ($env:MVS_CARGO_JOBS) { [int]$env:MVS_CARGO_JOBS }
-    elseif ($foreground) { $cpus }
-    else { [Math]::Max(1, [Math]::Floor($cpus / (2 * $slots))) }
+$jobs = if ($env:MVS_CARGO_JOBS) { [int]$env:MVS_CARGO_JOBS } else { $cpus }
+if ($slots -lt 1 -or $jobs -lt 1) { throw 'Slots and jobs must be positive.' }
+$cargoArgs = @($args | ForEach-Object { if ($_ -eq '__') { '--' } else { $_ } })
+# A replay can outlast the build by minutes. Copy the executable before giving
+# up the profile lock so the next build may link while the matches are running.
+$replay = $cargoArgs[0] -eq '--replay-all'
+$copy = $null
+if ($replay) {
+    if ($cargoArgs.Count -gt 2 -or ($cargoArgs.Count -eq 2 -and $cargoArgs[1] -ne '--custom-fighters')) {
+        throw 'Usage: tools/cargo-slot.ps1 --replay-all [--custom-fighters]'
+    }
+    $custom = $cargoArgs.Count -eq 2
+    $cargoArgs = @('build','--profile','trace','--offline','--locked','-p','mvs-sim-trace','--bin','sim-trace',
+        '--message-format=json-render-diagnostics')
+    if ($custom) { $cargoArgs += @('--features', 'custom-fighters') }
+    else { $cargoArgs += '--no-default-features' }
+}
+if ($replay -or $env:MVS_TRACE_STORE -eq '1') {
+    . (Join-Path $PSScriptRoot 'trace-store.ps1')
+    Set-TraceStore
+}
 $dir = Join-Path $env:LOCALAPPDATA 'mvs-cargo-slots'
 New-Item -ItemType Directory -Force $dir | Out-Null
 
-# Idle priority class: inherited by every process cargo starts (Windows passes Idle and BelowNormal on to children).
 if (-not $foreground) {
-    (Get-Process -Id $PID).PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Idle
+    $process.PriorityClass = 'BelowNormal'
+    $allowed = $process.ProcessorAffinity.ToInt64()
+    $bits = @(for ($n = 0; $n -lt [IntPtr]::Size * 8; $n++) {
+        $bit = [long]1 -shl $n
+        if ($allowed -band $bit) { $bit }
+    })
+    $budget = [int][Math]::Max(1, [Math]::Floor(0.75 * $bits.Count))
+    $slots = [Math]::Min($slots, $budget)
+    $jobs = [Math]::Min($jobs, $budget)
 }
 
-# The line: a ticket file per waiting run, named by its place (the user's own builds first, then the time it came) and
-# held open while it waits. Windows deletes it when the run ends, so a killed run leaves the line.
-$line = Join-Path $dir 'line'
-New-Item -ItemType Directory -Force $line | Out-Null
-$name = '{0}-{1:D20}-{2}' -f $(if ($foreground) { 0 } else { 1 }), [DateTime]::UtcNow.Ticks, $PID
-$ticket = New-Object System.IO.FileStream((Join-Path $line $name), [System.IO.FileMode]::CreateNew,
-    [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 1, [System.IO.FileOptions]::DeleteOnClose)
-
-function Test-First {
-    foreach ($other in [System.IO.Directory]::GetFiles($line)) {
-        if ([string]::CompareOrdinal([System.IO.Path]::GetFileName($other), $name) -ge 0) { continue }
-        # A ticket that can be deleted is no one's (the PC went down); a held one cannot.
-        try { [System.IO.File]::Delete($other) } catch { return $false }
+# Cargo serializes builds in one target/profile. Hold that lock through the test or run too, since Windows
+# cannot replace a running executable. Commands without a build (fmt, metadata) need no profile lock.
+function Get-ProfileKey {
+    if ($cargoArgs[0] -notin 'build','b','test','t','run','r','bench','check','c','clippy','rustc','dev') { return }
+    $profile = if ($cargoArgs[0] -eq 'dev') { 'trace' } elseif ($cargoArgs[0] -eq 'bench') { 'release' } else { 'debug' }
+    $root = $top
+    $target = $env:CARGO_TARGET_DIR
+    for ($i = 1; $i -lt $cargoArgs.Count -and $cargoArgs[$i] -ne '--'; $i++) {
+        $arg = $cargoArgs[$i]
+        if ($arg -eq '--manifest-path' -or $arg -like '--manifest-path=*') {
+            $manifest = if ($arg -eq '--manifest-path') { $cargoArgs[++$i] } else { $arg.Substring(16) }
+            $root = Split-Path -Parent (Resolve-Path -LiteralPath $manifest).Path
+            $tree = git -C $root rev-parse --show-toplevel 2>$null
+            if ($tree) { $root = $tree }
+        }
+        elseif ($arg -in '--release','-r') { $profile = 'release' }
+        elseif ($arg -eq '--profile') { $profile = $cargoArgs[++$i] }
+        elseif ($arg -like '--profile=*') { $profile = $arg.Substring(10) }
+        elseif ($arg -eq '--target-dir') { $target = $cargoArgs[++$i] }
+        elseif ($arg -like '--target-dir=*') { $target = $arg.Substring(13) }
     }
-    return $true
+    if ($profile -in 'dev','test') { $profile = 'debug' }
+    if ($profile -eq 'bench') { $profile = 'release' }
+    if (-not $root) { $root = (Get-Location).Path }
+    if (-not $target) { $target = Join-Path $root 'target' }
+    $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($target)
+    $key = (Join-Path $path $profile) -replace '[^A-Za-z0-9]', '_'
+    return $key
+}
+
+function Open-BuildLock($key) {
+    try { return [IO.File]::Open((Join-Path $dir "build-$key.lock"), 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [IO.IOException] {
+        if (($_.Exception.HResult -band 65535) -ne 32) { throw }
+    }
 }
 
 # The size of this tree's target/, kept in a file for an hour. Only a warning: a clean in the middle of someone's
@@ -67,47 +114,105 @@ try {
     }
 } catch { [Console]::Error.WriteLine("cargo-slot: could not measure target/: $_") }
 
-$held = $null
+$profileKey = Get-ProfileKey
+$profileLock = $null
+# The line: a ticket file per waiting run, named by its place (the user's own builds first, then the time it came) and
+# held open while it waits. Windows deletes it when the run ends, so a killed run leaves the line.
+$line = Join-Path $dir 'line'
+New-Item -ItemType Directory -Force $line | Out-Null
+$name = '{0}-{1:D20}-{2}' -f $(if ($foreground) { 0 } else { 1 }), [DateTime]::UtcNow.Ticks, $PID
+if ($profileKey) { $name += "-$profileKey" }
+$ticket = New-Object System.IO.FileStream((Join-Path $line $name), [System.IO.FileMode]::CreateNew,
+    [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 1, [System.IO.FileOptions]::DeleteOnClose)
+
+function Test-First {
+    foreach ($other in [System.IO.Directory]::GetFiles($line)) {
+        if ([string]::CompareOrdinal([System.IO.Path]::GetFileName($other), $name) -ge 0) { continue }
+        # A ticket that can be deleted is no one's (the PC went down); a held one cannot.
+        try { [System.IO.File]::Delete($other) } catch {
+            # Skip a queued build only while its executable is in use. Older tickets without a key keep priority.
+            $key = ([IO.Path]::GetFileName($other) -split '-', 4)[3]
+            if (-not $key -or $key -eq $profileKey) { return $false }
+            $probe = Open-BuildLock $key
+            if ($probe) { $probe.Dispose(); return $false }
+        }
+    }
+    return $true
+}
+
+# Two queued commands for the same target/profile cannot compile together.
+# Only leave a slot free if another ticket can use it. A replay releases its
+# profile early, so it can also overlap the next build in that profile.
+function Test-OtherReady {
+    foreach ($other in [IO.Directory]::GetFiles($line)) {
+        $leaf = [IO.Path]::GetFileName($other)
+        if ($leaf -eq $name) { continue }
+        $key = ($leaf -split '-', 4)[3]
+        if (-not $key) { return $true }
+        if ($key -eq $profileKey) {
+            if ($replay) { return $true }
+            continue
+        }
+        $probe = Open-BuildLock $key
+        if ($probe) { $probe.Dispose(); return $true }
+    }
+    return $false
+}
+
+$held = @()
 $waited = $false
+$mask = [long]0
+$taken = 0
 try {
-    while ($null -eq $held) {
-        if (Test-First) {
-            for ($i = 0; $i -lt $slots -and $null -eq $held; $i++) {
+    while (-not $held.Count) {
+        $ready = Test-First
+        if ($ready -and $profileKey) {
+            $profileLock = Open-BuildLock $profileKey
+            $ready = $null -ne $profileLock
+        }
+        if ($ready) {
+            for ($i = 0; $i -lt $slots; $i++) {
                 try {
-                    $held = [System.IO.File]::Open((Join-Path $dir "slot$i.lock"), 'OpenOrCreate', 'ReadWrite', 'None')
-                } catch [System.IO.IOException] { }
+                    $held += [IO.File]::Open((Join-Path $dir "slot$i.lock"), 'OpenOrCreate', 'ReadWrite', 'None')
+                } catch [IO.IOException] {
+                    if (($_.Exception.HResult -band 65535) -ne 32) { throw }
+                    continue
+                }
+                if ($foreground) { break }
+                # Each slot owns a disjoint range, even if the budget does not divide evenly.
+                $first = [int][Math]::Floor($i * $budget / $slots)
+                $end = [int][Math]::Floor(($i + 1) * $budget / $slots)
+                for ($n = $first; $n -lt $end -and $taken -lt $jobs; $n++) {
+                    $mask = $mask -bor $bits[$n]
+                    $taken++
+                }
+                if ($taken -eq $jobs -or (Test-OtherReady)) { break }
             }
         }
-        if ($null -eq $held) {
+        if (-not $held.Count) {
+            if ($profileLock) { $profileLock.Dispose(); $profileLock = $null }
             if (-not $waited) {
-                [Console]::Error.WriteLine("cargo-slot: waiting in line for one of $slots slots")
+                [Console]::Error.WriteLine("cargo-slot: waiting for a slot and a free build profile ($profileKey)")
                 $waited = $true
             }
-            Start-Sleep -Milliseconds 500
+            Start-Sleep -Milliseconds 200
         }
     }
 } finally {
     $ticket.Dispose()
 }
-# Alone: no other slot is held and no one waits in line.
-if (-not $env:MVS_CARGO_JOBS -and -not $foreground) {
-    $alone = [System.IO.Directory]::GetFiles($line).Count -eq 0
-    for ($i = 0; $i -lt $slots -and $alone; $i++) {
-        $other = Join-Path $dir "slot$i.lock"
-        if ($other -eq $held.Name) { continue }
-        try { [System.IO.File]::Open($other, 'OpenOrCreate', 'ReadWrite', 'None').Dispose() }
-        catch [System.IO.IOException] { $alone = $false }
-    }
-    if ($alone) { $jobs = [Math]::Max(1, [Math]::Floor($cpus / 2)) }
-}
-[Console]::Error.WriteLine("cargo-slot: $jobs threads")
 $watch = $null
 try {
+    if (-not $foreground) {
+        $jobs = $taken
+        $process.ProcessorAffinity = [IntPtr]$mask
+    }
+    [Console]::Error.WriteLine("cargo-slot: $jobs jobs, ready after $($timer.ElapsedMilliseconds) ms")
+    $timer.Restart()
     $env:CARGO_BUILD_JOBS = "$jobs"
     $env:RUST_TEST_THREADS = "$jobs"
     # sim-trace and other tools that size their own pool read this (see testing.md)
     $env:MVS_MAX_THREADS = "$jobs"
-    $cargoArgs = @($args | ForEach-Object { if ($_ -eq '__') { '--' } else { $_ } })
     $over = [hashtable]::Synchronized(@{ hit = $false })
     if ($limit -gt 0) {
         # Ends this run's own cargo, with all it started, once the limit is up.
@@ -115,19 +220,52 @@ try {
             param($me, $limit, $over)
             Start-Sleep -Seconds $limit
             $over.hit = $true
-            Get-CimInstance Win32_Process -Filter "ParentProcessId = $me AND Name = 'cargo.exe'" |
+            Get-CimInstance Win32_Process -Filter "ParentProcessId = $me AND (Name = 'cargo.exe' OR Name LIKE 'mvs-replay-%.exe')" |
                 ForEach-Object { & taskkill.exe /T /F /PID $_.ProcessId | Out-Null }
         }).AddArgument($PID).AddArgument($limit).AddArgument($over)
         $null = $watch.BeginInvoke()
     }
-    & cargo @cargoArgs
+    if ($replay) {
+        # Use the path Cargo just built, including any configured target triple.
+        $executables = @(& cargo @cargoArgs | ForEach-Object {
+            $message = $_ | ConvertFrom-Json
+            if ($message.reason -eq 'compiler-artifact' -and $message.target.name -eq 'sim-trace' -and $message.executable) {
+                $message.executable
+            }
+        })
+    } else {
+        & cargo @cargoArgs
+    }
     $code = $LASTEXITCODE
+    if ($replay -and $code -eq 0 -and -not $over.hit) {
+        if ($executables.Count -ne 1) { throw 'Expected one sim-trace executable from Cargo.' }
+        $scratch = Join-Path $top '.scratch'
+        New-Item -ItemType Directory -Force $scratch | Out-Null
+        $path = Join-Path $scratch ("mvs-replay-" + [guid]::NewGuid().ToString('N') + '.exe')
+        [IO.File]::Copy($executables[0], $path)
+        $copy = $path
+        $profileLock.Dispose()
+        $profileLock = $null
+        [Console]::Error.WriteLine("cargo-slot: built replay in $($timer.ElapsedMilliseconds) ms")
+        $timer.Restart()
+        if (-not $over.hit) {
+            & $copy --all
+            $code = $LASTEXITCODE
+        }
+    }
     if ($over.hit) {
         [Console]::Error.WriteLine("cargo-slot: ended at its limit, $limit s after it got its slot")
         $code = 124
     }
 } finally {
     if ($watch) { $watch.Stop() }
-    $held.Dispose()
+    foreach ($handle in $held) { $handle.Dispose() }
+    if ($profileLock) { $profileLock.Dispose() }
+    if ($copy) {
+        [Console]::Error.WriteLine("cargo-slot: replay ran for $($timer.ElapsedMilliseconds) ms")
+        [IO.File]::Delete($copy)
+    } else {
+        [Console]::Error.WriteLine("cargo-slot: cargo ran for $($timer.ElapsedMilliseconds) ms")
+    }
 }
 exit $code

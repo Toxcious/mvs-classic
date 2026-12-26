@@ -189,6 +189,19 @@ pub fn poly_running(w: &World, f: FighterId) -> bool {
     w.scratch.poly_sink == Some(f)
 }
 
+/// A package may have a local montage of the same name as the second mesh's.
+/// The latter's callbacks and the branch windows they leave open read the
+/// montage of the polymorph, even while the pawn keeps its own animation.
+#[cfg(feature = "custom-fighters")]
+pub(crate) fn package_poly_source(w: &World, f: FighterId, n: NotifyRef) -> Option<Name> {
+    let p = poly(w, f)?;
+    if !mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) {
+        return None;
+    }
+    let running = poly_running(w, f) && p.play.as_ref().is_some_and(|s| s.m.montage.name == n.montage);
+    if running || p.windows.contains(&n) { p.from } else { None }
+}
+
 /// `call`: a handler run with the mesh's sink marked as running.
 fn in_sink(w: &mut World, f: FighterId, body: impl FnOnce(&mut World)) {
     let was = w.scratch.poly_sink.replace(f);
@@ -471,6 +484,10 @@ pub fn polymorph_owner(w: &World, cls: Name, mesh: &str) -> Option<Name> {
             list.push(n);
         }
     }
+    // A package's local mesh names belong to its presentation. They cannot
+    // supply a built-in polymorph's animation and movement data.
+    #[cfg(feature = "custom-fighters")]
+    list.retain(|&ch| !mvs_data::is_package_key(w.names.str(ch)));
     let data = |ch: Name| char_data(&w.data, &w.names, ch).map(|d| &d.fighter);
     if let Some(&ch) = list.iter().find(|&&ch| data(ch).is_some_and(|d| d.skin.mesh == mesh)) {
         return Some(ch);
@@ -929,4 +946,95 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         BuffClass::BuffC020Polymorph,
         PolymorphChild { head: Some(2.0), ..PolymorphChild::new(name!("Buff_C020Polymorph_C:")) },
     )
+}
+
+#[cfg(all(test, feature = "custom-fighters"))]
+mod tests {
+    use super::*;
+    use crate::fighter::anim::montages::{any_notify, notify_owner_data};
+    use crate::package::{Definition, lab_world};
+    use crate::setup::{MatchPlayer, MatchSetup};
+    use std::sync::Arc;
+
+    const KEY: &str = "mod.test.transform";
+
+    fn world() -> World {
+        let store = mvs_store::Store::open(std::env::var("MVS_STORE").unwrap()).unwrap();
+        let mut data = mvs_data::GameData::load(&store, &["taz", "creature", "rick"], "trainingroomsmall").unwrap();
+        // Package matches read an opponent's debuffs from the shared class defaults before binding.
+        data.buff_defaults = Some(mvs_data::shared(&store.base(), mvs_data::path::BUFF_DEFAULTS).unwrap());
+        let package = Definition::new(KEY, Default::default()).unwrap();
+        let setup = MatchSetup {
+            players: [KEY, "taz"]
+                .into_iter()
+                .map(|name| MatchPlayer { character: Some(name.into()), ..Default::default() })
+                .collect(),
+            ..Default::default()
+        };
+        lab_world(data, 7, &setup, &[package]).unwrap()
+    }
+
+    #[test]
+    #[ignore = "needs MVS_STORE"]
+    fn cosmetic_name_cannot_change_a_polymorphs_owner() {
+        let mut w = world();
+        assert_eq!(w.fighter(peers(&w)[0]).ch, w.lit(KEY));
+        for (caster, class, source) in [("rick", "Buff_C020Polymorph_C", "creature"), ("taz", "Buff_Chicken_C", "taz")]
+        {
+            let mesh = w.data.chars[caster].fighter.buffs.as_ref().unwrap()[class]["Polymorph Mesh"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let owner = Some(w.lit(source));
+            let cls = w.lit(class);
+            assert_eq!(polymorph_owner(&w, cls, &mesh), owner);
+            // Model::apply sets the default mesh key after the simulation has bound.
+            let data = Arc::make_mut(&mut w.data);
+            Arc::make_mut(data.chars.get_mut(KEY).unwrap()).fighter.skin.mesh.clone_from(&mesh);
+            assert_eq!(polymorph_owner(&w, cls, &mesh), owner);
+        }
+    }
+
+    #[test]
+    #[ignore = "needs MVS_STORE"]
+    fn polymorph_movement_and_open_windows_use_their_own_montage() {
+        let mut w = world();
+        let (f, caster) = (w.players[0], w.players[1]);
+        let key = "Chicken_Evade_Ground_F_Montage";
+        let name = w.lit(key);
+        let mut local = w.data.chars["taz"].fighter.montages[key].clone();
+        let index = |class: &str| local.notifies.iter().position(|n| n.cls == class).unwrap();
+        let movement = index("AnimNotify_EvadeMoveCommand_C");
+        let window = index(BRANCH_WINDOW);
+        let reference = |i| NotifyRef { montage: name, index: u32::try_from(i).unwrap() };
+        local.notifies[movement].p.clear();
+        local.notifies[window].p.clear();
+        let data = Arc::make_mut(&mut w.data);
+        Arc::make_mut(data.chars.get_mut(KEY).unwrap()).fighter.montages.insert(key.into(), local);
+        let cls = w.lit("Buff_Chicken_C");
+        crate::combat::buffs::spawn_buff(&mut w, f, cls, 5., None, Some(caster), true, None).unwrap();
+        assert_eq!(poly(&w, f).unwrap().from, Some(w.lit("taz")));
+        crate::fighter::set_grounded(&mut w, f, true);
+        assert!(play(&mut w, f, Some(name)) > 0.);
+        // The pawn still resolves its own rows outside the second mesh's callbacks.
+        assert!(any_notify(&w, f, reference(movement)).unwrap().p.is_empty());
+        let uid = play_uid(&w, f).unwrap();
+        with_poly(&mut w, f, uid, Sink::Live, |h| {
+            h.begin(movement);
+            h.begin(window);
+        })
+        .unwrap();
+        let cmd = w.fighter(f).moves.move_cmds.iter().find(|c| c.idx == POLY_KEY + ix(movement)).unwrap();
+        assert!(cmd.vx.abs() > 0.);
+        let win = reference(window);
+        assert!(poly(&w, f).unwrap().windows.contains(&win));
+        assert!(std::ptr::eq(
+            any_notify(&w, f, win).unwrap(),
+            &w.data.chars["taz"].fighter.montages[key].notifies[window],
+        ));
+        assert!(std::ptr::eq(notify_owner_data(&w.data, &w, f, win), &w.data.chars["taz"].fighter));
+        window_end(&mut w, f, win);
+        assert!(any_notify(&w, f, win).unwrap().p.is_empty());
+        assert!(std::ptr::eq(notify_owner_data(&w.data, &w, f, win), &w.data.chars[KEY].fighter));
+    }
 }

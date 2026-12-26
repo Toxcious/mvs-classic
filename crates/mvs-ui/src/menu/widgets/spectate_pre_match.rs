@@ -145,7 +145,8 @@ impl SpectatorPreMatch {
         let slot = self.slots[i].clone();
         let character = slot.pick.as_ref().map(|p| p.character.as_str()).filter(|c| !c.is_empty());
         let fighter = character.and_then(|c| cx.view.fighters().get(c).cloned());
-        let entry = character.and_then(|c| cx.view.roster().iter().find(|r| r.fighter.as_deref() == Some(c)).cloned());
+        let entry =
+            character.and_then(|c| cx.view.local_roster().iter().find(|r| r.fighter.as_deref() == Some(c)).cloned());
         let skin = slot
             .pick
             .as_ref()
@@ -276,7 +277,7 @@ impl SpectatorPreMatch {
         let fighter = character.as_deref().and_then(|c| cx.view.fighters().get(c).cloned());
         let entry = character
             .as_deref()
-            .and_then(|c| cx.view.roster().iter().find(|r| r.fighter.as_deref() == Some(c)).cloned());
+            .and_then(|c| cx.view.local_roster().iter().find(|r| r.fighter.as_deref() == Some(c)).cloned());
         let skin = slot.pick.as_ref().and_then(|p| skin_by_name(fighter.as_ref(), &p.skin).cloned());
         cx.visit::<LPCharacterInfo, _>(info, |c, cx| c.set_data(cx, entry.as_ref(), skin.as_ref(), true));
     }

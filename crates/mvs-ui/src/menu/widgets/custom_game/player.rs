@@ -122,9 +122,9 @@ impl CustomGamePlayer {
         let fighter = match c.fighter.clone() {
             Some(f) => f,
             None if random => {
-                let n = cx.view.fighters().len();
+                let n = cx.view.fighters().keys().filter(|k| !mvs_data::is_package_key(k)).count();
                 let at = ((cx.view.manager.random() * n as f64).floor() as usize).min(n.saturating_sub(1));
-                match cx.view.fighters().keys().nth(at) {
+                match cx.view.fighters().keys().filter(|k| !mvs_data::is_package_key(k)).nth(at) {
                     Some(k) => k.clone(),
                     None => return,
                 }

@@ -106,6 +106,9 @@ pub struct FighterPose {
     /// The fighter wears a heart skin the effects draw petals for (heart_skin.rs: slot 0's Skin BaseColor Opacity Max is
     /// not 0 and its character has an entry).
     pub heart: bool,
+    /// The alternate intro's clock for the effects of this presented tick.
+    #[cfg(feature = "custom-fighters")]
+    pub intro_effects: Option<crate::skin_intro::IntroEffects>,
 }
 
 /// A view whose meshes are the stage scenery's, as it places them this frame (The

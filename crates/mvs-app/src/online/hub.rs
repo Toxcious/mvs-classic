@@ -10,6 +10,8 @@
 //! online list (who), and this player's presence on it (name, icon, busy, the two settings) is published through the
 //! net service.
 
+mod admission;
+
 use std::collections::BTreeMap;
 
 use mvs_net::backend::BackendKind;
@@ -123,6 +125,9 @@ pub struct OnlineHub {
     notice_at: f64,
     refused_at: f64,
     lobby: Option<mvs_protocol::lobby_rules::LobbyData>,
+    /// (the port's own) The roster required by the lobby and the one offered by this player.
+    fighters: Vec<mvs_protocol::fighters::LobbyFighter>,
+    admission: admission::Admission,
     party: Option<PartyView>,
     /// The fighter this player's main menu shows (`set_menu_fighter`), and the last one sent to the service.
     menu_fighter: Option<MenuFighter>,
@@ -441,6 +446,8 @@ impl OnlineHub {
             notice_at: f64::NEG_INFINITY,
             refused_at: f64::NEG_INFINITY,
             lobby: None,
+            fighters: Vec::new(),
+            admission: admission::Admission::default(),
             party: None,
             menu_fighter: None,
             fighter_sent: None,
@@ -598,6 +605,7 @@ impl OnlineHub {
             self.set_icon(prefs.icon.clone());
         }
         self.prefs = prefs;
+        self.refresh_fighters(now);
         self.poll(now);
         self.view()
     }
@@ -609,6 +617,7 @@ impl OnlineHub {
             self.event(e, of, now);
         }
         self.pump(now);
+        self.resume_admission();
         self.publish();
         self.send_menu_fighter();
         self.log_state();
@@ -703,6 +712,7 @@ impl OnlineHub {
             host: matches!(self.target, Some(SessionTarget::Host)),
             lobby: self.lobby.clone(),
             queued: self.queue_session,
+            fighters: self.fighters.clone(),
         });
         let pre_match = self.queue.as_ref().map(|q| {
             Box::new(PreMatchView {
@@ -711,6 +721,7 @@ impl OnlineHub {
             })
         });
         OnlineView {
+            enabled_fighters: self.admission.enabled.clone(),
             now: self.clock(),
             connected: self.port.status.online || self.fake_online,
             line,
@@ -1067,7 +1078,7 @@ impl OnlineHub {
         self.queue_session = false;
         self.playing = false;
         self.hello = None;
-        self.lobby = None;
+        self.no_lobby();
         self.queue_held.clear();
         self.path = None;
         self.match_path = None;
@@ -1106,6 +1117,11 @@ impl OnlineHub {
             // a custom lobby's pre-match and match: busy from its pm.begin to its record, its pre-match's end or the
             // match's end for all
             ServerMessage::PmBegin(b) => {
+                if !mvs_protocol::fighters::same_gameplay(self.admission.pins(), &b.fighters) {
+                    self.send(&ClientMessage::PmLeave);
+                    self.refuse_fighters(b.kind == PmKind::Queue);
+                    return;
+                }
                 self.playing = true;
                 self.playing_mode = if b.watcher.is_some() { None } else { b.mode };
                 self.playing_as = if b.watcher.is_some() {
@@ -1121,10 +1137,21 @@ impl OnlineHub {
                     .collect();
                 self.recent.met(&met, &self.me(), wall_ms());
             }
+            ServerMessage::LobbyError { why: mvs_protocol::messages::LobbyErrorWhy::Fighters, .. } => {
+                eprintln!("mvs: online lobby refused: fighters");
+            }
+            ServerMessage::QueueState { why: Some(mvs_protocol::messages::QueueWhy::Fighters), .. } => {
+                eprintln!("mvs: online queue refused: fighters");
+            }
             ServerMessage::PmEnd { .. } => self.playing = false,
-            ServerMessage::MatchRecord { .. } => {
+            ServerMessage::LobbyFighterList { fighters } => self.fighters.clone_from(fighters),
+            ServerMessage::MatchRecord { record, modded, .. } => {
                 self.playing = false;
-                if let Ok(v) = serde_json::to_value(&m) {
+                // Records can arrive after a reconnect into a different lobby.
+                // Use the roster flag of the completed match, even with two base picks.
+                let custom =
+                    *modded || record.players.iter().any(|p| mvs_protocol::fighters::is_fighter_key(&p.character));
+                if !custom && let Ok(v) = serde_json::to_value(&m) {
                     self.records.push(v);
                 }
             }
@@ -1371,6 +1398,18 @@ impl OnlineHub {
     // ---------- the commands ----------
 
     fn send(&mut self, m: &ClientMessage) {
+        match m {
+            ClientMessage::LobbyEnter { .. } | ClientMessage::LobbyJoin { .. } | ClientMessage::QueueJoin { .. } => {
+                self.request_admission(m.clone());
+                return;
+            }
+            ClientMessage::LobbyLeave | ClientMessage::QueueCancel | ClientMessage::PmLeave => self.cancel_admission(),
+            _ => {}
+        }
+        self.send_now(m);
+    }
+
+    fn send_now(&mut self, m: &ClientMessage) {
         let now = self.clock();
         if self.queue_session
             && let Some(f) = &mut self.fake
@@ -1453,7 +1492,7 @@ impl OnlineHub {
         self.session_me.clear();
         self.queue_session = matches!(target, SessionTarget::Queue);
         self.playing = false;
-        self.lobby = None;
+        self.no_lobby();
         self.hello = None;
         self.client = Some(NetClient::open(&mut self.port, target.clone(), now, true, self.lag));
         self.target = Some(target);
@@ -1467,8 +1506,32 @@ impl OnlineHub {
         self.target = None;
         self.queue_session = false;
         self.playing = false;
-        self.lobby = None;
+        self.no_lobby();
         self.hello = None;
+    }
+
+    // Out of the lobby: its fighters go with it, and the next one is told anew.
+    fn no_lobby(&mut self) {
+        self.lobby = None;
+        self.fighters.clear();
+        self.admission.clear();
+    }
+
+    /// The initial queue match (queue.found), rematches, spectators and
+    /// lobby games all use the same set agreed at admission.
+    #[cfg(feature = "custom-fighters")]
+    pub(super) fn pin_match(&self, setup: &mvs_sim::MatchSetup) -> Option<crate::packages::online::Held> {
+        crate::packages::online::Held::begin(self.data.clone(), self.admission.pins(), setup)
+    }
+
+    /// (the port's own) The online match just started could not load here: it is left before its go, and the core
+    /// tells the others who left.
+    pub fn match_not_loaded(&mut self) {
+        // (a match with no other human has its match.leave from `local_over`)
+        if self.local.is_none() {
+            self.match_inbox(false);
+            self.send(&ClientMessage::MatchLeave);
+        }
     }
 
     /// A screen's command; `loadout` this game's loadout for a character (menu/loadout.ts localNetLoadout).
@@ -2023,12 +2086,12 @@ mod tests {
         Prefs { name: "Me".into(), icon: "icon_a".into(), listed: true, invites }
     }
 
-    fn hub() -> (OnlineHub, std::rc::Rc<std::cell::RefCell<fake::Wire>>) {
+    pub(super) fn hub() -> (OnlineHub, std::rc::Rc<std::cell::RefCell<fake::Wire>>) {
         let (p, w) = fake::port();
         (OnlineHub::new(p, None, "c1".into(), Tables::default(), 0.0), w)
     }
 
-    fn sent(w: &std::rc::Rc<std::cell::RefCell<fake::Wire>>) -> Vec<String> {
+    pub(super) fn sent(w: &std::rc::Rc<std::cell::RefCell<fake::Wire>>) -> Vec<String> {
         w.borrow()
             .posted
             .iter()
@@ -2037,6 +2100,63 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    fn row(id: &str) -> mvs_protocol::fighters::FighterRow {
+        mvs_protocol::fighters::FighterRow {
+            id: id.into(),
+            name: "One".into(),
+            version: 1,
+            page: String::new(),
+            play: "a".repeat(64),
+        }
+    }
+
+    #[test]
+    fn a_modded_match_with_only_base_fighters_is_no_record() {
+        use mvs_protocol::profile::{MatchRecord, MatchRecordPlayer};
+        let (mut h, _) = hub();
+        let fighter = row("mod.a.one");
+        h.admission.sent = Some(vec![fighter]);
+        let players =
+            ["shaggy", "bugs"].map(|c| MatchRecordPlayer { character: c.into(), ..Default::default() }).into();
+        let record = MatchRecord { players, ..Default::default() };
+        h.message(
+            ServerMessage::MatchRecord {
+                record: record.clone(),
+                modded: false,
+                game: 1,
+                totals: true,
+                trackers: None,
+                left: None,
+            },
+            0.,
+        );
+        assert_eq!(h.records.len(), 1, "late vanilla result in a modded lobby");
+        h.no_lobby();
+        h.message(
+            ServerMessage::MatchRecord { record, modded: true, game: 1, totals: false, trackers: None, left: None },
+            0.,
+        );
+        assert_eq!(h.records.len(), 1, "late modded result after leaving");
+    }
+
+    #[test]
+    fn a_match_with_a_custom_fighter_is_no_record() {
+        use mvs_protocol::profile::{MatchRecord, MatchRecordPlayer};
+        let (mut h, _) = hub();
+        for (characters, kept) in [(["shaggy", "mod.a.one"], 0), (["mod.a.one", "shaggy"], 0), (["shaggy", "bugs"], 1)]
+        {
+            h.playing = true;
+            let players = characters.map(|c| MatchRecordPlayer { character: c.into(), ..Default::default() }).into();
+            let record = MatchRecord { players, ..Default::default() };
+            h.message(
+                ServerMessage::MatchRecord { record, modded: false, game: 1, totals: true, trackers: None, left: None },
+                0.0,
+            );
+            assert_eq!(h.records.len(), kept);
+            assert!(!h.playing);
+        }
     }
 
     #[test]

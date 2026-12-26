@@ -255,6 +255,10 @@ fn instigator(w: &World, id: ProjectileId) -> Option<FighterId> {
 fn montage_def<'a>(w: &'a World, owner: FighterId, name: &str) -> Option<&'a Montage> {
     let of_fighter = |f: FighterId| {
         let ch = w.fighter(f).ch;
+        #[cfg(feature = "custom-fighters")]
+        if mvs_data::is_package_key(w.names.str(ch)) {
+            return None;
+        }
         crate::fighter::common::char_data(w, ch).fighter.actor_montages.as_ref()?.get(name)
     };
     of_fighter(owner).or_else(|| crate::world::pawns::match_fighters_iter(w).find_map(of_fighter))

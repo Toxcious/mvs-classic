@@ -12,7 +12,7 @@ pub enum Applied {
     /// The layer is the list's: the game shows these mods.
     #[default]
     Current,
-    /// The list changed since the layer was built: Play applies it first, or Apply now.
+    /// The list changed since the layer was built: Play applies it automatically.
     Pending,
     /// The mod import runs.
     Applying,
@@ -29,7 +29,7 @@ pub struct ModRow {
     pub on: bool,
     /// Its size, worded.
     pub size: String,
-    /// The layer was built from this file as it is now: `changes` and `files` are the report's.
+    /// The report describes the current copy of this pak.
     pub applied: bool,
     /// What it changes, as a line ("Shaggy: model, textures"); empty when the report names nothing.
     pub changes: String,
@@ -37,16 +37,12 @@ pub struct ModRow {
     pub refused: Option<String>,
     /// Its gameplay files, ignored.
     pub gameplay: Vec<String>,
-    /// It gives a fighter's or a skin's data whose looks differ from the beta's: only those are taken.
-    pub looks: bool,
     /// Its files whose build failed, and why.
     pub failures: Vec<ModFailure>,
     /// Its parts that do not load, left out of what it changes, and why.
     pub left_out: Vec<ModLeftOut>,
     /// Its clashes with other mods, worded: the one that wins named first.
     pub clashes: Vec<String>,
-    /// Its files and what each is (`path`, `part`), for the opened mod.
-    pub files: Vec<(String, String)>,
 }
 
 impl ModRow {
@@ -120,10 +116,8 @@ pub fn rows(list: &ModList, files: &[ModFile], report: Option<&ModReport>) -> Ve
                 row.refused = m.refused.clone();
             }
             row.gameplay = m.gameplay.clone();
-            row.looks = m.looks.iter().any(|(_, fields)| !fields.is_empty());
             row.failures = m.failures.clone();
             row.left_out = m.left_out.clone();
-            row.files = m.files.clone();
             // (its losses to mods below it: by winner, the parts of the paths it loses)
             let mut losses: Vec<(String, Vec<String>)> = Vec::new();
             for (path, winner) in &m.overridden {

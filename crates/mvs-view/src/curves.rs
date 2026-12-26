@@ -10,7 +10,7 @@ use crate::anim::Clips;
 /// float32 delta (0.0166668) is past it, so a key on the boundary (C018's show_mars_flag 1 -> 0 at 3.9 s) takes
 /// effect on frame k.
 // Unverified: the build's delta is native (not read).
-const CURVE_EPS: f64 = 1e-6;
+pub(crate) const CURVE_EPS: f64 = 1e-6;
 
 /// The curves a hook reads, in its order (`CurveTable`).
 #[derive(Clone, Copy, Debug)]

@@ -98,26 +98,51 @@ pub fn max_jumps(w: &World, f: FighterId) -> Real {
     fold(w, f, |s| s.max_jumps).unwrap_or_else(|| crate::math::narrow(crate::fighter::body::def(w, f).max_jumps))
 }
 
+/// Keep temporary form changes out of the stored buff folds.
+fn form_jump(_w: &World, _f: FighterId, value: Real) -> Real {
+    #[cfg(feature = "custom-fighters")]
+    let value = crate::package::script::jump(_w, _f, value);
+    value
+}
+
 /// `jumpHeight`.
 pub fn jump_height(w: &World, f: FighterId) -> Real {
-    fold(w, f, |s| s.jump_h).unwrap_or_else(|| crate::math::narrow(crate::fighter::body::def(w, f).max_jump_height))
+    form_jump(
+        w,
+        f,
+        fold(w, f, |s| s.jump_h)
+            .unwrap_or_else(|| crate::math::narrow(crate::fighter::body::def(w, f).max_jump_height)),
+    )
 }
 
 /// `doubleJumpHeight`.
 pub fn double_jump_height(w: &World, f: FighterId) -> Real {
-    fold(w, f, |s| s.djump_h)
-        .unwrap_or_else(|| crate::math::narrow(crate::fighter::body::def(w, f).max_double_jump_height))
+    form_jump(
+        w,
+        f,
+        fold(w, f, |s| s.djump_h)
+            .unwrap_or_else(|| crate::math::narrow(crate::fighter::body::def(w, f).max_double_jump_height)),
+    )
 }
 
 /// `wallJumpHeight`.
 pub fn wall_jump_height(w: &World, f: FighterId) -> Real {
-    fold(w, f, |s| s.wjump_h)
-        .unwrap_or_else(|| crate::math::narrow(crate::fighter::body::def(w, f).max_wall_jump_height))
+    form_jump(
+        w,
+        f,
+        fold(w, f, |s| s.wjump_h)
+            .unwrap_or_else(|| crate::math::narrow(crate::fighter::body::def(w, f).max_wall_jump_height)),
+    )
 }
 
 /// `jumpVelocity`.
 pub fn jump_velocity(w: &World, f: FighterId) -> Real {
-    fold(w, f, |s| s.jump_vel).unwrap_or_else(|| crate::math::narrow(crate::fighter::body::def(w, f).jump_velocity))
+    form_jump(
+        w,
+        f,
+        fold(w, f, |s| s.jump_vel)
+            .unwrap_or_else(|| crate::math::narrow(crate::fighter::body::def(w, f).jump_velocity)),
+    )
 }
 
 /// `jumpStopMult`.

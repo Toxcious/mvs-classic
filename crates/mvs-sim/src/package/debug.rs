@@ -25,8 +25,53 @@ pub fn describe(source: &str) -> Result<Moves, String> {
     super::moves::describe(source)
 }
 
+fn local_name<'a>(montage: &'a str, id: &str) -> &'a str {
+    montage.strip_prefix('@').and_then(|s| s.strip_prefix(id)).and_then(|s| s.strip_prefix('.')).unwrap_or(montage)
+}
+
+impl super::Definition {
+    /// One diagnostic entry per distinct attack root. Input variants sharing
+    /// the same montage share its position in the inspector and trial log.
+    pub fn simulation_moves(&self) -> Moves {
+        let fighter = &self.0.fighter;
+        let mut moves = Moves::new();
+        for key in ["AttacksNormalGround", "AttacksNormalAir", "AttacksSpecialGround", "AttacksSpecialAir"] {
+            let Some(rows) = fighter.pawn.get(key).and_then(mvs_data::Value::as_arr) else { continue };
+            for row in rows {
+                let Some(name) = row.as_obj().and_then(|p| p.get("AttackMontage")).and_then(mvs_data::Value::as_str)
+                else {
+                    continue;
+                };
+                let Some(montage) = fighter.montages.get(name) else { continue };
+                // This display counter saturates for clips longer than a u16 can show.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let frames = ((montage.length * 60.).ceil() as u16).max(1);
+                moves.insert(
+                    local_name(name, &self.0.key).to_owned(),
+                    Move { frames, windows: BTreeMap::new(), cancels: Vec::new() },
+                );
+            }
+        }
+        moves
+    }
+}
+
+/// Both tools report the same name whether the montage was authored
+/// directly or qualified by the short move compiler.
+pub fn move_details<'a>(
+    w: &'a World,
+    f: FighterId,
+    montage: &'a str,
+    moves: Option<&'a Moves>,
+) -> Option<(&'a str, &'a Move)> {
+    let name = local_name(montage, w.names.str(w.fighter(f).ch));
+    let data = moves.and_then(|m| m.get(name)).or_else(|| super::script::borrowed_details(w, f, montage))?;
+    Some((name, data))
+}
+
 #[derive(Debug)]
 pub enum Event {
+    Script { phase: String, fuel: u32, issue: Option<String> },
     Write { slot: usize, old: i32, new: i32, source: String, op: String },
     Spawn { actor: String },
     Aim { degrees: f32 },
@@ -74,8 +119,14 @@ pub fn kind(w: &World, f: FighterId, slot: usize) -> &str {
 pub fn expression(w: &World, f: FighterId, name: &str) -> String {
     let data = w.char_data(f);
     let (kind, arg) = data.fighter.pawn[&format!("@guard.{name}")].as_obj().expect("guard").first().expect("rule");
-    if kind == "charged" {
-        return "charged".into();
+    if matches!(kind.as_str(), "charged" | "grounded" | "holding_down") {
+        return kind.to_owned();
+    }
+    if kind == "perk" {
+        return format!("perk({})", arg.as_obj().expect("perk")["id"].as_str().expect("id"));
+    }
+    if kind == "charge_at_least" {
+        return format!("charge >= {}%", arg.as_f64().expect("compiled percent"));
     }
     if let Some(list) = arg.as_arr() {
         let keys: Vec<_> = list.iter().filter_map(|s| s.as_str()).map(|s| s.trim_start_matches("@guard.")).collect();

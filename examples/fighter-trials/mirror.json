@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "fighter": "mod.example.squall",
+  "require_all_moves": false,
+  "cases": [
+    {
+      "name": "Public Tap",
+      "opponent": "mod.example.spark",
+      "ticks": 155,
+      "inputs": [
+        {"tick": 40, "duration": 64, "x": 1},
+        {"tick": 40, "duration": 64, "player": 2, "x": -1},
+        {"tick": 111, "special": true}
+      ],
+      "expect": [
+        {"tick": 111, "move": "#mod.example.spark#1", "clip": "Sweep", "frame": 0},
+        {"tick": 115, "windows": ["strike"], "opponent_damage": 10, "disabled": false}
+      ]
+    },
+    {
+      "name": "Public Burst",
+      "opponent": "mod.example.spark",
+      "ticks": 155,
+      "inputs": [
+        {"tick": 40, "duration": 64, "x": 1},
+        {"tick": 40, "duration": 64, "player": 2, "x": -1},
+        {"tick": 111, "special": true, "y": 1}
+      ],
+      "expect": [
+        {"tick": 111, "move": "#mod.example.spark#2", "clip": "Sweep", "frame": 0},
+        {"tick": 118, "windows": ["strike"], "opponent_damage": 25, "disabled": false}
+      ]
+    },
+    {
+      "name": "Local Sweep",
+      "opponent": "mod.example.spark",
+      "ticks": 155,
+      "inputs": [
+        {"tick": 40, "duration": 64, "x": 1},
+        {"tick": 40, "duration": 64, "player": 2, "x": -1},
+        {"tick": 111, "attack": true}
+      ],
+      "expect": [
+        {"tick": 111, "move": "Sweep", "clip": "Sweep", "frame": 0},
+        {"tick": 115, "windows": ["strike"], "opponent_damage": 5, "disabled": false}
+      ]
+    },
+    {
+      "name": "Native fallback",
+      "opponent": "shaggy",
+      "ticks": 155,
+      "inputs": [
+        {"tick": 40, "duration": 30, "x": 1},
+        {"tick": 40, "duration": 30, "player": 2, "x": -1},
+        {"tick": 111, "special": true}
+      ],
+      "expect": [
+        {"tick": 111, "move": "Sweep", "clip": "Sweep", "frame": 0},
+        {"tick": 115, "windows": ["strike"], "opponent_damage": 5, "disabled": false}
+      ]
+    },
+    {
+      "name": "Missing teammate",
+      "opponent": "mod.example.spark",
+      "ticks": 155,
+      "inputs": [
+        {"tick": 40, "duration": 64, "x": 1},
+        {"tick": 40, "duration": 64, "player": 2, "x": -1},
+        {"tick": 111, "special": true, "y": -1}
+      ],
+      "expect": [
+        {"tick": 111, "move": "Sweep", "clip": "Sweep", "frame": 0},
+        {"tick": 115, "windows": ["strike"], "opponent_damage": 5, "disabled": false}
+      ]
+    }
+  ]
+}

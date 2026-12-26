@@ -28,6 +28,20 @@ pub struct DataVec {
     pub z: Option<Real>,
 }
 
+/// Only package overrides contribute a word. Keep the existing hash for every other hit.
+#[cfg(feature = "custom-fighters")]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AttackerPause(pub Option<Real>);
+
+#[cfg(feature = "custom-fighters")]
+impl crate::state::StateHash for AttackerPause {
+    fn hash_state(&self, h: &mut crate::state::StateHasher) {
+        if let Some(s) = self.0 {
+            h.write_u64(0x7061_7573_0000_0000 | u64::from(s.to_bits()));
+        }
+    }
+}
+
 /// `HitPacket`: the hit's parameters. `from` names where it came from (the notify, `None` for a packet built
 /// whole), for what reads the source's other properties.
 #[derive(State, Debug, Default)]
@@ -62,6 +76,8 @@ pub struct HitPacket {
     pub hit_each_actor_only_once: Option<bool>,
     pub hit_only_one_fighter: Option<bool>,
     pub hit_pause_time: Option<Real>,
+    #[cfg(feature = "custom-fighters")]
+    pub attacker_pause: AttackerPause,
     pub hit_reaction: Option<DataEnum>,
     pub hit_stun_mult: Option<Real>,
     pub ignore_actor: Option<bool>,
@@ -232,6 +248,14 @@ impl OnHitBuffRow {
 }
 
 impl HitPacket {
+    pub(crate) fn attacker_pause_time(&self) -> Real {
+        #[cfg(feature = "custom-fighters")]
+        if let Some(s) = self.attacker_pause.0 {
+            return s;
+        }
+        self.hit_pause_time.unwrap_or(0.0)
+    }
+
     /// The packet of a data row's properties (a Hitframe notify's, a HitBox's): the members above read by their
     /// data names, the rest left to `from`.
     pub fn from_props(names: &Names, p: &Props, from: Option<NotifyRef>) -> HitPacket {
@@ -283,6 +307,8 @@ impl HitPacket {
             hit_each_actor_only_once: flag(p, "HitEachActorOnlyOnce"),
             hit_only_one_fighter: flag(p, "HitOnlyOneFighter"),
             hit_pause_time: num(p, "HitPauseTime"),
+            #[cfg(feature = "custom-fighters")]
+            attacker_pause: AttackerPause(num(p, "@attacker_pause")),
             hit_reaction: en("HitReaction"),
             hit_stun_mult: num(p, "HitStunMult"),
             ignore_actor: flag(p, "IgnoreActor"),
@@ -319,6 +345,25 @@ impl HitPacket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn attacker_pause_is_hashed_and_cleared_on_packet_reuse() {
+        let names = Names::default();
+        let mut p = Props::new();
+        p.insert("HitPauseTime".into(), Value::Num(0.5));
+        let mut packet = HitPacket::from_props(&names, &p, None);
+        let original = crate::state::hash_of(&packet);
+        p.insert("@attacker_pause".into(), Value::Num(0.));
+        packet.read_props(&names, &p, None);
+        assert_ne!(original, crate::state::hash_of(&packet));
+        assert_eq!(packet.attacker_pause_time(), 0.);
+        assert_eq!(packet.hit_pause_time, Some(0.5));
+        p.shift_remove("@attacker_pause");
+        packet.read_props(&names, &p, None);
+        assert_eq!(original, crate::state::hash_of(&packet));
+        assert_eq!(packet.attacker_pause_time(), 0.5);
+    }
 
     #[test]
     fn a_notify_row_reads_its_own_names() {

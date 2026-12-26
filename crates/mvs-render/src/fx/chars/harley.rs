@@ -145,6 +145,19 @@ impl Harley {
                     };
                     let hs = self.bombs.entry(a).or_insert_with(|| {
                         let team = fx.team(x.owner_id);
+                        #[cfg(feature = "custom-fighters")]
+                        if x.class == mvs_sim::actors::WorldActorClass::Satchel {
+                            // The creating package owns the mesh and components even
+                            // when the satchel rides another fighter.
+                            let Some(rows) = fx.packages.satchels.get(w.names.str(x.cls)) else { return Vec::new() };
+                            fx.player.spawn_package = true;
+                            let hs = rows
+                                .iter()
+                                .filter_map(|t| fx.player.spawn_attached(t, &at, 1., &[("Team", team)]))
+                                .collect();
+                            fx.player.spawn_package = false;
+                            return hs;
+                        }
                         let from = mvs_sim::fighter::common::actor_def_owner(w, x.owner, x.cls);
                         let def = mvs_sim::fighter::common::actor_def(w, ActorRef::Fighter(from), x.cls);
                         let mut hs = Vec::new();

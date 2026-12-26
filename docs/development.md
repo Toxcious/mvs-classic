@@ -102,6 +102,10 @@ cargo dev check
 runs the format check and Clippy over the workspace, as the checks on GitHub do: any warning fails.
 `cargo dev check -p <crate>` checks one crate, which is much faster, and `--tests` runs the tests too.
 
+Custom fighters are the Cargo feature `custom-fighters`, on by default in `mvs-app` and `mvs-sim-trace`. A library
+crate checked alone (`-p mvs-sim`, `-p mvs-ui`) is built without it: add `--features custom-fighters` to a plain
+`cargo` command to check that code there. `cargo clippy -p mvs-app --no-default-features` checks the game without it.
+
 `cargo dev test -p <crate>` runs a crate's tests alone. Many tests need the dev store, a recording or a graphics
 device, and pass with a note when it is missing; plain `cargo test` hides that note. `cargo dev test` reads the
 notes and ends with how many of the passes checked nothing, and for lack of what. Some recordings were made with
@@ -112,6 +116,19 @@ A crate's files in `tests/` are the modules of one program, `tests/all.rs`: list
 with `cargo dev test -p <crate> --test all <file>::`. A test that needs a process to itself (a global allocator, state
 the whole program shares) or keeps real time has a `[[test]]` of its own in `Cargo.toml`; the ones that keep real time
 are also in its `[package.metadata.tests]`, so nothing runs beside them.
+
+### Custom fighter iteration
+
+With an imported store, run `cargo dev fighters` after changing a script or the host. It builds the runtime,
+native callback tests and scripted combat tests together. Use `MVS_STORE` to select a store explicitly.
+A missing store or an empty test suite fails the run. The summary separates build time from test time.
+
+- `cargo dev fighters --packages` adds the other package simulation tests and the roster sweep.
+- Add `--source` to either command to rebuild Spark and compare its bytes. This requires `wasm32v1-none`.
+- For a change to Spark alone, follow [the example](../examples/lab-fighters/README.md) to reload it in the Lab
+  without rebuilding the game. Use `--source` after changing the example.
+
+These focused checks leave app tests, timings, lint and vanilla trace comparison to the milestone checks.
 
 ### A change to the match code
 The match code (`mvs-sim` and the crates it uses) is also checked with traces. The recordings hold the build's
@@ -208,8 +225,9 @@ The `mvs` flags below are the game's own, for `cargo dev run` or after `cargo de
   within 700 cm of the middle. Effects placed from the sim's x (not on a fighter's bones) stay on the 2D plane.
 
 ## The mod layer
-Mods (`docs/mods.md`) lay a layer over the store in `<store>/mods/`: only the look kinds' entries the mods touch,
-rebuilt over the beta's paks with the mods on top. The importer's own commands build and check it
+[Cosmetic mods](mods.md#cosmetic-mods) use a layer in `<store>/mods/`. The importer rebuilds only the look
+entries touched by the player's paks. The game loads [custom fighters](making-fighters.md) separately.
+The importer's own commands build and check the cosmetic layer
 (`cargo run --release -p mvs-import -- help` lists them all):
 
 - `mvs-import mods --store content/.store --mods <dir>` builds the layer from a folder's paks (one level of

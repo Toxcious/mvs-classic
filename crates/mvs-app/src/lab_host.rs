@@ -98,6 +98,8 @@ pub struct Taken {
 pub struct LabOut {
     /// Analysis Mode's review was asked for (its pad button or its key).
     pub review: bool,
+    #[cfg(feature = "custom-fighters")]
+    pub reload: bool,
     pub effects: Vec<LabEffect>,
     /// UI_LAB_Panel's quit: the transition's end opened the main menu.
     pub leave: bool,
@@ -105,8 +107,29 @@ pub struct LabOut {
     pub config_changed: bool,
 }
 
+#[cfg(feature = "custom-fighters")]
+struct Playing {
+    config: LabConfig,
+    roll: LabRoll,
+}
+
+#[cfg(feature = "custom-fighters")]
+impl Playing {
+    fn restore(self, session: &mut crate::match_lab::LabState) -> LabRoll {
+        session.config = self.config;
+        session.broadcast();
+        self.roll
+    }
+}
+
 /// The Lab's menu, session and control, on the match.
 pub struct LabHost {
+    #[cfg(feature = "custom-fighters")]
+    playing: Option<Box<Playing>>,
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) selection_error: Option<String>,
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) show_catalog_errors: bool,
     pub menu: LabMenu,
     pub control: LabControl,
     /// The controller's hold timer (the gamepad's Start).
@@ -171,6 +194,10 @@ impl LabHost {
         let mut rng: Box<dyn FnMut() -> f64> = Box::new(random_source());
         let slot_of = carry.as_ref().map_or_else(|| (0..setup.players.len()).collect(), |c| lab_slots(&c.config));
         let restarted_menu = carry.is_some();
+        #[cfg(feature = "custom-fighters")]
+        let selection_error = carry.as_ref().and_then(|c| c.selection_error.clone());
+        #[cfg(feature = "custom-fighters")]
+        let show_catalog_errors = carry.as_ref().is_none_or(|c| c.catalog_reloaded);
         let (menu, config, rolled, taken, map_load) = match carry {
             Some(c) => {
                 let LabCarry { config, toggles, camera, music, bot_idle, rolled, mut menu, map_load, .. } = c;
@@ -209,6 +236,12 @@ impl LabHost {
         let mut pause = MatchPause::new(setup, 0, None);
         pause.can_pause = true;
         let mut host = LabHost {
+            #[cfg(feature = "custom-fighters")]
+            playing: None,
+            #[cfg(feature = "custom-fighters")]
+            selection_error,
+            #[cfg(feature = "custom-fighters")]
+            show_catalog_errors,
             menu,
             control: LabControl::new(roster, rolled),
             pause,
@@ -244,6 +277,19 @@ impl LabHost {
     pub fn combos(&self) -> mvs_ui::hud::LabCombos {
         let t = &self.menu.session.toggles;
         mvs_ui::hud::LabCombos { juggle: t.juggle_combo, hitstun: t.hitstun_combo, slot_of: self.slot_of.clone() }
+    }
+
+    /// Keep a known playable roll. Unpausing replaces the control's roll before the new fighters load.
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) fn set_packages(&mut self, roster: Vec<mvs_ui::bundle::RosterEntry>) {
+        self.playing = (!roster.is_empty())
+            .then(|| Box::new(Playing { config: self.config().clone(), roll: self.control.rolled().clone() }));
+        self.menu.session.packages = roster;
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) fn restore_selection(&mut self) -> Option<LabRoll> {
+        Some(self.playing.take()?.restore(&mut self.menu.session))
     }
 
     /// The Lab's config as the menu holds it.
@@ -537,6 +583,24 @@ impl LabHost {
         }
         out.leave = matches!(exit, Some(MenuExit::OpenLevel { .. }));
         out.config_changed = self.menu.session.take_config_changed();
+        #[cfg(feature = "custom-fighters")]
+        {
+            out.reload = !out.review
+                && !out.leave
+                && !was_active
+                && !self.active()
+                && !self.control.paused
+                && !self.control.spawning()
+                && !self.map_load_active
+                && !self.menu.session.matchmaking
+                && effects.is_empty()
+                && (sh.window.pressed("F9")
+                    || input
+                        .menu
+                        .iter()
+                        .any(|e| matches!(e, MenuInput::Key { key, down: true, repeat: false, .. } if *key=="F9")))
+                && sh.ui.as_ref().is_some_and(|ui| reload_unbound(&ui.bindings));
+        }
         out.effects = effects;
         out
     }
@@ -821,6 +885,34 @@ impl LabHost {
     pub fn session(&mut self) -> &mut dyn LabSession {
         &mut self.menu.session
     }
+}
+
+#[cfg(feature = "custom-fighters")]
+fn reload_unbound(b: &mvs_ui::bindings::Bindings) -> bool {
+    (0..4).all(|set| b.actions_of("F9", set).is_empty())
+}
+
+#[cfg(all(test, feature = "custom-fighters"))]
+#[test]
+fn failed_selection_restores_map_menu_and_random_roll() {
+    use crate::match_lab::LabState;
+    let config = LabConfig { selected_map: "first".into(), players: vec![Default::default()], ..Default::default() };
+    let roll = LabRoll { characters: vec![Some("rolled".into())], ..Default::default() };
+    let playing = Playing { config: config.clone(), roll: roll.clone() };
+    let mut session = LabState::new(LabConfig { selected_map: "second".into(), ..Default::default() }, None);
+    session.broadcast();
+    assert_eq!(playing.restore(&mut session), roll);
+    assert_eq!(session.config, config);
+    assert_eq!(session.take_config(), Some(config));
+}
+
+#[cfg(all(test, feature = "custom-fighters"))]
+#[test]
+fn reload_yields_to_remaps() {
+    let mut b = mvs_ui::bindings::Bindings::new(&Default::default());
+    assert!(reload_unbound(&b));
+    b.add_action_mapping("Attack-P0", "F9");
+    assert!(!reload_unbound(&b));
 }
 
 /// Reserve only unbound inputs for offline 2D training.

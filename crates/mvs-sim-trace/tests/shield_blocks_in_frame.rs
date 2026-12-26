@@ -1,7 +1,6 @@
 //! A projectile Blocked by a shield the build raises before the projectile's own actor tick (its own move into the
 //! shield, or the shield moving with its fighter) is destroyed in the frame of the block: SpawnedActorParent Blocked
-//! @18642's Delay(0.0) resumes in that tick (the decoded timing, cases a and
-//! b). Finn's shoulder bash (Finn_Shoulder_Bash_Montage) dashes behind its WW_ShieldActor_C: a ball it blocks must
+//! @18642's Delay(0.0) resumes in that tick. Finn's shoulder bash (Finn_Shoulder_Bash_Montage) dashes behind its WW_ShieldActor_C: a ball it blocks must
 //! not live into the next frame, where his dash carries his hurt shapes into it. On fresh Worlds; without a store
 //! they check nothing.
 

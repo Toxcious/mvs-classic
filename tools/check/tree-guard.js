@@ -28,6 +28,12 @@ const KINDS = new Set([
 const NAMES = new Set(['LICENSE', 'NOTICE', 'README', 'Jamfile', 'commit-msg', '.gitignore', '.gitattributes']);
 // Pictures only where the app and the README keep theirs.
 const PICTURES = /^(docs\/images\/|crates\/[^/]+\/res\/)/;
+// Reproducible outputs from the adjacent Rust sources and the Rivet and Squall generators.
+// Keep the size check and never admit arbitrary mod assets by extension.
+const LAB_EXAMPLES = new Set([
+  'eclipse.wasm', 'orbit.wasm', 'prism.wasm', 'rally.wasm', 'relay.wasm', 'spark.wasm', 'squall.wasm', 'winch.wasm',
+  'rivet.glb', 'rivet.wav', 'squall.glb', 'squall.png', 'squall.wav', 'squall.1.wav',
+].map(name => 'examples/lab-fighters/' + name.replace('.', '/fighter.')));
 const LIMIT = 1024 * 1024;
 // Epic's EOS SDK runtimes, kept with Epic's permission (third_party/eos/README.md): the files past both rules.
 const EOS_LIBS = new Set(['third_party/eos/EOSSDK-Win64-Shipping.dll', 'third_party/eos/libEOSSDK-Linux-Shipping.so']);
@@ -39,8 +45,10 @@ for (const f of files) {
   const base = f.split('/').pop();
   const dot = base.lastIndexOf('.');
   const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
-  if (!(KINDS.has(ext) || NAMES.has(base) || base.startsWith('LICENSE-'))) bad.push(`${f}: not a kind of file the repo holds`);
-  else if ((ext === 'png' || ext === 'jpg') && !PICTURES.test(f)) bad.push(`${f}: a picture outside docs/images and the crates' res`);
+  if (!LAB_EXAMPLES.has(f)) {
+    if (!(KINDS.has(ext) || NAMES.has(base) || base.startsWith('LICENSE-'))) bad.push(`${f}: not a kind of file the repo holds`);
+    else if ((ext === 'png' || ext === 'jpg') && !PICTURES.test(f)) bad.push(`${f}: a picture outside docs/images and the crates' res`);
+  }
   const size = fs.statSync(f).size;
   if (size > LIMIT) bad.push(`${f}: ${size} bytes, over the ${LIMIT} byte limit`);
 }

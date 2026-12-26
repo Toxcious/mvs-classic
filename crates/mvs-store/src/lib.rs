@@ -18,13 +18,16 @@
 //! broken layer is ignored with a line on stderr.
 
 pub mod cache;
+mod cosmetics;
 pub mod layer;
 pub mod manage;
 pub mod writer;
 
 pub use cache::{Cache, CacheStats};
+pub use cosmetics::Cosmetics;
 pub use manage::write_manifest;
 
+use cosmetics::Asset;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -261,6 +264,10 @@ pub struct Pack {
     index: IndexMap<String, EntryRecord>,
     /// The mod layer's pack of the kind laid over this one: its entries win.
     layer: Option<Box<Pack>>,
+    // Generated visual assets live only as long as their owning model. These
+    // are not entries in the import and must never shadow a path in it.
+    generated: std::sync::RwLock<IndexMap<String, std::sync::Weak<Vec<u8>>>>,
+    cosmetics: cosmetics::Registry,
 }
 
 impl Pack {
@@ -323,7 +330,16 @@ impl Pack {
         if r.at != raw.len() {
             return Err(bad(format!("{} bytes after the index's last entry", raw.len() - r.at)));
         }
-        Ok(Pack { kind: kind.to_string(), path, file, types, index, layer: None })
+        Ok(Pack {
+            kind: kind.to_string(),
+            path,
+            file,
+            types,
+            index,
+            layer: None,
+            generated: Default::default(),
+            cosmetics: Default::default(),
+        })
     }
 
     /// This pack with `layer`'s entries over it: a path of both reads the layer's, the paths are the union in path
@@ -365,11 +381,45 @@ impl Pack {
         self.index.is_empty()
     }
 
+    /// Attach an immutable, content-addressed mesh or texture for the renderer.
+    /// No caller can replace imported entries, or use this to add simulation data.
+    pub fn attach_visual(&self, path: &str, bytes: &Arc<Vec<u8>>) -> Result<()> {
+        if !matches!(self.kind.as_str(), "mesh" | "texture")
+            || !path.starts_with("/UserModel/")
+            || path.starts_with(cosmetics::PREFIX)
+            || self.index.contains_key(path)
+        {
+            return Err(StoreError::Format(self.path.clone(), "invalid generated visual path".into()));
+        }
+        let mut visual = self.generated.write().unwrap_or_else(|e| e.into_inner());
+        visual.retain(|_, entry| entry.strong_count() > 0);
+        visual.insert(path.to_owned(), Arc::downgrade(bytes));
+        Ok(())
+    }
+
+    fn visual(&self, path: &str) -> Option<Arc<Vec<u8>>> {
+        if !path.starts_with("/UserModel/") {
+            return None;
+        }
+        self.generated.read().unwrap_or_else(|e| e.into_inner()).get(path)?.upgrade()
+    }
+
     pub fn has(&self, path: &str) -> bool {
-        self.index.contains_key(path)
+        self.index.contains_key(path) || self.cosmetic(path).is_some() || self.visual(path).is_some()
+    }
+
+    /// Decoded entry size for cache accounting, including visual assets with no on-disk record.
+    pub fn byte_size(&self, path: &str) -> Option<usize> {
+        if let Some(Asset::Generated(bytes)) = self.cosmetic(path).as_deref() {
+            return Some(bytes.len());
+        }
+        self.record(path).map(|r| r.size as usize).or_else(|| self.visual(path).map(|v| v.len()))
     }
 
     pub fn record(&self, path: &str) -> Option<&EntryRecord> {
+        if let Some(Asset::Reference(source)) = self.cosmetic(path).as_deref() {
+            return self.record(source);
+        }
         match self.layer_of(path) {
             Some(l) => l.record(path),
             None => self.index.get(path),
@@ -378,6 +428,13 @@ impl Pack {
 
     /// An entry's content type (`application/json`, ...).
     pub fn content_type(&self, path: &str) -> Option<&str> {
+        if let Some(asset) = self.cosmetic(path) {
+            return match asset.as_ref() {
+                Asset::Reference(source) => self.content_type(source),
+                Asset::Generated(_) if matches!(self.kind.as_str(), "fighter" | "skeleton") => Some("application/json"),
+                Asset::Generated(_) => Some("application/octet-stream"),
+            };
+        }
         if let Some(l) = self.layer_of(path) {
             return l.content_type(path);
         }
@@ -386,6 +443,15 @@ impl Pack {
 
     /// An entry's own bytes, whatever its codec.
     pub fn bytes(&self, path: &str) -> Result<Vec<u8>> {
+        if let Some(asset) = self.cosmetic(path) {
+            return match asset.as_ref() {
+                Asset::Reference(source) => self.bytes(source),
+                Asset::Generated(data) => Ok((**data).clone()),
+            };
+        }
+        if let Some(data) = self.visual(path) {
+            return Ok((*data).clone());
+        }
         if let Some(l) = self.layer_of(path) {
             return l.bytes(path);
         }

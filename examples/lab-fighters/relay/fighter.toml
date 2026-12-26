@@ -1,0 +1,10 @@
+format = 2
+id = "mod.example.relay"
+name = "Relay"
+version = 1
+
+[script]
+abi = 1
+words = ["guard", "blocked", "returned", "dealt", "taken", "attack", "defense", "contacts"]
+reset = "stock"
+moves = ["Slide", "Rise", "Hammer", "Needle", "Riposte"]

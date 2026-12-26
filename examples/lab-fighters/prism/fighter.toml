@@ -1,0 +1,13 @@
+format = 2
+id = "mod.example.prism"
+name = "Prism"
+version = 1
+
+[script]
+abi = 1
+words = ["meter", "seed", "first", "second", "third", "remaining"]
+reset = "stock"
+meter = { word = "meter", max = 1000 }
+forms = [{ scale = 1.25, speed = 1.6, name = "Light" }, { scale = 1.5, speed = 1.0, name = "Medium" }, { scale = 1.75, speed = 0.6, name = "Heavy" }]
+moves = ["Tap", "Dash", "Lift", "Crush"]
+form_order = ["Light", "Medium", "Heavy"]

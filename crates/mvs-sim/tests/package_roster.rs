@@ -2,43 +2,73 @@
 //! seconds. Native code reads tables a package's compiled body has to fill, and only a match with the fighter that
 //! reads one shows a gap.
 #![cfg(feature = "custom-fighters")]
-use mvs_sim::{
-    InputState, MatchSetup, World,
-    package::{Definition, Guard, Profile},
-    setup::MatchPlayer,
-    state::hash_of,
-};
+use mvs_sim::{InputState, MatchSetup, World, package::script, setup::MatchPlayer, state::hash_of};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::spark;
 
 const TICKS: u32 = 7200;
 const SAVE_EVERY: u32 = 180;
-const THREADS: usize = 6;
-const PACKAGES: [(&str, &str); 7] = [
+// Both ignored tests can run together under libtest. Give the worker pool
+// the whole slot only while the separate roster load is idle.
+static ROSTER_RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn workers(available: usize, slot: Option<usize>, tests: Option<usize>) -> usize {
+    let budget = slot.filter(|&n| n > 0).unwrap_or(6);
+    budget.min(available).min(tests.unwrap_or(usize::MAX)).clamp(1, PACKAGES.len() * ROSTER.len())
+}
+
+#[test]
+fn roster_workers_obey_both_caps() {
+    assert_eq!(workers(16, None, None), 6);
+    assert_eq!(workers(12, Some(12), Some(12)), 12);
+    assert_eq!(workers(12, Some(4), Some(12)), 4);
+    assert_eq!(workers(12, Some(9), Some(3)), 3);
+    assert_eq!(workers(2, Some(12), None), 2);
+    assert_eq!(workers(1, None, None), 1);
+}
+
+const PACKAGES: [(&str, &str); 16] = [
     (
-        include_str!("../../../examples/lab-fighters/cairn.json"),
-        include_str!("../../../examples/lab-fighters/cairn.toml"),
+        include_str!("../../../examples/lab-fighters/cairn/fighter.toml"),
+        include_str!("../../../examples/lab-fighters/cairn/moves/main.toml"),
     ),
     (
-        include_str!("../../../examples/lab-fighters/kite.json"),
-        include_str!("../../../examples/lab-fighters/kite.toml"),
+        include_str!("../../../examples/lab-fighters/kite/fighter.toml"),
+        include_str!("../../../examples/lab-fighters/kite/moves/main.toml"),
     ),
     (
-        include_str!("../../../examples/lab-fighters/flint.json"),
-        include_str!("../../../examples/lab-fighters/flint.toml"),
+        include_str!("../../../examples/lab-fighters/flint/fighter.toml"),
+        include_str!("../../../examples/lab-fighters/flint/moves/main.toml"),
     ),
     (
-        include_str!("../../../examples/lab-fighters/brook.json"),
-        include_str!("../../../examples/lab-fighters/brook.toml"),
+        include_str!("../../../examples/lab-fighters/brook/fighter.toml"),
+        include_str!("../../../examples/lab-fighters/brook/moves/main.toml"),
     ),
     (
-        include_str!("../../../examples/lab-fighters/reed.json"),
-        include_str!("../../../examples/lab-fighters/reed.toml"),
+        include_str!("../../../examples/lab-fighters/reed/fighter.toml"),
+        include_str!("../../../examples/lab-fighters/reed/moves/main.toml"),
     ),
     (
-        include_str!("../../../examples/lab-fighters/stress.json"),
-        include_str!("../../../examples/lab-fighters/stress.toml"),
+        include_str!("../../../examples/lab-fighters/stress/fighter.toml"),
+        include_str!("../../../examples/lab-fighters/stress/moves/main.toml"),
     ),
-    (include_str!("../../../examples/lab-fighters/pip.json"), include_str!("../../../examples/lab-fighters/pip.toml")),
+    (
+        include_str!("../../../examples/lab-fighters/pip/fighter.toml"),
+        include_str!("../../../examples/lab-fighters/pip/moves/main.toml"),
+    ),
+    spark::SPARK,
+    spark::RELAY,
+    spark::PRISM,
+    spark::WINCH,
+    spark::ORBIT,
+    spark::ECLIPSE,
+    spark::RALLY,
+    spark::SQUALL,
+    (
+        include_str!("../../../examples/lab-fighters/rivet/fighter.toml"),
+        include_str!("../../../examples/lab-fighters/rivet/moves/main.toml"),
+    ),
 ];
 const ROSTER: [&str; 23] = [
     "shaggy",
@@ -65,22 +95,6 @@ const ROSTER: [&str; 23] = [
     "stripe",
     "gizmo",
 ];
-
-/// The manifest's id and its definition. The app's resolver owns the manifest's other fields.
-fn package((manifest, script): (&str, &str)) -> (String, Definition) {
-    let mut m: serde_json::Value = serde_json::from_str(manifest).unwrap();
-    let fields = m.as_object_mut().unwrap();
-    let id = fields["id"].as_str().unwrap().to_owned();
-    let state = fields.remove("state").map_or_else(Vec::new, |g| serde_json::from_value(g).unwrap());
-    let guards: Vec<Guard> = fields.remove("guards").map_or_else(Vec::new, |g| serde_json::from_value(g).unwrap());
-    for key in ["format", "id", "version", "name", "moves", "requires"] {
-        fields.remove(key);
-    }
-    let profile: Profile = serde_json::from_value(m).unwrap();
-    let definition =
-        Definition::new(&id, profile).unwrap().with_state(state, guards).unwrap().with_moves(script).unwrap();
-    (id, definition)
-}
 
 struct Random(u64);
 
@@ -111,7 +125,19 @@ fn play(package_index: usize, foe: &str, seed: u64) {
     let store = mvs_store::Store::open(std::env::var("MVS_STORE").unwrap()).unwrap();
     let mut data = mvs_data::GameData::load(&store, &[foe], "trainingroomsmall").unwrap();
     data.buff_defaults = Some(mvs_data::shared(&store, mvs_data::path::BUFF_DEFAULTS).unwrap());
-    let (id, mut definition) = package(PACKAGES[package_index]);
+    let (id, mut definition) = spark::package(
+        PACKAGES[package_index],
+        match PACKAGES[package_index] {
+            spark::PRISM => spark::PRISM_WASM,
+            spark::SQUALL => spark::SQUALL_WASM,
+            spark::RALLY => spark::RALLY_WASM,
+            spark::ECLIPSE => spark::ECLIPSE_WASM,
+            spark::ORBIT => spark::ORBIT_WASM,
+            spark::WINCH => spark::WINCH_WASM,
+            spark::RELAY => spark::RELAY_WASM,
+            _ => spark::WASM,
+        },
+    );
     if definition.needs_contacts() {
         static SOURCES: std::sync::OnceLock<mvs_data::ContactSources> = std::sync::OnceLock::new();
         definition
@@ -124,6 +150,24 @@ fn play(package_index: usize, foe: &str, seed: u64) {
         .collect();
     let setup = MatchSetup { players, ..Default::default() };
     let mut w = mvs_sim::package::lab_world(data, 7, &setup, &[definition]).unwrap();
+    if PACKAGES[package_index] == spark::SPARK {
+        let mut trial = w.clone();
+        let press = |w: &mut World, input| {
+            w.step(&[input, InputState::default()]);
+            w.events.clear();
+        };
+        for _ in 0..90 {
+            press(&mut trial, InputState::default());
+        }
+        for _ in 0..20 {
+            spark::tap(&mut trial, press);
+            if script::inspect(&trial, trial.players[0]).unwrap().words[17] >= 10_000 {
+                break;
+            }
+        }
+        press(&mut trial, spark::special());
+        spark::burst(&trial);
+    }
     let mut random = Random(0x9E37_79B9 + seed * 7919);
     let mut held = [InputState::default(), InputState::default()];
     let mut saved: Option<World> = None;
@@ -147,6 +191,13 @@ fn play(package_index: usize, foe: &str, seed: u64) {
             since.clear();
         }
         w.step(&held);
+        if matches!(
+            PACKAGES[package_index],
+            spark::RELAY | spark::PRISM | spark::WINCH | spark::ORBIT | spark::ECLIPSE | spark::RALLY | spark::SQUALL
+        ) {
+            let r = script::inspect(&w, w.players[0]).unwrap();
+            assert!(!r.disabled, "{id} against {foe} tick {tick}: {:?}", r.notice);
+        }
         w.events.clear();
         since.push(held);
     }
@@ -155,10 +206,15 @@ fn play(package_index: usize, foe: &str, seed: u64) {
 #[test]
 #[ignore = "needs MVS_STORE"]
 fn every_package_plays_every_fighter() {
+    let _run = ROSTER_RUN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let available = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let cap = |key| std::env::var(key).ok().and_then(|s| s.parse().ok());
+    let threads = workers(available, cap("MVS_MAX_THREADS"), cap("RUST_TEST_THREADS"));
+    eprintln!("package roster: {} matches, {threads} workers", PACKAGES.len() * ROSTER.len());
     let next = AtomicUsize::new(0);
     let failed = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|s| {
-        for _ in 0..THREADS {
+        for _ in 0..threads {
             s.spawn(|| {
                 loop {
                     let job = next.fetch_add(1, Ordering::Relaxed);
@@ -182,10 +238,11 @@ fn every_package_plays_every_fighter() {
 #[test]
 #[ignore = "needs MVS_STORE"]
 fn package_layer_is_the_shared_one() {
+    let _run = ROSTER_RUN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let store = mvs_store::Store::open(std::env::var("MVS_STORE").unwrap()).unwrap();
     let mut data = mvs_data::GameData::load(&store, &ROSTER, "trainingroomsmall").unwrap();
     data.buff_defaults = Some(mvs_data::shared(&store, mvs_data::path::BUFF_DEFAULTS).unwrap());
-    let (id, definition) = package(PACKAGES[0]);
+    let (id, definition) = spark::package(PACKAGES[0], spark::WASM);
     let setup = MatchSetup {
         players: vec![MatchPlayer { character: Some(id.clone()), ..Default::default() }],
         ..Default::default()

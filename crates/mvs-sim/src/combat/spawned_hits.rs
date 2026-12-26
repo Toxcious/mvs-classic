@@ -257,6 +257,7 @@ fn own_hit(w: &World, a: ActorRef) -> HitPacket {
             crate::actors::WorldActorState::JakeSpitAllyHitBox(s) => crate::chars::jake::ally_spit::hit(s).clone(),
             crate::actors::WorldActorState::JerryActor(s) => crate::chars::tom_and_jerry::jerry::hit(s).clone(),
             crate::actors::WorldActorState::MouseTrap(s) => crate::chars::tom_and_jerry::trap::hit(s).clone(),
+            crate::actors::WorldActorState::ScriptedBody(s) => s.hit.clone(),
             crate::actors::WorldActorState::BananaGuard(s) => crate::items::banana_guard::hit(s).clone(),
             _ => crate::unported!("spawned hits: the hit of a world actor of this class", w, a),
         },
@@ -279,6 +280,10 @@ fn clank_hit(w: &World, a: ActorRef) -> HitPacket {
             // JerryRocket's override: its HitBoxDamage variable (`boxDamage`), not the handler's packet.
             if let crate::actors::ProjectileExt::JerryRocket(s) = &p.ext {
                 return crate::chars::tom_and_jerry::rocket::clank_hit(s).clone();
+            }
+            #[cfg(feature = "custom-fighters")]
+            if let Some(packet) = crate::package::full::pilot::packet(p) {
+                return packet.clone();
             }
             prj::clank_hit_props(w, p).map_or_else(|| p.hit.clone(), |c| HitPacket::from_props(&w.names, c, None))
         }
@@ -448,10 +453,19 @@ pub fn projectile_pause_tick(w: &mut World, id: crate::actors::ProjectileId) -> 
     true
 }
 
+fn owner_time(_w: &World, _a: ActorRef, raw: Real) -> Real {
+    #[cfg(feature = "custom-fighters")]
+    if let Some(s) = def(_w, _a).and_then(|d| d.p.get("@owner_pause")).and_then(Value::as_f64) {
+        return crate::math::narrow(s);
+    }
+    raw
+}
+
 /// The dealer's ApplyHitPauseToOwner pause on its owner (@16603-18248), x `scale`, behind the dealer's own.
 fn owner_pause(w: &mut World, a: ActorRef, hit: &HitPacket) {
     let raw = hit.hit_pause_time.unwrap_or(0.0);
     dealer_hit_pause(w, a, hit, raw * C::HIT_PAUSE_MULT);
+    let raw = owner_time(w, a, raw);
     if raw <= 0.0 || !flag(w, a, "ApplyHitPauseToOwner") {
         return;
     }
@@ -463,14 +477,15 @@ fn owner_pause(w: &mut World, a: ActorRef, hit: &HitPacket) {
 /// pause is given.
 fn spawned_owner_pause(w: &mut World, a: ActorRef, hit: &HitPacket, scale: impl FnOnce(&mut World) -> Real) {
     let raw = hit.hit_pause_time.unwrap_or(0.0);
-    let owner = raw > 0.0 && flag(w, a, "ApplyHitPauseToOwner");
+    let pause = owner_time(w, a, raw);
+    let owner = pause > 0.0 && flag(w, a, "ApplyHitPauseToOwner");
     if !owner && !(raw > 0.0 && receives_hit_pause(w, a)) {
         return;
     }
     let k = scale(w);
     dealer_hit_pause(w, a, hit, raw * C::HIT_PAUSE_MULT * k);
     if owner {
-        give_owner_pause(w, a, raw * C::HIT_PAUSE_MULT * k, raw);
+        give_owner_pause(w, a, pause * C::HIT_PAUSE_MULT * k, pause);
     }
 }
 
@@ -1356,6 +1371,10 @@ pub fn dealer_hit_non_player(w: &mut World, a: ActorRef, other_type: Real, victi
 /// the parent's handler (true: its destroy).
 fn spawned_hit_non_player(w: &mut World, a: ActorRef, other_type: Real, victim: ActorRef) -> bool {
     let t = crate::math::to_int32(other_type);
+    #[cfg(feature = "custom-fighters")]
+    if let ActorRef::Projectile(id) = a {
+        crate::package::full::supply::non_player(w, id);
+    }
     match a {
         ActorRef::Projectile(id) => match hooks_of(w, a).and_then(|h| h.hit_non_player) {
             Some(own) => {
@@ -1387,6 +1406,9 @@ fn actor_body_overlap(w: &mut World, a: ActorRef, b: crate::actors::ActorId, set
     let live = on && !dead(w, bref) && !dead(w, a);
     let cls = cls_of(w, bref);
     let meet_bodies = live && w.registry.actors.get(w.names.str(cls)).is_some_and(|k| k.spawned_meet_bodies);
+    // The shared scripted class also covers pawns. Those use the root and hurt capsules below.
+    #[cfg(feature = "custom-fighters")]
+    let meet_bodies = meet_bodies && !crate::package::full::entities::body(w, b).is_some_and(|s| s.life.is_some());
     let body: Option<ExtraHurt> =
         if live && !meet_bodies { world_hooks(w, cls).and_then(|h| h.pawn_body).and_then(|f| f(w, b)) } else { None };
     let mut over = false;
@@ -1515,7 +1537,11 @@ pub fn actor_damage_and_launch(
         any(w, b, dmg, causer);
     }
     let inst = w.fighter(b_owner).id;
-    light_hit_sound(w, hit, dmg, owner, at, by_fighter, inst);
+    let sound_owner = owner;
+    #[cfg(feature = "custom-fighters")]
+    let sound_owner =
+        hit.on_hit_sound.or(hit.on_hit_audio).and_then(|ev| hits::script_hit_bank(w, Some(causer), ev)).or(sound_owner);
+    light_hit_sound(w, hit, dmg, sound_owner, at, by_fighter, inst);
     // @3589-3668: a BPI_BaseFighter dealer's BPI_ControllerRumble(ControllerRumble), on the refused ForceKnockback
     // branch too (@8516 goto 3222).
     if by_fighter && let Some(o) = owner {
@@ -2109,6 +2135,10 @@ pub fn spawn_place_hits(w: &mut World, pr: ProjectileId) {
 /// IsProjectile branch: the class's own ReceiveAnyDamage (none for a Damage of 0) in place of
 /// ParentProjectilePhysics'. True: the actor is destroyed now.
 pub fn projectile_any_damage(w: &mut World, b: ProjectileId, dmg: Real, causer_type: i32, causer: ActorRef) -> bool {
+    #[cfg(feature = "custom-fighters")]
+    if w.actors.projectiles.get(b).is_some_and(|p| p.class == crate::actors::ProjectileClass::ScriptedShot) {
+        return crate::package::full::entities::damage(w, b, dmg, causer_type, causer);
+    }
     match hooks_of(w, ActorRef::Projectile(b)).and_then(|h| h.any_damage) {
         Some(any) => dmg != 0.0 && any(w, b, dmg, causer),
         None => prj::receive_damage(w, b, dmg, causer_type),

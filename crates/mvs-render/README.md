@@ -32,6 +32,10 @@ mirrors the build.
 10. `src/look.rs`: a look, a visual idea drawn into a real frame (the `preview` tool's). What its pixels share
     (waves, slow noise, a mean of the scene) goes in one of its `bakes`, a small picture made once a frame.
 
+[Package effects](src/fx/package.rs) validate templates and install actor trails before
+the first tick. [Menu models](src/menuscene/package.rs) keep the selected revision mounted
+while the preview or podium uses its clips and lights.
+
 ## How a frame flows
 The game's frame loop is `mvs-app` `src/run.rs`. For one frame:
 1. After the sim steps (`present_tick`), `ViewPoser::place` (mvs-view) places the views on the new tick, and

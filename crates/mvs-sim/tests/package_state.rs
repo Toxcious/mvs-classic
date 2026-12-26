@@ -11,9 +11,13 @@ use mvs_sim::{
 };
 use serde_json::{Value, json};
 const ID: &str = "mod.example.pip";
-const PIP: &str = include_str!("../../../examples/lab-fighters/pip.toml");
+const PIP: &str = include_str!("../../../examples/lab-fighters/pip/moves/main.toml");
 fn manifest() -> Value {
-    serde_json::from_str(include_str!("../../../examples/lab-fighters/pip.json")).unwrap()
+    serde_json::from_slice(
+        &mvs_fighter_format::author::header_text(include_str!("../../../examples/lab-fighters/pip/fighter.toml"))
+            .unwrap(),
+    )
+    .unwrap()
 }
 fn compile(m: Value, moves: &str) -> Result<Definition, String> {
     Definition::new(ID, Default::default())?
@@ -486,4 +490,76 @@ fn live_actor_cost() {
         assert_eq!(shots(&w), count * 2);
         println!("actors={} step={step:?} snapshot={:?}", shots(&w), now.elapsed() / 1000);
     }
+}
+
+const RESOURCES: &str = r#"
+[[moves]]
+name="Cast"
+button="attack"
+direction="neutral"
+slot="FullBody"
+air=false
+frames=12
+windows={}
+points={snap=2}
+cooldown="rest"
+uses="ammo"
+cycle="step"
+actions.3=[{op="add",target="meter",value=10}]
+"#;
+fn resources() -> Value {
+    json!({"state":[
+        {"name":"rest","kind":"cooldown","initial":0,"max":60,"reset":"stock_loss"},
+        {"name":"ammo","kind":"uses","initial":2,"max":2,"reset":"stock_loss"},
+        {"name":"step","kind":"counter","min":0,"initial":0,"max":1,"reset":"stock_loss"},
+        {"name":"meter","kind":"meter","initial":0,"max":100,"reset":"stock_loss"},
+    ],"guards":[{"name":"bonus","kind":"perk","perk":"Bonus"}]})
+}
+#[test]
+fn shared_cooldown_and_points_compile_once() {
+    let mut source = String::new();
+    for i in 0..24 {
+        source.push_str(&RESOURCES.replace("Cast", &format!("Cast{i}")));
+    }
+    compile(resources(), &source).unwrap();
+    for bad in ["snap=13", "snap=12"] {
+        assert!(compile(resources(), &RESOURCES.replace("snap=2", bad)).is_err());
+    }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn uses_turn_and_cooldown_replay() {
+    let mut w = build(1, resources(), RESOURCES);
+    slots(&mut w, 0)[1] = 2;
+    play(&mut w, "draw", 5);
+    assert_eq!(&slots(&mut w, 0)[1..4], &[1, 1, 10]);
+    play(&mut w, "", 15);
+    play(&mut w, "draw", 5);
+    assert_eq!(&slots(&mut w, 0)[1..4], &[1, 1, 10]);
+    play(&mut w, "", 60);
+    play(&mut w, "draw", 5);
+    assert_eq!(&slots(&mut w, 0)[1..4], &[0, 0, 20]);
+    play(&mut w, "", 60);
+    play(&mut w, "draw", 5);
+    assert_eq!(&slots(&mut w, 0)[1..4], &[0, 0, 20]);
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn package_taunts_and_intro_use_their_own_slots() {
+    let moves = format!("intro_frames=90\ntaunt_frames=[25,30,40,50]\n{RESOURCES}");
+    let base = build(1, resources(), &moves);
+    let id = base.players[0];
+    for (i, key) in ["taunt", "taunt2", "taunt3", "taunt4"].iter().enumerate() {
+        let mut w = base.clone();
+        let input = InputState { taunt: Some(u8::try_from(i).unwrap()), ..Default::default() };
+        replay(&mut w, |w| w.step(&[input]));
+        let m = w.fighter(id).montages.montage.as_ref().expect("taunt");
+        assert_eq!(w.names.str(m.montage.name), format!("@{ID}.{key}"));
+    }
+    let mut w = base;
+    mvs_sim::fighter::anim::play_intro_montage(&mut w, id);
+    let m = w.fighter(id).montages.dash_montage.as_ref().expect("intro");
+    assert_eq!(w.names.str(m.montage.name), format!("@{ID}.intro"));
 }

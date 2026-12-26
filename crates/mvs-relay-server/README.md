@@ -34,7 +34,7 @@ Two games, one relay, all on `127.0.0.1`. Make the scratch folders first (`.scra
    cargo run --release -p mvs-relay-server -- --host 127.0.0.1 --port 7790 --config .scratch/relay/mvs-relay.json
    ```
    Its start line gives the version, the wire and protocol numbers and the relay id:
-   `mvs-relay <version> (wire 7, game protocol 38), relay id r<32 hex>, port 7790 (TCP and UDP)`.
+   `mvs-relay <version> (wire 7, game protocol 42), relay id r<32 hex>, port 7790 (TCP and UDP)`.
    Rebuild and restart it after any change to `PROTOCOL` or the relay wire: a relay left running from before has the
    old numbers, and a game with newer ones will not use it.
 2. Write an online config, say `.scratch/relay/online.json`, with the id the relay printed:

@@ -148,6 +148,12 @@ fn post_event(ctl: &mut Ctl, acts: &[Id], opts: &Opts, now: u64, out: &mut Out) 
 // the kill behaviour is not judged against the threshold while paused; a muted bus's voices lose their aux sends
 // too.
 fn pause_all(ctl: &mut Ctl, except: &[Id], now: u64, out: &mut Out) {
+    #[cfg(feature = "custom-fighters")]
+    for (i, bus) in crate::package::BUSES.into_iter().enumerate() {
+        if !bus_under(ctl, Some(bus), except) {
+            ctl.package_paused[i] = true;
+        }
+    }
     let t = secs(now);
     for i in 0..ctl.voices.list.len() {
         let v = &ctl.voices.list[i];
@@ -177,6 +183,8 @@ fn pause_all(ctl: &mut Ctl, except: &[Id], now: u64, out: &mut Out) {
 /// Resume All: the paused voices go on (one paused before its start at its moved start), the state transitions
 /// take the time they were held with.
 fn resume_all(ctl: &mut Ctl, now: u64, out: &mut Out) {
+    #[cfg(feature = "custom-fighters")]
+    ctl.package_paused.fill(false);
     let t = secs(now);
     for i in 0..ctl.voices.list.len() {
         let Some(p) = ctl.voices.list[i].paused else { continue };
@@ -202,6 +210,21 @@ fn resume_all(ctl: &mut Ctl, now: u64, out: &mut Out) {
 /// Stops the sounds of a key over `fade` s: along the sound engine's stop curve when one is given, else a line.
 pub fn stop_key(ctl: &mut Ctl, key: Key, fade: f64, curve: Option<Curve>, now: u64, out: &mut Out) {
     stop_where(ctl, &|w: &Who| w.key == Some(key), fade, 0.0, true, curve, secs(now), out);
+}
+
+#[cfg(all(test, feature = "custom-fighters"))]
+#[test]
+fn package_pause_honors_bus_exceptions_and_resume() {
+    use std::sync::Arc;
+    let init = Arc::new(mvs_data::sound::InitBank::default());
+    let mirror = Arc::new(crate::RtpcMirror::new(&init));
+    let mut ctl = Ctl::new(init, mirror, crate::ctl::Rng::Seeded(0));
+    let (mut notes, _rx) = rtrb::RingBuffer::new(8);
+    let mut out = Out { controls: &mut Vec::with_capacity(16), notes: &mut notes };
+    pause_all(&mut ctl, &[crate::package::BUSES[1]], 0, &mut out);
+    assert_eq!(ctl.package_paused, [true, false, true, true, true]);
+    resume_all(&mut ctl, 512, &mut out);
+    assert!(!ctl.package_paused.iter().any(|&p| p));
 }
 
 /// Stops every sound but those of the key or group hashed `keep` (a key `<keep>:<name>` is in the group).

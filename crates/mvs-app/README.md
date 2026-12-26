@@ -75,12 +75,47 @@ All under `src/`.
   from a script of keys with no window), `bin/film-matte.rs` (a studio film's two takes made into pictures with an
   alpha channel).
 
-### Offline Lab packages
+### Custom fighter packages
 
-With `custom-fighters` enabled, [packages.rs](src/packages.rs) discovers and validates JSON manifests in
-`MVS_LAB_FIGHTERS`. A manifest can opt in to a TOML file of the same stem. The preparation key includes
-both files' contents. Direct and prepared starts share dependency resolution before binding the world.
-See [the Lab examples](../../docs/custom-fighters-plan.md#trying-the-lab-prototype).
+[Script a fighter trial](../../examples/fighter-trials/README.md) with an imported store.
+[trial.rs](src/packages/trial.rs) compares direct and prepared matches, checks move
+coverage and replays inputs from checkpoints. [rig/trial.rs](src/packages/rig/trial.rs)
+samples the selected clip, visible parts and cue bits without opening a window.
+
+[Use fighter-check](../../docs/making-fighters.md#check-a-package) to validate
+a folder without starting the game. [preflight.rs](src/packages/preflight.rs) asks the same
+loader for move descriptions and reports missing clips alongside the validated revisions.
+The `package-parity` feature adds developer tests for catalog loading, signature perks, prepared
+matches and actor counts after rewind. With `MVS_STORE` set to the local import, run
+`cargo test --profile trace -p mvs-app --features package-parity --lib packages:: -- --ignored --skip projectile_wall_policy`.
+The wall test takes a separate trial folder and suite.
+
+[Full presentations](../../docs/fighter-presentation.md) are mounted by
+[presentation.rs](src/packages/presentation.rs) on the match's copy of the fighter.
+The plan keeps the qualified resources alive through preparation, play and rewind.
+[The comparison](src/packages/tests/presentation.rs) also needs the `m4-flow` recording in
+`MVS_RUST_TRACES`. It checks poses, actor draws, particles, camera, HUD and posted sound calls.
+For a second run set `MVS_PARITY_PIXELS=1` on a Direct3D machine and use `--test-threads=1`.
+Set `MVS_PARITY_PNG` to an absolute scratch directory to keep the paired frames.
+The left side is native. The right side loads a temporary fighter from the same import.
+These comparisons never need a sound device. Keep generated data outside version control.
+
+The default build includes custom fighters. The launcher switch starts off.
+[install.rs](src/packages/install.rs) stages and validates packages before installation.
+[library.rs](src/packages/library.rs) caches the enabled catalog and computes the complete
+online roster. Missing or invalid gameplay files block admission. Only the offline Lab
+accepts a creator's override in MVS_LAB_FIGHTERS. [catalog.rs](src/packages/catalog.rs) reads the selected
+packages. For `simulation = 1` it feeds the same JSON and sample bytes to the simulation compiler,
+gameplay digest and preparation key. The short form uses lowered TOML moves and an optional guest.
+[rig.rs](src/packages/rig.rs) selects the current clip.
+[glb.rs](src/packages/rig/glb.rs) converts the model and clips to the normal stage formats.
+[paths.rs](src/packages/rig/glb/paths.rs) bakes optional bone tracks before the gameplay digest.
+Direct and prepared starts share dependency resolution before binding the world.
+[library.rs](src/packages/rig/library.rs) resolves timed mesh exclusions at load.
+[offsets.rs](src/packages/rig/offsets.rs) adds display-only translations to the sampled
+bone matrices and attached bursts. Both use the current clip
+frame, so a seek requires no event history. See [timing](../../tools/fighter-assets/README.md#time-a-mesh-or-bone-change).
+See [the Lab examples](../../examples/lab-fighters/README.md#play).
 
 ## Windows and Linux
 Each platform-specific part is a pair of files with the same public items and signatures, one picked at build time:

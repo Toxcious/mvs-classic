@@ -5,12 +5,14 @@
 //! A panic of the core in a record's step is a bug and is not caught.
 
 use indexmap::IndexSet;
+use mvs_protocol::fighters::{FighterRow, is_fighter_key};
 use mvs_protocol::loadout::{cosmetics_of, read_loadout, with_cosmetics};
 use mvs_protocol::messages::{PmAll, PmEndWhy, QueueWhy, ServerMessage};
 use mvs_protocol::online::{PlayerCosmetics, PmBegin, PmKind, PmPick, PmRematch, QueueMode, QueuePlayer, SEED_MAX};
 use mvs_protocol::profile::HistoryMode;
 use mvs_protocol::queue_rules::{
-    PM_BOT_LOCK_MS, PM_BOT_RELOCK_MS, VOTE_BOT_GAP_MS, VOTE_BOT_MS, clean_perks, queue_teams, set_games, set_wins,
+    PM_BOT_LOCK_MS, PM_BOT_RELOCK_MS, VOTE_BOT_GAP_MS, VOTE_BOT_MS, clean_fighter_perks, clean_perks, queue_teams,
+    set_games, set_wins,
 };
 use mvs_protocol::record::{FactPlayer, RecordFacts, ReportRules, agree, build_record, match_trackers, read_report};
 use mvs_protocol::roster::{CHARACTERS, DEFAULT_CHARACTER};
@@ -24,9 +26,14 @@ use crate::lobby::{base36, js_len};
 use crate::ways::At;
 
 /// A pick as a game sends it (pm.preview, pm.lock): a character of CHARACTERS ('' the default one) and a skin's
-/// name; None: not one (pickOf).
-fn pick_of(m: &Map<String, Value>) -> Option<PmPick> {
+/// name; None: not one (pickOf). (the port's own) Or one of the pre-match's custom fighters, whose costumes' ids are up
+/// to 80 characters.
+fn pick_of(m: &Map<String, Value>, fighters: &[FighterRow]) -> Option<PmPick> {
     let (c, s) = (m.get("character")?.as_str()?, m.get("skin")?.as_str()?);
+    if fighters.iter().any(|r| r.id == c) {
+        let skin = crate::core::package_skin(m.get("skin"))?;
+        return Some(PmPick { character: c.to_string(), skin });
+    }
     if js_len(c) > 64 || js_len(s) > 64 {
         return None;
     }
@@ -141,6 +148,7 @@ impl Core {
             rotation: false,
             quit: IndexSet::new(),
             desync: false,
+            fighters: Vec::new(),
         };
         let key = self.new_pm_id();
         self.pms.insert(key, pm);
@@ -371,6 +379,7 @@ impl Core {
             })
             .collect();
         let (pid, kind, mode, team_style) = (p.id.clone(), p.kind, p.mode, p.team_style);
+        let fighters = p.fighters.clone();
         for k in p.humans.clone() {
             let begin = PmBegin {
                 id: pid.clone(),
@@ -382,6 +391,7 @@ impl Core {
                 me: slot_u32(self.c(k).slot),
                 rematch: rematch.clone(),
                 watcher: None,
+                fighters: fighters.clone(),
             };
             self.send(k, &ServerMessage::PmBegin(begin));
         }
@@ -402,6 +412,7 @@ impl Core {
                 me: no_slot,
                 rematch: None,
                 watcher: Some(u32::try_from(i).expect("a watcher index")),
+                fighters: fighters.clone(),
             };
             self.send(k, &ServerMessage::PmBegin(begin));
         }
@@ -650,6 +661,7 @@ impl Core {
             me: u32::try_from(mvs_protocol::match_wire::MAX_SLOTS).expect("a slot count"),
             rematch: None,
             watcher: None,
+            fighters: p.fighters.clone(),
         });
         if let Some(m) = self.matches.get_mut(&m) {
             m.played = Some(played);
@@ -730,6 +742,7 @@ impl Core {
                 }
             })
             .collect();
+        let modded = !p.fighters.is_empty();
         let (team_style, lobby, map, game) = (p.team_style, p.kind == PmKind::Lobby, p.map.clone(), p.game);
         let mut id = [0u8; 12];
         self.rand.bytes(&mut id);
@@ -751,6 +764,7 @@ impl Core {
         };
         let pending = peers.iter().map(|&k| self.c(k).slot).collect();
         let pl = Played {
+            modded,
             facts,
             game: if lobby { 1 } else { game },
             rules,
@@ -825,7 +839,10 @@ impl Core {
         let ended_at = self.rand.wall_ms();
         let p = &self.played[&pl];
         let record = build_record(&p.facts, &agreed, ended_at);
-        let trackers = match_trackers(&record, agreed.report.as_ref(), &p.left);
+        // A modded session reports its provenance and awards no career credit, even for beta picks.
+        let modded = p.modded;
+        let trackers =
+            if modded { Default::default() } else { match_trackers(&record, agreed.report.as_ref(), &p.left) };
         let (game, left_slots) = (p.game, p.left.clone());
         let names: Vec<&str> = record.players.iter().map(|x| x.name.as_str()).collect();
         let line = format!(
@@ -855,7 +872,8 @@ impl Core {
             let msg = ServerMessage::MatchRecord {
                 record: record.clone(),
                 game,
-                totals: !record.custom && !left,
+                modded,
+                totals: !modded && !record.custom && !left,
                 trackers: trackers.get(&x.id).cloned(),
                 left: left.then_some(true),
             };
@@ -1034,9 +1052,9 @@ impl Core {
     /// debounce): kept as its latest (the pick time's lock) and passed to its human team-mates only.
     pub(crate) fn on_pm_preview(&mut self, k: ConnKey, m: &Map<String, Value>) {
         let Some(pm) = self.c(k).pm else { return };
-        let pick = pick_of(m);
         let slot = slot_index(self.c(k).slot);
         let p = self.pm(pm);
+        let pick = pick_of(m, &p.fighters);
         let Some(pick) = pick else { return };
         if p.phase != PmPhase::Pick || p.picks[slot].is_some() {
             return;
@@ -1058,13 +1076,21 @@ impl Core {
     /// nothing).
     pub(crate) fn on_pm_lock(&mut self, k: ConnKey, m: &Map<String, Value>) {
         let Some(pm) = self.c(k).pm else { return };
-        let Some(pick) = pick_of(m) else { return };
         let slot = slot_index(self.c(k).slot);
         let p = self.pm(pm);
+        let Some(pick) = pick_of(m, &p.fighters) else { return };
         if p.phase == PmPhase::Pick && p.picks[slot].is_none() {
             self.keep_loadout(pm, slot, &pick, m.get("loadout"));
         }
         self.lock_slot(pm, slot, pick);
+    }
+
+    /// A perk list as the slot's game sent it, cleaned by its pick: a custom fighter has perks of its own.
+    fn slot_perks(&self, pm: PmId, slot: usize, v: &Value) -> Vec<String> {
+        match &self.pm(pm).picks[slot] {
+            Some(p) if is_fighter_key(&p.character) => clean_fighter_perks(v),
+            _ => clean_perks(v),
+        }
     }
 
     /// pm.perks { perks }: a human's perks in the perk phase, once (a second message changes nothing): pm.ready to
@@ -1076,7 +1102,8 @@ impl Core {
         if p.phase != PmPhase::Perks || p.perks[slot].is_some() {
             return;
         }
-        self.pm_mut(pm).perks[slot] = Some(clean_perks(m.get("perks").unwrap_or(&Value::Null)));
+        let perks = self.slot_perks(pm, slot, m.get("perks").unwrap_or(&Value::Null));
+        self.pm_mut(pm).perks[slot] = Some(perks);
         self.tell_humans(pm, &ServerMessage::PmReady { slot: u32::try_from(slot).expect("a slot") });
         self.tell_watchers(pm, &ServerMessage::PmReady { slot: u32::try_from(slot).expect("a slot") });
         let p = self.pm(pm);
@@ -1098,7 +1125,7 @@ impl Core {
             return;
         }
         let Some(perks) = m.get("perks").filter(|v| v.is_array()) else { return };
-        let perks = clean_perks(perks);
+        let perks = self.slot_perks(pm, slot, perks);
         self.pm_mut(pm).perk_previews[slot] = Some(perks.clone());
         // (past its budget a preview is not passed on: the next one carries the slots as they are by then)
         let now = self.now;

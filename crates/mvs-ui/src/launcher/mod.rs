@@ -315,6 +315,54 @@ pub struct SettingsView {
     pub shortcuts: Shortcuts,
 }
 
+#[cfg(feature = "custom-fighters")]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FighterView {
+    pub folder: String,
+    pub checking: bool,
+    pub on: bool,
+    pub note: String,
+    /// The fighter to replace waits for the player's answer.
+    pub replace: Option<FighterSwap>,
+    pub rows: Vec<FighterRow>,
+}
+#[cfg(feature = "custom-fighters")]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FighterName {
+    pub name: String,
+    pub creator: String,
+    pub version: u32,
+}
+/// Two fighters of one id: anyone can give theirs the id of another's.
+#[cfg(feature = "custom-fighters")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct FighterSwap {
+    pub old: FighterName,
+    pub new: FighterName,
+}
+#[cfg(feature = "custom-fighters")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct FighterRow {
+    /// Only id-named package directories may be deleted through the launcher.
+    pub managed: bool,
+    pub portrait: Option<std::sync::Arc<crate::element::LabAtlas>>,
+    pub id: String,
+    pub name: String,
+    pub creator: String,
+    pub page: String,
+    pub version: u32,
+    pub on: bool,
+}
+#[cfg(feature = "custom-fighters")]
+#[derive(Clone, Debug, PartialEq)]
+pub enum FighterAction {
+    Master,
+    Toggle(String),
+    Remove(String),
+    Confirm,
+    Cancel,
+}
+
 /// What the launcher shows this frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Model {
@@ -334,6 +382,9 @@ pub struct Model {
     pub notes: Vec<notes::PatchNote>,
     /// (the port's own) The Mods page over Home, and Home's "N mods on".
     pub mods: mods::ModsView,
+    pub adding_mod: bool,
+    #[cfg(feature = "custom-fighters")]
+    pub fighters: FighterView,
 }
 
 /// The player's choices.
@@ -414,15 +465,16 @@ pub enum Action {
     BetaTyped(String),
     /// (the port's own) The Mods page opened: the app looks at the folder at once.
     ModsOpened,
+    #[cfg(feature = "custom-fighters")]
+    Fighters(FighterAction),
     /// The "Use mods" switch, a mod's switch (its file), a mod moved to a place of the list.
     ToggleUseMods,
     ToggleMod(String),
     MoveMod(String, usize),
-    OpenModsFolder,
     BrowseMods,
-    /// The file picker for a .pak or .zip.
-    AddMod,
-    ApplyMods,
+    ModdingGuide,
+    OpenModsFolder,
+    RemoveMod(String),
     /// After an apply failed: the game without the mod layer.
     PlayWithoutMods,
     /// The title bar's buttons (launcher.ts win-min, win-close).
@@ -500,12 +552,13 @@ struct PageState {
     beta_box: String,
     /// The beta step's problem line was scrolled into view (once each time one appears).
     beta_problem_shown: bool,
-    /// (the port's own) The Mods page over Home: open, the mod opened in it (its file), the list's scroll, a row
+    /// (the port's own) The Mods page over Home: open, a pending removal, the list's scroll, a row
     /// being dragged, the pointer's button last frame (a press starts a drag).
     mods: bool,
-    mod_open: Option<String>,
+    remove_mod: Option<String>,
+    #[cfg(feature = "custom-fighters")]
+    cosmetic_tab: bool,
     mods_scroll: f32,
-    library_scroll: f32,
     drag: Option<Drag>,
     was_down: bool,
     /// The scroll bar held by the pointer (any pane's).
@@ -525,6 +578,9 @@ struct Drag {
 impl PageState {
     /// Cancel the topmost interaction first.
     fn escape(&mut self, classic: bool) {
+        if self.mods && self.remove_mod.take().is_some() {
+            return;
+        }
         if classic {
             self.bar = None;
             if self.guide {
@@ -554,11 +610,7 @@ impl PageState {
         self.guide = false;
         self.menu = false;
         self.note = None;
-        if self.mod_open.take().is_none() {
-            self.mods = false;
-        } else if classic {
-            self.mods_scroll = self.library_scroll;
-        }
+        self.mods = false;
         self.drag = None;
     }
 
@@ -643,11 +695,15 @@ const FINN: u32 = 4;
 const JAKE: u32 = 5;
 const VELMA: u32 = 6;
 const RICK: u32 = 7;
-const NOTE_PICTURES: u32 = 8;
+/// Keep the portrait cache bounded and separate from patch notes.
+pub const FIGHTER_PICTURES: usize = 64;
+const NOTE_PICTURES: u32 = 8 + FIGHTER_PICTURES as u32;
 
 /// The launcher's page on the GPU.
 pub struct LauncherUi {
     painter: Painter,
+    #[cfg(feature = "custom-fighters")]
+    portraits: Vec<Option<std::sync::Arc<crate::element::LabAtlas>>>,
     fonts: Fonts,
     stars: [Vec<sky::Star>; 3],
     hand: bool,
@@ -669,7 +725,15 @@ impl LauncherUi {
     pub fn new(gpu: &Gpu) -> Result<LauncherUi> {
         let mut painter = Painter::new(gpu)?;
         painter.set_picture(WORDMARK, Some(sky::wordmark_texture(gpu)?.into()));
-        Ok(LauncherUi { hand: false, painter, fonts: Fonts::new()?, stars: sky::stars(), page: PageState::default() })
+        Ok(LauncherUi {
+            #[cfg(feature = "custom-fighters")]
+            portraits: Vec::new(),
+            hand: false,
+            painter,
+            fonts: Fonts::new()?,
+            stars: sky::stars(),
+            page: PageState::default(),
+        })
     }
 
     /// Background and full portraits from the imported store.
@@ -717,17 +781,48 @@ impl LauncherUi {
         self.page.note_scroll = 0.0;
     }
 
-    /// (the port's own) The Mods page opened over Home (`file`: the mod opened in it), or closed (None): a tool's
-    /// pictures, and a file dropped on the window.
-    pub fn open_mods(&mut self, open: Option<Option<String>>) {
-        self.page.mods = open.is_some();
-        self.page.mod_open = open.flatten();
+    /// Show or close the Mod Library and clear transient row interactions.
+    pub fn open_mods(&mut self, open: bool) {
+        self.page.remove_mod = None;
+        self.page.mods = open;
         self.page.mods_scroll = 0.0;
         self.page.drag = None;
         if self.page.mods {
             self.page.settings = false;
             self.page.menu = false;
             self.page.note = None;
+        }
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    pub fn cosmetic_tab(&self) -> bool {
+        self.page.cosmetic_tab
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    pub fn set_cosmetic_tab(&mut self, cosmetic: bool) {
+        self.page.cosmetic_tab = cosmetic;
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    fn upload_portraits(&mut self, gpu: &Gpu, rows: &[FighterRow]) {
+        let count = rows.len().min(FIGHTER_PICTURES);
+        for i in count..self.portraits.len() {
+            self.painter.set_picture(8 + i as u32, None);
+        }
+        self.portraits.resize(count, None);
+        for (i, (old, row)) in self.portraits.iter_mut().zip(rows).enumerate() {
+            match (&old, &row.portrait) {
+                (Some(a), Some(b)) if std::sync::Arc::ptr_eq(a, b) => continue,
+                (None, None) => continue,
+                _ => {}
+            }
+            let texture = row
+                .portrait
+                .as_ref()
+                .and_then(|p| paint::picture_texture(gpu, p.size[0], p.size[1], &p.pixels).ok().map(Into::into));
+            self.painter.set_picture(8 + i as u32, texture);
+            old.clone_from(&row.portrait);
         }
     }
 
@@ -783,6 +878,9 @@ impl LauncherUi {
     ) -> Result<Vec<Action>> {
         let (size, s) = fit([target.desc.size[0], target.desc.size[1]]);
         let pointer = Pointer { at: pointer.at.map(|p| [p[0] / s, p[1] / s]), ..pointer };
+        if !self.page.mods {
+            self.page.remove_mod = None;
+        }
         if keys.contains(&"Escape") {
             self.page.escape(tree_fort_enabled());
         }
@@ -806,7 +904,6 @@ impl LauncherUi {
                 self.page.menu = false;
                 self.page.note = None;
                 self.page.mods = false;
-                self.page.mod_open = None;
                 self.page.drag = None;
             }
             if m.screen != Screen::Beta {
@@ -814,6 +911,12 @@ impl LauncherUi {
             }
             self.page.scroll = [0.0; 3];
             self.page.screen = m.screen;
+        }
+        #[cfg(feature = "custom-fighters")]
+        if self.page.mods {
+            self.upload_portraits(gpu, &m.fighters.rows);
+        } else if !self.portraits.is_empty() {
+            self.upload_portraits(gpu, &[]);
         }
         if self.painter.has_picture(HOME_PICTURE) && self.page.picture_at.is_none() && m.screen == Screen::Home {
             self.page.picture_at = Some(t);
@@ -896,20 +999,18 @@ fn local_seconds() -> u64 {
 
 #[cfg(test)]
 mod navigation_tests {
-    use super::{Focus, PageState};
+    use super::{Focus, Gpu, HomeState, LauncherUi, Model, PageState, Pointer, Screen, Texture, tree_fort_enabled};
 
-    #[test]
-    fn play_hand_follows_the_live_part_of_the_split_button() {
-        use super::{Gpu, HomeState, LauncherUi, Model, Pointer, Screen, tree_fort_enabled};
+    fn launcher() -> Option<(Gpu, Texture, LauncherUi)> {
         use mvs_d3d::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
         use mvs_render::gpu::{TexDesc, TexKind, TexViews};
 
         if !tree_fort_enabled() {
-            return;
+            return None;
         }
         let Ok(gpu) = Gpu::new(None, false) else {
-            eprintln!("No GPU for the launcher cursor check");
-            return;
+            eprintln!("No GPU for the launcher navigation check");
+            return None;
         };
         let target = gpu
             .texture(
@@ -923,7 +1024,13 @@ mod navigation_tests {
                 &[],
             )
             .unwrap();
-        let mut ui = LauncherUi::new(&gpu).unwrap();
+        let ui = LauncherUi::new(&gpu).unwrap();
+        Some((gpu, target, ui))
+    }
+
+    #[test]
+    fn play_hand_follows_the_live_part_of_the_split_button() {
+        let Some((gpu, target, mut ui)) = launcher() else { return };
         let mut m = Model { screen: Screen::Home, ..Model::default() };
         for (state, x, hand) in [
             (HomeState::Ready, 150., true),
@@ -937,6 +1044,136 @@ mod navigation_tests {
             assert!(actions.is_empty());
             assert_eq!(ui.hand_cursor(), hand, "{state:?} at {x}");
         }
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn fighter_controls_wait_for_the_check_and_ask_before_removing() {
+        use super::{Action::Fighters, FighterAction as A, FighterRow};
+
+        let Some((gpu, target, mut ui)) = launcher() else { return };
+        let mut m = Model { screen: Screen::Home, ..Model::default() };
+        ui.open_mods(true);
+        ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 0.).unwrap();
+        let mut click = |m: &Model, x, y| {
+            let at = Pointer { at: Some([x, y]), click: true, ..Pointer::default() };
+            ui.frame(&gpu, &target, m, at, &[], &[], 1.).unwrap()
+        };
+        assert_eq!(click(&m, 1030., 213.), [Fighters(A::Master)]);
+        assert_eq!(click(&m, 1000., 96.), [super::Action::OpenModsFolder]);
+        assert!(click(&m, 800., 96.).is_empty());
+        m.fighters.checking = true;
+        assert_eq!(click(&m, 1000., 96.), [super::Action::OpenModsFolder]);
+        m.fighters.checking = false;
+        m.fighters.on = true;
+        let id = String::from("mod.test.launcher");
+        m.fighters.rows.push(FighterRow {
+            managed: true,
+            id: id.clone(),
+            portrait: None,
+            name: "Example".into(),
+            creator: String::new(),
+            page: String::new(),
+            version: 1,
+            on: true,
+        });
+        m.fighters.on = false;
+        assert!(click(&m, 1030., 310.).is_empty());
+        m.fighters.on = true;
+        assert_eq!(click(&m, 1030., 310.), [Fighters(A::Toggle(id.clone()))]);
+        assert!(click(&m, 945., 310.).is_empty());
+        assert_eq!(click(&m, 410., 391.), [Fighters(A::Remove(id))]);
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn paused_cosmetics_keep_their_selection_and_only_failures_offer_a_fallback() {
+        use super::{
+            Action,
+            mods::{Applied, ModRow},
+        };
+        let Some((gpu, target, mut ui)) = launcher() else { return };
+        let mut m = Model { screen: Screen::Home, ..Model::default() };
+        m.mods.rows.push(ModRow { file: "a.pak".into(), on: true, ..Default::default() });
+        m.mods.applied = Applied::Pending;
+        ui.open_mods(true);
+        ui.set_cosmetic_tab(true);
+        ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 0.).unwrap();
+        let mut click = |m: &Model, x, y| {
+            let p = Pointer { at: Some([x, y]), click: true, ..Pointer::default() };
+            ui.frame(&gpu, &target, m, p, &[], &[], 1.).unwrap()
+        };
+        assert!(click(&m, 1030., 310.).is_empty());
+        assert!(click(&m, 1000., 619.).is_empty());
+        m.mods.use_mods = true;
+        assert_eq!(click(&m, 1030., 310.), [Action::ToggleMod("a.pak".into())]);
+        m.mods.applied = Applied::Failed("test".into());
+        assert_eq!(click(&m, 1000., 619.), [Action::PlayWithoutMods]);
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn cosmetic_clicks_stay_in_the_list_and_drag_reorders() {
+        use super::{Action, mods::ModRow};
+        let Some((gpu, target, mut ui)) = launcher() else { return };
+        let mut m = Model { screen: Screen::Home, ..Model::default() };
+        m.mods.use_mods = true;
+        m.mods.rows = ["a.pak", "b.pak"]
+            .into_iter()
+            .map(|name| ModRow { file: name.into(), name: name.into(), on: true, ..Default::default() })
+            .collect();
+        ui.open_mods(true);
+        ui.set_cosmetic_tab(true);
+        ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 0.).unwrap();
+        let click = |ui: &mut LauncherUi, x, y| {
+            let p = Pointer { at: Some([x, y]), click: true, ..Pointer::default() };
+            ui.frame(&gpu, &target, &m, p, &[], &[], 1.).unwrap()
+        };
+        assert_eq!(click(&mut ui, 1030., 213.), [Action::ToggleUseMods]);
+        assert_eq!(click(&mut ui, 1030., 310.), [Action::ToggleMod("a.pak".into())]);
+        assert!(click(&mut ui, 945., 310.).is_empty());
+        assert_eq!(ui.page.remove_mod.as_deref(), Some("a.pak"));
+        assert_eq!(click(&mut ui, 410., 391.), [Action::RemoveMod("a.pak".into())]);
+        assert!(click(&mut ui, 500., 310.).is_empty());
+        assert!(ui.mods_open() && ui.cosmetic_tab());
+        assert_eq!(click(&mut ui, 1030., 310.), [Action::ToggleMod("a.pak".into())]);
+        for (down, y) in [(true, 310.), (true, 405.), (false, 405.)] {
+            let p = Pointer { at: Some([500., y]), down, click: !down, ..Pointer::default() };
+            let actions = ui.frame(&gpu, &target, &m, p, &[], &[], 1.).unwrap();
+            if !down {
+                assert_eq!(actions, [Action::MoveMod("a.pak".into(), 1)]);
+            }
+        }
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn library_tabs_open_the_active_folder_and_reset_scroll() {
+        use super::Action;
+        let Some((gpu, target, mut ui)) = launcher() else { return };
+        let m = Model { screen: Screen::Home, ..Model::default() };
+        ui.open_mods(true);
+        ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 0.).unwrap();
+        let click = |ui: &mut LauncherUi, x, y| {
+            let p = Pointer { at: Some([x, y]), click: true, ..Pointer::default() };
+            ui.frame(&gpu, &target, &m, p, &[], &[], 1.).unwrap()
+        };
+        assert_eq!(click(&mut ui, 1000., 96.), [Action::OpenModsFolder]);
+        ui.page.mods_scroll = 140.;
+        assert!(click(&mut ui, 850., 152.).is_empty());
+        assert!(ui.cosmetic_tab());
+        assert_eq!(ui.page.mods_scroll, 0.);
+        assert_eq!(click(&mut ui, 1000., 96.), [Action::OpenModsFolder]);
+        assert_eq!(click(&mut ui, 800., 96.), [Action::BrowseMods]);
+        assert_eq!(click(&mut ui, 80., 295.), [Action::ModdingGuide]);
+        ui.open_mods(false);
+        ui.open_mods(true);
+        assert!(ui.cosmetic_tab());
+        assert!(click(&mut ui, 510., 152.).is_empty());
+        assert!(!ui.cosmetic_tab());
+        assert_eq!(click(&mut ui, 80., 295.), [Action::ModdingGuide]);
+        assert!(click(&mut ui, 800., 96.).is_empty());
+        assert_eq!(click(&mut ui, 1000., 96.), [Action::OpenModsFolder]);
     }
 
     #[test]
@@ -953,12 +1190,18 @@ mod navigation_tests {
     }
 
     #[test]
-    fn escape_returns_to_the_previous_mod_row() {
-        let mut st =
-            PageState { mods: true, library_scroll: 275., mod_open: Some("example".into()), ..Default::default() };
+    #[cfg(feature = "custom-fighters")]
+    fn escape_cancels_fighter_removal_before_closing_mods() {
+        let mut st = PageState { mods: true, remove_mod: Some("example".into()), ..Default::default() };
         st.escape(true);
-        assert!(st.mods && st.mod_open.is_none());
-        assert_eq!(st.mods_scroll, 275.);
+        assert!(st.mods && st.remove_mod.is_none());
+        st.escape(true);
+        assert!(!st.mods);
+    }
+
+    #[test]
+    fn escape_closes_the_mod_list() {
+        let mut st = PageState { mods: true, ..Default::default() };
         st.escape(true);
         assert!(!st.mods);
     }

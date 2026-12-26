@@ -25,6 +25,10 @@ and one pack file per kind. `mvs-import` writes it (`writer`, `manage`); `mvs-da
   importer and by the launcher before it offers Play. `write_manifest`, `clean_store`, `pack_complete`, the file
   names (`MANIFEST`, `LOCK`, `is_layout_file`).
 - `src/layer.rs`: the mod layer's manifest and `NEVER_LAYERED` (`gamedata`: the sim never reads a mod).
+- `src/cosmetics.rs` gives a custom fighter its own names for imported visuals and sounds and stores its checked
+  draw description. `src/cosmetics/glb.rs` accepts the app's converted GLB outputs. Hold `Cosmetics` with the
+  package for as long as it can be drawn. These names include the
+  package digest, are private to the opened store and never appear in `Pack::paths`.
 - `src/cache.rs`: `Cache`, what the game builds from entries, kept once per process and trimmed by budget.
 
 ## How a read flows

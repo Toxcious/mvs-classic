@@ -23,6 +23,10 @@ const ENTERED: &[&[&str]] = &[crate::fx::chars::lebron::SHOCKWAVES];
 
 /// Whether `cls` is drawn here.
 fn entered(cls: &str) -> bool {
+    #[cfg(feature = "custom-fighters")]
+    if cls.starts_with("@wave#") {
+        return true;
+    }
     SHOCKWAVES.contains(&cls) || ENTERED.iter().any(|l| l.contains(&cls))
 }
 
@@ -89,7 +93,10 @@ impl Shockwave {
             return; // (warned by the decal pass)
         }
         let Some(owner) = w.by_id(fighter) else { return };
-        let Some(def) = actor_def(w, ActorRef::Fighter(owner), cls) else { return };
+        let def = actor_def(w, ActorRef::Fighter(owner), cls);
+        #[cfg(feature = "custom-fighters")]
+        let def = fx.packages.actors.get(w.names.str(cls)).map(AsRef::as_ref).or(def);
+        let Some(def) = def else { return };
         let Some(sys) = text(&def.p, &format!("Particle{n}")).map(str::to_string) else { return };
         let facing = at[2];
         let team = fx.team(fighter);
@@ -132,9 +139,10 @@ fn place_shockwave_decals(fx: &mut Fx, w: &World) {
             unknown(cls);
             continue;
         }
-        let Some(dc) =
-            actor_def(w, ActorRef::Actor(aid), a.cls).and_then(|d| d.components.get("Decal")).and_then(Value::as_obj)
-        else {
+        let def = actor_def(w, ActorRef::Actor(aid), a.cls);
+        #[cfg(feature = "custom-fighters")]
+        let def = fx.packages.actors.get(cls).map(AsRef::as_ref).or(def);
+        let Some(dc) = def.and_then(|d| d.components.get("Decal")).and_then(Value::as_obj) else {
             continue;
         };
         let Some(material) = text(dc, "DecalMaterial") else { continue };

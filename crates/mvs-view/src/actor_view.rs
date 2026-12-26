@@ -398,9 +398,9 @@ impl SkinnedActor {
         }
     }
 
-    /// A bone by its name, as an FName compares: without case.
+    /// Match the same bone as the animation rig.
     pub fn bone(&self, name: &str) -> Option<usize> {
-        self.names.iter().position(|n| n.eq_ignore_ascii_case(name))
+        self.info.skeleton.as_ref()?.bone_index(name)
     }
 
     /// The skeleton an [`crate::actor_anim`] runner poses, its rig bound to `clips` (the actor plays from one clip

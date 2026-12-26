@@ -19,6 +19,7 @@ pub mod box_pose;
 pub mod branches;
 pub mod grouped;
 pub mod machines;
+pub(crate) mod masked;
 pub mod montages;
 pub mod notify_sink;
 pub mod overrides;

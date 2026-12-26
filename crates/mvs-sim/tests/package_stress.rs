@@ -10,7 +10,7 @@ use mvs_sim::{
 use std::time::Instant;
 
 const ID: &str = "mod.example.stress";
-const MOVES: &str = include_str!("../../../examples/lab-fighters/stress.toml");
+const MOVES: &str = include_str!("../../../examples/lab-fighters/stress/moves/main.toml");
 const ATTACK: InputState = InputState { attack: true, ..mvs_sim::input::NO_INPUT };
 
 fn build(n: usize) -> World {

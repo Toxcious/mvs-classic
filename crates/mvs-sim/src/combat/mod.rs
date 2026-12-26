@@ -8,6 +8,7 @@ pub mod boxes;
 pub mod buff_class;
 pub mod buffs;
 pub mod conditions;
+pub(crate) mod confetti;
 pub mod decay;
 pub mod defense;
 pub mod disguise;

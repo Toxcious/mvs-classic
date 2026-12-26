@@ -50,16 +50,33 @@ const CURVES: [Curve; 10] = [
 /// play / stop ratio to 0 with bUseReciprocalCurve; CAkTransition::InitParameters (18003e6b0) takes curve 8 - c on
 /// the fade-out (InvSCurve and SCurve kept; Constant: silent at once) over N = (ms - 1 + 21) / 21 audio frames
 /// (integer division, g_msPerBufferTick 21; a frame is 1024 samples), and ComputeTransition (18003e530) sets the
-/// ratio interp(k / N) at frame k; at frame N the voice stops. The ratio is a linear gain on the voice. Writes the
-/// ratios of frames 0..=N (the last 0) to `out`; false for a stop at once (0 ms, or Constant).
-pub fn stop_ratios(curve: Curve, ms: f64, out: &mut Vec<f64>) -> bool {
-    out.clear();
+/// ratio interp(k / N) at frame k; at frame N the voice stops. The ratio is a linear gain on the voice.
+fn stop_shape(curve: Curve, ms: f64) -> Option<(f64, Curve)> {
     let c = CURVES.iter().position(|&k| k == curve).expect("every curve is in the table");
     let n = ((ms.trunc() - 1.0 + 21.0) / 21.0).floor();
     if n <= 0.0 || c == 9 {
-        return false;
+        return None;
     }
     let rev = if c == 3 || c == 5 { curve } else { CURVES[8 - c] };
+    Some((n, rev))
+}
+
+/// One transition for native and package stops. The default unshaped
+/// fade has a 10 ms floor. Explicit curves use whole audio frames.
+pub(crate) fn stop_transition(curve: Option<Curve>, fade: f64) -> (f64, Option<Curve>) {
+    match curve {
+        Some(c) => match stop_shape(c, (fade * 1000.).round()) {
+            Some((frames, rev)) => (frames * FRAME_SECS, Some(rev)),
+            None => (0.01, None),
+        },
+        None => (fade.max(0.01), None),
+    }
+}
+
+/// Writes the ratios of frames 0..=N (the last 0) to `out`.
+pub fn stop_ratios(curve: Curve, ms: f64, out: &mut Vec<f64>) -> bool {
+    out.clear();
+    let Some((n, rev)) = stop_shape(curve, ms) else { return false };
     let mut k = 0.0;
     while k <= n {
         out.push(interp(rev, k / n, 1.0, 0.0));

@@ -452,6 +452,33 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "custom-fighters")]
+    fn lab_restart_keeps_an_explicit_package_costume_outside_the_random_pool() {
+        with_inputs(|i| {
+            let mut config = config();
+            config.players[0].character = Some("mod.test.fighter".into());
+            config.players[0].skin = "default".into();
+            let roll = LabRoll::default();
+            let baseline = lab_roster_skins(i, &config, &roll);
+            assert!(crate::lab_setup::lab_setup(i, &config, &roll).players[0].skin.is_none());
+            let mut st = LabState::new(config, None);
+            let mut c = LabControl::new(baseline.clone(), roll);
+            c.set_pause(&st, true, i);
+            let mut next = st.config.clone();
+            next.players[0].skin = "Red_S01".into();
+            st.request_config_update(next);
+            assert!(c.set_pause(&st, false, i).contains(&LabEffect::AbductAll));
+            let spawn = (0..100).find_map(|_| c.tick(&st, i));
+            let Some(LabEffect::Restart(roll)) = spawn else { panic!("a restart: {spawn:?}") };
+            let setup = crate::lab_setup::lab_setup(i, &st.config, &roll);
+            assert_eq!(setup.players[0].skin.as_deref(), Some("Red_S01"));
+            assert_ne!(lab_roster_skins(i, &st.config, &roll), baseline);
+            st.config.players[0].skin.clear();
+            assert_eq!(lab_roster_skins(i, &st.config, &roll), baseline);
+        });
+    }
+
+    #[test]
     fn changed_damage_spawns_in_place_after_the_delay() {
         with_inputs(|i| {
             let mut st = LabState::new(config(), None);

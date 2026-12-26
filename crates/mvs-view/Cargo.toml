@@ -8,6 +8,7 @@ publish.workspace = true
 autotests = false
 
 [features]
+package-parity = ["custom-fighters", "mvs-sim/package-parity"]
 custom-fighters = ["mvs-sim/custom-fighters"]
 
 [dependencies]
@@ -24,7 +25,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-mvs-sim-trace = { path = "../mvs-sim-trace" }
+mvs-sim-trace = { path = "../mvs-sim-trace", default-features = false }
 mvs-trace.workspace = true
 
 [[test]]

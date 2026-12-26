@@ -242,7 +242,11 @@ impl LabPlayerPanelCharacter {
             return;
         }
         #[cfg(feature = "custom-fighters")]
-        if self.local_human && c.fighter.as_deref().is_some_and(mvs_data::is_package_key) {
+        if self.local_human
+            && c.fighter.as_deref().is_some_and(|id| {
+                mvs_data::is_package_key(id) && cx.view.fighters().get(id).is_none_or(|f| f.skins.len() < 2)
+            })
+        {
             cx.emit(self, |p| &p.character_selected, &(c.fighter.clone(), String::new(), false));
             return;
         }
@@ -295,7 +299,12 @@ impl LabPlayerPanelCharacter {
             None => "MI_Quad_RandomChar_Lab".to_string(),
         };
         #[cfg(feature = "custom-fighters")]
-        let tex = self.character.as_ref().filter(|k| mvs_data::is_package_key(k)).cloned().unwrap_or(tex);
+        let tex = self
+            .character
+            .as_ref()
+            .filter(|k| mvs_data::is_package_key(k) && (tex.is_empty() || !cx.view.fighters().contains_key(*k)))
+            .cloned()
+            .unwrap_or(tex);
         let p = find(cx, "characterPortrait");
         wd(cx, p).tex = Some(tex);
     }
@@ -717,14 +726,7 @@ impl LabPlayerPanel {
         set_vis(
             cx,
             "UI_LAB_PlayerPanel_Perks",
-            if c.character
-                .as_deref()
-                .is_some_and(|k| !cfg!(feature = "custom-fighters") || !mvs_data::is_package_key(k))
-            {
-                Vis::SelfHitTestInvisible
-            } else {
-                Vis::Hidden
-            },
+            if c.character.is_some() { Vis::SelfHitTestInvisible } else { Vis::Hidden },
         );
         let dmg = find(cx, "settingStartingDamage");
         self.damage_echo = true;

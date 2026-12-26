@@ -5,6 +5,16 @@ compares every field of the World with a recording, every tick. It also holds th
 mapped onto the trace record: the sim crates know nothing of the trace. `mvs-trace` holds the record and the file
 format; this crate maps the World onto them.
 
+## Comparing a package with a built-in fighter
+The [package comparison](tests/package_parity.rs) needs the `package-parity` feature, the developer store and
+the `m4-flow` recording in `MVS_RUST_TRACES`. Set `MVS_STORE` to the same folder as `CONTENT_STORE` when
+overriding the default store. Run `cargo test --profile trace -p mvs-sim-trace --features package-parity --test all -- --ignored package_parity::`.
+The test builds temporary source files from the local import and removes them after loading. It checks attack
+selection, hit and miss cancels, interrupted equipment, sampled contacts, attached actor expiry and reflected
+collision radii. It also compares a whole match, replays saved worlds and rejects invalid variants of the source.
+Ground and air blend weights, the charge layer and feedback events are compared across rewind.
+The recording is checked against the built-in fighter. Keep generated data out of the repo.
+
 ## What you can run
 Everything in "A change to the match code" below works on a clone of the public repo, with your own import of the
 beta (`docs/development.md`):
@@ -180,11 +190,13 @@ The options:
   between `<rev>` and the map's commit when the map is not the older of the two (its lines cannot be placed). A
   change only outside the sim's crates and the trace tools, or only in code no match runs, runs nothing and says so.
   A trace the map does not know is added to every pick.
-- `--jobs <n>` sets the matches run at once. The default is half the machine's threads, fewer when the jobs' peak
-  memory (`machine::JOB_BYTES` each, the largest match's) would pass a quarter of its physical memory. The process
-  lowers its own priority below normal at start; the largest traces start first (the lines are still printed in name
-  order); its last line, on stderr, gives the matches, the jobs, the time and the peak memory. A plain run holds the
-  Rust trace's frames only with `--out`.
+- `--jobs <n>` sets the matches run at once. The default is half the available threads. A positive `MVS_MAX_THREADS`
+  from the launcher replaces that default, up to the available threads. The default falls further if the jobs' peak
+  memory (`machine::JOB_BYTES` each) would pass a quarter of physical memory. In a build slot the result also caps
+  explicit job counts. The round-trip test uses the same default, capped by `RUST_TEST_THREADS`. On Windows the
+  runner uses below-normal priority in a slot and idle otherwise. The largest traces start first. Output stays in
+  name order and the last line on stderr gives the matches, jobs, time and peak memory. A plain run holds the Rust
+  trace's frames only with `--out`.
 - `--until <n>` stops a match after n ticks. A run that matched up to there is `same`.
 - `--out <dir>` writes the Rust traces of this run there; `trace-diff <baseline> <dir>` reads them.
 - `--traces <dir>` sets where the recorded traces are read from (see above).

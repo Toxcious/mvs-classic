@@ -49,7 +49,7 @@ sha2.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
 
 [dev-dependencies]
-mvs-sim-trace = { path = "../mvs-sim-trace" }
+mvs-sim-trace = { path = "../mvs-sim-trace", default-features = false }
 mvs-trace.workspace = true
 mvs-store.workspace = true
 mvs-data.workspace = true

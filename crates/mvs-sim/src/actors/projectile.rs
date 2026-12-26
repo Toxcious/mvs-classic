@@ -666,6 +666,20 @@ pub enum ProjectileExt {
     BatMobileCar(crate::items::car::BatMobileCar),
     /// SelfActivate_Meeseeks_Run_C.
     MeeseeksRun(crate::items::meeseeks::MeeseeksRun),
+    // Keep the trace record shape available in both builds. Only the
+    // custom fighter spawner can produce this variant.
+    Authored(Origin),
+    ScriptedShot(Box<super::scripted::ScriptedShot>),
+}
+
+/// Captured once, even if the actor outlives its cast or changes teams.
+#[derive(State, Default, Debug)]
+pub struct Origin {
+    pub creator: i32,
+    pub action: i32,
+    pub index: i32,
+    pub cast: i32,
+    pub generation: i32,
 }
 
 static NO_PROPS: LazyLock<Props> = LazyLock::new(Props::new);
@@ -1197,6 +1211,15 @@ pub fn make_projectile(
         pr.kb_seq = crate::world::spawning::owner_at_spawn(w, owner.expect("a tether has an owner")).knocked_back_count;
     }
     pr.hit_on = truthy(p.get("HitBoxOn?"));
+    #[cfg(feature = "custom-fighters")]
+    if class == ProjectileClass::ScriptedShot
+        && !pr.attached
+        && pr.hit_on
+        && let Some(delay) = num(pp, "HitDelay")
+    {
+        pr.hit_on = false;
+        pr.activate_tick = lf(delay);
+    }
     pr.hit_var = pr.hit_on;
     // USphereComponent::GetScaledSphereRadius: the radius x the smallest axis of the world scale.
     let hp = attach_parent(cs, "HurtBox");
@@ -1210,6 +1233,8 @@ pub fn make_projectile(
             pr.class,
             ProjectileClass::ShaggySandwichProjectile | ProjectileClass::ShaggyRageSandwichProjectile
         );
+    #[cfg(feature = "custom-fighters")]
+    let hurt_on = hurt_on || matches!(pr.class, ProjectileClass::HealingThrow | ProjectileClass::HeavyHealingThrow);
     let hr = if truthy(cs.get("HurtBox")) && hurt_on { num(hurt, "SphereRadius").unwrap_or(32.0) } else { 0.0 };
     pr.hurt_radius = hr * min_axis(&hp.scale) * pr.scale;
     // The centre: the parent's place plus the HurtBox's own RelativeLocation through the parent's scale and turn.
@@ -1222,6 +1247,11 @@ pub fn make_projectile(
     ];
     pr.hurt_off_y = (hp.loc[2] + hs[0] * hp.rot[2] + hs[1] * hp.rot[5] + hs[2] * hp.rot[8]) * pr.scale;
     pr.attack_type = math::to_int32(num(pp, "ProjectileAttackType").unwrap_or(0.0));
+    #[cfg(feature = "custom-fighters")]
+    if class == ProjectileClass::ScriptedShot && truthy(p.get("GrowRadius")) {
+        pr.base_hit = pr.hit_radius;
+        pr.base_hurt = pr.hurt_radius;
+    }
     if cls_s == "C017_Plasma_Shot_C" {
         pr.plasma = true;
         pr.base_hit = pr.hit_radius;
@@ -1264,6 +1294,17 @@ pub fn make_projectile(
                 num(pp, "MaxLifetime").unwrap_or(0.0)
             }
         }
+    };
+    #[cfg(feature = "custom-fighters")]
+    let life = if class == ProjectileClass::ScriptedShot {
+        if let Some(chance) = num(n, "EndSpawnChance") {
+            let mut vars = p.clone();
+            vars.insert("SpawnAtDeathChance".into(), Value::Num(f64::from(chance)));
+            pr.own_p = Some(Arc::new(vars));
+        }
+        num(n, "LifetimeSeconds").unwrap_or(life)
+    } else {
+        life
     };
     pr.bounce = if truthy(pmv.get("bShouldBounce")) && !truthy(p.get("DestroyOnCollideWithEnvironment")) {
         num(pmo, "Bounciness").unwrap_or(0.6)
@@ -1431,6 +1472,12 @@ pub fn hurt_x(p: &Projectile) -> Real {
 /// `hitX` / `hitY`: the dealing hit box's centre (HitBox, or HitBox2D in 2D): the root's. Creature_WreckingBall_C's
 /// override: its ally's actor location while attached (`perks_ball::hit_xy`).
 pub fn hit_xy(w: &World, p: &Projectile) -> (Real, Real) {
+    #[cfg(feature = "custom-fighters")]
+    if p.class == ProjectileClass::ScriptedShot
+        && let Some(forward) = num(Some(class_p(w, p)), "HitForward")
+    {
+        return (p.x + if p.facing < 0. { -forward } else { forward }, p.y);
+    }
     if matches!(p.ext, ProjectileExt::WreckingBall(_)) {
         return crate::chars::creature::perks_ball::hit_xy(w, p);
     }
@@ -1579,6 +1626,8 @@ pub fn hitbox_active(p: &Projectile) -> bool {
             ProjectileExt::SassBubble(_) | ProjectileExt::TetherProjectile(_) | ProjectileExt::StevenTether(_)
         );
     match &p.ext {
+        #[cfg(feature = "custom-fighters")]
+        ProjectileExt::ScriptedShot(s) if s.pilot.is_some() => on && crate::package::full::pilot::overlaps_live(p),
         ProjectileExt::JerryRocket(s) => on && crate::chars::tom_and_jerry::rocket::overlaps_live(p, s),
         _ => on,
     }
@@ -2166,6 +2215,7 @@ pub fn write_homing(p: &mut Projectile, on: bool) {
         p.homing = 0.0;
     }
     match p.ext {
+        ProjectileExt::ScriptedShot(ref mut s) => s.home_on = on,
         ProjectileExt::TetherProjectile(_) => crate::chars::creature::tether::write_homing(p, on),
         ProjectileExt::HomingBall(_) => crate::chars::black_adam::projectiles::write_homing(p, on),
         ProjectileExt::TennisBall(_) => crate::chars::tom_and_jerry::tennis::write_homing(p, on),
@@ -2301,6 +2351,15 @@ pub fn scale_speed(p: &mut Projectile, m: Real, always: bool) -> bool {
 
 // ---- the tick
 
+/// The existing two-key Hermite radius curve, sampled after advancing age.
+fn grow_radius(p: &mut Projectile) {
+    let a = math::min((crate::real(p.age) * DELTA_SECONDS) / 0.35, 1.0);
+    let g = (a * a * a - 2.0 * a * a + a) * (4.917_337_4 * 0.35) + (3.0 * a * a - 2.0 * a * a * a);
+    let s = 0.2 + 0.8 * g;
+    p.hit_radius = p.base_hit * s;
+    p.hurt_radius = p.base_hurt * s;
+}
+
 /// Why a step ended the projectile.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum StepEnd {
@@ -2398,6 +2457,20 @@ pub fn step(
             p.hit_on = true;
             p.hit_var = true;
         }
+        // Attached package shots skip movement but their declared lifetime
+        // still runs. Unbounded bursts end with their spawner instead.
+        #[cfg(feature = "custom-fighters")]
+        if p.life_ticks > 0
+            && matches!(
+                p.class,
+                ProjectileClass::HealingThrow
+                    | ProjectileClass::HeavyHealingThrow
+                    | ProjectileClass::ChargeBurst
+                    | ProjectileClass::ScriptedShot
+            )
+        {
+            return expiry(w, id);
+        }
         return None;
     }
     if pm_ref(w, id).charge_shot && !pm_ref(w, id).moving {
@@ -2418,6 +2491,9 @@ pub fn step(
     }
     let cp = class_p(w, pm_ref(w, id));
     let grav_value = num(Some(cp), "Projectile Gravity Scale").unwrap_or(Real::NAN);
+    let growing = pm_ref(w, id).plasma;
+    #[cfg(feature = "custom-fighters")]
+    let growing = growing || (pm_ref(w, id).class == ProjectileClass::ScriptedShot && truthy(cp.get("GrowRadius")));
     let env_kill = truthy(cp.get("DestroyOnCollideWithEnvironment"));
     {
         let p = pm(w, id);
@@ -2432,6 +2508,12 @@ pub fn step(
         if p.age == p.hit_gate_tick {
             p.can_turn_on_hit_box = true;
         }
+        // A free shot can arm even when it has no movement.
+        #[cfg(feature = "custom-fighters")]
+        if p.class == ProjectileClass::ScriptedShot && p.age == p.activate_tick {
+            p.hit_on = true;
+            p.hit_var = true;
+        }
         // Delay(DurationToGravity) then ProjectileGravityScale = 'Projectile Gravity Scale'.
         if p.age == p.grav_tick {
             p.grav_scale = grav_value;
@@ -2440,13 +2522,8 @@ pub fn step(
             p.max_speed = 350.0;
         }
         p.age += 1;
-        if p.plasma {
-            let a = math::min((crate::real(p.age) * DELTA_SECONDS) / 0.35, 1.0);
-            // The cubic between the two keys: Hermite with the leave tangent x the key gap.
-            let g = (a * a * a - 2.0 * a * a + a) * (4.917_337_4 * 0.35) + (3.0 * a * a - 2.0 * a * a * a);
-            let s = 0.2 + 0.8 * g;
-            p.hit_radius = p.base_hit * s;
-            p.hurt_radius = p.base_hurt * s;
+        if growing {
+            grow_radius(p);
         }
     }
     let dt = 1.0 / 60.0;
@@ -2732,6 +2809,12 @@ pub fn compute_velocity(w: &World, p: &Projectile, vx: Real, vy: Real, dt: Real)
 /// tennis ball's (toward Jerry's HomingAim) and TomAimRocket1's (toward Jerry's root).
 pub fn home_accel(w: &World, p: &Projectile) -> Option<V2> {
     match &p.ext {
+        #[cfg(feature = "custom-fighters")]
+        ProjectileExt::ScriptedShot(s) => {
+            return s.home_on.then_some(s.home_target).flatten().and_then(|target| {
+                crate::package::full::steering::home_accel(w, p, target, s.home_offset, s.home_mag)
+            });
+        }
         ProjectileExt::TetherProjectile(_) => return crate::chars::creature::tether::home_accel(w, p),
         ProjectileExt::TennisBall(s) => return crate::chars::tom_and_jerry::tennis::home_accel(w, p, s),
         ProjectileExt::AimRocket(s) => return crate::chars::tom_and_jerry::kicked::home_accel(w, p, s),
@@ -2776,6 +2859,9 @@ pub fn aim_down_tick(w: &mut World, id: ProjectileId) {
 pub fn aim_down_on(w: &World, p: &Projectile) -> bool {
     let data = matches!(class_p(w, p).get("AimDownProjectileMovement"), Some(Value::Bool(true)));
     match &p.ext {
+        ProjectileExt::ScriptedShot(s) if s.tether.is_some() => false,
+        #[cfg(feature = "custom-fighters")]
+        ProjectileExt::ScriptedShot(s) if s.relay.is_some() => s.relay.as_ref().is_some_and(|r| r.aim_down),
         ProjectileExt::AimRocket(s) => crate::chars::tom_and_jerry::kicked::aim_down_on(p, s),
         ProjectileExt::JerryCork(s) => data && crate::chars::tom_and_jerry::champagne::aim_down_on(p, s),
         _ => data,
@@ -2882,6 +2968,22 @@ pub fn make_world_at_rest(w: &mut World, cls: Name, look: crate::fighter::Fighte
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn growth_samples_both_radii_without_compounding_or_changing_speed() {
+        let mut p = plain();
+        p.base_hit = 150.;
+        p.base_hurt = 75.;
+        p.max_speed = 500.;
+        for (age, hit) in [(1, 39.710_827), (18, 146.965_82), (19, 148.637_1), (20, 149.655_73), (21, 150.), (90, 150.)]
+        {
+            p.age = age;
+            grow_radius(&mut p);
+            assert_eq!(p.hit_radius, hit);
+            assert_eq!(p.hurt_radius, hit / 2.);
+            assert_eq!(p.max_speed, 500.);
+        }
+    }
 
     fn plain() -> Projectile {
         Projectile::new(Name::default(), ProjectileClass::ShaggySandwichProjectile, None, -1, 0)

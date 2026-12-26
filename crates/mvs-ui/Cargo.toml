@@ -8,7 +8,7 @@ publish.workspace = true
 autotests = false
 
 [features]
-custom-fighters = ["mvs-data/custom-fighters"]
+custom-fighters = ["mvs-data/custom-fighters", "mvs-sim/custom-fighters"]
 
 [dependencies]
 mvs-mutators.workspace = true
@@ -48,7 +48,7 @@ windows = { workspace = true, features = [
 libc.workspace = true
 
 [dev-dependencies]
-mvs-sim-trace = { path = "../mvs-sim-trace" }
+mvs-sim-trace = { path = "../mvs-sim-trace", default-features = false }
 mvs-trace.workspace = true
 
 [[test]]

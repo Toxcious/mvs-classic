@@ -47,14 +47,10 @@ impl PreMatch {
         self.sels.iter().position(|s| self.setup.players[s.player].account_id == account)
     }
 
-    pub(super) fn roster_of(cx: &Cx<'_>, character: &str) -> Option<RosterEntry> {
-        cx.view.roster().iter().find(|r| r.fighter.as_deref() == Some(character)).cloned()
-    }
-
     /// Native OnPlayerLockedCharacter PM@102623 for another account (the online side's entry): see player_locked.
     pub(super) fn online_player_locked(&mut self, cx: &mut Cx<'_>, account: &str, pick: &NetPick) {
         let Some(at) = self.sel_of_account(account) else { return };
-        let Some(c) = Self::roster_of(cx, &pick.character) else { return };
+        let Some(c) = self.roster_of(cx, &pick.character) else { return };
         if self.is_me(at) {
             return;
         }
@@ -67,7 +63,7 @@ impl PreMatch {
     /// pm.preview): on the rematch path a team-mate's alone, on its plate and its preview (slot 2) until its lock.
     pub(super) fn player_previewed(&mut self, cx: &mut Cx<'_>, account: &str, pick: &NetPick) {
         let Some(at) = self.sel_of_account(account) else { return };
-        let Some(c) = Self::roster_of(cx, &pick.character) else { return };
+        let Some(c) = self.roster_of(cx, &pick.character) else { return };
         if self.is_me(at) || self.sels[at].widget != 2 || self.sels[at].locked || self.all_characters_chosen {
             return;
         }
@@ -100,7 +96,7 @@ impl PreMatch {
         }
         for at in 0..self.sels.len() {
             let Some(p) = picks.get(at) else { continue };
-            let Some(c) = Self::roster_of(cx, &p.character) else { continue };
+            let Some(c) = self.roster_of(cx, &p.character) else { continue };
             if self.team_of(&self.sels[at]) == 4 {
                 continue;
             }

@@ -2,6 +2,7 @@
 //! handlers). The messages are named after the native calls of the build's lobby: "lobby.<call>". Every change goes
 //! to all members as "lobby.state" { id, ev, data }: the whole lobby and the event it stands for.
 
+use mvs_protocol::fighters::{FighterRow, LobbyFighter, admission, same_gameplay};
 use mvs_protocol::lobby_rules::{
     BLOCKER_NOT_READY, BOT_DIFFICULTY_EXPERT, BOT_DIFFICULTY_MIN, DodgeOptions, LobbyPlayer, LobbyRules, LobbyStyle,
     MatchShape, MutatorSet, OptionKey, OptionValue, RotationStop, WheelOptions, bot_name,
@@ -145,39 +146,60 @@ impl Core {
         false
     }
 
-    /// A lobby join's compatibility id: kept on the player; none is answered lobby.error with the reason.
-    fn take_compat(&mut self, k: ConnKey, m: &Map<String, Value>) -> bool {
+    /// Compare a join or return to the lobby before admitting it. A member trying to
+    /// return with a changed build must not change the comparison for later guests.
+    fn admit(&mut self, k: ConnKey, m: &Map<String, Value>) -> Option<Vec<FighterRow>> {
+        let rows = self.check_admission(k, m);
+        if rows.is_none() && self.c(k).in_lobby {
+            // A failed return cannot retain a ready seat with the old roster.
+            self.on_lobby_leave(k);
+        }
+        rows
+    }
+
+    fn check_admission(&mut self, k: ConnKey, m: &Map<String, Value>) -> Option<Vec<FighterRow>> {
         let compat = compat_of(m.get("compat").unwrap_or(&Value::Null));
         if compat.is_empty() {
             self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::CompatMissing, name: None });
-            return false;
+            return None;
         }
+        if let Some(first) = self.lobby.as_ref().and_then(|l| l.members.values().next())
+            && self.c(*first).compat != compat
+        {
+            let (ca, cb) = (self.c(k), self.c(*first));
+            let why = compat_note(&ca.app, &cb.app).into();
+            let line =
+                format!("compat mismatch {} {} {} / {} {} {}", ca.name, ca.app, compat, cb.name, cb.app, cb.compat);
+            let name = cb.name.clone();
+            self.send(k, &ServerMessage::LobbyError { why, name: Some(name) });
+            self.note(&line);
+            return None;
+        }
+        let rows = admission(m.get("fighters"));
+        let Some(rows) = rows.filter(|r| self.lobby.as_ref().is_none_or(|l| same_gameplay(&l.fighters, r))) else {
+            // Bound large replies to repeated small requests.
+            let now = self.now;
+            if self.lobby.is_some() && self.cm(k).join.take(1.0, now) {
+                self.tell_fighters(k);
+            }
+            self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::Fighters, name: None });
+            return None;
+        };
         self.cm(k).compat = compat;
-        true
+        Some(rows)
     }
 
-    /// (the port's rule) Two games of different compatibility ids do not get into one lobby or match: the joiner
-    /// gets the note worded by the two app versions (compat_note: the older release is the one to update). False: a
-    /// does not fit b.
-    fn compat_fits(&mut self, a: ConnKey, b: ConnKey) -> bool {
-        let (ca, cb) = (self.c(a), self.c(b));
-        if ca.compat == cb.compat {
-            return true;
-        }
-        let why = compat_note(&ca.app, &cb.app).into();
-        let line = format!(
-            "compat mismatch {} {} {} / {} {} {}",
-            ca.name,
-            ca.app,
-            if ca.compat.is_empty() { "(none)" } else { &ca.compat },
-            cb.name,
-            cb.app,
-            if cb.compat.is_empty() { "(none)" } else { &cb.compat }
-        );
-        let name = cb.name.clone();
-        self.send(a, &ServerMessage::LobbyError { why, name: Some(name) });
-        self.note(&line);
-        false
+    /// The joining game compares this required list against its local enabled list,
+    /// including when it has extra mods and the host plays vanilla.
+    fn tell_fighters(&mut self, k: ConnKey) {
+        let fighters = self
+            .lobby_ref()
+            .fighters
+            .iter()
+            .cloned()
+            .map(|fighter| LobbyFighter { fighter, ..Default::default() })
+            .collect();
+        self.send(k, &ServerMessage::LobbyFighterList { fighters });
     }
 
     // ---------- the lobby ----------
@@ -290,6 +312,9 @@ impl Core {
         let others: Vec<ConnKey> = self.lobby_ref().members.values().copied().filter(|&m| m != k).collect();
         for m in others {
             self.lobby_state("joined", None, Some(m));
+        }
+        if !self.lobby_ref().fighters.is_empty() {
+            self.tell_fighters(k);
         }
         // (the port's own) a spectator whose screen is up while the lobby's match runs watches it
         self.watch_late(k);
@@ -418,13 +443,12 @@ impl Core {
         if self.in_queue(k) {
             return self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::QueuedSelf, name: None });
         }
-        if !self.take_compat(k, m) {
-            return;
+        let creating = !self.c(k).in_lobby;
+        if creating && (!self.custom || self.c(k).id != self.host || self.lobby.is_some()) {
+            return self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::NoLobby, name: None });
         }
-        if !self.c(k).in_lobby {
-            if !self.custom || self.c(k).id != self.host || self.lobby.is_some() {
-                return self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::NoLobby, name: None });
-            }
+        let Some(fighters) = self.admit(k, m) else { return };
+        if creating {
             let id = match self.lobby_id.clone() {
                 Some(id) => id,
                 None => base36(self.rand.int(1, 0x7fff_ffff)),
@@ -440,6 +464,7 @@ impl Core {
                 start_maps: Vec::new(),
                 stop_timer: None,
                 stop_at: 0.0,
+                fighters,
             });
             self.join_lobby(k);
         }
@@ -468,30 +493,25 @@ impl Core {
         if self.in_queue(k) {
             return self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::QueuedSelf, name: None });
         }
-        if l && self.c(k).in_lobby {
-            return self.enter_lobby(k);
-        }
         // Deviation: the texts of these two errors are the port's
         if !l {
             return self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::NoLobby, name: None });
         }
-        let r = &self.lobby_ref().rules;
-        let room = if self.spectator_invites.contains(&id) { r.has_spectator_room() } else { r.has_room_for_joiner() };
-        if !room {
+        let joining = !self.c(k).in_lobby;
+        if joining {
+            let r = &self.lobby_ref().rules;
+            let room =
+                if self.spectator_invites.contains(&id) { r.has_spectator_room() } else { r.has_room_for_joiner() };
+            if !room {
+                return self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::LobbyFull, name: None });
+            }
+        }
+        if self.admit(k, m).is_none() {
+            return;
+        }
+        if joining && !self.join_lobby(k) {
             return self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::LobbyFull, name: None });
         }
-        // (the port's own) only games of one compatibility id play together: the joiner is told, worded by the two
-        // app versions (compat_note)
-        let first = self.lobby_ref().members.values().next().copied();
-        if !self.take_compat(k, m) {
-            return;
-        }
-        if let Some(first) = first
-            && !self.compat_fits(k, first)
-        {
-            return;
-        }
-        self.join_lobby(k);
         self.enter_lobby(k);
     }
 
@@ -897,7 +917,9 @@ impl Core {
         let pm = self.new_pre_match(PmKind::Lobby, None, true, team_style, Some(&maps), players, base, &peers, None);
         // (the port's own) the maps a rematch draws from: those the start held to the match's shape
         self.lobby_mut().start_maps.clone_from(&maps);
+        let fighters = self.lobby_ref().fighters.clone();
         let p = self.pm_mut(pm);
+        p.fighters = fighters;
         p.maps_played = vec![p.map.clone()];
         p.maps = maps;
         self.set_lobby_watchers(pm, &watchers);
@@ -937,7 +959,7 @@ impl Core {
 
     /// (the port's own) A lobby set's rematch, before its pm.begin: the next map drawn from the start's maps (each
     /// as likely, none played again before every one was, as a queue set's next game), the leader's weather pick of
-    /// it, the spectators who watch it chosen as at a start (`setup.spectators` theirs), and the lobby's ready list
+    /// it, the spectators who watch it chosen as at a start (`setup.spectators` theirs), the lobby's ready list
     /// and screens of the set's players and the chosen spectators cleared. The players, teams, bots and rules are the set's: the lobby's options as
     /// the set's first match started.
     /// Unverified: a lobby rematch is the port's own (the build's custom games end to the lobby); its map rule is the

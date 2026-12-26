@@ -29,6 +29,10 @@ Posing is render code, not sim: it may compute in `f32`, and is checked against 
    last two ticks and fills the frame's `FighterPose` and `ActorPose` lists.
 4. The app builds a `FrameInput` from them and the camera's `Camera`, and hands it to `mvs_render::Renderer::draw`.
 
+[Package models](src/skins/model.rs) bind declared assets to each costume and draw.
+[Pose bindings](src/pose/package.rs) check the selected rig before the first tick.
+[Actor draws](src/actors/package.rs) use the creating package even after a reflection.
+
 ## Where to change a fighter's look
 - A character's own view rules: `src/chars/<key>.rs`, its `RENDER` (a `CharRender`, `CharRender::GENERIC` for none)
   and its `RULES` (the mesh rules of its projectiles and items). A new module is added to `ENTRIES` and `RULES` in

@@ -1,0 +1,9 @@
+[[moves]]
+name = "Tap"
+air = false
+button = "attack"
+direction = "neutral"
+slot = "FullBody"
+frames = 18
+windows = { strike = [4, 7] }
+hits = [{ window = "strike", spheres = [[76, 8, 48]], damage = 10, base = 125, scaling = 30, launch = [2, 1], pause = 2 }]

@@ -87,7 +87,7 @@ fn entry_stops(w: &mut World, att: FighterId, p: &HitPacket, met: &WorldSphere) 
 /// HitPauseTime with the Hitframe's charge part, x the victim DamageManager's HitPauseMultiplier 1), x `scale` (a
 /// stage actor's).
 fn dealer_hit_pause(w: &mut World, att: FighterId, p: &HitPacket, charged_time: Real, scale: Option<Real>) {
-    let raw = p.hit_pause_time.unwrap_or(0.0) + charged_time * p.charge_hit_pause_mult.unwrap_or(0.0);
+    let raw = p.attacker_pause_time() + charged_time * p.charge_hit_pause_mult.unwrap_or(0.0);
     if raw.is_nan() || raw <= 0.0 || p.apply_hit_pause_to_damage_dealer == Some(false) {
         return;
     }

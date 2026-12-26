@@ -97,6 +97,16 @@ impl Rules {
 }
 
 impl Action {
+    pub(super) fn cost(target: &str, op: &str, value: Option<i32>, ticks: Option<i32>) -> Self {
+        Self {
+            op: op.into(),
+            target: target.into(),
+            when: None,
+            value: value.map(super::Literal::Integer),
+            ticks,
+            choices: None,
+        }
+    }
     fn state_row(&self, d: &CharData) -> Result<Props, String> {
         use super::{
             Literal,
@@ -107,13 +117,20 @@ impl Action {
         let (lo, hi) = (int(field, "min"), int(field, "max"));
         let mut p: Props = [("slot".into(), field["slot"].clone()), ("op".into(), Value::Str(self.op.clone()))].into();
         let value = match (self.op.as_str(), self.value, self.ticks, &self.choices) {
-            ("set", Some(v), None, None) if kind != "timer" => literal(field, v).map_err(|e| format!(".value {e}"))?,
-            ("add", Some(Literal::Integer(n)), None, None) if kind == "counter" => {
+            ("set", Some(v), None, None) if !matches!(kind, "timer" | "cooldown") => {
+                literal(field, v).map_err(|e| format!(".value {e}"))?
+            }
+            ("add", Some(Literal::Integer(n)), None, None) if matches!(kind, "counter" | "meter" | "uses") => {
                 p.insert("min".into(), number(lo));
                 p.insert("max".into(), number(hi));
                 n
             }
-            ("start", None, Some(n), None) if kind == "timer" && (1..=hi).contains(&n) => n,
+            ("start", None, Some(n), None) if matches!(kind, "timer" | "cooldown") && (1..=hi).contains(&n) => n,
+            ("cycle", None, None, None) if kind == "counter" => {
+                p.insert("min".into(), number(lo));
+                p.insert("max".into(), number(hi));
+                0
+            }
             ("clear", None, None, None) if lo <= 0 && hi >= 0 => 0,
             // Bound scans per draw. Keep the sum representable in the native RNG.
             ("pick", None, None, Some(rows)) if kind == "counter" && (1..=64).contains(&rows.len()) => {
@@ -153,7 +170,7 @@ fn compile_list(d: &CharData, actions: &[Action], state_only: bool) -> Result<Va
     let mut rows = Vec::new();
     for (i, a) in actions.iter().enumerate() {
         let guard = |s: &str| d.fighter.pawn.get(&format!("@guard.{s}"));
-        let mut p = if matches!(a.op.as_str(), "set" | "add" | "start" | "pick" | "clear") {
+        let mut p = if matches!(a.op.as_str(), "set" | "add" | "start" | "pick" | "clear" | "cycle") {
             a.state_row(d).map_err(|why| format!("[{i}]{why}"))?
         } else {
             if state_only || a.value.is_some() || a.ticks.is_some() || a.choices.is_some() {
@@ -197,6 +214,16 @@ pub(crate) fn quick_charge(w: &mut World, f: FighterId) -> bool {
 }
 
 pub(crate) fn fire(w: &mut World, f: FighterId, key: &str) {
+    if key == LOSS || key == START || key == RESPAWN {
+        super::script::marks::stock_loss(w, f);
+        super::script::time::clear(w, f);
+        super::script::clocks::clear(w, f);
+        super::script::history::clear(w, f);
+        super::script::portals::clear(w, f);
+        super::script::bodies::clear(w, f);
+        super::script::helpers::clear(w, f);
+        super::script::links::interrupt(w, f);
+    }
     if !mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) {
         return;
     }
@@ -204,6 +231,7 @@ pub(crate) fn fire(w: &mut World, f: FighterId, key: &str) {
         super::slots::reset(w, f, key == RESPAWN);
     }
     if key == LOSS {
+        super::script::revert(w, f);
         super::actors::stock_loss(w, f);
     }
     let data = w.data.clone();
@@ -344,8 +372,10 @@ pub(super) fn validate(data: &mvs_data::GameData, d: &CharData) -> Result<(), St
     }
     for (name, m) in &d.fighter.montages {
         for n in &m.notifies {
-            if n.cls == NOTIFY {
-                check(&n.p["actions"], &format!("{name}.actions at {}s", n.t))?;
+            if n.cls == NOTIFY
+                && let Some(rows) = n.p.get("actions")
+            {
+                check(rows, &format!("{name}.actions at {}s", n.t))?;
             }
         }
     }

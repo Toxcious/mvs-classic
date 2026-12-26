@@ -434,9 +434,13 @@ pub fn make_screen(
     pause: Option<&mut dyn MatchPauseSession>,
 ) -> Result<(MenuScreen, WidgetId)> {
     let size = sh.swap.size;
+    #[cfg(feature = "custom-fighters")]
+    let offline_lab = lab.is_some() && crate::packages::offline(sh);
     let Shell { ui, settings, audio, music, window, .. } = sh;
     let u = ui.as_mut().ok_or_else(|| Error::Match("a match menu runs with the UI".into()))?;
     let mut view = MenuView::new(u.menu.clone(), u.text.clone(), size);
+    #[cfg(feature = "custom-fighters")]
+    crate::packages::menu_view(&sh.data, offline_lab, u, &mut view);
     crate::menus::give_parts(&mut view, u);
     let mut sink = MenuAudio { audio, tick: music.tick, window: Some(crate::apply::window_info(window)), equip: None };
     let mut run = MenuRun {

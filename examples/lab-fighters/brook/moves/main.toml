@@ -1,0 +1,41 @@
+# A current eases allies' injuries and slows opponents.
+[[moves]]
+name = "Current"
+button = "attack"
+air = false
+direction = "neutral"
+slot = "FullBody"
+frames = 28
+windows = {}
+
+[[moves.actors]]
+at = 2
+offset = [64, 0]
+frames = 85
+radius = 34
+motion = { kind = "shot", velocity = [880, 0], gravity = 0 }
+hit = { damage = 3, base = 125, scaling = 40, launch = [1, 1], pause = 0 }
+contact = [
+  { class = "Buff_HealOverTime_C", stacks = 1, duration_ms = 1500, heal_interval_amount = 2 },
+  { class = "Buff_SlowDown_C", stacks = 1, duration_ms = 1200 }
+]
+end = { wall = true, stock_loss = true }
+
+[[moves]]
+name = "Undertow"
+button = "special"
+air = false
+direction = "neutral"
+slot = "FullBody"
+frames = 26
+windows = { strike = [4, 7] }
+
+[[moves.hits]]
+window = "strike"
+spheres = [[100, 0, 40]]
+damage = 4
+base = 250
+scaling = 50
+launch = [1, 2]
+pause = 1
+contact = [{ class = "Buff_Weakened_C", stacks = 2, duration_ms = 3000 }]

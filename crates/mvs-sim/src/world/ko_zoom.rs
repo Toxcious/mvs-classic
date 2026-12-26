@@ -218,7 +218,7 @@ pub(crate) fn consider(w: &mut World, victim: FighterId, vx: Real, mut vy: Real)
 /// might be lethal. Cap the lookahead to keep a custom rule from walking an indefinite hitstun.
 fn predicts_exit(w: &World, id: FighterId, mut x: Real, mut y: Real, mut vx: Real, mut vy: Real) -> bool {
     let f = w.fighter(id);
-    let drag = Flight::new(DT, f.moves.gravity_scale);
+    let drag = Flight::new(DT, crate::fighter::moves::gravity_scale(w, id));
     let water = own_rules::water_knock_keep(w, id, drag.h);
     let r = fighter::cap_radius(w, id);
     let hh = fighter::capsule_half(w, id);

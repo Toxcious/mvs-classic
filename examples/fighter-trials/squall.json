@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "fighter": "mod.example.squall",
+  "cases": [
+    {
+      "name": "Sweep misses at spawn distance",
+      "ticks": 130,
+      "inputs": [{"tick": 111, "attack": true}],
+      "expect": [
+        {"tick": 111, "move": "Sweep", "clip": "Sweep", "frame": 0},
+        {"tick": 115, "windows": ["strike"], "sound_mask": 1},
+        {"tick": 126, "move": null, "opponent_damage": 0}
+      ]
+    },
+    {
+      "name": "Sweep lands and freezes the pose",
+      "ticks": 130,
+      "inputs": [
+        {"tick": 40, "duration": 30, "x": 1},
+        {"tick": 40, "duration": 30, "player": 2, "x": -1},
+        {"tick": 111, "attack": true}
+      ],
+      "expect": [
+        {"tick": 115, "opponent_damage": 5, "opponent_hitstun": true, "hit_pause": true, "clip_frame": 4, "sound_mask": 1},
+        {"tick": 116, "clip_frame": 4, "sound_mask": 0},
+        {"tick": 117, "hit_pause": false}
+      ]
+    },
+    {
+      "name": "Transform, fire Gust and revert",
+      "ticks": 300,
+      "inputs": [{"tick": 111, "special": true}, {"tick": 116, "attack": true}],
+      "expect": [
+        {"tick": 110, "form": 0, "visible_triangles": 4200},
+        {"tick": 111, "form": 1, "visible_triangles": 4704},
+        {"tick": 116, "move": "Gust", "clip": "Gust", "visible_triangles": 4872},
+        {"tick": 118, "sound_mask": 1, "actors": 0},
+        {"tick": 119, "actors": 1, "dropped": 0},
+        {"tick": 120, "sound_mask": 2},
+        {"tick": 194, "actors": 0},
+        {"tick": 290, "form": 1},
+        {"tick": 291, "form": 0, "visible_triangles": 4200}
+      ]
+    },
+    {
+      "name": "Air attack and landing",
+      "ticks": 145,
+      "inputs": [{"tick": 111, "jump": true}, {"tick": 121, "attack": true}],
+      "expect": [
+        {"tick": 121, "move": "Tuck", "clip": "Tuck", "grounded": false},
+        {"tick": 124, "windows": ["strike"]},
+        {"tick": 138, "grounded": true, "clip": "idle"}
+      ]
+    },
+    {
+      "name": "Opponent interrupts Sweep before its strike",
+      "ticks": 155,
+      "inputs": [
+        {"tick": 40, "duration": 25, "x": 1},
+        {"tick": 40, "duration": 25, "player": 2, "x": -1},
+        {"tick": 85, "player": 2, "x": -1, "special": true},
+        {"tick": 111, "attack": true}
+      ],
+      "expect": [
+        {"tick": 111, "move": "Sweep"},
+        {"tick": 114, "move": null, "clip": "hurt", "damage": 9, "hitstun": true},
+        {"tick": 115, "sound_mask": 0, "windows": [], "opponent_damage": 0},
+        {"tick": 151, "hitstun": false}
+      ]
+    }
+  ]
+}

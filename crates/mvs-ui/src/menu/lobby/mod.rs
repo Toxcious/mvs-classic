@@ -86,6 +86,8 @@ pub enum LobbyEvent {
 pub enum LobbyNote {
     /// lobby.refused: the lobby's invitedOnly option kept this player out.
     InvitedOnlyRefused,
+    /// The required fighter set when a join failed.
+    Fighters(Vec<mvs_protocol::fighters::LobbyFighter>),
     /// lobby.error.
     Lobby { why: mvs_protocol::messages::LobbyErrorWhy, name: Option<String> },
     /// The session could not open or ended before the lobby's first answer.

@@ -15,7 +15,7 @@ use mvs_store::Store;
 #[test]
 fn round_trip_of_the_baselines() {
     let dir = run::baseline().dir;
-    let list = match run::traces(&dir, &[]) {
+    let mut list = match run::traces(&dir, &[]) {
         Ok(l) if !l.is_empty() => l,
         _ => {
             eprintln!("note: no traces in {} (`sim-trace --all` writes them); nothing checked", dir.display());
@@ -26,10 +26,14 @@ fn round_trip_of_the_baselines() {
         eprintln!("note: no store at {}; nothing checked", mvs_store::dev_store_dir().display());
         return;
     };
-    // Several matches at a time, each its own World.
+    // Start the largest matches first so one late long match cannot hold up the pool.
+    list.sort_by_cached_key(|(_, path)| std::cmp::Reverse(std::fs::metadata(path).map_or(0, |m| m.len())));
+    let threads = std::env::var("RUST_TEST_THREADS").ok().and_then(|s| s.parse().ok()).unwrap_or(usize::MAX);
+    let workers = mvs_sim_trace::machine::default_jobs().min(threads.max(1)).min(list.len());
+    eprintln!("round trip: {} matches, {workers} workers", list.len());
     let (unknown, next) = (Mutex::new(Vec::new()), AtomicUsize::new(0));
     std::thread::scope(|s| {
-        for _ in 0..6 {
+        for _ in 0..workers {
             s.spawn(|| {
                 while let Some((name, path)) = list.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let found = outside_the_gaps(name, path, &store);

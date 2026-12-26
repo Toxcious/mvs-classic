@@ -377,7 +377,8 @@ pub fn begin_local_lineup(
         // drops: perk_list). The ring-out VFX @285-479 from the slot's ringoutSlug and the taunts (no match-side
         // class reads the LocalPlay taunt slugs: every fighter of a character takes this machine's one Hydra set)
         // are put in below.
-        let entry = view.roster().iter().find(|r| r.slug == s.character_slug);
+        let catalog = if source >= LOCAL_PLAY_PADS { view.roster() } else { view.local_roster() };
+        let entry = catalog.iter().find(|r| r.slug == s.character_slug);
         let fighter = entry.and_then(|e| e.fighter.as_deref());
         if fighter.is_none() {
             eprintln!(
@@ -392,6 +393,13 @@ pub fn begin_local_lineup(
                 if slug.is_empty() {
                     String::new()
                 } else {
+                    #[cfg(feature = "custom-fighters")]
+                    if slug.contains('#') {
+                        return crate::menu::custom_content::perk_by_slug(view, slug)
+                            .filter(|p| p.fighter.as_deref() == fighter)
+                            .map(|p| p.slug.clone())
+                            .unwrap_or_default();
+                    }
                     perk_ids.iter().find(|(_, p)| p.slug == *slug).map(|(k, _)| k.clone()).unwrap_or_default()
                 }
             })
@@ -471,7 +479,7 @@ pub fn begin_local_lineup(
     loadout::with_local_loadout(
         &mut setup,
         &settings.hydra,
-        view.roster(),
+        view.local_roster(),
         &mut |_, i| ring_out_asset_of(&settings.hydra, &prefs.players[sources[i]].ringout_slug),
         &mut |_, i| prefs.players[sources[i]].banner_slug.clone(),
         &mut |p, i| (!p.bot).then(|| crate::menu::prefs::sim_input_prefs(&settings.input, sources[i])),

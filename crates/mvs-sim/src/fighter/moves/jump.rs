@@ -658,11 +658,20 @@ pub fn trigger_fast_fall(w: &mut World, f: FighterId, block: bool, late: bool) {
     net_impulse(w, f, 0.0, -ffs, false, true, 4.0, late, 0.0);
 }
 
+/// Read through the form so expiry restores the current movement command,
+/// even when a gravity notify started or ended inside the form.
+pub fn gravity_scale(w: &World, f: FighterId) -> Real {
+    let value = w.fighter(f).moves.gravity_scale;
+    #[cfg(feature = "custom-fighters")]
+    let value = crate::package::script::gravity(w, f, value);
+    value
+}
+
 /// `capFall`: NewFallVelocity (FMC +0x6a8, 0x1410d4780): the part along the gravity direction capped at
 /// TerminalVelocity, following the scale's sign.
 pub fn cap_fall(w: &World, f: FighterId, vy: Real) -> Real {
     let fi = w.fighter(f);
-    let s = fi.moves.gravity_scale;
+    let s = gravity_scale(w, f);
     let t = crate::world::own_rules::water_terminal(w, f, fi.hit.terminal_v); // (the port's own Flood)
     if s > 0.0 {
         return if vy < -t { -t } else { vy };

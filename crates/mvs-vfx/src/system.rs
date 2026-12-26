@@ -64,6 +64,9 @@ pub struct SystemEvent {
 /// tick's events.
 #[derive(Debug)]
 pub struct SysState {
+    /// A package started this instance. Its offsets can move an emitter
+    /// farther than the distances the imported SpawnPerUnit expects.
+    pub(crate) package: bool,
     /// ComponentToWorld translation (UE world).
     pub loc: V3,
     /// The rotation's rows: the X, Y and Z axes.
@@ -265,6 +268,7 @@ impl SystemInstance {
         let d = std::f64::consts::PI / 180.0;
         let emitters = t.emitters.iter().map(|e| EmitterInstance::new(e.clone(), rng)).collect();
         let sys = SysState {
+            package: false,
             loc,
             rot: rotation_rows(rotator[0] * d, rotator[1] * d, rotator[2] * d),
             scale: [scale; 3],
@@ -434,6 +438,7 @@ impl SystemInstance {
                     }
                     let (time, ev_loc, ev_vel) = (ev.time, ev.loc, ev.vel);
                     let n = (sample1(&r.count, time, &self.sys.params, rng) + 0.5).floor();
+                    let n = e.batch_count(&self.sys, n);
                     if n <= 0.0 {
                         continue;
                     }

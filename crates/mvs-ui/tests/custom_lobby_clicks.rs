@@ -116,6 +116,7 @@ fn online(events: Vec<OnlineEvent>) -> OnlineView {
         lobby: None,
         queued: false,
         link: Some(SessionLink::Relay),
+        fighters: Vec::new(),
     };
     OnlineView {
         connected: true,
@@ -464,6 +465,7 @@ fn the_chat_sends_in_the_lobby_come_back_to_after_a_match() {
         me: 0,
         rematch: None,
         watcher: None,
+        fighters: Vec::new(),
     };
     l.screen.view.session.online.events = vec![OnlineEvent::Server(Box::new(ServerMessage::PmBegin(pm)))];
     l.frames(90, &[]);
@@ -572,6 +574,169 @@ fn draw(l: &mut Lobby, out: &str) {
     let px = gpu.read_texture(&target).unwrap();
     mvs_render::image::write_png(std::path::Path::new(out), w, h, &px).unwrap();
     eprintln!("{} elements, {out}", l.out.elements.len());
+}
+
+/// A lobby with the Custom Fighters option `on` that this player leads, two others in it.
+#[cfg(feature = "custom-fighters")]
+fn fighters_lobby(l: &mut Lobby, fighters: Vec<mvs_protocol::fighters::LobbyFighter>) {
+    let human = |id: &str, name: &str| LobbyPlayer { account_id: id.into(), username: name.into(), ..me() };
+    let rules = LobbyRules::new();
+    let teams = vec![vec![me(), human("mid", "MiddleName_22")], vec![human("rob", "Rob")]];
+    let data = LobbyData { leader_id: "local".into(), teams, ..rules.data() };
+    let online = &mut l.screen.view.session.online;
+    online.session.as_mut().expect("a session").fighters = fighters;
+    online.events = vec![OnlineEvent::Server(Box::new(ServerMessage::LobbyState {
+        id: "L1".into(),
+        ev: "options".into(),
+        data,
+        who: None,
+    }))];
+    l.frames(30, &[]);
+}
+
+/// A normal lobby with four made-up fighters, including a long creator address.
+#[cfg(feature = "custom-fighters")]
+fn four_fighters() -> Vec<mvs_protocol::fighters::LobbyFighter> {
+    use mvs_protocol::fighters::{FighterRow, LobbyFighter, MAX_PAGE};
+    let f = |id: &str, name: &str, page: &str| LobbyFighter {
+        fighter: FighterRow {
+            id: format!("mod.example.{id}"),
+            name: name.into(),
+            version: 2,
+            page: page.into(),
+            play: "a".repeat(64),
+        },
+        ..LobbyFighter::default()
+    };
+    let long = format!("https://example.com/{}", "a-long-page/".repeat(20));
+    vec![
+        f("ember", "Ember", ""),
+        f("comet", "<b>Comet</>", &long[..MAX_PAGE]),
+        f("nova", "Nova", "https://example.com/nova"),
+        f("quill", "Quill", "https://example.com/quill"),
+    ]
+}
+
+/// The words of the lobby's list of fighters, top to bottom.
+#[cfg(feature = "custom-fighters")]
+fn fighter_lines(l: &Lobby) -> Vec<String> {
+    let t = l.screen.view.tree();
+    t.widget(l.find("lobbyFighters", "FightersList")).children.iter().map(|&w| t.widget(w).text.clone()).collect()
+}
+
+#[cfg(feature = "custom-fighters")]
+#[test]
+fn the_lobby_lists_the_enabled_fighters_automatically() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let b = l.find("customGame", "LobbyFightersButton");
+    let vis = |l: &Lobby| l.screen.view.tree().widget(b).vis;
+    fighters_lobby(&mut l, Vec::new());
+    assert_eq!(vis(&l), Vis::Collapsed, "no button in a vanilla game");
+    fighters_lobby(&mut l, four_fighters());
+    assert_eq!(vis(&l), Vis::Visible);
+    l.click(b);
+    assert!(l.up("lobbyFighters"));
+    let count = l.find("lobbyFighters", "FightersReady");
+    assert_eq!(l.screen.view.tree().widget(count).text, "4 fighters enabled");
+    let lines = fighter_lines(&l);
+    assert_eq!(lines[..4], ["Ember v2", "mod.example.ember", "<b>Comet</> v2", "mod.example.comet"]);
+    assert_eq!(lines[5..8], ["Nova v2", "mod.example.nova", "https://example.com/nova"]);
+    // Escape closes it, and it goes with the lobby's list.
+    l.key("Escape");
+    l.frames(30, &[]);
+    assert!(!l.up("lobbyFighters") && l.up("customGame"));
+    l.click(b);
+    assert!(l.up("lobbyFighters"));
+    fighters_lobby(&mut l, Vec::new());
+    l.frames(30, &[]);
+    assert!(!l.up("lobbyFighters"));
+    assert_eq!(vis(&l), Vis::Collapsed);
+}
+
+#[cfg(feature = "custom-fighters")]
+#[test]
+fn a_long_list_of_fighters_scrolls_with_the_arrows_and_the_right_stick_and_the_pad_reaches_its_button() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let many: Vec<_> = (0..20)
+        .map(|i| {
+            let mut f = four_fighters().remove(3);
+            f.fighter.id = format!("mod.example.f{i}");
+            f
+        })
+        .collect();
+    fighters_lobby(&mut l, many);
+    let b = l.find("customGame", "LobbyFightersButton");
+    let i = l.screen.view.tree().find_in(b, "UI_Interactor");
+    let page = l.find("customGame", "SelectMapsButton");
+    let page = l.screen.view.tree().find_in(page, "UI_Interactor");
+    let context = |l: &Lobby, w| l.screen.view.manager.interactor(w).map(|s| s.context.clone());
+    assert_eq!(context(&l, i), context(&l, page), "the button is in the page's context");
+    l.click(b);
+    let first = l.screen.view.tree().widget(l.find("lobbyFighters", "FightersList")).children[0];
+    let top = |l: &Lobby| top_bottom(l, first).expect("painted").0;
+    let at = top(&l);
+    l.key("Down");
+    l.frames(30, &[]);
+    let down = top(&l);
+    assert!(down < at - 5.0, "Down scrolls: {at} -> {down}");
+    l.key("Up");
+    l.frames(30, &[]);
+    assert!(top(&l) > down + 5.0, "Up scrolls back");
+    l.key("Gamepad_DPad_Down");
+    l.frames(30, &[]);
+    assert!(top(&l) < at - 5.0, "the pad's cross scrolls");
+}
+
+#[cfg(feature = "custom-fighters")]
+#[test]
+fn refused_join_lists_the_fighters_to_install_update_and_disable() {
+    let Some(env) = env() else { return };
+    let mut l = Lobby::open(env, 0.0, vec![OnlineEvent::Opened]);
+    let mut required = four_fighters();
+    let extra = required.remove(0).fighter;
+    let mut changed = required[1].fighter.clone();
+    changed.play = "b".repeat(64);
+    l.screen.view.session.online.enabled_fighters = vec![extra, changed, required[0].fighter.clone()];
+    l.screen.view.session.online.events =
+        vec![OnlineEvent::Server(Box::new(ServerMessage::LobbyFighterList { fighters: required }))];
+    l.frames(2, &[]);
+    l.screen.view.session.online.events = vec![OnlineEvent::Server(Box::new(ServerMessage::LobbyError {
+        why: mvs_protocol::messages::LobbyErrorWhy::Fighters,
+        name: None,
+    }))];
+    l.frames(45, &[]);
+    assert!(!l.up("customGame"));
+    assert!(l.up("lobbyFighters"));
+    let lines = fighter_lines(&l);
+    assert_eq!(lines[..4], ["Nova v2", "Get the lobby's version", "mod.example.nova", "https://example.com/nova"]);
+    assert_eq!(lines[4..8], ["Quill v2", "Install or turn on", "mod.example.quill", "https://example.com/quill"]);
+    assert_eq!(lines[8..], ["Ember v2", "Turn off", "mod.example.ember"]);
+    l.key("Escape");
+    l.frames(30, &[]);
+    assert!(!l.up("lobbyFighters"));
+}
+
+/// The lobby button and fighter list drawn to PNGs for a look (FIGHTERS_LOOK=<folder>
+/// cargo test --features custom-fighters --test custom_lobby_clicks -- --ignored draw_the_custom_fighters).
+#[cfg(feature = "custom-fighters")]
+#[test]
+#[ignore]
+fn draw_the_custom_fighters() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let dir = std::env::var("FIGHTERS_LOOK").unwrap_or_else(|_| ".".into());
+    fighters_lobby(&mut l, four_fighters());
+    l.frames(30, &[]);
+    draw(&mut l, &format!("{dir}/fighters_lobby.png"));
+    let b = l.find("customGame", "LobbyFightersButton");
+    l.click(b);
+    l.frames(60, &[]);
+    draw(&mut l, &format!("{dir}/fighters_list.png"));
+    l.key("Escape");
+    l.frames(30, &[]);
+    let b = l.find("customGame", "LobbySettingsButton");
+    l.click(b);
+    l.frames(60, &[]);
+    draw(&mut l, &format!("{dir}/fighters_settings.png"));
 }
 
 /// The Experimental page drawn to PNGs for a look (`EXPERIMENTAL_SHOT=<folder>` cargo test --test

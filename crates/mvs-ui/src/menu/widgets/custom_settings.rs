@@ -317,7 +317,7 @@ fn pool_ticked(o: WheelOptions) -> Vec<String> {
     (0..mvs_mutators::ALL.len()).filter(|&i| o.has(i)).map(|i| wheel_id(WheelPick::Mutator(i))).collect()
 }
 
-/// The room's page.
+/// The room's page. A game built without custom fighters has no row for them.
 pub fn room_page() -> SettingsPage {
     SettingsPage {
         title: Words::Game("2EFD913A40EFFF6563B156AE62312528"), // Settings
@@ -949,7 +949,8 @@ mod tests {
             assert_eq!(o.get(k), OptionValue::Bool(true));
         }
         assert_eq!(p.art, Some("GameMode_AXHard_BG"));
-        assert_eq!(room_page().rows.len(), 2);
+        let room: Vec<OptionKey> = room_page().rows.iter().map(|r| r.key).collect();
+        assert_eq!(room, [OptionKey::Public, OptionKey::InvitedOnly]);
         let lab = lab_experimental_page();
         assert_eq!(
             lab.rows.iter().map(|r| r.key).take(9).collect::<Vec<_>>(),

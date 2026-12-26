@@ -12,6 +12,8 @@ use crate::fx::warn_once;
 
 /// Comp_FighterVisibilityManager SetSubMeshVisibilityMulticast(tag, on): the view's parts of the tag.
 pub fn set_tag_visible(view: &mut PreviewView, tag: &str, on: bool) {
+    #[cfg(feature = "custom-fighters")]
+    view.set_prop(tag, on);
     for k in view.parts_of(tag) {
         view.set_part_visible(k, on);
     }
@@ -117,7 +119,7 @@ impl NotifyVfx {
             self.place_body(view, world, left);
             let (at, rows) = self.body.mesh_attach(loc, Some(&rot));
             let s = scale.map(|s| s * self.body.scale);
-            if let Some(id) = vfx.spawn_attached(ps, &att(at, &rows, Some(s)), 1.0, &[]) {
+            if let Some(id) = spawn(view, vfx, ps, &att(at, &rows, Some(s)), &[]) {
                 self.live.push(Live { notify, id, follow: None, keyed: false });
             } else {
                 warn_once(format!("preview: notify VFX {ps}: no such system"));
@@ -141,7 +143,7 @@ impl NotifyVfx {
             Some((loc, rot, scale)) => att(loc, &rot, Some(scale)),
             None => att([0.0; 3], &mvs_vfx::math::IDENTITY, Some([1.0; 3])),
         };
-        let Some(id) = vfx.spawn_attached(ps, &at, 1.0, params) else {
+        let Some(id) = spawn(view, vfx, ps, &at, params) else {
             warn_once(format!("preview: notify VFX {ps}: no such system"));
             return;
         };
@@ -182,8 +184,25 @@ impl NotifyVfx {
     }
 }
 
-/// A particle reference's system name (a package below Content/, or an object path): its last segment, before a '.'.
+fn spawn(
+    _view: &PreviewView,
+    player: &mut Player,
+    name: &str,
+    at: &mvs_vfx::Attachment,
+    params: &[(&str, f64)],
+) -> Option<SystemId> {
+    #[cfg(feature = "custom-fighters")]
+    if mvs_data::is_package_key(&_view.key) || name.starts_with('$') {
+        return player.spawn_preview(_view.preview_systems.as_ref()?, name, at, params);
+    }
+    player.spawn_attached(name, at, 1., params)
+}
+
+/// Keep the owner on a local alias. An imported object uses the last segment before a dot.
 pub fn system_name(r: &str) -> &str {
+    if r.starts_with('$') {
+        return r;
+    }
     let last = r.rsplit('/').next().unwrap_or(r);
     last.split('.').next().unwrap_or(last)
 }
@@ -196,6 +215,14 @@ mod tests {
     use crate::menuscene::preview::mesh_world;
 
     const HAND_ELEC: &str = "Panda_Main/Characters/C021/VFX/PS_C021_Emote_HandElec";
+
+    #[test]
+    fn menu_particle_alias_keeps_its_owner() {
+        let local = "$mod.test.preview/spark";
+        assert_eq!(system_name(local), local);
+        assert_eq!(system_name("Panda_Main/VFX/spark.spark"), "spark");
+        assert_ne!(system_name("$mod.test.other/spark"), local);
+    }
 
     fn props(socket: &str) -> Props {
         let mut p = Props::new();

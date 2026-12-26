@@ -120,7 +120,6 @@ pub(super) fn page(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<
             st.menu = false;
             if i == 0 {
                 st.mods = true;
-                st.mod_open = None;
                 st.mods_scroll = 0.;
                 st.copied_at = None;
                 out.push(Action::ModsOpened);

@@ -303,7 +303,7 @@ fn activate_begin(w: &mut World, f: FighterId, n: NotifyRef, _idx: i32) {
     if reset_conds_fail(w, f, p) || flag(p, "ActivateOnEnd?") {
         return;
     }
-    activate_spawned(w, f, p);
+    activate_spawned(w, f, n, p);
 }
 
 fn activate_end(w: &mut World, f: FighterId, n: NotifyRef, _idx: i32) {
@@ -312,7 +312,7 @@ fn activate_end(w: &mut World, f: FighterId, n: NotifyRef, _idx: i32) {
     if !flag(p, "ActivateOnEnd?") || reset_conds_fail(w, f, p) {
         return;
     }
-    activate_spawned(w, f, p);
+    activate_spawned(w, f, n, p);
 }
 
 /// `ActivationConditions`: ConditionNumber, ConditionValue.
@@ -324,13 +324,36 @@ fn activation_conds(p: &Props) -> Vec<(i32, bool)> {
         .collect()
 }
 
+// An interrupted branch can leave an item throw or a different montage's
+// aimer on top. Never turn its shared storage into a package spawn request.
+#[cfg(feature = "custom-fighters")]
+fn current_shot(w: &World, f: FighterId, n: NotifyRef) -> bool {
+    let d = w.char_data(f);
+    let Some(aim) = &w.fighter(f).items.aimer else { return false };
+    if aim.throw_offset.is_some() || aim.n.montage != n.montage {
+        return false;
+    }
+    let Some(m) = d.fighter.montages.get(w.names.str(n.montage)) else { return false };
+    let Some(spawn) = m.notifies.get(aim.n.index as usize) else { return false };
+    let Some(activate) = m.notifies.get(n.index as usize) else { return false };
+    let class = text(&spawn.p, "ActorClass").and_then(crate::actors::classes::scripted_class);
+    matches!(class, Some(("@shot", _, owner)) if owner == d.key)
+        && flag(&spawn.p, "AimOn")
+        && spawn.t <= activate.t
+        && activate.t < spawn.t + spawn.dur
+}
+
 /// Comp_Spawner.ActivateActors (ubergraph 5237, 4005-4287): SetChargeVariables, then BPI_ActivateObject on the actors
 /// "Get Spawned Actor" returns for SpawnedActorClass (@159-791): with ActivateAllObjects every one of the class,
 /// whatever the other two say; else with Last and First the first and the last; else with Last the last; else (First
 /// alone) the first.
-fn activate_spawned(w: &mut World, f: FighterId, p: &Props) {
+fn activate_spawned(w: &mut World, f: FighterId, _n: NotifyRef, p: &Props) {
     let cls = text(p, "SpawnedActorClass");
     if cls == Some("ProjectileAimer_C") {
+        #[cfg(feature = "custom-fighters")]
+        if crate::package::full::active(w.char_data(f)) && !current_shot(w, f, _n) {
+            return;
+        }
         activate_aimer(w, f);
         return;
     }

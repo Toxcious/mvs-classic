@@ -137,6 +137,8 @@ pub fn refused_damage_and_launch(
     let (k, _) = knock_pair(&hp, w.fighter(vic).stats.damage, t.hit_pause);
     let V2 { x: dx, y: dy } = taken_dir(&t, d0);
     let light = ar.kb <= 0.0 && bhs <= 0.0;
+    #[cfg(feature = "custom-fighters")]
+    let k = ar.with_pause(light, k);
     if light {
         fh::receive_light_hit(w, vic, 0.0, crate::real(k.hitpause_frames), k.hitpause_sec);
     } else {
@@ -380,7 +382,20 @@ pub fn apply_hit(
     if !p.on_hit_buffs.is_empty() {
         hit_buffs_call(w, att, &p.on_hit_buffs);
     }
-    apply_hit_behind_entry(w, att, vic, p, charged_time, attack_id, attack_name, at, hit_box, open);
+    apply_hit_behind_entry(
+        w,
+        att,
+        vic,
+        p,
+        #[cfg(feature = "custom-fighters")]
+        None,
+        charged_time,
+        attack_id,
+        attack_name,
+        at,
+        hit_box,
+        open,
+    );
 }
 
 /// `applyHitBehindEntry`: apply_hit behind pfgDoDamage's entry rows, for a caller that
@@ -392,6 +407,7 @@ pub fn apply_hit_behind_entry(
     att: FighterId,
     vic: FighterId,
     p: &HitPacket,
+    #[cfg(feature = "custom-fighters")] cast: Option<i32>,
     charged_time: Real,
     attack_id: i32,
     attack_name: Name,
@@ -403,6 +419,14 @@ pub fn apply_hit_behind_entry(
         return; // the port's own spare switch (as apply_hit)
     }
     // pfgDoDamage @5617-5904: the dealer's State Manager rewrites the hit (ApplyBuffDamageMods, DamageTaken false).
+    #[cfg(feature = "custom-fighters")]
+    let event = crate::package::script::attribution::melee(w, att, vic, p, cast);
+    #[cfg(feature = "custom-fighters")]
+    let Some(proposal) = crate::package::script::contact(w, Some(att), vic, None, p, event) else {
+        return;
+    };
+    #[cfg(feature = "custom-fighters")]
+    let p = proposal.as_ref();
     let mut p = buff::apply_dealt_damage_mods(w, att, ActorRef::Fighter(vic), p, hit_box);
     // (the port's own Friendly Fire) A team mate hit as an enemy: pfgDoDamage's rows for a hit ally (@5931-6835, the
     // raw TeamIndex test @6352) still apply, behind the dealt mods and ahead of DamageAndLaunch.
@@ -469,7 +493,7 @@ pub fn apply_hit_behind_entry(
         knock_back_scaling: bscale,
         // HitInfo.KBScalingStartingDmg (Calculate Knock Back @794-1116), the Hitframe's own property.
         scaling_start_dmg: p.kb_scaling_starting_dmg.unwrap_or(0.0),
-        hit_pause_time: p.hit_pause_time.unwrap_or(0.0),
+        hit_pause_time: p.attacker_pause_time(),
         hit_stun_mult: bhs,
         charge_kb_mult: charge_mult,
         charge_hit_pause_mult: p.charge_hit_pause_mult.unwrap_or(0.0),
@@ -516,6 +540,10 @@ pub fn apply_hit_behind_entry(
     }
     // Light path when both are zeroed (armor): damage and the scaled hitpause, no launch or hitstun.
     let light = ar.kb <= 0.0 && bhs <= 0.0;
+    #[cfg(feature = "custom-fighters")]
+    let k = ar.with_pause(light, k);
+    #[cfg(feature = "custom-fighters")]
+    let kd = ar.with_pause(light, kd);
     fh::record_damage(w, vic, taken, Some(att));
     crate::world::flow::update_ffa_team_damage(w, vic, taken);
     crate::world::flow::broadcast_take_any_damage(w, ActorRef::Fighter(vic), pre.dmg, Some(ActorRef::Fighter(att)));
@@ -558,7 +586,17 @@ pub fn apply_hit_behind_entry(
     // DamageAndLaunch @3723, inside pfgDoDamage: ahead of the dealer's own hit pause.
     let hb = light_packet(if light { fr.dmg } else { hp.damage }, ar.kb, bhs);
     #[cfg(feature = "custom-fighters")]
-    crate::package::slots::hit(w, Some(att), vic, taken);
+    let event = crate::package::script::resolved(
+        event,
+        ar.armor_flags,
+        false,
+        pre.dmg > taken,
+        !light && (vx != 0.0 || vy != 0.0),
+    );
+    #[cfg(feature = "custom-fighters")]
+    crate::package::slots::hit(w, Some(att), vic, taken, event);
+    #[cfg(feature = "custom-fighters")]
+    crate::package::script::outcome(w, Some(att), vic, i32::from(taken > 0.), event);
     buff::hit_by_enemy(
         w,
         vic,

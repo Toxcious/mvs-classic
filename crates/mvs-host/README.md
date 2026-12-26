@@ -10,6 +10,12 @@ and the core's own deadlines run in `Core::pump`. That is why the same core runs
 hosting player's net thread, and inside a LAN host (see `crates/mvs-protocol/README.md`, "Who talks to whom").
 `mvs-relay` and `mvs-net` own cores; `mvs-protocol` supplies every message shape.
 
+Custom fighters are opt-in. The host freezes the full list of enabled fighter ids and gameplay hashes at lobby
+creation or the first join of each queue ticket. A returning member, spectator or party member must match it.
+The open queue keeps separate pools by build and this list. Names, links and version labels are for display only.
+The same list governs picks and rematches. Even if everyone picks a beta fighter, a nonempty list marks the match
+record as modded and excludes it from career progress. See `tests/lobby_fighters.rs`.
+
 ## Where to start reading
 1. `lib.rs`: `SessionKind`, `HostOptions` (how a session is made), `HostTimes`, `HostEvent`.
 2. `link.rs`: `Connection` (a player's link: `send`, `close`) and `MatchReferee` (the way out to the referee).

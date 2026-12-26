@@ -1,0 +1,5 @@
+format = 2
+id = "mod.example.rivet"
+name = "Rivet"
+version = 1
+rig = true

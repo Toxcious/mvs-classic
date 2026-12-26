@@ -422,6 +422,19 @@ pub(super) fn dealer_spares(w: &World, pr: &Dealer, vic: FighterId) -> bool {
     w.setup.spare_opponents && !stage_item(w, pr) && pr.owner.is_some_and(|o| crate::combat::phases::spares(w, o, vic))
 }
 
+/// Reflection transfers damage credit. The detached hit sound still reads
+/// a local event from the creator's sample bank. Qualified events already
+/// identify their bank, and shared sounds follow the attacker.
+#[cfg(feature = "custom-fighters")]
+pub(crate) fn script_hit_bank(w: &World, causer: Option<ActorRef>, ev: Name) -> Option<FighterId> {
+    let event = w.names.str(ev);
+    if !event.starts_with("pkg_") || event.contains('#') {
+        return None;
+    }
+    let creator = crate::package::full::entities::state(w, causer?)?.creator;
+    w.fighters.contains(creator).then_some(creator)
+}
+
 /// The body of `applyProjectileHit`, for a dealer of a list (`lit` none) or one no list holds.
 #[allow(clippy::too_many_arguments, reason = "the call's inputs")]
 pub(super) fn spawned_hit(
@@ -447,6 +460,11 @@ pub(super) fn spawned_hit(
         return false;
     }
     if blocks(w, pr, lit, vic) {
+        #[cfg(feature = "custom-fighters")]
+        {
+            let event = crate::package::script::event(w, pr.owner, vic, pr.a, p);
+            crate::package::script::outcome(w, pr.owner, vic, 0, crate::package::script::blocked(event));
+        }
         return false;
     }
     let Some(att) = pr.owner else {
@@ -461,6 +479,14 @@ pub(super) fn spawned_hit(
         let a = pr.a.expect("a dealer no list holds has an owner");
         return apply_level_hit(w, a, pr.cls, vic, p, at, d, elementals);
     };
+    #[cfg(feature = "custom-fighters")]
+    let event = crate::package::script::event(w, Some(att), vic, pr.a, p);
+    #[cfg(feature = "custom-fighters")]
+    let Some(proposal) = crate::package::script::contact(w, Some(att), vic, pr.a, p, event) else {
+        return false;
+    };
+    #[cfg(feature = "custom-fighters")]
+    let p = proposal.as_ref();
     let inst = pr.inst.unwrap_or(att);
     hit_buffs_call(w, att, buffs); // pfgDoDamage's entry: the OnHitBuffs rows that need no hit
     // pfgDoDamage @5617-5904: the dealer actor's own ApplyBuffDamageMods over the buffs it carries.
@@ -509,11 +535,11 @@ pub(super) fn spawned_hit(
     let charged = if pr.charged { pdmg * held.map_or(1.0, |c| c.dmg) } else { pdmg };
     let phs = p.hit_stun_mult.unwrap_or(1.0);
     let ar = if shielded || failed {
-        crate::combat::defense::CalculateArmorOut { damage: 0.0, kb: 0.0, hs: 0.0 }
+        crate::combat::defense::CalculateArmorOut::plain(0.0, 0.0, 0.0)
     } else if no_armor || ff {
         // (and a team mate's hit under the Friendly Fire rule: CalculateArmor @237-428 passes through for the
         // DamageDealer's TeamIndex, the actor's, its owner's team)
-        crate::combat::defense::CalculateArmorOut { damage: charged, kb: hd.bkb, hs: phs }
+        crate::combat::defense::CalculateArmorOut::plain(charged, hd.bkb, phs)
     } else {
         crate::combat::defense::calculate_armor(
             w,
@@ -632,6 +658,8 @@ pub(super) fn spawned_hit(
         vy += (v.vy - vy) * alpha;
     }
     let light = ar.kb <= 0.0 && bhs <= 0.0;
+    #[cfg(feature = "custom-fighters")]
+    let k = ar.with_pause(light, k);
     fh::record_damage(w, vic, taken, Some(inst));
     crate::world::flow::update_ffa_team_damage(w, vic, taken);
     // DamageAndLaunch's ApplyDamage (@2591): OnTakeAnyDamage after Comp_Actor_Damage's own handler; the causer is the
@@ -671,7 +699,17 @@ pub(super) fn spawned_hit(
     // DamageAndLaunch @3723: the DamageDealer is the spawned actor.
     let hb = light_packet(if light { fr.dmg } else { hp.damage }, ar.kb, bhs);
     #[cfg(feature = "custom-fighters")]
-    crate::package::slots::hit(w, Some(att), vic, taken);
+    let event = crate::package::script::resolved(
+        event,
+        ar.armor_flags,
+        shielded || failed,
+        pre.dmg > taken,
+        !light && (vx != 0.0 || vy != 0.0),
+    );
+    #[cfg(feature = "custom-fighters")]
+    crate::package::slots::hit(w, Some(att), vic, taken, event);
+    #[cfg(feature = "custom-fighters")]
+    crate::package::script::outcome(w, Some(att), vic, i32::from(taken > 0.), event);
     buff::hit_by_enemy(w, vic, None, hb_dmg(&hb), Some(&hb), pr.a, Some(V2 { x: dx, y: dy }));
     if !light {
         crate::fighter::control::replenish_evade(w, vic, C::EVADE_HIT_REFUND);
@@ -680,11 +718,28 @@ pub(super) fn spawned_hit(
     if failed {
         return false;
     }
-    if let (Some(a), None) = (pr.a, lit) {
+    #[cfg(feature = "custom-fighters")]
+    let suppress = ar.suppresses_pause(light);
+    #[cfg(not(feature = "custom-fighters"))]
+    let suppress = false;
+    if let (Some(a), None, false) = (pr.a, lit, suppress) {
         crate::combat::spawned_hits::dealer_hit_pause(w, a, &p, kd.hitpause_sec); // @16860-17442
     }
-    if dealer_p(w, pr, lit).is_some_and(|q| truthy(q, "ApplyHitPauseToOwner")) {
-        fh::owner_hit_pause(w, att, crate::real(kd.hitpause_frames), kd.hitpause_sec, p.hit_pause_time.unwrap_or(0.0));
+    if !suppress && dealer_p(w, pr, lit).is_some_and(|q| truthy(q, "ApplyHitPauseToOwner")) {
+        let (raw, sec, frames) = (p.hit_pause_time.unwrap_or(0.0), kd.hitpause_sec, kd.hitpause_frames);
+        // Keep the projectile's own clock separate. A blocked hit has already lost its pause.
+        #[cfg(feature = "custom-fighters")]
+        let (raw, sec, frames) = if !shielded
+            && !failed
+            && let Some(s) = dealer_p(w, pr, lit).and_then(|q| q.get("@owner_pause")).and_then(Value::as_f64)
+        {
+            let raw = crate::math::narrow(s);
+            let sec = raw * fh::hitpause_scale(post) * C::HIT_PAUSE_MULT;
+            (raw, sec, fh::timer_count(sec))
+        } else {
+            (raw, sec, frames)
+        };
+        fh::owner_hit_pause(w, att, crate::real(frames), sec, raw);
     }
     // HitBoxHandler OnHitBuffs (after the hitpause), then the rows that go to the Instigator on a hit.
     let mult = held.map_or(1.0, |c| c.buff);
@@ -695,8 +750,11 @@ pub(super) fn spawned_hit(
     if let Some(ev) = p.on_hit_audio {
         let zf = if light { None } else { Some(vic_ay + fighter::capsule_half(w, vic) * 0.5) };
         let hit = SoundHit { victim: w.fighter(vic).id, z_floor: zf, charge: None, surface: None, instigator: None };
+        let sound_owner = att;
+        #[cfg(feature = "custom-fighters")]
+        let sound_owner = script_hit_bank(w, pr.a, ev).unwrap_or(sound_owner);
         w.events.push(Event::Sound {
-            fighter: w.fighter(att).id,
+            fighter: w.fighter(sound_owner).id,
             ev,
             x: Some(at.x),
             y: Some(at.y),
@@ -710,6 +768,14 @@ pub(super) fn spawned_hit(
     if w.names.str(pr.cls).contains("SandwichProjectile") {
         let alias = crate::name!("ability_sandwich_hit");
         crate::fighter::match_side::post_vo(w, att, alias, Some(vic), 0.2);
+    }
+    #[cfg(feature = "custom-fighters")]
+    if matches!(crate::actors::classes::registered_role(w.names.str(pr.cls)), "@throw" | "@heavy")
+        && let Some(data) = class_def(w, pr.owner.or(pr.lookup_fighter), pr.cls)
+        && let Some(alias) = crate::registry::props::name_of(w, &data.p, "@hit_voice")
+        && let Some(chance) = crate::registry::props::num(&data.p, "@voice_chance")
+    {
+        crate::fighter::match_side::post_vo(w, att, alias, Some(vic), chance);
     }
     push_hit_event(w, w.fighter(att).id, vic, &fr, &p, &k, light, vx, vy);
     if p.hit_only_one_fighter.unwrap_or(false) {
@@ -810,6 +876,14 @@ pub fn apply_level_hit(
     dir: V2,
     elementals: &[Name],
 ) -> bool {
+    #[cfg(feature = "custom-fighters")]
+    let event = crate::package::script::event(w, None, vic, Some(dealer), p);
+    #[cfg(feature = "custom-fighters")]
+    let Some(proposal) = crate::package::script::contact(w, None, vic, Some(dealer), p, event) else {
+        return false;
+    };
+    #[cfg(feature = "custom-fighters")]
+    let p = proposal.as_ref();
     // Not ported: the Lab reset's pass (as apply_projectile_hit).
     let bkb = p.base_knock_back.unwrap_or(0.0);
     let pdmg = p.damage.unwrap_or(0.0);
@@ -869,6 +943,8 @@ pub fn apply_level_hit(
     vx *= k.tier;
     vy *= k.tier;
     let light = ar.kb <= 0.0 && bhs <= 0.0;
+    #[cfg(feature = "custom-fighters")]
+    let k = ar.with_pause(light, k);
     fh::record_damage(w, vic, taken, None);
     crate::world::flow::update_ffa_team_damage(w, vic, taken);
     crate::world::flow::broadcast_take_any_damage(w, ActorRef::Fighter(vic), pre.dmg, Some(dealer));
@@ -904,7 +980,17 @@ pub fn apply_level_hit(
     }
     let hb = light_packet(if light { fr.dmg } else { hp.damage }, ar.kb, bhs);
     #[cfg(feature = "custom-fighters")]
-    crate::package::slots::hit(w, None, vic, taken);
+    let event = crate::package::script::resolved(
+        event,
+        ar.armor_flags,
+        false,
+        pre.dmg > taken,
+        !light && (vx != 0.0 || vy != 0.0),
+    );
+    #[cfg(feature = "custom-fighters")]
+    crate::package::slots::hit(w, None, vic, taken, event);
+    #[cfg(feature = "custom-fighters")]
+    crate::package::script::outcome(w, None, vic, i32::from(taken > 0.), event);
     buff::hit_by_enemy(w, vic, None, hb_dmg(&hb), Some(&hb), Some(dealer), Some(dir));
     if !light {
         crate::fighter::control::replenish_evade(w, vic, C::EVADE_HIT_REFUND);
@@ -1109,4 +1195,39 @@ pub(super) fn actor_vacuum(w: &mut World, pr: &Dealer, vic: FighterId, v: &Vacuu
         vx: if dur != 0.0 { ex / dur } else { 0.0 },
         vy: if dur != 0.0 { ey / dur } else { 0.0 },
     }
+}
+
+#[cfg(all(test, feature = "custom-fighters"))]
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn reflected_hit_uses_the_shot_creators_local_bank_only() {
+    use crate::{
+        MatchSetup,
+        actors::{Projectile, ProjectileClass, ProjectileExt, scripted::ScriptedShot},
+        package::{Definition, lab_world},
+        setup::MatchPlayer,
+    };
+    const ID: &str = "mod.test.shot_audio";
+    let store = mvs_store::Store::open(std::env::var("MVS_STORE").unwrap()).unwrap();
+    let data = mvs_data::GameData::load(&store, &[], "trainingroomsmall").unwrap();
+    let def = Definition::new(ID, Default::default()).unwrap();
+    let players = vec![MatchPlayer { character: Some(ID.into()), ..Default::default() }; 2];
+    let mut w = lab_world(data, 7, &MatchSetup { players, ..Default::default() }, &[def]).unwrap();
+    let (creator, reflector) = (w.players[0], w.players[1]);
+    let names = std::sync::Arc::make_mut(&mut w.names);
+    let local = names.intern("pkg_impact");
+    let shared = names.intern("sfx_shared_hit");
+    let qualified = names.intern("pkg_1#pkg_impact");
+    let mut p = Projectile::new(Name::NONE, ProjectileClass::ScriptedShot, Some(creator), w.fighter(creator).id, 1);
+    p.ext = ProjectileExt::ScriptedShot(Box::new(ScriptedShot::new(creator, 0)));
+    let id = w.actors.projectiles.insert(p);
+    let actor = Some(ActorRef::Projectile(id));
+    w.actors.projectiles.get_mut(id).unwrap().owner = Some(reflector);
+    assert_eq!(script_hit_bank(&w, actor, local), Some(creator));
+    assert_eq!(script_hit_bank(&w, actor, shared), None);
+    assert_eq!(script_hit_bank(&w, actor, qualified), None);
+    assert_eq!(script_hit_bank(&w, Some(ActorRef::Fighter(reflector)), local), None);
+    assert_eq!(w.actors.projectiles.get(id).unwrap().owner, Some(reflector));
+    w.actors.projectiles.retain(|p, _| p != id);
+    assert_eq!(script_hit_bank(&w, actor, local), None);
 }

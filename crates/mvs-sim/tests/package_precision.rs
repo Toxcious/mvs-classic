@@ -7,7 +7,7 @@ use mvs_sim::{
     state::hash_of,
 };
 const ID: &str = "mod.example.reed";
-const REED: &str = include_str!("../../../examples/lab-fighters/reed.toml");
+const REED: &str = include_str!("../../../examples/lab-fighters/reed/moves/main.toml");
 fn def(script: &str) -> Result<Definition, String> {
     Definition::new(ID, Default::default())?.with_moves(script)
 }

@@ -170,7 +170,7 @@ pub struct MixArg {
 /// relative transforms (right facing; and the left attach under its flip group), shown while `on`.
 #[derive(Debug)]
 pub struct Prop {
-    pub tag: &'static str,
+    pub tag: Box<str>,
     pub bone: usize,
     pub right: Mat4,
     pub left: Option<Mat4>,
@@ -604,7 +604,7 @@ impl CharView {
 
     /// `addProp`: a static mesh component on a socket of the bone `at.bone`, hidden until set_prop shows it. A mesh
     /// without the bone (a mod's) gets no prop, with a warning. Whether the prop was added.
-    pub fn add_prop(&mut self, tag: &'static str, at: &PropAttach<'_>) -> bool {
+    pub fn add_prop(&mut self, tag: &str, at: &PropAttach<'_>) -> bool {
         let Some(bone) = self.rig.index(at.bone) else {
             // Unverified: where the build attaches a component to a socket its mesh lacks is not read; the port
             // draws no prop. Only a mod's mesh lacks one.
@@ -631,13 +631,13 @@ impl CharView {
             let flip = math::compose([0.0; 3], [0.0, 0.0, 0.0, 1.0], f);
             math::mul(&flip, &build(sl, Some(sr), l, r))
         });
-        self.props.push(Prop { tag, bone, right, left, on: false });
+        self.props.push(Prop { tag: tag.into(), bone, right, left, on: false });
         true
     }
 
     /// `setProp`.
     pub fn set_prop(&mut self, tag: &str, visible: bool) {
-        if let Some(p) = self.props.iter_mut().find(|p| p.tag == tag) {
+        if let Some(p) = self.props.iter_mut().find(|p| &*p.tag == tag) {
             p.on = visible;
         }
     }
@@ -1305,6 +1305,18 @@ mod tests {
         state_tick(&mut v, 8, 2, 2.0 / 60.0);
         assert!((hand_at(&mut v, 0.5) - 2.0).abs() < 1e-3);
         assert!((hand_at(&mut v, 1.0) - 4.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_prop_keeps_its_authored_name_after_binding() {
+        let mut v = view();
+        let tag = String::from("gauntlet");
+        assert!(v.add_prop(&tag, &attach("hand_r")));
+        drop(tag);
+        v.set_prop("gauntlet", true);
+        assert!(v.props[0].on);
+        v.set_prop("gauntlet", false);
+        assert!(!v.props[0].on);
     }
 
     #[test]

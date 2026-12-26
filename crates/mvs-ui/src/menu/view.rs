@@ -32,9 +32,10 @@ pub const NO_WIDGET: WidgetId = WidgetId::NONE;
 
 /// The screens the build has no class for (the port's own), each drawn on the tree of a build class it looks like:
 /// CreateWidget of the name takes that class's tree and puts the name's controller on its root.
-const TREE_OF: [(&str, &str); 3] = [
+const TREE_OF: [(&str, &str); 4] = [
     ("CustomGameBrowser", "WBP_CustomGame"),
     ("CustomGameSettings", "UI_QuickMatchSettings"),
+    (super::widgets::lobby_fighters::CLASS, "UI_QuickMatchSettings"),
     (super::replays::CLASS, "WBP_CustomGame"),
 ];
 
@@ -331,6 +332,8 @@ pub struct MenuView {
     bar_shape: u64,
     /// The roster and the fighters the port can draw (set_drawable), made once per data.
     roster: Vec<RosterEntry>,
+    #[cfg(feature = "custom-fighters")]
+    local_roster: Vec<RosterEntry>,
     fighters: IndexMap<String, FighterInfo>,
     /// The calls into the level behind the menus, in order, until the program takes them.
     scene_cmds: Vec<super::scene::SceneCmd>,
@@ -397,6 +400,8 @@ impl MenuView {
             bar_roots: None,
             bar_shape: 0,
             roster,
+            #[cfg(feature = "custom-fighters")]
+            local_roster: Vec::new(),
             fighters,
             scene_cmds: Vec::new(),
             backdrop: super::scene::BackdropState::default(),
@@ -485,6 +490,16 @@ impl MenuView {
     /// tile whose fighter it cannot draw is a tile without a fighter, and that fighter is not in the list.
     pub fn set_drawable(&mut self, drawable: &dyn Fn(&str) -> bool) {
         let Some(m) = &self.bundle.menu else { return };
+        #[cfg(feature = "custom-fighters")]
+        let packages = self
+            .local_roster
+            .iter()
+            .skip(self.roster.len())
+            .filter_map(|row| {
+                let info = self.fighters.get(row.fighter.as_deref()?)?;
+                Some((row.clone(), info.clone()))
+            })
+            .collect();
         self.roster = m
             .roster
             .iter()
@@ -497,6 +512,39 @@ impl MenuView {
             })
             .collect();
         self.fighters = m.fighters.iter().filter(|(k, _)| drawable(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
+        #[cfg(feature = "custom-fighters")]
+        self.set_packages(packages);
+    }
+
+    /// Register the optional catalog after filtering native fighters. The
+    /// stock roster stays separate for matchmaking, solo modes and bots.
+    #[cfg(feature = "custom-fighters")]
+    pub fn set_packages(&mut self, packages: Vec<(RosterEntry, FighterInfo)>) {
+        self.fighters.retain(|k, _| !mvs_data::is_package_key(k));
+        self.local_roster.clear();
+        if packages.is_empty() {
+            return;
+        }
+        self.local_roster.clone_from(&self.roster);
+        for (row, info) in packages {
+            let Some(id) = &row.fighter else { continue };
+            if !mvs_data::is_package_key(id)
+                || self.fighters.contains_key(id)
+                || self.local_roster.iter().any(|r| r.slug == row.slug)
+            {
+                continue;
+            }
+            self.fighters.insert(id.clone(), info);
+            self.local_roster.push(row);
+        }
+    }
+
+    pub fn local_roster(&self) -> &[RosterEntry] {
+        #[cfg(feature = "custom-fighters")]
+        if !self.local_roster.is_empty() {
+            return &self.local_roster;
+        }
+        self.roster()
     }
 
     pub fn roster(&self) -> &[RosterEntry] {

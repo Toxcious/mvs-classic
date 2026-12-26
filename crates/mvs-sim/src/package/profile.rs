@@ -6,6 +6,7 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Profile {
+    pub spot_dodge_frames: Option<u8>,
     pub speed: f64,
     pub crouch_ratio: f64,
     pub jump: f64,
@@ -25,6 +26,7 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
+            spot_dodge_frames: None,
             speed: 700.,
             crouch_ratio: 0.5,
             jump: 1400.,
@@ -45,6 +47,12 @@ impl Default for Profile {
 
 impl Profile {
     pub(super) fn validate(&self) -> Result<(), String> {
+        // Preserve the movement and branch windows in the first 27 frames.
+        if let Some(frames) = self.spot_dodge_frames
+            && !(27..=120).contains(&frames)
+        {
+            return Err(format!("spot_dodge_frames {frames} must be in 27..=120"));
+        }
         // Match the unsigned motion field range. A positive scale and capsule are
         // needed for divisions, and the inset must leave a real inner capsule.
         let max = f64::from(u16::MAX);

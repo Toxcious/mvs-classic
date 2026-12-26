@@ -8,7 +8,7 @@ use mvs_sim::{
     world::blast,
 };
 const ID: &str = "mod.example.flint";
-const FLINT: &str = include_str!("../../../examples/lab-fighters/flint.toml");
+const FLINT: &str = include_str!("../../../examples/lab-fighters/flint/moves/main.toml");
 const FOES: [Option<&str>; 4] = [None, Some(ID), Some("shaggy"), Some("rick")];
 
 fn definition(script: &str) -> Result<Definition, String> {
@@ -96,6 +96,26 @@ fn stone() {
         if foe.is_some() {
             assert_eq!(w.fighter(w.players[1]).stats.damage, 7.);
         }
+    }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn projectile_pause_is_independent_of_owner_pause() {
+    for (setting, expected) in [("", 0.), ("owner_pause = 8", 8.)] {
+        let source = FLINT.replacen("pause = 0", "pause = 4", 1).replacen("at = 2", &format!("at = 2\n{setting}"), 1);
+        let mut w = build(Some(ID), &source, false);
+        cast(&mut w, "attack");
+        let victim = w.players[1];
+        for _ in 0..20 {
+            step(&mut w, "");
+            if w.fighter(victim).stats.damage > 0. {
+                break;
+            }
+        }
+        assert_eq!(w.fighter(victim).stats.damage, 7.);
+        assert_eq!(w.fighter(victim).hit.hitpause, 4.);
+        assert_eq!(w.fighter(w.players[0]).hit.hitpause, expected);
     }
 }
 
@@ -405,7 +425,7 @@ fn rejects_bad_flight() {
     }
 }
 
-const BROOK: &str = include_str!("../../../examples/lab-fighters/brook.toml");
+const BROOK: &str = include_str!("../../../examples/lab-fighters/brook/moves/main.toml");
 #[test]
 #[ignore = "needs MVS_STORE"]
 fn contact_effects() {
@@ -655,4 +675,161 @@ throw=1
         .collect::<Vec<_>>()
         .join("\n");
     assert!(definition(&over).unwrap_err().contains("512"));
+}
+
+#[test]
+fn rejects_bad_flight_curves() {
+    let key = "{ age = 10, speed_percent = 50, size_percent = 200 }";
+    let too_many = (1..=33).map(|i| key.replace("age = 10", &format!("age = {i}"))).collect::<Vec<_>>().join(",");
+    for keys in [
+        String::new(),
+        too_many,
+        format!("{key},{key}"),
+        key.replace("10", "0"),
+        key.replace("10", "90"),
+        key.replace("50", "0"),
+        key.replace("200", "1001"),
+    ] {
+        let script = FLINT.replace("gravity = 0", &format!("gravity = 0, curve = [{keys}]"));
+        assert!(definition(&script).unwrap_err().contains("curve"));
+    }
+    for field in
+        ["gravity = 1", "gravity = 0, aim = { degrees = [-30, 30], live = true }", "gravity = 0, size_percent = 1001"]
+    {
+        let script = FLINT.replace("gravity = 0", &format!("{field}, curve = [{key}]"));
+        assert!(definition(&script).unwrap_err().contains("curve"));
+    }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn flight_curve_scales_live_motion_and_shapes() {
+    use mvs_sim::actors::projectile::{capsule_half_height, capsule_radius};
+    let script = FLINT.replace("[900, 0]", "[-900, 0]").replace("gravity = 0",
+        "gravity = 0, capsule = [12, 24], curve = [{ age = 4, speed_percent = 100, size_percent = 100 }, { age = 12, speed_percent = 20, size_percent = 200 }]");
+    let mut w = build(None, &script, false);
+    cast(&mut w, "attack");
+    for _ in 0..18 {
+        let p = w.actors.projectiles.iter().next().unwrap().1;
+        // The parent advances age after prepare and before the movement sweep.
+        let fraction = (p.age - 1 - 4).clamp(0, 8);
+        let x = f32::from(u8::try_from(fraction).unwrap()) / 8.;
+        let scale = 1. + x;
+        assert!((p.vx + 900. - 720. * x).abs() < 0.01, "{} {}", p.age, p.vx);
+        assert!((p.hit_radius - 28. * scale).abs() < 0.001);
+        assert!((p.hurt_radius - 28. * scale).abs() < 0.001);
+        assert_eq!(capsule_radius(p), 12. * scale);
+        assert_eq!(capsule_half_height(p), 24. * scale);
+        step(&mut w, "");
+    }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn growing_shot_hits_once_without_travelling() {
+    let script = FLINT.replace("[900, 0]", "[0, 0]").replace("hit = true", "hit = false")
+        .replace("ground = true", "ground = false")
+        .replace("gravity = 0", "gravity = 0, curve = [{ age = 8, speed_percent = 100, size_percent = 100 }, { age = 20, speed_percent = 100, size_percent = 1000 }]");
+    let mut w = build(Some(ID), &script, false);
+    let b = w.players[1];
+    cast(&mut w, "attack");
+    let start = w.actors.projectiles.iter().next().unwrap().1.x;
+    for _ in 0..5 {
+        step(&mut w, "");
+    }
+    assert_eq!(w.fighter(b).stats.damage, 0.);
+    let mut hit = false;
+    for _ in 0..20 {
+        step(&mut w, "");
+        let p = w.actors.projectiles.iter().next().unwrap().1;
+        assert_eq!(p.x, start);
+        if w.fighter(b).stats.damage > 0. {
+            if !hit {
+                assert_eq!(w.fighter(b).stats.damage, 7.);
+            }
+            hit = true;
+        }
+        if hit {
+            assert!(p.hit_set.contains(&w.fighter(b).id));
+        }
+    }
+    assert!(hit);
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn package_timed_status_and_elements() {
+    let moves = BROOK.replace("Buff_SlowDown_C\"", "Syrup\", speed_percent=70");
+    let mut w = build(Some("shaggy"), &moves, false);
+    let status = |w: &World| {
+        w.fighter(w.players[1]).buffs.buffs.iter().any(|e| w.names.str(e.cls) == "@status.mod.example.flint.Syrup")
+    };
+    step(&mut w, "attack");
+    for _ in 0..22 {
+        step(&mut w, "");
+    }
+    assert!(status(&w));
+    for _ in 0..90 {
+        step(&mut w, "");
+    }
+    assert!(!status(&w));
+    for element in ["fire", "ice", "electric", "confetti"] {
+        let mut w = build(Some(ID), &BROOK.replace("Buff_SlowDown_C", element), false);
+        step(&mut w, "attack");
+        for _ in 0..22 {
+            step(&mut w, "");
+        }
+        assert!(w.fighter(w.players[1]).stats.damage > 0., "{element}");
+    }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn arm_on_move_allows_a_same_tick_trade() {
+    // The shot spawns overlapping the second player as their own swing starts.
+    // Deferring the overlap to the projectile pass lets both attacks connect.
+    let moves = r#"
+[[moves]]
+name = "Cast"
+button = "attack"
+air = false
+direction = "neutral"
+slot = "FullBody"
+frames = 22
+windows = {}
+[[moves.actors]]
+at = 4
+offset = [110, 0]
+frames = 20
+radius = 30
+motion = { kind = "shot", velocity = [600, 0], gravity = 0 }
+hit = { damage = 7, base = 340, scaling = 60, launch = [1, 1], pause = 4 }
+end = { hit = true }
+
+[[moves]]
+name = "Swing"
+button = "special"
+air = false
+direction = "neutral"
+slot = "FullBody"
+frames = 22
+windows = { strike = [4, 8] }
+hits = [{ window = "strike", spheres = [[110, 0, 40]], damage = 3, base = 450, scaling = 80, launch = [1, 1], pause = 4 }]
+"#;
+    for (setting, taken) in [("", 0.), (", arm_on_move = true", 3.)] {
+        let source = moves.replace("gravity = 0", &format!("gravity = 0{setting}"));
+        let mut w = build(Some(ID), &source, false);
+        let [a, b] = [w.players[0], w.players[1]];
+        let body = &mut w.fighter_mut(b).body;
+        body.x = 120.;
+        body.prev_x = 120.;
+        for i in 0..5 {
+            let mut input = [InputState::default(); 2];
+            input[0].attack = i == 0;
+            input[1].special = i == 0;
+            replay(&mut w, |w| w.step(&input));
+            assert_eq!(w.fighter(a).stats.damage, if i == 4 { taken } else { 0. }, "{setting}, tick {i}");
+            assert_eq!(w.fighter(b).stats.damage, if i == 4 { 7. } else { 0. }, "{setting}, tick {i}");
+        }
+    }
 }

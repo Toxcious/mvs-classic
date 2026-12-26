@@ -108,7 +108,7 @@ fn vo_preview(alias: &str) -> bool {
     alias.eq_ignore_ascii_case("chaselect") || alias.eq_ignore_ascii_case("clickable")
 }
 
-fn split(all: impl IntoIterator<Item = String>) -> Lists {
+pub(super) fn split(all: impl IntoIterator<Item = String>) -> Lists {
     let mut seen = HashSet::new();
     let (mut keep, mut lazy) = (Vec::new(), Vec::new());
     for e in all {

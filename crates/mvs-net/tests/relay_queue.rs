@@ -54,6 +54,10 @@ impl World {
     /// `MVS_RELAY_AT` (`host:port`) runs the test against that relay, a deployed one, instead of its own.
     fn new(n: usize) -> World {
         let addr = std::env::var("MVS_RELAY_AT").unwrap_or_else(|_| format!("127.0.0.1:{}", relay()));
+        Self::at(n, addr)
+    }
+
+    fn at(n: usize, addr: String) -> World {
         let epoch = Instant::now();
         let mut all = Vec::new();
         for _ in 0..n {
@@ -166,12 +170,16 @@ fn queue(w: &mut World, i: usize, name: &str, modes: &[&str], draw: u32) {
     queue_with(w, i, name, modes, draw, None);
 }
 
-/// queue() with a party's ids. The join carries `botAfter` as an old game sends it: the relay ignores it.
-fn queue_with(w: &mut World, i: usize, name: &str, modes: &[&str], draw: u32, party: Option<&[String]>) {
+fn open_queue(w: &mut World, i: usize, name: &str) {
     w.post(i, json!({ "t": "open", "target": { "queue": true } }));
     assert!(w.until(5000, |w| !w.all[i].msgs("server").is_empty()), "{name}: no server message");
     w.say(i, json!({ "t": "hello", "proto": PROTOCOL, "app": "test", "name": name }));
     assert!(w.until(5000, |w| !w.all[i].msgs("welcome").is_empty()), "{name}: no welcome");
+}
+
+/// queue() with a party's ids. The join carries `botAfter` as an old game sends it: the relay ignores it.
+fn queue_with(w: &mut World, i: usize, name: &str, modes: &[&str], draw: u32, party: Option<&[String]>) {
+    open_queue(w, i, name);
     let mut join = json!({ "t": "queue.join", "modes": modes, "character": "shaggy", "skin": "", "compat": "ctest.1",
         "draw": draw, "botAfter": 1 });
     if let Some(ids) = party {
@@ -450,4 +458,87 @@ fn a_party_of_one_queues_solo_and_its_ticket_stands_when_it_leaves_the_party() {
     w.run(1500);
     let offs: Vec<Value> = w.all[0].msgs("queue.state").into_iter().filter(|m| m["on"] == false).collect();
     assert!(offs.is_empty(), "a solo ticket is not taken out by the party: {offs:?}");
+}
+
+/// Two independent pairs in one relay queue. Only the gameplay bytes decide whether two
+/// catalogs match. Each list must travel through multiple channel-0 packets.
+#[test]
+fn gameplay_sets_partition_the_relay_queue_even_on_builtin_picks() {
+    use mvs_protocol::fighters::{FighterRow, MAX_FIGHTERS};
+    use mvs_protocol::messages::ClientMessage;
+    use mvs_protocol::online::QueueMode;
+    let mut w = World::at(4, format!("127.0.0.1:{}", relay()));
+    for i in 0..4 {
+        open_queue(&mut w, i, &format!("Player{i}"));
+        let mut fighters = (0..MAX_FIGHTERS)
+            .map(|n| FighterRow {
+                id: format!("mod.test.player{n}"),
+                name: format!("Player{i}"),
+                version: 1,
+                page: format!("https://example.org/{i}"),
+                play: "a".repeat(64),
+            })
+            .collect::<Vec<_>>();
+        if i % 2 == 1 {
+            fighters.last_mut().unwrap().play = "b".repeat(64);
+        }
+        if i >= 2 {
+            fighters.reverse();
+        }
+        let text = ClientMessage::QueueJoin {
+            modes: vec![QueueMode::OneVOne],
+            character: "shaggy".into(),
+            skin: String::new(),
+            compat: "ctest.1".into(),
+            fighters,
+            loadout: None,
+            party: None,
+            draw: None,
+            rtt: None,
+        }
+        .text();
+        assert!(text.len() > 4096);
+        w.post(i, json!({"t":"msg", "text":text}));
+    }
+    let found = all_found(&mut w, 15000).expect("two compatible pairs");
+    for (i, pair) in found.iter().enumerate() {
+        let mut expected = vec![w.all[i].id.clone(), w.all[i ^ 2].id.clone()];
+        expected.sort();
+        assert_eq!(humans(pair), (expected, 0));
+    }
+}
+
+#[test]
+fn different_gameplay_sets_cancel_the_search_for_both_party_members() {
+    party_refusal(
+        "ctest.1",
+        json!([{"id":"mod.test.hero","name":"Hero","version":1,"play":"a".repeat(64)}]),
+        "fighters",
+    );
+}
+
+#[test]
+fn different_compat_ids_cancel_the_search_for_both_party_members() {
+    party_refusal("ctest.2", json!([]), "compat");
+}
+
+fn party_refusal(compat: &str, fighters: Value, why: &str) {
+    let mut w = World::at(2, format!("127.0.0.1:{}", relay()));
+    w.post(0, presence("Leader"));
+    w.post(1, presence("Member"));
+    w.run(300);
+    assert!(form(&mut w, 0, 1));
+    let members = vec![w.all[0].id.clone(), w.all[1].id.clone()];
+    queue_with(&mut w, 0, "Leader", &["2v2"], 7919, Some(&members));
+    open_queue(&mut w, 1, "Member");
+    w.say(
+        1,
+        json!({
+            "t":"queue.join", "modes":["2v2"], "compat":compat,
+            "party":{"members":members}, "character":"shaggy","skin":"",
+            "fighters":fighters
+        }),
+    );
+    assert!(w.until(5000, |w| w.all.iter().all(|p| off(p, why))));
+    assert!(w.all.iter().all(|p| p.party_size() == 2 && p.msgs("queue.found").is_empty()));
 }

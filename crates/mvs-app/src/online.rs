@@ -68,10 +68,28 @@ impl Online {
     }
 
     /// One 60 Hz tick of the match.
-    pub fn tick(&mut self, w: &mut World, bots: &mut [Option<BtBot>], device: InputState) -> OnlineTick {
+    pub(crate) fn tick(
+        &mut self,
+        w: &mut World,
+        bots: &mut [Option<BtBot>],
+        device: InputState,
+        #[cfg(feature = "custom-fighters")] pulses: Option<&mut crate::packages::time::Pulses>,
+    ) -> OnlineTick {
         match self {
-            Online::Dev(o) => o.tick(w, bots, device),
-            Online::Net(o) => o.tick(w, bots, device),
+            Online::Dev(o) => o.tick(
+                w,
+                bots,
+                device,
+                #[cfg(feature = "custom-fighters")]
+                pulses,
+            ),
+            Online::Net(o) => o.tick(
+                w,
+                bots,
+                device,
+                #[cfg(feature = "custom-fighters")]
+                pulses,
+            ),
         }
     }
 

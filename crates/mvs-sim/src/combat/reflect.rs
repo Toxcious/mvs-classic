@@ -96,6 +96,19 @@ fn fighter_comp(w: &World, f: FighterId, pawn: bool) -> Option<&Props> {
 
 /// `cfgOf`: the fighter's own component.
 fn cfg_of(w: &World, f: FighterId) -> Option<Cfg> {
+    #[cfg(feature = "custom-fighters")]
+    if mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) && !crate::package::full::active(w.char_data(f)) {
+        // A short move package has no component template. Send back at the original speed.
+        return Some(Cfg {
+            min_speed: 0.,
+            charge_mod_speed: false,
+            addition: 0.,
+            use_dmg: false,
+            dmg_mult: 1.,
+            use_kb: false,
+            kb_mult: 1.,
+        });
+    }
     make_cfg(fighter_comp(w, f, true), fighter_comp(w, f, false))
 }
 
@@ -142,6 +155,12 @@ fn is_override(s: &str) -> bool {
 /// A class whose parents the data does not give is refused too (its overrides are not known).
 fn overrides(w: &World, t: ActorRef) -> bool {
     let Some(cls) = crate::actors::world_actor::actor_cls(w, t) else { return true };
+    #[cfg(feature = "custom-fighters")]
+    if let ActorRef::Projectile(id) = t
+        && w.actors.projectiles.get(id).is_some_and(|p| p.class == crate::actors::ProjectileClass::Authored)
+    {
+        return false;
+    }
     if is_override(w.names.str(cls)) {
         return true;
     }
@@ -283,6 +302,15 @@ pub fn reflect_projectile(w: &mut World, f: FighterId, t: ActorRef, kb: V2, deal
     let old_team = old.map_or(-1, |o| w.fighter(o).team.team);
     let team = w.fighter(f).team.team;
     let ally = old_team == team;
+    // Refuse the transfer before touching the old owner's list or the shot's hit history.
+    // Ally reflections keep the owner and items keep their original spawner.
+    #[cfg(feature = "custom-fighters")]
+    if !ally
+        && let ActorRef::Projectile(id) = t
+        && crate::package::full::actions::transfer_at_limit(w, f, id)
+    {
+        return false;
+    }
     // @452-761: BPI_ReflectionInfo, RemoveActorListServer on the old owner's spawner.
     let p = class_p(w, t);
     let can_aim = truthy(p.get("CanAimReflect"));
@@ -359,6 +387,14 @@ pub fn reflect_projectile(w: &mut World, f: FighterId, t: ActorRef, kb: V2, deal
         }
         _ => return false,
     };
+    #[cfg(feature = "custom-fighters")]
+    if !ally
+        && let (Some(previous), ActorRef::Projectile(id)) = (old, t)
+        && previous != f
+        && w.actors.projectiles.get(id).is_some_and(|p| p.class == crate::actors::ProjectileClass::Authored)
+    {
+        crate::package::script::helpers::transferred(w, previous, id);
+    }
     let ue_y = -vx;
     let ue_z = vy;
     let vsize = math::ue::size2d([ue_y, ue_z]); // VSize(ProjectileMovement.Velocity)

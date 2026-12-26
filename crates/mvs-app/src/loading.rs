@@ -20,6 +20,9 @@ pub struct Loading {
     start: Option<MatchStart>,
     /// The match's load on the loader (None: a replay, no store, or taken).
     pending: Option<Pending>,
+    /// (the port's own) The online match is still checking the enabled fighters: the match's load begins after them.
+    #[cfg(feature = "custom-fighters")]
+    fighters_due: bool,
     /// When the first frame was drawn (None before it).
     shown: Option<Instant>,
     /// The screen's settings (None: no UI, or no loading entry in the store; the frame is black).
@@ -45,9 +48,22 @@ impl Loading {
             },
             _ => None,
         };
-        let pending = PrepareJob::of(shell, &start, false).map(Pending::start);
+        #[cfg(feature = "custom-fighters")]
+        let fighters_due = start.fighters.as_ref().is_some_and(|h| !h.ready());
+        #[cfg(not(feature = "custom-fighters"))]
+        let fighters_due = false;
+        let pending = if fighters_due { None } else { PrepareJob::of(shell, &start, false).map(Pending::start) };
         let lab_due = pending.is_some() && shell.ui.is_some() && matches!(start.kind, MatchKind::Lab { carry: None });
-        Ok(Loading { start: Some(start), pending, shown: None, screen, lab_due, lab_ahead: None })
+        Ok(Loading {
+            start: Some(start),
+            pending,
+            #[cfg(feature = "custom-fighters")]
+            fighters_due,
+            shown: None,
+            screen,
+            lab_due,
+            lab_ahead: None,
+        })
     }
 
     /// One frame of the screen; `Go::Match` once the match's load has ended. A scripted run waits for it on its
@@ -60,6 +76,16 @@ impl Loading {
             self.draw(shell, 0.0)?;
             return Ok(Go::Stay);
         };
+        #[cfg(feature = "custom-fighters")]
+        if self.fighters_due {
+            let held = self.start.as_ref().and_then(|s| s.fighters.as_ref());
+            if held.is_some_and(|h| !h.ready()) && !shell.waits_loads() {
+                self.draw(shell, shown.elapsed().as_secs_f64())?;
+                return Ok(Go::Stay);
+            }
+            self.fighters_due = false;
+            self.pending = self.start.as_ref().and_then(|s| PrepareJob::of(shell, s, false)).map(Pending::start);
+        }
         if std::mem::take(&mut self.lab_due)
             && let Some(start) = &self.start
         {

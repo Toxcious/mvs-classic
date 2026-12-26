@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::fighters::{FighterRow, LobbyFighter};
 use crate::loadout::NetLoadout;
 use crate::lobby_rules::{LobbyData, LobbyPlayer, LobbyStyle};
 use crate::match_server::{ServerMs, SignedNews, TicketMatch};
@@ -81,9 +82,18 @@ pub enum ClientMessage {
     #[serde(rename = "ping")]
     Ping { n: u32 },
     #[serde(rename = "lobby.enter")]
-    LobbyEnter { compat: String },
+    LobbyEnter {
+        compat: String,
+        #[serde(default, deserialize_with = "crate::fighters::read_rows", skip_serializing_if = "Vec::is_empty")]
+        fighters: Vec<FighterRow>,
+    },
     #[serde(rename = "lobby.join")]
-    LobbyJoin { lobby: String, compat: String },
+    LobbyJoin {
+        lobby: String,
+        compat: String,
+        #[serde(default, deserialize_with = "crate::fighters::read_rows", skip_serializing_if = "Vec::is_empty")]
+        fighters: Vec<FighterRow>,
+    },
     #[serde(rename = "lobby.leave")]
     LobbyLeave,
     #[serde(rename = "lobby.joinTeam")]
@@ -153,6 +163,8 @@ pub enum ClientMessage {
         character: String,
         skin: String,
         compat: String,
+        #[serde(default, deserialize_with = "crate::fighters::read_rows", skip_serializing_if = "Vec::is_empty")]
+        fighters: Vec<FighterRow>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         loadout: Option<NetLoadout>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -392,6 +404,8 @@ pub enum LobbyErrorWhy {
     CompatMineOlder,
     /// The other player's game is the older release: they update.
     CompatTheirsOlder,
+    /// The enabled fighters are invalid or differ from the lobby's.
+    Fighters,
 }
 
 /// Why a queue.state is off. The values are the codes.
@@ -400,6 +414,8 @@ pub enum LobbyErrorWhy {
 pub enum QueueWhy {
     /// A queue.join without a usable compatibility id.
     Compat,
+    /// The enabled fighters are invalid or differ from the party's.
+    Fighters,
     /// The party's join is not one (its list, or a mode it cannot play).
     Party,
     /// The party's members did not all join within PARTY_WAIT_MS.
@@ -476,6 +492,9 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// The lobby's enabled fighters, also sent to explain a refused join.
+    #[serde(rename = "lobby.fighterList")]
+    LobbyFighterList { fighters: Vec<LobbyFighter> },
     #[serde(rename = "lobby.startFailed")]
     LobbyStartFailed,
     #[serde(rename = "queue.state")]
@@ -554,6 +573,10 @@ pub enum ServerMessage {
         record: MatchRecord,
         game: u32,
         totals: bool,
+        /// Pinned when the match was made. A reconnect may have different fighters enabled.
+        /// Modded results never enter the career, including history, trackers and toast.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        modded: bool,
         trackers: Option<TrackerCounts>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         left: Option<bool>,
@@ -668,7 +691,11 @@ impl ServerMessage {
                 rows.for_each(|p| clean(&mut p.username));
             }
             ServerMessage::QueueFound(f) => f.players.iter_mut().for_each(|p| clean(&mut p.name)),
-            ServerMessage::PmBegin(b) => b.players.iter_mut().for_each(|p| clean(&mut p.name)),
+            ServerMessage::PmBegin(b) => {
+                b.players.iter_mut().for_each(|p| clean(&mut p.name));
+            }
+            // (another player's names and links: a row the core should not have passed on is dropped)
+            ServerMessage::LobbyFighterList { fighters } => fighters.retain(|x| x.fighter.valid()),
             ServerMessage::MatchStart(s) => {
                 s.usernames.iter_mut().for_each(clean);
                 s.setup.spectators.iter_mut().for_each(|p| clean(&mut p.username));
@@ -731,6 +758,43 @@ mod tests {
         );
         let back: ServerMessage = serde_json::from_str(r#"{"t":"profile","id":"x","profile":null}"#).unwrap();
         assert_eq!(back, ServerMessage::Profile { id: "x".into(), profile: None });
+    }
+
+    #[test]
+    fn custom_fighter_messages() {
+        let row = |page: &str| FighterRow {
+            id: "mod.ann.fox".into(),
+            name: "Fox".into(),
+            version: 2,
+            page: page.into(),
+            play: "a".repeat(64),
+        };
+        let vanilla = ClientMessage::LobbyEnter { compat: "a".into(), fighters: Vec::new() };
+        assert_eq!(vanilla.text(), r#"{"t":"lobby.enter","compat":"a"}"#);
+        assert_eq!(serde_json::from_str::<ClientMessage>(&vanilla.text()).unwrap(), vanilla);
+        assert_eq!(
+            ServerMessage::LobbyError { why: LobbyErrorWhy::Fighters, name: None }.text(),
+            r#"{"t":"lobby.error","why":"fighters"}"#
+        );
+        assert_eq!(
+            ServerMessage::QueueState { on: false, why: Some(QueueWhy::Fighters), name: None }.text(),
+            r#"{"t":"queue.state","on":false,"why":"fighters"}"#
+        );
+        let play = "a".repeat(64);
+        let up = ClientMessage::LobbyEnter { compat: "a".into(), fighters: vec![row("")] };
+        let json = format!(r#"{{"id":"mod.ann.fox","name":"Fox","version":2,"play":"{play}"}}"#);
+        assert_eq!(up.text(), format!(r#"{{"t":"lobby.enter","compat":"a","fighters":[{json}]}}"#));
+        assert_eq!(serde_json::from_str::<ClientMessage>(&up.text()).unwrap(), up);
+        let of = |page: &str, lacks: Vec<String>| LobbyFighter { fighter: row(page), lacks, differs: Vec::new() };
+        let mut down = ServerMessage::LobbyFighterList { fighters: vec![of("", vec!["b".into()])] };
+        let t = down.text();
+        assert_eq!(t, format!(r#"{{"t":"lobby.fighterList","fighters":[{{"fighter":{json},"lacks":["b"]}}]}}"#));
+        assert_eq!(serde_json::from_str::<ServerMessage>(&t).unwrap(), down);
+        // a row with an unsafe link is dropped as it is received
+        let ServerMessage::LobbyFighterList { fighters } = &mut down else { unreachable!() };
+        fighters.push(of("file:///c", Vec::new()));
+        down.clean_names();
+        assert_eq!(down.text(), t);
     }
 
     #[test]

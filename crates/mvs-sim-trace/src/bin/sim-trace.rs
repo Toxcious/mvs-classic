@@ -24,9 +24,9 @@
 //! compares whole frames; a seeded run counts a step that panicked outside the module as blocked), `--not <path
 //! prefix>` (repeatable: drops the differences under that record path), `--stage-b` (only the differences of the fields
 //! the float32 sim must not move, `mvs_trace::stable`), `--all-paths` (the known gaps counted too),
-//! `--ignore-header` (run a trace whose header names another store), `--jobs <n>` (matches run at once; default half
-//! the machine's threads, fewer when their memory would pass a quarter of its RAM), `--help`. Each match runs on a
-//! worker thread below normal priority; the output is printed in the list's order, then a line on stderr with the
+//! `--ignore-header` (run a trace whose header names another store), `--jobs <n>` (matches run at once, by default
+//! the build slot's share or half the available threads, limited by memory), `--help`. Each match runs on a
+//! worker thread. The output is printed in the list's order, then a line on stderr with the
 //! count, the time and the peak memory.
 
 use std::fmt::Write as _;
@@ -110,8 +110,9 @@ options:
                       ids, counts, ticks, inputs and the HUD's damage; not the floats); run and seeded
   --all-paths         count the known gaps too
   --ignore-header     run a trace whose header names another store
-  --jobs <n>          matches run at once (default half the machine's threads, fewer when their peak memory
-                      would pass a quarter of its RAM; 1 runs them in turn). The run is below normal priority
+  --jobs <n>          matches run at once (1 runs them in turn). Default to MVS_MAX_THREADS or half the
+                      available threads, limited to a quarter of RAM. A build slot caps explicit counts too.
+                      Windows priority is below normal in a slot and idle otherwise.
   --help              this text";
 
 fn args() -> Result<Args, String> {
@@ -165,7 +166,10 @@ fn args() -> Result<Args, String> {
             "--all-paths" => a.filter.skip_gaps = false,
             "--stage-b" => a.filter.stable = true,
             "--ignore-header" => a.ignore_header = true,
-            "--jobs" => a.jobs = val("a count")?.parse::<usize>().map_err(|_| "bad --jobs")?.max(1),
+            "--jobs" => {
+                let jobs = val("a count")?.parse::<usize>().map_err(|_| "bad --jobs")?;
+                a.jobs = mvs_sim_trace::machine::requested_jobs(jobs);
+            }
             "--seeded" => a.mode = Mode::Seeded,
             "--round-trip" => a.mode = Mode::RoundTrip,
             "--bot-log" => a.mode = Mode::BotLog(PathBuf::from(val("a directory")?)),

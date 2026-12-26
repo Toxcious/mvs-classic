@@ -4,7 +4,7 @@ use crate::{World, chars::CharState, fighter::FighterId};
 use mvs_data::{CharData, Props, Value};
 use serde::Deserialize;
 
-const KEY: &str = "@state";
+pub(super) const KEY: &str = "@state";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,7 +31,7 @@ pub(super) fn number(n: i32) -> Value {
 pub(super) fn int(p: &Props, key: &str) -> i32 {
     crate::math::dbl::to_int32(p[key].as_f64().expect("compiled integer"))
 }
-pub(super) fn index(p: &Props) -> usize {
+pub(crate) fn index(p: &Props) -> usize {
     usize::try_from(int(p, "slot")).expect("slot")
 }
 pub(super) fn fields(d: &CharData) -> &[Value] {
@@ -56,7 +56,7 @@ impl Definition {
     pub fn with_state(mut self, state: Vec<Slot>, checks: Vec<super::Guard>) -> Result<Self, String> {
         let d = std::sync::Arc::make_mut(&mut self.0);
         // The inline CharState array must fit the native rollback snapshot.
-        if state.len() > 16 || d.fighter.pawn.contains_key(KEY) {
+        if super::full::active(d) || state.len() > 16 || d.fighter.pawn.contains_key(KEY) {
             return Err("state expects one list of up to 16 slots".into());
         }
         let mut names = std::collections::BTreeSet::new();
@@ -69,8 +69,8 @@ impl Definition {
                 return Err(format!("state[{i}].reset expected stock_loss or match_start"));
             }
             let (lo, hi) = match (s.kind.as_str(), s.min, s.max) {
-                ("counter", Some(a), Some(b)) if a <= b => (a, b),
-                ("timer", None, Some(b @ 1..)) => (0, b),
+                ("counter" | "meter" | "uses", Some(a), Some(b)) if a <= b => (a, b),
+                ("timer" | "meter" | "cooldown" | "uses", None, Some(b @ 1..)) => (0, b),
                 ("flag", None, None) => (0, 1),
                 _ => return Err(format!("state[{i}].kind invalid or incompatible min/max bounds")),
             };
@@ -93,7 +93,7 @@ impl Definition {
         guards::compile(d, checks)?;
         for (i, s) in state.iter().enumerate() {
             if let Some(actions) = &s.on_end {
-                if s.kind != "timer" {
+                if !matches!(s.kind.as_str(), "timer" | "cooldown") {
                     return Err(format!("state[{i}].on_end requires timer"));
                 }
                 let rows = super::effects::state_list(d, actions).map_err(|e| format!("state[{i}].on_end{e}"))?;
@@ -106,16 +106,19 @@ impl Definition {
     }
 }
 
-pub(super) fn reset(w: &mut World, f: FighterId, stock: bool) {
+pub(crate) fn reset(w: &mut World, f: FighterId, stock: bool) {
     super::moves::air::reset(w, f);
+    super::script::revert(w, f);
+    super::script::reset(&mut w.fighter_mut(f).cs, stock);
+    super::full::travel::reset(w, f);
     let data = w.data.clone();
     let slots = fields(&data.chars[w.names.str(w.fighter(f).ch)]);
     if slots.is_empty() {
         return;
     }
     let cs = &mut w.fighter_mut(f).cs;
-    if !stock || !matches!(cs, CharState::Package(_)) {
-        *cs = CharState::Package([0; 16]);
+    if !matches!(cs, CharState::Package(_)) {
+        *cs = CharState::Package(Default::default());
     }
     let CharState::Package(values) = cs else { unreachable!() };
     for (i, s) in slots.iter().enumerate() {
@@ -131,6 +134,13 @@ pub(super) fn change(w: &mut World, f: FighterId, p: &Props, source: &str) {
     let CharState::Package(values) = &w.fighter(f).cs else { return };
     let n = int(p, "value");
     let new = match p["op"].as_str().expect("op") {
+        "cycle" => {
+            if values[slot] == int(p, "max") {
+                int(p, "min")
+            } else {
+                values[slot] + 1
+            }
+        }
         "add" => values[slot].saturating_add(n).clamp(int(p, "min"), int(p, "max")),
         "pick" => {
             let draw = crate::math::to_int32(w.random_int(crate::real(n)));
@@ -169,7 +179,7 @@ pub(crate) fn tick(w: &mut World, f: FighterId) {
     let mut due = [None; 16];
     for (i, s) in slots.iter().enumerate() {
         let p = s.as_obj().expect("slot");
-        if p["kind"].as_str() == Some("timer") && values[i] > 0 {
+        if matches!(p["kind"].as_str(), Some("timer" | "cooldown")) && values[i] > 0 {
             values[i] -= 1;
             if values[i] == 0 {
                 due[i] = Some(p);
@@ -179,28 +189,40 @@ pub(crate) fn tick(w: &mut World, f: FighterId) {
     for timer in due.into_iter().flatten() {
         let name = timer["name"].as_str().expect("timer");
         super::debug::note(w, f, || super::debug::Event::Expired { slot: index(timer) });
+        super::script::queue(w, f, 6, super::script::key(name));
         if let Some(rows) = timer.get("on_end") {
             super::effects::apply_from(w, f, rows, name);
         }
     }
 }
 
-pub(crate) fn hit(w: &mut World, owner: Option<FighterId>, vic: FighterId, damage: crate::Real) {
+pub(crate) fn hit(
+    w: &mut World,
+    owner: Option<FighterId>,
+    vic: FighterId,
+    damage: crate::Real,
+    event: mvs_script::Event,
+) {
     if owner == Some(vic) || damage <= 0. {
         return;
     }
+    super::script::links::interrupt(w, vic);
     let v = w.fighter(vic);
     let credit = !v.life.is_minion && owner.is_some_and(|o| w.fighter(o).team.team != v.team.team);
     let taken = v.life.dead <= 0. && matches!(v.cs, CharState::Package(_));
-    if let Some(f) = owner
-        && credit
-        && w.fighter(f).life.dead <= 0.
-        && matches!(w.fighter(f).cs, CharState::Package(_))
-    {
+    let given =
+        owner.filter(|&f| credit && w.fighter(f).life.dead <= 0. && matches!(w.fighter(f).cs, CharState::Package(_)));
+    if let Some(f) = given {
         super::effects::fire(w, f, super::effects::GIVEN);
     }
     if taken {
         super::effects::fire(w, vic, super::effects::TAKEN);
+    }
+    if let Some(f) = given {
+        super::script::given(w, f, damage, event);
+    }
+    if taken {
+        super::script::taken(w, vic, damage, event);
     }
 }
 
@@ -223,7 +245,7 @@ pub fn inspect(w: &World, f: FighterId) -> Vec<Reading<'_>> {
                 min: int(p, "min"),
                 max: int(p, "max"),
                 stock: p["reset"].as_str() == Some("stock_loss"),
-                paused: p["kind"].as_str() == Some("timer")
+                paused: matches!(p["kind"].as_str(), Some("timer" | "cooldown"))
                     && values[i] > 0
                     && (w.scratch.closed || owner.life.dead > 0. || owner.hit.hitpause > 0.),
             });
@@ -239,4 +261,28 @@ pub fn inspect(w: &World, f: FighterId) -> Vec<Reading<'_>> {
         }
     }
     out
+}
+
+/// Display values from the same snapshot used for the pose.
+pub struct Gauge<'a> {
+    pub name: &'a str,
+    pub kind: &'a str,
+    pub current: i32,
+    pub max: i32,
+}
+pub fn gauges(w: &World, f: FighterId) -> Vec<Gauge<'_>> {
+    let CharState::Package(values) = &w.fighter(f).cs else { return Vec::new() };
+    fields(w.char_data(f))
+        .iter()
+        .filter_map(|row| {
+            let p = row.as_obj()?;
+            let kind = p["kind"].as_str()?;
+            matches!(kind, "meter" | "cooldown" | "uses").then(|| Gauge {
+                name: p["name"].as_str().expect("slot"),
+                kind,
+                current: values[index(p)],
+                max: int(p, "max"),
+            })
+        })
+        .collect()
 }

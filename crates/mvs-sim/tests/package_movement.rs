@@ -2,7 +2,7 @@
 #![cfg(feature = "custom-fighters")]
 use mvs_sim::{
     InputState, MatchSetup, World,
-    fighter::{anim, moves},
+    fighter::{self, anim, moves},
     package::Definition,
     setup::MatchPlayer,
     state::hash_of,
@@ -34,11 +34,14 @@ fn definition(script: &str) -> Result<Definition, String> {
     Definition::new(ID, Default::default())?.with_moves(script)
 }
 fn world(script: &str) -> World {
+    world_with(definition(script).unwrap())
+}
+fn world_with(definition: Definition) -> World {
     let store = mvs_store::Store::open(std::env::var("MVS_STORE").unwrap()).unwrap();
     let data = mvs_data::GameData::load(&store, &[], "trainingroomsmall").unwrap();
     let p = MatchPlayer { character: Some(ID.into()), ..Default::default() };
     let setup = MatchSetup { players: vec![p.clone(), p], ..Default::default() };
-    let mut w = mvs_sim::package::lab_world(data, 7, &setup, &[definition(script).unwrap()]).unwrap();
+    let mut w = mvs_sim::package::lab_world(data, 7, &setup, &[definition]).unwrap();
     for _ in 0..90 {
         w.step(&[InputState::default(); 2]);
     }
@@ -344,6 +347,198 @@ fn store_clamp_matches_both_facings() {
         w.step(&input);
         native.step(&input);
         assert_eq!(hash_of(&w), hash_of(&native), "tick {i}");
+    }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn spot_dodge_avoids_palm_and_expires() {
+    let mut base = world(include_str!("../../../examples/lab-fighters/cairn/moves/main.toml"));
+    let [a, b] = [base.players[0], base.players[1]];
+    for (id, x, facing) in [(a, 0., 1.), (b, 105., -1.)] {
+        let body = &mut base.fighter_mut(id).body;
+        body.x = x;
+        body.prev_x = x;
+        body.facing_dir = facing;
+    }
+    for dodge in [false, true] {
+        let mut w = base.clone();
+        for frame in 0..60 {
+            let input = [
+                InputState { attack: frame == 0, ..Default::default() },
+                InputState { dodge: dodge && frame == 2, ..Default::default() },
+            ];
+            replay(&mut w, |w| w.step(&input));
+            if frame == 4 {
+                assert!(!w.fighter(a).montages.active_hits.is_empty());
+                assert_eq!(fighter::invulnerable(&w, b), dodge);
+            }
+        }
+        assert_eq!(w.fighter(b).stats.damage, if dodge { 0. } else { 7. });
+        assert!(!fighter::invulnerable(&w, b));
+        assert!(!w.fighter(b).evade.evading);
+    }
+}
+
+#[test]
+fn spot_dodge_frames_are_bounded() {
+    for frames in [0, 26, 27, 40, 120, 121, 255] {
+        let profile = mvs_sim::package::Profile { spot_dodge_frames: Some(frames), ..Default::default() };
+        assert_eq!(Definition::new(ID, profile).is_ok(), (27..=120).contains(&frames));
+    }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn spot_dodge_tail_delays_repeat_without_extending_protection() {
+    let profile = mvs_sim::package::Profile { spot_dodge_frames: Some(40), ..Default::default() };
+    let def = Definition::new(ID, profile).unwrap().with_moves(MOVE).unwrap();
+    let mut w = world_with(def);
+    let mut normal = world(MOVE);
+    let id = w.players[0];
+    dodge_once(&mut w, 0., 0.);
+    dodge_once(&mut normal, 0., 0.);
+    // A direct input advances the montage immediately. A dodge buffered
+    // through a branch can instead begin advancing on a later step.
+    for elapsed in 1..=33 {
+        tick(&mut w, false);
+        tick(&mut normal, false);
+        assert_eq!(fighter::invulnerable(&w, id), fighter::invulnerable(&normal, normal.players[0]));
+        if elapsed == 21 || elapsed == 32 {
+            let mut early = w.clone();
+            dodge_once(&mut early, 0., 0.);
+            assert!(!fighter::invulnerable(&early, id), "repeat at {}", elapsed + 1);
+            if elapsed == 21 {
+                let mut control = normal.clone();
+                dodge_once(&mut control, 0., 0.);
+                assert!(fighter::invulnerable(&control, control.players[0]));
+            }
+        }
+    }
+    dodge_once(&mut w, 0., 0.);
+    assert!(fighter::invulnerable(&w, id));
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn spot_dodge_cancel_is_opt_in() {
+    for enabled in [false, true] {
+        let source = format!("{MOVE}allow_from_spot_dodge={enabled}\n");
+        let mut w = world(&source);
+        let id = w.players[0];
+        dodge_once(&mut w, 0., 0.);
+        for _ in 0..4 {
+            tick(&mut w, false);
+        }
+        tick(&mut w, true);
+        let m = w.fighter(id).montages.montage.as_ref().unwrap();
+        assert_eq!(w.names.str(m.montage.name) == NAME, enabled);
+    }
+    let air = MOVE.replace("air=false", "air=true");
+    assert!(definition(&format!("{air}allow_from_spot_dodge=true\n")).is_err());
+}
+
+fn dodge_once(w: &mut World, x: f32, y: f32) {
+    let input = [InputState { x, y, dodge: true, ..Default::default() }, InputState::default()];
+    replay(w, |w| w.step(&input));
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn ground_dodge_moves_both_ways_and_recovers() {
+    let base = world(MOVE);
+    let id = base.players[0];
+    let start = base.fighter(id).body.x;
+    for x in [-1., 1.] {
+        let mut w = base.clone();
+        dodge_once(&mut w, x, 0.);
+        assert!(w.fighter(id).evade.evading);
+        assert!(w.fighter(id).evade.evade_count > base.fighter(id).evade.evade_count);
+        assert!(fighter::invulnerable(&w, id));
+        for _ in 0..8 {
+            tick(&mut w, false);
+        }
+        assert!((w.fighter(id).body.x - start) * x > 10., "direction {x}");
+        for _ in 0..50 {
+            tick(&mut w, false);
+        }
+        assert_eq!(w.fighter(id).air.air_evades, 0);
+        assert!(!w.fighter(id).evade.evading);
+        assert!(!fighter::invulnerable(&w, id));
+        clean(&w);
+        tick(&mut w, true);
+        let montage = w.fighter(id).montages.montage.as_ref().unwrap();
+        assert_eq!(w.names.str(montage.montage.name), NAME);
+    }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn air_dodge_directions_limit_and_landing() {
+    let mut base = world(MOVE);
+    let id = base.players[0];
+    fighter::set_grounded(&mut base, id, false);
+    let body = &mut base.fighter_mut(id).body;
+    body.y += 400.;
+    body.prev_y = body.y;
+    let (x0, y0) = (body.x, body.y);
+    // One air dodge left. A diagonal must carry the fighter along both axes.
+    base.fighter_mut(id).air.air_evades = 1;
+    for x in [-1., 0., 1.] {
+        for y in [-1., 0., 1.] {
+            let mut w = base.clone();
+            dodge_once(&mut w, x, y);
+            assert!(w.fighter(id).evade.evading, "air dodge ({x}, {y})");
+            assert!(fighter::invulnerable(&w, id));
+            assert_eq!(w.fighter(id).air.air_evades, 2);
+            for _ in 0..6 {
+                tick(&mut w, false);
+            }
+            let b = &w.fighter(id).body;
+            assert!(x == 0. || (b.x - x0) * x > 0., "air dodge ({x}, {y}) x");
+            assert!(y == 0. || (b.y - y0) * y > 0., "air dodge ({x}, {y}) y");
+        }
+    }
+    base.fighter_mut(id).air.air_evades = 2;
+    let spent = base.fighter(id).evade.evade_count;
+    dodge_once(&mut base, 1., 0.);
+    assert!(!base.fighter(id).evade.evading);
+    assert!(!fighter::invulnerable(&base, id));
+    assert_eq!(base.fighter(id).air.air_evades, 2);
+    assert_eq!(base.fighter(id).evade.evade_count, spent);
+    for _ in 0..90 {
+        tick(&mut base, false);
+    }
+    assert!(fighter::grounded(&base, id));
+    assert_eq!(base.fighter(id).air.air_evades, 0);
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn dodge_cancel_requires_an_authored_window() {
+    // Palm has an attack link on frames [12, 21). Keep the attack locked
+    // without an explicit dodge link, even while the other link is open.
+    let palm = include_str!("../../../examples/lab-fighters/cairn/moves/main.toml");
+    let linked = palm.replace("target = \"Palm\"", "target = \"@dodge\"");
+    for (script, press, allowed) in [(palm, 15, false), (linked.as_str(), 15, true), (linked.as_str(), 22, false)] {
+        let mut w = world(script);
+        let id = w.players[0];
+        let mut evaded = false;
+        for frame in 0..24 {
+            let input = InputState { attack: frame == 0, dodge: frame == press, ..Default::default() };
+            replay(&mut w, |w| w.step(&[input, InputState::default()]));
+            if w.fighter(id).evade.evading {
+                assert!(frame >= press && allowed);
+                if !evaded {
+                    assert!(fighter::invulnerable(&w, id));
+                }
+                evaded = true;
+            } else if !evaded {
+                let m = w.fighter(id).montages.montage.as_ref().unwrap();
+                assert_eq!(w.names.str(m.montage.name), "@mod.test.motion.Palm");
+            }
+        }
+        assert_eq!(evaded, allowed, "dodge at frame {press}");
     }
 }
 

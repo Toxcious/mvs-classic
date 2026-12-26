@@ -1,0 +1,8 @@
+format = 2
+id = "mod.example.reed"
+version = 1
+name = "Reed"
+
+guards = [
+    { name = "full", kind = "charged" },
+]

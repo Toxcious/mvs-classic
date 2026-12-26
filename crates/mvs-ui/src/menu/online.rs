@@ -97,6 +97,8 @@ pub struct SessionView {
     pub queued: bool,
     /// (the port's own) What it is connected through, as the lobby's connection line says it (None: not open yet).
     pub link: Option<SessionLink>,
+    /// The gameplay packages every member of this lobby has enabled.
+    pub fighters: Vec<mvs_protocol::fighters::LobbyFighter>,
 }
 
 impl SessionView {
@@ -225,6 +227,8 @@ pub enum OnlineEvent {
 /// What the menus see of online play this frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OnlineView {
+    /// This game's enabled gameplay packages, as sent with a join.
+    pub enabled_fighters: Vec<mvs_protocol::fighters::FighterRow>,
     /// Online play's clock, ms: it runs on through the matches and is never set back, where a menu's own clock
     /// starts again with each menu. What lasts longer than a menu (a lobby kept across its matches) is timed by it.
     pub now: f64,
@@ -409,6 +413,8 @@ pub enum KickNote {
     LeftNamed(String),
     /// COMPAT_MISSING_NOTE (protocol/online.ts): the join carried no compatibility id.
     CompatMissing,
+    /// The party has different gameplay packages, or this game's set was invalid.
+    Fighters,
     /// (the port's own) No match server the player has on can be used, and Epic neither.
     NoServer,
     /// (the port's own) The party's members share no match server, and are not all on Epic.

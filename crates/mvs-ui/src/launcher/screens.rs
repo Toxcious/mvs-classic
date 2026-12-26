@@ -1323,7 +1323,6 @@ fn home(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Star], out: &mut
     mods_icon(c, [mr[0] + 17.0, mr[1] + 17.0], if mhover { WHITE } else { DIM });
     if mhover && c.pointer.click {
         st.mods = true;
-        st.mod_open = None;
         st.menu = false;
         out.push(Action::ModsOpened);
     }

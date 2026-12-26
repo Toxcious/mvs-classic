@@ -912,6 +912,8 @@ fn axis_lock(flag: &str) -> Option<[i32; 2]> {
 #[derive(Debug)]
 pub struct EmitterTemplate {
     pub name: String,
+    /// Simultaneous particle allowance for a distance-driven package emitter.
+    pub(crate) package_limit: Option<usize>,
     /// The Required module's Material (a DrawRef).
     pub material: Arc<str>,
     /// A mesh emitter's mesh: the mesh kind's entry path.
@@ -1177,6 +1179,7 @@ impl EmitterTemplate {
         };
         EmitterTemplate {
             name: e.name.clone(),
+            package_limit: None,
             material: Arc::from(str_or(req, "Material", "").as_str()),
             mesh,
             local: truthy(req, "bUseLocalSpace"),

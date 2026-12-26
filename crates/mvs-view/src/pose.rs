@@ -24,13 +24,23 @@ use crate::items::snowball_head::Heads;
 use crate::math::{self, Mat4};
 use crate::mesh::MeshInfo;
 use crate::montage_mesh::{SocketSkin, mesh_clip, own_bone_local};
+#[cfg(feature = "custom-fighters")]
+use crate::presentation::Presentation;
 use crate::second::Seconds;
 use crate::skin_intro::{SkinIntro, warn_once};
 use crate::skins::{self, FighterColour, FighterDraws, Skin};
 use crate::view::{CharView, Loco, MixArg, PropAttach, ViewKey};
 use crate::{Error, Result};
 
+#[cfg(feature = "custom-fighters")]
+mod mesh_events;
+#[cfg(feature = "custom-fighters")]
+mod package;
 mod warm;
+
+/// Views bound by this match's package loader, keyed by their own fighter IDs.
+#[cfg(feature = "custom-fighters")]
+pub type Presentations = std::collections::BTreeMap<String, Arc<Presentation>>;
 
 /// The presentation step.
 const STEP: f64 = 1.0 / 60.0;
@@ -178,6 +188,8 @@ pub(crate) struct Rec {
     flash_left: f64,
     intro_glow: f64,
     rage_shirt: Option<usize>,
+    #[cfg(feature = "custom-fighters")]
+    presentation: Option<Arc<Presentation>>,
     /// The character's AnimBP nodes on this view (CharRender.pose).
     pub(crate) pose: Option<Box<dyn PoseHook>>,
     /// Its pawn actors (CharRender.pawn_actors), made at the first present.
@@ -318,7 +330,7 @@ impl Rec {
     // of its own on the Sandwitch texture.
     pub(crate) fn add_prop(
         &mut self,
-        tag: &'static str,
+        tag: &str,
         meshes: &MeshMap,
         drawn: Option<(String, Vec<Option<String>>)>,
         at: &PropAttach<'_>,
@@ -580,6 +592,16 @@ impl Rec {
         self.each_material(|m| set_scalar(m, name, v));
     }
 
+    /// Apply the package's material parameters to its prop slots, including mesh defaults.
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) fn bind_prop_materials(&mut self, draws: &FighterDraws) {
+        for prop in &mut self.props {
+            for mat in &mut prop.mats {
+                *mat = draws.material(&mat.path);
+            }
+        }
+    }
+
     /// view.flashMaterials: the main mesh's skin instances.
     fn each_flash(&mut self, mut f: impl FnMut(&mut MaterialRef)) {
         for (k, m) in self.body.mats.iter_mut().enumerate() {
@@ -620,6 +642,8 @@ impl Rec {
 /// The views of one match: the meshes, clips and skins they pose with, and each view's state kept between frames.
 #[derive(Debug)]
 pub struct ViewPoser {
+    #[cfg(feature = "custom-fighters")]
+    packages: Presentations,
     clips: HashMap<String, Clips>,
     /// Per character its entry's blend space players bound (CharRender.blend_spaces).
     blend: HashMap<String, BlendSpaces>,
@@ -669,6 +693,12 @@ pub struct ViewPoser {
 }
 
 impl ViewPoser {
+    /// Apply the same active team palette and outline settings to authored meshes.
+    #[cfg(feature = "custom-fighters")]
+    pub fn fighter_colour(&self, slot: usize) -> Option<&FighterColour> {
+        self.colours.get(slot)
+    }
+
     /// The views of `world`'s fighters, their data read from `store`, for player 0 of an offline match (a replay, a
     /// picture, a tape).
     pub fn new(store: &mvs_store::Store, world: &World) -> Result<ViewPoser> {
@@ -687,12 +717,33 @@ impl ViewPoser {
         online: bool,
         prefs: &skins::ViewPrefs,
     ) -> Result<ViewPoser> {
+        Self::make(
+            store,
+            world,
+            me,
+            online,
+            prefs,
+            #[cfg(feature = "custom-fighters")]
+            Presentations::new(),
+        )
+    }
+
+    fn make(
+        store: &mvs_store::Store,
+        world: &World,
+        me: usize,
+        online: bool,
+        prefs: &skins::ViewPrefs,
+        #[cfg(feature = "custom-fighters")] packages: Presentations,
+    ) -> Result<Self> {
         let mut colours = skins::fighter_colours(&world.setup, me, online, prefs.team_skins);
         for c in &mut colours {
             c.outline = skins::outline_shown(c.stencil, prefs.outlines);
         }
         let latent = mvs_sim::fighter::common::latent_frames;
         let mut p = ViewPoser {
+            #[cfg(feature = "custom-fighters")]
+            packages,
             clips: HashMap::new(),
             blend: HashMap::new(),
             draws: HashMap::new(),
@@ -733,8 +784,8 @@ impl ViewPoser {
         p.mesh(store, SANDWICH)?;
         for f in world.all_ids() {
             #[cfg(feature = "custom-fighters")]
-            if mvs_data::is_package_key(world.names.str(world.fighter(f).ch)) {
-                // The Lab paints this pawn from the capsule. No mesh record to retry on sync.
+            if p.separate_view(world, f) {
+                // The Lab draws this pawn separately. No mesh record to retry on sync.
                 p.refused.push(world.fighter(f).id);
                 continue;
             }
@@ -764,7 +815,8 @@ impl ViewPoser {
         // (the characters by key, so the first one holding a Sandwich entry does not depend on the map's order)
         let mut keys: Vec<&String> = p.draws.keys().collect();
         keys.sort();
-        let drawn = keys.into_iter().find_map(|k| p.draws[k].actor("Sandwich", None));
+        let drawn =
+            keys.into_iter().filter(|k| !mvs_data::is_package_key(k)).find_map(|k| p.draws[k].actor("Sandwich", None));
         let info = p.meshes[SANDWICH].clone();
         let mats = prop_materials(&info, drawn.map(|d| d.1).unwrap_or_default());
         p.actors.models.insert("Sandwich", StaticModel { info, mats });
@@ -795,9 +847,9 @@ impl ViewPoser {
         self.draws.get(key).map(|d| d.skinned(skin)).unwrap_or_default()
     }
 
-    fn load_draws(&mut self, store: &mvs_store::Store, key: &str) -> Result<()> {
-        if !self.draws.contains_key(key) {
-            self.draws.insert(key.to_owned(), FighterDraws::shared(store, key)?);
+    fn load_draws(&mut self, store: &mvs_store::Store, cd: &mvs_data::CharData) -> Result<()> {
+        if !self.draws.contains_key(&cd.key) {
+            self.draws.insert(cd.key.clone(), FighterDraws::shared_for(store, cd)?);
         }
         Ok(())
     }
@@ -824,10 +876,12 @@ impl ViewPoser {
                 .data
                 .chars
                 .iter()
-                .find(|(_, d)| d.fighter.actors.as_ref().is_some_and(|a| a.contains_key(h.cls)))
+                .find(|(k, d)| {
+                    !mvs_data::is_package_key(k) && d.fighter.actors.as_ref().is_some_and(|a| a.contains_key(h.cls))
+                })
                 .map(|(k, _)| k.clone());
             if let Some(k) = &k {
-                self.load_draws(store, k)?;
+                self.load_draws(store, &w.data.chars[k])?;
             }
             item_keys.push(k);
         }
@@ -835,7 +889,7 @@ impl ViewPoser {
         // the enemies' slot has none, so they take the default skin)
         let player = if mvs_sim::modes::crowd::on(w) { mvs_sim::world::pawns::slot_of(w, f) } else { fi.id };
         let pick = usize::try_from(player).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
-        self.load_draws(store, &key)?;
+        self.load_draws(store, cd)?;
         let draws = self.draws[&key].clone();
         let skin = match minion {
             Some(m) => (m.skin)(&cd.fighter, &draws)?,
@@ -875,7 +929,10 @@ impl ViewPoser {
             (h.prop)(&mut rec, w, k.as_ref().map(|k| &*self.draws[k]), &self.meshes);
         }
         rec.set_scalar_all("Team", colour.team);
-        if render_of(&key).rage_comp {
+        let rage_comp = render_of(&key).rage_comp;
+        #[cfg(feature = "custom-fighters")]
+        let rage_comp = rage_comp || rec.presentation.as_ref().is_some_and(|p| p.rage_comp());
+        if rage_comp {
             rec.set_scalar_all("Emissive_Mult", 0.0);
         }
         rec.heart = rec.heart_state(&self.draws[&key], &cd.fighter, &key);
@@ -890,14 +947,16 @@ impl ViewPoser {
 
     /// Character `key`'s clips (with its entry's blend spaces' clips), draws and actor meshes, once a match.
     fn load_char(&mut self, store: &mvs_store::Store, w: &World, key: &str) -> Result<()> {
-        if !self.clips.contains_key(key) {
+        let cd = &w.data.chars[key];
+        let first = !self.clips.contains_key(key);
+        if first {
             let render = render_of(key);
             let blend = match render.blend_spaces {
                 Some(t) => BlendSpaces::bind(store, key, t)?,
                 None => BlendSpaces::default(),
             };
             // (the clips the pose hook takes: its blend spaces', loaded with the character's)
-            let paths = &w.data.chars[key].fighter.paths.clips;
+            let paths = &cd.fighter.paths.clips;
             let mut list: indexmap::IndexMap<&str, &str> =
                 paths.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
             for (k, v) in blend.clips() {
@@ -907,9 +966,8 @@ impl ViewPoser {
             self.clips.insert(key.to_owned(), clips);
             self.blend.insert(key.to_owned(), blend);
         }
-        self.load_draws(store, key)?;
+        self.load_draws(store, cd)?;
         // (the montage meshes' models, RenderChar.actorMeshes: loaded with the view)
-        let cd = &w.data.chars[key];
         for path in self.draws[key].actor_meshes() {
             if self.meshes.contains_key(&path) {
                 continue;
@@ -946,6 +1004,16 @@ impl ViewPoser {
                 let m = self.mesh(store, path)?;
                 self.meshes.insert(path.clone(), m);
             }
+        }
+        #[cfg(feature = "custom-fighters")]
+        if first && let Some(p) = self.packages.get(key) {
+            let actors = p.actors();
+            actors
+                .validate_loaded(&self.draws[key], &self.meshes, &self.clips[key])
+                .map_err(|why| Error::Format { what: format!("{key} actor assets"), why })?;
+            mesh_events::validate_loaded(&cd.fighter, &self.draws[key], &self.meshes, &self.clips[key])
+                .map_err(|why| Error::Format { what: format!("{key} montage meshes"), why })?;
+            self.actors.install_bindings(key, actors);
         }
         Ok(())
     }
@@ -1039,6 +1107,8 @@ impl ViewPoser {
             flash_left: 0.0,
             intro_glow: -1.0,
             rage_shirt: None,
+            #[cfg(feature = "custom-fighters")]
+            presentation: None,
             pose: None,
             pawn: None,
             priority: None,
@@ -1076,7 +1146,7 @@ impl ViewPoser {
     /// the default skin.
     fn load_skin_props(&mut self, store: &mvs_store::Store, cd: &mvs_data::CharData, skin: &str) -> Result<()> {
         let fd = &cd.fighter;
-        self.load_draws(store, &cd.key)?;
+        self.load_draws(store, cd)?;
         let draws = self.draws[&cd.key].clone();
         let look = fd.skins.as_ref().and_then(|m| m.get(skin)).and(draws.look(skin));
         let props = look.map_or(fd.skin.prop_meshes.as_deref(), |l| l.prop_meshes.as_deref()).unwrap_or(&[]);
@@ -1146,6 +1216,10 @@ impl ViewPoser {
         )?;
         if let Some(view) = render.view {
             view(&mut rec, clips, draws, meshes);
+        }
+        #[cfg(feature = "custom-fighters")]
+        if let Some(p) = self.packages.get(&key) {
+            rec.bind_package(p, cd, clips, draws, meshes)?;
         }
         Ok(rec)
     }
@@ -1276,6 +1350,8 @@ impl ViewPoser {
             items: items.as_mut(),
         };
         views.present(&mut host, world, f64::from(alpha), actors);
+        #[cfg(feature = "custom-fighters")]
+        views.route_held(world, recs, fighters, actors);
         // (the snowman heads: headFx's frame, on the bones just presented)
         let shown = |f: FighterId| recs.iter().any(|r| r.fid == f && r.minion.is_none() && r.visible);
         heads.present(&host, world, shown, actors);
@@ -1290,7 +1366,10 @@ impl ViewPoser {
             let cx = PawnCx {
                 fid: r.fid,
                 // (the port's own Ghosts: a pawn actor is no outline, so hidden with its fighter either way)
-                hidden: fi.life.dead != 0.0 || fi.vis.invisible || r.ghost != Ghost::Shown,
+                hidden: fi.life.dead != 0.0
+                    || fi.vis.invisible
+                    || r.ghost != Ghost::Shown
+                    || hidden_by_package(world, r.fid),
                 pose: r.pose.as_deref(),
                 stencil: if r.outlines_on { r.colour.stencil } else { 0 },
             };
@@ -1312,7 +1391,7 @@ impl ViewPoser {
     // (hudAt is null for a dead fighter and the presented point otherwise, the view's own `visible` aside)
     pub fn hud_point(&self, w: &World, f: FighterId, alpha: f32) -> Option<HudPoint> {
         #[cfg(feature = "custom-fighters")]
-        if mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) {
+        if self.separate_view(w, f) {
             let pawn = w.fighter(f);
             let b = &pawn.body;
             let mix = |a: f32, b: f32| f64::from(a + (b - a) * alpha);
@@ -1470,6 +1549,11 @@ impl ViewPoser {
             {
                 continue;
             }
+            #[cfg(feature = "custom-fighters")]
+            if self.separate_view(w, f) {
+                self.refused.push(id);
+                continue;
+            }
             let store = self.store.clone();
             let made = self.add(&store, w, f, None).and_then(|()| {
                 for m in render_of(w.names.str(w.fighter(f).ch)).minions {
@@ -1607,7 +1691,7 @@ impl ViewPoser {
             let clips = clips.get_mut(&r.key).expect("the view's clips");
             r.view.held_fades = *held_fades;
             if r.minion.is_some() {
-                place_minion(r, clips, w);
+                place_minion(r, clips, w, &self.actors);
             } else {
                 // (the port's own Chaos Wheel's Body Swap: the outline is the driving player's)
                 let slot =
@@ -1617,7 +1701,7 @@ impl ViewPoser {
                     r.colour.outline = c.outline;
                 }
                 let g = ghost::ghost(w, r.fid, *me, *online);
-                place_view(r, clips, w, g);
+                place_view(r, clips, w, g, &self.actors);
             }
         }
     }
@@ -1708,6 +1792,10 @@ impl ViewPoser {
             meshes_into(r, cs, cs_ue, &mut f.meshes);
             (f.fighter, f.priority, f.hidden, f.heart) = (r.id as u32, r.priority, !r.visible, r.heart.is_some());
             f.outline = r.ghost == Ghost::Outline;
+            #[cfg(feature = "custom-fighters")]
+            {
+                f.intro_effects = r.intro.as_ref().and_then(SkinIntro::effects);
+            }
         }
         fighters.truncate(n);
     }
@@ -1744,7 +1832,7 @@ pub struct HudPoint {
 
 /// A minion view's tick: the live minion of its entry that its creator made, placed as a
 /// pawn's view (placeOne); none: hidden, its AnimBP anew.
-fn place_minion(r: &mut Rec, clips: &mut Clips, w: &World) {
+fn place_minion(r: &mut Rec, clips: &mut Clips, w: &World, actors: &ActorViews) {
     let m = r.minion.as_ref().expect("a minion's view");
     let (def, creator, was) = (m.def, m.creator, m.live);
     let live = w.pawns.as_deref().unwrap_or(&[]).iter().copied().find(|&x| {
@@ -1769,7 +1857,7 @@ fn place_minion(r: &mut Rec, clips: &mut Clips, w: &World) {
     r.id = w.fighter(f).id;
     // (the port's own Ghosts: a minion is nobody's to see as an outline)
     let g = if mvs_sim::world::own_rules::ghost_hidden(w, f) { Ghost::Hidden } else { Ghost::Shown };
-    place_view(r, clips, w, g);
+    place_view(r, clips, w, g, actors);
     if let Some(place) = def.place {
         place(r, w, f);
     }
@@ -1800,8 +1888,19 @@ fn hide_minion(r: &mut Rec) {
 /// A minion view's loco key under MinionView::nav: one constant, the machine's own crossfades in its pose.
 const NAV_KEY: ViewKey = ViewKey::Gen(i32::MIN);
 
+fn hidden_by_package(_w: &World, _f: FighterId) -> bool {
+    #[cfg(feature = "custom-fighters")]
+    {
+        mvs_sim::package::hidden(_w, _f)
+    }
+    #[cfg(not(feature = "custom-fighters"))]
+    {
+        false
+    }
+}
+
 /// One tick's placement of a view (placeViews' loop body); `ghost`: how this screen shows it under Ghosts.
-fn place_view(r: &mut Rec, clips: &mut Clips, w: &World, ghost: Ghost) {
+fn place_view(r: &mut Rec, clips: &mut Clips, w: &World, ghost: Ghost, _actors: &ActorViews) {
     let f = r.fid;
     let fi = w.fighter(f);
     let dead = fi.life.dead != 0.0;
@@ -1818,7 +1917,7 @@ fn place_view(r: &mut Rec, clips: &mut Clips, w: &World, ghost: Ghost) {
     let parts_only = kept.is_some_and(|k| !k.is_empty());
     // (the port's own Ghosts hides a fighter between its attacks, hits and flashes, or draws its outline alone for a
     // player of this machine: crate::ghost)
-    let drawn = !dead && (shown || parts_only);
+    let drawn = !dead && (shown || parts_only) && !hidden_by_package(w, f);
     r.ghost = if drawn { ghost } else { Ghost::Shown };
     r.visible = drawn && ghost == Ghost::Shown;
     r.view.parts_only = parts_only;
@@ -1861,9 +1960,22 @@ fn place_view(r: &mut Rec, clips: &mut Clips, w: &World, ghost: Ghost) {
     v.depth_turn = crate::depth_view::fighter_turn(w, x, fi.body.d).map(|t| t.three());
     let sh = mvs_sim::chars::shaggy::state::shaggy_of(w, f);
     v.set_prop("RockMesh", sh.is_some() && mvs_sim::chars::shaggy::state::rock(w, f));
-    let held =
-        w.actors.items.iter().any(|(_, it)| it.held && it.holder == fi.id && chars::is_held_item(w.names.str(it.cls)));
+    let held = w.actors.items.iter().any(|(_, it)| {
+        if !it.held || it.holder != fi.id || !chars::is_held_item(w.names.str(it.cls)) {
+            return false;
+        }
+        // A package can draw its own dropped item on any holder's socket.
+        #[cfg(feature = "custom-fighters")]
+        if _actors.presents_item(w, it) {
+            return false;
+        }
+        true
+    });
     v.set_prop("HeldItem", !fi.items.item_holstered && held);
+    #[cfg(feature = "custom-fighters")]
+    if let Some(p) = &r.presentation {
+        p.place(w, f, v);
+    }
     // BaseFighter SetOutline writes OutlineCount = the preference test (0 or 1) at set-up and on each
     // OnUIPrefsChanged; TurnOffOutline counts from there.
     // Deviation: the sim keeps its count from 1 and the view ANDs the preference test in (MatchHost.outlineShown): a
@@ -1900,13 +2012,15 @@ fn place_view(r: &mut Rec, clips: &mut Clips, w: &World, ghost: Ghost) {
     }
     let hold = sh.is_some_and(|s| s.hold_pose);
     let add = sh.filter(|s| s.rage_shirt >= 0.0).and_then(|s| Some((r.rage_shirt?, f64::from(s.rage_shirt))));
+    let kick = sh.and_then(|s| s.kick_mix.as_ref()).map(|k| (k.anim, k.time, k.w));
+    #[cfg(feature = "custom-fighters")]
+    let (hold, add, kick) = match r.presentation.as_ref().and_then(|_| mvs_sim::package::pose_layers(w, f)) {
+        Some(layers) => (layers.hold, r.rage_shirt.zip(layers.additive.map(f64::from)), layers.mix),
+        None => (hold, add, kick),
+    };
     // the kick slot's mix first (Shaggy's), then the AnimBP's slot mix (CharHooks.slotMix): mixArg's entries
     let slot_mix = fi.hooks.char.slot_mix.and_then(|h| h(w, f)).map_or(&[][..], |m| &m.slot_mix[..]);
-    let entries = sh
-        .and_then(|s| s.kick_mix.as_ref())
-        .map(|k| (k.anim, k.time, k.w))
-        .into_iter()
-        .chain(slot_mix.iter().map(|x| (x.anim, x.time, x.w)));
+    let entries = kick.into_iter().chain(slot_mix.iter().map(|x| (x.anim, x.time, x.w)));
     let key = match fi.anim.anim_key {
         AnimKey::None => ViewKey::Empty,
         AnimKey::Montage(n) => ViewKey::Anim(n),
@@ -2101,7 +2215,7 @@ fn place_montage_meshes(r: &mut Rec, w: &World, draws: &FighterDraws, meshes: &M
         let (bone, matrix, own) =
             montage_mesh_attach(skel, |n| rig.index(n).is_some(), spawn, socket, fi.body.facing_dir < 0.0);
         let bone = bone.and_then(|b| rig.index(&b));
-        let mats = mats.iter().map(|m| m.as_deref().map(material)).collect();
+        let mats = mats.iter().map(|m| m.as_deref().map(|p| draws.material(p))).collect();
         let skin =
             info.skeleton.is_some().then(|| SocketSkin::new(&info, clips, mesh_clip(clips, data, anim_of(e.anim))));
         let own = own.then_some(matrix);
@@ -2173,7 +2287,7 @@ pub(crate) fn preview_mesh_add(
     let socket = p.get("Socket").and_then(Value::as_str).unwrap_or("None");
     let (bone, matrix, own) = montage_mesh_attach(&skel, |n| rig.index(n).is_some(), Some(p), socket, left);
     let bone = bone.and_then(|b| rig.index(&b));
-    let mats = mats.iter().map(|m| m.as_deref().map(material)).collect();
+    let mats = mats.iter().map(|m| m.as_deref().map(|p| draws.material(p))).collect();
     let anim = p.get("Animation").and_then(Value::as_str).filter(|s| !s.is_empty());
     let skin = info.skeleton.is_some().then(|| SocketSkin::new(&info, clips, mesh_clip(clips, &cd.fighter, anim)));
     let own = own.then_some(matrix);
@@ -2236,7 +2350,7 @@ pub(crate) fn preview_statics_add(
         let skel = &cd.fighter.skeleton;
         let at = [false, true]
             .map(|left| r.component_attach_on(skel, socket, [0.0; 3], [0.0, 0.0, 0.0, 1.0], [1.0; 3], left));
-        let mats = keys.iter().map(|m| m.as_deref().map(material)).collect();
+        let mats = keys.iter().map(|m| m.as_deref().map(|p| draws.material(p))).collect();
         r.add_component_mesh(clips, &tag.to_lowercase(), at, info, mats, false);
     }
     Ok(())
@@ -2483,14 +2597,24 @@ pub(crate) struct RecMake<'a> {
 /// caller's.
 pub(crate) fn build_rec(m: RecMake<'_>, clips: &mut Clips, blend: &BlendSpaces, draws: &FighterDraws) -> Result<Rec> {
     let RecMake { fid, id, key, cd, skin, colour, body_info, part_infos, render, minion, second, slaved } = m;
+    #[cfg(feature = "custom-fighters")]
+    if mvs_data::is_package_key(&key) && body_info.bones().is_empty() {
+        return Err(Error::Format { what: format!("{key} body"), why: "expected a skeletal mesh".into() });
+    }
     let variant = colour.variant;
-    let mats = |l: Vec<Option<String>>| l.iter().map(|m| m.as_deref().map(material)).collect::<Vec<_>>();
+    let mats = |l: Vec<Option<String>>| l.iter().map(|m| m.as_deref().map(|p| draws.material(p))).collect::<Vec<_>>();
     let own_slots = |info: &MeshInfo, mut l: Vec<Option<String>>| {
         draws.pad_own(&mut l, info);
         l
     };
     let body_mats = mats(own_slots(&body_info, draws.set(&skin.name, "", variant)?));
     let body_bones = body_info.bones().to_vec();
+    #[cfg(feature = "custom-fighters")]
+    if mvs_data::is_package_key(&key) {
+        for skeleton in &clips.skeletons {
+            skeleton.entry.check_bone_names(&body_bones)?;
+        }
+    }
     let mut parts = Vec::new();
     let mut part_bones = Vec::new();
     for (k, p) in skin.parts.iter().enumerate() {
@@ -2500,14 +2624,8 @@ pub(crate) fn build_rec(m: RecMake<'_>, clips: &mut Clips, blend: &BlendSpaces, 
             own_slots(&part_infos[k], draws.set(&skin.name, &p.key, variant)?)
         };
         let info = part_infos[k].clone();
-        // Deviation: a part's bones are matched to the main mesh's by name in any case, and one the main mesh lacks
-        // follows its root bone; matching exactly would refuse a missing bone a vertex is weighted to.
-        let map = info
-            .bones()
-            .iter()
-            .map(|n| body_bones.iter().position(|b| b.eq_ignore_ascii_case(n)).unwrap_or(0))
-            .collect();
-        part_bones.push(map);
+        // Deviation: a missing bone follows the main mesh's root even if a vertex is weighted to it.
+        part_bones.push(body_info.part_map(info.bones())?);
         parts.push(ViewMesh { mats: mats(l), info });
     }
     let rig = Rig::bind(clips, body_bones);
@@ -2563,6 +2681,8 @@ pub(crate) fn build_rec(m: RecMake<'_>, clips: &mut Clips, blend: &BlendSpaces, 
         flash_left: 0.0,
         intro_glow: -1.0,
         rage_shirt: render.rage_shirt.and_then(|n| clips.get(n)),
+        #[cfg(feature = "custom-fighters")]
+        presentation: None,
         pose,
         pawn: None,
         priority: None,
@@ -2759,7 +2879,7 @@ pub(crate) fn meshes_into(r: &Rec, cs: &[Mat4], cs_ue: &[Mat4], out: &mut Vec<Me
             let m = math::mul(&math::mul(&model, &cs[p.bone]), local);
             // (a held item is its own actor: not in the fighter's priority capture)
             let d = out.next();
-            pose_head(d, &pm.info.path, math::rows3x4(&math::to_ue(&m)), stencil, p.tag == "HeldItem");
+            pose_head(d, &pm.info.path, math::rows3x4(&math::to_ue(&m)), stencil, &*p.tag == "HeldItem");
             d.shown.extend(pm.info.sections.iter().map(|s| !s.disabled));
             set_materials(&mut d.materials, pm.mats.len(), |k, x| copy_ref(x, &pm.mats[k]));
         }

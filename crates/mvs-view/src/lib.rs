@@ -37,6 +37,8 @@ pub mod mesh;
 pub mod meshes;
 mod montage_mesh;
 pub mod pose;
+#[cfg(feature = "custom-fighters")]
+pub mod presentation;
 pub mod preview;
 pub mod rotator;
 mod second;

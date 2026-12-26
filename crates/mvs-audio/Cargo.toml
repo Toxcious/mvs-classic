@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 autotests = false
 
+[features]
+custom-fighters = []
+
 [dependencies]
 indexmap.workspace = true
 lewton.workspace = true

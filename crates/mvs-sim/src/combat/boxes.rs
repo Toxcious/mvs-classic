@@ -531,6 +531,33 @@ impl WorldSphere {
     }
 }
 
+/// Squared volume spanned by the three unit directions. A perpendicular
+/// basis gives one, a flat one zero. Collision projects onto these axes
+/// independently, so a missing direction can hide any distance along it.
+#[cfg(feature = "custom-fighters")]
+pub(crate) fn box_basis_quality(axes: [Real; 9]) -> f64 {
+    let [a, b, c, d, e, f, g, h, i] = axes.map(f64::from);
+    let lengths = [a * a + b * b + c * c, d * d + e * e + f * f, g * g + h * h + i * i];
+    // Keep squared lengths and triple products in the collision queries
+    // within the normal float32 range. This also rejects zero and NaN.
+    if !lengths.iter().all(|l| (1e-16..=1e24).contains(l)) {
+        return 0.;
+    }
+    let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    det * det / (lengths[0] * lengths[1] * lengths[2])
+}
+
+/// Even valid keys can collapse when frames or poses blend. Check the
+/// final package shape after all scales, including a disguise's copy.
+#[cfg(feature = "custom-fighters")]
+pub(crate) fn usable_hit_box(key: &str, s: &WorldSphere) -> bool {
+    !mvs_data::is_package_key(key)
+        || (s.x.is_finite()
+            && s.y.is_finite()
+            && s.z.is_some_and(Real::is_finite)
+            && s.bx.is_some_and(|axes| box_basis_quality(axes) >= 0.01))
+}
+
 /// `ExtraHurt`: an upright capsule hurt shape beside the box table's.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct ExtraHurt {

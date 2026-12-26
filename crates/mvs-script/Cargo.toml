@@ -1,0 +1,14 @@
+[package]
+name = "mvs-script"
+description = "Deterministic Wasm callbacks for opt-in Lab fighters."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+wasmtime = { version = "=52.0.0", default-features = false, features = ["cranelift", "runtime", "std"] }
+wasmparser = { version = "=0.264.0", default-features = false }
+
+[dev-dependencies]
+wat = "=1.264.0"

@@ -58,6 +58,8 @@ pub struct EndOfGame {
     pub player_stats: Vec<PlayerStats>,
     /// The match config's team style (EGameMode as the widgets read it: 0 solo, 1 team, 2 free for all).
     pub team_style: u8,
+    /// Online match with a nonempty admitted fighter set, regardless of the picks.
+    pub modded: bool,
     /// BPI_GetIsLocalPlay.
     pub local_play: bool,
     /// The experimental stock rule (the sheets show KOs in every mode).

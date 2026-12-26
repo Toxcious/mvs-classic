@@ -22,6 +22,9 @@ jumps=[{ window="gate",to="end",released="attack" }]
 fn definition(script: &str) -> Result<Definition, String> {
     Definition::new(ID, Profile::default())?
         .with_guards(vec![
+            mvs_sim::package::Guard::Grounded { name: "floor".into() },
+            mvs_sim::package::Guard::HoldingDown { name: "down".into() },
+            mvs_sim::package::Guard::ChargeAtLeast { name: "half".into(), percent: 50 },
             mvs_sim::package::Guard::Charged { name: "full".into() },
             mvs_sim::package::Guard::Not { name: "empty".into(), guard: "full".into() },
         ])?
@@ -138,6 +141,10 @@ fn release_uses_elapsed_and_does_not_restart() {
         assert!((c.charge_mult - (1. + pct * 0.25)).abs() < 0.02);
         assert!((c.charge_dmg_mult - (1. + pct * 0.5)).abs() < 0.03);
         assert_eq!(full(&w), pct == 1.);
+        let readings = mvs_sim::package::inspect(&w, w.players[0]);
+        for (name, pass) in [("half", c.charge_pct >= 0.5), ("floor", true), ("down", false)] {
+            assert!(readings.contains(&mvs_sim::package::Reading::Guard { name, pass }));
+        }
         for _ in 0..20 {
             tick(&mut w, false);
         }
@@ -229,4 +236,13 @@ fn charging_during_jump_and_forced_release() {
         assert!(c.charge_released && c.charge_pct < 1.);
     }
     assert_eq!(mvs_sim::state::hash_of(&w), mvs_sim::state::hash_of(&replay));
+}
+
+#[test]
+fn rejects_invalid_release_thresholds() {
+    for percent in [0, 101] {
+        let guard = mvs_sim::package::Guard::ChargeAtLeast { name: "half".into(), percent };
+        let result = Definition::new(ID, Profile::default()).unwrap().with_guards(vec![guard]);
+        assert!(result.unwrap_err().contains("percent"));
+    }
 }

@@ -6,6 +6,10 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+custom-fighters = ["mvs-view/custom-fighters", "mvs-sim/custom-fighters"]
+package-parity = ["custom-fighters", "mvs-view/package-parity"]
+
 [dependencies]
 indexmap.workspace = true
 mvs-data.workspace = true
@@ -13,7 +17,7 @@ mvs-d3d.workspace = true
 mvs-load.workspace = true
 mvs-material.workspace = true
 mvs-sim = { path = "../mvs-sim" }
-mvs-sim-trace = { path = "../mvs-sim-trace" }
+mvs-sim-trace = { path = "../mvs-sim-trace", default-features = false }
 mvs-stage.workspace = true
 mvs-store.workspace = true
 mvs-trace.workspace = true

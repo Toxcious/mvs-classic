@@ -81,6 +81,8 @@ pub struct PreMatchSetup {
     pub net: Option<crate::menu::online::PreMatchNet>,
     /// (the port's own) A single-player mode's screen: the mode's title (`SoloMode`). None: the build's layouts.
     pub solo: Option<SoloMode>,
+    /// For online lobbies and queues, exactly the enabled gameplay packages. Offline the roster decides.
+    pub fighters: Vec<String>,
 }
 
 /// (the port's own) The solo layout of a single-player mode (Waves): the local player alone with no opposing side,
@@ -176,6 +178,7 @@ impl LocalLobby {
             net: None,
             arcade: None,
             solo: None,
+            fighters: Vec::new(),
         }
     }
 

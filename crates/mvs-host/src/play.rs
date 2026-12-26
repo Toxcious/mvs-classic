@@ -334,6 +334,7 @@ impl Core {
             return;
         }
         let (Some(begin), Some(start)) = (mt.watch_begin.clone(), mt.watch_start.clone()) else { return };
+        // Admission already checked the full frozen roster, even for late spectators.
         let i = match mt.watchers.iter().position(Option::is_none) {
             Some(i) => i,
             None if mt.watchers.len() < mvs_protocol::referee::MAX_WATCHERS => mt.watchers.len(),

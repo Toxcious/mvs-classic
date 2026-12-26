@@ -576,6 +576,7 @@ fn stand_in(cx: &Cx<'_>) -> PreMatchSetup {
         arcade: None,
         net: None,
         solo: None,
+        fighters: Vec::new(),
     }
 }
 
@@ -1148,7 +1149,8 @@ impl PreMatch {
     /// MapPlayersToWidgets with the local selection to carry over (the queue's found players, PM@114147).
     fn map_players_keep(&mut self, cx: &mut Cx<'_>, show_enemies: bool, keep: Option<Sel>) {
         if self.sels.is_empty() {
-            let roster = cx.view.roster().to_vec();
+            // A queue's remote picks may be custom fighters. Keep offline bot rolls on the beta roster.
+            let roster = if self.queue() { self.selectable(cx) } else { cx.view.roster().to_vec() };
             let mut random = || cx.view.manager.random();
             self.sels = build_sels_keep(&self.setup, &roster, &mut random, keep.as_ref());
         }
@@ -1320,7 +1322,7 @@ impl PreMatch {
                     s.set_info_struct(cx, &row);
                 });
                 self.grid_bound = true;
-                let roster: Vec<TileData> = cx.view.roster().iter().cloned().map(TileData::Roster).collect();
+                let roster: Vec<TileData> = self.selectable(cx).into_iter().map(TileData::Roster).collect();
                 let grid = Self::grid(cx);
                 cx.visit::<GridItemList, _>(grid, |g, cx| g.populate(cx, roster));
                 wd(cx, grid).vis = Vis::SelfHitTestInvisible;
@@ -1695,10 +1697,33 @@ impl PreMatch {
 
     // ---------- the grid ----------
 
+    /// The beta roster plus, online, only fighters in the exact set used for this lobby or queue.
+    fn selectable(&self, cx: &Cx<'_>) -> Vec<RosterEntry> {
+        if self.server() {
+            if self.setup.fighters.is_empty() {
+                return cx.view.roster().to_vec();
+            }
+            let offered = |r: &&RosterEntry| {
+                r.fighter.as_ref().is_none_or(|k| !mvs_data::is_package_key(k) || self.setup.fighters.contains(k))
+            };
+            return cx.view.local_roster().iter().filter(offered).cloned().collect();
+        }
+        if self.setup.leader && self.setup.solo.is_none() && self.setup.arcade.is_none() {
+            cx.view.local_roster().to_vec()
+        } else {
+            cx.view.roster().to_vec()
+        }
+    }
+
+    /// The offered fighter with the key `character` (another player's pick).
+    fn roster_of(&self, cx: &Cx<'_>, character: &str) -> Option<RosterEntry> {
+        self.selectable(cx).into_iter().find(|r| r.fighter.as_deref() == Some(character))
+    }
+
     /// GetLastChosenCharacter(0): the save slot's character, else Get Characters(true, false)[0].
     fn last_chosen_character(&self, cx: &Cx<'_>) -> Option<RosterEntry> {
         let last = last_chosen(cx.prefs);
-        let roster = cx.view.roster();
+        let roster = self.selectable(cx);
         roster.iter().find(|r| last.as_deref().is_some_and(|l| r.slug == l)).or_else(|| roster.first()).cloned()
     }
 
@@ -1928,9 +1953,7 @@ impl PreMatch {
             _ => return,
         };
         let Some(fighter) = fighter else { return };
-        let Some(c) = cx.view.roster().iter().find(|r| r.fighter.as_deref() == Some(fighter.as_str())).cloned() else {
-            return;
-        };
+        let Some(c) = self.roster_of(cx, &fighter) else { return };
         self.lock(cx, at, &c, &skin);
         self.update_confirm_button_state(cx);
         if self.sels[at].widget == 2 {
@@ -2271,7 +2294,7 @@ impl PreMatch {
         // chosen one, the first ported fighter. The skin: the previewed one (HandleSkinFocused), the last valid one
         // with the last valid character, else the pick's stored one.
         let last = self.last_chosen_character(cx);
-        let roster = cx.view.roster().to_vec();
+        let roster = self.selectable(cx);
         let pick = [self.previewed.clone(), self.last_valid.clone(), last]
             .into_iter()
             .flatten()

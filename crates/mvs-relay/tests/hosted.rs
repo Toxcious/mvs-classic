@@ -435,3 +435,54 @@ fn five_hundred_tickets_reach_their_matches_in_time() {
     );
     assert!(go.as_secs_f64() < 5.0, "500 tickets to their go in {go:?}");
 }
+
+/// The game's large admission messages and the lobby's reply are split on the way to
+/// the core and back. A mismatch still receives the complete list before the refusal.
+#[test]
+fn full_fighter_catalogs_cross_a_hosted_lobby_link_in_both_directions() {
+    use mvs_protocol::fighters::{FighterRow, MAX_FIGHTERS};
+    use mvs_protocol::messages::ClientMessage;
+    let mut w = hosting();
+    let a = w.join("a");
+    let r = w.req(&a, json!({ "op": "create", "bucket": "b", "max": 4, "host": true }));
+    let (lobby, host) = (r["lobby"].as_str().unwrap(), r["host"].as_str().unwrap());
+    let fighters = (0..MAX_FIGHTERS)
+        .map(|n| FighterRow {
+            id: format!("mod.test.hero{n}"),
+            name: "Hero".into(),
+            version: 1,
+            page: format!("https://example.org/{}", "a".repeat(160)),
+            play: "a".repeat(64),
+        })
+        .collect::<Vec<_>>();
+    let send = |w: &mut World, p: &P, m: ClientMessage| {
+        w.knock(p, host);
+        w.say(p, host, "hello", json!({}));
+        let msg = m.text();
+        assert!(msg.len() > 4096);
+        for piece in split_message(msg.as_bytes(), 1170) {
+            w.packet(p, 0, host, &piece);
+        }
+    };
+    send(&mut w, &a, ClientMessage::LobbyEnter { compat: "base".into(), fighters: fighters.clone() });
+    assert!(a.f.host_has("lobby.state"));
+    for id in ["b", "c"] {
+        let p = w.join(id);
+        w.req(&p, json!({"op":"join","lobby":lobby}));
+        let mut rows = fighters.clone();
+        rows.reverse();
+        if id == "c" {
+            rows[0].play = "c".repeat(64);
+        }
+        send(&mut w, &p, ClientMessage::LobbyJoin { lobby: lobby.into(), compat: "base".into(), fighters: rows });
+        let list = p.f.host_took("lobby.fighterList").expect("full list reassembled");
+        assert_eq!(list["fighters"].as_array().unwrap().len(), MAX_FIGHTERS);
+        if id == "c" {
+            assert_eq!(p.f.host_took("lobby.error").unwrap()["why"], "fighters");
+            assert!(!p.f.host_has("lobby.state"));
+        } else {
+            assert!(p.f.host_has("lobby.state"));
+        }
+        assert_eq!(p.f.dropped(), None);
+    }
+}

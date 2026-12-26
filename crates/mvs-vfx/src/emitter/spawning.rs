@@ -6,6 +6,16 @@ use super::*;
 impl EmitterInstance {
     // ---------- spawning ----------
 
+    // A package can deliberately rotate a very distant attachment in one
+    // step. Bound the work before any SpawnPerUnit loop, including ribbons.
+    pub(crate) fn batch_count(&self, sys: &SysState, count: f64) -> f64 {
+        if !sys.package {
+            return count;
+        }
+        let room = self.t.package_limit.unwrap_or(256).saturating_sub(self.particles.len()).min(64);
+        if count.is_finite() { min(count, room as f64) } else { 0. }
+    }
+
     /// Spawn (142c222e0): the SpawnPerUnit rate plus Rate x RateScale at EmitterTime, clamped at 0; the bursts whose
     /// Time has come; the rate particles first, then the burst ones.
     pub(super) fn spawn_rate_and_bursts(
@@ -71,6 +81,7 @@ impl EmitterInstance {
         start_time: f64,
         inc: f64,
     ) {
+        let count = self.batch_count(sys, count);
         let legacy = self.t.legacy_spawn;
         let interp_inc = if inc > 0.0 && count > 0.0 { 1.0 / count } else { 0.0 };
         let mut spawn_time = start_time;

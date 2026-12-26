@@ -44,6 +44,8 @@ It doesn't include any of the game's files.
 
 The port also has a few features of its own. None of them change the characters or how a standard match plays.
 
+- **[Modding guide](docs/mods.md).** Install mods, make a cosmetic or build a custom fighter.
+  Find [examples, format references and testing tools](docs/mods.md#creator-resources).
 - **Lab Tools.** A training panel in the Lab, opened with F1 or the right stick button. It shows collision shapes,
   projectiles, stage bounds and each character's current state, and changes the game speed. It can also set or lock
   a character's damage, make it invulnerable, give it unlimited air moves or hold it in place, and hide the HUD or
@@ -125,9 +127,12 @@ The port also has a few features of its own. None of them change the characters 
 
 ### How it works
 
-Online matches use rollback netcode. Each player's game runs the whole match and only the players' inputs are sent.
-When an input arrives late, the game rewinds to that moment and replays the match with it, so a match never stops to
-wait for a slow connection.
+Online matches use rollback netcode. Each player's game runs the whole match locally and exchanges inputs
+with the other players. When an input arrives late, the game rewinds to that moment and replays the match with it.
+
+Quick play and custom lobbies match players with the same enabled custom fighters and the same gameplay for each.
+Matches with custom fighters enabled stay out of career statistics. Cosmetic mods can differ.
+See [playing online with mods](docs/mods.md#playing-online).
 
 Players find each other through a relay server. It hosts custom lobbies, parties, invites and the quick play queue,
 and passes a match's inputs between the players. It runs no game rules and holds no game files, and players never

@@ -373,7 +373,7 @@ fn start_match(
         drawable: &drawable,
         hydra: &cx.prefs.hydra,
         input: &cx.prefs.input,
-        roster: cx.view.roster(),
+        roster: cx.view.local_roster(),
         bot_pool: &pool,
     };
     lobby.start_with_picks(picks, &src, &mut random)

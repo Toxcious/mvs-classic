@@ -405,12 +405,49 @@ fn charge_number(w: &World, f: FighterId, n: NotifyRef) -> i32 {
         .map_or(0, crate::math::dbl::to_int32)
 }
 
+// A package can spend a saved slot at the start of a window instead of
+// charging for its duration. The end of that window must never refill it.
+#[cfg(feature = "custom-fighters")]
+fn spend_limits(w: &World, f: FighterId, n: NotifyRef) -> Option<(Real, Real)> {
+    let spend = notify_of(w, f, n)?.p.get("Spend")?.as_obj()?;
+    let read = |key: &str| spend.get(key).and_then(Value::as_f64).map(crate::math::narrow);
+    Some((read("Damage")?, read("KnockBack")?))
+}
+
+#[cfg(feature = "custom-fighters")]
+fn spend_charge(c: &mut fighter::ChargeAttack, slot: i32, damage: Real, knockback: Real) -> bool {
+    let Some(h) = &mut c.hold_charge else { return false };
+    let saved = charge_value(h, slot);
+    if !saved.has {
+        return false;
+    }
+    // The timer can reach full before the hold ends and banks the time.
+    let amount = if h.at_max { 1. } else { saved.pct };
+    if amount > 0. && amount > c.charge_pct {
+        c.charge_pct = amount;
+        c.charge_dmg_mult = 1. + (damage - 1.) * amount;
+        c.charge_mult = 1. + (knockback - 1.) * amount;
+    }
+    update_charge_values(h, slot, saved.pct, true)
+}
+
 fn hold_charge_set_begin(w: &mut World, f: FighterId, n: NotifyRef, _idx: i32) {
     let c = charge_number(w, f, n);
+    #[cfg(feature = "custom-fighters")]
+    if let Some((damage, knockback)) = spend_limits(w, f, n) {
+        if spend_charge(&mut w.fighter_mut(f).charge, c, damage, knockback) {
+            used(w, f);
+        }
+        return;
+    }
     start_hold_charge(w, f, c);
 }
 
 fn hold_charge_set_end(w: &mut World, f: FighterId, n: NotifyRef, _idx: i32) {
+    #[cfg(feature = "custom-fighters")]
+    if spend_limits(w, f, n).is_some() {
+        return;
+    }
     let c = charge_number(w, f, n);
     end_hold_charge(w, f, c);
 }
@@ -562,6 +599,7 @@ pub fn dealer(w: &World, a: ActorRef) -> Dealer {
             // Its place, facing and AttackID by class: a shockwave's and a laser damage actor's own, a flight actor's the
             // owner's (attached).
             let (px, py, pfacing, pattack) = match &x.state {
+                WorldActorState::ScriptedBody(s) => (s.x, s.y, s.facing, s.attack_id),
                 WorldActorState::Shockwave(sw) => (sw.x, sw.y, sw.facing, sw.attack_id),
                 WorldActorState::FlightActor(fl) => (
                     w.fighter(x.owner).body.x,
@@ -618,6 +656,10 @@ pub fn dealer(w: &World, a: ActorRef) -> Dealer {
             // ProjectileMovement of its own (`DealerActor.hitVelocity`: `jerry::dealer_motion`).
             let (pvx, pvy, phv) = match &x.state {
                 WorldActorState::JerryActor(s) => crate::chars::tom_and_jerry::jerry::dealer_motion(w, x, s),
+                #[cfg(feature = "custom-fighters")]
+                WorldActorState::ScriptedBody(s) if s.strike.is_some() => {
+                    crate::package::full::strike::dealer_motion(s)
+                }
                 _ => (0.0, 0.0, None),
             };
             // Unverified: HasHitAFighter is kept on a projectile or an item alone. A flight actor's two packets set
@@ -944,4 +986,27 @@ pub struct LegacyVacuumOut {
     pub dx: Real,
     pub dy: Real,
     pub bkb: Real,
+}
+
+#[cfg(all(test, feature = "custom-fighters"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spend_uses_the_stronger_charge_and_clears_only_the_chosen_slot() {
+        let hold =
+            HoldCharge { keys: vec![0, 1], defaults: vec![2., 2.], pack: vec![1., 0.5], ..HoldCharge::default() };
+        let mut c = fighter::ChargeAttack { hold_charge: Some(hold), ..Default::default() };
+        assert!(spend_charge(&mut c, 0, 2., 1.5));
+        assert_eq!((c.charge_pct, c.charge_dmg_mult, c.charge_mult), (0.5, 1.5, 1.25));
+        assert_eq!(c.hold_charge.as_ref().unwrap().pack, [0., 0.5]);
+        assert!(spend_charge(&mut c, 1, 4., 4.));
+        assert_eq!((c.charge_pct, c.charge_dmg_mult, c.charge_mult), (0.5, 1.5, 1.25));
+        assert_eq!(c.hold_charge.as_ref().unwrap().pack, [0., 0.]);
+        c.hold_charge.as_mut().unwrap().at_max = true;
+        assert!(!spend_charge(&mut c, 2, 1., 1.));
+        assert!(spend_charge(&mut c, 0, 2., 1.5));
+        assert_eq!((c.charge_pct, c.charge_dmg_mult, c.charge_mult), (1., 2., 1.5));
+        assert!(!c.hold_charge.as_ref().unwrap().at_max);
+    }
 }

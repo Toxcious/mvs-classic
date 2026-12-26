@@ -1,0 +1,10 @@
+format = 2
+id = "mod.example.winch"
+name = "Winch"
+version = 1
+
+[script]
+abi = 1
+words = ["drops", "mode", "reels"]
+reset = "stock"
+moves = ["Tap"]

@@ -19,13 +19,11 @@ pub use state::ShaggyState;
 
 use crate::actors::{ActorClass, ProjectileClass, ProjectileId, WorldActorClass};
 use crate::chars::CharState;
-use crate::combat::boxes::WorldSphere;
 use crate::combat::buffs::{buff_of, spawn_buff};
 use crate::combat::defense::end_rage;
-use crate::combat::hit::hurt_hit;
 use crate::combat::{BuffClass, BuffExt, BuffRef};
 use crate::events::{Event, NotifyRef, SoundKey};
-use crate::fighter::anim::{notify_data, sample_boxes};
+use crate::fighter::anim::notify_data;
 use crate::fighter::match_side::TutorialEvent;
 use crate::fighter::{FighterId, unequip_object};
 use crate::name;
@@ -129,38 +127,7 @@ fn sandwich_begin(w: &mut World, pr: ProjectileId) {
 // Unverified: the ally's shapes that begin the overlap are taken as its hurtboxes, as for the enemy hit, and an ally
 // without them (noHit) or waiting for its respawn is left out; the box is on while HitBoxOn? is.
 fn sandwich_heal(w: &mut World, pr: ProjectileId, vic: FighterId) {
-    let Some(p) = w.actors.projectiles.get(pr) else { return };
-    let Some(owner) = p.owner else { return };
-    let hit_collision = p.hit_on && !p.dead && !p.no_collision;
-    let sphere =
-        WorldSphere { x: p.x, y: p.y, z: p.sphere_3d.then_some(0.0), r: p.hit_radius, ..WorldSphere::default() };
-    let vf = w.fighter(vic);
-    if !hit_collision
-        || vic == owner
-        || vf.team.team != w.fighter(owner).team.team
-        || vf.life.dead != 0.0
-        || crate::fighter::no_hit(w, vic)
-        || p.healed_allies.contains(&vf.id)
-    {
-        return;
-    }
-    let vid = vf.id;
-    let mut vp = Vec::new();
-    if !sample_boxes(w, vic, &mut vp) {
-        return;
-    }
-    if hurt_hit(w, vic, &[sphere], &vp).is_none() {
-        return;
-    }
-    if let Some(p) = w.actors.projectiles.get_mut(pr) {
-        p.healed_allies.insert(vid);
-    }
-    let cls = name!("Buff_HealOverTime_C");
-    if let Some(b) = spawn_buff(w, vic, cls, 1.5, Some(1), Some(owner), true, None)
-        && let Some(e) = buff_mut(w, b)
-    {
-        e.heal_amt = Some(2.0);
-    }
+    crate::actors::throw::heal_ally(w, pr, vic, 1.5, 2.0);
 }
 
 fn sandwich_hit_enemy(w: &mut World, pr: ProjectileId, _vic: FighterId) {

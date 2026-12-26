@@ -15,7 +15,12 @@ use mvs_ui::menu::training_config::{LabConfig, LabPlayerConfig, LabSession, LabT
 use mvs_ui::menu::{MenuScreen, MenuView, NoSound};
 use mvs_ui::text::{Fonts, GameText};
 
+#[cfg(feature = "custom-fighters")]
+use crate::fighter_grid;
+
 struct Fake {
+    #[cfg(feature = "custom-fighters")]
+    packages: Vec<mvs_ui::bundle::RosterEntry>,
     config: LabConfig,
     toggles: LabToggles,
     sent: Vec<LabConfig>,
@@ -25,6 +30,11 @@ struct Fake {
 }
 
 impl LabSession for Fake {
+    #[cfg(feature = "custom-fighters")]
+    fn packages(&self) -> &[mvs_ui::bundle::RosterEntry] {
+        &self.packages
+    }
+
     fn config(&self) -> &LabConfig {
         &self.config
     }
@@ -141,6 +151,8 @@ fn fake_as(character: &str) -> Fake {
     let mut players = vec![player("me", "Me", Some(character))];
     players.extend((0..3).map(|_| LabPlayerConfig::default()));
     Fake {
+        #[cfg(feature = "custom-fighters")]
+        packages: Vec::new(),
         config: LabConfig { players, leader_account_id: "me".into(), ..LabConfig::default() },
         toggles: LabToggles::default(),
         sent: Vec::new(),
@@ -150,14 +162,16 @@ fn fake_as(character: &str) -> Fake {
     }
 }
 
-/// The character selector opened from the card focuses the card's fighter's tile first (Wonder Woman's, not the
-/// grid's first).
-#[test]
-fn the_character_selector_focuses_the_current_fighter() {
-    let Some(mut e) = env() else { return };
+fn check_selector(mut e: Env, packages: bool) {
     let mut lab = fake_as("wonderwoman");
     let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1600, 900]);
     let mut s = MenuScreen::new(view, &mut e.run(&mut lab));
+    #[cfg(feature = "custom-fighters")]
+    if packages {
+        lab.packages = fighter_grid::packages(&mut s.view);
+    }
+    #[cfg(not(feature = "custom-fighters"))]
+    let _ = packages;
     let menu = s.with_cx(&mut e.run(&mut lab), |cx| {
         let w = MenuView::create(cx, "UI_LAB_PauseMenu");
         MenuView::add_to_viewport(cx, w, 0);
@@ -195,8 +209,29 @@ fn the_character_selector_focuses_the_current_fighter() {
         .unwrap()
     });
     assert_eq!(focused, ["wonderwoman"]);
+    #[cfg(feature = "custom-fighters")]
+    if packages {
+        fighter_grid::check_focus(&mut s, &mut e.run(&mut lab), m, "UI_PM_CharacterInfo_V2", 4.);
+    }
     s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));
     s.remove(&mut e.run(&mut lab));
+}
+
+/// The character selector opened from the card focuses the card's fighter's tile first (Wonder Woman's, not the
+/// grid's first).
+#[test]
+fn the_character_selector_focuses_the_current_fighter() {
+    if let Some(e) = env() {
+        check_selector(e, false);
+    }
+}
+
+#[cfg(feature = "custom-fighters")]
+#[test]
+fn focusing_custom_fighters_keeps_the_lab_grid_still() {
+    if let Some(e) = env() {
+        check_selector(e, true);
+    }
 }
 
 /// The skin page opened for a Lab slot ticks the slot's skin, not the profile's saved one; with no slot skin it ticks

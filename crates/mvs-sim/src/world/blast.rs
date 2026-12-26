@@ -272,7 +272,13 @@ pub fn blast_box_death_fx(w: &mut World, f: FighterId) {
     let asset = if asset == DEFAULT_RING_OUT { crate::name!("ROV_Default") } else { w.lit(asset) };
     let (p, tl, tr, bl, center) = ko_fx_inputs(w, f);
     let id = w.fighter(f).id;
-    w.events.push(Event::KoVfx { fighter: id, asset, hold, p, tl, tr, bl, center });
+    #[cfg(feature = "custom-fighters")]
+    let play_burst = crate::package::full::rescue::due(w, f).is_none();
+    #[cfg(not(feature = "custom-fighters"))]
+    let play_burst = true;
+    if play_burst {
+        w.events.push(Event::KoVfx { fighter: id, asset, hold, p, tl, tr, bl, center });
+    }
     w.flow.step_ring_outs += 1;
     let at = w.flow.tick + js_ticks(hold);
     w.flow.timers.insert(0, flow::Timer { at, cmd: flow::TimerCmd::RingOutAnchorEnd, key: None });
@@ -318,6 +324,11 @@ pub fn check_blast(w: &mut World, f: FighterId) {
     if w.fighter(f).life.dead != 0.0 {
         return;
     }
+    #[cfg(feature = "custom-fighters")]
+    if !w.fighter(f).life.cant_die && crate::package::full::rescue::expire(w, f) {
+        ring_out(w, f);
+        return;
+    }
     let was = w.fighter(f).life.blast_in;
     let now = blast_overlaps(w, f);
     w.fighter_mut(f).life.blast_in = now;
@@ -345,6 +356,10 @@ pub fn check_blast(w: &mut World, f: FighterId) {
         out = true;
     }
     if out && !w.fighter(f).life.cant_die {
+        #[cfg(feature = "custom-fighters")]
+        if crate::package::full::rescue::save(w, f) {
+            return;
+        }
         ring_out(w, f);
     }
 }
@@ -383,7 +398,10 @@ fn ring_out(w: &mut World, f: FighterId) {
     // buff's; they are taken here in fighter order all the same (no binder reads what another one writes).
     player_knocked_out(w, f);
     #[cfg(feature = "custom-fighters")]
-    crate::package::effects::fire(w, f, crate::package::effects::LOSS);
+    {
+        crate::package::effects::fire(w, f, crate::package::effects::LOSS);
+        crate::package::script::queue(w, f, 5, 0);
+    }
     if w.stage_run.is_some() {
         stage::stage_ring_out(w, f); // StageHooks.ringOut
     }

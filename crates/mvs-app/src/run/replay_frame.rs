@@ -135,7 +135,12 @@ impl MatchLoop {
     pub(super) fn show_again(&mut self, sh: &mut Shell) -> Result<()> {
         let store = sh.store().ok_or_else(|| Error::Match(NO_STORE.into()))?;
         let prefs = view_prefs(&sh.settings.ui);
-        self.poser = ViewPoser::new_local(store, &self.world, self.me, false, &prefs)?;
+        #[cfg(feature = "custom-fighters")]
+        let poser =
+            ViewPoser::new_local_with_packages(store, &self.world, self.me, false, &prefs, &self.packages.views())?;
+        #[cfg(not(feature = "custom-fighters"))]
+        let poser = ViewPoser::new_local(store, &self.world, self.me, false, &prefs)?;
+        self.poser = poser;
         let free = self.cam.free.take();
         let size = sh.swap.size;
         self.cam = MatchCamera::new(&self.world, f64::from(size[0]) / f64::from(size[1]));
@@ -149,6 +154,8 @@ impl MatchLoop {
         self.fx.know_gone_pawns(&self.world);
         if let (Some(u), Some(s)) = (&mut self.ui, &sh.ui) {
             let bundle = mvs_ui::bundle::Bundle::load(store, "hud")?;
+            #[cfg(feature = "custom-fighters")]
+            let bundle = self.packages.hud_bundle(bundle);
             let setup = hud_setup(&hud_inputs(sh, &self.kind), &self.world, self.me, false, &self.usernames);
             u.hud = Hud::new(&bundle, &s.text, &self.world, &setup)?;
             // (its versus card as far on as the replay has played: over, past the match's first seconds)
@@ -176,6 +183,8 @@ impl MatchLoop {
         #[allow(clippy::cast_sign_loss)]
         let seed = seed as u32;
         self.fx = Fx::resume_level(store, seed, kept)?;
+        #[cfg(feature = "custom-fighters")]
+        self.packages.configure_fx(&self.world, &mut self.fx).map_err(Error::Match)?;
         self.fx.set_local(self.me, false);
         (self.fx.snowy, self.fx.team_skins) = (snowy, team_skins);
         Ok(())
