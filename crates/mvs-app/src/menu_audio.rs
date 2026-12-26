@@ -186,6 +186,11 @@ fn menu_held(e: &str) -> bool {
             && POSTED.binary_search_by(|(n, _)| (*n).cmp(e)).is_ok_and(|i| POSTED[i].1.contains(&"menu")))
 }
 
+/// StartMusic's global event.
+fn play_call() -> Call {
+    Call::Post { ev: "mus_play".to_owned(), owner: Some(UI_OBJECT), key: None, stop_key: None, at: None }
+}
+
 /// The menu music's state across the menus' visits.
 #[derive(Debug, Default)]
 pub struct MenuMusic {
@@ -228,6 +233,19 @@ impl MenuMusic {
         }
     }
 
+    /// The music again after the mixer started again on a panic: the one mus_play of the menus and the matches, on the
+    /// switches and states the mixer kept, so it is the track that played, from its start.
+    pub fn restart(&self, audio: &mut Option<Audio>) {
+        if let Some(c) = self.restart_call() {
+            call(audio, self.tick, c);
+        }
+    }
+
+    /// [`MenuMusic::restart`]'s post; none before the music first played.
+    fn restart_call(&self) -> Option<Call> {
+        self.playing.then(play_call)
+    }
+
     /// StartMusic's calls, none once the music plays (they go where the caller's calls go: a match's begin, its tape).
     pub fn start_calls(&mut self) -> Vec<Call> {
         if self.playing {
@@ -239,11 +257,7 @@ impl MenuMusic {
             value: value.to_owned(),
             owner: UI_OBJECT,
         };
-        vec![
-            switch("mus", "z_mus_none"),
-            switch("mus_map_state", "z_mus_map_state_none"),
-            Call::Post { ev: "mus_play".to_owned(), owner: Some(UI_OBJECT), key: None, stop_key: None, at: None },
-        ]
+        vec![switch("mus", "z_mus_none"), switch("mus_map_state", "z_mus_map_state_none"), play_call()]
     }
 
     /// The title screen's music: BPI_StartMusic, then PF_Post_Global_Switch(mus-mus_menu_main_welcome) and, from the
@@ -315,6 +329,7 @@ mod tests {
     #[test]
     fn start_music_posts_mus_play_once() {
         let mut m = MenuMusic::default();
+        assert!(m.restart_call().is_none(), "no music yet: a restart posts none");
         let calls = m.start_calls();
         assert!(matches!(&calls[..], [
             Call::SetSwitch { value: a, .. },
@@ -323,6 +338,8 @@ mod tests {
         ] if a == "z_mus_none" && b == "z_mus_map_state_none" && ev == "mus_play"));
         // (the title's, then a match's first input: the music plays already)
         assert!(m.start_calls().is_empty());
+        // (the mixer started again: the event alone, the switches are the mixer's kept ones)
+        assert!(matches!(m.restart_call(), Some(Call::Post { ev, owner: Some(-1), .. }) if ev == "mus_play"));
     }
 
     #[test]

@@ -1719,12 +1719,15 @@ const NOTE_SUMMARY_EVERY: std::time::Duration = std::time::Duration::from_secs(5
 /// Takes the sound engine's notes once a frame (which also sends the lazy posts whose media are in): a warning is
 /// printed the first time it comes, and counted; every few seconds in which warnings came, one line counts them by
 /// what (a warning printed once per id says nothing of a hundred drops that follow it), the command queue's dropped
-/// posts among them. A bus mute and an unmute are printed each time.
-pub fn drain_notes(audio: &mut Option<mvs_audio::Audio>, log: &mut NoteLog) {
+/// posts among them. A bus mute and an unmute are printed each time. True when the mixer started again after a panic:
+/// what played has ended, the music with it (`MenuMusic::restart`).
+pub fn drain_notes(audio: &mut Option<mvs_audio::Audio>, log: &mut NoteLog) -> bool {
     use mvs_audio::ctl::post::{BUSES_MUTED, BUSES_UNMUTED};
-    let Some(a) = audio else { return };
+    let Some(a) = audio else { return false };
+    let mut restarted = false;
     for n in a.take_notes() {
         if let mvs_audio::Note::Warn { what, id } = n {
+            restarted |= what == mvs_audio::mix::MIXER_RESTARTED;
             let c = log.counts.entry((what, id)).or_insert(0);
             if *c == 0 || what == BUSES_MUTED || what == BUSES_UNMUTED {
                 eprintln!("mvs: audio: {what} ({id})");
@@ -1741,15 +1744,16 @@ pub fn drain_notes(audio: &mut Option<mvs_audio::Audio>, log: &mut NoteLog) {
     let now = std::time::Instant::now();
     let from = *log.window_from.get_or_insert(now);
     if now.duration_since(from) < NOTE_SUMMARY_EVERY {
-        return;
+        return restarted;
     }
     log.window_from = Some(now);
     log.window.retain(|w, _| *w != BUSES_MUTED && *w != BUSES_UNMUTED);
     if log.window.is_empty() {
-        return;
+        return restarted;
     }
     let parts: Vec<String> = log.window.drain(..).map(|(what, n)| format!("{what} x{n}")).collect();
     eprintln!("mvs: audio: in the last {} s: {}", NOTE_SUMMARY_EVERY.as_secs(), parts.join(", "));
+    restarted
 }
 
 #[cfg(test)]

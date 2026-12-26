@@ -766,7 +766,9 @@ impl App {
             }
             self.shell.window.take_menu_input();
             // (every screen's sound, the menus' and the match's: once a frame)
-            crate::audio::drain_notes(&mut self.shell.audio, &mut notes);
+            if crate::audio::drain_notes(&mut self.shell.audio, &mut notes) {
+                self.shell.music.restart(&mut self.shell.audio);
+            }
             // (an online pre-match runs two minutes of its own timers: a `win` gate's wait for its match does
             // not count them, the match's load and the rest of the menus do)
             let pre_match = matches!(&self.state, State::Menu(m) if m.in_pre_match());
