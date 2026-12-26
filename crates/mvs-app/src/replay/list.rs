@@ -1,5 +1,5 @@
 //! (the port's own) The replays folder as the Replays screen lists it: each file's header read alone, newest first;
-//! and what the screen asks (a replay deleted to the Recycle Bin, the folder opened in the file manager).
+//! and what the screen asks (a replay deleted, the folder opened in the file manager).
 
 use std::path::{Path, PathBuf};
 
@@ -259,7 +259,7 @@ fn to_local(c: Civil) -> Option<Civil> {
     })
 }
 
-/// The replay at `path` and an earlier version's kept mark to the Recycle Bin.
+/// Delete the replay and its old kept mark. Only Windows sends them to the Recycle Bin.
 pub fn delete(path: &Path) -> std::io::Result<()> {
     delete_with(path, recycle)
 }
@@ -300,8 +300,7 @@ fn recycle(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Elsewhere: the file removed.
-// Unverified: no Recycle Bin outside Windows (the desktop's trash is not used); the file goes for good.
+/// The confirmation warns about permanent deletion on platforms without a trash handler.
 #[cfg(not(windows))]
 fn recycle(path: &Path) -> std::io::Result<()> {
     std::fs::remove_file(path)

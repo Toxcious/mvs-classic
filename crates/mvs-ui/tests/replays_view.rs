@@ -249,6 +249,37 @@ fn step(e: &mut Env, s: &mut MenuScreen, input: &[MenuInput], t: &mut f64) {
 }
 
 #[test]
+fn delete_explains_what_happens_before_removing_the_replay() {
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    s.with_cx(&mut e.run(), replays::open);
+    let w = s.view.manager.get_modal(replays::MODAL_ID).unwrap();
+    s.view.session.replays.set_rows(vec![row("a", true)]);
+    let mut t = 1.0;
+    for _ in 0..15 {
+        step(&mut e, &mut s, &[], &mut t);
+    }
+    let [x, y] = centre(&s, s.view.tree().find_in(w, "buttonDelete"));
+    for dx in [3.0, 0.0, 0.0, 0.0] {
+        step(&mut e, &mut s, &[MenuInput::MouseMove { x: x - dx, y }], &mut t);
+    }
+    for down in [true, false] {
+        step(&mut e, &mut s, &[MenuInput::MouseButton { button: 0, down }], &mut t);
+    }
+    for _ in 0..32 {
+        step(&mut e, &mut s, &[], &mut t);
+    }
+    let dialog = s.view.manager.dialog_stack.last().expect("delete asks for confirmation");
+    assert!(showing(&s, dialog.0, custom_text::REPLAY_DELETE_BODY) > 0);
+    if cfg!(windows) {
+        assert!(custom_text::REPLAY_DELETE_BODY.contains("Recycle Bin"));
+    } else {
+        assert!(custom_text::REPLAY_DELETE_BODY.contains("permanent"));
+    }
+    assert!(s.view.session.replays.cmds.is_empty());
+}
+
+#[test]
 fn a_big_match_shows_its_eight_fighters_on_two_lines() {
     let Some(mut e) = env() else { return };
     let mut s = e.screen();

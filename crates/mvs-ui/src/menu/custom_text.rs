@@ -825,7 +825,10 @@ pub const REPLAY_DELETE: &str = "DELETE";
 pub const REPLAY_SHOW_IN_FOLDER: &str = "SHOW IN FOLDER";
 pub const REPLAY_CANCEL: &str = "CANCEL";
 pub const REPLAY_DELETE_TITLE: &str = "DELETE REPLAY?";
+#[cfg(windows)]
 pub const REPLAY_DELETE_BODY: &str = "The replay goes to the Recycle Bin.";
+#[cfg(not(windows))]
+pub const REPLAY_DELETE_BODY: &str = "This permanently deletes the replay.";
 /// A row's tag: a file this version does not read (not watchable).
 pub const REPLAY_OTHER_VERSION: &str = "Made on another version";
 /// The tag of a replay whose map the game no longer has.

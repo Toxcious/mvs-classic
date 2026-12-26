@@ -106,7 +106,7 @@ pub struct ReplayRow {
 /// What the screens ask of the program.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReplayCmd {
-    /// The replay to the Recycle Bin.
+    /// Delete the replay after confirmation.
     Delete { path: String },
     /// The replays folder in the system's file manager (made first when it is not there), `select` (a replay's path)
     /// selected in it.
