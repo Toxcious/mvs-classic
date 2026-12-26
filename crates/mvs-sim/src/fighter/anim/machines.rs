@@ -810,7 +810,9 @@ pub fn hit_machine(w: &mut World, f: FighterId) -> HitMachine {
     let fi = w.fighter(f);
     let stunned = in_hitstun(w, f);
     let pause = fi.react.hit_pause_time > 0.0;
-    let falling = !grounded(fi);
+    // IsFalling (SetHorizontalAndVerticalSpeed @0-318): the movement mode Falling or the knockback mode, so not a
+    // fighter held in the air by a stun (Flying) nor one with its movement off (None).
+    let falling = fi.hit.kb_mode || (!grounded(fi) && !crate::fighter::moves::is_flying(w, f) && !fi.moves.move_none);
     let bouncing = anim_bouncing(w, f);
     let bounce = pause && bouncing;
     let to_movement = |w: &mut World, blend: Real| {
@@ -840,7 +842,11 @@ pub fn hit_machine(w: &mut World, f: FighterId) -> HitMachine {
                 if bounce {
                     enter_bounce(w, f);
                 } else if left <= 0.05 || !falling || fi.wall.wall_sliding {
-                    return to_movement(w, 0.05);
+                    let entered = to_movement(w, 0.05);
+                    if !stunned {
+                        return entered;
+                    }
+                    // Movement -> HitStunned in the same update.
                 } else {
                     return HitMachine::Hit;
                 }
