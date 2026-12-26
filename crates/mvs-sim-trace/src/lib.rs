@@ -73,6 +73,18 @@ use cx::{Lx, Wx};
 /// default; a match's `stage` names another, the header's `stage`).
 pub const TRACE_STAGE: &str = "trainingroomsmall";
 
+/// The match data of `map`, a stage key or a shipped layout's map (`map_custom_<key>`), for the fighters `cast`.
+/// (No piece's mesh is read: a layout whose boxes are tied to a piece is refused.)
+pub fn load_map(store: &mvs_store::Store, cast: &[&str], map: &str) -> Result<mvs_data::GameData, String> {
+    let layout = mvs_stage::layout_of_map(map);
+    let stage = layout.as_ref().map_or(map, |l| l.base.as_str());
+    let mut data = mvs_data::GameData::load(store, cast, stage).map_err(|e| format!("{map}: {e:?}"))?;
+    if let Some(l) = &layout {
+        mvs_stage::apply(&mut data, l, &|_| None).map_err(|e| format!("{map}: {e}"))?;
+    }
+    Ok(data)
+}
+
 /// A frame as the writer wrote it, and what it could not write.
 pub struct Written {
     pub frame: Frame,

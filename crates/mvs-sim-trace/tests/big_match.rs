@@ -18,7 +18,7 @@ const CAST: [&str; 8] = ["bugs", "blackadam", "velma", "creature", "shaggy", "ta
 fn world(stage: &str, style: TeamStyle, n: usize) -> Option<(World, Arc<mvs_data::BotTrees>, MatchSetup)> {
     let store = mvs_store::Store::open(mvs_store::dev_store_dir()).ok()?;
     let cast = &CAST[..n];
-    let data = Arc::new(mvs_data::GameData::load(&store, cast, stage).ok()?);
+    let data = Arc::new(mvs_sim_trace::load_map(&store, cast, stage).unwrap_or_else(|e| panic!("{e}")));
     let player = |c: &str| MatchPlayer {
         bot: true,
         difficulty: Some(3.0),
@@ -57,7 +57,7 @@ fn play(mut w: World, trees: &Arc<mvs_data::BotTrees>, limit: u32) -> World {
 
 fn check(stage: &str, style: TeamStyle, n: usize) {
     let Some((w, trees, setup)) = world(stage, style, n) else {
-        eprintln!("note: no dev store (or no {stage} in it); nothing checked");
+        eprintln!("note: no dev store; nothing checked");
         return;
     };
     starts_apart(&w, &setup, stage, style, n);
@@ -96,7 +96,7 @@ fn the_starts_of_a_big_match_stand_apart() {
     for stage in ["batcave", "treehouse", "treehousesmall", "m009_small"] {
         for (style, n) in [(TeamStyle::TwoVsTwo, 6), (TeamStyle::TwoVsTwo, 8), (TeamStyle::FreeForAll, 8)] {
             let Some((w, _, setup)) = world(stage, style, n) else {
-                eprintln!("note: no dev store (or no {stage} in it); nothing checked");
+                eprintln!("note: no dev store; nothing checked");
                 return;
             };
             starts_apart(&w, &setup, stage, style, n);
@@ -122,6 +122,16 @@ fn a_4v4_plays_to_its_end() {
 fn an_eight_player_free_for_all_plays_to_its_end() {
     for stage in STAGES {
         check(stage, TeamStyle::FreeForAll, 8);
+    }
+}
+
+/// The Large variants' own matches: eight bots, Free For All (its blast box shrinks in time) and 4v4.
+#[test]
+fn the_large_variants_play_to_their_end() {
+    for l in mvs_stage::shipped().iter().filter(|l| l.variant.is_some()) {
+        let map = mvs_stage::map_name(&l.key);
+        check(&map, TeamStyle::FreeForAll, 8);
+        check(&map, TeamStyle::TwoVsTwo, 8);
     }
 }
 
@@ -203,15 +213,9 @@ fn eight_fighters_land_after_the_start_and_a_simultaneous_respawn() {
     };
     let stages = mvs_data::stage_levels(&store).unwrap();
     let mut keys: Vec<_> = stages.into_iter().map(|(_, key)| key).filter(|k| k != "trophyroom_tutorial").collect();
-    keys.push("map_custom_moonbridge".to_owned());
+    keys.extend(mvs_stage::shipped().iter().map(|l| mvs_stage::map_name(&l.key)));
     for key in keys {
-        let layout = mvs_stage::layout_of_map(&key);
-        let base = layout.as_ref().map_or(key.as_str(), |l| l.base.as_str());
-        let mut data = mvs_data::GameData::load(&store, &CAST, base).unwrap();
-        if let Some(l) = layout {
-            mvs_stage::apply(&mut data, &l, &|_| None).unwrap();
-        }
-        let data = Arc::new(data);
+        let data = Arc::new(mvs_sim_trace::load_map(&store, &CAST, &key).unwrap());
         for (style, teams, count) in [
             (TeamStyle::TwoVsTwo, None, 8),
             (TeamStyle::FreeForAll, None, 8),

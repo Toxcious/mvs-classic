@@ -1,0 +1,1603 @@
+{
+  "key": "sky_arena_platforms_large",
+  "base": "m011",
+  "variant": "large",
+  "blocks": [
+    "floating",
+    "arm",
+    "ship"
+  ],
+  "pieces": [
+    {
+      "instance": "M011_BurgerBackpack_01_2",
+      "loc": [
+        -157.76755,
+        -1153.8242,
+        -609.15674
+      ],
+      "rot": [
+        0,
+        144.6989,
+        0
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_CloudsCenter_01",
+      "loc": [
+        679,
+        205,
+        -1655
+      ],
+      "scale": [
+        1.403018,
+        1.403018,
+        1.403018
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_CloudsCenter_02",
+      "loc": [
+        679,
+        76,
+        -1655
+      ],
+      "scale": [
+        1.403018,
+        1.403018,
+        1.403018
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_CloudsCenter_03",
+      "loc": [
+        679,
+        -9,
+        -1655
+      ],
+      "scale": [
+        1.403018,
+        1.403018,
+        1.403018
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_CloudsLeft_03",
+      "loc": [
+        -1910,
+        5110,
+        -1450
+      ],
+      "scale": [
+        0.829605,
+        0.829605,
+        0.829605
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_CloudsLeft_04",
+      "loc": [
+        -1910,
+        5110,
+        -1450
+      ],
+      "scale": [
+        0.829605,
+        0.829605,
+        0.829605
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_CloudsRight_02",
+      "loc": [
+        -2605,
+        -4101,
+        -1513
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_CloudsRight_03",
+      "loc": [
+        -2605,
+        -4101,
+        -1513
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_DonutBox_A_01_5",
+      "loc": [
+        -595.58057,
+        1816.791,
+        -693.5102
+      ],
+      "rot": [
+        0,
+        -229.40834,
+        0
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_DonutCrumbs_01_2",
+      "loc": [
+        -21,
+        1960,
+        -692
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_DonutCrumbs_11",
+      "loc": [
+        -344,
+        1941,
+        -692
+      ],
+      "rot": [
+        0,
+        -85.00023,
+        0
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_DonutCrumbs_3",
+      "loc": [
+        -113,
+        1829,
+        -692
+      ],
+      "rot": [
+        0,
+        -65.00005,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        2
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_DonutCrumbs_4",
+      "loc": [
+        -135,
+        2714,
+        -692
+      ],
+      "rot": [
+        0,
+        -340.00046,
+        0
+      ],
+      "scale": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_Drinks_A_01_2",
+      "loc": [
+        -205.52582,
+        -1718.5812,
+        -691.7327
+      ],
+      "rot": [
+        0,
+        -21.83943,
+        0
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_FishPizza_A_2",
+      "loc": [
+        -209.1383,
+        -872.5751,
+        -690.0137
+      ],
+      "rot": [
+        0,
+        -20.000061,
+        0
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_FoodBag_A_01_2",
+      "loc": [
+        -303.7611,
+        2695.9602,
+        -697.0844
+      ],
+      "rot": [
+        0,
+        -25.327168,
+        0
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_GemGlow_A_01_8",
+      "loc": [
+        -290,
+        2142,
+        450
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_GemGlow_A_02_13",
+      "loc": [
+        380,
+        510,
+        -730
+      ],
+      "rot": [
+        0,
+        0,
+        180.00023
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_GemGlow_A_3",
+      "loc": [
+        -290,
+        -2142,
+        450
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_GemGlow_A_4",
+      "loc": [
+        380,
+        1400,
+        -730
+      ],
+      "rot": [
+        0,
+        0,
+        180.00023
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_GemGlow_A_5",
+      "loc": [
+        380,
+        2283,
+        -730
+      ],
+      "rot": [
+        0,
+        0,
+        180.00023
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_GemGlow_A_6",
+      "loc": [
+        380,
+        -505,
+        -730
+      ],
+      "rot": [
+        0,
+        0,
+        180.00023
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_GemGlow_A_7",
+      "loc": [
+        380,
+        -1400,
+        -730
+      ],
+      "rot": [
+        0,
+        0,
+        180.00023
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_GemGlow_A_8",
+      "loc": [
+        380,
+        -2293,
+        -730
+      ],
+      "rot": [
+        0,
+        0,
+        180.00023
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_GemGlow_A_9",
+      "loc": [
+        380,
+        -1400,
+        179
+      ],
+      "rot": [
+        0,
+        0,
+        180.00023
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_MainStage_BackPillars_01_5",
+      "loc": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1.3998,
+        1
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_MainStage_CornerPillars_01_6",
+      "loc": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1.3998,
+        1
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_MainStage_FrontPillars_01_2",
+      "loc": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1.3998,
+        1
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_MainStage_Top_01_12",
+      "loc": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1.3998,
+        1
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_MainStage_Transparent_01_15",
+      "loc": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1.3998,
+        1
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_MainStage_Underside_01_18",
+      "loc": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1.3998,
+        1
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_MainStage_UndersideWalls_01_21",
+      "loc": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1.3998,
+        1
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_Pillar_A_01_2",
+      "loc": [
+        -1355,
+        2592,
+        0
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_Pillar_A_2",
+      "loc": [
+        -1355,
+        -2592,
+        0
+      ],
+      "rot": [
+        0,
+        180,
+        0
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_Plate_A_2",
+      "loc": [
+        -211.30316,
+        -869.4428,
+        -689.2337
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_Platform_A_01_2",
+      "loc": [
+        -450,
+        2100,
+        608
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_Platform_A_03_2",
+      "loc": [
+        -450,
+        -2100,
+        608
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_PlatformShadow_A_01_11",
+      "loc": [
+        -790,
+        2142,
+        10
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_PlatformShadow_A_3",
+      "loc": [
+        -790,
+        -2212,
+        10
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_StatueStageL_01_2",
+      "loc": [
+        -1067,
+        2339,
+        745
+      ],
+      "rot": [
+        0,
+        -55,
+        0
+      ],
+      "scale": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_StatueStageR_01_5",
+      "loc": [
+        -1067,
+        -2339,
+        863
+      ],
+      "rot": [
+        0,
+        55,
+        0
+      ],
+      "scale": [
+        0.75,
+        0.74999994,
+        0.74999994
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_Sticker_A_01_2",
+      "loc": [
+        310,
+        -981,
+        -90
+      ],
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_Sticker_A_03_2",
+      "loc": [
+        240,
+        685,
+        -960
+      ],
+      "rot": [
+        0,
+        0,
+        -20.000044
+      ],
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_Whip_A_01_2",
+      "loc": [
+        290,
+        2632,
+        -625
+      ],
+      "rot": [
+        0,
+        -10.000031,
+        0
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_Donut2",
+      "loc": [
+        -165,
+        1727,
+        -666
+      ],
+      "rot": [
+        -16.910788,
+        5.9066176,
+        -19.812962
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_Donut_3",
+      "loc": [
+        -200,
+        1792,
+        -680
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_Rubble_B_14",
+      "loc": [
+        551,
+        2296,
+        -840
+      ],
+      "rot": [
+        -14.536646,
+        -30.528133,
+        14.009752
+      ],
+      "scale": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "light": "baked",
+      "floating": true
+    },
+    {
+      "instance": "M011_Rubble_B_16",
+      "loc": [
+        740,
+        546,
+        -1030
+      ],
+      "rot": [
+        -27.26925,
+        -68.959435,
+        6.796225
+      ],
+      "scale": [
+        0.3,
+        0.3,
+        0.55
+      ],
+      "light": "baked",
+      "floating": true
+    },
+    {
+      "instance": "M011_Rubble_B_3",
+      "loc": [
+        640,
+        -3122,
+        -1000
+      ],
+      "rot": [
+        -29.662006,
+        11.349909,
+        -3.919106
+      ],
+      "scale": [
+        0.4,
+        0.4,
+        0.4
+      ],
+      "light": "baked",
+      "floating": true
+    },
+    {
+      "instance": "M011_Rubble_B_4",
+      "loc": [
+        740,
+        -3328,
+        -890
+      ],
+      "rot": [
+        -18.747253,
+        -21.172882,
+        -12.904076
+      ],
+      "scale": [
+        0.2,
+        0.2,
+        0.4
+      ],
+      "light": "baked",
+      "floating": true
+    },
+    {
+      "instance": "M011_Rubble_B_51",
+      "loc": [
+        854.9658,
+        1965.2544,
+        -880.47
+      ],
+      "rot": [
+        21.29521,
+        -470.5352,
+        1.947906
+      ],
+      "scale": [
+        0.157307,
+        0.157307,
+        0.157307
+      ],
+      "light": "baked",
+      "floating": true
+    },
+    {
+      "instance": "M011_Rubble_B_65",
+      "loc": [
+        854.9658,
+        752.2544,
+        -946.47
+      ],
+      "rot": [
+        19.95241,
+        -585.8396,
+        -14.87396
+      ],
+      "scale": [
+        0.197771,
+        0.197771,
+        0.197771
+      ],
+      "light": "baked",
+      "floating": true
+    },
+    {
+      "instance": "M011_Rubble_B_7",
+      "loc": [
+        821,
+        2198,
+        -930
+      ],
+      "rot": [
+        -29.013313,
+        -11.681147,
+        38.59551
+      ],
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "light": "baked",
+      "floating": true
+    },
+    {
+      "instance": "M011_Rubble_B_8",
+      "loc": [
+        551,
+        -3268,
+        -830
+      ],
+      "rot": [
+        13.64404,
+        -120.44455,
+        3.615141
+      ],
+      "scale": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "light": "baked",
+      "floating": true
+    },
+    {
+      "instance": "M011_Arm_2",
+      "loc": [
+        90,
+        2170,
+        -580
+      ],
+      "rot": [
+        0,
+        -90,
+        0
+      ],
+      "light": "movable"
+    },
+    {
+      "instance": "PS_M011_HotDonuts_8",
+      "loc": [
+        -180,
+        1750,
+        -640
+      ],
+      "light": "movable"
+    },
+    {
+      "instance": "M011_Platform_A_02_5",
+      "loc": [
+        -450,
+        0,
+        608
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_Platform_A_02_5",
+      "name": "M011_Platform_A_02_5_L",
+      "loc": [
+        -450,
+        1050,
+        1104
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_Platform_A_02_5",
+      "name": "M011_Platform_A_02_5_R",
+      "loc": [
+        -450,
+        -1050,
+        1104
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_GemGlow_A_2",
+      "loc": [
+        -290,
+        0,
+        450
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_GemGlow_A_2",
+      "name": "M011_GemGlow_A_2_L",
+      "loc": [
+        -290,
+        1050,
+        950
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_GemGlow_A_2",
+      "name": "M011_GemGlow_A_2_R",
+      "loc": [
+        -290,
+        -1050,
+        950
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_PlatformShadow_A_2",
+      "loc": [
+        -790,
+        0,
+        10
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_PlatformShadow_A_2",
+      "name": "M011_PlatformShadow_A_2_L",
+      "loc": [
+        -963,
+        1050,
+        10
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "M011_PlatformShadow_A_2",
+      "name": "M011_PlatformShadow_A_2_R",
+      "loc": [
+        -963,
+        -1050,
+        10
+      ],
+      "light": "baked"
+    }
+  ],
+  "floor": {
+    "parked": false,
+    "center": [
+      0,
+      0,
+      -1031
+    ],
+    "halfExtent": [
+      500,
+      3214,
+      1040
+    ]
+  },
+  "platforms": [
+    {
+      "name": "BasePlatform_Visual4",
+      "box": {
+        "center": [
+          -120,
+          2100,
+          600
+        ],
+        "halfExtent": [
+          300,
+          412.5,
+          10
+        ]
+      }
+    },
+    {
+      "name": "BasePlatform_Visual5",
+      "box": {
+        "center": [
+          -120,
+          -2100,
+          600
+        ],
+        "halfExtent": [
+          300,
+          412.5,
+          10
+        ]
+      }
+    },
+    {
+      "name": "BasePlatform_Visual6",
+      "box": {
+        "center": [
+          -120,
+          0,
+          600
+        ],
+        "halfExtent": [
+          300,
+          412.5,
+          10
+        ]
+      }
+    },
+    {
+      "name": "BasePlatform_Visual7",
+      "box": {
+        "center": [
+          -120,
+          1050,
+          1100
+        ],
+        "halfExtent": [
+          300,
+          412.5,
+          10
+        ]
+      }
+    },
+    {
+      "name": "BasePlatform_Visual8",
+      "box": {
+        "center": [
+          -120,
+          -1050,
+          1100
+        ],
+        "halfExtent": [
+          300,
+          412.5,
+          10
+        ]
+      }
+    }
+  ],
+  "blast": {
+    "BlastBoxJumpOutArea": {
+      "center": [
+        -255,
+        0,
+        880
+      ],
+      "halfExtent": [
+        1000,
+        5918,
+        2400
+      ],
+      "y": [
+        -5918,
+        5918
+      ],
+      "z": [
+        -1520,
+        3280
+      ]
+    },
+    "CollisionComp": {
+      "center": [
+        -255,
+        0,
+        880
+      ],
+      "halfExtent": [
+        1000,
+        5918,
+        2400
+      ],
+      "y": [
+        -5918,
+        5918
+      ],
+      "z": [
+        -1520,
+        3280
+      ]
+    },
+    "CollisionCompProjectileStopBox": {
+      "center": [
+        -255,
+        0,
+        880
+      ],
+      "halfExtent": [
+        1000,
+        5618,
+        2099.9999664
+      ],
+      "y": [
+        -5618,
+        5618
+      ],
+      "z": [
+        -1219.9999664000002,
+        2979.9999664
+      ]
+    },
+    "CollisionCompWarningBox": {
+      "center": [
+        -255,
+        0,
+        880
+      ],
+      "halfExtent": [
+        1000,
+        4718,
+        1199.9999808
+      ],
+      "y": [
+        -4718,
+        4718
+      ],
+      "z": [
+        -319.9999808,
+        2079.9999808000002
+      ]
+    }
+  },
+  "blastBoxCorners": {
+    "topLeft": [
+      5888,
+      3030
+    ],
+    "bottomRight": [
+      -5888,
+      -1520
+    ]
+  },
+  "spawns": [
+    {
+      "tag": "Player1",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        1286,
+        250
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player2",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -1286,
+        250
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player3",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        1993,
+        250
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player4",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -1993,
+        250
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player5",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        579,
+        250
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player6",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -579,
+        250
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player7",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        2700,
+        250
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player8",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -2700,
+        250
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player1",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        1093,
+        250
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player2",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -1093,
+        250
+      ],
+      "yaw": 89.99996
+    },
+    {
+      "tag": "Player3",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        2635,
+        250
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player4",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -2635,
+        250
+      ],
+      "yaw": 89.99996
+    },
+    {
+      "tag": "Player5",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        1864,
+        250
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player6",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -1864,
+        250
+      ],
+      "yaw": 89.99996
+    },
+    {
+      "tag": "Player7",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        321,
+        250
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player8",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -321,
+        250
+      ],
+      "yaw": 89.99996
+    }
+  ],
+  "respawns": [
+    {
+      "tag": "Respawn1",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        257,
+        600
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Respawn2",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -257,
+        600
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Respawn3",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        771,
+        600
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Respawn4",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -771,
+        600
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Respawn5",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        1286,
+        600
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Respawn6",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -1286,
+        600
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Respawn7",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        1800,
+        600
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Respawn8",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -1800,
+        600
+      ],
+      "yaw": 90
+    }
+  ],
+  "waypoints": [
+    {
+      "name": "BotEdgeWaypoint",
+      "loc": [
+        10,
+        3052,
+        150
+      ],
+      "position": 1,
+      "edge": true,
+      "recovery": 0
+    },
+    {
+      "name": "BotEdgeWaypoint2",
+      "loc": [
+        20,
+        -3052,
+        150
+      ],
+      "position": 1,
+      "edge": true,
+      "recovery": 0
+    },
+    {
+      "name": "BotWaypoint2",
+      "loc": [
+        0,
+        -115,
+        150
+      ],
+      "position": 0,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "BotWaypoint3",
+      "loc": [
+        0,
+        1876,
+        150
+      ],
+      "position": 1,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "BotWaypoint4",
+      "loc": [
+        10,
+        2100,
+        730
+      ],
+      "position": 1,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "BotWaypoint5",
+      "loc": [
+        20,
+        -2100,
+        730
+      ],
+      "position": 1,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "BotWaypoint6",
+      "loc": [
+        30,
+        0,
+        730
+      ],
+      "position": 1,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "BotWaypoint7",
+      "loc": [
+        30,
+        1050,
+        1200
+      ],
+      "position": 1,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "BotWaypoint8",
+      "loc": [
+        30,
+        -1050,
+        1200
+      ],
+      "position": 1,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "BotWaypoint_2",
+      "loc": [
+        0,
+        -1876,
+        150
+      ],
+      "position": 2,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "RecoveryOnlyWaypoint1",
+      "loc": [
+        10,
+        1414,
+        100
+      ],
+      "position": 2,
+      "edge": false,
+      "recovery": 1
+    },
+    {
+      "name": "RecoveryOnlyWaypoint2",
+      "loc": [
+        20,
+        -1260,
+        120
+      ],
+      "position": 2,
+      "edge": false,
+      "recovery": 2
+    },
+    {
+      "name": "RecoveryOnlyWaypoint3",
+      "loc": [
+        30,
+        2618,
+        100
+      ],
+      "position": 2,
+      "edge": false,
+      "recovery": 3
+    },
+    {
+      "name": "RecoveryOnlyWaypoint4",
+      "loc": [
+        40,
+        -2688,
+        100
+      ],
+      "position": 2,
+      "edge": false,
+      "recovery": 4
+    }
+  ],
+  "items": [
+    {
+      "origin": [
+        -110,
+        0,
+        1270
+      ],
+      "extent": [
+        250,
+        4168,
+        1250
+      ],
+      "bigObjectX": [
+        0
+      ]
+    }
+  ]
+}

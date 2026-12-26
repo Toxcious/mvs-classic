@@ -133,6 +133,9 @@ pub(super) fn apply(
         }
         if layout.moved_in_place(p) {
             let Some(i) = s.instances.iter_mut().find(|i| i.name == p.instance) else {
+                if move_effect(s, p) {
+                    continue;
+                }
                 return invalid(format!("the piece {name} moves {}, which the scenery has not (or hides)", p.instance));
             };
             place(i, p);
@@ -217,6 +220,19 @@ fn missing_mesh(stage: &str, mesh: &str) -> LayoutError {
     LayoutError::Invalid(format!("the stage {stage}'s scenery has no mesh {mesh}"))
 }
 
+/// The base's own skeletal mesh or emitter the piece `p` names put in the piece's place; false when it has none.
+fn move_effect(s: &mut Scenery, p: &Piece) -> bool {
+    let place = if let Some(k) = s.skeletal.iter_mut().find(|k| k.name == p.instance) {
+        (&mut k.loc, &mut k.rot, &mut k.scale)
+    } else if let Some(e) = s.emitters.iter_mut().find(|e| e.name == p.instance) {
+        (&mut e.loc, &mut e.rot, &mut e.scale)
+    } else {
+        return false;
+    };
+    (*place.0, *place.1, *place.2) = (p.loc, p.rot, p.scale);
+    true
+}
+
 /// A piece's place, light and floating flag on its instance.
 fn place(i: &mut Instance, p: &Piece) {
     i.loc = p.loc;
@@ -282,11 +298,13 @@ impl PieceBounds {
                     }
                     let sc = &entries.iter().find(|(k, _)| k == stage).expect("read above").1;
                     let what = format!("layout {}: piece {}", layout.key, p.instance);
-                    let i = sc
-                        .instances
-                        .iter()
-                        .find(|i| i.name == p.instance)
-                        .ok_or_else(|| bad(&what, "no such instance"))?;
+                    let Some(i) = sc.instances.iter().find(|i| i.name == p.instance) else {
+                        // (a skeletal mesh or an emitter moved in place: no mesh of its own to bound it)
+                        if layout.moved_in_place(p) && effects_of(sc).any(|e| e.name == p.instance) {
+                            continue;
+                        }
+                        return Err(bad(&what, "no such instance"));
+                    };
                     sc.meshes.get(&i.mesh).ok_or_else(|| bad(&what, format!("no mesh {}", i.mesh)))?.path.clone()
                 }
             };
@@ -335,6 +353,37 @@ pub struct PaletteItem {
     pub scale: [f64; 3],
     /// Every material of it draws on a movable piece (a piece of another stage is movable only).
     pub movable: bool,
+    /// Its stage's `floating` block moves it (a piece's `floating`).
+    pub floating: bool,
+}
+
+/// A skeletal mesh or an emitter of a stage's scenery: a layout can move the base's own in place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Effect {
+    pub name: String,
+    pub loc: [f64; 3],
+    pub rot: [f64; 3],
+    pub scale: [f64; 3],
+}
+
+fn effects_of(s: &Scenery) -> impl Iterator<Item = Effect> + '_ {
+    let own = |name: &String, loc, rot, scale| Effect { name: name.clone(), loc, rot, scale };
+    s.skeletal
+        .iter()
+        .filter(|k| k.attach.is_none())
+        .map(move |k| own(&k.name, k.loc, k.rot, k.scale))
+        .chain(s.emitters.iter().map(move |e| own(&e.name, e.loc, e.rot, e.scale)))
+}
+
+/// The blocks of the stage `key` (its own animated parts), which a layout keeps by name.
+pub fn blocks(store: &mvs_store::Store, key: &str) -> Result<Vec<String>> {
+    let s = read_scenery(store, key)?;
+    Ok(s.rest.keys().filter(|k| !GENERIC_KEYS.contains(&k.as_str())).cloned().collect())
+}
+
+/// The skeletal meshes (not attached to another) and the emitters of the stage `key`.
+pub fn effects(store: &mvs_store::Store, key: &str) -> Result<Vec<Effect>> {
+    Ok(effects_of(&read_scenery(store, key)?).collect())
 }
 
 /// The keys of every stage the store draws, sorted.
@@ -379,6 +428,7 @@ pub fn palette(store: &mvs_store::Store, key: &str) -> Result<Vec<PaletteItem>> 
             rot: i.rot,
             scale: i.scale,
             movable,
+            floating: i.fields.get("floating").and_then(Value::as_bool) == Some(true),
         });
     }
     Ok(out)

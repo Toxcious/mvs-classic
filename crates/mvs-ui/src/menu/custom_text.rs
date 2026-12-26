@@ -713,6 +713,26 @@ pub const LAYOUT_TWO_PLATFORMS: &str = "2 Platforms";
 pub const LAYOUT_NO_ROOF: &str = "No Roof";
 pub const LAYOUT_THREE_PLATFORMS: &str = "3 Platforms";
 pub const LAYOUT_THREE_PLATFORMS_1V1: &str = "3 Platforms 1 vs 1";
+pub const LAYOUT_LARGE: &str = "Large";
+
+/// The word of a variant's kind.
+pub fn variant_word(v: mvs_stage::Variant) -> &'static str {
+    match v {
+        mvs_stage::Variant::Large => LAYOUT_LARGE,
+    }
+}
+
+/// The tab of a variant of the layout `of`: the kind alone for the stage's standard layout ("Large"), else after the
+/// layout's own word ("Platforms Large").
+pub fn variant_layout(of: &str, v: mvs_stage::Variant) -> String {
+    let word = variant_word(v);
+    if of == LAYOUT_STANDARD { word.to_string() } else { format!("{of} {word}") }
+}
+
+/// The name of a map that is a variant of the map `base` (its name in the player's text): "Sky Arena Large".
+pub fn variant_map_name(base: &str, v: mvs_stage::Variant) -> String {
+    format!("{base} {}", variant_word(v))
+}
 
 /// The card's number in the strip: "Stage 04" and its " / 10".
 pub fn stage_number(at: usize, of: usize) -> (String, String) {

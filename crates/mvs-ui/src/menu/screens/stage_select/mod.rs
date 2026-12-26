@@ -494,7 +494,8 @@ impl StageSelect {
                 x.text = p.name.clone();
                 x.font_size = tree::pt(if long { tree::NAME_LONG } else { tree::NAME });
                 t.widget_mut(ui.meta).vis = Vis::Collapsed;
-                let custom = p.variant().map.data.custom;
+                let shown = &p.variant().map.data;
+                let custom = shown.custom && shown.variant.is_none();
                 t.widget_mut(ui.custom_mark).vis = if custom { Vis::HitTestInvisible } else { Vis::Collapsed };
             }
             None => {

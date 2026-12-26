@@ -24,7 +24,7 @@ pub enum MapTag {
 
 impl MapTag {
     pub fn of(m: &MapData) -> MapTag {
-        if m.custom {
+        if m.custom && m.variant.is_none() {
             MapTag::Custom
         } else if m.experimental {
             MapTag::Experimental

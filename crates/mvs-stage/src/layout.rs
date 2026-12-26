@@ -18,6 +18,10 @@ pub struct Layout {
     pub key: String,
     /// The base stage's key (`m011`): its sky, lights, fog, post, music and scenery are the map's.
     pub base: String,
+    /// The map is a variant of its base: a layout on the base's own card of the stage select, named after it. None: a
+    /// map of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<Variant>,
     /// The base scenery's blocks (its own animated parts) kept on, by their entry key; the others are stripped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<String>,
@@ -79,6 +83,14 @@ pub struct Layout {
     pub winter: Option<StageWinter>,
 }
 
+/// What a map that is a variant of its base is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Variant {
+    /// The base, wider.
+    Large,
+}
+
 /// The entries a layout's shape may draw with: the pixel shaders of the render's stage look (`look/xmas.hlsl`).
 /// String lights swagged under a ledge's front edge (the shape's top edge, its width the run), a pine's baubles and
 /// tiny lights where the scene within the shape is its foliage, and a star.
@@ -114,8 +126,8 @@ pub struct OwnLight {
 }
 
 /// A piece: a copy of an instance of a stage's scenery (`stage`, the base when absent), the base's own instance
-/// moved in place (the base's, with no `name` or its own name), or a mesh of the store with its materials (`mesh`,
-/// no `instance` or `stage`, a `name` of its own, movable).
+/// moved in place (the base's, with no `name` or its own name; a skeletal mesh or an emitter too), or a mesh of the
+/// store with its materials (`mesh`, no `instance` or `stage`, a `name` of its own, movable).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Piece {

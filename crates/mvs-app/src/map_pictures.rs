@@ -36,7 +36,7 @@ use crate::{Error, Result};
 /// The pictures' folder in the store's (the import's store cleaning touches only its own file names).
 pub const FOLDER: &str = "map-pictures";
 /// The shot's own version: a change to how it is taken (its camera, its size, its frames) makes every picture again.
-const SHOT_VERSION: u32 = 2;
+const SHOT_VERSION: u32 = 3;
 /// The frames the stage runs before the shot (60 a second): its scenery, its particles and the weather settled.
 const FRAMES: u32 = 90;
 /// The last frames drawn (the post chain's eye adaptation settles over its frames); the ones before only step.

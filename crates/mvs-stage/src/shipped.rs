@@ -5,7 +5,12 @@ use crate::Layout;
 
 /// The shipped layouts' files, each as the stage editor writes it (`mvs_stage_editor::doc::to_text`): its test reads
 /// every one back byte for byte.
-pub const FILES: [&str; 1] = [include_str!("../layouts/moonbridge.json")];
+pub const FILES: [&str; 4] = [
+    include_str!("../layouts/moonbridge.json"),
+    include_str!("../layouts/sky_arena_large.json"),
+    include_str!("../layouts/sky_arena_platforms_large.json"),
+    include_str!("../layouts/trophys_edge_large.json"),
+];
 
 /// The menus' name of every shipped layout's map starts so (`map_custom_<key>`); the host lets in map names that
 /// start `map_`.

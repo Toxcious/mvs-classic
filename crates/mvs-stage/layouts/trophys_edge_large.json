@@ -1,0 +1,779 @@
+{
+  "key": "trophys_edge_large",
+  "base": "trophyroom_largeplatform",
+  "variant": "large",
+  "blocks": [
+    "crate"
+  ],
+  "hide": [
+    "BasePlatform_Visual4.StaticMesh",
+    "BasePlatform_Visual5.StaticMesh"
+  ],
+  "pieces": [
+    {
+      "instance": "TROPHY_LV03_PlatformCenter_A_01_Blueprint_2.StaticMesh",
+      "loc": [
+        -540,
+        61.595703125,
+        0
+      ],
+      "scale": [
+        1,
+        2.1698,
+        1.35
+      ],
+      "light": "baked"
+    },
+    {
+      "instance": "BasePlatform_Visual4.StaticMesh",
+      "loc": [
+        -164.000004,
+        1120,
+        554.000031
+      ],
+      "rot": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        1.25,
+        1.25,
+        1.25
+      ],
+      "light": "movable",
+      "platform": "BasePlatform_Visual4"
+    },
+    {
+      "instance": "BasePlatform_Visual5.StaticMesh",
+      "loc": [
+        -164.000004,
+        -1120,
+        554.000031
+      ],
+      "rot": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        1.25,
+        1.25,
+        1.25
+      ],
+      "light": "movable",
+      "platform": "BasePlatform_Visual5"
+    },
+    {
+      "instance": "PS_GrassBlowing2_14",
+      "loc": [
+        -204.17114,
+        -801,
+        129.50775
+      ],
+      "rot": [
+        0,
+        -90.00012,
+        0
+      ],
+      "light": "movable"
+    },
+    {
+      "instance": "PS_GrassBlowing_1",
+      "loc": [
+        -204.17322,
+        2032,
+        129.50775
+      ],
+      "rot": [
+        0,
+        -90.00012,
+        0
+      ],
+      "light": "movable"
+    },
+    {
+      "instance": "PS_TrophyMapWindTrail_0",
+      "loc": [
+        -398.4646,
+        1088,
+        319.17917
+      ],
+      "rot": [
+        0,
+        -90.00008,
+        0
+      ],
+      "light": "movable"
+    }
+  ],
+  "floor": {
+    "parked": false,
+    "center": [
+      -340,
+      0,
+      -967
+    ],
+    "halfExtent": [
+      1000,
+      2867,
+      960
+    ]
+  },
+  "platforms": [
+    {
+      "name": "BasePlatform_Visual4",
+      "box": {
+        "center": [
+          -120,
+          1120,
+          550
+        ],
+        "halfExtent": [
+          200,
+          275,
+          10
+        ]
+      },
+      "moving": {
+        "start": [
+          -120,
+          1120,
+          550
+        ],
+        "curves": [
+          {
+            "d": [
+              0,
+              2749,
+              0
+            ],
+            "duration": 8.55
+          },
+          {
+            "d": [
+              0,
+              0,
+              0
+            ],
+            "duration": 1
+          },
+          {
+            "d": [
+              0,
+              -2749,
+              0
+            ],
+            "duration": 8.55
+          },
+          {
+            "d": [
+              0,
+              0,
+              0
+            ],
+            "duration": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "BasePlatform_Visual5",
+      "box": {
+        "center": [
+          -120,
+          -1120,
+          550
+        ],
+        "halfExtent": [
+          200,
+          275,
+          10
+        ]
+      },
+      "moving": {
+        "start": [
+          -120,
+          -1120,
+          550
+        ],
+        "curves": [
+          {
+            "d": [
+              0,
+              -2749,
+              0
+            ],
+            "duration": 8.55
+          },
+          {
+            "d": [
+              0,
+              0,
+              0
+            ],
+            "duration": 1
+          },
+          {
+            "d": [
+              0,
+              2749,
+              0
+            ],
+            "duration": 8.55
+          },
+          {
+            "d": [
+              0,
+              0,
+              0
+            ],
+            "duration": 1
+          }
+        ]
+      }
+    }
+  ],
+  "blast": {
+    "BlastBoxJumpOutArea": {
+      "center": [
+        -255,
+        0,
+        625
+      ],
+      "halfExtent": [
+        1000,
+        5319,
+        2100
+      ],
+      "y": [
+        -5319,
+        5319
+      ],
+      "z": [
+        -1475,
+        2725
+      ]
+    },
+    "CollisionComp": {
+      "center": [
+        -255,
+        0,
+        625
+      ],
+      "halfExtent": [
+        1000,
+        5319,
+        2100
+      ],
+      "y": [
+        -5319,
+        5319
+      ],
+      "z": [
+        -1475,
+        2725
+      ]
+    },
+    "CollisionCompProjectileStopBox": {
+      "center": [
+        -255,
+        0,
+        625
+      ],
+      "halfExtent": [
+        1000,
+        5018.999957999999,
+        1800.0000900000002
+      ],
+      "y": [
+        -5018.999957999999,
+        5018.999957999999
+      ],
+      "z": [
+        -1175.0000900000002,
+        2425.0000900000005
+      ]
+    },
+    "CollisionCompWarningBox": {
+      "center": [
+        -255,
+        0,
+        625
+      ],
+      "halfExtent": [
+        1000,
+        4118.999967,
+        900.0000450000001
+      ],
+      "y": [
+        -4118.999967,
+        4118.999967
+      ],
+      "z": [
+        -275.0000450000001,
+        1525.0000450000002
+      ]
+    }
+  },
+  "blastBoxCorners": {
+    "topLeft": [
+      5289,
+      2475
+    ],
+    "bottomRight": [
+      -5289,
+      -1475
+    ]
+  },
+  "spawns": [
+    {
+      "tag": "Player1",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        1147,
+        130
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player2",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -1147,
+        130
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player3",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        1778,
+        130
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player4",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -1778,
+        130
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player5",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        516,
+        130
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player6",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -516,
+        130
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player7",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        2408,
+        130
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player8",
+      "tags": [
+        "1v1",
+        "2v2",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -2408,
+        130
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player1",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        975,
+        130
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player2",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -975,
+        130
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player3",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        2351,
+        130
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player4",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -2351,
+        130
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player5",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        1663,
+        130
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player6",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -1663,
+        130
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Player7",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        287,
+        130
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Player8",
+      "tags": [
+        "FreeForAll"
+      ],
+      "loc": [
+        0,
+        -287,
+        130
+      ],
+      "yaw": 90
+    }
+  ],
+  "respawns": [
+    {
+      "tag": "Respawn1",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        229,
+        900
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Respawn2",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -229,
+        900
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Respawn3",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        688,
+        900
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Respawn4",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -688,
+        900
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Respawn5",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        1147,
+        900
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Respawn6",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -1147,
+        900
+      ],
+      "yaw": 90
+    },
+    {
+      "tag": "Respawn7",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        1606,
+        900
+      ],
+      "yaw": -90
+    },
+    {
+      "tag": "Respawn8",
+      "tags": [
+        "1v1",
+        "2v2",
+        "FreeForAll",
+        "CoopVsAI"
+      ],
+      "loc": [
+        0,
+        -1606,
+        900
+      ],
+      "yaw": 90
+    }
+  ],
+  "waypoints": [
+    {
+      "name": "BotWaypoint2",
+      "loc": [
+        0,
+        -115,
+        57.62239
+      ],
+      "position": 0,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "BotWaypoint3",
+      "loc": [
+        0,
+        1400,
+        150
+      ],
+      "position": 1,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "BotWaypoint_2",
+      "loc": [
+        0,
+        -1400,
+        150
+      ],
+      "position": 2,
+      "edge": false,
+      "recovery": 0
+    },
+    {
+      "name": "BotWaypointEdge",
+      "loc": [
+        10,
+        2016,
+        150
+      ],
+      "position": 1,
+      "edge": true,
+      "recovery": 0
+    },
+    {
+      "name": "BotWaypointEdge2",
+      "loc": [
+        20,
+        -2198,
+        150
+      ],
+      "position": 1,
+      "edge": true,
+      "recovery": 0
+    },
+    {
+      "name": "RecoveryOnlyWaypoint1",
+      "loc": [
+        10,
+        1050,
+        50
+      ],
+      "position": 1,
+      "edge": false,
+      "recovery": 1
+    },
+    {
+      "name": "RecoveryOnlyWaypoint2",
+      "loc": [
+        20,
+        -1232,
+        80
+      ],
+      "position": 2,
+      "edge": false,
+      "recovery": 2
+    },
+    {
+      "name": "RecoveryOnlyWaypoint3",
+      "loc": [
+        30,
+        2002,
+        110
+      ],
+      "position": 3,
+      "edge": false,
+      "recovery": 3
+    },
+    {
+      "name": "RecoveryOnlyWaypoint4",
+      "loc": [
+        40,
+        -2142,
+        40
+      ],
+      "position": 4,
+      "edge": false,
+      "recovery": 4
+    }
+  ],
+  "items": [
+    {
+      "origin": [
+        0,
+        0,
+        950
+      ],
+      "extent": [
+        250,
+        3019,
+        900
+      ],
+      "bigObjectX": [
+        0
+      ]
+    }
+  ]
+}

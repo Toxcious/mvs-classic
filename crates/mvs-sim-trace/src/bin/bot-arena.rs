@@ -5,6 +5,7 @@
 //!   bot-arena --a <fighter|all> --b <fighter|all> [--level-a <0..4>] [--level-b <0..4>] [--stage <key>]
 //!             [--games <n>] [--kos <n>] [--jobs <n>] [--seed <n>] [--lead-a x4|net] [--lead-b x4|net] [--net <file>]
 //!
+//! `--stage` takes a shipped layout's map too (`map_custom_<key>`).
 //! Level 4 is Expert (`mvs_sim::ai::expert`): its think column then holds the look-ahead's cost. An Expert's lead
 //! (`--lead-a`, `--lead-b`) is the level's own by default, else the hand-made shortlist (`x4`) or the network
 //! (`net`: the built-in weights or `--net`'s file), so the two can meet head to head; a run with a network lead
@@ -391,10 +392,10 @@ fn run_all(
                         let mut slot = slots[p].lock().expect("no job panicked");
                         if slot.data.is_none() {
                             let keys = if a == b { vec![a.as_str()] } else { vec![a.as_str(), b.as_str()] };
-                            match mvs_data::GameData::load(store, &keys, &args.stage) {
+                            match mvs_sim_trace::load_map(store, &keys, &args.stage) {
                                 Ok(d) => slot.data = Some(Arc::new(d)),
                                 Err(e) => {
-                                    *error.lock().expect("no job panicked") = Some(format!("{a} vs {b}: {e:?}"));
+                                    *error.lock().expect("no job panicked") = Some(format!("{a} vs {b}: {e}"));
                                     break;
                                 }
                             }

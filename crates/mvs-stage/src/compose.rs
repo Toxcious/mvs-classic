@@ -1,6 +1,6 @@
 //! The map's stage data: the base stage's with the layout's play shapes over it.
 
-use mvs_data::stage::{BlastBox, Edge, Floor, Platform, StageData};
+use mvs_data::stage::{BlastBox, BlastShrink, Edge, Floor, Platform, StageData};
 use mvs_data::{GameData, SpawnArea};
 
 use crate::layout::{BoxSpec, FloorSpec, ItemArea, LOOK_ENTRIES, Layout, Piece};
@@ -226,9 +226,9 @@ pub fn compose_stage(
         });
     }
     d.platforms = (!platforms.is_empty()).then_some(platforms);
-    // Moonbridge's solid deck has no imported floor mesh to register its outline.
+    // A layout's floor has no imported mesh to register its outline.
     // Give edge riders (Stripe's saw) the local YZ section of the actual collision box.
-    if layout.key == "moonbridge" && !layout.floor.parked {
+    if !layout.floor.parked {
         let hy = d.floor.half_extent[1];
         let hz = d.floor.half_extent[2];
         edges.push(Edge {
@@ -262,8 +262,10 @@ pub fn compose_stage(
     d.tagged = None;
     d.blast_boxes = layout.blast.clone();
     d.blast_box_corners = layout.blast_box_corners.clone();
-    // Unverified: the base's shrink box is kept as it is (FreeForAll's shrinking blast box), whatever the layout's
-    // blast box.
+    d.blast_shrink = match (&base.blast_shrink, base.blast_boxes.get(BLAST_BOX)) {
+        (Some(s), Some(from)) => Some(shrunk_box(s, from, &layout.blast[BLAST_BOX])),
+        (s, _) => s.clone(),
+    };
     d.spawns = layout.spawns.clone();
     d.respawns = layout.respawns.clone();
     d.waypoints = layout.waypoints.clone();
@@ -303,6 +305,7 @@ pub fn starter(base: &StageData, base_areas: &[SpawnArea], key: &str, base_key: 
     Layout {
         key: key.to_owned(),
         base: base_key.to_owned(),
+        variant: None,
         blocks: Vec::new(),
         hide: Vec::new(),
         pieces: Vec::new(),
@@ -349,6 +352,19 @@ pub fn apply(
     data.stage = c.data;
     data.spawn_areas = c.spawn_areas;
     Ok(())
+}
+
+/// The box FreeForAll's blast box shrinks to on a layout whose blast box is `to`: each edge as far inside `to`'s as
+/// the base's shrunk box `s` is inside its own blast box `from`.
+// Deviation: the port's own, for a map's own blast box.
+fn shrunk_box(s: &BlastShrink, from: &BlastBox, to: &BlastBox) -> BlastShrink {
+    let mut out = s.clone();
+    for (axis, from, to) in [(1, &from.y, &to.y), (2, &from.z, &to.z)] {
+        let (low, high) = (to[0] - from[0], to[1] - from[1]);
+        out.center[axis] += (low + high) / 2.0;
+        out.half_extent[axis] += (high - low) / 2.0;
+    }
+    out
 }
 
 /// A floor no fighter reaches: [`PARK_HALF`] on each side, [`PARK_DEPTH`] under the lowest of the blast box's bottom,

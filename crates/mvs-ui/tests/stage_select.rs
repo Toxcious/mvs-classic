@@ -423,6 +423,18 @@ fn a_rotation_toggles_selects_all_and_backs_out() {
             .filter(|p| p.stages().any(|s| s.starts_with("trainingroom") || s.starts_with("classic3platform")))
             .count();
         assert!(!b.places.iter().flat_map(|p| &p.variants).any(|v| v.map.name == "map_custom_rising"));
+        // a variant is a tab of its base's card, after the build's
+        for (map, word) in [
+            ("map_custom_sky_arena_large", "Large"),
+            ("map_custom_sky_arena_platforms_large", "Platforms Large"),
+            ("map_custom_trophys_edge_large", "Large"),
+        ] {
+            let (p, v) = b.find(map).unwrap_or_else(|| panic!("no {map}"));
+            let p = &b.places[p];
+            assert_eq!(p.variants[v].word, word, "{map}");
+            assert!(p.variants[..v].iter().any(|v| !v.map.data.custom), "{map} on the build's card");
+            assert!(p.variants[v].map.data.display_name.starts_with(&p.name), "{map}: {}", p.name);
+        }
         (own("Moonbridge"), labs)
     });
     assert!(custom, "each custom map a card of its own");
@@ -466,7 +478,9 @@ fn a_custom_maps_mark_stands_by_the_number() {
     let places = m.board(|b| b.places.len());
     let mut seen = 0;
     for _ in 0..=places {
-        let custom = m.board(|b| b.place().is_some_and(|p| p.variant().map.data.custom));
+        let custom = m.board(|b| {
+            b.place().is_some_and(|p| p.variant().map.data.custom && p.variant().map.data.variant.is_none())
+        });
         let shown = m.screen.view.tree().widget(mark).vis != Vis::Collapsed;
         assert_eq!(shown, custom, "the mark shows on a custom map alone");
         seen += usize::from(custom);

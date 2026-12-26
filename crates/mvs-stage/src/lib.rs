@@ -13,6 +13,7 @@ pub use compose::{
 };
 pub use layout::{
     BoxSpec, FloorSpec, ItemArea, LOOK_ENTRIES, Layout, Light, LookShape, OwnLight, Piece, PieceMesh, PlatformSpec,
+    Variant,
 };
 pub use shipped::{FILES as SHIPPED_FILES, MAP_PREFIX, fingerprint, is_custom_map, layout_of_map, map_name, shipped};
 

@@ -330,7 +330,7 @@ fn a_rising_ground_carries_the_fighters_out() {
 }
 
 /// The developer's store: every shipped layout applies over its base (each borrowed and mesh piece's materials draw
-/// on a movable piece), each piece's mesh bounds read, and a mesh piece is an instance of its mesh.
+/// on a movable piece), each mesh's bounds read, and a mesh piece is an instance of its mesh.
 #[test]
 fn every_shipped_layout_applies_over_the_store() {
     let Some(store) = store() else { return };
@@ -338,7 +338,12 @@ fn every_shipped_layout_applies_over_the_store() {
         let mut s = read_scenery(&store, &l.base).expect("the base's scenery");
         apply_from_store(&mut s, &l, &store).unwrap_or_else(|e| panic!("{}: {e}", l.key));
         let b = PieceBounds::read(&store, &l).unwrap_or_else(|e| panic!("{}: {e}", l.key));
-        assert!(l.pieces.iter().all(|p| b.get(&l, p).is_some()), "{}: a piece's bounds", l.key);
+        let own = effects(&store, &l.base).expect("the base's effects");
+        for p in &l.pieces {
+            // (a skeletal mesh or an emitter moved in place has no bounds)
+            let effect = l.moved_in_place(p) && own.iter().any(|e| e.name == p.instance);
+            assert!(effect || b.get(&l, p).is_some(), "{}: the bounds of {}", l.key, p.instance);
+        }
         for p in l.pieces.iter().filter(|p| p.mesh.is_some()) {
             let name = l.piece_name(p);
             let i = s.instances.iter().find(|i| i.name == name).expect("the mesh piece's instance");

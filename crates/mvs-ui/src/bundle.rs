@@ -602,6 +602,9 @@ pub struct MapData {
     /// (the port's own) A shipped layout's map (`Bundle::add_custom_maps`): the Custom tag on its tile.
     #[serde(skip)]
     pub custom: bool,
+    /// (the port's own) A shipped layout's map that is a variant of its base's: a tab of the base's card.
+    #[serde(skip)]
+    pub variant: Option<mvs_stage::Variant>,
     /// (the port's own) A shipped layout's map: the entry of its base map's picture, which its own picture
     /// (`texture`, `mvs_render::map_pictures::name`) draws until its shot is made.
     #[serde(skip)]
@@ -938,13 +941,17 @@ impl Bundle {
             let side = mvs_render::map_pictures::SIZE;
             let info = TextureInfo { path: None, image: Some(picture.clone()), w: side, h: side, mips: 1, ..base_info };
             let data = MapData {
-                display_name: crate::menu::custom_text::custom_map_name(&l.key).to_string(),
+                display_name: match l.variant {
+                    Some(v) => crate::menu::custom_text::variant_map_name(&base.display_name, v),
+                    None => crate::menu::custom_text::custom_map_name(&l.key).to_string(),
+                },
                 experimental: false,
                 level: level.clone(),
                 levels: vec![level.clone()],
                 rotations: base.rotations.iter().filter(|r| r.starts_with("Custom")).cloned().collect(),
                 slug: name.clone(),
                 custom: true,
+                variant: l.variant,
                 base_picture: self.textures.get(&base.texture).map_or_else(String::new, |t| t.entry().to_string()),
                 texture: picture.clone(),
                 own_weather: crate::menu::weather::map_own(l.time.as_deref(), l.sky.as_deref()),

@@ -620,9 +620,9 @@ impl BackdropHost {
         let input =
             FrameInput { tick: 0, alpha: alpha as f32, time, camera: &camera, fighters: &[], actors: &[], events: &[] };
         let t0 = std::time::Instant::now();
-        let times = if moonbridge {
+        let times = if moonbridge || still.is_some() {
             // The menu has no ringouts. The match border otherwise cuts through
-            // the square picture and the sides of panoramic previews.
+            // a wide stage's square picture and the sides of panoramic previews.
             let border = r.blast_border.take();
             let result = r.draw(&input, Some(&mut s.fx.player), Some(out));
             r.blast_border = border;

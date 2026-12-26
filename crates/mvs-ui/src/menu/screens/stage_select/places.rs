@@ -1,7 +1,7 @@
 //! (the port's own) The stage select screen's board: the maps offered grouped into places, one card per stage the
 //! build draws (Sky Arena's four layouts are one place; the Training Room and Classic 3 Platform, the Lab's rooms, are
-//! one) and one per custom map, the card in focus, each place's layout shown and the picks.
-//! Plain state without widgets, so the screen's rules are tested alone.
+//! one) and one per custom map (a variant of a stage is a layout on its card), the card in focus, each place's layout
+//! shown and the picks. Plain state without widgets, so the screen's rules are tested alone.
 
 use indexmap::IndexSet;
 
@@ -38,6 +38,9 @@ const PLACES: &[&[(&str, &str)]] = &[
     &[("trophyroom_largeplatform", words::LAYOUT_STANDARD), ("trophyroom_2platforms", words::LAYOUT_TWO_PLATFORMS)],
 ];
 
+/// A variant's rank starts here: past every layout of a row.
+const AFTER_THE_ROW: usize = 100;
+
 /// The place of stage `key` (its row of `PLACES`, or None: a place of its own) and the word of its layout.
 fn place_of(key: &str) -> Option<(usize, usize, &'static str)> {
     PLACES.iter().enumerate().find_map(|(i, row)| row.iter().position(|(k, _)| *k == key).map(|j| (i, j, row[j].1)))
@@ -53,7 +56,7 @@ pub struct Variant {
     pub word: String,
     /// It can be picked: the screen's player count and big match rules hold.
     pub open: bool,
-    /// Its place in the table's row (a custom layout after the row).
+    /// Its place in the table's row (a variant after the row, in its base's order).
     rank: usize,
 }
 
@@ -84,24 +87,26 @@ impl Place {
 }
 
 /// The places of `maps` in the table's order (a stage the table does not name and each custom map, a place of its own,
-/// after them in the order they come in `maps`), each with its layouts in the table's order; `open` says whether a
-/// map can be picked.
+/// after them in the order they come in `maps`), each with its layouts in the table's order, the variants last;
+/// `open` says whether a map can be picked.
 pub fn group(maps: &[MapInfo], open: &dyn Fn(&MapInfo) -> bool) -> Vec<Place> {
     // (the key a place is found by and its rank: its table row, or the stage key of a stage no row names)
     let mut keys: Vec<(String, usize)> = Vec::new();
     let mut places: Vec<Place> = Vec::new();
     for m in maps {
         let stage = m.stage.clone().unwrap_or_else(|| m.name.clone());
-        // (a custom map is a stage of its own over its base's level: a card of its own)
-        let row = if m.data.custom { None } else { place_of(&stage) };
+        // (a custom map is a stage of its own over its base's level: a card of its own, but for a variant)
+        let own = m.data.custom && m.data.variant.is_none();
+        let row = if own { None } else { place_of(&stage) };
         let key = match row {
             Some((i, _, _)) => (format!("row:{i}"), i),
-            None if m.data.custom => (format!("map:{}", m.name), PLACES.len() + keys.len()),
+            None if own => (format!("map:{}", m.name), PLACES.len() + keys.len()),
             None => (format!("stage:{stage}"), PLACES.len() + keys.len()),
         };
-        let (rank, word) = match row {
-            Some((_, j, w)) => (j, w.to_string()),
-            None => (0, words::LAYOUT_STANDARD.to_string()),
+        let (rank, word) = row.map_or((0, words::LAYOUT_STANDARD), |(_, j, w)| (j, w));
+        let (rank, word) = match m.data.variant {
+            Some(v) => (AFTER_THE_ROW + rank, words::variant_layout(word, v)),
+            None => (rank, word.to_string()),
         };
         let v = Variant { map: m.clone(), stage, word, open: open(m), rank };
         match keys.iter().position(|k| k.0 == key.0) {
@@ -378,6 +383,23 @@ mod tests {
         assert_eq!(p[2].variants[0].map.name, "map_custom_rising");
         assert_eq!(p[3].variants[0].word, words::LAYOUT_STANDARD, "a stage no row names is a place of its own");
         assert_eq!(p[0].stages().collect::<Vec<_>>(), ["m011_largenoplat", "m011_smallnoplat", "m011"]);
+    }
+
+    #[test]
+    fn a_variant_is_a_tab_of_its_stage_after_the_builds() {
+        let large = |name: &str, base: &str| {
+            let mut m = custom(name, base, "");
+            m.data.variant = Some(mvs_stage::Variant::Large);
+            m
+        };
+        let mut all_maps = vec![large("map_custom_b", "m011"), large("map_custom_a", "m011_largenoplat")];
+        all_maps.extend(maps());
+        let p = group(&all_maps, &all);
+        assert_eq!(p[0].name, "Sky Arena", "the build's layout names the card");
+        let words: Vec<&str> = p[0].variants.iter().map(|v| v.word.as_str()).collect();
+        assert_eq!(words, ["Standard", "1 vs 1", "Platforms", "Large", "Platforms Large"]);
+        assert_eq!(p[0].variants[3].map.name, "map_custom_a");
+        assert_eq!(p.len(), 4, "no card of its own");
     }
 
     #[test]
