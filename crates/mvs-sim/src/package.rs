@@ -4,7 +4,8 @@ use crate::{World, setup::MatchSetup};
 use mvs_data::boxes::{BoxAnim, BoxIndex, BoxKind, BoxShape};
 use mvs_data::def::{AnimSet, CharDef, DefExtra, NavSet, SetExtra, Sfx};
 use mvs_data::fighter::{
-    Components, DefaultSkin, FighterData, Paths, Skeleton, SlotGraph, SlotGraphNode, SlotHolds, VoTags,
+    Components, DefaultSkin, FighterData, MachineFlags, Map, Paths, Skeleton, SlotGraph, SlotGraphNode, SlotHolds,
+    VoTags,
 };
 use mvs_data::{CharData, F32s, GameData, Value};
 use std::sync::Arc;
@@ -65,6 +66,25 @@ pub fn lab_world(mut data: GameData, seed: i32, setup: &MatchSetup, defs: &[Defi
         ids.push(d.key.as_str());
     }
     World::bind_match(Arc::new(data), seed, setup, &ids).map_err(|e| e.to_string())
+}
+
+/// Base_AnimBP's own machines, the same on all 23 beta fighters. The restart after a hold (`relevancy_restart`) reads
+/// them for whoever was held, so a package states them too.
+fn layer_machines() -> Map<MachineFlags> {
+    [
+        ("Movement", true, true, "Ground"),
+        ("MovementAndHitReact", true, false, "Movement"),
+        ("Ground", true, true, "ProxyEntryState"),
+        ("IdleSubState", true, true, "CrouchCheck"),
+        ("RunSubState", true, true, "CrouchCheck"),
+        ("Wall", true, true, "Wall Enter"),
+        ("AirState", false, true, "Fall"),
+        ("HitBackIntro", true, true, "HitIntro"),
+        ("HitForwardIntro", true, true, "HitIntro"),
+    ]
+    .into_iter()
+    .map(|(name, reinit, skip_first, entry)| (name.into(), MachineFlags { reinit, skip_first, entry: entry.into() }))
+    .collect()
 }
 
 fn body(id: &str, p: Profile) -> CharData {
@@ -266,7 +286,7 @@ fn body(id: &str, p: Profile) -> CharData {
                     nodes: vec![SlotGraphNode::Src { node: "Base".into(), kind: "Base".into() }],
                     cached: None,
                 },
-                layer: Default::default(),
+                layer: layer_machines(),
             },
             anim_nodes: None,
             skeleton: Skeleton {
