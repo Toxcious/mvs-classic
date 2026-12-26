@@ -133,7 +133,7 @@ impl Run {
 
     /// A match on server 2, going.
     fn going() -> (Run, String) {
-        let mut r = Run::new(Some(&[(1, 150), (2, 20)]), Some(&[(1, 150), (2, 40)]), false);
+        let mut r = Run::new(Some(&[(1, 150), (2, 20)]), Some(&[(1, 150), (2, 30)]), false);
         let t = r.ticket();
         r.both(&json!({ "t": "srv.ready", "ticket": t }));
         r.load();
@@ -145,10 +145,10 @@ impl Run {
 #[test]
 fn the_nearest_shared_server_takes_the_match() {
     // (server 3 is nearer to the first player, who alone allows it)
-    let mut r = Run::new(Some(&[(1, 150), (3, 5), (2, 20)]), Some(&[(1, 150), (2, 40)]), false);
+    let mut r = Run::new(Some(&[(1, 150), (3, 5), (2, 20)]), Some(&[(1, 150), (2, 30)]), false);
     let path = r.b.last("pm.path");
     assert_eq!((&path["referee"], &path["server"]), (&json!(-1), &json!(server(2))));
-    assert_eq!(path["ms"], json!([20, 40]));
+    assert_eq!(path["ms"], json!([20, 30]));
     let open = r.b.last("srv.open");
     assert_eq!(open["server"], json!(server(2)));
     assert_eq!(open["match"]["slots"], json!(2));
@@ -171,6 +171,8 @@ fn the_nearest_shared_server_takes_the_match() {
 #[test]
 fn an_older_game_keeps_the_match_here() {
     let mut r = Run::new(Some(&[(1, 150), (2, 20)]), None, false);
+    // (200 ms apart through it: anyone, from 20 s)
+    r.wait(20_000.0);
     assert_eq!(r.a.last("pm.path").get("server"), None);
     assert!(r.a.of("srv.open").is_empty());
     r.load();
@@ -179,16 +181,47 @@ fn an_older_game_keeps_the_match_here() {
 }
 
 #[test]
-fn players_who_share_no_server_play_here() {
+fn players_who_share_no_way_never_meet() {
     let mut r = Run::new(Some(&[(2, 20)]), Some(&[(3, 20)]), false);
-    assert!(r.a.of("srv.open").is_empty());
-    r.load();
-    assert_eq!(r.a.last("match.go")["referee"], json!("relay.m1"));
+    r.wait(120_000.0);
+    assert!(r.a.of("queue.found").is_empty() && r.b.of("queue.found").is_empty());
+    assert_eq!(r.a.last("queue.state")["on"], json!(true), "each could meet somebody else");
+    // (the second one turns on the first one's server)
+    r.send(1, &json!({ "t": "srv.list", "servers": [{ "id": server(3), "ms": 20 }, { "id": server(2), "ms": 30 }] }));
+    r.wait(250.0);
+    assert_eq!(r.a.last("pm.path")["server"], json!(server(2)));
+}
+
+#[test]
+fn an_epic_sign_in_after_the_hello_counts() {
+    let mut r = Run::new(Some(&[(2, 20)]), Some(&[(3, 20)]), false);
+    for (n, s) in [(0, 2), (1, 3)] {
+        assert!(r.a.of("queue.found").is_empty());
+        let epic = format!("e{n}");
+        r.send(n, &json!({ "t": "srv.list", "servers": [{ "id": server(s), "ms": 20 }], "epic": epic }));
+    }
+    // (far apart as far as their round trips tell: anyone, from 20 s)
+    r.wait(20_000.0);
+    assert_eq!(r.a.of("queue.found").len(), 1);
+    assert_eq!(r.a.of("path.peers").len(), 1);
+}
+
+#[test]
+fn a_player_with_no_way_at_all_is_told() {
+    let mut r = Run::new(Some(&[]), Some(&[(2, 20)]), false);
+    r.wait(14_750.0);
+    assert_eq!(r.a.last("queue.state")["on"], json!(true));
+    r.wait(250.0);
+    let off = r.a.last("queue.state");
+    assert_eq!((&off["on"], &off["why"]), (&json!(false), &json!("noServer")));
+    assert_eq!(r.b.last("queue.state")["on"], json!(true));
 }
 
 #[test]
 fn players_who_share_no_server_are_measured_over_epic() {
     let mut r = Run::new(Some(&[(2, 20)]), Some(&[(3, 20)]), true);
+    // (200 ms from the core both: their guess over Epic is allowed from 16.75 s)
+    r.wait(16_750.0);
     assert_eq!(r.a.of("path.peers").len(), 1);
     r.send(0, &json!({ "t": "path.report", "relay": 20, "peers": [{ "slot": 1, "rtt": 90 }] }));
     r.send(1, &json!({ "t": "path.report", "relay": 20, "peers": [{ "slot": 0, "rtt": 90 }] }));
@@ -197,7 +230,7 @@ fn players_who_share_no_server_are_measured_over_epic() {
 
 #[test]
 fn a_server_that_fails_gives_way_to_the_next() {
-    let mut r = Run::new(Some(&[(1, 150), (2, 20), (3, 50)]), Some(&[(1, 150), (2, 40), (3, 50)]), false);
+    let mut r = Run::new(Some(&[(1, 150), (2, 20), (3, 50)]), Some(&[(1, 150), (2, 30), (3, 50)]), false);
     let first = r.ticket();
     r.send(0, &json!({ "t": "srv.ready", "ticket": first }));
     r.send(1, &json!({ "t": "srv.failed", "ticket": first, "why": "full" }));
@@ -220,7 +253,7 @@ fn a_server_that_fails_gives_way_to_the_next() {
 
 #[test]
 fn a_ticket_is_only_its_players_to_answer() {
-    let mut r = Run::new(Some(&[(1, 150), (2, 20)]), Some(&[(1, 150), (2, 40)]), false);
+    let mut r = Run::new(Some(&[(1, 150), (2, 20)]), Some(&[(1, 150), (2, 30)]), false);
     let t = r.ticket();
     let (peer, _log) = MemoryPeer::new("p9", "");
     let k = r.core.connect(Box::new(peer), 0.0);
@@ -267,7 +300,7 @@ fn a_server_all_players_lost_ends_the_match() {
 #[test]
 fn a_server_lost_before_the_go_gives_way_to_the_next() {
     for loading in [false, true] {
-        let mut r = Run::new(Some(&[(1, 150), (2, 20)]), Some(&[(1, 150), (2, 40)]), false);
+        let mut r = Run::new(Some(&[(1, 150), (2, 20)]), Some(&[(1, 150), (2, 30)]), false);
         let t = r.ticket();
         r.both(&json!({ "t": "srv.ready", "ticket": t }));
         if loading {
@@ -286,7 +319,7 @@ fn a_server_lost_before_the_go_gives_way_to_the_next() {
 /// A player who leaves while the levels load gives its seat up, though the others play on.
 #[test]
 fn a_leaver_is_told_to_give_its_seat_up() {
-    let mut r = Run::new(Some(&[(1, 150), (2, 20)]), Some(&[(1, 150), (2, 40)]), false);
+    let mut r = Run::new(Some(&[(1, 150), (2, 20)]), Some(&[(1, 150), (2, 30)]), false);
     let t = r.ticket();
     r.both(&json!({ "t": "srv.ready", "ticket": t }));
     r.both(&json!({ "t": "pm.perks", "perks": [] }));
@@ -296,7 +329,7 @@ fn a_leaver_is_told_to_give_its_seat_up() {
 
 #[test]
 fn a_player_who_quits_before_the_match_lets_the_seats_go() {
-    let mut r = Run::new(Some(&[(1, 150), (2, 20)]), Some(&[(1, 150), (2, 40)]), false);
+    let mut r = Run::new(Some(&[(1, 150), (2, 20)]), Some(&[(1, 150), (2, 30)]), false);
     let t = r.ticket();
     r.send(0, &json!({ "t": "pm.leave" }));
     for p in [&r.a, &r.b] {

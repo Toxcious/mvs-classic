@@ -139,7 +139,8 @@ pub fn backends_of(
         allow_direct: c.direct,
         default_relay: read.relay,
         known_relays: settings.online.known_relays.clone(),
-        match_servers: c.match_servers,
+        // (a named config that lists none says nothing of them)
+        match_servers: (!dev || !c.match_servers.is_empty()).then_some(c.match_servers),
     };
     (backends, direct)
 }

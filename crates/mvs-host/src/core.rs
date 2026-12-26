@@ -172,7 +172,7 @@ pub(crate) struct Client {
     /// in a pre-match (a found queue match's or a lobby's start, to match.start), or a queue set's match, vote and
     /// rematch wait
     pub pm: Option<PmId>,
-    /// its hello's Epic product user id (path.rs)
+    /// its Epic product user id: its hello's, then its latest srv.list's (path.rs)
     pub epic: Option<String>,
     /// its round trip to the relay (ms): its hello's, then its latest queue.join's
     pub relay_rtt: Option<f64>,
@@ -267,9 +267,8 @@ pub(crate) struct Ticket {
     pub modes: Vec<QueueMode>,
     /// when its wait began (the clock's): its first join's time
     pub since: f64,
-    /// the largest of its members' round trips to the relay as their joins sent them (queue.join `rtt`, ms); None:
-    /// no join sent one
-    pub rtt: Option<f64>,
+    /// when its last member's join came in (the clock's): the wait for a way they can all play on (NO_WAY_AFTER_MS)
+    pub whole: f64,
     /// PARTY_WAIT_MS from its first join, until it is complete
     pub late: Option<TimerId>,
 }

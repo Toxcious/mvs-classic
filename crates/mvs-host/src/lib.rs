@@ -96,7 +96,7 @@ pub struct HostOptions {
     /// relay server's cores alone (a hosting app's, a LAN direct host's and the tapes' never).
     pub paths: bool,
     /// The id of the server the core runs on (`mvs_protocol::relay_wire::key_id` of its key), which a game's hello
-    /// names among its match servers. Empty: not known (it is then no game's choice, only the last way of a match).
+    /// names among its match servers. Empty: not known (it is then no game's choice, only the last way of a match, and the queue pairs as if all had it on).
     pub server: String,
 }
 

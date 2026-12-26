@@ -541,7 +541,7 @@ pub struct OnlineBackends {
     /// the key id each proved.
     pub known_relays: Vec<KnownRelay>,
     /// The servers a match may be played on, by address (`service::ServiceConfig::match_servers`).
-    pub match_servers: Vec<String>,
+    pub match_servers: Option<Vec<String>>,
 }
 
 /// One backend's sign-in, for the launcher's status lines and the pages: `on` it is in

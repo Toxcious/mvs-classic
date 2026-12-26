@@ -13,6 +13,7 @@ pub mod messages;
 pub mod names;
 pub mod online;
 pub mod p2p_frame;
+pub mod pairing;
 pub mod path;
 pub mod profile;
 pub mod queue_rules;

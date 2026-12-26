@@ -1,26 +1,26 @@
 //! The queue ("the queue"). queue.join puts a player's ticket at the end of each of its modes' queues
 //! (the multiqueue: a ticket waits in all it asked for, and the first match found takes it out of every one). A queue
-//! makes a match as soon as its complete tickets of one compatibility id make a match's worth of humans (the first ones
-//! in that fit); a smaller group waits for more humans, never filled with bots. A found match
+//! makes a match as soon as its complete tickets of one compatibility id make a match's worth of humans (the oldest one
+//! with those it meets best); a smaller group waits for more humans, never filled with bots. A found match
 //! runs its pre-match on the games from queue.found and starts when every human has sent pm.perks, or queueStartMs
 //! after queue.found.
 //! The session is its host's queue lobby: the others who join it are its guests. A guest waits only while the host
 //! does, in the modes the host's join asks for and with the host's compatibility id, so every match the core finds
 //! holds the host (the first one in). The relay's open queue has no host: every join is a ticket of its own, and its
 //! matches are many at once.
-//! (the port's own) Pairing by distance: a group holds tickets whose round trips to the relay (queue.join `rtt`) lie
-//! within rtt_band of its first ticket's wait, which widens until any pairs with any; a ticket with none goes with
-//! anyone. While the referee has no room for one more match (MatchReferee::room) no group is matched: the tickets
+//! (the port's own) Pairing by ping (`mvs_protocol::pairing`): a group's players share a way of playing their match (a
+//! match server, or Epic) and its expected ping is within what its first ticket's wait allows, the best partner taken
+//! first; a ticket whose own players share none is told so. While the referee has no room for one more match (MatchReferee::room) no group is matched: the tickets
 //! wait on.
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use mvs_protocol::loadout::{cosmetics_of, read_loadout};
 use mvs_protocol::lobby_rules::LobbyRules;
 use mvs_protocol::messages::{QueueWhy, ServerMessage};
 use mvs_protocol::online::{PARTY_MAX, PmKind, PmPick, QueueFoundMsg, QueueMode, QueuePlayer, compat_of};
+use mvs_protocol::pairing::{Meet, NO_WAY_AFTER_MS, Reach, Seen, meet, pair_limit};
 use mvs_protocol::queue_rules::{
-    PARTY_WAIT_MS, QUEUE_MODES, queue_setup, queue_size, queue_slots, queue_team, queue_team_style, rtt_band, rtt_fits,
-    ticket_max,
+    PARTY_WAIT_MS, QUEUE_MODES, queue_setup, queue_size, queue_slots, queue_team, queue_team_style, ticket_max,
 };
 use mvs_protocol::roster::{CHARACTERS, DEFAULT_CHARACTER};
 use serde_json::{Map, Value};
@@ -31,8 +31,16 @@ use crate::draws::{CombinedDraws, DRAW_LIMIT, draw_of};
 use crate::link::ConnKey;
 use crate::lobby::js_len;
 
-/// A mode's waiting tickets by compatibility id (compat_lists).
-type CompatLists = IndexMap<String, Vec<TicketId>>;
+/// A mode's complete waiting tickets of one compatibility id, in the queue's order, each with what its members can
+/// play on.
+type Waiting = Vec<(TicketId, Vec<Reach>)>;
+
+/// With this many tickets waiting in a mode, a join is matched at the next beat with all others, not at once: every
+/// look goes over all pairs of them.
+const AT_ONCE_MAX: usize = 64;
+
+/// How many picks a group gives back at the most for another (`fill_up`).
+const AGAIN_MAX: u32 = 8;
 
 /// queue.join `party` (QueueParty): its members, the sender's id among them, each an id of 1 to 64 characters, none
 /// twice, at most PARTY_MAX; [id] for a join with none; None when it is not one (partyOf).
@@ -88,7 +96,7 @@ impl Core {
         }
         if self.open || self.host_queued() {
             for mode in self.ticket(t).modes.clone() {
-                self.match_queue(mode);
+                self.match_soon(mode);
             }
         }
     }
@@ -154,92 +162,169 @@ impl Core {
         }
         self.release_guests();
         for mode in modes {
-            self.match_queue(mode);
+            self.match_soon(mode);
         }
     }
 
-    /// A group of a mode with this complete ticket: the complete waiting tickets of its compatibility id, whole, in
-    /// the order they joined, each one taken that fits with the ones before (queue_slots) and whose round trip lies
-    /// within rtt_band of this one's wait with theirs (rtt_fits), this one first. A ticket still waiting for a member
-    /// is in none.
-    fn group_of(&self, mode: QueueMode, first: TicketId, lists: &CompatLists) -> (Vec<TicketId>, usize) {
-        let compat = &self.c(self.ticket(first).joined[0]).compat;
-        let order = lists.get(compat).map_or(&[][..], Vec::as_slice);
-        let band = rtt_band(self.now - self.ticket(first).since);
-        let mut rtts = self.ticket(first).rtt.map(|r| (r, r));
+    /// What each member of a ticket can play a match on. The servers are numbered in `ids`, this one the first.
+    fn reach_of(&self, t: TicketId, ids: &mut IndexSet<String>) -> Vec<Reach> {
+        let one = |&k: &ConnKey| {
+            let c = self.c(k);
+            let own = Seen {
+                server: ids.insert_full(self.server.clone()).0,
+                ms: self.rtts_to(&[k], &self.server)[0],
+                on: self.server.is_empty() || self.takes_server(k, &self.server),
+            };
+            let others = c.servers.iter().flatten().filter(|(id, _)| *id != self.server);
+            let mut servers = vec![own];
+            for (id, ms) in others {
+                let server = ids.get_index_of(id).unwrap_or_else(|| ids.insert_full(id.clone()).0);
+                if servers.iter().all(|s| s.server != server) {
+                    servers.push(Seen { server, ms: Some(*ms), on: true });
+                }
+            }
+            Reach { epic: self.paths && c.epic.is_some(), servers }
+        };
+        self.ticket(t).joined.iter().map(one).collect()
+    }
+
+    /// A mode's complete tickets by their compatibility id: only those of one id may meet. A ticket still waiting for
+    /// a member is in none.
+    fn waiting_of(&self, mode: QueueMode) -> Vec<Waiting> {
+        let mut ids = IndexSet::new();
+        let mut out: IndexMap<&str, Waiting> = IndexMap::new();
+        for &t in self.waiting[mode_index(mode)].iter().filter(|&&t| self.complete(t)) {
+            let compat = self.c(self.ticket(t).joined[0]).compat.as_str();
+            out.entry(compat).or_default().push((t, self.reach_of(t, &mut ids)));
+        }
+        out.into_values().collect()
+    }
+
+    /// A match for the ticket at `first` of the list: those it meets best (`meet`, over all the group's players),
+    /// one after another, each within what this one's wait allows (`pair_limit`), the older of two alike, until they
+    /// fill the mode. Their places in the list, in its order; None when they do not fill it.
+    fn group_of(&self, mode: QueueMode, list: &Waiting, first: usize) -> Option<Vec<usize>> {
+        let limit = pair_limit(self.now - self.ticket(list[first].0).since);
         let mut taken = vec![first];
-        // (a full group takes no more, and a ticket past the match's size fits none: the queue's many tickets cost
-        // no slot packing each)
-        let size = queue_size(mode);
-        let mut humans = self.ticket(first).members.len();
-        for &t in order {
-            if humans >= size {
-                break;
-            }
-            if t == first || !self.complete(t) || self.c(self.ticket(t).joined[0]).compat != *compat {
-                continue;
-            }
-            let rtt = self.ticket(t).rtt;
-            let n = self.ticket(t).members.len();
-            if humans + n > size || !rtt_fits(rtts, rtt, band) {
-                continue;
-            }
-            let sizes: Vec<u32> = taken
-                .iter()
-                .chain(std::iter::once(&t))
-                .map(|&x| u32::try_from(self.ticket(x).members.len()).expect("a party's size"))
-                .collect();
-            if queue_slots(mode, &sizes).is_some() {
-                taken.push(t);
-                humans += n;
-                if let Some(r) = rtt {
-                    rtts = Some(rtts.map_or((r, r), |(lo, hi)| (lo.min(r), hi.max(r))));
-                }
-            }
-        }
-        let at = |t: &TicketId| order.iter().position(|x| x == t).map_or(-1, |i| i64::try_from(i).expect("an index"));
-        taken.sort_by_key(at);
-        (taken, humans)
+        let mut players: Vec<&Reach> = list[first].1.iter().collect();
+        let mut again = AGAIN_MAX;
+        self.fill_up(mode, list, limit, &mut taken, &mut players, &mut again).then(|| {
+            taken.sort_unstable();
+            taken
+        })
     }
 
-    /// A mode's waiting tickets by their compatibility id, each list in the queue's order: a group is looked for among
-    /// its first ticket's alone, so that a queue split by game versions costs each one its own tickets only.
-    fn compat_lists(&self, mode: QueueMode) -> CompatLists {
-        let mut out = CompatLists::new();
-        for &t in &self.waiting[mode_index(mode)] {
-            let compat = &self.c(self.ticket(t).joined[0]).compat;
-            match out.get_mut(compat) {
-                Some(l) => l.push(t),
-                None => {
-                    out.insert(compat.clone(), vec![t]);
+    /// Adds tickets to `taken` (and their players) until they fill the mode. One the rest cannot be filled up with (a
+    /// solo between two parties) is given back for the next best, `again` times over the whole group.
+    fn fill_up<'a>(
+        &self,
+        mode: QueueMode,
+        list: &'a Waiting,
+        limit: f64,
+        taken: &mut Vec<usize>,
+        players: &mut Vec<&'a Reach>,
+        again: &mut u32,
+    ) -> bool {
+        let (size, n) = (queue_size(mode), players.len());
+        if n == size {
+            return true;
+        }
+        let mut tried: Vec<usize> = Vec::new();
+        loop {
+            let mut best: Option<(usize, Meet)> = None;
+            for (i, (_, reach)) in list.iter().enumerate() {
+                if taken.contains(&i) || tried.contains(&i) || n + reach.len() > size {
+                    continue;
+                }
+                players.extend(reach);
+                let m = meet(players);
+                players.truncate(n);
+                if m.fits(limit) && best.is_none_or(|(_, b)| m.better(b)) && self.slots_fit(mode, list, taken, i) {
+                    best = Some((i, m));
                 }
             }
+            let Some((i, _)) = best else { return false };
+            taken.push(i);
+            players.extend(&list[i].1);
+            if self.fill_up(mode, list, limit, taken, players, again) {
+                return true;
+            }
+            taken.pop();
+            players.truncate(n);
+            tried.push(i);
+            if *again == 0 {
+                return false;
+            }
+            *again -= 1;
         }
-        out
+    }
+
+    /// Whether the tickets at `taken` and one more have room in the mode's teams (queue_slots).
+    fn slots_fit(&self, mode: QueueMode, list: &Waiting, taken: &[usize], more: usize) -> bool {
+        let sizes: Vec<u32> =
+            (taken.iter().chain([&more])).map(|&i| u32::try_from(list[i].1.len()).expect("a party's size")).collect();
+        queue_slots(mode, &sizes).is_some()
     }
 
     /// Every match the queue holds the humans for (none while the referee has no room).
     fn match_queue(&mut self, mode: QueueMode) {
-        let mut i = 0;
-        let mut lists = self.compat_lists(mode);
-        while i < self.waiting[mode_index(mode)].len() && self.room() {
-            let first = self.waiting[mode_index(mode)][i];
-            let group = self.complete(first).then(|| self.group_of(mode, first, &lists));
-            match group {
-                Some((tickets, humans)) if humans >= queue_size(mode) => {
-                    self.found(mode, &tickets);
-                    lists = self.compat_lists(mode);
-                }
-                _ => i += 1,
+        for mut list in self.waiting_of(mode) {
+            let mut i = 0;
+            while i < list.len() && self.room() {
+                let Some(group) = self.group_of(mode, &list, i) else {
+                    i += 1;
+                    continue;
+                };
+                let tickets: Vec<TicketId> = group.iter().map(|&g| list[g].0).collect();
+                self.found(mode, &tickets);
+                // (a hosted queue's guests are let go with its host's match: `release_guests`)
+                let left = &self.waiting[mode_index(mode)];
+                // (the older ones that found no match find none among fewer)
+                i = list[..i].iter().filter(|(t, _)| left.contains(t)).count();
+                list.retain(|(t, _)| left.contains(t));
             }
         }
     }
 
-    /// The queue's beat: every group of a match's worth of humans is matched (the distance's band widens with the
+    /// A look at a mode's queue on a join or a leave: at once, or left to the beat when many wait (AT_ONCE_MAX).
+    fn match_soon(&mut self, mode: QueueMode) {
+        if self.waiting[mode_index(mode)].len() <= AT_ONCE_MAX {
+            self.match_queue(mode);
+        }
+    }
+
+    /// The complete tickets whose own players share no way of playing after NO_WAY_AFTER_MS (a party with a server on
+    /// each that the other has off, a game with none on): out, each member told NoServer (Party to an older game,
+    /// which does not know the word).
+    fn drop_wayless(&mut self) {
+        if !self.open {
+            return;
+        }
+        let mut all: Vec<TicketId> = self.waiting.iter().flatten().copied().collect();
+        all.sort_unstable();
+        all.dedup();
+        for t in all {
+            if !self.complete(t) || self.now - self.ticket(t).whole < NO_WAY_AFTER_MS {
+                continue;
+            }
+            let reach = self.reach_of(t, &mut IndexSet::new());
+            if meet(&reach.iter().collect::<Vec<_>>()) != Meet::No {
+                continue;
+            }
+            self.drop_ticket(t);
+            for k in self.ticket(t).joined.clone() {
+                let knows = self.c(k).servers.is_some();
+                self.queue_off(k, if knows { QueueWhy::NoServer } else { QueueWhy::Party });
+            }
+        }
+    }
+
+    /// The queue's beat: every group of a match's worth of humans is matched (the ping allowed rises with the
     /// wait, and the referee's room comes back). A queue never fills with bots: a ticket waits until enough humans
     /// are found, or it is cancelled.
     /// A panic of the core here is a bug and is not caught.
     pub(crate) fn fill_queues(&mut self) {
+        self.drop_wayless();
         for mode in QUEUE_MODES {
             self.match_queue(mode);
         }
@@ -414,9 +499,9 @@ impl Core {
             None => u32::try_from(self.rand.int(0, DRAW_LIMIT)).expect("below 2^32"),
         };
         let loadout = read_loadout(m.get("loadout").unwrap_or(&Value::Null));
-        // (the port's own) the game's smallest round trip to the relay; a party's ticket keeps its slowest member's
+        // (the port's own) the game's smallest round trip to the relay
         let rtt = m.get("rtt").and_then(Value::as_f64).filter(|r| r.is_finite() && *r >= 0.0);
-        // (a match's path takes the latest round trip a game sent: its hello's, then its join's)
+        // (the pairing and a match's path take the latest round trip a game sent: its hello's, then its join's)
         if rtt.is_some() {
             self.cm(k).relay_rtt = rtt;
         }
@@ -433,12 +518,8 @@ impl Core {
                 self.waiting[mode_index(x)].retain(|&t| t != held);
             }
             self.ticket_mut(held).modes.clone_from(&keep);
-            if let Some(r) = rtt {
-                let tr = &mut self.ticket_mut(held).rtt;
-                *tr = Some(tr.map_or(r, |x| x.max(r)));
-            }
             for &mode in &cut {
-                self.match_queue(mode);
+                self.match_soon(mode);
             }
             self.ticket_mut(held).joined.push(k);
             self.cm(k).queued = Some(Queued { ticket: held, character, skin, loadout, draw });
@@ -446,12 +527,13 @@ impl Core {
             if !self.complete(held) {
                 return;
             }
+            self.ticket_mut(held).whole = now;
             if let Some(late) = self.ticket_mut(held).late.take() {
                 self.cancel(late);
             }
             for &mode in &keep {
                 if self.c(k).queued.is_some() {
-                    self.match_queue(mode);
+                    self.match_soon(mode);
                 }
             }
             return;
@@ -459,8 +541,15 @@ impl Core {
         // a first join: a new ticket, its wait for the rest of its members from now
         self.ticket_ids += 1;
         let t = self.ticket_ids;
-        let ticket =
-            Ticket { key: key.clone(), members, joined: vec![k], modes: modes.clone(), since: now, rtt, late: None };
+        let ticket = Ticket {
+            key: key.clone(),
+            members,
+            joined: vec![k],
+            modes: modes.clone(),
+            since: now,
+            whole: now,
+            late: None,
+        };
         self.ticket_list.insert(t, ticket);
         if !self.complete(t) {
             let late = self.later(PARTY_WAIT_MS, Due::PartyLate(t), false);
@@ -474,7 +563,7 @@ impl Core {
         self.send(k, &ServerMessage::QueueState { on: true, why: None, name: None });
         for &mode in &modes {
             if self.c(k).queued.is_some() {
-                self.match_queue(mode);
+                self.match_soon(mode);
             }
         }
     }

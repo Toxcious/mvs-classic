@@ -87,8 +87,8 @@ impl Place {
 pub(crate) struct MatchServers {
     list: Vec<Listed>,
     places: Vec<Place>,
-    /// The list each page's core was last told.
-    told: Vec<(PageId, Vec<ServerMs>)>,
+    /// The list and the Epic id each page's core was last told.
+    told: Vec<(PageId, Vec<ServerMs>, Option<String>)>,
     /// The texts for the pages' cores, sent by their sessions (`path::said`).
     said: Vec<(PageId, String)>,
 }
@@ -105,7 +105,7 @@ impl NetService {
     pub(crate) fn servers_set(&mut self, now: f64) {
         let mut old = std::mem::take(&mut self.servers.list);
         let relay = self.config.relay.as_deref().and_then(normal_relay);
-        for a in self.config.match_servers.clone() {
+        for a in self.config.match_servers.clone().unwrap_or_default() {
             let Some(address) = normal_relay(&a) else { continue };
             if self.servers.list.iter().any(|l| l.address == address) {
                 continue;
@@ -187,27 +187,39 @@ impl NetService {
         self.servers_said(now);
     }
 
-    /// With every probe over, the cores told another list are told this one.
+    /// This player's Epic id while signed in there.
+    pub(crate) fn epic_me(&self) -> Option<String> {
+        self.eos_of(BackendKind::Epic).map(|e| lock(&e).me().to_string()).filter(|id| !id.is_empty())
+    }
+
+    /// The cores told another list or another Epic id ('' once signed out) are told these. What is known now: a server
+    /// that takes long to answer holds nobody else's word back.
     fn servers_changed(&mut self) {
-        if self.servers.told.is_empty() || self.servers.list.iter().any(|l| l.probe.is_some()) {
+        if self.servers.told.is_empty() {
             return;
         }
-        let servers = self.servers_found();
+        let (servers, epic) = (self.servers_found(), self.epic_me());
         let MatchServers { told, said, .. } = &mut self.servers;
-        for (page, last) in told.iter_mut().filter(|(_, last)| *last != servers) {
+        for (page, last, last_epic) in told.iter_mut() {
+            if *last == servers && *last_epic == epic {
+                continue;
+            }
             last.clone_from(&servers);
-            said.push((*page, text(&ClientMessage::SrvList { servers: servers.clone() })));
+            last_epic.clone_from(&epic);
+            let epic = Some(epic.clone().unwrap_or_default());
+            said.push((*page, text(&ClientMessage::SrvList { servers: servers.clone(), epic })));
         }
     }
 
-    /// The hello's `servers` for a session of a core on a relay: None with no list.
+    /// The hello's `servers` for a session of a core on a relay, an empty list when the player has them all off: None
+    /// when nothing is said of them (the core then takes this game for an older one).
     pub(crate) fn servers_for(&mut self, base: &SessionBase) -> Option<Vec<ServerMs>> {
-        if self.servers.list.is_empty() || base.eos(self).is_none_or(|b| lock(&b).kind() != BackendKind::Relay) {
+        if self.config.match_servers.is_none() || base.eos(self).is_none_or(|b| lock(&b).kind() != BackendKind::Relay) {
             return None;
         }
-        let servers = self.servers_found();
-        self.servers.told.retain(|(p, _)| *p != base.page);
-        self.servers.told.push((base.page, servers.clone()));
+        let (servers, epic) = (self.servers_found(), self.epic_me());
+        self.servers.told.retain(|(p, ..)| *p != base.page);
+        self.servers.told.push((base.page, servers.clone(), epic));
         Some(servers)
     }
 
@@ -436,7 +448,7 @@ impl NetService {
 
     /// The page's session is over.
     pub(crate) fn servers_page_over(&mut self, page: PageId) {
-        self.servers.told.retain(|(p, _)| *p != page);
+        self.servers.told.retain(|(p, ..)| *p != page);
         self.servers.said.retain(|(p, _)| *p != page);
         for i in 0..self.servers.places.len() {
             if self.servers.places[i].page == page {

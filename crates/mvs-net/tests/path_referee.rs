@@ -269,7 +269,7 @@ impl P {
         let key = RelayKey::load(&key_file).expect("a key");
         let direct = DirectOptions { key_file, product: "mvs-test".into(), version: "0".into(), loopback: true };
         svc.set_direct(Some(direct));
-        let match_servers = servers.iter().map(|s| (*s).to_string()).collect();
+        let match_servers = (!servers.is_empty()).then(|| servers.iter().map(|s| (*s).to_string()).collect());
         svc.configure(ServiceConfig { relay: Some(address.to_string()), match_servers, ..Default::default() }, now);
         let mut o = ClientOptions::new("mvs-test 0", epoch);
         o.faults = NetFaults { delay_ms, ..NetFaults::default() };
@@ -439,7 +439,8 @@ fn queue_to_pm(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
         let join = json!({ "modes": ["1v1"], "character": "shaggy", "skin": "", "compat": "ctest.1", "draw": draw });
         p.say("queue.join", join, epoch);
     }
-    until(ps, net, epoch, 15000.0, "queue.found", |ps| ps.iter().all(|p| p.has("queue.found", |_| true)));
+    // (far from the relay, as most of these are: anyone goes with anyone from 20 s)
+    until(ps, net, epoch, 25000.0, "queue.found", |ps| ps.iter().all(|p| p.has("queue.found", |_| true)));
 }
 
 /// A custom lobby of the first player's on the relay, the second in it by its code, to its pm.begin.

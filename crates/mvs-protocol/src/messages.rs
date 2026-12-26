@@ -57,9 +57,13 @@ pub enum ClientMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         servers: Option<Vec<ServerMs>>,
     },
-    /// The hello's `servers` again, when they changed after it.
+    /// The hello's `servers` and `epic` again, when either changed after it ('': signed out there).
     #[serde(rename = "srv.list")]
-    SrvList { servers: Vec<ServerMs> },
+    SrvList {
+        servers: Vec<ServerMs>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        epic: Option<String>,
+    },
     /// The game has its seat on the match server of a srv.open.
     #[serde(rename = "srv.ready")]
     SrvReady { ticket: String },
@@ -142,7 +146,7 @@ pub enum ClientMessage {
     },
     /// `draw`: a random whole number in [0, 2^32) the game draws for each join; the core combines every human's into
     /// the found match's draws. `party`: the sender queues with its party. `rtt`: the game's smallest round trip to the relay (ms),
-    /// which the relay's queue core pairs by (queue_rules::rtt_band); None: matched with anyone.
+    /// one of those the relay's queue core pairs by (`crate::pairing`); None: not known.
     #[serde(rename = "queue.join")]
     QueueJoin {
         modes: Vec<QueueMode>,
@@ -400,6 +404,9 @@ pub enum QueueWhy {
     Party,
     /// The party's members did not all join within PARTY_WAIT_MS.
     PartyLate,
+    /// The ticket's players share no way of playing a match: no match server all of them have on, and not all on Epic
+    /// (`crate::pairing`). Said only to a game whose hello named its servers; an older one is told Party.
+    NoServer,
     /// A player of the found match left it before its pre-match began (`name` the leaver's).
     Left,
     Error,

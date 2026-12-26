@@ -57,34 +57,6 @@ pub fn ticket_max(mode: QueueMode) -> usize {
     if mode == QueueMode::OneVOne { 1 } else { PARTY_MAX }
 }
 
-// ---------- pairing by distance (the port's own: the build's queue is the backend's) ----------
-
-/// Tickets whose round trips to the relay (queue.join's `rtt`) differ by at most this (ms) are paired at once.
-pub const PAIR_RTT_MS: f64 = 30.0;
-/// The difference allowed grows by this (ms) for each second the group's first ticket has waited.
-pub const PAIR_WIDEN_MS_PER_S: f64 = 10.0;
-/// From this wait of the first ticket on (ms), any round trip pairs with any.
-pub const PAIR_ANY_AFTER_MS: f64 = 20000.0;
-
-/// The largest difference of round trips a group of tickets may hold once its first ticket has waited `waited_ms`
-/// (infinite: any). Unverified: the port's own rule.
-pub fn rtt_band(waited_ms: f64) -> f64 {
-    if waited_ms >= PAIR_ANY_AFTER_MS {
-        return f64::INFINITY;
-    }
-    PAIR_RTT_MS + PAIR_WIDEN_MS_PER_S * waited_ms.max(0.0) / 1000.0
-}
-
-/// Whether a ticket of round trip `rtt` may join a group whose round trips run from lo to hi (`span`; None: no
-/// ticket of it has one yet) under `band` (rtt_band). A ticket with no round trip goes with any group, and any group
-/// with it.
-pub fn rtt_fits(span: Option<(f64, f64)>, rtt: Option<f64>, band: f64) -> bool {
-    match (span, rtt) {
-        (Some((lo, hi)), Some(r)) => hi.max(r) - lo.min(r) <= band,
-        _ => true,
-    }
-}
-
 /// The pre-match after queue.found (UI_PreMatch: Match Found 2.0 s, ShowVS at 1.4667 s, Delay 2.0, the map's
 /// reveal 1.5 s and 0.55 s, the header's fade 0.5 s, the perk screen's 40 s timer) and 2 s of margin:
 /// ceil((2.0 + 1.4667 + 2.0 + 1.5 + 0.55 + 0.5 + 40 + 2) * 1000).
@@ -292,22 +264,6 @@ pub fn clean_perks(v: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_rtt_band_widens_with_the_wait() {
-        assert_eq!(rtt_band(0.0), 30.0);
-        assert_eq!(rtt_band(-5.0), 30.0);
-        assert_eq!(rtt_band(1000.0), 40.0);
-        assert_eq!(rtt_band(10000.0), 130.0);
-        assert_eq!(rtt_band(19999.0), 30.0 + 10.0 * 19999.0 / 1000.0);
-        assert_eq!(rtt_band(PAIR_ANY_AFTER_MS), f64::INFINITY);
-        assert!(rtt_fits(Some((20.0, 40.0)), Some(50.0), 30.0));
-        assert!(!rtt_fits(Some((20.0, 40.0)), Some(51.0), 30.0));
-        assert!(!rtt_fits(Some((20.0, 40.0)), Some(9.0), 30.0));
-        assert!(rtt_fits(Some((20.0, 40.0)), None, 0.0));
-        assert!(rtt_fits(None, Some(500.0), 0.0));
-        assert!(rtt_fits(Some((20.0, 400.0)), Some(30.0), f64::INFINITY));
-    }
 
     #[test]
     fn times_as_the_ts_computes_them() {

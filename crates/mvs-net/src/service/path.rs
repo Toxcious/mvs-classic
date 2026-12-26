@@ -669,8 +669,7 @@ pub fn hello_text(svc: &mut NetService, base: &SessionBase, text: &str) -> Strin
         return text.to_string();
     }
     let mut keys: Vec<(&str, String)> = Vec::new();
-    let epic = svc.eos_of(BackendKind::Epic).map(|e| lock(&e).me().to_string()).filter(|id| !id.is_empty());
-    if let Some(id) = epic
+    if let Some(id) = svc.epic_me()
         && m.get("epic").is_none()
     {
         keys.push(("epic", serde_json::to_string(&id).expect("a string")));

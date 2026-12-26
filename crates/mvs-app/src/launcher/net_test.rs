@@ -164,7 +164,7 @@ fn epic_test(b: &OnlineBackends) -> Result<(), OffWhy> {
         allow_direct: false,
         default_relay: b.default_relay.clone(),
         known_relays: Vec::new(),
-        match_servers: Vec::new(),
+        match_servers: None,
     };
     let direct = mvs_net::service::api::DirectOptions {
         key_file: PathBuf::new(),

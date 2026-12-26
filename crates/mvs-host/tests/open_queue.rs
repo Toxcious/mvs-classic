@@ -1,6 +1,6 @@
 //! The relay's open queue (`SessionKind::OpenQueue`): nobody hosts it, so every join is a ticket of its own, many
-//! matches run at once and a player who leaves ends only what they were in. Pairing by distance (queue.join `rtt`,
-//! `queue_rules::rtt_band`) and the referee's room (`MatchReferee::room`) hold tickets back.
+//! matches run at once and a player who leaves ends only what they were in. Pairing by ping
+//! (`mvs_protocol::pairing`) and the referee's room (`MatchReferee::room`) hold tickets back.
 
 mod common;
 
@@ -73,6 +73,10 @@ struct Run {
 }
 
 fn session(kind: SessionKind, host: &str) -> Run {
+    run_with(kind, host, "")
+}
+
+fn run_with(kind: SessionKind, host: &str, server: &str) -> Run {
     let seen = Seen::default();
     let rand: Box<dyn HostRand> = Box::new(SystemRand);
     let core = Core::new(
@@ -86,7 +90,7 @@ fn session(kind: SessionKind, host: &str) -> Run {
             rand,
             log: Some(Box::new(|_| {})),
             paths: false,
-            server: String::new(),
+            server: server.to_string(),
         },
         0.0,
     );
@@ -233,38 +237,39 @@ fn a_quitter_in_a_match_ends_that_match_alone() {
     assert!(ps[3].of("match.left").len() == 1 && !r.core.ended());
 }
 
-/// Pairing by distance: like round trips at once, others as the first ticket's wait widens the band (30 ms, 10 ms
-/// more a second, any from 20 s), a ticket with none with anyone; the bot fill's wait is the same.
+/// Pairing by ping: near ones at once, others as the first ticket's wait allows more (25 ms one way, 1.5 ms more a
+/// second, any from 20 s), a ticket with no round trip with anyone, never a bot.
 #[test]
-fn tickets_pair_by_distance() {
-    // like round trips (within 30 ms): at once
+fn tickets_pair_by_ping() {
+    // 25 ms one way: at once
     let mut r = Run::open();
     let (a, b) = (r.player(0), r.player(1));
     r.join(&a, "1v1", Some(20.0));
-    r.join(&b, "1v1", Some(50.0));
+    r.join(&b, "1v1", Some(30.0));
     assert!(found_of(&a).is_some() && found_of(&a) == found_of(&b));
 
-    // 10 and 100: a band of 90 ms is 6 s of the first one's wait; a nearer newcomer meanwhile pairs first
+    // 10 and 52: 31 ms one way is 4 s of the first one's wait
     let mut r = Run::open();
-    let (a, b, c) = (r.player(0), r.player(1), r.player(2));
+    let (a, b) = (r.player(0), r.player(1));
     r.join(&a, "1v1", Some(10.0));
-    r.join(&b, "1v1", Some(100.0));
-    assert!(found_of(&a).is_none());
-    r.advance(5_750.0);
-    assert!(found_of(&a).is_none(), "a band of 87.5 ms at 5.75 s");
+    r.join(&b, "1v1", Some(52.0));
+    r.advance(3_750.0);
+    assert!(found_of(&a).is_none(), "30.6 ms at 3.75 s");
     r.advance(250.0);
-    assert!(found_of(&a).is_some() && found_of(&a) == found_of(&b), "a band of 90 ms at 6 s");
-    r.join(&c, "1v1", Some(10.0));
-    assert!(found_of(&c).is_none());
+    assert!(found_of(&a).is_some() && found_of(&a) == found_of(&b), "31 ms at 4 s");
 
+    // the best one of those waiting, not the first in line
     let mut r = Run::open();
-    let (a, b, c) = (r.player(0), r.player(1), r.player(2));
-    r.join(&a, "1v1", Some(10.0));
-    r.join(&b, "1v1", Some(100.0));
-    r.advance(1_000.0);
-    r.join(&c, "1v1", Some(45.0));
-    assert!(found_of(&a).is_some() && found_of(&a) == found_of(&c), "35 ms within the 40 ms of 1 s");
-    assert!(found_of(&b).is_none());
+    let (a, b, c, d) = (r.player(0), r.player(1), r.player(2), r.player(3));
+    r.seen.full.store(true, Ordering::Relaxed);
+    for (p, rtt) in [(&a, 10.0), (&b, 90.0), (&c, 30.0), (&d, 100.0)] {
+        r.join(p, "1v1", Some(rtt));
+    }
+    r.advance(20_000.0);
+    r.seen.full.store(false, Ordering::Relaxed);
+    r.advance(250.0);
+    assert!(found_of(&a).is_some() && found_of(&a) == found_of(&c));
+    assert!(found_of(&b).is_some() && found_of(&b) == found_of(&d));
 
     // far apart: any with any from 20 s
     let mut r = Run::open();
@@ -294,11 +299,11 @@ fn tickets_pair_by_distance() {
     r.join(&b, "1v1", Some(10.0));
     assert!(found_of(&a).is_some() && found_of(&a) == found_of(&b));
 
-    // a party's ticket goes by its slowest member
+    // a party counts with each of its members
     let mut r = Run::open();
     let (a, b, c, d) = (r.player(0), r.player(1), r.player(2), r.player(3));
     let party = json!({ "members": ["p0", "p1"] });
-    for (p, rtt) in [(&a, 10.0), (&b, 90.0)] {
+    for (p, rtt) in [(&a, 10.0), (&b, 52.0)] {
         r.send(
             p,
             &json!({ "t": "queue.join", "modes": ["2v2"], "character": "", "skin": "", "compat": "c1", "rtt": rtt, "party": party }),
@@ -306,9 +311,47 @@ fn tickets_pair_by_distance() {
     }
     r.join(&c, "2v2", Some(10.0));
     r.join(&d, "2v2", Some(10.0));
-    assert!(found_of(&a).is_none() && found_of(&c).is_none(), "the party's 90 ms is far from 10 ms");
-    r.advance(5_000.0);
-    assert!(found_of(&a).is_some() && found_of(&a) == found_of(&d), "a band of 80 ms at 5 s");
+    r.advance(3_750.0);
+    assert!(found_of(&a).is_none() && found_of(&c).is_none(), "the slow member and any other: 31 ms");
+    r.advance(250.0);
+    assert!(found_of(&a).is_some() && found_of(&a) == found_of(&d), "31 ms at 4 s");
+}
+
+/// A solo two parties would both rather have keeps them from each other no longer than one look.
+#[test]
+fn a_solo_does_not_hold_two_parties_up() {
+    let mut r = Run::open();
+    let ps: Vec<Player> = (0..5).map(|n| r.player(n)).collect();
+    r.join(&ps[4], "2v2", Some(10.0));
+    for (i, rtt) in [(0, 30.0), (1, 30.0), (2, 40.0), (3, 20.0)] {
+        let party = json!({ "members": if i < 2 { ["p0", "p1"] } else { ["p2", "p3"] } });
+        r.send(
+            &ps[i],
+            &json!({ "t": "queue.join", "modes": ["2v2"], "character": "", "skin": "", "compat": "c1", "rtt": rtt, "party": party }),
+        );
+    }
+    r.advance(20_000.0);
+    assert!(found_of(&ps[0]).is_some() && found_of(&ps[0]) == found_of(&ps[3]));
+    assert!(found_of(&ps[4]).is_none());
+}
+
+/// A party whose members share no way is told, in the words its games know.
+#[test]
+fn a_party_with_no_way_in_common_is_told() {
+    let mut r = run_with(SessionKind::OpenQueue, "", "own");
+    let (a, b) = (r.player(0), r.player(1));
+    // (the first one's game names its servers, this core's not among them; the second one's is an older game)
+    r.send(&a, &json!({ "t": "hello", "proto": PROTOCOL, "name": "A", "servers": [] }));
+    let party = json!({ "members": ["p0", "p1"] });
+    for p in [&a, &b] {
+        r.send(p, &json!({ "t": "queue.join", "modes": ["2v2"], "character": "", "skin": "", "compat": "c1", "party": party }));
+    }
+    r.advance(14_750.0);
+    assert_eq!(a.of("queue.state").last().map(|m| m["on"].clone()), Some(json!(true)));
+    r.advance(250.0);
+    let why = |p: &Player| p.of("queue.state").last().map(|m| (m["on"].clone(), m["why"].clone()));
+    assert_eq!(why(&a), Some((json!(false), json!("noServer"))));
+    assert_eq!(why(&b), Some((json!(false), json!("party"))));
 }
 
 #[test]

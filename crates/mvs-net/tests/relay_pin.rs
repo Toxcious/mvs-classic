@@ -287,7 +287,7 @@ fn sign_in(
         lan: None,
         allow_direct: true,
         default_relay: None,
-        match_servers: Vec::new(),
+        match_servers: None,
         known_relays: kept,
     };
     sign.set(&mut svc, b, now());

@@ -233,8 +233,9 @@ pub struct ServiceConfig {
     pub allow_direct: bool,
     pub default_relay: Option<String>,
     pub known_relays: Vec<KnownRelay>,
-    /// The servers a match may be played on beside the one its core runs on, by address (match_servers.rs).
-    pub match_servers: Vec<String>,
+    /// The servers a match may be played on beside the one its core runs on, by address (match_servers.rs): none
+    /// when the player has them all off; None when nothing is said of them (its matches run where their core does).
+    pub match_servers: Option<Vec<String>>,
 }
 
 impl Default for ServiceConfig {
@@ -245,7 +246,7 @@ impl Default for ServiceConfig {
             allow_direct: true,
             default_relay: None,
             known_relays: Vec::new(),
-            match_servers: Vec::new(),
+            match_servers: None,
         }
     }
 }

@@ -1155,7 +1155,7 @@ fn replay_service(s: &Value, rand: &Draws, world: usize) -> SvcReport {
                             .into_iter()
                             .map(|address| mvs_protocol::relay_wire::KnownRelay { address, id: None })
                             .collect(),
-                        match_servers: Vec::new(),
+                        match_servers: None,
                     },
                     te,
                 );

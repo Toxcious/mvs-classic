@@ -127,11 +127,12 @@ impl Run {
     }
 }
 
-/// Two far players of the open queue (200 ms from the relay), found and measured.
+/// Two far players of the open queue (200 ms from the relay), found (their guess over Epic is allowed from 16.75 s) and measured.
 fn far_pair(r: &mut Run) -> (Player, Player) {
     let (a, b) = (r.player(0, true, 200.0, false), r.player(1, true, 200.0, false));
     r.join(&a);
     r.join(&b);
+    r.clock.advance(&mut r.core, 16_750.0);
     (a, b)
 }
 
@@ -195,6 +196,8 @@ fn a_human_without_epic_is_not_measured() {
     let (a, b) = (r.player(0, true, 200.0, false), r.player(1, false, 200.0, false));
     r.join(&a);
     r.join(&b);
+    // (200 ms apart through the relay: anyone, from 20 s)
+    r.clock.advance(&mut r.core, 20_000.0);
     assert!(a.of("path.peers").is_empty());
     assert_eq!(a.of("pm.path")[0]["referee"], json!(-1));
 }
@@ -208,6 +211,7 @@ fn two_humans_with_one_epic_id_are_not_measured() {
     r.send(&b, &hello);
     r.join(&a);
     r.join(&b);
+    r.clock.advance(&mut r.core, 20_000.0);
     assert!(a.of("path.peers").is_empty() && b.of("path.peers").is_empty());
     assert_eq!(a.of("pm.path")[0]["referee"], json!(-1));
 }
@@ -216,6 +220,8 @@ fn two_humans_with_one_epic_id_are_not_measured() {
 fn a_core_with_paths_off_says_nothing_of_paths() {
     let mut r = Run::new(SessionKind::OpenQueue, "", false);
     let (a, b) = far_pair(&mut r);
+    // (Epic is no way of this core's: anyone goes with anyone from 20 s)
+    r.clock.advance(&mut r.core, 3_250.0);
     r.report(&a, 200.0, 1, Some(50.0));
     r.report(&b, 200.0, 0, Some(50.0));
     r.play(&[&a, &b]);

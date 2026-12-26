@@ -85,10 +85,13 @@ fn servers_of(v: &Value) -> Option<Vec<(String, f64)>> {
 }
 
 impl Core {
-    /// srv.list: a hello's match servers again.
+    /// srv.list: a hello's match servers and Epic id again, as they are now.
     pub(crate) fn on_srv_list(&mut self, k: ConnKey, m: &Map<String, Value>) {
         if let Some(s) = m.get("servers").and_then(servers_of) {
             self.cm(k).servers = Some(s);
+        }
+        if m.contains_key("epic") {
+            self.cm(k).epic = epic_of(m.get("epic"));
         }
     }
 
@@ -129,7 +132,7 @@ impl Core {
     }
 
     /// A hello's path fields: the game's Epic id, its round trip to the relay, its Direct setting and its match servers
-    /// (each hello's, the latest wins; a game signed in to Epic after its hello is counted at its next one).
+    /// (each hello's, the latest wins; `on_srv_list` what changed since).
     pub(crate) fn path_hello(&mut self, k: ConnKey, m: &Map<String, Value>) {
         let c = self.cm(k);
         c.epic = epic_of(m.get("epic"));
