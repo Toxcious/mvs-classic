@@ -3,6 +3,7 @@
 
 use indexmap::IndexMap;
 use mvs_settings::UiSettings;
+use mvs_view::skins::bound_colour;
 
 use crate::bundle::Rgba;
 
@@ -29,10 +30,11 @@ pub fn palette_row(ui: &UiSettings, kind: u8) -> Option<&str> {
     binding(ui, kind).or_else(|| kind.checked_sub(5).and_then(|i| UI_TYPES.get(usize::from(i)).copied()))
 }
 
-/// GetPaletteEntry(type) in one column (the bundle's palette or palette_game). No row with that name: the entry
+/// GetPaletteEntry(type) in one column (the bundle's palette or palette_game); (the port's own) a binding can be a
+/// colour of the player's own (`mvs_view::skins::custom_colour`). No row with that name: the entry
 /// the function makes when its search finds none, (1, 0, 1, 1) in every column (@766-1034).
 pub fn palette_colour(column: &IndexMap<String, Rgba>, ui: &UiSettings, kind: u8) -> Rgba {
-    palette_row(ui, kind).and_then(|n| column.get(n)).copied().unwrap_or([1.0, 0.0, 1.0, 1.0])
+    palette_row(ui, kind).and_then(|n| bound_colour(column, n)).unwrap_or([1.0, 0.0, 1.0, 1.0])
 }
 
 /// PaletteForIndex(index) (@11-147): the PaletteEntryType of a palette index 0..4 (Ally, Enemy, Team3, Team4, Me);
@@ -57,6 +59,8 @@ mod tests {
         col.insert("UI-White".to_string(), [1.0, 1.0, 1.0, 1.0]);
         assert_eq!(palette_colour(&col, &ui, 5), [1.0, 1.0, 1.0, 1.0]);
         assert_eq!(palette_colour(&col, &ui, 0), [1.0, 0.0, 1.0, 1.0]);
+        let own = UiSettings { color_ally: "#00FF00".into(), ..UiSettings::default() };
+        assert_eq!(palette_colour(&col, &own, 0), [0.0, 1.0, 0.0, 1.0]);
         assert_eq!(palette_for_index(4), Some(2));
         assert_eq!(palette_for_index(5), None);
     }

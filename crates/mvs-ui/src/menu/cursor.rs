@@ -351,6 +351,11 @@ impl Cursor {
 
     /// ProcessMovementDirection(dt), while currentlyVisible.
     fn process_movement_direction(&mut self, cx: &mut Cx<'_>, dt: f64) {
+        // (the port's own) the stick moves what a control holds, not the cursor
+        if cx.view.pointer_held() {
+            self.dir = [0.0; 2];
+            return;
+        }
         // SmoothMovementDirection @5-237: Current Direction = (input + Current Direction) / 2, once per Tick.
         // (the port's own) A tick of the build is 1 / 60 s; the half is taken per 60 Hz frame of the frame's length.
         let keep = 0.5f64.powf(dt * 60.0);

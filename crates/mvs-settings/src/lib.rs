@@ -194,7 +194,7 @@ impl Default for AudioSettings {
 
 /// Struct_Preferences_UI's fields (less showFPS: `GraphicsSettings::show_fps`).
 /// world_* show on the fighter (the attached HUD, the fighter itself), hud_* on the scoreboard. The colour_* fields
-/// hold the CentralPalette row's name.
+/// hold the CentralPalette row's name, or a colour of the player's own as "#RRGGBB" (sRGB).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct UiSettings {
     pub world_show_percentage: bool,

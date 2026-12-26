@@ -355,13 +355,21 @@ pub trait Controller: Any {
 }
 
 /// A binding row given the user focus: while it listens it
-/// sees the keys, the mouse buttons pressed over it, the wheel over it and the left stick first.
+/// sees the keys, the mouse buttons pressed over it, the wheel over it and the left stick first. (the port's own) So
+/// does a control the player moves something in (UI_ColorPicker's wheel and bar).
 pub trait InputCapture {
     fn is_listening(&self) -> bool;
     /// OnPreviewKeyDown: true when the row took the key.
     fn on_preview_key_down(&mut self, cx: &mut Cx<'_>, key: &str) -> bool;
-    /// OnPreviewMouseButtonDown / OnMouseWheel as a key (LeftMouseButton, MouseScrollUp...).
-    fn process_mouse_event(&mut self, cx: &mut Cx<'_>, key: &str);
+    /// OnPreviewMouseButtonDown / OnMouseWheel as a key (LeftMouseButton, MouseScrollUp...): true when the row took it.
+    fn process_mouse_event(&mut self, cx: &mut Cx<'_>, key: &str) -> bool;
     /// OnAnalogValueChanged (the raw left stick axes).
-    fn on_analog_value_changed(&mut self, cx: &mut Cx<'_>, value: f64);
+    fn on_analog_value_changed(&mut self, _cx: &mut Cx<'_>, _value: f64) {}
+    /// (the port's own) A key let go.
+    fn on_key_up(&mut self, _cx: &mut Cx<'_>, _key: &str) {}
+    /// (the port's own) The control has the pointer and the stick: the game's cursor stays where it is, nothing else is
+    /// hovered, and a mouse press anywhere is the control's.
+    fn holds_pointer(&self) -> bool {
+        false
+    }
 }

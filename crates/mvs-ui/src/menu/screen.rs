@@ -195,7 +195,7 @@ impl MenuScreen {
                     }
                     self.seen.remove(key);
                     if self.active && !self.pointer_only {
-                        Manager::key_up(&mut run.cx(&mut self.view, NO_WIDGET), key, player as i32);
+                        MenuView::key_up(&mut run.cx(&mut self.view, NO_WIDGET), key, player as i32);
                     }
                 }
                 MenuInput::MouseMove { x, y } => {
@@ -260,7 +260,9 @@ impl MenuScreen {
                         MenuView::key_down(&mut cx, key, player as i32);
                     }
                 }
-                PadEvent::Release { key, player } if !self.pointer_only => Manager::key_up(&mut cx, key, player as i32),
+                PadEvent::Release { key, player } if !self.pointer_only => {
+                    MenuView::key_up(&mut cx, key, player as i32)
+                }
                 PadEvent::Release { .. } => {}
                 PadEvent::Raw { value } => MenuView::analog(&mut cx, value),
                 PadEvent::Analog { key, value, player, frames } => {

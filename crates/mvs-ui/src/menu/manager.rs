@@ -87,6 +87,31 @@ const KEYS: Keys = Keys {
     ignore: &["Tilde"],
 };
 
+/// What a key asks of a control that takes the keys itself (`InputCapture`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuKey {
+    Left,
+    Right,
+    Up,
+    Down,
+    Submit,
+    Cancel,
+}
+
+pub fn menu_key(key: &str) -> Option<MenuKey> {
+    [
+        (KEYS.left, MenuKey::Left),
+        (KEYS.right, MenuKey::Right),
+        (KEYS.up, MenuKey::Up),
+        (KEYS.down, MenuKey::Down),
+        (KEYS.submit, MenuKey::Submit),
+        (KEYS.submit5, MenuKey::Submit),
+        (KEYS.cancel, MenuKey::Cancel),
+    ]
+    .into_iter()
+    .find_map(|(keys, k)| has(keys, key).then_some(k))
+}
+
 const LEFT_STICK: &[&str] = &[
     "Gamepad_LeftStick_Down",
     "Gamepad_LeftStick_Up",
@@ -1128,7 +1153,11 @@ impl Manager {
         // For a local player above 0 the left stick past 0.25 is a D-pad press of that player. Unverified:
         // SimulateGamepadDpadKeyPress is native and not read: taken as 0 Up, 1 Left, 2 Right, 3 Down, one key down
         // of that D-pad key per event, no key up.
-        if p > 0 && value.abs() > ANALOG_DEAD_ZONE && (key == "Gamepad_LeftX" || key == "Gamepad_LeftY") {
+        if p > 0
+            && !cx.view.pointer_held()
+            && value.abs() > ANALOG_DEAD_ZONE
+            && (key == "Gamepad_LeftX" || key == "Gamepad_LeftY")
+        {
             let k = if key == "Gamepad_LeftX" {
                 if value > 0.0 { "Gamepad_DPad_Right" } else { "Gamepad_DPad_Left" }
             } else if value > 0.0 {

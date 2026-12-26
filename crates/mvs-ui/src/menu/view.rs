@@ -318,6 +318,8 @@ pub struct MenuView {
     covering: Vec<WidgetId>,
     /// SetUserFocus: the binding row that sees key and mouse events first while it listens.
     capture: Option<WidgetId>,
+    /// The left mouse button is down.
+    left_down: bool,
     edit: Option<Edit>,
     /// The pictures the view's widgets hold ahead (pictures.rs).
     pub pictures: Pictures,
@@ -387,6 +389,7 @@ impl MenuView {
             hit_layer: -1,
             covering: Vec::new(),
             capture: None,
+            left_down: false,
             edit: None,
             pictures: Pictures::default(),
             bars: Box::new(NoBars),
@@ -1269,6 +1272,16 @@ impl MenuView {
         listening.then_some(c)
     }
 
+    /// (the port's own) A control has the pointer and the stick (`InputCapture::holds_pointer`).
+    pub fn pointer_held(&mut self) -> bool {
+        self.listening().and_then(|c| self.here(c)?.as_input_capture().map(|r| r.holds_pointer())).unwrap_or(false)
+    }
+
+    /// The left mouse button is down.
+    pub fn left_down(&self) -> bool {
+        self.left_down
+    }
+
     /// SetKeyboardFocus on EditableTextBox `edit_box`: typing edits its text child, and the controller of `owner`
     /// hears the edits (`Controller::text_edit`); the text child shows the caret. Deviation: no selection, no copy,
     /// no caret placed by the mouse; a paste (Ctrl+V, the port's own) comes as the characters typed (`pasted`).
@@ -1436,6 +1449,19 @@ impl MenuView {
         Manager::key_down(cx, key, p)
     }
 
+    /// A key of local player `p` let go: a listening row hears it, then the manager.
+    pub fn key_up(cx: &mut Cx<'_>, key: &str, p: i32) {
+        if let Some(c) = cx.view.listening() {
+            let key = key.to_string();
+            cx.visit_dyn(c, move |ctl, cx| {
+                if let Some(r) = ctl.as_input_capture() {
+                    r.on_key_up(cx, &key);
+                }
+            });
+        }
+        Manager::key_up(cx, key, p);
+    }
+
     /// (the port's own) What a Ctrl+V types of the clipboard's `text`: its first line without the spaces around it
     /// and without control characters. The box's owner filters and clips the rest as it does a typed character (the
     /// room code box: TextInput's CharacterLimit).
@@ -1460,27 +1486,32 @@ impl MenuView {
         }
         if button == 0 {
             let view = &mut *cx.view;
+            view.left_down = true;
             if view.bars.mouse_down(&mut view.tree, view.mouse) {
                 return;
             }
         }
         if let Some(c) = cx.view.listening()
-            && cx.view.under(c)
+            && (cx.view.pointer_held() || cx.view.under(c))
         {
             let key = super::input::mouse_button_key(button);
-            cx.visit_dyn(c, move |ctl, cx| {
-                if let Some(r) = ctl.as_input_capture() {
-                    r.process_mouse_event(cx, key);
-                }
-            });
-            return;
+            if MenuView::capture_mouse(cx, c, key) {
+                return;
+            }
         }
         Manager::mouse_down(cx, button, p);
     }
 
-    /// A mouse button went up (the release of a scroll bar's thumb).
+    /// The listening row `c` given a mouse button or the wheel as a key: true when it took it.
+    fn capture_mouse(cx: &mut Cx<'_>, c: WidgetId, key: &'static str) -> bool {
+        cx.visit_dyn(c, move |ctl, cx| ctl.as_input_capture().is_some_and(|r| r.process_mouse_event(cx, key)))
+            == Some(true)
+    }
+
+    /// A mouse button went up (the release of a scroll bar's thumb, or of a control's drag: `left_down`).
     pub fn mouse_up(&mut self, button: u8) {
         if button == 0 {
+            self.left_down = false;
             self.bars.mouse_up();
         }
     }
@@ -1501,15 +1532,12 @@ impl MenuView {
     /// Unverified: SScrollBox::OnMouseWheel is not decoded.
     pub fn wheel(cx: &mut Cx<'_>, notches: f64) {
         if let Some(c) = cx.view.listening()
-            && cx.view.under(c)
+            && (cx.view.pointer_held() || cx.view.under(c))
         {
             let key = if notches > 0.0 { "MouseScrollUp" } else { "MouseScrollDown" };
-            cx.visit_dyn(c, move |ctl, cx| {
-                if let Some(r) = ctl.as_input_capture() {
-                    r.process_mouse_event(cx, key);
-                }
-            });
-            return;
+            if MenuView::capture_mouse(cx, c, key) {
+                return;
+            }
         }
         let mut w = cx.view.hit();
         while let Some(x) = w {
@@ -1530,6 +1558,9 @@ impl MenuView {
     /// its hitbox Button is one of them. A Button of another user widget tells its owner. The widgets the pointer
     /// left hear it before those it entered.
     fn update_hover(cx: &mut Cx<'_>) {
+        if cx.view.pointer_held() {
+            return;
+        }
         let mut now: Vec<WidgetId> = Vec::new();
         let mut buttons: Vec<WidgetId> = Vec::new();
         if let Some(m) = cx.view.mouse {

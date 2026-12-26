@@ -12,6 +12,7 @@ pub mod background_blur;
 pub mod bar_buttons;
 pub mod buttons;
 pub mod color_picker;
+pub mod color_wheel;
 pub mod drop_menu;
 pub mod grid_item;
 pub mod input_binding;

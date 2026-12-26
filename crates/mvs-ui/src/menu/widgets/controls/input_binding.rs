@@ -454,10 +454,11 @@ impl InputCapture for InputBinding {
     }
 
     /// OnMouseButtonDown / OnMouseWheel.
-    fn process_mouse_event(&mut self, cx: &mut Cx<'_>, key: &str) {
+    fn process_mouse_event(&mut self, cx: &mut Cx<'_>, key: &str) -> bool {
         if self.listening_slot.is_some() && self.interval_ready(cx) {
             self.process_input(cx, key);
         }
+        true
     }
 
     fn on_analog_value_changed(&mut self, cx: &mut Cx<'_>, value: f64) {

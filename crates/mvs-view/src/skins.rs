@@ -62,7 +62,7 @@ pub struct ViewPrefs {
     pub team_skins: bool,
     pub outlines: OutlinePrefs,
     /// colorAlly, colorEnemy, colorMe, colorTeam3, colorTeam4: the CentralPalette row each GLOBAL PaletteEntryType
-    /// resolves to.
+    /// resolves to, or a colour of the player's own (`custom_colour`).
     pub colors: [String; 5],
 }
 
@@ -100,6 +100,23 @@ const COLOR_ROWS: [&str; 5] = ["Blue1", "Red1", "Yellow1", "Green1", "Purple1"];
 /// An RGBA colour of the central palette.
 pub type Rgba = [f64; 4];
 
+/// (the port's own) The colour a binding of the player's own writes: "#RRGGBB", sRGB; None: a row's name.
+pub fn custom_colour(name: &str) -> Option<Rgba> {
+    let hex = name.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let rgb = u32::from_str_radix(hex, 16).ok()?;
+    let linear = |shift: u32| {
+        let c = f64::from((rgb >> shift) & 0xFF) / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    Some([linear(16), linear(8), linear(0), 1.0])
+}
+
+/// The colour binding `name` in one column of the palette (`rows`): its row's, or the player's own, which is the
+/// same in every column.
+pub fn bound_colour(rows: &IndexMap<String, Rgba>, name: &str) -> Option<Rgba> {
+    rows.get(name).copied().or_else(|| custom_colour(name))
+}
+
 /// UI_Functions PaletteForIndex(index).UI (@11-147, @2228): a palette index's PaletteEntryType (Ally, Enemy, Team3,
 /// Team4, Me), its CentralPalette row (`rows`) through the colour bindings; an index outside 0..4 gets the zero
 /// entry, a binding that names no row GetPaletteEntry's (1, 0, 1, 1) (@766-1034).
@@ -111,7 +128,7 @@ pub fn palette_for_index(rows: &IndexMap<String, Rgba>, index: usize) -> Rgba {
 pub fn palette_for_index_in(rows: &IndexMap<String, Rgba>, index: usize, bound: [&str; 5]) -> Rgba {
     const TYPES: [usize; 5] = [0, 1, 3, 4, 2];
     let Some(&ty) = TYPES.get(index) else { return [0.0; 4] };
-    rows.get(bound[ty]).copied().unwrap_or([1.0, 0.0, 1.0, 1.0])
+    bound_colour(rows, bound[ty]).unwrap_or([1.0, 0.0, 1.0, 1.0])
 }
 
 /// MPC TutorialEnvironmentDesat's object path: its one
@@ -141,7 +158,7 @@ pub fn central_palette(
         .iter()
         .map(|n| {
             let ty = MPC_BINDINGS.iter().position(|b| b == n);
-            match ty.and_then(|t| game.get(bound[t])) {
+            match ty.and_then(|t| bound_colour(game, bound[t])) {
                 #[allow(clippy::cast_possible_truncation, reason = "the collection's buffer holds float32")]
                 Some(c) => c.map(|x| x as f32),
                 None => defaults.get(*n).copied().unwrap_or([0.0; 4]),
@@ -204,7 +221,7 @@ impl PaletteRows {
 
     /// `color_me` through the colour bindings `bound` (by GLOBAL PaletteEntryType 0..4).
     pub fn color_me_in(&self, bound: [&str; 5]) -> Option<Rgba> {
-        self.game.get(bound[2]).copied()
+        bound_colour(&self.game, bound[2])
     }
 }
 
@@ -757,6 +774,25 @@ mod tests {
         // (Ally bound to Blue1, Team3 to Green1; the others name no row and keep their defaults)
         let rows = central_palette(&defaults, &game, ["Blue1", "None", "None", "Green1", ""]);
         assert_eq!(rows, [[0.0; 4], [0.0, 0.0, 1.0, 1.0], [2.0; 4], [0.0, 1.0, 0.5, 1.0], [4.0; 4]]);
+    }
+
+    /// A colour of the player's own reaches the UI's and the Game's column alike; a name that is neither keeps the
+    /// build's answer for a missing row.
+    #[test]
+    fn a_custom_colour_stands_for_a_row() {
+        assert_eq!(custom_colour("#FF0000"), Some([1.0, 0.0, 0.0, 1.0]));
+        let grey = custom_colour("#808080").unwrap()[1];
+        assert!((grey - 0.215_86).abs() < 1e-4, "{grey}");
+        for bad in ["", "#", "FF0000", "#FF00", "#FF00000", "#GG0000", "#+F0000", "Blue1", "#\u{e9}\u{e9}\u{e9}"] {
+            assert_eq!(custom_colour(bad), None, "{bad}");
+        }
+        let rows = PaletteRows::default();
+        let bound = ["#0000FF", "#nope", "#00FF00", "", ""];
+        assert_eq!(palette_for_index_in(&rows.ui, 0, bound), [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(palette_for_index_in(&rows.ui, 1, bound), [1.0, 0.0, 1.0, 1.0]);
+        assert_eq!(rows.color_me_in(bound), Some([0.0, 1.0, 0.0, 1.0]));
+        let mpc = central_palette(&rows.defaults, &rows.game, bound);
+        assert_eq!(mpc[..3], [[0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], [0.0; 4]]);
     }
 
     /// Big matches: no opponent takes the player's own palette or outline; the build's teams keep theirs.

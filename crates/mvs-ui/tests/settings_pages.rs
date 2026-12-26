@@ -549,3 +549,257 @@ fn a_colour_swatch_takes_a_click() {
     let after = mvs_ui::menu::prefs::color_binding(&e.prefs.ui, 2).to_string();
     assert_ne!(before, after, "the swatch's click picks its colour");
 }
+
+/// The Interface page scrolled to its colour rows, with the dropdown of the colour row `picker` open: by a click at
+/// the row's left, or by Enter with `keys`. `saved`: the player's own colour's setting.
+struct ColourPage {
+    e: Env,
+    s: MenuScreen,
+    t: f64,
+    picker: &'static str,
+}
+
+impl ColourPage {
+    fn open(picker: &'static str, keys: bool, saved: &str) -> Option<ColourPage> {
+        let mut e = env()?;
+        e.prefs.ui.color_me = saved.to_string();
+        let mut s = e.screen();
+        s.view.set_parts(
+            Box::new(mvs_ui::menu::scroll::ScrollBars::new(e.bundle.clone())),
+            Box::new(mvs_ui::menu::rich_text::RichTexts::new(e.bundle.clone())),
+        );
+        s.with_cx(&mut e.run(), MenuView::enable_cursor);
+        let panel = s.with_cx(&mut e.run(), |cx| {
+            let w = MenuView::create(cx, "UI_PreferencesPanelRework");
+            MenuView::add_to_viewport(cx, w, 0);
+            w
+        });
+        let mut p = ColourPage { e, s, t: 0.0, picker };
+        p.frames(10);
+        p.s.with_cx(&mut p.e.run(), |cx| {
+            let bar = cx.view.tree().find_in(panel, "mainMenuSectionBar");
+            cx.visit::<SectionBar, _>(bar, |b, cx| b.button_clicked(cx, "interface", true));
+        });
+        p.frames(30);
+        while p.at("mainInteractor/hitbox", 0)[1] > 830.0 {
+            p.input(&[MenuInput::MouseMove { x: 833.0, y: 667.0 }, MenuInput::Wheel { notches: -1.0 }]);
+            // (until the scroll stands)
+            p.frames(60);
+        }
+        let row = p.at("mainInteractor/hitbox", 0);
+        p.mouse([row[0] - 280.0, row[1]]);
+        if keys {
+            p.key("Enter", 1);
+        } else {
+            p.press();
+            p.release();
+        }
+        p.frames(40);
+        Some(p)
+    }
+
+    fn input(&mut self, input: &[MenuInput]) {
+        self.t += 1.0 / 60.0;
+        self.s.frame(&mut self.e.run(), input, self.t, &mut ElementList::default());
+    }
+
+    fn frames(&mut self, n: usize) {
+        for _ in 0..n {
+            self.input(&[]);
+        }
+    }
+
+    fn at(&self, end: &str, nth: usize) -> [f64; 2] {
+        centre_of(&self.s, self.picker, end, nth).unwrap_or_else(|| panic!("{end} is not shown"))
+    }
+
+    fn mouse(&mut self, [x, y]: [f64; 2]) {
+        self.input(&[MenuInput::MouseMove { x: x - 3.0, y }]);
+        self.input(&[MenuInput::MouseMove { x, y }]);
+        self.frames(3);
+    }
+
+    fn press(&mut self) {
+        self.input(&[MenuInput::MouseButton { button: 0, down: true }]);
+        self.frames(1);
+    }
+
+    fn release(&mut self) {
+        self.input(&[MenuInput::MouseButton { button: 0, down: false }]);
+        self.frames(1);
+    }
+
+    /// A key held for `n` frames.
+    fn key(&mut self, key: &'static str, n: usize) {
+        self.input(&[MenuInput::Key { key, down: true, repeat: false, player: 0, keyboard: 0 }]);
+        self.frames(n);
+        self.input(&[MenuInput::Key { key, down: false, repeat: false, player: 0, keyboard: 0 }]);
+        self.frames(12);
+    }
+
+    /// The pad with its left stick at `axis` (y up) and `buttons` down, for `n` frames.
+    fn pad(&mut self, axis: [f64; 2], buttons: &[usize], n: usize) {
+        let state = MenuPad { axes: [axis[0], -axis[1], 0.0, 0.0], buttons: buttons.iter().fold(0, |b, i| b | 1 << i) };
+        for _ in 0..n {
+            self.input(&[MenuInput::Pad { pad: 0, player: 0, state }]);
+        }
+    }
+
+    fn colour(&self) -> String {
+        mvs_ui::menu::prefs::color_binding(&self.e.prefs.ui, 2).to_string()
+    }
+
+    fn rgb(&self) -> [i64; 3] {
+        let c = self.colour();
+        assert!(c.starts_with('#'), "a colour of the player's own: {c}");
+        let n = i64::from_str_radix(&c[1..], 16).unwrap();
+        [n >> 16, n >> 8 & 0xFF, n & 0xFF]
+    }
+
+    fn open_still(&self) -> bool {
+        centre_of(&self.s, self.picker, "ColorWheel", 0).is_some()
+    }
+}
+
+/// The mouse drags the wheel's marker, also from outside the wheel, and the bar's; the release keeps the colour and
+/// Escape brings the one before back. The dropdown stays open for all of it.
+#[test]
+fn the_colour_wheel_follows_the_mouse() {
+    let Some(mut p) = ColourPage::open("UI_MeColorPicker", false, "Yellow1") else { return };
+    let [x, y] = p.at("ColorWheel", 0);
+    p.mouse([x + 20.0, y]);
+    p.press();
+    let [r, g, b] = p.rgb();
+    assert!(r > g && g == b, "red is at the right: {}", p.colour());
+    // out of the wheel and over another row, still dragged: the full red
+    p.input(&[MenuInput::MouseMove { x: x + 400.0, y }]);
+    p.frames(3);
+    let [r, g, b] = p.rgb();
+    assert!(r > 200 && g == 0 && b == 0, "{}", p.colour());
+    p.input(&[MenuInput::MouseMove { x: x - 120.0, y }]);
+    p.release();
+    let cyan = p.colour();
+    let [r, g, b] = p.rgb();
+    assert!(r == 0 && g > 200 && g == b, "{cyan}");
+    // let go: the marker stays
+    p.mouse([x, y - 30.0]);
+    assert_eq!(p.colour(), cyan);
+    assert!(p.open_still());
+    // the bar's low end is dark, not black
+    let [x, y] = p.at("BrightnessBar", 0);
+    p.mouse([x, y]);
+    p.press();
+    p.input(&[MenuInput::MouseMove { x: x - 200.0, y }]);
+    p.release();
+    let dark = p.colour();
+    assert_eq!(dark, "#003333");
+    // Escape while dragging
+    p.mouse([x, y]);
+    p.press();
+    assert_ne!(p.colour(), dark);
+    p.key("Escape", 1);
+    assert_eq!(p.colour(), dark);
+    p.input(&[MenuInput::MouseMove { x: x + 50.0, y }]);
+    p.frames(2);
+    assert_eq!(p.colour(), dark, "the drag ended with the cancel");
+    p.release();
+    assert!(p.open_still());
+}
+
+/// The keyboard: the arrows move between the swatches, the wheel and the bar; Enter takes hold of the wheel's marker,
+/// the arrows move it, Enter keeps the colour and Escape brings the one before back; the bar takes left and right.
+#[test]
+fn the_colour_wheel_takes_the_arrow_keys() {
+    let Some(mut p) = ColourPage::open("UI_MeColorPicker", true, "Yellow1") else { return };
+    let was = p.colour();
+    // (the default is the first swatch: left of it is the wheel)
+    p.key("Left", 1);
+    p.key("Enter", 1);
+    assert_eq!(p.colour(), was, "taking hold changes nothing");
+    p.key("Down", 40);
+    let moved = p.colour();
+    assert_ne!(moved, was);
+    p.key("Escape", 1);
+    assert_eq!(p.colour(), was, "Escape brings the preset back");
+    assert!(p.open_still());
+    p.key("Enter", 1);
+    p.key("Down", 40);
+    p.key("Enter", 1);
+    let kept = p.colour();
+    assert_ne!(kept, was);
+    // let go: down goes to the bar, left darkens
+    p.key("Down", 1);
+    assert_eq!(p.colour(), kept);
+    let before = p.rgb().into_iter().max().unwrap();
+    p.key("Left", 40);
+    assert!(p.rgb().into_iter().max().unwrap() < before - 30, "{kept} -> {}", p.colour());
+    p.key("Up", 1);
+    p.key("Up", 1);
+    assert!(p.open_still());
+}
+
+/// The pad: the stick brings the cursor to the wheel, A takes hold of the marker and the stick moves it (the cursor
+/// stays), A keeps the colour, B brings the one before back.
+#[test]
+fn the_colour_wheel_takes_the_pad() {
+    const A: usize = 0;
+    const B: usize = 1;
+    let Some(mut p) = ColourPage::open("UI_MeColorPicker", false, "Yellow1") else { return };
+    let was = p.colour();
+    p.pad([0.0; 2], &[], 3);
+    p.pad([-0.6, 0.0], &[], 3);
+    let wheel = p.at("ColorWheel", 0);
+    p.mouse(wheel);
+    p.pad([0.0; 2], &[], 5);
+    p.pad([0.0; 2], &[A], 3);
+    p.pad([0.0; 2], &[], 12);
+    let cursor = p.s.view.mouse;
+    p.pad([-1.0, 0.0], &[], 90);
+    p.pad([0.0; 2], &[], 12);
+    let [r, g, b] = p.rgb();
+    assert!(r == 0 && g > 100 && b > 100, "the wheel's left is cyan: {}", p.colour());
+    assert_eq!(p.s.view.mouse, cursor, "the cursor stays while the marker moves");
+    p.pad([0.0; 2], &[B], 3);
+    p.pad([0.0; 2], &[], 12);
+    assert_eq!(p.colour(), was);
+    assert!(p.open_still());
+    p.pad([0.0; 2], &[A], 3);
+    p.pad([0.0; 2], &[], 12);
+    p.pad([0.0, 1.0], &[], 60);
+    p.pad([0.0; 2], &[A], 3);
+    p.pad([0.0; 2], &[], 12);
+    let kept = p.colour();
+    assert_ne!(kept, was);
+    p.pad([-1.0, 0.0], &[], 5);
+    assert_ne!(p.s.view.mouse, cursor, "the stick moves the cursor again");
+    assert_eq!(p.colour(), kept);
+}
+
+/// A colour of the player's own that the settings hold is the one the page opens with; a preset replaces it.
+#[test]
+fn a_saved_colour_of_the_players_own_opens_on_the_wheel() {
+    let Some(mut p) = ColourPage::open("UI_MeColorPicker", true, "#2FD84A") else { return };
+    assert_eq!(p.colour(), "#2FD84A");
+    // (the wheel has the focus: Enter takes hold of the marker, right moves it to a paler or redder colour)
+    p.key("Enter", 1);
+    p.key("Right", 20);
+    assert_ne!(p.colour(), "#2FD84A");
+    p.key("Escape", 1);
+    assert_eq!(p.colour(), "#2FD84A");
+    let swatch = p.at("UI_Interactor/hitbox", 1);
+    p.mouse(swatch);
+    p.press();
+    p.release();
+    assert!(!p.colour().starts_with('#'), "{}", p.colour());
+}
+
+/// The last colour row at the page's bottom: a click at the row's left opens its dropdown, the page scrolls to show
+/// it whole, and it stays open with the pointer beside it.
+#[test]
+fn the_last_colour_row_opens_whole() {
+    let Some(p) = ColourPage::open("UI_Player4ColorPicker", false, "Yellow1") else { return };
+    assert!(p.open_still());
+    let bar = p.at("BrightnessBar", 0);
+    // (the page's box ends at 1046 of 1080)
+    assert!(bar[1] < 900.0 * 1046.0 / 1080.0, "{bar:?}");
+}
