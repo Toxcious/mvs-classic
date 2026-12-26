@@ -150,8 +150,9 @@ fn port_in_use_goes_to_the_next() {
 #[test]
 fn joins_race_and_refuse() {
     let dir = Dir::new("join");
-    let port = free_port();
-    let mut host = open_direct_host(host_options(&dir, "host3", port)).expect("listening");
+    let mut host = open_direct_host(host_options(&dir, "host3", free_port())).expect("listening");
+    // (the next one when another test took it)
+    let port = host.port;
     let lobby = create_lobby(&mut host);
     let fp = key_fingerprint(RelayKey::load(&dir.key("host3")).expect("a key").raw());
     let host_id = host.me.clone();
@@ -265,8 +266,9 @@ fn host_rules_and_limits() {
 #[test]
 fn host_and_guest_talk() {
     let dir = Dir::new("talk");
-    let port = free_port();
-    let mut host = open_direct_host(host_options(&dir, "host7", port)).expect("listening");
+    let mut host = open_direct_host(host_options(&dir, "host7", free_port())).expect("listening");
+    // (the next one when another test took it)
+    let port = host.port;
     let lobby = create_lobby(&mut host);
     let fp = key_fingerprint(RelayKey::load(&dir.key("host7")).expect("a key").raw());
     let mut g =
