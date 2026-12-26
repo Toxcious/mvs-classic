@@ -63,6 +63,17 @@ const B_RESET: u32 = 50;
 const B_SPAWN: u32 = 51;
 const B_TURN: u32 = 52;
 
+/// The command writes to the World, or to what the tools write there each tick: Analysis Mode's recording cannot go on
+/// over it (the panel's own state, the shapes, the HUD, the effects and the clock leave the match as it is).
+fn changes_world(c: &ToolCmd) -> bool {
+    matches!(
+        c,
+        ToolCmd::Toggle(T_COOLDOWNS | T_SAME_ATTACK | T_LOCK | T_INVULN | T_AIR | T_HOLD, _)
+            | ToolCmd::Value(S_DAMAGE, _)
+            | ToolCmd::Click(_)
+    )
+}
+
 /// A fighter's tools, written between ticks.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Pins {
@@ -671,7 +682,7 @@ impl LabTools {
         with_run(sh, |run, _| {
             let was = self.open;
             for c in cmds {
-                if session.analysis {
+                if session.analysis && changes_world(&c) {
                     self.revision += 1;
                 }
                 out.reset |= self.apply(run, c, session, world);
@@ -689,6 +700,28 @@ impl LabTools {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_writes_to_the_match_ends_an_attempt() {
+        for c in [
+            ToolCmd::Page(1),
+            ToolCmd::Fold(true),
+            ToolCmd::Fighter(1),
+            ToolCmd::Toggle(T_SHOW, true),
+            ToolCmd::Toggle(T_HIDE_HUD, true),
+            ToolCmd::Value(S_SPEED, 2.0),
+        ] {
+            assert!(!changes_world(&c), "{c:?}");
+        }
+        for c in [
+            ToolCmd::Toggle(T_INVULN, false),
+            ToolCmd::Toggle(T_COOLDOWNS, true),
+            ToolCmd::Value(S_DAMAGE, 50.0),
+            ToolCmd::Click(B_TURN),
+        ] {
+            assert!(changes_world(&c), "{c:?}");
+        }
+    }
 
     #[test]
     fn the_steppers_show_their_values() {
