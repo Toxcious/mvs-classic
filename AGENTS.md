@@ -69,8 +69,10 @@ These rules hold for anyone changing the code, by hand or with an agent.
 ## Code and commits
 - Code, comments and file names follow `docs/code-style.md`. Keep each file's line endings (`.gitattributes`); a new
   file is LF.
-- Before a change is done: `cargo fmt --check`, `cargo clippy --release --all-targets` with no new warning, and the
-  tests of the crates it touches.
+- The checks fit the change. While you work: the one test or picture that shows it. Before a change is done:
+  `cargo dev check -p <crate>` for each crate it touches (the whole workspace when it changes something other crates
+  use) and the tests that cover it: by name for a small change, the crates' whole suites for a larger one.
+- One build profile, `trace`: `--release` compiles everything a second time and is for timings and what ships.
 - A commit is one change, its message `type(scope): subject` (`feat`, `fix`, `perf`, `refactor`, `test`, `docs`,
   `build`, `ci`, `style`, `chore`, `revert`; the scope a crate without its `mvs-` prefix), with no full stop, and
   subject and body lines within 72 columns.
