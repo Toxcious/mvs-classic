@@ -681,8 +681,9 @@ mod tests {
         // both start on the file
         let (mut game, mut launcher) = (Settings::load(&d), Settings::load(&d));
         let (mut game_base, mut launcher_base) = (game.clone(), launcher.clone());
-        // the launcher: the relay off, Epic back to the file's
-        launcher.online.relay = Some(None);
+        // the launcher: a match server added, Epic back to the file's
+        let added = vec![online::MatchServer { address: "mine.example".into(), on: true }];
+        launcher.online.match_servers.clone_from(&added);
         launcher.online.eos = None;
         launcher.save_changes(&mut launcher_base, &d).unwrap();
         assert_eq!(launcher_base, launcher);
@@ -692,11 +693,11 @@ mod tests {
         game.input.bindings = Some(indexmap::IndexMap::from([("Attack-P0".to_string(), vec!["J".to_string()])]));
         game.save_changes(&mut game_base, &d).unwrap();
         let on_disk = Settings::load(&d);
-        assert_eq!((on_disk.online.relay.clone(), on_disk.online.eos), (Some(None), None));
+        assert_eq!((&on_disk.online.match_servers, on_disk.online.eos), (&added, None));
         assert_eq!((on_disk.audio.music, on_disk.profile.last_character.as_str()), (0.25, "c003"));
         assert_eq!(on_disk.input.bindings, game.input.bindings);
         // (the game's own copy is not the file's: it read its online switches at its start)
-        assert_eq!(game.online.relay, None);
+        assert!(game.online.match_servers.is_empty());
         // the launcher again: LAN on; the game's values stay
         launcher.online.lan = Some(Some(7777));
         launcher.save_changes(&mut launcher_base, &d).unwrap();

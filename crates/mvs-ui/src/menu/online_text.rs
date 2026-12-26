@@ -392,16 +392,14 @@ mod tests {
     fn a_relays_other_key_is_worded() {
         let release = off_why_text(BackendKind::Relay, &OffWhy::RelayKey { release: true, in_ms: 4000 });
         assert!(
-            release.starts_with("the server could not be verified") && release.ends_with("(trying again in 4 s)"),
+            release.starts_with("the MVS Classic server could not be verified")
+                && release.ends_with("(trying again in 4 s)"),
             "{release}"
         );
         let known = off_why_text(BackendKind::Relay, &OffWhy::RelayKey { release: false, in_ms: 500 });
         assert!(known.contains("since you last played") && known.ends_with("(trying again in 500 ms)"), "{known}");
         let (q, yes, no) = ask_text(&AskWhat::RelayKeyChanged { address: "relay.example:9000".into() });
-        assert!(
-            q.starts_with("The key of the game server at relay.example:9000 has changed") && q.ends_with('?'),
-            "{q}"
-        );
+        assert!(q.starts_with("The key of the server at relay.example:9000 has changed") && q.ends_with('?'), "{q}");
         assert_eq!((yes, no), (t::ASK_YES, t::ASK_NO));
     }
 }

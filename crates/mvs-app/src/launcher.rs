@@ -136,7 +136,7 @@ pub struct Launcher {
     note_picture_loads: Vec<Receiver<NotePicture>>,
     /// The pointer's left button last frame.
     was_down: bool,
-    /// The Online tab's look at a typed relay address and online.json's values.
+    /// The Online page: the servers' pings, and online.json's values.
     online: Box<online::OnlineTab>,
     update: Updater,
     /// The launcher's own view of the update (launcher.ts `update`): the check at the start is not answered yet
@@ -258,13 +258,6 @@ impl Launcher {
             mods_applying: None,
             game_mods_on: false,
         };
-        if l.showcase
-            && host.settings.online.relay.is_none()
-            && host.settings.online.relay_on != Some(false)
-            && !l.game_running(host)
-        {
-            l.online.check_regions(true);
-        }
         host.window.accept_drops();
         l.mods.read_report(&Self::store(host));
         l.log(w::LAUNCHER_OPENED, Tone::Plain, w::EM_STARTED);
@@ -1388,21 +1381,17 @@ impl Launcher {
                 self.facts(host);
                 self.ask_state(host, Then::Nothing);
             }
-            Action::RelayTyped(t) => {
-                self.online.relay_text.clone_from(&t);
-                // (an emptied box is no relay: saved at once, nothing to look at; an address is saved when its look
-                // reaches the relay, `frame`'s poll)
-                if t.trim().is_empty() {
-                    let said = self.online.set_relay(&mut host.settings.online, &t);
-                    self.online_saved(host, said);
-                }
-                self.online.start_look(&t);
-            }
-            Action::RelayEnter(t) => {
-                self.online.relay_text.clone_from(&t);
-                let said = self.online.set_relay(&mut host.settings.online, &t);
+            Action::AddServer(t) => {
+                let said = self.online.add_server(&mut host.settings.online, &t);
                 self.online_saved(host, said);
-                self.online.start_look(&t);
+            }
+            Action::RemoveServer(a) => {
+                let said = self.online.remove_server(&mut host.settings.online, &a);
+                self.online_saved(host, said);
+            }
+            Action::ToggleServer(a) => {
+                let said = self.online.toggle_server(&mut host.settings.online, &a);
+                self.online_saved(host, said);
             }
             Action::PortTyped(t) | Action::PortEnter(t) => {
                 let said = self.online.set_port(&mut host.settings.online, &t);
@@ -1410,16 +1399,11 @@ impl Launcher {
             }
             Action::RestoreOnline => {
                 self.online.restore(&mut host.settings.online);
-                self.online.check_regions(true);
                 self.online_saved(host, Some(w::ONLINE_RESTORED.into()));
-            }
-            Action::ToggleRelay => {
-                let said = self.online.toggle_relay(&mut host.settings.online);
-                self.online_saved(host, Some(said));
             }
             Action::ToggleEos => {
                 let said = self.online.toggle_eos(&mut host.settings.online);
-                self.online_saved(host, Some(said));
+                self.online_saved(host, said);
             }
             Action::ToggleDirect => {
                 let said = self.online.toggle_direct(&mut host.settings.online);
@@ -1443,10 +1427,6 @@ impl Launcher {
                         Err(e) => self.log(&e, Tone::Warn, ""),
                     }
                 }
-            }
-            Action::TrustRelay => {
-                let said = self.online.trust_new_key(&mut host.settings.online);
-                self.online_saved(host, said);
             }
             Action::CopyText(text) => {
                 let result = setup_os::copy_text(hwnd, &text);
@@ -1486,10 +1466,6 @@ impl Launcher {
                         self.log(&why, Tone::Warn, "");
                     }
                 }
-            }
-            Action::ToggleAdvanced => {
-                self.online.toggle_advanced();
-                *self.m.settings.online = self.online.view(&host.settings.online);
             }
             Action::ShortcutDesktop | Action::ShortcutStartMenu => {
                 let (kind, done) = if a == Action::ShortcutDesktop {
@@ -1667,19 +1643,15 @@ impl Launcher {
         let typed = std::mem::take(&mut self.online.typed);
         let t = self.now();
         self.online.read_state(&host.data, self.game.as_ref().map(Game::started_at));
-        if self.showcase && self.ui.connections_open() && host.settings.online.relay_on != Some(false) {
-            self.online.check_regions(false);
+        if self.ui.online_open() {
+            self.online.check_servers(&host.settings.online);
         }
-        if let Some(said) = self.online.poll_regions(&mut host.settings.online) {
-            self.online_saved(host, Some(said));
-        }
+        self.online.poll_servers();
         self.online.poll_test();
         self.m.home.testing = self.online.testing();
-        if let Some(text) = self.online.poll(&host.settings.online) {
-            let said = self.online.set_relay(&mut host.settings.online, &text);
-            self.online_saved(host, said);
-        } else if *self.m.settings.online != self.online.view(&host.settings.online) {
-            *self.m.settings.online = self.online.view(&host.settings.online);
+        let view = self.online.view(&host.settings.online);
+        if *self.m.settings.online != view {
+            *self.m.settings.online = view;
         }
         // (the port's own) files dropped on the window: added to the mods folder, the Mods page opened on Home
         let dropped = host.window.take_dropped();

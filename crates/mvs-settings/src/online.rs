@@ -3,8 +3,10 @@
 //! the code); the player's own choices in the launcher's Online settings are kept in `Settings.online` and win field
 //! by field. No code names the port's relay or its EOS product: they are values of that file.
 //!   online.json  { "relay": "host[:port]" | null, "relayId": "r<32 hex>" | null, "eos": true | false,
-//!                  "lan": port | null, "direct": true | false, "relayRegion": "where the relay is" (optional),
-//!                  "matchServers": ["host[:port]", ...] (optional) }
+//!                  "lan": port | null, "direct": true | false,
+//!                  "matchServers": [{ "address": "host[:port]", "name": "Europe" }, ...] (optional) }
+//! The relay of the file is the main server: every player's lobbies, matchmaking and player list are its. What a
+//! player chooses is where their matches may run: the match servers and Epic, each with a switch.
 
 use std::path::Path;
 
@@ -23,10 +25,6 @@ pub struct OnlineConfig {
     /// another is refused. None: not pinned (a fork's or a dev config).
     #[serde(rename = "relayId", skip_serializing_if = "Option::is_none")]
     pub relay_id: Option<String>,
-    /// Where the release's relay is hosted, said beside its address in the launcher ("Europe"); None: not said (a
-    /// fork's file without it). Like relay_id, the effective config's is the file's only while its relay is in use.
-    #[serde(rename = "relayRegion", skip_serializing_if = "Option::is_none")]
-    pub relay_region: Option<String>,
     /// Epic Online Services signed in to.
     pub eos: bool,
     /// The LAN port a hosted LAN lobby listens on (never LAN_DISCOVERY_PORT); None: no LAN.
@@ -34,23 +32,32 @@ pub struct OnlineConfig {
     /// Friends in a custom game may connect directly (EOS relay control; the setting's line says they can then see
     /// this PC's address).
     pub direct: bool,
-    /// The servers a match may be played on (`mvs_protocol::match_server`): the file's are those beside its relay, the
-    /// effective config's every one, the relay in use first.
+    /// The servers a match may be played on (`mvs_protocol::match_server`): the file's list, the effective config's
+    /// every one that is on, the relay first.
     #[serde(rename = "matchServers", skip_serializing_if = "Vec::is_empty")]
-    pub match_servers: Vec<String>,
+    pub match_servers: Vec<ServerEntry>,
+}
+
+/// A server matches may be played on: its address, and for the config's own what the launcher calls it
+/// ("Europe"; '' a player's own server).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ServerEntry {
+    pub address: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+}
+
+impl ServerEntry {
+    /// The server at `address`, with no name.
+    pub fn at(address: &str) -> ServerEntry {
+        ServerEntry { address: address.to_string(), ..ServerEntry::default() }
+    }
 }
 
 /// What the program uses when online.json is missing or a field of it is unreadable: no relay, Epic on, LAN off,
 /// direct friend links off (both opt-in).
-pub const ONLINE_DEFAULTS: OnlineConfig = OnlineConfig {
-    relay: None,
-    relay_id: None,
-    relay_region: None,
-    eos: true,
-    lan: None,
-    direct: false,
-    match_servers: Vec::new(),
-};
+pub const ONLINE_DEFAULTS: OnlineConfig =
+    OnlineConfig { relay: None, relay_id: None, eos: true, lan: None, direct: false, match_servers: Vec::new() };
 
 impl Default for OnlineConfig {
     fn default() -> OnlineConfig {
@@ -68,7 +75,7 @@ pub const LAN_DISCOVERY_PORT: u16 = 39417;
 /// The most relays a player's yes is kept for (the oldest dropped first).
 const KNOWN_RELAYS_MAX: usize = 32;
 
-/// The config's field names, in the file's order (relayRegion, optional and never the player's, is read on its own).
+/// The config's field names, in the file's order (matchServers, optional, is read on its own).
 pub const ONLINE_KEYS: [&str; 5] = ["relay", "relayId", "eos", "lan", "direct"];
 
 /// A port of JSON: a whole number from 1 to 65535.
@@ -141,12 +148,6 @@ fn default_text(k: &str) -> String {
 /// online.json read whole: a missing or unreadable file is ONLINE_DEFAULTS, a missing or bad field that field's
 /// default; each one `log`ged (it is read once a run).
 pub fn read_online_config(file: &Path, log: &mut dyn FnMut(String)) -> OnlineConfig {
-    read_online_presets(file, log).0
-}
-
-/// The same defaults plus the launcher's optional North American server shortcut.
-/// A selected alternate address uses the player's usual saved relay and trust settings.
-pub fn read_online_presets(file: &Path, log: &mut dyn FnMut(String)) -> (OnlineConfig, Option<String>) {
     let raw = match std::fs::read(file)
         .map_err(|e| e.to_string())
         .and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string()))
@@ -154,16 +155,19 @@ pub fn read_online_presets(file: &Path, log: &mut dyn FnMut(String)) -> (OnlineC
         Ok(v) => v,
         Err(e) => {
             log(format!("online config: {} not read ({e}): the defaults are used", file.display()));
-            return (ONLINE_DEFAULTS, None);
+            return ONLINE_DEFAULTS;
         }
     };
     let empty = Map::new();
     let o = raw.as_object().unwrap_or(&empty);
     let mut out = ONLINE_DEFAULTS;
-    out.relay_region =
-        o.get("relayRegion").and_then(Value::as_str).map(js_trim).filter(|r| !r.is_empty()).map(str::to_string);
     let servers = o.get("matchServers").and_then(Value::as_array);
-    out.match_servers = servers.into_iter().flatten().filter_map(address_of).collect();
+    for v in servers.into_iter().flatten() {
+        match server_entry_of(v) {
+            Some(s) => out.match_servers.push(s),
+            None => log(format!("online config: matchServers has no address in {v} in {}: left out", file.display())),
+        }
+    }
     for k in ONLINE_KEYS {
         let f = o.get(k).and_then(|v| online_field(k, v));
         match f {
@@ -177,9 +181,14 @@ pub fn read_online_presets(file: &Path, log: &mut dyn FnMut(String)) -> (OnlineC
             }
         }
     }
-    let na =
-        o.get("relayNA").and_then(address_of).filter(|a| out.relay.as_ref().is_some_and(|eu| !same_address(a, eu)));
-    (out, na)
+    out
+}
+
+/// A match server of online.json: its address with the optional name, or the address alone.
+fn server_entry_of(v: &Value) -> Option<ServerEntry> {
+    let word = |k: &str| v.get(k).and_then(Value::as_str).map(js_trim).unwrap_or_default().to_string();
+    let address = address_of(v).or_else(|| v.get("address").and_then(address_of))?;
+    Some(ServerEntry { address, name: word("name") })
 }
 
 impl OnlineConfig {
@@ -195,15 +204,10 @@ impl OnlineConfig {
 }
 
 /// Settings.online: the fields of the online config the player set, each over online.json's
-/// (a field left out, None, follows the file), and the relays the player said yes to joining a code of. `relay` and
-/// `lan` are Some(None) when the player turned them off.
+/// (a field left out, None, follows the file), and the relays the player said yes to joining a code of. `lan` is
+/// Some(None) when the player turned it off. The relay is online.json's alone.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct OnlineSetting {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relay: Option<Option<String>>,
-    /// The relay's switch: Some(false) off, with the address in `relay` kept for when it is on again; None on.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relay_on: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub eos: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -226,10 +230,15 @@ pub struct MatchServer {
 impl OnlineSetting {
     fn set(&mut self, f: OnlineField) {
         match f {
-            OnlineField::Relay(v) => self.relay = Some(v),
+            // (a settings file of before the match servers: the relay the player had chosen is one of them now)
+            OnlineField::Relay(Some(address)) => {
+                if self.match_server(&address).is_none() {
+                    self.match_servers.push(MatchServer { address, on: true });
+                }
+            }
             // (the release's relay's id is online.json's alone; a relay the player said yes to keeps its own in
             // known_relays)
-            OnlineField::RelayId(_) => {}
+            OnlineField::Relay(None) | OnlineField::RelayId(_) => {}
             OnlineField::Eos(v) => self.eos = Some(v),
             OnlineField::Lan(v) => self.lan = Some(v),
             OnlineField::Direct(v) => self.direct = Some(v),
@@ -238,6 +247,11 @@ impl OnlineSetting {
 }
 
 impl OnlineSetting {
+    /// The setting's own entry of the match server at `address`.
+    pub fn match_server(&self, address: &str) -> Option<&MatchServer> {
+        self.match_servers.iter().find(|s| same_address(&s.address, address))
+    }
+
     /// The relay the player said yes to at `address` (the same relay: `same_address`).
     pub fn known_relay(&self, address: &str) -> Option<&KnownRelay> {
         self.known_relays.iter().find(|r| same_address(&r.address, address))
@@ -303,42 +317,45 @@ pub fn merge_known_relays(mine: &[KnownRelay], base: &[KnownRelay], disk: &[Know
     out
 }
 
-/// The config the program runs on: online.json's, each field the player set over it. The relay's id is the file's
-/// while the relay in use is the file's (the player's own address for it included), else None: a relay the player
-/// chose is checked against the id kept with it in `known_relays` (glue's pin), not here.
-/// The relay switched off (`relay_on`): no relay, the address kept in the setting.
+/// The config the program runs on: online.json's, each field the player set over it, and the match servers that are
+/// on.
 pub fn effective_online(file: &OnlineConfig, player: &OnlineSetting) -> OnlineConfig {
-    let relay = if player.relay_on == Some(false) { None } else { relay_address(file, player) };
-    let release = matches!((&relay, &file.relay), (Some(a), Some(b)) if same_address(a, b));
     OnlineConfig {
-        relay_id: if release { file.relay_id.clone() } else { None },
-        relay_region: if release { file.relay_region.clone() } else { None },
-        match_servers: relay.as_deref().map(|r| match_servers(r, file, player)).unwrap_or_default(),
+        relay: file.relay.clone(),
+        relay_id: file.relay_id.clone(),
+        match_servers: match_server_list(file, player).into_iter().filter(|s| s.on).map(|s| s.server).collect(),
         eos: player.eos.unwrap_or(file.eos),
         lan: player.lan.unwrap_or(file.lan),
         direct: player.direct.unwrap_or(file.direct),
-        relay,
     }
 }
 
-/// The servers a match may be played on, with `relay` in use: it, the file's and the player's, without those the
-/// player turned off.
-fn match_servers(relay: &str, file: &OnlineConfig, player: &OnlineSetting) -> Vec<String> {
-    let added = player.match_servers.iter().filter(|s| s.on).map(|s| s.address.as_str());
-    let mut out: Vec<String> = Vec::new();
-    for a in std::iter::once(relay).chain(file.match_servers.iter().map(String::as_str)).chain(added) {
-        let off = player.match_servers.iter().any(|s| !s.on && same_address(&s.address, a));
-        if !off && !out.iter().any(|b| same_address(a, b)) {
-            out.push(a.to_string());
+/// A row of the player's match servers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedServer {
+    pub server: ServerEntry,
+    pub on: bool,
+    /// The player's own, which they can remove; else online.json's.
+    pub added: bool,
+}
+
+/// Every match server the player can use, one an address: the relay (the main server) first, the file's others, then
+/// the player's own; those turned off too. None without a relay, which arranges every match.
+pub fn match_server_list(file: &OnlineConfig, player: &OnlineSetting) -> Vec<ListedServer> {
+    let mut out: Vec<ListedServer> = Vec::new();
+    let Some(relay) = &file.relay else { return out };
+    let main = file.match_servers.iter().find(|s| same_address(&s.address, relay)).cloned();
+    let main = main.unwrap_or_else(|| ServerEntry::at(relay));
+    let own = std::iter::once(main).chain(file.match_servers.iter().cloned()).map(|s| (s, false));
+    let added = player.match_servers.iter().map(|s| (ServerEntry::at(&s.address), true));
+    for (server, added) in own.chain(added) {
+        if !out.iter().any(|o| same_address(&o.server.address, &server.address)) {
+            let on = player.match_server(&server.address).is_none_or(|s| s.on);
+            out.push(ListedServer { server, on, added });
         }
     }
     out.truncate(SERVERS_MAX);
     out
-}
-
-/// The relay's address the player's setting holds, its switch aside: the player's own, else online.json's.
-pub fn relay_address(file: &OnlineConfig, player: &OnlineSetting) -> Option<String> {
-    player.relay.clone().unwrap_or_else(|| file.relay.clone())
 }
 
 /// A saved relay the player said yes to: an address (saved before the ids were kept: id None) or { address, id }.
@@ -353,8 +370,10 @@ fn known_relay_of(v: &Value) -> Option<KnownRelay> {
 
 /// Settings.online from a saved or patched value, field by field (a bad field left out: it follows online.json). An
 /// old saved setting, one backend chosen ({ kind: 'epic' | 'relay' | 'direct' }), becomes the player's own: a relay's
-/// address the relay field (and a relay said yes to), Direct's port the LAN field, Epic nothing; a field equal to
+/// address a match server (and a relay said yes to), Direct's port the LAN field, Epic nothing; a field equal to
 /// `file`'s (online.json's) is left out, so it follows the file.
+/// A setting of before the match servers named the one relay to use (`relay`) and whether it was on (`relay_on`): the
+/// relay becomes a match server that is on, and the switch is dropped, so a player who had it off is back on.
 pub fn online_setting_of(v: &Value, file: &OnlineConfig) -> OnlineSetting {
     let empty = Map::new();
     let o = v.as_object().unwrap_or(&empty);
@@ -364,7 +383,7 @@ pub fn online_setting_of(v: &Value, file: &OnlineConfig) -> OnlineSetting {
             Some("relay") => {
                 if let Some(a) = o.get("address").and_then(address_of) {
                     if file.relay.as_deref() != Some(a.as_str()) {
-                        out.relay = Some(Some(a.clone()));
+                        out.match_servers.push(MatchServer { address: a.clone(), on: true });
                     }
                     out.known_relays.push(KnownRelay { address: a, id: None });
                 }
@@ -379,19 +398,18 @@ pub fn online_setting_of(v: &Value, file: &OnlineConfig) -> OnlineSetting {
         return out;
     }
     let mut out = OnlineSetting::default();
-    for k in ONLINE_KEYS {
-        if let Some(f) = o.get(k).and_then(|v| online_field(k, v)) {
-            out.set(f);
-        }
-    }
-    // (only an off switch is kept: on is the field left out)
-    out.relay_on = o.get("relay_on").and_then(Value::as_bool).filter(|on| !on);
     let servers = o.get("match_servers").and_then(Value::as_array);
     for s in servers.into_iter().flatten() {
         let Some(address) = s.get("address").and_then(address_of) else { continue };
         let on = s.get("on").and_then(Value::as_bool) != Some(false);
-        if !out.match_servers.iter().any(|m| same_address(&m.address, &address)) {
+        if out.match_server(&address).is_none() {
             out.match_servers.push(MatchServer { address, on });
+        }
+    }
+    // (after the list: an old `relay` the player has as a server already changes nothing)
+    for k in ONLINE_KEYS {
+        if let Some(f) = o.get(k).and_then(|v| online_field(k, v)) {
+            out.set(f);
         }
     }
     // (one entry an address: a later one's id replaces an earlier's, in the earlier's place)
@@ -447,14 +465,14 @@ mod tests {
         assert!(lines[0].starts_with("online config: relayId is missing"));
         assert!(lines[1].starts_with("online config: eos is not one (\"yes\")"));
         assert!(lines[2].starts_with("online config: direct is missing"));
+        // a server with no address is left out, and said so
+        let odd = dir.join("servers.json");
+        std::fs::write(&odd, r#"{ "matchServers": ["na.example", { "name": "Asia" }] }"#).unwrap();
+        let mut said = Vec::new();
+        assert_eq!(read_online_config(&odd, &mut |l| said.push(l)).match_servers, [ServerEntry::at("na.example")]);
+        assert!(said.iter().any(|l| l.contains("matchServers has no address")));
         let missing = read_online_config(&dir.join("none.json"), &mut |l| lines.push(l));
         assert_eq!(missing, ONLINE_DEFAULTS);
-        for (addr, expected) in [("na.example", Some("na.example")), ("bad address", None), ("eu.example", None)] {
-            std::fs::write(&file, json!({"relay":"eu.example","relayNA":addr}).to_string()).unwrap();
-            let (default, na) = read_online_presets(&file, &mut |_| {});
-            assert_eq!(default.relay.as_deref(), Some("eu.example"));
-            assert_eq!(na.as_deref(), expected);
-        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -464,15 +482,58 @@ mod tests {
     fn match_servers_are_the_files_and_the_players() {
         let file = OnlineConfig {
             relay: Some("eu.example".into()),
-            match_servers: vec!["na.example".into(), "EU.example:7777".into()],
+            match_servers: vec![
+                ServerEntry { address: "na.example".into(), name: "North America".into() },
+                ServerEntry { address: "EU.example:7777".into(), name: "Europe".into() },
+            ],
             ..ONLINE_DEFAULTS
         };
-        let of = |v: Value| effective_online(&file, &online_setting_of(&v, &file)).match_servers;
-        assert_eq!(of(json!({})), ["eu.example", "na.example"]);
+        let of = |v: Value| -> Vec<String> {
+            let c = effective_online(&file, &online_setting_of(&v, &file));
+            c.match_servers.into_iter().map(|s| s.address).collect()
+        };
+        assert_eq!(of(json!({})), ["EU.example:7777", "na.example"]);
         let own = json!({ "match_servers": [{ "address": "my.example:9000" }, { "address": "NA.example", "on": false },
             { "address": "not one", "on": true }] });
-        assert_eq!(of(own), ["eu.example", "my.example:9000"]);
-        assert_eq!(of(json!({ "relay_on": false })), Vec::<String>::new());
+        assert_eq!(of(own.clone()), ["EU.example:7777", "my.example:9000"]);
+        // the rows: the main server first, the file's names, the player's own last, a server turned off kept
+        let rows: Vec<(String, bool, bool)> = match_server_list(&file, &online_setting_of(&own, &file))
+            .into_iter()
+            .map(|r| (r.server.name, r.on, r.added))
+            .collect();
+        assert_eq!(
+            rows,
+            [("Europe".into(), true, false), ("North America".into(), false, false), (String::new(), true, true)]
+        );
+        // without a relay nothing arranges a match on any
+        let none = OnlineConfig { relay: None, ..file.clone() };
+        assert!(match_server_list(&none, &OnlineSetting::default()).is_empty());
+    }
+
+    /// A setting of before the match servers: the region picked is on with the others, a server of the player's own is
+    /// a match server, and the game server that was turned off is on again.
+    #[test]
+    fn an_old_relay_becomes_a_match_server() {
+        let file = OnlineConfig {
+            relay: Some("eu.example".into()),
+            match_servers: vec![ServerEntry::at("eu.example"), ServerEntry::at("na.example")],
+            ..ONLINE_DEFAULTS
+        };
+        // (settings.json is read without online.json: Settings::from_value)
+        let of = |v: Value| -> Vec<String> {
+            let c = effective_online(&file, &online_setting_of(&v, &ONLINE_DEFAULTS));
+            assert_eq!(c.relay.as_deref(), Some("eu.example"));
+            c.match_servers.into_iter().map(|s| s.address).collect()
+        };
+        for old in ["eu.example", "na.example"] {
+            assert_eq!(of(json!({ "relay": old })), ["eu.example", "na.example"], "{old}");
+        }
+        assert_eq!(of(json!({ "relay": "mine.example:9000" })), ["eu.example", "na.example", "mine.example:9000"]);
+        assert_eq!(of(json!({ "relay_on": false })), ["eu.example", "na.example"]);
+        assert_eq!(of(json!({ "relay": null })), ["eu.example", "na.example"]);
+        let s = online_setting_of(&json!({ "relay": "mine.example", "relay_on": false }), &ONLINE_DEFAULTS);
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v, json!({ "known_relays": [], "match_servers": [{ "address": "mine.example", "on": true }] }));
     }
 
     #[test]
@@ -481,18 +542,14 @@ mod tests {
             &json!({ "relay": null, "lan": 9000, "eos": "x", "known_relays": ["a:1", " a:1", "bad addr", "b"] }),
             &ONLINE_DEFAULTS,
         );
-        assert_eq!(s.relay, Some(None));
         assert_eq!(s.lan, Some(Some(9000)));
         assert_eq!(s.eos, None);
         assert_eq!(s.known_relays, vec![known("a:1"), known("b")]);
         let file = OnlineConfig { relay: Some("r:1".into()), ..ONLINE_DEFAULTS };
         let e = effective_online(&file, &s);
-        assert_eq!(e, OnlineConfig { lan: Some(9000), ..ONLINE_DEFAULTS });
+        assert_eq!((e.relay.as_deref(), e.lan, e.eos), (Some("r:1"), Some(9000), true));
         let v = serde_json::to_value(&s).unwrap();
-        assert_eq!(
-            v,
-            json!({ "relay": null, "lan": 9000, "known_relays": [{ "address": "a:1" }, { "address": "b" }] })
-        );
+        assert_eq!(v, json!({ "lan": 9000, "known_relays": [{ "address": "a:1" }, { "address": "b" }] }));
         assert_eq!(online_setting_of(&v, &ONLINE_DEFAULTS), s);
         let many: Vec<String> = (1..=40).map(|i| format!("h{i}:1")).collect();
         let s = online_setting_of(&json!({ "known_relays": many }), &ONLINE_DEFAULTS);
@@ -526,21 +583,6 @@ mod tests {
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["known_relays"][1], json!({ "address": "b.example", "id": ID_B }));
         assert_eq!(online_setting_of(&v, &ONLINE_DEFAULTS), s);
-    }
-
-    #[test]
-    fn the_release_id_follows_the_release_relay() {
-        let file = OnlineConfig { relay: Some("relay.example".into()), relay_id: Some(ID_A.into()), ..ONLINE_DEFAULTS };
-        let id = |player: Option<Option<&str>>| {
-            let s = OnlineSetting { relay: player.map(|p| p.map(str::to_string)), ..OnlineSetting::default() };
-            effective_online(&file, &s).relay_id
-        };
-        assert_eq!(id(None).as_deref(), Some(ID_A));
-        assert_eq!(id(Some(Some("RELAY.example:7777"))).as_deref(), Some(ID_A));
-        assert_eq!(id(Some(Some("relay.example:7778"))), None);
-        assert_eq!(id(Some(Some("other.example"))), None);
-        assert_eq!(id(Some(None)), None);
-        assert!(same_address("[::1]:9", "[::1]:9") && !same_address("x y", "x y"));
     }
 
     #[test]
@@ -608,64 +650,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The relay switched off keeps its address: no relay in the effective config, the address in the setting (and
-    /// in the file), and the same relay again once it is on.
-    #[test]
-    fn the_relay_switched_off_keeps_its_address() {
-        let file = OnlineConfig {
-            relay: Some("relay.example".into()),
-            relay_id: Some(ID_A.into()),
-            relay_region: Some("Europe".into()),
-            ..ONLINE_DEFAULTS
-        };
-        let mut s = OnlineSetting { relay: Some(Some("mine.example:9000".into())), ..OnlineSetting::default() };
-        s.relay_on = Some(false);
-        let e = effective_online(&file, &s);
-        assert_eq!((e.relay, e.relay_id, e.relay_region), (None, None, None));
-        assert_eq!(relay_address(&file, &s).as_deref(), Some("mine.example:9000"));
-        let v = serde_json::to_value(&s).unwrap();
-        assert_eq!(v, json!({ "relay": "mine.example:9000", "relay_on": false, "known_relays": [] }));
-        assert_eq!(online_setting_of(&v, &file), s);
-        // (on is the field left out)
-        assert_eq!(online_setting_of(&json!({ "relay_on": true }), &file).relay_on, None);
-        s.relay_on = None;
-        assert_eq!(effective_online(&file, &s).relay.as_deref(), Some("mine.example:9000"));
-        // the release's relay off, then on: its id and region again
-        let off = OnlineSetting { relay_on: Some(false), ..OnlineSetting::default() };
-        assert_eq!(effective_online(&file, &off).relay, None);
-        assert_eq!(relay_address(&file, &off).as_deref(), Some("relay.example"));
-        let on = effective_online(&file, &OnlineSetting::default());
-        assert_eq!((on.relay_id.as_deref(), on.relay_region.as_deref()), (Some(ID_A), Some("Europe")));
-    }
-
-    #[test]
-    fn the_relays_region_is_read_and_optional() {
-        let dir = std::env::temp_dir().join(format!("mvs-online-region-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("online.json");
-        let read = |text: &str, lines: &mut Vec<String>| {
-            std::fs::write(&file, text).unwrap();
-            read_online_config(&file, &mut |l| lines.push(l))
-        };
-        let full = r#"{ "relay": "r.example", "relayId": null, "eos": true, "lan": null, "direct": false"#;
-        let mut lines = Vec::new();
-        let c = read(&format!(r#"{full}, "relayRegion": " Europe " }}"#), &mut lines);
-        assert_eq!(c.relay_region.as_deref(), Some("Europe"));
-        // (missing, empty or not a string: none, and no log line)
-        for tail in ["", r#", "relayRegion": """#, r#", "relayRegion": 3"#] {
-            assert_eq!(read(&format!("{full}{tail} }}"), &mut lines).relay_region, None, "{tail}");
-        }
-        assert!(lines.is_empty(), "{lines:?}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     #[test]
     fn old_kind_setting_becomes_fields() {
         let file = OnlineConfig { relay: Some("r:1".into()), ..ONLINE_DEFAULTS };
         let s = online_setting_of(&json!({ "kind": "relay", "address": "r:1" }), &file);
         assert_eq!(s, OnlineSetting { known_relays: vec![known("r:1")], ..Default::default() });
         let s = online_setting_of(&json!({ "kind": "relay", "address": "s:2" }), &file);
-        assert_eq!(s.relay, Some(Some("s:2".into())));
+        assert_eq!(s.match_servers, vec![MatchServer { address: "s:2".into(), on: true }]);
         let s = online_setting_of(&json!({ "kind": "direct", "port": 7777 }), &file);
         assert_eq!(s.lan, Some(Some(7777)));
         let s = online_setting_of(&json!({ "kind": "direct", "port": 8000 }), &file);

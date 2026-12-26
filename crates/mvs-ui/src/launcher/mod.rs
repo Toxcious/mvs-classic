@@ -11,17 +11,12 @@
 //! Deviation: no game log (the game's program writes its lines to its own console; the Game log tab stays off).
 
 pub mod draw;
+mod edit;
 pub mod fonts;
 pub mod import_view;
 pub mod mods;
 pub mod notes;
 pub mod paint;
-/// Index of the lowest measured latency, preferring the release server on a tie.
-pub fn fastest_region(ms: [Option<u64>; 2]) -> Option<usize> {
-    ms.into_iter().enumerate().filter_map(|(i, m)| m.map(|n| (n, i))).min().map(|(_, i)| i)
-}
-
-mod edit;
 mod screens;
 mod sky;
 pub mod words;
@@ -248,84 +243,58 @@ pub struct Shortcuts {
     pub start_menu: bool,
 }
 
-/// (the port's own) Where custom games or matchmaking go, as the Online tab's summary says it.
+/// (the port's own) A match server's ping on the Online page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Way {
+pub enum Ping {
     #[default]
-    Relay,
-    Epic,
-    Lan,
-    /// A custom game with no connection: a local lobby, this PC's players and bots.
-    Local,
-    /// The game signs in still.
-    SigningIn,
-    /// Matchmaking with the relay and Epic both off.
-    Off,
-    /// Matchmaking with the relay or Epic on, neither signed in.
-    SignedOut,
-    /// Matchmaking with the relay reached but running another version of the game, and Epic not signed in.
-    RelayVersion,
+    Checking,
+    Ms(u64),
+    NoAnswer,
+    /// It answered, and takes no matches of this version of the game.
+    OtherVersion,
 }
 
-/// (the port's own) The Online tab's summary: where custom games and matchmaking go, from the switches while no game
-/// runs, else from the game's own net state.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct OnlineSummary {
-    pub custom: Way,
-    pub queue: Way,
+/// (the port's own) A match server's row on the Online page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerRow {
+    pub address: String,
+    /// Its name ('' none: a player's own, shown by its address).
+    pub name: String,
+    pub on: bool,
+    /// The player added it and can remove it.
+    pub added: bool,
+    pub ping: Ping,
 }
 
-/// The settings' Online tab (launcher.ts drawOnline): the config the program runs on and each backend's line. A
-/// `Note` with no text is hidden. The boxes' text is the page's while one has the focus.
+/// The settings' Online page: the config the program runs on and each backend's line. A `Note` with no text is
+/// hidden. The boxes' text is the page's while one has the focus.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OnlineSettingsView {
-    /// (the port's own) Where custom games and matchmaking go, and a change the running game holds until its lobby
-    /// or queue closes.
-    pub summary: OnlineSummary,
-    pub live: bool,
-    pub tested_routes: Option<OnlineSummary>,
-    pub held: bool,
-    /// The relay's address ('' none), kept while its switch is off; the switch.
-    pub relay: String,
-    pub relay_on: bool,
-    /// (the port's own) online.json's relay ('' none: no hint, no "Use default") and where it is hosted ('' not said).
-    pub relay_default: String,
-    pub relay_na: String,
-    pub region_ms: [Option<u64>; 2],
-    pub checking_regions: bool,
-    pub relay_region: String,
-    /// (the port's own) What the default relay's region means for a far player, under the relay's switch while its
-    /// address is the default ('' hidden).
-    pub relay_far: String,
-    pub eos: bool,
-    /// LAN's port; None: LAN is off.
-    pub lan: Option<u16>,
-    /// The port box's text while it has no focus.
-    pub lan_port: String,
-    pub direct: bool,
-    /// The look at the typed address (launcher.ts relayStatus), and the relay's, Epic's, LAN's and the direct
-    /// links' lines.
-    pub relay_status: Note,
-    /// (the port's own) The look's relay is known with another key than it proved: "Trust new key" under its line.
-    pub relay_trust: bool,
-    pub relay_now: Note,
-    pub epic_now: Note,
-    pub lan_now: Note,
-    /// The boxes' text is not an address / a port.
-    pub relay_bad: bool,
-    pub port_bad: bool,
-    /// (the port's own) The one line of online play, above the test and the switches: its headline, and what it
-    /// means or what to do under it ('' none).
+    /// (the port's own) The one line of online play at the top, and what it means or what to do under it ('' none).
     pub line: Note,
     pub line_detail: String,
+    /// (the port's own) A change the running game holds until its lobby or queue closes.
+    pub held: bool,
+    /// (the port's own) The match servers, the main one first; no more can be added.
+    pub servers: Vec<ServerRow>,
+    pub servers_full: bool,
+    /// (the port's own) Why the address typed was not added, and how many were since the launcher opened (each closes
+    /// the page's box).
+    pub add_note: Note,
+    pub added: u32,
+    pub eos: bool,
+    /// Epic's and LAN's lines.
+    pub epic_now: Note,
+    pub lan_now: Note,
+    /// LAN's port; None: LAN is off.
+    pub lan: Option<u16>,
+    /// The port box's text while it has no focus, and whether what was typed is no port.
+    pub lan_port: String,
+    pub port_bad: bool,
+    pub direct: bool,
     /// The last Test connection's lines (none: not run), and a test under way.
     pub test: Vec<Note>,
     pub testing: bool,
-    /// (the port's own) The test's relay is one the player chose, known with another key than it proved: "Trust new
-    /// key" under the test's lines.
-    pub test_trust: bool,
-    /// The Advanced fold (LAN's port and the direct links) is open.
-    pub advanced: bool,
 }
 
 /// The settings overlay's facts.
@@ -422,27 +391,22 @@ pub enum Action {
     ChangeBeta,
     ShortcutDesktop,
     ShortcutStartMenu,
-    /// The relay box's text, RELAY_TYPE_MS after the last key (launcher.ts oninput): looked at, saved when it
-    /// answers; an empty box is saved as no relay.
-    RelayTyped(String),
-    /// Enter in the relay box: saved at once, then looked at.
-    RelayEnter(String),
-    /// The port box's text, RELAY_TYPE_MS after the last key / on Enter: saved when it is a port.
+    /// (the port's own) Add in the box for a match server's address, or Enter in it.
+    AddServer(String),
+    /// (the port's own) The match server at this address: its Remove, its switch.
+    RemoveServer(String),
+    ToggleServer(String),
+    /// The port box's text, saved a moment after the last key / on Enter: saved when it is a port.
     PortTyped(String),
     PortEnter(String),
-    /// The relay's, Epic's, LAN's and the direct links' switches clicked.
-    ToggleRelay,
+    /// Epic's, LAN's and the direct links' switches clicked.
     ToggleEos,
     ToggleLan,
     ToggleDirect,
-    /// (the port's own) Test connection, its Copy (the result as text to the clipboard), and the Advanced fold.
+    /// (the port's own) Test connection, and its Copy (the result as text to the clipboard).
     TestConnection,
     CopyTest,
-    ToggleAdvanced,
     RestoreOnline,
-    /// (the port's own) "Trust new key": the relay in the box or the test's, known with another key than it proved
-    /// now, kept with the new one.
-    TrustRelay,
     /// (the port's own) A text box's Ctrl+C / Ctrl+X: its text to the clipboard.
     CopyText(String),
     /// (the port's own) Enter in step 1's install box and in step 2's folder box: the folder typed or pasted.
@@ -471,7 +435,8 @@ pub enum Action {
 enum Focus {
     #[default]
     None,
-    Relay,
+    /// The Online page's box for a match server's address.
+    Server,
     Port,
     Root,
     Beta,
@@ -480,7 +445,7 @@ enum Focus {
 /// The longest folder path a setup box holds.
 const PATH_MAX: usize = 1024;
 
-/// How long after the last key a box's text is looked at (launcher.ts RELAY_TYPE_MS), s.
+/// How long after the last key a box's text is looked at, s.
 const TYPE_PAUSE: f64 = 0.6;
 
 /// The overlays and the parts the page keeps between frames.
@@ -497,14 +462,15 @@ struct PageState {
     details: bool,
     /// The body's scroll of each setup step, the log's, the details'.
     scroll: [f32; 3],
-    /// (the port's own) The Online tab's scroll (its Advanced fold and test lines open).
+    /// (the port's own) The Online page's scroll, and its test lines open.
     online_scroll: f32,
-    connections: bool,
     test_details: bool,
-    edit_server: bool,
+    /// (the port's own) The box for a match server's address is open; `OnlineSettingsView::added` as last seen.
+    add_server: bool,
+    servers_added: u32,
+    /// Whether that box was open, and with a line on what is wrong, at the last frame.
+    add_shown: (bool, bool),
     reset_network: bool,
-    applying_server: bool,
-    reveal_advanced: bool,
     confirm_rebuild: bool,
     feedback_at: Option<f64>,
     copied_at: Option<f64>,
@@ -519,12 +485,14 @@ struct PageState {
     issue_scroll: f32,
     note_pictures_at: Option<f64>,
     screen: Screen,
-    /// The Online tab's boxes: the focus, their text, and the page clock of the last key in each.
+    /// The Online page's boxes: the focus, their text, and the page clock of the last key in the port's.
     focus: Focus,
     editor: edit::Editor,
-    relay_box: String,
+    server_box: String,
+    /// The text last tried with Add or Enter.
+    server_tried: String,
     port_box: String,
-    typed_at: [Option<f64>; 2],
+    typed_at: Option<f64>,
     /// (the port's own) The setup steps' folder boxes: the install location, the beta's folder.
     root_box: String,
     root_origin: String,
@@ -568,8 +536,7 @@ impl PageState {
                 if std::mem::take(&mut self.confirm_rebuild) || std::mem::take(&mut self.reset_network) {
                     return;
                 }
-                if std::mem::take(&mut self.edit_server) {
-                    self.applying_server = false;
+                if std::mem::take(&mut self.add_server) {
                     self.focus = Focus::None;
                     return;
                 }
@@ -598,11 +565,12 @@ impl PageState {
     /// Apply edits, then submit folder paths or schedule connection checks.
     fn type_into(&mut self, m: &Model, keys: &[&str], typed: &[char], t: f64, out: &mut Vec<Action>) {
         self.editor.shift = keys.contains(&"LeftShift") || keys.contains(&"RightShift");
-        let online = self.settings && self.tab == screens::ONLINE_TAB && (!tree_fort_enabled() || self.connections);
+        let online = self.settings && self.tab == screens::ONLINE_TAB;
         let open = !self.guide
             && match self.focus {
                 Focus::None => false,
-                Focus::Relay | Focus::Port => online,
+                Focus::Server => online && self.add_server,
+                Focus::Port => online,
                 Focus::Root => !self.settings && m.screen == Screen::Install,
                 Focus::Beta => !self.settings && m.screen == Screen::Beta,
             };
@@ -611,13 +579,13 @@ impl PageState {
             self.editor.bind(Focus::None, "");
             return;
         }
-        let (k, max) = match self.focus {
-            Focus::Relay => (0, 255),
-            Focus::Port => (1, 5),
-            _ => (2, PATH_MAX),
+        let max = match self.focus {
+            Focus::Server => 255,
+            Focus::Port => 5,
+            _ => PATH_MAX,
         };
         let text = match self.focus {
-            Focus::Relay => &mut self.relay_box,
+            Focus::Server => &mut self.server_box,
             Focus::Port => &mut self.port_box,
             Focus::Root => &mut self.root_box,
             _ => &mut self.beta_box,
@@ -625,14 +593,14 @@ impl PageState {
         self.editor.bind(self.focus, text);
         let edited = self.editor.edit(text, max, keys, typed, out);
         let text = text.clone();
-        if k == 0 && tree_fort_enabled() {
+        if self.focus == Focus::Server {
             if keys.contains(&"Enter") && !text.trim().is_empty() {
-                self.applying_server = true;
-                out.push(Action::RelayEnter(text));
+                self.server_tried.clone_from(&text);
+                out.push(Action::AddServer(text));
             }
             return;
         }
-        if k == 2 {
+        if self.focus != Focus::Port {
             // (a folder box acts on Enter only, then lets the keyboard go: the box shows the folder the launcher took)
             if keys.contains(&"Enter") {
                 self.focus = Focus::None;
@@ -648,14 +616,14 @@ impl PageState {
             return;
         }
         if edited {
-            self.typed_at[k] = Some(t);
+            self.typed_at = Some(t);
         }
         if keys.contains(&"Enter") {
-            self.typed_at[k] = None;
-            out.push(if k == 0 { Action::RelayEnter(text) } else { Action::PortEnter(text) });
-        } else if self.typed_at[k].is_some_and(|at| t - at >= TYPE_PAUSE) {
-            self.typed_at[k] = None;
-            out.push(if k == 0 { Action::RelayTyped(text) } else { Action::PortTyped(text) });
+            self.typed_at = None;
+            out.push(Action::PortEnter(text));
+        } else if self.typed_at.is_some_and(|at| t - at >= TYPE_PAUSE) {
+            self.typed_at = None;
+            out.push(Action::PortTyped(text));
         }
     }
 }
@@ -768,13 +736,21 @@ impl LauncherUi {
         self.page.mods
     }
 
-    pub fn connections_open(&self) -> bool {
-        self.page.settings && self.page.tab == screens::ONLINE_TAB && self.page.connections
+    /// Whether the settings' Online page is open.
+    pub fn online_open(&self) -> bool {
+        self.page.settings && self.page.tab == screens::ONLINE_TAB
     }
 
-    /// The Online tab's Connection settings page shown, or its Overview (a tool's pictures).
-    pub fn show_connections(&mut self, on: bool) {
-        self.page.connections = on;
+    /// The Online page's box for a server's address open with `text` in it, or closed (a tool's pictures).
+    pub fn show_add_server(&mut self, text: Option<&str>) {
+        self.page.add_server = text.is_some();
+        self.page.server_box = text.unwrap_or_default().to_owned();
+        self.page.server_tried.clone_from(&self.page.server_box);
+    }
+
+    /// The Online page's test lines shown (a tool's pictures).
+    pub fn show_test_details(&mut self, on: bool) {
+        self.page.test_details = on;
     }
 
     /// The Online tab scrolled `px` down as the wheel would (a tool's pictures; its draw clamps it to the foot).
@@ -968,10 +944,10 @@ mod navigation_tests {
         let mut st = PageState { settings: true, confirm_rebuild: true, ..Default::default() };
         st.escape(true);
         assert!(st.settings && !st.confirm_rebuild);
-        st.edit_server = true;
-        st.focus = Focus::Relay;
+        st.add_server = true;
+        st.focus = Focus::Server;
         st.escape(true);
-        assert!(st.settings && !st.edit_server && st.focus == Focus::None);
+        assert!(st.settings && !st.add_server && st.focus == Focus::None);
         st.escape(true);
         assert!(!st.settings);
     }

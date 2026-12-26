@@ -67,10 +67,10 @@ pub struct TestResult {
     pub epic: Result<(), OffWhy>,
     pub lan: LanPort,
     pub uses: TestUses,
-    /// The relay reached proved another key than the one the game expects of it (`RelayOptions::pin`): whether it is
-    /// the release's relay, and the id it proved. The game will not use it.
+    /// The relay reached proved another key than the one the game expects of it (`RelayOptions::pin`): the id it
+    /// proved. The game will not use it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub other_key: Option<(bool, String)>,
+    pub other_key: Option<String>,
     /// The address tested and the game protocol of the cores the relay reached hosts, as its welcome said (None: no
     /// relay set, or it did not say).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -146,10 +146,9 @@ fn relay_test(address: Option<&str>) -> Option<RelayProbe> {
     address.map(|a| probe_relay(a, &ClientOptions::new(&app, Instant::now())))
 }
 
-/// The relay reached proved another id than the game's pin of it (`reached`: the probe reached it): whether the pin
-/// is the release's, and the id proved. (The probe is unpinned: the game's own sign-in refuses the relay.)
-fn other_key_of(pin: Option<&RelayPin>, reached: bool, proved: String) -> Option<(bool, String)> {
-    pin.filter(|p| reached && p.id != proved).map(|p| (p.release, proved))
+/// The id proved by a relay reached (`reached`: the probe reached it) that is not the game's pin of it. (The probe is unpinned: the game's own sign-in refuses the relay.)
+fn other_key_of(pin: Option<&RelayPin>, reached: bool, proved: String) -> Option<String> {
+    pin.filter(|p| reached && p.id != proved).map(|_| proved)
 }
 
 /// Epic's sign-in on a net service of its own with Epic alone in it, waited for up to EPIC_WAIT: Ok once signed in,
@@ -233,7 +232,7 @@ pub fn uses_of(r: &TestResult) -> TestUses {
 /// The result as the launcher's lines: the relay, UDP (once a relay answered), Epic, LAN, then what online uses.
 pub fn notes(r: &TestResult) -> Vec<Note> {
     let mut out = vec![match (&r.relay, &r.other_key, r.relay_other_version()) {
-        (Ok(_), Some((release, id)), _) => Note::new(w::test_relay_other_key(*release, id), Tone::Bad),
+        (Ok(_), Some(id), _) => Note::new(w::test_relay_other_key(id), Tone::Bad),
         (Ok(_), None, Some(p)) => Note::new(w::relay_other_version(p, PROTOCOL), Tone::Warn),
         (Ok((ms, _)), None, None) => Note::new(w::test_relay_reached(*ms), Tone::Ok),
         (Err(why), _, _) if why.is_empty() => Note::new(w::TEST_NO_RELAY, Tone::Plain),
@@ -392,13 +391,13 @@ mod tests {
         assert_eq!(other_key_of(Some(&pin), false, String::new()), None);
         assert_eq!(other_key_of(None, true, id_b.into()), None);
         let other = other_key_of(Some(&pin), true, id_b.into());
-        assert_eq!(other, Some((true, id_b.to_string())));
+        assert_eq!(other, Some(id_b.to_string()));
         let mut r = result(Ok((42, 7)), Some(true), Ok(()), LanPort::Off);
         r.other_key = other;
         r.uses = uses_of(&r);
         assert_eq!(r.uses, TestUses::Epic);
         let n = notes(&r);
-        assert_eq!(n[0], Note::new(w::test_relay_other_key(true, id_b), Tone::Bad));
+        assert_eq!(n[0], Note::new(w::test_relay_other_key(id_b), Tone::Bad));
         assert_eq!(n.len(), 4);
         let j = serde_json::to_string(&r).expect("json");
         assert_eq!(serde_json::from_str::<TestResult>(&j).expect("read"), r);

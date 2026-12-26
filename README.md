@@ -131,13 +131,15 @@ wait for a slow connection.
 
 Players find each other through a relay server. It hosts custom lobbies, parties, invites and the quick play queue,
 and passes a match's inputs between the players. It runs no game rules and holds no game files, and players never
-see each other's IP addresses. By default the game uses a relay hosted for the project in Europe.
+see each other's IP addresses. Everyone uses the project's own server, in Europe, for this. Each match then runs on
+the server with the lowest ping for the players in it.
 
 The launcher's Settings > Online has the other ways to connect:
 
-- **Relay server:** the address of another relay, such as one a friend or a community runs.
-- **Epic Online Services:** custom games and party invites through Epic, and matchmaking when no relay is
-  available.
+- **Match servers:** the servers a match may run on, with your ping to each. Turn off any you do not want to use, or
+  add one that a friend or a community runs. A match runs on an added server only when every player in it has added it.
+- **Epic Online Services:** one more way to run a match, over Epic's network. It also carries custom games, party
+  invites and matchmaking when the project's server is not available.
 - **Local network (LAN):** host and join custom games with players on the same network.
 - **Direct connections:** connect straight to friends in a custom game when both networks allow it. This can lower
   the lag. It's off by default.
@@ -150,8 +152,9 @@ Anyone can run a relay, on a PC at home or on a rented server:
 2. Put it in a folder of its own and start it. On its first start it writes its config and its own key beside it;
    keep a backup of the key.
 3. Open port 7777 for TCP and UDP: forward it on your router for a home PC, or open it in the server's firewall.
-4. Give players the address. They enter it in the launcher under Settings > Online > Relay server, for example
-   `relay.example.org` or `203.0.113.5:7777`.
+4. Give players the address. They add it in the launcher under Settings > Online > Add server, for example
+   `relay.example.org` or `203.0.113.5:7777`. Their matches can then run on it; lobbies, matchmaking and the player
+   list stay on the project's server.
 
 Whoever runs a relay can read the traffic that passes through it and sees the addresses of the players who connect.
 [docs/relay.md](docs/relay.md) has the full guide: running it as a Linux service, the config, backing up the key and
@@ -240,10 +243,11 @@ A fork that hands out builds of its own to players changes two things:
   address of a repository's latest release (`https://api.github.com/repos/<owner>/<repo>/releases/latest`). Point
   it at your fork's releases, or leave it unset and the build never checks. The launcher's patch notes are the
   text of the same repository's releases.
-- **Online.** [`online.json`](online.json) holds the relay the game connects to by default and the id of its key.
-  Change it to your own relay ([docs/relay.md](docs/relay.md)) if your fork plays differently online, so its
-  players don't meet players of this one. Epic Online Services needs credentials of your own; without them it stays
-  off and the relay and LAN still work.
+- **Online.** [`online.json`](online.json) holds the server that runs lobbies, matchmaking and the player list
+  (`relay`), the id of its key (`relayId`) and the servers a match may run on (`matchServers`). If your fork plays
+  differently online, change all three to servers of your own ([docs/relay.md](docs/relay.md)), so its players
+  don't meet players of this one. One server can do both jobs. Epic Online Services needs
+  credentials of your own; without them it stays off and the relay and LAN still work.
 
 ## Disclaimer
 

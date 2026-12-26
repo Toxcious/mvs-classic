@@ -350,21 +350,21 @@ pub const QUEUE_NO_SERVER: &str =
     "No match server is available. In the launcher, turn on a match server or Epic Online Services.";
 pub const PARTY_SEARCH_ENDED: &str = "Your party's search ended. Please matchmake again.";
 /// A party's failed search while the relay server runs another game version ({theirs}, this game {ours}).
-pub const PARTY_RELAY_VERSION: &str = "Your party could not queue: your game server runs a different game version ({theirs}, this game {ours}). Use the default server, or wait for its update.";
+pub const PARTY_RELAY_VERSION: &str = "Your party could not queue: the MVS Classic server runs a different game version ({theirs}, this game {ours}). Update the game, or wait for the server's update.";
 /// The match chat's channel on the input and the log's tags.
 pub const CHAT_TO_TEAM: &str = "To (TEAM):";
 pub const CHAT_TO_ALL: &str = "To (ALL):";
 pub const CHAT_TAG_TEAM: &str = "[TEAM]";
 pub const CHAT_TAG_ALL: &str = "[ALL]";
 /// The names of the backends in a reason.
-pub const BACKEND_NAME_RELAY: &str = "the game server";
+pub const BACKEND_NAME_RELAY: &str = "the MVS Classic server";
 pub const BACKEND_NAME_EPIC: &str = "Epic";
 pub const BACKEND_NAME_LAN: &str = "LAN";
 /// A backend's reasons for being off (sessions.ts whyOff, signin.ts).
 pub const OFF_WHY_OFF: &str = "off";
 pub const OFF_WHY_NOT_ON: &str = "{backend} is not turned on in the launcher";
 pub const OFF_WHY_SIGNING_IN: &str = "signing in to Epic Online Services";
-pub const OFF_WHY_CONNECTING: &str = "connecting to the game server at {address}";
+pub const OFF_WHY_CONNECTING: &str = "connecting to the MVS Classic server at {address}";
 pub const OFF_WHY_SIGN_IN_CHANGED: &str = "the sign-in to {backend} changed";
 pub const OFF_WHY_LAN_FAILED: &str = "LAN did not start";
 pub const OFF_WHY_NOT_INSTALLED: &str = "the online files are missing from this install";
@@ -376,9 +376,9 @@ pub const OFF_WHY_LAN_PORT: &str = "the LAN port changed";
 pub const OFF_WHY_LAN_SETTING: &str = "the LAN setting changed";
 /// The relay proved another key than the one expected (OffWhy::RelayKey): the release's own relay, a relay the
 /// player chose.
-pub const OFF_WHY_RELAY_KEY_RELEASE: &str =
-    "the server could not be verified as the official game server (trying again in {in})";
-pub const OFF_WHY_RELAY_KEY_KNOWN: &str = "the game server's key has changed since you last played on it; if you trust it, select Trust new key in the launcher's Online settings (trying again in {in})";
+pub const OFF_WHY_RELAY_KEY_RELEASE: &str = "the MVS Classic server could not be verified (trying again in {in})";
+pub const OFF_WHY_RELAY_KEY_KNOWN: &str =
+    "the MVS Classic server's key has changed since you last played on it (trying again in {in})";
 /// Why a text is not a lobby code (codes.ts, direct-code.ts).
 pub const CODE_EMPTY: &str = "there is no lobby code";
 pub const CODE_UNKNOWN_KIND: &str =
@@ -406,8 +406,8 @@ pub const CLOSED_QUEUE_UNMATCHED: &str = "the queue found a match without you";
 pub const STATUS_SIGNING_IN: &str = "signing in to online play";
 /// A session or browse refused for online play being off: the prefix of the status's reason.
 pub const ONLINE_OFF: &str = "online play is off: ";
-pub const NO_QUEUE: &str = "matchmaking needs the game server or Epic Online Services, and neither is connected";
-/// The online list could not be asked (it is the game server's, and play over Epic or LAN has none), or was not
+pub const NO_QUEUE: &str = "matchmaking needs the MVS Classic server or Epic Online Services, and neither is connected";
+/// The online list could not be asked (it is the main server's, and play over Epic or LAN has none), or was not
 /// given; and offline.
 pub const LIST_UNAVAILABLE: &str =
     "Player list unavailable. You can still create and join custom games with a room code.";
@@ -422,7 +422,7 @@ pub const CLOSED_STOPPED: &str = "the net process stopped";
 pub const CLOSED_NO_SESSION: &str = "no such session";
 pub const CLOSED_NOT_RELAYED: &str = "Epic's relays could not carry this match: ";
 pub const CLOSED_BACKEND_OFF: &str = "{backend} is off: {why}";
-pub const CLOSED_RELAY_LOST: &str = "the connection to the game server was lost: ";
+pub const CLOSED_RELAY_LOST: &str = "the connection to the MVS Classic server was lost: ";
 pub const CLOSED_MAKE_FAILED: &str = "the lobby could not be made: ";
 pub const CLOSED_JOIN_FAILED: &str = "the lobby could not be joined: ";
 pub const CLOSED_NO_HOST: &str = "the lobby has no host";
@@ -448,29 +448,30 @@ pub const JOIN_NO_DIRECT: &str = "direct play is not set up in this app";
 pub const JOIN_GONE: &str = "the lobby is gone (its host closed it, or the code is old)";
 pub const JOIN_FULL: &str = "the lobby is full";
 pub const JOIN_EPIC_OFF: &str = "the lobby is on Epic Online Services, and this app is not signed in to Epic ({why})";
-pub const JOIN_NO_DEFAULT_RELAY: &str = "its code is for the official game server, which this app does not have";
-pub const JOIN_SHORT_OTHER_RELAY: &str = "this code is for a lobby on another game server; ask the host which server they use, then select it in the launcher's Online settings";
-pub const JOIN_RELAY_OFF: &str = "its game server ({address}) is not connected: {why}";
-pub const JOIN_NO_RELAY_LINK: &str = "this app cannot connect to another game server";
-pub const JOIN_RELAY_NOT_TAKEN: &str = "you chose not to connect to the game server at {address}";
-pub const JOIN_RELAY_REFUSED: &str = "the game server at {address} refused the connection: ";
+pub const JOIN_NO_DEFAULT_RELAY: &str = "its code is for the MVS Classic server, which this app does not have";
+pub const JOIN_SHORT_OTHER_RELAY: &str =
+    "this code is for a lobby on another server than yours; check that both games are up to date";
+pub const JOIN_RELAY_OFF: &str = "its server ({address}) is not connected: {why}";
+pub const JOIN_NO_RELAY_LINK: &str = "this app cannot connect to another server";
+pub const JOIN_RELAY_NOT_TAKEN: &str = "you chose not to connect to the server at {address}";
+pub const JOIN_RELAY_REFUSED: &str = "the server at {address} refused the connection: ";
 /// Why a party join failed (PartyJoinWhy).
 pub const PARTY_JOIN_NO_INVITE: &str = "no party invite had that code";
-pub const PARTY_JOIN_NOT_RELAY: &str = "its code is not for a game server lobby";
-pub const PARTY_JOIN_OTHER_RELAY: &str = "it is on another game server ({address})";
+pub const PARTY_JOIN_NOT_RELAY: &str = "its code is not for a lobby on the MVS Classic server";
+pub const PARTY_JOIN_OTHER_RELAY: &str = "it is on another server ({address})";
 pub const PARTY_JOIN_THE_DEFAULT: &str = "the default";
-pub const PARTY_JOIN_RELAY_OFF: &str = "the game server is not connected: {why}";
+pub const PARTY_JOIN_RELAY_OFF: &str = "the MVS Classic server is not connected: {why}";
 pub const PARTY_JOIN_NOT_INVITER: &str = "its leader is not who invited this player";
 /// The session's question about a relay not played on before, and its two buttons.
 pub const ASK_NEW_RELAY: &str =
-    "This lobby is on the game server at {address}, which you have not used before. Connect to it and join?";
+    "This lobby is on the server at {address}, which you have not used before. Connect to it and join?";
 /// The session's question about a relay played on before that now proves another key.
-pub const ASK_RELAY_KEY_CHANGED: &str = "The key of the game server at {address} has changed since you last played on it, so it may not be the same server. Trust the new key and join?";
+pub const ASK_RELAY_KEY_CHANGED: &str = "The key of the server at {address} has changed since you last played on it, so it may not be the same server. Trust the new key and join?";
 pub const ASK_YES: &str = "Join";
 pub const ASK_NO: &str = "Cancel";
 /// The notes of the game: another protocol on the server, and an invite that was not sent.
 pub const PROTOCOL_DIFFERS: &str =
-    "This server runs another version of the game's online protocol. Update the game, or pick another server";
+    "This server runs another version of the game's online protocol. Update the game, or wait for the server's update";
 /// A join of a lobby a player's game hosts (Epic, a direct code) that plays another version of the game.
 pub const HOST_PROTOCOL_DIFFERS: &str =
     "The host plays another version of the game. Update your game, or ask the host to update theirs";
@@ -597,7 +598,7 @@ pub const LINE_OTHER_DO: &str = "Test the connection in the launcher's Settings,
 pub const LOBBY_HEAD_ONLINE: &str = "ONLINE";
 pub const LOBBY_HEAD_LAN: &str = "LAN";
 pub const LOBBY_HEAD_OFFLINE: &str = "OFFLINE";
-pub const LOBBY_ON_RELAY: &str = "via Game Server";
+pub const LOBBY_ON_RELAY: &str = "via MVS Classic";
 pub const LOBBY_ON_EPIC: &str = "via Epic";
 /// Why a lobby is local, after the state: the lobby's own reasons here, online play's are the `WHY_` words. What
 /// to do, the line's tip (`_DO`).

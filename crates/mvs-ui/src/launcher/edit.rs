@@ -147,7 +147,7 @@ mod tests {
     fn selection_and_history_keep_unicode_boundaries() {
         let mut e = Editor::default();
         let mut text = "aé猫".to_owned();
-        e.bind(Focus::Relay, &text);
+        e.bind(Focus::Server, &text);
         let mut out = Vec::new();
         e.shift = true;
         e.edit(&mut text, 3, &["Left"], &[], &mut out);

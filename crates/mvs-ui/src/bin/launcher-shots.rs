@@ -1,7 +1,7 @@
 //! Draws each launcher screen to a PNG, with made-up facts: the splash, setup's three steps (the build running and
 //! stopped, its details), the guide, Home ready, rebuilding, with a problem, with an update offered (and its more
-//! menu), updating, the more menu, the settings' tabs (the Online tab in each of its states: the default relay, the
-//! relay off, another relay, Advanced open, a running game holding a change), the patch notes over Home. Home's picture and the patch
+//! menu), updating, the more menu, the settings' tabs (the Online page in each of its states: servers
+//! added, one option left, tested, a running game holding a change), the patch notes over Home. Home's picture and the patch
 //! notes' come from a store when one is given. `--notes` shows the releases of a file in place of the made-up ones,
 //! the first as the one installed: the launcher's kept list (`patch-notes.json` of its data folder), or one written
 //! by hand to see a release's text before it is published (`[{"version": "0.2.0", "name": "..", "published_at":
@@ -31,9 +31,10 @@ use mvs_ui::launcher::draw::Pointer;
 use mvs_ui::launcher::mods::{Applied, ModFile, ModsView, on_count, rows};
 use mvs_ui::launcher::notes::{self, NoteAge, PatchNote};
 use mvs_ui::launcher::{
-    Build, CrashNotice, HomeState, LauncherUi, LogLine, Model, Note, OnlineSettingsView, OnlineSummary, Phase,
-    PhaseState, Screen, Shortcuts, Source, Tone, Way, words as w,
+    Build, CrashNotice, HomeState, LauncherUi, LogLine, Model, Note, OnlineSettingsView, Phase, PhaseState, Ping,
+    Screen, ServerRow, Shortcuts, Source, Tone, words as w,
 };
+use mvs_ui::menu::online::{OfflineWhy, OnlineLine};
 
 const PICTURE: &str = "/Game/Panda_Main/PreMatch/Maps/MapBG_TreeFort2v2SinglePlatform.MapBG_TreeFort2v2SinglePlatform";
 
@@ -482,166 +483,117 @@ fn main() -> Result<(), String> {
             "settings-online",
             |m| {
                 m.screen = Screen::Home;
-                online_default(&mut m.settings.online);
+                let o = &mut m.settings.online;
+                online_default(o);
             },
             (false, Some(2), false, false),
         ),
         (
-            "settings-online-relay-off",
+            "settings-online-checking",
             |m| {
                 m.screen = Screen::Home;
                 let o = &mut m.settings.online;
                 online_default(o);
-                o.relay_on = false;
-                o.relay_far = String::new();
-                o.summary = OnlineSummary { custom: Way::Epic, queue: Way::Epic };
+                for s in &mut o.servers {
+                    s.ping = Ping::Checking;
+                }
             },
             (false, Some(2), false, false),
         ),
         (
-            "settings-online-other-relay",
+            "settings-online-more",
             |m| {
                 m.screen = Screen::Home;
                 let o = &mut m.settings.online;
                 online_default(o);
-                o.relay = "mine.example.org:9000".into();
-                o.relay_far = String::new();
-                o.relay_status = Note::new(w::reached(42, 7, true), Tone::Ok);
+                // (servers of the player's own, one off, one of another version; Epic off)
+                let own = |address: &str, on, ping| ServerRow {
+                    address: address.into(),
+                    on,
+                    added: true,
+                    ping,
+                    ..ServerRow::default()
+                };
+                o.servers.push(own("play.example.net:9000", true, Ping::Ms(61)));
+                o.servers.push(own("a-server-with-a-long-name.of.a.friend.example.org:12345", true, Ping::NoAnswer));
+                o.servers.push(own("old.example.net", false, Ping::OtherVersion));
                 o.eos = false;
-                o.lan = Some(7777);
-                o.lan_now = Note::new(w::LAN_ON, Tone::Plain);
             },
             (false, Some(2), false, false),
         ),
         (
-            "settings-online-relay-key",
+            "settings-online-add",
             |m| {
                 m.screen = Screen::Home;
                 let o = &mut m.settings.online;
                 online_default(o);
-                // (a relay played on before proving another key: the look's line and the test's, each with its link)
-                let id = "r0123456789abcdef0123456789abcdef";
-                o.relay = "mine.example.org:9000".into();
-                o.relay_far = String::new();
-                o.relay_status = Note::new(w::relay_other_key_known(id), Tone::Bad);
-                o.relay_trust = true;
-                o.test = vec![Note::new(w::test_relay_other_key(false, id), Tone::Bad)];
-                o.test_trust = true;
+                o.add_note = Note::new(w::NOT_AN_ADDRESS, Tone::Bad);
             },
             (false, Some(2), false, false),
         ),
         (
-            "settings-online-relay-version",
+            "settings-online-one-left",
             |m| {
                 m.screen = Screen::Home;
                 let o = &mut m.settings.online;
                 online_default(o);
-                // (a look at a relay of the version before, Epic off: a local lobby, no matchmaking)
-                let ours = mvs_protocol::version::PROTOCOL;
-                o.relay = "mine.example.org:9000".into();
-                o.relay_far = String::new();
-                o.relay_status = Note::new(w::relay_other_version(ours - 1, ours), Tone::Warn);
-                o.eos = false;
-                o.summary = OnlineSummary { custom: Way::Local, queue: Way::RelayVersion };
+                for s in &mut o.servers {
+                    s.on = false;
+                }
+                o.epic_now = Note::new(w::not_signed_in("EOS_InvalidAuth"), Tone::Bad);
             },
             (false, Some(2), false, false),
         ),
         (
-            "settings-online-nothing",
+            "settings-online-tested",
             |m| {
                 m.screen = Screen::Home;
                 let o = &mut m.settings.online;
                 online_default(o);
-                o.relay_on = false;
-                o.relay_far = String::new();
-                o.eos = false;
-                o.summary = OnlineSummary { custom: Way::Local, queue: Way::Off };
-                let line = mvs_ui::menu::online::OnlineLine::Offline(mvs_ui::menu::online::OfflineWhy::TurnedOff);
-                o.line = Note::new(mvs_ui::menu::online_line::headline(&line), Tone::Bad);
-            },
-            (false, Some(2), false, false),
-        ),
-        (
-            "connections-regions",
-            |m| {
-                m.screen = Screen::Home;
-                let o = &mut m.settings.online;
-                online_default(o);
-                online_regions(o);
-            },
-            (false, Some(2), false, false),
-        ),
-        (
-            "connections-off",
-            |m| {
-                m.screen = Screen::Home;
-                let o = &mut m.settings.online;
-                online_default(o);
-                online_regions(o);
-                o.relay_on = false;
-            },
-            (false, Some(2), false, false),
-        ),
-        (
-            "connections-custom",
-            |m| {
-                m.screen = Screen::Home;
-                let o = &mut m.settings.online;
-                online_default(o);
-                o.relay = "play.example.net:9000".into();
-            },
-            (false, Some(2), false, false),
-        ),
-        (
-            "connections-advanced",
-            |m| {
-                m.screen = Screen::Home;
-                let o = &mut m.settings.online;
-                online_default(o);
-                online_regions(o);
-                o.lan = Some(7777);
-                o.lan_now = Note::new(w::lan_ready("192.168.1.20", 7777), Tone::Ok);
-                o.direct = true;
-                o.advanced = true;
-            },
-            (false, Some(2), false, false),
-        ),
-        (
-            "settings-online-advanced",
-            |m| {
-                m.screen = Screen::Home;
-                let o = &mut m.settings.online;
-                online_default(o);
-                o.lan = Some(7777);
-                o.lan_now = Note::new(w::lan_ready("192.168.1.20", 7777), Tone::Ok);
-                o.direct = true;
-                o.advanced = true;
-            },
-            (false, Some(2), false, false),
-        ),
-        (
-            "settings-online-running-held",
-            |m| {
-                m.screen = Screen::Home;
-                m.home.state = HomeState::Running;
-                let o = &mut m.settings.online;
-                online_default(o);
-                // (the player turned the relay off in a lobby: the game keeps it until the lobby closes)
-                o.relay_on = false;
-                o.relay_far = String::new();
-                o.held = true;
-                o.relay_now = Note::new(w::relay_connected("relay.example.org"), Tone::Ok);
-                o.epic_now = Note::new(w::EPIC_SIGNED_IN, Tone::Ok);
-                let line = mvs_ui::menu::online::OnlineLine::Online;
-                o.line = Note::new(mvs_ui::menu::online_line::headline(&line), Tone::Ok);
-                o.line_detail = mvs_ui::menu::online_line::advice(&line).unwrap_or_default();
+                online_line(o, &OnlineLine::Online);
                 o.test = vec![
-                    Note::new(w::test_relay_reached(42), Tone::Ok),
+                    Note::new(w::test_relay_reached(24), Tone::Ok),
                     Note::new(w::TEST_UDP_ON, Tone::Ok),
                     Note::new(w::TEST_EPIC_ON, Tone::Ok),
                     Note::new(w::TEST_LAN_OFF, Tone::Plain),
                     Note::new(w::TEST_USES_RELAY, Tone::Ok),
                 ];
+            },
+            (false, Some(2), false, false),
+        ),
+        (
+            "settings-online-foot",
+            |m| {
+                m.screen = Screen::Home;
+                let o = &mut m.settings.online;
+                online_default(o);
+                o.lan = Some(7777);
+                o.lan_now = Note::new(w::lan_ready("192.168.1.20", 7777), Tone::Ok);
+                o.direct = true;
+            },
+            (false, Some(2), false, false),
+        ),
+        (
+            "settings-online-held",
+            |m| {
+                m.screen = Screen::Home;
+                let o = &mut m.settings.online;
+                online_default(o);
+                m.home.state = HomeState::Running;
+                online_line(o, &OnlineLine::Online);
+                o.held = true;
+                o.epic_now = Note::new(w::EPIC_SIGNED_IN, Tone::Ok);
+            },
+            (false, Some(2), false, false),
+        ),
+        (
+            "settings-online-down",
+            |m| {
+                m.screen = Screen::Home;
+                let o = &mut m.settings.online;
+                online_default(o);
+                online_line(o, &OnlineLine::Offline(OfflineWhy::NotReached));
+                o.servers[0].ping = Ping::NoAnswer;
             },
             (false, Some(2), false, false),
         ),
@@ -714,9 +666,10 @@ fn main() -> Result<(), String> {
         ui.frame(&gpu, &target, &m, pointer, &[], &[], 0.0).map_err(|e| e.to_string())?;
         ui.open(guide, settings, menu, details);
         ui.open_note(note);
-        ui.show_connections(name.starts_with("connections"));
-        // (Advanced open: the tab scrolled to its foot)
-        ui.scroll_online(if name.ends_with("advanced") { 10_000.0 } else { 0.0 });
+        ui.show_add_server(name.ends_with("-add").then_some("play example"));
+        ui.show_test_details(name.ends_with("-tested"));
+        // (the page scrolled to its foot)
+        ui.scroll_online(if name.ends_with("-foot") { 10_000.0 } else { 0.0 });
         // (Tree Fort's sweep to a page starts on the frame after it is opened: settled by `a.time`)
         ui.frame(&gpu, &target, &m, pointer, &[], &[], 0.0).map_err(|e| e.to_string())?;
         ui.frame(&gpu, &target, &m, pointer, &[], &[], a.time).map_err(|e| e.to_string())?;
@@ -736,21 +689,23 @@ fn crash_notice(text: &str) -> CrashNotice {
     CrashNotice { text: text.into(), report: PathBuf::from("data/crashes/2026-12-19 14-03-22.txt") }
 }
 
-/// The release's two game servers, each with its ping.
-fn online_regions(o: &mut OnlineSettingsView) {
-    o.relay_na = "na.example.org".into();
-    o.region_ms = [Some(24), Some(108)];
-}
-
-/// The Online tab as the launcher shows it before a test, the release's relay in use: its address the default.
+/// The Online page as a new player has it: the release's two match servers with their pings, Epic on.
 fn online_default(o: &mut OnlineSettingsView) {
-    o.summary = OnlineSummary { custom: Way::Relay, queue: Way::Relay };
-    o.relay = "relay.example.org".into();
-    o.relay_on = true;
-    o.relay_default = "relay.example.org".into();
-    o.relay_region = "Europe".into();
-    o.relay_far = w::relay_region("Europe");
+    let row = |address: &str, name: &str, ms| ServerRow {
+        address: address.into(),
+        name: name.into(),
+        on: true,
+        added: false,
+        ping: Ping::Ms(ms),
+    };
+    o.servers = vec![row("eu.example.org", "Europe", 24), row("na.example.org", "North America", 108)];
     o.eos = true;
     o.lan_port = "7777".into();
     o.epic_now = Note::default();
+}
+
+fn online_line(o: &mut OnlineSettingsView, l: &OnlineLine) {
+    let tone = if *l == OnlineLine::Online { Tone::Ok } else { Tone::Bad };
+    o.line = Note::new(mvs_ui::menu::online_line::headline(l), tone);
+    o.line_detail = mvs_ui::menu::online_line::advice(l).unwrap_or_default();
 }

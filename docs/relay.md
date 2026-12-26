@@ -1,7 +1,9 @@
 # Running a relay
 
-A relay lets players play online without Epic: they type its address in the launcher (Settings > Online, the Relay box; Epic, and LAN when it is on, keep working beside it)
-and then find each other's lobbies, invite each other and queue among the players of that relay. It runs no game
+A relay runs matches for the players who add it in the launcher (Settings > Online, Add server): a match whose players
+all have it can run on it, when it has the lowest ping for them. Lobbies, invites, the player list and matchmaking stay
+on the project's server, the one `online.json` names. A community that wants those on its own relay gives its players an
+`online.json` with that relay's address (`relay`) and key id (`relayId`). A relay runs no game
 rules and keeps no game files; it finds lobbies and passes messages and packets on. Anyone can run one, on a PC at
 home or on a rented server, with one port open.
 
@@ -121,7 +123,8 @@ Players reach the relay on one port, default 7777, for both TCP and UDP.
 
 ## Give players the address
 
-Players type `host:port` in the launcher: a name (`relay.example.org:7777`) or an address (`203.0.113.5:7777`,
+Players add `host:port` in the launcher (Settings > Online, Add server): a name (`relay.example.org:7777`) or an
+address (`203.0.113.5:7777`,
 an IPv6 one in brackets: `[2001:db8::5]:7777`). The port can be left out when it is 7777.
 
 The outside address of a home PC is the router's, not one of the addresses the relay prints (those are the PC's
@@ -205,7 +208,7 @@ stops the program with the reason.
 
 ## What goes wrong
 
-- **Players cannot reach it** (the launcher's line beside the address says no answer): the port is not forwarded,
+- **Players cannot reach it** (the launcher shows "No answer" beside the address): the port is not forwarded,
   or a firewall blocks it. Check from outside your network (a phone off Wi-Fi, a friend); from inside, many routers
   do not let a PC reach its own outside address, so test with the PC's own address there.
 - **"port 7777 is in use by another program":** another relay or program has it; stop it, or pick another port

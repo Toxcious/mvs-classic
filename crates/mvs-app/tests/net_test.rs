@@ -11,7 +11,7 @@ use mvs_app::launcher::net_test::{LanPort, TestResult, TestUses};
 use mvs_app::launcher::online::OnlineTab;
 use mvs_net::service::api::OffWhy;
 use mvs_settings::online::OnlineSetting;
-use mvs_ui::launcher::{Tone, words as w};
+use mvs_ui::launcher::{Note, Tone, words as w};
 
 /// A folder of the test's own under the temp folder, empty.
 fn folder(name: &str) -> PathBuf {
@@ -75,8 +75,8 @@ fn a_down_relay_and_epic_off_are_said() {
     assert_eq!(v.test.len(), 4, "{:?}", v.test);
     assert_eq!(v.test[0].tone, Tone::Bad);
     assert_eq!(v.test[3].text, w::TEST_USES_LAN);
-    // the line from the test: LAN alone is online
-    assert_eq!(v.line.tone, Tone::Ok, "{:?}", v.line);
+    // the line from the test: LAN alone is said as that
+    assert_eq!(v.line, Note::new(w::LAN_ONLY, Tone::Plain));
     let text = tab.copy_test().expect("a result");
     assert!(text.starts_with("mvs ") && text.lines().count() == 5, "{text}");
     let _ = std::fs::remove_dir_all(&dir);

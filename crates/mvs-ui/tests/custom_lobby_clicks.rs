@@ -981,7 +981,7 @@ fn the_connection_line_says_the_link_and_greys_a_local_lobby() {
     assert!(l.shown("LobbyConnection"));
     assert_eq!(l.text("LobbyConnectionHead"), "ONLINE");
     assert_eq!(l.color("LobbyConnectionHead"), GREEN);
-    assert_eq!(l.text("LobbyConnectionDetail"), "via Game Server");
+    assert_eq!(l.text("LobbyConnectionDetail"), "via MVS Classic");
     assert_eq!(l.color("LobbyConnectionDetail"), CREAM);
     assert!(!l.shown("LobbyConnectionTip"));
     let header = l.find("customGame", "WBP_MenuHeader");

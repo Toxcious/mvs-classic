@@ -48,7 +48,6 @@ pub(super) fn destination(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32
             w::ROOT_PLACEHOLDER,
             st.focus == Focus::Root,
             problem.is_some() && (dirty || !s.can_continue),
-            false,
             &mut st.editor,
             Focus::Root,
         ) {
@@ -183,17 +182,7 @@ pub(super) fn source(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4],
         }
         let left = x + inset + dw + 10.;
         let fb = [left, y, width - 2. * inset - dw - 10., 40.];
-        if field(
-            c,
-            fb,
-            &st.beta_box,
-            w::PASTE_FOLDER,
-            st.focus == Focus::Beta,
-            false,
-            false,
-            &mut st.editor,
-            Focus::Beta,
-        ) {
+        if field(c, fb, &st.beta_box, w::PASTE_FOLDER, st.focus == Focus::Beta, false, &mut st.editor, Focus::Beta) {
             st.focus = Focus::Beta;
         } else if c.pointer.click && st.focus == Focus::Beta {
             st.focus = Focus::None;

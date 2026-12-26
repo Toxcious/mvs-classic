@@ -15,6 +15,7 @@ use super::tree_fort_enabled as classic;
 
 mod first_run;
 mod installation;
+mod online_page;
 mod preferences;
 mod steam_guide;
 
@@ -454,7 +455,7 @@ fn notice(c: &mut Canvas, x: f32, y: f32, wd: f32, text: &str, t: Tone) -> f32 {
     );
     c.rect(r, bg, 6.);
     c.solid([x, y, 4., h], col, 2.);
-    mark(c, [x + 24., y + 21.], t, false);
+    mark(c, [x + 24., y + 21.], t);
     for (i, line) in lines.iter().enumerate() {
         c.text_cut(Face::Medium, 14., x + 44., y + 11. + i as f32 * 20., 20., line, WHITE, wd - 58.);
     }
@@ -506,23 +507,9 @@ fn note_line(c: &mut Canvas, n: &super::Note, x: f32, y: f32, wd: f32) -> f32 {
     y + 10.0 + h
 }
 
-/// (the port's own) "Trust new key" at `x, y`, orange as "Use default", white under the pointer; the y after it.
-fn trust_link(c: &mut Canvas, x: f32, y: f32, out: &mut Vec<Action>) -> f32 {
-    let lh = 14.0 * 1.45;
-    let tw = c.width(Face::Semi, 14.0, 0.0, w::TRUST_NEW_KEY);
-    let r = [x, y, tw, lh];
-    let col = if c.hover(r) { WHITE } else { ORANGE };
-    c.text(Face::Semi, 14.0, x, y, lh, w::TRUST_NEW_KEY, col);
-    if c.clicked(r) {
-        out.push(Action::TrustRelay);
-    }
-    y + lh
-}
-
 /// A text box (styles.css .field): its text, or the placeholder, and the caret while it has the
 /// focus; whether it was clicked.
 #[allow(clippy::too_many_arguments)]
-/// `dim`: its text dim (the relay's box while its switch is off).
 fn field(
     c: &mut Canvas,
     r: [f32; 4],
@@ -530,7 +517,6 @@ fn field(
     placeholder: &str,
     focused: bool,
     bad: bool,
-    dim: bool,
     editor: &mut super::edit::Editor,
     id: super::Focus,
 ) -> bool {
@@ -623,7 +609,7 @@ fn field(
     if text.is_empty() {
         c.text_cut(Face::Body, 15.0, r[0] + pad, ty, lh, placeholder, FAINT, r[2] - 2.0 * pad);
     } else {
-        c.text_cut(Face::Body, 15.0, r[0] + pad, ty, lh, text, if dim { DIM } else { WHITE }, r[2] - 2.0 * pad);
+        c.text_cut(Face::Body, 15.0, r[0] + pad, ty, lh, text, WHITE, r[2] - 2.0 * pad);
     }
     false
 }
@@ -638,21 +624,30 @@ fn switch_track(on: bool, hover: bool) -> Rgba {
     }
 }
 
+/// A switch's track and knob at `at` (44 by 24); whether it was clicked. `locked`: drawn dim, it takes no click.
+fn toggle(c: &mut Canvas, at: [f32; 2], on: bool, locked: bool) -> bool {
+    let sw = [at[0], at[1], 44.0, 24.0];
+    let mut track = switch_track(on, !locked && c.hover(sw));
+    let mut knob = WHITE;
+    if locked {
+        track[3] *= 0.45;
+        knob[3] *= 0.6;
+    }
+    c.solid(sw, track, 12.0);
+    c.solid([if on { sw[0] + 22.0 } else { sw[0] + 2.0 }, sw[1] + 2.0, 20.0, 20.0], knob, 10.0);
+    !locked && c.clicked(sw)
+}
+
 /// A switch with its label and words (styles.css .toggle.switch); whether it was clicked; the y after it.
 fn switch(c: &mut Canvas, x: f32, y: f32, wd: f32, label: &str, text: &str, on: bool) -> (bool, f32) {
-    let sw = [x + wd - 44.0, y + 2.0, 44.0, 24.0];
     c.text(Face::Bold, 15.0, x, y, 20.0, label, WHITE);
     let h = c.para(Face::Body, 14.0, 14.0 * 1.45, x, y + 22.0, wd - 64.0, text, DIM);
-    let hover = c.hover(sw);
-    c.solid(sw, switch_track(on, hover), 12.0);
-    let kx = if on { sw[0] + 22.0 } else { sw[0] + 2.0 };
-    c.solid([kx, sw[1] + 2.0, 20.0, 20.0], WHITE, 10.0);
+    toggle(c, [x + wd - 44.0, y + 2.0], on, false);
     (c.clicked([x, y, wd, 22.0 + h]), y + 22.0 + h)
 }
 
-/// A test line's mark at `at` (10 px round): a check, a cross, a "!" or a dot in its tone on a tinted disc; a dot
-/// that pulses while the test runs.
-fn mark(c: &mut Canvas, at: [f32; 2], t: Tone, running: bool) {
+/// A test line's mark at `at` (10 px round): a check, a cross, a "!" or a dot in its tone on a tinted disc.
+fn mark(c: &mut Canvas, at: [f32; 2], t: Tone) {
     let col = tone(t, DIM);
     let mut disc = col;
     disc[3] = 0.16;
@@ -668,111 +663,13 @@ fn mark(c: &mut Canvas, at: [f32; 2], t: Tone, running: bool) {
             c.seg([cx, cy - 4.0], [cx, cy + 0.8], 2.0, col);
             c.dot([cx, cy + 3.8], 1.1, col);
         }
-        Tone::Plain => {
-            let mut d = col;
-            if running {
-                d[3] *= 0.55 + 0.45 * (c.t * 4.0).sin().abs() as f32;
-            }
-            c.dot(at, 3.0, d);
-        }
+        Tone::Plain => c.dot(at, 3.0, col),
     }
 }
 
-/// The Online tab (launcher.ts index.html data-pane="online"): where custom games and matchmaking go, the one line of
-/// online play, Test connection and its lines with Copy (the port's own), then the relay's switch with its address,
-/// Epic's and LAN's switches, each with its sign-in line, and under the Advanced fold LAN's port and the direct links.
-/// The pane scrolls in `r` (x, y, width, height) when the fold and the test's lines pass its foot.
-fn online_pane(c: &mut Canvas, o: &super::OnlineSettingsView, st: &mut PageState, r: [f32; 4], out: &mut Vec<Action>) {
-    let mut scroll = st.online_scroll;
-    body(c, r, &mut scroll, |c, top| online_lines(c, o, st, r[0], r[2], top, out) - top);
-    st.online_scroll = scroll;
-}
-
-/// The Online tab's content from `y`; the y after it.
-fn online_lines(
-    c: &mut Canvas,
-    o: &super::OnlineSettingsView,
-    st: &mut PageState,
-    x: f32,
-    wd: f32,
-    y: f32,
-    out: &mut Vec<Action>,
-) -> f32 {
-    if classic() {
-        return preferences::status(c, o, st, x, y, wd, out);
-    }
-    let mut y = online_summary(c, o, x, y + 16.) + 14.;
-    // (the port's own) The status card: the one line of online play behind its glowing dot, Test connection and
-    // Copy result at its right, or under it when the line would wrap beside them.
-    let pad = 16.0;
-    let tw = c.btn_width(w::TEST_CONNECTION, true, Btn::Plain);
-    let copy = !o.testing && !o.test.is_empty();
-    let cw = if copy { c.btn_width(w::COPY_TEST, true, Btn::Ghost) + 8.0 } else { 0.0 };
-    // (no line before the game runs or a test is done: "not tested yet", dim, behind a grey dot)
-    let (head, head_col, dc) = if o.line.text.is_empty() {
-        (w::LINE_UNTESTED, DIM, FAINT)
-    } else {
-        (o.line.text.as_str(), WHITE, tone(o.line.tone, DIM))
-    };
-    let (lh, dpx) = (15.0 * 1.45, 15.0);
-    let dlh = dpx * 1.45;
-    // (the headline and the buttons share the top row; what it means runs the card's width under them)
-    let full_w = wd - 2.0 * pad - 22.0;
-    let beside_w = full_w - tw - cw - 16.0;
-    let beside = c.width(Face::Semi, 15.0, 0.0, head) <= beside_w;
-    let head_w = if beside { beside_w } else { full_w };
-    let head_h = c.lines(Face::Semi, 15.0, head_w, head).len().max(1) as f32 * lh;
-    let row_h = if beside { head_h.max(30.0) } else { head_h };
-    let detail_h = if o.line_detail.is_empty() {
-        0.0
-    } else {
-        6.0 + c.lines(Face::Body, dpx, full_w, &o.line_detail).len() as f32 * dlh
-    };
-    let ch = row_h + detail_h + 2.0 * pad + if beside { 0.0 } else { 12.0 + 30.0 };
-    c.framed([x, y, wd, ch], Fill::Solid(rgba(255, 255, 255, 0.04)), 1.0, LINE, 12.0);
-    let ty = y + pad + (row_h - head_h) * 0.5;
-    let dy = ty + lh * 0.5;
-    if !o.line.text.is_empty() {
-        c.shadow([x + pad - 1.0, dy - 5.0, 10.0, 10.0], dc, 5.0, 12.0);
-    }
-    c.dot([x + pad + 4.0, dy], 4.0, dc);
-    c.para(Face::Semi, 15.0, lh, x + pad + 22.0, ty, head_w, head, head_col);
-    if !o.line_detail.is_empty() {
-        c.para(Face::Body, dpx, dlh, x + pad + 22.0, y + pad + row_h + 6.0, full_w, &o.line_detail, DIM);
-    }
-    let (bx, by) = if beside {
-        (x + wd - pad - tw - cw, y + pad + (row_h - 30.0) * 0.5)
-    } else {
-        (x + pad + 22.0 - 2.0, y + pad + row_h + detail_h + 12.0)
-    };
-    if c.button(bx, by, w::TEST_CONNECTION, true, Btn::Plain, o.testing).0 {
-        out.push(Action::TestConnection);
-    }
-    if copy && c.button(bx + tw + 8.0, by, w::COPY_TEST, true, Btn::Ghost, false).0 {
-        st.feedback_at = Some(c.t);
-        out.push(Action::CopyTest);
-    }
-    y += ch;
-    y = diagnostics(c, o, x, wd, y, out);
-    y += 16.0;
-    c.hline(x, y, wd, LINE);
-    online_switches(c, o, st, x, wd, y + 17.0, out) + 16.0
-}
-fn diagnostics(
-    c: &mut Canvas,
-    o: &super::OnlineSettingsView,
-    x: f32,
-    wd: f32,
-    mut y: f32,
-    out: &mut Vec<Action>,
-) -> f32 {
-    // The test's lines: one row each, a mark of its tone at the left; before a test, what it checks, dim.
-    let testing = [super::Note::new(w::TESTING, Tone::Plain)];
-    let hint = [super::Note::new(w::TEST_HINT, Tone::Plain)];
-    let rows = if o.testing { &testing[..] } else { &o.test[..] };
-    let rows: Vec<&super::Note> = rows.iter().filter(|n| !n.text.is_empty()).collect();
-    let untested = rows.is_empty() && !o.testing;
-    let rows: Vec<&super::Note> = if untested { hint.iter().collect() } else { rows };
+/// The last test's lines, one row each.
+fn diagnostics(c: &mut Canvas, o: &super::OnlineSettingsView, x: f32, wd: f32, mut y: f32) -> f32 {
+    let rows: Vec<&super::Note> = o.test.iter().filter(|n| !n.text.is_empty()).collect();
     if !rows.is_empty() {
         y += 10.0;
         let (rp, px) = (14.0, 15.0);
@@ -786,234 +683,14 @@ fn diagnostics(
             if k > 0 {
                 c.hline(x + rp, y, wd - 2.0 * rp, LINE);
             }
-            mark(c, [x + rp + 10.0, y + 11.0 + rlh * 0.5], n.tone, o.testing);
+            mark(c, [x + rp + 10.0, y + 11.0 + rlh * 0.5], n.tone);
             let col = match n.tone {
-                _ if untested => DIM,
                 Tone::Bad => hex(0xffd7de, 1.0),
                 _ => hex(0xe8eeff, 1.0),
             };
             c.para(Face::Body, px, rlh, tx, y + 11.0, tww, &n.text, col);
             y += h;
         }
-    }
-    if o.test_trust && !o.testing {
-        y = trust_link(c, x, y + 8.0, out);
-    }
-    y
-}
-
-/// (the port's own) The summary at the tab's top: where custom games and matchmaking go, one row each, and the line
-/// of a change the running game holds; the y after it.
-fn online_summary(c: &mut Canvas, o: &super::OnlineSettingsView, x: f32, y: f32) -> f32 {
-    use super::Way;
-    let (px, lh) = (15.0, 15.0 * 1.45);
-    let rows = [(w::SUMMARY_CUSTOM, o.summary.custom), (w::SUMMARY_QUEUE, o.summary.queue)];
-    let lw = rows.iter().map(|(l, _)| c.width(Face::Body, px, 0.0, l)).fold(0.0, f32::max) + 20.0;
-    let mut y = y;
-    for (label, way) in rows {
-        // (the body face sits lower in its line than the semibold one: lifted onto the words' baseline)
-        c.text(Face::Body, px, x, y - 1.5, lh, label, DIM);
-        let (words, why) = w::way(way);
-        let col = if matches!(way, Way::Off | Way::SignedOut | Way::RelayVersion) { WARN } else { WHITE };
-        let ww = c.text(Face::Semi, px, x + lw, y, lh, words, col);
-        if !why.is_empty() {
-            c.text(Face::Body, px, x + lw + ww + 8.0, y - 1.5, lh, why, DIM);
-        }
-        y += lh + 4.0;
-    }
-    if o.held {
-        c.text(Face::Body, 14.0, x, y + 2.0, 14.0 * 1.45, w::APPLIES_LATER, WARN);
-        y += 2.0 + 14.0 * 1.45 + 4.0;
-    }
-    y - 4.0
-}
-
-/// The Online tab's connections: the relay's switch with its address box and the default relay under it, Epic's and
-/// LAN's switches, each with its sign-in line, then the Advanced fold (LAN's port, the direct links); the y after it.
-fn online_switches(
-    c: &mut Canvas,
-    o: &super::OnlineSettingsView,
-    st: &mut PageState,
-    x: f32,
-    wd: f32,
-    y: f32,
-    out: &mut Vec<Action>,
-) -> f32 {
-    use super::Focus;
-    let mut y = y;
-    if st.focus != Focus::Relay && !st.edit_server {
-        st.relay_box.clone_from(&o.relay);
-    }
-    if st.focus != Focus::Port {
-        st.port_box.clone_from(&o.lan_port);
-    }
-    let mut inside;
-    if classic() {
-        y = preferences::server(c, o, st, x, y, wd, out);
-        inside = st.focus == Focus::Relay && st.edit_server && c.hover([x, y - 181., wd, 181.]);
-    } else {
-        let (hit, ny) = switch(c, x, y, wd, w::RELAY, w::RELAY_DESC, o.relay_on);
-        if hit {
-            out.push(Action::ToggleRelay);
-        }
-        y = ny;
-        if !o.relay_far.is_empty() {
-            y += 4. + c.para(Face::Body, 13.5, 13.5 * 1.45, x, y + 4., wd, &o.relay_far, FAINT);
-        }
-        y += 10.;
-        let rb = [x, y, wd, 38.0];
-        let relay_text = st.relay_box.clone();
-        let hit = field(
-            c,
-            rb,
-            &relay_text,
-            w::RELAY_PLACEHOLDER,
-            st.focus == Focus::Relay,
-            o.relay_bad,
-            !o.relay_on,
-            &mut st.editor,
-            super::Focus::Relay,
-        );
-        inside = hit || c.hover(rb);
-        if hit {
-            st.focus = Focus::Relay;
-        }
-        y += 38.0;
-        // (the default relay under the box, and "Use default" at its right while the box holds another address or none)
-        if !o.relay_default.is_empty() {
-            y += 6.0;
-            let lh = 13.5 * 1.45;
-            let hint = w::relay_default(&o.relay_default, &o.relay_region);
-            c.text_cut(Face::Body, 13.5, x, y, lh, &hint, FAINT, wd - 120.0);
-            if st.relay_box.trim() != o.relay_default {
-                let uw = c.width(Face::Semi, 13.5, 0.0, w::USE_DEFAULT);
-                let ur = [x + wd - uw, y, uw, lh];
-                let hover = c.hover(ur);
-                c.text(Face::Semi, 13.5, ur[0], y, lh, w::USE_DEFAULT, if hover { WHITE } else { ORANGE });
-                if c.clicked(ur) {
-                    out.push(Action::RelayEnter(o.relay_default.clone()));
-                }
-            }
-            y += lh;
-        }
-    }
-    if !classic() || !o.relay_bad || st.edit_server {
-        y = note_line(c, &o.relay_status, x, y, wd);
-    }
-    if o.relay_trust {
-        y = trust_link(c, x, y + 6.0, out);
-    }
-    if !classic() {
-        y = note_line(c, &o.relay_now, x, y, wd);
-    }
-    y += 16.0;
-    c.hline(x, y, wd, LINE);
-    y += 17.0;
-    if !classic() {
-        let (hit, ny) = switch(c, x, y, wd, w::EOS_LABEL, w::EOS_DESC, o.eos);
-        if hit {
-            out.push(Action::ToggleEos);
-        }
-        y = note_line(c, &o.epic_now, x, ny, wd);
-        y += 16.0;
-        c.hline(x, y, wd, LINE);
-        y += 17.0;
-    }
-    let (hit, ny) = switch(
-        c,
-        x,
-        y,
-        wd,
-        if classic() { w::LAN_PLAY } else { w::LAN_LABEL },
-        if classic() { w::LAN_HELP } else { w::LAN_DESC },
-        o.lan.is_some(),
-    );
-    if hit {
-        out.push(Action::ToggleLan);
-    }
-    y = note_line(c, &o.lan_now, x, ny, wd);
-    y += 16.0;
-    c.hline(x, y, wd, LINE);
-    y += 12.0;
-    // the fold: its label and a chevron, LAN's port and the direct links under it while open
-    let fold = [x, y, wd, if classic() { 49. } else { 24. }];
-    if classic() {
-        c.text(Face::Body, 14., x, y + 23., 21., w::ADVANCED_HELP, DIM);
-    }
-    let hover = c.hover(fold);
-    c.text(Face::Bold, 15.0, x, y + 2.0, 20.0, w::ADVANCED, if hover { WHITE } else { DIM });
-    let (cx, cy) = (x + wd - 10.0, y + 12.0);
-    let k = 5.0;
-    let path: [[f32; 2]; 3] = if o.advanced {
-        [[cx - k, cy - k * 0.5], [cx, cy + k * 0.5], [cx + k, cy - k * 0.5]]
-    } else {
-        [[cx - k * 0.5, cy - k], [cx + k * 0.5, cy], [cx - k * 0.5, cy + k]]
-    };
-    c.path(&path, 1.8, if hover { WHITE } else { DIM });
-    if c.clicked(fold) {
-        if classic() && !o.advanced {
-            st.reveal_advanced = true;
-        }
-        out.push(Action::ToggleAdvanced);
-    }
-    y += fold[3];
-    if o.advanced {
-        if classic() {
-            y += 16.;
-            for (name, help, on, action, note) in [
-                (w::PLAY_SERVER, w::PLAY_SERVER_HELP, o.relay_on, Action::ToggleRelay, &o.relay_now),
-                (w::EOS_LABEL, w::EPIC_HELP, o.eos, Action::ToggleEos, &o.epic_now),
-            ] {
-                let (hit, ny) = switch(c, x, y, wd, name, help, on);
-                if hit {
-                    out.push(action);
-                }
-                y = note_line(c, note, x, ny, wd) + 14.;
-                c.hline(x, y, wd, LINE);
-                y += 14.;
-            }
-        }
-        y += 12.0;
-        // (LAN's port while LAN is on: a port typed with LAN off would turn it on)
-        if o.lan.is_some() {
-            c.text(Face::Bold, 15.0, x, y + 9.0, 20.0, w::LAN_PORT, WHITE);
-            let lw = c.width(Face::Bold, 15.0, 0.0, w::LAN_PORT);
-            let pb = [x + lw + 16.0, y, 90.0, 38.0];
-            let port_text = st.port_box.clone();
-            let hit = field(
-                c,
-                pb,
-                &port_text,
-                "",
-                st.focus == Focus::Port,
-                o.port_bad,
-                false,
-                &mut st.editor,
-                super::Focus::Port,
-            );
-            inside |= hit || c.hover(pb);
-            if hit {
-                st.focus = Focus::Port;
-            }
-            y += 38.0 + 16.0;
-            c.hline(x, y, wd, LINE);
-            y += 17.0;
-        }
-        let (hit, ny) = switch(c, x, y, wd, w::DIRECT_LABEL, w::DIRECT_DESC, o.direct);
-        if hit {
-            out.push(Action::ToggleDirect);
-        }
-        y = ny;
-    } else if st.focus == Focus::Port {
-        // (a box folded away lets the keyboard go)
-        st.focus = Focus::None;
-    }
-    if classic() {
-        y = preferences::restore(c, st, x, y + 14., wd, out);
-    }
-    // a click outside both boxes lets the keyboard go
-    if c.pointer.click && !inside {
-        st.focus = Focus::None;
     }
     y
 }
@@ -1076,7 +753,6 @@ fn install(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut
             &text,
             w::ROOT_PLACEHOLDER,
             st.focus == super::Focus::Root,
-            false,
             false,
             &mut st.editor,
             super::Focus::Root,
@@ -1248,7 +924,6 @@ fn beta(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Ve
             w::BETA_PATH_PLACEHOLDER,
             st.focus == super::Focus::Beta,
             false,
-            false,
             &mut st.editor,
             super::Focus::Beta,
         ) {
@@ -1413,7 +1088,7 @@ fn build(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut V
                         c.dot(centre, 9.0, GOOD);
                         check(c, centre, 0.75, hex(0x06301a, 1.0), 2.0);
                     }
-                    PhaseState::Now if classic() && stopped => mark(c, centre, Tone::Bad, false),
+                    PhaseState::Now if classic() && stopped => mark(c, centre, Tone::Bad),
                     PhaseState::Now => {
                         c.ring(centre, 9.0, 2.0, rgba(255, 255, 255, 0.2), None);
                         let a = (c.t / 0.9).fract() as f32 * 2.0 * PI;
@@ -2274,7 +1949,7 @@ fn settings(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action>
                 out.push(Action::ChangeBeta);
             }
         }
-        ONLINE_TAB => online_pane(c, &s.online, st, [x, y, wd, r[1] + r[3] - 16.0 - y], out),
+        ONLINE_TAB => online_page::draw(c, &s.online, st, [x, y, wd, r[1] + r[3] - 16.0 - y], out),
         // Deviation: no line with the version and the graphics card above these.
         _ => {
             h3(c, &mut y, w::PROJECT);

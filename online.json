@@ -1,9 +1,10 @@
 {
   "relay": "mvsclassic.online",
   "relayId": "r4d8b394c0ab4bce9ae170a7313fec35a",
-  "relayRegion": "Europe",
-  "relayNA": "prod.openversus.org",
-  "matchServers": ["prod.openversus.org"],
+  "matchServers": [
+    { "address": "mvsclassic.online", "name": "Europe" },
+    { "address": "prod.openversus.org", "name": "North America" }
+  ],
   "eos": true,
   "lan": null,
   "direct": false

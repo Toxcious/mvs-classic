@@ -93,8 +93,8 @@ fn epic_of(data: &Path, version: &str) -> EpicBackend {
 
 /// The online config as the service takes it: Epic's from `epic_of`; `loopback` keeps every listen and announce
 /// on 127.0.0.1 (`--direct-loopback`, the two-exe runs).
-/// `dev`: the file named by `--online-config`, whose relay and LAN port win over the player's; else the release's
-/// online.json, each field the player set winning. `faults`: the relay client's (dev
+/// `dev`: the file named by `--online-config`, whose LAN port and match servers win over the player's; else the
+/// release's online.json, each field the player set winning. `faults`: the relay client's (dev
 /// switch).
 pub fn backends_of(
     file: &Path,
@@ -107,10 +107,8 @@ pub fn backends_of(
     let read = mvs_settings::online::read_online_config(file, &mut |l| eprintln!("mvs: {l}"));
     let mut c = mvs_settings::online::effective_online(&read, &settings.online);
     if dev {
-        // Deviation: the config named on the command line rules where the game connects: its relay over the
-        // player's saved one, its LAN port alone. A scripted or dev run never dials a relay the player saved.
-        c.relay.clone_from(&read.relay);
-        c.relay_id.clone_from(&read.relay_id);
+        // Deviation: the config named on the command line rules where the game connects: its LAN port and its match
+        // servers alone. A scripted or dev run never dials a server the player saved.
         c.lan = read.lan;
         c.match_servers.clone_from(&read.match_servers);
     }
@@ -132,6 +130,7 @@ pub fn backends_of(
         pin,
         faults,
     });
+    let servers: Vec<String> = c.match_servers.iter().map(|s| s.address.clone()).collect();
     let backends = OnlineBackends {
         relay,
         epic,
@@ -140,14 +139,14 @@ pub fn backends_of(
         default_relay: read.relay,
         known_relays: settings.online.known_relays.clone(),
         // (a named config that lists none says nothing of them)
-        match_servers: (!dev || !c.match_servers.is_empty()).then_some(c.match_servers),
+        match_servers: (!dev || !servers.is_empty()).then_some(servers),
     };
     (backends, direct)
 }
 
-/// The key the relay in use must prove: online.json's relayId for the release's relay (`c` the effective config,
-/// whose relay_id is the file's only for its relay), else the id kept for a relay the player said yes to (not in a dev
-/// config's run, whose relay is the config's alone); None: any key (no relayId, a relay never signed in to).
+/// The key the relay must prove: online.json's relayId, else (a file that names none) the id kept for a relay the
+/// player said yes to (not in a dev config's run, whose relay is the config's alone); None: any key (no relayId, a
+/// relay never signed in to).
 pub fn pin_of(c: &OnlineConfig, player: &OnlineSetting, dev: bool) -> Option<RelayPin> {
     let address = c.relay.as_deref()?;
     if let Some(id) = &c.relay_id {
@@ -313,8 +312,7 @@ impl Held {
             return false;
         }
         self.setting = disk.online.clone();
-        // (the relays this run said yes to and has not saved yet stay; the file's id wins for a relay both know, the
-        // launcher's trust of a new key)
+        // (the relays this run said yes to and has not saved yet stay; the file's id wins for a relay both know)
         for k in &self.backends.known_relays {
             if disk.online.known_relay(&k.address).is_none() {
                 disk.online.known_relays.push(k.clone());
@@ -671,19 +669,23 @@ mod tests {
         settings.save(&dir).expect("saved");
         h.stamp = None;
         assert!(!h.reread(), "another setting");
-        settings.online.relay_on = Some(false);
+        let servers = |h: &Held| h.backends.match_servers.as_ref().map(Vec::len);
+        assert_eq!(servers(&h), Some(1));
+        settings.online.match_servers =
+            vec![mvs_settings::online::MatchServer { address: "relay.example".into(), on: false }];
         settings.save(&dir).expect("saved");
         h.stamp = None;
-        assert!(h.reread(), "the relay switched off");
-        assert_eq!(h.backends.relay, None);
+        assert!(h.reread(), "the match server switched off");
+        assert_eq!(servers(&h), Some(0));
+        assert!(h.backends.relay.is_some(), "the main server is used all the same");
         assert_eq!(h.backends.known_relays, vec![found]);
         h.stamp = None;
         assert!(!h.reread(), "the same again");
-        settings.online.relay_on = None;
+        settings.online.match_servers.clear();
         settings.save(&dir).expect("saved");
         h.stamp = None;
         assert!(h.reread(), "on again");
-        assert_eq!(h.backends.relay.as_ref().map(|r| r.address.as_str()), Some("relay.example"));
+        assert_eq!(servers(&h), Some(1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -734,7 +736,7 @@ mod tests {
         assert_eq!(setup, setup_of_wire(&none).expect("the set-up reads"), "spectators change nothing in the match");
     }
 
-    /// The pin: the release's relay with its relayId, another relay with the id kept for it, else none.
+    /// The pin: the file's relayId, else the id kept for its relay, else none.
     #[test]
     fn the_relay_is_pinned_to_the_id_expected() {
         let file = OnlineConfig {
@@ -742,29 +744,22 @@ mod tests {
             relay_id: Some(ID_A.into()),
             ..OnlineConfig::default()
         };
-        let mut player = OnlineSetting {
-            known_relays: vec![known("mine.example:9000", Some(ID_B)), known("old.example", None)],
+        let player = OnlineSetting {
+            known_relays: vec![known("relay.example:7777", Some(ID_B)), known("old.example", None)],
             ..OnlineSetting::default()
         };
-        let pin = |player: &OnlineSetting, dev: bool| {
-            pin_of(&mvs_settings::online::effective_online(&file, player), player, dev)
+        let pin = |file: &OnlineConfig, player: &OnlineSetting, dev: bool| {
+            pin_of(&mvs_settings::online::effective_online(file, player), player, dev)
         };
-        assert_eq!(pin(&player, false), Some(RelayPin { id: ID_A.into(), release: true }));
-        player.relay = Some(Some("RELAY.example:7777".into()));
-        assert_eq!(pin(&player, false), Some(RelayPin { id: ID_A.into(), release: true }));
-        player.relay = Some(Some("Mine.example:9000".into()));
-        assert_eq!(pin(&player, false), Some(RelayPin { id: ID_B.into(), release: false }));
-        assert_eq!(pin(&player, true), None);
-        player.relay = Some(Some("old.example".into()));
-        assert_eq!(pin(&player, false), None);
-        player.relay = Some(Some("new.example".into()));
-        assert_eq!(pin(&player, false), None);
-        player.relay = Some(None);
-        assert_eq!(pin(&player, false), None);
-        // no relayId in the file: the release's relay is not pinned
+        assert_eq!(pin(&file, &player, false), Some(RelayPin { id: ID_A.into(), release: true }));
+        assert_eq!(pin(&file, &player, true), Some(RelayPin { id: ID_A.into(), release: true }));
+        // no relayId in the file: the id kept for it, in the player's own run
         let unpinned = OnlineConfig { relay_id: None, ..file.clone() };
-        let p = OnlineSetting::default();
-        assert_eq!(pin_of(&mvs_settings::online::effective_online(&unpinned, &p), &p, false), None);
+        assert_eq!(pin(&unpinned, &player, false), Some(RelayPin { id: ID_B.into(), release: false }));
+        assert_eq!(pin(&unpinned, &player, true), None);
+        let old = OnlineConfig { relay: Some("old.example".into()), ..unpinned.clone() };
+        assert_eq!(pin(&old, &player, false), None);
+        assert_eq!(pin(&unpinned, &OnlineSetting::default(), false), None);
     }
 
     /// The relays the service says yes to reach the player's setting: a new one kept with its id, a known one's id
@@ -803,15 +798,17 @@ mod tests {
         );
         std::fs::write(&file, config).expect("written");
         let mut settings = Settings::default();
-        settings.online.relay = Some(Some("mine.example".into()));
+        settings.online.match_servers =
+            vec![mvs_settings::online::MatchServer { address: "mine.example".into(), on: true }];
         settings.online.known_relays = vec![known("127.0.0.1:9000", Some(ID_B))];
         let (b, _) = backends_of(&file, &settings, &dir, true, true, NetFaults::default());
         let relay = b.relay.expect("the config's relay");
         assert_eq!(relay.address, "127.0.0.1:9000");
         assert_eq!(relay.pin, Some(RelayPin { id: ID_A.into(), release: true }));
-        // the player's run on the same file: the player's relay, pinned to the id kept for it when there is one
+        assert_eq!(b.match_servers, None, "the config lists none, and the player's own are not dialled");
+        // the player's run on the same file: their match server beside the file's relay
         let (b, _) = backends_of(&file, &settings, &dir, true, false, NetFaults::default());
-        assert_eq!(b.relay.expect("the player's relay").pin, None);
+        assert_eq!(b.match_servers.map(|s| s.len()), Some(2));
         assert!(HELD.lock().unwrap_or_else(PoisonError::into_inner).is_none());
         keep_held(&mut settings, vec![known("new.example", Some(ID_A))]);
         assert_eq!(settings.online.known_relays, vec![known("127.0.0.1:9000", Some(ID_B))]);

@@ -1,25 +1,18 @@
-//! The launcher's Online tab ("Online (Settings > Online)"): the relay's switch and address, Epic, LAN
-//! and its port and the direct links over online.json's, saved into the player's settings. The look at a typed
-//! address runs on a thread and only the newest look's answer is shown or saved.
+//! The launcher's Online page: the match servers with their pings, Epic, LAN and its port and the direct links over
+//! online.json's, saved into the player's settings.
 //!
-//! The look at an address is the relay client's probe (mvs_net probe_relay): the wire hello
-//! under a key of its own, the relay's wire version, the id of the key it proved and whether UDP gets through. The id
-//! is checked against the one expected: online.json's relayId for the release's relay (another: a bad line, nothing
-//! kept), the one kept for a relay the player said yes to (another: a bad line, and Enter again trusts the new key);
-//! a relay not known before is kept with its id once reached (Settings.online's known relays: the game connects to
-//! it pinned to that id).
-//! While the game the launcher started runs, the sign-in lines of the relay, Epic and LAN are its net service's
-//! (mvs_net NetState, read from the data folder's NET_STATE_FILE).
+//! While the page is open each match server, those turned off too, is probed every PING_EVERY on a thread of its own
+//! (mvs_net probe_relay): how long its hello took, and whether it takes this game version's matches. No key is kept
+//! for one: the main server names the key a match server must prove when it sends a match there. At least one way to
+//! play a match (a server or Epic) stays on.
+//! While the game the launcher started runs, the sign-in lines of Epic and LAN are its net service's (mvs_net
+//! NetState, read from the data folder's NET_STATE_FILE).
 //! Deviation: the net service is the game's, so with no game running the lines say only what each switch says (a
 //! net process does not run with the launcher).
-//! At the top (the port's own) where custom games and matchmaking go (`summary_of_config`, `summary_of_state`); under
-//! it the menus' one line of online play, from the game's net state while it runs, else from the last Test connection
-//! (net_test.rs, a child process), whose lines it lists.
+//! At the top (the port's own) the menus' one line of online play, from the game's net state while it runs, else from
+//! the last Test connection (net_test.rs, a child process), whose lines it lists.
 //! A change the player makes reaches a running game through the settings file (glue.rs follow_settings): at once in
 //! the menus, else once its lobby or queue closes (NetState::held, "Applies when you leave the lobby").
-//! A relay whose welcome names another game protocol than this game's (or whose lobby did, while the game runs:
-//! NetState::relay_proto) is reached but not used: its lines warn, and the summary leaves it out (with no game, from
-//! the newest look or test of the address in use).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -36,21 +29,22 @@ use mvs_ui::menu::online::{OfflineWhy, OnlineLine};
 use mvs_ui::menu::online_line::{self, LineTone};
 use mvs_ui::menu::online_text::{host_start_why_text, off_why_text};
 
-use mvs_protocol::relay_wire::{KnownRelay, RELAY_PORT, parse_address};
-use mvs_protocol::version::PROTOCOL;
+use mvs_protocol::match_server::SERVERS_MAX;
+use mvs_protocol::relay_wire::{RELAY_PORT, parse_address};
+use mvs_protocol::version::MATCH_FORMAT;
 use mvs_settings::online::{
-    LAN_DISCOVERY_PORT, OnlineConfig, OnlineSetting, effective_online, read_online_presets, relay_address, same_address,
+    LAN_DISCOVERY_PORT, MatchServer, OnlineConfig, OnlineSetting, effective_online, match_server_list,
+    read_online_config, same_address,
 };
-use mvs_ui::launcher::{Note, OnlineSettingsView, OnlineSummary, Tone, Way, words as w};
+use mvs_ui::launcher::{Note, OnlineSettingsView, Ping, ServerRow, Tone, words as w};
 
 use super::game::GameArgs;
 use super::net_test::{self, LanPort, TestResult, TestUses};
 use crate::online::hub::{LineLatch, line_of};
 use crate::online::port::NetStatus;
 
-/// One look at an address: the probe's answer.
-type Look = RelayProbe;
-
+/// A match server is probed again this often while the page is open.
+const PING_EVERY: Duration = Duration::from_secs(30);
 /// The game's net state is read again this often while it runs.
 const STATE_EVERY: Duration = Duration::from_millis(500);
 /// The test child is stopped when it runs longer (its own waits end in about 8 s).
@@ -74,37 +68,30 @@ struct Testing {
     out: PathBuf,
 }
 
-/// A pair of independent probes. Only the initial comparison or an explicit reset can select a server.
-#[derive(Debug, Default)]
-struct Regions {
-    started: Option<Instant>,
-    pending: Option<Receiver<(usize, Look)>>,
-    ping: [Option<u64>; 2],
-    ids: [Option<String>; 2],
-    choose: bool,
+/// A match server's ping: the last one shown, the probe under way and when it began.
+#[derive(Debug)]
+struct Pinged {
+    address: String,
+    ping: Ping,
+    asked: Instant,
+    pending: Option<Receiver<RelayProbe>>,
 }
 
 #[derive(Debug)]
 pub struct OnlineTab {
     /// online.json's values.
     file: OnlineConfig,
-    relay_na: Option<String>,
-    regions: Regions,
-    probe: Option<(u32, String, Receiver<Look>)>,
-    seq: u32,
-    status: Note,
-    relay_bad: bool,
+    pings: Vec<Pinged>,
+    /// Why the address typed was not added; how many were.
+    add_note: Note,
+    added: u32,
     port_bad: bool,
     lan_line: Note,
     /// The characters typed since the last frame (the boxes').
     pub typed: Vec<char>,
-    /// The relay box's text as last typed.
-    pub relay_text: String,
     /// The running game's net state (None: no game, or none written since it started).
     net: Option<NetState>,
     state_read: Option<Instant>,
-    /// The Advanced fold is open.
-    advanced: bool,
     /// The Test connection under way.
     test: Option<Testing>,
     /// The last test's result, or why it could not run.
@@ -112,14 +99,6 @@ pub struct OnlineTab {
     /// The line from the game's net state (read_state), kept at not reached through the relay's retries.
     game_line: Option<OnlineLine>,
     latch: LineLatch,
-    /// The newest look's relay and the id it proved, kept by the next `set_relay` of its address.
-    found: Option<KnownRelay>,
-    /// The newest look's relay, known with another id than it proved: kept by an Enter on its address (`set_relay`
-    /// before the look again), dropped at the next text.
-    other_key: Option<KnownRelay>,
-    /// The newest look or test that reached a relay: its address and the game protocol its welcome named (None: it
-    /// did not say). The summary with no game leaves out a relay of another version at the address in use.
-    relay_seen: Option<(String, Option<u32>)>,
 }
 
 impl Drop for OnlineTab {
@@ -136,12 +115,6 @@ fn lock(c: &Arc<Mutex<Child>>) -> std::sync::MutexGuard<'_, Child> {
     c.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The relay's probe at `text`, under the game's product and version (the game's own sign-in's `app`).
-fn look(text: &str) -> Look {
-    let app = format!("{} {}", crate::online::glue::PRODUCT, mvs_version::VERSION);
-    probe_relay(text, &ClientOptions::new(&app, Instant::now()))
-}
-
 /// A port a LAN game may listen on: 1 to 65535 but the discovery port.
 fn port_of(text: &str) -> Option<u16> {
     let t = text.trim();
@@ -154,29 +127,20 @@ fn port_of(text: &str) -> Option<u16> {
 
 impl OnlineTab {
     pub fn new(file: &Path) -> OnlineTab {
-        let (file, relay_na) = read_online_presets(file, &mut |_| {});
         OnlineTab {
-            file,
-            relay_na,
-            regions: Regions::default(),
-            probe: None,
-            seq: 0,
-            status: Note::default(),
-            relay_bad: false,
+            file: read_online_config(file, &mut |_| {}),
+            pings: Vec::new(),
+            add_note: Note::default(),
+            added: 0,
             port_bad: false,
             lan_line: Note::default(),
             typed: Vec::new(),
-            relay_text: String::new(),
             net: None,
             state_read: None,
-            advanced: false,
             test: None,
             tested: None,
             game_line: None,
             latch: LineLatch::default(),
-            found: None,
-            other_key: None,
-            relay_seen: None,
         }
     }
 
@@ -262,16 +226,6 @@ impl OnlineTab {
     /// What the tab draws from the player's setting.
     pub fn view(&self, s: &OnlineSetting) -> OnlineSettingsView {
         let c = self.effective(s);
-        let address = relay_address(&self.file, s).unwrap_or_default();
-        let relay_now = if c.relay.is_some() || s.relay_on == Some(false) {
-            Note::default()
-        } else {
-            Note::new(w::RELAY_NO_ADDRESS, Tone::Plain)
-        };
-        let default = self.file.relay.clone().unwrap_or_default();
-        let region = self.file.relay_region.clone().unwrap_or_default();
-        // (what the region means, while the default relay is on: another relay's region is not known)
-        let far = !region.is_empty() && c.relay.as_deref().is_some_and(|r| same_address(r, &default));
         let lan_now = if c.lan.is_none() {
             Note::default()
         } else if self.lan_line.text.is_empty() {
@@ -279,77 +233,74 @@ impl OnlineTab {
         } else {
             self.lan_line.clone()
         };
-        // (the relay the game signed into when it runs: its own setting is read at its start, the launcher's may have changed)
-        let signed = self.net.as_ref().and_then(|n| n.relay.as_deref()).or(c.relay.as_deref()).unwrap_or_default();
-        let relay_up = w::relay_connected(signed);
-        let relay_now = self.backend_line(BackendKind::Relay, &relay_up, relay_now.clone()).unwrap_or(relay_now);
-        // (signed in to a relay of another game version: reached, not used)
-        let relay_now = match self.net.as_ref().and_then(|n| n.relay_proto) {
-            Some(p) if relay_now.tone == Tone::Ok => Note::new(w::relay_other_version(p, PROTOCOL), Tone::Warn),
-            _ => relay_now,
-        };
         let epic_now = self.backend_line(BackendKind::Epic, w::EPIC_SIGNED_IN, Note::default()).unwrap_or_default();
         let (line, line_detail) = self.line(&c);
+        let listed = match_server_list(&self.file, s);
         OnlineSettingsView {
-            live: self.net.is_some(),
-            tested_routes: self.tested.as_ref().and_then(|r| r.as_ref().ok()).map(summary_of_test),
-            summary: self.net.as_ref().map_or_else(|| summary_of_config(&c, self.relay_other(&c)), summary_of_state),
-            held: self.net.as_ref().is_some_and(|n| n.held),
-            relay: address,
-            relay_on: c.relay.is_some(),
-            relay_far: if far { w::relay_region(&region) } else { String::new() },
-            relay_default: default,
-            region_ms: self.regions.ping,
-            checking_regions: self.regions.pending.is_some(),
-            relay_na: self.relay_na.clone().unwrap_or_default(),
-            relay_region: region,
-            eos: c.eos,
-            lan: c.lan,
-            lan_port: c.lan.or(self.file.lan).unwrap_or(RELAY_PORT).to_string(),
-            direct: c.direct,
-            relay_status: self.status.clone(),
-            relay_trust: self.other_key.is_some(),
-            relay_now,
-            epic_now,
-            lan_now,
-            relay_bad: self.relay_bad,
-            port_bad: self.port_bad,
             line,
             line_detail,
+            held: self.net.as_ref().is_some_and(|n| n.held),
+            servers_full: listed.len() >= SERVERS_MAX,
+            servers: listed
+                .into_iter()
+                .map(|l| ServerRow {
+                    ping: self.ping_of(&l.server.address),
+                    address: l.server.address,
+                    name: l.server.name,
+                    on: l.on,
+                    added: l.added,
+                })
+                .collect(),
+            add_note: self.add_note.clone(),
+            added: self.added,
+            eos: c.eos,
+            epic_now,
+            lan_now,
+            lan: c.lan,
+            lan_port: c.lan.or(self.file.lan).unwrap_or(RELAY_PORT).to_string(),
+            port_bad: self.port_bad,
+            direct: c.direct,
             test: match &self.tested {
                 Some(Ok(r)) => net_test::notes(r),
                 Some(Err(why)) => vec![Note::new(w::test_failed(why), Tone::Bad)],
                 None => Vec::new(),
             },
             testing: self.test.is_some(),
-            test_trust: matches!(
-                &self.tested,
-                Some(Ok(r)) if r.relay_address.is_some() && r.other_key.as_ref().is_some_and(|(release, _)| !release)
-            ),
-            advanced: self.advanced,
         }
     }
 
-    /// The newest look or test found the relay `c` uses running another game version.
-    fn relay_other(&self, c: &OnlineConfig) -> bool {
-        match (&self.relay_seen, &c.relay) {
-            (Some((at, Some(p))), Some(r)) => *p != PROTOCOL && same_address(at, r),
-            _ => false,
-        }
+    fn ping_of(&self, address: &str) -> Ping {
+        self.pings.iter().find(|p| same_address(&p.address, address)).map_or(Ping::Checking, |p| p.ping)
     }
 
     /// The one line of online play: the game's while it runs (its net state; the update and self checks are the
     /// game's own and not in it), else the last test's, else "turned off" when every switch is off (None shown
     /// before a test).
     fn line(&self, c: &OnlineConfig) -> (Note, String) {
-        let line = if self.net.is_some() {
+        let text = |head: &str, detail: &str, tone| (Note::new(head, tone), detail.to_owned());
+        // (reached, and not usable: said unless Epic takes its place)
+        let version = || text(w::VERSION_TITLE, w::VERSION_HELP, Tone::Warn);
+        let lan_only = || text(w::LAN_ONLY, w::LAN_ONLY_HELP, Tone::Plain);
+        let line = if let Some(n) = &self.net {
+            let up = |k: BackendKind| n.backends.iter().any(|b| b.kind == k && b.on && b.online);
+            if up(BackendKind::Relay) && n.relay_proto.is_some() && !up(BackendKind::Epic) {
+                return version();
+            }
+            if up(BackendKind::Lan) && !up(BackendKind::Relay) && !up(BackendKind::Epic) && !signing_in(n) {
+                return lan_only();
+            }
             self.game_line.clone()
-        } else if let Some(Ok(r)) = &self.tested {
-            Some(line_of_test(r))
-        } else if c.relay.is_none() && !c.eos && c.lan.is_none() {
-            Some(OnlineLine::Offline(OfflineWhy::TurnedOff))
         } else {
-            None
+            match &self.tested {
+                Some(Err(why)) => return text(w::TEST_ERROR, &w::test_failed(why), Tone::Warn),
+                Some(Ok(r)) if r.relay_other_version().is_some() && r.uses != TestUses::Epic => return version(),
+                Some(Ok(r)) if r.uses == TestUses::Lan => return lan_only(),
+                Some(Ok(r)) => Some(line_of_test(r)),
+                None if c.relay.is_none() && !c.eos && c.lan.is_none() => {
+                    Some(OnlineLine::Offline(OfflineWhy::TurnedOff))
+                }
+                None => None,
+            }
         };
         line.map(|l| line_note(&l)).unwrap_or_default()
     }
@@ -426,9 +377,6 @@ impl OnlineTab {
         if t.obsolete {
             return true;
         }
-        if let Ok(r) = &got {
-            self.relay_seen = r.relay_address.clone().filter(|_| r.relay.is_ok()).map(|a| (a, r.relay_proto));
-        }
         if t.relay_only && got.is_ok() {
             if let Some(n) = &self.net {
                 self.tested = Some(got.map(|mut r| {
@@ -455,147 +403,116 @@ impl OnlineTab {
         }
     }
 
-    /// (the port's own) "Trust new key": the relay the look or the last test found known with another key than it
-    /// proved, kept with the new one; the test's lines dropped (they said the game will not use it) and the box's
-    /// address looked at again. The log line when the setting changed.
-    pub fn trust_new_key(&mut self, s: &mut OnlineSetting) -> Option<String> {
-        let tested = match &self.tested {
-            Some(Ok(r)) => match (&r.other_key, &r.relay_address) {
-                (Some((false, id)), Some(a)) => Some(KnownRelay { address: a.clone(), id: Some(id.clone()) }),
-                _ => None,
-            },
-            _ => None,
-        };
-        let k = self.other_key.take().or(tested)?;
-        let address = k.address.clone();
-        let changed = s.know_relay(&self.file, k);
-        if matches!(&self.tested, Some(Ok(r)) if r.other_key.as_ref().is_some_and(|(release, _)| !release)) {
-            self.tested = None;
-        }
-        let text = self.relay_text.clone();
-        if same_address(&text, &address) {
-            self.start_look(&text);
-        }
-        changed.then(|| w::relay_key_trusted(&address))
-    }
-
-    pub(super) fn check_regions(&mut self, choose: bool) {
-        let (Some(eu), Some(na)) = (&self.file.relay, &self.relay_na) else { return };
-        if !choose && self.regions.started.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
-            return;
-        }
-        let (tx, rx) = mpsc::channel();
-        for (i, address) in [eu.clone(), na.clone()].into_iter().enumerate() {
-            let tx = tx.clone();
+    /// Probes each match server whose last probe began PING_EVERY ago, or that has none (the page's while it is open).
+    pub fn check_servers(&mut self, s: &OnlineSetting) {
+        let listed = match_server_list(&self.file, s);
+        self.pings.retain(|p| listed.iter().any(|l| same_address(&l.server.address, &p.address)));
+        for l in listed {
+            let had = self.pings.iter().position(|p| same_address(&p.address, &l.server.address));
+            if had.is_some_and(|i| self.pings[i].pending.is_some() || self.pings[i].asked.elapsed() < PING_EVERY) {
+                continue;
+            }
+            let (tx, rx) = mpsc::channel();
+            let address = l.server.address.clone();
             std::thread::spawn(move || {
-                let _ = tx.send((i, look(&address)));
+                let app = format!("{} {}", crate::online::glue::PRODUCT, mvs_version::VERSION);
+                let _ = tx.send(probe_relay(&address, &ClientOptions::new(&app, Instant::now())));
             });
-        }
-        self.regions = Regions { started: Some(Instant::now()), pending: Some(rx), choose, ..Regions::default() };
-    }
-
-    pub(super) fn poll_regions(&mut self, s: &mut OnlineSetting) -> Option<String> {
-        let rx = self.regions.pending.as_ref()?;
-        let mut done = false;
-        loop {
-            match rx.try_recv() {
-                Ok((i, answer)) => {
-                    let address = if i == 0 { self.file.relay.as_deref()? } else { self.relay_na.as_deref()? };
-                    if let RelayProbe::Found { relay, ms, proto, .. } = answer
-                        && proto.is_none_or(|p| p == PROTOCOL)
-                        && mvs_protocol::relay_wire::is_key_id(&relay)
-                        && self.expected(s, address).is_none_or(|(expected, _)| expected == relay)
-                    {
-                        self.regions.ping[i] = Some(ms);
-                        self.regions.ids[i] = Some(relay);
-                    }
-                }
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    done = true;
-                    break;
-                }
+            // (the ping before stays shown while it is measured again)
+            let ping = had.map_or(Ping::Checking, |i| self.pings[i].ping);
+            let p = Pinged { address: l.server.address, ping, asked: Instant::now(), pending: Some(rx) };
+            match had {
+                Some(i) => self.pings[i] = p,
+                None => self.pings.push(p),
             }
         }
-        if !done && self.regions.started?.elapsed() < Duration::from_secs(12) {
-            return None;
+    }
+
+    /// The probes' answers that came.
+    pub fn poll_servers(&mut self) {
+        for p in &mut self.pings {
+            let Some(rx) = &p.pending else { continue };
+            p.ping = match rx.try_recv() {
+                Ok(r) => ping_of_probe(&r),
+                Err(mpsc::TryRecvError::Empty) => continue,
+                Err(mpsc::TryRecvError::Disconnected) => Ping::NoAnswer,
+            };
+            p.pending = None;
         }
-        self.regions.pending = None;
-        if !self.regions.choose || s.relay.is_some() || s.relay_on == Some(false) {
-            return None;
-        }
-        let i = mvs_ui::launcher::fastest_region(self.regions.ping)?;
-        let address = if i == 0 { self.file.relay.clone()? } else { self.relay_na.clone()? };
-        let id = self.regions.ids[i].take()?;
-        if self.expected(s, &address).is_some_and(|(expected, _)| expected != id) {
-            return None;
-        }
-        self.relay_text.clone_from(&address);
-        self.typed(&address);
-        self.found = Some(KnownRelay { address: address.clone(), id: Some(id) });
-        self.set_relay(s, &address)
     }
 
     pub fn restore(&mut self, s: &mut OnlineSetting) {
-        let known_relays = std::mem::take(&mut s.known_relays);
+        // (the main server's kept key goes too: a config that names none takes the one it proves next)
+        let mut known_relays = std::mem::take(&mut s.known_relays);
+        known_relays.retain(|k| !self.file.relay.as_ref().is_some_and(|r| same_address(&k.address, r)));
         *s = OnlineSetting { known_relays, ..OnlineSetting::default() };
-        self.relay_text = relay_address(&self.file, s).unwrap_or_default();
-        self.typed("");
+        self.add_note = Note::default();
         self.port_bad = false;
         self.lan_line = Note::default();
-        self.relay_seen = None;
     }
 
-    pub fn toggle_advanced(&mut self) {
-        self.advanced = !self.advanced;
-    }
-
-    /// Saves the box's address as the relay (empty: none), when it is one, with the id the newest look found it
-    /// proving (a relay known with another id: only after that look's bad line, an Enter trusting the new key). The
-    /// log line when the setting changed.
-    pub fn set_relay(&mut self, s: &mut OnlineSetting, text: &str) -> Option<String> {
-        let t = text.trim();
-        let (value, mut said) = if t.is_empty() {
-            (None, w::RELAY_NONE_SAVED.to_string())
-        } else if parse_address(t).is_some() {
-            (Some(t.to_string()), w::relay_saved(t))
+    /// The box's address as a match server of the player's own, turned on; the log line, or None with why it was not
+    /// taken in `add_note`.
+    pub fn add_server(&mut self, s: &mut OnlineSetting, text: &str) -> Option<String> {
+        let address = text.trim();
+        let listed = match_server_list(&self.file, s);
+        let why = if parse_address(address).is_none() {
+            w::NOT_AN_ADDRESS
+        } else if listed.iter().any(|l| same_address(&l.server.address, address)) {
+            w::SERVER_LISTED
+        } else if listed.len() >= SERVERS_MAX {
+            w::SERVERS_FULL
         } else {
-            return None;
+            self.add_note = Note::default();
+            self.added += 1;
+            s.match_servers.push(MatchServer { address: address.to_owned(), on: true });
+            return Some(w::server_added(address));
         };
-        // EU is also the file default. Keep an explicit choice so a future comparison cannot move the player.
-        let next = (self.relay_na.is_some() || self.file.relay != value).then_some(value);
-        let mut changed = s.relay != next;
-        s.relay = next;
-        // (only while the look's bad line stands for this very text: any typing drops it, `typed`)
-        if let Some(k) = self.other_key.take().filter(|k| k.address == t)
-            && s.know_relay(&self.file, k)
-        {
-            said = w::relay_key_trusted(t);
-            changed = true;
-        }
-        if let Some(k) = self.found.take().filter(|k| same_address(&k.address, t)) {
-            changed |= s.know_relay(&self.file, k);
-        }
-        changed.then_some(said)
+        self.add_note = Note::new(why, Tone::Bad);
+        None
     }
 
-    /// The relay's switch: off keeps the address (D6); on with no address takes online.json's.
-    pub fn toggle_relay(&self, s: &mut OnlineSetting) -> String {
-        if self.effective(s).relay.is_some() {
-            s.relay_on = Some(false);
-            return w::RELAY_OFF_SAVED.to_string();
+    /// The player's own server at `address` taken off the list; the log line when it changed.
+    pub fn remove_server(&mut self, s: &mut OnlineSetting, address: &str) -> Option<String> {
+        let l = match_server_list(&self.file, s).into_iter().find(|l| same_address(&l.server.address, address))?;
+        if !l.added || l.on && self.ways_on(s) == 1 {
+            return None;
         }
-        s.relay_on = None;
-        if relay_address(&self.file, s).is_none() {
-            s.relay = None;
-        }
-        w::RELAY_ON_SAVED.to_string()
+        s.match_servers.retain(|m| !same_address(&m.address, address));
+        Some(w::server_removed(address))
     }
 
-    pub fn toggle_eos(&self, s: &mut OnlineSetting) -> String {
+    /// A match server's switch; the log line when it changed (the last way to play a match stays on).
+    pub fn toggle_server(&mut self, s: &mut OnlineSetting, address: &str) -> Option<String> {
+        let l = match_server_list(&self.file, s).into_iter().find(|l| same_address(&l.server.address, address))?;
+        if l.on && self.ways_on(s) == 1 {
+            return None;
+        }
+        let on = !l.on;
+        s.match_servers.retain(|m| l.added || !same_address(&m.address, address));
+        // (one of online.json's follows the file while it is on)
+        match s.match_servers.iter_mut().find(|m| same_address(&m.address, address)) {
+            Some(m) => m.on = on,
+            None if on => {}
+            None => s.match_servers.push(MatchServer { address: l.server.address.clone(), on }),
+        }
+        let name = if l.server.name.is_empty() { &l.server.address } else { &l.server.name };
+        Some(w::server_switched(name, on))
+    }
+
+    /// How many ways to play a match are on: the match servers and Epic.
+    fn ways_on(&self, s: &OnlineSetting) -> usize {
+        match_server_list(&self.file, s).iter().filter(|l| l.on).count() + usize::from(self.effective(s).eos)
+    }
+
+    /// Epic's switch; the log line when it changed (the last way to play a match stays on).
+    pub fn toggle_eos(&self, s: &mut OnlineSetting) -> Option<String> {
         let on = !self.effective(s).eos;
+        if !on && self.ways_on(s) == 1 {
+            return None;
+        }
         s.eos = (self.file.eos != on).then_some(on);
-        if on { w::EPIC_ON_SAVED } else { w::EPIC_OFF_SAVED }.to_string()
+        Some(if on { w::EPIC_ON_SAVED } else { w::EPIC_OFF_SAVED }.to_string())
     }
 
     pub fn toggle_direct(&self, s: &mut OnlineSetting) -> String {
@@ -629,162 +546,26 @@ impl OnlineTab {
         let next = (self.file.lan != Some(port)).then_some(Some(port));
         (s.lan != next).then(|| s.lan = next).map(|()| w::lan_saved(port))
     }
+}
 
-    /// The relay box changed: an answer for the text before is stale now.
-    pub fn typed(&mut self, text: &str) {
-        self.seq += 1;
-        self.probe = None;
-        self.found = None;
-        self.other_key = None;
-        self.relay_bad = !text.trim().is_empty() && parse_address(text).is_none();
-        self.status = if self.relay_bad { Note::new(w::NOT_AN_ADDRESS, Tone::Bad) } else { Note::default() };
-    }
-
-    /// Looks at the address on a thread (nothing for an empty or bad one).
-    pub fn start_look(&mut self, text: &str) {
-        self.typed(text);
-        if text.trim().is_empty() || self.relay_bad {
-            return;
-        }
-        self.status = Note::new(w::LOOKING_RELAY, Tone::Plain);
-        let (tx, rx) = mpsc::channel();
-        let t = text.trim().to_string();
-        std::thread::spawn(move || {
-            let _ = tx.send(look(&t));
-        });
-        self.probe = Some((self.seq, text.to_string(), rx));
-    }
-
-    /// The newest look's answer, if it came: the text to save when it reached the relay.
-    pub fn poll(&mut self, s: &OnlineSetting) -> Option<String> {
-        let (seq, text, rx) = self.probe.as_ref()?;
-        let r = rx.try_recv().ok()?;
-        let (seq, text) = (*seq, text.clone());
-        self.probe = None;
-        if seq != self.seq || text != self.relay_text {
-            return None;
-        }
-        self.answer(s, text, r)
-    }
-
-    /// The id the relay at `address` must prove: online.json's relayId for the release's relay (true), else the one
-    /// kept for a relay the player said yes to (false); None: any.
-    fn expected(&self, s: &OnlineSetting, address: &str) -> Option<(String, bool)> {
-        if let (Some(f), Some(id)) = (&self.file.relay, &self.file.relay_id)
-            && same_address(f, address)
-        {
-            return Some((id.clone(), true));
-        }
-        s.known_relay(address).and_then(|k| k.id.clone()).map(|id| (id, false))
-    }
-
-    /// The look's answer for `text`: the line, and the text to save when it reached the relay and the relay proved
-    /// the key expected of it (or none was).
-    fn answer(&mut self, s: &OnlineSetting, text: String, r: Look) -> Option<String> {
-        match r {
-            RelayProbe::Failed(why) => {
-                self.relay_seen = None;
-                let saved = self.effective(s).relay.as_deref() == Some(text.trim());
-                self.status = Note::new(w::not_reached(&why, saved), Tone::Bad);
-                None
-            }
-            RelayProbe::Found { version, relay, ms, udp, proto, .. } => {
-                let address = text.trim();
-                match self.expected(s, address) {
-                    Some((want, true)) if want != relay => {
-                        self.status = Note::new(w::relay_other_key_release(&relay), Tone::Bad);
-                        return None;
-                    }
-                    Some((want, false)) if want != relay => {
-                        self.status = Note::new(w::relay_other_key_known(&relay), Tone::Bad);
-                        self.other_key = Some(KnownRelay { address: address.to_string(), id: Some(relay) });
-                        return None;
-                    }
-                    _ => {}
-                }
-                self.relay_seen = Some((address.to_string(), proto));
-                // (a relay UDP does not reach is a plain line, not a good one; one of another game version a warning:
-                // its address is kept all the same, the game skips it)
-                self.status = match proto.filter(|p| *p != PROTOCOL) {
-                    Some(p) => Note::new(w::relay_other_version(p, PROTOCOL), Tone::Warn),
-                    None => Note::new(w::reached(ms, version, udp), if udp { Tone::Ok } else { Tone::Plain }),
-                };
-                // (a probe that read no key id keeps nothing: the id is what the game is pinned to)
-                if mvs_protocol::relay_wire::is_key_id(&relay) {
-                    self.found = Some(KnownRelay { address: address.to_string(), id: Some(relay) });
-                }
-                Some(text)
-            }
-        }
+/// What a match server's probe says of it: it must take this game version's matches (one of before the match servers
+/// names no format).
+fn ping_of_probe(r: &RelayProbe) -> Ping {
+    match r {
+        RelayProbe::Found { ms, matches: Some(MATCH_FORMAT), .. } => Ping::Ms(*ms),
+        RelayProbe::Found { .. } => Ping::OtherVersion,
+        RelayProbe::Failed(_) => Ping::NoAnswer,
     }
 }
 
-/// (the port's own) Where custom games and matchmaking go with no game running, from the switches (the net service's
-/// order, service.rs open: the relay, then Epic, then LAN, else a local lobby; the queue on the relay or Epic alone).
-/// `relay_other`: the newest look or test found the relay running another game version, which the game skips.
-// Unverified: whether each one signs in is not known before the game runs; the summary says where it would go.
-pub fn summary_of_config(c: &OnlineConfig, relay_other: bool) -> OnlineSummary {
-    let relay = c.relay.is_some() && !relay_other;
-    let custom = if relay {
-        Way::Relay
-    } else if c.eos {
-        Way::Epic
-    } else if c.lan.is_some() {
-        Way::Lan
-    } else {
-        Way::Local
-    };
-    let queue = if relay {
-        Way::Relay
-    } else if c.eos {
-        Way::Epic
-    } else if relay_other && c.relay.is_some() {
-        Way::RelayVersion
-    } else {
-        Way::Off
-    };
-    OnlineSummary { custom, queue }
-}
-
-/// (the port's own) Where custom games and matchmaking go while the game runs, from its net state: the first of the
-/// order signed in (LAN: listening); else signing in while one on still is; else a local lobby, and matchmaking not
-/// available (signed out when the relay or Epic is on, else off). A relay signed in that runs another game version
-/// (`NetState::relay_proto`) is left out: matchmaking then says why when Epic is not signed in.
-pub fn summary_of_state(n: &NetState) -> OnlineSummary {
-    let of = |k: BackendKind| n.backends.iter().find(|b| b.kind == k && b.on);
-    let signed = |k: BackendKind| of(k).is_some_and(|b| b.online);
-    let other = n.relay_proto.is_some() && signed(BackendKind::Relay);
-    let up = |k: BackendKind| signed(k) && !(k == BackendKind::Relay && other);
-    let pending = |k: BackendKind| {
-        of(k).is_some_and(|b| !b.online && matches!(b.why, None | Some(OffWhy::SigningIn | OffWhy::Connecting { .. })))
-    };
-    let all = [BackendKind::Relay, BackendKind::Epic, BackendKind::Lan];
-    let custom = if up(BackendKind::Relay) {
-        Way::Relay
-    } else if up(BackendKind::Epic) {
-        Way::Epic
-    } else if up(BackendKind::Lan) {
-        Way::Lan
-    } else if all.into_iter().any(pending) {
-        Way::SigningIn
-    } else {
-        Way::Local
-    };
-    let online = [BackendKind::Relay, BackendKind::Epic];
-    let queue = if up(BackendKind::Relay) {
-        Way::Relay
-    } else if up(BackendKind::Epic) {
-        Way::Epic
-    } else if online.into_iter().any(pending) {
-        Way::SigningIn
-    } else if other {
-        Way::RelayVersion
-    } else if online.into_iter().any(|k| of(k).is_some()) {
-        Way::SignedOut
-    } else {
-        Way::Off
-    };
-    OnlineSummary { custom, queue }
+/// The main server or Epic is on its way in.
+fn signing_in(n: &NetState) -> bool {
+    n.backends.iter().any(|b| {
+        b.kind != BackendKind::Lan
+            && b.on
+            && !b.online
+            && matches!(b.why, None | Some(OffWhy::SigningIn | OffWhy::Connecting { .. }))
+    })
 }
 
 /// The game's sign-in as its net state has it (the menus' NetStatus): online while any backend is, else each one
@@ -797,24 +578,6 @@ fn status_of(n: &NetState) -> NetStatus {
         n.backends.iter().filter_map(|b| b.why.clone().map(|why| BackendOff { kind: b.kind, why })).collect();
     let why = if backends.is_empty() { StatusWhy::SigningIn } else { StatusWhy::Off { backends } };
     NetStatus { online: false, me: String::new(), why }
-}
-
-fn summary_of_test(r: &TestResult) -> OnlineSummary {
-    let custom = match r.uses {
-        TestUses::Relay | TestUses::RelaySlower => Way::Relay,
-        TestUses::Epic => Way::Epic,
-        TestUses::Lan => Way::Lan,
-        TestUses::Nothing => Way::Local,
-    };
-    let queue = match custom {
-        Way::Relay | Way::Epic => custom,
-        _ if r.relay_other_version().is_some() => Way::RelayVersion,
-        _ if r.relay_address.is_none() && matches!(r.epic, Err(OffWhy::NotOn | OffWhy::TurnedOff | OffWhy::Off)) => {
-            Way::Off
-        }
-        _ => Way::SignedOut,
-    };
-    OnlineSummary { custom, queue }
 }
 
 /// The line a test's result gives: what online uses, else why not.
@@ -936,21 +699,19 @@ fn wait_child(child: &Arc<Mutex<Child>>, stdout: Option<std::process::ChildStdou
 #[cfg(test)]
 mod tests {
     use mvs_net::service::api::{BackendState, DirectStatus};
+    use mvs_protocol::relay_wire::KnownRelay;
+    use mvs_protocol::version::PROTOCOL;
+    use mvs_settings::online::ServerEntry;
 
     use super::*;
 
     #[test]
     fn the_games_net_state_gives_the_sign_in_lines() {
         let mut tab = OnlineTab::new(Path::new("no such online.json"));
-        let s = OnlineSetting {
-            relay: Some(Some("relay.example.org".into())),
-            eos: Some(true),
-            lan: Some(Some(7777)),
-            ..OnlineSetting::default()
-        };
+        let s = OnlineSetting { eos: Some(true), lan: Some(Some(7777)), ..OnlineSetting::default() };
         // no game: the switches' lines alone
         let v = tab.view(&s);
-        assert!(v.relay_now.text.is_empty() && v.epic_now.text.is_empty() && v.lan_now.text.is_empty());
+        assert!(v.epic_now.text.is_empty() && v.lan_now.text.is_empty());
         let state = |kind, online, why| BackendState { kind, on: true, online, why };
         tab.net = Some(NetState {
             backends: vec![
@@ -970,7 +731,6 @@ mod tests {
             relay_proto: None,
         });
         let v = tab.view(&s);
-        assert_eq!(v.relay_now, Note::new(w::relay_connected("relay.example.org"), Tone::Ok));
         assert_eq!(v.epic_now.tone, Tone::Plain);
         assert!(v.epic_now.text.ends_with('.') && v.epic_now.text.starts_with(|c: char| c.is_uppercase()));
         assert_eq!(v.lan_now, Note::new(w::lan_listening(&["192.168.1.5:7778".into()], 7777, true), Tone::Ok));
@@ -983,117 +743,6 @@ mod tests {
         assert_eq!(r.epic, Err(OffWhy::Backend { text: "EOS_InvalidAuth".into() }));
         assert_eq!(r.lan, LanPort::Game(7778));
         assert_eq!(r.uses, TestUses::Relay);
-    }
-
-    const ID_A: &str = "r0123456789abcdef0123456789abcdef";
-    const ID_B: &str = "rfedcba9876543210fedcba9876543210";
-
-    fn found(id: &str) -> Look {
-        RelayProbe::Found { version: 7, relay: id.into(), ms: 20, udp: true, proto: Some(PROTOCOL), matches: None }
-    }
-
-    /// A tab over an online.json whose relay is `relay.example` pinned to ID_A.
-    fn pinned_tab() -> OnlineTab {
-        let mut tab = OnlineTab::new(Path::new("no such online.json"));
-        tab.file =
-            OnlineConfig { relay: Some("relay.example".into()), relay_id: Some(ID_A.into()), ..tab.file.clone() };
-        tab
-    }
-
-    /// The look's answer as the launcher's frame takes it: the text saved when it comes back (launcher.rs frame).
-    fn look_answer(tab: &mut OnlineTab, s: &mut OnlineSetting, text: &str, r: Look) -> Option<String> {
-        tab.relay_text = text.into();
-        tab.typed(text);
-        let text = tab.answer(s, text.to_string(), r)?;
-        tab.set_relay(s, &text)
-    }
-
-    /// The release's address proving another id: a bad line, nothing saved; proving its own: nothing kept (its id is
-    /// online.json's).
-    #[test]
-    fn the_releases_relay_must_prove_its_id() {
-        let mut tab = pinned_tab();
-        let mut s = OnlineSetting::default();
-        assert_eq!(look_answer(&mut tab, &mut s, "RELAY.example:7777", found(ID_B)), None);
-        assert_eq!(tab.status, Note::new(w::relay_other_key_release(ID_B), Tone::Bad));
-        assert_eq!(s, OnlineSetting::default());
-        // an Enter does not trust it
-        assert_eq!(tab.set_relay(&mut s, "relay.example"), None);
-        assert!(s.known_relays.is_empty());
-        let said = look_answer(&mut tab, &mut s, "relay.example", found(ID_A));
-        assert_eq!(said, None);
-        assert_eq!(tab.status.tone, Tone::Ok);
-        assert!(s.known_relays.is_empty());
-    }
-
-    /// A new address is kept with the id it proved; a known one proving another id: a bad line, then Enter trusts it.
-    #[test]
-    fn a_relays_new_key_is_trusted_by_a_second_enter() {
-        let mut tab = pinned_tab();
-        let mut s = OnlineSetting::default();
-        let said = look_answer(&mut tab, &mut s, "mine.example:9000", found(ID_A));
-        assert_eq!(said, Some(w::relay_saved("mine.example:9000")));
-        assert_eq!(s.relay, Some(Some("mine.example:9000".into())));
-        assert_eq!(s.known_relays, vec![KnownRelay { address: "mine.example:9000".into(), id: Some(ID_A.into()) }]);
-        // the same id again: nothing changes
-        assert_eq!(look_answer(&mut tab, &mut s, "mine.example:9000", found(ID_A)), None);
-        // another id: the bad line, nothing kept
-        assert_eq!(look_answer(&mut tab, &mut s, "Mine.example:9000", found(ID_B)), None);
-        assert_eq!(tab.status, Note::new(w::relay_other_key_known(ID_B), Tone::Bad));
-        assert_eq!(s.known_relays[0].id.as_deref(), Some(ID_A));
-        // more typing drops it; Enter on the address after the bad line trusts the new key
-        tab.typed("Mine.example:900");
-        assert_eq!(tab.set_relay(&mut s, "Mine.example:9000"), Some(w::relay_saved("Mine.example:9000")));
-        assert_eq!(s.known_relays[0].id.as_deref(), Some(ID_A));
-        // another spelling of the address than the one the bad line stands for: no trust
-        assert_eq!(look_answer(&mut tab, &mut s, "Mine.example:9000", found(ID_B)), None);
-        assert_eq!(tab.set_relay(&mut s, "mine.example:9000"), Some(w::relay_saved("mine.example:9000")));
-        assert_eq!(s.known_relays[0].id.as_deref(), Some(ID_A));
-        assert_eq!(look_answer(&mut tab, &mut s, "Mine.example:9000", found(ID_B)), None);
-        assert_eq!(tab.set_relay(&mut s, "Mine.example:9000"), Some(w::relay_key_trusted("Mine.example:9000")));
-        assert_eq!(s.known_relays[0].id.as_deref(), Some(ID_B));
-        assert_eq!(s.known_relays.len(), 1);
-        // a look that fails keeps nothing
-        let failed = look_answer(&mut tab, &mut s, "new.example", RelayProbe::Failed("nothing answers".into()));
-        assert_eq!((failed, s.known_relays.len()), (None, 1));
-    }
-
-    /// "Trust new key" keeps the id the look's bad line or the last test found: the link shows only then, and the
-    /// release's own relay is never trusted that way.
-    #[test]
-    fn trust_new_key_keeps_the_proved_id() {
-        let mut tab = pinned_tab();
-        let mut s = OnlineSetting::default();
-        look_answer(&mut tab, &mut s, "mine.example:9000", found(ID_A));
-        assert!(!tab.view(&s).relay_trust);
-        assert_eq!(tab.trust_new_key(&mut s), None);
-        // from the look's bad line
-        assert_eq!(look_answer(&mut tab, &mut s, "mine.example:9000", found(ID_B)), None);
-        assert!(tab.view(&s).relay_trust);
-        assert_eq!(tab.trust_new_key(&mut s), Some(w::relay_key_trusted("mine.example:9000")));
-        assert_eq!(s.known_relays[0].id.as_deref(), Some(ID_B));
-        assert!(!tab.view(&s).relay_trust);
-        // from the test's line
-        tab.relay_text.clear();
-        let id_c = "rfedcba9876543210fedcba98765432ff";
-        let r = TestResult {
-            relay: Ok((20, 7)),
-            other_key: Some((false, id_c.into())),
-            relay_address: Some("mine.example:9000".into()),
-            ..TestResult::default()
-        };
-        tab.tested = Some(Ok(r.clone()));
-        assert!(tab.view(&s).test_trust);
-        assert_eq!(tab.trust_new_key(&mut s), Some(w::relay_key_trusted("mine.example:9000")));
-        assert_eq!(s.known_relays[0].id.as_deref(), Some(id_c));
-        assert!(tab.tested.is_none() && !tab.view(&s).test_trust);
-        // the release's relay proving another key: no link, nothing kept
-        let release =
-            TestResult { other_key: Some((true, id_c.into())), relay_address: Some("relay.example".into()), ..r };
-        tab.tested = Some(Ok(release));
-        assert!(!tab.view(&s).test_trust);
-        assert_eq!(tab.trust_new_key(&mut s), None);
-        assert_eq!(s.known_relays.len(), 1);
     }
 
     /// The line from the game's state stays at not reached through the relay's next try.
@@ -1117,203 +766,150 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn config(relay: bool, eos: bool, lan: bool) -> OnlineConfig {
-        OnlineConfig {
-            relay: relay.then(|| "relay.example".to_string()),
-            eos,
-            lan: lan.then_some(7777),
-            ..OnlineConfig::default()
-        }
-    }
-
-    fn summary(custom: Way, queue: Way) -> OnlineSummary {
-        OnlineSummary { custom, queue }
-    }
-
-    /// With no game running: the relay, else Epic, else LAN, else a local lobby; matchmaking on the relay or Epic.
-    #[test]
-    fn the_summary_follows_the_switches() {
-        assert_eq!(summary_of_config(&config(true, true, true), false), summary(Way::Relay, Way::Relay));
-        assert_eq!(summary_of_config(&config(false, true, true), false), summary(Way::Epic, Way::Epic));
-        assert_eq!(summary_of_config(&config(false, false, true), false), summary(Way::Lan, Way::Off));
-        assert_eq!(summary_of_config(&config(false, false, false), false), summary(Way::Local, Way::Off));
-        // (a relay of another game version: left out)
-        assert_eq!(summary_of_config(&config(true, true, true), true), summary(Way::Epic, Way::Epic));
-        assert_eq!(summary_of_config(&config(true, false, true), true), summary(Way::Lan, Way::RelayVersion));
-        assert_eq!(summary_of_config(&config(true, false, false), true), summary(Way::Local, Way::RelayVersion));
-    }
-
-    /// A look at a relay of another game version: a warning line, the address kept all the same; the summary with no
-    /// game leaves that relay out while it is the one in use, until a look or test finds it on this game's version.
-    #[test]
-    fn a_look_at_a_relay_of_another_version_warns() {
-        let mut tab = default_tab();
-        let mut s = OnlineSetting::default();
-        let other = RelayProbe::Found {
-            version: 7,
-            relay: ID_A.into(),
-            ms: 20,
-            udp: true,
-            proto: Some(PROTOCOL - 1),
-            matches: None,
-        };
-        assert_eq!(
-            look_answer(&mut tab, &mut s, "mine.example:9000", other.clone()),
-            Some(w::relay_saved("mine.example:9000"))
-        );
-        assert_eq!(tab.status, Note::new(w::relay_other_version(PROTOCOL - 1, PROTOCOL), Tone::Warn));
-        let v = tab.view(&s);
-        assert_eq!(v.relay_status.tone, Tone::Warn);
-        assert_eq!(v.summary, summary(Way::Epic, Way::Epic));
-        tab.toggle_eos(&mut s);
-        assert_eq!(tab.view(&s).summary, summary(Way::Local, Way::RelayVersion));
-        // (another address in use: as before)
-        tab.set_relay(&mut s, "relay.example");
-        assert_eq!(tab.view(&s).summary, summary(Way::Relay, Way::Relay));
-        // (none said, an older relay: as before; this game's: the relay)
-        for proto in [None, Some(PROTOCOL)] {
-            let r = RelayProbe::Found { version: 7, relay: ID_A.into(), ms: 20, udp: true, proto, matches: None };
-            look_answer(&mut tab, &mut s, "mine.example:9000", r);
-            assert_eq!(tab.status, Note::new(w::reached(20, 7, true), Tone::Ok));
-            assert_eq!(tab.view(&s).summary, summary(Way::Relay, Way::Relay));
-        }
-        // (a test of the address in use says it too, and a failed look forgets it)
-        tab.tested = None;
-        let mut r = TestResult { relay: Ok((20, 7)), udp: Some(true), ..TestResult::default() };
-        r.relay_address = Some("mine.example:9000".into());
-        r.relay_proto = Some(PROTOCOL + 1);
-        tab.relay_seen = r.relay_address.clone().map(|a| (a, r.relay_proto));
-        assert_eq!(tab.view(&s).summary, summary(Way::Local, Way::RelayVersion));
-        look_answer(&mut tab, &mut s, "mine.example:9000", RelayProbe::Failed("nothing answers".into()));
-        assert_eq!(tab.view(&s).summary, summary(Way::Relay, Way::Relay));
-    }
-
-    /// While the game runs signed in to a relay of another game version: its line warns, and the summary leaves it
-    /// out (matchmaking says why when Epic is not signed in).
-    #[test]
-    fn a_running_games_relay_of_another_version_warns() {
-        let mut tab = default_tab();
-        let s = OnlineSetting::default();
-        let b = |kind, online, why| BackendState { kind, on: true, online, why };
-        let relay_up = b(BackendKind::Relay, true, None);
-        let epic_up = b(BackendKind::Epic, true, None);
-        let other = |backends| NetState {
-            backends,
-            relay: Some("relay.example".into()),
-            relay_proto: Some(PROTOCOL - 1),
-            ..NetState::default()
-        };
-        tab.net = Some(other(vec![relay_up.clone(), epic_up]));
-        let v = tab.view(&s);
-        assert_eq!(v.relay_now, Note::new(w::relay_other_version(PROTOCOL - 1, PROTOCOL), Tone::Warn));
-        assert_eq!(v.summary, summary(Way::Epic, Way::Epic));
-        tab.net = Some(other(vec![relay_up.clone()]));
-        assert_eq!(tab.view(&s).summary, summary(Way::Local, Way::RelayVersion));
-        let signing = b(BackendKind::Epic, false, Some(OffWhy::SigningIn));
-        assert_eq!(summary_of_state(&other(vec![relay_up.clone(), signing])), summary(Way::SigningIn, Way::SigningIn));
-        // (this game's: the relay as before)
-        tab.net = Some(NetState { relay_proto: None, ..other(vec![relay_up]) });
-        let v = tab.view(&s);
-        assert_eq!(v.relay_now, Note::new(w::relay_connected("relay.example"), Tone::Ok));
-        assert_eq!(v.summary, summary(Way::Relay, Way::Relay));
-    }
-
-    /// While the game runs: the first signed in of the order, signing in while one on still is, else a local lobby
-    /// and matchmaking signed out (or off when the relay and Epic are).
-    #[test]
-    fn the_summary_follows_the_games_net_state() {
-        let b = |kind, online, why| BackendState { kind, on: true, online, why };
-        let state = |backends| NetState { backends, ..NetState::default() };
-        let relay_down = b(BackendKind::Relay, false, Some(OffWhy::Retrying { text: "refused".into(), in_ms: 2000 }));
-        let epic_up = b(BackendKind::Epic, true, None);
-        let lan_up = b(BackendKind::Lan, true, None);
-        let all_up = state(vec![b(BackendKind::Relay, true, None), epic_up.clone(), lan_up.clone()]);
-        assert_eq!(summary_of_state(&all_up), summary(Way::Relay, Way::Relay));
-        assert_eq!(summary_of_state(&state(vec![relay_down.clone(), epic_up])), summary(Way::Epic, Way::Epic));
-        assert_eq!(
-            summary_of_state(&state(vec![relay_down.clone(), lan_up.clone()])),
-            summary(Way::Lan, Way::SignedOut)
-        );
-        assert_eq!(summary_of_state(&state(vec![lan_up])), summary(Way::Lan, Way::Off));
-        let signing = b(BackendKind::Epic, false, Some(OffWhy::SigningIn));
-        assert_eq!(
-            summary_of_state(&state(vec![relay_down.clone(), signing])),
-            summary(Way::SigningIn, Way::SigningIn)
-        );
-        assert_eq!(summary_of_state(&state(vec![relay_down])), summary(Way::Local, Way::SignedOut));
-        // (a backend in the state but not on: as if absent)
-        let off = BackendState { kind: BackendKind::Relay, on: false, online: false, why: Some(OffWhy::Off) };
-        assert_eq!(summary_of_state(&state(vec![off])), summary(Way::Local, Way::Off));
-        assert_eq!(summary_of_state(&NetState::default()), summary(Way::Local, Way::Off));
-    }
-
-    /// A tab over an online.json whose relay is `relay.example` in Europe.
-    fn default_tab() -> OnlineTab {
+    /// A tab over an online.json with the main server and one other.
+    fn tab() -> OnlineTab {
         let mut tab = OnlineTab::new(Path::new("no such online.json"));
+        let at = |address: &str, name: &str| ServerEntry { address: address.into(), name: name.into() };
         tab.file = OnlineConfig {
-            relay: Some("relay.example".into()),
-            relay_region: Some("Europe".into()),
+            relay: Some("eu.example".into()),
+            match_servers: vec![at("eu.example", "Europe"), at("na.example", "North America")],
+            eos: true,
+            lan: None,
             ..tab.file.clone()
         };
         tab
     }
 
-    /// The relay's switch keeps the address typed; on with none takes the default; the default's hint and region
-    /// line; "Use default" (the box's Enter on the default's address) gives the setting back to online.json.
+    fn rows(tab: &OnlineTab, s: &OnlineSetting) -> Vec<(String, bool, bool)> {
+        tab.view(s).servers.into_iter().map(|r| (r.address, r.on, r.added)).collect()
+    }
+
     #[test]
-    fn the_relays_switch_keeps_its_address() {
-        let mut tab = default_tab();
+    fn a_server_is_added_switched_and_removed() {
+        let mut tab = tab();
         let mut s = OnlineSetting::default();
-        let v = tab.view(&s);
-        assert_eq!((v.relay.as_str(), v.relay_on), ("relay.example", true));
-        assert_eq!((v.relay_default.as_str(), v.relay_region.as_str()), ("relay.example", "Europe"));
-        assert_eq!(v.relay_far, w::relay_region("Europe"));
-        assert_eq!(v.summary, summary(Way::Relay, Way::Relay));
-        // another address: no region line
-        assert_eq!(tab.set_relay(&mut s, "mine.example:9000"), Some(w::relay_saved("mine.example:9000")));
-        let v = tab.view(&s);
-        assert_eq!((v.relay.as_str(), v.relay_far.as_str()), ("mine.example:9000", ""));
-        // off: the address kept, the summary without the relay
-        assert_eq!(tab.toggle_relay(&mut s), w::RELAY_OFF_SAVED);
-        let v = tab.view(&s);
-        assert_eq!((v.relay.as_str(), v.relay_on), ("mine.example:9000", false));
-        assert_eq!(v.relay_now, Note::default());
-        assert_eq!(v.relay_far, "");
-        assert_eq!(v.summary, summary(Way::Epic, Way::Epic));
-        assert_eq!(tab.effective(&s).relay, None);
-        // on again: the same address
-        assert_eq!(tab.toggle_relay(&mut s), w::RELAY_ON_SAVED);
-        assert_eq!(tab.effective(&s).relay.as_deref(), Some("mine.example:9000"));
-        // Use default: the setting follows online.json again
-        assert_eq!(tab.set_relay(&mut s, "relay.example"), Some(w::relay_saved("relay.example")));
-        assert_eq!(s.relay, None);
-        // an emptied box: no relay, the switch shown off; on again takes the default
-        tab.set_relay(&mut s, "");
-        let v = tab.view(&s);
-        assert_eq!((v.relay.as_str(), v.relay_on), ("", false));
-        assert_eq!(v.relay_now, Note::new(w::RELAY_NO_ADDRESS, Tone::Plain));
-        tab.toggle_relay(&mut s);
+        for (bad, why) in [("not an address", w::NOT_AN_ADDRESS), ("EU.example:7777", w::SERVER_LISTED)] {
+            assert_eq!(tab.add_server(&mut s, bad), None);
+            assert_eq!(tab.view(&s).add_note.text, why);
+        }
+        assert_eq!(s, OnlineSetting::default());
+        assert_eq!(tab.add_server(&mut s, " mine.example:9000 "), Some(w::server_added("mine.example:9000")));
+        assert!(tab.view(&s).add_note.text.is_empty() && tab.view(&s).added == 1);
+        let row = |a: &str, on, added| (a.to_owned(), on, added);
+        let first = [row("eu.example", true, false), row("na.example", true, false)];
+        assert_eq!(rows(&tab, &s), [&first[..], &[row("mine.example:9000", true, true)]].concat());
+        // the player's own keeps its place while it is off
+        assert!(tab.toggle_server(&mut s, "mine.example:9000").is_some());
+        assert_eq!(rows(&tab, &s)[2], row("mine.example:9000", false, true));
+        // one of the file's leaves no entry once it is on again, and cannot be removed
+        assert_eq!(tab.toggle_server(&mut s, "na.example"), Some(w::server_switched("North America", false)));
+        assert_eq!(rows(&tab, &s)[1], row("na.example", false, false));
+        assert_eq!(tab.remove_server(&mut s, "na.example"), None);
+        assert_eq!(tab.toggle_server(&mut s, "na.example"), Some(w::server_switched("North America", true)));
+        assert_eq!(tab.remove_server(&mut s, "mine.example:9000"), Some(w::server_removed("mine.example:9000")));
         assert_eq!(s, OnlineSetting::default());
     }
 
-    /// The other switches as before, each against online.json's value; a running game's held change shows.
     #[test]
-    fn the_switches_and_a_held_change() {
-        let mut tab = default_tab();
+    fn no_more_servers_than_a_match_can_name() {
+        let mut tab = tab();
         let mut s = OnlineSetting::default();
-        assert_eq!(tab.toggle_eos(&mut s), w::EPIC_OFF_SAVED);
-        assert_eq!(s.eos, Some(false));
-        assert_eq!(tab.toggle_eos(&mut s), w::EPIC_ON_SAVED);
+        for i in 2..SERVERS_MAX {
+            assert!(!tab.view(&s).servers_full);
+            assert!(tab.add_server(&mut s, &format!("s{i}.example")).is_some());
+        }
+        assert!(tab.view(&s).servers_full);
+        assert_eq!(tab.add_server(&mut s, "more.example"), None);
+        assert_eq!(tab.view(&s).add_note.text, w::SERVERS_FULL);
+    }
+
+    #[test]
+    fn the_last_way_to_play_a_match_stays_on() {
+        let mut tab = tab();
+        let mut s = OnlineSetting::default();
+        tab.add_server(&mut s, "mine.example");
+        for a in ["eu.example", "na.example"] {
+            assert!(tab.toggle_server(&mut s, a).is_some());
+        }
+        assert!(tab.toggle_eos(&mut s).is_some());
+        assert_eq!(tab.toggle_server(&mut s, "mine.example"), None);
+        assert_eq!(tab.remove_server(&mut s, "mine.example"), None);
+        // Epic alone
+        assert_eq!(tab.toggle_eos(&mut s), Some(w::EPIC_ON_SAVED.to_string()));
+        assert!(tab.remove_server(&mut s, "mine.example").is_some());
+        assert_eq!(tab.toggle_eos(&mut s), None);
         assert_eq!(s.eos, None);
+    }
+
+    #[test]
+    fn a_ping_is_shown_until_the_next_one_and_a_gone_servers_is_forgotten() {
+        let mut tab = tab();
+        let s = OnlineSetting::default();
+        let found =
+            |ms, matches| RelayProbe::Found { version: 7, relay: "r".into(), ms, udp: true, proto: None, matches };
+        let put = |tab: &mut OnlineTab, address: &str, r: RelayProbe| {
+            let (tx, rx) = mpsc::channel();
+            tx.send(r).expect("sent");
+            tab.pings.retain(|p| p.address != address);
+            tab.pings.push(Pinged {
+                address: address.into(),
+                ping: Ping::Checking,
+                asked: Instant::now(),
+                pending: Some(rx),
+            });
+        };
+        put(&mut tab, "eu.example", found(24, Some(MATCH_FORMAT)));
+        put(&mut tab, "na.example", found(108, None));
+        put(&mut tab, "gone.example", RelayProbe::Failed("refused".into()));
+        let pings = |tab: &OnlineTab| tab.view(&s).servers.iter().map(|r| r.ping).collect::<Vec<_>>();
+        assert_eq!(pings(&tab), [Ping::Checking, Ping::Checking]);
+        tab.poll_servers();
+        assert_eq!(pings(&tab), [Ping::Ms(24), Ping::OtherVersion]);
+        assert_eq!(tab.ping_of("gone.example"), Ping::NoAnswer);
+        // (asked just now: none is probed again)
+        tab.check_servers(&s);
+        assert!(tab.pings.len() == 2 && tab.pings.iter().all(|p| p.pending.is_none()));
+        assert_eq!(pings(&tab), [Ping::Ms(24), Ping::OtherVersion]);
+    }
+
+    /// The line at the top names a main server of another version unless Epic takes its place, and LAN alone as such.
+    #[test]
+    fn the_line_says_what_can_be_played() {
+        let mut tab = tab();
+        let s = OnlineSetting::default();
+        let b = |kind, online, why| BackendState { kind, on: true, online, why };
+        let (relay, epic) = (b(BackendKind::Relay, true, None), b(BackendKind::Epic, true, None));
+        let (lan, signing) = (b(BackendKind::Lan, true, None), b(BackendKind::Epic, false, Some(OffWhy::SigningIn)));
+        let head = |tab: &mut OnlineTab, backends: Vec<BackendState>, relay_proto| {
+            tab.net = Some(NetState { backends, relay_proto, ..NetState::default() });
+            tab.view(&s).line.text
+        };
+        let other = Some(PROTOCOL - 1);
+        assert_eq!(head(&mut tab, vec![relay.clone()], other), w::VERSION_TITLE);
+        assert_ne!(head(&mut tab, vec![relay.clone(), epic], other), w::VERSION_TITLE);
+        assert_eq!(head(&mut tab, vec![lan.clone()], None), w::LAN_ONLY);
+        assert_ne!(head(&mut tab, vec![lan, signing], None), w::LAN_ONLY);
+        tab.net = None;
+        assert!(tab.view(&s).line.text.is_empty(), "nothing is known before a test");
+        tab.tested = Some(Ok(TestResult { uses: TestUses::Lan, ..TestResult::default() }));
+        assert_eq!(tab.view(&s).line.text, w::LAN_ONLY);
+        tab.tested = Some(Err("no program".into()));
+        assert_eq!(tab.view(&s).line.text, w::TEST_ERROR);
+        tab.settings_changed();
+        assert!(tab.view(&s).line.text.is_empty() && tab.view(&s).test.is_empty());
+    }
+
+    #[test]
+    fn the_lan_switch_and_a_held_change() {
+        let mut tab = tab();
+        let mut s = OnlineSetting::default();
         assert_eq!(tab.toggle_lan(&mut s, "9000"), w::lan_on_saved(9000));
         assert_eq!(s.lan, Some(Some(9000)));
         assert_eq!(tab.toggle_lan(&mut s, "9000"), w::LAN_OFF_SAVED);
         assert_eq!(s.lan, None);
         assert!(!tab.view(&s).held);
         tab.net = Some(NetState { held: true, ..NetState::default() });
-        let v = tab.view(&s);
-        assert!(v.held);
-        assert_eq!(v.summary, summary(Way::Local, Way::Off));
+        assert!(tab.view(&s).held);
     }
 
     /// A child's result and its JSON line.
@@ -1358,74 +954,25 @@ mod tests {
     }
 
     #[test]
-    fn online_preview_tracks_the_test_until_settings_change() {
-        let mut tab = OnlineTab::new(Path::new("no such online.json"));
-        let mut r =
-            TestResult { uses: TestUses::Lan, relay_address: Some("example.org".into()), ..TestResult::default() };
-        assert_eq!(summary_of_test(&r), OnlineSummary { custom: Way::Lan, queue: Way::SignedOut });
-        r.uses = TestUses::Epic;
-        tab.tested = Some(Ok(r));
-        assert_eq!(
-            tab.view(&OnlineSetting::default()).tested_routes,
-            Some(OnlineSummary { custom: Way::Epic, queue: Way::Epic })
-        );
-        tab.settings_changed();
-        assert!(tab.view(&OnlineSetting::default()).test.is_empty());
-    }
-
-    #[test]
-    fn restoring_connections_keeps_server_trust_and_discards_drafts() {
-        let mut tab = OnlineTab::new(Path::new("no such online.json"));
+    fn restoring_keeps_known_servers_and_discards_drafts() {
+        let mut tab = tab();
         let known = KnownRelay { address: "example.org".into(), id: None };
         let mut s = OnlineSetting {
             known_relays: vec![known.clone()],
-            relay_on: Some(false),
+            match_servers: vec![MatchServer { address: "mine.example".into(), on: true }],
             lan: Some(Some(7500)),
             eos: Some(false),
             direct: Some(true),
-            ..Default::default()
         };
         tab.set_port(&mut s, "abc");
-        tab.typed("bad address");
+        tab.add_server(&mut s, "bad address");
         tab.restore(&mut s);
         assert_eq!(s, OnlineSetting { known_relays: vec![known], ..Default::default() });
-        assert!(!tab.port_bad && !tab.relay_bad);
-    }
-
-    fn compare(tab: &mut OnlineTab, eu: Look, na: Look) {
-        let (tx, rx) = mpsc::channel();
-        tx.send((1, na)).unwrap();
-        tx.send((0, eu)).unwrap();
-        tab.regions = Regions { pending: Some(rx), started: Some(Instant::now()), choose: true, ..Regions::default() };
-    }
-
-    #[test]
-    fn fastest_region_only_until_the_player_chooses() {
-        let mut tab = OnlineTab::new(Path::new("no such online.json"));
-        tab.file.relay = Some("eu.example".into());
-        tab.file.relay_id = Some(ID_A.into());
-        tab.relay_na = Some("na.example".into());
-        let mut s = OnlineSetting::default();
-        let mut fast = found(ID_B);
-        if let RelayProbe::Found { ms, .. } = &mut fast {
-            *ms = 5;
-        }
-        compare(&mut tab, found(ID_A), fast.clone());
-        assert!(tab.poll_regions(&mut s).is_some());
-        assert_eq!(tab.effective(&s).relay.as_deref(), Some("na.example"));
-        assert_eq!(tab.regions.ping, [Some(20), Some(5)]);
+        assert!(!tab.port_bad && tab.add_note.text.is_empty());
+        // the main server's kept key goes
+        let main = tab.file.relay.clone().unwrap();
+        s.known_relays.push(KnownRelay { address: main, id: Some("r1".into()) });
         tab.restore(&mut s);
-        compare(&mut tab, found(ID_A), fast.clone());
-        tab.set_relay(&mut s, "eu.example");
-        let mut saved = mvs_settings::online::online_setting_of(&serde_json::to_value(&s).unwrap(), &tab.file);
-        assert!(tab.poll_regions(&mut saved).is_none());
-        assert_eq!(saved.relay, Some(Some("eu.example".into())));
-        tab.restore(&mut s);
-        compare(&mut tab, found(ID_B), RelayProbe::Failed(String::new()));
-        assert!(tab.poll_regions(&mut s).is_none());
-        assert_eq!(tab.regions.ping, [None, None]);
-        compare(&mut tab, RelayProbe::Failed(String::new()), fast);
-        assert!(tab.poll_regions(&mut s).is_some());
-        assert_eq!(tab.effective(&s).relay.as_deref(), Some("na.example"));
+        assert_eq!(s.known_relays.len(), 1);
     }
 }

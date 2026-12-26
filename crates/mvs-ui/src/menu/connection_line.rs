@@ -1,5 +1,5 @@
 //! (the port's own) The custom lobby's connection line, a status label under the page's title: the state in capitals
-//! ("ONLINE", "LAN", "OFFLINE") and what the lobby is connected through ("via Game Server", "via Epic" or the host's
+//! ("ONLINE", "LAN", "OFFLINE") and what the lobby is connected through ("via MVS Classic", "via Epic" or the host's
 //! address); a local lobby says why in one to three words, and what to do is the line's tip. The round trip is the
 //! top-right ping line's, not the line's. The build's lobby has no such line (WBP_CustomGame shows the room code alone).
 
@@ -82,7 +82,7 @@ mod tests {
     #[test]
     fn each_online_state_has_its_words() {
         let l = line(&SessionLink::Relay);
-        assert_eq!((l.state, l.head, l.detail.as_str()), (LineState::Online, "ONLINE", "via Game Server"));
+        assert_eq!((l.state, l.head, l.detail.as_str()), (LineState::Online, "ONLINE", "via MVS Classic"));
         assert!(l.how.is_none());
         let l = line(&SessionLink::Epic);
         assert_eq!((l.head, l.detail.as_str()), ("ONLINE", "via Epic"));

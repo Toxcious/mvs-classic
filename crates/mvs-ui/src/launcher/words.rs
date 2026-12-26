@@ -1,6 +1,5 @@
 //! The launcher's words (app/launcher/index.html and launcher.ts): the port's own, which the beta has no line for.
 
-use super::Way;
 use super::import_view::{CheckWhy, GroupName, Say, Why};
 
 pub const TAGLINE: &str = "The 2023 Open Beta, playable again from your own copy.";
@@ -171,14 +170,8 @@ pub const TAB_GENERAL: &str = "General";
 pub const TAB_FILES: &str = "Game files";
 pub const TAB_ABOUT: &str = "About";
 pub const TAB_ONLINE: &str = "Online";
-pub const RELAY: &str = "Game server";
-pub const RELAY_DESC: &str = "Used for custom games, party invites and matchmaking.";
-pub const RELAY_PLACEHOLDER: &str = "Server address, for example relay.example.org";
 pub const EOS_LABEL: &str = "Epic Online Services";
-pub const EOS_DESC: &str =
-    "Used for custom games and party invites, and for matchmaking when no game server is available.";
 pub const LAN_LABEL: &str = "Local network (LAN)";
-pub const LAN_DESC: &str = "Host and join custom games on the same local network. Windows may ask for firewall access.";
 pub const LAN_PORT: &str = "LAN port";
 pub const DIRECT_LABEL: &str = "Direct connections";
 pub const DIRECT_DESC: &str = "Connects players directly in custom games when both have this enabled, which can lower latency. Players connected this way can see each other's IP address.";
@@ -357,24 +350,10 @@ pub fn say(s: &Say) -> String {
 }
 
 // The Online tab's sentences (launcher.ts drawOnline / probe / savePort).
-pub const NOT_AN_ADDRESS: &str = "Enter a valid address, such as relay.example.org. Add :port at the end if the \
-                                  server does not use port 7777.";
-pub const LOOKING_RELAY: &str = "Connecting to the game server…";
-pub const RELAY_NO_ADDRESS: &str = "No server address.";
 /// The sign-in lines while the game runs (launcher.ts drawBackend / drawLan, the game's net state).
 pub const EPIC_SIGNED_IN: &str = "Signed in to Epic Online Services.";
 pub const LAN_ON: &str = "Enabled.";
 pub const LAN_NO_NETWORK: &str = "This PC is not connected to a network, so other players cannot join its LAN games.";
-pub fn relay_connected(address: &str) -> String {
-    format!("Connected to the game server at {address}.")
-}
-/// The relay reached runs another version of the game (`theirs`, this game `ours`): the look's line, the running
-/// game's and the test's.
-pub fn relay_other_version(theirs: u32, ours: u32) -> String {
-    format!(
-        "This server runs a different game version ({theirs}, this game uses {ours}), so it cannot be used for custom games or matchmaking."
-    )
-}
 /// A sign-in under way: the reason as a sentence.
 pub fn sign_in_pending(why: &str) -> String {
     sentence(why)
@@ -405,9 +384,6 @@ fn sentence(why: &str) -> String {
     }
     s
 }
-pub const RELAY_NONE_SAVED: &str = "Game server removed";
-pub const RELAY_ON_SAVED: &str = "Game server enabled";
-pub const RELAY_OFF_SAVED: &str = "Game server disabled";
 pub const EPIC_ON_SAVED: &str = "Epic Online Services enabled";
 pub const EPIC_OFF_SAVED: &str = "Epic Online Services disabled";
 pub const LAN_OFF_SAVED: &str = "LAN play disabled";
@@ -415,9 +391,6 @@ pub const DIRECT_ON_SAVED: &str = "Direct connections enabled";
 pub const DIRECT_OFF_SAVED: &str = "Direct connections disabled";
 pub const EM_ONLINE: &str = "Online";
 
-pub fn relay_saved(t: &str) -> String {
-    format!("Game server set to {t}")
-}
 pub fn lan_saved(port: u16) -> String {
     format!("LAN port set to {port}")
 }
@@ -427,80 +400,14 @@ pub fn lan_on_saved(port: u16) -> String {
 pub fn bad_port(discovery: u16) -> String {
     format!("Enter a port from 1 to 65535 (the default is 7777). Port {discovery} is reserved for finding LAN games.")
 }
-pub fn not_reached(why: &str, saved: bool) -> String {
-    let tail = if saved {
-        "The address is kept, and the game will keep trying to connect."
-    } else {
-        "Press Enter to use this address anyway."
-    };
-    format!("Could not connect: {why}. {tail}")
-}
-/// The probe's answer: its hello's time, the relay's wire version, whether UDP got through.
-pub fn reached(ms: u64, version: u32, udp: bool) -> String {
-    let way = if udp {
-        "UDP is available."
-    } else {
-        "UDP is blocked, possibly by a firewall. Matches use TCP, which can add lag."
-    };
-    format!("Connected ({ms} ms, wire version {version}). {way}")
-}
-/// The look's relay proved another key than the one expected (its id `id`): the release's own relay (the game will
-/// not connect to it), one played on before (Trust new key under it, or a second Enter, trusts the new key).
-pub fn relay_other_key_release(id: &str) -> String {
-    format!(
-        "The server at this address could not be verified as the official game server (its ID is {id}), so the game will not connect to it."
-    )
-}
-pub fn relay_other_key_known(id: &str) -> String {
-    format!(
-        "This server's key has changed since you last played on it (its ID is now {id}). It may not be the same server. If you trust it, select Trust new key."
-    )
-}
-/// (the port's own) The link under a relay that proved another key than the one kept for it.
-pub const TRUST_NEW_KEY: &str = "Trust new key";
-pub fn relay_key_trusted(t: &str) -> String {
-    format!("New key trusted for the game server at {t}")
-}
 pub fn not_saved(e: &str) -> String {
     format!("The setting could not be saved: {e}")
 }
 
-// The Online tab's summary and the default relay (the port's own).
-pub const SUMMARY_CUSTOM: &str = "Custom games";
-pub const SUMMARY_QUEUE: &str = "Matchmaking";
-/// A way of the summary: its words, and what they mean ('' none), dim after them.
-pub fn way(w: Way) -> (&'static str, &'static str) {
-    match w {
-        Way::Relay => ("Game server", ""),
-        Way::Epic => ("Epic Online Services", ""),
-        Way::Lan => ("Local network", ""),
-        Way::Local => ("Local lobby", "this PC and bots only"),
-        Way::SigningIn => ("Signing in…", ""),
-        Way::Off => ("Not available", "needs the game server or Epic Online Services"),
-        Way::SignedOut => ("Not available", "not signed in"),
-        Way::RelayVersion => ("Not available", "the game server runs a different game version"),
-    }
-}
 /// A change the running game takes once its lobby or queue closes.
 pub const APPLIES_LATER: &str = "Applies when you leave the lobby";
-/// Under the relay's box: online.json's relay, and where it is hosted when the file says.
-pub fn relay_default(address: &str, region: &str) -> String {
-    if region.is_empty() { format!("Default: {address}") } else { format!("Default: {address} (hosted in {region})") }
-}
-pub const USE_DEFAULT: &str = "Use default";
-/// What the default relay's region means for a player far from it.
-pub fn relay_region(region: &str) -> String {
-    format!("When players are far from {region}, matches can use Epic Online Services for a shorter route.")
-}
-
-// The Online tab's Test connection and its Advanced fold (the port's own).
-pub const ADVANCED: &str = "Advanced";
+// The Online page's Test connection (the port's own).
 pub const TEST_CONNECTION: &str = "Test connection";
-/// The test's box before a test has run.
-pub const TEST_HINT: &str =
-    "Press Test connection to check the game server, UDP, Epic Online Services and your LAN port.";
-/// The status card before the game runs or a test is done.
-pub const LINE_UNTESTED: &str = "Not tested yet";
 pub const TESTING: &str = "Testing the connection…";
 pub const COPY_TEST: &str = "Copy result";
 pub const TEST_COPIED: &str = "Test result copied to the clipboard";
@@ -509,23 +416,22 @@ pub fn test_failed(why: &str) -> String {
     format!("The test could not run: {why}.")
 }
 pub fn test_relay_reached(ms: u64) -> String {
-    format!("Game server reached ({ms} ms).")
+    format!("MVS Classic server reached ({ms} ms).")
 }
 pub fn test_relay_not_reached(why: &str) -> String {
-    format!("Game server not reached: {why}.")
+    format!("MVS Classic server not reached: {why}.")
 }
-/// The relay reached proved another key than the one expected (`release`: the release's own relay).
-pub fn test_relay_other_key(release: bool, id: &str) -> String {
-    let whose = if release {
-        "its key is not the one this version of the game expects"
-    } else {
-        "its key has changed since you last played on it"
-    };
-    let then =
-        if release { "The game will not use it" } else { "The game will not use it until you select Trust new key" };
-    format!("Game server reached, but {whose} (its ID is {id}). {then}.")
+/// The main server runs another version of the game (`theirs`, this game `ours`).
+pub fn relay_other_version(theirs: u32, ours: u32) -> String {
+    format!(
+        "The MVS Classic server runs a different game version ({theirs}, this game uses {ours}), so it cannot be used."
+    )
 }
-pub const TEST_NO_RELAY: &str = "No game server set.";
+/// The main server proved another key than the one expected of it (its id `id`).
+pub fn test_relay_other_key(id: &str) -> String {
+    format!("The MVS Classic server could not be verified (its ID is {id}), so the game will not connect to it.")
+}
+pub const TEST_NO_RELAY: &str = "No MVS Classic server set.";
 pub const TEST_UDP_ON: &str = "UDP is available.";
 pub const TEST_UDP_OFF: &str = "UDP is blocked, possibly by a firewall. Matches use TCP, which can add lag.";
 pub const TEST_EPIC_ON: &str = "Signed in to Epic Online Services.";
@@ -539,9 +445,9 @@ pub fn test_lan_free(port: u16) -> String {
 pub fn test_lan_in_use(port: u16) -> String {
     format!("LAN port {port} is in use by another program. LAN games will use the next free port.")
 }
-pub const TEST_USES_RELAY: &str = "Online play will use the game server.";
-pub const TEST_USES_RELAY_SLOWER: &str = "Online play will use the game server over TCP.";
-pub const TEST_USES_EPIC: &str = "Online play will use Epic Online Services.";
+pub const TEST_USES_RELAY: &str = "Online play will use the MVS Classic server.";
+pub const TEST_USES_RELAY_SLOWER: &str = "Online play will use the MVS Classic server over TCP.";
+pub const TEST_USES_EPIC: &str = "Online play will use Epic Online Services, for custom games and matchmaking.";
 pub const TEST_USES_LAN: &str = "Online play is limited to custom games on your local network.";
 pub const TEST_USES_NOTHING: &str = "Online play is unavailable with these settings.";
 /// The test child ended with no result (`test_failed`'s why).
@@ -920,8 +826,6 @@ pub const LINK_DESKTOP: &str = "Desktop";
 pub const LINK_START: &str = if cfg!(windows) { "Start menu" } else { "Applications menu" };
 pub const ADD_LINK: &str = "Add shortcut";
 pub const LINK_EXISTS: &str = "Added";
-pub const EPIC_HELP: &str =
-    "Used for custom games and invites, and for matchmaking when the game server is unavailable.";
 pub const LAN_HELP: &str = if cfg!(windows) {
     "Play custom games on the same Wi-Fi or wired network. Windows may ask for firewall access."
 } else {
@@ -944,93 +848,62 @@ pub const REBUILD_CONFIRM: &str = "Rebuild all game files now?";
 pub const REBUILD_TIME: &str = "This can take several minutes. You won't be able to play until it finishes.";
 pub const REBUILD_GAME: &str = "Rebuild";
 pub const START_REBUILD: &str = "Start rebuild";
-pub const CONNECTIONS: &str = "Connection settings";
-pub const CONNECTION_STATUS: &str = "Overview";
 pub const CHECK_PLAY: &str = "Check your connection";
 pub const CONNECTION_HINT: &str = "See whether custom games and matchmaking are available.";
-pub const PLAY_SERVER: &str = "Game server";
-pub const PLAY_SERVER_HELP: &str = "Used for custom games, invites and matchmaking.";
-pub const CHANGE_SERVER: &str = "Change server";
-pub const SERVER_ENTER: &str = "Enter the server address. Only use a server you trust.";
 pub const DETAILS_OPEN: &str = "Show test details";
 pub const DETAILS_CLOSE: &str = "Hide test details";
-pub const CONFIGURED: &str = "Your setup";
-pub const IN_GAME_NOW: &str = "In your game";
-pub const CHECK_RESULT: &str = "Test results";
 pub const TEST_ERROR: &str = "The test couldn't finish";
 pub const LAN_ONLY: &str = "Local network only";
-pub const LAN_ONLY_HELP: &str = "Custom games are available on your local network. For matchmaking, check the game server and Epic Online Services under Advanced.";
-pub const NO_SERVICES: &str = "Online play is off";
-pub const NO_SERVICES_HELP: &str = "Turn on the game server or Epic Online Services under Advanced.";
-pub const VERSION_HELP: &str =
-    "The server runs a different game version. Check for updates or choose another server under Connection settings.";
+pub const LAN_ONLY_HELP: &str = "Custom games are available on your local network. Matchmaking needs the MVS Classic server or Epic Online Services.";
+pub const VERSION_HELP: &str = "The MVS Classic server runs a different game version. Check for updates.";
 pub const VERSION_TITLE: &str = "Game versions don't match";
-pub const TEST_OK: &str = "Online play is available";
 pub const RETEST: &str = "Test again";
 pub const TEST_WAIT: &str = "Checking your connection…";
 pub const TEST_WAIT_HELP: &str = "Checking custom games and matchmaking.";
-pub fn play_scope(route: Way) -> &'static str {
-    match route {
-        Way::Relay | Way::Epic => "Available",
-        Way::Lan => "Local network only",
-        Way::Local => "This PC only",
-        Way::SigningIn => "Signing in…",
-        Way::SignedOut | Way::RelayVersion | Way::Off => "Unavailable",
-    }
-}
 pub const COPY_ERROR: &str = "Couldn't copy to the clipboard";
 pub const RELEASE_LABEL: &str = "Installed version";
 pub const COPY_VERSION: &str = "Copy version";
 pub const ABOUT_BODY: &str = "MVS Classic is a free fan project that brings back the 2023 MultiVersus Open Beta. The launcher builds the game on your PC using files from your own copy.";
-pub fn play_success(route: Way) -> &'static str {
-    if route == Way::Epic {
-        "Epic is available for custom games and matchmaking."
-    } else {
-        "The game server is available for custom games and matchmaking."
-    }
+
+// The Online page (the port's own).
+pub const MATCH_SERVERS: &str = "Match servers";
+pub const MATCH_SERVERS_HELP: &str = "Each match runs on the option with the lowest ping for everyone in it.";
+/// `last`: the server that is used when nothing else works ("Europe").
+pub fn match_servers_foot(last: &str) -> String {
+    format!(
+        "The player list and invites work the same, whatever you turn off here. Matches use {last} when no other option works."
+    )
 }
-pub const CHECK_FAILED: &str = "Couldn't connect online";
-pub const CHECK_FAILED_HELP: &str = "Check your internet connection and try again. If it still fails, check the server address under Connection settings.";
-pub fn route_detail(route: Way) -> &'static str {
-    match route {
-        Way::Lan => "Local network (LAN)",
-        Way::Local => "Local players and bots",
-        Way::SigningIn => "",
-        Way::Off => "Game server and Epic are off",
-        Way::SignedOut => "No online connection",
-        Way::RelayVersion => "Different game version",
-        Way::Relay | Way::Epic => way(route).0,
-    }
+pub const EPIC_ROW: &str = "Connects players through Epic's servers, which cover many regions";
+pub const ADDED_BY_YOU: &str = "Added by you";
+pub const ONE_LEFT: &str = "At least one option has to stay on.";
+pub const ADD_SERVER: &str = "Add server";
+pub const ADD_SERVER_HELP: &str = "A match can use this server only when every player in it has added it.";
+pub const SERVER_PLACEHOLDER: &str = "Server address, for example play.example.org";
+/// Under the install folder's box: the folder the launcher would take.
+pub const USE_DEFAULT: &str = "Use default";
+pub const ADD_YES: &str = "Add";
+pub const REMOVE_SERVER: &str = "Remove";
+pub const NOT_AN_ADDRESS: &str = "Enter a valid address, such as play.example.org. Add :port at the end if the \
+                                  server does not use port 7777.";
+pub const SERVER_LISTED: &str = "This server is already in the list.";
+pub const SERVERS_FULL: &str = "The list is full. Remove a server to add another.";
+pub const CHECKING_PING: &str = "Checking…";
+pub const PING_NO_ANSWER: &str = "No answer";
+pub const PING_OTHER_VERSION: &str = "Different version";
+pub fn ping(ms: u64) -> String {
+    format!("{ms} ms")
 }
-pub const COMMUNITY: &str = "MVS Classic community server";
-pub const CUSTOM_SERVER: &str = "Custom server";
-pub const SERVER_DISABLED: &str = "Game server off";
-pub const SERVER_INTRO: &str = "Used for custom games, invites and matchmaking.";
-pub const SERVER_PRIVATE: &str = "Matchmaking and the player list include only players on this server.";
-pub const SERVER_ENABLE: &str = "Turn on the game server under Advanced to use this address.";
-pub const SERVER_MISSING: &str = "No server selected";
-pub const SERVER_ADD: &str = "Select Change server to enter an address.";
-pub const APPLY_SERVER: &str = "Use server";
-pub const LAN_PLAY: &str = "Play over LAN";
-pub const RESET_NETWORK: &str = "Restore recommended settings";
-pub const ONLINE_RESTORED: &str = "Restored recommended connection settings";
-pub const RESET_HELP: &str = "Reset the server and all connection options?";
+pub fn server_added(address: &str) -> String {
+    format!("Match server {address} added")
+}
+pub fn server_removed(address: &str) -> String {
+    format!("Match server {address} removed")
+}
+pub fn server_switched(name: &str, on: bool) -> String {
+    format!("Match server {name} {}", if on { "enabled" } else { "disabled" })
+}
+pub const RESET_NETWORK: &str = "Restore default settings";
+pub const RESET_HELP: &str = "Restore the defaults? Servers you added are removed.";
 pub const RESET_YES: &str = "Restore";
-pub const ADVANCED_HELP: &str = "Server, Epic Online Services and direct connections";
-
-pub const SAVE_SERVER: &str = "Save address";
-
-pub const EU: &str = "EU";
-pub const NA: &str = "NA";
-pub const NORTH_AMERICA: &str = "North America";
-pub const REGIONS_HELP: &str = "Both servers can be used from anywhere. To play together, select the same one.";
-
-pub const CHECKING_PING: &str = "Checking ping…";
-pub const NO_PING: &str = "Ping unavailable";
-pub fn region_ping(ms: Option<u64>, checking: bool) -> String {
-    match ms {
-        Some(n) => format!("{n} ms"),
-        None if checking => "…".into(),
-        None => "—".into(),
-    }
-}
+pub const ONLINE_RESTORED: &str = "Default online settings restored";
