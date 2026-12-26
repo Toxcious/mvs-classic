@@ -149,10 +149,16 @@ fn skin_meshes(m: &MeshCtx<'_, '_>, pkg: &str, with_paths: bool) -> Result<Props
         entry.insert("tags".into(), shape(cx, m.key, &tags)?);
         let mprops = properties(&mesh)?;
         let skel = text(mprops.get("Skeleton")).map(short_name);
+        let socket = m.scs_socket.get(key).map_or("None", String::as_str);
+        // A mod's mesh may name no Skeleton (Troll's, ColossalTitan's; the beta's all name one): a body part, unless
+        // the pawn hangs its component on a socket.
+        // Unverified: the build gives it the master pose by its own bones' names, whatever its Skeleton; assumed, not
+        // read from the exe.
+        let on_body = skel.map_or(socket == "None", |k| k.to_lowercase() == m.body_skeleton.to_lowercase());
         // (asset names are without case: Morty's c019_ / C019_)
-        if skel.unwrap_or_default().to_lowercase() != m.body_skeleton.to_lowercase() {
-            entry.insert("skeleton".into(), skel.map_or(Value::Null, |k| s(format!("Skeleton'{k}'"))));
-            entry.insert("socket".into(), s(m.scs_socket.get(key).map_or("None", String::as_str)));
+        if !on_body {
+            entry.insert("skeleton".into(), s(format!("Skeleton'{}'", skel.unwrap_or("None"))));
+            entry.insert("socket".into(), s(socket));
             props.push(entry);
         } else {
             body.push(entry);
