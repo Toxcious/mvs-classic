@@ -1,5 +1,5 @@
 # The default set of a plain sim-trace run: each match runs a region of the sim no other kept match runs
-# (tools/check/sim-coverage.js, 271727 regions over 162 matches, at commit da8177b6f00e706606f65739f43ea5b6461b47ba).
+# (tools/check/sim-coverage.js, 272110 regions over 163 matches, at commit d3cbe957aa636dc5b5e4e1d010c80ae9bd8b2c16).
 arya-arya
 arya-combat
 batman-batman
@@ -8,6 +8,7 @@ big-3v3
 big-ffa8
 blackadam-blackadam
 blackadam-combat
+blackadam-shaggy
 bot-batman
 bot-expert
 bot-ffa-a
@@ -15,11 +16,11 @@ bot-ffa-b
 bot-ffa-c
 bot-garnet
 bot-gizmo
+bot-jake
+bot-lab-3
 bot-lab-7
 bot-lab-8
-bot-lvl1
 bot-marvin
-bot-steven
 bot-stripe
 bot-tomandjerry
 bot-velma
@@ -28,7 +29,6 @@ bugs-combat
 bugs-shaggy
 creature-combat
 creature-creature
-creature-shaggy
 ffa-items-a
 ffa-items-b
 ffa-items-c
@@ -47,11 +47,11 @@ harley-harley
 harley-shaggy
 irongiant-combat
 irongiant-irongiant
-irongiant-shaggy
 jake-combat
 jake-jake
 layout-rise
 lebron-combat
+lebron-lebron
 lebron-shaggy
 m4-flow
 m5-combat
@@ -71,6 +71,7 @@ mut-silly
 rick-combat
 rick-rick
 rick-shaggy
+shaggy-parry
 skin-hearts
 skin-intro
 skin-props-bugs
@@ -91,7 +92,6 @@ stage-treehouse
 stage-trophy
 steven-combat
 steven-melon-combat
-steven-shaggy
 steven-steven
 stripe-shaggy
 stripe-stripe
@@ -120,5 +120,4 @@ waves-100
 waves-endless
 wheel-combat
 wonderwoman-combat
-wonderwoman-shaggy
 wonderwoman-wonderwoman
