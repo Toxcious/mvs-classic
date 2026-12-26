@@ -9,30 +9,28 @@ use mvs_data::fighter::{
 use mvs_data::{CharData, F32s, GameData, Value};
 use std::sync::Arc;
 
+mod guards;
+pub use guards::Guard;
+pub(crate) use guards::{check, lookup};
+mod profile;
+pub use profile::Profile;
+
 #[derive(Clone, Debug)]
 pub struct Definition(Arc<CharData>);
 
 impl Definition {
-    pub fn new(id: &str, speed: f64, jump: f64) -> Result<Self, String> {
-        if !valid_id(id) {
+    pub fn new(id: &str, profile: Profile) -> Result<Self, String> {
+        if !mvs_data::is_package_key(id) {
             return Err(format!("invalid package id {id}"));
         }
-        if !(100.0..=2000.0).contains(&speed) || !(100.0..=3000.0).contains(&jump) {
-            return Err(format!("{id}: speed or jump outside supported range"));
-        }
-        Ok(Self(Arc::new(body(id, speed, jump))))
+        profile.validate().map_err(|why| format!("{id}: {why}"))?;
+        Ok(Self(Arc::new(body(id, profile))))
     }
-}
 
-pub fn valid_id(id: &str) -> bool {
-    id.len() <= 64
-        && id.strip_prefix("mod.").is_some_and(|s| {
-            s.split('.').count() >= 2
-                && s.split('.').all(|part| {
-                    part.starts_with(|c: char| c.is_ascii_lowercase())
-                        && part.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
-                })
-        })
+    pub fn with_guards(mut self, guards: Vec<Guard>) -> Result<Self, String> {
+        guards::compile(Arc::make_mut(&mut self.0), guards)?;
+        Ok(self)
+    }
 }
 
 pub fn lab_world(mut data: GameData, seed: i32, setup: &MatchSetup, defs: &[Definition]) -> Result<World, String> {
@@ -46,10 +44,13 @@ pub fn lab_world(mut data: GameData, seed: i32, setup: &MatchSetup, defs: &[Defi
     World::bind_match(Arc::new(data), seed, setup, &ids).map_err(|e| e.to_string())
 }
 
-fn body(id: &str, speed: f64, jump: f64) -> CharData {
+fn body(id: &str, p: Profile) -> CharData {
+    let speed = p.speed;
+    let radius = crate::math::narrow(p.radius);
+    let extent = crate::math::narrow(p.half_height) - radius;
     const CLIP: &str = "PackageBody";
     // Two identical frames. Root XY, two capsule endpoints, radius. No skeleton or root motion.
-    let frame = [0.0, 0.0, 0.0, -50.0, 0.0, 0.0, 50.0, 0.0, 40.0];
+    let frame = [0.0, 0.0, 0.0, -extent, 0.0, 0.0, extent, 0.0, radius];
     CharData {
         key: id.into(),
         perks: None,
@@ -69,8 +70,8 @@ fn body(id: &str, speed: f64, jump: f64) -> CharData {
                 is_2d: true,
                 capsule: true,
                 abs_scale: None,
-                radius: 40.0,
-                half_height: 90.0,
+                radius: p.radius,
+                half_height: p.half_height,
                 vbone: None,
                 on_capsule: Some(true),
                 is_box: None,
@@ -145,24 +146,24 @@ fn body(id: &str, speed: f64, jump: f64) -> CharData {
             anim_sets: None,
             anim_set_blend: None,
             max_walk: speed,
-            max_walk_crouched: speed * 0.5,
-            crouched_half: 60.0,
+            max_walk_crouched: speed * p.crouch_ratio,
+            crouched_half: p.crouched_half,
             max_custom_speed: speed,
             max_fly_speed: speed,
-            jump_velocity: jump,
-            max_jump_height: 260.0,
-            max_double_jump_height: 240.0,
-            max_wall_jump_height: 240.0,
-            fast_fall_speed: 2400.0,
+            jump_velocity: p.jump,
+            max_jump_height: p.jump_height,
+            max_double_jump_height: p.double_jump_height,
+            max_wall_jump_height: p.wall_jump_height,
+            fast_fall_speed: p.fast_fall,
             key: id.into(),
-            max_jumps: 2.0,
+            max_jumps: f64::from(p.jumps),
             max_hover_speed: None,
             hover_speed_mult: 1.0,
-            cap_half: 90.0,
+            cap_half: p.half_height,
             rest_gap: 0.0,
-            cap_radius: 40.0,
-            inner_cap_radius: 36.0,
-            inner_cap_half: 86.0,
+            cap_radius: p.radius,
+            inner_cap_radius: p.radius - p.inset,
+            inner_cap_half: p.half_height - p.inset,
             mesh_scale: 1.0,
             mesh_x: 0.0,
             sfx: Sfx {
@@ -193,7 +194,7 @@ fn body(id: &str, speed: f64, jump: f64) -> CharData {
                 hold: Default::default(),
             },
             nav_sets: Default::default(),
-            throw_speed: 1500.0,
+            throw_speed: p.throw_speed,
             taunts: Default::default(),
             rock: false,
             use_2d: true,
@@ -209,7 +210,7 @@ fn body(id: &str, speed: f64, jump: f64) -> CharData {
             anim: SetExtra { alt_idle_delay: f64::INFINITY, crouch_run: None, edge_idle: None, run_rate_land: false },
             anim_sets: None,
             knock_back_shapes: vec!["Body".into()],
-            default_terminal: 1800.0,
+            default_terminal: p.terminal,
         },
         fighter: FighterData {
             pawn: ["AttacksNormalGround", "AttacksNormalAir", "AttacksSpecialGround", "AttacksSpecialAir"]

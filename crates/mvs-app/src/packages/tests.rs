@@ -46,10 +46,27 @@ impl Directory {
 }
 impl Drop for Directory {
     fn drop(&mut self) {
-        for f in ["a.json", "b.json", "Bad.json"] {
+        for f in ["a.json", "b.json", "Bad.json", "desktop.ini"] {
             let _ = fs::remove_file(self.0.join(f));
         }
         let _ = fs::remove_dir(&self.0);
+    }
+}
+
+#[test]
+fn profile_defaults_and_geometry() {
+    let manifest = |fields: &str| {
+        serde_json::from_str::<Manifest>(&format!(r#"{{"format":1,"id":"mod.test.a","name":"A","version":1{fields}}}"#))
+    };
+    let m = manifest(r#","radius":30,"jump":1234"#).unwrap();
+    assert_eq!(m.profile.speed, 700.);
+    assert_eq!(m.profile.jump, 1234.);
+    assert_eq!(m.profile.radius, 30.);
+    assert!(manifest(r#","unknown":100"#).is_err());
+    assert!(manifest(r#","speed":400,"speed":500"#).is_err());
+    for fields in [r#","radius":80"#, r#","inset":40"#, r#","terminal":2500"#, r#","jumps":0"#] {
+        let m = manifest(fields).unwrap();
+        assert!(Definition::new(&m.id, m.profile).is_err());
     }
 }
 
@@ -87,6 +104,7 @@ fn rejects_broken_catalogs() {
 #[test]
 fn same_id_restart_and_removal() {
     let d = Directory::new("revision");
+    fs::write(d.0.join("desktop.ini"), "irrelevant").unwrap();
     d.write("b.json", B, 800, &[]);
     d.write("a.json", A, 500, &[]);
     let before = key(d.read().unwrap(), A, B);
@@ -197,4 +215,69 @@ fn package_match() {
     let clean = vanilla.bind(vanilla.data(&store).unwrap()).unwrap();
     assert!(!clean.data.chars.contains_key(A));
     assert!(key(Plan::default(), A, B).data(&store).is_err());
+}
+
+#[test]
+fn rejects_invalid_guards() {
+    let d = Directory::new("guards-invalid");
+    let g = serde_json::json!({"kind":"equipped","name":"ready","tag":"Item"});
+    for guards in [
+        vec![g.clone(), g.clone()],
+        vec![serde_json::json!({"kind":"has_buff","name":"ready","class":"../bad"})],
+        vec![serde_json::json!({"kind":"unknown","name":"ready"})],
+    ] {
+        fs::write(
+            d.0.join("a.json"),
+            serde_json::json!({"format":1,"id":A,"name":"A","version":1,"guards":guards}).to_string(),
+        )
+        .unwrap();
+        assert!(d.read().unwrap_err().contains("a.json"));
+    }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn package_guards() {
+    use mvs_sim::fighter::{anim::branches::cond_reset_ok, equip_add, equip_remove};
+    let store = mvs_store::Store::open(std::env::var("MVS_STORE").unwrap()).unwrap();
+    let d = Directory::new("guards");
+    fs::write(
+        d.0.join("a.json"),
+        serde_json::json!({"format":1,"id":A,"name":"A","version":1,"guards":[
+            {"kind":"equipped","name":"ready","tag":"RockMesh"},
+            {"kind":"has_buff","name":"slow","class":"Buff_SlowDown_C"},
+            {"kind":"has_buff","name":"exact","class":"Buff_SlowDown_C","exact":true}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let k = key(d.read().unwrap(), A, A);
+    let mut w = k.bind(k.data(&store).unwrap()).unwrap();
+    let [a, b] = [w.players[0], w.players[1]];
+    let [ready, slow, exact, tag, class] =
+        ["@guard.ready", "@guard.slow", "@guard.exact", "RockMesh", "Buff_SlowDown_C"]
+            .map(|s| w.names.get(s).unwrap_or_else(|| panic!("{s}")));
+    assert!(!cond_reset_ok(&mut w, a, slow));
+    assert!(!cond_reset_ok(&mut w, b, exact));
+    assert!(!mvs_sim::combat::buffs::has_buff(&w, a, class));
+    assert!(!cond_reset_ok(&mut w, a, ready));
+    equip_add(&mut w, a, tag);
+    assert!(cond_reset_ok(&mut w, a, ready));
+    assert!(!cond_reset_ok(&mut w, b, ready));
+    equip_remove(&mut w, a, tag);
+    assert!(!cond_reset_ok(&mut w, a, ready));
+    // A package-only match has no defaults for this data-defined buff.
+    // Test a real grant in a mixed match, still reading the package pawn.
+    let k = key(d.read().unwrap(), A, "shaggy");
+    let mut w = k.bind(k.data(&store).unwrap()).unwrap();
+    let a = w.players[0];
+    let [slow, exact, class] = ["@guard.slow", "@guard.exact", "Buff_SlowDown_C"].map(|s| w.names.get(s).unwrap());
+    assert!(!cond_reset_ok(&mut w, a, slow));
+    mvs_sim::combat::buffs::spawn_buff(&mut w, a, class, 1., None, Some(a), false, None).unwrap();
+    for c in [slow, exact] {
+        assert!(cond_reset_ok(&mut w, a, c));
+        assert!(!mvs_sim::combat::buffs::has_buff(&w, w.players[1], class));
+    }
+    mvs_sim::world::reset::reset(&mut w);
+    assert!(!cond_reset_ok(&mut w, a, exact));
 }

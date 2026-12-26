@@ -807,7 +807,7 @@ impl Hud {
                 // BaseFighter @154343: Broker.SetCharacterForPlayer(PlayerIndex, HydraCharacterData)
                 portrait: {
                     let key = p.character.as_deref().unwrap_or("shaggy");
-                    if cfg!(feature = "custom-fighters") && key.starts_with("mod.") {
+                    if cfg!(feature = "custom-fighters") && mvs_data::is_package_key(key) {
                         Some(key.to_owned())
                     } else {
                         b.portraits.get(key).and_then(|m| brush_path(b, m))

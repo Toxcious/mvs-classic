@@ -602,7 +602,7 @@ fn release_keyboard(devices: &mut Devices) {
 /// "Attached UI v3 Bottom" / "Top"_GEN_VARIABLE's RelativeLocation.Z: the pawn's own component, else BaseFighter's.
 fn widget_z(data: &GameData, key: &str, which: &str) -> f64 {
     #[cfg(feature = "custom-fighters")]
-    if mvs_sim::package::valid_id(key) {
+    if mvs_data::is_package_key(key) {
         // Procedural HUD anchors are relative to the capsule half-height.
         return if which == "Top" { 1.15 } else { -1.15 };
     }

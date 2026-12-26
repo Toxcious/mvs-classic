@@ -201,7 +201,7 @@ impl Painter<'_> {
         // SImage: ColorAndOpacity x the brush's TintColor
         let color: Rgba = std::array::from_fn(|i| x.color[i] * x.brush_tint[i]);
         #[cfg(feature = "custom-fighters")]
-        if let Some(key) = x.tex.as_deref().filter(|k| k.starts_with("mod.")) {
+        if let Some(key) = x.tex.as_deref().filter(|k| mvs_data::is_package_key(k)) {
             self.push(clip, none, crate::lab_body::portrait(&geometry, key, a));
             return;
         }

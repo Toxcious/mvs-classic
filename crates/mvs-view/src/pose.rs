@@ -721,7 +721,7 @@ impl ViewPoser {
         p.mesh(store, SANDWICH)?;
         for f in world.all_ids() {
             #[cfg(feature = "custom-fighters")]
-            if mvs_sim::package::valid_id(world.names.str(world.fighter(f).ch)) {
+            if mvs_data::is_package_key(world.names.str(world.fighter(f).ch)) {
                 // The Lab paints this pawn from the capsule. No mesh record to retry on sync.
                 p.refused.push(world.fighter(f).id);
                 continue;
@@ -1295,7 +1295,7 @@ impl ViewPoser {
     // (hudAt is null for a dead fighter and the presented point otherwise, the view's own `visible` aside)
     pub fn hud_point(&self, w: &World, f: FighterId, alpha: f32) -> Option<HudPoint> {
         #[cfg(feature = "custom-fighters")]
-        if mvs_sim::package::valid_id(w.names.str(w.fighter(f).ch)) {
+        if mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) {
             let pawn = w.fighter(f);
             let b = &pawn.body;
             let mix = |a: f32, b: f32| f64::from(a + (b - a) * alpha);

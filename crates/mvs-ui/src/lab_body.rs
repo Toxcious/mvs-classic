@@ -83,7 +83,7 @@ pub(crate) fn portrait(g: &PaintGeometry, key: &str, alpha: f64) -> Element {
     image
 }
 
-pub fn draw(c: &mut Canvas<'_>, key: &str, center: [f64; 2], scale: f64, face: f64, stride: f64, hit: bool) {
-    let element = model(key, face, stride, hit, |u, v| [center[0] + u * scale, center[1] + v * scale], 1.);
+pub fn draw(c: &mut Canvas<'_>, key: &str, center: [f64; 2], scale: [f64; 2], face: f64, stride: f64, hit: bool) {
+    let element = model(key, face, stride, hit, |u, v| [center[0] + u * scale[0], center[1] + v * scale[1]], 1.);
     c.list.push(c.layer, None, DrawEffects::NONE, element);
 }

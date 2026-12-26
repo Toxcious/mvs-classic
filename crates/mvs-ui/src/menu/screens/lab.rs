@@ -80,7 +80,7 @@ fn lerp(a: Rgba, b: Rgba, t: f64) -> Rgba {
 fn display_name(cx: &Cx<'_>, character: Option<&str>) -> String {
     match character {
         #[cfg(feature = "custom-fighters")]
-        Some(c) if c.starts_with("mod.") => cx
+        Some(c) if mvs_data::is_package_key(c) => cx
             .lab
             .as_ref()
             .and_then(|l| l.packages().iter().find(|r| r.fighter.as_deref() == Some(c)))
@@ -242,7 +242,7 @@ impl LabPlayerPanelCharacter {
             return;
         }
         #[cfg(feature = "custom-fighters")]
-        if self.local_human && c.fighter.as_deref().is_some_and(|k| k.starts_with("mod.")) {
+        if self.local_human && c.fighter.as_deref().is_some_and(mvs_data::is_package_key) {
             cx.emit(self, |p| &p.character_selected, &(c.fighter.clone(), String::new(), false));
             return;
         }
@@ -295,7 +295,7 @@ impl LabPlayerPanelCharacter {
             None => "MI_Quad_RandomChar_Lab".to_string(),
         };
         #[cfg(feature = "custom-fighters")]
-        let tex = self.character.as_ref().filter(|k| k.starts_with("mod.")).cloned().unwrap_or(tex);
+        let tex = self.character.as_ref().filter(|k| mvs_data::is_package_key(k)).cloned().unwrap_or(tex);
         let p = find(cx, "characterPortrait");
         wd(cx, p).tex = Some(tex);
     }
@@ -717,7 +717,10 @@ impl LabPlayerPanel {
         set_vis(
             cx,
             "UI_LAB_PlayerPanel_Perks",
-            if c.character.as_deref().is_some_and(|k| !k.starts_with("mod.")) {
+            if c.character
+                .as_deref()
+                .is_some_and(|k| !cfg!(feature = "custom-fighters") || !mvs_data::is_package_key(k))
+            {
                 Vis::SelfHitTestInvisible
             } else {
                 Vis::Hidden

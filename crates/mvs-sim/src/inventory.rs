@@ -32,9 +32,10 @@ fn fighter_inventory() {
     writeln!(pipe).unwrap();
     for path in data.paths() {
         let bytes = data.bytes(path).unwrap();
-        let size = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        let json = mvs_data::value::entry_json(&bytes).unwrap();
+        let size = json.len();
         writeln!(pipe, "{path} {size}").unwrap();
-        pipe.write_all(&bytes[8..8 + size]).unwrap();
+        pipe.write_all(json).unwrap();
     }
     drop(pipe);
     assert!(child.wait().unwrap().success());

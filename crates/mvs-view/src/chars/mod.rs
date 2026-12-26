@@ -353,7 +353,7 @@ pub(crate) static RULES: [&[(&str, MeshRule)]; 23] = [
 /// `renderOf`: a character's entry. A key with no module stops here.
 pub(crate) fn render_of(key: &str) -> &'static CharRender {
     #[cfg(feature = "custom-fighters")]
-    if mvs_sim::package::valid_id(key) {
+    if mvs_data::is_package_key(key) {
         return &CharRender::GENERIC;
     }
     match ENTRIES.iter().find(|(k, _)| *k == key) {

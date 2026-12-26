@@ -19,6 +19,19 @@
 //! Every value keeps the bits the bind gave it (value.rs); the canonical dump (dump.rs) of a record equal to the
 //! dump of its entry's own value is the check that the types lose nothing.
 
+/// Reserved namespace for offline package fighters. An ID alone never authorizes binding.
+pub fn is_package_key(id: &str) -> bool {
+    cfg!(feature = "custom-fighters")
+        && id.len() <= 64
+        && id.strip_prefix("mod.").is_some_and(|s| {
+            s.split('.').count() >= 2
+                && s.split('.').all(|part| {
+                    part.starts_with(|c: char| c.is_ascii_lowercase())
+                        && part.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+                })
+        })
+}
+
 pub mod boxes;
 pub mod def;
 pub mod dump;

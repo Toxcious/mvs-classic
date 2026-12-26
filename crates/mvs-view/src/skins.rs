@@ -595,7 +595,7 @@ impl FighterDraws {
     pub fn read(pack: &mvs_store::Pack, materials: std::sync::Arc<mvs_store::Pack>, key: &str) -> Result<FighterDraws> {
         // Effects warm every key in the match. Procedural Lab bodies have no store meshes or actors.
         #[cfg(feature = "custom-fighters")]
-        if mvs_sim::package::valid_id(key) {
+        if mvs_data::is_package_key(key) {
             return Ok(Self::of_actors(serde_json::Value::Null, materials));
         }
         let tail = format!("/{key}.{key}").to_lowercase();

@@ -927,6 +927,10 @@ pub fn cond(w: &mut World, f: FighterId, c: Name) -> bool {
         Some(Condition::Fn(check)) => check(w, f),
         Some(Condition::Class(k)) => conditions::check(w, f, c, k),
         None => {
+            #[cfg(feature = "custom-fighters")]
+            if let Some(ok) = crate::package::check(w, f, c) {
+                return ok;
+            }
             warn_text(w, &format!("unknown condition {}", w.names.str(c)));
             false
         }
@@ -939,6 +943,8 @@ pub fn cond_reset(w: &mut World, f: FighterId, c: Name) {
     match w.registry.conditions.get(w.names.str(c)).copied() {
         Some(Condition::Fn(_)) => {}
         Some(Condition::Class(k)) => conditions::reset(w, f, c, k),
+        #[cfg(feature = "custom-fighters")]
+        None if crate::package::lookup(w, f, c).is_some() => {}
         None => warn_text(w, &format!("unknown condition {}", w.names.str(c))),
     }
 }

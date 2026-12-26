@@ -316,7 +316,7 @@ impl Tile for CollectionCharacterItem {
         Self::bg_color(cx, "BackingColor");
         self.update_appearance(cx);
         #[cfg(feature = "custom-fighters")]
-        if let Some(d) = self.data.as_ref().filter(|d| d.portrait.starts_with("mod.")) {
+        if let Some(d) = self.data.as_ref().filter(|d| mvs_data::is_package_key(&d.portrait)) {
             let short: String = d.display_name.chars().take(8).collect();
             set_text(cx, "MLevelLabel", &short);
             set_vis(cx, "MLevelLabel", Vis::SelfHitTestInvisible);
@@ -778,7 +778,7 @@ impl PMCharacterInfo {
         cx.visit::<CharacterTypeInfo, _>(ty, |t, cx| t.set_character(cx, &c2));
         set_vis(cx, "contentOverlay", if self.has_set_character { Vis::SelfHitTestInvisible } else { Vis::Hidden });
         set_text(cx, "nameLabel", &c.display_name.to_uppercase());
-        wd(cx, ty).vis = if cfg!(feature = "custom-fighters") && c.portrait.starts_with("mod.") {
+        wd(cx, ty).vis = if cfg!(feature = "custom-fighters") && mvs_data::is_package_key(&c.portrait) {
             Vis::Collapsed
         } else {
             Vis::Visible

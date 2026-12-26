@@ -1,10 +1,7 @@
 //! Offline Lab only. Read one bounded, flat directory, never paths supplied by a manifest.
 //! Keep the validated definitions and the identity of their exact bytes together.
 use crate::app::{MatchKind, Shell};
-use mvs_sim::{
-    MatchSetup,
-    package::{Definition, valid_id},
-};
+use mvs_sim::{MatchSetup, package::Definition};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,8 +19,10 @@ struct Manifest {
     id: String,
     version: u32,
     name: String,
-    speed: f64,
-    jump: f64,
+    #[serde(default)]
+    guards: Vec<mvs_sim::package::Guard>,
+    #[serde(flatten)]
+    profile: mvs_sim::package::Profile,
     #[serde(default)]
     requires: Vec<Dependency>,
 }
@@ -60,13 +59,15 @@ impl Plan {
         let mut files = Vec::new();
         for file in fs::read_dir(root).map_err(|e| format!("{}: {e}", root.display()))? {
             let entry = file.map_err(|e| e.to_string())?;
+            let path = entry.path();
+            if path.extension().is_none_or(|s| s != "json") {
+                continue;
+            }
             if files.len() >= 32 {
                 return Err("at most 32 package files".into());
             }
-            let path = entry.path();
             let label = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
             if !entry.file_type().is_ok_and(|t| t.is_file())
-                || path.extension().is_none_or(|s| s != "json")
                 || label.is_empty()
                 || label.len() > 80
                 || !label.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'))
@@ -94,10 +95,10 @@ impl Plan {
             {
                 return Err(at("invalid format, version or name".into()));
             }
-            let definition = Definition::new(&m.id, m.speed, m.jump).map_err(at)?;
+            let definition = Definition::new(&m.id, m.profile).and_then(|d| d.with_guards(m.guards)).map_err(at)?;
             let mut seen = BTreeSet::new();
             for dep in &m.requires {
-                if !valid_id(&dep.id) || !seen.insert(&dep.id) {
+                if !mvs_data::is_package_key(&dep.id) || !seen.insert(&dep.id) {
                     return Err(at(format!("invalid or repeated requirement {}", dep.id)));
                 }
             }
@@ -132,7 +133,7 @@ impl Plan {
     }
 
     pub fn for_start(sh: &Shell, kind: &MatchKind, setup: &MatchSetup) -> Result<Self, String> {
-        let picked = setup.players.iter().any(|p| p.character.as_deref().is_some_and(valid_id));
+        let picked = setup.players.iter().any(|p| p.character.as_deref().is_some_and(mvs_data::is_package_key));
         if !matches!(kind, MatchKind::Lab { .. }) || !offline(sh) {
             if picked {
                 return Err("package fighters require the offline Lab".into());
@@ -153,7 +154,7 @@ impl Plan {
 
     fn validate(&self, setup: &MatchSetup) -> Result<(), String> {
         for p in &setup.players {
-            if let Some(k) = p.character.as_deref().filter(|k| valid_id(k))
+            if let Some(k) = p.character.as_deref().filter(|k| mvs_data::is_package_key(k))
                 && (p.bot || !self.contains(k))
             {
                 return Err(format!("{k} needs an installed package and a human Lab slot"));
@@ -190,14 +191,15 @@ pub fn draw(w: &mvs_sim::World, poser: &mvs_view::ViewPoser, c: &mut mvs_ui::can
     for &id in &w.players {
         let f = w.fighter(id);
         let key = w.names.str(f.ch);
-        if f.life.dead != 0.0 || !valid_id(key) {
+        if f.life.dead != 0.0 || !mvs_data::is_package_key(key) {
             continue;
         }
         let b = &f.body;
         let Some(point) = poser.hud_point(w, id, alpha) else { continue };
         let (x, y) = (point.x, point.y);
         let Some(center) = c.to(x, y, 0.0) else { continue };
-        let scale = c.px(x, y, 0.0, point.mesh_scale) / 90.;
+        let scale =
+            [c.px(x, y, 0.0, f64::from(fighter::cap_radius(w, id))) / 40., c.px(x, y, 0.0, point.mesh_scale) / 90.];
         let stride = (f64::from(w.flow.tick) * 0.32).sin() * f64::from(b.vx.abs()).min(600.) / 90.;
         mvs_ui::lab_body::draw(c, key, center, scale, f64::from(b.facing_dir), stride, fighter::in_hitstun(w, id));
     }

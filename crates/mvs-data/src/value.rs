@@ -84,14 +84,21 @@ pub enum DecodeError {
     Json { path: String, msg: String },
 }
 
-/// The entry's value tree.
-pub fn decode_entry(bytes: &[u8]) -> Result<Value, DecodeError> {
+/// The JSON section of a checked gamedata container, without expanding its frame buffers.
+pub fn entry_json(bytes: &[u8]) -> Result<&[u8], DecodeError> {
     if bytes.len() < 8 || &bytes[..4] != MAGIC {
         return Err(DecodeError::Container("no MVGD".into()));
     }
     let len = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
     let json =
-        bytes.get(8..8 + len).ok_or_else(|| DecodeError::Container(format!("a {len}-byte JSON past the end")))?;
+        bytes[8..].get(..len).ok_or_else(|| DecodeError::Container(format!("a {len}-byte JSON past the end")))?;
+    Ok(json)
+}
+
+/// The entry's value tree.
+pub fn decode_entry(bytes: &[u8]) -> Result<Value, DecodeError> {
+    let json = entry_json(bytes)?;
+    let len = json.len();
     let body = bytes.get((8 + len + 15) & !15..).unwrap_or(&[]);
     let mut de = serde_json::Deserializer::from_slice(json);
     let v = ValueSeed { body }
