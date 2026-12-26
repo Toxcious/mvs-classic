@@ -147,3 +147,43 @@ fn a_perk_preview_flood_is_dropped_past_its_budget() {
     }
     assert_eq!(b.of("pm.perkPreview").len(), 12);
 }
+
+/// A player whose pm.perks has not come when the perk time is over plays with the perks its page last showed; one who
+/// showed none plays with none, and a pm.perks in time wins over the preview.
+#[test]
+fn a_late_player_plays_with_the_perks_last_shown() {
+    let mut core = core();
+    let ps: Vec<Peer> = (0..3).map(|n| peer(&mut core, n)).collect();
+    let [a, b, c] = [&ps[0], &ps[1], &ps[2]];
+    say(&mut core, a, json!({ "t": "lobby.enter", "compat": "c1" }));
+    for p in [b, c] {
+        say(&mut core, p, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }));
+    }
+    for (p, team) in [(a, 0), (b, 0), (c, 1)] {
+        say(&mut core, p, json!({ "t": "lobby.joinTeam", "team": team }));
+    }
+    let maps = json!(["map_m011_small"]);
+    say(&mut core, a, json!({ "t": "lobby.setMaps", "maps": maps }));
+    for p in [a, b, c] {
+        say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }));
+    }
+    say(&mut core, a, json!({ "t": "lobby.startMatch", "maps": maps }));
+    for p in [a, b, c] {
+        say(&mut core, p, json!({ "t": "pm.lock", "character": "shaggy", "skin": "" }));
+    }
+    // more than the budget passes on: the last one counts all the same
+    for _ in 0..30 {
+        say(&mut core, a, preview(json!(["Perk_A"])));
+    }
+    say(&mut core, a, preview(json!(["Perk_A", "Perk_B", "", ""])));
+    say(&mut core, b, preview(json!(["Perk_C"])));
+    say(&mut core, b, json!({ "t": "pm.perks", "perks": ["Perk_D"] }));
+    assert!(a.of("match.start").is_empty(), "two players are still picking");
+    core.pump(HOST_TIMES.perks_ms + 1.0);
+    let start = a.of("match.start");
+    assert_eq!(start.len(), 1, "the perk time is over");
+    let of = |p: &Peer| start[0]["perks"][p.slot() as usize].clone();
+    assert_eq!(of(a), json!(["Perk_A", "Perk_B", "", ""]));
+    assert_eq!(of(b), json!(["Perk_D"]));
+    assert_eq!(of(c), json!([]));
+}

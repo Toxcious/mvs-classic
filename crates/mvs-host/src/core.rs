@@ -331,6 +331,8 @@ pub(crate) struct PreMatch {
     pub picks: Vec<Option<PmPick>>,
     pub previews: Vec<Option<PmPick>>,
     pub perks: Vec<Option<Vec<String>>>,
+    /// each slot's latest pm.perkPreview: its perks when the time runs out before its pm.perks
+    pub perk_previews: Vec<Option<Vec<String>>>,
     pub loadouts: Vec<Option<SlotLoadout>>,
     /// every pending deadline: cleared at each phase's end
     pub timers: IndexSet<TimerId>,

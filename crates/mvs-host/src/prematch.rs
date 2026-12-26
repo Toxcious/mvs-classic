@@ -125,6 +125,7 @@ impl Core {
             picks: vec![None; n],
             previews: vec![None; n],
             perks: vec![None; n],
+            perk_previews: vec![None; n],
             loadouts: vec![None; n],
             timers: IndexSet::new(),
             alive: true,
@@ -343,6 +344,7 @@ impl Core {
         p.picks = vec![None; n];
         p.previews = vec![None; n];
         p.perks = vec![None; n];
+        p.perk_previews = vec![None; n];
         // (a queue's every pm.begin, its first pre-match being queue.found's; a lobby's from its second match)
         let rematch = (p.kind == PmKind::Queue || p.game > 1).then(|| PmRematch { game: p.game, wins: p.wins.clone() });
         if rematch.is_some() {
@@ -563,8 +565,8 @@ impl Core {
     }
 
     /// Every human's perks are in, or the perk time is over: match.start, as a lobby's, with the match's id and the
-    /// perks by slot (a bot's [], each game takes its own for its pick; a queue match's map by its pick). The
-    /// set-up's fighters are the picks.
+    /// perks by slot (a bot's [], each game takes its own for its pick; a queue match's map by its pick; a human's
+    /// whose pm.perks is late, the ones its page last showed). The set-up's fighters are the picks.
     fn start_pre_match(&mut self, pm: PmId) {
         if self.pm(pm).phase != PmPhase::Perks {
             return;
@@ -587,7 +589,13 @@ impl Core {
             .players
             .iter()
             .enumerate()
-            .map(|(s, x)| if x.bot { Vec::new() } else { p.perks[s].clone().unwrap_or_default() })
+            .map(|(s, x)| {
+                if x.bot {
+                    Vec::new()
+                } else {
+                    p.perks[s].clone().or_else(|| p.perk_previews[s].clone()).unwrap_or_default()
+                }
+            })
             .collect();
         let peers = p.humans.clone();
         let watchers = p.watchers.clone();
@@ -1080,7 +1088,8 @@ impl Core {
     /// pm.perkPreview { perks } (the port's own): a human's perk slots while it picks, in the perk phase before its
     /// pm.perks, under its budget (PERK_PREVIEW_PER_SEC), to its human team-mates only (the ally preview: the beta shows an ally's picks, never an
     /// opponent's), not to the watchers. The slots are checked as pm.perks' are (at most four names of letters,
-    /// digits and '_', '' for any other); nothing is kept.
+    /// digits and '_', '' for any other). The latest is kept, past the budget too: a page slower than the perk time
+    /// (its pm.perks after match.start) plays with the perks it shows.
     pub(crate) fn on_pm_perk_preview(&mut self, k: ConnKey, m: &Map<String, Value>) {
         let Some(pm) = self.c(k).pm else { return };
         let slot = slot_index(self.c(k).slot);
@@ -1089,13 +1098,14 @@ impl Core {
             return;
         }
         let Some(perks) = m.get("perks").filter(|v| v.is_array()) else { return };
-        // (past its budget a preview is dropped: the next one carries the slots as they are by then)
+        let perks = clean_perks(perks);
+        self.pm_mut(pm).perk_previews[slot] = Some(perks.clone());
+        // (past its budget a preview is not passed on: the next one carries the slots as they are by then)
         let now = self.now;
         if !self.cm(k).perk_preview.take(1.0, now) {
             return;
         }
-        let msg =
-            ServerMessage::PmPerkPreview { slot: u32::try_from(slot).expect("a slot"), perks: clean_perks(perks) };
+        let msg = ServerMessage::PmPerkPreview { slot: u32::try_from(slot).expect("a slot"), perks };
         for x in self.team_mates(pm, slot) {
             self.send(x, &msg);
         }
