@@ -103,7 +103,8 @@ pub const FIGHTER_BIT: u8 = 0x02;
 
 #[derive(Clone, Debug)]
 pub struct DrawItem {
-    /// Results portraits only, in scene target pixels.
+    /// Results portraits only, in scene target pixels: the passes that draw the scene's own view are cut to it, not a
+    /// shadow map's or a capture's.
     pub clip: Option<[i32; 4]>,
     /// None: the vertex factory's own geometry (sprite quads, beam and trail strips).
     pub mesh: Option<MeshSlice>,
@@ -212,9 +213,10 @@ pub fn execute(
             }
         };
         let raster = if item.mirrored { bp.raster_mirrored } else { bp.raster };
-        let states = (bp.blend, raster, depth, stencil, item.clip);
+        let clip = item.clip.filter(|_| !matches!(pass, PassKind::ShadowDepth | PassKind::DepthOnly));
+        let states = (bp.blend, raster, depth, stencil, clip);
         if last_states != Some(states) {
-            let raster = item.clip.map_or(raster, |rect| gpu.clipped_raster(raster, rect));
+            let raster = clip.map_or(raster, |rect| gpu.clipped_raster(raster, rect));
             gpu.set_states(bp.blend, raster, depth, stencil as u32);
             last_states = Some(states);
         }
