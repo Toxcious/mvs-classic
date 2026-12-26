@@ -844,6 +844,11 @@ impl ViewPoser {
                 skins::Variant::Red
             };
             colour.stencil = MINION_STENCIL[ci];
+            // The armor overlay's colour: the minion is no locally controlled pawn, so the plain overlay with Team =
+            // the forced colour index.
+            // Unverified: IsLocalOrMeOnline taken false for an AI pawn of the local player's creator.
+            colour.armor_local = false;
+            colour.armor_team = f64::from(u8::from(ci == 1));
             let mut rec = self.make_view(store, w, f, &key, skin, colour, None, Some(m))?;
             rec.id = -1;
             rec.visible = false;
@@ -1822,7 +1827,9 @@ fn place_view(r: &mut Rec, clips: &mut Clips, w: &World, ghost: Ghost) {
             (None, None) => r.skin.part_init[k],
         };
     }
-    r.armor_on = fi.armor.armor_vis.unwrap_or(0.0) > 0.0 && !fi.armor.armor_hid && !parts_only && r.minion.is_none();
+    // (a minion too: Steven's Watermelon is a BaseFighter with its own Comp_Armor and MeshManager, and the armor his
+    // bubble gives it shows on its main mesh; the Watermelon skin's Mouth has no RecieveArmor tag)
+    r.armor_on = fi.armor.armor_vis.unwrap_or(0.0) > 0.0 && !fi.armor.armor_hid && !parts_only;
     let was = r.shown_at.take();
     if dead {
         return;
