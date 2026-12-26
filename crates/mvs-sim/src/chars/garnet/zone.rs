@@ -196,7 +196,7 @@ fn bolt_begin(w: &mut World, id: ProjectileId) {
 fn bolt_blocked(w: &mut World, id: ProjectileId, _by: ActorRef) {
     bolt_mut(w, id).projectile_blocked = true;
     if flag(class_p(w, bpr(w, id)), "DestroyOnBlocked") {
-        bpm(w, id).blocked_destroy = true;
+        crate::world::spawning::destroy_on_blocked(w, id);
     }
 }
 

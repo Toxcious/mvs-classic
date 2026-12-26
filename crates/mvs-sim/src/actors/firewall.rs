@@ -419,7 +419,7 @@ fn clean(w: &mut World, a: ActorRef) -> bool {
     let ActorRef::Projectile(id) = a else { return false };
     let p = w.actors.projectiles.get(id).expect("a live projectile");
     if crate::actors::projectile::truthy(crate::actors::projectile::class_p(w, p).get("DestroyOnBlocked")) {
-        w.actors.projectiles.get_mut(id).expect("a live projectile").blocked_destroy = true;
+        crate::world::spawning::destroy_on_blocked(w, id);
     }
     true
 }

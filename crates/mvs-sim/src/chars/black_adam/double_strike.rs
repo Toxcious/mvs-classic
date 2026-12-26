@@ -221,7 +221,7 @@ fn blocked(w: &mut World, id: ProjectileId, by: ActorRef) {
     if num(class_p(w, pr(w, id)), "DestroyOnBlocked").is_some_and(|v| v != 0.0)
         || class_p(w, pr(w, id)).get("DestroyOnBlocked").is_some_and(crate::registry::props::truthy)
     {
-        w.actors.projectiles.get_mut(id).expect("a live projectile").blocked_destroy = true;
+        crate::world::spawning::destroy_on_blocked(w, id);
     }
 }
 

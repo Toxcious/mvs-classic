@@ -344,7 +344,7 @@ fn bounce_impact(w: &mut World, id: ProjectileId, nx: Real, ny: Real, ivx: Real,
 fn blocked(w: &mut World, id: ProjectileId, by: ActorRef) {
     dx(w, id).blocking = Some(by); // @15
     if flag(class_p(w, pr(w, id)), "DestroyOnBlocked") {
-        pm(w, id).blocked_destroy = true; // the parent's Blocked
+        crate::world::spawning::destroy_on_blocked(w, id); // the parent's Blocked
     }
 }
 

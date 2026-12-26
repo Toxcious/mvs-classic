@@ -463,7 +463,7 @@ fn kicked_step(w: &mut World, id: ProjectileId) -> bool {
 fn kicked_blocked(w: &mut World, id: ProjectileId, by: ActorRef) {
     kx(w, id).blocking_actor = Some(by);
     if flag(class_p(w, pr(w, id)), "DestroyOnBlocked") {
-        pm(w, id).blocked_destroy = true; // the parent's Blocked
+        crate::world::spawning::destroy_on_blocked(w, id); // the parent's Blocked
     }
 }
 
@@ -716,7 +716,7 @@ fn aim_hit_enemy(w: &mut World, id: ProjectileId, v: FighterId) {
 fn aim_blocked(w: &mut World, id: ProjectileId, by: ActorRef) {
     ax(w, id).blocking_actor = Some(by);
     if flag(class_p(w, pr(w, id)), "DestroyOnBlocked") {
-        pm(w, id).blocked_destroy = true; // the parent's Blocked
+        crate::world::spawning::destroy_on_blocked(w, id); // the parent's Blocked
     }
 }
 

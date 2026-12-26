@@ -198,8 +198,9 @@ pub fn vacuum_knockback(
 }
 
 /// `blocked`: SpawnedActorParent Blocked(BlockingActor): without DestroyOnBlocked
-/// nothing; with it Delay(0.0) then DestroySpawnedActor(false). A class with its own Blocked runs that. The
-/// Delay(0.0) of a projectile ends in its next tick (blocked_destroy).
+/// nothing; with it Delay(0.0) then DestroySpawnedActor(false). A class with its own Blocked runs that. A
+/// projectile's Delay(0.0) ends in its own tick of the frame, or behind the blocker's begin overlap once that tick
+/// is past (`world::spawning::destroy_on_blocked`).
 pub fn blocked(w: &mut World, pr: ActorRef, by: ActorRef) {
     match pr {
         ActorRef::Projectile(id) => {
@@ -212,7 +213,7 @@ pub fn blocked(w: &mut World, pr: ActorRef, by: ActorRef) {
             if let Some(h) = own {
                 h(w, id, by);
             } else if class_def(w, owner, cls).is_some_and(|d| truthy(&d.p, "DestroyOnBlocked")) {
-                w.actors.projectiles.get_mut(id).expect("a live projectile").blocked_destroy = true;
+                crate::world::spawning::destroy_on_blocked(w, id);
             }
         }
         ActorRef::Actor(id) => {

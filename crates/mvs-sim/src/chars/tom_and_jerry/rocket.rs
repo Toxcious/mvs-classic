@@ -607,7 +607,7 @@ fn hit_enemy(w: &mut World, id: ProjectileId, v: FighterId) {
 fn blocked(w: &mut World, id: ProjectileId, by: ActorRef) {
     jx(w, id).blocking_actor = Some(by);
     if crate::registry::props::flag(class_p(w, pr(w, id)), "DestroyOnBlocked") {
-        pm(w, id).blocked_destroy = true;
+        crate::world::spawning::destroy_on_blocked(w, id);
     }
 }
 

@@ -211,6 +211,14 @@ pub struct Scratch {
     /// The owner as each spawn request of the step found it (`spawning::request_spawn`): the fighter, the request's
     /// place in its list and the sample. Emptied at the step's start.
     pub spawn_samples: Vec<(FighterId, usize, spawning::OwnerAt)>,
+    /// The projectiles whose actor tick of the step has run its latent actions (`spawning::projectiles_pass`), and
+    /// true once that pass is over: a Blocked's Delay(0.0) made then no longer resumes in the projectile's tick of
+    /// the step (`spawning::destroy_on_blocked`). Emptied at the step's start.
+    pub latent_ran: Vec<crate::actors::ProjectileId>,
+    pub projectiles_ticked: bool,
+    /// The projectiles Blocked past their tick of the step, whose Delay(0.0) ends behind the blocker's begin overlap
+    /// (`spawning::destroy_on_blocked`).
+    pub blocked_late: Vec<crate::actors::ProjectileId>,
     /// The sample of the request `serve_requests` is serving, with its fighter (`spawning::owner_at_spawn`).
     pub serving_sample: Option<(FighterId, spawning::OwnerAt)>,
     /// `actorSeq` at the start of the owners' request pass.
@@ -521,6 +529,9 @@ impl World {
         }
         w.scratch.frame_actor_seq = w.actors.actor_seq;
         w.scratch.spawn_samples.clear();
+        w.scratch.latent_ran.clear();
+        w.scratch.projectiles_ticked = false;
+        w.scratch.blocked_late.clear();
         crate::fighter::anim::take_struck_poses(w);
         spawning::morty_lists(w);
         // While closed the fighters take no input (`tick::begin_frame`, `pawns::pawn_input`).
@@ -583,6 +594,7 @@ impl World {
         phases::dodge_ticks(w);
 
         // The leftover latent pass and the timers.
+        spawning::blocked_leftover(w);
         each(w, Ps, tick::fire_wall_tick);
         each(w, Ps, tick::reset_aim_timer);
         each(w, Ps, char_timer_tick);

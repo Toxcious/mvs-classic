@@ -989,6 +989,12 @@ pub fn projectiles_pass(w: &mut World) {
             if !pm_ref(w, pr).dead && pm_ref(w, pr).elem.is_some() {
                 elem::actor_buff_tick(w, ActorRef::Projectile(pr));
             }
+            // A Blocked's Delay(0.0) made ahead of the held tick: its DestroySpawnedActor(false) in the pause asks
+            // DestroyAfterHitPause (`destroy_spawned_actor`), which the pause's end below takes.
+            // Deviation: the one latent action of a held projectile the port runs (the others wait for the pause's
+            // end, `combat::spawned_hits` dealer_hit_pause); the build runs them all in the dilated tick, with the
+            // world's delta (AActor::Tick 14280d8f0).
+            blocked_latent(w, pr);
             // The pause's end: OnHitPauseEnded -> BPI_HitPauseEnd @5176 -> DestroySpawnedActor(false).
             // Unverified: run at the end of the pause's last held frame (the HitPauseTimer is a world timer).
             if let Some(p) = w.actors.projectiles.get_mut(pr)
@@ -1000,16 +1006,10 @@ pub fn projectiles_pass(w: &mut World) {
             }
             continue;
         }
-        // SpawnedActorParent Blocked's Delay(0.0) -> DestroySpawnedActor(false) (World.blocked), a latent action of
-        // the actor's tick.
-        let (cls, dead, blocked) = {
+        let (cls, dead) = {
             let p = pm_ref(w, pr);
-            (p.cls, p.dead, p.blocked_destroy)
+            (p.cls, p.dead)
         };
-        if blocked && !dead {
-            destroy_projectile(w, pr, false);
-            continue;
-        }
         // MaxLifetime and the blast-box check are timers: those deaths fall in the world's timer tick. The movement
         // component's tick, with the class's OnProjectileBounce handlers inside it (projectile_bounce). A registered
         // child class's handlers of the move and its tick; a true from step is its K2_DestroyActor. The actor's
@@ -1057,6 +1057,8 @@ pub fn projectiles_pass(w: &mut World) {
         {
             destroy_projectile(w, pr, true);
         }
+        // Its ProcessLatentActions, behind its ReceiveTick: a Blocked's Delay(0.0) made in this frame ahead of it.
+        blocked_latent(w, pr);
         // A reflect's pause, its latent actions in the actor's tick: ahead of the mesh's tick,
         // which its Montage_SetPlayRate (SpawnedActorParent @1560 / @2942) reaches in the same frame, and of the
         // physics step, which its SetMobilityToStationary comes before in the build.
@@ -1103,8 +1105,78 @@ pub fn projectiles_pass(w: &mut World) {
                 }
             }
         }
+        blocked_latent(w, fu);
     }
+    w.scratch.projectiles_ticked = true;
     w.scratch.blockers = all;
+}
+
+/// A projectile's actor tick at its latent actions: SpawnedActorParent Blocked's Delay(0.0) ->
+/// DestroySpawnedActor(false) (`destroy_on_blocked`) when the block came ahead of them in this frame; then the tick
+/// is marked as past them.
+fn blocked_latent(w: &mut World, pr: ProjectileId) {
+    if let Some(p) = w.actors.projectiles.get_mut(pr)
+        && p.blocked_destroy
+        && !p.dead
+    {
+        p.blocked_destroy = false;
+        destroy_spawned_actor(w, ActorRef::Projectile(pr), 0.0);
+    }
+    w.scratch.latent_ran.push(pr);
+}
+
+/// SpawnedActorParent Blocked @18642's Delay(0.0) @18652 -> DestroySpawnedActor(false) on a
+/// projectile, for the parent's Blocked and every class's own that calls it. The Delay's first update ends it
+/// (0 - dt <= 0), in the projectile's own actor tick when it is made ahead of that tick's latent actions:
+/// the decoded timing, (a) the overlap begun in the projectile's own move, (b)
+/// in a fighter's tick (a notify's barrier, a shield attached to its fighter). Ahead of it in the frame
+/// (`blocked_destroy`): `blocked_latent` ends it there, behind the move and the ReceiveTick of that frame.
+/// Deviation: a block the port meets after the projectile's tick of the frame ends behind the rest of the blocker's
+/// begin overlap (its visuals, the class's own Blocked after the parent's; `blocked_late`): right behind that actor's
+/// step for a shield's, a barrier's or a scrub's overlap, in the leftover pass (`blocked_leftover`) for one met
+/// elsewhere, such as the victim's projectile armor in a hit met in `detect_projectile_hits`. The port tests those
+/// overlaps behind the projectiles' pass; in the build they begin in the projectile's move or in the blocker's
+/// owner's move, ahead of the projectile's tick, which destroys it in the same frame.
+/// Unverified: a blocker whose own actor tick raises the overlap (it moves itself, or turns its box on, in its tick:
+/// the spec's case c, no class read for it) is taken as the others; the build ends it in the leftover latent pass of
+/// the frame, or in the projectile's tick of the next frame when the projectile ticked ahead of the blocker with a
+/// latent action of its own pending. A projectile born after the projectiles' pass is taken as the others (the
+/// build's leftover pass of the frame: a new latent entry is unmarked).
+pub fn destroy_on_blocked(w: &mut World, pr: ProjectileId) {
+    if pm_ref(w, pr).dead {
+        return;
+    }
+    pm(w, pr).blocked_destroy = true;
+    if w.scratch.projectiles_ticked || w.scratch.latent_ran.contains(&pr) {
+        w.scratch.blocked_late.push(pr);
+    }
+}
+
+/// The Blocked Delay(0.0)s made past their projectile's tick (`destroy_on_blocked`), ended now:
+/// DestroySpawnedActor(false) of each still live, in the order of the blocks (one a blocker destroyed itself, as
+/// ProjectileBarrier's K2_DestroyActor, is gone).
+fn blocked_late(w: &mut World) {
+    let mut i = 0;
+    while let Some(&pr) = w.scratch.blocked_late.get(i) {
+        i += 1;
+        if let Some(p) = w.actors.projectiles.get_mut(pr)
+            && p.blocked_destroy
+            && !p.dead
+        {
+            p.blocked_destroy = false;
+            destroy_spawned_actor(w, ActorRef::Projectile(pr), 0.0);
+        }
+    }
+    w.scratch.blocked_late.clear();
+}
+
+/// The leftover latent pass's Blocked Delay(0.0)s (UWorld::Tick's ProcessLatentActions(null), behind the tick
+/// groups): those made past their projectile's tick outside the actors' steps (`destroy_on_blocked`), such as in a
+/// hit it dealt (`detect_projectile_hits`).
+/// Unverified: ahead of the other latent actions and timers of the pass (the order of the latent map's objects is not
+/// read).
+pub fn blocked_leftover(w: &mut World) {
+    blocked_late(w);
 }
 
 /// `World.step`'s passes of the other families: markers, the new ships, mortars, the registered actors (`step`, mesh
@@ -1157,6 +1229,8 @@ pub fn lists_pass(w: &mut World) {
         if let Some(step) = k.and_then(|k| k.step) {
             step(w, x);
         }
+        // The Blocked Delay(0.0)s its begin overlaps made (`destroy_on_blocked`), behind them.
+        blocked_late(w);
         // Its skeletal mesh's tick, behind the actor's own, then what the kind takes after
         // it.
         if live(w) && crate::actors::actor_montage::has_anim(w, ActorRef::Actor(x)) {

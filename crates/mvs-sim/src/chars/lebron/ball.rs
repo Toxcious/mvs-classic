@@ -606,7 +606,7 @@ fn hit_enemy(w: &mut World, id: ProjectileId, vic: FighterId) {
 /// data), then the hit response.
 fn blocked(w: &mut World, id: ProjectileId, _by: ActorRef) {
     if class_p(w, pr(w, id)).get("DestroyOnBlocked").is_some_and(crate::registry::props::truthy) {
-        pm(w, id).blocked_destroy = true;
+        crate::world::spawning::destroy_on_blocked(w, id);
     }
     if !pr(w, id).dead {
         let mid = ball(w, id).mid;

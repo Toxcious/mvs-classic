@@ -331,11 +331,11 @@ fn clean_overlaps(w: &World, a: ActorRef, x: Real, y: Real, r: Real) -> bool {
 }
 
 /// BPI Clean @0-15: Blocked(null), the parent's (no override: DestroyOnBlocked -> Delay(0.0) -> DestroySpawnedActor,
-/// `blocked_destroy`), Success = true.
+/// `destroy_on_blocked`), Success = true.
 fn clean(w: &mut World, a: ActorRef) -> bool {
     let ActorRef::Projectile(id) = a else { return false };
     if flag(crate::actors::projectile::class_p(w, pr(w, id)), "DestroyOnBlocked") {
-        pm(w, id).blocked_destroy = true;
+        crate::world::spawning::destroy_on_blocked(w, id);
     }
     true
 }

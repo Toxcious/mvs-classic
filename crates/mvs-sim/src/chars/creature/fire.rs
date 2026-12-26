@@ -270,7 +270,7 @@ fn bolt_blocked(w: &mut World, id: ProjectileId, _by: ActorRef) {
     bolt_mut(w, id).no_death_spawn = true;
     let destroy = truthy(class_p(w, pr(w, id)).get("DestroyOnBlocked"));
     if destroy {
-        pm(w, id).blocked_destroy = true;
+        crate::world::spawning::destroy_on_blocked(w, id);
     }
 }
 

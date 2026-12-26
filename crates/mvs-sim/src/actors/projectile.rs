@@ -172,6 +172,7 @@ pub struct Projectile {
     pub health: Real,
     pub clanking: bool,
     pub queue_destroy: bool,
+    /// A Blocked's Delay(0.0) pending (`world::spawning::destroy_on_blocked`).
     pub blocked_destroy: bool,
     /// TrackActorsHitByTag (HitEachActorOnlyOnce).
     pub hit_actors: IndexSet<ActorRef>,

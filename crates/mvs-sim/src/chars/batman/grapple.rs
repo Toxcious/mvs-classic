@@ -522,7 +522,7 @@ fn can_mark(w: &World, pr: ProjectileId) -> bool {
 /// SpawnedActorParent Blocked with the instance's DestroyOnBlocked (OnGrappleHitServer writes it false).
 fn blocked(w: &mut World, pr: ProjectileId, _by: ActorRef) {
     if !g(w, pr).closed {
-        pr_mut(w, pr).blocked_destroy = true;
+        crate::world::spawning::destroy_on_blocked(w, pr);
     }
 }
 
