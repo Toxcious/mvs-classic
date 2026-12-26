@@ -45,24 +45,27 @@ impl Default for Profile {
 
 impl Profile {
     pub(super) fn validate(&self) -> Result<(), String> {
+        // Match the unsigned motion field range. A positive scale and capsule are
+        // needed for divisions, and the inset must leave a real inner capsule.
+        let max = f64::from(u16::MAX);
         for (field, v, lo, hi) in [
-            ("speed", self.speed, 100., 2000.),
-            ("crouch_ratio", self.crouch_ratio, 0.05, 1.),
-            ("jump", self.jump, 100., 3000.),
-            ("jumps", f64::from(self.jumps), 1., 8.),
-            ("jump_height", self.jump_height, 1., 2000.),
-            ("double_jump_height", self.double_jump_height, 1., 2000.),
-            ("wall_jump_height", self.wall_jump_height, 1., 2000.),
-            ("terminal", self.terminal, 100., 6000.),
-            ("fast_fall", self.fast_fall, self.terminal, 8000.),
-            ("throw_speed", self.throw_speed, 1., 6000.),
-            ("radius", self.radius, 10., 120.),
-            ("half_height", self.half_height, self.radius, 240.),
+            ("speed", self.speed, 1., max),
+            ("crouch_ratio", self.crouch_ratio, 0., max / self.speed),
+            ("jump", self.jump, 0., max),
+            ("jumps", f64::from(self.jumps), 0., f64::from(u8::MAX)),
+            ("jump_height", self.jump_height, 1., max),
+            ("double_jump_height", self.double_jump_height, 1., max),
+            ("wall_jump_height", self.wall_jump_height, 1., max),
+            ("terminal", self.terminal, 1., max),
+            ("fast_fall", self.fast_fall, 1., max),
+            ("throw_speed", self.throw_speed, 0., max),
+            ("radius", self.radius, 1., max),
+            ("half_height", self.half_height, self.radius, max),
             ("crouched_half", self.crouched_half, self.radius, self.half_height),
             ("inset", self.inset, 0., self.radius - 1.),
         ] {
             if !(lo..=hi).contains(&v) {
-                return Err(format!("{field} must be in {lo}..={hi}"));
+                return Err(format!("{field} {v} must be in {lo}..={hi}"));
             }
         }
         Ok(())

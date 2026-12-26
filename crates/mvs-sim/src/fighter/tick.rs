@@ -147,7 +147,11 @@ pub fn set_on_turn(w: &mut World, f: FighterId) {
 /// item reach (`Items.updateItemReach`, not a minion's: a minion's item reach is not kept) and the fighter its held
 /// item carries (`followHolder`).
 pub fn cmc_tick(w: &mut World, f: FighterId) {
+    #[cfg(feature = "custom-fighters")]
+    let ground = fighter::grounded(w, f);
     cmc_tick_own(w, f);
+    #[cfg(feature = "custom-fighters")]
+    crate::package::moves::movement::transition(w, f, ground);
     let fm = w.fighter(f);
     if !fm.frame.moved {
         return;
@@ -165,7 +169,11 @@ pub fn cmc_tick(w: &mut World, f: FighterId) {
 
 /// `World.step`'s pawn pass: `f.pawnTick(this)`, after the stage's and the run-time solids' moves.
 pub fn pawn_tick(w: &mut World, f: FighterId) {
+    #[cfg(feature = "custom-fighters")]
+    let ground = fighter::grounded(w, f);
     pawn_tick_own(w, f, true);
+    #[cfg(feature = "custom-fighters")]
+    crate::package::moves::movement::transition(w, f, ground);
 }
 
 /// `World.step`: `f.onTurn = null` after the pawn ticks.
@@ -175,7 +183,11 @@ pub fn clear_on_turn(w: &mut World, f: FighterId) {
 
 /// `World.step`'s mesh pass: `f.meshTick()`, then `Overlap.overlaps(w, f, true)`.
 pub fn mesh_tick(w: &mut World, f: FighterId) {
+    #[cfg(feature = "custom-fighters")]
+    let ground = fighter::grounded(w, f);
     mesh_tick_own(w, f);
+    #[cfg(feature = "custom-fighters")]
+    crate::package::moves::movement::transition(w, f, ground);
     phases::overlaps(w, f, true);
 }
 

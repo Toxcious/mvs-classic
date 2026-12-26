@@ -1431,6 +1431,12 @@ fn end_dropped(w: &mut World, f: FighterId, uid: u32) {
 
 /// `clearMontageState`: `proxy` the stopped or ended instance's (0: none).
 pub fn clear_montage_state(w: &mut World, f: FighterId, proxy: MontageProxy) {
+    #[cfg(feature = "custom-fighters")]
+    if (0..KEY_STRIDE).contains(&w.fighter(f).charge.charge_notify)
+        && mvs_data::is_package_key(w.names.str(w.fighter(f).ch))
+    {
+        crate::package::moves::sections::charge::clear(w, f);
+    }
     let fi = w.fighter_mut(f);
     // (`retain` keeps the others' order)
     fi.montages.active_hits.retain(|&k, _| !(0..KEY_STRIDE).contains(&k));
@@ -1529,6 +1535,10 @@ pub fn advance_current(w: &mut World, f: FighterId, skip: bool, phase: i32, dila
         ms.played_in_advance = false;
         ms.advancing = Some(uid);
     }
+    #[cfg(feature = "custom-fighters")]
+    if !skip && w.names.str(key.name).starts_with("@mod.") {
+        crate::package::moves::sections::charge::update(w, f);
+    }
     let extract = super::root_motion::root_montage(w, f) == Some(MontageSlot::Main);
     w.fighter_mut(f).root.extracting = if extract { Some(uid) } else { None };
     running(w, f, uid, |w| {
@@ -1607,7 +1617,20 @@ fn advance_tail(w: &mut World, f: FighterId, uid: u32, alive: bool) {
         }
     }
     if alive {
+        #[cfg(feature = "custom-fighters")]
+        let from = state_ref(w, f, uid).filter(|s| w.names.str(s.montage.name).starts_with("@mod.")).map(|s| s.pos);
         notify_ticks(w, f, MontageSlot::Main, uid, 0);
+        #[cfg(feature = "custom-fighters")]
+        if let Some(from) = from
+            && let Some(to) = crate::package::moves::sections::finish_tick(w, f, uid, from)
+        {
+            // Release windows skipped by a jump before the next physics step.
+            with_player(w, f, uid, SinkKind::Fighter, 0, |h| h.sync(to, &[]));
+        }
+        #[cfg(feature = "custom-fighters")]
+        if from.is_some() && main_uid(w, f) == Some(uid) {
+            crate::package::moves::sections::charge::finish(w, f);
+        }
     }
     let aerial = crate::name!("AnimNotify_AerialAttack_C");
     if alive

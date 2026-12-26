@@ -23,6 +23,16 @@ fn compile(m: Value, moves: &str) -> Result<Definition, String> {
         )?
         .with_moves(moves)
 }
+#[test]
+fn action_boundary() {
+    for key in ["17", r#""299.125ms""#] {
+        compile(manifest(), &PIP.replace("actions.2 =", &format!("actions.{key} ="))).unwrap();
+    }
+    for key in ["18", "19", r#""301ms""#] {
+        let why = compile(manifest(), &PIP.replace("actions.2 =", &format!("actions.{key} ="))).unwrap_err();
+        assert!(why.contains("actions.") && why.contains("Draw"), "{why}");
+    }
+}
 fn build(n: usize, m: Value, moves: &str) -> World {
     build_match(n, m, moves, Vec::new())
 }
@@ -254,7 +264,7 @@ fn rejects_bad_references_types_ranges_and_cycles() {
         ("/state/1/name", json!("CARD")),
         ("/state/2/initial", json!(1)),
         ("/state/3/reset", json!("never")),
-        ("/state/4/max", json!(65536)),
+        ("/state/4/max", json!(0)),
         ("/guards/0/slot", json!("absent")),
         ("/guards/6/guard", json!("lower")),
         ("/guards/8/guards/1", json!("absent")),
@@ -420,14 +430,60 @@ fn action_before_spawn_and_cap() {
     assert!(w.names.str(p.cls).ends_with(".Throw.1"));
     let (start, rest) = PIP.split_once("[[moves.actors]]").unwrap();
     let (shot, _) = rest.split_once("[[moves.actors]]").unwrap();
-    let eight = format!("{start}{}", format!("[[moves.actors]]{shot}").repeat(8)).replace(
+    let full = format!("{start}{}", format!("[[moves.actors]]{shot}").repeat(mvs_sim::package::LIVE_ACTORS)).replace(
         "on_spawn = [{ op = \"clear\", target = \"card\" }]",
         "on_spawn = [{ op = \"add\", target = \"power\", value = 1 }]",
     );
-    let mut w = build(1, manifest(), &eight);
+    let mut w = build(1, manifest(), &full);
     slots(&mut w, 0)[0] = 1;
     play(&mut w, "throw", 21);
-    assert_eq!(shots(&w), 8);
-    play(&mut w, "throw", 6);
-    assert_eq!(slots(&mut w, 0)[1], 8);
+    let limit = mvs_sim::package::LIVE_ACTORS;
+    assert_eq!(shots(&w), limit);
+    let owner = w.players[0];
+    let mut drops = 0;
+    for _ in 0..6 {
+        let inputs = [InputState { special: true, ..Default::default() }];
+        drops += mvs_sim::package::debug::step(&mut w, &inputs, owner)
+            .iter()
+            .filter(|e| matches!(e,mvs_sim::package::debug::Event::Dropped{limit:n,..} if *n==limit))
+            .count();
+    }
+    assert_eq!(drops, limit);
+    assert_eq!(usize::try_from(slots(&mut w, 0)[1]).unwrap(), limit);
+}
+
+#[test]
+#[ignore = "needs MVS_STORE, diagnostic timing"]
+fn live_actor_cost() {
+    use std::time::Instant;
+    let (start, rest) = PIP.split_once("[[moves.actors]]").unwrap();
+    let (shot, _) = rest.split_once("[[moves.actors]]").unwrap();
+    for count in [0, 8, 16, 24, mvs_sim::package::LIVE_ACTORS] {
+        let source = format!("{start}{}", format!("[[moves.actors]]{shot}").repeat(count.max(1)))
+            .replace("frames = 75", "frames = 600")
+            .replace("[750, 350]", "[0, 0]")
+            .replace("gravity = 100", "gravity = 0")
+            .replace("on_spawn = [{ op = \"clear\", target = \"card\" }]", "")
+            .replace("[30, 0]", "[0, 300]");
+        let mut w = build(2, manifest(), &source);
+        for i in 0..2 {
+            slots(&mut w, i)[0] = 1;
+        }
+        if count > 0 {
+            play(&mut w, "throw", 10);
+        }
+        let mut copy = w.clone();
+        let now = Instant::now();
+        for _ in 0..240 {
+            w.step(&[InputState::default(); 2]);
+        }
+        let step = now.elapsed() / 240;
+        let now = Instant::now();
+        for _ in 0..1000 {
+            copy.clone_from(&w);
+            std::hint::black_box(&copy);
+        }
+        assert_eq!(shots(&w), count * 2);
+        println!("actors={} step={step:?} snapshot={:?}", shots(&w), now.elapsed() / 1000);
+    }
 }

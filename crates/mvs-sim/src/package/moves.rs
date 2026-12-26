@@ -1,11 +1,23 @@
 //! Compile bounded Lab scripts into the ordinary pawn, montage and box tables.
 //! No script runs during a step. Compiled notifies drive contact, effects and cancels. The attack flag owns the action lock.
+#[path = "aim.rs"]
+pub(crate) mod aim;
+#[path = "air.rs"]
+pub(crate) mod air;
+#[path = "numbers.rs"]
+pub(crate) mod numbers;
+
+#[path = "movement.rs"]
+pub(crate) mod movement;
+#[path = "sections.rs"]
+pub(crate) mod sections;
 use super::{Definition, actors, effects, guards};
 use mvs_data::{
     CharData, Props, Value,
     boxes::BoxKind,
-    fighter::{AttackEntry, Branch, Montage, Notify, NotifyTick, Section, Segment, Slot, SlotGraphNode, SlotHoldNode},
+    fighter::{AttackEntry, Branch, Montage, Notify, NotifyTick, Segment, Slot, SlotGraphNode, SlotHoldNode},
 };
+use numbers::Mark;
 use serde::Deserialize;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -13,6 +25,7 @@ use std::{collections::BTreeMap, sync::Arc};
 #[serde(deny_unknown_fields)]
 struct Script {
     moves: Vec<Move>,
+    air_specials: Option<air::Capacity>,
     #[serde(default)]
     effects: effects::Rules,
 }
@@ -22,13 +35,29 @@ struct Script {
 struct Move {
     name: String,
     air: bool,
+    needs_use: Option<bool>,
+    spend_use: Option<bool>,
+    #[serde(default)]
+    spend_on_end: bool,
+    #[serde(default)]
+    refund_use: bool,
+    air_cooldown: Option<u16>,
     button: String,
     direction: String,
     slot: String,
     frames: u16,
     #[serde(default)]
+    movement: Vec<movement::Rule>,
+    on_leave: Option<String>,
+    on_land: Option<String>,
+    #[serde(default)]
+    sections: Vec<sections::Section>,
+    #[serde(default)]
+    jumps: Vec<sections::Jump>,
+    hold: Option<sections::Hold>,
+    #[serde(default)]
     guards: Vec<String>,
-    windows: BTreeMap<String, [u16; 2]>,
+    windows: BTreeMap<String, [Mark; 2]>,
     #[serde(default)]
     hits: Vec<Hit>,
     #[serde(default)]
@@ -51,10 +80,14 @@ struct Hit {
     window: String,
     // Each sphere is [forward, up, radius] in simulation units.
     spheres: Vec<[i16; 3]>,
-    damage: u16,
-    base: u16,
-    scaling: u16,
-    launch: [i16; 2],
+    #[serde(deserialize_with = "numbers::scalar")]
+    damage: f64,
+    #[serde(deserialize_with = "numbers::scalar")]
+    base: f64,
+    #[serde(deserialize_with = "numbers::scalar")]
+    scaling: f64,
+    #[serde(deserialize_with = "numbers::pair")]
+    launch: [f64; 2],
     pause: u16,
     #[serde(default)]
     ignore_hitstun: bool,
@@ -82,14 +115,9 @@ pub(super) struct Transfer {
 
 impl Transfer {
     pub(super) fn install(&self, d: &mut CharData, frames: u16) -> Result<Notify, String> {
-        if self.at >= frames
-            || !(1..=5000).contains(&self.range)
-            || !(17..=1500).contains(&self.travel_ms)
-            || self.offset.iter().any(|n| n.unsigned_abs() > 600)
-        {
-            return Err(
-                "teleport requires at before end, range 1..5000, travel_ms 17..1500 and offset within 600".into()
-            );
+        // Zero duration would divide by zero during travel.
+        if self.at >= frames || self.range == 0 || self.travel_ms == 0 {
+            return Err("teleport requires at before end, positive range and travel_ms".into());
         }
         let p = row(&serde_json::json!({"DashDistance":self.range,"MoveToTime":f64::from(self.travel_ms)/1000.,
             "TeleportOffset":{"Y":self.offset[0],"Z":self.offset[1]}}));
@@ -121,11 +149,14 @@ fn state(cls: &str, [start, end]: [u16; 2], p: Props, frames: u16) -> Notify {
     // floating-point step boundaries. Clip the last edge to montage end.
     let at = |t: u16| if t == frames { seconds(t) } else { (f64::from(t) + 0.5) / 60. };
 
+    timed(cls, [at(start), at(end)], p)
+}
+fn timed(cls: &str, [start, end]: [f64; 2], p: Props) -> Notify {
     Notify {
         cls: cls.into(),
         inst: None,
-        t: at(start),
-        dur: at(end) - at(start),
+        t: start,
+        dur: end - start,
         state: true,
         tick: NotifyTick::BranchingPoint,
         track: 0,
@@ -153,8 +184,8 @@ fn checks(d: &CharData, keys: &[String]) -> Result<Vec<Option<String>>, String> 
 const DIRECTIONS: [&str; 5] = ["Up", "Down", "Forward", "Back", "Neutral"];
 
 impl Move {
-    fn window(&self, key: &str) -> Result<[u16; 2], String> {
-        self.windows.get(key).copied().ok_or_else(|| format!("window unknown {key}"))
+    fn window(&self, key: &str) -> Result<[f64; 2], String> {
+        self.windows.get(key).map(|w| w.map(|t| t.at(self.frames))).ok_or_else(|| format!("window unknown {key}"))
     }
 
     fn input(&self) -> Result<(i32, i32), String> {
@@ -165,6 +196,17 @@ impl Move {
         };
         let dir = DIRECTIONS.iter().position(|v| v.eq_ignore_ascii_case(&self.direction)).ok_or("direction unknown")?;
         Ok((b, i32::try_from(dir).expect("five directions")))
+    }
+
+    fn records(&self) -> usize {
+        self.movement.len()
+            + self.sections.len()
+            + self.jumps.len()
+            + self.windows.len()
+            + self.hits.len()
+            + self.actions.len()
+            + self.cancels.len()
+            + self.actors.len()
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -184,24 +226,27 @@ impl Move {
         if self.slot != "FullBody" {
             return Err("slot expected FullBody".into());
         }
-        if !(2..=360).contains(&self.frames) {
-            return Err("frames outside 2..360".into());
+        if self.frames == 0 {
+            return Err("frames must be positive".into());
         }
-        if self.windows.len() > 32 {
-            return Err("windows exceeds 32".into());
+        // Limit the work in a single active cast, including guard checks and simultaneous spawns.
+        if self.records() > 1024 {
+            return Err(format!("{} records exceeds the per-move work budget of 1024", self.records()));
         }
         for (name, &[a, b]) in &self.windows {
-            if !guards::identifier(name) || a >= b || b > self.frames {
+            if !guards::identifier(name)
+                || a.at(self.frames) >= b.at(self.frames)
+                || b.at(self.frames) > seconds(self.frames)
+                || std::mem::discriminant(&a) != std::mem::discriminant(&b)
+            {
                 return Err(format!("windows.{name} expected 0 <= start < end <= frames"));
             }
         }
-        if self.hits.len() > 16 || self.actions.len() > 16 {
-            return Err("hits and actions each allow at most 16 entries".into());
-        }
-        if self.actors.len() > 8 {
-            return Err("actors exceeds 8".into());
-        }
-        if self.actors.is_empty()
+        if self.movement.is_empty()
+            && self.hold.is_none()
+            && self.jumps.is_empty()
+            && self.sections.is_empty()
+            && self.actors.is_empty()
             && self.teleport.is_none()
             && self.hits.is_empty()
             && self.actions.is_empty()
@@ -210,9 +255,6 @@ impl Move {
             && self.pickup.is_none()
         {
             return Err("hits or a move effect required".into());
-        }
-        if self.cancels.len() > 16 {
-            return Err("cancels exceeds 16".into());
         }
         Ok(())
     }
@@ -226,7 +268,7 @@ impl Move {
                 attack_montage: self.name.clone(),
                 ability_slot: None,
                 display_name: None,
-                conditions: checks(d, &self.guards)?,
+                conditions: self.entry_checks(d)?,
                 allow_pre_attack_rotation: true,
             };
             let table = match (button, self.air) {
@@ -245,10 +287,8 @@ impl Move {
             [("NotifyBranchManager".into(), Value::Bool(true))].into(),
             self.frames,
         )];
+        air::install(self, d, &mut events)?;
         if self.stop_on_solid_landing {
-            if !self.air {
-                return Err("stop_on_solid_landing requires an air move".into());
-            }
             events[0].p.insert("StopOnSolidLanding".into(), Value::Bool(true));
         }
         // The item manager selects this montage only while an item is in reach.
@@ -271,7 +311,7 @@ impl Move {
                     socket: None,
                 }
             });
-            events.push(state("AnimNotify_RageCharge_C", self.window(window)?, Props::new(), self.frames));
+            events.push(timed("AnimNotify_RageCharge_C", self.window(window)?, Props::new()));
         }
         if let Some(t) = self.throw {
             if t >= self.frames {
@@ -279,22 +319,35 @@ impl Move {
             }
             events.push(state(effects::LAUNCH, [t, t + 1], Props::new(), self.frames));
         }
+        let mut action_marks = std::collections::BTreeSet::new();
         for (key, actions) in &self.actions {
-            let t = key
-                .parse::<u16>()
-                .ok()
-                .filter(|&t| t < self.frames && t.to_string() == *key)
-                .ok_or_else(|| format!("actions.{key} expected a frame before montage end"))?;
+            let at = if key.ends_with("ms") {
+                Mark::milliseconds(key).map_err(|why| format!("actions.{key} {why}"))?
+            } else {
+                Mark::Frame(
+                    key.parse::<u16>()
+                        .ok()
+                        .filter(|t| t.to_string() == *key)
+                        .ok_or_else(|| format!("actions.{key} expected a frame before montage end"))?,
+                )
+            };
+            let span = at.pulse(self.frames);
+            if span[0] >= span[1] || !action_marks.insert(span[0].to_bits()) {
+                return Err(format!("actions.{key} duplicate or beyond end"));
+            }
             let rows = effects::compile(d, actions).map_err(|why| format!("actions.{key}{why}"))?;
-            events.push(state(effects::NOTIFY, [t, t + 1], [("actions".into(), rows)].into(), self.frames));
+            events.push(timed(effects::NOTIFY, span, [("actions".into(), rows)].into()));
         }
         if let Some(t) = &self.teleport {
             events.push(t.install(d, self.frames)?);
         }
         for (i, actor) in self.actors.iter().enumerate() {
-            let at = actor.at;
-            if at >= self.frames {
-                return Err(format!("actors[{i}].at must precede montage end"));
+            let [at, pulse_end] = actor.at.pulse(self.frames);
+            if at >= pulse_end {
+                return Err(format!(
+                    "actors[{i}].at {:?} must precede montage end at {} frames",
+                    actor.at, self.frames
+                ));
             }
             let kind = if actor.heal_ally > 0 { "heal" } else { "hit" };
             let key = format!("@actor.{kind}.{}.{i}", self.name);
@@ -312,11 +365,11 @@ impl Move {
                 events.push(state("AnimNotify_ActivateSpawned_C", [activate, activate + 1], activation, self.frames));
                 props.insert("ActorClass".into(), Value::Str(key.clone()));
                 props.insert("DestroyAllActorsOnNotifyEnd".into(), Value::Bool(true));
-                detach
+                Mark::Frame(detach).at(self.frames)
             } else {
-                at + 1
+                pulse_end
             };
-            events.push(state(actors::SPAWN, [at, end], props, self.frames));
+            events.push(timed(actors::SPAWN, [at, end], props));
         }
         for (i, h) in self.hits.iter().enumerate() {
             events.push(h.compile(self, d, frame).map_err(|why| format!("hits[{i}].{why}"))?);
@@ -329,9 +382,6 @@ impl Move {
             if dest.pickup.is_some() {
                 return Err(format!("cancels[{i}].target cannot bypass item reach"));
             }
-            if self.air != dest.air {
-                return Err(format!("cancels[{i}].target must use same ground or air state"));
-            }
             let br = Branch {
                 attack: dest.name.clone(),
                 button: format!(
@@ -342,7 +392,7 @@ impl Move {
                     "EActionDirection::AD_{}",
                     DIRECTIONS.iter().find(|v| v.eq_ignore_ascii_case(&dest.direction)).expect("validated direction")
                 ),
-                conditions: checks(d, &dest.guards)?,
+                conditions: dest.entry_checks(d)?,
                 priority: 1,
                 ability_slot: None,
                 allow_pre_attack_rotation: true,
@@ -357,7 +407,13 @@ impl Move {
             props.insert("Branches".into(), Value::Arr(vec![Value::Obj(branch)]));
             props.insert("CanBranchToSameAttack".into(), Value::Bool(true));
             props.insert("BranchWindowConditions".into(), row(&checks(d, &edge.guards)?));
-            events.push(state("AnimNotify_BranchWindow_C", self.window(&edge.window)?, props, self.frames));
+            events.push(timed("AnimNotify_BranchWindow_C", self.window(&edge.window)?, props));
+        }
+        movement::install(self, &mut events)?;
+        let sections = sections::install(self, d, &mut events)?;
+        // Notify keys partition each montage into KEY_STRIDE entries. Reserve the sentinel.
+        if events.len() >= 4096 {
+            return Err(format!("{} compiled notifies exceeds the key space", events.len()));
         }
         events.sort_by(|a, b| a.t.total_cmp(&b.t));
         let length = seconds(self.frames);
@@ -381,7 +437,7 @@ impl Move {
                 blend_out_trigger_time: -1.,
                 blend_out_option: None,
                 rate_scale: 1.,
-                sections: vec![Section { name: "Default".into(), next: None, t: 0. }],
+                sections,
                 slots: vec![Slot {
                     slot: self.slot.clone(),
                     segments: vec![segment],
@@ -405,8 +461,8 @@ impl Hit {
         let mut props = Power {
             damage: self.damage,
             base: self.base,
-            scaling: f64::from(self.scaling),
-            launch: self.launch.map(f64::from),
+            scaling: self.scaling,
+            launch: self.launch,
             pause_ms: None,
             dealer_pause: None,
             armor_pierce: false,
@@ -416,13 +472,14 @@ impl Hit {
             pause: self.pause,
         }
         .packet(&m.name, false)?;
-        if !(1..=8).contains(&self.spheres.len()) || d.boxes.shapes.len() + self.spheres.len() > 65 {
-            return Err("spheres expected 1..8 per hit and at most 64 total".into());
+        // Every fighter copy carries the complete box frame, including inactive shapes.
+        if self.spheres.is_empty() || d.boxes.shapes.len() + self.spheres.len() > 1025 {
+            return Err("spheres expected at least one per hit and at most 1024 total".into());
         }
         let tag = format!("Contact{}", d.boxes.shapes.len());
         for &[u, v, r] in &self.spheres {
-            if u.unsigned_abs() > 600 || v.unsigned_abs() > 600 || !(1..=180).contains(&r) {
-                return Err("spheres expected offsets within 600 and radius 1..180".into());
+            if r < 1 {
+                return Err(format!("spheres radius {r} must be positive"));
             }
             let mut tags = vec![format!("{tag}2D")];
             if self.ignore_hitstun {
@@ -442,7 +499,7 @@ impl Hit {
         }
         super::contact::compile(d, &self.contact, false, &mut props)?;
         props.insert("HitBoxTags".into(), Value::Arr(vec![Value::Str(tag)]));
-        Ok(state("AnimNotify_Hitframe_C", window, props, m.frames))
+        Ok(timed("AnimNotify_Hitframe_C", window, props))
     }
 }
 
@@ -462,29 +519,41 @@ pub(super) fn describe(source: &str) -> Result<super::debug::Moves, String> {
                 guards: edge.guards.iter().chain(&dest.guards).cloned().collect(),
             });
         }
-        out.insert(m.name.clone(), super::debug::Move { frames: m.frames, windows: m.windows.clone(), cancels });
+        out.insert(
+            m.name.clone(),
+            super::debug::Move {
+                frames: m.frames,
+                windows: m.windows.iter().map(|(k, span)| (k.clone(), span.map(|t| t.at(m.frames)))).collect(),
+                cancels,
+            },
+        );
     }
     Ok(out)
 }
 
 impl Definition {
     pub fn with_moves(mut self, source: &str) -> Result<Self, String> {
-        if source.len() > 16384 {
-            return Err("moves file exceeds 16 KiB".into());
+        if source.len() > 1_048_576 {
+            return Err("moves file exceeds 1 MiB".into());
         }
         let mut script: Script = toml::from_str(source).map_err(|e| format!("moves: {e}"))?;
-        if !(1..=32).contains(&script.moves.len()) {
-            return Err("moves expected 1..32".into());
+        // Limit table scans during input selection and total definitions held in memory.
+        if !(1..=512).contains(&script.moves.len()) {
+            return Err("moves expected 1..512".into());
+        }
+        if script.moves.iter().map(Move::records).sum::<usize>() > 8192 {
+            return Err("moves exceed the script budget of 8192 records".into());
         }
         let d = Arc::make_mut(&mut self.0);
         if !d.fighter.montages.is_empty() {
             return Err("moves already loaded".into());
         }
+        air::configure(d, script.air_specials.as_ref())?;
         script.effects.install(d)?;
         for (i, m) in script.moves.iter().enumerate() {
-            m.validate().map_err(|e| format!("moves[{i}].{e}"))?;
+            m.validate().map_err(|e| format!("moves[{i}].{e} (move {})", m.name))?;
             if script.moves[..i].iter().any(|a| a.name.eq_ignore_ascii_case(&m.name)) {
-                return Err(format!("moves[{i}].name duplicate"));
+                return Err(format!("moves[{i}].name duplicate {}", m.name));
             }
         }
         // Qualify internal montage and decay names so a local name cannot
@@ -497,7 +566,7 @@ impl Definition {
         }
         let mut frame = d.box_data.0[..9].to_vec();
         for (i, m) in script.moves.iter().enumerate() {
-            m.install(d, &script.moves, &mut frame).map_err(|why| format!("moves[{i}].{why}"))?;
+            m.install(d, &script.moves, &mut frame).map_err(|why| format!("moves[{i}].{why} (move {})", m.name))?;
         }
         d.boxes.stride = u32::try_from(frame.len()).expect("bounded shape count");
         d.box_data.0 = frame.repeat(2);
@@ -513,9 +582,13 @@ impl Definition {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Power {
-    damage: u16,
-    base: u16,
+    #[serde(deserialize_with = "numbers::scalar")]
+    damage: f64,
+    #[serde(deserialize_with = "numbers::scalar")]
+    base: f64,
+    #[serde(deserialize_with = "numbers::scalar")]
     scaling: f64,
+    #[serde(deserialize_with = "numbers::pair")]
     launch: [f64; 2],
     pause: u16,
     pause_ms: Option<u16>,
@@ -534,8 +607,8 @@ impl Power {
         let dir = p.shift_remove("KnockBackDirection").expect("compiled direction");
         p.insert("KnockBackDirectionVector".into(), dir);
         if let Some(ms) = self.pause_ms {
-            if ms > 500 || self.pause != 0 {
-                return Err("pause_ms requires pause = 0 and at most 500 ms".into());
+            if self.pause != 0 {
+                return Err("pause_ms requires pause = 0".into());
             }
             p.insert("HitPauseTime".into(), Value::Num(f64::from(ms) / 1000.));
         }
@@ -552,23 +625,20 @@ impl Power {
         Ok(p)
     }
 
-    fn packet(&self, name: &str, actor: bool) -> Result<Props, String> {
-        if self.damage > 100 {
-            return Err("damage exceeds 100".into());
+    fn packet(&self, name: &str, _actor: bool) -> Result<Props, String> {
+        // Match the unsigned integer power fields. The actor path also accepts fractional
+        // scaling and direction, so reject non-finite or overflowing values before narrowing.
+        for (field, v) in [("damage", self.damage), ("base", self.base)] {
+            if !(0.0..=65535.).contains(&v) {
+                return Err(format!("{field} {v} outside 0..65535"));
+            }
         }
-        if self.base > 5000 {
-            return Err("base exceeds 5000".into());
-        }
-        if !(0.0..=500.).contains(&self.scaling) {
-            return Err("scaling outside 0..500".into());
-        }
-        if self.pause > 30 {
-            return Err("pause exceeds 30".into());
+        if !(0.0..=65535.).contains(&self.scaling) {
+            return Err(format!("scaling {} outside 0..65535", self.scaling));
         }
         let [x, y] = self.launch;
-        let cap = if actor { 5000. } else { 100. };
-        if (!self.directional && [x, y] == [0., 0.]) || ![x, y].into_iter().all(|v| (-cap..=cap).contains(&v)) {
-            return Err(format!("launch expected nonzero direction within {cap}"));
+        if (!self.directional && [x, y] == [0., 0.]) || ![x, y].into_iter().all(|v| (-65535.0..=65535.).contains(&v)) {
+            return Err(format!("launch [{x},{y}] expected nonzero direction within 65535"));
         }
         let p = serde_json::json!({
             "Damage":self.damage,"BaseKnockBack":self.base,"KnockBackScaling":self.scaling,

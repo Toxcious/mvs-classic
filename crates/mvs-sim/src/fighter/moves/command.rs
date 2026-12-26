@@ -139,6 +139,10 @@ pub fn apply_impulse(w: &mut World, f: FighterId) {
         }
     }
     if launch_z != 0.0 {
+        #[cfg(feature = "custom-fighters")]
+        if crate::package::moves::movement::flying(w, f) {
+            return;
+        }
         w.fighter_mut(f).moves.flying = false;
     }
 }
@@ -383,9 +387,14 @@ pub fn tick_move_cmds(w: &mut World, f: FighterId, dt: crate::Real) {
     }
     let Some(e) = w.fighter_mut(f).moves.move_end.take() else { return };
     set_terminal(w, f, true, 0.0, false); // BPI_SetTerminalVelocity(true, 0, false)
+    // A package flight window can outlive a command.
+    #[cfg(feature = "custom-fighters")]
+    let keep_flight = crate::package::moves::movement::flying(w, f);
+    #[cfg(not(feature = "custom-fighters"))]
+    let keep_flight = false;
     let m = &mut w.fighter_mut(f).moves;
     m.wall_skate = false; // BPI_SetWallSkate(false)
-    m.flying = false; // IsFlying @699 -> SetMovementMode(Falling) @781
+    m.flying &= keep_flight; // IsFlying @699 -> SetMovementMode(Falling) @781
     m.fly_input = None;
     if !crate::fighter::in_hitstun(w, f) && !w.fighter(f).moves.cmd_jumped && (e.stop || e.clamp) {
         // StopOnEnd: NetImpulse((0, 0.1, IsWalking ? 0 : 0.1)), world +Y = screen left.
@@ -433,6 +442,10 @@ pub fn corner_trace(w: &mut World, f: FighterId, side: i32) -> Option<CornerTrac
 /// in hitstun): the wall skate's foot trace, the ControlSpeed path, the WallSkate gates' NetImpulse.
 pub fn move_cmd_step(w: &mut World, f: FighterId, i: usize, dt: Real) {
     if crate::fighter::in_hitstun(w, f) {
+        return;
+    }
+    #[cfg(feature = "custom-fighters")]
+    if crate::package::moves::movement::steer(w, f, i) {
         return;
     }
     let mut foot = false;

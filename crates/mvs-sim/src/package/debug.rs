@@ -7,7 +7,7 @@ use std::{cell::RefCell, collections::BTreeMap};
 #[derive(Debug, Clone)]
 pub struct Move {
     pub frames: u16,
-    pub windows: BTreeMap<String, [u16; 2]>,
+    pub windows: BTreeMap<String, [f64; 2]>,
     pub cancels: Vec<Cancel>,
 }
 #[derive(Debug, Clone)]
@@ -29,6 +29,8 @@ pub fn describe(source: &str) -> Result<Moves, String> {
 pub enum Event {
     Write { slot: usize, old: i32, new: i32, source: String, op: String },
     Spawn { actor: String },
+    Aim { degrees: f32 },
+    Dropped { actor: String, limit: usize },
     Expired { slot: usize },
 }
 
@@ -72,6 +74,9 @@ pub fn kind(w: &World, f: FighterId, slot: usize) -> &str {
 pub fn expression(w: &World, f: FighterId, name: &str) -> String {
     let data = w.char_data(f);
     let (kind, arg) = data.fighter.pawn[&format!("@guard.{name}")].as_obj().expect("guard").first().expect("rule");
+    if kind == "charged" {
+        return "charged".into();
+    }
     if let Some(list) = arg.as_arr() {
         let keys: Vec<_> = list.iter().filter_map(|s| s.as_str()).map(|s| s.trim_start_matches("@guard.")).collect();
         return match kind.as_str() {

@@ -64,7 +64,9 @@ fn profile_defaults_and_geometry() {
     assert_eq!(m.profile.radius, 30.);
     assert!(manifest(r#","unknown":100"#).is_err());
     assert!(manifest(r#","speed":400,"speed":500"#).is_err());
-    for fields in [r#","radius":80"#, r#","inset":40"#, r#","terminal":2500"#, r#","jumps":0"#] {
+    let m = manifest(r#","jumps":0"#).unwrap();
+    Definition::new(&m.id, m.profile).unwrap();
+    for fields in [r#","radius":91"#, r#","inset":40"#, r#","terminal":0"#] {
         let m = manifest(fields).unwrap();
         assert!(Definition::new(&m.id, m.profile).is_err());
     }
@@ -97,8 +99,8 @@ fn rejects_broken_catalogs() {
     d.write("Bad.json", "mod.test.c", 500, &[]);
     assert!(d.read().is_err());
     fs::remove_file(d.0.join("Bad.json")).unwrap();
-    fs::write(d.0.join("a.json"), vec![b' '; 16385]).unwrap();
-    assert!(d.read().unwrap_err().contains("16 KiB"));
+    fs::write(d.0.join("a.json"), vec![b' '; 1_048_577]).unwrap();
+    assert!(d.read().unwrap_err().contains("1 MiB"));
 }
 
 #[test]
@@ -317,11 +319,11 @@ fn move_catalog_validation_and_identity() {
         (source.replace("[4, 8]", "[7, 7]"), "windows.strike"),
         (source.replace("target = \"Palm\"", "target = \"missing\""), "target"),
         (source.replace("slot = \"FullBody\"", "slot = \"unknown\""), "slot"),
-        (source.replace("damage = 7", "damage = 200"), "damage"),
+        (source.replace("damage = 7", "damage = -1"), "damage"),
         (source.replace("42]]", "-1]]"), "spheres"),
         (source.replace("frames = 26", "frames = 26\nguards = [\"ghost\"]"), "guards"),
         (source.replace("base = 450", "actor = \"unknown\""), "actor"),
-        (" ".repeat(16385), "16 KiB"),
+        (" ".repeat(1_048_577), "1 MiB"),
     ] {
         fs::write(&script, bad).unwrap();
         let err = d.read().unwrap_err();

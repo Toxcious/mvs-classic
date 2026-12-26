@@ -55,6 +55,7 @@ pub(super) fn literal(p: &Props, v: Literal) -> Result<i32, String> {
 impl Definition {
     pub fn with_state(mut self, state: Vec<Slot>, checks: Vec<super::Guard>) -> Result<Self, String> {
         let d = std::sync::Arc::make_mut(&mut self.0);
+        // The inline CharState array must fit the native rollback snapshot.
         if state.len() > 16 || d.fighter.pawn.contains_key(KEY) {
             return Err("state expects one list of up to 16 slots".into());
         }
@@ -69,7 +70,7 @@ impl Definition {
             }
             let (lo, hi) = match (s.kind.as_str(), s.min, s.max) {
                 ("counter", Some(a), Some(b)) if a <= b => (a, b),
-                ("timer", None, Some(b @ 1..=65535)) => (0, b),
+                ("timer", None, Some(b @ 1..)) => (0, b),
                 ("flag", None, None) => (0, 1),
                 _ => return Err(format!("state[{i}].kind invalid or incompatible min/max bounds")),
             };
@@ -106,6 +107,7 @@ impl Definition {
 }
 
 pub(super) fn reset(w: &mut World, f: FighterId, stock: bool) {
+    super::moves::air::reset(w, f);
     let data = w.data.clone();
     let slots = fields(&data.chars[w.names.str(w.fighter(f).ch)]);
     if slots.is_empty() {

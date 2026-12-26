@@ -34,8 +34,8 @@ fn number(p: &mut Props, k: &str, n: impl Into<f64>) {
 }
 
 fn shape([x, y, r]: [i16; 3]) -> Result<Props, String> {
-    if x.unsigned_abs() > 1600 || y.unsigned_abs() > 600 || !(1..=400).contains(&r) {
-        return Err("offset outside 1600 forward or 600 up, or radius outside 1..400".into());
+    if r <= 0 {
+        return Err("radius must be positive".into());
     }
     let mut p = Props::new();
     number(&mut p, "x", x);
@@ -47,19 +47,11 @@ fn shape([x, y, r]: [i16; 3]) -> Result<Props, String> {
 impl Sphere {
     fn compile(&self, d: &mut CharData, name: &str) -> Result<Value, String> {
         let [x, y] = self.offset;
-        let mut p = shape([x, y, i16::try_from(self.radius).map_err(|_| "radius exceeds 400")?])?;
+        let mut p = shape([x, y, i16::try_from(self.radius).map_err(|_| "radius exceeds 32767")?])?;
         let hit = self.hit.actor_packet(name)?;
         if let Some(q) = &self.pull {
-            if q.duration_ms == 0
-                || q.duration_ms > 1000
-                || q.pause_ms > 500
-                || q.strength > 100
-                || q.target.iter().any(|v| v.unsigned_abs() > 1800)
-            {
-                return Err(
-                    "pull requires duration_ms 1..1000, pause_ms up to 500, strength up to 100 and target within 1800"
-                        .into(),
-                );
+            if q.duration_ms == 0 {
+                return Err("pull.duration_ms must be positive".into());
             }
             let mut packet = hit.clone();
             number(&mut packet, "HitPauseTime", f64::from(q.pause_ms) / 1000.);
@@ -96,16 +88,21 @@ pub(super) fn install(
     stages: &[Vec<Sphere>],
     fallback: Option<[i16; 3]>,
 ) -> Result<(), String> {
-    if !(1..=120).contains(&interval)
-        || !(1..=8).contains(&stages.len())
+    // Pulses visit each fighter per sphere. Bound both the work per tick and
+    // per-instance metadata copied when the ground height changes.
+    if interval == 0
+        || stages.is_empty()
+        || stages.iter().map(Vec::len).sum::<usize>() > 128
         || (stages.len() - 1) * usize::from(interval) >= usize::from(frames)
     {
-        return Err("motion.stages expects 1..8 stages, interval 1..120 and last contact before expiry".into());
+        return Err(
+            "motion.stages needs 1..128 spheres overall, a positive interval and last contact before expiry".into()
+        );
     }
     let mut pulses = Vec::new();
     for (i, stage) in stages.iter().enumerate() {
-        if !(1..=4).contains(&stage.len()) {
-            return Err(format!("motion.stages[{i}] needs 1..4 spheres"));
+        if !(1..=16).contains(&stage.len()) {
+            return Err(format!("motion.stages[{i}] needs 1..16 spheres"));
         }
         let mut group = Vec::new();
         for (j, s) in stage.iter().enumerate() {

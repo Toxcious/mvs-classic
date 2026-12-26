@@ -7,6 +7,9 @@ use mvs_data::{CharData, Props, Value};
 #[derive(serde::Deserialize, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Guard {
+    Charged {
+        name: String,
+    },
     Compare {
         name: String,
         slot: String,
@@ -59,6 +62,7 @@ pub(super) fn compile(data: &mut CharData, guards: Vec<Guard>) -> Result<(), Str
             Ok(Value::Arr(names.into_iter().map(|n| Value::Str(format!("{PREFIX}{n}"))).collect()))
         };
         let (name, kind, arg) = match g {
+            Guard::Charged { name } => (name, "charged", Value::Bool(true)),
             Guard::Equipped { name, tag } => {
                 if !identifier(&tag) {
                     return Err(format!("{path}.tag invalid"));
@@ -133,7 +137,15 @@ fn visit<'a>(pawn: &'a Props, key: &'a str, path: &mut Vec<&'a str>, visits: &mu
 }
 
 pub(crate) fn test(w: &crate::World, f: crate::fighter::FighterId, id: crate::names::Name) -> bool {
+    match w.names.str(id) {
+        super::moves::air::AVAILABLE => return super::moves::air::available(w, f),
+        super::moves::air::READY => return w.fighter(f).air.air_attack_available,
+        _ => {}
+    }
     let (kind, arg) = w.char_data(f).fighter.pawn[w.names.str(id)].as_obj().expect("guard").first().expect("rule");
+    if kind == "charged" {
+        return super::moves::sections::charged(w, f);
+    }
     if let Some(children) = arg.as_arr() {
         let check = |child: &Value| {
             let key = w.names.get(child.as_str().expect("guard")).expect("bound");
@@ -175,6 +187,12 @@ pub(crate) fn bind(names: &mut Names, data: &CharData) {
         return;
     }
     let owner = names.intern(&data.key);
+    for key in [super::moves::air::AVAILABLE, super::moves::air::READY] {
+        if data.fighter.pawn.contains_key(key) {
+            let id = names.intern(key);
+            names.conditions.insert((owner, id), Condition::Shared(Predicate::Package(id)));
+        }
+    }
     for (key, value) in &data.fighter.pawn {
         if !key.starts_with(PREFIX) {
             continue;

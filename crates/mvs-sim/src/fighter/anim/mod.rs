@@ -191,6 +191,15 @@ pub struct DispatchOwed {
     pub gone: bool,
 }
 
+/// The timed section a custom fighter's montage is in, and the montage age it ends at.
+#[cfg(feature = "custom-fighters")]
+#[derive(State, Debug)]
+pub struct TimedLoop {
+    pub uid: u32,
+    pub section: u32,
+    pub end: f64,
+}
+
 /// The montage slots and their bookkeeping.
 #[derive(State, Debug, Default)]
 pub struct Montages {
@@ -224,6 +233,8 @@ pub struct Montages {
     pub play_seq: u32,
     /// Bumped when `grouped` is made anew (an identity test of the grouped instances).
     pub grouped_gen: u32,
+    #[cfg(feature = "custom-fighters")]
+    pub timed_loop: Option<TimedLoop>,
     /// The instances a player runs, by number, and those of them a handler dropped from their place: empty
     /// between two calls, so off the state.
     #[state(skip)]

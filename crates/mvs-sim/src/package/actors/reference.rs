@@ -131,7 +131,8 @@ fn compare_flight(targets: bool) {
             100
         };
         a.motion = Motion::Shot {
-            velocity: [i16::try_from(integer(num(n, "InitialSpeed"))).unwrap(), 0],
+            velocity: [f64::from(i16::try_from(integer(num(n, "InitialSpeed"))).unwrap()), 0.],
+            aim: None,
             max_speed: integer(num(n, "MaxSpeed")),
             gravity: integer(num(p, "Projectile Gravity Scale") * 100.),
             gravity_delay_ms: integer(num(p, "DurationToGravity") * 1000.),

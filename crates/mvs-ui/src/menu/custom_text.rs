@@ -1331,6 +1331,12 @@ pub mod local_lobby {
 pub mod inspector {
     pub const STATE: &str = "STATE        TYPE       VALUE     RANGE         RESET";
     pub const GUARDS: &str = "GUARD        PASS   EXPRESSION";
+    pub const SECTION: &str = "SECTION";
+    pub const CHARGE: &str = "CHARGE";
+    pub const RELEASED: &str = "RELEASED";
+    pub const SPENT: &str = "AIR USES";
+    pub const AIM: &str = "AIM";
+    pub const DROPPED: &str = "drop / cap";
     pub const MOVE: &str = "move";
     pub const EXPIRED: &str = "expired";
     pub const SPAWN: &str = "spawn";

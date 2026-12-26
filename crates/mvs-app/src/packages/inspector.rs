@@ -69,6 +69,12 @@ struct Frame {
     uid: Option<u32>,
     #[serde(rename = "move")]
     movement: Option<String>,
+    section: Option<String>,
+    charge: Option<f32>,
+    released: bool,
+    aim: Vec<f32>,
+    air_used: i32,
+    air_max: Option<f32>,
     frame: u16,
     frames: u16,
     windows: Vec<String>,
@@ -82,6 +88,7 @@ struct Frame {
 enum Event {
     Move { name: String },
     Spawn { actor: String },
+    Dropped { actor: String, limit: usize },
     Write { slot: String, old: i32, new: i32, source: String, op: String },
     Expired { slot: String },
 }
@@ -94,6 +101,8 @@ impl Frame {
             player: player + 1,
             fighter: w.names.str(pawn.ch).into(),
             tick: w.flow.tick,
+            air_used: pawn.air.air_specials,
+            air_max: Some(fighter::air_special_max(w, f)).filter(|n| *n != f32::MAX),
             grounded: fighter::grounded(w, f),
             dead: pawn.life.dead > 0.,
             hit_pause: pawn.hit.hitpause > 0.,
@@ -122,13 +131,24 @@ impl Frame {
             r.uid = Some(m.montage.uid);
             r.movement = Some(name.into());
             r.frames = data.frames;
+            if let Some(md) = fighter::anim::montage_data(w, f, m.montage.name) {
+                r.section = md
+                    .sections
+                    .get(m.section_index_at(md, m.pos))
+                    .map(|s| s.name.clone())
+                    .filter(|name| name != "Default");
+                if pawn.charge.charge_notify >= 0 && md.notifies.iter().any(|n| n.p.contains_key("@hold")) {
+                    r.charge = Some(pawn.charge.charge_pct);
+                    r.released = pawn.charge.charge_released;
+                }
+            }
             // Authored frame zero is the first advance through the mark at 0.5 / 60.
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             {
                 r.frame = ((m.pos * 60. - 0.5).floor() as u16).min(data.frames - 1);
             }
             for (key, &[start, end]) in &data.windows {
-                if (start..end).contains(&r.frame) {
+                if (start..end).contains(&m.pos) {
                     r.windows.push(key.clone());
                 }
             }
@@ -161,6 +181,11 @@ impl Frame {
         }
         for e in raw {
             self.events.push(match e {
+                debug::Event::Dropped { actor, limit } => Event::Dropped { actor, limit },
+                debug::Event::Aim { degrees } => {
+                    self.aim.push(degrees);
+                    continue;
+                }
                 debug::Event::Spawn { actor } => Event::Spawn { actor },
                 debug::Event::Expired { slot } => Event::Expired { slot: self.slots[slot].name.clone() },
                 debug::Event::Write { slot, old, new, source, op } => {

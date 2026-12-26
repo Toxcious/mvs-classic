@@ -999,6 +999,13 @@ pub(crate) fn move_command_begin(w: &mut World, f: FighterId, n: NotifyRef, idx:
     } else {
         adjust_stick_influence(w, f, p)
     };
+    #[cfg(feature = "custom-fighters")]
+    let mv = if p.contains_key("@aim.low") && mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) {
+        let [x, y] = crate::package::moves::aim::sample(w, f, p, [mv.x, mv.y]);
+        V2 { x, y }
+    } else {
+        mv
+    };
     let er = if is_evade { evade_play_rate(w, f) } else { 1.0 };
     let total = if er == 1.0 { nt.dur } else { f64::from(crate::math::narrow(nt.dur / f64::from(er))) };
     let end = MoveEnd {
@@ -1044,6 +1051,10 @@ fn cond_move_command_end(w: &mut World, f: FighterId, n: NotifyRef, idx: i32) {
 }
 
 fn retain_velocity_begin(w: &mut World, f: FighterId, n: NotifyRef, _idx: i32) {
+    retain_velocity(w, f, n, -1);
+}
+
+fn retain_velocity(w: &mut World, f: FighterId, n: NotifyRef, idx: i32) {
     let fi = w.fighter(f);
     let (evading, vx) = (fi.evade.evading, fi.body.vx);
     if !(grounded(w, f) && !is_dashing(w, f) && !evading && vx.abs() >= max_walk(w, f) - 400.0) {
@@ -1058,7 +1069,7 @@ fn retain_velocity_begin(w: &mut World, f: FighterId, n: NotifyRef, _idx: i32) {
     add_move_cmd(
         w,
         f,
-        -1,
+        idx,
         crate::math::narrow(nt.dur),
         v2(p, "MoveVector"),
         xy,
@@ -1184,6 +1195,11 @@ fn charging_begin(w: &mut World, f: FighterId, n: NotifyRef, idx: i32) {
     let data = w.data.clone();
     let nt = notify_data(w, &data, f, n);
     let p = &nt.p;
+    #[cfg(feature = "custom-fighters")]
+    if p.contains_key("@hold") {
+        crate::package::moves::sections::charge::begin(w, f, n, idx, p);
+        return;
+    }
     let local = if flag(p, "ModifyMontageWithChargeMultiplier") {
         w.fighter(f).charge.charge_attack_multiplier.unwrap_or(1.0)
     } else {
@@ -1234,6 +1250,11 @@ fn charging_begin(w: &mut World, f: FighterId, n: NotifyRef, idx: i32) {
 fn charging_end(w: &mut World, f: FighterId, n: NotifyRef, idx: i32) {
     let data = w.data.clone();
     let nt = notify_data(w, &data, f, n);
+    // A package can loop through this end mark without releasing its hold.
+    #[cfg(feature = "custom-fighters")]
+    if nt.p.contains_key("@hold") {
+        return;
+    }
     let late = w.fighter(f).montages.fade_ends.is_some() && nt.tick == NotifyTick::BranchingPoint;
     if !late {
         if let Some(h) = w.fighter(f).hooks.char.charge_end {
@@ -1781,6 +1802,28 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     n.enter("AnimNotify_MoveCommand_C", strict(be(move_command_begin, move_command_end)))?;
     n.enter("AnimNotify_EvadeMoveCommand_C", strict(be(move_command_begin, move_command_end)))?;
     n.enter("AnimNotify_ConditionalMoveCommand_C", strict(be(cond_move_command_begin, cond_move_command_end)))?;
+    // Give each retained package command an end key, including on interruption.
+    #[cfg(feature = "custom-fighters")]
+    n.enter(
+        "@package.retain",
+        be(retain_velocity, |w, f, n, i| {
+            if w.fighter(f).moves.move_cmds.iter().any(|c| c.idx == i) {
+                move_command_end(w, f, n, i);
+            }
+        }),
+    )?;
+    #[cfg(feature = "custom-fighters")]
+    n.enter(
+        "@package.fly",
+        be(flying_begin, |w, f, n, i| {
+            // A late End must not undo a new landing or a hit's knockback mode.
+            if grounded(w, f) || w.fighter(f).hit.kb_mode || !w.fighter(f).moves.flying {
+                w.fighter_mut(f).moves.flying = false;
+            } else {
+                flying_end(w, f, n, i);
+            }
+        }),
+    )?;
     n.enter("AnimNotify_RetainVelocityMoveCommand_C", strict(b(retain_velocity_begin)))?;
     n.enter("AnimNotify_ConditionalLaunchSelf_C", strict(be(cond_launch_self_begin, launch_self_end)))?;
     n.enter("AnimNotify_LaunchSelf_C", strict(be(launch_self_begin, launch_self_end)))?;

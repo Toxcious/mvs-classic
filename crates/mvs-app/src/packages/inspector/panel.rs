@@ -19,6 +19,7 @@ impl Event {
     fn line(&self) -> String {
         match self {
             Self::Move { name } => format!("{}  {name}", words::MOVE),
+            Self::Dropped { actor, limit } => format!("{} {limit} {actor}", words::DROPPED),
             Self::Spawn { actor } => format!("{}  {actor}", words::SPAWN),
             Self::Expired { slot } => format!("{}  {slot}", words::EXPIRED),
             Self::Write { slot, old, new, source, op } => format!("{slot}  {old} -> {new}   {source} / {op}"),
@@ -56,6 +57,22 @@ impl Inspector {
                 .as_ref()
                 .map_or_else(|| words::IDLE.into(), |name| format!("{name}    f{} / {}", r.frame, r.frames)),
         ));
+        if let Some(s) = &r.section {
+            lines.push((DIM, format!("{}  {s}", words::SECTION)));
+        }
+        if let Some(pct) = r.charge {
+            lines.push((
+                if r.released { GOOD } else { HOT },
+                format!("{}  {:.1}%", if r.released { words::RELEASED } else { words::CHARGE }, 100. * pct),
+            ));
+        }
+        if let Some(deg) = r.aim.last() {
+            lines.push((CYAN, format!("{}  {deg:.1} deg", words::AIM)));
+        }
+        if r.air_used > 0 || !r.grounded {
+            let cap = r.air_max.map_or_else(|| "*".into(), |n| n.to_string());
+            lines.push((DIM, format!("{}  {} / {cap}", words::SPENT, r.air_used)));
+        }
         if !r.windows.is_empty() {
             lines.push((DIM, format!("{}  {}", words::WINDOW, r.windows.join("  "))));
         }

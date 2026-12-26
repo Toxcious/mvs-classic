@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const TICKS: u32 = 7200;
 const SAVE_EVERY: u32 = 180;
 const THREADS: usize = 6;
-const PACKAGES: [(&str, &str); 5] = [
+const PACKAGES: [(&str, &str); 7] = [
     (
         include_str!("../../../examples/lab-fighters/cairn.json"),
         include_str!("../../../examples/lab-fighters/cairn.toml"),
@@ -29,6 +29,14 @@ const PACKAGES: [(&str, &str); 5] = [
     (
         include_str!("../../../examples/lab-fighters/brook.json"),
         include_str!("../../../examples/lab-fighters/brook.toml"),
+    ),
+    (
+        include_str!("../../../examples/lab-fighters/reed.json"),
+        include_str!("../../../examples/lab-fighters/reed.toml"),
+    ),
+    (
+        include_str!("../../../examples/lab-fighters/stress.json"),
+        include_str!("../../../examples/lab-fighters/stress.toml"),
     ),
     (include_str!("../../../examples/lab-fighters/pip.json"), include_str!("../../../examples/lab-fighters/pip.toml")),
 ];

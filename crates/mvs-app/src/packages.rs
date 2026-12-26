@@ -70,8 +70,9 @@ impl Plan {
             if path.extension().is_none_or(|s| s != "json") {
                 continue;
             }
-            if files.len() >= 32 {
-                return Err("at most 32 package files".into());
+            // Bound total catalog memory before parsing contents.
+            if files.len() >= 512 {
+                return Err("at most 512 package files".into());
             }
             let label = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
             if !entry.file_type().is_ok_and(|t| t.is_file())
@@ -88,9 +89,11 @@ impl Plan {
         for path in files {
             let at = |e: String| format!("{}: {e}", path.display());
             let mut bytes = Vec::new();
-            fs::File::open(&path).and_then(|f| f.take(16385).read_to_end(&mut bytes)).map_err(|e| at(e.to_string()))?;
-            if bytes.len() > 16384 {
-                return Err(at("manifest exceeds 16 KiB".into()));
+            fs::File::open(&path)
+                .and_then(|f| f.take(1_048_577).read_to_end(&mut bytes))
+                .map_err(|e| at(e.to_string()))?;
+            if bytes.len() > 1_048_576 {
+                return Err(at("manifest exceeds 1 MiB".into()));
             }
             let m: Manifest = serde_json::from_slice(&bytes).map_err(|e| at(e.to_string()))?;
             if m.format != 1
@@ -116,7 +119,7 @@ impl Plan {
                 }
                 let mut source = String::new();
                 fs::File::open(&script)
-                    .and_then(|f| f.take(16385).read_to_string(&mut source))
+                    .and_then(|f| f.take(1_048_577).read_to_string(&mut source))
                     .map_err(|why| err(why.to_string()))?;
                 hash.update(source.as_bytes());
                 let def = definition.with_moves(&source).map_err(err)?;

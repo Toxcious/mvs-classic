@@ -115,7 +115,8 @@ impl Action {
             }
             ("start", None, Some(n), None) if kind == "timer" && (1..=hi).contains(&n) => n,
             ("clear", None, None, None) if lo <= 0 && hi >= 0 => 0,
-            ("pick", None, None, Some(rows)) if kind == "counter" && (1..=16).contains(&rows.len()) => {
+            // Bound scans per draw. Keep the sum representable in the native RNG.
+            ("pick", None, None, Some(rows)) if kind == "counter" && (1..=64).contains(&rows.len()) => {
                 let mut total = 0;
                 let mut choices = Vec::new();
                 for (i, c) in rows.iter().enumerate() {
@@ -145,8 +146,9 @@ pub(super) fn compile(d: &CharData, actions: &[Action]) -> Result<Value, String>
     compile_list(d, actions, false)
 }
 fn compile_list(d: &CharData, actions: &[Action], state_only: bool) -> Result<Value, String> {
-    if !(1..=16).contains(&actions.len()) {
-        return Err(" expected 1..16 actions".into());
+    // Multiple hit or timer callbacks can run in a single tick.
+    if !(1..=64).contains(&actions.len()) {
+        return Err(" expected 1..64 actions".into());
     }
     let mut rows = Vec::new();
     for (i, a) in actions.iter().enumerate() {

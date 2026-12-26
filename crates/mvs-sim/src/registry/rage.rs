@@ -61,6 +61,7 @@ pub(crate) static PACKAGE: std::sync::LazyLock<super::CharHooks> = std::sync::La
             end: Some(|w, f| effects::fire(w, f, effects::END)),
             ..Default::default()
         },
+        montage_started: Some(crate::package::moves::air::started),
         montage_ended: Some(crate::package::actors::cast_finished),
         landed_on_solid_ground: Some(crate::package::actors::landed),
         ..Default::default()

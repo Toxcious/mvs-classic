@@ -77,19 +77,14 @@ pub(super) struct Contact {
 /// The classes the rows name, each with the target (`ally`) and whether a row leaves its duration at 0 (`open`).
 const NEEDS: &str = "@contact.requirements";
 pub(super) fn compile(d: &mut CharData, rows: &[Contact], actor: bool, props: &mut Props) -> Result<(), String> {
-    if rows.len() > 4 {
-        return Err("contact exceeds four rows".into());
+    // Each contact can dispatch a buff callback per row, per target.
+    if rows.len() > 16 {
+        return Err("contact exceeds 16 rows".into());
     }
     let mut hits = Vec::new();
     for (i, c) in rows.iter().enumerate() {
         if !super::guards::identifier(&c.class) {
             return Err(format!("contact[{i}].class invalid"));
-        }
-        if c.stacks > 10 {
-            return Err(format!("contact[{i}].stacks exceeds 10"));
-        }
-        if c.duration_ms > 30000 {
-            return Err(format!("contact[{i}].duration_ms exceeds 30000"));
         }
         let ally = c.heal_interval_amount.is_some();
         let demands = d.fighter.pawn.entry(NEEDS.into()).or_insert_with(|| Value::Obj(Props::new()));
@@ -111,14 +106,9 @@ pub(super) fn compile(d: &mut CharData, rows: &[Contact], actor: bool, props: &m
         ]
         .into();
         if let Some(amount) = c.heal_interval_amount {
-            if !actor
-                || props.contains_key("periodic")
-                || !(1..=20).contains(&amount)
-                || c.duration_ms == 0
-                || c.stacks == 0
-            {
+            if !actor || props.contains_key("periodic") || amount == 0 || c.duration_ms == 0 || c.stacks == 0 {
                 return Err(format!(
-                    "contact[{i}].heal_interval_amount needs one actor row, 1..20, positive duration and stacks"
+                    "contact[{i}].heal_interval_amount needs one actor row, positive amount, duration and stacks"
                 ));
             }
             row.insert("amount".into(), Value::Num(f64::from(amount)));

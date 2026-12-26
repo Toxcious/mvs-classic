@@ -218,11 +218,12 @@ fn surfaces() {
 fn rejects_bad_actors() {
     for (from, to, field) in [
         ("at = 2", "at = 22", "at"),
+        ("at = 2", "at = 23", "at"),
         ("interval = 9", "interval = 0", "motion"),
         ("delay = 4", "delay = 32", "delay"),
-        ("gravity = 0", "gravity = 501", "motion"),
-        ("radius = 28", "radius = 181", "radius"),
-        ("damage = 7", "damage = 101", "damage"),
+        ("gravity = 0", "gravity = -1", "gravity"),
+        ("radius = 28", "radius = 0", "radius"),
+        ("damage = 7", "damage = -1", "damage"),
         ("clank = true", "class = \"foreign\"", "class"),
     ] {
         let why = definition(&FLINT.replace(from, to)).unwrap_err();
@@ -398,7 +399,7 @@ fn scaled_shot() {
 }
 #[test]
 fn rejects_bad_flight() {
-    for field in ["gravity_delay_ms = 10001", "max_speed = 10001", "size_percent = 0", "capsule = [30, 20]"] {
+    for field in ["gravity_delay_ms = -1", "max_speed = -1", "size_percent = 0", "capsule = [30, 20]"] {
         let why = definition(&FLINT.replace("gravity = 0", &format!("gravity = 0, {field}"))).unwrap_err();
         assert!(why.contains(field.split_whitespace().next().unwrap()), "{why}");
     }
@@ -490,7 +491,15 @@ fn contact_validation() {
 #[ignore = "needs MVS_STORE"]
 fn multiple_pulse_shapes() {
     let script=FLINT.replace("kind = \"wave\", interval = 9, stride = 90",r#"kind = "pulses", interval = 9, stages = [[{offset=[-400,0],radius=45,hit={damage=3,base=0,scaling=0,launch=[1,1],pause=0}},{offset=[180,0],radius=95,hit={damage=6,base=200,scaling=60,launch=[1,2],pause=0}}]]"#).replace("delay = 4","delay = 0");
-    assert!(definition(&script.replace("radius=95", "radius=425")).unwrap_err().contains("stages[0][1]"));
+    assert!(definition(&script.replace("radius=95", "radius=0")).unwrap_err().contains("stages[0][1]"));
+    let delayed = script.replace("delay = 0", "delay = 8");
+    let mut w = build(Some(ID), &delayed, false);
+    cast(&mut w, "special");
+    assert_eq!(w.fighter(w.players[1]).stats.damage, 0.);
+    for _ in 0..10 {
+        step(&mut w, "");
+    }
+    assert_eq!(w.fighter(w.players[1]).stats.damage, 6.);
     for foe in FOES {
         let mut w = build(foe, &script, false);
         cast(&mut w, "special");
@@ -577,4 +586,73 @@ fn landing_stops_only_bound_casts() {
             assert_eq!(count(&w), usize::from(!stop), "{foe:?}");
         }
     }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn extreme_hit_stays_finite() {
+    let source = FLINT
+        .replace("damage = 7", "damage = 65535")
+        .replace("base = 340", "base = 65535")
+        .replace("scaling = 60", "scaling = 65535")
+        .replace("launch = [1, 1]", "launch = [65535,65535]")
+        .replace("heal_ally = 3", "heal_ally = 255");
+    let mut w = build(Some(ID), &source, false);
+    let victim = w.players[1];
+    let mut connected = false;
+    for tick in 0..180 {
+        step(&mut w, if tick == 0 { "attack" } else { "" });
+        let p = w.fighter(victim);
+        connected |= p.stats.damage > 0. || p.life.dead > 0.;
+        let b = &p.body;
+        assert!([b.x, b.y, b.vx, b.vy, p.stats.damage].iter().all(|v| v.is_finite()));
+        if p.life.dead > 0. {
+            break;
+        }
+        assert!(b.x.abs() < 1_000_000. && b.y.abs() < 1_000_000.);
+    }
+    assert!(connected);
+}
+
+#[test]
+fn long_moves_and_large_profiles() {
+    let profile = Profile {
+        speed: 65535.,
+        jump: 65535.,
+        jumps: 255,
+        radius: 180.,
+        half_height: 410.,
+        crouched_half: 220.,
+        ..Default::default()
+    };
+    let source = FLINT
+        .replace("frames = 22", "frames = 65535")
+        .replace("radius = 28", "radius = 300")
+        .replace("velocity = [900, 0]", "velocity = [32767, -32768]")
+        .replace("gravity = 0", "gravity = 65535, size_percent = 700")
+        .replace("pause = 0", "pause = 65535");
+    Definition::new(ID, profile).unwrap().with_moves(&source).unwrap();
+    let moves = (0..100)
+        .map(|i| FLINT.replace("Skip", &format!("Skip{i}")).replace("Fault", &format!("Fault{i}")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    definition(&moves).unwrap();
+    let over = (0..513)
+        .map(|i| {
+            format!(
+                r#"[[moves]]
+name="N{i}"
+button="attack"
+direction="up"
+slot="FullBody"
+air=true
+frames=2
+windows={{}}
+throw=1
+"#
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(definition(&over).unwrap_err().contains("512"));
 }

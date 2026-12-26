@@ -1,6 +1,6 @@
 //! Package-local actor classes compiled into ActorDef. Every live instance
 //! uses the projectile arena, contact queues, damage handlers and stock cleanup.
-use super::moves::Power;
+use super::moves::{Power, aim, numbers};
 mod pulses;
 use crate::{
     Real, World,
@@ -20,7 +20,7 @@ pub(crate) const SPAWN: &str = "@package.spawn";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Spawn {
-    pub at: u16,
+    pub at: numbers::Mark,
     offset: [i16; 2],
     #[serde(default)]
     socket: Socket,
@@ -64,7 +64,9 @@ enum Motion {
         fallback: Option<[i16; 3]>,
     },
     Shot {
-        velocity: [i16; 2],
+        #[serde(deserialize_with = "numbers::pair")]
+        velocity: [f64; 2],
+        aim: Option<aim::Aim>,
         gravity: u16,
         #[serde(default)]
         gravity_delay_ms: u16,
@@ -103,17 +105,11 @@ impl Spawn {
     }
 
     pub(super) fn install(&self, d: &mut CharData, key: &str, name: &str) -> Result<(), String> {
-        if !(1..=1800).contains(&self.frames) || self.delay >= self.frames {
-            return Err("frames expected 1..1800 and delay < frames".into());
+        if self.delay >= self.frames {
+            return Err(format!("delay {} must precede expiry at {} frames", self.delay, self.frames));
         }
-        if !(1..=180).contains(&self.radius) {
-            return Err("radius expected 1..180".into());
-        }
-        if self.offset.iter().any(|n| n.unsigned_abs() > 600) {
-            return Err("offset outside -600..600".into());
-        }
-        if self.heal_ally > 50 {
-            return Err("heal_ally exceeds 50".into());
+        if self.radius == 0 {
+            return Err("radius must be positive".into());
         }
         let mut p = self.hit.actor_packet(name).map_err(|why| format!("hit.{why}"))?;
         p.insert("HitOnlyOneFighter".into(), Value::Bool(self.end.hit));
@@ -148,34 +144,28 @@ impl Spawn {
         }
         let (velocity, gravity, interval, stride) = match self.motion {
             Motion::Pulses { interval, ref stages, fallback } => {
-                if self.end.ground
-                    || self.end.wall
-                    || self.clank
-                    || self.heal_ally > 0
-                    || !self.contact.is_empty()
-                    || self.delay > 0
-                {
+                if self.end.ground || self.end.wall || self.clank || self.heal_ally > 0 || !self.contact.is_empty() {
                     return Err(
-                        "motion.pulses requires immediate ground contacts without flight, clank, outer contact or healing".into()
+                        "motion.pulses requires ground contacts without flight, clank, outer contact or healing".into(),
                     );
                 }
-                pulses::install(d, &mut vars, name, self.frames, interval, stages, fallback)?;
-                ([0, 0], 0, interval, 0)
+                pulses::install(d, &mut vars, name, self.frames - self.delay, interval, stages, fallback)?;
+                ([0., 0.], 0, interval, 0)
             }
-            Motion::Shot { velocity, gravity, gravity_delay_ms, max_speed, size_percent, capsule } => {
+            Motion::Shot { velocity, gravity, gravity_delay_ms, max_speed, size_percent, capsule, ref aim } => {
+                if velocity.iter().any(|v| v.abs() > 1_000_000.) {
+                    return Err(format!("motion.velocity {velocity:?} exceeds finite movement range"));
+                }
+                if let Some(aim) = aim {
+                    aim.install(&mut vars).map_err(|why| format!("motion.{why}"))?;
+                }
                 let size = size_percent.unwrap_or(100);
-                if !(10..=300).contains(&size) {
-                    return Err("motion.size_percent expected 10..300".into());
-                }
-                if max_speed > 10000 {
-                    return Err("motion.max_speed exceeds 10000".into());
-                }
-                if gravity_delay_ms > 10000 {
-                    return Err("motion.gravity_delay_ms exceeds 10000".into());
+                if size == 0 {
+                    return Err("motion.size_percent must be positive".into());
                 }
                 let [r, h] = capsule.unwrap_or([self.radius; 2]);
-                if r == 0 || h < r || h > 180 {
-                    return Err("motion.capsule needs 1 <= radius <= half height <= 180".into());
+                if r == 0 || h < r {
+                    return Err("motion.capsule needs 1 <= radius <= half height".into());
                 }
                 for (key, n) in [
                     ("size", f64::from(size) / 100.),
@@ -187,23 +177,18 @@ impl Spawn {
                 ] {
                     vars.insert(key.into(), Value::Num(n));
                 }
-                if velocity.iter().any(|n| n.unsigned_abs() > 6000) || gravity > 500 {
-                    return Err("motion requires velocity within 6000 and gravity 0..500 percent".into());
-                }
                 (velocity, gravity, 0, 0)
             }
             Motion::Wave { interval, stride } => {
-                if !(1..=120).contains(&interval) || stride.unsigned_abs() > 400 || self.end.ground || self.end.wall {
-                    return Err(
-                        "motion.wave expects interval 1..120, stride within 400 and no flight collision flags".into()
-                    );
+                if interval == 0 || self.end.ground {
+                    return Err("motion.wave expects positive interval and follows ground, end.ground conflicts".into());
                 }
-                ([0, 0], 0, interval, stride)
+                ([0., 0.], 0, interval, stride)
             }
             Motion::Attached { activate, detach, size_percent } => {
                 let size = size_percent.unwrap_or(100);
-                if !(10..=500).contains(&size) {
-                    return Err("motion.size_percent expected 10..500".into());
+                if size == 0 {
+                    return Err("motion.size_percent must be positive".into());
                 }
                 vars.insert("size".into(), Value::Num(f64::from(size) / 100.));
                 if !matches!(self.socket, Socket::Root) || self.delay != 0 || self.end.ground || self.end.wall {
@@ -211,20 +196,24 @@ impl Spawn {
                         "motion.attached requires root or pose_socket, zero delay and no flight collision".into()
                     );
                 }
-                if activate <= self.at || detach <= activate || detach - self.at > self.frames {
+                if numbers::Mark::Frame(activate).at(u16::MAX) <= self.at.at(u16::MAX)
+                    || detach <= activate
+                    || numbers::Mark::Frame(detach).at(u16::MAX) - self.at.at(u16::MAX)
+                        > f64::from(self.frames) / 60. + 1e-12
+                {
                     return Err("motion.activate must follow at and precede detach within frames".into());
                 }
                 vars.insert("attached".into(), Value::Bool(true));
                 vars.insert("ApplyHitPauseToOwner".into(), Value::Bool(true));
                 vars.insert("UpdateAttackID".into(), Value::Bool(true));
                 vars.insert("DestroyOnBlocked".into(), Value::Bool(true));
-                ([0, 0], 0, 0, 0)
+                ([0., 0.], 0, 0, 0)
             }
             Motion::Burst => {
                 if self.end.ground || self.end.wall {
                     return Err("motion.burst has no flight collision".into());
                 }
-                ([0, 0], 0, 0, 0)
+                ([0., 0.], 0, 0, 0)
             }
         };
         if let Some(socket) = &self.pose_socket {
@@ -260,8 +249,8 @@ impl Spawn {
             ("delay", f64::from(self.delay)),
             ("radius", f64::from(self.radius)),
             ("heal", f64::from(self.heal_ally)),
-            ("vx", f64::from(velocity[0])),
-            ("vy", f64::from(velocity[1])),
+            ("vx", velocity[0]),
+            ("vy", velocity[1]),
             ("gravity", f64::from(gravity) / 100.),
             ("interval", f64::from(interval)),
             ("stride", f64::from(stride)),
@@ -288,16 +277,21 @@ fn flag(p: &Props, k: &str) -> bool {
 }
 
 pub(crate) fn spawn(w: &mut World, f: FighterId, cls: Name) {
-    // Eight live actors per owner bounds fast cancels and long-lived shots.
-    if w.actors.projectiles.iter().filter(|(_, a)| a.owner == Some(f) && !a.dead).count() >= 8 {
-        return;
-    }
     let data = w.data.clone();
     let owner = w.fighter(f);
     let p = &data.chars[w.names.str(owner.ch)].fighter.actors.as_ref().expect("classes")[w.names.str(cls)].p;
     if let Some(key) = p.get("when").and_then(Value::as_str)
         && !fighter::anim::branches::cond(w, f, w.names.get(key).expect("bound guard"))
     {
+        return;
+    }
+    // With two simultaneous owners, 64 live shots cost about 0.23 ms per
+    // step in live_actor_cost, 128 about 0.75 ms before rollback replays.
+    if w.actors.projectiles.iter().filter(|(_, a)| a.owner == Some(f) && !a.dead).count() >= super::LIVE_ACTORS {
+        super::debug::note(w, f, || super::debug::Event::Dropped {
+            actor: w.names.str(cls).to_owned(),
+            limit: super::LIVE_ACTORS,
+        });
         return;
     }
     let owner = w.fighter(f);
@@ -335,8 +329,9 @@ pub(crate) fn spawn(w: &mut World, f: FighterId, cls: Name) {
     shot.y = y + num(p, "offset_y");
     shot.prev_x = shot.x;
     shot.prev_y = shot.y;
-    shot.vx = face * num(p, "vx");
-    shot.vy = num(p, "vy");
+    let [vx, vy] = aim::sample(w, f, p, [num(p, "vx"), num(p, "vy")]);
+    shot.vx = face * vx;
+    shot.vy = vy;
     shot.grav_tick = -1;
     shot.grav_scale = num(p, "gravity");
     shot.cap_collides = true;
@@ -412,7 +407,7 @@ pub(crate) fn spawn(w: &mut World, f: FighterId, cls: Name) {
         super::effects::apply_from(w, f, rows, "on_spawn");
     }
     spawning::add_projectile(w, id, None);
-    if p.contains_key("pulses") && w.actors.projectiles.get(id).is_some_and(|p| !p.dead) {
+    if p.contains_key("pulses") && num(p, "delay") == 0. && w.actors.projectiles.get(id).is_some_and(|p| !p.dead) {
         pulses::fire(w, id, 0);
     }
 }
@@ -494,7 +489,8 @@ pub(crate) fn prepare(w: &mut World, id: ProjectileId, ground: &Ground, ps: Shap
     }
     if let Some(stages) = vars.get("pulses").and_then(Value::as_arr) {
         let interval = crate::math::to_int32(num(vars, "interval"));
-        let step = p.age + 1;
+        // Stage zero without delay was already fired on spawn.
+        let step = p.age + 1 - crate::math::to_int32(num(vars, "delay"));
         if step % interval == 0
             && let Ok(i) = usize::try_from(step / interval)
             && i < stages.len()
@@ -507,8 +503,23 @@ pub(crate) fn prepare(w: &mut World, id: ProjectileId, ground: &Ground, ps: Shap
     let interval = num(vars, "interval");
     let pulse = interval != 0.;
     let active = elapsed >= 0. && (!pulse || elapsed % interval == 0.);
+    let steering = if aim::live(vars) {
+        p.owner.map(|f| {
+            let v = aim::sample(w, f, vars, [p.vx, p.vy]);
+            (v[0] * w.fighter(f).body.facing_dir, v[1])
+        })
+    } else {
+        None
+    };
     let stride = num(vars, "stride");
+    if active && pulse && elapsed != 0. && flag(vars, "wall") && contact(w, id, ground, ps, p.facing * stride, 0.) {
+        return Some(StepEnd::Env);
+    }
     let p = w.actors.projectiles.get_mut(id).expect("live");
+    if let Some((vx, vy)) = steering {
+        p.vx = vx;
+        p.vy = vy;
+    }
     if active && pulse {
         projectile::set_hitbox(p, false);
         if elapsed != 0. {

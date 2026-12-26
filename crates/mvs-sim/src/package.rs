@@ -21,7 +21,9 @@ pub use guards::ALIASES;
 pub use guards::Guard;
 pub(crate) use guards::bind;
 pub mod debug;
-mod moves;
+/// Per owner. See the rollback probe in tests/package_state.rs.
+pub const LIVE_ACTORS: usize = 32;
+pub(crate) mod moves;
 mod profile;
 pub use profile::Profile;
 
