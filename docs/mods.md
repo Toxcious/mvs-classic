@@ -102,8 +102,8 @@ any paks. That switch leaves your custom fighter selection alone.
 
 A file the game cannot read keeps the beta's own in its place, so a mod may show partly (its model with the beta's
 texture, say). A part a mod names but does not hold, or holds empty, is left out and the rest of the mod still
-shows: a material draws as the engine's grey grid, a texture as plain white, a sub-mesh, a prop or a picture is not
-drawn. The list marks affected mods and shows how many files failed or were left out.
+shows: a material draws as the engine's grey grid, a texture as plain white, a sub-mesh, a prop, a piece of
+a stage or a picture is not drawn. The list marks affected mods and shows how many files failed or were left out.
 
 ## Creator resources
 
