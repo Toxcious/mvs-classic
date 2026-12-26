@@ -328,7 +328,7 @@ mod tests {
 
     #[test]
     fn a_missing_fighter_is_not_hidden_by_another_fighters_warnings() {
-        let data = std::env::temp_dir().join(format!("mvs-fighter-missing-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("mvs-fighter-roster-problems-{}", std::process::id()));
         let root = data.join(crate::launcher::folders::FIGHTERS);
         fighter(&root, "here", "mod.test.here", "");
         fs::write(root.join("here/fighter.portrait.png"), b"broken optional art").unwrap();
