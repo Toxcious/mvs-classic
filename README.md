@@ -111,8 +111,8 @@ The port also has a few features of its own. None of them change the characters 
       progress while it downloads.
 3. **Set up the game.** Run `MVSC Launcher.exe` (on Linux, `MVSC Launcher`) and follow its three steps:
    1. Choose where to install the game.
-   2. Locate your open beta: press **Auto detect**, or **Choose folder** and pick the `depot_1818751` folder Steam
-      created.
+   2. Find your open beta: press **Auto detect**, or **Choose Open Beta folder** and pick the `depot_1818751` folder
+      Steam created.
    3. Build the game. The launcher builds it from your copy of the beta. This happens once and needs about 8 GB of
       free space. Your copy of the beta is only read, never changed.
 4. **Play.** Press Play in the launcher. Each time it opens, it checks this repository's releases for a newer
