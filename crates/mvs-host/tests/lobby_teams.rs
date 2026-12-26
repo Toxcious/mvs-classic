@@ -60,8 +60,8 @@ impl Lobby {
     }
 }
 
-/// p0 (the leader) and p1, both on teams.
-fn lobby() -> Lobby {
+/// One human per team, p0 the leader.
+fn lobby(teams: usize) -> Lobby {
     let rand: Box<dyn HostRand> = Box::new(SystemRand);
     let mut core = Core::new(
         HostOptions {
@@ -79,7 +79,7 @@ fn lobby() -> Lobby {
         0.0,
     );
     let mut p = Vec::new();
-    for i in 0..2 {
+    for i in 0..teams {
         let (peer, log) = MemoryPeer::new(&format!("p{i}"), "");
         let key = core.connect(Box::new(peer), 0.0);
         let hello = json!({ "t": "hello", "proto": PROTOCOL, "name": format!("Player{i}") });
@@ -88,14 +88,19 @@ fn lobby() -> Lobby {
     }
     let mut l = Lobby { core, clock: ManualClock { t: 0.0 }, p };
     l.say(0, json!({ "t": "lobby.enter", "compat": "c1" }));
-    l.say(1, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }));
+    if teams > 2 {
+        l.set_teams(0, json!(teams));
+    }
+    for i in 1..teams {
+        l.say(i, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }));
+    }
     l.say(0, json!({ "t": "lobby.setMaps", "maps": ["map_a"] }));
     l
 }
 
 #[test]
 fn the_leader_sets_three_or_four_teams_and_nothing_else() {
-    let mut l = lobby();
+    let mut l = lobby(2);
     assert_eq!(l.teams().len(), 2);
     assert!(l.data(0)["options"].get("teams").is_none(), "two: off the wire");
     l.set_teams(0, json!(3));
@@ -115,7 +120,7 @@ fn the_leader_sets_three_or_four_teams_and_nothing_else() {
 
 #[test]
 fn bots_and_switches_reach_every_team_and_fewer_teams_keep_everyone() {
-    let mut l = lobby();
+    let mut l = lobby(2);
     l.set_teams(0, json!(4));
     l.bot(3);
     l.bot(2);
@@ -133,7 +138,7 @@ fn bots_and_switches_reach_every_team_and_fewer_teams_keep_everyone() {
 
 #[test]
 fn a_start_of_three_teams_names_every_players_team() {
-    let mut l = lobby();
+    let mut l = lobby(2);
     l.set_teams(0, json!(3));
     l.say(1, json!({ "t": "lobby.setReady", "on": true }));
     l.say(0, json!({ "t": "lobby.startMatch", "maps": ["map_a"] }));
@@ -162,5 +167,55 @@ fn a_start_of_three_teams_names_every_players_team() {
     // a result of the third team is one of the match's
     for p in 0..2 {
         l.say(p, json!({ "t": "match.result", "team": 2 }));
+    }
+}
+
+#[test]
+fn shared_life_results_reach_history_and_trackers() {
+    // (winner, each player's ring-outs, falls and lives left). One player can take five lives from two pools.
+    // Time can run out with several teams still on all four lives.
+    for (winner, stats) in [
+        (0, vec![(5, 0, 4), (2, 4, 0), (1, 4, 0)]),
+        (1, vec![(0, 0, 4), (1, 0, 4), (0, 1, 3)]),
+        (2, vec![(0, 1, 3), (0, 0, 4), (1, 0, 4), (0, 0, 4)]),
+    ] {
+        let n = stats.len();
+        let mut l = lobby(n);
+        for p in 1..n {
+            l.say(p, json!({ "t": "lobby.setReady", "on": true }));
+        }
+        l.say(0, json!({ "t": "lobby.startMatch", "maps": ["map_a"], "shape": { "teamStyle": 1, "big": false } }));
+        for p in 0..n {
+            l.say(p, json!({ "t": "pm.lock", "character": "shaggy", "skin": "" }));
+        }
+        for p in 0..n {
+            l.say(p, json!({ "t": "pm.perks", "perks": [] }));
+        }
+        for p in 0..n {
+            l.say(p, json!({ "t": "match.loaded" }));
+        }
+        assert_eq!(l.p[0].of("match.go").len(), 1);
+        let players: Vec<_> = stats
+            .iter()
+            .enumerate()
+            .map(|(slot, &(ringouts, deaths, score))| {
+                json!({ "slot": slot, "damage": 10, "ringouts": ringouts, "deaths": deaths, "score": score,
+                "assists": 0, "dodges": 0, "assisted": 0, "doubles": 0 })
+            })
+            .collect();
+        for p in 0..n {
+            l.say(p, json!({ "t": "match.result", "team": winner, "map": "map_a", "players": players }));
+        }
+        for (p, peer) in l.p.iter().enumerate() {
+            let messages = peer.of("match.record");
+            assert_eq!(messages.len(), 1, "p{p} in {stats:?}");
+            let record = &messages[0]["record"];
+            assert_eq!(record["checked"], true);
+            assert_eq!(record["winningTeam"], winner);
+            assert_eq!(record["players"][p]["score"], stats[p].2);
+            if p == winner {
+                assert_eq!(messages[0]["trackers"]["totals"]["TotalRingouts"].as_f64(), Some(f64::from(stats[p].0)));
+            }
+        }
     }
 }

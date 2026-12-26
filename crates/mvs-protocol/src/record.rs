@@ -48,8 +48,9 @@ pub struct RecordFacts {
     pub players: Vec<FactPlayer>,
 }
 
-/// What a report is checked against: each slot's team (by slot), the team count, the match's ring-outs to win (0:
-/// none, Free For All's "Highest Score Wins").
+/// What a report is checked against: each slot's team, the team count and the match's ring-out setting.
+/// A positive setting is the target for two teams or the starting lives per team for three or four teams.
+/// Free For All and individual stocks pass 0.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReportRules {
     pub slot_teams: Vec<i32>,
@@ -133,14 +134,15 @@ pub fn read_report(
     plausible(team, &players, rules).then_some(Report { team, map, players: Some(players) })
 }
 
-/// A slot's Score is its team's TeamKnockouts (PandaGameMode HandleWinLoss @5398): team-mates' are equal, and with a
-/// ring-out count to win none passes it (the match ends at it) and a team at it is the winner. A ring-out credited
+/// A slot's Score is its team's TeamKnockouts (PandaGameMode HandleWinLoss @5398): team-mates' are equal. When
+/// playing to a target, none passes it (the match ends at it) and a team at it is the winner. A ring-out credited
 /// to a team (its players' RingOuts) is a death of the other team's, so in a two-team match a team's ring-outs are
 /// at most the other's deaths.
 /// Unverified: that the match ends with no team past knockoutsToWin (no knockout taken after the winning one
 /// counts), and that no ring-out is credited for a team-mate's or one's own fall.
 fn plausible(team: i32, players: &[MatchReportPlayer], rules: &ReportRules) -> bool {
     let k = rules.knockouts_to_win;
+    let pools = k > 0 && matches!(rules.teams, 3 | 4);
     let mut score: IndexMap<i32, u32> = IndexMap::new();
     let mut ringouts: IndexMap<i32, u32> = IndexMap::new();
     let mut deaths: IndexMap<i32, u32> = IndexMap::new();
@@ -152,9 +154,19 @@ fn plausible(team: i32, players: &[MatchReportPlayer], rules: &ReportRules) -> b
         score.insert(t, p.score);
         *ringouts.entry(t).or_insert(0) += p.ringouts;
         *deaths.entry(t).or_insert(0) += p.deaths;
-        if k > 0 && (i64::from(p.score) > i64::from(k) || i64::from(p.ringouts) > i64::from(k)) {
+        if !pools && k > 0 && (i64::from(p.score) > i64::from(k) || i64::from(p.ringouts) > i64::from(k)) {
             return false;
         }
+    }
+    // The port's shared lives (mvs-sim world::flow::pool_ring_out): each fall spends one life from the team.
+    // Time can run out with several teams tied for most lives. Each credited ring-out costs an opponent a life.
+    if pools {
+        let Some(&winning) = score.get(&team) else { return false };
+        let falls: u32 = deaths.values().sum();
+        return ringouts.values().sum::<u32>() <= falls
+            && score.iter().all(|(t, &s)| {
+                s <= winning && i64::from(s + deaths[t]) == i64::from(k) && ringouts[t] <= falls - deaths[t]
+            });
     }
     if k > 0 && score.iter().any(|(&t, &s)| i64::from(s) == i64::from(k) && t != team) {
         return false;
@@ -418,4 +430,35 @@ pub fn add_trackers(t: &TrackerCounts, gain: &TrackerCounts) -> TrackerCounts {
 /// Math.max of two numbers: NaN when either is.
 fn js_max(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_lives_count_every_team_mates_falls_and_only_opponents_ringouts() {
+        let rules = ReportRules { slot_teams: vec![0, 1, 2, 2], teams: 3, knockouts_to_win: 4 };
+        let player = |slot, ringouts, deaths, score| MatchReportPlayer {
+            slot,
+            ringouts,
+            deaths,
+            score,
+            ..MatchReportPlayer::default()
+        };
+        let mut players = [player(0, 2, 1, 3), player(1, 2, 3, 1), player(2, 2, 2, 1), player(3, 1, 1, 1)];
+        assert!(plausible(0, &players, &rules));
+        assert!(!plausible(2, &players, &rules), "the winner must have the most lives");
+        players[1].ringouts = 3;
+        assert!(!plausible(0, &players, &rules), "eight credits for seven falls");
+        players[0].ringouts = 0;
+        players[1].ringouts = 5;
+        players[2].ringouts = 0;
+        assert!(!plausible(0, &players, &rules), "only four opponents' falls for team 1");
+        players[1].ringouts = 1;
+        assert!(plausible(0, &players, &rules), "some falls have no attacker");
+        players[2].score = 2;
+        players[3].score = 2;
+        assert!(!plausible(0, &players, &rules), "three falls leave their shared pool at one");
+    }
 }
