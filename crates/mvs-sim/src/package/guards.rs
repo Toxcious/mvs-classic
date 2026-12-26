@@ -67,6 +67,11 @@ pub(super) fn identifier(s: &str) -> bool {
     (1..=96).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+/// Perk IDs use the manifest alphabet and length, including hyphens.
+pub(super) fn perk_id(id: &str) -> bool {
+    (1..=80).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
 pub(super) fn compile(data: &mut CharData, guards: Vec<Guard>) -> Result<(), String> {
     if guards.len() + data.fighter.pawn.keys().filter(|k| k.starts_with(PREFIX)).count() > 64 {
         return Err(format!("{}: guards exceeds 64 entries", data.key));
@@ -81,7 +86,7 @@ pub(super) fn compile(data: &mut CharData, guards: Vec<Guard>) -> Result<(), Str
         };
         let (name, kind, arg) = match g {
             Guard::Perk { name, perk } => {
-                if !identifier(&perk) {
+                if !perk_id(&perk) {
                     return Err(format!("{path}.perk invalid"));
                 }
                 (name, "perk", Value::Obj([("id".into(), Value::Str(perk))].into()))
@@ -268,4 +273,21 @@ pub(super) fn classes(d: &CharData) -> impl Iterator<Item = (&str, &str)> {
         let (kind, arg) = value.as_obj()?.first()?;
         matches!(kind.as_str(), BUFF | EXACT).then_some((name, arg.as_str()?))
     })
+}
+
+#[test]
+fn perk_guards_accept_manifest_ids_without_relaxing_guard_names() {
+    let owner = "mod.test.guard";
+    let guard = |name: &str, perk: &str| {
+        super::Definition::new(owner, Default::default())
+            .unwrap()
+            .with_guards(vec![Guard::Perk { name: name.into(), perk: perk.into() }])
+    };
+    guard("has_perk", "second-stone").unwrap();
+    assert_eq!(perk_name(owner, "mod.test.guard#second-stone"), "second-stone");
+    guard("has_perk", &"a".repeat(80)).unwrap();
+    for invalid in ["", "has space", "a.b", "a#b", &"a".repeat(81)] {
+        assert!(guard("has_perk", invalid).unwrap_err().contains(".perk invalid"));
+    }
+    assert!(guard("has-perk", "second-stone").unwrap_err().contains(".name invalid"));
 }

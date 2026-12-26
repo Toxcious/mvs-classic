@@ -276,9 +276,7 @@ impl Status {
             return Err("status.perks exceeds 64".into());
         }
         for (id, mut row) in self.perks {
-            if !(1..=80).contains(&id.len())
-                || !id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-            {
+            if !crate::package::guards::perk_id(&id) {
                 return Err(format!("status.perks invalid id {id}"));
             }
             if row.spawn_on_allies || row.buffs.len() != 1 {
