@@ -845,6 +845,7 @@ fn run(a: Args) -> mvs_app::Result<()> {
             shot: a.run.first.results_shot,
             out: a.run.first.out.clone(),
             preview_rematch: t.rematch,
+            offline_rematch: None,
             toast: t.toast,
         }))
     } else if let Some(start) = online {

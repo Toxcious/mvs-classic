@@ -526,6 +526,33 @@ impl MatchStart {
         }
     }
 
+    /// A fresh seed for a round started from the menus, including an offline rematch.
+    pub(crate) fn menu_seed() -> i32 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| (d.as_nanos() & 0x7fff_ffff) as i32)
+    }
+
+    /// Keep the picks as they were loaded, before the match spends lives or swaps controllers.
+    /// The loader builds a fresh world and recorder. The previous round's prepared data belongs to it alone.
+    pub(crate) fn offline_rematch(&self) -> Option<Box<Self>> {
+        let kind = match &self.kind {
+            MatchKind::LocalPlay => MatchKind::LocalPlay,
+            MatchKind::Custom { lobby } => MatchKind::Custom { lobby: lobby.clone() },
+            _ => return None,
+        };
+        let mut next = Self::new(self.setup.clone(), kind, self.seed);
+        next.stage.clone_from(&self.stage);
+        next.map.clone_from(&self.map);
+        next.layout.clone_from(&self.layout);
+        next.me = self.me;
+        next.usernames.clone_from(&self.usernames);
+        next.humans.clone_from(&self.humans);
+        next.weather = self.weather;
+        next.highlights = self.highlights;
+        Some(Box::new(next))
+    }
+
     /// The match no menu picks (`default_setup`).
     pub fn default_match(seed: i32) -> MatchStart {
         MatchStart::new(default_setup(), MatchKind::Default, seed)

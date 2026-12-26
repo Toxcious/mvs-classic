@@ -123,6 +123,12 @@ The port also has a few features of its own. None of them change the characters 
    0.1.15 and earlier doesn't check for updates, so download the next version yourself from the
    [latest release](https://github.com/Toxcious/mvs-classic/releases/latest).
 
+## Offline rematches
+
+After a Local Play or offline Custom Game match, Player 1 can choose **Rematch** on the results screen.
+The next round uses the same stage, players, controllers, fighters, perks and rules. Select the red cross
+or go back to change the setup. If a controller is missing, reconnect it before choosing Rematch.
+
 ## Online
 
 ### How it works

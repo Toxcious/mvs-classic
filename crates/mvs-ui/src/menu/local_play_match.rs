@@ -112,6 +112,11 @@ pub fn separate_pointers() -> bool {
     flow(|f| f.pad_listener && f.players.len() > 1)
 }
 
+/// At results a guest can back out to the roster if the organiser lost their pad.
+pub fn organiser_pad_missing() -> bool {
+    flow(|f| f.missing_organiser_pad.is_some())
+}
+
 pub fn set_local_player_devices(d: Vec<Option<Device>>) {
     flow(|f| f.players = d);
 }

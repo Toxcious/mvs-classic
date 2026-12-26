@@ -14,7 +14,8 @@ use mvs_ui::element::ElementList;
 use mvs_ui::menu::controller::MenuRun;
 use mvs_ui::menu::input::{MenuInput, Pointer};
 use mvs_ui::menu::screens::results::{self, PodiumPoints, ResultsScreen};
-use mvs_ui::menu::{MenuScreen, MenuView, NoSound};
+use mvs_ui::menu::widgets::end_of_game::{OfflineRematch, QueueEnd};
+use mvs_ui::menu::{MenuExit, MenuScreen, MenuView, NoSound};
 use mvs_ui::results::{EndOfGame, EogPlayer};
 use mvs_ui::text::{Fonts, GameText};
 
@@ -457,12 +458,12 @@ fn rematch(lobby: bool) -> Option<Run> {
 }
 
 fn rematch_with_roster(lobby: bool, modded: bool) -> Option<Run> {
-    use mvs_ui::menu::widgets::end_of_game::QueueEnd;
-    let mut e = env()?;
-    let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1280, 720]);
-    let mut s = MenuScreen::new(view, &mut e.run());
-    let d = EndOfGame {
-        modded,
+    let queue = QueueEnd { set_wins: 2, team_style: 0, lobby };
+    at_prompt(EndOfGame { modded, ..duel() }, Some(queue), OfflineRematch::Unavailable)
+}
+
+fn duel() -> EndOfGame {
+    EndOfGame {
         stage: "treehouse".into(),
         seconds: 75,
         me: 0,
@@ -470,15 +471,76 @@ fn rematch_with_roster(lobby: bool, modded: bool) -> Option<Run> {
         info: ["batman", "shaggy"].map(|key| EogPlayer { character: key.into(), ..Default::default() }).to_vec(),
         players: vec![entry(0, 2.), entry(1, 1.)],
         ..Default::default()
-    };
-    s.view.session.eog.cache.push(true);
-    let st = results::show(&mut s, &mut e.run(), &d, Some(QueueEnd { set_wins: 2, team_style: 0, lobby }));
+    }
+}
+
+fn at_prompt(d: EndOfGame, queue: Option<QueueEnd>, offline: OfflineRematch) -> Option<Run> {
+    let mut e = env()?;
+    let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1280, 720]);
+    let mut s = MenuScreen::new(view, &mut e.run());
+    if queue.is_some() {
+        s.view.session.eog.cache.push(true);
+    }
+    let st = results::show(&mut s, &mut e.run(), &d, queue);
+    s.view.session.eog.offline_rematch = offline;
     let mut r = Run { e, s, st, t: 1. };
     r.event("ShowFighter", &[]);
     r.frames(90, &[]);
     r.event("PodiumEvent", &[EventArg::Str("ShowUI".into())]);
     r.frames(120, &[]);
     Some(r)
+}
+
+fn expect_return(r: &mut Run, expected: OfflineRematch) {
+    let exit = (0..180).find_map(|_| {
+        r.t += 1. / 60.;
+        r.s.frame(&mut r.e.run(), &[], r.t, &mut ElementList::default())
+    });
+    assert!(matches!(exit, Some(MenuExit::OpenLevel { level, .. }) if level == "New_MainMenu"));
+    assert_eq!(r.s.view.session.eog.offline_rematch, expected);
+    assert_eq!(r.s.view.session.eog.rematch_vote, None);
+    results::finish(&mut r.s, &mut r.e.run());
+    assert_eq!(r.s.view.session.eog.offline_rematch, OfflineRematch::Unavailable);
+}
+
+#[test]
+fn only_the_organiser_can_choose_an_untimed_offline_rematch() {
+    for local_play in [true, false] {
+        for cards_off in [true, false] {
+            let d = EndOfGame { local_play, cards_off, ..duel() };
+            let Some(mut r) = at_prompt(d, None, OfflineRematch::Offered) else { return };
+            let bar =
+                r.s.view.tree().ids().find(|&w| r.s.view.tree().user_class(w) == Some("UI_EOG_RematchStatus")).unwrap();
+            let fill = r.s.view.tree().find_in(bar, "timerFIll");
+            assert_eq!(r.s.view.tree().widget(fill).vis, mvs_ui::slate::Vis::Hidden);
+            let label = r.s.view.tree().find_in(bar, "StatusLabel");
+            assert_eq!(r.s.view.tree().widget(label).color, [1.; 4]);
+            for key in ["Gamepad_FaceButton_Left", "Gamepad_FaceButton_Right"] {
+                for down in [true, false] {
+                    r.frames(1, &[MenuInput::Key { key, down, repeat: false, player: 1, keyboard: 0 }]);
+                }
+            }
+            // Even after the online vote would have timed out, either result style still accepts a choice.
+            r.frames(740, &[]);
+            assert_eq!(r.s.view.session.eog.offline_rematch, OfflineRematch::Offered);
+            r.key(if cards_off { "Gamepad_FaceButton_Left" } else { "V" });
+            assert_eq!(r.s.view.session.eog.offline_rematch, OfflineRematch::Requested);
+            expect_return(&mut r, OfflineRematch::Requested);
+        }
+    }
+}
+
+#[test]
+fn declining_a_rematch_and_continuing_without_an_offer_leave_normally() {
+    for (offer, key) in [
+        (OfflineRematch::Offered, "Escape"),
+        (OfflineRematch::Offered, "Gamepad_FaceButton_Right"),
+        (OfflineRematch::Unavailable, "V"),
+    ] {
+        let Some(mut r) = at_prompt(duel(), None, offer) else { return };
+        r.key(key);
+        expect_return(&mut r, OfflineRematch::Unavailable);
+    }
 }
 
 #[test]
@@ -494,22 +556,53 @@ fn results_label_the_admitted_roster_even_when_both_picks_are_built_in() {
     }
 }
 
+fn click_rematch(r: &mut Run, yes: bool) {
+    let tape = r.s.view.tape_frame(210);
+    let suffix = if yes { "/buttonYes" } else { "/buttonNo" };
+    let button = tape.roots.iter().flat_map(|r| &r.widgets).find(|w| w.path.ends_with(suffix)).unwrap();
+    let [a, b, c, d, e, f] = button.matrix;
+    let [x, y] = button.size.map(|v| v / 2.);
+    let (x, y) = (a * x + c * y + e, b * x + d * y + f);
+    assert!(x > 0. && x < 1280. && y > 640. && y < 720., "{x} {y}");
+    r.frames(1, &[MenuInput::MouseMove { x: x - 3., y }]);
+    r.frames(2, &[MenuInput::MouseMove { x, y }]);
+    for down in [true, false] {
+        r.frames(1, &[MenuInput::MouseButton { button: 0, down }]);
+    }
+}
+
+#[test]
+fn offline_rematch_buttons_leave_without_sending_votes() {
+    for yes in [true, false] {
+        let Some(mut r) = at_prompt(duel(), None, OfflineRematch::Offered) else { return };
+        click_rematch(&mut r, yes);
+        expect_return(&mut r, if yes { OfflineRematch::Requested } else { OfflineRematch::Unavailable });
+    }
+}
+
+#[test]
+fn a_guest_can_only_back_out_when_the_organisers_pad_is_missing() {
+    use mvs_ui::menu::local_play_match::{
+        Device, pad_connection_changed, set_local_player_devices, toggle_multi_input,
+    };
+
+    let d = EndOfGame { local_play: true, ..duel() };
+    let Some(mut r) = at_prompt(d, None, OfflineRematch::Offered) else { return };
+    set_local_player_devices(vec![Some(Device::Pad(0)), Some(Device::Kbm)]);
+    pad_connection_changed(0, false, -1);
+    let guest = |key| MenuInput::Key { key, down: true, repeat: false, player: 1, keyboard: 0 };
+    r.frames(1, &[guest("V")]);
+    assert_eq!(r.s.view.session.eog.offline_rematch, OfflineRematch::Offered);
+    r.frames(1, &[guest("Escape")]);
+    toggle_multi_input(false);
+    expect_return(&mut r, OfflineRematch::Unavailable);
+}
+
 #[test]
 fn rematch_clicks_vote_once_and_declining_releases_next() {
     for yes in [true, false] {
         let Some(mut r) = rematch(true) else { return };
-        let tape = r.s.view.tape_frame(210);
-        let suffix = if yes { "/buttonYes" } else { "/buttonNo" };
-        let button = tape.roots.iter().flat_map(|r| &r.widgets).find(|w| w.path.ends_with(suffix)).unwrap();
-        let [a, b, c, d, e, f] = button.matrix;
-        let [x, y] = button.size.map(|v| v / 2.);
-        let (x, y) = (a * x + c * y + e, b * x + d * y + f);
-        assert!(x > 0. && x < 1280. && y > 640. && y < 720., "{x} {y}");
-        r.frames(1, &[MenuInput::MouseMove { x: x - 3., y }]);
-        r.frames(2, &[MenuInput::MouseMove { x, y }]);
-        for down in [true, false] {
-            r.frames(1, &[MenuInput::MouseButton { button: 0, down }]);
-        }
+        click_rematch(&mut r, yes);
         assert_eq!(r.s.view.session.eog.rematch_vote.take(), Some(yes));
         r.key("Gamepad_FaceButton_Left");
         assert_eq!(r.s.view.session.eog.rematch_vote, None);

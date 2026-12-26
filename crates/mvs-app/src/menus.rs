@@ -1257,9 +1257,7 @@ impl MenuHost {
         settings: &mvs_settings::Settings,
         bundle: &mvs_ui::bundle::Bundle,
     ) -> MatchStart {
-        let mut seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(1, |d| (d.as_nanos() & 0x7fff_ffff) as i32);
+        let mut seed = MatchStart::menu_seed();
         let waves = match &m.setup.mode {
             Some(mvs_sim::setup::MatchMode::Waves { variant, .. }) => Some(*variant),
             _ => None,

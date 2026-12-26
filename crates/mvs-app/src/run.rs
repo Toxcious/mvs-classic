@@ -310,6 +310,8 @@ pub struct MatchLoop {
     ticks: Ticks,
     /// What the match is (its end's way back).
     kind: MatchKind,
+    /// The original setup for Play Again on offline results, never a live match or an online vote.
+    offline_rematch: Option<Box<MatchStart>>,
     usernames: Vec<String>,
     real_pace: bool,
     /// A scripted run plays the match: one tick a frame, as the script's stepped clock (script.rs).
@@ -884,6 +886,7 @@ impl MatchLoop {
         sh.map_pictures.pause();
         let load_start = Instant::now();
         let mut laps = crate::perf::LoadLaps::new();
+        let offline_rematch = start.offline_rematch();
         let MatchStart {
             mut setup,
             mut kind,
@@ -1441,6 +1444,7 @@ impl MatchLoop {
                 (None, None, None) => Ticks::Local,
             },
             kind,
+            offline_rematch,
             usernames,
             real_pace: o.real_pace,
             scripted: sh.script.is_some(),
@@ -2836,6 +2840,7 @@ impl MatchLoop {
             eog,
             then,
             preview_rematch: false,
+            offline_rematch: self.offline_rematch.take(),
             shot: self.results_shot,
             out: self.out.clone(),
             toast: Vec::new(),

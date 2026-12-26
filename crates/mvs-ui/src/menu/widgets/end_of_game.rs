@@ -35,6 +35,15 @@ pub struct QueueEnd {
     pub lobby: bool,
 }
 
+/// The program offers another round only while it can restart this offline match.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OfflineRematch {
+    #[default]
+    Unavailable,
+    Offered,
+    Requested,
+}
+
 /// The results screen's data and state.
 #[derive(Debug, Default)]
 pub struct EogState {
@@ -48,6 +57,8 @@ pub struct EogState {
     pub play_again: bool,
     /// The rematch vote the bar sent (the server's match.vote), taken by the queue's owner.
     pub rematch_vote: Option<bool>,
+    /// A one-machine rematch has a single decision and never sends a vote.
+    pub offline_rematch: OfflineRematch,
     /// The queue session was left (UI_EOG_PlayAgain).
     pub left_queue: bool,
     /// The widgets bound to the toast service that leave it with the screen.
@@ -61,6 +72,7 @@ impl EogState {
         self.queue = queue;
         self.play_again = false;
         self.rematch_vote = None;
+        self.offline_rematch = OfflineRematch::Unavailable;
         self.left_queue = false;
         self.toast_owners.clear();
     }
@@ -583,6 +595,7 @@ const RS_BIND_SUBMIT: u32 = 5;
 const RS_EXIT_DECLINED: u32 = 6;
 const RS_EXIT_OWN: u32 = 7;
 const RS_COMPLETE: u32 = 8;
+const RS_CANCEL: u32 = 9;
 
 /// UI_EOG_RematchStatus (step "rematch" of the Matchmade list, "Rematch Timer"): the rematch vote's bar. BPI Init:
 /// Init(the last game, 12): a 12 s limit. BPI Start (@6147): a set a side has won (Get Wins, the higher of the two
@@ -598,6 +611,8 @@ const RS_COMPLETE: u32 = 8;
 #[derive(Debug, Default)]
 pub struct EOGRematchStatus {
     pub on_complete: Event<()>,
+    /// Deviation: Local Play and offline custom games can reuse the bar without a vote or timer.
+    offline: bool,
     limit: f64,
     current: f64,
     counting: bool,
@@ -621,8 +636,9 @@ impl EOGRematchStatus {
         Box::new(EOGRematchStatus::default())
     }
 
-    pub fn init(&mut self) {
-        self.limit = REMATCH_LIMIT;
+    fn init(&mut self, offline: bool) {
+        self.offline = offline;
+        self.limit = if offline { 0. } else { REMATCH_LIMIT };
     }
 
     /// GetInteractors: [buttonNo, buttonYes]
@@ -648,7 +664,7 @@ impl EOGRematchStatus {
         // (the port's own) the set's wins by its queue: a Free For All or Chaos set is one game
         // ((the port's own) a lobby match's end is never decided)
         let wins = cx.view.session.eog.queue.as_ref().map_or(2, |q| if q.lobby { i32::MAX } else { q.set_wins });
-        if yours.max(theirs) >= wins {
+        if !self.offline && yours.max(theirs) >= wins {
             cx.emit(self, |c| &c.on_complete, &());
             return;
         }
@@ -663,16 +679,23 @@ impl EOGRematchStatus {
         // otherwise turn them back on after "SOMEONE DECLINED!" or "STARTING ROUND n"
         let t = anim_length(cx, "EnterAnim2") / 2.0;
         cx.view.delay(t, Handler { owner: me, id: RS_ENABLE });
-        if self.limit > 0.0 {
+        if self.offline || self.limit > 0.0 {
             self.current = self.limit;
-            self.counting = true;
+            self.counting = self.limit > 0.0;
             let f = find(cx, "timerFIll");
-            wd(cx, f).opacity = 1.0;
-            // Keep the fill below both hit targets so the timer never crosses the label.
-            if cx.view.session.eog.data.as_ref().is_some_and(EndOfGame::result_cards) {
+            if self.offline {
+                wd(cx, f).vis = Vis::Hidden;
+            } else {
+                wd(cx, f).opacity = 1.0;
+            }
+            // The dark bar needs light text whenever the timer is hidden or below the label.
+            let cards = cx.view.session.eog.data.as_ref().is_some_and(EndOfGame::result_cards);
+            if cards {
                 let fill = wd(cx, f);
                 fill.transform.pivot = [0., 1.];
                 fill.transform.scale[1] = 0.095;
+            }
+            if self.offline || cards {
                 let label = find(cx, "StatusLabel");
                 wd(cx, label).color = [1.; 4];
             }
@@ -681,13 +704,18 @@ impl EOGRematchStatus {
             cx.post("vo_announcer_rematch");
             self.played_enter = true;
         }
-        self.listening = true;
+        self.listening = !self.offline;
     }
 
     /// Enter has run: the votes and the set that came are handed on (the screen binds onVotes / onSet there,
     /// and is given what came before).
     pub fn listening(&self) -> bool {
         self.listening
+    }
+
+    /// A scripted Back must wait for the offline prompt's entrance animation and key binding.
+    pub fn can_decline_offline(&self) -> bool {
+        self.offline && self.submit_bound && !self.exited
     }
 
     fn unbind_submit(&mut self, cx: &mut Cx<'_>) {
@@ -697,6 +725,9 @@ impl EOGRematchStatus {
         self.submit_bound = false;
         let me = cx.w;
         cx.view.manager.on_submit3.remove(Handler { owner: me, id: RS_SUBMIT3 });
+        if self.offline {
+            cx.view.manager.on_cancel.remove(Handler { owner: me, id: RS_CANCEL });
+        }
     }
 
     /// ButtonClicked (@7587): once.
@@ -705,7 +736,13 @@ impl EOGRematchStatus {
             return;
         }
         self.voted = true;
-        self.make_choice(cx, yes);
+        if self.offline {
+            cx.view.session.eog.offline_rematch =
+                if yes { OfflineRematch::Requested } else { OfflineRematch::Unavailable };
+            self.exit(cx);
+        } else {
+            self.make_choice(cx, yes);
+        }
         cx.post(if yes { "ui_rematch_accept" } else { "ui_rematch_decline" });
     }
 
@@ -880,9 +917,25 @@ impl Controller for EOGRematchStatus {
         self.exit(cx);
     }
 
-    fn handle(&mut self, cx: &mut Cx<'_>, id: u32, _arg: &dyn Any) {
+    fn handle(&mut self, cx: &mut Cx<'_>, id: u32, arg: &dyn Any) {
+        if self.offline {
+            let player = if id == RS_CANCEL {
+                arg.downcast_ref::<(i32, bool)>().map(|&(p, _)| p)
+            } else {
+                arg.downcast_ref::<i32>().copied()
+            };
+            // Only the organiser starts another round. Keep a way back if their pad is gone.
+            let back = matches!(id, RS_NO | RS_CANCEL);
+            if player != Some(0) && !(back && crate::menu::local_play_match::organiser_pad_missing()) {
+                return;
+            }
+            if Manager::is_dialog_active(cx.view) || cx.view.key_repeat {
+                return;
+            }
+        }
         match id {
             RS_YES => self.button_clicked(cx, true),
+            RS_CANCEL if self.offline => self.button_clicked(cx, false),
             RS_NO => self.button_clicked(cx, false),
             // Deviation: the build's OnSubmit3 runs MakeChoice(true) alone (no Voted? set, no sound); the port
             // takes it through ButtonClicked, so it votes once, is refused once the status is done, exited or under a
@@ -910,6 +963,9 @@ impl Controller for EOGRematchStatus {
                 let i = interactor_in(cx, yes);
                 set_focused(cx, i, false);
                 cx.view.manager.on_submit3.add(Handler { owner: me, id: RS_SUBMIT3 });
+                if self.offline {
+                    cx.view.manager.on_cancel.add(Handler { owner: me, id: RS_CANCEL });
+                }
                 self.submit_bound = true;
             }
             RS_EXIT_DECLINED | RS_EXIT_OWN => self.exit(cx),
@@ -1549,18 +1605,23 @@ impl CanvasProgressionContainer {
             return;
         }
         let me = cx.w;
-        let w = self.header.take().unwrap_or_else(|| Self::add_step(cx, step.cls));
+        // The offline prompt takes NEXT's place. Both answers take its usual transition, after any toasts.
+        let offline = step.cls == "UI_SteppedNextButton"
+            && matches!(self.list, StepList::Local | StepList::Custom)
+            && cx.view.session.eog.offline_rematch == OfflineRematch::Offered;
+        let cls = if offline { "UI_EOG_RematchStatus" } else { step.cls };
+        let w = self.header.take().unwrap_or_else(|| Self::add_step(cx, cls));
         self.active = Some(w);
         let ctx = self.context.clone();
         let h = Handler { owner: me, id: CV_DONE + u32::try_from(self.current).unwrap_or(0) };
-        match step.cls {
+        match cls {
             "UI_EOG_MatchResults" => start_step!(cx, w, EOGMatchResults, &ctx, h),
             "UI_SteppedNextButton" => {
                 cx.visit::<SteppedNextButton, _>(w, |c, cx| c.init(cx, step.name, step.invariant));
                 start_step!(cx, w, SteppedNextButton, &ctx, h);
             }
             "UI_EOG_RematchStatus" => {
-                cx.visit::<EOGRematchStatus, _>(w, |c, _| c.init());
+                cx.visit::<EOGRematchStatus, _>(w, |c, _| c.init(offline));
                 start_step!(cx, w, EOGRematchStatus, &ctx, h);
             }
             "UI_ArcadeEOGContinue" => start_step!(cx, w, ArcadeEOGContinue, &ctx, h),

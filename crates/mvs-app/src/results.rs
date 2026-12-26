@@ -32,15 +32,15 @@ use mvs_ui::menu::scene::SceneCmd;
 use mvs_ui::menu::screens::pre_match::setup::PreMatchStart;
 use mvs_ui::menu::screens::results::{self, PodiumPoints, ResultsScreen};
 use mvs_ui::menu::screens::results_next::{self, NextName, NextNews, NextUp};
-use mvs_ui::menu::widgets::end_of_game::{EOGRematchStatus, QueueEnd};
+use mvs_ui::menu::widgets::end_of_game::{EOGRematchStatus, OfflineRematch, QueueEnd};
 use mvs_ui::menu::{MenuExit, MenuInput, MenuScreen};
 use mvs_ui::results::EndOfGame;
 use mvs_ui::slate::WidgetId;
 use mvs_ui::text::Fonts;
 
-use crate::app::{Frame, Go, MatchEnd, MenuReturn, Shell, go_of};
+use crate::app::{Frame, Go, MatchEnd, MatchStart, MenuReturn, Shell, go_of};
 use crate::menu_audio::MenuAudio;
-use crate::menus::{MenuHost, menu_run, menu_view};
+use crate::menus::{menu_run, menu_view};
 use crate::{Error, Result};
 
 const NO_UI: &str = "the results screen needs the UI (--no-ui)";
@@ -54,6 +54,8 @@ const SYNTH_SHOW_STATS: f64 = 2.0;
 pub struct ResultsStart {
     pub eog: EndOfGame,
     pub then: MatchEnd,
+    /// A finished Local Play or offline Custom Game can load the same setup again.
+    pub offline_rematch: Option<Box<MatchStart>>,
     /// `--shot-results`: the frame this many seconds after the screen opens written as `<out>/results.png`, then the
     /// screen left.
     pub shot: Option<f64>,
@@ -70,6 +72,7 @@ pub struct ResultsHost {
     screen: MenuScreen,
     state: ResultsScreen,
     then: Option<MatchEnd>,
+    offline_rematch: Option<Box<MatchStart>>,
     /// The screen's clock, s.
     clock: f64,
     /// The podium level asked for did not come (its methods are unported): the host plays its events.
@@ -77,7 +80,7 @@ pub struct ResultsHost {
     /// The synthetic events still to come: (due time, the "PodiumEvent" argument).
     synth: Vec<(f64, &'static str)>,
     shot: Option<f64>,
-    /// V is pressed at this time (None: no press due), released the frame after.
+    /// The scripted exit key is pressed at this time, released the frame after.
     press: Option<f64>,
     release: bool,
     /// The shot is written: the screen goes on the next frame.
@@ -173,7 +176,12 @@ impl ResultsHost {
         let mut run = menu_run(ui, settings, &mut sink);
         let mut screen = MenuScreen::new(view, &mut run);
         let state = results::show(&mut screen, &mut run, &start.eog, queue_end);
+        let offline_rematch = start.offline_rematch.filter(|_| set.is_none());
+        if offline_rematch.is_some() {
+            screen.view.session.eog.offline_rematch = OfflineRematch::Offered;
+        }
         Ok(ResultsHost {
+            offline_rematch,
             screen,
             state,
             then: Some(start.then),
@@ -511,17 +519,38 @@ impl ResultsHost {
                 crate::menus::script_click(s, &self.screen, n, &mut input);
                 input
             }
-            None => MenuHost::live_input(shell),
+            None => {
+                let input = shell.window.take_menu_input();
+                // If the whole pad hub goes away there may be no assigned keyboard left.
+                let escape = input.iter().find(|i| matches!(i, MenuInput::Key { key: "Escape", .. })).copied();
+                let mut live = crate::pause::with_pads(shell, input);
+                if self.offline_rematch.is_some()
+                    && mvs_ui::menu::local_play_match::organiser_pad_missing()
+                    && let Some(MenuInput::Key { key, down, repeat, keyboard, .. }) = escape
+                    && !live.iter().any(|i| matches!(i, MenuInput::Key { key: "Escape", .. }))
+                {
+                    live.push(MenuInput::Key { key, down, repeat, player: 0, keyboard });
+                }
+                live
+            }
         };
+        // --press-results leaves the results screen every round. V now accepts an offline rematch.
+        let key = if self.offline_rematch.is_some() { "Escape" } else { "V" };
         if self.release {
             self.release = false;
-            input.push(MenuInput::Key { key: "V", down: false, repeat: false, player: 0, keyboard: 0 });
-        } else if self.press.is_some_and(|t| self.clock >= t) {
+            input.push(MenuInput::Key { key, down: false, repeat: false, player: 0, keyboard: 0 });
+        } else if self.press.is_some_and(|t| self.clock >= t)
+            && (self.offline_rematch.is_none()
+                || Self::rematch_bar(&self.screen.view)
+                    .and_then(|w| self.screen.view.controller_ref::<EOGRematchStatus>(w))
+                    .is_some_and(EOGRematchStatus::can_decline_offline))
+        {
             self.press = None;
             self.release = true;
-            input.push(MenuInput::Key { key: "V", down: true, repeat: false, player: 0, keyboard: 0 });
+            input.push(MenuInput::Key { key, down: true, repeat: false, player: 0, keyboard: 0 });
         }
         let exit;
+        let offline;
         let left = self.shot_taken;
         {
             let Shell { ui, settings, audio, music, window, swap, renderer, perf, script, script_out, online, .. } =
@@ -610,6 +639,12 @@ impl ResultsHost {
             }
             // (the frame after the shot's: the screen goes like any other exit)
             exit = if left { None } else { self.screen.frame(&mut run, &input, self.clock, &mut list) };
+            // finish clears the results widgets' choice.
+            offline = take_offline_rematch(
+                &mut self.offline_rematch,
+                self.screen.view.session.eog.offline_rematch,
+                exit.as_ref(),
+            );
             if left || exit.is_some() {
                 results::finish(&mut self.screen, &mut run);
             }
@@ -665,7 +700,7 @@ impl ResultsHost {
             eprintln!("mvs: results: the screen leaves: {e:?}");
         }
         let arcade = match &exit {
-            Some(MenuExit::OpenLevel { level, .. }) if !self.set => self.arcade_next(shell, level),
+            Some(MenuExit::OpenLevel { level, .. }) if !self.set && offline.is_none() => self.arcade_next(shell, level),
             _ => None,
         };
         // (a queue set's end: queue?.close() first, the rematch's pm let go when the screen did not take it, the
@@ -700,16 +735,35 @@ impl ResultsHost {
                 }
             }
         }
-        let go = match exit {
-            Some(MenuExit::Quit) => Go::Quit,
-            // (the launcher, a program of its own, stays open beside the game)
-            Some(MenuExit::Launcher) => Go::Quit,
-            _ if arcade.is_some() => arcade.map_or(Go::Stay, |s| Go::PreMatch(Box::new(s))),
-            _ if queue_next.is_some() => queue_next.map_or(Go::Stay, |s| Go::PreMatch(Box::new(s))),
-            // New_MainMenu, or the PreMatch level of a custom game's
-            Some(_) => self.leave(shell),
-            None if left => self.leave(shell),
-            None => Go::Stay,
+        let offline = offline.filter(|start| {
+            // A pad can disappear while the results or their exit animation are playing.
+            // Go back to the roster instead of starting with a fighter nobody can drive.
+            shell.script.is_some() || pads_available(start, &shell.pads_seen)
+        });
+        let go = if let Some(start) = offline {
+            // A rematch skips the menu that would unload the podium. Leaving it open would reuse
+            // this round's fighters and banners when the other side wins the next round.
+            if let Some(fx) = &mut self.fx {
+                fx.clear();
+            }
+            if let Some(renderer) = &mut shell.renderer {
+                renderer.set_menu_level(MenuLevel::None, self.fx.as_mut().map(|f| &mut f.player))?;
+            }
+            self.fx = None;
+            crate::audio::release_stage_music(&mut shell.audio);
+            Go::Load(start)
+        } else {
+            match exit {
+                Some(MenuExit::Quit) => Go::Quit,
+                // (the launcher, a program of its own, stays open beside the game)
+                Some(MenuExit::Launcher) => Go::Quit,
+                _ if arcade.is_some() => arcade.map_or(Go::Stay, |s| Go::PreMatch(Box::new(s))),
+                _ if queue_next.is_some() => queue_next.map_or(Go::Stay, |s| Go::PreMatch(Box::new(s))),
+                // New_MainMenu, or the PreMatch level of a custom game's
+                Some(_) => self.leave(shell),
+                None if left => self.leave(shell),
+                None => Go::Stay,
+            }
         };
         if !matches!(go, Go::Stay) {
             shell.session = std::mem::take(&mut self.screen.view.session);
@@ -759,6 +813,36 @@ impl ResultsHost {
     }
 }
 
+fn pads_available(start: &MatchStart, connected: &[bool]) -> bool {
+    use crate::input::DeviceKind;
+    use mvs_ui::menu::local_play_match::{InputSource, local_player_of};
+
+    start.humans.iter().flatten().all(|&(_, device, player)| match device {
+        DeviceKind::Pad(pad) => {
+            connected.get(pad) == Some(&true) && local_player_of(InputSource::Pad(pad), -1) == Some(player)
+        }
+        _ => true,
+    })
+}
+
+/// Only the organiser's accepted prompt follows the menu exit into another round.
+/// Keep the original stage and all picks. Give its bots and random events a new seed.
+fn take_offline_rematch(
+    start: &mut Option<Box<MatchStart>>,
+    choice: OfflineRematch,
+    exit: Option<&MenuExit>,
+) -> Option<Box<MatchStart>> {
+    if choice != OfflineRematch::Requested
+        || !matches!(exit, Some(MenuExit::OpenLevel { level, .. }) if level == "New_MainMenu")
+    {
+        return None;
+    }
+    let mut start = start.take()?;
+    let seed = MatchStart::menu_seed();
+    start.seed = if seed == start.seed { seed ^ 1 } else { seed };
+    Some(start)
+}
+
 /// `do nextUp`'s args [names, me]: the pair, then the line; `me` the index of the local player's name (none:
 /// a watcher's); a name `$<n>` is the match's player n's.
 fn script_next_up(args: &serde_json::Value, eog: Option<&EndOfGame>) -> NextNews {
@@ -783,5 +867,90 @@ fn script_next_up(args: &serde_json::Value, eog: Option<&EndOfGame>) -> NextNews
     match (it.next(), it.next()) {
         (Some(a), Some(b)) => NextNews::Show(NextUp { pair: [a, b], line: it.collect() }),
         _ => NextNews::Hide,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::MatchKind;
+    use crate::input::DeviceKind;
+    use mvs_protocol::weather::{SkyPick, TimePick, Weather};
+    use mvs_ui::menu::lobby::LocalLobby;
+
+    #[test]
+    fn offline_rematches_keep_the_picks_and_devices_and_load_only_once() {
+        let home = MenuExit::OpenLevel { level: "New_MainMenu".into(), options: String::new() };
+        let mut start = MatchStart::default_match(123);
+        start.kind = MatchKind::LocalPlay;
+        start.humans = Some(vec![(0, DeviceKind::Pad(3), 0), (1, DeviceKind::Keyboard(1), 2)]);
+        start.usernames = vec!["One".into(), "Three".into()];
+        start.setup.players[1].perks = vec!["test".into()];
+        start.setup.allow_hazards = true;
+        start.stage = "Arena".into();
+        start.map = Some("selected".into());
+        start.weather = Weather::new(TimePick::Night, SkyPick::Snow);
+        start.highlights.ko_cam = true;
+        for _ in 0..2 {
+            let mut choice = start.offline_rematch();
+            assert!(take_offline_rematch(&mut choice, OfflineRematch::Offered, Some(&home)).is_none());
+            assert!(take_offline_rematch(&mut choice, OfflineRematch::Requested, None).is_none());
+            assert!(take_offline_rematch(&mut choice, OfflineRematch::Requested, Some(&MenuExit::Quit)).is_none());
+            let next = take_offline_rematch(&mut choice, OfflineRematch::Requested, Some(&home)).unwrap();
+            assert!(take_offline_rematch(&mut choice, OfflineRematch::Requested, Some(&home)).is_none());
+            assert!(matches!(next.kind, MatchKind::LocalPlay));
+            assert_ne!(next.seed, start.seed);
+            assert_eq!(next.setup, start.setup);
+            assert_eq!(next.usernames, start.usernames);
+            assert_eq!(next.humans, start.humans);
+            assert_eq!(next.me, start.me);
+            assert_eq!(next.stage, start.stage);
+            assert_eq!(next.map, start.map);
+            assert_eq!(next.weather, start.weather);
+            assert_eq!(next.highlights, start.highlights);
+            assert!(next.prepared.is_none());
+            start = *next;
+        }
+    }
+
+    #[test]
+    fn a_rematch_requires_the_same_players_to_still_have_their_pads() {
+        use mvs_ui::menu::local_play_match::{Device, local_player_devices, set_local_player_devices};
+
+        let mut start = MatchStart::default_match(1);
+        start.kind = MatchKind::LocalPlay;
+        start.humans = Some(vec![(0, DeviceKind::Pad(1), 0), (1, DeviceKind::Pad(0), 2)]);
+        let saved = local_player_devices();
+        set_local_player_devices(vec![Some(Device::Pad(1)), None, Some(Device::Pad(0))]);
+        assert!(pads_available(&start, &[true, true]));
+        assert!(!pads_available(&start, &[true, false]));
+        assert!(!pads_available(&start, &[false, true]));
+        set_local_player_devices(vec![Some(Device::Pad(1)), Some(Device::Pad(0)), None]);
+        assert!(!pads_available(&start, &[true, true]));
+        set_local_player_devices(saved);
+    }
+
+    #[test]
+    fn only_a_local_game_can_request_an_offline_rematch() {
+        let mut start = MatchStart::default_match(1);
+        for kind in [
+            MatchKind::Default,
+            MatchKind::Online { net: None },
+            MatchKind::Arcade,
+            MatchKind::Gauntlet,
+            MatchKind::Lab { carry: None },
+            MatchKind::Playback { file: None },
+            MatchKind::Tutorial,
+        ] {
+            start.kind = kind;
+            assert!(start.offline_rematch().is_none());
+        }
+        let lobby = LocalLobby::new("One");
+        let maps = lobby.enabled_maps().to_vec();
+        start.kind = MatchKind::Custom { lobby: Box::new(lobby) };
+        let next = start.offline_rematch().unwrap();
+        let MatchKind::Custom { lobby } = next.kind else { panic!("lost the offline lobby") };
+        assert_eq!(lobby.enabled_maps(), maps);
+        assert!(lobby.am_i_leader());
     }
 }
