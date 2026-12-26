@@ -100,9 +100,10 @@ pub fn local_player_devices() -> Vec<Option<Device>> {
     flow(|f| f.players.clone())
 }
 
-/// True while the menu and match use independent devices.
-pub fn multi_input_active() -> bool {
-    flow(|f| f.players.len() > 1)
+/// True while the Local Play screen is up (`listen_pads`) and its players point with devices of their own. False
+/// in the match and its results, whose players keep their devices.
+pub fn separate_pointers() -> bool {
+    flow(|f| f.pad_listener && f.players.len() > 1)
 }
 
 pub fn set_local_player_devices(d: Vec<Option<Device>>) {
