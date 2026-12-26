@@ -574,6 +574,11 @@ fn wall_bounce_forced_vert_min_amount(w: &World, f: FighterId) -> Real {
     })
 }
 
+/// BaseFighter CeilingBounceMultiplier (CDO 1, Iron Giant's 0.5): read by BFBounce @3726 alone, never written.
+fn ceiling_bounce_mult(w: &World, f: FighterId) -> Real {
+    crate::math::narrow(cdo(w, f, "CeilingBounceMultiplier").and_then(Value::as_f64).unwrap_or(1.0))
+}
+
 /// BPI_SetWallBounceVerticalMin(FoceMin, MinAmount) (callers JakeSpitCharacterHitBox, ProjectileAimer_SpitJake).
 pub fn bpi_set_wall_bounce_vertical_min(w: &mut World, f: FighterId, force: bool, amount: Real) {
     let h = &mut w.fighter_mut(f).hit;
@@ -656,6 +661,8 @@ pub fn try_bounce(w: &mut World, f: FighterId, nx: Real, ny: Real, landing: bool
     let ceiling = ny < 0.0 && nx.abs() < 0.1;
     if ny > 0.1 {
         by = max(by, BOUNCE_MIN_FLOOR_VEL);
+    } else if ceiling {
+        by *= ceiling_bounce_mult(w, f); // @3726-3873, bounce types 5 and 6
     }
     if hit_mult != 1.0 {
         bx *= hit_mult; // @3983, behind the floor minimum
