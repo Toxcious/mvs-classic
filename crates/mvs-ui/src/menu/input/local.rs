@@ -161,6 +161,8 @@ impl LocalKeys {
                         frame.back |= button == 2;
                     }
                 }
+                // (an editor can close with its scroll bar's thumb held: the drag ends here too)
+                MenuInput::MouseButton { button, down: false } => view.mouse_up(button),
                 MenuInput::Pad { pad, player, state } if player < 4 => {
                     self.0[player] = 0;
                     pads.push((pad, player, state));
@@ -185,7 +187,12 @@ impl LocalKeys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::element::ElementList;
     use crate::menu::local_play_match::{Device, set_local_player_devices, toggle_multi_input};
+    use crate::menu::view::{Layer, NoRich, ViewBars};
+    use crate::slate::{Tree, WidgetId};
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     #[test]
     fn local_play_mouse_tracks_its_own_keyboard_while_two_pads_move() {
@@ -224,6 +231,49 @@ mod tests {
         assert_eq!(view.local_input[2].axis, [1.0, 0.0]);
         assert!(!view.local_input[1].click);
         toggle_multi_input(false);
+    }
+
+    /// Scroll bars whose thumb is held.
+    #[derive(Debug)]
+    struct HeldThumb(Rc<Cell<bool>>);
+
+    impl ViewBars for HeldThumb {
+        fn collect(&mut self, _: &Tree, _: &[Layer]) {}
+        fn tick(&mut self, _: &mut Tree, _: f64, _: Option<[f64; 2]>) {}
+        fn hover(&mut self, _: &Tree, _: [f64; 2], _: i32) -> bool {
+            false
+        }
+        fn dragging(&self) -> bool {
+            self.0.get()
+        }
+        fn mouse_down(&mut self, _: &mut Tree, _: Option<[f64; 2]>) -> bool {
+            false
+        }
+        fn mouse_up(&mut self) {
+            self.0.set(false);
+        }
+        fn wheel(&mut self, _: &mut Tree, _: WidgetId, _: f64) -> bool {
+            false
+        }
+        fn scroll_into_view_centre(&mut self, _: &mut Tree, _: WidgetId, _: WidgetId, _: bool) {}
+        fn prepare(&mut self, _: &mut Tree, _: usize) -> bool {
+            false
+        }
+        fn paint(&mut self, _: &Tree, _: &mut ElementList, _: usize) {}
+    }
+
+    #[test]
+    fn a_release_in_the_lobby_ends_a_closed_editors_scroll_drag() {
+        let mut view = MenuView::new(Default::default(), Default::default(), [1280, 720]);
+        let held = Rc::new(Cell::new(true));
+        view.set_parts(Box::new(HeldThumb(held.clone())), Box::new(NoRich));
+        let mut release = |button| {
+            let input = [MenuInput::MouseButton { button, down: false }];
+            LocalKeys::default().read(&mut view, &mut Pointer::default(), &input, &mut Vec::new());
+            held.get()
+        };
+        assert!(release(2), "the right button holds no thumb");
+        assert!(!release(0));
     }
 
     #[test]
