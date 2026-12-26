@@ -105,9 +105,7 @@ fn placement_badge(cx: &mut Cx<'_>, summary: WidgetId, rank: usize) {
     let plate = panel(cx, "CanvasPanel", "PlacementPlate");
     wd(cx, plate).transform.shear = [-10., 0.];
     place(cx, badge, plate, [0., 0., 62., 44.]);
-    image(cx, plate, [0., 3., 62., 41.], None, col(0x060c20));
     image(cx, plate, [0., 0., 62., 41.], None, face);
-    image(cx, plate, [0., 0., 62., 2.], None, alpha(WHITE, 0.45));
     label(cx, badge, [0., 0., 62., 41.], &format!("#{rank}"), 31., ink);
 }
 
@@ -173,24 +171,9 @@ fn ramp(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect, tint: Rgba) {
     image(cx, parent, rect, Some(crate::menu::weather::RAMP), tint);
 }
 
-fn surface(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect, top: u32, bottom: u32) {
-    image(cx, parent, rect, None, col(top));
-    ramp(cx, parent, rect, col(bottom));
-}
-
-fn shadow(cx: &mut Cx<'_>, parent: WidgetId, [x, y, w, h]: Rect, strength: f64) {
-    // A soft edge outside the card, strongest just below it.
-    for i in 1..=8 {
-        let pad = (2. + strength) * f64::from(i);
-        image(
-            cx,
-            parent,
-            [x - pad, y + 10. * strength - pad, w + 2. * pad, h + 2. * pad],
-            None,
-            alpha(col(0x020416), strength * 0.025 * f64::from(9 - i)),
-        );
-    }
-}
+const PANEL: u32 = 0x14274b;
+const ROW: u32 = 0x1a3055;
+const AWARD: u32 = 0x101f40;
 
 // Both pages use the same lighting. The sheet covers the live podium below the headline.
 fn stage(cx: &mut Cx<'_>, parent: WidgetId, top: f64) {
@@ -199,22 +182,13 @@ fn stage(cx: &mut Cx<'_>, parent: WidgetId, top: f64) {
     place(cx, parent, bg, [0., top, 1920., 963. - top]);
     let full = [0., -top, 1920., 1080.];
     // The podium texture is composited in the scene. The sheet draws directly to the screen.
-    let (blue, purple) = if top == 0. { (0x18487b, 0x413354) } else { (0x0b356e, 0x302049) };
+    let (blue, navy) = if top == 0. { (0x28588f, 0x152449) } else { (0x004284, 0x00072d) };
     image(cx, bg, full, None, col(blue));
-    let wash = picture(cx, "StageLight", Some(crate::menu::weather::RAMP), [1080., 1920.], col(purple));
-    wd(cx, wash).transform.angle = -90.;
-    place(cx, bg, wash, [420., -420. - top, 1080., 1920.]);
-    ramp(cx, bg, full, col(0x060e20));
-    for i in 0..=4 {
-        let stripe = picture(cx, "StageStripe", None, [225., 1080.], alpha(col(0x529bff), 0.032));
-        wd(cx, stripe).transform.shear = [-17., 0.];
-        place(cx, bg, stripe, [i as f64 * 480. - 170., -top, 225., 1080.]);
-    }
+    ramp(cx, bg, full, col(navy));
 }
 
 fn award_surface(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect) {
-    surface(cx, parent, rect, 0x192e50, 0x0e1e3a);
-    image(cx, parent, [rect[0], rect[1], rect[2], 2.], None, alpha(WHITE, 0.09));
+    image(cx, parent, rect, None, col(AWARD));
 }
 
 pub(super) fn backdrop(cx: &mut Cx<'_>, d: &EndOfGame, order: &[usize], entrance: &mut Entrance) -> WidgetId {
@@ -237,8 +211,6 @@ pub(super) fn backdrop(cx: &mut Cx<'_>, d: &EndOfGame, order: &[usize], entrance
             lean(center)
         };
         place(cx, bg, row, [x, TOP + dy, width, height]);
-        shadow(cx, row, [0., 0., width, height], 1.);
-        image(cx, row, [-3., -3., width + 6., height + 6.], None, if d.duel() { edge } else { col(0x050f24) });
         image(cx, row, [0., 0., width, height], None, col(0x11182e));
         let clip = panel(cx, "CanvasPanel", "BannerWindow");
         wd(cx, clip).clip = true;
@@ -267,7 +239,6 @@ pub(super) fn backdrop(cx: &mut Cx<'_>, d: &EndOfGame, order: &[usize], entrance
             image(cx, clip, [-120., -50., 640., 640.], Some(&r.portrait), alpha(WHITE, 0.33));
         }
         ramp(cx, clip, fill, alpha(col(0x071537), 0.78));
-        image(cx, clip, [0., 0., width, 3.], None, if d.duel() { alpha(WHITE, 0.25) } else { edge });
     }
     MenuView::add_target_widget(cx, size);
     size
@@ -336,7 +307,7 @@ pub(super) fn show(
     cx.view.tree_mut().add(scale, size);
     let order = podium_order(d);
     let order = order.as_slice();
-    image(cx, canvas_root, [0., 963., 1920., 117.], None, col(0x020616));
+    image(cx, canvas_root, [0., 963., 1920., 117.], None, col(0x091530));
     let summary = panel(cx, "CanvasPanel", "MatchSummary");
     place(cx, canvas_root, summary, [0., 0., 1920., 1080.]);
     let mut buttons = Vec::new();
@@ -406,7 +377,7 @@ pub(super) fn show(
         let bar = if compact { 57. } else { 62. };
         let metrics = if compact { 95. } else { 108. };
         image(cx, c, [0., y, WIDTH, bar], None, edge);
-        surface(cx, c, [0., y + bar, WIDTH, metrics], 0x162b4c, 0x0b1730);
+        image(cx, c, [0., y + bar, WIDTH, metrics], None, col(PANEL));
         let me = !d.spectator && i == d.me;
         let fallback = character_of(cx.view, &player.info.character);
         let mut name = player.info.local_name.as_deref().unwrap_or(&player.username);
@@ -470,7 +441,6 @@ pub(super) fn show(
             award_surface(cx, slot, rect);
             highlights::draw(cx, slot, award, rect);
         }
-        image(cx, c, [0., height - 2., WIDTH, 2.], None, edge);
     }
     // Personal duel text is already on the 1920-wide canvas. The build's
     // header uses viewport units, including for a local winner's name.

@@ -177,7 +177,7 @@ pub(super) fn comparison(
         let row = panel(cx, "CanvasPanel", "ComparisonRow");
         place(cx, summary, row, [0., k as f64 * 105., 600., 100.]);
         entrance.reveal(cx, row, 0.59 + 0.078 * k as f64);
-        surface(cx, row, [0., 0., 600., 100.], 0x213a61, 0x122341);
+        image(cx, row, [0., 0., 600., 100.], None, col(if k % 2 == 0 { PANEL } else { ROW }));
         label(cx, row, [174., 0., 252., 100.], title, 27., WHITE);
         let values = data.map(|v| v[k]);
         let best = better(values, k == 1);
