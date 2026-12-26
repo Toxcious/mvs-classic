@@ -743,6 +743,15 @@ mod tests {
     use std::sync::Arc;
 
     use mvs_material::jsonbin::JsonBin;
+    use mvs_sim::Real;
+    use mvs_sim::World;
+    use mvs_sim::actors::ActorRef;
+    use mvs_sim::combat::HitPacket;
+    use mvs_sim::fighter::moves::V2;
+    use mvs_sim::input::NO_INPUT;
+    use mvs_sim::setup::{MatchPlayer, MatchSetup};
+    use mvs_sim::world::stage_actors::{StageActorOwn, stage_damage_and_launch};
+    use mvs_sim::world::wall_bp::{WallActor, wall};
     use mvs_view::mesh::MeshInfo;
 
     use super::super::super::SceneryHeader;
@@ -752,11 +761,25 @@ mod tests {
     use crate::stage::stage_key;
     use crate::stagedraw::StageDraw;
 
-    /// The recorded fighters can break either side first. Check each speaker at its own mesh
-    /// changes, including the first damage that takes the top trim with the intact mesh.
+    /// Player 1's hit on the stage's speaker `n`, of `share` of the HP its stage has left, by the path every dealer's
+    /// hit takes.
+    fn hit(w: &mut World, n: usize, share: Real) {
+        let run = w.stage_run.as_ref().expect("Cromulons has a stage run");
+        let mut speakers = (0u32..).zip(&run.actors).filter(|(_, a)| matches!(a.own, StageActorOwn::Speaker(_)));
+        let i = speakers.nth(n).expect("a speaker").0;
+        let dmg = share * wall(w, WallActor(i)).hp;
+        let f = w.by_id(0).expect("player 1");
+        let (at, by) = (V2 { x: 0.0, y: 0.0 }, ActorRef::Fighter(f));
+        assert!(stage_damage_and_launch(w, ActorRef::Stage(i), 0, &HitPacket::default(), dmg, by, Some(f), at, false));
+    }
+
+    /// Each speaker hit once without breaking (the damage that takes the top trim with the intact mesh), then broken
+    /// stage by stage until it is gone, one speaker after the other.
     #[test]
     fn speakers_follow_the_world() {
-        let Some(mut h) = mvs_sim_trace::harness::at_baseline("stage-m009", 0) else { return };
+        let player = MatchPlayer { character: Some("shaggy".into()), ..MatchPlayer::default() };
+        let setup = MatchSetup { players: vec![player.clone(), player], ..MatchSetup::default() };
+        let Some(mut h) = mvs_sim_trace::harness::fresh_on(&setup, 1, "m009") else { return };
         let store = mvs_store::Store::open(mvs_store::dev_store_dir()).unwrap();
         let entry = StageDraw::load(&store, &stage_key(&h.w.data.stage_key)).unwrap().scenery.entry;
         let bytes = store.kind("scenery").unwrap().bytes(&entry).unwrap();
@@ -780,9 +803,13 @@ mod tests {
         .pose
         .clone();
         let mut posed = false;
-        let mut hit_fx = false;
-        for frame in 1..=13900 {
-            h.step_recorded();
+        let mut hit_fx = [false; 2];
+        for frame in 1..=1200 {
+            // (from frame 60 on a hit a second, four on each speaker)
+            if let Some(n) = (frame % 60 == 0).then_some(frame / 60 - 1).filter(|n| *n < 8) {
+                hit(&mut h.w, n / 4, if n % 4 == 0 { 0.25 } else { 1.0 });
+            }
+            h.step(&[NO_INPUT, NO_INPUT]);
             {
                 let mut host =
                     SceneryHost { state: &mut run.state, vfx: Some(&mut vfx), sound: &mut sound, world: Some(&h.w) };
@@ -794,7 +821,7 @@ mod tests {
             vfx.tick(1.0 / 60.0);
             let SceneryBlock::Cromulons(c) = &run.blocks[k] else { unreachable!() };
             for (i, sp) in c.speakers.as_ref().unwrap().sps.iter().enumerate() {
-                hit_fx |= i == 0 && sp.hit_fx.is_some();
+                hit_fx[i] |= sp.hit_fx.is_some();
                 stopped[i] |= !sp.thrusters && sp.mesh == 2;
                 if stages[i].last() == Some(&sp.mesh) {
                     continue;
@@ -815,8 +842,7 @@ mod tests {
             }
         }
         assert!(posed, "the AnimBP poses the speaker");
-        assert!(hit_fx, "a hit montage's PS_SpeakerDamage_Hit");
-        assert_eq!(stages[0], [0, 1, 2, -1]);
-        assert!(stages[1].starts_with(&[0, 1, 2]));
+        assert_eq!(hit_fx, [true; 2], "a hit montage's PS_SpeakerDamage_Hit");
+        assert_eq!(stages, [[0, 1, 2, -1], [0, 1, 2, -1]]);
     }
 }
