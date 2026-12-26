@@ -203,7 +203,8 @@ pub struct LocalPlaySettings {
     pub teams: u8,
     /// Four human preference records followed by up to seven bots, regardless of the cards' visual order.
     pub players: Vec<LocalPlayPlayer>,
-    /// Lobby card order for the next round in this session. Empty cards have no record index.
+    /// Lobby card order for the next round in this session, bots included. Empty cards have no record index; no
+    /// cards at all is a new lobby.
     #[serde(skip)]
     pub lineup: Vec<Option<usize>>,
 }
@@ -260,6 +261,13 @@ impl LocalPlaySettings {
             Some(p) if usize::from(p.team_index) < self.team_count() => p.team_index,
             _ => turn,
         }
+    }
+
+    /// (the port's own) The next lobby opens new: the last one's cards and bots go, the match settings and the
+    /// humans' records stay.
+    pub fn new_lobby(&mut self) {
+        self.lineup.clear();
+        self.players.truncate(LOCAL_PLAY_PADS);
     }
 
     /// InitLocalPlayPreferences (PreferencesManager @3477): every slot's character cleared; and OnResourcesLoaded

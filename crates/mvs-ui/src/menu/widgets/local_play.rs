@@ -1420,7 +1420,7 @@ impl LocalPlay {
     /// DismissModal, and the matchmaking handler's EOGDataCache = [] @19595 (the port keeps no end-of-game cache:
     /// nothing to clear)
     fn exit(&mut self, cx: &mut Cx<'_>) {
-        cx.prefs.local_play.lineup.clear();
+        cx.prefs.local_play.new_lobby();
         toggle_multi_input(false);
         cx.view.session.set_is_local_play(false);
         let id = self.base.modal_id.clone();

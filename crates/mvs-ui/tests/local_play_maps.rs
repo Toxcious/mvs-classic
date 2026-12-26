@@ -288,6 +288,34 @@ fn the_first_card_can_be_a_cpu_and_the_organiser_keeps_their_fighter() {
     assert!(start.lobby.setup.players[1].bot);
 }
 
+/// A new lobby has no bots, whatever an earlier run saved; the lobby a match comes back to keeps them.
+#[test]
+fn a_new_lobby_drops_the_last_ones_bots_and_a_return_keeps_them() {
+    let Some(mut env) = env() else { return };
+    // (an earlier run's file: a bot's record, no card order)
+    let bot = env.prefs.local_play.players[0].clone();
+    env.prefs.local_play.players.push(bot);
+    env.prefs.local_play.ringouts = 2;
+    let mut m = local_play_in(env, 1, 1);
+    m.key("G");
+    m.frames(30, &[]);
+    assert!(!m.up(), "one player and an open card: no match to start");
+    // a CPU on the open card, a match, then Local Play again as the return from it opens it
+    m.at(1616., 513.);
+    ready(&mut m);
+    assert_eq!(m.env.prefs.local_play.lineup, [Some(0), Some(4)]);
+    let mut back = local_play_in(m.env, 1, 1);
+    ready(&mut back);
+    assert_eq!(back.env.prefs.local_play.lineup, [Some(0), Some(4)], "the bot is still there");
+    back.env.prefs.local_play.new_lobby();
+    assert_eq!(back.env.prefs.local_play.players.len(), 4, "the humans' records stay");
+    assert_eq!(back.env.prefs.local_play.ringouts, 2, "and the match settings");
+    let mut fresh = local_play_in(back.env, 1, 1);
+    fresh.key("G");
+    fresh.frames(30, &[]);
+    assert!(!fresh.up(), "the bot is gone");
+}
+
 #[test]
 fn second_pad_can_open_and_close_its_own_perks_without_resetting_the_lobby() {
     let Some(env) = env() else { return };

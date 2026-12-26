@@ -535,6 +535,9 @@ impl Homescreen {
                 if cx.view.manager.get_modal("localPlay").is_some() {
                     return;
                 }
+                // (the port's own) opened from the menu it is a new lobby; back from a match (main_menu.rs) it keeps
+                // the last one's cards
+                cx.prefs.local_play.new_lobby();
                 show_modal_generic(cx, false, "UI_LocalPlay", "localPlay", "");
             }
             _ => {}

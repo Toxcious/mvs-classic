@@ -148,13 +148,9 @@ impl Board {
         let mut b = Self::default();
         let devices = local_player_devices();
         if p.lineup.is_empty() {
+            // (a new lobby: the first player and an open card, whatever bots an earlier run saved)
             b.seats.push(Seat::from_player(cx, 0));
-            if p.players.len() < p.seat_cap() + 3 {
-                b.seats.push(Seat { team: 1, ..Seat::default() });
-            }
-            for id in 4..p.players.len().min(p.seat_cap() + 3) {
-                b.seats.push(Seat::from_player(cx, id));
-            }
+            b.seats.push(Seat { team: 1, ..Seat::default() });
         } else {
             for id in &p.lineup {
                 b.seats.push(match id {
