@@ -341,6 +341,12 @@ impl Pads {
         found
     }
 
+    /// Controller id `id`'s pad is a Sony one.
+    pub fn is_sony(&self, id: usize) -> bool {
+        let Some(&Some(Owner::Gamepad(j))) = self.owner.get(id) else { return false };
+        self.open.iter().any(|&(k, f)| k == j && matches!(f, Family::Sony))
+    }
+
     /// A device arrived: SDL finds new pads itself.
     pub fn device_arrived(&mut self) {}
 

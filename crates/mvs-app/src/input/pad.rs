@@ -191,6 +191,11 @@ impl Pads {
         self.sony.flush();
     }
 
+    /// Controller id `id`'s pad is a Sony one.
+    pub fn is_sony(&self, id: usize) -> bool {
+        matches!(self.owner.get(id), Some(Some(Owner::Sony(_))))
+    }
+
     /// A HID device arrived (WM_DEVICECHANGE): the Sony pads are looked for again at the next poll.
     pub fn device_arrived(&mut self) {
         self.sony.rescan();
@@ -237,6 +242,7 @@ mod tests {
         p.set(Owner::XInput(2), s);
         p.set(Owner::Sony(0), s);
         assert_eq!(p.owner[..2], [Some(Owner::XInput(2)), Some(Owner::Sony(0))]);
+        assert_eq!([0, 1, 2, 9].map(|id| p.is_sony(id)), [false, true, false, false]);
         p.set(Owner::XInput(2), None);
         assert!(p.state[0].is_none() && p.state[1].is_some());
         p.set(Owner::XInput(0), s);

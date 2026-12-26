@@ -399,7 +399,7 @@ impl Attempts {
         world: &World,
         key: Option<&'static str>,
         pad_free: bool,
-        using_pad: bool,
+        pad: Option<mvs_ui::hud::lab_review::PadNames>,
     ) -> Option<mvs_ui::hud::lab_review::Overlay> {
         use mvs_ui::hud::lab_review::{Overlay, Timeline};
         if let Some(r) = &self.review {
@@ -418,7 +418,7 @@ impl Attempts {
                 last: c.last(),
                 cursor: r.cursor(),
                 ticks,
-                pad: using_pad,
+                pad,
                 slow: r.slow,
                 playing: r.playing,
                 failed: r.failed,
@@ -432,7 +432,9 @@ impl Attempts {
             return Some(Overlay::Empty);
         }
         Some(match self.notice {
-            Some((hits, damage, frames)) => Overlay::Saved { hits, damage, frames, key, pad_free, using_pad, compact },
+            Some((hits, damage, frames)) => {
+                Overlay::Saved { hits, damage, frames, key, pad_free, using_pad: pad.is_some(), compact }
+            }
             None if compact => Overlay::Recording,
             None => Overlay::Ready,
         })
@@ -477,9 +479,9 @@ mod tests {
         root.fighter_mut(b).body.x = 85.;
         use mvs_ui::hud::lab_review::Overlay;
         let mut a = Attempts::default();
-        let hud = |a: &Attempts| a.overlay(0., false, &root, Some("F6"), false, false);
+        let hud = |a: &Attempts| a.overlay(0., false, &root, Some("F6"), false, None);
         assert!(matches!(hud(&a), Some(Overlay::Ready)));
-        assert!(a.overlay(0., true, &root, None, false, false).is_none());
+        assert!(a.overlay(0., true, &root, None, false, None).is_none());
         let mut saw_recording = false;
         let aspect = 16. / 9.;
         for i in 0..6 {

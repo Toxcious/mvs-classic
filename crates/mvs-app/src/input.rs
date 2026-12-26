@@ -1010,6 +1010,11 @@ impl Devices {
         }
     }
 
+    /// The player's pad is a PlayStation one (its buttons go by other names).
+    pub fn sony_pad(&self, slot: usize) -> bool {
+        self.pad_slot(slot).is_some_and(|id| self.pads.is_sony(id))
+    }
+
     /// The pads' rumble sender.
     pub fn pads_mut(&mut self) -> &mut Pads {
         &mut self.pads

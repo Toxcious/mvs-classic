@@ -6,6 +6,13 @@ use crate::{
     text::{FontInfo, Fonts},
 };
 
+/// Whose names a pad's buttons go by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PadNames {
+    Xbox,
+    PlayStation,
+}
+
 pub enum Overlay {
     Ready,
     Recording,
@@ -34,7 +41,8 @@ pub struct Timeline {
     pub last: u32,
     pub cursor: u32,
     pub ticks: Vec<u32>,
-    pub pad: bool,
+    /// The pad player 1's last input came from; None: the keyboard.
+    pub pad: Option<PadNames>,
     pub slow: bool,
     pub playing: bool,
     pub failed: bool,
@@ -114,7 +122,11 @@ impl Panel<'_> {
         }
         self.rect(pos(t.cursor) - 2., y + 46., 4., 33., PAPER);
         self.label(x + 1034., y + 26., 16., &words::review_damage(t.damage), GOLD);
-        let hints = if t.pad { words::PAD_REVIEW } else { words::KEY_REVIEW };
+        let hints = match t.pad {
+            None => words::KEY_REVIEW,
+            Some(PadNames::Xbox) => words::PAD_REVIEW,
+            Some(PadNames::PlayStation) => words::PS_REVIEW,
+        };
         for (i, s) in hints.iter().enumerate() {
             self.label(x + 27., y + 99. + i as f64 * 28., 15., s, if i == 0 { PAPER } else { ICE })
         }
@@ -164,5 +176,25 @@ pub fn draw(overlay: Overlay, size: [u32; 2], fonts: &mut Fonts, list: &mut Elem
             p.center(x, 83., 14., words::LAND_HIT, PAPER);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hint_lines_fit_the_panel() {
+        let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+            eprintln!("no local store, skipping the review's hints");
+            return;
+        };
+        let bundle = crate::Bundle::load(&store, "menu").unwrap();
+        let mut fonts = Fonts::new(&store, &bundle).unwrap();
+        let info = FontInfo { typeface: "Title".into(), size: 15., ..Default::default() };
+        for line in words::KEY_REVIEW.iter().chain(&words::PAD_REVIEW).chain(&words::PS_REVIEW) {
+            let w = fonts.measure(&info, line, 1.).width;
+            assert!(w <= 1220. - 2. * 27., "{w}: {line}");
+        }
     }
 }

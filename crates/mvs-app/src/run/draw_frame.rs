@@ -535,7 +535,10 @@ impl MatchLoop {
                 &self.world,
                 lab.review_key,
                 lab.review_pad,
-                sh.devices.label_device(0, self.me, false).is_some_and(|d| d.last_interaction == 0),
+                sh.devices.label_device(0, self.me, false).filter(|d| d.last_interaction == 0).map(|_| {
+                    use mvs_ui::hud::lab_review::PadNames;
+                    if sh.devices.sony_pad(0) { PadNames::PlayStation } else { PadNames::Xbox }
+                }),
             )
         {
             if self.menu_list.elements.is_empty() {
