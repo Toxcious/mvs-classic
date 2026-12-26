@@ -1,5 +1,5 @@
 # The default set of a plain sim-trace run: each match runs a region of the sim no other kept match runs
-# (tools/check/sim-coverage.js, 272110 regions over 163 matches, at commit d3cbe957aa636dc5b5e4e1d010c80ae9bd8b2c16).
+# (tools/check/sim-coverage.js, 272150 regions over 163 matches, at commit dfd486fcd6d269b2f05f3b9f09ef2f591895690f).
 arya-arya
 arya-combat
 batman-batman
@@ -51,7 +51,6 @@ jake-combat
 jake-jake
 layout-rise
 lebron-combat
-lebron-lebron
 lebron-shaggy
 m4-flow
 m5-combat
