@@ -128,31 +128,29 @@ pub struct LocalPlayName {
 #[derive(Clone, Debug, Default)]
 pub struct PlayerNumbers {
     long: String,
-    /// The Local Play settings' usernames by player index (Get-LocalPlay-SettingsForPlayer); a player past the
-    /// list has an empty one.
-    // Unverified: the native game has no Local Play settings yet: the list is empty.
-    settings: Vec<String>,
+    /// Local Play names by match slot. Their numbers follow the controllers that joined the roster.
+    pub(super) players: Vec<LocalPlayName>,
 }
 
 impl PlayerNumbers {
     pub fn new(text: &GameText) -> PlayerNumbers {
-        PlayerNumbers { long: text.get("", PLAYER_NUMBER_LONG).unwrap_or_default().to_string(), settings: Vec::new() }
+        PlayerNumbers { long: text.get("", PLAYER_NUMBER_LONG).unwrap_or_default().to_string(), players: Vec::new() }
     }
 
-    /// GetLocalPlayUsername(Player Index) (@54-1045): both numbers are Player Index + 1; Username = the settings
-    /// username, or PlayerNumberLong when it is empty (@920); Custom Name Set = the username is not empty and not
-    /// PlayerNumberShort (@882).
     pub fn local_play_username(&self, player: usize) -> LocalPlayName {
-        let n = (player + 1).to_string();
-        let settings = self.settings.get(player).map_or("", String::as_str);
-        let long = self.long.replace("{number}", &n);
+        self.players.get(player).cloned().unwrap_or_else(|| self.named(player, ""))
+    }
+
+    /// GetLocalPlayUsername (@54-1045). The editor pads its glyphs with spaces. The match carries
+    /// the long default name to results, but the meter still wants the short number for that name.
+    pub fn named(&self, controller: usize, saved: &str) -> LocalPlayName {
+        let n = (controller + 1).to_string();
         let short = PLAYER_NUMBER_SHORT.replace("{player}", &n);
-        LocalPlayName {
-            username: if settings.is_empty() { long.clone() } else { settings.to_string() },
-            custom: !settings.is_empty() && settings != short,
-            short,
-            long,
-        }
+        let long = if self.long.is_empty() { short.clone() } else { self.long.replace("{number}", &n) };
+        let saved = saved.trim();
+        let custom = !saved.is_empty() && saved != short && saved != long;
+        let username = if custom { saved.to_owned() } else { long.clone() };
+        LocalPlayName { username, short, long, custom }
     }
 }
 
@@ -245,7 +243,14 @@ mod tests {
 
     #[test]
     fn local_play_names() {
-        let n = PlayerNumbers { long: "Player {number}".into(), settings: Vec::new() }.local_play_username(1);
+        let names = PlayerNumbers { long: "Player {number}".into(), players: Vec::new() };
+        let n = names.local_play_username(1);
+        assert_eq!(names.named(1, "P2   "), n);
+        assert_eq!(names.named(1, "     "), n);
+        assert_eq!(names.named(1, "Player 2"), n);
+        let named = names.named(2, "LEE  ");
+        assert!(named.custom);
+        assert_eq!((named.username.as_str(), named.short.as_str()), ("LEE", "P3"));
         assert_eq!(
             (n.username.as_str(), n.short.as_str(), n.long.as_str(), n.custom),
             ("Player 2", "P2", "Player 2", false)

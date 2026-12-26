@@ -839,9 +839,12 @@ impl Hud {
         let mine = setup.players.get(setup.me).map_or(u8::MAX, |p| p.team);
         // Local Play (BaseFighter GetLocality): Is Me = IsMe? AND NOT IsLocalPlay (@857), Is Local = IsLocallyControlled
         // OR IsLocalPlay, Is Ally relative to PC0's player data (@728); the focus colour is the team colour (SelectColor
-        // @155899); the username is GetLocalPlayUsername(PlayerIndex).Username for every fighter, bots too.
+        // @155899). Deviation: Local Play bots keep the fighter names shown in results.
         let lp = setup.local_play;
-        let names = PlayerNumbers::new(text);
+        let mut names = PlayerNumbers::new(text);
+        if lp {
+            names.players = setup.players.iter().enumerate().map(|(i, p)| names.named(i, &p.username)).collect();
+        }
         let players: Vec<BrokerPlayer> = setup
             .players
             .iter()
@@ -1079,6 +1082,26 @@ impl Hud {
     /// (the port's own) The Chaos Wheel's card for the frames that follow; None in a match with no wheel.
     pub fn set_wheel(&mut self, w: Option<WheelHud>) {
         self.wheel = w;
+    }
+
+    /// A lobby can send P1 and P3 to match slots 0 and 1. Update both HUDs once the app seats
+    /// the controllers, including when a loader prepared the widgets before the match opened.
+    pub fn set_local_controllers(&mut self, seats: &[(usize, usize)]) {
+        if !self.setup.local_play {
+            return;
+        }
+        for &(slot, controller) in seats {
+            if slot == controller {
+                continue;
+            }
+            let Some(p) = self.setup.players.get(slot).filter(|p| !p.bot) else { continue };
+            let name = self.names.named(controller, &p.username);
+            let player = &mut self.players[slot];
+            player.username.clone_from(&name.username);
+            self.names.players[slot] = name;
+            self.huds[slot].rebind(player, &self.ui, self.setup.mode == 5, &self.names);
+            self.scoreboard.rebind(slot, player, &self.names);
+        }
     }
 
     /// What the input labels read of the players' input: `menu`, the bundle with

@@ -239,6 +239,36 @@ fn a_body_swap_shows_each_fighter_under_its_driver() {
 }
 
 #[test]
+fn local_play_hud_keeps_names_and_sparse_controller_numbers() {
+    use mvs_sim::setup::{MatchPlayer, MatchSetup};
+    let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else { return };
+    let p = MatchPlayer { character: Some("shaggy".to_owned()), ..MatchPlayer::default() };
+    let ms = MatchSetup { players: vec![p; 2], local_play: true, ..MatchSetup::default() };
+    let Some(h) = mvs_sim_trace::harness::fresh(&ms, 1) else { return };
+    let bundle = Bundle::load(&store, "hud").expect("the hud bundle");
+    let text = GameText::load(&store).expect("the game text");
+    let mut s = setup(1, &[0, 1], &[false, false]);
+    s.local_play = true;
+    s.players[0].username = "SAM".into();
+    let default = PlayerNumbers::new(&text).local_play_username(2).long;
+    for (name, label) in [(&default[..], "P3"), ("LEX", "LEX")] {
+        s.players[1].username = name.into();
+        let mut hud = Hud::new(&bundle, &text, &h.w, &s).expect("the HUD");
+        hud.set_local_controllers(&[(0, 0), (1, 2)]);
+        assert_eq!(hud.players[0].username, "SAM");
+        let attached = &hud.huds[1].t;
+        let marker = attached.find("UI_IGv3_PlayerMarker");
+        let meter = attached.find_in(marker, "UI_IGv3_DodgeMeter");
+        assert_eq!(attached.widget(attached.find_in(marker, "playerNumberLabelLarge")).text, "P3");
+        assert_eq!(attached.widget(attached.find_in(meter, "label")).text, label);
+        let fixed = &hud.scoreboard.t;
+        let (slot, _) = hud.scoreboard.slot_parts(1).unwrap();
+        let portrait = fixed.find_in(slot, "UI_IGv3_CharacterPortrait");
+        assert_eq!(fixed.widget(fixed.find_in(portrait, "usernameLabel")).text, name);
+    }
+}
+
+#[test]
 fn a_wheel_card_stands_under_the_clock_and_shows_the_change() {
     use mvs_sim::setup::{MatchPlayer, MatchSetup};
     let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else { return };

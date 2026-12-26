@@ -409,6 +409,7 @@ pub fn begin_local_lineup(
     // seats a team at the most (`seat_cap`) and name the count in the set-up (`MatchSetup::teams`), as a custom
     // lobby's; the build's Teams has two teams.
     let sources = lineup_sources(prefs, human_ids);
+    let numbers = crate::hud::LocalPlayNumbers::new(&view.text);
     let mut players = Vec::new();
     let mut usernames = Vec::new();
     let mut humans = Vec::new();
@@ -473,7 +474,7 @@ pub fn begin_local_lineup(
         usernames.push(if bot {
             mvs_protocol::lobby_rules::bot_name(fighter.unwrap_or(""))
         } else {
-            format!("Player {}", source + 1)
+            numbers.named(source, &s.username).username
         });
         if !bot {
             let device = devices.get(source).copied().flatten()?;
@@ -679,7 +680,14 @@ mod tests {
         assert!(start(&settings, &[2, 2]).is_none(), "duplicate human");
 
         settings.local_play.team_style = 2;
+        settings.local_play.players[0].username = "SAM  ".into();
+        settings.local_play.players[1].username = "GONE ".into();
+        settings.local_play.players[2].username = "P3   ".into();
         let ffa = start(&settings, &[0, 2]).expect("three-player FFA").lobby;
+        assert_eq!(ffa.usernames[..2], ["SAM", "P3"], "the test bundle has no long player numbers");
+        settings.local_play.players[2].username = "LEX  ".into();
+        let named = start(&settings, &[0, 2]).unwrap().lobby;
+        assert_eq!(named.usernames[..2], ["SAM", "LEX"]);
         let people = ffa.humans.unwrap();
         assert_eq!(people.len(), 2);
         assert_eq!((people[0].slot, people[0].device, people[0].set), (0, Device::Kbm, 0));

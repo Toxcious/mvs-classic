@@ -1284,6 +1284,9 @@ impl MatchLoop {
         // replay's labels stay the keyboard form with the default keys, as the recorded tapes have them.
         if let (Some(u), Some(s), false) = (&mut ui_parts, &sh.ui, driven) {
             let lp = world.setup.local_play;
+            if let Some(seats) = &seated_pairs {
+                u.hud.set_local_controllers(seats);
+            }
             let players = (0..world.players.len()).map(|p| label_input(&sh.devices, &bindings, p, me, lp)).collect();
             u.hud.set_label_input(&s.menu, players);
         }
@@ -2965,6 +2968,31 @@ mod tests {
         assert_eq!(highlights_shown(&MatchKind::LocalPlay, lobby, none), ko);
         assert_eq!(highlights_shown(&MatchKind::LocalPlay, none, lobby), lobby);
         assert_eq!(highlights_shown(&MatchKind::Arcade, lobby, ko), none);
+    }
+
+    #[test]
+    fn local_play_results_keep_the_names_of_the_remaining_players() {
+        use mvs_ui::menu::local_play_match::{Device, begin_local_lineup};
+        let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else { return };
+        let menu = mvs_ui::Bundle::load(&store, "menu").expect("the menu bundle");
+        let text = mvs_ui::text::GameText::load(&store).expect("the game text");
+        let view = mvs_ui::menu::MenuView::new(Arc::new(menu), Arc::new(text), [1920, 1080]);
+        let mut settings = mvs_settings::Settings::default();
+        let p = &mut settings.local_play;
+        p.maps = view.offline_maps_local().iter().filter_map(|m| view.map(m).map(|map| map.data.slug)).collect();
+        let fighter = view.roster().iter().find(|r| r.fighter.as_deref() == Some("shaggy")).unwrap();
+        p.players[0].character_slug.clone_from(&fighter.slug);
+        p.players[2].character_slug.clone_from(&fighter.slug);
+        p.players[2].team_index = 1;
+        p.players[0].username = "SAM  ".into();
+        p.players[1].username = "GONE ".into();
+        let devices = [Some(Device::Kbm), None, Some(Device::Pad(0))];
+        let start = begin_local_lineup(&view, &settings, &devices, &[0, 2], &mut || 0.0).unwrap();
+        let Some(h) = mvs_sim_trace::harness::fresh(&start.lobby.setup, 1) else { return };
+        let results = end_of_game(&h.w, 0, &start.lobby.usernames, &[], false);
+        assert!(results.local_play);
+        assert_eq!(results.player(0).username, "SAM");
+        assert!(results.player(1).username.ends_with('3'), "P3 kept their original number");
     }
 
     /// A mode's World (Waves: the player and the enemies spawn later) has no fighter at the start, and its player is
