@@ -47,6 +47,9 @@ const CLEAR_ALL_KEY: &str = "6CF8199144F2FECED13E0EB0AFE73F81";
 const RAVE_PICKS: usize = 3;
 const RAVE_CLICKS: f64 = 1.0;
 const RAVE_STEPS: f64 = 1.5;
+/// While the Rave is not found, a click on the sun steps the time only once no other has followed for this long (s):
+/// at once, the second click would be on the next time's icon.
+const SUN_WAIT: f64 = 0.4;
 /// The menu sound of the reveal.
 const RAVE_SOUND: &str = "ui_tutorial_task_complete";
 
@@ -139,6 +142,8 @@ pub struct StageSelect {
     /// When the sun was picked by its cell and landed on by the shoulders lately (`clock`), toward the Rave's reveal.
     sun_clicks: Vec<f64>,
     sun_steps: Vec<f64>,
+    /// The clicks on the sun that have not stepped the time yet, and when the last came (`clock`).
+    sun_held: (i32, f64),
 }
 
 impl StageSelect {
@@ -369,10 +374,22 @@ impl StageSelect {
         }
     }
 
+    /// The time steps on for each click held on the sun (`SUN_WAIT`), which then counts no more toward the reveal.
+    fn settle_sun(&mut self, cx: &mut Cx<'_>) {
+        if self.sun_held.0 == 0 {
+            return;
+        }
+        self.sun_clicks.clear();
+        for _ in 0..std::mem::take(&mut self.sun_held).0 {
+            self.step_pick(cx, Part::Time, 1);
+        }
+    }
+
     /// The Rave found: kept found in the settings (the program saves the settings it holds), a sound, the screen's
     /// banner (under the pick rows, so the cell's pop shows), its cell popping in, and Rave picked for the focused
     /// stage's layouts (the backdrop follows the pick).
     fn reveal(&mut self, cx: &mut Cx<'_>) {
+        self.sun_held = (0, 0.0);
         cx.prefs.weather.rave_found = true;
         cx.post(RAVE_SOUND);
         let now = cx.now();
@@ -384,10 +401,11 @@ impl StageSelect {
     }
 
     fn on_card_focus(&mut self, cx: &mut Cx<'_>, k: usize) {
-        let Some(b) = self.board.as_mut() else { return };
-        if b.focus == k {
+        if self.board.as_ref().is_none_or(|b| b.focus == k) {
             return;
         }
+        self.settle_sun(cx);
+        let Some(b) = self.board.as_mut() else { return };
         b.focus = k;
         if let Some(m) = self.motion.as_mut() {
             m.unpan();
@@ -399,6 +417,7 @@ impl StageSelect {
 
     /// A pick on the focused card.
     fn pick(&mut self, cx: &mut Cx<'_>) {
+        self.settle_sun(cx);
         let draw = cx.view.manager.random();
         let Some(b) = self.board.as_mut() else { return };
         match b.pick(draw) {
@@ -432,6 +451,7 @@ impl StageSelect {
     /// Back: the screen closes; a rotation's picks are given back (none ticked: the rotation stays as it was, a
     /// cancel). Where the accept button gives them back, Back is a cancel with picks too.
     fn back(&mut self, cx: &mut Cx<'_>) {
+        self.settle_sun(cx);
         let picks = if self.spec.accept.is_some() { Vec::new() } else { self.picks(cx) };
         if picks.is_empty() {
             self.dismiss(cx, true);
@@ -446,6 +466,7 @@ impl StageSelect {
         if self.spec.accept.is_none() || cx.view.manager.is_transitioning() {
             return;
         }
+        self.settle_sun(cx);
         let picks = self.picks(cx);
         if picks.is_empty() {
             return;
@@ -741,6 +762,9 @@ impl Controller for StageSelect {
 
     fn tick(&mut self, cx: &mut Cx<'_>, dt: f64) {
         self.clock += dt;
+        if self.sun_held.0 > 0 && self.clock - self.sun_held.1 > SUN_WAIT {
+            self.settle_sun(cx);
+        }
         self.frame(cx);
     }
 
@@ -855,6 +879,7 @@ impl Controller for StageSelect {
                         && mvs_protocol::weather::RAVE_OPEN
                         && !cx.prefs.weather.rave_found
                     {
+                        self.sun_held = (self.sun_held.0 + 1, self.clock);
                         self.count_sun(cx, true);
                     } else {
                         self.step_pick(cx, part, 1);

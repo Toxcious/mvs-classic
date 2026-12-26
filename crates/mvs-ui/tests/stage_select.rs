@@ -574,22 +574,26 @@ fn three_quick_sun_clicks_reveal_the_rave() {
     let stages = sunny_place(&mut m);
     m.key("E");
     let sun = time_cell(&mut m, TimePick::Day);
-    // two clicks are not enough; three slow ones neither
+    // a lone click steps the time on, once no other follows
+    click(&mut m, sun);
+    assert_eq!(kept_time(&m, &stages[0]), TimePick::Day, "the sun waits for a second click: {stages:?}");
+    m.frames(30, &[]);
+    let next = kept_time(&m, &stages[0]);
+    assert_ne!(next, TimePick::Day, "a click on the sun steps the time");
+    m.key("Q");
+    assert_eq!(kept_time(&m, &stages[0]), TimePick::Day);
+    // two clicks are not enough: they step twice
     click(&mut m, sun);
     click(&mut m, sun);
     m.frames(70, &[]);
     assert!(!m.env.prefs.weather.rave_found, "two quick clicks do not reveal it");
-    click(&mut m, sun);
-    m.frames(50, &[]);
-    click(&mut m, sun);
-    m.frames(50, &[]);
-    click(&mut m, sun);
-    m.frames(5, &[]);
-    assert!(!m.env.prefs.weather.rave_found, "three slow clicks do not reveal it");
-    assert_eq!(kept_time(&m, &stages[0]), TimePick::Day, "the sun stays picked: {stages:?}");
+    m.key("Q");
+    assert_eq!(kept_time(&m, &stages[0]), next, "two clicks stepped twice");
+    m.key("Q");
+    assert_eq!(kept_time(&m, &stages[0]), TimePick::Day);
     assert_eq!(shown_times(&mut m), 1);
-    // three quick ones (the picked sun stays clickable)
-    m.frames(70, &[]);
+    // three quick ones
+    m.frames(100, &[]);
     m.scene.clear();
     click(&mut m, sun);
     click(&mut m, sun);
