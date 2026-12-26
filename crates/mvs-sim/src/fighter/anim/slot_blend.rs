@@ -1015,12 +1015,43 @@ pub fn slot_graph_source_updated(
     let mut seen = [0u64; SEEN_MAX / 64];
     let ready = p.filter(|p| p.time.len() == g.nodes.len());
     let s = s.filter(|s| s.last.len() == g.nodes.len());
-    reach_walk(g, s, gi, source_updated, ready, &mut seen, ix(g.root))
+    reach_walk(g, s, gi, source_updated, ready, &mut seen, ix(g.root), Goal::Source)
+}
+
+/// Whether the graph's update from the root reaches the Slot node of `slot` this frame or did the frame before
+/// (FAnimNotifyQueue::ApplyMontageNotifies' test of a slot track), read before this frame's step: the walk of
+/// [`slot_graph_source_updated`], where a list is followed into the children its last step left with weight and into
+/// the one this frame's input makes active.
+// Deviation: the frame before is known for the timed lists alone. A list with no blend time, a two-way blend, a
+// layer's or a machine state's weight and a Slot's source weight are read once, and a step inside the movement tick
+// (`cmc_pose_tick`) leaves this frame's list weights: a slot that lost its last weight there passes one frame less
+// than in the build (a footstep on the very tick Gizmo turns his bow walk around).
+pub fn slot_graph_slot_updated(
+    g: &SlotGraph,
+    s: Option<&SlotBlend>,
+    gi: &dyn SlotGraphIn,
+    source_updated: &mut dyn FnMut(&str, &str) -> bool,
+    p: Option<&SlotPlayers>,
+    slot: &str,
+) -> bool {
+    assert!(g.nodes.len() <= SEEN_MAX, "{}: a slot graph of {} nodes", gi.who(), g.nodes.len());
+    let mut seen = [0u64; SEEN_MAX / 64];
+    let ready = p.filter(|p| p.time.len() == g.nodes.len());
+    let s = s.filter(|s| s.last.len() == g.nodes.len());
+    reach_walk(g, s, gi, source_updated, ready, &mut seen, ix(g.root), Goal::Slot(slot))
+}
+
+/// What a reach walk looks for: the locomotion source, or a slot's node.
+#[derive(Clone, Copy)]
+enum Goal<'a> {
+    Source,
+    Slot(&'a str),
 }
 
 /// The reach walk's marks (a bit a node).
 const SEEN_MAX: usize = 1024;
 
+#[allow(clippy::too_many_arguments, reason = "the walk's graph, state and marks")]
 fn reach_walk(
     g: &SlotGraph,
     s: Option<&SlotBlend>,
@@ -1029,6 +1060,7 @@ fn reach_walk(
     ready: Option<&SlotPlayers>,
     seen: &mut [u64; SEEN_MAX / 64],
     id: usize,
+    goal: Goal,
 ) -> bool {
     let bit = 1u64 << (id % 64);
     if seen[id / 64] & bit != 0 {
@@ -1036,10 +1068,12 @@ fn reach_walk(
     }
     seen[id / 64] |= bit;
     let walk = |id: i32, seen: &mut [u64; SEEN_MAX / 64], su: &mut dyn FnMut(&str, &str) -> bool| {
-        reach_walk(g, s, gi, su, ready, seen, ix(id))
+        reach_walk(g, s, gi, su, ready, seen, ix(id), goal)
     };
+    let source = matches!(goal, Goal::Source);
     let n = &g.nodes[id];
     match n {
+        SlotGraphNode::Slot { slot, .. } if matches!(goal, Goal::Slot(x) if x == slot) => true,
         SlotGraphNode::Slot { node, slot, src } => source_updated(node, slot) && walk(*src, seen, source_updated),
         SlotGraphNode::Two { a, b, .. } => {
             let al = two_alpha(n, gi);
@@ -1055,10 +1089,13 @@ fn reach_walk(
                 return walk(poses[if on { 0 } else { 1 }], seen, source_updated);
             }
             let w0 = s.expect("a timed list's state").w[id];
-            (w0 > ZERO_W && walk(poses[0], seen, source_updated))
-                || (1.0 - w0 > ZERO_W && walk(poses[1], seen, source_updated))
+            // (a slot's notifies also pass by this frame's own step, which gives the active child its first weight)
+            let on = !source && bool_on(input.as_deref(), *value, gi);
+            let off = !source && !on;
+            ((on || w0 > ZERO_W) && walk(poses[0], seen, source_updated))
+                || ((off || 1.0 - w0 > ZERO_W) && walk(poses[1], seen, source_updated))
         }
-        SlotGraphNode::Src { .. } => true,
+        SlotGraphNode::Src { .. } => source,
         SlotGraphNode::Seq { .. } => false,
         SlotGraphNode::Layered { base, blends, .. } => {
             if walk(*base, seen, source_updated) {
@@ -1087,10 +1124,11 @@ fn reach_walk(
         }
         SlotGraphNode::Other { node, kind, poses } => {
             if gi.layered(node, kind) {
+                // (the blend poses are not walked: no notify is on a slot under them, T&J's ControlL / R and additives)
                 return walk(poses[0], seen, source_updated);
             }
             if gi.source(node, kind) {
-                return true;
+                return source;
             }
             panic!("{}: {node} ({kind}) on the slot graph is not ported", gi.who());
         }

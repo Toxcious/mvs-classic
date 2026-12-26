@@ -50,7 +50,7 @@ use crate::fighter::anim::update::nm;
 use crate::fighter::anim::visibility::{add_invisibility, invisibility_count, remove_invisibility};
 use crate::fighter::anim::{
     MontageSlot, MontageState, OpenPose, SlotMix, SlotPose, foreign_graph_new, foreign_graph_poses, foreign_graph_step,
-    slot_jump_to_section,
+    foreign_slot_notifies_pass, slot_jump_to_section,
 };
 use crate::fighter::common::{buff_def, char_data, knock_back_shapes, latent_frames, warn_text};
 use crate::fighter::control::{
@@ -344,6 +344,16 @@ impl<'m> Host<'m, MontageKey> for CopyHost<'_, 'm> {
     fn instant(&mut self, idx: usize) {
         let (f, n, r) = (self.f, &self.m.notifies[idx], self.r(idx));
         in_sink(self.w, f, |w| instant_of(w, f, n, r));
+    }
+    fn slot_passes(&mut self, slot: &str) -> bool {
+        let m = self.m;
+        let weight = crate::math::narrow(self.s().weight(m));
+        let (w, f) = (&*self.w, self.f);
+        let Some(d) = dis(w, f) else { return true };
+        // Unverified: a victim whose AnimBP reads its own pawn class alone takes every track's notifies (Tom and Jerry's
+        // paddle ball doubles its standing and moving ones): what its graph reads on the wearer is not decoded.
+        let Some((ch, input)) = copy_graph(w, d) else { return true };
+        foreign_slot_notifies_pass(w, f, ch, input, &d.mix, m, weight, slot)
     }
 }
 

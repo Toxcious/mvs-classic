@@ -405,6 +405,11 @@ impl<'m> Host<'m, MontageKey> for FHost<'_, 'm> {
         let n = NotifyRef { montage: self.key.name, index: u32x(idx) };
         pass_end(self.w, self.f, n, self.base + ix(idx));
     }
+    fn slot_passes(&mut self, slot: &str) -> bool {
+        let m = self.m;
+        let weight = crate::math::narrow(self.s().weight(m));
+        super::slot_mix::slot_notifies_pass(self.w, self.f, m, weight, slot)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

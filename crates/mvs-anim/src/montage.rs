@@ -481,6 +481,13 @@ pub trait Host<'m, K> {
     }
 
     fn pass_end(&mut self, _idx: usize) {}
+
+    /// Whether the queued sequence notifies of slot track `slot` are dispatched this frame
+    /// (FAnimNotifyQueue::ApplyMontageNotifies: the AnimBP's Slot node of that name is updated). A montage's own
+    /// notifies are not asked about.
+    fn slot_passes(&mut self, _slot: &str) -> bool {
+        true
+    }
 }
 
 /// The `MontagePlayer` methods that run notify handlers, over any [`Host`].
@@ -798,10 +805,14 @@ pub trait Play<'m, K>: Host<'m, K> {
             let t0 = js::max(n.t, 0.0);
             if n.state {
                 let t1 = t0 + n.dur;
-                if ranges.iter().any(|&[a, b, _, clamp]| up_to(t0, b, clamp) && t1 > a + 2.0 * EPS) {
+                if ranges.iter().any(|&[a, b, _, clamp]| up_to(t0, b, clamp) && t1 > a + 2.0 * EPS)
+                    && n.slot.as_deref().is_none_or(|s| self.slot_passes(s))
+                {
                     want.push(i);
                 }
-            } else if ranges.iter().any(|&[_, b, lo, clamp]| t0 > lo && up_to(t0, b, clamp)) {
+            } else if ranges.iter().any(|&[_, b, lo, clamp]| t0 > lo && up_to(t0, b, clamp))
+                && n.slot.as_deref().is_none_or(|s| self.slot_passes(s))
+            {
                 instants.push(i);
             }
         }

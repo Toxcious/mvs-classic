@@ -22,7 +22,7 @@ use crate::registry::signals::FighterSignal;
 use crate::world::World;
 
 use mvs_data::Value;
-use mvs_data::fighter::{Montage, SlotGraph};
+use mvs_data::fighter::{Montage, SlotGraph, SlotGraphNode, SlotHoldNode, SlotHolds};
 
 /// `AIM_SLOTS`: C019_AnimBP's slot names per motion (center, up, down).
 const AIM_STILL: [&str; 3] = ["AimCenterStill", "AimUpStill", "AimDownStill"];
@@ -367,17 +367,7 @@ pub fn slot_graph_tick(w: &mut World, f: FighterId, dilation: Real) {
         let wr: &World = w;
         let gi = graph_in(wr, f, input, g);
         let who = wr.names.str(wr.fighter(f).ch);
-        let mut updated = |node: &str, slot: &str| {
-            let Some((m, weight)) = sm else { return true };
-            if !montage_has_track(m, slot) {
-                return true;
-            }
-            let h = holds
-                .iter()
-                .find(|x| x.node == node)
-                .unwrap_or_else(|| panic!("{who}: {node} is not in slotHolds.nodes"));
-            h.always || 1.0 - crate::math::narrow(weight) > ZERO_W
-        };
+        let mut updated = source_test(holds, who, sm.map(|(m, x)| (m, crate::math::narrow(x))));
         // the build's DeltaSeconds x the hit pause's dilation, a float32 (fall_lean_tick's delta)
         let dt = consts::DELTA_SECONDS * dilation;
         slot_blend_step(g, s.as_mut(), dt, &gi, &mut updated, p.as_mut(), &mut sc);
@@ -431,17 +421,7 @@ pub fn foreign_graph_step(
         let wr: &World = w;
         let gi = GraphIn { w: wr, f, ch, input, layer: None, nodes: g.nodes.len() };
         let who = wr.names.str(ch);
-        let mut updated = |node: &str, slot: &str| {
-            let Some((m, weight)) = sm else { return true };
-            if !montage_has_track(m, slot) {
-                return true;
-            }
-            let h = holds
-                .iter()
-                .find(|x| x.node == node)
-                .unwrap_or_else(|| panic!("{who}: {node} is not in slotHolds.nodes"));
-            h.always || 1.0 - crate::math::narrow(weight) > ZERO_W
-        };
+        let mut updated = source_test(holds, who, sm.map(|(m, x)| (m, crate::math::narrow(x))));
         let dt = consts::DELTA_SECONDS * dilation;
         slot_blend_step(g, mix.slot_blend.as_mut(), dt, &gi, &mut updated, mix.slot_players.as_mut(), &mut sc);
     }
@@ -494,6 +474,75 @@ pub fn foreign_graph_poses(
     *w.scratch.anim.foreign_parts.borrow_mut() = recycle(parts);
 }
 
+/// Whether a Slot node (its name, its slot) passes the update to its source under the slot montage `sm` and its
+/// weight: none, no track in the slot, bAlwaysUpdateSourcePose, or a source weight above 0.00001.
+fn source_test<'a>(
+    nodes: &'a [SlotHoldNode],
+    who: &'a str,
+    sm: Option<(&'a Montage, Real)>,
+) -> impl FnMut(&str, &str) -> bool + 'a {
+    move |node, slot| {
+        let Some((m, weight)) = sm else { return true };
+        if !montage_has_track(m, slot) {
+            return true;
+        }
+        let h =
+            nodes.iter().find(|x| x.node == node).unwrap_or_else(|| panic!("{who}: {node} is not in slotHolds.nodes"));
+        h.always || 1.0 - weight > ZERO_W
+    }
+}
+
+/// Whether the sequence notifies of montage `m`'s slot track `slot` are dispatched this frame
+/// (FAnimNotifyQueue::ApplyMontageNotifies 14284bf70): the AnimBP's Slot node of that name is updated this frame or
+/// was the frame before, by the character's slot graph. True for a character whose hooks give no inputs, and for a
+/// slot the graph has no node of.
+// Unverified: a character without the hook (Morty's axe tracks among them) takes every track's notifies.
+pub fn slot_notifies_pass(w: &World, f: FighterId, m: &Montage, weight: Real, slot: &str) -> bool {
+    let Some(input) = w.fighter(f).hooks.char.slot_input else { return true };
+    let cd = super::montages::char_data(&w.data, &w.names, w.fighter(f).ch).expect("the fighter's character data");
+    let g = &cd.fighter.slot_holds.graph;
+    let s = has_timed_lists(g).then(|| slot_blend_of(w, f));
+    let p = has_players(g).then(|| slot_players_of(w, f));
+    let gi = graph_in(w, f, input, g);
+    slot_passes(&cd.fighter.slot_holds, s, p, &gi, w.names.str(w.fighter(f).ch), m, weight, slot)
+}
+
+/// [`slot_notifies_pass`] of a play on a second mesh that runs character `ch`'s AnimBP ([`foreign_graph_step`]).
+#[allow(clippy::too_many_arguments, reason = "the second mesh's graph, its inputs and the play")]
+pub fn foreign_slot_notifies_pass(
+    w: &World,
+    f: FighterId,
+    ch: Name,
+    input: fn(&World, FighterId, Name) -> Real,
+    mix: &SlotMix,
+    m: &Montage,
+    weight: Real,
+    slot: &str,
+) -> bool {
+    let cd = super::montages::char_data(&w.data, &w.names, ch).expect("the character's data");
+    let h = &cd.fighter.slot_holds;
+    let gi = GraphIn { w, f, ch, input, layer: None, nodes: h.graph.nodes.len() };
+    slot_passes(h, mix.slot_blend.as_ref(), mix.slot_players.as_ref(), &gi, w.names.str(ch), m, weight, slot)
+}
+
+#[allow(clippy::too_many_arguments, reason = "one anim instance's graph and the play")]
+fn slot_passes(
+    h: &SlotHolds,
+    s: Option<&SlotBlend>,
+    p: Option<&SlotPlayers>,
+    gi: &GraphIn,
+    who: &str,
+    m: &Montage,
+    weight: Real,
+    slot: &str,
+) -> bool {
+    if !h.graph.nodes.iter().any(|n| matches!(n, SlotGraphNode::Slot { slot: x, .. } if x == slot)) {
+        return true;
+    }
+    let mut updated = source_test(&h.nodes, who, Some((m, weight)));
+    super::slot_blend::slot_graph_slot_updated(&h.graph, s, gi, &mut updated, p, slot)
+}
+
 /// Whether the AnimBP's update reaches the locomotion under montage `m` at `weight`, for a character whose hooks
 /// give the slot graph's inputs (CharHooks.slotInput; `None` without): a Slot node passes the update to its source
 /// when the montage has no track in its slot, with bAlwaysUpdateSourcePose, or at a source weight above 0.00001
@@ -508,14 +557,7 @@ pub fn graph_source_updated(w: &World, f: FighterId, m: &Montage, weight: Real) 
     let p = if has_players(g) { Some(slot_players_of(w, f)) } else { None };
     let gi = graph_in(w, f, input, g);
     let who = w.names.str(w.fighter(f).ch);
-    let mut updated = |node: &str, slot: &str| {
-        if !montage_has_track(m, slot) {
-            return true;
-        }
-        let h =
-            holds.iter().find(|x| x.node == node).unwrap_or_else(|| panic!("{who}: {node} is not in slotHolds.nodes"));
-        h.always || 1.0 - weight > ZERO_W
-    };
+    let mut updated = source_test(holds, who, Some((m, weight)));
     Some(super::slot_blend::slot_graph_source_updated(g, s, &gi, &mut updated, p))
 }
 
