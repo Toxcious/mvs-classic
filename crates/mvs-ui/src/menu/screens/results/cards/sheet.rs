@@ -9,6 +9,8 @@ const END: f64 = 948.;
 const GAP: f64 = 12.;
 const SECTION_GAP: f64 = 5.;
 const LABEL_X: f64 = 960. - LABEL / 2.;
+// A straight portrait looks wider than a leaning card. Keep it narrower, on the same centre.
+const DUEL_WIDTH: f64 = 432.;
 
 // Each category has two flat shades. Keep the stripe continuous across
 // the label and both teams so a value can be traced back to its stat.
@@ -37,7 +39,7 @@ impl Layout {
     fn new(d: &EndOfGame, order: &[usize]) -> Self {
         let n = order.len();
         let left = if d.duel() {
-            548.
+            606.
         } else {
             match n {
                 2 | 3 => 322.,
@@ -195,7 +197,7 @@ fn fighter(cx: &mut Cx<'_>, root: WidgetId, d: &EndOfGame, i: usize, [x, y, w, h
     let fill = [0., 0., w, h];
     image(cx, clip, fill, None, team(cx, d, i));
     if let Some(t) = banner(cx.view, d, i) {
-        image(cx, clip, [-1.1 * w, -0.13 * w, 3.2 * w, 2.4 * w], Some(&t), WHITE);
+        image(cx, clip, [-1.06 * w, -0.13 * w, 3.2 * w, 2.4 * w], Some(&t), WHITE);
     }
     image(cx, clip, fill, Some(crate::menu::weather::RAMP), alpha(col(0x101833), 0.78));
     let key = &d.info(i).character;
@@ -327,7 +329,6 @@ pub(super) fn draw(cx: &mut Cx<'_>, root: WidgetId, d: &EndOfGame, order: &[usiz
     let start = top + head + prizes;
     let span = 1920. - left * 2.;
     let cyan = col(0x84e6f4);
-    stage(cx, root, top - 5.);
     if !duel {
         image(cx, root, [left, top, span, head + prizes], None, col(0x071128));
         image(cx, root, [left, start, span, END - start], None, alpha(col(0x061127), 0.75));
@@ -375,7 +376,7 @@ pub(super) fn draw(cx: &mut Cx<'_>, root: WidgetId, d: &EndOfGame, order: &[usiz
         let ink = if highlighted == Some(j) { cyan } else { WHITE };
         let edge = team(cx, d, i);
         let (px, py, pw, ph) = if duel {
-            (if j == 0 { 50. } else { 1920. - left + 25. }, top, left - 75., END - top - 107.)
+            (duel::LEFT[j] + (duel::WIDTH - DUEL_WIDTH) / 2., top, DUEL_WIDTH, END - top - 107.)
         } else {
             (x + 1., top + strip, w - 2., head - strip)
         };
@@ -398,7 +399,7 @@ pub(super) fn draw(cx: &mut Cx<'_>, root: WidgetId, d: &EndOfGame, order: &[usiz
         }
         let ah = if duel { 107. } else { prizes };
         let slot = [px, py + ph, pw, ah];
-        award_surface(cx, root, slot);
+        image(cx, root, slot, None, col(0x101f40));
         if let Some(award) = awards[i] {
             highlights::draw(cx, root, award, slot);
         }

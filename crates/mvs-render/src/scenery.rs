@@ -34,6 +34,7 @@ pub use self::host::{
     InstanceId, NullSound, PopSpec, SceneryAnim, SceneryHost, SceneryMatch, SkinRef, SkinnedId, SoundSink, stage_actor,
 };
 pub use self::run::{DrawnInstance, SceneryLink, SceneryRun};
+pub(crate) use self::widget::BEHIND_WIDGETS;
 pub use self::widget::{WidgetPaint, WidgetQuad, WorldWidget};
 use crate::Result;
 use crate::draw::LightmapTextures;

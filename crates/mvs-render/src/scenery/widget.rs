@@ -148,11 +148,14 @@ pub struct WidgetQuad {
     pub place: M4,
     /// RGBA8, the colour premultiplied by the alpha (Slate's batches over a target cleared to transparent).
     pub picture: Arc<Texture>,
-    /// Drawn before every translucent item (the scenery's: render order -100000 in its translucent layer);
+    /// Drawn before every translucent item but a `BEHIND_WIDGETS` one (the scenery's: render order -100000 in its translucent layer);
     /// else among the AfterDOF items at TranslucencySortPriority 0 by the view depth of its centre, far first (the
     /// menu levels': render order -view depth).
     pub first: bool,
 }
+
+/// The sort priority of a level's background that draws before the `first` quads too (the results screen's cards).
+pub(crate) const BEHIND_WIDGETS: i32 = -1_000_000;
 
 /// A prepared quad: its corners' constants, picture, view depth and the index among the pass's sorted items it
 /// draws before.
@@ -273,7 +276,11 @@ impl WidgetQuads {
         // (a stable sort: equal quads keep the order they were given in)
         self.frame.sort_by(|a, b| b.first.cmp(&a.first).then(b.view_z.total_cmp(&a.view_z)));
         for q in &mut self.frame {
-            q.at = if q.first { 0 } else { items.partition_point(|it| draws_before(key(it), q.view_z)) };
+            q.at = if q.first {
+                items.partition_point(|it| key(it).0 <= BEHIND_WIDGETS as f32)
+            } else {
+                items.partition_point(|it| draws_before(key(it), q.view_z))
+            };
         }
     }
 

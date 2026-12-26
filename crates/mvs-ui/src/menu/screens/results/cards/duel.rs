@@ -3,13 +3,11 @@ use super::*;
 use crate::slate::Vis;
 use mvs_render::menuscene::podium::duel_slide;
 
-pub(super) const LEFT: [f64; 2] = [64., 1280.];
-pub(super) const WIDTH: f64 = 576.;
-pub(super) const HEIGHT: f64 = 779.;
+pub(super) const LEFT: [f64; 2] = [112., 1328.];
+pub(super) const WIDTH: f64 = 480.;
+// The card ends behind its name plate, which is its bottom edge.
+pub(super) const HEIGHT: f64 = 716.;
 pub(super) const ART: f64 = 711.;
-pub(super) fn lean(side: usize) -> [f64; 2] {
-    [if side == 0 { -1.9 } else { 1.9 }, 0.]
-}
 
 #[derive(Default, Debug)]
 pub(crate) struct Entrance {
@@ -80,30 +78,19 @@ pub(super) fn plate(
     i: usize,
     j: usize,
     entrance: &mut Entrance,
+    plates: &mut Vec<Plate>,
 ) -> Option<WidgetId> {
     let c = panel(cx, "CanvasPanel", "DuelCard");
-    wd(cx, c).transform.shear = lean(j);
+    wd(cx, c).transform.shear = LEAN;
     place(cx, root, c, [LEFT[j], TOP, WIDTH, HEIGHT]);
     entrance.banner(cx, c, j);
-    let me = !d.spectator && i == d.me;
-    image(cx, c, [-3., ART, WIDTH + 6., 71.], None, team(cx, d, i));
-    let player = d.player(i);
-    let fighter = character_of(cx.view, &player.info.character);
-    let character = fighter.as_ref().map_or(&player.info.character, |f| &f.display_name);
-    let name = player.info.local_name.as_deref().unwrap_or(&player.username);
-    let toast = card_toast(d, i);
-
-    profile_icon(cx, c, d, i, ART, 68.);
-    let display = if name.is_empty() || player.info.bot { character } else { name };
-    label(cx, c, [76., ART, WIDTH - 152., 68.], display, 37., if me { GOLD } else { WHITE });
-    if !toast {
-        return None;
+    let mut player = d.player(i);
+    if player.info.bot {
+        player.username.clear();
     }
-    let fit = panel(cx, "ScaleBox", "ResultToastFit");
-    place(cx, c, fit, [502., ART, 68., 68.]);
-    let button = MenuView::create(cx, TOAST_BUTTON);
-    cx.view.tree_mut().add(fit, button);
-    Some(button)
+    let plate = nameplate(cx, c, [WIDTH / 2., ART + 8.], PLATE_WIDTH * WIDTH / super::WIDTH);
+    plates.push((plate, named(cx, player), i));
+    card_toast(d, i).then(|| toast_square(cx, c))
 }
 
 fn better(values: [f64; 2], lower: bool) -> Option<usize> {
@@ -126,14 +113,10 @@ pub(super) fn comparison(
     let headline = if !d.spectator && !d.local_play {
         let title = panel(cx, "CanvasPanel", "DuelResult");
         place(cx, root, title, [595., 10., 730., 96.]);
-        let id = label(
-            cx,
-            title,
-            [0., 0., 730., 96.],
-            if ids[0] == d.me { words::DUEL_WON } else { words::DUEL_LOST },
-            68.,
-            WHITE,
-        );
+        let won = ids[0] == d.me;
+        let color = crate::menu::widgets::common::color_for_index(cx, i32::from(!won));
+        let line = if won { words::DUEL_WON } else { words::DUEL_LOST };
+        let id = label(cx, title, [0., 0., 730., 96.], line, 68., color);
         entrance.reveal(cx, title, 0.22);
         Some(id)
     } else {
@@ -168,22 +151,26 @@ pub(super) fn comparison(
         words::EXTRA_STATS[1].into(),
     ];
     let head = panel(cx, "CanvasPanel", "DuelSummary");
-    place(cx, page, head, [660., 147., 600., 64.]);
+    place(cx, page, head, [682., 147., 600., 64.]);
     entrance.reveal(cx, head, 0.49);
     label(cx, head, [0., 0., 600., 64.], words::DUEL_STATS, 34., WHITE);
     let summary = panel(cx, "CanvasPanel", "DuelTotals");
+    wd(cx, summary).transform.shear = LEAN;
     place(cx, page, summary, [660., 228., 600., 660.]);
     for (k, title) in titles.iter().enumerate() {
         let row = panel(cx, "CanvasPanel", "ComparisonRow");
         place(cx, summary, row, [0., k as f64 * 105., 600., 100.]);
         entrance.reveal(cx, row, 0.59 + 0.078 * k as f64);
-        image(cx, row, [0., 0., 600., 100.], None, col(if k % 2 == 0 { PANEL } else { ROW }));
+        image(cx, row, [0., 0., 600., 100.], None, alpha(col(PANEL), 0.8));
         label(cx, row, [174., 0., 252., 100.], title, 27., WHITE);
         let values = data.map(|v| v[k]);
         let best = better(values, k == 1);
         for (j, v) in values.iter().enumerate() {
             let x = 14. + j as f64 * 448.;
-            label(cx, row, [x, 0., 124., 100.], &v.to_string(), 51., if best == Some(j) { GOLD } else { WHITE });
+            if best == Some(j) {
+                stat_tile(cx, row, [x, 8., 124., 84.], colors[j]);
+            }
+            stat_value(cx, row, [x, 0., 124., 100.], &v.to_string(), 51.);
         }
     }
     for (j, i) in ids.into_iter().enumerate() {
@@ -191,7 +178,7 @@ pub(super) fn comparison(
         let a = panel(cx, "CanvasPanel", "DuelHighlight");
         place(cx, summary, a, [j as f64 * 306., 548., 294., 112.]);
         entrance.reveal(cx, a, 1.08);
-        award_surface(cx, a, [0., 0., 294., 112.]);
+        image(cx, a, [0., 0., 294., 112.], None, alpha(col(PANEL), 0.8));
         image(cx, a, [0., 0., 294., 4.], None, colors[j]);
         highlights::draw(cx, a, award, [0., 0., 294., 112.]);
     }

@@ -131,6 +131,9 @@ pub fn card_rise(age: f64, [x, row]: [f64; 2], compact: bool) -> f64 {
     start * (1. - t).powi(3) * (1. + 3. * t)
 }
 
+/// How much larger a duel's card shows its fighter than a team card.
+const DUEL_ZOOM: f64 = 1.15;
+
 // Deviation: fit the full pose to the results card instead of the podium.
 // Keep one scale throughout each montage, allowing for raised arms, props
 // and the Iron Giant standing up. Offsets follow the mirrored preview.
@@ -172,7 +175,7 @@ fn full_portrait(key: &str, winner: bool, left: bool, duel: bool) -> (f64, f64) 
         ("marvin", _) => (1.21, 0.),
         _ => (1.296, 0.),
     };
-    let zoom = if duel { 1.25 } else { 1. };
+    let zoom = if duel { DUEL_ZOOM } else { 1. };
     let dx = if left { -shift } else { shift };
     (scale * zoom, dx * zoom)
 }
@@ -228,7 +231,7 @@ fn compact_portrait(key: &str, winner: bool) -> (f64, f64) {
 fn card_window(age: f64, [x, row]: [f64; 2], winner: bool, duel: bool, compact: bool) -> [f64; 4] {
     let (center, top, half, height) = if duel {
         let center = if winner { 352. } else { 1568. };
-        (center + duel_slide(age, winner), 138., 274., 711.)
+        (center + duel_slide(age, winner), 138., 188. * DUEL_ZOOM, 711.)
     } else {
         let top = 138. + row + card_rise(age, [x, row], compact);
         (x, top, if compact { 194. } else { 188. }, if compact { 236. } else { 564. })
@@ -781,13 +784,7 @@ impl PodiumLevel {
                 self.fire(cx, &e)?;
             }
             if let Some(keys) = self.data.sequence.fade.as_deref().filter(|k| !k.is_empty()) {
-                self.fade = if self.cards {
-                    // The match already faded out. Bring up the stage behind
-                    // the incoming banners while the previews warm.
-                    (1.0 - time / 0.52).clamp(0., 1.) as f32
-                } else {
-                    eval_channel(keys, time) as f32
-                };
+                self.fade = eval_channel(keys, time) as f32;
             }
         }
         if self.lerp >= 0.0 && dt > 0.0 {
@@ -843,7 +840,7 @@ impl PodiumLevel {
     }
 
     // Deviation: on cards, keep the podium montages and lights but frame
-    // the actors together against the menu's pre-painted banner sheet.
+    // the actors together before the level's own background.
     fn card_camera(size: [u32; 2]) -> Camera {
         let distance = 960.0 / 5.0_f64.to_radians().tan();
         menu_camera([distance, 0.0, 0.0], [0.0, 180.0, 0.0], 10.0, 16.0 / 9.0, size)
@@ -891,6 +888,9 @@ impl PodiumLevel {
     }
 
     fn card_frame(&mut self, out: &mut MenuFrame, covered: bool) {
+        if covered {
+            return;
+        }
         let camera = Self::card_camera(out.size);
         if let Some(picture) =
             self.widgets.iter().find(|v| v.w == SceneWidget::CardBackdrop).and_then(|v| v.picture.clone())
@@ -899,9 +899,6 @@ impl PodiumLevel {
             let ratio = 1.0 + back / camera.origin[0];
             let place = transform([-back, 0.0, 0.0], [0.0; 3], [1.0, 1920.0 * ratio, 1080.0 * ratio]);
             out.widgets.push(crate::scenery::WidgetQuad { place, picture, first: true });
-        }
-        if covered {
-            return;
         }
         let duel = self.duel();
         let compact = self.started.as_ref().is_some_and(|s| s.winners.len() + s.losers.len() > 4);
@@ -918,8 +915,8 @@ impl PodiumLevel {
     pub fn frame(&mut self, out: &mut MenuFrame, covered: bool) {
         let t = self.time.max(0.0);
         out.camera = Some(self.camera(out.size));
+        self.place_planes(t, out);
         if !self.cards || t < 5.1 {
-            self.place_planes(t, out);
             self.place_widgets(t, out);
         }
         let blend = self.card_blend();
@@ -1164,7 +1161,7 @@ impl PodiumLevel {
                         (small, x + dx * 0.6, y + row)
                     } else if duel {
                         let centre = if winner { 352. } else { 1568. };
-                        (scale, centre + dx, 854. - lift * 1.25)
+                        (scale, centre + dx, 854. - lift * DUEL_ZOOM)
                     } else {
                         (scale, x + dx, 710. - lift)
                     };
@@ -1540,7 +1537,9 @@ impl PodiumLevel {
         let tan_h = (cam.fov * std::f64::consts::PI / 360.0).tan();
         let materials = if self.you_won { "Blue" } else { "Red" };
         for p in &self.data.planes {
-            if self.card_age > 0. && !WIDE_PLANES.contains(&p.name.as_str()) {
+            let wide = WIDE_PLANES.contains(&p.name.as_str());
+            // (the cards cover the title's planes once they have swept off)
+            if self.cards && wide && t >= 5.1 {
                 continue;
             }
             let channels = self.data.sequence.transforms.get(&p.name);
@@ -1548,7 +1547,6 @@ impl PodiumLevel {
             let mut loc: [f64; 3] =
                 std::array::from_fn(|k| at(k).and_then(|c| eval_podium_channel(c, t)).unwrap_or(p.loc[k]));
             if gain > 0.0 {
-                let wide = WIDE_PLANES.contains(&p.name.as_str());
                 let side = leaving(at(1), t, loc[1]) * if wide { 2.0 } else { 1.0 } - if wide { 1.0 } else { 0.0 };
                 loc[1] += (self.cam_loc[0] - loc[0]).abs() * tan_h * gain * side;
             }
@@ -1563,7 +1561,14 @@ impl PodiumLevel {
                         let (at, k) = project_intro(
                             &self.intro_camera(),
                             loc,
-                            if p.name == WIDE_PLANES[0] { 420. } else { 360. },
+                            // (the level's background stays, behind the cards)
+                            if !wide {
+                                1000.
+                            } else if p.name == WIDE_PLANES[0] {
+                                420.
+                            } else {
+                                360.
+                            },
                         );
                         transform(at, p.rot, p.scale.map(|x| x * k))
                     } else {
@@ -1572,7 +1577,7 @@ impl PodiumLevel {
                     materials: vec![material_ref(m, None)],
                     ..MeshPose::default()
                 },
-                p.sort,
+                if self.card_age > 0. && !wide { crate::scenery::BEHIND_WIDGETS } else { p.sort },
             ));
         }
     }
@@ -1708,7 +1713,7 @@ mod tests {
             for winner in [false, true] {
                 let (scale, dx) = full_portrait(key, winner, false, false);
                 assert_eq!(full_portrait(key, winner, true, false), (scale, -dx));
-                assert_eq!(full_portrait(key, winner, false, true), (scale * 1.25, dx * 1.25));
+                assert_eq!(full_portrait(key, winner, false, true), (scale * DUEL_ZOOM, dx * DUEL_ZOOM));
             }
         }
     }

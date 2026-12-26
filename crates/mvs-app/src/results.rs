@@ -632,15 +632,12 @@ impl ResultsHost {
                 unsafe { renderer.gpu().ctx.ClearRenderTargetView(rtv, &[0.0, 0.0, 0.0, 1.0]) };
             }
             if !self.no_podium && renderer.menu_level() != MenuLevel::None {
-                let covered = !moving && self.state.portraits_covered(&self.screen);
+                let covered = self.state.portraits_covered(&self.screen);
                 match guarded(|| renderer.menu_draw_podium(self.fx.as_mut().map(|f| &mut f.player), back, covered)) {
                     Some(Ok(_)) => {}
                     Some(Err(e)) => eprintln!("mvs: results: podium draw: {e}"),
                     None => self.no_podium = true,
                 }
-            }
-            if self.clock < 0.68 && self.screen.view.session.eog.data.as_ref().is_some_and(EndOfGame::result_cards) {
-                mvs_ui::hud::podium_sweep(&mut list, swap.size, (0.68 - self.clock) / 0.48);
             }
             let fps = crate::fps::line(settings.graphics.show_fps, perf.readout.as_ref());
             let ping = crate::fps::ping_line(online.as_ref().and_then(|h| h.borrow().ping_ms()));

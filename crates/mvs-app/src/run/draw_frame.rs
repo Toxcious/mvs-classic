@@ -495,12 +495,6 @@ impl MatchLoop {
         }
         // PreTravel's fade to black, over everything; (the port's own) the KO cam's in from black and out to it.
         let fade = match &self.highlight {
-            Some(h) if self.results_cards && self.next_highlight.is_none() && h.out.is_some() => {
-                // Leave the last highlight through the same seam as the victory card.
-                let elapsed = self.real - h.out.unwrap_or(self.real);
-                mvs_ui::hud::podium_sweep(&mut s.list, size, elapsed / (FADE * 0.9));
-                None
-            }
             Some(h) => {
                 let into = 1.0 - ((self.real - h.began) / FADE).clamp(0.0, 1.0);
                 Some(h.out.map_or(into, |t| ((self.real - t) / FADE).clamp(0.0, 1.0).max(into)))

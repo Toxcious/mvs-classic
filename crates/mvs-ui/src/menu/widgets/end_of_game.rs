@@ -192,7 +192,6 @@ impl Controller for EOGMatchResults {
         t.text = if d.result_cards() && d.duel() && !d.spectator && !d.local_play { String::new() } else { label };
         t.color = colour;
         if d.result_cards() {
-            t.color = [1.; 4];
             // Rasterize the card title at its displayed size. A render transform
             // would magnify the smaller glyphs after the atlas was sampled.
             t.font_size *= 1.85;
@@ -1264,13 +1263,7 @@ impl CollectionToasts {
         cx.view.session.eog.toast_owners.push(me);
         cx.emit(self, |c| &c.on_complete, &());
         let b = find(cx, "HorizontalBox_0");
-        // Deviation: the card header pairs the live count with the toast icon in one compact plate.
-        if cx.view.session.eog.data.as_ref().is_some_and(|d| d.result_cards()) {
-            let count = find(cx, "amountLabel");
-            crate::menu::screens::results::toast_stock(cx, b, count, TOAST_ICON);
-        } else {
-            wd(cx, b).pad = Margin { l: 0.0, t: 60.0, r: 60.0, b: 0.0 };
-        }
+        wd(cx, b).pad = Margin { l: 0.0, t: 60.0, r: 60.0, b: 0.0 };
         let ctx = self.context.clone();
         super::toast_button::show_podium_toast_buttons(cx, &ctx);
     }

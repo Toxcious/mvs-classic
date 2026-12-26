@@ -363,8 +363,6 @@ pub struct MatchLoop {
     /// The match is a spectator's, and its GameEnd came (the leave label goes).
     spectating: bool,
     spectator_over: bool,
-    /// The results screen's fighter cards are on (the setting, read each frame): the match leaves by their sweep.
-    results_cards: bool,
     duel_tiebreak: Option<DuelTiebreak>,
     player_stats: Option<match_stats::Counters>,
     /// The Lab's menu and control (a Lab match).
@@ -1380,7 +1378,6 @@ impl MatchLoop {
             spectator,
             spectating,
             spectator_over: false,
-            results_cards: sh.settings.ui.results_cards,
             duel_tiebreak: None,
             lab,
             attempts: None,
@@ -2049,13 +2046,7 @@ impl MatchLoop {
             }
             // GameEnd: UI_Game's MatchEnded (the victory card) comes through the HUD's observe.
             Event::MatchEnd { phase: EndPhase::GameEnd, .. } => self.spectator_over = self.spectating,
-            Event::MatchEnd { phase: EndPhase::PreTravel, .. } => {
-                // Highlights and replays still cut through black, as does the podium with the cards off.
-                let direct = self.results_cards && !self.shown.ko_cam && !self.shown.play && !self.driven();
-                if !(direct && self.ui.as_mut().is_some_and(|u| u.hud.begin_podium_sweep(self.hud_time))) {
-                    self.fade_start = Some(self.real);
-                }
-            }
+            Event::MatchEnd { phase: EndPhase::PreTravel, .. } => self.fade_start = Some(self.real),
             // (the port's own) a replay with its controls holds at its match's end, to be seeked back or left
             Event::MatchEnd { phase: EndPhase::Travel, .. } if self.controls.is_some() => {
                 if let Some(c) = &mut self.controls {
@@ -2092,7 +2083,6 @@ impl MatchLoop {
     /// One frame: the steps due by the frame's real time, then the draw and the present; the match's end once it
     /// and its results are over.
     pub fn frame(&mut self, sh: &mut Shell, f: &Frame) -> Result<Option<MatchEnd>> {
-        self.results_cards = sh.settings.ui.results_cards;
         // BPI_EnableGameInput (PFGPlayerController 137366): game-only input and bShowMouseCursor false. The OS cursor
         // is not shown over the window for as long as the match runs; the pause menu, the Lab's
         // menu, the Move List and the Lab Tools' panel draw the game's own cursor while they are open.

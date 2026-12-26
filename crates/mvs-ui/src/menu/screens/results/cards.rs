@@ -5,13 +5,13 @@ mod highlights;
 mod sheet;
 use super::*;
 use crate::bundle::Rgba;
+use crate::menu::custom_text as words;
 use crate::menu::screens::{
     results_list::card_toast,
     stage_select::tree::{FACE, FACE_NAME, alpha, col, panel, picture, text},
 };
 use crate::menu::widgets::{profile::character_of, toast_button::square_look};
-use crate::menu::{custom_text as words, hydra};
-use crate::results::{TEXT_DAMAGE, TEXT_KOS, stat_rows};
+use crate::results::{PodiumPlayer, TEXT_DAMAGE, TEXT_KOS, stat_rows};
 use crate::slate::{HAlign, Margin, StretchDir, VAlign};
 pub(super) use duel::Entrance;
 pub(super) use sheet::Sheet;
@@ -19,6 +19,7 @@ pub(super) use sheet::Sheet;
 const WHITE: Rgba = [1.; 4];
 const GOLD: Rgba = [1., 0.59, 0., 1.];
 const WIDTH: f64 = 400.;
+const PLATE_WIDTH: f64 = 440.;
 // Leave one header row for the result and the two scores.
 const TOP: f64 = 138.;
 const SCORE_WIDTH: f64 = 96.;
@@ -32,19 +33,64 @@ const ROW_ART: f64 = 236.;
 const ROW_HEIGHT: f64 = ROW_ART + 152.;
 type Rect = [f64; 4];
 
-// Keep the lower inside corners apart as the banners grow taller.
-fn lean(center: f64) -> [f64; 2] {
-    [if center == 960. { 0. } else { (960. - center).signum() * 0.97 }, 0.]
-}
+// The podium banners' slant, one for every card and the duel's stats between them.
+const LEAN: [f64; 2] = [-3.5, 0.];
+/// The panel's outline.
+const EDGE: f64 = 4.;
+/// The panel's face as a share of the team's colour.
+const FACE_SHARE: f64 = 0.24;
 
 fn team(cx: &Cx<'_>, d: &EndOfGame, i: usize) -> Rgba {
-    if d.many_teams() {
-        return crate::menu::widgets::common::color_for_index(cx, d.team_colour(i));
-    }
-    if d.team_style == 2 && (d.spectator || i != d.me) {
-        return col(if d.players[i].is_winner { 0xac6410 } else { 0x394975 });
-    }
-    col(if d.team_colour(i) == 0 { 0x0096ff } else { 0xd92f47 })
+    crate::menu::widgets::common::color_for_index(cx, d.team_colour(i))
+}
+
+/// A podium panel's dark face of the team's `edge` colour.
+fn face(edge: Rgba, share: f64) -> Rgba {
+    [edge[0] * share, edge[1] * share, edge[2] * share, 1.]
+}
+
+/// The same face as the level's tonemapper shows it, for the part drawn over the fighters.
+fn face_over(edge: Rgba) -> Rgba {
+    let lost = edge[0].max(edge[1]).max(edge[2]) * 0.17;
+    let c = |k: usize| (edge[k] - lost).max(0.) * FACE_SHARE;
+    [c(0), c(1), c(2), 1.]
+}
+
+/// A name plate to fill once the page is in the tree.
+type Plate = (WidgetId, PodiumPlayer, usize);
+
+/// The podium's own name plate, `width` wide about `center`.
+fn nameplate(cx: &mut Cx<'_>, parent: WidgetId, center: [f64; 2], width: f64) -> WidgetId {
+    let fit = panel(cx, "ScaleBox", "ResultPlateFit");
+    place(cx, parent, fit, [center[0] - width / 2., center[1] - width / 8., width, width / 4.]);
+    let plate = MenuView::create(cx, NAMETAG);
+    // (its balloon, hidden, would keep its room under the plate)
+    let balloon = cx.view.tree().find_in(plate, "UI_BalloonMessage");
+    wd(cx, balloon).vis = crate::slate::Vis::Collapsed;
+    cx.view.tree_mut().add(fit, plate);
+    plate
+}
+
+fn toast_square(cx: &mut Cx<'_>, card: WidgetId) -> WidgetId {
+    let fit = panel(cx, "ScaleBox", "ResultToastFit");
+    place(cx, card, fit, [12., 12., 56., 56.]);
+    let toast = MenuView::create(cx, TOAST_BUTTON);
+    cx.view.tree_mut().add(fit, toast);
+    toast
+}
+
+/// The stat sheet's tilted tile behind a leading value.
+fn stat_tile(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect, edge: Rgba) {
+    let w = picture(cx, "StatTile", None, [rect[2], rect[3]], edge);
+    wd(cx, w).transform.angle = 4.;
+    place(cx, parent, w, rect);
+}
+
+fn stat_value(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect, s: &str, size: f64) {
+    let id = label(cx, parent, rect, s, size, WHITE);
+    let w = wd(cx, id);
+    w.outline = 3.;
+    w.outline_color = col(0x0c1530);
 }
 
 fn canvas(cx: &mut Cx<'_>, width: f64, height: f64) -> (WidgetId, WidgetId) {
@@ -114,53 +160,40 @@ fn banner(view: &MenuView, d: &EndOfGame, i: usize) -> Option<String> {
     crate::menu::pictures::fighter_banner(view, &info.character, info.banner.as_deref())
 }
 
-fn profile(view: &MenuView, d: &EndOfGame, i: usize) -> Option<String> {
-    let info = d.info(i);
-    let c = hydra::cosmetics(view)?;
-    let items = &c.profile_icon;
-    let f = view.fighters().get(&info.character)?;
-    let native = items.iter().find(|it| {
-        it.icon.is_some()
-            && (it.char_slug.as_ref() == Some(&f.slug)
-                || it.fighter.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&info.character)))
-    });
-    native?.icon.as_deref().and_then(hydra::picture_name)
-}
-
-fn profile_icon(cx: &mut Cx<'_>, parent: WidgetId, d: &EndOfGame, i: usize, y: f64, size: f64) {
-    if let Some(t) = profile(cx.view, d, i).or_else(|| character_of(cx.view, &d.info(i).character).map(|r| r.portrait))
-    {
-        image(cx, parent, [0., y, size, size], Some(&t), WHITE);
-    }
-}
-
 fn ramp(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect, tint: Rgba) {
     image(cx, parent, rect, Some(crate::menu::weather::RAMP), tint);
 }
 
 const PANEL: u32 = 0x14274b;
-const ROW: u32 = 0x1a3055;
-const AWARD: u32 = 0x101f40;
-
-// Both pages use the same lighting. The sheet covers the live podium below the headline.
-fn stage(cx: &mut Cx<'_>, parent: WidgetId, top: f64) {
-    let bg = panel(cx, "CanvasPanel", "ResultsStage");
-    wd(cx, bg).clip = true;
-    place(cx, parent, bg, [0., top, 1920., 963. - top]);
-    let full = [0., -top, 1920., 1080.];
-    // The podium texture is composited in the scene. The sheet draws directly to the screen.
-    let (blue, navy) = if top == 0. { (0x28588f, 0x152449) } else { (0x004284, 0x00072d) };
-    image(cx, bg, full, None, col(blue));
-    ramp(cx, bg, full, col(navy));
-}
-
-fn award_surface(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect) {
-    image(cx, parent, rect, None, col(AWARD));
+/// The panel's dots, dark at the top and thinning out downwards, by the build's dotted quad.
+fn dots(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect, base: Rgba, dark: Rgba) {
+    let Some(path) = cx.view.bundle.material_path("MI_Quad_ShopCell").map(str::to_string) else { return };
+    let mut mid = crate::slate::Mid::of(&path);
+    for (k, v) in [
+        ("TopLeft_X", 0.),
+        ("TopLeft_Y", 0.),
+        ("TopRight_X", 1.),
+        ("TopRight_Y", 0.),
+        ("BottomLeft_X", 0.),
+        ("BottomLeft_Y", 1.),
+        ("BottomRight_X", 1.),
+        ("BottomRight_Y", 1.),
+        ("EdgeFalloff", 0.001),
+    ] {
+        mid.set_scalar(k, v);
+    }
+    for (k, c) in [("ColorA", dark), ("ColorB", dark), ("HalftoneColor", base)] {
+        mid.set_vector(k, c.map(|v| v as f32));
+    }
+    let w = picture(cx, "PanelDots", None, [rect[2], rect[3]], WHITE);
+    let x = wd(cx, w);
+    x.tex = Some(path);
+    x.mid = Some(mid);
+    place(cx, parent, w, rect);
 }
 
 pub(super) fn backdrop(cx: &mut Cx<'_>, d: &EndOfGame, order: &[usize], entrance: &mut Entrance) -> WidgetId {
     let (size, bg) = canvas(cx, 1920., 1080.);
-    stage(cx, bg, 0.);
     for (j, &i) in order.iter().enumerate() {
         let [center, dy] = d.card_position(order, j);
         let (x, width, height) = if d.duel() {
@@ -170,42 +203,17 @@ pub(super) fn backdrop(cx: &mut Cx<'_>, d: &EndOfGame, order: &[usize], entrance
         };
         let edge = team(cx, d, i);
         let row = panel(cx, "CanvasPanel", "ResultBanner");
-        wd(cx, row).transform.shear = if d.duel() {
+        wd(cx, row).transform.shear = LEAN;
+        if d.duel() {
             entrance.banner(cx, row, j);
-            duel::lean(j)
         } else {
             entrance.rise(cx, row, [center, dy], d.compact_cards());
-            lean(center)
-        };
-        place(cx, bg, row, [x, TOP + dy, width, height]);
-        image(cx, row, [0., 0., width, height], None, col(0x11182e));
-        let clip = panel(cx, "CanvasPanel", "BannerWindow");
-        wd(cx, clip).clip = true;
-        let fill = [
-            0.,
-            0.,
-            width,
-            if d.duel() {
-                duel::ART
-            } else if d.compact_cards() {
-                ROW_ART
-            } else {
-                PLATE - TOP
-            },
-        ];
-        place(cx, row, clip, fill);
-        image(cx, clip, fill, None, alpha(edge, 0.58));
-        if let Some(t) = banner(cx.view, d, i) {
-            let crop = if d.duel() {
-                [-1.1 * width, if j == 0 { -100. } else { -210. }, width * 3.2, 1450.]
-            } else {
-                [-430., if d.compact_cards() { -215. } else { [-63., -130., -157., -94.][j] }, 1260., 960.]
-            };
-            image(cx, clip, crop, Some(&t), WHITE);
-        } else if let Some(r) = character_of(cx.view, &d.info(i).character) {
-            image(cx, clip, [-120., -50., 640., 640.], Some(&r.portrait), alpha(WHITE, 0.33));
         }
-        ramp(cx, clip, fill, alpha(col(0x071537), 0.78));
+        place(cx, bg, row, [x, TOP + dy, width, height]);
+        image(cx, row, [0., 0., width, height], None, edge);
+        let inner = [EDGE, EDGE, width - 2. * EDGE, height - 2. * EDGE];
+        image(cx, row, inner, None, face(edge, FACE_SHARE));
+        dots(cx, row, [inner[0], inner[1], inner[2], inner[3].min(420.)], face(edge, FACE_SHARE), face(edge, 0.12));
     }
     MenuView::add_target_widget(cx, size);
     size
@@ -230,32 +238,13 @@ fn missing(d: &EndOfGame, k: usize) -> bool {
     if k == 4 { d.seconds == 0 } else { d.player_stats.len() != d.players.len() }
 }
 
-/// Reuse the inventory label so the normal toast events update it.
-pub(crate) fn toast_stock(cx: &mut Cx<'_>, row: WidgetId, count: WidgetId, icon: &str) {
-    for old in wd(cx, row).children.clone() {
-        wd(cx, old).vis = crate::slate::Vis::Collapsed;
+/// A bot or a player with no name goes by the fighter's.
+fn named(cx: &Cx<'_>, mut p: PodiumPlayer) -> PodiumPlayer {
+    if p.username.is_empty() {
+        p.username =
+            character_of(cx.view, &p.info.character).map_or_else(|| p.info.character.clone(), |c| c.display_name);
     }
-    let r = wd(cx, row);
-    r.pad = Margin { l: 0., t: 36., r: 38., b: 0. };
-    r.vis = crate::slate::Vis::HitTestInvisible;
-    let (size, plate) = canvas(cx, 142., 60.);
-    wd(cx, plate).transform.shear = [-9., 0.];
-    image(cx, plate, [0., 0., 142., 60.], None, col(0x101932));
-    image(cx, plate, [0., 0., 62., 60.], None, col(0x222f53));
-    image(cx, plate, [0., 57., 142., 3.], None, GOLD);
-    image(cx, plate, [11., 9., 40., 40.], Some(icon), col(0x84e7dd));
-    let fit = panel(cx, "ScaleBox", "ToastStockFit");
-    wd(cx, fit).stretch_dir = StretchDir::DownOnly;
-    place(cx, plate, fit, [67., 0., 68., 56.]);
-    let amount = wd(cx, count);
-    amount.pad = Margin::default();
-    amount.h_align = HAlign::Center;
-    amount.v_align = VAlign::Center;
-    amount.font_size = crate::menu::screens::stage_select::tree::pt(40.);
-    amount.typeface = Some(FACE_NAME.into());
-    amount.color = WHITE;
-    cx.view.tree_mut().add(fit, count);
-    cx.view.tree_mut().add(row, size);
+    p
 }
 
 pub(super) fn show(
@@ -274,11 +263,11 @@ pub(super) fn show(
     cx.view.tree_mut().add(scale, size);
     let order = podium_order(d);
     let order = order.as_slice();
-    image(cx, canvas_root, [0., 963., 1920., 117.], None, col(0x091530));
     let summary = panel(cx, "CanvasPanel", "MatchSummary");
     place(cx, canvas_root, summary, [0., 0., 1920., 1080.]);
     let mut buttons = Vec::new();
     let mut records = Vec::new();
+    let mut plates: Vec<Plate> = Vec::new();
     let awards = crate::results::awards::select(d);
     let ffa = d.team_style == 2;
     let winners = d.players.iter().filter(|p| p.is_winner).count();
@@ -322,7 +311,7 @@ pub(super) fn show(
             }
         }
         if d.duel() {
-            if let Some(toast) = duel::plate(cx, summary, d, i, j, entrance) {
+            if let Some(toast) = duel::plate(cx, summary, d, i, j, entrance, &mut plates) {
                 buttons.push((i, toast));
                 records.push(player);
             }
@@ -332,7 +321,7 @@ pub(super) fn show(
         let compact = d.compact_cards();
         let height = if compact { ROW_HEIGHT } else { HEIGHT };
         let y = if compact { ROW_ART } else { PLATE - TOP };
-        wd(cx, c).transform.shear = lean(center);
+        wd(cx, c).transform.shear = LEAN;
         if compact && dy == 0. {
             // The winners travel up through this row. Reveal the plate below
             // them rather than sweeping it down across their faces.
@@ -343,22 +332,13 @@ pub(super) fn show(
         place(cx, summary, c, [center - WIDTH / 2., TOP + dy, WIDTH, height]);
         let bar = if compact { 57. } else { 62. };
         let metrics = if compact { 95. } else { 108. };
-        image(cx, c, [0., y, WIDTH, bar], None, edge);
-        image(cx, c, [0., y + bar, WIDTH, metrics], None, col(PANEL));
-        let me = !d.spectator && i == d.me;
-        let fallback = character_of(cx.view, &player.info.character);
-        let mut name = player.info.local_name.as_deref().unwrap_or(&player.username);
-        if name.is_empty() {
-            name = fallback.as_ref().map_or(&player.info.character, |c| &c.display_name);
-        }
-        profile_icon(cx, c, d, i, y, bar);
-        label(cx, c, [66., y, WIDTH - 132., bar], name, 34., if me { GOLD } else { WHITE });
+        // The panel goes on under the plate, in front of the fighter.
+        image(cx, c, [0., y, WIDTH, height - y], None, edge);
+        image(cx, c, [EDGE, y, WIDTH - 2. * EDGE, height - y - EDGE], None, face_over(edge));
+        let plate = nameplate(cx, c, [WIDTH / 2., y + 14.], PLATE_WIDTH);
+        plates.push((plate, named(cx, player.clone()), i));
         if card_toast(d, i) {
-            let box_id = panel(cx, "ScaleBox", "ResultToastFit");
-            place(cx, c, box_id, [340., y + (bar - 56.) / 2., 56., 56.]);
-            let toast = MenuView::create(cx, TOAST_BUTTON);
-            cx.view.tree_mut().add(box_id, toast);
-            buttons.push((i, toast));
+            buttons.push((i, toast_square(cx, c)));
             records.push(player.clone());
         }
         let rows = stat_rows(d, i);
@@ -388,24 +368,23 @@ pub(super) fn show(
         for k in 0..4 {
             let x = k as f64 * WIDTH / 4.;
             let top = y + bar;
-            if k > 0 {
-                image(cx, basic, [x, top + 17., 1.5, metrics - 34.], None, alpha(col(0xa5cbff), 0.14));
+            if hot[k] {
+                stat_tile(cx, basic, [x + 8., top + 3., 84., metrics - 8.], edge);
             }
-            label(
+            stat_value(
                 cx,
                 basic,
                 [x + 2., top + metrics * 0.36 - 24., 96., 48.],
                 &values[k],
                 if compact { 37. } else { 41. },
-                if hot[k] { GOLD } else { WHITE },
             );
-            label(cx, basic, [x + 2., top + metrics * 0.76 - 16., 96., 32.], &titles[k], 22., col(0xd7eaff));
+            label(cx, basic, [x + 2., top + metrics * 0.76 - 16., 96., 32.], &titles[k], 22., WHITE);
         }
         if !compact && let Some(award) = awards[i] {
             let slot = panel(cx, "CanvasPanel", "CardHighlight");
             place(cx, c, slot, [0., y + bar + metrics, WIDTH, 77.]);
             let rect = [0., 0., WIDTH, 77.];
-            award_surface(cx, slot, rect);
+            image(cx, slot, [EDGE, 0., WIDTH - 2. * EDGE, 77. - EDGE], None, alpha(col(0), 0.35));
             highlights::draw(cx, slot, award, rect);
         }
     }
@@ -471,6 +450,12 @@ pub(super) fn show(
     wd(cx, hints[1]).vis = crate::slate::Vis::Hidden;
     pages.push(hints);
     MenuView::add_child(cx, over, scale, Some(0));
+    for (w, p, i) in plates {
+        let me = !d.spectator && i == d.me;
+        cx.visit::<EOGNametag, _>(w, |c, cx| c.populate(cx, &p, d.your_team(i), me));
+        // (the render scale is the podium's, in screen space: here the box sizes it)
+        wd(cx, w).transform.scale = [1.; 2];
+    }
     for (&(i, w), p) in buttons.iter().zip(records) {
         square_look(cx, w);
         cx.visit::<EOGToastButton, _>(w, |c, cx| c.populate(cx, p, d.your_team(i), false));

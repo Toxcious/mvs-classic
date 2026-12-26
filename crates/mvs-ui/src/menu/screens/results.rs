@@ -13,7 +13,6 @@
 //! hands the widgets what comes (`EOGRematchStatus`) and opens the level.
 
 mod cards;
-pub(crate) use cards::toast_stock;
 
 pub(crate) fn result_map(d: &EndOfGame, view: &MenuView) -> Option<(String, String)> {
     let b = &view.bundle;

@@ -68,7 +68,6 @@ pub use input_label::{LABEL_ACTIONS, LabelInput, Slots};
 use pop::{Place, PopId, PopParams, PopTexts};
 use skill_shot::SkillshotTargets;
 use victory::VictoryText;
-pub use victory::podium_sweep;
 pub use wheel::SCOPE_SOUNDS as WHEEL_SOUNDS;
 use wheel::WheelCard;
 
@@ -773,13 +772,6 @@ fn bottom_for(
 }
 
 impl Hud {
-    /// Hold the winning team under the outgoing banners until the podium loads.
-    pub fn begin_podium_sweep(&mut self, now: f64) -> bool {
-        let Some(v) = &mut self.victory else { return false };
-        v.sweep = Some(now);
-        true
-    }
-
     pub fn new(b: &Bundle, text: &GameText, w: &World, setup: &HudSetup) -> Result<Hud> {
         let n = setup.players.len();
         let bound = crate::menu::prefs::color_rows(&setup.ui);
@@ -2398,9 +2390,6 @@ impl Hud {
                 self.countdown = None;
                 self.countdown_finished = true;
             }
-        }
-        if let Some(start) = self.victory.as_ref().and_then(|v| v.sweep) {
-            podium_sweep(out, f.size, (now - start - 0.62) / 0.52);
         }
     }
 
