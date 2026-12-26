@@ -664,6 +664,7 @@ pub const OPEN_FOLDER: &str = "OPEN FOLDER";
 
 /// A started online match whose set-up this game could not read: back at the main menu.
 pub const MATCH_NOT_STARTED: &str = "The match could not start on your PC.";
+pub const MATCH_START_CANCELLED: &str = "the host cancelled the start";
 
 /// A match or a Lab whose load failed on the loader (a panic, reported): back at the menus.
 pub const MATCH_NOT_LOADED: &str = "The match could not load.";

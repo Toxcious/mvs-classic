@@ -421,6 +421,12 @@ impl NetMatch {
                     if why == LeftWhy::Rematch {
                         continue;
                     }
+                    // There will be no session to settle this leave if the host cancelled the start.
+                    // A go earlier in this same inbox already counts for a watcher finishing the match.
+                    if slot < 0 && !self.linked && go.is_none() {
+                        self.stop(mvs_ui::menu::custom_text::MATCH_START_CANCELLED.to_owned());
+                        continue;
+                    }
                     // A watcher's match.left -1 (the host's end_watch: no player is left): the ruled line is complete
                     // and the watcher plays what it trails behind it, on to its own GameEnd and the results.
                     // Deviation: the port's own; the build has no spectator past the match's end.
@@ -853,6 +859,56 @@ mod tests {
     use mvs_sim::setup::{MatchPlayer, MatchSetup};
 
     use super::*;
+
+    #[test]
+    fn a_cancelled_start_needs_no_session_to_finish() {
+        use mvs_net::service::api::{NetEvent, SessionOn, SessionTarget};
+        use mvs_protocol::version::PROTOCOL;
+
+        for (watcher, go_first) in [(None, false), (Some(0), false), (Some(0), true)] {
+            let (port, wire) = crate::online::port::fake::port();
+            let mut h = OnlineHub::new(port, None, "test".into(), Default::default(), 0.0);
+            h.open(SessionTarget::Host, 0.0);
+            let msg = |m: ServerMessage| NetEvent::Msg(m.text());
+            wire.borrow_mut().events = vec![
+                NetEvent::Opened { code: "r-1".into(), me: "a".into(), chosen: true, on: SessionOn::Relay },
+                msg(ServerMessage::Server { proto: PROTOCOL, name: "core".into() }),
+            ];
+            h.poll(1.0);
+            let start = NetMatchStart {
+                start: PreMatchStarted {
+                    seed: 1,
+                    setup: MatchSetupWire::default(),
+                    slot: 0,
+                    usernames: vec!["A".into(), "B".into()],
+                    map: String::new(),
+                    local: false,
+                    perks: Vec::new(),
+                    weather: mvs_protocol::weather::Weather::DEFAULT,
+                    watcher,
+                    highlights: mvs_protocol::online::Highlights::default(),
+                    vote: false,
+                },
+                queue: None,
+            };
+            let mut game = NetMatch::new(Rc::new(RefCell::new(h)), &start, &[false, false], None);
+            game.gate = Gate::Go;
+            if go_first {
+                wire.borrow_mut().events.push(msg(ServerMessage::MatchGo {
+                    in_ms: 0,
+                    peers: vec!["a".into(), "b".into()],
+                    referee: "a".into(),
+                    secret: None,
+                }));
+            }
+            wire.borrow_mut().events.push(msg(ServerMessage::MatchLeft { slot: -1, why: LeftWhy::Error, tick: 0 }));
+            assert_eq!(game.inbox(2.0).is_some(), go_first);
+            assert_eq!(game.watch_over.is_some(), go_first);
+            assert_eq!(game.stopped, !go_first);
+            assert_eq!(game.note().is_some(), !go_first);
+            assert!(game.left.is_empty());
+        }
+    }
 
     /// A device that moves and attacks, the same for a slot each run.
     fn device(slot: usize, frame: u32) -> InputState {
