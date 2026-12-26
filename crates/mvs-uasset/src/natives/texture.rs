@@ -225,15 +225,17 @@ fn deserialize_cooked(obj: &mut UObj, ar: &mut ExportArchive<'_>, valid_pos: usi
         }
         // an absolute offset in the package
         let skip_to = ar.i64()? - ar.pkg.uasset_len as i64;
-        let skip_to = usize::try_from(skip_to)
-            .map_err(|_| ReadError::parse(format!("{}: platform data ends at {skip_to}", ar.name)))?;
+        // Unverified: taken as UE 4.26's SerializeCookedPlatformData, which seeks to the offset only past a format it
+        // does not read; not read from the exe. Some mods' textures store a wrong offset after the one they hold.
         if !obj.data.contains_key("Format") {
             let (data, places) = read_platform_data(ar)?;
             obj.data.insert("PlatformData".into(), Value::Struct(data));
             obj.data.insert("MipPlaces".into(), Value::Array(places));
             obj.data.insert("Format".into(), Value::Str(fmt));
+        } else {
+            ar.pos = usize::try_from(skip_to)
+                .map_err(|_| ReadError::parse(format!("{}: platform data ends at {skip_to}", ar.name)))?;
         }
-        ar.pos = skip_to;
     }
     Ok(())
 }
