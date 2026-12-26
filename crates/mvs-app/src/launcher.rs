@@ -110,6 +110,28 @@ impl FailedRun {
     }
 }
 
+/// Play and a cold invitation both check the store first, then the cosmetic layer built over that store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PlayStep {
+    Setup,
+    Rebuild,
+    ApplyMods,
+    Start,
+}
+
+fn play_step(state: Option<&ImportState>, mods_pending: bool) -> PlayStep {
+    let Some(s) = state.filter(|s| s.setup) else { return PlayStep::Setup };
+    if s.new_build || !s.stale.is_empty() {
+        PlayStep::Rebuild
+    } else if !s.current {
+        PlayStep::Setup
+    } else if mods_pending {
+        PlayStep::ApplyMods
+    } else {
+        PlayStep::Start
+    }
+}
+
 /// An op of the worker waiting for its answer.
 #[derive(Debug)]
 enum Ask {
@@ -150,6 +172,8 @@ pub struct Launcher {
     found: Vec<SourceInfo>,
     /// The boot's route waits for the splash's least time.
     boot: Option<Then>,
+    /// Checked invitation, kept through setup, rebuilds and retries until a game takes it.
+    join: Option<String>,
     /// The game started from PLAY, while it runs (launcher.ts `game`).
     game: Option<Game>,
     picture: Picture,
@@ -270,6 +294,7 @@ impl Launcher {
             chosen: None,
             found: Vec::new(),
             boot: None,
+            join: None,
             game: None,
             picture: Picture::None,
             picture_load: None,
@@ -397,8 +422,7 @@ impl Launcher {
 
     /// Whether the game can open now: setup done, the store current, no run (setup.ts storeReady).
     fn ready(&self) -> bool {
-        self.run.is_none()
-            && self.state.as_ref().is_some_and(|s| s.setup && s.stale.is_empty() && !s.new_build && s.current)
+        self.run.is_none() && play_step(self.state.as_ref(), false) == PlayStep::Start
     }
 
     // -----------------------------------------------------------------------------------------------------------
@@ -582,11 +606,7 @@ impl Launcher {
     /// (its store's packs are open: window.ts gameRunning), nor on `--store`'s store.
     fn start_run(&mut self, host: &mut Host, setup: bool, then_play: bool, force: bool) {
         // (one run at a time: setup.ts startImport)
-        if self.run.is_some() {
-            return;
-        }
-        if self.game_running(host) {
-            self.log(w::GAME_RUNNING, Tone::Warn, "");
+        if self.run.is_some() || self.existing_game(host, false) {
             return;
         }
         if host.store.is_some() {
@@ -998,35 +1018,69 @@ impl Launcher {
         }
     }
 
+    /// Check again at the start of each worker. Another game can open between Play and the rebuild or mod apply.
+    fn existing_game(&mut self, host: &mut Host, raise: bool) -> bool {
+        if let Some(game) = &self.game {
+            if raise {
+                game.bring_forward();
+            } else {
+                self.log(w::GAME_RUNNING, Tone::Warn, "");
+            }
+            return true;
+        }
+        if self.join.is_some() && link::import_running(&Self::store(host)) {
+            self.play_failed(host, PlayProblem::Play(w::LINK_NOT_READY.to_owned()));
+            return true;
+        }
+        let Some(pid) = crate::online::link::running_game(&host.data) else { return false };
+        if let Some(code) = &self.join {
+            if self.online.testing() {
+                self.boot = Some(Then::Ended { then_play: true });
+                self.home(host);
+            } else {
+                match link::hand_over(&mut link::RealOs, &host.data, code) {
+                    Ok(_) => self.join = None,
+                    Err(why) => self.play_failed(host, PlayProblem::Play(why)),
+                }
+            }
+        } else if raise && let Some(pid) = pid {
+            game::raise(pid);
+        } else {
+            self.log(w::GAME_RUNNING, Tone::Warn, "");
+        }
+        true
+    }
+
     /// Play (launcher.ts play, window.ts openGame): the game's program started on the store and Home showing it
     /// running; while it runs, its window brought forward. Not ready: the screen the state asks. True when the game
     /// started.
     fn play(&mut self, host: &mut Host) -> bool {
-        if let Some(g) = &self.game {
-            g.bring_forward();
+        if self.run.is_some() || self.existing_game(host, true) {
             return false;
         }
-        // (a game this launcher did not start, a join link's, holds the data folder: its window forward)
-        if let Some(pid) = crate::online::link::running_game(&host.data) {
-            match pid {
-                Some(pid) => game::raise(pid),
-                None => self.log(w::GAME_RUNNING, Tone::Warn, ""),
-            }
-            return false;
-        }
-        if !self.ready() {
-            self.log(w::NOT_READY, Tone::Warn, "");
-            self.ask_state(host, Then::Route);
+        if self.join.is_some() && self.online.testing() {
+            self.boot = Some(Then::Ended { then_play: true });
+            self.home(host);
             return false;
         }
         self.m.home.play_problem = None;
-        // (the port's own) the mods on are the layer's, else it is built first and Play goes on after it: the game
-        // never starts silently on a layer of other mods
-        if self.mods_pending(host) {
-            self.start_mods(host);
-            return false;
+        match play_step(self.state.as_ref(), self.mods_pending(host)) {
+            PlayStep::Setup => {
+                self.log(w::NOT_READY, Tone::Warn, "");
+                self.ask_state(host, Then::Route);
+                return false;
+            }
+            PlayStep::Rebuild => {
+                self.start_run(host, false, true, false);
+                return false;
+            }
+            PlayStep::ApplyMods => {
+                self.start_mods(host);
+                return false;
+            }
+            PlayStep::Start => {}
         }
-        match Game::start(&host.game, &Self::store(host)) {
+        match Game::start(&host.game, &Self::store(host), &mut self.join) {
             Ok(g) => {
                 self.game = Some(g);
                 self.game_mods_on = !self.mods.paks().0.is_empty();
@@ -1061,11 +1115,7 @@ impl Launcher {
     /// Home shows it as a rebuild with the mods' names, and Play continues on success. Not while the
     /// game runs (it holds the store's packs). `--store`'s store takes its layer as the data root's would.
     fn start_mods(&mut self, host: &mut Host) {
-        if self.run.is_some() {
-            return;
-        }
-        if self.game_running(host) {
-            self.log(w::GAME_RUNNING, Tone::Warn, "");
+        if self.run.is_some() || self.existing_game(host, false) {
             return;
         }
         let (paks, names) = self.mods.paks();
@@ -1106,17 +1156,6 @@ impl Launcher {
     /// store's packs and the program's files: no rebuild, update or data move meanwhile.
     fn game_running(&self, host: &Host) -> bool {
         self.game.is_some() || crate::online::link::running_game(&host.data).is_some()
-    }
-
-    /// Play, through a rebuild when the store has stale kinds (launcher.ts playOrRebuild).
-    fn play_or_rebuild(&mut self, host: &mut Host) -> bool {
-        let stale = self.state.as_ref().is_some_and(|s| !s.stale.is_empty() || s.new_build);
-        if stale && self.run.is_none() && !self.game_running(host) {
-            self.start_run(host, false, true, false);
-            false
-        } else {
-            self.play(host)
-        }
     }
 
     /// The game's end taken in (launcher.ts's `ended` game event): its line, the state asked again, Home.
@@ -1384,7 +1423,7 @@ impl Launcher {
                     self.log(&e, Tone::Warn, "");
                 }
             }
-            Action::StartBuild | Action::Retry => self.start_run(host, true, false, false),
+            Action::StartBuild | Action::Retry => self.start_run(host, true, self.join.is_some(), false),
             Action::CancelBuild => {
                 if let Some((wk, _)) = &mut self.run {
                     wk.cancel();
@@ -1393,20 +1432,16 @@ impl Launcher {
             // (a Test connection holds PLAY: its Epic sign-in would take the game's place)
             Action::Play if self.online.testing() && self.m.home.state != HomeState::Running => {}
             Action::Play => match self.m.home.state {
-                HomeState::Ready => {
-                    self.play_or_rebuild(host);
+                HomeState::Ready | HomeState::Running => {
+                    self.play(host);
                 }
                 HomeState::Update => self.start_update(host),
                 HomeState::Problem => self.step_beta(host),
-                // (the game's window brought forward)
-                HomeState::Running => {
-                    self.play(host);
-                }
                 HomeState::Rebuild | HomeState::Updating => {}
             },
             Action::PlayNow if self.online.testing() => {}
             Action::PlayNow => {
-                self.play_or_rebuild(host);
+                self.play(host);
             }
             Action::DismissPlayProblem => {
                 self.m.home.play_problem = None;
@@ -1682,17 +1717,24 @@ impl Launcher {
             self.checking = false;
             self.m.checking = false;
         }
+        // A test started during a rebuild must finish before automatic Play. Keep polling it when minimised.
+        if self.boot.is_some() && self.online.testing() {
+            self.online.poll_test();
+        }
         // The boot's route once the splash has stood its time and the update check answered; Play after a run that
         // asked for it.
         if self.now() >= SPLASH_MIN
             && !self.checking
+            && !self.online.testing()
             && let Some(then) = self.boot.take()
         {
             // (an update offered keeps `--play` on Home: launcher.ts plays from `ready`)
             let offer = self.update.available().is_some();
+            // A link asks for Play, including any rebuild. Missing files still need the player's setup.
+            let invited = self.join.is_some() && self.state.as_ref().is_some_and(|s| s.setup);
             match then {
                 // window.ts openWindow: `--play` opens the game alone when the store is ready
-                Then::Boot if host.play && !offer && self.ready() => {
+                Then::Boot if invited || (host.play && !offer && self.ready()) => {
                     if self.play(host) {
                         return Next::Quit;
                     }
@@ -1832,6 +1874,25 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cold_invite_waits_for_the_store_then_the_selected_mods() {
+        assert_eq!(play_step(None, false), PlayStep::Setup);
+        let mut s = ImportState { current: true, ..Default::default() };
+        assert_eq!(play_step(Some(&s), false), PlayStep::Setup);
+        s.setup = true;
+        s.stale.push("texture".into());
+        assert_eq!(play_step(Some(&s), true), PlayStep::Rebuild);
+        s.stale.clear();
+        s.new_build = true;
+        assert_eq!(play_step(Some(&s), false), PlayStep::Rebuild);
+        s.new_build = false;
+        s.current = false;
+        assert_eq!(play_step(Some(&s), false), PlayStep::Setup);
+        s.current = true;
+        assert_eq!(play_step(Some(&s), true), PlayStep::ApplyMods);
+        assert_eq!(play_step(Some(&s), false), PlayStep::Start);
+    }
 
     #[test]
     fn only_a_rebuild_requested_by_play_offers_a_play_retry() {

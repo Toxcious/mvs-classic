@@ -73,9 +73,34 @@ pub fn instance_name(data: &Path) -> String {
     format!("Local\\MvsClassic-{h:016x}")
 }
 
-/// Takes the data folder's instance; None when another game holds it, or it cannot be made.
-#[cfg(windows)]
+/// Serialize startup cleanup and delivery. A launcher can see the game lock before the new pid is written.
+fn join_lock(data: &Path) -> std::io::Result<std::fs::File> {
+    let file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(data.join("join-link.lock"))?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// Take the delivery lock before publishing the instance. Only the game that wins the instance discards
+/// a link left for an earlier game. A new delivery waits until cleanup and pid publication have finished.
 pub fn hold_instance(data: &Path) -> Option<Instance> {
+    let _ = std::fs::create_dir_all(data);
+    let _starting = join_lock(data).inspect_err(|e| eprintln!("mvs: join-link lock: {e}")).ok()?;
+    let instance = claim_instance(data)?;
+    let _ = std::fs::remove_file(data.join(JOIN_LINK_FILE));
+    if let Err(e) = std::fs::write(&instance.pid_file, std::process::id().to_string()) {
+        eprintln!("mvs: {}: {e}", instance.pid_file.display());
+    }
+    HOLDING.store(true, Ordering::Relaxed);
+    Some(instance)
+}
+
+#[cfg(windows)]
+fn claim_instance(data: &Path) -> Option<Instance> {
     let name = HSTRING::from(instance_name(data));
     // SAFETY: a named mutex made with default security; its handle is owned by the Instance (or closed here).
     let mutex = unsafe { CreateMutexW(None, false, &name) };
@@ -95,15 +120,7 @@ pub fn hold_instance(data: &Path) -> Option<Instance> {
         }
         return None;
     }
-    let pid_file = data.join(GAME_PID_FILE);
-    let _ = std::fs::create_dir_all(data);
-    // (a link left for a game that ended before it looked is not this game's to join)
-    let _ = std::fs::remove_file(data.join(JOIN_LINK_FILE));
-    if let Err(e) = std::fs::write(&pid_file, std::process::id().to_string()) {
-        eprintln!("mvs: {}: {e}", pid_file.display());
-    }
-    HOLDING.store(true, Ordering::Relaxed);
-    Some(Instance { mutex, pid_file })
+    Some(Instance { mutex, pid_file: data.join(GAME_PID_FILE) })
 }
 
 /// The game holding the data folder's instance: Some(its process id, when its pid file reads), None when no game
@@ -146,10 +163,8 @@ impl Drop for Instance {
     }
 }
 
-/// Takes the data folder's instance; None when another game holds it, or it cannot be made.
 #[cfg(not(windows))]
-pub fn hold_instance(data: &Path) -> Option<Instance> {
-    let _ = std::fs::create_dir_all(data);
+fn claim_instance(data: &Path) -> Option<Instance> {
     let file = data.join(LOCK_FILE);
     let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&file);
     let lock = match lock.map_err(std::fs::TryLockError::Error).and_then(|f| f.try_lock().map(|()| f)) {
@@ -163,14 +178,7 @@ pub fn hold_instance(data: &Path) -> Option<Instance> {
             return None;
         }
     };
-    let pid_file = data.join(GAME_PID_FILE);
-    // (a link left for a game that ended before it looked is not this game's to join)
-    let _ = std::fs::remove_file(data.join(JOIN_LINK_FILE));
-    if let Err(e) = std::fs::write(&pid_file, std::process::id().to_string()) {
-        eprintln!("mvs: {}: {e}", pid_file.display());
-    }
-    HOLDING.store(true, Ordering::Relaxed);
-    Some(Instance { _lock: lock, pid_file })
+    Some(Instance { _lock: lock, pid_file: data.join(GAME_PID_FILE) })
 }
 
 /// The game holding the data folder's instance: Some(its process id, when its pid file reads), None when no game
@@ -209,6 +217,7 @@ pub fn plain_code(code: &str) -> Result<&str, String> {
 /// over it: of two links before the game looks, the later wins).
 pub fn hand_over(data: &Path, code: &str) -> std::io::Result<()> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
+    let _delivery = join_lock(data)?;
     let file = data.join(JOIN_LINK_FILE);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let tmp = data.join(format!("{JOIN_LINK_FILE}.{}.{n}.tmp", std::process::id()));
@@ -276,6 +285,30 @@ mod tests {
         for bad in ["", "abc 234", "abc&calc", "a\"b", "ab/c", "\u{e9}abcde", &"a".repeat(CODE_LIMIT + 1)] {
             assert!(plain_code(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_link_arriving_during_startup_survives_cleanup() {
+        let dir = std::env::temp_dir().join(format!("mvs-link-start-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        hand_over(&dir, "old").unwrap();
+        let startup = join_lock(&dir).unwrap();
+        let game = claim_instance(&dir).unwrap();
+        assert_eq!(running_game(&dir), Some(None));
+        std::thread::scope(|scope| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let path = &dir;
+            scope.spawn(move || tx.send(hand_over(path, "new")).unwrap());
+            let early = rx.recv_timeout(std::time::Duration::from_millis(40));
+            let stale = take_link(&dir);
+            drop(startup);
+            assert!(matches!(early, Err(std::sync::mpsc::RecvTimeoutError::Timeout)));
+            assert_eq!(stale.as_deref(), Some("old"));
+            rx.recv().unwrap().unwrap();
+        });
+        assert_eq!(take_link(&dir).as_deref(), Some("new"));
+        drop(game);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

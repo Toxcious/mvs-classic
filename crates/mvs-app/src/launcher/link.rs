@@ -1,7 +1,7 @@
 //! (the port's own) Join links: `mvsclassic://join/<code>` (mvs_release::URL_SCHEME). The launcher registers the
 //! scheme for the Windows user (HKCU\Software\Classes\mvsclassic, no admin), so a click runs
 //! `mvs-launcher --link <url>`: the code is checked, then handed to the running game (its join-link file, and its
-//! window raised) or the game is started with `--online-open join:<code>`.
+//! window raised) or kept for Play to pass as `--online-open join:<code>` once the store and mods are ready.
 //!
 //! The link is read strictly: its code must be one the join box takes (letters and digits, then
 //! mvs_net::codes::decode_lobby_code), and it goes to the game as a value, never through a shell. A code that names
@@ -22,7 +22,6 @@ use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW
 #[cfg(windows)]
 use windows::core::HSTRING;
 
-use super::game::{Game, GameArgs};
 use super::host::Options;
 use super::setup_os::{data_root, store_dir};
 use crate::online::link as game_link;
@@ -219,20 +218,17 @@ pub fn code_of_link(url: &str, default_relay: Option<&str>) -> Result<String, St
     Ok(code.to_owned())
 }
 
-/// What a link is handed to: the running game and the game's start (the program's; a test's own).
+/// The running game and the store's live import lock (the program's; a test's own).
 pub trait LinkOs {
     /// The game holding the data folder: Some(its pid when known); None: none runs.
     fn running(&self, data: &Path) -> Option<Option<u32>>;
     fn hand_over(&mut self, data: &Path, code: &str) -> std::io::Result<()>;
     fn raise(&mut self, pid: u32);
-    /// The store holds an import the game can open.
-    fn ready(&self, store: &Path) -> bool;
     /// An import runs on the store (its live lock).
     fn importing(&self, store: &Path) -> bool;
-    fn start(&mut self, game: &GameArgs, store: &Path, code: &str) -> std::io::Result<()>;
 }
 
-/// The program's: the instance's mutex and pid file, the join-link file, the game's window, its start.
+/// The program's instance check, join-link file, game window and import lock.
 #[derive(Debug, Default)]
 pub struct RealOs;
 
@@ -249,16 +245,8 @@ impl LinkOs for RealOs {
         super::game::raise(pid);
     }
 
-    fn ready(&self, store: &Path) -> bool {
-        matches!(mvs_store::manage::read_manifest(store), Ok(Some(_)))
-    }
-
     fn importing(&self, store: &Path) -> bool {
         import_running(store)
-    }
-
-    fn start(&mut self, game: &GameArgs, store: &Path, code: &str) -> std::io::Result<()> {
-        Game::start_joining(game, store, code).map(drop)
     }
 }
 
@@ -279,8 +267,8 @@ pub fn import_running(store: &Path) -> bool {
 pub enum Routed {
     /// To the running game (its pid, when known).
     Running(Option<u32>),
-    /// The game started on it.
-    Started,
+    /// No game yet. Give the checked code to the launcher's Play path.
+    Play(String),
 }
 
 /// The store a link's game plays: `--store`'s, else the data root's.
@@ -288,7 +276,18 @@ fn store_of(o: &Options) -> PathBuf {
     o.store.clone().unwrap_or_else(|| store_dir(&data_root(&mvs_settings::Settings::load(&o.data), &o.data)))
 }
 
-/// A link taken to the game: checked, then to the running game or the game started on it; else the player's words.
+/// Forward to a game that was already running or one that opened while the launcher was preparing to play.
+pub(super) fn hand_over(os: &mut dyn LinkOs, data: &Path, code: &str) -> Result<Option<u32>, String> {
+    os.hand_over(data, code).map_err(|e| w::link_game_failed(&e.to_string()))?;
+    // The hand-off can wait for startup cleanup. Use the pid the game published after that cleanup.
+    let pid = os.running(data).flatten();
+    if let Some(pid) = pid {
+        os.raise(pid);
+    }
+    Ok(pid)
+}
+
+/// A checked link goes to the running game or waits for the same readiness checks as Play.
 pub fn route(url: &str, o: &Options, os: &mut dyn LinkOs) -> Result<Routed, String> {
     let online = mvs_settings::online::read_online_config(&o.online_defaults, &mut |l| eprintln!("mvs-launcher: {l}"));
     let code = code_of_link(url, online.relay.as_deref()).map_err(|why| w::link_bad(&why))?;
@@ -297,36 +296,28 @@ pub fn route(url: &str, o: &Options, os: &mut dyn LinkOs) -> Result<Routed, Stri
     if os.importing(&store) {
         return Err(w::LINK_NOT_READY.to_owned());
     }
-    if let Some(pid) = os.running(&o.data) {
-        os.hand_over(&o.data, &code).map_err(|e| w::link_game_failed(&e.to_string()))?;
-        if let Some(pid) = pid {
-            os.raise(pid);
+    if os.running(&o.data).is_some() {
+        return hand_over(os, &o.data, &code).map(Routed::Running);
+    }
+    Ok(Routed::Play(code))
+}
+
+fn open(url: &str, o: &Options) -> Result<(), String> {
+    match route(url, o, &mut RealOs)? {
+        Routed::Running(pid) => eprintln!("mvs-launcher: --link: running game {pid:?}"),
+        Routed::Play(code) => {
+            super::host::run_with_join(o, Some(code)).map_err(|e| w::link_game_failed(&e.to_string()))?;
         }
-        return Ok(Routed::Running(pid));
     }
-    if !os.ready(&store) {
-        return Err(w::LINK_NOT_READY.to_owned());
-    }
-    let game = GameArgs {
-        exe: o.game.clone(),
-        data: o.data_given.then(|| o.data.clone()),
-        online_defaults: o.online_defaults.clone(),
-        adapter: o.adapter.clone(),
-        pass_on: o.pass_on.clone(),
-    };
-    os.start(&game, &store, &code).map_err(|e| w::link_game_failed(&format!("{}: {e}", o.game.display())))?;
-    Ok(Routed::Started)
+    Ok(())
 }
 
 /// `mvs-launcher --link <url>` with the launcher's other options: the link's code to the game; the exit code. A
 /// link that cannot be followed says why in a box (a click on a link has no console).
 #[cfg(windows)]
 pub fn forward(url: &str, o: &Options) -> u8 {
-    match route(url, o, &mut RealOs) {
-        Ok(r) => {
-            eprintln!("mvs-launcher: --link: {r:?}");
-            0
-        }
+    match open(url, o) {
+        Ok(()) => 0,
         Err(why) => {
             eprintln!("mvs-launcher: --link: {why}");
             // SAFETY: a modal box of the launcher's own, its strings alive through the call.
@@ -344,11 +335,8 @@ pub fn forward(url: &str, o: &Options) -> u8 {
 #[cfg(not(windows))]
 pub fn forward(url: &str, o: &Options) -> u8 {
     use sdl3_sys::messagebox::{SDL_MESSAGEBOX_WARNING, SDL_ShowSimpleMessageBox};
-    match route(url, o, &mut RealOs) {
-        Ok(r) => {
-            eprintln!("mvs-launcher: --link: {r:?}");
-            0
-        }
+    match open(url, o) {
+        Ok(()) => 0,
         Err(why) => {
             eprintln!("mvs-launcher: --link: {why}");
             let text = std::ffi::CString::new(why.replace('\0', "")).unwrap_or_default();
@@ -486,15 +474,15 @@ mod tests {
         }
     }
 
-    /// The test's OS: a game running or not, what was handed over and started.
+    /// The test's OS. A cold link must not start a child before Play has checked the store.
     #[derive(Default)]
     struct FakeOs {
         running: Option<Option<u32>>,
-        ready: bool,
         importing: bool,
         handed: Vec<String>,
         raised: Vec<u32>,
-        started: Vec<(Vec<String>, String)>,
+        publish_pid: Option<u32>,
+        fail: bool,
     }
 
     impl LinkOs for FakeOs {
@@ -502,22 +490,20 @@ mod tests {
             self.running
         }
         fn hand_over(&mut self, _: &Path, code: &str) -> std::io::Result<()> {
+            if self.fail {
+                return Err(std::io::Error::other("write failed"));
+            }
             self.handed.push(code.to_owned());
+            if let Some(pid) = self.publish_pid {
+                self.running = Some(Some(pid));
+            }
             Ok(())
         }
         fn raise(&mut self, pid: u32) {
             self.raised.push(pid);
         }
-        fn ready(&self, _: &Path) -> bool {
-            self.ready
-        }
         fn importing(&self, _: &Path) -> bool {
             self.importing
-        }
-        fn start(&mut self, game: &GameArgs, store: &Path, code: &str) -> std::io::Result<()> {
-            let line = game.join_line(store, code).iter().map(|s| s.to_string_lossy().into_owned()).collect();
-            self.started.push((line, code.to_owned()));
-            Ok(())
         }
     }
 
@@ -532,35 +518,54 @@ mod tests {
     }
 
     #[test]
-    fn a_link_goes_to_the_running_game_or_starts_it() {
+    fn a_cold_link_leaves_the_checked_code_for_play() {
         let code = a_code();
         let url = format!("mvsclassic://join/{code}");
-        let o = options();
-        // (the game open: handed over, its window raised, nothing started)
-        let mut os = FakeOs { running: Some(Some(42)), ready: true, ..Default::default() };
-        assert_eq!(route(&url, &o, &mut os), Ok(Routed::Running(Some(42))));
-        assert_eq!((os.handed.as_slice(), os.raised.as_slice()), (&[code.clone()][..], &[42][..]));
-        assert!(os.started.is_empty());
-        // (the game closed: started on the store with the join)
-        let mut os = FakeOs { ready: true, ..Default::default() };
-        assert_eq!(route(&url, &o, &mut os), Ok(Routed::Started));
-        let (line, _) = &os.started[0];
-        assert_eq!(line[..3], ["--play", "--store", r"D:\store"]);
-        assert_eq!(line[line.len() - 2..], ["--online-open".to_owned(), format!("join:{code}")]);
-        assert!(os.handed.is_empty());
-        // (not set up: nothing started, the player told)
         let mut os = FakeOs::default();
-        assert_eq!(route(&url, &o, &mut os), Err(w::LINK_NOT_READY.to_owned()));
-        assert!(os.started.is_empty());
-        // (an import under way: neither the running game nor a new one takes it)
-        for running in [Some(Some(42)), None] {
-            let mut os = FakeOs { running, ready: true, importing: true, ..Default::default() };
-            assert_eq!(route(&url, &o, &mut os), Err(w::LINK_NOT_READY.to_owned()));
-            assert!(os.handed.is_empty() && os.started.is_empty());
+        assert_eq!(route(&url, &options(), &mut os), Ok(Routed::Play(code)));
+        assert!(os.handed.is_empty() && os.raised.is_empty());
+    }
+
+    #[test]
+    fn a_game_opening_after_the_link_check_gets_the_join_and_raises_its_new_pid() {
+        let o = options();
+        let code = a_code();
+        let mut os = FakeOs::default();
+        let url = format!("mvsclassic://join/{code}");
+        let Routed::Play(checked) = route(&url, &o, &mut os).unwrap() else { panic!("no game yet") };
+        // Now the game has claimed the folder. The pid becomes available during the hand-off.
+        os.running = Some(None);
+        os.publish_pid = Some(42);
+        assert_eq!(hand_over(&mut os, &o.data, &checked), Ok(Some(42)));
+        assert_eq!(os.handed, [code]);
+        assert_eq!(os.raised, [42]);
+    }
+
+    #[test]
+    fn a_link_to_a_running_game_is_forwarded_before_raising_it() {
+        let code = a_code();
+        let url = format!("mvsclassic://join/{code}");
+        for pid in [Some(42), None] {
+            let mut os = FakeOs { running: Some(pid), ..Default::default() };
+            assert_eq!(route(&url, &options(), &mut os), Ok(Routed::Running(pid)));
+            assert_eq!(os.handed.as_slice(), std::slice::from_ref(&code));
+            assert_eq!(os.raised.as_slice(), pid.as_slice());
         }
-        // (a bad link: nothing at all)
-        let mut os = FakeOs { running: Some(Some(42)), ready: true, ..Default::default() };
-        assert!(route("mvsclassic://join/a&b", &o, &mut os).is_err());
-        assert!(os.handed.is_empty() && os.started.is_empty());
+
+        let mut os = FakeOs { running: Some(Some(42)), fail: true, ..Default::default() };
+        assert_eq!(route(&url, &options(), &mut os), Err(w::link_game_failed("write failed")));
+        assert!(os.handed.is_empty() && os.raised.is_empty());
+    }
+
+    #[test]
+    fn neither_an_import_nor_an_invalid_link_opens_play_or_forwards() {
+        let url = format!("mvsclassic://join/{}", a_code());
+        for running in [Some(Some(42)), None] {
+            let mut os = FakeOs { running, importing: true, ..Default::default() };
+            assert_eq!(route(&url, &options(), &mut os), Err(w::LINK_NOT_READY.to_owned()));
+            os.importing = false;
+            assert!(route("mvsclassic://join/a&b", &options(), &mut os).is_err());
+            assert!(os.handed.is_empty() && os.raised.is_empty());
+        }
     }
 }

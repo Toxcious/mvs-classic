@@ -73,6 +73,21 @@ impl GameArgs {
         a
     }
 
+    fn start_with<T>(
+        &self,
+        store: &Path,
+        join: &mut Option<String>,
+        start: impl FnOnce(Vec<OsString>) -> std::io::Result<T>,
+    ) -> std::io::Result<T> {
+        let line = match join.as_deref() {
+            Some(code) => self.join_line(store, code),
+            None => self.line(store),
+        };
+        let game = start(line)?;
+        *join = None;
+        Ok(game)
+    }
+
     /// The command line for a run on `store` that joins the lobby of `code` once online play lets it (a join link,
     /// launcher::link): `line`'s, then `--online-open join:<code>`.
     pub fn join_line(&self, store: &Path, code: &str) -> Vec<OsString> {
@@ -96,14 +111,9 @@ pub struct Game {
 }
 
 impl Game {
-    /// The game started on `store`, its stderr its run log (the module's note).
-    pub fn start(args: &GameArgs, store: &Path) -> std::io::Result<Game> {
-        Game::spawn(args, args.line(store))
-    }
-
-    /// The game started on `store` to join the lobby of `code` (GameArgs::join_line).
-    pub fn start_joining(args: &GameArgs, store: &Path, code: &str) -> std::io::Result<Game> {
-        Game::spawn(args, args.join_line(store, code))
+    /// Play, optionally joining a lobby. A failed spawn leaves the invitation for the next Play.
+    pub(super) fn start(args: &GameArgs, store: &Path, join: &mut Option<String>) -> std::io::Result<Game> {
+        args.start_with(store, join, |line| Game::spawn(args, line))
     }
 
     fn spawn(args: &GameArgs, line: Vec<OsString>) -> std::io::Result<Game> {
@@ -412,6 +422,22 @@ mod tests {
             line,
             ["--play", "--store", "D:/data/store", "--online-defaults", "C:/MVS/online.json", "--data", "D:/data"]
         );
+    }
+
+    #[test]
+    fn a_failed_start_keeps_the_join_for_one_successful_retry() {
+        let args = GameArgs::default();
+        let store = Path::new("D:/store");
+        let mut join = Some(String::from("ABCD"));
+        let failed = args.start_with(store, &mut join, |line| {
+            assert_eq!(line, args.join_line(store, "ABCD"));
+            Err::<(), _>(std::io::Error::other("not started"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(join.as_deref(), Some("ABCD"));
+        assert_eq!(args.start_with(store, &mut join, Ok).unwrap(), args.join_line(store, "ABCD"));
+        assert!(join.is_none());
+        assert_eq!(args.start_with(store, &mut join, Ok).unwrap(), args.line(store));
     }
 
     #[test]

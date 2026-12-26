@@ -120,8 +120,15 @@ impl Host {
 
 /// The launcher from its splash until its window closes, it quits for an update or `--play` started the game.
 pub fn run(o: &Options) -> Result<()> {
+    run_with_join(o, None)
+}
+
+/// A launcher opened for a link leaves when the game has taken the invitation, including after a retry.
+pub(super) fn run_with_join(o: &Options, join: Option<String>) -> Result<()> {
     let mut host = Host::new(o)?;
+    let invited = join.is_some();
     let mut l = Launcher::new(&mut host)?;
+    l.join = join;
     loop {
         host.swap.wait(1000);
         let mut resized = None;
@@ -140,7 +147,7 @@ pub fn run(o: &Options) -> Result<()> {
         } else {
             l.frame(&mut host)?
         };
-        if next == Next::Quit {
+        if next == Next::Quit || (invited && l.join.is_none()) {
             return Ok(());
         }
     }
