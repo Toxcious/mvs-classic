@@ -224,6 +224,10 @@ pub struct QueueFoundMsg {
     pub map_pick: u32,
     pub players: Vec<QueuePlayer>,
     pub me: u32,
+    /// The receiving game's own queue.join `draw`: which of its joins the match answers. One of an earlier search is
+    /// dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draw: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

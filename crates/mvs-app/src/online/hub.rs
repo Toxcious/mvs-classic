@@ -1097,6 +1097,10 @@ impl OnlineHub {
     }
 
     fn message(&mut self, m: ServerMessage, now: f64) {
+        if self.queue.as_ref().is_some_and(|q| q.stale(&m)) {
+            eprintln!("mvs: online: a match found for an earlier search is dropped");
+            return;
+        }
         if matches!(m, ServerMessage::PmBegin(_) | ServerMessage::QueueFound(_)) {
             self.match_path = None;
         }

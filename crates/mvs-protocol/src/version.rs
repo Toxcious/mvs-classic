@@ -40,6 +40,7 @@
 /// pre-match's `fighters` (`crate::fighters`).
 /// 42: lobby.enter, lobby.join and queue.join carry the entire enabled fighter set. Replaces 41's switch and
 /// lobby.fighters message. A mismatch fails admission with the fighters code. match.record marks modded games.
+/// queue.found names the join it answers (`draw`).
 pub const PROTOCOL: u32 = 42;
 
 /// The version of what a server needs to know to referee another server's match (`crate::match_server`): a match's

@@ -97,6 +97,8 @@ pub struct QueueSession {
     pub loadout: Option<NetLoadout>,
     /// This game's compatibility id, sent with each join.
     pub compat: String,
+    /// The last join's draw: the server's queue.found gives back that of the join it answers.
+    draw: Option<u32>,
     cancelling: bool,
     cancels_out: u32,
     joined_since_cancel: bool,
@@ -151,6 +153,7 @@ impl QueueSession {
             relay_other: None,
             loadout: None,
             compat,
+            draw: None,
             cancelling: false,
             cancels_out: 0,
             joined_since_cancel: false,
@@ -196,6 +199,7 @@ impl QueueSession {
         self.q_found = false;
         self.q_match = false;
         self.q_ended = None;
+        self.draw = Some(fresh_draw());
         out.push(QOut::Send(ClientMessage::QueueJoin {
             modes: self.modes.clone(),
             character: m.character,
@@ -204,7 +208,7 @@ impl QueueSession {
             fighters: Vec::new(),
             loadout: self.loadout.clone(),
             // this game's share of the found match's random draws (the host core combines every human's)
-            draw: Some(fresh_draw()),
+            draw: self.draw,
             party: self.party.as_ref().map(|p| p.list.clone()),
             // (the net service puts in the relay's round trip: the game does not know it)
             rtt: None,
@@ -224,6 +228,13 @@ impl QueueSession {
     fn q_leave(&mut self, out: &mut Vec<QOut>) {
         out.push(QOut::Send(ClientMessage::PmLeave));
         self.q_end(QueueWhy::Left);
+    }
+
+    /// (the port's own) Whether a found match answers an earlier search than the one under way: that one was cancelled
+    /// as the match was found, and its fighters may have changed since. The server took this game out of it at the
+    /// later join.
+    pub fn stale(&self, m: &ServerMessage) -> bool {
+        matches!(m, ServerMessage::QueueFound(f) if f.draw.is_some() && f.draw != self.draw)
     }
 
     /// A message of the queue session.
@@ -454,6 +465,7 @@ impl QueueSession {
             return self.kick(KickNote::Error, out);
         }
         self.searching = true;
+        self.cancelling = false;
         self.joined = false;
         if self.cancels_out > 0 {
             self.joined_since_cancel = true;
@@ -784,6 +796,32 @@ mod tests {
         out.clear();
         q.connection_lost(3.0, &mut out);
         assert_eq!(out, [QOut::Screen(PreMatchEvent::Kick(KickNote::Error))]);
+    }
+
+    #[test]
+    fn a_match_found_for_a_cancelled_search_is_stale() {
+        let mut q = QueueSession::new(vec![QueueMode::OneVOne], None, "c1".into());
+        q.live = true;
+        let mut out = Vec::new();
+        q.local_locked(pick());
+        q.start_matchmaking(0.0, &mut out);
+        let found = |draw: Option<u32>| {
+            let mut m =
+                json!({ "t": "queue.found", "match": "m1", "mode": "1v1", "mapPick": 0, "me": 0, "players": [] });
+            if let Some(d) = draw {
+                m["draw"] = json!(d);
+            }
+            msg(m)
+        };
+        let first = found(q.draw);
+        assert!(!q.stale(&first) && !q.stale(&found(None)));
+        q.cancel_matchmaking(&mut out);
+        q.start_matchmaking(1.0, &mut out);
+        assert!(q.stale(&first) && !q.stale(&found(q.draw)));
+        // the new search can be cancelled too
+        out.clear();
+        q.cancel_matchmaking(&mut out);
+        assert_eq!(sends(&out), [r#"{"t":"queue.cancel"}"#]);
     }
 
     #[test]

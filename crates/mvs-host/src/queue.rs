@@ -27,7 +27,7 @@ use mvs_protocol::roster::{CHARACTERS, DEFAULT_CHARACTER};
 use serde_json::{Map, Value};
 
 use crate::HostEvent;
-use crate::core::{Core, Due, PmDue, Queued, SlotLoadout, Ticket, TicketId, asset_name, mode_index};
+use crate::core::{Core, Due, PmDue, PmPhase, Queued, SlotLoadout, Ticket, TicketId, asset_name, mode_index};
 use crate::draws::{CombinedDraws, DRAW_LIMIT, draw_of};
 use crate::link::ConnKey;
 use crate::lobby::js_len;
@@ -378,6 +378,10 @@ impl Core {
         let draws: Vec<u32> = joined.iter().map(|&c| self.c(c).queued.as_ref().expect("queued").draw).collect();
         let rand = CombinedDraws::new(&draws);
         let fighters = self.ticket(group[0]).fighters.clone();
+        for &k in &joined {
+            let draw = self.c(k).queued.as_ref().map(|q| q.draw);
+            self.cm(k).found_draw = draw;
+        }
         for &t in group {
             self.drop_ticket(t);
         }
@@ -399,7 +403,7 @@ impl Core {
         );
         let p = self.pms.get_mut(&pm).expect("the new pre-match");
         p.fighters = fighters;
-        p.phase = crate::core::PmPhase::Perks;
+        p.phase = PmPhase::Perks;
         p.picks = all.iter().map(|x| Some(PmPick { character: x.character.clone(), skin: x.skin.clone() })).collect();
         p.loadouts = loadouts;
         let (id, map_pick) = (p.id.clone(), p.map_pick);
@@ -416,6 +420,7 @@ impl Core {
                 map_pick,
                 players: all.clone(),
                 me: u32::try_from(s).expect("a slot"),
+                draw: self.c(c).found_draw,
             };
             self.send(c, &ServerMessage::QueueFound(msg));
         }
@@ -438,9 +443,11 @@ impl Core {
     /// once cut to the host's (the host not queued among them). A party list that is not one, or one too large for a
     /// mode it names (1v1), is answered off Party; so is a member's join with no mode in common with its ticket's (the
     /// ticket waits on). A queued player gets its state again unless the build or roster changed, which cancels
-    /// the ticket. One in a found match is answered off, 'error', and the found match stands.
+    /// the ticket. One in a found match is answered off, 'error', and the found match stands, unless its `draw` is
+    /// another than that of the join the match answered: it has left that match and searches again.
     pub(crate) fn on_queue_join(&mut self, k: ConnKey, m: &Map<String, Value>) {
         let compat = compat_of(m.get("compat").unwrap_or(&Value::Null));
+        let draw = draw_of(m.get("draw").unwrap_or(&Value::Null));
         if let Some(q) = &self.c(k).queued {
             // An idempotent retry may not keep a stale ticket alive after a change.
             let why = if compat != self.c(k).compat {
@@ -448,6 +455,10 @@ impl Core {
             } else if admission(m.get("fighters")).is_none_or(|r| !same_gameplay(&self.ticket(q.ticket).fighters, &r)) {
                 QueueWhy::Fighters
             } else {
+                // (the match found answers the latest join)
+                if let (Some(d), Some(q)) = (draw, &mut self.cm(k).queued) {
+                    q.draw = d;
+                }
                 return self.send(k, &ServerMessage::QueueState { on: true, why: None, name: None });
             };
             self.leave_queue(k);
@@ -455,6 +466,14 @@ impl Core {
             return self.queue_off(k, why);
         }
         self.gone_on(k);
+        // A join sent before its game saw the match found: it cancelled that search and began another. The game drops
+        // that queue.found by its draw, so it is out of the match here too.
+        if draw.is_some()
+            && self.c(k).found_draw.is_some_and(|d| draw != Some(d))
+            && self.c(k).pm.and_then(|p| self.pms.get(&p)).is_some_and(|p| p.phase == PmPhase::Perks && !p.begun)
+        {
+            self.leave_pre_match(k);
+        }
         if self.c(k).pm.is_some() {
             return self.queue_off(k, QueueWhy::Error);
         }
@@ -536,7 +555,7 @@ impl Core {
             }
         }
         // (the join's draw, or the core's for a game that sent none)
-        let draw = match draw_of(m.get("draw").unwrap_or(&Value::Null)) {
+        let draw = match draw {
             Some(d) => d,
             None => u32::try_from(self.rand.int(0, DRAW_LIMIT)).expect("below 2^32"),
         };

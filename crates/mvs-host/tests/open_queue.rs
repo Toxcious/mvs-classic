@@ -215,6 +215,37 @@ fn a_quitter_in_a_pre_match_ends_that_match_alone() {
 }
 
 #[test]
+fn a_new_search_leaves_the_match_its_cancelled_one_found() {
+    let mut r = Run::open();
+    let ps: Vec<Player> = (0..3).map(|n| r.player(n)).collect();
+    let join = |draw: u32| json!({ "t": "queue.join", "modes": ["1v1"], "character": "", "skin": "", "compat": "c1", "draw": draw });
+    r.send(&ps[0], &join(1));
+    // an idempotent retry: the match found answers the later join
+    r.send(&ps[0], &join(2));
+    r.send(&ps[1], &join(3));
+    assert_eq!(ps[0].of("queue.found")[0]["draw"], 2);
+    assert_eq!(ps[1].of("queue.found")[0]["draw"], 3);
+    for p in &ps {
+        p.clear();
+    }
+    // the same join again, or one that names no draw: the found match stands
+    r.send(&ps[0], &join(2));
+    r.join(&ps[0], "1v1", None);
+    assert_eq!(ps[0].of("queue.state").iter().map(|m| m["why"].clone()).collect::<Vec<_>>(), ["error", "error"]);
+    assert!(ps[1].got().is_empty());
+    ps[0].clear();
+    // its cancel and next join, sent before the match found came in
+    r.send(&ps[0], &json!({ "t": "queue.cancel" }));
+    r.send(&ps[0], &join(4));
+    assert_eq!(ps[0].of("queue.state").last().unwrap()["on"], true);
+    assert_eq!(ps[1].of("queue.state").last().unwrap()["why"], "left", "the other player is told");
+    r.send(&ps[2], &join(5));
+    assert_eq!(ps[0].of("queue.found")[0]["draw"], 4);
+    r.play(&[&ps[0], &ps[2]]);
+    assert_eq!(r.calls(), ["start 1 p0 p2"]);
+}
+
+#[test]
 fn a_quitter_in_a_match_ends_that_match_alone() {
     let mut r = Run::open();
     let ps: Vec<Player> = (0..4).map(|n| r.player(n)).collect();

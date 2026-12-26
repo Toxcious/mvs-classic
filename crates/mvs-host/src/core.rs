@@ -178,6 +178,8 @@ pub(crate) struct Client {
     pub toastable: IndexSet<String>,
     /// waiting in a queue
     pub queued: Option<Queued>,
+    /// the draw of the join its latest queue.found answered
+    pub found_draw: Option<u32>,
     /// in a pre-match (a found queue match's or a lobby's start, to match.start), or a queue set's match, vote and
     /// rematch wait
     pub pm: Option<PmId>,
@@ -660,6 +662,7 @@ impl Core {
             renamed_at: f64::NEG_INFINITY,
             toastable: IndexSet::new(),
             queued: None,
+            found_draw: None,
             pm: None,
             epic: None,
             relay_rtt: None,

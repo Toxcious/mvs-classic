@@ -115,6 +115,7 @@ pub struct FakeCore {
     out: Vec<ServerMessage>,
     // FakeQueue
     found: Option<QueueFoundMsg>,
+    draw: Option<u32>,
     matched: bool,
     join_loadout: Option<NetLoadout>,
     fighters: Vec<mvs_protocol::fighters::FighterRow>,
@@ -140,6 +141,7 @@ impl FakeCore {
             timers: Vec::new(),
             out: Vec::new(),
             found: None,
+            draw: None,
             matched: false,
             join_loadout: None,
             fighters: Vec::new(),
@@ -171,7 +173,8 @@ impl FakeCore {
     pub fn send(&mut self, m: &ClientMessage, now: f64) {
         self.now = now;
         match m {
-            ClientMessage::QueueJoin { modes, character, skin, loadout, fighters, .. } => {
+            ClientMessage::QueueJoin { modes, character, skin, loadout, fighters, draw, .. } => {
+                self.draw = *draw;
                 self.fighters.clone_from(fighters);
                 // (FakeQueue.join: the last of the modes finds the match)
                 self.clear(Owner::Queue);
@@ -346,7 +349,7 @@ impl FakeCore {
             mode,
             loadout: self.join_loadout.clone(),
         };
-        let found = QueueFoundMsg { match_id: "fake".into(), mode, map_pick: 0, players, me: 0 };
+        let found = QueueFoundMsg { match_id: "fake".into(), mode, map_pick: 0, players, me: 0, draw: self.draw };
         self.found = Some(found.clone());
         self.out.push(ServerMessage::QueueFound(found));
         self.out.extend(self.opts.path.clone());
