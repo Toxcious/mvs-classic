@@ -173,7 +173,7 @@ fn the_eat_meter_conditions_read_the_level_and_the_store() {
     let f = h.fighter(0);
     let cond = |h: &mut harness::Harness, name: &str| match *h.w.registry.conditions.get(name).expect("entered") {
         Condition::Fn(c) => c(&mut h.w, f),
-        Condition::Class(_) => panic!("{name} is a function"),
+        Condition::Class(_) | Condition::Shared(_) => panic!("{name} is a function"),
     };
     taz_w(&mut h.w, f).eat_level = 0.0;
     assert!(cond(&mut h, "C015EatEmpty_C"));
