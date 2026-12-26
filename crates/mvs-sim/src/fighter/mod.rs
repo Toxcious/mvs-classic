@@ -833,8 +833,8 @@ pub fn pending_launch(w: &World, f: FighterId) -> Option<(Real, Real)> {
     w.fighter(f).hit.launch.as_ref().filter(|l| !l.di).map(|l| (l.vx, l.vy))
 }
 
-/// `isMontagePlaying` (MontagePlayingCount): `montage` or the dash montage, not blending out, without a track in
-/// a DontStopNavMontageSlots slot.
+/// `isMontagePlaying` (MontagePlayingCount): `montage`, the dash montage or one of a group play, not blending out,
+/// without a track in a DontStopNavMontageSlots slot.
 pub fn is_montage_playing(w: &World, f: FighterId) -> bool {
     let m = &w.fighter(f).montages;
     let playing = |s: &Option<MontageState>, dash: bool| {
@@ -842,7 +842,10 @@ pub fn is_montage_playing(w: &World, f: FighterId) -> bool {
             !crate::fighter::anim::blending_out(w, f, dash) && !montage_keeps_nav(w, f, s.montage.name)
         })
     };
-    playing(&m.montage, false) || playing(&m.dash_montage, true)
+    let grouped = m.grouped.as_ref().is_some_and(|(l, _)| {
+        l.iter().any(|e| crate::fighter::anim::grouped::entry_live(e) && !montage_keeps_nav(w, f, e.m.montage.name))
+    });
+    playing(&m.montage, false) || playing(&m.dash_montage, true) || grouped
 }
 
 fn montage_keeps_nav(w: &World, f: FighterId, m: Name) -> bool {

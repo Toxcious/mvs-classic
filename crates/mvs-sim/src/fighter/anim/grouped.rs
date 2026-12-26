@@ -118,7 +118,7 @@ pub fn play_grouped(w: &mut World, f: FighterId, name: Name, stop_group: bool, a
     }
 }
 
-fn entry_live(e: &GroupedEntry) -> bool {
+pub(crate) fn entry_live(e: &GroupedEntry) -> bool {
     !(e.fade.is_some() || e.m.terminated || e.m.ended || e.m.blending_out())
 }
 
