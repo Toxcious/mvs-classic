@@ -367,6 +367,8 @@ pub struct MatchLoop {
     player_stats: Option<match_stats::Counters>,
     /// The Lab's menu and control (a Lab match).
     lab: Option<LabHost>,
+    #[cfg(feature = "custom-fighters")]
+    inspector: Option<Box<crate::packages::inspector::Inspector>>,
     attempts: Option<Box<lab_review::Attempts>>,
     /// (the port's own) The stage select's live backdrop over the Lab's paused menu (made at its first frame).
     lab_backdrop: Option<crate::lab_backdrop::LabBackdrop>,
@@ -1309,6 +1311,8 @@ impl MatchLoop {
             _ => None,
         };
         Ok(MatchLoop {
+            #[cfg(feature = "custom-fighters")]
+            inspector: lab.as_ref().and_then(|_| crate::packages::inspector::Inspector::open(&world, &packages)),
             player_stats,
             stage_key: mvs_render::stage::stage_key(&stage),
             world,
@@ -1719,6 +1723,13 @@ impl MatchLoop {
                 self.inputs[slot] = s.input(&self.world, slot);
             }
         }
+        #[cfg(feature = "custom-fighters")]
+        if let Some(log) = &mut self.inspector {
+            log.step(&mut self.world, &self.inputs);
+        } else {
+            self.world.step(&self.inputs);
+        }
+        #[cfg(not(feature = "custom-fighters"))]
         self.world.step(&self.inputs);
         if let Some(stats) = &mut self.player_stats {
             stats.note(&self.world.events);

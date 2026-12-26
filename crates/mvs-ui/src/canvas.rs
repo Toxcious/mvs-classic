@@ -340,7 +340,17 @@ impl Canvas<'_> {
 
     /// As `text`, at `k` times the labels' size.
     pub fn text_scaled(&mut self, at: [f64; 2], t: &str, color: [f64; 4], k: f64) {
-        let info = Self::label_info(k);
+        self.text_run(at, t, color, Self::label_info(k));
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    pub fn debug_text(&mut self, at: [f64; 2], t: &str, color: [f64; 4], px: f64) {
+        let mut info = self.fonts.debug_mono();
+        info.size = px * 72. / 96.;
+        self.text_run(at, t, color, info);
+    }
+
+    fn text_run(&mut self, at: [f64; 2], t: &str, color: [f64; 4], info: FontInfo) {
         let m = self.fonts.measure(&info, t, 1.0);
         let run = self.fonts.shape(&info, t, 1.0);
         let geometry = PaintGeometry { size: [m.width, m.height], transform: [1.0, 0.0, 0.0, 1.0, at[0], at[1]] };

@@ -439,6 +439,9 @@ impl MatchLoop {
                 layer: TOP_LAYER - 2,
             };
             crate::packages::draw(&self.world, &self.poser, &mut canvas, alpha);
+            if let Some(log) = &self.inspector {
+                log.draw(&mut canvas, &self.world, reviewing);
+            }
         }
         if tools_on {
             let at: Vec<_> = self.world.players.iter().map(|&f| self.poser.hud_point(&self.world, f, alpha)).collect();
@@ -456,8 +459,6 @@ impl MatchLoop {
                 };
                 let show = t.show;
                 crate::shapes::draw(&mut o, &mut t.shapes, &mut self.world, &show);
-                #[cfg(feature = "custom-fighters")]
-                t.inspect(&mut o.canvas, &self.world);
             }
         }
         // (the port's own) a Gauntlet run's held screen over the HUD: the blurred World, the draft or the end text

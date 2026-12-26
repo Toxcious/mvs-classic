@@ -206,11 +206,15 @@ pub(crate) fn fire(w: &mut World, f: FighterId, key: &str) {
     }
     let data = w.data.clone();
     if let Some(rows) = data.chars[w.names.str(w.fighter(f).ch)].fighter.pawn.get(key) {
-        apply(w, f, rows);
+        apply_from(w, f, rows, key.trim_start_matches("@effect."));
     }
 }
 
 pub(crate) fn apply(w: &mut World, f: FighterId, rows: &Value) {
+    apply_from(w, f, rows, "move");
+}
+
+pub(super) fn apply_from(w: &mut World, f: FighterId, rows: &Value, source: &str) {
     for row in rows.as_arr().expect("compiled actions") {
         let p = row.as_obj().expect("compiled action");
         let name = |v: &Value| w.names.get(v.as_str().expect("compiled name")).expect("bound argument");
@@ -221,7 +225,7 @@ pub(crate) fn apply(w: &mut World, f: FighterId, rows: &Value) {
             continue;
         }
         if p.contains_key("slot") {
-            super::slots::change(w, f, p);
+            super::slots::change(w, f, p, source);
             continue;
         }
         let arg = w.names.get(p["arg"].as_str().expect("compiled name")).expect("bound argument");

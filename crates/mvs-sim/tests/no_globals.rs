@@ -8,9 +8,10 @@ const BANNED: &[&str] = &["thread_local!", "static mut "];
 /// Banned in a `static`: interior mutability. A read-only static (the registry, a default) is fine.
 const MUTABLE: &[&str] = &["Mutex<", "RwLock<", "RefCell<", "Cell<", "Atomic"];
 /// Scratch that holds no match state (each use writes all of it before reading it), by file and the static's name:
-/// the polygon sweep's hull buffers, one per thread so a sweep does not allocate; the bot log's lines (ai/log.rs), a
-/// tool's output the sim only writes, off unless a tool turns it on.
-const SCRATCH: &[(&str, &str)] = &[("solids.rs", "TRACER"), ("ai/log.rs", "SINK")];
+/// the polygon sweep's hull buffers, one per thread so a sweep does not allocate,
+/// and two write-only tool logs. The Lab log is installed for a single step and
+/// removed even on unwind. Neither log supplies inputs to the sim.
+const SCRATCH: &[(&str, &str)] = &[("solids.rs", "TRACER"), ("ai/log.rs", "SINK"), ("package/debug.rs", "LOG")];
 
 fn scan(dir: &Path, hits: &mut Vec<String>) {
     for e in std::fs::read_dir(dir).expect("src is readable") {

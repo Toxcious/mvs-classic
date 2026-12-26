@@ -1,5 +1,6 @@
 //! Offline Lab only. Read one bounded, flat directory, never paths supplied by a manifest.
 //! Keep the validated definitions and the identity of their exact bytes together.
+pub(crate) mod inspector;
 use crate::app::{MatchKind, Shell};
 use mvs_sim::{MatchSetup, package::Definition};
 use serde::Deserialize;
@@ -43,6 +44,7 @@ struct Entry {
     name: String,
     file: std::path::PathBuf,
     definition: Definition,
+    debug_moves: Option<Arc<mvs_sim::package::debug::Moves>>,
     digest: [u8; 32],
 }
 
@@ -105,6 +107,7 @@ impl Plan {
             let mut hash = Sha256::new();
             hash.update(u64::try_from(bytes.len()).expect("bounded manifest").to_le_bytes());
             hash.update(&bytes);
+            let mut debug_moves = None;
             let definition = if m.moves {
                 let script = path.with_extension("toml");
                 let err = |why: String| format!("{} {} moves: {why}", m.id, script.display());
@@ -116,7 +119,11 @@ impl Plan {
                     .and_then(|f| f.take(16385).read_to_string(&mut source))
                     .map_err(|why| err(why.to_string()))?;
                 hash.update(source.as_bytes());
-                definition.with_moves(&source).map_err(err)?
+                let def = definition.with_moves(&source).map_err(err)?;
+                if inspector::enabled() {
+                    debug_moves = Some(Arc::new(mvs_sim::package::debug::describe(&source).map_err(err)?));
+                }
+                def
             } else {
                 definition
             };
@@ -131,6 +138,7 @@ impl Plan {
                 id: m.id.clone(),
                 name: m.name,
                 definition,
+                debug_moves,
                 digest: hash.finalize().into(),
             };
             if pending.insert(m.id.clone(), (entry, m.version, m.requires)).is_some() {

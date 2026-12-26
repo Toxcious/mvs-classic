@@ -1329,16 +1329,21 @@ pub mod local_lobby {
 
 #[cfg(feature = "custom-fighters")]
 pub mod inspector {
-    pub const LABEL: &str = "Package state";
-    pub const HIDDEN: &str = "Hidden";
-    pub const STOCK: &str = "Stock";
-    pub const MATCH: &str = "Match";
-    pub const PAUSED: &str = "Paused";
-    pub const PASS: &str = "Yes";
-    pub const FAIL: &str = "No";
-    pub const GUARD: &str = "Guard";
-    pub const EMPTY: &str = "No package state for this fighter";
-    pub fn heading(player: usize, tick: impl std::fmt::Display, page: usize, pages: usize) -> String {
-        format!("P{player}    •    Tick {tick}    •    Page {page} / {pages}")
-    }
+    pub const STATE: &str = "STATE        TYPE       VALUE     RANGE         RESET";
+    pub const GUARDS: &str = "GUARD        PASS   EXPRESSION";
+    pub const MOVE: &str = "move";
+    pub const EXPIRED: &str = "expired";
+    pub const SPAWN: &str = "spawn";
+    pub const PAGE: &str = "PAGE";
+    pub const HISTORY: &str = "EVENTS   /   NEWEST FIRST";
+    pub const GROUND: &str = "GROUND";
+    pub const AIR: &str = "AIR";
+    pub const OUT: &str = "OUT";
+    pub const PAUSED: &str = "HIT PAUSE";
+    pub const IDLE: &str = "IDLE";
+    pub const WINDOW: &str = "WINDOW";
+    pub const CANCEL: &str = "CANCEL";
+    pub const PASS: &str = "YES";
+    pub const FAIL: &str = "NO";
+    pub const REVIEW: &str = "REVIEW";
 }

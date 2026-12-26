@@ -356,6 +356,37 @@ fn ft(what: &str, e: mvs_freetype::Error) -> Error {
 }
 
 impl Fonts {
+    /// Load a local fixed-width face only when the developer overlay is drawn.
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) fn debug_mono(&mut self) -> FontInfo {
+        const KEY: &str = "@lab_mono";
+        if !self.typefaces.contains_key(KEY) {
+            let root = std::env::var_os("WINDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| "C:\\Windows".into())
+                .join("Fonts");
+            let mut index = self.default;
+            for path in [
+                root.join("consola.ttf"),
+                root.join("CascadiaMono.ttf"),
+                "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf".into(),
+            ] {
+                let Ok(bytes) = std::fs::read(path) else { continue };
+                let Ok(id) = self.lib.open(bytes) else { continue };
+                let info = self.lib.info(id);
+                if !info.scalable {
+                    continue;
+                }
+                let metrics = FaceMetrics { upm: info.units_per_em, height: info.height, descender: info.descender };
+                index = self.faces.len();
+                self.faces.push(Face { id, metrics, kerning: false, flags: LOAD_FLAGS, ppem: 0, scale: 0 });
+                break;
+            }
+            self.typefaces.insert(KEY.into(), index);
+        }
+        FontInfo { typeface: KEY.into(), ..Default::default() }
+    }
+
     /// The bundle's typefaces' faces from the font kind.
     pub fn new(store: &mvs_store::Store, b: &Bundle) -> Result<Fonts> {
         let pack = store.kind("font")?;

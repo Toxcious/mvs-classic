@@ -446,6 +446,27 @@ impl Hit {
     }
 }
 
+/// Preserve the author's window names only for a developer recording.
+pub(super) fn describe(source: &str) -> Result<super::debug::Moves, String> {
+    let script: Script = toml::from_str(source).map_err(|e| e.to_string())?;
+    let mut out = BTreeMap::new();
+    for m in &script.moves {
+        let mut cancels = Vec::new();
+        for edge in &m.cancels {
+            let Some(dest) = script.moves.iter().find(|d| d.name == edge.target) else { continue };
+            cancels.push(super::debug::Cancel {
+                window: edge.window.clone(),
+                target: edge.target.clone(),
+                button: dest.button.clone(),
+                direction: dest.direction.clone(),
+                guards: edge.guards.iter().chain(&dest.guards).cloned().collect(),
+            });
+        }
+        out.insert(m.name.clone(), super::debug::Move { frames: m.frames, windows: m.windows.clone(), cancels });
+    }
+    Ok(out)
+}
+
 impl Definition {
     pub fn with_moves(mut self, source: &str) -> Result<Self, String> {
         if source.len() > 16384 {

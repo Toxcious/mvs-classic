@@ -124,7 +124,7 @@ pub(super) fn reset(w: &mut World, f: FighterId, stock: bool) {
     }
 }
 
-pub(super) fn change(w: &mut World, f: FighterId, p: &Props) {
+pub(super) fn change(w: &mut World, f: FighterId, p: &Props, source: &str) {
     let slot = index(p);
     let CharState::Package(values) = &w.fighter(f).cs else { return };
     let n = int(p, "value");
@@ -144,7 +144,14 @@ pub(super) fn change(w: &mut World, f: FighterId, p: &Props) {
         _ => n,
     };
     if let CharState::Package(values) = &mut w.fighter_mut(f).cs {
-        values[slot] = new;
+        let old = std::mem::replace(&mut values[slot], new);
+        super::debug::note(w, f, || super::debug::Event::Write {
+            slot,
+            old,
+            new,
+            source: source.into(),
+            op: p["op"].as_str().expect("op").into(),
+        });
     }
 }
 
@@ -163,12 +170,16 @@ pub(crate) fn tick(w: &mut World, f: FighterId) {
         if p["kind"].as_str() == Some("timer") && values[i] > 0 {
             values[i] -= 1;
             if values[i] == 0 {
-                due[i] = p.get("on_end");
+                due[i] = Some(p);
             }
         }
     }
-    for rows in due.into_iter().flatten() {
-        super::effects::apply(w, f, rows);
+    for timer in due.into_iter().flatten() {
+        let name = timer["name"].as_str().expect("timer");
+        super::debug::note(w, f, || super::debug::Event::Expired { slot: index(timer) });
+        if let Some(rows) = timer.get("on_end") {
+            super::effects::apply_from(w, f, rows, name);
+        }
     }
 }
 

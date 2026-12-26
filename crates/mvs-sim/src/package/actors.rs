@@ -407,8 +407,9 @@ pub(crate) fn spawn(w: &mut World, f: FighterId, cls: Name) {
             shot.rel = rel;
         }
     }
+    super::debug::note(w, f, || super::debug::Event::Spawn { actor: w.names.str(cls).to_owned() });
     if let Some(rows) = p.get("on_spawn") {
-        super::effects::apply(w, f, rows);
+        super::effects::apply_from(w, f, rows, "on_spawn");
     }
     spawning::add_projectile(w, id, None);
     if p.contains_key("pulses") && w.actors.projectiles.get(id).is_some_and(|p| !p.dead) {

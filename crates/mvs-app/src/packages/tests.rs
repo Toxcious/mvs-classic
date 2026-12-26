@@ -2,7 +2,7 @@ use super::*;
 use crate::prepare::PrepKey;
 use mvs_sim::InputState;
 
-fn key(plan: Plan, a: &str, b: &str) -> PrepKey {
+pub(super) fn key(plan: Plan, a: &str, b: &str) -> PrepKey {
     let mut setup = crate::run::default_setup();
     setup.flow = false;
     for (p, id) in setup.players.iter_mut().zip([a, b]) {

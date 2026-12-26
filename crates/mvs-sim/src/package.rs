@@ -20,6 +20,7 @@ mod guards;
 pub use guards::ALIASES;
 pub use guards::Guard;
 pub(crate) use guards::bind;
+pub mod debug;
 mod moves;
 mod profile;
 pub use profile::Profile;
