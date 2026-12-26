@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 
+use crate::fighters::is_fighter_key;
 use crate::loadout::in_object;
 use crate::online::{PARTY_MAX, QueueMode, QueuePlayer};
 use crate::setup::{MatchPlayerWire, MatchRulesWire, MatchSetupWire};
@@ -244,29 +245,34 @@ pub fn queue_setup(mode: QueueMode, players: &[QueuePlayer], duration: u32) -> M
 /// digits and underscores, at most 64, no name every object has (cleanPerks; UI_PreMatch HandlePerkSelected @31031:
 /// each perk with its slot).
 pub fn clean_perks(v: &Value) -> Vec<String> {
-    clean_perks_to(v, 64, false)
+    clean_fighter_perks(v, None)
 }
 
-/// (the port's own) [`clean_perks`] for a slot whose pick is a custom fighter: its own perks' ids have '-' too, up to
-/// 80 characters.
-pub fn clean_fighter_perks(v: &Value) -> Vec<String> {
-    clean_perks_to(v, 80, true)
+/// The menu qualifies a custom signature as `fighter#id`. Only slot zero belongs to the package.
+/// The 80 character limit applies to the id alone, as in the manifest.
+fn signature_for(s: &str, fighter: &str) -> bool {
+    let Some((owner, id)) = s.split_once('#') else { return false };
+    owner == fighter
+        && !id.is_empty()
+        && id.len() <= 80
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-fn clean_perks_to(v: &Value, max: usize, dash: bool) -> Vec<String> {
+/// [`clean_perks`] with the player's locked pick for the signature slot.
+pub fn clean_fighter_perks(v: &Value, pick: Option<&str>) -> Vec<String> {
     let Some(list) = v.as_array() else { return Vec::new() };
+    let custom = pick.filter(|id| is_fighter_key(id));
     list.iter()
         .take(MAX_PERKS)
-        .map(|p| match p.as_str() {
-            Some(s)
-                if !s.is_empty()
-                    && s.len() <= max
-                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || (dash && b == b'-'))
-                    && !in_object(s) =>
-            {
-                s.to_owned()
-            }
-            _ => String::new(),
+        .enumerate()
+        .map(|(slot, p)| {
+            let Some(s) = p.as_str() else { return String::new() };
+            let valid = if let (0, Some(fighter)) = (slot, custom) {
+                signature_for(s, fighter)
+            } else {
+                s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && !in_object(s)
+            };
+            if valid { s.to_owned() } else { String::new() }
         })
         .collect()
 }
@@ -274,6 +280,21 @@ fn clean_perks_to(v: &Value, max: usize, dash: bool) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_picks_own_signature_in_slot_zero_is_qualified() {
+        use serde_json::json;
+
+        let fighter = Some("mod.ann.fox");
+        let signature = format!("mod.ann.fox#{}", "X_-2".repeat(20));
+        let slots = json!([signature, "Perk_A", signature, "Perk_B", "Perk_C"]);
+        assert_eq!(clean_fighter_perks(&slots, fighter), [signature.as_str(), "Perk_A", "", "Perk_B"]);
+        assert_eq!(clean_fighter_perks(&slots, Some("shaggy")), ["", "Perk_A", "", "Perk_B"]);
+        assert_eq!(clean_fighter_perks(&slots, Some("mod.ann.owl")), ["", "Perk_A", "", "Perk_B"]);
+        for bad in ["Perk_A", "mod.ann.fox#", "mod.ann.fox#a.b", "mod.ann.fox#a#b", &format!("{signature}x")] {
+            assert_eq!(clean_fighter_perks(&json!([bad, "Perk_A"]), fighter), ["", "Perk_A"]);
+        }
+    }
 
     #[test]
     fn times_as_the_ts_computes_them() {

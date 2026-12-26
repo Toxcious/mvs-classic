@@ -230,7 +230,7 @@ fn a_pre_match_keeps_its_own_list_and_takes_its_fighters_alone() {
     let skin = "s-".repeat(40);
     l.say(0, json!({ "t": "pm.lock", "character": FOX, "skin": skin, "loadout": loadout }));
     assert_eq!(l.p[1].last("pm.all")["picks"][0], json!({ "character": FOX, "skin": skin }));
-    let perk = format!("fox-{}", "p".repeat(76));
+    let perk = format!("{FOX}#fox-{}", "p".repeat(76));
     l.say(0, json!({ "t": "pm.perks", "perks": [perk, "a.b"] }));
     l.say(1, json!({ "t": "pm.perks", "perks": ["Perk_A", "not-one"] }));
     let start = l.p[1].last("match.start");
@@ -250,6 +250,32 @@ fn a_pre_match_keeps_its_own_list_and_takes_its_fighters_alone() {
     l.clock.advance(&mut l.core, 60_000.0_f64.min(mvs_protocol::queue_rules::REMATCH_MS));
     assert_eq!(l.p[0].of("pm.begin").len(), 2);
     assert_eq!(ids(&l.p[0].last("pm.begin")["fighters"]), [FOX]);
+}
+
+#[test]
+fn a_custom_signature_reaches_the_ally_and_survives_the_perk_deadline() {
+    let mut l = Lobby::of(4, &json!([row(FOX, 'a'), row(OWL, 'b')]));
+    for (p, team) in [(0, 0), (1, 0), (2, 1), (3, 1)] {
+        l.say(p, json!({ "t": "lobby.joinTeam", "team": team }));
+    }
+    l.start();
+    for (p, character) in [FOX, OWL, "shaggy", "shaggy"].into_iter().enumerate() {
+        l.lock(p, character);
+    }
+    let fox = json!([format!("{FOX}#jump-2"), "Perk_A", "", ""]);
+    let owl = json!([format!("{OWL}#glide"), "", "Perk_B", ""]);
+    l.say(0, json!({ "t": "pm.perkPreview", "perks": fox }));
+    assert_eq!(l.p[1].last("pm.perkPreview")["perks"], fox);
+    assert!(l.p[2].of("pm.perkPreview").is_empty());
+    l.say(1, json!({ "t": "pm.perkPreview", "perks": [format!("{OWL}#dive")] }));
+    l.say(1, json!({ "t": "pm.perks", "perks": owl }));
+
+    l.clock.advance(&mut l.core, HOST_TIMES.perks_ms + 1.0);
+    let start = l.p[2].last("match.start");
+    for (p, expected) in [(0, fox), (1, owl)] {
+        let slot = usize::try_from(l.p[p].last("pm.begin")["me"].as_u64().unwrap()).unwrap();
+        assert_eq!(start["perks"][slot], expected);
+    }
 }
 
 #[test]
@@ -347,9 +373,10 @@ fn the_open_queue_groups_by_full_roster_regardless_of_order_or_selected_fighter(
     assert_eq!(q.p[0].last("queue.found")["players"][0]["character"], FOX);
     assert_eq!(q.p[4].of("queue.found").len(), 1);
     assert!(q.p[1..4].iter().all(|p| p.of("queue.found").is_empty()));
-    q.say(0, json!({"t":"pm.perks","perks":["fox-dash"]}));
+    let perk = format!("{FOX}#fox-dash");
+    q.say(0, json!({"t":"pm.perks","perks":[perk]}));
     q.say(4, json!({"t":"pm.perks","perks":[]}));
-    assert_eq!(q.p[0].last("match.start")["perks"][0], json!(["fox-dash"]));
+    assert_eq!(q.p[0].last("match.start")["perks"][0], json!([perk]));
 }
 
 #[test]

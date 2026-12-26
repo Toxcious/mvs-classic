@@ -237,7 +237,10 @@ fn simulation_preflight_matches_prepared_fighter_and_perk() {
     assert_eq!(row["moves"], 27);
     let mut k = key(discover(&dir), A, "shaggy");
     let perk = &k.packages.1.rows[0].perks[0].id;
-    k.setup.players[0].perks = vec![format!("{A}#{perk}")];
+    // Keep the signature through the host's slot validation and the client's conversion at match start.
+    let slots = serde_json::json!([format!("{A}#{perk}"), "", "", ""]);
+    let accepted = mvs_protocol::queue_rules::clean_fighter_perks(&slots, Some(A));
+    k.setup.players[0].perks = mvs_sim::setup::perk_list(&accepted);
     let prepared = crate::prepare::PrepareJob::headless(k.clone(), store.clone()).run().unwrap();
     let entry = &prepared.key.packages.0[0];
     assert_eq!(row["revision"], entry.revision());

@@ -5,14 +5,14 @@
 //! A panic of the core in a record's step is a bug and is not caught.
 
 use indexmap::IndexSet;
-use mvs_protocol::fighters::{FighterRow, is_fighter_key};
+use mvs_protocol::fighters::FighterRow;
 use mvs_protocol::loadout::{cosmetics_of, read_loadout, with_cosmetics};
 use mvs_protocol::messages::{PmAll, PmEndWhy, QueueWhy, ServerMessage};
 use mvs_protocol::online::{PlayerCosmetics, PmBegin, PmKind, PmPick, PmRematch, QueueMode, QueuePlayer, SEED_MAX};
 use mvs_protocol::profile::HistoryMode;
 use mvs_protocol::queue_rules::{
-    PM_BOT_LOCK_MS, PM_BOT_RELOCK_MS, VOTE_BOT_GAP_MS, VOTE_BOT_MS, clean_fighter_perks, clean_perks, queue_teams,
-    set_games, set_wins,
+    PM_BOT_LOCK_MS, PM_BOT_RELOCK_MS, VOTE_BOT_GAP_MS, VOTE_BOT_MS, clean_fighter_perks, queue_teams, set_games,
+    set_wins,
 };
 use mvs_protocol::record::{FactPlayer, RecordFacts, ReportRules, agree, build_record, match_trackers, read_report};
 use mvs_protocol::roster::{CHARACTERS, DEFAULT_CHARACTER};
@@ -1087,10 +1087,8 @@ impl Core {
 
     /// A perk list as the slot's game sent it, cleaned by its pick: a custom fighter has perks of its own.
     fn slot_perks(&self, pm: PmId, slot: usize, v: &Value) -> Vec<String> {
-        match &self.pm(pm).picks[slot] {
-            Some(p) if is_fighter_key(&p.character) => clean_fighter_perks(v),
-            _ => clean_perks(v),
-        }
+        let pick = self.pm(pm).picks[slot].as_ref().map(|p| p.character.as_str());
+        clean_fighter_perks(v, pick)
     }
 
     /// pm.perks { perks }: a human's perks in the perk phase, once (a second message changes nothing): pm.ready to
@@ -1113,10 +1111,9 @@ impl Core {
     }
 
     /// pm.perkPreview { perks } (the port's own): a human's perk slots while it picks, in the perk phase before its
-    /// pm.perks, under its budget (PERK_PREVIEW_PER_SEC), to its human team-mates only (the ally preview: the beta shows an ally's picks, never an
-    /// opponent's), not to the watchers. The slots are checked as pm.perks' are (at most four names of letters,
-    /// digits and '_', '' for any other). The latest is kept, past the budget too: a page slower than the perk time
-    /// (its pm.perks after match.start) plays with the perks it shows.
+    /// pm.perks, under its budget (PERK_PREVIEW_PER_SEC), to its human team-mates only (the beta shows an ally's
+    /// picks, never an opponent's). Watchers get no preview. The slots are checked against the pick as for pm.perks.
+    /// The latest is kept even past the budget so a page slower than the perk time plays with the perks it shows.
     pub(crate) fn on_pm_perk_preview(&mut self, k: ConnKey, m: &Map<String, Value>) {
         let Some(pm) = self.c(k).pm else { return };
         let slot = slot_index(self.c(k).slot);
