@@ -69,7 +69,8 @@ impl Seat {
         let mut seat = Self {
             human: (id < 4).then_some(id),
             cpu: id >= 4,
-            team: p.team_index,
+            // The player may have last played with more teams than the current rules allow.
+            team: cx.prefs.local_play.seat_team(id),
             difficulty: p.bot_difficulty,
             name: p.username.clone(),
             locked: fighter.is_some(),

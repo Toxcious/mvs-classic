@@ -1537,10 +1537,20 @@ impl Controller for LocalPlay {
                 let config = (style_of(cx), config_teams(cx));
                 if config != self.config {
                     self.config = config;
+                    let prefs = &mut cx.prefs.local_play;
+                    if prefs.team_style == 1 {
+                        // Retire old team numbers even for players who haven't joined this lobby.
+                        for i in 0..prefs.players.len() {
+                            prefs.players[i].team_index = prefs.seat_team(i);
+                        }
+                    }
                     let mut n = 0;
                     for seat in &mut self.board.seats {
                         if seat.cpu || seat.human.is_some() {
                             seat.team = n % config.1.max(2);
+                            if let Some(id) = seat.human {
+                                prefs.players[id].team_index = seat.team;
+                            }
                             n += 1;
                         }
                     }

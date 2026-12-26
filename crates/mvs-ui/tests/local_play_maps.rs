@@ -357,6 +357,44 @@ fn a_free_for_all_takes_no_1v1_map() {
 }
 
 #[test]
+fn a_retired_team_does_not_leave_the_organiser_out_of_the_match() {
+    let Some(mut env) = env() else { return };
+    env.prefs.local_play.players[0].team_index = 3;
+    let mut m = local_play(env);
+    ready(&mut m);
+    assert_eq!(m.env.prefs.local_play.players[0].team_index, 0);
+    assert_eq!(m.env.prefs.local_play.players[1].team_index, 1);
+}
+
+#[test]
+fn reducing_the_team_count_updates_active_and_absent_players_before_start() {
+    use mvs_ui::menu::widgets::controls::drop_menu::DropMenu;
+    let Some(mut env) = env() else { return };
+    let p = &mut env.prefs.local_play;
+    p.teams = 4;
+    p.players[0].team_index = 3;
+    p.players[2].team_index = 2;
+    let mut m = local_play(env);
+    m.key("Tab");
+    let modal = m.screen.view.manager.get_modal("localPlayMatchSettings").unwrap();
+    m.screen.with_cx(&mut m.env.run(), |cx| {
+        let tree = cx.view.tree();
+        let style = tree.find_in(modal, "UI_DropMenu_TeamStyle");
+        let parent = tree.widget(style).parent.unwrap();
+        let row =
+            tree.widget(parent).children.iter().copied().find(|&w| tree.widget(w).name == "UI_DropMenu_Teams").unwrap();
+        cx.visit::<DropMenu, _>(row, |d, cx| d.set_active_by_id(cx, "2")).unwrap();
+        mvs_ui::menu::Manager::dismiss_modal(cx, "localPlayMatchSettings");
+    });
+    m.frames(35, &[]);
+    let p = &m.env.prefs.local_play;
+    assert_eq!(p.teams, 2);
+    assert_eq!((p.players[0].team_index, p.players[1].team_index), (0, 1));
+    assert!(p.players.iter().all(|p| p.team_index < 2));
+    ready(&mut m);
+}
+
+#[test]
 fn a_cpu_between_humans_survives_back_and_a_skin_change() {
     let Some(env) = env() else { return };
     let mut m = local_play_in(env, 2, 1);
