@@ -792,6 +792,14 @@ pub fn anim_bouncing(w: &World, f: FighterId) -> bool {
     }
 }
 
+/// Base_AnimBP's IsFalling (SetHorizontalAndVerticalSpeed @0-318; Creature_AnimBP's own @43-361 the same): the
+/// movement mode Falling or the knockback mode (Custom 2), so not a fighter that flies or is held in the air by a stun
+/// (Flying) nor one with its movement off (None).
+pub fn anim_falling(w: &World, f: FighterId) -> bool {
+    let fi = w.fighter(f);
+    fi.hit.kb_mode || (!grounded(fi) && !crate::fighter::moves::is_flying(w, f) && !fi.moves.move_none)
+}
+
 /// `hitMachine`: Base_AnimBP MovementAndHitReact machine (no skip on the first update):
 /// Movement -> HitStunned (0) on Is Hit Stunned, -> Bounce (0) on HitPauseTime > 0 && IsBouncing; HitStunned ->
 /// Movement (0) on !stunned && !IsFalling, -> Bounce, -> Recovery (0) on !stunned && IsFalling; Recovery
@@ -810,9 +818,7 @@ pub fn hit_machine(w: &mut World, f: FighterId) -> HitMachine {
     let fi = w.fighter(f);
     let stunned = in_hitstun(w, f);
     let pause = fi.react.hit_pause_time > 0.0;
-    // IsFalling (SetHorizontalAndVerticalSpeed @0-318): the movement mode Falling or the knockback mode, so not a
-    // fighter held in the air by a stun (Flying) nor one with its movement off (None).
-    let falling = fi.hit.kb_mode || (!grounded(fi) && !crate::fighter::moves::is_flying(w, f) && !fi.moves.move_none);
+    let falling = anim_falling(w, f);
     let bouncing = anim_bouncing(w, f);
     let bounce = pause && bouncing;
     let to_movement = |w: &mut World, blend: Real| {

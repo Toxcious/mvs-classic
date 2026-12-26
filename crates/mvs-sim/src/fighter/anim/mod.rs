@@ -625,7 +625,7 @@ pub use overrides::{
 // ---- anim
 
 pub use machines::{
-    AIR_STATES, GsOpt, HitMachine, a2g_pose, air_machine, anim_bounce_type, anim_bouncing, bounce_anim,
+    AIR_STATES, GsOpt, HitMachine, a2g_pose, air_machine, anim_bounce_type, anim_bouncing, anim_falling, bounce_anim,
     crouch_run_play_rate, enter_bounce, enter_hit_stunned, ground_machine, hit_machine, hit_pose, hover_machine,
     run_play_rate, set_gs, sm_advance, sm_transition, wobble_pose,
 };

@@ -282,9 +282,8 @@ fn anim_update(w: &mut World, f: FighterId, dilation: Real, pre: bool) {
         age_spin_writes(w, f);
     }
     let hit_stunned = crate::fighter::in_hitstun(w, f);
-    let fi = w.fighter(f);
-    let falling = fi.hit.kb_mode || (!fi.body.on_floor && !fi.moves.flying);
-    let vx = fi.body.vx;
+    let falling = crate::fighter::anim::anim_falling(w, f);
+    let vx = w.fighter(f).body.vx;
     let s = reindog_w(w, f);
     if s.stop_old {
         s.spin_rotation = 0.0;
