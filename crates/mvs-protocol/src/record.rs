@@ -56,6 +56,8 @@ pub struct ReportRules {
     pub slot_teams: Vec<i32>,
     pub teams: u32,
     pub knockouts_to_win: i32,
+    /// The lobby can roll Body Swap while teams draw from shared lives.
+    pub body_swap: bool,
 }
 
 /// The reports agreed on: the one kept (None: an even split) and whether two or more sent it with none differing.
@@ -163,10 +165,20 @@ fn plausible(team: i32, players: &[MatchReportPlayer], rules: &ReportRules) -> b
     if pools {
         let Some(&winning) = score.get(&team) else { return false };
         let falls: u32 = deaths.values().sum();
-        return ringouts.values().sum::<u32>() <= falls
-            && score.iter().all(|(t, &s)| {
-                s <= winning && i64::from(s + deaths[t]) == i64::from(k) && ringouts[t] <= falls - deaths[t]
-            });
+        if ringouts.values().sum::<u32>() > falls || score.values().any(|&s| s > winning) {
+            return false;
+        }
+        // Body Swap charges the driver's pool, but the fall and any credit stay with the fighters.
+        // Count each pool once. A fighter still cannot earn a ring-out for its own fall.
+        if rules.body_swap {
+            let left: u32 = score.values().sum();
+            return i64::from(winning) <= i64::from(k)
+                && i64::from(left + falls) == i64::from(k) * i64::from(rules.teams)
+                && players.iter().all(|p| p.ringouts <= falls - p.deaths);
+        }
+        return score
+            .iter()
+            .all(|(t, &s)| i64::from(s + deaths[t]) == i64::from(k) && ringouts[t] <= falls - deaths[t]);
     }
     if k > 0 && score.iter().any(|(&t, &s)| i64::from(s) == i64::from(k) && t != team) {
         return false;
@@ -437,8 +449,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn body_swap_keeps_the_match_total_and_never_credits_a_fighters_own_fall() {
+        let rules = ReportRules { slot_teams: vec![0, 1, 2, 3, 3], teams: 4, knockouts_to_win: 4, body_swap: true };
+        let mut players =
+            [0, 1, 2, 3, 4].map(|slot| MatchReportPlayer { slot, score: 4, ..MatchReportPlayer::default() });
+        // Team 0 drives team 1's fighter when that fighter falls.
+        players[0].score = 3;
+        players[1].deaths = 1;
+        players[2].ringouts = 1;
+        assert!(plausible(2, &players, &rules));
+        assert!(!plausible(0, &players, &rules), "the winner must lead");
+        players[3].ringouts = 1;
+        assert!(!plausible(2, &players, &rules), "two credits for one fall");
+        players[3].ringouts = 0;
+        players[2].ringouts = 0;
+        players[1].ringouts = 1;
+        assert!(!plausible(2, &players, &rules), "a fighter cannot knock itself out for credit");
+        players[1].ringouts = 0;
+        assert!(plausible(2, &players, &rules), "a fall without an attacker");
+        players[4].score = 3;
+        assert!(!plausible(2, &players, &rules), "team-mates share the score");
+        players[4].score = 4;
+        players[0].score = 2;
+        assert!(!plausible(2, &players, &rules), "one life missing");
+        players[2].score = 5;
+        assert!(!plausible(2, &players, &rules), "a pool cannot gain lives");
+    }
+
+    #[test]
     fn shared_lives_count_every_team_mates_falls_and_only_opponents_ringouts() {
-        let rules = ReportRules { slot_teams: vec![0, 1, 2, 2], teams: 3, knockouts_to_win: 4 };
+        let rules = ReportRules { slot_teams: vec![0, 1, 2, 2], teams: 3, knockouts_to_win: 4, body_swap: false };
         let player = |slot, ringouts, deaths, score| MatchReportPlayer {
             slot,
             ringouts,

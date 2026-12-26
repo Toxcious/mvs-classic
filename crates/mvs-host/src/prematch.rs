@@ -16,7 +16,7 @@ use mvs_protocol::queue_rules::{
 };
 use mvs_protocol::record::{FactPlayer, RecordFacts, ReportRules, agree, build_record, match_trackers, read_report};
 use mvs_protocol::roster::{CHARACTERS, DEFAULT_CHARACTER};
-use mvs_protocol::setup::{MatchPlayerWire, MatchSetupWire};
+use mvs_protocol::setup::{MatchPlayerWire, MatchSetupWire, TWO_VS_TWO};
 use serde_json::{Map, Value};
 
 use crate::core::{Core, MatchId, Played, PlayedId, PmDue, PmId, PmPhase, PreMatch, SlotLoadout, asset_name, map_name};
@@ -749,6 +749,16 @@ impl Core {
         let rules = ReportRules {
             slot_teams: players.iter().map(|x| x.team).collect(),
             teams: setup.team_count(),
+            // The host can check only whether a swap was possible. The first draw can take effect at
+            // the end of the opening window, before the blast and time-up checks that tick.
+            body_swap: lobby
+                && setup.team_style == TWO_VS_TWO
+                && matches!(setup.teams, Some(3 | 4))
+                && matches!((&setup.rules, &setup.wheel), (Some(r), Some(w))
+                    if r.stocks != Some(true) && r.knockouts_to_win > 0
+                        && (r.duration == 0 || r.duration >= w.seconds)
+                        && matches!(w.chaos.as_deref(), None | Some("rare" | "normal" | "often"))
+                        && w.pool.iter().any(|key| key == "Chaos_BodySwap")),
             knockouts_to_win: match &setup.rules {
                 Some(r) if r.stocks == Some(true) => 0,
                 Some(r) => r.knockouts_to_win,

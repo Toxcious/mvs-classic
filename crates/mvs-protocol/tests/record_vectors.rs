@@ -86,6 +86,7 @@ fn rules_of(v: &Value) -> ReportRules {
         slot_teams: v["slotTeams"].as_array().expect("slotTeams").iter().map(as_i32).collect(),
         teams: u32::try_from(v["teams"].as_u64().expect("teams")).expect("teams"),
         knockouts_to_win: as_i32(&v["knockoutsToWin"]),
+        body_swap: false,
     }
 }
 

@@ -170,6 +170,67 @@ fn a_start_of_three_teams_names_every_players_team() {
     }
 }
 
+fn play_and_report(l: &mut Lobby, winner: usize, stats: &[(u32, u32, u32)]) {
+    let n = stats.len();
+    for p in 1..n {
+        l.say(p, json!({ "t": "lobby.setReady", "on": true }));
+    }
+    l.say(0, json!({ "t": "lobby.startMatch", "maps": ["map_a"], "shape": { "teamStyle": 1, "big": false } }));
+    for p in 0..n {
+        l.say(p, json!({ "t": "pm.lock", "character": "shaggy", "skin": "" }));
+    }
+    for p in 0..n {
+        l.say(p, json!({ "t": "pm.perks", "perks": [] }));
+    }
+    for p in 0..n {
+        l.say(p, json!({ "t": "match.loaded" }));
+    }
+    assert_eq!(l.p[0].of("match.go").len(), 1);
+    let players: Vec<_> = stats
+        .iter()
+        .enumerate()
+        .map(|(slot, &(ringouts, deaths, score))| {
+            json!({ "slot": slot, "damage": 10, "ringouts": ringouts, "deaths": deaths, "score": score,
+            "assists": 0, "dodges": 0, "assisted": 0, "doubles": 0 })
+        })
+        .collect();
+    for p in 0..n {
+        l.say(p, json!({ "t": "match.result", "team": winner, "map": "map_a", "players": players }));
+    }
+}
+
+#[test]
+fn falls_can_follow_the_body_instead_of_the_pool_only_when_body_swap_can_roll() {
+    use mvs_protocol::lobby_rules::WheelOptions;
+
+    let on = WheelOptions { on: true, seconds: 20, ..WheelOptions::default() };
+    let without_swap = on.with(mvs_mutators::find("Chaos_BodySwap").unwrap(), false);
+    for (wheel, duration, allowed) in [
+        (on, 420, true),
+        (WheelOptions { on: false, ..on }, 420, false),
+        (WheelOptions { chaos: 0, ..on }, 420, false),
+        (without_swap, 420, false),
+        (on, 10, false),
+    ] {
+        let mut l = lobby(3);
+        l.say(0, json!({ "t": "lobby.setOption", "key": "wheel", "value": wheel }));
+        l.say(0, json!({ "t": "lobby.setMatchDuration", "sec": duration }));
+        // A drove B when B fell. A lost a life, but B's fighter has the fall after the swap ends.
+        play_and_report(&mut l, 1, &[(0, 0, 3), (0, 1, 4), (0, 0, 4)]);
+        for peer in &l.p {
+            let records = peer.of("match.record");
+            assert_eq!(records.len(), usize::from(allowed), "{wheel:?} for {duration} s");
+            if allowed {
+                let record = &records[0]["record"];
+                assert_eq!(record["checked"], true);
+                assert_eq!(record["winningTeam"], 1);
+                assert_eq!(record["players"][0]["score"], 3);
+                assert_eq!(record["players"][1]["deaths"], 1);
+            }
+        }
+    }
+}
+
 #[test]
 fn shared_life_results_reach_history_and_trackers() {
     // (winner, each player's ring-outs, falls and lives left). One player can take five lives from two pools.
@@ -181,31 +242,7 @@ fn shared_life_results_reach_history_and_trackers() {
     ] {
         let n = stats.len();
         let mut l = lobby(n);
-        for p in 1..n {
-            l.say(p, json!({ "t": "lobby.setReady", "on": true }));
-        }
-        l.say(0, json!({ "t": "lobby.startMatch", "maps": ["map_a"], "shape": { "teamStyle": 1, "big": false } }));
-        for p in 0..n {
-            l.say(p, json!({ "t": "pm.lock", "character": "shaggy", "skin": "" }));
-        }
-        for p in 0..n {
-            l.say(p, json!({ "t": "pm.perks", "perks": [] }));
-        }
-        for p in 0..n {
-            l.say(p, json!({ "t": "match.loaded" }));
-        }
-        assert_eq!(l.p[0].of("match.go").len(), 1);
-        let players: Vec<_> = stats
-            .iter()
-            .enumerate()
-            .map(|(slot, &(ringouts, deaths, score))| {
-                json!({ "slot": slot, "damage": 10, "ringouts": ringouts, "deaths": deaths, "score": score,
-                "assists": 0, "dodges": 0, "assisted": 0, "doubles": 0 })
-            })
-            .collect();
-        for p in 0..n {
-            l.say(p, json!({ "t": "match.result", "team": winner, "map": "map_a", "players": players }));
-        }
+        play_and_report(&mut l, winner, &stats);
         for (p, peer) in l.p.iter().enumerate() {
             let messages = peer.of("match.record");
             assert_eq!(messages.len(), 1, "p{p} in {stats:?}");
