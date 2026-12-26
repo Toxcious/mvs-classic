@@ -34,7 +34,7 @@ Two markers, written at the code they concern:
 - Use readable names, not build codes: `iron_giant/actors.rs`, not `c017actors.rs`. Name a stage after the build's
   map display name. The build code goes in the file header.
 - A Rust folder's module file is `mod.rs` or the folder's name beside it, one way per crate.
-- A test is named after what it tests (`tests/knockback.rs`).
+- A test is named after what it tests (`tests/knockback.rs`) and listed in its crate's `tests/all.rs`.
 - Rust identifiers follow Rust's conventions. A name that mirrors the build keeps the build's words in the
   language's case (`total_charged_time` for `TotalChargedTime`), and the comment names the build's spelling where
   a search needs it.

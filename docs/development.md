@@ -106,7 +106,12 @@ runs the format check and Clippy over the workspace, as the checks on GitHub do:
 device, and pass with a note when it is missing; plain `cargo test` hides that note. `cargo dev test` reads the
 notes and ends with how many of the passes checked nothing, and for lack of what. Some recordings were made with
 the unpublished TypeScript version and are not in the repo, so those tests always pass unchecked outside the
-maintainer's tree.
+maintainer's tree. It runs a crate's test programs side by side and names the longest.
+
+A crate's files in `tests/` are the modules of one program, `tests/all.rs`: list a new file there, and run one file
+with `cargo dev test -p <crate> --test all <file>::`. A test that needs a process to itself (a global allocator, state
+the whole program shares) or keeps real time has a `[[test]]` of its own in `Cargo.toml`; the ones that keep real time
+are also in its `[package.metadata.tests]`, so nothing runs beside them.
 
 ### A change to the match code
 The match code (`mvs-sim` and the crates it uses) is also checked with traces. The recordings hold the build's

@@ -93,7 +93,7 @@ fn the_modal_opens_and_draws_its_track() {
     assert!(list.elements.len() > 200, "{} elements", list.elements.len());
 }
 
-/// The modal drawn to a PNG for a look (`BP_SHOT=<file.png> cargo test --test menu_battle_pass -- --ignored`).
+/// The modal drawn to a PNG for a look (`BP_SHOT=<file.png> cargo test --test all menu_battle_pass:: -- --ignored`).
 #[test]
 #[ignore]
 fn draw_the_battle_pass() {

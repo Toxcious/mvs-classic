@@ -4,7 +4,7 @@
 //! World stepped on the ruled streams) at every multiple of the hook's ticks and at the match's end (a time up), each
 //! tick's events are the reference's, once and in order, and a kept World and its bots run on to the reference's.
 
-mod common;
+use crate::common;
 
 use std::cell::RefCell;
 use std::rc::Rc;

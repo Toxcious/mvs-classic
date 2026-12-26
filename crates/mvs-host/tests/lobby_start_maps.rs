@@ -3,7 +3,7 @@
 //! draws only from those of them the lobby has enabled; a member cannot start, and a list with none enabled refuses
 //! the start.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

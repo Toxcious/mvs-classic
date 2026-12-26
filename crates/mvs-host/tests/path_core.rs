@@ -2,7 +2,7 @@
 //! choice told as pm.path, a chosen human's app told ref.go and named as the referee at match.go, its news and a
 //! lost referee, and the choice made at match.start when reports are late. A core with paths off does none of it.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

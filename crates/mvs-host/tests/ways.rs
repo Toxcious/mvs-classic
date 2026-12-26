@@ -2,7 +2,7 @@
 //! go that waits for them and carries the secret, a server that fails before and during the load, the server's signed
 //! news, and a server every player lost.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

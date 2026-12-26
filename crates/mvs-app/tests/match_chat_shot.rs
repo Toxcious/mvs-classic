@@ -1,5 +1,6 @@
 //! The match chat's overlay drawn to a PNG for a look (`CHAT_SHOT=<file.png> [CHAT_SHOT_BG=<frame.png>] cargo test
-//! --test match_chat_shot -- --ignored`): bubbles at two scoreboard slots (the newest with its tail, emoji in them)
+//! --test all match_chat_shot:: -- --ignored`): bubbles at two scoreboard slots (the newest with its tail, emoji in
+//! them)
 //! and the open box with a log and a line typed past the box's width, over a frame of the game (`mvs --replay ..
 //! --shot ..`) or grey. The slots stand where the top scoreboard's portraits are at 1920 x 1080. Needs the dev store
 //! and a GPU.

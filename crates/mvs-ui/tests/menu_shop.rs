@@ -102,7 +102,8 @@ fn the_currency_shop_opens_and_draws_its_cover() {
     assert!(list.elements.len() > 12, "{} elements", list.elements.len());
 }
 
-/// The shop (or the class named by CLASS, with its id by MODAL_ID) drawn to a PNG for a look (`SHOP_SHOT=<file.png> CLASS=UI_CurrencyShop cargo test --test menu_shop -- --ignored`).
+/// The shop (or the class named by CLASS, with its id by MODAL_ID) drawn to a PNG for a look
+/// (`SHOP_SHOT=<file.png> CLASS=UI_CurrencyShop cargo test --test all menu_shop:: -- --ignored`).
 #[test]
 #[ignore]
 fn draw_the_modal() {

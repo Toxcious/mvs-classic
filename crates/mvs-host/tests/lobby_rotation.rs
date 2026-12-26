@@ -4,7 +4,7 @@
 //! lobby screens are up. The leader may end it in the stop, a member step out of the line or back in; it ends by
 //! itself under three in the rotation. A leaver of a match is its loser.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

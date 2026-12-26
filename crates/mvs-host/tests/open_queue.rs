@@ -2,7 +2,7 @@
 //! matches run at once and a player who leaves ends only what they were in. Pairing by ping
 //! (`mvs_protocol::pairing`) and the referee's room (`MatchReferee::room`) hold tickets back.
 
-mod common;
+use crate::common;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

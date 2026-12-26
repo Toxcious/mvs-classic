@@ -4,7 +4,7 @@
 //! runs). The two must hash the same after every tick, and the car must drive (its controller's path is the
 //! confirmed line's, not frozen by the predicted steps).
 
-mod common;
+use crate::common;
 
 use mvs_sim::ai::bt::BtBot;
 use mvs_sim::chars::velma::police::call_police;

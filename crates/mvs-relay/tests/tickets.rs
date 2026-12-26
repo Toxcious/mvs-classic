@@ -1,7 +1,7 @@
 //! The matches a relay referees for another server's core (`mvs_protocol::match_server`): who gets a seat, what starts
 //! one, its signed news, its end, its limits.
 
-mod common;
+use crate::common;
 
 use common::*;
 use ed25519_dalek::SigningKey;

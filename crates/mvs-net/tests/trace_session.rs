@@ -12,7 +12,7 @@
 //! A sample of the matches, each its first 6000 ticks, by default; all whole with `MVS_ROLLBACK_ALL=1`. Without
 //! traces or a store nothing is checked.
 
-mod common;
+use crate::common;
 
 use std::cell::RefCell;
 use std::rc::Rc;

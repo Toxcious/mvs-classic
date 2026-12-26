@@ -3,7 +3,7 @@
 //! the lobby (its KO cam still showing after its match's end): the leader's start is refused until that member's
 //! lobby screen is up and ready again.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

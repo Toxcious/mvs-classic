@@ -5,6 +5,7 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
 
 [dependencies]
 mvs-mutators.workspace = true
@@ -22,3 +23,9 @@ zeroize.workspace = true
 regex.workspace = true
 unicode-normalization.workspace = true
 unicode-segmentation.workspace = true
+
+[[test]]
+name = "all"
+
+[[test]]
+name = "seal_alloc"

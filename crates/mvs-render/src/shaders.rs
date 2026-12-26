@@ -275,11 +275,42 @@ mod tests {
             panic!("written, run again without MVS_WRITE_DXBC");
         }
         let keys = include_str!("../shaders/keys.txt");
+        // (compiling them all takes a minute: a shader proven before, with this source, blob, compiler and call, is not
+        // compiled again. MVS_ALL_DXBC=1 compiles every one)
+        let compiler = std::path::Path::new(&std::env::var_os("SystemRoot").expect("SystemRoot"))
+            .join("System32/d3dcompiler_47.dll");
+        let compiler = fnv(&[&std::fs::read(compiler).expect("the compiler"), include_bytes!("lighting.rs")]);
+        let proven = std::env::current_exe().expect("this program").with_file_name("proven-shaders.txt");
+        let before = std::fs::read_to_string(&proven).unwrap_or_default();
+        let before: std::collections::HashSet<&str> =
+            if std::env::var_os("MVS_ALL_DXBC").is_some() { Default::default() } else { before.lines().collect() };
+        let stamp = |s: &super::Shader| format!("{} {:016x} {compiler:016x}", line(s), fnv(&[s.dxbc]));
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..std::env::var("MVS_MAX_THREADS").ok().and_then(|n| n.parse().ok()).unwrap_or(4) {
+                scope.spawn(|| {
+                    while let Some(s) = list.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        if !before.contains(stamp(s).as_str()) {
+                            assert!(made(s) == s.dxbc, "{}: the committed blob is not what D3DCompile makes", s.name);
+                        }
+                    }
+                });
+            }
+        });
         for s in &list {
-            assert!(made(s) == s.dxbc, "{}: the committed blob is not what D3DCompile makes", s.name);
             let line = line(s);
             assert!(keys.lines().any(|l| l == line), "keys.txt does not hold `{line}`");
         }
+        let stamps: Vec<String> = list.iter().map(stamp).collect();
+        std::fs::write(&proven, stamps.join("\n")).expect("write the proven shaders");
+    }
+
+    /// FNV-1a 64 over the parts, a 0 byte after each.
+    fn fnv(parts: &[&[u8]]) -> u64 {
+        parts
+            .iter()
+            .flat_map(|p| p.iter().chain(&[0]))
+            .fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
     }
 }
 

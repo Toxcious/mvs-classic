@@ -7,10 +7,11 @@
 //! match ends on every page. Near players and a player without Epic are never measured: the relay referees.
 //! A spectator is sent such a match's streams over Epic to their ends, from its start or joined late; one without
 //! Epic leaves the match to the relay, or does not join one that a player's app referees.
-//! Real sockets and the wall clock.
+//! Real sockets and the wall clock, but for the 20 s far players wait in the queue, which the relay's clock skips.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -31,6 +32,7 @@ use mvs_protocol::match_wire::{
     INPUT_BYTES, INPUT_DELAY, MAX_SLOTS, MSG_INPUT, MSG_RULED, NO_END, RESUME_MS, SILENT_MS, WatchAck, input_header,
     runs,
 };
+use mvs_protocol::pairing::PAIR_ANY_AFTER_MS;
 use mvs_protocol::relay_wire::is_host_id;
 use mvs_protocol::version::PROTOCOL;
 use mvs_relay::server::{Options, start_relay};
@@ -44,13 +46,28 @@ fn relay() -> String {
 
 /// A relay as [`relay`]'s, gone (its connections cut, nothing said) once the sender is used or dropped.
 fn relay_to_stop() -> (String, mpsc::Sender<()>) {
+    relay_on(None)
+}
+
+/// Milliseconds a relay's clock is ahead of the wall's: a wait on that clock alone passes at once.
+type Skip = Arc<AtomicU32>;
+
+/// A relay as [`relay_to_stop`]'s, its clock `skip` ahead when one is given.
+fn relay_on(skip: Option<Skip>) -> (String, mpsc::Sender<()>) {
     let (tx, rx) = mpsc::channel();
     let (stop, stopped) = mpsc::channel::<()>();
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         let local = tokio::task::LocalSet::new();
         rt.block_on(local.run_until(async move {
-            let r = start_relay(Options { host: "127.0.0.1".into(), port: 0, ..Options::default() }).expect("a relay");
+            let mut o = Options { host: "127.0.0.1".into(), ..Options::default() };
+            if let Some(skip) = skip {
+                let t0 = Instant::now();
+                o.now = Some(Rc::new(move || ms(t0) + f64::from(skip.load(Ordering::SeqCst))));
+                // (a link is not silent for the time skipped)
+                o.limits.silent_ms += PAIR_ANY_AFTER_MS;
+            }
+            let r = start_relay(o).expect("a relay");
             let _ = tx.send(r.port);
             while stopped.try_recv() == Err(mpsc::TryRecvError::Empty) {
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -220,9 +237,9 @@ impl Watch {
         ack.bytes(2)
     }
 
-    /// Both streams had to their ends.
-    fn whole(&self) -> bool {
-        (0..2).all(|s| self.end[s] != NO_END && self.have[s] >= self.end[s])
+    /// The slot's stream had to its end, when that has come.
+    fn whole(&self, s: usize) -> bool {
+        self.end[s] == NO_END || self.have[s] >= self.end[s]
     }
 }
 
@@ -240,6 +257,8 @@ struct P {
     log: Arc<Mutex<Vec<String>>>,
     /// A spectator given its match.
     watch: Option<Watch>,
+    /// Its relay's, where the queue's wait is to be skipped.
+    skip: Option<Skip>,
 }
 
 impl P {
@@ -295,6 +314,7 @@ impl P {
             muted,
             log,
             watch: None,
+            skip: None,
         }
     }
     fn post(&mut self, m: NetRequest, epoch: Instant) {
@@ -411,7 +431,9 @@ fn input(slot: u8, tick: u32, mark: u8) -> Vec<u8> {
 
 /// Two players: far from the relay (50 ms each way) unless `near`, the second on Epic unless `no_epic`.
 fn two(near: bool, no_epic: bool) -> (Vec<P>, MemoryNet, Instant) {
-    let address = relay();
+    let skip = Skip::default();
+    let (address, stop) = relay_on(Some(skip.clone()));
+    std::mem::forget(stop);
     let epoch = Instant::now();
     let net = MemoryNet::new(MemoryNetOptions { delay_ms: 5.0, ..Default::default() }, ms(epoch));
     let delay = if near { 0.0 } else { 50.0 };
@@ -419,6 +441,7 @@ fn two(near: bool, no_epic: bool) -> (Vec<P>, MemoryNet, Instant) {
         P::new(&address, &net, "Velma", Some("e0"), delay, epoch),
         P::new(&address, &net, "Fred", (!no_epic).then_some("e1"), delay, epoch),
     ];
+    ps.iter_mut().for_each(|p| p.skip = Some(skip.clone()));
     // (the hello carries the round trip to the relay: measured first)
     pump(&mut ps, &net, epoch, 2500.0);
     (ps, net, epoch)
@@ -439,7 +462,13 @@ fn queue_to_pm(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
         let join = json!({ "modes": ["1v1"], "character": "shaggy", "skin": "", "compat": "ctest.1", "draw": draw });
         p.say("queue.join", join, epoch);
     }
-    // (far from the relay, as most of these are: anyone goes with anyone from 20 s)
+    // (players far from every server: anyone goes with anyone from 20 s, which pass once both wait. Players near one
+    // are found at once, and a skip after that would end the waits of their pre-match)
+    if let Some(skip) = ps[0].skip.clone() {
+        until(ps, net, epoch, 5000.0, "both in the queue", |ps| ps.iter().all(|p| p.has("queue.state", |_| true)));
+        assert!(!ps.iter().any(|p| p.has("queue.found", |_| true)), "found before the wait skipped");
+        skip.store(PAIR_ANY_AFTER_MS as u32, Ordering::SeqCst);
+    }
     until(ps, net, epoch, 25000.0, "queue.found", |ps| ps.iter().all(|p| p.has("queue.found", |_| true)));
 }
 
@@ -556,8 +585,8 @@ fn watch_late(ps: &mut [P], w: usize, net: &MemoryNet, epoch: Instant) {
     ps[w].watch = Some(Watch::new(u8::try_from(index).expect("a watcher's index")));
 }
 
-/// The match to its end, both players' results and leaves: spectator `w` has both streams to their ends (ticks past
-/// `past`) and is told the match is over.
+/// The match to its end, both players' results and leaves: spectator `w` is told the match is over and has every
+/// ruled tick the players had, of both streams (ticks past `past`).
 fn watched_to_the_end(ps: &mut [P], w: usize, past: u32, net: &MemoryNet, epoch: Instant) {
     for p in ps.iter_mut().take(2) {
         p.say("match.result", json!({ "team": 0 }), epoch);
@@ -565,9 +594,19 @@ fn watched_to_the_end(ps: &mut [P], w: usize, past: u32, net: &MemoryNet, epoch:
         p.post(NetRequest::MatchEnd, epoch);
     }
     until(ps, net, epoch, 5000.0, "the spectator told the end", |ps| ps[w].has("match.left", |m| m["slot"] == -1));
-    until(ps, net, epoch, 5000.0, "the streams to their ends", |ps| ps[w].watch.as_ref().is_some_and(Watch::whole));
-    let end = ps[w].watch.as_ref().expect("watching").end;
-    assert!(end.iter().all(|&e| e > past), "the whole match ({past}): {end:?}");
+    let players = [&ps[0], &ps[1]].map(|p| {
+        let mut had = Watch::new(0);
+        had.take(&p.events, 0.0);
+        had.have
+    });
+    // (a watcher with every ruled tick may be let go before its streams' end marks reach it: the core's word that the
+    // match is over stands for them)
+    until(ps, net, epoch, 5000.0, "both streams whole", |ps| {
+        let watch = ps[w].watch.as_ref().expect("watching");
+        (0..2).all(|s| watch.whole(s) && players.iter().all(|had| watch.have[s] >= had[s]))
+    });
+    let have = ps[w].watch.as_ref().expect("watching").have;
+    assert!(have.iter().all(|&t| t > past), "the whole match ({past}): {have:?}");
 }
 
 /// The go's referee is the relay's (a core's match id).
@@ -1049,22 +1088,7 @@ fn a_spectator_is_sent_a_servers_match_to_its_end() {
     assert!(on_a_server(&referee), "the second server referees: {referee}");
     let mut tick = 2;
     play(&mut ps, &net, epoch, &slots, &mut tick, 20, None);
-    for p in ps.iter_mut().take(2) {
-        p.say("match.result", json!({ "team": 0 }), epoch);
-        p.say("match.leave", json!({}), epoch);
-        p.post(NetRequest::MatchEnd, epoch);
-    }
-    until(&mut ps, &net, epoch, 5000.0, "the spectator told the end", |ps| {
-        ps[2].has("match.left", |m| m["slot"] == -1)
-    });
-    let mut player = Watch::new(0);
-    player.take(&ps[0].events, 0.0);
-    // (a watcher with every ruled tick may be let go before its streams' end marks reach it: the core's word that the
-    // match is over stands for them)
-    until(&mut ps, &net, epoch, 5000.0, "both streams whole", |ps| {
-        let have = ps[2].watch.as_ref().expect("watching").have;
-        (0..2).all(|s| have[s] > 60 && have[s] >= player.have[s])
-    });
+    watched_to_the_end(&mut ps, 2, 60, &net, epoch);
     ps[2].say("match.leave", json!({}), epoch);
     ps[2].post(NetRequest::MatchEnd, epoch);
     ps[2].watch = None;

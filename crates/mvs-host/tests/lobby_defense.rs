@@ -2,7 +2,7 @@
 //! `dodge` reaches every member's state; a member's is refused, and so is a value that is no setting of the row
 //! (the wrong type, a count or refill outside the lists).
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

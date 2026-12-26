@@ -2,7 +2,7 @@
 //! go on a relay and on a LAN host, each page read by a thread that blocks on it. The thread takes what a page posts
 //! and what its links bring as they come, not at its next timer, and sleeps while there is nothing.
 
-use std::net::{TcpListener, UdpSocket};
+use std::net::UdpSocket;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -16,6 +16,10 @@ use mvs_net::service::{NetHandle, PagePort, ServiceOptions, spawn};
 use mvs_protocol::match_wire::{INPUT_BYTES, InputHeader, MAX_SLOTS, RuledHeader, input_header};
 use mvs_protocol::version::PROTOCOL;
 use mvs_relay::server::{Options, start_relay};
+
+#[path = "common/port.rs"]
+mod port;
+use port::free_port;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum On {
@@ -69,10 +73,6 @@ struct P {
     tx: Requests,
     events: Events,
     name: String,
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("an address").port()
 }
 
 /// A page whose events a thread takes as they come.

@@ -18,7 +18,7 @@
 //! `vectors::read_tape` moves the tape's to this build's (1v1 and 2v2 are Versus). A host whose lobby the port's
 //! Versus answers otherwise (`VERSUS_DEPARTS`) is replayed up to the first input it answers otherwise.
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

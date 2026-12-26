@@ -509,7 +509,8 @@ fn a_long_chat_line_stays_in_its_box() {
     assert_eq!(l.screen.view.tree().widget(text).caret, -1, "no caret without the keys");
 }
 
-/// The lobby's chat drawn to a PNG for a look (`LOBBY_CHAT_SHOT=<file.png> cargo test --test custom_lobby_clicks --
+/// The lobby's chat drawn to a PNG for a look (`LOBBY_CHAT_SHOT=<file.png> cargo test --test all
+/// custom_lobby_clicks:: --
 /// --ignored`): another player's line with emoji in the log and a long line with emoji being typed.
 #[test]
 #[ignore]
@@ -769,7 +770,7 @@ fn the_lobby_takes_the_kept_weather_of_its_maps() {
 }
 
 /// (the port's own) The stage select screen drawn to a PNG for a look (`STAGE_SELECT_SHOT=<file.png> cargo test
-/// --test custom_lobby_clicks -- --ignored draw_the_stage_select`, `STAGE_SELECT_SIZE=<w>x<h>` for another size than
+/// --test all draw_the_stage_select -- --ignored`, `STAGE_SELECT_SIZE=<w>x<h>` for another size than
 /// 1920x1080): the lobby's rotation, Sky Arena's layouts in focus, Day and Rain picked and Snow shown as no stage's.
 #[test]
 #[ignore]
@@ -1551,7 +1552,8 @@ fn the_leader_sees_who_is_not_ready() {
     assert_eq!(l.screen.view.tree().widget(line).vis, Vis::Hidden, "no line for one who gave the lead away");
 }
 
-/// The online lobby's layouts drawn to PNGs for a look (`LOBBY_LOOK=<folder>` cargo test --test custom_lobby_clicks
+/// The online lobby's layouts drawn to PNGs for a look (`LOBBY_LOOK=<folder>` cargo test --test all
+/// custom_lobby_clicks::
 /// -- --ignored draw_the_lobby_layouts): two, three and four teams and Free For All as the leader sees them, and
 /// three teams as a member and as a spectator do.
 #[test]

@@ -1,6 +1,6 @@
 //! The core's rules (relay/test.ts, its first half): players in process and a clock the checks move on.
 
-mod common;
+use crate::common;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

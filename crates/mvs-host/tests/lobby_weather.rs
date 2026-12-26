@@ -2,7 +2,7 @@
 //! reaches every member's state, a member's is refused, and the started match's `match.start` carries the pick of the
 //! map it starts on.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

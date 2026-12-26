@@ -1,8 +1,7 @@
 //! The net service's queue and party against the oracle's: its queue and party tests (their memory
 //! halves) as the tape has them, every page event and backend call equal (common/tape.rs).
 
-#[path = "common/tape.rs"]
-mod tape;
+use crate::tape;
 
 #[test]
 fn queue_tape() {

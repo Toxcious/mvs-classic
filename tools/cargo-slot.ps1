@@ -5,7 +5,8 @@
 # PowerShell drops a bare `--` from a script's arguments: write `__` for it (`clippy -p mvs-sim __ -D warnings`).
 # Only the bare one: a flag such as `--profile trace` passes as it is written.
 # The user works on this machine while agents build: never the whole CPU. The slots and jobs are sized from the
-# logical processors so that all slots together use at most about half of them, and cargo with everything it starts
+# logical processors: a run that starts alone gets half of them, one that starts beside another its slot's share of
+# that half (a second run that comes later can take the two past half for a while). Cargo with everything it starts
 # (rustc, the test binaries, sim-trace, the exe) runs at Idle priority, so the desktop always comes first.
 # MVS_CARGO_SLOTS sets the number of slots, MVS_CARGO_JOBS the jobs each build may use (and the test threads).
 # MVS_CARGO_FOREGROUND=1 is the user's own build, which they wait on (play.bat): all the logical
@@ -88,6 +89,18 @@ try {
 } finally {
     $ticket.Dispose()
 }
+# Alone: no other slot is held and no one waits in line.
+if (-not $env:MVS_CARGO_JOBS -and -not $foreground) {
+    $alone = [System.IO.Directory]::GetFiles($line).Count -eq 0
+    for ($i = 0; $i -lt $slots -and $alone; $i++) {
+        $other = Join-Path $dir "slot$i.lock"
+        if ($other -eq $held.Name) { continue }
+        try { [System.IO.File]::Open($other, 'OpenOrCreate', 'ReadWrite', 'None').Dispose() }
+        catch [System.IO.IOException] { $alone = $false }
+    }
+    if ($alone) { $jobs = [Math]::Max(1, [Math]::Floor($cpus / 2)) }
+}
+[Console]::Error.WriteLine("cargo-slot: $jobs threads")
 $watch = $null
 try {
     $env:CARGO_BUILD_JOBS = "$jobs"

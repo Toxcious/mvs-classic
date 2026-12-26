@@ -6,7 +6,7 @@
 //! A sample of the matches, each its first 6000 ticks, by default; all 128 whole with `MVS_ROLLBACK_ALL=1`. Without
 //! traces or a store nothing is checked.
 
-mod common;
+use crate::common;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};

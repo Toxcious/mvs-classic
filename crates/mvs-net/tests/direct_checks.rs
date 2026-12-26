@@ -24,6 +24,10 @@ use mvs_protocol::relay_wire::Request;
 use mvs_protocol::version::PROTOCOL;
 use serde_json::{Value, json};
 
+#[path = "common/port.rs"]
+mod port;
+use port::free_port;
+
 struct Dir(PathBuf);
 
 impl Dir {
@@ -42,10 +46,6 @@ impl Drop for Dir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("an address").port()
 }
 
 fn host_options(dir: &Dir, name: &str, port: u16) -> DirectHostOptions {

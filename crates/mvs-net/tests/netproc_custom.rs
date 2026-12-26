@@ -1,8 +1,7 @@
 //! The net service's custom lobbies against the oracle's: its netproc test (its memory half) as the tape has it,
 //! every page event and backend call equal (common/tape.rs).
 
-#[path = "common/tape.rs"]
-mod tape;
+use crate::tape;
 
 #[test]
 fn netproc_tape() {

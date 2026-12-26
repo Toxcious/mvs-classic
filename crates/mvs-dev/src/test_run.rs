@@ -1,10 +1,18 @@
 //! `cargo dev test`: runs the tests and says how many of the passes checked nothing. A test that needs the dev
 //! store, a recording or a graphics device prints a note and passes without them, and cargo hides a passing test's
 //! output: this asks for that output, reads the notes out of it and sums them up after the run.
+//!
+//! Cargo runs one test program after another; this runs them side by side. All together use the threads of
+//! `RUST_TEST_THREADS` (every logical processor without it), and a program whose tests keep real time runs alone.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Instant;
+
+use serde_json::Value;
 
 use crate::{Res, root};
 
@@ -123,29 +131,259 @@ impl Reader {
     }
 }
 
-/// `cargo test` over `scope` with the passed tests' output shown to this reader, then the summary.
-pub fn run(scope: &[&str], rest: &[&str]) -> Res<()> {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let mut args = vec!["test", "--profile", "trace", "--no-fail-fast"];
-    args.extend(scope);
-    args.extend(rest);
-    eprintln!("> cargo {} -- --show-output  (the passed tests' output is read, not printed)", args.join(" "));
-    args.extend(["--", "--show-output"]);
+/// The arguments of `cargo dev test`: what builds the tests, and what each test program is run with.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Args {
+    build: Vec<String>,
+    program: Vec<String>,
+    /// Names targets (`--lib`, `--test`, ...): the documentation's tests are not among them.
+    targets: bool,
+}
+
+/// Splits as cargo does: a bare word is a test's name, and what follows `--` is the test program's.
+fn split_args(rest: &[&str]) -> Args {
+    const VALUED: &[&str] = &[
+        "-p",
+        "--package",
+        "--exclude",
+        "--features",
+        "-F",
+        "--test",
+        "--bin",
+        "--example",
+        "--target",
+        "-j",
+        "--jobs",
+    ];
+    let mut args = Args::default();
+    let mut it = rest.iter();
+    while let Some(&a) = it.next() {
+        if a == "--" {
+            args.program.extend(it.by_ref().map(|x| (*x).to_string()));
+        } else if a.starts_with('-') {
+            args.targets |= matches!(
+                a.split('=').next().unwrap_or(a),
+                "--lib" | "--bins" | "--bin" | "--tests" | "--test" | "--examples" | "--example" | "--all-targets"
+            );
+            args.build.push(a.to_string());
+            if VALUED.contains(&a) {
+                args.build.extend(it.next().map(|x| (*x).to_string()));
+            }
+        } else {
+            args.program.push(a.to_string());
+        }
+    }
+    args
+}
+
+/// A built test program.
+#[derive(Clone, Debug)]
+struct Program {
+    /// `<crate> <target>`.
+    name: String,
+    exe: PathBuf,
+    /// Its package's folder, where cargo runs it.
+    dir: PathBuf,
+    /// Its tests by the run's filters.
+    tests: usize,
+    /// Its tests keep real time: nothing runs beside it.
+    alone: bool,
+}
+
+/// The programs a package's manifest says run alone: `[package.metadata.tests] alone = ["<target>", ...]`.
+fn alone_of(cargo: &OsStr) -> Res<HashSet<(String, String)>> {
+    let out = Command::new(cargo)
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .current_dir(root())
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| format!("cargo metadata did not start: {e}"))?;
+    let meta: Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("cargo metadata: {e}"))?;
+    let mut found = HashSet::new();
+    for p in meta["packages"].as_array().into_iter().flatten() {
+        for t in p["metadata"]["tests"]["alone"].as_array().into_iter().flatten() {
+            let (Some(p), Some(t)) = (p["name"].as_str(), t.as_str()) else { continue };
+            found.insert((p.to_string(), t.to_string()));
+        }
+    }
+    Ok(found)
+}
+
+/// Builds the tests: their programs, and the packages whose documentation has tests to run.
+fn build(cargo: &OsStr, args: &[String]) -> Res<(Vec<Program>, Vec<String>)> {
+    let alone = alone_of(cargo)?;
     let mut child = Command::new(cargo)
-        .args(&args)
+        .args(["test", "--profile", "trace", "--no-run", "--message-format=json-render-diagnostics"])
+        .args(args)
         .current_dir(root())
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cargo did not start: {e}"))?;
     let out = child.stdout.take().ok_or("no output from cargo")?;
-    let mut sums = Sums::default();
-    let mut reader = Reader { in_successes: false, block: None, print: true };
+    let (mut programs, mut docs) = (Vec::new(), Vec::new());
     for line in BufReader::new(out).lines() {
         let line = line.map_err(|e| e.to_string())?;
-        reader.line(line.trim_end(), &mut sums);
+        let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
+        if m["reason"] != "compiler-artifact" || m["profile"]["test"] != true {
+            continue;
+        }
+        let Some(exe) = m["executable"].as_str() else { continue };
+        let dir = Path::new(m["manifest_path"].as_str().unwrap_or("")).parent().unwrap_or(Path::new("")).to_path_buf();
+        let package = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let target = m["target"]["name"].as_str().unwrap_or("").to_string();
+        if m["target"]["doctest"] == true {
+            docs.push(package.clone());
+        }
+        let alone = alone.contains(&(package.clone(), target.clone()));
+        programs.push(Program { name: format!("{package} {target}"), exe: exe.into(), dir, tests: 0, alone });
     }
-    reader.end_block(&mut sums);
     let status = child.wait().map_err(|e| e.to_string())?;
+    if status.success() { Ok((programs, docs)) } else { Err("the tests did not build".into()) }
+}
+
+/// The threads the tests may use together: `RUST_TEST_THREADS`, or every logical processor.
+fn thread_budget() -> usize {
+    let given = std::env::var("RUST_TEST_THREADS").ok().and_then(|n| n.parse().ok()).filter(|n| *n > 0);
+    given.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, std::num::NonZero::get))
+}
+
+/// The next program to start with `free` of `budget` threads: the first that fits, the ones that run alone last and
+/// only on an idle machine. Its place in `waiting` and its threads.
+fn next_program(waiting: &[Program], free: usize, budget: usize) -> Option<(usize, usize)> {
+    let shared = waiting.iter().position(|p| !p.alone && p.tests.min(budget) <= free);
+    if let Some(i) = shared {
+        return Some((i, waiting[i].tests.min(budget)));
+    }
+    // (its tests wait on the clock, not on the processor: twice the threads)
+    (free == budget && !waiting.is_empty()).then_some((0, 2 * budget))
+}
+
+fn command(p: &Program, sysroot: &str) -> Command {
+    let mut c = Command::new(&p.exe);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let libs = Path::new(sysroot).join(if cfg!(windows) { "bin" } else { "lib" });
+    // (a procedural macro's tests load the compiler's own libraries)
+    if let Ok(path) = std::env::join_paths(std::iter::once(libs).chain(std::env::split_paths(&path))) {
+        c.env(if cfg!(windows) { "PATH" } else { "LD_LIBRARY_PATH" }, path);
+    }
+    c.current_dir(&p.dir).env("CARGO_MANIFEST_DIR", &p.dir);
+    c
+}
+
+/// What one program printed and how it ended.
+struct Ran {
+    program: Program,
+    threads: usize,
+    seconds: f64,
+    out: String,
+    err: String,
+    ok: bool,
+}
+
+fn run_program(program: Program, threads: usize, args: &[String], sysroot: &str) -> Ran {
+    let start = Instant::now();
+    let done = command(&program, sysroot)
+        .args(args)
+        .arg("--show-output")
+        .env("RUST_TEST_THREADS", threads.to_string())
+        .env("MVS_MAX_THREADS", threads.to_string())
+        .output();
+    let seconds = start.elapsed().as_secs_f64();
+    match done {
+        Ok(o) => Ran {
+            program,
+            threads,
+            seconds,
+            out: String::from_utf8_lossy(&o.stdout).into_owned(),
+            err: String::from_utf8_lossy(&o.stderr).into_owned(),
+            ok: o.status.success(),
+        },
+        Err(e) => Ran { program, threads, seconds, out: String::new(), err: format!("did not start: {e}"), ok: false },
+    }
+}
+
+/// Builds the tests of `scope`, runs their programs side by side within the thread budget, then prints the summary.
+pub fn run(scope: &[&str], rest: &[&str]) -> Res<()> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let args = split_args(rest);
+    let mut to_build: Vec<String> = scope.iter().map(|s| (*s).to_string()).collect();
+    to_build.extend(args.build.iter().cloned());
+    eprintln!("> cargo test --profile trace --no-run {}", to_build.join(" "));
+    let start = Instant::now();
+    let (mut waiting, docs) = build(&cargo, &to_build)?;
+    let built = start.elapsed().as_secs_f64();
+    let sysroot = Command::new("rustc").args(["--print", "sysroot"]).current_dir(root()).output();
+    let sysroot = sysroot.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    for p in &mut waiting {
+        let list = command(p, &sysroot).args(&args.program).args(["--list", "--format", "terse"]).output();
+        let list = list.map_err(|e| format!("{}: {e}", p.name))?;
+        p.tests = String::from_utf8_lossy(&list.stdout).lines().filter(|l| l.ends_with(": test")).count();
+    }
+    waiting.retain(|p| p.tests > 0);
+    waiting.sort_by(|a, b| b.tests.cmp(&a.tests).then_with(|| a.name.cmp(&b.name)));
+    let budget = thread_budget();
+    eprintln!("> {} test programs, {budget} threads together", waiting.len());
+
+    let start = Instant::now();
+    let mut sums = Sums::default();
+    let mut failed: Vec<String> = Vec::new();
+    let mut times: Vec<(f64, String)> = Vec::new();
+    let (tx, rx) = std::sync::mpsc::channel::<Ran>();
+    let (mut free, mut running) = (budget, 0);
+    while running > 0 || !waiting.is_empty() {
+        while let Some((i, threads)) = next_program(&waiting, free, budget) {
+            let p = waiting.remove(i);
+            free = free.saturating_sub(threads);
+            running += 1;
+            let (tx, args, sysroot) = (tx.clone(), args.program.clone(), sysroot.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(run_program(p, threads, &args, &sysroot));
+            });
+        }
+        let r = rx.recv().map_err(|e| e.to_string())?;
+        running -= 1;
+        free = (free + r.threads).min(budget);
+        println!("\n== {} ({:.1} s, {} threads)", r.program.name, r.seconds, r.threads);
+        let mut reader = Reader { in_successes: false, block: None, print: true };
+        for line in r.out.lines() {
+            reader.line(line.trim_end(), &mut sums);
+        }
+        reader.end_block(&mut sums);
+        if !r.ok {
+            println!("{}", r.err);
+            failed.push(r.program.name.clone());
+        }
+        times.push((r.seconds, r.program.name));
+    }
+    let ran = start.elapsed().as_secs_f64();
+    if !args.targets && !docs.is_empty() {
+        let mut c = Command::new(&cargo);
+        c.args(["test", "--profile", "trace", "--doc", "--no-fail-fast"]);
+        let mut build = args.build.iter();
+        while let Some(a) = build.next() {
+            match a.as_str() {
+                "-p" | "--package" | "--exclude" => _ = build.next(),
+                "--workspace" => {}
+                _ => _ = c.arg(a),
+            }
+        }
+        for d in &docs {
+            c.args(["-p", d]);
+        }
+        let out = c.arg("--").args(&args.program).current_dir(root()).stderr(Stdio::inherit()).output();
+        let out = out.map_err(|e| format!("cargo did not start: {e}"))?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        text.lines().filter(|l| l.starts_with("test result:")).for_each(|l| sums.result_line(l));
+        if !out.status.success() {
+            println!("{text}");
+            failed.push("the documentation's tests".into());
+        }
+    }
+    times.sort_by(|a, b| b.0.total_cmp(&a.0));
+    println!("\nbuilt in {built:.0} s, ran in {ran:.0} s; the longest:");
+    for (s, name) in times.iter().take(5) {
+        println!("  {s:>6.1} s  {name}");
+    }
 
     let unchecked: u64 = sums.unchecked.values().sum();
     println!();
@@ -162,7 +400,7 @@ pub fn run(scope: &[&str], rest: &[&str]) -> Res<()> {
     for (lack, n) in &sums.unchecked {
         println!("  {n:>5} lacked {}", lack.label());
     }
-    if status.success() { Ok(()) } else { Err("tests failed".into()) }
+    if failed.is_empty() { Ok(()) } else { Err(format!("tests failed: {}", failed.join(", "))) }
 }
 
 #[cfg(test)]
@@ -176,6 +414,29 @@ mod tests {
         assert_eq!(lack_of("no device: skipped"), Some(Lack::Device));
         assert_eq!(lack_of("note: INPUT_TAPE names no tape: not checked"), Some(Lack::Recording));
         assert_eq!(lack_of("12 frames compared"), None);
+    }
+
+    fn program(name: &str, tests: usize, alone: bool) -> Program {
+        Program { name: name.into(), exe: PathBuf::new(), dir: PathBuf::new(), tests, alone }
+    }
+
+    #[test]
+    fn small_programs_share_the_threads_and_timed_ones_run_alone() {
+        let w = [program("timed", 9, true), program("big", 300, false), program("small", 1, false)];
+        assert_eq!(next_program(&w, 4, 4), Some((1, 4)));
+        assert_eq!(next_program(&w, 2, 4), Some((2, 1)));
+        assert_eq!(next_program(&w[..1], 3, 4), None, "something still runs");
+        assert_eq!(next_program(&w[..1], 4, 4), Some((0, 8)));
+        assert_eq!(next_program(&[], 4, 4), None);
+    }
+
+    #[test]
+    fn arguments_go_to_the_build_or_to_the_programs() {
+        let a = split_args(&["-p", "mvs-net", "--test", "all", "sessions::", "--", "--skip", "x"]);
+        assert_eq!(a.build, ["-p", "mvs-net", "--test", "all"]);
+        assert_eq!(a.program, ["sessions::", "--skip", "x"]);
+        assert!(a.targets);
+        assert!(!split_args(&["-p", "mvs-net"]).targets);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! simulated clock) and takes every slot's ruled stream from it. The checks are `common::session_test`'s. Without a
 //! store nothing is checked.
 
-mod common;
+use crate::common;
 
 use common::{At, Fault, HARD, Net, check, setup, versus};
 use mvs_sim::ai::expert::EXPERT_LEVEL;

@@ -4,7 +4,7 @@
 //! maps, a decline or the vote's time ends it and the lobby is free again. A match with an older game in it has no
 //! vote: its record ends at match.start as before.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

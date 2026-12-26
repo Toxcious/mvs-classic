@@ -91,15 +91,19 @@ pub fn bots(w: &World) -> Vec<Option<BtBot>> {
         .collect()
 }
 
-/// `bots` with an Expert bot's decisions on the tests' workers (two threads, shared by every test of the binary):
-/// the peers' bots, against the reference run's inline ones. `MVS_NET_INLINE=1` keeps them inline (a cost run's).
+/// `bots` with an Expert bot's decisions on the tests' workers (shared by every test of the binary, a thread for each
+/// that runs): the peers' bots, against the reference run's inline ones. `MVS_NET_INLINE=1` keeps them inline (a cost
+/// run's).
 pub fn bots_on_workers(w: &World) -> Vec<Option<BtBot>> {
     static WORKERS: OnceLock<Arc<mvs_sim::ai::expert::Workers>> = OnceLock::new();
     let mut b = bots(w);
     if std::env::var_os("MVS_NET_INLINE").is_some() {
         return b;
     }
-    let workers = WORKERS.get_or_init(|| Arc::new(mvs_sim::ai::expert::Workers::new(2)));
+    let workers = WORKERS.get_or_init(|| {
+        let tests = std::env::var("RUST_TEST_THREADS").ok().and_then(|n| n.parse().ok()).unwrap_or(2);
+        Arc::new(mvs_sim::ai::expert::Workers::new(tests.max(2)))
+    });
     for bot in b.iter_mut().flatten() {
         bot.set_workers(Some(workers));
     }

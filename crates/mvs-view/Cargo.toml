@@ -5,6 +5,7 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
 
 [features]
 custom-fighters = ["mvs-sim/custom-fighters"]
@@ -25,3 +26,6 @@ thiserror.workspace = true
 [dev-dependencies]
 mvs-sim-trace = { path = "../mvs-sim-trace" }
 mvs-trace.workspace = true
+
+[[test]]
+name = "all"

@@ -1,7 +1,7 @@
 //! pm.perkPreview (the port's own message): a human's perk slots while it picks reach its human team-mates only,
 //! checked as pm.perks' are, in the perk phase and before its own pm.perks; never the other team.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

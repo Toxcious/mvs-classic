@@ -4,7 +4,7 @@
 //! than 16 ticks. Every slot is a human with a fighter of its own on the trace stage (a Versus of 3v3 and 4v4). Without
 //! a store nothing is checked.
 
-mod common;
+use crate::common;
 
 use common::{Fault, Net, check, setup, versus};
 use mvs_net::session::{
@@ -68,7 +68,7 @@ fn eight_peers_one_held_past_the_limit_waits_then_catches_up() {
 /// A measure, not a check: the referee's bytes a second out, each peer's in and out, and how far a frame's shown line
 /// runs past its confirmed one, at four and eight slots, one tick and six ticks one way, the referee pumped after every
 /// packet it takes (as the relay's core and an app's referee do); and at eight slots, six ticks, with 5% of the packets
-/// lost both ways. `cargo test -p mvs-net --test big_match -- --ignored --nocapture` prints them on each summary's
+/// lost both ways. `cargo test -p mvs-net --test all big_match:: -- --ignored --nocapture` prints them on each summary's
 /// notes.
 #[test]
 #[ignore = "a measure: run it by name"]

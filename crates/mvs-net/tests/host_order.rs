@@ -6,7 +6,6 @@
 //! with no lobby tried; this game's: used). Every `Opened` says what the session is connected through. The memory net's hosted cores answer a
 //! knock with their first message alone (`MemoryNetOptions::core_proto`). LAN over 127.0.0.1.
 
-use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -19,6 +18,10 @@ use mvs_net::service::api::{
 };
 use mvs_net::service::{NetService, PageId, ServiceConfig, ServiceOptions};
 use mvs_protocol::version::PROTOCOL;
+
+#[path = "common/port.rs"]
+mod port;
+use port::free_port;
 
 const RELAY: &str = "127.0.0.1:7777";
 
@@ -304,7 +307,7 @@ fn a_custom_game_on_lan_names_its_address() {
     std::fs::create_dir_all(&dir).expect("a folder");
     for relay in [false, true] {
         let mut r = Rig::new(config(), relay, false, PROTOCOL - 1);
-        let port = TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("an address").port();
+        let port = free_port();
         let direct = DirectOptions {
             key_file: dir.join(format!("lan-{relay}.key")),
             product: "test".into(),

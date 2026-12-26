@@ -2,7 +2,7 @@
 //! 4), a column per team, bots and switches on any of them, a lower count handing the members of the teams that go to
 //! those left, and a start whose set-up is a 2v2 of `teams` that many with every player's team named.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

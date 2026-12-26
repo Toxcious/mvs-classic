@@ -19,7 +19,9 @@ pub(crate) struct Refereed {
 
 #[cfg(test)]
 mod tests {
-    use super::Refereed;
+    use mvs_protocol::match_wire::{NO_END, WatchAck, runs};
+
+    use super::{Outs, RefOut, Refereed};
 
     #[test]
     fn an_empty_watcher_id_watches_not_and_keeps_the_others_indexes() {
@@ -44,6 +46,46 @@ mod tests {
         assert!(r.watch(0, "w2", 20.0));
         assert_eq!(r.watchers.iter().map(|(k, v)| (k.as_str(), *v)).collect::<Vec<_>>(), [("w1", 1), ("w2", 0)]);
         assert!(r.referee.watching(0) && r.referee.watching(1));
+    }
+
+    /// A spectator that lacks ticks when the match is over is sent them with the streams' ends, then the referee is
+    /// done. One that has every tick gets no end mark: the core's word that the match is over stands for it.
+    #[test]
+    fn a_match_over_goes_on_only_for_a_spectator_that_lacks_ticks() {
+        /// What the packets to the spectator leave it with: its acknowledgement, and the streams' ends.
+        fn read(outs: &Outs, ack: &mut WatchAck) -> [u32; 2] {
+            let mut end = [NO_END; 2];
+            for o in &outs.0 {
+                let RefOut::Watch(0, bytes) = o else { continue };
+                for run in runs(bytes) {
+                    let s = usize::from(run.head.slot);
+                    ack.acks[s] = ack.acks[s].max(run.head.first + u32::from(run.head.count));
+                    end[s] = run.head.end;
+                }
+            }
+            end
+        }
+        let humans = [(0u32, "a".to_string()), (1, "b".to_string())];
+        // (every time within one tick: a tick ruled between the acknowledgement and the end would be lacking)
+        for caught_up in [true, false] {
+            let mut r = Refereed::new(2, &humans, &["w0".to_string()], 0.0, 0.0, true);
+            let (mut outs, mut ack) = (Outs::default(), WatchAck::default());
+            r.referee.pump(1005.0, &mut outs);
+            assert_eq!(read(&outs, &mut ack), [NO_END; 2]);
+            if caught_up {
+                r.referee.receive_watcher(0, &ack.bytes(2), 1006.0, &mut outs);
+            }
+            assert_eq!(r.finish(1006.0), caught_up, "acknowledged: {:?}", &ack.acks[..2]);
+            if caught_up {
+                continue;
+            }
+            assert!(!r.closed(1007.0));
+            let mut outs = Outs::default();
+            r.referee.pump(1007.0, &mut outs);
+            assert_eq!(read(&outs, &mut ack), ack.acks[..2], "the ends");
+            r.referee.receive_watcher(0, &ack.bytes(2), 1010.0, &mut outs);
+            assert!(r.closed(1010.0));
+        }
     }
 }
 

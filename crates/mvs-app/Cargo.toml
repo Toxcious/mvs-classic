@@ -5,6 +5,18 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
+
+# Their tests keep real time: `cargo dev test` runs nothing beside them.
+[package.metadata.tests]
+alone = [
+  "import_worker",
+  "net_test",
+  "online_gate",
+  "link_join",
+  "update",
+  "update_clear",
+]
 
 [[bin]]
 name = "mvs"
@@ -112,3 +124,27 @@ mvs-version.workspace = true
 [dev-dependencies]
 # the updater test's hand-written zip (deflate, CRC-32)
 flate2.workspace = true
+
+[[test]]
+name = "all"
+
+[[test]]
+name = "import_worker"
+
+[[test]]
+name = "net_test"
+
+[[test]]
+name = "online_gate"
+
+[[test]]
+name = "link_join"
+
+[[test]]
+name = "update"
+
+[[test]]
+name = "update_clear"
+
+[[test]]
+name = "exe_audio_tape"

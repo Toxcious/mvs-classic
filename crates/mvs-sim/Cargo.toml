@@ -5,6 +5,7 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
 
 [features]
 custom-fighters = ["mvs-data/custom-fighters","dep:toml","dep:serde_json"]
@@ -25,3 +26,12 @@ thiserror.workspace = true
 [dev-dependencies]
 mvs-store.workspace = true
 serde_json.workspace = true
+
+[[test]]
+name = "all"
+
+[[test]]
+name = "hitframe_alloc"
+
+[[test]]
+name = "snapshot_alloc"

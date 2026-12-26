@@ -2,7 +2,7 @@
 //! two bots, one watcher's session on the same referee, and the watcher's World the players' at every state hash; a
 //! watcher that joins the match under way runs it from tick 0 and catches up. Without a store nothing is checked.
 
-mod common;
+use crate::common;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

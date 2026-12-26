@@ -5,6 +5,22 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
+
+# Their tests keep real time: `cargo dev test` runs nothing beside them.
+[package.metadata.tests]
+alone = [
+  "path_referee",
+  "direct_checks",
+  "net_thread",
+  "netproc_relay",
+  "relay_client",
+  "relay_pin",
+  "relay_queue",
+  "relay_first",
+  "host_order",
+  "lan_checks",
+]
 
 [dependencies]
 mvs-sim = { path = "../mvs-sim" }
@@ -37,3 +53,42 @@ mvs-sim-trace = { path = "../mvs-sim-trace" }
 mvs-trace.workspace = true
 mvs-store.workspace = true
 mvs-data.workspace = true
+
+[[test]]
+name = "all"
+
+[[test]]
+name = "eos_pair"
+
+[[test]]
+name = "eos_path"
+
+[[test]]
+name = "path_referee"
+
+[[test]]
+name = "direct_checks"
+
+[[test]]
+name = "net_thread"
+
+[[test]]
+name = "netproc_relay"
+
+[[test]]
+name = "relay_client"
+
+[[test]]
+name = "relay_pin"
+
+[[test]]
+name = "relay_queue"
+
+[[test]]
+name = "relay_first"
+
+[[test]]
+name = "host_order"
+
+[[test]]
+name = "lan_checks"

@@ -100,6 +100,11 @@ fn create(dev: &ID3D11Device, code: &ShaderCode) -> Option<windows::core::Result
     }
 }
 
+/// The materials cooked with no valid shader map: their entry is the default material's (`mvs-import`
+/// kinds/material/mod.rs bind_material).
+const NO_MAP: [&str; 1] = ["/Game/Panda_Main/Characters/C023A/VFX/C023A_MissileCoreBall_MAT.C023A_MissileCoreBall_MAT"];
+const DEFAULT_MATERIAL: &str = "/Engine/EngineMaterials/WorldGridMaterial.WorldGridMaterial";
+
 #[test]
 fn every_entry_decodes() {
     let Some((_, materials, _)) = store() else { return };
@@ -110,7 +115,7 @@ fn every_entry_decodes() {
         match read_entry(&materials, path).unwrap_or_else(|e| panic!("{e}")) {
             Entry::Material(m) => {
                 n += 1;
-                assert_eq!(m.path, path);
+                assert_eq!(m.path, if NO_MAP.contains(&path) { DEFAULT_MATERIAL } else { path }, "{path}");
                 let rows = m.uniform_rows(&m.default_inputs()).unwrap_or_else(|e| panic!("{e}"));
                 // (the entry is JSON, which writes -0 as 0)
                 let got: Vec<u64> = rows.iter().flatten().map(|v| (v + 0.0).to_bits()).collect();

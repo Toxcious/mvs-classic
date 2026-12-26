@@ -288,7 +288,7 @@ fn no_perk_or_slot_is_locked_offline() {
     }
 }
 
-/// The page drawn to a PNG for a look (`PERK_SHOT=<file.png> cargo test --test menu_perks -- --ignored`): opened,
+/// The page drawn to a PNG for a look (`PERK_SHOT=<file.png> cargo test --test all menu_perks:: -- --ignored`): opened,
 /// a signature and an offense perk equipped, one second on.
 #[test]
 #[ignore]

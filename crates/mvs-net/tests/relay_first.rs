@@ -9,12 +9,15 @@
 
 use mvs_net::backend::memory::{MemoryNet, MemoryNetOptions};
 use mvs_net::backend::{BackendKind, RelayMode};
-use std::net::TcpListener;
 use std::time::Instant;
 
 use mvs_net::service::api::{DirectOptions, LanOptions, NetEvent, NetRequest, SessionOn, SessionTarget};
 use mvs_net::service::{NetService, PageId, QUEUE_HOLD_MS, ServiceConfig, ServiceOptions};
 use mvs_protocol::version::PROTOCOL;
+
+#[path = "common/port.rs"]
+mod port;
+use port::free_port;
 
 const RELAY: &str = "127.0.0.1:7777";
 
@@ -190,7 +193,7 @@ fn a_custom_game_is_hosted_on_lan_last() {
     std::fs::create_dir_all(&dir).expect("a folder");
     for relay in [true, false] {
         let mut r = Rig::new(ServiceConfig::default(), relay, false);
-        let port = TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("an address").port();
+        let port = free_port();
         let direct = DirectOptions {
             key_file: dir.join(format!("lan-{relay}.key")),
             product: "test".into(),

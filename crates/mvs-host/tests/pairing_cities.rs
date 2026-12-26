@@ -2,9 +2,9 @@
 //! (`mvs_protocol::pairing`). Round trips are made from distances, no real measurement; the two servers are where a
 //! European and an American one could be.
 //!
-//! `cargo test --release -p mvs-host --test pairing_cities -- --nocapture` prints the table.
+//! `cargo test --profile trace -p mvs-host --test all pairing_cities:: -- --nocapture` prints the table.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

@@ -5,6 +5,13 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
+
+# Their tests keep real time: `cargo dev test` runs nothing beside them.
+[package.metadata.tests]
+alone = [
+  "rollback_cost",
+]
 
 [dependencies]
 mvs-mutators.workspace = true
@@ -23,3 +30,9 @@ serde_json.workspace = true
 # sim-trace's priority, its default jobs by the physical memory and its peak memory (machine.rs)
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = ["Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[[test]]
+name = "all"
+
+[[test]]
+name = "rollback_cost"

@@ -163,7 +163,7 @@ buttons, `!5` presses player 5's) opens it at once on a made-up end, the fighter
 - A setting with no `take(...)` line in `from_value` is never kept: every save reads the settings back through it.
   `mvs-settings`' test `every_saved_field_is_read_back` fails for one.
 - `src/audio/posted.rs` is generated. A new sound event posted by a string literal fails the `posted` test; rewrite
-  the file with `MVS_WRITE_POSTED=1` set while running `cargo test --profile trace -p mvs-app --test posted`.
+  the file with `MVS_WRITE_POSTED=1` set while running `cargo test --profile trace -p mvs-app --test all posted::`.
 - Comments that name a `.ts` file, "the oracle" or "the TS" refer to an earlier TypeScript version of the game that
   this code was checked against; it is not in the repo. `script.rs` and `tape.rs` read files in its format.
 - Dev-only environment variables: `MVS_TRACES` (where `--replay` finds a trace), `MVS_GAUNTLET_FROM=wave,level,gold`

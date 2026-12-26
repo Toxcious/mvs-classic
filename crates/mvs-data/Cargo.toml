@@ -5,6 +5,7 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
 
 [features]
 custom-fighters = []
@@ -18,3 +19,6 @@ serde_path_to_error.workspace = true
 # the encoder's numbers as JS String(n) prints them
 ryu-js.workspace = true
 mvs-store.workspace = true
+
+[[test]]
+name = "all"
