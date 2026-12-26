@@ -5,11 +5,9 @@
 use mvs_sim::actors::{ActorRef, ItemId};
 use mvs_sim::combat::elem::set_destroy_blocked;
 use mvs_sim::events::Event;
+use mvs_sim::world::World;
 use mvs_sim::world::items::destroy_item;
 use mvs_sim_trace::harness;
-
-/// Where the search for two live items starts; the World steps on with the recorded inputs until it has them.
-const FROM: usize = 600;
 
 fn deaths(h: &harness::Harness) -> usize {
     h.w.events.iter().filter(|e| matches!(e, Event::ProjectileDeath { .. })).count()
@@ -17,19 +15,10 @@ fn deaths(h: &harness::Harness) -> usize {
 
 #[test]
 fn a_blocked_item_dies_without_its_death_effects() {
-    let Some(mut h) = harness::at("ffa-items-b", FROM) else { return };
-    let live = |h: &harness::Harness| -> Vec<ItemId> {
-        h.w.actors.items.iter().filter(|(_, i)| !i.dead).map(|(id, _)| id).collect()
-    };
-    let mut ids = live(&h);
-    for _ in 0..6000 {
-        if ids.len() >= 2 {
-            break;
-        }
-        h.step_recorded();
-        ids = live(&h);
-    }
-    assert!(ids.len() >= 2, "two live items from frame {FROM} on, found {}", ids.len());
+    let live =
+        |w: &World| -> Vec<ItemId> { w.actors.items.iter().filter(|(_, i)| !i.dead).map(|(id, _)| id).collect() };
+    let Some(mut h) = harness::at_baseline_where("ffa-items-b", 0, |w| live(w).len() >= 2) else { return };
+    let ids = live(&h.w);
     h.w.events.clear();
     destroy_item(&mut h.w, ids[0]);
     assert_eq!(deaths(&h), 1, "an unblocked item plays its DeathVFX");

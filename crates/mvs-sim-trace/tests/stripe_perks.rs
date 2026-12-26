@@ -12,7 +12,7 @@ const AT: usize = 200;
 
 #[test]
 fn leap_takes_the_leap_only_for_its_own_team() {
-    let Some(mut h) = harness::at("stripe-stripe", AT) else { return };
+    let Some(mut h) = harness::at_baseline("stripe-stripe", AT) else { return };
     let f = h.fighter(0);
     let cls = h.w.lit("Buff_C023B_Leap_C");
     spawn_buff(&mut h.w, f, cls, 0.0, Some(0), Some(f), true, None);
@@ -32,7 +32,7 @@ fn leap_takes_the_leap_only_for_its_own_team() {
 
 #[test]
 fn feeding_after_midnight_moves_the_debuffs_to_the_enemy() {
-    let Some(mut h) = harness::at("stripe-stripe", AT) else { return };
+    let Some(mut h) = harness::at_baseline("stripe-stripe", AT) else { return };
     let (f, enemy) = (h.fighter(0), h.fighter(1));
     let attach = h.w.lit("Buff_C023B_PerkAttach_C");
     spawn_buff(&mut h.w, f, attach, 0.0, Some(0), Some(f), true, None);
@@ -55,7 +55,7 @@ fn feeding_after_midnight_moves_the_debuffs_to_the_enemy() {
 
 #[test]
 fn dynamite_explodes_on_the_self_bounce_only_while_the_buff_lives() {
-    let Some(mut h) = harness::at("stripe-stripe", AT) else { return };
+    let Some(mut h) = harness::at_baseline("stripe-stripe", AT) else { return };
     let (f, enemy) = (h.fighter(0), h.fighter(1));
     let (fx, fy) = (h.w.fighter(f).body.x, h.w.fighter(f).body.y);
     {

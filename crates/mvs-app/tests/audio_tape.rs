@@ -19,6 +19,9 @@
 //!   oracle-format store; `scope_lists` checks them on the dev store): the scope is compared by its first entry;
 //! - a hit's place on the victim's nearest bone is the drawn pose's: no pose here, the hit's own place stands, and
 //!   a hit sound that differs from the tape's in that place alone is counted and let pass.
+//!
+//! Only the oracle (the unpublished TypeScript game) wrote these tapes, and its recordings are no longer kept: until
+//! some are recorded again the test has nothing to compare with, and the Rust baseline does not stand in for them.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;

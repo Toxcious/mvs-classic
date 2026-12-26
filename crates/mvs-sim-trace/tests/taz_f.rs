@@ -8,7 +8,7 @@ use mvs_sim::chars::taz::{eat, pawn, taz, taz_w};
 use mvs_sim_trace::harness;
 
 fn taz_pair() -> Option<harness::Harness> {
-    harness::at("taz-taz", 400)
+    harness::at_baseline("taz-taz", 400)
 }
 
 #[test]
@@ -144,10 +144,7 @@ fn the_burp_notify_asks_a_spawn_of_the_stored_class_and_resets_the_store_at_its_
             break;
         }
     }
-    let Some(n) = asked else {
-        eprintln!("note: no burp notify of Taz's passed its conditions; nothing checked");
-        return;
-    };
+    let n = asked.expect("a burp notify of Taz's whose conditions pass");
     let r = h.w.fighter(f).requests.spawn_requests.last().expect("the request");
     assert_eq!(r.cls, stored, "the stored class is burped");
     taz_w(&mut h.w, f).stored_max_speed = 123.0;
@@ -159,7 +156,7 @@ fn the_burp_notify_asks_a_spawn_of_the_stored_class_and_resets_the_store_at_its_
 fn the_burping_notify_marks_the_burp() {
     let Some(mut h) = taz_pair() else { return };
     let f = h.fighter(0);
-    let Some(n) = notify_of(&h, f, "AnimNotify_C015BurpingProjectile_C", |_| true) else { return };
+    let n = notify_of(&h, f, "AnimNotify_C015BurpingProjectile_C", |_| true).expect("the notify in his data");
     let hd = *h.w.registry.notifies.get("AnimNotify_C015BurpingProjectile_C").expect("entered");
     (hd.begin.expect("begin"))(&mut h.w, f, n, 0);
     assert!(taz(&h.w, f).burping_projectile);
@@ -201,7 +198,7 @@ fn the_eat_meter_conditions_read_the_level_and_the_store() {
 fn the_eat_ui_notify_sends_its_state_for_a_taz() {
     let Some(mut h) = taz_pair() else { return };
     let f = h.fighter(0);
-    let Some(n) = notify_of(&h, f, "AnimNotify_C015EatUI_C", |_| true) else { return };
+    let n = notify_of(&h, f, "AnimNotify_C015EatUI_C", |_| true).expect("the notify in his data");
     let hd = *h.w.registry.notifies.get("AnimNotify_C015EatUI_C").expect("entered");
     h.w.fighter_mut(f).events.clear();
     (hd.begin.expect("begin"))(&mut h.w, f, n, 0);

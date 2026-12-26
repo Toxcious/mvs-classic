@@ -756,11 +756,7 @@ mod tests {
     /// changes, including the first damage that takes the top trim with the intact mesh.
     #[test]
     fn speakers_follow_the_world() {
-        let Some(mut h) = mvs_sim_trace::harness::at("stage-m009", 0)
-            .or_else(|| mvs_sim_trace::harness::at_baseline("stage-m009", 0))
-        else {
-            return;
-        };
+        let Some(mut h) = mvs_sim_trace::harness::at_baseline("stage-m009", 0) else { return };
         let store = mvs_store::Store::open(mvs_store::dev_store_dir()).unwrap();
         let entry = StageDraw::load(&store, &stage_key(&h.w.data.stage_key)).unwrap().scenery.entry;
         let bytes = store.kind("scenery").unwrap().bytes(&entry).unwrap();

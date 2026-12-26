@@ -122,7 +122,7 @@ mod tests {
     /// A trace match's World on a stage given a sea with two vents, hazards on, no flow: its first eruption's tell
     /// is `GEYSER_FIRST` plus the first window's drawn time (81 ticks) after the start.
     fn sea_world() -> Option<World> {
-        let mut w = mvs_sim_trace::harness::at("m4-flow", 0)?.w;
+        let mut w = mvs_sim_trace::harness::at_baseline("m4-flow", 0)?.w;
         let mut data = (*w.data).clone();
         data.stage.sea = Some(mvs_data::stage::StageSea {
             low: -600.0,

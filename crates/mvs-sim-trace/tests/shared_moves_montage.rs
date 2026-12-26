@@ -6,10 +6,10 @@
 //! Buff_MoveToActor2, a dynamic move class with overrides (Marvin's), the Struggling listeners (Jake's) and the hold
 //! charge handlers' calls (no character binds them yet).
 
-use mvs_sim::actors::ActorRef;
 use mvs_sim::actors::actor_montage::{
     mesh_instances, montage_active, montage_is_playing, montage_play, montage_play_side, montage_stop,
 };
+use mvs_sim::actors::{ActorRef, ProjectileExt};
 use mvs_sim::combat::BuffClass;
 use mvs_sim::combat::buffs::{BuffRef, buff, buff_mut, spawn_buff};
 use mvs_sim::combat::dynamic_move::{begin_move_to_actor, dynamic_move_of};
@@ -151,14 +151,20 @@ fn a_dynamic_move_plans_again_on_its_timer() {
     assert!(dynamic_move_of(w, b).expect("the extension").arm_at < 0.0, "the timer cleared");
 }
 
-/// The montages of rick-rick's Meeseeks (frame 2440) played beside its current one: the side instance listed after
+/// The first live Meeseeks of a World.
+fn summon(w: &World) -> Option<mvs_sim::actors::ProjectileId> {
+    let live = |p: &mvs_sim::actors::Projectile| !p.dead && matches!(p.ext, ProjectileExt::MeeseeksSummon(_));
+    w.actors.projectiles.iter().find_map(|(id, p)| live(p).then_some(id))
+}
+
+/// The montages of rick-rick's first Meeseeks played beside its current one: the side instance listed after
 /// `m`, the montage-less queries on `m`, a stop that names another montage doing nothing and one that names none
 /// stopping `m`.
 #[test]
 fn a_meeseeks_plays_a_side_montage_and_stops() {
-    let Some(mut h) = harness::at("rick-rick", 2440) else { return };
+    let Some(mut h) = harness::at_baseline_where("rick-rick", 0, |w| summon(w).is_some()) else { return };
     let w = &mut h.w;
-    let id = w.actors.projectiles.nth(0).expect("the Meeseeks");
+    let id = summon(w).expect("the Meeseeks");
     let a = ActorRef::Projectile(id);
     let look = w.lit("Meeseeks_Attack_LookAtMe_Montage");
     let golf = w.lit("Meeseeks_Attack_GolfSwing_Montage");

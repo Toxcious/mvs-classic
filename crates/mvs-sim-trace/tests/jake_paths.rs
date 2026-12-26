@@ -32,19 +32,13 @@ fn air_at(h: &Harness, f: FighterId) -> Option<mvs_sim::Real> {
 
 #[test]
 fn safety_net_gives_an_ally_air_superiority_once_per_cooldown() {
-    let Some(mut h) = harness::at("jake-jake", AT) else { return };
+    let Some(mut h) = harness::at_baseline("jake-jake", AT) else { return };
     let n = h.w.players.len();
     let owner = (0..n).map(|i| h.fighter(i)).find(|f| buff_of(&h.w, *f, name!("Buff_Jake_SafetyNet_C")).is_some());
-    let Some(owner) = owner else {
-        eprintln!("note: no SafetyNet owner");
-        return;
-    };
+    let owner = owner.expect("a Jake with SafetyNet");
     let team = h.w.fighter(owner).team.team;
     let ally = (0..n).map(|i| h.fighter(i)).find(|f| *f != owner && h.w.fighter(*f).team.team == team);
-    let Some(ally) = ally else {
-        eprintln!("note: no ally");
-        return;
-    };
+    let ally = ally.expect("his ally");
     let b = buff_of(&h.w, owner, name!("Buff_Jake_SafetyNet_C")).expect("the perk");
     let _ = ActorRef::Fighter(owner);
     add_air_superiority_server(&mut h.w, owner, b, ally);

@@ -8,6 +8,9 @@
 //!
 //! A frame's alpha is the oracle's presentation alpha (1: the latest tick's own state). With `MVS_TAPE_ALL` set, every
 //! difference is printed as it is found, not only each kind's first.
+//!
+//! Only the oracle (the unpublished TypeScript game) wrote these tapes, and its recordings are no longer kept: until
+//! some are recorded again the test has nothing to compare with, and the Rust baseline does not stand in for them.
 
 use std::collections::HashMap;
 use std::path::PathBuf;

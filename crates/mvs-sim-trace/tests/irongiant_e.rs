@@ -8,6 +8,8 @@ use mvs_sim::chars::iron_giant::{giant, giant_w};
 use mvs_sim::consts::DT;
 use mvs_sim::fighter::anim::sampled_boxes;
 use mvs_sim::fighter::set_tenticle_override;
+use mvs_sim::input::NO_INPUT;
+use mvs_sim::setup::{MatchPlayer, MatchSetup};
 use mvs_sim_trace::harness;
 
 /// A frame of irongiant-shaggy with the Giant (fighter 0) standing, his GiantAnim made.
@@ -15,7 +17,7 @@ const AT: usize = 300;
 
 #[test]
 fn the_tentacle_loop_runs_and_moves_the_shapes() {
-    let Some(mut h) = harness::at("irongiant-shaggy", AT) else { return };
+    let Some(mut h) = harness::at_baseline("irongiant-shaggy", AT) else { return };
     let f = h.fighter(0);
     assert!(giant(&h.w, f).giant_anim.is_some(), "the Giant's GiantAnim at frame {AT}");
     let off = sampled_boxes(&h.w, f).expect("the shapes without the override");
@@ -40,9 +42,13 @@ fn the_tentacle_loop_runs_and_moves_the_shapes() {
     assert_eq!(giant(&h.w, f).giant_anim.as_ref().unwrap().loop_t, t2);
 }
 
+/// On a fresh World: the aim is read from the head of the pose he starts in, which no recording moves.
 #[test]
 fn the_reticle_aims_the_tentacles() {
-    let Some(mut h) = harness::at("irongiant-shaggy", AT) else { return };
+    let player = |c: &str, bot| MatchPlayer { character: Some(c.to_owned()), bot, ..MatchPlayer::default() };
+    let setup = MatchSetup { players: vec![player("irongiant", false), player("shaggy", true)], ..Default::default() };
+    let Some(mut h) = harness::fresh(&setup, 1) else { return };
+    h.step(&[NO_INPUT, NO_INPUT]);
     let f = h.fighter(0);
     let (x, y) = (h.w.fighter(f).body.x, h.w.fighter(f).body.y);
     // no reticle: the aim stays
@@ -57,7 +63,7 @@ fn the_reticle_aims_the_tentacles() {
     anim_update(&mut h.w, f, 1.0, true);
     let ga = giant(&h.w, f).giant_anim.as_ref().unwrap();
     // the unit aim of a reticle straight above, tilted by the head's depth (float32)
-    assert_eq!((ga.aim_vy, ga.aim_vz), (-0.014151471, 0.9996579));
+    assert_eq!((ga.aim_vy, ga.aim_vz), (-0.0013632721, 0.99999404));
     assert_eq!(ga.aim_dist, 1.0);
     // a reticle to his right (sim +x): UE Y = -x, so the vector's Y is negative; near: the alpha under 1
     let t = giant_w(&mut h.w, f).ally_turret.as_mut().unwrap();

@@ -14,7 +14,7 @@ use mvs_sim_trace::harness;
 
 #[test]
 fn finns_down_air_sword_is_three_2d_circles() {
-    let Some(mut h) = harness::at("finn-finn", 5) else { return };
+    let Some(mut h) = harness::at_baseline("finn-finn", 5) else { return };
     let f = h.fighter(0);
     let ch = h.w.fighter(f).ch;
     assert!(h.w.data.chars[h.w.names.str(ch)].def.use_2d, "Pawn_Finn's Use2D_Hitboxes");

@@ -34,7 +34,7 @@ fn stacks(h: &Harness, f: FighterId, cls: mvs_sim::names::Name) -> Option<f64> {
 
 #[test]
 fn damage_to_activate_puts_the_shop_on_sale_for_good() {
-    let Some(mut h) = harness::at("finn-finn", AT) else { return };
+    let Some(mut h) = harness::at_baseline("finn-finn", AT) else { return };
     let f = h.fighter(0);
     let sale = name!("Buff_Finn_GoingOutOfBusiness_C");
     spawn_buff(&mut h.w, f, sale, 0.0, Some(1), Some(f), true, Some(f));
@@ -53,7 +53,7 @@ fn damage_to_activate_puts_the_shop_on_sale_for_good() {
 
 #[test]
 fn an_ally_ring_out_puts_the_shop_on_sale_for_duration() {
-    let Some(mut h) = harness::at("finn-finn", AT) else { return };
+    let Some(mut h) = harness::at_baseline("finn-finn", AT) else { return };
     let (f, other) = (h.fighter(0), h.fighter(1));
     let sale = name!("Buff_Finn_GoingOutOfBusiness_C");
     spawn_buff(&mut h.w, f, sale, 0.0, Some(1), Some(f), true, Some(f));
@@ -71,7 +71,7 @@ fn an_ally_ring_out_puts_the_shop_on_sale_for_duration() {
 
 #[test]
 fn boots_stack_into_a_faster_speed_mod() {
-    let Some(mut h) = harness::at("finn-finn", AT) else { return };
+    let Some(mut h) = harness::at_baseline("finn-finn", AT) else { return };
     let f = h.fighter(0);
     let boots = name!("Finn_Shop_Boots_Buff_C");
     spawn_buff(&mut h.w, f, boots, 0.0, Some(1), Some(f), true, Some(f));
@@ -90,7 +90,7 @@ fn boots_stack_into_a_faster_speed_mod() {
 
 #[test]
 fn armor_buns_block_projectiles_while_charging() {
-    let Some(mut h) = harness::at("finn-finn", AT) else { return };
+    let Some(mut h) = harness::at_baseline("finn-finn", AT) else { return };
     let f = h.fighter(0);
     let buns = name!("Finn_Shop_ArmorBuns_Buff_C");
     let block = name!("Buff_ProjectileBlock_C");
@@ -110,7 +110,7 @@ fn armor_buns_block_projectiles_while_charging() {
 
 #[test]
 fn bmo_follows_finn_and_ends_with_its_buff() {
-    let Some(mut h) = harness::at("finn-finn", AT) else { return };
+    let Some(mut h) = harness::at_baseline("finn-finn", AT) else { return };
     let f = h.fighter(0);
     let chop = name!("Bmo_Chop_Buff_C");
     spawn_buff(&mut h.w, f, chop, 0.0, Some(1), Some(f), true, Some(f));

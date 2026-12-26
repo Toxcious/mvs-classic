@@ -3,7 +3,9 @@
 //! tutorial, items) equal the oracle's by name, event list (as a set and in order) and held-as-files list.
 //!
 //! The tapes are read from `MVS_AUDIO_TAPES` (default: `<main>/.scratch/audio-tapes`); a match without a tape or a
-//! trace is skipped after a printed line.
+//! trace is skipped after a printed line. Only the oracle (the unpublished TypeScript game) wrote these tapes, and its
+//! recordings are no longer kept: that test checks nothing until some are recorded again. The perk buffs' test beside
+//! it reads the Rust baseline.
 
 use std::path::PathBuf;
 
@@ -194,7 +196,7 @@ fn match_scope_holds_perk_buff_events() {
         eprintln!("note: no InitBank; nothing checked");
         return;
     };
-    let trace_path = mvs_sim_trace::run::default_traces().join("bugs-bugs.trace");
+    let trace_path = mvs_sim_trace::run::baseline().dir.join("bugs-bugs.trace");
     let Ok(trace) = mvs_trace::Trace::read(&trace_path) else {
         eprintln!("note: no trace {}; nothing checked", trace_path.display());
         return;

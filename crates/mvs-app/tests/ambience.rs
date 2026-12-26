@@ -4,8 +4,8 @@
 //! (`MatchAudio::end`), and must be silent after the stop's fade and the output's tail, every post ended.
 //!
 //! Throne Room's ambience events are not in this build (ledger "Throne Room audio"): its begin posts none and
-//! logs no dropped post. The dev store and the stage traces' headers are the inputs; without them it says so and
-//! passes.
+//! logs no dropped post. The dev store and the baseline's stage traces' headers are the inputs; without them it
+//! says so and passes.
 
 use std::sync::Arc;
 
@@ -62,7 +62,7 @@ fn match_end_stops_every_loop() {
     let known = Index::new(init.events.into_keys());
     let store = Arc::new(store);
     for name in ["stage-m008", "stage-m011", "stage-treehouse", "stage-m010"] {
-        let trace_path = mvs_sim_trace::run::default_traces().join(format!("{name}.trace"));
+        let trace_path = mvs_sim_trace::run::baseline().dir.join(format!("{name}.trace"));
         let Ok(trace) = mvs_trace::Trace::read(&trace_path) else {
             eprintln!("note: no trace {name}; skipped");
             continue;

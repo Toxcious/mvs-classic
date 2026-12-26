@@ -615,7 +615,7 @@ mod platform_moves {
     /// in the World, and a frame between two ticks of a carried move draws it between them.
     #[test]
     fn trophy_platforms_follow_the_world() {
-        let Some(mut h) = mvs_sim_trace::harness::at("stage-trophy", 0) else { return };
+        let Some(mut h) = mvs_sim_trace::harness::at_baseline("stage-trophy", 0) else { return };
         let store = mvs_store::Store::open(mvs_store::dev_store_dir()).unwrap();
         let entry = StageDraw::load(&store, &stage_key(&h.w.data.stage_key)).unwrap().scenery.entry;
         let bytes = store.kind("scenery").unwrap().bytes(&entry).unwrap();

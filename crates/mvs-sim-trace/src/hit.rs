@@ -90,10 +90,12 @@ impl Plain for HitPacket {
     }
     fn load_value(&mut self, v: &Value, l: &mut Lx) {
         let Some(ob) = crate::conv::as_obj(v, l) else { return };
-        self.sparse = hit_keys!(plain_keys absent ob;);
-        if self.sparse {
+        if hit_keys!(plain_keys absent ob;) {
+            // (the packet of the frame loaded before must not show through the absent members)
+            *self = HitPacket { sparse: true, ..HitPacket::default() };
             hit_keys!(plain_keys load_sparse self, ob, l;);
         } else {
+            self.sparse = false;
             hit_keys!(plain_keys load self, ob, l;);
         }
         crate::conv::check_keys(ob, hit_keys!(plain_keys names), l);

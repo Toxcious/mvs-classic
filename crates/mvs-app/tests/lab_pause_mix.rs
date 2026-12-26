@@ -4,7 +4,7 @@
 //! the base scope, a Lab match on Sky Arena, its pause menu up (mix_pause_on), the Lab left from it
 //! (`MatchAudio::left_paused`, then its end), and the next match's shared effects.
 //!
-//! The dev store and the stage trace's header are the inputs; without them it says so and passes.
+//! The dev store and the baseline's stage trace's header are the inputs; without them it says so and passes.
 
 use std::sync::Arc;
 
@@ -100,7 +100,7 @@ fn a_left_paused_lets_the_pause_mix_go() {
     let init = mvs_data::sound::load_init(&store).expect("the InitBank");
     let known = Index::new(init.events.into_keys());
     let store = Arc::new(store);
-    let Ok(trace) = mvs_trace::Trace::read(&mvs_sim_trace::run::default_traces().join(format!("{TRACE}.trace"))) else {
+    let Ok(trace) = mvs_trace::Trace::read(&mvs_sim_trace::run::baseline().dir.join(format!("{TRACE}.trace"))) else {
         eprintln!("note: no trace {TRACE}; nothing checked");
         return;
     };

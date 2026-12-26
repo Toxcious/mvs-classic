@@ -1,6 +1,6 @@
 //! Steven's barrier paths no trace match runs (`chars/steven/barrier.rs`): the bounce count and the perk's multiplier
 //! of a fighter in hitstun against the barrier's boxes, a fighter's damage to its health, and the barrier's life.
-//! steven-shaggy holds the barrier from frame 258 on; the matches never bounce a fighter off it nor hurt it.
+//! The tests start at steven-shaggy's first barrier; the matches never bounce a fighter off it nor hurt it.
 
 use mvs_sim::actors::world_actor::WorldActorState;
 use mvs_sim::actors::{ActorId, ActorRef};
@@ -9,8 +9,14 @@ use mvs_sim::registry::entries::ActorHooks;
 use mvs_sim::world::spawned_platform::spawned_wall_bounce_multiplier;
 use mvs_sim_trace::harness::{self, Harness};
 
-/// A frame of steven-shaggy with the barrier standing.
-const AT: usize = 258;
+/// steven-shaggy at the first frame with the barrier standing and no bounce counted.
+fn barrier() -> Option<Harness> {
+    harness::at_baseline_where("steven-shaggy", 0, |w| {
+        w.actors.actors.iter().next().is_some_and(|(_, a)| {
+            !a.dead && matches!(&a.state, WorldActorState::StevenShield(s) if s.bounce_counter == 0 && !s.pending_death)
+        })
+    })
+}
 
 fn shield(h: &Harness) -> (ActorId, &StevenShield) {
     let (id, a) = h.w.actors.actors.iter().next().expect("the barrier of the frame");
@@ -30,7 +36,7 @@ fn shield_mut(h: &mut Harness) -> &mut StevenShield {
 
 #[test]
 fn a_fighter_in_hitstun_counts_the_bounces_and_ends_the_barrier_at_the_max() {
-    let Some(mut h) = harness::at("steven-shaggy", AT) else { return };
+    let Some(mut h) = barrier() else { return };
     let (id, _) = shield(&h);
     let f = h.fighter(1);
     h.w.fighter_mut(f).hit.hitstun = 30.0;
@@ -52,7 +58,7 @@ fn a_fighter_in_hitstun_counts_the_bounces_and_ends_the_barrier_at_the_max() {
 
 #[test]
 fn a_fighter_out_of_hitstun_counts_nothing_and_the_perk_boosts_an_enemy_only() {
-    let Some(mut h) = harness::at("steven-shaggy", AT) else { return };
+    let Some(mut h) = barrier() else { return };
     let (id, _) = shield(&h);
     let (enemy, owner) = (h.fighter(1), h.fighter(0));
     assert_ne!(h.w.fighter(enemy).team.team, h.w.fighter(owner).team.team);
@@ -68,7 +74,7 @@ fn a_fighter_out_of_hitstun_counts_nothing_and_the_perk_boosts_an_enemy_only() {
 
 #[test]
 fn a_fighters_damage_lowers_the_health_and_a_dead_barrier_leaves() {
-    let Some(mut h) = harness::at("steven-shaggy", AT) else { return };
+    let Some(mut h) = barrier() else { return };
     let (id, s) = shield(&h);
     let (health, cls) = (s.health, h.w.actors.actors.get(id).expect("the barrier").cls);
     let ActorHooks::World(k) = h.w.registry.actors.get(h.w.names.str(cls)).expect("the class's entry").hooks else {

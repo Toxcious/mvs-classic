@@ -55,11 +55,8 @@ If a key needs no typed field, put it in the record's `rest` bag instead: that d
   reader ...`. Nothing else is wrong: record again. Moving a field is as much a change as adding one.
 - The bytes of a float are exact: every NaN is written as one quiet NaN, the sign of zero is kept, so two records are
   equal exactly when their floats have the same bits.
-- Some tests read recordings of the unpublished TypeScript version of the game (the "oracle") and print
-  `no oracle trace in ...: skipped` and pass without them: `rust_writer_gives_the_oracle_bytes` and
-  `finds_a_change_in_an_oracle_trace` in `tests/trace.rs`, and the oracle tests in `tests/stable.rs` (which read
-  `MVS_TRACES`, else `.scratch/traces`). The other tests of `tests/trace.rs` and `tests/stable.rs` build their own
-  frames and run for everyone.
+- The tests here build their own frames and run for everyone. The format on recorded matches is checked by
+  `mvs-sim-trace`'s `tests/trace_files.rs`, which needs a baseline.
 - The format has a version (`file::FORMAT`), separate from the schema. Change it only for a change to the file
   layout itself.
 

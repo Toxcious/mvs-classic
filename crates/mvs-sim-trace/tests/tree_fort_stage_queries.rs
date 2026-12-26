@@ -19,7 +19,7 @@ fn right_top(h: &mut harness::Harness) -> (PolyBlock, f32, f32, f32) {
 
 #[test]
 fn a_tree_top_blocks_the_line_of_sight() {
-    let Some(mut h) = harness::at("stage-treehouse", 1500) else { return };
+    let Some(mut h) = harness::at_baseline("stage-treehouse", 1500) else { return };
     let (_, mx, top, bottom) = right_top(&mut h);
     let mid = (top + bottom) / 2.0;
     assert!(mvs_sim::combat::phases::los_blocked(&mut h.w, mx, top + 100.0, mx, mid), "into the top");
@@ -28,7 +28,7 @@ fn a_tree_top_blocks_the_line_of_sight() {
 
 #[test]
 fn a_down_trace_stops_on_a_tree_top() {
-    let Some(mut h) = harness::at("stage-treehouse", 1500) else { return };
+    let Some(mut h) = harness::at_baseline("stage-treehouse", 1500) else { return };
     let (_, mx, top, _) = right_top(&mut h);
     let mut s = h.w.blocker_shapes(BlockKind::Trace);
     s.boxes.insert(0, h.w.stage.ground);
@@ -38,7 +38,7 @@ fn a_down_trace_stops_on_a_tree_top() {
 
 #[test]
 fn a_spawn_inside_a_tree_top_is_pushed_out() {
-    let Some(mut h) = harness::at("stage-treehouse", 1500) else { return };
+    let Some(mut h) = harness::at_baseline("stage-treehouse", 1500) else { return };
     let (q, mx, top, _) = right_top(&mut h);
     let why = mvs_sim::names::Name::NONE;
     let s = static_shapes(&mut h.w, mvs_sim::consts::SOLID_NAV, why);

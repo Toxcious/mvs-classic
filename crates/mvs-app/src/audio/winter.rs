@@ -348,7 +348,7 @@ mod tests {
     /// off.
     #[test]
     fn the_scope_is_the_stages_hazards_with_them_on() {
-        let Some(at) = mvs_sim_trace::harness::at("m4-flow", 0) else { return };
+        let Some(at) = mvs_sim_trace::harness::at_baseline("m4-flow", 0) else { return };
         let mut w = at.w;
         let mut data = (*w.data).clone();
         data.stage.winter = Some(mvs_data::stage::StageWinter {

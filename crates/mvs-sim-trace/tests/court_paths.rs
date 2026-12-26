@@ -7,7 +7,7 @@ use mvs_sim::stages::the_court::{own, slot_of, wall::wall};
 use mvs_sim_trace::harness::{self, Harness};
 
 fn court() -> Option<Harness> {
-    harness::at("stage-m010", 100)
+    harness::at_baseline("stage-m010", 100)
 }
 
 fn step(h: &mut Harness, n: usize) {
@@ -80,9 +80,8 @@ fn a_wall_breaks_and_comes_back() {
 
 #[test]
 fn a_destroyed_ball_is_spawned_again_after_five_seconds() {
-    let Some(mut h) = harness::at("stage-m010", 1600) else { return };
+    let Some(mut h) = harness::at_baseline_where("stage-m010", 0, |w| own(w).script.ball.item >= 0) else { return };
     let first = own(&h.w).script.ball.item;
-    assert!(first >= 0, "the chain's first ball is out");
     let id = h.w.actors.items.iter().find(|(_, i)| i.seq == first).map(|(id, _)| id).expect("the ball");
     mvs_sim::world::items::destroy_item(&mut h.w, id);
     assert_eq!(own(&h.w).script.ball.item, -1);

@@ -1,8 +1,5 @@
-//! The trace format and the compare: a written trace reads back the same, the Rust writer gives the oracle writer's
-//! bytes, and one value changed is found at its tick and field. The oracle's traces are read from the tree's
-//! `.scratch/traces` (written by the oracle's trace run); without them those tests say so and pass.
-
-use std::path::PathBuf;
+//! The trace format and the compare: a written trace reads back the same, and one value changed is found at its tick
+//! and field. The same on recorded matches is `mvs-sim-trace`'s `tests/trace_files.rs`.
 
 use mvs_trace::{
     CharRecord, EventRecord, Field, FighterRecord, Frame, Header, MontageRecord, Obj, Outcome, ShaggyRecord, Trace,
@@ -131,59 +128,4 @@ fn finds_a_value_by_its_path() {
     assert!(f.find("world.events[0]<ko>.fighter").is_some_and(|s| s.starts_with("hit ")));
     assert!(f.find("world.fighters[0].state<shaggy>.last_snack_spawn").is_some_and(|s| s.starts_with("-1")));
     assert_eq!(f.find("world.no_such_field"), None);
-}
-
-fn oracle_traces() -> Vec<PathBuf> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.scratch/traces");
-    let mut out: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "trace")).collect())
-        .unwrap_or_default();
-    out.sort();
-    if out.is_empty() {
-        eprintln!("no oracle trace in {} (the oracle's trace run writes them): skipped", dir.display());
-    }
-    out
-}
-
-/// Every frame of the oracle's traces read and written again by the Rust side gives the oracle writer's bytes.
-#[test]
-fn rust_writer_gives_the_oracle_bytes() {
-    for p in oracle_traces() {
-        let t = Trace::read(&p).unwrap();
-        let mut buf = Vec::new();
-        for i in 0..t.len() {
-            buf.clear();
-            t.frame(i).unwrap().put(&mut buf);
-            assert!(buf == t.frame_bytes(i), "{}: frame {i} written again differs", p.display());
-        }
-        eprintln!("{}: {} frames the same bytes", p.display(), t.len());
-    }
-}
-
-/// One value of an oracle trace changed is found at its tick and field.
-#[test]
-fn finds_a_change_in_an_oracle_trace() {
-    for p in oracle_traces() {
-        let t = Trace::read(&p).unwrap();
-        let at = t.len() * 2 / 3;
-        // (the second fighter, or the first where the frame has one: a tutorial's player alone)
-        let k = t.frame(at).unwrap().world.fighters.len().min(2) - 1;
-        let mut w = TraceWriter::new();
-        for i in 0..t.len() {
-            let mut f = t.frame(i).unwrap();
-            if i == at {
-                let x = &mut f.world.fighters[k].x;
-                *x = f64::from_bits(x.to_bits() ^ 1);
-            }
-            w.push(&f);
-        }
-        let changed = Trace::from_bytes(w.finish(t.header.clone())).unwrap();
-        match compare(&t, &changed).unwrap() {
-            Outcome::Differs { tick, fields } => {
-                assert_eq!((tick, fields.len()), (at, 1), "{}", p.display());
-                assert_eq!(fields[0].path, format!("world.fighters[{k}].x"));
-            }
-            _ => panic!("{}: the change at frame {at} was not found", p.display()),
-        }
-    }
 }

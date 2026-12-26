@@ -29,7 +29,7 @@ fn meeseeks(w: &World) -> (usize, Vec<MeeseeksEnd>) {
 /// EvadeToAttackCleanup (TutorialDemoComplete): K2_DestroyActor on every Tutorial_Meeseeks, with no effect of its own.
 #[test]
 fn demo_complete_destroys_every_meeseeks_with_no_effect() {
-    let Some(mut h) = harness::at("tut-dashattack", 0) else { return };
+    let Some(mut h) = harness::at_baseline("tut-dashattack", 0) else { return };
     let mut found = false;
     for _ in 0..600 {
         h.step_recorded();
@@ -51,7 +51,7 @@ fn demo_complete_destroys_every_meeseeks_with_no_effect() {
 /// fighter's list, a pawn spawned after it has it, and its destroy takes it out of each.
 #[test]
 fn a_run_time_platform_is_in_every_fighters_list_until_it_is_destroyed() {
-    let Some(mut h) = harness::at("tut-fastfall", 0) else { return };
+    let Some(mut h) = harness::at_baseline("tut-fastfall", 0) else { return };
     let mut found = false;
     for _ in 0..2400 {
         h.step_recorded();

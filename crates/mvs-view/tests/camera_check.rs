@@ -3,6 +3,9 @@
 //! compared at the frame's alpha. The tape is `MVS_POSE_TAPE` (default `.scratch/tapes/lab-picture.tape` of the main
 //! tree, beside the traces), the trace `<MVS_TRACES>/<the tape's run>.trace`; without them, or without the dev store,
 //! the test says so and passes.
+//!
+//! Only the oracle (the unpublished TypeScript game) wrote these tapes, and its recordings are no longer kept: until
+//! some are recorded again the test has nothing to compare with, and the Rust baseline does not stand in for them.
 
 use std::path::PathBuf;
 

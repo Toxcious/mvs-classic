@@ -14,7 +14,7 @@ use mvs_sim_trace::harness::{self, Harness};
 const TRACE: &str = "irongiant-combat";
 
 fn start() -> Option<(Harness, FighterId)> {
-    let h = harness::at(TRACE, 20)?;
+    let h = harness::at_baseline(TRACE, 20)?;
     let f = h.fighter(0);
     Some((h, f))
 }

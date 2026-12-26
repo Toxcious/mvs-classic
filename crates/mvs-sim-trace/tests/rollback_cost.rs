@@ -56,7 +56,7 @@ fn median(v: &mut [u128]) -> u128 {
 fn rollback_save_cost() {
     let name = std::env::var("MVS_COST_MATCH").unwrap_or_else(|_| "ffa-items-a".to_owned());
     let frame = std::env::var("MVS_COST_FRAME").ok().and_then(|s| s.parse().ok()).unwrap_or(6000);
-    let Some(h) = harness::at(&name, frame) else { return };
+    let Some(h) = harness::at_baseline(&name, frame) else { return };
     let w = h.w;
     println!("size_of::<World>() = {} bytes", std::mem::size_of::<World>());
 

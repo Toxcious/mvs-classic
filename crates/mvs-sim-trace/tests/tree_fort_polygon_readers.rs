@@ -24,7 +24,7 @@ fn gap(q: &PolyBlock, x: f32, y: f32, r: f32, hh: f32) -> f32 {
 
 #[test]
 fn a_fighter_teleported_into_a_tree_top_is_moved_out() {
-    let Some(mut h) = harness::at("stage-treehouse", AT) else { return };
+    let Some(mut h) = harness::at_baseline("stage-treehouse", AT) else { return };
     let (q, mx, top) = right_top_of(&mut h.w);
     let f = h.fighter(0);
     let mut polys = Vec::new();
@@ -43,7 +43,7 @@ fn a_fighter_teleported_into_a_tree_top_is_moved_out() {
 
 #[test]
 fn a_hold_released_inside_a_tree_top_is_let_go_outside_it() {
-    let Some(mut h) = harness::at("stage-treehouse", AT) else { return };
+    let Some(mut h) = harness::at_baseline("stage-treehouse", AT) else { return };
     let (q, mx, top) = right_top_of(&mut h.w);
     let (vic, by) = (h.fighter(1), h.fighter(0));
     let cls = h.w.lit("Buff_HeldByEnemy_C");
@@ -78,7 +78,7 @@ fn guard(w: &World, id: ActorId) -> &BananaGuard {
 /// A fresh World of stage-treehouse's header with Bugs (the guard's owner: its class data is his) as player 0,
 /// stepped to tick 60 with no input.
 fn tree_fort_with_bugs() -> Option<World> {
-    let path = mvs_sim_trace::run::default_traces().join("stage-treehouse.trace");
+    let path = mvs_sim_trace::run::baseline().dir.join("stage-treehouse.trace");
     let Ok(t) = mvs_trace::Trace::read(&path) else {
         eprintln!("note: no stage-treehouse trace; nothing checked");
         return None;
@@ -190,7 +190,7 @@ fn a_banana_guard_thrown_up_into_a_tree_top_stops_under_it() {
 #[test]
 fn the_views_trace_read_meets_the_polygons() {
     for name in ["stage-treehouse", "stage-scooby"] {
-        let Some(mut h) = harness::at(name, AT) else { return };
+        let Some(mut h) = harness::at_baseline(name, AT) else { return };
         let read = h.w.blocker_shapes_read(BlockKind::Trace);
         let made = h.w.blocker_shapes(BlockKind::Trace);
         assert_eq!(read.boxes, made.boxes, "{name}: the same boxes");
@@ -198,7 +198,7 @@ fn the_views_trace_read_meets_the_polygons() {
         assert_eq!(solids(&read), solids(&made), "{name}: the same polygons");
         assert!(!read.polys.is_empty(), "{name}: a polygon blocks a trace");
     }
-    let Some(mut h) = harness::at("stage-treehouse", AT) else { return };
+    let Some(mut h) = harness::at_baseline("stage-treehouse", AT) else { return };
     let (_, mx, top) = right_top_of(&mut h.w);
     let mut s = h.w.blocker_shapes_read(BlockKind::Trace);
     s.boxes.insert(0, h.w.stage.ground);

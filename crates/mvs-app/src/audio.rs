@@ -1765,7 +1765,7 @@ mod tests {
         steps: usize,
         found: impl Fn(&World, &[Event]) -> bool,
     ) -> Option<(harness::Harness, Vec<Event>)> {
-        let mut h = harness::at(name, frame)?;
+        let mut h = harness::at_baseline(name, frame)?;
         for _ in 0..steps {
             h.step_recorded();
             let ev = std::mem::take(&mut h.w.events);
@@ -1781,7 +1781,7 @@ mod tests {
     #[test]
     fn a_trampoline_bounce_posts_on_its_own_component_after_its_rtpc() {
         let bounce = |_: &World, ev: &[Event]| ev.iter().any(|e| matches!(e, Event::SpawnedSound { .. }));
-        let Some((h, ev)) = step_to("stage-treehouse", 990, 30, bounce) else { return };
+        let Some((h, ev)) = step_to("stage-treehouse", 0, 3000, bounce) else { return };
         let mut out = Vec::new();
         let mut m = MatchAudio::with_index(&h.w, Index::new(Vec::<String>::new()), &mut out);
         out.clear();
@@ -1870,7 +1870,7 @@ mod tests {
     /// list (the last match's let go) without one; a frame of the weather then scopes nothing more.
     #[test]
     fn the_weather_s_scope_is_set_at_the_begin() {
-        let Some(h) = harness::at("finn-shaggy", 0) else { return };
+        let Some(h) = harness::at_baseline("finn-shaggy", 0) else { return };
         let known = || Index::new(weather::SOUNDS.iter().map(|e| (*e).to_owned()));
         let scope = |out: &[Line]| {
             let named = out.iter().filter_map(|l| match &l.call {

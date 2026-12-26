@@ -5,7 +5,7 @@ use mvs_sim::chars::iron_giant::{hover_rage, state};
 use mvs_sim_trace::harness;
 
 fn giants() -> Option<harness::Harness> {
-    harness::at("irongiant-combat", 400)
+    harness::at_baseline("irongiant-combat", 400)
 }
 
 /// Rage as the hover rage holds it, in float32.

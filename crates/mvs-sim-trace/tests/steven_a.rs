@@ -11,7 +11,7 @@ use mvs_sim_trace::harness::{self, Harness};
 
 /// Steven at frame 400 with a Watermelon spawned at his feet by the load's completion (`timer_tick`).
 fn at_melon() -> Option<Harness> {
-    let mut h = harness::at("steven-shaggy", 400)?;
+    let mut h = harness::at_baseline("steven-shaggy", 400)?;
     let f = h.fighter(0);
     let at = PendingSpawn { x: h.w.fighter(f).body.x, y: h.w.fighter(f).body.y };
     steven_w(&mut h.w, f).watermelon.pending_spawn = Some(at);

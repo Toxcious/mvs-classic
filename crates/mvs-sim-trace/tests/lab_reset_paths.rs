@@ -17,19 +17,17 @@ fn count_end(_: &mut World, _: FighterId) {
     ENDED.fetch_add(1, Ordering::SeqCst);
 }
 
+/// The first fighter is in an attack.
+fn in_attack(w: &World) -> bool {
+    w.fighter(w.pawns.as_ref().unwrap_or(&w.players)[0]).charge.attack_is_active != 0
+}
+
 /// A reset's new pawn: a new AnimInstance (the run machine at its entry), a new hit box handler (no dodging fighters,
 /// its gates open) and no AttackEnded from the old pawn's attack.
 #[test]
 fn a_reset_gives_new_pawns_their_own_state() {
-    let Some(mut h) = harness::at("wonderwoman-wonderwoman", 100) else { return };
-    // The first frame the first fighter is in an attack.
+    let Some(mut h) = harness::at_baseline_where("wonderwoman-wonderwoman", 100, in_attack) else { return };
     let f = h.fighter(0);
-    let mut n = 0;
-    while h.w.fighter(f).charge.attack_is_active == 0 {
-        h.step_recorded();
-        n += 1;
-        assert!(n < 1500, "no attack of the first fighter in the trace");
-    }
     let hooks = Box::leak(Box::new(*h.w.fighter(f).hooks.char));
     hooks.attack_ended = Some(count_end);
     h.w.fighter_mut(f).hooks.char = hooks;
@@ -54,21 +52,15 @@ fn a_reset_gives_new_pawns_their_own_state() {
 /// runs ask theirs there).
 #[test]
 fn a_spawn_serves_the_despawns_asked_ahead_of_it() {
-    let Some(mut h) = harness::at("batman-batman", 0) else { return };
-    // The first frame a fighter has a live projectile of its own.
-    let mut n = 0;
-    let (f, id, cls) = loop {
-        let found = h.w.actors.projectiles.iter().find_map(|(id, p)| {
+    // A live projectile of a fighter's own.
+    let own = |w: &World| {
+        w.actors.projectiles.iter().find_map(|(id, p)| {
             let by = mvs_sim::actors::projectile::spawner(p)?;
             (!p.dead).then_some((by, id, p.cls))
-        });
-        if let Some(x) = found {
-            break x;
-        }
-        h.step_recorded();
-        n += 1;
-        assert!(n < 2000, "no projectile in the trace");
+        })
     };
+    let Some(mut h) = harness::at_baseline_where("batman-batman", 0, |w| own(w).is_some()) else { return };
+    let (f, id, cls) = own(&h.w).expect("the projectile of the frame");
     h.w.fighter_mut(f).requests.despawn_requests.push(DespawnRequest::All(cls));
     let (x, y, facing) = {
         let b = &h.w.fighter(f).body;

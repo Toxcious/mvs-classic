@@ -14,12 +14,17 @@ use mvs_sim::input::{InputState, NO_INPUT};
 use mvs_sim::names::Name;
 use mvs_sim::registry::signals::FighterSignal;
 use mvs_sim::setup::{MatchPlayer, MatchSetup};
+use mvs_sim::world::World;
 use mvs_sim_trace::harness;
 
 const NONE: [InputState; 2] = [NO_INPUT, NO_INPUT];
 
 fn house_of(h: &harness::Harness) -> Option<&mvs_sim::chars::jake::house::JakeHouse> {
-    h.w.actors.actors.iter().find_map(|(_, a)| match &a.state {
+    house_in(&h.w)
+}
+
+fn house_in(w: &World) -> Option<&mvs_sim::chars::jake::house::JakeHouse> {
+    w.actors.actors.iter().find_map(|(_, a)| match &a.state {
         WorldActorState::JakeHouse(s) if !a.dead => Some(s),
         _ => None,
     })
@@ -29,15 +34,13 @@ fn house_of(h: &harness::Harness) -> Option<&mvs_sim::chars::jake::house::JakeHo
 /// shuts the gate until the stop impulse's Delay.
 #[test]
 fn the_houses_jump_press_launches_and_reopens_its_gate() {
-    let Some(mut h) = harness::at("jake-jake", 160) else { return };
-    let f = h.fighter(0);
-    if house_of(&h).is_none() {
-        eprintln!("note: no live house at the frame; nothing checked");
+    let Some(mut h) = harness::at_baseline_where("jake-jake", 0, |w| house_in(w).is_some_and(|s| s.jump_gate)) else {
         return;
-    }
-    // (Jake is falling at the frame: put him on the floor, where the press is taken.)
+    };
+    let owner = |a: &mvs_sim::actors::WorldActor| matches!(a.state, WorldActorState::JakeHouse(_)).then_some(a.owner);
+    let f = h.w.actors.actors.iter().find_map(|(_, a)| owner(a)).expect("the house's Jake");
+    // (on the floor, where the press is taken)
     set_grounded(&mut h.w, f, true);
-    assert!(house_of(&h).is_some_and(|s| s.jump_gate));
     h.w.fighter_mut(f).moves.net = None;
     signal_bound(&mut h.w, f, FighterSignal::InputTriggered, false, 2.0, Name::NONE, None);
     let net = h.w.fighter(f).moves.net.as_ref().expect("the jump's NetImpulse");
@@ -61,19 +64,22 @@ fn the_houses_jump_press_launches_and_reopens_its_gate() {
 /// The stretch's bounce: an enemy placed on the spline is bounced once (BouncedFighters) and launched.
 #[test]
 fn the_stretch_bounces_an_enemy_on_its_spline_once() {
-    let Some(mut h) = harness::at("jake-shaggy", 60) else { return };
-    let jake = h.fighter(0);
-    let enemy = h.fighter(1);
-    let id = h.w.actors.actors.iter().find_map(|(id, a)| matches!(a.state, WorldActorState::Stretch(_)).then_some(id));
-    let Some(id) = id else {
-        eprintln!("note: no stretch at the frame; nothing checked");
-        return;
+    // a stretch out, nothing bounced on it yet
+    let stretch = |w: &World| {
+        w.actors.actors.iter().find_map(|(id, a)| match &a.state {
+            WorldActorState::Stretch(s) if !a.dead && !s.retracting && s.points.len() > 2 && s.bounced.is_empty() => {
+                Some(id)
+            }
+            _ => None,
+        })
     };
+    let Some(mut h) = harness::at_baseline_where("jake-shaggy", 0, |w| stretch(w).is_some()) else { return };
+    let enemy = h.fighter(1);
+    let id = stretch(&h.w).expect("the stretch of the frame");
     let (px, py) = match &h.w.actors.actors.get(id).expect("the stretch").state {
         WorldActorState::Stretch(s) => (s.points[s.points.len() - 2], s.points[s.points.len() - 1]),
         _ => unreachable!(),
     };
-    let _ = jake;
     let b = &mut h.w.fighter_mut(enemy).body;
     b.x = px;
     b.prev_x = px;
@@ -85,7 +91,6 @@ fn the_stretch_bounces_an_enemy_on_its_spline_once() {
         WorldActorState::Stretch(s) => assert!(s.bounced.contains(&vid), "the enemy was bounced"),
         _ => unreachable!(),
     }
-    let _ = ActorRef::Actor(id);
 }
 
 /// An enemy Batarang (an item, IsProjectile while thrown) flying into the house: the begin overlap reflects it

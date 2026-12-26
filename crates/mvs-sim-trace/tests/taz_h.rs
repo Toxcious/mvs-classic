@@ -52,7 +52,7 @@ fn tasty(stacks: i32, inst: i32) -> Vec<(BuffClass, i32, ElemExt)> {
 
 #[test]
 fn apply_tasty_on_an_actor_gives_it_the_tasty() {
-    let Some(mut h) = harness::at("taz-shaggy", AT) else { return };
+    let Some(mut h) = harness::at_baseline("taz-shaggy", AT) else { return };
     let taz = h.fighter(0);
     let id = h.w.fighter(taz).id;
     let a = pickup(&mut h.w, taz, 0.0);
@@ -73,7 +73,7 @@ fn apply_tasty_on_an_actor_gives_it_the_tasty() {
 
 #[test]
 fn tasty_on_hit_on_an_actor_gives_the_hit_player_the_tasty_once() {
-    let Some(mut h) = harness::at("taz-shaggy", AT) else { return };
+    let Some(mut h) = harness::at_baseline("taz-shaggy", AT) else { return };
     let (taz, shaggy) = (h.fighter(0), h.fighter(1));
     let id = h.w.fighter(taz).id;
     let tasty_of = |w: &World| -> Vec<(mvs_sim::Real, Option<FighterId>)> {

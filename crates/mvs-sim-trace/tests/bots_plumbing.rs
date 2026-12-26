@@ -1,12 +1,12 @@
 //! The bot matches' plumbing in the harness (`world_for`, `bots_for`): a match with a bot player (or whose spec asks
-//! for them) has the bot trees on its World; a match without has none, and no bot controller. Reads main's traces
-//! and the dev store; a tree without either says so and passes.
+//! for them) has the bot trees on its World; a match without has none, and no bot controller. Reads the
+//! baseline's traces and the dev store; a tree without either says so and passes.
 
 use mvs_sim_trace::{bots_for, run, world_for};
 use mvs_trace::Trace;
 
 fn header_of(name: &str) -> Option<(Trace, mvs_store::Store)> {
-    let path = run::default_traces().join(format!("{name}.trace"));
+    let path = run::baseline().dir.join(format!("{name}.trace"));
     let trace = Trace::read(&path).ok()?;
     let store = mvs_store::Store::open(mvs_store::dev_store_dir()).ok()?;
     Some((trace, store))

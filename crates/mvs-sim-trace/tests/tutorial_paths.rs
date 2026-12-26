@@ -11,10 +11,10 @@ use mvs_sim::world::World;
 use mvs_sim::world::pawns::PawnCtl;
 use mvs_sim_trace::harness;
 
-/// The tut-intro match's World at its first frame (`harness::at`: the tutorial data from the trace's header),
+/// The tut-intro match's World at its first frame (`harness::at_baseline`: the tutorial data from the trace's header),
 /// TutorialActor_Intro on the tutorial level.
 fn intro() -> Option<World> {
-    harness::at("tut-intro", 0).map(|h| h.w)
+    harness::at_baseline("tut-intro", 0).map(|h| h.w)
 }
 
 fn steps(w: &mut World, n: usize) {

@@ -15,6 +15,9 @@
 //! `audio_tapes.json`); unset, the test runs none (each match is an exe run of minutes: name one per kind). Page tapes
 //! are read from `MVS_AUDIO_TAPES` (default the main tree's `.scratch/audio-tapes`). The exe
 //! runs a `--replay` window on the dev store, so a run without a store, a tape or a window says so and passes.
+//!
+//! Only the oracle (the unpublished TypeScript game) wrote these tapes, and its recordings are no longer kept: until
+//! some are recorded again the test has nothing to compare with, and the Rust baseline does not stand in for them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

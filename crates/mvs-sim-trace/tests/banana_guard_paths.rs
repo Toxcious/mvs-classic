@@ -1,5 +1,5 @@
-//! ItemHelper_BananaGuard_C's paths no match runs (`items/banana_guard.rs`), on ffa-items-b's World loaded at frame
-//! 8846 (the first guard running with its spear on): its spear on another guard's capsule (`damage_actor` through
+//! ItemHelper_BananaGuard_C's paths no match runs (`items/banana_guard.rs`), on mut-mini's World at the first
+//! frame a guard runs with its spear on: its spear on another guard's capsule (`damage_actor` through
 //! the pawn body), the walk stopped at a ledge, and a base that is lost while walking. Without the trace or a store
 //! the tests check nothing and say so.
 //! Not reached: the spear on a projectile's damage box (no class with one is in the match's data), an ally's hit and
@@ -8,17 +8,15 @@
 use mvs_sim::actors::world_actor::WorldActorState;
 use mvs_sim::actors::{ActorId, ActorRef};
 use mvs_sim::items::banana_guard::{BananaGuard, GuardMode, GuardSolid, spawn_at, spear_pose};
+use mvs_sim::world::World;
 use mvs_sim_trace::harness::{self, Harness};
 
-const AT: usize = 8846;
-
-fn guard_ids(h: &Harness) -> Vec<ActorId> {
-    h.w.actors
-        .actors
-        .iter()
-        .filter(|(_, a)| matches!(a.state, WorldActorState::BananaGuard(_)))
-        .map(|(i, _)| i)
-        .collect()
+/// A guard that walks with its spear on.
+fn running(w: &World) -> Option<ActorId> {
+    w.actors.actors.iter().find_map(|(id, a)| match &a.state {
+        WorldActorState::BananaGuard(g) if !a.dead && g.hit_on && g.mode == GuardMode::Walk => Some(id),
+        _ => None,
+    })
 }
 
 fn guard(h: &Harness, id: ActorId) -> &BananaGuard {
@@ -36,10 +34,8 @@ fn guard_mut(h: &mut Harness, id: ActorId) -> &mut BananaGuard {
 }
 
 fn loaded() -> Option<(Harness, ActorId)> {
-    let h = harness::at("ffa-items-b", AT)?;
-    let ids = guard_ids(&h);
-    let id = *ids.first()?;
-    assert!(guard(&h, id).hit_on, "the guard runs with its spear on at frame {AT}");
+    let h = harness::at_baseline_where("mut-mini", 0, |w| running(w).is_some())?;
+    let id = running(&h.w).expect("the guard of the frame");
     Some((h, id))
 }
 
@@ -49,7 +45,7 @@ fn the_spear_hits_another_teams_guard_once() {
     let mine = h.w.actors.actors.get(id).expect("the guard").owner;
     let team = guard(&h, id).team;
     let other = (0..h.w.fighters.len()).map(|n| h.fighter(n)).find(|&f| h.w.fighter(f).team.team != team);
-    let Some(other) = other else { return };
+    let other = other.expect("a fighter of another team");
     assert_ne!(other, mine);
     let spear = spear_pose(&mut h.w, id).expect("the data has the spear's track");
     let cls = h.w.actors.actors.get(id).expect("the guard").cls;

@@ -4,7 +4,7 @@
 //! `None` after a note, so a test passes there as the round trip does.
 //!
 //! ```ignore
-//! let Some(mut h) = harness::at("morty-morty", 120) else { return };
+//! let Some(mut h) = harness::at_baseline("morty-morty", 120) else { return };
 //! let f = h.fighter(0);
 //! h.w.fighter_mut(f).damage = 99.0; // the path's start the trace never reaches
 //! h.step_recorded();
@@ -27,19 +27,14 @@ pub struct Harness {
     at: usize,
     /// The inputs and events of the last step, for `record`.
     inputs: Vec<InputState>,
-    /// `diffs` keeps only the stage-B class (the oracle's trace, whose double floats the float32 sim does not
-    /// meet bit for bit); against the Rust baseline it compares the whole record.
+    /// `diffs` keeps only the stage-B class (the oracle's traces, in `MVS_TRACES`: the float32 sim does not meet
+    /// their double floats bit for bit); against the Rust baseline it compares the whole record.
     stable: bool,
 }
 
-/// The World of the oracle's trace `name` at frame `frame` (the World after that step), loaded with `load_frame`: a
-/// path test picks its frame in the oracle's match, which no float32 batch moves. What the load cannot set is
-/// printed; the test decides whether that matters to its path.
-pub fn at(name: &str, frame: usize) -> Option<Harness> {
-    load_at(&run::default_traces(), true, name, frame)
-}
-
-/// [`at`] on the Rust baseline (`run::baseline`): `diffs` against it compares the whole record.
+/// The World of the baseline trace `name` (`run::baseline`) at frame `frame` (the World after that step), loaded with
+/// `load_frame`. What the load cannot set is printed; the test decides whether that matters to its path. For a
+/// path that needs something live, [`at_baseline_where`]: a frame number moves when the baseline is recorded again.
 pub fn at_baseline(name: &str, frame: usize) -> Option<Harness> {
     let base = run::baseline();
     load_at(&base.dir, base.stable, name, frame)

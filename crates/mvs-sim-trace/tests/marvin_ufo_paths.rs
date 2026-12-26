@@ -7,7 +7,7 @@ use mvs_sim_trace::harness;
 
 #[test]
 fn a_timer_without_a_rate_never_fires_and_one_with_a_rate_fires_after_it() {
-    let Some(mut h) = harness::at("marvin-marvin", 5) else { return };
+    let Some(mut h) = harness::at_baseline("marvin-marvin", 5) else { return };
     let idle = vec![InputState::default(); h.w.players.len()];
     h.step(&idle);
     assert_eq!(timer_at(&h.w, Some(0.0)), 0.0);

@@ -13,13 +13,22 @@ fn rider_of(h: &harness::Harness, id: mvs_sim::actors::ProjectileId) -> (bool, b
     }
 }
 
-/// stripe-shaggy: the saw thrown at tick 738 is on the floor's polygon a few ticks on. A Reverse turns it round:
+/// stripe-shaggy at the first frame a saw rides an edge.
+fn riding() -> Option<harness::Harness> {
+    harness::at_baseline_where("stripe-shaggy", 0, |w| {
+        live_saws(w).first().is_some_and(|&id| {
+            matches!(&w.actors.projectiles.get(id).expect("the saw").ext, ProjectileExt::Saw(s) if s.rider.active)
+        })
+    })
+}
+
+/// stripe-shaggy: a thrown saw on the floor's polygon. A Reverse turns it round:
 /// Attach To Edge with !Clockwise at its place, still attached to the same polygon.
 #[test]
 fn a_reverse_turns_a_saw_on_its_edge() {
-    let Some(mut h) = harness::at("stripe-shaggy", 760) else { return };
+    let Some(mut h) = riding() else { return };
     let saws = live_saws(&h.w);
-    let Some(&id) = saws.first() else { panic!("a saw alive at tick 760") };
+    let Some(&id) = saws.first() else { panic!("the saw of the frame") };
     let (active, cw, poly) = rider_of(&h, id);
     assert!(active, "the saw rides its edge");
     reverse_move_direction(&mut h.w, ActorRef::Projectile(id));
@@ -37,8 +46,8 @@ fn a_reverse_turns_a_saw_on_its_edge() {
 /// PausedClockwise flips with PausedEdgeAttach.
 #[test]
 fn a_reverse_flips_a_detached_saw() {
-    let Some(mut h) = harness::at("stripe-shaggy", 760) else { return };
-    let Some(&id) = live_saws(&h.w).first() else { panic!("a saw alive at tick 760") };
+    let Some(mut h) = riding() else { return };
+    let Some(&id) = live_saws(&h.w).first() else { panic!("the saw of the frame") };
     mvs_sim::fighter::traces::edges::detach_from_edge(&mut h.w, id);
     {
         let p = h.w.actors.projectiles.get_mut(id).expect("the saw");

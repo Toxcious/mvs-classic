@@ -6,6 +6,9 @@
 //!
 //! `MVS_AUDIO_TAPES` names the tapes' directory (default the main tree's `.scratch/audio-tapes`); a run without
 //! the tape or the store says so and passes.
+//!
+//! Only the oracle (the unpublished TypeScript game) wrote these tapes, and its recordings are no longer kept: until
+//! some are recorded again the test has nothing to compare with, and the Rust baseline does not stand in for them.
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -671,7 +671,7 @@ mod tests {
     fn page_calls_and_after_tick_on_the_intro() {
         use mvs_sim::input::NO_INPUT;
         use mvs_ui::menu::tutorial::TutorialSession;
-        let Some(mut w) = mvs_sim_trace::harness::at("tut-intro", 0).map(|h| h.w) else { return };
+        let Some(mut w) = mvs_sim_trace::harness::at_baseline("tut-intro", 0).map(|h| h.w) else { return };
         let mut st = State::new();
         let mut rtpc = Vec::new();
         let tick = |w: &mut World, st: &mut State, rtpc: &mut Vec<(i32, f64)>, n: usize| {

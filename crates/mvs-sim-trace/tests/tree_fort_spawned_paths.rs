@@ -22,7 +22,7 @@ fn trees(h: &harness::Harness) -> Vec<(i32, usize)> {
 
 #[test]
 fn a_projectile_on_a_tree_top_is_bounced() {
-    let Some(mut h) = harness::at("stage-treehouse", 1500) else { return };
+    let Some(mut h) = harness::at_baseline("stage-treehouse", 1500) else { return };
     let before = trees(&h);
     assert_eq!(before.len(), 2, "the two trees");
     let cls = h.w.lit("C017_Spit_Bolt_C");

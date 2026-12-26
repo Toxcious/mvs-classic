@@ -29,17 +29,6 @@ fn num(rest: &Value, k: &str) -> mvs_sim::Real {
     }
 }
 
-/// The float32 ulps between two values of one sign (any for a sign change but zeros).
-fn ulps(a: mvs_sim::Real, b: mvs_sim::Real) -> u32 {
-    if a == b {
-        return 0;
-    }
-    if a.is_sign_negative() != b.is_sign_negative() {
-        return u32::MAX;
-    }
-    a.to_bits().abs_diff(b.to_bits())
-}
-
 fn flag(rest: &Value, k: &str) -> bool {
     match rest {
         Value::Obj(o) => matches!(o.get(k), Some(Value::Bool(true))),
@@ -47,16 +36,20 @@ fn flag(rest: &Value, k: &str) -> bool {
     }
 }
 
-/// Each frame of the first bomb's life in stripe-stripe (1069..1259; it lands and slides from 1133): the item set to
-/// the frame the oracle wrote, one `Item::step` (so `Item::fly` hands it to `item_bounce::fly`), then its place, speed
-/// and bounce state against the oracle's next frame: the flags bit for bit, the bounce floats within 2 float32 ulps and
-/// the place and speed within 2 ulps of 1024 (one float32 step of the oracle's double frame narrowed; the oracle chain
-/// is double, and a speed near 0 after the gravity's sums keeps the error of its terms, about 800).
+/// The first DroppedBomb of a record.
+fn bomb(f: &mvs_trace::Frame) -> Option<&mvs_trace::record::ActorRecord> {
+    f.world.actors.iter().find(|a| a.class == "C023B_DroppedBomb_C")
+}
+
+/// Each frame of the first bomb's flight in stripe-stripe, to the frame it lies still (it bounces off the floor, then
+/// slides): the item set to the frame the trace holds, one `Item::step` (so `Item::fly` hands it to
+/// `item_bounce::fly`), then its place, speed and bounce state against the trace's next frame, bit for bit.
 #[test]
-fn a_dropped_bomb_flies_as_the_ts() {
-    let first = 1069;
-    let Some(mut h) = harness::at("stripe-stripe", first) else { return };
-    let id = h.w.actors.items.nth(0).expect("the bomb is loaded");
+fn a_dropped_bomb_flies_as_its_trace() {
+    let live = |w: &World| w.actors.items.iter().any(|(_, i)| matches!(i.ext, ItemExt::DroppedBomb(_)));
+    let Some(mut h) = harness::at_baseline_where("stripe-stripe", 0, live) else { return };
+    let first = h.frame_index();
+    let id = h.w.actors.items.iter().find(|(_, i)| matches!(i.ext, ItemExt::DroppedBomb(_))).expect("the bomb").0;
     let mut g = Vec::new();
     h.w.blockers_into(BlockKind::Item, &mut g);
     let boxes: Vec<ItemBox> =
@@ -64,10 +57,9 @@ fn a_dropped_bomb_flies_as_the_ts() {
     let ground = h.w.stage.ground;
     let data = std::sync::Arc::clone(&h.w.data);
     let (mut slid, mut landed) = (false, false);
-    for f in first..1258 {
+    for f in first.. {
         let rec = h.recorded(f);
-        let a = &rec.world.actors[0];
-        assert_eq!(a.class, "C023B_DroppedBomb_C");
+        let a = bomb(&rec).expect("the bomb in the trace");
         let b = Bounce {
             prev_hit_t: num(&a.rest, "prevHitT"),
             prev_nx: num(&a.rest, "prevNx"),
@@ -89,7 +81,10 @@ fn a_dropped_bomb_flies_as_the_ts() {
         let st = it.step(id, d, &ground, &boxes, &mut contacts, None, &mut q);
         assert!(!st.blocked, "frame {f}: a bomb with no hit box is never blocked");
         let next = h.recorded(f + 1);
-        let n = &next.world.actors[0];
+        let n = bomb(&next).expect("the bomb in the trace");
+        if !flag(&n.rest, "flying") {
+            break;
+        }
         let it = h.w.actors.items.get(id).expect("the bomb");
         let b = bounce_of(it).expect("a bouncing item");
         let got = (it.x, it.y, it.vx, it.vy, b.prev_hit_t, b.prev_nx, b.prev_ny, b.sliding, b.start_pen);
@@ -104,18 +99,7 @@ fn a_dropped_bomb_flies_as_the_ts() {
             flag(&n.rest, "sliding"),
             flag(&n.rest, "startPen"),
         );
-        let (g, w) = (
-            [got.0, got.1, got.2, got.3, got.4, got.5, got.6],
-            [want.0, want.1, want.2, want.3, want.4, want.5, want.6],
-        );
-        let near = g.iter().zip(&w).enumerate().all(|(k, (a, b))| {
-            if k < 4 { (a - b).abs() <= 2.0 * 1024.0 * mvs_sim::Real::EPSILON } else { ulps(*a, *b) <= 2 }
-        });
-        assert!(
-            near && (got.7, got.8) == (want.7, want.8),
-            "frame {} (x, y, vx, vy, prevHitT, prevNx, prevNy, sliding, startPen): {got:?} | {want:?}",
-            f + 1
-        );
+        assert_eq!(got, want, "frame {} (x, y, vx, vy, prevHitT, prevNx, prevNy, sliding, startPen)", f + 1);
         slid |= b.sliding;
         landed |= b.prev_ny == 1.0;
     }
@@ -134,16 +118,22 @@ fn has(ws: &[String], text: &str) -> bool {
     ws.iter().any(|s| s.contains(text))
 }
 
-/// Rick's Meeseeks of rick-rick (frame 2440, its projectile; no trace plays a montage on it) given the mesh its port
-/// gives it: Montage_Play, the current section, a jump, the play rate, the ticks to the end and the proxy's events
-/// (the class's mesh hook takes them: no warning), a play over a bound instance (OnInterrupted) and a missing montage.
+/// The first live Meeseeks of a World.
+fn summon(w: &World) -> Option<mvs_sim::actors::ProjectileId> {
+    let live = |p: &mvs_sim::actors::Projectile| !p.dead && matches!(p.ext, ProjectileExt::MeeseeksSummon(_));
+    w.actors.projectiles.iter().find_map(|(id, p)| live(p).then_some(id))
+}
+
+/// The first Meeseeks of rick-rick given the mesh its port gives it: Montage_Play, the current section, a jump, the
+/// play rate, the ticks to the end and the proxy's events (the class's mesh hook takes them: no warning), a play over a
+/// bound instance (OnInterrupted) and a missing montage.
 /// The expected values are the montages' data (LookAtMe: 1.6 s, one section; GolfSwing: Default then Swing at
 /// 2.410236 s) and the actor montage rules.
 #[test]
 fn a_meeseeks_plays_its_montages() {
-    let Some(mut h) = harness::at("rick-rick", 2440) else { return };
+    let Some(mut h) = harness::at_baseline_where("rick-rick", 0, |w| summon(w).is_some()) else { return };
     let w = &mut h.w;
-    let id = w.actors.projectiles.nth(0).expect("the Meeseeks");
+    let id = summon(w).expect("the Meeseeks");
     let a = ActorRef::Projectile(id);
     let mesh = w.lit("Meeseeks_SkelMesh");
     // Its port's own state is loaded from the trace: the Meeseeks is a MeeseeksSummon with its mesh.

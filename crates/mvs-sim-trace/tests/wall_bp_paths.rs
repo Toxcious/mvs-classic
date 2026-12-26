@@ -25,7 +25,7 @@ const AUDIO_REL: [mvs_sim::Real; 3] = [0.0, 0.0, 0.0];
 
 /// The World of stage-m009 with its two speakers as wall actors (the stage's own, or made here).
 fn speakers() -> Option<(Harness, Vec<WallActor>)> {
-    let mut h = harness::at("stage-m009", 1)?;
+    let mut h = harness::at_baseline("stage-m009", 1)?;
     let w = &mut h.w;
     let mut out: Vec<WallActor> = (0..w.stage_run.as_ref()?.actors.len())
         .filter_map(|i| is_destructible_object(w, ActorRef::Stage(u32::try_from(i).unwrap())))

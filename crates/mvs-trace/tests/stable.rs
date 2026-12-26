@@ -1,14 +1,9 @@
 //! The stage-B class (`mvs_trace::stable`): a change to a field the float32 sim must not move is found at its tick
-//! and field, a change to a float is not; and on the oracle's traces every field the class reads as an integer holds
-//! one. The oracle's traces are read from `MVS_TRACES`, else the tree's `.scratch/traces`; without them those tests
-//! say so and pass.
-
-use std::path::PathBuf;
+//! and field, a change to a float is not. The class on recorded matches is `mvs-sim-trace`'s `tests/trace_files.rs`.
 
 use mvs_trace::stable::{self, Rule};
 use mvs_trace::{
-    EventRecord, Field, FighterRecord, Frame, Header, MontageRecord, Obj, Outcome, Trace, TraceWriter, Value,
-    compare_kept, diff_frames,
+    EventRecord, FighterRecord, Frame, Header, MontageRecord, Obj, Outcome, Trace, TraceWriter, Value, compare_kept,
 };
 
 fn header() -> Header {
@@ -157,61 +152,4 @@ fn the_rules_of_some_paths() {
     assert_eq!(r("world.actors[1].rest.blastAt"), Rule::Floats);
     assert_eq!(r("world.actors[1].rest.fadeAt"), Rule::Int);
     assert_eq!(r("inputs[0].x"), Rule::Keep);
-}
-
-fn oracle_traces() -> Vec<PathBuf> {
-    let dir = std::env::var_os("MVS_TRACES")
-        .map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.scratch/traces"), PathBuf::from);
-    let mut out: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "trace")).collect())
-        .unwrap_or_default();
-    out.sort();
-    if out.is_empty() {
-        eprintln!("no oracle trace in {} (the oracle's trace run writes them): skipped", dir.display());
-    }
-    out
-}
-
-/// Each field the class reads as an integer holds one (or an infinity: a tick that never comes) in the oracle's
-/// traces, every 97th frame of each: a name pattern that catches a float is found here.
-#[test]
-fn the_integer_fields_hold_integers_in_the_oracle_traces() {
-    let mut bad: Vec<String> = Vec::new();
-    for p in oracle_traces() {
-        let t = Trace::read(&p).unwrap();
-        let mut text = String::new();
-        for i in (0..t.len()).step_by(97) {
-            text.clear();
-            t.frame(i).unwrap().show_tree(&mut String::new(), &mut text);
-            for line in text.lines() {
-                let Some((path, value)) = line.split_once(" = ") else { continue };
-                let Some(v) = mvs_trace::field::parse_shown_f64(value) else { continue };
-                if stable::rule_of(path) == Rule::Int && v.is_finite() && v.fract() != 0.0 {
-                    let g = mvs_trace::field::general_path(path);
-                    if !bad.iter().any(|b| b.starts_with(&g)) {
-                        bad.push(format!("{g} = {v} ({} frame {i})", p.display()));
-                    }
-                }
-            }
-        }
-    }
-    assert!(bad.is_empty(), "integer fields holding fractions:\n{}", bad.join("\n"));
-}
-
-/// A frame of an oracle trace: a bit of a fighter's position flipped is not counted, its movement state changed is.
-#[test]
-fn an_oracle_frame_changed() {
-    let Some(p) = oracle_traces().into_iter().next() else { return };
-    let t = Trace::read(&p).unwrap();
-    let f = t.frame(t.len() / 2).unwrap();
-    let mut g = f.clone();
-    g.world.fighters[0].x = f64::from_bits(g.world.fighters[0].x.to_bits() ^ 1);
-    g.world.fighters[0].vy += 1.0;
-    let d = diff_frames(&f, &g);
-    assert_eq!(d.len(), 2);
-    assert!(!d.iter().any(stable::keeps));
-    g.world.fighters[0].ground_state += "x";
-    let d: Vec<_> = diff_frames(&f, &g).into_iter().filter(stable::keeps).collect();
-    assert_eq!(d.len(), 1);
-    assert_eq!(d[0].path, "world.fighters[0].ground_state");
 }

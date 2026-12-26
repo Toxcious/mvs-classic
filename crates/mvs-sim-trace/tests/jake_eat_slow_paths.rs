@@ -11,7 +11,7 @@ use mvs_sim_trace::harness;
 
 #[test]
 fn the_slow_ends_with_the_last_of_two_released_fighters() {
-    let Some(mut h) = harness::at("jake-jake", 5) else { return };
+    let Some(mut h) = harness::at_baseline("jake-jake", 5) else { return };
     let n = h.w.players.len();
     let jake = (0..n).map(|i| h.fighter(i)).find(|f| jake_of(&h.w, *f).is_some()).expect("a Jake");
     let others: Vec<_> = (0..n).map(|i| h.fighter(i)).filter(|f| *f != jake).take(2).collect();
