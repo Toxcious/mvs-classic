@@ -228,3 +228,37 @@ fn an_attached_gizmo_takes_his_ground_attacks() {
     let playing = active_montage_name(&h.w, g).map(|m| h.w.names.str(m).to_owned());
     assert_eq!(playing.as_deref(), Some("C023A_Special_Attached_Umbrella_Montage"));
 }
+
+/// Gizmo who attaches just after he jumped: EndJump's Delay is the pawn's latent action, so it ends Jumping under
+/// MOVE_None too (BaseFighter @14455-14466), and from then on the press picks the ground tables. The quick fall after
+/// the cut asks GetIsInAir (@17292-17315), so none is stored.
+#[test]
+fn a_gizmo_who_attaches_mid_jump_takes_his_ground_attacks() {
+    let Some((mut h, g, s)) = pair() else { return };
+    let mut btns = [None; 5];
+    btns[0] = Some(Btn::Jump);
+    h.step(&[InputState { jump: true, order: Some(Order { len: 1, btns }), ..NO_INPUT }, NO_INPUT]);
+    for _ in 0..20 {
+        if h.w.fighter(g).moves.cmd_jumped {
+            break;
+        }
+        h.step(&[InputState { jump: true, ..NO_INPUT }, NO_INPUT]);
+    }
+    assert!(h.w.fighter(g).moves.cmd_jumped, "in his jump");
+    let attach = ally_attach(&h.w, g).expect("Gizmo's attach");
+    (attach.attach_to_actor)(&mut h.w, g, Some(s), true);
+    for _ in 0..60 {
+        h.step(&NONE);
+    }
+    assert!(ally_attach(&h.w, g).is_some_and(|a| a.is_attached), "still attached");
+    assert!(!h.w.fighter(g).moves.cmd_jumped, "the jump ended on his ally's back");
+    assert!(!in_air(&h.w, g), "and he reads the ground");
+    assert!(
+        h.w.fighter(g).moves.net.as_ref().is_none_or(|n| n.vy > 0.0),
+        "no quick fall: {:?}",
+        h.w.fighter(g).moves.net
+    );
+    let p = pick_attack(&mut h.w, g, Btn::Attack, Dir::Down, Dir::Down, None).expect("a row");
+    let piano = h.w.names.str(p.montage).to_owned();
+    assert!(piano.contains("Piano_Attached"), "{piano}");
+}

@@ -718,6 +718,16 @@ pub fn cmc_tick_own(w: &mut World, f: FighterId) {
             moves::apply_net_gravity(w, f);
             moves::native_braking(w, f);
         }
+        // The jump's Delays are the pawn's latent actions, which run in every movement mode: EndJump's body ends Jumping
+        // on time in a hold too (Gizmo on an ally's back mid-jump then takes his ground attacks). Under the grapple's
+        // MOVE_None its cut stays a stored NetImpulse; carried or suspended, OnMovementUpdated takes it that tick and
+        // it is lost as a launch is (above). In hitstun (Velma's capture) the Delay makes no cut.
+        let net = w.fighter(f).moves.net.clone();
+        let attacking = fighter::is_attacking(w, f);
+        moves::jump_timers(w, f, attacking);
+        if !w.fighter(f).buffs.grappled {
+            w.fighter_mut(f).moves.net = net;
+        }
         // The pawn tick's HandlePlatformCollision is not the movement component's: it runs for a held fighter too,
         // so the platforms its capsule ignores are those of where it is held, not of where it was grabbed.
         body::handle_platform_collision(w, f, 0.0);

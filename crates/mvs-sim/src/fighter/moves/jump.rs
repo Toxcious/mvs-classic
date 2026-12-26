@@ -463,6 +463,7 @@ pub fn jump_timers(w: &mut World, own: FighterId, attacking: bool) {
             && fi.life.dead <= 0.0
             && !fi.jump.block_jump_end_launch
             && !fi.body.on_floor
+            && crate::fighter::in_air(w, s)
         {
             net_impulse(w, s, 0.0, QUICK_FALL_VELOCITY, false, false, 6.0, false, 0.0);
         }
