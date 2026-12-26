@@ -1997,7 +1997,7 @@ impl PreMatch {
 
     /// UICancel's step back (PM@68602-69398): the Wwise event, then the StepBack body PM@69718. A dialog or modal
     /// keeps it (PM@68755, PM@68891), and WaitingForPerksPanel? stops it (PM@69043): the perk page takes UICancel
-    /// itself. (Not ported here: StepBackDelayActive PM@68602 and the social panel's IsOpen? PM@69398.)
+    /// itself, as the open social panel does (IsOpen? PM@69398). (Not ported here: StepBackDelayActive PM@68602.)
     fn on_cancel(&mut self, cx: &mut Cx<'_>, player: i32) {
         let me = cx.w;
         if player != 0
@@ -2007,7 +2007,7 @@ impl PreMatch {
         {
             return;
         }
-        if self.waiting_for_perks_panel(cx) {
+        if self.waiting_for_perks_panel(cx) || self.social_open(cx) {
             return;
         }
         cx.post("ui_menu_step_back");
@@ -2085,7 +2085,8 @@ impl PreMatch {
     /// new one, added to CanvasPanel_ PM@99181 (AutoSize false, ZOrder 1, anchors (0,0)-(0,1), offsets 0); then
     /// UI_MyProfileIcon.ShowXPBar(true) PM@98943 and Delay(0) PM@99024 -> PM@22696: UpdateGlobalNavExitButton, and
     /// in a rematch ToggleSettingsOnly PM@22788. The social panel: FindOrCreateSocialPanel(true); a new one is added
-    /// only when not bIsRematch, else it is never shown.
+    /// only when not bIsRematch (a queue's search), to CanvasPanel_ PM@99674 (ZOrder 2, anchors (0,0)-(1,1)); in a
+    /// rematch it is never shown.
     /// Unverified: the new nav's slot is 0 wide (Right offset 0 with equal X anchors), read as the data says.
     fn find_or_create_global_nav_and_social_panel(&mut self, cx: &mut Cx<'_>, want_nav: bool, want_social: bool) {
         let me = cx.w;
@@ -2108,8 +2109,18 @@ impl PreMatch {
             let found = nav::live(cx, "UI_SocialPanel").into_iter().rev().find(|&p| cx.view.visible_in_hierarchy(p));
             if found.is_some() {
                 self.social = found;
+            } else if self.queue() && self.social.is_none_or(|w| cx.view.is_destroyed(w)) {
+                let w = MenuView::create(cx, "UI_SocialPanel");
+                self.add_to_canvas(cx, w, 2, [0.0, 0.0, 1.0, 1.0]);
+                self.social = Some(w);
             }
         }
+    }
+
+    /// The social panel's IsOpen? (false with none up).
+    fn social_open(&self, cx: &mut Cx<'_>) -> bool {
+        let Some(sp) = self.social.filter(|&w| !cx.view.is_destroyed(w)) else { return false };
+        cx.visit::<SocialPanel, _>(sp, |p, cx| p.is_open(cx)).unwrap_or(false)
     }
 
     /// UI_Functions AddWidgetToCanvas(CanvasPanel_, w, AutoSize false, ZOrder, anchors, offsets 0).

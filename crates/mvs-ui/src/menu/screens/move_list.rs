@@ -20,6 +20,7 @@ use crate::menu::widgets::controls::buttons::IconButton;
 use crate::menu::widgets::controls::input_label::{InputLabel, InputLabelParams};
 use crate::menu::widgets::controls::interactor::{batch_set_context, set_focused};
 use crate::menu::widgets::controls::{find, wd};
+use crate::menu::widgets::nav::live;
 use crate::slate::{Margin, Vis, WidgetId};
 
 /// EInputActionModifier 1..4 and the arrow's render angle (UI_CharacterMoveRow @1065-1391: the arrow texture points
@@ -408,10 +409,12 @@ impl Controller for CharacterMoveList {
 }
 
 /// UI_Functions IsSocialPanelUsingShortcut?: FindOrCreateSocialPanel(false) (the newest UI_SocialPanel visible in its
-/// hierarchy), its Use Shortcut Binding.
-/// Deviation: the social panel is not ported (R7), so none is up and the answer is false.
-pub fn social_panel_uses_shortcut(_cx: &Cx<'_>) -> bool {
-    false
+/// hierarchy), its Use Shortcut Binding; false with none up.
+pub fn social_panel_uses_shortcut(cx: &Cx<'_>) -> bool {
+    let found = live(cx, "UI_SocialPanel").into_iter().rev().find(|&p| cx.view.visible_in_hierarchy(p));
+    found.is_some_and(|p| {
+        cx.view.tree().props(p).get("Use Shortcut Binding").and_then(serde_json::Value::as_bool).unwrap_or(false)
+    })
 }
 
 /// The pre-match's ShowMoveList PM@103760-104051: ShowModal-Generic(false, UI_CharacterMoveList, "movelist"), then
