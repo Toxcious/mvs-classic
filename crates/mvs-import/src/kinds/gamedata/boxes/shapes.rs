@@ -19,6 +19,26 @@ use crate::kind::KindError;
 pub const HIT_CHANNELS: [&str; 5] =
     ["Pawn", "DamageDestructible", "ProjectileDestructible", "ItemDestructible", "HurtBox"];
 
+/// The sizes a component's class gives it, which a template that keeps them does not save: UCapsuleComponent's
+/// constructor (exe 142916460) and USphereComponent's (1429a60f0).
+pub(crate) const CAPSULE_RADIUS: f64 = 22.0;
+pub(crate) const CAPSULE_HALF_HEIGHT: f64 = 44.0;
+pub(crate) const SPHERE_RADIUS: f64 = 32.0;
+
+/// The radius and half height of a shape component of class `ty` whose saved properties `saved` reads (a box has
+/// neither); `None` for another class.
+fn round_size<'v>(ty: &str, saved: impl Fn(&str) -> Option<&'v Value>) -> Option<(f64, f64)> {
+    match ty {
+        "CapsuleComponent" => Some((
+            num_or(saved("CapsuleRadius"), CAPSULE_RADIUS),
+            num_or(saved("CapsuleHalfHeight"), CAPSULE_HALF_HEIGHT),
+        )),
+        "SphereComponent" => Some((num_or(saved("SphereRadius"), SPHERE_RADIUS), 0.0)),
+        "BoxComponent" => Some((0.0, 0.0)),
+        _ => None,
+    }
+}
+
 pub const IDENTITY: Quat = [0.0, 0.0, 0.0, 1.0];
 
 pub fn rot_of(v: Option<&Value>) -> Quat {
@@ -339,8 +359,11 @@ pub fn pawn_shapes(k: &PawnShapeInput<'_>) -> Result<PawnShapes, KindError> {
         shape.is_2d = v.ends_with("2D");
         shape.capsule = c.ty == "CapsuleComponent" && keep_cap;
         shape.abs_scale = Some(abs_scale);
-        shape.radius = num_or(nn("SphereRadius").or_else(|| nn("CapsuleRadius")), 0.0) * un;
-        shape.half_height = num_or(nn("CapsuleHalfHeight"), 0.0) * un;
+        let Some((radius, half_height)) = round_size(&c.ty, nn) else {
+            return fail(format!("{v}: a hit or hurt shape of class {} (not handled)", c.ty));
+        };
+        shape.radius = radius * un;
+        shape.half_height = half_height * un;
         shape.overlaps = overlaps;
         if on_cap {
             shape.on_capsule = Some(true);
@@ -404,7 +427,9 @@ pub fn actor_shapes(
         if has("BoxExtent") {
             return fail(format!("{cls}: BoxComponent {name} on the mesh (not handled)"));
         }
-        if !has("SphereRadius") && !has("CapsuleRadius") {
+        let capsule = has("CapsuleRadius") || has("CapsuleHalfHeight");
+        // Unverified: a sphere or capsule that saves no size at all is not told from another component, and left out.
+        if !has("SphereRadius") && !capsule {
             continue;
         }
         let bi = get(c, "BodyInstance").and_then(Value::as_obj).cloned().unwrap_or_default();
@@ -415,13 +440,14 @@ pub fn actor_shapes(
         if truthy(get(c, "bAbsoluteScale")) || truthy(get(c, "bAbsoluteRotation")) {
             return fail(format!("{cls}: {name} has an absolute scale or rotation (not handled)"));
         }
-        let capsule = has("CapsuleRadius");
         let nn = |key: &str| get(c, key).filter(|x| !x.is_null());
         let bone = nn("socket").and_then(Value::as_str).map(str::to_owned);
         let mut shape = new_shape(name.clone(), BoxKind::Hit, bone.clone(), strings(get(c, "ComponentTags")));
         shape.capsule = capsule;
-        shape.radius = num_or(nn(if capsule { "CapsuleRadius" } else { "SphereRadius" }), 0.0) * mesh_scale;
-        shape.half_height = num_or(nn("CapsuleHalfHeight"), 0.0) * mesh_scale;
+        let ty = if capsule { "CapsuleComponent" } else { "SphereComponent" };
+        let (radius, half_height) = round_size(ty, nn).expect("a round class");
+        shape.radius = radius * mesh_scale;
+        shape.half_height = half_height * mesh_scale;
         if bone.is_none() {
             return fail(format!("{cls}: {name} on the mesh with no socket (not handled)"));
         }
@@ -439,4 +465,21 @@ pub fn actor_shapes(
         return fail(format!("{cls}: no hit shape on {mesh_comp}"));
     }
     Ok(shapes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A size equal to the class default is not saved (Finn's arms save a half height alone).
+    #[test]
+    fn an_unsaved_size_is_the_components_default() {
+        let half = Value::Num(30.0);
+        assert_eq!(round_size("CapsuleComponent", |n| (n == "CapsuleHalfHeight").then_some(&half)), Some((22.0, 30.0)));
+        assert_eq!(round_size("CapsuleComponent", |n| (n == "CapsuleRadius").then_some(&half)), Some((30.0, 44.0)));
+        assert_eq!(round_size("SphereComponent", |_| None), Some((32.0, 0.0)));
+        assert_eq!(round_size("SphereComponent", |n| (n == "SphereRadius").then_some(&half)), Some((30.0, 0.0)));
+        assert_eq!(round_size("BoxComponent", |_| None), Some((0.0, 0.0)));
+        assert_eq!(round_size("StaticMeshComponent", |_| None), None);
+    }
 }

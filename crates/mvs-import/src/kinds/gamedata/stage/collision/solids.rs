@@ -10,6 +10,7 @@ use mvs_data::{Props, Value};
 use mvs_math::js;
 use mvs_uasset::natives::static_mesh::read_static_mesh_tail;
 
+use super::super::super::boxes::shapes::{CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, SPHERE_RADIUS};
 use super::super::super::profiles::resolve_body;
 use super::super::super::shape::{fail, short_name};
 use super::super::super::transform::{
@@ -334,15 +335,10 @@ pub fn solids(
                     if col.flags == 0 {
                         continue;
                     }
-                    if !p.contains_key("CapsuleRadius") || !p.contains_key("CapsuleHalfHeight") {
-                        return fail(format!(
-                            "{nm}: a capsule with no stored CapsuleRadius / CapsuleHalfHeight (its native default is not read)"
-                        ));
-                    }
                     let w = ctx.world(&c)?;
                     let sc = w.scale;
-                    let r = n(&p, "CapsuleRadius") * js::min(sc[0].abs(), sc[1].abs());
-                    let hh = n(&p, "CapsuleHalfHeight") * sc[2].abs();
+                    let r = f(&p, "CapsuleRadius").unwrap_or(CAPSULE_RADIUS) * js::min(sc[0].abs(), sc[1].abs());
+                    let hh = f(&p, "CapsuleHalfHeight").unwrap_or(CAPSULE_HALF_HEIGHT) * sc[2].abs();
                     let ax = qrot(w.q, [0.0, 0.0, 1.0]);
                     let he = [0, 1, 2].map(|i| ax[i].abs() * js::max(hh - r, 0.0) + r);
                     let cm = Common { prof: col.prof, obj: col.obj, en: col.en, flags: col.flags, tags, step };
@@ -365,7 +361,7 @@ pub fn solids(
                         // the world scale
                         let w = ctx.world(&c)?;
                         let least = w.scale.iter().fold(f64::INFINITY, |m, v| js::min(m, v.abs()));
-                        let r = f(&p, "SphereRadius").unwrap_or(32.0) * least;
+                        let r = f(&p, "SphereRadius").unwrap_or(SPHERE_RADIUS) * least;
                         let cm = Common { prof: col.prof, obj: col.obj, en: col.en, flags: col.flags, tags, step };
                         add(
                             &mut sub,

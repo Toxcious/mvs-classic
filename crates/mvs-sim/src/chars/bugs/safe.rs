@@ -173,7 +173,8 @@ fn compute_static(w: &World, p: &Projectile) -> Option<SafeStatic> {
     let comp = |n: &str| obj(&a.components, n);
     let (cap, dc, hb) = (comp("Capsule"), comp("DamageCollision"), comp("Hitbox"));
     let r = num_of(w, p.cls, cap, "CapsuleRadius");
-    let hh = num_of(w, p.cls, cap, "CapsuleHalfHeight");
+    // (44, UCapsuleComponent's own, is not saved)
+    let hh = cap.and_then(|c| num(c, "CapsuleHalfHeight")).unwrap_or(44.0);
     let cap_bi = cap.and_then(|c| obj(c, "BodyInstance"));
     let set = sphere_settings(w, cap_bi, cls);
     if hh != r {
