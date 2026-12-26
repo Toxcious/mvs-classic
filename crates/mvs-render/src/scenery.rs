@@ -483,12 +483,18 @@ pub(crate) fn lightmap_params(lm: &InstanceLightmap, shadow_map: bool) -> Lightm
 // (FRichCurve::Eval: mvs-view curves.rs, where the actors' timelines read it too)
 pub use mvs_view::curves::{CurveKey, rich_curve};
 
-/// Load a stage's attachment transforms for renderer tests without creating a graphics device.
+/// Load a stage's attachment transforms (a custom map's by its map name) for renderer tests without creating a
+/// graphics device.
 #[cfg(test)]
 pub(crate) fn test_stage_state(store: &mvs_store::Store, key: &str) -> host::SceneryState {
-    let entry = StageDraw::load(store, &stage_key(key)).unwrap().scenery.entry;
+    let layout = mvs_stage::layout_of_map(key);
+    let base = layout.as_ref().map_or_else(|| stage_key(key), |l| l.base.clone());
+    let entry = StageDraw::load(store, &base).unwrap().scenery.entry;
     let bytes = store.kind("scenery").unwrap().bytes(&entry).unwrap();
-    let s = JsonBin::split(b"MVSC", &bytes, &entry).unwrap().parse::<SceneryHeader>(&entry).unwrap().scenery;
+    let mut s = JsonBin::split(b"MVSC", &bytes, &entry).unwrap().parse::<SceneryHeader>(&entry).unwrap().scenery;
+    if let Some(l) = &layout {
+        layout::apply_from_store(&mut s, l, store).unwrap();
+    }
     let meshes = s.skeletal.iter().map(|k| Arc::new(MeshInfo::load(store, &k.mesh).unwrap())).collect();
     SceneryRun::new(store, 0, Vec::new(), s.instances, s.skeletal, meshes, &s.rest).unwrap().state
 }

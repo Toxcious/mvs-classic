@@ -429,6 +429,8 @@ fn make(store_dir: &Path, adapter: Option<&str>, out: Option<&Path>, maps: &[Str
     let mut news_target = None;
     for (map, layout, to) in todo {
         let t0 = Instant::now();
+        // (a map's tile is the plain stage, as the build's are, whatever the player's switch; the news shows them)
+        r.set_decorations(layout.is_none());
         let made = match layout {
             Some(layout) => {
                 shot(&mut r, &target, &map, layout).and_then(|px| save(&px, [SIZE, SIZE], &to, out.is_none()))
@@ -501,9 +503,9 @@ fn run_shot(
     Ok(px?)
 }
 
-/// The holidays' news picture: `NEWS_STAGE` as the stage select's backdrop draws a beta stage, its decorations on
-/// (the renderer's default), through a still camera at the picture's shape; the renderer resized to it and its target
-/// made (`target`) on the first.
+/// The holidays' news picture: `NEWS_STAGE` as the stage select's backdrop draws a beta stage, its decorations on,
+/// through a still camera at the picture's shape; the renderer resized to it and its target made (`target`) on the
+/// first.
 fn news_shot(r: &mut Renderer, target: &mut Option<mvs_render::gpu::Texture>) -> Result<Vec<u8>> {
     r.resize(NEWS_SIZE)?;
     if target.is_none() {

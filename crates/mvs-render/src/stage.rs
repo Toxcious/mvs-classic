@@ -52,8 +52,8 @@ pub struct StagePrep {
     sc: crate::scenery::SceneryOut,
     /// A custom stage's own shapes, lights and snow (its layout's).
     own: crate::stage_look::OwnLook,
-    /// A beta stage (no custom layout over it): it takes its Christmas decorations.
-    beta: bool,
+    /// Whose Christmas decorations it takes: the stage's key, or a custom stage's map name.
+    decor: String,
     surfaces: SurfacePrep,
     /// A loader's recorded copies and writes (None: made on the frame thread's context).
     recorded: Option<Recorded>,
@@ -173,6 +173,7 @@ fn prepare_stage(
     let surfaces = SurfacePrep::prepare(gpu, assets, layout, surfaces_cached)?;
     let ms = t0.elapsed().as_secs_f64() * 1e3;
     Ok(StagePrep {
+        decor: layout.map_or_else(|| key.clone(), |l| mvs_stage::map_name(&l.key)),
         key,
         draw,
         data,
@@ -182,7 +183,6 @@ fn prepare_stage(
         sky,
         sc,
         own,
-        beta: layout.is_none(),
         surfaces,
         recorded: None,
         ms,
@@ -224,7 +224,7 @@ impl Renderer {
             self.gpu().run_recorded(r);
         }
         self.set_surfaces(p.surfaces);
-        let StagePrep { key, draw, data, shadows, vlm, view, sky, mut sc, own: own_look, beta, .. } = p;
+        let StagePrep { key, draw, data, shadows, vlm, view, sky, mut sc, own: own_look, decor, .. } = p;
         let store = self.assets().store();
         let (mut statics, key_channel) = stage_meshes(self, &draw, &data)?;
         let mut run = crate::scenery::SceneryRun::new(
@@ -241,8 +241,8 @@ impl Renderer {
         statics.append(&mut sc.statics);
         statics.extend(own);
         statics.extend(crate::ism::foliage_statics(self, &mut sc)?);
-        // (the port's own: a beta stage's Christmas presents, last)
-        let presents = if beta { crate::decor::statics(&key) } else { Vec::new() };
+        // (the port's own: the stage's Christmas presents, last)
+        let presents = crate::decor::statics(&decor);
         let decor_statics = statics.len()..statics.len() + presents.len();
         statics.extend(presents);
         // A lightmap in a level with no volumetric lightmap (one with no build data) is refused.
@@ -260,7 +260,7 @@ impl Renderer {
         // (a custom stage's own lights, then its shapes and snow)
         radial.extend(own_look.lights());
         self.stage_look.set(&self.gpu, &self.assets, own_look)?;
-        self.decor.set(&self.gpu, &self.assets, beta.then_some(key.as_str()), decor_statics)?;
+        self.decor.set(&self.gpu, &self.assets, &decor, decor_statics)?;
         eprintln!(
             "stage {key}: {} static meshes ({} lightmapped), {} directional and {} radial lights, volumetric \
              lightmap {}, atmospheric fog {}",

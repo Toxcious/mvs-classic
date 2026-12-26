@@ -1,6 +1,6 @@
-//! Christmas decorations (the port's own). The layout for each stage in decor/layouts.json places the presents,
-//! garlands, ribbons, wreaths and lights in world cm. The presents are stage statics, wrapped by the
-//! look (look/decor.hlsl). Decorations draw under the fighters. The solid pieces take the scene's
+//! Christmas decorations (the port's own). The layout for each stage in decor/layouts.json (by its key, a
+//! custom map by its map name) places the presents, garlands, ribbons, wreaths and lights in world cm. The presents
+//! are stage statics, wrapped by the look (look/decor.hlsl). Decorations draw under the fighters. The solid pieces take the scene's
 //! lighting before fog, the bulbs shine over the weather. The player's switch affects only the picture.
 //!
 //! A shape may ride a part of the stage that moves or breaks (`ride`: a scenery instance or skeletal mesh by name;
@@ -265,16 +265,16 @@ pub struct Decor {
 }
 
 impl Decor {
-    /// The decorations of the stage `key` (None: a stage that has none, as a custom stage), its presents at
-    /// `statics` of the renderer's statics; the look compiled when they draw and it is not yet.
+    /// The decorations of the stage `key` (one with none in the file has none), its presents at `statics` of the
+    /// renderer's statics; the look compiled when they draw and it is not yet.
     pub(crate) fn set(
         &mut self,
         gpu: &Gpu,
         assets: &crate::assets::Assets,
-        key: Option<&str>,
+        key: &str,
         statics: Range<usize>,
     ) -> Result<()> {
-        let layout = key.and_then(|k| layouts().get(k));
+        let layout = layouts().get(key);
         self.pieces = layout.map_or_else(Vec::new, |l| {
             l.shapes
                 .iter()
@@ -439,7 +439,10 @@ mod tests {
     #[test]
     fn layouts_read() {
         let l = layouts();
-        assert_eq!(l.len(), 18);
+        assert_eq!(l.len(), 21);
+        for key in l.keys().filter(|k| k.starts_with(mvs_stage::MAP_PREFIX)) {
+            assert!(mvs_stage::layout_of_map(key).is_some(), "{key}: no such map");
+        }
         for (key, d) in l {
             for s in &d.shapes {
                 assert!(ENTRIES.iter().any(|e| e.0 == s.entry), "{key}: {}", s.entry);

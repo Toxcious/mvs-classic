@@ -275,7 +275,7 @@ pub struct Renderer {
     pub winter_at: Option<crate::winter::WinterAt>,
     /// (the port's own) A custom stage's own shapes, lights and snow (its layout's), set with the stage.
     pub(crate) stage_look: crate::stage_look::StageLook,
-    /// (the port's own) The Christmas decorations of a beta stage (`decor.rs`), set with the stage.
+    /// (the port's own) The Christmas decorations of the stage (`decor.rs`), set with the stage.
     pub(crate) decor: crate::decor::Decor,
     /// (the port's own, dev) The pictures a filmed clip stands in the stage (`card.rs`).
     cards: crate::card::Cards,
