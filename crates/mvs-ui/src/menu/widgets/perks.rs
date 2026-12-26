@@ -1294,11 +1294,13 @@ impl PerksSublist {
         let l = Self::list(cx);
         let c = ctx.to_string();
         run_on::<GridItemList>(cx, l, move |list, cx| list.update_context(cx, &c));
+        let p = self.player_index;
         for (w, _) in self.items.clone() {
             let i = PerkItem::interactor(cx, w);
             if let Some(s) = ist(cx, i) {
-                s.player_index = self.player_index;
+                s.player_index = p;
             }
+            on_item(cx, w, move |it, _| it.player_index = p);
         }
     }
 
@@ -2428,10 +2430,14 @@ impl PerksEquipper {
                 s.player_index = self.player_index;
             }
         }
-        let c = ctx.to_string();
-        Self::on_lists(cx, move |l, cx| l.update_context(cx, &c));
+        // the lists take the page's Player Index here too: PreConstruct ran before the owner set it
         let c = ctx.to_string();
         let p = self.player_index;
+        Self::on_lists(cx, move |l, cx| {
+            l.player_index = p;
+            l.update_context(cx, &c);
+        });
+        let c = ctx.to_string();
         Self::on_loadout(cx, move |l, cx| l.update_context(cx, &c, p));
     }
 
