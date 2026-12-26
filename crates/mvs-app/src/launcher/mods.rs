@@ -6,10 +6,12 @@
 //!
 //! Every file here is the player's, read as untrusted: a zip or a pak that does not read is a note, never a panic.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Instant, SystemTime};
 
+use super::folders;
 use mvs_pak::mods::{ModList, ModReport, display_name, mod_paks, scan};
 use mvs_release::zip;
 use mvs_ui::launcher::mods::{Applied, ModFile, ModsView, on_count, rows};
@@ -67,6 +69,8 @@ pub struct Mods {
     /// The last apply failed: why.
     pub failed: Option<String>,
     migration: Vec<Note>,
+    /// Saved keys awaiting a successful move or resolution of a duplicate.
+    conflicts: Vec<String>,
     last_scan: Option<Instant>,
     /// The add going on: its files' notes when it is done.
     adding: Option<Receiver<Vec<Note>>>,
@@ -243,7 +247,7 @@ impl Mods {
     }
 
     pub fn remove(&mut self, file: &str) {
-        if self.adding() || !self.seen.iter().any(|e| e.file == file) {
+        if self.adding() || !self.seen.iter().any(|e| e.file == file) || self.conflicts.iter().any(|key| key == file) {
             return;
         }
         self.notes.clear();
@@ -255,26 +259,10 @@ impl Mods {
 
     /// The mods of the data folder `data`: its list read (none: every mod on), the folder looked at.
     pub fn new(data: &Path) -> Mods {
-        let migration = super::folders::migrate(data);
         let file = data.join("mods.json");
-        let dir = data.join(super::folders::COSMETICS);
-        let mut list = ModList::load(&file);
-        // A pak previously installed at mods/cosmetics/name.pak stays where it is.
-        // Its old key included the folder. Keep its order and switch on the first scan.
-        let mut renamed = false;
-        for i in 0..list.mods.len() {
-            let Some((folder, name)) = list.mods[i].file.split_once('/') else { continue };
-            if folder.eq_ignore_ascii_case("cosmetics")
-                && !name.contains(['/', '\\'])
-                && mvs_pak::mods::plain_name(name)
-                && dir.join(name).is_file()
-                && !dir.join(&list.mods[i].file).exists()
-                && !list.mods.iter().any(|m| m.file.eq_ignore_ascii_case(name))
-            {
-                list.mods[i].file = name.to_owned();
-                renamed = true;
-            }
-        }
+        let dir = data.join(folders::COSMETICS);
+        let list = ModList::load(&file);
+        let migration = folders::migrate(data, &list);
         let mut m = Mods {
             dir,
             list,
@@ -287,12 +275,10 @@ impl Mods {
             answered: 0,
             failed: None,
             migration,
+            conflicts: Vec::new(),
             last_scan: None,
             adding: None,
         };
-        if renamed {
-            m.save();
-        }
         m.rescan();
         m.answered = m.changes;
         m
@@ -321,18 +307,71 @@ impl Mods {
         self.changes += 1;
     }
 
+    /// Before scanning drops a legacy cosmetics/name.pak key, carry its switch to the one
+    /// remaining file. A player can also resolve a conflict while the launcher is open.
+    fn reconcile(&mut self, old: &Path) -> bool {
+        let list = &mut self.list.mods;
+        let mut changed = false;
+        for i in 0..list.len() {
+            if self.last_scan.is_some() && !self.conflicts.contains(&list[i].file) {
+                continue;
+            }
+            let Some(name) = folders::cosmetic_name(&list[i].file) else { continue };
+            if !self.dir.join(name).is_file() || self.dir.join(&list[i].file).exists() || old.join(name).is_file() {
+                continue;
+            }
+            if let Some(other) = list.iter().position(|m| m.file.eq_ignore_ascii_case(name)) {
+                // Either key may be stale. Keep it off if either was off.
+                if !list[i].on && list[other].on {
+                    list[other].on = false;
+                    changed = true;
+                }
+            } else {
+                list[i].file = name.to_owned();
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// The folder looked at again: the list brought in line (saved when it changed), a file of another size or
     /// time marks the layer as to build. True when something changed.
     pub fn rescan(&mut self) -> bool {
-        self.last_scan = Some(Instant::now());
         let (seen, deep) = look(&self.dir);
-        let mut changed = false;
         // A mod the migration could not move yet keeps its place and switch for the next start.
         let old = self.dir.parent().map(Path::to_path_buf).unwrap_or_default();
-        let waits = |file: &str| mvs_pak::mods::plain_name(file) && old.join(file).is_file();
-        if scan(&self.dir, &mut self.list, waits) {
-            changed = true;
+        let waits = |file: &str| {
+            mvs_pak::mods::plain_name(file)
+                && old.join(file).is_file()
+                // For cosmetics/name.pak the old path is also the new loose pak's path.
+                && folders::cosmetic_name(file).is_none_or(|name| old.join(name).is_file())
+        };
+        let mut changed = self.reconcile(&old);
+        self.last_scan = Some(Instant::now());
+        changed |= scan(&self.dir, &mut self.list, waits);
+        // The list matches names ignoring case. A previous move may have changed a folder's
+        // spelling (Fighters to fighters), which matters when opening a file on Linux.
+        for entry in &mut self.list.mods {
+            if let Some(found) = seen.iter().find(|s| s.file.eq_ignore_ascii_case(&entry.file))
+                && found.file != entry.file
+                && !self.dir.join(&entry.file).is_file()
+                && !waits(&entry.file)
+            {
+                entry.file.clone_from(&found.file);
+                changed = true;
+            }
+        }
+        if changed {
             self.save();
+        }
+        let conflicts = if self.migration.is_empty() {
+            Vec::new()
+        } else {
+            self.list.mods.iter().filter(|m| waits(&m.file)).map(|m| m.file.clone()).collect()
+        };
+        if conflicts != self.conflicts {
+            self.conflicts = conflicts;
+            changed = true;
         }
         if seen != self.seen {
             changed = true;
@@ -401,22 +440,37 @@ impl Mods {
         }
     }
 
-    /// The mod `file` moved to the list's place `to` (the last place at most).
+    /// Keep disputed files in the saved list. Only show and apply the ones with a known owner.
+    fn visible(&self) -> Cow<'_, ModList> {
+        if self.conflicts.is_empty() {
+            return Cow::Borrowed(&self.list);
+        }
+        let mut list = self.list.clone();
+        list.mods.retain(|m| !self.conflicts.contains(&m.file));
+        Cow::Owned(list)
+    }
+
+    /// A drag counts only visible rows. Leave the other switches in their saved slots.
     pub fn move_to(&mut self, file: &str, to: usize) {
-        let Some(from) = self.list.mods.iter().position(|m| m.file == file) else { return };
-        let to = to.min(self.list.mods.len() - 1);
+        let mut visible = self.visible().into_owned().mods;
+        let Some(from) = visible.iter().position(|m| m.file == file) else { return };
+        let to = to.min(visible.len() - 1);
         if from == to {
             return;
         }
-        let e = self.list.mods.remove(from);
-        self.list.mods.insert(to, e);
+        let e = visible.remove(from);
+        visible.insert(to, e);
+        let slots = self.list.mods.iter_mut().filter(|m| !self.conflicts.contains(&m.file));
+        for (slot, entry) in slots.zip(visible) {
+            *slot = entry;
+        }
         self.changed();
         self.save();
     }
 
     /// The paks the layer is built from now (lowest priority first), and their mods' names.
     pub fn paks(&self) -> (Vec<PathBuf>, Vec<String>) {
-        let paks: Vec<_> = mod_paks(&self.dir, &self.list).into_iter().filter(|p| p.is_file()).collect();
+        let paks: Vec<_> = mod_paks(&self.dir, &self.visible()).into_iter().filter(|p| p.is_file()).collect();
         let names = paks.iter().map(|p| display_name(&file_name(p))).collect();
         (paks, names)
     }
@@ -466,13 +520,14 @@ impl Mods {
         for n in &self.deep {
             notes.push(Note::new(w::deep_pak(n), Tone::Warn));
         }
+        let visible = self.visible();
         ModsView {
             use_mods: self.list.use_mods,
             folder: self.dir.display().to_string(),
-            rows: rows(&self.list, &files, self.report.as_ref()),
+            rows: rows(&visible, &files, self.report.as_ref()),
             applied,
             notes,
-            on: on_count(&self.list),
+            on: on_count(&visible),
         }
     }
 }
@@ -786,6 +841,246 @@ mod tests {
             assert_eq!(fs::read(m.dir().join("same.pak")).unwrap(), b"new");
             assert_eq!(fs::read(root.join("same.pak")).unwrap(), b"old");
             assert_eq!(m.migration.len(), 1);
+        }
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn migration_keeps_both_same_named_paks_with_their_own_switches_and_sidecars() {
+        use std::fs;
+        let data = temp("same-name");
+        let root = data.join("mods");
+        let to = root.join("cosmetics");
+        fs::create_dir_all(&to).unwrap();
+        for ext in ["pak", "sig", "utoc", "ucas"] {
+            fs::write(root.join(format!("Skin.{ext}")), b"loose").unwrap();
+            let stem = if cfg!(windows) && ext == "sig" { "SKIN" } else { "Skin" };
+            fs::write(to.join(format!("{stem}.{ext}")), b"nested").unwrap();
+        }
+        fs::write(root.join("Voice.pak"), b"voice").unwrap();
+        let file = data.join("mods.json");
+        fs::write(
+            &file,
+            br#"{"mods":[{"file":"cosmetics/Skin.pak","on":false},{"file":"Voice.pak"},{"file":"Skin.pak"}]}"#,
+        )
+        .unwrap();
+        let saved = ModList::load(&file);
+        for _ in 0..2 {
+            let m = Mods::new(&data);
+            assert!(m.migration.is_empty(), "{:?}", m.migration);
+            assert_eq!(m.list, saved);
+            assert_eq!(m.paks().0, [to.join("Voice.pak"), to.join("Skin.pak")]);
+            for ext in ["pak", "sig", "utoc", "ucas"] {
+                assert_eq!(fs::read(to.join(format!("Skin.{ext}"))).unwrap(), b"loose");
+                assert_eq!(fs::read(to.join(format!("cosmetics/Skin.{ext}"))).unwrap(), b"nested");
+            }
+        }
+        let mut m = Mods::new(&data);
+        m.toggle("cosmetics/Skin.pak");
+        m.toggle("Skin.pak");
+        let mut m = Mods::new(&data);
+        assert_eq!(m.paks().0, [to.join("cosmetics/Skin.pak"), to.join("Voice.pak")]);
+        m.remove("cosmetics/Skin.pak");
+        let m = Mods::new(&data);
+        assert_eq!(m.list.mods.len(), 2);
+        assert_eq!(m.paks().0, [to.join("Voice.pak")]);
+        assert_eq!(fs::read(to.join("Skin.pak")).unwrap(), b"loose");
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn a_partial_separation_keeps_the_loose_sidecars_for_the_retry() {
+        use std::fs;
+        let data = temp("partial-move");
+        let root = data.join("mods");
+        let to = root.join("cosmetics");
+        let nested = to.join("cosmetics");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(root.join("Skin.pak"), b"loose").unwrap();
+        fs::write(root.join("Skin.sig"), b"loose sig").unwrap();
+        fs::write(root.join("Skin.utoc"), b"loose utoc").unwrap();
+        fs::write(to.join("Skin.pak"), b"nested").unwrap();
+        // One sidecar already moved, another one still blocked.
+        fs::write(nested.join("Skin.sig"), b"nested sig").unwrap();
+        fs::write(to.join("Skin.ucas"), b"nested ucas").unwrap();
+        fs::write(nested.join("Skin.ucas"), b"block").unwrap();
+        fs::write(
+            data.join("mods.json"),
+            br#"{"mods":[{"file":"cosmetics/Skin.pak","on":false},{"file":"Skin.pak"}]}"#,
+        )
+        .unwrap();
+        let m = Mods::new(&data);
+        assert!(!m.migration.is_empty());
+        assert!(m.paks().0.is_empty());
+        assert_eq!(fs::read(root.join("Skin.sig")).unwrap(), b"loose sig");
+        assert_eq!(fs::read(root.join("Skin.utoc")).unwrap(), b"loose utoc");
+        assert_eq!(fs::read(nested.join("Skin.ucas")).unwrap(), b"block");
+        fs::remove_file(nested.join("Skin.ucas")).unwrap();
+        for _ in 0..2 {
+            let m = Mods::new(&data);
+            assert!(m.migration.is_empty(), "{:?}", m.migration);
+            assert_eq!(m.paks().0, [to.join("Skin.pak")]);
+            assert_eq!(fs::read(to.join("Skin.pak")).unwrap(), b"loose");
+            assert_eq!(fs::read(to.join("Skin.sig")).unwrap(), b"loose sig");
+            assert_eq!(fs::read(to.join("Skin.utoc")).unwrap(), b"loose utoc");
+            assert_eq!(fs::read(nested.join("Skin.pak")).unwrap(), b"nested");
+            assert_eq!(fs::read(nested.join("Skin.sig")).unwrap(), b"nested sig");
+            assert_eq!(fs::read(nested.join("Skin.ucas")).unwrap(), b"nested ucas");
+        }
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn resolving_a_conflict_with_the_library_open_keeps_the_disabled_copy_off() {
+        use std::fs;
+        let data = temp("resolve-live");
+        let root = data.join("mods");
+        let to = root.join("cosmetics");
+        fs::create_dir_all(&to).unwrap();
+        fs::write(to.join("cosmetics"), b"block").unwrap();
+        fs::write(to.join("Skin.pak"), b"nested").unwrap();
+        fs::write(root.join("Skin.pak"), b"loose").unwrap();
+        fs::write(root.join("A.pak"), b"a").unwrap();
+        fs::write(root.join("B.pak"), b"b").unwrap();
+        fs::write(
+            data.join("mods.json"),
+            br#"{"mods":[{"file":"A.pak"},{"file":"cosmetics/Skin.pak","on":false},{"file":"B.pak"}]}"#,
+        )
+        .unwrap();
+        let mut m = Mods::new(&data);
+        let view = m.view(false, false);
+        assert!(!view.notes.is_empty());
+        assert_eq!(view.on, 2);
+        assert_eq!(view.rows.iter().map(|r| r.file.as_str()).collect::<Vec<_>>(), ["A.pak", "B.pak"]);
+        assert_eq!(m.list.mods.len(), 4);
+        m.move_to("B.pak", 0);
+        assert_eq!(m.list.mods[1].file, "cosmetics/Skin.pak");
+        let active = [to.join("B.pak"), to.join("A.pak")];
+        assert_eq!(m.paks().0, active);
+        fs::rename(root.join("Skin.pak"), data.join("loose.pak")).unwrap();
+        assert!(m.rescan());
+        for m in [m, Mods::new(&data)] {
+            let view = m.view(false, false);
+            assert_eq!(view.on, 2);
+            assert_eq!(view.rows.len(), 3);
+            assert!(!view.rows.iter().find(|r| r.file == "Skin.pak").unwrap().on);
+            assert_eq!(m.paks().0, active);
+        }
+        assert_eq!(fs::read(to.join("Skin.pak")).unwrap(), b"nested");
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn migration_never_guesses_which_copy_an_ambiguous_switch_belongs_to() {
+        use std::fs;
+        for old in [None, Some(true), Some(false)] {
+            let data = temp("ambiguous");
+            let root = data.join("mods");
+            let to = root.join("cosmetics");
+            fs::create_dir_all(&to).unwrap();
+            fs::write(root.join("Skin.pak"), b"old").unwrap();
+            fs::write(to.join("Skin.pak"), b"new").unwrap();
+            if let Some(on) = old {
+                fs::write(data.join("mods.json"), format!(r#"{{"mods":[{{"file":"Skin.pak","on":{on}}}]}}"#)).unwrap();
+            }
+            for _ in 0..2 {
+                let mut m = Mods::new(&data);
+                assert_eq!(m.migration.len(), 1);
+                assert_eq!(m.list.mods.len(), 1);
+                assert_eq!(m.list.mods[0].on, old.unwrap_or(true));
+                assert!(m.paks().0.is_empty());
+                m.remove("Skin.pak");
+                assert_eq!(fs::read(root.join("Skin.pak")).unwrap(), b"old");
+                assert_eq!(fs::read(to.join("Skin.pak")).unwrap(), b"new");
+            }
+            fs::remove_dir_all(data).unwrap();
+        }
+    }
+
+    #[test]
+    fn migration_keeps_a_saved_subfolder_switch_when_the_loose_file_is_new() {
+        use std::fs;
+        let data = temp("nested-only");
+        let root = data.join("mods");
+        let to = root.join("cosmetics");
+        fs::create_dir_all(&to).unwrap();
+        fs::write(root.join("Skin.pak"), b"loose").unwrap();
+        fs::write(to.join("Skin.pak"), b"nested").unwrap();
+        fs::write(data.join("mods.json"), br#"{"mods":[{"file":"cosmetics/Skin.pak","on":false}]}"#).unwrap();
+        for _ in 0..2 {
+            let m = Mods::new(&data);
+            assert_eq!(m.list.mods.len(), 2);
+            assert!(!m.list.mods[0].on);
+            assert_eq!(m.paks().0, [to.join("Skin.pak")]);
+            assert_eq!(fs::read(to.join("Skin.pak")).unwrap(), b"loose");
+            assert_eq!(fs::read(to.join("cosmetics/Skin.pak")).unwrap(), b"nested");
+        }
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn a_stale_key_does_not_reenable_a_disabled_pak() {
+        use std::fs;
+        let data = temp("stale-key");
+        let to = data.join("mods/cosmetics");
+        fs::create_dir_all(&to).unwrap();
+        fs::write(to.join("Skin.pak"), b"only").unwrap();
+        fs::write(
+            data.join("mods.json"),
+            br#"{"mods":[{"file":"Skin.pak"},{"file":"cosmetics/Skin.pak","on":false}]}"#,
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let m = Mods::new(&data);
+            assert_eq!(m.list.mods.len(), 1);
+            assert!(!m.list.mods[0].on);
+            assert!(m.paks().0.is_empty());
+            assert_eq!(fs::read(to.join("Skin.pak")).unwrap(), b"only");
+        }
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn migration_finds_mixed_case_category_folders_on_both_filesystems() {
+        use std::fs;
+        let data = temp("case");
+        for name in ["Cosmetics", "Fighters"] {
+            let dir = data.join("mods").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(format!("{name}.pak")), name.as_bytes()).unwrap();
+        }
+        fs::write(
+            data.join("mods.json"),
+            br#"{"mods":[{"file":"Fighters/Fighters.pak"},{"file":"Cosmetics/Cosmetics.pak","on":false}]}"#,
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let m = Mods::new(&data);
+            assert!(m.migration.is_empty(), "{:?}", m.migration);
+            assert_eq!(m.list.mods.len(), 2);
+            assert!(!m.list.mods[1].on);
+            assert_eq!(fs::read(m.dir().join(&m.list.mods[1].file)).unwrap(), b"Cosmetics");
+            let paks = m.paks().0;
+            assert_eq!(paks.len(), 1);
+            assert_eq!(fs::read(&paks[0]).unwrap(), b"Fighters");
+        }
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn migration_recovers_the_actual_spelling_of_an_already_moved_folder() {
+        use std::fs;
+        let data = temp("already-moved");
+        let to = data.join("mods/cosmetics/fighters");
+        fs::create_dir_all(&to).unwrap();
+        fs::write(to.join("Skin.pak"), b"skin").unwrap();
+        fs::write(data.join("mods.json"), br#"{"mods":[{"file":"Fighters/Skin.pak"}]}"#).unwrap();
+        for _ in 0..2 {
+            let m = Mods::new(&data);
+            assert_eq!(m.list.mods.len(), 1);
+            let paks = m.paks().0;
+            assert_eq!(paks.len(), 1);
+            assert_eq!(fs::read(&paks[0]).unwrap(), b"skin");
         }
         fs::remove_dir_all(data).unwrap();
     }
