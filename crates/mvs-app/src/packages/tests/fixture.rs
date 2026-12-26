@@ -127,7 +127,7 @@ fn presentation_changes_the_visual_digest_and_revision_only() {
         assert_eq!(hash(&simple), hash(&presented), "cosmetic changes altered tick {tick}");
     }
 
-    // Hash the file itself, including bytes that disappear in a JSON round trip.
+    // Formatting a presentation leaves its expanded content unchanged.
     let path = folder.join("presentation.json");
     let mut bytes = fs::read(&path).unwrap();
     bytes.push(b'\n');
@@ -135,8 +135,8 @@ fn presentation_changes_the_visual_digest_and_revision_only() {
     let edited = dir.read().unwrap();
     let c = &edited.0[0];
     assert_eq!(b.play, c.play);
-    assert_ne!(b.visual, c.visual);
-    assert_ne!(b.digest, c.digest);
+    assert_eq!(b.visual, c.visual);
+    assert_eq!(b.digest, c.digest);
 
     fs::remove_file(path).unwrap();
     let error = dir.read().unwrap_err();

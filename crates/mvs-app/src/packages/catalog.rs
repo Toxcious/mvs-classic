@@ -268,9 +268,10 @@ impl Header {
         hash.update(&bytes);
         let definition = if m.simulation.is_some() {
             let err = |why: String| format!("{} {} simulation: {why}", m.id, path.display());
-            let (json, samples) = author::simulation(path).map_err(err)?;
-            hash_simulation(&mut hash, &mut play, &json, &samples);
-            let def = definition.with_simulation(&json, &samples).map_err(err)?;
+            let (document, samples) = author::simulation_source(path).map_err(err)?;
+            let json = &document.bytes;
+            hash_simulation(&mut hash, &mut play, json, &samples);
+            let def = definition.with_simulation(json, &samples).map_err(|why| err(document.explain(&why)))?;
             for (i, perk) in m.perks.iter().enumerate() {
                 if !def.has_perk(&perk.id) {
                     return Err(err(format!("perks[{i}].id {} is missing from simulation.json status.perks", perk.id)));
@@ -377,12 +378,13 @@ impl Header {
             return Err(at("rig requires moves".into()));
         }
         let presentation = if m.presentation.is_some() {
-            let bytes = author::presentation(path).map_err(at)?;
+            let document = author::presentation_source(path).map_err(at)?;
+            let bytes = &document.bytes;
             visual.update(b"mvs-fighter:presentation:1\0");
             visual.update((bytes.len() as u64).to_le_bytes());
-            visual.update(&bytes);
-            let (record, source) = super::presentation::Presentation::parse(path, &bytes, &m.costumes, &mut visual)
-                .map_err(|why| at(format!("presentation.json: {why}")))?;
+            visual.update(bytes);
+            let (record, source) = super::presentation::Presentation::parse(path, bytes, &m.costumes, &mut visual)
+                .map_err(|why| at(document.explain(&why)))?;
             // HUD-only pictures need no matching menu row. Load them only
             // after validating the presentation and only for selected fighters.
             for icon in record.hud.pictures() {

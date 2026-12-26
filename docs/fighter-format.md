@@ -114,6 +114,82 @@ Keep `fighter.toml` and `files.toml` at the root. Reserve `moves/` for the short
   Reopen the Lab after changing the map. [Check your package](making-fighters.md#check-a-package)
   before sharing it.
 
+## Split JSON files
+
+For a [full simulation package](#full-simulation-packages), keep `simulation.json` as one document
+or move individual values into their own JSON files. The same rule applies to
+[`presentation.json`](fighter-presentation.md#split-presentation-files). The loader follows each
+`$include` and puts the file's value in that exact spot before checking the document.
+
+For example, this is the **value of `timeline`** in a simulation with a one-second clip named
+`PackageBody`. The neutral ground attack selects the `Palm` montage. The example only plays
+the clip. It has no hit events.
+
+```json
+{
+  "normal_ground": [{
+    "RequiredButtonInput": 0, "RequiredDirectionInput": 4,
+    "AttackMontage": "Palm", "Conditions": [null], "AllowPreAttackRotation": false
+  }],
+  "normal_air": [], "special_ground": [], "special_air": [],
+  "montages": {
+    "Palm": {"$include": "gameplay/attacks/neutral.json"}
+  },
+  "branch_groups": {}, "sequences": {}
+}
+```
+
+Save this complete value in `gameplay/attacks/neutral.json`. The parent already supplies the
+key `Palm`. The `name` inside the montage must match it.
+
+```json
+{
+  "name": "Palm", "length": 1, "blendIn": 0, "blendOut": 0.1, "autoBlendOut": true,
+  "blendOutTriggerTime": -1, "rateScale": 1,
+  "sections": [
+    {"name": "Begin", "t": 0, "next": "Finish"},
+    {"name": "Finish", "t": 0.5, "next": "None"}
+  ],
+  "slots": [{
+    "slot": "FullBody",
+    "segments": [{"anim": "PackageBody", "animType": "AnimSequence",
+                  "start": 0, "a0": 1, "a1": 0, "rate": 1, "loops": 1}]
+  }],
+  "notifies": []
+}
+```
+
+### Paths and order
+
+- An include is an object with exactly one key, `$include`, and a string path.
+  An included file holds one complete JSON value of the type expected at that spot.
+  An array included in an array occupies one position. The loader never merges or sorts
+  definitions or scans folders for them.
+- Use the actual path from the folder containing `fighter.toml`, even inside another included file.
+  You can put the first example in `gameplay/timeline.json` and replace the value of `timeline`
+  with `{"$include":"gameplay/timeline.json"}`. The inner path stays `gameplay/attacks/neutral.json`.
+- Use `.json` files, forward slashes and the [package path rules](#organizing-files). Leave `moves/`
+  for short-form TOML. An include names its file directly, without a `files.toml` entry.
+  A file cannot include itself, even through another file.
+- The loader removes whitespace outside strings in both single-file and split documents.
+  Splitting or reindenting alone leaves checksums unchanged. Keep object keys and array entries
+  in the same order. Preserve string escapes and number spelling, including `1` versus `1.0`.
+
+### Size limits
+
+| Document | Source files together | Assembled JSON without extra whitespace |
+| --- | --- | --- |
+| `simulation.json` | 48 MiB | 12 MiB |
+| `presentation.json` | 8 MiB | 2 MiB |
+
+Before removing whitespace, each individual file is limited to 12 MiB for simulation or
+2 MiB for presentation. Each array or object can have up to 32,768 entries.
+
+Each document allows up to 1,024 includes. From the main document you can follow up to 12
+includes in a chain. Each use of a file counts again toward the include count and source size.
+Keep the assembled JSON within 48 levels of nesting. The [package limits](#files-of-a-package)
+apply to the entire fighter, including its JSON files and assets.
+
 ## The header
 
 These are top-level keys of `fighter.toml`. In TOML a plain key must come before the
@@ -503,10 +579,9 @@ is incomplete. Keep the creator, page, costume, move list and perk descriptions
 in the manifest. You can also add a [script](#script-bindings). Leave out
 the moves folder, short moves, profile, top-level `state` and `guards`.
 
-The [gameplay checksum](making-fighters.md#playing-online) and package revision include the lengths and exact
-bytes of both simulation files and, when declared, `fighter.wasm`. They
-also include the script settings and binding order. Even a whitespace
-change to the JSON changes the revision. Editing the script alone leaves
+The [gameplay checksum](making-fighters.md#playing-online) and package revision include the
+[assembled JSON](#split-json-files), the bytes of `samples.bin` and, when declared, `fighter.wasm`.
+They also include the script settings and binding order. Editing the script alone leaves
 the visual checksum unchanged.
 
 To supply the fighter's model, costumes, menu poses, effects, HUD and sounds,
@@ -514,7 +589,7 @@ add `presentation = 1` to this header. See [Fighter presentation](fighter-presen
 for the files, examples and checks. Omit it while testing moves with the Lab body.
 
 The [simulation compiler](../crates/mvs-sim/src/package/full.rs) reads one
-JSON object up to 12 MiB. Its required sections are listed below. The Rust
+JSON object up to 12 MiB after assembly. Its required sections are listed below. The Rust
 types linked here give the field names, defaults and bounds for version 1.
 The compiler rejects repeated object keys and checks references before play.
 Keep the simulation within 1,500,000 JSON values, counting arrays and

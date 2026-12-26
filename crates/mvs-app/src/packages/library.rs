@@ -21,37 +21,77 @@ struct Shelf {
 /// The player's folder, and a creator's own while they use the offline Lab.
 static SHELVES: Mutex<Vec<Shelf>> = Mutex::new(Vec::new());
 
-fn files(dir: &Path, out: &mut Stamp) {
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        if let Ok(m) = entry.metadata() {
-            out.push((entry.path(), m.len(), m.modified().ok()));
-        }
-    }
+// Each archive entry can create three implicit parent directories in addition to the file.
+// Never use a partial stamp to reuse an admission result for an oversized manual install.
+const PACKAGE_ENTRIES: u64 = 4 * mvs_release::zip::Package::RECORDS;
+
+/// A symbolic link or a junction. Not a file OneDrive keeps online, which also carries a reparse tag.
+fn linked(meta: &fs::Metadata) -> bool {
+    meta.is_symlink()
 }
 
-/// What `root` holds now. Of a fighter turned off only its main file is looked at, which holds its id.
-fn stamp(root: &Path, catalog: &Catalog) -> Stamp {
-    let enabled: BTreeSet<_> = catalog.rows.iter().filter_map(|h| h.file.parent()).collect();
-    let mut out = Stamp::new();
-    files(root, &mut out);
-    for k in 0..out.len() {
-        let dir = out[k].0.clone();
-        if enabled.contains(dir.as_path()) || (dir == root.join("moves") && enabled.contains(root)) {
-            files(&dir, &mut out);
-            files(&dir.join("moves"), &mut out);
-        } else if let Ok(m) = fs::metadata(dir.join("fighter.toml")) {
-            out.push((dir, m.len(), m.modified().ok()));
+/// The JSON fragments of an enabled package can be anywhere in its four-part paths.
+/// Walk the directories once, including assets moved through files.toml, without parsing any JSON.
+fn files(dir: &Path, depth: u8, left: &mut u64, out: &mut Stamp) -> Result<(), String> {
+    for entry in fs::read_dir(dir).into_iter().flatten() {
+        *left = left.checked_sub(1).ok_or_else(|| format!("{}: too many entries to watch", dir.display()))?;
+        let Ok(entry) = entry else { continue };
+        let Ok(m) = entry.metadata() else { continue };
+        let path = entry.path();
+        let name = path.file_name().unwrap_or_default();
+        if m.is_dir() && !linked(&m) && depth < 3 && !name.as_encoded_bytes().starts_with(b".") {
+            files(&path, depth + 1, left, out)?;
+        }
+        // Even an empty or invalid moves directory changes which manifest is accepted.
+        if (depth == 0 && name.eq_ignore_ascii_case("moves"))
+            || path.extension().is_some_and(|ext| {
+                ["json", "toml", "wasm", "bin", "glb", "fasset", "wav", "png"]
+                    .iter()
+                    .any(|suffix| ext.eq_ignore_ascii_case(suffix))
+            })
+        {
+            out.push((path, m.len(), m.modified().ok()));
         }
     }
-    for row in &catalog.rows {
-        if let (Ok(map), Some(root)) = (row.paths(), row.file.parent()) {
-            for folder in map.folders(root) {
-                files(&folder, &mut out);
+    Ok(())
+}
+
+/// The Lab can point directly at one package. In a library, only the manifest of a
+/// disabled fighter matters, since changing its ID can enable it.
+fn stamp(root: &Path, catalog: &Catalog) -> Result<Stamp, String> {
+    let enabled: BTreeSet<_> = catalog.rows.iter().filter_map(|h| h.file.parent()).collect();
+    let mut out = Stamp::new();
+    if enabled.contains(root) || (catalog.rows.is_empty() && root.join("fighter.toml").is_file()) {
+        let mut left = PACKAGE_ENTRIES;
+        files(root, 0, &mut left, &mut out)?;
+    } else {
+        for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+            let Ok(m) = entry.metadata() else { continue };
+            let path = entry.path();
+            if m.is_dir() && !linked(&m) {
+                if enabled.contains(path.as_path()) {
+                    let mut left = PACKAGE_ENTRIES;
+                    files(&path, 0, &mut left, &mut out)?;
+                } else {
+                    let manifest = path.join("fighter.toml");
+                    if let Ok(meta) = fs::symlink_metadata(&manifest) {
+                        out.push((manifest, meta.len(), meta.modified().ok()));
+                        // A stray moves directory can exclude an advanced fighter from rows.
+                        let moves = path.join("moves");
+                        if let Ok(meta) = fs::symlink_metadata(&moves) {
+                            out.push((moves, meta.len(), meta.modified().ok()));
+                        }
+                    }
+                }
+            } else if entry.file_name().eq_ignore_ascii_case("fighter.toml")
+                || path.extension().is_some_and(|s| s == "json")
+            {
+                out.push((path, m.len(), m.modified().ok()));
             }
         }
     }
     out.sort_unstable();
-    out
+    Ok(out)
 }
 
 /// `lab`: the offline Lab, where a creator tests a folder of their own (`MVS_LAB_FIGHTERS`) without installing it.
@@ -78,7 +118,12 @@ fn kept(root: PathBuf, on: Option<BTreeSet<String>>) -> Result<Arc<Catalog>, Str
 }
 
 fn cached(shelves: &mut Vec<Shelf>, root: PathBuf, on: Option<BTreeSet<String>>) -> Result<Arc<Catalog>, String> {
-    if let Some(s) = shelves.iter().find(|s| s.root == root && s.on == on && s.stamp == stamp(&root, &s.catalog)) {
+    if fs::symlink_metadata(&root).is_ok_and(|m| linked(&m)) {
+        return Err(format!("{}: expected a fighter folder without links", root.display()));
+    }
+    if let Some(s) = shelves.iter().find(|s| s.root == root && s.on == on)
+        && stamp(&root, &s.catalog).is_ok_and(|now| s.stamp == now)
+    {
         return Ok(s.catalog.clone());
     }
     let catalog = Arc::new(Catalog::scan(&root, on.as_ref())?);
@@ -86,7 +131,13 @@ fn cached(shelves: &mut Vec<Shelf>, root: PathBuf, on: Option<BTreeSet<String>>)
         eprintln!("Lab fighters: {warning}");
     }
     shelves.retain(|s| s.root != root);
-    let stamp = stamp(&root, &catalog);
+    let stamp = match stamp(&root, &catalog) {
+        Ok(stamp) => stamp,
+        // A creator's Lab folder can also hold their source tree. It can run uncached,
+        // while installed fighters need a stable snapshot to complete online admission.
+        Err(_) if on.is_none() => return Ok(catalog),
+        Err(why) => return Err(why),
+    };
     shelves.insert(0, Shelf { root, on, stamp, catalog: catalog.clone() });
     shelves.truncate(2);
     Ok(catalog)
@@ -260,6 +311,74 @@ mod tests {
         fs::write(data.join("fighters.json"), b"broken").unwrap();
         assert!(online_catalog(&data).is_err());
         fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn nested_json_refreshes_the_library_and_single_package_lab() {
+        let root = std::env::temp_dir().join(format!("mvs-fighter-nested-{}", std::process::id()));
+        let id = "mod.test.active";
+        fighter(&root, "active", id, "");
+        fighter(&root, "off", "mod.test.off", "");
+        let active = root.join("active");
+        let nested = Path::new("gameplay/attacks/air");
+        fs::create_dir_all(active.join(nested)).unwrap();
+        fs::create_dir_all(root.join("off").join(nested)).unwrap();
+        let fragment = active.join(nested).join("neutral.json");
+        fs::write(&fragment, "{}").unwrap();
+        let mut shelves = Vec::new();
+        let mut read = || {
+            let on = Some(BTreeSet::from([id.to_owned()]));
+            [cached(&mut shelves, root.clone(), on).unwrap(), cached(&mut shelves, active.clone(), None).unwrap()]
+        };
+        let same =
+            |a: &[Arc<Catalog>; 2], b: &[Arc<Catalog>; 2]| [Arc::ptr_eq(&a[0], &b[0]), Arc::ptr_eq(&a[1], &b[1])];
+        let initial = read();
+        fs::write(root.join("off").join(nested).join("other.json"), "{}").unwrap();
+        fs::write(fragment.with_extension("txt"), "author notes").unwrap();
+        assert_eq!(same(&initial, &read()), [true; 2]);
+        fs::write(&fragment, r#"{"frames":20}"#).unwrap();
+        let changed = read();
+        assert_eq!(same(&initial, &changed), [false; 2]);
+        fs::remove_file(&fragment).unwrap();
+        let deleted = read();
+        assert_eq!(same(&changed, &deleted), [false; 2]);
+        fs::create_dir_all(active.join("visuals/fx")).unwrap();
+        fs::write(active.join("visuals/fx/smoke.json"), "{}").unwrap();
+        assert_eq!(same(&deleted, &read()), [false; 2]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn removing_stray_moves_recovers_a_rejected_fighter() {
+        let root = std::env::temp_dir().join(format!("mvs-fighter-stray-{}", std::process::id()));
+        let dir = root.join("mod.test.full");
+        fs::create_dir_all(dir.join("moves")).unwrap();
+        fs::write(dir.join("fighter.toml"), "format=2\nid='mod.test.full'\nversion=1\nname='Test'\nsimulation=1")
+            .unwrap();
+        let mut shelves = Vec::new();
+        let mut read = || cached(&mut shelves, root.clone(), Some(BTreeSet::from(["mod.test.full".into()]))).unwrap();
+        assert!(read().rows.is_empty());
+        fs::remove_dir(dir.join("moves")).unwrap();
+        assert_eq!(read().rows.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn package_watch_is_bounded_and_skips_links() {
+        let root = std::env::temp_dir().join(format!("mvs-fighter-entries-{}", std::process::id()));
+        let dir = root.join("fighter");
+        fs::create_dir_all(dir.join("a/b/c/d")).unwrap();
+        fs::write(dir.join("a/b/c/d/deep.json"), "{}").unwrap();
+        fs::write(root.join("outside.json"), "{}").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&root, dir.join("link")).unwrap();
+        let mut out = Stamp::new();
+        let mut left = PACKAGE_ENTRIES;
+        files(&dir, 0, &mut left, &mut out).unwrap();
+        assert!(out.is_empty());
+        let mut left = 2;
+        assert!(files(&dir, 0, &mut left, &mut out).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

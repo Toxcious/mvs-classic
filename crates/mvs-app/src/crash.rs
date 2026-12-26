@@ -302,7 +302,9 @@ mod tests {
             r.at = format!("2026-12-19T13:03:{s:02}.000Z");
             report::write(&data, &r).expect("written");
         }
-        // (one more at a time already taken: a name of its own, and the newest)
+        // (one more at a time already taken: a name of its own, and the newest. Linux gives files written within a few
+        // milliseconds the same time)
+        std::thread::sleep(std::time::Duration::from_millis(30));
         let mut again = report_of(Kind::Panic, "again".into());
         again.at = "2026-12-19T13:03:11.000Z".into();
         let path = report::write(&data, &again).expect("written");

@@ -10,7 +10,8 @@ text editor. This guide takes you from an empty folder to a ZIP a friend can ins
   [Rivet](../examples/lab-fighters/rivet) for a model and animations. Change the ID before installing your copy.
 - **Working with animation data?** For sampled poses, ordered attacks, independent objects and event tracks,
   see [full simulation packages](fighter-format.md#full-simulation-packages) and
-  [fighter presentation](fighter-presentation.md). Palm uses the simpler form.
+  [fighter presentation](fighter-presentation.md). You can [split the JSON into files](#split-an-advanced-fighter)
+  by move or effect. Palm uses the simpler form.
 
 ## What a custom fighter can do
 
@@ -450,6 +451,27 @@ The left side stays the same when you rename the picture. Change only the path o
 Add a line for each file you move. See [the full mapping rules](fighter-format.md#organizing-files)
 for examples with animations, audio and gameplay data. Keep the folders intact when zipping.
 
+### Split an advanced fighter
+
+If your `fighter.toml` has `simulation = 1`, you can edit each attack in its own file.
+Start with a working fighter and [check the package](#check-a-package). Save its `play_digest`
+and `visual_digest` so you can check that the split alone leaves them unchanged.
+
+1. Find the attack in `simulation.json` under `timeline`, then `montages`. A montage is the
+   timeline for a move. One attack can use several. Pick one to move first.
+2. Copy the complete object after the montage's name, including its opening and closing braces,
+   to `gameplay/attacks/neutral.json`. Leave any trailing comma in the original file.
+3. Replace that object in the original file with `{"$include":"gameplay/attacks/neutral.json"}`.
+   Keep the name and its position in the list. See the [worked example](fighter-format.md#split-json-files).
+4. Run the same check. If the digests match, try editing the move in its new file and
+   [test it in the Lab](#testing). No separate build step is needed.
+
+You can do the same for movement, specials, projectile definitions, perks and
+[presentation effects or sounds](fighter-presentation.md#split-presentation-files).
+Keep all referenced files in the ZIP. When an include fails, follow its path from the folder
+with `fighter.toml`. Check spelling, capital letters and whether the file contains just one JSON
+value. If a check names a move or field, look for it in the file that defines that part.
+
 ## Packaging and sharing
 
 Make a ZIP of the folder:
@@ -494,8 +516,9 @@ See the [player instructions](mods.md#playing-online).
 For each ID the game compares `play_digest` in the [check report](#check-a-package).
 Check this value when you release an update. Two packages with the same version number can play differently.
 A change to the creator name or portrait alone leaves the gameplay unchanged. A change to a bone used for a hit
-can change the sampled hit locations and the gameplay digest. Full simulation packages include the exact bytes
-of `simulation.json` and `samples.bin`, even changes to spacing in JSON. Scripts count too.
+can change the sampled hit locations and the gameplay digest. Full simulation packages count the assembled
+gameplay JSON, the exact bytes of `samples.bin` and any script. Moving a value into a file or changing
+indentation leaves the digest alone. [Key order and number spelling still matter](fighter-format.md#split-json-files).
 
 Use `revision` to identify a local build in a trial and `visual_digest` to investigate differences in appearance.
 For online play, a fighter matches when its ID and gameplay digest match.

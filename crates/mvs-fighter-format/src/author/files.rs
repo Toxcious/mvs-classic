@@ -24,6 +24,25 @@ fn linked(meta: &fs::Metadata) -> bool {
     meta.is_symlink()
 }
 
+pub(super) fn relative(target: &str) -> bool {
+    !target.split('/').next().is_some_and(|p| p.eq_ignore_ascii_case("moves"))
+        && target.split('/').count() <= 4
+        && target.split('/').all(component)
+}
+
+pub(super) fn checked_path(root: &Path, target: &str) -> Result<PathBuf, String> {
+    let mut path = root.to_owned();
+    let mut parts = target.split('/').peekable();
+    while let Some(part) = parts.next() {
+        path.push(part);
+        let meta = fs::symlink_metadata(&path).map_err(|e| format!("{target}: {e}"))?;
+        if linked(&meta) || if parts.peek().is_some() { !meta.is_dir() } else { !meta.is_file() } {
+            return Err(format!("expected a regular file without links: {target}"));
+        }
+    }
+    Ok(path)
+}
+
 impl Files {
     /// Pass a logical file in the fighter's root, even for nested physical files.
     pub fn read(file: &Path) -> Result<Self, String> {
@@ -59,9 +78,7 @@ impl Files {
                 || !(matches!(name.as_str(), "simulation.json" | "samples.bin" | "presentation.json" | "fighter.wasm")
                     || matches!(ext, Some("png" | "fasset" | "wav" | "glb")))
                 || !names.insert(name.to_ascii_lowercase())
-                || target.starts_with("moves/")
-                || target.split('/').count() > 4
-                || !target.split('/').all(component)
+                || !relative(target)
                 || Path::new(target).extension() != Path::new(name).extension()
                 || !targets.insert(target.to_ascii_lowercase())
             {
@@ -76,43 +93,13 @@ impl Files {
         let Some(target) = file.file_name().and_then(|n| n.to_str()).and_then(|n| self.0.get(n)) else {
             return Ok(file.to_owned());
         };
-        let mut path = file.parent().ok_or("missing fighter folder")?.to_owned();
-        let mut parts = target.split('/').peekable();
-        while let Some(part) = parts.next() {
-            path.push(part);
-            let meta = fs::symlink_metadata(&path).map_err(|e| format!("files.toml: {target}: {e}"))?;
-            if linked(&meta) || if parts.peek().is_some() { !meta.is_dir() } else { !meta.is_file() } {
-                return Err(format!("files.toml: expected a regular file without links: {target}"));
-            }
-        }
-        Ok(path)
+        checked_path(file.parent().ok_or("missing fighter folder")?, target).map_err(|why| format!("files.toml: {why}"))
     }
 
     /// Keep a small watch list for the launcher's portrait refresh.
     pub fn only(mut self, name: &str) -> Self {
         self.0.retain(|key, _| key == name);
         self
-    }
-
-    /// The game watches mapped directories once each, including ones still being copied.
-    pub fn folders(&self, root: &Path) -> Vec<PathBuf> {
-        let mut dirs = BTreeSet::new();
-        for name in self.0.values() {
-            if let Some((parent, _)) = name.rsplit_once('/') {
-                dirs.insert(parent);
-            }
-        }
-        let mut result = Vec::new();
-        for dir in dirs {
-            let mut path = root.to_owned();
-            if dir.split('/').all(|part| {
-                path.push(part);
-                fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && !linked(&m))
-            }) {
-                result.push(path);
-            }
-        }
-        result
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {

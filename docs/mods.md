@@ -120,6 +120,7 @@ of your mod outside the installation folder so you can test the same ZIP you pla
 | Add a scripted ability | Start with the [script walkthrough](making-fighters.md#scripts), then check the [available calls and limits](../crates/mvs-script/README.md). |
 | Add art and sound | [Prepare a GLB model](../tools/fighter-assets/README.md) or look up [animations, effects, HUD and sound](fighter-presentation.md). |
 | Organize files | [Move assets into folders](making-fighters.md#organize-your-files) and use [`files.toml`](fighter-format.md#organizing-files) to point to them. |
+| Edit one attack or effect at a time | [Split a full fighter into JSON files](making-fighters.md#split-an-advanced-fighter). The game puts them together when it loads the fighter. |
 | Check a package | Run [`fighter-check`](making-fighters.md#check-a-package) on the folder. Review warnings and [common errors](making-fighters.md#common-errors). |
 | Verify gameplay | [Test in the Lab](making-fighters.md#testing) or replay the same inputs with [`fighter-trial`](../examples/fighter-trials/README.md). |
 | Publish an update | [Package one fighter per ZIP](making-fighters.md#packaging-and-sharing). Keep its ID and raise its version. |

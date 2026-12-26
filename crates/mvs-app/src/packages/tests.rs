@@ -17,6 +17,7 @@ mod full_script;
 mod hud;
 #[cfg(feature = "package-parity")]
 mod menu;
+mod modular;
 #[cfg(feature = "package-parity")]
 mod pixels;
 #[cfg(feature = "package-parity")]
@@ -78,6 +79,8 @@ impl Drop for Directory {
                 let _ = fs::remove_file(path.join(file));
             }
             let _ = fs::remove_dir(path.join("moves"));
+            let _ = fs::remove_dir_all(path.join("gameplay"));
+            let _ = fs::remove_dir_all(path.join("presentation"));
             let _ = fs::remove_dir(path);
         }
         let _ = fs::remove_dir(&self.0);

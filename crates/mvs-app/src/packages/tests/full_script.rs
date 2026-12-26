@@ -101,7 +101,9 @@ fn full_script_pins_gameplay_and_recovers_after_a_failed_reload() {
     assert_eq!(inspect(&live, live.players[0]).unwrap().words, &[7, 0]);
 
     let view = dir.0.join("a/presentation.json");
-    fs::write(&view, fs::read_to_string(&view).unwrap() + "\n").unwrap();
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&view).unwrap()).unwrap();
+    doc["hud"]["enraged"] = serde_json::Value::Bool(false);
+    fs::write(view, serde_json::to_vec(&doc).unwrap()).unwrap();
     let edited = dir.read().unwrap();
     assert_eq!(edited.0[0].play, new.play);
     assert_ne!(edited.0[0].visual, new.visual);

@@ -188,13 +188,13 @@ fn simulation_siblings_are_bounded_and_deferred() {
     fs::File::create(&samples).unwrap().set_len((112 << 20) + 1).unwrap();
     assert!(simulation(&file).unwrap_err().contains("112 MiB"));
     fs::write(&samples, [0, 0, 0, 128]).unwrap();
-    assert_eq!(simulation(&file).unwrap(), (b"{}\n".to_vec(), vec![0, 0, 0, 128]));
+    assert_eq!(simulation(&file).unwrap(), (b"{}".to_vec(), vec![0, 0, 0, 128]));
     let view = dir.join("presentation.json");
     assert!(presentation(&file).unwrap_err().contains("presentation.json"));
     fs::write(&view, []).unwrap();
     assert!(presentation(&file).is_err());
     fs::write(&view, b"{}\n").unwrap();
-    assert_eq!(presentation(&file).unwrap(), b"{}\n");
+    assert_eq!(presentation(&file).unwrap(), b"{}");
     fs::File::create(&view).unwrap().set_len(2 * 1024 * 1024 + 1).unwrap();
     assert!(presentation(&file).unwrap_err().contains("2 MiB"));
     fs::remove_file(view).unwrap();
@@ -205,7 +205,7 @@ fn simulation_siblings_are_bounded_and_deferred() {
     assert!(simulation(&file).is_err());
     fs::rename(&json, game.join("data.json")).unwrap();
     fs::rename(&samples, game.join("tracks.bin")).unwrap();
-    assert_eq!(simulation(&file).unwrap(), (b"{}\n".to_vec(), vec![0, 0, 0, 128]));
+    assert_eq!(simulation(&file).unwrap(), (b"{}".to_vec(), vec![0, 0, 0, 128]));
     fs::rename(game.join("data.json"), &json).unwrap();
     fs::rename(game.join("tracks.bin"), &samples).unwrap();
     fs::remove_dir(&game).unwrap();

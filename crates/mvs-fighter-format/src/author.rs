@@ -1,5 +1,7 @@
 //! The authored TOML package and its bounded lowering to the simulation's input.
 //! Discovery reads the main file alone. Loading resolves names before assigning numeric slots.
+mod documents;
+pub use documents::Document;
 mod expand;
 mod files;
 mod nesting;
@@ -201,7 +203,13 @@ pub fn load(path: &Path) -> Result<(Vec<u8>, String), String> {
 /// Read the companion files of a fighter.toml with simulation = 1. Keep the two
 /// buffers intact for both the gameplay digest and the simulation compiler.
 pub fn simulation(path: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
-    Ok((sibling(path, "simulation.json", 12)?, sibling(path, "samples.bin", 112)?))
+    let (document, samples) = simulation_source(path)?;
+    Ok((document.bytes, samples))
+}
+
+/// As simulation, retaining the file locations for compiler diagnostics.
+pub fn simulation_source(path: &Path) -> Result<(Document, Vec<u8>), String> {
+    Ok((documents::read(path, "simulation.json", 12)?, sibling(path, "samples.bin", 112)?))
 }
 
 /// Read the same module once for name checks, compilation and both digests.
@@ -211,7 +219,12 @@ pub fn script(path: &Path) -> Result<Vec<u8>, String> {
 
 /// Read the optional, versioned presentation document separately from gameplay.
 pub fn presentation(path: &Path) -> Result<Vec<u8>, String> {
-    sibling(path, "presentation.json", 2)
+    presentation_source(path).map(|d| d.bytes)
+}
+
+/// As presentation, retaining the file locations for compiler diagnostics.
+pub fn presentation_source(path: &Path) -> Result<Document, String> {
+    documents::read(path, "presentation.json", 2)
 }
 
 fn sibling(path: &Path, name: &str, mib: u64) -> Result<Vec<u8>, String> {

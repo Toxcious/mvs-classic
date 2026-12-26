@@ -12,9 +12,35 @@ presentation = 1
 
 Omit `presentation` to keep the simple Lab body. Once enabled, the document
 needs a `model`. The loader reports errors in a declared presentation. Keep
-the short form's `rig` setting out of this manifest. Changing the presentation
-changes the visual digest and package revision. Changes to cue names or
+the short form's `rig` setting out of this manifest. Changes to the assembled presentation
+affect the visual digest and package revision. Changes to cue names or
 timings in `simulation.json` also change the gameplay digest.
+
+## Split presentation files
+
+You can edit one event without opening a long list of effects or sounds. For example, take
+the [sound example](#sound) below. Keep the rest of `presentation.json` intact and replace
+the value of `audio` with this object.
+
+```json
+{
+  "pkg_step": {"$include": "presentation/audio/step.json"}
+}
+```
+
+Save the event in `presentation/audio/step.json`.
+
+```json
+{
+  "sample": "tap", "variants": ["tap2"], "surfaces": {"rock": ["grit"]},
+  "gain_percent": 80, "pitch_cents": 0, "pitch_variation": 40, "distance": 600
+}
+```
+
+The `pkg_step` event still uses the same WAV files. Use [`files.toml`](fighter-format.md#organizing-files)
+to relocate those recordings. To move a whole section such as `hud` or `effects`, put the section's
+value in a JSON file and replace the value with its [include](fighter-format.md#split-json-files).
+Paths always start at the folder containing `fighter.toml`.
 
 ## One body and one clip
 
@@ -265,7 +291,7 @@ entry with `mirror_when` set to `left` or `right` and up to seven
 Use an imported fighter event (`sfx_`, `vo_` or `ui_`) or name a local
 [audio](../crates/mvs-app/src/packages/rig/cues/events.rs) event with a
 `pkg_` prefix. For instance, set `AkEvent` on an `Ak_SurfaceEffect_C` notify
-to `pkg_step` and supply these files beside the presentation.
+to `pkg_step` and supply these recordings in the fighter folder.
 
 ```json
 {
@@ -383,7 +409,7 @@ resources when opened.
 
 | Resource | Limit |
 |---|---|
-| Presentation JSON | 2 MiB, unique keys |
+| Presentation JSON | 8 MiB of source, 2 MiB [after assembly](fighter-format.md#size-limits), unique keys |
 | Imported aliases | 4,096 per package |
 | Selected presentations combined | 512 MiB for imported aliases, compiled libraries and audio |
 | GLB, `.fasset` and WAV files together | 512 MiB per package, including at most 128 MiB of audio and 3 MiB per WAV |
