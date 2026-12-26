@@ -215,11 +215,12 @@ mod tests {
             || b[1] + b[3] + gap <= a[1] + 1e-6
     }
 
-    /// Every set-up of five to eight players (and three or four teams of fewer) keeps its cards inside the area and
-    /// apart, beside the perk page too.
+    /// Every line-up keeps its cards inside the area and apart, beside the perk page too.
     #[test]
     fn cards_fit_and_keep_apart() {
-        let setups: [(Grouping, &[usize]); 12] = [
+        let setups: [(Grouping, &[usize]); 14] = [
+            (Grouping::Versus, &[3, 1]),
+            (Grouping::Versus, &[1, 3]),
             (Grouping::Versus, &[3, 2]),
             (Grouping::Versus, &[3, 3]),
             (Grouping::Versus, &[4, 3]),

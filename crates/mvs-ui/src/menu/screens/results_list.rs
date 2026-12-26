@@ -67,10 +67,12 @@ const PLATE_PLACE_TEXT: f64 = 40.0;
 const PLATE_PLACE_UP: f64 = 52.0;
 const PLATE_PLACE_LEFT: f64 = 24.0;
 
-/// Whether a match's results take the big layout: more players than the podium has places, or (the port's own) a
-/// match of more than two teams.
+/// The classic Versus podium has two winner and two loser places. A side of three needs the big
+/// layout whichever side won, even when the four records fit the podium in total.
 pub fn is_big(eog: &EndOfGame) -> bool {
-    eog.players.len() > PODIUM_PLACES || eog.many_teams()
+    let n = eog.players.len();
+    let winners = eog.players.iter().filter(|p| p.is_winner).count();
+    n > PODIUM_PLACES || eog.many_teams() || (eog.team_style == 1 && winners.max(n - winners) > PODIUM_PLACES / 2)
 }
 
 /// The podium's lists of a big match from the podium's order (`podium_order`: the winners first): the sequence's
@@ -429,6 +431,29 @@ mod tests {
             assisted: 0,
             doubles: 0,
             dodges: 0,
+        }
+    }
+
+    #[test]
+    fn three_against_one_keeps_every_record_on_the_classic_results() {
+        for teams in [[0, 1, 0, 0], [1, 0, 1, 1]] {
+            for winning_team in [0, 1] {
+                for me in 0..4 {
+                    let players = (0..4).zip(teams).map(|(i, t)| entry(i, t, 0.0, 0.0, t == winning_team)).collect();
+                    let eog = EndOfGame { team_style: 1, me, players, cards_off: true, ..EndOfGame::default() };
+                    assert!(is_big(&eog) && !eog.result_cards());
+                    let order = podium_order(&eog);
+                    let winners = eog.players.iter().filter(|p| p.is_winner).count();
+                    let (first, second, rest, extra) = podium_lists(1, &order, winners);
+                    if winners == 3 {
+                        assert_eq!((first.len(), second.len(), rest.len(), extra), (2, 2, 0, 1));
+                    } else {
+                        assert_eq!((first.len(), second.len(), rest.len(), extra), (1, 2, 1, 0));
+                    }
+                    assert_eq!([first, second, rest].concat(), order);
+                    assert!(EndOfGame { cards_off: false, ..eog }.result_cards());
+                }
+            }
         }
     }
 

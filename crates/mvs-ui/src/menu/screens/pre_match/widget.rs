@@ -2822,6 +2822,30 @@ mod tests {
         assert_eq!(order, (0..8).map(|a| (a, false)).collect::<Vec<_>>());
     }
 
+    #[test]
+    fn three_against_one_shows_four_cards_from_either_side() {
+        for teams in [[0, 1, 0, 0], [1, 0, 1, 1]] {
+            for me in 0..4 {
+                let mut players: Vec<_> =
+                    teams.iter().enumerate().map(|(i, &t)| player(&format!("p{i}"), t, i != me, None)).collect();
+                players.push(player("spec", SPECTATOR_TEAM, false, None));
+                let mut s = setup(1, players);
+                s.me = me;
+                assert!(is_big(&s) && !many_teams(&s));
+                let sels = build_sels(&s, &[entry("a", Some("a"))], &mut || 0.5);
+                for (i, sel) in sels.iter().enumerate() {
+                    assert_eq!(sel.widget, if i == me { 0 } else { -1 });
+                }
+                let expected = if me == 1 {
+                    [(1, true), (0, false), (2, false), (3, false)]
+                } else {
+                    [(0, false), (2, false), (3, true), (1, false)]
+                };
+                assert_eq!(face_off::card_order(&s, &sels), expected);
+            }
+        }
+    }
+
     /// A custom Versus lobby's 2v1: three players, team = slot % 2.
     fn two_v_one(me: usize) -> (Vec<Sel>, Layout) {
         let mut s =

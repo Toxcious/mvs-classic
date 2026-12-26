@@ -172,10 +172,8 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
         let all_places = places(eog, &order);
         let (winners, losers): (Vec<usize>, Vec<usize>) =
             order.iter().copied().partition(|&i| eog.players[i].is_winner);
-        // Deviation: past four players and in a match of more than two teams (the port's own big matches) the podium
-        // stands the first four of its order, the winners first: the sequence's winner places take the first
-        // winners, its losers' places the next records, winners or not; the others go to the standings
-        // (`results_list`).
+        // Deviation: when either side exceeds the classic podium's capacity, fill its winner places
+        // first, then its loser places with the next records, and show the rest in the standings.
         let big = is_big(eog) && !eog.result_cards();
         let (on_w, on_l, rest, extra_winners) = if big {
             podium_lists(eog.team_style, &order, winners.len())
