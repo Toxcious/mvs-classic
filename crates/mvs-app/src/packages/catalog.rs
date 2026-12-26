@@ -312,7 +312,22 @@ impl Header {
         Ok(Gameplay { manifest: m, source, definition, forms, hash, play: play.finalize().into() })
     }
 
+    /// Check every costume for installation and fighter-check. Keep the default
+    /// model and revision for trials, but include all models in the visual digest.
+    pub(super) fn check_all(&self) -> Result<Entry, String> {
+        self.load_models(true, Vec::new(), true)
+    }
+
     pub(super) fn load_slots(&self, describe_moves: bool, slots: Vec<Option<String>>) -> Result<Entry, String> {
+        self.load_models(describe_moves, slots, false)
+    }
+
+    fn load_models(
+        &self,
+        describe_moves: bool,
+        slots: Vec<Option<String>>,
+        check_costumes: bool,
+    ) -> Result<Entry, String> {
         let path = &self.file;
         let at = |e: String| format!("{}: {e}", path.file_name().unwrap().to_string_lossy());
         let Gameplay { manifest: m, source, definition, forms, mut hash, play } = self.gameplay()?;
@@ -350,6 +365,11 @@ impl Header {
                 pictures.insert(key.to_owned(), image);
             }
         }
+        let costume = |id: &str, moves: &mvs_sim::package::debug::Moves, visual: &mut Sha256| {
+            let alt = path.with_file_name(format!("fighter.{id}.toml"));
+            visual.update(id.as_bytes());
+            rig::load(&alt, moves, forms, visual).map_err(at)
+        };
         let mut debug_moves = None;
         let mut rig = None;
         if m.simulation.is_some() && describe_moves {
@@ -364,9 +384,7 @@ impl Header {
                 }
                 for id in slots.iter().flatten() {
                     if !looks.contains_key(id) {
-                        let alt = path.with_file_name(format!("fighter.{id}.toml"));
-                        visual.update(id.as_bytes());
-                        looks.insert(id.clone(), rig::load(&alt, &moves, forms, &mut visual).map_err(at)?);
+                        looks.insert(id.clone(), costume(id, &moves, &mut visual)?);
                     }
                 }
             }
@@ -402,8 +420,18 @@ impl Header {
         } else {
             None
         };
-        let visual = visual.finalize().into();
-        hash.update(visual);
+        let selected: [u8; 32] = visual.clone().finalize().into();
+        hash.update(selected);
+        let visual = if check_costumes && rig.is_some() && !m.costumes.is_empty() {
+            // Short-form models can each be large. Release one before decoding the next.
+            let moves = debug_moves.as_deref().expect("check_all requests move descriptions");
+            for look in &m.costumes {
+                costume(&look.id, moves, &mut visual)?;
+            }
+            visual.finalize().into()
+        } else {
+            selected
+        };
         let digest = hash.finalize().into();
         let presentation = if let Some((mut record, source)) = presentation {
             record.compile(source, &m.id, &digest).map_err(at)?;

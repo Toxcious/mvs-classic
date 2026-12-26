@@ -15,7 +15,7 @@ fn check(root: &Path) -> Result<Value, String> {
     }
     let mut packages = Vec::new();
     for row in &catalog.rows {
-        let entry = row.load(true)?;
+        let entry = row.check_all()?;
         let mut warnings = Vec::new();
         if let (Some(moves), Some(rig)) = (&entry.debug_moves, &entry.rig) {
             for name in moves.keys().filter(|name| !rig.has_clip(name)) {
@@ -61,6 +61,56 @@ mod tests {
         assert_eq!(squall["rig"]["format"], "glb");
         assert!(squall["rig"]["vertices"].as_u64().unwrap() > 0);
         assert!(rows.iter().any(|r| r["id"] == "mod.example.spark" && r["rig"].is_null()));
+    }
+
+    #[test]
+    fn checks_every_rivet_costume_without_changing_gameplay() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lab-fighters/rivet");
+        let dir = std::env::temp_dir().join(format!("mvs-fighters-costumes-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("moves")).unwrap();
+        for file in ["fighter.toml", "moves/main.toml", "fighter.glb", "fighter.wav"] {
+            fs::copy(source.join(file), dir.join(file)).unwrap();
+        }
+        let base = report(&dir);
+        let file = dir.join("fighter.toml");
+        let mut manifest = fs::read_to_string(&file).unwrap();
+        manifest.push_str("\n[[costumes]]\nid='blue'\nname='Blue'\n[[costumes]]\nid='night'\nname='Night'\n");
+        fs::write(file, manifest).unwrap();
+        let mut model = fs::read(dir.join("fighter.glb")).unwrap();
+        fs::write(dir.join("fighter.blue.glb"), &model).unwrap();
+        let night = dir.join("fighter.night.glb");
+        let missing = report(&dir);
+        fs::write(&night, b"invalid").unwrap();
+        let broken = report(&dir);
+        fs::write(&night, &model).unwrap();
+        let complete = report(&dir);
+        let revision = Catalog::strict(&dir).unwrap().rows[0].load(true).unwrap().revision();
+
+        // Pad the alternate's JSON by one aligned word. Only its bytes change.
+        for at in [8, 12] {
+            let length = u32::from_le_bytes(model[at..at + 4].try_into().unwrap());
+            model[at..at + 4].copy_from_slice(&(length + 4).to_le_bytes());
+        }
+        model.splice(20..20, *b"    ");
+        fs::write(night, model).unwrap();
+        let edited = report(&dir);
+        fs::remove_dir_all(dir).unwrap();
+
+        for result in [missing, broken] {
+            assert_eq!(result["ok"], false, "{result}");
+            assert!(result["error"].as_str().unwrap().contains("fighter.night.glb"), "{result}");
+        }
+        for result in [&base, &complete, &edited] {
+            assert_eq!(result["ok"], true, "{result}");
+            assert_eq!(result["packages"][0]["play_digest"], base["packages"][0]["play_digest"]);
+        }
+        let before = &complete["packages"][0];
+        let after = &edited["packages"][0];
+        assert_eq!(before["revision"], revision);
+        assert_eq!(after["revision"], revision);
+        assert_ne!(before["visual_digest"], base["packages"][0]["visual_digest"]);
+        assert_ne!(before["visual_digest"], after["visual_digest"]);
     }
 
     #[test]

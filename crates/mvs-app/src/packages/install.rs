@@ -294,13 +294,7 @@ fn stage(data: &Path, source: &Path) -> Result<Pending, String> {
     p.name = name(row);
     p.id = row.id.clone();
     check_destination(data, &p.id)?;
-    // A presentation validates every skin in one document. Only the
-    // short GLB format loads separate files for each costume.
-    if row.load(true)?.rig.is_some() {
-        for look in &row.costumes {
-            row.load_slots(false, vec![Some(look.id.clone())])?;
-        }
-    }
+    row.check_all()?;
     Ok(p)
 }
 
