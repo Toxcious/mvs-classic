@@ -1362,6 +1362,12 @@ fn bind_level<'a>(b: &Bind<'_, 'a>, lv: &StageLevel<'a>, own: bool) -> Result<()
         if hidden_actor || is_false(&p, "bVisible") || truthy(&p, "bHiddenInGame") {
             continue;
         }
+        // a mod's package may hold no mesh of the name (the night Treehouse has a material at its sky card's path): the
+        // component has no mesh then and draws nothing, as in the engine
+        if let (Err(e), Some(l)) = (b.mesh_header(&sm), b.cx.left_out()) {
+            l.add(&sm, "", format!("a scenery mesh that does not load, not drawn: {e}"));
+            continue;
+        }
         let mesh = b.add_mesh(&sm)?;
         let slots = b.slots_of(&sm, &object_paths(p.get("OverrideMaterials")))?;
         let lm = ctx.lightmap_of(e)?;
