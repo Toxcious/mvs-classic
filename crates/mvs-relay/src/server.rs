@@ -1323,7 +1323,8 @@ fn udp_socket(addr: SocketAddr, v6_only: bool) -> io::Result<Udp> {
 /// TCP first (port 0 picks one), then UDP on the same number; a port 0 whose UDP twin is taken tries another.
 fn bind(host: &str, port: u16, log: &Log) -> io::Result<(Vec<TcpListener>, Vec<Rc<Udp>>, u16)> {
     let dual = host.is_empty() || host == "::";
-    let mut tries = 0;
+    let any = port == 0;
+    let (mut tries, mut port) = (0, port);
     loop {
         let tcp = if dual {
             match tcp_listener(SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), port), true) {
@@ -1356,9 +1357,12 @@ fn bind(host: &str, port: u16, log: &Log) -> io::Result<(Vec<TcpListener>, Vec<R
             Err(e) => {
                 drop(tcp);
                 tries += 1;
-                if port != 0 || tries > 5 {
+                if !any || tries > 5 {
                     return Err(e);
                 }
+                // (the system hands TCP ports out in a row, and Windows reserves whole ranges for one protocol alone:
+                // the next port is one it gives for UDP)
+                port = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?.local_addr()?.port();
             }
         }
     }
