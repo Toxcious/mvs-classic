@@ -283,6 +283,9 @@ pub fn spawn_pawn_into(w: &mut World, o: PawnSpawn, reuse: Option<FighterId>) ->
     // BaseFighter sets) and the CMC moves nothing until a possession's Restart.
     fr.moves.move_none = true;
     fr.life.uncontrolled = true;
+    if !fr.body.on_floor {
+        crate::fighter::anim::enter_ground(w, m);
+    }
     if w.scratch.step_at != 0 {
         w.pawn_ctl.new_pawns.push(NewPawn { m, at: o.at });
     }

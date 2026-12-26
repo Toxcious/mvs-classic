@@ -4,7 +4,7 @@
 
 use super::blend_spaces::{fall_mix, fall_space_tick, in_space, wall_head, wall_mix, wall_rate, wall_space_tick};
 use super::machines::{
-    AIR_STATES, air_machine, ground_machine, hit_machine, hover_machine, set_gs, sm_advance, sm_held,
+    AIR_STATES, air_machine, anim_falling, ground_machine, hit_machine, hover_machine, set_gs, sm_advance, sm_held,
 };
 use super::montages::{char_data, instance_data, state_ref};
 use super::sequences::seq_fade_start;
@@ -243,7 +243,7 @@ pub fn layer_frozen(w: &World, f: FighterId) -> bool {
 /// ones (a hold of layerFrozen). FAnimNode_StateMachine::Update_AnyThread (exe 142867fa0) starts every machine with
 /// bReinitializeOnBecomingRelevant again at its entry state when its update counter missed a frame, then runs that
 /// update's transitions from there (the flags and entry states: FighterData.slotHolds.layer / .machines). AirState
-/// has the flag off: it goes on from the state and time it had, so in the air an air state stands. True: the
+/// has the flag off: it goes on from the state and time it had, so while he falls an air state stands. True: the
 /// machines were put at the entry states.
 /// Deviation: the port holds one state for the whole stack, so AirState's own state is known only while it is the
 /// shown one: after a hold that began on the ground (or in the hover) and ends in the air AirState is entered at
@@ -253,7 +253,8 @@ fn relevancy_restart(w: &mut World, f: FighterId) -> bool {
     let (data, names) = (w.data.clone(), w.names.clone());
     let p = parts_of(&data, w, f);
     let fi = w.fighter(f);
-    if !grounded(fi)
+    if anim_falling(w, f)
+        && !grounded(fi)
         && !fi.wall.wall_sliding
         && AIR_STATES.contains(&fi.sm.gs)
         && !p.cd.fighter.slot_holds.layer["AirState"].reinit
@@ -274,6 +275,15 @@ fn relevancy_restart(w: &mut World, f: FighterId) -> bool {
     let idle = nmo(&names, &p.an.idle);
     set_loco(w, f, idle, 1.0, Some(0.0), Some(SetLocoOpt { restart: true, linear: true, ..SetLocoOpt::default() }));
     true
+}
+
+/// A new AnimInstance of a pawn that does not fall (its movement off): Movement's entry state Ground, no crossfade.
+pub fn enter_ground(w: &mut World, f: FighterId) {
+    let idle = nmo(&w.names, &parts_of(&w.data, w, f).an.idle);
+    set_loco(w, f, idle, 1.0, Some(0.0), None);
+    let sm = &mut w.fighter_mut(f).sm;
+    sm.gs = GroundState::Entry;
+    sm.gs_time = 0.0;
 }
 
 // ---- the carried pose
@@ -493,17 +503,25 @@ pub fn update_pose(w: &mut World, f: FighterId) {
     let (gen0, anim0, time0, rate0, loop0) = (a0.loco_gen, a0.loco_anim, a0.loco_time, a0.loco_rate, a0.loco_loop);
     // Entered: a hit state -> Movement this update. On the ground Movement's entry state Ground has its first update
     // in it (ground_machine).
-    // Deviation: in the air the machines go on a frame later.
+    // Deviation: for a fighter that falls the machines go on a frame later.
     let hm = if frozen || hover_machine(w, f) { HitMachine::Hit } else { hit_machine(w, f) };
+    // Movement's Ground is left for Air on IsFalling (the Conduit's rule), and Air for Air to Ground on !IsFalling &&
+    // !IsAttacking (@19823, @23559): off the floor a fighter that flies, is held by a stun or has its movement off is
+    // in the ground states. Air to Ground -> Air reads IsFalling too.
+    let falling = anim_falling(w, f);
     let fi = w.fighter(f);
-    if hm == HitMachine::None || (hm == HitMachine::Entered && grounded(fi) && !fi.wall.wall_sliding) {
-        let la = fi.anim.loco_anim;
-        if grounded(fi) {
+    let on_floor = grounded(fi);
+    if hm == HitMachine::None || (hm == HitMachine::Entered && (on_floor || !falling) && !fi.wall.wall_sliding) {
+        let (la, gs) = (fi.anim.loco_anim, fi.sm.gs);
+        if on_floor {
             ground_machine(w, f);
-        } else if fi.wall.wall_sliding {
+        } else if fi.wall.wall_sliding || (gs == GroundState::Wall && !falling) {
+            // (Wall is left on IsMovingOnGround, IsFalling or IsJumping: with none of them its own states go on)
             wall_machine(w, f, la);
-        } else {
+        } else if falling || (AIR_STATES.contains(&gs) && crate::fighter::anim_is_attacking(w, f)) {
             air_machine(w, f);
+        } else {
+            ground_machine(w, f);
         }
     }
     let cd = super::montages::char_data(&data, &names, w.fighter(f).ch).expect("the fighter's character data");
@@ -701,7 +719,7 @@ pub fn loco_clip(w: &World, f: FighterId) -> (Name, Real) {
 /// writes the node's input (OnSetHasBall @7110), after its own state changed, with the set from before; nothing
 /// happens when the hook names the same set. The node: the weights go linearly to the new child over BlendTime[new]
 /// (0.1 s both ways), and a child at weight 0 is not updated, so the instance shown stops and the other one starts at
-/// its entry states (the Ground machine's entry on the ground, Fall in the air). The blend is the port's one
+/// its entry states (Fall for a fighter that falls, else the Ground machine's entry). The blend is the port's one
 /// crossfade (linear, BlendTime of the new set).
 /// Unverified: that the instance becoming relevant starts at its entry states is taken from the stock 4.26 nodes
 /// (FAnimNode_LinkedAnimGraph, a machine with bReinitializeOnBecomingRelevant); not read in the exe.
@@ -724,13 +742,14 @@ pub fn anim_set_switched(w: &mut World, f: FighterId, from: SetRef) {
         return;
     };
     let p = parts_of(&data, w, f);
+    let falling = anim_falling(w, f);
     let fi = w.fighter_mut(f);
     let a = &fi.anim;
     let (anim0, time0, rate0, loop0) = (a.loco_anim, a.loco_time, a.loco_rate, a.loco_loop);
     fi.sm.sm_active.clear();
     fi.sm.sm_times.clear();
     fi.sm.a2g_times.clear();
-    let g = grounded(fi);
+    let g = grounded(fi) || !falling;
     fi.sm.gs = if g { GroundState::Entry } else { GroundState::Fall };
     fi.sm.gs_time = 0.0;
     let (a, r) = if g { (nmo(&names, &p.an.idle), 1.0) } else { (nmo(&names, &p.an.fall), FALL_RATE) };

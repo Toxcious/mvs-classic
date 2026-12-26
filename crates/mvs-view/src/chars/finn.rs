@@ -912,7 +912,7 @@ impl BmoView {
         }
         let f = w.fighter(owner);
         let i = &mut self.inp;
-        i.is_falling = !f.body.on_floor;
+        i.is_falling = mvs_sim::fighter::moves::is_falling(w, owner); // the CMC's IsFalling @749
         i.is_crouching = f.capsule.cmc_crouched;
         i.on_ground = f.body.on_floor;
         i.h_speed = f64::from(f.body.vx.abs());

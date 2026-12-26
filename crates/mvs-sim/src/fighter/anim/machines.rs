@@ -188,9 +188,10 @@ fn edge_blend(w: &mut World, f: FighterId) {
 /// Deviation: both states are BlendSpacePlayers on X = HoverFallLean (ubergraph @2267-2972 / @2999-3755); a
 /// BlendSpace1D of several samples has no decoded rule, so the pose is the sample at 0 (what the target is at rest)
 /// and he does not lean while he flies sideways.
-/// Deviation: leaving the hover in the air goes to Fall with the 0.2 s of Hover -> Movement (the base layer's
+/// Deviation: leaving the hover while he falls goes to Fall with the 0.2 s of Hover -> Movement (the base layer's
 /// machines start again at their entry states and reach Fall a frame later, their own crossfade under that one); on
-/// the ground to the Ground machine's entry state. In hitstun the hit machine takes over from here.
+/// the ground, or in the air while he does not fall (the shoulder bash's Flying), to the Ground machine's entry state.
+/// In hitstun the hit machine takes over from here.
 pub fn hover_machine(w: &mut World, f: FighterId) -> bool {
     let d = w.data.clone();
     let p = parts_of(&d, w, f);
@@ -208,7 +209,7 @@ pub fn hover_machine(w: &mut World, f: FighterId) -> bool {
     if !on || in_hitstun(w, f) {
         return false;
     }
-    if grounded(w.fighter(f)) {
+    if grounded(w.fighter(f)) || !anim_falling(w, f) {
         set_gs(w, f, GroundState::Entry, nmo(&w.names, &p.an.idle), 0.2, NO_OPT);
     } else {
         let (a, r) = (fall_anim(w, f), fall_rate(w, f));
@@ -404,7 +405,7 @@ pub fn a2g_pose(w: &World, f: FighterId) -> Name {
 /// passes are never shown, and the state it ends in is at full weight inside Ground: the one crossfade is that of the
 /// transition that entered Ground (Air to Ground -> Ground 0.3 / 0 s, a hit state -> Movement).
 /// Deviation: the other machines with the flag (AirState, Wall, IdleSubState, HitBackIntro / HitForwardIntro, C017's
-/// HoverState) and Movement entered in the air still wait a frame in their entry state.
+/// HoverState) and Movement entered by a fighter that falls still wait a frame in their entry state.
 pub fn ground_machine(w: &mut World, f: FighterId) {
     let mut first = None;
     ground_states(w, f, &mut first);

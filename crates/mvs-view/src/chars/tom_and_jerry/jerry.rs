@@ -391,7 +391,7 @@ impl JerryView {
         match self.follower {
             Some(f) => {
                 let g = grounded(w, f);
-                i.is_falling = !g;
+                i.is_falling = mvs_sim::fighter::moves::is_falling(w, f); // the CMC's IsFalling @735
                 i.on_ground = g;
                 i.h_speed = f64::from(w.fighter(f).body.vx.abs());
             }

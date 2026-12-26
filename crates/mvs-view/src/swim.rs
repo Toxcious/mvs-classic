@@ -173,7 +173,8 @@ impl Swim {
         let still = !mvs_sim::fighter::in_hitstun(w, f) && !mvs_sim::fighter::is_attacking(w, f);
         let calm = swims
             && still
-            && matches!(gs, GroundState::Fall | GroundState::Jump1 | GroundState::Jump2 | GroundState::FastFall);
+            && (matches!(gs, GroundState::Fall | GroundState::Jump1 | GroundState::Jump2 | GroundState::FastFall)
+                || !mvs_sim::fighter::anim::anim_falling(w, f)); // held in the water: the ground states
         let dt = f64::from(mvs_sim::consts::DT);
         self.idle_time = if calm { self.idle_time + dt } else { 0.0 };
         self.calm = calm;

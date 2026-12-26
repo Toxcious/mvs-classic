@@ -637,7 +637,7 @@ pub use slot_mix::{
 };
 pub use update::{
     FALL_RATE, FollowedMove, anim_direction, anim_direction_tick, anim_fast_falling, anim_len_of, anim_set_switched,
-    f_interp_to, fall_lean_tick, followed_move, idle_anim, layer_frozen, loco_clip, set_being_carried,
+    enter_ground, f_interp_to, fall_lean_tick, followed_move, idle_anim, layer_frozen, loco_clip, set_being_carried,
     set_hit_react_info, set_loco, source_held, state_name, update_pose,
 };
 
