@@ -792,12 +792,27 @@ pub fn rules_line(parts: &[String]) -> String {
 }
 pub const RULES_FFA: &str = "Free for all";
 pub const RULES_LAB: &str = "The Lab";
-/// A rules line's ring-outs and minutes.
-pub fn ringouts(n: i32) -> String {
+pub const HIGHEST_SCORE_WINS: &str = "Highest Score Wins";
+
+/// The win condition and clock on the stage select screen.
+pub fn ringouts(n: u32) -> String {
     if n == 1 { "1 ringout".into() } else { format!("{n} ringouts") }
 }
-pub fn minutes(n: i32) -> String {
-    format!("{n} min")
+
+pub fn stocks(n: u32) -> String {
+    if n == 1 { "1 stock".into() } else { format!("{n} stocks") }
+}
+
+pub fn team_lives(n: u32) -> String {
+    if n == 1 { "1 team life".into() } else { format!("{n} team lives") }
+}
+
+pub fn match_time(seconds: u32) -> String {
+    match (seconds / 60, seconds % 60) {
+        (0, 0) => "Unlimited".into(),
+        (min, 0) => format!("{min} min"),
+        (min, sec) => format!("{min}:{sec:02}"),
+    }
 }
 
 /// The Replays screen (replays.rs): the home screen's button, the page's title, the list's line with no replay, its

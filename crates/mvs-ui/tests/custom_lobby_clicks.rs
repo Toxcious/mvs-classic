@@ -1377,16 +1377,30 @@ fn only_score_based_free_for_all_hides_unlimited_time() {
         })
     };
 
+    let stage_rules = |l: &mut Lobby| {
+        let select = l.find("customGame", "SelectMapsButton");
+        l.click(select);
+        let rules = l.find("mapSelector", "Rules");
+        let text = l.screen.view.tree().widget(rules).text.clone();
+        let back = l.stages().back;
+        l.click(back);
+        assert!(!l.up("mapSelector"));
+        text
+    };
+
     assert_eq!(pick(&mut l, "0"), Some(0));
     update(&mut l, "matchDuration", LobbyStyle::Versus, false, 0);
     update(&mut l, "teamStyle", LobbyStyle::FreeForAll, false, 420);
     assert_eq!(choices(&l), timed);
     assert_eq!(pick(&mut l, "0"), None);
     assert_eq!(pick(&mut l, "150"), Some(150));
+    update(&mut l, "matchDuration", LobbyStyle::FreeForAll, false, 150);
+    assert_eq!(stage_rules(&mut l), "Free for all · Highest Score Wins · 2:30");
     update(&mut l, "options", LobbyStyle::FreeForAll, true, 150);
     assert_eq!(choices(&l), all);
     assert_eq!(pick(&mut l, "0"), Some(0));
     update(&mut l, "matchDuration", LobbyStyle::FreeForAll, true, 0);
+    assert_eq!(stage_rules(&mut l), "Free for all · 4 stocks · Unlimited");
     update(&mut l, "options", LobbyStyle::FreeForAll, false, 420);
     assert_eq!(choices(&l), timed);
     update(&mut l, "teamStyle", LobbyStyle::Versus, false, 420);

@@ -1666,7 +1666,7 @@ impl CustomGame {
         }
         wd(cx, heading).text = if stocks { custom_text::STOCKS.to_string() } else { self.ringouts_label.clone() };
         if ffa && !stocks {
-            Self::set_ringouts_label(cx, "Highest Score Wins");
+            Self::set_ringouts_label(cx, custom_text::HIGHEST_SCORE_WINS);
         } else {
             let d = Self::drop_menu(cx, "UI_DropRingouts");
             cx.visit::<DropMenu, _>(d, |d, cx| d.set_active_by_id(cx, &count.to_string()));
@@ -2143,7 +2143,7 @@ impl CustomGame {
             picked: self.cached_selected_maps.clone(),
             big: shape.big,
             multi: true,
-            rules: self.rules_line(),
+            rules: Self::rules_line(self.lobby().rules()),
             accept: Some(custom_text::CONFIRM_WORD),
             backdrop: true,
             weather: true,
@@ -2157,16 +2157,23 @@ impl CustomGame {
         });
     }
 
-    /// (the port's own) The stage select screen's rules line: the teams, the ring-outs and the time.
-    fn rules_line(&self) -> String {
-        let r = self.lobby().rules();
+    /// The stage select screen shows what decides the match, including shared lives for three or four teams.
+    fn rules_line(r: &LobbyRules) -> String {
         let style = match r.team_style {
             LobbyStyle::FreeForAll => custom_text::RULES_FFA.to_string(),
             LobbyStyle::Versus => r.teams.iter().map(|t| t.len().max(1).to_string()).collect::<Vec<_>>().join(" vs "),
         };
-        let ringouts = custom_text::ringouts(r.num_ringouts_for_win as i32);
-        let time = custom_text::minutes((r.match_duration / 60) as i32);
-        custom_text::rules_line(&[style, ringouts, time])
+        let count = r.num_ringouts_for_win;
+        let objective = if r.requires_time_limit() {
+            custom_text::HIGHEST_SCORE_WINS.to_string()
+        } else if r.options.stocks {
+            custom_text::stocks(count)
+        } else if r.team_count() > 2 {
+            custom_text::team_lives(count)
+        } else {
+            custom_text::ringouts(count)
+        };
+        custom_text::rules_line(&[style, objective, custom_text::match_time(r.match_duration)])
     }
 
     /// The settings modals' state.
@@ -2812,6 +2819,26 @@ mod switch_tests {
 
     fn team(n: usize) -> Vec<LobbyPlayer> {
         (0..n).map(|i| LobbyPlayer { account_id: format!("p{i}"), ..LobbyPlayer::default() }).collect()
+    }
+
+    #[test]
+    fn stage_select_names_the_actual_win_condition_and_time() {
+        let mut r = LobbyRules::new();
+        r.teams = vec![team(2), team(1)];
+        assert_eq!(CustomGame::rules_line(&r), "2 vs 1 · 4 ringouts · 7 min");
+        r.teams.push(team(1));
+        r.num_ringouts_for_win = 1;
+        r.set_match_duration(65);
+        assert_eq!(CustomGame::rules_line(&r), "2 vs 1 vs 1 · 1 team life · 1:05");
+        r.options.stocks = true;
+        r.set_match_duration(0);
+        assert_eq!(CustomGame::rules_line(&r), "2 vs 1 vs 1 · 1 stock · Unlimited");
+        r.set_team_style(LobbyStyle::FreeForAll);
+        r.num_ringouts_for_win = 4;
+        assert_eq!(CustomGame::rules_line(&r), "Free for all · 4 stocks · Unlimited");
+        r.set_option(OptionKey::Stocks, OptionValue::Bool(false));
+        r.set_match_duration(150);
+        assert_eq!(CustomGame::rules_line(&r), "Free for all · Highest Score Wins · 2:30");
     }
 
     #[test]
