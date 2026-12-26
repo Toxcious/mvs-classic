@@ -81,6 +81,8 @@ pub struct EndOfGame {
     /// (the port's own) By team of such a match: the tick it went out, -1 still in at the end
     /// (`mvs_sim::world::flow::MatchState::teams_out`); empty otherwise.
     pub teams_out: Vec<i32>,
+    /// (the port's own) The player turned the fighter cards off (`UiSettings::results_cards`): the podium shows.
+    pub cards_off: bool,
 }
 
 /// A podium record: the PodiumData of one player with the name the widgets read from
@@ -105,7 +107,7 @@ impl EndOfGame {
 
     pub fn result_cards(&self) -> bool {
         let n = self.players.len();
-        if self.arcade.is_some() || !(2..=8).contains(&n) {
+        if self.cards_off || self.arcade.is_some() || !(2..=8).contains(&n) {
             return false;
         }
         let winners = self.players.iter().filter(|p| p.is_winner).count();

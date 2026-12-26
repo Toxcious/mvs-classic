@@ -144,7 +144,8 @@ fn guarded<T>(f: impl FnOnce() -> T) -> Option<T> {
 impl ResultsHost {
     /// The results screen shown; its scene commands (the podium level) go to the renderer on
     /// the first frame.
-    pub fn new(shell: &mut Shell, start: ResultsStart) -> Result<ResultsHost> {
+    pub fn new(shell: &mut Shell, mut start: ResultsStart) -> Result<ResultsHost> {
+        start.eog.cards_off = !shell.settings.ui.results_cards;
         let set = shell
             .online
             .as_ref()

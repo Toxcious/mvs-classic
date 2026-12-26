@@ -307,6 +307,41 @@ fn check_eight_cards(teams: u8) {
 }
 
 #[test]
+fn a_duel_with_the_cards_off_keeps_the_podium_and_its_headline() {
+    let Some(mut e) = env() else { return };
+    let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1920, 1080]);
+    let mut s = MenuScreen::new(view, &mut e.run());
+    let mut d = EndOfGame {
+        names: vec!["One".into(), "Two".into()],
+        info: ["batman", "harley"].map(|key| EogPlayer { character: key.into(), ..Default::default() }).to_vec(),
+        players: vec![entry(0, 3.), entry(1, 1.)],
+        ..Default::default()
+    };
+    assert!(d.result_cards());
+    d.cards_off = true;
+    assert!(d.duel() && !d.result_cards());
+    let st = results::show(&mut s, &mut e.run(), &d, None);
+    let mut r = Run { e, s, st, t: 1. };
+    r.event("ShowFighter", &[]);
+    for name in ["ShowUI", "ShowStats"] {
+        r.event("PodiumEvent", &[EventArg::Str(name.into())]);
+    }
+    r.frames(60, &[]);
+    let tree = r.s.view.tree();
+    let mut pending = vec![r.st.widget];
+    let mut title = None;
+    while let Some(id) = pending.pop() {
+        let w = tree.widget(id);
+        assert_ne!(w.name, "MatchSummary");
+        if w.name == "teamLabel" {
+            title = Some(w.text.clone());
+        }
+        pending.extend_from_slice(&w.children);
+    }
+    assert!(title.expect("winner title").contains("One"));
+}
+
+#[test]
 fn local_duel_spaces_scores_from_the_fitted_winner_name() {
     for name in ["Jo", "VeryLongPlayerName"] {
         let Some(mut e) = env() else { return };

@@ -189,7 +189,7 @@ impl Controller for EOGMatchResults {
         let t = wd(cx, team);
         // In duels the personal result enters with the banners before ShowUI; Local Play keeps the build's
         // "{Name} WINS", its players sharing one PC.
-        t.text = if d.duel() && !d.spectator && !d.local_play { String::new() } else { label };
+        t.text = if d.result_cards() && d.duel() && !d.spectator && !d.local_play { String::new() } else { label };
         t.color = colour;
         if d.result_cards() {
             t.color = [1.; 4];

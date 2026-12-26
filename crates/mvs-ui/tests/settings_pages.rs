@@ -301,6 +301,11 @@ fn the_classic_section_shows_the_ports_own_rows_and_they_write_their_settings() 
     assert!(!on(&mut s, &mut e) && !e.prefs.weather.effects);
     s.with_cx(&mut e.run(), |cx| click_toggle(cx, weather));
     assert!(on(&mut s, &mut e) && e.prefs.weather.effects);
+    // New Results Screen: on by default, a click turns the cards off
+    let cards = s.view.tree().find_in(page, "UI_ToggleResultsCards");
+    assert!(e.prefs.ui.results_cards);
+    s.with_cx(&mut e.run(), |cx| click_toggle(cx, cards));
+    assert!(!e.prefs.ui.results_cards);
 }
 
 #[test]

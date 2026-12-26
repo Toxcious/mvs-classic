@@ -223,6 +223,8 @@ pub struct UiSettings {
     /// (the port's own) The chat of online matches is shown: the bubbles at the portraits and
     /// the chat box on Enter.
     pub chat_in_match: bool,
+    /// (the port's own) The results screen shows its fighter cards and More Stats; off, the beta's podium.
+    pub results_cards: bool,
     /// (the port's own) The main menu's background: a slug of MainMenuBackground's Event Lookup Table (its material
     /// drawn), or `MENU_BACKGROUND_OWN` for the background's own picture (the Trophy Room).
     // Deviation: the build picks it from the server calendar's active events (empty offline: the Trophy Room); here
@@ -277,6 +279,7 @@ impl Default for UiSettings {
             show_in_online_list: true,
             invites: true,
             chat_in_match: true,
+            results_cards: true,
             menu_background: MENU_BACKGROUND_DEFAULT.into(),
             menu_background_offered: String::new(),
         }
@@ -387,6 +390,7 @@ impl Settings {
             show_in_online_list: take(s, "show_in_online_list", u.show_in_online_list, any),
             invites: take(s, "invites", u.invites, any),
             chat_in_match: take(s, "chat_in_match", u.chat_in_match, any),
+            results_cards: take(s, "results_cards", u.results_cards, any),
             menu_background: take(s, "menu_background", u.menu_background, any),
             menu_background_offered: take(s, "menu_background_offered", u.menu_background_offered, any),
         };
