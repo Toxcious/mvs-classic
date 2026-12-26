@@ -482,6 +482,13 @@ fn port_icon_texture(gpu: &Gpu, mips: &[Vec<u8>]) -> Result<Texture> {
     gpu.texture(&desc, &subs)
 }
 
+/// A mesh's immutable buffer of `data`; a mesh with no vertices (a mod's emptied Garnet_Glasses_SkelMesh, which draws
+/// nothing) gets a few zero bytes, since D3D11 makes no buffer of size 0.
+fn mesh_buffer(gpu: &Gpu, kind: BufKind, data: &[u8]) -> Result<Buffer> {
+    let data = if data.is_empty() { &[0; 16] } else { data };
+    gpu.buffer(&BufDesc { kind, size: data.len() as u32, dynamic: false }, Some(data))
+}
+
 /// Uploads a mesh entry: its header and every LOD's buffers.
 fn upload_mesh(gpu: &Gpu, path: &str, bytes: &[u8]) -> Result<Mesh> {
     let jb = mvs_material::jsonbin::JsonBin::split(b"MVM1", bytes, path)?;
@@ -504,8 +511,7 @@ fn upload_mesh(gpu: &Gpu, path: &str, bytes: &[u8]) -> Result<Mesh> {
             Ok(Some((data, size, f)))
         };
         let (pos, _, _) = stream("position")?.ok_or_else(|| bad(&what("position"), "no stream".into()))?;
-        let position =
-            gpu.buffer(&BufDesc { kind: BufKind::Vertex, size: pos.len() as u32, dynamic: false }, Some(pos))?;
+        let position = mesh_buffer(gpu, BufKind::Vertex, pos)?;
         let index_bytes = jb
             .body
             .get(l.index.offset..l.index.offset + l.index.length)
@@ -519,8 +525,7 @@ fn upload_mesh(gpu: &Gpu, path: &str, bytes: &[u8]) -> Result<Mesh> {
         if index_bytes.len() != l.index.count as usize * isize {
             return Err(bad(&what("index"), format!("{} bytes for {} indices", index_bytes.len(), l.index.count)));
         }
-        let index = gpu
-            .buffer(&BufDesc { kind: index_kind, size: index_bytes.len() as u32, dynamic: false }, Some(index_bytes))?;
+        let index = mesh_buffer(gpu, index_kind, index_bytes)?;
         let mut uvs = Vec::new();
         while let Some(s) = stream(&format!("uv{}", uvs.len()))? {
             uvs.push(s);
@@ -539,8 +544,7 @@ fn upload_mesh(gpu: &Gpu, path: &str, bytes: &[u8]) -> Result<Mesh> {
         };
         if skeletal {
             let mut vb = |attr: u32, s: (&[u8], usize, DXGI_FORMAT)| -> Result<()> {
-                let b =
-                    gpu.buffer(&BufDesc { kind: BufKind::Vertex, size: s.0.len() as u32, dynamic: false }, Some(s.0))?;
+                let b = mesh_buffer(gpu, BufKind::Vertex, s.0)?;
                 buffers.skin.push((attr, b, s.2, s.1 as u32));
                 Ok(())
             };
@@ -583,10 +587,7 @@ fn upload_mesh(gpu: &Gpu, path: &str, bytes: &[u8]) -> Result<Mesh> {
                         }
                     }
                 }
-                buffers.tex_coords = Some(gpu.buffer(
-                    &BufDesc { kind: BufKind::Typed { format: f }, size: out.len() as u32, dynamic: false },
-                    Some(&out),
-                )?);
+                buffers.tex_coords = Some(mesh_buffer(gpu, BufKind::Typed { format: f }, &out)?);
             }
             // VertexFetch_PackedTangentsBuffer: TangentX, TangentZ per vertex.
             if tx.2 != tz.2 {
@@ -597,22 +598,12 @@ fn upload_mesh(gpu: &Gpu, path: &str, bytes: &[u8]) -> Result<Mesh> {
                 t.extend_from_slice(&tx.0[v * tx.1..(v + 1) * tx.1]);
                 t.extend_from_slice(&tz.0[v * tz.1..(v + 1) * tz.1]);
             }
-            buffers.tangents = Some(gpu.buffer(
-                &BufDesc { kind: BufKind::Typed { format: tx.2 }, size: t.len() as u32, dynamic: false },
-                Some(&t),
-            )?);
+            buffers.tangents = Some(mesh_buffer(gpu, BufKind::Typed { format: tx.2 }, &t)?);
             let color = stream("color")?;
             let mask: u32 = if color.is_some() { u32::MAX } else { 0 };
             let white = [255u8; 4];
             let c = color.map_or(&white[..], |c| c.0);
-            buffers.color = Some(gpu.buffer(
-                &BufDesc {
-                    kind: BufKind::Typed { format: DXGI_FORMAT_R8G8B8A8_UNORM },
-                    size: c.len() as u32,
-                    dynamic: false,
-                },
-                Some(c),
-            )?);
+            buffers.color = Some(mesh_buffer(gpu, BufKind::Typed { format: DXGI_FORMAT_R8G8B8A8_UNORM }, c)?);
             // LocalVF: VertexFetch_Parameters (ColorIndexMask, NumTexCoords, LightMapCoordinateIndex, the base
             // vertex 0), then (PreSkinBaseVertexIndex 0, LODLightmapDataIndex 0).
             // Unverified: the members' places are read from the base pass vertex shaders' code (cb1[0].x-w,
@@ -1283,6 +1274,39 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A mesh with no vertices (a mod's emptied mesh) uploads and has nothing to draw, skinned or not.
+    #[test]
+    fn a_mesh_with_no_vertices_uploads() {
+        let Ok(gpu) = Gpu::new(None, false) else {
+            eprintln!("no device: skipped");
+            return;
+        };
+        let stream = |f: &str| serde_json::json!({ "offset": 0, "length": 0, "format": f });
+        for skinned in [false, true] {
+            let header = serde_json::json!({
+                "bounds": { "origin": [0, 0, 0], "extent": [0, 0, 0] },
+                "slots": [{ "material": null }],
+                "skeleton": skinned.then(|| serde_json::json!({ "bones": ["root"] })),
+                "lods": [{
+                    "vertices": 0,
+                    "streams": {
+                        "position": stream("f32x3"), "tangentX": stream("snorm8x4"), "tangentZ": stream("snorm8x4"),
+                        "uv0": stream("f16x2"), "color": stream("unorm8x4"),
+                        "joints0": stream("u8x4"), "weights0": stream("unorm8x4"),
+                    },
+                    "index": { "offset": 0, "length": 0, "format": "u16", "count": 0 },
+                    "sections": [{ "slot": 0, "first": 0, "count": 0, "disabled": false, "castShadow": true }],
+                }],
+            })
+            .to_string();
+            let mut entry = b"MVM1".to_vec();
+            entry.extend_from_slice(&(header.len() as u32).to_le_bytes());
+            entry.extend_from_slice(header.as_bytes());
+            let m = upload_mesh(&gpu, "/Game/Empty.Empty", &entry).unwrap();
+            assert_eq!(m.lods[0].sections[0].triangles, 0);
+        }
+    }
 
     /// A trim lets go a texture nobody holds once a load has begun since its look-up, not one still held nor one
     /// looked up since, and a look-up after makes it again.
