@@ -14,13 +14,20 @@ use crate::registry::{Registry, RegistryError};
 /// Stateless checks parameterized by a tag or a class, bound once per match.
 #[derive(Clone, Copy, Debug)]
 pub enum Predicate<T> {
+    #[cfg(feature = "custom-fighters")]
+    Package(T),
     Equipped(T),
-    HasBuff { class: T, exact: bool },
+    HasBuff {
+        class: T,
+        exact: bool,
+    },
 }
 
 impl Predicate<Name> {
     pub fn test(self, w: &World, f: FighterId) -> bool {
         match self {
+            #[cfg(feature = "custom-fighters")]
+            Self::Package(key) => crate::package::test(w, f, key),
             Self::Equipped(tag) => fighter::has_equipped(w, f, tag),
             Self::HasBuff { class, exact: true } => super::buffs::buff_of(w, f, class).is_some(),
             Self::HasBuff { class, exact: false } => super::buffs::has_buff(w, f, class),

@@ -22,6 +22,8 @@ struct Manifest {
     #[serde(default)]
     guards: Vec<mvs_sim::package::Guard>,
     #[serde(default)]
+    state: Vec<mvs_sim::package::Slot>,
+    #[serde(default)]
     moves: bool,
     #[serde(flatten)]
     profile: mvs_sim::package::Profile,
@@ -98,7 +100,8 @@ impl Plan {
             {
                 return Err(at("invalid format, version or name".into()));
             }
-            let definition = Definition::new(&m.id, m.profile).and_then(|d| d.with_guards(m.guards)).map_err(at)?;
+            let definition =
+                Definition::new(&m.id, m.profile).and_then(|d| d.with_state(m.state, m.guards)).map_err(at)?;
             let mut hash = Sha256::new();
             hash.update(u64::try_from(bytes.len()).expect("bounded manifest").to_le_bytes());
             hash.update(&bytes);
@@ -261,6 +264,29 @@ pub fn draw(w: &mvs_sim::World, poser: &mvs_view::ViewPoser, c: &mut mvs_ui::can
             [c.px(x, y, 0.0, f64::from(fighter::cap_radius(w, id))) / 40., c.px(x, y, 0.0, point.mesh_scale) / 90.];
         let stride = (f64::from(w.flow.tick) * 0.32).sin() * f64::from(b.vx.abs()).min(600.) / 90.;
         mvs_ui::lab_body::draw(c, key, center, scale, f64::from(b.facing_dir), stride, fighter::in_hitstun(w, id));
+    }
+    draw_shots(w, c, f64::from(alpha));
+}
+
+/// The packages' own shots and waves. A `pulses` wave has no ball: its contacts are elsewhere than the actor.
+fn draw_shots(w: &mvs_sim::World, c: &mut mvs_ui::canvas::Canvas<'_>, alpha: f64) {
+    use mvs_sim::actors::{ProjectileClass, projectile as pj};
+    let mut shapes = Vec::new();
+    for (_, p) in w.actors.projectiles.iter() {
+        let Some(owner) = p.owner.filter(|_| p.class == ProjectileClass::Authored && !p.dead) else { continue };
+        if pj::class_p(w, p).contains_key("pulses") {
+            continue;
+        }
+        let back = |prev: f32, now: f32| f64::from(prev - now) * (1. - alpha);
+        let (dx, dy) = (back(p.prev_x, p.x), back(p.prev_y, p.y));
+        shapes.clear();
+        pj::hit_shapes(w, p, &mut shapes);
+        for s in &shapes {
+            let (x, y) = (f64::from(s.x) + dx, f64::from(s.y) + dy);
+            let Some(center) = c.to(x, y, 0.) else { continue };
+            let radius = c.px(x, y, 0., f64::from(s.r));
+            mvs_ui::lab_body::shot(c, w.names.str(w.fighter(owner).ch), center, radius);
+        }
     }
 }
 

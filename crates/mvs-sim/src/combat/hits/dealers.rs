@@ -670,6 +670,8 @@ pub(super) fn spawned_hit(
     }
     // DamageAndLaunch @3723: the DamageDealer is the spawned actor.
     let hb = light_packet(if light { fr.dmg } else { hp.damage }, ar.kb, bhs);
+    #[cfg(feature = "custom-fighters")]
+    crate::package::slots::hit(w, Some(att), vic, taken);
     buff::hit_by_enemy(w, vic, None, hb_dmg(&hb), Some(&hb), pr.a, Some(V2 { x: dx, y: dy }));
     if !light {
         crate::fighter::control::replenish_evade(w, vic, C::EVADE_HIT_REFUND);
@@ -901,6 +903,8 @@ pub fn apply_level_hit(
         push_hit_vfx(w, vic, p, t.effect, at, vx, vy, k.dist);
     }
     let hb = light_packet(if light { fr.dmg } else { hp.damage }, ar.kb, bhs);
+    #[cfg(feature = "custom-fighters")]
+    crate::package::slots::hit(w, None, vic, taken);
     buff::hit_by_enemy(w, vic, None, hb_dmg(&hb), Some(&hb), Some(dealer), Some(dir));
     if !light {
         crate::fighter::control::replenish_evade(w, vic, C::EVADE_HIT_REFUND);

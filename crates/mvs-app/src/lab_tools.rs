@@ -59,6 +59,8 @@ const T_AIR: u32 = 32;
 const T_HOLD: u32 = 33;
 const S_SPEED: u32 = 40;
 const S_DAMAGE: u32 = 41;
+#[cfg(feature = "custom-fighters")]
+const S_STATE: u32 = 42;
 const B_RESET: u32 = 50;
 const B_SPAWN: u32 = 51;
 const B_TURN: u32 = 52;
@@ -99,6 +101,8 @@ pub struct LabTools {
     pub hide_hud: bool,
     pub hide_fx: bool,
     sel: usize,
+    #[cfg(feature = "custom-fighters")]
+    state_page: u8,
     /// The panel showed at the last frame.
     shown: bool,
     /// The clock of the last refresh, s.
@@ -251,6 +255,9 @@ pub struct ToolsCx<'a> {
 impl LabTools {
     /// The tools of a new Lab: the panel built on a screen of its own, closed (None without the UI).
     pub fn new(sh: &mut Shell) -> Option<LabTools> {
+        // Lab keeps this panel across fighter switches, including the first package pick.
+        #[cfg(feature = "custom-fighters")]
+        let inspector = crate::packages::offline(sh) && std::env::var_os("MVS_LAB_FIGHTERS").is_some();
         let size = sh.swap.size;
         let (bundle, text) = sh.ui.as_ref().map(|u| (u.menu.clone(), u.text.clone()))?;
         let page = sh.settings.lab.page as usize;
@@ -259,7 +266,26 @@ impl LabTools {
         let (screen, panel) = with_run(sh, |run, _| {
             let mut screen = MenuScreen::new(view, run);
             let state = ToolsState { page, folded: true, ..ToolsState::default() };
-            let panel = screen.with_cx(run, |cx| LabToolsPanel::add(cx, pages(&bundle), state));
+            let panel = screen.with_cx(run, |cx| {
+                let pages = pages(&bundle);
+                #[cfg(feature = "custom-fighters")]
+                let pages = {
+                    let mut pages = pages;
+                    if inspector {
+                        use mvs_ui::menu::custom_text::inspector as words;
+                        pages[1].rows.push(ToolRow::Stepper {
+                            id: S_STATE,
+                            label: words::LABEL.into(),
+                            min: 0.,
+                            max: 8.,
+                            step: 1.,
+                            text: |v| if v == 0. { words::HIDDEN.into() } else { format!("{v:.0}") },
+                        });
+                    }
+                    pages
+                };
+                LabToolsPanel::add(cx, pages, state)
+            });
             // (the closed panel shows its header alone, over the match)
             screen.alone.push(panel);
             (screen, panel)
@@ -277,6 +303,8 @@ impl LabTools {
             hide_hud: false,
             hide_fx: false,
             sel: 0,
+            #[cfg(feature = "custom-fighters")]
+            state_page: 0,
             shown: false,
             last_refresh: f64::NEG_INFINITY,
             on_seen: on,
@@ -289,6 +317,10 @@ impl LabTools {
     /// The Lab started again on a changed config: the panel is kept as it was, a held place is taken again (the
     /// fighters stand at their spawns).
     pub fn restarted(&mut self) {
+        #[cfg(feature = "custom-fighters")]
+        {
+            self.state_page = self.state_page.min(1);
+        }
         for p in self.pins.iter_mut().flatten() {
             p.hold = None;
         }
@@ -420,6 +452,8 @@ impl LabTools {
         t.insert(T_INVULN, (p.invuln, true));
         t.insert(T_AIR, (p.air_moves, true));
         t.insert(T_HOLD, (p.hold.is_some(), true));
+        #[cfg(feature = "custom-fighters")]
+        s.values.insert(S_STATE, f64::from(self.state_page));
         s.values.insert(S_SPEED, self.speed_at as f64);
         let damage = w.players.get(self.sel).map_or(0.0, |&f| w.fighter(f).stats.damage);
         s.values.insert(S_DAMAGE, f64::from((damage + 0.5).floor()));
@@ -445,6 +479,59 @@ impl LabTools {
         let panel = self.panel;
         self.screen.with_cx(run, |cx| cx.visit::<LabToolsPanel, _>(panel, |p, cx| p.set_state(cx, state)));
         self.last_refresh = now;
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    pub fn inspect(&self, canvas: &mut mvs_ui::canvas::Canvas<'_>, w: &World) {
+        use mvs_sim::package::Reading;
+        use mvs_ui::menu::custom_text::inspector as words;
+        if self.state_page == 0 {
+            return;
+        }
+        let Some(f) = self.fighter(w) else { return };
+        let rows = mvs_sim::package::inspect(w, f);
+        let pages = rows.len().div_ceil(10).max(1);
+        let page = usize::from(self.state_page).min(pages);
+        let mut lines = vec![words::heading(self.sel + 1, w.flow.tick, page, pages)];
+        // The text is 18 px at 1080p and grows with the window; a small window keeps the labels' own size.
+        let k = (f64::from(canvas.size[1]) / 1080. * 1.6).max(1.);
+        if rows.is_empty() {
+            lines.push(words::EMPTY.into());
+        }
+        for row in rows.into_iter().skip((page - 1) * 10).take(10) {
+            let (name, suffix) = match row {
+                Reading::Slot { name, value, min, max, stock, paused } => (
+                    name,
+                    format!(
+                        "    {value}    [{min} .. {max}]    {}    {}",
+                        if stock { words::STOCK } else { words::MATCH },
+                        if paused { words::PAUSED } else { "" }
+                    ),
+                ),
+                Reading::Guard { name, pass } => {
+                    (name, format!("    {}    {}", words::GUARD, if pass { words::PASS } else { words::FAIL }))
+                }
+            };
+            let width = (f64::from(canvas.size[0]) * 0.55).max(290. * k);
+            let mut line = format!("{name}{suffix}");
+            if canvas.label_width_scaled(std::slice::from_ref(&line), k) > width && name.len() > 16 {
+                // Slot and guard identifiers are ASCII. Keep their distinguishing suffixes.
+                line = format!("{}...{}{suffix}", &name[..10], &name[name.len() - 6..]);
+            }
+            lines.push(line);
+        }
+        let width = canvas.label_width_scaled(&lines, k).max(235. * k);
+        let y = (f64::from(canvas.size[1]) * 0.28).max(18.);
+        let count = f64::from(u16::try_from(lines.len()).expect("page"));
+        let step = 18. * k;
+        canvas.rect_fill([14., y], [width + 28. * k, (count + 1.) * step], [0.012, 0.023, 0.052, 0.92]);
+        canvas.rect_fill([14., y], [3. * k, (count + 1.) * step], [0.16, 0.83, 0.95, 1.]);
+        let mut top = y + step / 2.;
+        for (i, line) in lines.iter().enumerate() {
+            let color = if i == 0 { [0.4, 0.93, 1., 1.] } else { [1., 1., 1., 1.] };
+            canvas.text_scaled([14. + 14. * k, top], line, color, k);
+            top += step;
+        }
     }
 
     /// The chosen fighter.
@@ -499,6 +586,12 @@ impl LabTools {
                 let i = v.max(0.0) as usize;
                 self.speed_at = i.min(SPEEDS.len() - 1);
             }
+            #[cfg(feature = "custom-fighters")]
+            ToolCmd::Value(S_STATE, v) => {
+                let rows = f.map_or(0, |f| mvs_sim::package::inspect(w, f).len());
+                let pages = u8::try_from(rows.div_ceil(10).max(1)).expect("bounded package state");
+                self.state_page = (0..=pages).find(|&n| f64::from(n) == v).unwrap_or(pages);
+            }
             ToolCmd::Value(S_DAMAGE, v) => {
                 let Some(f) = f else { return false };
                 let d = mvs_sim::math::narrow(v);
@@ -522,7 +615,13 @@ impl LabTools {
             ToolCmd::Click(_) => {}
             ToolCmd::Page(i) => run.prefs.lab.page = i as u32,
             ToolCmd::Fold(folded) => self.set_open_in(run, !folded),
-            ToolCmd::Fighter(i) => self.sel = i,
+            ToolCmd::Fighter(i) => {
+                self.sel = i;
+                #[cfg(feature = "custom-fighters")]
+                {
+                    self.state_page = self.state_page.min(1);
+                }
+            }
         }
         false
     }

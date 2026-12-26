@@ -41,6 +41,8 @@ pub(super) struct Spawn {
     pub(super) heal_ally: u8,
     #[serde(default)]
     spend_rage: bool,
+    when: Option<String>,
+    on_spawn: Option<Vec<super::effects::Action>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -116,6 +118,16 @@ impl Spawn {
         let mut p = self.hit.actor_packet(name).map_err(|why| format!("hit.{why}"))?;
         p.insert("HitOnlyOneFighter".into(), Value::Bool(self.end.hit));
         let mut vars = Props::new();
+        if let Some(name) = &self.when {
+            let guard = format!("@guard.{name}");
+            if !d.fighter.pawn.contains_key(&guard) {
+                return Err(format!("when unknown guard {name}"));
+            }
+            vars.insert("when".into(), Value::Str(guard));
+        }
+        if let Some(actions) = &self.on_spawn {
+            vars.insert("on_spawn".into(), super::effects::state_list(d, actions).map_err(|e| format!("on_spawn{e}"))?);
+        }
         super::contact::compile(d, &self.contact, true, &mut vars)?;
         if self.heal_ally != 0 && vars.contains_key("periodic") {
             return Err("contact cannot combine periodic and instant healing".into());
@@ -283,6 +295,12 @@ pub(crate) fn spawn(w: &mut World, f: FighterId, cls: Name) {
     let data = w.data.clone();
     let owner = w.fighter(f);
     let p = &data.chars[w.names.str(owner.ch)].fighter.actors.as_ref().expect("classes")[w.names.str(cls)].p;
+    if let Some(key) = p.get("when").and_then(Value::as_str)
+        && !fighter::anim::branches::cond(w, f, w.names.get(key).expect("bound guard"))
+    {
+        return;
+    }
+    let owner = w.fighter(f);
     let face = owner.body.facing_dir;
     let mut shot = Projectile::new(cls, ProjectileClass::Authored, Some(f), owner.id, owner.decay.attack_count);
     let (mut x, mut y) = (owner.body.x, fighter::actor_y(w, f));
@@ -388,6 +406,9 @@ pub(crate) fn spawn(w: &mut World, f: FighterId, cls: Name) {
             shot.attached = true;
             shot.rel = rel;
         }
+    }
+    if let Some(rows) = p.get("on_spawn") {
+        super::effects::apply(w, f, rows);
     }
     spawning::add_projectile(w, id, None);
     if p.contains_key("pulses") && w.actors.projectiles.get(id).is_some_and(|p| !p.dead) {

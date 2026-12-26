@@ -64,6 +64,9 @@ pub enum CharState {
     VelmaPolice(velma::VelmaPoliceState),
     Marvin(marvin::MarvinState),
     Gizmo(gizmo::GizmoState),
+    // The trace adapter needs an exhaustive match under Cargo feature
+    // unification. Only the Lab package feature constructs this variant.
+    Package([i32; 16]),
 }
 
 /// Every character module's entries, in the character registry's order: the notifies Gizmo and Stripe share (its first

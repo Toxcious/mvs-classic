@@ -1,11 +1,30 @@
 //! Stateless branch conditions. The pawn owns their names and arguments, so
 //! bind interns them with the rest of the definition, outside rollback state.
+use super::slots;
 use crate::{combat::conditions::Predicate, names::Names, registry::entries::Condition};
-use mvs_data::{CharData, Value};
+use mvs_data::{CharData, Props, Value};
 
 #[derive(serde::Deserialize, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Guard {
+    Compare {
+        name: String,
+        slot: String,
+        op: String,
+        value: slots::Literal,
+    },
+    All {
+        name: String,
+        guards: Vec<String>,
+    },
+    Any {
+        name: String,
+        guards: Vec<String>,
+    },
+    Not {
+        name: String,
+        guard: String,
+    },
     Equipped {
         name: String,
         tag: String,
@@ -28,30 +47,118 @@ pub(super) fn identifier(s: &str) -> bool {
 }
 
 pub(super) fn compile(data: &mut CharData, guards: Vec<Guard>) -> Result<(), String> {
-    let pawn = &mut data.fighter.pawn;
-    if guards.len() + pawn.keys().filter(|k| k.starts_with(PREFIX)).count() > 64 {
+    if guards.len() + data.fighter.pawn.keys().filter(|k| k.starts_with(PREFIX)).count() > 64 {
         return Err(format!("{}: guards exceeds 64 entries", data.key));
     }
     for (i, g) in guards.into_iter().enumerate() {
-        let (name, kind, field, arg) = match g {
-            Guard::Equipped { name, tag } => (name, EQUIPPED, "tag", tag.to_ascii_lowercase()),
-            Guard::HasBuff { name, class, exact } => (name, if exact { EXACT } else { BUFF }, "class", class),
-        };
-        for (k, v) in [("name", &name), (field, &arg)] {
-            if !identifier(v) {
-                return Err(format!(
-                    "{}: guards[{i}].{k} expects 1 to 96 ASCII letters, digits or underscores",
-                    data.key
-                ));
+        let path = format!("{}: guards[{i}]", data.key);
+        let group = |names: Vec<String>| -> Result<Value, String> {
+            if !(1..=8).contains(&names.len()) || names.iter().any(|k| !identifier(k)) {
+                return Err(format!("{path}.guards expected 1..8 guard names"));
             }
+            Ok(Value::Arr(names.into_iter().map(|n| Value::Str(format!("{PREFIX}{n}"))).collect()))
+        };
+        let (name, kind, arg) = match g {
+            Guard::Equipped { name, tag } => {
+                if !identifier(&tag) {
+                    return Err(format!("{path}.tag invalid"));
+                }
+                (name, EQUIPPED, Value::Str(tag.to_ascii_lowercase()))
+            }
+            Guard::HasBuff { name, class, exact } => {
+                if !identifier(&class) {
+                    return Err(format!("{path}.class invalid"));
+                }
+                (name, if exact { EXACT } else { BUFF }, Value::Str(class))
+            }
+            Guard::All { name, guards } => (name, "all", group(guards)?),
+            Guard::Any { name, guards } => (name, "any", group(guards)?),
+            Guard::Not { name, guard } => (name, "not", group(vec![guard])?),
+            Guard::Compare { name, slot, op, value } => {
+                let field = slots::find(data, &slot).map_err(|why| format!("{path}.slot {why}"))?;
+                let v = slots::literal(field, value).map_err(|why| format!("{path}.value {why}"))?;
+                if !matches!(op.as_str(), "eq" | "ne")
+                    && (field["kind"].as_str() == Some("flag") || !matches!(op.as_str(), "lt" | "le" | "gt" | "ge"))
+                {
+                    return Err(format!("{path}.op invalid comparison {op}"));
+                }
+                (
+                    name,
+                    "compare",
+                    Value::Obj(
+                        [
+                            ("slot".into(), field["slot"].clone()),
+                            ("op".into(), Value::Str(op)),
+                            ("value".into(), slots::number(v)),
+                        ]
+                        .into(),
+                    ),
+                )
+            }
+        };
+        if !identifier(&name) {
+            return Err(format!("{path}.name invalid"));
         }
         let key = format!("{PREFIX}{name}");
-        let rule = Value::Obj([(kind.into(), Value::Str(arg))].into_iter().collect());
-        if pawn.insert(key, rule).is_some() {
-            return Err(format!("{}: guards[{i}].name duplicates {name}", data.key));
+        let pawn = &mut data.fighter.pawn;
+        if pawn.keys().any(|k| k.eq_ignore_ascii_case(&key)) {
+            return Err(format!("{path}.name duplicates {name}"));
         }
+        pawn.insert(key, Value::Obj([(kind.into(), arg)].into()));
+    }
+    for key in data.fighter.pawn.keys().filter(|k| k.starts_with(PREFIX)) {
+        visit(&data.fighter.pawn, key, &mut Vec::new(), &mut 0).map_err(|why| format!("guards.{key}.guards {why}"))?;
     }
     Ok(())
+}
+
+fn visit<'a>(pawn: &'a Props, key: &'a str, path: &mut Vec<&'a str>, visits: &mut usize) -> Result<(), String> {
+    if path.contains(&key) {
+        return Err(format!("cycle through {key}"));
+    }
+    *visits += 1;
+    if path.len() >= 8 || *visits > 64 {
+        return Err(format!("depth exceeds 8 or expanded visits exceed 64 at {key}"));
+    }
+    let (_, arg) =
+        pawn.get(key).and_then(Value::as_obj).and_then(|v| v.first()).ok_or_else(|| format!("unknown guard {key}"))?;
+    if let Some(children) = arg.as_arr() {
+        path.push(key);
+        for child in children {
+            visit(pawn, child.as_str().expect("guard"), path, visits)?;
+        }
+        path.pop();
+    }
+    Ok(())
+}
+
+pub(crate) fn test(w: &crate::World, f: crate::fighter::FighterId, id: crate::names::Name) -> bool {
+    let (kind, arg) = w.char_data(f).fighter.pawn[w.names.str(id)].as_obj().expect("guard").first().expect("rule");
+    if let Some(children) = arg.as_arr() {
+        let check = |child: &Value| {
+            let key = w.names.get(child.as_str().expect("guard")).expect("bound");
+            let Condition::Shared(pred) = w.names.conditions[&(w.fighter(f).ch, key)] else { unreachable!() };
+            pred.test(w, f)
+        };
+        return match kind.as_str() {
+            "not" => !check(&children[0]),
+            "all" => children.iter().all(check),
+            "any" => children.iter().any(check),
+            _ => unreachable!(),
+        };
+    }
+    let crate::chars::CharState::Package(values) = &w.fighter(f).cs else { return false };
+    let p = arg.as_obj().expect("comparison");
+    let (a, b) = (values[slots::index(p)], slots::int(p, "value"));
+    match p["op"].as_str().expect("operator") {
+        "eq" => a == b,
+        "ne" => a != b,
+        "lt" => a < b,
+        "le" => a <= b,
+        "gt" => a > b,
+        "ge" => a >= b,
+        _ => unreachable!(),
+    }
 }
 
 /// Only for translating native references during package compilation.
@@ -73,11 +180,11 @@ pub(crate) fn bind(names: &mut Names, data: &CharData) {
             continue;
         }
         let (kind, arg) = value.as_obj().and_then(|v| v.first()).expect("compiled guard");
-        let arg = names.intern(arg.as_str().expect("compiled argument"));
+        let arg = names.intern(arg.as_str().unwrap_or(key));
         let predicate = match kind.as_str() {
             EQUIPPED => Predicate::Equipped(arg),
             BUFF | EXACT => Predicate::HasBuff { class: arg, exact: kind == EXACT },
-            _ => unreachable!("validated guard"),
+            _ => Predicate::Package(arg),
         };
         let id = names.intern(key);
         names.conditions.insert((owner, id), Condition::Shared(predicate));

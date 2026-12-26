@@ -1326,3 +1326,19 @@ pub mod local_lobby {
     pub const PICK: &str = "Choose your fighters";
     pub const TEAMS: &str = "Check your teams";
 }
+
+#[cfg(feature = "custom-fighters")]
+pub mod inspector {
+    pub const LABEL: &str = "Package state";
+    pub const HIDDEN: &str = "Hidden";
+    pub const STOCK: &str = "Stock";
+    pub const MATCH: &str = "Match";
+    pub const PAUSED: &str = "Paused";
+    pub const PASS: &str = "Yes";
+    pub const FAIL: &str = "No";
+    pub const GUARD: &str = "Guard";
+    pub const EMPTY: &str = "No package state for this fighter";
+    pub fn heading(player: usize, tick: impl std::fmt::Display, page: usize, pages: usize) -> String {
+        format!("P{player}    •    Tick {tick}    •    Page {page} / {pages}")
+    }
+}

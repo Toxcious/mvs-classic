@@ -355,3 +355,40 @@ fn installed_example_opens_on_the_same_tick_for_every_roster() {
         }
     }
 }
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn installed_pip_inspector_tracks_rewind() {
+    use mvs_sim::package::{Reading, inspect};
+    let store = mvs_store::Store::open(std::env::var("MVS_STORE").unwrap()).unwrap();
+    let plan = Plan::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lab-fighters").as_path()).unwrap();
+    let k = key(plan, "mod.example.pip", "shaggy");
+    let mut w = k.bind(k.data(&store).unwrap(), &store).unwrap();
+    for _ in 0..90 {
+        w.step(&[InputState::default(); 2]);
+    }
+    let f = w.players[0];
+    assert!(inspect(&w, w.players[1]).is_empty());
+    let saved = w.clone();
+    assert!(inspect(&w, f).contains(&Reading::Guard { name: "empty", pass: true }));
+    let guards = inspect(&w, f).into_iter().filter_map(|r| match r {
+        Reading::Guard { name, .. } => Some(name),
+        Reading::Slot { .. } => None,
+    });
+    let declared = ["empty", "arc", "bolt", "ready", "crouched", "free", "high", "held", "lower", "raise"];
+    assert_eq!(guards.collect::<Vec<_>>(), declared);
+    for i in 0..4 {
+        w.step(&[InputState { attack: i == 0, ..Default::default() }, InputState::default()]);
+    }
+    assert!(inspect(&w, f).contains(&Reading::Guard { name: "held", pass: true }));
+    // A trace load into the same bound roster must restore this hand too.
+    let book = mvs_sim_trace::Book::new(&w.data);
+    let frame = mvs_sim_trace::frame_of(&w, &book, &[InputState::default(); 2], &[]).frame;
+    let mut loaded = saved.clone();
+    let result = mvs_sim_trace::load_frame(&mut loaded, &book, &frame);
+    assert!(!result.misses.iter().any(|m| m.contains("packageSlots")), "{:?}", result.misses);
+    assert_eq!(inspect(&loaded, f), inspect(&w, f));
+    w.clone_from(&saved);
+    assert_eq!(inspect(&w, f), inspect(&saved, f));
+    assert!(inspect(&w, f).contains(&Reading::Guard { name: "empty", pass: true }));
+}

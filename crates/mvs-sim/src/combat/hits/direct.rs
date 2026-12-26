@@ -557,6 +557,8 @@ pub fn apply_hit_behind_entry(
     crate::fighter::tick::controller_rumble(w, att, p.controller_rumble);
     // DamageAndLaunch @3723, inside pfgDoDamage: ahead of the dealer's own hit pause.
     let hb = light_packet(if light { fr.dmg } else { hp.damage }, ar.kb, bhs);
+    #[cfg(feature = "custom-fighters")]
+    crate::package::slots::hit(w, Some(att), vic, taken);
     buff::hit_by_enemy(
         w,
         vic,

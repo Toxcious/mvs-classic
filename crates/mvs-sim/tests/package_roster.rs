@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const TICKS: u32 = 7200;
 const SAVE_EVERY: u32 = 180;
 const THREADS: usize = 6;
-const PACKAGES: [(&str, &str); 4] = [
+const PACKAGES: [(&str, &str); 5] = [
     (
         include_str!("../../../examples/lab-fighters/cairn.json"),
         include_str!("../../../examples/lab-fighters/cairn.toml"),
@@ -30,6 +30,7 @@ const PACKAGES: [(&str, &str); 4] = [
         include_str!("../../../examples/lab-fighters/brook.json"),
         include_str!("../../../examples/lab-fighters/brook.toml"),
     ),
+    (include_str!("../../../examples/lab-fighters/pip.json"), include_str!("../../../examples/lab-fighters/pip.toml")),
 ];
 const ROSTER: [&str; 23] = [
     "shaggy",
@@ -62,12 +63,14 @@ fn package((manifest, script): (&str, &str)) -> (String, Definition) {
     let mut m: serde_json::Value = serde_json::from_str(manifest).unwrap();
     let fields = m.as_object_mut().unwrap();
     let id = fields["id"].as_str().unwrap().to_owned();
+    let state = fields.remove("state").map_or_else(Vec::new, |g| serde_json::from_value(g).unwrap());
     let guards: Vec<Guard> = fields.remove("guards").map_or_else(Vec::new, |g| serde_json::from_value(g).unwrap());
     for key in ["format", "id", "version", "name", "moves", "requires"] {
         fields.remove(key);
     }
     let profile: Profile = serde_json::from_value(m).unwrap();
-    let definition = Definition::new(&id, profile).unwrap().with_guards(guards).unwrap().with_moves(script).unwrap();
+    let definition =
+        Definition::new(&id, profile).unwrap().with_state(state, guards).unwrap().with_moves(script).unwrap();
     (id, definition)
 }
 

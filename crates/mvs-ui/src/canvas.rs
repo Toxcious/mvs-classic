@@ -307,14 +307,20 @@ impl Canvas<'_> {
         self.line(vec![[p[0], p[1] - 6.0], [p[0], p[1] + 6.0]], c);
     }
 
-    fn label_info() -> FontInfo {
+    /// The labels' font, `k` times their size.
+    fn label_info(k: f64) -> FontInfo {
         // (a Slate size is points at 96 DPI)
-        FontInfo { size: LABEL_PX * 72.0 / 96.0, outline: LABEL_OUTLINE, ..FontInfo::default() }
+        FontInfo { size: k * LABEL_PX * 72.0 / 96.0, outline: LABEL_OUTLINE, ..FontInfo::default() }
     }
 
     /// The widest of a label's lines, in pixels.
     pub fn label_width(&mut self, lines: &[String]) -> f64 {
-        let info = Self::label_info();
+        self.label_width_scaled(lines, 1.0)
+    }
+
+    /// The widest of the lines at `k` times the labels' size, in pixels.
+    pub fn label_width_scaled(&mut self, lines: &[String], k: f64) -> f64 {
+        let info = Self::label_info(k);
         lines.iter().map(|t| self.fonts.measure(&info, t, 1.0).width).fold(0.0, f64::max)
     }
 
@@ -322,14 +328,19 @@ impl Canvas<'_> {
     pub fn label(&mut self, x: f64, y: f64, lines: &[String], col: Hex, dy: f64) {
         let Some(p) = self.to(x, y, 0.0) else { return };
         for (k, t) in lines.iter().enumerate() {
-            let w = self.fonts.measure(&Self::label_info(), t, 1.0).width;
+            let w = self.fonts.measure(&Self::label_info(1.0), t, 1.0).width;
             self.text([p[0] - w / 2.0, p[1] + dy + k as f64 * LABEL_STEP], t, Self::color(col, 1.0));
         }
     }
 
     /// A line of label text with its top left at a pixel point.
     pub fn text(&mut self, at: [f64; 2], t: &str, color: [f64; 4]) {
-        let info = Self::label_info();
+        self.text_scaled(at, t, color, 1.0);
+    }
+
+    /// As `text`, at `k` times the labels' size.
+    pub fn text_scaled(&mut self, at: [f64; 2], t: &str, color: [f64; 4], k: f64) {
+        let info = Self::label_info(k);
         let m = self.fonts.measure(&info, t, 1.0);
         let run = self.fonts.shape(&info, t, 1.0);
         let geometry = PaintGeometry { size: [m.width, m.height], transform: [1.0, 0.0, 0.0, 1.0, at[0], at[1]] };

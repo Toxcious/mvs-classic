@@ -554,6 +554,8 @@ impl World {
         w.scratch.step_at = 1;
         each(w, Fs, tick::platforms_of_frame);
         each(w, Fs, flow::bind_ffa_damage);
+        #[cfg(feature = "custom-fighters")]
+        each(w, Fs, crate::package::slots::tick);
         each(w, Fs, tick::begin_frame);
         phases::combo_reset_tick(w);
         if w.scratch.platforms_built {
