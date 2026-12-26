@@ -1,0 +1,207 @@
+//! Offline Lab only. Read one bounded, flat directory, never paths supplied by a manifest.
+//! Keep the validated definitions and the identity of their exact bytes together.
+use crate::app::{MatchKind, Shell};
+use mvs_sim::{
+    MatchSetup,
+    package::{Definition, valid_id},
+};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Read,
+    path::Path,
+    sync::Arc,
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    format: u32,
+    id: String,
+    version: u32,
+    name: String,
+    speed: f64,
+    jump: f64,
+    #[serde(default)]
+    requires: Vec<Dependency>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Dependency {
+    id: String,
+    version: u32,
+}
+
+#[derive(Clone, Debug)]
+struct Entry {
+    id: String,
+    name: String,
+    definition: Definition,
+    digest: [u8; 32],
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Plan(Arc<[Entry]>);
+
+impl PartialEq for Plan {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.iter().map(|e| e.digest).eq(other.0.iter().map(|e| e.digest))
+    }
+}
+
+pub(crate) fn offline(sh: &Shell) -> bool {
+    !sh.online.as_ref().is_some_and(|h| h.borrow().lab_queue().is_some())
+}
+
+impl Plan {
+    fn read(root: &Path) -> Result<Self, String> {
+        let mut files = Vec::new();
+        for file in fs::read_dir(root).map_err(|e| format!("{}: {e}", root.display()))? {
+            let entry = file.map_err(|e| e.to_string())?;
+            if files.len() >= 32 {
+                return Err("at most 32 package files".into());
+            }
+            let path = entry.path();
+            let label = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            if !entry.file_type().is_ok_and(|t| t.is_file())
+                || path.extension().is_none_or(|s| s != "json")
+                || label.is_empty()
+                || label.len() > 80
+                || !label.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'))
+            {
+                return Err(format!("invalid package path {}", path.display()));
+            }
+            files.push(path);
+        }
+        files.sort();
+        let mut pending = BTreeMap::new();
+        for path in files {
+            let at = |e: String| format!("{}: {e}", path.display());
+            let mut bytes = Vec::new();
+            fs::File::open(&path).and_then(|f| f.take(16385).read_to_end(&mut bytes)).map_err(|e| at(e.to_string()))?;
+            if bytes.len() > 16384 {
+                return Err(at("manifest exceeds 16 KiB".into()));
+            }
+            let m: Manifest = serde_json::from_slice(&bytes).map_err(|e| at(e.to_string()))?;
+            if m.format != 1
+                || m.version == 0
+                || m.name.trim() != m.name
+                || m.name.is_empty()
+                || m.name.chars().count() > 24
+                || m.name.chars().any(char::is_control)
+            {
+                return Err(at("invalid format, version or name".into()));
+            }
+            let definition = Definition::new(&m.id, m.speed, m.jump).map_err(at)?;
+            let mut seen = BTreeSet::new();
+            for dep in &m.requires {
+                if !valid_id(&dep.id) || !seen.insert(&dep.id) {
+                    return Err(at(format!("invalid or repeated requirement {}", dep.id)));
+                }
+            }
+            let entry = Entry { id: m.id.clone(), name: m.name, definition, digest: Sha256::digest(&bytes).into() };
+            if pending.insert(m.id.clone(), (entry, m.version, m.requires)).is_some() {
+                return Err(at(format!("duplicate id {}", m.id)));
+            }
+        }
+        for (id, (_, _, deps)) in &pending {
+            for dep in deps {
+                if !pending.get(&dep.id).is_some_and(|(_, v, _)| *v == dep.version) {
+                    return Err(format!("{id} requires {} version {}", dep.id, dep.version));
+                }
+            }
+        }
+        let mut ordered = Vec::new();
+        while !pending.is_empty() {
+            let Some(key) = pending
+                .iter()
+                .find(|(_, (_, _, deps))| deps.iter().all(|d| !pending.contains_key(&d.id)))
+                .map(|(k, _)| k.clone())
+            else {
+                return Err(format!("dependency cycle among {:?}", pending.keys()));
+            };
+            ordered.push(pending.remove(&key).unwrap().0);
+        }
+        Ok(Self(ordered.into()))
+    }
+
+    fn installed() -> Result<Self, String> {
+        std::env::var_os("MVS_LAB_FIGHTERS").map_or_else(|| Ok(Self::default()), |p| Self::read(Path::new(&p)))
+    }
+
+    pub fn for_start(sh: &Shell, kind: &MatchKind, setup: &MatchSetup) -> Result<Self, String> {
+        let picked = setup.players.iter().any(|p| p.character.as_deref().is_some_and(valid_id));
+        if !matches!(kind, MatchKind::Lab { .. }) || !offline(sh) {
+            if picked {
+                return Err("package fighters require the offline Lab".into());
+            }
+            return Ok(Self::default());
+        }
+        let plan = match Self::installed() {
+            Ok(plan) => plan,
+            Err(e) if !picked => {
+                eprintln!("Lab fighters: {e}");
+                return Ok(Self::default());
+            }
+            Err(e) => return Err(e),
+        };
+        plan.validate(setup)?;
+        Ok(plan)
+    }
+
+    fn validate(&self, setup: &MatchSetup) -> Result<(), String> {
+        for p in &setup.players {
+            if let Some(k) = p.character.as_deref().filter(|k| valid_id(k))
+                && (p.bot || !self.contains(k))
+            {
+                return Err(format!("{k} needs an installed package and a human Lab slot"));
+            }
+        }
+        Ok(())
+    }
+    pub fn contains(&self, k: &str) -> bool {
+        self.0.iter().any(|e| e.id == k)
+    }
+    pub fn definitions(&self, setup: &MatchSetup) -> Vec<Definition> {
+        if !setup.players.iter().any(|p| p.character.as_deref().is_some_and(|k| self.contains(k))) {
+            return Vec::new();
+        }
+        self.0.iter().map(|e| e.definition.clone()).collect()
+    }
+    pub fn roster(&self) -> Vec<mvs_ui::bundle::RosterEntry> {
+        self.0
+            .iter()
+            .map(|e| mvs_ui::bundle::RosterEntry {
+                slug: e.id.clone(),
+                fighter: Some(e.id.clone()),
+                display_name: e.name.clone(),
+                portrait: e.id.clone(),
+                difficulty: "Medium".into(),
+                ..Default::default()
+            })
+            .collect()
+    }
+}
+
+pub fn draw(w: &mvs_sim::World, poser: &mvs_view::ViewPoser, c: &mut mvs_ui::canvas::Canvas<'_>, alpha: f32) {
+    use mvs_sim::fighter;
+    for &id in &w.players {
+        let f = w.fighter(id);
+        let key = w.names.str(f.ch);
+        if f.life.dead != 0.0 || !valid_id(key) {
+            continue;
+        }
+        let b = &f.body;
+        let Some(point) = poser.hud_point(w, id, alpha) else { continue };
+        let (x, y) = (point.x, point.y);
+        let Some(center) = c.to(x, y, 0.0) else { continue };
+        let scale = c.px(x, y, 0.0, point.mesh_scale) / 90.;
+        let stride = (f64::from(w.flow.tick) * 0.32).sin() * f64::from(b.vx.abs()).min(600.) / 90.;
+        mvs_ui::lab_body::draw(c, key, center, scale, f64::from(b.facing_dir), stride, fighter::in_hitstun(w, id));
+    }
+}
+
+#[cfg(test)]
+mod tests;

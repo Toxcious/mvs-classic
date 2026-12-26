@@ -200,6 +200,11 @@ impl Painter<'_> {
         let none = DrawEffects::NONE;
         // SImage: ColorAndOpacity x the brush's TintColor
         let color: Rgba = std::array::from_fn(|i| x.color[i] * x.brush_tint[i]);
+        #[cfg(feature = "custom-fighters")]
+        if let Some(key) = x.tex.as_deref().filter(|k| k.starts_with("mod.")) {
+            self.push(clip, none, crate::lab_body::portrait(&geometry, key, a));
+            return;
+        }
         let brush = x.tex.as_deref().map(|p| t.refs.path(p));
         if let Some(quads) = &x.mesh {
             let e = MeshEl { texture: None, tint: tint_of(color, a), quads: quads.clone() };

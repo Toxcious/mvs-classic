@@ -202,6 +202,8 @@ struct MatchUi {
 /// What `MatchLoop::load_world` gives: the World, the replay when the match is one, the seed, the parts a loader
 /// thread built.
 struct Loaded {
+    #[cfg(feature = "custom-fighters")]
+    packages: crate::packages::Plan,
     world: World,
     replay: Option<Replay>,
     seed: i32,
@@ -599,6 +601,11 @@ fn release_keyboard(devices: &mut Devices) {
 
 /// "Attached UI v3 Bottom" / "Top"_GEN_VARIABLE's RelativeLocation.Z: the pawn's own component, else BaseFighter's.
 fn widget_z(data: &GameData, key: &str, which: &str) -> f64 {
+    #[cfg(feature = "custom-fighters")]
+    if mvs_sim::package::valid_id(key) {
+        // Procedural HUD anchors are relative to the capsule half-height.
+        return if which == "Top" { 1.15 } else { -1.15 };
+    }
     let name = format!("Attached UI v3 {which}_GEN_VARIABLE");
     let Some(c) = data.chars.get(key) else { return 0.0 };
     let comps = &c.fighter.components;
@@ -764,6 +771,8 @@ fn load_world(
             #[allow(clippy::cast_possible_truncation)]
             let seed = trace.header.world_seed as i32;
             Ok(Loaded {
+                #[cfg(feature = "custom-fighters")]
+                packages: Default::default(),
                 world: w,
                 replay: Some(Replay {
                     trace,
@@ -781,6 +790,8 @@ fn load_world(
             }
             // The parts a loader thread built for this match (`crate::prepare`), when they are this start's.
             let key = PrepKey {
+                #[cfg(feature = "custom-fighters")]
+                packages: crate::packages::Plan::for_start(sh, kind, setup).map_err(Error::Match)?,
                 setup: setup.clone(),
                 seed,
                 stage: stage.clone(),
@@ -794,15 +805,20 @@ fn load_world(
                     let Prepared { world, poser, parts, laps: steps, .. } = *p;
                     let steps: Vec<String> = steps.iter().map(|(n, ms)| format!("{n} {ms:.0}")).collect();
                     laps.notes.push(format!("off the frame: {}", steps.join(", ")));
-                    Ok(Loaded { world, replay: None, seed, ready: Some((poser, Box::new(parts))) })
+                    Ok(Loaded {
+                        #[cfg(feature = "custom-fighters")]
+                        packages: key.packages,
+                        world,
+                        replay: None,
+                        seed,
+                        ready: Some((poser, Box::new(parts))),
+                    })
                 }
                 other => {
                     if other.is_some() {
                         eprintln!("mvs: the match prepared off the frame was for another start: loaded here");
                     }
-                    let keys = mvs_sim_trace::keys_of(setup);
-                    let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
-                    let mut data = GameData::load(store, &refs, stage)?;
+                    let mut data = key.data(store)?;
                     if let Some(l) = layout {
                         // (the port's own) a custom stage's play shapes over its base's, from the beta's own meshes:
                         // a mod's mesh draws but never moves a floor (the store's base, with no mod layer)
@@ -811,9 +827,15 @@ fn load_world(
                         mvs_stage::apply(&mut data, l, &|p| b.get(l, p)).map_err(|e| what(e.to_string()))?;
                     }
                     laps.lap("data");
-                    let w = World::new(Arc::new(data), seed, setup)
-                        .map_err(|e| Error::Match(format!("the bind: {e:?}")))?;
-                    Ok(Loaded { world: w, replay: None, seed, ready: None })
+                    let w = key.bind(data).map_err(Error::Match)?;
+                    Ok(Loaded {
+                        #[cfg(feature = "custom-fighters")]
+                        packages: key.packages,
+                        world: w,
+                        replay: None,
+                        seed,
+                        ready: None,
+                    })
                 }
             }
         }
@@ -879,7 +901,14 @@ impl MatchLoop {
         let playing_online = matches!(kind, MatchKind::Online { .. });
         let prefs = view_prefs(&sh.settings.ui);
         let store = sh.store().ok_or_else(|| Error::Match(NO_STORE.into()))?;
-        let Loaded { mut world, replay, seed, ready } = load_world(
+        let Loaded {
+            #[cfg(feature = "custom-fighters")]
+            packages,
+            mut world,
+            replay,
+            seed,
+            ready,
+        } = load_world(
             sh,
             &kind,
             o,
@@ -992,6 +1021,12 @@ impl MatchLoop {
             let name = usernames.first().cloned().unwrap_or_else(|| "Player".to_owned());
             let same = world.flow.same_attack_penalty;
             let (h, t) = LabHost::new(sh, &world.setup, &name, carry, lab_ahead, same)?;
+            #[cfg(feature = "custom-fighters")]
+            let h = {
+                let mut host = h;
+                host.menu.session.packages = packages.roster();
+                host
+            };
             // A restart's new World starts with the penalty on and no instant cooldowns: the kept config's flags
             // are put back (the config the switches show).
             crate::match_lab::config_to_world(&mut world, h.config());

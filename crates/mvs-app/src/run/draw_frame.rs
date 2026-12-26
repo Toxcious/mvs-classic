@@ -414,11 +414,22 @@ impl MatchLoop {
         if zoom.is_some_and(|z| z.age < mvs_sim::world::KoZoom::CONTACT) {
             s.list.clear();
         }
-        // The Lab Tools: the HUD hidden, the sim's shapes over the match.
-        if self.lab.is_some() && settings.lab.tools_on {
-            if self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()).is_some_and(|t| t.hide_hud) {
-                s.list.clear();
-            }
+        let tools_on = self.lab.is_some() && settings.lab.tools_on;
+        if tools_on && self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()).is_some_and(|t| t.hide_hud) {
+            s.list.clear();
+        }
+        #[cfg(feature = "custom-fighters")]
+        if self.lab.is_some() {
+            let mut canvas = mvs_ui::canvas::Canvas {
+                camera: &camera,
+                size,
+                list: &mut s.list,
+                fonts: &mut *fonts,
+                layer: TOP_LAYER - 2,
+            };
+            crate::packages::draw(&self.world, &self.poser, &mut canvas, alpha);
+        }
+        if tools_on {
             let at: Vec<_> = self.world.players.iter().map(|&f| self.poser.hud_point(&self.world, f, alpha)).collect();
             if let Some(t) = self.lab.as_mut().and_then(|l| l.menu.tools.as_mut()) {
                 let mut o = crate::shapes::Overlay {

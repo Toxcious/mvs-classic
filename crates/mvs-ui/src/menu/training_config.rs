@@ -61,6 +61,10 @@ pub struct LabToggles {
 
 /// The running Lab as its menu sees it; the app's Lab match implements it.
 pub trait LabSession {
+    #[cfg(feature = "custom-fighters")]
+    fn packages(&self) -> &[crate::bundle::RosterEntry] {
+        &[]
+    }
     /// TrainGameMode.AuthorityTrainingConfig.
     fn config(&self) -> &LabConfig;
     /// BPI_GetAccountGUID of the local player.

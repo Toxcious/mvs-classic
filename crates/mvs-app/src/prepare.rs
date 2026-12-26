@@ -34,6 +34,8 @@ use crate::run::{HudInputs, HudMade, hud_inputs, hud_setup};
 /// The inputs a prepared match was built from: a start whose key is the same takes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrepKey {
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) packages: crate::packages::Plan,
     pub setup: MatchSetup,
     pub seed: i32,
     /// The stage's key as the match opens it (a map resolved).
@@ -127,6 +129,8 @@ fn key_of(sh: &Shell, start: &MatchStart, level_kept: bool) -> Option<PrepKey> {
         None => start.stage.clone(),
     };
     Some(PrepKey {
+        #[cfg(feature = "custom-fighters")]
+        packages: crate::packages::Plan::for_start(sh, &start.kind, &start.setup).ok()?,
         setup: start.setup.clone(),
         seed: start.seed,
         stage,
@@ -137,7 +141,33 @@ fn key_of(sh: &Shell, start: &MatchStart, level_kept: bool) -> Option<PrepKey> {
     })
 }
 
+impl PrepKey {
+    pub(crate) fn data(&self, store: &mvs_store::Store) -> Result<GameData, mvs_data::DataError> {
+        let keys = mvs_sim_trace::keys_of(&self.setup);
+        let refs = keys.iter().map(String::as_str);
+        #[cfg(feature = "custom-fighters")]
+        let refs = refs.filter(|k| !self.packages.contains(k));
+        GameData::load(store, &refs.collect::<Vec<_>>(), &self.stage)
+    }
+
+    pub(crate) fn bind(&self, data: GameData) -> Result<World, String> {
+        #[cfg(feature = "custom-fighters")]
+        {
+            let defs = self.packages.definitions(&self.setup);
+            if !defs.is_empty() {
+                return mvs_sim::package::lab_world(data, self.seed, &self.setup, &defs);
+            }
+        }
+        World::new(Arc::new(data), self.seed, &self.setup).map_err(|e| format!("the bind: {e:?}"))
+    }
+}
+
 impl PrepareJob {
+    #[cfg(all(test, feature = "custom-fighters"))]
+    pub(crate) fn headless(key: PrepKey, store: mvs_store::Store) -> Self {
+        Self { key, store, team_skins: true, stage: None, warm: None, audio: None, hud: None }
+    }
+
     /// The job of `start` on the shell's store, renderer, sound and UI; `level_kept`: the level the match before
     /// leaves goes on (a Lab fighter change). None for a replay or without an open store.
     pub fn of(sh: &Shell, start: &MatchStart, level_kept: bool) -> Option<PrepareJob> {
@@ -186,11 +216,9 @@ impl PrepareJob {
             laps.push((name, (now - t).as_secs_f64() * 1e3));
             t = now;
         };
-        let keys = mvs_sim_trace::keys_of(&key.setup);
-        let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
-        let data = GameData::load(&store, &refs, &key.stage).map_err(|e| e.to_string())?;
+        let data = key.data(&store).map_err(|e| e.to_string())?;
         lap("data", &mut laps);
-        let world = World::new(Arc::new(data), key.seed, &key.setup).map_err(|e| format!("the bind: {e:?}"))?;
+        let world = key.bind(data)?;
         lap("world", &mut laps);
         let poser = ViewPoser::new_local(&store, &world, key.me, key.online, &key.prefs).map_err(|e| e.to_string())?;
         lap("poser", &mut laps);

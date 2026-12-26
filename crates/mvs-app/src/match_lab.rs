@@ -27,6 +27,8 @@ use crate::lab_setup::{LabInputs, LabRoll, lab_roll, lab_roster_skins, lab_slots
 /// of it back to the menu.
 #[derive(Debug)]
 pub struct LabState {
+    #[cfg(feature = "custom-fighters")]
+    pub packages: Vec<mvs_ui::bundle::RosterEntry>,
     pub config: LabConfig,
     pub toggles: LabToggles,
     me: String,
@@ -51,6 +53,8 @@ impl LabState {
     /// The Lab's session on `config` (the toggles of a kept session carried).
     pub fn new(config: LabConfig, toggles: Option<LabToggles>) -> LabState {
         LabState {
+            #[cfg(feature = "custom-fighters")]
+            packages: Vec::new(),
             config,
             toggles: toggles.unwrap_or(LabToggles { hitstun_combo: false, juggle_combo: false, hazards: true }),
             me: "local".to_owned(),
@@ -91,6 +95,10 @@ impl LabState {
 }
 
 impl LabSession for LabState {
+    #[cfg(feature = "custom-fighters")]
+    fn packages(&self) -> &[mvs_ui::bundle::RosterEntry] {
+        &self.packages
+    }
     fn config(&self) -> &LabConfig {
         &self.config
     }

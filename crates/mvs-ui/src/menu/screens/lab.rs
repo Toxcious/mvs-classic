@@ -79,6 +79,12 @@ fn lerp(a: Rgba, b: Rgba, t: f64) -> Rgba {
 
 fn display_name(cx: &Cx<'_>, character: Option<&str>) -> String {
     match character {
+        #[cfg(feature = "custom-fighters")]
+        Some(c) if c.starts_with("mod.") => cx
+            .lab
+            .as_ref()
+            .and_then(|l| l.packages().iter().find(|r| r.fighter.as_deref() == Some(c)))
+            .map_or_else(|| c.to_string(), |r| r.display_name.clone()),
         Some(c) => cx.view.fighters().get(c).map_or_else(|| c.to_string(), |f| f.display_name.clone()),
         None => String::new(),
     }
@@ -194,6 +200,8 @@ const CD_SKIN_CANCEL: u32 = 6;
 /// Filtered Skins for the invalid Character) draws from no skins.
 #[derive(Debug, Default)]
 pub struct LabPlayerPanelCharacter {
+    #[cfg(feature = "custom-fighters")]
+    local_human: bool,
     /// CharacterSelectedEvent(Character, Skin, bRandom).
     pub character_selected: Event<(Option<String>, String, bool)>,
     character: Option<String>,
@@ -217,7 +225,13 @@ impl LabPlayerPanelCharacter {
         let Some(m) = Manager::show_modal(cx, "UI_LAB_CharacterSelector", "labCharacterSelector", "lab", &extra) else {
             return;
         };
-        cx.visit::<LabCharacterSelector, _>(m, |s, _| s.selected_event.add(Handler { owner: me, id: CD_CHARACTER }));
+        cx.visit::<LabCharacterSelector, _>(m, |s, _| {
+            #[cfg(feature = "custom-fighters")]
+            {
+                s.local_human = self.local_human;
+            }
+            s.selected_event.add(Handler { owner: me, id: CD_CHARACTER });
+        });
     }
 
     /// OnCharacterSelected @4289.
@@ -225,6 +239,11 @@ impl LabPlayerPanelCharacter {
         if random {
             self.set_character(cx, None, "", true);
             cx.emit(self, |c| &c.character_selected, &(None, String::new(), true));
+            return;
+        }
+        #[cfg(feature = "custom-fighters")]
+        if self.local_human && c.fighter.as_deref().is_some_and(|k| k.starts_with("mod.")) {
+            cx.emit(self, |p| &p.character_selected, &(c.fighter.clone(), String::new(), false));
             return;
         }
         // @4343: the skin selector of the picked fighter; a cancel there shows the character selector again
@@ -275,6 +294,8 @@ impl LabPlayerPanelCharacter {
             }
             None => "MI_Quad_RandomChar_Lab".to_string(),
         };
+        #[cfg(feature = "custom-fighters")]
+        let tex = self.character.as_ref().filter(|k| k.starts_with("mod.")).cloned().unwrap_or(tex);
         let p = find(cx, "characterPortrait");
         wd(cx, p).tex = Some(tex);
     }
@@ -679,6 +700,12 @@ impl LabPlayerPanel {
     pub fn populate_panel_from_config(&mut self, cx: &mut Cx<'_>, c: &LabPlayerConfig, leader: &str) {
         self.account_id = c.account_id.clone();
         self.is_leader = c.account_id == leader;
+        #[cfg(feature = "custom-fighters")]
+        {
+            let mine = c.bot_difficulty == 0 && cx.lab.as_ref().is_some_and(|s| s.me() == c.account_id);
+            let card = find(cx, "UI_LAB_PlayerPanel_Character");
+            run_on::<LabPlayerPanelCharacter>(cx, card, move |p, _| p.local_human = mine);
+        }
         self.is_occupied = !c.account_id.is_empty();
         self.toggle_invite_menu(cx, c.account_id.is_empty());
         set_text(cx, "nameLabel", &c.player_name); // SetUsername @883
@@ -690,7 +717,11 @@ impl LabPlayerPanel {
         set_vis(
             cx,
             "UI_LAB_PlayerPanel_Perks",
-            if c.character.is_some() { Vis::SelfHitTestInvisible } else { Vis::Hidden },
+            if c.character.as_deref().is_some_and(|k| !k.starts_with("mod.")) {
+                Vis::SelfHitTestInvisible
+            } else {
+                Vis::Hidden
+            },
         );
         let dmg = find(cx, "settingStartingDamage");
         self.damage_echo = true;

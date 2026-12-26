@@ -27,6 +27,8 @@ pub mod match_sweep;
 pub mod menu_audio;
 pub mod menus;
 pub mod online;
+#[cfg(feature = "custom-fighters")]
+mod packages;
 pub mod pause;
 pub mod perf;
 #[cfg(windows)]

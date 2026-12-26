@@ -404,6 +404,17 @@ impl World {
     /// fighters and the stage. The constructor's body past the binds (the geometry, the spawns, the fighters'
     /// set-up, `reset`, the tutorial's start) is [`flow::construct`]'s.
     pub fn new(data: Arc<GameData>, seed: i32, setup: &MatchSetup) -> Result<World, BindError> {
+        Self::bind_match(data, seed, setup, &[])
+    }
+
+    /// The Lab compiler is the only caller that supplies extra keys. Merely naming a key
+    /// in MatchSetup or inserting an unregistered CharData cannot opt a slot in.
+    pub(crate) fn bind_match(
+        data: Arc<GameData>,
+        seed: i32,
+        setup: &MatchSetup,
+        packages: &[&str],
+    ) -> Result<World, BindError> {
         let registry = registry();
         let mut names = Names::default();
         let mut keys = Vec::with_capacity(setup.players.len());
@@ -413,7 +424,11 @@ impl World {
             if !data.chars.contains_key(key) {
                 return Err(BindError { family: "character data", name: key.to_owned(), asset: asset() });
             }
-            let hooks = Hooks::bind(registry, key, &asset())?;
+            let hooks = if !p.bot && packages.contains(&key) {
+                Hooks { char: &crate::fighter::NO_HOOKS, pickup: None }
+            } else {
+                Hooks::bind(registry, key, &asset())?
+            };
             keys.push((names.intern(key), hooks));
         }
         let mut samplers = IndexMap::with_capacity(data.chars.len());

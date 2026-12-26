@@ -6,6 +6,9 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+custom-fighters = []
+
 [dependencies]
 mvs-mutators.workspace = true
 indexmap.workspace = true

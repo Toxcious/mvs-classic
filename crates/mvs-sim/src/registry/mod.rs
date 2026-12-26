@@ -44,11 +44,18 @@ pub struct BindError {
 pub struct Table<V> {
     family: &'static str,
     map: IndexMap<&'static str, V>,
+    #[cfg(test)]
+    pub(crate) sources: Vec<crate::inventory::Entry>,
 }
 
 impl<V> Table<V> {
     pub fn new(family: &'static str) -> Self {
-        Table { family, map: IndexMap::new() }
+        Table {
+            family,
+            map: IndexMap::new(),
+            #[cfg(test)]
+            sources: Vec::new(),
+        }
     }
 
     pub fn family(&self) -> &'static str {
@@ -56,10 +63,13 @@ impl<V> Table<V> {
     }
 
     /// Enters `v` as `name`'s entry; a name already in the table is an error.
+    #[cfg_attr(test, track_caller)]
     pub fn enter(&mut self, name: &'static str, v: V) -> Result<(), RegistryError> {
         if self.map.contains_key(name) {
             return Err(RegistryError { family: self.family, name });
         }
+        #[cfg(test)]
+        self.sources.push((self.family, name, std::panic::Location::caller().file()));
         self.map.insert(name, v);
         Ok(())
     }

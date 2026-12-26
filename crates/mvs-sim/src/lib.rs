@@ -27,9 +27,13 @@ pub mod events;
 pub mod fighter;
 pub mod ids;
 pub mod input;
+#[cfg(test)]
+mod inventory;
 pub mod items;
 pub mod modes;
 pub mod names;
+#[cfg(feature = "custom-fighters")]
+pub mod package;
 pub mod registry;
 pub mod rng;
 pub mod setup;

@@ -720,6 +720,12 @@ impl ViewPoser {
         }
         p.mesh(store, SANDWICH)?;
         for f in world.all_ids() {
+            #[cfg(feature = "custom-fighters")]
+            if mvs_sim::package::valid_id(world.names.str(world.fighter(f).ch)) {
+                // The Lab paints this pawn from the capsule. No mesh record to retry on sync.
+                p.refused.push(world.fighter(f).id);
+                continue;
+            }
             p.add(store, world, f, None)?;
         }
         p.players = p.recs.iter().map(|r| r.id).collect();
@@ -1288,6 +1294,19 @@ impl ViewPoser {
     /// sim place with the mesh's Z, the mesh's scale and its depth from the camera; None for a fighter not shown.
     // (hudAt is null for a dead fighter and the presented point otherwise, the view's own `visible` aside)
     pub fn hud_point(&self, w: &World, f: FighterId, alpha: f32) -> Option<HudPoint> {
+        #[cfg(feature = "custom-fighters")]
+        if mvs_sim::package::valid_id(w.names.str(w.fighter(f).ch)) {
+            let pawn = w.fighter(f);
+            let b = &pawn.body;
+            let mix = |a: f32, b: f32| f64::from(a + (b - a) * alpha);
+            return (pawn.life.dead == 0.).then(|| HudPoint {
+                x: mix(b.prev_x, b.x),
+                y: mix(b.prev_y, b.y) + f64::from(mvs_sim::fighter::actor_y(w, f) - b.y),
+                d: 0.,
+                mesh_z: 0.,
+                mesh_scale: f64::from(mvs_sim::fighter::capsule_half(w, f)),
+            });
+        }
         let id = w.fighter(f).id;
         let r = self.recs.iter().find(|r| r.id == id)?;
         let s = r.shown_at?;

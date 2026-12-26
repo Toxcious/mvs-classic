@@ -6,6 +6,9 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+custom-fighters = ["mvs-sim/custom-fighters"]
+
 [dependencies]
 mvs-anim = { path = "../mvs-anim" }
 mvs-data.workspace = true

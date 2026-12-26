@@ -10,6 +10,8 @@ pub mod canvas;
 pub mod element;
 pub mod hud;
 pub mod key_names;
+#[cfg(feature = "custom-fighters")]
+pub mod lab_body;
 pub mod launcher;
 pub mod menu;
 pub mod results;

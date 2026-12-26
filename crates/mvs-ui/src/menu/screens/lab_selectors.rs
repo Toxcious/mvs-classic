@@ -315,6 +315,12 @@ impl Tile for CollectionCharacterItem {
         }
         Self::bg_color(cx, "BackingColor");
         self.update_appearance(cx);
+        #[cfg(feature = "custom-fighters")]
+        if let Some(d) = self.data.as_ref().filter(|d| d.portrait.starts_with("mod.")) {
+            let short: String = d.display_name.chars().take(8).collect();
+            set_text(cx, "MLevelLabel", &short);
+            set_vis(cx, "MLevelLabel", Vis::SelfHitTestInvisible);
+        }
         // Unverified: the build runs UpdateBadge from OnProfileUpdated / OnAccountReloaded (@4638), which the port
         // has no events for: it runs at SetData, as the Profile screen's OnAccountReloaded work does
         self.update_badge(cx);
@@ -772,7 +778,11 @@ impl PMCharacterInfo {
         cx.visit::<CharacterTypeInfo, _>(ty, |t, cx| t.set_character(cx, &c2));
         set_vis(cx, "contentOverlay", if self.has_set_character { Vis::SelfHitTestInvisible } else { Vis::Hidden });
         set_text(cx, "nameLabel", &c.display_name.to_uppercase());
-        wd(cx, ty).vis = Vis::Visible;
+        wd(cx, ty).vis = if cfg!(feature = "custom-fighters") && c.portrait.starts_with("mod.") {
+            Vis::Collapsed
+        } else {
+            Vis::Visible
+        };
         if c.difficulty == "Medium" {
             set_vis(cx, "Difficulty", Vis::Collapsed);
         } else {
@@ -821,6 +831,8 @@ const CS_BG_CLICK: u32 = 6;
 
 #[derive(Debug, Default)]
 pub struct LabCharacterSelector {
+    #[cfg(feature = "custom-fighters")]
+    pub(super) local_human: bool,
     base: ModalBase,
     /// SelectedEvent(Character, ChoseRandom).
     pub selected_event: Event<(RosterEntry, bool)>,
@@ -925,6 +937,17 @@ impl Controller for LabCharacterSelector {
                     g.selected_event.add(Handler { owner: me, id: CS_SELECTED });
                 });
                 let roster: Vec<TileData> = cx.view.roster().iter().cloned().map(TileData::Roster).collect();
+                #[cfg(feature = "custom-fighters")]
+                let roster = {
+                    let mut list = roster;
+                    if self.local_human
+                        && let Some(lab) = cx.lab.as_ref()
+                        && !lab.is_matchmaking()
+                    {
+                        list.extend(lab.packages().iter().cloned().map(TileData::Roster));
+                    }
+                    list
+                };
                 run_on::<GridItemList>(cx, grid, move |g, cx| g.populate(cx, roster));
             }
             CS_BG_CLICK => self.dismiss(cx, true),

@@ -24,6 +24,9 @@ path = "src/bin/film-match.rs"
 name = "film-matte"
 path = "src/bin/film-matte.rs"
 
+[features]
+custom-fighters = ["mvs-sim/custom-fighters","mvs-view/custom-fighters","mvs-ui/custom-fighters"]
+
 [dependencies]
 mvs-mutators.workspace = true
 mvs-audio.workspace = true
