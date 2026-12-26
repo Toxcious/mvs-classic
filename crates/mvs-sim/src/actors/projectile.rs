@@ -2370,6 +2370,12 @@ pub fn step(
         return crate::chars::gizmo::music::step_override(w, id);
     }
     let ps = platforms.of(pm_ref(w, id));
+    #[cfg(feature = "custom-fighters")]
+    if pm_ref(w, id).class == ProjectileClass::Authored
+        && let Some(end) = crate::package::actors::prepare(w, id, ground, ps)
+    {
+        return Some(end);
+    }
     {
         let p = pm(w, id);
         p.snapped = false;
@@ -2459,6 +2465,10 @@ pub fn step(
         p.vx = ax;
         p.vy = ay;
         turn(p, ovx, ovy);
+        #[cfg(feature = "custom-fighters")]
+        if p.class == ProjectileClass::Authored && crate::package::actors::contact(w, id, ground, ps, dx, dy) {
+            return Some(StepEnd::Env);
+        }
     }
     // The root capsule blocks WorldStatic (the floor) and ignores platforms and pawns. A blocking hit runs
     // OnComponentHit -> DestroySpawnedActor. The sweep is sampled every 10 u and bisected to the contact. A root

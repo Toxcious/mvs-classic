@@ -1,6 +1,6 @@
 //! Compile bounded Lab scripts into the ordinary pawn, montage and box tables.
 //! No script runs during a step. Compiled notifies drive contact, effects and cancels. The attack flag owns the action lock.
-use super::{Definition, effects, guards};
+use super::{Definition, actors, effects, guards};
 use mvs_data::{
     CharData, Props, Value,
     boxes::BoxKind,
@@ -31,6 +31,8 @@ struct Move {
     windows: BTreeMap<String, [u16; 2]>,
     #[serde(default)]
     hits: Vec<Hit>,
+    #[serde(default)]
+    actors: Vec<actors::Spawn>,
     #[serde(default)]
     actions: BTreeMap<String, Vec<effects::Action>>,
     charge: Option<String>,
@@ -156,7 +158,11 @@ impl Move {
         if self.hits.len() > 16 || self.actions.len() > 16 {
             return Err("hits and actions each allow at most 16 entries".into());
         }
-        if self.hits.is_empty()
+        if self.actors.len() > 8 {
+            return Err("actors exceeds 8".into());
+        }
+        if self.actors.is_empty()
+            && self.hits.is_empty()
             && self.actions.is_empty()
             && self.charge.is_none()
             && self.throw.is_none()
@@ -234,6 +240,16 @@ impl Move {
                 .ok_or_else(|| format!("actions.{key} expected a frame before montage end"))?;
             let rows = effects::compile(d, actions).map_err(|why| format!("actions.{key}{why}"))?;
             events.push(state(effects::NOTIFY, [t, t + 1], [("actions".into(), rows)].into(), self.frames));
+        }
+        for (i, actor) in self.actors.iter().enumerate() {
+            let at = actor.at;
+            if at >= self.frames {
+                return Err(format!("actors[{i}].at must precede montage end"));
+            }
+            let kind = if actor.heal_ally > 0 { "heal" } else { "hit" };
+            let key = format!("@actor.{kind}.{}.{i}", self.name);
+            actor.install(d, &key, &self.name).map_err(|why| format!("actors[{i}].{why}"))?;
+            events.push(state(actors::SPAWN, [at, at + 1], [("class".into(), Value::Str(key))].into(), self.frames));
         }
         for (i, h) in self.hits.iter().enumerate() {
             events.push(h.compile(self, d, frame).map_err(|why| format!("hits[{i}].{why}"))?);
@@ -319,22 +335,14 @@ impl Move {
 impl Hit {
     fn compile(&self, m: &Move, d: &mut CharData, frame: &mut Vec<f32>) -> Result<Notify, String> {
         let window = m.window(&self.window)?;
-        if self.damage > 100 {
-            return Err("damage exceeds 100".into());
+        let mut props = Power {
+            damage: self.damage,
+            base: self.base,
+            scaling: self.scaling,
+            launch: self.launch,
+            pause: self.pause,
         }
-        if self.base > 5000 {
-            return Err("base exceeds 5000".into());
-        }
-        if self.scaling > 500 {
-            return Err("scaling exceeds 500".into());
-        }
-        if self.pause > 30 {
-            return Err("pause exceeds 30".into());
-        }
-        let [x, y] = self.launch;
-        if [x, y] == [0, 0] || x.unsigned_abs() > 100 || y.unsigned_abs() > 100 {
-            return Err("launch expected nonzero direction in -100..100".into());
-        }
+        .packet(&m.name)?;
         if !(1..=8).contains(&self.spheres.len()) || d.boxes.shapes.len() + self.spheres.len() > 65 {
             return Err("spheres expected 1..8 per hit and at most 64 total".into());
         }
@@ -359,12 +367,7 @@ impl Hit {
             d.boxes.shapes.push(shape);
             frame.extend([f32::from(u), f32::from(v), 0., 1.]);
         }
-        let p = serde_json::json!({
-            "HitBoxTags":[tag],"Damage":self.damage,"BaseKnockBack":self.base,"KnockBackScaling":self.scaling,
-            "KnockBackDirection":{"X":x,"Y":y},"HitPauseTime":seconds(self.pause),"HitStunMult":1,"KBI_Multiplier":1,
-            "ApplyHitPauseToDamageDealer":true,"HitEachActorOnlyOnce":true,"AttackDecayName":m.name
-        });
-        let Value::Obj(props) = row(&p) else { unreachable!("hit") };
+        props.insert("HitBoxTags".into(), Value::Arr(vec![Value::Str(tag)]));
         Ok(state("AnimNotify_Hitframe_C", window, props, m.frames))
     }
 }
@@ -408,5 +411,43 @@ impl Definition {
         h.graph.nodes.push(SlotGraphNode::Slot { node: "Action".into(), slot: "FullBody".into(), src: 0 });
         h.graph.root = 1;
         Ok(self)
+    }
+}
+
+/// The same damage and launch limits for direct and spawned hits.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Power {
+    damage: u16,
+    base: u16,
+    scaling: u16,
+    launch: [i16; 2],
+    pause: u16,
+}
+impl Power {
+    pub(super) fn packet(&self, name: &str) -> Result<Props, String> {
+        if self.damage > 100 {
+            return Err("damage exceeds 100".into());
+        }
+        if self.base > 5000 {
+            return Err("base exceeds 5000".into());
+        }
+        if self.scaling > 500 {
+            return Err("scaling exceeds 500".into());
+        }
+        if self.pause > 30 {
+            return Err("pause exceeds 30".into());
+        }
+        let [x, y] = self.launch;
+        if [x, y] == [0, 0] || x.unsigned_abs() > 100 || y.unsigned_abs() > 100 {
+            return Err("launch expected nonzero direction in -100..100".into());
+        }
+        let p = serde_json::json!({
+            "Damage":self.damage,"BaseKnockBack":self.base,"KnockBackScaling":self.scaling,
+            "KnockBackDirection":{"X":x,"Y":y},"HitPauseTime":seconds(self.pause),"HitStunMult":1,"KBI_Multiplier":1,
+            "ApplyHitPauseToDamageDealer":true,"HitEachActorOnlyOnce":true,"AttackDecayName":name
+        });
+        let Value::Obj(props) = row(&p) else { unreachable!("hit") };
+        Ok(props)
     }
 }

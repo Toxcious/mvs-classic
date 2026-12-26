@@ -89,12 +89,11 @@ pub(super) fn compile(d: &CharData, actions: &[Action]) -> Result<Value, String>
             .and_then(|v| v.first())
             .ok_or_else(|| format!("[{i}].target unknown guard {}", a.target))?;
         let class = arg.as_str().expect("compiled guard");
-        // Reading a class is safe even if it needs native hooks. Granting it
-        // requires a reviewed path with no pawn-specific state or actor spawns.
-        match (a.op.as_str(), kind.as_str(), class) {
-            ("equip" | "consume", "equipped", _) => (),
-            ("buff" | "remove", "has_buff" | "exact_buff", "Buff_SlowDown_C") => (),
-            ("perk" | "remove", "exact_buff", "Buff_Shaggy_ExtraHungry_C") => (),
+        // Shape here, capabilities at preparation when the base store is available.
+        match (a.op.as_str(), kind.as_str()) {
+            ("equip" | "consume", "equipped")
+            | ("buff" | "remove", "has_buff" | "exact_buff")
+            | ("perk", "exact_buff") => (),
             _ => return Err(format!("[{i}].op {} unsupported for {} ({class})", a.op, a.target)),
         }
         let mut p = Props::new();
@@ -121,8 +120,11 @@ pub(crate) fn quick_charge(w: &mut World, f: FighterId) -> bool {
 }
 
 pub(crate) fn fire(w: &mut World, f: FighterId, key: &str) {
-    if !w.names.str(w.fighter(f).ch).starts_with("mod.") {
+    if !mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) {
         return;
+    }
+    if key == LOSS {
+        super::actors::stock_loss(w, f);
     }
     let data = w.data.clone();
     if let Some(rows) = data.chars[w.names.str(w.fighter(f).ch)].fighter.pawn.get(key) {
@@ -159,6 +161,122 @@ pub(crate) fn apply(w: &mut World, f: FighterId, rows: &Value) {
                 buffs::remove_buff(w, f, Some(arg), None);
             }
             _ => unreachable!("validated operation"),
+        }
+    }
+}
+
+/// The general table is built only from PerkData without AssociatedCharacter.
+/// Require a direct grant there. A helper reached through a graph is not proof of
+/// ownership. Signature parts are never consulted, even if their pawn is present.
+pub(super) fn grantable(data: &mvs_data::GameData, class: &str) -> Result<(), String> {
+    let p = data.buff_defaults.as_ref().and_then(|b| b.get(class)).ok_or("missing class defaults")?;
+    if !data.perks.perks.values().any(|e| e.buffs.iter().any(|k| k == class)) {
+        return Err("no shared perk grant (fighter-owned perks and indirect classes are read-only)".into());
+    }
+    let reg = crate::registry::registry();
+    for key in std::iter::once(class).chain(data.buff_supers.get(class).into_iter().flatten().map(String::as_str)) {
+        if reg.buffs.contains(key) || reg.buff_graphs_ported.contains(key) {
+            return Err(format!("{key} requires registered behaviour or hooks"));
+        }
+    }
+    // Only the passive stat layout of BuffParentActor is implemented by this
+    // grant. Reject unknown extensions as well as actor and graph fields.
+    for field in p.keys() {
+        if field.contains("Spawn") && field != "SpawnedStackCount" || field.contains("ActorClass") {
+            return Err(format!("actor spawn field {field}"));
+        }
+        if !matches!(
+            field.as_str(),
+            "StateInfo"
+                | "BuffDuration"
+                | "CurrentStackAmount"
+                | "MaxStacks"
+                | "SpawnedStackCount"
+                | "StackDecayGate"
+                | "DealtDamageMods"
+                | "TakenDamageMods"
+                | "SpeedMod"
+                | "SpeedModType"
+                | "Stun"
+                | "JumpMods"
+                | "EvadeMods"
+                | "AbilityMods"
+                | "MiscMovementMods"
+                | "MiscCombatMods"
+                | "SizeMods"
+                | "DealtDamageModPerStack"
+                | "TakenDamageModPerStack"
+                | "JumpModsPerkStack"
+                | "EvadeModsPerStack"
+                | "AbilityModsPerStack"
+                | "MiscMovementModsPerStack"
+                | "MiscCombatModsPerStack"
+                | "ChargeMod"
+                | "SizeModsPerStack"
+                | "DestroyBuffWhenOwnerDefeated"
+                | "LifeTimer"
+                | "StackLifeTimer"
+                | "MinStackTimer"
+                | "HeadSizeMultiplier"
+                | "bAlwaysRelevant"
+                | "bCanBeDamaged"
+                | "bReplicates"
+                | "CanStack"
+                | "RemoteRole"
+        ) {
+            return Err(format!("unsupported state field {field}"));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate(data: &mvs_data::GameData, d: &CharData) -> Result<(), String> {
+    let check = |rows: &Value, field: &str| {
+        for (i, row) in rows.as_arr().expect("compiled actions").iter().enumerate() {
+            let p = row.as_obj().expect("action");
+            if matches!(p["op"].as_str(), Some("buff" | "perk" | "remove")) {
+                let class = p["arg"].as_str().expect("class");
+                grantable(data, class).map_err(|why| format!("{field}[{i}].target {class}: {why}"))?;
+            }
+        }
+        Ok::<(), String>(())
+    };
+    for key in [START, LOSS, RESPAWN, PICKUP, THROW, DROP, RAGE, END] {
+        if let Some(rows) = d.fighter.pawn.get(key) {
+            check(rows, key)?;
+        }
+    }
+    for (name, m) in &d.fighter.montages {
+        for n in &m.notifies {
+            if n.cls == NOTIFY {
+                check(&n.p["actions"], &format!("{name}.actions at {}s", n.t))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "needs MVS_STORE"]
+    fn grant_inventory() {
+        let store = mvs_store::Store::open(std::env::var("MVS_STORE").unwrap()).unwrap();
+        let mut data = mvs_data::GameData::load(&store, &[], "trainingroomsmall").unwrap();
+        data.buff_defaults = Some(mvs_data::shared(&store, mvs_data::path::BUFF_DEFAULTS).unwrap());
+        for k in data.buff_defaults.as_ref().unwrap().keys() {
+            if grantable(&data, k).is_ok() {
+                println!("grant {k}");
+            }
+        }
+        let class = "Buff_Perk_AbilityCooldownReduction_Small_C";
+        assert!(grantable(&data, class).is_ok());
+        for field in ["SpawnClass", "PawnState"] {
+            let table = std::sync::Arc::make_mut(data.buff_defaults.as_mut().unwrap());
+            table[class].insert(field.into(), Value::Bool(true));
+            assert!(grantable(&data, class).unwrap_err().contains(field));
+            std::sync::Arc::make_mut(data.buff_defaults.as_mut().unwrap())[class].shift_remove(field);
         }
     }
 }

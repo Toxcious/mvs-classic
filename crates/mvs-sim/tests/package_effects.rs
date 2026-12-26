@@ -17,8 +17,16 @@ fn definition(script: &str) -> Result<Definition, String> {
     let mut m: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
     let mut guards: Vec<Guard> = serde_json::from_value(m["guards"].take()).unwrap();
     if script.contains("quick_charge") {
-        guards.push(Guard::HasBuff { name: "boost".into(), class: "Buff_Shaggy_ExtraHungry_C".into(), exact: true });
-        guards.push(Guard::HasBuff { name: "slow".into(), class: "Buff_SlowDown_C".into(), exact: true });
+        guards.push(Guard::HasBuff {
+            name: "boost".into(),
+            class: "Buff_Perk_AbilityCooldownReduction_Small_C".into(),
+            exact: true,
+        });
+        guards.push(Guard::HasBuff {
+            name: "slow".into(),
+            class: "Buff_Perk_DamageReduction_Small_C".into(),
+            exact: true,
+        });
     }
     let profile =
         Profile { speed: m["speed"].as_f64().unwrap(), jump: m["jump"].as_f64().unwrap(), ..Default::default() };
@@ -80,7 +88,7 @@ fn ko(w: &mut World) {
 fn kite_stock_and_consume() {
     for foe in FOES {
         let mut w = build(foe, KITE, false);
-        assert!(check(&mut w, "sail"));
+        assert!(check(&mut w, "sail") && check(&mut w, "breeze"));
         step(&mut w, "");
         assert!(!check(&mut w, "spool"));
         settle(&mut w);
@@ -226,4 +234,33 @@ fn rejects_bad_effects() {
         let why = definition(&bad).unwrap_err();
         assert!(why.contains(field), "{why}");
     }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn signature_perks_are_read_only() {
+    let w = build(Some("shaggy"), KITE, false);
+    let d = Definition::new(ID, Profile::default())
+        .unwrap()
+        .with_guards(vec![Guard::HasBuff {
+            name: "sail".into(),
+            class: "Buff_Shaggy_ExtraHungry_C".into(),
+            exact: true,
+        }])
+        .unwrap();
+    d.validate_buffs(&w.data).unwrap();
+    let script = KITE
+        .replace("op = \"equip\", target = \"sail\"", "op = \"perk\", target = \"sail\"")
+        .replace("op = \"consume\", target = \"sail\"", "op = \"remove\", target = \"sail\"");
+    let d = d
+        .with_guards(vec![
+            Guard::HasBuff { name: "breeze".into(), class: "Buff_Perk_AirControl_Small_C".into(), exact: true },
+            Guard::Equipped { name: "cargo".into(), tag: "cargo".into() },
+            Guard::Equipped { name: "spool".into(), tag: "spool".into() },
+        ])
+        .unwrap()
+        .with_moves(&script)
+        .unwrap();
+    let why = d.validate_effects(&w.data).unwrap_err();
+    assert!(why.contains("fighter-owned") && why.contains("Buff_Shaggy_ExtraHungry_C"), "{why}");
 }

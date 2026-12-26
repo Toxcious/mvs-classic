@@ -210,6 +210,9 @@ impl Plan {
             .iter()
             .map(|e| {
                 e.definition.validate_buffs(data).map_err(|why| format!("{} {}: {why}", e.id, e.file.display()))?;
+                e.definition
+                    .validate_effects(data)
+                    .map_err(|why| format!("{} {}: {why}", e.id, e.file.with_extension("toml").display()))?;
                 Ok(e.definition.clone())
             })
             .collect()

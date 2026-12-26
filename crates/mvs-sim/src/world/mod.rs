@@ -433,7 +433,11 @@ impl World {
                 return Err(BindError { family: "character data", name: key.to_owned(), asset: asset() });
             }
             let hooks = if !p.bot && packages.contains(&key) {
-                Hooks { char: &crate::fighter::NO_HOOKS, pickup: None }
+                #[cfg(feature = "custom-fighters")]
+                let char = &*crate::registry::rage::PACKAGE;
+                #[cfg(not(feature = "custom-fighters"))]
+                let char = &*crate::fighter::NO_HOOKS;
+                Hooks { char, pickup: None }
             } else {
                 Hooks::bind(registry, key, &asset())?
             };

@@ -1686,6 +1686,18 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     let n = &mut r.notifies;
     #[cfg(feature = "custom-fighters")]
     n.enter(
+        crate::package::actors::SPAWN,
+        b(|w, f, n, _| {
+            let data = w.data.clone();
+            let cls = w
+                .names
+                .get(notify_data(w, &data, f, n).p["class"].as_str().expect("compiled class"))
+                .expect("bound actor");
+            crate::package::actors::spawn(w, f, cls);
+        }),
+    )?;
+    #[cfg(feature = "custom-fighters")]
+    n.enter(
         crate::package::effects::LAUNCH,
         b(|w, f, _, _| {
             let dx = w.fighter(f).body.facing_dir;

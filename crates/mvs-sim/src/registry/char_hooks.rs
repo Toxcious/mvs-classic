@@ -43,6 +43,7 @@ pub struct DashTarget {
 /// `#[state(skip)]` fields.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CharHooks {
+    pub(crate) rage: super::rage::Rules,
     pub state: Option<fn(&World, FighterId) -> CharState>,
     pub init: Option<fn(&mut World, FighterId)>,
     pub set_facing_override: Option<fn(&mut World, FighterId, bool)>,

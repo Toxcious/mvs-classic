@@ -10,6 +10,7 @@ pub mod char_hooks;
 pub mod entries;
 pub mod notifies;
 pub mod props;
+pub(crate) mod rage;
 pub mod signals;
 pub mod spawner_notifies;
 
@@ -163,6 +164,7 @@ impl Registry {
         crate::fighter::anim::branches::register(&mut r)?; // AnimNotify_BlockSameAttackBranch
         crate::combat::register(&mut r)?; // the buffs and the other shared modules
         crate::chars::register(&mut r)?;
+        rage::bind(&mut r);
         crate::world::stage::register(&mut r)?;
         crate::world::catch_up::register(&mut r)?; // Buff_CatchUpSpeedBuff
         Ok(r)

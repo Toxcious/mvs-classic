@@ -478,8 +478,16 @@ fn has_elem(w: &World, pr: ProjectileId) -> bool {
 }
 
 /// The class's projectile hooks (`ACTORS.get(pr.cls)?.projectile`).
-fn projectile_hooks(w: &World, pr: ProjectileId) -> Option<&'static ProjectileHooks> {
+pub(crate) fn projectile_hooks(w: &World, pr: ProjectileId) -> Option<&'static ProjectileHooks> {
     let cls = w.actors.projectiles.get(pr)?.cls;
+    #[cfg(feature = "custom-fighters")]
+    if w.names.str(cls).starts_with("@actor.heal.") {
+        static HEAL: std::sync::LazyLock<ProjectileHooks> = std::sync::LazyLock::new(|| ProjectileHooks {
+            hit_ally: Some(crate::package::actors::heal),
+            ..Default::default()
+        });
+        return Some(&HEAL);
+    }
     match &w.registry.actors.get(w.names.str(cls))?.hooks {
         ActorHooks::Projectile(h) => Some(h),
         _ => None,

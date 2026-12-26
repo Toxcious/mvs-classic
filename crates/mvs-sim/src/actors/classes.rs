@@ -151,10 +151,13 @@ pub enum ProjectileClass {
     C023AMusicProjectile,
     C023APianoNote,
     C023APopCorn,
+    /// Dynamic classes have package-local names and no native registry row.
+    #[cfg(feature = "custom-fighters")]
+    Authored,
 }
 
 impl ProjectileClass {
-    /// Every class, in the order of the variants.
+    /// Every native class, in the order of the variants.
     pub const ALL: [ProjectileClass; 117] = [
         ProjectileClass::FireWallHazard,
         ProjectileClass::SelfActivateMeeseeksRun,
@@ -278,6 +281,8 @@ impl ProjectileClass {
     /// The Blueprint class name.
     pub const fn name(self) -> &'static str {
         match self {
+            #[cfg(feature = "custom-fighters")]
+            ProjectileClass::Authored => "@actor",
             ProjectileClass::FireWallHazard => "FireWallHazard_C",
             ProjectileClass::SelfActivateMeeseeksRun => "SelfActivate_Meeseeks_Run_C",
             ProjectileClass::ProjectileNeptrPie => "Projectile_Neptr_Pie_C",

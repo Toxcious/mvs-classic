@@ -3,7 +3,6 @@
 
 use crate::Real;
 use crate::State;
-use crate::chars::CharState;
 use crate::combat::buffs::{buff_of, buff_signal, end_buff};
 use crate::combat::hit::timer_ticks;
 use crate::consts::{
@@ -12,17 +11,16 @@ use crate::consts::{
 };
 use crate::events::{Event, UiStateOp, UiStateParams};
 use crate::fighter::FighterId;
-use crate::fighter::anim::{active_instance, cond, start_montage};
+use crate::fighter::anim::{active_instance, start_montage};
 use crate::fighter::common::timer_frames;
 use crate::fighter::control::{base_num, data_name, emit, pawn_comp_in, pawn_num, with_player};
-use crate::fighter::match_side::{TempHealth, TutorialEvent, sfx, tutorial_event_of};
+use crate::fighter::match_side::{TempHealth, TutorialEvent, tutorial_event_of};
 use crate::fighter::moves::{V2, armor_pack_buffed};
 use crate::input::AttackBtn;
 use crate::math as js;
 use crate::names::Name;
 use crate::registry::signals::{BuffSignal, BuffSignalArg};
 use crate::world::World;
-use crate::world::pawns::match_fighters_iter;
 
 /// `ArmorPack`.
 #[derive(State, Debug, Default)]
@@ -89,16 +87,12 @@ pub struct Rage {
 
 pub(crate) const RAGE_COMP: &str = "Comp_Pawn_Rage_GEN_VARIABLE";
 
-/// GetRageThreshold (Comp_Pawn_Rage @0-286): BPI_CheckConditions([IsExtraHungryPerk_C, RockEquippedCondition_C])
-/// selects ExtraHungryRageThreshold (1.5) over RageThreshold (2); read at every use. The perk's condition is asked
-/// first, so a fighter with no Shaggy state never reaches the sandwich's.
 fn rage_threshold(w: &mut World, f: FighterId) -> Real {
-    #[cfg(feature = "custom-fighters")]
-    if w.names.str(w.fighter(f).ch).starts_with("mod.") {
-        return if crate::package::effects::quick_charge(w, f) { EXTRA_HUNGRY_RAGE_THRESHOLD } else { RAGE_THRESHOLD };
+    if w.fighter(f).hooks.char.rage.quick.is_some_and(|check| check(w, f)) {
+        EXTRA_HUNGRY_RAGE_THRESHOLD
+    } else {
+        RAGE_THRESHOLD
     }
-    let (perk, rock) = (crate::name!("IsExtraHungryPerk_C"), crate::name!("RockEquippedCondition_C"));
-    if cond(w, f, perk) && cond(w, f, rock) { EXTRA_HUNGRY_RAGE_THRESHOLD } else { RAGE_THRESHOLD }
 }
 
 /// `rageReleaseInput`: Comp_Pawn_Rage InputReleased_Event (bound to the fighter's button
@@ -117,8 +111,10 @@ pub fn rage_release_input(w: &mut World, f: FighterId) {
 /// `dealtRage`: HitRageCalculation, the owner's Comp_Pawn_HitBoxHandler HitAnything, for a
 /// fighter of another team.
 pub fn dealt_rage(w: &mut World, f: FighterId, vic: FighterId, hit_box_damage: Real) {
-    if crate::chars::iron_giant::giant_of(w, f).is_some() && w.fighter(vic).team.team != w.fighter(f).team.team {
-        crate::chars::iron_giant::hover_rage_own_hit(w, f, hit_box_damage);
+    if let Some(hit) = w.fighter(f).hooks.char.rage.hit
+        && w.fighter(vic).team.team != w.fighter(f).team.team
+    {
+        hit(w, f, hit_box_damage);
     }
 }
 
@@ -168,11 +164,8 @@ pub fn tick_rage(w: &mut World, f: FighterId) {
         if !w.fighter(f).rage.rage_filled {
             w.fighter_mut(f).rage.rage_filled = true;
             enable_rage(w, f, true);
-            // @2115-2497: RockEquippedCondition and IsExtraHungryPerk again -> Comp_Spawner.UnequipObject(RockMesh).
-            let (perk, rock) = (crate::name!("IsExtraHungryPerk_C"), crate::name!("RockEquippedCondition_C"));
-            if !mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) && cond(w, f, rock) && cond(w, f, perk) {
-                let mesh = crate::name!("RockMesh");
-                crate::fighter::unequip_object(w, f, mesh);
+            if let Some(full) = w.fighter(f).hooks.char.rage.full {
+                full(w, f);
             }
         }
     } else {
@@ -190,7 +183,7 @@ pub fn tick_rage(w: &mut World, f: FighterId) {
 }
 
 /// `startRageCharge`: StartRageCharge (AnimNotify_RageCharge begin; PressedInput is
-/// SpecialAttack on every Shaggy builder). Also sets the shirt's Emissive_Mult to 1 (rageGlow) and, with authority
+/// SpecialAttack on every charge builder). Also sets the shirt's Emissive_Mult to 1 (rageGlow) and, with authority
 /// and rage off, Create Rage Residual Multicast: unless one is still valid, PS_BruteRageAura_Hold on Spine3 at the
 /// meter's residual scale.
 pub fn start_rage_charge(w: &mut World, f: FighterId) {
@@ -217,22 +210,18 @@ pub fn residual_scale(w: &mut World, f: FighterId) -> Real {
 /// `rageVfx`: EnableVFX: true posts the loop and spawns the eye and aura emitters (render
 /// side); false destroys them, posting the stop for each. Its EnableRageMaterialEffect runs first either way: on every
 /// skeletal mesh component's materials Emissive_Mult = 1 / 0, Team (unchanged from the skin's value) and HairSpeed (no
-/// such parameter in Shaggy's materials).
+/// such parameter in the charge materials).
 pub fn rage_vfx(w: &mut World, f: FighterId, on: bool) {
     emit(w, f, |fighter| Event::RageGlow { fighter, on, shirt: false });
     if on {
-        let ev = crate::name!("sfx_cha_shaggy_charge_loop");
-        if !mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) {
-            sfx(w, f, Some(ev));
+        if let Some(sound) = w.fighter(f).hooks.char.rage.sound {
+            sound(w, f, true);
         }
         w.fighter_mut(f).rage.rage_fx = true;
         emit(w, f, |fighter| Event::RageVfx { fighter, on });
     } else if w.fighter(f).rage.rage_fx {
-        let ev = crate::name!("sfx_cha_shaggy_charge_loop_stop");
-        if !mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) {
-            for _ in 0..3 {
-                sfx(w, f, Some(ev));
-            }
+        if let Some(sound) = w.fighter(f).hooks.char.rage.sound {
+            sound(w, f, false);
         }
         w.fighter_mut(f).rage.rage_fx = false;
         emit(w, f, |fighter| Event::RageVfx { fighter, on });
@@ -278,7 +267,7 @@ pub fn rage_release(w: &mut World, f: FighterId) {
 /// `enableRage`: EnableRage(true): RageEnabled, OnRageEnabled, EnableRageVisuals(true),
 /// ScoobySnack @206 (scoobySnack), RageBuffDuration timer. The RockMesh unequip is the tick's, behind this call
 /// (tickRage). EnableRageVisuals(true) plays the success montage, then EnableVFX(true).
-/// play_animation: EnableRage's PlayAnimation (true from the tick; Buff_Shaggy_DyingRage passes false @863):
+/// play_animation: EnableRage's PlayAnimation (true from the tick; the passive passes false @863):
 /// EnableRageVisuals(false) @9046 skips the success montage and goes to EnableVFX(true) @7551.
 pub fn enable_rage(w: &mut World, f: FighterId, play_animation: bool) {
     let data = w.data.clone();
@@ -300,69 +289,20 @@ pub fn enable_rage(w: &mut World, f: FighterId, play_animation: bool) {
     }
     rage_vfx(w, f, true);
     tutorial_event_of(w, f, TutorialEvent::UniqueCharacterMechanic0); // Comp_Pawn_Rage @6380, behind OnRageEnabled
-    #[cfg(feature = "custom-fighters")]
-    if mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) {
-        // The procedural body has no success montage to interrupt the charge.
-        end_rage_charge(w, f);
-        crate::package::effects::fire(w, f, crate::package::effects::RAGE);
-        return;
+    if let Some(enabled) = w.fighter(f).hooks.char.rage.enabled {
+        enabled(w, f, p);
     }
-    let last = p.get("LastSnackSpawnTime").and_then(|v| v.as_f64());
-    scooby_snack(w, f, last.map(crate::math::narrow));
-}
-
-/// `scoobySnack`: ScoobySnack @8757 (authority): BPI_GetGameModeType != 4 (Tutorial) @8975
-/// (a game mode without the interface: 0), then @2567-3322 for each player index i < GetPlayerCount,
-/// GetByPlayerIndex(i)'s TeamIndex == GetByFighter(owner)'s -> NumTeammates + 1 (the owner counts; neither lookup's
-/// Success is tested: no life, range or arena test), NumTeammates > 1 @3327 -> SpawnScoobySnack, NumTeammates = 0
-/// @3389. SpawnScoobySnack @9424: GetGameTimeInSeconds - LastSnackSpawnTime > 1.0 @9499 -> LastSnackSpawnTime =
-/// GetGameTimeInSeconds @9572, Comp_Spawner.CompSpawnActor(ScoobySnackBox_C, no attach, WorldTransforms,
-/// MakeTransform(the owner's location, rot(0, 90, 0), scale 1), direction (0, 0, 0), InitialSpeed 0, MaxSpeed 0)
-/// @9863. LastSnackSpawnTime starts at the component's data value (the Comp_Pawn_Rage CDO and the pawn's template:
-/// -1.0). The players are matchFighters less the minions (no player data).
-// Deviation: CompSpawnActor runs in the rage component's tick; the request is spawned in the world's spawn pass of
-// the owner, later in the same frame (as a notify's spawn).
-fn scooby_snack(w: &mut World, f: FighterId, data_last: Option<Real>) {
-    let CharState::Shaggy(s) = &w.fighter(f).cs else { return };
-    let last = s.last_snack_spawn;
-    if crate::modes::tutorial::running(w) {
-        return;
-    }
-    let team = w.fighter(f).team.team;
-    let mut mates = 0;
-    for x in match_fighters_iter(w) {
-        let o = w.fighter(x);
-        if !o.life.not_player_character && o.team.team == team {
-            mates += 1;
-        }
-    }
-    if mates <= 1 {
-        return;
-    }
-    let now = w.fighter(f).clock.time;
-    // The read is `s.lastSnackSpawn ?? p.LastSnackSpawnTime`: an absent data value is NaN in the subtraction.
-    let from = last.or(data_last).unwrap_or(Real::NAN);
-    #[allow(clippy::neg_cmp_op_on_partial_ord, reason = "the test !(x > 1.0) is kept: a NaN gap spawns nothing")]
-    if !((now - from) > 1.0) {
-        return;
-    }
-    if let CharState::Shaggy(s) = &mut w.fighter_mut(f).cs {
-        s.last_snack_spawn = Some(now);
-    }
-    crate::chars::shaggy::snack_box::request_snack_box(w, f);
 }
 
 /// `endRage`: EndRageMulticast: RageEnabled false and the meter emptied.
 pub fn end_rage(w: &mut World, f: FighterId) {
-    #[cfg(feature = "custom-fighters")]
     let active = w.fighter(f).rage.rage_enabled;
     rage_vfx(w, f, false);
     let r = &mut w.fighter_mut(f).rage;
     r.rage_enabled = false;
     r.rage = 0.0;
-    #[cfg(feature = "custom-fighters")]
-    if active {
-        crate::package::effects::fire(w, f, crate::package::effects::END);
+    if active && let Some(end) = w.fighter(f).hooks.char.rage.end {
+        end(w, f);
     }
 }
 

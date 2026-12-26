@@ -9,6 +9,7 @@ use mvs_data::fighter::{
 use mvs_data::{CharData, F32s, GameData, Value};
 use std::sync::Arc;
 
+pub(crate) mod actors;
 pub(crate) mod effects;
 mod guards;
 pub use guards::ALIASES;
@@ -42,6 +43,10 @@ impl Definition {
         Ok(())
     }
 
+    pub fn validate_effects(&self, data: &GameData) -> Result<(), String> {
+        effects::validate(data, &self.0)
+    }
+
     pub fn with_guards(mut self, guards: Vec<Guard>) -> Result<Self, String> {
         guards::compile(Arc::make_mut(&mut self.0), guards)?;
         Ok(self)
@@ -53,6 +58,7 @@ pub fn lab_world(mut data: GameData, seed: i32, setup: &MatchSetup, defs: &[Defi
     for def in defs {
         let d = &def.0;
         def.validate_buffs(&data).map_err(|why| format!("{}: {why}", d.key))?;
+        def.validate_effects(&data).map_err(|why| format!("{}: {why}", d.key))?;
         if data.chars.insert(d.key.clone(), d.clone()).is_some() {
             return Err(format!("duplicate character {}", d.key));
         }

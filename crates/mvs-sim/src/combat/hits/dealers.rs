@@ -232,10 +232,7 @@ pub(super) fn notify_ally_of_hit(
     if let Some(ActorRef::Projectile(id)) = pr.a
         && !pr.is_dead(w)
     {
-        let hook = w.registry.actors.get(w.names.str(pr.cls)).and_then(|e| match &e.hooks {
-            ActorHooks::Projectile(h) => h.hit_ally,
-            _ => None,
-        });
+        let hook = crate::combat::phases::projectile_hooks(w, id).and_then(|h| h.hit_ally);
         if let Some(h) = hook {
             h(w, id, vic);
         }
