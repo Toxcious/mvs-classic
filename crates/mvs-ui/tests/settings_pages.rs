@@ -10,13 +10,14 @@ use mvs_ui::bindings::Bindings;
 use mvs_ui::element::ElementList;
 use mvs_ui::menu::controller::{Controller, MenuRun};
 use mvs_ui::menu::input::{MenuInput, MenuPad, Pointer};
+use mvs_ui::menu::local_play_match::{Device, local_player_devices, set_local_player_devices};
 use mvs_ui::menu::prefs::{DisplayInfo, WindowInfo};
 use mvs_ui::menu::widgets::controls::buttons::ToggleSwitch;
 use mvs_ui::menu::widgets::controls::input_binding::{InputBinding, InputBindingSet};
 use mvs_ui::menu::widgets::preferences_graphics::PreferencesGraphics;
 use mvs_ui::menu::widgets::preferences_interface::PreferencesInterface;
 use mvs_ui::menu::widgets::section_bar::SectionBar;
-use mvs_ui::menu::{MenuScreen, MenuSink, MenuView};
+use mvs_ui::menu::{Manager, MenuScreen, MenuSink, MenuView};
 use mvs_ui::slate::{Vis, Widget, WidgetId};
 use mvs_ui::text::{Fonts, GameText};
 
@@ -386,6 +387,22 @@ impl Controls {
         Some(c)
     }
 
+    /// P3's controls opened from Local Play or pause. The modal chooses the binding set from the device table.
+    fn local(first: Device, third: Device) -> Option<Controls> {
+        let mut e = env()?;
+        e.bindings = Bindings::new(&input_defaults());
+        let mut s = e.screen();
+        let old = local_player_devices();
+        set_local_player_devices(vec![Some(first), None, Some(third), None]);
+        let panel = s.with_cx(&mut e.run(), |cx| {
+            Manager::show_modal(cx, "UI_InputBindingModal", "inputSettings", "2", "").expect("shown")
+        });
+        set_local_player_devices(old);
+        let mut c = Controls { e, s, panel, t: 0.0 };
+        c.frames(10, &[], None);
+        Some(c)
+    }
+
     /// `n` frames: `input` in the first, the pad's state `pad` in each.
     fn frames(&mut self, n: usize, input: &[MenuInput], pad: Option<MenuPad>) {
         for k in 0..n {
@@ -422,6 +439,42 @@ impl Controls {
         let w = t.widget(t.find_in(l, name));
         (t.widget(l).vis != Vis::Collapsed && w.vis != Vis::Collapsed).then_some(w)
     }
+}
+
+#[test]
+fn only_the_player_rebinding_can_bind_a_button_or_cancel_with_the_stick() {
+    let Some(mut c) = Controls::local(Device::Pad(0), Device::Pad(1)) else { return };
+    let attack = c.row("Attack");
+    c.listen(attack, 0);
+    let stick = MenuPad { axes: [0.0, 0.8, 0.0, 0.0], buttons: 0 };
+    c.frames(1, &[], Some(stick));
+    assert!(!c.s.view.manager.handle_input, "P1's stick cancelled P3's binding");
+    c.frames(1, &[], Some(MenuPad { buttons: 1 << 2, ..MenuPad::default() }));
+    assert!(!c.s.view.manager.handle_input, "P1's button ended P3's binding");
+    assert!(c.e.prefs.input.bindings.is_none());
+
+    let owner = |state| MenuInput::Pad { pad: 1, player: 2, state };
+    c.frames(1, &[owner(MenuPad { buttons: 1 << 3, ..MenuPad::default() })], None);
+    assert!(c.s.view.manager.handle_input);
+    assert_eq!(c.e.prefs.input.bindings.as_ref().unwrap()["Attack-P2"], ["Gamepad_FaceButton_Top"]);
+
+    c.listen(attack, 0);
+    c.frames(1, &[owner(stick)], None);
+    assert!(c.s.view.manager.handle_input, "P3 can still cancel with their own stick");
+    assert_eq!(c.e.bindings.action_mapping("Attack", 2).collect::<Vec<_>>(), ["Gamepad_FaceButton_Top"]);
+}
+
+#[test]
+fn a_shared_keyboard_layout_listens_to_the_player_editing_it() {
+    let Some(mut c) = Controls::local(Device::Kbm, Device::Keyboard(1)) else { return };
+    let attack = c.row("Attack");
+    c.listen(attack, 2);
+    let press = |key, player, keyboard| MenuInput::Key { key, down: true, repeat: false, player, keyboard };
+    c.frames(1, &[press("K", 0, 0)], None);
+    assert!(!c.s.view.manager.handle_input, "P1's keyboard took P3's slot");
+    c.frames(1, &[press("L", 2, 1)], None);
+    assert!(c.s.view.manager.handle_input);
+    assert_eq!(c.e.prefs.input.bindings.as_ref().unwrap()["Attack-P0"], ["L", "Gamepad_FaceButton_Left"]);
 }
 
 #[test]

@@ -104,6 +104,8 @@ pub struct InputBinding {
     pub is_keyboard: bool,
     pub pause_saving: bool,
     listening_slot: Option<Slot>,
+    /// The player who owns the button. A Local Play keyboard can edit player 0's bindings for another player.
+    capture_player: i32,
     listen_timer: f64,
     revert_set: Slots,
 }
@@ -176,7 +178,10 @@ impl InputBinding {
         }
     }
 
-    fn start_listening(&mut self, cx: &mut Cx<'_>, slot: Slot) {
+    fn start_listening(&mut self, cx: &mut Cx<'_>, index: usize) {
+        let (slot, button, _, _) = BIND_SLOTS[index];
+        let i = ButtonSecondary::interactor(cx, find(cx, button));
+        self.capture_player = cx.view.manager.interactor(i).map_or(self.player_index as i32, |s| s.player_index);
         self.listen_timer = cx.now();
         self.listening_slot = Some(slot);
         cx.view.manager.handle_input = false;
@@ -422,7 +427,7 @@ impl Controller for InputBinding {
     fn handle(&mut self, cx: &mut Cx<'_>, id: u32, _arg: &dyn Any) {
         let pair = |i: u32| if i < 2 { ["UI_Gamepad_1", "UI_Gamepad_2"] } else { ["UI_Keyboard_1", "UI_Keyboard_2"] };
         match id {
-            n if (B_CLICK..B_CLICK + 4).contains(&n) => self.start_listening(cx, BIND_SLOTS[(n - B_CLICK) as usize].0),
+            n if (B_CLICK..B_CLICK + 4).contains(&n) => self.start_listening(cx, (n - B_CLICK) as usize),
             n if (B_FOCUS..B_FOCUS + 4).contains(&n) => Self::button_focus(cx, pair(n - B_FOCUS), true),
             n if (B_UNFOCUS..B_UNFOCUS + 4).contains(&n) => Self::button_focus(cx, pair(n - B_UNFOCUS), false),
             B_ROW_FOCUS => Self::row_visuals(cx, true),
@@ -443,6 +448,10 @@ impl Controller for InputBinding {
 impl InputCapture for InputBinding {
     fn is_listening(&self) -> bool {
         self.listening_slot.is_some()
+    }
+
+    fn accepts_player(&self, player: i32) -> bool {
+        self.capture_player == player
     }
 
     fn on_preview_key_down(&mut self, cx: &mut Cx<'_>, key: &str) -> bool {

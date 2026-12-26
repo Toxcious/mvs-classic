@@ -359,6 +359,10 @@ pub trait Controller: Any {
 /// does a control the player moves something in (UI_ColorPicker's wheel and bar).
 pub trait InputCapture {
     fn is_listening(&self) -> bool;
+    /// A binding row listens only to the local player editing it.
+    fn accepts_player(&self, _player: i32) -> bool {
+        true
+    }
     /// OnPreviewKeyDown: true when the row took the key.
     fn on_preview_key_down(&mut self, cx: &mut Cx<'_>, key: &str) -> bool;
     /// OnPreviewMouseButtonDown / OnMouseWheel as a key (LeftMouseButton, MouseScrollUp...): true when the row took it.

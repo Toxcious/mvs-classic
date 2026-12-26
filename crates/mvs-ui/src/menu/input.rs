@@ -66,7 +66,7 @@ pub enum PadEvent {
     /// Let go: the manager's keyUp.
     Release { key: &'static str, player: usize },
     /// The raw left stick axis for a listening binding row (view.analog of lx, then ly).
-    Raw { value: f64 },
+    Raw { value: f64, player: usize },
     /// The manager's Process Analog Value Changed with the engine's keys and signs (Y up positive), `frames` the
     /// frame's length in 60 Hz frames.
     Analog { key: &'static str, value: f64, player: usize, frames: f64 },
@@ -161,8 +161,8 @@ fn poll_pad(
             out(PadEvent::Release { key, player: p });
         }
     }
-    out(PadEvent::Raw { value: lx });
-    out(PadEvent::Raw { value: ly });
+    out(PadEvent::Raw { value: lx, player: p });
+    out(PadEvent::Raw { value: ly, player: p });
     // (the port's own) the right stick's scroll step of a frame is scaled by the frame's length in 60 Hz frames
     let frames = dt * 60.0;
     for (i, key) in AXIS_KEYS.into_iter().enumerate() {
@@ -361,6 +361,19 @@ mod tests {
         let up = run(&mut p, MenuPad::default(), false, 0.2);
         assert!(up.contains(&PadEvent::Release { key: "Gamepad_FaceButton_Bottom", player: 0 }));
         assert_eq!(presses(&run(&mut p, a, false, 0.3)), ["Gamepad_FaceButton_Bottom"]);
+    }
+
+    #[test]
+    fn raw_stick_axes_keep_the_local_player_of_the_pad() {
+        let mut p = PadPoller::new();
+        let pad = MenuPad { axes: [0.5, -0.75, 0.0, 0.0], buttons: 0 };
+        let mut axes = Vec::new();
+        p.poll(&[(1, 2, pad)], false, 1.0 / 60.0, 0.0, &mut |event| {
+            if let PadEvent::Raw { value, player } = event {
+                axes.push((player, value));
+            }
+        });
+        assert_eq!(axes, [(2, 0.5), (2, -0.75)]);
     }
 
     #[test]

@@ -1311,18 +1311,18 @@ impl MenuView {
     }
 
     /// The listening row (its controller's `as_input_capture` listening), if any.
-    fn listening(&mut self) -> Option<WidgetId> {
+    fn listening(&mut self, player: Option<i32>) -> Option<WidgetId> {
         let c = self.capture?;
         if self.is_destroyed(c) {
             return None;
         }
-        let listening = self.here(c)?.as_input_capture()?.is_listening();
-        listening.then_some(c)
+        let row = self.here(c)?.as_input_capture()?;
+        (row.is_listening() && player.is_none_or(|p| row.accepts_player(p))).then_some(c)
     }
 
     /// (the port's own) A control has the pointer and the stick (`InputCapture::holds_pointer`).
     pub fn pointer_held(&mut self) -> bool {
-        self.listening().and_then(|c| self.here(c)?.as_input_capture().map(|r| r.holds_pointer())).unwrap_or(false)
+        self.listening(None).and_then(|c| self.here(c)?.as_input_capture().map(|r| r.holds_pointer())).unwrap_or(false)
     }
 
     /// The left mouse button is down.
@@ -1486,7 +1486,7 @@ impl MenuView {
         if MenuView::edit_key(cx, key) {
             return true;
         }
-        if let Some(c) = cx.view.listening() {
+        if let Some(c) = cx.view.listening(Some(p)) {
             let key = key.to_string();
             let took =
                 cx.visit_dyn(c, move |ctl, cx| ctl.as_input_capture().is_some_and(|r| r.on_preview_key_down(cx, &key)));
@@ -1499,7 +1499,7 @@ impl MenuView {
 
     /// A key of local player `p` let go: a listening row hears it, then the manager.
     pub fn key_up(cx: &mut Cx<'_>, key: &str, p: i32) {
-        if let Some(c) = cx.view.listening() {
+        if let Some(c) = cx.view.listening(Some(p)) {
             let key = key.to_string();
             cx.visit_dyn(c, move |ctl, cx| {
                 if let Some(r) = ctl.as_input_capture() {
@@ -1539,7 +1539,7 @@ impl MenuView {
                 return;
             }
         }
-        if let Some(c) = cx.view.listening()
+        if let Some(c) = cx.view.listening(Some(p))
             && (cx.view.pointer_held() || cx.view.under(c))
         {
             let key = super::input::mouse_button_key(button);
@@ -1565,8 +1565,8 @@ impl MenuView {
     }
 
     /// An analog stick axis for a listening row (OnAnalogValueChanged).
-    pub fn analog(cx: &mut Cx<'_>, value: f64) {
-        if let Some(c) = cx.view.listening() {
+    pub fn analog(cx: &mut Cx<'_>, value: f64, p: i32) {
+        if let Some(c) = cx.view.listening(Some(p)) {
             cx.visit_dyn(c, move |ctl, cx| {
                 if let Some(r) = ctl.as_input_capture() {
                     r.on_analog_value_changed(cx, value);
@@ -1578,8 +1578,8 @@ impl MenuView {
     /// The mouse wheel: a listening row under the pointer takes it as a key, else walking up from the widget under
     /// the pointer, a controller that takes it (Controller::wheel) or a ScrollBox that has something to scroll.
     /// Unverified: SScrollBox::OnMouseWheel is not decoded.
-    pub fn wheel(cx: &mut Cx<'_>, notches: f64) {
-        if let Some(c) = cx.view.listening()
+    pub fn wheel(cx: &mut Cx<'_>, notches: f64, p: i32) {
+        if let Some(c) = cx.view.listening(Some(p))
             && (cx.view.pointer_held() || cx.view.under(c))
         {
             let key = if notches > 0.0 { "MouseScrollUp" } else { "MouseScrollDown" };

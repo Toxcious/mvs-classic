@@ -226,7 +226,7 @@ impl MenuScreen {
                 MenuInput::MouseButton { button, down: false } => self.view.mouse_up(button),
                 MenuInput::Wheel { notches } => {
                     if self.active && !self.pointer_only {
-                        MenuView::wheel(&mut run.cx(&mut self.view, NO_WIDGET), notches);
+                        MenuView::wheel(&mut run.cx(&mut self.view, NO_WIDGET), notches, kbm_player());
                     }
                 }
                 MenuInput::Char(ch) => {
@@ -264,7 +264,7 @@ impl MenuScreen {
                     MenuView::key_up(&mut cx, key, player as i32)
                 }
                 PadEvent::Release { .. } => {}
-                PadEvent::Raw { value } => MenuView::analog(&mut cx, value),
+                PadEvent::Raw { value, player } => MenuView::analog(&mut cx, value, player as i32),
                 PadEvent::Analog { key, value, player, frames } => {
                     Manager::analog_value(&mut cx, key, value, player as i32, frames);
                 }
