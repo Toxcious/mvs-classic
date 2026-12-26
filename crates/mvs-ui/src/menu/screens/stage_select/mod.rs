@@ -546,7 +546,9 @@ impl StageSelect {
             t.widget_mut(tab.text).opacity = if v.open { 1.0 } else { 0.6 };
             let ticked = if b.multi { b.picked.contains(&v.map.name) } else { current };
             t.widget_mut(tab.tick).vis = if ticked { Vis::HitTestInvisible } else { Vis::Collapsed };
-            tab_open.push((tab.interactor, v.open && (b.multi || !current)));
+            // (the one on show takes a click too, to no effect: a second press of a pad's A over it must not fall
+            // to the card and load the map)
+            tab_open.push((tab.interactor, true));
         }
         for (i, on) in tab_open {
             set_interactable(cx, i, on);
@@ -802,6 +804,11 @@ impl Controller for StageSelect {
                         self.pan_pointer = None;
                         if let Some(m) = self.motion.as_mut() {
                             m.unpan();
+                        }
+                        // (what the stick points at takes its own click: a layout's tile, a step key)
+                        let clicks = matches!(key.as_str(), "SpaceBar" | "Enter" | "C" | "Gamepad_FaceButton_Bottom");
+                        if clicks && cx.view.manager.stick_target().is_some() {
+                            return;
                         }
                         if let Some(i) = self.navigation_start(cx, H_NAV)
                             && Manager::is_in_current_context(cx, i, false, 0)

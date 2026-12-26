@@ -393,6 +393,8 @@ pub struct Manager {
     /// GetCursor(0): UI_Global's cursor of player 0 (None in a view without one) and its currentlyHovered.
     pub cursor: Option<WidgetId>,
     pub cursor_hovered: Option<WidgetId>,
+    /// (the port's own) Player 0's stick, not a hand's mouse, moved the pointer last.
+    stick_pointer: bool,
     /// The left stick as SetAnalogMovement left it (MoveX / MoveY), per player.
     pub move_x: [f64; 4],
     pub move_y: [f64; 4],
@@ -487,6 +489,7 @@ impl Manager {
             allow_cursor_mode: true,
             cursor: None,
             cursor_hovered: None,
+            stick_pointer: false,
             move_x: [0.0; 4],
             move_y: [0.0; 4],
             last_cursor_move_time_x: [0.0; 4],
@@ -822,6 +825,12 @@ impl Manager {
         self.cursor_mode[p] && (self.last_interaction_type[p] == 1 || self.last_interaction_type[p] == 2)
     }
 
+    /// (the port's own) The interactor player 0's stick points at, which a submit clicks.
+    pub fn stick_target(&self) -> Option<WidgetId> {
+        let on = self.stick_pointer && self.cursor_mode[0] && self.cursor_hovered == self.currently_focused[0];
+        self.cursor_hovered.filter(|_| on)
+    }
+
     pub fn set_focused(cx: &mut Cx<'_>, i: WidgetId) {
         let Some(s) = cx.view.manager.states.get(&i) else { return };
         let (pi, all) = (s.player_index, s.all_players);
@@ -1113,6 +1122,9 @@ impl Manager {
             m.move_y[p] = -(if value.abs() > ANALOG_DEAD_ZONE { value } else { 0.0 });
             m.last_cursor_move_time_y[p] = now;
         }
+        if p == 0 && (m.move_x[0] != 0.0 || m.move_y[0] != 0.0) {
+            m.stick_pointer = true;
+        }
         // For a local player above 0 the left stick past 0.25 is a D-pad press of that player. Unverified:
         // SimulateGamepadDpadKeyPress is native and not read: taken as 0 Up, 1 Left, 2 Right, 3 Down, one key down
         // of that D-pad key per event, no key up.
@@ -1385,6 +1397,9 @@ impl Manager {
         Manager::update_cursor_mode(cx, dist, p);
         if dist.abs() > 1.0 {
             cx.view.manager.last_interaction_type[p] = 2;
+            if p == 0 {
+                cx.view.manager.stick_pointer = false;
+            }
             Manager::show_mouse_cursor(cx, true, p);
         }
     }

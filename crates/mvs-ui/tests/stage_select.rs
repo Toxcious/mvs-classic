@@ -228,6 +228,65 @@ fn the_right_stick_pans_the_strip_and_keeps_the_focus() {
     assert_eq!(m.board(|b| b.focus), first + 1, "the D-pad moves the focus");
 }
 
+/// A pad's stick pointer over a layout's tile and A picks the layout, not the stage; A over the card then starts it.
+#[test]
+fn the_stick_pointer_picks_a_layout() {
+    let Some(env) = env() else { return };
+    let mut m = menu(env);
+    m.screen.with_cx(&mut m.env.run(), |cx| {
+        let maps = cx.view.offline_maps().to_vec();
+        stage_select::open(cx, StageSpec { maps, ..StageSpec::default() })
+    });
+    m.frames(30, &[]);
+    while m.board(|b| b.place().is_none_or(|p| p.variants.len() < 2)) {
+        m.key("Gamepad_DPad_Right");
+    }
+    m.frames(60, &[]);
+    let mm = m.screen.view.manager.get_modal("mapSelector").unwrap();
+    let ui = m
+        .screen
+        .with_cx(&mut m.env.run(), |cx| cx.visit::<StageSelect, _>(mm, |s, _| s.interactors()))
+        .flatten()
+        .unwrap();
+    let focus = m.board(|b| b.focus);
+    // a steer of the pointer onto `w` with the stick alone
+    let steer = |m: &mut Menu, w: WidgetId| {
+        for _ in 0..900 {
+            if m.screen.view.manager.cursor_hovered == Some(w) {
+                m.frames(20, &[MenuInput::Analog { key: "Gamepad_LeftX", value: 0.0, player: 0 }]);
+                return;
+            }
+            let (x, y) = m.centre(w);
+            let at = m.screen.view.pointer().unwrap_or([960.0, 540.0]);
+            let (dx, dy) = (x - at[0], y - at[1]);
+            let far = dx.hypot(dy).max(1.0);
+            m.frames(
+                1,
+                &[
+                    MenuInput::Analog { key: "Gamepad_LeftX", value: dx / far, player: 0 },
+                    MenuInput::Analog { key: "Gamepad_LeftY", value: -dy / far, player: 0 },
+                ],
+            );
+        }
+        panic!("the stick never reached the control");
+    };
+    steer(&mut m, ui.tabs[1]);
+    m.key("Gamepad_FaceButton_Bottom");
+    assert!(m.up(), "A on a layout keeps the screen");
+    assert_eq!(m.board(|b| (b.focus, b.place().unwrap().current)), (focus, 1), "A picks the layout");
+    m.frames(30, &[]);
+    m.key("Gamepad_FaceButton_Bottom");
+    assert!(m.up(), "a second A on it loads nothing");
+    // the pad's own key steps the layouts too
+    m.key("Gamepad_FaceButton_Top");
+    assert_ne!(m.board(|b| b.place().unwrap().current), 1, "Y steps to the next layout");
+    m.key("Gamepad_DPad_Right");
+    m.key("Gamepad_DPad_Left");
+    m.key("Gamepad_FaceButton_Bottom");
+    m.frames(10, &[]);
+    assert!(!m.up(), "A on the card picks the stage");
+}
+
 #[test]
 fn the_wheel_over_the_strip_pans_it_and_keeps_the_focus() {
     let Some(env) = env() else { return };
