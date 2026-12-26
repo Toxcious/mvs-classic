@@ -1,7 +1,7 @@
 //! (the port's own, dev) `--results-test <spec>`: the results screen opened at once on a made-up match's end, to
 //! picture the podium and the end-of-game widgets of any player count without playing the match.
 //!
-//! Prefix a two-team spec with `loss:` for a loss by the local team.
+//! Prefix a two-team spec with `loss:` for a loss by the local team, any spec with `local:` for a Local Play match.
 //! The spec is `ffa:<players>` or `teams:<players>[/<teams>][@<out>]` (two teams unless given): player `i` is on
 //! team `i % teams`, the local player is player 0 and its team (in free for all, the player itself) wins. `<out>`,
 //! with more than two teams, is the order the losing teams went out, first out first, `,` between ticks and `+`
@@ -20,6 +20,8 @@ use mvs_ui::results::{EndOfGame, EogPlayer};
 pub struct ResultsTest {
     /// Include the lobby rematch step without connecting to a server.
     pub rematch: bool,
+    /// A Local Play match (the `#` humans are at this machine).
+    pub local: bool,
     /// A loss from the local seat in the two-team test.
     pub loss: bool,
     pub ffa: bool,
@@ -46,6 +48,8 @@ impl ResultsTest {
         };
         let rematch = v.starts_with("rematch:");
         let v = v.strip_prefix("rematch:").unwrap_or(v);
+        let local = v.starts_with("local:");
+        let v = v.strip_prefix("local:").unwrap_or(v);
         let loss = v.starts_with("loss:");
         let v = v.strip_prefix("loss:").unwrap_or(v);
         let (v, toast) = v.split_once('!').map_or((v, None), |(s, t)| (s, Some(t)));
@@ -90,7 +94,7 @@ impl ResultsTest {
         if loss && (ffa || teams != 2) {
             return Err(bad());
         }
-        Ok(ResultsTest { rematch, loss, ffa, players, teams, out, humans, toast })
+        Ok(ResultsTest { rematch, local, loss, ffa, players, teams, out, humans, toast })
     }
 
     /// The made-up match's end.
@@ -200,7 +204,7 @@ impl ResultsTest {
             } else {
                 1
             },
-            local_play: false,
+            local_play: self.local,
             stocks: false,
             me: 0,
             spectator: false,
@@ -229,6 +233,7 @@ mod tests {
     fn specs_read() {
         let set = |ffa, players, teams| ResultsTest {
             rematch: false,
+            local: false,
             loss: false,
             ffa,
             players,
@@ -239,6 +244,8 @@ mod tests {
         };
         assert_eq!(ResultsTest::parse("ffa:8"), Ok(set(true, 8, 8)));
         assert!(ResultsTest::parse("rematch:loss:teams:4#all").unwrap().rematch);
+        let local = ResultsTest::parse("local:loss:teams:2#1").unwrap();
+        assert!(local.local && local.loss && local.end_of_game(&["shaggy".into()]).local_play);
         assert_eq!(ResultsTest::parse("teams:6"), Ok(set(false, 6, 2)));
         assert_eq!(ResultsTest::parse("teams:8/4"), Ok(set(false, 8, 4)));
         assert_eq!(

@@ -451,7 +451,7 @@ pub(super) fn show(
     pages.push(hints);
     MenuView::add_child(cx, over, scale, Some(0));
     for (w, p, i) in plates {
-        let me = !d.spectator && i == d.me;
+        let me = d.marked(i);
         cx.visit::<EOGNametag, _>(w, |c, cx| c.populate(cx, &p, d.your_team(i), me));
         // (the render scale is the podium's, in screen space: here the box sizes it)
         wd(cx, w).transform.scale = [1.; 2];

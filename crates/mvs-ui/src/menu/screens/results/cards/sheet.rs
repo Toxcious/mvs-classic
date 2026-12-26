@@ -363,7 +363,7 @@ pub(super) fn draw(cx: &mut Cx<'_>, root: WidgetId, d: &EndOfGame, order: &[usiz
     }
     let bar = if duel { 60. } else { 43. };
     let places = places(d, order);
-    let local = order.iter().position(|&i| !d.spectator && i == d.me);
+    let local = order.iter().position(|&i| d.marked(i));
     let highlighted = local.filter(|_| !duel);
     for (j, &i) in order.iter().enumerate() {
         let Column { x, width: w } = layout.columns[j];
