@@ -52,6 +52,9 @@ pub fn custom_map_name(key: &str) -> &str {
 }
 
 pub const ANALYSIS_MODE: &str = "Analysis Mode";
+/// The switch's label where the mode cannot run: in the queue, or without exactly two fighters.
+pub const ANALYSIS_QUEUE: &str = "Analysis Mode\nOff in the queue";
+pub const ANALYSIS_TWO: &str = "Analysis Mode\n2 fighters only";
 pub const LAB_TOOLS_LABEL: &str = "Lab Tools";
 pub const EXPERIMENTAL_BUTTON: &str = "EXPERIMENTAL";
 pub const EXPERIMENTAL_TITLE: &str = "Experimental";

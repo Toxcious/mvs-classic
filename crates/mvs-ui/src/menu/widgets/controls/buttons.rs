@@ -643,6 +643,16 @@ impl ToggleSwitch {
         wd(cx, c).vis = if v { Vis::HitTestInvisible } else { Vis::Hidden };
     }
 
+    /// (the port's own) The label changed after its construction.
+    pub fn set_label(&mut self, cx: &mut Cx<'_>, label: &str) {
+        for n in ["Label", "ShortWrapLabel"] {
+            let l = find(cx, n);
+            if cx.view.tree().widget(l).text != label {
+                wd(cx, l).text = label.into();
+            }
+        }
+    }
+
     fn set_colors(cx: &mut Cx<'_>, b: Rgba, f: Rgba, c: Rgba) {
         let bx = find(cx, "CheckmarkBox");
         let fl = find(cx, "CheckmarkFill");

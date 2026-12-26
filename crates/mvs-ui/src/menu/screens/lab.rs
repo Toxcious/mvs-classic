@@ -1188,6 +1188,20 @@ impl LabPanel {
         cx.visit::<ToggleSwitch, _>(t, move |t, cx| t.set_on(cx, on));
     }
 
+    /// (the port's own) Analysis Mode's switch says why the match its menu goes back to cannot run it.
+    fn label_analysis(cx: &mut Cx<'_>) {
+        let Some(s) = cx.lab.as_ref() else { return };
+        let label = if s.is_matchmaking() {
+            custom_text::ANALYSIS_QUEUE
+        } else if s.config().players.iter().filter(|p| !p.account_id.is_empty()).count() != 2 {
+            custom_text::ANALYSIS_TWO
+        } else {
+            custom_text::ANALYSIS_MODE
+        };
+        let t = find(cx, "toggleAnalysis");
+        cx.visit::<ToggleSwitch, _>(t, |t, cx| t.set_label(cx, label));
+    }
+
     fn panels(cx: &Cx<'_>) -> Vec<WidgetId> {
         PLAYER_PANELS.iter().map(|n| find(cx, n)).collect()
     }
@@ -1215,6 +1229,7 @@ impl LabPanel {
         let analysis = cx.lab.as_ref().is_some_and(|s| s.analysis_on());
         Self::set_toggle(cx, "toggleAnalysis", analysis);
         self.poll_config(cx);
+        Self::label_analysis(cx);
     }
 
     /// TrainingGameState.OnTrainingConfigUpdateFromServer -> HandleServerUpdateConfig.
@@ -1599,6 +1614,7 @@ impl Controller for LabPanel {
 
     fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
         self.poll_config(cx);
+        Self::label_analysis(cx);
     }
 
     fn handle(&mut self, cx: &mut Cx<'_>, id: u32, arg: &dyn Any) {

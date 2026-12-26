@@ -21,6 +21,7 @@ struct Fake {
     sent: Vec<LabConfig>,
     broadcast: Option<LabConfig>,
     clock: f64,
+    queued: bool,
 }
 
 impl LabSession for Fake {
@@ -47,7 +48,7 @@ impl LabSession for Fake {
         self.broadcast.take()
     }
     fn is_matchmaking(&self) -> bool {
-        false
+        self.queued
     }
     fn back_to_matchmaking(&mut self) {}
 }
@@ -145,6 +146,7 @@ fn fake_as(character: &str) -> Fake {
         sent: Vec::new(),
         broadcast: None,
         clock: 0.0,
+        queued: false,
     }
 }
 
@@ -684,6 +686,42 @@ fn the_labs_experimental_settings_tick_mutators_into_the_config() {
     press(&mut s, &mut e, &mut lab, i);
     tick(&mut s, &mut e, &mut lab, 8.0);
     assert!(lab.config.mutators.is_empty());
+    s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));
+    s.remove(&mut e.run(&mut lab));
+}
+
+/// (the port's own) Analysis Mode's switch says why it cannot run: in the queue, or without exactly two fighters.
+#[test]
+fn the_analysis_switch_says_where_it_cannot_run() {
+    use mvs_ui::menu::custom_text::{ANALYSIS_MODE, ANALYSIS_QUEUE, ANALYSIS_TWO};
+
+    let Some(mut e) = env() else { return };
+    let mut lab = fake();
+    let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1600, 900]);
+    let mut s = MenuScreen::new(view, &mut e.run(&mut lab));
+    let menu = s.with_cx(&mut e.run(&mut lab), |cx| {
+        let w = MenuView::create(cx, "UI_LAB_PauseMenu");
+        MenuView::add_to_viewport(cx, w, 0);
+        cx.visit::<LabPauseMenu, _>(w, |m, cx| m.shown(cx));
+        w
+    });
+    let label = |s: &MenuScreen| {
+        let t = s.view.tree();
+        let panel = t.find_in(menu, "UI_LAB_Panel");
+        t.widget(t.find_in(t.find_in(panel, "toggleAnalysis"), "Label")).text.clone()
+    };
+    tick(&mut s, &mut e, &mut lab, 1.0);
+    assert_eq!(label(&s), ANALYSIS_TWO, "one fighter");
+    lab.config.players[1] = player("bot", "Bot", Some("shaggy"));
+    tick(&mut s, &mut e, &mut lab, 2.0);
+    assert_eq!(label(&s), ANALYSIS_MODE, "two");
+    lab.queued = true;
+    tick(&mut s, &mut e, &mut lab, 3.0);
+    assert_eq!(label(&s), ANALYSIS_QUEUE);
+    lab.queued = false;
+    lab.config.players[2] = player("bot2", "Bot", Some("shaggy"));
+    tick(&mut s, &mut e, &mut lab, 4.0);
+    assert_eq!(label(&s), ANALYSIS_TWO, "three");
     s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));
     s.remove(&mut e.run(&mut lab));
 }
