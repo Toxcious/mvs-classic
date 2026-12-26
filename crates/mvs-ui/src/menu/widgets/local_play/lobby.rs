@@ -132,9 +132,6 @@ impl Seat {
     }
 }
 
-fn capacity(p: &LocalPlaySettings) -> usize {
-    if p.team_style == 0 { 2 } else { p.seat_cap() }
-}
 fn teams(p: &LocalPlaySettings) -> u8 {
     if p.team_style == 1 { p.teams.clamp(2, 4) } else { 2 }
 }
@@ -149,10 +146,10 @@ impl Board {
         let devices = local_player_devices();
         if p.lineup.is_empty() {
             b.seats.push(Seat::from_player(cx, 0));
-            if p.players.len() < capacity(p) + 3 {
+            if p.players.len() < p.seat_cap() + 3 {
                 b.seats.push(Seat { team: 1, ..Seat::default() });
             }
-            for id in 4..p.players.len().min(capacity(p) + 3) {
+            for id in 4..p.players.len().min(p.seat_cap() + 3) {
                 b.seats.push(Seat::from_player(cx, id));
             }
         } else {
@@ -168,7 +165,7 @@ impl Board {
         if b.index(0).is_none() {
             if let Some(s) = b.seats.iter_mut().find(|s| !s.active()) {
                 *s = Seat::from_player(cx, 0);
-            } else if b.seats.len() < capacity(p) {
+            } else if b.seats.len() < p.seat_cap() {
                 b.seats.push(Seat::from_player(cx, 0));
             } else if let Some(s) = b.seats.iter_mut().find(|s| s.cpu) {
                 *s = Seat::from_player(cx, 0);
@@ -225,7 +222,7 @@ impl Board {
         let count = &counts[..usize::from(teams(p))];
         let msg = if self.editing_bot.is_some() {
             words::PICK_BOT
-        } else if n > capacity(p) {
+        } else if n > p.seat_cap() {
             words::TOO_MANY
         } else if n < 2 {
             words::ADD
@@ -247,7 +244,7 @@ impl Board {
         if let Some(i) = self.seats.iter().position(|s| !s.active()) {
             return Some(i);
         }
-        if self.seats.len() >= capacity(p) {
+        if self.seats.len() >= p.seat_cap() {
             return None;
         }
         self.seats.push(Seat::default());
@@ -351,7 +348,7 @@ impl LocalPlay {
                     self.add_cpu(cx, i);
                 }
             }
-            AddSlot if host && self.board.seats.len() < capacity(&cx.prefs.local_play) => {
+            AddSlot if host && self.board.seats.len() < cx.prefs.local_play.seat_cap() => {
                 self.board.seats.push(Seat::default());
             }
             Kind(i) if host && i < self.board.seats.len() => {

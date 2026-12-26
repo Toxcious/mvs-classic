@@ -327,7 +327,7 @@ impl Frame<'_, '_> {
     fn header(&mut self) {
         let p = &self.cx.prefs.local_play;
         let (mode, rules) = words::settings(p);
-        let cap = if p.team_style == 0 { 2 } else { p.seat_cap() };
+        let cap = p.seat_cap();
         let n = self.board.seats.iter().filter(|s| s.human.is_some() || s.cpu).count();
         self.backdrop(mode);
         let hot = self.target([675., 23., 1183., 68.], Action::Settings);

@@ -138,9 +138,9 @@ impl Menu {
     }
 }
 
-/// Local Play up in its 1 vs 1 style, its two slots joined with a fighter each.
+/// Local Play up in Versus, its two slots joined with a fighter each.
 fn local_play(env: Env) -> Menu {
-    local_play_in(env, 0, 2)
+    local_play_in(env, 1, 2)
 }
 
 /// Local Play up in its style `style`, its first `n` slots joined with a fighter each.
@@ -272,7 +272,7 @@ fn a_cpu_between_humans_survives_back_and_a_skin_change() {
 #[test]
 fn the_first_card_can_be_a_cpu_and_the_organiser_keeps_their_fighter() {
     let Some(env) = env() else { return };
-    let mut m = local_play_in(env, 0, 1);
+    let mut m = local_play_in(env, 1, 1);
     let pick = m.env.prefs.local_play.players[0].character_slug.clone();
     assert!(!pick.is_empty());
     m.at(100., 590.);

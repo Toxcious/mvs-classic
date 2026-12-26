@@ -29,6 +29,9 @@ pub enum StartKind {
 // default is 0): there a team's k-th player takes start 2k + team, the switch's own pattern for two teams of two
 // (0, 2 for the first team, 1, 3 for the second).
 /// A match of more than two teams takes Free For All's starts (`S::start_style`) by its rule.
+// Deviation: (the port's own) in Local Play the second team can be the larger one (1v2, 1v3): it takes the mirror
+// of the larger first team's starts, or one of its players would stand on the other side. A lobby makes the larger
+// column team 0 instead; Local Play keeps the teams, and so the colours, its cards show.
 pub fn sorted_index(setup: &MatchSetup, teams: &[i32], i: usize) -> usize {
     if S::start_style(setup) != TeamStyle::TwoVsTwo {
         return setup.players[i].start.map_or(i, usize::from);
@@ -37,6 +40,10 @@ pub fn sorted_index(setup: &MatchSetup, teams: &[i32], i: usize) -> usize {
     let before = (0..i).filter(|&o| teams[o] == t).count();
     if teams.len() > STAGE_STARTS {
         return 2 * before + usize::try_from(t).expect("a team index");
+    }
+    let second = teams.iter().filter(|&&o| o == 1).count();
+    if setup.local_play && 2 * second > teams.len() {
+        return [1, 3, 0, 2][before + if t == 1 { 0 } else { second }];
     }
     let local = before + teams.iter().filter(|&&o| o < t).count();
     [0, 2, 1, 3][local]
@@ -227,9 +234,10 @@ pub fn big_match_starts_ok(st: &StageData, style: TeamStyle) -> bool {
 }
 
 /// The team-sorted indexes ([`sorted_index`]) of every match of more than [`STAGE_STARTS`] players of `style`: Free
-/// For All's player indexes of 5 to [`S::MAX_PLAYERS`] players; in 2v2, every split of up to four a team (the larger
-/// team is the match's team 0: its k-th player takes 2k, the other team's 2k + 1). The extra starts are placed in
-/// index order clear of those before, so a split's set is judged as its own, not as a part of the eight.
+/// For All's player indexes of 5 to [`S::MAX_PLAYERS`] players; in 2v2, every split of up to four a team (the first
+/// team's k-th player takes 2k, the other team's 2k + 1; either may be the larger, the second in Local Play alone).
+/// The extra starts are placed in index order clear of those before, so a split's set is judged as its own, not as a
+/// part of the eight.
 pub fn big_match_indexes(style: TeamStyle) -> Vec<Vec<usize>> {
     let most = S::MAX_PLAYERS;
     if style != TeamStyle::TwoVsTwo {
@@ -238,7 +246,7 @@ pub fn big_match_indexes(style: TeamStyle) -> Vec<Vec<usize>> {
     let side = most / 2;
     let mut out = Vec::new();
     for a in 1..=side {
-        for b in 1..=a {
+        for b in 1..=side {
             if a + b > STAGE_STARTS {
                 let mut ns: Vec<usize> = (0..a).map(|k| 2 * k).chain((0..b).map(|k| 2 * k + 1)).collect();
                 ns.sort_unstable();
@@ -247,4 +255,24 @@ pub fn big_match_indexes(style: TeamStyle) -> Vec<Vec<usize>> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_larger_second_team_mirrors_the_starts_in_local_play_alone() {
+        let starts = |local_play, teams: &[i32]| -> Vec<usize> {
+            let setup = MatchSetup { team_style: TeamStyle::TwoVsTwo, local_play, ..MatchSetup::default() };
+            (0..teams.len()).map(|i| sorted_index(&setup, teams, i)).collect()
+        };
+        assert_eq!(starts(true, &[0, 1, 0]), [0, 1, 2]);
+        assert_eq!(starts(true, &[1, 0, 1]), [1, 0, 3]);
+        assert_eq!(starts(true, &[0, 1, 0, 0]), [0, 3, 2, 1]);
+        assert_eq!(starts(true, &[1, 0, 1, 1]), [1, 2, 3, 0]);
+        assert_eq!(starts(true, &[0, 1, 0, 1]), [0, 1, 2, 3]);
+        // elsewhere the build's own switch
+        assert_eq!(starts(false, &[1, 0, 1]), [2, 0, 1]);
+    }
 }

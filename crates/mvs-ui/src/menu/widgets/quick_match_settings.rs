@@ -1,7 +1,8 @@
 //! Local Play's match settings modal (modal id "localPlayMatchSettings", UI_LocalPlay Show Match Settings @25330):
 //! UI_QuickMatchSettings, three drop menus (Game Mode, Ringouts, Time),
-//! the hazards toggle and Done / the close button. (the port's own) A Teams row under Game Mode, shown in Teams: the
-//! team count, 2 to 4 (`LocalPlaySettings::teams`), as a custom lobby's Teams row.
+//! the hazards toggle and Done / the close button. (the port's own) Game Mode offers Versus and Free For All, as a custom
+//! lobby's: the build's 1 vs 1 and Teams are both Versus. A Teams row under it, shown in Versus: the team count, 2 to 4
+//! (`LocalPlaySettings::teams`).
 //!
 //! The settings are the LocalPlay preferences (mvs-settings `LocalPlaySettings`), read at PostShow (Load) and written
 //! at PreDismiss (Save), whichever way the modal closes. UI_LocalPlay's OnModalDismissed (@26059) then runs its Handle
@@ -30,13 +31,13 @@ use mvs_protocol::lobby_rules::TEAM_COUNTS;
 /// switches take 0..3 in that order): 0 1v1, 1 Teams, 2 FFA, 3 Other, the class default of CurrentTeamStyle.
 const OTHER: usize = 3;
 
-/// Slug To Team Style: "1v1" 0, "2v2" 1, "ffa" 2; any other slug 1 (NotEqual_StriStri: no case).
+/// Versus's item keeps the slug of the build's Teams.
+const VERSUS: &str = "2v2";
+
+/// Slug To Team Style: "ffa" 2, any other slug 1 (NotEqual_StriStri: no case).
+// Deviation: the build's "1v1" (0) is not offered (`offer_styles`).
 pub fn slug_to_team_style(slug: &str) -> usize {
-    match slug.to_lowercase().as_str() {
-        "1v1" => 0,
-        "ffa" => 2,
-        _ => 1,
-    }
+    if slug.eq_ignore_ascii_case("ffa") { 2 } else { 1 }
 }
 
 /// SetModeArt @3972 / Validate @2998-3485: the mode's picture (TeamStyle_BG, SetBrushFromTexture without match size)
@@ -74,17 +75,20 @@ impl QuickMatchSettings {
         })
     }
 
+    /// (the port's own) The Game Mode drop's items: Versus, the port's own, and the build's Free For All; the build's
+    /// 1 vs 1 and Teams are left out (Versus holds both).
+    fn offer_styles(cx: &mut Cx<'_>) {
+        let d = Self::menu(cx, MENUS[0]);
+        let items = cx.view.tree().props(d).get("Items").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut list = vec![own_item(text::VERSUS, VERSUS)];
+        list.extend(items.into_iter().filter(|p| p.get(P_ID).and_then(Value::as_str) == Some("ffa")));
+        cx.view.tree_mut().set_prop(d, "Items", Value::Array(list));
+        cx.visit::<DropMenu, _>(d, |m, cx| m.initialize(cx));
+    }
+
     /// (the port's own) The Teams row: a drop menu like Game Mode's, right under it, of the counts of `TEAM_COUNTS`.
     fn make_teams_row(&mut self, cx: &mut Cx<'_>) {
         let like = Self::menu(cx, MENUS[0]);
-        // Local teams can have more than two fighters. Keep the saved mode ID.
-        if let Some(mut items) = cx.view.tree().props(like).get("Items").and_then(Value::as_array).cloned()
-            && let Some(team) = items.iter_mut().find(|p| p.get(P_ID).and_then(Value::as_str) == Some("2v2"))
-        {
-            *team = own_item(text::TEAMS, "2v2");
-            cx.view.tree_mut().set_prop(like, "Items", Value::Array(items));
-            cx.visit::<DropMenu, _>(like, |m, cx| m.initialize(cx));
-        }
         let Some(parent) = cx.view.tree().widget(like).parent else { return };
         let at = cx.view.tree().widget(parent).children.iter().position(|c| *c == like).map(|i| i + 1);
         let items = TEAM_COUNTS.iter().map(|n| own_item(&n.to_string(), &n.to_string())).collect();
@@ -135,18 +139,17 @@ impl QuickMatchSettings {
         cx.visit::<DropMenu, _>(m, |d, _| d.current_selected_id.clone()).unwrap_or_default()
     }
 
-    /// Load @759, in its push order: the Game Mode menu set from TeamStyle (0 "1v1", 1 "2v2", 2 "ffa", 3 "2v2"),
-    /// Validate, Ringouts from the saved count for styles 0, 1 and 3 only (@1155-1409), Time from the saved seconds,
+    /// Load @759, in its push order: the Game Mode menu set from TeamStyle (1 "2v2", 2 "ffa"), Validate, Ringouts
+    /// from the saved count for every style but Free For All (@1155-1409), Time from the saved seconds,
     /// the hazards toggle, SetModeArt (each step reads Get-LocalPlay-Settings again; nothing between writes them).
     fn load(&mut self, cx: &mut Cx<'_>) {
         let s = cx.prefs.local_play.clone();
-        let slug = ["1v1", "2v2", "ffa", "2v2"].get(usize::from(s.team_style)).copied().unwrap_or("");
-        Self::set_active(cx, MENUS[0], slug);
+        Self::set_active(cx, MENUS[0], if s.team_style == 2 { "ffa" } else { VERSUS });
         if let Some((w, _)) = self.teams {
             cx.visit::<DropMenu, _>(w, |d, cx| d.set_active_by_id(cx, &s.teams.to_string()));
         }
         self.validate(cx);
-        if [0, 1, 3].contains(&s.team_style) {
+        if s.team_style != 2 {
             Self::set_active(cx, MENUS[1], &s.ringouts.to_string());
         }
         Self::set_active(cx, MENUS[2], &s.time.to_string());
@@ -177,20 +180,18 @@ impl QuickMatchSettings {
     }
 
     /// Validate @2568, in its push order: Config Changed = the menu's style differs from CurrentTeamStyle, which
-    /// takes it (@2583-2748); the Ringouts menu interactable for 1v1 and 2v2 alone (@3621); on a change the Time
+    /// takes it (@2583-2748); the Ringouts menu interactable outside Free For All alone (@3621); on a change the Time
     /// menu's Items = TimeSelectionsForTeamStyle and its Initialize (@3801-3882); the mode's art, and on a change
-    /// its defaults (@2788: 1v1 2 ring-outs and 7 min, FFA 2.5 min and the Ringouts label "Highest Score Wins"
-    /// always, else Teams' 4 and 7 min; an unknown slug takes Teams' branch); Config Changed = false (@2776).
+    /// its defaults (@2788: FFA 2.5 min and the Ringouts label "Highest Score Wins" always, else Teams' 4 ring-outs
+    /// and 7 min); Config Changed = false (@2776).
     fn validate(&mut self, cx: &mut Cx<'_>) {
-        let (team, ringouts, time) = (Self::menu(cx, MENUS[0]), Self::menu(cx, MENUS[1]), Self::menu(cx, MENUS[2]));
-        let slug = Self::selected(cx, MENUS[0]).to_lowercase();
-        let style = slug_to_team_style(&slug);
-        let _ = team;
+        let (ringouts, time) = (Self::menu(cx, MENUS[1]), Self::menu(cx, MENUS[2]));
+        let style = slug_to_team_style(&Self::selected(cx, MENUS[0]));
         self.config_changed = self.current_team_style != style;
         self.current_team_style = style;
         let main = cx.view.tree().find_in(ringouts, "mainInteractor");
-        interactor::set_interactable(cx, main, slug == "1v1" || slug == "2v2");
-        // (the port's own) the Teams row in Teams alone
+        interactor::set_interactable(cx, main, style == 1);
+        // (the port's own) the Teams row in Versus alone
         if let Some((w, shown)) = self.teams {
             wd(cx, w).vis = if style == 1 { shown } else { Vis::Collapsed };
         }
@@ -204,13 +205,7 @@ impl QuickMatchSettings {
             wd(cx, bg).tex = MODE_BG[i].map(str::to_string);
             wd(cx, fg).tex = MODE_FG[i].map(str::to_string);
         };
-        if slug == "1v1" {
-            art(cx, 0);
-            if self.config_changed {
-                Self::set_active(cx, MENUS[1], "2");
-                Self::set_active(cx, MENUS[2], "420");
-            }
-        } else if slug == "ffa" {
+        if style == 2 {
             art(cx, 2);
             let l = cx.view.tree().find_in(ringouts, "WrapSelectionLabel");
             wd(cx, l).text = "Highest Score Wins".to_string();
@@ -260,6 +255,7 @@ impl Modal for QuickMatchSettings {
     fn pre_show(&mut self, cx: &mut Cx<'_>, id: &str) {
         self.base.pre_show(cx, id);
         if self.teams.is_none() {
+            Self::offer_styles(cx);
             self.make_teams_row(cx);
         }
         let time = Self::menu(cx, MENUS[2]);
@@ -374,7 +370,6 @@ mod tests {
 
     #[test]
     fn slugs_map_to_team_styles() {
-        assert_eq!(slug_to_team_style("1v1"), 0);
         assert_eq!(slug_to_team_style("FFA"), 2);
         assert_eq!(slug_to_team_style("2v2"), 1);
         assert_eq!(slug_to_team_style("other"), 1);

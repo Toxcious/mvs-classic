@@ -189,7 +189,8 @@ const LOCAL_PLAY_RECORDS: usize = LOCAL_PLAY_PADS + LOCAL_PLAY_MAX - 1;
 /// The LocalPlay preferences (PreferencesManager LocalPreferences.LocalPlayPreferences).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct LocalPlaySettings {
-    /// ETeamStyle: 0 1v1, 1 Teams (2v2), 2 FFA, 3 none.
+    /// ETeamStyle's 1 (Teams) or 2 (FFA). (the port's own) 1 is Versus: any split of the players into teams, a 1 vs 1
+    /// included. The build's own 1v1 (0) and none (3) are read as it.
     pub team_style: u8,
     pub ringouts: u32,
     /// Seconds, 0 = no time limit.
@@ -197,8 +198,8 @@ pub struct LocalPlaySettings {
     pub hazards: bool,
     /// The map selector's slugs (Set-LocalPlay-Maps).
     pub maps: Vec<String>,
-    /// (the port's own) The Teams style's team count, one of `TEAM_COUNTS` (2 to 4): the settings' Teams row. The
-    /// build's Teams has two.
+    /// (the port's own) Versus's team count, one of `TEAM_COUNTS` (2 to 4): the settings' Teams row. The build's
+    /// Teams has two.
     pub teams: u8,
     /// Four human preference records followed by up to seven bots, regardless of the cards' visual order.
     pub players: Vec<LocalPlayPlayer>,
@@ -227,16 +228,15 @@ impl Default for LocalPlaySettings {
 
 impl LocalPlaySettings {
     /// The match's team count for the style and the seats (`mvs-sim` `setup::team_count`): Free For All one per
-    /// seat, at least four; Teams the Teams row's (`teams`); 1 vs 1 two.
+    /// seat, at least four; Versus the Teams row's (`teams`).
     pub fn team_count(&self) -> usize {
         match self.team_style {
             2 => self.players.len().clamp(LOCAL_PLAY_PADS, LOCAL_PLAY_MAX),
-            1 => usize::from(self.teams),
-            _ => 2,
+            _ => usize::from(self.teams),
         }
     }
 
-    /// (the port's own) Teams of three or four teams (`teams`): each team two seats at the most, as a custom
+    /// (the port's own) Versus of three or four teams (`teams`): each team two seats at the most, as a custom
     /// lobby's.
     pub fn many_teams(&self) -> bool {
         self.team_style == 1 && self.teams > 2
@@ -386,6 +386,13 @@ pub(crate) fn local_play_from(root: &Map<String, Value>, empty: &Map<String, Val
         players: d.players,
         lineup: Vec::new(),
     };
+    // (Versus holds the 1 vs 1 an older file may name: two teams, whatever count its Teams mode had)
+    if lp.team_style != 2 {
+        if lp.team_style != 1 {
+            lp.teams = 2;
+        }
+        lp.team_style = 1;
+    }
     if let Some(a) = s.get("players").and_then(Value::as_array) {
         // (a pad seat that is no seat object keeps its default; one past the pads is dropped)
         let mut i = 0;
@@ -508,6 +515,9 @@ mod tests {
         assert_eq!((back.teams, back.team_count(), back.seat_cap()), (4, 4, LOCAL_PLAY_MAX));
         let odd = Settings::from_value(&json!({ "local_play": { "teams": 5 } })).local_play;
         assert_eq!(odd.teams, 2, "a count past TEAM_COUNTS reads as two");
+        let duel = Settings::from_value(&json!({ "local_play": { "team_style": 0, "teams": 3, "ringouts": 2 } }));
+        let duel = duel.local_play;
+        assert_eq!((duel.team_style, duel.teams, duel.ringouts), (1, 2, 2), "a saved 1 vs 1 is a Versus of two teams");
         let ffa = LocalPlaySettings { team_style: 2, ..lp };
         assert_eq!((ffa.team_count(), ffa.seat_team(1), ffa.seat_team(5)), (6, 1, 5));
         assert!(!LocalPlaySettings { teams: 3, ..ffa }.many_teams(), "a team count in Free For All is not read");

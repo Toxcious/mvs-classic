@@ -278,12 +278,21 @@ fn apply_pad_connection(pad: usize, connected: bool) {
     });
 }
 
-/// The match's team style of Local Play's style (its prefs' `team_style`): 0 1 vs 1, 1 2 vs 2, else Free For All.
-pub fn match_team_style(style: u8) -> TeamStyle {
-    match style {
-        0 => TeamStyle::OneVsOne,
-        1 => TeamStyle::TwoVsTwo,
-        _ => TeamStyle::FreeForAll,
+/// The records that play, in slot order: the joined humans, then the bots.
+fn lineup_sources(prefs: &LocalPlaySettings, human_ids: &[usize]) -> Vec<usize> {
+    let bots = LOCAL_PLAY_PADS..prefs.players.len();
+    human_ids.iter().copied().chain(bots).take(lineup_seats(prefs, human_ids)).collect()
+}
+
+/// The match's team style. Deviation: (the port's own) Versus takes any split of the players, as a custom lobby's: two
+/// teams of one play the build's 1 vs 1, every other split its 2 vs 2 (`LobbyRules::match_shape`).
+pub fn match_team_style(prefs: &LocalPlaySettings, human_ids: &[usize]) -> TeamStyle {
+    if prefs.team_style == 2 {
+        return TeamStyle::FreeForAll;
+    }
+    match lineup_sources(prefs, human_ids)[..] {
+        [a, b] if !prefs.many_teams() && prefs.seat_team(a) != prefs.seat_team(b) => TeamStyle::OneVsOne,
+        _ => TeamStyle::TwoVsTwo,
     }
 }
 
@@ -293,15 +302,15 @@ pub fn local_map_plays(bundle: &crate::Bundle, prefs: &LocalPlaySettings, name: 
 }
 
 /// Joined humans fill the first match slots, then the bots. The preferences reserve four human records even
-/// when only one person has joined. A duel only uses two slots.
+/// when only one person has joined.
 pub fn lineup_seats(prefs: &LocalPlaySettings, human_ids: &[usize]) -> usize {
-    let cap = if prefs.team_style == 0 { 2 } else { prefs.seat_cap() };
-    (human_ids.len() + prefs.players.len().saturating_sub(LOCAL_PLAY_PADS)).min(cap)
+    (human_ids.len() + prefs.players.len().saturating_sub(LOCAL_PLAY_PADS)).min(prefs.seat_cap())
 }
 
 /// Stage select and match start must agree about big matches even when the lobby includes unused human records.
 pub fn lineup_map_plays(bundle: &crate::Bundle, prefs: &LocalPlaySettings, human_ids: &[usize], name: &str) -> bool {
-    bundle.match_map_fits(name, match_team_style(prefs.team_style), lineup_seats(prefs, human_ids) > LOCAL_PLAY_PADS)
+    let big = lineup_seats(prefs, human_ids) > LOCAL_PLAY_PADS;
+    bundle.match_map_fits(name, match_team_style(prefs, human_ids), big)
 }
 
 /// D8 TranslateTeamStyleToGameModeAlias (exec 14087d9a0): Free For All "FreeForAll", every other style "Versus".
@@ -334,7 +343,7 @@ pub fn begin_local_lineup(
     let prefs = &settings.local_play;
     let style = prefs.team_style;
     let count = lineup_seats(prefs, human_ids);
-    if style > 2
+    if !(1..=2).contains(&style)
         || count < 2
         || human_ids.is_empty()
         || human_ids.len() > count
@@ -351,11 +360,10 @@ pub fn begin_local_lineup(
     // BPI_CreateLocalPlayers (PGI @28113): local players 0..{1,3,3,1}[style], "Player n" each (CreatePlayerData
     // @18330; N4: the player index is the local player's)
     // The match slots are dense. A player keeps the preferences of their input device, not their card position.
-    // Deviation: (the port's own) Teams of three or four teams (the Teams row, `LocalPlaySettings::teams`) take two
+    // Deviation: (the port's own) Versus of three or four teams (the Teams row, `LocalPlaySettings::teams`) take two
     // seats a team at the most (`seat_cap`) and name the count in the set-up (`MatchSetup::teams`), as a custom
     // lobby's; the build's Teams has two teams.
-    let sources: Vec<usize> =
-        human_ids.iter().copied().chain(LOCAL_PLAY_PADS..prefs.players.len()).take(count).collect();
+    let sources = lineup_sources(prefs, human_ids);
     let mut players = Vec::new();
     let mut usernames = Vec::new();
     let mut humans = Vec::new();
@@ -397,7 +405,7 @@ pub fn begin_local_lineup(
                 .map_or("", |k| k.name.as_str());
             loadout::picked_skin(fi, name)
         };
-        // In duels and FFA every match slot is a distinct team, even when some devices did not join.
+        // In Free For All every match slot is a distinct team, even when some devices did not join.
         let bot = source >= LOCAL_PLAY_PADS;
         let team = if style == 1 { prefs.seat_team(source) } else { u8::try_from(i).ok()? };
         players.push(MatchPlayer {
@@ -423,7 +431,7 @@ pub fn begin_local_lineup(
     // the style's rotation (the map step ticks no other: `Bundle::map_fits`)
     // (the port's own big matches: of the selection, the maps whose stage holds one; a selection with none
     // plays on any of Local Play's maps that holds one, so the match the screen faded out for starts)
-    let team_style = match_team_style(style);
+    let team_style = match_team_style(prefs, human_ids);
     let big = count > LOCAL_PLAY_PADS;
     let plays = |n: &&String| lineup_map_plays(&view.bundle, prefs, human_ids, n);
     let maps = &view.bundle.menu.as_ref()?.maps;
@@ -604,9 +612,12 @@ mod tests {
             .collect();
         let devices = [Some(Device::Kbm), None, Some(Device::Pad(3))];
         let start = |s: &Settings, ids: &[usize]| begin_local_lineup(&view, s, &devices, ids, &mut || 0.0);
-        settings.local_play.team_style = 0;
+        settings.local_play.team_style = 1;
+        settings.local_play.players[2].team_index = 0;
+        settings.local_play.players[4].team_index = 1;
         let duel = start(&settings, &[2]).expect("one pad against a bot").lobby;
         assert_eq!(duel.setup.players.len(), 2);
+        assert_eq!(duel.setup.team_style, TeamStyle::OneVsOne, "one player a side is the build's 1 vs 1");
         assert_eq!(duel.setup.players[0].input.fastfall, 1);
         assert_eq!(duel.setup.players[1].difficulty, Some(4.0));
         assert_eq!(duel.setup.players[1].team, Some(1));
@@ -630,6 +641,9 @@ mod tests {
         bot.team_index = 1;
         settings.local_play.players[4] = bot.clone();
         settings.local_play.players.push(bot.clone());
+        let outnumbered = start(&settings, &[0]).expect("one against two").lobby.setup;
+        let teams: Vec<_> = outnumbered.players.iter().map(|p| p.team).collect();
+        assert_eq!((outnumbered.team_style, teams), (TeamStyle::TwoVsTwo, vec![Some(0), Some(1), Some(1)]));
         let pairs = start(&settings, &[0, 2]).expect("two friends against two bots").lobby;
         let teams: Vec<_> = pairs.setup.players.iter().map(|p| (p.bot, p.team)).collect();
         assert_eq!(teams, [(false, Some(0)), (false, Some(0)), (true, Some(1)), (true, Some(1))]);
@@ -652,16 +666,17 @@ mod tests {
         assert_eq!(plays(&lp), [true, false], "six seats: only the stage that holds a big 2v2");
         lp.players.truncate(4);
         assert_eq!(plays(&lp), [true, true], "the pads' four fit every map of the style");
-        lp.team_style = 0;
-        lp.players = (0..8).map(mvs_settings::LocalPlayPlayer::seat).collect();
-        assert_eq!(lineup_seats(&lp, &[0, 1]), 2, "1 vs 1 takes two seats whatever is saved");
-        assert_eq!(plays(&lp), [true, true], "a 1 vs 1 is never big (its CustomDuos maps fit)");
+        lp.teams = 2;
+        assert_eq!(match_team_style(&lp, &[0, 1]), TeamStyle::OneVsOne);
+        assert!(lineup_map_plays(&view.bundle, &lp, &[0, 1], "map_small"), "a 1 vs 1 takes a CustomDuos map");
+        lp.teams = 3;
+        assert_eq!(match_team_style(&lp, &[0, 1]), TeamStyle::TwoVsTwo, "never a 1 vs 1 with three teams");
     }
 
     #[test]
     fn free_for_all_has_its_own_alias() {
         assert_eq!(team_style_alias(2), "FreeForAll");
-        assert_eq!(team_style_alias(0), "Versus");
+        assert_eq!(team_style_alias(1), "Versus");
     }
 
     #[test]

@@ -28,7 +28,7 @@ pub fn team(n: u8) -> String {
 pub fn settings(p: &mvs_settings::LocalPlaySettings) -> (&'static str, String) {
     let (mode, score) = match p.team_style {
         2 => ("Local: Free for All", "Highest score".into()),
-        style => (if style == 0 { "Local: 1 vs 1" } else { "Local: Teams" }, format!("{} ringouts", p.ringouts)),
+        _ => ("Local: Versus", format!("{} ringouts", p.ringouts)),
     };
     let time = if p.time == 0 { "No time limit".into() } else { format!("{} min", p.time / 60) };
     let hazards = if p.hazards { "On" } else { "Off" };

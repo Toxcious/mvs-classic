@@ -1306,7 +1306,6 @@ impl LocalPlay {
     /// Deviation: the port's stage select screen stands in for UI_LAB_MapSelector, the picked stage drawn behind it;
     /// its Start button is the build's Accept and its Back the build's cancel.
     fn show_map_selector(&mut self, cx: &mut Cx<'_>) {
-        let style = usize::from(style_of(cx)).min(3);
         let prefs = &cx.prefs.local_play;
         let ids = self.board.humans();
         let big = crate::menu::local_play_match::lineup_seats(prefs, &ids) > mvs_settings::LOCAL_PLAY_PADS;
@@ -1325,11 +1324,7 @@ impl LocalPlay {
             multi: true,
             accept: Some(custom_text::START_WORD),
             stay_open: true,
-            rules: if style == 1 {
-                self.teams_line(cx)
-            } else {
-                [custom_text::RULES_1V1, custom_text::RULES_2V2, custom_text::RULES_FFA, ""][style].to_string()
-            },
+            rules: if style_of(cx) == 1 { self.teams_line(cx) } else { custom_text::RULES_FFA.to_string() },
             backdrop: true,
             weather: true,
         };
