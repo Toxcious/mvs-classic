@@ -1683,11 +1683,22 @@ impl Core {
     /// `toReferee`: a packet to a live referee: taken on channel 1 from a human of its match (the slot the sender's id
     /// has, never the packet's), then a pump; else dropped (a channel 0 one answered as a packet to no one).
     fn packet_to_referee(&mut self, me: &str, channel: u8, rid: &str, bytes: &[u8]) {
-        let slot = self.refereed.get(rid).and_then(|r| r.slots.get(me).copied());
+        let r = self.refereed.get(rid);
+        let slot = r.and_then(|r| r.slots.get(me).copied());
         // (a watcher's acknowledgements: taken, no pump after them; the referee's beat sends it what it lacks)
-        let watcher = self.refereed.get(rid).and_then(|r| r.watchers.get(me).copied());
-        if let Some(w) = watcher.filter(|_| channel == 1 && slot.is_none()) {
-            self.in_referee(rid, |referee, now, out| referee.receive_watcher(w, bytes, now, out));
+        if channel == 1
+            && slot.is_none()
+            && let Some(r) = r
+            && let Some(&w) = r.watchers.get(me)
+        {
+            let ticketed = self.tickets.contains_key(&r.owner);
+            self.in_referee(rid, |referee, now, out| {
+                if ticketed {
+                    referee.receive_ticket_watcher(w, bytes, now);
+                } else {
+                    referee.receive_watcher(w, bytes, now, out);
+                }
+            });
             return;
         }
         let Some(slot) = slot.filter(|_| channel == 1) else {

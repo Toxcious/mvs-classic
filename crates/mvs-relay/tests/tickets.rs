@@ -6,7 +6,9 @@ use crate::common;
 use common::*;
 use ed25519_dalek::SigningKey;
 use mvs_protocol::match_server::{SignedNews, UNBEGUN_MS, secret_text, ticket_of};
-use mvs_protocol::match_wire::{ALL_TICKS, INPUT_BYTES, MSG_INPUT, RESUME_MS, SILENT_MS, input_header};
+use mvs_protocol::match_wire::{
+    ALL_TICKS, INPUT_BYTES, MAX_SLOTS, MSG_INPUT, RESUME_MS, SILENT_MS, WatchAck, input_header,
+};
 use mvs_protocol::messages::RefNewsWire;
 use mvs_protocol::relay_wire::key_id;
 use mvs_relay::limits::{DEFAULT_LIMITS, RelayLimits};
@@ -213,6 +215,42 @@ fn spectators_join_before_and_under_way() {
     w.req(&a, join(&g));
     w.req(&a, begin(2));
     assert_eq!(w.refusal(&c, watch(&g)), "EOS_NotFound");
+}
+
+#[test]
+fn spectators_reaching_the_relay_in_reverse_order_acknowledge_their_own_streams() {
+    let (mut w, a, b, c) = relay(DEFAULT_LIMITS);
+    let d = w.join(&id('d'));
+    let g = game(1, true);
+    // The lobby sent c index 0 and d index 1. Here d arrives first and gets seat 0.
+    w.req(&d, watch(&g));
+    w.req(&c, watch(&g));
+    going(&mut w, &a, &b, true);
+    let referee = rid(1);
+    let ack = |watcher| WatchAck { watcher, acks: [ALL_TICKS; MAX_SLOTS] }.bytes(2);
+    let (c_ack, d_ack) = (ack(0), ack(1));
+    let mut tick = 0;
+    let mut play = |both: bool| {
+        let until = w.t + RESUME_MS + 500.0;
+        while w.t < until {
+            w.packet(&a, 1, &referee, &input(0, tick));
+            w.packet(&b, 1, &referee, &input(1, tick));
+            w.packet(&c, 1, &referee, &c_ack);
+            if both {
+                w.packet(&d, 1, &referee, &d_ack);
+            }
+            tick += 6;
+            w.later(100.0);
+        }
+    };
+    play(true);
+    for p in [&c, &d] {
+        assert!(!p.f.take().contains(&peer_closed(&referee)), "both spectators still answering");
+        p.f.clear_packets();
+    }
+    play(false);
+    assert!(c.f.npackets() > 0 && !c.f.take().contains(&peer_closed(&referee)));
+    assert!(d.f.take().contains(&peer_closed(&referee)), "c's index 0 cannot keep d's seat 0 alive");
 }
 
 #[test]

@@ -678,11 +678,27 @@ impl Referee {
     /// another watcher).
     pub fn receive_watcher(&mut self, watcher: usize, bytes: &[u8], now: f64, out: &mut dyn RefereeOut) {
         let _ = out;
-        let n = self.match_slots();
+        if let Some(ack) = WatchAck::read(bytes, self.match_slots())
+            && usize::from(ack.watcher) == watcher
+        {
+            self.take_watch_ack(watcher, &ack, now);
+        }
+    }
+
+    /// A ticket's relay seats spectators in arrival order. The packet names the lobby's index, which may differ.
+    /// Only the sender's seat on this relay (`watcher`) gets its acknowledgements.
+    pub fn receive_ticket_watcher(&mut self, watcher: usize, bytes: &[u8], now: f64) {
+        if let Some(ack) = WatchAck::read(bytes, self.match_slots())
+            && usize::from(ack.watcher) < MAX_WATCHERS
+        {
+            self.take_watch_ack(watcher, &ack, now);
+        }
+    }
+
+    fn take_watch_ack(&mut self, watcher: usize, ack: &WatchAck, now: f64) {
         let Some(x) = self.watchers.get_mut(watcher).and_then(Option::as_mut) else { return };
-        let Some(acks) = WatchAck::read(bytes, n).filter(|a| usize::from(a.watcher) == watcher) else { return };
         x.heard = now;
-        x.take_acks(&self.slots, |s| acks.acks[s], now);
+        x.take_acks(&self.slots, |s| ack.acks[s], now);
         if x.away && !x.behind(&self.slots, BEHIND_TICKS) {
             x.away = false;
         }

@@ -46,7 +46,9 @@ pub const PROTOCOL: u32 = 42;
 /// The version of what a server needs to know to referee another server's match (`crate::match_server`): a match's
 /// packets, the referee's rules and the match requests. Bumped by hand by a change to any of them, apart from
 /// [`PROTOCOL`]: a server that says the game's own number can take its matches whatever protocol its cores speak.
-pub const MATCH_FORMAT: u32 = 1;
+/// 2: ticketed matches credit a spectator's acknowledgements by connection even if the relay seated them in
+/// a different order from the lobby. An earlier relay can silently time out those spectators.
+pub const MATCH_FORMAT: u32 = 2;
 
 /// The origin of the app's game window (`mvs://game/`): the raw `Origin` header the server lets in by default.
 pub const APP_ORIGIN: &str = "mvs://game";
