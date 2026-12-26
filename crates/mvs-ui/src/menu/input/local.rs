@@ -39,11 +39,16 @@ pub(crate) struct LocalInput {
 }
 
 impl LocalInput {
+    /// Any pad button joins; of a keyboard's keys only the confirm keys do, so Alt-Tab or Shift seats nobody.
     pub fn press(&mut self, key: &str) {
-        self.join = true;
-        self.device = Some(if key.starts_with("Gamepad_") { 0 } else { 1 });
+        let pad = key.starts_with("Gamepad_");
+        self.join |= pad;
+        self.device = Some(if pad { 0 } else { 1 });
         match key {
-            "Enter" | "SpaceBar" | "C" | "V" | "Gamepad_FaceButton_Bottom" => self.accept = true,
+            "Enter" | "SpaceBar" | "C" | "V" | "Gamepad_FaceButton_Bottom" => {
+                self.accept = true;
+                self.join = true;
+            }
             "Escape" | "Gamepad_FaceButton_Right" => self.back = true,
             "X" | "Gamepad_FaceButton_Left" => self.perks = true,
             "Y" | "Gamepad_FaceButton_Top" => self.options = true,
@@ -151,7 +156,7 @@ impl LocalKeys {
                         view.local_pad = false;
                         let frame = &mut view.local_input[p];
                         frame.pointer(at, size);
-                        frame.join = true;
+                        frame.join |= button == 0;
                         frame.click |= button == 0;
                         frame.back |= button == 2;
                     }
@@ -218,6 +223,34 @@ mod tests {
         assert_eq!(view.local_input[1].axis, [0.0; 2]);
         assert_eq!(view.local_input[2].axis, [1.0, 0.0]);
         assert!(!view.local_input[1].click);
+        toggle_multi_input(false);
+    }
+
+    #[test]
+    fn only_the_confirm_keys_the_left_button_and_a_pad_join() {
+        for key in ["LeftAlt", "LeftShift", "Tab", "F5", "Escape", "D"] {
+            let mut f = LocalInput::default();
+            f.press(key);
+            assert!(!f.join, "{key} joined");
+        }
+        for key in ["Enter", "SpaceBar", "Gamepad_FaceButton_Bottom", "Gamepad_Special_Right"] {
+            let mut f = LocalInput::default();
+            f.press(key);
+            assert!(f.join, "{key} did not join");
+        }
+        // A second key of the same frame keeps the join.
+        let mut f = LocalInput::default();
+        f.press("Enter");
+        f.press("LeftShift");
+        assert!(f.join);
+
+        set_local_player_devices(vec![Some(Device::Pad(0)), Some(Device::Kbm)]);
+        for (button, joins) in [(0, true), (1, false), (2, false)] {
+            let mut view = MenuView::new(Default::default(), Default::default(), [1280, 720]);
+            let click = [MenuInput::MouseMove { x: 640.0, y: 180.0 }, MenuInput::MouseButton { button, down: true }];
+            LocalKeys::default().read(&mut view, &mut Pointer::default(), &click, &mut Vec::new());
+            assert_eq!(view.local_input[1].join, joins, "button {button}");
+        }
         toggle_multi_input(false);
     }
 }
