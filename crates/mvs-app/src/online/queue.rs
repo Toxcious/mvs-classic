@@ -592,6 +592,21 @@ impl QueueSession {
         }
     }
 
+    /// A teammate joined, left or changed after this screen opened. The hub closes the old queue session but
+    /// keeps the screen's note until it is seen, including on return from the Lab. A found match stands.
+    pub(super) fn party_changed(&mut self, current: Option<&PartyQueue>, out: &mut Vec<QOut>) -> bool {
+        if self.gone || self.found.is_some() || self.party.as_ref() == current {
+            return false;
+        }
+        self.gone = true;
+        self.lost = None;
+        // The old queue's Home must not reach the new party when the screen closes.
+        self.party = None;
+        self.q_leave(out);
+        self.kick(self.party_note(KickNote::PartySearchEnded), out);
+        true
+    }
+
     /// The party's search ends under this game (the other page left it, the party ended): the main menu with the
     /// note, as the queue's errors go (BPI_KickBackToMainMenu).
     pub fn party_ended(&mut self, note: KickNote, out: &mut Vec<QOut>) {

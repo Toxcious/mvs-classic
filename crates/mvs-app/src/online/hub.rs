@@ -922,7 +922,8 @@ impl OnlineHub {
                 // (a member gone takes its fighter with it)
                 let members = self.party.as_ref().map(|p| p.members.as_slice()).unwrap_or_default();
                 self.party_fighters.retain(|id, _| members.iter().any(|m| m.id == *id));
-                let full = self.party_full().is_some();
+                let current = self.party_full();
+                let full = current.is_some();
                 // PGI OpenPartyDisbandedNotification (@49359), fired by native code: the one a full party ended under
                 // without its own leave (the member its leader left, the leader its member left) is told.
                 // Unverified: which side the build tells and on which party change (native, the spec's N2).
@@ -932,13 +933,15 @@ impl OnlineHub {
                 if full || !was_full {
                     self.party_leaving = false;
                 }
-                // the party's search ends under this game when the party does
-                if self.party.as_ref().is_none_or(|p| p.members.len() < 2) {
-                    let mut out = Vec::new();
-                    if let Some(q) = &mut self.queue {
-                        q.party_ended(KickNote::PartySearchEnded, &mut out);
-                    }
+                // The queue screen and its ticket keep the members they opened with. End a stale search now,
+                // including a join still waiting for the server or for the enabled fighters to be checked.
+                let mut out = Vec::new();
+                if self.queue_session
+                    && let Some(q) = &mut self.queue
+                    && q.party_changed(current.as_ref(), &mut out)
+                {
                     self.q_out(out);
+                    self.close();
                 }
                 return;
             }
@@ -1657,12 +1660,13 @@ impl OnlineHub {
     /// This game's role in a full party (the queue screen's PreMatchSetup.party; None: no full party).
     pub fn view_party_role(&self) -> Option<mvs_ui::menu::online::PartyRole> {
         use mvs_ui::menu::online::PartyRole;
-        self.party_full().map(|(leader, _)| if leader { PartyRole::Leader } else { PartyRole::Member })
+        self.party_full().map(|p| if p.leader { PartyRole::Leader } else { PartyRole::Member })
     }
 
-    fn party_full(&self) -> Option<(bool, QueueParty)> {
+    fn party_full(&self) -> Option<PartyQueue> {
         let p = self.party.as_ref().filter(|p| p.members.len() >= 2)?;
-        Some((p.leader == p.me, QueueParty { members: p.members.iter().map(|m| m.id.clone()).collect() }))
+        let list = QueueParty { members: p.members.iter().map(|m| m.id.clone()).collect() };
+        Some(PartyQueue { leader: p.leader == p.me, list })
     }
 
     /// The party's first member other than this player (PreMatch's OnPartyChanged @22509-23164: the loop over
@@ -1715,7 +1719,7 @@ impl OnlineHub {
     /// the party ended or the hold is over. Returns the modes it followed.
     pub fn follow_open(&mut self, now: f64) -> Option<Vec<QueueMode>> {
         let until = self.held_open.as_ref()?.1;
-        let member = self.party_full().is_some_and(|(leader, _)| !leader);
+        let member = self.party_full().is_some_and(|p| !p.leader);
         if self.queue.is_some() || !member || now > until {
             self.held_open = None;
             return None;
@@ -1736,7 +1740,7 @@ impl OnlineHub {
         // (a full party queues no 1v1: WBP_MatchOptions @1248-1457 turns its card off)
         let modes: Vec<QueueMode> =
             if party.is_some() { modes.into_iter().filter(|m| *m != QueueMode::OneVOne).collect() } else { modes };
-        if self.queue.as_ref().is_some_and(|q| q.modes != modes) {
+        if self.queue.as_ref().is_some_and(|q| q.modes != modes || !self.queue_session) {
             self.end_queue();
         }
         if self.queue.is_none() {
@@ -1748,7 +1752,6 @@ impl OnlineHub {
             } else {
                 self.open(SessionTarget::Queue, now);
             }
-            let party = party.map(|(leader, list)| PartyQueue { leader, list });
             let q = QueueSession::new(modes.clone(), party, self.compat.clone());
             let mut out = Vec::new();
             q.opened(&mut out);
@@ -2645,6 +2648,214 @@ mod tests {
 
     fn leader_says(say: PartySay) -> NetEvent {
         NetEvent::PartySay { from: "p1".into(), say }
+    }
+
+    fn queue_ready(me: &str) -> Vec<NetEvent> {
+        vec![
+            NetEvent::Opened { code: String::new(), me: me.into(), chosen: true, on: SessionOn::Relay },
+            msg(&ServerMessage::Server { proto: PROTOCOL, name: "core".into() }),
+        ]
+    }
+
+    fn lock_and_search(h: &mut OnlineHub) {
+        let pick = mvs_ui::menu::online::NetPick { character: "shaggy".into(), skin: String::new() };
+        for c in [PreMatchCmd::ScreenUp, PreMatchCmd::LocalLocked(pick), PreMatchCmd::StartMatchmaking] {
+            h.run(OnlineCmd::PreMatch(c), &|_| None, 2.0);
+        }
+    }
+
+    #[test]
+    fn a_teammate_joining_ends_a_solo_search_for_either_invite_order() {
+        for invite_first in [true, false] {
+            let (mut h, w) = hub();
+            let invite = |h: &mut OnlineHub, now| {
+                h.run(OnlineCmd::Party(PartyCmd::Invite { to: "p2".into() }), &|_| None, now);
+                let mut pending = party_of_two("p1");
+                if let NetEvent::Party { party: Some(p), .. } = &mut pending {
+                    p.members.truncate(1);
+                }
+                w.borrow_mut().events = vec![pending];
+                h.frame(prefs(true), now);
+            };
+            if invite_first {
+                invite(&mut h, 0.0);
+            }
+            let modes = vec![QueueMode::TwoVTwo];
+            h.queue_open(modes.clone(), 0.0);
+            w.borrow_mut().events = queue_ready("p1");
+            h.frame(prefs(true), 1.0);
+            lock_and_search(&mut h);
+            w.borrow_mut().events = vec![msg(&ServerMessage::QueueState { on: true, why: None, name: None })];
+            h.frame(prefs(true), 3.0);
+            if !invite_first {
+                invite(&mut h, 3.5);
+            }
+            assert!(h.queued() && h.queue.as_ref().is_some_and(|q| q.searching && q.party.is_none()));
+            w.borrow_mut().events = vec![party_of_two("p1")];
+            let v = h.frame(prefs(true), 4.0);
+            assert!(v.events.contains(&OnlineEvent::PreMatch(PreMatchEvent::Kick(KickNote::PartySearchEnded))));
+            assert!(!h.queued() && h.queue.as_ref().is_some_and(|q| !q.searching && q.next_due().is_none()));
+            assert_eq!(sent(&w).last(), Some(&ClientMessage::PmLeave.text()));
+            assert!(w.borrow().posted.iter().any(|r| matches!(r, NetRequest::Close)));
+            h.run(OnlineCmd::PreMatch(PreMatchCmd::Kick), &|_| None, 5.0);
+            h.queue_open(modes.clone(), 6.0);
+            assert_eq!(says(&w), [PartySay::Open { modes }]);
+            let party = h.queue.as_ref().and_then(|q| q.party.as_ref()).expect("queued together");
+            assert_eq!(party.list.members, ["p1", "p2"]);
+        }
+    }
+
+    #[test]
+    fn a_party_change_clears_a_join_waiting_for_the_server_or_fighter_checks() {
+        for checking in [false, true] {
+            let (mut h, w) = hub();
+            let modes = vec![QueueMode::TwoVTwo];
+            h.queue_open(modes.clone(), 0.0);
+            lock_and_search(&mut h);
+            assert!(matches!(h.queue_held.as_slice(), [ClientMessage::QueueJoin { .. }]));
+            if checking {
+                h.admission.hold_for_test(h.queue_held.pop().unwrap());
+                w.borrow_mut().events = queue_ready("p2");
+            }
+            h.screen_done(Some("TrainingContainer"));
+            w.borrow_mut().events.push(party_of_two("p2"));
+            w.borrow_mut().events.push(leader_says(PartySay::Open { modes: modes.clone() }));
+            if !checking {
+                w.borrow_mut().events.extend(queue_ready("p2"));
+            }
+            h.frame(prefs(true), 3.0);
+            assert!(h.queue_held.is_empty() && !h.queued());
+            assert!(sent(&w).iter().all(|m| !m.contains("queue.join")));
+            assert_eq!(h.lab_return(4.0), LabReturn::Note(KickNote::PartySearchEnded));
+            assert_eq!(h.follow_open(5.0), Some(modes));
+        }
+    }
+
+    #[test]
+    fn a_slow_local_check_delays_the_leaders_ticket_and_server_timeout() {
+        use crate::online::queue::JOIN_ANSWER_MS;
+
+        for cancel in [false, true] {
+            let (mut h, w) = hub();
+            let modes = vec![QueueMode::TwoVTwo];
+            let member = |say| NetEvent::PartySay { from: "p2".into(), say };
+            let joins = || sent(&w).iter().filter(|m| m.contains("queue.join")).count();
+            w.borrow_mut().events = vec![party_of_two("p1")];
+            h.frame(prefs(true), 0.0);
+            h.queue_open(modes.clone(), 0.0);
+            w.borrow_mut().events = queue_ready("p1");
+            h.frame(prefs(true), 1.0);
+            h.admission.checking_for_test = true;
+            lock_and_search(&mut h);
+            w.borrow_mut().events = vec![member(PartySay::Ready)];
+            h.frame(prefs(true), 3.0);
+            let late = JOIN_ANSWER_MS * 2.0;
+            h.frame(prefs(true), late);
+            assert!(h.queue.as_ref().is_some_and(|q| q.searching && q.next_due().is_none()));
+            assert_eq!(joins(), 0);
+            assert_eq!(says(&w), [PartySay::Open { modes: modes.clone() }]);
+            if cancel {
+                let off = ServerMessage::QueueState {
+                    on: false,
+                    why: Some(mvs_protocol::messages::QueueWhy::Cancel),
+                    name: None,
+                };
+                w.borrow_mut().events = vec![member(PartySay::Cancel), msg(&off)];
+                h.frame(prefs(true), late + 1.0);
+                h.admission.checking_for_test = false;
+                h.frame(prefs(true), late + 2.0);
+                assert!(h.queue.as_ref().is_some_and(|q| !q.searching));
+                assert_eq!(joins(), 0);
+                assert_eq!(says(&w), [PartySay::Open { modes: modes.clone() }]);
+                w.borrow_mut().events = vec![member(PartySay::Ready)];
+            }
+            let start = late + 3.0;
+            h.script_clock = Some(start);
+            h.admission.checking_for_test = false;
+            h.frame(prefs(true), start);
+            assert_eq!(joins(), 1);
+            assert_eq!(says(&w), [PartySay::Open { modes: modes.clone() }, PartySay::Queue { modes }]);
+            assert_eq!(h.queue.as_ref().unwrap().next_due(), Some(start + JOIN_ANSWER_MS));
+            h.frame(prefs(true), start + JOIN_ANSWER_MS - 1.0);
+            assert!(h.queue.as_ref().unwrap().searching);
+            let v = h.frame(prefs(true), start + JOIN_ANSWER_MS);
+            assert!(v.events.contains(&OnlineEvent::PreMatch(PreMatchEvent::Kick(KickNote::Error))));
+        }
+    }
+
+    #[test]
+    fn a_member_checks_before_ready_can_unlock_and_rechecks_at_join() {
+        let (mut h, w) = hub();
+        let modes = vec![QueueMode::TwoVTwo];
+        w.borrow_mut().events = vec![party_of_two("p2")];
+        h.frame(prefs(true), 0.0);
+        h.queue_open(modes.clone(), 0.0);
+        w.borrow_mut().events = queue_ready("p2");
+        h.frame(prefs(true), 1.0);
+        h.admission.checking_for_test = true;
+        lock_and_search(&mut h);
+        w.borrow_mut().events = vec![leader_says(PartySay::Open { modes: modes.clone() })];
+        h.frame(prefs(true), 3.0);
+        assert!(says(&w).is_empty());
+        h.run(OnlineCmd::PreMatch(PreMatchCmd::LocalUnlocked), &|_| None, 4.0);
+        h.admission.checking_for_test = false;
+        h.frame(prefs(true), 5.0);
+        assert!(says(&w).is_empty());
+        h.admission.checking_for_test = true;
+        lock_and_search(&mut h);
+        h.admission.checking_for_test = false;
+        h.frame(prefs(true), 6.0);
+        assert_eq!(says(&w), [PartySay::Ready]);
+        h.admission.checking_for_test = true;
+        w.borrow_mut().events = vec![leader_says(PartySay::Queue { modes })];
+        h.frame(prefs(true), 7.0);
+        assert!(!sent(&w).iter().any(|m| m.contains("queue.join")));
+        h.admission.checking_for_test = false;
+        h.frame(prefs(true), 8.0);
+        assert_eq!(sent(&w).iter().filter(|m| m.contains("queue.join")).count(), 1);
+        assert_eq!(says(&w), [PartySay::Ready]);
+    }
+
+    #[test]
+    fn only_a_change_of_members_or_leader_ends_a_partys_search() {
+        let (mut h, w) = hub();
+        let card = |partner: &str, name: &str| {
+            let mut party = party_of_two("p1");
+            if let NetEvent::Party { party: Some(p), .. } = &mut party {
+                p.members[1].id = partner.into();
+                p.members[1].name = name.into();
+            }
+            party
+        };
+        w.borrow_mut().events = vec![party_of_two("p1")];
+        h.frame(prefs(true), 0.0);
+        let modes = vec![QueueMode::TwoVTwo];
+        h.queue_open(modes.clone(), 0.0);
+        lock_and_search(&mut h);
+        w.borrow_mut().events = queue_ready("p1");
+        w.borrow_mut()
+            .events
+            .extend([NetEvent::PartySay { from: "p2".into(), say: PartySay::Ready }, card("p2", "New name")]);
+        h.frame(prefs(true), 3.0);
+        assert!(h.queued() && h.queue.as_ref().is_some_and(|q| q.searching));
+        w.borrow_mut().events = vec![card("p3", "New partner")];
+        let v = h.frame(prefs(true), 4.0);
+        assert!(v.events.contains(&OnlineEvent::PreMatch(PreMatchEvent::Kick(KickNote::PartySearchEnded))));
+        h.run(OnlineCmd::PreMatch(PreMatchCmd::Kick), &|_| None, 5.0);
+        assert_eq!(says(&w), [PartySay::Open { modes: modes.clone() }, PartySay::Queue { modes }]);
+    }
+
+    #[test]
+    fn a_party_change_leaves_a_found_match_in_place() {
+        let mut h = fake_queue();
+        h.poll(h.next_due().expect("join answered"));
+        let found = h.next_due().expect("match found");
+        h.poll(found);
+        assert!(h.queue.as_ref().is_some_and(|q| q.found.is_some()));
+        h.event(party_of_two("p1"), 0, found);
+        assert!(h.queue_session && h.queue.as_ref().is_some_and(|q| q.found.is_some() && q.party.is_none()));
+        h.poll(h.next_due().expect("match started"));
+        assert!(h.started.is_some());
     }
 
     #[test]
