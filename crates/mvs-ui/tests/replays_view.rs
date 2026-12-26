@@ -1,8 +1,8 @@
 //! The Replays screen on the menu bundle: the list asked for and drawn (a replay of another version greyed and
-//! tagged), a click picking a row and a second playing it, a big match's portraits and players, the empty list's
-//! line, its disabled buttons taking no hover, OPEN
-//! FOLDER's ask, no BACK, the cancel leaving and the screen again at once back from a watched replay. Needs the dev
-//! store; without one each test says so and passes.
+//! tagged), clicks picking a row and WATCH alone playing it, with the mouse and the keys, a big match's portraits and
+//! players, the empty list's line, its disabled buttons taking no hover, SHOW IN FOLDER's ask, no BACK, the cancel
+//! leaving and the screen again at once back from a watched replay. Needs the dev store; without one each test says so
+//! and passes.
 
 use std::sync::Arc;
 
@@ -138,10 +138,10 @@ fn the_list_is_asked_for_and_drawn() {
     assert_eq!(faded, [false, true, false], "an unread file's row alone is greyed");
 }
 
-/// The pointer over a row picks none: a click picks it, and a click on the picked row plays it (the menus leave
-/// for the replay).
+/// The pointer over a row picks none: a click picks it, more clicks on it play nothing, and WATCH plays it (the menus
+/// leave for the replay).
 #[test]
-fn a_click_picks_a_row_and_a_second_plays_it() {
+fn clicks_pick_a_row_and_watch_alone_plays_it() {
     let Some(mut e) = env() else { return };
     let mut s = e.screen();
     s.with_cx(&mut e.run(), replays::open);
@@ -178,7 +178,54 @@ fn a_click_picks_a_row_and_a_second_plays_it() {
     assert_eq!(selected(&mut e, &mut s), Some(2), "a click picks the row");
     assert!(!s.view.session.replays.reopen, "and plays nothing");
     click(&mut e, &mut s, &mut t);
-    assert!(s.view.session.replays.reopen, "a click on the picked row plays it");
+    assert_eq!(selected(&mut e, &mut s), Some(2), "a second click keeps the pick");
+    assert!(!s.view.session.replays.reopen, "and plays nothing");
+    let watch = s.view.tree().find_in(w, "Btn_StartMatch");
+    let [x, y] = centre(&s, watch);
+    for dx in [3.0, 0.0, 0.0, 0.0] {
+        step(&mut e, &mut s, &[MenuInput::MouseMove { x: x - dx, y }], &mut t);
+    }
+    click(&mut e, &mut s, &mut t);
+    assert!(s.view.session.replays.reopen, "WATCH plays the picked row");
+}
+
+/// The keys' confirm on a row goes on to WATCH, which plays it at the next confirm; a row that cannot play keeps the
+/// focus.
+#[test]
+fn a_confirm_on_a_row_goes_to_watch() {
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    s.with_cx(&mut e.run(), replays::open);
+    let w = s.view.manager.get_modal(replays::MODAL_ID).expect("the Replays screen is shown");
+    let press = |e: &mut Env, s: &mut MenuScreen, key: &'static str, t: &mut f64| {
+        for down in [true, false] {
+            step(e, s, &[MenuInput::Key { key, down, repeat: false, player: 0, keyboard: 0 }], t);
+            for _ in 0..20 {
+                step(e, s, &[], t);
+            }
+        }
+    };
+    let mut t = 1.0;
+    s.view.session.replays.set_rows(vec![row("a", true), row("b", false)]);
+    // (the rows' places, which the keys move by, are read now and then)
+    for _ in 0..120 {
+        step(&mut e, &mut s, &[], &mut t);
+    }
+    let selected = |e: &mut Env, s: &mut MenuScreen| {
+        s.with_cx(&mut e.run(), |cx| cx.visit::<ReplaysBrowser, _>(w, |b, _| b.selected())).flatten()
+    };
+    let watch = s.view.tree().find_in(s.view.tree().find_in(w, "Btn_StartMatch"), "UI_Interactor");
+    let on_watch = |s: &MenuScreen| s.view.manager.interactor(watch).unwrap().is_focused;
+    press(&mut e, &mut s, "Down", &mut t);
+    assert_eq!(selected(&mut e, &mut s), Some(1), "the key picks the row it goes to");
+    press(&mut e, &mut s, "Enter", &mut t);
+    assert!(!on_watch(&s), "a row that cannot play keeps the focus");
+    press(&mut e, &mut s, "Up", &mut t);
+    press(&mut e, &mut s, "Enter", &mut t);
+    assert!(on_watch(&s), "the confirm goes to WATCH");
+    assert!(!s.view.session.replays.reopen, "and plays nothing");
+    press(&mut e, &mut s, "Enter", &mut t);
+    assert!(s.view.session.replays.reopen, "WATCH plays the picked row");
 }
 
 /// The centre of `w` as last painted, in window pixels.

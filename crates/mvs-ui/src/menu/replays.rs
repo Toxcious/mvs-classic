@@ -1538,12 +1538,14 @@ impl Controller for ReplaysBrowser {
                 self.plain_words(cx, i);
             }
             id if (H_ROW_CLICK..H_ROW_CLICK + ROW_IDS).contains(&id) => {
-                // a click picks the row; a click on the picked row plays it (WATCH does too)
+                // a click only picks the row: WATCH alone plays it. A key's or a pad's focus has picked it already,
+                // so its confirm goes on to WATCH
                 let i = (id - H_ROW_CLICK) as usize;
-                if self.selected == Some(i) {
-                    self.watch(cx, i);
-                } else {
-                    self.select(cx, i);
+                self.select(cx, i);
+                if !self.pointed(cx, i) && self.rows.get(i).is_some_and(|r| r.data.playable) {
+                    let watch = find(cx, "Btn_StartMatch");
+                    let wi = Self::button_interactor(cx, watch);
+                    set_focused(cx, wi, false);
                 }
             }
             H_SCROLL => {
