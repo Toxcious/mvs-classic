@@ -38,6 +38,9 @@ These rules hold for anyone changing the code, by hand or with an agent.
   fighter's moves or feel.
 - A player's own mods (`docs/mods.md`) may change what that player sees and hears, never a match: the files that
   decide how a match plays always come from the beta. The game has none unless the player adds them.
+- Custom fighters, a player's own content beside the beta's roster, are opt-in: off by default, played only where
+  the player turns them on, never in the beta's modes or the public queues. They never replace or change a beta
+  fighter or the files that decide how the beta's fighters play, and a match without them plays exactly as before.
 - Where the port does not do what the build does, the code says so where it happens: `// Deviation:` says what the
   port does and what the build does; `// Unverified:` says what the port assumes where the build's behaviour is not
   known. A change that makes the port match the build removes its marker.
