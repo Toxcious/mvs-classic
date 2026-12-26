@@ -39,6 +39,7 @@ struct Dependency {
 struct Entry {
     id: String,
     name: String,
+    file: std::path::PathBuf,
     definition: Definition,
     digest: [u8; 32],
 }
@@ -122,7 +123,13 @@ impl Plan {
                     return Err(at(format!("invalid or repeated requirement {}", dep.id)));
                 }
             }
-            let entry = Entry { id: m.id.clone(), name: m.name, definition, digest: hash.finalize().into() };
+            let entry = Entry {
+                file: path.clone(),
+                id: m.id.clone(),
+                name: m.name,
+                definition,
+                digest: hash.finalize().into(),
+            };
             if pending.insert(m.id.clone(), (entry, m.version, m.requires)).is_some() {
                 return Err(at(format!("duplicate id {}", m.id)));
             }
@@ -185,11 +192,27 @@ impl Plan {
     pub fn contains(&self, k: &str) -> bool {
         self.0.iter().any(|e| e.id == k)
     }
-    pub fn definitions(&self, setup: &MatchSetup) -> Vec<Definition> {
+    pub fn definitions(
+        &self,
+        setup: &MatchSetup,
+        store: &mvs_store::Store,
+        data: &mut mvs_data::GameData,
+    ) -> Result<Vec<Definition>, String> {
         if !setup.players.iter().any(|p| p.character.as_deref().is_some_and(|k| self.contains(k))) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        self.0.iter().map(|e| e.definition.clone()).collect()
+        let base = store.base();
+        let path = mvs_data::path::BUFF_DEFAULTS;
+        if base.kind(mvs_data::KIND).map_err(|why| why.to_string())?.has(path) {
+            data.buff_defaults = Some(mvs_data::shared(&base, path).map_err(|why| why.to_string())?);
+        }
+        self.0
+            .iter()
+            .map(|e| {
+                e.definition.validate_buffs(data).map_err(|why| format!("{} {}: {why}", e.id, e.file.display()))?;
+                Ok(e.definition.clone())
+            })
+            .collect()
     }
     pub fn roster(&self) -> Vec<mvs_ui::bundle::RosterEntry> {
         self.0

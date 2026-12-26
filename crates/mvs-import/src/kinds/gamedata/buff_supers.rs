@@ -23,6 +23,24 @@ const BUFF_ROOT: &str = "BuffParentActor_C";
 
 /// Every buff class's parents ([`BuffSupers`]), in catalog order; a class name the build holds twice keeps the first's.
 pub fn buff_supers(cx: &Cx<'_>) -> Result<BuffSupers, KindError> {
+    Ok(buff_classes(cx)?.0)
+}
+
+/// Resolve the same class exports as BuffSupers, including its first-wins rule for short names.
+/// Read each generated class's Default__ object directly, even for classes no pawn names.
+pub fn buff_defaults(cx: &Cx<'_>) -> Result<mvs_data::BuffDefaults, KindError> {
+    use super::shape::{cdo_path, class_defaults, defaults_or_properties, enums_for};
+    let mut out = mvs_data::BuffDefaults::new();
+    for class in buff_classes(cx)?.1 {
+        let obj = cx.object(&cdo_path(&class))?;
+        let raw = mvs_data::Value::Obj(defaults_or_properties(&obj)?);
+        let enums = enums_for(cx, &class, &[&raw])?;
+        out.insert(short_name(&class).to_owned(), class_defaults(&obj, &enums)?);
+    }
+    Ok(out)
+}
+
+fn buff_classes(cx: &Cx<'_>) -> Result<(BuffSupers, Vec<String>), KindError> {
     let classes: Vec<String> =
         cx.catalog.exports().filter(|e| e.class == BLUEPRINT_CLASS).map(|e| e.object_path()).collect();
     let supers = classes.par_iter().map(|c| super_of(cx, c)).collect::<Result<Vec<_>, KindError>>()?;
@@ -39,7 +57,11 @@ fn super_of(cx: &Cx<'_>, path: &str) -> Result<Option<String>, KindError> {
 
 /// The buff classes among `classes` (object paths) with their parents up to [`BUFF_ROOT`], `parent` giving a
 /// Blueprint class's parent (`None`: a native parent or none, the chain ends there without the root).
-fn chains<'p>(classes: impl Iterator<Item = &'p str>, parent: impl Fn(&str) -> Option<&'p str>) -> BuffSupers {
+fn chains<'p>(
+    classes: impl Iterator<Item = &'p str>,
+    parent: impl Fn(&str) -> Option<&'p str>,
+) -> (BuffSupers, Vec<String>) {
+    let mut paths = Vec::new();
     let mut out = BuffSupers::new();
     for c in classes {
         let name = short_name(c);
@@ -62,10 +84,11 @@ fn chains<'p>(classes: impl Iterator<Item = &'p str>, parent: impl Fn(&str) -> O
             at = parent(p);
         }
         if chain.last().is_some_and(|n| n == BUFF_ROOT) {
+            paths.push(c.to_owned());
             out.insert(name.to_owned(), chain);
         }
     }
-    out
+    (out, paths)
 }
 
 #[cfg(test)]
@@ -92,6 +115,7 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        assert_eq!(got, want);
+        assert_eq!(got.0, want);
+        assert_eq!(got.1, [parents[0].0, parents[1].0]);
     }
 }

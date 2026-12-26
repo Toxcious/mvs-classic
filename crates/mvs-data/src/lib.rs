@@ -60,6 +60,9 @@ pub use tables::{
 pub use tutorial::{TutorialActorData, Tutorials};
 pub use value::{F32s, Props, Value};
 
+/// Buff class default objects keyed by Blueprint class name, independent of the roster.
+pub type BuffDefaults = fighter::Map<Props>;
+
 /// The store kind.
 pub const KIND: &str = "gamedata";
 /// The kind's format this reader reads: the low three digits of the
@@ -87,6 +90,7 @@ pub mod path {
     pub const INPUT: &str = "/GameData/Input.Input";
     pub const RUMBLE: &str = "/GameData/Rumble.Rumble";
     pub const TUTORIALS: &str = "/GameData/Tutorials.Tutorials";
+    pub const BUFF_DEFAULTS: &str = "/GameData/BuffDefaults.BuffDefaults";
     pub const BUFF_SUPERS: &str = "/GameData/BuffSupers.BuffSupers";
     pub fn char(key: &str) -> String {
         format!("/GameData/Char/{key}.{key}")
@@ -163,6 +167,9 @@ pub struct GameData {
     /// Every buff class's Blueprint parents; empty where the store has none (a buff is then of its own
     /// class alone).
     pub buff_supers: BuffSupers,
+    /// Loaded once for Lab package matches only, before binding the name table.
+    #[cfg(feature = "custom-fighters")]
+    pub buff_defaults: Option<Arc<BuffDefaults>>,
 }
 
 impl GameData {
@@ -244,6 +251,8 @@ impl GameData {
             input_defaults: copy(store, path::INPUT)?,
             rumble: copy(store, path::RUMBLE)?,
             tutorials: if pack.has(path::TUTORIALS) { copy(store, path::TUTORIALS)? } else { Tutorials::new() },
+            #[cfg(feature = "custom-fighters")]
+            buff_defaults: None,
             buff_supers: if pack.has(path::BUFF_SUPERS) { copy(store, path::BUFF_SUPERS)? } else { BuffSupers::new() },
         })
     }
@@ -371,6 +380,7 @@ fn by_path<F: Typed>(path: &str, bytes: &[u8], f: F) -> Result<F::Out, String> {
         path::INPUT => f.go::<InputDefaults>(bytes),
         path::RUMBLE => f.go::<RumbleTable>(bytes),
         path::TUTORIALS => f.go::<Tutorials>(bytes),
+        path::BUFF_DEFAULTS => f.go::<BuffDefaults>(bytes),
         path::BUFF_SUPERS => f.go::<BuffSupers>(bytes),
         p if p.starts_with("/GameData/Char/") => f.go::<CharData>(bytes),
         p if p.starts_with("/GameData/Stage/") => f.go::<StageEntry>(bytes),

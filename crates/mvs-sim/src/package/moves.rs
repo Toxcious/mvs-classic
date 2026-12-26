@@ -1,7 +1,6 @@
 //! Compile bounded Lab scripts into the ordinary pawn, montage and box tables.
-//! No script runs during a step. Only the two generated notify types below
-//! choose contact and cancels. The attack flag owns the action lock.
-use super::{Definition, guards};
+//! No script runs during a step. Compiled notifies drive contact, effects and cancels. The attack flag owns the action lock.
+use super::{Definition, effects, guards};
 use mvs_data::{
     CharData, Props, Value,
     boxes::BoxKind,
@@ -14,6 +13,8 @@ use std::{collections::BTreeMap, sync::Arc};
 #[serde(deny_unknown_fields)]
 struct Script {
     moves: Vec<Move>,
+    #[serde(default)]
+    effects: effects::Rules,
 }
 
 #[derive(Deserialize)]
@@ -28,7 +29,13 @@ struct Move {
     #[serde(default)]
     guards: Vec<String>,
     windows: BTreeMap<String, [u16; 2]>,
+    #[serde(default)]
     hits: Vec<Hit>,
+    #[serde(default)]
+    actions: BTreeMap<String, Vec<effects::Action>>,
+    charge: Option<String>,
+    throw: Option<u16>,
+    pickup: Option<u16>,
     #[serde(default)]
     cancels: Vec<Cancel>,
 }
@@ -119,7 +126,16 @@ impl Move {
     }
 
     fn validate(&self) -> Result<(), String> {
-        self.input()?;
+        if self.button == "item" {
+            if self.pickup.is_none() || !self.guards.is_empty() || !self.direction.eq_ignore_ascii_case("neutral") {
+                return Err("item requires pickup frame, neutral direction and no guards".into());
+            }
+        } else {
+            self.input()?;
+            if self.pickup.is_some() {
+                return Err("pickup requires item button".into());
+            }
+        }
         if !guards::identifier(&self.name) {
             return Err("name invalid".into());
         }
@@ -137,8 +153,16 @@ impl Move {
                 return Err(format!("windows.{name} expected 0 <= start < end <= frames"));
             }
         }
-        if !(1..=16).contains(&self.hits.len()) {
-            return Err("hits expected 1..16".into());
+        if self.hits.len() > 16 || self.actions.len() > 16 {
+            return Err("hits and actions each allow at most 16 entries".into());
+        }
+        if self.hits.is_empty()
+            && self.actions.is_empty()
+            && self.charge.is_none()
+            && self.throw.is_none()
+            && self.pickup.is_none()
+        {
+            return Err("hits or a move effect required".into());
         }
         if self.cancels.len() > 16 {
             return Err("cancels exceeds 16".into());
@@ -147,24 +171,26 @@ impl Move {
     }
 
     fn install(&self, d: &mut CharData, all: &[Move], frame: &mut Vec<f32>) -> Result<(), String> {
-        let (button, dir) = self.input()?;
-        let entry = AttackEntry {
-            required_button_input: button,
-            required_direction_input: dir,
-            attack_montage: self.name.clone(),
-            ability_slot: None,
-            display_name: None,
-            conditions: checks(d, &self.guards)?,
-            allow_pre_attack_rotation: true,
-        };
-        let table = match (button, self.air) {
-            (0, false) => "AttacksNormalGround",
-            (0, true) => "AttacksNormalAir",
-            (_, false) => "AttacksSpecialGround",
-            (_, true) => "AttacksSpecialAir",
-        };
-        let Some(Value::Arr(rows)) = d.fighter.pawn.get_mut(table) else { unreachable!("package pawn") };
-        rows.push(row(&entry));
+        if self.pickup.is_none() {
+            let (button, dir) = self.input()?;
+            let entry = AttackEntry {
+                required_button_input: button,
+                required_direction_input: dir,
+                attack_montage: self.name.clone(),
+                ability_slot: None,
+                display_name: None,
+                conditions: checks(d, &self.guards)?,
+                allow_pre_attack_rotation: true,
+            };
+            let table = match (button, self.air) {
+                (0, false) => "AttacksNormalGround",
+                (0, true) => "AttacksNormalAir",
+                (_, false) => "AttacksSpecialGround",
+                (_, true) => "AttacksSpecialAir",
+            };
+            let Some(Value::Arr(rows)) = d.fighter.pawn.get_mut(table) else { unreachable!("package pawn") };
+            rows.push(row(&entry));
+        }
 
         let mut events = vec![state(
             "AnimNotify_isAttackingFlag_C",
@@ -172,6 +198,43 @@ impl Move {
             [("NotifyBranchManager".into(), Value::Bool(true))].into(),
             self.frames,
         )];
+        // The item manager selects this montage only while an item is in reach.
+        if let Some(t) = self.pickup {
+            if t >= self.frames {
+                return Err("pickup must precede montage end".into());
+            }
+            let slot = if self.air { &mut d.def.pickup_air } else { &mut d.def.pickup_ground };
+            if !slot.is_empty() {
+                return Err("duplicate pickup for the same ground or air state".into());
+            }
+            slot.clone_from(&self.name);
+            events.push(state("AnimNotify_ItemPickUp_C", [t, t + 1], Props::new(), self.frames));
+        }
+        if let Some(window) = &self.charge {
+            d.fighter.components.pawn.entry(crate::combat::defense::RAGE_COMP.into()).or_insert_with(|| {
+                mvs_data::fighter::Component {
+                    ty: "Comp_Pawn_Rage_C".into(),
+                    p: Value::Obj(Props::new()),
+                    socket: None,
+                }
+            });
+            events.push(state("AnimNotify_RageCharge_C", self.window(window)?, Props::new(), self.frames));
+        }
+        if let Some(t) = self.throw {
+            if t >= self.frames {
+                return Err("throw must precede montage end".into());
+            }
+            events.push(state(effects::LAUNCH, [t, t + 1], Props::new(), self.frames));
+        }
+        for (key, actions) in &self.actions {
+            let t = key
+                .parse::<u16>()
+                .ok()
+                .filter(|&t| t < self.frames && t.to_string() == *key)
+                .ok_or_else(|| format!("actions.{key} expected a frame before montage end"))?;
+            let rows = effects::compile(d, actions).map_err(|why| format!("actions.{key}{why}"))?;
+            events.push(state(effects::NOTIFY, [t, t + 1], [("actions".into(), rows)].into(), self.frames));
+        }
         for (i, h) in self.hits.iter().enumerate() {
             events.push(h.compile(self, d, frame).map_err(|why| format!("hits[{i}].{why}"))?);
         }
@@ -180,6 +243,9 @@ impl Move {
                 .iter()
                 .find(|m| m.name == edge.target)
                 .ok_or_else(|| format!("cancels[{i}].target unknown {}", edge.target))?;
+            if dest.pickup.is_some() {
+                return Err(format!("cancels[{i}].target cannot bypass item reach"));
+            }
             if self.air != dest.air {
                 return Err(format!("cancels[{i}].target must use same ground or air state"));
             }
@@ -316,6 +382,7 @@ impl Definition {
         if !d.fighter.montages.is_empty() {
             return Err("moves already loaded".into());
         }
+        script.effects.install(d)?;
         for (i, m) in script.moves.iter().enumerate() {
             m.validate().map_err(|e| format!("moves[{i}].{e}"))?;
             if script.moves[..i].iter().any(|a| a.name.eq_ignore_ascii_case(&m.name)) {

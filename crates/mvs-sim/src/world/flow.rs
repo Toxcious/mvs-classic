@@ -1536,6 +1536,8 @@ pub fn respawn(w: &mut World, f: FighterId) {
     match_side::spawn(w, f, s.x, s.y, s.facing);
     match_side::reset_for_respawn(w, f);
     crate::world::reset::reset_passives(w, f, &kept);
+    #[cfg(feature = "custom-fighters")]
+    crate::package::effects::fire(w, f, crate::package::effects::RESPAWN);
     mutators::world_mutators_fighter_reset(w, f); // the world mutators' bindings of OnFighterReset (@1106)
     mutators::apply_mutators_to_fighter(w, f); // RespawnCharacter @1560, after BPI_ResetFighter
     crate::world::wheel::wheel_fighter_spawned(w, f); // the port's own Chaos Wheel: the window's mutator

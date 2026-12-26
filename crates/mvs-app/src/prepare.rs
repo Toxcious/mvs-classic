@@ -150,10 +150,12 @@ impl PrepKey {
         GameData::load(store, &refs.collect::<Vec<_>>(), &self.stage)
     }
 
-    pub(crate) fn bind(&self, data: GameData) -> Result<World, String> {
+    pub(crate) fn bind(&self, data: GameData, _store: &mvs_store::Store) -> Result<World, String> {
+        #[cfg(feature = "custom-fighters")]
+        let mut data = data;
         #[cfg(feature = "custom-fighters")]
         {
-            let defs = self.packages.definitions(&self.setup);
+            let defs = self.packages.definitions(&self.setup, _store, &mut data)?;
             if !defs.is_empty() {
                 return mvs_sim::package::lab_world(data, self.seed, &self.setup, &defs);
             }
@@ -218,7 +220,7 @@ impl PrepareJob {
         };
         let data = key.data(&store).map_err(|e| e.to_string())?;
         lap("data", &mut laps);
-        let world = key.bind(data)?;
+        let world = key.bind(data, &store)?;
         lap("world", &mut laps);
         let poser = ViewPoser::new_local(&store, &world, key.me, key.online, &key.prefs).map_err(|e| e.to_string())?;
         lap("poser", &mut laps);

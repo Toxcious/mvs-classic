@@ -578,6 +578,8 @@ pub fn reset(w: &mut World) {
     for &f in &players {
         passive_buffs(w, f, &players);
         perks::add_perks(w, f, true);
+        #[cfg(feature = "custom-fighters")]
+        crate::package::effects::fire(w, f, crate::package::effects::START);
         mutators::apply_mutators_to_fighter(w, f); // SpawnCharacter @3834, after the possession
         crate::world::wheel::wheel_fighter_spawned(w, f); // the port's own Chaos Wheel: the window's mutator
     }

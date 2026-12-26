@@ -133,7 +133,7 @@ fn package_match() {
     for (left, right) in [(A, B), (A, A), (B, B), (A, "shaggy"), ("shaggy", B), (A, "rick")] {
         let k = key(plan.clone(), left, right);
         k.packages.validate(&k.setup).unwrap();
-        let mut w = k.bind(k.data(&store).unwrap()).unwrap();
+        let mut w = k.bind(k.data(&store).unwrap(), &store).unwrap();
         let prepared = crate::prepare::PrepareJob::headless(k.clone(), store.clone()).run().unwrap();
         assert_eq!(prepared.key, k);
         let mut poser = prepared.poser;
@@ -173,9 +173,9 @@ fn package_match() {
     d.write("a.json", A, 700, &[]);
     let updated = key(d.read().unwrap(), A, "shaggy");
     assert_ne!(initial, updated);
-    let old = initial.bind(initial.data(&store).unwrap()).unwrap();
+    let old = initial.bind(initial.data(&store).unwrap(), &store).unwrap();
     assert_eq!(old.data.chars[A].def.max_walk, 500.);
-    let mut w = updated.bind(updated.data(&store).unwrap()).unwrap();
+    let mut w = updated.bind(updated.data(&store).unwrap(), &store).unwrap();
     assert_eq!(w.data.chars[A].def.max_walk, 700.);
     let [player, foe] = [w.players[0], w.players[1]];
     let mut hit = false;
@@ -212,7 +212,7 @@ fn package_match() {
         fs::remove_file(d.0.join(file)).unwrap()
     }
     let vanilla = key(d.read().unwrap(), "shaggy", "rick");
-    let clean = vanilla.bind(vanilla.data(&store).unwrap()).unwrap();
+    let clean = vanilla.bind(vanilla.data(&store).unwrap(), &store).unwrap();
     assert!(!clean.data.chars.contains_key(A));
     assert!(key(Plan::default(), A, B).data(&store).is_err());
 }
@@ -244,31 +244,58 @@ fn package_guards() {
     fs::write(
         d.0.join("a.json"),
         serde_json::json!({"format":1,"id":A,"name":"A","version":1,"guards":[
-            {"kind":"equipped","name":"ready","tag":"RockMesh"}
+            {"kind":"equipped","name":"ready","tag":"RockMesh"},
+            {"kind":"has_buff","name":"slow","class":"Buff_SlowDown_C"},
+            {"kind":"has_buff","name":"exact","class":"Buff_SlowDown_C","exact":true}
         ]})
         .to_string(),
     )
     .unwrap();
     let k = key(d.read().unwrap(), A, A);
-    let mut w = k.bind(k.data(&store).unwrap()).unwrap();
+    let path = d.0.join("a.json");
+    let good = fs::read_to_string(&path).unwrap();
+    fs::write(&path, good.replace("Buff_SlowDown_C", "Absent_C")).unwrap();
+    let bad = key(d.read().unwrap(), A, A);
+    let why = bad.bind(bad.data(&store).unwrap(), &store).err().unwrap();
+    for field in [A, "a.json", "guards.slow.class", "unknown buff Absent_C"] {
+        assert!(why.contains(field), "{why}");
+    }
+    fs::write(path, good).unwrap();
+    let mut w = k.bind(k.data(&store).unwrap(), &store).unwrap();
     let [a, b] = [w.players[0], w.players[1]];
-    let [ready, tag] = ["@guard.ready", "RockMesh"].map(|s| w.names.get(s).unwrap_or_else(|| panic!("{s}")));
+    let [ready, slow, exact, tag, class] =
+        ["@guard.ready", "@guard.slow", "@guard.exact", "RockMesh", "Buff_SlowDown_C"]
+            .map(|s| w.names.get(s).unwrap_or_else(|| panic!("{s}")));
+    assert!(!cond_reset_ok(&mut w, a, slow));
+    assert!(!cond_reset_ok(&mut w, b, exact));
+    assert!(!mvs_sim::combat::buffs::has_buff(&w, a, class));
     assert!(!cond_reset_ok(&mut w, a, ready));
     equip_add(&mut w, a, tag);
     assert!(cond_reset_ok(&mut w, a, ready));
     assert!(!cond_reset_ok(&mut w, b, ready));
     equip_remove(&mut w, a, tag);
     assert!(!cond_reset_ok(&mut w, a, ready));
-    // A buff check has no source of defaults of its own yet: it fails the load, never borrows one.
-    fs::write(
-        d.0.join("a.json"),
-        serde_json::json!({"format":1,"id":A,"name":"A","version":1,"guards":[
-            {"kind":"has_buff","name":"slow","class":"Buff_SlowDown_C"}
-        ]})
-        .to_string(),
-    )
-    .unwrap();
-    assert!(d.read().unwrap_err().contains("has_buff is not supported yet"));
+    for opponent in [None, Some(A), Some("shaggy"), Some("rick")] {
+        let mut k = key(d.read().unwrap(), A, opponent.unwrap_or(A));
+        if opponent.is_none() {
+            k.setup.players.truncate(1);
+        }
+        let mut w = k.bind(k.data(&store).unwrap(), &store).unwrap();
+        let a = w.players[0];
+        let [slow, exact, class] = ["@guard.slow", "@guard.exact", "Buff_SlowDown_C"].map(|s| w.names.get(s).unwrap());
+        assert!(w.char_data(a).fighter.buffs.is_none());
+        assert!(w.data.buff_defaults.as_ref().unwrap().contains_key("Buff_SlowDown_C"));
+        assert!(!cond_reset_ok(&mut w, a, slow));
+        mvs_sim::combat::buffs::spawn_buff(&mut w, a, class, 1., None, Some(a), false, None).unwrap();
+        for c in [slow, exact] {
+            assert!(cond_reset_ok(&mut w, a, c));
+        }
+        if let Some(&other) = w.players.get(1) {
+            assert!(!mvs_sim::combat::buffs::has_buff(&w, other, class));
+        }
+        mvs_sim::world::reset::reset(&mut w);
+        assert!(!cond_reset_ok(&mut w, a, exact));
+    }
 }
 
 #[test]
@@ -313,7 +340,7 @@ fn installed_example_opens_on_the_same_tick_for_every_roster() {
         if opponent.is_none() {
             k.setup.players.truncate(1);
         }
-        let mut w = k.bind(k.data(&store).unwrap()).unwrap();
+        let mut w = k.bind(k.data(&store).unwrap(), &store).unwrap();
         let mut inputs = vec![InputState::default(); w.players.len()];
         for _ in 0..90 {
             w.step(&inputs);

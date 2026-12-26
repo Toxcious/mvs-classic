@@ -471,6 +471,12 @@ pub fn buff_def(w: &World, own: ActorRef, cls: Name) -> Option<&Props> {
 fn find_buff_def(w: &World, own: ActorRef, cls: Name) -> Option<&Props> {
     let key = w.names.str(cls);
     let f = own_fighter(w, own);
+    // A package can receive a class it never grants (an opponent's debuff).
+    // Only the shared class table supplies its defaults, even in a mixed match.
+    #[cfg(feature = "custom-fighters")]
+    if mvs_data::is_package_key(&data_of(w, f).key) {
+        return w.data.buff_defaults.as_ref()?.get(key);
+    }
     if let Some(d) = data_of(w, f).fighter.buffs.as_ref().and_then(|m| m.get(key)) {
         return Some(d);
     }

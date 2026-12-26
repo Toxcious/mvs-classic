@@ -87,12 +87,16 @@ pub struct Rage {
 
 // ---- rage: Comp_Pawn_Rage
 
-const RAGE_COMP: &str = "Comp_Pawn_Rage_GEN_VARIABLE";
+pub(crate) const RAGE_COMP: &str = "Comp_Pawn_Rage_GEN_VARIABLE";
 
 /// GetRageThreshold (Comp_Pawn_Rage @0-286): BPI_CheckConditions([IsExtraHungryPerk_C, RockEquippedCondition_C])
 /// selects ExtraHungryRageThreshold (1.5) over RageThreshold (2); read at every use. The perk's condition is asked
 /// first, so a fighter with no Shaggy state never reaches the sandwich's.
 fn rage_threshold(w: &mut World, f: FighterId) -> Real {
+    #[cfg(feature = "custom-fighters")]
+    if w.names.str(w.fighter(f).ch).starts_with("mod.") {
+        return if crate::package::effects::quick_charge(w, f) { EXTRA_HUNGRY_RAGE_THRESHOLD } else { RAGE_THRESHOLD };
+    }
     let (perk, rock) = (crate::name!("IsExtraHungryPerk_C"), crate::name!("RockEquippedCondition_C"));
     if cond(w, f, perk) && cond(w, f, rock) { EXTRA_HUNGRY_RAGE_THRESHOLD } else { RAGE_THRESHOLD }
 }
@@ -166,7 +170,7 @@ pub fn tick_rage(w: &mut World, f: FighterId) {
             enable_rage(w, f, true);
             // @2115-2497: RockEquippedCondition and IsExtraHungryPerk again -> Comp_Spawner.UnequipObject(RockMesh).
             let (perk, rock) = (crate::name!("IsExtraHungryPerk_C"), crate::name!("RockEquippedCondition_C"));
-            if cond(w, f, rock) && cond(w, f, perk) {
+            if !mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) && cond(w, f, rock) && cond(w, f, perk) {
                 let mesh = crate::name!("RockMesh");
                 crate::fighter::unequip_object(w, f, mesh);
             }
@@ -218,13 +222,17 @@ pub fn rage_vfx(w: &mut World, f: FighterId, on: bool) {
     emit(w, f, |fighter| Event::RageGlow { fighter, on, shirt: false });
     if on {
         let ev = crate::name!("sfx_cha_shaggy_charge_loop");
-        sfx(w, f, Some(ev));
+        if !mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) {
+            sfx(w, f, Some(ev));
+        }
         w.fighter_mut(f).rage.rage_fx = true;
         emit(w, f, |fighter| Event::RageVfx { fighter, on });
     } else if w.fighter(f).rage.rage_fx {
         let ev = crate::name!("sfx_cha_shaggy_charge_loop_stop");
-        for _ in 0..3 {
-            sfx(w, f, Some(ev));
+        if !mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) {
+            for _ in 0..3 {
+                sfx(w, f, Some(ev));
+            }
         }
         w.fighter_mut(f).rage.rage_fx = false;
         emit(w, f, |fighter| Event::RageVfx { fighter, on });
@@ -292,6 +300,13 @@ pub fn enable_rage(w: &mut World, f: FighterId, play_animation: bool) {
     }
     rage_vfx(w, f, true);
     tutorial_event_of(w, f, TutorialEvent::UniqueCharacterMechanic0); // Comp_Pawn_Rage @6380, behind OnRageEnabled
+    #[cfg(feature = "custom-fighters")]
+    if mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) {
+        // The procedural body has no success montage to interrupt the charge.
+        end_rage_charge(w, f);
+        crate::package::effects::fire(w, f, crate::package::effects::RAGE);
+        return;
+    }
     let last = p.get("LastSnackSpawnTime").and_then(|v| v.as_f64());
     scooby_snack(w, f, last.map(crate::math::narrow));
 }
@@ -339,10 +354,16 @@ fn scooby_snack(w: &mut World, f: FighterId, data_last: Option<Real>) {
 
 /// `endRage`: EndRageMulticast: RageEnabled false and the meter emptied.
 pub fn end_rage(w: &mut World, f: FighterId) {
+    #[cfg(feature = "custom-fighters")]
+    let active = w.fighter(f).rage.rage_enabled;
     rage_vfx(w, f, false);
     let r = &mut w.fighter_mut(f).rage;
     r.rage_enabled = false;
     r.rage = 0.0;
+    #[cfg(feature = "custom-fighters")]
+    if active {
+        crate::package::effects::fire(w, f, crate::package::effects::END);
+    }
 }
 
 /// `resetRage`: OnFighterReset (ResetFighterLogic's delegate; spawn stands in for it).

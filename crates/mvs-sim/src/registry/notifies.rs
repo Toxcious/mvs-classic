@@ -1684,6 +1684,22 @@ fn actor_be(
 
 pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     let n = &mut r.notifies;
+    #[cfg(feature = "custom-fighters")]
+    n.enter(
+        crate::package::effects::LAUNCH,
+        b(|w, f, _, _| {
+            let dx = w.fighter(f).body.facing_dir;
+            crate::fighter::match_side::throw_item(w, f, dx, 0., None);
+        }),
+    )?;
+    #[cfg(feature = "custom-fighters")]
+    n.enter(
+        crate::package::effects::NOTIFY,
+        b(|w, f, n, _| {
+            let data = w.data.clone();
+            crate::package::effects::apply(w, f, &notify_data(w, &data, f, n).p["actions"]);
+        }),
+    )?;
     // notifies({ ... }) at the module's head
     n.enter("AnimNotify_SweetSpotHitframe_C", be(sweet_begin, sweet_end))?;
     n.enter("AnimNotify_SetGroundFriction_C", be(friction_begin, friction_end))?;

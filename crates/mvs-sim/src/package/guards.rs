@@ -45,11 +45,6 @@ pub(super) fn compile(data: &mut CharData, guards: Vec<Guard>) -> Result<(), Str
                 ));
             }
         }
-        // A buff's defaults live in each beta fighter's own data; a package has no source of its
-        // own for them until buff defaults are shared, so a buff check waits rather than borrow one.
-        if kind != EQUIPPED {
-            return Err(format!("{}: guards[{i}].kind has_buff is not supported yet", data.key));
-        }
         let key = format!("{PREFIX}{name}");
         let rule = Value::Obj([(kind.into(), Value::Str(arg))].into_iter().collect());
         if pawn.insert(key, rule).is_some() {
@@ -87,4 +82,12 @@ pub(crate) fn bind(names: &mut Names, data: &CharData) {
         let id = names.intern(key);
         names.conditions.insert((owner, id), Condition::Shared(predicate));
     }
+}
+
+pub(super) fn classes(d: &CharData) -> impl Iterator<Item = (&str, &str)> {
+    d.fighter.pawn.iter().filter_map(|(key, value)| {
+        let name = key.strip_prefix(PREFIX)?;
+        let (kind, arg) = value.as_obj()?.first()?;
+        matches!(kind.as_str(), BUFF | EXACT).then_some((name, arg.as_str()?))
+    })
 }

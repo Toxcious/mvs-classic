@@ -382,6 +382,8 @@ fn ring_out(w: &mut World, f: FighterId) {
     // Deviation: a respawned fighter's perk buffs bind again at its reset, behind every pawn's and every first-life
     // buff's; they are taken here in fighter order all the same (no binder reads what another one writes).
     player_knocked_out(w, f);
+    #[cfg(feature = "custom-fighters")]
+    crate::package::effects::fire(w, f, crate::package::effects::LOSS);
     if w.stage_run.is_some() {
         stage::stage_ring_out(w, f); // StageHooks.ringOut
     }

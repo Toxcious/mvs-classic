@@ -9,6 +9,7 @@ use mvs_data::fighter::{
 use mvs_data::{CharData, F32s, GameData, Value};
 use std::sync::Arc;
 
+pub(crate) mod effects;
 mod guards;
 pub use guards::ALIASES;
 pub use guards::Guard;
@@ -29,6 +30,18 @@ impl Definition {
         Ok(Self(Arc::new(body(id, profile))))
     }
 
+    pub fn validate_buffs(&self, data: &GameData) -> Result<(), String> {
+        for (name, class) in guards::classes(&self.0) {
+            let Some(table) = &data.buff_defaults else {
+                return Err(format!("guards.{name}.class needs BuffDefaults (reimport gamedata)"));
+            };
+            if !table.contains_key(class) {
+                return Err(format!("guards.{name}.class unknown buff {class}"));
+            }
+        }
+        Ok(())
+    }
+
     pub fn with_guards(mut self, guards: Vec<Guard>) -> Result<Self, String> {
         guards::compile(Arc::make_mut(&mut self.0), guards)?;
         Ok(self)
@@ -37,7 +50,9 @@ impl Definition {
 
 pub fn lab_world(mut data: GameData, seed: i32, setup: &MatchSetup, defs: &[Definition]) -> Result<World, String> {
     let mut ids = Vec::new();
-    for Definition(d) in defs {
+    for def in defs {
+        let d = &def.0;
+        def.validate_buffs(&data).map_err(|why| format!("{}: {why}", d.key))?;
         if data.chars.insert(d.key.clone(), d.clone()).is_some() {
             return Err(format!("duplicate character {}", d.key));
         }

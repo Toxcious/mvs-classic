@@ -934,6 +934,8 @@ fn equip_on_spawn(w: &mut World, f: FighterId, it: ItemId) {
     if let Some(o) = h.and_then(|h| h.pick_up_override)
         && o(w, it, f)
     {
+        #[cfg(feature = "custom-fighters")]
+        crate::package::effects::fire(w, f, crate::package::effects::PICKUP);
         if let Some(p) = picked {
             p(w, f, it);
         }
@@ -994,6 +996,8 @@ fn equip_on_spawn(w: &mut World, f: FighterId, it: ItemId) {
         g(w, it, f);
     }
     // EquipOnSpawn's OnItemPickedUp broadcast (1692): the grabbing pawn's own handler.
+    #[cfg(feature = "custom-fighters")]
+    crate::package::effects::fire(w, f, crate::package::effects::PICKUP);
     if let Some(p) = picked {
         p(w, f, it);
     }
@@ -1319,6 +1323,11 @@ pub fn release_items(w: &mut World, f: FighterId) {
         // Fastball's override, past the parent's.
         if is_fastball(w, it) {
             crate::chars::creature::fastball::release(w, it, thrown);
+        }
+        #[cfg(feature = "custom-fighters")]
+        {
+            use crate::package::effects;
+            effects::fire(w, f, if thrown { effects::THROW } else { effects::DROP });
         }
         if thrown && let Some(t) = hooks(w, it).and_then(|h| h.thrown) {
             t(w, it); // the class's own Thrown
