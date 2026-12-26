@@ -19,7 +19,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
@@ -685,7 +685,7 @@ fn read_data_in(v: &Value, order: &KeyOrder) -> Option<StatsData> {
 /// `file` whole on the disk: written beside as <file>.part, flushed, then moved over it (a crash before the move
 /// leaves the old file as it was; a rename Windows refuses for a moment, another program holding the file, is tried
 /// again: mvs-store's `rename_retried`). `crash`: the tests' crash point between the write and the rename.
-fn write_whole(file: &Path, bytes: &[u8], crash: Option<&AtomicBool>) -> io::Result<()> {
+fn write_whole(file: &Path, bytes: &[u8], crash: Option<&AtomicBool>, retry: bool) -> io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -699,7 +699,8 @@ fn write_whole(file: &Path, bytes: &[u8], crash: Option<&AtomicBool>) -> io::Res
     if crash.is_some_and(|c| c.load(Ordering::Relaxed)) {
         return Err(io::Error::other("crash"));
     }
-    mvs_store::manage::rename_retried(&part, file)
+    // A scheduled retry already waited. Do not hold the menu on another second of rename attempts.
+    if retry { fs::rename(&part, file) } else { mvs_store::manage::rename_retried(&part, file) }
 }
 
 /// An ISO-8601 time of now with `:` and `.` as `-`, 2026-11-10T12-00-00-000Z.
@@ -720,38 +721,47 @@ fn stamp() -> String {
     format!("{year:04}-{month:02}-{day:02}T{:02}-{:02}-{:02}-{ms:03}Z", rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
+/// Time between attempts to save outstanding progress while a menu is open.
+const RETRY_DELAY: Duration = Duration::from_secs(10);
+
 /// The stats file of one folder (the data folder), or one kept in memory only. Read at the first call that needs
 /// it; each change saved at once.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct StatsFile {
     /// `<dir>/stats.mvs`; None: in memory, never read or written.
     file: Option<PathBuf>,
     data: Option<StatsData>,
     /// The reset not yet told (StatsProfile.reset).
     reset: Option<StatsReset>,
-    /// The file is of a newer format: this run keeps no stats and never writes over it.
+    /// The file is newer or unreadable. Never replace it with this session's records.
     read_only: bool,
-    /// The data holds changes the last save could not write (the next change saves them).
+    /// The data holds changes the last save could not write.
     pub unsaved: bool,
+    retry_at: Option<Instant>,
     /// The tests' crash: while set, a save stops between the temporary file's write and its rename.
     crash: Option<Arc<AtomicBool>>,
 }
 
-impl Default for StatsFile {
-    fn default() -> StatsFile {
-        StatsFile::memory()
+impl Drop for StatsFile {
+    fn drop(&mut self) {
+        // The session moves between the game and its menus. Try once more wherever the player quits.
+        if self.retry_at.is_some() && !std::thread::panicking() {
+            self.try_save();
+        }
     }
 }
 
 impl StatsFile {
     /// The stats file of `dir`: nothing is read until a call needs the data.
     pub fn open(dir: &Path) -> StatsFile {
-        StatsFile { file: Some(dir.join(FILE)), ..StatsFile::memory() }
+        let mut stats = Self::memory();
+        stats.file = Some(dir.join(FILE));
+        stats
     }
 
     /// Stats kept in memory only (the empty stats; a test's, or a run with no data folder).
     pub fn memory() -> StatsFile {
-        StatsFile { file: None, data: None, reset: None, read_only: false, unsaved: false, crash: None }
+        Self::default()
     }
 
     /// The file's path (None in memory).
@@ -838,10 +848,23 @@ impl StatsFile {
         }
     }
 
+    /// The stats file on disk must be left alone for the rest of this run.
+    pub fn read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// The menus retry a failed write without waiting for another match or recording a result twice.
+    pub fn retry_if_due(&mut self, now: Instant) {
+        if self.retry_at.is_some_and(|at| now >= at) {
+            self.try_save();
+        }
+    }
+
     /// Saves the data; a write that fails leaves it in memory, unsaved, for the next save.
     fn try_save(&mut self) {
         let (Some(file), Some(data)) = (self.file.as_ref(), self.data.as_ref()) else { return };
         if self.read_only {
+            self.unsaved = true;
             return;
         }
         let bytes = encode_stats(data);
@@ -849,14 +872,17 @@ impl StatsFile {
             if file.exists() {
                 fs::copy(file, Self::bak(file))?;
             }
-            write_whole(file, &bytes, self.crash.as_deref())
+            write_whole(file, &bytes, self.crash.as_deref(), self.unsaved)
         })();
-        match r {
-            Ok(()) => self.unsaved = false,
-            Err(e) => {
-                self.unsaved = true;
+        if let Err(e) = r {
+            if !self.unsaved {
                 eprintln!("stats: {} could not be written (kept until the next save): {e}", file.display());
             }
+            self.unsaved = true;
+            self.retry_at = Some(Instant::now() + RETRY_DELAY);
+        } else {
+            self.unsaved = false;
+            self.retry_at = None;
         }
     }
 
@@ -1539,6 +1565,45 @@ mod tests {
     }
 
     #[test]
+    fn arcade_and_waves_retry_without_another_result() {
+        let dir = Dir::new();
+        let crash = Arc::new(AtomicBool::new(true));
+        let mut stats = StatsFile::open(&dir.0);
+        stats.crash_before_rename(crash.clone());
+        let arcade = StatsArcade { hard_completions: 1, ..StatsArcade::default() };
+        let mut waves = StatsWaves::default();
+        waves.fighters.insert("shaggy".into(), WavesRecord { endless_best: 12, endless_runs: 1, ..Default::default() });
+        assert!(stats.set_arcade(arcade.clone()));
+        assert!(stats.unsaved && !stats.read_only());
+        assert!(stats.set_waves(waves.clone()));
+        let due = stats.retry_at.unwrap();
+        stats.retry_if_due(due);
+        assert!(stats.unsaved);
+        crash.store(false, Ordering::Relaxed);
+        let due = stats.retry_at.unwrap();
+        stats.retry_if_due(due - Duration::from_secs(1));
+        assert!(stats.unsaved && !dir.file().exists());
+        stats.retry_if_due(due);
+        assert!(!stats.unsaved && stats.retry_at.is_none());
+        let mut saved = StatsFile::open(&dir.0);
+        assert_eq!(saved.arcade(), arcade);
+        assert_eq!(saved.waves(), waves);
+    }
+
+    #[test]
+    fn quitting_before_the_next_retry_saves_outstanding_progress() {
+        let dir = Dir::new();
+        let crash = Arc::new(AtomicBool::new(true));
+        let mut stats = StatsFile::open(&dir.0);
+        stats.crash_before_rename(crash.clone());
+        assert!(stats.set_arcade(StatsArcade { hard_completions: 1, ..StatsArcade::default() }));
+        assert!(stats.unsaved);
+        crash.store(false, Ordering::Relaxed);
+        drop(stats);
+        assert_eq!(StatsFile::open(&dir.0).arcade().hard_completions, 1);
+    }
+
+    #[test]
     fn a_crash_before_the_rename_keeps_the_old_file() {
         let dir = Dir::new();
         push(&mut StatsFile::open(&dir.0), record("m1", "me"), "me");
@@ -1626,6 +1691,9 @@ mod tests {
         let p = a.profile("me");
         a.spend_toast();
         assert!(p.reset.is_none() && p.matches.is_empty());
+        assert!(a.unsaved && a.read_only() && a.retry_at.is_none());
+        a.retry_if_due(Instant::now() + RETRY_DELAY);
+        drop(a);
         assert_eq!(fs::read(dir.file()).unwrap(), newer);
         assert!(!dir.names().iter().any(|f| f.ends_with(".bad")));
     }

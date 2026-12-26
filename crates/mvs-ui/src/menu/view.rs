@@ -1726,6 +1726,9 @@ impl MenuView {
     /// animations, the widget ticks, the cursor, the scroll bars and the rich texts. The frame's dt is the clock's
     /// step since the last tick, at most 0.1 s (0 at the first).
     pub fn tick(cx: &mut Cx<'_>) {
+        if cx.view.session.stats.unsaved {
+            cx.view.session.stats.retry_if_due(std::time::Instant::now());
+        }
         let t = cx.view.time;
         let dt = cx.view.last.map_or(0.0, |l| (t - l).min(0.1));
         cx.view.last = Some(t);
@@ -1844,8 +1847,47 @@ impl MenuView {
             paint_widget(&self.tree, fonts, out, self.layers[i].w, m, 1.0);
             self.bars.paint(&self.tree, out, i);
         }
+        if self.session.stats.unsaved {
+            self.paint_save_warning(fonts, out);
+        }
         self.paint_fader(out);
         self.paint_cursor(fonts, out);
+    }
+
+    /// The same session reaches both Arcade's podium and the Waves result page. Leave their controls available.
+    fn paint_save_warning(&self, fonts: &mut Fonts, out: &mut ElementList) {
+        use crate::element::TextEl;
+        use crate::text::FontInfo;
+
+        let message = if self.session.stats.read_only() {
+            super::custom_text::PROGRESS_READ_ONLY
+        } else {
+            super::custom_text::PROGRESS_RETRY
+        };
+        let [w, h] = self.size.map(f64::from);
+        let u = (w / 1280.0).min(h / 720.0);
+        let info = FontInfo { typeface: "NormsCond-Medium".into(), size: 14.0 * u, ..FontInfo::default() };
+        let m = fonts.measure(&info, message, 1.0);
+        let center = |width, height, top| PaintGeometry {
+            size: [width, height],
+            transform: [1.0, 0.0, 0.0, 1.0, (w - width) / 2.0, top],
+        };
+        let plate = BoxEl {
+            geometry: center(m.width + 28.0 * u, m.height + 8.0 * u, 0.0),
+            tint: [0.19, 0.025, 0.005, 0.96],
+            uv: [0.0, 0.0, 1.0, 1.0],
+            ..BoxEl::default()
+        };
+        let text = TextEl {
+            geometry: center(m.width, m.height, 4.0 * u),
+            run: fonts.shape(&info, message, 1.0),
+            color: [1.0; 4],
+            outline_color: [0.0; 4],
+            material: None,
+        };
+        let layer = i32::try_from(out.elements.len()).unwrap_or(i32::MAX);
+        out.push(layer, None, DrawEffects::NONE, Element::Box(plate));
+        out.push(layer.saturating_add(1), None, DrawEffects::NONE, Element::Text(text));
     }
 
     /// The `alone` layers among the layers (in the layers' order) and the fader.

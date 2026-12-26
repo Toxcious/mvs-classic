@@ -277,6 +277,10 @@ pub const VERSUS: &str = "Versus";
 /// The pre-match header of an Expert Arcade run (the build's lines read "Arcade - Easy" .. "Arcade - Hard").
 pub const ARCADE_EXPERT: &str = "Arcade - Expert";
 
+/// The menus and results screens show this until the stats file has been saved.
+pub const PROGRESS_RETRY: &str = "Progress not saved. Check disk space and folder permissions. Retrying automatically.";
+pub const PROGRESS_READ_ONLY: &str = "Can't read your stats file. New progress won't be saved this session.";
+
 // ---------- Waves (menu/waves.rs): the mode's tab, its cards and its result page ----------
 
 /// Match Options' tab of the mode (the port's own modes' tab: Waves for now).

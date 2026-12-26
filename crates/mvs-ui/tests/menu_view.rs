@@ -83,6 +83,29 @@ fn the_menu_bundle_has_its_data() {
 }
 
 #[test]
+fn the_save_warning_fits_the_menu_and_clears_after_a_save() {
+    use mvs_ui::element::Element;
+
+    let Some(mut e) = env() else { return };
+    for size in [[1280, 720], [1024, 768], [1920, 1080]] {
+        let mut view = MenuView::new(e.bundle.clone(), e.text.clone(), size);
+        let mut out = ElementList::default();
+        view.session.stats.unsaved = true;
+        view.paint(&mut e.fonts, &mut out);
+        let Element::Box(plate) = &out.elements[0].element else { panic!("no warning background") };
+        let Element::Text(text) = &out.elements[1].element else { panic!("no warning text") };
+        assert!(!text.run.glyphs.is_empty());
+        assert!(plate.geometry.size[0] <= f64::from(size[0]));
+        assert!(text.geometry.size[0] < plate.geometry.size[0]);
+        assert!(text.geometry.size[1] < plate.geometry.size[1]);
+        view.session.stats.unsaved = false;
+        out.clear();
+        view.paint(&mut e.fonts, &mut out);
+        assert!(out.elements.is_empty());
+    }
+}
+
+#[test]
 fn a_level_fades_in_from_black_over_three_tenths() {
     let Some(mut e) = env() else { return };
     let mut s = e.screen();
