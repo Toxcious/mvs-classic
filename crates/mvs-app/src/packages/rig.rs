@@ -258,10 +258,10 @@ impl Rig {
         Pose { form, clip, frame: tick % clip.frames, uid: None }
     }
 
-    pub(super) fn draw(&self, c: &mut Canvas<'_>, w: &World, id: FighterId, [x, y]: [f64; 2], half: f64) {
+    pub(super) fn draw(&self, c: &mut Canvas<'_>, w: &World, id: FighterId, [x, y]: [f64; 2], half: f64, hud: bool) {
         let face = f64::from(w.fighter(id).body.facing_dir);
         let p = self.pose(w, id);
-        self.native.effects(self, &p, w, id, c, [x, y - half]);
+        self.effects(&p, w, id, c, [x, y - half], hud);
         if p.clip.burst.is_some() || !p.clip.bursts.is_empty() {
             let pose = self.native.burst_pose(&p);
             let scale = f64::from(w.fighter(id).body.size_scale);

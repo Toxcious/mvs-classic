@@ -440,7 +440,8 @@ impl MatchLoop {
             s.list.clear();
         }
         let tools_on = self.lab.is_some() && settings.lab.tools_on;
-        if tools_on && self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()).is_some_and(|t| t.hide_hud) {
+        let hide_hud = tools_on && self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()).is_some_and(|t| t.hide_hud);
+        if hide_hud {
             s.list.clear();
         }
         #[cfg(feature = "custom-fighters")]
@@ -465,7 +466,7 @@ impl MatchLoop {
                 },
                 alpha,
             );
-            crate::packages::draw(&self.packages, &self.world, &self.poser, &mut canvas, alpha);
+            crate::packages::draw(&self.packages, &self.world, &self.poser, &mut canvas, alpha, !hide_hud);
             if !dim.elements.is_empty() {
                 s.ui.draw(gpu, assets, canvas.fonts, &dim, back)?;
             }

@@ -21,9 +21,8 @@ fn model(
     transform: impl Fn(f64, f64) -> [f64; 2],
     alpha: f64,
 ) -> Element {
-    let accent = if hit { WHITE } else { accent(key) };
     let mut quads = Vec::new();
-    let mut oval = |x: f64, y: f64, w: f64, h: f64, color: Hex| {
+    ovals(key, stride, hit, |x, y, w, h, color| {
         let point = |u: f64, v: f64| MeshVertex {
             pos: transform(face * (x + u * w), y + v * h),
             color: Canvas::color(color, 1.0),
@@ -36,7 +35,12 @@ fn model(
         for i in 0..12 {
             quads.push([point(0., 0.), edge(2 * i), edge(2 * i + 2), edge(2 * i + 1)])
         }
-    };
+    });
+    Element::Mesh(MeshEl { tint: [1., 1., 1., alpha], quads: Arc::new(quads), ..Default::default() })
+}
+
+fn ovals(key: &str, stride: f64, hit: bool, mut oval: impl FnMut(f64, f64, f64, f64, Hex)) {
+    let accent = if hit { WHITE } else { accent(key) };
     for side in [-1., 1.] {
         let foot = side * (17. + stride);
         oval(foot, 76., 15., 14., INK);
@@ -56,7 +60,20 @@ fn model(
     for eye in [-6., 20.] {
         oval(eye, -50., 5., if hit { 2. } else { 10. }, WHITE)
     }
-    Element::Mesh(MeshEl { tint: [1., 1., 1., alpha], quads: Arc::new(quads), ..Default::default() })
+}
+
+/// Ghosts leaves the local player's outline. The dummy has no stencil, so trace its ink contours.
+pub fn outline(c: &mut Canvas<'_>, key: &str, center: [f64; 2], scale: [f64; 2], face: f64, stride: f64) {
+    let tint = Canvas::color(accent(key), 1.);
+    ovals(key, stride, false, |x, y, w, h, color| {
+        if color == INK {
+            let edge = |i: i32| {
+                let (s, u) = (f64::from(i) * std::f64::consts::TAU / 24.).sin_cos();
+                [center[0] + face * (x + u * w) * scale[0], center[1] + (y + s * h) * scale[1]]
+            };
+            c.line((0..=24).map(edge).collect(), tint);
+        }
+    });
 }
 
 /// Only the grid sets QuadColor. Keep its live hover colour and draw the background

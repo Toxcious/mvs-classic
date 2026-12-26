@@ -1382,9 +1382,13 @@ impl ViewPoser {
         }
     }
 
-    /// How this screen shows fighter `f` under the port's own Ghosts as the last `place` found it (crate::ghost;
-    /// Shown for a fighter with no view or not drawn at all).
+    /// How this screen shows fighter `f` under Ghosts. A separately drawn package has no view record,
+    /// so its body, HUD and Blackout pool all read the displayed world directly.
     pub fn ghost(&self, w: &World, f: FighterId) -> Ghost {
+        #[cfg(feature = "custom-fighters")]
+        if self.separate_view(w, f) {
+            return ghost::ghost(w, f, self.me, self.online);
+        }
         let id = w.fighter(f).id;
         self.recs.iter().find(|r| r.id == id && r.minion.is_none()).map_or(Ghost::Shown, |r| r.ghost)
     }

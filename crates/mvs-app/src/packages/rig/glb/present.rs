@@ -5,6 +5,7 @@ use mvs_sim::World;
 use mvs_view::{
     FighterPose, MeshPose, ViewPoser,
     anim::sample_clip,
+    ghost::Ghost,
     math::{Mat4, compose, mul, rows3x4, to_ue},
 };
 
@@ -150,11 +151,16 @@ impl Plan {
                 f64::from(pawn.body.size_scale),
             );
             let mut pose = model.pose(rig, &p, transform, pawn.id as u32);
-            pose.hidden = pawn.vis.invisible;
+            let visibility = crate::packages::body_visibility(w, id, poser);
+            pose.hidden = visibility != Ghost::Shown;
+            pose.outline = visibility == Ghost::Outline;
             let mesh = &mut pose.meshes[0];
             if let Some(c) = poser.fighter_colour(slot) {
-                if c.outline {
-                    mesh.custom_stencil = c.stencil;
+                // As in ViewPoser, Body Swap moves the outline with the player driving the body.
+                let driver = mvs_sim::world::wheel_events::input_slot(w, slot);
+                let outline = poser.fighter_colour(driver).unwrap_or(c);
+                if outline.outline || pose.outline {
+                    mesh.custom_stencil = outline.stencil;
                 }
                 for mat in &mut mesh.materials {
                     mat.scalars[0].1 = c.team as f32;

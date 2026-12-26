@@ -75,6 +75,50 @@ mod tests {
     use mvs_sim::setup::{MatchPlayer, MatchSetup};
 
     #[test]
+    fn ghosts_and_blackout_follow_the_same_screen_for_separate_and_roster_views() {
+        use crate::ghost::Ghost::{Hidden, Outline, Shown};
+        use mvs_sim::world::own_rules::{GHOST_BEAT, GHOST_FLASH};
+
+        let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+            eprintln!("no dev store: skipped");
+            return;
+        };
+        let key = "mod.test.capsule";
+        let data = mvs_data::GameData::load(&store, &["shaggy"], "trainingroomsmall").unwrap();
+        let setup = MatchSetup {
+            players: [key, "shaggy"].map(|k| MatchPlayer { character: Some(k.into()), ..Default::default() }).into(),
+            mutators: vec!["Chaos_Ghosts".into(), "Chaos_Blackout".into()],
+            ..Default::default()
+        };
+        let def = Definition::new(key, Default::default()).unwrap();
+        let mut w = lab_world(data, 7, &setup, &[def]).unwrap();
+        for (me, online, expected) in [
+            (0, true, [Outline, Hidden]),
+            (1, true, [Hidden, Outline]),
+            (2, true, [Hidden, Hidden]),
+            (0, false, [Outline, Outline]),
+        ] {
+            let mut poser = ViewPoser::new_local(&store, &w, me, online, &skins::ViewPrefs::default()).unwrap();
+            let states = |p: &ViewPoser, w: &World| [0, 1].map(|i| p.ghost(w, w.players[i]));
+            w.flow.tick = GHOST_FLASH;
+            poser.place(&w);
+            assert_eq!(states(&poser, &w), expected);
+            let pools = crate::blackout::blackout(&w, &poser, 1.).unwrap().pools;
+            assert_eq!(pools.len(), expected.iter().filter(|&&g| g != Hidden).count());
+            let mut bodies = Vec::new();
+            poser.present(&w, 1., &mut bodies, &mut Vec::new());
+            assert_eq!(bodies.len(), 1, "only the roster fighter has a native view");
+            assert!(bodies[0].hidden);
+            assert_eq!(bodies[0].outline, expected[1] == Outline);
+
+            w.flow.tick = GHOST_BEAT;
+            poser.place(&w);
+            assert_eq!(states(&poser, &w), [Shown, Shown]);
+            assert_eq!(crate::blackout::blackout(&w, &poser, 1.).unwrap().pools.len(), 2);
+        }
+    }
+
+    #[test]
     fn a_registry_cannot_replace_a_roster_view_or_take_over_a_simple_package() {
         let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
             eprintln!("no dev store: skipped");

@@ -195,29 +195,27 @@ impl Rig {
         }
         found
     }
-}
 
-impl Model {
     pub(in crate::packages::rig) fn effects(
         &self,
-        rig: &Rig,
         p: &Pose<'_>,
         w: &World,
         id: FighterId,
         c: &mut Canvas<'_>,
         pos: [f64; 2],
+        hud: bool,
     ) {
         let face = f64::from(w.fighter(id).body.facing_dir);
-        if rig.effects.is_empty() {
+        if self.effects.is_empty() {
             return;
         }
         let mut bones = None;
         let mut state = None;
-        for effect in &rig.effects {
+        for effect in &self.effects {
             let e = &effect.cue;
-            if (e.hud && w.fighter(id).life.is_minion)
+            if (e.hud && !hud)
                 || e.object.is_some()
-                || e.clip.as_ref().is_some_and(|s| !std::ptr::eq(p.clip, &rig.clips[s]))
+                || e.clip.as_ref().is_some_and(|s| !std::ptr::eq(p.clip, &self.clips[s]))
             {
                 continue;
             }
@@ -230,8 +228,8 @@ impl Model {
             });
             let mut at = pos;
             if let Some(index) = effect.bone {
-                let m = &bones.get_or_insert_with(|| self.sample(p))[index];
-                let (s, k) = self.yaw.sin_cos();
+                let m = &bones.get_or_insert_with(|| self.native.sample(p))[index];
+                let (s, k) = self.native.yaw.sin_cos();
                 let scale = f64::from(w.fighter(id).body.size_scale);
                 at[0] += face * scale * (s * m[12] - k * m[13]);
                 at[1] += scale * m[14];
@@ -239,4 +237,108 @@ impl Model {
             effect.draw(c, at, face, time, value)
         }
     }
+}
+
+#[test]
+fn ghosts_hide_body_overlays_and_hide_hud_keeps_the_fighters() {
+    use crate::packages::{Catalog, Plan, draw};
+    use mvs_sim::{
+        package::{Definition, lab_world},
+        setup::{MatchPlayer, MatchSetup},
+        world::own_rules::GHOST_FLASH,
+    };
+    use mvs_ui::{ElementList, bundle::Bundle, text::Fonts};
+    use mvs_view::{MatchCamera, ViewPoser, skins::ViewPrefs};
+    use serde_json::json;
+
+    let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+        eprintln!("no dev store: skipped");
+        return;
+    };
+    // A rig with a script meter and two sprites, beside a dummy with an ordinary gauge.
+    let rig = "mod.example.squall";
+    let dummy = "mod.test.dummy";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lab-fighters");
+    let catalog = Catalog::strict(&root).unwrap();
+    let mut entry = catalog.rows.iter().find(|r| r.id == rig).unwrap().load(false).unwrap();
+    entry.rig.as_mut().unwrap().effects = [false, true]
+        .map(|hud| Effect {
+            cue: serde_json::from_value(json!({"image":"dot", "hud":hud})).unwrap(),
+            atlas: Arc::new(LabAtlas::new([u8::from(hud); 32], [1; 2], vec![255; 4]).unwrap()),
+            bone: None,
+        })
+        .into();
+    let gauge = json!([{"name":"uses","kind":"uses","initial":1,"max":3,"reset":"stock_loss"}]);
+    let item = r#"
+[[moves]]
+name="Grab"
+button="attack"
+direction="neutral"
+slot="FullBody"
+air=false
+frames=14
+windows={}
+[[moves.actors]]
+at=3
+frames=300
+offset=[0,0]
+radius=32
+motion={kind="item",speed_percent=105,gravity=100,bounce=150}
+hit={damage=4,base=500,scaling=10,launch=[1,1],pause=2}
+"#;
+    let def = Definition::new(dummy, Default::default())
+        .unwrap()
+        .with_state(serde_json::from_value(gauge).unwrap(), Vec::new())
+        .unwrap()
+        .with_moves(item)
+        .unwrap();
+    let setup = MatchSetup {
+        players: [rig, dummy].map(|k| MatchPlayer { character: Some(k.into()), ..Default::default() }).into(),
+        mutators: vec!["Chaos_Ghosts".into()],
+        ..Default::default()
+    };
+    let data = mvs_data::GameData::load(&store, &["shaggy"], "trainingroomsmall").unwrap();
+    let mut w = lab_world(data, 7, &setup, &[entry.definition.clone(), def]).unwrap();
+    let plan = Plan(vec![Arc::new(entry)].into(), Arc::new(catalog));
+    let mut camera = MatchCamera::new(&w, 16. / 9.);
+    camera.step(&w);
+    let camera = camera.camera(1.);
+    let mut fonts = Fonts::new(&store, &Bundle::load(&store, "hud").unwrap()).unwrap();
+    let mut prefs = ViewPrefs::default();
+    prefs.outlines.me = false;
+    let mut frame = |w: &World, me, hud| {
+        let poser = ViewPoser::new_local(&store, w, me, true, &prefs).unwrap();
+        let mut poses = Vec::new();
+        plan.present_models(w, &poser, 1., &mut poses);
+        let mut list = ElementList::default();
+        let mut canvas = Canvas { camera: &camera, size: [1920, 1080], list: &mut list, fonts: &mut fonts, layer: 0 };
+        draw(&plan, w, &poser, &mut canvas, 1., hud);
+        (poses.pop().unwrap(), list.elements)
+    };
+
+    let (body, shown) = frame(&w, 0, true);
+    assert!(!body.hidden && !body.outline);
+    assert_eq!(body.meshes[0].custom_stencil, 0);
+    assert!(shown.iter().any(|e| matches!(e.element, Element::Text(_))), "gauge label");
+    assert!(shown.iter().filter(|e| matches!(e.element, Element::Box(_))).count() >= 3, "gauge and script meter");
+    let (_, bare) = frame(&w, 0, false);
+    assert!(bare.iter().all(|e| matches!(e.element, Element::Mesh(_))));
+    assert_eq!(bare.len(), 2, "the world sprite and the dummy remain");
+    assert_eq!(shown.iter().filter(|e| matches!(e.element, Element::Mesh(_))).count(), 3);
+
+    w.flow.tick = GHOST_FLASH;
+    let (local, _) = frame(&w, 0, true);
+    assert!(local.hidden && local.outline);
+    assert_ne!(local.meshes[0].custom_stencil, 0, "Ghosts overrides the outline preference");
+    let (remote, lines) = frame(&w, 1, false);
+    assert!(remote.hidden && !remote.outline);
+    assert!(!lines.is_empty() && lines.iter().all(|e| matches!(e.element, Element::Line(_))));
+    assert!(frame(&w, 2, true).1.is_empty(), "a spectator sees neither fighter's location");
+
+    let holder = w.players[1];
+    let cls = w.lit("@actor.item.@mod.test.dummy.Grab.0");
+    mvs_sim::world::items::spawn_and_equip_item(&mut w, holder, cls).unwrap();
+    assert!(frame(&w, 2, true).1.is_empty(), "a hand prop follows the hidden holder");
+    mvs_sim::world::items::drop_held_item(&mut w, holder);
+    assert!(!frame(&w, 2, true).1.is_empty(), "a released item is visible immediately");
 }

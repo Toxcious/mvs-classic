@@ -17,6 +17,7 @@ pub(crate) mod time;
 pub(crate) mod trial;
 use crate::app::{MatchKind, Shell};
 use mvs_sim::{MatchSetup, package::Definition};
+use mvs_view::ghost::Ghost;
 use serde::Deserialize;
 
 use std::{path::Path, sync::Arc};
@@ -334,26 +335,32 @@ fn bodies(w: &mvs_sim::World) -> impl Iterator<Item = (usize, mvs_sim::fighter::
     w.players.iter().copied().enumerate().chain(summons)
 }
 
+/// The GLB and canvas passes must agree even when a hold or a rescue hides the body.
+fn body_visibility(w: &mvs_sim::World, id: mvs_sim::fighter::FighterId, poser: &mvs_view::ViewPoser) -> Ghost {
+    if w.fighter(id).vis.invisible || mvs_sim::package::hidden(w, id) { Ghost::Hidden } else { poser.ghost(w, id) }
+}
+
 pub fn draw(
     plan: &Plan,
     w: &mvs_sim::World,
     poser: &mvs_view::ViewPoser,
     c: &mut mvs_ui::canvas::Canvas<'_>,
     alpha: f32,
+    show_hud: bool,
 ) {
     use mvs_sim::fighter;
     for (slot, id) in bodies(w) {
         let f = w.fighter(id);
         let key = w.names.str(f.ch);
-        if f.life.dead != 0.0
-            || (f.life.is_minion && f.vis.invisible)
-            || !mvs_data::is_package_key(key)
-            || plan.modeled(key)
-        {
+        if f.life.dead != 0.0 || !mvs_data::is_package_key(key) || plan.modeled(key) {
             continue;
         }
         if !f.life.is_minion {
             draw_portal(c, slot, mvs_sim::package::script::portal(w, id));
+        }
+        let visibility = body_visibility(w, id, poser);
+        if visibility == Ghost::Hidden {
+            continue;
         }
         let b = &f.body;
         let Some(point) = poser.hud_point(w, id, alpha) else { continue };
@@ -363,12 +370,15 @@ pub fn draw(
             [c.px(x, y, 0.0, f64::from(fighter::cap_radius(w, id))) / 40., c.px(x, y, 0.0, point.mesh_scale) / 90.];
         let stride = (f64::from(f.clock.tick) * 0.32).sin() * f64::from(b.vx.abs()).min(600.) / 90.;
         let rig = plan.rig_for(key, slot);
+        let hud = show_hud && !f.life.is_minion;
         if let Some(rig) = rig {
-            rig.draw(c, w, id, [x, y], point.mesh_scale);
+            rig.draw(c, w, id, [x, y], point.mesh_scale, hud);
+        } else if visibility == Ghost::Outline {
+            mvs_ui::lab_body::outline(c, key, center, scale, f64::from(b.facing_dir), stride);
         } else {
             mvs_ui::lab_body::draw(c, key, center, scale, f64::from(b.facing_dir), stride, fighter::in_hitstun(w, id));
         }
-        if f.life.is_minion {
+        if !hud {
             continue;
         }
         let k = (f64::from(c.size[1]) / 1080.).clamp(0.75, 2.);
@@ -404,7 +414,7 @@ pub fn draw(
             }
         }
     }
-    draw_shots(plan, w, c, f64::from(alpha));
+    draw_shots(plan, w, poser, c, f64::from(alpha));
 }
 
 /// Draw from the displayed world even in review. The thin lower bar
@@ -461,13 +471,28 @@ fn draw_portal(c: &mut mvs_ui::canvas::Canvas<'_>, slot: usize, pair: [f32; 8]) 
     }
 }
 
-fn draw_shots(plan: &Plan, w: &mvs_sim::World, c: &mut mvs_ui::canvas::Canvas<'_>, alpha: f64) {
+fn draw_shots(
+    plan: &Plan,
+    w: &mvs_sim::World,
+    poser: &mvs_view::ViewPoser,
+    c: &mut mvs_ui::canvas::Canvas<'_>,
+    alpha: f64,
+) {
     use mvs_sim::actors::{ProjectileClass, projectile as pj};
     let back = |prev: f32, now: f32| f64::from(prev - now) * (1. - alpha);
     for (id, it) in w.actors.items.iter() {
         if it.dead
             || it.class != mvs_sim::actors::ItemClass::Authored
             || plan.modeled_actor(w.names.str(it.drop_source.0))
+        {
+            continue;
+        }
+        // A hand prop follows its holder under Ghosts. Use the holder, not the owner or the
+        // delayed held flag, so the object reappears on the very frame it is thrown or dropped.
+        if it.holder >= 0
+            && let Some(holder) = w.by_id(it.holder)
+            && !w.fighter(holder).items.item_holstered
+            && body_visibility(w, holder, poser) == Ghost::Hidden
         {
             continue;
         }
