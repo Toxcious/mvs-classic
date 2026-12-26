@@ -569,6 +569,13 @@ pub struct RosterEntry {
     pub background_color: Value,
 }
 
+impl RosterEntry {
+    /// Whether this is a player's own fighter without a picture for its tile.
+    pub fn unpictured(&self) -> bool {
+        mvs_data::is_package_key(&self.portrait) && self.collections_portrait.is_none()
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClassInfo {

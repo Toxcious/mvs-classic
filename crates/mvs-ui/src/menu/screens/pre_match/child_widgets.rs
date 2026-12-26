@@ -339,6 +339,11 @@ impl Tile for PMCharacterItem {
         set_vis(cx, "attentionNew", Vis::Hidden);
         set_vis(cx, "MuxyFighterVoteCount", Vis::Hidden);
     }
+
+    #[cfg(feature = "custom-fighters")]
+    fn fit(&mut self, cx: &mut Cx<'_>, width: f64, scale: f64) {
+        self.base.fit(cx, width, scale);
+    }
 }
 
 impl Controller for PMCharacterItem {

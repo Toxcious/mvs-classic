@@ -8,6 +8,7 @@ use super::lobby::{Action, Board, Seat};
 use crate::bundle::Rgba;
 use crate::menu::controller::Cx;
 use crate::menu::custom_text::local as words;
+use crate::menu::screens::lab_selectors::best_rows;
 use crate::menu::screens::stage_select::tree::{FACE, FACE_NAME, alpha, col, panel, picture, pt, text};
 use crate::menu::weather::RAMP;
 use crate::menu::widgets::controls::wd;
@@ -367,11 +368,10 @@ impl Frame<'_, '_> {
 
     fn roster(&mut self) {
         let n = self.cx.view.local_roster().len();
-        let rows = if n > self.cx.view.roster().len() { (n + 1).div_ceil(17).max(2) } else { 2 };
+        let (rows, scale) = best_rows(n + 1, 2, [1800., 356.], [130., 178.]);
         let cols = (n + 1).div_ceil(rows);
         let step = 1800. / cols as f64;
         let height = 356. / rows as f64;
-        let scale = (height / 178.).min(step / 130.);
         for i in 0..=n {
             let x = 66. + (i % cols) as f64 * step;
             let y = 120. + (i / cols) as f64 * height;
@@ -403,8 +403,13 @@ impl Frame<'_, '_> {
             if let Some(entry) = self.cx.view.local_roster().get(i) {
                 let tex = entry.portrait.clone();
                 let c = if !blocked && entry.fighter.is_some() { WHITE } else { [0.3, 0.3, 0.3, 1.] };
+                let name = entry.unpictured().then(|| entry.display_name.clone());
                 let id = self.image(r, Some(&tex), c);
                 wd(self.cx, id).transform.shear = [-8., 0.];
+                // Without a picture of their own, these fighters look alike.
+                if let Some(name) = name {
+                    self.label([x + 0.08 * w, y + 0.62 * r[3], 0.84 * w, 0.34 * r[3]], &name, 22., c);
+                }
             } else {
                 self.label(r, "?", 124. * scale, col(0xbed0f9));
             }

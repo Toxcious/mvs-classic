@@ -16,6 +16,7 @@ mod lab_menu;
 mod lobby_tapes;
 mod local_play_layout;
 mod local_play_maps;
+mod many_fighters;
 mod menu_battle_pass;
 mod menu_motion;
 mod menu_perks;

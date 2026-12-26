@@ -18,9 +18,9 @@ use mvs_ui::text::{Fonts, GameText};
 #[cfg(feature = "custom-fighters")]
 use crate::fighter_grid;
 
-struct Fake {
+pub struct Fake {
     #[cfg(feature = "custom-fighters")]
-    packages: Vec<mvs_ui::bundle::RosterEntry>,
+    pub packages: Vec<mvs_ui::bundle::RosterEntry>,
     config: LabConfig,
     toggles: LabToggles,
     sent: Vec<LabConfig>,
@@ -147,7 +147,7 @@ fn fake() -> Fake {
     fake_as("shaggy")
 }
 
-fn fake_as(character: &str) -> Fake {
+pub fn fake_as(character: &str) -> Fake {
     let mut players = vec![player("me", "Me", Some(character))];
     players.extend((0..3).map(|_| LabPlayerConfig::default()));
     Fake {

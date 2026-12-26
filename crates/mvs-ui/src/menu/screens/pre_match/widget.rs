@@ -1324,7 +1324,10 @@ impl PreMatch {
                 self.grid_bound = true;
                 let roster: Vec<TileData> = self.selectable(cx).into_iter().map(TileData::Roster).collect();
                 let grid = Self::grid(cx);
-                cx.visit::<GridItemList, _>(grid, |g, cx| g.populate(cx, roster));
+                cx.visit::<GridItemList, _>(grid, |g, cx| {
+                    g.taller = 0.3;
+                    g.populate(cx, roster);
+                });
                 wd(cx, grid).vis = Vis::SelfHitTestInvisible;
                 self.set_grid_interactable(cx, true);
             }

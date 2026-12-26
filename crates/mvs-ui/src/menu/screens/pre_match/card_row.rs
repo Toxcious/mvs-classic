@@ -286,7 +286,11 @@ impl CardRow {
             wd(cx, body).pad = Margin { l: 0.0, t: card_plan::NAME_GAP * s, r: 0.0, b: 0.0 };
             wd(cx, c.perks).pad = Margin { l: card_plan::PERKS_GAP * s, t: 0.0, r: 0.0, b: 0.0 };
             let (w, h) = (card_plan::PORTRAIT_W * s, card_plan::PORTRAIT_H * s);
-            cx.visit::<PMCharacterItem, _>(c.tile, |t, cx| t.set_size(cx, w, h));
+            cx.visit::<PMCharacterItem, _>(c.tile, |t, cx| {
+                t.set_size(cx, w, h);
+                #[cfg(feature = "custom-fighters")]
+                t.fit(cx, w, 1.);
+            });
         }
         for (b, r) in self.bands.iter().zip(&p.bands) {
             at(cx, *b, *r);
