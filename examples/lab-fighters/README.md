@@ -1,7 +1,9 @@
 # Trying Spark, Relay, Prism, Winch, Orbit, Eclipse, Rally, Squall and Rivet in the offline Lab
 
-To play without building anything, use **Mods** in the launcher. Choose **Add folder** under **Custom fighters**,
-pick one folder such as `spark`, then turn on custom fighters. Each folder installs separately.
+To play without building anything, open **Mods** in the launcher. Drop one fighter folder, such as `spark`,
+onto the launcher. Choose the folder that contains `fighter.toml` directly. Under **Custom fighters**, turn on
+**Use custom fighters**, check Spark and press **Play**. [Install each fighter](../../docs/mods.md#custom-fighters)
+separately.
 See [Making a fighter](../../docs/making-fighters.md) to start from a text file instead.
 
 Spark adds a damage meter to a fighter with two ground attacks. You can play the checked-in
@@ -151,11 +153,12 @@ try {
 The target install is needed once per compiler. Without it, rebuilding fails and the
 source comparison test requires installation. Playing the committed module still works.
 No Cargo project is needed for Spark. The command reserves 16 KiB for the stack in a
-fixed 64 KiB memory page. To verify an unmodified checkout, compare the rebuilt
-module byte for byte with the committed file from the repository root.
+fixed 64 KiB memory page. To verify an unmodified checkout, run this test from the
+repository root. It rebuilds all eight scripted examples and compares each module
+byte for byte with the committed file.
 
 ```powershell
-cargo test --release -p mvs-sim --features custom-fighters --test package_script -- committed_spark_matches_source --ignored
+cargo test --profile trace -p mvs-sim --features custom-fighters --test all -- package_script::committed_spark_matches_source --exact --ignored
 ```
 
 Return to live Lab play with menus closed and press **F9** with the key unbound.
