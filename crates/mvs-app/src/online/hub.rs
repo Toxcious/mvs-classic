@@ -1253,7 +1253,10 @@ impl OnlineHub {
         if let Some(i) = &mut self.inbox
             && matches!(
                 m,
-                ServerMessage::MatchGo { .. } | ServerMessage::MatchLeft { .. } | ServerMessage::MatchDesync { .. }
+                ServerMessage::MatchGo { .. }
+                    | ServerMessage::MatchLeft { .. }
+                    | ServerMessage::MatchAway { .. }
+                    | ServerMessage::MatchDesync { .. }
             )
         {
             i.messages.push(m.clone());

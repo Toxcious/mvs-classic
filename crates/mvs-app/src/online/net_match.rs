@@ -860,38 +860,59 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn a_cancelled_start_needs_no_session_to_finish() {
+    fn open_match(watcher: Option<u32>) -> (NetMatch, Rc<RefCell<crate::online::port::fake::Wire>>) {
         use mvs_net::service::api::{NetEvent, SessionOn, SessionTarget};
         use mvs_protocol::version::PROTOCOL;
 
+        let (port, wire) = crate::online::port::fake::port();
+        let mut h = OnlineHub::new(port, None, "test".into(), Default::default(), 0.0);
+        h.open(SessionTarget::Host, 0.0);
+        let msg = |m: ServerMessage| NetEvent::Msg(m.text());
+        wire.borrow_mut().events = vec![
+            NetEvent::Opened { code: "r-1".into(), me: "a".into(), chosen: true, on: SessionOn::Relay },
+            msg(ServerMessage::Server { proto: PROTOCOL, name: "core".into() }),
+        ];
+        h.poll(1.0);
+        let start = NetMatchStart {
+            start: PreMatchStarted {
+                seed: 1,
+                setup: MatchSetupWire::default(),
+                slot: 0,
+                usernames: vec!["A".into(), "B".into()],
+                map: String::new(),
+                local: false,
+                perks: Vec::new(),
+                weather: mvs_protocol::weather::Weather::DEFAULT,
+                watcher,
+                highlights: mvs_protocol::online::Highlights::default(),
+                vote: false,
+            },
+            queue: None,
+        };
+        let game = NetMatch::new(Rc::new(RefCell::new(h)), &start, &[false, false], None);
+        (game, wire)
+    }
+
+    #[test]
+    fn a_peers_away_indicator_clears_on_return() {
+        use mvs_net::service::api::NetEvent;
+
+        let (mut game, wire) = open_match(None);
+        game.gate = Gate::Play;
+        let away = |slot, away| NetEvent::Msg(ServerMessage::MatchAway { slot, away }.text());
+        wire.borrow_mut().events = vec![away(0, true), away(1, true), away(1, true)];
+        assert!(game.inbox(2.0).is_none());
+        assert_eq!(game.away(), (vec![1], None), "only the peer, once");
+        wire.borrow_mut().events.push(away(1, false));
+        assert!(game.inbox(3.0).is_none());
+        assert_eq!(game.away(), (Vec::new(), None));
+    }
+
+    #[test]
+    fn a_cancelled_start_needs_no_session_to_finish() {
+        let msg = |m: ServerMessage| mvs_net::service::api::NetEvent::Msg(m.text());
         for (watcher, go_first) in [(None, false), (Some(0), false), (Some(0), true)] {
-            let (port, wire) = crate::online::port::fake::port();
-            let mut h = OnlineHub::new(port, None, "test".into(), Default::default(), 0.0);
-            h.open(SessionTarget::Host, 0.0);
-            let msg = |m: ServerMessage| NetEvent::Msg(m.text());
-            wire.borrow_mut().events = vec![
-                NetEvent::Opened { code: "r-1".into(), me: "a".into(), chosen: true, on: SessionOn::Relay },
-                msg(ServerMessage::Server { proto: PROTOCOL, name: "core".into() }),
-            ];
-            h.poll(1.0);
-            let start = NetMatchStart {
-                start: PreMatchStarted {
-                    seed: 1,
-                    setup: MatchSetupWire::default(),
-                    slot: 0,
-                    usernames: vec!["A".into(), "B".into()],
-                    map: String::new(),
-                    local: false,
-                    perks: Vec::new(),
-                    weather: mvs_protocol::weather::Weather::DEFAULT,
-                    watcher,
-                    highlights: mvs_protocol::online::Highlights::default(),
-                    vote: false,
-                },
-                queue: None,
-            };
-            let mut game = NetMatch::new(Rc::new(RefCell::new(h)), &start, &[false, false], None);
+            let (mut game, wire) = open_match(watcher);
             game.gate = Gate::Go;
             if go_first {
                 wire.borrow_mut().events.push(msg(ServerMessage::MatchGo {
