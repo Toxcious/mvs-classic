@@ -449,6 +449,7 @@ const FIGHTER_REST: &[(&str, &str)] = &[
     ("rotThruAtkCount", "fighter::control"),
     ("runSub", "fighter::anim"),
     ("seqOn", "fighter::anim"),
+    ("sizeSet", "fighter::body"),
     ("slot", "fighter::match_side"),
     ("smActive", "fighter::anim"),
     ("smTimes", "fighter::anim"),

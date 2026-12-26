@@ -52,8 +52,11 @@ pub struct Body {
     /// The audio listener's offsets (`akX`, `akY`).
     pub ak_x: Real,
     pub ak_y: Real,
-    /// The fighter's scale (`sizeScale`).
+    /// The fighter's scale (`sizeScale`): the actor's uniform scale.
     pub size_scale: Real,
+    /// `sizeSet`: Comp_SizeManager.CurrentSizeScale (GetSizeScale) while it is not the actor's scale, after a
+    /// SetActorScale3D outside the size manager (Buff_Steven_GreenThumbDamageBoost @1054); none: the same.
+    pub size_set: Option<Real>,
     /// `actorScale`: the actor's scale under a buff (XY, Z).
     pub actor_scale: Option<[Real; 2]>,
     /// `weightSet`.

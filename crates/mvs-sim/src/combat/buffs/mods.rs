@@ -135,9 +135,15 @@ pub fn recalc_size_mod(w: &mut World, f: FighterId, first: Option<BuffRef>) {
         m = size_mod_step_of(m, d, buff(w, b).map_or(0.0, |x| x.stacks));
     }
     put_refs(w, order);
-    if (m - w.fighter(f).body.size_scale).abs() > 1e-4 {
+    if (m - size_manager_scale(w, f)).abs() > 1e-4 {
         set_size_scale_to(w, f, m);
     }
+}
+
+/// Comp_SizeManager GetSizeScale (@0): CurrentSizeScale, which only SetSizeScale writes.
+pub fn size_manager_scale(w: &World, f: FighterId) -> Real {
+    let b = &w.fighter(f).body;
+    b.size_set.unwrap_or(b.size_scale)
 }
 
 /// NormalizeMultiplierFloats' percent change of one value.
@@ -187,8 +193,23 @@ pub fn set_size_scale(w: &mut World, f: FighterId, k: i32) {
     set_size_scale_to(w, f, crate::real(k));
 }
 
-/// `setSizeScale` with a scale that is no whole number (the size mods').
+/// `setSizeScale` with a scale that is no whole number (the size mods'): CurrentSizeScale = k (@15), then the
+/// actor's SetActorScale3D(k) (@566).
 pub fn set_size_scale_to(w: &mut World, f: FighterId, k: Real) {
+    w.fighter_mut(f).body.size_set = None;
+    set_actor_scale_to(w, f, k);
+}
+
+/// SetActorScale3D(k) on a fighter outside its size manager (Buff_Steven_GreenThumbDamageBoost @1054): the actor's
+/// scale, while Comp_SizeManager keeps its CurrentSizeScale, so the next ApplySizeBuffs compares with that.
+pub fn set_actor_scale_outside_manager(w: &mut World, f: FighterId, k: Real) {
+    let current = size_manager_scale(w, f);
+    w.fighter_mut(f).body.size_set = if current == k { None } else { Some(current) };
+    set_actor_scale_to(w, f, k);
+}
+
+/// SetActorScale3D(k), uniform: the capsule and mesh scale of the base definition times k.
+fn set_actor_scale_to(w: &mut World, f: FighterId, k: Real) {
     let x = w.fighter_mut(f);
     if k == x.body.size_scale {
         return;

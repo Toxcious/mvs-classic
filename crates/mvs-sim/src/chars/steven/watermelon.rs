@@ -44,7 +44,8 @@ use crate::actors::{
 use crate::combat::BuffClass;
 use crate::combat::boxes::WorldSphere;
 use crate::combat::buffs::{
-    BuffExt, BuffRef, buff, buff_mut, buff_of, end_buff, inst_view, set_buff_values, set_size_scale_to, spawn_buff,
+    BuffExt, BuffRef, buff, buff_mut, buff_of, end_buff, inst_view, set_actor_scale_outside_manager, set_buff_values,
+    spawn_buff,
 };
 use crate::combat::elem::{charge_kb, instigator_charge};
 use crate::consts::{DELTA_SECONDS, SOLID_NAV};
@@ -777,7 +778,8 @@ fn boost(w: &World, b: BuffRef) -> Option<&GreenThumbBoost> {
 
 /// The timeline's update @531: a Weight other than WeightLastFrame -> OriginaWeight += Weight - WeightLastFrame;
 /// DealtDamageMods.DamageMod = Lerp(1, MaxDamageBoost 3, alpha) @939; the owner's SetActorScale3D(VLerp(1, MaxScale
-/// 1.5, alpha)) @1054; Weight = OriginaWeight + alpha x WeightAddition 10 @1258; then WeightLastFrame = Weight @477.
+/// 1.5, alpha)) @1054, past its Comp_SizeManager (a later ApplySizeBuffs keeps it); Weight = OriginaWeight + alpha x
+/// WeightAddition 10 @1258; then WeightLastFrame = Weight @477.
 fn boost_update(w: &mut World, f: FighterId, b: BuffRef, alpha: Real) {
     let Some(e) = boost(w, b) else { return };
     let (mut orig, last) = (e.orig, e.last);
@@ -794,7 +796,7 @@ fn boost_update(w: &mut World, f: FighterId, b: BuffRef, alpha: Real) {
     let mut values = Props::new();
     values.insert("DealtDamageMods".into(), Value::Obj(mods));
     set_buff_values(w, b, &values);
-    set_size_scale_to(w, f, 1.0 + (alpha * (scale - 1.0)));
+    set_actor_scale_outside_manager(w, f, 1.0 + (alpha * (scale - 1.0)));
     w.fighter_mut(f).body.weight_set = Some(orig + (alpha * add));
     let now = crate::fighter::weight(w, f);
     if let Some(x) = buff_mut(w, b)

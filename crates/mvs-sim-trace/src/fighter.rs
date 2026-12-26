@@ -1836,6 +1836,7 @@ fn rest_put(f: &Fighter, x: &Wx) -> Value {
         "forceFinish" = moves.force_finish,
         "ally" = team.ally,
         "weightSet" ~ body.weight_set,
+        "sizeSet" ~ body.size_set,
         "bounceTimes" = pose.bounce_times,
     );
     let pair = |a: &str, av: Value, b: &str, bv: Value| obj(vec![(a, av), (b, bv)]);
@@ -2005,6 +2006,7 @@ fn rest_load(f: &mut Fighter, v: &Value, l: &mut Lx) {
         "forceFinish" = moves.force_finish,
         "ally" = team.ally,
         "weightSet" ~ body.weight_set,
+        "sizeSet" ~ body.size_set,
         "bounceTimes" = pose.bounce_times,
     );
     let pair = |k: &str, a: &str, b: &str, l: &mut Lx| -> Option<(Value, Value)> {
@@ -2197,6 +2199,7 @@ fn rest_load(f: &mut Fighter, v: &Value, l: &mut Lx) {
         "forceFinish" = moves.force_finish,
         "ally" = team.ally,
         "weightSet" ~ body.weight_set,
+        "sizeSet" ~ body.size_set,
         "bounceTimes" = pose.bounce_times,
     )
     .to_vec();
