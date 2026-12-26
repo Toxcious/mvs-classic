@@ -303,6 +303,12 @@ fn scroll_to_end(l: &mut Lobby) {
     l.frames(20, &[]);
 }
 
+fn left_right(l: &Lobby, w: WidgetId) -> Option<(f64, f64)> {
+    let p = l.screen.view.tree().painted(w)?;
+    let m = p.transform;
+    Some((m[4], m[0] * p.size[0] + m[4]))
+}
+
 fn top_bottom(l: &Lobby, w: WidgetId) -> Option<(f64, f64)> {
     let p = l.screen.view.tree().painted(w)?;
     let m = p.transform;
@@ -1472,8 +1478,8 @@ fn lobby_of(leader: &str, teams: Vec<Vec<LobbyPlayer>>, spectators: Vec<LobbyPla
     OnlineEvent::Server(Box::new(ServerMessage::LobbyState { id: "L1".into(), ev: "teams".into(), data, who: None }))
 }
 
-/// Two, three and four teams stand side by side over the chat, and the chat and the spectators keep their size: with
-/// three or four teams the cards are narrower and as high as with two.
+/// The teams go right, then down, over the chat, and the chat and the spectators keep their size: two teams stand side
+/// by side, a third and a fourth in a row under them, each as wide as one of two.
 #[test]
 fn every_team_count_keeps_the_chat_and_the_spectators_their_size() {
     let Some(mut l) = Lobby::new(env()) else { return };
@@ -1484,17 +1490,25 @@ fn every_team_count_keeps_the_chat_and_the_spectators_their_size() {
         l.frames(30, &[]);
         let at = |l: &Lobby, w: &str| top_bottom(l, l.find("customGame", w)).unwrap_or_else(|| panic!("{w} painted"));
         sizes.push((at(&l, "LobbyChat"), at(&l, "SpectatorPanel"), at(&l, "AddSpectatorsBox")));
-        let mut tops = Vec::new();
+        let mut boxes = Vec::new();
         for t in 0..n {
             let name = if t == 0 { "WBP_CustomGameTeam".to_string() } else { format!("WBP_CustomGameTeam_{t}") };
             let c = cells(&l, &name);
             assert_eq!(c.len(), 8 / n.next_power_of_two(), "the places of team {} of {n}", t + 1);
-            let foot = c.iter().fold(0.0, |f: f64, c| f.max(c.1));
+            let (top, foot) = c.iter().fold((f64::MAX, 0.0f64), |f, c| (f.0.min(c.0), f.1.max(c.1)));
             assert!(foot <= at(&l, "LobbyChat").0, "team {} of {n} ends at {foot}, over the chat", t + 1);
-            assert!(c.iter().all(|c| (c.1 - c.0 - 99.0).abs() < 1.5), "one card height in every lobby: {c:?}");
-            tops.push(c.iter().fold(f64::MAX, |f, c| f.min(c.0)));
+            let high = if n == 2 { 99.0 } else { 94.5 };
+            assert!(c.iter().all(|c| (c.1 - c.0 - high).abs() < 1.5), "one card height: {c:?}");
+            let (left, right) = left_right(&l, l.find("customGame", &name)).expect("the team is painted");
+            boxes.push((left, right, top, foot));
         }
-        assert!(tops.iter().all(|t| (t - tops[0]).abs() < 0.5), "{n} teams start at {tops:?}");
+        for (t, b) in boxes.iter().enumerate() {
+            let (over, beside) = (boxes[t % 2], boxes[t - t % 2]);
+            assert!((b.0 - over.0).abs() < 1.5 && (b.1 - over.1).abs() < 1.5, "one width a column: {boxes:?}");
+            assert!((b.2 - beside.2).abs() < 0.5, "a row starts at one height: {boxes:?}");
+            assert!(t % 2 == 0 || b.0 > beside.1, "right of the one before: {boxes:?}");
+            assert!(t < 2 || b.2 > over.3, "under the first row: {boxes:?}");
+        }
     }
     for s in &sizes {
         for (a, b) in [(s.0, sizes[0].0), (s.1, sizes[0].1), (s.2, sizes[0].2)] {

@@ -10,12 +10,12 @@ pub(super) const T_SWITCH: u32 = 2;
 pub(super) const T_BOT_SETTINGS: u32 = 3;
 pub(super) const T_PROMOTE: u32 = 4;
 
-/// Deviation: a row or an empty slot `ROW_H` high with `ROW_GAP` under it, so a column of four sits above the
-/// chat; the build's are 135 pixels high at 1080p with 30 under them (its columns hold two).
-pub(super) fn fit_cell(cx: &mut Cx<'_>, w: WidgetId) {
+/// Deviation: a row or an empty slot of the lobby's height (`Cell`), so the teams sit above the chat; the build's are
+/// 135 pixels high at 1080p with 30 under them (its columns hold two).
+pub(super) fn fit_cell(cx: &mut Cx<'_>, w: WidgetId, cell: Cell) {
     let sb = cx.view.tree().find_in(w, "SizeBox_0");
-    wd(cx, sb).h_override = ROW_H;
-    wd(cx, w).pad = Margin { l: 0.0, t: 0.0, r: 0.0, b: ROW_GAP };
+    wd(cx, sb).h_override = cell.height;
+    wd(cx, w).pad = Margin { l: 0.0, t: 0.0, r: 0.0, b: cell.gap };
 }
 
 /// The column `team`'s empty slots EmptySlot1.., in order.
@@ -23,6 +23,12 @@ pub(super) fn slots_of(cx: &Cx<'_>, team: WidgetId) -> Vec<WidgetId> {
     let t = cx.view.tree();
     (1..=LobbyStyle::FreeForAll.cap()).map_while(|n| t.find_opt(team, &format!("EmptySlot{n}"))).collect()
 }
+
+/// The space over and under a team's title (the build's), and in a lobby of two rows of teams.
+const TITLE_PAD: f64 = 10.0;
+const LOW_TITLE_PAD: f64 = 4.0;
+/// How much closer to its title a team's rows stand there.
+const LOW_ROWS_UP: f64 = 8.0;
 
 /// A team's column. The colour of TeamIndex -1 (the free-for-all column) comes from a Select without that case: the
 /// tree's colour stays. Unverified.
@@ -40,8 +46,8 @@ pub struct CustomGameTeam {
     players: Vec<(String, WidgetId)>,
     context: String,
     grid: Option<WidgetId>,
-    /// (the port's own) The cards are the narrow ones (`CustomGamePlayer::set_narrow`).
-    narrow: bool,
+    /// (the port's own) The team stands in one of two rows of teams (`set_low`).
+    low: bool,
 }
 
 impl CustomGameTeam {
@@ -58,16 +64,23 @@ impl CustomGameTeam {
         slots_of(cx, cx.w)
     }
 
-    /// (the port's own) Narrow cards for a lobby of three or four teams, the build's for two.
-    pub fn set_narrow(&mut self, cx: &mut Cx<'_>, narrow: bool) {
-        if self.narrow == narrow {
+    /// (the port's own) The size of the team's rows and empty slots.
+    pub(super) fn cell(&self) -> Cell {
+        if self.low { LOW_CELL } else { CELL }
+    }
+
+    /// (the port's own) A lower title and rows for a lobby of three or four teams, whose teams stand in two rows.
+    pub fn set_low(&mut self, cx: &mut Cx<'_>, low: bool) {
+        if self.low == low {
             return;
         }
-        self.narrow = narrow;
-        let mut cells = Self::empty_slots(cx);
-        cells.extend(self.players.iter().map(|p| p.1));
-        for w in cells {
-            cx.visit::<CustomGamePlayer, _>(w, |c, cx| c.set_narrow(cx, narrow));
+        self.low = low;
+        let (title, rows) = (find(cx, "TeamTitle"), find(cx, "CustomGamePlayers"));
+        let pad = if low { LOW_TITLE_PAD } else { TITLE_PAD };
+        (wd(cx, title).pad.t, wd(cx, title).pad.b) = (pad, pad);
+        wd(cx, rows).pad.t += if low { -LOW_ROWS_UP } else { LOW_ROWS_UP };
+        for w in self.players.iter().map(|p| p.1).collect::<Vec<_>>() {
+            fit_cell(cx, w, self.cell());
         }
     }
 
@@ -115,7 +128,7 @@ impl CustomGameTeam {
             // is not decoded).
             if cx.view.tree().widget(w).parent != Some(bx) {
                 cx.view.tree_mut().remove(w);
-                fit_cell(cx, w);
+                fit_cell(cx, w, self.cell());
                 cx.view.tree_mut().add(bx, w);
             }
             let (p2, l2, f2) = (p.clone(), leader_id.to_string(), facts.as_row());
@@ -135,11 +148,8 @@ impl CustomGameTeam {
         self.players.push((p.account_id.clone(), w));
         let ctx = self.context.clone();
         cx.visit::<CustomGamePlayer, _>(w, |c, cx| c.update_context(cx, &ctx));
-        fit_cell(cx, w);
+        fit_cell(cx, w, self.cell());
         MenuView::add_child(cx, bx, w, None);
-        // (after the card's PreConstruct, which writes the portrait's size)
-        let narrow = self.narrow;
-        cx.visit::<CustomGamePlayer, _>(w, |c, cx| c.set_narrow(cx, narrow));
         let me = cx.w;
         cx.visit::<CustomGamePlayer, _>(w, |c, _| {
             c.kick_player_clicked.add(Handler { owner: me, id: T_KICK });
@@ -157,7 +167,7 @@ impl CustomGameTeam {
         let max = super::super::controls::prop_f64(cx, "MaxPlayers", 2.0) as i64;
         let open = (max - self.cached_num_players as i64).min(available as i64);
         for (i, s) in Self::empty_slots(cx).into_iter().enumerate() {
-            fit_cell(cx, s);
+            fit_cell(cx, s, self.cell());
             wd(cx, s).vis = if open > i as i64 { Vis::Visible } else { Vis::Collapsed };
             let b = cx.view.tree().find_in(cx.view.tree().find_in(s, "btn_InviteBot"), "UI_Interactor");
             interactor::set_interactable(cx, b, can_add_bots);
@@ -184,7 +194,7 @@ impl CustomGameTeam {
             g.h_align = ha;
             g.v_align = va;
             g.fill = fill;
-            g.slot_pad = Margin { l: GRID_GAP / 2.0, t: 0.0, r: GRID_GAP / 2.0, b: ROW_GAP };
+            g.slot_pad = Margin { l: GRID_GAP / 2.0, t: 0.0, r: GRID_GAP / 2.0, b: CELL.gap };
         }
         MenuView::add_child(cx, parent, grid, at);
         cx.view.tree_mut().remove(old);
@@ -245,7 +255,7 @@ impl Controller for CustomGameTeam {
             w.text = if team { format!("Team {}", t + 1) } else { "Players".into() };
             // Deviation: the free-for-all title keeps the teams' left space of 20; the build's (Left 0) has it flush
             // against the bar's edge.
-            w.pad = Margin { l: 20.0, t: 10.0, r: 0.0, b: 10.0 };
+            w.pad = Margin { l: 20.0, t: TITLE_PAD, r: 0.0, b: TITLE_PAD };
         }
         if let Some(kind) = usize::try_from(t).ok().and_then(|t| [0u8, 1, 3, 4].get(t).copied()) {
             let img = find(cx, "TeamColorImage");

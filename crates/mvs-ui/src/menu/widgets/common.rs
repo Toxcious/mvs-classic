@@ -100,9 +100,6 @@ pub struct Quadrilateral {
     amounts_y: Vec<[f64; 2]>,
     /// The DoOnce in front of SizeInitialized, reset by Construct (Constructed @670).
     size_done: bool,
-    /// (the port's own) The height its OutlineThickness counts for, whatever height it is drawn at (`keep_border`),
-    /// and the size its border was last set for.
-    border: Option<(f64, [f64; 2])>,
 }
 
 impl Quadrilateral {
@@ -119,14 +116,7 @@ impl Quadrilateral {
             amounts_x: Vec::new(),
             amounts_y: Vec::new(),
             size_done: true,
-            border: None,
         })
-    }
-
-    /// (the port's own) An outline whose box changes size keeps the border it has at `height`, on every side. The
-    /// build's sets it once, for the first size, as a part of the height.
-    pub fn keep_border(&mut self, height: f64) {
-        self.border = Some((height, [0.0; 2]));
     }
 
     /// An owner's write of IsOutline and OutlineThickness in its OnInitialized, ahead of this widget's PreConstruct.
@@ -299,7 +289,7 @@ impl Controller for Quadrilateral {
         // (1 - height / width x thickness, 1 - thickness), a border of the same width on both axes, and the widget
         // shows unless MaskInnerDuringWobble.
         // (every tile of a list has a few of these: a quad with neither step left reads nothing)
-        if self.size_done && !self.should_wobble && self.border.is_none() {
+        if self.size_done && !self.should_wobble {
             return;
         }
         let [w, h] = cx.view.tree().arranged_size(cx.w);
@@ -315,17 +305,6 @@ impl Controller for Quadrilateral {
             }
             if show {
                 x.opacity = 1.0;
-            }
-        }
-        if let Some((height, was)) = &mut self.border
-            && *was != [w, h]
-            && w > 0.0
-            && h > 0.0
-        {
-            *was = [w, h];
-            let t = num(cx.view.tree().props(cx.w), "OutlineThickness") * *height;
-            if let Some(ol) = &mut cx.view.tree_mut().widget_mut(cx.w).retained {
-                ol.scale = [1.0 - t / w, 1.0 - t / h];
             }
         }
         if !self.should_wobble {

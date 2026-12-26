@@ -2,8 +2,6 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use crate::menu::list_look;
-use crate::slate::Stretch;
 
 // ---------- WBP_CustomGamePlayer ----------
 
@@ -60,54 +58,7 @@ pub struct CustomGamePlayer {
     pending_skin_of: String,
     /// (the port's own) The ready tag under the player's name, made at its first show.
     ready_tag: Option<WidgetId>,
-    /// (the port's own) The narrow card's parts, made at their first use.
-    narrow_parts: Option<NarrowParts>,
-    narrow: bool,
-    /// (the port's own) The online dot is over the own card's frame (`place_dot`).
-    dot_over: bool,
 }
-
-/// Where a part of the card sits in its box: the slot's padding, fill and alignment.
-#[derive(Clone, Copy, Debug)]
-struct Placed {
-    pad: Margin,
-    fill: f64,
-    h: HAlign,
-    v: VAlign,
-}
-
-impl Placed {
-    fn of(cx: &Cx<'_>, w: WidgetId) -> Placed {
-        let x = cx.view.tree().widget(w);
-        Placed { pad: x.pad, fill: x.fill, h: x.h_align, v: x.v_align }
-    }
-
-    fn give(self, cx: &mut Cx<'_>, w: WidgetId) {
-        let x = wd(cx, w);
-        (x.pad, x.fill, x.h_align, x.v_align) = (self.pad, self.fill, self.h, self.v);
-    }
-}
-
-/// What a narrow card adds, and the parts it moves as the wide card has them.
-#[derive(Clone, Copy, Debug)]
-struct NarrowParts {
-    /// The room beside the portrait, over the name: a bot's difficulty and the card's buttons.
-    side: WidgetId,
-    /// The box that shrinks the difficulty to that room.
-    fit: WidgetId,
-    wide: [Placed; 4],
-}
-
-/// A narrow card's inset of the name and of what is under it, the room a bot's name leaves its remove button, and the
-/// wide card's portrait (the build's; a narrow one's is as high as the card).
-const NARROW_INSET: f64 = 14.0;
-const REMOVE_ROOM: f64 = 64.0;
-/// A narrow card's difficulty is at most this high, and its buttons this much of the build's size.
-const DROP_H: f64 = 54.0;
-const BUTTONS_SCALE: f64 = 0.8;
-const WIDE_PORTRAIT: f64 = 180.0;
-/// How far the online dot stands out of the portrait's corner (the build's slot padding, half the dot).
-const DOT_OUT: f64 = 21.0;
 
 impl CustomGamePlayer {
     pub fn make(_cx: &mut Cx<'_>) -> Box<dyn Controller> {
@@ -217,123 +168,6 @@ impl CustomGamePlayer {
         set_vis(cx, "Icon_plus", if focused { Vis::Hidden } else { Vis::SelfHitTestInvisible });
     }
 
-    /// (the port's own) The card of a lobby of three or four teams, whose columns are narrow: beside the portrait the
-    /// name on top, the ready tag or the leader's mark under it, and at the bottom the buttons or a bot's difficulty.
-    /// `false`: the build's card, all in one line.
-    pub(super) fn set_narrow(&mut self, cx: &mut Cx<'_>, narrow: bool) {
-        if self.narrow == narrow {
-            return;
-        }
-        self.narrow = narrow;
-        // (the card's width changes with the team count)
-        let frame = find(cx, "QuadBorder_1");
-        cx.visit::<super::super::common::Quadrilateral, _>(frame, |q, _| q.keep_border(super::ROW_H));
-        let [info, text, name_row, crown, drop, buttons, icon] = [
-            "PlayerInfoBox",
-            "VerticalBox_0",
-            "HorizontalBox_0",
-            "IsLeaderContainer",
-            "dropdownBotDifficulty",
-            "HorizontalBox_6",
-            "IconButton",
-        ]
-        .map(|n| find(cx, n));
-        let portrait = cx.view.tree().find_in(icon, "SizeBox_0");
-        let NarrowParts { side, fit, wide } = match self.narrow_parts {
-            Some(p) => p,
-            None => {
-                let wide = [text, crown, drop, buttons].map(|w| Placed::of(cx, w));
-                let side = lobby_chat::plain(
-                    cx,
-                    "Overlay",
-                    "CardSide",
-                    json!({}),
-                    json!({
-                        "Padding": { "Left": super::ROW_H + NARROW_INSET, "Right": 8, "Top": 2, "Bottom": 2 },
-                        "HorizontalAlignment": "HAlign_Fill",
-                        "VerticalAlignment": "VAlign_Fill",
-                    }),
-                    "OverlaySlot",
-                );
-                // (over the card, by the row it extends)
-                let over = cx.view.tree().widget(info).parent.expect("the card's overlay");
-                let at = cx.view.tree().widget(over).children.iter().position(|c| *c == info).map(|i| i + 1);
-                MenuView::add_child(cx, over, side, at);
-                cx.view.tree_mut().remove(drop);
-                let fit = list_look::fit(cx, drop);
-                let f = wd(cx, fit);
-                (f.vis, f.stretch) = (Vis::SelfHitTestInvisible, Stretch::ScaleToFit);
-                let low = list_look::sized(cx, "CardDifficulty", f64::NAN, DROP_H);
-                cx.view.tree_mut().add(low, fit);
-                cx.view.tree_mut().add(side, low);
-                let l = wd(cx, low);
-                (l.vis, l.pad.b) = (Vis::SelfHitTestInvisible, 6.0);
-                (l.h_align, l.v_align) = (HAlign::Fill, VAlign::Bottom);
-                let parts = NarrowParts { side, fit, wide };
-                self.narrow_parts = Some(parts);
-                parts
-            }
-        };
-        let size = if narrow { super::ROW_H } else { WIDE_PORTRAIT };
-        (wd(cx, portrait).w_override, wd(cx, portrait).h_override) = (size, size);
-        for w in [crown, drop, buttons] {
-            cx.view.tree_mut().remove(w);
-        }
-        if narrow {
-            // (under the name, where the others have their ready tag: the leader has none)
-            MenuView::add_child(cx, text, crown, None);
-            cx.view.tree_mut().add(fit, drop);
-            cx.view.tree_mut().add(side, buttons);
-            let t = wd(cx, text);
-            (t.pad.l, t.pad.t, t.v_align) = (NARROW_INSET, 5.0, VAlign::Top);
-            wd(cx, crown).pad.l = -8.0; // (the mark's own space in its box)
-            let d = wd(cx, drop);
-            (d.pad, d.h_align, d.v_align) = (Margin::default(), HAlign::Left, VAlign::Center);
-            let b = wd(cx, buttons);
-            (b.pad, b.h_align) = (Margin::default(), HAlign::Right);
-            b.transform.scale = [BUTTONS_SCALE; 2];
-        } else {
-            MenuView::add_child(cx, name_row, crown, Some(0));
-            cx.view.tree_mut().add(text, drop);
-            cx.view.tree_mut().add(info, buttons);
-            for (w, p) in [text, crown, drop, buttons].into_iter().zip(wide) {
-                p.give(cx, w);
-            }
-            wd(cx, buttons).transform.scale = [1.0; 2];
-        }
-        self.place_dot(cx);
-        self.show_side(cx);
-    }
-
-    /// The own card's online dot, out of its portrait's box (`dot_over`): on the portrait's bottom right corner, as
-    /// the build's stands in it.
-    fn place_dot(&self, cx: &mut Cx<'_>) {
-        if !self.dot_over {
-            return;
-        }
-        let dot = find(cx, "statusIndicator_1");
-        let d = wd(cx, dot);
-        let side = if self.narrow { super::ROW_H } else { WIDE_PORTRAIT };
-        d.pad = Margin { l: side - DOT_OUT, t: 0.0, r: 0.0, b: -DOT_OUT };
-        (d.h_align, d.v_align) = (HAlign::Left, VAlign::Bottom);
-    }
-
-    /// The room beside a narrow card's portrait: a human's buttons at its bottom right, a bot's remove button at its
-    /// top right, over the difficulty.
-    fn show_side(&self, cx: &mut Cx<'_>) {
-        let Some(NarrowParts { side, .. }) = self.narrow_parts else { return };
-        let shown = self.narrow && !self.slot_is_empty;
-        wd(cx, side).vis = if shown { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
-        if self.narrow {
-            let bot = self.player.as_ref().is_some_and(|p| p.is_bot);
-            let [text, buttons] = ["VerticalBox_0", "HorizontalBox_6"].map(|n| find(cx, n));
-            // (drawn smaller towards the corner they stand in)
-            let b = wd(cx, buttons);
-            (b.v_align, b.transform.pivot) = if bot { (VAlign::Top, [1.0, 0.0]) } else { (VAlign::Bottom, [1.0, 1.0]) };
-            wd(cx, text).pad.r = if bot { REMOVE_ROOM } else { NARROW_INSET };
-        }
-    }
-
     pub(super) fn update_leader_info(&mut self, leader_id: &str) {
         self.leader_id = leader_id.to_string();
         self.is_leader = self.account_id() == leader_id;
@@ -360,7 +194,6 @@ impl CustomGamePlayer {
     }
 
     pub fn update_appearance(&mut self, cx: &mut Cx<'_>) {
-        self.show_side(cx);
         if self.slot_is_empty {
             set_vis(cx, "Icon_plus", Vis::SelfHitTestInvisible);
             set_vis(cx, "QuadBorder_1", Vis::SelfHitTestInvisible);
@@ -386,25 +219,9 @@ impl CustomGamePlayer {
         interactor::set_interactable(cx, diff_main, self.can_kick);
         set_vis(cx, "EditIcon", if self.can_kick { Vis::HitTestInvisible } else { Vis::Collapsed });
         set_vis(cx, "buttonSwitchTeam", if me && self.can_swap_teams { Vis::Visible } else { Vis::Collapsed });
-        // Deviation: the player's own card has the empty slots' frame around it in a light grey; the build's mark
-        // is a yellow bar over the card's top edge (MeIndicator).
+        // Deviation: the player's own card has no mark (user decision); the build's is a yellow bar over its top edge.
         set_vis(cx, "MeIndicator", Vis::Collapsed);
-        let frame = find(cx, "QuadBorder_1");
-        if me {
-            let mark = find(cx, "MeIndicator");
-            let over = cx.view.tree().widget(mark).parent.expect("the card's overlay");
-            if cx.view.tree().widget(frame).parent != Some(over) {
-                cx.view.tree_mut().add(over, frame);
-                // (the online dot on the portrait's corner goes over the frame)
-                let dot = find(cx, "statusIndicator_1");
-                cx.view.tree_mut().remove(dot);
-                cx.view.tree_mut().add(over, dot);
-                self.dot_over = true;
-                self.place_dot(cx);
-            }
-            cx.visit::<super::super::common::Quadrilateral, _>(frame, |q, cx| q.update_color(cx, OWN_FRAME));
-        }
-        wd(cx, frame).vis = if me { Vis::HitTestInvisible } else { Vis::Collapsed };
+        set_vis(cx, "QuadBorder_1", Vis::Collapsed);
         set_vis(cx, "emptyBG", Vis::SelfHitTestInvisible);
         // SetReady (@4748, UpdateData @7411): a ready row's ReadyCheck collapsed and its portrait white; a row not
         // ready plays SpinAnimation over a dimmed portrait.
