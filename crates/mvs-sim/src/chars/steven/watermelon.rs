@@ -690,11 +690,12 @@ fn on_loaded(w: &mut World, f: FighterId, at: PendingSpawn) {
 /// MulticastWatermelonStevenSetUp @4392, past what `spawn_minion` writes (NotPlayerCharacter, the team, IsMinion,
 /// MinionCreator, KeepOnCamera.Unregister): WatermelonSteven = m @4392, isWatermelonSteven @4621, WatermelonVisuals
 /// @4654 (the view's, from isWatermelonSteven), EnableInvulnerability(false, false) @4731, Mesh.SetWorldScale3D(0.85)
-/// @4987, Comp_Actor_Damage.Weight = 0.01 @5054, the OnBFDefeated binding @5448 (`minion_defeated`).
+/// @4987, Comp_Actor_Damage.Weight = 0.01 @5054, SetRTPCValue(mix_duck_off_vo_steven, 1) on its Ak @5287 (Steven's VO
+/// ActorMixer takes it to about -96 dB: the Watermelon says nothing), the OnBFDefeated binding @5448
+/// (`minion_defeated`).
 /// Deviation: the Mesh's world scale 0.85 is taken as the fighter's `scaled.mesh_scale` (what CharDef.meshScale
 /// holds); the run rate and the hit shapes read the character data's, so they keep Steven's.
-/// Not ported: SetRTPCValue(mix_duck_off_vo_steven, 1) on its Ak @5287, SpotDodgeAnim = null @5340, AIControllerClass
-/// @4690 (read by nothing after the spawn).
+/// Not ported: SpotDodgeAnim = null @5340, AIControllerClass @4690 (read by nothing after the spawn).
 fn set_up(w: &mut World, f: FighterId, m: FighterId) {
     steven_w(w, f).pawn.watermelon_steven = Some(m);
     steven_w(w, m).watermelon.is_watermelon_steven = true;
@@ -717,6 +718,8 @@ fn set_up(w: &mut World, f: FighterId, m: FighterId) {
         }
     };
     fm.body.weight_set = Some(0.01);
+    let fighter = w.fighter(m).id;
+    w.events.push(Event::Rtpc { fighter, name: name!("mix_duck_off_vo_steven"), value: 1.0, interp_ms: 0.0 });
 }
 
 /// EarlyDestroyWatermelonSteven @7960 (on the minion): PS_SteveWatermelon_Destroyed at its location with the team
