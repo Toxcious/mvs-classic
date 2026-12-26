@@ -228,7 +228,7 @@ impl OnlineTab {
         let net = self.net.as_ref()?;
         let b = net.backends.iter().find(|b| b.kind == BackendKind::Lan)?;
         if !b.on {
-            return Some(Note::new(w::LAN_OFF, Tone::Plain));
+            return None;
         }
         if !b.online {
             let why = off_why_text(BackendKind::Lan, b.why.as_ref().unwrap_or(&OffWhy::Off));
@@ -263,10 +263,8 @@ impl OnlineTab {
     pub fn view(&self, s: &OnlineSetting) -> OnlineSettingsView {
         let c = self.effective(s);
         let address = relay_address(&self.file, s).unwrap_or_default();
-        let relay_now = if c.relay.is_some() {
+        let relay_now = if c.relay.is_some() || s.relay_on == Some(false) {
             Note::default()
-        } else if s.relay_on == Some(false) {
-            Note::new(w::RELAY_OFF, Tone::Plain)
         } else {
             Note::new(w::RELAY_NO_ADDRESS, Tone::Plain)
         };
@@ -275,7 +273,7 @@ impl OnlineTab {
         // (what the region means, while the default relay is on: another relay's region is not known)
         let far = !region.is_empty() && c.relay.as_deref().is_some_and(|r| same_address(r, &default));
         let lan_now = if c.lan.is_none() {
-            Note::new(w::LAN_OFF, Tone::Plain)
+            Note::default()
         } else if self.lan_line.text.is_empty() {
             self.lan_line_now().unwrap_or_default()
         } else {
@@ -290,8 +288,7 @@ impl OnlineTab {
             Some(p) if relay_now.tone == Tone::Ok => Note::new(w::relay_other_version(p, PROTOCOL), Tone::Warn),
             _ => relay_now,
         };
-        let epic_off = if c.eos { Note::default() } else { Note::new(w::EPIC_OFF, Tone::Plain) };
-        let epic_now = self.backend_line(BackendKind::Epic, w::EPIC_SIGNED_IN, epic_off.clone()).unwrap_or(epic_off);
+        let epic_now = self.backend_line(BackendKind::Epic, w::EPIC_SIGNED_IN, Note::default()).unwrap_or_default();
         let (line, line_detail) = self.line(&c);
         OnlineSettingsView {
             live: self.net.is_some(),
@@ -315,7 +312,6 @@ impl OnlineTab {
             relay_now,
             epic_now,
             lan_now,
-            direct_now: Note::new(if c.direct { w::DIRECT_ON } else { w::DIRECT_OFF }, Tone::Plain),
             relay_bad: self.relay_bad,
             port_bad: self.port_bad,
             line,
@@ -1281,7 +1277,7 @@ mod tests {
         assert_eq!(tab.toggle_relay(&mut s), w::RELAY_OFF_SAVED);
         let v = tab.view(&s);
         assert_eq!((v.relay.as_str(), v.relay_on), ("mine.example:9000", false));
-        assert_eq!(v.relay_now, Note::new(w::RELAY_OFF, Tone::Plain));
+        assert_eq!(v.relay_now, Note::default());
         assert_eq!(v.relay_far, "");
         assert_eq!(v.summary, summary(Way::Epic, Way::Epic));
         assert_eq!(tab.effective(&s).relay, None);

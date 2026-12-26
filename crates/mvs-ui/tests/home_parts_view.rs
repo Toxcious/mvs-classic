@@ -521,6 +521,33 @@ fn the_longest_queue_line_fits_the_row() {
     assert!(p.transform[4] >= c.transform[4] && end <= right, "the line ends at {end}, the row at {right}");
 }
 
+/// A list that could not be asked says what the player can still do, and the Activity fold is not there: its zeros
+/// would say that nobody plays.
+#[test]
+fn an_unavailable_online_list_says_so_and_shows_no_activity() {
+    use mvs_net::service::api::{BrowseWhy, OffWhy};
+    use mvs_ui::menu::custom_text::LIST_UNAVAILABLE;
+    use mvs_ui::menu::online::BrowseNote;
+    use mvs_ui::menu::widgets::social::SocialPanel;
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    s.view.session.online.connected = true;
+    let w = shown(&mut e, &mut s, "UI_SocialPanel");
+    frames(&mut e, &mut s, 1.0, 0.2);
+    s.with_cx(&mut e.run(), |cx| cx.visit::<SocialPanel, _>(w, |p, cx| p.set_mode(cx, 2, false, true)));
+    s.view.session.online.listed_why = Some(BrowseNote::Net(BrowseWhy::ListOff { why: OffWhy::NotOn }));
+    frames(&mut e, &mut s, 1.3, 0.5);
+    let activity = s.view.tree().find_in(w, "socialListRecent");
+    let list = s.view.tree().find_in(w, "socialListOnline");
+    let empty = s.view.tree().find_in(list, "labelEmpty");
+    assert!(!s.view.visible_in_hierarchy(activity), "no counts without a list");
+    assert_eq!(s.view.tree().widget(empty).text, LIST_UNAVAILABLE);
+    assert!(s.view.visible_in_hierarchy(empty));
+    s.view.session.online.listed_why = Some(BrowseNote::Net(BrowseWhy::All));
+    frames(&mut e, &mut s, 2.0, 0.5);
+    assert!(s.view.visible_in_hierarchy(activity), "the list is back, and the counts with it");
+}
+
 /// The Activity fold over the online list (the Large panel): open by default with its rows, its line in their place
 /// once it folds, and gone in the Small strip.
 #[test]

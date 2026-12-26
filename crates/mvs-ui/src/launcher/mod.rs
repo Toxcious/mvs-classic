@@ -311,7 +311,6 @@ pub struct OnlineSettingsView {
     pub relay_now: Note,
     pub epic_now: Note,
     pub lan_now: Note,
-    pub direct_now: Note,
     /// The boxes' text is not an address / a port.
     pub relay_bad: bool,
     pub port_bad: bool,
@@ -771,6 +770,11 @@ impl LauncherUi {
 
     pub fn connections_open(&self) -> bool {
         self.page.settings && self.page.tab == screens::ONLINE_TAB && self.page.connections
+    }
+
+    /// The Online tab's Connection settings page shown, or its Overview (a tool's pictures).
+    pub fn show_connections(&mut self, on: bool) {
+        self.page.connections = on;
     }
 
     /// The Online tab scrolled `px` down as the wheel would (a tool's pictures; its draw clamps it to the foot).

@@ -7,7 +7,7 @@ use mvs_protocol::online::PARTY_MAX;
 use super::online::{BrowseNote, OnlinePlayer, OnlineView};
 use super::online_text::listed_text;
 use super::widgets::social::SocialPlayerData;
-use mvs_net::service::api::PartyView;
+use mvs_net::service::api::{BrowseWhy, PartyView};
 
 impl OnlineView {
     /// The party has two members: the build's GetIsPartyFull (net/party.ts full).
@@ -28,6 +28,11 @@ impl OnlineView {
     /// Why the online list is empty when it could not be asked, in words ('' when it was; online.listedText).
     pub fn listed_why_text(&self) -> String {
         self.listed_why.as_ref().map(listed_text).unwrap_or_default()
+    }
+
+    /// The online list was given (or not asked yet): its counts mean something. Not while it could not be asked.
+    pub fn listed_known(&self) -> bool {
+        matches!(self.listed_why, None | Some(BrowseNote::Net(BrowseWhy::All)))
     }
 
     /// The page's session is the queue's (online.queued).

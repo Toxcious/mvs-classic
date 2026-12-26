@@ -494,7 +494,6 @@ fn main() -> Result<(), String> {
                 online_default(o);
                 o.relay_on = false;
                 o.relay_far = String::new();
-                o.relay_now = Note::new(w::RELAY_OFF, Tone::Plain);
                 o.summary = OnlineSummary { custom: Way::Epic, queue: Way::Epic };
             },
             (false, Some(2), false, false),
@@ -509,7 +508,6 @@ fn main() -> Result<(), String> {
                 o.relay_far = String::new();
                 o.relay_status = Note::new(w::reached(42, 7, true), Tone::Ok);
                 o.eos = false;
-                o.epic_now = Note::new(w::EPIC_OFF, Tone::Plain);
                 o.lan = Some(7777);
                 o.lan_now = Note::new(w::LAN_ON, Tone::Plain);
             },
@@ -544,7 +542,6 @@ fn main() -> Result<(), String> {
                 o.relay_far = String::new();
                 o.relay_status = Note::new(w::relay_other_version(ours - 1, ours), Tone::Warn);
                 o.eos = false;
-                o.epic_now = Note::new(w::EPIC_OFF, Tone::Plain);
                 o.summary = OnlineSummary { custom: Way::Local, queue: Way::RelayVersion };
             },
             (false, Some(2), false, false),
@@ -557,12 +554,55 @@ fn main() -> Result<(), String> {
                 online_default(o);
                 o.relay_on = false;
                 o.relay_far = String::new();
-                o.relay_now = Note::new(w::RELAY_OFF, Tone::Plain);
                 o.eos = false;
-                o.epic_now = Note::new(w::EPIC_OFF, Tone::Plain);
                 o.summary = OnlineSummary { custom: Way::Local, queue: Way::Off };
                 let line = mvs_ui::menu::online::OnlineLine::Offline(mvs_ui::menu::online::OfflineWhy::TurnedOff);
                 o.line = Note::new(mvs_ui::menu::online_line::headline(&line), Tone::Bad);
+            },
+            (false, Some(2), false, false),
+        ),
+        (
+            "connections-regions",
+            |m| {
+                m.screen = Screen::Home;
+                let o = &mut m.settings.online;
+                online_default(o);
+                online_regions(o);
+            },
+            (false, Some(2), false, false),
+        ),
+        (
+            "connections-off",
+            |m| {
+                m.screen = Screen::Home;
+                let o = &mut m.settings.online;
+                online_default(o);
+                online_regions(o);
+                o.relay_on = false;
+            },
+            (false, Some(2), false, false),
+        ),
+        (
+            "connections-custom",
+            |m| {
+                m.screen = Screen::Home;
+                let o = &mut m.settings.online;
+                online_default(o);
+                o.relay = "play.example.net:9000".into();
+            },
+            (false, Some(2), false, false),
+        ),
+        (
+            "connections-advanced",
+            |m| {
+                m.screen = Screen::Home;
+                let o = &mut m.settings.online;
+                online_default(o);
+                online_regions(o);
+                o.lan = Some(7777);
+                o.lan_now = Note::new(w::lan_ready("192.168.1.20", 7777), Tone::Ok);
+                o.direct = true;
+                o.advanced = true;
             },
             (false, Some(2), false, false),
         ),
@@ -575,7 +615,6 @@ fn main() -> Result<(), String> {
                 o.lan = Some(7777);
                 o.lan_now = Note::new(w::lan_ready("192.168.1.20", 7777), Tone::Ok);
                 o.direct = true;
-                o.direct_now = Note::new(w::DIRECT_ON, Tone::Plain);
                 o.advanced = true;
             },
             (false, Some(2), false, false),
@@ -675,13 +714,15 @@ fn main() -> Result<(), String> {
         ui.frame(&gpu, &target, &m, pointer, &[], &[], 0.0).map_err(|e| e.to_string())?;
         ui.open(guide, settings, menu, details);
         ui.open_note(note);
+        ui.show_connections(name.starts_with("connections"));
         // (Advanced open: the tab scrolled to its foot)
         ui.scroll_online(if name.ends_with("advanced") { 10_000.0 } else { 0.0 });
         // (Tree Fort's sweep to a page starts on the frame after it is opened: settled by `a.time`)
         ui.frame(&gpu, &target, &m, pointer, &[], &[], 0.0).map_err(|e| e.to_string())?;
         ui.frame(&gpu, &target, &m, pointer, &[], &[], a.time).map_err(|e| e.to_string())?;
-        // (once more: the first draw at the scroll asked clamps it to the tab's foot)
-        ui.frame(&gpu, &target, &m, pointer, &[], &[], a.time).map_err(|e| e.to_string())?;
+        // (once more, a second on: the first draw at the scroll asked clamps it to the tab's foot, and a page's own
+        // fade starts on the frame that first draws it)
+        ui.frame(&gpu, &target, &m, pointer, &[], &[], a.time + 1.0).map_err(|e| e.to_string())?;
         let px = gpu.read_texture(&target).map_err(|e| e.to_string())?;
         let file = a.out.join(format!("launcher-{name}.png"));
         write_png(&file, a.size[0], a.size[1], &px)?;
@@ -695,6 +736,12 @@ fn crash_notice(text: &str) -> CrashNotice {
     CrashNotice { text: text.into(), report: PathBuf::from("data/crashes/2026-12-19 14-03-22.txt") }
 }
 
+/// The release's two game servers, each with its ping.
+fn online_regions(o: &mut OnlineSettingsView) {
+    o.relay_na = "na.example.org".into();
+    o.region_ms = [Some(24), Some(108)];
+}
+
 /// The Online tab as the launcher shows it before a test, the release's relay in use: its address the default.
 fn online_default(o: &mut OnlineSettingsView) {
     o.summary = OnlineSummary { custom: Way::Relay, queue: Way::Relay };
@@ -706,6 +753,4 @@ fn online_default(o: &mut OnlineSettingsView) {
     o.eos = true;
     o.lan_port = "7777".into();
     o.epic_now = Note::default();
-    o.lan_now = Note::new(w::LAN_OFF, Tone::Plain);
-    o.direct_now = Note::new(w::DIRECT_OFF, Tone::Plain);
 }

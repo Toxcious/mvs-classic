@@ -1003,7 +1003,7 @@ fn online_switches(
         if hit {
             out.push(Action::ToggleDirect);
         }
-        y = note_line(c, &o.direct_now, x, ny, wd);
+        y = ny;
     } else if st.focus == Focus::Port {
         // (a box folded away lets the keyboard go)
         st.focus = Focus::None;

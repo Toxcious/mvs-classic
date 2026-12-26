@@ -1560,10 +1560,11 @@ impl Controller for SocialPanel {
         if !self.seen.same(&cx.view.session.online) {
             self.populate(cx);
         }
-        // (the port's own) the Activity fold shows in Medium and Large, not while inviting (each frame: the mode
-        // transitions' animations key the recently played box's visibility); its line while it is folded (its
-        // header's click folds it)
-        let shown = if self.mode != 0 && !self.quick_invite_mode { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
+        // (the port's own) the Activity fold shows in Medium and Large, not while inviting nor without the online
+        // list, whose counts it sums (each frame: the mode transitions' animations key the recently played box's
+        // visibility); its line while it is folded (its header's click folds it)
+        let on = self.mode != 0 && !self.quick_invite_mode && cx.view.session.online.listed_known();
+        let shown = if on { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
         let l = find(cx, ACTIVITY_LIST);
         for w in [find(cx, "RecentlyPlayed"), l] {
             if cx.view.tree().widget(w).vis != shown {

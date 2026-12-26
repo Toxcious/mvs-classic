@@ -276,7 +276,7 @@ pub(super) fn status(
         let warn = matches!(way, Way::Off | Way::SignedOut | Way::RelayVersion);
         c.solid([left, y, bw, 100.], hex(0x192c58, 1.), 6.);
         c.text(Face::Semi, 15., left + 17., y + 12., 21., name, CYAN);
-        c.text(Face::Bold, 18., left + 17., y + 36., 25., w::play_scope(way, i == 1), if warn { WARN } else { WHITE });
+        c.text(Face::Bold, 18., left + 17., y + 36., 25., w::play_scope(way), if warn { WARN } else { WHITE });
         c.text(Face::Body, 14., left + 17., y + 65., 20., w::route_detail(way), DIM);
     }
     y += 116.;
