@@ -1332,6 +1332,67 @@ fn the_ringout_drop_offers_up_to_eight() {
     assert_eq!(sent, [8]);
 }
 
+#[test]
+fn only_score_based_free_for_all_hides_unlimited_time() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let drop = l.find("customGame", "UI_DropTime");
+    let choices = |l: &Lobby| {
+        let items = l.screen.view.tree().props(drop)["Items"].as_array().unwrap();
+        items.iter().map(|item| item[P_ID].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let all = choices(&l);
+    let timed: Vec<_> = all.iter().filter(|id| id.as_str() != "0").cloned().collect();
+    assert_eq!(all.len(), timed.len() + 1);
+    let update = |l: &mut Lobby, ev: &str, style: LobbyStyle, stocks: bool, seconds: u32| {
+        let mut data = LobbyData {
+            leader_id: "local".into(),
+            teams: vec![vec![me(), bot(1)], vec![bot(2)]],
+            team_style: style,
+            match_duration: seconds,
+            ..LobbyRules::new().data()
+        };
+        data.options.stocks = stocks;
+        l.screen.view.session.online.events.push(OnlineEvent::Server(Box::new(ServerMessage::LobbyState {
+            id: "L1".into(),
+            ev: ev.into(),
+            data,
+            who: None,
+        })));
+        l.frames(3, &[]);
+        let menu = l.screen.view.controller_ref::<DropMenu>(drop).unwrap();
+        assert_eq!(menu.current_selected_id, seconds.to_string());
+    };
+    let pick = |l: &mut Lobby, id: &str| {
+        l.screen.view.take_online_cmds();
+        l.screen.with_cx(&mut l.env.run(), |cx| {
+            cx.visit::<DropMenu, _>(drop, |m, cx| cx.emit(m, |c| &c.on_click, &(0, id.to_string())));
+        });
+        l.frames(2, &[]);
+        l.screen.view.take_online_cmds().into_iter().find_map(|cmd| match cmd {
+            OnlineCmd::Send(m) => match *m {
+                ClientMessage::LobbySetMatchDuration { sec } => Some(sec),
+                _ => None,
+            },
+            _ => None,
+        })
+    };
+
+    assert_eq!(pick(&mut l, "0"), Some(0));
+    update(&mut l, "matchDuration", LobbyStyle::Versus, false, 0);
+    update(&mut l, "teamStyle", LobbyStyle::FreeForAll, false, 420);
+    assert_eq!(choices(&l), timed);
+    assert_eq!(pick(&mut l, "0"), None);
+    assert_eq!(pick(&mut l, "150"), Some(150));
+    update(&mut l, "options", LobbyStyle::FreeForAll, true, 150);
+    assert_eq!(choices(&l), all);
+    assert_eq!(pick(&mut l, "0"), Some(0));
+    update(&mut l, "matchDuration", LobbyStyle::FreeForAll, true, 0);
+    update(&mut l, "options", LobbyStyle::FreeForAll, false, 420);
+    assert_eq!(choices(&l), timed);
+    update(&mut l, "teamStyle", LobbyStyle::Versus, false, 420);
+    assert_eq!(choices(&l), all);
+}
+
 /// A spectator of the lobby's answers.
 fn spectator(n: usize) -> LobbyPlayer {
     LobbyPlayer { account_id: format!("spec{n}"), username: format!("Watcher {n}"), ..me() }

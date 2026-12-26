@@ -298,7 +298,7 @@ impl LocalLobby {
     }
 
     pub fn set_match_duration(&mut self, sec: u32) {
-        self.rules.match_duration = sec;
+        self.rules.set_match_duration(sec);
         self.defer(Echo::MatchDuration);
     }
 
@@ -687,6 +687,23 @@ mod tests {
 
     fn zero() -> impl FnMut() -> f64 {
         || 0.0
+    }
+
+    #[test]
+    fn a_local_free_for_all_echoes_the_time_it_can_play() {
+        let mut l = LocalLobby::new("Me");
+        l.set_match_duration(0);
+        assert_eq!(l.match_duration(), 0);
+        l.set_team_style(LobbyStyle::FreeForAll);
+        assert_eq!(l.match_duration(), 420);
+        l.set_match_duration(300);
+        l.set_match_duration(0);
+        assert_eq!(l.take_events(&mut zero()).last(), Some(&LobbyEvent::MatchDurationUpdated(300)));
+        l.set_option(OptionKey::Stocks, OptionValue::Bool(true));
+        l.set_match_duration(0);
+        assert_eq!(l.match_duration(), 0);
+        l.set_option(OptionKey::Stocks, OptionValue::Bool(false));
+        assert_eq!(l.match_duration(), 420);
     }
 
     #[test]

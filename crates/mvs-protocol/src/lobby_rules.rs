@@ -68,6 +68,8 @@ pub const MAX_LOBBY_PLAYERS: usize = crate::match_wire::MAX_SLOTS;
 /// The fewest players of a Free For All.
 /// Deviation: the build's lobby takes exactly 4; the port's custom games start from 3.
 pub const FFA_MIN_PLAYERS: usize = 3;
+/// The lobby's default in seconds, also used when a change of rules makes the clock mandatory.
+const DEFAULT_MATCH_DURATION: u32 = 420;
 /// The most players of a match the build has (a lobby of more is a big match: only the maps that hold it).
 pub const BUILD_MAX_PLAYERS: usize = 4;
 /// (the port's own) The team counts a Versus lobby offers (its Teams row): the build's two, or three or four.
@@ -762,7 +764,7 @@ impl Default for LobbyRules {
     fn default() -> LobbyRules {
         LobbyRules {
             team_style: LobbyStyle::Versus,
-            match_duration: 420,
+            match_duration: DEFAULT_MATCH_DURATION,
             num_ringouts_for_win: 4,
             allow_hazards: true,
             enabled_maps: vec!["map_m011_largenoplat".to_string()],
@@ -835,7 +837,7 @@ impl LobbyRules {
         }
     }
 
-    /// The lobby as the host core sent it (load): every field taken, the options as sent.
+    /// The lobby as the host core sent it (load), keeping a score-only match timed.
     pub fn load(&mut self, d: &LobbyData) {
         self.team_style = d.team_style;
         self.match_duration = d.match_duration;
@@ -851,6 +853,7 @@ impl LobbyRules {
         self.spectators = d.spectators.clone();
         self.ready = d.ready.clone();
         self.options = d.options;
+        self.match_duration = self.playable_duration();
         self.stop.clone_from(&d.stop);
     }
 
@@ -957,12 +960,33 @@ impl LobbyRules {
         if self.options.rotation { self.has_spectator_room() } else { self.get_available_player_slot_count() > 0 }
     }
 
+    /// Free For All without stocks has no ring-out target. Only time up can end it.
+    pub fn requires_time_limit(&self) -> bool {
+        self.team_style == LobbyStyle::FreeForAll && !self.options.stocks
+    }
+
+    /// Keep a finite pick when an untimed request arrives after a change of rules.
+    pub fn set_match_duration(&mut self, seconds: u32) {
+        if seconds != 0 || !self.requires_time_limit() {
+            self.match_duration = seconds;
+        }
+    }
+
+    fn playable_duration(&self) -> u32 {
+        if self.match_duration == 0 && self.requires_time_limit() {
+            DEFAULT_MATCH_DURATION
+        } else {
+            self.match_duration
+        }
+    }
+
     /// The style; (the port's own) refused while Winner Stays On is on (its 1 vs 1 is a Versus).
     pub fn set_team_style(&mut self, style: LobbyStyle) {
         if style == self.team_style || self.options.rotation {
             return;
         }
         self.team_style = style;
+        self.match_duration = self.playable_duration();
         if style == LobbyStyle::Versus {
             self.rebalance();
         }
@@ -1237,6 +1261,11 @@ impl LobbyRules {
     pub fn set_option(&mut self, key: OptionKey, value: OptionValue) -> bool {
         match (key, value) {
             (OptionKey::Teams, OptionValue::Count(n)) => self.set_team_count(n),
+            (OptionKey::Stocks, OptionValue::Bool(_)) => {
+                let set = self.options.set(key, value);
+                self.match_duration = self.playable_duration();
+                set
+            }
             (OptionKey::Rotation, OptionValue::Bool(true)) => self.can_rotate() && self.options.set(key, value),
             (OptionKey::Rotation, OptionValue::Bool(false)) => {
                 self.end_rotation();
@@ -1507,7 +1536,7 @@ impl LobbyRules {
                     .collect(),
                 rules: SetupRules {
                     knockouts_to_win: if stocks || !ffa { self.num_ringouts_for_win } else { 0 },
-                    duration: self.match_duration,
+                    duration: self.playable_duration(),
                     stocks,
                 },
                 flow: true,
@@ -1647,6 +1676,36 @@ mod tests {
         // a full team takes nobody from the other
         r.join_team("local", 1);
         assert_eq!(r.teams[0][0].account_id, "local");
+    }
+
+    #[test]
+    fn only_score_based_free_for_all_requires_a_time_limit() {
+        let mut r = versus(2, 1);
+        r.set_match_duration(0);
+        assert_eq!(r.match_setup().setup.rules.duration, 0);
+        r.set_team_style(LobbyStyle::FreeForAll);
+        assert_eq!(r.data().match_duration, 420);
+        assert_eq!(r.match_setup().setup.rules, SetupRules { knockouts_to_win: 0, duration: 420, stocks: false });
+
+        r.set_match_duration(150);
+        r.set_match_duration(0);
+        assert_eq!(r.match_duration, 150);
+        assert!(r.set_option(OptionKey::Stocks, OptionValue::Bool(true)));
+        assert_eq!(r.match_duration, 150);
+        r.set_match_duration(0);
+        assert_eq!(r.match_setup().setup.rules, SetupRules { knockouts_to_win: 4, duration: 0, stocks: true });
+        assert!(r.set_option(OptionKey::Stocks, OptionValue::Bool(false)));
+        assert_eq!(r.match_duration, 420);
+
+        // A stale lobby snapshot must not produce an endless match.
+        r.match_duration = 0;
+        assert_eq!(r.match_setup().setup.rules.duration, 420);
+        let mut loaded = LobbyRules::new();
+        loaded.load(&r.data());
+        assert_eq!(loaded.match_duration, 420);
+        loaded.set_team_style(LobbyStyle::Versus);
+        loaded.set_match_duration(0);
+        assert_eq!(loaded.match_duration, 0);
     }
 
     #[test]

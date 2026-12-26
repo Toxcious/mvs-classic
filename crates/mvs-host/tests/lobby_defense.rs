@@ -1,4 +1,4 @@
-//! (the port's own) A custom lobby's Defense options on the core: the leader's `lobby.setOption` for `parry` and
+//! The custom lobby's match timer and Defense options on the core: the leader's `lobby.setOption` for `parry` and
 //! `dodge` reaches every member's state; a member's is refused, and so is a value that is no setting of the row
 //! (the wrong type, a count or refill outside the lists).
 
@@ -17,11 +17,14 @@ struct Peer {
 }
 
 impl Peer {
-    /// The options of the last lobby state the peer got.
-    fn options(&self) -> Value {
+    fn state(&self) -> Value {
         let log = self.log.lock().expect("log");
         let last = log.got.iter().rev().find(|m| m["t"] == "lobby.state").expect("a lobby state");
-        last["data"]["options"].clone()
+        last["data"].clone()
+    }
+
+    fn options(&self) -> Value {
+        self.state()["options"].clone()
     }
 }
 
@@ -58,6 +61,33 @@ fn say(core: &mut Core, p: &Peer, m: Value, now: f64) {
 
 fn set(core: &mut Core, p: &Peer, key: &str, value: Value) {
     say(core, p, json!({ "t": "lobby.setOption", "key": key, "value": value }), 0.0);
+}
+
+#[test]
+fn the_host_keeps_a_clock_for_score_only_free_for_all() {
+    let mut core = core();
+    let (a, b) = (peer(&mut core, 0), peer(&mut core, 1));
+    say(&mut core, &a, json!({ "t": "lobby.enter", "compat": "c1" }), 0.0);
+    say(&mut core, &b, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
+    let time = |sec: u32| json!({ "t": "lobby.setMatchDuration", "sec": sec });
+
+    say(&mut core, &a, time(0), 0.0);
+    assert_eq!(b.state()["matchDuration"], 0);
+    say(&mut core, &a, json!({ "t": "lobby.setTeamStyle", "style": 1 }), 0.0);
+    assert_eq!(b.state()["teamStyle"], 1);
+    assert_eq!(b.state()["matchDuration"], 420);
+    say(&mut core, &a, time(300), 0.0);
+    say(&mut core, &b, time(120), 0.0);
+    say(&mut core, &a, time(0), 0.0);
+    assert_eq!(a.state()["matchDuration"], 300);
+    assert_eq!(b.state()["matchDuration"], 300);
+
+    set(&mut core, &a, "stocks", json!(true));
+    say(&mut core, &a, time(0), 0.0);
+    assert_eq!(b.state()["matchDuration"], 0);
+    set(&mut core, &a, "stocks", json!(false));
+    assert_eq!(a.state()["matchDuration"], 420);
+    assert_eq!(b.state()["matchDuration"], 420);
 }
 
 #[test]

@@ -543,7 +543,7 @@ impl Core {
         }
         let r = &mut self.lobby_mut().rules;
         let sec = int(m.get("sec"), 0, 3600, i64::from(r.match_duration));
-        r.match_duration = u32::try_from(sec).expect("clamped to 0..=3600");
+        r.set_match_duration(u32::try_from(sec).expect("clamped to 0..=3600"));
         self.lobby_state("matchDuration", None, None);
     }
 

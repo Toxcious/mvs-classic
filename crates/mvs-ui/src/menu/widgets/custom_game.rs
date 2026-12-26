@@ -351,6 +351,8 @@ pub struct CustomGame {
     cached_selected_maps: Vec<String>,
     /// The ring-out drop's heading (CustomGames_2) as the tree has it (the stock rule shows its own).
     ringouts_label: String,
+    /// The original time choices while the score-only rule hides the untimed one.
+    all_times: Option<Vec<Value>>,
     /// The spectator block's slots, in order (UpdateSpectators clears and makes them each time).
     spectator_slots: Vec<WidgetId>,
     /// The invite modal in flight was asked from a spectator slot (IsSpectator of its invites).
@@ -418,6 +420,7 @@ impl CustomGame {
             map_thumbs: Vec::new(),
             cached_selected_maps: Vec::new(),
             ringouts_label: String::new(),
+            all_times: None,
             spectator_slots: Vec::new(),
             invite_spectator: false,
             fade_in_owed: false,
@@ -1385,6 +1388,7 @@ impl CustomGame {
             LobbyEvent::TeamStyleUpdated(style) => {
                 self.keep_fitting_maps(cx);
                 self.update_ringouts(cx, Some(style == LobbyStyle::FreeForAll));
+                self.update_time(cx);
                 let d = Self::drop_menu(cx, "UI_DropGameMode");
                 cx.visit::<DropMenu, _>(d, |d, cx| d.set_active_by_id(cx, style.id()));
                 self.apply_team_caps(cx);
@@ -1394,10 +1398,7 @@ impl CustomGame {
                 self.update_context(cx, &ctx);
                 self.update_is_leader(cx);
             }
-            LobbyEvent::MatchDurationUpdated(sec) => {
-                let d = Self::drop_menu(cx, "UI_DropTime");
-                cx.visit::<DropMenu, _>(d, |d, cx| d.set_active_by_id(cx, &sec.to_string()));
-            }
+            LobbyEvent::MatchDurationUpdated(_) => self.update_time(cx),
             LobbyEvent::NumRingoutsForWinUpdated(_) => self.update_ringouts(cx, None),
             LobbyEvent::AllowHazardsUpdated(b) => {
                 let t = find(cx, "Toggle_Hazards");
@@ -1410,6 +1411,7 @@ impl CustomGame {
             LobbyEvent::OptionsUpdated => {
                 self.refresh_settings(cx);
                 self.update_ringouts(cx, None);
+                self.update_time(cx);
                 // (the port's own team count and Winner Stays On change the columns and the Start button)
                 self.take_stop(cx);
                 self.apply_team_caps(cx);
@@ -1671,6 +1673,35 @@ impl CustomGame {
         }
         let m = Self::main_interactor(cx, "UI_DropRingouts");
         interactor::set_interactable(cx, m, leader && (!ffa || stocks));
+    }
+
+    /// The clock is the only end to Free For All without stocks. A style or stock change can also reset the
+    /// lobby's time, without a separate matchDuration event.
+    fn update_time(&mut self, cx: &mut Cx<'_>) {
+        let rules = self.lobby().rules();
+        let timed = rules.requires_time_limit();
+        let selected = rules.match_duration.to_string();
+        let d = Self::drop_menu(cx, "UI_DropTime");
+        let changed = timed != self.all_times.is_some();
+        if changed {
+            let items = if let Some(all) = self.all_times.take() {
+                all
+            } else {
+                let mut all =
+                    cx.view.tree().props(d).get("Items").and_then(Value::as_array).cloned().unwrap_or_default();
+                self.all_times = Some(all.clone());
+                all.retain(|i| i.get(P_ID).and_then(Value::as_str) != Some("0"));
+                all
+            };
+            cx.view.tree_mut().set_prop(d, "Items", Value::Array(items));
+        }
+        cx.visit::<DropMenu, _>(d, |m, cx| {
+            if changed {
+                m.initialize(cx);
+                DropMenu::update_context(cx, &self.base.context, None);
+            }
+            m.set_active_by_id(cx, &selected);
+        });
     }
 
     fn set_game_mode_from_dropdown(&mut self, cx: &mut Cx<'_>, id: &str) {
@@ -2602,9 +2633,11 @@ impl Controller for CustomGame {
                 }
             }
             G_DROP_TIME => {
-                if let Some((_, s)) = arg.downcast_ref::<(i32, String)>() {
-                    let n = s.parse::<u32>().unwrap_or(0);
-                    self.lobby_mut().set_match_duration(n);
+                if let Some((_, s)) = arg.downcast_ref::<(i32, String)>()
+                    && let Ok(sec) = s.parse::<u32>()
+                    && (sec != 0 || !self.lobby().rules().requires_time_limit())
+                {
+                    self.lobby_mut().set_match_duration(sec);
                 }
             }
             G_HAZARDS => {
