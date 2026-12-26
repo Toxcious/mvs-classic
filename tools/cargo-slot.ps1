@@ -13,6 +13,7 @@
 # The runs get their slots in the order they came, the user's own ahead of the rest. MVS_CARGO_LIMIT=<seconds> ends a
 # run that takes longer, with exit code 124. It counts from when the run has its slot, where a `timeout` around this
 # script counts the wait too and can end a run that never started.
+# It says so when the tree's target/ is over 40 GB (measured at most once an hour): tools/disk.ps1 cleans it.
 $ErrorActionPreference = 'Stop'
 $limit = if ($env:MVS_CARGO_LIMIT) { [int]$env:MVS_CARGO_LIMIT } else { 0 }
 $cpus = [Environment]::ProcessorCount
@@ -45,6 +46,25 @@ function Test-First {
     }
     return $true
 }
+
+# The size of this tree's target/, kept in a file for an hour. Only a warning: a clean in the middle of someone's
+# work would take the exes they are comparing. Nothing here may stop the build.
+try {
+    $disk = Join-Path $PSScriptRoot 'disk.ps1'
+    $top = if (Test-Path $disk) { git rev-parse --show-toplevel 2>$null }
+    if ($top) {
+        $top = [System.IO.Path]::GetFullPath($top)
+        $sizeFile = Join-Path $dir ('size-' + ($top -replace '[^A-Za-z0-9]', '_') + '.txt')
+        if (-not (Test-Path $sizeFile) -or (Get-Item $sizeFile).LastWriteTime -lt (Get-Date).AddHours(-1)) {
+            $size = & powershell -NoProfile -File $disk -SizeOf (Join-Path $top 'target')
+            [System.IO.File]::WriteAllText($sizeFile, "$size")
+        }
+        $gb = [int][System.IO.File]::ReadAllText($sizeFile)
+        if ($gb -gt 40) {
+            [Console]::Error.WriteLine("cargo-slot: $top\target holds $gb GB, over the 40 GB limit. At your next stopping point run: powershell -NoProfile -File $disk -Clean -Tree $top")
+        }
+    }
+} catch { [Console]::Error.WriteLine("cargo-slot: could not measure target/: $_") }
 
 $held = $null
 $waited = $false
