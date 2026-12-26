@@ -42,6 +42,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::match_server::{SignedNews, TicketMatch};
 use crate::online::QueueMode;
 use crate::queue_rules::modes_of;
 
@@ -261,6 +262,21 @@ pub enum Request {
     /// (wire 3) the listed players but the asker, at most `limit` ([`WHO_LIMIT`]), by name.
     #[serde(rename = "who")]
     Who { limit: u32 },
+    /// (a server of `matches`) Takes a seat in a match another server's core made (`crate::match_server`): a player's,
+    /// or with `watcher` a spectator's. The first one's words make the match; the same game may ask again.
+    #[serde(rename = "match.join")]
+    MatchJoin {
+        r#match: TicketMatch,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        watcher: bool,
+    },
+    /// (a server of `matches`) Starts a match the asker plays in: `secret` is what its ticket was made of. A match
+    /// under way stays as it is.
+    #[serde(rename = "match.begin")]
+    MatchBegin { ticket: String, secret: String },
+    /// (a server of `matches`) Gives the asker's seat in a match up.
+    #[serde(rename = "match.quit")]
+    MatchQuit { ticket: String },
 }
 
 /// A lobby a search found (`RelayAnswers.search`).
@@ -369,7 +385,8 @@ pub enum ServerMessage {
     /// `resumed` is the count of channel-0 data frames the relay took from the seat (None: a new seat, and the old
     /// lobbies and links are gone); see the resume rule at [`ClientMessage::Hello`]. `proto` (the port's own, no
     /// wire version of its own: an older relay sends none, an older client reads past it) is the game protocol
-    /// (`version::PROTOCOL`) of the cores the relay hosts.
+    /// (`version::PROTOCOL`) of the cores the relay hosts, and `matches` the version of the matches it referees for
+    /// other servers (`version::MATCH_FORMAT`; None: it takes none).
     Welcome {
         id: String,
         token: String,
@@ -378,6 +395,8 @@ pub enum ServerMessage {
         resumed: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proto: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        matches: Option<u32>,
     },
     #[serde(rename = "refused")]
     Refused { why: String },
@@ -412,6 +431,9 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         info: Option<String>,
     },
+    /// To each player of a ticket's match under way: what the server's referee says of a slot, for its core.
+    #[serde(rename = "matchNews")]
+    MatchNews { news: SignedNews },
     #[serde(rename = "ping")]
     Ping,
     #[serde(rename = "pong")]

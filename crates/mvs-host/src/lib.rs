@@ -15,6 +15,7 @@ mod prematch;
 mod queue;
 pub mod rand;
 pub mod timers;
+mod ways;
 
 pub use crate::core::Core;
 pub use crate::link::{ConnKey, Connection, MatchReferee, RefereeHuman, RefereeStart, STEADY_CATCH_UP};
@@ -94,6 +95,9 @@ pub struct HostOptions {
     /// The core measures its matches' paths (`mvs_protocol::path`) and tells each 2+ human match its path: the
     /// relay server's cores alone (a hosting app's, a LAN direct host's and the tapes' never).
     pub paths: bool,
+    /// The id of the server the core runs on (`mvs_protocol::relay_wire::key_id` of its key), which a game's hello
+    /// names among its match servers. Empty: not known (it is then no game's choice, only the last way of a match).
+    pub server: String,
 }
 
 /// A player of the session who said hello with a name that was free. `busy`: in a match, the queue, a pre-match or

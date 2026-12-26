@@ -12,6 +12,7 @@ pub mod memory;
 
 use indexmap::IndexSet;
 
+use mvs_protocol::match_server::{ServerMs, SignedNews, TicketMatch};
 pub use mvs_protocol::relay_wire::{Listed, Presence as RelayPresence, Who};
 
 /// Which backend: the relay, Epic Online Services, or LAN (a direct host's own and its joiners').
@@ -133,6 +134,8 @@ pub enum BackendEvent {
         lobby: String,
         info: Option<String>,
     },
+    /// A relay's news of a slot of a match it referees for another server's core (`Backend::match_join`).
+    MatchNews(SignedNews),
     /// A backend loaded signing in (EOS) is signed in: its `me` and its calls hold from here on.
     SignedIn,
     /// The sign-in was lost and could not be refreshed, or (a backend loaded signing in) it failed: online is off
@@ -189,6 +192,25 @@ pub trait Backend: Send {
     fn set_accept(&mut self, ids: IndexSet<String>);
     /// A custom invite with `payload` (less than 500 bytes of text) to another player; answered `Done`.
     fn invite(&mut self, to: &str, payload: &str) -> Ask;
+    /// A place in a match another server's core has this relay referee (`mvs_protocol::match_server`); answered
+    /// `Done`. None: a backend that takes no such match.
+    fn match_join(&mut self, game: &TicketMatch, watcher: bool) -> Option<Ask> {
+        let _ = (game, watcher);
+        None
+    }
+    /// That match starts, by its secret; answered `Done`.
+    fn match_begin(&mut self, ticket: &str, secret: &str) -> Option<Ask> {
+        let _ = (ticket, secret);
+        None
+    }
+    /// The server this is a link to, when it takes other servers' matches: its id and its round trip.
+    fn match_server(&self) -> Option<ServerMs> {
+        None
+    }
+    /// The place in it is given up.
+    fn match_quit(&mut self, ticket: &str) {
+        let _ = ticket;
+    }
     /// The online list (a relay of wire 3 alone; EOS and LAN have none).
     fn presence(&mut self) -> Option<&mut dyn Presence>;
     /// The smallest round trip to the backend's server measured so far (ms; a relay's ping and UDP probe), which a

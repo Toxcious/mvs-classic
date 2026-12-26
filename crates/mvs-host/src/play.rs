@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::core::{Core, Due, Match, MatchId, PROFILE_ANSWER_MS, PROFILE_MAX, PmId, PmPhase, too_big, utf16_slice};
 use crate::link::{ConnKey, RefereeHuman, RefereeStart};
 use crate::lobby::js_len;
+use crate::ways::At;
 
 /// A leave's reason as the logs and the wire name it.
 fn left_text(why: LeftWhy) -> String {
@@ -22,7 +23,7 @@ fn slot_u32(slot: i32) -> u32 {
 }
 
 impl Core {
-    fn match_ref(&self, m: MatchId) -> &Match {
+    pub(crate) fn match_ref(&self, m: MatchId) -> &Match {
         self.matches.get(&m).unwrap_or_else(|| panic!("host core: no match {m}"))
     }
 
@@ -76,7 +77,7 @@ impl Core {
                 played: None,
                 refereed: false,
                 teams,
-                chosen: None,
+                way: None,
                 by: None,
                 watch_begin: None,
                 watch_start: None,
@@ -211,6 +212,7 @@ impl Core {
     pub(crate) fn leave_match(&mut self, k: ConnKey, why: LeftWhy) {
         let Some(m) = self.c(k).match_id else { return };
         let slot = self.c(k).slot;
+        self.leave_way(k, At::Match(m));
         self.cm(k).match_id = None;
         let mt = self.match_mut(m);
         mt.peers.retain(|&p| p != k);
@@ -251,6 +253,8 @@ impl Core {
                 // (the referee's own leave: nothing to tell its app)
             } else if let Some(b) = by {
                 self.send(b, &ServerMessage::RefLeft { r#match: m, slot: slot_u32(slot) });
+            } else if self.opened(m).is_some() {
+                // (another server's: the leaver's own game gives its seat there up, or that server rules it out)
             } else if let Some(r) = self.referee.as_mut() {
                 r.left(m, slot_u32(slot));
             }
@@ -273,6 +277,17 @@ impl Core {
         if referee_gone {
             self.end_match_spared(m, LeftWhy::Disconnected, true);
         }
+        self.server_lost(m);
+    }
+
+    /// The other server a match's way took (ways.rs).
+    fn opened(&self, m: MatchId) -> Option<&crate::ways::Opened> {
+        self.matches.get(&m)?.way.as_ref()?.opened.as_ref()
+    }
+
+    /// The human whose app a match's way took to referee it.
+    fn chosen(&self, m: MatchId) -> Option<&crate::path::Chosen> {
+        self.matches.get(&m)?.way.as_ref()?.chosen.as_ref()
     }
 
     /// (the port's own) A lobby spectator `k` (a member that joins the spectators, or a new member that joins as
@@ -304,13 +319,19 @@ impl Core {
             return;
         }
         // (a match that a human's app referees, or will from its go: one it cannot be sent to waits for the next)
-        let app = if mt.going { mt.by.is_some() } else { mt.chosen.is_some() };
-        if let Some(chosen) = mt.chosen.as_ref().filter(|_| app) {
+        let chosen = self.chosen(m);
+        let app = if mt.going { mt.by.is_some() } else { chosen.is_some() };
+        if let Some(chosen) = chosen.filter(|_| app) {
             let watchers: Vec<ConnKey> = mt.watchers.iter().flatten().copied().chain([k]).collect();
             let humans: Vec<&str> = chosen.epics.iter().map(|(_, e)| e.as_str()).collect();
             if !self.watch_on_epic(&watchers, &humans) {
                 return;
             }
+        }
+        // (one on another server that its game does not take, alike)
+        let open = self.opened(m).map(|o| (o.server.clone(), o.game.clone()));
+        if open.as_ref().is_some_and(|(s, _)| !self.takes_server(k, s)) {
+            return;
         }
         let (Some(begin), Some(start)) = (mt.watch_begin.clone(), mt.watch_start.clone()) else { return };
         let i = match mt.watchers.iter().position(Option::is_none) {
@@ -341,6 +362,9 @@ impl Core {
         self.log(&format!("match watch joined {name} under way"));
         self.send(k, &ServerMessage::PmBegin(PmBegin { watcher: Some(watcher), ..begin }));
         self.send(k, &ServerMessage::MatchStart(MatchStartMsg { setup, watcher: Some(watcher), ..start }));
+        if let Some((server, game)) = open {
+            self.send(k, &ServerMessage::SrvOpen { server, r#match: game, watcher: true });
+        }
     }
 
     /// (the port's own) A spectator that joined under way (watch_late) has its level loaded: its referee adds it
@@ -355,23 +379,24 @@ impl Core {
         let Some(mt) = self.matches.get(&m) else { return };
         let Some((peers, referee)) = mt.go.clone() else { return };
         let (refereed, by) = (mt.refereed, mt.by);
-        let chosen = mt.chosen.clone().filter(|_| by.is_some());
+        let chosen = self.chosen(m).cloned().filter(|_| by.is_some());
+        let away = self.opened(m).is_some();
         self.cm(k).late_watch = false;
         if refereed {
             if let Some(b) = by {
                 self.send(b, &ServerMessage::RefWatch { r#match: m, watcher: PathPeer { slot: i, epic } });
-            } else if let Some(r) = self.referee.as_mut() {
+            } else if let Some(r) = self.referee.as_mut().filter(|_| !away) {
                 r.watcher_joined(m, i, &id);
             }
         }
         if let Some(c) = chosen {
             self.path_watch(k, &c);
         }
-        self.send(k, &ServerMessage::MatchGo { in_ms: 0, peers, referee });
+        self.send(k, &ServerMessage::MatchGo { in_ms: 0, peers, referee, secret: None });
     }
 
     /// The spectators still watching a match.
-    fn watchers_of(&self, m: MatchId) -> Vec<ConnKey> {
+    pub(crate) fn watchers_of(&self, m: MatchId) -> Vec<ConnKey> {
         self.matches.get(&m).map(|mt| mt.watchers.iter().flatten().copied().collect()).unwrap_or_default()
     }
 
@@ -394,6 +419,7 @@ impl Core {
     /// watcher once it hears nothing from it (`referee::RefereeOut::watcher_gone`).
     pub(crate) fn leave_watch(&mut self, k: ConnKey) {
         let Some(m) = self.c(k).watching else { return };
+        self.leave_way(k, At::Match(m));
         let i = self.c(k).watcher;
         let leader = self.c(k).in_lobby && self.lobby.as_ref().is_some_and(|l| l.rules.leader_id == self.c(k).id);
         let (late, joined_late) = (self.c(k).late_watch, self.c(k).joined_late);
@@ -410,6 +436,7 @@ impl Core {
         self.log(&line);
         if refereed
             && by.is_none()
+            && self.opened(m).is_none()
             && let Some(r) = self.referee.as_mut()
         {
             r.watcher_left(m, i);
@@ -469,6 +496,11 @@ impl Core {
             return;
         }
         mt.refereed = false;
+        // (another server's: it ends the match with its last player's seat; a spectator's is let go now)
+        if let Some(o) = mt.way.as_mut().and_then(|w| w.opened.take()) {
+            let to = [self.match_ref(m).peers.clone(), self.watchers_of(m)].concat();
+            return self.close_way(Some(o), &to);
+        }
         if let Some(b) = mt.by {
             self.send(b, &ServerMessage::RefEnd { r#match: m });
         } else if let Some(r) = self.referee.as_mut() {
@@ -519,12 +551,17 @@ impl Core {
     }
 
     /// end_match; `spared`: its peers are not leavers in its record (their referee's app left it).
-    fn end_match_spared(&mut self, m: MatchId, why: LeftWhy, spared: bool) {
+    pub(crate) fn end_match_spared(&mut self, m: MatchId, why: LeftWhy, spared: bool) {
         if self.match_ref(m).peers.is_empty() {
             return;
         }
         self.stop_timers(m);
         self.unreferee(m);
+        // (one that never went has its seats on another server let go too)
+        if let Some(o) = self.match_mut(m).way.as_mut().and_then(|w| w.opened.take()) {
+            let to = [self.match_ref(m).peers.clone(), self.watchers_of(m)].concat();
+            self.close_way(Some(o), &to);
+        }
         self.end_watch(m, why);
         let peers = std::mem::take(&mut self.match_mut(m).peers);
         for &p in &peers {
@@ -576,15 +613,23 @@ impl Core {
             return self.end_match(m, LeftWhy::LocalMatch);
         }
         self.cm(k).loaded = true;
-        if !self.match_ref(m).peers.iter().all(|&p| self.c(p).loaded) {
+        self.match_go(m);
+    }
+
+    /// The match goes: every peer has its level loaded, and its seat on the server its way took (ways.rs).
+    pub(crate) fn match_go(&mut self, m: MatchId) {
+        let mt = self.match_ref(m);
+        if mt.going || mt.peers.is_empty() || !mt.peers.iter().all(|&p| self.c(p).loaded) || !self.way_ready(m) {
             return;
         }
         // (the port's own) the human its path chose, still in the match, referees it in its app: no room asked; one
         // out of the match by the go leaves it to the core's referee, as a match not measured
-        let by = self.match_ref(m).chosen.clone().filter(|c| self.match_ref(m).peers.contains(&c.key));
+        let by = self.chosen(m).cloned().filter(|c| self.match_ref(m).peers.contains(&c.key));
+        // (another server's match: the game there and what starts it)
+        let away = self.opened(m).map(|o| (o.game.referee(), o.secret.clone()));
         // (the port's own) the referee has no room for one more match (the relay's limit, reached while this one was
         // in its pre-match): it is ended for its peers as a failed start
-        if by.is_none() && !self.room_to_go() {
+        if by.is_none() && away.is_none() && !self.room_to_go() {
             return self.end_match(m, LeftWhy::Error);
         }
         let now = self.now;
@@ -642,6 +687,9 @@ impl Core {
             let watchable = self.match_ref(m).lobby;
             self.send(b, &ServerMessage::RefGo { r#match: m, in_ms, humans, slots, watchers, watchable });
             referee.clone_from(&chosen.epic);
+        } else if let Some((id, _)) = &away {
+            self.match_mut(m).refereed = true;
+            referee.clone_from(id);
         } else if self.referee.is_some() {
             self.match_mut(m).refereed = true;
             let humans =
@@ -659,10 +707,12 @@ impl Core {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let in_ms = START_AHEAD_MS as u32;
         self.match_mut(m).go = Some((ids.clone(), referee.clone()));
-        let msg = ServerMessage::MatchGo { in_ms, peers: ids, referee };
+        let go = |secret| ServerMessage::MatchGo { in_ms, peers: ids.clone(), referee: referee.clone(), secret };
+        let msg = go(away.map(|(_, secret)| secret));
         for p in peers {
             self.send(p, &msg);
         }
+        let msg = go(None);
         // (its spectators send their acknowledgements to the same referee)
         for w in self.watchers_of(m) {
             if let Some(chosen) = &by {

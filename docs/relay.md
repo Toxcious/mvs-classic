@@ -15,6 +15,9 @@ What the relay's owner should know first:
   knows the relay's id: the release's own relay (its id is in the release), or a relay the player trusted before (the
   game remembers its id and refuses the address when another key answers). The first time a player connects to
   another relay, someone on the path could answer in its place with a key of their own.
+- The relay also runs matches made on another relay, when it is the nearest that all of a match's players have on.
+  Only those players (and the match's spectators) can take a place in it. The two relays never talk to each other,
+  and nothing is to be set up. These matches count against `matches`.
 - The relay sees the address of everyone who connects to it. Players never see each other's addresses.
 - The relay keeps what each player's game publishes for the online list (the main menu's "+"): their name, icon and
   whether they are in a match, and whether they want to be listed and invited. It lists those who want to be listed
@@ -178,7 +181,7 @@ so the limits of one address and of one invited player are the ones that hold:
 | `joinsPerAddress` | 20 | lobby joins of the players of one address |
 | `membersPerLobby` | 12 | the largest lobby: 8 players and 4 spectators; a smaller number refuses every custom lobby, so the relay uses 12 for it and says so in its log (0.1.14 does not: set it to 12 there) |
 | `matches` | 250 | matches the relay's host cores run at once, all of them together; past it a custom lobby's start is refused and the queue holds its tickets, nobody disconnected |
-| `matchesPerAddress` | 16 | bounds nothing now (no player opens a match on the relay); still read, so an older config starts |
+| `matchesPerAddress` | 16 | matches of other servers' lobbies and queues run at once for the players of one address (a relay up to 0.4.0 reads it and bounds nothing) |
 | `searchesPerMinute` | 60 | lobby searches per player, refused past it (a player queueing searches about 20 times a minute per mode; the custom game browser 4 times a minute, more while its SEARCH is pressed) |
 | `invitesPerMinute` | 20 | invites per player |
 | `invitesPerAddress` | 30 | invites of the players of one address |

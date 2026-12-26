@@ -412,7 +412,7 @@ impl NetMatch {
         let mut go = None;
         for m in inbox.messages {
             match m {
-                ServerMessage::MatchGo { in_ms, peers, referee } => go = Some((f64::from(in_ms), peers, referee)),
+                ServerMessage::MatchGo { in_ms, peers, referee, .. } => go = Some((f64::from(in_ms), peers, referee)),
                 // A peer leaves: the host core tells who and why, and the referee ends that slot's stream at its
                 // ruled line. The match runs on until the confirmed line has reached the end of the leaver's stream.
                 // Deviation: PandaGameMode ProcessPlayerConnectionEnded puts an easy bot in a queue match leaver's

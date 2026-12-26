@@ -25,7 +25,8 @@ pub enum Via {
 }
 
 /// A match's routing (NetRequest Match): match.go's peers, this page's slot, its referee's id, and the way its
-/// packets go: None the session's `via`, Some (Epic) a path's whose referee is a player's app.
+/// packets go: None the session's `via`, Some a path's: Epic when its referee is a player's app, or the link to
+/// another server that referees it (match_servers.rs).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatchRoute {
     pub peers: Vec<String>,
@@ -153,6 +154,7 @@ impl SessionBase {
     pub fn finish(&mut self, svc: &mut NetService, why: ClosedWhy, now: f64) {
         let Some(o) = self.over(why) else { return };
         svc.drop_asks(self.page);
+        svc.servers_page_over(self.page);
         svc.epic_closed(self.page, self.queue, now);
         svc.post(self.page, o.event);
         if let Some(n) = o.release {
@@ -185,7 +187,8 @@ impl SessionBase {
 
     /// The page's match from its `Match` to its `MatchEnd`: the link to the old referee let
     /// go when it is none of the session's peers (`keep`), this player, or another match's referee. A referee on a
-    /// way not the session's (a match path's on Epic) keeps its link: the path lets it go at its close.
+    /// way not the session's keeps its link: a match path's on Epic lets it go at its close, the place on another
+    /// server is given up.
     pub fn set_match(&mut self, svc: &mut NetService, m: Option<MatchRoute>, keep: bool) {
         let old = self.match_route.take();
         let new = m.as_ref().map(|x| x.referee.clone());
@@ -193,6 +196,9 @@ impl SessionBase {
         let Some(old) = old else { return };
         let Some(via) = self.via else { return };
         if old.on.is_some_and(|on| on != via) {
+            if Some(&old.referee) != new.as_ref() {
+                svc.servers_match_over(self.page, &old.referee);
+            }
             return;
         }
         let old = old.referee;
@@ -518,6 +524,15 @@ impl Session {
             Session::Guest(s) => s.path_packet(svc, from, bytes, now),
             Session::Hosted(s) => s.path_packet(svc, from, bytes, now),
             Session::Host(_) | Session::Queue(_) => false,
+        }
+    }
+
+    /// Has the session send its core the texts of its match's path and of its places on other servers.
+    pub fn path_said(&mut self, svc: &mut NetService, now: f64) {
+        match self {
+            Session::Guest(s) => s.path_said(svc, now),
+            Session::Hosted(s) => s.path_said(svc, now),
+            Session::Host(_) | Session::Queue(_) => {}
         }
     }
 

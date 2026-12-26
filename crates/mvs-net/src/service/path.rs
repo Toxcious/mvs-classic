@@ -180,13 +180,13 @@ impl PathSide {
         }
     }
 
-    /// The core's pm.path: `referee` the chosen slot (-1 the relay). The measure is over either way; with the relay
-    /// the links go.
-    pub fn chose(&mut self, svc: &mut NetService, referee: i32, now: f64) {
-        let _ = now;
+    /// The core's pm.path: `referee` the chosen slot (-1 a server: the core's own, or `another`). The measure is over
+    /// either way. With the core's own server the links go; with another they stay until the match is on it (`beat`),
+    /// since a player's app may be next should it fail.
+    pub fn chose(&mut self, svc: &mut NetService, referee: i32, another: bool) {
         self.timers.cancel_where(|d| matches!(d, PathDue::Ping(_) | PathDue::Report | PathDue::Unchosen));
         self.measuring = false;
-        self.keep = referee >= 0;
+        self.keep = referee >= 0 || another;
         if !self.keep && self.refereed.is_none() {
             self.let_go(svc);
         }
@@ -581,11 +581,10 @@ impl PathSide {
 }
 
 /// A core text that may be the match's path's (path.peers, ref.*, pm.path; pm.begin, pm.end and queue.state, which
-/// end a path's measure), by its text alone.
+/// end a path's measure; srv.* and a match.go's secret, of a match on another server), by its text alone.
 pub fn is_path_text(text: &str) -> bool {
-    ["\"path.", "\"ref.", "\"pm.path\"", "\"pm.begin\"", "\"pm.end\"", "\"queue.state\""]
-        .iter()
-        .any(|t| text.contains(t))
+    let of = ["\"path.", "\"ref.", "\"srv.", "\"secret\"", "\"pm.path\"", "\"pm.begin\"", "\"pm.end\""];
+    of.iter().chain(&["\"queue.state\""]).any(|t| text.contains(t))
 }
 
 /// A core text of the match's path told to a session's path, made at the core's path.peers (`core` the core's id on
@@ -600,6 +599,9 @@ pub fn told(
     now: f64,
 ) -> bool {
     let Ok(m) = serde_json::from_str::<ServerMessage>(text) else { return false };
+    if svc.servers_told(base, &m) {
+        return true;
+    }
     match &m {
         ServerMessage::PathPeers { peers, direct, wait } => {
             if path.is_none() {
@@ -626,9 +628,9 @@ pub fn told(
             }
             true
         }
-        ServerMessage::PmPath { referee, .. } => {
+        ServerMessage::PmPath { referee, server, .. } => {
             if let Some(p) = path.as_mut() {
-                p.chose(svc, *referee, now);
+                p.chose(svc, *referee, server.is_some());
             }
             false
         }
@@ -642,9 +644,11 @@ pub fn told(
     }
 }
 
-/// The path's texts for the core, on the session's link to it (`g`): false when a send failed (the session ends).
-pub fn said(path: &mut Option<Box<PathSide>>, svc: &NetService, base: &SessionBase, g: Option<&Guesting>) -> bool {
-    let Some(said) = path.as_deref_mut().map(PathSide::take_said) else { return true };
+/// The path's texts for the core and the match servers' (match_servers.rs), on the session's link to it (`g`): false
+/// when a send failed (the session ends).
+pub fn said(path: &mut Option<Box<PathSide>>, svc: &mut NetService, base: &SessionBase, g: Option<&Guesting>) -> bool {
+    let mut said = path.as_deref_mut().map(PathSide::take_said).unwrap_or_default();
+    said.extend(svc.servers_take_said(base.page));
     for t in said {
         if base.closed {
             return true;
@@ -657,8 +661,9 @@ pub fn said(path: &mut Option<Box<PathSide>>, svc: &NetService, base: &SessionBa
 }
 
 /// The page's hello as the core takes it: with this player's Epic id while Epic is signed in, its round trip to the
-/// relay and its Direct setting (a match's path, `mvs_protocol::path`); a key the page wrote stays.
-pub fn hello_text(svc: &NetService, base: &SessionBase, text: &str) -> String {
+/// relay, its Direct setting and the servers it may play on (a match's path, `mvs_protocol::path`); a key the page
+/// wrote stays.
+pub fn hello_text(svc: &mut NetService, base: &SessionBase, text: &str) -> String {
     let m: Value = serde_json::from_str(text).unwrap_or(Value::Null);
     if m.get("t").and_then(Value::as_str) != Some("hello") {
         return text.to_string();
@@ -678,6 +683,11 @@ pub fn hello_text(svc: &NetService, base: &SessionBase, text: &str) -> String {
     }
     if m.get("direct").is_none() {
         keys.push(("direct", svc.config().allow_direct.to_string()));
+    }
+    if m.get("servers").is_none()
+        && let Some(servers) = svc.servers_for(base)
+    {
+        keys.push(("servers", serde_json::to_string(&servers).expect("a list of servers")));
     }
     with_keys(text, &keys)
 }
@@ -842,7 +852,7 @@ mod tests {
         assert_eq!(a.said[0]["peers"][0]["slot"], 1);
         assert_eq!(b.said[0]["peers"][0]["slot"], 0);
         // (the relay chosen: the links go, the path wants none)
-        a.path.chose(&mut a.svc, -1, 2400.0);
+        a.path.chose(&mut a.svc, -1, false);
         assert_eq!(a.path.open_as(), None);
         assert!(a.path.epic_peers().is_empty());
     }
@@ -907,7 +917,7 @@ mod tests {
         let mut b = side(&net, "eb", "ea");
         let told = peers(&[(0, "ea"), (1, "eb")]);
         a.path.peers_told(&mut a.svc, &a.base, (&told, false, None), 0.0);
-        a.path.chose(&mut a.svc, 0, 10.0);
+        a.path.chose(&mut a.svc, 0, false);
         let go = ServerMessage::RefGo {
             r#match: 4,
             in_ms: 250,
@@ -943,7 +953,7 @@ mod tests {
         let mut b = side(&net, "eb", "ea");
         let told = peers(&[(0, "ea"), (1, "eb")]);
         b.path.peers_told(&mut b.svc, &b.base, (&told, false, None), 0.0);
-        b.path.chose(&mut b.svc, 0, 10.0);
+        b.path.chose(&mut b.svc, 0, false);
         b.base.match_route = Some(MatchRoute {
             peers: vec!["ra".into(), "rb".into()],
             slot: 1,

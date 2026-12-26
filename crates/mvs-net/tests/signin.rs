@@ -325,6 +325,7 @@ fn config() -> OnlineBackends {
         lan: None,
         allow_direct: true,
         default_relay: None,
+        match_servers: Vec::new(),
         known_relays: Vec::new(),
     }
 }
@@ -356,6 +357,7 @@ fn two_backends_at_once() {
             relay: Some("a:1".into()),
             allow_direct: false,
             default_relay: Some("a:1".into()),
+            match_servers: Vec::new(),
             known_relays: vec![KnownRelay { address: "b:2".into(), id: None }],
         })),
         "config: the sessions are told the relay, direct links, the default relay and the known relays first"

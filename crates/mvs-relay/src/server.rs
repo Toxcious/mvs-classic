@@ -972,7 +972,10 @@ fn on_message(sh: &Rc<Shared>, st: &mut State, conn: &Rc<ConnCell>, m: Map<Strin
         let s = conn.c.borrow().session.clone().expect("a session");
         // (the game protocol of the cores this relay hosts, the one mvs-host's core names in its `server`)
         let proto = Some(mvs_protocol::version::PROTOCOL);
-        let welcome = ServerMessage::Welcome { id, token: b64(&token), udp: sh.port.get(), resumed, proto };
+        // (a direct host's relay referees its own matches alone)
+        let matches = sh.guest.is_none().then_some(mvs_protocol::version::MATCH_FORMAT);
+        let (token, udp) = (b64(&token), sh.port.get());
+        let welcome = ServerMessage::Welcome { id, token, udp, resumed, proto, matches };
         if !conn.say(sh, &welcome, &mut lost) {
             return park(st, sh, lost);
         }
@@ -1386,6 +1389,9 @@ pub fn start_relay(o: Options) -> io::Result<Relay> {
         core.give_no_shorts();
     }
     let key = load_key(o.key_file.as_deref())?;
+    if o.guest.is_none() {
+        core.with_key(key.clone());
+    }
     let key_raw = key.verifying_key().to_bytes();
     let id = key_id(&key_raw);
     let (listeners, udp, port) = bind(&o.host, o.port, &log)?;

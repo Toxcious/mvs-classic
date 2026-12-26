@@ -39,7 +39,8 @@ Two layers of messages:
 5. `setup.rs`: `MatchSetupWire`, the match set-up every game builds its World from.
 6. `match_wire.rs`: a match's timing constants and binary packets (`INPUT_DELAY`, `DEADLINE`, `input_header`).
 7. `referee.rs`: `Referee`, driven through `receive`, `pump` and `receive_watcher`.
-8. `path.rs`: `should_measure` and `choose`: who referees a match.
+8. `path.rs`: `should_measure` and `choose`: who referees a match. `match_server.rs`: a match played on another server
+   than its core's: the ticket, its secret, the server's signed news; `version::MATCH_FORMAT` says which servers can.
 9. `queue_rules.rs`, `online.rs`, `lobby_listing.rs`, `record.rs`, `profile.rs`: queue rules, the compatibility id and
    hello shapes, the browser's listing, the match record, the career screen's data.
 10. `vectors.rs`: where tests find golden vectors (see "Check your change").

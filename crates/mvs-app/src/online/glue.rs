@@ -112,6 +112,7 @@ pub fn backends_of(
         c.relay.clone_from(&read.relay);
         c.relay_id.clone_from(&read.relay_id);
         c.lan = read.lan;
+        c.match_servers.clone_from(&read.match_servers);
     }
     let pin = pin_of(&c, &settings.online, dev);
     if c.relay.is_some() && pin.is_none() {
@@ -138,6 +139,7 @@ pub fn backends_of(
         allow_direct: c.direct,
         default_relay: read.relay,
         known_relays: settings.online.known_relays.clone(),
+        match_servers: c.match_servers,
     };
     (backends, direct)
 }

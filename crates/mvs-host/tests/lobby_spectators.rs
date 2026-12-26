@@ -73,6 +73,7 @@ fn core(calls: &Calls) -> Core {
             rand,
             log: Some(Box::new(|_| {})),
             paths: false,
+            server: String::new(),
         },
         0.0,
     )

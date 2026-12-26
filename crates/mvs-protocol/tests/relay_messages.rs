@@ -86,16 +86,24 @@ fn server_messages() {
     );
     both_ways(
         r#"{"t":"welcome","id":"rab","token":"dG9rZW4=","udp":7777}"#,
-        &ServerMessage::Welcome { id: "rab".into(), token: "dG9rZW4=".into(), udp: 7777, resumed: None, proto: None },
+        &ServerMessage::Welcome {
+            id: "rab".into(),
+            token: "dG9rZW4=".into(),
+            udp: 7777,
+            resumed: None,
+            proto: None,
+            matches: None,
+        },
     );
     both_ways(
-        r#"{"t":"welcome","id":"rab","token":"dG9rZW4=","udp":7777,"resumed":2,"proto":28}"#,
+        r#"{"t":"welcome","id":"rab","token":"dG9rZW4=","udp":7777,"resumed":2,"proto":28,"matches":1}"#,
         &ServerMessage::Welcome {
             id: "rab".into(),
             token: "dG9rZW4=".into(),
             udp: 7777,
             resumed: Some(2),
             proto: Some(28),
+            matches: Some(1),
         },
     );
     both_ways(

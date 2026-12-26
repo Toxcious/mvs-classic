@@ -81,6 +81,7 @@ fn lobby(rematch: bool, old_b: bool) -> Lobby {
             rand,
             log: Some(Box::new(|_| {})),
             paths: false,
+            server: String::new(),
         },
         0.0,
     );
@@ -300,6 +301,7 @@ fn a_spectator_who_comes_up_in_the_pre_match_watches_the_match() {
             rand,
             log: Some(Box::new(|_| {})),
             paths: false,
+            server: String::new(),
         },
         0.0,
     );

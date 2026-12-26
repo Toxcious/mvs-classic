@@ -73,6 +73,7 @@ impl Run {
                 rand,
                 log: Some(Box::new(|_| {})),
                 paths,
+                server: String::new(),
             },
             0.0,
         );

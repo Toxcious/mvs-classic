@@ -7,6 +7,7 @@ pub mod chat;
 pub mod loadout;
 pub mod lobby_listing;
 pub mod lobby_rules;
+pub mod match_server;
 pub mod match_wire;
 pub mod messages;
 pub mod names;

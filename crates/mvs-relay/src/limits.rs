@@ -31,8 +31,8 @@ pub struct RelayLimits {
     pub members_per_lobby: f64,
     /// Matches refereed on the relay at once, of all its host cores.
     pub matches: f64,
-    /// Bounds nothing: the relay's own host cores open its matches, no player does. Still read from a config, so one
-    /// written for a relay its hosts opened matches on starts as it did.
+    /// Matches of other servers' cores held at once for the players of one address (`core/tickets.rs`); the relay's own
+    /// cores' matches are not counted.
     pub matches_per_address: f64,
     /// Searches per player per minute.
     pub searches_per_minute: f64,

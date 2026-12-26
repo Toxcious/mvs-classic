@@ -15,6 +15,7 @@ a current-thread tokio runtime. A bug in a rule is a `core.rs` test; a bug in fr
    module doc lists what it holds.
 2. `hosted.rs`: the host cores the relay runs (`HostedOptions`): one queue core and one per hosted lobby. A player
    links to a core as to a peer, on channel 0, by the `p2p_frame` rules; the core's referee runs in `core.rs`.
+   `core/tickets.rs`: the matches it referees for another server's core, by ticket.
 3. `server.rs`: `Options`, `start_relay`, `Relay` (`id`, `port`, `close`), the handshake (hello, challenge, prove,
    welcome), keepalive, per-connection limits, peer handles, UDP.
 4. `limits.rs`: `RelayLimits` and `DEFAULT_LIMITS` (every count and rate a player can push on has a bound) and

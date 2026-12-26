@@ -350,6 +350,7 @@ impl SignIn {
                 allow_direct: b.allow_direct,
                 default_relay: b.default_relay.clone(),
                 known_relays: b.known_relays.clone(),
+                match_servers: b.match_servers.clone(),
             },
             now,
         );

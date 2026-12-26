@@ -38,6 +38,7 @@ fn the_option_reaches_the_state_and_the_set_up() {
             rand,
             log: Some(Box::new(|_| {})),
             paths: false,
+            server: String::new(),
         },
         0.0,
     );

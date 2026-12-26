@@ -323,6 +323,7 @@ fn run_host(h: &Value, away_back: bool) -> HostRun {
         rand: Box::new(TapeRand { draws, at: 0, sink: Arc::clone(&sink) }),
         log: Some(Box::new(move |line: &str| push(&log_sink, json!({ "ev": "log", "text": line })))),
         paths: false,
+        server: String::new(),
     };
     let flag = |k: &str| o[k] == true;
     let mut core = Core::new(opts, start);

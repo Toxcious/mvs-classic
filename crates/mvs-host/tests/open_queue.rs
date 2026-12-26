@@ -86,6 +86,7 @@ fn session(kind: SessionKind, host: &str) -> Run {
             rand,
             log: Some(Box::new(|_| {})),
             paths: false,
+            server: String::new(),
         },
         0.0,
     );

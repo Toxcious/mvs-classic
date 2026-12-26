@@ -21,6 +21,7 @@ use crate::core::{Core, MatchId, Played, PlayedId, PmDue, PmId, PmPhase, PreMatc
 use crate::draws::CombinedDraws;
 use crate::link::ConnKey;
 use crate::lobby::{base36, js_len};
+use crate::ways::At;
 
 /// A pick as a game sends it (pm.preview, pm.lock): a character of CHARACTERS ('' the default one) and a skin's
 /// name; None: not one (pickOf).
@@ -159,6 +160,10 @@ impl Core {
 
     /// The record is over: no timer, no player and no lobby holds it.
     pub(crate) fn drop_pre_match(&mut self, pm: PmId) {
+        let opened = self.pm_mut(pm).path.as_mut().and_then(|p| p.way.as_mut()).and_then(|w| w.opened.take());
+        let to: Vec<ConnKey> =
+            self.pm(pm).humans.iter().copied().chain(self.pm(pm).watchers.iter().flatten().copied()).collect();
+        self.close_way(opened, &to);
         self.pm_mut(pm).alive = false;
         self.clear_timers(pm);
         for k in self.pm(pm).humans.clone() {
@@ -296,6 +301,7 @@ impl Core {
                 }
             }
             _ => {
+                self.leave_way(k, At::Pm(pm));
                 let name = self.c(k).name.clone();
                 self.end_pre_match(pm, PmEndWhy::Left, &name);
             }
@@ -305,6 +311,7 @@ impl Core {
     /// A spectator leaves the lobby's pre-match it waits in (a lobby left, a lost link): it goes on without them.
     pub(crate) fn leave_watch_pm(&mut self, k: ConnKey) {
         let Some(pm) = self.c(k).watch_pm else { return };
+        self.leave_way(k, At::Pm(pm));
         self.cm(k).watch_pm = None;
         if let Some(p) = self.pms.get_mut(&pm) {
             p.watchers.iter_mut().filter(|w| **w == Some(k)).for_each(|w| *w = None);
@@ -611,7 +618,7 @@ impl Core {
             weather,
         );
         let played = self.new_played(pm, &setup, &peers);
-        let chosen = self.path_chosen(pm);
+        let way = self.pm_mut(pm).path.as_mut().and_then(|p| p.way.take());
         // (the port's own) a lobby's pm.begin as its spectators had it, for one who joins the match under way
         // (watch_late; its watcher index set there)
         let p = self.pm(pm);
@@ -638,7 +645,7 @@ impl Core {
         });
         if let Some(m) = self.matches.get_mut(&m) {
             m.played = Some(played);
-            m.chosen = chosen;
+            m.way = way;
             m.watch_begin = watch_begin;
         }
         // a lobby's record ends here (no set); a queue's waits for its match's result, as a lobby's with a vote

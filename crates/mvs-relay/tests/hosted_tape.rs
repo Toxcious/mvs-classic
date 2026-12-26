@@ -388,6 +388,7 @@ fn run_host(h: &Value) -> HostRun {
         rand: Box::new(TapeRand { draws, at: 0, sink: Arc::clone(&sink) }),
         log: None,
         paths: false,
+        server: String::new(),
     };
     core.start_host(&host, Some(lobby.clone()), opts, start);
     // the go's referee: the relay's, the tape's answer by its match

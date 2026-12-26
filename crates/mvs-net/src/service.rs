@@ -22,6 +22,7 @@
 pub mod api;
 pub mod custom;
 pub mod hosting;
+mod match_servers;
 pub mod page;
 pub mod party;
 pub mod path;
@@ -232,6 +233,8 @@ pub struct ServiceConfig {
     pub allow_direct: bool,
     pub default_relay: Option<String>,
     pub known_relays: Vec<KnownRelay>,
+    /// The servers a match may be played on beside the one its core runs on, by address (match_servers.rs).
+    pub match_servers: Vec<String>,
 }
 
 impl Default for ServiceConfig {
@@ -242,6 +245,7 @@ impl Default for ServiceConfig {
             allow_direct: true,
             default_relay: None,
             known_relays: Vec::new(),
+            match_servers: Vec::new(),
         }
     }
 }
@@ -274,6 +278,15 @@ enum SvcAsk {
     Invite {
         page: PageId,
         to: String,
+    },
+    /// A page's place in a match on another server, and that match's start (match_servers.rs).
+    MatchJoin {
+        page: PageId,
+        ticket: String,
+    },
+    MatchBegin {
+        page: PageId,
+        ticket: String,
     },
 }
 
@@ -454,6 +467,8 @@ pub struct NetService {
     /// number.
     relay_connects: Vec<RelayConnect>,
     connect_n: u32,
+    /// The servers a match may be played on, and the pages' places there (match_servers.rs).
+    servers: match_servers::MatchServers,
     /// The way to the relay as last told the pages (`NetEvent::Way`): slower, by TCP alone.
     slow: bool,
     /// The signed-in relay's cores run another version of the game's protocol (the one its sign-in's welcome named,
@@ -552,6 +567,7 @@ impl NetService {
             name_refused: Profanity::new(&BAD_WORDS),
             signin: false,
             relay_connects: Vec::new(),
+            servers: match_servers::MatchServers::default(),
             connect_n: 0,
             slow: false,
             relay_other: None,
@@ -614,6 +630,7 @@ impl NetService {
         }
         match m {
             NetRequest::Open(target) => {
+                self.servers_look(now);
                 self.with_session(page, now, |svc, s| s.end(svc, ClosedWhy::Replaced, now));
                 self.open(page, target, now);
             }
@@ -638,7 +655,9 @@ impl NetService {
                     // (a link to the referee app made before the match, while the path measured, was told to no
                     // page: Epic's word on it now)
                     let relayed = match on.flatten() {
-                        Some(Via::Backend(k)) => self.eos_of(k).and_then(|b| lock(&b).relayed(&referee)),
+                        Some(Via::Backend(k @ BackendKind::Epic)) => {
+                            self.eos_of(k).and_then(|b| lock(&b).relayed(&referee))
+                        }
                         _ => None,
                     };
                     if let Some(r) = relayed {
@@ -1010,7 +1029,11 @@ impl NetService {
 
     /// The way a match under `referee` goes when it is not the session's own: Epic, for a session with a match path
     /// whose referee is one of the path's humans or this player's app (match.go names its Epic id).
+    /// Another server, when the referee is one's (`servers_way`).
     fn match_on(&self, s: &Session, referee: &str) -> Option<Via> {
+        if let Some(way) = self.servers_way(s.base().page, referee) {
+            return Some(way);
+        }
         let path = s.path()?;
         let epic = Via::Backend(BackendKind::Epic);
         let me = self.me_on(epic);
@@ -1112,6 +1135,7 @@ impl NetService {
         self.accepts.shift_remove(&Via::Backend(kind));
         self.whys.insert(kind, Some(why.clone()));
         self.end_on(kind, why, now);
+        self.servers_lost(Via::Backend(kind), now);
         self.forget_backend(kind);
         self.ask_again(now);
         self.tell_status();
@@ -1229,7 +1253,11 @@ impl NetService {
         if c.relay != self.config.relay {
             self.relay_other = None;
         }
+        let servers = c.match_servers != self.config.match_servers;
         self.config = c;
+        if servers {
+            self.servers_set(now);
+        }
         // (turned off: forced from the next link on; turned on: for the friend games opened from now on)
         self.relay_check(now);
         self.settle(now);
@@ -2111,6 +2139,11 @@ impl NetService {
                         }
                     }
                 }
+                if channel == Channel::Match {
+                    for p in self.servers_pages(via) {
+                        self.with_session(p, now, |svc, s| s.match_packet(svc, &from, &bytes, now));
+                    }
+                }
                 for p in self.pages_on(via) {
                     if !self.on_via(p, via) {
                         continue;
@@ -2172,6 +2205,7 @@ impl NetService {
                     });
                 }
             }
+            BackendEvent::MatchNews(news) => self.servers_news(via, &news, now),
             BackendEvent::SignedOut(why) => self.signed_out(via, why, now),
             // (signin.rs holds a backend loaded signing in until its SignedIn: one started before it is taken as
             // signed in again here, its `me` now holding)
@@ -2211,6 +2245,7 @@ impl NetService {
                     let w = end.clone();
                     self.with_session(p, now, |svc, s| s.end(svc, w, now));
                 }
+                self.servers_lost(via, now);
             }
         }
     }
@@ -2272,6 +2307,12 @@ impl NetService {
                 }
                 self.who_answer = Some(answer);
                 self.answer_whos();
+            }
+            SvcAsk::MatchJoin { page, ticket } => self.place_joined(page, &ticket, r.map(|_| ()), now),
+            SvcAsk::MatchBegin { page, ticket } => {
+                if let Err(why) = r {
+                    self.place_unbegun(page, &ticket, &why, now);
+                }
             }
             SvcAsk::Invite { page, to } => {
                 if let Err(e) = r {
@@ -2344,6 +2385,7 @@ impl NetService {
 
     /// The sessions' starts under way (a direct host's, a link's), each one's result once it is there.
     fn poll_pending(&mut self, now: f64) {
+        self.servers_poll(now);
         let waiting: Vec<PageId> =
             self.pages.values().filter(|p| p.session.as_ref().is_some_and(Session::pending)).map(|p| p.id).collect();
         for p in waiting {
@@ -2465,6 +2507,7 @@ impl NetService {
             self.relay_check_queued = false;
             self.relay_check(now);
         }
+        self.servers_settle(now);
         self.settle_accepts();
     }
 

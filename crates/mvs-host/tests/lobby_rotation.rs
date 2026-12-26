@@ -141,6 +141,7 @@ fn rotation(n: usize) -> Lobby {
             rand,
             log: Some(Box::new(|_| {})),
             paths: false,
+            server: String::new(),
         },
         0.0,
     );

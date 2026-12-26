@@ -540,6 +540,8 @@ pub struct OnlineBackends {
     /// The relays this player has said yes to once (a code for another asks first, `NetEvent::Ask`), by address, with
     /// the key id each proved.
     pub known_relays: Vec<KnownRelay>,
+    /// The servers a match may be played on, by address (`service::ServiceConfig::match_servers`).
+    pub match_servers: Vec<String>,
 }
 
 /// One backend's sign-in, for the launcher's status lines and the pages: `on` it is in

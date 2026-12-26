@@ -201,7 +201,7 @@ impl Eos {
                 self.log(&format!("signed out: {why}"));
                 self.signed_out = Some(why);
             }
-            BackendEvent::Listing { .. } => {}
+            BackendEvent::Listing { .. } | BackendEvent::MatchNews(_) => {}
         }
     }
 

@@ -108,6 +108,7 @@ impl P {
             lan: relay.is_none().then(|| LanOptions { direct: direct.clone(), port: free_port() }),
             allow_direct: true,
             default_relay: None,
+            match_servers: Vec::new(),
             known_relays: Vec::new(),
         };
         net.backends(backends, direct);

@@ -692,7 +692,7 @@ impl OnlineTab {
                 self.status = Note::new(w::not_reached(&why, saved), Tone::Bad);
                 None
             }
-            RelayProbe::Found { version, relay, ms, udp, proto } => {
+            RelayProbe::Found { version, relay, ms, udp, proto, .. } => {
                 let address = text.trim();
                 match self.expected(s, address) {
                     Some((want, true)) if want != relay => {
@@ -993,7 +993,7 @@ mod tests {
     const ID_B: &str = "rfedcba9876543210fedcba9876543210";
 
     fn found(id: &str) -> Look {
-        RelayProbe::Found { version: 7, relay: id.into(), ms: 20, udp: true, proto: Some(PROTOCOL) }
+        RelayProbe::Found { version: 7, relay: id.into(), ms: 20, udp: true, proto: Some(PROTOCOL), matches: None }
     }
 
     /// A tab over an online.json whose relay is `relay.example` pinned to ID_A.
@@ -1153,7 +1153,14 @@ mod tests {
     fn a_look_at_a_relay_of_another_version_warns() {
         let mut tab = default_tab();
         let mut s = OnlineSetting::default();
-        let other = RelayProbe::Found { version: 7, relay: ID_A.into(), ms: 20, udp: true, proto: Some(PROTOCOL - 1) };
+        let other = RelayProbe::Found {
+            version: 7,
+            relay: ID_A.into(),
+            ms: 20,
+            udp: true,
+            proto: Some(PROTOCOL - 1),
+            matches: None,
+        };
         assert_eq!(
             look_answer(&mut tab, &mut s, "mine.example:9000", other.clone()),
             Some(w::relay_saved("mine.example:9000"))
@@ -1169,7 +1176,7 @@ mod tests {
         assert_eq!(tab.view(&s).summary, summary(Way::Relay, Way::Relay));
         // (none said, an older relay: as before; this game's: the relay)
         for proto in [None, Some(PROTOCOL)] {
-            let r = RelayProbe::Found { version: 7, relay: ID_A.into(), ms: 20, udp: true, proto };
+            let r = RelayProbe::Found { version: 7, relay: ID_A.into(), ms: 20, udp: true, proto, matches: None };
             look_answer(&mut tab, &mut s, "mine.example:9000", r);
             assert_eq!(tab.status, Note::new(w::reached(20, 7, true), Tone::Ok));
             assert_eq!(tab.view(&s).summary, summary(Way::Relay, Way::Relay));

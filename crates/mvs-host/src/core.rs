@@ -92,6 +92,8 @@ pub(crate) enum Due {
     Pm(PmId, PmDue),
     /// A measured path's wait for its reports (path.rs).
     PathWait(PmId),
+    /// The wait for a match's seats on another server, by its ticket (ways.rs).
+    OpenLate(String),
     /// (the port's own) The end of Winner Stays On's lobby stop (`HostTimes::rotation_ms`).
     RotationStop,
 }
@@ -174,6 +176,9 @@ pub(crate) struct Client {
     pub epic: Option<String>,
     /// its round trip to the relay (ms): its hello's, then its latest queue.join's
     pub relay_rtt: Option<f64>,
+    /// the match servers its player allows, by id with its round trip to each (ms; path.rs `on_srv_list`); None: a
+    /// game that names none
+    pub servers: Option<Vec<(String, f64)>>,
     /// its hello's Direct connections setting
     pub direct: Option<bool>,
     /// (the port's own) its hello's `rematch`: its game takes a lobby match's rematch vote
@@ -208,9 +213,9 @@ pub(crate) struct Match {
     pub refereed: bool,
     /// each slot's team (the setup's, else slot % team count): a team chat's readers
     pub teams: Vec<u32>,
-    /// the human its path chose to referee it and that one's Epic id (path.rs), from its start
-    pub chosen: Option<crate::path::Chosen>,
-    /// from the go: the chosen human whose app referees it (with `refereed`); None the core's referee
+    /// the way its path took, from its start (ways.rs); None: this server's referee, unmeasured
+    pub way: Option<crate::ways::Way>,
+    /// from the go: the chosen human whose app referees it (with `refereed`); None a server's referee
     pub by: Option<ConnKey>,
     /// (the port's own) a lobby match's pm.begin and match.start as a spectator's (`watcher` none, set per
     /// spectator): what one who joins it under way is sent (`Core::watch_late`)
@@ -392,6 +397,8 @@ pub struct Core {
     pub(crate) referee: Option<Box<dyn MatchReferee>>,
     /// HostOptions::paths
     pub(crate) paths: bool,
+    /// HostOptions::server
+    pub(crate) server: String,
     pub(crate) rand: Box<dyn HostRand>,
     log_out: Option<HostLog>,
     pub(crate) name_refused: Profanity,
@@ -538,6 +545,7 @@ impl Core {
             times: o.times,
             referee: o.referee,
             paths: o.paths,
+            server: o.server,
             rand: o.rand,
             log_out: o.log,
             name_refused: Profanity::new(&BAD_WORDS),
@@ -631,6 +639,7 @@ impl Core {
             pm: None,
             epic: None,
             relay_rtt: None,
+            servers: None,
             direct: None,
             rematch: false,
         };
@@ -767,6 +776,7 @@ impl Core {
             Due::PartyLate(t) => self.party_late(t),
             Due::ProfileAnswer { asked, asker } => self.profile_timeout(&asked, &asker),
             Due::PathWait(pm) => self.path_wait(pm, id),
+            Due::OpenLate(ticket) => self.open_late(&ticket),
             Due::RotationStop => self.rotation_stop_over(),
             Due::Pm(pm, due) => {
                 let alive = self.pms.get_mut(&pm).is_some_and(|p| {
@@ -1077,13 +1087,18 @@ impl Core {
             "path.report" => self.on_path_report(k, m),
             "ref.news" => self.on_ref_news(k, m),
             "ref.lost" => self.on_ref_lost(k),
+            "srv.list" => self.on_srv_list(k, m),
+            "srv.ready" => self.on_srv_ready(k, m),
+            "srv.failed" => self.on_srv_failed(k, m),
+            "srv.lost" => self.on_srv_lost(k, m),
+            "srv.news" => self.on_srv_news(k, m),
             _ => {}
         }
     }
 }
 
 /// The message types the core answers (the handlers).
-const HANDLERS: [&str; 43] = [
+const HANDLERS: [&str; 48] = [
     "hello",
     "ping",
     "profile.icon",
@@ -1127,4 +1142,9 @@ const HANDLERS: [&str; 43] = [
     "path.report",
     "ref.news",
     "ref.lost",
+    "srv.list",
+    "srv.ready",
+    "srv.failed",
+    "srv.lost",
+    "srv.news",
 ];

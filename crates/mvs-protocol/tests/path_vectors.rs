@@ -1,6 +1,6 @@
 //! The match's path rule (`mvs_protocol::path`) on vectors: whether a match is measured and who referees it.
 
-use mvs_protocol::path::{PathChoice, PathInput, choose, should_measure};
+use mvs_protocol::path::{PathChoice, PathInput, choose, rtt_to, should_measure};
 
 /// One case: by human index the round trips to the relay, who is on Epic, the round trips each would report to each
 /// other one (ms), whether it is measured and the choice.
@@ -24,7 +24,7 @@ fn sym(n: usize, pairs: &[(usize, usize, Option<f64>)]) -> Vec<Vec<Option<f64>>>
 }
 
 fn vectors() -> Vec<PathVector> {
-    use PathChoice::{Player, Relay};
+    use PathChoice::{Player, Server};
     vec![
         PathVector {
             name: "near players are not measured",
@@ -32,7 +32,7 @@ fn vectors() -> Vec<PathVector> {
             epic: vec![true, true],
             links: sym(2, &[(0, 1, Some(10.0))]),
             measure: false,
-            want: Relay,
+            want: Server(0),
         },
         PathVector {
             name: "a far pair with a short Epic way takes the first player",
@@ -56,7 +56,7 @@ fn vectors() -> Vec<PathVector> {
             epic: vec![true, true],
             links: sym(2, &[(0, 1, None)]),
             measure: true,
-            want: Relay,
+            want: Server(0),
         },
         PathVector {
             name: "a human without Epic is not measured",
@@ -64,7 +64,7 @@ fn vectors() -> Vec<PathVector> {
             epic: vec![true, false],
             links: sym(2, &[(0, 1, Some(20.0))]),
             measure: false,
-            want: Relay,
+            want: Server(0),
         },
         PathVector {
             name: "a gain under 20 ms keeps the relay",
@@ -72,7 +72,7 @@ fn vectors() -> Vec<PathVector> {
             epic: vec![true, true],
             links: sym(2, &[(0, 1, Some(161.0))]),
             measure: true,
-            want: Relay,
+            want: Server(0),
         },
         PathVector {
             name: "a gain of 20 ms exactly takes the player",
@@ -88,7 +88,7 @@ fn vectors() -> Vec<PathVector> {
             epic: vec![true, true],
             links: sym(2, &[(0, 1, Some(20.0))]),
             measure: false,
-            want: Relay,
+            want: Server(0),
         },
         PathVector {
             name: "a pair's round trip is the larger report",
@@ -96,7 +96,7 @@ fn vectors() -> Vec<PathVector> {
             epic: vec![true, true],
             links: vec![vec![None, Some(10.0)], vec![Some(170.0), None]],
             measure: true,
-            want: Relay,
+            want: Server(0),
         },
         PathVector {
             name: "a missing report is a failed link",
@@ -104,7 +104,7 @@ fn vectors() -> Vec<PathVector> {
             epic: vec![true, true],
             links: vec![vec![None, Some(30.0)], vec![]],
             measure: true,
-            want: Relay,
+            want: Server(0),
         },
         PathVector {
             name: "three humans: the one between the others",
@@ -163,13 +163,14 @@ fn vectors() -> Vec<PathVector> {
 #[test]
 fn the_vectors_hold() {
     for v in vectors() {
-        assert_eq!(should_measure(&v.relay, &v.epic), v.measure, "{}: measure", v.name);
+        assert_eq!(should_measure(std::slice::from_ref(&v.relay), &v.epic), v.measure, "{}: measure", v.name);
         // (a match not measured is chosen with no links, as the core does)
         let links = if v.measure { v.links.clone() } else { Vec::new() };
-        let o = choose(&PathInput { relay_rtt: v.relay.clone(), links });
-        assert_eq!(o.choice, v.want, "{}: choice", v.name);
-        if let PathChoice::Player(r) = o.choice {
-            assert_eq!(o.rtt_to_referee[r], Some(0.0), "{}: the referee's own", v.name);
+        let input = PathInput { humans: v.relay.len(), servers: vec![v.relay.clone()], links };
+        let choice = choose(&input).order[0];
+        assert_eq!(choice, v.want, "{}: choice", v.name);
+        if let PathChoice::Player(r) = choice {
+            assert_eq!(rtt_to(&input, choice)[r], Some(0.0), "{}: the referee's own", v.name);
         }
     }
 }

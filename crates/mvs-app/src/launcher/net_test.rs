@@ -127,7 +127,7 @@ fn test(o: &TestOptions, all: bool) -> TestResult {
     });
     let (relay, udp, proved, relay_proto) = match probe {
         None => (Err(String::new()), None, String::new(), None),
-        Some(RelayProbe::Found { version, relay, ms, udp, proto }) => (Ok((ms, version)), Some(udp), relay, proto),
+        Some(RelayProbe::Found { version, relay, ms, udp, proto, .. }) => (Ok((ms, version)), Some(udp), relay, proto),
         Some(RelayProbe::Failed(why)) => (Err(why), None, String::new(), None),
     };
     let lan = if all { lan_test(b.lan.as_ref().map(|l| l.port), o.loopback) } else { LanPort::Off };
@@ -164,6 +164,7 @@ fn epic_test(b: &OnlineBackends) -> Result<(), OffWhy> {
         allow_direct: false,
         default_relay: b.default_relay.clone(),
         known_relays: Vec::new(),
+        match_servers: Vec::new(),
     };
     let direct = mvs_net::service::api::DirectOptions {
         key_file: PathBuf::new(),

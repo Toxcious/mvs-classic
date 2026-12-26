@@ -296,6 +296,7 @@ impl Hosting {
                 rand: svc.host_rand(),
                 log: svc.host_log(),
                 paths: false,
+                server: String::new(),
             },
             now,
         );

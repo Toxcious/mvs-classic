@@ -30,6 +30,7 @@ fn backends(allow_direct: bool) -> Box<OnlineBackends> {
         lan: None,
         allow_direct,
         default_relay: None,
+        match_servers: Vec::new(),
         known_relays: Vec::new(),
     })
 }

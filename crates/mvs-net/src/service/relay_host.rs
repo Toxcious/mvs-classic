@@ -145,7 +145,7 @@ impl RelayHosted {
     }
 
     /// The path's texts for the core, on the link to it (`path::said`).
-    fn path_said(&mut self, svc: &mut NetService, now: f64) {
+    pub(crate) fn path_said(&mut self, svc: &mut NetService, now: f64) {
         if !path::said(&mut self.path, svc, &self.base, self.g.as_ref()) {
             self.end(svc, ClosedWhy::SendFailed, now);
         }
@@ -743,15 +743,15 @@ mod tests {
         let base = SessionBase::new(PageId(0), Some(BackendKind::Relay), true, false);
         let hello = r#"{"t":"hello","proto":26,"name":"n","app":"a"}"#;
         assert_eq!(
-            hello_text(&svc, &base, hello),
+            hello_text(&mut svc, &base, hello),
             r#"{"t":"hello","proto":26,"name":"n","app":"a","direct":true}"#,
             "no Epic, no relay round trip"
         );
         svc.start_backend(BackendKind::Epic, Box::new(net.player(Some("e\"1"), BackendKind::Epic)), 0.0);
-        let t = hello_text(&svc, &base, hello);
+        let t = hello_text(&mut svc, &base, hello);
         assert_eq!(t, r#"{"t":"hello","proto":26,"name":"n","app":"a","epic":"e\"1","direct":true}"#);
         let own = r#"{"t":"hello","epic":"x","direct":false}"#;
-        assert_eq!(hello_text(&svc, &base, own), own, "the page's keys stay");
-        assert_eq!(hello_text(&svc, &base, r#"{"t":"ping"}"#), r#"{"t":"ping"}"#);
+        assert_eq!(hello_text(&mut svc, &base, own), own, "the page's keys stay");
+        assert_eq!(hello_text(&mut svc, &base, r#"{"t":"ping"}"#), r#"{"t":"ping"}"#);
     }
 }

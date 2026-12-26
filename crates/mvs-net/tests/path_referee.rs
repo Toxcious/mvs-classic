@@ -9,7 +9,9 @@
 //! Epic leaves the match to the relay, or does not join one that a player's app referees.
 //! Real sockets and the wall clock.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,9 +23,10 @@ use mvs_net::backend::memory::{MemoryBackend, MemoryNet, MemoryNetOptions};
 use mvs_net::backend::{Ask, Backend, BackendEvent, BackendKind, Channel, Listed, Presence, RelayMode};
 use mvs_net::link::relay::key::RelayKey;
 use mvs_net::link::relay::{ClientOptions, NetFaults, RelayClient};
-use mvs_net::service::api::{NetEvent, NetRequest, SessionTarget};
+use mvs_net::service::api::{DirectOptions, NetEvent, NetRequest, SessionTarget};
 use mvs_net::service::page::PageId;
 use mvs_net::service::{NetService, ServiceConfig, ServiceOptions};
+use mvs_protocol::match_server::{OPEN_WAIT_MS, is_ticket};
 use mvs_protocol::match_wire::{
     INPUT_BYTES, INPUT_DELAY, MAX_SLOTS, MSG_INPUT, MSG_RULED, NO_END, RESUME_MS, SILENT_MS, WatchAck, input_header,
     runs,
@@ -34,20 +37,66 @@ use mvs_relay::server::{Options, start_relay};
 
 /// A relay on 127.0.0.1 on a thread of its own (it runs to the test's end): its address.
 fn relay() -> String {
+    let (address, stop) = relay_to_stop();
+    std::mem::forget(stop);
+    address
+}
+
+/// A relay as [`relay`]'s, gone (its connections cut, nothing said) once the sender is used or dropped.
+fn relay_to_stop() -> (String, mpsc::Sender<()>) {
     let (tx, rx) = mpsc::channel();
+    let (stop, stopped) = mpsc::channel::<()>();
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         let local = tokio::task::LocalSet::new();
         rt.block_on(local.run_until(async move {
             let r = start_relay(Options { host: "127.0.0.1".into(), port: 0, ..Options::default() }).expect("a relay");
             let _ = tx.send(r.port);
-            loop {
-                tokio::time::sleep(Duration::from_secs(3600)).await;
+            while stopped.try_recv() == Err(mpsc::TryRecvError::Empty) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
         }));
     });
     let port = rx.recv_timeout(Duration::from_secs(10)).expect("the relay's port");
-    format!("127.0.0.1:{port}")
+    (format!("127.0.0.1:{port}"), stop)
+}
+
+/// A way to `to` (TCP alone) that takes `delay` each way and, once frozen, takes everything and passes nothing on: its
+/// address.
+fn way_to(to: &str, delay: Duration, frozen: &Arc<AtomicBool>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let address = listener.local_addr().expect("an address").to_string();
+    let (to, frozen) = (to.to_string(), frozen.clone());
+    std::thread::spawn(move || {
+        for c in listener.incoming().map_while(Result::ok) {
+            let Ok(s) = TcpStream::connect(&to) else { continue };
+            pass_on(c.try_clone().expect("a socket"), s.try_clone().expect("a socket"), delay, frozen.clone());
+            pass_on(s, c, delay, frozen.clone());
+        }
+    });
+    address
+}
+
+/// One direction of a way: what `from` says goes to `to`, `delay` later.
+fn pass_on(mut from: TcpStream, mut to: TcpStream, delay: Duration, frozen: Arc<AtomicBool>) {
+    let (tx, rx) = mpsc::channel::<(Instant, Vec<u8>)>();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = from.read(&mut buf) {
+            if !frozen.load(Ordering::SeqCst) && tx.send((Instant::now() + delay, buf[..n].to_vec())).is_err() {
+                return;
+            }
+        }
+    });
+    std::thread::spawn(move || {
+        for (at, bytes) in rx {
+            std::thread::sleep(at.saturating_duration_since(Instant::now()));
+            if to.write_all(&bytes).is_err() {
+                break;
+            }
+        }
+        let _ = to.shutdown(Shutdown::Both);
+    });
 }
 
 /// A memory Epic backend whose delivery can be held both ways: while held, nothing it is sent goes and nothing for
@@ -196,6 +245,18 @@ struct P {
 impl P {
     /// A player on the relay (`delay_ms` each way) and, with `epic`, on the memory Epic as that id.
     fn new(address: &str, net: &MemoryNet, name: &str, epic: Option<&str>, delay_ms: f64, epoch: Instant) -> P {
+        P::listing(address, &[], net, name, epic, delay_ms, epoch)
+    }
+    /// [`P::new`] with a list of the servers its matches may be played on, each near it.
+    fn listing(
+        address: &str,
+        servers: &[&str],
+        net: &MemoryNet,
+        name: &str,
+        epic: Option<&str>,
+        delay_ms: f64,
+        epoch: Instant,
+    ) -> P {
         let now = ms(epoch);
         let log = Arc::new(Mutex::new(Vec::new()));
         let lines = log.clone();
@@ -203,10 +264,16 @@ impl P {
             lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(l.to_string());
         });
         let mut svc = NetService::new(ServiceOptions { epoch, log: Some(sink), ..ServiceOptions::default() }, now);
-        svc.configure(ServiceConfig { relay: Some(address.to_string()), ..ServiceConfig::default() }, now);
+        // (the player's one key, as every relay link of the program has it)
+        let key_file = key_file();
+        let key = RelayKey::load(&key_file).expect("a key");
+        let direct = DirectOptions { key_file, product: "mvs-test".into(), version: "0".into(), loopback: true };
+        svc.set_direct(Some(direct));
+        let match_servers = servers.iter().map(|s| (*s).to_string()).collect();
+        svc.configure(ServiceConfig { relay: Some(address.to_string()), match_servers, ..Default::default() }, now);
         let mut o = ClientOptions::new("mvs-test 0", epoch);
         o.faults = NetFaults { delay_ms, ..NetFaults::default() };
-        let c = RelayClient::connect(address, &RelayKey::fresh(), &o).expect("signed in to the relay");
+        let c = RelayClient::connect(address, &key, &o).expect("signed in to the relay");
         let me = Backend::me(&c).to_string();
         svc.start_backend(BackendKind::Relay, Box::new(c), now);
         let held = Arc::new(AtomicBool::new(false));
@@ -277,6 +344,14 @@ impl P {
     fn logged(&self, part: &str) -> bool {
         self.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|l| l.contains(part))
     }
+}
+
+/// A key file of a player's own in the temp folder.
+fn key_file() -> std::path::PathBuf {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!("mvs-path-referee-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a folder");
+    dir.join(format!("{}.key", N.fetch_add(1, Ordering::SeqCst)))
 }
 
 fn ms(epoch: Instant) -> f64 {
@@ -805,4 +880,192 @@ fn a_late_spectator_is_sent_an_apps_match_from_its_start() {
     assert!(have.iter().all(|&t| t > 150), "the streams from their start: {have:?}");
     assert!(!ps[2].has("match.start", |_| true), "a spectator without Epic is not joined");
     watched_to_the_end(&mut ps, 3, 150, &net, epoch);
+}
+
+/// The go's referee is a match server's (its match's ticket).
+fn on_a_server(referee: &str) -> bool {
+    referee.strip_suffix(".m1").is_some_and(is_ticket)
+}
+
+/// Players far from the relay their lobby is on, and a second server near them all (`near`: its address), each with
+/// both in its list, and with Epic where `epic` says.
+fn with_a_server(near: &str, epic: &[bool]) -> (Vec<P>, MemoryNet, Instant) {
+    with_a_server_and_epic(near, epic, 50.0, 5.0)
+}
+
+/// [`with_a_server`] with a round trip of `main_ms` to the main server and Epic's links `epic_ms` long each way.
+fn with_a_server_and_epic(near: &str, epic: &[bool], main_ms: f64, epic_ms: f64) -> (Vec<P>, MemoryNet, Instant) {
+    let main = relay();
+    let epoch = Instant::now();
+    let net = MemoryNet::new(MemoryNetOptions { delay_ms: epic_ms, ..Default::default() }, ms(epoch));
+    let names = ["Velma", "Fred", "Daphne"];
+    let mut ps: Vec<P> = (epic.iter().enumerate())
+        .map(|(i, &on)| {
+            let id = format!("e{i}");
+            P::listing(&main, &[&main, near], &net, names[i], on.then_some(id.as_str()), main_ms, epoch)
+        })
+        .collect();
+    pump(&mut ps, &net, epoch, 2500.0);
+    until(&mut ps, &net, epoch, 5000.0, "both servers found", |ps| {
+        ps.iter().all(|p| p.svc.match_servers().1.len() == 2)
+    });
+    (ps, net, epoch)
+}
+
+/// Every page got a pm.path that names a server.
+fn path_names_a_server(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
+    until(ps, net, epoch, 6000.0, "pm.path to a server", |ps| ps.iter().all(|p| p.has("pm.path", named)));
+}
+
+fn named(m: &Value) -> bool {
+    m["referee"] == -1 && m["server"].is_string()
+}
+
+/// A match on a second server from its queue to its end: refereed there, its news of a player that leaves passed on to
+/// the core, the places there given up after.
+#[test]
+fn a_far_queue_match_is_played_on_a_near_server() {
+    let (mut ps, net, epoch) = with_a_server(&relay(), &[true, true]);
+    queue_to_pm(&mut ps, &net, epoch);
+    path_names_a_server(&mut ps, &net, epoch);
+    let (slots, referee) = pm_to_go(&mut ps, &net, epoch, true);
+    assert!(on_a_server(&referee), "the second server referees: {referee}");
+    assert!(ps.iter().all(|p| p.svc.match_servers().0 == 1), "each player has its place there");
+    let mut tick = 2;
+    play(&mut ps, &net, epoch, &slots, &mut tick, 10, None);
+    assert!(ps.iter().all(|p| p.packets() > 5), "ruled both ways: {} / {}", ps[0].packets(), ps[1].packets());
+    ps[1].say("match.leave", json!({}), epoch);
+    ps[1].post(NetRequest::MatchEnd, epoch);
+    let gone = |m: &Value| m["slot"] == u64::from(slots[1]);
+    until(&mut ps, &net, epoch, 5000.0, "the leaver told", |ps| ps[0].has("match.left", gone));
+    ps[0].say("match.result", json!({ "team": 0 }), epoch);
+    ps[0].say("match.leave", json!({}), epoch);
+    ps[0].post(NetRequest::MatchEnd, epoch);
+    until(&mut ps, &net, epoch, 3000.0, "the places given up", |ps| ps.iter().all(|p| p.svc.match_servers().0 == 0));
+}
+
+/// A player that falls silent on the second server: its news make the core tell it away, then gone.
+#[test]
+fn a_silent_player_on_a_server_is_told_away_then_gone() {
+    let (mut ps, net, epoch) = with_a_server(&relay(), &[false, false]);
+    custom_to_pm(&mut ps, &net, epoch);
+    path_names_a_server(&mut ps, &net, epoch);
+    let (slots, referee) = pm_to_go(&mut ps, &net, epoch, false);
+    assert!(on_a_server(&referee), "the second server referees: {referee}");
+    let mut tick = 2;
+    play(&mut ps, &net, epoch, &slots, &mut tick, 5, None);
+    let away = |m: &Value| m["slot"] == u64::from(slots[1]) && m["away"] == true;
+    play(&mut ps, &net, epoch, &slots, &mut tick, ((SILENT_MS + 1500.0) / 100.0) as u32, Some(1));
+    assert!(ps[0].has("match.away", away), "the silent player told away");
+    let left = |m: &Value| m["slot"] == u64::from(slots[1]);
+    play(&mut ps, &net, epoch, &slots, &mut tick, ((RESUME_MS - SILENT_MS + 1500.0) / 100.0) as u32, Some(1));
+    assert!(ps[0].has("match.left", left), "the silent player gone");
+}
+
+/// The second way of a match whose first server took no one: the lobby's own server (a pm.path with no `server`).
+fn falls_to_the_lobbys_server(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
+    path_names_a_server(ps, net, epoch);
+    until(ps, net, epoch, OPEN_WAIT_MS + 3000.0, "the next way", |ps| {
+        ps.iter().all(|p| p.has("pm.path", |m| m["referee"] == -1 && m["server"].is_null()))
+    });
+    let (slots, referee) = pm_to_go(ps, net, epoch, false);
+    assert!(relays(&referee), "the lobby's server referees: {referee}");
+    let mut tick = 2;
+    play(ps, net, epoch, &slots, &mut tick, 5, None);
+    assert!(ps.iter().all(|p| p.packets() > 0), "ruled both ways");
+    assert!(ps.iter().all(|p| p.svc.match_servers().0 == 0), "no place is kept on the first");
+}
+
+/// A server gone since it was measured is passed over.
+#[test]
+fn a_server_that_is_gone_gives_the_next_way() {
+    let (near, stop) = relay_to_stop();
+    let (mut ps, net, epoch) = with_a_server(&near, &[true, true]);
+    drop(stop);
+    pump(&mut ps, &net, epoch, 200.0);
+    custom_to_pm(&mut ps, &net, epoch);
+    falls_to_the_lobbys_server(&mut ps, &net, epoch);
+    assert!(ps.iter().any(|p| p.logged("match server: no place")), "a player could not reach it");
+}
+
+/// A server that takes the players' links and answers nothing is given up after OPEN_WAIT_MS.
+#[test]
+fn a_server_that_does_not_answer_gives_the_next_way() {
+    let frozen = Arc::new(AtomicBool::new(false));
+    let near = way_to(&relay(), Duration::ZERO, &frozen);
+    let (mut ps, net, epoch) = with_a_server(&near, &[false, false]);
+    frozen.store(true, Ordering::SeqCst);
+    custom_to_pm(&mut ps, &net, epoch);
+    falls_to_the_lobbys_server(&mut ps, &net, epoch);
+}
+
+/// The next way is a player's app: the links to it, measured before the server was taken, still stand when the server
+/// fails.
+#[test]
+fn a_server_that_does_not_answer_gives_a_players_app() {
+    let frozen = Arc::new(AtomicBool::new(false));
+    // (a round trip past NEAR_MS, so Epic is measured, and Epic a little longer)
+    let near = way_to(&relay(), Duration::from_millis(32), &frozen);
+    let (mut ps, net, epoch) = with_a_server_and_epic(&near, &[true, true], 200.0, 75.0);
+    frozen.store(true, Ordering::SeqCst);
+    custom_to_pm(&mut ps, &net, epoch);
+    path_names_a_server(&mut ps, &net, epoch);
+    until(&mut ps, &net, epoch, OPEN_WAIT_MS + 3000.0, "pm.path to a player", |ps| {
+        ps.iter().all(|p| p.has("pm.path", |m| m["referee"].as_i64().is_some_and(|r| r >= 0)))
+    });
+    let (slots, referee) = pm_to_go(&mut ps, &net, epoch, false);
+    referee_of(&ps, &referee);
+    let mut tick = 2;
+    play(&mut ps, &net, epoch, &slots, &mut tick, 10, None);
+    assert!(ps.iter().all(|p| p.packets() > 0), "ruled both ways: {} / {}", ps[0].packets(), ps[1].packets());
+}
+
+/// A server that goes down in the match ends it on every page.
+#[test]
+fn a_server_lost_in_the_match_ends_it() {
+    let (near, stop) = relay_to_stop();
+    let (mut ps, net, epoch) = with_a_server(&near, &[false, false]);
+    custom_to_pm(&mut ps, &net, epoch);
+    let (slots, referee) = pm_to_go(&mut ps, &net, epoch, false);
+    assert!(on_a_server(&referee), "the second server referees: {referee}");
+    let mut tick = 2;
+    play(&mut ps, &net, epoch, &slots, &mut tick, 5, None);
+    drop(stop);
+    let over = play_until(&mut ps, &net, epoch, &slots, &mut tick, RESUME_MS + 10000.0, |ps| {
+        ps.iter().all(|p| p.has("match.left", |_| true))
+    });
+    assert!(over, "the match ends on every page");
+}
+
+/// A spectator is sent a match on the second server to its end.
+#[test]
+fn a_spectator_is_sent_a_servers_match_to_its_end() {
+    let (mut ps, net, epoch) = with_a_server(&relay(), &[false, false, false]);
+    let code = custom_lobby(&mut ps[..2], &net, epoch);
+    spectate(&mut ps, 2, &code, &net, epoch);
+    start(&mut ps, &net, epoch);
+    let (slots, referee) = pm_to_go(&mut ps, &net, epoch, false);
+    assert!(on_a_server(&referee), "the second server referees: {referee}");
+    let mut tick = 2;
+    play(&mut ps, &net, epoch, &slots, &mut tick, 20, None);
+    for p in ps.iter_mut().take(2) {
+        p.say("match.result", json!({ "team": 0 }), epoch);
+        p.say("match.leave", json!({}), epoch);
+        p.post(NetRequest::MatchEnd, epoch);
+    }
+    until(&mut ps, &net, epoch, 5000.0, "the spectator told the end", |ps| {
+        ps[2].has("match.left", |m| m["slot"] == -1)
+    });
+    let mut player = Watch::new(0);
+    player.take(&ps[0].events, 0.0);
+    // (a watcher with every ruled tick may be let go before its streams' end marks reach it: the core's word that the
+    // match is over stands for them)
+    until(&mut ps, &net, epoch, 5000.0, "both streams whole", |ps| {
+        let have = ps[2].watch.as_ref().expect("watching").have;
+        (0..2).all(|s| have[s] > 60 && have[s] >= player.have[s])
+    });
+    ps[2].say("match.leave", json!({}), epoch);
+    ps[2].post(NetRequest::MatchEnd, epoch);
+    ps[2].watch = None;
+    until(&mut ps, &net, epoch, 3000.0, "the places given up", |ps| ps.iter().all(|p| p.svc.match_servers().0 == 0));
 }

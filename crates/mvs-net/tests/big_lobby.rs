@@ -55,6 +55,7 @@ fn lobby() -> (Core, Vec<mvs_host::ConnKey>, Vec<Log>) {
             rand,
             log: Some(Box::new(|_| {})),
             paths: false,
+            server: String::new(),
         },
         0.0,
     );

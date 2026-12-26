@@ -68,6 +68,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use indexmap::{IndexMap, IndexSet};
+use mvs_protocol::match_server::{SignedNews, is_ticket};
 use mvs_protocol::match_wire::{MAX_PACKET, MAX_SLOTS, packet_fits};
 use mvs_protocol::referee::{Referee, RefereeOut, SlotNews};
 use mvs_protocol::relay_seal::{
@@ -299,6 +300,8 @@ pub enum RelayEvent {
         tag: u32,
         result: Result<Value, RelayError>,
     },
+    /// The relay's news of a slot of a match it referees for another server's core (`match.join`).
+    MatchNews(SignedNews),
     /// The connection has ended, and why.
     SignedOut(String),
 }
@@ -328,6 +331,8 @@ struct Welcome {
     /// The game protocol of the cores the relay hosts, as its welcome said (None: it did not say, or not as a whole
     /// number).
     proto: Option<u32>,
+    /// The form of other servers' matches the relay referees (None: it takes none).
+    matches: Option<u32>,
     /// What this client sends with after its prove, frames and datagrams (relay_seal), derived at the challenge.
     tx: TxSeal,
     /// What the relay's datagrams are opened with.
@@ -592,6 +597,7 @@ fn start(
                     ms: *ms,
                     resumed: m.get("resumed").and_then(Value::as_u64),
                     proto: welcome_proto(&m),
+                    matches: welcome_number(&m, "matches"),
                     tx,
                     datagrams,
                     tcp,
@@ -602,13 +608,15 @@ fn start(
     }
 }
 
-/// The welcome's `proto`, leniently: None when it is missing or not a whole number that fits a u32 (an older relay
-/// sends none).
+/// The welcome's `proto`, leniently (an older relay sends none).
 fn welcome_proto(m: &Map<String, Value>) -> Option<u32> {
-    let p = m
-        .get("proto")
-        .and_then(Value::as_f64)
-        .filter(|p| p.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(p))?;
+    welcome_number(m, "proto")
+}
+
+/// A number of the welcome's: None when it is missing or not a whole number that fits a u32.
+fn welcome_number(m: &Map<String, Value>, key: &str) -> Option<u32> {
+    let p =
+        m.get(key).and_then(Value::as_f64).filter(|p| p.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(p))?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "checked to be a whole u32 above")]
     Some(p as u32)
 }
@@ -862,7 +870,8 @@ fn is_referee_id(id: &str) -> bool {
     let Some((owner, n)) = id.rsplit_once(".m") else { return false };
     let hex = owner.strip_prefix('r').unwrap_or("");
     let player = hex.len() == 32 && hex.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c));
-    (player || is_host_id(owner)) && !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())
+    // (a match of another server's core: its ticket)
+    (player || is_host_id(owner) || is_ticket(owner)) && !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())
 }
 
 impl Net {
@@ -1110,6 +1119,11 @@ impl Net {
             "listing" => {
                 if let Ok(WireMessage::Listing { lobby, info }) = serde_json::from_value(Value::Object(m.clone())) {
                     self.event(RelayEvent::Listing { lobby, info });
+                }
+            }
+            "matchNews" => {
+                if let Ok(WireMessage::MatchNews { news }) = serde_json::from_value(Value::Object(m.clone())) {
+                    self.event(RelayEvent::MatchNews(news));
                 }
             }
             "ping" => self.write_json(&ClientMessage::Pong),
@@ -1900,6 +1914,7 @@ pub struct RelayClient {
     version: u32,
     /// The game protocol of the cores the relay hosts, as its welcome said (None: it did not say).
     proto: Option<u32>,
+    matches: Option<u32>,
     ms: f64,
     request_ms: f64,
     cmds: Sender<Cmd>,
@@ -1986,7 +2001,7 @@ impl RelayClient {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (ev_tx, ev_rx) = crate::wake::channel(o.wake.clone());
         let me = w.id.clone();
-        let (relay_key, version, proto, ms) = (w.relay_key.clone(), w.version, w.proto, w.ms);
+        let (relay_key, version, proto, matches, ms) = (w.relay_key.clone(), w.version, w.proto, w.matches, w.ms);
         let now = o.epoch.elapsed().as_secs_f64() * 1000.0;
         let stats = Arc::new(Mutex::new(RelayStats::default()));
         let rtt = Arc::new(AtomicU64::new(NO_RTT));
@@ -2065,6 +2080,7 @@ impl RelayClient {
             relay_key,
             version,
             proto,
+            matches,
             ms,
             request_ms: o.times.request_ms,
             cmds: cmd_tx,
@@ -2101,6 +2117,11 @@ impl RelayClient {
     /// The game protocol of the cores the relay hosts, as its welcome said (None: it did not say: an older relay).
     pub fn proto(&self) -> Option<u32> {
         self.proto
+    }
+
+    /// The form of other servers' matches it referees, as its welcome said (None: it takes none).
+    pub fn matches(&self) -> Option<u32> {
+        self.matches
     }
 
     /// What the connection has sent and refused so far (the net thread's count, a millisecond late at the most).
@@ -2275,6 +2296,8 @@ pub enum RelayProbe {
         ms: u64,
         udp: bool,
         proto: Option<u32>,
+        /// The form of other servers' matches it referees (`version::MATCH_FORMAT`; None: it takes none).
+        matches: Option<u32>,
     },
 }
 
@@ -2324,7 +2347,7 @@ pub fn probe_relay(address: &str, o: &ClientOptions) -> RelayProbe {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a time in ms")]
     let ms = w.ms.round().max(0.0) as u64;
     let _ = w.tcp.shutdown(Shutdown::Both);
-    RelayProbe::Found { version: w.version, relay, ms, udp: acked, proto: w.proto }
+    RelayProbe::Found { version: w.version, relay, ms, udp: acked, proto: w.proto, matches: w.matches }
 }
 
 impl Drop for RelayClient {

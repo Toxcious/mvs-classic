@@ -34,7 +34,14 @@
 /// `title`): an older core drops the message and an older game ignores the fields, so both still list and read each
 /// other's lobbies.
 /// 40: the custom lobby and its match set-up carry KO Zoom (koZoom), which changes the match clock.
+/// Not bumped by the matches on other servers (`crate::match_server`): the hello's `servers`, the srv.* messages and
+/// `pm.path`'s `server` are passed over by a side that does not know them, whose matches stay on its own server.
 pub const PROTOCOL: u32 = 40;
+
+/// The version of what a server needs to know to referee another server's match (`crate::match_server`): a match's
+/// packets, the referee's rules and the match requests. Bumped by hand by a change to any of them, apart from
+/// [`PROTOCOL`]: a server that says the game's own number can take its matches whatever protocol its cores speak.
+pub const MATCH_FORMAT: u32 = 1;
 
 /// The origin of the app's game window (`mvs://game/`): the raw `Origin` header the server lets in by default.
 pub const APP_ORIGIN: &str = "mvs://game";

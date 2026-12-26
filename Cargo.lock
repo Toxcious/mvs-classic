@@ -771,6 +771,7 @@ dependencies = [
 name = "mvs-host"
 version = "0.0.0"
 dependencies = [
+ "ed25519-dalek",
  "indexmap",
  "mvs-mutators",
  "mvs-protocol",

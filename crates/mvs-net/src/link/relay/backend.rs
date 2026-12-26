@@ -3,9 +3,11 @@
 //! [`BackendEvent::Answered`] from `poll`.
 
 use indexmap::IndexSet;
+use mvs_protocol::match_server::{ServerMs, TicketMatch};
 use mvs_protocol::names::clean_name;
 use mvs_protocol::queue_rules::modes_of;
 use mvs_protocol::relay_wire::{Listed, PresenceStatus, Request, WHO_LIMIT, Who, is_host_id};
+use mvs_protocol::version::MATCH_FORMAT;
 use serde_json::Value;
 
 use super::{Cmd, P2P_MAX_PACKET, RelayClient, RelayEvent, WirePresence};
@@ -143,6 +145,7 @@ impl RelayClient {
             // (a match this connection referees itself is its own session's)
             RelayEvent::Slot { .. } => return None,
             RelayEvent::Listing { lobby, info } => BackendEvent::Listing { lobby, info },
+            RelayEvent::MatchNews(news) => BackendEvent::MatchNews(news),
             RelayEvent::Answer { tag, result } => {
                 let kind = self.asked.remove(&tag)?;
                 let r = match result {
@@ -258,6 +261,26 @@ impl Backend for RelayClient {
 
     fn invite(&mut self, to: &str, payload: &str) -> Ask {
         self.call(Request::Invite { to: to.to_owned(), payload: payload.to_owned() }, Kind::Done)
+    }
+
+    fn match_join(&mut self, game: &TicketMatch, watcher: bool) -> Option<Ask> {
+        Some(self.call(Request::MatchJoin { r#match: game.clone(), watcher }, Kind::Done))
+    }
+
+    fn match_begin(&mut self, ticket: &str, secret: &str) -> Option<Ask> {
+        let (ticket, secret) = (ticket.to_owned(), secret.to_owned());
+        Some(self.call(Request::MatchBegin { ticket, secret }, Kind::Done))
+    }
+
+    fn match_server(&self) -> Option<ServerMs> {
+        let ms = RelayClient::rtt(self).unwrap_or(self.relay().2);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a round trip in ms")]
+        let ms = ms.round().max(0.0) as u32;
+        (self.matches() == Some(MATCH_FORMAT)).then(|| ServerMs { id: self.relay_id(), ms })
+    }
+
+    fn match_quit(&mut self, ticket: &str) {
+        self.call(Request::MatchQuit { ticket: ticket.to_owned() }, Kind::Done);
     }
 
     fn presence(&mut self) -> Option<&mut dyn Presence> {

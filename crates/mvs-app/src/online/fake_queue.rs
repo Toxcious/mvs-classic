@@ -587,7 +587,8 @@ mod tests {
 
     #[test]
     fn queue_path_follows_the_find() {
-        let path = ServerMessage::PmPath { referee: -1, ms: vec![Some(56), None], far: vec![true, false] };
+        let path =
+            ServerMessage::PmPath { referee: -1, ms: vec![Some(56), None], far: vec![true, false], server: None };
         let mut f = FakeCore::new(FakeOptions { path: Some(path.clone()), find_s: 3.0, ..FakeOptions::default() });
         join(&mut f);
         f.pump(500.0);

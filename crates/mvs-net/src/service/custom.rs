@@ -834,7 +834,7 @@ impl GuestSession {
     }
 
     /// The path's texts for the core, on the link to it (`path::said`).
-    fn path_said(&mut self, svc: &mut NetService, now: f64) {
+    pub(crate) fn path_said(&mut self, svc: &mut NetService, now: f64) {
         if !path::said(&mut self.path, svc, &self.base, self.g.as_ref()) {
             self.end(svc, ClosedWhy::SendFailed, now);
         }

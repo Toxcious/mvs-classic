@@ -1022,7 +1022,7 @@ impl OnlineHub {
         let icon = Some(self.prefs.icon.clone());
         // (the release's semver, as platform appVersion: the host core keeps only a bare version)
         let app = mvs_version::VERSION.to_owned();
-        // (epic, rtt and direct are the net service's to add; this game takes a lobby match's rematch vote)
+        // (epic, rtt, direct and servers are the net service's to add; this game takes a lobby match's rematch vote)
         self.send(&ClientMessage::Hello {
             proto: PROTOCOL,
             name: name.clone(),
@@ -1031,6 +1031,7 @@ impl OnlineHub {
             epic: None,
             rtt: None,
             direct: None,
+            servers: None,
             rematch: Some(true),
         });
         self.hello = Some(Hello { name, until: now + ANSWER_MS, claim });
@@ -2209,8 +2210,14 @@ mod tests {
         w.borrow_mut().events = vec![NetEvent::Status { online: true, me: "p1".into(), why: StatusWhy::Online }];
         h.frame(prefs(true), 0.0);
         h.run(OnlineCmd::Open(SessionTarget::Host), &|_| None, 0.0);
-        let path = ServerMessage::PmPath { referee: 0, ms: vec![Some(0), Some(64)], far: vec![false, false] };
-        let go = ServerMessage::MatchGo { in_ms: 100, peers: vec!["p1".into(), "p2".into()], referee: "p1".into() };
+        let path =
+            ServerMessage::PmPath { referee: 0, ms: vec![Some(0), Some(64)], far: vec![false, false], server: None };
+        let go = ServerMessage::MatchGo {
+            in_ms: 100,
+            peers: vec!["p1".into(), "p2".into()],
+            referee: "p1".into(),
+            secret: None,
+        };
         w.borrow_mut().events = vec![
             NetEvent::Opened { code: "r-1".into(), me: "p1".into(), chosen: true, on: SessionOn::Relay },
             msg(&ServerMessage::Server { proto: PROTOCOL, name: "core".into() }),
@@ -2457,7 +2464,8 @@ mod tests {
                 { "id": "b", "name": "Bob", "team": 1, "character": "", "skin": "", "bot": false },
             ] });
         let begin: ServerMessage = serde_json::from_value(begin).unwrap();
-        let path = ServerMessage::PmPath { referee: 1, ms: vec![Some(120), Some(0)], far: vec![false, false] };
+        let path =
+            ServerMessage::PmPath { referee: 1, ms: vec![Some(120), Some(0)], far: vec![false, false], server: None };
         w.borrow_mut().events = vec![
             NetEvent::Opened { code: "r-1".into(), me: "a".into(), chosen: true, on: SessionOn::Relay },
             msg(&ServerMessage::Server { proto: PROTOCOL, name: "core".into() }),
