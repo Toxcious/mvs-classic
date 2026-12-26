@@ -21,12 +21,17 @@ fn player(ch: &str) -> MatchPlayer {
 
 /// A match of `style` with the pool, its clock too long to change by itself, its fighters landed.
 fn landed(style: TeamStyle) -> Option<Harness> {
+    landed_with(style, &[])
+}
+
+fn landed_with(style: TeamStyle, mutators: &[&str]) -> Option<Harness> {
     let players = match style {
         TeamStyle::OneVsOne => vec![player("superman"), player("shaggy")],
         _ => vec![player("superman"), player("shaggy"), player("batman"), player("wonderwoman")],
     };
     let s = MatchSetup {
         team_style: style,
+        mutators: mutators.iter().map(|&m| m.to_owned()).collect(),
         players,
         rules: Some(Rules { knockouts_to_win: 99.0, duration: 420.0, stocks: false }),
         wheel: Some(Wheel { seconds: 10_000.0, warn: 1.0, ..Wheel::of(POOL.iter().map(|&s| s.to_owned()).collect()) }),
@@ -97,6 +102,36 @@ fn underdog_is_giant_for_the_window() {
     change_to(&mut h.w, None);
     idle(&mut h, 5);
     assert_eq!(h.w.fighter(b).body.size_scale, size);
+}
+
+#[test]
+fn underdog_keeps_permanent_giant_and_double_damage() {
+    const KEYS: [&str; 2] = ["Mutator_Giant", "Mutator_Boost_WeakenOnHit"];
+    for permanent in [&KEYS[..1], &KEYS[1..], &KEYS[..]] {
+        let Some(mut h) = landed_with(TeamStyle::OneVsOne, permanent) else { return };
+        let (a, b) = (h.fighter(0), h.fighter(1));
+        h.w.fighter_mut(a).stats.ring_outs = 2;
+        let buffs = |w: &World| {
+            KEYS.map(|key| {
+                let cls = w.lit(w.data.mutators.map.get(key).expect("a mutator"));
+                w.fighter(b)
+                    .buffs
+                    .buffs
+                    .iter()
+                    .filter(|v| v.cls == cls && v.frames > 0.0)
+                    .map(|v| v.serial)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let before = buffs(&h.w);
+        assert_eq!(before.each_ref().map(Vec::len), KEYS.map(|k| usize::from(permanent.contains(&k))));
+        change_to(&mut h.w, Some(at("Chaos_Underdog")));
+        idle(&mut h, 5);
+        assert_eq!(buffs(&h.w).each_ref().map(Vec::len), [1, 1], "each effect once");
+        change_to(&mut h.w, None);
+        idle(&mut h, 5);
+        assert_eq!(buffs(&h.w), before, "the original buffs stay on: {permanent:?}");
+    }
 }
 
 #[test]

@@ -99,10 +99,14 @@ fn rand(w: &mut World, n: usize) -> usize {
     usize::try_from(k).expect("a draw below the bound")
 }
 
-/// The class of a MutatorData_Map key.
-fn class_of(w: &World, key: &str) -> Option<crate::names::Name> {
-    let c = crate::world::flow::mutator_data(w)?.map.get(key)?;
-    (!c.is_empty()).then(|| w.lit(c))
+/// Underdog gives and takes back only what the match does not already grant. Removing a class ends every
+/// buff of that class, including a permanent mutator.
+fn underdog_classes(w: &World) -> [Option<crate::names::Name>; 2] {
+    let permanent = crate::world::mutators::match_fighter_classes(w);
+    UNDERDOG.map(|key| {
+        let c = crate::world::flow::mutator_data(w)?.map.get(key)?;
+        (!c.is_empty() && !permanent.contains(c)).then(|| w.lit(c))
+    })
 }
 
 /// An event's start.
@@ -144,10 +148,8 @@ pub fn end(w: &mut World) {
         out
     };
     if let Some(f) = player_at(w, underdog) {
-        for key in UNDERDOG {
-            if let Some(cls) = class_of(w, key) {
-                buffs::remove_buff(w, f, Some(cls), None);
-            }
+        for cls in underdog_classes(w).into_iter().flatten() {
+            buffs::remove_buff(w, f, Some(cls), None);
         }
     }
     if let Some(f) = player_at(w, potato).filter(|&f| w.fighter(f).life.dead <= 0.0) {
@@ -207,10 +209,8 @@ fn underdog(w: &mut World) {
     let Some(&f) = live.iter().reduce(|a, b| if key(*b) < key(*a) { b } else { a }) else { return };
     let s = slot(w, f);
     w.wheel.as_mut().expect("the wheel's state").underdog = s;
-    for k in UNDERDOG {
-        if let Some(cls) = class_of(w, k) {
-            buffs::spawn_buff(w, f, cls, 0.0, Some(0), Some(f), true, None);
-        }
+    for cls in underdog_classes(w).into_iter().flatten() {
+        buffs::spawn_buff(w, f, cls, 0.0, Some(0), Some(f), true, None);
     }
 }
 

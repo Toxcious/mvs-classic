@@ -186,7 +186,8 @@ builds the rule itself, as it builds a queue match's tables).
   bomb on; the holder at the window's end takes 15 damage and a launch straight up, credited to the one who passed
   it), Body Swap (each player drives an opponent's fighter for the window, its damage and place with it, while
   the score and the stock lives stay with the player; the name tags and outlines follow the player; one who runs
-  out of lives while swapped keeps the swap to the match's end).
+  out of lives while swapped keeps the swap to the match's end). If Giant or Double Damage is already on for
+  the whole match, Underdog leaves it in place and adds only the missing effect for its window.
 - The next mutator is drawn 3 seconds before the change from a random stream of the rule's own (made from the
   match seed, so it moves no other draw of the match). The draw never gives the one that is on, one ticked in the
   Mutators row (it is on all match), or one the match cannot run: Random Items on a stage with no item area, or
