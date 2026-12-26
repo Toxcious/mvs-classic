@@ -12,6 +12,7 @@ use super::controls::interactor::{self, batch_set_context};
 use super::controls::{find, wd};
 use super::section_bar::SectionBar;
 use crate::menu::controller::{Controller, Cx, Handler};
+use crate::menu::local_play_match::{Device, local_player_devices};
 use crate::menu::manager::Modal;
 use crate::slate::{Vis, WidgetId};
 
@@ -70,6 +71,12 @@ impl Controller for CapturePlayersFocus {
 const H_CANCEL_WITHIN_MODAL: u32 = 1;
 const H_SECTION_BAR_CLICKED: u32 = 2;
 
+/// Local Play's player `p` after the first plays on a keyboard: they have player 0's keys (binding sets 1 to 3 hold
+/// pad buttons alone).
+fn shares_keyboard(p: usize) -> bool {
+    p != 0 && matches!(local_player_devices().get(p), Some(Some(Device::Kbm | Device::Keyboard(_))))
+}
+
 /// The page is for the player of the modal's Instructions (Conv_IntToString(p), UI_LP_Player_ConfirmReady @654 and
 /// UI_PauseMenu @9248): it edits that player's binding set "<action>-P<p>", the set his Local Play device reads.
 #[derive(Debug, Default)]
@@ -121,7 +128,7 @@ impl InputBindingModal {
         let p = usize::try_from(player).unwrap_or(0);
         cx.visit::<PreferencesControls, _>(page, |c, cx| {
             c.update_context(cx, ctx, player);
-            c.toggle_input_panel(cx, p);
+            c.toggle_input_panel_with(cx, p, if shares_keyboard(p) { 0 } else { p });
         });
         let cap = find(cx, "UI_CapturePlayersFocus");
         cx.visit::<CapturePlayersFocus, _>(cap, |c, cx| c.update_context(cx, ctx));
@@ -144,6 +151,8 @@ impl Modal for InputBindingModal {
     /// focus captured, the page's Btn_Default focused for p, and the bar's "controller" selected
     /// (SetCurrentIndexByID fires no OnClick, UI_SectionBar @7802). The multikeyboard branch (@1619-1872) is not
     /// taken (multikeyboard off).
+    /// Deviation: (the port's own) in Local Play a keyboard player's page opens on the keyboard's keys; the build has
+    /// one keyboard player there, the first, and opens on the pad's.
     fn post_show(&mut self, cx: &mut Cx<'_>, instructions: &str, _extra_data: &str) {
         let player = instructions.trim().parse::<i32>().unwrap_or(0); // Conv_StringToInt
         let guid = cx.view.manager.new_guid();
@@ -160,9 +169,11 @@ impl Modal for InputBindingModal {
             interactor::set_focused(cx, i, false);
         }
         let bar = find(cx, "UI_SectionBar_Type");
-        let keyboard = player == 0
-            && cx.view.manager.get_modal("localPlay").is_some()
-            && cx.view.manager.last_interaction_type[0] != 0;
+        let keyboard = if player == 0 {
+            cx.view.manager.get_modal("localPlay").is_some() && cx.view.manager.last_interaction_type[0] != 0
+        } else {
+            usize::try_from(player).is_ok_and(shares_keyboard)
+        };
         let mode = if keyboard { "keyboard" } else { "controller" };
         cx.visit::<SectionBar, _>(bar, |b, cx| b.set_current_index_by_id(cx, mode));
         if keyboard {

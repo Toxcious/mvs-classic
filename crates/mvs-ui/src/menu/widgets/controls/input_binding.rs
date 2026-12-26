@@ -1190,10 +1190,16 @@ impl PreferencesControls {
     /// Toggle Input Panel(Player Index): the rows stop listening and are built for that player, and Toggles shows
     /// that player's preferences.
     pub fn toggle_input_panel(&mut self, cx: &mut Cx<'_>, player: usize) {
+        self.toggle_input_panel_with(cx, player, player);
+    }
+
+    /// [`Self::toggle_input_panel`] with the rows of another binding set: a Local Play keyboard player plays with
+    /// player 0's keys and with their own preferences.
+    pub fn toggle_input_panel_with(&mut self, cx: &mut Cx<'_>, player: usize, set: usize) {
         self.viewing_player = player;
         Self::set(cx, |s, cx| {
             s.stop_listening(cx);
-            s.build_inputs(cx, player);
+            s.build_inputs(cx, set);
         });
         Self::toggles(cx, |t, cx| t.refresh_player_index(cx, player));
     }
@@ -1300,9 +1306,11 @@ impl Controller for PreferencesControls {
                 Self::toggles(cx, |t, cx| t.refresh_player_index(cx, p));
             }
             // ResetToDefaultsEvent @2217: PreferencesManager Set-Input-AllDefaults(Legacy, Player Index), then
-            // Toggles.RefreshPlayerIndex(Player Index)
+            // Toggles.RefreshPlayerIndex(Player Index). The page's player, not the rows' set, which another keyboard
+            // player shares (`toggle_input_panel_with`).
             C_RESET => {
-                if let Some(&(player, legacy)) = arg.downcast_ref::<(usize, bool)>() {
+                if let Some(&(_, legacy)) = arg.downcast_ref::<(usize, bool)>() {
+                    let player = self.viewing_player;
                     prefs::set_input_all_defaults(&mut cx.prefs.input, legacy, player);
                     Self::toggles(cx, |t, cx| t.refresh_player_index(cx, player));
                 }
