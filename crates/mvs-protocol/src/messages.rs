@@ -537,9 +537,15 @@ pub enum ServerMessage {
     /// A path's measure starts (`crate::path`), with pm.begin or queue.found: the other humans to ping over Epic;
     /// `direct` a custom lobby whose humans all have Direct connections on. To a spectator of a match that a human's
     /// app referees, just before its match.go: the referee alone, never `direct`, and its pm.path at once after it
-    /// (nothing is measured).
+    /// (nothing is measured). `wait`: how long the core waits for the reports (ms); None from a core that does not say
+    /// (`path::PATH_WAIT_UNSAID_MS`), and to a spectator.
     #[serde(rename = "path.peers")]
-    PathPeers { peers: Vec<PathPeer>, direct: bool },
+    PathPeers {
+        peers: Vec<PathPeer>,
+        direct: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wait: Option<u32>,
+    },
     /// The path chosen, to every human: `referee` its slot (-1: the relay), `ms` by slot the round trip to the
     /// referee (0 the referee's own, None a bot or not known), `far` by slot past `path::FAR_ONE_WAY_MS` on every way.
     /// A spectator's (after its path.peers): `ms` and `far` empty.
@@ -713,9 +719,12 @@ mod tests {
         assert_eq!(ClientMessage::RefLost { r#match: 3 }.text(), r#"{"t":"ref.lost","match":3}"#);
         let peers = vec![PathPeer { slot: 0, epic: "e0".into() }];
         assert_eq!(
-            ServerMessage::PathPeers { peers: peers.clone(), direct: true }.text(),
-            r#"{"t":"path.peers","peers":[{"slot":0,"epic":"e0"}],"direct":true}"#
+            ServerMessage::PathPeers { peers: peers.clone(), direct: true, wait: Some(10000) }.text(),
+            r#"{"t":"path.peers","peers":[{"slot":0,"epic":"e0"}],"direct":true,"wait":10000}"#
         );
+        let unsaid = ServerMessage::PathPeers { peers: peers.clone(), direct: true, wait: None };
+        assert_eq!(unsaid.text(), r#"{"t":"path.peers","peers":[{"slot":0,"epic":"e0"}],"direct":true}"#);
+        assert_eq!(serde_json::from_str::<ServerMessage>(&unsaid.text()).unwrap(), unsaid);
         let path = ServerMessage::PmPath { referee: -1, ms: vec![Some(0), None], far: vec![false, true] };
         assert_eq!(path.text(), r#"{"t":"pm.path","referee":-1,"ms":[0,null],"far":[false,true]}"#);
         let go = ServerMessage::RefGo {

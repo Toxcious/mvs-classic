@@ -572,7 +572,7 @@ fn a_far_queue_match_goes_through_a_players_app() {
     queue_to_pm(&mut ps, &net, epoch);
     until(&mut ps, &net, epoch, 3000.0, "path.peers", |ps| ps.iter().all(|p| p.logged("path: measuring")));
     assert!(ps.iter().all(|p| p.logged("path: measuring 1 peers")), "both games measure: path.peers came");
-    // (the reports go PATH_PINGS * PATH_PING_MS on: pm.path before the lock's end)
+    // (the reports go once each has PATH_PONGS answers: pm.path before the lock's end)
     until(&mut ps, &net, epoch, 6000.0, "pm.path", |ps| ps.iter().all(|p| p.has("pm.path", |_| true)));
     path_names_a_player(&ps);
     let (slots, referee) = pm_to_go(&mut ps, &net, epoch, true);

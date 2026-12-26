@@ -318,6 +318,9 @@ impl Side {
         }
         self.check(self.logged("path: measuring"), &format!("{what}: the core measures (path.peers)"));
         self.check(referee_slot >= 0, &format!("{what}: pm.path names a player"));
+        if referee_slot < 0 {
+            self.dump();
+        }
         if !queue {
             let loadout = json!({ "taunts": ["", "", "", ""] });
             self.say("pm.lock", json!({ "character": "shaggy", "skin": "", "loadout": loadout }));

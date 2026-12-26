@@ -17,12 +17,19 @@ use crate::match_wire::{DEADLINE, MAX_LOCAL_DELAY, TICK_MS};
 pub const NEAR_MS: f64 = 60.0;
 /// A human's app referees only when its worst pair is at least this much (ms) shorter than the relay's.
 pub const PATH_GAIN_MS: f64 = 20.0;
-/// The pings a game sends each other human.
-pub const PATH_PINGS: u32 = 8;
-/// The gap between two pings to one peer (ms); the report goes this long after the last.
+/// The answers a game wants from each other human before it reports, of the pings it sent once that human had answered
+/// one: a ping sent while Epic still set the link up waited for it, and its round trip holds that wait.
+pub const PATH_PONGS: u32 = 3;
+/// The gap between two pings to one peer (ms).
 pub const PATH_PING_MS: f64 = 250.0;
-/// The core waits this long (ms) from the peers' message for the reports; then it chooses with those it has.
-pub const PATH_WAIT_MS: f64 = 5000.0;
+/// The core waits this long (ms) from the peers' message for the reports; then it chooses with those it has. Two games
+/// need 2.5 to 5 s to get a first answer over Epic's relays (measured, the longer the farther apart they are).
+pub const PATH_WAIT_MS: f64 = 10000.0;
+/// The wait of a core whose peers' message does not say it (ms).
+pub const PATH_WAIT_UNSAID_MS: f64 = 5000.0;
+/// A game that lacks answers reports what it has this long (ms) and its round trip to the relay before the core's wait
+/// ends, so that the report is there in time.
+pub const PATH_REPORT_AHEAD_MS: f64 = 250.0;
 /// The one-way time (ms) at which a game's local delay reaches [`MAX_LOCAL_DELAY`] (233 ms): a player past it on every
 /// way is told before the match.
 pub const FAR_ONE_WAY_MS: f64 = (MAX_LOCAL_DELAY + DEADLINE - 2) as f64 * TICK_MS;

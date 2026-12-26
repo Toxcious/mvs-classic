@@ -142,6 +142,7 @@ fn far_players_are_measured_and_a_short_epic_way_referees() {
     assert_eq!(pa.len(), 1);
     assert_eq!(pa[0]["peers"], json!([{ "slot": 1, "epic": "e1" }]));
     assert_eq!(pa[0]["direct"], json!(false));
+    assert_eq!(pa[0]["wait"].as_f64(), Some(PATH_WAIT_MS), "told how long the core waits");
     assert_eq!(b.of("path.peers")[0]["peers"], json!([{ "slot": 0, "epic": "e0" }]));
     assert!(a.of("pm.path").is_empty(), "no choice before the reports");
     r.report(&a, 200.0, 1, Some(50.0));

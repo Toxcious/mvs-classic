@@ -131,7 +131,7 @@ impl Core {
                     epic: epic[j].clone().expect("measured: every human on Epic"),
                 })
                 .collect();
-            self.send(k, &ServerMessage::PathPeers { peers, direct });
+            self.send(k, &ServerMessage::PathPeers { peers, direct, wait: Some(whole_ms(PATH_WAIT_MS)) });
         }
         let line = format!("path measure {}", self.pm(pm).id);
         self.log(&line);
@@ -192,6 +192,18 @@ impl Core {
         st.decided = true;
         let wait = st.wait.take();
         let o = choose(&PathInput { relay_rtt: st.relay.clone(), links: st.links.clone() });
+        // (what each human reported to each other, by slot: a link that is missing shows in the log)
+        let mut links = String::new();
+        for (i, row) in st.links.iter().enumerate().filter(|_| st.reported.contains(&true)) {
+            for (j, ms) in row.iter().enumerate().filter(|(j, _)| *j != i) {
+                let ms = match ms {
+                    Some(ms) => whole_ms(*ms).to_string(),
+                    None if st.reported[i] => "none".to_string(),
+                    None => "unreported".to_string(),
+                };
+                links.push_str(&format!(" {}>{} {ms}", st.slots[i], st.slots[j]));
+            }
+        }
         let mut ms: Vec<Option<u32>> = vec![None; size];
         let mut far = vec![false; size];
         for (i, &s) in st.slots.iter().enumerate() {
@@ -217,7 +229,7 @@ impl Core {
         }
         let worst = |w: Option<f64>| w.map_or("-".to_string(), |w| format!("{}", whole_ms(w)));
         let line = format!(
-            "path {} referee {referee} relay {} best {}",
+            "path {} referee {referee} relay {} best {}{links}",
             self.pm(pm).id,
             worst(o.relay_worst),
             worst(o.worst.iter().flatten().copied().reduce(f64::min))
@@ -254,7 +266,7 @@ impl Core {
     pub(crate) fn path_watch(&mut self, k: ConnKey, chosen: &Chosen) {
         let peers =
             vec![PathPeer { slot: u32::try_from(chosen.slot).expect("a human's slot"), epic: chosen.epic.clone() }];
-        self.send(k, &ServerMessage::PathPeers { peers, direct: false });
+        self.send(k, &ServerMessage::PathPeers { peers, direct: false, wait: None });
         self.send(k, &ServerMessage::PmPath { referee: chosen.slot, ms: Vec::new(), far: Vec::new() });
     }
 }
