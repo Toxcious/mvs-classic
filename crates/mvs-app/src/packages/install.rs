@@ -9,6 +9,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::{
+        Mutex, PoisonError,
         atomic::{AtomicU32, Ordering},
         mpsc,
     },
@@ -34,23 +35,38 @@ fn folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !link(&m))
 }
 
+// Either a menu or an online check can be first to notice a damaged list.
+static RECOVERED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+pub(crate) fn take_recovery(data: &Path) -> bool {
+    RECOVERED.lock().unwrap_or_else(PoisonError::into_inner).remove(data)
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Settings {
     pub(super) on: bool,
     pub(super) enabled: BTreeSet<String>,
 }
 impl Settings {
-    /// None: a file that does not parse.
+    /// None: a malformed list, including ids the launcher cannot display or turn off.
     fn read(data: &Path) -> Result<Option<Self>, String> {
         match fs::read(data.join("fighters.json")) {
-            Ok(b) => Ok(serde_json::from_slice(&b).ok()),
+            Ok(b) => Ok(serde_json::from_slice::<Self>(&b)
+                .ok()
+                .filter(|s| s.enabled.iter().all(|id| mvs_data::is_package_key(id)))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(Self::default())),
             Err(e) => Err(format!("fighters.json: {e}")),
         }
     }
-    /// The game's: a damaged file is left for the launcher.
-    pub(super) fn load(data: &Path) -> Option<Self> {
-        Self::read(data).ok().flatten()
+    /// Repair a malformed list just as the launcher would. Stop this request before
+    /// trying to join with a different roster and keep the notice for the next menu.
+    pub(super) fn load(data: &Path) -> Result<Self, String> {
+        let (settings, note) = Self::for_view(data)?;
+        if let Some(note) = note {
+            RECOVERED.lock().unwrap_or_else(PoisonError::into_inner).insert(data.to_owned());
+            return Err(note.into());
+        }
+        Ok(settings)
     }
     /// Ordinary refresh is read-only. Recheck a damaged file under
     /// the writer lock before moving it aside.
@@ -61,12 +77,25 @@ impl Settings {
         let _writer = writer(data)?;
         Self::open(data)
     }
-    /// The launcher's: a damaged file is renamed aside before anything is saved over it, and the player told.
+    /// Called under the writer lock. Keep earlier backups when the list is damaged again.
     fn open(data: &Path) -> Result<(Self, Option<&'static str>), String> {
         if let Some(s) = Self::read(data)? {
             return Ok((s, None));
         }
-        fs::rename(data.join("fighters.json"), data.join("fighters.bad.json")).map_err(io)?;
+        let mut backup = data.join("fighters.bad.json");
+        let mut next = 2;
+        loop {
+            match fs::symlink_metadata(&backup) {
+                Ok(m) if m.is_file() => {
+                    backup = data.join(format!("fighters.bad.{next}.json"));
+                    next += 1;
+                }
+                Ok(_) => return Err(format!("{}: {}", backup.display(), std::io::ErrorKind::AlreadyExists)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(e) => return Err(io(e)),
+            }
+        }
+        fs::rename(data.join("fighters.json"), backup).map_err(io)?;
         Ok((Self::default(), Some(words::DAMAGED)))
     }
     pub(super) fn save(&self, data: &Path) -> Result<(), String> {
@@ -1277,12 +1306,82 @@ mod tests {
     }
 
     #[test]
+    fn a_blocked_mods_folder_does_not_block_settings_or_repair() {
+        let d = Data::new("blocked-mods");
+        let data = &d.0;
+        fs::write(data.join("mods"), b"unavailable").unwrap();
+        Settings { on: true, enabled: BTreeSet::from([ID.to_owned()]) }.save(data).unwrap();
+        let mut lib = Library::open(data);
+        lib.refresh(data);
+        wait(&mut lib, data);
+        assert!(lib.view.rows.iter().any(|r| r.id == ID && r.version == 0 && r.on));
+        lib.change(data, FighterAction::Toggle(ID.into()));
+        assert!(Settings::load(data).unwrap().enabled.is_empty());
+        lib.change(data, FighterAction::Master);
+        assert!(!Settings::load(data).unwrap().on);
+        fs::write(data.join("fighters.json"), b"broken").unwrap();
+        assert!(matches!(Settings::load(data), Err(note) if note == words::DAMAGED));
+        assert!(take_recovery(data));
+        assert_eq!(fs::read(data.join("fighters.bad.json")).unwrap(), b"broken");
+        assert!(!Settings::load(data).unwrap().on);
+        assert_eq!(fs::read(data.join("mods")).unwrap(), b"unavailable");
+    }
+
+    #[test]
+    fn concurrent_game_reads_keep_the_damaged_list_and_report_one_reset() {
+        let d = Data::new("game-settings");
+        let data = d.0.as_path();
+        let file = data.join("fighters.json");
+        fs::write(&file, b"broken").unwrap();
+        fs::write(data.join("fighters.bad.json"), b"previous").unwrap();
+        let busy = writer(data).unwrap();
+        assert!(Settings::load(data).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"broken");
+        assert!(!take_recovery(data));
+        drop(busy);
+        let attempts = std::thread::scope(|scope| {
+            let other = scope.spawn(|| Settings::load(data));
+            [Settings::load(data), other.join().unwrap()]
+        });
+        assert_eq!(attempts.iter().filter(|r| matches!(r, Err(note) if note == words::DAMAGED)).count(), 1);
+        assert_eq!(fs::read(data.join("fighters.bad.json")).unwrap(), b"previous");
+        assert_eq!(fs::read(data.join("fighters.bad.2.json")).unwrap(), b"broken");
+        let restored = Settings::load(data).unwrap();
+        assert!(!restored.on && restored.enabled.is_empty());
+        assert!(!take_recovery(&data.join("other-profile")));
+        assert!(take_recovery(data));
+        assert!(!take_recovery(data));
+    }
+
+    #[test]
+    fn an_id_the_launcher_cannot_turn_off_is_kept_in_the_backup() {
+        let d = Data::new("invalid-id");
+        let data = d.0.as_path();
+        let list = br#"{"on":true,"enabled":["mod.test.valid","bad-id"]}"#;
+        fs::write(data.join("fighters.json"), list).unwrap();
+        assert!(matches!(Settings::load(data), Err(note) if note == words::DAMAGED));
+        assert_eq!(fs::read(data.join("fighters.bad.json")).unwrap(), list);
+        assert!(take_recovery(data));
+        let settings = Settings::load(data).unwrap();
+        assert!(!settings.on && settings.enabled.is_empty());
+    }
+
+    #[test]
+    fn a_failed_backup_does_not_discard_or_report_a_reset() {
+        let d = Data::new("failed-backup");
+        let data = d.0.as_path();
+        fs::write(data.join("fighters.json"), b"broken").unwrap();
+        fs::create_dir(data.join("fighters.bad.json")).unwrap();
+        assert!(Settings::load(data).is_err());
+        assert_eq!(fs::read(data.join("fighters.json")).unwrap(), b"broken");
+        assert!(!take_recovery(data));
+    }
+
+    #[test]
     fn a_damaged_setting_is_kept_aside() {
         let d = Data::new("settings");
         let data = d.0.as_path();
         fs::write(data.join("fighters.json"), b"{\"on\":tru").unwrap();
-        // (the game leaves it as it is)
-        assert!(Settings::load(data).is_none());
         let mut lib = Library::open(data);
         lib.refresh(data);
         assert_eq!(lib.view.note, words::DAMAGED);

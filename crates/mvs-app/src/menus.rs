@@ -1627,6 +1627,13 @@ fn online_before(shell: &mut Shell, view: &mut MenuView) {
     let now = h.clock();
     // (the session's view, its events the frame's: replaced each frame)
     view.session.online = h.frame(crate::online::glue::prefs_of(&shell.settings), now);
+    // A background catalog check can repair the list before the main menu can show the notice.
+    #[cfg(feature = "custom-fighters")]
+    if view.session.main_menu.live.is_some() && crate::packages::install::take_recovery(&shell.data) {
+        use mvs_ui::menu::online::{OnlineEvent, OnlineNotice};
+        let why = mvs_ui::launcher::words::fighters::DAMAGED;
+        view.session.online.events.push(OnlineEvent::Notice(OnlineNotice::Host(why.to_owned())));
+    }
     if let Some(name) = h.saved_name.take() {
         shell.settings.profile.name = name;
     }

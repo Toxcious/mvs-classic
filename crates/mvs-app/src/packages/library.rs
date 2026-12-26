@@ -101,7 +101,7 @@ pub(super) fn catalog(data: &Path, lab: bool) -> Result<Arc<Catalog>, String> {
     let (root, on) = if let Some(root) = own {
         (PathBuf::from(root), None)
     } else {
-        let s = Settings::load(data).ok_or("Could not read fighters.json")?;
+        let s = Settings::load(data)?;
         let root = data.join(crate::launcher::folders::FIGHTERS);
         if !s.on || !root.is_dir() {
             return Ok(Arc::default());
@@ -204,7 +204,7 @@ pub(crate) fn turned_on(data: &Path) -> Option<Roster> {
 
 pub(super) fn online_catalog(data: &Path) -> Result<Arc<Catalog>, String> {
     super::rig::cache_at(data);
-    let settings = Settings::load(data).ok_or("Could not read fighters.json")?;
+    let settings = Settings::load(data)?;
     if !settings.on || settings.enabled.is_empty() {
         return Ok(Arc::default());
     }
