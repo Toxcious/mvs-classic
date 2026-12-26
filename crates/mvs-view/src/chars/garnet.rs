@@ -49,13 +49,14 @@ use mvs_sim::actors::{ActorRef, ProjectileId};
 use mvs_sim::fighter::FighterId;
 use mvs_vfx::math::{V3, compose_rows};
 
-use super::{CharRender, PoseHook, PoseOf, PreviewOf, PreviewStep};
+use super::{CharRender, PawnComponents, PoseHook, PoseOf, PreviewOf, PreviewStep};
 use crate::actor_view::{SkinnedActor, Xform};
 use crate::actors::{ActorComponents, ActorHost, ActorMesh, ActorPlace, MeshRule, Rows};
 use crate::anim::{Clips, HeadScaleNode, Pose};
 use crate::curves::CurveTable;
 use crate::frame::MeshPose;
-use crate::skins::Variant;
+use crate::pose::{MeshMap, Rec};
+use crate::skins::{FighterDraws, Variant};
 use crate::view::{CharView, PoseCx, PoseRules};
 
 pub(crate) const RENDER: CharRender = CharRender {
@@ -80,6 +81,7 @@ pub(crate) const RENDER: CharRender = CharRender {
         },
     ],
     pose: Some(garnet_pose),
+    components: Some(PawnComponents { make: glow_make, place: glow_place, reset: None }),
     ..CharRender::GENERIC
 };
 
@@ -333,6 +335,49 @@ impl PoseHook for GarnetPose {
     fn shown(&self, tag: &str, sim: bool) -> bool {
         if tag.eq_ignore_ascii_case(VISOR) && self.own >= 0 { self.own == 1 } else { sim }
     }
+}
+
+// ---- the intro's glow ----
+//
+// AnimNotify_GarnetMaterialGlow (a state of Garnet_Emote_Intro_Montage) calls BPI_SetMaterialGlow (Pawn_Garnet
+// @10759-11188): on writes Emissive_Mult 10 on every material of Mesh, RightGauntlet, LeftGauntlet and Visor, off plays
+// MaterialGlowTimeline (0.15 s, linear 10 to 0) into the same. So a match that opens with her intro leaves them at 0
+// for the rest of it, and one without it (the Lab) keeps the materials' own values.
+// Unverified: the timeline is advanced by the world's step (the pawn's hit pause dilation is left out).
+
+const GLOW: &str = "AnimNotify_GarnetMaterialGlow_C";
+const GLOW_ON: f64 = 10.0;
+const GLOW_LENGTH: f64 = 0.15;
+const GLOW_PARTS: [&str; 3] = ["RightGauntlet", "LeftGauntlet", VISOR];
+
+/// The glow's state on the view (Rec::own): the timeline's position; infinite: not started, or finished.
+fn glow_make(r: &mut Rec, _w: &World, _clips: &Clips, _draws: &FighterDraws, _meshes: &MeshMap) {
+    r.own = vec![f64::INFINITY];
+}
+
+/// The intro plays and is inside its glow state.
+fn intro_glows(w: &World, f: FighterId) -> bool {
+    let fi = w.fighter(f);
+    if !fi.anim.plain_is_intro || mvs_sim::fighter::shown_montage(w, f) != Some(true) {
+        return false;
+    }
+    let Some(m) = &fi.montages.dash_montage else { return false };
+    let data = w.char_data(f).fighter.montages.get(w.names.str(m.montage.name));
+    data.is_some_and(|d| d.notifies.iter().any(|n| n.cls == GLOW && m.pos >= n.t && m.pos < n.t + n.dur))
+}
+
+fn glow_place(r: &mut Rec, w: &World) {
+    let v = if intro_glows(w, r.fighter()) {
+        r.own[0] = 0.0;
+        GLOW_ON
+    } else if r.own[0].is_finite() {
+        let t = r.own[0] + STEP;
+        r.own[0] = if t < GLOW_LENGTH { t } else { f64::INFINITY };
+        GLOW_ON * (1.0 - t / GLOW_LENGTH).max(0.0)
+    } else {
+        return;
+    };
+    r.set_scalar_on(&GLOW_PARTS, "Emissive_Mult", v);
 }
 
 // ---- the thrown gloves (GarnetGauntletsProjectile_C / GarnetGauntletsProjectileAir_C) ----

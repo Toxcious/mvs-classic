@@ -535,6 +535,18 @@ impl Rec {
         }
     }
 
+    /// SetScalarParameterValueOnMaterials on the main mesh and the skin's `parts`.
+    pub(crate) fn set_scalar_on(&mut self, parts: &[&str], name: &str, v: f64) {
+        for m in self.body.mats.iter_mut().flatten() {
+            set_scalar(m, name, v);
+        }
+        for (p, _) in self.parts.iter_mut().zip(&self.skin.parts).filter(|(_, s)| parts.contains(&s.key.as_str())) {
+            for m in p.mats.iter_mut().flatten() {
+                set_scalar(m, name, v);
+            }
+        }
+    }
+
     /// view.materials: every material of the skeletal mesh components.
     fn each_material(&mut self, mut f: impl FnMut(&mut MaterialRef)) {
         for m in self.body.mats.iter_mut().flatten() {
@@ -791,10 +803,10 @@ impl ViewPoser {
     }
 
     /// `makeView` and `dressView` for fighter `f`, and the
-    /// materials' values at its add (Team and Emissive_Mult 0 on every material of the view). With `minion`: the
-    /// view of that entry of creator `f`'s module (a minion's or a car's slot): its own skin, the creator's colour
-    /// index on the stencil and the skin set, none of the pawn's own (head scale, pose hook, components, held items),
-    /// the materials as the skin set makes them.
+    /// materials' values at its add (Team, and a Comp_Pawn_Rage's Emissive_Mult 0, on every material of the view). With
+    /// `minion`: the view of that entry of creator `f`'s module (a minion's or a car's slot): its own skin, the
+    /// creator's colour index on the stencil and the skin set, none of the pawn's own (head scale, pose hook,
+    /// components, held items), the materials as the skin set makes them.
     fn add(
         &mut self,
         store: &mvs_store::Store,
@@ -862,10 +874,10 @@ impl ViewPoser {
         for (h, k) in chars::held_items().zip(&item_keys) {
             (h.prop)(&mut rec, w, k.as_ref().map(|k| &*self.draws[k]), &self.meshes);
         }
-        rec.each_material(|m| {
-            set_scalar(m, "Team", colour.team);
-            set_scalar(m, "Emissive_Mult", 0.0);
-        });
+        rec.set_scalar_all("Team", colour.team);
+        if render_of(&key).rage_comp {
+            rec.set_scalar_all("Emissive_Mult", 0.0);
+        }
         rec.heart = rec.heart_state(&self.draws[&key], &cd.fighter, &key);
         // (the load's fighters whose skin has an intro of its own: skin_intro.rs; a minion's view, returned above, has none)
         rec.intro = SkinIntro::new(w, &cd.fighter, &self.draws[&key], &rec.skin);

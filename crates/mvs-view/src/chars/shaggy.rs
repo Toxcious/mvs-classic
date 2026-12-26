@@ -18,6 +18,7 @@ pub(crate) const SANDWICH: &str = "/Game/Panda_Main/Characters/Shaggy/Props/Sand
 
 pub(crate) const RENDER: CharRender = CharRender {
     head_scale: &SHAGGY_HEAD,
+    rage_comp: true,
     rage_shirt: Some("Shaggy_RageShirt_Idle"),
     view: Some(shaggy_view),
     held_items: &[HeldItem { cls: HELD_ITEM, prop: held_item }],
