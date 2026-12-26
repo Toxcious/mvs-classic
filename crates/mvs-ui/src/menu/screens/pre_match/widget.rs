@@ -53,8 +53,8 @@ use crate::menu::widgets::controls::interactor::{self, batch_set_context, set_in
 use crate::menu::widgets::controls::{bind, find, wd};
 use crate::menu::widgets::nav::{self, GlobalNav};
 use crate::menu::widgets::perks::{
-    LoadoutSelection, PMEditPerks, PerksEquipper, PerksLoadout, perk_data, perk_pictures, remembered_perks,
-    show_loadout,
+    LoadoutPick, LoadoutSelection, PMEditPerks, Perk, PerksEquipper, PerksLoadout, perk_data, perk_pictures,
+    remembered_perks, show_loadout,
 };
 use crate::menu::widgets::social::SocialPanel;
 use crate::slate::{Vis, WidgetId};
@@ -382,6 +382,7 @@ const H_CLICKABLE_FOCUS: u32 = 23;
 const H_CLICKABLE_UNFOCUS: u32 = 24;
 const H_EQ_PERK: u32 = 25;
 const H_EQ_CLEARED: u32 = 26;
+const H_ALLY_PICK: u32 = 27;
 
 const D_INIT: u32 = 100;
 const D_LOADING: u32 = 101;
@@ -411,6 +412,8 @@ const D_TIME_EXPIRED: u32 = 123;
 /// (the port's own big matches) The cards' entrance has darkened the fighter select: the scene's cut
 /// (`big_face_off_cut`).
 const D_CARDS_CUT: u32 = 124;
+/// A clicked team-mate perk equips (`H_ALLY_PICK`).
+const D_ALLY_PICK: u32 = 125;
 /// A delay of a player: the id plus its index in `sels`.
 const D_BOT_LOCK_A: u32 = 0x200;
 const D_BOT_LOCK_B: u32 = 0x300;
@@ -650,6 +653,8 @@ pub struct PreMatch {
     /// ShowPerksNow's fade in of the header (PM@65284): its start time.
     header_fade_start: f64,
     equipper_bound: bool,
+    /// The ally preview's perk clicked, and its tile, until D_ALLY_PICK equips it.
+    ally_pick: Option<(Perk, WidgetId)>,
     /// Which of the loadouts (P0-P3, the ally preview) were used.
     loadout_built: [bool; 5],
     backstop_pending: bool,
@@ -716,6 +721,7 @@ impl PreMatch {
             reveal_start: -1.0,
             enter_start: -1.0,
             equipper_bound: false,
+            ally_pick: None,
             loadout_built: [false; 5],
             backstop_pending: false,
             nav: None,
@@ -947,6 +953,12 @@ impl PreMatch {
     /// Loadout `i` (0-3) or the ally preview (4), used from here on.
     fn loadout(&mut self, cx: &mut Cx<'_>, i: usize) -> WidgetId {
         let lo = find(cx, if i < 4 { LOADOUTS[i] } else { ALLY_PREVIEW });
+        if i == 4 && !self.loadout_built[i] {
+            let me = cx.w;
+            cx.visit::<PerksLoadout, _>(lo, |l, _| {
+                l.perk_selected_event.add(Handler { owner: me, id: H_ALLY_PICK });
+            });
+        }
         self.loadout_built[i] = true;
         if i == 0 {
             cx.visit::<PerksLoadout, _>(lo, |l, _| l.remember = true);
@@ -1572,10 +1584,14 @@ impl PreMatch {
         // the big match's cards' too, take the local player's cursor and focus (player 0), so hovering anyone's perks
         // shows their tooltips as the local loadout's do. The build gives each loadout its own Player Index, whose
         // cursor is not this machine's.
+        // The ally preview's do from the perk page on: a click on one equips it (H_ALLY_PICK).
         let reveal = (REVEALING_PERKS..=READY).contains(&self.state);
+        let picking = (CHOOSING_PERKS..=PERKS_CONFIRMED).contains(&self.state);
+        let ally = find(cx, ALLY_PREVIEW);
         for lo in self.built_loadouts(cx) {
+            let local = reveal || (picking && lo == ally);
             cx.visit::<PerksLoadout, _>(lo, |l, cx| {
-                let p = if reveal { 0 } else { l.player_index };
+                let p = if local { 0 } else { l.player_index };
                 l.update_context(cx, guid, p);
             });
         }
@@ -2466,6 +2482,16 @@ impl Controller for PreMatch {
                 self.handle_perks_selected(cx);
                 self.refresh_loadout_stacks(cx);
             }
+            // (the port's own, a player's request) a team-mate's perk clicked while picking: equipped on the page once
+            // the click is over (its loadout is busy until then, and the stacks' refresh reads it)
+            H_ALLY_PICK => {
+                let Some((Some(perk), _, item)) = arg.downcast_ref::<LoadoutPick>() else { return };
+                if self.state == CHOOSING_PERKS && !self.kicked {
+                    self.ally_pick = Some((perk.clone(), *item));
+                    let me = cx.w;
+                    cx.view.delay(0.0, Handler { owner: me, id: D_ALLY_PICK });
+                }
+            }
             // PerksEquipperExited PM@116354: perksBGDimmer Collapsed, GameModeInfo SelfHitTestInvisible, and
             // UI_Perks_AllyUnlockedInfo's Hide when it is visible PM@116297 -> PM@116053
             H_EQ_EXITED => {
@@ -2519,6 +2545,13 @@ impl Controller for PreMatch {
                 self.on_character_focused(cx, c.as_ref());
                 self.set_state(cx, CHOOSING_CHARACTER);
                 self.setup_arcade_rivals(cx);
+            }
+            D_ALLY_PICK => {
+                let Some((perk, item)) = self.ally_pick.take() else { return };
+                if self.state == CHOOSING_PERKS && !self.kicked && !self.me().perks_locked {
+                    let eq = self.equipper(cx);
+                    cx.visit::<PerksEquipper, _>(eq, |e, cx| e.equip_ally_perk(cx, &perk, item));
+                }
             }
             D_CLICK_VO => {
                 self.click_vo_pending = false;

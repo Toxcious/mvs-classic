@@ -2306,6 +2306,33 @@ impl PerksEquipper {
         self.update_appearance(cx);
     }
 
+    /// (The port's own, a player's request.) A team-mate's perk clicked in the ally preview (`item` its tile):
+    /// equipped as a list's tile is, in the current slot. A signature perk goes in its own slot; a general one
+    /// clicked with the signature slot current goes in the first empty general slot, else the first. Nothing for a
+    /// perk already equipped or one the fighter's lists do not have.
+    pub fn equip_ally_perk(&mut self, cx: &mut Cx<'_>, perk: &Perk, item: WidgetId) {
+        let me = cx.w;
+        if !cx.view.visible_in_hierarchy(me)
+            || self.is_busy(cx)
+            || !self.lists.iter().flatten().any(|id| *id == perk.id)
+            || !self.can_equip(cx, perk)
+        {
+            return;
+        }
+        let slot = if perk.category() == SIGNATURE {
+            0
+        } else if self.current_slot == 0 {
+            (1..SLOTS).find(|&i| self.slots[i].is_none()).unwrap_or(1) as i32
+        } else {
+            self.current_slot
+        };
+        if slot != self.current_slot {
+            self.set_current_slot(cx, slot, false);
+        }
+        let ev = PerkEvent { player: self.player_index, perk: perk.clone(), item };
+        self.equip_perk(cx, &ev, slot);
+    }
+
     /// Clear @20527.
     pub fn clear(&mut self, cx: &mut Cx<'_>) {
         if self.is_busy(cx) {
