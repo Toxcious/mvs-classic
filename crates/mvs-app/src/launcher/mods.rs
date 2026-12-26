@@ -72,8 +72,8 @@ pub struct Mods {
     /// Saved keys awaiting a successful move or resolution of a duplicate.
     conflicts: Vec<String>,
     last_scan: Option<Instant>,
-    /// The add going on: its files' notes when it is done.
-    adding: Option<Receiver<Vec<Note>>>,
+    /// Current copy and its transient progress line. Completed notes stay visible meanwhile.
+    adding: Option<(Receiver<Vec<Note>>, Note)>,
 }
 
 /// The `.pak` files of the mods folder and of the folders in it (`Folder/Name.pak`), and the folders one deeper that
@@ -122,14 +122,16 @@ fn file_name(p: &Path) -> String {
 #[cfg(feature = "custom-fighters")]
 #[derive(Default)]
 pub(super) struct Drops {
-    queue: std::collections::VecDeque<PathBuf>,
+    queue: std::collections::VecDeque<std::vec::IntoIter<PathBuf>>,
     worker: Option<Receiver<Picked>>,
+    /// At least one cosmetic from the current drop already has notes.
+    append: bool,
 }
 
 #[cfg(feature = "custom-fighters")]
 impl Drops {
     pub fn queue(&mut self, files: Vec<PathBuf>) {
-        self.queue.extend(files);
+        self.queue.push_back(files.into_iter());
     }
 
     pub fn busy(&self) -> bool {
@@ -143,34 +145,58 @@ impl Drops {
         fighters: &mut crate::packages::install::Library,
         mods: &mut Mods,
     ) {
+        if let Some(cosmetic) = self.advance(data, fighters, mods) {
+            ui.set_cosmetic_tab(cosmetic);
+            if ui.mods_open() {
+                ui.open_mods(true);
+            }
+        }
+    }
+
+    /// Start one file at a time, returning its tab when its type is known.
+    fn advance(
+        &mut self,
+        data: &Path,
+        fighters: &mut crate::packages::install::Library,
+        mods: &mut Mods,
+    ) -> Option<bool> {
         if mods.adding() || fighters.view.checking || fighters.view.replace.is_some() {
-            return;
+            return None;
         }
         if let Some(rx) = &self.worker {
             let item = match rx.try_recv() {
                 Ok(item) => item,
-                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Empty) => return None,
                 Err(TryRecvError::Disconnected) => {
                     self.worker = None;
-                    return;
+                    return None;
                 }
             };
             self.worker = None;
-            ui.set_cosmetic_tab(matches!(item, Picked::Cosmetic(_)));
-            if ui.mods_open() {
-                ui.open_mods(true);
-            }
+            let cosmetic = matches!(item, Picked::Cosmetic(_));
             match item {
                 Picked::Fighter(path) => fighters.add(data, path),
-                Picked::Cosmetic(file) => mods.add(&[file]),
+                Picked::Cosmetic(file) if self.append => mods.append(&[file]),
+                Picked::Cosmetic(file) => {
+                    mods.add(&[file]);
+                    self.append = true;
+                }
             }
-        } else if let Some(file) = self.queue.pop_front() {
-            let (tx, rx) = channel();
-            self.worker = Some(rx);
-            std::thread::spawn(move || {
-                let _ = tx.send(classify(file));
-            });
+            return Some(cosmetic);
         }
+        if let Some(drop) = self.queue.front_mut() {
+            if let Some(file) = drop.next() {
+                let (tx, rx) = channel();
+                self.worker = Some(rx);
+                std::thread::spawn(move || {
+                    let _ = tx.send(classify(file));
+                });
+            } else {
+                self.queue.pop_front();
+                self.append = false;
+            }
+        }
+        None
     }
 }
 
@@ -387,10 +413,10 @@ impl Mods {
     /// The periodic check, and an add that ended; true when the list or a file changed.
     pub fn poll(&mut self) -> bool {
         let mut done = false;
-        if let Some(rx) = &self.adding {
+        if let Some((rx, _)) = &self.adding {
             match rx.try_recv() {
                 Ok(notes) => {
-                    self.notes = notes;
+                    self.notes.extend(notes);
                     done = true;
                 }
                 Err(TryRecvError::Disconnected) => done = true,
@@ -482,21 +508,27 @@ impl Mods {
         if self.adding.is_some() {
             return;
         }
+        self.notes.clear();
+        self.append(paths);
+    }
+
+    /// Continue the same drop without losing the previous files' results.
+    fn append(&mut self, paths: &[PathBuf]) {
         let names: Vec<String> = paths.iter().map(|p| file_name(p)).collect();
-        self.notes = vec![Note::new(w::mods_adding(&names), Tone::Plain)];
+        let progress = Note::new(w::mods_adding(&names), Tone::Plain);
         let (dir, paths) = (self.dir.clone(), paths.to_vec());
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             let _ = tx.send(add_files(&dir, &paths));
         });
-        self.adding = Some(rx);
+        self.adding = Some((rx, progress));
     }
 
     /// Waits for the add going on and takes it in (tests).
     #[cfg(test)]
     fn finish_add(&mut self) {
-        if let Some(rx) = self.adding.take() {
-            self.notes = rx.recv().unwrap_or_default();
+        if let Some((rx, _)) = self.adding.take() {
+            self.notes.extend(rx.recv().unwrap_or_default());
             self.rescan();
         }
     }
@@ -517,6 +549,9 @@ impl Mods {
         };
         let mut notes = self.migration.clone();
         notes.extend(self.notes.iter().cloned());
+        if let Some((_, progress)) = &self.adding {
+            notes.push(progress.clone());
+        }
         for n in &self.deep {
             notes.push(Note::new(w::deep_pak(n), Tone::Warn));
         }
@@ -766,6 +801,49 @@ mod tests {
         m.rescan();
         assert_eq!(m.view(false, false).rows.len(), 2);
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn a_drop_keeps_every_cosmetic_result_until_the_next_drop_starts() {
+        use std::fs;
+        let data = temp("drop-notes");
+        let mut mods = Mods::new(&data);
+        let mut fighters = crate::packages::install::Library::default();
+        let mut drops = Drops::default();
+        fs::write(data.join("bad.zip"), b"broken").unwrap();
+        fs::write(data.join("Voice.pak"), b"voice").unwrap();
+        fs::write(data.join("Skin.pak"), b"skin").unwrap();
+        drops.queue(vec![data.join("bad.zip"), data.join("missing.pak"), data.join("Voice.pak")]);
+        drops.queue(vec![data.join("Skin.pak")]);
+        let start = Instant::now();
+        let mut started = 0;
+        let mut first_done = false;
+        while drops.busy() || mods.adding() {
+            if let Some(cosmetic) = drops.advance(&data, &mut fighters, &mut mods) {
+                assert!(cosmetic);
+                started += 1;
+                let notes = mods.view(false, false).notes;
+                assert_eq!(notes.len(), if started == 4 { 1 } else { started });
+                assert_eq!(notes.last().unwrap().tone, Tone::Plain);
+            }
+            mods.poll();
+            if started == 3 && !mods.adding() {
+                let notes = mods.view(false, false).notes;
+                assert_eq!(notes.iter().map(|n| n.tone).collect::<Vec<_>>(), [Tone::Bad, Tone::Bad, Tone::Ok]);
+                assert!(notes[0].text.contains("bad.zip") && notes[1].text.contains("missing.pak"));
+                assert_eq!(notes[2].text, w::mod_added("Voice"));
+                first_done = true;
+            }
+            assert!(start.elapsed().as_secs() < 10);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(first_done);
+        assert_eq!(started, 4);
+        let notes = mods.view(false, false).notes;
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].text, w::mod_added("Skin"));
+        fs::remove_dir_all(data).unwrap();
     }
 
     #[cfg(feature = "custom-fighters")]
@@ -1261,7 +1339,7 @@ mod tests {
         let mut m = Mods::new(&data);
         let all = ["steve.zip", "bad.zip", "none.zip", "twins.zip", "photo.png"].map(|f| src.join(f));
         m.add(&all);
-        assert_eq!(m.notes.len(), 1, "a note while it goes on");
+        assert_eq!(m.view(false, false).notes.len(), 1, "a note while it goes on");
         m.finish_add();
         assert_eq!(std::fs::read(m.dir().join("MinecraftSteve.pak")).unwrap(), b"pak bytes");
         assert!(m.dir().join("MinecraftSteve.sig").is_file() && !m.dir().join("README.txt").exists());
