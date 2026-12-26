@@ -40,6 +40,8 @@ pub struct CustomGameTeam {
     players: Vec<(String, WidgetId)>,
     context: String,
     grid: Option<WidgetId>,
+    /// (the port's own) The cards are the narrow ones (`CustomGamePlayer::set_narrow`).
+    narrow: bool,
 }
 
 impl CustomGameTeam {
@@ -54,6 +56,19 @@ impl CustomGameTeam {
     /// EmptySlot1..4, and the free-for-all column's EmptySlot5..8 (`as_grid`).
     pub fn empty_slots(cx: &Cx<'_>) -> Vec<WidgetId> {
         slots_of(cx, cx.w)
+    }
+
+    /// (the port's own) Narrow cards for a lobby of three or four teams, the build's for two.
+    pub fn set_narrow(&mut self, cx: &mut Cx<'_>, narrow: bool) {
+        if self.narrow == narrow {
+            return;
+        }
+        self.narrow = narrow;
+        let mut cells = Self::empty_slots(cx);
+        cells.extend(self.players.iter().map(|p| p.1));
+        for w in cells {
+            cx.visit::<CustomGamePlayer, _>(w, |c, cx| c.set_narrow(cx, narrow));
+        }
     }
 
     #[allow(clippy::too_many_arguments)] // populate: one parameter per field of the Lobby call.
@@ -122,6 +137,9 @@ impl CustomGameTeam {
         cx.visit::<CustomGamePlayer, _>(w, |c, cx| c.update_context(cx, &ctx));
         fit_cell(cx, w);
         MenuView::add_child(cx, bx, w, None);
+        // (after the card's PreConstruct, which writes the portrait's size)
+        let narrow = self.narrow;
+        cx.visit::<CustomGamePlayer, _>(w, |c, cx| c.set_narrow(cx, narrow));
         let me = cx.w;
         cx.visit::<CustomGamePlayer, _>(w, |c, _| {
             c.kick_player_clicked.add(Handler { owner: me, id: T_KICK });

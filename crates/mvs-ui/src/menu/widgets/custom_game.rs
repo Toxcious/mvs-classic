@@ -17,7 +17,8 @@
 use std::any::Any;
 
 use mvs_protocol::lobby_rules::{
-    BOT_DIFFICULTY_EXPERT, LobbyPlayer, LobbyRules, LobbyStyle, MatchShape, OptionKey, OptionValue, versus_cap,
+    BLOCKER_NOT_READY, BOT_DIFFICULTY_EXPERT, LobbyPlayer, LobbyRules, LobbyStyle, MAX_SPECTATORS, MatchShape,
+    OptionKey, OptionValue, versus_cap,
 };
 use mvs_protocol::weather::{SkyPick, TimePick, Weather};
 use serde_json::{Value, json};
@@ -73,9 +74,9 @@ const CHAT_GAP: f64 = 40.0;
 const CHAT_SHARE: f64 = 0.38;
 /// The spectator switch's height on its own row beside the chat.
 const JOIN_HEIGHT: f64 = 52.0;
-/// The spectator slots in a row beside the chat, and an empty one's Add button's side.
+/// The spectator slots in a row beside the chat, and the space between them.
 const SLOTS_BESIDE_CHAT: usize = 2;
-const ADD_SIZE: f64 = 64.0;
+const SLOT_GAP: f64 = 12.0;
 /// The spectator block's box beside the chat: the space inside its edge, and under it over the error line.
 const PANEL_INSET: f64 = 16.0;
 const PANEL_GAP: f64 = 4.0;
@@ -109,6 +110,8 @@ const EDIT_IDLE: Rgba = [0.194618, 0.571125, 0.552012, 1.0];
 /// DisabledColor (#8CA3A9).
 const READY_GREEN: Rgba = [0.008023, 0.693872, 0.258183, 1.0];
 const READY_GREY: Rgba = [0.262251, 0.366253, 0.396755, 1.0];
+/// (the port's own) The frame of the player's own card: the same quiet grey, a little lighter than an empty slot's.
+const OWN_FRAME: Rgba = READY_GREY;
 
 /// The row of the page's top-right buttons (the browser's REFRESH and ENTER ROOM CODE): in Overlay_128 over the header,
 /// centred on the title's line and ending where the bottom row's buttons do (VerticalBox_101's right offset, 200),
@@ -161,8 +164,8 @@ pub struct Facts {
     pub am_leader: bool,
     /// ReadyUsers (lobby_rules ready).
     pub ready: Vec<String>,
-    /// The lobby has a READY button (an online one): the rows show their ready tags.
-    pub ready_button: bool,
+    /// Players ready up in this lobby (an online one): the rows show their ready tags, to every member.
+    pub ready_tags: bool,
 }
 
 impl Facts {
@@ -251,8 +254,8 @@ pub const SPECTATE_CLASS: &str = "UI_SpectatorPreMatch";
 const G_EYE: u32 = 17;
 /// The chat input's events (lobby_chat::H_*) arrive under these ids.
 const G_CHAT: u32 = 0x200;
-/// (the port's own) The space over the row of the third and fourth teams' columns.
-const MORE_TEAMS_GAP: f64 = 40.0;
+/// (the port's own) The space between the columns of three or four teams.
+const NARROW_GAP: f64 = 24.0;
 /// A team's events: `G_TEAM + team * 16 + kind`.
 const G_TEAM: u32 = 0x100;
 const K_KICK: u32 = 0;
@@ -349,11 +352,10 @@ pub struct CustomGame {
     start_wait: Option<f64>,
     /// (the port's own) The maps and weather picks this page last sent (`sync_weathers` sends a list once).
     weathers_sent: Vec<(String, mvs_protocol::weather::Weather)>,
-    /// (the port's own) The third and fourth teams' columns (`add_team_columns`), the row under the first two
-    /// that holds them, and the space that keeps a third team's column at half the row.
+    /// (the port's own) The third and fourth teams' columns (`add_team_columns`).
     more_teams: Vec<WidgetId>,
-    more_row: Option<WidgetId>,
-    more_rest: Option<WidgetId>,
+    /// The spacer between the first two teams' columns and the build's width of it.
+    team_gap: Option<(WidgetId, f64)>,
     /// (the port's own) Winner Stays On's SIT OUT button, and the menu time its stop ends (the lobby's `stop` as
     /// it came, None: no stop) with the stop's words last shown.
     sit_button: Option<WidgetId>,
@@ -407,8 +409,7 @@ impl CustomGame {
             start_wait: None,
             weathers_sent: Vec::new(),
             more_teams: Vec::new(),
-            more_row: None,
-            more_rest: None,
+            team_gap: None,
             sit_button: None,
             stop_ends: None,
             stop_shown: None,
@@ -429,7 +430,7 @@ impl CustomGame {
                 .filter(|p| l.is_ready(&p.account_id))
                 .map(|p| p.account_id.clone())
                 .collect(),
-            ready_button: l.has_ready_button(),
+            ready_tags: l.online(),
         }
     }
 
@@ -866,34 +867,53 @@ impl CustomGame {
             );
             cx.view.tree_mut().add(edge, spacer);
         }
-        for n in ["JoinSpectatorOrPlayer", "AddSpectatorsBox"] {
-            let w = find(cx, n);
-            cx.view.tree_mut().add(inner, w);
-        }
+        // (the heading with the count and the switch on one line, the slots in the rest)
+        let head = lobby_chat::plain(
+            cx,
+            "HorizontalBox",
+            "SpectatorHead",
+            json!({}),
+            json!({ "Padding": { "Bottom": SLOT_GAP } }),
+            "VerticalBoxSlot",
+        );
+        cx.view.tree_mut().add(inner, head);
+        let heading = lobby_chat::plain(
+            cx,
+            "TextBlock",
+            "SpectatorHeading",
+            json!({
+                "Text": { "CultureInvariantString": "" },
+                "Font": { "FontObject": "PFG", "TypefaceFontName": "NormsCond-ExtraBoldItalic", "Size": 22 },
+                "TextTransformPolicy": "ETextTransformPolicy::ToUpper",
+            }),
+            json!({
+                "Size": { "SizeRule": "ESlateSizeRule::Fill" },
+                "HorizontalAlignment": "HAlign_Left",
+                "VerticalAlignment": "VAlign_Center",
+            }),
+            "HorizontalBoxSlot",
+        );
+        wd(cx, heading).color = LINK_TEXT;
+        cx.view.tree_mut().add(head, heading);
+        let sw = find(cx, "JoinSpectatorOrPlayer");
+        cx.view.tree_mut().add(head, sw);
+        let block = find(cx, "AddSpectatorsBox");
+        cx.view.tree_mut().add(inner, block);
         let divider = find(cx, "SpectatorDivider");
         wd(cx, divider).vis = Vis::Collapsed;
-        // (the slots grow to the room the column has over the buttons)
-        let block = find(cx, "AddSpectatorsBox");
         (wd(cx, block).fill, wd(cx, block).v_align) = (1.0, VAlign::Fill);
-        let scale = find(cx, "SpectatorScaleBox");
-        {
-            let x = wd(cx, scale);
-            (x.stretch, x.stretch_dir, x.fill, x.v_align) =
-                (crate::slate::Stretch::ScaleToFit, crate::slate::StretchDir::Both, 1.0, VAlign::Fill);
-        }
         // (the error line and the buttons: the cards' column's children after the row)
         let below: Vec<WidgetId> =
             cx.view.tree().widget(bx).children.iter().skip_while(|&&c| c != row).skip(1).copied().collect();
         for w in below {
             cx.view.tree_mut().add(side, w);
         }
-        let sw = find(cx, "JoinSpectatorOrPlayer");
         {
             let j = wd(cx, sw);
-            j.h_align = HAlign::Center;
+            j.h_align = HAlign::Right;
             j.fill = 0.0;
             j.v_align = VAlign::Center;
-            j.pad = Margin { l: 0.0, t: 0.0, r: 0.0, b: 8.0 };
+            j.pad = Margin::default();
             // (the build turns the switch on its side at the row's end; on a row of its own it stands upright)
             j.transform = RenderTransform::default();
         }
@@ -907,27 +927,28 @@ impl CustomGame {
             .filter_map(|b| cx.view.tree().widget(*b).children.first().copied())
             .collect();
         for b in boxes {
+            if let Some(button) = cx.view.tree().widget(b).parent {
+                wd(cx, button).pad = Margin::default();
+            }
             let x = wd(cx, b);
             x.h_override = JOIN_HEIGHT;
             x.w_override = f64::NAN;
         }
-        // (the slots in a grid, two to a row: an empty one is a small Add button)
-        let old = find(cx, "SpectatorHorizontalBox");
-        if let Some(parent) = cx.view.tree().widget(old).parent {
-            let bundle = cx.view.bundle.clone();
-            let grid = cx.view.tree_mut().create_plain(&bundle, "UniformGridPanel", "SpectatorHorizontalBox");
-            let (pad, ha, va, fill) = {
-                let o = cx.view.tree().widget(old);
-                (o.pad, o.h_align, o.v_align, o.fill)
-            };
-            {
-                let g = wd(cx, grid);
-                (g.pad, g.h_align, g.v_align, g.fill) = (Margin { t: 0.0, b: 0.0, ..pad }, ha, va, fill);
-            }
-            let at = cx.view.tree().widget(parent).children.iter().position(|c| *c == old);
-            MenuView::add_child(cx, parent, grid, at);
-            cx.view.tree_mut().remove(old);
+        // Deviation: the slots two to a row, each the width of half the box, where the build has one row of them scaled
+        // to its room; they keep their size in every lobby.
+        let bundle = cx.view.bundle.clone();
+        let grid = cx.view.tree_mut().create_plain(&bundle, "UniformGridPanel", "SpectatorHorizontalBox");
+        {
+            let g = wd(cx, grid);
+            (g.h_align, g.v_align, g.fill) = (HAlign::Fill, VAlign::Fill, 1.0);
+            // (the space between them; the outer ones reach the box's inset)
+            let half = SLOT_GAP / 2.0;
+            g.pad = Margin { l: -half, t: -half, r: -half, b: -half };
+            g.slot_pad = Margin { l: half, t: half, r: half, b: half };
         }
+        let scale = find(cx, "SpectatorScaleBox");
+        cx.view.tree_mut().remove(scale);
+        cx.view.tree_mut().add(block, grid);
         self.chat = Some(chat);
         let ctx = self.base.context.clone();
         self.update_context(cx, &ctx);
@@ -1130,34 +1151,17 @@ impl CustomGame {
     }
 
     /// (the port's own) The third and fourth teams' columns, made like the second's (its instance's props, its
-    /// slot) with TeamIndex 2 and 3, in a row of their own under the first two (the first two's row's slot, the
-    /// first column's padding and the spacer between the two as the fourth's): every column keeps the width of
-    /// the build's two and its rows their size; the scroll box the rows are in scrolls when they pass its height.
+    /// slot) with TeamIndex 2 and 3, beside the first two in their row, which shares its width among those shown.
     /// Collapsed until the lobby has that many teams.
     /// Deviation: the build's lobby has two team columns; the port's Versus takes up to four teams.
     fn add_team_columns(&mut self, cx: &mut Cx<'_>) {
-        let (first, second) = (Self::team(cx, 0), Self::team(cx, 1));
+        let second = Self::team(cx, 1);
         let Some(row) = cx.view.tree().widget(second).parent else { return };
-        let Some(scroll) = cx.view.tree().widget(row).parent else { return };
         let props = cx.view.tree().props(second).clone();
-        let gap = cx.view.tree().find_opt(row, "Spacer_103").map_or(0.0, |s| cx.view.tree().widget(s).brush_w);
         let (fill, pad, h, v) = {
             let x = cx.view.tree().widget(second);
             (x.fill, x.pad, x.h_align, x.v_align)
         };
-        let first_pad = cx.view.tree().widget(first).pad;
-        let more = lobby_chat::plain(cx, "HorizontalBox", "MoreTeamsRow", json!({}), json!({}), "ScrollBoxSlot");
-        {
-            let (rpad, rh, rv) = {
-                let r = cx.view.tree().widget(row);
-                (r.pad, r.h_align, r.v_align)
-            };
-            let x = wd(cx, more);
-            x.pad = Margin { t: rpad.t + MORE_TEAMS_GAP, ..rpad };
-            (x.h_align, x.v_align) = (rh, rv);
-            x.vis = Vis::Collapsed;
-        }
-        MenuView::add_child(cx, scroll, more, None);
         let me = cx.w;
         for t in 2..mvs_protocol::lobby_rules::MAX_TEAMS {
             let w = MenuView::create(cx, "WBP_CustomGameTeam");
@@ -1171,10 +1175,10 @@ impl CustomGame {
                 let x = wd(cx, w);
                 x.name = format!("WBP_CustomGameTeam_{t}");
                 (x.fill, x.h_align, x.v_align) = (fill, h, v);
-                x.pad = if t == 2 { first_pad } else { Margin { l: pad.l + gap, ..pad } };
+                x.pad = Margin { l: pad.l + NARROW_GAP, ..pad };
                 x.vis = Vis::Collapsed;
             }
-            MenuView::add_child(cx, more, w, None);
+            MenuView::add_child(cx, row, w, None);
             let e = Self::event_index(t);
             cx.visit::<CustomGameTeam, _>(w, |c, _| {
                 c.on_kick_player_clicked.add(Handler { owner: me, id: team_h(e, K_KICK) });
@@ -1190,16 +1194,8 @@ impl CustomGame {
             }
             self.more_teams.push(w);
         }
-        // (three teams: the fourth's place kept empty)
-        let rest = lobby_chat::plain(cx, "Spacer", "MoreTeamsRest", json!({}), json!({}), "HorizontalBoxSlot");
-        {
-            let x = wd(cx, rest);
-            x.fill = fill;
-            x.pad = Margin { l: pad.l + gap, ..pad };
-            x.vis = Vis::Collapsed;
-        }
-        MenuView::add_child(cx, more, rest, None);
-        (self.more_row, self.more_rest) = (Some(more), Some(rest));
+        // (the space between the first two columns: the build's, less with more teams)
+        self.team_gap = cx.view.tree().find_opt(row, "Spacer_103").map(|s| (s, cx.view.tree().widget(s).brush_w));
     }
 
     /// (the port's own) Winner Stays On's button in the top row: SIT OUT while the member is in the rotation, JOIN
@@ -1672,11 +1668,13 @@ impl CustomGame {
         };
         let tf = Self::team(cx, 2);
         wd(cx, tf).vis = if ffa { Vis::Visible } else { Vis::Collapsed };
-        // (a column a team: the port's own third and fourth teams' in the row under the build's two)
+        // (a column a team, side by side: the port's own third and fourth teams' beside the build's two)
         let more = !ffa && teams.len() > 2;
-        if let (Some(row), Some(rest)) = (self.more_row, self.more_rest) {
-            wd(cx, row).vis = if more { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
-            wd(cx, rest).vis = if more && teams.len() == 3 { Vis::Visible } else { Vis::Collapsed };
+        if let Some((gap, build)) = self.team_gap {
+            wd(cx, gap).brush_w = if more { NARROW_GAP } else { build };
+            // (a column of two teams has four places, of more teams two: the chat stays where it is, with room over it)
+            let row = cx.view.tree().widget(gap).parent.expect("the row of columns");
+            wd(cx, row).pad.b = if more { 2.0 * (ROW_H + ROW_GAP) } else { 0.0 };
         }
         for t in 0..2 + self.more_teams.len() {
             let c = self.column(cx, t);
@@ -1684,7 +1682,11 @@ impl CustomGame {
             wd(cx, c).vis = if shown { Vis::Visible } else { Vis::Collapsed };
             if shown {
                 let (team, i) = (&teams[t], i32::try_from(t).expect("a team"));
-                cx.visit::<CustomGameTeam, _>(c, |c, cx| c.populate(cx, leader, &leader_id, team, i, slots, &facts));
+                cx.view.tree_mut().set_prop(c, "MaxPlayers", json!(versus_cap(teams.len())));
+                cx.visit::<CustomGameTeam, _>(c, |c, cx| {
+                    c.set_narrow(cx, more);
+                    c.populate(cx, leader, &leader_id, team, i, slots, &facts);
+                });
             }
         }
         if ffa {
@@ -1723,6 +1725,8 @@ impl CustomGame {
         if beside_chat {
             set_vis(cx, "JoinSpectatorOrPlayer", vis);
             set_vis(cx, "SpectatorPanel", vis);
+            let heading = find(cx, "SpectatorHeading");
+            wd(cx, heading).text = custom_text::spectators_heading(spectators.len(), MAX_SPECTATORS);
         }
         // (WCG @21261: the divider's EXPERIMENTAL tag shows under the same test as the divider and the box)
         set_vis(cx, "UI_PM_Experimental", vis);
@@ -1746,23 +1750,14 @@ impl CustomGame {
                 let x = wd(cx, w);
                 x.pad = Margin { l: SLOT_PADDING, t: SLOT_PADDING, r: SLOT_PADDING, b: SLOT_PADDING };
                 if beside_chat {
-                    x.pad = Margin { l: SLOT_PADDING / 2.0, t: 0.0, r: SLOT_PADDING / 2.0, b: 0.0 };
                     x.row = (i / SLOTS_BESIDE_CHAT) as i32;
                     x.col = (i % SLOTS_BESIDE_CHAT) as i32;
-                    x.h_align = HAlign::Center;
-                    x.v_align = VAlign::Center;
+                    (x.h_align, x.v_align) = (HAlign::Fill, VAlign::Fill);
                 }
             }
             MenuView::add_child(cx, at, w, None);
-            if beside_chat && spectators.get(i).is_none() {
-                // (an empty slot's Add button as small as a name's buttons, not the slot's width)
-                let add = cx.view.tree().find_in(w, "Button_AddPlayer");
-                if let Some(b) = cx.view.tree().widget(add).children.first().copied() {
-                    let x = wd(cx, b);
-                    (x.w_override, x.h_override) = (ADD_SIZE, ADD_SIZE);
-                }
-                let a = wd(cx, add);
-                (a.h_align, a.v_align) = (HAlign::Center, VAlign::Center);
+            if beside_chat {
+                cx.visit::<LobbySpectator, _>(w, |c, cx| c.as_bar(cx));
             }
             let s = spectators.get(i).cloned();
             cx.visit::<LobbySpectator, _>(w, |c, cx| {
@@ -1859,6 +1854,15 @@ impl CustomGame {
         self.lobby().can_start_match() && self.start_blockers(cx).is_empty()
     }
 
+    /// Who the start waits for: the players not ready.
+    fn waiting_line(&self) -> String {
+        let l = self.lobby();
+        let players = l.players();
+        let names: Vec<&str> =
+            players.iter().filter(|p| !p.is_bot && !l.is_ready(&p.account_id)).map(|p| p.username.as_str()).collect();
+        custom_text::waiting_for(&names)
+    }
+
     /// The last blocker of the list is the one shown.
     fn update_start_match_enabled(&mut self, cx: &mut Cx<'_>) {
         // (Winner Stays On's stop: its own words over the Start button, `show_rotation`)
@@ -1869,17 +1873,23 @@ impl CustomGame {
         let (leader, ready_button) = (self.lobby().am_i_leader(), self.lobby().has_ready_button());
         let (blockers, can) = (self.start_blockers(cx), self.can_start(cx));
         if leader {
+            // Deviation: the players not ready are named, where the build says "Not all players are ready".
+            let line =
+                blockers.last().map(|b| if *b == BLOCKER_NOT_READY { self.waiting_line() } else { (*b).to_string() });
             let error = find(cx, "ErrorInfoText");
             let w = wd(cx, error);
-            match blockers.last() {
-                Some(b) => {
+            match line {
+                Some(t) => {
                     w.vis = Vis::SelfHitTestInvisible;
-                    w.text = (*b).to_string();
+                    w.text = t;
                 }
                 None => w.vis = Vis::Hidden,
             }
             Self::set_start_interactable(cx, can);
         } else {
+            // (the line of one who led the lobby until now)
+            let error = find(cx, "ErrorInfoText");
+            wd(cx, error).vis = Vis::Hidden;
             let label = self.ready_label();
             let b = find(cx, "Btn_StartMatch");
             cx.visit::<ButtonMain, _>(b, |b, cx| b.set_label(cx, &label));

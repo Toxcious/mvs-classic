@@ -1462,3 +1462,129 @@ fn a_pad_starts_at_the_top_and_its_right_stick_scrolls() {
     l.frames(30, &[]);
     assert!(offset(&mut l) > 100.0, "the right stick scrolls the list down: {}", offset(&mut l));
 }
+
+/// A lobby of `teams` led by `leader`, its team count set, only the players of `ready` ready.
+fn lobby_of(leader: &str, teams: Vec<Vec<LobbyPlayer>>, spectators: Vec<LobbyPlayer>, ready: &[&str]) -> OnlineEvent {
+    let mut rules = LobbyRules::new();
+    rules.options.teams = teams.len() as u8;
+    let ready = ready.iter().map(|r| (*r).to_string()).collect();
+    let data = LobbyData { leader_id: leader.into(), teams, spectators, ready, ..rules.data() };
+    OnlineEvent::Server(Box::new(ServerMessage::LobbyState { id: "L1".into(), ev: "teams".into(), data, who: None }))
+}
+
+/// Two, three and four teams stand side by side over the chat, and the chat and the spectators keep their size: with
+/// three or four teams the cards are narrower and as high as with two.
+#[test]
+fn every_team_count_keeps_the_chat_and_the_spectators_their_size() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let mut sizes = Vec::new();
+    for n in [2usize, 3, 4, 2, 4] {
+        let teams = (0..n).map(|t| if t == 0 { vec![me(), bot(1)] } else { vec![bot(1 + t)] }).collect();
+        l.screen.view.session.online.events = vec![lobby_of("local", teams, vec![spectator(1)], &[])];
+        l.frames(30, &[]);
+        let at = |l: &Lobby, w: &str| top_bottom(l, l.find("customGame", w)).unwrap_or_else(|| panic!("{w} painted"));
+        sizes.push((at(&l, "LobbyChat"), at(&l, "SpectatorPanel"), at(&l, "AddSpectatorsBox")));
+        let mut tops = Vec::new();
+        for t in 0..n {
+            let name = if t == 0 { "WBP_CustomGameTeam".to_string() } else { format!("WBP_CustomGameTeam_{t}") };
+            let c = cells(&l, &name);
+            assert_eq!(c.len(), 8 / n.next_power_of_two(), "the places of team {} of {n}", t + 1);
+            let foot = c.iter().fold(0.0, |f: f64, c| f.max(c.1));
+            assert!(foot <= at(&l, "LobbyChat").0, "team {} of {n} ends at {foot}, over the chat", t + 1);
+            assert!(c.iter().all(|c| (c.1 - c.0 - 99.0).abs() < 1.5), "one card height in every lobby: {c:?}");
+            tops.push(c.iter().fold(f64::MAX, |f, c| f.min(c.0)));
+        }
+        assert!(tops.iter().all(|t| (t - tops[0]).abs() < 0.5), "{n} teams start at {tops:?}");
+    }
+    for s in &sizes {
+        for (a, b) in [(s.0, sizes[0].0), (s.1, sizes[0].1), (s.2, sizes[0].2)] {
+            assert!((a.0 - b.0).abs() < 1.5 && (a.1 - b.1).abs() < 1.5, "one size in every lobby: {sizes:?}");
+        }
+    }
+}
+
+/// The leader sees who is ready on the players' cards and whom the start waits for; the line goes with the lead.
+#[test]
+fn the_leader_sees_who_is_not_ready() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let (a, b) = (spectator(1), spectator(2));
+    let teams = || vec![vec![me(), a.clone()], vec![b.clone()]];
+    let ready = [a.account_id.as_str(), "local"];
+    l.screen.view.session.online.events = vec![lobby_of("local", teams(), vec![], &ready)];
+    l.frames(30, &[]);
+    let t = l.screen.view.tree();
+    let page = l.screen.view.manager.get_modal("customGame").expect("the lobby");
+    let mut tags = Vec::new();
+    let mut todo = vec![page];
+    while let Some(w) = todo.pop() {
+        let x = t.widget(w);
+        if x.vis == Vis::Collapsed {
+            continue;
+        }
+        if x.name == "ReadyTag" {
+            tags.push(x.text.to_lowercase());
+        }
+        todo.extend(&x.children);
+    }
+    tags.sort();
+    assert_eq!(tags, ["not ready", "ready"], "a tag on each other player's card");
+    let line = l.find("customGame", "ErrorInfoText");
+    let shown = l.screen.view.tree().widget(line);
+    assert!(shown.vis != Vis::Hidden && shown.text.contains(&b.username), "waits for {}: {}", b.username, shown.text);
+    assert!(!shown.text.contains(&a.username), "{} is ready: {}", a.username, shown.text);
+    l.screen.view.session.online.events = vec![lobby_of(&b.account_id, teams(), vec![], &ready)];
+    l.frames(30, &[]);
+    assert_eq!(l.screen.view.tree().widget(line).vis, Vis::Hidden, "no line for one who gave the lead away");
+}
+
+/// The online lobby's layouts drawn to PNGs for a look (`LOBBY_LOOK=<folder>` cargo test --test custom_lobby_clicks
+/// -- --ignored draw_the_lobby_layouts): two, three and four teams and Free For All as the leader sees them, and
+/// three teams as a member and as a spectator do.
+#[test]
+#[ignore]
+fn draw_the_lobby_layouts() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let dir = std::env::var("LOBBY_LOOK").unwrap_or_else(|_| ".".into());
+    let human = |id: &str, name: &str| LobbyPlayer { account_id: id.into(), username: name.into(), ..me() };
+    let rob = || human("rob", "Rob");
+    let middle = || human("mid", "MiddleName_22");
+    let long = || human("long", "AVeryLongName_123");
+    let watchers = || vec![human("s1", "SpecTwo"), human("s2", "AnotherLongName_99")];
+    let state = |leader: &str, teams: Vec<Vec<LobbyPlayer>>, spectators: Vec<LobbyPlayer>, style: LobbyStyle| {
+        let mut rules = LobbyRules::new();
+        rules.options.teams = teams.len() as u8;
+        let data = LobbyData {
+            leader_id: leader.into(),
+            ready: vec!["mid".into(), leader.into()],
+            teams,
+            spectators,
+            team_style: style,
+            ..rules.data()
+        };
+        OnlineEvent::Server(Box::new(ServerMessage::LobbyState {
+            id: "L1".into(),
+            ev: "teams".into(),
+            data,
+            who: None,
+        }))
+    };
+    let versus = LobbyStyle::Versus;
+    let looks = [
+        ("two", state("local", vec![vec![me(), middle(), bot(1)], vec![rob(), long()]], watchers(), versus)),
+        ("three", state("local", vec![vec![me(), middle()], vec![rob(), bot(1)], vec![long()]], watchers(), versus)),
+        (
+            "four",
+            state("local", vec![vec![me(), middle()], vec![rob()], vec![long(), bot(1)], vec![]], watchers(), versus),
+        ),
+        ("ffa", state("local", vec![vec![me(), middle(), bot(1)], vec![rob()]], watchers(), LobbyStyle::FreeForAll)),
+        ("member", state("rob", vec![vec![me(), middle()], vec![rob(), bot(1)], vec![long()]], vec![], versus)),
+        ("spectator", state("rob", vec![vec![middle()], vec![rob(), bot(1)], vec![long()]], vec![me()], versus)),
+    ];
+    for (name, event) in looks {
+        l.screen.view.session.online.events = vec![event];
+        l.frames(60, &[MenuInput::MouseMove { x: 1880.0, y: 600.0 }]);
+        l.out = ElementList::default();
+        l.frames(1, &[]);
+        draw(&mut l, &format!("{dir}/{name}.png"));
+    }
+}

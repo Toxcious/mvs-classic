@@ -493,6 +493,22 @@ pub const PM_LEFT_NAMED: &str = "{username} has disconnected";
 pub const CHAT_LOBBY_HINT: &str = "Press Enter to chat";
 pub const CHAT_JOINED: &str = "joined the lobby";
 pub const CHAT_LEFT: &str = "left the lobby";
+/// The chat's notes of a player who went to the spectators or back to a team.
+pub const CHAT_SPECTATING: &str = "is now spectating";
+pub const CHAT_PLAYING: &str = "is now playing";
+/// The spectator block's heading beside the chat.
+pub fn spectators_heading(n: usize, most: usize) -> String {
+    format!("Spectators {n}/{most}")
+}
+/// The leader's line over the Start button while players are not ready: the first two by name, the rest counted.
+pub fn waiting_for(names: &[&str]) -> String {
+    match names {
+        [a] => format!("Waiting for {a}"),
+        [a, b] => format!("Waiting for {a} and {b}"),
+        [a, rest @ ..] => format!("Waiting for {a} and {} others", rest.len()),
+        [] => String::new(),
+    }
+}
 /// The lobby page's top buttons: the code's and the settings' labels.
 pub const COPY_ROOM_CODE: &str = "COPY ROOM CODE";
 /// (the port's own) The note shown when COPY ROOM CODE put the code on the clipboard.

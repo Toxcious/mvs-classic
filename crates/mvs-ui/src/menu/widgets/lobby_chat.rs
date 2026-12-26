@@ -314,7 +314,13 @@ impl LobbyChat {
             "VerticalBoxSlot",
         );
         if l.to != ChatKind::Lobby {
-            let what = if l.to == ChatKind::Joined { custom_text::CHAT_JOINED } else { custom_text::CHAT_LEFT };
+            let what = match l.to {
+                ChatKind::Joined => custom_text::CHAT_JOINED,
+                ChatKind::Left => custom_text::CHAT_LEFT,
+                ChatKind::Spectating => custom_text::CHAT_SPECTATING,
+                ChatKind::Playing => custom_text::CHAT_PLAYING,
+                ChatKind::Lobby => "",
+            };
             let t = text(
                 cx,
                 "Note",

@@ -32,12 +32,15 @@ const RECEIVE_TIMES: f64 = 2.0;
 const RECEIVE_ALL_TIMES: f64 = 4.0;
 const RECEIVE_SENDERS: usize = 8;
 
-/// What a chat line is: a message in the lobby channel, or the lobby's note of a player who joined or left.
+/// What a chat line is: a message in the lobby channel, or the lobby's note of a player who joined, left, or went
+/// between the teams and the spectators.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatKind {
     Lobby,
     Joined,
     Left,
+    Spectating,
+    Playing,
 }
 
 /// A line of a chat log.
@@ -66,6 +69,15 @@ struct Noted {
     here: bool,
     at: f64,
     name: String,
+    /// A spectator, and when the log last said so or that it plays.
+    watching: bool,
+    watch_at: f64,
+}
+
+impl Noted {
+    fn new(here: bool, name: &str, watching: bool) -> Noted {
+        Noted { here, at: f64::NEG_INFINITY, name: name.to_owned(), watching, watch_at: f64::NEG_INFINITY }
+    }
 }
 
 /// The session the lobby stands on once it opened.
@@ -471,21 +483,21 @@ impl NetLobby {
         (a && all.allow(now)).then_some(t)
     }
 
-    /// The lobby's humans against the notes so far: a note per human who came in or went (none at the first state).
+    /// The lobby's humans, its spectators among them, against the notes so far: a note per human who came in or went
+    /// (none at the first state), and one per human who went between the teams and the spectators. Winner Stays On
+    /// moves its line between the two at every match, which gets no notes.
     fn note_members(&mut self, t: f64) {
-        let now: IndexMap<String, String> = self
-            .rules
-            .players()
-            .into_iter()
-            .filter(|p| !p.is_bot)
-            .map(|p| (p.account_id.clone(), p.username.clone()))
-            .collect();
+        let people = |watching: bool, list: Vec<&LobbyPlayer>| {
+            list.into_iter()
+                .filter(|p| !p.is_bot)
+                .map(|p| (p.account_id.clone(), (p.username.clone(), watching)))
+                .collect::<Vec<_>>()
+        };
+        let mut now: IndexMap<String, (String, bool)> = people(false, self.rules.players()).into_iter().collect();
+        now.extend(people(true, self.rules.spectators.iter().collect()));
+        let rotation = self.rules.options.rotation;
         let Some(noted) = &mut self.noted else {
-            self.noted = Some(
-                now.iter()
-                    .map(|(id, name)| (id.clone(), Noted { here: true, at: f64::NEG_INFINITY, name: name.clone() }))
-                    .collect(),
-            );
+            self.noted = Some(now.iter().map(|(id, (name, w))| (id.clone(), Noted::new(true, name, *w))).collect());
             return;
         };
         let mut ids: Vec<String> = now.keys().cloned().collect();
@@ -496,29 +508,43 @@ impl NetLobby {
         }
         let mut lines = Vec::new();
         for id in ids {
-            let last =
-                noted.get(&id).cloned().unwrap_or(Noted { here: false, at: f64::NEG_INFINITY, name: String::new() });
-            let here = now.contains_key(&id);
-            let name = now.get(&id).cloned().unwrap_or_else(|| last.name.clone());
-            if here == last.here {
-                if !here && t - last.at >= NOTE_AGAIN_MS {
+            let here = now.get(&id);
+            let mut n = noted.get(&id).cloned().unwrap_or_else(|| Noted::new(false, "", false));
+            if let Some((name, _)) = here {
+                n.name.clone_from(name);
+            }
+            if here.is_some() == n.here {
+                let moved = here.map(|h| h.1).filter(|w| *w != n.watching);
+                if here.is_none() && t - n.at >= NOTE_AGAIN_MS {
                     noted.shift_remove(&id);
-                } else {
-                    noted.insert(id, Noted { name, ..last });
+                    continue;
                 }
+                if let Some(w) = moved {
+                    if rotation {
+                        n.watching = w;
+                    } else if t - n.watch_at >= NOTE_AGAIN_MS {
+                        (n.watching, n.watch_at) = (w, t);
+                        let to = if w { ChatKind::Spectating } else { ChatKind::Playing };
+                        lines.push(ChatLine {
+                            from: id.clone(),
+                            name: n.name.clone(),
+                            to,
+                            text: String::new(),
+                            mine: false,
+                        });
+                    }
+                }
+                noted.insert(id, n);
                 continue;
             }
-            if t - last.at < NOTE_AGAIN_MS {
+            if t - n.at < NOTE_AGAIN_MS {
                 continue;
             }
-            noted.insert(id.clone(), Noted { here, at: t, name: name.clone() });
-            lines.push(ChatLine {
-                from: id,
-                name,
-                to: if here { ChatKind::Joined } else { ChatKind::Left },
-                text: String::new(),
-                mine: false,
-            });
+            (n.here, n.at) = (here.is_some(), t);
+            n.watching = here.is_some_and(|h| h.1);
+            let to = if n.here { ChatKind::Joined } else { ChatKind::Left };
+            lines.push(ChatLine { from: id.clone(), name: n.name.clone(), to, text: String::new(), mine: false });
+            noted.insert(id, n);
         }
         for l in lines {
             self.add_chat(l);
@@ -723,5 +749,48 @@ mod tests {
                 ClientMessage::LobbyInvite { id: "b".into(), spectator: false },
             ]
         );
+    }
+
+    fn human(id: &str) -> LobbyPlayer {
+        LobbyPlayer {
+            account_id: id.into(),
+            username: id.to_uppercase(),
+            is_bot: false,
+            character: String::new(),
+            skin: String::new(),
+            difficulty: 0,
+            icon: String::new(),
+            sits_out: false,
+        }
+    }
+
+    /// The notes the log gained when the lobby holds `players` and `spectators` at `t`.
+    fn noted_at(n: &mut NetLobby, t: f64, players: &[&str], spectators: &[&str]) -> Vec<(String, ChatKind)> {
+        n.rules.teams = vec![players.iter().map(|p| human(p)).collect(), Vec::new()];
+        n.rules.spectators = spectators.iter().map(|p| human(p)).collect();
+        let before = n.chat.len();
+        n.note_members(t);
+        n.chat[before..].iter().map(|l| (l.from.clone(), l.to)).collect()
+    }
+
+    #[test]
+    fn a_player_who_goes_to_the_spectators_has_not_left() {
+        let mut n = lobby();
+        assert_eq!(noted_at(&mut n, 0.0, &["me"], &[]), []);
+        assert_eq!(noted_at(&mut n, 100.0, &["me", "a"], &[]), [("a".into(), ChatKind::Joined)]);
+        assert_eq!(noted_at(&mut n, 200.0, &["me"], &["a"]), [("a".into(), ChatKind::Spectating)]);
+        assert_eq!(noted_at(&mut n, 300.0, &["me", "a"], &[]), [], "one a while");
+        assert_eq!(noted_at(&mut n, 400.0, &["me"], &["a"]), []);
+        assert_eq!(noted_at(&mut n, 11_000.0, &["me", "a"], &[]), [("a".into(), ChatKind::Playing)]);
+        assert_eq!(noted_at(&mut n, 12_000.0, &["me"], &[]), [("a".into(), ChatKind::Left)]);
+    }
+
+    #[test]
+    fn winner_stays_on_moves_its_line_without_notes() {
+        let mut n = lobby();
+        n.rules.options.rotation = true;
+        noted_at(&mut n, 0.0, &["me", "a"], &["b"]);
+        assert_eq!(noted_at(&mut n, 20_000.0, &["me", "b"], &["a"]), []);
+        assert_eq!(noted_at(&mut n, 40_000.0, &["me", "b"], &[]), [("a".into(), ChatKind::Left)]);
     }
 }

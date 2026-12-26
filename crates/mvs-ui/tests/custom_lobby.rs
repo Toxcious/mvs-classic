@@ -88,8 +88,8 @@ fn the_custom_game_lobby_shows() {
 }
 
 /// A player who is not ready keeps a full-colour portrait (the port's own: the build's dim
-/// SetReady portrait read as a player still joining) and shows NOT READY under the name when the lobby
-/// has a READY button and the row is not the leader's.
+/// SetReady portrait read as a player still joining) and shows NOT READY under the name in an online
+/// lobby when the row is not the leader's.
 #[test]
 fn a_player_who_is_not_ready_keeps_the_portrait_and_shows_a_tag() {
     use mvs_ui::element::Element;
@@ -124,9 +124,9 @@ fn a_player_who_is_not_ready_keeps_the_portrait_and_shows_a_tag() {
         rows.iter().copied().find(|&r| {
             cx.visit::<CustomGamePlayer, _>(r, |c, cx| {
                 let Some(p) = c.player.clone() else { return false };
-                // (another player leads; the lobby has a READY button)
+                // (another player leads an online lobby)
                 let mut f = c.facts.clone();
-                f.ready_button = true;
+                f.ready_tags = true;
                 c.update_data(cx, p, "someone-else", false, false, f);
                 true
             }) == Some(true)

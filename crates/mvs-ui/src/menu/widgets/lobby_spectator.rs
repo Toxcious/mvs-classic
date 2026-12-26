@@ -7,13 +7,17 @@
 use std::any::Any;
 
 use mvs_protocol::lobby_rules::LobbyPlayer;
+use serde_json::json;
 
 use super::controls::buttons::ButtonSecondary;
 use super::controls::interactor;
 use super::controls::tooltip::tooltip_params;
 use super::controls::{find, set_tooltip, wd};
+use super::lobby_chat::{linear, plain};
+use crate::bundle::Rgba;
 use crate::menu::controller::{Controller, Cx, Event, Handler};
-use crate::slate::{Vis, WidgetId};
+use crate::menu::view::MenuView;
+use crate::slate::{HAlign, Margin, VAlign, Vis, WidgetId};
 
 /// Populate @649-@821: a name over this many characters is cut to them and "...", its full text the label's tip.
 pub const NAME_LIMIT: usize = 16;
@@ -22,6 +26,13 @@ pub const NAME_LIMIT: usize = 16;
 pub const MIN_SLOTS: usize = 4;
 /// UpdateSpectators' slot padding.
 pub const SLOT_PADDING: f64 = 20.0;
+
+/// The bar beside the chat (`as_bar`): the space at the name's left, and after each button; the player card's fill
+/// and its opacity (WBP_CustomGamePlayer emptyBG).
+const BAR_INSET: f64 = 16.0;
+const BAR_GAP: f64 = 10.0;
+const CARD_FILL: Rgba = [0.05, 0.10, 0.15, 1.0];
+const CARD_FILL_OPACITY: f64 = 0.2;
 
 const S_ADD: u32 = 1;
 const S_KICK: u32 = 2;
@@ -51,6 +62,8 @@ pub struct LobbySpectator {
     /// PromoteClicked(AccountID).
     pub promote_clicked: Event<String>,
     spectator: Option<LobbyPlayer>,
+    /// The bar's fill (`as_bar`), shown under a name.
+    backing: Option<WidgetId>,
 }
 
 impl LobbySpectator {
@@ -67,6 +80,9 @@ impl LobbySpectator {
     /// leader, `am_leader` the local client leads.
     pub fn populate(&mut self, cx: &mut Cx<'_>, spectator: Option<&LobbyPlayer>, leader_id: &str, am_leader: bool) {
         self.spectator = spectator.cloned();
+        if let Some(b) = self.backing {
+            wd(cx, b).vis = if spectator.is_some() { Vis::HitTestInvisible } else { Vis::Collapsed };
+        }
         let occupied = find(cx, "Slot_Occupied");
         let add = find(cx, "Button_AddPlayer");
         let add_i = Self::interactor_of(cx, "Button_AddPlayer");
@@ -108,6 +124,60 @@ impl LobbySpectator {
             let i = Self::interactor_of(cx, n);
             interactor::set_interactable(cx, i, acts);
         }
+    }
+
+    /// Deviation: beside the lobby's chat the slot is a bar like a player's card (the port's own layout): the name at
+    /// the left, the leader's Promote and Kick at the right, an empty one's Add button the whole bar. The build's has
+    /// the buttons over the name in the middle.
+    pub fn as_bar(&mut self, cx: &mut Cx<'_>) {
+        let [occupied, column, mark, promote, kick, label, add] = [
+            "Slot_Occupied",
+            "VerticalBox_94",
+            "LeaderIndicator",
+            "Button_Promote",
+            "Button_Kick",
+            "PlayerLabel",
+            "Button_AddPlayer",
+        ]
+        .map(|n| find(cx, n));
+        for w in [mark, label, promote, kick] {
+            cx.view.tree_mut().add(occupied, w);
+        }
+        wd(cx, column).vis = Vis::Collapsed; // (it keeps the platform icon, never shown)
+        {
+            let o = wd(cx, occupied);
+            (o.h_align, o.v_align) = (HAlign::Fill, VAlign::Fill);
+        }
+        for (w, pad) in [(mark, BAR_INSET), (promote, 0.0), (kick, 0.0)] {
+            let x = wd(cx, w);
+            (x.fill, x.h_align, x.v_align) = (0.0, HAlign::Right, VAlign::Center);
+            x.pad = Margin { l: pad, t: 0.0, r: if pad > 0.0 { 0.0 } else { BAR_GAP }, b: 0.0 };
+        }
+        {
+            let x = wd(cx, label);
+            (x.fill, x.h_align, x.v_align) = (1.0, HAlign::Left, VAlign::Center);
+            x.pad = Margin { l: BAR_INSET, ..Margin::default() };
+        }
+        let size = cx.view.tree().widget(add).children[0];
+        {
+            let x = wd(cx, size);
+            (x.w_override, x.h_override) = (f64::NAN, f64::NAN);
+        }
+        let a = wd(cx, add);
+        (a.h_align, a.v_align) = (HAlign::Fill, VAlign::Fill);
+        // (the player cards' fill, under the name)
+        let back = plain(
+            cx,
+            "Border",
+            "SlotBacking",
+            json!({ "Background": {}, "BrushColor": linear(CARD_FILL) }),
+            json!({ "HorizontalAlignment": "HAlign_Fill", "VerticalAlignment": "VAlign_Fill" }),
+            "OverlaySlot",
+        );
+        let over = cx.view.tree().widget(occupied).parent.expect("the slot's overlay");
+        MenuView::add_child(cx, over, back, Some(0));
+        wd(cx, back).opacity = CARD_FILL_OPACITY;
+        self.backing = Some(back);
     }
 
     /// UpdateContext: the three buttons' interactors.
