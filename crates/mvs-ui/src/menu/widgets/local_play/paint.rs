@@ -3,6 +3,7 @@
 mod decor;
 pub(super) mod editor;
 mod perks;
+use super::beta_text;
 use super::lobby::{Action, Board, Seat};
 use crate::bundle::Rgba;
 use crate::menu::controller::Cx;
@@ -324,18 +325,23 @@ impl Frame<'_, '_> {
         self.secondary(r, hot, true);
         self.label(r, s, 26., WHITE);
     }
+    /// One of the beta's own lines (`beta_text`).
+    fn beta(&self, key: &str) -> String {
+        self.cx.view.game_text(key).to_owned()
+    }
     fn header(&mut self) {
         let p = &self.cx.prefs.local_play;
-        let (mode, rules) = words::settings(p);
+        let (mode, rules) = beta_text::settings(self.cx.view, p);
         let cap = p.seat_cap();
         let n = self.board.seats.iter().filter(|s| s.human.is_some() || s.cpu).count();
-        self.backdrop(mode);
+        self.backdrop(&mode);
         let hot = self.target([675., 23., 1183., 68.], Action::Settings);
         self.label([790., 23., 700., 68.], &rules, 30., WHITE);
         let settings = [1510., 29., 348., 56.];
         self.secondary(settings, hot, true);
         let pad = self.cx.view.manager.last_interaction_type[0] == 0;
-        self.prompt(settings, if pad { "View" } else { "Tab" }, pad, words::SETTINGS, 180., WHITE);
+        let title = self.beta(beta_text::SETTINGS);
+        self.prompt(settings, if pad { "View" } else { "Tab" }, pad, &title, 180., WHITE);
         // Keep the divider quiet until a player needs to resolve something.
         self.label([56., 483., 94., 60.], &words::count(n, cap), 28., WHITE);
         for j in 0..cap {
@@ -474,7 +480,8 @@ impl Frame<'_, '_> {
         if vacant {
             self.plate([x + w / 2. - 42., y + 92., 84., 79.], alpha(col(0x07132d), 0.64));
             self.label([x + 12., y + 60., w - 24., 137.], "+", 88., col(MINT));
-            self.label([x + 10., y + 202., w - 20., 48.], words::JOIN, 28., WHITE);
+            let join = self.beta(beta_text::JOIN);
+            self.label([x + 10., y + 202., w - 20., 48.], &join, 28., WHITE);
             self.button([x + w * 0.16, y + 286., w * 0.68, 57.], words::ADD_CPU, Action::Kind(i));
         } else {
             let hot = self.target(body, Action::Portrait(i));
@@ -511,10 +518,10 @@ impl Frame<'_, '_> {
                 if seat.locked { WHITE } else { col(GOLD) },
             );
             if seat.cpu {
-                let level = words::DIFFICULTY[usize::from(seat.difficulty.clamp(2, 6) - 2)];
+                let level = beta_text::difficulty(self.cx.view, i32::from(seat.difficulty)).to_owned();
                 let r = [x, y + 329., w, 62.];
                 self.pair(r, Action::Difficulty(i, -1), Action::Difficulty(i, 1), col(GOLD));
-                self.label([x + 32., r[1], w - 64., r[3]], level, 27., col(GOLD));
+                self.label([x + 32., r[1], w - 64., r[3]], &level, 27., col(GOLD));
             } else {
                 self.perks(i, seat);
             }
@@ -685,6 +692,14 @@ impl Frame<'_, '_> {
                 }
             }
         }
+        let labels = [
+            self.beta(beta_text::BACK),
+            words::CONFIRM.to_owned(),
+            self.beta(beta_text::PERKS),
+            words::OPTIONS.to_owned(),
+            self.beta(beta_text::SKIN),
+            self.beta(beta_text::TEAM),
+        ];
         for (i, action) in actions.into_iter().enumerate() {
             if i == 5 && self.cx.prefs.local_play.team_style != 1 {
                 break;
@@ -694,7 +709,7 @@ impl Frame<'_, '_> {
             let width = [64., 56., 76., 104., 60., 68.][i];
             let hot = action.is_some_and(|a| self.target([x, 974., room, 90.], a)) || highlighted[i];
             let ink = if hot { col(MINT) } else { WHITE };
-            self.prompt([x, 974., room, 90.], keys[i], pad, words::FOOTER[i], width, ink);
+            self.prompt([x, 974., room, 90.], keys[i], pad, &labels[i], width, ink);
         }
         let start = [1335., 981., 526., 76.];
         let hot = self.target(start, Action::Start);
@@ -708,13 +723,14 @@ impl Frame<'_, '_> {
     fn options(&mut self, i: usize) {
         let [x, y, w, _] = self.card_rect(i);
         self.image([x, y + 52., w, 222.], None, col(0x2d4376));
+        let labels = [self.beta(beta_text::CONTROLS), words::COSMETICS.to_owned(), self.beta(beta_text::NAME)];
         for (k, a) in [Action::Controls(i), Action::Cosmetics(i), Action::Name(i)].into_iter().enumerate() {
             let r = option_rect(self.board.seats.len(), i, k as i32);
             if k == 0 || self.board.seats[i].locked {
-                self.button(r, words::OPTIONS[k], a);
+                self.button(r, &labels[k], a);
             } else {
                 self.secondary(r, false, false);
-                self.label(r, words::OPTIONS[k], 26., col(0x8997af));
+                self.label(r, &labels[k], 26., col(0x8997af));
             }
         }
     }

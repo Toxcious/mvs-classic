@@ -1,6 +1,7 @@
 //! Perk tiles, current loadout and the selected perk's effect, all in one panel.
 use super::super::picker::{AUTO, CLEAR, DONE, Picker, Tile, inside, tab};
 use super::*;
+use crate::menu::widgets::perks::{T_CATEGORY, T_ON_STACKED, T_STACKED};
 use crate::slate::Justify;
 
 const COLORS: [u32; 4] = [0xff7185, 0x55bcff, 0x61e5b3, GOLD];
@@ -64,7 +65,10 @@ impl Frame<'_, '_> {
         self.image([291., 91., 89., 89.], Some(&portrait), WHITE);
         self.paint.textures.push(portrait);
         self.label([392., 88., 460., 83.], &name, 47., WHITE);
-        self.label([1370., 88., 350., 83.], words::PERKS, 43., WHITE);
+        let title = self.beta(beta_text::EDIT_PERKS);
+        self.label([1370., 88., 350., 83.], &title, 43., WHITE);
+        let categories = T_CATEGORY.map(|k| self.beta(k));
+        let empty = self.beta(beta_text::EMPTY);
         for (s, slug) in seat.perks.iter().enumerate() {
             let [x, y, w, h] = tab(s);
             let active = p.target(seat) == s;
@@ -81,9 +85,9 @@ impl Frame<'_, '_> {
                 self.diamond(x + 57., y + 55., 72., col(NAVY));
                 self.label([x + 21., y + 19., 72., 72.], "+", 40., c);
             }
-            let caption = if s == 0 { words::CATEGORIES[3].to_owned() } else { format!("{:02}", s) };
+            let caption = if s == 0 { categories[3].clone() } else { format!("{:02}", s) };
             self.label([x + 110., y + 14., w - 124., 32.], &caption, 23., c);
-            self.label([x + 110., y + 43., w - 124., 48.], perk.map_or(words::EMPTY, |t| &t.perk.name), 28., WHITE);
+            self.label([x + 110., y + 43., w - 124., 48.], perk.map_or(&empty, |t| &t.perk.name), 28., WHITE);
         }
         let t = &p.tiles[p.focus];
         let color = col(COLORS[t.perk.category.min(3) as usize]);
@@ -98,7 +102,7 @@ impl Frame<'_, '_> {
                     * p.rows[row..].iter().take_while(|r| p.tiles[r.start].perk.category == cat as u32).count() as f64;
                 self.image([196., y + 3., 1028., band - 6.], None, col(0x172b56));
                 self.image([196., y + 3., 6., band - 6.], None, tint);
-                self.label([213., y, 174., band], words::CATEGORIES[cat], 28., tint);
+                self.label([213., y, 174., band], &categories[cat], 28., tint);
             }
             for j in range.clone() {
                 let tile = &p.tiles[j];
@@ -135,24 +139,24 @@ impl Frame<'_, '_> {
         self.description([1272., 574., 424., if stacked { 125. } else { 257. }], &t.perk.description);
         if stacked {
             let tag = if t.ally && equipped {
-                words::STACKED
+                self.beta(T_STACKED)
             } else if t.ally {
-                words::ALLY
+                words::ALLY.to_owned()
             } else {
-                words::STACKS
+                self.beta(T_ON_STACKED)
             };
             self.plate([1344., 710., 280., 38.], color);
-            self.label([1344., 710., 280., 38.], tag, 23., col(NAVY));
+            self.label([1344., 710., 280., 38.], &tag, 23., col(NAVY));
             self.description([1272., 757., 424., 108.], &t.perk.stacked);
         }
         let keys = if pad { ["LB / RB", "A", "Y", "View", "Start"] } else { ["Q / E", "V", "Y", "Tab", "G"] };
-        for (x, key, label) in
-            [(196., keys[0], words::SLOT), (510., keys[1], if equipped { words::REMOVE } else { words::EQUIP })]
-        {
+        let toggle = self.beta(if equipped { beta_text::REMOVE } else { beta_text::EQUIP });
+        let [clear, done] = [beta_text::CLEAR, beta_text::DONE].map(|k| self.beta(k));
+        for (x, key, label) in [(196., keys[0], words::SLOT), (510., keys[1], toggle.as_str())] {
             self.prompt([x, 917., 275., 68.], key, pad, label, if key == keys[0] { 154. } else { 100. }, WHITE);
         }
         for (r, key, label) in
-            [(AUTO, keys[2], words::RECOMMEND), (CLEAR, keys[3], words::CLEAR), (DONE, keys[4], words::DONE)]
+            [(AUTO, keys[2], words::RECOMMEND), (CLEAR, keys[3], clear.as_str()), (DONE, keys[4], done.as_str())]
         {
             let hot = p.hover.is_some_and(|pos| inside(r, pos));
             if r == DONE {

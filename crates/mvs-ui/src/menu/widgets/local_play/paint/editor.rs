@@ -70,17 +70,18 @@ impl Frame<'_, '_> {
     pub(super) fn editor(&mut self, id: usize, step: i32) {
         let [x, y, w, h] = body(step);
         let cosmetics = step == super::super::COSMETICS;
-        let title = words::OPTIONS[if cosmetics { 1 } else { 2 }];
+        let title = if cosmetics { words::COSMETICS.to_owned() } else { self.beta(beta_text::NAME) };
         self.image(self.layout.backdrop(), None, alpha(col(NAVY), 0.84));
         self.shadow([x, y - 90., w, h + 90.]);
         self.image([x, y, w, h], None, col(0x101f46));
         self.image([x, y - 90., w, 90.], None, col(0x293968));
         self.plate([x + 22., y - 74., 84., 58.], player_color(id));
         self.label([x + 22., y - 74., 84., 58.], &words::player(id), 36., col(NAVY));
-        self.label([x + 120., y - 90., w - 240., 90.], title, 40., WHITE);
+        self.label([x + 120., y - 90., w - 240., 90.], &title, 40., WHITE);
         if cosmetics {
-            self.label([x + 36., y + 36., 248., 50.], words::BANNER, 31., WHITE);
-            self.label([x + 296., y + 36., 248., 50.], words::RINGOUT, 31., WHITE);
+            let [banner, ringout] = [beta_text::BANNER, beta_text::RINGOUT].map(|k| self.beta(k));
+            self.label([x + 36., y + 36., 248., 50.], &banner, 31., WHITE);
+            self.label([x + 296., y + 36., 248., 50.], &ringout, 31., WHITE);
             self.label([x + 36., y + 302., 508., 50.], words::TAUNTS, 31., WHITE);
         }
     }

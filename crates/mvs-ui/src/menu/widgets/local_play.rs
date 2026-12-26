@@ -1169,6 +1169,7 @@ impl Controller for MatchSetupPlayer {
 }
 
 // ---------- UI_LocalPlay ----------
+mod beta_text;
 mod lobby;
 mod paint;
 pub(crate) use paint::LobbyLayout;
@@ -1255,7 +1256,8 @@ impl LocalPlay {
             let panel = MatchSetupPlayer::step(cx, if name { 7 } else { 5 });
             paint::editor::arrange(cx, w, panel, name);
             let done = cx.view.tree().find_in(panel, if name { "buttonReady" } else { "UI_ButtonMain" });
-            cx.visit::<ButtonMain, _>(done, |b, cx| b.set_label(cx, custom_text::local::DONE));
+            let label = cx.view.game_text(beta_text::DONE).to_owned();
+            cx.visit::<ButtonMain, _>(done, |b, cx| b.set_label(cx, &label));
         });
     }
 

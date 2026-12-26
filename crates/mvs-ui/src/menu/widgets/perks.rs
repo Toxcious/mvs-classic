@@ -68,7 +68,7 @@ const PERK_CATEGORY: [&str; 4] = ["Offense", "Defense", "Utility", "CharacterSpe
 // The texts the graphs set (Game.locres keys of the classes' EX_TextConst, namespace "").
 /// UI_Perks_Sublist: "offense", "defense", "utility", "signature" and "No {category} perks available for this
 /// character yet."
-const T_CATEGORY: [&str; 4] = [
+pub(super) const T_CATEGORY: [&str; 4] = [
     "5EA9FDBC463F44C8B3F719930B936C95",
     "802A5E1F4EFF4A72D99E75BF5DD7B185",
     "FE96651842C90BDABE82BB950CB034AC",
@@ -92,8 +92,8 @@ const T_SLOT_STACKED: &str = "F6AF33AA473D72F2C829508175D10A2C";
 /// UI_Perks_AddButton: "Train a new Perk".
 const T_TRAIN: &str = "3A1AB2194598992703699B91B34502F6";
 /// UI_TooltipPerkDescription: "STACKED!", "On Stacked".
-const T_STACKED: &str = "28B9CF544DE730AAFE1D4C9E8DAD5162";
-const T_ON_STACKED: &str = "21F90CC147FCDEBFC30E64A77F6255F3";
+pub(super) const T_STACKED: &str = "28B9CF544DE730AAFE1D4C9E8DAD5162";
+pub(super) const T_ON_STACKED: &str = "21F90CC147FCDEBFC30E64A77F6255F3";
 /// UI_TooltipPerk_v2: "Perk".
 const T_PERK: &str = "D6091ECB444C801A645C7E8FE418A40A";
 
