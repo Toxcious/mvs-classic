@@ -576,7 +576,7 @@ pub fn fighter_key_parse(s: &str) -> Option<(i32, &'static str)> {
 /// An event as the record writes it.
 pub fn put(e: &Event, x: &Wx) -> EventRecord {
     let fields = match e {
-        Event::DoublePoints | Event::TimeUp => Vec::new(),
+        Event::DoublePoints | Event::TimeUp { .. } => Vec::new(),
         Event::UiAbility { fighter, n, op } => ui_ability_put(*fighter, *n, op),
         Event::TutorialUi { call } => vec![("call".to_owned(), tutorial_ui_put(call, x))],
         e => {
@@ -752,7 +752,7 @@ pub fn make(r: &EventRecord, l: &mut Lx) -> Option<Event> {
     match r.kind.as_str() {
         "doublePoints" | "timeUp" => {
             check_keys(ob, &[], l);
-            Some(if r.kind == "timeUp" { Event::TimeUp } else { Event::DoublePoints })
+            Some(if r.kind == "timeUp" { Event::TimeUp { tiebreak: None } } else { Event::DoublePoints })
         }
         "uiAbility" => ui_ability_make(ob, l),
         "tutorialUi" => tutorial_ui_make(ob, l),

@@ -7,7 +7,7 @@ use crate::State;
 use crate::actors::ActorRef;
 use crate::combat::buffs;
 use crate::combat::pop_text::{self, GraphPopText};
-use crate::events::{Event, PopKind};
+use crate::events::{Event, PopKind, Tiebreak};
 use crate::fighter::match_side::TutorialEvent;
 use crate::fighter::{FighterId, anim, match_side, most_recent_assist_attacker};
 use crate::math;
@@ -1504,9 +1504,15 @@ pub fn match_tick(w: &mut World) {
         }
         // SetTimer with a time of 0 arms nothing (stock UE): the lobby's "Unlimited" (0) has no MatchTimer.
         if rules.duration > 0.0 && t == sec(rules.duration) {
-            let winner = winners(w).first().copied().unwrap_or(NO_WINNER);
-            handle_win_loss(w, winner);
-            w.events.push(Event::TimeUp);
+            let best = winners(w);
+            let tiebreak = match w.flow.team_knockouts.as_slice() {
+                [a, b] if w.setup.team_style == TeamStyle::OneVsOne && a == b => {
+                    Some(if best.len() == 1 { Tiebreak::LowerDamage } else { Tiebreak::TeamOrder })
+                }
+                _ => None,
+            };
+            handle_win_loss(w, best.first().copied().unwrap_or(NO_WINNER));
+            w.events.push(Event::TimeUp { tiebreak });
             announce(w, "announcer_timeout"); // TimeUpImpl: AnnouncerTimeoutVO, and no victory / defeat line
         }
     }

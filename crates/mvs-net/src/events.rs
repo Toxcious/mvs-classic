@@ -254,7 +254,7 @@ impl EventKey {
             | Event::AbilityUiCreate { fighter, .. } => {
                 p.int(Fighter, *fighter);
             }
-            Event::TutorialUi { .. } | Event::BounceVfx { .. } | Event::DoublePoints | Event::TimeUp => {}
+            Event::TutorialUi { .. } | Event::BounceVfx { .. } | Event::DoublePoints | Event::TimeUp { .. } => {}
         }
         EventKey { tag: std::mem::discriminant(e), parts: p.0 }
     }

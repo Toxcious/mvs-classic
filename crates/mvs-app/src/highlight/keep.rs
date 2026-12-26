@@ -343,7 +343,7 @@ fn id_of(c: Change) -> MomentId {
 /// The fighter whose ring-out in the step just taken won the match: the last fighter of a losing team its Ko
 /// names; None on a time up (or with no ring-out in the step: a win between ticks).
 fn winning_ko(world: &World) -> Option<i32> {
-    if world.events.iter().any(|e| matches!(e, Event::TimeUp)) {
+    if world.events.iter().any(|e| matches!(e, Event::TimeUp { .. })) {
         return None;
     }
     let team = world.flow.winning_team;

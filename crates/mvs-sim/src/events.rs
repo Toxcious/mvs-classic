@@ -190,6 +190,13 @@ pub enum TutorialUiCall {
     RewardPop { fighter: Fid },
 }
 
+/// What decided a level 1v1 score when the clock expired.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tiebreak {
+    LowerDamage,
+    TeamOrder,
+}
+
 /// `SimEvent`, a variant per event `type`, in the order the trace tags them.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Event {
@@ -540,7 +547,10 @@ pub enum Event {
     WheelChange {
         index: i32,
     },
-    TimeUp,
+    /// `tiebreak`: the port's own, for the results' note (not in the trace record); `None` outside a level 1v1.
+    TimeUp {
+        tiebreak: Option<Tiebreak>,
+    },
     MatchOver {
         team: i32,
     },
@@ -731,7 +741,7 @@ impl Event {
             Event::MutatorPopText { .. } => "mutatorPopText",
             Event::WheelNext { .. } => "wheelNext",
             Event::WheelChange { .. } => "wheelChange",
-            Event::TimeUp => "timeUp",
+            Event::TimeUp { .. } => "timeUp",
             Event::MatchOver { .. } => "matchOver",
             Event::Abduct { .. } => "abduct",
             Event::CameraMovement { .. } => "cameraMovement",

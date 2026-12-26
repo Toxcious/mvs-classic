@@ -16,7 +16,7 @@ use mvs_render::scenery::{SceneryMatch, level_emitters};
 use mvs_render::warm::WarmLists;
 use mvs_sim::ai::bt::{BtBot, LAB_BOTS};
 use mvs_sim::ai::expert::{EXPERT_LEVEL, Workers};
-use mvs_sim::events::EndPhase;
+use mvs_sim::events::{EndPhase, Tiebreak};
 use mvs_sim::input::NO_INPUT;
 use mvs_sim::setup::{MatchPlayer, Rules, TeamStyle};
 use mvs_sim::world::flow::podium_data;
@@ -363,7 +363,6 @@ pub struct MatchLoop {
     /// The match is a spectator's, and its GameEnd came (the leave label goes).
     spectating: bool,
     spectator_over: bool,
-    duel_tiebreak: Option<DuelTiebreak>,
     player_stats: Option<match_stats::Counters>,
     /// The Lab's menu and control (a Lab match).
     lab: Option<LabHost>,
@@ -1382,7 +1381,6 @@ impl MatchLoop {
             spectator,
             spectating,
             spectator_over: false,
-            duel_tiebreak: None,
             lab,
             attempts: None,
             lab_backdrop: None,
@@ -2041,20 +2039,6 @@ impl MatchLoop {
     /// The app's part of a step's events: the end's phases and the rumble.
     fn event(&mut self, e: &Event, devices: &mut Devices) {
         match *e {
-            // Read the same meters as TimeUp before any post-match animation or healing.
-            Event::TimeUp => {
-                let w = &self.world;
-                self.duel_tiebreak = match w.flow.team_knockouts.as_slice() {
-                    [a, b] if w.setup.team_style == TeamStyle::OneVsOne && a == b => {
-                        Some(if mvs_sim::world::flow::winners(w).len() == 1 {
-                            DuelTiebreak::LowerDamage
-                        } else {
-                            DuelTiebreak::TeamOrder
-                        })
-                    }
-                    _ => None,
-                };
-            }
             // GameEnd: UI_Game's MatchEnded (the victory card) comes through the HUD's observe.
             Event::MatchEnd { phase: EndPhase::GameEnd, .. } => self.spectator_over = self.spectating,
             Event::MatchEnd { phase: EndPhase::PreTravel, .. } => self.fade_start = Some(self.real),
@@ -2693,8 +2677,13 @@ impl MatchLoop {
         }
         // (the results screen follows, and the end after it)
         let mut eog = end_of_game(&self.world, self.me, &self.usernames, &peers);
-        eog.duel_tiebreak = self.duel_tiebreak;
-        eog.player_stats = self.player_stats.take().map(|s| s.rows).unwrap_or_default();
+        if let Some(s) = self.player_stats.take() {
+            eog.duel_tiebreak = s.tiebreak.map(|t| match t {
+                Tiebreak::LowerDamage => DuelTiebreak::LowerDamage,
+                Tiebreak::TeamOrder => DuelTiebreak::TeamOrder,
+            });
+            eog.player_stats = s.rows;
+        }
         // An arcade round's end advances the run; the end of game reads the
         // round as it was played.
         if arcade {

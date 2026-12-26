@@ -1,6 +1,8 @@
 //! Per-player counters for the results screen. Consume each offline step once, or only
 //! confirmed ticks online. No predicted frames, highlight reruns or match state writes.
-use mvs_sim::{Event, World, events::MoveFxKind, setup::TeamStyle};
+use mvs_sim::events::{MoveFxKind, Tiebreak};
+use mvs_sim::setup::TeamStyle;
+use mvs_sim::{Event, World};
 use mvs_ui::results::PlayerStats;
 
 #[derive(Default)]
@@ -9,6 +11,8 @@ pub(crate) struct Counters {
     pub rows: Vec<PlayerStats>,
     chains: Vec<(i32, [i32; 8])>,
     done: bool,
+    /// How the clock's end settled a level 1v1.
+    pub tiebreak: Option<Tiebreak>,
 }
 
 impl Counters {
@@ -32,7 +36,13 @@ impl Counters {
 
     fn start(players: Vec<(i32, i32)>) -> Self {
         let n = players.len();
-        Self { players, rows: vec![PlayerStats::default(); n], chains: vec![(0, [0; 8]); n], done: false }
+        Self {
+            players,
+            rows: vec![PlayerStats::default(); n],
+            chains: vec![(0, [0; 8]); n],
+            done: false,
+            tiebreak: None,
+        }
     }
 
     fn index(&self, id: i32) -> Option<usize> {
@@ -55,7 +65,12 @@ impl Counters {
         }
         for e in events {
             match *e {
-                Event::TimeUp | Event::MatchEnd { .. } => {
+                Event::TimeUp { tiebreak } => {
+                    self.tiebreak = tiebreak;
+                    self.done = true;
+                    break;
+                }
+                Event::MatchEnd { .. } => {
                     self.done = true;
                     break;
                 }
@@ -161,8 +176,9 @@ mod tests {
             team.rows.iter().map(|r| (r.hits, r.taken, r.combo)).collect::<Vec<_>>(),
             [(0, 2, 0), (2, 0, 2), (0, 1, 0), (1, 0, 1)]
         );
-        c.note(&[Event::TimeUp, hit(2, 7, 9.)]);
-        c.note(&[hit(2, 7, 4.)]);
+        c.note(&[Event::TimeUp { tiebreak: Some(Tiebreak::LowerDamage) }, hit(2, 7, 9.)]);
+        c.note(&[hit(2, 7, 4.), Event::TimeUp { tiebreak: None }]);
+        assert_eq!(c.tiebreak, Some(Tiebreak::LowerDamage));
         assert_eq!(c.rows[0], PlayerStats { hits: 2, biggest_hit: 5., ..Default::default() });
         assert_eq!(c.rows[1], PlayerStats { taken: 2, combo: 3, juggle: 4, ..Default::default() });
     }
