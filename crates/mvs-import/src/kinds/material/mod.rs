@@ -65,6 +65,11 @@ const SHADING_MODELS: [&str; 12] = [
     "MSM_ThinTranslucent",
 ];
 
+/// The shading model of a material whose graph picks it (a Shading Model expression). No material of the beta has it.
+// Unverified: an instance that overrides the model with it takes its parent's models, as UE 4.26's
+// UpdateOverridableBaseProperties does; not read from the exe.
+const FROM_EXPRESSION: &str = "MSM_FromMaterialExpression";
+
 /// A number written as JavaScript prints a double.
 struct N(f64);
 
@@ -238,9 +243,11 @@ fn bind_material(cx: &Cx<'_>, path: &str) -> Result<Vec<u8>, KindError> {
     for mm in &map.ordered_mesh_shader_maps {
         rows.add(&mm.content, Some(&mm.vertex_factory_type_name))?;
     }
-    let Some(model) = SHADING_MODELS.iter().position(|s| *s == shading) else {
+    // (a material whose graph picks the model per pixel names none: the models its graph names are its field's bits)
+    let model = SHADING_MODELS.iter().position(|s| *s == shading);
+    if model.is_none() && shading != FROM_EXPRESSION {
         return failed(format!("material: {path}: shading model {shading}"));
-    };
+    }
     // Unverified: the defaults of a property the base Material does not store are UE 4.26's UMaterial constructor's
     // (MD_Surface, 0.3333, TLM_VolumetricNonDirectional, DBM_Translucent, a DefaultLit field, the two fog and separate
     // translucency flags set), not read from the exe.
@@ -280,7 +287,7 @@ fn bind_material(cx: &Cx<'_>, path: &str) -> Result<Vec<u8>, KindError> {
         .f("domain", base_string("MaterialDomain", "MD_Surface").as_str())
         .f("blend", blend.as_str())
         .f("shadingModel", shading.as_str())
-        .f("shadingModels", &N(if override_model { f64::from(1u32 << model) } else { field_bits }))
+        .f("shadingModels", &N(model.filter(|_| override_model).map_or(field_bits, |k| f64::from(1u32 << k))))
         .f("twoSided", &two_sided)
         .f("opacityMaskClipValue", &N(clip))
         .f("ditheredLODTransition", &dithered)
