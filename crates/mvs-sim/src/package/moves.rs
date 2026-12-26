@@ -33,6 +33,9 @@ struct Move {
     hits: Vec<Hit>,
     #[serde(default)]
     actors: Vec<actors::Spawn>,
+    teleport: Option<Transfer>,
+    #[serde(default)]
+    stop_on_solid_landing: bool,
     #[serde(default)]
     actions: BTreeMap<String, Vec<effects::Action>>,
     charge: Option<String>,
@@ -55,6 +58,8 @@ struct Hit {
     pause: u16,
     #[serde(default)]
     ignore_hitstun: bool,
+    #[serde(default)]
+    contact: Vec<super::contact::Contact>,
 }
 
 #[derive(Deserialize)]
@@ -64,6 +69,41 @@ struct Cancel {
     target: String,
     #[serde(default)]
     guards: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Transfer {
+    at: u16,
+    range: u16,
+    travel_ms: u16,
+    offset: [i16; 2],
+}
+
+impl Transfer {
+    pub(super) fn install(&self, d: &mut CharData, frames: u16) -> Result<Notify, String> {
+        if self.at >= frames
+            || !(1..=5000).contains(&self.range)
+            || !(17..=1500).contains(&self.travel_ms)
+            || self.offset.iter().any(|n| n.unsigned_abs() > 600)
+        {
+            return Err(
+                "teleport requires at before end, range 1..5000, travel_ms 17..1500 and offset within 600".into()
+            );
+        }
+        let p = row(&serde_json::json!({"DashDistance":self.range,"MoveToTime":f64::from(self.travel_ms)/1000.,
+            "TeleportOffset":{"Y":self.offset[0],"Z":self.offset[1]}}));
+        let key = "Comp_Pawn_TeleportToAlly_GEN_VARIABLE";
+        let pawn = &mut d.fighter.components.pawn;
+        if pawn.get(key).is_some_and(|c| c.p != p) {
+            return Err("teleport settings must match across moves".into());
+        }
+        pawn.insert(
+            key.into(),
+            mvs_data::fighter::Component { ty: "Comp_Pawn_TeleportToAlly_C".into(), p, socket: None },
+        );
+        Ok(state("AnimNotify_ActivateTeleportToAlly_C", [self.at, self.at + 1], Props::new(), frames))
+    }
 }
 
 fn seconds(t: u16) -> f64 {
@@ -162,6 +202,7 @@ impl Move {
             return Err("actors exceeds 8".into());
         }
         if self.actors.is_empty()
+            && self.teleport.is_none()
             && self.hits.is_empty()
             && self.actions.is_empty()
             && self.charge.is_none()
@@ -204,6 +245,12 @@ impl Move {
             [("NotifyBranchManager".into(), Value::Bool(true))].into(),
             self.frames,
         )];
+        if self.stop_on_solid_landing {
+            if !self.air {
+                return Err("stop_on_solid_landing requires an air move".into());
+            }
+            events[0].p.insert("StopOnSolidLanding".into(), Value::Bool(true));
+        }
         // The item manager selects this montage only while an item is in reach.
         if let Some(t) = self.pickup {
             if t >= self.frames {
@@ -241,6 +288,9 @@ impl Move {
             let rows = effects::compile(d, actions).map_err(|why| format!("actions.{key}{why}"))?;
             events.push(state(effects::NOTIFY, [t, t + 1], [("actions".into(), rows)].into(), self.frames));
         }
+        if let Some(t) = &self.teleport {
+            events.push(t.install(d, self.frames)?);
+        }
         for (i, actor) in self.actors.iter().enumerate() {
             let at = actor.at;
             if at >= self.frames {
@@ -249,7 +299,24 @@ impl Move {
             let kind = if actor.heal_ally > 0 { "heal" } else { "hit" };
             let key = format!("@actor.{kind}.{}.{i}", self.name);
             actor.install(d, &key, &self.name).map_err(|why| format!("actors[{i}].{why}"))?;
-            events.push(state(actors::SPAWN, [at, at + 1], [("class".into(), Value::Str(key))].into(), self.frames));
+            let mut props = Props::new();
+            props.insert("class".into(), Value::Str(key.clone()));
+            let end = if let Some((activate, detach)) = actor.attachment() {
+                if detach > self.frames {
+                    return Err(format!("actors[{i}].motion.detach exceeds montage length"));
+                }
+                let mut activation = Props::new();
+                activation.insert("SpawnedActorClass".into(), Value::Str(key.clone()));
+                activation.insert("ActivateAllObjects".into(), Value::Bool(true));
+                activation.insert("UpdateCharge".into(), Value::Bool(true));
+                events.push(state("AnimNotify_ActivateSpawned_C", [activate, activate + 1], activation, self.frames));
+                props.insert("ActorClass".into(), Value::Str(key.clone()));
+                props.insert("DestroyAllActorsOnNotifyEnd".into(), Value::Bool(true));
+                detach
+            } else {
+                at + 1
+            };
+            events.push(state(actors::SPAWN, [at, end], props, self.frames));
         }
         for (i, h) in self.hits.iter().enumerate() {
             events.push(h.compile(self, d, frame).map_err(|why| format!("hits[{i}].{why}"))?);
@@ -338,11 +405,17 @@ impl Hit {
         let mut props = Power {
             damage: self.damage,
             base: self.base,
-            scaling: self.scaling,
-            launch: self.launch,
+            scaling: f64::from(self.scaling),
+            launch: self.launch.map(f64::from),
+            pause_ms: None,
+            dealer_pause: None,
+            armor_pierce: false,
+            directional: false,
+            line_of_sight: false,
+            reaction: None,
             pause: self.pause,
         }
-        .packet(&m.name)?;
+        .packet(&m.name, false)?;
         if !(1..=8).contains(&self.spheres.len()) || d.boxes.shapes.len() + self.spheres.len() > 65 {
             return Err("spheres expected 1..8 per hit and at most 64 total".into());
         }
@@ -367,6 +440,7 @@ impl Hit {
             d.boxes.shapes.push(shape);
             frame.extend([f32::from(u), f32::from(v), 0., 1.]);
         }
+        super::contact::compile(d, &self.contact, false, &mut props)?;
         props.insert("HitBoxTags".into(), Value::Arr(vec![Value::Str(tag)]));
         Ok(state("AnimNotify_Hitframe_C", window, props, m.frames))
     }
@@ -420,27 +494,60 @@ impl Definition {
 pub(super) struct Power {
     damage: u16,
     base: u16,
-    scaling: u16,
-    launch: [i16; 2],
+    scaling: f64,
+    launch: [f64; 2],
     pause: u16,
+    pause_ms: Option<u16>,
+    dealer_pause: Option<bool>,
+    #[serde(default)]
+    armor_pierce: bool,
+    #[serde(default)]
+    directional: bool,
+    #[serde(default)]
+    line_of_sight: bool,
+    reaction: Option<u8>,
 }
 impl Power {
-    pub(super) fn packet(&self, name: &str) -> Result<Props, String> {
+    pub(super) fn actor_packet(&self, name: &str) -> Result<Props, String> {
+        let mut p = self.packet(name, true)?;
+        let dir = p.shift_remove("KnockBackDirection").expect("compiled direction");
+        p.insert("KnockBackDirectionVector".into(), dir);
+        if let Some(ms) = self.pause_ms {
+            if ms > 500 || self.pause != 0 {
+                return Err("pause_ms requires pause = 0 and at most 500 ms".into());
+            }
+            p.insert("HitPauseTime".into(), Value::Num(f64::from(ms) / 1000.));
+        }
+        if let Some(r) = self.reaction {
+            if r > 6 {
+                return Err("reaction exceeds 6".into());
+            }
+            p.insert("HitReaction".into(), Value::Num(f64::from(r)));
+        }
+        p.insert("ApplyHitPauseToDamageDealer".into(), Value::Bool(self.dealer_pause.unwrap_or(true)));
+        p.insert("ArmorPierce".into(), Value::Bool(self.armor_pierce));
+        p.insert("DirectionalKnockback".into(), Value::Bool(self.directional));
+        p.insert("DoLOSCheck".into(), Value::Bool(self.line_of_sight));
+        Ok(p)
+    }
+
+    fn packet(&self, name: &str, actor: bool) -> Result<Props, String> {
         if self.damage > 100 {
             return Err("damage exceeds 100".into());
         }
         if self.base > 5000 {
             return Err("base exceeds 5000".into());
         }
-        if self.scaling > 500 {
-            return Err("scaling exceeds 500".into());
+        if !(0.0..=500.).contains(&self.scaling) {
+            return Err("scaling outside 0..500".into());
         }
         if self.pause > 30 {
             return Err("pause exceeds 30".into());
         }
         let [x, y] = self.launch;
-        if [x, y] == [0, 0] || x.unsigned_abs() > 100 || y.unsigned_abs() > 100 {
-            return Err("launch expected nonzero direction in -100..100".into());
+        let cap = if actor { 5000. } else { 100. };
+        if (!self.directional && [x, y] == [0., 0.]) || ![x, y].into_iter().all(|v| (-cap..=cap).contains(&v)) {
+            return Err(format!("launch expected nonzero direction within {cap}"));
         }
         let p = serde_json::json!({
             "Damage":self.damage,"BaseKnockBack":self.base,"KnockBackScaling":self.scaling,

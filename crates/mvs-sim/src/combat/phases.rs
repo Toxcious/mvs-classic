@@ -481,6 +481,16 @@ fn has_elem(w: &World, pr: ProjectileId) -> bool {
 pub(crate) fn projectile_hooks(w: &World, pr: ProjectileId) -> Option<&'static ProjectileHooks> {
     let cls = w.actors.projectiles.get(pr)?.cls;
     #[cfg(feature = "custom-fighters")]
+    if w.actors.projectiles.get(pr)?.class == crate::actors::ProjectileClass::Authored
+        && crate::actors::projectile::class_p(w, w.actors.projectiles.get(pr)?).contains_key("periodic")
+    {
+        static PERIODIC: std::sync::LazyLock<ProjectileHooks> = std::sync::LazyLock::new(|| ProjectileHooks {
+            overlap: Some(crate::package::actors::periodic),
+            ..Default::default()
+        });
+        return Some(&PERIODIC);
+    }
+    #[cfg(feature = "custom-fighters")]
     if w.names.str(cls).starts_with("@actor.heal.") {
         static HEAL: std::sync::LazyLock<ProjectileHooks> = std::sync::LazyLock::new(|| ProjectileHooks {
             hit_ally: Some(crate::package::actors::heal),
@@ -1424,6 +1434,14 @@ fn projectile_ally_test(
             || buff::hit_by_ally_bound(w, vic)
             || projectile_hooks(w, pr).is_some_and(|k| k.hit_ally.is_some())
             || hits::dealer(w, ActorRef::Projectile(pr)).any_buff_row(w, ally_call_row);
+    // A package size modifier stands in for a live size buff. Buff children
+    // listen to HitByAlly even when their only effect is scaling the shot.
+    #[cfg(feature = "custom-fighters")]
+    let listens = listens
+        || w.actors
+            .projectiles
+            .get(pr)
+            .is_some_and(|p| p.class == crate::actors::ProjectileClass::Authored && !p.attached && p.scale != 1.);
     if !listens {
         over_remove(w, pr, bx, vid);
         return;

@@ -9,6 +9,8 @@ fn sites(r: &crate::registry::Registry) -> Vec<Entry> {
         .into_iter()
         .flatten()
         .copied()
+        // the port's own, there only with custom fighters on: the table is the same either way
+        .filter(|e| ![e.0, e.1, e.2].iter().any(|s| s.starts_with("@package.")))
         .collect()
 }
 

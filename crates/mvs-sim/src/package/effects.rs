@@ -179,9 +179,16 @@ pub(super) fn grantable(data: &mvs_data::GameData, class: &str) -> Result<(), St
             return Err(format!("{key} requires registered behaviour or hooks"));
         }
     }
+    passive(p, &[])
+}
+
+pub(super) fn passive(p: &Props, extensions: &[&str]) -> Result<(), String> {
     // Only the passive stat layout of BuffParentActor is implemented by this
     // grant. Reject unknown extensions as well as actor and graph fields.
     for field in p.keys() {
+        if extensions.contains(&field.as_str()) {
+            continue;
+        }
         if field.contains("Spawn") && field != "SpawnedStackCount" || field.contains("ActorClass") {
             return Err(format!("actor spawn field {field}"));
         }

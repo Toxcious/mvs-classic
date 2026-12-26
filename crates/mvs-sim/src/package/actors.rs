@@ -1,6 +1,7 @@
 //! Package-local actor classes compiled into ActorDef. Every live instance
 //! uses the projectile arena, contact queues, damage handlers and stock cleanup.
 use super::moves::Power;
+mod pulses;
 use crate::{
     Real, World,
     actors::{
@@ -23,11 +24,14 @@ pub(super) struct Spawn {
     offset: [i16; 2],
     #[serde(default)]
     socket: Socket,
+    pose_socket: Option<String>,
     frames: u16,
     #[serde(default)]
     delay: u16,
     radius: u16,
     hit: Power,
+    #[serde(default)]
+    contact: Vec<super::contact::Contact>,
     motion: Motion,
     #[serde(default)]
     end: Ends,
@@ -52,9 +56,33 @@ enum Socket {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Motion {
-    Shot { velocity: [i16; 2], gravity: u16 },
-    Wave { interval: u16, stride: i16 },
+    Pulses {
+        interval: u16,
+        stages: Vec<Vec<pulses::Sphere>>,
+        fallback: Option<[i16; 3]>,
+    },
+    Shot {
+        velocity: [i16; 2],
+        gravity: u16,
+        #[serde(default)]
+        gravity_delay_ms: u16,
+        #[serde(default)]
+        max_speed: u16,
+        #[serde(default)]
+        size_percent: Option<u16>,
+        #[serde(default)]
+        capsule: Option<[u16; 2]>,
+    },
+    Wave {
+        interval: u16,
+        stride: i16,
+    },
     Burst,
+    Attached {
+        activate: u16,
+        detach: u16,
+        size_percent: Option<u16>,
+    },
 }
 
 #[derive(Default, Deserialize)]
@@ -68,9 +96,13 @@ struct Ends {
 }
 
 impl Spawn {
+    pub(super) fn attachment(&self) -> Option<(u16, u16)> {
+        if let Motion::Attached { activate, detach, .. } = self.motion { Some((activate, detach)) } else { None }
+    }
+
     pub(super) fn install(&self, d: &mut CharData, key: &str, name: &str) -> Result<(), String> {
-        if !(1..=600).contains(&self.frames) || self.delay >= self.frames {
-            return Err("frames expected 1..600 and delay < frames".into());
+        if !(1..=1800).contains(&self.frames) || self.delay >= self.frames {
+            return Err("frames expected 1..1800 and delay < frames".into());
         }
         if !(1..=180).contains(&self.radius) {
             return Err("radius expected 1..180".into());
@@ -81,9 +113,13 @@ impl Spawn {
         if self.heal_ally > 50 {
             return Err("heal_ally exceeds 50".into());
         }
-        let mut p = self.hit.packet(name)?;
+        let mut p = self.hit.actor_packet(name).map_err(|why| format!("hit.{why}"))?;
         p.insert("HitOnlyOneFighter".into(), Value::Bool(self.end.hit));
         let mut vars = Props::new();
+        super::contact::compile(d, &self.contact, true, &mut vars)?;
+        if self.heal_ally != 0 && vars.contains_key("periodic") {
+            return Err("contact cannot combine periodic and instant healing".into());
+        }
         vars.insert("HitBoxDamage".into(), Value::Obj(p));
         for (k, v) in [
             ("Die With Instigator", self.end.stock_loss),
@@ -99,7 +135,46 @@ impl Spawn {
             vars.insert(k.into(), Value::Bool(v));
         }
         let (velocity, gravity, interval, stride) = match self.motion {
-            Motion::Shot { velocity, gravity } => {
+            Motion::Pulses { interval, ref stages, fallback } => {
+                if self.end.ground
+                    || self.end.wall
+                    || self.clank
+                    || self.heal_ally > 0
+                    || !self.contact.is_empty()
+                    || self.delay > 0
+                {
+                    return Err(
+                        "motion.pulses requires immediate ground contacts without flight, clank, outer contact or healing".into()
+                    );
+                }
+                pulses::install(d, &mut vars, name, self.frames, interval, stages, fallback)?;
+                ([0, 0], 0, interval, 0)
+            }
+            Motion::Shot { velocity, gravity, gravity_delay_ms, max_speed, size_percent, capsule } => {
+                let size = size_percent.unwrap_or(100);
+                if !(10..=300).contains(&size) {
+                    return Err("motion.size_percent expected 10..300".into());
+                }
+                if max_speed > 10000 {
+                    return Err("motion.max_speed exceeds 10000".into());
+                }
+                if gravity_delay_ms > 10000 {
+                    return Err("motion.gravity_delay_ms exceeds 10000".into());
+                }
+                let [r, h] = capsule.unwrap_or([self.radius; 2]);
+                if r == 0 || h < r || h > 180 {
+                    return Err("motion.capsule needs 1 <= radius <= half height <= 180".into());
+                }
+                for (key, n) in [
+                    ("size", f64::from(size) / 100.),
+                    ("cap_r", f64::from(r)),
+                    ("cap_h", f64::from(h)),
+                    ("MaxSpeed", f64::from(max_speed)),
+                    ("DurationToGravity", f64::from(gravity_delay_ms) / 1000.),
+                    ("Projectile Gravity Scale", f64::from(gravity) / 100.),
+                ] {
+                    vars.insert(key.into(), Value::Num(n));
+                }
                 if velocity.iter().any(|n| n.unsigned_abs() > 6000) || gravity > 500 {
                     return Err("motion requires velocity within 6000 and gravity 0..500 percent".into());
                 }
@@ -113,6 +188,26 @@ impl Spawn {
                 }
                 ([0, 0], 0, interval, stride)
             }
+            Motion::Attached { activate, detach, size_percent } => {
+                let size = size_percent.unwrap_or(100);
+                if !(10..=500).contains(&size) {
+                    return Err("motion.size_percent expected 10..500".into());
+                }
+                vars.insert("size".into(), Value::Num(f64::from(size) / 100.));
+                if !matches!(self.socket, Socket::Root) || self.delay != 0 || self.end.ground || self.end.wall {
+                    return Err(
+                        "motion.attached requires root or pose_socket, zero delay and no flight collision".into()
+                    );
+                }
+                if activate <= self.at || detach <= activate || detach - self.at > self.frames {
+                    return Err("motion.activate must follow at and precede detach within frames".into());
+                }
+                vars.insert("attached".into(), Value::Bool(true));
+                vars.insert("ApplyHitPauseToOwner".into(), Value::Bool(true));
+                vars.insert("UpdateAttackID".into(), Value::Bool(true));
+                vars.insert("DestroyOnBlocked".into(), Value::Bool(true));
+                ([0, 0], 0, 0, 0)
+            }
             Motion::Burst => {
                 if self.end.ground || self.end.wall {
                     return Err("motion.burst has no flight collision".into());
@@ -120,6 +215,25 @@ impl Spawn {
                 ([0, 0], 0, 0, 0)
             }
         };
+        if let Some(socket) = &self.pose_socket {
+            if !matches!(self.socket, Socket::Root)
+                || !super::guards::identifier(socket)
+                || !d.boxes.shapes.iter().any(|s| s.name == format!("socket:{socket}") && s.missing != Some(true))
+            {
+                return Err(format!(
+                    "pose_socket {socket} requires an existing sampled socket and no procedural override"
+                ));
+            }
+            let translation = Value::Obj(
+                [
+                    ("Y".into(), Value::Num(f64::from(self.offset[0]))),
+                    ("Z".into(), Value::Num(f64::from(self.offset[1]))),
+                ]
+                .into(),
+            );
+            vars.insert("Socket".into(), Value::Str(socket.clone()));
+            vars.insert("Transforms".into(), Value::Obj([("Translation".into(), translation)].into()));
+        }
         let socket = match self.socket {
             Socket::Root => "root",
             Socket::Feet => "feet",
@@ -227,11 +341,68 @@ pub(crate) fn spawn(w: &mut World, f: FighterId, cls: Name) {
         vars.insert("source".into(), Value::Num(f64::from(m.montage.uid)));
         shot.own_p = Some(std::sync::Arc::new(vars));
     }
+    if p.contains_key("MaxSpeed") {
+        let speed = crate::math::ue::size2d([shot.vx, shot.vy]);
+        let launch = fighter::moves::projectile_speed_buffed(w, f, speed);
+        if speed > 0. && speed != launch {
+            shot.vx = shot.vx / speed * launch;
+            shot.vy = shot.vy / speed * launch;
+        }
+        let max = num(p, "MaxSpeed");
+        if max > 0. {
+            shot.max_speed = crate::math::max(launch, fighter::moves::projectile_speed_buffed(w, f, max));
+        }
+        shot.init_speed = Some(launch);
+        let delay = num(p, "DurationToGravity");
+        if delay > 0. {
+            shot.grav_tick = crate::math::to_int32(fighter::common::latent_frames(delay));
+            shot.grav_scale = 0.;
+        }
+        shot.cap_r = num(p, "cap_r");
+        shot.cap_h = num(p, "cap_h");
+        projectile::set_hitbox(&mut shot, num(p, "delay") == 0.);
+        shot.spawn_scale = Some(1.);
+        projectile::set_actor_scale(&mut shot, num(p, "size"));
+    }
+    if p.contains_key("attached") {
+        shot.spawn_scale = Some(num(p, "size"));
+        projectile::set_actor_scale(&mut shot, num(p, "size"));
+    }
+    if p.contains_key("Socket") {
+        let place = crate::world::spawn_spot::spawn_place(w, f, p);
+        shot.x = place.x;
+        shot.y = place.y;
+        shot.prev_x = place.x;
+        shot.prev_y = place.y;
+    }
     if flag(p, "spend") {
         crate::combat::defense::end_rage(w, f);
     }
     let id = w.actors.projectiles.insert(shot);
+    if p.contains_key("attached") {
+        let rel = (num(p, "offset_x"), num(p, "offset_y"));
+        if let Some(socket) = p.get("Socket").and_then(Value::as_str) {
+            projectile::attach_to_socket(w, id, f, socket, rel.0, rel.1);
+        } else {
+            let shot = w.actors.projectiles.get_mut(id).expect("spawned");
+            shot.attached = true;
+            shot.rel = rel;
+        }
+    }
     spawning::add_projectile(w, id, None);
+    if p.contains_key("pulses") && w.actors.projectiles.get(id).is_some_and(|p| !p.dead) {
+        pulses::fire(w, id, 0);
+    }
+}
+
+pub(crate) fn landed(w: &mut World, f: FighterId) {
+    use crate::fighter::anim;
+    let Some(m) = &w.fighter(f).montages.montage else { return };
+    if anim::montage_data(w, f, m.montage.name)
+        .is_some_and(|d| d.notifies.iter().any(|n| n.p.contains_key("StopOnSolidLanding")))
+    {
+        anim::stop_montage(w, f, None, None);
+    }
 }
 
 /// The cast `montage` played to its end (a stopped one never gets here): its actors no longer end with it.
@@ -296,6 +467,20 @@ pub(crate) fn prepare(w: &mut World, id: ProjectileId, ground: &Ground, ps: Shap
         w.actors.projectiles.get_mut(id).expect("live").dead = true;
         return Some(StepEnd::Life);
     }
+    if p.attached {
+        return None;
+    }
+    if let Some(stages) = vars.get("pulses").and_then(Value::as_arr) {
+        let interval = crate::math::to_int32(num(vars, "interval"));
+        let step = p.age + 1;
+        if step % interval == 0
+            && let Ok(i) = usize::try_from(step / interval)
+            && i < stages.len()
+        {
+            pulses::fire(w, id, i);
+        }
+        return None;
+    }
     let elapsed = age - num(vars, "delay");
     let interval = num(vars, "interval");
     let pulse = interval != 0.;
@@ -356,5 +541,57 @@ pub(super) fn stock_loss(w: &mut World, f: FighterId) {
         {
             spawning::destroy_projectile(w, id, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod reference;
+
+/// Overlap has a separate history, even when Friendly Fire also permits a damage hit.
+pub(crate) fn periodic(w: &mut World, pr: ProjectileId, vic: FighterId) {
+    use crate::{
+        combat::{
+            boxes::WorldSphere,
+            buffs::{buff_mut, spawn_buff},
+            hit::hurt_hit,
+        },
+        fighter::anim::sample_boxes,
+    };
+    let Some(p) = w.actors.projectiles.get(pr) else { return };
+    let Some(owner) = p.owner else { return };
+    let hit_collision = p.hit_on && !p.dead && !p.no_collision;
+    let sphere =
+        WorldSphere { x: p.x, y: p.y, z: p.sphere_3d.then_some(0.0), r: p.hit_radius, ..WorldSphere::default() };
+    let vf = w.fighter(vic);
+    if !hit_collision
+        || vic == owner
+        || vf.team.team != w.fighter(owner).team.team
+        || vf.life.dead != 0.0
+        || crate::fighter::no_hit(w, vic)
+        || p.healed_allies.contains(&vf.id)
+    {
+        return;
+    }
+    let vid = vf.id;
+    let mut vp = Vec::new();
+    if !sample_boxes(w, vic, &mut vp) {
+        return;
+    }
+    if hurt_hit(w, vic, &[sphere], &vp).is_none() {
+        return;
+    }
+    if let Some(p) = w.actors.projectiles.get_mut(pr) {
+        p.healed_allies.insert(vid);
+    }
+
+    let p = w.actors.projectiles.get(pr).expect("live");
+    let row = projectile::class_p(w, p)["periodic"].as_obj().expect("compiled row");
+    let cls = w.names.get(row["AppliedBuffs"].as_str().expect("class")).expect("bound");
+    let amount = num(row, "amount");
+    let stacks = crate::math::to_int32(num(row, "StackCount"));
+    if let Some(b) = spawn_buff(w, vic, cls, num(row, "BuffDuration"), Some(stacks), Some(owner), true, None)
+        && let Some(e) = buff_mut(w, b)
+    {
+        e.heal_amt = Some(amount);
     }
 }

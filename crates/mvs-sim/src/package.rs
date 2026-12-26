@@ -11,6 +11,7 @@ use mvs_data::{CharData, F32s, GameData, Value};
 use std::sync::Arc;
 
 pub(crate) mod actors;
+mod contact;
 pub(crate) mod effects;
 mod guards;
 pub use guards::ALIASES;
@@ -45,6 +46,7 @@ impl Definition {
     }
 
     pub fn validate_effects(&self, data: &GameData) -> Result<(), String> {
+        contact::validate(data, &self.0)?;
         effects::validate(data, &self.0)
     }
 

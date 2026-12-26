@@ -13,11 +13,7 @@ use crate::State;
 use crate::actors::world_actor::WorldActorState;
 use crate::actors::{ActorClass, ActorId, ActorRef, WorldActorClass};
 use crate::combat::boxes::WorldSphere;
-use crate::combat::elem::charge_buff;
-use crate::combat::hit::hurt_hit;
-use crate::combat::hits::{
-    actor_hit_enemy, ally_hit, apply_projectile_hit, dealer, hit_buffs_ally, hit_buffs_call, projectile_blocks,
-};
+use crate::combat::hits::hit_buffs_call;
 use crate::combat::spawned_hits::{damage_spawned_actor_call, damage_world_actor};
 use crate::combat::{HitPacket, OnHitBuffRow, hits::DamageCall, hits::do_damage};
 use crate::consts::DELTA_SECONDS;
@@ -25,7 +21,6 @@ use crate::events::Event;
 use crate::fighter::FighterId;
 use crate::fighter::anim::{notify_data, sample_boxes};
 use crate::fighter::common::{actor_data, latent_frames, warn_once};
-use crate::fighter::control::{attack_dodged, dodge_over};
 use crate::fighter::match_side::SpawnRequest;
 use crate::fighter::moves::V2;
 use crate::fighter::traces::{response_to, sphere_overlap_actors};
@@ -35,7 +30,7 @@ use crate::math::to_int32;
 use crate::name;
 use crate::names::Name;
 use crate::registry::entries::{ActorEntry, ActorHooks, SizeHooks, WorldActorHooks};
-use crate::registry::props::{all_fighters, flag, num, num_in, obj, rows};
+use crate::registry::props::{flag, num, num_in, obj, rows};
 use crate::world::World;
 use crate::world::spawned_platform::BlockKind;
 use crate::world::spawning::{SpawnSpotA, SpawnSpotR, spawn_spot, spawned_moved};
@@ -111,13 +106,7 @@ pub struct ShockHit {
     pub buffs: Vec<Props>,
 }
 
-/// A SphereTraceSingle's hit: the hit sphere's Location Z, the ImpactPoint Z, and whether it started inside.
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct Trace {
-    loc: Real,
-    impact: Real,
-    initial: bool,
-}
+use crate::actors::wave::Trace;
 
 /// The latent Delays `fire` sets, in processings (`latentFrames` of 0.15 s, 0.5 s and the decal fade).
 #[derive(Clone, Copy, Debug)]
@@ -282,53 +271,9 @@ impl Shockwave {
         }
     }
 
-    /// SphereTraceSingle (radius 0.5, ProjectileGroundTrace, fighters ignored) straight down from z0 to z1 at x
-    /// against the floor block. The stage's pass-through platforms block the trace as the floor does (profile
-    /// Platform), and so do the pieces of a C019_Ship and the polygon solids: the first shape from the top is the hit.
     fn trace(&self, s: Shapes, x: Real, z0: Real, z1: Real) -> Option<Trace> {
-        let mut best = trace_box(&self.ground, x, z0, z1);
-        for p in s.boxes {
-            if best.is_some_and(|b| b.initial) {
-                break;
-            }
-            let t = trace_box(p, x, z0, z1);
-            if let Some(t) = t
-                && (t.initial || best.is_none_or(|b| t.impact > b.impact))
-            {
-                best = Some(t);
-            }
-        }
-        // a polygon solid: the shape traces' sphere swept down
-        for q in s.polys {
-            if best.is_some_and(|b| b.initial) {
-                break;
-            }
-            if let Some((loc, impact, initial)) = q.down(x, z0, z1, 0.5)
-                && (initial || best.is_none_or(|b| impact > b.impact))
-            {
-                best = Some(Trace { loc, impact, initial });
-            }
-        }
-        best
+        crate::actors::wave::trace(&self.ground, s, x, z0, z1)
     }
-}
-
-fn trace_box(g: &Ground, x: Real, z0: Real, z1: Real) -> Option<Trace> {
-    let r = 0.5;
-    if x < crate::math::narrow(g.left - r) || x > crate::math::narrow(g.right + r) {
-        return None;
-    }
-    if z0 - crate::math::narrow(r) < crate::math::narrow(g.top)
-        && z0 + crate::math::narrow(r) > crate::math::narrow(g.bottom)
-    {
-        return Some(Trace { loc: z0, impact: z0, initial: true });
-    }
-    if z0 - crate::math::narrow(r) < crate::math::narrow(g.top)
-        || z1 - crate::math::narrow(r) > crate::math::narrow(g.top)
-    {
-        return None;
-    }
-    Some(Trace { loc: crate::math::narrow(g.top + r), impact: crate::math::narrow(g.top), initial: false })
 }
 
 /// shockwave_hit's writes to HitDamage: Damage = DamageAmounts[N]; HitPauseTime, OnHitEffectOverride and IgnoreKBI
@@ -494,56 +439,9 @@ pub fn shock_hits(w: &mut World, id: ActorId, fired: &[Fired]) {
     let (facing, attack_id) = (sw.facing, sw.attack_id);
     for fr in fired {
         let h = ShockHit { fired: *fr, hit: stage_hit(p, facing, fr.n, fr.vacuum), buffs: stage_buffs(p, fr.vacuum) };
-        // the packet and its rows as the hit calls take them
-        let hp = HitPacket::from_props(&w.names, &h.hit, None);
+        let sphere = WorldSphere { x: fr.x, y: fr.y, r: fr.r, ..Default::default() };
         let rows = buff_rows(w, &h.buffs);
-        let mut hit = false;
-        // a minion too (GetOverlappingActors(null))
-        for vic in all_fighters(w) {
-            let v = w.fighter(vic);
-            if vic == f || v.life.dead != 0.0 || crate::combat::phases::no_hit_by(w, f, vic) {
-                continue;
-            }
-            let mut vp = Vec::new();
-            if !sample_boxes(w, vic, &mut vp) {
-                continue;
-            }
-            let sphere = WorldSphere { x: fr.x, y: fr.y, r: fr.r, ..WorldSphere::default() };
-            if hurt_hit(w, vic, &[sphere], &vp).is_none() {
-                continue;
-            }
-            if projectile_blocks(w, &dealer(w, me), vic) {
-                hit_buffs_call(w, f, &rows); // the entry rows run ahead of the pop (@0-1265)
-                continue;
-            }
-            // (no team test of the class's ahead of shockwave_hit's pfgDoDamage @1235: DamageAndLaunch's CanBeHitBy,
-            // folded here, the Friendly Fire rule's)
-            if !crate::combat::phases::can_be_hit_by_fighter(w, f, vic) {
-                hit_buffs_call(w, f, &rows);
-                // read after the entry rows, as the getter is: a row may change the count
-                if crate::fighter::invulnerable(w, vic) {
-                    continue;
-                }
-                let mult = charge_buff(w, me);
-                hit_buffs_ally(w, f, vic, &rows, mult);
-                ally_hit(w, &dealer(w, me), vic, &hp);
-                continue;
-            }
-            if crate::fighter::invulnerable(w, vic) {
-                hit_buffs_call(w, f, &rows);
-                let kb = num(&h.hit, "BaseKnockBack").unwrap_or(0.0);
-                let tick = w.flow.tick;
-                attack_dodged(w, me, vic, attack_id, kb, tick, None, false);
-                continue;
-            }
-            dodge_over(w, me, vic);
-            let v = w.fighter(vic);
-            let at = V2 { x: v.body.x, y: v.body.y };
-            if apply_projectile_hit(w, &dealer(w, me), vic, &hp, &rows, at, None, &[], 0.0) {
-                hit = true; // a failed hit is no hit
-                actor_hit_enemy(w, &dealer(w, me), vic);
-            }
-        }
+        let hit = crate::actors::wave::strike(w, me, f, attack_id, sphere, &h.hit, &rows);
         wave_actor_hits(w, me, COMPS[fr.comp], fr.x, fr.y, fr.r, &h.hit, &h.buffs);
         if !fr.spawned {
             continue;

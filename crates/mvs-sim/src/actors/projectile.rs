@@ -1729,6 +1729,11 @@ fn pm_ref(w: &World, id: ProjectileId) -> &Projectile {
 /// Gives the facing and the place.
 fn follow_at(w: &World, p: &Projectile) -> (Real, Real, Real) {
     let f = p.parent_fighter.or(p.owner).expect("an attached projectile has an owner");
+    #[cfg(feature = "custom-fighters")]
+    if p.class == ProjectileClass::Authored && p.socket.is_none() {
+        let b = &w.fighter(f).body;
+        return (b.facing_dir, b.x + b.facing_dir * p.rel.0, crate::fighter::actor_y(w, f) + p.rel.1);
+    }
     if p.on_copy {
         // Unverified: with the Disguise gone (its mesh component destroyed with the buff) the actor is taken to stay
         // where it was.
@@ -2371,10 +2376,11 @@ pub fn step(
     }
     let ps = platforms.of(pm_ref(w, id));
     #[cfg(feature = "custom-fighters")]
-    if pm_ref(w, id).class == ProjectileClass::Authored
-        && let Some(end) = crate::package::actors::prepare(w, id, ground, ps)
-    {
-        return Some(end);
+    if pm_ref(w, id).class == ProjectileClass::Authored {
+        let end = crate::package::actors::prepare(w, id, ground, ps);
+        if end.is_some() || pm_ref(w, id).dead {
+            return end;
+        }
     }
     {
         let p = pm(w, id);

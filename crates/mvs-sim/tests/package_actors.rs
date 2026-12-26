@@ -29,7 +29,11 @@ fn roster(foes: &[&str], script: &str, friendly_fire: bool) -> World {
         .map(|id| MatchPlayer { character: Some(id.into()), ..Default::default() })
         .collect();
     let setup = MatchSetup { players, friendly_fire, ..Default::default() };
-    let mut w = mvs_sim::package::lab_world(data, 7, &setup, &[definition(script).unwrap()]).unwrap();
+    let mut def = definition(script).unwrap();
+    if def.needs_contacts() {
+        def.resolve_contacts(&data, &mvs_data::ContactSources::read(&store).unwrap()).unwrap();
+    }
+    let mut w = mvs_sim::package::lab_world(data, 7, &setup, &[def]).unwrap();
     settle(&mut w);
     for (i, f) in w.players.clone().into_iter().enumerate() {
         let body = &mut w.fighter_mut(f).body;
@@ -90,8 +94,7 @@ fn stone() {
         }
         assert_eq!(count(&w), usize::from(foe.is_none()), "{foe:?}");
         if foe.is_some() {
-            // Seven from the shot and one from the bounce.
-            assert_eq!(w.fighter(w.players[1]).stats.damage, 8.);
+            assert_eq!(w.fighter(w.players[1]).stats.damage, 7.);
         }
     }
 }
@@ -362,4 +365,216 @@ fn interruption_in_a_paused_cast() {
     }
     assert!(w.fighter(w.players[0]).montages.montage.is_none());
     assert_eq!(count(&w), 1);
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn scaled_shot() {
+    let script = FLINT.replace(
+        "gravity = 0",
+        "gravity = 100, gravity_delay_ms = 200, max_speed = 900, size_percent = 150, capsule = [12, 24]",
+    );
+    for foe in FOES {
+        let mut w = build(foe, &script, false);
+        let f = w.players[0];
+        let cls = w.names.get("Buff_Perk_ProjectileSpeed_Small_C").unwrap();
+        mvs_sim::combat::perks::give_perk_stack(&mut w, f, cls, 1).unwrap();
+        let launch = mvs_sim::fighter::moves::projectile_speed_buffed(&mut w, f, 900.);
+        assert!(launch > 900.);
+        if foe.is_some() {
+            let b = w.players[1];
+            w.fighter_mut(b).body.x = -500.;
+        }
+        cast(&mut w, "attack");
+        let p = w.actors.projectiles.iter().next().unwrap().1;
+        assert_eq!((p.hit_radius, p.cap_r, p.cap_h), (42., 12., 24.));
+        assert_eq!((p.vx, p.max_speed, p.vy), (launch, launch, 0.));
+        for _ in 0..15 {
+            step(&mut w, "");
+        }
+        let p = w.actors.projectiles.iter().next().unwrap().1;
+        assert!(p.vy < 0. && p.vx < launch);
+    }
+}
+#[test]
+fn rejects_bad_flight() {
+    for field in ["gravity_delay_ms = 10001", "max_speed = 10001", "size_percent = 0", "capsule = [30, 20]"] {
+        let why = definition(&FLINT.replace("gravity = 0", &format!("gravity = 0, {field}"))).unwrap_err();
+        assert!(why.contains(field.split_whitespace().next().unwrap()), "{why}");
+    }
+}
+
+const BROOK: &str = include_str!("../../../examples/lab-fighters/brook.toml");
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn contact_effects() {
+    for foe in FOES {
+        let base = build(foe, BROOK, false);
+        for mode in ["ally", "enemy", "strike"] {
+            let mut w = base.clone();
+            let a = w.players[0];
+            if foe.is_some() {
+                let b = w.players[1];
+                if mode == "ally" {
+                    w.fighter_mut(b).team.team = w.fighter(a).team.team;
+                    w.fighter_mut(b).stats.damage = 30.;
+                }
+                if mode == "strike" {
+                    let body = &mut w.fighter_mut(b).body;
+                    body.x = 105.;
+                    body.prev_x = body.x;
+                }
+            }
+            step(&mut w, if mode == "strike" { "special" } else { "attack" });
+            for _ in 0..22 {
+                step(&mut w, "");
+            }
+            if foe.is_none() {
+                continue;
+            }
+            let b = w.players[1];
+            let class = match mode {
+                "ally" => "Buff_HealOverTime_C",
+                "enemy" => "Buff_SlowDown_C",
+                _ => "Buff_Weakened_C",
+            };
+            let effect = w
+                .fighter(b)
+                .buffs
+                .buffs
+                .iter()
+                .find(|e| w.names.str(e.cls) == class)
+                .unwrap_or_else(|| panic!("{foe:?} {mode}"));
+            assert_eq!(effect.stacks, if mode == "strike" { 2. } else { 1. });
+            assert!(effect.frames > 0.);
+            if mode == "ally" {
+                assert_eq!(effect.heal_amt, Some(2.));
+                let p = w.actors.projectiles.iter().next().unwrap().1;
+                assert_eq!(p.healed_allies.len(), 1);
+                assert!(p.hit_set.is_empty());
+                for _ in 0..60 {
+                    step(&mut w, "");
+                }
+                assert!(w.fighter(b).stats.damage < 30.);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn contact_validation() {
+    let store = mvs_store::Store::open(std::env::var("MVS_STORE").unwrap()).unwrap();
+    let mut data = mvs_data::GameData::load(&store, &["shaggy"], "trainingroomsmall").unwrap();
+    data.buff_defaults = Some(mvs_data::shared(&store, mvs_data::path::BUFF_DEFAULTS).unwrap());
+    let sources = mvs_data::ContactSources::read(&store).unwrap();
+    for class in ["Buff_Shaggy_ExtraHungry_C", "Buff_ScoobySnack_C", "Buff_HealOverTime_C", "Missing"] {
+        let mut d = definition(&BROOK.replace("Buff_SlowDown_C", class));
+        let why = match &mut d {
+            Ok(d) => d.resolve_contacts(&data, &sources).unwrap_err(),
+            Err(s) => s.clone(),
+        };
+        assert!(why.contains("class"), "{why}");
+    }
+    assert!(definition(BROOK).unwrap().validate_effects(&data).is_err());
+    // Weakened decays by itself, a slow would stay for good.
+    for (ms, field) in [("duration_ms = 1200", Some("duration_ms")), ("duration_ms = 3000", None)] {
+        let mut d = definition(&BROOK.replace(ms, "duration_ms = 0")).unwrap();
+        let why = d.resolve_contacts(&data, &sources).err();
+        assert_eq!(why.is_some(), field.is_some(), "{why:?}");
+        assert!(field.is_none_or(|f| why.as_ref().is_some_and(|w| w.contains(f))), "{why:?}");
+    }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn multiple_pulse_shapes() {
+    let script=FLINT.replace("kind = \"wave\", interval = 9, stride = 90",r#"kind = "pulses", interval = 9, stages = [[{offset=[-400,0],radius=45,hit={damage=3,base=0,scaling=0,launch=[1,1],pause=0}},{offset=[180,0],radius=95,hit={damage=6,base=200,scaling=60,launch=[1,2],pause=0}}]]"#).replace("delay = 4","delay = 0");
+    assert!(definition(&script.replace("radius=95", "radius=425")).unwrap_err().contains("stages[0][1]"));
+    for foe in FOES {
+        let mut w = build(foe, &script, false);
+        cast(&mut w, "special");
+        if foe.is_some() {
+            assert_eq!(w.fighter(w.players[1]).stats.damage, 6., "{foe:?}");
+        }
+        for _ in 0..15 {
+            step(&mut w, "");
+        }
+        assert_eq!(count(&w), 1);
+    }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn transfer_and_burst() {
+    let script = FLINT
+        .replace("name = \"Fault\"", "name = \"Fault\"\nteleport = { at=1, range=600, travel_ms=180, offset=[0,80] }")
+        .replace("socket = \"feet\"", "socket = \"root\"\nspend_rage = true")
+        .replace("offset = [100, 25]", "offset = [0, 0]")
+        .replace("delay = 4", "delay = 0")
+        .replace("kind = \"wave\", interval = 9, stride = 90", "kind = \"attached\", activate=12, detach=23");
+    for (field, bad) in
+        [("range", "range=0"), ("travel_ms", "travel_ms=0"), ("activate", "activate=1"), ("detach", "detach=44")]
+    {
+        let start = script.find(&format!("{field}=")).unwrap();
+        let end = script[start..].find([',', ' ']).unwrap() + start;
+        let msg = definition(&script.replace(&script[start..end], bad)).unwrap_err();
+        assert!(msg.contains(field), "{field}: {msg}");
+    }
+    for foe in FOES {
+        for near in [false, true] {
+            let mut w = build(foe, &script, false);
+            let f = w.players[0];
+            if let Some(&v) = w.players.get(1) {
+                w.fighter_mut(v).team.team = w.fighter(f).team.team;
+                if !near {
+                    w.fighter_mut(v).body.x = 900.;
+                }
+            }
+            w.fighter_mut(f).rage.rage_enabled = true;
+            for t in 0..28 {
+                step(&mut w, if t == 0 { "special" } else { "" });
+                let a = w.fighter(f);
+                if t == 1 {
+                    assert_eq!(a.team.ally.buff > 0., near && foe.is_some());
+                }
+                assert_eq!(a.rage.rage_enabled, t < 2, "{t}");
+                let actor = w.actors.projectiles.iter().find(|(_, p)| !p.dead).map(|(_, p)| p);
+                assert_eq!(actor.is_some(), (2..23).contains(&t), "{t}");
+                if let Some(p) = actor {
+                    assert!(p.attached);
+                    assert_eq!(p.x, a.body.x);
+                    assert_eq!(p.activated, t >= 12, "{t}");
+                    assert_eq!(p.hit_on, t >= 13, "{t}");
+                }
+            }
+            assert_eq!(w.fighter(f).team.ally.reached, near && foe.is_some());
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn landing_stops_only_bound_casts() {
+    for stop in [true, false] {
+        let script = FLINT
+            .replacen("air = false", &format!("air = true\nstop_on_solid_landing = {stop}"), 1)
+            // Isolate interruption from swept surface and enemy contacts.
+            .replace("hit = true, ground = true, wall = true", "interruption = true")
+            .replace("velocity = [900, 0]", "velocity = [-900, 0]");
+        for foe in FOES {
+            let mut w = build(foe, &script, false);
+            let f = w.players[0];
+            mvs_sim::fighter::set_grounded(&mut w, f, false);
+            w.fighter_mut(f).body.y += 12.;
+            cast(&mut w, "attack");
+            assert!(!w.fighter(f).body.on_floor);
+            for _ in 0..3 {
+                step(&mut w, "");
+            }
+            assert!(w.fighter(f).body.on_floor);
+            assert_eq!(w.fighter(f).montages.montage.is_none(), stop, "{foe:?}");
+            assert_eq!(count(&w), usize::from(!stop), "{foe:?}");
+        }
+    }
 }

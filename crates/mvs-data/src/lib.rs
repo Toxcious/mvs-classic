@@ -63,6 +63,11 @@ pub use value::{F32s, Props, Value};
 /// Buff class default objects keyed by Blueprint class name, independent of the roster.
 pub type BuffDefaults = fighter::Map<Props>;
 
+#[cfg(feature = "custom-fighters")]
+mod contact_sources;
+#[cfg(feature = "custom-fighters")]
+pub use contact_sources::ContactSources;
+
 /// The store kind.
 pub const KIND: &str = "gamedata";
 /// The kind's format this reader reads: the low three digits of the

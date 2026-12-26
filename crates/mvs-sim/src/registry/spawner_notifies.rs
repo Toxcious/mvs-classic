@@ -140,7 +140,7 @@ fn spawner_begin(w: &mut World, f: FighterId, n: NotifyRef, _idx: i32) {
     crate::world::spawning::request_spawn(w, f, r);
 }
 
-fn spawner_end(w: &mut World, f: FighterId, n: NotifyRef, _idx: i32) {
+pub(super) fn spawner_end(w: &mut World, f: FighterId, n: NotifyRef, _idx: i32) {
     let data = w.data.clone();
     let nd = notify_data(w, &data, f, n);
     let p = &nd.p;

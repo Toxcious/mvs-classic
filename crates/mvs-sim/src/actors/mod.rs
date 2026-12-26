@@ -24,6 +24,7 @@ pub mod spawn_area;
 pub mod spline;
 pub mod tether_shape;
 pub mod tunnel_carry;
+pub(crate) mod wave;
 pub mod world_actor;
 
 pub use classes::{ItemClass, ProjectileClass, StageActorClass, WorldActorClass};

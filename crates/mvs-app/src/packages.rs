@@ -206,14 +206,27 @@ impl Plan {
         if base.kind(mvs_data::KIND).map_err(|why| why.to_string())?.has(path) {
             data.buff_defaults = Some(mvs_data::shared(&base, path).map_err(|why| why.to_string())?);
         }
+        let sources = self
+            .0
+            .iter()
+            .any(|e| e.definition.needs_contacts())
+            .then(|| mvs_data::ContactSources::read(&base))
+            .transpose()
+            .map_err(|e| e.to_string())?;
         self.0
             .iter()
             .map(|e| {
-                e.definition.validate_buffs(data).map_err(|why| format!("{} {}: {why}", e.id, e.file.display()))?;
-                e.definition
+                let mut definition = e.definition.clone();
+                if let Some(s) = &sources {
+                    definition
+                        .resolve_contacts(data, s)
+                        .map_err(|why| format!("{} {}: {why}", e.id, e.file.with_extension("toml").display()))?;
+                }
+                definition.validate_buffs(data).map_err(|why| format!("{} {}: {why}", e.id, e.file.display()))?;
+                definition
                     .validate_effects(data)
                     .map_err(|why| format!("{} {}: {why}", e.id, e.file.with_extension("toml").display()))?;
-                Ok(e.definition.clone())
+                Ok(definition)
             })
             .collect()
     }

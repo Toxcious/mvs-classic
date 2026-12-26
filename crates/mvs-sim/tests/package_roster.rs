@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const TICKS: u32 = 7200;
 const SAVE_EVERY: u32 = 180;
 const THREADS: usize = 6;
-const PACKAGES: [(&str, &str); 3] = [
+const PACKAGES: [(&str, &str); 4] = [
     (
         include_str!("../../../examples/lab-fighters/cairn.json"),
         include_str!("../../../examples/lab-fighters/cairn.toml"),
@@ -25,6 +25,10 @@ const PACKAGES: [(&str, &str); 3] = [
     (
         include_str!("../../../examples/lab-fighters/flint.json"),
         include_str!("../../../examples/lab-fighters/flint.toml"),
+    ),
+    (
+        include_str!("../../../examples/lab-fighters/brook.json"),
+        include_str!("../../../examples/lab-fighters/brook.toml"),
     ),
 ];
 const ROSTER: [&str; 23] = [
@@ -96,7 +100,13 @@ fn play(package_index: usize, foe: &str, seed: u64) {
     let store = mvs_store::Store::open(std::env::var("MVS_STORE").unwrap()).unwrap();
     let mut data = mvs_data::GameData::load(&store, &[foe], "trainingroomsmall").unwrap();
     data.buff_defaults = Some(mvs_data::shared(&store, mvs_data::path::BUFF_DEFAULTS).unwrap());
-    let (id, definition) = package(PACKAGES[package_index]);
+    let (id, mut definition) = package(PACKAGES[package_index]);
+    if definition.needs_contacts() {
+        static SOURCES: std::sync::OnceLock<mvs_data::ContactSources> = std::sync::OnceLock::new();
+        definition
+            .resolve_contacts(&data, SOURCES.get_or_init(|| mvs_data::ContactSources::read(&store).unwrap()))
+            .unwrap();
+    }
     let players = [id.as_str(), foe]
         .map(|key| MatchPlayer { character: Some(key.into()), ..Default::default() })
         .into_iter()

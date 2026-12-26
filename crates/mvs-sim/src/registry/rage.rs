@@ -62,6 +62,7 @@ pub(crate) static PACKAGE: std::sync::LazyLock<super::CharHooks> = std::sync::La
             ..Default::default()
         },
         montage_ended: Some(crate::package::actors::cast_finished),
+        landed_on_solid_ground: Some(crate::package::actors::landed),
         ..Default::default()
     }
 });
