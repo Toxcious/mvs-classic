@@ -56,7 +56,7 @@ impl LabState {
             #[cfg(feature = "custom-fighters")]
             packages: Vec::new(),
             config,
-            toggles: toggles.unwrap_or(LabToggles { hitstun_combo: false, juggle_combo: false, hazards: true }),
+            toggles: toggles.unwrap_or_default(),
             me: "local".to_owned(),
             broadcast: None,
             responding: false,
@@ -205,6 +205,7 @@ pub struct LabControl {
     /// TrainingGameState Respond To Pause Status: ConfigAtLastPause (@2788).
     config_at_pause: Vec<LabPlayerConfig>,
     map_at_pause: String,
+    hazards_at_pause: bool,
     /// (the port's own) The mutators at the pause: another set at the unpause respawns into a restart.
     mutators_at_pause: MutatorSet,
     wheel_at_pause: mvs_protocol::lobby_rules::WheelOptions,
@@ -237,6 +238,7 @@ impl LabControl {
             ko_zoom_at_pause: false,
             dodge_at_pause: mvs_protocol::lobby_rules::DodgeOptions::default(),
             map_at_pause: String::new(),
+            hazards_at_pause: false,
             spawn_left: 0,
             roster,
             rolled,
@@ -245,12 +247,17 @@ impl LabControl {
         }
     }
 
-    /// The paused menu holds another map than the one at the pause: the config and roll its unpause will load
+    /// A stage creates its hazards when the world starts, so a change needs a fresh stage even on the same map.
+    fn needs_map_load(&self, c: &LabConfig) -> bool {
+        self.level_taken || c.selected_map != self.map_at_pause || c.allow_hazards != self.hazards_at_pause
+    }
+
+    /// The paused menu needs a fresh stage: the config and roll its unpause will load
     /// (what a load ahead of the map load is made for). The roll is made once per config.
     // Deviation: the build streams the map's levels from the unpause (OnMapLoadRequested); the port begins its load
     // off the frame thread at the pick, which shows nothing until the unpause.
     pub fn map_ahead(&mut self, st: &LabState, i: &mut LabInputs<'_>) -> Option<(LabConfig, LabRoll)> {
-        if !self.paused || (st.config.selected_map == self.map_at_pause && !self.level_taken) {
+        if !self.paused || !self.needs_map_load(&st.config) {
             self.map_roll = None;
             return None;
         }
@@ -314,6 +321,7 @@ impl LabControl {
             self.ko_zoom_at_pause = st.config.ko_zoom;
             self.dodge_at_pause = st.config.dodge;
             self.map_at_pause = st.config.selected_map.clone();
+            self.hazards_at_pause = st.config.allow_hazards;
             self.map_roll = None;
             out.push(LabEffect::Paused(true));
             return out;
@@ -321,7 +329,7 @@ impl LabControl {
         out.push(LabEffect::Paused(false));
         // UnpauseConfigChangeCheck: another map first, and then nothing else: GameMode.OnMapLoadRequested
         // (TrainingContainer @3435).
-        if st.config.selected_map != self.map_at_pause || self.level_taken {
+        if self.needs_map_load(&st.config) {
             let roll = match self.map_roll.take() {
                 Some((c, roll)) if c == st.config => roll,
                 _ => lab_roll(i, &st.config),
@@ -570,6 +578,38 @@ mod tests {
             let e = c.set_pause(&st, false, i);
             assert_eq!(e, [LabEffect::Paused(false), LabEffect::MapLoad(roll)]);
             assert!(c.map_roll.is_none());
+        });
+    }
+
+    #[test]
+    fn switching_hazards_reloads_the_same_stage_in_both_directions() {
+        with_inputs(|i| {
+            let mut st = LabState::new(config(), None);
+            for on in [true, false] {
+                let mut c = LabControl::new(String::new(), LabRoll::default());
+                c.set_pause(&st, true, i);
+                assert!(c.map_ahead(&st, i).is_none());
+                st.request_config_update(LabConfig { allow_hazards: on, ..st.config.clone() });
+                let (next, roll) = c.map_ahead(&st, i).expect("a fresh stage");
+                assert_eq!(next.selected_map, st.config.selected_map);
+                assert_eq!(crate::lab_setup::lab_setup(i, &next, &roll).allow_hazards, on);
+                assert_eq!(c.set_pause(&st, false, i), [LabEffect::Paused(false), LabEffect::MapLoad(roll)]);
+            }
+        });
+    }
+
+    #[test]
+    fn changing_hazards_replaces_a_pending_map_load() {
+        with_inputs(|i| {
+            let mut st = LabState::new(config(), None);
+            let mut c = LabControl::new(String::new(), LabRoll::default());
+            c.set_pause(&st, true, i);
+            st.request_config_update(LabConfig { selected_map: "map_other".into(), ..st.config.clone() });
+            let (before, _) = c.map_ahead(&st, i).unwrap();
+            st.request_config_update(LabConfig { allow_hazards: true, ..st.config.clone() });
+            let (after, roll) = c.map_ahead(&st, i).unwrap();
+            assert!(!before.allow_hazards && after.allow_hazards);
+            assert_eq!(c.set_pause(&st, false, i), [LabEffect::Paused(false), LabEffect::MapLoad(roll)]);
         });
     }
 

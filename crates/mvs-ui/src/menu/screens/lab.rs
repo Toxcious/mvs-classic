@@ -1272,9 +1272,7 @@ impl LabPanel {
             cx.visit::<CustomGameSettings, _>(m, |s, cx| s.refresh(cx, Some(view)));
         }
         // @12543-12640: the active match config's AllowHazards
-        if let Some(h) = cx.lab.as_mut().map(|s| s.toggles().hazards) {
-            Self::set_toggle(cx, "toggleHazardsEnabled", h);
-        }
+        Self::set_toggle(cx, "toggleHazardsEnabled", c.allow_hazards);
     }
 
     /// (the port's own) What the Experimental Settings and Chaos Wheel pages read of the Lab: its KO Zoom, Parry,
@@ -1590,10 +1588,11 @@ impl Controller for LabPanel {
         });
         let Some(s) = cx.lab.as_mut() else { return };
         // @8985-9350
+        let hazards = s.config().allow_hazards;
         let tg = *s.toggles();
         Self::set_toggle(cx, "toggleHitstunCombo", tg.hitstun_combo);
         Self::set_toggle(cx, "toggleJuggleCombo", tg.juggle_combo);
-        Self::set_toggle(cx, "toggleHazardsEnabled", tg.hazards);
+        Self::set_toggle(cx, "toggleHazardsEnabled", hazards);
         for (n, id) in [
             ("toggleHitstunCombo", LP_HITSTUN),
             ("toggleJuggleCombo", LP_JUGGLE),
@@ -1690,11 +1689,14 @@ impl Controller for LabPanel {
             LP_HITSTUN | LP_JUGGLE | LP_HAZARDS => {
                 let Some(&on) = arg.downcast_ref::<bool>() else { return };
                 if let Some(s) = cx.lab.as_mut() {
-                    let t = s.toggles();
                     match id {
-                        LP_HITSTUN => t.hitstun_combo = on,
-                        LP_JUGGLE => t.juggle_combo = on,
-                        _ => t.hazards = on,
+                        LP_HITSTUN => s.toggles().hitstun_combo = on,
+                        LP_JUGGLE => s.toggles().juggle_combo = on,
+                        _ => {
+                            let mut c = s.config().clone();
+                            c.allow_hazards = on;
+                            s.request_config_update(c);
+                        }
                     }
                 }
             }

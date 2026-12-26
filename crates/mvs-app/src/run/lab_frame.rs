@@ -157,6 +157,7 @@ impl MatchLoop {
             current.is_none_or(|c| {
                 c.players != n.config.players
                     || c.selected_map != n.config.selected_map
+                    || c.allow_hazards != n.config.allow_hazards
                     || c.mutators != n.config.mutators
                     || c.parry != n.config.parry
                     || c.ko_zoom != n.config.ko_zoom

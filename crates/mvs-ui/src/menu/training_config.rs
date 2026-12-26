@@ -30,6 +30,8 @@ pub struct LabConfig {
     pub leader_account_id: String,
     /// SelectedMap: a MapData's asset name.
     pub selected_map: String,
+    /// The active match's AllowHazards. Keep it with the map so a stage loaded ahead uses the same choice.
+    pub allow_hazards: bool,
     pub instant_cooldowns: bool,
     pub same_attack_penalty: bool,
     /// (the port's own) The match's mutators (the Lab's Experimental Settings): a change restarts the match at the
@@ -48,15 +50,13 @@ pub struct LabConfig {
     pub dodge: mvs_protocol::lobby_rules::DodgeOptions,
 }
 
-/// The Lab's toggles a restart carries (LabSession's hitstunCombo, juggleCombo, hazards).
+/// The Lab's display toggles a restart carries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LabToggles {
     /// TrainingGameState bDisplayHitstunComboDamage.
     pub hitstun_combo: bool,
     /// bDisplayJuggleComboDamage.
     pub juggle_combo: bool,
-    /// The match config's AllowHazards.
-    pub hazards: bool,
 }
 
 /// The running Lab as its menu sees it; the app's Lab match implements it.

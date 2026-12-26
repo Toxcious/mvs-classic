@@ -787,6 +787,14 @@ fn the_map_tile_opens_the_stage_select_screen_and_its_pick_goes_to_the_config() 
             submit(cx, i, 0);
         });
     };
+    let hazards = {
+        let t = s.view.tree();
+        let panel = t.find_in(menu, "UI_LAB_Panel");
+        t.find_in(t.find_in(panel, "toggleHazardsEnabled"), "UI_Interactor")
+    };
+    press(&mut s, &mut e, &mut lab, hazards);
+    tick(&mut s, &mut e, &mut lab, 3.2);
+    assert!(lab.config.allow_hazards);
     let tile = s.with_cx(&mut e.run(&mut lab), |cx| {
         let lp = cx.view.tree().find_in(menu, "UI_LAB_Panel");
         let t = cx.view.tree().find_in(lp, "UI_LAB_MapInfo");
@@ -809,6 +817,7 @@ fn the_map_tile_opens_the_stage_select_screen_and_its_pick_goes_to_the_config() 
     tick(&mut s, &mut e, &mut lab, 4.0);
     assert!(s.view.manager.get_modal("mapSelector").is_none(), "a pick closes the screen");
     assert_eq!(lab.config.selected_map, want, "the pick is the Lab's map");
+    assert!(lab.config.allow_hazards, "the map pick keeps the hazards switch");
     let asked = s.view.take_scene_cmds().into_iter().any(|c| matches!(c, SceneCmd::Backdrop(Some(_))));
     assert!(asked, "the Lab's stage select asks the live backdrop");
     s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));

@@ -304,7 +304,7 @@ pub fn lab_first_setup(i: &mut LabInputs<'_>, roll_bots: bool, mine: Option<&Net
         }
         with_cosmetics(p, taunts, &ring_out, "");
     }
-    MatchSetup { team_style: TeamStyle::OneVsOne, players, ..MatchSetup::default() }
+    MatchSetup { team_style: TeamStyle::OneVsOne, players, allow_hazards: true, ..MatchSetup::default() }
 }
 
 /// The config's slots as the match's players: TrainGameMode.GetTeamStyleFromTrainingConfiguration
@@ -365,6 +365,7 @@ pub fn lab_setup(i: &mut LabInputs<'_>, c: &LabConfig, rolled: &LabRoll) -> Matc
     MatchSetup {
         team_style,
         players,
+        allow_hazards: c.allow_hazards,
         mutators: c.mutators.names(),
         wheel,
         parry: c.parry,
@@ -605,6 +606,7 @@ pub fn first_config(
         ],
         leader_account_id: "local".into(),
         selected_map: "map_training".into(),
+        allow_hazards: setup.allow_hazards,
         instant_cooldowns: false,
         same_attack_penalty: same_attack,
         mutators: setup_mutators(setup),
@@ -647,6 +649,8 @@ mod tests {
         assert_eq!(lab_slots(&c), vec![0, 1]);
         assert!(c.same_attack_penalty && !c.instant_cooldowns);
         assert_eq!(c.selected_map, "map_training");
+        assert!(setup.allow_hazards && c.allow_hazards);
+        assert!(lab_setup(&mut i, &c, &LabRoll::default()).allow_hazards);
     }
 
     #[test]
