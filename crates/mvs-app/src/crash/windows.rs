@@ -4,24 +4,22 @@
 //! guarantee left for this). An abort and a failed allocation end in a fast fail no filter sees: the launcher reports
 //! those.
 
+use std::ffi::c_void;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE, HMODULE, SYSTEMTIME};
+use windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE, HANDLE, NTSTATUS, SYSTEMTIME, UNICODE_STRING};
 use windows::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FlushFileBuffers, WriteFile,
 };
 use windows::Win32::System::Diagnostics::Debug::{
     EXCEPTION_POINTERS, LPTOP_LEVEL_EXCEPTION_FILTER, SetUnhandledExceptionFilter,
 };
-use windows::Win32::System::LibraryLoader::{
-    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW,
-    GetModuleHandleExW,
-};
+use windows::Win32::System::Memory::{MEM_IMAGE, MEMORY_BASIC_INFORMATION, VirtualQuery};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentThreadId};
 use windows::core::PCWSTR;
 
 use super::reason::{Reason, is_driver};
@@ -109,22 +107,58 @@ impl<const N: usize> std::fmt::Write for Buf<N> {
     }
 }
 
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtQueryVirtualMemory(
+        process: HANDLE,
+        address: *const c_void,
+        class: i32,
+        out: *mut c_void,
+        len: usize,
+        written: *mut usize,
+    ) -> NTSTATUS;
+}
+
+/// MEMORY_INFORMATION_CLASS MemoryMappedFilenameInformation: a UNICODE_STRING, its text after it.
+const MAPPED_FILE_NAME: i32 = 2;
+
 /// The module that holds `address`: its file name (UTF-8 into `name`) and its base; None in no module.
+// (the memory manager is asked, not the loader: the loader's calls take its lock, which the thread that faulted or
+// another one may hold for good, and the filter would never end)
 fn module_of(address: usize, name: &mut Buf<128>) -> Option<usize> {
-    let mut module = HMODULE::default();
-    let flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
-    // SAFETY: with FROM_ADDRESS the "name" is an address the call only looks up; the handle is written to `module`,
-    // its count unchanged (nothing to free).
-    unsafe { GetModuleHandleExW(flags, PCWSTR(address as *const u16), &raw mut module) }.ok()?;
-    let mut path = [0u16; 512];
-    // SAFETY: a buffer of its own length.
-    let n = unsafe { GetModuleFileNameW(Some(module), &mut path) } as usize;
-    let path = &path[..n.min(path.len())];
-    let file = path.rsplit(|&c| c == u16::from(b'\\') || c == u16::from(b'/')).next().unwrap_or(path);
-    for c in char::decode_utf16(file.iter().copied()) {
-        let _ = name.write_char(c.unwrap_or('?'));
+    let mut region = MEMORY_BASIC_INFORMATION::default();
+    // SAFETY: the address is only looked up; the answer goes into a struct of the size given.
+    let n = unsafe { VirtualQuery(Some(address as *const c_void), &raw mut region, size_of_val(&region)) };
+    if n == 0 || region.Type != MEM_IMAGE {
+        return None;
     }
-    Some(module.0 as usize)
+    // (u64s: the UNICODE_STRING at the start is read in place)
+    let mut out = [0u64; 256];
+    // SAFETY: a buffer of its own length, aligned for the UNICODE_STRING written at its start.
+    let status = unsafe {
+        NtQueryVirtualMemory(
+            GetCurrentProcess(),
+            region.AllocationBase,
+            MAPPED_FILE_NAME,
+            out.as_mut_ptr().cast(),
+            size_of_val(&out),
+            std::ptr::null_mut(),
+        )
+    };
+    if status.is_ok() {
+        // SAFETY: on success the buffer starts with a UNICODE_STRING whose text lies in the same buffer.
+        let path = unsafe {
+            let s = &*out.as_ptr().cast::<UNICODE_STRING>();
+            std::slice::from_raw_parts(s.Buffer.0.cast_const(), usize::from(s.Length) / 2)
+        };
+        let file = path.rsplit(|&c| c == u16::from(b'\\')).next().unwrap_or(path);
+        for c in char::decode_utf16(file.iter().copied()) {
+            let _ = name.write_char(c.unwrap_or('?'));
+        }
+    } else {
+        let _ = name.write_str("?");
+    }
+    Some(region.AllocationBase as usize)
 }
 
 /// `t` as `2026-12-19 14:03:22`, with `sep` between the time's parts.
@@ -274,6 +308,30 @@ fn write_report(rec: &windows::Win32::System::Diagnostics::Debug::EXCEPTION_RECO
 mod tests {
     use super::*;
     use crate::crash::{Kind, Program, Report};
+
+    #[test]
+    fn an_address_gives_its_module() {
+        use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+        // SAFETY: the loader's lookups of this program and of a DLL every process has.
+        let (own, kernel, sleep) = unsafe {
+            let kernel = GetModuleHandleW(windows::core::w!("kernel32.dll")).unwrap();
+            let sleep = GetProcAddress(kernel, windows::core::s!("Sleep")).unwrap();
+            (GetModuleHandleW(None).unwrap(), kernel, sleep)
+        };
+        let mut name = Buf::<128>::new();
+        let here = an_address_gives_its_module as *const () as usize;
+        assert_eq!(module_of(here, &mut name), Some(own.0 as usize));
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(std::str::from_utf8(name.bytes()).unwrap(), exe.file_name().unwrap().to_str().unwrap());
+        let mut name = Buf::<128>::new();
+        assert_eq!(module_of(sleep as usize, &mut name), Some(kernel.0 as usize));
+        assert!(name.bytes().eq_ignore_ascii_case(b"kernel32.dll"));
+        // (no module: the null page, the stack)
+        let local = 0u8;
+        for a in [0x10, &raw const local as usize] {
+            assert_eq!(module_of(a, &mut Buf::new()), None);
+        }
+    }
 
     #[test]
     fn the_fallback_head_reads_as_a_report() {
