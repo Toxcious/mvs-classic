@@ -377,6 +377,8 @@ impl QueueSession {
         let ended = match why {
             Some(QueueWhy::Left) => self.left.clone(),
             Some(QueueWhy::Compat) => KickNote::CompatMissing,
+            Some(QueueWhy::NoServer) if self.party.is_some() => KickNote::PartyNoServer,
+            Some(QueueWhy::NoServer) => KickNote::NoServer,
             _ if refused => self.party_note(KickNote::PartyRefused),
             _ => KickNote::Error,
         };

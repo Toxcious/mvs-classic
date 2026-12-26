@@ -409,6 +409,10 @@ pub enum KickNote {
     LeftNamed(String),
     /// COMPAT_MISSING_NOTE (protocol/online.ts): the join carried no compatibility id.
     CompatMissing,
+    /// (the port's own) No match server the player has on can be used, and Epic neither.
+    NoServer,
+    /// (the port's own) The party's members share no match server, and are not all on Epic.
+    PartyNoServer,
     /// CUSTOM_TEXT.partyRefused: the server refused the party's join.
     PartyRefused,
     /// CUSTOM_TEXT.partySearchEnded: the party's ticket ended under this page.

@@ -320,6 +320,8 @@ pub fn kick_text(n: &super::online::KickNote) -> String {
         KickNote::Left => t::PM_LEFT.to_string(),
         KickNote::LeftNamed(name) => t::PM_LEFT_NAMED.replace("{username}", name),
         KickNote::CompatMissing => t::COMPAT_MISSING.to_string(),
+        KickNote::NoServer => t::QUEUE_NO_SERVER.to_string(),
+        KickNote::PartyNoServer => t::PARTY_NO_SERVER.to_string(),
         KickNote::PartyRefused => t::PARTY_REFUSED.to_string(),
         KickNote::PartySearchEnded => t::PARTY_SEARCH_ENDED.to_string(),
         KickNote::PartyLeft(name) => t::PARTY_LEFT.replace("{username}", name),

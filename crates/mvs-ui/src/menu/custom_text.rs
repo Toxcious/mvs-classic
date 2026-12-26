@@ -344,6 +344,10 @@ pub const BROWSE_EMPTY_HINT: &str = "Make one with CREATE LOBBY, or join one wit
 pub const PARTY_LEFT: &str = "{username} left the queue.";
 pub const PARTY_LEADER_QUEUES: &str = "The Party Leader Picks the Mode";
 pub const PARTY_REFUSED: &str = "Your party could not join this queue. Please matchmake again.";
+/// The party's players, or a player alone, have no way of playing a match on.
+pub const PARTY_NO_SERVER: &str = "Your party has no match server in common. In the launcher, turn on the same match server or Epic Online Services for both players.";
+pub const QUEUE_NO_SERVER: &str =
+    "No match server is available. In the launcher, turn on a match server or Epic Online Services.";
 pub const PARTY_SEARCH_ENDED: &str = "Your party's search ended. Please matchmake again.";
 /// A party's failed search while the relay server runs another game version ({theirs}, this game {ours}).
 pub const PARTY_RELAY_VERSION: &str = "Your party could not queue: your game server runs a different game version ({theirs}, this game {ours}). Use the default server, or wait for its update.";
