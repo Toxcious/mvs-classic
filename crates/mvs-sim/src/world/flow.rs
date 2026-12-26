@@ -1282,9 +1282,10 @@ pub fn winners(w: &World) -> Vec<i32> {
     let damage: Vec<Real> = (0..n).map(|t| sum(t, &|f| f.stats.damage)).collect();
     let falls: Vec<Real> = (0..n).map(|t| sum(t, &|f| crate::real(f.stats.kos))).collect();
     let k = &w.flow.team_knockouts;
-    // Deviation: (the port's own team pools) a team with no player is no candidate: its slot's 0 is no pool.
-    let pools = S::team_pools(&w.setup);
-    let present = |t: usize| !pools || w.players.iter().any(|&f| ti(w.fighter(f).team.team) == t);
+    // Deviation: the port's team pools and small Free For All matches can have empty score slots.
+    // Their zero falls and damage must not win a scoreless timeout.
+    let skip_empty = ffa || S::team_pools(&w.setup);
+    let present = |t: usize| !skip_empty || w.players.iter().any(|&f| ti(w.fighter(f).team.team) == t);
     let mut b = (0..n).find(|&t| present(t)).unwrap_or(0);
     let mut best: Vec<i32> = Vec::new();
     for t in (0..n).filter(|&t| present(t)) {
