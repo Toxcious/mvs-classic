@@ -32,8 +32,8 @@ use mvs_ui::launcher::import_view::{
 };
 use mvs_ui::launcher::notes::PICTURES;
 use mvs_ui::launcher::{
-    Action, Build, CrashNotice, HomeState, LauncherUi, LogLine, Model, Phase, PhaseState, Screen, Source, Tone,
-    clock_at, clock_now, words as w,
+    Action, Build, CrashNotice, HomeState, LauncherUi, LogLine, Model, Phase, PhaseState, PlayProblem, Screen, Source,
+    Tone, clock_at, clock_now, words as w,
 };
 
 use crate::Result;
@@ -82,6 +82,32 @@ enum Then {
     Install,
     /// Only the facts refreshed.
     Nothing,
+}
+
+/// Setup has its own retry screen. A rebuild leaves Play available, and mods have a separate fallback.
+#[derive(Clone, Copy)]
+enum FailedRun {
+    Build { setup: bool, then_play: bool },
+    Mods,
+}
+
+impl FailedRun {
+    fn show(self, m: &mut Model, message: &str) {
+        match self {
+            Self::Build { setup: true, .. } => {
+                m.build.stopped = Some(message.to_owned());
+                m.build.left.clear();
+            }
+            Self::Build { setup: false, then_play } => {
+                m.home.play_problem = Some(if then_play {
+                    PlayProblem::Play(message.to_owned())
+                } else {
+                    PlayProblem::Rebuild(message.to_owned())
+                });
+            }
+            Self::Mods => {}
+        }
+    }
 }
 
 /// An op of the worker waiting for its answer.
@@ -572,10 +598,19 @@ impl Launcher {
         if !setup && let Some(s) = &self.state {
             let all = force || s.new_build;
             if let Some((free, need)) = setup_os::rebuild_short(&root, &s.stale, all) {
-                self.log(&w::rebuild_space_short(&w::gb(free), &w::gb(need)), Tone::Bad, "");
+                let message = w::rebuild_space_short(&w::size(free), &w::size(need));
+                if force && fort::enabled() {
+                    // Game files asked for a full rebuild. The current store can still be playable.
+                    self.log(&message, Tone::Bad, "");
+                    self.ui.rebuild_space_short(message);
+                } else {
+                    let problem = if then_play { PlayProblem::Play(message) } else { PlayProblem::Rebuild(message) };
+                    self.play_failed(host, problem);
+                }
                 return;
             }
         }
+        self.m.home.play_problem = None;
         self.ui.set_picture(None);
         self.picture = Picture::None;
         self.picture_load = None;
@@ -625,7 +660,7 @@ impl Launcher {
                 if setup {
                     self.m.screen = Screen::Build;
                 }
-                self.stopped(host, setup, &w::not_started(&e.to_string()));
+                self.stopped(host, FailedRun::Build { setup, then_play }, &w::not_started(&e.to_string()));
             }
         }
     }
@@ -698,7 +733,7 @@ impl Launcher {
                     self.mods_applying = None;
                     let why = w::say(say);
                     self.mods.failed = Some(why.clone());
-                    self.stopped(host, false, &w::mods_failed(&why));
+                    self.stopped(host, FailedRun::Mods, &w::mods_failed(&why));
                     return;
                 }
                 ImportEvent::Done { kinds } => {
@@ -717,13 +752,13 @@ impl Launcher {
                     return;
                 }
                 ImportEvent::Failed { say } => {
-                    let setup = self.run.take().is_some_and(|(_, v)| v.setup);
-                    self.stopped(host, setup, &w::stopped(&w::say(say)));
+                    let run = FailedRun::Build { setup: view.setup, then_play: view.then_play };
+                    self.stopped(host, run, &w::stopped(&w::say(say)));
                     return;
                 }
                 ImportEvent::Cancelled => {
-                    let setup = self.run.take().is_some_and(|(_, v)| v.setup);
-                    self.stopped(host, setup, w::CANCELLED);
+                    let run = FailedRun::Build { setup: view.setup, then_play: view.then_play };
+                    self.stopped(host, run, w::CANCELLED);
                     return;
                 }
                 _ => {}
@@ -732,23 +767,28 @@ impl Launcher {
         self.draw_run();
     }
 
-    /// A run that stopped (launcher.ts runStopped): setup's step shows why, Home goes back to its state.
-    fn stopped(&mut self, host: &mut Host, setup: bool, message: &str) {
+    /// A run that stopped (launcher.ts runStopped). Refresh the store's state before another Play.
+    fn stopped(&mut self, host: &mut Host, run: FailedRun, message: &str) {
         self.log(message, Tone::Warn, "");
         self.run = None;
         if self.picture == Picture::Failed {
             self.picture = Picture::None;
         }
-        if setup {
-            self.m.build.stopped = Some(message.to_string());
-            self.m.build.left.clear();
-        } else {
+        run.show(&mut self.m, message);
+        if !matches!(run, FailedRun::Build { setup: true, .. }) {
             self.ask_state(host, Then::Home);
         }
     }
 
     // -----------------------------------------------------------------------------------------------------------
     // Home
+
+    /// Play can fail before Home has appeared, for instance on a shortcut's `--play`.
+    fn play_failed(&mut self, host: &mut Host, problem: PlayProblem) {
+        self.log(problem.message(), Tone::Bad, "");
+        self.m.home.play_problem = Some(problem);
+        self.home(host);
+    }
 
     /// Home with its state (launcher.ts home, homeState).
     fn home(&mut self, host: &mut Host) {
@@ -781,6 +821,9 @@ impl Launcher {
         h.progress_label = w::downloading(&version);
         let stale = !s.stale.is_empty() || s.new_build;
         h.status = match h.state {
+            HomeState::Ready if matches!(h.play_problem, Some(PlayProblem::Play(_))) => {
+                (Tone::Bad, w::TRY_AGAIN.into(), String::new())
+            }
             HomeState::Ready if stale => (
                 Tone::Warn,
                 w::READY.into(),
@@ -976,6 +1019,7 @@ impl Launcher {
             self.ask_state(host, Then::Route);
             return false;
         }
+        self.m.home.play_problem = None;
         // (the port's own) the mods on are the layer's, else it is built first and Play goes on after it: the game
         // never starts silently on a layer of other mods
         if self.mods_pending(host) {
@@ -993,7 +1037,7 @@ impl Launcher {
             }
             Err(e) => {
                 let why = format!("{}: {e}", host.game.exe.display());
-                self.log(&w::game_not_started(&why), Tone::Warn, "");
+                self.play_failed(host, PlayProblem::Play(w::game_not_started(&why)));
                 false
             }
         }
@@ -1046,7 +1090,7 @@ impl Launcher {
             }
             Err(e) => {
                 self.mods.failed = Some(e.to_string());
-                self.stopped(host, false, &w::not_started(&e.to_string()));
+                self.stopped(host, FailedRun::Mods, &w::not_started(&e.to_string()));
             }
         }
     }
@@ -1236,6 +1280,7 @@ impl Launcher {
         if self.updating {
             return;
         }
+        self.m.home.play_problem = None;
         if !update::INSTALLS {
             let opened = self.update.page().ok_or_else(|| w::NO_PAGE.to_owned()).and_then(|p| setup_os::web_page(&p));
             if let Err(e) = opened {
@@ -1362,6 +1407,10 @@ impl Launcher {
             Action::PlayNow if self.online.testing() => {}
             Action::PlayNow => {
                 self.play_or_rebuild(host);
+            }
+            Action::DismissPlayProblem => {
+                self.m.home.play_problem = None;
+                self.home(host);
             }
             Action::DismissUpdateProblem => self.m.home.update_problem = None,
             Action::CheckUpdates => {
@@ -1783,6 +1832,27 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_rebuild_requested_by_play_offers_a_play_retry() {
+        let mut m = Model::default();
+        FailedRun::Mods.show(&mut m, "mods");
+        assert!(m.home.play_problem.is_none());
+        assert!(m.build.stopped.is_none());
+
+        FailedRun::Build { setup: true, then_play: false }.show(&mut m, "setup");
+        assert_eq!(m.build.stopped.as_deref(), Some("setup"));
+        assert!(m.home.play_problem.is_none());
+
+        let mut m = Model::default();
+        FailedRun::Build { setup: false, then_play: true }.show(&mut m, "rebuild");
+        assert_eq!(m.home.play_problem, Some(PlayProblem::Play("rebuild".into())));
+        assert!(m.build.stopped.is_none());
+
+        FailedRun::Build { setup: false, then_play: false }.show(&mut m, "manual");
+        assert_eq!(m.home.play_problem, Some(PlayProblem::Rebuild("manual".into())));
+        assert!(m.build.stopped.is_none());
+    }
 
     /// A typed folder: quotes and spaces around it dropped; empty, not a full path, or no folder there refused.
     #[test]

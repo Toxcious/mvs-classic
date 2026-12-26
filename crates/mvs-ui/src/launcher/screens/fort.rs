@@ -171,6 +171,7 @@ pub(super) fn page(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<
         };
     let offer = matches!(h.state, HomeState::Update | HomeState::Updating)
         && h.update_problem.is_none()
+        && h.play_problem.is_none()
         && !matches!(m.mods.applied, super::super::mods::Applied::Failed(_))
         && m.app_problem.is_none();
     if !st.menu && !offer {
@@ -488,9 +489,11 @@ fn issues(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, sy: f32, out: &
     use super::super::mods::Applied;
     let repair = m.home.state == HomeState::Problem;
     let failed = if let Applied::Failed(why) = &m.mods.applied { Some(why) } else { None };
+    let play = m.home.play_problem.as_ref();
     let update = m.home.update_problem.as_deref();
     let crash = m.home.crash.as_ref();
-    if !repair && failed.is_none() && m.app_problem.is_none() && update.is_none() && crash.is_none() {
+    let other = repair || failed.is_some() || play.is_some() || update.is_some() || m.app_problem.is_some();
+    if !other && crash.is_none() {
         st.issue_scroll = 0.;
         return false;
     }
@@ -498,19 +501,24 @@ fn issues(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, sy: f32, out: &
     let wd = 317.;
     // (a crash with another problem in the panel comes after it, under its own title in the pane: the other
     // problem's title and buttons stay together)
-    let crash_titled = crash.is_some() && !repair && failed.is_none() && update.is_none() && m.app_problem.is_none();
+    let crash_titled = crash.is_some() && !other;
     let title = if repair {
         w::CHECK_BETA
     } else if failed.is_some() {
         w::CHECK_MODS
     } else if crash_titled {
         w::CRASH_TITLE
+    } else if let Some(problem) = play {
+        match problem {
+            super::super::PlayProblem::Play(_) => w::CANT_PLAY,
+            super::super::PlayProblem::Rebuild(_) => w::REBUILD_GAME,
+        }
     } else if update.is_some() {
         if m.home.check_failed { w::CHECK_FAILED_TITLE } else { w::UPDATE_FAILED_TITLE }
     } else {
         w::CHECK_FOLDER
     };
-    let closes = crash_titled || (update.is_some() && !repair && failed.is_none());
+    let closes = crash_titled || ((play.is_some() || update.is_some()) && !repair && failed.is_none());
     // (the crash's long title made smaller to stay on one line beside the close)
     let title = title.to_uppercase();
     let room = if crash_titled { wd - 46. } else { f32::INFINITY };
@@ -519,13 +527,25 @@ fn issues(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, sy: f32, out: &
     if closes && close_button(c, x + wd - 38., y - 3.) {
         if let Some(n) = crash.filter(|_| crash_titled) {
             out.extend(n.action(CrashButton::Close));
+        } else if play.is_some() {
+            out.push(Action::DismissPlayProblem);
         } else {
             out.push(Action::DismissUpdateProblem);
         }
     }
-    let action = failed.is_some() && !repair;
-    let retry = update.is_some() && !repair && !action;
-    let end = sy - if action || retry { 62. } else { 26. };
+    // When the main button offers an update, keep Play without updating beside its failure.
+    let action = if repair {
+        None
+    } else if failed.is_some() {
+        Some((w::PLAY_WITHOUT_MODS, Action::PlayWithoutMods, false))
+    } else if m.home.state == HomeState::Update && (play.is_some() || (update.is_some() && !m.home.check_failed)) {
+        Some((w::PLAY_NOW, Action::PlayNow, m.home.testing))
+    } else if update.is_some() && m.home.check_failed && m.home.check_updates == Some(true) {
+        Some((w::UPDATE_CHECK_RETRY, Action::CheckUpdates, false))
+    } else {
+        None
+    };
+    let end = sy - if action.is_some() { 62. } else { 26. };
     let pane = [x, y + 39., wd, end - y - 39.];
     body(c, pane, &mut st.issue_scroll, |c, top| {
         let mut py = top;
@@ -534,6 +554,9 @@ fn issues(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, sy: f32, out: &
         }
         if let Some(why) = failed {
             py += notice(c, x, py, wd, &w::mods_failed(why), Tone::Bad) + 8.;
+        }
+        if let Some(problem) = play {
+            py += notice(c, x, py, wd, problem.message(), Tone::Bad) + 8.;
         }
         if let Some(msg) = update {
             py += notice(c, x, py, wd, msg, Tone::Warn) + 8.;
@@ -565,21 +588,10 @@ fn issues(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, sy: f32, out: &
         }
         py - top
     });
-    if retry {
-        if m.home.check_failed
-            && m.home.check_updates == Some(true)
-            && c.button(x, end + 6., w::UPDATE_CHECK_RETRY, false, Btn::Plain, false).0
-        {
-            out.push(Action::CheckUpdates);
-        } else if !m.home.check_failed
-            && m.home.state == HomeState::Update
-            && c.button(x, end + 6., w::PLAY_NOW, false, Btn::Plain, m.home.testing).0
-        {
-            out.push(Action::PlayNow);
-        }
-    }
-    if action && c.button(x, end + 6., w::PLAY_WITHOUT_MODS, false, Btn::Plain, false).0 {
-        out.push(Action::PlayWithoutMods);
+    if let Some((label, action, disabled)) = action
+        && c.button(x, end + 6., label, false, Btn::Plain, disabled).0
+    {
+        out.push(action);
     }
     true
 }

@@ -124,6 +124,9 @@ fn files(c: &mut Canvas, m: &Model, st: &mut PageState, [x, y, wd, _]: [f32; 4],
     let top = y + 307.;
     let confirm = st.confirm_rebuild;
     let title = if confirm { w::REBUILD_CONFIRM } else { w::FILES_HELP };
+    if !confirm {
+        st.rebuild_space = None;
+    }
     let hint = if busy {
         w::FILES_BUSY
     } else if s.prebuilt {
@@ -133,12 +136,12 @@ fn files(c: &mut Canvas, m: &Model, st: &mut PageState, [x, y, wd, _]: [f32; 4],
     } else if !can {
         w::REBUILD_OFF
     } else if confirm {
-        w::REBUILD_TIME
+        st.rebuild_space.as_deref().unwrap_or(w::REBUILD_TIME)
     } else {
         w::REBUILD_HINT
     };
     c.text(Face::Bold, 18., x, top, 27., title, if confirm { WARN } else { WHITE });
-    c.para(Face::Body, 15., 21., x, top + 32., wd, hint, DIM);
+    c.para(Face::Body, 15., 21., x, top + 32., wd, hint, if st.rebuild_space.is_some() { WARN } else { DIM });
     let by = top + 76.;
     if confirm {
         let bw = c.btn_width(w::START_REBUILD, false, Btn::Primary);

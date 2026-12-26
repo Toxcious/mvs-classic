@@ -138,7 +138,7 @@ pub struct Phase {
 pub struct Build {
     /// Import is done, waiting for the store check before returning to Home.
     pub verifying: bool,
-    /// The run stopped with this message (setup's step shows it; Home goes back to its state).
+    /// Setup's build stopped with this message. Rebuilds report failures on Home.
     pub stopped: Option<String>,
     /// 0..1.
     pub frac: f64,
@@ -183,6 +183,21 @@ pub struct LogLine {
     pub text: String,
 }
 
+/// A full rebuild from Game files can fail while the current files are still playable.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlayProblem {
+    Play(String),
+    Rebuild(String),
+}
+
+impl PlayProblem {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Play(msg) | Self::Rebuild(msg) => msg,
+        }
+    }
+}
+
 /// Home's facts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HomeView {
@@ -190,6 +205,7 @@ pub struct HomeView {
     /// The status line: its dot, its bold words, the rest.
     pub status: (Tone, String, String),
     pub problem: String,
+    pub play_problem: Option<PlayProblem>,
     pub update_problem: Option<String>,
     /// Release offered by the feed, independent of the cached patch notes.
     pub offered_version: Option<String>,
@@ -428,6 +444,7 @@ pub enum Action {
     PlayNow,
     /// The more menu's "Check for updates".
     CheckUpdates,
+    DismissPlayProblem,
     DismissUpdateProblem,
     /// (the port's own) The crash notice's close.
     DismissCrash,
@@ -524,6 +541,7 @@ struct PageState {
     add_shown: (bool, bool),
     reset_network: bool,
     confirm_rebuild: bool,
+    rebuild_space: Option<String>,
     feedback_at: Option<f64>,
     copied_at: Option<f64>,
     /// The picture's fade in started.
@@ -853,6 +871,13 @@ impl LauncherUi {
         self.page.online_scroll = px;
     }
 
+    /// The space check declined the full rebuild. Keep the confirmation open for a retry or Cancel.
+    pub fn rebuild_space_short(&mut self, message: String) {
+        self.page.settings = true;
+        self.page.confirm_rebuild = true;
+        self.page.rebuild_space = Some(message);
+    }
+
     /// An overlay opened as a click would (a tool's pictures of each screen): the guide, the settings at `tab`
     /// (0 General, 1 Game files, 2 Online, 3 About), the more menu, the build's details.
     pub fn open(&mut self, guide: bool, settings: Option<usize>, menu: bool, details: bool) {
@@ -1026,6 +1051,58 @@ mod navigation_tests {
             .unwrap();
         let ui = LauncherUi::new(&gpu).unwrap();
         Some((gpu, target, ui))
+    }
+
+    #[test]
+    fn a_play_problem_can_be_retried_or_dismissed_even_with_an_update() {
+        let Some((gpu, target, mut ui)) = launcher() else { return };
+        let mut m = Model { screen: Screen::Home, ..Model::default() };
+        m.home.play_problem = Some(super::PlayProblem::Play(super::words::rebuild_space_short("60 MB", "147 MB")));
+        let mut click = |m: &Model, x, y| {
+            let at = Pointer { at: Some([x, y]), click: true, ..Pointer::default() };
+            ui.frame(&gpu, &target, m, at, &[], &[], 1.).unwrap()
+        };
+        assert_eq!(click(&m, 150., 560.), [super::Action::Play]);
+        assert_eq!(click(&m, 350., 239.), [super::Action::DismissPlayProblem]);
+
+        m.home.state = HomeState::Update;
+        m.home.play_problem = Some(super::PlayProblem::Play(super::words::game_not_started("test")));
+        assert_eq!(click(&m, 350., 239.), [super::Action::DismissPlayProblem]);
+        assert_eq!(click(&m, 90., 460.), [super::Action::PlayNow]);
+
+        m.home.update_problem = Some("offline".to_owned());
+        m.home.check_failed = true;
+        m.home.check_updates = Some(true);
+        assert_eq!(click(&m, 90., 460.), [super::Action::PlayNow]);
+        assert_eq!(click(&m, 350., 239.), [super::Action::DismissPlayProblem]);
+        m.home.play_problem = None;
+        assert_eq!(click(&m, 90., 460.), [super::Action::CheckUpdates]);
+        assert_eq!(click(&m, 350., 239.), [super::Action::DismissUpdateProblem]);
+    }
+
+    #[test]
+    fn a_full_rebuild_short_on_space_keeps_the_confirmation_and_play_stays_available() {
+        let Some((gpu, target, mut ui)) = launcher() else { return };
+        let mut m = Model { screen: Screen::Home, ..Model::default() };
+        m.home.can_rebuild = true;
+        m.settings.can_rebuild = true;
+        ui.open(false, Some(1), false, false);
+        ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 0.).unwrap();
+        let click = |ui: &mut LauncherUi, x, y, t| {
+            let at = Pointer { at: Some([x, y]), click: true, ..Pointer::default() };
+            ui.frame(&gpu, &target, &m, at, &[], &[], t).unwrap()
+        };
+        assert!(click(&mut ui, 410., 550., 1.).is_empty());
+        assert_eq!(click(&mut ui, 990., 550., 2.), [super::Action::Rebuild]);
+        ui.rebuild_space_short(super::words::rebuild_space_short("1.2 GB", "8.0 GB"));
+        assert!(ui.page.settings && ui.page.confirm_rebuild && ui.page.rebuild_space.is_some());
+        assert_eq!(click(&mut ui, 990., 550., 3.), [super::Action::Rebuild]);
+        ui.rebuild_space_short(super::words::rebuild_space_short("1.2 GB", "8.0 GB"));
+        assert!(click(&mut ui, 410., 550., 4.).is_empty());
+        assert!(!ui.page.confirm_rebuild);
+        assert!(click(&mut ui, 80., 70., 5.).is_empty());
+        ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 5.1).unwrap();
+        assert_eq!(click(&mut ui, 150., 560., 6.), [super::Action::Play]);
     }
 
     #[test]

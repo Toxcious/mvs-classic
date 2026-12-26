@@ -1306,6 +1306,13 @@ fn home(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Star], out: &mut
     if h.state == HomeState::Problem && banner(c, 52.0, 640.0, &h.problem, Some(w::LOCATE_IT), rgba(60, 8, 24, 0.9)) {
         out.push(Action::Locate);
     }
+    if let Some(msg) = &h.play_problem
+        && h.state != HomeState::Problem
+        && !matches!(m.mods.applied, super::mods::Applied::Failed(_))
+        && banner(c, 52.0, 640.0, msg.message(), Some(w::CLOSE), rgba(60, 8, 24, 0.9))
+    {
+        out.push(Action::DismissPlayProblem);
+    }
     if let super::mods::Applied::Failed(why) = &m.mods.applied
         && !st.mods
         && banner(c, 52.0, 640.0, &w::mods_failed(why), Some(w::PLAY_WITHOUT_MODS), rgba(60, 8, 24, 0.9))
