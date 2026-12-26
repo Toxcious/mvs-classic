@@ -244,6 +244,10 @@ pub const WEATHER_EFFECTS_TOOLTIP: &str = "Draw the weather picked for a stage o
 /// The Graphics page's Christmas Decorations row (the port's own presents, garland and lights on the stages).
 pub const DECORATIONS_LABEL: &str = "Christmas Decorations";
 pub const DECORATIONS_TOOLTIP: &str = "Show presents, garland and lights on the stages. Only you see them.";
+/// The Classic page's row of the frames drawn between two ticks of the match.
+pub const MOTION_SMOOTHING_LABEL: &str = "Motion Smoothing";
+pub const MOTION_SMOOTHING_TOOLTIP: &str = "Make movement smoother on displays above 60 Hz. Off: matches are drawn \
+     at 60 frames per second like the beta, with slightly less delay.";
 /// The Classic page's row of the results screen's fighter cards.
 pub const RESULTS_CARDS_LABEL: &str = "New Results Screen";
 pub const RESULTS_CARDS_TOOLTIP: &str = "Show the fighter cards and More Stats after a match. Off: the beta's podium.";

@@ -115,6 +115,8 @@ pub struct GraphicsSettings {
     pub skip_character_occlusion_sorting: bool,
     /// (the port's own) The Christmas decorations on the stages (presents, garland, lights): this game's alone.
     pub decorations: bool,
+    /// (the port's own) Frames are drawn between the match's last two ticks; off, at the latest tick, as the beta.
+    pub motion_smoothing: bool,
 }
 
 /// `GraphicsSettings::frame_rate_limit`'s value of no limit: frames drawn as fast as they can be, not waiting on the
@@ -140,6 +142,7 @@ impl Default for GraphicsSettings {
             show_fps: false,
             skip_character_occlusion_sorting: false,
             decorations: true,
+            motion_smoothing: true,
         }
     }
 }
@@ -351,6 +354,7 @@ impl Settings {
                 any,
             ),
             decorations: take(s, "decorations", g.decorations, any),
+            motion_smoothing: take(s, "motion_smoothing", g.motion_smoothing, any),
         };
         let s = section(root, "audio", &empty);
         let a = d.audio;

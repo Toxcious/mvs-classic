@@ -306,6 +306,11 @@ fn the_classic_section_shows_the_ports_own_rows_and_they_write_their_settings() 
     assert!(e.prefs.ui.results_cards);
     s.with_cx(&mut e.run(), |cx| click_toggle(cx, cards));
     assert!(!e.prefs.ui.results_cards);
+    // Motion Smoothing: on by default, a click turns it off
+    let smooth = s.view.tree().find_in(page, "UI_ToggleMotionSmoothing");
+    assert!(e.prefs.graphics.motion_smoothing);
+    s.with_cx(&mut e.run(), |cx| click_toggle(cx, smooth));
+    assert!(!e.prefs.graphics.motion_smoothing);
 }
 
 #[test]

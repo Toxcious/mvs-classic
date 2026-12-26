@@ -4,6 +4,15 @@
 use super::*;
 
 impl MatchLoop {
+    /// Motion Smoothing is off: the frame is the latest tick's, as the build draws (one tick a frame, none between).
+    /// Slow motion stays smooth: a slowed Lab or replay, the KO cam and the KO zoom.
+    fn unsmoothed(&self, settings: &mvs_settings::Settings) -> bool {
+        !settings.graphics.motion_smoothing
+            && self.highlight.is_none()
+            && self.world.ko_zoom().is_none()
+            && self.time_scale(settings) >= 1.0
+    }
+
     /// The frame drawn on the back buffer: the views and camera at the step's alpha, the renderer, the HUD or the
     /// results, the fade, the perf line.
     pub(super) fn draw(&mut self, sh: &mut Shell, dt: f64) -> Result<()> {
@@ -21,6 +30,8 @@ impl MatchLoop {
             1.
         } else if self.fixed() {
             (1.0 + self.film_back / STEP) as f32
+        } else if self.unsmoothed(&sh.settings) {
+            1.0
         } else {
             (self.acc / STEP) as f32
         };

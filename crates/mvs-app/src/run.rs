@@ -1577,6 +1577,12 @@ impl MatchLoop {
         matches!(self.ticks, Ticks::Replay(_) | Ticks::File(_))
     }
 
+    /// How fast an offline match's clock runs: the Lab Tools' and a replay's speed (1 the match's own).
+    fn time_scale(&self, settings: &mvs_settings::Settings) -> f64 {
+        self.lab_tools().map_or(1.0, |t| t.time_scale(settings.lab.tools_on))
+            * self.controls.as_ref().map_or(1.0, crate::replay::controls::Controls::speed)
+    }
+
     /// The Lab Tools of a Lab match.
     fn lab_tools(&self) -> Option<&LabTools> {
         self.lab.as_ref().and_then(|l| l.menu.tools.as_ref())
@@ -2182,9 +2188,7 @@ impl MatchLoop {
             }
             self.film_back = (time - to) * STEP;
         } else if self.phase == Phase::Playing && self.started && !paused {
-            // (the Lab Tools' clock, slower or faster)
-            let scale = self.lab_tools().map_or(1.0, |t| t.time_scale(sh.settings.lab.tools_on))
-                * self.controls.as_ref().map_or(1.0, crate::replay::controls::Controls::speed);
+            let scale = self.time_scale(&sh.settings);
             let one_a_frame = self.fixed() && scale == 1.0;
             if one_a_frame {
                 // (exactly one step a frame)

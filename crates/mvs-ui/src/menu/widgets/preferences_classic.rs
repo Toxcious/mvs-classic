@@ -1,6 +1,6 @@
 //! (the port's own) The Settings panel's CLASSIC page: the port's own settings (Chat in Match, Show Me in the
-//! Online List, Invites, Weather Effects, Christmas Decorations, New Results Screen), each a toggle of the Interface
-//! page's Knockback Influence row's class and props but for its label and tip. The page is built from the Audio
+//! Online List, Invites, Weather Effects, Christmas Decorations, New Results Screen, Motion Smoothing), each a toggle
+//! of the Interface page's Knockback Influence row's class and props but for its label and tip. The page is built from the Audio
 //! page's own nodes (its VerticalBox, its ScrollBox and its title), so its title and rows sit where the Audio page's
 //! do. The panel (`preferences.rs`) owns it: it makes it, shows it from the section bar and takes its toggles'
 //! changes.
@@ -33,9 +33,10 @@ enum OwnRow {
     WeatherEffects,
     Decorations,
     ResultsCards,
+    MotionSmoothing,
 }
 /// (field, widget name, label, tip), in the page's order.
-const OWN_ROWS: [(OwnRow, &str, &str, &str); 6] = [
+const OWN_ROWS: [(OwnRow, &str, &str, &str); 7] = [
     (OwnRow::ChatInMatch, "UI_ToggleChatInMatch", custom_text::CHAT_SETTING, custom_text::CHAT_SETTING_TOOLTIP),
     (
         OwnRow::ShowInOnlineList,
@@ -57,6 +58,12 @@ const OWN_ROWS: [(OwnRow, &str, &str, &str); 6] = [
         custom_text::RESULTS_CARDS_LABEL,
         custom_text::RESULTS_CARDS_TOOLTIP,
     ),
+    (
+        OwnRow::MotionSmoothing,
+        "UI_ToggleMotionSmoothing",
+        custom_text::MOTION_SMOOTHING_LABEL,
+        custom_text::MOTION_SMOOTHING_TOOLTIP,
+    ),
 ];
 /// The number of rows: the panel's handler ids `first..first + ROWS` are theirs.
 pub const ROWS: u32 = OWN_ROWS.len() as u32;
@@ -69,6 +76,7 @@ fn own_field(s: &mut Settings, r: OwnRow) -> &mut bool {
         OwnRow::WeatherEffects => &mut s.weather.effects,
         OwnRow::Decorations => &mut s.graphics.decorations,
         OwnRow::ResultsCards => &mut s.ui.results_cards,
+        OwnRow::MotionSmoothing => &mut s.graphics.motion_smoothing,
     }
 }
 
