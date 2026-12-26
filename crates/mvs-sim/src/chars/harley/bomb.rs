@@ -92,7 +92,9 @@
 //! @8956-9052 ([`set_clanking`]) alone writes the flag; its false runs a queued Detonate Server. A clank (the parent's
 //! BPI_CanProjectileClank: HitBoxOn?, which no graph writes, and CanProjectileClank) deals the class's own
 //! ProjectileClankHitbox with no buffs back.
-//! Blocked @5114 (`blocked`; no parent call): Detonate Server @5194. Its one ported caller: an enemy
+//! Blocked @5114 (`blocked`; no parent call): BlockingActor = the blocker, Detonate Server @5194; Detonate's trace
+//! ignores BlockingActor (@546), so the blast spares the fighter whose shield blocked the bomb. Its callers: an enemy
+//! WW_ShieldActor's BlockCollision (Wonder Woman's and Finn's shields, `actors/shield_actor.rs`) and an enemy
 //! Steven_ShieldActor's BlockBox (ProjectileDestructible, HitBox: Overlap) over PlayerAttachCollision (object type
 //! HitBox, ProjectileDestructible: Overlap; its overlap events off from the attach @566: `hit_shapes` none), the
 //! bomb's Comp_Actor_Destructible IsProjectile (Steven's barrier blockTick, BPI_Blocked @2013).
@@ -249,6 +251,9 @@ pub struct Bomb {
     pub clanking: bool,
     /// QueueDestroyAfterClank.
     pub queue_destroy: bool,
+    /// BlockingActor (Blocked @5114): the blast's trace ignores it (@546). Set inside the block's call, which
+    /// detonates the bomb at once, so the trace's record has no field for it either.
+    pub blocking: Option<ActorRef>,
 }
 
 impl Default for Bomb {
@@ -289,6 +294,7 @@ impl Default for Bomb {
             detonated: false,
             clanking: false,
             queue_destroy: false,
+            blocking: None,
         }
     }
 }
@@ -516,7 +522,8 @@ fn blast_actors(w: &mut World, id: ActorId, r: Real, rows: &[Props], mut same: b
     let (bx, by, left) = (b.x, b.y, b.left_arena);
     let team = w.fighter(owner_of(w, id)).team.team;
     let mut hits: Vec<TraceHit> = Vec::new();
-    sphere_trace_multi_for_objects(w, bx, by, bx, by, r, &BLAST_TYPES, &[Some(me)], Some(me), &mut hits);
+    let ignore = [Some(me), b.blocking]; // ActorsToIgnore [BlockingActor] @546, ignoreSelf
+    sphere_trace_multi_for_objects(w, bx, by, bx, by, r, &BLAST_TYPES, &ignore, Some(me), &mut hits);
     let mut seen: Vec<ActorRef> = Vec::new();
     for h in hits {
         let Some(o) = h.actor else { continue };
@@ -550,6 +557,14 @@ fn any_damage(w: &mut World, id: ActorId, _damage: Real, _causer: ActorRef) {
         Some(b) if b.clanking => b.queue_destroy = true,
         _ => detonate(w, id),
     }
+}
+
+/// Blocked @5114-5194: BlockingActor = `by`, then Detonate Server.
+fn blocked(w: &mut World, id: ActorId, by: ActorRef) {
+    if let Some(b) = bomb_mut(w, id) {
+        b.blocking = Some(by);
+    }
+    detonate(w, id);
 }
 
 /// BPI_SetIsProjectileClanking @8956-9052.
@@ -606,9 +621,11 @@ fn blast(w: &mut World, id: ActorId) {
     // LocalSameTeam @36
     let mut local_same = false;
     let team = w.fighter(f).team.team;
+    let blocking = bomb_of(w, id).and_then(|b| b.blocking);
     let all = all_list(w);
     for &o in &all {
-        if !touches(w, f, o, bx, by, r, false) {
+        // (BlockingActor is in the trace's ActorsToIgnore @546: no hit, LocalSameTeam not written)
+        if blocking == Some(ActorRef::Fighter(o)) || !touches(w, f, o, bx, by, r, false) {
             continue;
         }
         let carried = attached && Some(o) == carrier;
@@ -1183,7 +1200,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         bodies: Some(bodies),
         hurt_box: Some(hurt_box),
         hit_shapes: Some(hit_shapes),
-        blocked: Some(|w, id, _by| detonate(w, id)),
+        blocked: Some(blocked),
         activate: Some(detonate),
         any_damage: Some(any_damage),
         attack_type: Some(|w, id| num(actor_p(w, ActorRef::Actor(id)), "ProjectileAttackType").map_or(0, to_int32)),

@@ -1,6 +1,7 @@
 //! HarleyBomb and HarleyJackInTheBox met by an enemy projectile's hit body: the clank of pfgDoDamage @20004 and its hit
 //! back (Handle Projectile Clank @582: each class's own packet), the bomb's queued Detonate Server (HarleyBomb
-//! @6382-6408, @8956-9052), and the two as the dealer. No match runs these. On fresh Worlds; without a store they
+//! @6382-6408, @8956-9052), the two as the dealer, and the bomb blocked by a shield (Blocked @5114, its blast sparing
+//! the blocker). No match runs these. On fresh Worlds; without a store they
 //! check nothing.
 //! Unverified: no oracle probe exists; the asserts are the build's graphs and data.
 
@@ -230,4 +231,21 @@ fn a_clank_an_armed_box_deals_sets_it_off() {
     do_damage(&mut h.w, ActorRef::Actor(id), ActorRef::Projectile(s), &hit, &call);
     assert!(jack(&h, id).exploded);
     assert!(h.w.actors.projectiles.get(s).is_none_or(|p| !p.clanking));
+}
+
+/// Blocked @5114: an enemy shield's block saves its owner as BlockingActor and detonates the bomb; Detonate's trace
+/// ignores BlockingActor (@546), so the blast hits the other enemy beside him and not the blocker.
+#[test]
+fn a_blocked_bomb_spares_the_blocker() {
+    let Some((mut h, id, at)) = harley(BOMB, 1) else { return };
+    let (blocker, other) = (h.fighter(1), h.fighter(2));
+    for (f, dx) in [(blocker, -60.0), (other, 60.0)] {
+        let b = &mut h.w.fighter_mut(f).body;
+        (b.x, b.y) = (at.x + dx, at.y);
+    }
+    mvs_sim::combat::hits::blocked(&mut h.w, ActorRef::Actor(id), ActorRef::Fighter(blocker));
+    assert!(gone(&h, id), "Blocked: Detonate Server");
+    assert_eq!(bomb(&h, id).blocking, Some(ActorRef::Fighter(blocker)));
+    assert_eq!(h.w.fighter(blocker).stats.damage, 0.0, "the blocker is not in the blast");
+    assert!(h.w.fighter(other).stats.damage > 0.0, "the other enemy is");
 }
