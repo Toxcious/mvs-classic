@@ -12,7 +12,11 @@ use mvs_sim::{
 };
 
 fn ready() -> World {
-    let mut w = build(2, ECLIPSE, ECLIPSE_WASM);
+    ready_with(ECLIPSE)
+}
+
+fn ready_with(files: (&str, &str)) -> World {
+    let mut w = build(2, files, ECLIPSE_WASM);
     while w.flow.tick < 118 {
         press(&mut w, InputState::default());
     }
@@ -135,6 +139,76 @@ fn slow_survives_overlapping_stop() {
             );
         }
     });
+}
+
+/// Eclipse with a stop of 60 ticks, longer than the 24 its script waits between casts.
+fn long_stop() -> String {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lab-fighters/eclipse/fighter.toml");
+    let mut toml: toml::Table = mvs_fighter_format::author::load(&path).unwrap().1.parse().unwrap();
+    let stop = toml["timelines"].as_array_mut().unwrap()[0].as_table_mut().unwrap();
+    assert_eq!(stop["rate_q16"].as_integer(), Some(0));
+    stop.insert("ticks".into(), 60.into());
+    stop.remove("exchange");
+    toml.to_string()
+}
+
+fn stopped(w: &World) -> bool {
+    cues(w).any(|c| c.ticks == 60 && c.dim_percent == 48)
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn play_runs_as_long_as_a_stop_before_the_next() {
+    let moves = long_stop();
+    let mut w = ready_with((ECLIPSE.0, &moves));
+    let start = clocks(&w);
+    // Both players ask on every tick they can, one tick apart.
+    let mut runs = vec![(false, 0)];
+    for n in 0..400 {
+        let on = if n % 2 == 0 { special() } else { InputState::default() };
+        let off = if n % 2 == 0 { InputState::default() } else { special() };
+        step_pair(&mut w, on, off);
+        let now = stopped(&w);
+        match runs.last_mut().unwrap() {
+            (was, len) if *was == now => *len += 1,
+            _ => runs.push((now, 1)),
+        }
+    }
+    assert!(runs.len() >= 6, "{runs:?}");
+    for &(stop, len) in &runs[1..runs.len() - 1] {
+        assert!(if stop { len == 60 } else { len >= 60 }, "{runs:?}");
+    }
+    assert!(clocks(&w)[0] - start[0] >= 180);
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn stops_of_one_tick_overlap_and_a_ko_shortens_the_rest() {
+    let moves = long_stop();
+    let mut w = ready_with((ECLIPSE.0, &moves));
+    step_pair(&mut w, special(), special());
+    step_pair(&mut w, InputState::default(), InputState::default());
+    assert_eq!(cues(&w).filter(|c| c.age == 0).count(), 2);
+
+    let mut w = ready_with((ECLIPSE.0, &moves));
+    press(&mut w, special());
+    for _ in 0..5 {
+        press(&mut w, InputState::default());
+    }
+    let a = w.players[0];
+    w.fighter_mut(a).body.x = 100000.;
+    press(&mut w, InputState::default());
+    assert!(w.fighter(a).life.dead > 0. && !stopped(&w));
+    // The other player's next stop waits out the few ticks this one held, not the 60 it was to last.
+    let mut waited = 0;
+    while !stopped(&w) {
+        waited += 1;
+        assert!(waited < 20, "still refused");
+        let input = if waited % 2 == 0 { special() } else { InputState::default() };
+        step_pair(&mut w, InputState::default(), input);
+    }
+    assert!(waited >= 6, "{waited}");
 }
 
 #[test]

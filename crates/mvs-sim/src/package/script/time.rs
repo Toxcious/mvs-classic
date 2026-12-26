@@ -4,6 +4,8 @@ use super::{FighterId, Refusal, State, World, fighter, instance, links, state};
 use serde::Deserialize;
 
 const ONE: u32 = 1 << 16;
+/// A track slower than this holds the match up: a stop. Slow motion from here up still plays out.
+const STOP_BELOW: u32 = ONE / 4;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +57,19 @@ pub(super) struct Active {
     fraction: u32,
 }
 
+/// The last stop its script started. Kept past the track, so that no script starts the next one until play has run
+/// for as long as this one held it.
+#[derive(Debug, State, Copy)]
+pub(super) struct Stop {
+    start: i32,
+    until: i32,
+}
+
+/// Stops that start on one tick overlap and are allowed: none makes another longer than its own rest.
+fn rested(w: &World, start: i32) -> bool {
+    !w.players.iter().filter_map(|&a| instance(w, a)?.stop).any(|s| s.start != start && s.until.wrapping_sub(start) > 0)
+}
+
 pub(super) fn schedule(w: &mut World, f: FighterId, index: u32) -> Result<(), Refusal> {
     let s = instance(w, f).expect("script");
     let Some(t) = s.binding.timelines.get(index as usize) else { return Err(Refusal::Busy("unknown timeline")) };
@@ -66,6 +81,11 @@ pub(super) fn schedule(w: &mut World, f: FighterId, index: u32) -> Result<(), Re
         || fighter::has_attack_inst(w, f)
     {
         return Err(Refusal::Busy("timeline unavailable"));
+    }
+    let start = w.flow.tick.wrapping_add(1);
+    let stop = (t.rate_q16 < STOP_BELOW).then(|| Stop { start, until: start.wrapping_add(2 * i32::from(t.ticks)) });
+    if stop.is_some() && !rested(w, start) {
+        return Err(Refusal::Busy("too soon after a time stop"));
     }
     let target = if let Some(e) = t.exchange {
         let id = links::nearest(w, f, f32::from(e.reach))?;
@@ -80,8 +100,11 @@ pub(super) fn schedule(w: &mut World, f: FighterId, index: u32) -> Result<(), Re
     } else {
         None
     };
-    let start = w.flow.tick.wrapping_add(1);
-    state(w, f).timeline = Some(Active { index, start, target, fraction: 0 });
+    let s = state(w, f);
+    s.timeline = Some(Active { index, start, target, fraction: 0 });
+    if stop.is_some() {
+        s.stop = stop;
+    }
     Ok(())
 }
 
@@ -99,7 +122,14 @@ pub(in crate::package) fn clear(w: &mut World, id: FighterId) {
     for i in 0..w.players.len() {
         let f = w.players[i];
         if f == id && instance(w, f).is_some() {
+            let next = w.flow.tick.wrapping_add(1);
             let s = state(w, f);
+            // A stop cut short needs only as much rest as it held.
+            if let (Some(l), Some(stop)) = (s.timeline, &mut s.stop)
+                && l.start == stop.start
+            {
+                stop.until = next.wrapping_add(next.wrapping_sub(l.start).max(0));
+            }
             s.timeline = None;
             s.generation = s.generation.wrapping_add(1);
         } else if active(w, f).is_some_and(|(l, _)| l.target == Some(id)) {

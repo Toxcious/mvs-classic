@@ -233,6 +233,11 @@ fault the guest.
 | `zoom_percent`, `dim_percent` | Optional peak zoom and dimming, up to 60 and 90. Both rise and fall over the track. |
 | `pulse`, `sound` | Optional zero-based flash tick and a flag to play the built-in impact sound with it. |
 
+A rate below 16,384 (a quarter) counts as a time stop. After one ends, no
+fighter can start another until as many world ticks have passed as it lasted.
+A request made sooner is refused like any other. Stops that start on the same
+tick may overlap. Slow motion at a quarter or faster needs no rest.
+
 The slowest active rate controls all fighters. Player order breaks ties.
 Only that writer advances its fractional accumulator. Every timeline ages on
 world time, including suppressed writers. Skipped fighter ticks discard button
