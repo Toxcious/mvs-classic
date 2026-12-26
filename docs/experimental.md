@@ -119,9 +119,10 @@ while it is on.
 
 ## Chaos Wheel (`wheel`)
 
-One mutator at a time for every fighter, changed every window (20 seconds by default): the match starts plain,
-the first mutator comes on a window after the match starts, and each one ends as the next comes on, until the
-match is over. The match set-up carries the rule as `wheel: { pool, seconds, warn, chaos, two }`
+The wheel starts with one plain window (20 seconds by default), then picks a mutator for every fighter.
+If there is nothing else to draw, the current window still ends on time and the next one plays without a
+wheel effect. A pool with one usable entry alternates between that entry and a plain window.
+The match set-up carries the rule as `wheel: { pool, seconds, warn, chaos, two }`
 (`mvs-protocol` `setup.rs`, filled by `lobby_rules::wheel_rule`): the mutator keys that may be rolled, the
 window's length, how far ahead the next one is drawn, the Chaos rate (left out at Normal) and two at once (left
 out when off). The sim's part is `mvs-sim` `world/wheel.rs`. Works in every team style, with Stock Mode and

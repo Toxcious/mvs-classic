@@ -116,7 +116,7 @@ pub struct WheelState {
 /// (`MatchSetup::wheel`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct WheelStatus {
-    /// The mutator that is on, or None in the plain first window.
+    /// The mutator that is on, or None during a plain window.
     pub current: Option<usize>,
     /// The next mutator, from the tick it is drawn (the set-up's `warn` ahead of the change) to the change.
     pub next: Option<usize>,
@@ -416,8 +416,9 @@ pub fn wheel_latent(w: &mut World) {
     }
     let next = state(w).next;
     state_mut(w).change_at += window;
-    if next < 0 {
-        return; // nothing to roll: what is on stays on
+    // With no replacement the next window is plain. The old one still ends on time, including a bomb or swap.
+    if next < 0 && state(w).current < 0 {
+        return;
     }
     end_window(w);
     let st = state_mut(w);
@@ -425,8 +426,10 @@ pub fn wheel_latent(w: &mut World) {
     st.next = -1;
     st.also = st.also_next;
     st.also_next = -1;
-    begin_window(w);
-    w.events.push(Event::WheelChange { index: next });
+    if next >= 0 {
+        begin_window(w);
+        w.events.push(Event::WheelChange { index: next });
+    }
 }
 
 /// The fighters the change reaches: the players alive (one out of play gets the window's mutator at its respawn).

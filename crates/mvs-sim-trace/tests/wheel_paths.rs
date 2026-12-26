@@ -311,6 +311,50 @@ fn the_clock_counts_from_the_match_start_or_the_first_step() {
 }
 
 #[test]
+fn hot_potato_blasts_on_time_without_a_replacement() {
+    let Some(mut h) = harness::fresh(&setup(&["Chaos_HotPotato"], 3.0, false), 11) else { return };
+    first_change(&mut h);
+    let holder = |w: &World| w.wheel.as_ref().expect("a wheel").potato;
+    let first = usize::try_from(holder(&h.w)).expect("a holder");
+    let (from, to) = (h.fighter(first), h.fighter(1 - first));
+    mvs_sim::combat::hit::apply_direct_damage(&mut h.w, to, 5.0, Some(from));
+    idle(&mut h, 179);
+    let before = h.w.fighter(to).stats.damage;
+    assert_eq!(usize::try_from(holder(&h.w)).expect("still held"), 1 - first);
+    assert!(changes(&mut h, 1).is_empty(), "no change card for a plain window");
+    assert_eq!(holder(&h.w), -1);
+    assert!(h.w.fighter(to).stats.damage > before, "the last holder takes the blast");
+    assert_eq!(status(&h.w).expect("a wheel").current, None);
+}
+
+#[test]
+fn body_swap_returns_control_when_the_wheel_exhausts_the_pool() {
+    use mvs_sim::world::wheel_events::controlled;
+    for two in [false, true] {
+        let mut s = setup(&["Chaos_BodySwap", "Mutator_Boost_WeakenOnHit"], 3.0, true);
+        s.rules.as_mut().expect("timed").duration = 50.0;
+        s.wheel.as_mut().expect("a wheel").two = two;
+        if !two {
+            // The permanent mutator leaves only Body Swap available.
+            s.mutators.push("Mutator_Boost_WeakenOnHit".to_owned());
+        }
+        let Some(mut h) = harness::fresh(&s, 11) else { return };
+        first_change(&mut h);
+        let (a, b) = (h.fighter(0), h.fighter(1));
+        assert_eq!(controlled(&h.w, 0), b);
+        assert_eq!(status(&h.w).expect("a wheel").also.is_some(), two);
+        idle(&mut h, 180);
+        let plain = status(&h.w).expect("a wheel");
+        assert_eq!((plain.current, plain.also), (None, None));
+        assert_eq!((controlled(&h.w, 0), controlled(&h.w, 1)), (a, b));
+        idle(&mut h, 179);
+        assert_eq!(controlled(&h.w, 0), a, "plain for a full window");
+        h.step_recorded();
+        assert_eq!(controlled(&h.w, 0), b, "the wheel can draw the swap again");
+    }
+}
+
+#[test]
 fn a_stage_with_no_item_area_never_rolls_random_items() {
     let Some(mut h) = harness::fresh(&setup(&POOL, 0.5, false), 5) else { return };
     std::sync::Arc::make_mut(&mut h.w.data).spawn_areas.clear();
