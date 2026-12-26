@@ -660,8 +660,6 @@ impl Frame<'_, '_> {
     }
 
     fn footer(&mut self) {
-        let [left, _, width, _] = self.layout.backdrop();
-        self.surface([left, 982., width, 98.], col(0x091428), col(0x020616));
         let pad = self.cx.view.local_pad;
         let keys =
             if pad { ["B", "A", "X", "Y", "LB / RB", "LT / RT"] } else { ["Esc", "V", "X", "Y", "Q / E", "R / T"] };
@@ -694,17 +692,17 @@ impl Frame<'_, '_> {
             let x = places[i];
             let room = places[i + 1] - x - 16.;
             let width = [64., 56., 76., 104., 60., 68.][i];
-            let hot = action.is_some_and(|a| self.target([x, 985., room, 90.], a)) || highlighted[i];
+            let hot = action.is_some_and(|a| self.target([x, 974., room, 90.], a)) || highlighted[i];
             let ink = if hot { col(MINT) } else { WHITE };
-            self.prompt([x, 985., room, 90.], keys[i], pad, words::FOOTER[i], width, ink);
+            self.prompt([x, 974., room, 90.], keys[i], pad, words::FOOTER[i], width, ink);
         }
-        let start = [1327., 992., 526., 76.];
+        let start = [1335., 981., 526., 76.];
         let hot = self.target(start, Action::Start);
-        self.primary([1327., 999., 526., 62.], hot, self.board.status.is_empty());
+        self.primary([1335., 988., 526., 62.], hot, self.board.status.is_empty());
         let host_pad = self.cx.view.manager.last_interaction_type[0] == 0;
-        self.glyph([1470., 1012., 36., 36.], if host_pad { "Start" } else { "G" }, host_pad, WHITE);
-        self.label([1510., 999., 180., 62.], words::START, 32., WHITE);
-        self.label([1774., 999., 65., 62.], &words::player(0), 23., WHITE);
+        self.glyph([1478., 1001., 36., 36.], if host_pad { "Start" } else { "G" }, host_pad, WHITE);
+        self.label([1518., 988., 180., 62.], words::START, 32., WHITE);
+        self.label([1782., 988., 65., 62.], &words::player(0), 23., WHITE);
     }
 
     fn options(&mut self, i: usize) {
