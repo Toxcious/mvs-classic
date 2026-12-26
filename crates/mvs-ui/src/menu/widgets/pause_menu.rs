@@ -286,6 +286,7 @@ impl Controller for PauseMenu {
             // the modal's Instructions: UI_InputBindingModal PostShow reads Conv_StringToInt(Instructions), IBM @880).
             H_SUBMIT2 => {
                 if let Some(p) = arg.downcast_ref::<i32>()
+                    && cx.pause.as_deref().is_some_and(|s| s.is_local_player(*p))
                     && self.can_show_input_binding_modal(cx)
                 {
                     show_modal_generic(cx, false, "UI_InputBindingModal", "inputSettings", &p.to_string());

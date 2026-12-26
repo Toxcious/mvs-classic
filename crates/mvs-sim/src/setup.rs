@@ -238,7 +238,10 @@ pub const MAX_PLAYERS: usize = 8;
 // build's two-team styles have two.
 pub fn team_count(setup: &MatchSetup) -> u8 {
     if setup.team_style == TeamStyle::FreeForAll {
-        u8::try_from(setup.players.len().clamp(4, MAX_PLAYERS)).expect("a player count")
+        // Deviation: Local Play also allows two or three fighters. Only give them score slots:
+        // an empty team's zero damage would win a scoreless timeout in GetWinners.
+        let min = if setup.local_play { 2 } else { 4 };
+        u8::try_from(setup.players.len().clamp(min, MAX_PLAYERS)).expect("a player count")
     } else {
         setup.teams.map_or(2, |n| n.clamp(2, MAX_TEAMS))
     }
@@ -403,4 +406,24 @@ pub fn other_team(team: i32) -> i32 {
 /// `perkList`: a perk list as the match takes it, each empty slot dropped.
 pub fn perk_list(slots: &[String]) -> Vec<String> {
     slots.iter().filter(|p| !p.is_empty()).cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_ffa_scores_only_the_fighters_in_the_match() {
+        for n in 2..=MAX_PLAYERS {
+            let mut setup = MatchSetup {
+                local_play: true,
+                team_style: TeamStyle::FreeForAll,
+                players: vec![MatchPlayer::default(); n],
+                ..MatchSetup::default()
+            };
+            assert_eq!(team_slots(&setup), n);
+            setup.local_play = false;
+            assert_eq!(team_slots(&setup), n.max(4));
+        }
+    }
 }

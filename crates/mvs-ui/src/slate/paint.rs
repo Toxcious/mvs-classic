@@ -511,6 +511,9 @@ impl Painter<'_> {
             (0..metrics.lines.len()).map(|i| metrics.line_origin(i, &f, n.w, x.justify, x.line_height)).collect();
         // The glyphs in pixels at the layout scale, each line placed and justified.
         // (a shadow draws its glyphs in its own colour, an emoji as its silhouette in place of its layers)
+        // Deviation: the build disables pixel snapping. Static Local Play labels
+        // opt in so fractional centering doesn't filter a native-size glyph.
+        let snap = x.snap_glyphs && (m[0] - s).abs() < 1e-6 && (m[3] - s).abs() < 1e-6 && m[1] == 0. && m[2] == 0.;
         let placed = |dx: f64, dy: f64, outline: bool, shadow: bool| ShapedRun {
             glyphs: run
                 .glyphs
@@ -522,6 +525,10 @@ impl Painter<'_> {
                     let mut g = *g;
                     g.x += (o[0] + dx) * s;
                     g.y += (o[1] + dy) * s;
+                    if snap {
+                        g.x = (m[4] + g.x).round() - m[4];
+                        g.y = (m[5] + g.y).round() - m[5];
+                    }
                     if shadow {
                         g.part = GlyphPart::Whole;
                     }

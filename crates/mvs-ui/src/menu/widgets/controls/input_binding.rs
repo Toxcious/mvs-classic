@@ -253,6 +253,8 @@ impl InputBinding {
 
     fn process_input(&mut self, cx: &mut Cx<'_>, key: &str) {
         if let Some(slot) = self.listening_slot
+            // Escape cancels capture without reporting a reserved-key error.
+            && key != "Escape"
             && self.is_key_allowed(cx, key)
         {
             let old = slot_key(&self.slots(cx), slot).map(str::to_string);

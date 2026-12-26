@@ -7,6 +7,9 @@ use std::collections::{HashMap, HashSet};
 use super::manager::Interaction;
 use crate::bindings::PAD_BUTTONS;
 
+mod local;
+pub(crate) use local::{LocalInput, LocalKeys};
+
 /// One input event of a frame, in the order it came.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MenuInput {

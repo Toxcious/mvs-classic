@@ -111,40 +111,7 @@ fn placement_badge(cx: &mut Cx<'_>, summary: WidgetId, rank: usize) {
 
 fn banner(view: &MenuView, d: &EndOfGame, i: usize) -> Option<String> {
     let info = d.info(i);
-    let art = &view.bundle.result_art;
-    if let Some(slug) = &info.banner
-        && let Some(c) = hydra::cosmetics(view)
-        && let Some(icon) =
-            c.banner.iter().find(|it| &it.slug == slug).and_then(|it| it.icon.as_deref()).and_then(hydra::picture_name)
-    {
-        return Some(art.get(&icon.replace("_Thumbnail", "_Full")).cloned().unwrap_or(icon));
-    }
-    // Local players and bots can lack an equipped banner.
-    let key = match info.character.as_str() {
-        "batman" => "WayneTower",
-        "finn" => "TreeFort",
-        "bugs" => "LooneyTunes",
-        "jake" => "LadyRainicorn",
-        "harley" => "HarleyTime",
-        "shaggy" => "Groovy",
-        "taz" => "Hyenas",
-        "superman" => "FortressSolitude",
-        "irongiant" => "IronGiantBlueprint",
-        "arya" => "Stark",
-        "blackadam" => "HighVoltage",
-        "creature" => "SparkleFalls",
-        "steven" => "C011Planets",
-        "garnet" => "LunarSpire",
-        "wonderwoman" => "Themiscyra",
-        "tomandjerry" => "CheesyTemptations",
-        "velma" => "HauntedMansion",
-        "gizmo" | "stripe" => "MogwaiKnit",
-        "lebron" => "ExtremeVoltage",
-        "marvin" => "Opera",
-        "morty" | "rick" => "SpaceReward",
-        _ => "Default",
-    };
-    art.get(&format!("UI_Banner_{key}_Full")).cloned()
+    crate::menu::pictures::fighter_banner(view, &info.character, info.banner.as_deref())
 }
 
 fn profile(view: &MenuView, d: &EndOfGame, i: usize) -> Option<String> {

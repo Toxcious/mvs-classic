@@ -13,13 +13,13 @@ use crate::menu::weather::{RAMP, sky_icon, time_icon};
 use crate::slate::{HAlign, Margin, VAlign, Vis, WidgetId};
 
 /// The screen's colours (sRGB, as hex).
-pub const NIGHT: u32 = 0x060818;
+pub const NIGHT: u32 = 0x101f40;
 pub const CYAN: u32 = 0x7fd6dc;
 pub const ORANGE: u32 = 0xff8a00;
 pub const KEY_CAP: u32 = 0xf1f4ff;
 pub const KEY_TEXT: u32 = 0x12152a;
-pub const RANDOM_TOP: u32 = 0x2a2f86;
-pub const RANDOM_BOTTOM: u32 = 0x14172b;
+pub const RANDOM_TOP: u32 = 0x204b8b;
+pub const RANDOM_BOTTOM: u32 = 0x102957;
 pub const WHITE: u32 = 0xffffff;
 
 /// The faces: the beta's own (the screen draws in the game's element list, which has only the game's fonts).
@@ -31,7 +31,7 @@ pub const FACE_KEY: &str = "Norms-ExtraBold";
 /// units tall at 720 to 1440 lines, so the screen keeps its proportions to the height at every size.
 pub const EM: f64 = 32.0;
 /// The hints' em (the design's 0.98% of a 16:9 width).
-pub const HINT: f64 = 0.784 * EM;
+pub const HINT: f64 = 0.94 * EM;
 /// The stage's name at its two sizes, a short name and a long one (the build's face runs wider than the design's).
 pub const NAME: f64 = 4.0 * EM;
 pub const NAME_LONG: f64 = 2.95 * EM;
@@ -83,7 +83,7 @@ pub struct WeatherCell {
     /// its own).
     pub root: WidgetId,
     pub icon: WidgetId,
-    pub mark: WidgetId,
+
     pub interactor: WidgetId,
 }
 
@@ -97,11 +97,12 @@ pub struct Tab {
     pub picture: WidgetId,
     /// The check in the picture's corner: the layout on show (one pick) or a picked layout (a rotation).
     pub tick: WidgetId,
+    pub lock: WidgetId,
     pub interactor: WidgetId,
 }
 
 /// A layout tile's picture size.
-pub const TILE: [f64; 2] = [5.4 * EM, 3.04 * EM];
+pub const TILE: [f64; 2] = [6.35 * EM, 3.56 * EM];
 
 /// A card of the strip: its parts are children of the root canvas, placed each frame.
 #[derive(Clone, Debug)]
@@ -112,7 +113,7 @@ pub struct CardParts {
     /// The Random card's dice face (None on a place's card).
     pub face: Option<WidgetId>,
     pub badge: WidgetId,
-    pub bar: WidgetId,
+
     pub interactor: WidgetId,
     /// The picture's size (its texture's), for the cover fit.
     pub tex_size: [f64; 2],
@@ -125,18 +126,20 @@ pub struct Ui {
     pub shade_top: WidgetId,
     pub shade_bottom: WidgetId,
     pub shade_low: WidgetId,
+    pub dots: [WidgetId; 2],
+    pub shuffle: WidgetId,
+    pub wash: WidgetId,
     pub shade_left: WidgetId,
     pub top: WidgetId,
     pub back: WidgetId,
+    pub footer_back: WidgetId,
+    pub pick: WidgetId,
     pub rules_bar: WidgetId,
     pub rules: WidgetId,
-    /// The two rows' box, the Time row's and the Weather row's pick names, and each row's room for a cell the other
-    /// row shows more (the Weather row's Default, the Time row's Rave), so the rows' names line up.
     pub weather_row: WidgetId,
     pub time_name: WidgetId,
     pub sky_name: WidgetId,
-    pub time_room: WidgetId,
-    pub sky_room: WidgetId,
+    pub steps: [WidgetId; 4],
     /// The Time row's icons, then the Weather row's.
     pub cells: Vec<WeatherCell>,
     pub info: WidgetId,
@@ -337,7 +340,7 @@ fn hint(
         add(cx, h, g.root);
         glyphs.push(g);
     }
-    let t = text(cx, "HintText", word, FACE, HINT, 0.12, alpha(col(WHITE), 0.75));
+    let t = text(cx, "HintText", word, FACE, HINT, 0.12, col(WHITE));
     cx.view.tree_mut().widget_mut(t).pad = Margin { l: 0.6 * HINT, ..Margin::default() };
     add(cx, h, t);
     add(cx, row, h);
@@ -384,7 +387,7 @@ fn button(
 ) -> (WidgetId, WidgetId) {
     let spot = panel(cx, "Overlay", "ButtonSpot");
     cx.view.tree_mut().widget_mut(spot).pad = Margin { r: 1.2 * HINT, ..Margin::default() };
-    let fill = if main { col(ORANGE) } else { alpha(col(WHITE), 0.16) };
+    let fill = if main { col(ORANGE) } else { alpha(col(WHITE), 0.0) };
     let back = flat(cx, "ButtonBack", [1.0, 1.0], fill);
     {
         let x = cx.view.tree_mut().widget_mut(back);
@@ -407,13 +410,17 @@ fn button(
     (i, t)
 }
 
-/// A time or weather icon's box.
-const CELL_W: f64 = 2.5 * EM;
-const CELL_H: f64 = 2.6 * EM;
+/// A clickable key on either side of the current time or sky.
+fn step_key(cx: &mut Cx<'_>, row: WidgetId, key: (&'static str, &'static str), glyphs: &mut Vec<Glyph>) -> WidgetId {
+    let spot = panel(cx, "Overlay", "StepKey");
+    let g = glyph(cx, key.0, key.1, EM);
+    add(cx, spot, g.root);
+    glyphs.push(g);
+    let i = interactor(cx, spot, false);
+    add(cx, row, spot);
+    i
+}
 
-/// A row of the top bar for the part `part`: its label, its pick's name, the previous key, an icon per pick of the
-/// part and the next key, right aligned in `rows`. Its cells go on `cells`; gives the name's widget and a cell's room
-/// before its icons, collapsed until the other row shows one cell more.
 fn pick_row(
     cx: &mut Cx<'_>,
     rows: WidgetId,
@@ -422,38 +429,12 @@ fn pick_row(
     next: (&'static str, &'static str),
     cells: &mut Vec<WeatherCell>,
     glyphs: &mut Vec<Glyph>,
-) -> (WidgetId, WidgetId) {
+) -> (WidgetId, WidgetId, WidgetId) {
     let row = panel(cx, "HorizontalBox", "WeatherRow");
-    cx.view.tree_mut().widget_mut(row).h_align = HAlign::Right;
-    let word = if part == Part::Time { words::TIME_WORD } else { words::WEATHER_WORD };
-    let label = text(cx, "WeatherLabel", word, FACE, 0.86 * EM, 0.14, alpha(col(WHITE), 0.5));
-    {
-        let x = cx.view.tree_mut().widget_mut(label);
-        x.pad = Margin { r: 0.7 * 0.86 * EM, ..Margin::default() };
-        // (the longer label's width kept, so the two rows' names line up)
-        x.min_text_w = 4.6 * EM;
+    if part == Part::Sky {
+        cx.view.tree_mut().widget_mut(row).pad.l = 2.4 * EM;
     }
-    add(cx, row, label);
-    let name = text(cx, "WeatherName", "", FACE, 0.86 * EM, 0.14, alpha(col(WHITE), 0.92));
-    {
-        let x = cx.view.tree_mut().widget_mut(name);
-        x.pad = Margin { r: 1.1 * 0.86 * EM, ..Margin::default() };
-        // (the longest name's width kept, so the icons do not move with the name)
-        x.min_text_w = 4.6 * EM;
-    }
-    add(cx, row, name);
-    let room = panel(cx, "SizeBox", "WeatherRoom");
-    {
-        let x = cx.view.tree_mut().widget_mut(room);
-        x.w_override = CELL_W;
-        x.h_override = CELL_H;
-        x.vis = Vis::Collapsed;
-    }
-    add(cx, row, room);
-    let prev = glyph(cx, prev.0, prev.1, EM);
-    cx.view.tree_mut().widget_mut(prev.root).pad = Margin { r: 0.5 * EM, ..Margin::default() };
-    add(cx, row, prev.root);
-    glyphs.push(prev);
+    let left = step_key(cx, row, prev, glyphs);
     let icons: Vec<&str> = match part {
         Part::Time => TimePick::ALL.iter().map(|&p| time_icon(p)).collect(),
         Part::Sky => SkyPick::ALL.iter().map(|&p| sky_icon(p)).collect(),
@@ -462,10 +443,11 @@ fn pick_row(
         let cell = panel(cx, "SizeBox", "WeatherCell");
         {
             let x = cx.view.tree_mut().widget_mut(cell);
-            x.w_override = CELL_W;
-            x.h_override = CELL_H;
+            x.w_override = 2.65 * EM;
+            x.h_override = 2.0 * EM;
         }
         let o = panel(cx, "Overlay", "WeatherCellOverlay");
+        cx.view.tree_mut().widget_mut(o).h_align = HAlign::Fill;
         add(cx, cell, o);
         let ic = picture(cx, "WeatherIcon", Some(tex), [1.42 * EM, 1.42 * EM], col(WHITE));
         {
@@ -474,26 +456,16 @@ fn pick_row(
             x.v_align = VAlign::Center;
         }
         add(cx, o, ic);
-        let mark = flat(cx, "WeatherMark", [1.1 * EM, 0.16 * EM], col(ORANGE));
-        {
-            let x = cx.view.tree_mut().widget_mut(mark);
-            x.h_align = HAlign::Center;
-            x.v_align = VAlign::Bottom;
-            x.pad = Margin { b: 0.18 * EM, ..Margin::default() };
-            x.transform.shear = [-20.0, 0.0];
-            x.transform.scale = [0.0, 1.0];
-        }
-        add(cx, o, mark);
         let i = interactor(cx, o, false);
         add(cx, row, cell);
-        cells.push(WeatherCell { part, k, root: cell, icon: ic, mark, interactor: i });
+        cells.push(WeatherCell { part, k, root: cell, icon: ic, interactor: i });
     }
-    let next = glyph(cx, next.0, next.1, EM);
-    cx.view.tree_mut().widget_mut(next.root).pad = Margin { l: 0.5 * EM, ..Margin::default() };
-    add(cx, row, next.root);
-    glyphs.push(next);
+    let name = text(cx, "WeatherName", "", FACE, 1.06 * EM, 0.045, col(WHITE));
+    cx.view.tree_mut().widget_mut(name).min_text_w = 5.55 * EM;
+    add(cx, row, name);
+    let right = step_key(cx, row, next, glyphs);
     add(cx, rows, row);
-    (name, room)
+    (name, left, right)
 }
 
 /// The screen's widgets on its root `root` for `cards` cards (the Random card first) of the textures `textures`
@@ -522,6 +494,16 @@ pub fn build(
         add(cx, root, w);
         w
     };
+    let wash = shade(cx, "RandomWash");
+    let shuffle = picture(cx, "Shuffle", Some(time_icon(TimePick::Random)), [14.0 * EM; 2], alpha(col(WHITE), 0.12));
+    on_canvas(cx, shuffle, [0.5, 0.45], [0.5; 2], [0.0; 2]);
+    add(cx, root, shuffle);
+    let dots = ["HeaderDots", "FooterDots"].map(|name| {
+        let w = picture(cx, name, Some("halftone_jagged"), [1.0; 2], col(NIGHT));
+        placed(cx, w);
+        add(cx, root, w);
+        w
+    });
     let shade_top = shade(cx, "ShadeTop");
     let shade_bottom = shade(cx, "ShadeBottom");
     let shade_low = shade(cx, "ShadeLow");
@@ -529,18 +511,19 @@ pub fn build(
 
     // the top bar: back, the title, a slanted bar and the rules
     let top = panel(cx, "HorizontalBox", "TopBar");
-    on_canvas(cx, top, [0.0, 0.0], [0.0, 0.5], [2.8 * EM, 2.3 * EM]);
+    on_canvas(cx, top, [0.0, 0.0], [0.0, 0.5], [2.8 * EM, 2.7 * EM]);
     let back = glyph(cx, "Escape", "Gamepad_FaceButton_Right", EM);
-    let back_root = back.root;
-    add(cx, top, back_root);
-    glyphs.push(back);
     let back_spot = panel(cx, "Overlay", "BackSpot");
+    let heading = panel(cx, "HorizontalBox", "Heading");
+    add(cx, heading, back.root);
+    glyphs.push(back);
     let title = text(cx, "Title", words::STAGE_SELECT, FACE, 1.5 * EM, 0.09, col(WHITE));
-    add(cx, back_spot, title);
+    cx.view.tree_mut().widget_mut(title).pad.l = EM;
+    add(cx, heading, title);
+    add(cx, back_spot, heading);
     let back = interactor(cx, back_spot, false);
-    cx.view.tree_mut().widget_mut(back_spot).pad = Margin { l: EM, ..Margin::default() };
     add(cx, top, back_spot);
-    let rules_bar = flat(cx, "RulesBar", [0.12 * EM, 1.4 * EM], alpha(col(WHITE), 0.3));
+    let rules_bar = flat(cx, "RulesBar", [0.16 * EM, 1.4 * EM], col(WHITE));
     {
         let x = cx.view.tree_mut().widget_mut(rules_bar);
         x.v_align = VAlign::Center;
@@ -548,16 +531,14 @@ pub fn build(
         x.transform.shear = [-12.0, 0.0];
     }
     add(cx, top, rules_bar);
-    let rules = text(cx, "Rules", "", FACE, 0.95 * EM, 0.1, alpha(col(WHITE), 0.62));
+    let rules = text(cx, "Rules", "", FACE, 1.12 * EM, 0.06, col(WHITE));
     add(cx, top, rules);
     add(cx, root, top);
 
-    // the time and weather rows, each its name, the previous key, its icons and the next key; the rows right aligned
-    // under one another, the first beside the top bar
-    let weather_row = panel(cx, "VerticalBox", "WeatherRows");
-    on_canvas(cx, weather_row, [1.0, 0.0], [1.0, 0.0], [-2.8 * EM, 2.3 * EM - CELL_H / 2.0]);
+    let weather_row = panel(cx, "HorizontalBox", "WeatherRows");
+    on_canvas(cx, weather_row, [1.0, 0.0], [1.0, 0.5], [-2.8 * EM, 2.7 * EM]);
     let mut cells = Vec::new();
-    let (time_name, time_room) = pick_row(
+    let (time_name, prev_time, next_time) = pick_row(
         cx,
         weather_row,
         Part::Time,
@@ -566,7 +547,7 @@ pub fn build(
         &mut cells,
         &mut glyphs,
     );
-    let (sky_name, sky_room) = pick_row(
+    let (sky_name, prev_sky, next_sky) = pick_row(
         cx,
         weather_row,
         Part::Sky,
@@ -609,7 +590,7 @@ pub fn build(
 
     // the stage's block: its number, name and layouts
     let info = panel(cx, "VerticalBox", "StageInfo");
-    on_canvas(cx, info, [0.0, 1.0], [0.0, 1.0], [3.0 * EM, -11.2 * EM]);
+    on_canvas(cx, info, [0.0, 1.0], [0.0, 1.0], [3.0 * EM, -10.65 * EM]);
     cx.view.tree_mut().widget_mut(info).transform.pivot = [0.0, 1.0];
     let number_row = panel(cx, "HorizontalBox", "NumberRow");
     let dash = flat(cx, "NumberDash", [1.6 * EM, 0.22 * EM], col(ORANGE));
@@ -620,9 +601,9 @@ pub fn build(
         x.transform.shear = [-30.0, 0.0];
     }
     add(cx, number_row, dash);
-    let number = text(cx, "Number", "", FACE, 0.95 * EM, 0.2, col(CYAN));
+    let number = text(cx, "Number", "", FACE, 1.05 * EM, 0.06, col(WHITE));
     add(cx, number_row, number);
-    let number_of = text(cx, "NumberOf", "", FACE, 0.95 * EM, 0.2, alpha(col(CYAN), 0.6));
+    let number_of = text(cx, "NumberOf", "", FACE, 1.05 * EM, 0.06, col(WHITE));
     cx.view.tree_mut().widget_mut(number_of).pad = Margin { l: 0.5 * EM, ..Margin::default() };
     add(cx, number_row, number_of);
     // a custom map's mark, small and dim beside the number
@@ -668,8 +649,10 @@ pub fn build(
     let mut tab_list = Vec::new();
     for _ in 0..tabs {
         // a tile: the frame, the picture inset in it, the check in its corner, the click spot; the name under it
+        let spot = panel(cx, "Overlay", "LayoutSpot");
         let column = panel(cx, "VerticalBox", "Layout");
-        cx.view.tree_mut().widget_mut(column).pad = Margin { r: 0.9 * EM, ..Margin::default() };
+        add(cx, spot, column);
+        cx.view.tree_mut().widget_mut(spot).pad = Margin { r: 0.9 * EM, ..Margin::default() };
         let size = panel(cx, "SizeBox", "LayoutTile");
         {
             let x = cx.view.tree_mut().widget_mut(size);
@@ -701,18 +684,39 @@ pub fn build(
         add(cx, o, p);
         let tick = check(cx, "LayoutCheck", 0.75);
         add(cx, o, tick);
-        let i = interactor(cx, o, false);
-        let t = text(cx, "LayoutText", "", FACE, 0.8 * EM, 0.08, col(WHITE));
-        cx.view.tree_mut().widget_mut(t).pad = Margin { t: 0.3 * EM, ..Margin::default() };
-        add(cx, column, t);
-        add(cx, tabs_row, column);
-        tab_list.push(Tab { root: column, text: t, frame, picture: p, tick, interactor: i });
+        let lock = panel(cx, "Overlay", "LayoutLock");
+        {
+            let x = cx.view.tree_mut().widget_mut(lock);
+            x.h_align = HAlign::Right;
+            x.v_align = VAlign::Top;
+            x.pad = Margin { t: 0.2 * EM, r: 0.2 * EM, ..Margin::default() };
+        }
+        for (width, height, top, color) in
+            [(0.48, 0.55, 0.0, WHITE), (0.24, 0.38, 0.12, NIGHT), (0.72, 0.5, 0.39, WHITE), (0.12, 0.23, 0.52, NIGHT)]
+        {
+            let piece = flat(cx, "LockPart", [width * EM, height * EM], col(color));
+            let x = cx.view.tree_mut().widget_mut(piece);
+            x.h_align = HAlign::Center;
+            x.pad.t = top * EM;
+            add(cx, lock, piece);
+        }
+        add(cx, o, lock);
+        let i = interactor(cx, spot, false);
+        let label = panel(cx, "Overlay", "LayoutLabel");
+        let bg = flat(cx, "LabelBack", [TILE[0], 1.38 * EM], col(NIGHT));
+        add(cx, label, bg);
+        let t = text(cx, "LayoutText", "", FACE, 0.84 * EM, 0.035, col(WHITE));
+        cx.view.tree_mut().widget_mut(t).h_align = HAlign::Center;
+        add(cx, label, t);
+        add(cx, column, label);
+        add(cx, tabs_row, spot);
+        tab_list.push(Tab { root: spot, text: t, frame, picture: p, tick, lock, interactor: i });
     }
     add(cx, below, tabs_row);
     add(cx, info, below);
     add(cx, root, info);
 
-    // the strip: each card's outline, its slanted cut of the picture, its pick badge and its bar
+    // the strip: each card's outline, its picture and its pick badge
     let mut cards = Vec::new();
     for (k, (tex, size)) in textures.iter().enumerate() {
         let random = k == 0;
@@ -746,7 +750,7 @@ pub fn build(
                 cx,
                 "RandomFace",
                 Some(time_icon(TimePick::Random)),
-                [1.6 * EM, 1.6 * EM],
+                [2.0 * EM, 2.0 * EM],
                 alpha(col(WHITE), 0.8),
             );
             {
@@ -771,36 +775,34 @@ pub fn build(
             (p, None)
         };
         // the pick's badge: an orange corner with a check
-        let badge = check(cx, "CardBadge", 1.0);
+        let badge = check(cx, "CardBadge", 0.83);
         add(cx, clip, badge);
         let i = interactor(cx, clip, true);
         add(cx, root, clip);
-        let bar = flat(cx, "CardBar", [1.0, 1.0], col(ORANGE));
-        placed(cx, bar);
-        {
-            let x = cx.view.tree_mut().widget_mut(bar);
-            x.transform.shear = [-30.0, 0.0];
-            x.transform.pivot = [0.0, 0.5];
-        }
-        add(cx, root, bar);
-        cards.push(CardParts { outline, clip, picture: picture_w, face, badge, bar, interactor: i, tex_size: *size });
+        cards.push(CardParts { outline, clip, picture: picture_w, face, badge, interactor: i, tex_size: *size });
     }
 
-    // the hints: stage, time and weather, layout on the left; on the right one pick's Pick and Back, a rotation's
+    // the hints: stage on the left; on the right one pick's Pick and Back, a rotation's
     // Toggle, Select All and Back (which keeps its picks), or Back (a cancel) and the Start button
     let hints = panel(cx, "HorizontalBox", "Hints");
-    on_canvas(cx, hints, [0.0, 1.0], [0.0, 1.0], [3.0 * HINT, -0.95 * HINT]);
+    on_canvas(cx, hints, [0.0, 1.0], [0.0, 1.0], [2.6 * HINT, -1.05 * HINT]);
     hint(cx, hints, &[("A", "Gamepad_DPad_Left"), ("D", "Gamepad_DPad_Right")], words::STAGE_WORD, &mut glyphs);
-    hint(cx, hints, &[("Q", "Gamepad_LeftShoulder"), ("E", "Gamepad_RightShoulder")], words::TIME_WORD, &mut glyphs);
-    hint(cx, hints, &[("H", "Gamepad_LeftTrigger"), ("J", "Gamepad_RightTrigger")], words::WEATHER_WORD, &mut glyphs);
-    hint(cx, hints, &[("Tab", "Gamepad_FaceButton_Top")], words::LAYOUT_WORD, &mut glyphs);
     add(cx, root, hints);
     let hint_right = panel(cx, "HorizontalBox", "HintsRight");
-    on_canvas(cx, hint_right, [1.0, 1.0], [1.0, 1.0], [-3.0 * HINT + 1.6 * HINT, -0.95 * HINT]);
+    on_canvas(cx, hint_right, [1.0, 1.0], [1.0, 1.0], [-3.0 * HINT + 1.6 * HINT, -0.60 * HINT]);
     let word = if multi { words::TOGGLE_WORD } else { words::PICK_WORD };
-    hint(cx, hint_right, &[("SpaceBar", "Gamepad_FaceButton_Bottom")], word, &mut glyphs);
+    let action = |cx: &mut Cx<'_>, key, label: &str, glyphs: &mut Vec<Glyph>| {
+        let spot = panel(cx, "Overlay", "FooterAction");
+        let (row, _) = hint(cx, spot, &[key], label, glyphs);
+        cx.view.tree_mut().widget_mut(row).pad.r = 0.0;
+        cx.view.tree_mut().widget_mut(spot).pad.r = 1.6 * HINT;
+        let i = interactor(cx, spot, false);
+        add(cx, hint_right, spot);
+        i
+    };
+    let pick = action(cx, ("SpaceBar", "Gamepad_FaceButton_Bottom"), word, &mut glyphs);
     let (select_all, select_all_text) = button(cx, hint_right, ("F", "Gamepad_Special_Left"), "", false, &mut glyphs);
-    hint(cx, hint_right, &[("Escape", "Gamepad_FaceButton_Right")], words::BACK_WORD, &mut glyphs);
+    let footer_back = action(cx, ("Escape", "Gamepad_FaceButton_Right"), words::BACK_WORD, &mut glyphs);
     if !multi && let Some(spot) = cx.view.tree().widget(select_all).parent {
         cx.view.tree_mut().widget_mut(spot).vis = Vis::Collapsed;
     }
@@ -821,13 +823,17 @@ pub fn build(
         shade_left,
         top,
         back,
+        footer_back,
+        pick,
         rules_bar,
         rules,
         weather_row,
         time_name,
         sky_name,
-        time_room,
-        sky_room,
+        steps: [prev_time, next_time, prev_sky, next_sky],
+        dots,
+        wash,
+        shuffle,
         cells,
         info,
         number,

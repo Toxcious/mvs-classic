@@ -160,7 +160,14 @@ impl Modal for InputBindingModal {
             interactor::set_focused(cx, i, false);
         }
         let bar = find(cx, "UI_SectionBar_Type");
-        cx.visit::<SectionBar, _>(bar, |b, cx| b.set_current_index_by_id(cx, "controller"));
+        let keyboard = player == 0
+            && cx.view.manager.get_modal("localPlay").is_some()
+            && cx.view.manager.last_interaction_type[0] != 0;
+        let mode = if keyboard { "keyboard" } else { "controller" };
+        cx.visit::<SectionBar, _>(bar, |b, cx| b.set_current_index_by_id(cx, mode));
+        if keyboard {
+            Self::page_mode(cx, true);
+        }
     }
 
     /// PreDismiss @1991: PreferencesManager SavePreferences (the program saves the settings it holds), the

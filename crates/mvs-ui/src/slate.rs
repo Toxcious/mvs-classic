@@ -259,6 +259,8 @@ pub struct Widget {
     pub letter_spacing: f64,
     /// TextTransformPolicy ToUpper.
     pub upper: bool,
+    /// Opt in for stationary labels drawn at the font atlas's native resolution.
+    pub snap_glyphs: bool,
     /// The brush's texture (an object path), when it is one.
     pub tex: Option<String>,
     /// The brush's material's dynamic instance, when it is one.
@@ -402,6 +404,7 @@ impl Default for Widget {
             shadow_color: [0.0; 4],
             letter_spacing: 0.0,
             upper: false,
+            snap_glyphs: false,
             tex: None,
             mid: None,
             brush_color: [1.0; 4],

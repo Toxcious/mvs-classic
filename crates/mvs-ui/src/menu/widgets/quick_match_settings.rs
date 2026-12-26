@@ -77,6 +77,14 @@ impl QuickMatchSettings {
     /// (the port's own) The Teams row: a drop menu like Game Mode's, right under it, of the counts of `TEAM_COUNTS`.
     fn make_teams_row(&mut self, cx: &mut Cx<'_>) {
         let like = Self::menu(cx, MENUS[0]);
+        // Local teams can have more than two fighters. Keep the saved mode ID.
+        if let Some(mut items) = cx.view.tree().props(like).get("Items").and_then(Value::as_array).cloned()
+            && let Some(team) = items.iter_mut().find(|p| p.get(P_ID).and_then(Value::as_str) == Some("2v2"))
+        {
+            *team = own_item(text::TEAMS, "2v2");
+            cx.view.tree_mut().set_prop(like, "Items", Value::Array(items));
+            cx.visit::<DropMenu, _>(like, |m, cx| m.initialize(cx));
+        }
         let Some(parent) = cx.view.tree().widget(like).parent else { return };
         let at = cx.view.tree().widget(parent).children.iter().position(|c| *c == like).map(|i| i + 1);
         let items = TEAM_COUNTS.iter().map(|n| own_item(&n.to_string(), &n.to_string())).collect();

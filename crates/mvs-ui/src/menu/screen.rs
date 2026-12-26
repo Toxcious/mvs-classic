@@ -42,6 +42,7 @@ pub struct MenuScreen {
     /// Called each frame before the view's tick.
     pub on_frame: Option<OnFrame>,
     pads: PadPoller,
+    local_keys: super::input::LocalKeys,
     /// The keys whose press this screen saw (a key that went down while the screen was not active, the pause key
     /// that opens the Lab's menu, is not the menu's: nor is its auto-repeat).
     seen: HashSet<&'static str>,
@@ -98,6 +99,7 @@ impl MenuScreen {
             alone: Vec::new(),
             on_frame: None,
             pads: PadPoller::new(),
+            local_keys: Default::default(),
             seen: HashSet::new(),
             ctrl: [false; 2],
             last: None,
@@ -285,7 +287,17 @@ impl MenuScreen {
         // (the window's last interaction: another screen's, or the touches of frames no screen took input in)
         self.view.manager.set_interaction(run.pointer.interaction);
         let mut pads = Vec::new();
-        self.take_input(run, input, &mut pads);
+        self.view.local_input = Default::default();
+        let local = self.active && self.view.local_slots().is_some();
+        if local {
+            self.seen.clear();
+            self.ctrl = [false; 2];
+            self.take_pointer(run);
+            self.local_keys.read(&mut self.view, run.pointer, input, &mut pads);
+        } else {
+            self.local_keys = Default::default();
+            self.take_input(run, input, &mut pads);
+        }
         if !self.active {
             self.last = None;
             let mut cx = run.cx(&mut self.view, NO_WIDGET);
@@ -324,7 +336,18 @@ impl MenuScreen {
             return None;
         }
         self.take_pointer(run);
-        self.poll_pads(run, &pads, first, dt);
+        if local {
+            self.pads.poll(&pads, first, dt, now, &mut |event| {
+                if let PadEvent::Press { key, player, pad, button: true } = event {
+                    set_last_menu_device(InputSource::Pad(pad));
+                    self.view.local_pad = true;
+                    self.view.local_input[player].press(key);
+                }
+            });
+            self.local_keys.order_joins(&mut self.view);
+        } else {
+            self.poll_pads(run, &pads, first, dt);
+        }
         if let Some(mut f) = self.on_frame.take() {
             f(&mut run.cx(&mut self.view, NO_WIDGET), dt);
             if self.on_frame.is_none() {

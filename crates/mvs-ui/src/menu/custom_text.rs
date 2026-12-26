@@ -2,6 +2,8 @@
 //! lobby's experimental settings and the rules they turn on. English only; the beta's own text comes from the
 //! player's Game.locres. The HUD's lines are `hud::custom_text`.
 
+pub mod local;
+
 /// The custom lobby's start blocker of a match whose enabled maps hold none of it (a big match's, or teams on 1 vs 1
 /// maps), in the words of the build's "Too many players for selected game mode".
 pub const BLOCKER_NO_BIG_MAP: &str = "Too many players for selected maps";
@@ -1307,4 +1309,13 @@ mod gauntlet_words_tests {
         // (a level past the run's end takes its last value)
         assert_eq!(at("Run speed x1.05 / 1.1 / 1.15.", 9), "Run speed x1.15.");
     }
+}
+
+/// Local Play lobby prompts.
+pub mod local_lobby {
+    pub const PICK_BOT: &str = "Choose a fighter for the CPU";
+    pub const TOO_MANY: &str = "Remove fighters or change the match settings";
+    pub const ADD: &str = "Join or add a CPU";
+    pub const PICK: &str = "Choose your fighters";
+    pub const TEAMS: &str = "Check your teams";
 }

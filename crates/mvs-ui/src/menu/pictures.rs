@@ -10,6 +10,45 @@ use indexmap::{IndexMap, IndexSet};
 
 use super::view::MenuView;
 
+/// The equipped banner, or the fighter's own artwork for an uncustomized card.
+pub(crate) fn fighter_banner(view: &MenuView, character: &str, banner: Option<&str>) -> Option<String> {
+    use super::hydra;
+    let art = &view.bundle.result_art;
+    if let Some(slug) = banner
+        && let Some(c) = hydra::cosmetics(view)
+        && let Some(icon) =
+            c.banner.iter().find(|it| it.slug == slug).and_then(|it| it.icon.as_deref()).and_then(hydra::picture_name)
+    {
+        return Some(art.get(&icon.replace("_Thumbnail", "_Full")).cloned().unwrap_or(icon));
+    }
+    // Local players and bots can lack an equipped banner.
+    let key = match character {
+        "batman" => "WayneTower",
+        "finn" => "TreeFort",
+        "bugs" => "LooneyTunes",
+        "jake" => "LadyRainicorn",
+        "harley" => "HarleyTime",
+        "shaggy" => "Groovy",
+        "taz" => "Hyenas",
+        "superman" => "FortressSolitude",
+        "irongiant" => "IronGiantBlueprint",
+        "arya" => "Stark",
+        "blackadam" => "HighVoltage",
+        "creature" => "SparkleFalls",
+        "steven" => "C011Planets",
+        "garnet" => "LunarSpire",
+        "wonderwoman" => "Themiscyra",
+        "tomandjerry" => "CheesyTemptations",
+        "velma" => "HauntedMansion",
+        "gizmo" | "stripe" => "MogwaiKnit",
+        "lebron" => "ExtremeVoltage",
+        "marvin" => "Opera",
+        "morty" | "rick" => "SpaceReward",
+        _ => "Default",
+    };
+    art.get(&format!("UI_Banner_{key}_Full")).cloned()
+}
+
 /// The Lab, for its life: the pause menu's cards, perk rows and map picture (`panel_pictures`).
 pub const PICTURES_PANEL: &str = "lab";
 /// The Collection's portraits (the main menu's sidebar button).

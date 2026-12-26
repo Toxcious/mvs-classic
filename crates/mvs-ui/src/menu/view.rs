@@ -293,6 +293,11 @@ pub struct MenuView {
     /// Player 0's pointer in device pixels (UI_Cursor's Get Position): the mouse's or the cursor's stick
     /// movement's. None while nothing placed it: no hover then.
     pub mouse: Option<[f64; 2]>,
+    /// Local Play's free pointers use a player's device index even if a bot precedes that player's card.
+    pub(crate) local_input: [super::input::LocalInput; 4],
+    pub(crate) local_editor: bool,
+    pub(crate) local_joined: [bool; 4],
+    pub(crate) local_pad: bool,
     /// The cursor moved the pointer since the screen last looked (the screen carries it to the window's pointer).
     pub pointer_written: bool,
     /// UI_Cursor of player 0 (enable_cursor); None in a view that takes no input of its own.
@@ -366,6 +371,10 @@ impl MenuView {
             time: 0.0,
             last: None,
             mouse: None,
+            local_input: Default::default(),
+            local_editor: false,
+            local_joined: [false; 4],
+            local_pad: false,
             pointer_written: false,
             cursor: None,
             show_mouse_cursor: true,
@@ -1678,7 +1687,9 @@ impl MenuView {
                 cx.run(c, Box::new(move |ctl, cx| ctl.tick(cx, dt)));
             }
         }
-        if let Some(cw) = cx.view.cursor {
+        if let Some(cw) = cx.view.cursor
+            && cx.view.local_slots().is_none()
+        {
             cx.visit::<Cursor, _>(cw, |c, cx| c.tick(cx, dt));
         }
         // the scroll boxes after the user widgets; collected again only when a tree or the layers changed (a page
@@ -1809,6 +1820,9 @@ impl MenuView {
 
     /// The game's cursor over everything.
     fn paint_cursor(&mut self, fonts: &mut Fonts, out: &mut ElementList) {
+        if self.local_slots().is_some() {
+            return;
+        }
         let Some(cw) = self.cursor else { return };
         let Some(at) = self.mouse else { return };
         let shown = self.show_mouse_cursor || self.over_cursor_widget;

@@ -839,7 +839,11 @@ impl Devices {
     /// reaches no screen). Else the mouse is the keyboard device's last interaction and the window's touch, unless the
     /// move is shorter than 2 pixels.
     pub fn mouse_moved(&mut self, dist: f64) -> bool {
-        if self.stick_at.is_some_and(|t| t.elapsed().as_secs_f64() < STICK_MOUSE_GRACE) {
+        // A pad and a mouse drive separate pointers in Local Play. Suppressing mouse motion on a stick
+        // press there would keep the mouse player from moving whenever the pad player does.
+        if self.stick_at.is_some_and(|t| t.elapsed().as_secs_f64() < STICK_MOUSE_GRACE)
+            && !mvs_ui::menu::local_play_match::multi_input_active()
+        {
             return false;
         }
         if dist > 1.0 {
@@ -1139,6 +1143,22 @@ mod tests {
         // a held key's repeat is no touch
         d.key("F1", true);
         assert!(d.take_touches().is_empty());
+    }
+
+    #[test]
+    fn local_play_pad_movement_does_not_block_another_players_mouse() {
+        use mvs_ui::menu::local_play_match::{set_last_menu_device, toggle_multi_input};
+        let mut d = devices();
+        set_last_menu_device(InputSource::Pad(0));
+        toggle_multi_input(true);
+        d.set_pads(pad(0, 0.9));
+        assert!(d.mouse_moved(30.0));
+        toggle_multi_input(false);
+        set_last_menu_device(InputSource::Kbm);
+        toggle_multi_input(true);
+        d.set_pads(pad(0, 0.9));
+        assert!(d.mouse_moved(30.0));
+        toggle_multi_input(false);
     }
 
     #[test]

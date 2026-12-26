@@ -265,9 +265,9 @@ impl MatchPauseSession for MatchPause {
         self.local_play
     }
 
-    /// GetPlayerController(i) valid and its pawn locally controlled: the local controllers, in their order.
+    /// The controls shortcut edits the binding set by ID. When P2 leaves, P3 still edits set 2.
     fn is_local_player(&self, i: i32) -> bool {
-        usize::try_from(i).is_ok_and(|i| i < self.ctrls.len())
+        usize::try_from(i).is_ok_and(|i| self.ctrls.iter().any(|c| c.id == i))
     }
 
     fn team_style(&self) -> i32 {
@@ -340,6 +340,11 @@ pub fn releases(input: Vec<MenuInput>) -> Vec<MenuInput> {
 ///: outside Local Play the main pad is player 0's ('kbm+pad0') and another
 /// pad has none. A pad plugged in or out since the last poll is told to the devices table first.
 pub fn with_pads(sh: &mut Shell, input: Vec<MenuInput>) -> Vec<MenuInput> {
+    lobby_input(sh, input, None)
+}
+
+/// The lobby alone can give an unused device assignment to a new controller.
+pub fn lobby_input(sh: &mut Shell, input: Vec<MenuInput>, joined: Option<[bool; 4]>) -> Vec<MenuInput> {
     sh.devices.poll();
     let state = sh.devices.pads_mut().state;
     let first = sh.devices.main_pad().map_or(-1, |i| i as i64);
@@ -348,6 +353,9 @@ pub fn with_pads(sh: &mut Shell, input: Vec<MenuInput>) -> Vec<MenuInput> {
             sh.pads_seen[i] = p.is_some();
             devices::pad_connection_changed(i, p.is_some(), first);
         }
+    }
+    if let Some(joined) = joined {
+        seat_controllers(&state, joined, &input);
     }
     let mut out: Vec<MenuInput> = input
         .into_iter()
@@ -365,6 +373,46 @@ pub fn with_pads(sh: &mut Shell, input: Vec<MenuInput>) -> Vec<MenuInput> {
         out.push(MenuInput::Pad { pad: i, player, state });
     }
     out
+}
+
+/// At entry the four seats reserve a keyboard and up to three pads, even unplugged ones. Let a fourth pad
+/// join on a button press, and let a keyboard take a seat back. Never replace a joined or actively joining user.
+fn seat_controllers(pads: &[Option<PadState>], joined: [bool; 4], events: &[MenuInput]) {
+    use devices::Device;
+    let mut owners = devices::local_player_devices();
+    if owners.len() != joined.len() {
+        return;
+    }
+    let keyboard = events
+        .iter()
+        .any(|e| matches!(e, MenuInput::Key { down: true, .. } | MenuInput::MouseButton { down: true, .. }));
+    let pressed = |p: usize| pads.get(p).is_some_and(|s| s.is_some_and(|s| s.buttons != 0));
+    let mut changed = false;
+    for wanted in
+        keyboard.then_some(Device::Kbm).into_iter().chain((0..pads.len()).filter(|&p| pressed(p)).map(Device::Pad))
+    {
+        if owners.contains(&Some(wanted)) {
+            continue;
+        }
+        let free = (1..owners.len())
+            .filter(|&i| !joined[i])
+            .filter_map(|i| match owners[i] {
+                None => Some((0, i)),
+                Some(Device::Pad(p)) if !pressed(p) => {
+                    Some((if pads.get(p).is_some_and(Option::is_some) { 2 } else { 1 }, i))
+                }
+                Some(Device::Kbm) if !keyboard => Some((3, i)),
+                _ => None,
+            })
+            .min();
+        if let Some((_, i)) = free {
+            owners[i] = Some(wanted);
+            changed = true;
+        }
+    }
+    if changed {
+        devices::set_local_player_devices(owners);
+    }
 }
 
 /// The local player of a key of keyboard `keyboard` (the window's numbering): the keyboard and mouse's player, or (the
@@ -750,6 +798,25 @@ mod tests {
     }
 
     #[test]
+    fn local_play_can_seat_four_pads_or_a_mouse_and_three_pads() {
+        use devices::Device::{Kbm, Pad};
+        let pads = [Some(PadState { buttons: 1, ..PadState::default() }); 4];
+        devices::toggle_multi_input(false);
+        devices::set_last_menu_device(InputSource::Pad(2));
+        devices::toggle_multi_input(true);
+        seat_controllers(&pads, [true, false, false, false], &[]);
+        let four = vec![Some(Pad(2)), Some(Pad(3)), Some(Pad(0)), Some(Pad(1))];
+        assert_eq!(devices::local_player_devices(), four);
+        let idle = [Some(PadState::default()); 4];
+        let click = [MenuInput::MouseButton { button: 0, down: true }];
+        seat_controllers(&idle, [true; 4], &click);
+        assert_eq!(devices::local_player_devices(), four, "no takeover of a joined player");
+        seat_controllers(&idle, [true, false, true, true], &click);
+        assert_eq!(devices::local_player_devices(), [Some(Pad(2)), Some(Kbm), Some(Pad(0)), Some(Pad(1))]);
+        devices::toggle_multi_input(false);
+    }
+
+    #[test]
     fn two_keyboards_join_local_play_as_two_players() {
         use crate::input::keyboards::Keyboards;
         let mut ks = Keyboards::default();
@@ -797,6 +864,9 @@ mod tests {
         let p = MatchPause::new(&setup(true), 0, Some(&[(2, 1), (0, 0)]));
         assert_eq!(p.ctrls.iter().map(|c| (c.id, c.slot)).collect::<Vec<_>>(), [(0, 0), (1, 2)]);
         assert!(p.is_local_player(1) && !p.is_local_player(2));
+        let sparse = MatchPause::new(&setup(true), 0, Some(&[(2, 3), (0, 0)]));
+        assert!(sparse.is_local_player(0) && sparse.is_local_player(3));
+        assert!(!sparse.is_local_player(1) && !sparse.is_local_player(2));
         let q = MatchPause::new(&setup(false), 0, None);
         assert_eq!(q.ctrls.len(), 1);
     }

@@ -181,8 +181,10 @@ impl LocalPlayPlayer {
 
 /// The Local Play seats the pads hold (the build's four local players); a seat past them is a bot.
 pub const LOCAL_PLAY_PADS: usize = crate::input::LOCAL_PLAYERS;
-/// (the port's own big matches) The most Local Play seats: the pads' four, then bots.
+/// (the port's own big matches) The maximum number of fighters in a match.
 pub const LOCAL_PLAY_MAX: usize = 8;
+/// Keep preferences for unjoined humans too. A single human can play with seven bots.
+const LOCAL_PLAY_RECORDS: usize = LOCAL_PLAY_PADS + LOCAL_PLAY_MAX - 1;
 
 /// The LocalPlay preferences (PreferencesManager LocalPreferences.LocalPlayPreferences).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -198,9 +200,11 @@ pub struct LocalPlaySettings {
     /// (the port's own) The Teams style's team count, one of `TEAM_COUNTS` (2 to 4): the settings' Teams row. The
     /// build's Teams has two.
     pub teams: u8,
-    /// By slot (Player Index): the four of the pads, then (the port's own big matches) up to four bots'
-    /// (`LOCAL_PLAY_MAX`). Never fewer than `LOCAL_PLAY_PADS`.
+    /// Four human preference records followed by up to seven bots, regardless of the cards' visual order.
     pub players: Vec<LocalPlayPlayer>,
+    /// Lobby card order for the next round in this session. Empty cards have no record index.
+    #[serde(skip)]
+    pub lineup: Vec<Option<usize>>,
 }
 
 impl Default for LocalPlaySettings {
@@ -216,6 +220,7 @@ impl Default for LocalPlaySettings {
             maps: Vec::new(),
             teams: 2,
             players: vec![LocalPlayPlayer::default(); LOCAL_PLAY_PADS],
+            lineup: Vec::new(),
         }
     }
 }
@@ -243,20 +248,13 @@ impl LocalPlaySettings {
         if self.many_teams() { 2 * usize::from(self.teams) } else { LOCAL_PLAY_MAX }
     }
 
-    /// (the port's own big matches) The team of seat `i`: a bot seat's own index in Free For All, its turn `i %
-    /// teams` with three or four teams (a bot seat has no team step: the turn spreads the bots over the teams);
-    /// else its saved `team_index` where it is below the style's team count, or the default turn `i % 2` (`i %
-    /// teams` with three or four), so the bots past the pads split evenly in Teams.
+    /// The saved team of human or bot record `i`, alternating if it is out of range. Free For All assigns
+    /// the actual teams at match start, once the joined humans are known.
     pub fn seat_team(&self, i: usize) -> u8 {
         let own = u8::try_from(i).unwrap_or(u8::MAX);
         let turn = own % if self.many_teams() { self.teams } else { 2 };
-        if i >= LOCAL_PLAY_PADS {
-            if self.team_style == 2 {
-                return own;
-            }
-            if self.many_teams() {
-                return turn;
-            }
+        if i >= LOCAL_PLAY_PADS && self.team_style == 2 {
+            return own;
         }
         match self.players.get(i) {
             Some(p) if usize::from(p.team_index) < self.team_count() => p.team_index,
@@ -386,11 +384,12 @@ pub(crate) fn local_play_from(root: &Map<String, Value>, empty: &Map<String, Val
         maps: take(s, "maps", d.maps, any),
         teams: take(s, "teams", d.teams, |v| mvs_protocol::lobby_rules::TEAM_COUNTS.contains(v)),
         players: d.players,
+        lineup: Vec::new(),
     };
     if let Some(a) = s.get("players").and_then(Value::as_array) {
         // (a pad seat that is no seat object keeps its default; one past the pads is dropped)
         let mut i = 0;
-        for v in a.iter().take(LOCAL_PLAY_MAX) {
+        for v in a.iter().take(LOCAL_PLAY_RECORDS) {
             let o = v.as_object();
             if i >= LOCAL_PLAY_PADS && o.is_none() {
                 continue;
@@ -465,6 +464,7 @@ mod tests {
         s.lab.page = 2;
         assert!(serde_json::to_value(&s).unwrap().get("lab").is_none(), "the Lab Tools' switch is saved");
         s.local_play.ringouts = 3;
+        s.local_play.lineup = vec![Some(1), None, Some(0)];
         s.local_play.players[1].perk_slugs[2] = "x".into();
         s.local_play.players[0].username = "Sam".into();
         let v = serde_json::to_value(&s).unwrap();
@@ -473,15 +473,17 @@ mod tests {
         assert_eq!(back.perks, s.perks);
         assert_eq!(back.lab, LabSettings::default());
         assert_eq!(back.local_play.ringouts, 3);
+        assert!(back.local_play.lineup.is_empty());
         assert_eq!(back.local_play.players[1].perk_slugs[2], "x");
         assert_eq!(back.local_play.players[0].username, "");
         assert_eq!(back.local_play.players.len(), LOCAL_PLAY_PADS);
         // (a big Local Play's bots' seats read back; an older file's four entries load with their defaults)
         s.local_play
             .players
-            .extend((0..5).map(|i| LocalPlayPlayer { bot_difficulty: 2 + i, ..LocalPlayPlayer::default() }));
+            .extend((0..9).map(|i| LocalPlayPlayer { bot_difficulty: 2 + i % 5, ..LocalPlayPlayer::default() }));
         let back = Settings::from_value(&serde_json::to_value(&s).unwrap());
-        assert_eq!(back.local_play.players.len(), LOCAL_PLAY_MAX, "eight seats at the most");
+        assert_eq!(back.local_play.players.len(), LOCAL_PLAY_RECORDS, "four human records plus seven bots");
+        assert_eq!(back.local_play.players[10].bot_difficulty, 3);
         assert_eq!(back.local_play.players[4].bot_difficulty, 2);
         assert_eq!(back.local_play.players[7].bot_difficulty, 5);
         let old = Settings::from_value(&json!({ "local_play": { "players": [{ "username": "x", "team_index": 1 }] } }));
@@ -500,8 +502,8 @@ mod tests {
         assert_eq!((0..6).map(|i| lp.seat_team(i)).collect::<Vec<_>>(), [1, 1, 0, 0, 0, 1]);
         let three = LocalPlaySettings { teams: 3, ..lp.clone() };
         assert_eq!((three.team_count(), three.seat_cap()), (3, 6));
-        // (three teams: the pads keep a saved team below three; the bots take their turn i % 3)
-        assert_eq!((0..6).map(|i| three.seat_team(i)).collect::<Vec<_>>(), [1, 1, 0, 0, 1, 2]);
+        // The bots keep the teams chosen on their cards too.
+        assert_eq!((0..6).map(|i| three.seat_team(i)).collect::<Vec<_>>(), [1, 1, 0, 0, 0, 1]);
         let back = Settings::from_value(&json!({ "local_play": { "team_style": 1, "teams": 4 } })).local_play;
         assert_eq!((back.teams, back.team_count(), back.seat_cap()), (4, 4, LOCAL_PLAY_MAX));
         let odd = Settings::from_value(&json!({ "local_play": { "teams": 5 } })).local_play;

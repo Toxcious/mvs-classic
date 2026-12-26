@@ -676,7 +676,13 @@ impl MenuHost {
             self.scripted_input(shell)
         } else {
             self.clock += f.dt;
-            (Self::live_input(shell), None)
+            let input = if let Some(joined) = self.screen.view.local_slots() {
+                let events = shell.window.take_menu_input();
+                crate::pause::lobby_input(shell, events, Some(joined))
+            } else {
+                Self::live_input(shell)
+            };
+            (input, None)
         };
         let dt = if scripted { STEP } else { f.dt };
         self.frames += 1;

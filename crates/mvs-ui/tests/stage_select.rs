@@ -253,6 +253,8 @@ fn the_wheel_over_the_strip_pans_it_and_keeps_the_focus() {
     let x1 = m.centre(w).0;
     assert!(x1 < x0 - 50.0, "a wheel step down pans the strip on: {x0} to {x1}");
     assert_eq!(m.board(|b| b.focus), first, "the wheel keeps the focus");
+    m.key("D");
+    assert_eq!(m.board(|b| b.focus), first + 1, "navigation resumes from the visible highlight");
 }
 
 #[test]
@@ -299,6 +301,39 @@ fn the_layers_under_the_screen_take_no_pointer() {
     m.frames(3, &[MenuInput::MouseButton { button: 0, down: true }]);
     m.frames(5, &[MenuInput::MouseButton { button: 0, down: false }]);
     assert!(m.up(), "nor take the click");
+}
+
+fn weather_picker(m: &mut Menu) {
+    m.screen.with_cx(&mut m.env.run(), |cx| {
+        let maps = cx.view.offline_maps().to_vec();
+        stage_select::open(cx, StageSpec { maps, multi: true, weather: true, backdrop: true, ..StageSpec::default() })
+    });
+    m.frames(30, &[]);
+}
+
+#[test]
+fn the_first_confirm_after_mouse_input_picks_the_highlighted_stage() {
+    let Some(env) = env() else { return };
+    let mut m = menu(env);
+    m.frames(4, &[MenuInput::MouseMove { x: 700.0, y: 450.0 }]);
+    weather_picker(&mut m);
+    let first = m.board(|b| b.place().unwrap().variant().map.name.clone());
+    m.key("SpaceBar");
+    assert!(m.board(|b| b.picked.contains(&first)));
+    let controls = interactors(&mut m);
+    let (x, y) = m.centre(controls.back);
+    m.frames(5, &[MenuInput::MouseMove { x, y }]);
+    m.key("Gamepad_FaceButton_Bottom");
+    assert!(m.up());
+    assert!(m.board(|b| b.picked.is_empty()));
+    let stages = sunny_place(&mut m);
+    let default = time_cell(&mut m, TimePick::Default);
+    click(&mut m, default);
+    assert_eq!(kept_time(&m, &stages[0]), TimePick::Day);
+    assert_eq!(shown_times(&mut m), 1);
+    assert!(m.board(|b| b.picked.is_empty()));
+    click(&mut m, controls.select_all);
+    assert!(m.board(|b| b.all_picked()));
 }
 
 #[test]
@@ -444,10 +479,10 @@ fn bannered(m: &Menu, words: &str) -> bool {
 fn the_rave_cell_stays_hidden_until_found_and_the_keys_pass_it() {
     let Some(env) = env() else { return };
     let mut m = menu(env);
-    waves(&mut m);
+    weather_picker(&mut m);
     let stages = sunny_place(&mut m);
     m.frames(5, &[]);
-    assert_eq!(shown_times(&mut m), 5, "five time cells before the Rave is found");
+    assert_eq!(shown_times(&mut m), 1, "only the current time shows");
     let rave = time_cell(&mut m, TimePick::Rave);
     assert!(!enabled(&m, rave), "the hidden Rave cell takes no focus");
     // from Default back round the row: Random, not the hidden Rave
@@ -462,8 +497,9 @@ fn the_rave_cell_stays_hidden_until_found_and_the_keys_pass_it() {
 fn three_quick_sun_clicks_reveal_the_rave() {
     let Some(env) = env() else { return };
     let mut m = menu(env);
-    waves(&mut m);
+    weather_picker(&mut m);
     let stages = sunny_place(&mut m);
+    m.key("E");
     let sun = time_cell(&mut m, TimePick::Day);
     // two clicks are not enough; three slow ones neither
     click(&mut m, sun);
@@ -478,7 +514,7 @@ fn three_quick_sun_clicks_reveal_the_rave() {
     m.frames(5, &[]);
     assert!(!m.env.prefs.weather.rave_found, "three slow clicks do not reveal it");
     assert_eq!(kept_time(&m, &stages[0]), TimePick::Day, "the sun stays picked: {stages:?}");
-    assert_eq!(shown_times(&mut m), 5);
+    assert_eq!(shown_times(&mut m), 1);
     // three quick ones (the picked sun stays clickable)
     m.frames(70, &[]);
     m.scene.clear();
@@ -488,7 +524,7 @@ fn three_quick_sun_clicks_reveal_the_rave() {
     m.frames(30, &[]);
     assert!(m.env.prefs.weather.rave_found, "three quick clicks reveal the Rave, kept found");
     assert!(stages.iter().all(|s| kept_time(&m, s) == TimePick::Rave), "Rave picked for every layout");
-    assert_eq!(shown_times(&mut m), 6, "the Rave cell shows");
+    assert_eq!(shown_times(&mut m), 1, "the Rave cell shows");
     assert!(bannered(&m, mvs_ui::menu::custom_text::RAVE_FOUND), "the reveal says so in the screen's banner");
     let map = m.board(|b| b.place().unwrap().variant().map.name.clone());
     let asked = m
@@ -499,10 +535,10 @@ fn three_quick_sun_clicks_reveal_the_rave() {
     // the banner goes after about 3 s
     m.frames(180, &[]);
     assert!(!bannered(&m, mvs_ui::menu::custom_text::RAVE_FOUND), "the banner fades out");
-    // found stays found: off the Rave, the cell still shows
+    // found stays found: off the Rave, the new pick shows
     m.key("E");
     assert_eq!(kept_time(&m, &stages[0]), TimePick::Default, "E from the Rave round to Default");
-    assert_eq!(shown_times(&mut m), 6, "the found Rave stays shown");
+    assert_eq!(shown_times(&mut m), 1, "only the new pick shows");
 }
 
 #[test]
@@ -510,7 +546,7 @@ fn three_quick_sun_clicks_reveal_the_rave() {
 fn the_shoulders_landing_on_the_sun_three_times_reveal_the_rave() {
     let Some(env) = env() else { return };
     let mut m = menu(env);
-    waves(&mut m);
+    weather_picker(&mut m);
     let stages = sunny_place(&mut m);
     // slow: three landings over more than 1.5 s
     for k in ["E", "Q", "E", "Q", "E"] {
@@ -527,7 +563,7 @@ fn the_shoulders_landing_on_the_sun_three_times_reveal_the_rave() {
     m.frames(5, &[]);
     assert!(m.env.prefs.weather.rave_found, "three landings within 1.5 s reveal the Rave");
     assert_eq!(kept_time(&m, &stages[0]), TimePick::Rave, "the Rave picked");
-    assert_eq!(shown_times(&mut m), 6);
+    assert_eq!(shown_times(&mut m), 1);
 }
 
 #[test]
@@ -535,7 +571,7 @@ fn the_shoulders_landing_on_the_sun_three_times_reveal_the_rave() {
 fn a_kept_rave_pick_shows_its_cell_unfound() {
     let Some(env) = env() else { return };
     let mut m = menu(env);
-    waves(&mut m);
+    weather_picker(&mut m);
     let stages = sunny_place(&mut m);
     // (an older or copied settings file: kept Rave, never found here)
     for s in &stages {
@@ -544,10 +580,10 @@ fn a_kept_rave_pick_shows_its_cell_unfound() {
     m.key("D");
     m.key("A");
     assert_eq!(m.board(|b| b.place().map(|p| p.variant().stage.clone())), Some(stages[0].clone()));
-    assert_eq!(shown_times(&mut m), 6, "the kept Rave's cell shows");
+    assert_eq!(shown_times(&mut m), 1, "the kept Rave's cell shows");
     assert!(!m.env.prefs.weather.rave_found);
     // stepped off it, the cell goes again
     m.key("E");
     assert_eq!(kept_time(&m, &stages[0]), TimePick::Default);
-    assert_eq!(shown_times(&mut m), 5, "off the kept Rave, unfound, the cell hides");
+    assert_eq!(shown_times(&mut m), 1, "off the kept Rave, unfound, the cell hides");
 }

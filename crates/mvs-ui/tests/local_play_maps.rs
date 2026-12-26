@@ -1,6 +1,4 @@
-//! Local Play's map step on the stage select screen (the port's own): with every slot Ready the screen opens, Back
-//! cancels with stages ticked or none (the first Ready slot back to Confirm Ready, no match) and Start begins the
-//! match with the ticked stages. Needs the dev store; without one the test says so and passes.
+//! Local lobby through real menu inputs, stage selection and match creation. Needs the dev store.
 
 use std::sync::Arc;
 
@@ -8,10 +6,10 @@ use mvs_settings::Settings;
 use mvs_ui::Bundle;
 use mvs_ui::bindings::Bindings;
 use mvs_ui::element::ElementList;
-use mvs_ui::menu::controller::{Cx, MenuRun};
+use mvs_ui::menu::controller::MenuRun;
+use mvs_ui::menu::input::MenuPad;
 use mvs_ui::menu::input::Pointer;
 use mvs_ui::menu::screens::stage_select::StageSelect;
-use mvs_ui::menu::widgets::local_play::{CHARACTER, CONFIRM_READY, MatchSetupPlayer, READY};
 use mvs_ui::menu::widgets::modals::show_modal_generic;
 use mvs_ui::menu::{MenuInput, MenuScreen, MenuView, NoSound};
 use mvs_ui::slate::WidgetId;
@@ -74,7 +72,6 @@ struct Menu {
     env: Env,
     screen: MenuScreen,
     n: u32,
-    slots: Vec<WidgetId>,
 }
 
 impl Menu {
@@ -130,18 +127,12 @@ impl Menu {
         self.frames(2, &[MenuInput::MouseButton { button: 0, down: false }]);
     }
 
-    fn slot<R>(&mut self, i: usize, f: impl FnOnce(&mut MatchSetupPlayer, &mut Cx<'_>) -> R) -> R {
-        let w = self.slots[i];
-        self.screen
-            .with_cx(&mut self.env.run(), |cx| cx.visit::<MatchSetupPlayer, _>(w, f))
-            .expect("the slot's controller")
+    fn at(&mut self, x: f64, y: f64) {
+        self.frames(2, &[MenuInput::MouseMove { x, y }]);
+        self.frames(2, &[MenuInput::MouseButton { button: 0, down: true }]);
+        self.frames(2, &[MenuInput::MouseButton { button: 0, down: false }]);
     }
 
-    fn state(&mut self, i: usize) -> i32 {
-        self.slot(i, |p, _| p.state)
-    }
-
-    /// A match was handed to the program.
     fn started(&self) -> bool {
         self.screen.view.session.started.is_some()
     }
@@ -158,37 +149,29 @@ fn local_play_in(env: Env, style: u8, n: usize) -> Menu {
     env.prefs.local_play.team_style = style;
     let view = MenuView::new(env.bundle.clone(), env.text.clone(), [1920, 1080]);
     let mut screen = MenuScreen::new(view, &mut env.run());
-    let lp = screen
+    screen
         .with_cx(&mut env.run(), |cx| show_modal_generic(cx, false, "UI_LocalPlay", "localPlay", ""))
         .expect("Local Play is shown");
-    let slots = (0..4).map(|i| screen.view.tree().find_in(lp, &format!("UI_LP_Player{i}"))).collect();
-    let mut m = Menu { env, screen, n: 0, slots };
-    m.frames(120, &[]);
-    let roster = m.screen.view.roster().to_vec();
-    assert!(roster.len() >= n, "the roster");
-    for (i, c) in roster.iter().take(n).cloned().enumerate() {
-        m.slot(i, move |p, cx| {
-            p.set_state(cx, CHARACTER, true);
-            p.set_character(cx, Some(&c));
-            p.selected_character(cx, &c);
-        });
+    let mut m = Menu { env, screen, n: 0 };
+    m.frames(60, &[]);
+    m.at(130., 210.);
+    let pads = |buttons| {
+        (1..n)
+            .map(|player| MenuInput::Pad { pad: player - 1, player, state: MenuPad { buttons, ..Default::default() } })
+            .collect::<Vec<_>>()
+    };
+    // Simultaneous joins, release, then each controller locks its own choice.
+    for buttons in [1, 0, 1, 0] {
+        m.frames(1, &pads(buttons));
     }
     m.frames(10, &[]);
     m
 }
 
-/// Every joined slot Ready: the map step.
 fn ready(m: &mut Menu) {
-    ready_n(m, 2);
-}
-
-/// The first `n` slots Ready: the map step.
-fn ready_n(m: &mut Menu, n: usize) {
-    for i in 0..n {
-        m.slot(i, |p, cx| p.set_state(cx, READY, false));
-    }
+    m.key("G");
     m.frames(30, &[]);
-    assert!(m.up(), "every slot Ready opens the stage select screen");
+    assert!(m.up(), "stage picker opens for a complete lineup");
     // (a key of the keys' navigation first: the pointer's hover had the focus on Back)
     m.key("S");
 }
@@ -212,8 +195,7 @@ fn back_cancels_the_map_step_and_start_begins_the_match() {
     m.frames(100, &[]);
     assert!(!m.up(), "Back closes the screen");
     assert!(!m.started(), "and starts no match");
-    assert_eq!(m.state(0), CONFIRM_READY, "the first Ready slot is back at Confirm Ready");
-    assert_eq!(m.state(1), READY);
+    assert_eq!(m.env.prefs.local_play.lineup, [Some(0), Some(1)]);
     assert!(m.env.prefs.local_play.maps.is_empty(), "the ticked stage was not saved");
     // Ready again, a stage ticked, Start: the match begins with it (its 1.25 s, then the level's 0.3 s)
     ready(&mut m);
@@ -244,7 +226,7 @@ fn a_free_for_all_takes_no_1v1_map() {
     }
     env.prefs.local_play.maps = slugs;
     let mut m = local_play_in(env, 2, 4);
-    ready_n(&mut m, 4);
+    ready(&mut m);
     let w = m.screen.view.manager.get_modal("mapSelector").expect("the stage select screen is up");
     let open: Vec<(String, bool)> = m
         .screen
@@ -263,4 +245,150 @@ fn a_free_for_all_takes_no_1v1_map() {
     }
     assert!(open.iter().any(|(_, o)| *o), "other maps open");
     assert_eq!(m.ticked(), 0, "the saved 1 vs 1 maps are not ticked");
+}
+
+#[test]
+fn a_cpu_between_humans_survives_back_and_a_skin_change() {
+    let Some(env) = env() else { return };
+    let mut m = local_play_in(env, 2, 1);
+    m.at(1616., 513.);
+    let pad = |buttons| MenuInput::Pad { pad: 0, player: 1, state: MenuPad { buttons, ..Default::default() } };
+    for buttons in [1, 0, 1, 0] {
+        m.frames(1, &[pad(buttons)]);
+    }
+    m.key("E");
+    ready(&mut m);
+    assert_eq!(m.env.prefs.local_play.lineup, [Some(0), Some(4), Some(1)]);
+    assert_ne!(m.env.prefs.local_play.players[0].character_slug, m.env.prefs.local_play.players[1].character_slug);
+    m.key("Escape");
+    m.frames(30, &[]);
+    ready(&mut m);
+    m.key("SpaceBar");
+    m.key("V");
+    m.frames(120, &[]);
+    assert!(m.started());
+}
+
+#[test]
+fn the_first_card_can_be_a_cpu_and_the_organiser_keeps_their_fighter() {
+    let Some(env) = env() else { return };
+    let mut m = local_play_in(env, 0, 1);
+    let pick = m.env.prefs.local_play.players[0].character_slug.clone();
+    assert!(!pick.is_empty());
+    m.at(100., 590.);
+    ready(&mut m);
+    assert_eq!(m.env.prefs.local_play.lineup, [Some(4), Some(0)]);
+    assert_eq!(m.env.prefs.local_play.players[0].character_slug, pick);
+    m.key("SpaceBar");
+    m.key("V");
+    m.frames(120, &[]);
+    let start = m.screen.view.session.started.as_ref().unwrap();
+    assert_eq!(start.lobby.setup.players.len(), 2);
+    assert!(!start.lobby.setup.players[0].bot);
+    assert!(start.lobby.setup.players[1].bot);
+}
+
+#[test]
+fn second_pad_can_open_and_close_its_own_perks_without_resetting_the_lobby() {
+    let Some(env) = env() else { return };
+    let mut m = local_play(env);
+    let saved = m.env.prefs.local_play.players[0].clone();
+    let press = |m: &mut Menu, button| {
+        for buttons in [button, 0] {
+            m.frames(1, &[MenuInput::Pad { pad: 0, player: 1, state: MenuPad { buttons, ..Default::default() } }]);
+        }
+        m.frames(35, &[]);
+    };
+    press(&mut m, 4);
+    let perks = m.env.prefs.local_play.players[1].perk_slugs.clone();
+    assert!(!perks[0].is_empty());
+    m.key("G");
+    assert!(!m.up(), "P1 cannot start while P2 edits perks");
+    press(&mut m, 1); // Remove P2's signature.
+    press(&mut m, 2);
+    let edited = &m.env.prefs.local_play.players[1].perk_slugs;
+    assert!(edited[0].is_empty());
+    assert_eq!(edited[1..], perks[1..]);
+    assert_eq!(m.env.prefs.local_play.players[0], saved);
+    ready(&mut m);
+}
+
+#[test]
+fn mouse_changes_one_perk_and_the_loadout_survives_reopening() {
+    let Some(env) = env() else { return };
+    let mut m = local_play(env);
+    let initial = m.env.prefs.local_play.players[0].perk_slugs.clone();
+    m.key("X");
+    m.at(1200., 950.);
+    m.at(1540., 950.);
+    assert!(m.env.prefs.local_play.players[0].perk_slugs.iter().all(String::is_empty));
+    m.key("X");
+    m.at(930., 950.);
+    m.at(1540., 950.);
+    assert_eq!(m.env.prefs.local_play.players[0].perk_slugs, initial);
+    m.key("X");
+    m.at(1110., 255.);
+    m.key("V");
+    m.key("Escape");
+    let edited = m.env.prefs.local_play.players[0].perk_slugs.clone();
+    assert!(edited[2].is_empty());
+    for i in [0, 1, 3] {
+        assert_eq!(edited[i], initial[i]);
+    }
+    m.key("X");
+    m.key("Escape");
+    ready(&mut m);
+    assert_eq!(m.env.prefs.local_play.players[0].perk_slugs, edited);
+}
+
+#[test]
+fn local_editors_keep_their_mouse_targets_when_reopened() {
+    let Some(env) = env() else { return };
+    let mut m = local_play(env);
+    for _ in 0..2 {
+        m.key("Y");
+        m.at(260., 725.);
+        m.frames(40, &[]);
+        assert!(m.screen.view.local_slots().is_none());
+        m.at(420., 390.);
+        m.frames(35, &[]);
+        m.key("Escape");
+        m.frames(20, &[]);
+        assert!(m.screen.view.local_slots().is_none(), "Back closes just the banner picker");
+        m.at(550., 865.);
+        m.frames(30, &[]);
+        assert!(m.screen.view.local_slots().is_some(), "Cosmetics Done returns to the lineup");
+        m.key("Y");
+        m.at(260., 791.);
+        m.frames(40, &[]);
+        assert!(m.screen.view.local_slots().is_none());
+        m.at(960., 676.);
+        m.frames(30, &[]);
+        assert!(m.screen.view.local_slots().is_some(), "Name Done returns to the lineup");
+    }
+    ready(&mut m);
+}
+
+#[test]
+fn pad_hints_and_options_follow_the_player_opening_the_panel() {
+    let Some(env) = env() else { return };
+    let mut m = local_play(env);
+    let press = |m: &mut Menu, button| {
+        for buttons in [button, 0] {
+            m.frames(1, &[MenuInput::Pad { pad: 0, player: 1, state: MenuPad { buttons, ..Default::default() } }]);
+        }
+    };
+    assert_ne!(m.screen.view.manager.last_interaction_type[0], 0);
+    press(&mut m, 8);
+    press(&mut m, 1 << 13);
+    press(&mut m, 1);
+    assert!(m.screen.view.local_slots().is_none(), "P2 reached cosmetics by D-pad");
+    assert_eq!(m.screen.view.manager.last_interaction_type[1], 0);
+    m.frames(45, &[]);
+    press(&mut m, 2);
+    m.frames(35, &[]);
+    assert!(m.screen.view.local_slots().is_some());
+    m.key("Tab");
+    assert_ne!(m.screen.view.manager.last_interaction_type[0], 0);
+    assert!(m.screen.view.manager.get_modal("localPlayMatchSettings").is_some());
 }

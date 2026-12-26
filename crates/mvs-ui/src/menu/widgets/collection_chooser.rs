@@ -661,6 +661,15 @@ impl CollectionChooser {
     /// Deviation: the slate plays no HeightOverride float track (ShowAnim grows SizeBox_2 and ScrollSizeBox from 0 to
     /// their last key): the boxes take the last key at once.
     fn heights_at_end(&mut self, cx: &mut Cx<'_>, anim: &str) {
+        if cx.view.local_editor && Self::local_play(cx) {
+            // Reserve the footer outside the scroll viewport in the wider Local Play dialog.
+            let b = find(cx, "SizeBox_2");
+            wd(cx, b).w_override = 820.;
+            wd(cx, b).h_override = 720.;
+            let scroll = find(cx, "ScrollSizeBox");
+            wd(cx, scroll).h_override = 656.;
+            return;
+        }
         let Some(a) = cx.view.bundle.widgets.get("UI_CollectionChooser").and_then(|c| c.anims.get(anim)) else {
             return;
         };
