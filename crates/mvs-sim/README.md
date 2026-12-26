@@ -140,6 +140,13 @@ cargo dev tool gamedata-dump --out .scratch/dump /GameData/Char/taz
 This writes `.scratch/dump/GameData_Char_taz.txt`: the pawn's class defaults and components, the attack tables, every
 montage with its notifies. Without `--out` it only checks that every entry decodes.
 
+### Custom moves in the offline Lab
+
+The optional `custom-fighters` feature compiles [TOML moves](src/package/moves.rs) before play.
+The resulting pawn tables, montages and sampled shapes use the normal attack, branch and contact paths.
+[Guard binding](src/package/guards.rs) adds per-character entries to the match's condition table.
+Keep all parsed data and asset lookup outside the tick. See [the format and checks](../../docs/custom-fighters-plan.md#writing-moves).
+
 ## Reading the build
 
 The comments cite the beta so a reader with a copy can check the port. The kinds of citation:

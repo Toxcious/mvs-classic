@@ -75,6 +75,13 @@ All under `src/`.
   from a script of keys with no window), `bin/film-matte.rs` (a studio film's two takes made into pictures with an
   alpha channel).
 
+### Offline Lab packages
+
+With `custom-fighters` enabled, [packages.rs](src/packages.rs) discovers and validates JSON manifests in
+`MVS_LAB_FIGHTERS`. A manifest can opt in to a TOML file of the same stem. The preparation key includes
+both files' contents. Direct and prepared starts share dependency resolution before binding the world.
+See [the Lab examples](../../docs/custom-fighters-plan.md#trying-the-lab-prototype).
+
 ## Windows and Linux
 Each platform-specific part is a pair of files with the same public items and signatures, one picked at build time:
 - `platform.rs` (Win32) and `platform_sdl.rs` (SDL3), both seen as `platform` (`lib.rs`, `#[path]`);

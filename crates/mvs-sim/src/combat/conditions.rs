@@ -11,6 +11,33 @@ use crate::registry::entries::{CondFn, Condition};
 use crate::registry::signals::CondSignal;
 use crate::registry::{Registry, RegistryError};
 
+/// Stateless checks parameterized by a tag or a class, bound once per match.
+#[derive(Clone, Copy, Debug)]
+pub enum Predicate<T> {
+    Equipped(T),
+    HasBuff { class: T, exact: bool },
+}
+
+impl Predicate<Name> {
+    pub fn test(self, w: &World, f: FighterId) -> bool {
+        match self {
+            Self::Equipped(tag) => fighter::has_equipped(w, f, tag),
+            Self::HasBuff { class, exact: true } => super::buffs::buff_of(w, f, class).is_some(),
+            Self::HasBuff { class, exact: false } => super::buffs::has_buff(w, f, class),
+        }
+    }
+}
+
+pub(crate) fn resolve(w: &World, _f: FighterId, c: Name) -> Option<Condition> {
+    #[cfg(feature = "custom-fighters")]
+    if !w.names.conditions.is_empty()
+        && let Some(bound) = w.names.conditions.get(&(w.fighter(_f).ch, c))
+    {
+        return Some(*bound);
+    }
+    w.registry.conditions.get(w.names.str(c)).copied()
+}
+
 /// A condition class (`COND_CLASSES`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum CondClass {

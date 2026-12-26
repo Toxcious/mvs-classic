@@ -21,6 +21,8 @@ struct Manifest {
     name: String,
     #[serde(default)]
     guards: Vec<mvs_sim::package::Guard>,
+    #[serde(default)]
+    moves: bool,
     #[serde(flatten)]
     profile: mvs_sim::package::Profile,
     #[serde(default)]
@@ -37,6 +39,7 @@ struct Dependency {
 struct Entry {
     id: String,
     name: String,
+    file: std::path::PathBuf,
     definition: Definition,
     digest: [u8; 32],
 }
@@ -96,13 +99,37 @@ impl Plan {
                 return Err(at("invalid format, version or name".into()));
             }
             let definition = Definition::new(&m.id, m.profile).and_then(|d| d.with_guards(m.guards)).map_err(at)?;
+            let mut hash = Sha256::new();
+            hash.update(u64::try_from(bytes.len()).expect("bounded manifest").to_le_bytes());
+            hash.update(&bytes);
+            let definition = if m.moves {
+                let script = path.with_extension("toml");
+                let err = |why: String| format!("{} {} moves: {why}", m.id, script.display());
+                if !fs::symlink_metadata(&script).is_ok_and(|v| v.is_file()) {
+                    return Err(err("expected a regular file".into()));
+                }
+                let mut source = String::new();
+                fs::File::open(&script)
+                    .and_then(|f| f.take(16385).read_to_string(&mut source))
+                    .map_err(|why| err(why.to_string()))?;
+                hash.update(source.as_bytes());
+                definition.with_moves(&source).map_err(err)?
+            } else {
+                definition
+            };
             let mut seen = BTreeSet::new();
             for dep in &m.requires {
                 if !mvs_data::is_package_key(&dep.id) || !seen.insert(&dep.id) {
                     return Err(at(format!("invalid or repeated requirement {}", dep.id)));
                 }
             }
-            let entry = Entry { id: m.id.clone(), name: m.name, definition, digest: Sha256::digest(&bytes).into() };
+            let entry = Entry {
+                file: path.clone(),
+                id: m.id.clone(),
+                name: m.name,
+                definition,
+                digest: hash.finalize().into(),
+            };
             if pending.insert(m.id.clone(), (entry, m.version, m.requires)).is_some() {
                 return Err(at(format!("duplicate id {}", m.id)));
             }
@@ -165,11 +192,19 @@ impl Plan {
     pub fn contains(&self, k: &str) -> bool {
         self.0.iter().any(|e| e.id == k)
     }
-    pub fn definitions(&self, setup: &MatchSetup) -> Vec<Definition> {
+    pub fn definitions(&self, setup: &MatchSetup, store: &mvs_store::Store) -> Result<Vec<Definition>, String> {
         if !setup.players.iter().any(|p| p.character.as_deref().is_some_and(|k| self.contains(k))) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        self.0.iter().map(|e| e.definition.clone()).collect()
+        self.0
+            .iter()
+            .map(|e| {
+                e.definition
+                    .clone()
+                    .resolve(|k| mvs_data::char_data(&store.base(), k).map_err(|why| why.to_string()))
+                    .map_err(|why| format!("{} {} guards.class: {why}", e.id, e.file.display()))
+            })
+            .collect()
     }
     pub fn roster(&self) -> Vec<mvs_ui::bundle::RosterEntry> {
         self.0

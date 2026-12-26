@@ -1,11 +1,6 @@
 //! Stateless branch conditions. The pawn owns their names and arguments, so
 //! bind interns them with the rest of the definition, outside rollback state.
-use crate::{
-    World,
-    combat::buffs,
-    fighter::{self, FighterId},
-    names::Name,
-};
+use crate::{combat::conditions::Predicate, names::Names, registry::entries::Condition};
 use mvs_data::{CharData, Value};
 
 #[derive(serde::Deserialize, Debug)]
@@ -28,7 +23,7 @@ const EQUIPPED: &str = "equipped";
 const BUFF: &str = "has_buff";
 const EXACT: &str = "exact_buff";
 
-fn identifier(s: &str) -> bool {
+pub(super) fn identifier(s: &str) -> bool {
     (1..=96).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
@@ -50,6 +45,9 @@ pub(super) fn compile(data: &mut CharData, guards: Vec<Guard>) -> Result<(), Str
                 ));
             }
         }
+        if kind != EQUIPPED && arg != "Buff_SlowDown_C" {
+            return Err(format!("{}: guards[{i}].class unknown shared buff {arg}", data.key));
+        }
         let key = format!("{PREFIX}{name}");
         let rule = Value::Obj([(kind.into(), Value::Str(arg))].into_iter().collect());
         if pawn.insert(key, rule).is_some() {
@@ -59,21 +57,38 @@ pub(super) fn compile(data: &mut CharData, guards: Vec<Guard>) -> Result<(), Str
     Ok(())
 }
 
-pub(crate) fn lookup(w: &World, f: FighterId, c: Name) -> Option<(&str, Name)> {
-    let key = w.names.str(c);
-    if !key.starts_with(PREFIX) || !mvs_data::is_package_key(w.names.str(w.fighter(f).ch)) {
-        return None;
-    }
-    let (kind, arg) = w.char_data(f).fighter.pawn.get(key)?.as_obj()?.first()?;
-    Some((kind, w.names.get(arg.as_str()?)?))
+pub(super) fn needs_buff(data: &CharData) -> bool {
+    data.fighter.pawn.iter().any(|(key, value)| {
+        key.starts_with(PREFIX) && value.as_obj().is_some_and(|p| p.contains_key(BUFF) || p.contains_key(EXACT))
+    })
 }
 
-pub(crate) fn check(w: &World, f: FighterId, c: Name) -> Option<bool> {
-    let (kind, arg) = lookup(w, f, c)?;
-    Some(match kind {
-        EQUIPPED => fighter::has_equipped(w, f, arg),
-        EXACT => buffs::buff_of(w, f, arg).is_some(),
-        BUFF => buffs::has_buff(w, f, arg),
-        _ => return None,
-    })
+/// Only for translating native references during package compilation.
+/// The native registry remains authoritative for native fighters.
+pub const ALIASES: &[(&str, Predicate<&str>)] = &[
+    // chars/shaggy/state.rs rock reads exactly the lower-case equipment tag.
+    ("RockEquippedCondition_C", Predicate::Equipped("rockmesh")),
+    // chars/shaggy/mod.rs extra_hungry uses buff_of (live and exact, no children).
+    ("IsExtraHungryPerk_C", Predicate::HasBuff { class: "Buff_Shaggy_ExtraHungry_C", exact: true }),
+];
+
+pub(crate) fn bind(names: &mut Names, data: &CharData) {
+    if !mvs_data::is_package_key(&data.key) {
+        return;
+    }
+    let owner = names.intern(&data.key);
+    for (key, value) in &data.fighter.pawn {
+        if !key.starts_with(PREFIX) {
+            continue;
+        }
+        let (kind, arg) = value.as_obj().and_then(|v| v.first()).expect("compiled guard");
+        let arg = names.intern(arg.as_str().expect("compiled argument"));
+        let predicate = match kind.as_str() {
+            EQUIPPED => Predicate::Equipped(arg),
+            BUFF | EXACT => Predicate::HasBuff { class: arg, exact: kind == EXACT },
+            _ => unreachable!("validated guard"),
+        };
+        let id = names.intern(key);
+        names.conditions.insert((owner, id), Condition::Shared(predicate));
+    }
 }

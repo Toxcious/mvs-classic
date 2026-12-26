@@ -18,6 +18,8 @@ pub fn intern_all(names: &mut Names, data: &GameData) {
     for (k, ch) in &data.chars {
         intern(c.names, k);
         walk(&mut c, &**ch, k);
+        #[cfg(feature = "custom-fighters")]
+        crate::package::bind(c.names, ch);
     }
     walk(&mut c, &data.items, "items");
     walk(&mut c, &data.stage_manifest, "stage_manifest");

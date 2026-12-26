@@ -46,7 +46,7 @@ impl Directory {
 }
 impl Drop for Directory {
     fn drop(&mut self) {
-        for f in ["a.json", "b.json", "Bad.json", "desktop.ini"] {
+        for f in ["a.json", "b.json", "Bad.json", "desktop.ini", "a.toml"] {
             let _ = fs::remove_file(self.0.join(f));
         }
         let _ = fs::remove_dir(&self.0);
@@ -133,7 +133,7 @@ fn package_match() {
     for (left, right) in [(A, B), (A, A), (B, B), (A, "shaggy"), ("shaggy", B), (A, "rick")] {
         let k = key(plan.clone(), left, right);
         k.packages.validate(&k.setup).unwrap();
-        let mut w = k.bind(k.data(&store).unwrap()).unwrap();
+        let mut w = k.bind(k.data(&store).unwrap(), &store).unwrap();
         let prepared = crate::prepare::PrepareJob::headless(k.clone(), store.clone()).run().unwrap();
         assert_eq!(prepared.key, k);
         let mut poser = prepared.poser;
@@ -173,9 +173,9 @@ fn package_match() {
     d.write("a.json", A, 700, &[]);
     let updated = key(d.read().unwrap(), A, "shaggy");
     assert_ne!(initial, updated);
-    let old = initial.bind(initial.data(&store).unwrap()).unwrap();
+    let old = initial.bind(initial.data(&store).unwrap(), &store).unwrap();
     assert_eq!(old.data.chars[A].def.max_walk, 500.);
-    let mut w = updated.bind(updated.data(&store).unwrap()).unwrap();
+    let mut w = updated.bind(updated.data(&store).unwrap(), &store).unwrap();
     assert_eq!(w.data.chars[A].def.max_walk, 700.);
     let [player, foe] = [w.players[0], w.players[1]];
     let mut hit = false;
@@ -212,7 +212,7 @@ fn package_match() {
         fs::remove_file(d.0.join(file)).unwrap()
     }
     let vanilla = key(d.read().unwrap(), "shaggy", "rick");
-    let clean = vanilla.bind(vanilla.data(&store).unwrap()).unwrap();
+    let clean = vanilla.bind(vanilla.data(&store).unwrap(), &store).unwrap();
     assert!(!clean.data.chars.contains_key(A));
     assert!(key(Plan::default(), A, B).data(&store).is_err());
 }
@@ -252,7 +252,7 @@ fn package_guards() {
     )
     .unwrap();
     let k = key(d.read().unwrap(), A, A);
-    let mut w = k.bind(k.data(&store).unwrap()).unwrap();
+    let mut w = k.bind(k.data(&store).unwrap(), &store).unwrap();
     let [a, b] = [w.players[0], w.players[1]];
     let [ready, slow, exact, tag, class] =
         ["@guard.ready", "@guard.slow", "@guard.exact", "RockMesh", "Buff_SlowDown_C"]
@@ -266,18 +266,82 @@ fn package_guards() {
     assert!(!cond_reset_ok(&mut w, b, ready));
     equip_remove(&mut w, a, tag);
     assert!(!cond_reset_ok(&mut w, a, ready));
-    // A package-only match has no defaults for this data-defined buff.
-    // Test a real grant in a mixed match, still reading the package pawn.
-    let k = key(d.read().unwrap(), A, "shaggy");
-    let mut w = k.bind(k.data(&store).unwrap()).unwrap();
-    let a = w.players[0];
-    let [slow, exact, class] = ["@guard.slow", "@guard.exact", "Buff_SlowDown_C"].map(|s| w.names.get(s).unwrap());
-    assert!(!cond_reset_ok(&mut w, a, slow));
-    mvs_sim::combat::buffs::spawn_buff(&mut w, a, class, 1., None, Some(a), false, None).unwrap();
-    for c in [slow, exact] {
-        assert!(cond_reset_ok(&mut w, a, c));
-        assert!(!mvs_sim::combat::buffs::has_buff(&w, w.players[1], class));
+    for opponent in [None, Some(A), Some("shaggy"), Some("rick")] {
+        let mut k = key(d.read().unwrap(), A, opponent.unwrap_or(A));
+        if opponent.is_none() {
+            k.setup.players.truncate(1);
+        }
+        let mut w = k.bind(k.data(&store).unwrap(), &store).unwrap();
+        let a = w.players[0];
+        let [slow, exact, class] = ["@guard.slow", "@guard.exact", "Buff_SlowDown_C"].map(|s| w.names.get(s).unwrap());
+        assert!(w.char_data(a).fighter.buffs.as_ref().unwrap().contains_key("Buff_SlowDown_C"));
+        assert!(!cond_reset_ok(&mut w, a, slow));
+        mvs_sim::combat::buffs::spawn_buff(&mut w, a, class, 1., None, Some(a), false, None).unwrap();
+        for c in [slow, exact] {
+            assert!(cond_reset_ok(&mut w, a, c));
+        }
+        if let Some(&other) = w.players.get(1) {
+            assert!(!mvs_sim::combat::buffs::has_buff(&w, other, class));
+        }
+        mvs_sim::world::reset::reset(&mut w);
+        assert!(!cond_reset_ok(&mut w, a, exact));
     }
-    mvs_sim::world::reset::reset(&mut w);
-    assert!(!cond_reset_ok(&mut w, a, exact));
+}
+
+#[test]
+fn move_catalog_validation_and_identity() {
+    let d = Directory::new("scripts");
+    let source = include_str!("../../../../examples/lab-fighters/cairn.toml");
+    fs::write(
+        d.0.join("a.json"),
+        serde_json::json!({"format":1,"id":A,"name":"A","version":1,"moves":true}).to_string(),
+    )
+    .unwrap();
+    let script = d.0.join("a.toml");
+    assert!(d.read().unwrap_err().contains("a.toml"));
+    fs::write(&script, source).unwrap();
+    let first = d.read().unwrap();
+    fs::write(&script, source.replace("damage = 7", "damage = 8")).unwrap();
+    assert_ne!(first, d.read().unwrap());
+    for (bad, field) in [
+        (source.replace("[4, 8]", "[7, 7]"), "windows.strike"),
+        (source.replace("target = \"Palm\"", "target = \"missing\""), "target"),
+        (source.replace("slot = \"FullBody\"", "slot = \"unknown\""), "slot"),
+        (source.replace("damage = 7", "damage = 200"), "damage"),
+        (source.replace("42]]", "-1]]"), "spheres"),
+        (source.replace("frames = 26", "frames = 26\nguards = [\"ghost\"]"), "guards"),
+        (source.replace("base = 450", "actor = \"unknown\""), "actor"),
+        (" ".repeat(16385), "16 KiB"),
+    ] {
+        fs::write(&script, bad).unwrap();
+        let err = d.read().unwrap_err();
+        assert!(err.contains(A) && err.contains("a.toml") && err.contains(field), "{field}: {err}");
+    }
+}
+
+#[test]
+#[ignore = "needs MVS_STORE"]
+fn installed_example_opens_on_the_same_tick_for_every_roster() {
+    let store = mvs_store::Store::open(std::env::var("MVS_STORE").unwrap()).unwrap();
+    let plan = Plan::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lab-fighters").as_path()).unwrap();
+    let id = "mod.example.cairn";
+    for opponent in [None, Some(id), Some("shaggy"), Some("rick")] {
+        let mut k = key(plan.clone(), id, opponent.unwrap_or(id));
+        if opponent.is_none() {
+            k.setup.players.truncate(1);
+        }
+        let mut w = k.bind(k.data(&store).unwrap(), &store).unwrap();
+        let mut inputs = vec![InputState::default(); w.players.len()];
+        for _ in 0..90 {
+            w.step(&inputs);
+        }
+        for tick in 0..10 {
+            inputs[0].attack = tick == 0;
+            w.step(&inputs);
+            let fighter = w.fighter(w.players[0]);
+            let current = fighter.montages.montage.as_ref().unwrap();
+            assert_eq!(w.names.str(current.montage.name), "@mod.example.cairn.Palm");
+            assert_eq!(!fighter.montages.active_hits.is_empty(), (4..8).contains(&tick), "{opponent:?} tick {tick}");
+        }
+    }
 }

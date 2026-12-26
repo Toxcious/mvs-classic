@@ -38,6 +38,7 @@ pub type CondFn = fn(&mut World, FighterId) -> bool;
 /// twice), so they are one table here.
 #[derive(Clone, Copy, Debug)]
 pub enum Condition {
+    Shared(crate::combat::conditions::Predicate<crate::names::Name>),
     Fn(CondFn),
     /// A class with state per fighter (`CondClass`): the state is the fighter's, the behaviour a `match` in
     /// `combat::conditions`.

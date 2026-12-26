@@ -30,6 +30,9 @@ impl StateHash for Name {
 #[derive(Clone, Debug)]
 pub struct Names {
     set: IndexSet<Box<str>>,
+    /// Match-local portion of the condition table, shared with every rollback copy.
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) conditions: std::collections::BTreeMap<(Name, Name), crate::registry::entries::Condition>,
 }
 
 impl Default for Names {
@@ -39,7 +42,11 @@ impl Default for Names {
         for s in CODE {
             set.insert(Box::from(*s));
         }
-        Names { set }
+        Names {
+            set,
+            #[cfg(feature = "custom-fighters")]
+            conditions: Default::default(),
+        }
     }
 }
 
