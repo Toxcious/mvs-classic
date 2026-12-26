@@ -9,9 +9,9 @@ use std::collections::HashMap;
 
 use mvs_data::value::{Props, Value};
 use mvs_sim::World;
-use mvs_sim::actors::ActorRef;
 use mvs_sim::actors::projectile::{AttachParentOut, Projectile, ProjectileExt, attach_parent};
 use mvs_sim::actors::world_actor::WorldActorState;
+use mvs_sim::actors::{ActorId, ActorRef};
 use mvs_sim::chars::bugs::charm::charmed;
 use mvs_sim::chars::bugs::perks::SHOCKWAVE;
 use mvs_sim::chars::bugs::rockets::{ROCKET_F, ROCKET_UP, at_smoke};
@@ -348,32 +348,46 @@ struct Pending {
     /// The world tick the Delay ends at.
     due: i32,
     owner: i32,
-    /// The entered tunnel (the latent action's).
-    x: f64,
-    y: f64,
-    /// The closest (the cast variable).
-    tx: f64,
-    ty: f64,
+    /// The entered tunnel's sequence number (the latent action's).
+    from: i32,
+    /// The closest's (the cast variable).
+    to: i32,
 }
 
-/// A tunnel's hole: its place (a rollback's other tunnel under the same sequence number is another) and its handle.
+/// A tunnel's hole: whose tunnel it is and when that was made (a rollback's other tunnel under the same sequence
+/// number is another; its place is no mark, a tunnel goes with its floor), and its handle.
 #[derive(Debug)]
 struct Hole {
-    x: f64,
-    y: f64,
+    owner: i32,
+    start: mvs_sim::Real,
     h: Option<SystemId>,
 }
 
-/// A live tunnel of `owner` (a pawn's id) at (x, y), with its actor's class data's ProjectieThroughTunnelTime.
-fn live_tunnel(w: &World, owner: i32, x: f64, y: f64) -> Option<f64> {
-    w.actors.actors.iter().find_map(|(aid, a)| {
-        let WorldActorState::Tunnel(t) = &a.state else { return None };
-        if a.dead || a.owner_id != owner || f64::from(t.x) != x || f64::from(t.y) != y {
-            return None;
-        }
-        let d = actor_def(w, ActorRef::Actor(aid), a.cls);
-        Some(d.and_then(|d| d.p.get("ProjectieThroughTunnelTime")).and_then(Value::as_f64).unwrap_or(0.0))
+/// The live tunnels of `owner` (a pawn's id): the actor's id and sequence number, and its state.
+fn tunnels_of(w: &World, owner: i32) -> impl Iterator<Item = (ActorId, i32, &Tunnel)> {
+    w.actors.actors.iter().filter_map(move |(aid, a)| match &a.state {
+        WorldActorState::Tunnel(t) if !a.dead && a.owner_id == owner => Some((aid, a.seq, t)),
+        _ => None,
     })
+}
+
+/// The live tunnel of `owner` nearest (x, y), an event's place of it: its floor may have moved it since in the same
+/// step.
+fn tunnel_near(w: &World, owner: i32, [x, y]: [f32; 2]) -> Option<(ActorId, i32)> {
+    let d2 = |t: &Tunnel| (t.x - x).powi(2) + (t.y - y).powi(2);
+    tunnels_of(w, owner).min_by(|a, b| d2(a.2).total_cmp(&d2(b.2))).map(|(aid, seq, _)| (aid, seq))
+}
+
+/// Where the hole of a tunnel is (Init Facing @4043).
+fn hole_at(w: &World, (a, cls): (ActorRef, Name), t: &Tunnel) -> Attachment {
+    let ps = xyz(actor_def(w, a, cls).and_then(|d| d.p.get("PortalVFXScale")), 1.0);
+    let yaw = if t.facing_left { -90.0 } else { 90.0 };
+    let r = rotation_rows(0.0, yaw * DEG, 0.0);
+    Attachment {
+        loc: [0.0, f64::from(-t.x), f64::from(t.y) + ACTOR_SCALE * HOLE_Z],
+        rot: std::array::from_fn(|i| std::array::from_fn(|j| r[i * 3 + j])),
+        scale: Some(ps.map(|k| ACTOR_SCALE * k)),
+    }
 }
 
 impl Bugs {
@@ -384,7 +398,7 @@ impl Bugs {
         }
     }
 
-    /// `tunnelViews().actors`: a hole per live tunnel.
+    /// `tunnelViews().actors`: a hole per live tunnel, where the tunnel is now (it goes with its floor).
     fn tunnel_actors(&mut self, fx: &mut Fx, w: &World) {
         let live: Vec<(i32, i32, &Tunnel, (ActorRef, Name))> = w
             .actors
@@ -405,18 +419,21 @@ impl Bugs {
         for (seq, owner, t, a) in live {
             // (another tunnel under the same sequence number after a rollback)
             if let Some(r) = self.holes.get(&seq)
-                && (r.x != f64::from(t.x) || r.y != f64::from(t.y))
+                && (r.owner != owner || r.start != t.start)
             {
                 if let Some(h) = r.h {
                     fx.player.kill(h);
                 }
                 self.holes.remove(&seq);
             }
-            if self.holes.contains_key(&seq) {
+            if let Some(r) = self.holes.get(&seq) {
+                if let Some(h) = r.h {
+                    fx.player.attach(h, &hole_at(w, a, t));
+                }
                 continue;
             }
             let h = self.hole_of(fx, w, a, owner, t);
-            self.holes.insert(seq, Hole { x: f64::from(t.x), y: f64::from(t.y), h });
+            self.holes.insert(seq, Hole { owner, start: t.start, h });
         }
     }
 
@@ -424,17 +441,8 @@ impl Bugs {
         if !self.has(fx, HOLE) {
             return None;
         }
-        let (a, cls) = a;
-        let ps = xyz(actor_def(w, a, cls).and_then(|d| d.p.get("PortalVFXScale")), 1.0);
-        let yaw = if t.facing_left { -90.0 } else { 90.0 };
-        let r = rotation_rows(0.0, yaw * DEG, 0.0);
-        let at = Attachment {
-            loc: [0.0, f64::from(-t.x), f64::from(t.y) + ACTOR_SCALE * HOLE_Z],
-            rot: std::array::from_fn(|i| std::array::from_fn(|j| r[i * 3 + j])),
-            scale: Some(ps.map(|k| ACTOR_SCALE * k)),
-        };
         let team = fx.team(owner);
-        fx.player.spawn_attached(HOLE, &at, 1.0, &[("Team", team)])
+        fx.player.spawn_attached(HOLE, &hole_at(w, a, t), 1.0, &[("Team", team)])
     }
 
     /// `tunnelViews().place`: the Delay's dirt bursts that are due.
@@ -449,8 +457,10 @@ impl Bugs {
             due
         };
         for p in due {
-            if live_tunnel(w, p.owner, p.x, p.y).is_some() && live_tunnel(w, p.owner, p.tx, p.ty).is_some() {
-                self.dirt(fx, p.owner, p.tx, p.ty); // @586
+            let at =
+                |seq| tunnels_of(w, p.owner).find(|l| l.1 == seq).map(|(_, _, t)| (f64::from(t.x), f64::from(t.y)));
+            if let (Some(_), Some((x, y))) = (at(p.from), at(p.to)) {
+                self.dirt(fx, p.owner, x, y); // @586
             }
         }
     }
@@ -458,29 +468,26 @@ impl Bugs {
 
 /// The tunnel's ownEmitter: the dirt of the overlap @12025 and the Delay's second.
 fn tunnel_dirt(c: &mut CharFx, fx: &mut Fx, w: &World, e: &Event) -> bool {
-    let Event::ProjectileDeath { fighter, vfx, x, y, to, .. } = *e else { return false };
+    let Event::ProjectileDeath { cls, fighter, vfx, x, y, to, .. } = *e else { return false };
     let (Some(v), Some(to)) = (vfx, to) else { return false };
     if w.names.str(v) != DIRT {
         return false;
     }
     let b = me(c);
     b.dirt(fx, fighter, f64::from(x), f64::from(y)); // @12025
-    let Some(time) = live_tunnel(w, fighter, f64::from(x), f64::from(y)) else { return true };
-    match b.pending.iter_mut().find(|q| q.owner == fighter && q.x == f64::from(x) && q.y == f64::from(y)) {
-        Some(p) => {
-            p.tx = f64::from(to[0]);
-            p.ty = f64::from(to[1]);
-        }
+    let (Some((aid, from)), Some((_, to))) = (tunnel_near(w, fighter, [x, y]), tunnel_near(w, fighter, to)) else {
+        return true;
+    };
+    if from == to {
+        return true; // one of the two is gone already
+    }
+    match b.pending.iter_mut().find(|q| q.owner == fighter && q.from == from) {
+        Some(p) => p.to = to,
         None => {
+            let d = actor_def(w, ActorRef::Actor(aid), cls);
+            let time = d.and_then(|d| d.p.get("ProjectieThroughTunnelTime")).and_then(Value::as_f64).unwrap_or(0.0);
             let due = w.flow.tick + latent_frames(mvs_sim::math::narrow(time)) as i32 - 1;
-            b.pending.push(Pending {
-                due,
-                owner: fighter,
-                x: f64::from(x),
-                y: f64::from(y),
-                tx: f64::from(to[0]),
-                ty: f64::from(to[1]),
-            });
+            b.pending.push(Pending { due, owner: fighter, from, to });
         }
     }
     true
@@ -522,6 +529,54 @@ impl Bugs {
             self.charm.insert(id, h);
         }
     }
+}
+
+/// A tunnel's floor moves it: its hole goes with it as the one system, and another tunnel under the same sequence
+/// number (after a rollback) gets a hole of its own.
+#[test]
+fn a_moving_tunnel_keeps_its_hole() {
+    use mvs_sim::combat::buffs::spawn_buff;
+    use mvs_sim::input::NO_INPUT;
+    use mvs_sim::setup::{MatchPlayer, MatchSetup};
+
+    let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+        eprintln!("no dev store: skipped");
+        return;
+    };
+    let data = mvs_data::GameData::load(&store, &["bugs"], "trainingroomsmall").expect("Lab data");
+    let player = MatchPlayer { character: Some("bugs".into()), ..MatchPlayer::default() };
+    let setup = MatchSetup { players: vec![player.clone(), player], rules: None, ..MatchSetup::default() };
+    let mut w = World::new(data.into(), 1, &setup).expect("Lab");
+    let mut fx = Fx::new(&store, 1).expect("particles");
+    let mut bugs = Bugs::default();
+    let b = w.by_id(0).expect("Bugs");
+    let cls = w.lit("Buff_Tunneling_C");
+    spawn_buff(&mut w, b, cls, 2.0, Some(0), Some(b), true, Some(b));
+    for _ in 0..3 {
+        w.step(&[NO_INPUT, NO_INPUT]);
+    }
+    let (id, seq, _) = tunnels_of(&w, 0).next().expect("the dig's tunnel");
+    bugs.tunnel_actors(&mut fx, &w);
+    let first = bugs.holes[&seq].h.expect("the hole's system");
+    let mut draws = Vec::new();
+    let mut drawn = |fx: &mut Fx| {
+        fx.player.tick(crate::fx::STEP);
+        fx.player.draws([4000.0, 0.0, 500.0], 1.0, &mut draws);
+        draws.iter().map(|d| d.count).sum::<u32>()
+    };
+    for _ in 0..30 {
+        let WorldActorState::Tunnel(t) = &mut w.actors.actors.get_mut(id).unwrap().state else { unreachable!() };
+        (t.x, t.y) = (t.x + 5.0, t.y + 8.0);
+        bugs.tunnel_actors(&mut fx, &w);
+        assert_eq!(bugs.holes[&seq].h, Some(first), "the same hole");
+        assert!(fx.player.alive(first));
+        drawn(&mut fx);
+    }
+    assert!(drawn(&mut fx) > 0, "the hole draws");
+    let WorldActorState::Tunnel(t) = &mut w.actors.actors.get_mut(id).unwrap().state else { unreachable!() };
+    t.start += 1.0;
+    bugs.tunnel_actors(&mut fx, &w);
+    assert_ne!(bugs.holes[&seq].h, Some(first), "another tunnel's hole");
 }
 
 #[test]
