@@ -101,6 +101,7 @@ pub(crate) fn shaders() -> Vec<Shader> {
         shader!(particles, SURFACE, "SpikePS", "ps_5_0", crate::particles::SURFACE),
         shader!(lighting, SOURCE, "MainVS", "vs_5_0", lighting::SOURCE),
         shader!(lighting, SOURCE, "MainPS", "ps_5_0", lighting::SOURCE),
+        shader!(lighting, SIMPLE, "MainPS", "ps_5_0", lighting::SIMPLE),
         shader!(capture, SOURCE, "MainVS", "vs_5_0", capture::SOURCE),
         shader!(capture, SOURCE, "MainPS", "ps_5_0", capture::SOURCE),
         shader!(lighting_capture, DEPTH_FILL, "MainVS", "vs_5_0", lighting::capture::DEPTH_FILL),

@@ -1548,7 +1548,7 @@ impl Renderer {
             } else {
                 self.shadows.release();
             }
-            self.lighting.draw(&mut fr, Some(&self.shadows))?;
+            self.lighting.draw_view(&mut fr, Some(&self.shadows), stage)?;
             self.timer.mark(gpu, "lighting");
         }
         // (the port's own: the Christmas decorations lit by the scene, under the fog so the stage's haze takes them

@@ -41,6 +41,7 @@ use crate::{Error, Result};
 use shadow::SpotShadows;
 
 pub(crate) const SOURCE: &str = include_str!("lighting/deferred.hlsl");
+pub(crate) const SIMPLE: &str = concat!("#define SIMPLE_LIGHTS 1\n", include_str!("lighting/deferred.hlsl"));
 
 /// The stencil bits the base pass writes the lighting channels to (SetDepthStencilStateForBasePass 14193d4a0).
 const CHANNEL_BITS: u8 = 0x70;
@@ -269,6 +270,17 @@ struct PassRange {
     ranges: [u32; 4],
 }
 
+impl PassRange {
+    // The short shader uses 16-pixel tiles and omits tube lights and dynamic spot
+    // shadows. Check Tube.w and Shadow.z in the rows this mask actually draws.
+    // Precomputed shadows still use Shadow.x and Shadow.y in both shaders.
+    fn simple(&self, rows: &[GpuLight]) -> bool {
+        let [_, _, first, count] = self.ranges;
+        TILE == 16
+            && rows[first as usize..(first + count) as usize].iter().all(|l| l.0[4][3] == 0.0 && l.0[5][2] == 0.0)
+    }
+}
+
 /// Whether a radial light's sphere (its attenuation radius: its LightMask is 0 past it) reaches the view frustum
 /// (`to_clip` TranslatedWorldToClip, row vectors; reversed Z, no far plane). A light outside lights no pixel.
 fn in_frustum(l: &Light, origin: [f64; 3], to_clip: &M4) -> bool {
@@ -406,6 +418,7 @@ pub(crate) fn compile(src: &str, entry: &str, target: &str) -> Result<Vec<u8>> {
 pub struct Lighting {
     vs: ID3D11VertexShader,
     ps: ID3D11PixelShader,
+    simple_ps: ID3D11PixelShader,
     constants: Buffer,
     /// The light rows, grown to the largest frame's.
     lights: Option<Buffer>,
@@ -428,11 +441,15 @@ impl Lighting {
         let _ = assets;
         let vs_code = compile(SOURCE, "MainVS", "vs_5_0")?;
         let ps_code = compile(SOURCE, "MainPS", "ps_5_0")?;
-        let (mut vs, mut ps) = (None, None);
+        let simple_code = compile(SIMPLE, "MainPS", "ps_5_0")?;
+        let (mut vs, mut ps, mut simple_ps) = (None, None, None);
         // SAFETY: DXBC just compiled for this device's shader model.
         unsafe {
             gpu.dev.CreateVertexShader(&vs_code, None, Some(&mut vs)).map_err(dx("CreateVertexShader lighting"))?;
             gpu.dev.CreatePixelShader(&ps_code, None, Some(&mut ps)).map_err(dx("CreatePixelShader lighting"))?;
+            gpu.dev
+                .CreatePixelShader(&simple_code, None, Some(&mut simple_ps))
+                .map_err(dx("CreatePixelShader simple lighting"))?;
         }
         let constants =
             gpu.buffer(&BufDesc { kind: BufKind::Constant, size: (PASS_ROWS * 16) as u32, dynamic: true }, None)?;
@@ -459,6 +476,7 @@ impl Lighting {
         Ok(Lighting {
             vs: vs.expect("CreateVertexShader"),
             ps: ps.expect("CreatePixelShader"),
+            simple_ps: simple_ps.expect("CreatePixelShader"),
             constants,
             lights: None,
             tiles: None,
@@ -485,8 +503,12 @@ impl Lighting {
 
     /// The G-buffer and depth lit into SceneColor by `fr.lights`, with the frame's spot shadows.
     pub fn draw(&mut self, fr: &mut Frame, shadows: Option<&SpotShadows>) -> Result<()> {
+        self.draw_view(fr, shadows, false)
+    }
+
+    pub(crate) fn draw_view(&mut self, fr: &mut Frame, shadows: Option<&SpotShadows>, stage: bool) -> Result<()> {
         let masks = fr.list.opaque.iter().fold(0u8, |m, it| m | 1 << (it.lighting_channels & 7));
-        self.light(fr.gpu, fr.targets, fr.lights, fr.input.camera, masks, shadows)
+        self.light_passes(fr.gpu, fr.targets, fr.lights, fr.input.camera, masks, shadows, stage)
     }
 
     /// Lights `targets` (SceneColor holding the base pass's colour, the G-buffer, the depth and the channel bits in
@@ -500,6 +522,20 @@ impl Lighting {
         camera: &Camera,
         masks: u8,
         shadows: Option<&SpotShadows>,
+    ) -> Result<()> {
+        self.light_passes(gpu, targets, lights, camera, masks, shadows, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn light_passes(
+        &mut self,
+        gpu: &Gpu,
+        targets: &SceneTargets,
+        lights: &LightSet,
+        camera: &Camera,
+        masks: u8,
+        shadows: Option<&SpotShadows>,
+        stage: bool,
     ) -> Result<()> {
         let to_clip = translated_world_to_clip(camera);
         let shadow_of = |k: usize| shadows.and_then(|s| s.row_of(k));
@@ -601,12 +637,19 @@ impl Lighting {
             ctx.IASetInputLayout(None);
             ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             ctx.VSSetShader(&self.vs, None);
-            ctx.PSSetShader(&self.ps, None);
             ctx.PSSetShaderResources(0, Some(&srvs));
             ctx.PSSetSamplers(0, Some(&[Some(sampler), Some(point)]));
             ctx.PSSetConstantBuffers(0, Some(&[Some(self.constants.buf.clone())]));
         }
+        let mut previous = None;
         for (p, at) in passes.iter().zip(&tile_at) {
+            let simple = stage && p.simple(&rows);
+            if previous != Some(simple) {
+                let ps = if simple { &self.simple_ps } else { &self.ps };
+                // SAFETY: both shaders belong to this device and read the same pass layout.
+                unsafe { gpu.ctx.PSSetShader(ps, None) };
+                previous = Some(simple);
+            }
             pass[5] = p.ranges;
             pass[8] = [tiles[0], at[0], at[1], TILE];
             gpu.write_rows(&self.constants, &pass);
@@ -694,7 +737,7 @@ mod tests {
 
     #[test]
     fn passes_take_the_lights_sharing_a_channel() {
-        let set = LightSet {
+        let mut set = LightSet {
             directional: vec![light(LightKind::Directional, 1), light(LightKind::Directional, 2)],
             radial: vec![light(LightKind::Point, 2), light(LightKind::Spot, 6)],
             ..Default::default()
@@ -713,6 +756,17 @@ mod tests {
             ]
         );
         assert_eq!(rows.len(), 5);
+        let simple = |set: &LightSet, shadow: Option<u32>| {
+            let (rows, passes) = build_passes(set, 0b1_0111, [0.0; 3], &all, &|i| if i == 1 { shadow } else { None });
+            passes.iter().map(|p| p.simple(&rows)).collect::<Vec<_>>()
+        };
+        set.radial[1].shadow_channel = 2;
+        set.radial[1].cast_shadows = true;
+        assert_eq!(simple(&set, None), [true, true, true]);
+        set.radial[0].source_length = 1.0;
+        assert_eq!(simple(&set, None), [true, false, true]);
+        set.radial[0].source_length = 0.0;
+        assert_eq!(simple(&set, Some(0)), [true, false, false]);
     }
 
     #[test]
@@ -903,5 +957,6 @@ mod tests {
     fn the_shader_compiles() {
         compile(SOURCE, "MainVS", "vs_5_0").unwrap();
         compile(SOURCE, "MainPS", "ps_5_0").unwrap();
+        compile(SIMPLE, "MainPS", "ps_5_0").unwrap();
     }
 }

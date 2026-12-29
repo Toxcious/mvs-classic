@@ -1,5 +1,6 @@
-lighting.SOURCE.MainVS.vs_5_0 a630d1c137de8c4d
-lighting.SOURCE.MainPS.ps_5_0 e83ac52e3d37cdc1
+lighting.SOURCE.MainVS.vs_5_0 ad2756847830420b
+lighting.SOURCE.MainPS.ps_5_0 a772afd75a46093f
+lighting.SIMPLE.MainPS.ps_5_0 4557838a2747a1e2
 capture.SOURCE.MainVS.vs_5_0 0b3949d4e0afece1
 capture.SOURCE.MainPS.ps_5_0 97ff311451d33885
 lighting_capture.DEPTH_FILL.MainVS.vs_5_0 9916419b9874f099

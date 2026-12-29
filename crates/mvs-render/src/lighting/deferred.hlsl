@@ -254,7 +254,11 @@ float4 MainPS(float4 Svp : SV_Position) : SV_Target0
         Lit += l.ColorSpecular.rgb * DeferredLight(N, V, L, 0.5, 1.0, Src, Diffuse, Spec, a, a2, dot(N, L), 1.0);
     }
 
+#ifdef SIMPLE_LIGHTS
+    uint2 Tile = uint2(Svp.xy) / 16u;
+#else
     uint2 Tile = uint2(Svp.xy) / Tiles.w;
+#endif
     uint TileAt = Tiles.y + (Tile.y * Tiles.x + Tile.x) * Tiles.z;
     for (uint w = 0; w < Tiles.z; w++)
     {
@@ -286,14 +290,17 @@ float4 MainPS(float4 Svp : SV_Position) : SV_Target0
             uint Channel = uint(l.Shadow.x);
             if (Channel > 0)
                 m *= PrecShadow[Channel - 1];
+#ifndef SIMPLE_LIGHTS
             uint Row = uint(l.Shadow.z);
             if (Row > 0 && m > 0.0)
                 m *= SpotShadow(SpotShadows[Row - 1], P, N, l.PositionInvRadius.xyz);
+#endif
         }
         if (m > 0.0)
         {
             float Falloff = 1.0 / (d2 + 1.0);
             float NoLIn = dot(N, L), LineCos = 1.0;
+#ifndef SIMPLE_LIGHTS
             float Len = l.Tube.w;
             if (Len > 0.0)
             {
@@ -310,6 +317,7 @@ float4 MainPS(float4 Svp : SV_Position) : SV_Target0
                 InvDist = rsqrt(dot(Pc, Pc));
                 L = Pc * InvDist;
             }
+#endif
             float3 Src = float3(l.Source.xy, l.ColorSpecular.w);
             Lit += l.ColorSpecular.rgb * (m * (InvSquared ? Falloff : 1.0))
                 * DeferredLight(N, V, L, Falloff, InvDist, Src, Diffuse, Spec, a, a2, NoLIn, LineCos);
