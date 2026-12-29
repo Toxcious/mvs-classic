@@ -623,17 +623,11 @@ pub const MODS_FOLDER: &str = "Mods folder";
 pub const MODDING_GUIDE: &str = "Modding guide";
 pub const BROWSE_MODS: &str = "Browse GameBanana";
 pub const OPEN_MODS_FOLDER: &str = "Open mods folder";
-pub const MOD_LOCAL: &str = "Only you see and hear these changes.";
+pub const ENABLE_ALL: &str = "Enable all";
+pub const DISABLE_ALL: &str = "Disable all";
 pub const MOD_EMPTY: &str = "No cosmetic mods installed.";
-pub const MOD_TIP: &str = "TIP";
-pub const STAGE_MASTER: &str = "Use custom stages";
-pub const STAGE_WHERE: &str = "Use custom stages in the Lab, Local Play and custom lobbies. \
-    Matchmaking can add up to 64 downloaded stages everyone has enabled. Career credit and replays work as usual.";
 pub const STAGE_EMPTY: &str = "No custom stages installed.";
-pub const STAGE_TIP: &str = "Drop a stage folder or ZIP here. The game saves a copy for replays.";
-pub const RULE_MASTER: &str = "Use custom rules";
-pub const RULE_WHERE: &str = "Pick a mode or mutator in a custom game. Everyone needs the same rule files. \
-    Career credit and replays work as usual.";
+pub const STAGE_TIP: &str = "Drop a stage folder or ZIP here.";
 pub const RULE_EMPTY: &str = "No custom rules installed.";
 pub const RULE_TIP: &str = "Put each mode or mutator in its own folder inside mods.";
 pub const CHECKING_MOD: &str = "Checking files…";
@@ -641,7 +635,6 @@ pub fn included(detail: &str) -> String {
     if detail.is_empty() { "Included".into() } else { format!("Included  ·  {detail}") }
 }
 pub const REPLACE_MOD: &str = "Replace";
-pub const BACK_UP_MOD: &str = "Move to backup";
 pub const INSTALL_ARCHIVE: &str = "Install (I)";
 pub const SKIP_ARCHIVE: &str = "Skip (S)";
 pub fn offer_archive(file: &str) -> String {
@@ -649,11 +642,9 @@ pub fn offer_archive(file: &str) -> String {
 }
 pub const FIGHTER_BACKUP: &str = "The previous copy stays in mods/.fighter-install.";
 pub const MOD_BACKUP: &str = "The previous copy stays in mods/.mod-install.";
-pub const REPLAY_WARNING: &str = "The game keeps this stage version on your PC as long as a saved replay needs it.";
 pub const CONFIRM_KEYS: &str = "Shift + Enter to confirm   ·   Esc to cancel";
 pub const MOD_KEYS: &str = "Left / Right for tabs   ·   Up / Down for rows   ·   Enter to switch   ·   O for folder";
-pub const COSMETIC_KEYS: &str = "Ctrl + Up / Down to reorder   ·   Enter to switch   ·   Delete to remove";
-pub const MOD_DELETE_KEYS: &str = "Delete to remove";
+pub const COSMETIC_KEYS: &str = "Ctrl + Up / Down to reorder   ·   Enter to switch";
 pub fn tab_name(tab: mvs_settings::ModTab) -> &'static str {
     use mvs_settings::ModTab;
     match tab {
@@ -663,7 +654,7 @@ pub fn tab_name(tab: mvs_settings::ModTab) -> &'static str {
         ModTab::Rules => "Rules",
     }
 }
-pub const COSMETIC_TIP: &str = "Drag a .pak or ZIP here. If files clash, the lower mod wins.";
+pub const COSMETIC_TIP: &str = "Drop a .pak or ZIP here.";
 pub fn loose_manifest(file: &str) -> String {
     format!("Put {file} and its files together in a folder inside mods.")
 }
@@ -679,10 +670,7 @@ pub fn cosmetic_conflict(a: &str, b: &str) -> String {
 pub fn move_failed(path: &str, why: &str) -> String {
     format!("Couldn’t move {path}. {why}")
 }
-pub const REMOVE_MOD: &str = "Remove";
 pub const CANCEL_MOD: &str = "Cancel";
-pub const REMOVE_PAK: &str = "Move this .pak to the removed-mods folder?";
-pub const REMOVE_FAILED: &str = "Couldn’t move this mod. Check the mods folder and try again.";
 pub const MOD_2024: &str = "This mod is for the 2024 game, not the beta. It cannot be used.";
 pub const PLAY_WITHOUT_MODS: &str = "Play without cosmetics";
 pub const MODS_CURRENT: &str = "Applied";
@@ -763,7 +751,6 @@ pub const FORT_NEWS: &str = "WHAT'S NEW";
 pub const FORT_READ: &str = "Read patch notes";
 pub const FORT_INFO: &str = "GAME INFO";
 
-pub const MOD_MASTER: &str = "Use cosmetic mods";
 pub const MOD_NEXT: &str = "Changes apply the next time you press Play.";
 pub const RETRY_COPY: &str = "Retry copy";
 pub const MOD_LIBRARY: &str = "Mod library";
@@ -923,15 +910,12 @@ pub const ONLINE_RESTORED: &str = "Default online settings restored";
 pub const FIGHTER_CHECK: &str = "Checking the fighter files…";
 #[cfg(feature = "custom-fighters")]
 pub mod fighters {
-    pub const MASTER: &str = "Use custom fighters";
     pub const EMPTY: &str = "No custom fighters installed.";
-    pub const TIP: &str = "Copy the fighter’s folder into the mods folder or drag its ZIP here.";
+    pub const TIP: &str = "Drop a fighter ZIP here.";
     pub const MISSING: &str = "Reinstall this fighter or turn it off.";
     pub fn version(v: u32) -> String {
         format!("Version {v}")
     }
-    pub const WHERE: &str = "Use custom fighters in the Lab and Local Play. Matchmaking offers only fighters everyone \
-        has enabled. Custom lobbies need matching rosters. Career credit and replays work as usual.";
     pub const WRONG_ZIP: &str = "Drop one fighter ZIP at a time onto the launcher.";
     pub const UNAVAILABLE: &str = "Unavailable";
     pub const DAMAGED: &str =

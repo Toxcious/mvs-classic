@@ -325,7 +325,7 @@ authored position in the match plane. The angle uses hundredths of a degree.
 
 Copy the folder containing `stage.toml` into `data/mods/` beside your other mods. For
 Landing, the manifest should be at `data/mods/Landing/stage.toml`. In the launcher, open
-**Mods** and choose **Stages**. Turn on **Use custom stages**, check Landing and press
+**Mods** and choose **Stages**. Turn on Landing and press
 **Play**. After editing your working copy, check it, replace the installed folder and
 enable the new revision again.
 

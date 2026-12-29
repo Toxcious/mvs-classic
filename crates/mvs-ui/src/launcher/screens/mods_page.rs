@@ -1,22 +1,20 @@
 //! The Mod Library keeps category selection and installation above the scrolling list.
 
-use super::super::library::{Cursor, Key, TABS};
+use super::super::library::{Cursor, Key, TABS, Target};
 use super::super::mods::{Applied, ModRow};
 use super::super::{
     Action, Drag, FighterSwap, LibraryAction, LibraryView, ModTab, Model, Note, PageState, Tone, words as w,
 };
-use super::{body, close_button, dialog, path_box, tone};
+use super::{TOGGLE, body, close_button, dialog, path_box, toggle, tone};
 use crate::launcher::draw::*;
 use crate::launcher::fonts::Face;
 use crate::launcher::paint::{Fill, rgba};
 
 /// The pointer moves this far (page pixels) from where it took a row before the row is dragged.
 const DRAG_START: f32 = 5.0;
-// Only the mod and its switch fade. Removal, warnings and confirmations remain usable.
-const DISABLED_OPACITY: f32 = 0.48;
 const ROW_H: f32 = 80.;
 const MARK_H: f32 = 19.;
-const TOGGLE: [f32; 2] = [44.0, 24.0];
+const PAUSED_OPACITY: f32 = 0.62;
 
 /// The lines of marks a row carries.
 fn marks(r: &ModRow) -> Vec<(Tone, String)> {
@@ -144,7 +142,7 @@ pub(super) fn window(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Ve
         }
         y += 42.;
     }
-    let mut end = footer(c, st, x, wd, r[1] + r[3] - 22., out);
+    let mut end = footer(c, m, st, [x, r[1] + r[3] - 22., wd], out);
     if st.mod_tab != ModTab::Cosmetics {
         gameplay(c, m, st, [x, y, wd, end - y], out);
         if c.pointer.click && !c.hover(r) {
@@ -160,23 +158,20 @@ pub(super) fn window(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Ve
         }
         end -= 50.;
     }
-    let pane = [x, y + 1.0, wd, end - (y + 1.0)];
+    let pane = [x, y, wd, end - y];
     let mut scroll = st.mods_scroll;
     let rise = st.sweep.as_mut().map_or(0., |s| s.section_offset(c.t, 0));
     let mark = c.p.mark();
     body(c, pane, &mut scroll, |c, top| {
-        let mut start = top + 5. + rise;
-        let (next, hit) = heading(c, x, start, wd, w::MOD_MASTER, w::MOD_LOCAL, v.use_mods);
-        st.mod_cursor.mark(c, 0, x, start, 30.);
-        if hit || st.mod_cursor.hit(0, Key::Toggle) {
-            out.push(Action::ToggleUseMods);
-        }
-        start = next;
+        let mut start = notes(c, &v.notes, x, wd, top + rise);
         if let Applied::Failed(why) = &v.applied {
             start += super::notice(c, x, start, wd, &w::mods_failed(why), Tone::Bad) + 12.;
         }
-        let bottom =
-            if v.rows.is_empty() { empty(c, &v.notes, x, wd, start) } else { list(c, m, st, x, wd, start, pane, out) };
+        let bottom = if v.rows.is_empty() {
+            empty(c, x, wd, start, w::MOD_EMPTY, w::COSMETIC_TIP)
+        } else {
+            list(c, m, st, x, wd, start, pane, out)
+        };
         bottom - top - rise
     });
     if rise > 0. {
@@ -197,25 +192,9 @@ fn notes(c: &mut Canvas, notes: &[Note], x: f32, wd: f32, mut y: f32) -> f32 {
     if notes.is_empty() { y } else { y + 8.0 }
 }
 
-fn empty(c: &mut Canvas, n: &[Note], x: f32, wd: f32, y: f32) -> f32 {
-    let y = notes(c, n, x, wd, y);
-    y + c.para(Face::Body, 16., 24., x, y + 12., wd, w::MOD_EMPTY, WHITE) + 24.
-}
-
-/// A mod's on / off switch at `x`, `y`; its click (never when `disabled`: drawn off and faded).
-fn toggle(c: &mut Canvas, x: f32, y: f32, on: bool, disabled: bool) -> bool {
-    let sw = [x, y, TOGGLE[0], TOGGLE[1]];
-    let on = on && !disabled;
-    let hover = !disabled && c.clickable(sw);
-    let track = super::switch_track(on, hover);
-    let mut knob = WHITE;
-    if disabled {
-        knob[3] = 0.4;
-    }
-    c.solid(sw, track, 12.0);
-    let kx = if on { sw[0] + 22.0 } else { sw[0] + 2.0 };
-    c.solid([kx, sw[1] + 2.0, 20.0, 20.0], knob, 10.0);
-    hover && c.pointer.click
+fn empty(c: &mut Canvas, x: f32, wd: f32, y: f32, title: &str, tip: &str) -> f32 {
+    let y = y + 12. + c.para(Face::Semi, 16., 24., x, y + 12., wd, title, WHITE);
+    y + c.para(Face::Body, 14., 20., x, y + 4., wd, tip, DIM) + 16.
 }
 
 /// The list: each mod's row, the one held by the pointer drawn where the pointer takes it, a gold line where it
@@ -232,10 +211,6 @@ fn list(
     out: &mut Vec<Action>,
 ) -> f32 {
     let v = &m.mods;
-    let y = notes(c, &v.notes, x, wd, y);
-    if !v.rows.iter().any(|r| Some(&r.file) == st.remove_mod.as_ref()) {
-        st.remove_mod = None;
-    }
     let n = v.rows.len();
     // The rows' places first: the drag's landing place is the row the pointer is over.
     let mut tops = Vec::with_capacity(n);
@@ -243,16 +218,13 @@ fn list(
     for r in &v.rows {
         tops.push(ty);
         ty += row_height(r);
-        if st.remove_mod.as_ref() == Some(&r.file) {
-            ty += 66.;
-        }
     }
     let at = c.pointer.at;
     let in_pane = at.is_some_and(|[px, py]| {
         px >= pane[0] - 40.0 && px < pane[0] + pane[2] + 40.0 && py >= pane[1] - 200.0 && py < pane[1] + pane[3] + 200.0
     });
     // The drag: its landing place while held, its move when let go.
-    if st.drag.as_ref().is_some_and(|d| d.from >= n || v.rows[d.from].file != d.file) {
+    if !v.use_mods || st.drag.as_ref().is_some_and(|d| d.from >= n || v.rows[d.from].file != d.file) {
         st.drag = None;
     }
     let mut landing = None;
@@ -279,21 +251,16 @@ fn list(
             st.drag = None;
         }
     }
-    let pressed = c.pointer.down && !st.was_down && in_pane;
+    let pressed = v.use_mods && c.pressed && in_pane;
     let held = st.drag.clone();
     for (k, row) in v.rows.iter().enumerate() {
         let h = row_height(row);
         let top = tops[k];
-        let confirm = st.remove_mod.as_ref() == Some(&row.file);
-        st.mod_cursor.mark(c, k + 1, x, top, if confirm { h + 66. } else { h });
-        if v.use_mods && st.mod_cursor.hit(k + 1, Key::Toggle) {
+        st.mod_cursor.mark(c, k, x, top, h);
+        if v.use_mods && st.mod_cursor.toggled(k) {
             out.push(Action::ToggleMod(row.file.clone()));
         }
-        if st.mod_cursor.hit(k + 1, Key::Remove) {
-            st.remove_mod = Some(row.file.clone());
-            st.mod_cursor.reveal(k + 1);
-        }
-        if !confirm && (top + h < pane[1] || top > pane[1] + pane[3]) {
+        if top + h < pane[1] || top > pane[1] + pane[3] {
             continue;
         }
         let lifted = held.as_ref().is_some_and(|d| d.moved && d.from == k);
@@ -302,28 +269,8 @@ fn list(
             c.framed([x, top, wd, h], Fill::Solid(rgba(255, 255, 255, 0.015)), 1.0, LINE, 12.0);
             continue;
         }
-        let ctl = row_controls(c, row, x, wd, top, false, v.use_mods, out);
-        if c.clicked(ctl[0]) {
-            st.remove_mod = Some(row.file.clone());
-            st.mod_cursor.reveal(k + 1);
-        }
-        if confirm {
-            let at = top + h;
-            c.text(Face::Body, 14., x, at, 20., w::REMOVE_PAK, WHITE);
-            let (hit, width) = c.button(x, at + 26., w::REMOVE_MOD, true, Btn::Plain, m.adding_mod);
-            if hit || (st.mod_cursor.key == Key::Confirm && !m.adding_mod) {
-                out.push(Action::RemoveMod(row.file.clone()));
-                st.remove_mod = None;
-            }
-            let (cancel, buttons) = c.button(x + width + 10., at + 26., w::CANCEL_MOD, true, Btn::Ghost, false);
-            c.text(Face::Body, 13., x + width + buttons + 24., at + 26., 30., w::CONFIRM_KEYS, DIM);
-            if cancel {
-                st.remove_mod = None;
-            }
-        }
-        let rect = [x, top, wd, h];
-        let over_ctl = ctl.iter().any(|r| c.hover(*r));
-        if pressed && st.remove_mod.is_none() && c.hover(rect) && !over_ctl {
+        let control = row_controls(c, row, [x, top, wd], false, v.use_mods, out);
+        if pressed && c.hover([x, top, wd, h]) && !c.hover(control) {
             st.drag = Some(Drag { file: row.file.clone(), from: k, y0: at.map_or(0.0, |p| p[1]), moved: false });
         }
     }
@@ -336,24 +283,22 @@ fn list(
         let dy = at.map_or(0.0, |p| p[1] - d.y0);
         let top = tops[d.from] + dy;
         c.shadow([x, top + 10.0, wd, h], rgba(0, 0, 0, 0.5), 12.0, 24.0);
-        row_controls(c, row, x, wd, top, true, v.use_mods, &mut Vec::new());
+        row_controls(c, row, [x, top, wd], true, v.use_mods, out);
     }
     c.hline(x, ty, wd, LINE);
     ty + 6.
 }
 
-#[allow(clippy::too_many_arguments)] // A cosmetic row and its placement in the scrolling list.
 fn row_controls(
     c: &mut Canvas,
     row: &ModRow,
-    x: f32,
-    wd: f32,
-    y: f32,
+    area: [f32; 3],
     lifted: bool,
-    on: bool,
+    active: bool,
     out: &mut Vec<Action>,
-) -> [[f32; 4]; 2] {
-    if lifted || c.hover([x, y, wd, row_height(row)]) {
+) -> [f32; 4] {
+    let [x, y, wd] = area;
+    if lifted || (active && c.hover([x, y, wd, row_height(row)])) {
         c.solid(
             [x, y, wd, row_height(row)],
             if lifted { rgba(36, 57, 104, 1.) } else { rgba(255, 255, 255, 0.04) },
@@ -369,24 +314,22 @@ fn row_controls(
     icon(c, &[[12., 12.], [12., 22.]]);
     icon(c, &[[7., 4.5], [17., 9.5], [17., 13.]]);
     let right = x + wd;
-    let width = c.btn_width(w::REMOVE_MOD, false, Btn::Ghost);
-    let bx = right - 62. - width;
-
-    if toggle(c, right - TOGGLE[0], y + 28., row.on, !on || lifted) {
+    let at = [right - TOGGLE[0], y + 28.];
+    row_text(c, x, y, wd, &row.name, &row.size);
+    if !active {
+        c.p.fade_since(mark, PAUSED_OPACITY);
+    }
+    if toggle(c, at, row.on, lifted || !active) {
         out.push(Action::ToggleMod(row.file.clone()));
     }
-    row_text(c, x, y, wd - width - 150., &row.name, &row.size);
-    if !on {
-        c.p.fade_since(mark, DISABLED_OPACITY);
-    }
-    c.button(bx, y + 21., w::REMOVE_MOD, false, Btn::Ghost, lifted);
     for (i, (t, text)) in marks(row).into_iter().enumerate() {
         c.text_cut(Face::Body, 13.5, x + 72., y + 72. + i as f32 * MARK_H, MARK_H, &text, tone(t, DIM), wd - 80.);
     }
-    [[bx, y + 21., width, 38.], [right - TOGGLE[0], y + 28., TOGGLE[0], TOGGLE[1]]]
+    [at[0], at[1], TOGGLE[0], TOGGLE[1]]
 }
 
 fn row_text(c: &mut Canvas, x: f32, y: f32, wd: f32, name: &str, detail: &str) {
+    let wd = wd - 72. - TOGGLE[0] - 16.;
     c.text_cut(Face::Bold, 17., x + 72., y + 14., 26., name, WHITE, wd);
     c.text_cut(Face::Body, 14., x + 72., y + 41., 22., detail, DIM, wd);
 }
@@ -455,7 +398,7 @@ fn tabs(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, wd: f32, y: f32) 
             if selected { super::hex(0x102552, 1.) } else { WHITE },
         );
     }
-    y + 61.
+    y + 48.
 }
 
 const BOOK: super::Icon = &[
@@ -464,40 +407,66 @@ const BOOK: super::Icon = &[
 ];
 const EXTERNAL: super::Icon = &[&[[5., 19.], [19., 5.]], &[[6., 5.], [19., 5.], [19., 18.]]];
 
-/// The guide stays at the bottom right. On narrow windows the tip wraps upward beside it.
-fn footer(c: &mut Canvas, st: &PageState, x: f32, wd: f32, end: f32, out: &mut Vec<Action>) -> f32 {
-    let message = match (st.mod_tab, st.mod_cursor.at) {
-        (ModTab::Cosmetics, Some(1..)) => w::COSMETIC_KEYS,
-        (_, Some(_)) => w::MOD_KEYS,
+/// Pause just this tab, leaving the saved switches and load order intact.
+fn footer(c: &mut Canvas, m: &Model, st: &PageState, area: [f32; 3], out: &mut Vec<Action>) -> f32 {
+    let [x, end, wd] = area;
+    let y = end - 38.;
+    let cursor = &st.mod_cursor;
+    let tab = st.mod_tab;
+    let active = m.tab_active(tab);
+    let (rows, busy, action) = match tab {
         #[cfg(feature = "custom-fighters")]
-        (ModTab::Fighters, None) => w::fighters::TIP,
-        (ModTab::Stages, None) => w::STAGE_TIP,
-        (ModTab::Rules, None) => w::RULE_TIP,
-        (_, None) => w::COSMETIC_TIP,
+        ModTab::Fighters => {
+            let v = &m.fighters;
+            (v.rows.len(), v.checking || v.replace.is_some(), Action::Fighters(super::super::FighterAction::Master))
+        }
+        ModTab::Stages | ModTab::Rules => {
+            let (v, action) = if tab == ModTab::Stages {
+                (&m.stages, Action::Stages(LibraryAction::Master))
+            } else {
+                (&m.rules, Action::Rules(LibraryAction::Master))
+            };
+            (v.rows.len(), v.checking || v.replace.is_some(), action)
+        }
+        _ => (m.mods.rows.len(), false, Action::ToggleUseMods),
     };
+    let mut top = y - 14.;
+    if rows > 0 && active && cursor.at.is_some() {
+        let hint = if tab == ModTab::Cosmetics { w::COSMETIC_KEYS } else { w::MOD_KEYS };
+        c.text(Face::Body, 14., x, top - 12., 20., hint, DIM);
+        top -= 20.;
+    }
+    c.hline(x, top, wd, LINE);
+    guide(c, x, y + 29., out);
+    if rows > 0 {
+        let label = if active { w::DISABLE_ALL } else { w::ENABLE_ALL };
+        let width = c.btn_width(label, false, Btn::Plain);
+        let left = x + wd - width;
+        let focused = cursor.at == Some(Target::Master);
+        if focused {
+            c.solid([left + 6., y + 40., width - 12., 3.], GOLD, 1.);
+        }
+        if c.button(left, y, label, false, Btn::Plain, busy).0 || (!busy && focused && cursor.key == Key::Toggle) {
+            out.push(action);
+        }
+    }
+    top - 6.
+}
+
+fn guide(c: &mut Canvas, left: f32, end: f32, out: &mut Vec<Action>) {
     let label = c.width(Face::Semi, 14., 0., w::MODDING_GUIDE);
     let link = 18. + 6. + label + 4. + 16.;
-    let left = x + wd - link;
-    let inset = c.width(Face::Bold, 14., 0., w::MOD_TIP) + 10.;
-    let lines = c.lines(Face::Body, 14., wd - inset - link - 20., message);
-    let top = end - lines.len() as f32 * 20.;
-    c.hline(x, top - 14., wd, LINE);
-    c.text(Face::Bold, 14., x, top, 20., w::MOD_TIP, GOLD);
-    for (i, line) in lines.iter().enumerate() {
-        c.text(Face::Body, 14., x + inset, top + i as f32 * 20., 20., line, DIM);
-    }
     let hover = c.clickable([left - 6., end - 26., link + 12., 32.]);
     let ink = if hover { WHITE } else { CYAN };
     super::icon(c, left, end - 19., 18., 2., ink, BOOK);
     c.text(Face::Semi, 14., left + 24., end - 20., 20., w::MODDING_GUIDE, ink);
-    super::icon(c, x + wd - 16., end - 18., 16., 2.4, ink, EXTERNAL);
+    super::icon(c, left + link - 16., end - 18., 16., 2.4, ink, EXTERNAL);
     if hover {
         c.hline(left + 24., end, label, ink);
         if c.pointer.click {
             out.push(Action::ModdingGuide);
         }
     }
-    top - 22.
 }
 
 fn folder_button(c: &mut Canvas, right: f32, y: f32, out: &mut Vec<Action>) {
@@ -506,13 +475,6 @@ fn folder_button(c: &mut Canvas, right: f32, y: f32, out: &mut Vec<Action>) {
     if c.button(right - width, y, label, false, Btn::Primary, false).0 {
         out.push(Action::OpenModsFolder);
     }
-}
-
-fn heading(c: &mut Canvas, x: f32, y: f32, wd: f32, title: &str, hint: &str, on: bool) -> (f32, bool) {
-    c.text(Face::Bold, 19., x, y, 28., title, WHITE);
-    let hit = toggle(c, x + wd - TOGGLE[0], y + 2., on, false);
-    let end = y + 50. + c.para(Face::Body, 14., 20., x, y + 34., wd, hint, DIM);
-    (end, hit)
 }
 
 fn awaiting_replacement(m: &Model) -> bool {
@@ -527,38 +489,25 @@ fn gameplay(c: &mut Canvas, m: &Model, st: &mut PageState, pane: [f32; 4], out: 
     let [x, _, wd, _] = pane;
     let mut scroll = st.mods_scroll;
     body(c, pane, &mut scroll, |c, top| {
-        let start = top + 6.;
         #[cfg(feature = "custom-fighters")]
         if st.mod_tab == ModTab::Fighters {
-            return fighters(c, &m.fighters, st, x, wd, start, out) - top;
+            return fighters(c, &m.fighters, st, x, wd, top, out) - top;
         }
         let v = if st.mod_tab == ModTab::Stages { &m.stages } else { &m.rules };
-        entries(c, v, st, x, wd, start, out) - top
+        entries(c, v, st, x, wd, top, out) - top
     });
     st.mods_scroll = scroll;
 }
 
 /// Prompt details wrap so a long mod name cannot hide the version or the author.
-fn prompt(
-    c: &mut Canvas,
-    cursor: &Cursor,
-    swap: Option<&FighterSwap>,
-    tab: ModTab,
-    area: [f32; 3],
-) -> (f32, Option<bool>) {
+fn prompt(c: &mut Canvas, cursor: &Cursor, swap: &FighterSwap, tab: ModTab, area: [f32; 3]) -> (f32, Option<bool>) {
     let [x, mut y, wd] = area;
-    if let Some(swap) = swap {
-        for (label, item) in [(w::INSTALLED_MOD, &swap.old), (w::NEW_MOD, &swap.new)] {
-            y += c.para(Face::Semi, 15., 21., x, y, wd, &w::named_mod(label, item), WHITE) + 3.;
-        }
+    for (label, item) in [(w::INSTALLED_MOD, &swap.old), (w::NEW_MOD, &swap.new)] {
+        y += c.para(Face::Semi, 15., 21., x, y, wd, &w::named_mod(label, item), WHITE) + 3.;
     }
     let warning = if tab == ModTab::Fighters { w::FIGHTER_BACKUP } else { w::MOD_BACKUP };
-    let accept = if swap.is_some() { w::REPLACE_MOD } else { w::BACK_UP_MOD };
     y += c.para(Face::Body, 14., 20., x, y, wd, warning, WARN) + 6.;
-    if tab == ModTab::Stages {
-        y += c.para(Face::Body, 14., 20., x, y, wd, w::REPLAY_WARNING, WARN) + 6.;
-    }
-    let (yes, width) = c.button(x, y, accept, true, Btn::Plain, false);
+    let (yes, width) = c.button(x, y, w::REPLACE_MOD, true, Btn::Plain, false);
     let (no, width2) = c.button(x + width + 10., y, w::CANCEL_MOD, true, Btn::Ghost, false);
     c.text(Face::Body, 13., x + width + width2 + 24., y, 30., w::CONFIRM_KEYS, DIM);
     let answer = if yes || cursor.key == Key::Confirm {
@@ -584,24 +533,9 @@ fn entries(
     let stage = st.mod_tab == ModTab::Stages;
     let mut send = |a| out.push(if stage { Action::Stages(a) } else { Action::Rules(a) });
     let busy = v.checking || v.replace.is_some();
-    let remove = &mut st.remove_mod;
     let cursor = &mut st.mod_cursor;
-    if busy || !v.rows.iter().any(|r| r.managed && !r.included && remove.as_ref() == Some(&r.id)) {
-        *remove = None;
-    }
-    let (master, hint, empty) = if stage {
-        (w::STAGE_MASTER, w::STAGE_WHERE, w::STAGE_EMPTY)
-    } else {
-        (w::RULE_MASTER, w::RULE_WHERE, w::RULE_EMPTY)
-    };
-    cursor.mark(c, 0, x, y, 30.);
-    let (next, hit) = heading(c, x, y, wd, master, hint, v.on);
-    if !busy && (hit || cursor.hit(0, Key::Toggle)) {
-        send(A::Master);
-    }
-    y = next;
-    if v.replace.is_some() {
-        let (next, answer) = prompt(c, cursor, v.replace.as_ref(), st.mod_tab, [x, y, wd]);
+    if let Some(swap) = &v.replace {
+        let (next, answer) = prompt(c, cursor, swap, st.mod_tab, [x, y, wd]);
         if let Some(accept) = answer {
             send(if accept { A::Confirm } else { A::Cancel });
         }
@@ -611,17 +545,15 @@ fn entries(
     }
     y = notes(c, &v.notes, x, wd, y);
     if v.rows.is_empty() && !busy {
-        y += c.para(Face::Body, 16., 24., x, y + 12., wd, empty, WHITE) + 24.;
+        let (title, tip) = if stage { (w::STAGE_EMPTY, w::STAGE_TIP) } else { (w::RULE_EMPTY, w::RULE_TIP) };
+        return empty(c, x, wd, y, title, tip);
     }
     let right = x + wd;
     for (i, row) in v.rows.iter().enumerate() {
         let top = y;
-        let confirm = remove.as_ref() == Some(&row.id);
-        let managed = row.managed && !row.included;
         let disabled = busy || !v.on || (!row.problem.is_empty() && !row.on);
         let visible = (y + ROW_H) * c.s >= c.p.clip[1] && y * c.s < c.p.clip[3];
-        let mut toggled = cursor.hit(i + 1, Key::Toggle);
-        let mut clicked = false;
+        let mut toggled = cursor.toggled(i);
         if visible {
             c.hline(x, y, wd, LINE);
             let mark = c.p.mark();
@@ -635,46 +567,21 @@ fn entries(
                 line(&[[4., 6.], [20., 6.], [20., 19.], [4., 19.], [4., 6.]]);
                 line(&[[8., 12.], [11., 15.], [16., 10.]]);
             }
-            let width = if managed { c.btn_width(w::REMOVE_MOD, false, Btn::Ghost) } else { 0. };
             let included = row.included.then(|| w::included(&row.detail));
-            row_text(c, x, y, wd - width - 150., &row.name, included.as_deref().unwrap_or(&row.detail));
-            toggled |= toggle(c, right - TOGGLE[0], y + 28., row.on, disabled);
+            row_text(c, x, y, wd, &row.name, included.as_deref().unwrap_or(&row.detail));
             if !v.on {
-                c.p.fade_since(mark, DISABLED_OPACITY);
+                c.p.fade_since(mark, PAUSED_OPACITY);
             }
-            if managed {
-                clicked = c.button(right - 62. - width, y + 21., w::REMOVE_MOD, false, Btn::Ghost, busy).0;
-                if cursor.at == Some(i + 1) {
-                    let hint = w::MOD_DELETE_KEYS;
-                    let width = c.width(Face::Body, 12., 0., hint);
-                    c.text(Face::Body, 12., right - 62. - width, y + 58., 16., hint, DIM);
-                }
-            }
+            toggled |= toggle(c, [right - TOGGLE[0], y + 28.], row.on, disabled);
         }
         if !disabled && toggled {
             send(A::Toggle(row.id.clone()));
-        }
-        if managed && !busy && (clicked || cursor.hit(i + 1, Key::Remove)) {
-            *remove = Some(row.id.clone());
         }
         y += ROW_H;
         if !row.problem.is_empty() {
             y += c.para(Face::Body, 14., 20., x + 72., y, wd - 80., &row.problem, BAD) + 8.;
         }
-        if confirm {
-            let (next, answer) = prompt(c, cursor, None, st.mod_tab, [x, y, wd]);
-            if let Some(delete) = answer {
-                if delete {
-                    send(A::Remove(row.id.clone()));
-                }
-                *remove = None;
-            }
-            y = next;
-        }
-        cursor.mark(c, i + 1, x, top, y - top);
-        if !confirm && remove.as_ref() == Some(&row.id) {
-            cursor.reveal(i + 1);
-        }
+        cursor.mark(c, i, x, top, y - top);
     }
     c.hline(x, y, wd, LINE);
     y + 8.
@@ -693,20 +600,10 @@ fn fighters(
     use crate::launcher::{FighterAction as A, words::fighters as text};
     let mut send = |a| out.push(Action::Fighters(a));
     let cursor = &mut st.mod_cursor;
-    let remove = &mut st.remove_mod;
     let busy = v.checking || v.replace.is_some();
-    if busy || !v.rows.iter().any(|r| r.managed && remove.as_ref() == Some(&r.id)) {
-        *remove = None;
-    }
     let right = x + wd;
-    cursor.mark(c, 0, x, y, 30.);
-    let (next, hit) = heading(c, x, y, wd, text::MASTER, text::WHERE, v.on);
-    if !busy && (hit || cursor.hit(0, Key::Toggle)) {
-        send(A::Master);
-    }
-    y = next;
-    if v.replace.is_some() {
-        let (next, answer) = prompt(c, cursor, v.replace.as_ref(), st.mod_tab, [x, y, wd]);
+    if let Some(swap) = &v.replace {
+        let (next, answer) = prompt(c, cursor, swap, st.mod_tab, [x, y, wd]);
         if let Some(accept) = answer {
             send(if accept { A::Confirm } else { A::Cancel });
         }
@@ -717,13 +614,12 @@ fn fighters(
         y += c.para(Face::Body, 14., 20., x, y, wd, note, WHITE) + 10.;
     }
     if v.rows.is_empty() && !busy {
-        y += c.para(Face::Body, 16., 24., x, y + 12., wd, text::EMPTY, WHITE) + 24.;
+        return empty(c, x, wd, y, text::EMPTY, text::TIP);
     }
     for (i, r) in v.rows.iter().enumerate() {
         let top = y;
         c.hline(x, y, wd, LINE);
         let installed = r.version > 0;
-        let width = if r.managed { c.btn_width(w::REMOVE_MOD, false, Btn::Ghost) } else { 0. };
         let mark = c.p.mark();
         let tile = [x, y + 12., 56., 56.];
         c.solid(tile, rgba(92, 157, 212, 0.36), 6.);
@@ -740,37 +636,16 @@ fn fighters(
             format!("{}  ·  {}", text::version(r.version), r.creator)
         };
         let name = if installed { r.name.clone() } else { format!("{} · {}", text::UNAVAILABLE, r.id) };
-        row_text(c, x, y, wd - width - 150., &name, &detail);
-        if toggle(c, right - TOGGLE[0], y + 28., r.on, !v.on || busy)
-            || (v.on && !busy && cursor.hit(i + 1, Key::Toggle))
-        {
+        row_text(c, x, y, wd, &name, &detail);
+        if !v.on {
+            c.p.fade_since(mark, PAUSED_OPACITY);
+        }
+        let disabled = busy || !v.on;
+        if toggle(c, [right - TOGGLE[0], y + 28.], r.on, disabled) || (!disabled && cursor.toggled(i)) {
             send(A::Toggle(r.id.clone()));
         }
-        if !v.on {
-            c.p.fade_since(mark, DISABLED_OPACITY);
-        }
-        let confirm = remove.as_ref() == Some(&r.id);
-        if r.managed
-            && (c.button(right - 62. - width, y + 21., w::REMOVE_MOD, false, Btn::Ghost, busy).0
-                || (!busy && cursor.hit(i + 1, Key::Remove)))
-        {
-            *remove = Some(r.id.clone());
-        }
         y += ROW_H;
-        if confirm {
-            let (next, answer) = prompt(c, cursor, None, st.mod_tab, [x, y, wd]);
-            if let Some(delete) = answer {
-                if delete {
-                    send(A::Remove(r.id.clone()));
-                }
-                *remove = None;
-            }
-            y = next;
-        }
-        cursor.mark(c, i + 1, x, top, y - top);
-        if !confirm && remove.as_ref() == Some(&r.id) {
-            cursor.reveal(i + 1);
-        }
+        cursor.mark(c, i, x, top, y - top);
         if !r.page.is_empty() {
             y += c.para(Face::Body, 13., 18., x, y, wd, &r.page, CYAN) + 8.;
         }

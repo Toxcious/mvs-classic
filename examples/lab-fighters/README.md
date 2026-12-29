@@ -1,8 +1,8 @@
 # Trying Spark, Relay, Prism, Winch, Orbit, Eclipse, Rally, Squall and Rivet in the offline Lab
 
 To play without building anything, open **Mods** in the launcher. Drop one fighter folder, such as `spark`,
-onto the launcher. Choose the folder that contains `fighter.toml` directly. On the **Fighters** tab, turn on
-**Use custom fighters**, check Spark and press **Play**. To [install several fighters](../../docs/mods.md#custom-fighters),
+onto the launcher. Choose the folder that contains `fighter.toml` directly. In **Fighters**, choose **Enable all**
+if the switches are grey. Turn on Spark and press **Play**. To [install several fighters](../../docs/mods.md#custom-fighters),
 copy their folders side by side into `data/mods/` and check each one you want to try.
 See [Making a fighter](../../docs/making-fighters.md) to start from a text file instead.
 

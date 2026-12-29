@@ -142,8 +142,8 @@ fn servers(
         if i > 0 {
             c.hline(x + PAD, ry, wd - 2. * PAD, LINE);
         }
-        let mut right = x + wd - PAD - 44.;
-        if toggle(c, [right, ry + (ROW - 24.) * 0.5], s.on, one_left && s.on) {
+        let mut right = x + wd - PAD - TOGGLE[0];
+        if toggle(c, [right, ry + (ROW - TOGGLE[1]) * 0.5], s.on, one_left && s.on) {
             out.push(Action::ToggleServer(s.address.clone()));
         }
         right -= 22.;
@@ -166,8 +166,8 @@ fn servers(
     if rows > 1 {
         c.hline(x + PAD, ry, wd - 2. * PAD, LINE);
     }
-    let right = x + wd - PAD - 44.;
-    if toggle(c, [right, ry + (ROW - 24.) * 0.5], o.eos, one_left && o.eos) {
+    let right = x + wd - PAD - TOGGLE[0];
+    if toggle(c, [right, ry + (ROW - TOGGLE[1]) * 0.5], o.eos, one_left && o.eos) {
         out.push(Action::ToggleEos);
     }
     row_words(c, [x + PAD, ry, right - 22. - x - PAD], w::EOS_LABEL, w::EPIC_ROW, o.eos);

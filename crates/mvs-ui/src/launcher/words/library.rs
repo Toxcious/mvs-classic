@@ -9,7 +9,6 @@ pub const INSTALLED: &str = "Already installed.";
 pub const RECHECK: &str = "The files changed. Check this mod before turning it back on.";
 pub const DAMAGED: &str = "Could not read the stage and rule switches. Check content.json in the data folder.";
 pub const DUPLICATE: &str = "Two mods have the same ID. Keep one copy in the mods folder.";
-pub const REMOVED: &str = "Moved to the backup folder.";
 
 pub fn detail(kind: &str, version: &str, author: &str) -> String {
     let kind = match kind {

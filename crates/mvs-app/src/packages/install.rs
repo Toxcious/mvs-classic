@@ -149,10 +149,7 @@ fn lock_writer(dir: &Path) -> Result<fs::File, String> {
 /// An old copy from another operation may contain the player's only edits. Give it
 /// a fresh directory on the same volume, outside the roster and future recovery scans.
 fn keep_backup(path: &Path, id: &str) -> std::io::Result<()> {
-    retire(path, id, path.parent().ok_or(std::io::ErrorKind::InvalidInput)?)
-}
-
-fn retire(path: &Path, id: &str, scratch: &Path) -> std::io::Result<()> {
+    let scratch = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     if !folder(scratch) {
         return Err(std::io::ErrorKind::InvalidInput.into());
     }
@@ -794,7 +791,6 @@ impl Library {
         }
     }
     pub fn change(&mut self, data: &Path, a: FighterAction) {
-        let folder_changes = matches!(a, FighterAction::Confirm | FighterAction::Remove(_));
         let confirm = matches!(a, FighterAction::Confirm);
         self.view.note = self.apply(data, a).unwrap_or_else(|e| e);
         if confirm && self.view.replace.is_none() {
@@ -802,7 +798,7 @@ impl Library {
             // Release its staging folder even if the writer was busy.
             self.pending = None;
         }
-        if folder_changes {
+        if confirm {
             self.refresh(data);
         } else {
             self.show_settings(data);
@@ -816,8 +812,7 @@ impl Library {
             return Ok(String::new());
         }
         let _writer = writer(data)?;
-        let _library =
-            matches!(a, FighterAction::Confirm | FighterAction::Remove(_)).then(|| library_writer(data)).transpose()?;
+        let _library = matches!(a, FighterAction::Confirm).then(|| library_writer(data)).transpose()?;
         let folder = data.join(crate::launcher::folders::FIGHTERS);
         let (mut s, note) = Settings::open(data)?;
         match a {
@@ -826,18 +821,6 @@ impl Library {
                 if !s.enabled.remove(&id) {
                     s.enabled.insert(id);
                 }
-            }
-            FighterAction::Remove(id) if mvs_data::is_package_key(&id) => {
-                let target = library::resolved(&folder)?.join(&id);
-                let (_, saved) = check_destination(data, &id)?.ok_or("Missing fighter")?;
-                if self.stamp.as_ref().and_then(|s| s.receipts.get(&target)) != Some(&saved)
-                    || !self.view.rows.iter().any(|r| r.id == id && r.managed && r.version != 0)
-                {
-                    return Err("The mods folder changed. Please try again.".into());
-                }
-                retire(&target, &id, &target.with_file_name(".fighter-install")).map_err(io)?;
-                s.enabled.remove(&id);
-                self.view.rows.retain(|r| r.id != id);
             }
             FighterAction::Confirm => {
                 let confirmed = self.view.replace.take().map(|swap| swap.old);
@@ -1073,20 +1056,14 @@ mod tests {
         fs::write(&path, &bytes).unwrap();
         assert!(stage(data, &path).is_err());
         assert_eq!(on().rows[0].id, ID);
-        // turned off, and removed
         lib.change(data, FighterAction::Toggle(ID.into()));
         assert!(!lib.view.rows[0].on && on().rows.is_empty());
-        lib.change(data, FighterAction::Remove(ID.into()));
-        assert!(lib.view.rows.is_empty() && !data.join(crate::launcher::folders::FIGHTERS).join(ID).exists());
-        wait(&mut lib, data);
         drop(lib);
-        for _ in 0..2 {
-            drop(Library::open(data));
-            let scratch = data.join(SCRATCH);
-            assert_eq!(managed(&scratch.join("recovered-1").join(ID), ID).unwrap().creator, "a");
-            assert!(!scratch.join("recovered-2").exists());
-            assert!(list(&data.join("mods")).unwrap().0.is_empty());
-        }
+        let mut reopened = Library::open(data);
+        reopened.refresh(data);
+        wait(&mut reopened, data);
+        assert!(reopened.view.rows[0].managed && !reopened.view.rows[0].on);
+        assert_eq!(reopened.view.rows[0].creator, "a");
     }
 
     #[test]
@@ -1112,6 +1089,21 @@ mod tests {
         assert_eq!(Settings::load(data).unwrap().enabled, enabled);
         assert!(lib.view.rows.iter().any(|r| r.id == ID && r.version == 1 && r.on));
         assert_eq!(super::super::library::online_catalog(data).unwrap().rows.len(), 2);
+
+        lib.change(data, FighterAction::Toggle(ID.into()));
+        let selected = BTreeSet::from([other.to_owned()]);
+        for on in [false, true] {
+            lib.change(data, FighterAction::Master);
+            assert_eq!(lib.view.on, on);
+            assert_eq!(Settings::load(data).unwrap().enabled, selected);
+            assert_eq!(lib.view.rows.len(), 2);
+            assert!(lib.view.rows.iter().all(|row| row.on == (row.id == other)));
+            let active = super::super::library::online_catalog(data).unwrap();
+            assert_eq!(active.rows.len(), usize::from(on));
+            if on {
+                assert_eq!(active.rows[0].id, other);
+            }
+        }
     }
 
     #[test]
@@ -1125,10 +1117,8 @@ mod tests {
         assert!(stage(data, &archive).is_err());
         assert_eq!(fs::read_to_string(other.join("fighter.toml")).unwrap(), fighter);
         let destination = d.put(&format!("mods/{ID}"));
-        let mut lib = Library::open(data);
-        assert!(lib.apply(data, FighterAction::Remove(ID.into())).is_err());
-        assert!(destination.join("kept.txt").exists());
         assert!(stage(data, &archive).is_err());
+        assert!(destination.join("kept.txt").exists());
     }
 
     #[test]
@@ -1141,13 +1131,12 @@ mod tests {
         wait(&mut lib, data);
         assert_eq!(lib.view.rows.len(), 1);
         assert!(!lib.view.rows[0].managed);
-        assert!(lib.apply(data, FighterAction::Remove(ID.into())).is_err());
         assert!(stage(data, &d.zip("Other")).is_err());
         assert!(manual.join("kept.txt").exists());
     }
 
     #[test]
-    fn a_multi_drop_stays_off_and_a_changed_manifest_blocks_removal_and_replacement() {
+    fn a_multi_drop_stays_off_and_a_changed_manifest_blocks_replacement() {
         let d = Data::new("multi");
         let data = &d.0;
         let mut lib = Library::open(data);
@@ -1161,7 +1150,6 @@ mod tests {
         let edited = data.join("mods").join(ID);
         fs::write(edited.join("extra.txt"), "private changes").unwrap();
         assert!(lib.apply(data, FighterAction::Confirm).is_err());
-        assert!(lib.apply(data, FighterAction::Remove(ID.into())).is_err());
         assert!(edited.join("extra.txt").exists());
         fs::remove_file(edited.join("extra.txt")).unwrap();
         lib.add(data, d.zip("Other"));
@@ -1169,7 +1157,6 @@ mod tests {
         assert!(lib.view.replace.is_some());
         d.package(&format!("mods/{ID}"), ID, "Edited");
         assert!(lib.apply(data, FighterAction::Confirm).is_err());
-        assert!(lib.apply(data, FighterAction::Remove(ID.into())).is_err());
         assert!(edited.join("kept.txt").exists());
     }
 
@@ -1418,7 +1405,6 @@ mod tests {
         other.apply(&peer.0, FighterAction::Master).unwrap();
         assert!(Settings::load(&peer.0).unwrap().on);
         assert!(!Settings::load(data).unwrap().on);
-        assert!(other.apply(&peer.0, FighterAction::Remove(ID.into())).is_err());
         assert_eq!(managed(&installed, ID).unwrap().creator, "Alex");
         drop((profile, shared, other));
         lib.change(data, FighterAction::Confirm);

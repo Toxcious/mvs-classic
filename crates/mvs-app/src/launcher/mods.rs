@@ -82,7 +82,7 @@ pub struct Mods {
     adding: Option<(Receiver<Vec<Note>>, Note)>,
 }
 
-/// Keep the saved spelling for display, and the actual path and stamp for safe removal.
+/// Keep the saved spelling for display and the actual path and stamp for the mod layer.
 fn look(file: &str, path: &Path) -> Option<Seen> {
     let meta = path.symlink_metadata().ok()?;
     if !meta.is_file() {
@@ -389,65 +389,9 @@ fn classify_checked(data: &Path, path: &Path, expected: Option<super::content::S
     Ok(Picked::Cosmetic(path.to_owned()))
 }
 
-/// Keep removed files outside the scanned folder. A fresh directory avoids replacing an earlier backup.
-fn retire(dir: &Path, list: &ModList, expected: &Seen) -> std::io::Result<()> {
-    use std::{fs, io};
-    let data = dir.parent().ok_or(io::ErrorKind::InvalidInput)?.canonicalize()?;
-    let _locks = super::managed::lock(&data).map_err(io::Error::other)?;
-    let root = dir.canonicalize()?;
-    let found = Cosmetics::read(&root, list).ok_or(io::ErrorKind::InvalidInput)?;
-    let src = found.path(&expected.file).ok_or(io::ErrorKind::InvalidInput)?;
-    if look(&expected.file, src).as_ref() != Some(expected) || src.canonicalize()? != src {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let backup = data.join("removed-mods");
-    fs::create_dir_all(&backup)?;
-    if backup.canonicalize()? != backup {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let files = folders::with_sidecars(src)?;
-    for i in 1..=10000 {
-        let dest = backup.join(i.to_string());
-        match fs::create_dir(&dest) {
-            Ok(()) => {
-                for file in files {
-                    let to = dest.join(file.file_name().ok_or(io::ErrorKind::InvalidInput)?);
-                    match fs::rename(&file, &to) {
-                        // The mods folder may be a link to another drive.
-                        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-                            fs::copy(&file, &to)?;
-                            fs::remove_file(&file)?;
-                        }
-                        moved => moved?,
-                    }
-                }
-                return Ok(());
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
-    }
-    Err(io::ErrorKind::AlreadyExists.into())
-}
-
 impl Mods {
     pub fn adding(&self) -> bool {
         self.adding.is_some()
-    }
-
-    pub fn remove(&mut self, file: &str) {
-        if self.adding() || self.conflicts.iter().any(|key| key == file) {
-            return;
-        }
-        let Some(expected) = self.seen.iter().find(|e| e.file == file) else { return };
-        self.notes.clear();
-        if retire(&self.dir, &self.list, expected).is_err() {
-            self.notes.push(Note::new(w::REMOVE_FAILED, Tone::Bad));
-        } else {
-            self.list.mods.retain(|entry| entry.file != file);
-            self.save();
-        }
-        self.rescan();
     }
 
     /// The mods of the data folder `data`: its list read (none: every mod on), the folder looked at.
@@ -606,7 +550,7 @@ impl Mods {
         self.report = mvs_import::mods::read_report(store);
     }
 
-    /// The "Use mods" switch set.
+    /// Pause or resume cosmetics without changing any individual switches or their order.
     pub fn set_use(&mut self, on: bool) {
         if !self.read_only && self.list.use_mods != on {
             self.list.use_mods = on;
@@ -941,6 +885,11 @@ mod tests {
         assert!(m.cached_paks().is_empty());
         assert!(m.paks().0.is_empty() && m.view(false, false).on == 0);
         assert!(!ModList::load(&data.join("mods.json")).use_mods);
+        let mut m = Mods::new(&data);
+        m.toggle_use();
+        assert_eq!(m.paks().0, paks);
+        assert_eq!(m.cached_paks(), paks);
+        assert_eq!(ModList::load(&data.join("mods.json")), back);
         std::fs::remove_file(m.dir().join("Luffy_P.pak")).unwrap();
         m.rescan();
         assert_eq!(m.view(false, false).rows.len(), 2);
@@ -1154,9 +1103,11 @@ mod tests {
         let mut m = Mods::new(&data);
         m.toggle("cosmetics/Skin.pak");
         m.toggle("Skin.pak");
-        let mut m = Mods::new(&data);
+        let m = Mods::new(&data);
         assert_eq!(m.paks().0, [to.join("Skin.pak"), root.join("Voice.pak")]);
-        m.remove("cosmetics/Skin.pak");
+        for file in folders::with_sidecars(&to.join("Skin.pak")).unwrap() {
+            fs::remove_file(file).unwrap();
+        }
         let m = Mods::new(&data);
         assert_eq!(m.list.mods.len(), 2);
         assert_eq!(m.paks().0, [root.join("Voice.pak")]);
@@ -1328,12 +1279,11 @@ mod tests {
                 fs::write(data.join("mods.json"), format!(r#"{{"mods":[{{"file":"Skin.pak","on":{on}}}]}}"#)).unwrap();
             }
             for _ in 0..2 {
-                let mut m = Mods::new(&data);
+                let m = Mods::new(&data);
                 assert_eq!(m.view(false, false).notes.len(), 1);
                 assert_eq!(m.list.mods.len(), 1);
                 assert_eq!(m.list.mods[0].on, old.unwrap_or(true));
                 assert!(m.paks().0.is_empty());
-                m.remove("Skin.pak");
                 assert_eq!(fs::read(root.join("Skin.pak")).unwrap(), b"old");
                 assert_eq!(fs::read(to.join("Skin.pak")).unwrap(), b"new");
             }
@@ -1485,12 +1435,11 @@ mod tests {
         assert_eq!(enabled.paks().0, [other.join("mods/cosmetics/voice.pak")]);
         assert_eq!(enabled.cached_paks(), enabled.paks().0);
         assert!(Mods::new(&data).paks().0.is_empty());
-        let locks = super::super::managed::lock(&other).unwrap();
-        m.remove("voice.pak");
+        m.toggle_use();
+        m.toggle_use();
+        assert!(Mods::new(&data).paks().0.is_empty());
+        assert_eq!(Mods::new(&other).paks().0, enabled.paks().0);
         assert!(away.join("cosmetics/voice.pak").is_file());
-        drop(locks);
-        m.remove("voice.pak");
-        assert!(m.list.mods.is_empty() && data.join("removed-mods/1/voice.pak").is_file());
         for profile in [data, other] {
             #[cfg(windows)]
             fs::remove_dir(profile.join("mods")).unwrap();
@@ -1566,38 +1515,15 @@ mod tests {
         mods.last_scan = None;
         assert!(mods.poll());
         assert_eq!(mods.view(false, false).rows[0].file, "skin/look.pak");
+        // A manifest added between scans reserves the pak immediately.
+        let manifest = mods.dir.join("skin/mode.toml");
+        std::fs::write(&manifest, b"new owner").unwrap();
+        assert!(mods.paks().0.is_empty());
+        std::fs::remove_file(manifest).unwrap();
         std::fs::remove_file(file).unwrap();
         mods.last_scan = None;
         assert!(mods.poll());
         assert!(mods.view(false, false).rows.is_empty());
-        std::fs::remove_dir_all(data).unwrap();
-    }
-
-    #[test]
-    fn removal_only_moves_listed_paks_and_preserves_old_copies() {
-        let data = temp("remove");
-        let mut mods = Mods::new(&data);
-        std::fs::create_dir_all(mods.dir.join("skin")).unwrap();
-        let file = "skin/example.pak";
-        std::fs::write(data.join("outside.pak"), b"keep").unwrap();
-        for i in 1..=2u8 {
-            std::fs::write(mods.dir.join(file), [i]).unwrap();
-            std::fs::write(mods.dir.join("skin/example.sig"), [i]).unwrap();
-            mods.rescan();
-            mods.remove("../outside.pak");
-            std::fs::write(mods.dir.join("skin/mode.toml"), b"new owner").unwrap();
-            assert!(mods.paks().0.is_empty());
-            mods.remove(file);
-            assert!(mods.dir.join(file).exists());
-            std::fs::remove_file(mods.dir.join("skin/mode.toml")).unwrap();
-            mods.rescan();
-            mods.remove(file);
-            assert!(mods.view(false, false).rows.is_empty());
-            assert_eq!(std::fs::read(data.join(format!("removed-mods/{i}/example.pak"))).unwrap(), [i]);
-            assert_eq!(std::fs::read(data.join(format!("removed-mods/{i}/example.sig"))).unwrap(), [i]);
-        }
-        assert_eq!(std::fs::read(data.join("removed-mods/1/example.pak")).unwrap(), [1]);
-        assert!(data.join("outside.pak").exists());
         std::fs::remove_dir_all(data).unwrap();
     }
 

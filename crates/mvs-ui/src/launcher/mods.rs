@@ -59,7 +59,7 @@ impl ModRow {
 /// The Mods page.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModsView {
-    /// The "Use mods" switch.
+    /// Whether the saved cosmetic choices are active.
     pub use_mods: bool,
     /// The mods folder, as shown beside its buttons.
     pub folder: String,

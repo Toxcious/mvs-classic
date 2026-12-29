@@ -1,4 +1,4 @@
-//! Publish and retire complete stage and rule directories on the mods drive.
+//! Publish complete stage and rule directories on the mods drive.
 //! Replacement keeps the old directory available for recovery until publication succeeds.
 
 use mvs_pak::mods::{manifest, manifest_kind};
@@ -250,7 +250,7 @@ pub(super) fn recover(data: &Path) -> Result<(), String> {
 }
 
 /// Another profile could have been interrupted since this launcher's initial scan.
-/// Settle its pending backup before removing or replacing the current target.
+/// Settle its pending backup before replacing the current target.
 fn recover_pending(root: &Path, only: Option<&str>) -> Result<(), String> {
     let work = root.join(WORK);
     if !exists(&work)? {
@@ -327,21 +327,6 @@ pub(super) fn publish(
     result
 }
 
-pub(super) fn remove(data: &Path, target: &str, expected: &str) -> Result<(), String> {
-    let _locks = lock(data)?;
-    let root = data.join("mods").canonicalize().map_err(io)?;
-    let dest = destination(&root, target)?;
-    recover_pending(&root, Some(target))?;
-    let old = version(&dest)?;
-    if old.revision != expected {
-        return Err(format!("Check the existing copy of {target} before removing it"));
-    }
-    unique(&root, &dest, &old)?;
-    let slot = slot(&root)?;
-    Receipt { target: target.into(), old }.save(&slot)?;
-    fs::rename(&dest, slot.join("backup")).map_err(io)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn replacement_and_removal_recheck_ownership_and_keep_the_previous_files() {
+    fn replacement_rechecks_ownership_and_keeps_the_previous_files() {
         let data = std::env::temp_dir().join(format!("mvs-stage-manager-{}", std::process::id()));
         fs::create_dir(&data).unwrap();
         let (original, one) = example(&data, "First");
@@ -370,11 +355,9 @@ mod tests {
         assert!(publish(&data, &updated, target, Some(&two), &two).is_err());
         assert_eq!(fs::read(dest.join("notes.txt")).unwrap(), b"keep");
         publish(&data, &updated, target, Some(&one), &two).unwrap();
-        assert!(remove(&data, target, &one).is_err());
-        assert_eq!(mvs_stage::package::load(&dest).unwrap().revision, two);
-        remove(&data, target, &two).unwrap();
+        assert!(publish(&data, &original, target, Some(&one), &one).is_err());
         recover(&data).unwrap();
-        assert!(!dest.exists());
+        assert_eq!(mvs_stage::package::load(&dest).unwrap().revision, two);
         let backups: Vec<_> = data
             .join("mods")
             .join(WORK)
@@ -383,7 +366,7 @@ mod tests {
             .map(|entry| entry.unwrap().path().join("backup"))
             .filter(|path| path.is_dir())
             .collect();
-        assert_eq!(backups.len(), 2);
+        assert_eq!(backups.len(), 1);
         assert!(backups.iter().any(|path| path.join("notes.txt").is_file()));
         fs::remove_dir_all(&data).unwrap();
     }

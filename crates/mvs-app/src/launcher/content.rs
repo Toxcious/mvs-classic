@@ -402,7 +402,6 @@ enum Request {
     Replace(Box<Replace>),
     Master,
     Toggle(Item),
-    Remove(Item),
     Archive(PathBuf, Stamp, bool),
 }
 
@@ -421,7 +420,6 @@ fn perform(
     action: Request,
 ) -> Result<Response, String> {
     let mut result = Response::default();
-    let remove = matches!(action, Request::Remove(_));
     let mut install = |new: Item, confirmed: Option<&Item>| -> Result<(), String> {
         let old = inventory.get(tab, &new.id)?;
         if let Some(asked) = confirmed
@@ -466,23 +464,16 @@ fn perform(
                 p.rules_off = !p.rules_off
             }
         }
-        Request::Toggle(item) | Request::Remove(item) => {
+        Request::Toggle(item) => {
             let old = inventory.get(tab, &item.id)?.filter(|current| current.same(&item)).ok_or(w::CHANGED)?;
-            let managed = p.known(old).is_some_and(|c| c.managed);
-            if remove {
-                if old.included || !managed {
-                    return Err(w::MANUAL.into());
-                }
-                managed::remove(data, old.target()?, &old.revision)?;
-                p.copies.remove(&old.key());
-                result.note = Some(Note::new(w::REMOVED, Tone::Ok));
-            } else if old.included {
+            if old.included {
                 p.bridge_off = !p.bridge_off;
             } else {
                 let on = !p.checked(old);
                 if on && !old.problem.is_empty() {
                     return Err(old.problem.clone());
                 }
+                let managed = p.known(old).is_some_and(|c| c.managed);
                 p.remember(old, on, managed);
             }
         }
@@ -589,13 +580,9 @@ impl Content {
             }
             _ if self.pending.is_some() => return,
             LibraryAction::Master => Request::Master,
-            LibraryAction::Toggle(ref id) | LibraryAction::Remove(ref id) => {
-                let Ok(Some(item)) = self.inventory.get(tab, id) else { return };
-                if matches!(action, LibraryAction::Toggle(_)) {
-                    Request::Toggle(item.clone())
-                } else {
-                    Request::Remove(item.clone())
-                }
+            LibraryAction::Toggle(id) => {
+                let Ok(Some(item)) = self.inventory.get(tab, &id) else { return };
+                Request::Toggle(item.clone())
             }
         };
         self.queue.push_back((tab, command));
@@ -751,17 +738,24 @@ mod tests {
     }
 
     #[test]
-    fn manual_stages_need_approval_after_any_change_and_can_never_be_retired() {
+    fn manual_stages_need_approval_after_any_change() {
         let data = temp("manual");
         let folder = data.join("mods/handmade");
         package::landing(&folder, "landing", "Landing").unwrap();
         let scanned = change(&data, Stages, Request::Scan);
         let stage = scanned.inventory.get(Stages, "landing").unwrap().unwrap().clone();
-        assert!(!scanned.inventory.stages.rows.iter().find(|r| r.id == stage.id).unwrap().on);
+        let rows = scanned.inventory.stages.rows;
+        assert!(rows.iter().any(|r| r.included && r.on));
+        assert!(rows.iter().any(|r| r.id == stage.id && !r.on));
+        let paused = change(&data, Stages, Request::Master).inventory.stages;
+        assert!(!paused.on);
+        assert_eq!(paused.rows, rows);
+        let resumed = change(&data, Stages, Request::Master).inventory.stages;
+        assert!(resumed.on);
+        assert_eq!(resumed.rows, rows);
         let checked = change(&data, Stages, Request::Toggle(stage.clone()));
         let view = checked.inventory.stages;
         assert!(view.on && view.rows.iter().all(|r| r.on && !r.managed));
-        assert!(work(&data, Stages, Request::Remove(stage.clone()), None).is_err());
         let header = folder.join("stage.toml");
         let mut bytes = fs::read(&header).unwrap();
         bytes.extend_from_slice(b"\n# Edited\n");
@@ -801,9 +795,9 @@ mod tests {
         let new = state.inventory.get(Stages, "landing").unwrap().unwrap();
         assert_eq!(new.name, "Second");
         assert!(Profile::read(&data).unwrap().checked(new));
-        assert!(work(&data, Stages, Request::Remove(old), None).is_err());
-        change(&data, Stages, Request::Remove(new.clone()));
-        assert!(!new.path.exists());
+        assert!(work(&data, Stages, Request::Toggle(old), None).is_err());
+        assert!(Profile::read(&data).unwrap().known(new).unwrap().managed);
+        assert!(new.path.exists());
         fs::remove_dir_all(data).unwrap();
     }
 
@@ -871,8 +865,14 @@ mod tests {
         assert!(change(&data, Stages, Request::Master).inventory.offer.is_none());
         assert!(rules::Catalog::load(&data).entries[0].enabled);
         fs::write(&path, b"a new download").unwrap();
-        assert!(change(&data, Rules, Request::Master).inventory.offer.is_some());
+        let paused = change(&data, Rules, Request::Master).inventory;
+        assert!(paused.offer.is_some());
+        assert!(!paused.rules.on && paused.rules.rows[0].on);
         assert!(!rules::Catalog::load(&data).entries[0].enabled);
+        let resumed = change(&data, Rules, Request::Master).inventory;
+        assert!(resumed.rules.on && !resumed.stages.on);
+        assert_eq!(resumed.rules.rows, paused.rules.rows);
+        assert!(rules::Catalog::load(&data).entries[0].enabled);
         fs::remove_dir_all(data).unwrap();
     }
 }

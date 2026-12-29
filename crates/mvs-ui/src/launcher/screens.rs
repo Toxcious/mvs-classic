@@ -614,35 +614,39 @@ fn field(
     false
 }
 
-fn switch_track(on: bool, hover: bool) -> Rgba {
-    if !on {
-        rgba(255, 255, 255, if hover { 0.22 } else { 0.16 })
-    } else if classic() {
-        if hover { hex(0x29b5ff, 1.) } else { hex(0x1898ef, 1.) }
-    } else {
-        ORANGE
-    }
-}
+const TOGGLE: [f32; 2] = [50., 24.];
 
-/// A switch's track and knob at `at` (44 by 24); whether it was clicked. `locked`: drawn dim, it takes no click.
-fn toggle(c: &mut Canvas, at: [f32; 2], on: bool, locked: bool) -> bool {
-    let sw = [at[0], at[1], 44.0, 24.0];
-    let mut track = switch_track(on, !locked && c.hover(sw));
-    let mut knob = WHITE;
-    if locked {
-        track[3] *= 0.45;
-        knob[3] *= 0.6;
+/// Match the slant of the launcher panel. A locked switch keeps its saved position and mark.
+fn toggle(c: &mut Canvas, [x, y]: [f32; 2], on: bool, locked: bool) -> bool {
+    let hover = !locked && c.clickable([x, y, TOGGLE[0], TOGGLE[1]]);
+    let track = match (locked, on, hover) {
+        (true, true, _) => 0x4a5876,
+        (true, false, _) => 0x283654,
+        (_, true, true) => 0x229ef4,
+        (_, true, false) => 0x127ad7,
+        (_, false, true) => 0x45649d,
+        (_, false, false) => 0x304776,
+    };
+    let ink = if locked { hex(0xa0abc1, 1.) } else { WHITE };
+    let old = c.xf;
+    c.xf = Some(([1., -0.16, 0., 1.], [x, y + 12.]));
+    c.framed([x + 2., y, 46., 24.], Fill::Solid(hex(track, 1.)), 1., rgba(195, 220, 255, 0.22), 3.);
+    let knob = if on { x + 27. } else { x + 5. };
+    c.solid([knob, y + 3., 18., 18.], ink, 2.);
+    if on {
+        check(c, [x + 15., y + 12.5], 1.25, ink, 2.3);
+    } else {
+        c.solid([x + 30., y + 11., 10., 2.], if locked { ink } else { CYAN }, 1.);
     }
-    c.solid(sw, track, 12.0);
-    c.solid([if on { sw[0] + 22.0 } else { sw[0] + 2.0 }, sw[1] + 2.0, 20.0, 20.0], knob, 10.0);
-    !locked && c.clicked(sw)
+    c.xf = old;
+    hover && c.pointer.click
 }
 
 /// A switch with its label and words (styles.css .toggle.switch); whether it was clicked; the y after it.
 fn switch(c: &mut Canvas, x: f32, y: f32, wd: f32, label: &str, text: &str, on: bool) -> (bool, f32) {
     c.text(Face::Bold, 15.0, x, y, 20.0, label, WHITE);
-    let h = c.para(Face::Body, 14.0, 14.0 * 1.45, x, y + 22.0, wd - 64.0, text, DIM);
-    toggle(c, [x + wd - 44.0, y + 2.0], on, false);
+    let h = c.para(Face::Body, 14.0, 14.0 * 1.45, x, y + 22.0, wd - TOGGLE[0] - 14., text, DIM);
+    toggle(c, [x + wd - TOGGLE[0], y + 2.0], on, false);
     (c.clicked([x, y, wd, 22.0 + h]), y + 22.0 + h)
 }
 

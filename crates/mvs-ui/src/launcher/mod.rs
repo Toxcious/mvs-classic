@@ -359,7 +359,7 @@ pub struct FighterSwap {
 #[cfg(feature = "custom-fighters")]
 #[derive(Clone, Debug, PartialEq)]
 pub struct FighterRow {
-    /// Only id-named package directories may be deleted through the launcher.
+    /// Installed through the launcher and eligible for replacement.
     pub managed: bool,
     pub portrait: Option<std::sync::Arc<crate::element::LabAtlas>>,
     pub id: String,
@@ -374,7 +374,6 @@ pub struct FighterRow {
 pub enum FighterAction {
     Master,
     Toggle(String),
-    Remove(String),
     Confirm,
     Cancel,
 }
@@ -432,7 +431,6 @@ pub struct LibraryRow {
 pub enum LibraryAction {
     Master,
     Toggle(String),
-    Remove(String),
     Confirm,
     Cancel,
 }
@@ -549,14 +547,13 @@ pub enum Action {
     Fighters(FighterAction),
     Stages(LibraryAction),
     Rules(LibraryAction),
-    /// The "Use mods" switch, a mod's switch (its file), a mod moved to a place of the list.
+    /// Pause or resume cosmetics without changing any individual switch.
     ToggleUseMods,
     ToggleMod(String),
     MoveMod(String, usize),
     BrowseMods,
     ModdingGuide,
     OpenModsFolder,
-    RemoveMod(String),
     /// After an apply failed: the game without the mod layer.
     PlayWithoutMods,
     /// The title bar's buttons (launcher.ts win-min, win-close).
@@ -635,10 +632,7 @@ struct PageState {
     beta_box: String,
     /// The beta step's problem line was scrolled into view (once each time one appears).
     beta_problem_shown: bool,
-    /// (the port's own) The Mods page over Home: open, a pending removal, the list's scroll, a row
-    /// being dragged, the pointer's button last frame (a press starts a drag).
     mods: bool,
-    remove_mod: Option<String>,
     mod_tab: ModTab,
     mod_cursor: library::Cursor,
     mod_review: Option<(ModTab, FighterSwap)>,
@@ -662,9 +656,6 @@ struct Drag {
 impl PageState {
     /// Cancel the topmost interaction first.
     fn escape(&mut self, classic: bool) {
-        if self.mods && self.remove_mod.take().is_some() {
-            return;
-        }
         if classic {
             self.bar = None;
             if self.guide {
@@ -867,7 +858,6 @@ impl LauncherUi {
 
     /// Show or close the Mod Library and clear transient row interactions.
     pub fn open_mods(&mut self, open: bool) {
-        self.page.remove_mod = None;
         self.page.mod_cursor = library::Cursor::default();
         self.page.mods = open;
         self.page.mods_scroll = 0.0;
@@ -970,7 +960,6 @@ impl LauncherUi {
         let mut pointer = Pointer { at: pointer.at.map(|p| [p[0] / s, p[1] / s]), ..pointer };
         let mut out = Vec::new();
         if !self.page.mods {
-            self.page.remove_mod = None;
             self.page.mod_cursor = library::Cursor::default();
             self.page.mod_review = None;
         }
@@ -1188,6 +1177,28 @@ mod navigation_tests {
     }
 
     #[test]
+    fn online_switches_accept_the_left_edge_but_lock_the_last_connection() {
+        use super::{Action, ServerRow};
+        let Some((gpu, target, mut ui)) = launcher() else { return };
+        let mut m = Model { screen: Screen::Home, ..Model::default() };
+        m.settings.online.servers.push(ServerRow { address: "example.org".into(), on: true, ..Default::default() });
+        ui.open(false, Some(2), false, false);
+        ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 0.).unwrap();
+        let mut click = |m: &Model, y| {
+            let at = Pointer { at: Some([988., y]), click: true, ..Default::default() };
+            let actions = ui.frame(&gpu, &target, m, at, &[], &[], 1.).unwrap();
+            assert_eq!(ui.hand_cursor(), !actions.is_empty());
+            actions
+        };
+        assert!(click(&m, 346.).is_empty());
+        assert_eq!(click(&m, 406.), [Action::ToggleEos]);
+        m.settings.online.eos = true;
+        assert_eq!(click(&m, 346.), [Action::ToggleServer("example.org".into())]);
+        m.settings.online.servers[0].on = false;
+        assert!(click(&m, 406.).is_empty());
+    }
+
+    #[test]
     fn play_hand_follows_the_live_part_of_the_split_button() {
         let Some((gpu, target, mut ui)) = launcher() else { return };
         let mut m = Model { screen: Screen::Home, ..Model::default() };
@@ -1207,7 +1218,7 @@ mod navigation_tests {
 
     #[cfg(feature = "custom-fighters")]
     #[test]
-    fn fighter_controls_wait_for_the_check_and_ask_before_removing() {
+    fn fighter_controls_wait_for_the_check_and_keep_paused_rows_locked() {
         use super::{Action::Fighters, FighterAction as A, FighterRow};
 
         let Some((gpu, target, mut ui)) = launcher() else { return };
@@ -1218,7 +1229,8 @@ mod navigation_tests {
             let at = Pointer { at: Some([x, y]), click: true, ..Pointer::default() };
             ui.frame(&gpu, &target, m, at, &[], &[], 1.).unwrap()
         };
-        assert_eq!(click(&m, 1030., 213.), [Fighters(A::Master)]);
+        assert!(click(&m, 1030., 213.).is_empty());
+        assert!(click(&m, 1000., 618.).is_empty());
         assert_eq!(click(&m, 1000., 96.), [super::Action::OpenModsFolder]);
         assert!(click(&m, 800., 96.).is_empty());
         m.fighters.checking = true;
@@ -1236,14 +1248,17 @@ mod navigation_tests {
             version: 1,
             on: true,
         });
-        // At this width the fighter availability notice takes two lines.
-        let row = 330.;
+        let row = 220.;
         m.fighters.on = false;
         assert!(click(&m, 1030., row).is_empty());
+        assert_eq!(click(&m, 1000., 618.), [Fighters(A::Master)]);
         m.fighters.on = true;
-        assert_eq!(click(&m, 1030., row), [Fighters(A::Toggle(id.clone()))]);
+        assert_eq!(click(&m, 1030., row), [Fighters(A::Toggle(id))]);
         assert!(click(&m, 945., row).is_empty());
-        assert_eq!(click(&m, 410., row + 81.), [Fighters(A::Remove(id))]);
+        assert_eq!(click(&m, 1000., 618.), [Fighters(A::Master)]);
+        m.fighters.checking = true;
+        assert!(click(&m, 1000., 618.).is_empty());
+        assert!(click(&m, 1030., row + 30.).is_empty());
     }
 
     #[cfg(feature = "custom-fighters")]
@@ -1264,14 +1279,16 @@ mod navigation_tests {
             let p = Pointer { at: Some([x, y]), click: true, ..Pointer::default() };
             ui.frame(&gpu, &target, m, p, &[], &[], 1.).unwrap()
         };
-        assert!(click(&m, 1030., 310.).is_empty());
-        assert!(click(&m, 1000., 570.).is_empty());
-        assert_eq!(click(&m, 1000., 628.), [Action::ModdingGuide]);
+        assert!(click(&m, 1030., 220.).is_empty());
+        assert!(click(&m, 1000., 560.).is_empty());
+        assert_eq!(click(&m, 440., 618.), [Action::ModdingGuide]);
+        assert_eq!(click(&m, 1000., 618.), [Action::ToggleUseMods]);
         m.mods.use_mods = true;
-        assert_eq!(click(&m, 1030., 310.), [Action::ToggleMod("a.pak".into())]);
+        assert_eq!(click(&m, 1030., 220.), [Action::ToggleMod("a.pak".into())]);
+        assert!(click(&m, 880., 618.).is_empty());
         m.mods.applied = Applied::Failed("test".into());
-        assert_eq!(click(&m, 1000., 570.), [Action::PlayWithoutMods]);
-        assert_eq!(click(&m, 1000., 628.), [Action::ModdingGuide]);
+        assert_eq!(click(&m, 1000., 560.), [Action::PlayWithoutMods]);
+        assert_eq!(click(&m, 440., 618.), [Action::ModdingGuide]);
     }
 
     #[cfg(feature = "custom-fighters")]
@@ -1292,19 +1309,22 @@ mod navigation_tests {
             let p = Pointer { at: Some([x, y]), click: true, ..Pointer::default() };
             ui.frame(&gpu, &target, &m, p, &[], &[], 1.).unwrap()
         };
-        assert_eq!(click(&mut ui, 1030., 213.), [Action::ToggleUseMods]);
-        assert_eq!(click(&mut ui, 1030., 310.), [Action::ToggleMod("a.pak".into())]);
-        assert!(click(&mut ui, 945., 310.).is_empty());
-        assert_eq!(ui.page.remove_mod.as_deref(), Some("a.pak"));
-        assert_eq!(click(&mut ui, 410., 391.), [Action::RemoveMod("a.pak".into())]);
-        assert!(click(&mut ui, 500., 310.).is_empty());
+        assert_eq!(click(&mut ui, 1030., 220.), [Action::ToggleMod("a.pak".into())]);
+        assert!(click(&mut ui, 945., 220.).is_empty());
+        assert!(click(&mut ui, 410., 301.).is_empty());
         assert!(ui.mods_open() && ui.mod_tab() == super::ModTab::Cosmetics);
-        assert_eq!(click(&mut ui, 1030., 310.), [Action::ToggleMod("a.pak".into())]);
-        for (down, y) in [(true, 310.), (true, 405.), (false, 405.)] {
-            let p = Pointer { at: Some([500., y]), down, click: !down, ..Pointer::default() };
-            let actions = ui.frame(&gpu, &target, &m, p, &[], &[], 1.).unwrap();
-            if !down {
-                assert_eq!(actions, [Action::MoveMod("a.pak".into(), 1)]);
+        assert_eq!(click(&mut ui, 1030., 300.), [Action::ToggleMod("b.pak".into())]);
+        assert_eq!(click(&mut ui, 1000., 618.), [Action::ToggleUseMods]);
+        for active in [true, false] {
+            m.mods.use_mods = active;
+            for (down, y) in [(true, 220.), (true, 315.), (false, 315.)] {
+                let p = Pointer { at: Some([500., y]), down, click: !down, ..Pointer::default() };
+                let actions = ui.frame(&gpu, &target, &m, p, &[], &[], 1.).unwrap();
+                if active && !down {
+                    assert_eq!(actions, [Action::MoveMod("a.pak".into(), 1)]);
+                } else {
+                    assert!(actions.is_empty());
+                }
             }
         }
     }
@@ -1345,21 +1365,21 @@ mod navigation_tests {
     }
 
     #[test]
-    fn every_mod_tab_has_one_guide_link_beside_the_tip() {
+    fn every_mod_tab_has_one_guide_link_in_the_footer() {
         use super::{Action, library::TABS};
         let Some((gpu, target, mut ui)) = launcher_for_current_layout() else { return };
         let m = Model { screen: Screen::Home, archive: Some("example.zip".into()), ..Model::default() };
         ui.open_mods(true);
         ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 0.).unwrap();
-        let (right, y) = if tree_fort_enabled() { (1052., 628.) } else { (970., 589.) };
+        let (left, y) = if tree_fort_enabled() { (371., 619.) } else { (130., 569.) };
         for &tab in TABS {
             ui.set_mod_tab(tab);
-            let hover = Pointer { at: Some([right - 70., y]), ..Pointer::default() };
+            let hover = Pointer { at: Some([left + 70., y]), ..Pointer::default() };
             ui.frame(&gpu, &target, &m, hover, &["Home"], &[], 1.).unwrap();
             assert!(ui.hand_cursor());
             // The book, text and external arrow form a single click target.
             for dx in [132., 70., 8.] {
-                let p = Pointer { at: Some([right - dx, y]), click: true, ..Pointer::default() };
+                let p = Pointer { at: Some([left + dx, y]), click: true, ..Pointer::default() };
                 assert_eq!(ui.frame(&gpu, &target, &m, p, &[], &[], 1.).unwrap(), [Action::ModdingGuide]);
                 assert_eq!(ui.mod_tab(), tab);
                 assert!(ui.mods_open());
@@ -1368,7 +1388,7 @@ mod navigation_tests {
     }
 
     #[test]
-    fn included_stages_only_toggle_and_managed_downloads_can_be_removed() {
+    fn keyboard_switches_one_mod_or_the_current_tab_and_ignores_delete() {
         use super::{
             Action::{Rules, Stages},
             LibraryAction as A, LibraryRow, ModTab,
@@ -1378,13 +1398,12 @@ mod navigation_tests {
         m.stages.on = true;
         m.stages.rows.push(LibraryRow { included: true, managed: true, id: "bridge".into(), ..Default::default() });
         m.rules.on = true;
-        m.rules.rows.push(LibraryRow { id: "rain".into(), managed: true, ..Default::default() });
+        m.rules.rows.push(LibraryRow { id: "rain".into(), managed: true, on: true, ..Default::default() });
         ui.set_mod_tab(ModTab::Stages);
         ui.open_mods(true);
         ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 0.).unwrap();
-        let click = Pointer { at: Some([945., 329.]), click: true, ..Pointer::default() };
+        let click = Pointer { at: Some([945., 220.]), click: true, ..Pointer::default() };
         assert!(ui.frame(&gpu, &target, &m, click, &[], &[], 1.).unwrap().is_empty());
-        assert!(ui.page.remove_mod.is_none());
         let mut press = |keys: &[&str]| ui.frame(&gpu, &target, &m, Pointer::default(), keys, &[], 1.).unwrap();
         assert!(press(&["Down"]).is_empty());
         assert!(press(&["C"]).is_empty());
@@ -1392,11 +1411,14 @@ mod navigation_tests {
         assert!(press(&["LeftShift", "Enter"]).is_empty());
         assert_eq!(press(&["Enter"]), [Stages(A::Toggle("bridge".into()))]);
         assert!(press(&["Right"]).is_empty());
-        assert_eq!(press(&["Enter"]), [Rules(A::Master)]);
-        assert!(press(&["Down"]).is_empty());
         assert!(press(&["Delete"]).is_empty());
-        assert!(press(&["Enter"]).is_empty());
-        assert_eq!(press(&["LeftShift", "Enter"]), [Rules(A::Remove("rain".into()))]);
+        assert!(press(&["LeftShift", "Enter"]).is_empty());
+        assert_eq!(press(&["Enter"]), [Rules(A::Toggle("rain".into()))]);
+        assert!(press(&["Down"]).is_empty());
+        assert_eq!(press(&["Enter"]), [Rules(A::Master)]);
+        assert!(press(&["Left"]).is_empty());
+        assert!(press(&["Down"]).is_empty());
+        assert_eq!(press(&["SpaceBar"]), [Stages(A::Master)]);
     }
 
     #[test]
@@ -1410,16 +1432,6 @@ mod navigation_tests {
         assert!(st.settings && !st.add_server && st.focus == Focus::None);
         st.escape(true);
         assert!(!st.settings);
-    }
-
-    #[test]
-    #[cfg(feature = "custom-fighters")]
-    fn escape_cancels_fighter_removal_before_closing_mods() {
-        let mut st = PageState { mods: true, remove_mod: Some("example".into()), ..Default::default() };
-        st.escape(true);
-        assert!(st.mods && st.remove_mod.is_none());
-        st.escape(true);
-        assert!(!st.mods);
     }
 
     #[test]

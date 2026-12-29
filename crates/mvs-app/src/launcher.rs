@@ -1621,10 +1621,6 @@ impl Launcher {
                 self.mods.move_to(&file, to);
                 self.mods_changed(host);
             }
-            Action::RemoveMod(file) => {
-                self.mods.remove(&file);
-                self.mods_changed(host);
-            }
             Action::DismissCrash => self.m.home.crash = None,
             Action::OpenCrashFolder => {
                 let dir = crash::folder(&host.data);
@@ -1653,8 +1649,7 @@ impl Launcher {
                     self.log(&w::open_failed(&e), Tone::Warn, "");
                 }
             }
-            // (the page's Use mods switch turned off, saved and seen, then Play: the apply of no mods takes the layer
-            // out first when there is one)
+            // Apply the empty layer before Play if a previous set of cosmetics is still installed.
             Action::PlayWithoutMods => {
                 self.mods.failed = None;
                 self.mods.set_use(false);

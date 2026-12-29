@@ -52,7 +52,7 @@ cancels = [{ window = "recovery", target = "Palm" }]
 2. Replace `yourname` in the `id` with your own name. Start with a lowercase letter, then use lowercase letters and digits.
 3. Open the launcher's **Mods** page, and drop the `palm` folder onto the launcher. The
    launcher checks the package and installs a copy in `data/mods/<id>`.
-4. On the **Fighters** tab, turn on **Use custom fighters** and check Palm.
+4. In **Fighters**, choose **Enable all** if the switches are grey. Make sure Palm is on.
 5. Start the game and open the Lab. Pause and choose Palm as your fighter.
 
 You should see a plain robot body, because this fighter has no model yet. It can walk, jump and dodge. Stand next to the
@@ -507,17 +507,16 @@ Use an HTTPS address of up to 200 bytes without spaces.
 page = "https://example.com/palm"
 ```
 
-Players drop the ZIP onto the launcher and turn on **Use custom fighters**. A single new fighter
-comes checked. If a ZIP contains several mods, choose the fighters you want on the **Fighters**
-tab. Updates keep existing choices.
+Players drop the ZIP onto the launcher and choose their fighters in **Fighters**.
+Updates keep existing choices.
 
 ### Updates and backups
 
 For an update, raise `version` by one and keep the `id`. The launcher asks before replacing its copy.
-A new `id` is a different fighter. To take a fighter out of the library, choose **Remove** and then
-**Move to backup**.
+A new `id` is a different fighter. To remove a fighter, turn it off, choose **Open mods folder**
+and move its folder out of the library.
 
-The previous copy of a replaced or removed fighter stays in
+The previous copy of a replaced fighter stays in
 `data/mods/.fighter-install/recovered-<number>/<id>/`. To restore it, move the current copy out
 of the library first, move the saved `<id>` folder directly into `data/mods` and check its switch.
 
