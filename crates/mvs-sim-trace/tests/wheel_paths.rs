@@ -311,6 +311,62 @@ fn the_clock_counts_from_the_match_start_or_the_first_step() {
 }
 
 #[test]
+fn time_up_neither_opens_a_loan_nor_collects_one_before_the_tiebreak() {
+    use mvs_sim::events::Tiebreak;
+    use mvs_sim::setup::MATCH_START_TICKS;
+
+    for (duration, loan) in [(1.0, false), (2.0, true)] {
+        let mut s = setup(&["Chaos_BuyNowPayLater"], 1.0, true);
+        s.rules.as_mut().unwrap().duration = duration;
+        let Some(mut h) = harness::fresh(&s, 11) else { return };
+        for _ in 0..MATCH_START_TICKS {
+            h.step_recorded();
+        }
+        assert!(h.w.flow.match_started);
+        let (a, b) = (h.fighter(0), h.fighter(1));
+        h.w.fighter_mut(a).stats.damage = 60.0;
+        h.w.fighter_mut(b).stats.damage = 10.0;
+        // The intro starts the match before advancing the tick, using one tick of the first window.
+        let first = usize::try_from(status(&h.w).unwrap().ticks_left.unwrap()).unwrap();
+        if loan {
+            assert_eq!(changes(&mut h, first), [0]);
+            mvs_sim::combat::hit::apply_direct_damage(&mut h.w, b, 10.0, Some(a));
+            let players = &h.w.wheel.as_ref().unwrap().risk.players;
+            assert_eq!((players[0].timed.debt, players[1].timed.debt), (50.0, 10.0));
+        }
+        assert!(changes(&mut h, if loan { 60 } else { first }).is_empty());
+        assert!(h.w.events.iter().any(|e| matches!(e, Event::TimeUp { tiebreak: Some(Tiebreak::LowerDamage) })));
+        assert_eq!(h.w.flow.winning_team, h.w.fighter(if loan { a } else { b }).team.team);
+        h.step_recorded();
+        assert!(h.w.wheel.as_ref().unwrap().risk.players.is_empty());
+        assert_eq!(h.w.fighter(a).stats.damage, if loan { 0.0 } else { 60.0 });
+        assert_eq!(h.w.fighter(b).stats.damage, 10.0);
+    }
+}
+
+#[test]
+fn a_plain_window_keeps_lab_pins_running() {
+    use mvs_sim::sandbox::{self, mutators};
+    use mvs_sim::world::wheel_combat;
+
+    let Some(mut h) = harness::fresh(&setup(&["Chaos_MoonJump"], 10.0, false), 11) else { return };
+    idle(&mut h, 120);
+    sandbox::enable(&mut h.w);
+    mutators::spin(&mut h.w, "Chaos_MoonJump").unwrap();
+    idle(&mut h, 599);
+    for key in ["Chaos_PressureCooker", "Chaos_Overload"] {
+        mutators::set(&mut h.w, key, true).unwrap();
+    }
+    assert!(changes(&mut h, 1).is_empty());
+    assert_eq!(status(&h.w).unwrap().current, None);
+    let (a, b) = (h.fighter(0), h.fighter(1));
+    mvs_sim::combat::hit::apply_direct_damage(&mut h.w, b, 10.0, Some(a));
+    assert_eq!(wheel_combat::gauges(&h.w, a).charge, 0.25);
+    idle(&mut h, 300);
+    assert_eq!(h.w.fighter(a).stats.damage, 40.0);
+}
+
+#[test]
 fn hot_potato_blasts_on_time_without_a_replacement() {
     let Some(mut h) = harness::fresh(&setup(&["Chaos_HotPotato"], 3.0, false), 11) else { return };
     first_change(&mut h);

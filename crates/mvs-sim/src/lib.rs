@@ -66,7 +66,7 @@ pub type Clock = f64;
 
 /// The sim's numerics version: two games of another one step apart (their desync hashes differ), so it is a part
 /// of the online compatibility id. Raised on every change to the sim's floating-point results.
-pub const NUMERICS_VERSION: u32 = 7;
+pub const NUMERICS_VERSION: u32 = 8;
 
 pub mod math;
 pub use math::real;

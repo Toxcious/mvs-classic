@@ -426,6 +426,15 @@ pub fn wheel_latent(w: &mut World) {
     }
     let window = window_ticks(w);
     let warn = ticks(wheel(w).warn).min(window);
+    // The match timer runs later this tick. A window that cannot start before TimeUp must never be
+    // announced or opened. Leave the last one in place for scoring and cancel its debt on match_over.
+    if w.flow.match_started
+        && let Some(rules) = w.setup.rules
+        && rules.duration > 0.0
+        && state(w).change_at - w.flow.match_start_tick >= blast::js_ticks(rules.duration)
+    {
+        return;
+    }
     if state(w).next < 0 && tick >= state(w).change_at - warn {
         let next = draw(w, -1);
         state_mut(w).next = next;
@@ -453,8 +462,9 @@ pub fn wheel_latent(w: &mut World) {
     st.next = -1;
     st.also = st.also_next;
     st.also_next = -1;
+    // A plain window can still have pinned Lab rules whose timers and counters need to run.
+    begin_window(w);
     if next >= 0 {
-        begin_window(w);
         w.events.push(Event::WheelChange { index: next });
     }
 }
