@@ -3,7 +3,7 @@
 //! must hash as the saved one, and every tick after must equal the straight run: the same events and hash as a World
 //! that never left, and the same trace frame as the baseline's.
 //!
-//! A sample of the matches, each its first 6000 ticks, by default; all 128 whole with `MVS_ROLLBACK_ALL=1`. Without
+//! A sample of the matches, each its first 6000 ticks, by default; all whole with `MVS_ROLLBACK_ALL=1`. Without
 //! traces or a store nothing is checked.
 
 use crate::common;
@@ -18,11 +18,11 @@ use mvs_sim::snapshot::SnapshotRing;
 use mvs_sim::state::hash_of;
 use mvs_sim::{InputState, World};
 use mvs_sim_trace::run::{Filter, baseline};
-use mvs_sim_trace::{Book, bots_for, frame_of, input_of, world_for};
+use mvs_sim_trace::{Book, bots_for, frame_of, input_of, page_calls, world_for};
 use mvs_trace::{Field, Trace};
 
 /// The matches of the default run: one per kind of match (combat, bots, the Expert bot, items, minions, mutators,
-/// the Chaos Wheel, stages, modes).
+/// the Chaos Wheel, stages, modes, tutorial calls).
 const SAMPLE: &[&str] = &[
     "m5-combat",
     "m4-flow",
@@ -38,6 +38,7 @@ const SAMPLE: &[&str] = &[
     "wheel-combat",
     "stage-m011",
     "lab-picture",
+    "tut-walls",
 ];
 
 /// The compare of the plain trace run (`sim-trace`'s default): the known gaps of the record left out; against the
@@ -97,6 +98,9 @@ fn fuzz(name: &str, store: &mvs_store::Store, until: usize) -> Result<String, St
         let tick = u32::try_from(t).expect("a tick");
         if r.int(6.0) == 0.0 {
             ring.save(tick, &run.w);
+            // Tutorial pages can replace a player or demo controller during prediction. These belong
+            // to the offline driver, outside the session's snapshots and hash.
+            let tutorial_pawns = run.w.tutorial.as_ref().map(|_| run.w.pawn_ctl.clone());
             let h0 = hash_of(&run.w);
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a draw of 0..12")]
             let steps = 1 + r.int(12.0) as usize;
@@ -104,11 +108,15 @@ fn fuzz(name: &str, store: &mvs_store::Store, until: usize) -> Result<String, St
             run.w.predicted = true;
             for k in 0..steps {
                 let ins: Vec<InputState> = wrong.iter_mut().map(|m| m.at(t + k)).collect();
+                page_calls(&mut run.w, &trace.header, t + k);
                 run.w.step(&ins);
                 run.w.events.clear();
             }
             run.w.predicted = false;
             assert!(ring.load(tick, &mut run.w));
+            if let Some(pawns) = tutorial_pawns {
+                run.w.pawn_ctl = pawns;
+            }
             if hash_of(&run.w) != h0 {
                 return Err(format!("{name} tick {t}: the loaded state differs from the saved one"));
             }
@@ -116,6 +124,9 @@ fn fuzz(name: &str, store: &mvs_store::Store, until: usize) -> Result<String, St
         }
         let frame = trace.frame(t).map_err(|e| e.to_string())?;
         let recorded: Vec<InputState> = frame.inputs.iter().map(|i| input_of(i, &run.w, &book)).collect();
+        // A tutorial's page acts before the bots think. Replay its calls after restoring a prediction, too.
+        page_calls(&mut reference.w, &trace.header, t);
+        page_calls(&mut run.w, &trace.header, t);
         reference.step(&recorded);
         let inputs = run.step(&recorded);
         events += reference.w.events.len();

@@ -9,7 +9,7 @@
 //! and bots at the first tick K whose next [`INPUT_DELAY`] ticks the humans press nothing: the session's frame k is
 //! the trace's tick K + k.
 //!
-//! A sample of the matches, each its first 6000 ticks, by default; all whole with `MVS_ROLLBACK_ALL=1`. Without
+//! A sample of the matches, each its first 6000 ticks, by default; all peer matches whole with `MVS_ROLLBACK_ALL=1`. Without
 //! traces or a store nothing is checked.
 
 use crate::common;
@@ -124,22 +124,30 @@ fn straight(trace: &Trace, store: &mvs_store::Store, n: usize, start: usize) -> 
     Ok(s)
 }
 
-/// One match over the network: `Err` with the first thing that differs, else its counts.
+/// One match over the network. Return its counts, None for offline cases or the first difference.
 #[allow(clippy::too_many_lines, reason = "one match's run and checks, in order")]
-fn over_the_net(name: &str, store: &mvs_store::Store, until: usize) -> Result<String, String> {
+fn over_the_net(name: &str, store: &mvs_store::Store, until: usize) -> Result<Option<String>, String> {
     let trace = std::sync::Arc::new(
         Trace::read(&default_traces().join(format!("{name}.trace"))).map_err(|e| format!("{name}: {e}"))?,
     );
+    // A session only receives inputs. The offline tutorial pages also call into the World each time
+    // a lesson changes. rollback_fuzz plays these calls on both its straight and restored lines.
+    if trace.header.setup["mode"]["kind"] == "tutorial" {
+        println!("offline {name}: tutorial page calls belong to rollback_fuzz");
+        return Ok(None);
+    }
     let n = trace.len().min(until);
     let Some(start) = start_of(&trace, store, n)? else {
-        return Ok(format!("{name}: the humans never rest {INPUT_DELAY} ticks, nothing on the net"));
+        println!("offline {name}: the humans never rest {INPUT_DELAY} ticks");
+        return Ok(None);
     };
     let mut want = straight(&trace, store, n, start)?;
     let mut book0 = want.book.take();
     let (w0, b0) = want.at_start.take().ok_or_else(|| format!("{name}: no World at tick {start}"))?;
     let humans: Vec<usize> = w0.setup.players.iter().enumerate().filter(|(_, p)| !p.bot).map(|(i, _)| i).collect();
     if humans.is_empty() {
-        return Ok(format!("{name}: no human, nothing on the net"));
+        println!("offline {name}: no human");
+        return Ok(None);
     }
     // (the session's ticks: frame k is the trace's tick start + k)
     let last = u32::try_from(n - start).expect("a tick");
@@ -288,13 +296,16 @@ fn over_the_net(name: &str, store: &mvs_store::Store, until: usize) -> Result<St
         return Err(format!("{name}: the first peer never confirmed the last tick"));
     }
     let rolls: u64 = peers.iter().map(|p| p.s.stats().rollbacks).sum();
-    Ok(format!(
+    if *checked.borrow() != n - start {
+        return Err(format!("{name}: compared {} of {last} frames", checked.borrow()));
+    }
+    Ok(Some(format!(
         "{name}: {} peers from tick {start}, {} ticks, {} frames compared, {sums} checksums equal, {rolls} rollbacks, \
          {frames} frames run",
         peers.len(),
         last,
         checked.borrow()
-    ))
+    )))
 }
 
 #[test]
@@ -330,7 +341,8 @@ fn trace_matches_over_the_network() {
                     let Some(name) = names.get(i) else { break };
                     let r = over_the_net(name, &store, if all { usize::MAX } else { 6000 });
                     match &r {
-                        Ok(s) => println!("ok   {s}"),
+                        Ok(None) => continue,
+                        Ok(Some(s)) => println!("ok   {s}"),
                         Err(e) => println!("FAIL {e}"),
                     }
                     found.lock().expect("the results").push(r);
@@ -339,6 +351,7 @@ fn trace_matches_over_the_network() {
         }
     });
     let found = found.into_inner().expect("the results");
+    assert!(!found.is_empty(), "none of the recordings exercised a peer session");
     let bad: Vec<&String> = found.iter().filter_map(|r| r.as_ref().err()).collect();
     assert!(bad.is_empty(), "{} of {} matches differ: {bad:?}", bad.len(), found.len());
 }
