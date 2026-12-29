@@ -100,17 +100,20 @@ cargo dev check
 ```
 
 runs the format check and Clippy over the workspace, as the checks on GitHub do: any warning fails.
-`cargo dev check -p <crate>` checks one crate, which is much faster, and `--tests` runs the tests too.
+Repeat `-p <crate>` to limit both formatting and Clippy to the crates you changed. Add `--tests` to run
+their suites in the same command. Feature flags apply to Clippy and the tests.
 
 Custom fighters are the Cargo feature `custom-fighters`, on by default in `mvs-app` and `mvs-sim-trace`. A library
-crate checked alone (`-p mvs-sim`, `-p mvs-ui`) is built without it: add `--features custom-fighters` to a plain
-`cargo` command to check that code there. `cargo clippy -p mvs-app --no-default-features` checks the game without it.
+crate checked alone (`-p mvs-sim`, `-p mvs-ui`) is built without it. Use
+`cargo dev check -p mvs-sim --features custom-fighters` to include it or
+`cargo dev check -p mvs-app --no-default-features` to check the game without it.
 
-`cargo dev test -p <crate>` runs a crate's tests alone. Many tests need the dev store, a recording or a graphics
-device, and pass with a note when it is missing; plain `cargo test` hides that note. `cargo dev test` reads the
-notes and ends with how many of the passes checked nothing, and for lack of what. Some recordings were made with
-the unpublished TypeScript version and are not in the repo, so those tests always pass unchecked outside the
-maintainer's tree. It runs a crate's test programs side by side and names the longest.
+`cargo dev test -p <crate>` runs a crate's test programs side by side. It reports build, discovery and test
+times. Some tests pass with a note when they lack a store, recording or graphics device. The summary
+counts those notes. Empty selections, runs with only ignored tests and runs where every pass reports
+a missing input fail. A name filter makes any such note an error. For the same rule across a suite,
+use `cargo dev test --strict -p <crate>` or `cargo dev check -p <crate> --tests --strict`. Some recordings
+are private, so a full suite on a fresh checkout can have missing inputs.
 
 A crate's files in `tests/` are the modules of one program, `tests/all.rs`: list a new file there, and run one file
 with `cargo dev test -p <crate> --test all <file>::`. A test that needs a process to itself (a global allocator, state
@@ -124,7 +127,10 @@ native callback tests and scripted combat tests together. Use `MVS_STORE` to sel
 A missing store or an empty test suite fails the run. The summary separates build time from test time.
 
 - `cargo dev fighters --packages` adds the other package simulation tests and the roster sweep.
-- Add `--source` to either command to rebuild Spark and compare its bytes. This requires `wasm32v1-none`.
+- To include a local fighter in the rollback tests, set `MVS_ROLLBACK_FIGHTER` to its folder and use
+  `--packages`. Otherwise the command leaves that case out.
+- Add `--source` to either command to rebuild the scripted examples and compare their bytes.
+  This requires `wasm32v1-none`.
 - For a change to Spark alone, follow [the example](../examples/lab-fighters/README.md) to reload it in the Lab
   without rebuilding the game. Use `--source` after changing the example.
 
@@ -152,7 +158,12 @@ trace records (`crates/mvs-sim-trace/README.md` says how a new field gets record
 how a match plays leaves every match `same`. A match that differs names the tick, the field and both values, and
 prints the command that shows the recorded frame.
 
-- `cargo dev trace` runs a kept set of matches; `--all` runs every one, `--match <name>` one.
+- `cargo dev trace` runs a kept set of matches. Use `--all` for every recording or repeat `--match <name>`
+  for specific cases. Preview the names with `cargo dev trace --list --changed` before running
+  `cargo dev trace --changed`. Check the number actually compared in the summary.
+- Linked Git worktrees share the main checkout's baseline by default. Keep writes local with
+  `MVS_RUST_TRACES` for `cargo dev baseline` and `--store <dir>` for `cargo dev import`. Choose directories
+  outside the main store and baseline. The commands refuse to overwrite those shared inputs from a linked tree.
 - `cargo dev trace --help` lists the other modes.
 - Record the baseline again (`cargo dev baseline --replace`) after you import the store again, and after a change
   that is meant to change a match, once you have read what it moved.
@@ -170,7 +181,7 @@ prints the command that shows the recorded frame.
   it. Without a sound device, `--no-audio` runs without sound.
 - **`cargo dev trace` says the header names another store.** The store was imported again since the baseline was
   recorded: record it again.
-- **Tests pass although you have no store.** They checked nothing: `cargo dev test` counts those passes.
+- **Tests pass although you have no store.** Use `cargo dev test --strict` to catch reported missing inputs.
 
 ## Folders and variables the tools read
 | Name | What |
@@ -240,7 +251,9 @@ The importer's own commands build and check the cosmetic layer
 
 ## Many builds at once
 `tools/cargo-slot.ps1` runs cargo when one of a few build slots is free, at low priority, so several builds at
-once (worktrees, agents) queue instead of taking the whole machine. Plain `cargo` works too.
+once (worktrees, agents) queue instead of taking the whole machine. The script shows the profile, jobs,
+queue wait and Cargo time separately. Run it in the same Windows account and environment for a shared queue.
+Plain `cargo` works too.
 
 ## Build on Linux
 `tools/linux-build.sh` builds in the Steam Runtime "sniper" SDK container, with podman or docker, so what it builds
