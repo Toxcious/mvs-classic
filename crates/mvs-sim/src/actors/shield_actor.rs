@@ -25,7 +25,7 @@ use crate::State;
 use crate::actors::block_overlap::{self, Blocker, OBJ_HIT_BOX, Region};
 use crate::actors::projectile::{hit_collision, hit_near, truthy};
 use crate::actors::world_actor::{WorldActor, WorldActorState, actor_p, actor_place};
-use crate::actors::{ActorClass, ActorId, ActorRef, ProjectileId, WorldActorClass};
+use crate::actors::{ActorClass, ActorId, ActorRef, ItemId, ProjectileId, WorldActorClass};
 use crate::combat::boxes::{BoxSampler, BoxTables, WorldSphere};
 use crate::events::Event;
 use crate::fighter::anim::box_pose::{put_pose, sampled_boxes};
@@ -109,16 +109,19 @@ pub struct ShieldHooks {
     /// `meetsComp(pr, comp)`: whether BlockCollision's profile meets `comp`, a projectile's hit box that one call turns
     /// on.
     pub meets_comp: fn(&World, ProjectileId, Name) -> bool,
+    /// A thrown item's overlap with BlockCollision. The profile determines which body can touch it.
+    pub meets_item: fn(&World, ItemId, &Region) -> bool,
     /// `blockVisuals(x, y)`: Block Projectile Hit Visuals(Location).
     pub block_visuals: fn(&mut World, ActorId, Real, Real),
-    /// Whether BlockCollision meets the thrown items, the world actors and the portals by their HitBox-type
+    /// Whether BlockCollision meets the world actors and the portals by their HitBox-type
     /// components (`actors/block_overlap.rs`): the profile ProjectileDestructible's; false for a class whose box has
     /// another profile (WW_EvadeProjectileBlock's OverlapAllDynamic).
     pub others: bool,
 }
 
 /// The shield's own (WW_ShieldActor's) [`ShieldHooks`].
-pub const SHIELD: ShieldHooks = ShieldHooks { meets, meets_comp, block_visuals, others: true };
+pub const SHIELD: ShieldHooks =
+    ShieldHooks { meets, meets_comp, meets_item: block_overlap::item_touches, block_visuals, others: true };
 
 /// BlockCollision, for the warning of a world actor class it cannot meet.
 const BLOCK_COLLISION: Blocker =
@@ -666,8 +669,8 @@ pub fn block_visuals(w: &mut World, id: ActorId, x: Real, y: Real) {
 // The overlap is taken as the projectile's hit circle (its hitbox on) against the box in the play plane,
 // begun when it was not inside the tick before; the profile's responses to a projectile's other components (HurtBox,
 // root) are not read (`meets`; WW_EvadeProjectileBlock's OverlapAllDynamic box meets the root instead:
-// chars/wonder_woman/perks.rs). An item's, a world actor's or a portal's shapes are met as `block_overlap` takes them
-// in the play plane (a sphere or capsule as the circle at its place, a box by its bounds), by the same begun rule.
+// chars/wonder_woman/perks.rs). WW_EvadeProjectileBlock also tests a thrown item's root. The other shields take
+// the item's ThrowHitBox, world actors and portals as `block_overlap` takes them in the play plane.
 // Unverified: the projectiles, then the thrown items, then the world actors, then the portals; the order of one
 // update's begin overlaps across kinds is not read. A thrown item or a world actor is met again behind its own move
 // (`shield_moved`), the item's ahead of its hits, against the box where this frame's step placed it (the World's actors
@@ -702,7 +705,7 @@ pub fn shield_step(w: &mut World, id: ActorId) {
     }
     for i in (0..items.len()).rev() {
         let seq = items[i];
-        if !w.actors.items.iter().any(|(it, x)| x.seq == seq && block_overlap::item_touches(w, it, &r)) {
+        if !w.actors.items.iter().any(|(it, x)| x.seq == seq && (hooks.meets_item)(w, it, &r)) {
             items.remove(i);
         }
     }
@@ -735,9 +738,7 @@ pub fn shield_step(w: &mut World, id: ActorId) {
         }
         shield_begin(w, id, ActorRef::Projectile(pr));
     }
-    if hooks.others {
-        other_overlaps(w, id, &r);
-    }
+    other_overlaps(w, id, &r, hooks);
 }
 
 /// Is the world actor or portal numbered `seq` still inside BlockCollision.
@@ -747,11 +748,11 @@ fn still_inside(w: &World, id: ActorId, seq: i32, r: &Region) -> bool {
 }
 
 /// The thrown items', the world actors' and the portals' overlaps with BlockCollision (the box r) that begin now.
-fn other_overlaps(w: &mut World, id: ActorId, r: &Region) {
+fn other_overlaps(w: &mut World, id: ActorId, r: &Region, hooks: ShieldHooks) {
     let mut k = 0;
     while let Some(it) = w.actors.items.nth(k) {
         k += 1;
-        if !block_overlap::item_touches(w, it, r) {
+        if !(hooks.meets_item)(w, it, r) {
             continue;
         }
         let seq = w.actors.items.get(it).map_or(-1, |i| i.seq);
@@ -761,6 +762,9 @@ fn other_overlaps(w: &mut World, id: ActorId, r: &Region) {
         }
         s.inside_items.push(seq);
         shield_begin(w, id, ActorRef::Item(it));
+    }
+    if !hooks.others {
+        return;
     }
     let mut k = 0;
     while let Some(o) = w.actors.actors.nth(k) {
@@ -798,7 +802,7 @@ fn shield_moved(w: &mut World, id: ActorId, o: ActorRef) {
     let Some(a) = w.actors.actors.get(id) else { return };
     let hooks = hooks_of(a);
     let Some(s) = shield_of(a) else { return };
-    if a.dead || !hooks.others {
+    if a.dead {
         return;
     }
     let Some(b) = s.box_.filter(|_| live(s)) else { return };
@@ -807,7 +811,7 @@ fn shield_moved(w: &mut World, id: ActorId, o: ActorRef) {
         ActorRef::Item(it) => {
             let Some(seq) = w.actors.items.get(it).map(|i| i.seq) else { return };
             let at = s.inside_items.iter().position(|&x| x == seq);
-            if !block_overlap::item_touches(w, it, &r) {
+            if !(hooks.meets_item)(w, it, &r) {
                 if let (Some(i), Some(s)) = (at, sh_mut(w, id)) {
                     s.inside_items.remove(i);
                 }
@@ -821,7 +825,7 @@ fn shield_moved(w: &mut World, id: ActorId, o: ActorRef) {
             }
             shield_begin(w, id, o);
         }
-        ActorRef::Actor(oid) => {
+        ActorRef::Actor(oid) if hooks.others => {
             let Some(seq) = w.actors.actors.get(oid).map(|x| x.seq) else { return };
             let at = s.inside.iter().position(|&x| x == seq);
             if !block_overlap::actor_touches(w, id, oid, &r, &BLOCK_COLLISION) {

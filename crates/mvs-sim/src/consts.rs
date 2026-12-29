@@ -16,10 +16,11 @@ pub const GRAVITY_SCALE: Real = 5.25;
 pub const GROUND_FRICTION: Real = 3.0;
 /// GroundFriction x BrakingFrictionFactor
 pub const BRAKING_FRICTION: Real = GROUND_FRICTION * 5.0;
+/// BaseFighter CharMoveComp.BrakingDecelerationWalking before pawn overrides.
 pub const BRAKING_DECEL: Real = 10000.0;
 // FighterMovementComponent.MoveCommandBraking (+0xb0c; BaseFighter sets 10000). The CMC's pre-move step
 // (FUN_1410d5550) writes it to BrakingDecelerationWalking and BrakingDecelerationFalling while GroundFriction
-// differs from its BeginPlay value (a move command sets it to 0), and the BeginPlay values (10000 / 0) otherwise.
+// differs from its BeginPlay value (a move command sets it to 0), and the pawn's BeginPlay values otherwise.
 pub const MOVE_COMMAND_BRAKING: Real = 10000.0;
 /// UE ApplyVelocityBraking
 pub const BRAKE_TO_STOP_VELOCITY: Real = 10.0;

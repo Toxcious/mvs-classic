@@ -84,44 +84,51 @@ pub fn wall_slide_check(w: &mut World, f: FighterId, flags: &[NotifyRef]) {
     set_wall_slide_velocity(w, f);
 }
 
-/// `wallTrace`: the stage block, then the spawned actors' boxes of the frame that block channel 2.
+/// `wallTrace`: the stage block and the platforms that block channel 2 (WallJump).
 // Unverified: a box is met where the frame's head placed it.
 pub fn wall_trace(w: &World, f: FighterId) -> bool {
     // HandleWallSlideCheck @80854 reads CapsuleHalfHeight directly. Only the horizontal reach
     // uses GetScaledCapsuleSize (@80965).
     let fi = w.fighter(f);
-    let z0 = fi.body.y + fi.capsule.cap_half_u * WALL_SLIDE_TRACE_Z - WALL_SLIDE_TRACE_HALF;
+    let b = &fi.body;
+    let z = b.y + fi.capsule.cap_half_u * WALL_SLIDE_TRACE_Z;
+    let z0 = z - WALL_SLIDE_TRACE_HALF;
     let z1 = z0 + 2.0 * WALL_SLIDE_TRACE_HALF;
-    if wall_box_hit(w, f, &w.stage.ground, z0, z1) {
-        return true;
-    }
-    w.fighter(f).platforms.platforms.iter().any(|&pr| {
+    let reach = cap_radius(w, f) + WALL_SLIDE_TRACE_REACH;
+    let dx = b.facing_dir * reach;
+    let box_hit = |g: &Ground| {
+        let gb = Bounds::of(g);
+        if z1 <= gb.bottom || z0 >= gb.top {
+            return None;
+        }
+        if b.x > gb.left && b.x < gb.right {
+            return Some((0.0, true)); // initial overlap
+        }
+        let d = ((if b.facing_dir > 0.0 { gb.left } else { gb.right }) - b.x) * b.facing_dir;
+        (d >= 0.0 && d <= reach).then_some((d / reach, true))
+    };
+    // BoxTraceSingle @81251. A slope can block a wall even when it fails the normal check.
+    let mut first = box_hit(&w.stage.ground);
+    for &pr in &fi.platforms.platforms {
         let p = plat(w, pr);
         if p.dead || blocks_wall_jump(w, &p) != Some(true) {
-            return false;
+            continue;
         }
-        if let PlatformRef::Poly(i) = pr {
-            let b = &w.fighter(f).body;
-            let dx = b.facing_dir * (cap_radius(w, f) + WALL_SLIDE_TRACE_REACH);
-            return with_poly(w, i, |p| {
-                poly_block(w, p).sweep(b.x, (z0 + z1) * 0.5, dx, 0., 0., WALL_SLIDE_TRACE_HALF, 0.).is_some()
-            });
+        let hit = if let PlatformRef::Poly(i) = pr {
+            with_poly(w, i, |p| poly_block(w, p).sweep(b.x, z, dx, 0.0, 0.0, WALL_SLIDE_TRACE_HALF, 0.0)).map(|hit| {
+                // HandleWallSlideCheck @81636-81780 accepts an initial overlap or a near-vertical face.
+                (crate::math::narrow(hit.time), hit.initial || crate::math::narrow(hit.nx).abs() > 0.9)
+            })
+        } else {
+            box_hit(&p.ground())
+        };
+        if let Some((t, can_slide)) = hit
+            && first.is_none_or(|(time, _)| t < time)
+        {
+            first = Some((t, can_slide));
         }
-        wall_box_hit(w, f, &p.ground(), z0, z1)
-    })
-}
-
-fn wall_box_hit(w: &World, f: FighterId, g: &Ground, z0: Real, z1: Real) -> bool {
-    let gb = Bounds::of(g);
-    if z1 <= gb.bottom || z0 >= gb.top {
-        return false;
     }
-    let b = &w.fighter(f).body;
-    if b.x > gb.left && b.x < gb.right {
-        return true; // initial overlap
-    }
-    let d = ((if b.facing_dir > 0.0 { gb.left } else { gb.right }) - b.x) * b.facing_dir;
-    d >= 0.0 && d <= cap_radius(w, f) + WALL_SLIDE_TRACE_REACH
+    first.is_some_and(|(_, can_slide)| can_slide)
 }
 
 /// `wallSlideOn`: WallSlideOnServer / Multicast / Client.
@@ -283,8 +290,8 @@ struct LineHit {
     t: Real,
 }
 
-/// `traceBlock`: line trace (channel 2) against the stage block and the spawned boxes that block it; the first hit
-/// along the line (the stage block's at an equal distance). A start inside a box is a hit at the start with normal
+/// `traceBlock`: first hit against the stage block and the platforms that block channel 2 (WallJump).
+/// The stage block wins a tie. A start inside a box is a hit at the start with normal
 /// -dir (PxGeometryQuery::raycast; ConvertQueryImpactHit 1428f5e60).
 pub fn trace_block(w: &World, f: FighterId, x0: Real, y0: Real, x1: Real, y1: Real) -> Option<CornerTraceOut> {
     let mut best = trace_box(&w.stage.ground, x0, y0, x1, y1);

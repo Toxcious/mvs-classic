@@ -13,10 +13,10 @@ use crate::actors::ActorRef;
 use crate::combat::BuffClass;
 use crate::combat::HitPacket;
 use crate::combat::defense::add_temp_health_pack;
-use crate::combat::elem::elem_buff;
+use crate::combat::elem::{ElemExt, elem_buff, elem_buff_mut};
 use crate::combat::hits::apply_dealer_hit;
 use crate::combat::packet::DataVec;
-use crate::combat::perks::PerkDealer;
+use crate::combat::perks::{PerkActorExt, PerkDealer};
 use crate::events::Event;
 use crate::fighter::common::{actor_is_a, allies, buff_def, lookup_owner};
 use crate::fighter::control::{dealer_dodge_over, dealer_dodged};
@@ -71,9 +71,8 @@ fn is_ball(w: &World, a: ActorRef) -> bool {
 // Harley's and Wonder Woman's buff-actor hits.
 // Deviation: the buff actor is in no list, so what the build hands it to as an actor (the victim's taken conditions,
 // KnockedBack, HitByEnemy, EvadedAttack) gets none (combat/hits.rs `apply_dealer_hit`).
-fn distance_shot(w: &mut World, a: ActorRef, hit_player: FighterId) {
+fn distance_shot(w: &mut World, a: ActorRef, hit_player: FighterId, inst: FighterId) {
     let ActorRef::Projectile(ball) = a else { return };
-    let Some(inst) = crate::actors::world_actor::actor_owner(w, a) else { return }; // the buff's Instigator
     let d: Props = buff_def(w, ActorRef::Fighter(inst), DISTANCE_SHOT).cloned().unwrap_or_default();
     let num = |k: &str| d.get(k).and_then(Value::as_f64);
     let (dx, dy) =
@@ -149,13 +148,45 @@ fn distance_shot(w: &mut World, a: ActorRef, hit_player: FighterId) {
     // The buff ends with the ball (endActorChildren in the destroy).
 }
 
-/// DistanceShot's actor-side `on`: the 'HitEnemyPlayerFirst' broadcast of a ball's handler, `arg` the victim.
-fn distance_on(w: &mut World, a: ActorRef, i: u32, s: ActorBuffSignal, a_arg: Option<&ActorBuffArg>) -> bool {
-    let arg = a_arg.map(|x| ActorRef::Fighter(x.by));
-    debug_assert!(elem_buff(w, a, i).is_some_and(|b| b.class == BuffClass::BuffC016DistanceShot));
-    let Some(ActorRef::Fighter(by)) = arg else { return false };
-    if s == ActorBuffSignal::HitEnemyPlayerFirst && is_ball(w, a) {
-        distance_shot(w, a, by);
+fn keep_instigator(w: &mut World, a: ActorRef, i: u32, by: i32) {
+    if let Some(buff) = elem_buff_mut(w, a, i)
+        && matches!(buff.ext, ElemExt::None)
+    {
+        buff.ext = ElemExt::Perk(PerkActorExt::DistanceShot { by });
+    }
+}
+
+/// Comp_State_Manager.UpdateBuffsOnReflect @1894 supplies the new owner as Instigator for a fresh grant.
+/// GrantBuffsFromInstigator @819 on spawn leaves it implicit in the ball's original owner_id.
+fn distance_begin(w: &mut World, a: ActorRef, i: u32, from: Option<FighterId>) -> bool {
+    if let Some(from) = from
+        && is_ball(w, a)
+    {
+        let by = w.fighter(from).id;
+        keep_instigator(w, a, i, by);
+    }
+    false
+}
+
+/// Comp_ReflectProjectile @1385,2277 switches the ball to the reflector. The existing buff's GetInstigator
+/// @1406 stays with the fighter who granted it. Record that id on reflection so it survives a trace reload.
+fn distance_on(w: &mut World, a: ActorRef, i: u32, s: ActorBuffSignal, arg: Option<&ActorBuffArg>) -> bool {
+    if !matches!(s, ActorBuffSignal::Reflected | ActorBuffSignal::HitEnemyPlayerFirst) || !is_ball(w, a) {
+        return false;
+    }
+    let ActorRef::Projectile(ball) = a else { return false };
+    let Some(p) = w.actors.projectiles.get(ball) else { return false };
+    if s == ActorBuffSignal::Reflected {
+        let by = p.owner_id;
+        keep_instigator(w, a, i, by);
+    } else if let Some(hit) = arg {
+        let inst = match elem_buff(w, a, i).map(|b| &b.ext) {
+            Some(ElemExt::Perk(PerkActorExt::DistanceShot { by })) => w.by_id(*by),
+            _ => p.owner,
+        };
+        if let Some(inst) = inst {
+            distance_shot(w, a, hit.by, inst);
+        }
     }
     false
 }
@@ -187,7 +218,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     let on = |on| ActorBuffHooks { on: Some(on), ..ActorBuffHooks::default() };
     let list = [
         BuffEntry {
-            actor: Some(on(distance_on)),
+            actor: Some(ActorBuffHooks { begin: Some(distance_begin), ..on(distance_on) }),
             ..BuffEntry::new(BuffClass::BuffC016DistanceShot, BuffHooks::default())
         },
         BuffEntry {

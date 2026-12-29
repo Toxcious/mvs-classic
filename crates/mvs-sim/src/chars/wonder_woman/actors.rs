@@ -635,8 +635,8 @@ pub(super) fn lasso_vo(w: &mut World, id: ProjectileId, target: FighterId) {
 ///   start_buff_move): TargetRelativeLoc = the owner's location + (0, 275, 50) facing right, - (0, 275, -50) facing
 ///   left @15362-15553 (275 behind her, 50 up, as she stands at the overlap), MoveDuration =
 ///   Vector_Distance2D(the ally, the target) x 0.00025 @16071-16203 (the distance in the level's XY plane: the
-///   play axis alone, the height does not count), StartMove @16252; PlayVO @16288; the pfgDoDamage @16450 has an
-///   all-zero packet (HitEachActorOnlyOnce false) and an ally target: CanBeHitBy fails, nothing comes of it;
+///   play axis alone, the height does not count), StartMove @16252, PlayVO @16288 and tutorial event @16411.
+///   The zero-damage pfgDoDamage @16450 still reaches NotifyAllyOfHit @21344 when CanBeHitBy refuses damage.
 /// - an enemy @16805: with the grapple perk's buff on the instigator ActivateGrappleDamageBox and nothing else
 ///   @16904-17120 (perks_lasso.rs lasso_grapple_box); nothing after the first enemy hit (LassoOnly1Enemy &&
 ///   EnemyLassoed @17121), none while LassoTipperBuffer @17198 or on a fighter in TipperSet @17213
@@ -709,9 +709,22 @@ fn lasso_overlap(w: &mut World, id: ProjectileId, o: FighterId) {
             let ox = w.fighter(o).body.x;
             let secs = ((ox - tx).abs()) * 0.00025;
             crate::combat::buffs::start_buff_move(w, o, b, tx, ty, secs);
+            lasso_vo(w, id, o);
+            tutorial_event(w, TutorialEvent::UniqueCharacterMechanic1);
+            let hit = HitPacket {
+                damage: Some(0.0),
+                base_knock_back: Some(0.0),
+                knock_back_scaling: Some(0.0),
+                knock_back_direction_vector: Some(crate::combat::DataVec { x: Some(0.0), y: Some(0.0), z: None }),
+                hit_pause_time: Some(0.0),
+                hit_stun_mult: Some(0.0),
+                attack_tag: Some(name!("None")),
+                attack_id: Some(pr_ref(w, id).attack_id),
+                hit_each_actor_only_once: Some(true),
+                ..HitPacket::default()
+            };
+            super::perks_lasso::deal(w, id, o, &hit, &[]);
         }
-        lasso_vo(w, id, o);
-        tutorial_event(w, TutorialEvent::UniqueCharacterMechanic1); // @16411, after PlayVO @16288
         return;
     }
     if lasso_grapple_on(w, id) {

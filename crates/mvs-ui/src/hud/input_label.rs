@@ -1,6 +1,6 @@
 //! UI_Functions PopInputLabel -> UI_PopInputLabel holding a UI_InputLabel: a viewport
-//! widget centred on its actor's projected point (an item's InputUI, a fighter's labels); its visibility follows
-//! the item's InputIconVisibilityCount (BPI_HideItemUI); Exit plays ExitAnim and destroys it. And a UI_InputLabel
+//! widget centred on its actor's projected point (a pickup's InputUI, a fighter's labels). A pickup's visibility
+//! follows InputIconVisibilityCount (BPI_HideItemUI or BPI_NonItemHidePickupUI). Also a UI_InputLabel
 //! placed in another widget's tree (UI_IGv3_Struggle's).
 
 use std::sync::Arc;
@@ -276,10 +276,10 @@ pub struct PopInputLabel {
     exit: Option<Run>,
     last_tick: f64,
     destroyed: bool,
-    /// ItemActorParent InputIconVisibilityCount.
+    /// ItemActorParent and C023A_Car_SpawnedActor InputIconVisibilityCount.
     count: i32,
     location: [f64; 3],
-    /// The fighter the positioning's AttachActor is (None: an item, by the label's key).
+    /// The fighter the positioning's AttachActor is (None: a pickup, by the label's key).
     attach: Option<usize>,
     pos: Option<[f64; 2]>,
     /// The cached geometry's size from the last paint, Slate units.
@@ -311,7 +311,7 @@ pub struct LabelParams {
 }
 
 impl LabelParams {
-    /// An item's label (ItemActorParent SetPickupIcon's params; PlayerIndex 0, @947).
+    /// SetPickupIcon (ItemActorParent @809 and C023A_Car_SpawnedActor @3604-4472).
     pub fn item(action: u8, on_ground: bool) -> LabelParams {
         LabelParams {
             action,
@@ -429,8 +429,8 @@ impl PopInputLabel {
         }
     }
 
-    /// BPI_HideItemUI: hide -> count = max(0, count - 1), show -> count + 1; Hidden at 0, else Visible; Enter whenever
-    /// the count is 1 afterwards.
+    /// BPI_HideItemUI and C023A_Car_SpawnedActor BPI_NonItemHidePickupUI @5525-6091. Hidden at 0,
+    /// else Visible. Enter whenever the count is 1 afterwards.
     fn hide(&mut self, hide: bool, real: f64) {
         self.count = if hide { (self.count - 1).max(0) } else { self.count + 1 };
         let r = self.t.root();
@@ -542,6 +542,13 @@ fn set_props(t: &mut Tree, w: WidgetId, v: [f64; 3]) {
     x.opacity = v[2];
 }
 
+/// HudFrame uses the item's sequence number or the complement of the actor's sequence number.
+/// Widen as unsigned to leave negative widget keys to fighter labels.
+pub(super) fn pickup_key(seq: i32, actor: bool) -> i64 {
+    let anchor = if actor { !seq } else { seq };
+    i64::from(anchor.cast_unsigned())
+}
+
 /// The viewport's input labels by key.
 #[derive(Debug)]
 pub struct InputLabels {
@@ -567,6 +574,27 @@ impl InputLabels {
     pub fn hide(&mut self, item: i64, hide: bool, real: f64) {
         if let Some(l) = self.labels.get_mut(&item) {
             l.hide(hide, real);
+        }
+    }
+
+    /// Restore a single viewer without restarting Enter on every online step.
+    pub fn set_car_visible(&mut self, key: i64, real: f64) {
+        if let Some(l) = self.labels.get_mut(&key) {
+            if l.hidden() {
+                l.count = 0;
+                l.hide(false, real);
+            }
+            l.count = 1;
+        }
+    }
+
+    /// Only the local player's closest pickup has a prompt online. Leave ordinary items to their events.
+    pub fn hide_other_cars(&mut self, current: Option<i64>, real: f64) {
+        for (&key, l) in &mut self.labels {
+            if key > i64::from(i32::MAX) && Some(key) != current && !l.hidden() {
+                l.count = 0;
+                l.hide(true, real);
+            }
         }
     }
 
@@ -610,8 +638,15 @@ impl InputLabels {
         }
     }
 
-    /// items: each live item's actor location (UE) by id; fighters: the fighters' actor locations. A label
-    /// attached to a fighter is placed on him, any other by its key's item.
+    /// Only look for a projectile's position once it has an input label.
+    pub fn pickup_actors(&self) -> impl Iterator<Item = i32> + '_ {
+        self.labels.keys().filter_map(|&key| {
+            let anchor = u32::try_from(key).ok()?.cast_signed();
+            (anchor < 0).then_some(!anchor)
+        })
+    }
+
+    /// The pickup and fighter locations (UE) for each label's AttachActor.
     pub fn tick(
         &mut self,
         a: &Res,
@@ -628,10 +663,11 @@ impl InputLabels {
             }
             let at = match l.attach {
                 Some(f) => fighters.get(f).copied().flatten(),
-                None => items.iter().find(|i| i64::from(i.0) == id).map(|i| i.1),
+                None => items.iter().find(|i| i64::from(i.0.cast_unsigned()) == id).map(|i| i.1),
             };
+            // C023A_Car_SpawnedActor never exits InputUI. Remove it with its attach actor.
             // An Exited label Hidden with its actor gone: the build's goes by Exit's Delay(1.0), the port's at once.
-            if at.is_none() && l.stuck() {
+            if at.is_none() && (id > i64::from(i32::MAX) || l.stuck()) {
                 return false;
             }
             if let Some(p) = at {

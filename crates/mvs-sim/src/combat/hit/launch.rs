@@ -2,7 +2,7 @@
 
 #![allow(clippy::neg_cmp_op_on_partial_ord, reason = "the negated tests are kept for their NaN result")]
 
-use super::knockback::{calculate_di, compute_knock, knockback_dir, vertical_launch_mod};
+use super::knockback::{calculate_di, compute_knock, cumulative_di, knockback_dir, vertical_launch_mod};
 use super::{
     HitParams, Launch, def_of, ffa_damage, fighter_data, hit_pause_time_changed, juggle_check, juggle_landed,
     knocked_back_include_self, record_damage, register_hit_from, reset_combo_res, set_grounded, stun_changed,
@@ -28,7 +28,7 @@ use crate::fighter::anim::{
 use crate::fighter::body::{PlatformRef, floor_list};
 use crate::fighter::match_side::{end_move_buff, surface_sfx};
 use crate::fighter::moves::{
-    Impulse, apply_impulse, bf_landed, bounce_mult, cap_fall, collide, di_mult, fall_move, fast_fall_landed, land,
+    Impulse, apply_impulse, bf_landed, bounce_mult, cap_fall, collide, fall_move, fast_fall_landed, land,
     landed_on_solid_ground, launch_on_hit, ledge_step, max_accel, no_collision_move, phys_flying, reset_air,
     reset_wall_fatigue, resolve_resize, set_terminal, update_air_control, walk_delta,
 };
@@ -125,12 +125,11 @@ pub fn apply_knockback(w: &mut World, f: FighterId, l: &mut ApplyKnockbackL, pen
     l.vy = vertical_launch_mod(l.vy);
     // @689 KnockbackVelBeforeKBI: the launch after the vertical mod, before CalculateDI.
     let (mut no_di_x, mut no_di_y) = (l.vx, l.vy);
-    let dm = di_mult(w, f);
     let stick = w.zoom.ko_zoom.as_mut().filter(|z| z.victim == f).and_then(|z| z.di.take());
     let x = w.fighter(f);
     // KO Zoom keeps the original pause's sample. Older traces lack the saved axes.
     let (sx, sy) = stick.or(sampled).unwrap_or((x.controls.prev.x, x.controls.prev.y));
-    (l.vx, l.vy) = calculate_di(l.vx, l.vy, sx, sy, x.body.on_floor, l.wall, l.kbi, x.attackers.di_combo, dm);
+    (l.vx, l.vy) = calculate_di(l.vx, l.vy, sx, sy, x.body.on_floor, l.wall, l.kbi, |kb| cumulative_di(w, f, kb));
     // @1057-1193 and @2335-3298: LocalFighterVel is 0 with ZeroOutVelocityForKnockback, else GetVelocity(); with
     // HitStunnedBeforeHit and (HitByMultipleAttackers or ForceAdditiveKnockback) each axis of the launch after DI
     // goes through the keep rule against it, otherwise the launch replaces the velocity. @4383-4405 then clear the

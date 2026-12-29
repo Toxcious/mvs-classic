@@ -2,8 +2,10 @@
 //! own starts past the stage's four for the big matches (more than four players).
 
 use crate::consts::{BF_CAPSULE_RADIUS, SOLID_FLOOR};
+use crate::fighter::FighterId;
+use crate::registry::props::{num_or, obj};
 use crate::setup::{self as S, MatchSetup, TeamStyle};
-use crate::world::SpawnPoint;
+use crate::world::{SpawnPoint, World};
 use mvs_data::stage::{SolidKind, StageData, StageStart};
 
 /// The starts every stage has: `Player1`..`Player4`, `Respawn1`..`Respawn4`.
@@ -148,6 +150,21 @@ fn point(e: &StageStart) -> SpawnPoint {
         y: crate::math::narrow(e.loc[2]),
         facing: if e.yaw < 0.0 { 1.0 } else { -1.0 },
     }
+}
+
+/// PandaGameMode SpawnCharacter @1501 and @2941 both add SpawnOffset to the original PlayerStart.
+/// RespawnCharacter @785 does the same. Apply it once before the floor check, leaving the stage markers intact.
+pub(super) fn with_spawn_offset(w: &World, f: FighterId, mut start: SpawnPoint) -> SpawnPoint {
+    // Custom layouts define their own positions. A scripted anchor can already be at the capsule's upper limit.
+    if w.data.stage.name.starts_with(mvs_stage::CUSTOM_PREFIX) {
+        return start;
+    }
+    let d = &w.char_data(f).fighter;
+    if let Some(offset) = obj(&d.pawn, "SpawnOffset").or_else(|| obj(&d.base, "SpawnOffset")) {
+        start.x -= num_or(offset, "Y", 0.0);
+        start.y += num_or(offset, "Z", 0.0);
+    }
+    start
 }
 
 /// The port's own start of team-sorted index `n` from four on: beside the stage's start `n % 4` (in a 2v2 style that

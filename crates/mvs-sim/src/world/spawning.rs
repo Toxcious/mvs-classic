@@ -52,7 +52,7 @@ fn keep_gone_mortars(w: &mut World) {
     w.actors.gone_mortars = gone;
 }
 
-/// Keep removed world actors while hit sets, homing shots or aiming guides
+/// Keep removed world actors while hit sets, homing shots, aiming guides or tunnels
 /// still name them. The trace writes the last state of each such target.
 fn keep_gone_actors(w: &mut World) {
     let named = |w: &World, id: ActorId| {
@@ -67,6 +67,11 @@ fn keep_gone_actors(w: &mut World) {
             p.hit_actors.contains(&r)
         }) || w.actors.items.iter().any(|(_, i)| i.hit_actors.contains(&r))
             || crate::chars::tom_and_jerry::names_actor(w, id)
+            || w.actors.actors.iter().any(|(_, a)| {
+                !a.dead
+                    && matches!(&a.state, WorldActorState::Tunnel(t)
+                    if t.proj_inside.contains(&r) || t.tunneled.iter().any(|s| s.a == r))
+            })
     };
     let mut gone = std::mem::take(&mut w.actors.gone_actors);
     gone.retain(|(id, _)| named(w, *id));

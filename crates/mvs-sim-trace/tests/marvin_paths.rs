@@ -6,6 +6,7 @@
 
 use mvs_sim::actors::{ActorRef, ProjectileExt, ProjectileId};
 use mvs_sim::chars::marvin::bubble::BubbledExt;
+use mvs_sim::chars::marvin::reverse::reverse_projectiles;
 use mvs_sim::combat::elem::ElemExt;
 use mvs_sim::input::NO_INPUT;
 use mvs_sim::registry::ActorHooks;
@@ -94,6 +95,56 @@ fn captured(h: &harness::Harness, b: ProjectileId) -> Option<ActorRef> {
     match &h.w.actors.projectiles.get(b)?.ext {
         ProjectileExt::BubbleProj(e) => e.captured,
         e => panic!("a bubble: {e:?}"),
+    }
+}
+
+/// SpawnedActorParent @3249–3594 resumes the timer only after both the bubble and the reversal let go.
+#[test]
+fn swap_shot_keeps_its_remaining_life_through_reversal_when_the_bubble_pops() {
+    let setup = MatchSetup { players: vec![player("marvin"), player("shaggy")], ..MatchSetup::default() };
+    for reverse in [false, true] {
+        let Some(mut h) = harness::fresh(&setup, 1) else { return };
+        for _ in 0..10 {
+            h.step(&[NO_INPUT; 2]);
+        }
+        let m = h.fighter(0);
+        let bubble = h.w.lit("C018BubbleProj_C");
+        let swap = h.w.lit("C018SwapProjectile_C");
+        let y = h.w.fighter(m).body.y + 600.0;
+        let dir = [Some(0.0), Some(1.0), Some(0.0)];
+        // At the two montage speeds the shot catches up with less life left than the reversal pause.
+        let b = comp_spawn_projectile(&mut h.w, m, bubble, 0.0, y, dir, 600.0, 600.0, None).expect("bubble");
+        let shot = comp_spawn_projectile(&mut h.w, m, swap, -610.0, y, dir, 1750.0, 1750.0, None).expect("swap shot");
+        let deadline = h.w.actors.projectiles.get(shot).unwrap().life_ticks;
+        for _ in 0..deadline {
+            h.step(&[NO_INPUT; 2]);
+            if captured(&h, b) == Some(ActorRef::Projectile(shot)) {
+                break;
+            }
+        }
+        assert_eq!(captured(&h, b), Some(ActorRef::Projectile(shot)));
+        let p = h.w.actors.projectiles.get(shot).unwrap();
+        let left = deadline - p.age;
+        assert!(left > 0 && p.no_collision && p.life_ticks == 0);
+        if reverse {
+            reverse_projectiles(&mut h.w, m);
+        }
+        destroy_projectile(&mut h.w, b, false);
+        let p = h.w.actors.projectiles.get(shot).expect("released shot");
+        assert!(!p.no_collision);
+        assert_eq!(p.mobility.is_some(), reverse);
+        let mut x = p.x;
+        let mut moved = 0;
+        for _ in 0..2 * deadline {
+            h.step(&[NO_INPUT; 2]);
+            let Some(p) = h.w.actors.projectiles.get(shot).filter(|p| !p.dead) else { break };
+            if p.x != x {
+                assert_eq!(p.x < x, reverse);
+                moved += 1;
+                x = p.x;
+            }
+        }
+        assert_eq!(moved, left, "remaining flight ticks with reverse={reverse}");
     }
 }
 

@@ -1549,7 +1549,7 @@ pub fn match_tick(w: &mut World) {
 
 /// `respawn`.
 pub fn respawn(w: &mut World, f: FighterId) {
-    let s = w.stage.respawns[fi(w, f)];
+    let s = super::starts::with_spawn_offset(w, f, w.stage.respawns[fi(w, f)]);
     // The registered passive buffs other fighters' managers gave this one since its defeat (`reset_passives`).
     let kept: Vec<FighterId> = w.players.iter().copied().filter(|&o| o != f && buffs::passive_from(w, f, o)).collect();
     match_side::spawn(w, f, s.x, s.y, s.facing);

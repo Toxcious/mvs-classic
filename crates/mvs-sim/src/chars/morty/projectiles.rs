@@ -777,7 +777,9 @@ pub fn split_projectile(w: &mut World, id: ProjectileId) {
         n.insert("MaxSpeed".into(), Value::Num(3000.0));
         let at = V2 { x: px - num(&o, "Y").unwrap_or(0.0), y: py + num(&o, "Z").unwrap_or(0.0) };
         let count = w.fighter(owner).decay.attack_count;
-        let made = make_projectile(w, sp, class, Some(owner), count, &n, Some(at), MakeOpts::default());
+        // The instigator's Comp_Spawner still applies speed buffs with WorldTransforms (@918, @1248).
+        let opts = MakeOpts { by_fighter: true, ..MakeOpts::default() };
+        let made = make_projectile(w, sp, class, Some(owner), count, &n, Some(at), opts);
         let fu = w.actors.projectiles.insert(made);
         list_projectile(w, fu);
     }

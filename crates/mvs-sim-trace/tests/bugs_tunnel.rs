@@ -11,15 +11,18 @@ use mvs_sim::actors::{ActorId, ActorRef, WorldActorState};
 use mvs_sim::chars::bugs::floor_attach::FloorAttach;
 use mvs_sim::chars::bugs::tunnel::{TeleportExt, tunnels_of};
 use mvs_sim::combat::buffs::{BuffExt, buff_of, spawn_buff};
+use mvs_sim::events::NotifyRef;
 use mvs_sim::fighter::body::floor_anchor;
+use mvs_sim::fighter::match_side::{Foreign, SpawnRequest};
 use mvs_sim::fighter::traces::{
     OBJ_DAMAGE_DESTRUCTIBLE, OBJ_ITEM_DESTRUCTIBLE, OBJ_PROJECTILE_DESTRUCTIBLE, capsule_x_overlap_actors,
 };
 use mvs_sim::fighter::{FighterId, PlatformRef};
 use mvs_sim::input::{InputState, NO_INPUT};
+use mvs_sim::names::Name;
 use mvs_sim::registry::CharHooks;
 use mvs_sim::setup::{MatchPlayer, MatchSetup};
-use mvs_sim::world::spawning::comp_spawn_projectile;
+use mvs_sim::world::spawning::{comp_spawn_projectile, spawn_world_actor};
 use mvs_sim::world::stage_actors::{StageActor, StageActorOwn};
 use mvs_sim::{Real, World};
 use mvs_sim_trace::harness::{self, Harness};
@@ -167,6 +170,91 @@ fn a_target_in_a_tunnel_is_not_carried_and_a_falling_safe_is() {
         met |= stamped(&h, &ids, ActorRef::Projectile(id));
     }
     assert!(met, "the falling safe is carried");
+}
+
+/// BugsBunnyTunnelParent @10913-11310 accepts a loose allied HarleyBomb by its simulating root.
+#[test]
+fn a_tunnel_carries_an_allied_harley_bomb_and_leaves_an_enemy_bomb_alone() {
+    for team in [0, 1] {
+        let players = vec![player("bugs", 0, false), player("harley", team, false)];
+        let Some(mut h) = harness::fresh(&MatchSetup { players, ..MatchSetup::default() }, 1) else { return };
+        for _ in 0..15 {
+            h.step(&NONE);
+        }
+        let (bugs, harley) = (h.fighter(0), h.fighter(1));
+        let place = |w: &mut World, f, x| {
+            let body = &mut w.fighter_mut(f).body;
+            (body.x, body.prev_x) = (x, x);
+        };
+        place(&mut h.w, harley, -1100.0);
+        place(&mut h.w, bugs, -400.0);
+        dig(&mut h, bugs);
+        place(&mut h.w, bugs, 400.0);
+        let mut hooks = CharHooks::default();
+        mvs_sim::chars::bugs::tunnel::hooks(&mut hooks);
+        (hooks.jump_pressed.unwrap())(&mut h.w, bugs);
+        h.step(&NONE);
+        let ids = tunnels_of(&h.w, bugs);
+        let (x, y, _) = tunnel(&h.w, ids[0]).unwrap();
+        let (exit_x, exit_y, _) = tunnel(&h.w, ids[1]).unwrap();
+        place(&mut h.w, bugs, 1100.0);
+
+        let request = SpawnRequest {
+            cls: h.w.lit("HarleyBomb_C"),
+            n: NotifyRef { montage: Name::NONE, index: 0 },
+            attack_id: h.w.fighter(harley).decay.attack_count,
+            foreign: Foreign::None,
+            copy: None,
+            charge: None,
+            aim: None,
+            props: Some(Default::default()),
+            instigator: None,
+            origin: None,
+        };
+        let id = spawn_world_actor(&mut h.w, harley, &request).expect("a bomb");
+        let WorldActorState::HarleyBomb(b) = &mut h.w.actors.actors.get_mut(id).unwrap().state else { unreachable!() };
+        // The down throw, already clear of Harley.
+        (b.x, b.y, b.vy, b.pvx, b.pvy) = (x, y + 310.0, -1025.0, 0.0, 0.0);
+        let bomb = |w: &World| {
+            let actor = w.actors.actors.get(id).expect("the bomb survives");
+            assert_eq!(actor.owner, harley);
+            let WorldActorState::HarleyBomb(b) = &actor.state else { unreachable!() };
+            (b.x, b.y, b.vx, b.vy, b.no_collision)
+        };
+        for _ in 0..10 {
+            h.step(&NONE);
+        }
+        for &entrance in &ids {
+            assert_eq!(stamped(&h, &[entrance], ActorRef::Actor(id)), team == 0);
+        }
+        assert_eq!(bomb(&h.w).4, team == 0);
+        if team == 0 {
+            // A bomb destroyed in transit leaves the live list. The record still needs it for both stamps.
+            let mut interrupted = h.w.clone();
+            interrupted.actors.actors.get_mut(id).unwrap().dead = true;
+            interrupted.step(&NONE);
+            assert!(interrupted.actors.actors.get(id).is_none());
+            assert!(interrupted.actors.gone_actors.iter().any(|(i, _)| *i == id));
+            for &entrance in &ids {
+                interrupted.actors.actors.get_mut(entrance).unwrap().dead = true;
+            }
+            interrupted.step(&NONE);
+            assert!(!interrupted.actors.gone_actors.iter().any(|(i, _)| *i == id));
+        }
+        let mut replay = h.w.clone();
+        for _ in 0..20 {
+            h.step(&NONE);
+            replay.step(&NONE);
+            assert_eq!(bomb(&h.w), bomb(&replay));
+        }
+        let (bx, by, vx, vy, hidden) = bomb(&h.w);
+        assert!(!hidden);
+        if team == 0 {
+            assert!(bx >= exit_x && by > exit_y && vx > 0.0 && vy > 0.0, "the bomb exits upward and right");
+        } else {
+            assert_eq!(bx, x);
+        }
+    }
 }
 
 // ---------------------------------------------------------------- the tunnel and its floor

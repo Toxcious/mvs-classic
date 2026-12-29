@@ -102,9 +102,8 @@
 // Deviation: (l) ProjectileOverlap meets the actors with a DamageDestructible, ItemDestructible or ProjectileDestructible
 // body that generates overlap events and answers HitBox (`capsule_x_begin_overlaps`), inside the moves of the
 // projectiles (the safe included, not BugsBunny_SafeDrop's marker); an item (its Sphere, out of a hand) is met at the
-// tunnel's step, at the place of its last step: a frame after the move the build meets it in (the world has no
-// item-move hook for world actors); a world actor host is not met. A projectile spawned inside it is met after its
-// first move.
+// tunnel's step, a frame after the move the build meets it in. Harley's bomb is tested after its step and buff pass.
+// Other world actors are not met. A projectile spawned inside it is met after its first move.
 // Deviation: (b) the Box's overlaps are tested once a frame in the tunnel's step (begin / end by the list of the last
 // step); the engine updates them inside each mover's move. GetOverlappingActors' order is the trace gather's
 // (`box_overlap_actors`). Unverified: that a fighter's capsule overlaps the Portal channel and a projectile's HurtBox
@@ -181,7 +180,7 @@ use super::floor_attach::{FloorAttach, attach_to, follow};
 use crate::Real;
 use crate::State;
 use crate::actors::tunnel_carry::{can_tunnel, carry_team, carry_velocity, set_carry_velocity, through_tunnel};
-use crate::actors::world_actor::{WorldActor, WorldActorState, actor_p};
+use crate::actors::world_actor::{WorldActor, WorldActorState, actor_dead, actor_p};
 use crate::actors::{ActorClass, ActorId, ActorRef, WorldActorClass};
 use crate::combat::buff_class::BuffClass;
 use crate::combat::buffs::{BuffExt, BuffRef, HELD_GROUP, buff, buff_mut, buff_of, end_buff, spawn_buff};
@@ -289,7 +288,7 @@ pub struct Tunnel {
     pub inside: Vec<FighterId>,
     /// OverlappingAllies.
     pub allies: Vec<FighterId>,
-    /// The projectiles in ProjectileOverlap after their last move, the items at the step.
+    /// Projectiles and Harley bombs in ProjectileOverlap after their last move, items at the tunnel's step.
     pub proj_inside: Vec<ActorRef>,
     /// The owner's TeleportVisuals DoOnce: the tick its Delay 0.3 opens it again (Deviation (e)).
     pub visuals_open: Real,
@@ -839,9 +838,8 @@ fn tunnel_step(w: &mut World, id: ActorId) {
             destroy_tunnel(w, id);
         }
     }
-    let alive: Vec<ActorRef> = ts(w, id)
-        .map(|t| t.proj_inside.iter().copied().filter(|a| overlap_host_alive(w, *a)).collect())
-        .unwrap_or_default();
+    let alive: Vec<ActorRef> =
+        ts(w, id).map(|t| t.proj_inside.iter().copied().filter(|a| !actor_dead(w, *a)).collect()).unwrap_or_default();
     if let Some(t) = ts_mut(w, id) {
         t.proj_inside = alive;
     }
@@ -855,12 +853,13 @@ fn tunnel_step(w: &mut World, id: ActorId) {
     }
 }
 
-/// `!a.dead && w.items.includes(a)` / `w.projectiles.includes(a)`.
-fn overlap_host_alive(w: &World, a: ActorRef) -> bool {
-    match a {
-        ActorRef::Item(i) => w.actors.items.get(i).is_some_and(|x| !x.dead),
-        ActorRef::Projectile(p) => w.actors.projectiles.get(p).is_some_and(|x| !x.dead),
-        _ => false,
+/// HarleyBomb's ProjectileDestructible HurtBox can meet ProjectileOverlap even with its Capsule set to PhysicsOnly.
+fn spawned_moved(w: &mut World, id: ActorId, other: ActorRef) {
+    if let ActorRef::Actor(i) = other
+        && w.actors.actors.get(i).is_some_and(|a| a.class == WorldActorClass::HarleyBomb)
+    {
+        let now = overlapping(w, id);
+        overlap_test(w, id, other, &now);
     }
 }
 
@@ -872,7 +871,7 @@ fn projectile_moved(w: &mut World, id: ActorId, pr: crate::actors::ProjectileId)
 
 /// Begin (enter) and end (leave) of a's overlap with ProjectileOverlap against the list of the last test.
 fn overlap_test(w: &mut World, id: ActorId, a: ActorRef, now: &[ActorRef]) {
-    let inside = overlap_host_alive(w, a) && now.contains(&a);
+    let inside = !actor_dead(w, a) && now.contains(&a);
     let was = ts(w, id).is_some_and(|t| t.proj_inside.contains(&a));
     if !inside {
         if was && let Some(t) = ts_mut(w, id) {
@@ -1340,6 +1339,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         step: Some(tunnel_step),
         end: Some(tunnel_end),
         projectile_moved: Some(projectile_moved),
+        spawned_moved: Some(spawned_moved),
         ..crate::registry::entries::WorldActorHooks::default()
     };
     let mut e = ActorEntry::new(ActorClass::World(WorldActorClass::BugsBunnyTunnelParent), ActorHooks::World(hooks));

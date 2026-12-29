@@ -66,15 +66,28 @@ const BASE_BRAKING_FRICTION: Real = 0.0;
 /// The FMC's BeginPlay BrakingDecelerationFalling.
 const BASE_BRAKING_DECEL_FALLING: Real = 0.0;
 
+/// BaseFighter @124753 saves the pawn's BrakingDecelerationWalking separately from MoveCommandBraking.
+pub(crate) fn walking_deceleration_override(d: &mvs_data::CharData) -> Option<Real> {
+    let c = &d.fighter.components;
+    [&c.pawn, &c.base]
+        .into_iter()
+        .find_map(|m| m.get("CharMoveComp")?.p.as_obj()?.get("BrakingDecelerationWalking")?.as_f64())
+        .map(crate::math::narrow)
+        .filter(|&v| v != BRAKING_DECEL)
+}
+
+fn base_walking_decel(fixed: &crate::world::Fixed, ch: Name) -> Real {
+    fixed.walking_deceleration.iter().find_map(|&(key, v)| (key == ch).then_some(v)).unwrap_or(BRAKING_DECEL)
+}
+
 /// `state`: the friction state, made with the values a move command's NetFriction left.
-fn friction_state(w: &mut World, f: FighterId) -> &mut FrictionState {
-    let m = &mut w.fighter_mut(f).moves;
+fn friction_state(m: &mut MoveCommands, base: Real) -> &mut FrictionState {
     let z = m.friction_zero;
     m.friction.get_or_insert_with(|| FrictionState {
         mods: Vec::new(),
         gf: if z { 0.0 } else { GROUND_FRICTION },
         bf: BASE_BRAKING_FRICTION,
-        bdw: if z { MOVE_COMMAND_BRAKING } else { BRAKING_DECEL },
+        bdw: if z { MOVE_COMMAND_BRAKING } else { base },
         bdf: if z { MOVE_COMMAND_BRAKING } else { BASE_BRAKING_DECEL_FALLING },
         mcb: MOVE_COMMAND_BRAKING,
         bff: None,
@@ -110,7 +123,8 @@ pub fn braking_friction_factor(w: &World, f: FighterId) -> Real {
 
 /// `setCmcFriction`: a graph's direct writes of GroundFriction, BrakingFriction and BrakingFrictionFactor.
 pub fn set_cmc_friction(w: &mut World, f: FighterId, gf: Real, bf: Real, bff: Real) {
-    let s = friction_state(w, f);
+    let base = base_walking_decel(&w.fixed, w.fighter(f).ch);
+    let s = friction_state(&mut w.fighter_mut(f).moves, base);
     s.gf = gf;
     s.bf = bf;
     s.bff = if bff == BRAKING_FRICTION_FACTOR { None } else { Some(bff) };
@@ -118,11 +132,12 @@ pub fn set_cmc_friction(w: &mut World, f: FighterId, gf: Real, bf: Real, bff: Re
 
 /// `brakingDecelWalking`: GetMaxBrakingDeceleration while walking.
 pub fn braking_decel_walking(w: &World, f: FighterId) -> Real {
-    let m = &w.fighter(f).moves;
+    let fi = w.fighter(f);
+    let m = &fi.moves;
     let b = match &m.friction {
         Some(s) => s.bdw,
         None if m.friction_zero => MOVE_COMMAND_BRAKING,
-        None => BRAKING_DECEL,
+        None => base_walking_decel(&w.fixed, fi.ch),
     };
     b * crate::world::own_rules::ice(w) // (the port's own Ice Rink)
 }
@@ -150,12 +165,13 @@ pub fn set_net_friction(w: &mut World, f: FighterId, zero: bool) {
 /// `nativeBraking`: OnMovementUpdated's (FUN_1410d5550) braking decelerations:
 /// MoveCommandBraking while GroundFriction differs from its BeginPlay value, the BeginPlay values otherwise.
 pub fn native_braking(w: &mut World, f: FighterId) {
-    let Some(s) = &mut w.fighter_mut(f).moves.friction else { return };
+    let fi = w.fighters.get_mut(f).expect("a live fighter id");
+    let Some(s) = &mut fi.moves.friction else { return };
     if s.gf != GROUND_FRICTION {
         s.bdw = s.mcb;
         s.bdf = s.mcb;
     } else {
-        s.bdw = BRAKING_DECEL;
+        s.bdw = base_walking_decel(&w.fixed, fi.ch);
         s.bdf = BASE_BRAKING_DECEL_FALLING;
     }
 }
@@ -163,7 +179,8 @@ pub fn native_braking(w: &mut World, f: FighterId) {
 /// `setIsFrictionModified`: BaseFighter BPI_SetIsFrictionModified (@108405-108553):
 /// Map_Add or Map_Remove, then UpdateFrictionModifier.
 pub fn set_is_friction_modified(w: &mut World, f: FighterId, mult: Real, name: Name, add: bool) {
-    let s = friction_state(w, f);
+    let base = base_walking_decel(&w.fixed, w.fighter(f).ch);
+    let s = friction_state(&mut w.fighter_mut(f).moves, base);
     if add {
         let v = mult;
         match s.mods.iter_mut().find(|m| m.0 == name) {
@@ -173,16 +190,16 @@ pub fn set_is_friction_modified(w: &mut World, f: FighterId, mult: Real, name: N
     } else {
         s.mods.retain(|m| m.0 != name);
     }
-    update_friction_modifier(s);
+    update_friction_modifier(s, base);
 }
 
 /// `updateFrictionModifier`: BaseFighter UpdateFrictionModifier: the bases x the float32 product of the map's
 /// values (the bases for an empty map).
 // Unverified: a TMap's value order after removals follows its sparse array, the port's list its insertion order.
-fn update_friction_modifier(s: &mut FrictionState) {
+fn update_friction_modifier(s: &mut FrictionState, base: Real) {
     if s.mods.is_empty() {
         s.mcb = MOVE_COMMAND_BRAKING;
-        s.bdw = BRAKING_DECEL;
+        s.bdw = base;
         s.bf = BASE_BRAKING_FRICTION;
         s.gf = GROUND_FRICTION;
         return;
@@ -192,7 +209,7 @@ fn update_friction_modifier(s: &mut FrictionState) {
         m *= v;
     }
     s.mcb = MOVE_COMMAND_BRAKING * m;
-    s.bdw = BRAKING_DECEL * m;
+    s.bdw = base * m;
     s.bf = BASE_BRAKING_FRICTION * m;
     s.gf = GROUND_FRICTION * m;
 }

@@ -1,11 +1,16 @@
-//! Buff_C016_DistanceShot @1895 gathers BP_FighterCharacter pawns, including Watermelon Steven.
+//! Buff_C016_DistanceShot measures from its instigator and gathers BP_FighterCharacter pawns.
 
+use mvs_anim::montage::PROXY_NONE;
 use mvs_sim::World;
+use mvs_sim::actors::ActorRef;
 use mvs_sim::chars::steven::state::PendingSpawn;
 use mvs_sim::chars::steven::{steven_of, steven_w};
+use mvs_sim::combat::BuffClass;
+use mvs_sim::combat::elem::elem_of;
 use mvs_sim::combat::phases::{PendingHit, run_pending_hits};
 use mvs_sim::events::Event;
-use mvs_sim::fighter::FighterId;
+use mvs_sim::fighter::anim::montages::start_montage;
+use mvs_sim::fighter::{FighterId, set_facing};
 use mvs_sim::input::NO_INPUT;
 use mvs_sim::setup::{MatchPlayer, MatchSetup, TeamStyle};
 use mvs_sim::world::spawning::comp_spawn_projectile;
@@ -17,16 +22,78 @@ fn summon(w: &mut World, owner: FighterId, at: PendingSpawn) -> FighterId {
     steven_of(w, owner).unwrap().pawn.watermelon_steven.expect("Watermelon Steven")
 }
 
-#[test]
-fn distance_shot_hits_nearby_watermelons_but_skips_the_allied_player() {
-    let player = |character: &str, team| MatchPlayer {
-        character: Some(character.into()),
-        team: Some(team),
-        ..MatchPlayer::default()
-    };
+fn player(character: &str, team: u8) -> MatchPlayer {
+    MatchPlayer { character: Some(character.into()), team: Some(team), ..MatchPlayer::default() }
+}
+
+fn shooter() -> MatchPlayer {
     let mut lebron = player("lebron", 0);
     lebron.perks.push("Perk_C016_DistanceShot".into());
-    let players = vec![lebron, player("steven", 0), player("steven", 1), player("shaggy", 1)];
+    lebron
+}
+
+/// Tom's racket takes the ball. Buff_C016_DistanceShot @1406 still measures from LeBron to himself.
+#[test]
+fn reflected_distance_shot_returns_without_exploding_on_lebron() {
+    let players = vec![shooter(), player("tomandjerry", 1)];
+    let Some(mut h) = harness::fresh(&MatchSetup { players, ..Default::default() }, 5) else { return };
+    let (lebron, tom) = (h.fighter(0), h.fighter(1));
+    for _ in 0..45 {
+        h.step(&[NO_INPUT; 2]);
+    }
+    for (f, side) in [(lebron, 1.0), (tom, -1.0)] {
+        let body = &mut h.w.fighter_mut(f).body;
+        body.x = -side * 950.0;
+        body.prev_x = body.x;
+        set_facing(&mut h.w, f, side);
+    }
+    for _ in 0..3 {
+        h.step(&[NO_INPUT; 2]);
+    }
+    let pass = h.w.lit("C016_Special_Pass_Chest_Montage");
+    let swing = h.w.lit("Tom_and_Jerry_Attack_Tennis_Montage");
+    let ball = h.w.lit("BasketBallProjectile_Pass_C");
+    let blast = h.w.lit("Buff_C016_DistanceShot_C");
+    start_montage(&mut h.w, lebron, pass, &PROXY_NONE, None);
+    let mut grant = None;
+    let mut packet = None;
+    for tick in 0..150 {
+        if tick == 32 {
+            start_montage(&mut h.w, tom, swing, &PROXY_NONE, None);
+        }
+        h.step(&[NO_INPUT; 2]);
+        let w = &h.w;
+        if packet.is_none()
+            && let Some((id, p)) = w.actors.projectiles.iter().find(|(_, p)| p.cls == ball)
+        {
+            let perk = BuffClass::BuffC016DistanceShot;
+            let buff = elem_of(w, ActorRef::Projectile(id), perk).expect("the ball carries Distance Shot");
+            if p.owner == Some(lebron) {
+                grant = Some((id, buff.serial));
+            } else if p.owner == Some(tom) {
+                assert_eq!(grant, Some((id, buff.serial)), "the original grant survived reflection");
+                packet = p.hit.damage;
+                let mut restored = World::new(w.data.clone(), 5, &w.setup).unwrap();
+                mvs_sim_trace::load_frame(&mut restored, &h.book, &h.record());
+                let (id, _) = restored.actors.projectiles.iter().find(|(_, p)| p.cls == ball).expect("restored pass");
+                let saved = elem_of(&restored, ActorRef::Projectile(id), perk).expect("restored Distance Shot");
+                assert_eq!(saved.ext, buff.ext, "the trace keeps the original instigator");
+            }
+        }
+        let damage = w.fighter(lebron).stats.damage;
+        if damage > 0.0 {
+            assert!((w.fighter(tom).body.x - w.fighter(lebron).body.x).abs() >= 1500.0);
+            assert_eq!(damage, packet.expect("Tom reflected the chest pass"));
+            assert!(!w.events.iter().any(|e| matches!(e, Event::ProjectileDeath { cls, .. } if *cls == blast)));
+            return;
+        }
+    }
+    panic!("LeBron missed the return");
+}
+
+#[test]
+fn distance_shot_hits_nearby_watermelons_but_skips_the_allied_player() {
+    let players = vec![shooter(), player("steven", 0), player("steven", 1), player("shaggy", 1)];
     let setup = MatchSetup { players, team_style: TeamStyle::TwoVsTwo, ..MatchSetup::default() };
     for (offset, in_range) in [(200.0, true), (900.0, false)] {
         let Some(mut h) = harness::fresh(&setup, 5) else { return };

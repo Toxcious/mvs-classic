@@ -375,7 +375,7 @@ pub fn blocks_wall_jump(w: &World, p: &Plat) -> Option<bool> {
         }
         PlatformRef::Poly(i) => {
             let s = &w.stage_run.as_ref()?.solids[i as usize];
-            s.rotation.angle.map(|_| s.enabled && crate::fighter::traces::poly_flags(w, i) & SOLID_WALLJUMP != 0)
+            Some(s.enabled && crate::fighter::traces::poly_flags(w, i) & SOLID_WALLJUMP != 0)
         }
         PlatformRef::Stage(_) => None,
     }

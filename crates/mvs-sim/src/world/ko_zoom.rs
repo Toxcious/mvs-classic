@@ -164,7 +164,7 @@ pub(crate) fn consider(w: &mut World, victim: FighterId, vx: Real, mut vy: Real)
     // CalculateDI either keeps the launch or turns it by a fixed angle to one side.
     let kbi = f.hit.launch.as_ref().map_or(1.0, |l| l.kbi);
     let kb = di_angle(vx, vy);
-    let angle = cumulative_di(kb, a.di_combo, fighter::moves::di_mult(w, victim)) * kbi;
+    let angle = cumulative_di(w, victim, kb) * kbi;
     if angle != 0.0 {
         // DI uses the floor at pause end. Keep both turns near a ledge or on a temporary base.
         let ground = w.stage.ground;

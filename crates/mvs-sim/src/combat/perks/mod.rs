@@ -87,6 +87,8 @@ pub enum PerkActorExt {
     Gray { bound: bool, active: bool },
     /// `Buff_Elemental_Electric_C` `ElectricActorState`: the Instigator's fighter id and Team Index (-1: none).
     Electric { by: i32, team: i32 },
+    /// Buff_C016_DistanceShot's Instigator id when a reflection separates it from the ball's owner.
+    DistanceShot { by: i32 },
 }
 
 // ---- the entries' reads the classes share

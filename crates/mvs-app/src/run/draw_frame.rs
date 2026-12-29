@@ -339,23 +339,7 @@ impl MatchLoop {
                 bottom.push(p.map(|p| anchor(&camera, size, &p, zb)));
                 top.push(p.map(|p| anchor(&camera, size, &p, polymorph_top(&self.world, f, &p).unwrap_or(zt))));
             }
-            let items: Vec<(i32, [f64; 3])> = self
-                .world
-                .actors
-                .items
-                .iter()
-                .map(|(_, it)| {
-                    let a = f64::from(alpha);
-                    (
-                        it.seq,
-                        [
-                            0.0,
-                            -(f64::from(it.prev_x) + f64::from(it.x - it.prev_x) * a),
-                            f64::from(it.prev_y) + f64::from(it.y - it.prev_y) * a,
-                        ],
-                    )
-                })
-                .collect();
+            let items = u.hud.pickup_anchors(&self.world, alpha);
             let seated: Vec<bool> = (0..self.world.players.len()).map(|i| sh.devices.get(i).is_some()).collect();
             let skillshots = Self::skillshots(&self.world, &seated, matches!(self.ticks, Ticks::Online(_)), alpha);
             let frame = HudFrame {

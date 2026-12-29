@@ -17,10 +17,11 @@ use indexmap::IndexSet;
 
 use crate::Real;
 use crate::State;
+use crate::actors::block_overlap::Region;
 use crate::actors::projectile::{capsule_half_height, capsule_radius};
 use crate::actors::shield_actor::{self, Placed, ShieldActor, ShieldHooks};
 use crate::actors::world_actor::{WorldActor, WorldActorState};
-use crate::actors::{ActorId, ActorRef, ProjectileId, WorldActorClass};
+use crate::actors::{ActorId, ActorRef, ItemId, ProjectileId, WorldActorClass};
 use crate::combat::boxes::WorldSphere;
 use crate::combat::buffs::{BuffExt, buff_of, inst_view};
 use crate::combat::elem::instigator_charge;
@@ -35,8 +36,8 @@ use crate::fighter::control::{
 use crate::fighter::match_side::{Foreign, SpawnRequest};
 use crate::fighter::moves::V2;
 use crate::fighter::traces::{
-    OBJ_DAMAGE_DESTRUCTIBLE, OBJ_ITEM, OBJ_ITEM_DESTRUCTIBLE, OBJ_PAWN, OBJ_PHYSICS_BODY, OBJ_PROJECTILE_DESTRUCTIBLE,
-    OBJ_WORLD_DYNAMIC, OBJ_WORLD_STATIC, body_info, response_to, root_query_on,
+    BodyInfo, OBJ_DAMAGE_DESTRUCTIBLE, OBJ_ITEM, OBJ_ITEM_DESTRUCTIBLE, OBJ_PAWN, OBJ_PHYSICS_BODY,
+    OBJ_PROJECTILE_DESTRUCTIBLE, OBJ_WORLD_DYNAMIC, OBJ_WORLD_STATIC, body_info, response_to, root_query_on,
 };
 use crate::fighter::{FighterId, actor_y, facing, invulnerable};
 use crate::math::ue::rot_from_x;
@@ -448,9 +449,8 @@ fn block_timer(w: &mut World, f: FighterId, b: BuffRef) -> bool {
 // where its cooked array says Ignore, so the shield meets the sandwich.
 // A body whose object type is a custom channel past Item is taken as not met (the profile leaves those at their
 // channel default).
-// Not ported: the thrown items, world actors and portals against this box (ShieldHooks::others false: shield_step
-// meets them for WW_ShieldActor's ProjectileDestructible box only); OverlapAllDynamic meets other components of
-// theirs than the HitBox-type ones, not read.
+// Deviation: the port tests an item's root while its hitbox is active. Idle items, other item components, world
+// actors and portals have no overlap here. The build receives each component overlap with BlockCollision.
 
 /// `EVADE_MEETS`: the object types OverlapAllDynamic overlaps (WorldStatic, WorldDynamic, Pawn, PhysicsBody, Vehicle,
 /// Destructible, Item).
@@ -462,9 +462,34 @@ const EVADE_MEETS: [i32; 7] = [OBJ_WORLD_STATIC, OBJ_WORLD_DYNAMIC, OBJ_PAWN, OB
 /// `response_to`).
 // Computed per call (the value is the same for every call).
 pub fn evade_meets_body(comp: Option<&Props>) -> bool {
-    let Some(comp) = comp else { return false };
-    body_info(Some(comp), None).is_some_and(|i| EVADE_MEETS.contains(&i.kind))
-        && response_to(Some(comp), crate::real(OBJ_WORLD_DYNAMIC)) != name!("ECR_Ignore")
+    evade_body(comp).is_some()
+}
+
+fn evade_body(comp: Option<&Props>) -> Option<BodyInfo> {
+    let c = comp?;
+    body_info(Some(c), None).filter(|i| {
+        EVADE_MEETS.contains(&i.kind) && response_to(Some(c), crate::real(OBJ_WORLD_DYNAMIC)) != name!("ECR_Ignore")
+    })
+}
+
+/// WW_ShieldActor @2157 accepts an ItemActorParent through SpawnedActorParent. The Batarang's Capsule
+/// overlaps OverlapAllDynamic while its ThrowHitBox ignores WorldDynamic. Use the scaled upright capsule
+/// as in the item traces, with the point on its axis nearest the box.
+fn evade_meets_item(w: &World, it: ItemId, region: &Region) -> bool {
+    let Some(i) = w.actors.items.get(it) else { return false };
+    // HitAlly clears IsThrown (ItemActorParent @7501–7609) while the Batarang keeps flying @3757.
+    if i.dead || i.holder >= 0 || i.owner.is_none() || !i.box_on() {
+        return false;
+    }
+    let Region::Box { y, .. } = *region else { return false };
+    let r = i.capsule_radius();
+    let half = max(i.capsule_half_height() - r, 0.0);
+    if !region.circle_in(i.x, min(max(y, i.y - half), i.y + half), r) {
+        return false;
+    }
+    let Some(cap) = i.def(&w.data).comp("Capsule") else { return false };
+    cap.get("bGenerateOverlapEvents").and_then(Value::as_bool) != Some(false)
+        && evade_body(Some(cap)).is_some_and(|info| info.on)
 }
 
 /// `EvadeShield.meets`: the projectile's root capsule, its hurt sphere and its hit circle, each where the profile
@@ -481,7 +506,7 @@ fn evade_meets(w: &World, s: &ShieldActor, pr: ProjectileId, b: &Placed) -> bool
     // The root Capsule as the traces' queries meet it (`root_query_on`): a root with no saved profile is query-on
     // until a graph writes it (C023B_SpawnedGunShot_C).
     let cap = comp("Capsule");
-    if body_info(cap, None).is_some_and(|i| root_query_on(p, &i)) && evade_meets_body(cap) {
+    if evade_body(cap).is_some_and(|i| root_query_on(p, &i)) {
         let r = capsule_radius(p);
         let dy = max(ay - max(capsule_half_height(p) - r, 0.0), 0.0);
         if ax * ax + dy * dy <= r * r {
@@ -538,8 +563,13 @@ fn evade_block_visuals(w: &mut World, id: ActorId, x: Real, y: Real) {
 }
 
 /// The evade shield's [`ShieldHooks`].
-pub const EVADE: ShieldHooks =
-    ShieldHooks { meets: evade_meets, meets_comp: evade_meets_comp, block_visuals: evade_block_visuals, others: false };
+pub const EVADE: ShieldHooks = ShieldHooks {
+    meets: evade_meets,
+    meets_comp: evade_meets_comp,
+    meets_item: evade_meets_item,
+    block_visuals: evade_block_visuals,
+    others: false,
+};
 
 /// CompSpawnActor(WW_EvadeProjectileBlock_C) @948: a spawn request the world's spawn pass takes in the same frame as a
 /// notify's (the kind's spawn below, add_actor with the owner's charge values and grant_actor_buffs). AttachToActor and

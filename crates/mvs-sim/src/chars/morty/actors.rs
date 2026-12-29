@@ -536,7 +536,9 @@ fn split_grenades(w: &mut World, f: FighterId, x: Real, y: Real, br: Real, bh: R
                 let count = w.fighter(f).decay.attack_count;
                 let class = ProjectileClass::C019CookGrenadeSplit;
                 let at = Some(V2 { x: gx, y: gy });
-                let mut s = make_projectile(w, split_cls, class, Some(f), count, &np, at, MakeOpts::default());
+                // The mortar owner's Comp_Spawner applies that fighter's speed buffs even to an enemy grenade's splits.
+                let opts = MakeOpts { by_fighter: true, ..MakeOpts::default() };
+                let mut s = make_projectile(w, split_cls, class, Some(f), count, &np, at, opts);
                 // `new CookGrenade(...)`: the Projectile with the class's own fields at their defaults.
                 s.ext = ProjectileExt::CookGrenade(super::projectiles::CookGrenade::default());
                 let sid = w.actors.projectiles.insert(s);

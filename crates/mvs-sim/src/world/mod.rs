@@ -101,6 +101,8 @@ pub struct Fixed {
     /// reach, as `bornPawn` refuses a key without data). A sampler is the character's data alone, so one made at a
     /// pawn's first spawn would hold the same tables.
     pub samplers: IndexMap<Name, BoxSampler>,
+    /// CharMoveComp.BrakingDecelerationWalking overrides by character key. At most two in the beta roster.
+    pub(crate) walking_deceleration: Vec<(Name, Real)>,
     /// `skelOf`: the skeleton of the box index by character key, for every character of the
     /// match's data whose index has one (made here, not at its first use per index).
     pub skels: IndexMap<Name, Arc<mvs_anim::skel_pose::Skel>>,
@@ -472,13 +474,18 @@ impl World {
             keys.push((names.intern(key), hooks));
         }
         let mut samplers = IndexMap::with_capacity(data.chars.len());
+        let mut walking_deceleration = Vec::new();
         for (k, cd) in &data.chars {
             let s = BoxSampler::for_fighter(cd, &mut names).map_err(|e| BindError {
                 family: "box index",
                 name: k.clone(),
                 asset: e,
             })?;
-            samplers.insert(names.intern(k), s);
+            let ch = names.intern(k);
+            samplers.insert(ch, s);
+            if let Some(value) = crate::fighter::moves::walking_deceleration_override(cd) {
+                walking_deceleration.push((ch, value));
+            }
         }
         let mut skels = IndexMap::new();
         for (k, cd) in &data.chars {
@@ -510,7 +517,7 @@ impl World {
             setup: Arc::new(setup.clone()),
             zoom: ZoomState::default(),
             registry,
-            fixed: Arc::new(Fixed { samplers, skels, ..Fixed::default() }),
+            fixed: Arc::new(Fixed { samplers, skels, walking_deceleration, ..Fixed::default() }),
             fighters,
             players,
             pawns: None,

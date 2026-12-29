@@ -571,7 +571,7 @@ pub fn reset(w: &mut World) {
         }
     }
     for (i, f) in w.players.clone().into_iter().enumerate() {
-        let s = w.stage.spawns[i];
+        let s = starts::with_spawn_offset(w, f, w.stage.spawns[i]);
         new_pawn(w, f, s.x, s.y, s.facing);
     }
     // New pawns: each one's SetTeamIndexOnSpawn in spawn order, with the fighters there by then (the later ones

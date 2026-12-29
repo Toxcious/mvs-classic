@@ -77,10 +77,9 @@ pub struct BubbleProj {
     pub has_projectile: bool,
 }
 
-/// Buff_C018BubbledProjectile_C's extension (`ElemBuff.ext`, `ElemExt::C018Bubbled`): `carry` what the carry keeps
-/// (`hurt`, the HurtBox radius the collision-off keeps, and the paused timer; tunnel_carry.rs, read through
-/// `ElemExt::carry`), `bubble` the bubble's `seq` (MulticastSetBubbled's Bubble, the attach parent), `vx` / `vy`
-/// VelocityBeforeStop, `activated` Activated, `wait` the Delay(0) retry @671 pending.
+/// Buff_C018BubbledProjectile_C's extension (`ElemBuff.ext`, `ElemExt::C018Bubbled`): `carry` keeps the projectile's
+/// HurtBox radius while collision is off. `bubble` is the attach parent's `seq`, `vx` and `vy` store
+/// VelocityBeforeStop, and `wait` marks the pending Delay(0) retry @671.
 #[derive(State, Copy, PartialEq, Debug, Default)]
 pub struct BubbledExt {
     pub carry: CarryExt,
@@ -254,8 +253,7 @@ fn bubble_mut_of(e: &mut ProjectileExt) -> Option<&mut BubbleProj> {
 //   (zero for a buff that never activated), (authority) BPI_SetLifetimePaused(false).
 // Unverified: GetVelocity (the root's ComponentVelocity) is `hit_velocity` (the velocity of the actor's last tick: a
 // reflect's write of the movement's Velocity in the capture is not in it, as in the build) and an item's (vx, vy).
-// Deviation: SpawnedActorParent's CollisionDisableCount and LifetimePausedCount are not kept (tunnel-carry's
-// collision / pause_life set and clear), the StationaryMobilityCount is (holds.rs).
+// Deviation: the carry hooks set and clear collision without SpawnedActorParent's CollisionDisableCount.
 // Deviation: the Delay(0) retry is taken in the actor's buff pass of the next frame (`actor_buff_tick`).
 
 fn velocity_of(w: &World, t: ActorRef) -> (Real, Real) {
@@ -293,6 +291,17 @@ fn enable_movement(w: &World, t: ActorRef) -> bool {
     truthy(actor_p(w, t).get("EnableProjectileMovement"))
 }
 
+/// Buff_C018BubbledProjectile @632 and @1305 use the same LifetimePausedCount as reversal.
+/// The tunnel's carry hook pauses the projectile timer directly.
+// Deviation: items and world actors use their own carry hooks without a shared lifetime count.
+fn set_lifetime_paused(w: &mut World, a: ActorRef, i: u32, paused: bool) {
+    if matches!(a, ActorRef::Projectile(_)) {
+        super::reverse::set_lifetime_paused(w, a, paused);
+    } else if let Some(c) = carry_hooks(w, a) {
+        (c.pause_life)(w, a, i, paused);
+    }
+}
+
 /// `setBubbled`: ServerSetBubbled / MulticastSetBubbled on the buff `i` of `t`. True: K2_DestroyActor (the bubble
 /// gone).
 fn set_bubbled(w: &mut World, t: ActorRef, i: u32, bubble: Option<ProjectileId>) -> bool {
@@ -323,9 +332,7 @@ fn set_bubbled(w: &mut World, t: ActorRef, i: u32, bubble: Option<ProjectileId>)
     if let Some(e) = ext_mut(w, t, i) {
         e.activated = true;
     }
-    if let Some(c) = c {
-        (c.pause_life)(w, t, i, true); // BPI_SetLifetimePaused(true)
-    }
+    set_lifetime_paused(w, t, i, true);
     false
 }
 
@@ -508,8 +515,7 @@ fn bubbled_end(w: &mut World, a: ActorRef, b: u32) {
         return;
     }
     let x = ext_ref(w, a, b).copied().unwrap_or_default();
-    let c = carry_hooks(w, a);
-    if let Some(c) = c {
+    if let Some(c) = carry_hooks(w, a) {
         (c.collision)(w, a, b, true); // BPI_SetCollisionEnabled(true)
     }
     set_mobility_to_stationary(w, a, false);
@@ -517,9 +523,7 @@ fn bubbled_end(w: &mut World, a: ActorRef, b: u32) {
     if enable_movement(w, a) {
         set_velocity(w, a, x.vx.unwrap_or(0.0), x.vy.unwrap_or(0.0)); // @1129
     }
-    if let Some(c) = c {
-        (c.pause_life)(w, a, b, false); // BPI_SetLifetimePaused(false)
-    }
+    set_lifetime_paused(w, a, b, false);
 }
 
 /// Buff_C018BubbleHandleIncomingDamage's takenCond for a fighter's hit: false (the Attacker's cast to

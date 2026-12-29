@@ -2,6 +2,7 @@
 //! blend space under the shapes (TenticleOverride), the tentacle loop's clock, and the tentacle aim read from the
 //! head socket and the pilot's reticle. The three matches never turn TenticleOverride on nor show the reticle.
 
+use super::irongiant_d::oracle_start;
 use mvs_sim::chars::iron_giant::pose::anim_update;
 use mvs_sim::chars::iron_giant::turret::AllyTurret;
 use mvs_sim::chars::iron_giant::{giant, giant_w};
@@ -47,7 +48,7 @@ fn the_tentacle_loop_runs_and_moves_the_shapes() {
 fn the_reticle_aims_the_tentacles() {
     let player = |c: &str, bot| MatchPlayer { character: Some(c.to_owned()), bot, ..MatchPlayer::default() };
     let setup = MatchSetup { players: vec![player("irongiant", false), player("shaggy", true)], ..Default::default() };
-    let Some(mut h) = harness::fresh(&setup, 1) else { return };
+    let Some(mut h) = oracle_start(&setup) else { return };
     h.step(&[NO_INPUT, NO_INPUT]);
     let f = h.fighter(0);
     let (x, y) = (h.w.fighter(f).body.x, h.w.fighter(f).body.y);
@@ -103,7 +104,7 @@ fn the_pose_values_are_the_oracles() {
     use mvs_sim::setup::{MatchPlayer, MatchSetup};
     let player = |c: &str| MatchPlayer { character: Some(c.to_owned()), ..MatchPlayer::default() };
     let setup = MatchSetup { players: vec![player("irongiant"), player("shaggy")], ..MatchSetup::default() };
-    let Some(mut h) = harness::fresh(&setup, 1) else { return };
+    let Some(mut h) = oracle_start(&setup) else { return };
     for _ in 0..12 {
         h.step(&[mvs_sim::InputState::default(); 2]);
     }

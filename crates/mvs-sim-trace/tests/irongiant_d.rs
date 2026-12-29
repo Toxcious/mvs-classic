@@ -15,6 +15,16 @@ use mvs_sim::setup::{MatchPlayer, MatchSetup, TeamStyle};
 use mvs_sim::{InputState, Real};
 use mvs_sim_trace::harness::{self, Harness};
 
+/// The turret and pose probes started the Giant at the unadjusted PlayerStart. Lower his
+/// marker by SpawnOffset.Z before reset so he starts on the floor in the same idle pose.
+pub(super) fn oracle_start(setup: &MatchSetup) -> Option<Harness> {
+    let mut h = harness::fresh(setup, 1)?;
+    h.w.stage.spawns[0].y -= 250.0;
+    mvs_sim::world::reset::reset(&mut h.w);
+    assert!(mvs_sim::fighter::grounded(&h.w, h.fighter(0)));
+    Some(h)
+}
+
 /// The probe's number: rounded to 3 places (Math.round: halves up) and written as JavaScript's number formatting writes
 /// it.
 fn r(v: Real) -> String {
@@ -119,7 +129,7 @@ impl Run {
             players: vec![player("irongiant"), player("shaggy"), player("shaggy"), player("shaggy")],
             ..MatchSetup::default()
         };
-        let mut h = harness::fresh(&setup, 1)?;
+        let mut h = oracle_start(&setup)?;
         let none = [InputState::default(); 4];
         for _ in 0..10 {
             h.step(&none);

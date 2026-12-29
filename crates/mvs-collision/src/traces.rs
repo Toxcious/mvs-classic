@@ -400,7 +400,7 @@ impl Tracer {
             Some(p) => self.hull_poly(p, arg(b.ax), arg(b.ay), q.qx, q.qy),
             None => self.hull(arg(b.ax), arg(b.ay), arg(b.bx), arg(b.by), arg(b.hx) + q.qx, arg(b.hy) + q.qy),
         }
-        self.hull_hit(&q, rho)
+        self.hull_hit(&q, rho, b.poly.is_some())
     }
 
     /// [`Tracer::sweep`] of the query against a convex polygon given as its corners' two lists moved by (ox, oy), its
@@ -415,11 +415,11 @@ impl Tracer {
     ) -> Option<Hit> {
         let q = Q::of(q);
         self.hull_xy(xs, ys, arg(ox), arg(oy), q.qx, q.qy);
-        self.hull_hit(&q, q.qr)
+        self.hull_hit(&q, q.qr, true)
     }
 
     // The sweep against the hull made (grown by the query's half extents), rounded by rho.
-    fn hull_hit(&mut self, q: &Q, rho: f32) -> Option<Hit> {
+    fn hull_hit(&mut self, q: &Q, rho: f32, polygon: bool) -> Option<Hit> {
         self.closest(q.x0, q.y0);
         let (t, nx, ny);
         let (mut depth, mut cx, mut cy) = (0.0f32, q.x0, q.y0);
@@ -449,13 +449,19 @@ impl Tracer {
             }
             cx = q.x0 + q.dx * t;
             cy = q.y0 + q.dy * t;
-            self.closest(cx, cy);
-            let c = self.close;
-            if c.d > 1e-6 {
-                nx = (cx - c.x) / c.d;
-                ny = (cy - c.y) / c.d;
-            } else {
+            if polygon && rho == 0.0 {
+                // The cast found the face. The contact lies on it, so normalizing the distance
+                // back to the face would turn rounding error into a new normal.
                 (nx, ny) = self.hit_n;
+            } else {
+                self.closest(cx, cy);
+                let c = self.close;
+                if c.d > 1e-6 {
+                    nx = (cx - c.x) / c.d;
+                    ny = (cy - c.y) / c.d;
+                } else {
+                    (nx, ny) = self.hit_n;
+                }
             }
         }
         let sgn = |v: f32| -> f32 {

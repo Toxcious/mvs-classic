@@ -585,6 +585,7 @@ fn elem_ext_put(e: ElemExt, x: &Wx) -> Option<Value> {
         ElemExt::Perk(PerkActorExt::Electric { by, team }) => {
             obj(vec![("by", n(f64::from(by))), ("team", n(f64::from(team)))])
         }
+        ElemExt::Perk(PerkActorExt::DistanceShot { by }) => obj(vec![("by", n(f64::from(by)))]),
         // (`by` the Instigator's id)
         ElemExt::ChainVictim { at, by } => obj(vec![("at", n(f64::from(at))), ("by", n(f64::from(by)))]),
         ElemExt::SlowReflect { r, refl } => obj(vec![("r", n(f64::from(r))), ("refl", b(refl))]),
@@ -694,6 +695,13 @@ fn elem_ext_load(class: BuffClass, v: &Value, l: &mut Lx) -> ElemExt {
             None => l.miss("key r absent"),
         }
         (ElemExt::SlowReflect { r, refl: flag("refl", l) }, &["r", "refl"])
+    } else if class == BuffClass::BuffC016DistanceShot {
+        let mut by = -1;
+        match o.get("by") {
+            Some(v) => l.at("by", |l| by.load_value(v, l)),
+            None => l.miss("key by absent"),
+        }
+        (ElemExt::Perk(PerkActorExt::DistanceShot { by }), &["by"])
     } else if o.get("by").is_some() {
         let mut by = -1;
         let mut team = -1;

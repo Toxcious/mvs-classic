@@ -39,8 +39,9 @@
 //! BPI_SetBeingCarried(true, true) gives that pose.
 //! Deviation: the carried pose leaves out DriverOffset's COM_Override_Location (the fighter's anim,
 //! `set_being_carried`).
-//! Not ported: the car's own pickup label (SetPickupIcon @3604: `world::items` set_item_ui); ClearOverridePacks
-//! (OverridePackPickup has no writer), ClearOverlapsServer (its loop @2218 over OverlappingActors does nothing),
+//! SetPickupIcon @3604 and BPI_NonItemHidePickupUI @5937 feed the HUD through `world::items` set_item_ui.
+//! Not ported: ClearOverridePacks (OverridePackPickup has no writer), ClearOverlapsServer (its loop @2218 over
+//! OverlappingActors does nothing),
 //! UpdateLocality, SetTeamColor, the RTPC and the materials (view state alone).
 //! Sim space: x = -UE Y, y = UE Z.
 

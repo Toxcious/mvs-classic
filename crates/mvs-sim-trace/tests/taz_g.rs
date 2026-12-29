@@ -6,6 +6,9 @@
 //! tick writes one line; the cloud and carry checks follow the oracle (a probe of the oracle's cloud, dogpile
 //! and attach-ally code on the same setup and inputs).
 
+use std::sync::Arc;
+
+use mvs_data::Value;
 use mvs_sim::actors::WorldActorState;
 use mvs_sim::actors::item::ItemExt;
 use mvs_sim::chars::taz::dogpile::world_scale;
@@ -13,7 +16,7 @@ use mvs_sim::combat::buffs::BuffExt;
 use mvs_sim::events::NotifyRef;
 use mvs_sim::fighter::match_side::{Foreign, SpawnRequest};
 use mvs_sim::setup::{MatchPlayer, MatchSetup, TeamStyle};
-use mvs_sim::{InputState, Real};
+use mvs_sim::{InputState, Real, World};
 use mvs_sim_trace::harness::{self, Harness};
 
 /// The probe's number: rounded to 3 places (Math.round: halves up) and written as JavaScript's number formatting writes
@@ -98,6 +101,17 @@ fn run(leave: bool) -> Option<Vec<String>> {
         ..MatchSetup::default()
     };
     let mut h = harness::fresh(&setup, 1)?;
+    if !leave {
+        // The cloud oracle records the teammate's approach with 10000 walking deceleration.
+        // Bind that setup here. The ground_braking test checks Taz's own 5000.
+        let data = Arc::make_mut(&mut h.w.data);
+        let taz = Arc::make_mut(data.chars.get_mut("taz").unwrap());
+        let Value::Obj(cmc) = &mut taz.fighter.components.pawn["CharMoveComp"].p else {
+            panic!("Taz's CharMoveComp properties");
+        };
+        cmc["BrakingDecelerationWalking"] = Value::Num(10000.0);
+        h.w = World::new(h.w.data.clone(), 1, &setup).expect("the cloud oracle setup binds");
+    }
     let i = InputState::default;
     let mut phases: Vec<(usize, &str, InputState, InputState)> = vec![
         (10, "idle", i(), i()),

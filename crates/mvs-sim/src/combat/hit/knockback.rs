@@ -9,8 +9,12 @@ use crate::consts::{
     DELTA_SECONDS, HIT_PAUSE_MULT, HITSTUN_CONV, HITSTUN_EXP, HITSTUN_FLOOR, KB_DOWN_MOD, KB_EXP_CURVE, KB_MULT,
     KB_SPEED_CAP, KB_UP_MOD,
 };
+use crate::fighter::FighterId;
+use crate::fighter::control::{base_num, pawn_num};
+use crate::fighter::moves::di_mult;
 use crate::math::ue;
 use crate::math::{max, min};
+use crate::world::World;
 
 /// Calculate Knock Back. `d` is the victim's damage after this hit.
 pub fn knockback_distance(p: &HitParams, d: Real) -> Real {
@@ -160,12 +164,17 @@ pub fn di_angle(x: Real, y: Real) -> Real {
     ue::deg_atan2(x + 0.0, -y) + 180.0
 }
 
-/// Comp_Pawn_DamageManager cumulative DI: 15 (near-vertical launches) or 10.5 degrees, growing with the combo
-/// counter from the third hit (4 steps up to 25.5). CalculateCumulativeDI @689: the base degree x the victim's
-/// DirectionalInfluenceMultiplier (the misc movement fold; 1 without a fold buff).
-pub fn cumulative_di(kb: Real, combo: Real, mult: Real) -> Real {
+/// Comp_Pawn_DamageManager CalculateCumulativeDI @172-940. The movement multiplier scales only
+/// the victim's base angle. The combo bonus grows separately over four steps from the third hit.
+pub fn cumulative_di(w: &World, victim: FighterId, kb: Real) -> Real {
+    const MANAGER: &str = "Comp_Pawn_DamageManager_GEN_VARIABLE";
     let vert = kb <= 15.0 || kb >= 345.0;
-    let base = if mult == 1.0 { if vert { 15.0 } else { 10.5 } } else { mult * if vert { 15.0 } else { 10.5 } };
+    let (key, default) =
+        if vert { ("DirectionalInfluenceBaseDegreeVertical", 15.0) } else { ("DirectionalInfluenceBaseDegree", 10.5) };
+    // A custom fighter can omit the component entirely.
+    let degrees = pawn_num(w, victim, MANAGER, key).or_else(|| base_num(w, victim, MANAGER, key)).unwrap_or(default);
+    let base = di_mult(w, victim) * degrees;
+    let combo = w.fighter(victim).attackers.di_combo;
     let max_a: Real = if vert { 10.5 } else { 15.0 };
     let steps = min(max(combo - 2.0, 0.0), 4.0);
     base + if steps != 0.0 && !steps.is_nan() { ue::powf(ue::powf(max_a, 1.0 / 4.0), steps) } else { 0.0 }
@@ -191,8 +200,7 @@ pub fn calculate_di(
     grounded: bool,
     wall_bounce: bool,
     kbi: Real,
-    combo: Real,
-    di_mult: Real,
+    turn: impl FnOnce(Real) -> Real,
 ) -> (Real, Real) {
     if sx == 0.0 && sy == 0.0 {
         return (vx, vy);
@@ -208,7 +216,7 @@ pub fn calculate_di(
     if pick == 0.0 {
         return (vx, vy);
     }
-    let di = cumulative_di(kb, combo, di_mult);
+    let di = turn(kb);
     // @1890 RotateAngleAxis(KnockbackLaunchVelocity, angle, (1, 0, 0)): the node's axis is a unit vector already
     // (GetSafeNormal returns it as it is), then FVector::RotateAngleAxis (FMath::SinCos of the angle x pi / 180).
     let ang = if pick < 0.0 { -di } else { di } * kbi;
@@ -280,8 +288,8 @@ mod tests {
 
     #[test]
     fn di_without_stick_keeps_the_launch() {
-        assert_eq!(calculate_di(100.0, 200.0, 0.0, 0.0, false, false, 1.0, 0.0, 1.0), (100.0, 200.0));
-        let (x, y) = calculate_di(0.0, 1000.0, 1.0, 0.0, false, false, 1.0, 0.0, 1.0);
+        assert_eq!(calculate_di(100.0, 200.0, 0.0, 0.0, false, false, 1.0, |_| unreachable!()), (100.0, 200.0));
+        let (x, y) = calculate_di(0.0, 1000.0, 1.0, 0.0, false, false, 1.0, |_| 15.0);
         // the launch (0, 1000) turned by the DI stick: 15 degrees of 1000 (258.8, 965.9), its square sum 1e6 + 1/16
         assert_eq!((x, y), (258.81903, 965.92584));
     }

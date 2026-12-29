@@ -993,8 +993,7 @@ pub(super) fn press_actions(w: &mut World, f: FighterId) {
     }
     // (`late_press`)
     let many = presses.len() > 1;
-    // a press ended the frame's handling here: the later ones reach the pawn's own alone
-    let mut dropped = false;
+    let mut branched = None;
     for b in presses {
         // Pawn_C017's NormalAttackPressed / SpecialAttackPressed overrides call the parent event, then their own
         // handling (`weaponInput`), whatever the parent did (@17650-17670, @16388-16408: no test between the two
@@ -1006,8 +1005,12 @@ pub(super) fn press_actions(w: &mut World, f: FighterId) {
             if b == Btn::Jump {
                 jump_pressed_dispatch(w, f);
             }
-            if !dropped {
-                dropped = press_turn(w, f, b, many);
+            // Comp_Pawn_BranchManager resets TriggeringActiveAttack after a jump. Success
+            // keeps immediate windows (@7240 -> @5968-6004), refusal keeps all (@7377).
+            // A later ButtonPress can take a surviving window, as for a dodge out of Gizmo's bow.
+            let after_jump = branched == Some(Btn::Jump) && has_attack_inst(w, f);
+            if (branched.is_none() || after_jump) && press_turn(w, f, b, many, after_jump) {
+                branched = Some(b);
             }
             // BaseFighter JumpPressed @122760-122789 ends with CancelInvuln even on a refused
             // jump. A dodge pressed later this tick starts its own window after that call.
@@ -1017,7 +1020,7 @@ pub(super) fn press_actions(w: &mut World, f: FighterId) {
             pawn_pressed(w, f, b);
         });
     }
-    if dropped {
+    if branched.is_some() {
         return;
     }
     if let Some(slot) = w.fighter(f).controls.inp.taunt {
@@ -1025,9 +1028,9 @@ pub(super) fn press_actions(w: &mut World, f: FighterId) {
     }
 }
 
-/// One press of `press_actions` (the loop's `try` body): whether it ended the frame's handling (a branch window
-/// took it).
-pub(super) fn press_turn(w: &mut World, f: FighterId, b: Btn, many: bool) -> bool {
+/// True if an immediate window took the press. After a jump branch the next press
+/// can use the remaining windows but gets no free action.
+fn press_turn(w: &mut World, f: FighterId, b: Btn, many: bool, branch_only: bool) -> bool {
     // ItemButtonPressed: not in hitstun, not wall sliding, not dead; then ButtonPress and, unless IsAttacking, BFGetAttack
     // with the Item button (only an override answers it). The attack and special presses have the same wall slide gate
     // before ButtonPress (ubergraph 117657 / 118108), so they neither start an attack nor reach a branch window.
@@ -1086,7 +1089,7 @@ pub(super) fn press_turn(w: &mut World, f: FighterId, b: Btn, many: bool) -> boo
     // (169333) and jump (115409) presses and the free evade (StartEvade @114515) do nothing while the branch manager
     // counts an active attack. Without a montage that is a buff's AddActiveAttack, which can be made inside
     // ButtonPress's own broadcast (Buff_C015AttachToDogpile BeginPlay @703, spawned by the TeamFightCloud perk).
-    if is_attacking(w, f) {
+    if branch_only || is_attacking(w, f) {
         return false;
     }
     // Each press is its own input event: a later press of the frame sees what the earlier one started. Not attacking,
@@ -1530,6 +1533,9 @@ pub fn execute_branch(
             };
             pre_attack_rotation(w, f, None, Dir::Default, bx, 0.0);
             if w.fighter(f).evade.evading || !evade_enabled(w, f) || !evade_type_enabled(w, f, neutral, bx, by) {
+                // CanEvade is true even though the current montage keeps playing. Comp_Pawn_BranchManager
+                // @8503 -> @5768-6036 clears its buffered and immediate windows.
+                clear_queued_attack(w, f);
                 return true;
             }
             let inp = &mut w.fighter_mut(f).controls.inp;

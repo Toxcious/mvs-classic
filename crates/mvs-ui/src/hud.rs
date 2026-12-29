@@ -42,7 +42,9 @@ pub mod world_widget;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use indexmap::IndexMap;
+use mvs_sim::actors::ActorRef;
 use mvs_sim::actors::world_actor::WorldActorState;
+use mvs_sim::chars::gizmo::car::car_of;
 use mvs_sim::combat::pop_text::GraphPopText;
 use mvs_sim::consts::MAX_EVADE_COUNT;
 use mvs_sim::events::{EndPhase, Fid, PopKind, PopParams as SimPop, UiStateOp};
@@ -70,7 +72,7 @@ pub use custom_text::ping_line;
 use dash_target::DashTargets;
 use fixed::{Scoreboard, ScoreboardSetup};
 use indicator::ItemIndicators;
-use input_label::{InputLabels, LabelParams, LabelSources, fighter_key, pickup_item_action};
+use input_label::{InputLabels, LabelParams, LabelSources, fighter_key, pickup_item_action, pickup_key};
 pub use input_label::{LABEL_ACTIONS, LabelInput, Slots};
 use pop::{Place, PopId, PopParams, PopTexts};
 use skill_shot::SkillshotTargets;
@@ -210,7 +212,7 @@ pub struct HudFrame<'a> {
     /// (its anchors are None as well); none given: none hidden.
     pub ghosts: &'a [bool],
     pub camera: &'a Camera,
-    /// The items' pickup labels: the item's id and its place (UE cm).
+    /// Pickup positions (UE cm) from Hud::pickup_anchors. Items keep their ids, actors use !id.
     pub items: &'a [(i32, [f64; 3])],
     /// The shown skill shot indicators: the actor's id and its place (UE cm).
     pub skillshots: &'a [(i32, [f64; 3])],
@@ -972,7 +974,7 @@ impl Hud {
             .collect();
         let texts = Texts::new(text);
         let chars = CharHud::for_match(b, setup, &players, &texts);
-        Ok(Hud {
+        let mut hud = Hud {
             rule_markers: Default::default(),
             res,
             pawns: (0..n).map(|i| i32::try_from(i).ok()).collect(),
@@ -1029,7 +1031,12 @@ impl Hud {
             dash_targets: DashTargets::new(b),
             indicators: ItemIndicators::new(b, pal(0)),
             drawn: Vec::new(),
-        })
+        };
+        // A replay seek rebuilds the HUD without the earlier SetItemUiVisibility calls.
+        for i in 0..w.actors.reach.len() {
+            hud.restore_car_prompt(w, i, 0.0);
+        }
+        Ok(hud)
     }
 
     /// The versus card (UI_Countdown StartCountdown) from the match's first drawn frame, at real time `real`.
@@ -1127,6 +1134,22 @@ impl Hud {
     /// changed redraws at its next tick (UI_InputLabel Refresh).
     pub fn set_input_type(&mut self, player: usize, kind: u8) {
         self.res.labels.set_kind(player, kind);
+    }
+
+    /// The interpolated positions for pickup prompts and item dash targets. A non-item pickup's
+    /// AttachActor is the projectile itself (C023A_Car_SpawnedActor SetPickupIcon @4388).
+    pub fn pickup_anchors(&self, w: &World, alpha: f32) -> Vec<(i32, [f64; 3])> {
+        let mix = |a: f32, b: f32| f64::from(a) + f64::from(b - a) * f64::from(alpha);
+        let items = w.actors.items.iter().map(|(_, i)| (i.seq, [0.0, -mix(i.prev_x, i.x), mix(i.prev_y, i.y)]));
+        let actors = self.inputs.pickup_actors().filter_map(|seq| {
+            let (_, p) = w.actors.projectiles.iter().find(|(_, p)| !p.dead && p.seq == seq)?;
+            // A rollback may reuse the number for a different projectile or an untouched car.
+            if !car_of(&p.ext)?.input_ui {
+                return None;
+            }
+            Some((!seq, [0.0, -mix(p.prev_x, p.x), mix(p.prev_y, p.y)]))
+        });
+        items.chain(actors).collect()
     }
 
     /// A mode pawn's PlayerDataReadyServer (the sim's slotBound): the pawn's two attached widgets, made on its slot's
@@ -1286,6 +1309,11 @@ impl Hud {
         }
         for e in events {
             self.event(w, e, now, real);
+        }
+        if self.setup.online {
+            // Undoing a hide at count zero sends a show. Only the corrected ClosestItem can be visible.
+            let current = self.restore_car_prompt(w, self.setup.me, real);
+            self.inputs.hide_other_cars(current, real);
         }
         self.observe_wheel(w);
         // BaseFighter AddPopTextToQueue / ApplyPopText: one text at a time per pawn, the next after the shown one's
@@ -1799,20 +1827,21 @@ impl Hud {
                 }
             }
             Event::ItemUiCreate { item, fighter, action, on_ground, actor } => {
-                if !*actor && self.item_ui_for(Some(*fighter), 0, *action) {
+                // The non-item branch runs only for a local player (Comp_ItemManager @1146-1309, @1963-2469).
+                if self.item_ui_for(Some(*fighter), u8::from(*actor), *action) {
                     let i = self.item_player(*fighter).unwrap_or(0);
                     let src = &self.res.labels;
                     // Deviation: the item manager's tick makes a reachable item's label with action 0 (Attack) where
                     // its owner is local (standalone: the Lab, Local Play); the port's labels always read the player's
                     // pickup action, as the build's do online (where only SetItemUiVisibility's action 10 is made).
                     let a = pickup_item_action(i, src);
-                    self.inputs.create(i64::from(*item), a, *on_ground, real, &mut self.order, src);
+                    self.inputs.create(pickup_key(*item, *actor), a, *on_ground, real, &mut self.order, src);
                 }
             }
             Event::ItemUi { item, fighter, hide, on_ground, actor } => {
-                if !*actor && self.item_ui_for(Some(*fighter), 1, 0) {
+                if self.item_ui_for(Some(*fighter), 1, 0) {
                     let i = self.item_player(*fighter).unwrap_or(0);
-                    let key = i64::from(*item);
+                    let key = pickup_key(*item, *actor);
                     let src = &self.res.labels;
                     self.inputs.create(key, pickup_item_action(i, src), *on_ground, real, &mut self.order, src);
                     if !*hide {
@@ -1822,8 +1851,8 @@ impl Hud {
                 }
             }
             Event::ItemUiExit { item, fighter, actor } => {
-                if !*actor && self.item_ui_for(*fighter, 2, 0) {
-                    self.inputs.exit(i64::from(*item), real);
+                if self.item_ui_for(*fighter, 2, 0) {
+                    self.inputs.exit(pickup_key(*item, *actor), real);
                 }
             }
             Event::EatUi { fighter, on, on_ground } => self.eat_ui(w, *fighter, *on, *on_ground, real),
@@ -1953,6 +1982,24 @@ impl Hud {
             }
             _ => {}
         }
+    }
+
+    /// Recover a local player's car prompt from Comp_ItemManager's ClosestItem after rollback or a seek.
+    /// With no original create event, use the player's current floor state for the label height.
+    fn restore_car_prompt(&mut self, w: &World, i: usize, real: f64) -> Option<i64> {
+        let ActorRef::Projectile(id) = w.actors.reach.get(i)?.closest? else { return None };
+        let p = w.actors.projectiles.get(id)?;
+        let f = w.fighter(*w.players.get(i)?);
+        if p.dead || !car_of(&p.ext)?.input_ui || self.players.get(i)?.is_bot || !self.item_ui_for(Some(f.id), 1, 0) {
+            return None;
+        }
+        let key = pickup_key(p.seq, true);
+        let src = &self.res.labels;
+        let action = pickup_item_action(i, src);
+        self.inputs.create(key, action, f.body.on_floor, real, &mut self.order, src);
+        self.inputs.show_item_for(key, action, i, src);
+        self.inputs.set_car_visible(key, real);
+        Some(key)
     }
 
     /// Whether this machine shows an item label call: kind 0 create, 1 show / hide, 2 exit.

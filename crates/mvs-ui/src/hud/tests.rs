@@ -174,6 +174,98 @@ fn tazs_cloud_shows_its_mate_the_neutral_attack() {
     }
 }
 
+/// The car's BPI_NonItemSetPickupIcon and BPI_NonItemHidePickupUI use the same event sequence as an item.
+/// Each list can start at zero. Only the local player's approach should show a prompt.
+#[test]
+fn car_pickup_prompt_follows_the_car_independently_of_item_zero() {
+    use mvs_sim::setup::{MatchPlayer, MatchSetup};
+    use std::cell::RefCell;
+
+    let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else { return };
+    let (Ok(text), Ok(bundle)) = (GameText::load(&store), Bundle::load(&store, "hud")) else { return };
+    let player = |c: &str| MatchPlayer { character: Some(c.to_owned()), ..MatchPlayer::default() };
+    let ms = MatchSetup { players: vec![player("gizmo"), player("shaggy")], ..MatchSetup::default() };
+    let Some(mut h) = mvs_sim_trace::harness::fresh(&ms, 1) else { return };
+    let mut hud = Hud::new(&bundle, &text, &h.w, &setup(1, &[0, 1], &[false, false])).expect("the HUD");
+    h.step(&[mvs_sim::InputState::default(); 2]);
+    let send = |fighter, actor, hide| Event::ItemUi { item: 0, fighter, hide, on_ground: actor, actor };
+    let visible = |hud: &Hud| hud.inputs.labels().filter(|l| l.t.widget(l.t.root()).shown()).count();
+    hud.observe(&h.w, &[send(1, true, false)], 1.0, 1.0);
+    assert_eq!(visible(&hud), 0, "another player's prompt");
+    let events = [
+        Event::ItemUiCreate { item: 0, fighter: 0, action: 10, on_ground: true, actor: true },
+        send(0, true, true),
+        send(0, true, false),
+        send(0, false, false),
+    ];
+    hud.observe(&h.w, &events, 1.1, 1.1);
+    assert_eq!(visible(&hud), 2, "car and item with the same sequence number");
+    let places = RefCell::new(Vec::new());
+    let project = |p| {
+        places.borrow_mut().push(p);
+        Some([0.0, 0.0])
+    };
+    let anchors = [(0, [0.0, -25.0, 20.0]), (-1, [0.0, 40.0, 30.0])];
+    hud.inputs.tick(&hud.res, 1.0, 1.1, &anchors, &[], &project);
+    assert!(places.borrow().contains(&[0.0, 40.0, 130.0]), "ground prompt above the car");
+    assert!(places.borrow().contains(&[0.0, -25.0, 20.0]), "air prompt at the item");
+    hud.observe(&h.w, &[send(0, true, true)], 1.2, 1.2);
+    assert_eq!(visible(&hud), 1, "boarding hides only the car prompt");
+    hud.inputs.tick(&hud.res, 1.0, 1.2, &anchors[..1], &[], &project);
+    assert_eq!(hud.inputs.labels().count(), 1, "a destroyed car has no exit event");
+    assert_eq!(visible(&hud), 1);
+}
+
+#[test]
+fn car_pickup_prompt_keeps_local_counts_and_corrects_online_events() {
+    use mvs_sim::chars::gizmo::car::{CAR, car_of_mut};
+    use mvs_sim::setup::{MatchPlayer, MatchSetup};
+    use mvs_sim::world::spawning::comp_spawn_projectile;
+
+    let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else { return };
+    let (Ok(text), Ok(bundle)) = (GameText::load(&store), Bundle::load(&store, "hud")) else { return };
+    let player = |c: &str| MatchPlayer { character: Some(c.to_owned()), ..MatchPlayer::default() };
+    let ms = MatchSetup { players: vec![player("gizmo"), player("shaggy")], ..MatchSetup::default() };
+    let Some(mut h) = mvs_sim_trace::harness::fresh(&ms, 1) else { return };
+    let owner = h.fighter(0);
+    let cls = h.w.lit(CAR);
+    let id = comp_spawn_projectile(&mut h.w, owner, cls, 0.0, 900.0, [None; 3], 0.0, 0.0, None).expect("car");
+    let p = h.w.actors.projectiles.get_mut(id).unwrap();
+    let item = p.seq;
+    (p.prev_x, p.x, p.prev_y, p.y) = (100.0, 200.0, 10.0, 30.0);
+    car_of_mut(&mut p.ext).unwrap().input_ui = true;
+    let send = |fighter, hide| Event::ItemUi { item, fighter, hide, on_ground: true, actor: true };
+    let visible = |hud: &Hud| hud.inputs.labels().any(|l| l.t.widget(l.t.root()).shown());
+    let mut s = setup(1, &[0, 1], &[false, false]);
+    s.local_play = true;
+    let mut local = Hud::new(&bundle, &text, &h.w, &s).expect("local HUD");
+    local.observe(&h.w, &[send(0, true), send(0, false)], 1.0, 1.0);
+    assert!(visible(&local));
+    // The build's shared counter lets a local enemy's unsuccessful approach hide the first prompt.
+    local.observe(&h.w, &[send(1, true), send(1, true)], 1.1, 1.1);
+    assert!(!visible(&local));
+
+    s.local_play = false;
+    s.online = true;
+    let mut online = Hud::new(&bundle, &text, &h.w, &s).expect("online HUD");
+    let undo = Event::ItemUiExit { item, fighter: Some(0), actor: true };
+    online.observe(&h.w, &[undo, send(0, false), send(0, false)], 1.2, 1.2);
+    assert!(!visible(&online), "undoing two hides cannot make the car reachable");
+    h.w.actors.reach[0].closest = Some(ActorRef::Projectile(id));
+    online.observe(&h.w, &[], 1.3, 1.3);
+    assert!(visible(&online), "corrected reach without a fresh show");
+    assert_eq!(online.pickup_anchors(&h.w, 0.5), vec![(!item, [0.0, -150.0, 20.0])]);
+    s.online = false;
+    let seek = Hud::new(&bundle, &text, &h.w, &s).expect("rebuilt replay HUD");
+    assert!(visible(&seek));
+    h.w.actors.reach[0].closest = None;
+    online.observe(&h.w, &[], 1.4, 1.4);
+    assert!(!visible(&online), "corrected reach without a fresh hide");
+    let p = h.w.actors.projectiles.get_mut(id).unwrap();
+    car_of_mut(&mut p.ext).unwrap().input_ui = false;
+    assert!(seek.pickup_anchors(&h.w, 0.5).is_empty(), "a reused number alone cannot keep an anchor");
+}
+
 /// A Waves run's words: the counter with and without a target, the clock with hundredths against the clock.
 #[test]
 fn waves_words() {
@@ -744,14 +836,19 @@ fn perk_and_ffa_pop_texts() {
 }
 
 /// Arya's kill pie: its "Arya's Pie" from Game.locres at the pie's first sight, on the pie, and only once (needs
-/// the dev store and the Rust baseline's arya-combat, where the pie is first seen at frame 5824).
+/// the dev store and the Rust baseline's arya-combat).
 #[test]
 fn a_kill_pie_pops_its_text_on_the_pie() {
     let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
         eprintln!("note: no store at {}; nothing checked", mvs_store::dev_store_dir().display());
         return;
     };
-    let Some(mut h) = mvs_sim_trace::harness::at_baseline("arya-combat", 5823) else { return };
+    // Start one step before the first pie appears, even when a new recording moves the ring-out.
+    let Some(mut h) = mvs_sim_trace::harness::at_baseline_where("arya-combat", 0, |w| {
+        w.fighter(w.players[0]).requests.spawn_requests.iter().any(|r| w.names.get("AryaKillPie_C") == Some(r.cls))
+    }) else {
+        return;
+    };
     let bundle = Bundle::load(&store, "hud").expect("the hud bundle");
     let text = GameText::load(&store).expect("the game text");
     let mut hud = Hud::new(&bundle, &text, &h.w, &setup(1, &[0, 1], &[false, false])).expect("the HUD");
@@ -768,7 +865,7 @@ fn a_kill_pie_pops_its_text_on_the_pie() {
             _ => None,
         })
     };
-    let at = pie(&h.w).expect("the pie at frame 5824");
+    let at = pie(&h.w).expect("the pie after its spawn request");
     hud.observe(&h.w, &[], 1.1, 1.1);
     let made = pies(&hud);
     assert_eq!(made.len(), 1);

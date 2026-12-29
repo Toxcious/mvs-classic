@@ -130,6 +130,8 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     let mut h = CharHooks {
         state: Some(new_state),
         match_reset: Some(match_reset),
+        // BaseFighter ResetFighterLogic @554 calls Pawn_C015 BPI_Cleanup @9914 on respawn.
+        reset: Some(projectile_eat::reset_stored_projectile),
         timer_tick: Some(timer_tick),
         world_tick: Some(world_tick),
         evade_direction: Some(evade_direction),

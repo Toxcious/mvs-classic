@@ -225,11 +225,10 @@ fn sphere_fighters(w: &World, by: FighterId, x: Real, y: Real, r: Real) -> Vec<F
     out
 }
 
-/// One pfgDoDamage(null hitbox, the target, the packet, ...) of the lasso's own handler, with the gates lasso_overlap
-/// has: projectile blocks, the invulnerable dodge, the handler's hit-once record (HitEachActorOnlyOnce @5290). A team
-/// mate (not the owner) takes NotifyAllyOfHit @21344, which is no Hit; CanBeHitBy refuses the owner. True:
-/// HitSuccessful.
-fn deal(w: &mut World, id: ProjectileId, vic: FighterId, pk: &HitPacket, rows: &[OnHitBuffRow]) -> bool {
+/// The lasso's pfgDoDamage with a null hitbox and the None attack tag. The pull, tipper and grapple box
+/// share the handler's hit record (HitEachActorOnlyOnce @5290). A team mate receives NotifyAllyOfHit
+/// @21344 even when CanBeHitBy refuses damage. Returns HitSuccessful.
+pub(super) fn deal(w: &mut World, id: ProjectileId, vic: FighterId, pk: &HitPacket, rows: &[OnHitBuffRow]) -> bool {
     let f = owner(w, id);
     if vic == f {
         return false;
@@ -239,8 +238,7 @@ fn deal(w: &mut World, id: ProjectileId, vic: FighterId, pk: &HitPacket, rows: &
     if projectile_blocks(w, &d, vic) {
         return false;
     }
-    // (no team test of the class's ahead of the tipper's pfgDoDamage: DamageAndLaunch's CanBeHitBy, folded here, the
-    // Friendly Fire rule's)
+    // Friendly Fire changes DamageAndLaunch's CanBeHitBy, after the pull's own team test.
     let ally = !crate::combat::phases::can_be_hit_by_fighter(w, f, vic);
     if invulnerable(w, vic) {
         if !ally {
