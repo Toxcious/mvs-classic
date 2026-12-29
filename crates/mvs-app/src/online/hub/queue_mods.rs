@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use mvs_protocol::agreement::{MAX_STAGES, MatchContent, StageRef, external_map};
-use mvs_protocol::fighters::{FighterRow, MAX_FIGHTERS, same_gameplay};
+use mvs_protocol::fighters::{FighterRow, same_gameplay};
 use mvs_protocol::lobby_rules::MatchShape;
 use mvs_protocol::messages::{PmAll, ServerMessage};
 use mvs_protocol::online::{
@@ -15,6 +15,7 @@ use mvs_protocol::roster::{CHARACTERS, DEFAULT_CHARACTER};
 use mvs_protocol::setup::MatchSetupWire;
 use mvs_stage::package;
 
+use super::admission::{playable, shared_fighters};
 use super::{OnlineHub, Tables};
 
 #[derive(Default)]
@@ -44,10 +45,6 @@ struct Draw {
     locked: Option<PmPick>,
 }
 
-fn playable(fighters: &[FighterRow], character: &str, bot: bool) -> bool {
-    CHARACTERS.contains(&character) || (!bot && fighters.iter().any(|r| r.id == character))
-}
-
 impl QueueMods {
     /// Only a primary missing from the shared roster can give way to the exact backup on this join.
     fn mine_matches(&self, shared: &[FighterRow], mine: &QueuePlayer, repick: bool) -> bool {
@@ -65,14 +62,6 @@ impl QueueMods {
         };
         mine.character == expected.character && mine.skin == expected.skin
     }
-}
-
-fn shared_fighters(local: &[FighterRow], shared: &[FighterRow]) -> Option<Vec<FighterRow>> {
-    if shared.len() > MAX_FIGHTERS || !shared.windows(2).all(|p| p[0].id < p[1].id) {
-        return None;
-    }
-    // Keep local names and links, as these need not match another player's.
-    shared.iter().map(|r| local.iter().find(|p| p.id == r.id && p.play == r.play).cloned()).collect()
 }
 
 fn eligible(offered: &[QueueStage], mode: QueueMode, stages: &[StageRef]) -> bool {

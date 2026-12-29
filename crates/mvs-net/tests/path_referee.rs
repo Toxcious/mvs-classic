@@ -484,6 +484,10 @@ fn custom_to_pm(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
 
 /// A custom lobby of the first player's on the relay, the second in it by its code: the code.
 fn custom_lobby(ps: &mut [P], net: &MemoryNet, epoch: Instant) -> String {
+    lobby_with_fighters(ps, net, epoch, [json!([]), json!([])])
+}
+
+fn lobby_with_fighters(ps: &mut [P], net: &MemoryNet, epoch: Instant, fighters: [Value; 2]) -> String {
     ps[0].post(NetRequest::Open(SessionTarget::Host), epoch);
     until(ps, net, epoch, 5000.0, "the host's server message", |ps| ps[0].has("server", |_| true));
     let code = ps[0]
@@ -496,13 +500,13 @@ fn custom_lobby(ps: &mut [P], net: &MemoryNet, epoch: Instant) -> String {
         .expect("opened");
     ps[0].say("hello", json!({}), epoch);
     until(ps, net, epoch, 5000.0, "welcome", |ps| ps[0].has("welcome", |_| true));
-    ps[0].say("lobby.enter", json!({}), epoch);
+    ps[0].say("lobby.enter", json!({ "fighters": fighters[0] }), epoch);
     until(ps, net, epoch, 5000.0, "the host's lobby.state", |ps| ps[0].has("lobby.state", |_| true));
     ps[1].post(NetRequest::Open(SessionTarget::Join(code.clone())), epoch);
     until(ps, net, epoch, 5000.0, "the guest's server message", |ps| ps[1].has("server", |_| true));
     ps[1].say("hello", json!({}), epoch);
     until(ps, net, epoch, 5000.0, "the guest's welcome", |ps| ps[1].has("welcome", |_| true));
-    ps[1].say("lobby.join", json!({ "lobby": &code }), epoch);
+    ps[1].say("lobby.join", json!({ "lobby": &code, "fighters": fighters[1] }), epoch);
     until(ps, net, epoch, 5000.0, "the guest in the lobby", |ps| ps[1].has("lobby.state", |m| m["ev"] == "started"));
     let g = ps[1].me.clone();
     until(ps, net, epoch, 5000.0, "the guest in the core's lobby", |ps| {
@@ -968,12 +972,15 @@ fn named(m: &Value) -> bool {
 /// The main server agrees on mods. A separate relay only needs the same format for tickets and inputs.
 /// Set MVS_TEST_MATCH_42_PORT to exercise a running 0.5.0 binary. Accept only a loopback port and verify
 /// its reported versions and identity, so neither a newer binary nor a fallback to the main can pass.
-#[test]
-fn a_modded_queue_match_uses_a_format_two_secondary() {
+fn format_two_secondary(check: fn(&str, &str)) {
     use mvs_net::link::relay::{RelayProbe, probe_relay};
     use mvs_protocol::version::MATCH_FORMAT;
+    // The two tests would exceed a single 0.5.0 server's four connections per address.
+    static EXTERNAL: Mutex<()> = Mutex::new(());
+    let _guard;
     let (near, expected) = match std::env::var("MVS_TEST_MATCH_42_PORT") {
         Ok(port) => {
+            _guard = EXTERNAL.lock().unwrap();
             let port = port.parse::<u16>().expect("a numeric loopback port");
             assert_ne!(port, 0);
             (format!("127.0.0.1:{port}"), 42)
@@ -986,9 +993,17 @@ fn a_modded_queue_match_uses_a_format_two_secondary() {
     assert_eq!(proto, Some(expected));
     assert_eq!(matches, Some(MATCH_FORMAT));
     assert_eq!(MATCH_FORMAT, 2);
-    eprintln!("queue protocol {PROTOCOL}, secondary protocol {expected}, match format {MATCH_FORMAT}");
+    eprintln!("host protocol {PROTOCOL}, secondary protocol {expected}, match format {MATCH_FORMAT}");
+    check(&near, &server);
+}
 
-    let (mut ps, net, epoch) = with_a_server(&near, &[false, false]);
+#[test]
+fn a_modded_queue_match_uses_a_format_two_secondary() {
+    format_two_secondary(modded_queue_match);
+}
+
+fn modded_queue_match(near: &str, server: &str) {
+    let (mut ps, net, epoch) = with_a_server(near, &[false, false]);
     open_queue(&mut ps, &net, epoch);
     let hero = "mod.test.hero";
     let bridge = json!({"map":"map_stage_bridge", "revision":"a".repeat(64)});
@@ -1165,6 +1180,31 @@ fn a_server_lost_in_the_match_ends_it() {
     assert!(over, "the match ends on every page");
 }
 
+/// The spectator lacks a fighter both players can pick. Once they lock original fighters
+/// the spectator must get both streams, including when a 0.5.0 server carries the match.
+#[test]
+fn a_shared_lobby_spectator_uses_a_format_two_secondary() {
+    format_two_secondary(|near, server| {
+        let (mut ps, net, epoch) = with_a_server(near, &[false, false, false]);
+        let fighter = |id: &str| json!({"id":id, "name":"Hero", "play":"b".repeat(64), "version":1});
+        let shared = fighter("mod.test.hero");
+        let lists = [json!([shared]), json!([shared, fighter("mod.test.extra")])];
+        let code = lobby_with_fighters(&mut ps[..2], &net, epoch, lists);
+        spectate(&mut ps, 2, &code, &net, epoch);
+        start(&mut ps[..2], &net, epoch);
+        until(&mut ps, &net, epoch, 6000.0, "chosen match server", |ps| {
+            ps[..2].iter().all(|p| p.has("pm.path", |m| m["server"] == server))
+        });
+        for p in &ps[..2] {
+            assert!(p.has("pm.begin", |m| m["fighters"] == json!([shared])));
+        }
+        assert!(!ps[2].has("pm.begin", |_| true));
+        watch_secondary(&mut ps, &net, epoch);
+        let begin = ps[2].next("pm.begin");
+        assert!(begin["watcher"].is_number() && begin["fighters"].is_null());
+    });
+}
+
 /// A spectator is sent a match on the second server to its end.
 #[test]
 fn a_spectator_is_sent_a_servers_match_to_its_end() {
@@ -1172,13 +1212,17 @@ fn a_spectator_is_sent_a_servers_match_to_its_end() {
     let code = custom_lobby(&mut ps[..2], &net, epoch);
     spectate(&mut ps, 2, &code, &net, epoch);
     start(&mut ps, &net, epoch);
-    let (slots, referee) = pm_to_go(&mut ps, &net, epoch, false);
+    watch_secondary(&mut ps, &net, epoch);
+}
+
+fn watch_secondary(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
+    let (slots, referee) = pm_to_go(ps, net, epoch, false);
     assert!(on_a_server(&referee), "the second server referees: {referee}");
     let mut tick = 2;
-    play(&mut ps, &net, epoch, &slots, &mut tick, 20, None);
-    watched_to_the_end(&mut ps, 2, 60, &net, epoch);
+    play(ps, net, epoch, &slots, &mut tick, 20, None);
+    watched_to_the_end(ps, 2, 60, net, epoch);
     ps[2].say("match.leave", json!({}), epoch);
     ps[2].post(NetRequest::MatchEnd, epoch);
     ps[2].watch = None;
-    until(&mut ps, &net, epoch, 3000.0, "the places given up", |ps| ps.iter().all(|p| p.svc.match_servers().0 == 0));
+    until(ps, net, epoch, 3000.0, "the places given up", |ps| ps.iter().all(|p| p.svc.match_servers().0 == 0));
 }

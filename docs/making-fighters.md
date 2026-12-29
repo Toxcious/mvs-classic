@@ -531,9 +531,9 @@ choose an original fighter as backup each time you search with your custom fight
 You'll play your custom fighter if everyone in the match has it enabled with the same
 ID and gameplay digest. Otherwise you'll play your backup and go straight to perks.
 
-To try a new build with a friend, use a custom lobby. Compare your enabled lists on the
-launcher's **Fighters** tab. Both of you need the same enabled fighters, even the ones
-you won't pick. Share the ZIP yourself. The game never transfers mods between players.
+To try a new build with a friend, share the ZIP and both enable it. Join a custom lobby
+and check **Mods**. Everyone playing must have matching gameplay files to pick that
+fighter. You can each have other fighters enabled. The game never transfers mods between players.
 
 For each ID the game compares `play_digest` in the [check report](#check-a-package).
 Check this value when you release an update. Two packages with the same version number can play differently.

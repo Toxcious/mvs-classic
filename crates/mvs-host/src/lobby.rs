@@ -3,12 +3,12 @@
 //! to all members as "lobby.state" { id, ev, data }: the whole lobby and the event it stands for.
 
 use mvs_protocol::agreement::{MAX_STAGES, package_map};
-use mvs_protocol::fighters::{FighterRow, LobbyFighter, admission, same_gameplay};
+use mvs_protocol::fighters::{MAX_DISABLED_MODS, ModKey, ModKind, admission, mods_admission};
 use mvs_protocol::lobby_rules::{
     BLOCKER_NOT_READY, BOT_DIFFICULTY_EXPERT, BOT_DIFFICULTY_MIN, DodgeOptions, LobbyPlayer, LobbyRules, LobbyStyle,
     MatchShape, MutatorSet, OptionKey, OptionValue, RotationStop, WheelOptions, bot_name,
 };
-use mvs_protocol::messages::{HostWhy, LobbyErrorWhy, LobbyRefusedWhy, RefusedWhy, ServerMessage};
+use mvs_protocol::messages::{ClientMessage, HostWhy, LobbyErrorWhy, LobbyRefusedWhy, RefusedWhy, ServerMessage};
 use mvs_protocol::names::clean_name;
 use mvs_protocol::online::{PmKind, QueuePlayer, SEED_MAX, app_of, compat_note, compat_of};
 use mvs_protocol::queue_rules::pick_bots;
@@ -21,6 +21,7 @@ use serde_json::{Map, Value};
 use crate::HostEvent;
 use crate::core::{Core, Due, INVITED_MAX, Lobby, PmId, PmPhase, RENAME_MS, asset_name, int, map_name, text};
 use crate::link::ConnKey;
+use crate::roster::Offer;
 
 /// A setting's value as a member sends it: the key's value when the row takes it (optionValue).
 fn option_value(key: Option<&Value>, value: Option<&Value>) -> Option<(OptionKey, OptionValue)> {
@@ -149,16 +150,16 @@ impl Core {
 
     /// Compare a join or return to the lobby before admitting it. A member trying to
     /// return with a changed build must not change the comparison for later guests.
-    fn admit(&mut self, k: ConnKey, m: &Map<String, Value>) -> Option<Vec<FighterRow>> {
-        let rows = self.check_admission(k, m);
-        if rows.is_none() && self.c(k).in_lobby {
+    fn admit(&mut self, k: ConnKey, m: &Map<String, Value>) -> Option<Offer> {
+        let admitted = self.check_admission(k, m);
+        if admitted.is_none() && self.c(k).in_lobby {
             // A failed return cannot retain a ready seat with the old roster.
             self.on_lobby_leave(k);
         }
-        rows
+        admitted
     }
 
-    fn check_admission(&mut self, k: ConnKey, m: &Map<String, Value>) -> Option<Vec<FighterRow>> {
+    fn check_admission(&mut self, k: ConnKey, m: &Map<String, Value>) -> Option<Offer> {
         let compat = compat_of(m.get("compat").unwrap_or(&Value::Null));
         if compat.is_empty() {
             self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::CompatMissing, name: None });
@@ -176,31 +177,37 @@ impl Core {
             self.note(&line);
             return None;
         }
-        let rows = admission(m.get("fighters"));
-        let Some(rows) = rows.filter(|r| self.lobby.as_ref().is_none_or(|l| same_gameplay(&l.fighters, r))) else {
-            // Bound large replies to repeated small requests.
-            let now = self.now;
-            if self.lobby.is_some() && self.cm(k).join.take(1.0, now) {
-                self.tell_fighters(k);
-            }
+        let Some((mut rows, mods)) = admission(m.get("fighters")).zip(mods_admission(m.get("mods"))) else {
             self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::Fighters, name: None });
             return None;
         };
-        self.cm(k).compat = compat;
-        Some(rows)
-    }
-
-    /// The joining game compares this required list against its local enabled list,
-    /// including when it has extra mods and the host plays vanilla.
-    fn tell_fighters(&mut self, k: ConnKey) {
-        let fighters = self
-            .lobby_ref()
-            .fighters
-            .iter()
-            .cloned()
-            .map(|fighter| LobbyFighter { fighter, ..Default::default() })
-            .collect();
-        self.send(k, &ServerMessage::LobbyFighterList { fighters });
+        // Neither the lobby nor a match needs creator links.
+        for row in &mut rows {
+            row.page.clear();
+        }
+        let c = self.c(k);
+        let offer = if !c.in_lobby {
+            Offer::Joined
+        } else if c.lobby_fighters != rows || c.lobby_mods != mods {
+            Offer::Changed
+        } else {
+            Offer::Unchanged
+        };
+        // A fresh join can request a whole room's offers. A return only replaces this member's.
+        let snapshot = matches!(offer, Offer::Joined)
+            && (!rows.is_empty()
+                || !mods.is_empty()
+                || self.lobby.as_ref().is_some_and(|l| l.members.values().any(|&p| self.c(p).has_mods())));
+        let now = self.now;
+        let c = self.cm(k);
+        if (snapshot && !c.join.take(1.0, now)) || (matches!(offer, Offer::Changed) && !c.change.take(1.0, now)) {
+            self.drop_link(k, HostWhy::TooManyMessages);
+            return None;
+        }
+        c.compat = compat;
+        c.lobby_fighters = rows;
+        c.lobby_mods = mods;
+        Some(offer)
     }
 
     // ---------- the lobby ----------
@@ -224,14 +231,34 @@ impl Core {
         }
     }
 
+    /// A spectator may never receive pm.begin. Keep their lobby usable until a compatible game
+    /// starts. Observe the settled state so handoffs between picks, play and votes stay busy.
+    pub(crate) fn publish_lobby_activity(&mut self) {
+        let Some(l) = self.lobby.as_mut() else { return };
+        let busy = l.busy();
+        if self.ended || l.reported_busy == busy {
+            return;
+        }
+        l.reported_busy = busy;
+        let waiting: Vec<_> = l.up.iter().filter_map(|id| l.members.get(id).copied()).collect();
+        for k in waiting {
+            self.send_lobby_state("activity", None, Some(k));
+        }
+        if !busy {
+            self.publish_checks(None);
+        }
+    }
+
     fn send_lobby_state(&mut self, ev: &str, who: Option<LobbyPlayer>, only: Option<ConnKey>) {
         let l = self.lobby_mut();
         let leader = l.rules.leader_id.clone();
-        if l.up.contains(&leader) && !l.rules.ready.contains(&leader) {
+        if !l.busy() && l.up.contains(&leader) && !l.rules.ready.contains(&leader) {
             l.rules.ready.push(leader);
         }
         let mut data = l.rules.data();
         data.proposal = l.checks.proposal != Default::default();
+        data.busy = l.busy();
+        data.disabled_mods.clone_from(&l.disabled_mods);
         let msg = ServerMessage::LobbyState { id: l.id.clone(), ev: ev.to_string(), data, who };
         let to: Vec<ConnKey> = match only {
             Some(k) => vec![k],
@@ -277,7 +304,10 @@ impl Core {
         }
         self.leave_watch_pm(k);
         let id = self.c(k).id.clone();
-        self.cm(k).in_lobby = false;
+        let c = self.cm(k);
+        c.in_lobby = false;
+        c.lobby_mods = Default::default();
+        c.lobby_fighters.clear();
         let l = self.lobby_mut();
         l.members.shift_remove(&id);
         l.up.shift_remove(&id);
@@ -312,18 +342,16 @@ impl Core {
     }
 
     /// The lobby screen of this member is up (the leader is ready by it, lobby_state).
-    fn enter_lobby(&mut self, k: ConnKey) {
+    fn enter_lobby(&mut self, k: ConnKey, offer: Offer) {
         let id = self.c(k).id.clone();
         self.lobby_mut().up.insert(id);
         self.lobby_state("started", None, Some(k));
         let others: Vec<ConnKey> = self.lobby_ref().members.values().copied().filter(|&m| m != k).collect();
-        for m in others {
+        for &m in &others {
             self.lobby_state("joined", None, Some(m));
         }
         self.publish_checks(Some(k));
-        if !self.lobby_ref().fighters.is_empty() {
-            self.tell_fighters(k);
-        }
+        self.publish_mods(k, &others, offer);
         // (the port's own) a spectator whose screen is up while the lobby's match runs watches it
         self.watch_late(k);
         // (the port's own) Winner Stays On's next game waits past its stop for the pair's lobby screens
@@ -333,11 +361,7 @@ impl Core {
     /// A leader's request on a lobby that is not in a match, its pre-match or (the port's own) its rematch vote.
     pub(crate) fn leader_of(&self, k: ConnKey) -> bool {
         let c = self.c(k);
-        c.in_lobby
-            && self
-                .lobby
-                .as_ref()
-                .is_some_and(|l| l.rules.leader_id == c.id && l.match_id.is_none() && l.pm.is_none() && l.set.is_none())
+        c.in_lobby && self.lobby.as_ref().is_some_and(|l| l.rules.leader_id == c.id && !l.busy())
     }
 
     fn pm_kind(&self, k: ConnKey) -> Option<PmKind> {
@@ -444,7 +468,13 @@ impl Core {
     /// BPI_StartCustomGameLobby, and the return to the lobby after a match: the lobby screen is up. The host's player
     /// makes the session's lobby with their first one, its first member and leader.
     pub(crate) fn on_lobby_enter(&mut self, k: ConnKey, m: &Map<String, Value>) {
-        if !self.c(k).named || self.in_lobby_pre_match(k) {
+        let c = self.c(k);
+        if !c.named
+            || c.match_id.is_some()
+            || c.watch_pm.is_some()
+            || c.watching.is_some()
+            || self.in_lobby_pre_match(k)
+        {
             return;
         }
         self.gone_on(k);
@@ -455,7 +485,7 @@ impl Core {
         if creating && (!self.custom || self.c(k).id != self.host || self.lobby.is_some()) {
             return self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::NoLobby, name: None });
         }
-        let Some(fighters) = self.admit(k, m) else { return };
+        let Some(offer) = self.admit(k, m) else { return };
         if creating {
             let id = match self.lobby_id.clone() {
                 Some(id) => id,
@@ -475,12 +505,13 @@ impl Core {
                 start_maps: Vec::new(),
                 stop_timer: None,
                 stop_at: 0.0,
-                fighters,
+                reported_busy: false,
+                disabled_mods: Vec::new(),
                 checks: Default::default(),
             });
             self.join_lobby(k);
         }
-        self.enter_lobby(k);
+        self.enter_lobby(k, offer);
     }
 
     /// JoinCustomGameLobby { lobby }: the session's lobby, by its id. Who reaches the core was let in by the link (a
@@ -491,7 +522,12 @@ impl Core {
         let id = self.c(k).id.clone();
         let l = self.lobby.as_ref().is_some_and(|l| asked == l.id) && !self.kicked.contains(&id);
         let c = self.c(k);
-        if !c.named || c.match_id.is_some() || self.in_lobby_pre_match(k) {
+        if !c.named
+            || c.match_id.is_some()
+            || c.watch_pm.is_some()
+            || c.watching.is_some()
+            || self.in_lobby_pre_match(k)
+        {
             return;
         }
         if l {
@@ -518,13 +554,11 @@ impl Core {
                 return self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::LobbyFull, name: None });
             }
         }
-        if self.admit(k, m).is_none() {
-            return;
-        }
+        let Some(offer) = self.admit(k, m) else { return };
         if joining && !self.join_lobby(k) {
             return self.send(k, &ServerMessage::LobbyError { why: LobbyErrorWhy::LobbyFull, name: None });
         }
-        self.enter_lobby(k);
+        self.enter_lobby(k, offer);
     }
 
     /// (a custom session is the host's lobby: their leave ends it for everyone)
@@ -617,6 +651,47 @@ impl Core {
         self.lobby_change(k, "name", |r| r.set_name(&name, &refused));
     }
 
+    /// The leader edits the room's list between sets. A mod can be restored even if the
+    /// last member offering it has left. A repeated request only needs a reply to its sender.
+    pub(crate) fn on_lobby_set_mod(&mut self, k: ConnKey, m: &Map<String, Value>) {
+        if !self.can_propose(k) {
+            return;
+        }
+        let now = self.now;
+        let Ok(ClientMessage::LobbySetMod { kind, id, enabled }) = serde_json::from_value(Value::Object(m.clone()))
+        else {
+            return self.send(k, &ServerMessage::LobbyStartFailed);
+        };
+        if !self.cm(k).change.take(1.0, now) {
+            return self.send(k, &ServerMessage::LobbyStartFailed);
+        }
+        let key = ModKey { kind, id };
+        let l = self.lobby_ref();
+        match (enabled, l.disabled_mods.binary_search(&key)) {
+            (true, Ok(i)) => {
+                self.lobby_mut().disabled_mods.remove(i);
+            }
+            (false, Err(i)) => {
+                // Selected packages may outlive their owner or fall outside the display list.
+                // The validated proposal carries revisions only for package stages.
+                let proposal = &l.checks.proposal;
+                let selected = match kind {
+                    ModKind::Fighter => false,
+                    ModKind::Stage => proposal.stages.iter().any(|s| s.map == key.id && s.revision.is_some()),
+                    ModKind::Rule => proposal.rules.iter().any(|r| r.id == key.id),
+                };
+                if l.disabled_mods.len() >= MAX_DISABLED_MODS
+                    || (!selected && !l.members.values().any(|&p| self.c(p).offers_mod(&key)))
+                {
+                    return self.send(k, &ServerMessage::LobbyStartFailed);
+                }
+                self.lobby_mut().disabled_mods.insert(i, key);
+            }
+            _ => return self.lobby_state("mods", None, Some(k)),
+        }
+        self.lobby_state("mods", None, None);
+    }
+
     /// (the port's own) SetOption { key, value }: one of the lobby's settings, as its row allows.
     pub(crate) fn on_lobby_set_option(&mut self, k: ConnKey, m: &Map<String, Value>) {
         let leader = self.leader_of(k);
@@ -687,7 +762,10 @@ impl Core {
         if let Some(out) = out {
             self.lobby_mut().members.shift_remove(&id);
             self.leave_watch_pm(out);
-            self.cm(out).in_lobby = false;
+            let c = self.cm(out);
+            c.in_lobby = false;
+            c.lobby_mods = Default::default();
+            c.lobby_fighters.clear();
             self.kicked.insert(id.clone());
             self.invited.shift_remove(&id);
             self.spectator_invites.shift_remove(&id);
@@ -740,7 +818,7 @@ impl Core {
         let c = self.c(k);
         let Some(l) = self.lobby.as_ref().filter(|_| c.in_lobby) else { return };
         let Some(on) = m.get("on").and_then(Value::as_bool) else { return };
-        if l.match_id.is_some() || l.pm.is_some() || l.set.is_some() || !l.up.contains(&c.id) {
+        if l.busy() || !l.up.contains(&c.id) {
             return;
         }
         let id = c.id.clone();
@@ -751,7 +829,7 @@ impl Core {
     pub(crate) fn on_lobby_join_team(&mut self, k: ConnKey, m: &Map<String, Value>) {
         let c = self.c(k);
         let Some(l) = self.lobby.as_ref().filter(|_| c.in_lobby) else { return };
-        if l.match_id.is_some() || l.pm.is_some() || l.set.is_some() {
+        if l.busy() {
             return;
         }
         let id = c.id.clone();
@@ -771,8 +849,13 @@ impl Core {
         // watches the match from its start, or from now when it runs)
         // (the set runs from its match's start: the vote and the wait are a set with its match over)
         let voting = l.set.is_some() && l.match_id.is_none();
-        if voting || c.pm.is_some() || c.watch_pm.is_some() || c.match_id.is_some() || c.watching.is_some() {
+        if c.pm.is_some() || c.watch_pm.is_some() || c.match_id.is_some() || c.watching.is_some() {
             return;
+        }
+        if voting {
+            // A late arrival can ask to watch while the match changes to a vote.
+            // Their lobby waits for the answer even when their seat cannot change.
+            return self.send_lobby_state("teams", None, Some(k));
         }
         let id = c.id.clone();
         self.own_change(k, "teams", |r| {
@@ -785,7 +868,7 @@ impl Core {
     pub(crate) fn on_lobby_join_players(&mut self, k: ConnKey) {
         let c = self.c(k);
         let Some(l) = self.lobby.as_ref().filter(|_| c.in_lobby) else { return };
-        if l.match_id.is_some() || l.pm.is_some() || l.set.is_some() {
+        if l.busy() {
             return;
         }
         let id = c.id.clone();
@@ -846,6 +929,10 @@ impl Core {
             _ if r.is_big() => Vec::new(),
             _ => r.enabled_maps.clone(),
         };
+        // A start must name the original selection. Only the host can narrow it from current replies.
+        let Some(maps) = l.agreed_maps(maps) else {
+            return self.send(k, &ServerMessage::LobbyStartFailed);
+        };
         if maps.is_empty() || !self.lobby_go(maps) {
             self.send(k, &ServerMessage::LobbyStartFailed);
         }
@@ -854,10 +941,6 @@ impl Core {
     /// The lobby's match goes to its pre-match on `maps` (on_lobby_start's, from its watchers on); false: refused,
     /// nothing changed (no human player, or one busy).
     fn lobby_go(&mut self, maps: Vec<String>) -> bool {
-        // Check before assigning a slot or consuming even a bot's seed.
-        if !self.lobby_ref().agreed() {
-            return false;
-        }
         let watching = self.lobby_watching();
         let r = &self.lobby_ref().rules;
         let (setup, usernames, ids) = setup_wire(r, &watching);
@@ -941,12 +1024,14 @@ impl Core {
         // (Deviation, the backend's rule is not in the build: any of the enabled maps, each as likely; told at pm.all,
         // the build's reveal)
         let pm = self.new_pre_match(PmKind::Lobby, None, true, team_style, Some(&maps), players, base, &peers, None);
-        // Filter the names and links together. A pending watcher stays on the lobby screen.
+        let fighters = self.shared_fighters(&peers);
+        // A spectator missing a possible pick can still join at the reveal.
+        // Filter the names and links together so watcher indexes agree.
         let l = self.lobby_ref();
         let watchers: Vec<_> = watching
             .iter()
             .filter_map(|id| l.members.get(id).copied())
-            .filter(|&k| l.can_watch(k, &self.pm(pm).map))
+            .filter(|&k| l.can_watch(k, &self.pm(pm).map) && self.c(k).can_play(&fighters))
             .collect();
         let ids: Vec<_> = watchers.iter().map(|&k| self.c(k).id.clone()).collect();
         self.pm_mut(pm).setup.spectators.retain(|s| ids.contains(&s.account_id));
@@ -955,7 +1040,6 @@ impl Core {
         l.checks.pinned = !l.checks.proposal.stages.is_empty();
         // (the port's own) the maps a rematch draws from: those the start held to the match's shape
         self.lobby_mut().start_maps.clone_from(&maps);
-        let fighters = self.lobby_ref().fighters.clone();
         let p = self.pm_mut(pm);
         p.fighters = fighters;
         p.maps_played = vec![p.map.clone()];
@@ -1024,7 +1108,11 @@ impl Core {
         let watching: Vec<_> = self
             .lobby_watching()
             .into_iter()
-            .filter(|id| l.members.get(id).is_some_and(|&k| l.can_watch(k, &self.pm(pm).map)))
+            .filter(|id| {
+                l.members
+                    .get(id)
+                    .is_some_and(|&k| l.can_watch(k, &self.pm(pm).map) && self.c(k).can_play(&self.pm(pm).fighters))
+            })
             .collect();
         let r = &l.rules;
         let weather = r.weather_of(&self.pm(pm).map);
@@ -1149,7 +1237,7 @@ impl Core {
                     c.pm.is_none() && c.match_id.is_none() && c.watch_pm.is_none() && c.watching.is_none()
                 })
         };
-        if seats.len() < 2 || !seats.iter().all(free) || !l.agreed() {
+        if seats.len() < 2 || !seats.iter().all(free) {
             return false;
         }
         let r = &l.rules;
@@ -1160,6 +1248,7 @@ impl Core {
             // The new pair already checked every row for this exact split.
             r.enabled_maps.clone()
         };
+        let Some(maps) = l.agreed_maps(maps) else { return false };
         let blocked = r.get_start_match_blockers().iter().any(|b| *b != BLOCKER_NOT_READY);
         self.lobby_mut().rules.stop = None;
         // (the port's own) a start that cannot go (a blocker, no map, no room for a match on this core's referee, a
@@ -1181,7 +1270,7 @@ impl Core {
         let c = self.c(k);
         let Some(l) = self.lobby.as_ref().filter(|_| c.in_lobby) else { return };
         let Some(on) = m.get("on").and_then(Value::as_bool) else { return };
-        let busy = l.match_id.is_some() || l.pm.is_some() || l.set.is_some();
+        let busy = l.busy();
         if !l.rules.options.rotation || (busy && l.rules.find_player(&c.id).is_some()) {
             return;
         }

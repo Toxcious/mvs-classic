@@ -25,8 +25,9 @@ decide when something happens or count points differently.
    scoring and the falling hazards, keep only Meteor Shower selected.
 
 Up to four rules can play together. Choosing a second mode replaces the first. The leader
-selects the rules for the lobby. Other players and spectators need the same enabled files
-and settings for those rules. Each player can have other rules installed. Custom rules stay
+selects the rules for the lobby. Each rule that a seated player can't use is skipped for
+that set. The host's settings stay selected for the next group. Check **Mods** to see
+what's shared. A spectator who lacks an active rule waits in the room. Custom rules stay
 out of matchmaking, Local Play and the Lab. They work in offline custom games and private
 online lobbies. Career progress follows the usual rules for that kind of match.
 

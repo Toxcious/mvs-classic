@@ -860,7 +860,7 @@ fn join_for_host(text: &str, code: &str, id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mvs_protocol::fighters::{FighterRow, MAX_FIGHTERS};
+    use mvs_protocol::fighters::{FighterRow, LobbyMods, MAX_FIGHTERS, ModRow};
     use mvs_protocol::messages::ClientMessage;
 
     #[test]
@@ -874,14 +874,24 @@ mod tests {
                 play: "a".repeat(64),
             })
             .collect::<Vec<_>>();
-        let msg =
-            ClientMessage::LobbyJoin { lobby: "My CODE".into(), compat: "base".into(), fighters: fighters.clone() }
-                .text();
+        let mods = LobbyMods {
+            stages: vec![ModRow::new("map_stage_landing", "Landing", &"b".repeat(64))],
+            rules: vec![ModRow::new("meteor", "Meteor", &"c".repeat(64))],
+            more: true,
+        };
+        let msg = ClientMessage::LobbyJoin {
+            lobby: "My CODE".into(),
+            compat: "base".into(),
+            fighters: fighters.clone(),
+            mods: mods.clone(),
+        }
+        .text();
         let sent = join_for_host(&msg, "mycode", "L999");
         assert!(sent.len() > 4096 && sent.starts_with(r#"{"t":"lobby.join""#));
         let m: Value = serde_json::from_str(&sent).unwrap();
         assert_eq!(m["lobby"], "L999");
         assert_eq!(m["fighters"], serde_json::json!(fighters));
+        assert_eq!(m["mods"], serde_json::json!(mods));
         assert_eq!(join_for_host(&msg, "wrong", "L999"), msg);
     }
 }

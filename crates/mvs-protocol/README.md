@@ -43,7 +43,7 @@ Two layers of messages:
    than its core's: the ticket, its secret, the server's signed news; `version::MATCH_FORMAT` says which servers can.
 9. `queue_rules.rs`, `online.rs`, `lobby_listing.rs`, `record.rs`, `profile.rs`: queue rules, the compatibility id and
    hello shapes, the browser's listing, the match record, the career screen's data.
-10. `fighters.rs`: the enabled fighters a lobby or queue join carries and the exact gameplay check for custom lobbies.
+10. `fighters.rs`: the enabled fighters a lobby or queue join carries and the gameplay hashes and each player's lobby report.
 11. `agreement.rs`: the stages and rules selected for a custom lobby, their checks and the exact draw.
 12. `vectors.rs`: where tests find golden vectors (see "Check your change").
 
@@ -70,8 +70,9 @@ What a mismatch does:
 - **Compatibility id:** a join with another id is refused with a note saying which release is older
   (`online.rs`, `compat_note`).
 
-A `PROTOCOL` bump makes every relay out of date: the relay runs host cores of the same number, so each one must be
-rebuilt and redeployed (`docs/relay.md`). Do not bump it for a change older readers survive. Fields a reader ignores
+A `PROTOCOL` bump requires rebuilding and redeploying each relay hosting rooms or queues for that version
+(`docs/relay.md`). A secondary match referee can stay on an older version while its `MATCH_FORMAT` and
+relay wire remain compatible. Do not bump the protocol for a change older readers survive. Fields a reader ignores
 and a message an old core drops are safe: a lobby's `name` is the example in `version.rs`. When in doubt, bump and
 add a line to the history.
 
@@ -103,8 +104,20 @@ above the ordinary ring-out limit.
 
 ## Custom stage and rule agreement
 
-Custom lobby admission checks the build and full enabled fighter roster. A custom lobby with a package
-stage or selected rule then uses these ordered channel 0 messages. A plain map selection uses `lobby.setMaps`.
+Protocol 46 checks the build and validates each member's enabled fighters independently.
+The host sends a `lobby.mods` offer per member when someone joins or changes their list.
+Each carries up to 64 enabled fighters, stages and rules per category, with names and revisions.
+The game combines them for display. Only seated humans determine the playable set. An overflow
+flag indicates that a display list was shortened. Gameplay checks use the actual selection.
+Only shared fighters can be picked. A watcher arriving after picks lock gets only played fighters in `pm.begin`.
+The host reports `data.busy` in `lobby.state` to members waiting for a match they can watch.
+Between sets the leader can send `lobby.setMod` with `kind`, `id` and `enabled`. Each
+`lobby.state` carries the room's exceptions in `data.disabledMods` when nonempty.
+Disabling a rule or stage preserves the original preferences for when it returns.
+
+A lobby with a package stage or selected rule uses these ordered channel 0 messages.
+Ordinary stage lists can use `lobby.setMaps`. A new rotation during a Winner Stays On stop
+uses a proposal so the new pair can check every stage.
 
 | Message | Contents |
 |---|---|
@@ -122,6 +135,10 @@ The host accepts a proposal atomically, with a 32 KiB limit. A check has an 8 Ki
 start request have 12 and 8 KiB limits to fit long names. Like a fighter list, each long message puts `t` first.
 The transport still caps a reassembled message at 64 KiB. See the size and round-trip tests in `agreement.rs`.
 
+The start request retains the original ordered proposal. Once all seated humans have replied,
+the host skips unavailable rules and sends a fresh generation for the remaining ones. In that case
+`selectedRules` preserves the full preferences. Each reduction rechecks the stages and scoring.
+Only shared stages enter the draw. An empty draw prevents the start.
 The chosen `content` travels in a watcher's `pm.begin`, in `pm.all` at the reveal, and in `match.start`.
 It includes the exact stage, weather and rules even when a mixed rotation draws a standard stage.
 See [the host's agreement checks](../mvs-host/README.md#checking-a-custom-rotation).

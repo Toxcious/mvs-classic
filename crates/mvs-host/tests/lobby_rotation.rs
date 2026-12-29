@@ -203,6 +203,145 @@ fn winner_stays_waits_for_the_new_pairs_checks() {
     assert_eq!(l.begins(2), 0);
     l.say(2, check(&shared, "available"));
     assert_eq!(l.begins(2), 1);
+
+    // Replacing every package with a plain map during a stop still checks the new pair.
+    l.play(0, None);
+    l.say(0, json!({"t":"lobby.propose","stages":[{"map":"map_a"}],"rules":[]}));
+    let plain = l.p[0].of("lobby.agreement").pop().unwrap();
+    assert_eq!(plain["players"], json!(["p0", "p1"]));
+    l.say(0, check(&plain, "available"));
+    l.wait(STOP_MS);
+    assert_eq!(l.begins(1), 1);
+    l.say(1, check(&plain, "available"));
+    assert_eq!(l.begins(1), 2);
+    l.pick();
+    assert_eq!(l.p[1].of("match.start").pop().unwrap()["map"], "map_a");
+}
+
+#[test]
+fn winner_stays_draws_from_the_full_rotation_again_for_each_pair() {
+    let mut l = before_start(3);
+    let weather = json!({"time":"night","sky":"snow"});
+    let stages = json!([
+        {"map":"map_stage_landing","revision":"a".repeat(64)},
+        {"map":"map_stage_bridge","revision":"b".repeat(64),"weather":weather}
+    ]);
+    l.say(0, json!({"t":"lobby.propose","stages":stages,"rules":[]}));
+    let check = |a: &Value, stages: [&str; 2]| json!({"t":"lobby.check","generation":a["generation"],"stages":stages,"rules":[]});
+    let first = l.p[0].of("lobby.agreement").pop().unwrap();
+    l.say(0, check(&first, ["available", "available"]));
+    l.say(1, check(&first, ["available", "missing"]));
+    l.say(2, check(&first, ["disabled", "available"]));
+    l.say(0, json!({"t":"lobby.startMatch","maps":["map_stage_landing","map_stage_bridge"]}));
+    assert_eq!(l.begins(0), 1);
+    assert!(l.p[2].of("pm.begin").is_empty(), "the bench cannot watch this draw");
+    l.play(0, None);
+    assert_eq!(l.p[0].of("match.start")[0]["content"]["stage"], stages[0]);
+
+    let next = l.p[2].of("lobby.agreement").pop().unwrap();
+    assert_eq!(next["players"], json!(["p0", "p2"]));
+    assert_eq!(next["proposal"]["stages"], stages);
+    l.say(0, check(&next, ["available", "available"]));
+    l.say(2, check(&next, ["checking", "available"]));
+    l.wait(STOP_MS);
+    assert_eq!(l.begins(2), 0, "wait for the entire rotation to finish checking");
+    l.say(2, check(&next, ["disabled", "available"]));
+    assert_eq!(l.begins(2), 1);
+    l.pick();
+    let start = l.p[2].of("match.start").pop().unwrap();
+    assert_eq!(start["content"]["stage"], stages[1]);
+    assert_eq!(start["weather"], weather);
+}
+
+#[test]
+fn winner_stays_restores_a_skipped_rule_for_the_next_pair() {
+    let mut l = before_start(3);
+    let rules = json!([{"id":"meteor","revision":"a".repeat(64),"settings":[5,-2]}]);
+    l.say(0, json!({"t":"lobby.propose","stages":[{"map":"map_a"}],"rules":rules}));
+    let check = |a: &Value, rules: Value| json!({"t":"lobby.check","generation":a["generation"],"stages":["available"],"rules":rules});
+    let first = l.p[0].of("lobby.agreement").pop().unwrap();
+    l.say(0, check(&first, json!(["available"])));
+    l.say(1, check(&first, json!(["disabled"])));
+    let reduced = l.p[0].of("lobby.agreement").pop().unwrap();
+    assert_eq!(reduced["proposal"]["rules"], json!([]));
+    assert_eq!(reduced["selectedRules"], rules);
+    for p in [0, 1] {
+        l.say(p, check(&reduced, json!([])));
+    }
+    l.say(0, json!({"t":"lobby.startMatch"}));
+    l.play(0, None);
+    assert_eq!(l.p[0].of("match.start")[0]["content"]["rules"], json!([]));
+
+    let next = l.p[2].of("lobby.agreement").pop().unwrap();
+    assert_eq!(next["players"], json!(["p0", "p2"]));
+    assert_eq!(next["proposal"]["rules"], rules);
+    l.say(0, check(&next, json!(["available"])));
+    l.wait(STOP_MS);
+    assert_eq!(l.begins(2), 0);
+    l.say(2, check(&next, json!(["available"])));
+    assert_eq!(l.begins(2), 1);
+    l.pick();
+    assert_eq!(l.p[2].of("match.start")[0]["content"]["rules"], rules);
+}
+
+#[test]
+fn only_the_leader_can_pause_a_stage_and_rule_between_games() {
+    let mut l = before_start(3);
+    // The selected rule can be beyond the limit of every member's display list.
+    let mods = json!({
+        "stages":[{"id":"map_stage_landing","name":"Landing","revision":"a".repeat(64)}],
+        "more":true
+    });
+    let enter = json!({"t":"lobby.enter","compat":"c1","mods":mods});
+    l.say(0, enter.clone());
+    let stages = json!([{"map":"map_stage_landing","revision":"a".repeat(64)},{"map":"map_a"}]);
+    let rules = json!([{"id":"meteor","revision":"b".repeat(64),"settings":[5,-2]}]);
+    l.say(0, json!({"t":"lobby.propose","stages":stages,"rules":rules}));
+    let stage = |enabled: bool| json!({"t":"lobby.setMod","kind":"stage","id":"map_stage_landing","enabled":enabled});
+    let rule = |enabled: bool| json!({"t":"lobby.setMod","kind":"rule","id":"meteor","enabled":enabled});
+    let check = |a: &Value, stock: &str, rules: Value| json!({"t":"lobby.check","generation":a["generation"],"stages":["available",stock],"rules":rules});
+    let first = l.p[0].of("lobby.agreement").pop().unwrap();
+    l.say(1, stage(false));
+    l.say(2, rule(false));
+    assert_eq!(l.p[0].of("lobby.agreement").pop().unwrap(), first);
+    l.say(0, rule(false));
+    let no_rule = l.p[1].of("lobby.agreement").pop().unwrap();
+    assert_eq!(no_rule["proposal"]["rules"], json!([]));
+    assert_eq!(no_rule["selectedRules"], rules);
+    l.say(0, stage(false));
+    let disabled = l.p[1].of("lobby.agreement").pop().unwrap();
+    assert_ne!(disabled["generation"], no_rule["generation"]);
+    assert_eq!(disabled["proposal"]["stages"], stages);
+    l.say(0, check(&disabled, "available", json!([])));
+    l.say(1, check(&no_rule, "available", json!([])));
+    l.say(0, json!({"t":"lobby.startMatch"}));
+    assert_eq!(l.begins(1), 0, "a stage toggle invalidates the old answer");
+    l.say(1, check(&disabled, "available", json!([])));
+    l.say(0, json!({"t":"lobby.startMatch"}));
+    assert_eq!(l.begins(1), 1);
+    l.say(0, stage(true));
+    l.say(0, rule(true));
+    l.pick();
+    assert_eq!(l.p[1].of("match.start")[0]["content"], json!({"stage":stages[1],"rules":[]}));
+
+    l.end(0, Some(0));
+    l.say(0, enter);
+    let next = l.p[2].of("lobby.agreement").pop().unwrap();
+    assert_eq!(next["players"], json!(["p0", "p2"]));
+    assert_eq!(next["proposal"], disabled["proposal"], "no changes during a set");
+    l.say(0, check(&next, "available", json!([])));
+    l.say(2, check(&next, "unsupported", json!([])));
+    l.wait(STOP_MS);
+    assert_eq!(l.begins(2), 0, "the only shared stage is disabled");
+    l.say(0, rule(true));
+    l.say(0, stage(true));
+    let restored = l.p[2].of("lobby.agreement").pop().unwrap();
+    assert_eq!(restored["proposal"], first["proposal"]);
+    l.say(0, check(&restored, "available", json!(["available"])));
+    l.say(2, check(&restored, "unsupported", json!(["available"])));
+    assert_eq!(l.begins(2), 1);
+    l.pick();
+    assert_eq!(l.p[2].of("match.start")[0]["content"], json!({"stage":stages[0],"rules":rules}));
 }
 
 #[test]

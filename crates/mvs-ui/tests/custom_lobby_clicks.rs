@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use mvs_protocol::fighters::{LobbyMod, ModKey, ModKind};
 use mvs_protocol::lobby_rules::{LobbyData, LobbyPlayer, LobbyRules, LobbyStyle};
 use mvs_protocol::messages::{ClientMessage, ServerMessage};
 use mvs_protocol::online::{PmBegin, PmKind};
@@ -116,7 +117,8 @@ fn online(events: Vec<OnlineEvent>) -> OnlineView {
         lobby: None,
         queued: false,
         link: Some(SessionLink::Relay),
-        fighters: Vec::new(),
+        mods: Default::default(),
+        more_mods: false,
     };
     OnlineView {
         connected: true,
@@ -719,16 +721,31 @@ fn draw(l: &mut Lobby, out: &str) {
     eprintln!("{} elements, {out}", l.out.elements.len());
 }
 
-/// A lobby with the Custom Fighters option `on` that this player leads, two others in it.
-#[cfg(feature = "custom-fighters")]
-fn fighters_lobby(l: &mut Lobby, fighters: Vec<mvs_protocol::fighters::LobbyFighter>) {
+/// The lobby leader sees a new report when two other players take seats.
+fn mods_lobby(l: &mut Lobby, mods: Vec<LobbyMod>, guest: &str) {
+    mods_state(l, mods, guest, "local", Vec::new());
+}
+
+fn mods_state(l: &mut Lobby, mods: Vec<LobbyMod>, guest: &str, leader: &str, disabled_mods: Vec<ModKey>) {
+    l.screen.view.session.online.session.as_mut().unwrap().mods = mods.into();
+    mods_seats(l, guest, leader, disabled_mods);
+}
+
+fn mods_seats(l: &mut Lobby, guest: &str, leader: &str, disabled_mods: Vec<ModKey>) {
     let human = |id: &str, name: &str| LobbyPlayer { account_id: id.into(), username: name.into(), ..me() };
-    let rules = LobbyRules::new();
-    let teams = vec![vec![me(), human("mid", "MiddleName_22")], vec![human("rob", "Rob")]];
-    let data = LobbyData { leader_id: "local".into(), teams, ..rules.data() };
-    let online = &mut l.screen.view.session.online;
-    online.session.as_mut().expect("a session").fighters = fighters;
-    online.events = vec![OnlineEvent::Server(Box::new(ServerMessage::LobbyState {
+    let teams = vec![vec![me(), human("mid", "MiddleName_22")], vec![human("rob", guest), bot(1)]];
+    let data = LobbyData {
+        leader_id: leader.into(),
+        teams,
+        spectators: vec![spectator(1)],
+        disabled_mods,
+        ..LobbyRules::new().data()
+    };
+    mods_echo(l, data);
+}
+
+fn mods_echo(l: &mut Lobby, data: LobbyData) {
+    l.screen.view.session.online.events = vec![OnlineEvent::Server(Box::new(ServerMessage::LobbyState {
         id: "L1".into(),
         ev: "options".into(),
         data,
@@ -737,87 +754,239 @@ fn fighters_lobby(l: &mut Lobby, fighters: Vec<mvs_protocol::fighters::LobbyFigh
     l.frames(30, &[]);
 }
 
-/// A normal lobby with four made-up fighters, including a long creator address.
-#[cfg(feature = "custom-fighters")]
-fn four_fighters() -> Vec<mvs_protocol::fighters::LobbyFighter> {
-    use mvs_protocol::fighters::{FighterRow, LobbyFighter, MAX_PAGE};
-    let f = |id: &str, name: &str, page: &str| LobbyFighter {
-        fighter: FighterRow {
-            id: format!("mod.example.{id}"),
-            name: name.into(),
-            version: 2,
-            page: page.into(),
-            play: "a".repeat(64),
-        },
-        ..LobbyFighter::default()
-    };
-    let long = format!("https://example.com/{}", "a-long-page/".repeat(20));
+fn lobby_mod(kind: ModKind, id: &str, name: &str) -> LobbyMod {
+    LobbyMod { kind, id: id.into(), name: name.into(), ..Default::default() }
+}
+
+fn mods() -> Vec<LobbyMod> {
     vec![
-        f("ember", "Ember", ""),
-        f("comet", "<b>Comet</>", &long[..MAX_PAGE]),
-        f("nova", "Nova", "https://example.com/nova"),
-        f("quill", "Quill", "https://example.com/quill"),
+        lobby_mod(ModKind::Fighter, "mod.example.comet", "Comet"),
+        lobby_mod(ModKind::Fighter, "mod.example.ember", "Ember"),
+        lobby_mod(ModKind::Fighter, "mod.example.nova", "Nova"),
+        lobby_mod(ModKind::Stage, "map_stage_landing", "Landing"),
+        lobby_mod(ModKind::Stage, "map_custom_moonbridge", "Moonbridge"),
+        lobby_mod(ModKind::Stage, "map_stage_switchyard", "Switchyard"),
+        lobby_mod(ModKind::Rule, "low_gravity", "Low Gravity"),
+        lobby_mod(ModKind::Rule, "meteor", "Meteor Shower"),
     ]
 }
 
-/// The words of the lobby's list of fighters, top to bottom.
-#[cfg(feature = "custom-fighters")]
-fn fighter_lines(l: &Lobby) -> Vec<String> {
+/// Read the displayed sections in order, independent of decorative wrappers.
+fn mod_order(l: &Lobby) -> Vec<String> {
     let t = l.screen.view.tree();
-    t.widget(l.find("lobbyFighters", "FightersList")).children.iter().map(|&w| t.widget(w).text.clone()).collect()
+    t.post_order(l.find("lobbyFighters", "FightersList"))
+        .into_iter()
+        .filter_map(|w| {
+            let item = t.widget(w);
+            match item.name.as_str() {
+                "ModGroup" => Some(item.text.split_whitespace().collect::<Vec<_>>().join(" ")),
+                "ModName" => Some(item.text.clone()),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
-#[cfg(feature = "custom-fighters")]
+fn mod_row(l: &Lobby, name: &str) -> WidgetId {
+    let t = l.screen.view.tree();
+    t.post_order(l.find("lobbyFighters", "FightersList"))
+        .into_iter()
+        .find(|&w| t.widget(w).name == "ModRow" && t.widget(t.find_in(w, "ModName")).text == name)
+        .unwrap_or_else(|| panic!("missing mod {name}"))
+}
+
+fn mod_players<'a>(l: &'a Lobby, name: &str) -> Vec<&'a str> {
+    let t = l.screen.view.tree();
+    t.post_order(mod_row(l, name))
+        .into_iter()
+        .map(|w| t.widget(w))
+        .filter(|w| w.name == "ModPlayer")
+        .map(|w| w.text.as_str())
+        .collect()
+}
+
 #[test]
-fn the_lobby_lists_the_enabled_fighters_automatically() {
+fn the_lobby_mods_page_follows_the_players_and_their_versions() {
     let Some(mut l) = Lobby::new(env()) else { return };
     let b = l.find("customGame", "LobbyFightersButton");
     let vis = |l: &Lobby| l.screen.view.tree().widget(b).vis;
-    fighters_lobby(&mut l, Vec::new());
+    mods_lobby(&mut l, Vec::new(), "Rob");
     assert_eq!(vis(&l), Vis::Collapsed, "no button in a vanilla game");
-    fighters_lobby(&mut l, four_fighters());
+    mods_lobby(&mut l, mods(), "Rob");
     assert_eq!(vis(&l), Vis::Visible);
     l.click(b);
     assert!(l.up("lobbyFighters"));
-    let count = l.find("lobbyFighters", "FightersReady");
-    assert_eq!(l.screen.view.tree().widget(count).text, "4 fighters enabled");
-    let lines = fighter_lines(&l);
-    assert_eq!(lines[..4], ["Ember v2", "mod.example.ember", "<b>Comet</> v2", "mod.example.comet"]);
-    assert_eq!(lines[5..8], ["Nova v2", "mod.example.nova", "https://example.com/nova"]);
-    // Escape closes it, and it goes with the lobby's list.
+    let all = mod_order(&l);
+    assert_eq!(
+        all,
+        [
+            "MATCH POOL 8",
+            "Comet",
+            "Ember",
+            "Nova",
+            "Landing",
+            "Moonbridge",
+            "Switchyard",
+            "Low Gravity",
+            "Meteor Shower"
+        ]
+    );
+    for row in mods() {
+        let t = l.screen.view.tree();
+        let kind = t.find_in(mod_row(&l, &row.name), "ModType");
+        assert_eq!(
+            t.widget(kind).text,
+            match row.kind {
+                ModKind::Fighter => "FIGHTER",
+                ModKind::Stage => "STAGE",
+                ModKind::Rule => "RULE",
+            }
+        );
+        assert_eq!(mod_players(&l, &row.name), ["Tester", "MiddleName_22", "Rob"], "only seated humans");
+    }
+    let mut mixed = mods();
+    mixed[0].lacks = vec!["rob".into()];
+    mixed[3].differs = vec!["mid".into()];
+    mixed[7].lacks = vec!["rob".into()];
+    mods_lobby(&mut l, mixed, "Rob");
+    assert_eq!(
+        mod_order(&l),
+        [
+            "MATCH POOL 5",
+            "Ember",
+            "Nova",
+            "Moonbridge",
+            "Switchyard",
+            "Low Gravity",
+            "BLOCKED 3",
+            "Comet",
+            "Landing",
+            "Meteor Shower"
+        ]
+    );
+    // Only the name changes. The mod report itself is still the same allocation.
+    mods_seats(&mut l, "Robin", "local", Vec::new());
+    assert_eq!(mod_players(&l, "Comet"), ["Tester", "MiddleName_22", "Robin"]);
+    mods_lobby(&mut l, mods(), "Rob");
+    assert_eq!(mod_order(&l), all);
+    let mut partial = mods();
+    partial[3].unconfirmed = vec!["rob".into()];
+    mods_lobby(&mut l, partial, "Rob");
+    assert!(mod_order(&l).ends_with(&["BLOCKED 1".into(), "Landing".into()]));
+    let t = l.screen.view.tree();
+    assert!(
+        t.post_order(mod_row(&l, "Landing"))
+            .iter()
+            .any(|&w| t.widget(w).text == mvs_ui::menu::custom_text::MOD_UNKNOWN)
+    );
+    l.screen.view.session.online.session.as_mut().unwrap().more_mods = true;
+    l.frames(3, &[]);
+    let t = l.screen.view.tree();
+    assert!(
+        t.post_order(l.find("lobbyFighters", "FightersList"))
+            .iter()
+            .any(|&w| t.widget(w).text == mvs_ui::menu::custom_text::MOD_LIMIT_NOTICE)
+    );
+    l.screen.view.session.online.session.as_mut().unwrap().more_mods = false;
     l.key("Escape");
     l.frames(30, &[]);
     assert!(!l.up("lobbyFighters") && l.up("customGame"));
+    mods_lobby(&mut l, vec![mods().remove(3)], "Rob");
     l.click(b);
-    assert!(l.up("lobbyFighters"));
-    fighters_lobby(&mut l, Vec::new());
+    assert!(l.up("lobbyFighters"), "stages alone are enough for the Mods page");
+    mods_lobby(&mut l, Vec::new(), "Rob");
     l.frames(30, &[]);
     assert!(!l.up("lobbyFighters"));
     assert_eq!(vis(&l), Vis::Collapsed);
 }
 
-#[cfg(feature = "custom-fighters")]
+/// A host may exclude a shared mod for this room only. Guests see the same
+/// exclusions and can never send the edits, even if the page was already open.
 #[test]
-fn a_long_list_of_fighters_scrolls_with_the_arrows_and_the_right_stick_and_the_pad_reaches_its_button() {
+fn only_the_lobby_leader_can_switch_mods_on_the_open_page() {
     let Some(mut l) = Lobby::new(env()) else { return };
-    let many: Vec<_> = (0..20)
-        .map(|i| {
-            let mut f = four_fighters().remove(3);
-            f.fighter.id = format!("mod.example.f{i}");
-            f
-        })
-        .collect();
-    fighters_lobby(&mut l, many);
+    let sent = |l: &mut Lobby| {
+        l.screen
+            .view
+            .take_online_cmds()
+            .into_iter()
+            .filter_map(|cmd| {
+                if let OnlineCmd::Send(m) = cmd
+                    && let ClientMessage::LobbySetMod { kind, id, enabled } = *m
+                {
+                    return Some((kind, id, enabled));
+                }
+                None
+            })
+            .collect::<Vec<_>>()
+    };
+    let off = |id: &str| vec![ModKey { kind: ModKind::Fighter, id: id.into() }];
+    let toggle = |l: &Lobby, name: &str| l.screen.view.tree().find_in(mod_row(l, name), "ModToggle");
+    mods_lobby(&mut l, mods().into_iter().take(3).collect(), "Rob");
+    l.click(l.find("customGame", "LobbyFightersButton"));
+    l.frames(30, &[]);
+    l.click(toggle(&l, "Comet"));
+    assert_eq!(sent(&mut l), [(ModKind::Fighter, "mod.example.comet".into(), false)]);
+    let pool = ["MATCH POOL 3", "Comet", "Ember", "Nova"];
+    assert_eq!(mod_order(&l), pool, "wait for the host's echo");
+    mods_seats(&mut l, "Rob", "local", off("mod.example.comet"));
+    assert_eq!(mod_order(&l), ["MATCH POOL 2", "Ember", "Nova", "OFF FOR THIS LOBBY 1", "Comet"]);
+    l.click(toggle(&l, "Comet"));
+    assert_eq!(sent(&mut l), [(ModKind::Fighter, "mod.example.comet".into(), true)]);
+    mods_seats(&mut l, "Rob", "local", Vec::new());
+    assert_eq!(mod_order(&l), pool);
+    // Comet moved away from the mouse. Start keyboard navigation at the first
+    // switch, move down to Ember, then follow it across both group changes.
+    let focused = |l: &Lobby, name: &str| {
+        let v = &l.screen.view;
+        assert_eq!(
+            v.manager.get_currently_focused(0),
+            Some(v.tree().find_in(toggle(l, name), "UI_Interactor")),
+            "{name}"
+        );
+    };
+    l.key("Down");
+    focused(&l, "Comet");
+    l.key("Down");
+    focused(&l, "Ember");
+    l.key("Enter");
+    assert_eq!(sent(&mut l), [(ModKind::Fighter, "mod.example.ember".into(), false)]);
+    mods_seats(&mut l, "Rob", "local", off("mod.example.ember"));
+    assert_eq!(mod_order(&l), ["MATCH POOL 2", "Comet", "Nova", "OFF FOR THIS LOBBY 1", "Ember"]);
+    focused(&l, "Ember");
+    l.key("Enter");
+    assert_eq!(sent(&mut l), [(ModKind::Fighter, "mod.example.ember".into(), true)], "focus follows Ember");
+    mods_seats(&mut l, "Rob", "rob", off("mod.example.comet"));
+    assert_eq!(mod_order(&l), ["MATCH POOL 2", "Ember", "Nova", "OFF FOR THIS LOBBY 1", "Comet"]);
+    assert!(l.screen.view.tree().find_opt(mod_row(&l, "Comet"), "ModToggle").is_none());
+    l.key("Gamepad_DPad_Down");
+    l.key("Gamepad_FaceButton_Bottom");
+    assert!(sent(&mut l).is_empty());
+}
+
+#[test]
+fn a_long_mod_list_scrolls_with_the_arrows_and_the_pad() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let many = || {
+        (0..64).map(|i| lobby_mod(ModKind::Fighter, &format!("mod.example.f{i}"), &format!("Fighter {i}"))).collect()
+    };
+    mods_state(&mut l, many(), "Rob", "rob", Vec::new());
     let b = l.find("customGame", "LobbyFightersButton");
     let i = l.screen.view.tree().find_in(b, "UI_Interactor");
-    let page = l.find("customGame", "SelectMapsButton");
+    let page = l.find("customGame", "LobbySettingsButton");
     let page = l.screen.view.tree().find_in(page, "UI_Interactor");
     let context = |l: &Lobby, w| l.screen.view.manager.interactor(w).map(|s| s.context.clone());
     assert_eq!(context(&l, i), context(&l, page), "the button is in the page's context");
     l.click(b);
-    let first = l.screen.view.tree().widget(l.find("lobbyFighters", "FightersList")).children[0];
+    let first = l.find("lobbyFighters", "ModGroup");
     let top = |l: &Lobby| top_bottom(l, first).expect("painted").0;
     let at = top(&l);
+    let (x, y) = l.centre(l.find("lobbyFighters", "FightersScroll"));
+    l.frames(3, &[MenuInput::MouseMove { x, y }]);
+    l.frames(30, &[MenuInput::Wheel { notches: -1.0 }]);
+    assert!(top(&l) < at - 5.0, "the mouse wheel works over the guest's read-only rows");
+    l.frames(30, &[MenuInput::Wheel { notches: 1.0 }]);
+    assert!((top(&l) - at).abs() < 1.0);
     l.key("Down");
     l.frames(30, &[]);
     let down = top(&l);
@@ -828,60 +997,186 @@ fn a_long_list_of_fighters_scrolls_with_the_arrows_and_the_right_stick_and_the_p
     l.key("Gamepad_DPad_Down");
     l.frames(30, &[]);
     assert!(top(&l) < at - 5.0, "the pad's cross scrolls");
-}
 
-#[cfg(feature = "custom-fighters")]
-#[test]
-fn refused_join_lists_the_fighters_to_install_update_and_disable() {
-    let Some(env) = env() else { return };
-    let mut l = Lobby::open(env, 0.0, vec![OnlineEvent::Opened]);
-    let mut required = four_fighters();
-    let extra = required.remove(0).fighter;
-    let mut changed = required[1].fighter.clone();
-    changed.play = "b".repeat(64);
-    l.screen.view.session.online.fighter_pool =
-        mvs_ui::menu::online::FighterPool::Ready(vec![extra, changed, required[0].fighter.clone()]);
-    l.screen.view.session.online.events =
-        vec![OnlineEvent::Server(Box::new(ServerMessage::LobbyFighterList { fighters: required }))];
-    l.frames(2, &[]);
-    l.screen.view.session.online.events = vec![OnlineEvent::Server(Box::new(ServerMessage::LobbyError {
-        why: mvs_protocol::messages::LobbyErrorWhy::Fighters,
-        name: None,
-    }))];
-    l.frames(45, &[]);
-    assert!(!l.up("customGame"));
-    assert!(l.up("lobbyFighters"));
-    let lines = fighter_lines(&l);
-    let update = mvs_ui::menu::custom_text::FIGHTER_UPDATE;
-    assert_eq!(lines[..4], ["Nova v2", update, "mod.example.nova", "https://example.com/nova"]);
-    assert_eq!(lines[4..8], ["Quill v2", "Install or turn on", "mod.example.quill", "https://example.com/quill"]);
-    assert_eq!(lines[8..], ["Ember v2", "Turn off", "mod.example.ember"]);
-    l.key("Escape");
+    // Start the leader's own lobby without inheriting the guest's scroll or focus on Done.
+    let mut l = Lobby::new(env()).expect("store already opened");
+    mods_lobby(&mut l, many(), "Rob");
+    l.click(l.find("customGame", "LobbyFightersButton"));
     l.frames(30, &[]);
-    assert!(!l.up("lobbyFighters"));
+    assert!(l.up("lobbyFighters"));
+    let (x, y) = l.centre(l.find("lobbyFighters", "ModGroup"));
+    l.frames(3, &[MenuInput::MouseMove { x, y }]);
+    l.key("Gamepad_DPad_Down");
+    let visible = |l: &Lobby, expected: usize| {
+        let v = &l.screen.view;
+        let t = v.tree();
+        let row = mod_row(l, "Fighter 0");
+        let hit = t.find_in(t.find_in(row, "ModToggle"), "UI_Interactor");
+        let index = t
+            .post_order(l.find("lobbyFighters", "FightersList"))
+            .into_iter()
+            .filter(|&w| t.widget(w).name == "ModRow")
+            .position(|w| w == row);
+        assert_eq!(index, Some(expected), "Fighter 0 moved to its new group");
+        assert_eq!(v.manager.get_currently_focused(0), Some(hit), "focus follows Fighter 0 at row {expected}");
+        let (top, bottom) = top_bottom(l, l.find("lobbyFighters", "FightersScroll")).unwrap();
+        let (a, b) = top_bottom(l, hit).expect("focused switch painted");
+        assert!(a >= top - 1.0 && b <= bottom + 1.0, "focused switch {a}..{b} outside {top}..{bottom}");
+    };
+    l.frames(30, &[]);
+    visible(&l, 0);
+    let first = ModKey { kind: ModKind::Fighter, id: "mod.example.f0".into() };
+    for (off, expected) in [(vec![first], 63), (Vec::new(), 0)] {
+        l.key("Gamepad_FaceButton_Bottom");
+        let sent = l.screen.view.take_online_cmds();
+        assert!(
+            sent.iter().any(|cmd| {
+                let OnlineCmd::Send(m) = cmd else { return false };
+                matches!(&**m, ClientMessage::LobbySetMod { kind: ModKind::Fighter, id, enabled }
+                if id == "mod.example.f0" && *enabled == off.is_empty())
+            }),
+            "the pad toggles Fighter 0"
+        );
+        mods_seats(&mut l, "Rob", "local", off);
+        l.frames(30, &[]);
+        visible(&l, expected);
+    }
 }
 
-/// The lobby button and fighter list drawn to PNGs for a look (FIGHTERS_LOOK=<folder>
-/// cargo test --features custom-fighters --test custom_lobby_clicks -- --ignored draw_the_custom_fighters).
-#[cfg(feature = "custom-fighters")]
+/// The same six mods in a 2v2 and a full 4v4 lobby.
+fn draw_mod_groups(dir: &str, file: &str, names: &[&str]) {
+    let mut l = Lobby::new(env()).expect("store already opened");
+    let ids = ["local", "alex", "sam", "kai", "quinn", "robin", "sky", "max"];
+    let players: Vec<_> = names
+        .iter()
+        .zip(ids)
+        .map(|(&name, id)| LobbyPlayer { account_id: id.into(), username: name.into(), ..me() })
+        .collect();
+    let teams = players.chunks(names.len() / 2).map(<[_]>::to_vec).collect();
+    let disabled_mods = vec![ModKey { kind: ModKind::Stage, id: "map_stage_switchyard".into() }];
+    let data = LobbyData { leader_id: "local".into(), teams, disabled_mods, ..LobbyRules::new().data() };
+    let mut brook = lobby_mod(ModKind::Fighter, "mod.example.brook", "Brook");
+    brook.lacks.push("alex".into());
+    let mut meteor = lobby_mod(ModKind::Rule, "meteor", "Meteor Shower");
+    meteor.differs.push("kai".into());
+    l.screen.view.session.online.session.as_mut().unwrap().mods = vec![
+        lobby_mod(ModKind::Fighter, "mod.example.rivet", "Rivet"),
+        brook,
+        lobby_mod(ModKind::Stage, "map_custom_moonbridge", "Moonbridge"),
+        lobby_mod(ModKind::Stage, "map_stage_switchyard", "Switchyard"),
+        lobby_mod(ModKind::Rule, "low_gravity", "Low Gravity"),
+        meteor,
+    ]
+    .into();
+    mods_echo(&mut l, data.clone());
+    l.click(l.find("customGame", "LobbyFightersButton"));
+    l.frames(60, &[]);
+    assert_eq!(mod_players(&l, "Rivet"), names);
+    draw(&mut l, &format!("{dir}/{file}"));
+    draw_long_list(&mut l, data, dir, names.len() > 4);
+}
+
+/// A host with thirty mods. Use the wheel to show each group under the same title.
+fn draw_long_list(l: &mut Lobby, mut data: LobbyData, dir: &str, full: bool) {
+    use ModKind::{Fighter, Rule, Stage};
+    let session = l.screen.view.session.online.session.as_mut().unwrap();
+    let mut rows = session.mods.to_vec();
+    for (kind, names) in [
+        (Fighter, &["Comet", "Ember", "Nova", "Drift", "Echo", "Flint", "Glitch", "Hush"][..]),
+        (Stage, &["Landing", "Sunwake", "High Tide", "Canopy", "Glassworks", "Overpass", "Foundry", "Rooftops"]),
+        (
+            Rule,
+            &[
+                "Double Jump",
+                "Fast Fall",
+                "Heavy Hits",
+                "Sudden Storm",
+                "Ice Floor",
+                "Quick Dodge",
+                "One Stock",
+                "Big Heads",
+            ],
+        ),
+    ] {
+        for &name in names {
+            let id = name.to_ascii_lowercase().replace(' ', "_");
+            let mut row = lobby_mod(kind, &id, name);
+            match name {
+                "Hush" | "Foundry" | "Rooftops" | "One Stock" | "Big Heads" => {
+                    data.disabled_mods.push(ModKey { kind, id })
+                }
+                "Drift" | "Overpass" | "Ice Floor" => row.differs.push("sam".into()),
+                "Echo" | "Canopy" | "Quick Dodge" => row.lacks.push("kai".into()),
+                "Flint" | "Glassworks" | "Heavy Hits" => row.lacks.push("alex".into()),
+                "Glitch" | "Sudden Storm" => row.lacks.extend(["sam".into(), "kai".into()]),
+                _ => {}
+            }
+            if full && name == "Drift" {
+                row.lacks.push("quinn".into());
+            }
+            rows.push(row);
+        }
+    }
+    rows.sort_by(|a, b| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
+    session.mods = rows.into();
+    mods_echo(l, data);
+    let (x, y) = l.centre(l.find("lobbyFighters", "FightersScroll"));
+    let (prefix, step) = if full { ("eight_thirty", -32.0) } else { ("thirty", -28.0) };
+    for (part, notches) in [("top", 0.0), ("middle", step), ("end", -80.0)] {
+        l.frames(3, &[MenuInput::MouseMove { x, y }]);
+        l.frames(40, &[MenuInput::Wheel { notches }]);
+        l.frames(3, &[MenuInput::MouseMove { x: 1730.0, y: 80.0 }]);
+        draw(l, &format!("{dir}/fighters_{prefix}_{part}.png"));
+    }
+}
+
+/// The lobby button and Mods page drawn to PNGs for a look (FIGHTERS_LOOK=<folder>
+/// cargo test --test all draw_the_custom_fighters -- --ignored).
 #[test]
 #[ignore]
 fn draw_the_custom_fighters() {
-    let Some(mut l) = Lobby::new(env()) else { return };
+    let Some(e) = env() else { return };
     let dir = std::env::var("FIGHTERS_LOOK").unwrap_or_else(|_| ".".into());
-    fighters_lobby(&mut l, four_fighters());
+    let mut l = shared_rotation(e);
+    shared_rules(&mut l);
     l.frames(30, &[]);
     draw(&mut l, &format!("{dir}/fighters_lobby.png"));
-    let b = l.find("customGame", "LobbyFightersButton");
-    l.click(b);
-    l.frames(60, &[]);
-    draw(&mut l, &format!("{dir}/fighters_list.png"));
-    l.key("Escape");
-    l.frames(30, &[]);
+    draw_mod_groups(&dir, "fighters_list.png", &["Jade", "Alex", "Sam", "Kai"]);
+    draw_mod_groups(
+        &dir,
+        "fighters_eight.png",
+        &[
+            "JumpingJade_8024",
+            "AlexTheExplorer",
+            "SamuelStormbound",
+            "KaiDragonHammer",
+            "Unstoppable_Quinn",
+            "RobinThunderbolt",
+            "SkylineSprinter78",
+            "MaximumOverdrive",
+        ],
+    );
     let b = l.find("customGame", "LobbySettingsButton");
     l.click(b);
     l.frames(60, &[]);
     draw(&mut l, &format!("{dir}/fighters_settings.png"));
+    l.key("Escape");
+    l.frames(30, &[]);
+    let b = l.find("customGame", "SelectMapsButton");
+    l.click(b);
+    l.frames(60, &[]);
+    draw(&mut l, &format!("{dir}/stages.png"));
+    l.key("Escape");
+    l.frames(30, &[]);
+    let b = l.find("customGame", "ResetToDefaultsButton");
+    l.click(b);
+    l.frames(45, &[]);
+    assert!(l.up("customGameExperimental"));
+    draw(&mut l, &format!("{dir}/rules.png"));
+    let mut l = Lobby::new(env()).expect("store already opened");
+    l.screen.view.session.online.events = vec![spectator_leader(true)];
+    l.frames(45, &[]);
+    draw(&mut l, &format!("{dir}/waiting.png"));
 }
 
 /// The Experimental page drawn to PNGs for a look (`EXPERIMENTAL_SHOT=<folder>` cargo test --test
@@ -1015,57 +1310,179 @@ fn the_stage_select_screen_ticks_the_lobbys_rotation() {
     assert_eq!(l.maps_sent(), [want], "the picks to the lobby, each with its stage's weather");
 }
 
-#[test]
-fn a_ready_guests_missing_stage_can_be_removed_without_changing_their_library() {
+fn shared_rotation(e: Env) -> Lobby {
+    rotation_with(e, "map_custom_moonbridge", 1).0
+}
+
+fn rotation_with(e: Env, map: &str, copies: usize) -> (Lobby, LobbyData) {
     use mvs_protocol::agreement::{Agreement, Check, Proposal, Reply, StageRef};
-    let Some(e) = env() else { return };
     let guest = LobbyPlayer { account_id: "guest".into(), username: "Sam".into(), ..me() };
     let mut r = LobbyRules::new();
     r.leader_id = "local".into();
     r.teams = vec![vec![me()], vec![guest]];
     r.ready = vec!["local".into(), "guest".into()];
     let shared = r.enabled_maps[0].clone();
+    let absent = map == "map_stage_uninstalled";
     let missing = StageRef {
-        map: "map_stage_landing".into(),
-        name: "Landing".into(),
+        map: map.into(),
+        name: if absent { "Landing" } else { "Moonbridge" }.into(),
         revision: Some("a".repeat(64)),
-        weather: Weather::DEFAULT,
+        weather: if absent { Weather::new(TimePick::Night, SkyPick::Default) } else { Weather::DEFAULT },
     };
-    r.set_maps(&[shared.clone(), missing.map.clone()]);
+    let mut stages = vec![missing; copies];
+    for (i, stage) in stages.iter_mut().enumerate().skip(1) {
+        stage.map = format!("{map}_{i}");
+        if i % 2 == 1 {
+            stage.weather = Weather::DEFAULT;
+        }
+    }
+    if copies < mvs_protocol::agreement::MAX_STAGES {
+        stages.push(StageRef { map: shared, ..Default::default() });
+    }
+    let (maps, weathers): (Vec<_>, Vec<_>) = stages.iter().map(|s| (s.map.clone(), s.weather)).unzip();
+    r.set_maps_with(&maps, &weathers);
+    let mut data = r.data();
+    data.proposal = true;
     let event = |m| OnlineEvent::Server(Box::new(m));
-    let proposal =
-        Proposal { stages: vec![StageRef { map: shared.clone(), ..Default::default() }, missing], rules: vec![] };
+    let proposal = Proposal { stages, rules: vec![] };
     let checked = |id: &str, status| {
+        let mut stages = vec![status; copies];
+        stages.resize(maps.len(), Check::Available);
         event(ServerMessage::LobbyChecked {
             id: id.into(),
-            reply: Reply { generation: 1, stages: vec![Check::Available, status], rules: vec![], mode: false },
+            reply: Reply { generation: 1, stages, rules: vec![], mode: false },
         })
     };
     let events = vec![
         OnlineEvent::Opened,
-        event(ServerMessage::LobbyState { id: "L1".into(), ev: "started".into(), data: r.data(), who: None }),
+        event(ServerMessage::LobbyState { id: "L1".into(), ev: "started".into(), data: data.clone(), who: None }),
         event(ServerMessage::LobbyAgreement(Agreement {
             generation: 1,
+            selected_rules: None,
             proposal,
             players: r.ready.clone(),
             teams: vec![0, 1],
             shape: r.match_shape(),
         })),
-        checked("local", Check::Available),
-        checked("guest", Check::Missing),
+        checked("local", if absent { Check::Missing } else { Check::Available }),
+        checked("guest", if absent { Check::Available } else { Check::Missing }),
     ];
-    let mut l = Lobby::open(e, 0.0, events);
-    assert!(!l.start_on());
-    let reason = l.error_line().expect("a missing stage is visible");
-    assert!(reason.contains("Sam") && reason.contains("landing"), "{reason}");
+    (Lobby::open(e, 0.0, events), data)
+}
+
+#[test]
+fn confirming_keeps_a_promoted_leaders_uninstalled_stage_without_a_prompt() {
+    use mvs_protocol::agreement::MAX_STAGES;
+    let absent = "map_stage_uninstalled";
+    for copies in [1, MAX_STAGES] {
+        let Some(e) = env() else { return };
+        let (mut l, _) = rotation_with(e, absent, copies);
+        let _ = l.maps_sent();
+        l.click(l.find("customGame", "SelectMapsButton"));
+        l.frames(40, &[]);
+        if copies == MAX_STAGES {
+            assert!(l.ticked().is_empty());
+            l.click_card(1);
+        }
+        let visible = l.ticked();
+        assert_eq!(visible.len(), 1);
+        l.key("V");
+        l.frames(30, &[]);
+        assert!(!Manager::is_dialog_active(&mut l.screen.view));
+        assert!(!l.up("mapSelector"));
+        let sent = l.maps_sent();
+        assert_eq!(sent.len(), 1);
+        let kept = copies.min(MAX_STAGES - 1);
+        assert_eq!(sent[0].len(), kept + 1);
+        assert_eq!(sent[0][kept].0, visible[0]);
+        for (i, (map, weather)) in sent[0][..kept].iter().enumerate() {
+            assert_eq!(map, &if i == 0 { absent.to_owned() } else { format!("{absent}_{i}") });
+            let night = Weather::new(TimePick::Night, SkyPick::Default);
+            assert_eq!(*weather, if i % 2 == 0 { night } else { Weather::DEFAULT });
+        }
+    }
+}
+
+#[test]
+fn a_ready_guests_missing_stage_stays_ticked_and_returns_automatically() {
+    use mvs_protocol::agreement::{Check, Reply};
+    let Some(e) = env() else { return };
+    let (mut l, mut data) = rotation_with(e, "map_custom_moonbridge", 1);
+    assert!(l.start_on());
+    assert!(l.error_line().is_none());
     let _ = l.maps_sent();
     let button = l.find("customGame", "SelectMapsButton");
     l.click(button);
     l.frames(45, &[]);
-    let dialog = l.screen.view.manager.dialog_stack.last().expect("the leader's choice").0;
-    let keep = l.screen.view.tree().find_in(dialog, "buttonMiddle");
-    l.click(keep);
-    assert_eq!(l.maps_sent(), [vec![(shared, Weather::DEFAULT)]]);
+    assert!(l.up("mapSelector"));
+    assert!(l.ticked().iter().any(|m| m == "map_custom_moonbridge"));
+    let hint = l.find("mapSelector", "NumberOf");
+    assert!(l.screen.view.tree().widget(hint).text.contains("Sam"));
+    // A rename keeps all file checks. The host only sends the team list.
+    data.teams[1][0].username = "Robin".into();
+    l.screen.view.session.online.events = vec![OnlineEvent::Server(Box::new(ServerMessage::LobbyState {
+        id: "L1".into(),
+        ev: "teams".into(),
+        data,
+        who: None,
+    }))];
+    l.frames(5, &[]);
+    assert!(l.screen.view.tree().widget(hint).text.contains("Robin"));
+    assert!(l.ticked().iter().any(|m| m == "map_custom_moonbridge"));
+    let check = |stages| {
+        OnlineEvent::Server(Box::new(ServerMessage::LobbyChecked {
+            id: "guest".into(),
+            reply: Reply { generation: 1, stages, rules: vec![], mode: false },
+        }))
+    };
+    l.screen.view.session.online.events = vec![check(vec![Check::Available; 2])];
+    l.frames(5, &[]);
+    assert!(!l.screen.view.tree().widget(hint).text.contains("Robin"));
+    l.key("Escape");
+    l.frames(30, &[]);
+    assert!(l.maps_sent().is_empty(), "compatibility never rewrites the rotation");
+
+    // Both players have Moonbridge. The current settings can still rule it out.
+    let landing = lobby_mod(ModKind::Stage, "map_stage_landing", "Landing");
+    let mut bridge = lobby_mod(ModKind::Stage, "map_custom_moonbridge", "Moonbridge");
+    l.screen.view.session.online.session.as_mut().unwrap().mods = vec![landing.clone(), bridge.clone()].into();
+    l.frames(5, &[]);
+    l.click(l.find("customGame", "LobbyFightersButton"));
+    assert_eq!(mod_order(&l), ["MATCH POOL 2", "Landing", "Moonbridge"]);
+    l.screen.view.session.online.events = vec![check(vec![Check::Unsupported, Check::Available])];
+    l.frames(5, &[]);
+    assert_eq!(mod_order(&l), ["MATCH POOL 1", "Landing", "BLOCKED 1", "Moonbridge"]);
+    let tree = l.screen.view.tree();
+    let row = mod_row(&l, "Moonbridge");
+    assert_eq!(mod_players(&l, "Moonbridge"), ["Tester", "Robin"]);
+    assert!(tree.find_opt(row, "ModMismatch").is_none(), "neither player lacks the stage");
+
+    // An abbreviated inventory can omit a copy that the actual stage check confirms.
+    bridge.unconfirmed.push("guest".into());
+    l.screen.view.session.online.session.as_mut().unwrap().mods = vec![landing, bridge].into();
+    l.screen.view.session.online.events = vec![check(vec![Check::Available; 2])];
+    l.frames(5, &[]);
+    assert_eq!(mod_order(&l), ["MATCH POOL 2", "Landing", "Moonbridge"]);
+    let tree = l.screen.view.tree();
+    let unknown = tree.find_in(mod_row(&l, "Moonbridge"), "ModMismatch");
+    assert_eq!(tree.widget(unknown).text, mvs_ui::menu::custom_text::MOD_UNKNOWN);
+
+    // A seat can change before the last agreement is replaced. A missing copy
+    // must never appear under Match pool while an earlier check is still positive.
+    let mut missing = lobby_mod(ModKind::Stage, "map_custom_moonbridge", "Moonbridge");
+    missing.lacks.push("guest".into());
+    l.screen.view.session.online.session.as_mut().unwrap().mods = vec![missing].into();
+    l.frames(5, &[]);
+    assert_eq!(mod_order(&l), ["BLOCKED 1", "Moonbridge"]);
+    l.key("Escape");
+    l.frames(30, &[]);
+    assert!(l.maps_sent().is_empty());
+    l.screen.view.session.online.events = vec![check(vec![Check::Missing, Check::Unsupported])];
+    l.frames(5, &[]);
+    assert!(!l.start_on());
+    assert_eq!(l.error_line().as_deref(), Some(mvs_ui::menu::custom_text::NO_SHARED));
+    l.click(button);
+    assert!(l.up("mapSelector"), "the leader can still choose a different stage");
 }
 
 /// (the port's own) The stage select screen's Back keeps the lobby's rotation, stages ticked or none: nothing is sent
@@ -1207,6 +1624,76 @@ impl Lobby {
         mvs_render::image::write_png(std::path::Path::new(out), w, h, &px).unwrap();
         eprintln!("{} elements, {out}", self.out.elements.len());
     }
+}
+
+/// The leader keeps both rules selected. This pair shares one of them.
+fn shared_rules(l: &mut Lobby) {
+    use mvs_protocol::agreement::{Agreement, Check, Proposal, Reply, RuleRef, StageRef};
+    use mvs_ui::menu::widgets::custom_settings::RuleChoice;
+
+    let mut mixed = mods();
+    mixed[0].lacks = vec!["guest".into()];
+    mixed[3].differs = vec!["guest".into()];
+    mixed[4].lacks = vec!["guest".into()];
+    mixed[7].lacks = vec!["guest".into()];
+    mixed.sort_by(|a, b| (a.kind, !a.ready(), &a.name).cmp(&(b.kind, !b.ready(), &b.name)));
+    l.screen.view.session.online.session.as_mut().unwrap().mods = mixed.into();
+    let gravity = RuleRef { id: "low_gravity".into(), revision: "a".repeat(64), settings: vec![30] };
+    let meteor = RuleRef { id: "meteor".into(), revision: "b".repeat(64), settings: vec![42] };
+    for (name, reference) in [("Low Gravity", gravity.clone()), ("Meteor Shower", meteor.clone())] {
+        l.screen.view.rule_library.choices.push(RuleChoice { name: name.into(), reference, mode: false, zone: None });
+    }
+    let stages = vec![
+        StageRef { map: "map_custom_moonbridge".into(), revision: Some("a".repeat(64)), ..Default::default() },
+        StageRef { map: LobbyRules::new().enabled_maps[0].clone(), ..Default::default() },
+    ];
+    let event = |m| OnlineEvent::Server(Box::new(m));
+    let checked = |id: &str, status| {
+        event(ServerMessage::LobbyChecked {
+            id: id.into(),
+            reply: Reply {
+                generation: 2,
+                stages: vec![status, Check::Available],
+                rules: vec![Check::Available],
+                mode: false,
+            },
+        })
+    };
+    let _ = l.screen.view.take_online_cmds();
+    l.screen.view.session.online.events = vec![
+        event(ServerMessage::LobbyAgreement(Agreement {
+            generation: 2,
+            proposal: Proposal { stages, rules: vec![gravity.clone()] },
+            selected_rules: Some(vec![gravity, meteor]),
+            players: vec!["local".into(), "guest".into()],
+            teams: vec![0, 1],
+            shape: LobbyRules::new().match_shape(),
+        })),
+        checked("local", Check::Available),
+        checked("guest", Check::Missing),
+    ];
+    l.frames(10, &[]);
+}
+
+#[test]
+fn an_unshared_rule_is_skipped_without_a_prompt_or_a_settings_edit() {
+    let Some(e) = env() else { return };
+    let mut l = shared_rotation(e);
+    shared_rules(&mut l);
+    assert!(l.start_on());
+    assert!(l.error_line().is_none());
+    l.click(l.find("customGame", "LobbyFightersButton"));
+    let order = mod_order(&l);
+    let pos = |text: &str| order.iter().position(|v| v == text).unwrap();
+    assert!(pos("Low Gravity") < pos("BLOCKED 4"));
+    assert!(pos("Meteor Shower") > pos("BLOCKED 4"));
+    l.key("Escape");
+    l.frames(30, &[]);
+    l.click(l.find("customGame", "ResetToDefaultsButton"));
+    l.frames(30, &[]);
+    assert!(l.up("customGameExperimental"));
+    assert!(!Manager::is_dialog_active(&mut l.screen.view));
+    assert!(l.maps_sent().is_empty(), "opening the settings must not rewrite the selection");
 }
 
 #[test]
@@ -1733,6 +2220,65 @@ fn a_lobby_of_spectators_and_bots_does_not_start() {
     l.frames(30, &[]);
     assert!(l.start_on(), "Start is on with a human playing");
     assert_eq!(l.error_line(), None);
+}
+
+fn spectator_leader(busy: bool) -> OnlineEvent {
+    let data = LobbyData {
+        leader_id: "local".into(),
+        teams: vec![vec![spectator(1)], vec![spectator(2)]],
+        spectators: vec![me()],
+        ready: vec!["spec1".into(), "spec2".into()],
+        busy,
+        ..LobbyRules::new().data()
+    };
+    OnlineEvent::Server(Box::new(ServerMessage::LobbyState { id: "L1".into(), ev: "teams".into(), data, who: None }))
+}
+
+#[test]
+fn a_spectating_leader_can_start_and_stay_in_the_lobby_until_the_next_compatible_match() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    l.screen.view.session.online.events = vec![spectator_leader(false)];
+    l.frames(10, &[]);
+    assert!(l.start_on());
+    let button = l.find("customGame", "Btn_StartMatch");
+    l.click(button);
+    assert_eq!(l.starts_sent(), 1);
+    l.screen.view.session.online.events = vec![spectator_leader(true)];
+    l.frames(60, &[]);
+    assert_eq!(l.screen.view.manager.fader, 0.0, "don't wait behind the fade");
+    assert!(!l.start_on());
+    let label = l.screen.view.tree().find_in(button, "label");
+    assert_eq!(l.screen.view.tree().widget(label).text, mvs_ui::menu::custom_text::WAIT_TO_WATCH);
+    let join = l.find("customGame", "Button_JoinPlayers");
+    let i = l.screen.view.tree().find_in(join, "UI_Interactor");
+    let maps = l.find("customGame", "SelectMapsButton");
+    assert!(!l.screen.view.manager.interactor(i).unwrap().get_interactable());
+    assert_eq!(l.screen.view.tree().widget(maps).vis, Vis::Collapsed);
+    l.click(join);
+    let cmds = l.screen.view.take_online_cmds();
+    assert!(!cmds.iter().any(|c| matches!(c, OnlineCmd::Send(m) if matches!(**m, ClientMessage::LobbyJoinPlayers))));
+    let loading = l.find("customGame", "LoadingIndicator");
+    assert_eq!(l.screen.view.tree().widget(loading).vis, Vis::Collapsed);
+    l.screen.view.session.online.events = vec![spectator_leader(false)];
+    l.frames(10, &[]);
+    assert!(l.start_on(), "the host can start the next round");
+    assert!(l.screen.view.manager.interactor(i).unwrap().get_interactable());
+    assert_ne!(l.screen.view.tree().widget(maps).vis, Vis::Collapsed);
+
+    // A late arrival on a team can still switch to watching the current match.
+    let mut late = lobby_watched(vec![vec![me()], vec![spectator(1)]], vec![]);
+    if let OnlineEvent::Server(msg) = &mut late
+        && let ServerMessage::LobbyState { data, .. } = &mut **msg
+    {
+        data.busy = true;
+        data.leader_id = "spec1".into();
+    }
+    l.screen.view.session.online.events = vec![late];
+    l.frames(12, &[]);
+    assert!(!l.start_on(), "no ready toggle during a match");
+    l.click(l.find("customGame", "Button_JoinSpectators"));
+    let cmds = l.screen.view.take_online_cmds();
+    assert!(cmds.iter().any(|c| matches!(c, OnlineCmd::Send(m) if matches!(**m, ClientMessage::LobbyJoinSpectators))));
 }
 
 /// A start the lobby refuses at once (inside the fade out of the click) fades the lobby back in once that fade is

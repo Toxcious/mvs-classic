@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::agreement::{Agreement, MatchContent, Proposal, Reply};
-use crate::fighters::{FighterRow, LobbyFighter};
+use crate::fighters::{FighterRow, LobbyMods, ModKind, ModRow};
 use crate::loadout::NetLoadout;
 use crate::lobby_rules::{LobbyData, LobbyPlayer, LobbyStyle};
 use crate::match_server::{ServerMs, SignedNews, TicketMatch};
@@ -87,6 +87,8 @@ pub enum ClientMessage {
         compat: String,
         #[serde(default, deserialize_with = "crate::fighters::read_rows", skip_serializing_if = "Vec::is_empty")]
         fighters: Vec<FighterRow>,
+        #[serde(default, deserialize_with = "crate::fighters::read_mods", skip_serializing_if = "LobbyMods::is_empty")]
+        mods: LobbyMods,
     },
     #[serde(rename = "lobby.join")]
     LobbyJoin {
@@ -94,6 +96,8 @@ pub enum ClientMessage {
         compat: String,
         #[serde(default, deserialize_with = "crate::fighters::read_rows", skip_serializing_if = "Vec::is_empty")]
         fighters: Vec<FighterRow>,
+        #[serde(default, deserialize_with = "crate::fighters::read_mods", skip_serializing_if = "LobbyMods::is_empty")]
+        mods: LobbyMods,
     },
     #[serde(rename = "lobby.leave")]
     LobbyLeave,
@@ -118,6 +122,9 @@ pub enum ClientMessage {
     LobbySetNumRingoutsForWin { n: u32 },
     #[serde(rename = "lobby.setAllowHazards")]
     LobbySetAllowHazards { on: bool },
+    /// Admit or exclude a mod in this room only. The leader never changes installed files.
+    #[serde(rename = "lobby.setMod")]
+    LobbySetMod { kind: ModKind, id: String, enabled: bool },
     #[serde(rename = "lobby.propose")]
     LobbyPropose(Proposal),
     #[serde(rename = "lobby.check")]
@@ -510,9 +517,9 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
-    /// The lobby's enabled fighters, also sent to explain a refused join.
-    #[serde(rename = "lobby.fighterList")]
-    LobbyFighterList { fighters: Vec<LobbyFighter> },
+    /// A member's display inventory. The game checks actual selections separately.
+    #[serde(rename = "lobby.mods")]
+    LobbyMods { id: String, fighters: Vec<ModRow>, mods: LobbyMods },
     #[serde(rename = "lobby.startFailed")]
     LobbyStartFailed,
     #[serde(rename = "queue.state")]
@@ -708,8 +715,7 @@ impl ServerMessage {
             ServerMessage::PmBegin(b) => {
                 b.players.iter_mut().for_each(|p| clean(&mut p.name));
             }
-            // (another player's names and links: a row the core should not have passed on is dropped)
-            ServerMessage::LobbyFighterList { fighters } => fighters.retain(|x| x.fighter.valid()),
+            ServerMessage::LobbyMods { fighters, mods, .. } => mods.check_report(fighters),
             ServerMessage::MatchStart(s) => {
                 s.usernames.iter_mut().for_each(clean);
                 s.setup.spectators.iter_mut().for_each(|p| clean(&mut p.username));
@@ -783,7 +789,8 @@ mod tests {
             page: page.into(),
             play: "a".repeat(64),
         };
-        let vanilla = ClientMessage::LobbyEnter { compat: "a".into(), fighters: Vec::new() };
+        let vanilla =
+            ClientMessage::LobbyEnter { compat: "a".into(), fighters: Vec::new(), mods: LobbyMods::default() };
         assert_eq!(vanilla.text(), r#"{"t":"lobby.enter","compat":"a"}"#);
         assert_eq!(serde_json::from_str::<ClientMessage>(&vanilla.text()).unwrap(), vanilla);
         assert_eq!(
@@ -795,20 +802,20 @@ mod tests {
             r#"{"t":"queue.state","on":false,"why":"fighters"}"#
         );
         let play = "a".repeat(64);
-        let up = ClientMessage::LobbyEnter { compat: "a".into(), fighters: vec![row("")] };
+        let up = ClientMessage::LobbyEnter { compat: "a".into(), fighters: vec![row("")], mods: LobbyMods::default() };
         let json = format!(r#"{{"id":"mod.ann.fox","name":"Fox","version":2,"play":"{play}"}}"#);
         assert_eq!(up.text(), format!(r#"{{"t":"lobby.enter","compat":"a","fighters":[{json}]}}"#));
         assert_eq!(serde_json::from_str::<ClientMessage>(&up.text()).unwrap(), up);
-        let of = |page: &str, lacks: Vec<String>| LobbyFighter { fighter: row(page), lacks, differs: Vec::new() };
-        let mut down = ServerMessage::LobbyFighterList { fighters: vec![of("", vec!["b".into()])] };
-        let t = down.text();
-        assert_eq!(t, format!(r#"{{"t":"lobby.fighterList","fighters":[{{"fighter":{json},"lacks":["b"]}}]}}"#));
-        assert_eq!(serde_json::from_str::<ServerMessage>(&t).unwrap(), down);
-        // a row with an unsafe link is dropped as it is received
-        let ServerMessage::LobbyFighterList { fighters } = &mut down else { unreachable!() };
-        fighters.push(of("file:///c", Vec::new()));
+        let mut down = ServerMessage::LobbyMods {
+            id: "a".into(),
+            fighters: vec![ModRow::new("mod.ann.fox", "Fox", &play)],
+            mods: LobbyMods::default(),
+        };
+        assert_eq!(serde_json::from_str::<ServerMessage>(&down.text()).unwrap(), down);
+        let ServerMessage::LobbyMods { fighters, .. } = &mut down else { unreachable!() };
+        fighters[0].name.push('\n');
         down.clean_names();
-        assert_eq!(down.text(), t);
+        assert!(matches!(down, ServerMessage::LobbyMods {fighters, ..} if fighters.is_empty()));
     }
 
     #[test]

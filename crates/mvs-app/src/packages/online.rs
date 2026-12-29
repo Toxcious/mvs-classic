@@ -1,5 +1,5 @@
-//! Lobbies admit the whole roster, queues the shared fighters. Check again
-//! at match start and pin only the selected visuals in memory for the match.
+//! Recheck the agreed fighter subset at match start, then pin the selected
+//! visuals in memory for the match.
 use super::{
     Plan,
     library::{TurnedOn, turned_on},
@@ -70,12 +70,8 @@ impl std::fmt::Debug for Held {
     }
 }
 
-fn load(data: &Path, rows: &[FighterRow], setup: &MatchSetup, subset: bool) -> Loaded {
-    let active = if subset {
-        super::library::online_subset(data, rows.iter().map(|r| r.id.clone()).collect())?
-    } else {
-        super::library::online_catalog(data)?
-    };
+fn load(data: &Path, rows: &[FighterRow], setup: &MatchSetup) -> Loaded {
+    let active = super::library::online_subset(data, rows.iter().map(|r| r.id.clone()).collect())?;
     let catalog = Plan(Arc::default(), active);
     let installed = &catalog.1.rows;
     if installed.len() != rows.len() || installed.iter().zip(rows).any(|(r, pin)| r.id != pin.id) {
@@ -106,16 +102,6 @@ impl Held {
     /// At match.start, all picks are known. Check the roster in the background,
     /// including when everyone chose a built-in fighter in a modded session.
     pub(crate) fn begin(data: Option<PathBuf>, rows: &[FighterRow], setup: &MatchSetup) -> Option<Held> {
-        Self::start(data, rows, setup, false)
-    }
-
-    /// A queue can pair players with different libraries. The picks must all
-    /// be present in the intersection, still enabled, and match the pinned play.
-    pub(crate) fn begin_subset(data: Option<PathBuf>, rows: &[FighterRow], setup: &MatchSetup) -> Option<Held> {
-        Self::start(data, rows, setup, true)
-    }
-
-    fn start(data: Option<PathBuf>, rows: &[FighterRow], setup: &MatchSetup, subset: bool) -> Option<Held> {
         if rows.is_empty() {
             return None;
         }
@@ -123,7 +109,7 @@ impl Held {
         pins.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         let setup = setup.clone();
         let ticket = mvs_load::spawn(move || match data {
-            Some(d) => load(&d, &pins, &setup, subset),
+            Some(d) => load(&d, &pins, &setup),
             None => Err("There is no data folder.".into()),
         });
         Some(Held { load: Arc::new(Mutex::new(Some(Load::Under(ticket)))) })
@@ -229,7 +215,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn matchmaking_admits_only_shared_enabled_gameplay_and_lobbies_still_require_the_roster() {
+    fn online_matches_load_only_the_agreed_enabled_gameplay() {
         let data = Data::new("intersection", &["eclipse", "brook"]);
         let pins = data.pins();
         let mut shared = pins[..1].to_vec();
@@ -238,9 +224,19 @@ pub(super) mod tests {
         shared[0].version += 1;
         let solo = setup(BROOK, "shaggy");
         let join = |rows: &[FighterRow], setup: &MatchSetup| {
-            Held::begin_subset(Some(data.0.clone()), rows, setup).unwrap().select(setup)
+            Held::begin(Some(data.0.clone()), rows, setup).unwrap().select(setup)
         };
-        assert!(Held::begin(Some(data.0.clone()), &shared, &solo).unwrap().select(&solo).is_err());
+        // A watcher with only the picked fighter gets the same simulation as a player
+        // offered both fighters. No unpicked fighter contributes to the active entries.
+        for row in &pins {
+            let play = setup(&row.id, "shaggy");
+            let player = join(&pins, &play).unwrap();
+            let watcher = join(std::slice::from_ref(row), &play).unwrap();
+            assert_eq!(player.0.len(), 1);
+            assert_eq!(watcher.0.len(), 1);
+            assert_eq!(player.0[0].id, row.id);
+            assert_eq!(player.0[0].play, watcher.0[0].play);
+        }
         assert!(join(&shared, &setup(BROOK, ECLIPSE)).is_err());
         assert!(join(&[shared[0].clone(), shared[0].clone()], &solo).is_err());
         std::fs::remove_dir_all(data.0.join("mods/eclipse")).unwrap();

@@ -119,7 +119,7 @@ impl CustomGameTeam {
         leader_id: &str,
         facts: &Facts,
     ) {
-        let swap = super::super::controls::prop_bool(cx, "SwapTeamsEnabled");
+        let swap = !facts.busy && super::super::controls::prop_bool(cx, "SwapTeamsEnabled");
         let ready = p.is_bot || facts.ready.contains(&p.account_id);
         let bx = find(cx, "CustomGamePlayers");
         if let Some(&(_, w)) = self.players.iter().find(|(id, _)| *id == p.account_id) {

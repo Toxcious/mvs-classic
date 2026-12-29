@@ -16,7 +16,7 @@ use mvs_protocol::queue_rules::{
 };
 use mvs_protocol::record::{FactPlayer, RecordFacts, ReportRules, agree, build_record, match_trackers, read_report};
 use mvs_protocol::roster::{CHARACTERS, DEFAULT_CHARACTER};
-use mvs_protocol::setup::{MatchPlayerWire, MatchSetupWire, TWO_VS_TWO};
+use mvs_protocol::setup::{MatchPlayerWire, MatchSetupWire, SpectatorWire, TWO_VS_TWO};
 use serde_json::{Map, Value};
 
 use crate::core::{Core, MatchId, Played, PlayedId, PmDue, PmId, PmPhase, PreMatch, SlotLoadout, asset_name, map_name};
@@ -76,6 +76,19 @@ fn slot_u32(slot: i32) -> u32 {
 }
 
 impl PreMatch {
+    fn begin_players(&self) -> Vec<QueuePlayer> {
+        self.players
+            .iter()
+            .map(|x| {
+                if x.bot {
+                    x.clone()
+                } else {
+                    QueuePlayer { character: String::new(), skin: String::new(), ..x.clone() }
+                }
+            })
+            .collect()
+    }
+
     fn first_queue_game(&self) -> bool {
         self.kind == PmKind::Queue && self.game == 1
     }
@@ -402,17 +415,7 @@ impl Core {
             }
         }
         let p = self.pm(pm);
-        let players: Vec<QueuePlayer> = p
-            .players
-            .iter()
-            .map(|x| {
-                if x.bot {
-                    x.clone()
-                } else {
-                    QueuePlayer { character: String::new(), skin: String::new(), ..x.clone() }
-                }
-            })
-            .collect();
+        let players = p.begin_players();
         let (pid, kind, mode, team_style) = (p.id.clone(), p.kind, p.mode, p.team_style);
         let fighters = p.fighters.clone();
         for k in p.humans.clone() {
@@ -560,18 +563,97 @@ impl Core {
     fn all_locked(&mut self, pm: PmId) {
         self.clear_timers(pm);
         self.pm_mut(pm).phase = PmPhase::Perks;
+        let all = self.reveal(pm);
+        self.tell_watchers(pm, &ServerMessage::PmAll(all.clone()));
+        self.tell_humans(pm, &ServerMessage::PmAll(all));
+        if self.pm(pm).lobby {
+            self.watch_waiting();
+        }
+        let ms = self.times.perks_ms;
+        self.pm_later(pm, ms, PmDue::Start);
+    }
+
+    fn reveal(&self, pm: PmId) -> PmAll {
         let p = self.pm(pm);
-        let all = PmAll {
+        PmAll {
             picks: p.picks.clone(),
             map: p.map.clone(),
             content: self.pm_content(pm),
             map_pick: (p.kind == PmKind::Queue).then_some(p.map_pick),
             cosmetics: (0..p.players.len()).map(|s| self.slot_cosmetics(pm, s)).collect(),
-        };
-        self.tell_watchers(pm, &ServerMessage::PmAll(all.clone()));
-        self.tell_humans(pm, &ServerMessage::PmAll(all));
-        let ms = self.times.perks_ms;
-        self.pm_later(pm, ms, PmDue::Start);
+        }
+    }
+
+    /// The reveal and a running game's catch-up both need only the fighters actually in play.
+    /// Keep the players' complete roster in the set for a possible rematch.
+    fn locked_watch_begin(&self, pm: PmId) -> PmBegin {
+        let p = self.pm(pm);
+        let fighters = p
+            .fighters
+            .iter()
+            .filter(|row| p.picks.iter().flatten().any(|pick| pick.character == row.id))
+            .cloned()
+            .collect();
+        PmBegin {
+            content: self.draw_content(&p.map),
+            id: p.id.clone(),
+            kind: p.kind,
+            mode: p.mode,
+            team_style: p.team_style,
+            map: p.map.clone(),
+            players: p.begin_players(),
+            me: u32::try_from(mvs_protocol::match_wire::MAX_SLOTS).expect("a slot count"),
+            rematch: None,
+            watcher: None,
+            fighters,
+        }
+    }
+
+    fn watch_waiting(&mut self) {
+        let Some(l) = &self.lobby else { return };
+        let waiting: Vec<_> = l.rules.spectators.iter().filter_map(|p| l.members.get(&p.account_id).copied()).collect();
+        for k in waiting {
+            self.watch_late(k);
+        }
+    }
+
+    /// A spectator missing a possible pick stays in the room until every player locks.
+    /// Attach before match.start, so even one human playing bots can have a referee.
+    pub(crate) fn watch_reveal(&mut self, pm: PmId, k: ConnKey, spectator: SpectatorWire) {
+        let p = self.pm(pm);
+        let Some(l) = &self.lobby else { return };
+        if p.phase != PmPhase::Perks || self.c(k).declined_watch == Some((pm, p.game)) || !l.can_watch(k, &p.map) {
+            return;
+        }
+        let begin = self.locked_watch_begin(pm);
+        if !self.c(k).can_play(&begin.fighters) {
+            return;
+        }
+        let way = p.path.as_ref().and_then(|path| path.way.as_ref());
+        let Some((i, open)) = self.watch_slot(k, &p.watchers, way, true) else { return };
+        let watcher = u32::try_from(i).expect("a watcher index");
+        self.lobby.as_mut().expect("a lobby").up.shift_remove(&spectator.account_id);
+        let p = self.pm_mut(pm);
+        if i == p.watchers.len() {
+            p.watchers.push(Some(k));
+            p.setup.spectators.push(spectator);
+        } else {
+            p.watchers[i] = Some(k);
+            p.setup.spectators[i] = spectator;
+        }
+        let ready: Vec<_> =
+            p.perks.iter().enumerate().filter(|(_, perks)| perks.is_some()).map(|(slot, _)| slot).collect();
+        let c = self.cm(k);
+        c.watch_pm = Some(pm);
+        c.watcher = watcher;
+        self.send(k, &ServerMessage::PmBegin(PmBegin { watcher: Some(watcher), ..begin }));
+        self.send(k, &ServerMessage::PmAll(self.reveal(pm)));
+        for slot in ready {
+            self.send(k, &ServerMessage::PmReady { slot: u32::try_from(slot).expect("a slot") });
+        }
+        if let Some(open) = open {
+            self.send(k, &open);
+        }
     }
 
     /// A slot's pre-match cosmetics: a human's as its game sent them (None: none sent); a bot's None (each game has
@@ -680,32 +762,8 @@ impl Core {
         );
         let played = self.new_played(pm, &setup, &peers);
         let way = self.pm_mut(pm).path.as_mut().and_then(|p| p.way.take());
-        // (the port's own) a lobby's pm.begin as its spectators had it, for one who joins the match under way
-        // (watch_late; its watcher index set there)
-        let p = self.pm(pm);
-        let watch_begin = (p.kind == PmKind::Lobby).then(|| PmBegin {
-            content: self.draw_content(&p.map),
-            id: p.id.clone(),
-            kind: p.kind,
-            mode: p.mode,
-            team_style: p.team_style,
-            map: p.map.clone(),
-            players: p
-                .players
-                .iter()
-                .map(|x| {
-                    if x.bot {
-                        x.clone()
-                    } else {
-                        QueuePlayer { character: String::new(), skin: String::new(), ..x.clone() }
-                    }
-                })
-                .collect(),
-            me: u32::try_from(mvs_protocol::match_wire::MAX_SLOTS).expect("a slot count"),
-            rematch: None,
-            watcher: None,
-            fighters: p.fighters.clone(),
-        });
+        // A game without a vote drops its pre-match below. Catch-up must still know which round this is.
+        let watch_begin = lobby.then(|| ((pm, self.pm(pm).game), self.locked_watch_begin(pm)));
         if let Some(m) = self.matches.get_mut(&m) {
             m.played = Some(played);
             m.way = way;
@@ -738,15 +796,8 @@ impl Core {
         } else {
             self.drop_pre_match(pm);
         }
-        // (the port's own) a lobby's spectators whose screen came up during the pre-match, or who joined the
-        // spectators then, watch the match from its start as one who joins it under way (watch_late)
         if lobby {
-            let waiting: Vec<ConnKey> = self.lobby.as_ref().map_or_else(Vec::new, |l| {
-                l.rules.spectators.iter().filter_map(|p| l.members.get(&p.account_id).copied()).collect()
-            });
-            for k in waiting {
-                self.watch_late(k);
-            }
+            self.watch_waiting();
         }
     }
 
@@ -1193,7 +1244,11 @@ impl Core {
         self.leave_queue(k);
         self.release_guests();
         self.leave_pre_match(k);
-        self.leave_watch_pm(k);
+        if let Some(pm) = self.c(k).watch_pm {
+            let game = self.pm(pm).game;
+            self.cm(k).declined_watch = Some((pm, game));
+            self.leave_watch_pm(k);
+        }
     }
 
     /// match.result { team, players?, map? }: the match's winning team (-1: none; one of the set's teams, 0..3 in

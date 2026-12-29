@@ -350,7 +350,8 @@ game assets on each player's own PC. Send everyone the same ZIP. They can drop i
 the launcher and enable the stage under **Mods** → **Stages**.
 
 For an [online test](mods.md#playing-online), put the stage in your custom lobby's
-rotation. Everyone playing needs the same revision, including scenery, sound and scripts.
+rotation. The lobby skips it unless everyone playing has the same revision, including
+scenery, sound and scripts. Select it alone to make sure your test uses that stage.
 In Quick play, each player offers up to 64 eligible downloaded stages in stage ID order.
 The draw can include your stage when everyone offers the same revision for that mode.
 

@@ -97,8 +97,10 @@ pub struct SessionView {
     pub queued: bool,
     /// (the port's own) What it is connected through, as the lobby's connection line says it (None: not open yet).
     pub link: Option<SessionLink>,
-    /// The gameplay packages every member of this lobby has enabled.
-    pub fighters: Vec<mvs_protocol::fighters::LobbyFighter>,
+    /// Gameplay mods for this lobby and which seated players cannot use them.
+    pub mods: std::sync::Arc<[mvs_protocol::fighters::LobbyMod]>,
+    /// The lobby report reached its display limit.
+    pub more_mods: bool,
 }
 
 impl SessionView {

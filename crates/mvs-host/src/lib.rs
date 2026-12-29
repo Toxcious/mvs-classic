@@ -15,6 +15,7 @@ mod play;
 mod prematch;
 mod queue;
 pub mod rand;
+mod roster;
 pub mod timers;
 mod ways;
 

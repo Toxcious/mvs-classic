@@ -444,12 +444,12 @@ fn five_hundred_tickets_reach_their_matches_in_time() {
     assert!(go.as_secs_f64() < 5.0, "500 tickets to their go in {go:?}");
 }
 
-/// The game's large admission messages and the lobby's reply are split on the way to
-/// the core and back. A mismatch still receives the complete list before the refusal.
+/// All members learn each other's gameplay revisions once, even when a join and every
+/// offer have to cross the relay in pieces. A mismatch must not block the join.
 #[test]
 fn full_fighter_catalogs_cross_a_hosted_lobby_link_in_both_directions() {
     use mvs_protocol::fighters::{FighterRow, MAX_FIGHTERS};
-    use mvs_protocol::messages::ClientMessage;
+    use mvs_protocol::messages::{ClientMessage, ServerMessage};
     let mut w = hosting();
     let a = w.join("a");
     let r = w.req(&a, json!({ "op": "create", "bucket": "b", "max": 4, "host": true }));
@@ -459,7 +459,7 @@ fn full_fighter_catalogs_cross_a_hosted_lobby_link_in_both_directions() {
             id: format!("mod.test.hero{n}"),
             name: "Hero".into(),
             version: 1,
-            page: format!("https://example.org/{}", "a".repeat(160)),
+            page: String::new(),
             play: "a".repeat(64),
         })
         .collect::<Vec<_>>();
@@ -472,8 +472,12 @@ fn full_fighter_catalogs_cross_a_hosted_lobby_link_in_both_directions() {
             w.packet(p, 0, host, &piece);
         }
     };
-    send(&mut w, &a, ClientMessage::LobbyEnter { compat: "base".into(), fighters: fighters.clone() });
-    assert!(a.f.host_has("lobby.state"));
+    send(
+        &mut w,
+        &a,
+        ClientMessage::LobbyEnter { compat: "base".into(), fighters: fighters.clone(), mods: Default::default() },
+    );
+    let mut members = vec![a];
     for id in ["b", "c"] {
         let p = w.join(id);
         w.req(&p, json!({"op":"join","lobby":lobby}));
@@ -481,16 +485,38 @@ fn full_fighter_catalogs_cross_a_hosted_lobby_link_in_both_directions() {
         rows.reverse();
         if id == "c" {
             rows[0].play = "c".repeat(64);
+            // Even if a sender includes a link, the room sees only display names and revisions.
+            rows[0].page = "https://example.org/hero".into();
         }
-        send(&mut w, &p, ClientMessage::LobbyJoin { lobby: lobby.into(), compat: "base".into(), fighters: rows });
-        let list = p.f.host_took("lobby.fighterList").expect("full list reassembled");
-        assert_eq!(list["fighters"].as_array().unwrap().len(), MAX_FIGHTERS);
-        if id == "c" {
-            assert_eq!(p.f.host_took("lobby.error").unwrap()["why"], "fighters");
-            assert!(!p.f.host_has("lobby.state"));
-        } else {
-            assert!(p.f.host_has("lobby.state"));
+        send(
+            &mut w,
+            &p,
+            ClientMessage::LobbyJoin {
+                lobby: lobby.into(),
+                compat: "base".into(),
+                fighters: rows,
+                mods: Default::default(),
+            },
+        );
+        members.push(p);
+    }
+    for p in members {
+        assert!(p.f.host_has("lobby.state"));
+        assert!(!p.f.host_has("lobby.error"));
+        let mut ids = Vec::new();
+        while let Some(offer) = p.f.host_took("lobby.mods") {
+            assert!(!offer.to_string().contains("\"page\""));
+            let ServerMessage::LobbyMods { id, fighters: rows, .. } = serde_json::from_value(offer).unwrap() else {
+                panic!()
+            };
+            assert_eq!(rows.len(), MAX_FIGHTERS);
+            let changed = rows.iter().find(|r| r.id == fighters.last().unwrap().id).unwrap();
+            let revision = if id == "c" { "c" } else { "a" };
+            assert_eq!(changed.revision, revision.repeat(64));
+            ids.push(id);
         }
+        ids.sort();
+        assert_eq!(ids, ["a", "b", "c"]);
         assert_eq!(p.f.dropped(), None);
     }
 }

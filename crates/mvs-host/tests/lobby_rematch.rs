@@ -271,7 +271,9 @@ fn a_member_who_came_in_during_the_vote_keeps_its_screen() {
     let c = newcomer(&mut l, 3);
     tell(&mut l, &c, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }));
     let before = spectators(&c);
+    let replies = c.of("lobby.state").len();
     tell(&mut l, &c, json!({ "t": "lobby.joinSpectators" }));
+    assert_eq!(c.of("lobby.state").len(), replies + 1, "the menu can dismiss its loading cover");
     assert_eq!(spectators(&c), before, "no move to the spectators in the vote");
     l.say(0, json!({ "t": "match.vote", "yes": true }));
     l.say(1, json!({ "t": "match.vote", "yes": true }));

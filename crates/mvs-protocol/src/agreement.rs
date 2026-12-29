@@ -21,12 +21,12 @@ pub fn external_map(map: &str) -> bool {
     map.get(..10).is_some_and(|s| s.eq_ignore_ascii_case("map_stage_"))
 }
 
-fn package_id(s: &str) -> bool {
+pub(crate) fn package_id(s: &str) -> bool {
     (1..=64).contains(&s.len())
         && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-'))
 }
 
-fn digest(s: &str) -> bool {
+pub(crate) fn digest(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
@@ -93,6 +93,38 @@ impl Proposal {
                 .all(|(i, s)| s.valid() && !self.stages[..i].iter().any(|other| s.map.eq_ignore_ascii_case(&other.map)))
             && valid_rules(&self.rules)
     }
+
+    /// Only completed replies decide which rules to retain. Stages are checked again against
+    /// that subset because a dropped rule can make another stage playable.
+    pub fn shared_rules<'a>(&self, replies: impl IntoIterator<Item = Option<&'a Reply>>) -> Option<Vec<&RuleRef>> {
+        let mut shared = vec![true; self.rules.len()];
+        for reply in replies {
+            let r = reply?;
+            if !r.valid(self) || r.rules.contains(&Check::Checking) {
+                return None;
+            }
+            for (keep, status) in shared.iter_mut().zip(&r.rules) {
+                *keep &= *status == Check::Available;
+            }
+        }
+        Some(self.rules.iter().zip(shared).filter_map(|(row, keep)| keep.then_some(row)).collect())
+    }
+
+    /// Call with the current generation's reply for each seated human, including missing replies.
+    /// Pending checks or an unavailable rule block the draw. A completed check can leave no stages.
+    pub fn shared_stages<'a>(&self, replies: impl IntoIterator<Item = Option<&'a Reply>>) -> Option<Vec<&StageRef>> {
+        let mut shared = vec![true; self.stages.len()];
+        for reply in replies {
+            let r = reply?;
+            if !r.valid(self) || r.rules.iter().any(|c| *c != Check::Available) || r.stages.contains(&Check::Checking) {
+                return None;
+            }
+            for (keep, status) in shared.iter_mut().zip(&r.stages) {
+                *keep &= *status == Check::Available;
+            }
+        }
+        Some(self.stages.iter().zip(shared).filter_map(|(row, keep)| keep.then_some(row)).collect())
+    }
 }
 
 /// Players (including bots) and their teams are in the exact order of the match's slots.
@@ -100,9 +132,25 @@ impl Proposal {
 pub struct Agreement {
     pub generation: u64,
     pub proposal: Proposal,
+    /// Present only when the seated players cannot play every rule the leader selected.
+    #[serde(default, rename = "selectedRules", skip_serializing_if = "Option::is_none")]
+    pub selected_rules: Option<Vec<RuleRef>>,
     pub players: Vec<String>,
     pub teams: Vec<u32>,
     pub shape: MatchShape,
+}
+
+impl Agreement {
+    pub fn selected_rules(&self) -> &[RuleRef] {
+        self.selected_rules.as_deref().unwrap_or(&self.proposal.rules)
+    }
+
+    pub fn valid(&self) -> bool {
+        self.proposal.valid()
+            && self.selected_rules.as_ref().is_none_or(|selected| {
+                valid_rules(selected) && self.proposal.rules.iter().all(|rule| selected.contains(rule))
+            })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +265,7 @@ mod tests {
         for message in [
             ServerMessage::LobbyAgreement(Agreement {
                 generation: reply.generation,
+                selected_rules: None,
                 proposal,
                 players: vec!["x".repeat(96); 8],
                 teams: vec![7; 8],

@@ -10,9 +10,12 @@ and the core's own deadlines run in `Core::pump`. That is why the same core runs
 hosting player's net thread, and inside a LAN host (see `crates/mvs-protocol/README.md`, "Who talks to whom").
 `mvs-relay` and `mvs-net` own cores; `mvs-protocol` supplies every message shape.
 
-Custom fighters are opt-in. A custom lobby freezes the enabled fighter IDs and gameplay hashes at creation.
-Every member, including a returning player or spectator, must match that list. Names, links and version labels
-are for display only.
+Custom fighters are opt-in. A custom lobby keeps each member's enabled roster on their connection.
+Only the seated humans determine the selectable fighters. Their IDs and gameplay hashes must match.
+The Mods list includes the enabled fighters, stages and rules of each member. Names and
+version labels are for display only. Between sets the leader can exclude a fighter,
+stage or rule by kind and id. The exclusions stay with the room through leader changes.
+The set freezes the shared roster before selection.
 
 Protocol 45 pairs queue tickets by build, mode, party size and connection quality. Each party member sends their
 own enabled fighters and eligible external stages. Once the slots fill, the host keeps the IDs and revisions
@@ -62,11 +65,13 @@ the current answers. Weather follows the last accepted proposal in message order
 lobby screen the host can defer a repeat snapshot. It retries after two seconds unless a newer snapshot
 has already reached the client.
 
-Before any seed or map draw, every seated human must have confirmed every row, including a seated leader.
-A spectator checks the same proposal but needs only the actual draw and all selected rules. Filter spectator
-IDs and links together before assigning watcher indexes. A pending watcher may check later and catch up
-through `watch_late`. A watcher withdrawing approval before the match leaves the pre-match. A returning
-connection cannot reuse its old answers.
+Before any seed or map draw, every seated human must have answered for each row, including a seated leader.
+After any unshared rules drop out, a fresh generation checks stages and scoring for the remaining rules.
+The host filters the ordered selection to shared stages and keeps the original proposal for the next group.
+A spectator needs only the actual draw, played fighters and active rules.
+Spectators with the full shared roster can follow selection. Others wait in the lobby and can join at
+the reveal or through `watch_late` with a smaller roster. A watcher revoking approval leaves the pre-match.
+A returning connection cannot reuse its old answers.
 
 The proposal stays pinned across rematches. Winner Stays On waits for the next pair to answer before starting.
 The host can check only the answers. Each game must verify its own files against the reveal and start.

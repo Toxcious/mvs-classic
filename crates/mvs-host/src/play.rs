@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::core::{Core, Due, Match, MatchId, PROFILE_ANSWER_MS, PROFILE_MAX, PmId, PmPhase, too_big, utf16_slice};
 use crate::link::{ConnKey, RefereeHuman, RefereeStart};
 use crate::lobby::js_len;
-use crate::ways::At;
+use crate::ways::{At, Way};
 
 /// A leave's reason as the logs and the wire name it.
 fn left_text(why: LeftWhy) -> String {
@@ -294,6 +294,34 @@ impl Core {
         self.matches.get(&m)?.way.as_ref()?.chosen.as_ref()
     }
 
+    /// Reuse a vacant index without moving another watcher. If the route is already known,
+    /// the newcomer must be reachable on it and may need the server ticket already sent to others.
+    pub(crate) fn watch_slot(
+        &self,
+        k: ConnKey,
+        watchers: &[Option<ConnKey>],
+        way: Option<&Way>,
+        app: bool,
+    ) -> Option<(usize, Option<ServerMessage>)> {
+        if let Some(chosen) = way.and_then(|w| w.chosen.as_ref()).filter(|_| app) {
+            let peers: Vec<_> = watchers.iter().flatten().copied().chain([k]).collect();
+            let humans: Vec<_> = chosen.epics.iter().map(|(_, e)| e.as_str()).collect();
+            if !self.watch_on_epic(&peers, &humans) {
+                return None;
+            }
+        }
+        let open = if let Some(o) = way.and_then(|w| w.opened.as_ref()) {
+            if !self.takes_server(k, &o.server) {
+                return None;
+            }
+            Some(ServerMessage::SrvOpen { server: o.server.clone(), r#match: o.game.clone(), watcher: true })
+        } else {
+            None
+        };
+        let i = watchers.iter().position(Option::is_none).unwrap_or(watchers.len());
+        (i < mvs_protocol::referee::MAX_WATCHERS).then_some((i, open))
+    }
+
     /// (the port's own) A lobby spectator `k` (a member that joins the spectators, or a new member that joins as
     /// one) while the lobby's match runs watches it, at the first free watcher index (of MAX_WATCHERS): it is sent
     /// the match's pm.begin and match.start as a spectator's, loads its level, and once that is loaded
@@ -303,7 +331,6 @@ impl Core {
     /// the lobby at travel); one who joins under way waits for the next.
     pub(crate) fn watch_late(&mut self, k: ConnKey) {
         let Some(l) = self.lobby.as_ref() else { return };
-        let Some(m) = l.match_id else { return };
         let c = self.c(k);
         let id = c.id.clone();
         if !c.in_lobby
@@ -312,43 +339,32 @@ impl Core {
             || c.match_id.is_some()
             || c.pm.is_some()
             || c.watch_pm.is_some()
-            || c.watched == Some(m)
         {
             return;
         }
         let Some(p) = l.rules.spectators.iter().find(|p| p.account_id == id) else { return };
         let spectator = SpectatorWire { account_id: p.account_id.clone(), username: p.username.clone() };
+        if let Some(pm) = l.pm {
+            return self.watch_reveal(pm, k, spectator);
+        }
+        let Some(m) = l.match_id else { return };
+        if c.watched == Some(m) {
+            return;
+        }
         let Some(mt) = self.matches.get(&m) else { return };
         if mt.local || mt.peers.is_empty() {
             return;
         }
-        if !mt.watch_start.as_ref().is_some_and(|start| l.can_watch(k, &start.map)) {
+        let (Some((round, begin)), Some(start)) = (&mt.watch_begin, &mt.watch_start) else { return };
+        if c.declined_watch == Some(*round) || !l.can_watch(k, &start.map) || !c.can_play(&begin.fighters) {
             return;
         }
-        // (a match that a human's app referees, or will from its go: one it cannot be sent to waits for the next)
-        let chosen = self.chosen(m);
-        let app = if mt.going { mt.by.is_some() } else { chosen.is_some() };
-        if let Some(chosen) = chosen.filter(|_| app) {
-            let watchers: Vec<ConnKey> = mt.watchers.iter().flatten().copied().chain([k]).collect();
-            let humans: Vec<&str> = chosen.epics.iter().map(|(_, e)| e.as_str()).collect();
-            if !self.watch_on_epic(&watchers, &humans) {
-                return;
-            }
-        }
-        // (one on another server that its game does not take, alike)
-        let open = self.opened(m).map(|o| (o.server.clone(), o.game.clone()));
-        if open.as_ref().is_some_and(|(s, _)| !self.takes_server(k, s)) {
-            return;
-        }
-        let (Some(begin), Some(start)) = (mt.watch_begin.clone(), mt.watch_start.clone()) else { return };
-        // Admission already checked the full frozen roster, even for late spectators.
-        let i = match mt.watchers.iter().position(Option::is_none) {
-            Some(i) => i,
-            None if mt.watchers.len() < mvs_protocol::referee::MAX_WATCHERS => mt.watchers.len(),
-            None => return,
-        };
+        let app = !mt.going || mt.by.is_some();
+        let Some((i, open)) = self.watch_slot(k, &mt.watchers, mt.way.as_ref(), app) else { return };
+        let (begin, start) = (begin.clone(), start.clone());
         let watcher = u32::try_from(i).expect("a watcher index");
         let going = mt.going;
+        self.lobby.as_mut().expect("a lobby").up.shift_remove(&id);
         let mt = self.match_mut(m);
         if i == mt.watchers.len() {
             mt.watchers.push(Some(k));
@@ -374,8 +390,8 @@ impl Core {
         self.log(&format!("match watch joined {name} under way"));
         self.send(k, &ServerMessage::PmBegin(PmBegin { watcher: Some(watcher), ..begin }));
         self.send(k, &ServerMessage::MatchStart(MatchStartMsg { setup, watcher: Some(watcher), ..start }));
-        if let Some((server, game)) = open {
-            self.send(k, &ServerMessage::SrvOpen { server, r#match: game, watcher: true });
+        if let Some(open) = open {
+            self.send(k, &open);
         }
     }
 

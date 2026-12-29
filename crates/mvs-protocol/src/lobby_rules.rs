@@ -789,6 +789,12 @@ pub struct LobbyData {
     /// before sending saved weather, even when every selected stage is standard.
     #[serde(default, skip_serializing_if = "is_false")]
     pub proposal: bool,
+    /// A set is in progress. Members still on the lobby screen wait for a compatible match.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub busy: bool,
+    /// Per-room exceptions to the shared mod list. A new room starts with none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled_mods: Vec<crate::fighters::ModKey>,
     pub team_style: LobbyStyle,
     pub match_duration: u32,
     pub num_ringouts_for_win: u32,
@@ -826,6 +832,8 @@ impl LobbyRules {
     pub fn data(&self) -> LobbyData {
         LobbyData {
             proposal: false,
+            busy: false,
+            disabled_mods: Vec::new(),
             team_style: self.team_style,
             match_duration: self.match_duration,
             num_ringouts_for_win: self.num_ringouts_for_win,

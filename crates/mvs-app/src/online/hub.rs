@@ -12,6 +12,7 @@
 
 mod admission;
 mod agreement;
+mod lobby_mods;
 mod queue_mods;
 
 use std::collections::BTreeMap;
@@ -127,8 +128,7 @@ pub struct OnlineHub {
     notice_at: f64,
     refused_at: f64,
     lobby: Option<mvs_protocol::lobby_rules::LobbyData>,
-    /// (the port's own) The roster required by the lobby and the one offered by this player.
-    fighters: Vec<mvs_protocol::fighters::LobbyFighter>,
+    mods: lobby_mods::Report,
     admission: admission::Admission,
     rotation: agreement::Rotation,
     queue_mods: queue_mods::QueueMods,
@@ -450,7 +450,7 @@ impl OnlineHub {
             notice_at: f64::NEG_INFINITY,
             refused_at: f64::NEG_INFINITY,
             lobby: None,
-            fighters: Vec::new(),
+            mods: lobby_mods::Report::default(),
             admission: admission::Admission::default(),
             rotation: agreement::Rotation::default(),
             queue_mods: queue_mods::QueueMods::default(),
@@ -718,7 +718,8 @@ impl OnlineHub {
             host: matches!(self.target, Some(SessionTarget::Host)),
             lobby: self.lobby.clone(),
             queued: self.queue_session,
-            fighters: self.fighters.clone(),
+            mods: self.mods.rows.clone(),
+            more_mods: self.mods.more,
         });
         let pre_match = self.queue.as_ref().map(|q| {
             Box::new(PreMatchView {
@@ -1133,11 +1134,6 @@ impl OnlineHub {
             // a custom lobby's pre-match and match: busy from its pm.begin to its record, its pre-match's end or the
             // match's end for all
             ServerMessage::PmBegin(b) => {
-                if !mvs_protocol::fighters::same_gameplay(self.admission.pins(), &b.fighters) {
-                    self.send(&ClientMessage::PmLeave);
-                    self.refuse_fighters(b.kind == PmKind::Queue);
-                    return;
-                }
                 self.playing = true;
                 self.playing_mode = if b.watcher.is_some() { None } else { b.mode };
                 self.playing_as = if b.watcher.is_some() {
@@ -1160,7 +1156,10 @@ impl OnlineHub {
                 eprintln!("mvs: online queue refused: fighters");
             }
             ServerMessage::PmEnd { .. } => self.playing = false,
-            ServerMessage::LobbyFighterList { fighters } => self.fighters.clone_from(fighters),
+            ServerMessage::LobbyMods { id, fighters, mods } => {
+                self.mods.offer(id, fighters, mods);
+                return;
+            }
             ServerMessage::MatchRecord { .. } => {
                 self.playing = false;
                 // A late record belongs to the finished round, even if the player
@@ -1200,6 +1199,7 @@ impl OnlineHub {
             }
             ServerMessage::Profile { id, profile } => self.profiles.got(id, profile.clone(), now),
             ServerMessage::LobbyState { data, .. } => {
+                self.mods.state(data);
                 // the humans of the lobby are met
                 let met: Vec<MetPlayer> = data
                     .teams
@@ -1537,18 +1537,15 @@ impl OnlineHub {
         self.rotation.clear();
         self.queue_mods = queue_mods::QueueMods::default();
         self.tables.shared.clear();
-        self.fighters.clear();
+        self.mods = lobby_mods::Report::default();
         self.admission.clear();
     }
 
-    /// A queue uses only the shared roster. A lobby and its spectators keep the entire admitted set.
+    /// Recheck the roster agreed for this match, including a late spectator's smaller set.
     #[cfg(feature = "custom-fighters")]
     pub(super) fn pin_match(&self, setup: &mvs_sim::MatchSetup) -> Option<crate::packages::online::Held> {
-        if self.queue_session {
-            crate::packages::online::Held::begin_subset(self.data.clone(), self.admission.pins(), setup)
-        } else {
-            crate::packages::online::Held::begin(self.data.clone(), self.admission.pins(), setup)
-        }
+        let pins = if self.queue_session { self.admission.pins() } else { self.rotation.fighters() };
+        crate::packages::online::Held::begin(self.data.clone(), pins, setup)
     }
 
     /// (the port's own) The online match just started could not load here: it is left before its go, and the core
@@ -2621,7 +2618,9 @@ mod tests {
         let start = |id: &str, vote: bool| {
             let s = serde_json::json!({ "t": "match.start", "seed": 1, "slot": 0, "usernames": ["Ann", "Bob"],
                 "map": "map_a", "match": id, "perks": [[], []], "vote": vote,
-                "setup": { "teamStyle": 0, "players": [{ "bot": false }, { "bot": false }] } });
+                "setup": { "teamStyle": 0, "players": [
+                    { "bot": false, "character": "shaggy" }, { "bot": false, "character": "jake" }
+                ] } });
             NetEvent::Msg(s.to_string())
         };
         let mut t = 20.0;
@@ -2629,7 +2628,9 @@ mod tests {
             w.borrow_mut().events = vec![begin(id, rematch)];
             h.frame(prefs(true), t);
             h.run(OnlineCmd::PreMatch(PreMatchCmd::ScreenUp), &|_| None, t);
-            w.borrow_mut().events = vec![start(id, vote)];
+            let all = serde_json::json!({ "t": "pm.all", "map": "map_a", "cosmetics": [null, null],
+                "picks": [{ "character": "shaggy", "skin": "" }, { "character": "jake", "skin": "" }] });
+            w.borrow_mut().events = vec![NetEvent::Msg(all.to_string()), start(id, vote)];
             h.frame(prefs(true), t + 1.0);
             t += 10.0;
             assert!(h.started.take().is_some(), "{id} started");

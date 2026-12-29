@@ -110,15 +110,43 @@ Your cosmetic paks can differ.
 
 ### Custom lobbies
 
-Everyone needs the **same enabled custom fighters**, including fighters nobody picks.
-If you have Palm and Spark enabled and your friend only has Palm, turn off Spark or have
-your friend enable it before joining.
+You can join friends with different mods. The lobby checks what the people in the player
+slots have enabled. Your launcher switches stay as you left them.
 
-The host chooses a stage rotation and any custom rules. Everyone playing needs matching
-versions of those stages and rules and the same rule settings. Other installed stages and
-rules can differ. Use **Keep shared stages** to remove unavailable stages from this rotation.
-If no stages remain, choose a regular stage. Fix a rule mismatch separately. Spectators
-need the drawn stage and the active rules.
+**Mods** appears when anyone in the room has gameplay mods enabled. It groups fighters,
+stages and rules by whether you can play with them.
+
+- **Match pool** shows mods the host allows and the players share.
+- **Blocked** shows mods the host allows but the players can't use together. Look beside
+  each player's name to see who is missing a mod or has a different version.
+- **Off for this lobby** shows mods the host switched off for this room.
+
+If you're hosting, switch mods **On** or **Off** between matches.
+Switching a blocked mod on still requires matching copies. Pick your stages in **Select Maps**
+and choose rules in **Experimental** as usual. The switches leave those choices intact.
+They stay with the room through leader changes and reset when you create a new lobby.
+
+The list includes up to 64 mods per type per person, plus the host's selections.
+A question mark means the list couldn't confirm a copy. The game checks the actual
+selection separately. Cosmetic changes stay local.
+
+- **Fighters** are available when everyone playing has matching gameplay files. If you have Palm and Spark
+  and your friend only has Palm, you can both pick Palm or any original fighter. Different
+  gameplay files for the same fighter make that fighter unavailable. You choose after the
+  host starts, so you never need a backup in a custom lobby.
+- **Stages** come from the host's selection. If your friend lacks Switchyard, the game
+  skips it and draws from the remaining compatible stages. Switchyard returns with its
+  weather setting when everyone playing can use it again. If no stages work, the host
+  must choose another stage that supports the players and rules.
+- **Rules** apply when everyone playing can use the host's chosen version and settings.
+  The game skips each unshared rule automatically, then checks the stages again. It keeps
+  the host's choices for the next group. If a scoring mode drops out, normal scoring applies.
+
+The roster and rotation stay fixed through rematches. **Winner Stays On** checks each
+new pair. People in line and spectators never limit the players' choices. If you're missing
+a fighter, you may have to wait for picks to lock. You can watch when you have the fighters
+actually picked, the drawn stage and the active rules. Otherwise you stay in the room and
+automatically join the next match you can watch.
 
 ### If you can't join
 
@@ -127,8 +155,8 @@ need the drawn stage and the active rules.
   fighter, remove any duplicate copies and enable at most 64 fighters for online play.
 - If the game resets damaged fighter settings, it keeps the old list as `fighters.bad.json` or a numbered
   backup beside it. Your installed fighters stay in place. Turn your selections back on in **Mods**.
-- If a lobby needs a different set, the game lists the fighters to install, turn on, update or turn off.
-  Get matching files from the author. The game never transfers mods between players.
+- To play an unavailable mod together, get matching files from the author, enable the mod
+  and restart the game. The game never transfers mods between players.
 
 ### Career, replays and highlights
 

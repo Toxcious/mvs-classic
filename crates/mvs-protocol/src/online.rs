@@ -290,7 +290,7 @@ pub struct PmBegin {
     /// and is not waited for. Absent: a player's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watcher: Option<u32>,
-    /// The lobby roster or the queue's shared fighters, pinned through rematches.
+    /// Shared fighters for the set. A spectator catching up after picks needs only this game's picks.
     #[serde(default, deserialize_with = "crate::fighters::read_rows", skip_serializing_if = "Vec::is_empty")]
     pub fighters: Vec<crate::fighters::FighterRow>,
 }

@@ -189,7 +189,17 @@ impl StageSelect {
         self.refresh(cx);
     }
 
-    /// The screen made for `spec`.
+    /// A room's seats can change while its leader edits the rotation.
+    pub(crate) fn set_skipped(&mut self, cx: &mut Cx<'_>, skipped: std::collections::BTreeMap<String, String>) {
+        if let Some(b) = self.board.as_mut()
+            && b.skipped != skipped
+        {
+            b.skipped = skipped;
+            self.refresh(cx);
+        }
+    }
+
+    /// The screen made for the caller's spec.
     fn init(&mut self, cx: &mut Cx<'_>, spec: StageSpec) {
         let maps: Vec<MapInfo> = spec.maps.iter().filter_map(|n| cx.view.map(n)).collect();
         let closed: indexmap::IndexSet<_> = spec.closed.iter().collect();
@@ -586,7 +596,10 @@ impl StageSelect {
             Some(p) => {
                 let (at, of) = words::stage_number(b.focus, b.places.len());
                 t.widget_mut(ui.number).text = at;
-                t.widget_mut(ui.number_of).text = of;
+                let problem = b.skipped.get(&p.variant().map.name);
+                let label = t.widget_mut(ui.number_of);
+                label.text = if let Some(why) = problem { format!("{of}  ·  {why}") } else { of };
+                label.color = tree::col(if problem.is_some() { tree::ORANGE } else { tree::WHITE });
                 let long = p.name.chars().count() > 16;
                 let x = t.widget_mut(ui.name);
                 x.text = p.name.clone();
@@ -603,6 +616,7 @@ impl StageSelect {
             }
             None => {
                 t.widget_mut(ui.number).text = words::RANDOM_WORD.to_string();
+                t.widget_mut(ui.number_of).color = tree::col(tree::WHITE);
                 t.widget_mut(ui.number_of).text = format!("/ {:02}", b.places.len());
                 let x = t.widget_mut(ui.name);
                 x.text = if b.places.is_empty() { words::STAGE_NO_RESULTS } else { words::RANDOM_WORD }.into();
@@ -640,7 +654,7 @@ impl StageSelect {
             t.widget_mut(tab.frame).color =
                 if current { tree::col(tree::ORANGE) } else { tree::alpha(tree::col(tree::WHITE), 0.28) };
             t.widget_mut(tab.lock).vis = if v.open { Vis::Collapsed } else { Vis::HitTestInvisible };
-            t.widget_mut(tab.picture).opacity = if !v.open {
+            t.widget_mut(tab.picture).opacity = if !v.open || b.skipped.contains_key(&v.map.name) {
                 0.25
             } else if current {
                 1.0

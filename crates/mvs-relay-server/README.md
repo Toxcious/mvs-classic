@@ -34,7 +34,7 @@ Two games, one relay, all on `127.0.0.1`. Make the scratch folders first (`.scra
    cargo run --release -p mvs-relay-server -- --host 127.0.0.1 --port 7790 --config .scratch/relay/mvs-relay.json
    ```
    Its start line gives the version, the wire and protocol numbers and the relay id:
-   `mvs-relay <version> (wire 7, game protocol 45), relay id r<32 hex>, port 7790 (TCP and UDP)`.
+   `mvs-relay <version> (wire 7, game protocol 46), relay id r<32 hex>, port 7790 (TCP and UDP)`.
    Rebuild and restart the relay after changing the game protocol or relay wire. The game skips queues and
    custom lobbies hosted by a relay running an older game protocol. A server used solely to
    referee matches for another host may keep running 0.5.0 while match format 2 is unchanged.
@@ -67,8 +67,9 @@ fighter and stage IDs and revisions. The relay keeps only fighters with matching
 matching revisions that every player can use in that mode. A player missing their chosen fighter uses
 their original backup. Only a missing choice without a backup requires new picks. The shared selection
 lasts through rematches. The next search takes a fresh list. The relay
-never needs the mod files. Custom lobbies still require matching fighter rosters and check proposed stages
-and rules separately.
+never needs the mod files. Protocol 46 extends sharing to custom lobbies. Seated humans determine
+the fighter roster, eligible stages and which of the leader's rules apply. Spectators need just
+the fighters, stage and rules actually used. The referee still uses match format 2.
 
 Flags that make the link bad, for testing rollback and recovery (all on `mvs`, see its header in
 `crates/mvs-app/src/bin/mvs.rs`): `--online-lag <ms>` delays this side's match packets; `--net-delay <ms>`,

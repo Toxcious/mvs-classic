@@ -1,4 +1,4 @@
-//! A custom lobby pins one full gameplay roster. Queue sets use the shared fighters and stages.
+//! Custom lobbies and queues pin shared fighters and stages for each set.
 //! Test admission, stage and rule agreement, re-entry, spectators, rematches and career credit.
 
 use crate::common;
@@ -27,13 +27,8 @@ impl Peer {
         self.of(t).pop().unwrap_or_else(|| panic!("no {t}"))
     }
 
-    fn required(&self) -> Vec<String> {
-        self.last("lobby.fighterList")["fighters"]
-            .as_array()
-            .expect("rows")
-            .iter()
-            .map(|x| x["fighter"]["id"].as_str().expect("an id").to_string())
-            .collect()
+    fn offer(&self, id: &str) -> Value {
+        self.of("lobby.mods").into_iter().rev().find(|m| m["id"] == id).unwrap_or_else(|| panic!("no mods for {id}"))
     }
 }
 
@@ -95,6 +90,11 @@ impl Lobby {
         n
     }
 
+    fn spectator(&mut self, fighters: &Value) -> usize {
+        self.say(0, json!({"t":"lobby.invite","id":format!("p{}", self.p.len()),"spectator":true}));
+        self.join(fighters)
+    }
+
     fn say(&mut self, who: usize, m: Value) {
         self.core.message(self.p[who].key, &m.to_string(), self.clock.t);
     }
@@ -146,6 +146,22 @@ impl Lobby {
     fn lock(&mut self, who: usize, character: &str) {
         self.say(who, json!({ "t": "pm.lock", "character": character, "skin": "Red-Coat" }));
     }
+
+    fn both_pick(&mut self, character: &str) {
+        for p in [0, 1] {
+            self.lock(p, character);
+        }
+        for p in [0, 1] {
+            self.say(p, json!({"t":"pm.perks","perks":[]}));
+        }
+    }
+
+    fn rematch(&mut self) {
+        for p in [0, 1] {
+            self.say(p, json!({"t":"match.vote","yes":true}));
+        }
+        self.clock.advance(&mut self.core, mvs_protocol::queue_rules::REMATCH_MS);
+    }
 }
 
 #[test]
@@ -179,12 +195,12 @@ fn current_stage_and_rule_checks_are_independent_of_ready() {
     l.say(0, good.clone());
     l.say(0, json!({"t":"lobby.startMatch"}));
     assert!(l.p[1].of("pm.begin").is_empty(), "stale reply");
-    let mut bad = good.clone();
-    bad["rules"] = json!([{"different":"d".repeat(64)}]);
-    l.say(1, bad);
+    let mut pending = good.clone();
+    pending["rules"] = json!(["checking"]);
+    l.say(1, pending);
     assert_eq!(l.p[0].last("lobby.checked")["id"], "p1");
     l.say(0, json!({"t":"lobby.startMatch"}));
-    assert!(l.p[1].of("pm.begin").is_empty(), "active rule mismatch");
+    assert!(l.p[1].of("pm.begin").is_empty(), "still checking the selected rule");
     l.say(1, good);
     let weather = json!({"time":"night","sky":"snow"});
     proposal["stages"][0]["weather"] = weather.clone();
@@ -209,6 +225,68 @@ fn current_stage_and_rule_checks_are_independent_of_ready() {
     assert_eq!(result["record"]["map"], "map_stage_landing");
     assert_eq!(result["totals"], false, "private games give no lifetime credit");
     assert_eq!(result["trackers"]["characters"]["shaggy"][1].as_f64(), Some(10.));
+}
+
+#[test]
+fn removing_an_unshared_mode_rechecks_stages_and_pins_only_the_remaining_rules() {
+    let mut l = Lobby::of(2, &json!([]));
+    let watcher = l.spectator(&json!([]));
+    let other = l.spectator(&json!([]));
+    let meteor = json!({"id":"meteor","revision":"a".repeat(64),"settings":[1,-2]});
+    let mode = json!({"id":"score","revision":"b".repeat(64),"settings":[3]});
+    let wind = json!({"id":"wind","revision":"d".repeat(64),"settings":[]});
+    let mut proposal = json!({"t":"lobby.propose","stages":[{"map":"map_a"}],"rules":[meteor, mode, wind]});
+    l.say(0, proposal.clone());
+    let first = l.p[0].last("lobby.agreement");
+    let reply = |a: &Value, stage: &str, rules: Value, mode: bool| json!({"t":"lobby.check","generation":a["generation"],"stages":[stage],"rules":rules,"mode":mode});
+    l.say(0, reply(&first, "unsupported", json!(["available", "available", "available"]), true));
+    l.say(other, reply(&first, "available", json!(["missing", "missing", "missing"]), false));
+    let different = json!({"different":"c".repeat(64)});
+    l.say(1, reply(&first, "available", json!(["available", "available", different]), false));
+    let second = l.p[0].last("lobby.agreement");
+    assert_ne!(second["generation"], first["generation"]);
+    assert_eq!(second["proposal"]["rules"], json!([meteor, mode]));
+
+    // The failed revision check masked an unsupported scoring mode on p1.
+    let stale = reply(&second, "unsupported", json!(["available", "available"]), true);
+    l.say(0, stale.clone());
+    l.say(1, reply(&second, "available", json!(["available", "unsupported"]), false));
+    let active = l.p[0].last("lobby.agreement");
+    assert_ne!(active["generation"], second["generation"]);
+    assert_eq!(active["selectedRules"], proposal["rules"]);
+    assert_eq!(active["proposal"]["rules"], json!([meteor]));
+    assert_eq!(active["proposal"]["stages"], proposal["stages"]);
+    l.say(1, json!({"t":"lobby.setReady","on":true}));
+    let yes = reply(&active, "available", json!(["available"]), false);
+    l.say(0, stale);
+    l.say(1, yes.clone());
+    l.say(watcher, yes.clone());
+    l.say(other, reply(&active, "available", json!(["missing"]), false));
+    l.say(0, json!({"t":"lobby.startMatch"}));
+    assert!(l.p[1].of("pm.begin").is_empty(), "every player must recheck the reduced proposal");
+
+    l.say(0, yes);
+    proposal["stages"][0]["weather"] = json!({"time":"night","sky":"snow"});
+    l.say(0, proposal.clone());
+    let weather = l.p[1].last("lobby.agreement");
+    assert_eq!(weather["generation"], active["generation"]);
+    assert_eq!(weather["selectedRules"], proposal["rules"]);
+    assert_eq!(weather["proposal"]["rules"], json!([meteor]));
+    l.say(0, json!({"t":"lobby.startMatch"}));
+    assert_eq!(l.p[watcher].last("pm.begin")["content"]["rules"], json!([meteor]));
+    assert!(l.p[other].of("pm.begin").is_empty());
+    l.say(0, reply(&active, "available", json!(["missing"]), false));
+    l.say(0, proposal);
+    assert_eq!(l.p[1].last("lobby.agreement"), weather);
+    l.both_pick("shaggy");
+    let draw = l.p[0].last("match.start")["content"].clone();
+    assert_eq!(draw, json!({"stage":weather["proposal"]["stages"][0],"rules":[meteor]}));
+    l.finish();
+    l.rematch();
+    l.both_pick("shaggy");
+    assert_eq!(l.p[1].last("match.start")["content"], draw);
+    l.finish_score(2, 5);
+    assert_eq!(l.p[1].of("match.record").len(), 1, "the dropped mode cannot override ring-out scoring");
 }
 
 #[test]
@@ -249,11 +327,53 @@ fn only_an_agreed_scoring_mode_can_report_more_points_than_the_ring_out_limit() 
 }
 
 #[test]
+fn a_set_draws_from_completed_checks_without_rewriting_the_selected_stages() {
+    let mut l = Lobby::of(2, &json!([]));
+    let weather = json!({"time":"night","sky":"snow"});
+    let stages = json!([{"map":"map_stage_landing","revision":"a".repeat(64)}, {"map":"map_a","weather":weather}]);
+    let rules = json!([{"id":"meteor","revision":"b".repeat(64),"settings":[1,-2]}]);
+    l.say(0, json!({"t":"lobby.propose","stages":stages,"rules":rules}));
+    let generation = l.p[0].last("lobby.agreement")["generation"].clone();
+    let reply =
+        |checks: Value, rule: &str| json!({"t":"lobby.check","generation":generation,"stages":checks,"rules":[rule]});
+    let maps = json!(["map_stage_landing", "map_a"]);
+    let start = json!({"t":"lobby.startMatch","maps":maps});
+    l.say(0, reply(json!(["available", "available"]), "available"));
+    l.say(1, json!({"t":"lobby.setReady","on":true}));
+    for blocked in [
+        reply(json!(["checking", "available"]), "available"),
+        reply(json!(["missing", "unsupported"]), "available"),
+        reply(json!(["missing", "available"]), "checking"),
+    ] {
+        l.say(1, blocked);
+        l.say(0, start.clone());
+        assert!(l.p[0].of("pm.begin").is_empty());
+    }
+    l.say(1, reply(json!([{"different":"d".repeat(64)}, "available"]), "available"));
+    l.say(0, start);
+    for game in 1..=2 {
+        assert_eq!(l.p[0].of("pm.begin").len(), game);
+        l.both_pick("shaggy");
+        let draw = l.p[1].last("match.start");
+        assert_eq!(draw["content"]["stage"], stages[1]);
+        assert_eq!(draw["content"]["rules"], rules);
+        assert_eq!(draw["weather"], weather);
+        l.finish();
+        if game == 1 {
+            l.rematch();
+        }
+    }
+    l.say(1, json!({"t":"match.vote","yes":false}));
+    l.say(0, json!({"t":"lobby.enter","compat":"c1"}));
+    assert_eq!(l.p[0].last("lobby.state")["data"]["enabledMaps"], maps);
+    assert_eq!(l.p[0].last("lobby.agreement")["proposal"]["stages"], stages);
+}
+
+#[test]
 fn watchers_need_only_the_draw_and_mixed_rematches_count_the_actual_stage() {
     let mut l = Lobby::of(2, &json!([]));
-    for n in [2, 3] {
-        l.say(0, json!({"t":"lobby.invite","id":format!("p{n}"),"spectator":true}));
-        l.join(&json!([]));
+    for _ in 0..2 {
+        l.spectator(&json!([]));
     }
     let stages = json!([{"map":"map_stage_landing","revision":"a".repeat(64)}, {"map":"map_a"}]);
     l.say(0, json!({"t":"lobby.propose","stages":stages,"rules":[]}));
@@ -272,12 +392,7 @@ fn watchers_need_only_the_draw_and_mixed_rematches_count_the_actual_stage() {
     assert_eq!(begin["watcher"], 0);
     let external = begin["map"] == "map_stage_landing";
     assert_eq!(begin["content"]["stage"], stages[usize::from(!external)]);
-    for p in [0, 1] {
-        l.lock(p, "shaggy");
-    }
-    for p in [0, 1] {
-        l.say(p, json!({"t":"pm.perks","perks":[]}));
-    }
+    l.both_pick("shaggy");
     let start = l.p[1].last("match.start");
     assert_eq!(start["setup"]["spectators"], json!([{"accountId":"p3","username":"Player3"}]));
     l.say(2, reply(json!(["missing", "missing"])));
@@ -291,8 +406,7 @@ fn watchers_need_only_the_draw_and_mixed_rematches_count_the_actual_stage() {
     assert_eq!(late["setup"]["spectators"][1]["accountId"], "p2");
     // The pinned seats survive a mid-set join. Replacing the same account's connection
     // must not reuse a yes, or assign a watcher index before its new reply.
-    l.say(0, json!({"t":"lobby.invite","id":"p4","spectator":true}));
-    l.join(&json!([]));
+    l.spectator(&json!([]));
     assert_eq!(l.p[4].last("lobby.agreement"), agreement);
     l.say(4, reply(json!(["available", "available"])));
     let another = l.p[4].last("match.start");
@@ -311,10 +425,7 @@ fn watchers_need_only_the_draw_and_mixed_rematches_count_the_actual_stage() {
     for p in [2, 3] {
         l.say(p, json!({"t":"lobby.enter","compat":"c1"}));
     }
-    for p in [0, 1] {
-        l.say(p, json!({"t":"match.vote","yes":true}));
-    }
-    l.clock.advance(&mut l.core, mvs_protocol::queue_rules::REMATCH_MS);
+    l.rematch();
     assert_eq!(l.p[2].of("pm.begin").len(), 1, "unavailable on the rematch");
     assert_eq!(l.p[3].last("pm.begin")["content"]["stage"], stages[usize::from(external)]);
     for who in [0, 1] {
@@ -335,8 +446,7 @@ fn watchers_need_only_the_draw_and_mixed_rematches_count_the_actual_stage() {
 fn a_spectator_leader_hears_about_rejected_edits_and_a_revoked_check_stops_watching() {
     let mut l = Lobby::of(3, &json!([]));
     l.say(0, json!({"t":"lobby.joinSpectators"}));
-    l.say(0, json!({"t":"lobby.invite","id":"p3","spectator":true}));
-    l.join(&json!([]));
+    l.spectator(&json!([]));
     let proposal =
         json!({"t":"lobby.propose","stages":[{"map":"map_stage_landing","revision":"a".repeat(64)}],"rules":[]});
     l.say(0, proposal.clone());
@@ -419,7 +529,7 @@ fn a_plain_selection_clears_the_package_check_and_unblocks_a_standard_start() {
 }
 
 #[test]
-fn the_host_pins_a_roster_and_every_join_or_return_requires_a_match() {
+fn only_seated_players_limit_the_roster_and_malformed_lists_still_fail() {
     let both = json!([row(FOX, 'a'), row(OWL, 'b')]);
     let mut l = Lobby::of(1, &both);
     let mut changed = row(FOX, 'a');
@@ -427,28 +537,142 @@ fn the_host_pins_a_roster_and_every_join_or_return_requires_a_match() {
     changed["version"] = json!(2);
     changed["page"] = json!("https://example.com");
     l.join(&json!([row(OWL, 'b'), changed]));
-    assert_eq!(l.p[1].required(), [FOX, OWL]);
-    for bad in [
-        json!([]),
-        json!([row(FOX, 'a')]),
-        json!([row(FOX, 'a'), row(OWL, 'c')]),
-        json!([row(FOX, 'a'), row(OWL, 'b'), row("mod.more.one", 'c')]),
-        json!([row(FOX, 'a'), row(OWL, 'b'), row(FOX, 'a')]),
-        Value::Null,
-    ] {
+    let offer = l.p[0].offer("p1");
+    assert_eq!(ids(&offer["fighters"]), [FOX, OWL]);
+    assert_eq!(offer["fighters"][0], json!({"id":FOX,"name":"Alternate portrait","revision":"a".repeat(64)}));
+    assert_eq!(l.p[1].offer("p1"), offer);
+    assert_eq!(ids(&l.p[1].offer("p0")["fighters"]), [FOX, OWL]);
+    for bad in [json!([row(FOX, 'a'), row(FOX, 'a')]), Value::Null] {
         let k = l.join(&bad);
         assert!(l.p[k].of("lobby.state").is_empty());
+        assert!(l.p[k].of("lobby.mods").is_empty());
         assert_eq!(l.p[k].last("lobby.error")["why"], "fighters");
-        assert_eq!(l.p[k].required(), [FOX, OWL]);
     }
-    for t in ["lobby.enter", "lobby.join"] {
-        l.say(1, json!({"t":t, "lobby":"L1", "compat":"c1", "fighters":[]}));
-        assert_eq!(l.p[1].last("lobby.error")["why"], "fighters");
-    }
-    l.say(1, json!({"t":"lobby.join", "lobby":"L1", "compat":"c1", "fighters":both}));
-    assert_eq!(l.p[1].required(), [FOX, OWL]);
+
+    let guest = l.join(&json!([row(FOX, 'c')]));
+    assert_eq!(l.p[guest].of("lobby.mods").len(), 3);
+    assert_eq!(l.p[0].offer("p4")["fighters"][0]["revision"], "c".repeat(64));
+    l.say(guest, json!({"t":"lobby.joinSpectators"}));
+    assert_eq!(l.p[0].of("lobby.mods").len(), 3, "a seat change needs no new offers");
     l.start();
     assert_eq!(ids(&l.p[0].last("pm.begin")["fighters"]), [FOX, OWL]);
+    assert!(l.p[guest].of("pm.begin").is_empty());
+}
+
+#[test]
+fn each_member_reports_their_own_mods_and_can_replace_or_clear_them() {
+    let mut l = Lobby::of(1, &json!([]));
+    let stage = json!({"id":"map_stage_landing","name":"Landing","revision":"a".repeat(64)});
+    let rule = json!({"id":"meteor","name":"Meteor Shower","revision":"b".repeat(64)});
+    let mut mods = json!({"stages":[stage],"rules":[rule],"more":true});
+    let guest = l.link();
+    let join = |offer: &Value| json!({"t":"lobby.join","lobby":"L1","compat":"c1","id":"p0","mods":offer});
+    l.say(guest, join(&json!({"stages":[stage, stage],"rules":[]})));
+    assert!(l.p[guest].of("lobby.state").is_empty());
+    assert_eq!(l.p[guest].of("lobby.error").len(), 1);
+    assert!(l.p[0].of("lobby.mods").is_empty());
+
+    l.say(guest, join(&mods));
+    let observer = l.spectator(&json!([]));
+    l.say(guest, join(&mods));
+    for peer in &l.p {
+        assert_eq!(peer.of("lobby.mods").len(), 1, "unchanged offers are sent once");
+        assert_eq!(peer.offer("p1")["mods"], mods);
+    }
+    mods["stages"][0]["revision"] = json!("c".repeat(64));
+    l.say(guest, join(&mods));
+    assert_eq!(l.p[observer].offer("p1")["mods"], mods);
+    l.say(guest, json!({"t":"lobby.enter","compat":"c1"}));
+    for peer in &l.p {
+        let offer = peer.offer("p1");
+        assert_eq!(peer.of("lobby.mods").len(), 3);
+        assert!(ids(&offer["mods"]["stages"]).is_empty());
+        assert!(ids(&offer["mods"]["rules"]).is_empty());
+        assert_ne!(offer["mods"]["more"], true);
+    }
+}
+
+#[test]
+fn the_leader_can_pause_a_selected_stage_beyond_the_display_limit() {
+    let mut l = Lobby::of(2, &json!([]));
+    let shown: Vec<_> = (0..mvs_protocol::fighters::MAX_MOD_ROWS)
+        .map(|i| json!({"id":format!("map_stage_a{i:02}"),"name":"A","revision":"a".repeat(64)}))
+        .collect();
+    let mods = json!({"stages":shown,"more":true});
+    let enter = format!(r#"{{"t":"lobby.enter","compat":"c1","mods":{mods}}}"#);
+    l.core.message(l.p[0].key, &enter, l.clock.t);
+    assert_eq!(l.p[1].offer("p0")["mods"], mods);
+
+    let pause = |id: &str| json!({"t":"lobby.setMod","kind":"stage","id":id,"enabled":false});
+    l.say(0, pause("map_stage_landing"));
+    assert_eq!(l.p[0].of("lobby.startFailed").len(), 1, "neither offered nor selected");
+    let stages = json!([{"map":"map_stage_landing","revision":"b".repeat(64)},{"map":"map_a"}]);
+    l.say(0, json!({"t":"lobby.propose","stages":stages,"rules":[]}));
+    l.say(0, pause("map_a"));
+    assert_eq!(l.p[0].of("lobby.startFailed").len(), 2, "a selected stock map is not a mod");
+    l.say(0, pause("map_stage_landing"));
+    let disabled = json!([{"kind":"stage","id":"map_stage_landing"}]);
+    assert_eq!(l.p[1].last("lobby.state")["data"]["disabledMods"], disabled);
+    assert_eq!(l.p[1].last("lobby.agreement")["proposal"]["stages"], stages);
+}
+
+#[test]
+fn a_disabled_fighter_stays_out_of_picks_and_rematches_in_this_room_only() {
+    let both = json!([row(FOX, 'a'), row(OWL, 'b')]);
+    let mut l = Lobby::of(2, &both);
+    let disabled = json!([{"kind":"fighter","id":FOX}]);
+    assert!(l.p[1].last("lobby.state")["data"].get("disabledMods").is_none());
+    l.say(0, json!({"t":"lobby.setMod","kind":"fighter","id":FOX,"enabled":false}));
+    for peer in &l.p {
+        assert_eq!(peer.last("lobby.state")["data"]["disabledMods"], disabled);
+    }
+    let watcher = l.spectator(&json!([row(OWL, 'b')]));
+    assert_eq!(l.p[watcher].last("lobby.state")["data"]["disabledMods"], disabled);
+    assert_eq!(ids(&l.p[watcher].offer("p0")["fighters"]), [FOX, OWL], "the offer stays intact");
+    l.start();
+    for peer in &l.p {
+        assert_eq!(ids(&peer.last("pm.begin")["fighters"]), [OWL]);
+    }
+    l.say(0, json!({"t":"lobby.setMod","kind":"fighter","id":FOX,"enabled":true}));
+    l.lock(0, FOX);
+    l.lock(1, OWL);
+    assert!(l.p[1].of("pm.all").is_empty(), "the disabled fighter cannot lock");
+    l.lock(0, OWL);
+    for p in [0, 1] {
+        l.say(p, json!({"t":"pm.perks","perks":[]}));
+    }
+    assert_eq!(l.p[watcher].last("match.start")["setup"]["players"][0]["character"], OWL);
+    l.finish();
+    l.rematch();
+    assert_eq!(l.p[0].of("pm.begin").len(), 2);
+    assert_eq!(ids(&l.p[0].last("pm.begin")["fighters"]), [OWL]);
+
+    let mut fresh = Lobby::of(2, &both);
+    assert!(fresh.p[1].last("lobby.state")["data"].get("disabledMods").is_none());
+    fresh.start();
+    assert_eq!(ids(&fresh.p[0].last("pm.begin")["fighters"]), [FOX, OWL]);
+}
+
+#[test]
+fn only_the_current_leader_can_change_a_lobby_fighter_switch() {
+    let mut l = Lobby::of(2, &json!([row(FOX, 'a')]));
+    let toggle = |enabled: bool| json!({"t":"lobby.setMod","kind":"fighter","id":FOX,"enabled":enabled});
+    l.say(1, toggle(false));
+    l.say(0, json!({"t":"lobby.setMod","kind":"fighter","id":OWL,"enabled":false}));
+    l.say(0, json!({"t":"lobby.setMaps","maps":["map_b"]}));
+    assert!(l.p[0].last("lobby.state")["data"].get("disabledMods").is_none());
+    l.say(0, toggle(false));
+    l.say(0, json!({"t":"lobby.promoteNewLeader","id":"p1"}));
+    l.say(0, toggle(true));
+    l.say(1, json!({"t":"lobby.setMaps","maps":["map_a"]}));
+    assert_eq!(l.p[1].last("lobby.state")["data"]["disabledMods"], json!([{"kind":"fighter","id":FOX}]));
+    l.say(1, toggle(true));
+    assert!(l.p[0].last("lobby.state")["data"].get("disabledMods").is_none());
+    l.say(0, json!({"t":"lobby.setReady","on":true}));
+    l.say(1, json!({"t":"lobby.startMatch"}));
+    assert_eq!(ids(&l.p[0].last("pm.begin")["fighters"]), [FOX]);
+    l.both_pick(FOX);
+    assert_eq!(l.p[0].last("match.start")["setup"]["players"][1]["character"], FOX);
 }
 
 #[test]
@@ -465,7 +689,7 @@ fn full_rosters_fit_at_lobby_and_queue_entry_without_raising_other_message_limit
     let rows = json!(full);
     assert!(rows.to_string().len() > 4096);
     let mut l = Lobby::of(2, &rows);
-    assert_eq!(l.p[1].required().len(), 64);
+    assert_eq!(ids(&l.p[1].offer("p0")["fighters"]).len(), 64);
     let key = l.p[1].key;
     l.core.message(key, &format!(r#"{{"t":"lobby.join","x":"{}","t":"ping"}}"#, "x".repeat(5000)), l.clock.t);
     assert_eq!(l.p[1].log.lock().unwrap().closed_why, Some(HostWhy::MessageTooBig));
@@ -514,7 +738,8 @@ fn package_costumes_are_ids_in_both_kinds_of_match() {
 
 #[test]
 fn a_pre_match_keeps_its_own_list_and_takes_its_fighters_alone() {
-    let mut l = Lobby::of(2, &json!([row(FOX, 'a')]));
+    let mut l = Lobby::of(1, &json!([row(FOX, 'a'), row(OWL, 'b')]));
+    l.join(&json!([row(FOX, 'a'), row(OWL, 'c')]));
     l.start();
     for p in &l.p {
         assert_eq!(ids(&p.last("pm.begin")["fighters"]), [FOX]);
@@ -548,13 +773,13 @@ fn a_pre_match_keeps_its_own_list_and_takes_its_fighters_alone() {
         assert_eq!(r["trackers"]["characters"].as_object().unwrap().len(), 1);
     }
 
-    // A rematch has the same roster.
-    for p in [0, 1] {
-        l.say(p, json!({ "t": "match.vote", "yes": true }));
-    }
-    l.clock.advance(&mut l.core, 60_000.0_f64.min(mvs_protocol::queue_rules::REMATCH_MS));
+    // A player joining during the vote has no say in this set.
+    let waiting = l.join(&json!([]));
+    assert!(!l.p[waiting].of("lobby.state").is_empty());
+    l.rematch();
     assert_eq!(l.p[0].of("pm.begin").len(), 2);
     assert_eq!(ids(&l.p[0].last("pm.begin")["fighters"]), [FOX]);
+    assert!(l.p[waiting].of("pm.begin").is_empty());
 }
 
 #[test]
@@ -650,17 +875,17 @@ fn only_the_match_kind_and_player_participation_decide_career_credit() {
 }
 
 #[test]
-fn a_clean_lobby_refuses_extra_fighters_and_bots_cannot_pick_mods() {
-    let mut l = Lobby::of(2, &json!([]));
+fn an_empty_intersection_allows_only_stock_picks_and_bots_cannot_pick_mods() {
+    let mut l = Lobby::of(1, &json!([]));
     let extra = l.join(&json!([row(FOX, 'a')]));
-    assert!(l.p[extra].required().is_empty());
-    assert_eq!(l.p[extra].last("lobby.error")["why"], "fighters");
+    assert_eq!(ids(&l.p[0].offer("p1")["fighters"]), [FOX]);
     l.start();
-    assert!(l.p[0].last("pm.begin").get("fighters").is_none());
-    for p in [0, 1] {
-        l.lock(p, FOX);
-    }
+    assert!(l.p[extra].last("pm.begin").get("fighters").is_none());
+    l.lock(extra, FOX);
+    l.lock(0, "shaggy");
     assert!(l.p[0].of("pm.all").is_empty());
+    l.lock(extra, "shaggy");
+    assert_eq!(l.p[0].last("pm.all")["picks"][1]["character"], "shaggy");
     let mut l = Lobby::of(2, &json!([row(FOX, 'a')]));
     let teams = l.p[0].last("lobby.state")["data"]["teams"].clone();
     l.say(0, json!({ "t": "lobby.addBot", "team": 0, "character": FOX, "skin": "", "difficulty": 4 }));
@@ -668,24 +893,137 @@ fn a_clean_lobby_refuses_extra_fighters_and_bots_cannot_pick_mods() {
 }
 
 #[test]
-fn a_late_spectator_must_match_even_unplayed_fighters() {
-    let both = json!([row(FOX, 'a'), row(OWL, 'a')]);
+fn watchers_need_only_the_picks_and_wait_for_a_compatible_rematch() {
+    let both = json!([row(FOX, 'a'), row(OWL, 'b')]);
+    let fox = json!([row(FOX, 'a')]);
     let mut l = Lobby::of(2, &both);
+    let partial = l.spectator(&fox);
+    let wrong = l.spectator(&json!([row(FOX, 'c')]));
+    let full = l.spectator(&both);
     l.start();
-    for p in [0, 1] {
-        l.lock(p, FOX);
+    assert_eq!(ids(&l.p[0].last("pm.begin")["fighters"]), [FOX, OWL]);
+    assert_eq!(l.p[full].last("pm.begin")["watcher"], 0);
+    assert!(l.p[partial].of("pm.begin").is_empty());
+    l.both_pick(FOX);
+    let late = l.spectator(&fox);
+    for (watcher, who) in [(1_usize, partial), (2, late)] {
+        let begin = l.p[who].last("pm.begin");
+        assert_eq!(ids(&begin["fighters"]), [FOX]);
+        assert_eq!(begin["watcher"], watcher);
+        let start = l.p[who].last("match.start");
+        assert_eq!(start["watcher"], watcher);
+        assert_eq!(start["seed"], l.p[0].last("match.start")["seed"]);
+        assert_eq!(start["setup"]["spectators"][watcher]["accountId"], format!("p{who}"));
     }
-    for p in [0, 1] {
-        l.say(p, json!({ "t": "pm.perks", "perks": [] }));
+    assert!(l.p[wrong].of("pm.begin").is_empty() && l.p[wrong].of("match.start").is_empty());
+    assert_eq!(l.p[wrong].last("lobby.state")["data"]["busy"], true);
+    l.finish();
+    assert_eq!(l.p[wrong].last("lobby.state")["data"]["busy"], true, "still voting");
+    l.rematch();
+    assert!(l.p[wrong].of("pm.begin").is_empty());
+    l.both_pick("shaggy");
+    assert!(l.p[wrong].last("pm.begin").get("fighters").is_none());
+    assert_eq!(l.p[wrong].of("match.start").len(), 1);
+
+    // Watching the first match took the late arrival off the lobby screen too.
+    // Only its explicit return makes it eligible to catch up with the rematch.
+    assert_eq!(l.p[late].of("match.start").len(), 1);
+    l.say(late, json!({"t":"lobby.enter","compat":"c1","fighters":fox}));
+    assert_eq!(l.p[late].of("match.start").len(), 2);
+}
+
+#[test]
+fn a_spectator_leaving_picks_or_perks_waits_in_the_lobby_until_the_rematch() {
+    let both = json!([row(FOX, 'a'), row(OWL, 'b')]);
+    for during_perks in [false, true] {
+        let mut l = Lobby::of(2, &both);
+        let rows = if during_perks { json!([row(FOX, 'a')]) } else { both.clone() };
+        let leader = l.spectator(&rows);
+        l.say(0, json!({"t":"lobby.promoteNewLeader","id":"p2"}));
+        l.say(leader, json!({"t":"lobby.setMaps","maps":["map_a"]}));
+        for p in [0, 1] {
+            l.say(p, json!({"t":"lobby.setReady","on":true}));
+        }
+        l.say(leader, json!({"t":"lobby.startMatch"}));
+        if during_perks {
+            for p in [0, 1] {
+                l.lock(p, FOX);
+            }
+        }
+        assert_eq!(l.p[leader].last("pm.begin")["watcher"], 0);
+        l.say(leader, json!({"t":"pm.leave"}));
+        let enter = json!({"t":"lobby.enter","compat":"c1","fighters":rows});
+        l.say(leader, enter.clone());
+        assert_eq!(l.p[leader].last("lobby.state")["data"]["busy"], true);
+        if !during_perks {
+            for p in [0, 1] {
+                l.lock(p, FOX);
+            }
+        }
+        assert_eq!(l.p[leader].of("pm.begin").len(), 1, "stays out of the reveal");
+        for p in [0, 1] {
+            l.say(p, json!({"t":"pm.perks","perks":[]}));
+        }
+        assert_eq!(l.p[0].of("match.start").len(), 1);
+        l.say(leader, enter);
+        assert!(l.p[leader].of("match.start").is_empty(), "stays out of catch-up too");
+        l.finish();
+        l.rematch();
+        l.both_pick(FOX);
+        assert_eq!(l.p[leader].of("pm.begin").len(), 2);
+        assert_eq!(l.p[leader].last("match.start")["watcher"], 0);
     }
-    assert_eq!(l.p[0].of("match.start").len(), 1);
-    l.say(0, json!({ "t": "lobby.invite", "id": "p2", "spectator": true }));
-    l.join(&json!([row(FOX, 'a')]));
-    assert_eq!(l.p[2].last("lobby.error")["why"], "fighters");
-    assert!(l.p[2].of("pm.begin").is_empty());
-    l.say(2, json!({"t":"lobby.join","compat":"c1","lobby":"L1","fighters":both}));
-    assert_eq!(ids(&l.p[2].last("pm.begin")["fighters"]), [FOX, OWL]);
-    assert_eq!(l.p[2].of("match.start").len(), 1);
+}
+
+#[test]
+fn a_spectating_leader_waits_for_the_players_and_sees_their_cancellation() {
+    let mut l = Lobby::of(1, &json!([]));
+    for _ in 0..2 {
+        l.join(&json!([row(FOX, 'a')]));
+    }
+    l.say(0, json!({"t":"lobby.joinSpectators"}));
+    l.start();
+    assert_eq!(ids(&l.p[1].last("pm.begin")["fighters"]), [FOX]);
+    assert!(l.p[0].of("pm.begin").is_empty());
+    assert_eq!(l.p[0].last("lobby.state")["data"]["busy"], true);
+    l.say(1, json!({"t":"pm.leave"}));
+    assert_ne!(l.p[0].last("lobby.state")["data"]["busy"], true);
+}
+
+#[test]
+fn a_stock_watcher_can_watch_a_human_play_a_bot_with_an_unused_mod() {
+    let mut l = Lobby::of(1, &json!([row(FOX, 'a')]));
+    let watcher = l.spectator(&json!([]));
+    l.say(0, json!({"t":"lobby.addBot","team":1,"character":"shaggy","difficulty":4}));
+    l.start();
+    assert_eq!(ids(&l.p[0].last("pm.begin")["fighters"]), [FOX]);
+    l.lock(0, "shaggy");
+    l.clock.advance(&mut l.core, mvs_protocol::queue_rules::PM_BOT_LOCK_MS);
+    l.say(0, json!({"t":"pm.perks","perks":[]}));
+    assert!(l.p[0].last("match.start").get("local").is_none());
+    assert_eq!(l.p[watcher].last("match.start")["watcher"], 0);
+}
+
+#[test]
+fn winner_stays_recomputes_fighters_for_the_next_seated_pair() {
+    let both = json!([row(FOX, 'a'), row(OWL, 'b')]);
+    let fox = json!([row(FOX, 'a')]);
+    let mut l = Lobby::of(1, &both);
+    l.join(&fox);
+    let next = l.spectator(&json!([row(OWL, 'b')]));
+    l.say(0, json!({"t":"lobby.setOption","key":"rotation","value":true}));
+    l.start();
+    assert_eq!(ids(&l.p[0].last("pm.begin")["fighters"]), [FOX]);
+    l.both_pick(FOX);
+    assert!(l.p[next].of("match.start").is_empty());
+    l.finish();
+    // The waiting player never left the lobby screen.
+    l.say(0, json!({"t":"lobby.enter","compat":"c1","fighters":both}));
+    l.say(1, json!({"t":"lobby.enter","compat":"c1","fighters":fox}));
+    l.clock.advance(&mut l.core, HOST_TIMES.rotation_ms);
+    assert_eq!(ids(&l.p[0].last("pm.begin")["fighters"]), [OWL]);
+    assert_eq!(ids(&l.p[next].last("pm.begin")["fighters"]), [OWL]);
+    assert!(l.p[next].last("pm.begin").get("watcher").is_none());
 }
 
 #[test]
@@ -1193,21 +1531,20 @@ fn unmatched_extras_leave_the_stock_map_draw_and_match_seed_alone() {
 }
 
 #[test]
-fn a_new_link_must_rejoin_with_the_same_fighters() {
+fn a_new_link_and_returning_screens_replace_the_previous_advertisement() {
     let rows = json!([row(FOX, 'a')]);
     let mut l = Lobby::of(2, &rows);
     let old = l.p.pop().unwrap();
     l.core.closed(old.key, l.clock.t);
     l.join(&json!([]));
-    for _ in 0..8 {
-        l.say(1, json!({"t":"lobby.join", "lobby":"L1", "compat":"c1", "fighters":[]}));
-    }
-    assert!(l.p[1].of("lobby.state").is_empty());
-    assert_eq!(l.p[1].of("lobby.fighterList").len(), 4);
-    l.say(1, json!({"t":"lobby.join","lobby":"L1","compat":"c1","fighters":rows}));
-    assert_eq!(l.p[1].of("lobby.state").len(), 1);
+    assert_eq!(ids(&l.p[1].offer("p0")["fighters"]), [FOX]);
+    assert!(l.p[1].of("lobby.mods").iter().all(|m| m["id"] != "p1"));
+    l.say(1, json!({"t":"lobby.enter","compat":"c1","fighters":rows}));
+    assert_eq!(ids(&l.p[0].offer("p1")["fighters"]), [FOX]);
+    l.say(1, json!({"t":"lobby.join","lobby":"L1","compat":"c1","fighters":[]}));
+    assert!(ids(&l.p[0].offer("p1")["fighters"]).is_empty());
     l.start();
-    assert_eq!(ids(&l.p[1].last("pm.begin")["fighters"]), [FOX]);
+    assert!(l.p[1].last("pm.begin").get("fighters").is_none());
 }
 
 #[test]

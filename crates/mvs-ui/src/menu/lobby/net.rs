@@ -15,6 +15,7 @@ mod rotation;
 use indexmap::IndexMap;
 use mvs_net::service::api::{ClosedWhy, SessionTarget};
 use mvs_protocol::chat::{CHAT_LIMIT, ChatGate, clean_chat};
+use mvs_protocol::fighters::{MAX_DISABLED_MODS, ModKey, ModKind, mod_disabled};
 use mvs_protocol::lobby_rules::{LobbyOptions, LobbyPlayer, LobbyRules, LobbyStyle, OptionKey, OptionValue};
 use mvs_protocol::messages::{ChatTo, ClientMessage, LobbyErrorWhy, OptionWire, ServerMessage};
 use mvs_protocol::online::PmKind;
@@ -39,7 +40,6 @@ const RECEIVE_SENDERS: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatKind {
     Lobby,
-    Compatibility,
     Joined,
     Left,
     Spectating,
@@ -113,14 +113,15 @@ pub struct NetLobby {
     pub id: String,
     rules: LobbyRules,
     rotation: rotation::Rotation,
+    disabled_mods: Vec<ModKey>,
     signed_in_as: String,
     join_code: Option<String>,
     /// A lobby joined by a code, kept after the open takes `join_code`.
     by_code: bool,
     compat: String,
     session: Option<Taken>,
-    /// A rejected join's requirements can precede its error by a frame.
-    required: Option<Vec<mvs_protocol::fighters::LobbyFighter>>,
+    /// The lobby is playing a set. A spectator waiting on picks may still be on this screen.
+    pub busy: bool,
     opening: bool,
     /// Closed for good (left, kicked, lost).
     gone: bool,
@@ -155,12 +156,13 @@ impl NetLobby {
             id: String::new(),
             rules: LobbyRules::new(),
             rotation: rotation::Rotation::default(),
+            disabled_mods: Vec::new(),
             signed_in_as: signed_in_as.to_string(),
             by_code: join.is_some(),
             join_code: join,
             compat: compat.to_string(),
             session: None,
-            required: None,
+            busy: false,
             opening: false,
             gone: false,
             attached: true,
@@ -231,7 +233,7 @@ impl NetLobby {
 
     /// (a spectator is not waited for: no READY button)
     pub fn has_ready_button(&self) -> bool {
-        !self.am_i_leader() && !self.rules.is_spectator(self.my_id())
+        !self.busy && !self.am_i_leader() && !self.rules.is_spectator(self.my_id())
     }
 
     pub fn am_i_leader(&self) -> bool {
@@ -244,7 +246,8 @@ impl NetLobby {
 
     /// Every human has to be ready (the leader: back from the last match; the others: their READY button).
     pub fn can_start_match(&self) -> bool {
-        self.rules.can_start_match()
+        !self.busy
+            && self.rules.can_start_match()
             && self.rules.players().iter().all(|p| p.is_bot || self.is_ready(&p.account_id))
             && self.content_blocker().is_none()
     }
@@ -316,10 +319,20 @@ impl NetLobby {
         }
         self.session = Some(Taken::of(view));
         self.rotation = rotation::Rotation::default();
+        self.disabled_mods.clear();
         // the greeting of the open: lobby.join with the code, or lobby.enter (each carries the compatibility id)
         let m = match self.opening_join.take() {
-            Some(lobby) => ClientMessage::LobbyJoin { lobby, compat: self.compat.clone(), fighters: Vec::new() },
-            None => ClientMessage::LobbyEnter { compat: self.compat.clone(), fighters: Vec::new() },
+            Some(lobby) => ClientMessage::LobbyJoin {
+                lobby,
+                compat: self.compat.clone(),
+                fighters: Vec::new(),
+                mods: Default::default(),
+            },
+            None => ClientMessage::LobbyEnter {
+                compat: self.compat.clone(),
+                fighters: Vec::new(),
+                mods: Default::default(),
+            },
         };
         self.send(m);
     }
@@ -344,16 +357,8 @@ impl NetLobby {
                 self.close();
                 self.emit(LobbyEvent::Kicked);
             }
-            ServerMessage::LobbyFighterList { fighters } => self.required = Some(fighters.clone()),
             ServerMessage::LobbyError { why, name } => {
-                let note = if *why == LobbyErrorWhy::Fighters
-                    && let Some(rows) = self.required.take()
-                {
-                    LobbyNote::Fighters(rows)
-                } else {
-                    LobbyNote::Lobby { why: *why, name: name.clone() }
-                };
-                self.emit(LobbyEvent::Error(note));
+                self.emit(LobbyEvent::Error(LobbyNote::Lobby { why: *why, name: name.clone() }));
             }
             // (the port's own) the lobby's invitedOnly option kept this player out; the connection closes after it
             ServerMessage::LobbyRefused { .. } => {
@@ -399,8 +404,14 @@ impl NetLobby {
     ) {
         let was_leader = self.rules.leader_id.clone();
         self.id = id.to_string();
+        let mods_changed = self.disabled_mods != data.disabled_mods;
+        self.expect_proposal(ev == "started", data, mods_changed);
+        if mods_changed {
+            self.disabled_mods.clone_from(&data.disabled_mods);
+        }
         self.rules.load(data);
-        self.expect_proposal(ev == "started", data.proposal);
+        let busy_changed = self.busy != data.busy;
+        self.busy = data.busy;
         self.note_members(now);
         let r = &self.rules;
         let e = match ev {
@@ -415,11 +426,15 @@ impl NetLobby {
             "enabledMaps" => Some(LobbyEvent::EnabledMapsUpdated(r.enabled_maps.clone())),
             "options" => Some(LobbyEvent::OptionsUpdated),
             "ready" => Some(LobbyEvent::ReadyPlayersUpdated),
+            "mods" => None,
             "kicked" if who.is_some() => who.cloned().map(LobbyEvent::PlayerKicked),
             _ => Some(LobbyEvent::TeamsUpdated),
         };
         if let Some(e) = e {
             self.emit(e);
+        }
+        if busy_changed || mods_changed {
+            self.emit(LobbyEvent::AgreementUpdated);
         }
         if ev != "started" && self.rules.leader_id != was_leader {
             self.cancel_proposal();
@@ -585,7 +600,7 @@ impl NetLobby {
     /// Opens the lobby's session and enters it: this player's net service makes the lobby, a guest's joins it by its
     /// code.
     fn open(&mut self, join: Option<String>) {
-        self.required = None;
+        self.busy = false;
         self.opening = true;
         self.opening_join = join.clone();
         self.out.push(OnlineCmd::Open(match join {
@@ -600,7 +615,7 @@ impl NetLobby {
         let join = self.join_code.take();
         if self.session.is_some() && join.is_none() {
             let compat = self.compat.clone();
-            self.send(ClientMessage::LobbyEnter { compat, fighters: Vec::new() });
+            self.send(ClientMessage::LobbyEnter { compat, fighters: Vec::new(), mods: Default::default() });
         } else if !self.opening {
             self.open(join);
         }
@@ -618,6 +633,25 @@ impl NetLobby {
     pub fn set_allow_hazards(&mut self, on: bool) {
         self.send(ClientMessage::LobbySetAllowHazards { on });
     }
+    pub fn disabled_mods(&self) -> &[ModKey] {
+        &self.disabled_mods
+    }
+
+    pub fn mod_disabled(&self, kind: ModKind, id: &str) -> bool {
+        mod_disabled(&self.disabled_mods, kind, id)
+    }
+
+    pub fn mod_limit_reached(&self) -> bool {
+        self.disabled_mods.len() >= MAX_DISABLED_MODS
+    }
+
+    /// Keep the host's confirmed switches until the next lobby state arrives.
+    pub fn set_mod(&mut self, kind: ModKind, id: &str, enabled: bool) {
+        if self.am_i_leader() && !self.busy && (enabled || !self.mod_limit_reached()) {
+            self.send(ClientMessage::LobbySetMod { kind, id: id.into(), enabled });
+        }
+    }
+
     pub fn set_maps(&mut self, maps: &[String]) {
         self.propose(maps, None, self.selected_rules().to_vec());
     }
@@ -681,8 +715,8 @@ impl NetLobby {
             self.out.push(OnlineCmd::Invite { to: id.to_string() });
         }
     }
-    /// `maps`: the enabled maps the match may draw from (`LobbyRules::match_maps`: those whose rotation holds the
-    /// match's team style, and for a big match whose stage holds it), always sent: the host core has no map data.
+    /// With a proposal the host needs the entire selection to apply the checks in order. With only stock
+    /// maps the leader sends the maps that fit the match, as the host has no map data.
     pub fn start_match(&mut self, maps: Vec<String>) {
         let shape = Some(self.rules.match_shape());
         self.send(ClientMessage::LobbyStartMatch { maps: Some(maps), shape });
@@ -732,7 +766,6 @@ pub fn note_text(n: &LobbyNote) -> String {
     match n {
         LobbyNote::StageLimit => custom_text::STAGE_LIMIT.into(),
         LobbyNote::InvalidContent => custom_text::MATCH_CONTENT_CHANGED.into(),
-        LobbyNote::Fighters(_) => custom_text::FIGHTER_JOIN_ERROR.to_string(),
         LobbyNote::FighterFiles(why) => custom_text::fighter_problem(why),
         LobbyNote::InvitedOnlyRefused => custom_text::INVITED_ONLY_REFUSED.to_string(),
         LobbyNote::Lobby { why, name } => lobby_error_text(*why, name.as_deref()),
@@ -802,7 +835,7 @@ mod tests {
     }
 
     #[test]
-    fn keeping_shared_stages_uses_this_generations_players_and_preserves_the_rules() {
+    fn stage_availability_follows_the_seats_without_editing_the_selection_or_rules() {
         use mvs_protocol::agreement::{Agreement, Check, MAX_STAGES, Reply, RuleRef};
         use mvs_protocol::weather::{SkyPick, TimePick, Weather};
         let mut n = lobby();
@@ -818,6 +851,7 @@ mod tests {
         assert_eq!(proposal.stages[0].revision.as_ref(), Some(&bridge.digest));
         n.rules.set_maps_with(&maps, &[Weather::DEFAULT, weather]);
         let mut a = Agreement {
+            selected_rules: None,
             generation: 1,
             proposal,
             players: n.rules.ready.clone(),
@@ -837,23 +871,181 @@ mod tests {
         a.generation = 2;
         n.proposed(&a);
         n.checked("me", &reply);
-        assert!(n.shared_stages().is_none());
         assert!(!n.can_start_match(), "stale reply");
         reply.generation = 2;
         n.checked("me", &reply);
-        reply.stages[0] = Check::Different("b".repeat(64));
-        n.checked("guest", &reply);
+        let mut guest = reply.clone();
+        guest.stages[0] = Check::Checking;
+        n.checked("guest", &guest);
+        assert!(!n.can_start_match(), "the host must wait for the full check");
+        guest.stages[0] = Check::Different("b".repeat(64));
+        n.checked("guest", &guest);
+        assert!(n.can_start_match(), "one stage remains");
+        assert!(n.stage_problem(&maps[0]).unwrap().contains("GUEST"));
+        assert_eq!(n.proposed_stage(&maps[1]).unwrap().weather, weather);
+        assert_eq!(n.rules.enabled_maps, maps);
+        assert!(sent(&mut n).is_empty(), "a skipped stage is not a lobby edit");
+
+        let mut profile = n.rules.data();
+        profile.proposal = true;
+        profile.teams[1][0].username = "GUEST2".into();
+        profile.teams[1][0].icon = "icon".into();
+        n.state("L", "teams", &profile, None, 0.0);
+        assert!(n.can_start_match(), "the host keeps the same replies after a profile update");
+        assert!(n.stage_problem(&maps[0]).unwrap().contains("GUEST2"));
+
+        guest.stages[1] = Check::Unsupported;
+        n.checked("guest", &guest);
         assert!(!n.can_start_match());
-        assert!(n.content_blocker().unwrap().contains("GUEST"));
-        let shared = n.shared_stages().unwrap();
-        assert_eq!(shared, vec![(maps[1].clone(), weather)]);
-        n.set_maps_with(&[shared[0].0.clone()], &[shared[0].1]);
+        assert_eq!(n.content_blocker().as_deref(), Some(custom_text::NO_SHARED));
+        guest.stages[1] = Check::Available;
+        guest.rules[0] = Check::Missing;
+        n.checked("guest", &guest);
+        assert_eq!(n.content_blocker().as_deref(), Some(custom_text::STAGES_PENDING));
+        assert!(n.chat.is_empty(), "a skipped rule needs no warning");
+        assert_eq!(n.rule_active(&rule.id), None);
+        a.generation += 1;
+        a.selected_rules = Some(std::mem::take(&mut a.proposal.rules));
+        n.proposed(&a);
+        let mut active = Reply { generation: a.generation, stages: reply.stages.clone(), ..Default::default() };
+        n.checked("me", &active);
+        active.stages[0] = Check::Different("b".repeat(64));
+        n.checked("guest", &active);
+        assert!(n.can_start_match(), "the missing rule is skipped for this pair");
+        assert_eq!(n.rule_active(&rule.id), Some(false));
+        assert_eq!(n.selected_rules(), std::slice::from_ref(&rule));
+        assert!(sent(&mut n).is_empty(), "a skipped rule is not a lobby edit");
+        n.set_maps_with(&maps, &[Weather::DEFAULT; 2]);
         let ClientMessage::LobbyPropose(p) = sent(&mut n).pop().unwrap() else { panic!() };
-        assert_eq!(p.stages, [a.proposal.stages[1].clone()]);
-        assert_eq!(p.rules, [rule]);
+        assert_eq!(p.rules, std::slice::from_ref(&rule), "stage edits keep the original settings");
+        a.proposal.stages = p.stages;
+        n.proposed(&a);
+        assert!(n.can_start_match(), "the weather echo carries the effective rules only");
+
+        // The guest moves to the spectator seats. The host can run the full rotation again
+        // once the new pair has answered, even if the guest still cannot play the rule.
+        n.checked("watcher", &active);
+        let mut next = n.rules.data();
+        next.proposal = true;
+        std::mem::swap(&mut next.teams[1][0], &mut next.spectators[0]);
+        next.ready[1] = "watcher".into();
+        n.state("L", "teams", &next, None, 1.0);
+        assert!(!n.can_start_match(), "the old spectator check cannot clear the new pair");
+        a.players.clone_from(&n.rules.ready);
+        a.proposal.rules = a.selected_rules.take().unwrap();
+        a.generation += 1;
+        n.proposed(&a);
+        reply.generation = a.generation;
+        guest.generation = a.generation;
+        n.checked("me", &reply);
+        n.checked("guest", &guest);
+        assert!(!n.can_start_match());
+        n.checked("watcher", &reply);
+        assert!(n.can_start_match());
+        assert!(n.stage_problem(&maps[0]).is_none());
+        assert_eq!(n.rule_active(&rule.id), Some(true));
+        assert_eq!(n.selected_rules(), std::slice::from_ref(&rule));
+        n.start_match(n.rules.enabled_maps.clone());
+        assert!(
+            matches!(sent(&mut n).as_slice(), [ClientMessage::LobbyStartMatch { maps: Some(m), .. }] if m == &maps)
+        );
+
         n.set_maps(&vec!["map_x".into(); MAX_STAGES + 1]);
         assert!(sent(&mut n).is_empty());
         assert!(n.take_events().contains(&LobbyEvent::Error(LobbyNote::StageLimit)));
+
+        next.busy = true;
+        next.teams[0].push(human("late"));
+        n.state("L", "joined", &next, None, 2.0);
+        assert_eq!(n.rule_active(&rule.id), Some(true), "joining a running set cannot change its rules");
+    }
+
+    #[test]
+    fn only_the_leader_can_switch_a_shared_stage_off_and_back_on_between_matches() {
+        use mvs_protocol::agreement::{Agreement, Check, Reply};
+        let mut n = lobby();
+        let kind = ModKind::Stage;
+        let map = mvs_stage::package::included().map.clone();
+        n.set_mod(kind, &map, false);
+        assert!(sent(&mut n).is_empty(), "a guest cannot change the room");
+        n.rules.leader_id = "me".into();
+        n.rules.teams = vec![vec![human("me")], vec![human("guest")]];
+        n.rules.ready = vec!["me".into(), "guest".into()];
+        n.set_maps(std::slice::from_ref(&map));
+        let ClientMessage::LobbyPropose(proposal) = sent(&mut n).pop().unwrap() else { panic!() };
+        n.rules.set_maps(std::slice::from_ref(&map));
+        let mut state = n.rules.data();
+        state.proposal = true;
+        let mut a = Agreement {
+            generation: 1,
+            proposal,
+            selected_rules: None,
+            players: state.ready.clone(),
+            teams: vec![0, 1],
+            shape: n.rules.match_shape(),
+        };
+        let check = |n: &mut NetLobby, a: &Agreement| {
+            n.proposed(a);
+            let reply = Reply { generation: a.generation, stages: vec![Check::Available], ..Default::default() };
+            n.checked("me", &reply);
+            n.checked("guest", &reply);
+        };
+        check(&mut n, &a);
+        assert!(n.can_start_match());
+        for enabled in [false, true] {
+            let was_off = n.mod_disabled(kind, &map);
+            n.set_mod(kind, &map, enabled);
+            assert_eq!(sent(&mut n), [ClientMessage::LobbySetMod { kind, id: map.clone(), enabled }]);
+            assert_eq!(n.mod_disabled(kind, &map), was_off, "wait for the host's echo");
+            if enabled {
+                state.disabled_mods.clear();
+            } else {
+                state.disabled_mods.push(ModKey { kind, id: map.clone() });
+                state
+                    .disabled_mods
+                    .extend((1..MAX_DISABLED_MODS).map(|i| ModKey { kind, id: format!("map_stage_{i}") }));
+            }
+            n.state("L", "mods", &state, None, 1.0);
+            if !enabled {
+                assert!(n.mod_limit_reached());
+                n.set_mod(ModKind::Rule, "another", false);
+                assert!(sent(&mut n).is_empty(), "at the limit, only enabling is allowed");
+            }
+            assert_eq!(n.content_blocker().as_deref(), Some(custom_text::STAGES_PENDING));
+            assert_eq!(n.stage_problem(&map).as_deref(), (!enabled).then_some(custom_text::MOD_DISABLED));
+            a.generation += 1;
+            check(&mut n, &a);
+            assert_eq!(n.can_start_match(), enabled);
+            assert_eq!(n.content_blocker().as_deref(), (!enabled).then_some(custom_text::NO_SHARED));
+            assert_eq!(n.rules.enabled_maps, std::slice::from_ref(&map));
+        }
+        state.busy = true;
+        n.state("L", "teams", &state, None, 2.0);
+        n.set_mod(kind, &map, false);
+        assert!(sent(&mut n).is_empty(), "the leader cannot change a running match");
+    }
+
+    #[test]
+    fn a_spectator_leader_waits_during_play_and_rechecks_standard_maps_between_pairs() {
+        let mut n = lobby();
+        let mut data = n.rules.data();
+        data.teams = vec![vec![human("a")], vec![human("b")]];
+        data.ready = vec!["a".into(), "b".into()];
+        data.spectators = vec![human("me")];
+        data.leader_id = "me".into();
+        data.options.rotation = true;
+        data.busy = true;
+        n.state("L", "started", &data, None, 0.0);
+        assert!(n.busy && !n.can_start_match());
+        data.busy = false;
+        data.stop = Some(Default::default());
+        n.state("L", "rotation", &data, None, 1.0);
+        assert!(!n.busy);
+        n.set_maps(&["map_stock".into()]);
+        let ClientMessage::LobbyPropose(p) = sent(&mut n).pop().unwrap() else { panic!() };
+        assert_eq!(p.stages[0].map, "map_stock");
+        assert_eq!(p.stages[0].revision, None);
+        assert_eq!(n.content_blocker().as_deref(), Some(custom_text::STAGES_PENDING));
     }
 
     #[test]
@@ -879,6 +1071,7 @@ mod tests {
             })
             .collect();
         let mut a = Agreement {
+            selected_rules: None,
             generation: 1,
             proposal: Proposal { stages, rules: vec![] },
             players: vec!["a".into(), "b".into()],

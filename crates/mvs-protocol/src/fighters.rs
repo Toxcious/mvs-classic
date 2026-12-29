@@ -10,7 +10,7 @@ use crate::names::name_showable;
 pub const MAX_FIGHTERS: usize = 64;
 /// The longest page link told (bytes); a longer one is told as none.
 pub const MAX_PAGE: usize = 200;
-/// The longest lobby entry (UTF-8 bytes). Queue joins can also advertise stage revisions and take MAX_JOINED.
+/// The fighter portion of a lobby entry, including optional creator links. The lobby sends no links.
 pub const FIGHTERS_BYTES: usize = 48 * 1024;
 const MAX_NAME: usize = 24;
 
@@ -58,25 +58,12 @@ impl FighterRow {
     }
 }
 
-/// A fighter of the lobby's list, and the members (account ids) who cannot play it as told.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LobbyFighter {
-    pub fighter: FighterRow,
-    /// Those who do not have it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub lacks: Vec<String>,
-    /// Those whose files play differently (another version, or changed files).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub differs: Vec<String>,
-}
-
-impl LobbyFighter {
-    /// Whether every member has the same one: it can be picked.
-    pub fn ready(&self) -> bool {
-        self.lacks.is_empty() && self.differs.is_empty()
-    }
-}
+mod mods;
+pub(crate) use mods::read_mods;
+pub use mods::{
+    LOBBY_BYTES, LobbyMod, LobbyMods, MAX_DISABLED_MODS, MAX_MOD_ROWS, ModKey, ModKind, ModRow, lobby_mod_rows,
+    mod_disabled, mods_admission,
+};
 
 /// The host reads individual fields. Only absence and an empty array mean vanilla.
 /// Reject a malformed list as a whole so it cannot shrink to an apparently compatible set.
@@ -153,7 +140,12 @@ mod tests {
         let rows: Vec<FighterRow> = (0..MAX_FIGHTERS).map(|n| long(n, 'a')).collect();
         assert!(rows.iter().all(|r| r.valid() && r.id.len() == 64));
         let compat = "a".repeat(64);
-        let join = ClientMessage::LobbyJoin { lobby: "a".repeat(64), compat: compat.clone(), fighters: rows.clone() };
+        let join = ClientMessage::LobbyJoin {
+            lobby: "a".repeat(64),
+            compat: compat.clone(),
+            fighters: rows.clone(),
+            mods: LobbyMods::default(),
+        };
         let stages: Vec<_> = (0..MAX_STAGES)
             .map(|n| QueueStage {
                 map: format!("map_stage_{}{n:02}", "x".repeat(62)),
@@ -228,9 +220,30 @@ mod tests {
         assert!(text.len() < MAX_JOINED, "{}", text.len());
         assert_eq!(serde_json::from_str::<ServerMessage>(&text).unwrap(), found);
         assert_eq!(admission(Some(&serde_json::to_value(&rows).unwrap())).unwrap(), rows);
-        let fighters = rows.iter().cloned().map(|fighter| LobbyFighter { fighter, ..Default::default() }).collect();
-        let down = ServerMessage::LobbyFighterList { fighters }.text();
-        assert!(down.len() < MAX_JOINED, "{}", down.len());
+        let list = |prefix: &str| {
+            (0..MAX_MOD_ROWS)
+                .map(|i| ModRow::new(&format!("{prefix}{}{i:02}", "a".repeat(62)), &rows[0].name, &"a".repeat(64)))
+                .collect()
+        };
+        let mods = LobbyMods { stages: list("map_stage_"), rules: list(""), more: true };
+        let fighters = rows
+            .iter()
+            .cloned()
+            .map(|mut f| {
+                f.page.clear();
+                f
+            })
+            .collect::<Vec<_>>();
+        let down = ServerMessage::LobbyMods {
+            id: "a".repeat(64),
+            fighters: fighters.iter().map(|f| ModRow::new(&f.id, &f.name, &f.play)).collect(),
+            mods: mods.clone(),
+        };
+        let entry = ClientMessage::LobbyJoin { lobby: "a".repeat(64), compat: "a".repeat(64), fighters, mods };
+        assert!(entry.text().len() < LOBBY_BYTES);
+        assert_eq!(serde_json::from_str::<ClientMessage>(&entry.text()).unwrap(), entry);
+        assert!(down.text().len() < MAX_JOINED);
+        assert_eq!(serde_json::from_str::<ServerMessage>(&down.text()).unwrap(), down);
         let begin = ServerMessage::PmBegin(crate::online::PmBegin {
             id: "p".into(),
             kind: crate::online::PmKind::Queue,

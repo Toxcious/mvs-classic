@@ -162,6 +162,8 @@ pub struct Board {
     pub multi: bool,
     /// The maps picked (multi), by name.
     pub picked: IndexSet<String>,
+    /// A lobby's current players skip these maps. The host can still tick or untick them.
+    pub(super) skipped: std::collections::BTreeMap<String, String>,
     /// Names eligible for Select All in the current search.
     visible: IndexSet<String>,
     /// Every map offered in the caller's order: the order of the picks given back.
@@ -178,6 +180,7 @@ impl Board {
             focus: 1,
             multi,
             picked: IndexSet::new(),
+            skipped: Default::default(),
             order: maps.iter().map(|m| m.name.clone()).collect(),
         };
         if multi {

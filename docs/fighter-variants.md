@@ -101,8 +101,8 @@ make a separate [fighter package](fighter-format.md). A variant cannot inherit f
 
 In [Quick play](mods.md#quick-play), pick your variant and choose a backup from the
 original roster before each search. You play the variant if everyone has it enabled
-with matching gameplay. Otherwise you play the backup you chose. Custom lobbies require
-the same enabled fighter roster.
+with matching gameplay. Otherwise you play the backup you chose. In a custom lobby, your variant appears
+in fighter selection when everyone playing has matching gameplay enabled.
 
 A variant's gameplay digest includes its base key, import compatibility and attack changes.
 A different hit value counts as a different gameplay revision, even if the package name

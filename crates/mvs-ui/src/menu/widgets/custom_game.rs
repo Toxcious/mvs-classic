@@ -36,7 +36,7 @@ use super::custom_settings::{CustomGameSettings, LobbyView, SettingsPage, experi
 use super::dialogs::SetUsername;
 use super::home::Homescreen;
 use super::lobby_chat::{self, ChatAction, LobbyChat};
-use super::lobby_fighters::{self, FightersView, LobbyFighters};
+use super::lobby_fighters::{self, LobbyFighters};
 use super::lobby_spectator::{LobbySpectator, MIN_SLOTS, SLOT_PADDING};
 use super::nav::{GlobalNav, live};
 use super::social::{SocialInviteModal, SocialPanel};
@@ -56,6 +56,7 @@ use crate::menu::screens::pre_match::setup::PreMatchStart;
 use crate::menu::view::MenuView;
 use crate::slate::{HAlign, Margin, RenderTransform, VAlign, Vis, WidgetId};
 
+mod compatibility;
 mod player;
 mod team;
 mod thumbnail;
@@ -117,7 +118,7 @@ const EDIT_FOCUSED: Rgba = [0.89627, 0.973446, 0.871367, 1.0];
 const EDIT_IDLE: Rgba = [0.194618, 0.571125, 0.552012, 1.0];
 /// (the port's own) A slot's ready tag: the rematch vote's green (UI_EOG_RematchStatus) and the icon buttons'
 /// DisabledColor (#8CA3A9).
-const READY_GREEN: Rgba = [0.008023, 0.693872, 0.258183, 1.0];
+pub(super) const READY_GREEN: Rgba = [0.008023, 0.693872, 0.258183, 1.0];
 const READY_GREY: Rgba = [0.262251, 0.366253, 0.396755, 1.0];
 
 /// The row of the page's top-right buttons (the browser's REFRESH and ENTER ROOM CODE): in Overlay_128 over the header,
@@ -137,7 +138,7 @@ const LINK_LEFT: f64 = 168.0;
 const LINK_TOP: f64 = 132.0;
 const LINK_GAP: f64 = 6.0;
 const LINK_ONLINE: Rgba = crate::hud::ping::GREEN;
-const LINK_LOCAL: Rgba = [0.982251, 0.558341, 0.056128, 1.0];
+pub(super) const LINK_LOCAL: Rgba = [0.982251, 0.558341, 0.056128, 1.0];
 const LINK_TEXT: Rgba = EDIT_FOCUSED;
 
 /// (the port's own) What the lobby's connection line says: its session's link once the session opened; a lobby with no
@@ -169,6 +170,7 @@ pub const TOP_GAP: f64 = 24.0;
 pub struct Facts {
     pub my_id: String,
     pub am_leader: bool,
+    pub busy: bool,
     /// ReadyUsers (lobby_rules ready).
     pub ready: Vec<String>,
     /// Players ready up in this lobby (an online one): the rows show their ready tags, to every member.
@@ -255,10 +257,9 @@ const G_GAME_NAME: u32 = 25;
 const G_NAME_ENTERED: u32 = 26;
 /// (the port's own) Winner Stays On's SIT OUT / JOIN THE LINE button.
 const G_SIT_OUT: u32 = 27;
-/// (the port's own) The FIGHTERS button.
-const G_FIGHTERS: u32 = 28;
-const G_KEEP_SHARED: u32 = 36;
-const G_CHANGE_STAGES: u32 = 37;
+/// (the port's own) The Mods button.
+const G_MODS: u32 = 28;
+const G_MOD_CHANGED: u32 = 29;
 /// The Game target's keys of the two switch buttons' labels (spec 55 section 5).
 const KEY_JOIN_SPECTATORS: &str = "84F484F74EE15D116732858CAC064148";
 const KEY_JOIN_PLAYERS: &str = "1EA53EC9462B23A7BF042AAFCEA8B711";
@@ -355,7 +356,8 @@ pub struct CustomGame {
     map_thumbs: Vec<WidgetId>,
     /// CachedSelectedMaps.
     cached_selected_maps: Vec<String>,
-    select_maps_label: Option<String>,
+    stage_edit: Option<compatibility::StageEdit>,
+    maps_confirmed_at: Option<f64>,
     /// The ring-out drop's heading (CustomGames_2) as the tree has it (the stock rule shows its own).
     ringouts_label: String,
     /// The original time choices while the score-only rule hides the untimed one.
@@ -378,11 +380,8 @@ pub struct CustomGame {
     /// (the port's own) Winner Stays On's SIT OUT button, and the menu time its stop ends (the lobby's `stop` as
     /// it came, None: no stop) with the stop's words last shown.
     sit_button: Option<WidgetId>,
-    /// (the port's own) The FIGHTERS button, and the custom fighters it shows (None: hidden, the lobby uses no custom fighters).
-    fighters_button: Option<WidgetId>,
-    fighters_shown: Option<FightersView>,
-    /// Show the mismatch after the unsuccessful lobby has closed and returned focus to the home screen.
-    rejected_fighters: Option<FightersView>,
+    /// Hidden when nobody in the room has gameplay mods enabled.
+    mods_button: Option<WidgetId>,
     stop_ends: Option<f64>,
     stop_shown: Option<(String, String)>,
     /// (the port's own) ErrorInfoText's own style, kept while the stop's next pair takes the invites line's.
@@ -426,7 +425,8 @@ impl CustomGame {
             hiding: false,
             map_thumbs: Vec::new(),
             cached_selected_maps: Vec::new(),
-            select_maps_label: None,
+            stage_edit: None,
+            maps_confirmed_at: None,
             ringouts_label: String::new(),
             all_times: None,
             spectator_slots: Vec::new(),
@@ -438,9 +438,7 @@ impl CustomGame {
             more_row: None,
             more_rest: None,
             sit_button: None,
-            fighters_button: None,
-            fighters_shown: None,
-            rejected_fighters: None,
+            mods_button: None,
             stop_ends: None,
             stop_shown: None,
             error_style: None,
@@ -452,7 +450,8 @@ impl CustomGame {
         let l = self.lobby();
         Facts {
             my_id: l.my_id().to_string(),
-            am_leader: l.am_i_leader(),
+            am_leader: self.can_edit(),
+            busy: self.busy(),
             ready: l
                 .players()
                 .into_iter()
@@ -462,6 +461,19 @@ impl CustomGame {
                 .collect(),
             ready_tags: l.online(),
         }
+    }
+
+    fn busy(&self) -> bool {
+        self.lobby().net().is_some_and(|n| n.busy)
+    }
+
+    fn can_edit(&self) -> bool {
+        self.lobby().am_i_leader() && !self.busy()
+    }
+
+    /// During a match only spectators can change their place in the Winner Stays On line.
+    fn can_sit_out(&self) -> bool {
+        !self.busy() || self.lobby().rules().is_spectator(self.lobby().my_id())
     }
 
     fn lobby(&self) -> &Lobby {
@@ -647,7 +659,7 @@ impl CustomGame {
         }
         if let Some(b) = self.name_button {
             let has_code = self.lobby().net().is_some_and(|n| !n.code().is_empty());
-            let on = self.lobby().am_i_leader() && has_code && !self.local();
+            let on = self.can_edit() && has_code && !self.local();
             if self.name_shown != Some(on) {
                 self.name_shown = Some(on);
                 wd(cx, b).vis = if on { Vis::Visible } else { Vis::Collapsed };
@@ -659,7 +671,7 @@ impl CustomGame {
 
     /// (the port's own) The box of the game's name, over the lobby.
     fn show_name_box(&mut self, cx: &mut Cx<'_>) {
-        if !self.lobby().am_i_leader() {
+        if !self.can_edit() {
             return;
         }
         let current = format!("name:{}", self.lobby().rules().name);
@@ -1247,48 +1259,40 @@ impl CustomGame {
         self.sit_button = Some(b);
     }
 
-    fn add_fighters_button(&mut self, cx: &mut Cx<'_>) {
-        let label = custom_text::fighters_button(0);
-        let b = self.top_button(cx, "LobbyFightersButton", &label, SETTINGS_ICON, 4, TOP_GAP, G_FIGHTERS);
+    fn add_mods_button(&mut self, cx: &mut Cx<'_>) {
+        let b = self.top_button(cx, "LobbyFightersButton", custom_text::LOBBY_MODS, SETTINGS_ICON, 4, TOP_GAP, G_MODS);
         cx.visit::<ButtonSecondary, _>(b, |b, cx| b.set_icon(cx, None));
         wd(cx, b).vis = Vis::Collapsed;
-        self.fighters_button = Some(b);
+        self.mods_button = Some(b);
     }
 
-    /// The list was fixed at admission. Hide the button in vanilla and offline games.
-    fn show_fighters(&mut self, cx: &mut Cx<'_>) {
-        let Some(b) = self.fighters_button else { return };
-        let list = cx.view.session.online.session.as_ref().map_or(&[][..], |s| &s.fighters);
-        if !self.loaded || !self.lobby().online() || self.local() || list.is_empty() {
-            if self.fighters_shown.take().is_some() {
+    /// The lobby report follows the players, including while its list is open.
+    fn show_mods(&mut self, cx: &mut Cx<'_>) {
+        let Some(b) = self.mods_button else { return };
+        let report = cx.view.session.online.session.as_ref().is_some_and(|s| !s.mods.is_empty());
+        if !self.loaded || !self.lobby().online() || self.local() || !report {
+            if cx.view.tree().widget(b).vis != Vis::Collapsed {
                 wd(cx, b).vis = Vis::Collapsed;
                 Manager::dismiss_modal(cx, lobby_fighters::MODAL);
             }
             return;
         }
-        if self.fighters_shown.as_ref().is_some_and(|view| view.matches(list)) {
-            return;
-        }
-        let view = FightersView::ready(list);
-        let label = custom_text::fighters_button(list.len());
         wd(cx, b).vis = Vis::Visible;
-        cx.visit::<ButtonSecondary, _>(b, |b, cx| b.set_label(cx, &label));
-        if let Some(w) = cx.view.manager.get_modal(lobby_fighters::MODAL) {
-            let view = view.clone();
-            cx.visit::<LobbyFighters, _>(w, |m, cx| m.set_view(cx, view));
-        }
-        self.fighters_shown = Some(view);
-    }
-
-    fn open_fighters(&mut self, cx: &mut Cx<'_>) {
-        if let Some(view) = self.fighters_shown.clone() {
-            Self::fighter_list(cx, view, self.lobby_view().team_style);
+        if let Some(w) = cx.view.manager.get_modal(lobby_fighters::MODAL)
+            && let Some(n) = self.lobby().net()
+        {
+            cx.visit::<LobbyFighters, _>(w, |m, cx| m.set_mods(cx, n));
         }
     }
 
-    fn fighter_list(cx: &mut Cx<'_>, view: FightersView, style: u8) {
+    fn open_mods(&self, cx: &mut Cx<'_>) {
+        let Some(n) = self.lobby().net() else { return };
         let Some(w) = Manager::show_modal(cx, lobby_fighters::CLASS, lobby_fighters::MODAL, "", "") else { return };
-        cx.visit::<LobbyFighters, _>(w, |m, cx| m.bind(cx, view, style));
+        let me = cx.w;
+        cx.visit::<LobbyFighters, _>(w, |m, cx| {
+            m.changed.add(Handler { owner: me, id: G_MOD_CHANGED });
+            m.set_mods(cx, n);
+        });
     }
 
     /// (the port's own) A state's stop: its end on the menu's clock, from the milliseconds the host core counts down
@@ -1312,7 +1316,7 @@ impl CustomGame {
         };
         if let Some(b) = self.sit_button {
             let label = if self.sits_out() { custom_text::JOIN_LINE } else { custom_text::SIT_OUT };
-            wd(cx, b).vis = if on { Vis::Visible } else { Vis::Collapsed };
+            wd(cx, b).vis = if on && self.can_sit_out() { Vis::Visible } else { Vis::Collapsed };
             cx.visit::<ButtonSecondary, _>(b, |b, cx| b.set_label(cx, label));
         }
         let Some(stop) = stop else {
@@ -1380,6 +1384,8 @@ impl CustomGame {
                 self.take_stop(cx);
                 self.update_teams(cx);
                 self.update_start_match_enabled(cx);
+                // A renamed player keeps their file checks, but the stage hint names them.
+                self.refresh_compatibility(cx);
             }
             LobbyEvent::TeamStyleUpdated(style) => {
                 self.keep_fitting_maps(cx);
@@ -1405,6 +1411,7 @@ impl CustomGame {
             }
             LobbyEvent::EnabledMapsUpdated(maps) => {
                 self.update_maps(cx, &maps);
+                self.refresh_compatibility(cx);
                 if !self.lobby().net().is_some_and(NetLobby::has_proposal) {
                     self.sync_weathers(cx);
                 }
@@ -1438,7 +1445,7 @@ impl CustomGame {
             }
             LobbyEvent::AgreementUpdated => {
                 self.update_start_match_enabled(cx);
-                self.review_label(cx);
+                self.refresh_compatibility(cx);
                 self.refresh_settings(cx);
             }
             LobbyEvent::NewLeader(id) => {
@@ -1448,6 +1455,7 @@ impl CustomGame {
                 self.update_is_leader(cx);
                 self.update_teams(cx);
                 self.update_start_match_enabled(cx);
+                self.refresh_compatibility(cx);
                 self.refresh_settings(cx);
             }
             LobbyEvent::PlayerKicked(p) => {
@@ -1465,15 +1473,6 @@ impl CustomGame {
             // OnCustomGameError: DisplayError(Text, true), a notification titled "Error!". An error before the
             // lobby's first answer (an invitation that no longer stands) leaves no lobby to show.
             LobbyEvent::Error(n) => {
-                if !self.loaded
-                    && let lobby::LobbyNote::Fighters(required) = &n
-                    && let crate::menu::online::FighterPool::Ready(enabled) = &cx.view.session.online.fighter_pool
-                    && let Some(view) = FightersView::changes(required, enabled)
-                {
-                    self.rejected_fighters = Some(view);
-                    Manager::dismiss_modal(cx, &self.base.modal_id);
-                    return;
-                }
                 let title = cx.view.game_text(super::main_menu::NOTICE_TITLE).to_string();
                 Self::note(cx, &title, &note_text(&n));
                 if self.start_wait.is_some() {
@@ -1509,7 +1508,7 @@ impl CustomGame {
     fn start_failed(&mut self, cx: &mut Cx<'_>) {
         (self.start_wait, self.fade_in_owed) = (None, true);
         self.fade_back_in(cx);
-        let leader = self.lobby().am_i_leader();
+        let leader = self.can_edit();
         let m = Self::main_interactor(cx, "UI_DropGameMode");
         interactor::set_interactable(cx, m, leader);
         self.update_start_match_enabled(cx);
@@ -1623,7 +1622,7 @@ impl CustomGame {
             self.code_view,
             self.settings_button,
             self.sit_button,
-            self.fighters_button,
+            self.mods_button,
             self.name_button,
         ];
         for b in own.into_iter().flatten() {
@@ -1665,7 +1664,7 @@ impl CustomGame {
     fn update_ringouts(&mut self, cx: &mut Cx<'_>, ffa: Option<bool>) {
         let (style, stocks, count, leader) = {
             let l = self.lobby();
-            (l.team_style(), l.options().stocks, l.num_ringouts_for_win(), l.am_i_leader())
+            (l.team_style(), l.options().stocks, l.num_ringouts_for_win(), self.can_edit())
         };
         let ffa = ffa.unwrap_or(style == LobbyStyle::FreeForAll);
         let heading = find(cx, "CustomGames_2");
@@ -1764,7 +1763,9 @@ impl CustomGame {
     }
 
     fn update_is_leader(&mut self, cx: &mut Cx<'_>) {
-        let leader = self.lobby().am_i_leader();
+        let leader = self.can_edit();
+        let join = cx.view.tree().find_in(find(cx, "Button_JoinPlayers"), "UI_Interactor");
+        interactor::set_interactable(cx, join, !self.busy());
         for n in ["UI_DropGameMode", "UI_DropTime"] {
             let m = Self::main_interactor(cx, n);
             interactor::set_interactable(cx, m, leader);
@@ -1776,12 +1777,12 @@ impl CustomGame {
         // (the experimental settings button is every member's: custom_settings greys the rows of one who does not
         // lead)
         set_vis(cx, "ResetToDefaultsButton", Vis::SelfHitTestInvisible);
-        let label = if leader { "Start Match".to_string() } else { self.ready_label() };
+        let label = self.start_label();
         let b = find(cx, "Btn_StartMatch");
         cx.visit::<ButtonMain, _>(b, |b, cx| b.set_label(cx, &label));
         // Deviation: the leader's Start follows the start test here too (the build's turns it on and a later
         // UpdateStartMatchEnabled turns it off, which a local lobby's start order never reaches).
-        let on = if leader { self.can_start(cx) } else { self.lobby().has_ready_button() };
+        let on = if leader { self.can_start(cx) } else { !self.busy() && self.lobby().has_ready_button() };
         Self::set_start_interactable(cx, on);
         let ctx = self.base.context.clone();
         self.update_context(cx, &ctx);
@@ -1802,7 +1803,7 @@ impl CustomGame {
             let l = self.lobby();
             (
                 l.team_style() == LobbyStyle::FreeForAll,
-                l.am_i_leader(),
+                self.can_edit(),
                 // (the port's own) Winner Stays On's seats take nobody but the line's: no empty slot
                 if l.rules().options.rotation { 0 } else { l.get_available_player_slot_count() },
                 l.leader_id().to_string(),
@@ -1854,7 +1855,7 @@ impl CustomGame {
                 l.online() || !l.spectators().is_empty(),
                 l.spectators().to_vec(),
                 l.leader_id().to_string(),
-                l.am_i_leader(),
+                self.can_edit(),
                 my,
                 on_team,
             )
@@ -1929,9 +1930,15 @@ impl CustomGame {
     /// (UpdateIsLeader), and nothing in WBP_CustomGame makes a player ready.
     /// (the port's own) On an online lobby that button is the player's READY button; a local lobby has no such
     /// player.
-    fn ready_label(&self) -> String {
+    fn start_label(&self) -> String {
         let l = self.lobby();
-        if !l.has_ready_button() {
+        if self.waiting_to_watch() {
+            custom_text::WAIT_TO_WATCH.into()
+        } else if self.busy() {
+            custom_text::MATCH_IN_PROGRESS.into()
+        } else if l.am_i_leader() {
+            "Start Match".into()
+        } else if !l.has_ready_button() {
             "Waiting for Lobby Leader".into()
         } else if l.is_ready(l.my_id()) {
             "Cancel Ready".into()
@@ -2039,6 +2046,14 @@ impl CustomGame {
             self.stop_shown = None;
             return self.show_rotation(cx);
         }
+        let label = self.start_label();
+        let b = find(cx, "Btn_StartMatch");
+        cx.visit::<ButtonMain, _>(b, |b, cx| b.set_label(cx, &label));
+        if self.busy() {
+            set_vis(cx, "ErrorInfoText", Vis::Hidden);
+            Self::set_start_interactable(cx, false);
+            return;
+        }
         let (leader, ready_button) = (self.lobby().am_i_leader(), self.lobby().has_ready_button());
         let (blockers, can) = (self.start_blockers(cx), self.can_start(cx));
         if leader {
@@ -2059,16 +2074,7 @@ impl CustomGame {
         } else {
             // (the line of one who led the lobby until now)
             let error = find(cx, "ErrorInfoText");
-            if let Some(problem) = self.lobby().net().and_then(NetLobby::local_problem) {
-                let w = wd(cx, error);
-                w.text = problem;
-                w.vis = Vis::SelfHitTestInvisible;
-            } else {
-                wd(cx, error).vis = Vis::Hidden;
-            }
-            let label = self.ready_label();
-            let b = find(cx, "Btn_StartMatch");
-            cx.visit::<ButtonMain, _>(b, |b, cx| b.set_label(cx, &label));
+            wd(cx, error).vis = Vis::Hidden;
             Self::set_start_interactable(cx, ready_button);
         }
         let ctx = self.base.context.clone();
@@ -2187,48 +2193,6 @@ impl CustomGame {
         }
     }
 
-    fn review_label(&mut self, cx: &mut Cx<'_>) {
-        let b = find(cx, "SelectMapsButton");
-        let review = self.lobby().net().and_then(NetLobby::shared_stages).is_some();
-        let label = if review {
-            if self.select_maps_label.is_some() {
-                return;
-            }
-            let t = cx.view.tree();
-            self.select_maps_label = Some(t.widget(t.find_in(b, "label")).text.clone());
-            custom_text::REVIEW_STAGES.to_owned()
-        } else if let Some(original) = self.select_maps_label.take() {
-            original
-        } else {
-            return;
-        };
-        cx.visit::<ButtonSecondary, _>(b, |control, cx| control.set_label(cx, &label));
-    }
-
-    /// Dropping blocked picks is a lobby edit. Leave the local library and its switches untouched.
-    fn review_maps(&mut self, cx: &mut Cx<'_>) {
-        let Some(n) = self.lobby().net() else { return self.select_maps(cx) };
-        let Some(shared) = n.shared_stages() else { return self.select_maps(cx) };
-        let mut body = n.content_blocker().unwrap_or_default();
-        if shared.is_empty() {
-            body.push('\n');
-            body.push_str(custom_text::NO_SHARED);
-        }
-        let params = DialogParams {
-            title: custom_text::STAGE_CONFLICTS.into(),
-            body,
-            button_left_label: custom_text::CHANGE_STAGES.into(),
-            button_middle_label: if shared.is_empty() { String::new() } else { custom_text::KEEP_SHARED.into() },
-            button_right_label: custom_text::BACK_TO_LOBBY.into(),
-            ..Default::default()
-        };
-        let id = Manager::show_dialog(cx, params);
-        if let Some(dialog) = cx.view.dialog(id) {
-            dialog.button_left_clicked().add(Handler { owner: cx.w, id: G_CHANGE_STAGES });
-            dialog.button_middle_clicked().add(Handler { owner: cx.w, id: G_KEEP_SHARED });
-        }
-    }
-
     /// SelectMapsButton OnClick @15203: the map picker in its multi select mode, over the maps of the three custom
     /// rotations (GetSoftMaps([6, 5, 7])); the rotation of the lobby's style (SelectedRotation) says which are
     /// available (`lobby_map_fits`), the others shown and closed, a pick of them not ticked (UI_LAB_MapSelector
@@ -2242,7 +2206,9 @@ impl CustomGame {
         let shape = self.lobby().rules().match_shape();
         let maps = if shape.big { cx.view.multiplayer_maps() } else { cx.view.soft_maps(&LOBBY_MAP_ROTATIONS) };
         let fits = |m: &String| {
-            if !self.lobby().selected_rules().is_empty()
+            // Online the room can skip a rule that the seated players do not share.
+            if !self.lobby().online()
+                && !self.lobby().selected_rules().is_empty()
                 && !(cx.view.rule_library.supports)(self.lobby().selected_rules(), m)
             {
                 return false;
@@ -2269,7 +2235,10 @@ impl CustomGame {
         };
         let me = cx.w;
         let Some(w) = stage_select::open(cx, spec) else { return };
-        cx.visit::<StageSelect, _>(w, |m, _| {
+        let skipped = self.skipped_stages();
+        cx.visit::<StageSelect, _>(w, |m, cx| {
+            m.set_skipped(cx, skipped);
+            self.stage_edit = m.board().and_then(|b| self.hidden_stages(b));
             m.accepted_event.add(Handler { owner: me, id: G_MAPS_SELECTED });
             m.canceled_event.add(Handler { owner: me, id: G_MAPS_CANCELED });
         });
@@ -2305,7 +2274,7 @@ impl CustomGame {
             LobbyStyle::Versus => 1,
             LobbyStyle::FreeForAll => 2,
         };
-        LobbyView { leader: l.am_i_leader(), team_style: art, options: *l.options(), online: l.online() }
+        LobbyView { leader: self.can_edit(), team_style: art, options: *l.options(), online: l.online() }
     }
 
     fn show_settings(&mut self, cx: &mut Cx<'_>, id: &str, page: SettingsPage) {
@@ -2366,7 +2335,7 @@ impl CustomGame {
     /// The Start (or READY) button's click.
     pub fn start_clicked(&mut self, cx: &mut Cx<'_>) {
         let i = Self::start_interactor(cx);
-        if !cx.view.manager.interactor(i).is_some_and(|s| s.get_interactable()) {
+        if self.busy() || !cx.view.manager.interactor(i).is_some_and(|s| s.get_interactable()) {
             return;
         }
         for n in LOBBY_DROPS {
@@ -2384,6 +2353,13 @@ impl CustomGame {
         if !self.can_start(cx) || maps.is_empty() {
             return;
         }
+        // A spectating leader may wait for picks or miss this round. Keep the lobby visible until
+        // the host admits this watcher, the same as for a spectator who does not lead.
+        if self.lobby().online() && self.lobby().rules().is_spectator(self.lobby().my_id()) {
+            self.sync_weathers(cx);
+            self.lobby_mut().start_match(maps);
+            return;
+        }
         // CG@17287: the Game Mode drop off; CG@17346-17556: the fade to black, which stays over the 1.0 s before the
         // match opens
         let m = Self::main_interactor(cx, "UI_DropGameMode");
@@ -2398,6 +2374,9 @@ impl CustomGame {
     }
 
     fn on_team_event(&mut self, cx: &mut Cx<'_>, team: usize, kind: u32, arg: &dyn Any) {
+        if self.busy() && kind != K_INVITE {
+            return;
+        }
         match kind {
             K_KICK => {
                 if let Some(id) = arg.downcast_ref::<String>() {
@@ -2534,7 +2513,7 @@ impl Modal for CustomGame {
         self.add_code_view(cx);
         self.add_settings_button(cx);
         self.add_sit_button(cx);
-        self.add_fighters_button(cx);
+        self.add_mods_button(cx);
         self.add_name_button(cx);
         self.add_link_line(cx);
         self.show_link(cx);
@@ -2558,9 +2537,6 @@ impl Modal for CustomGame {
 
     fn post_dismiss(&mut self, cx: &mut Cx<'_>) {
         self.base.post_dismiss(cx);
-        if let Some(view) = self.rejected_fighters.take() {
-            Self::fighter_list(cx, view, 0);
-        }
     }
 
     /// Not a cancel (the sidebar's back button, "globalnavstepback"): straight to the leave step (@19316); a cancel
@@ -2666,7 +2642,11 @@ impl Controller for CustomGame {
         if lost && let Some(n) = self.lobby_mut().net_mut().filter(|n| n.on_chosen()) {
             n.connection_lost();
         }
+        let was_busy = self.busy();
         let events = self.lobby_mut().take_events(&view, &mut random);
+        if was_busy != self.busy() {
+            self.update_is_leader(cx);
+        }
         for e in events {
             if self.lobby.is_none() {
                 return;
@@ -2680,7 +2660,7 @@ impl Controller for CustomGame {
         self.fade_back_in(cx);
         self.show_link(cx);
         self.show_title(cx);
-        self.show_fighters(cx);
+        self.show_mods(cx);
         if self.stop_ends.is_some() {
             self.show_rotation(cx);
         }
@@ -2703,7 +2683,7 @@ impl Controller for CustomGame {
         Manager::dismiss_modal(cx, EXPERIMENTAL_MODAL);
         Manager::dismiss_modal(cx, NAME_MODAL);
         Manager::dismiss_modal(cx, lobby_fighters::MODAL);
-        // Leave and stage review bind their left button to this lobby. Other prompts can belong to the menu.
+        // The leave prompt belongs to this lobby. Other prompts can belong to the menu.
         for id in cx.view.manager.dialog_stack.clone() {
             if let Some(d) = cx.view.dialog(id)
                 && !d.is_exiting()
@@ -2763,16 +2743,20 @@ impl Controller for CustomGame {
             // OnSubmit3: the Start button, while no other modal is over the lobby
             G_SUBMIT3 => {
                 let latest = Manager::latest_modal_id(cx.view);
-                if latest.is_empty() || latest == self.base.modal_id {
+                // The picker handles V before the manager sends OnSubmit3 for that same press.
+                if (latest.is_empty() || latest == self.base.modal_id)
+                    && self.maps_confirmed_at != Some(cx.now())
+                    && !Manager::is_dialog_active(cx.view)
+                {
                     self.start_clicked(cx);
                 }
             }
-            G_DROP_MODE => {
+            G_DROP_MODE if self.can_edit() => {
                 if let Some((_, s)) = arg.downcast_ref::<(i32, String)>() {
                     self.set_game_mode_from_dropdown(cx, s);
                 }
             }
-            G_DROP_RINGOUTS => {
+            G_DROP_RINGOUTS if self.can_edit() => {
                 if let Some((_, s)) = arg.downcast_ref::<(i32, String)>() {
                     let (style, stocks) = (self.lobby().team_style(), self.lobby().options().stocks);
                     if style != LobbyStyle::FreeForAll || stocks {
@@ -2781,7 +2765,7 @@ impl Controller for CustomGame {
                     }
                 }
             }
-            G_DROP_TIME => {
+            G_DROP_TIME if self.can_edit() => {
                 if let Some((_, s)) = arg.downcast_ref::<(i32, String)>()
                     && let Ok(sec) = s.parse::<u32>()
                     && (sec != 0 || !self.lobby().rules().requires_time_limit())
@@ -2789,7 +2773,7 @@ impl Controller for CustomGame {
                     self.lobby_mut().set_match_duration(sec);
                 }
             }
-            G_HAZARDS => {
+            G_HAZARDS if self.can_edit() => {
                 let Some(&on) = arg.downcast_ref::<bool>() else { return };
                 self.lobby_mut().set_allow_hazards(on);
             }
@@ -2799,20 +2783,13 @@ impl Controller for CustomGame {
                 let id = self.base.modal_id.clone();
                 Manager::dismiss_modal(cx, &id);
             }
-            G_SELECT_MAPS => self.review_maps(cx),
-            G_CHANGE_STAGES if self.lobby().am_i_leader() => self.select_maps(cx),
-            G_KEEP_SHARED => {
-                if let Some(shared) = self.lobby().net().and_then(NetLobby::shared_stages)
-                    && !shared.is_empty()
-                {
-                    self.set_map_picks(&shared);
-                }
-            }
+            G_SELECT_MAPS if self.can_edit() => self.select_maps(cx),
             G_MAPS_SELECTED => {
+                self.maps_confirmed_at = Some(cx.now());
                 if let Some(picks) = arg.downcast_ref::<Vec<StagePick>>() {
                     // (the port's own) each map with its stage's weather pick
                     let picks: Vec<_> = picks.iter().map(|p| (p.map.name.clone(), p.weather)).collect();
-                    self.set_map_picks(&picks);
+                    self.confirm_maps(picks);
                 }
             }
             // (the port's own) Back keeps the maps; a time or weather changed on the screen is kept all the same
@@ -2832,7 +2809,7 @@ impl Controller for CustomGame {
             }
             G_ROOM_SETTINGS if !self.local() => self.show_settings(cx, SETTINGS_MODAL, room_page()),
             G_GAME_NAME if !self.local() => self.show_name_box(cx),
-            G_NAME_ENTERED => {
+            G_NAME_ENTERED if self.can_edit() => {
                 if let Some(name) = arg.downcast_ref::<String>()
                     && let Some(l) = self.lobby.as_mut()
                 {
@@ -2848,17 +2825,17 @@ impl Controller for CustomGame {
                 }
             }
             G_JOIN_SPECTATORS => self.join_other_side(cx, true),
-            G_JOIN_PLAYERS => self.join_other_side(cx, false),
+            G_JOIN_PLAYERS if !self.busy() => self.join_other_side(cx, false),
             // the slot's Add: Show Invite Dialog(IsSpectator = true)
             G_SPEC_INVITE if !self.local() => self.show_invite_dialog(cx, true),
             // a spectator's kick has no dialog (the build's slot asks nothing); the promote is direct
-            G_SPEC_KICK => {
+            G_SPEC_KICK if self.can_edit() => {
                 if let Some(id) = arg.downcast_ref::<String>() {
                     Self::action(cx);
                     self.lobby_mut().kick_player(id);
                 }
             }
-            G_SPEC_PROMOTE => {
+            G_SPEC_PROMOTE if self.can_edit() => {
                 if let Some(id) = arg.downcast_ref::<String>() {
                     Self::action(cx);
                     self.lobby_mut().promote_new_leader(id);
@@ -2882,19 +2859,27 @@ impl Controller for CustomGame {
                 }
             }
             G_START => self.start_clicked(cx),
-            G_SIT_OUT => {
+            G_SIT_OUT if self.can_sit_out() => {
                 let on = !self.sits_out();
                 self.lobby_mut().sit_out(on);
             }
-            G_FIGHTERS => self.open_fighters(cx),
+            G_MODS => self.open_mods(cx),
+            G_MOD_CHANGED if self.can_edit() => {
+                if let Some((key, enabled)) = arg.downcast_ref::<(mvs_protocol::fighters::ModKey, bool)>()
+                    && let Some(n) = self.lobby_mut().net_mut()
+                    && *enabled == n.mod_disabled(key.kind, &key.id)
+                {
+                    n.set_mod(key.kind, &key.id, *enabled);
+                }
+            }
             G_CUSTOM_RULES => {
-                if self.lobby().am_i_leader()
+                if self.can_edit()
                     && let Some(rules) = arg.downcast_ref::<Vec<mvs_protocol::agreement::RuleRef>>()
                 {
                     self.lobby_mut().set_rules(rules.clone());
                 }
             }
-            G_OPTION => {
+            G_OPTION if self.can_edit() => {
                 if let Some((key, value)) = arg.downcast_ref::<super::custom_settings::OptionRequest>()
                     && let Some(l) = self.lobby.as_mut()
                 {
@@ -2927,7 +2912,7 @@ impl CustomGame {
     /// dropped (the host core would refuse it).
     pub fn set_map_picks(&mut self, picks: &[(String, mvs_protocol::weather::Weather)]) {
         let Some(l) = self.lobby.as_mut() else { return };
-        if !l.am_i_leader() {
+        if !l.am_i_leader() || l.net().is_some_and(|n| n.busy) {
             return;
         }
         let maps: Vec<String> = picks.iter().map(|(m, _)| m.clone()).collect();

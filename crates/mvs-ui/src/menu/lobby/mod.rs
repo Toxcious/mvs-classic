@@ -91,8 +91,6 @@ pub enum LobbyNote {
     InvitedOnlyRefused,
     /// The local library failed before the host was asked.
     FighterFiles(String),
-    /// The required fighter set when a join failed.
-    Fighters(Vec<mvs_protocol::fighters::LobbyFighter>),
     /// lobby.error.
     Lobby {
         why: mvs_protocol::messages::LobbyErrorWhy,

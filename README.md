@@ -142,8 +142,11 @@ a backup from the original roster before each search. If everyone has your pick 
 matching gameplay, you play as that fighter. Otherwise you play as your backup. Everyone goes
 straight to perks. The stage draw can include downloaded stages the whole group shares.
 
-Custom lobbies need matching enabled fighter rosters. Players also need the stages and rules
-the host chooses. Cosmetic mods stay local. See [playing online with mods](docs/mods.md#playing-online).
+In custom lobbies you can join friends with different mods. Choose from the fighters everyone
+playing shares. The game draws from the host's selected stages that everyone playing can use.
+The lobby skips unshared rules automatically. Hosts can turn off individual mods for the
+room. Spectators only need the fighters, stage and rules in use.
+Cosmetic mods stay local. See [playing online with mods](docs/mods.md#playing-online).
 
 Matches with mods follow the usual rules for career credit, KO Cam, Play of the Match and
 [replays](docs/mods.md#career-replays-and-highlights). The game saves the mod versions your

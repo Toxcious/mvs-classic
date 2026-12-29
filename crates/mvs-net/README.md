@@ -32,7 +32,8 @@ append their round trip while preserving the leading message tag, which admits j
 The host intersects compatible revisions for the set and sends the shared lists in `queue.found`.
 A missing fighter uses the player's chosen original backup before perks. Only a missing fighter
 without a backup still opens `pm.begin` to choose again in the same session.
-Custom lobbies, including direct LAN games, still check the exact fighter roster at admission.
+Custom lobbies, including direct LAN games, admit different libraries. Protocol 46 shares
+fighters and selected stages among the seated players and checks the active rules.
 
 1. The pre-match ends and the host core tells the referee to start. The game builds its World from the `MatchSetupWire`
    it was sent, and a `Session::new(&world, config, now)`.
@@ -102,7 +103,7 @@ All are environment variables read by tests; none is needed to run the game.
   (`tests/common/tape.rs`).
 - `MVS_TEST_RELAY=127.0.0.1:<port>`: `relay_client.rs` runs against a relay you started. `MVS_RELAY_AT=host:port`:
   `relay_queue.rs` runs against a deployed relay.
-- `MVS_TEST_MATCH_42_PORT=<port>` lets `path_referee.rs` run `a_modded_queue_match_uses_a_format_two_secondary`
+- `MVS_TEST_MATCH_42_PORT=<port>` lets `path_referee.rs` run both `format_two_secondary` tests
   with a 0.5.0 relay you started on 127.0.0.1 as the match server. It checks protocol 42 and match format 2.
   Without the switch both servers run the current code on loopback.
 - `MVS_EOS_DLL`, `MVS_EOS_CREDENTIALS`, `MVS_EOS_PAIR_ROLE`: the Epic tests (`eos_pair.rs`, `eos_path.rs`) contact

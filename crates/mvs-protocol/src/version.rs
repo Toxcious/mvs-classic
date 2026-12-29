@@ -46,7 +46,9 @@
 /// and Trick Shot.
 /// 45: custom lobbies agree on rotations and rules. Queue tickets include stages and backup fighters.
 /// queue.found identifies the shared mods and resolved picks. match.record drops its redundant modded field.
-pub const PROTOCOL: u32 = 45;
+/// 46: custom lobbies share fighters and selected stages across seated players. lobby.state signals a busy
+/// room to waiting spectators. A watcher joining at match start needs only the fighters actually picked.
+pub const PROTOCOL: u32 = 46;
 
 /// The version of what a server needs to know to referee another server's match (`crate::match_server`): a match's
 /// packets, the referee's rules and the match requests. Bumped by hand by a change to any of them, apart from

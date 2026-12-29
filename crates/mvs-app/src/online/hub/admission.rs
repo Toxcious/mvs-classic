@@ -1,11 +1,22 @@
-//! A lobby pins the enabled set at admission. Queue admission offers the player's
-//! own roster, then queue.found pins just the shared gameplay identities.
-//! The wire carries gameplay identities only, never the player's files.
+//! Advertise the enabled roster on entry. A queue pins its intersection at
+//! queue.found. A lobby keeps the offer for new draws, even after a stock game.
 
-use super::{ClientMessage, OnlineHub, PartyCmd, ServerMessage};
-use mvs_protocol::fighters::FighterRow;
-use mvs_protocol::messages::{LobbyErrorWhy, QueueWhy};
+use super::{ClientMessage, OnlineHub, PartyCmd};
+use mvs_protocol::fighters::{FighterRow, MAX_FIGHTERS};
+use mvs_protocol::roster::CHARACTERS;
 use mvs_ui::menu::online::{FighterPool, KickNote, OnlineEvent};
+
+pub(super) fn playable(fighters: &[FighterRow], character: &str, bot: bool) -> bool {
+    CHARACTERS.contains(&character) || (!bot && fighters.iter().any(|r| r.id == character))
+}
+
+pub(super) fn shared_fighters(local: &[FighterRow], shared: &[FighterRow]) -> Option<Vec<FighterRow>> {
+    if shared.len() > MAX_FIGHTERS || !shared.windows(2).all(|p| p[0].id < p[1].id) {
+        return None;
+    }
+    // Keep local names and links, as these need not match another player's.
+    shared.iter().map(|r| local.iter().find(|p| p.id == r.id && p.play == r.play).cloned()).collect()
+}
 
 #[derive(Default)]
 pub(super) struct Admission {
@@ -137,15 +148,6 @@ impl OnlineHub {
         }
     }
 
-    pub(super) fn refuse_fighters(&mut self, queue: bool) {
-        let reply = if queue {
-            ServerMessage::QueueState { on: false, why: Some(QueueWhy::Fighters), name: None }
-        } else {
-            ServerMessage::LobbyError { why: LobbyErrorWhy::Fighters, name: None }
-        };
-        self.message(reply, self.clock());
-    }
-
     fn fighter_error(&mut self, queue: bool, why: String) {
         eprintln!("mvs: online: cannot verify enabled fighters: {why}");
         self.admission.sent = None;
@@ -163,7 +165,10 @@ impl OnlineHub {
 
     fn admit(&mut self, mut m: ClientMessage, rows: Result<Vec<FighterRow>, String>) {
         let (target, queue) = match &mut m {
-            ClientMessage::LobbyJoin { fighters, .. } | ClientMessage::LobbyEnter { fighters, .. } => (fighters, false),
+            ClientMessage::LobbyJoin { fighters, mods, .. } | ClientMessage::LobbyEnter { fighters, mods, .. } => {
+                *mods = super::lobby_mods::inventory();
+                (fighters, false)
+            }
             ClientMessage::QueueJoin { fighters, stages, stock, modes, character, skin, backup, .. } => {
                 self.prepare_queue_mods(modes, character, skin, backup.as_deref(), stages, stock);
                 (fighters, true)
@@ -177,11 +182,9 @@ impl OnlineHub {
                     eprintln!("mvs: online: {} custom fighters enabled", rows.len());
                 }
                 target.clone_from(&rows);
-                if queue {
-                    // Page links aren't used in matchmaking. Keep the bounded ticket small.
-                    for row in target {
-                        row.page.clear();
-                    }
+                // Keep page links local. A full roster must fit beside the stage and rule offers.
+                for row in target {
+                    row.page.clear();
                 }
                 self.admission.pool = FighterPool::Ready(rows.clone());
                 self.admission.sent = Some(rows);
@@ -200,6 +203,7 @@ impl OnlineHub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mvs_protocol::messages::ServerMessage;
     use mvs_protocol::online::QueueMode;
 
     fn row() -> FighterRow {
@@ -219,7 +223,11 @@ mod tests {
         h.admission.pool = FighterPool::Ready(vec![row()]);
         h.refresh_fighters(0.0);
         assert_eq!(h.view().fighter_pool, FighterPool::Ready(vec![row()]));
-        h.admission.hold_for_test(ClientMessage::LobbyEnter { compat: "a".into(), fighters: Vec::new() });
+        h.admission.hold_for_test(ClientMessage::LobbyEnter {
+            compat: "a".into(),
+            fighters: Vec::new(),
+            mods: Default::default(),
+        });
         h.admission.pool = FighterPool::Checking;
         h.cancel_admission();
         h.refresh_fighters(1.0);
@@ -227,14 +235,16 @@ mod tests {
     }
 
     #[test]
-    fn pre_match_rechecks_gameplay_but_allows_local_names() {
+    fn each_lobby_draw_pins_a_local_subset_without_shrinking_the_next_offer() {
         let (mut h, w) = super::super::tests::hub();
         h.open(mvs_net::service::api::SessionTarget::Host, 0.);
-        h.admission.sent = Some(vec![row()]);
-        let begin = |fighter: FighterRow| {
+        let other = FighterRow { id: "mod.test.extra".into(), ..row() };
+        let local = vec![row(), other.clone()];
+        h.admission.sent = Some(local.clone());
+        let begin = |fighters: Vec<FighterRow>| {
             serde_json::from_value(serde_json::json!({
                 "t": "pm.begin", "id": "pm1", "kind": "lobby", "mode": null,
-                "teamStyle": 0, "map": "", "me": 0, "fighters": [fighter],
+                "teamStyle": 0, "map": "", "me": 0, "fighters": fighters,
                 "players": [
                     { "id": "a", "name": "Ann", "team": 0, "character": "", "skin": "", "bot": false },
                     { "id": "b", "name": "Bob", "team": 1, "character": "", "skin": "", "bot": false }
@@ -242,11 +252,23 @@ mod tests {
             }))
             .unwrap()
         };
-        h.message(begin(FighterRow { play: "b".repeat(64), ..row() }), 0.);
+        h.message(begin(vec![FighterRow { play: "b".repeat(64), ..row() }]), 0.);
         assert!(!h.playing);
         assert!(super::super::tests::sent(&w).contains(&ClientMessage::PmLeave.text()));
-        h.message(begin(FighterRow { name: "Two".into(), ..row() }), 1.);
-        assert!(h.playing);
+        h.message(begin(vec![FighterRow { id: "mod.test.unknown".into(), ..row() }]), 0.);
+        assert!(!h.playing);
+        for (offered, expected) in [
+            (vec![FighterRow { name: "Two".into(), ..row() }], vec![row()]),
+            (vec![], vec![]),
+            (local.clone(), local.clone()),
+        ] {
+            h.message(begin(offered), 1.);
+            assert!(h.playing);
+            assert_eq!(h.rotation.fighters(), expected);
+            assert_eq!(h.admission.pins(), local);
+            h.message(ServerMessage::PmEnd { why: mvs_protocol::messages::PmEndWhy::Error, name: String::new() }, 2.);
+            assert!(h.rotation.fighters().is_empty());
+        }
     }
 
     #[test]
@@ -254,8 +276,13 @@ mod tests {
         let (mut h, w) = super::super::tests::hub();
         h.open(mvs_net::service::api::SessionTarget::Host, 0.);
         for mut m in [
-            ClientMessage::LobbyEnter { compat: "a".into(), fighters: Vec::new() },
-            ClientMessage::LobbyJoin { compat: "b".into(), fighters: Vec::new(), lobby: "x".into() },
+            ClientMessage::LobbyEnter { compat: "a".into(), fighters: Vec::new(), mods: Default::default() },
+            ClientMessage::LobbyJoin {
+                compat: "b".into(),
+                fighters: Vec::new(),
+                lobby: "x".into(),
+                mods: Default::default(),
+            },
             ClientMessage::QueueJoin {
                 stages: Vec::new(),
                 stock: [0; 4],
@@ -289,15 +316,18 @@ mod tests {
             assert_eq!(invalid.fighter_pool, FighterPool::Invalid("broken".into()));
             assert!(invalid.events.contains(&error));
             assert!(!h.queue.as_ref().is_some_and(|q| q.searching));
-            h.admit(m.clone(), Ok(vec![row()]));
-            assert_eq!(h.view().fighter_pool, FighterPool::Ready(vec![row()]));
+            let local = FighterRow { page: "https://example.com/demo".into(), ..row() };
+            h.admit(m.clone(), Ok(vec![local.clone()]));
+            assert_eq!(h.view().fighter_pool, FighterPool::Ready(vec![local.clone()]));
             match &mut m {
-                ClientMessage::LobbyJoin { fighters, .. }
-                | ClientMessage::LobbyEnter { fighters, .. }
-                | ClientMessage::QueueJoin { fighters, .. } => fighters.push(row()),
+                ClientMessage::LobbyJoin { fighters, mods, .. } | ClientMessage::LobbyEnter { fighters, mods, .. } => {
+                    fighters.push(row());
+                    *mods = super::super::lobby_mods::inventory();
+                }
+                ClientMessage::QueueJoin { fighters, .. } => fighters.push(row()),
                 _ => unreachable!(),
             }
-            assert_eq!(h.admission.pins(), &[row()]);
+            assert_eq!(h.admission.pins(), &[local]);
             assert_eq!(sent().last(), Some(&m.text()));
             h.admission.waiting = Some(Box::new(m));
             if matches!(h.admission.waiting.as_deref(), Some(ClientMessage::QueueJoin { .. })) {

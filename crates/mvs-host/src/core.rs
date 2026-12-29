@@ -6,7 +6,7 @@
 use indexmap::{IndexMap, IndexSet};
 use mvs_protocol::agreement::{CHECK_BYTES, PROPOSAL_BYTES};
 use mvs_protocol::chat::ChatGate;
-use mvs_protocol::fighters::{FIGHTERS_BYTES, FighterRow};
+use mvs_protocol::fighters::{FighterRow, LOBBY_BYTES, LobbyMods, ModKey};
 use mvs_protocol::loadout::NetLoadout;
 use mvs_protocol::lobby_listing::{LISTING_V, ListingState, LobbyListing, listing_text};
 use mvs_protocol::lobby_rules::LobbyRules;
@@ -35,7 +35,7 @@ const TEXT_PER_SEC: f64 = 20.0;
 const TEXT_BURST: f64 = 40.0;
 // The queue: a link's queue.join has a budget of its own (a game sends one per search; a burst of 4, then one every
 // 2 s; past it the join is answered queue.state off, 'error'). The waiting groups are looked at for their bot fill
-// every QUEUE_BEAT_MS. In a custom session the same budget bounds fighter lists sent on rejected joins.
+// every QUEUE_BEAT_MS. In a custom session this bounds mod lists and repeated agreement snapshots.
 const JOIN_PER_SEC: f64 = 0.5;
 const JOIN_BURST: f64 = 4.0;
 pub(crate) const QUEUE_BEAT_MS: f64 = 250.0;
@@ -69,8 +69,8 @@ const TELL_MAX: usize = PROFILE_MAX + 1024;
 /// first) and its own cap; None: MAX_MESSAGE.
 const LONG: [(&str, &str, usize); 8] = [
     ("profile.tell", r#"{"t":"profile.tell""#, TELL_MAX),
-    ("lobby.enter", r#"{"t":"lobby.enter""#, FIGHTERS_BYTES),
-    ("lobby.join", r#"{"t":"lobby.join""#, FIGHTERS_BYTES),
+    ("lobby.enter", r#"{"t":"lobby.enter""#, LOBBY_BYTES),
+    ("lobby.join", r#"{"t":"lobby.join""#, LOBBY_BYTES),
     ("lobby.propose", r#"{"t":"lobby.propose""#, PROPOSAL_BYTES),
     ("lobby.check", r#"{"t":"lobby.check""#, CHECK_BYTES),
     ("lobby.setMaps", r#"{"t":"lobby.setMaps""#, 12 * 1024),
@@ -84,6 +84,8 @@ pub(crate) const INVITED_MAX: usize = 256;
 pub(crate) type MatchId = u32;
 /// A pre-match record of the core.
 pub(crate) type PmId = u32;
+/// A pre-match and its game number. A rematch reuses the pre-match record.
+type WatchRound = (PmId, u32);
 /// A queue ticket of the core.
 pub(crate) type TicketId = u32;
 /// A match record to be.
@@ -153,11 +155,17 @@ pub(crate) struct Client {
     pub listed: bool,
     /// a member of the session's lobby
     pub in_lobby: bool,
+    /// The enabled rows on this link, sorted and validated at its latest lobby entry.
+    pub lobby_fighters: Vec<FighterRow>,
+    /// Stage and rule listings for the Mods page. Gameplay still requires a checked proposal.
+    pub lobby_mods: LobbyMods,
     pub match_id: Option<MatchId>,
     pub slot: i32,
     pub loaded: bool,
     /// a spectator's lobby pre-match (pm.begin to match.start): it picks nothing and is not waited for
     pub watch_pm: Option<PmId>,
+    /// A spectator chose Back to Lobby during picks or perks. Skip this game's reveal and catch-up.
+    pub declined_watch: Option<WatchRound>,
     /// the match it watches as a spectator (match.start to its leave or the match's end), at `watcher`
     pub watching: Option<MatchId>,
     /// its watcher index in the match it watches or the pre-match it waits in (`MatchSetupWire::spectators`)
@@ -237,7 +245,7 @@ pub(crate) struct Match {
     pub by: Option<ConnKey>,
     /// (the port's own) a lobby match's pm.begin and match.start as a spectator's (`watcher` none, set per
     /// spectator): what one who joins it under way is sent (`Core::watch_late`)
-    pub watch_begin: Option<PmBegin>,
+    pub watch_begin: Option<(WatchRound, PmBegin)>,
     pub watch_start: Option<MatchStartMsg<MatchSetupWire>>,
     /// from the go: match.go's peers and referee, for a spectator who joins later
     pub go: Option<(Vec<String>, String)>,
@@ -392,7 +400,7 @@ pub(crate) struct Lobby {
     pub id: String,
     pub rules: LobbyRules,
     pub members: IndexMap<String, ConnKey>,
-    /// the members whose lobby screen is up (lobby.enter; nobody's once a match starts)
+    /// Members on the lobby screen, including spectators waiting for a compatible match.
     pub up: IndexSet<String>,
     pub match_id: Option<MatchId>,
     /// its start's pre-match (pm.begin to match.start)
@@ -407,8 +415,10 @@ pub(crate) struct Lobby {
     /// (the port's own) Winner Stays On's stop: its timer (the lobby's `rules.stop` while it runs) and when it ends
     pub stop_timer: Option<TimerId>,
     pub stop_at: f64,
-    /// Frozen at creation, including for spectators and members joining a running match.
-    pub fighters: Vec<FighterRow>,
+    /// Last activity state reported to the lobby screens left behind by a set.
+    pub reported_busy: bool,
+    /// The leader's exclusions for this lobby, sorted by kind and id. They survive a change of seats or leader.
+    pub disabled_mods: Vec<ModKey>,
     pub checks: crate::agreement::Checks,
 }
 
@@ -652,10 +662,13 @@ impl Core {
             open: true,
             listed: true,
             in_lobby: false,
+            lobby_fighters: Vec::new(),
+            lobby_mods: LobbyMods::default(),
             match_id: None,
             slot: -1,
             loaded: false,
             watch_pm: None,
+            declined_watch: None,
             watching: None,
             watcher: 0,
             late_watch: false,
@@ -839,7 +852,11 @@ impl Core {
     /// The end of a call: the links whose send failed on the way are closed and out of everything, the records of
     /// what is over are let go, and the owner hears of a new listing.
     fn settle(&mut self) {
-        while !self.faulty.is_empty() {
+        loop {
+            self.publish_lobby_activity();
+            if self.faulty.is_empty() {
+                break;
+            }
             let k = self.faulty.remove(0);
             if let Some(c) = self.clients.get_mut(&k) {
                 c.conn.close(HostWhy::LinkError);
@@ -888,11 +905,7 @@ impl Core {
             players: count(players),
             humans: count(humans),
             slots: count(slots),
-            state: if l.match_id.is_some() || l.pm.is_some() || l.set.is_some() {
-                ListingState::Match
-            } else {
-                ListingState::Lobby
-            },
+            state: if l.busy() { ListingState::Match } else { ListingState::Lobby },
             time: r.match_duration,
             ringouts: r.num_ringouts_for_win,
             hazards: r.allow_hazards,
@@ -1096,6 +1109,7 @@ impl Core {
             "lobby.setMaps" => self.on_lobby_set_maps(k, m),
             "lobby.propose" => self.on_lobby_propose(k, m),
             "lobby.check" => self.on_lobby_check(k, m),
+            "lobby.setMod" => self.on_lobby_set_mod(k, m),
             "lobby.setOption" => self.on_lobby_set_option(k, m),
             "lobby.setName" => self.on_lobby_set_name(k, m),
             "lobby.addBot" => self.on_lobby_add_bot(k, m),
@@ -1137,7 +1151,7 @@ impl Core {
 }
 
 /// The message types the core answers (the handlers).
-const HANDLERS: [&str; 50] = [
+const HANDLERS: [&str; 51] = [
     "hello",
     "ping",
     "profile.icon",
@@ -1153,6 +1167,7 @@ const HANDLERS: [&str; 50] = [
     "lobby.setMaps",
     "lobby.propose",
     "lobby.check",
+    "lobby.setMod",
     "lobby.setOption",
     "lobby.setName",
     "lobby.addBot",

@@ -120,7 +120,8 @@ fn session() -> SessionView {
         lobby: None,
         queued: false,
         link: Some(SessionLink::Relay),
-        fighters: Vec::new(),
+        mods: Default::default(),
+        more_mods: false,
     }
 }
 

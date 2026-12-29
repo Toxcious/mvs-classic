@@ -207,7 +207,8 @@ impl Motion {
             let c = t.widget_mut(parts.clip);
             c.offsets = Margin { l: x + BORDER, t: BORDER, r: cw, b: chh };
             c.paint_order = 2;
-            c.opacity = if open { 1.0 } else { 0.45 };
+            let skipped = k > 0 && board.skipped.contains_key(&board.places[k - 1].variant().map.name);
+            c.opacity = if open && !skipped { 1.0 } else { 0.45 };
             let p = t.widget_mut(parts.picture);
             if parts.face.is_none() {
                 // Keep off-screen neighbours navigable without drawing full-size

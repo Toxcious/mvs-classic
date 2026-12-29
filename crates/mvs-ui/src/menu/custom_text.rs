@@ -7,30 +7,26 @@ pub mod local;
 /// The custom lobby's start blocker of a match whose enabled maps hold none of it (a big match's, or teams on 1 vs 1
 /// maps), in the words of the build's "Too many players for selected game mode".
 pub const BLOCKER_NO_BIG_MAP: &str = "Too many players for selected maps";
-pub const MATCH_CONTENT_CHANGED: &str = "Check that the stage and rules match the lobby";
+pub const MATCH_CONTENT_CHANGED: &str = "Check that your fighters, stage and rules match the game";
 pub const STAGE_LIMIT: &str = "Choose up to 64 stages for an online game";
 pub const STAGES_PENDING: &str = "Checking stages and rules";
-pub const KEEP_SHARED: &str = "Keep shared stages";
-pub const CHANGE_STAGES: &str = "Choose stages";
-pub const NO_SHARED: &str = "Choose a standard stage or change the rules";
-pub const STAGE_CONFLICTS: &str = "Stage compatibility";
-pub const REVIEW_STAGES: &str = "Review stages";
+pub const NO_SHARED: &str = "No shared stages. Check your map selection and rules.";
 pub const BACK_TO_LOBBY: &str = "Back";
+pub const WAIT_TO_WATCH: &str = "Waiting to spectate";
+pub const MATCH_IN_PROGRESS: &str = "Match in progress";
 
-pub fn mod_check(player: &str, item: &str, needed: Option<&str>, status: &mvs_protocol::agreement::Check) -> String {
+pub const MOD_DISABLED_LIMIT: &str = "Turn a mod back on before switching off another";
+pub const MOD_DISABLED: &str = "Off for this lobby";
+
+pub fn stage_problem(player: &str, status: &mvs_protocol::agreement::Check) -> String {
     use mvs_protocol::agreement::Check;
     match status {
-        Check::Checking => format!("{player} is checking {item}"),
-        Check::Missing => format!("{player} needs {item} · Get it from the creator"),
-        Check::Disabled => format!("{player} disabled {item} · Enable it in the launcher"),
-        Check::Invalid => format!("{player} · Check the files for {item} in the launcher"),
-        Check::Unsupported => format!("{player} · Check teams, stage and rules for {item}"),
-        Check::Different(installed) => {
-            let installed = installed.get(..10).unwrap_or(installed);
-            let need = needed.and_then(|s| s.get(..10)).unwrap_or_default();
-            format!("{player} has {item} {installed} · Get {need} from the creator")
-        }
-        Check::Available => String::new(),
+        Check::Missing => format!("{player} doesn't have this stage"),
+        Check::Disabled => format!("{player} has this stage turned off"),
+        Check::Invalid => format!("{player} couldn't load this stage"),
+        Check::Unsupported => "Unavailable with these teams or rules".into(),
+        Check::Different(_) => format!("{player} has a different stage version"),
+        Check::Checking | Check::Available => String::new(),
     }
 }
 
@@ -589,7 +585,7 @@ pub const FIGHTER_FAILED: &str = "The match stopped because a custom fighter cou
 pub const MOD_SCRIPT_FAILED: &str = "The match stopped because a mod script could not run.";
 pub const FIGHTER_QUEUE_ERROR: &str =
     "The game couldn't verify the fighters for this match. Check Mods in the launcher.";
-pub const FIGHTER_JOIN_ERROR: &str = "To join, enable the same custom fighters with matching gameplay files.";
+pub const FIGHTER_JOIN_ERROR: &str = "Check your mods in the launcher before joining.";
 pub const FIGHTERS_CHECKING: &str = "Checking fighters...";
 pub const FIGHTERS_INVALID: &str = "Check fighter files";
 pub const ORIGINAL_POOL: &str = "Original roster";
@@ -619,15 +615,28 @@ pub fn fighter_pool(count: usize) -> String {
         _ => format!("{count} custom fighters"),
     }
 }
-pub const FIGHTER_CHANGES: &str = "To join, change these fighters in the launcher";
-pub const FIGHTER_ENABLE: &str = "Install or turn on";
-pub const FIGHTER_DISABLE: &str = "Turn off";
-pub const FIGHTER_UPDATE: &str = "Match the lobby's gameplay files";
-pub fn fighters_button(count: usize) -> String {
-    format!("FIGHTERS {count}")
+pub const LOBBY_MODS: &str = "Mods";
+pub const MOD_LIMIT_NOTICE: &str = "Showing up to 64 per type per player";
+pub const LOBBY_MODS_TITLE: &str = "Lobby Mods";
+pub const MOD_ON: &str = "ON";
+pub const MOD_OFF: &str = "OFF";
+pub const MOD_HAS: &str = "Has mod";
+pub const MOD_MISSING: &str = "Missing";
+pub const MOD_OTHER: &str = "Other version";
+pub const MOD_UNKNOWN: &str = "?";
+pub const MOD_POOL: &str = "MATCH POOL";
+pub const MOD_BLOCKED: &str = "BLOCKED";
+pub const MOD_ROOM_OFF: &str = "OFF FOR THIS LOBBY";
+pub fn mod_player_count(count: usize) -> String {
+    if count == 1 { "1 player".into() } else { format!("{count} players") }
 }
-pub fn fighters_ready(count: usize) -> String {
-    if count == 1 { "1 fighter enabled".into() } else { format!("{count} fighters enabled") }
+pub fn mod_type(kind: mvs_protocol::fighters::ModKind) -> &'static str {
+    use mvs_protocol::fighters::ModKind;
+    match kind {
+        ModKind::Fighter => "FIGHTER",
+        ModKind::Stage => "STAGE",
+        ModKind::Rule => "RULE",
+    }
 }
 pub fn fighter_version(name: &str, version: u32) -> String {
     format!("{name} v{version}")

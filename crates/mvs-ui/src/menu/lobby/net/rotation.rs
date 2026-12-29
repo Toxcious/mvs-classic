@@ -3,24 +3,74 @@
 use std::collections::BTreeMap;
 
 use mvs_protocol::agreement::{Agreement, Check, MAX_STAGES, Proposal, Reply, RuleRef, StageRef, package_map};
+use mvs_protocol::fighters::ModKind;
+use mvs_protocol::lobby_rules::{LobbyData, LobbyPlayer};
 use mvs_protocol::messages::ClientMessage;
 use mvs_protocol::weather::Weather;
 
-use super::{ChatKind, ChatLine, LobbyEvent, LobbyNote, NetLobby};
+use super::{LobbyEvent, LobbyNote, NetLobby};
 use crate::menu::custom_text;
 
 #[derive(Debug, Default)]
 pub(super) struct Rotation {
+    /// The checks use the rules that remain after the host compares the active players.
     proposal: Proposal,
+    /// The leader's full preferences when only a subset is playable.
+    selected_rules: Option<Vec<RuleRef>>,
     generation: Option<u64>,
     checks: BTreeMap<String, Reply>,
+    /// A player taking a free seat mid-set cannot change the confirmed rotation.
+    humans: Vec<String>,
     requested: Option<Proposal>,
     awaiting: bool,
 }
 
 impl NetLobby {
     pub fn selected_rules(&self) -> &[RuleRef] {
-        &self.rotation.requested.as_ref().unwrap_or(&self.rotation.proposal).rules
+        let r = &self.rotation;
+        if let Some(p) = &r.requested {
+            return &p.rules;
+        }
+        r.selected_rules.as_deref().unwrap_or(&r.proposal.rules)
+    }
+
+    /// Only confirmed selections are labeled as in use or skipped in the Mods list.
+    pub fn rule_active(&self, id: &str) -> Option<bool> {
+        if self.rotation.awaiting
+            || self.rotation.requested.is_some()
+            || !self.selected_rules().iter().any(|r| r.id == id)
+        {
+            return None;
+        }
+        // The current set keeps its agreed rules even when a new player joins a free seat.
+        if !self.busy {
+            for p in self.rules.teams.iter().flatten().filter(|p| !p.is_bot) {
+                let reply = self.rotation.checks.get(&p.account_id)?;
+                if reply.rules.iter().any(|c| *c != Check::Available) {
+                    return None;
+                }
+            }
+        }
+        Some(self.rotation.proposal.rules.iter().any(|r| r.id == id))
+    }
+
+    /// The Mods page groups selected stages by the completed checks for these settings.
+    /// An unselected or pending stage still uses the players' inventory report.
+    pub fn stage_active(&self, map: &str) -> Option<bool> {
+        let r = &self.rotation;
+        if r.awaiting || r.requested.is_some() {
+            return None;
+        }
+        let i = r.proposal.stages.iter().position(|s| s.map == map)?;
+        let mut active = !self.mod_disabled(ModKind::Stage, map);
+        for id in &r.humans {
+            let reply = r.checks.get(id)?;
+            if reply.rules.iter().any(|c| *c != Check::Available) || reply.stages.contains(&Check::Checking) {
+                return None;
+            }
+            active &= reply.stages.get(i)? == &Check::Available;
+        }
+        Some(active)
     }
 
     pub fn set_rules(&mut self, mut rules: Vec<RuleRef>) {
@@ -39,11 +89,21 @@ impl NetLobby {
 
     /// State and its proposal can arrive on separate frames. In particular a returning leader must not
     /// send the kept weather of an ordinary map as a plain rotation and inadvertently clear active rules.
-    pub(super) fn expect_proposal(&mut self, entering: bool, active: bool) {
+    pub(super) fn expect_proposal(&mut self, entering: bool, data: &LobbyData, mods_changed: bool) {
         if entering {
             self.rotation = Rotation::default();
         }
-        self.rotation.awaiting = active && self.rotation.proposal == Proposal::default();
+        // Never start a new pair on replies collected while one of them was a spectator.
+        // Changes during a set leave the agreement pinned until the players return.
+        // A new name or icon does not trigger a new agreement on the host.
+        fn seat(player: &LobbyPlayer) -> (&str, bool) {
+            (&player.account_id, player.is_bot)
+        }
+        let same_seats = self.rules.teams.len() == data.teams.len()
+            && self.rules.teams.iter().zip(&data.teams).all(|(a, b)| a.iter().map(seat).eq(b.iter().map(seat)));
+        let changed = !data.busy && (mods_changed || !same_seats || self.rules.leader_id != data.leader_id);
+        let empty = self.rotation.proposal == Proposal::default() && self.rotation.selected_rules.is_none();
+        self.rotation.awaiting = data.proposal && (self.rotation.awaiting || changed || empty);
     }
 
     pub fn awaiting_proposal(&self) -> bool {
@@ -86,7 +146,10 @@ impl NetLobby {
             self.emit(LobbyEvent::Error(LobbyNote::StageLimit));
             return;
         }
-        if rules.is_empty() && !maps.iter().any(|m| package_map(m)) {
+        // Winner Stays On starts the next pair without a new start request from the leader.
+        // Check replacements even when every new map is standard and absent from the previous draw.
+        let new_rotation = self.rules.stop.is_some() && !maps.is_empty();
+        if !new_rotation && rules.is_empty() && !maps.iter().any(|m| package_map(m)) {
             if self.has_proposal() {
                 self.await_proposal(Proposal::default());
             }
@@ -103,7 +166,7 @@ impl NetLobby {
             .collect();
         let proposal = Proposal { stages, rules };
         if proposal.valid() {
-            if self.rotation.proposal != proposal {
+            if self.rotation.proposal.stages != proposal.stages || self.selected_rules() != proposal.rules {
                 self.await_proposal(proposal.clone());
             }
             self.send(ClientMessage::LobbyPropose(proposal));
@@ -124,17 +187,25 @@ impl NetLobby {
     }
 
     pub(super) fn proposed(&mut self, a: &Agreement) {
-        if !a.proposal.valid() || self.rotation.generation.is_some_and(|g| g > a.generation) {
+        if !a.valid() || self.rotation.generation.is_some_and(|g| g > a.generation) {
             return;
         }
         if self.rotation.generation != Some(a.generation) {
             self.rotation.checks.clear();
         }
         self.rotation.generation = Some(a.generation);
-        if self.rotation.requested.as_ref() == Some(&a.proposal) {
+        self.rotation.humans.clone_from(&a.players);
+        self.rotation.humans.retain(|id| self.rules.find(id).is_none_or(|p| !p.is_bot));
+        if self
+            .rotation
+            .requested
+            .as_ref()
+            .is_some_and(|p| p.stages == a.proposal.stages && p.rules == a.selected_rules())
+        {
             self.rotation.requested = None;
         }
         self.rotation.proposal.clone_from(&a.proposal);
+        self.rotation.selected_rules.clone_from(&a.selected_rules);
         if std::mem::take(&mut self.rotation.awaiting) {
             self.emit(LobbyEvent::EnabledMapsUpdated(self.rules.enabled_maps.clone()));
         }
@@ -151,39 +222,33 @@ impl NetLobby {
         }
         self.rotation.checks.insert(id.to_owned(), reply.clone());
         self.emit(LobbyEvent::AgreementUpdated);
-        if id == self.my_id() || (self.am_i_leader() && !self.rules.is_spectator(id)) {
-            for text in self.problems(id) {
-                self.add_chat(ChatLine {
-                    from: String::new(),
-                    name: String::new(),
-                    to: ChatKind::Compatibility,
-                    text,
-                    mine: false,
-                });
-            }
-        }
     }
 
-    fn problems(&self, id: &str) -> Vec<String> {
-        let mut out = Vec::new();
-        let Some(reply) = self.rotation.checks.get(id) else { return out };
-        let who = self.rules.find(id).map_or(id, |p| p.username.as_str());
-        for (r, c) in self.rotation.proposal.rules.iter().zip(&reply.rules) {
-            if !matches!(c, Check::Checking | Check::Available) {
-                out.push(custom_text::mod_check(who, &r.id, Some(&r.revision), c));
-            }
+    /// One reason why the current players will skip a selected stage.
+    pub fn stage_problem(&self, map: &str) -> Option<String> {
+        if self.mod_disabled(ModKind::Stage, map) {
+            return Some(custom_text::MOD_DISABLED.into());
         }
-        for (s, c) in self.rotation.proposal.stages.iter().zip(&reply.stages) {
-            if !matches!(c, Check::Checking | Check::Available) {
-                let id = s.map.strip_prefix("map_stage_").unwrap_or(&s.map);
-                out.push(custom_text::mod_check(who, id, s.revision.as_deref(), c));
-            }
+        if self.rotation.awaiting || self.rotation.requested.is_some() {
+            return None;
         }
-        out
+        let i = self.rotation.proposal.stages.iter().position(|s| s.map == map)?;
+        self.rules.teams.iter().flatten().filter(|p| !p.is_bot).find_map(|p| {
+            let c = self.rotation.checks.get(&p.account_id)?.stages.get(i)?;
+            (!matches!(c, Check::Checking | Check::Available)).then(|| custom_text::stage_problem(&p.username, c))
+        })
     }
 
-    /// Readiness and file availability are independent, including for the leader. A spectator needs only
-    /// the drawn stage, so their own problems are shown locally but never prevent the players starting.
+    fn playable_stages(&self) -> Option<Vec<&StageRef>> {
+        let humans = self.rules.teams.iter().flatten().filter(|p| !p.is_bot);
+        let mut stages =
+            self.rotation.proposal.shared_stages(humans.map(|p| self.rotation.checks.get(&p.account_id)))?;
+        stages.retain(|row| !self.mod_disabled(ModKind::Stage, &row.map));
+        Some(stages)
+    }
+
+    /// Readiness and file availability are independent. Wait for every seated player to finish
+    /// checking the shared rules, then require at least one stage in common.
     pub fn content_blocker(&self) -> Option<String> {
         if self.rotation.awaiting || self.rotation.requested.is_some() {
             return Some(custom_text::STAGES_PENDING.into());
@@ -191,44 +256,10 @@ impl NetLobby {
         if !self.has_proposal() {
             return self.rules.enabled_maps.iter().any(|m| package_map(m)).then(|| custom_text::STAGES_PENDING.into());
         }
-        let mut pending = false;
-        for p in self.rules.players().iter().filter(|p| !p.is_bot) {
-            let id = &p.account_id;
-            if let Some(problem) = self.problems(id).into_iter().next() {
-                return Some(problem);
-            }
-            pending |= self
-                .rotation
-                .checks
-                .get(id)
-                .is_none_or(|r| r.stages.iter().chain(&r.rules).any(|c| *c != Check::Available));
+        match self.playable_stages() {
+            None => Some(custom_text::STAGES_PENDING.into()),
+            Some(rows) if rows.is_empty() => Some(custom_text::NO_SHARED.into()),
+            Some(_) => None,
         }
-        pending.then(|| custom_text::STAGES_PENDING.into())
-    }
-
-    pub fn local_problem(&self) -> Option<String> {
-        self.problems(self.my_id()).into_iter().next()
-    }
-
-    /// None while a reply is outstanding, or when dropping stages cannot help.
-    pub fn shared_stages(&self) -> Option<Vec<(String, Weather)>> {
-        if self.rotation.requested.is_some() {
-            return None;
-        }
-        let rows = &self.rotation.proposal.stages;
-        let mut shared = vec![true; rows.len()];
-        for p in self.rules.players().iter().filter(|p| !p.is_bot) {
-            let reply = self.rotation.checks.get(&p.account_id)?;
-            for (keep, c) in shared.iter_mut().zip(&reply.stages) {
-                if *c == Check::Checking {
-                    return None;
-                }
-                *keep &= *c == Check::Available;
-            }
-        }
-        if shared.iter().all(|ok| *ok) {
-            return None;
-        }
-        Some(rows.iter().zip(shared).filter(|(_, ok)| *ok).map(|(s, _)| (s.map.clone(), s.weather)).collect())
     }
 }
