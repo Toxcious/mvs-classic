@@ -741,8 +741,12 @@ impl CustomGame {
         let link = lobby_link(self.lobby(), o);
         let local = matches!(link, Some(SessionLink::Local(_)));
         if self.local_shown != Some(local) {
+            let changed = self.local_shown.is_some();
             self.local_shown = Some(local);
             self.show_code(cx);
+            if changed && !self.lobby().selected_rules().is_empty() {
+                self.update_start_match_enabled(cx);
+            }
         }
         let Some(l) = self.link_line.as_mut() else { return };
         if l.shown == link {
@@ -2013,8 +2017,9 @@ impl CustomGame {
             out.push(custom_text::BLOCKER_NO_BIG_MAP);
         }
         out.extend(l.get_start_match_blockers());
-        // Online checks the actual players' files, even when a spectator leads the lobby.
-        if !l.online()
+        // The network service also hosts offline rooms. Only a connected room may skip
+        // rules that the seated players do not share.
+        if self.local()
             && let Some(problem) = cx.view.rule_library.blocker(l.selected_rules(), l.rules())
         {
             out.push(problem);
@@ -2207,7 +2212,7 @@ impl CustomGame {
         let maps = if shape.big { cx.view.multiplayer_maps() } else { cx.view.soft_maps(&LOBBY_MAP_ROTATIONS) };
         let fits = |m: &String| {
             // Online the room can skip a rule that the seated players do not share.
-            if !self.lobby().online()
+            if self.local()
                 && !self.lobby().selected_rules().is_empty()
                 && !(cx.view.rule_library.supports)(self.lobby().selected_rules(), m)
             {

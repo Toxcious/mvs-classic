@@ -424,6 +424,54 @@ fn the_selected_fighter_allowance_grows_inside_the_normal_limit() {
     }
 }
 
+/// The picker joins second. With the earlier ticket they pay 15 ms and use a backup.
+/// A shared opponent at exactly 30 ms should get the match when the window closes.
+#[test]
+fn the_pick_preference_survives_an_incompatible_first_ticket() {
+    let fox = "mod.ann.fox";
+    let row = json!({"id":fox, "name":"Fox", "version":1, "play":"a".repeat(64)});
+    for (open, owl, fast, shared, keep) in [
+        (true, false, 28, 58, true),   // +15 ms
+        (true, true, 28, 58, true),    // no opponent supports the first ticket's own pick
+        (true, false, 28, 59, false),  // +15.5 ms
+        (true, false, 50, 80, false),  // +15 ms but 41 ms exceeds the normal 40 ms limit
+        (false, false, 28, 58, false), // a hosted queue must include its host
+        (false, true, 28, 58, false),
+    ] {
+        let mut r = if open { Run::open() } else { session(SessionKind::Queue, "p0") };
+        let (first, picker, other) = (r.player(0), r.player(1), r.player(2));
+        if owl {
+            r.send(
+                &first,
+                &json!({"t":"queue.join","modes":["1v1"],"character":"mod.ann.owl",
+                    "fighters":[{"id":"mod.ann.owl","name":"Owl","version":1,"play":"b".repeat(64)}],
+                    "backup":{"character":"finn","skin":""},"rtt":fast,"skin":"","compat":"c1"}),
+            );
+        } else {
+            r.join(&first, "1v1", Some(f64::from(fast)));
+        }
+        r.send(
+            &picker,
+            &json!({"t":"queue.join","modes":["1v1"],"character":fox,"fighters":[row],
+                "backup":{"character":"taz","skin":""},"rtt":2,"skin":"","compat":"c1"}),
+        );
+        r.send(
+            &other,
+            &json!({"t":"queue.join","modes":["1v1"],"character":"jake","fighters":[row],
+                "rtt":shared,"skin":"","compat":"c1"}),
+        );
+        r.advance(9_999.);
+        assert!(found_of(&picker).is_none());
+        r.advance(1.);
+        let game = found_of(&picker).expect("no delay after the window");
+        let (opponent, waiting, choice) = if keep { (&other, &first, fox) } else { (&first, &other, "taz") };
+        assert_eq!(found_of(opponent), Some(game), "open {open}, owl {owl}, RTTs {fast} and {shared}");
+        assert_eq!(found_of(waiting), None);
+        let found = &picker.of("queue.found")[0];
+        assert!(found["players"].as_array().unwrap().iter().any(|p| p["character"] == choice));
+    }
+}
+
 /// A slightly slower fourth player can keep all three primary choices. The intermediate
 /// candidate would save Fox by losing both Owls. With two partners we may save only one.
 #[test]

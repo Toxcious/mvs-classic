@@ -1697,6 +1697,46 @@ fn an_unshared_rule_is_skipped_without_a_prompt_or_a_settings_edit() {
 }
 
 #[test]
+fn an_offline_session_keeps_the_leaders_rules_and_filters_incompatible_maps() {
+    use mvs_ui::menu::custom_text::{RULE_MAP_REQUIRES, RULE_MODE_REQUIRES};
+
+    let Some(e) = env() else { return };
+    let (mut l, data) = rotation_with(e, "map_custom_moonbridge", 1);
+    shared_rules(&mut l);
+    // The host skipped the second rule. An offline room must still meet the leader's selection.
+    let library = &mut l.screen.view.rule_library;
+    library.choices[1].mode = true;
+    library.supports = |rules, map| rules.len() < 2 || map != "map_custom_moonbridge";
+    let stocks = |l: &mut Lobby, on| {
+        let mut data = data.clone();
+        data.options.stocks = on;
+        l.screen.view.session.online.events = vec![OnlineEvent::Server(Box::new(ServerMessage::LobbyState {
+            id: "L1".into(),
+            ev: "options".into(),
+            data,
+            who: None,
+        }))];
+        l.frames(3, &[]);
+    };
+    stocks(&mut l, true);
+    assert!(l.start_on(), "an online room can play with the shared rules");
+    l.link(SessionLink::Local(LocalReason::MadeOffline));
+    assert!(!l.start_on());
+    assert_eq!(l.error_line().as_deref(), Some(RULE_MODE_REQUIRES));
+    stocks(&mut l, false);
+    assert_eq!(l.error_line().as_deref(), Some(RULE_MAP_REQUIRES));
+
+    let _ = l.maps_sent();
+    l.click(l.find("customGame", "SelectMapsButton"));
+    l.frames(40, &[]);
+    let allowed = LobbyRules::new().enabled_maps[0].clone();
+    assert_eq!(l.ticked(), std::slice::from_ref(&allowed));
+    l.key("V");
+    l.frames(30, &[]);
+    assert_eq!(l.maps_sent(), [vec![(allowed, Weather::DEFAULT)]], "the closed map stays removed");
+}
+
+#[test]
 fn the_rule_checklist_proposes_exact_sorted_references() {
     use mvs_protocol::agreement::RuleRef;
     use mvs_ui::menu::widgets::custom_settings::RuleChoice;

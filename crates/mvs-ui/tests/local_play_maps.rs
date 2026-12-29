@@ -488,6 +488,43 @@ fn second_pad_can_open_and_close_its_own_perks_without_resetting_the_lobby() {
     ready(&mut m);
 }
 
+#[cfg(feature = "custom-fighters")]
+#[test]
+fn a_new_variant_starts_with_its_own_signature_and_recommended_perks() {
+    use mvs_ui::menu::lobby::loadout::simulate_perk_unlock;
+
+    let Some(mut env) = env() else { return };
+    let menu = Arc::get_mut(&mut env.bundle).unwrap().menu.as_mut().unwrap();
+    // Two fighter tiles and Random. Only the original is in the imported menu.
+    menu.roster.retain(|r| r.fighter.as_deref() == Some("shaggy"));
+    let mut row = menu.roster[0].clone();
+    let mut info = menu.fighters["shaggy"].clone();
+    let id = "mod.test.alternate";
+    row.fighter = Some(id.into());
+    row.slug = id.into();
+    info.slug = id.into();
+    let mut slots = simulate_perk_unlock(menu, "shaggy", 8);
+    let mut signature = menu.perks[&slots[0]].clone();
+    signature.slug = format!("{id}#{}", slots[0]);
+    signature.fighter = Some(id.into());
+    slots[0].clone_from(&signature.slug);
+    let expected = [
+        signature.slug.clone(),
+        menu.perks[&slots[1]].slug.clone(),
+        menu.perks[&slots[2]].slug.clone(),
+        menu.perks[&slots[3]].slug.clone(),
+    ];
+    info.signatures = vec![signature];
+    info.perks.as_mut().unwrap().recommended = slots;
+    let mut m = open_local_play(env, 1, InputSource::Kbm);
+    m.screen.view.set_packages(vec![(row, info)]);
+    m.frames(3, &[]);
+    m.at(1050., 210.);
+    let player = &m.env.prefs.local_play.players[0];
+    assert_eq!(player.character_slug, id);
+    assert_eq!(player.perk_slugs, expected);
+}
+
 #[test]
 fn mouse_changes_one_perk_and_the_loadout_survives_reopening() {
     let Some(env) = env() else { return };

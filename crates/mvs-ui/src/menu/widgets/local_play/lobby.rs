@@ -2,7 +2,6 @@
 //! A human owns their input settings even when a CPU is inserted ahead of them.
 use super::{Cx, LocalPlay, Manager, SkinInfo, local_player_devices, show_modal_generic, style_of};
 use crate::menu::custom_text::local_lobby as words;
-use crate::menu::lobby::loadout::simulate_perk_unlock;
 use crate::menu::local_play_match::{claim_organiser_keyboard, offer_organiser_keyboard};
 use mvs_settings::{LocalPlayPlayer, LocalPlaySettings};
 
@@ -93,9 +92,8 @@ impl Seat {
             .cloned();
         self.perks = if let Some(p) = saved {
             p.perk_slugs.clone()
-        } else if let Some(m) = cx.view.bundle.menu.as_ref() {
-            let ids = simulate_perk_unlock(m, key, 8);
-            std::array::from_fn(|j| m.perks.get(&ids[j]).map(|p| p.slug.clone()).unwrap_or_default())
+        } else if let Some(data) = &f.perks {
+            super::picker::default_perks(cx, key, data)
         } else {
             Default::default()
         };

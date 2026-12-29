@@ -18,7 +18,8 @@ impl CustomGame {
     /// returns only open stages, so remember which ones the leader could never untick.
     pub(super) fn hidden_stages(&self, board: &stage_select::places::Board) -> Option<StageEdit> {
         let l = self.lobby();
-        if !l.net().is_some_and(NetLobby::has_proposal) {
+        // An offline leader must be able to replace a rotation that lacks a required zone.
+        if self.local() || !l.net().is_some_and(NetLobby::has_proposal) {
             return None;
         }
         let hidden: Vec<_> = l

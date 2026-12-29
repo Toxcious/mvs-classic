@@ -1,7 +1,7 @@
 //! Local Play perk selection. The four saved slots belong to the controller,
 //! independently of where the fighter's card is on the board.
 use super::{Cx, lobby::Seat};
-use crate::bundle::PerkInfo;
+use crate::bundle::{FighterPerks, PerkInfo};
 use crate::menu::input::LocalInput;
 use crate::menu::lobby::loadout::simulate_perk_unlock;
 
@@ -38,24 +38,31 @@ pub(super) fn inside([x, y, w, h]: Rect, [u, v]: [f64; 2]) -> bool {
     (x..x + w).contains(&u) && (y..y + h).contains(&v)
 }
 
+/// A fresh seat and Auto Equip use the same four slots. Packages already put
+/// their signature first, including the renamed signature of a variant.
+pub(super) fn default_perks(cx: &Cx<'_>, key: &str, data: &FighterPerks) -> [String; 4] {
+    let unlocked;
+    let ids = if mvs_data::is_package_key(key) {
+        &data.recommended
+    } else {
+        let Some(menu) = cx.view.bundle.menu.as_ref() else { return Default::default() };
+        unlocked = simulate_perk_unlock(menu, key, 8);
+        &unlocked
+    };
+    std::array::from_fn(|j| {
+        ids.get(j)
+            .and_then(|id| crate::menu::widgets::perks::perk_info(cx.view, id))
+            .map(|p| p.slug.clone())
+            .unwrap_or_default()
+    })
+}
+
 impl Picker {
     pub fn new(cx: &Cx<'_>, owner: usize, seats: &[Seat], i: usize) -> Option<Self> {
         let seat = &seats[i];
         let key = cx.view.local_roster()[seat.fighter?].fighter.as_ref()?;
-        let menu = cx.view.bundle.menu.as_ref()?;
         let data = cx.view.fighters().get(key)?.perks.as_ref()?;
-        let defaults = if mvs_data::is_package_key(key) {
-            std::array::from_fn(|j| {
-                data.recommended
-                    .get(j)
-                    .and_then(|id| crate::menu::widgets::perks::perk_info(cx.view, id))
-                    .map(|p| p.slug.clone())
-                    .unwrap_or_default()
-            })
-        } else {
-            let ids = simulate_perk_unlock(menu, key, 8);
-            std::array::from_fn(|j| menu.perks.get(&ids[j]).map(|p| p.slug.clone()).unwrap_or_default())
-        };
+        let defaults = default_perks(cx, key, data);
         let mut tiles = Vec::new();
         let mut rows = Vec::new();
         for cat in [3, 0, 1, 2] {

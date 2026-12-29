@@ -412,8 +412,8 @@ impl Core {
         })
     }
 
-    /// Keep the first ticket and the oldest ticket whose selected fighter we can save. This also covers
-    /// a solo joining a party. A missing file within one's own party cannot be fixed by swapping opponents.
+    /// Try each ticket's missing picks in queue order. In the open queue only, a picker can
+    /// take the first ticket's place if that ticket lacks the pick.
     fn keep_selected(
         &self,
         mode: QueueMode,
@@ -423,43 +423,49 @@ impl Core {
         players: &[&Reach],
     ) -> Option<Vec<usize>> {
         let supports = |i: usize, pick: &FighterRow| self.supports_pick(list[i].id, pick);
-        let shared = |p: &FighterRow| group.iter().all(|&j| supports(j, p));
-        let owner = group
-            .iter()
-            .copied()
-            .find(|&i| self.selected(list[i].id).any(|p| supports(i, p) && supports(first, p) && !shared(p)))?;
-        let Meet::Ms(base) = meet(players) else { return None };
-        let mut held = vec![first];
-        if first != owner {
-            held.push(owner);
-        }
-        let mut peers = held.iter().flat_map(|&i| list[i].reach.iter()).collect();
-        let limit = pair_limit(self.now - self.ticket(list[first].id).since);
-        let limit = limit.min(base + pick_allowance(self.now - self.ticket(list[owner].id).whole));
-
-        // Preserve working picks and try to save every other pick on these tickets together.
-        // If only one partner's fighter can be saved, still give that one the same chance.
         let mut keep = Vec::new();
         let mut missing = Vec::new();
-        for p in group.iter().flat_map(|&i| self.selected(list[i].id)) {
-            if shared(p) {
-                keep.push(p);
+        for &owner in group {
+            for p in self.selected(list[owner].id) {
+                if group.iter().all(|&j| supports(j, p)) {
+                    keep.push(p);
+                } else if supports(owner, p) {
+                    // A pick missing within its own party cannot be saved by changing opponents.
+                    missing.push((owner, p));
+                }
             }
         }
-        for p in held.iter().flat_map(|&i| self.selected(list[i].id)) {
-            if supports(first, p) && supports(owner, p) && !shared(p) && !missing.contains(&p) {
-                missing.push(p);
-            }
+        if missing.is_empty() {
+            return None;
         }
+        let Meet::Ms(base) = meet(players) else { return None };
         let protected = keep.len();
-        let singles = missing.chunks(1).filter(|_| missing.len() > 1);
-        for choices in std::iter::once(missing.as_slice()).chain(singles) {
-            keep.truncate(protected);
-            keep.extend_from_slice(choices);
-            let mut search = Search { limit, again: AGAIN_MAX, keep: &keep, held: held.len() };
-            if self.fill_up(mode, list, &mut search, &mut held, &mut peers) {
-                held.sort_unstable();
-                return Some(held);
+        for &owner in group {
+            let picks = missing.iter().filter_map(|&(i, p)| (i == owner).then_some(p));
+            let (together, apart): (Vec<_>, Vec<_>) = picks.partition(|p| supports(first, p));
+            for (anchor, wanted) in [(first, together), (owner, apart)] {
+                if wanted.is_empty() || (anchor != first && !self.open) {
+                    continue;
+                }
+                let mut held = vec![anchor];
+                if anchor != owner {
+                    held.push(owner);
+                }
+                let mut peers = held.iter().flat_map(|&i| list[i].reach.iter()).collect();
+                let limit = pair_limit(self.now - self.ticket(list[anchor].id).since);
+                let limit = limit.min(base + pick_allowance(self.now - self.ticket(list[owner].id).whole));
+
+                // Try to save both partners' picks before spending either backup.
+                let singles = wanted.chunks(1).filter(|_| wanted.len() > 1);
+                for choices in std::iter::once(wanted.as_slice()).chain(singles) {
+                    keep.truncate(protected);
+                    keep.extend_from_slice(choices);
+                    let mut search = Search { limit, again: AGAIN_MAX, keep: &keep, held: held.len() };
+                    if self.fill_up(mode, list, &mut search, &mut held, &mut peers) {
+                        held.sort_unstable();
+                        return Some(held);
+                    }
+                }
             }
         }
         None
