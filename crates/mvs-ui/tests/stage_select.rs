@@ -460,7 +460,14 @@ fn a_large_stage_library_keeps_pad_focus_selection_and_filter_separate() {
     m.key("X");
     assert_eq!(m.board(|b| b.places.len()), 310);
     assert_eq!(m.board(|b| b.focus), 256);
+    // Select All would exceed the rotation limit. Offer Clear All while any visible picks remain.
     m.key("F");
+    assert!(m.board(|b| b.picks().is_empty()));
+    m.key("F");
+    assert!(m.board(|b| b.picks().is_empty()), "an oversized selection is refused");
+    m.key("Gamepad_FaceButton_Bottom");
+    m.key("Gamepad_DPad_Left");
+    m.key("Gamepad_FaceButton_Bottom");
     assert_eq!(m.board(|b| b.picks()), ["map_stage_test255", "map_stage_test256"]);
     m.key("X");
     assert_eq!(m.board(|b| b.places.len()), 311);
@@ -468,12 +475,25 @@ fn a_large_stage_library_keeps_pad_focus_selection_and_filter_separate() {
     let search = tree.post_order(panel).into_iter().find(|&w| tree.user_class(w) == Some("UI_TextInput")).unwrap();
     let field = tree.find_in(search, "TextBox");
     click(&mut m, field);
+    assert!(m.screen.view.has_keyboard_focus(field));
+    m.key("Gamepad_FaceButton_Right");
+    assert!(m.up() && !m.screen.view.has_keyboard_focus(field));
+    assert!(!m.screen.view.manager.text_entry_mode);
+    let focus = m.board(|b| b.focus);
+    m.key("Gamepad_DPad_Right");
+    assert_eq!(m.board(|b| b.focus), focus + 1, "Back returned navigation to the pad");
+    click(&mut m, field);
     m.frames(8, &[]); // TextInput ignores the opening key for 0.1 s.
     assert!(m.screen.view.has_keyboard_focus(field));
     m.frames(2, &"TEST 310".chars().map(MenuInput::Char).collect::<Vec<_>>());
     assert_eq!(m.board(|b| b.places.len()), 1);
     assert!(!m.screen.view.visible_in_hierarchy(next));
     assert!(!m.screen.view.visible_in_hierarchy(thumb));
+    m.key("Escape");
+    assert!(m.up() && !m.screen.view.has_keyboard_focus(field));
+    assert_eq!(m.board(|b| b.places.len()), 1, "leaving search keeps the current filter");
+    click(&mut m, field);
+    m.frames(8, &[]);
     m.key("Enter");
     assert_eq!(m.board(|b| b.picks()), ["map_stage_test255", "map_stage_test256"]);
     m.key("F");

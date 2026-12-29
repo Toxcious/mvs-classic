@@ -160,6 +160,8 @@ pub struct Board {
     pub focus: usize,
     /// Several maps are picked (a rotation): a pick ticks or unticks.
     pub multi: bool,
+    /// The rotation limit also applies to picks hidden by the current search.
+    pub(super) max_picks: Option<usize>,
     /// The maps picked (multi), by name.
     pub picked: IndexSet<String>,
     /// A lobby's current players skip these maps. The host can still tick or untick them.
@@ -179,6 +181,7 @@ impl Board {
             visible: maps.iter().filter(|m| open(m)).map(|m| m.name.clone()).collect(),
             focus: 1,
             multi,
+            max_picks: None,
             picked: IndexSet::new(),
             skipped: Default::default(),
             order: maps.iter().map(|m| m.name.clone()).collect(),
@@ -268,6 +271,15 @@ impl Board {
         !self.visible.is_empty() && self.visible.is_subset(&self.picked)
     }
 
+    /// Offer Clear All when Select All could never fit and there are visible picks to clear.
+    pub(super) fn offers_clear(&self) -> bool {
+        self.all_picked()
+            || self.max_picks.is_some_and(|max| {
+                !self.picked.is_disjoint(&self.visible)
+                    && self.visible.len() + self.picked.difference(&self.visible).count() > max
+            })
+    }
+
     /// The place `i` holds a pick.
     pub fn place_picked(&self, i: usize) -> bool {
         self.places.get(i).is_some_and(|p| p.variants.iter().any(|v| self.picked.contains(&v.map.name)))
@@ -275,7 +287,7 @@ impl Board {
 
     /// A pick on the focused card. One pick: the place's layout, or for the Random card a place drawn with `draw`
     /// (a number in [0, 1)) among those that can be picked, its layout on show. Multi: the place's layout ticked or
-    /// unticked; the Random card ticks every map, or unticks them all when every one is ticked.
+    /// unticked. The Random card follows the rotation's Select All or Clear All button.
     pub fn pick(&mut self, draw: f64) -> Picked {
         match (self.card(self.focus), self.multi) {
             (Card::Random, false) => {
@@ -287,7 +299,7 @@ impl Board {
                 Picked::One(self.places[open[k]].variant().map.name.clone())
             }
             (Card::Random, true) => {
-                if self.all_picked() {
+                if self.offers_clear() {
                     self.clear_all();
                 } else {
                     self.select_all();
@@ -380,6 +392,16 @@ mod tests {
         assert!(!b.all_picked() && !b.clear_all());
         b.filter(&maps, &all);
         assert_eq!(b.picks(), ["MD_Batcave"]);
+
+        // Two visible stages fit on their own, but a hidden pick already uses one slot.
+        b.max_picks = Some(2);
+        b.picked.insert("MD_Sky".into());
+        b.filter(&maps[2..4], &all);
+        assert!(!b.all_picked() && b.offers_clear());
+        b.focus = 0;
+        assert_eq!(b.pick(0.0), Picked::Changed);
+        assert_eq!(b.picks(), ["MD_Batcave"]);
+        assert!(!b.offers_clear(), "a hidden pick cannot be cleared here");
     }
 
     #[test]

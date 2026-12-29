@@ -121,6 +121,7 @@ const H_FILTER: u32 = 21;
 const H_PREVIOUS: u32 = 22;
 const H_NEXT: u32 = 23;
 const H_TRACK: u32 = 24;
+const H_LEAVE_SEARCH: u32 = 25;
 const H_CARD_FOCUS: u32 = 0x100;
 const H_CARD_CLICK: u32 = 0x200;
 const H_WEATHER: u32 = 0x300;
@@ -205,7 +206,8 @@ impl StageSelect {
         let closed: indexmap::IndexSet<_> = spec.closed.iter().collect();
         // Deviation: as the beta picker's port, a map whose level the port has no stage for cannot be picked.
         let open = move |m: &MapInfo| m.stage.is_some() && !closed.contains(&m.name);
-        let board = Board::new(&maps, &spec.picked, spec.multi, &open);
+        let mut board = Board::new(&maps, &spec.picked, spec.multi, &open);
+        board.max_picks = spec.max_picks;
         let bundle = cx.view.bundle.clone();
         let mut textures = vec![(String::new(), [0.0, 0.0])];
         for p in board.places.iter().take(window::SLOTS - 1) {
@@ -234,6 +236,7 @@ impl StageSelect {
             let search = tree::search(cx, content, &mut ui.glyphs);
             cx.visit::<TextInput, _>(search.input, |input, _| {
                 input.on_text_changed.add(Handler { owner: me, id: H_SEARCH });
+                input.on_escape.add(Handler { owner: me, id: H_LEAVE_SEARCH });
             });
             bind(cx, search.toggle, |s| &mut s.on_click, H_FILTER);
             self.search = Some(search);
@@ -457,10 +460,10 @@ impl StageSelect {
         self.settle_sun(cx);
         let draw = cx.view.manager.random();
         let Some(b) = self.board.as_mut() else { return };
-        let old = self.spec.max_picks.map(|_| b.picked.clone());
+        let old = b.max_picks.map(|_| b.picked.clone());
         match b.pick(draw) {
             Picked::None => {}
-            Picked::Changed if self.spec.max_picks.is_some_and(|max| b.picked.len() > max) => {
+            Picked::Changed if b.max_picks.is_some_and(|max| b.picked.len() > max) => {
                 b.picked = old.unwrap_or_default();
                 Self::limit_notice(cx);
             }
@@ -546,12 +549,12 @@ impl StageSelect {
         }
     }
 
-    /// Select All, or Clear All once every stage is picked (a rotation).
+    /// Select All or Clear All for the current search.
     fn select_all(&mut self, cx: &mut Cx<'_>) {
         let Some(b) = self.board.as_mut().filter(|b| b.multi) else { return };
-        let old = self.spec.max_picks.map(|_| b.picked.clone());
-        let changed = if b.all_picked() { b.clear_all() } else { b.select_all() };
-        if self.spec.max_picks.is_some_and(|max| b.picked.len() > max) {
+        let old = b.max_picks.map(|_| b.picked.clone());
+        let changed = if b.offers_clear() { b.clear_all() } else { b.select_all() };
+        if b.max_picks.is_some_and(|max| b.picked.len() > max) {
             b.picked = old.unwrap_or_default();
             return Self::limit_notice(cx);
         }
@@ -687,8 +690,7 @@ impl StageSelect {
             cx.view.tree_mut().widget_mut(c.root).vis = if on { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
             set_interactable(cx, c.interactor, on);
         }
-        // a rotation's Select All (Clear All once every stage is picked)
-        let key = if b.all_picked() { CLEAR_ALL_KEY } else { SELECT_ALL_KEY };
+        let key = if b.offers_clear() { CLEAR_ALL_KEY } else { SELECT_ALL_KEY };
         let all = cx.view.text.get("", key).unwrap_or_default().to_string();
         cx.view.tree_mut().widget_mut(ui.select_all_text).text = all;
         // the accept button, dim until a stage is picked
@@ -911,6 +913,11 @@ impl Controller for StageSelect {
                     self.query.clone_from(q);
                     self.filter(cx);
                 }
+            }
+            H_LEAVE_SEARCH => {
+                // The filter is live. Leave it in place even during the opening key's debounce.
+                cx.view.manager.text_entry_mode = false;
+                MenuView::clear_keyboard_focus(cx, 2, false);
             }
             H_FILTER => {
                 self.downloads = !self.downloads;

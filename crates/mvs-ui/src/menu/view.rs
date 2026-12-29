@@ -1399,7 +1399,7 @@ impl MenuView {
                 }
                 return true;
             }
-            "Escape" => {
+            "Escape" | "Gamepad_FaceButton_Right" => {
                 MenuView::report(cx, e.owner, e.edit_box, TextEdit::Escape);
                 return true;
             }
